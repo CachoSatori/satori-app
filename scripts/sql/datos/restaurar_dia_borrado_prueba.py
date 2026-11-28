@@ -6,7 +6,8 @@
   python3 -I scripts/sql/datos/restaurar_dia_borrado_prueba.py --listar
 
 El SQL armado se corre en staging (conector o Management API con el ref de staging). Sin mutación: «RD-OK: N casos».
-Con mutación: tiene que terminar en «RD-FALLAN: …» con los casos que dice MUTACIONES.
+Con mutación: tiene que terminar en «RD-FALLAN: <números> · …» y los números tienen que ser EXACTAMENTE los que dice
+MUTACIONES (las llamadas grandes van por rd_try, así ninguna mutación corta la batería antes del veredicto).
 """
 import pathlib
 import sys
@@ -21,7 +22,7 @@ MUTACIONES = {
     'sin_reenlace': (
         '       where t.id = v_irt\n      returning t.id)',
         '       where false\n      returning t.id)',
-        ['10', '13', '31'],
+        ['13', '31'],
     ),
     'sin_guarda_mov': (
         "      if v_actual <> v_esperado then\n        raise exception 'RD-MOV-DISTINTO",
@@ -37,6 +38,36 @@ MUTACIONES = {
         "  if p_turno_id is not null and exists (\n       select 1 from public.cash_movements m\n        where m.session_id = p_turno_id",
         "  if false and exists (\n       select 1 from public.cash_movements m\n        where m.session_id = p_turno_id",
         ['23'],
+    ),
+    'sin_guarda_gemelo': (
+        '  if v_gemelos is not null then',
+        '  if false then',
+        ['07'],
+    ),
+    'gemelo_sin_fecha': (
+        "   where coalesce(s.session_date, (m.created_at at time zone 'America/Costa_Rica')::date) = p_fecha;",
+        '   where true;',
+        ['09'],
+    ),
+    'sin_chequeo_monto': (
+        '      if v_total is distinct from (v_mov->>\'amount_crc\')::numeric',
+        '      if false and v_total is distinct from (v_mov->>\'amount_crc\')::numeric',
+        ['05b'],
+    ),
+    'sin_cercania': (
+        '    if v_cerca is distinct from v_doc.doc_id then',
+        '    if false then',
+        ['05c'],
+    ),
+    'deshacer_sin_cantidad': (
+        '  if p_esperados is not null and v_n <> p_esperados then',
+        '  if false then',
+        ['24', '25'],
+    ),
+    'deshacer_sin_chequeo_final': (
+        '  if exists (select 1 from public.cash_movements where id in (select mov_id from _rd_des)) then',
+        '  if false then',
+        ['26'],
     ),
 }
 

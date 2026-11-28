@@ -29,8 +29,8 @@ export default function AvisoFechaPendiente({ accion, fecha, pendiente, onVolver
             : `Si todavía es la noche del ${p} (pasada la medianoche), no abras otra caja: primero hacé el Cierre del día del ${p}.`}
         </div>
         <div className="cd-modal-actions">
-          <button type="button" className="tips-btn-ghost" onClick={onSeguir}>Sí, es el {f}</button>
-          <button type="button" className="cd-btn-green" autoFocus onClick={onVolver}>Volver al {p}</button>
+          <button type="button" className="tips-btn-ghost" style={{ whiteSpace: 'nowrap' }} onClick={onSeguir}>Sí, es el {f}</button>
+          <button type="button" className="cd-btn-green" style={{ whiteSpace: 'nowrap' }} autoFocus onClick={onVolver}>Volver al {p}</button>
         </div>
       </div>
     </div>

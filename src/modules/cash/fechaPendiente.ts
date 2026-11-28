@@ -91,6 +91,20 @@ export function esDiaReal(f: string): boolean {
  * del local, o si se trabajó en esta misma visita a Caja. Una fecha vieja ya cerrada (la tablet que queda en Caja de un
  * día para otro) no le gana al pendiente: se abre en el pendiente o, si no hay, en hoy.
  */
+/**
+ * (#390 ronda 4) La marca de «se trabajó acá»: la fecha, en qué ENTRADA a la pestaña del Cierre y cuándo. Vale solo
+ * dentro de esa misma entrada (los remontados por refresco o por sellar no cuentan como entrada nueva) y por menos de
+ * 12 h. Al volver a entrar (otra pestaña, la alerta, volver de la Caja Diaria) ya no vale: si ese día quedó completo,
+ * se abre en el pendiente u hoy. Así una tablet que queda en Caja de un día para otro no arranca en un día cerrado.
+ */
+export interface MarcaTrabajo { fecha: string; entrada: number; desde: number }
+export const VIDA_MARCA_MS = 12 * 60 * 60 * 1000
+
+export function marcaVigente(m: MarcaTrabajo | null, p: { entrada: number; ahora: number }): string | null {
+  if (!m || m.entrada !== p.entrada) return null
+  return p.ahora - m.desde < VIDA_MARCA_MS ? m.fecha : null
+}
+
 export function fechaGuardadaVale(p: {
   fecha: string | null
   local: string

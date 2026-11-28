@@ -217,4 +217,38 @@ describe('Caja · día pendiente y navegación (00:30 CR del 28-nov)', () => {
     await new Promise(r => setTimeout(r, 30))
     expect(screen.getByText(/pantalla cierre/).textContent).toContain('turno=null')
   })
+
+  it('(#390 r4 I1) Caja abierta sin recargar: el reloj pasa al día siguiente, se vuelve a entrar → la fecha cerrada ya no manda', async () => {
+    montar()
+    fireEvent.click(await screen.findByText('trabajar en el 27'))
+    s.cierres = [completo27]                                   // esa noche se cerró el 27
+    vi.setSystemTime(new Date('2026-11-29T15:00:00Z'))         // 09:00 CR del 29, la tablet siguió en Caja
+    fireEvent.click(screen.getByText('Movimientos'))
+    fireEvent.click(screen.getByText('🔒 Cierre del día'))     // entrada nueva a la pestaña
+    fireEvent.click(await screen.findByText('refrescar'))
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('estado=listo'))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=undefined')   // → pendiente u hoy
+  })
+
+  it('(#390 r4 I1) en la misma entrada la marca vence a las 12 h aunque no se cambie de pestaña', async () => {
+    montar()
+    fireEvent.click(await screen.findByText('trabajar en el 27'))
+    s.cierres = [completo27]
+    vi.setSystemTime(new Date('2026-11-28T19:00:00Z'))         // 12 h 30 min después, sin tocar pestañas
+    fireEvent.click(screen.getByText('refrescar'))
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null'))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=undefined')
+  })
+
+  it('(#390 r4 I1) antes de las 12 h, una entrada nueva a la pestaña ya no usa la marca (el 27 cerrado no manda)', async () => {
+    montar()
+    fireEvent.click(await screen.findByText('trabajar en el 27'))
+    s.cierres = [completo27]
+    vi.setSystemTime(new Date('2026-11-28T10:00:00Z'))         // 3 h 30 min después
+    fireEvent.click(screen.getByText('Movimientos'))
+    fireEvent.click(screen.getByText('🔒 Cierre del día'))
+    fireEvent.click(await screen.findByText('refrescar'))
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null'))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=undefined')
+  })
 })

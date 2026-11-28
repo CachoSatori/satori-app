@@ -5,7 +5,7 @@ import type { CashCierreDia, CashMovement, CashSession } from '../../shared/type
 import { todayCR } from '../../shared/utils'
 import { conRelojCR, RELOJES_CR } from '../../test/relojCR.testutil'
 import {
-  alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, esDiaReal, fechaCorta, fechaDeTrabajo, fechaGuardadaVale, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
+  alertaDelLocal, claveConfirmacion, marcaVigente, VIDA_MARCA_MS, diaPendienteDeCierre, esDiaReal, fechaCorta, fechaDeTrabajo, fechaGuardadaVale, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
 } from './fechaPendiente'
 
 const CORTE = '2026-07-22'
@@ -154,5 +154,17 @@ describe('fechaDeTrabajo (URL, por local) · claveConfirmacion', () => {
   it('la confirmación es por par pendiente/fecha', () => {
     expect(claveConfirmacion('2026-11-27', '2026-11-28')).toBe('2026-11-27>2026-11-28')
     expect(claveConfirmacion('2026-11-26', '2026-11-28')).not.toBe(claveConfirmacion('2026-11-27', '2026-11-28'))
+  })
+})
+
+describe('(#390 r4) marcaVigente: misma entrada y menos de 12 h', () => {
+  const m = { fecha: '2026-11-27', entrada: 2, desde: 1_000 }
+  it('vale en la misma entrada, antes de 12 h', () => {
+    expect(marcaVigente(m, { entrada: 2, ahora: 1_000 + VIDA_MARCA_MS - 1 })).toBe('2026-11-27')
+  })
+  it('no vale en otra entrada, a las 12 h ni sin marca', () => {
+    expect(marcaVigente(m, { entrada: 3, ahora: 2_000 })).toBeNull()
+    expect(marcaVigente(m, { entrada: 2, ahora: 1_000 + VIDA_MARCA_MS })).toBeNull()
+    expect(marcaVigente(null, { entrada: 2, ahora: 2_000 })).toBeNull()
   })
 })

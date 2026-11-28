@@ -14,7 +14,7 @@ import {
 import type { CashSession, CashMovement, Supplier, SupplierCredit, CreditApplication, CashCierreDia } from '../../shared/types/database'
 import { getJornadasConVentas } from '../../shared/api/jornadasConVentas'
 import { desdeVentanaVentas } from './diasSinCierre'
-import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, type EstadoPendiente } from './fechaPendiente'
+import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, marcaVigente, type EstadoPendiente, type MarcaTrabajo } from './fechaPendiente'
 import AlertaDiasSinCierre from './AlertaDiasSinCierre'
 import { todayStr } from './cashUtils'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
@@ -109,12 +109,22 @@ export default function CashModule() {
       return n.toString() === prev.toString() ? prev : n
     }, { replace: true })
   }, [setParams])
-  const setTab = useCallback((t: Tab) => { setTabEstado(t); actualizarURL({ vista: t }) }, [actualizarURL])
+  // (#390 ronda 4) Cada vez que se ENTRA a la pestaña del Cierre es una entrada nueva (los remontados por refresco no).
+  // `ahora` se toma al entrar y al recargar: con eso se vence la marca de trabajo aunque Caja quede abierta días.
+  const [entradaCierre, setEntradaCierre] = useState(0)
+  const [ahora, setAhora] = useState(() => Date.now())
+  const setTab = useCallback((t: Tab) => {
+    if (t === 'cierre' && tab !== 'cierre') setEntradaCierre(n => n + 1)
+    setTabEstado(t)
+    setAhora(Date.now())
+    actualizarURL({ vista: t })
+  }, [actualizarURL, tab, setEntradaCierre, setAhora])
   // Fechas trabajadas en ESTA visita a Caja (se pierden al salir o con F5): esas mandan aunque ya estén cerradas.
-  const [deEstaVisita, setDeEstaVisita] = useState<ReadonlySet<string>>(() => new Set())
-  const anotarDeEstaVisita = useCallback((f: string) =>
-    setDeEstaVisita(prev => (prev.has(f) ? prev : new Set([...prev, f]))), [])
-  const guardarFechaTrabajo = useCallback((f: string) => { anotarDeEstaVisita(f); actualizarURL({ fecha: f }) }, [actualizarURL, anotarDeEstaVisita])
+  // La marca guarda la PRIMERA vez que se trabajó esa fecha en esta entrada (un remontado no la renueva).
+  const [marca, setMarca] = useState<MarcaTrabajo | null>(null)
+  const anotarMarca = useCallback((f: string, entrada: number) =>
+    setMarca(prev => (prev && prev.fecha === f && prev.entrada === entrada ? prev : { fecha: f, entrada, desde: Date.now() })), [])
+  const guardarFechaTrabajo = useCallback((f: string) => { anotarMarca(f, entradaCierre); actualizarURL({ fecha: f }) }, [actualizarURL, anotarMarca, entradaCierre])
   // Al tocar un día de la alerta se REMONTA el Cierre en esa fecha (la clave cambia); al trabajar, no.
   const [saltoCierre, setSaltoCierre] = useState(0)
   // «Sí, es el <fecha>» ya dado (por par pendiente/fecha): sobrevive al remontado del Cierre en esta sesión.
@@ -131,7 +141,7 @@ export default function CashModule() {
     const vigente = () => id === cargaId.current
     // Un refresco silencioso que falla no borra lo que ya se sabía; uno normal (o sin dato previo) queda en error.
     const fallaCierres = () => setEstadoCierres(prev => (opts?.silent && prev === 'listo' ? prev : 'error'))
-    if (!opts?.silent) { setLoading(true); if (leeCierres) setEstadoCierres('cargando') }
+    if (!opts?.silent) { setLoading(true); setAhora(Date.now()); if (leeCierres) setEstadoCierres('cargando') }
     else { silenciosos.current++; setRefrescando(true) }
     setError(null)
     try {
@@ -164,7 +174,7 @@ export default function CashModule() {
       if (vigente()) setLoading(false)
       if (opts?.silent && --silenciosos.current === 0) setRefrescando(false)
     }
-  }, [leeCierres])
+  }, [leeCierres, setAhora])
 
   useEffect(() => { loadAll() }, [loadAll])
   // (19-nov) Refresco SIN spinner para Pendientes y Proveedores: el spinner de `loading` desmonta la pestaña y se
@@ -195,11 +205,15 @@ export default function CashModule() {
     : estadoPendiente === 'error' ? null : diaPendienteDeCierre(alertaLocal)
   // (#390 ronda 2) La fecha guardada manda solo si ese día no está completo o se trabajó en esta visita.
   const fechaInicialCierre = useMemo(
-    () => fechaGuardadaVale({ fecha: fechaTrabajo, local: LOCAL_CAJA, cierres, deEstaVisita }),
-    [fechaTrabajo, cierres, deEstaVisita])
+    () => {
+      const trabajada = marcaVigente(marca, { entrada: entradaCierre, ahora })
+      return fechaGuardadaVale({ fecha: fechaTrabajo, local: LOCAL_CAJA, cierres, deEstaVisita: new Set(trabajada ? [trabajada] : []) })
+    },
+    [fechaTrabajo, cierres, marca, entradaCierre, ahora])
   const irACierre = (f: string) => {
     volverAlCierre.current = false
-    anotarDeEstaVisita(f)
+    const nueva = entradaCierre + 1
+    setEntradaCierre(nueva); setAhora(Date.now()); anotarMarca(f, nueva)
     setTabEstado('cierre'); actualizarURL({ vista: 'cierre', fecha: f }); setSaltoCierre(n => n + 1)
   }
 

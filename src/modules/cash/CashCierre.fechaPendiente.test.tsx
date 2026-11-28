@@ -204,4 +204,12 @@ describe('Cierre del día a las 00:30 CR del 28-nov', () => {
     expect(irACerrar).toHaveBeenCalledTimes(1)
     expect(api.saveCierreParcial).not.toHaveBeenCalled()
   })
+
+  it('(#390 r5) tocar un campo o un botón del Cierre avisa «trabajo» (renueva la marca de la fecha)', async () => {
+    const onTrabajo = vi.fn()
+    render(<CashCierre onRefresh={vi.fn()} diaPendiente={null} onTrabajo={onTrabajo} />)
+    await screen.findByText(/Confirmar cierre mediodía/)
+    fireEvent.input(montos()[0], { target: { value: '5' } })
+    expect(onTrabajo).toHaveBeenCalled()
+  })
 })

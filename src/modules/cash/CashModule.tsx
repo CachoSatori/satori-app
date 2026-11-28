@@ -14,7 +14,7 @@ import {
 import type { CashSession, CashMovement, Supplier, SupplierCredit, CreditApplication, CashCierreDia } from '../../shared/types/database'
 import { getJornadasConVentas } from '../../shared/api/jornadasConVentas'
 import { desdeVentanaVentas } from './diasSinCierre'
-import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, marcaVigente, type EstadoPendiente, type MarcaTrabajo } from './fechaPendiente'
+import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, marcaVigente, renovarMarca, type EstadoPendiente, type MarcaTrabajo } from './fechaPendiente'
 import AlertaDiasSinCierre from './AlertaDiasSinCierre'
 import { todayStr } from './cashUtils'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
@@ -120,10 +120,12 @@ export default function CashModule() {
     actualizarURL({ vista: t })
   }, [actualizarURL, tab, setEntradaCierre, setAhora])
   // Fechas trabajadas en ESTA visita a Caja (se pierden al salir o con F5): esas mandan aunque ya estén cerradas.
-  // La marca guarda la PRIMERA vez que se trabajó esa fecha en esta entrada (un remontado no la renueva).
+  // La marca nace la primera vez que se trabaja esa fecha en esta entrada (un remontado no la renueva) y se renueva
+  // con cada trabajo (ronda 5).
   const [marca, setMarca] = useState<MarcaTrabajo | null>(null)
   const anotarMarca = useCallback((f: string, entrada: number) =>
-    setMarca(prev => (prev && prev.fecha === f && prev.entrada === entrada ? prev : { fecha: f, entrada, desde: Date.now() })), [])
+    setMarca(prev => (prev && prev.fecha === f && prev.entrada === entrada ? prev : { fecha: f, entrada, desde: Date.now() })), [setMarca])
+  const renovarTrabajo = useCallback(() => setMarca(prev => renovarMarca(prev, { entrada: entradaCierre, ahora: Date.now() })), [entradaCierre, setMarca])
   const guardarFechaTrabajo = useCallback((f: string) => { anotarMarca(f, entradaCierre); actualizarURL({ fecha: f }) }, [actualizarURL, anotarMarca, entradaCierre])
   // Al tocar un día de la alerta se REMONTA el Cierre en esa fecha (la clave cambia); al trabajar, no.
   const [saltoCierre, setSaltoCierre] = useState(0)
@@ -230,7 +232,13 @@ export default function CashModule() {
   const handleSessionClose = () => {
     setOpenSession(null)
     // Llegó por «Cerrar el turno ahora»: vuelve al Cierre del día en la MISMA fecha de trabajo (la URL la guarda).
-    if (volverAlCierre.current) { volverAlCierre.current = false; setIrAlCierreTurno(false); setTab('cierre') }
+    // La marca pasa a la entrada nueva con la hora de ahora: volver de la Caja Diaria es seguir trabajando esa fecha.
+    if (volverAlCierre.current) {
+      volverAlCierre.current = false; setIrAlCierreTurno(false)
+      const nueva = entradaCierre + 1
+      setMarca(prev => (prev ? { ...prev, entrada: nueva, desde: Date.now() } : prev))
+      setEntradaCierre(nueva); setTabEstado('cierre'); setAhora(Date.now()); actualizarURL({ vista: 'cierre' })
+    }
     loadAll()
   }
   const handleMovAdded = (m: CashMovement) => {
@@ -319,6 +327,7 @@ export default function CashModule() {
           <CashCierre key={saltoCierre} fechaInicial={fechaInicialCierre ?? undefined} onRefresh={loadAll} openSession={openSession}
             diaPendiente={diaPendiente} estadoPendiente={estadoPendiente}
             onFechaCambia={guardarFechaTrabajo}
+            onTrabajo={renovarTrabajo}
             confirmadas={confirmadas}
             onConfirmarFecha={(pend, f) => setConfirmadas(c => [...c, claveConfirmacion(pend, f)])}
             onIrACerrarTurno={() => { volverAlCierre.current = true; setIrAlCierreTurno(true); setTab('turno') }} />

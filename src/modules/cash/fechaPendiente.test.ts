@@ -5,7 +5,7 @@ import type { CashCierreDia, CashMovement, CashSession } from '../../shared/type
 import { todayCR } from '../../shared/utils'
 import { conRelojCR, RELOJES_CR } from '../../test/relojCR.testutil'
 import {
-  alertaDelLocal, claveConfirmacion, marcaVigente, VIDA_MARCA_MS, diaPendienteDeCierre, esDiaReal, fechaCorta, fechaDeTrabajo, fechaGuardadaVale, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
+  alertaDelLocal, claveConfirmacion, marcaVigente, renovarMarca, RENUEVA_MARCA_MS, VIDA_MARCA_MS, diaPendienteDeCierre, esDiaReal, fechaCorta, fechaDeTrabajo, fechaGuardadaVale, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
 } from './fechaPendiente'
 
 const CORTE = '2026-07-22'
@@ -166,5 +166,17 @@ describe('(#390 r4) marcaVigente: misma entrada y menos de 12 h', () => {
     expect(marcaVigente(m, { entrada: 3, ahora: 2_000 })).toBeNull()
     expect(marcaVigente(m, { entrada: 2, ahora: 1_000 + VIDA_MARCA_MS })).toBeNull()
     expect(marcaVigente(null, { entrada: 2, ahora: 2_000 })).toBeNull()
+  })
+})
+
+describe('(#390 r5) renovarMarca: las 12 h cuentan desde el último trabajo', () => {
+  const m = { fecha: '2026-11-27', entrada: 1, desde: 0 }
+  it('renueva en la misma entrada (con un mínimo entre renovaciones)', () => {
+    expect(renovarMarca(m, { entrada: 1, ahora: 5 * 3_600_000 })).toEqual({ ...m, desde: 5 * 3_600_000 })
+    expect(renovarMarca(m, { entrada: 1, ahora: RENUEVA_MARCA_MS - 1 })).toBe(m)
+  })
+  it('no renueva otra entrada ni sin marca', () => {
+    expect(renovarMarca(m, { entrada: 2, ahora: 5 * 3_600_000 })).toBe(m)
+    expect(renovarMarca(null, { entrada: 1, ahora: 1 })).toBeNull()
   })
 })

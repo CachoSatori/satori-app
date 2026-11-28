@@ -64,6 +64,8 @@ interface Props {
   /** «Sí, es el <fecha>» ya dados en la sesión (claveConfirmacion) y cómo anotar uno nuevo: no se vuelve a preguntar. */
   confirmadas?: readonly string[]
   onConfirmarFecha?: (pendiente: string, fecha: string) => void
+  /** (#390 ronda 5) Se trabajó en esta fecha (tocar un campo o un botón, sellar): renueva las 12 h de la marca. */
+  onTrabajo?: () => void
 }
 
 function N(v: number | ''): number { return Number(v) || 0 }
@@ -139,7 +141,7 @@ export default function CashCierre(props: Props) {
   return <CierreDelDia {...props} />
 }
 
-function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIrACerrarTurno, onFechaCambia, confirmadas, onConfirmarFecha }: Props) {
+function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIrACerrarTurno, onFechaCambia, confirmadas, onConfirmarFecha, onTrabajo }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
   const today       = todayStr()
@@ -737,7 +739,8 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   )
 
   return (
-    <div className="cierre-tab" style={{ maxWidth:680, margin:'0 auto' }}>
+    // (#390 ronda 5) Cualquier campo o botón tocado acá cuenta como trabajo en esta fecha (solo avisa; no cambia nada).
+    <div className="cierre-tab" style={{ maxWidth:680, margin:'0 auto' }} onInputCapture={onTrabajo} onClickCapture={onTrabajo}>
 
       {/* Date selector */}
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:'1.25rem', flexWrap:'wrap', gap:'0.5rem' }}>

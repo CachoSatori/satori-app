@@ -99,6 +99,17 @@ export function esDiaReal(f: string): boolean {
  */
 export interface MarcaTrabajo { fecha: string; entrada: number; desde: number }
 export const VIDA_MARCA_MS = 12 * 60 * 60 * 1000
+/** Cada cuánto, como mucho, se renueva la marca al trabajar (no re-renderizar Caja en cada tecla). */
+export const RENUEVA_MARCA_MS = 60 * 1000
+
+/**
+ * (#390 ronda 5) Las 12 h cuentan desde el ÚLTIMO trabajo en esa fecha (tocar un campo, sellar, volver de la Caja
+ * Diaria), no desde la primera entrada: se entra a las 12:00 para el Mediodía y se sella la Noche a las 00:20.
+ */
+export function renovarMarca(m: MarcaTrabajo | null, p: { entrada: number; ahora: number }): MarcaTrabajo | null {
+  if (!m || m.entrada !== p.entrada || p.ahora - m.desde < RENUEVA_MARCA_MS) return m
+  return { ...m, desde: p.ahora }
+}
 
 export function marcaVigente(m: MarcaTrabajo | null, p: { entrada: number; ahora: number }): string | null {
   if (!m || m.entrada !== p.entrada) return null

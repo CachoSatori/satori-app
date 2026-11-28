@@ -41,10 +41,11 @@ vi.mock('./CashTurno', () => ({
   ),
 }))
 vi.mock('./CashCierre', () => ({
-  default: (p: { diaPendiente?: string | null; fechaInicial?: string; estadoPendiente?: string; openSession?: { id: string } | null; onIrACerrarTurno?: () => void; onRefresh: () => void; onFechaCambia?: (f: string) => void }) => (
+  default: (p: { diaPendiente?: string | null; fechaInicial?: string; estadoPendiente?: string; openSession?: { id: string } | null; onIrACerrarTurno?: () => void; onRefresh: () => void; onFechaCambia?: (f: string) => void; onTrabajo?: () => void }) => (
     <div>
       <p>pantalla cierre · pendiente={String(p.diaPendiente)} · inicial={String(p.fechaInicial)} · estado={String(p.estadoPendiente)} · turno={String(p.openSession?.id ?? null)}</p>
       <button onClick={() => p.onFechaCambia?.('2026-11-27')}>trabajar en el 27</button>
+      <button onClick={p.onTrabajo}>tocar un campo</button>
       <button onClick={p.onIrACerrarTurno}>cerrar turno ahora</button>
       <button onClick={p.onRefresh}>refrescar</button>
       <button onClick={() => p.onFechaCambia?.('2026-11-28')}>trabajar en el 28</button>
@@ -250,5 +251,33 @@ describe('Caja · día pendiente y navegación (00:30 CR del 28-nov)', () => {
     fireEvent.click(await screen.findByText('refrescar'))
     await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null'))
     expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=undefined')
+  })
+
+  it('(#390 r5) entra a las 12:00 por el Mediodía, deja la pestaña y sella la Noche a las 00:20 → sigue en el 27', async () => {
+    vi.setSystemTime(new Date('2026-11-27T18:00:00Z'))         // 12:00 CR del 27
+    s.movements = []; s.sessions = []                           // a esa hora no hay nada pendiente
+    montar('/caja?vista=cierre&fecha=2026-11-27&local=santa-teresa')
+    expect(await screen.findByText(/inicial=2026-11-27/)).toBeTruthy()
+    fireEvent.click(screen.getByText('trabajar en el 27'))     // sella el Mediodía: la marca nace a las 12:00
+    vi.setSystemTime(new Date('2026-11-28T06:20:00Z'))         // 00:20 CR del 28: 12 h 20 min después, misma pestaña
+    fireEvent.click(screen.getByText('tocar un campo'))        // cuenta la Noche y toca «Confirmar»: renueva
+    s.cierres = [completo27]                                    // la Noche del 27 quedó sellada
+    fireEvent.click(screen.getByText('refrescar'))              // el refresco de después de sellar
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('estado=listo'))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=2026-11-27')   // no salta al 28
+  })
+
+  it('(#390 r5) volver de la Caja Diaria renueva la marca: 12 h después de la entrada sigue en esa fecha', async () => {
+    vi.setSystemTime(new Date('2026-11-27T18:00:00Z'))
+    s.movements = []; s.sessions = []
+    montar('/caja?vista=cierre&fecha=2026-11-27&local=santa-teresa')
+    fireEvent.click(await screen.findByText('trabajar en el 27'))
+    vi.setSystemTime(new Date('2026-11-28T06:20:00Z'))
+    fireEvent.click(screen.getByText('cerrar turno ahora'))
+    fireEvent.click(await screen.findByText('cerrar el turno'))   // vuelve al Cierre
+    s.cierres = [completo27]
+    fireEvent.click(await screen.findByText('refrescar'))
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('estado=listo'))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=2026-11-27')
   })
 })

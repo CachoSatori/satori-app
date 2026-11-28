@@ -1,0 +1,38 @@
+// Aviso grande de fecha (incidente 27/28-nov): se va a cerrar o abrir con una fecha más nueva que un día que sigue
+// sin cerrar. Lo primario es volver al día pendiente; seguir con la otra fecha es un segundo botón. Solo presentación.
+import { fechaCorta } from './fechaPendiente'
+
+interface Props {
+  accion: 'cerrar' | 'abrir'
+  fecha: string
+  pendiente: string
+  onVolver: () => void
+  onSeguir: () => void
+}
+
+export default function AvisoFechaPendiente({ accion, fecha, pendiente, onVolver, onSeguir }: Props) {
+  const f = fechaCorta(fecha)
+  const p = fechaCorta(pendiente)
+  return (
+    <div className="cd-modal-overlay" onClick={onVolver}>
+      <div className="cd-modal" role="alertdialog" aria-modal="true" aria-labelledby="aviso-fecha-titulo"
+        data-testid="aviso-fecha-pendiente" onClick={e => e.stopPropagation()}
+        style={{ border: '2px solid var(--c-laca)' }}>
+        <div id="aviso-fecha-titulo" className="cd-modal-title" style={{ fontSize: '1.15rem', lineHeight: 1.35, color: 'var(--c-laca)' }}>
+          {accion === 'cerrar'
+            ? `Vas a cerrar el ${f}, pero el ${p} todavía no está cerrado. ¿Seguro?`
+            : `Vas a abrir la Caja Diaria del ${f}, pero el ${p} todavía no está cerrado. ¿Seguro?`}
+        </div>
+        <div style={{ fontSize: '0.86rem', margin: '0.5rem 0 1rem', lineHeight: 1.45 }}>
+          {accion === 'cerrar'
+            ? `Si el restaurante cerró pasada la medianoche, lo que estás cerrando es del ${p}: volvé a esa fecha.`
+            : `Si todavía es la noche del ${p} (pasada la medianoche), no abras otra caja: primero hacé el Cierre del día del ${p}.`}
+        </div>
+        <div className="cd-modal-actions">
+          <button type="button" className="tips-btn-ghost" onClick={onSeguir}>Sí, es el {f}</button>
+          <button type="button" className="cd-btn-green" autoFocus onClick={onVolver}>Volver al {p}</button>
+        </div>
+      </div>
+    </div>
+  )
+}

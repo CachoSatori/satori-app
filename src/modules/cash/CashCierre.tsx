@@ -41,10 +41,20 @@ import { useMovimientosSinReemplazados } from './useReemplazosAparato'
 import { MSG_FASE2_CON_REEMPLAZO, NOTA_REEMPLAZO, mensajeNoTerminable, reemplazosDelDia, revisarCambioEnBase, soltarReemplazo, type ReemplazoPendiente } from './reemplazoPago'
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
+import AvisoFechaPendiente from './AvisoFechaPendiente'
+import { fechaCorta, fechaInicialCierre, pideConfirmarFecha } from './fechaPendiente'
 
 const fi2 = (n: number | undefined) => fi(n ?? 0)
 
-interface Props { onRefresh: () => void; openSession?: CashSession | null; fechaInicial?: string }
+interface Props {
+  onRefresh: () => void
+  openSession?: CashSession | null
+  fechaInicial?: string
+  /** (28-nov) Día más viejo sin cierre completo del local; null = ninguno; undefined = todavía no se sabe. */
+  diaPendiente?: string | null
+  /** (28-nov) «Cerrar el turno ahora»: lleva a la Caja Diaria, al cierre del turno abierto (solo navegación). */
+  onIrACerrarTurno?: () => void
+}
 
 function N(v: number | ''): number { return Number(v) || 0 }
 
@@ -100,7 +110,7 @@ export function puedeCerrarVentas(crc: number | '', usd: number | '', confirmado
   return estado === 'ok' || (estado === 'cero' && confirmadoCero)
 }
 
-export default function CashCierre({ onRefresh, openSession, fechaInicial }: Props) {
+export default function CashCierre({ onRefresh, openSession, fechaInicial, diaPendiente, onIrACerrarTurno }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
   const today       = todayStr()
@@ -113,8 +123,30 @@ export default function CashCierre({ onRefresh, openSession, fechaInicial }: Pro
   const [saving,   setSaving]   = useState(false)
   const [error,    setError]    = useState<string | null>(null)
   const [msg,      setMsg]      = useState<string | null>(null)
-  // Fecha inicial: hoy, o el día que se eligió en la alerta de días sin cierre.
-  const [fecha,    setFecha]    = useState(fechaInicial && fechaInicial <= today ? fechaInicial : today)
+  // Fecha inicial: el día que se eligió en la alerta; si no, el día más viejo sin cierre completo (incidente
+  // 27/28-nov: pasada la medianoche el calendario ya dice «mañana»); si no hay ninguno, hoy (CR).
+  const [fecha,    setFecha]    = useState(() => fechaInicialCierre({ hoy: today, pedida: fechaInicial, pendiente: diaPendiente }))
+  // Si el pendiente llega después de montar (los cierres cargan aparte), se aplica UNA vez y solo si nadie tocó la fecha.
+  const fechaTocada = useRef(!!fechaInicial)
+  const pendienteAplicado = useRef(diaPendiente !== undefined)
+  useEffect(() => {
+    if (pendienteAplicado.current || diaPendiente === undefined) return
+    pendienteAplicado.current = true
+    if (!fechaTocada.current && diaPendiente) setFecha(fechaInicialCierre({ hoy: today, pendiente: diaPendiente }))
+  }, [diaPendiente, today])
+  // Aviso de fecha: elegir o sellar una fecha MÁS NUEVA que el día pendiente pide confirmar. «Sí» vale para esa fecha.
+  const fechaConfirmada = useRef<string | null>(null)
+  const [avisoFecha, setAvisoFecha] = useState<{ seguir: (() => void) | null } | null>(null)
+  const elegirFecha = (f: string) => {
+    fechaTocada.current = true
+    setFecha(f)
+    if (pideConfirmarFecha(f, diaPendiente) && fechaConfirmada.current !== f) setAvisoFecha({ seguir: null })
+  }
+  /** Corre `accion` (sellar) solo si la fecha está bien o ya se confirmó; si no, primero el aviso. */
+  const conFechaConfirmada = (accion: () => void) => {
+    if (pideConfirmarFecha(fecha, diaPendiente) && fechaConfirmada.current !== fecha) { setAvisoFecha({ seguir: accion }); return }
+    accion()
+  }
   // Id del intento de cierre (Fase 2) en curso: se reusa en los reintentos del MISMO cierre y se
   // descarta al confirmar bien o al cambiar de fecha (mig 071, idempotencia en la base).
   const cierreOpId = useRef<string | null>(null)
@@ -698,8 +730,8 @@ export default function CashCierre({ onRefresh, openSession, fechaInicial }: Pro
               <IconArrowBackUp {...PROPS_ICONO} size={16} />Deshacer cierre
             </button>
           )}
-          <input type="date" value={fecha} max={today}
-            onChange={e => setFecha(e.target.value)}
+          <input type="date" value={fecha} max={today} aria-label="Fecha del cierre"
+            onChange={e => elegirFecha(e.target.value)}
             className="cierre-input"
             style={{ color:'var(--c-oro-texto)', padding:'5px 10px', fontSize:'0.82rem' }} />
         </div>
@@ -707,8 +739,18 @@ export default function CashCierre({ onRefresh, openSession, fechaInicial }: Pro
 
       {turnoAbierto && (
         <div className="cd-warn" style={{ marginBottom:'1rem' }}>
-          ℹ Hay un turno de caja abierto{openSession?.cajero_name ? ` (${openSession.cajero_name})` : ''}. Podés sellar el <strong>Mediodía (Fase 1)</strong> igual.
+          ℹ Hay un turno de caja abierto{openSession?.session_date ? ` del ${fechaCorta(openSession.session_date)}` : ''}{openSession?.cajero_name ? ` (${openSession.cajero_name})` : ''}. Podés sellar el <strong>Mediodía (Fase 1)</strong> igual.
           Para cerrar la <strong>Noche (Fase 2)</strong> sí hay que cerrar antes el turno en <strong>Caja Diaria</strong>.
+          {openSession?.session_date && openSession.session_date !== fecha && (
+            <> Ojo: ese turno es del <strong>{fechaCorta(openSession.session_date)}</strong> y estás en el cierre del <strong>{fechaCorta(fecha)}</strong>.</>
+          )}
+          {onIrACerrarTurno && (
+            <div style={{ marginTop: '0.5rem' }}>
+              <button type="button" className="cd-btn-green" style={{ width: 'auto', padding: '0.45rem 0.9rem' }} onClick={onIrACerrarTurno}>
+                Cerrar el turno ahora →
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -863,7 +905,7 @@ export default function CashCierre({ onRefresh, openSession, fechaInicial }: Pro
               )}
               {/* Sin `turnoAbierto` en el disabled: la Fase 1 se sella con la caja operando. */}
               <button
-                onClick={handleConfirmParcial}
+                onClick={() => conFechaConfirmada(() => { void handleConfirmParcial() })}
                 disabled={saving || (ventasMCeroReal && !confirmVentasCeroM)
                   || (postCorte && ventaSospechosaDeSerNeta(N(vmCRC), propinasPagadasDia) && !confirmVentaBrutaM)}
                 className="cierre-btn gold" style={{ marginTop:'0.75rem' }}>
@@ -1198,7 +1240,7 @@ export default function CashCierre({ onRefresh, openSession, fechaInicial }: Pro
               </Section>
 
               <button
-                onClick={pedirCierre}
+                onClick={() => conFechaConfirmada(pedirCierre)}
                 disabled={saving || turnoAbierto || ventasNVacias || (ventasNCeroReal && !confirmVentasCeroN)
                   || (postCorte && ventaSospechosaDeSerNeta(N(vnCRC), propinasPagadasDia) && !confirmVentaBrutaN)
                   || totalContadoCRC === 0 || (requiresAjuste && recuentoResuelto && !ajusteMotivo.trim()) || faltaResumen
@@ -1355,6 +1397,13 @@ export default function CashCierre({ onRefresh, openSession, fechaInicial }: Pro
             </div>
           </div>
         </div>
+      )}
+
+      {/* (28-nov) Aviso de fecha: «Volver» es lo primario; «Sí» vale para esta fecha y sigue con lo que se pidió. */}
+      {avisoFecha && diaPendiente && (
+        <AvisoFechaPendiente accion="cerrar" fecha={fecha} pendiente={diaPendiente}
+          onVolver={() => { fechaTocada.current = true; setFecha(diaPendiente); setAvisoFecha(null) }}
+          onSeguir={() => { fechaConfirmada.current = fecha; const seguir = avisoFecha.seguir; setAvisoFecha(null); seguir?.() }} />
       )}
 
     </div>

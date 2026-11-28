@@ -62,6 +62,27 @@ export function pideConfirmarFecha(fecha: string, pendiente: string | null | und
   return !!pendiente && !!fecha && fecha > pendiente
 }
 
+/** Estado de la lectura de los cierres del local: hasta saber el pendiente no se muestra ni se sella nada (#390 I1/I2). */
+export type EstadoPendiente = 'cargando' | 'listo' | 'error'
+
+const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * (28-nov, pedido del dueño) La fecha en que se está trabajando el Cierre del día, guardada en la URL
+ * (`?fecha=AAAA-MM-DD&local=<local>`) para que un refresco, un sellado o volver de la Caja Diaria la mantengan.
+ * Solo vale si es del MISMO local y no es futura; si no, null (arranca como siempre: pendiente u hoy).
+ */
+export function fechaDeTrabajo(params: URLSearchParams, local: string, hoy: string): string | null {
+  const f = params.get('fecha')
+  if (!f || !ISO_DIA.test(f) || f > hoy) return null
+  return params.get('local') === local ? f : null
+}
+
+/** Clave de un «Sí, es el <fecha>» ya dado con <pendiente> sin cerrar: vale para ese par en la sesión. */
+export function claveConfirmacion(pendiente: string, fecha: string): string {
+  return `${pendiente}>${fecha}`
+}
+
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic']
 
 /** «2026-11-27» → «27-nov». Texto puro (sin Date: no depende de la zona del aparato). */

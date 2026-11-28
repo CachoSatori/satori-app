@@ -5,7 +5,7 @@ import type { CashCierreDia, CashMovement, CashSession } from '../../shared/type
 import { todayCR } from '../../shared/utils'
 import { conRelojCR, RELOJES_CR } from '../../test/relojCR.testutil'
 import {
-  alertaDelLocal, diaPendienteDeCierre, fechaCorta, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
+  alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaCorta, fechaDeTrabajo, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
 } from './fechaPendiente'
 
 const CORTE = '2026-07-22'
@@ -97,5 +97,43 @@ describe('fechaInicialCierre · pideConfirmarFecha · fechaCorta', () => {
     expect(fechaCorta('2027-01-01')).toBe('1-ene')
     expect(fechaCorta('2026-09-05')).toBe('5-set')
     expect(fechaCorta('raro')).toBe('raro')
+  })
+})
+
+// (#390, Menor 4) Bordes de medianoche en CR (UTC-6): 23:59 del 27 = 05:59Z del 28; 00:00 del 28 = 06:00Z.
+describe.each([
+  { iso: '2026-11-28T05:59:00Z', hoy: '2026-11-27', caso: '23:59 CR del 27 (en UTC ya es el 28)', pendiente: null, inicial: '2026-11-27' },
+  { iso: '2026-11-28T06:00:00Z', hoy: '2026-11-28', caso: '00:00 CR del 28', pendiente: '2026-11-27', inicial: '2026-11-27' },
+  { iso: '2026-11-28T06:30:00Z', hoy: '2026-11-28', caso: '00:30 CR del 28', pendiente: '2026-11-27', inicial: '2026-11-27' },
+])('medianoche · $caso', reloj => {
+  conRelojCR(reloj)
+  it('el 27 con plata y sin cerrar: pendiente solo cuando el 27 ya es «ayer» en CR', () => {
+    const hoy = todayCR()
+    expect(hoy).toBe(reloj.hoy)
+    const alerta = alertaDelLocal({ hoy, local: 'santa-teresa', corte: CORTE,
+      sessions: [ses('s27', '2026-11-27')], movements: [mov('s27')], cierres: [] })
+    const pendiente = diaPendienteDeCierre(alerta)
+    expect(pendiente).toBe(reloj.pendiente)
+    expect(fechaInicialCierre({ hoy, pendiente })).toBe(reloj.inicial)
+    // Elegir el 28 a las 23:59 del 27 no es posible (futuro); desde las 00:00 pide confirmar.
+    expect(pideConfirmarFecha('2026-11-28', pendiente)).toBe(reloj.pendiente !== null)
+  })
+})
+
+describe('fechaDeTrabajo (URL, por local) · claveConfirmacion', () => {
+  const p = (q: string) => new URLSearchParams(q)
+  it('vale la del mismo local y no futura', () => {
+    expect(fechaDeTrabajo(p('fecha=2026-11-27&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBe('2026-11-27')
+    expect(fechaDeTrabajo(p('fecha=2026-11-28&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBe('2026-11-28')
+  })
+  it('otro local, sin local, futura o mal escrita → null', () => {
+    expect(fechaDeTrabajo(p('fecha=2026-11-27&local=nosara'), 'santa-teresa', '2026-11-28')).toBeNull()
+    expect(fechaDeTrabajo(p('fecha=2026-11-27'), 'santa-teresa', '2026-11-28')).toBeNull()
+    expect(fechaDeTrabajo(p('fecha=2026-11-29&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBeNull()
+    expect(fechaDeTrabajo(p('fecha=27-11-2026&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBeNull()
+  })
+  it('la confirmación es por par pendiente/fecha', () => {
+    expect(claveConfirmacion('2026-11-27', '2026-11-28')).toBe('2026-11-27>2026-11-28')
+    expect(claveConfirmacion('2026-11-26', '2026-11-28')).not.toBe(claveConfirmacion('2026-11-27', '2026-11-28'))
   })
 })

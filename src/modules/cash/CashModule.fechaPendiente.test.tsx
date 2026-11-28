@@ -12,33 +12,39 @@ const s = vi.hoisted(() => ({
   sessions: [] as unknown[],
   movements: [] as unknown[],
   cierres: [] as unknown[],
+  // (#390) Lecturas de cierres controlables: cada llamada pide la siguiente respuesta de la cola (o la lista fija).
+  colaCierres: [] as Array<() => Promise<unknown[]>>,
+  falla: false,
 }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: s.role, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/hooks/useRealtimeRefetch', () => ({ useRealtimeRefetch: () => {} }))
 vi.mock('../../shared/api/cash', () => ({
-  getOpenCashSession: async () => null,
+  getOpenCashSession: async () => { if (s.falla) throw new Error('sin conexión'); return null },
   getCashSessions: async () => s.sessions,
   getAllCashMovements: async () => s.movements,
   getSuppliers: async () => [],
   getSupplierCredits: async () => [],
   getCreditApplications: async () => [],
-  getCierresDia: async () => s.cierres,
+  getCierresDia: () => (s.colaCierres.shift() ?? (async () => s.cierres))(),
 }))
 vi.mock('../../shared/api/jornadasConVentas', () => ({ getJornadasConVentas: async () => [] }))
 vi.mock('./useReemplazosAparato', () => ({ useMovimientosSinReemplazados: (m: unknown[]) => ({ cuenta: m, abiertos: [], estados: {} }) }))
 vi.mock('./CashTurno', () => ({
-  default: (p: { diaPendiente?: string | null; irAlCierre?: boolean; onIrACierre?: (f: string) => void }) => (
+  default: (p: { diaPendiente?: string | null; irAlCierre?: boolean; pendienteCargando?: boolean; onIrACierre?: (f: string) => void; onSessionClose: () => void }) => (
     <div>
-      <p>pantalla turno · pendiente={String(p.diaPendiente)} · irAlCierre={String(!!p.irAlCierre)}</p>
+      <p>pantalla turno · pendiente={String(p.diaPendiente)} · irAlCierre={String(!!p.irAlCierre)} · cargando={String(!!p.pendienteCargando)}</p>
       <button onClick={() => p.onIrACierre?.('2026-11-27')}>volver al pendiente</button>
+      <button onClick={() => p.onSessionClose()}>cerrar el turno</button>
     </div>
   ),
 }))
 vi.mock('./CashCierre', () => ({
-  default: (p: { diaPendiente?: string | null; fechaInicial?: string; onIrACerrarTurno?: () => void }) => (
+  default: (p: { diaPendiente?: string | null; fechaInicial?: string; estadoPendiente?: string; onIrACerrarTurno?: () => void; onRefresh: () => void; onFechaCambia?: (f: string) => void }) => (
     <div>
-      <p>pantalla cierre · pendiente={String(p.diaPendiente)} · inicial={String(p.fechaInicial)}</p>
+      <p>pantalla cierre · pendiente={String(p.diaPendiente)} · inicial={String(p.fechaInicial)} · estado={String(p.estadoPendiente)}</p>
       <button onClick={p.onIrACerrarTurno}>cerrar turno ahora</button>
+      <button onClick={p.onRefresh}>refrescar</button>
+      <button onClick={() => p.onFechaCambia?.('2026-11-28')}>trabajar en el 28</button>
     </div>
   ),
 }))
@@ -60,7 +66,17 @@ beforeEach(() => {
   s.sessions = [{ id: 's27', session_date: '2026-11-27', status: 'closed', cajero_name: 'C', location_id: 'santa-teresa' }]
   s.movements = [mov('m1', 's27', 'santa-teresa')]
   s.cierres = []
+  s.colaCierres = []
+  s.falla = false
 })
+
+/** Una lectura de cierres que queda en vuelo hasta `soltar`. */
+function enVuelo() {
+  let soltar: (v: unknown[]) => void = () => {}
+  const p = new Promise<unknown[]>(r => { soltar = r })
+  return { leer: () => p, soltar: (v: unknown[]) => soltar(v) }
+}
+const completo27 = { session_date: '2026-11-27', tipo: 'completo', location_id: 'santa-teresa' }
 
 describe('Caja · día pendiente y navegación (00:30 CR del 28-nov)', () => {
   conRelojCR({ iso: '2026-11-28T06:30:00Z', hoy: '2026-11-28' })
@@ -95,5 +111,68 @@ describe('Caja · día pendiente y navegación (00:30 CR del 28-nov)', () => {
     montar('/caja')
     fireEvent.click(await screen.findByText('volver al pendiente'))
     expect(await screen.findByText(/pantalla cierre .* inicial=2026-11-27/)).toBeTruthy()
+  })
+
+  it('(#390 I1) mientras cargan los cierres: el Cierre recibe «cargando» (sin fecha) y la apertura espera', async () => {
+    const lectura = enVuelo()
+    s.colaCierres = [lectura.leer]
+    montar()
+    expect(await screen.findByText(/estado=cargando/)).toBeTruthy()
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=undefined')
+    expect(screen.queryByText(/sin cierre completo/)).toBeNull()   // la alerta no sale con la lista vacía
+    lectura.soltar([])
+    expect(await screen.findByText(/estado=listo/)).toBeTruthy()
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=2026-11-27')
+  })
+
+  it('(#390 I1) dos cargas en paralelo: la vieja que llega tarde no pisa la nueva', async () => {
+    const vieja = enVuelo(), nueva = enVuelo()
+    s.colaCierres = [vieja.leer, nueva.leer]
+    montar()
+    fireEvent.click(await screen.findByText('refrescar'))   // 2.ª carga mientras la 1.ª sigue en vuelo
+    await waitFor(() => expect(s.colaCierres.length).toBe(0))
+    nueva.soltar([completo27])   // la nueva: el 27 ya tiene completo
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null'))
+    vieja.soltar([])             // la vieja, sin cierres, llega última
+    await new Promise(r => setTimeout(r, 30))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null · inicial')
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('estado=listo')
+  })
+
+  it('(#390 I3) si getCierresDia falla: pendiente null (desconocido) y estado error, nunca «lista vacía»', async () => {
+    s.colaCierres = [async () => { throw new Error('red') }]
+    montar()
+    expect(await screen.findByText(/estado=error/)).toBeTruthy()
+    // Con lista vacía el 27 (plata movida, sin cierre) saldría pendiente; desconocido = null.
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null')
+    fireEvent.click(screen.getByText('Caja Diaria'))   // la apertura no avisa ni espera: el día de apertura sigue fijo en hoy
+    expect(await screen.findByText(/pantalla turno · pendiente=null .* cargando=false/)).toBeTruthy()
+  })
+
+  it('(#390 I2) offline (falla la carga entera): estado error, no «cargando» para siempre', async () => {
+    s.falla = true
+    montar()
+    expect(await screen.findByText(/estado=error/)).toBeTruthy()
+  })
+
+  it('(pedido del dueño) la fecha de trabajo sigue tras el refresco que desmonta la pestaña', async () => {
+    s.cierres = []
+    montar()
+    fireEvent.click(await screen.findByText('trabajar en el 28'))
+    fireEvent.click(screen.getByText('refrescar'))           // loadAll normal: el spinner desmonta el Cierre
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=2026-11-28'))
+  })
+
+  it('(pedido del dueño) «Cerrar el turno ahora» → cerrar el turno → vuelve al Cierre en la MISMA fecha', async () => {
+    montar('/caja?vista=cierre&fecha=2026-11-27&local=santa-teresa')
+    expect(await screen.findByText(/inicial=2026-11-27/)).toBeTruthy()
+    fireEvent.click(screen.getByText('cerrar turno ahora'))
+    fireEvent.click(await screen.findByText('cerrar el turno'))
+    expect(await screen.findByText(/pantalla cierre .* inicial=2026-11-27/)).toBeTruthy()
+  })
+
+  it('(pedido del dueño) la fecha guardada es por local: la de otro local no se usa', async () => {
+    montar('/caja?vista=cierre&fecha=2026-11-26&local=nosara')
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=undefined'))
   })
 })

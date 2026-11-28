@@ -22,6 +22,14 @@ vi.mock('../../shared/api/cash', () => ({
 vi.mock('../../shared/api/exchangeRate', () => ({ getCurrentRate: vi.fn(async () => 600) }))
 vi.mock('../../shared/api/tips', () => ({ getTipPayoutsSince: vi.fn(async () => []) }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: 'manager', full_name: 'Encargado Prueba' } }) }))
+// El hook de cambios de pago, mínimo: deja ver el `alResolver` de la PRIMERA vuelta (una función vieja que relee).
+const reemplazos = vi.hoisted(() => ({ primero: null as null | (() => void) }))
+vi.mock('./useReemplazosAparato', () => ({
+  useMovimientosSinReemplazados: (m: unknown[], o?: { alResolver?: () => void }) => {
+    if (!reemplazos.primero && o?.alResolver) reemplazos.primero = o.alResolver
+    return { cuenta: m, abiertos: [], estados: {} }
+  },
+}))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 
 import CashCierre from './CashCierre'
@@ -36,7 +44,7 @@ const sellarMediodia = async () => {
   fireEvent.click(btn)
 }
 
-beforeEach(() => { vi.clearAllMocks(); api.getCierresDia.mockResolvedValue([]) })
+beforeEach(() => { vi.clearAllMocks(); reemplazos.primero = null; api.getCierresDia.mockReset(); api.getCierresDia.mockResolvedValue([]) })
 
 describe('Cierre del día a las 00:30 CR del 28-nov', () => {
   conRelojCR({ iso: '2026-11-28T06:30:00Z', hoy: '2026-11-28' })
@@ -60,12 +68,86 @@ describe('Cierre del día a las 00:30 CR del 28-nov', () => {
     expect(api.saveCierreParcial.mock.calls[0][0]).toMatchObject({ session_date: '2026-11-28' })
   })
 
-  it('el pendiente que llega después de montar se aplica (una vez)', async () => {
-    const { rerender } = render(<CashCierre onRefresh={vi.fn()} diaPendiente={undefined} />)
+  it('(#390 I1/I2) mientras carga el pendiente: «Cargando…», sin fecha ni sellado; al saberlo abre directo en el 27', async () => {
+    const { rerender } = render(<CashCierre onRefresh={vi.fn()} estadoPendiente="cargando" />)
+    expect(screen.getByText('Cargando…')).toBeTruthy()
+    expect(screen.queryByLabelText('Fecha del cierre')).toBeNull()
+    expect(screen.queryByText(/Confirmar cierre mediodía/)).toBeNull()
+    expect(api.getCierresDia).not.toHaveBeenCalled()   // ni siquiera lee el día de «hoy»: no hay salto
+    rerender(<CashCierre onRefresh={vi.fn()} estadoPendiente="listo" diaPendiente="2026-11-27" />)
+    expect(((await cargado()) as HTMLInputElement).value).toBe('2026-11-27')
+    expect(api.getCierresDia).not.toHaveBeenCalledWith('2026-11-28')
+  })
+
+  it('(#390 I2) cierres ilegibles (offline): mensaje claro, nada que sellar, «Reintentar» recarga', async () => {
+    const onRefresh = vi.fn()
+    render(<CashCierre onRefresh={onRefresh} estadoPendiente="error" diaPendiente={null} />)
+    expect(screen.getByRole('alert').textContent).toContain('No se pudieron leer los cierres del local')
+    expect(screen.queryByLabelText('Fecha del cierre')).toBeNull()
+    expect(screen.queryByText(/Confirmar cierre/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('(#390 I1) la lectura vieja que llega tarde (28) no pisa la del día elegido (27)', async () => {
+    const parcial27 = {
+      id: 'c27', session_date: '2026-11-27', manager: 'Encargado Prueba', tipo: 'parcial_mediodia',
+      vm_crc: 0, vm_usd: 0, propinas_m_crc: 0, otros_m_crc: 0, ef_real_m_crc: 0,
+      vn_crc: 0, vn_usd: 0, propinas_n_crc: 0, otros_n_crc: 0, ef_real_n_crc: 0,
+      sep_diaria_crc: 0, sep_diaria_usd: 0, sep_registradora_crc: 0, sep_registradora_usd: 0,
+      remanente_crc: 0, remanente_usd: 0, diferencia_crc: 0, ajuste_tipo: '', ajuste_motivo: '',
+      notas: '', tipo_cambio: 600, created_at: '2026-11-27T20:00:00Z', updated_at: '2026-11-27T20:00:00Z',
+    }
+    let soltar27: (v: unknown[]) => void = () => {}
+    let lecturas27 = 0
+    api.getCierresDia.mockImplementation(((f?: string) => {
+      if (f !== '2026-11-27') return Promise.resolve([])
+      // La 1.ª lectura del 27 queda en vuelo; la 2.ª (más nueva) trae el Mediodía sellado.
+      return ++lecturas27 === 1 ? new Promise<unknown[]>(r => { soltar27 = r }) : Promise.resolve([parcial27])
+    }) as never)
+    render(<CashCierre onRefresh={vi.fn()} diaPendiente={null} />)   // todo cerrado → abre en hoy (28)
     await cargado()
-    expect(fechaInput().value).toBe('2026-11-28')
-    rerender(<CashCierre onRefresh={vi.fn()} diaPendiente="2026-11-27" />)
-    await waitFor(() => expect(fechaInput().value).toBe('2026-11-27'))
+    fireEvent.change(fechaInput(), { target: { value: '2026-11-27' } })   // más viejo: sin aviso
+    await waitFor(() => expect(lecturas27).toBe(1))
+    // Una función de una vuelta vieja (armada con la fecha 28) relee: tiene que leer el día en pantalla (27).
+    reemplazos.primero?.()
+    await waitFor(() => expect(document.querySelector('[data-fase="mediodia"]')?.className).toContain('ok'))
+    expect(lecturas27).toBe(2)
+    soltar27([])   // llega tarde la lectura VIEJA del 27 (sin Mediodía): se descarta
+    await new Promise(r => setTimeout(r, 30))
+    expect(fechaInput().value).toBe('2026-11-27')
+    expect(document.querySelector('[data-fase="mediodia"]')?.className).toContain('ok')
+    expect(screen.queryByText(/Confirmar cierre mediodía/)).toBeNull()
+  })
+
+  it('(pedido del dueño) la fecha de trabajo se avisa al módulo y, al remontar (refresco), sigue en esa fecha', async () => {
+    const fechas: string[] = []
+    const { unmount } = render(<CashCierre onRefresh={vi.fn()} diaPendiente="2026-11-27" onFechaCambia={f => fechas.push(f)} />)
+    await cargado()
+    expect(fechas.at(-1)).toBe('2026-11-27')
+    fireEvent.change(fechaInput(), { target: { value: '2026-11-28' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, es el 28-nov' }))
+    expect(fechas.at(-1)).toBe('2026-11-28')
+    unmount()   // el spinner de Caja desmonta la pestaña al refrescar
+    render(<CashCierre onRefresh={vi.fn()} diaPendiente="2026-11-27" fechaInicial={fechas.at(-1)} />)
+    expect(((await cargado()) as HTMLInputElement).value).toBe('2026-11-28')
+  })
+
+  it('(pedido del dueño) un «Sí» ya dado en la sesión no se vuelve a pedir tras el remontado; «Sí» se anota', async () => {
+    const anotar = vi.fn()
+    const { unmount } = render(<CashCierre onRefresh={vi.fn()} fechaInicial="2026-11-28" diaPendiente="2026-11-27" onConfirmarFecha={anotar} />)
+    await cargado()
+    await sellarMediodia()
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, es el 28-nov' }))
+    expect(anotar).toHaveBeenCalledWith('2026-11-27', '2026-11-28')
+    await waitFor(() => expect(api.saveCierreParcial).toHaveBeenCalledTimes(1))
+    unmount(); api.saveCierreParcial.mockClear()
+    render(<CashCierre onRefresh={vi.fn()} fechaInicial="2026-11-28" diaPendiente="2026-11-27" confirmadas={['2026-11-27>2026-11-28']} />)
+    await cargado()
+    await sellarMediodia()
+    await waitFor(() => expect(api.saveCierreParcial).toHaveBeenCalledTimes(1))
+    expect(api.saveCierreParcial.mock.calls[0][0]).toMatchObject({ session_date: '2026-11-28' })
+    expect(screen.queryByTestId('aviso-fecha-pendiente')).toBeNull()
   })
 
   it('elegir el 28 con el 27 pendiente → aviso grande; «Volver al 27-nov» vuelve al 27', async () => {

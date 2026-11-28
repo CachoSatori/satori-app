@@ -38,13 +38,13 @@ vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 import CashTurno from './CashTurno'
 const { createCashSession } = cashApi
 
-function renderApertura(diaPendiente: string | null) {
+function renderApertura(diaPendiente: string | null | undefined, pendienteCargando = false) {
   const onIrACierre = vi.fn()
   render(
     <CashTurno
       openSession={null} suppliers={[]} sessions={[]} sessionMovements={[]} allMovements={[]}
       onSessionOpen={vi.fn()} onSessionClose={vi.fn()} onMovAdded={vi.fn()} onError={vi.fn()} onRefresh={vi.fn()}
-      diaPendiente={diaPendiente} onIrACierre={onIrACierre}
+      diaPendiente={diaPendiente} pendienteCargando={pendienteCargando} onIrACierre={onIrACierre}
     />,
   )
   return { onIrACierre }
@@ -79,5 +79,14 @@ describe('Apertura a las 01:10 CR del 28-nov', () => {
     abrir()
     await waitFor(() => expect(createCashSession).toHaveBeenCalledTimes(1))
     expect(screen.queryByTestId('aviso-fecha-pendiente')).toBeNull()
+  })
+
+  it('(#390 I2) mientras no se sabe el pendiente, la apertura espera: «Cargando…» y no abre', async () => {
+    renderApertura(undefined, true)
+    const btn = screen.getByRole('button', { name: 'Cargando…' }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+    fireEvent.click(btn)
+    await new Promise(r => setTimeout(r, 20))
+    expect(createCashSession).not.toHaveBeenCalled()
   })
 })

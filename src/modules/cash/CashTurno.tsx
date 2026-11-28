@@ -48,6 +48,8 @@ interface Props {
   onRefresh:          () => void
   /** (28-nov) Día más viejo sin cierre completo del local; null/undefined = ninguno o todavía no se sabe. */
   diaPendiente?:      string | null
+  /** (#390 I2) Todavía no se sabe si queda un día sin cerrar: la apertura espera («Cargando…») para no abrir sin aviso. */
+  pendienteCargando?: boolean
   /** (28-nov) «Volver al <día>» del aviso de apertura: lleva al Cierre del día de esa fecha. */
   onIrACierre?:       (fecha: string) => void
   /** (28-nov) Llegó desde «Cerrar el turno ahora» del Cierre del día: llevar la vista al cierre del turno. */
@@ -91,7 +93,7 @@ interface PagoRow {
 export default function CashTurno({
   openSession, suppliers, sessions, sessionMovements: sessionMovementsBase, allMovements,
   onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh,
-  diaPendiente, onIrACierre, irAlCierre, onIrAlCierreHecho,
+  diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
 }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
@@ -984,9 +986,9 @@ export default function CashTurno({
                   if (diaPendiente && diaPendiente < apFecha && !aperturaConfirmada.current) { setAvisoApertura(true); return }
                   void handleApertura()
                 }}
-                disabled={saving || !apCajero}
+                disabled={saving || !apCajero || !!pendienteCargando}
               >
-                {saving ? 'Abriendo…' : '✓ CONFIRMAR APERTURA Y EMPEZAR EL DÍA'}
+                {saving ? 'Abriendo…' : pendienteCargando ? 'Cargando…' : '✓ CONFIRMAR APERTURA Y EMPEZAR EL DÍA'}
               </button>
             </>
           )}

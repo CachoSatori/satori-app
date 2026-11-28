@@ -74,8 +74,33 @@ const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/
  */
 export function fechaDeTrabajo(params: URLSearchParams, local: string, hoy: string): string | null {
   const f = params.get('fecha')
-  if (!f || !ISO_DIA.test(f) || f > hoy) return null
+  if (!f || !esDiaReal(f) || f > hoy) return null
   return params.get('local') === local ? f : null
+}
+
+/** «AAAA-MM-DD» que existe en el calendario (2026-02-30 no). Ida y vuelta por `Date.UTC`: no depende de la zona. */
+export function esDiaReal(f: string): boolean {
+  if (!ISO_DIA.test(f)) return false
+  const [y, m, d] = f.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d
+}
+
+/**
+ * (#390 ronda 2, I1) ¿La fecha guardada en la URL manda al abrir el Cierre? Solo si ese día NO tiene cierre completo
+ * del local, o si se trabajó en esta misma visita a Caja. Una fecha vieja ya cerrada (la tablet que queda en Caja de un
+ * día para otro) no le gana al pendiente: se abre en el pendiente o, si no hay, en hoy.
+ */
+export function fechaGuardadaVale(p: {
+  fecha: string | null
+  local: string
+  cierres: readonly CashCierreDia[]
+  deEstaVisita: ReadonlySet<string>
+}): string | null {
+  if (!p.fecha) return null
+  if (p.deEstaVisita.has(p.fecha)) return p.fecha
+  const completo = filasDelLocal(p.cierres, p.local).some(c => c.session_date === p.fecha && c.tipo === 'completo')
+  return completo ? null : p.fecha
 }
 
 /** Clave de un «Sí, es el <fecha>» ya dado con <pendiente> sin cerrar: vale para ese par en la sesión. */

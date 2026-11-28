@@ -14,7 +14,7 @@ import {
 import type { CashSession, CashMovement, Supplier, SupplierCredit, CreditApplication, CashCierreDia } from '../../shared/types/database'
 import { getJornadasConVentas } from '../../shared/api/jornadasConVentas'
 import { desdeVentanaVentas } from './diasSinCierre'
-import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, LOCAL_CAJA, type EstadoPendiente } from './fechaPendiente'
+import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, type EstadoPendiente } from './fechaPendiente'
 import AlertaDiasSinCierre from './AlertaDiasSinCierre'
 import { todayStr } from './cashUtils'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
@@ -110,7 +110,11 @@ export default function CashModule() {
     }, { replace: true })
   }, [setParams])
   const setTab = useCallback((t: Tab) => { setTabEstado(t); actualizarURL({ vista: t }) }, [actualizarURL])
-  const guardarFechaTrabajo = useCallback((f: string) => { actualizarURL({ fecha: f }) }, [actualizarURL])
+  // Fechas trabajadas en ESTA visita a Caja (se pierden al salir o con F5): esas mandan aunque ya estén cerradas.
+  const [deEstaVisita, setDeEstaVisita] = useState<ReadonlySet<string>>(() => new Set())
+  const anotarDeEstaVisita = useCallback((f: string) =>
+    setDeEstaVisita(prev => (prev.has(f) ? prev : new Set([...prev, f]))), [])
+  const guardarFechaTrabajo = useCallback((f: string) => { anotarDeEstaVisita(f); actualizarURL({ fecha: f }) }, [actualizarURL, anotarDeEstaVisita])
   // Al tocar un día de la alerta se REMONTA el Cierre en esa fecha (la clave cambia); al trabajar, no.
   const [saltoCierre, setSaltoCierre] = useState(0)
   // «Sí, es el <fecha>» ya dado (por par pendiente/fecha): sobrevive al remontado del Cierre en esta sesión.
@@ -189,8 +193,13 @@ export default function CashModule() {
   // null = ninguno O desconocido (error): la Caja Diaria no avisa; el Cierre, con 'error', no deja sellar.
   const diaPendiente: string | null | undefined = estadoPendiente === 'cargando' ? undefined
     : estadoPendiente === 'error' ? null : diaPendienteDeCierre(alertaLocal)
+  // (#390 ronda 2) La fecha guardada manda solo si ese día no está completo o se trabajó en esta visita.
+  const fechaInicialCierre = useMemo(
+    () => fechaGuardadaVale({ fecha: fechaTrabajo, local: LOCAL_CAJA, cierres, deEstaVisita }),
+    [fechaTrabajo, cierres, deEstaVisita])
   const irACierre = (f: string) => {
     volverAlCierre.current = false
+    anotarDeEstaVisita(f)
     setTabEstado('cierre'); actualizarURL({ vista: 'cierre', fecha: f }); setSaltoCierre(n => n + 1)
   }
 
@@ -293,7 +302,7 @@ export default function CashModule() {
           />
         )}
         {tab === 'cierre' && (
-          <CashCierre key={saltoCierre} fechaInicial={fechaTrabajo ?? undefined} onRefresh={loadAll} openSession={openSession}
+          <CashCierre key={saltoCierre} fechaInicial={fechaInicialCierre ?? undefined} onRefresh={loadAll} openSession={openSession}
             diaPendiente={diaPendiente} estadoPendiente={estadoPendiente}
             onFechaCambia={guardarFechaTrabajo}
             confirmadas={confirmadas}

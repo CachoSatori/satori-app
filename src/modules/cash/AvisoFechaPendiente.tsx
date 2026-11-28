@@ -31,7 +31,7 @@ export default function AvisoFechaPendiente({ accion, fecha, pendiente, onVolver
         {/* (#390, Menor 6) La salida de un día viejo: el aviso sale mientras ese día siga sin cierre completo. */}
         <div style={{ fontSize: '0.8rem', margin: '-0.5rem 0 1rem', lineHeight: 1.4, color: 'var(--c-gris)' }}>
           Este aviso sale mientras el {p} no tenga el cierre completo. Para que no salga más, hacé el Cierre del día del {p}
-          (lo encontrás en la alerta de días sin cierre). Si elegís seguir, no se vuelve a preguntar por el {f} en esta sesión.
+          (lo encontrás en la alerta de días sin cierre). Si elegís seguir, no se vuelve a preguntar por el {f} mientras sigas en Caja (al salir de Caja o recargar, vuelve a preguntar).
         </div>
         <div className="cd-modal-actions">
           <button type="button" className="tips-btn-ghost" style={{ whiteSpace: 'nowrap' }} onClick={onSeguir}>Sí, es el {f}</button>

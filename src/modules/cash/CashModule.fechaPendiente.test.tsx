@@ -15,11 +15,13 @@ const s = vi.hoisted(() => ({
   // (#390) Lecturas de cierres controlables: cada llamada pide la siguiente respuesta de la cola (o la lista fija).
   colaCierres: [] as Array<() => Promise<unknown[]>>,
   falla: false,
+  colaOpen: [] as Array<() => Promise<unknown>>,
+  rt: null as null | (() => void),
 }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: s.role, full_name: 'Prueba' } }) }))
-vi.mock('../../shared/hooks/useRealtimeRefetch', () => ({ useRealtimeRefetch: () => {} }))
+vi.mock('../../shared/hooks/useRealtimeRefetch', () => ({ useRealtimeRefetch: (_c: string, _t: string[], cb: () => void) => { s.rt = cb } }))
 vi.mock('../../shared/api/cash', () => ({
-  getOpenCashSession: async () => { if (s.falla) throw new Error('sin conexión'); return null },
+  getOpenCashSession: async () => { if (s.falla) throw new Error('sin conexión'); const f = s.colaOpen.shift(); return f ? f() : null },
   getCashSessions: async () => s.sessions,
   getAllCashMovements: async () => s.movements,
   getSuppliers: async () => [],
@@ -39,9 +41,10 @@ vi.mock('./CashTurno', () => ({
   ),
 }))
 vi.mock('./CashCierre', () => ({
-  default: (p: { diaPendiente?: string | null; fechaInicial?: string; estadoPendiente?: string; onIrACerrarTurno?: () => void; onRefresh: () => void; onFechaCambia?: (f: string) => void }) => (
+  default: (p: { diaPendiente?: string | null; fechaInicial?: string; estadoPendiente?: string; openSession?: { id: string } | null; onIrACerrarTurno?: () => void; onRefresh: () => void; onFechaCambia?: (f: string) => void }) => (
     <div>
-      <p>pantalla cierre · pendiente={String(p.diaPendiente)} · inicial={String(p.fechaInicial)} · estado={String(p.estadoPendiente)}</p>
+      <p>pantalla cierre · pendiente={String(p.diaPendiente)} · inicial={String(p.fechaInicial)} · estado={String(p.estadoPendiente)} · turno={String(p.openSession?.id ?? null)}</p>
+      <button onClick={() => p.onFechaCambia?.('2026-11-27')}>trabajar en el 27</button>
       <button onClick={p.onIrACerrarTurno}>cerrar turno ahora</button>
       <button onClick={p.onRefresh}>refrescar</button>
       <button onClick={() => p.onFechaCambia?.('2026-11-28')}>trabajar en el 28</button>
@@ -68,6 +71,8 @@ beforeEach(() => {
   s.cierres = []
   s.colaCierres = []
   s.falla = false
+  s.colaOpen = []
+  s.rt = null
 })
 
 /** Una lectura de cierres que queda en vuelo hasta `soltar`. */
@@ -174,5 +179,42 @@ describe('Caja · día pendiente y navegación (00:30 CR del 28-nov)', () => {
   it('(pedido del dueño) la fecha guardada es por local: la de otro local no se usa', async () => {
     montar('/caja?vista=cierre&fecha=2026-11-26&local=nosara')
     await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=undefined'))
+  })
+
+  it('(#390 r2 I1) una fecha guardada ya CERRADA no le gana al pendiente (26 completo, 27 pendiente → 27)', async () => {
+    s.cierres = [{ session_date: '2026-11-26', tipo: 'completo', location_id: 'santa-teresa' }]
+    montar('/caja?vista=cierre&fecha=2026-11-26&local=santa-teresa')
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('estado=listo'))
+    const t = screen.getByText(/pantalla cierre/).textContent
+    expect(t).toContain('pendiente=2026-11-27')
+    expect(t).toContain('inicial=undefined')   // → el Cierre abre en el pendiente, no en el 26
+  })
+
+  it('(#390 r2 I1) una fecha guardada ya cerrada sin pendiente → tampoco manda (abre en hoy)', async () => {
+    s.cierres = [completo27]
+    montar('/caja?vista=cierre&fecha=2026-11-27&local=santa-teresa')
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null'))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=undefined')
+  })
+
+  it('(#390 r2 I1) la fecha trabajada en ESTA visita sigue aunque se cierre (sellar la Noche y refrescar)', async () => {
+    montar()
+    fireEvent.click(await screen.findByText('trabajar en el 27'))
+    s.cierres = [completo27]                              // se selló la Noche del 27
+    fireEvent.click(screen.getByText('refrescar'))
+    await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null'))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('inicial=2026-11-27')
+  })
+
+  it('(#390 r2 Menor 3) la carga vieja (turno abierto viejo) que llega última no pisa la nueva', async () => {
+    let soltarVieja: (v: unknown) => void = () => {}
+    s.colaOpen = [() => new Promise(r => { soltarVieja = r }), async () => null]
+    montar()
+    await waitFor(() => expect(s.rt).not.toBeNull())
+    s.rt?.()   // tiempo real: carga silenciosa más nueva, sin turno abierto
+    expect(await screen.findByText(/estado=listo .* turno=null/)).toBeTruthy()
+    soltarVieja({ id: 'viejo', session_date: '2026-11-27', status: 'open' })
+    await new Promise(r => setTimeout(r, 30))
+    expect(screen.getByText(/pantalla cierre/).textContent).toContain('turno=null')
   })
 })

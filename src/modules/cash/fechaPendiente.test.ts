@@ -5,7 +5,7 @@ import type { CashCierreDia, CashMovement, CashSession } from '../../shared/type
 import { todayCR } from '../../shared/utils'
 import { conRelojCR, RELOJES_CR } from '../../test/relojCR.testutil'
 import {
-  alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaCorta, fechaDeTrabajo, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
+  alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, esDiaReal, fechaCorta, fechaDeTrabajo, fechaGuardadaVale, fechaInicialCierre, filasDelLocal, pideConfirmarFecha,
 } from './fechaPendiente'
 
 const CORTE = '2026-07-22'
@@ -131,6 +131,25 @@ describe('fechaDeTrabajo (URL, por local) · claveConfirmacion', () => {
     expect(fechaDeTrabajo(p('fecha=2026-11-27'), 'santa-teresa', '2026-11-28')).toBeNull()
     expect(fechaDeTrabajo(p('fecha=2026-11-29&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBeNull()
     expect(fechaDeTrabajo(p('fecha=27-11-2026&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBeNull()
+    // (#390 r2 Menor 2) Fechas que no existen en el calendario.
+    expect(fechaDeTrabajo(p('fecha=2026-02-30&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBeNull()
+    expect(fechaDeTrabajo(p('fecha=2026-11-31&local=santa-teresa'), 'santa-teresa', '2026-11-28')).toBeNull()
+  })
+  it('esDiaReal: bisiestos y meses cortos', () => {
+    expect(esDiaReal('2028-02-29')).toBe(true)
+    expect(esDiaReal('2026-02-29')).toBe(false)
+    expect(esDiaReal('2026-04-31')).toBe(false)
+    expect(esDiaReal('2026-13-01')).toBe(false)
+    expect(esDiaReal('2026-11-30')).toBe(true)
+  })
+  it('(#390 r2 I1) la fecha guardada vale si NO está completa o si es de esta visita', () => {
+    const cierres = [cierre('2026-11-27'), cierre('2026-11-29', 'parcial_mediodia'), cierre('2026-11-26', 'completo', 'nosara')]
+    const base = { local: 'santa-teresa', cierres, deEstaVisita: new Set<string>() }
+    expect(fechaGuardadaVale({ ...base, fecha: '2026-11-27' })).toBeNull()                    // completa → no manda
+    expect(fechaGuardadaVale({ ...base, fecha: '2026-11-29' })).toBe('2026-11-29')            // solo Mediodía → manda
+    expect(fechaGuardadaVale({ ...base, fecha: '2026-11-26' })).toBe('2026-11-26')            // completa en OTRO local
+    expect(fechaGuardadaVale({ ...base, fecha: '2026-11-27', deEstaVisita: new Set(['2026-11-27']) })).toBe('2026-11-27')
+    expect(fechaGuardadaVale({ ...base, fecha: null })).toBeNull()
   })
   it('la confirmación es por par pendiente/fecha', () => {
     expect(claveConfirmacion('2026-11-27', '2026-11-28')).toBe('2026-11-27>2026-11-28')

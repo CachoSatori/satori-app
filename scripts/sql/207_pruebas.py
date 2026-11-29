@@ -4,7 +4,7 @@ Arma y corre scripts/sql/207_pruebas.sql (compras F2, cruce factura electrónica
 con la 207 (rota a propósito con --mutar), su vuelta atrás y la 207 como texto, todo en una transacción que termina en
 ROLLBACK.
 
-  python3 scripts/sql/207_pruebas.py --armar [--local] [--mutar X]          # imprime el SQL armado (psql)
+  python3 scripts/sql/207_pruebas.py --armar [--local] [--mutar X] [--compacto]  # imprime el SQL armado (psql)
   python3 scripts/sql/207_pruebas.py --armar --staging                      # UN bloque DO: el resultado sale como ERROR JSON
   python3 scripts/sql/207_pruebas.py --armar --staging-aplicada             # ídem, para una base que YA tiene la 207
   python3 scripts/sql/207_pruebas.py --psql "<conexión>" [--local] [--mutar todas | X]   # corre con psql y dice si muerde
@@ -12,6 +12,7 @@ ROLLBACK.
 
 --local: suma scripts/sql/203_preludio_local.sql (privilegios por defecto como Supabase) para un Postgres 16 armado con
   `PGHOST=/tmp PGPORT=5499 PGUSER=pgv bash scripts/sql/local_armar_base.sh <base>`.
+--compacto: el SQL armado completo, compactado con sql_compacto (R37: respeta los cuerpos; lo cuida compacto.test.ts).
 --staging: para pegar en el SQL Editor de staging o en el conector (que no confirma escrituras): sin begin/rollback; todo
   va en `do $bat207$ … $bat207$` y termina con `raise exception` cuyo texto es el JSON {"ok", "fallas", "fallaron"}. El
   error deshace TODO (no queda nada en staging). Compactado con sql_compacto (R37: respeta los cuerpos).
@@ -191,7 +192,8 @@ def main(argv: list[str]) -> int:
             print(k, '→', ', '.join(sorted(caen)))
         return 0
     if '--armar' in argv:
-        print(armar(None if mutar == 'todas' else mutar, local, '--staging' in argv, '--staging-aplicada' in argv))
+        sql = armar(None if mutar == 'todas' else mutar, local, '--staging' in argv, '--staging-aplicada' in argv)
+        print(compactar(sql) if '--compacto' in argv and '--staging' not in argv and '--staging-aplicada' not in argv else sql)
         return 0
     if '--psql' not in argv:
         print(__doc__)

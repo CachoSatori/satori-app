@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useAuth } from '../../shared/hooks/useAuth'
+import AvisoFechaPendiente from './AvisoFechaPendiente'
 import { useManagerOverride, type ManagerAuth } from '../../shared/ManagerOverride'
 import type { CashSession, CashMovement, Supplier, MovementType } from '../../shared/types/database'
 import {
@@ -45,6 +46,15 @@ interface Props {
   onMovAdded:         (m: CashMovement) => void
   onError:            (msg: string) => void
   onRefresh:          () => void
+  /** (28-nov) Día más viejo sin cierre completo del local; null/undefined = ninguno o todavía no se sabe. */
+  diaPendiente?:      string | null
+  /** (#390 I2) Todavía no se sabe si queda un día sin cerrar: la apertura espera («Cargando…») para no abrir sin aviso. */
+  pendienteCargando?: boolean
+  /** (28-nov) «Volver al <día>» del aviso de apertura: lleva al Cierre del día de esa fecha. */
+  onIrACierre?:       (fecha: string) => void
+  /** (28-nov) Llegó desde «Cerrar el turno ahora» del Cierre del día: llevar la vista al cierre del turno. */
+  irAlCierre?:        boolean
+  onIrAlCierreHecho?: () => void
 }
 
 // Unificación Bandeja↔Caja (040-043): el pago a proveedor en Caja Diaria ES mercadería por
@@ -83,6 +93,7 @@ interface PagoRow {
 export default function CashTurno({
   openSession, suppliers, sessions, sessionMovements: sessionMovementsBase, allMovements,
   onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh,
+  diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
 }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
@@ -100,6 +111,20 @@ export default function CashTurno({
   const yaExisteDia  = !!sesionDelDia   // abierta → se continúa (es openSession); cerrada → bloquear
 
   const [view, setView] = useState<ViewState>(openSession ? 'turno' : 'apertura')
+  // (28-nov) Apertura con un día anterior sin cerrar (incidente 27/28-nov: a la 01:10 se abrió la caja del 28 con el
+  // 27 sin cerrar). La fecha sigue fija en hoy (Ítem 4); lo que se agrega es el aviso antes de abrir.
+  const [avisoApertura, setAvisoApertura] = useState(false)
+  const aperturaConfirmada = useRef(false)
+  // «Cerrar el turno ahora» (desde el Cierre del día): llevar la vista a la sección de cierre del turno. Solo navegación.
+  useEffect(() => {
+    if (!irAlCierre) return
+    if (openSession) {
+      const el = document.getElementById('cerrar-caja-diaria')
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+      el?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
+    }
+    onIrAlCierreHecho?.()
+  }, [irAlCierre, openSession, onIrAlCierreHecho])
   // F4.3a: el "➕ Agregar" único (asistente manual). Convive con los 3 botones viejos (F4.3c los retira).
   const [agregarOpen, setAgregarOpen] = useState(false)
   const aliasAprendidoRef = useRef(false)   // (D12) el asistente guardó un alias → recargar proveedores al cerrar
@@ -957,14 +982,22 @@ export default function CashTurno({
 
               <button
                 className="cd-btn-green"
-                onClick={handleApertura}
-                disabled={saving || !apCajero}
+                onClick={() => {
+                  if (diaPendiente && diaPendiente < apFecha && !aperturaConfirmada.current) { setAvisoApertura(true); return }
+                  void handleApertura()
+                }}
+                disabled={saving || !apCajero || !!pendienteCargando}
               >
-                {saving ? 'Abriendo…' : '✓ CONFIRMAR APERTURA Y EMPEZAR EL DÍA'}
+                {saving ? 'Abriendo…' : pendienteCargando ? 'Cargando…' : '✓ CONFIRMAR APERTURA Y EMPEZAR EL DÍA'}
               </button>
             </>
           )}
         </div>
+        {avisoApertura && diaPendiente && (
+          <AvisoFechaPendiente accion="abrir" fecha={apFecha} pendiente={diaPendiente}
+            onVolver={() => { setAvisoApertura(false); onIrACierre?.(diaPendiente) }}
+            onSeguir={() => { aperturaConfirmada.current = true; setAvisoApertura(false); void handleApertura() }} />
+        )}
       </div>
     )
   }
@@ -1243,7 +1276,7 @@ export default function CashTurno({
 
       {/* Cierre de la Caja Diaria de proveedores (paso propio, EOD) */}
       {canClose && view !== 'cierre' && (
-        <div className="cd-section" style={{ borderColor: 'var(--c-azul)', borderWidth: 2 }}>
+        <div id="cerrar-caja-diaria" className="cd-section" style={{ borderColor: 'var(--c-azul)', borderWidth: 2 }}>
           <div className="cd-section-head" style={{ background: 'var(--c-panel)', borderBottomColor: 'var(--c-linea)' }}>
             <div className="cd-section-icon" style={{ background: 'var(--c-linea)' }}>🔒</div>
             <div>

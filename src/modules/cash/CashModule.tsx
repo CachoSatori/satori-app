@@ -13,7 +13,8 @@ import {
 } from '../../shared/api/cash'
 import type { CashSession, CashMovement, Supplier, SupplierCredit, CreditApplication, CashCierreDia } from '../../shared/types/database'
 import { getJornadasConVentas } from '../../shared/api/jornadasConVentas'
-import { calcularAlertaCierres, desdeVentanaVentas } from './diasSinCierre'
+import { desdeVentanaVentas } from './diasSinCierre'
+import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, marcaVigente, renovarMarca, type EstadoPendiente, type MarcaTrabajo } from './fechaPendiente'
 import AlertaDiasSinCierre from './AlertaDiasSinCierre'
 import { todayStr } from './cashUtils'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
@@ -59,8 +60,8 @@ export default function CashModule() {
   const tabs    = getTabs(profile?.role ?? 'cajero')
   // 15-nov: los avisos del Inicio llegan con ?vista=… (p. ej. «pendientes»). Solo abre una pestaña que el rol ya ve;
   // si no, la de siempre. El parámetro nunca da permisos.
-  const [params] = useSearchParams()
-  const [tab, setTab]           = useState<Tab>(() => vistaInicial(tabs, params.get('vista')))
+  const [params, setParams] = useSearchParams()
+  const [tab, setTabEstado]     = useState<Tab>(() => vistaInicial(tabs, params.get('vista')))
   const [loading, setLoading]   = useState(true)
   const [error, setError]       = useState<string | null>(null)
 
@@ -81,17 +82,68 @@ export default function CashModule() {
 
   // ── Alerta de días sin cierre (06/11, solo owner/manager, solo lectura) ──
   const veAlerta = profile?.role === 'owner' || profile?.role === 'manager'
+  // (28-nov) El cajero también necesita los cierres: la apertura avisa si queda un día sin cerrar. No ve la alerta.
+  const leeCierres = veAlerta || profile?.role === 'cajero'
   const [cierres, setCierres] = useState<CashCierreDia[]>([])
   const [jornadasVentas, setJornadasVentas] = useState<string[]>([])
-  // Fecha con la que se abre «Cierre del día» al tocar un día de la alerta (remonta CashCierre).
-  const [fechaCierre, setFechaCierre] = useState<string | null>(null)
+  // (28-nov) El día pendiente se da recién con los cierres (y, para gerencia, las ventas del PoS) cargados: con la
+  // lista vacía todos los días con plata parecerían sin cerrar. 'cargando' → el Cierre muestra «Cargando…» y no deja
+  // sellar; 'error' (offline o la consulta falló) → pendiente DESCONOCIDO: el Cierre lo dice y no sella con una fecha
+  // supuesta; nunca se calcula con una lista vacía (#390 I1–I3).
+  const [estadoCierres, setEstadoCierres] = useState<EstadoPendiente>(leeCierres ? 'cargando' : 'listo')
+  const [jornadasListas, setJornadasListas] = useState(!veAlerta)
+  // «Cerrar el turno ahora» del Cierre del día: abre la Caja Diaria en el cierre de ese turno (solo navegación).
+  const [irAlCierreTurno, setIrAlCierreTurno] = useState(false)
+  // Si se llegó a la Caja Diaria por «Cerrar el turno ahora», al cerrar el turno se vuelve al Cierre, en su fecha.
+  const volverAlCierre = useRef(false)
+
+  // (28-nov, pedido del dueño) Fecha de TRABAJO del Cierre del día, por local, en la URL (?fecha=…&local=…): sellar,
+  // cerrar el turno, refrescar (el spinner desmonta la pestaña) o volver de la Caja Diaria no la cambian por la del
+  // día que corre. La pestaña también queda en la URL (?vista=), así un F5 vuelve al mismo lugar.
+  const fechaTrabajo = fechaDeTrabajo(params, LOCAL_CAJA, todayStr())
+  const actualizarURL = useCallback((cambios: { vista?: Tab; fecha?: string }) => {
+    setParams(prev => {
+      const n = new URLSearchParams(prev)
+      if (cambios.vista) n.set('vista', cambios.vista)
+      if (cambios.fecha) { n.set('fecha', cambios.fecha); n.set('local', LOCAL_CAJA) }
+      return n.toString() === prev.toString() ? prev : n
+    }, { replace: true })
+  }, [setParams])
+  // (#390 ronda 4) Cada vez que se ENTRA a la pestaña del Cierre es una entrada nueva (los remontados por refresco no).
+  // `ahora` se toma al entrar y al recargar: con eso se vence la marca de trabajo aunque Caja quede abierta días.
+  const [entradaCierre, setEntradaCierre] = useState(0)
+  const [ahora, setAhora] = useState(() => Date.now())
+  const setTab = useCallback((t: Tab) => {
+    if (t === 'cierre' && tab !== 'cierre') setEntradaCierre(n => n + 1)
+    setTabEstado(t)
+    setAhora(Date.now())
+    actualizarURL({ vista: t })
+  }, [actualizarURL, tab, setEntradaCierre, setAhora])
+  // Fechas trabajadas en ESTA visita a Caja (se pierden al salir o con F5): esas mandan aunque ya estén cerradas.
+  // La marca nace la primera vez que se trabaja esa fecha en esta entrada (un remontado no la renueva) y se renueva
+  // con cada trabajo (ronda 5).
+  const [marca, setMarca] = useState<MarcaTrabajo | null>(null)
+  const anotarMarca = useCallback((f: string, entrada: number) =>
+    setMarca(prev => (prev && prev.fecha === f && prev.entrada === entrada ? prev : { fecha: f, entrada, desde: Date.now() })), [setMarca])
+  const renovarTrabajo = useCallback(() => setMarca(prev => renovarMarca(prev, { entrada: entradaCierre, ahora: Date.now() })), [entradaCierre, setMarca])
+  const guardarFechaTrabajo = useCallback((f: string) => { anotarMarca(f, entradaCierre); actualizarURL({ fecha: f }) }, [actualizarURL, anotarMarca, entradaCierre])
+  // Al tocar un día de la alerta se REMONTA el Cierre en esa fecha (la clave cambia); al trabajar, no.
+  const [saltoCierre, setSaltoCierre] = useState(0)
+  // «Sí, es el <fecha>» ya dado (por par pendiente/fecha): sobrevive al remontado del Cierre en esta sesión.
+  const [confirmadas, setConfirmadas] = useState<string[]>([])
 
   // (19-nov) Refrescos silenciosos en curso (contador: pueden solaparse con el de tiempo real). Pendientes deshabilita
   // pagar mientras haya uno, para no pagar dos veces lo que la lista vieja todavía muestra.
   const silenciosos = useRef(0)
   const [refrescando, setRefrescando] = useState(false)
+  // (#390 I1) Cada carga tiene su número: la respuesta de una carga vieja que llega tarde se descarta.
+  const cargaId = useRef(0)
   const loadAll = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!opts?.silent) setLoading(true)
+    const id = ++cargaId.current
+    const vigente = () => id === cargaId.current
+    // Un refresco silencioso que falla no borra lo que ya se sabía; uno normal (o sin dato previo) queda en error.
+    const fallaCierres = () => setEstadoCierres(prev => (opts?.silent && prev === 'listo' ? prev : 'error'))
+    if (!opts?.silent) { setLoading(true); setAhora(Date.now()); if (leeCierres) setEstadoCierres('cargando') }
     else { silenciosos.current++; setRefrescando(true) }
     setError(null)
     try {
@@ -103,21 +155,28 @@ export default function CashModule() {
         getSupplierCredits(),
         getCreditApplications(),
       ])
+      if (!vigente()) return
       setOpenSession(open)
       setSessions(all)
       setSuppliers(supps)
       setAllMovements(allMovs)
       setCredits(creds)
       setCreditApps(apps)
-      // La alerta no traba la pantalla: si los cierres no cargan, simplemente no se muestra.
-      if (veAlerta) getCierresDia().then(setCierres).catch(() => {})
+      // Si los cierres no cargan: la alerta no se muestra y el pendiente queda DESCONOCIDO (error), nunca «lista
+      // vacía» (con [] todo día con plata desde el corte parecería sin cerrar; #390 I3).
+      if (leeCierres) getCierresDia()
+        .then(c => { if (vigente()) { setCierres(c); setEstadoCierres('listo') } })
+        .catch(() => { if (vigente()) fallaCierres() })
     } catch (e) {
+      if (!vigente()) return
       setError(e instanceof Error ? e.message : 'Error cargando datos')
+      // Offline o error general: sin cierres tampoco se sabe el pendiente (antes quedaba «cargando» para siempre).
+      if (leeCierres) fallaCierres()
     } finally {
-      setLoading(false)
+      if (vigente()) setLoading(false)
       if (opts?.silent && --silenciosos.current === 0) setRefrescando(false)
     }
-  }, [veAlerta])
+  }, [leeCierres, setAhora])
 
   useEffect(() => { loadAll() }, [loadAll])
   // (19-nov) Refresco SIN spinner para Pendientes y Proveedores: el spinner de `loading` desmonta la pestaña y se
@@ -130,13 +189,35 @@ export default function CashModule() {
     const hoy = todayStr()
     const [y, m, d] = hoy.split('-').map(Number)
     const ayer = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10)
-    getJornadasConVentas(desdeVentanaVentas(hoy), ayer).then(setJornadasVentas).catch(() => {})
+    getJornadasConVentas(desdeVentanaVentas(hoy), ayer, LOCAL_CAJA)
+      .then(setJornadasVentas).catch(() => {}).finally(() => setJornadasListas(true))
   }, [veAlerta])
 
-  const alerta = useMemo(() => veAlerta
-    ? calcularAlertaCierres({ hoy: todayStr(), cierres, movements: movsCuenta, sessions, jornadasConVentas: jornadasVentas })
+  // (28-nov) Por local: un local no ve los pendientes de otro. Hoy la Caja es solo de LOCAL_CAJA.
+  const alertaLocal = useMemo(() => leeCierres
+    ? alertaDelLocal({ hoy: todayStr(), local: LOCAL_CAJA, cierres, movements: movsCuenta, sessions, jornadasConVentas: jornadasVentas })
     : { dias: [], turnos: [] },
-  [veAlerta, cierres, movsCuenta, sessions, jornadasVentas])
+  [leeCierres, cierres, movsCuenta, sessions, jornadasVentas])
+  // Sin los cierres leídos, la alerta no se muestra (con la lista vacía mostraría días que sí están cerrados).
+  const alerta = veAlerta && estadoCierres === 'listo' ? alertaLocal : { dias: [], turnos: [] }
+  const estadoPendiente: EstadoPendiente = !leeCierres ? 'listo'
+    : estadoCierres === 'listo' && !jornadasListas ? 'cargando' : estadoCierres
+  // null = ninguno O desconocido (error): la Caja Diaria no avisa; el Cierre, con 'error', no deja sellar.
+  const diaPendiente: string | null | undefined = estadoPendiente === 'cargando' ? undefined
+    : estadoPendiente === 'error' ? null : diaPendienteDeCierre(alertaLocal)
+  // (#390 ronda 2) La fecha guardada manda solo si ese día no está completo o se trabajó en esta visita.
+  const fechaInicialCierre = useMemo(
+    () => {
+      const trabajada = marcaVigente(marca, { entrada: entradaCierre, ahora })
+      return fechaGuardadaVale({ fecha: fechaTrabajo, local: LOCAL_CAJA, cierres, deEstaVisita: new Set(trabajada ? [trabajada] : []) })
+    },
+    [fechaTrabajo, cierres, marca, entradaCierre, ahora])
+  const irACierre = (f: string) => {
+    volverAlCierre.current = false
+    const nueva = entradaCierre + 1
+    setEntradaCierre(nueva); setAhora(Date.now()); anotarMarca(f, nueva)
+    setTabEstado('cierre'); actualizarURL({ vista: 'cierre', fecha: f }); setSaltoCierre(n => n + 1)
+  }
 
   // Tiempo real: otro dispositivo registra un pago / abre o cierra la caja →
   // este recarga solo, en silencio (sin spinner). Los borradores locales de
@@ -150,6 +231,14 @@ export default function CashModule() {
   }
   const handleSessionClose = () => {
     setOpenSession(null)
+    // Llegó por «Cerrar el turno ahora»: vuelve al Cierre del día en la MISMA fecha de trabajo (la URL la guarda).
+    // La marca pasa a la entrada nueva con la hora de ahora: volver de la Caja Diaria es seguir trabajando esa fecha.
+    if (volverAlCierre.current) {
+      volverAlCierre.current = false; setIrAlCierreTurno(false)
+      const nueva = entradaCierre + 1
+      setMarca(prev => (prev ? { ...prev, entrada: nueva, desde: Date.now() } : prev))
+      setEntradaCierre(nueva); setTabEstado('cierre'); setAhora(Date.now()); actualizarURL({ vista: 'cierre' })
+    }
     loadAll()
   }
   const handleMovAdded = (m: CashMovement) => {
@@ -189,7 +278,7 @@ export default function CashModule() {
           <div
             key={t.id}
             className={`cd-nav-tab ${tab === t.id ? 'active' : ''}`}
-            onClick={() => setTab(t.id)}
+            onClick={() => { setIrAlCierreTurno(false); volverAlCierre.current = false; setTab(t.id) }}
           >
             {t.label}
             {t.id === 'pendientes' && pendCount > 0 && (
@@ -200,7 +289,7 @@ export default function CashModule() {
       </div>
 
       <AlertaDiasSinCierre alerta={alerta}
-        onIrADia={f => { setFechaCierre(f); setTab('cierre') }}
+        onIrADia={irACierre}
         onIrATurno={() => setTab('turno')} />
 
       {error && (
@@ -227,10 +316,21 @@ export default function CashModule() {
             onMovAdded={handleMovAdded}
             onError={setError}
             onRefresh={loadAll}
+            diaPendiente={diaPendiente}
+            pendienteCargando={estadoPendiente === 'cargando'}
+            onIrACierre={irACierre}
+            irAlCierre={irAlCierreTurno}
+            onIrAlCierreHecho={() => setIrAlCierreTurno(false)}
           />
         )}
         {tab === 'cierre' && (
-          <CashCierre key={fechaCierre ?? 'hoy'} fechaInicial={fechaCierre ?? undefined} onRefresh={loadAll} openSession={openSession} />
+          <CashCierre key={saltoCierre} fechaInicial={fechaInicialCierre ?? undefined} onRefresh={loadAll} openSession={openSession}
+            diaPendiente={diaPendiente} estadoPendiente={estadoPendiente}
+            onFechaCambia={guardarFechaTrabajo}
+            onTrabajo={renovarTrabajo}
+            confirmadas={confirmadas}
+            onConfirmarFecha={(pend, f) => setConfirmadas(c => [...c, claveConfirmacion(pend, f)])}
+            onIrACerrarTurno={() => { volverAlCierre.current = true; setIrAlCierreTurno(true); setTab('turno') }} />
         )}
         {tab === 'movimientos' && (
           <CashMovimientos

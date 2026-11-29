@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+//
+// Pulso · pantalla (fase 1). Gerencia ve las tarjetas; el personal no entra (vuelve a «Inicio») aunque escriba la URL.
+// Estados: cargando, error total con «Reintentar», tarjeta que falló. La base está simulada. Datos ficticios.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+
+const st = vi.hoisted(() => ({ role: 'owner', falla: false, sinProductos: false, locales: [{ id: 'santa-teresa', name: 'Local Ejemplo' }] }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { role: st.role } }) }))
+vi.mock('../../shared/api/supabase', () => ({
+  supabase: {
+    from: () => ({ select: () => ({ eq: async () => ({ data: st.locales, error: null }) }) }),
+    rpc: async () => ({ data: ['santa-teresa', 'nosara'], error: null }),   // mis_locales del manager
+  },
+}))
+
+import { lecturaDe, prod, rangoDe, rpcProductos } from './pulso.fixture'
+const cargar = vi.fn()
+vi.mock('./pulsoDatos', async () => {
+  const { periodosDelPulso } = await import('./pulso')
+  return {
+    cargarPulsoGerencia: async (local: string, nombreLocal: string, D: string) => {
+      cargar(local, D)
+      if (st.falla) return { entrada: { D, nombreLocal, periodos: periodosDelPulso(D), lectura: null, productos: null, latido: 'ok' }, error: 'boom' }
+      const lectura = lecturaDe([...rangoDe('2026-10-01', '2026-11-25', 10, 10_000, 2), { fecha: '2026-11-26', facturas: 12, monto: 10_000, pax: 3 }])
+      const p = rpcProductos([prod('Rollo Ejemplo', 40, 1), prod('Entrada Ejemplo', 20, 1)])
+      return { entrada: { D, nombreLocal, periodos: periodosDelPulso(D), lectura, productos: st.sinProductos ? null : { ayer: p, base: p }, latido: 'ok' }, error: null }
+    },
+  }
+})
+
+import PulsoModule from './PulsoModule'
+
+const abrir = () => render(
+  <MemoryRouter initialEntries={['/pulso']}>
+    <Routes>
+      <Route path="/" element={<p>INICIO</p>} />
+      <Route path="/pulso" element={<PulsoModule />} />
+    </Routes>
+  </MemoryRouter>,
+)
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-27T14:00:00Z'))   // viernes 27, 08:00 CR
+  st.role = 'owner'; st.falla = false; st.sinProductos = false
+  st.locales = [{ id: 'santa-teresa', name: 'Local Ejemplo' }]
+  cargar.mockClear()
+})
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+describe('Pulso · acceso', () => {
+  it.each(['salonero', 'cajero', 'barman', 'barback', 'runner', 'cocina', 'proveedor'])('%s: por URL vuelve a «Inicio» y no lee nada', async role => {
+    st.role = role
+    abrir()
+    expect(await screen.findByText('INICIO')).toBeTruthy()
+    expect(cargar).not.toHaveBeenCalled()
+  })
+})
+
+describe('Pulso · gerencia', () => {
+  it.each(['owner', 'manager', 'contador'])('%s ve las tarjetas del día, con G1 primero', async role => {
+    st.role = role
+    abrir()
+    const tarjetas = await screen.findAllByRole('article')
+    expect(tarjetas[0].getAttribute('data-tarjeta')).toBe('G1')
+    expect(tarjetas[0].getAttribute('aria-label')).toBe(`Tarjeta 1 de ${tarjetas.length}: venta de ayer · Local Ejemplo`)
+    expect(tarjetas.map(t => t.getAttribute('data-tarjeta'))).toEqual(expect.arrayContaining(['G1', 'G2', 'G4', 'G5']))
+    expect(screen.getByRole('region', { name: 'Pulso del viernes 27 de noviembre' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Compartir esta tarjeta' })).toHaveLength(tarjetas.length)
+    expect(cargar).toHaveBeenCalledWith('santa-teresa', '2026-11-27')
+    expect(screen.getByText('Eso es todo por hoy.')).toBeTruthy()
+  })
+  it('«Ver en Ventas» lleva a la pestaña y el período de donde sale la cifra', async () => {
+    abrir()
+    const [g1] = await screen.findAllByRole('article')
+    const a = g1.querySelector('a')!
+    expect(a.getAttribute('href')).toBe('/ventas?tab=resumen&p=ayer&d=2026-11-26&local=santa-teresa')
+  })
+  it('error de la lectura: aviso y «Reintentar» (nunca una cifra en 0)', async () => {
+    st.falla = true
+    abrir()
+    expect(await screen.findByText('No se pudo armar el Pulso.')).toBeTruthy()
+    expect(screen.queryAllByRole('article')).toHaveLength(0)
+    st.falla = false
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    await waitFor(() => expect(screen.getAllByRole('article').length).toBeGreaterThan(0))
+  })
+  it('productos sin leer: las demás salen y se avisa la que falló', async () => {
+    st.sinProductos = true
+    abrir()
+    await screen.findAllByRole('article')
+    expect(screen.getByText('No se pudo leer 1 tarjeta.')).toBeTruthy()
+  })
+  it('con un solo local no hay selector; con dos, sí (Santa Teresa por defecto)', async () => {
+    abrir()
+    await screen.findAllByRole('article')
+    expect(screen.queryByLabelText('Local')).toBeNull()
+    cleanup()
+    st.locales = [{ id: 'nosara', name: 'Local Dos' }, { id: 'santa-teresa', name: 'Local Ejemplo' }]
+    abrir()
+    await waitFor(() => expect((screen.getByLabelText('Local') as HTMLSelectElement).value).toBe('santa-teresa'))
+  })
+})

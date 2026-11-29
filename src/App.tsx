@@ -14,6 +14,7 @@ import { debeCambiarPassword } from './shared/api/altaEmpleado'
 import HomePage from './pages/HomePage'
 import AppShell from './shared/layout/AppShell'
 import { useMenuVisible } from './shared/layout/useMenuVisible'
+import { ROLES_PULSO } from './modules/pulso/rolesPulso'
 
 // ── Lazy-loaded modules — each chunk only loads when navigated ─
 // This reduces initial bundle from 1.26MB → ~250KB
@@ -21,6 +22,7 @@ const TipsModule    = lazy(() => import('./modules/tips/TipsModule'))
 const AdminModule   = lazy(() => import('./modules/admin/AdminModule'))
 const CashModule    = lazy(() => import('./modules/cash/CashModule'))
 const VentasModule  = lazy(() => import('./modules/ventas/VentasModule'))
+const PulsoModule   = lazy(() => import('./modules/pulso/PulsoModule'))
 const ResumenDiario  = lazy(() => import('./modules/resumen/ResumenDiario'))
 const ResumenSemanal = lazy(() => import('./modules/resumen/ResumenSemanal'))
 const ReporteMensual = lazy(() => import('./modules/resumen/ReporteMensual'))
@@ -183,6 +185,8 @@ function AppRoutes() {
         <Route path="/propinas" element={<PrivateRoute roles={['owner','manager','cajero','contador']}><TipsModule /></PrivateRoute>} />
         <Route path="/caja"     element={<PrivateRoute roles={['owner','manager','cajero','contador']}><CashModule /></PrivateRoute>} />
         <Route path="/ventas"   element={<PrivateRoute roles={['owner','manager','contador']}><VentasModule /></PrivateRoute>} />
+        {/* Pulso · fase 1 (SPEC-feed-pulso §8): solo gerencia, los mismos roles que ven «Resumen» de Ventas v2. */}
+        <Route path="/pulso"    element={<PrivateRoute roles={[...ROLES_PULSO]}><PulsoModule /></PrivateRoute>} />
         <Route path="/sops"          element={<PrivateRoute><SOPsModule /></PrivateRoute>} />
         {/* «Cambiar mi contraseña»: cualquier usuario logueado, todos los roles. */}
         <Route path="/mi-cuenta"     element={<PrivateRoute><MiCuenta /></PrivateRoute>} />

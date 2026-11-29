@@ -342,6 +342,8 @@ mutación: sacar el recorte «a la fecha» de G4 → cae la prueba.
 | D10 | «Tiempos de servicio» | **A** tarjeta «Tiempo en mesa» con el tiempo sentado, que ya existe · **B** esperar a tener la hora de salida de cocina (dato nuevo, hoy sin fuente) | **A,** rotulada como lo que es |
 | D11 | «Lo más vendido»: cómo se cuenta | **A** por unidades, solo comida, con la bebida en la frase · **B** por venta en colones · **C** dos tarjetas, comida y bebida | **A** |
 
+**Decidido por el dueño (28-nov):** las once según la recomendación — D1 A (`/pulso`), D2 A, D3 A, D4 A, D5 B, D6 A, D7 A, D8 A, D9 A, D10 A, D11 A. La construcción de la fase 1 va con su OK aparte.
+
 Ninguna de estas preguntas lleva firma para contestarse; D4-B, D4-C y D8-B/C sí la llevan para construirse.
 
 ## 10. Qué queda afuera

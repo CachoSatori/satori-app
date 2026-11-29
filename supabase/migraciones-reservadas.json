@@ -692,6 +692,11 @@
       "nombre": "caja_reemplazo_freno_clave",
       "bloque": "operacion2",
       "rama": "fix/caja-259-freno-clave"
+    },
+    "207": {
+      "nombre": "fe_cruce_bandeja",
+      "bloque": "operacion2",
+      "rama": "feat/compras-f2-cruce"
     }
   }
 }

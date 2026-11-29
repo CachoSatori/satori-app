@@ -358,6 +358,7 @@ export default function CashModule() {
             applications={creditApps}
             onRefresh={refrescarSilencioso}
             refrescando={refrescando}
+            rol={profile?.role}
           />
         )}
         {tab === 'resumen' && (

@@ -115,6 +115,11 @@ export interface Cambio {
   tono:  TonoCambio
 }
 
+/** Dónde abre «Ver en Ventas»: «Ayer» de un día, o el rango exacto de la tarjeta (la barra de Ventas: `p=rango`). */
+export type EnlaceVentas =
+  | { tab: 'resumen' | 'productos'; p: 'ayer'; d: string }
+  | { tab: 'resumen'; p: 'rango'; desde: string; hasta: string }
+
 export interface Tarjeta {
   id:          TarjetaId
   grupo:       Grupo
@@ -130,7 +135,7 @@ export interface Tarjeta {
   secundario:  string | null
   frase:       string
   /** «Ver en Ventas»: la pestaña y el período de donde sale la cifra. */
-  enlace:      { tab: 'resumen' | 'productos'; p: 'ayer' | 'quincena'; d: string } | null
+  enlace:      EnlaceVentas | null
   roles:       readonly string[]
   /** Con G11: las cifras pueden cambiar («dato incompleto»). */
   incompleto:  boolean
@@ -193,11 +198,11 @@ function tonoDe(c: number | null, malaNoticiaSiBaja = true): TonoCambio {
 }
 
 /** «↑ 10 % contra el jueves pasado (20 nov)» · «= parejo con …» · «sin comparación». */
-function textoCambio(c: number | null, contra: string, fechas: string | null): Cambio {
+function textoCambio(c: number | null, contra: string, fechas: string | null, unidad = ''): Cambio {
   if (c === null) return { texto: 'sin comparación', tono: 'gris' }
   const f = fechas ? ` (${fechas})` : ''
-  if (Math.abs(c) < 1) return { texto: `= parejo con ${contra}${f}`, tono: 'gris' }
-  return { texto: `${c > 0 ? '↑' : '↓'} ${pctTxt(c)} contra ${contra}${f}`, tono: tonoDe(c) }
+  if (Math.abs(c) < 1) return { texto: `= parejo${unidad} con ${contra}${f}`, tono: 'gris' }
+  return { texto: `${c > 0 ? '↑' : '↓'} ${pctTxt(c)}${unidad} contra ${contra}${f}`, tono: tonoDe(c) }
 }
 
 /** «10 % más que» / «10 % menos que» / «lo mismo que». */
@@ -208,7 +213,7 @@ function masMenos(c: number): string {
 
 const etiqueta = (que: string, local: string) => `${que} · ${local}`
 
-function enlaceDe(tab: 'resumen' | 'productos', p: 'ayer' | 'quincena', d: string) {
+function enlaceDe(tab: 'resumen' | 'productos', p: 'ayer', d: string): EnlaceVentas {
   return { tab, p, d }
 }
 
@@ -315,8 +320,10 @@ function g3({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
 }
 
 /**
- * G4 · Quincena a la fecha. Sale desde el día 3 de la quincena. El día que la quincena cierra (D = 1 o 16) sale como
- * cierre, entera, contra la misma quincena entera del mes anterior, en el grupo de cierres de calendario.
+ * G4 · Quincena a la fecha. Sale desde el día 3 de la quincena (contra la misma quincena del mes anterior, los mismos
+ * días transcurridos: mismo largo). El día que la quincena cierra (D = 1 o 16) sale como cierre, en el grupo de cierres
+ * de calendario, y compara la VENTA POR DÍA ABIERTO (`ventaPorDiaAbierto`, como G16): la 2.ª quincena tiene de 13 a 16
+ * días según el mes, y comparar el total entero daría un cambio que es solo el largo del mes.
  */
 function g4(e: EntradaPulso, l: Lectura, incompleto: boolean): Tarjeta | null {
   const q = e.periodos.quincena
@@ -326,25 +333,32 @@ function g4(e: EntradaPulso, l: Lectura, incompleto: boolean): Tarjeta | null {
   if (p.totales.ventaNeta <= 0) return null
   const bq = q.bases.anteriorEquivalente
   const b = bq ? cifrasDelRango(l, bq) : null
-  const c = b ? cambioPct(p.totales.ventaNeta, b.totales.ventaNeta) : null
+  const c = !b ? null
+    : cerrada ? cambioPct(p.ventaPorDiaAbierto, b.ventaPorDiaAbierto)
+    : cambioPct(p.totales.ventaNeta, b.totales.ventaNeta)
   const nombre = nombreQuincena(q)
   const nombreBase = bq ? nombreQuincena({ natural: { desde: bq.desde, hasta: bq.hasta }, ancla: e.D }) : null
   const fechasBase = bq ? fechasCortas(bq, anioDe(e.D)) : null
   const monto = fi(p.totales.ventaNeta)
   const contra = nombreBase ? `la ${nombreBase}${cerrada ? '' : ' a la misma fecha'}` : ''
   const mayus = nombre.charAt(0).toUpperCase() + nombre.slice(1)
+  const porDia = cerrada ? ' por día' : ''
+  const cabeza = cerrada
+    ? `La ${nombre} cerró en ${monto} (${fi(p.ventaPorDiaAbierto)} por día abierto)`
+    : `La ${nombre} va en ${monto}`
   let frase: string
-  if (c === null) frase = `La ${nombre} ${cerrada ? 'cerró' : 'va'} en ${monto}. Sin comparación: no hay ventas en la quincena anterior.`
-  else if (Math.abs(c) < 1) frase = `La ${nombre} ${cerrada ? 'cerró' : 'va'} en ${monto}, pareja con ${contra} (${fechasBase}).`
-  else frase = `La ${nombre} ${cerrada ? 'cerró' : 'va'} en ${monto}, ${pctTxt(c)} ${c > 0 ? 'arriba' : 'abajo'} de ${contra} (${fechasBase}).`
+  if (c === null) frase = `${cabeza}. Sin comparación: no hay ventas en la quincena anterior.`
+  else if (Math.abs(c) < 1) frase = `${cabeza}, pareja${porDia} con ${contra} (${fechasBase}).`
+  else frase = `${cabeza}, ${pctTxt(c)} ${c > 0 ? 'arriba' : 'abajo'}${porDia} de ${contra} (${fechasBase}).`
   return base({
     id: 'G4', grupo: cerrada ? 2 : 4, puntaje: c === null ? 0 : Math.abs(c) / UMBRAL_QUINCENA_PCT,
     etiqueta: etiqueta(cerrada ? 'quincena cerrada' : 'quincena a la fecha', e.nombreLocal),
     cifra: monto,
-    nota: `${mayus}${cerrada ? '' : `, ${q.dias} ${q.dias === 1 ? 'día' : 'días'}`}`,
-    cambio: textoCambio(c, contra || 'la quincena anterior', fechasBase),
+    nota: `${mayus}${cerrada ? `, ${fi(p.ventaPorDiaAbierto)} por día abierto` : `, ${q.dias} ${q.dias === 1 ? 'día' : 'días'}`}`,
+    cambio: textoCambio(c, contra || 'la quincena anterior', fechasBase, porDia),
     frase,
-    enlace: enlaceDe('resumen', 'quincena', q.hasta),
+    // «Ver en Ventas» abre EXACTAMENTE el rango de la tarjeta (también para días anteriores y antes de las 06:00).
+    enlace: { tab: 'resumen', p: 'rango', desde: q.desde, hasta: q.hasta },
   }, incompleto)
 }
 

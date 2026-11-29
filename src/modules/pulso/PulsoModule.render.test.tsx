@@ -43,7 +43,7 @@ const abrir = () => render(
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date('2026-11-27T14:00:00Z'))   // viernes 27, 08:00 CR
+  vi.setSystemTime(new Date('2026-11-28T05:30:00Z'))   // viernes 27, 23:30 CR (05:30 UTC del sábado 28): sigue siendo el 27
   st.role = 'owner'; st.falla = false; st.sinProductos = false
   st.locales = [{ id: 'santa-teresa', name: 'Local Ejemplo' }]
   cargar.mockClear()
@@ -77,6 +77,29 @@ describe('Pulso · gerencia', () => {
     const [g1] = await screen.findAllByRole('article')
     const a = g1.querySelector('a')!
     expect(a.getAttribute('href')).toBe('/ventas?tab=resumen&p=ayer&d=2026-11-26&local=santa-teresa')
+  })
+  it('«Ver en Ventas» de la quincena abre el mismo rango de la tarjeta, también en un día anterior', async () => {
+    abrir()
+    const g4 = (await screen.findAllByRole('article')).find(t => t.getAttribute('data-tarjeta') === 'G4')!
+    expect(g4.querySelector('a')!.getAttribute('href'))
+      .toBe('/ventas?tab=resumen&p=rango&desde=2026-11-16&hasta=2026-11-26&local=santa-teresa')
+    fireEvent.click(screen.getByRole('button', { name: 'Pulso del día anterior' }))
+    await waitFor(() => expect(cargar).toHaveBeenLastCalledWith('santa-teresa', '2026-11-26'))
+    const g4b = (await screen.findAllByRole('article')).find(t => t.getAttribute('data-tarjeta') === 'G4')!
+    expect(g4b.querySelector('a')!.getAttribute('href'))
+      .toBe('/ventas?tab=resumen&p=rango&desde=2026-11-16&hasta=2026-11-25&local=santa-teresa')
+    const g1b = (await screen.findAllByRole('article'))[0]
+    expect(g1b.querySelector('a')!.getAttribute('href')).toBe('/ventas?tab=resumen&p=ayer&d=2026-11-25&local=santa-teresa')
+  })
+  it('antes de las 06:00 CR: el Pulso de ayer, con su aviso, y los enlaces de SU fecha', async () => {
+    vi.setSystemTime(new Date('2026-11-28T11:00:00Z'))   // sábado 28, 05:00 CR
+    abrir()
+    const tarjetas = await screen.findAllByRole('article')
+    expect(cargar).toHaveBeenCalledWith('santa-teresa', '2026-11-27')
+    expect(screen.getByText('Todavía no son las 6:00: este es el Pulso de ayer.')).toBeTruthy()
+    const g4 = tarjetas.find(t => t.getAttribute('data-tarjeta') === 'G4')!
+    expect(g4.querySelector('a')!.getAttribute('href'))
+      .toBe('/ventas?tab=resumen&p=rango&desde=2026-11-16&hasta=2026-11-26&local=santa-teresa')
   })
   it('error de la lectura: aviso y «Reintentar» (nunca una cifra en 0)', async () => {
     st.falla = true

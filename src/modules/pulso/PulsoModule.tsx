@@ -23,9 +23,12 @@ type Estado =
   | { tipo: 'listo'; clave: string; r: ResultadoPulso }
   | { tipo: 'error'; clave: string; msg: string }
 
-function enlaceVentas(t: Tarjeta, local: string): string | null {
-  if (!t.enlace) return null
-  const sp = new URLSearchParams({ tab: t.enlace.tab, p: t.enlace.p, d: t.enlace.d, local })
+function enlaceVentas(t: Pick<Tarjeta, 'enlace'>, local: string): string | null {
+  const e = t.enlace
+  if (!e) return null
+  const sp = e.p === 'rango'
+    ? new URLSearchParams({ tab: e.tab, p: 'rango', desde: e.desde, hasta: e.hasta, local })
+    : new URLSearchParams({ tab: e.tab, p: 'ayer', d: e.d, local })
   return `/ventas?${sp.toString()}`
 }
 

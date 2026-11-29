@@ -192,7 +192,7 @@ describe('Pulso · G4 quincena a la fecha, en hora CR', () => {
     expect(g4.etiqueta).toBe('quincena cerrada · Local Ejemplo')
     expect(g4.grupo).toBe(2)
     expect(g4.cifra).toBe(fi(15 * 100_000))
-    expect(g4.cambio?.texto).toBe('= parejo con la 1.ª quincena de octubre (1–15 oct)')
+    expect(g4.cambio?.texto).toBe('= parejo por día con la 1.ª quincena de octubre (1–15 oct)')
     expect(r.tope).toBe(8)
     // Va después del ancla y antes de las novedades.
     expect(ids(r.tarjetas).indexOf('G4')).toBe(1)
@@ -242,5 +242,52 @@ describe('Pulso · aviso del PoS (G11) y privacidad', () => {
     const texto = JSON.stringify(tarjetas)
     expect(texto).not.toMatch(/Ana|Luis|Fictici/)
     for (const t of tarjetas) expect([...t.roles].sort()).toEqual(['contador', 'manager', 'owner'])
+  })
+})
+
+describe('Pulso · G4 el día 1: venta POR DÍA, no el total (la 2.ª quincena cambia de largo según el mes)', () => {
+  // Venta pareja todos los días (₡100.000): el total de la 2.ª quincena cambia solo por el largo del mes.
+  it.each([
+    ['2026-12-01', '16–30 nov', '16–31 oct', 15, 'noviembre', 'octubre'],    // 30 contra 31 días
+    ['2026-03-01', '16–28 feb', '16–31 ene', 13, 'febrero', 'enero'],        // 28 contra 31 días
+    ['2026-04-01', '16–31 mar', '16–28 feb', 16, 'marzo', 'febrero'],        // 31 contra 28 días
+  ])('D = %s: «parejo por día» contra (%s vs %s)', (fecha, _q, fechasBase, dias, mes, mesBase) => {
+    const dias0 = rangoDe('2026-01-01', '2026-11-30', 10, 10_000, 2).concat(rangoDe('2025-12-01', '2025-12-31', 10, 10_000, 2))
+    const r = armarPulso(entrada(dias0, { D: fecha }))
+    const g4 = de(r.tarjetas, 'G4')!
+    expect(g4.grupo).toBe(2)
+    expect(g4.cifra).toBe(fi(dias * 100_000))
+    expect(g4.cambio).toEqual({ texto: `= parejo por día con la 2.ª quincena de ${mesBase} (${fechasBase})`, tono: 'gris' })
+    expect(g4.frase).toBe(`La 2.ª quincena de ${mes} cerró en ${fi(dias * 100_000)} (${fi(100_000)} por día abierto), pareja por día con la 2.ª quincena de ${mesBase} (${fechasBase}).`)
+    expect(g4.puntaje).toBe(0)
+  })
+  it('una suba real por día se ve, aunque el total sea menor por el largo del mes', () => {
+    // Febrero 16–28: ₡110.000 por día (13 días) contra enero 16–31: ₡100.000 por día (16 días).
+    const dias0 = conFondo(rangoDe('2026-02-16', '2026-02-28', 11, 10_000, 2), '2026-01-01', '2026-02-28')
+    const g4 = de(armarPulso(entrada(dias0, { D: '2026-03-01' })).tarjetas, 'G4')!
+    expect(g4.cambio).toEqual({ texto: '↑ 10 % por día contra la 2.ª quincena de enero (16–31 ene)', tono: 'sube' })
+  })
+  it('«Ver en Ventas» abre el rango exacto de la quincena de la tarjeta', () => {
+    const g4 = de(armarPulso(entrada(conFondo([]))).tarjetas, 'G4')!
+    expect(g4.enlace).toEqual({ tab: 'resumen', p: 'rango', desde: '2026-11-16', hasta: '2026-11-26' })
+  })
+})
+
+describe('Pulso · bordes que pidió el verificador', () => {
+  it('G3: con 100 personas o más ayer pero menos de 100 en la base, no sale (muestra chica en la base)', () => {
+    // Ayer 60 facturas × 2 personas = 120; base (jueves 19) 40 × 2 = 80. Cambio de venta por persona +20 %.
+    const dias0 = [
+      ...rangoDe('2026-10-01', '2026-11-25', 60, 10_000, 2).map(d => (d.fecha === '2026-11-19' ? { ...d, facturas: 40 } : d)),
+      { fecha: '2026-11-26', facturas: 60, monto: 12_000, pax: 2 },
+    ]
+    expect(de(armarPulso(entrada(dias0)).tarjetas, 'G3')).toBeUndefined()
+    // Control: con la base en 60 facturas (120 personas) sí sale.
+    const control = dias0.map(d => (d.fecha === '2026-11-19' ? { ...d, facturas: 60 } : d))
+    expect(de(armarPulso(entrada(control)).tarjetas, 'G3')).toBeDefined()
+  })
+  it('latido en el borde exacto: 00:00:00 CR del día siguiente es «ok»; un segundo antes, «incompleto»', () => {
+    expect(estadoLatido('2026-11-27T06:00:00Z', '2026-11-26', true)).toBe('ok')
+    expect(estadoLatido('2026-11-27T00:00:00-06:00', '2026-11-26', true)).toBe('ok')
+    expect(estadoLatido('2026-11-27T05:59:59Z', '2026-11-26', true)).toBe('incompleto')
   })
 })

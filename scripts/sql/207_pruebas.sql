@@ -281,6 +281,12 @@ select pg_temp.fe('f35', 35, 7, 9000, 9);
 select pg_temp.mov('m40', 'prueba-207', 's7', 24000);
 -- 41 · un grupo no toma una factura que ya tiene su pago por la foto (f1, pagada por m1; f32 + f1 = 25.000)
 select pg_temp.mov('m41', 'prueba-207', 's1', 25000);
+-- 42 · decisión A del dueño (30-nov): la foto de f42 está unida a un pago RECHAZADO → f42 cuenta como sin pago y se agrupa
+select pg_temp.mov('m42', 'prueba-207', 's18', 5000, 'rechazado');
+select pg_temp.fe('f42', 42, 18, 5000, 6);
+select pg_temp.doc('d42', 42, '310100000718', 5000, 5, 42, 'm42');
+select pg_temp.fe('f43', 43, 18, 7000, 4);
+select pg_temp.mov('m43', 'prueba-207', 's18', 12000);
 
 -- decisión a mano del 23, antes de borrar su pago (como contador)
 select pg_temp.como('r23', c.contador, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text', pg_temp.id('f23'), pg_temp.id('d23'))) from _c207 c;
@@ -525,7 +531,8 @@ select pg_temp.como('g_caj', c.cajero, format('select public.fe_pago_grupo_confi
        pg_temp.como('g', c.mgr_a, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m29'), pg_temp.id('f29'), pg_temp.id('f30'))),
        pg_temp.como('g_bis', c.mgr_a, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m30'), pg_temp.id('f29'), pg_temp.id('f30'))),
        pg_temp.como('g_otro_local', c.owner_id, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m40'), pg_temp.id('f34'), pg_temp.id('f35'))),
-       pg_temp.como('g_ya_pagada', c.owner_id, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m41'), pg_temp.id('f1'), pg_temp.id('f32')))
+       pg_temp.como('g_ya_pagada', c.owner_id, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m41'), pg_temp.id('f1'), pg_temp.id('f32'))),
+       pg_temp.como('g_rechazado', c.owner_id, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m43'), pg_temp.id('f42'), pg_temp.id('f43')))
   from _c207 c;
 select pg_temp.leer('o6', c.owner_id) from _c207 c;
 insert into _r207 (caso, ok, detalle)
@@ -610,6 +617,13 @@ select '40 pago agrupado: una factura de otro local (mismo proveedor, la suma ca
 insert into _r207 (caso, ok, detalle)
 select '41 pago agrupado: una factura que ya tiene su pago por la foto (pago_via recepción) → 22023 en la base, no solo en la pantalla',
        pg_temp.cj('o1', 'f1') ->> 'pago_via' = 'recepcion' and pg_temp.a('g_ya_pagada') = 'ERR 22023', pg_temp.a('g_ya_pagada');
+insert into _r207 (caso, ok, detalle)
+select '42 decisión A: la foto unida a un pago RECHAZADO no cuenta como pago (pago_via null) y la factura se agrupa; con pago pendiente o aprobado sí cuenta',
+       pg_temp.e('o1', 'f42') = 'conciliada' and pg_temp.cj('o1', 'f42') ->> 'pago_via' is null
+       and pg_temp.cj('o1', 'f1') ->> 'pago_via' = 'recepcion' and pg_temp.cj('o1', 'f1') ->> 'pago_estado' = 'pendiente'
+       and pg_temp.cj('o1', 'f17') ->> 'pago_via' = 'recepcion' and pg_temp.cj('o1', 'f17') ->> 'pago_estado' = 'aprobado'
+       and pg_temp.res('g_rechazado') = 'confirmado' and pg_temp.a('g_ya_pagada') = 'ERR 22023',
+       concat_ws(' / ', pg_temp.cj('o1', 'f42') ->> 'pago_via', pg_temp.a('g_rechazado'));
 
 -- ═══ J. Vuelta atrás ═════════════════════════════════════════════════════════════════════════════════════════════
 -- @@207_rollback@@

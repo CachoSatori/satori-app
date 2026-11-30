@@ -556,7 +556,10 @@ begin
      where g.vigente
   ),
   fe2 as (
-    select fe.*, dd.mov as d_mov, dd.pstatus as d_pstatus, dd.approved_at as d_aprobado,
+    -- (decisión del dueño, 30-nov 07:54, A) una foto unida a un pago RECHAZADO cuenta como sin pago: la factura queda
+    -- libre para pagarse o agruparse (pago_via null). La guarda de fe_pago_grupo_confirmar lo toma de acá.
+    select fe.*, case when dd.pstatus is distinct from 'rechazado' then dd.mov end as d_mov,
+           case when dd.pstatus is distinct from 'rechazado' then dd.pstatus end as d_pstatus, dd.approved_at as d_aprobado,
            pg.mov as g_mov, pg.status as g_status, pg.approved_at as g_aprobado
       from fe
       left join d2 dd on dd.document_id = fe.document_id and dd.idx = fe.idx

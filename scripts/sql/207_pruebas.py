@@ -92,6 +92,8 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
     'cruce_traba_borrado': ([('mig', "  constraint fe_cruces_descartar_chk check",
                               "  constraint fe_cruces_elegir_chk check ((decision = 'elegir') = (document_id is not null) or not vigente),\n  constraint fe_cruces_descartar_chk check")],
                             {'37'}),
+    'rechazado_cuenta_como_pago': ([('mig', "    select fe.*, case when dd.pstatus is distinct from 'rechazado' then dd.mov end as d_mov,",
+                                     "    select fe.*, dd.mov as d_mov,")], {'42'}),
     'rollback_deja_tabla': ([('rb', "drop table if exists public.fe_cruces;\n", "")], {'90'}),
     'rollback_deja_funcion': ([('rb', "drop function if exists public.fe_conciliacion(text, integer);\n", "")], {'90'}),
     'sin_guarda': ([('mig', "    if to_regclass(o) is not null then\n      raise exception '207: % ya existe: se para sin tocar nada', o;",

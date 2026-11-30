@@ -45,6 +45,9 @@ y ninguna lectura lo pisa (regla 4). `fe_cruces.metodo` admite los tres valores 
 - **Riesgo aceptado por el dueño (30-nov, chat):** un grupo de pago se va con su pago (`fe_pago_grupos.cash_movement_id …
   on delete cascade`): si se borra el pago, se pierde también el rastro de quién confirmó ese grupo. La auditoría del
   borrado del pago queda en Caja. No se cambia en esta entrega.
+- **Decisión del dueño (30-nov 07:54, A): pago rechazado = sin pago.** Una factura cuya foto quedó unida a un pago con
+  estado «rechazado» se trata como SIN pago: queda libre para pagarse o agruparse (`pago_via` null; caso 42). Con pago
+  pendiente o aprobado sí cuenta como pagada por su foto.
 - **Límite de la guarda «ya pagada por su foto» (pago agrupado):** la base la revisa con `fe_conciliacion(local del pago,
   400)`, que solo mira facturas emitidas en los últimos 400 días. Una factura de más de 400 días se saltea esa guarda (las
   demás —proveedor, local, sin otro grupo, suma— se revisan igual). La pantalla tampoco la sugiere: solo mira 120 días.
@@ -82,8 +85,8 @@ rollback;
 
 | Qué | Dónde | Resultado |
 |---|---|---|
-| Batería completa ANTES de aplicar (R15): 43 casos (01–41, 90 vuelta atrás, 91 guarda; el 00 es del modo aplicada) | Postgres 16 local armado con `local_armar_base.sh` + `207_preludio_local.sql` (esquema real, R38) | **43/43 local** · `--mutar todas`: **36/36 muerden** · en staging (`--staging-aplicada`, 00–41): **42/42 esperado** |
-| Simulación de staging en local: base con 199, 200, 201, 205 y la 207 vieja → `207_staging_a_la_par.py --aplicar` → `--staging-aplicada` | Postgres 16 local | Ledger 199–207 completo, 15/15 cuerpos = archivo; la segunda corrida se para; batería **42/42** (00–41) |
+| Batería completa ANTES de aplicar (R15): 44 casos (01–42, 90 vuelta atrás, 91 guarda; el 00 es del modo aplicada) | Postgres 16 local armado con `local_armar_base.sh` + `207_preludio_local.sql` (esquema real, R38) | **44/44 local** · `--mutar todas`: **37/37 muerden** · en staging (`--staging-aplicada`, 00–42): **43/43 esperado** |
+| Simulación de staging en local: base con 199, 200, 201, 205 y la 207 vieja → `207_staging_a_la_par.py --aplicar` → `--staging-aplicada` | Postgres 16 local | Ledger 199–207 completo, 15/15 cuerpos = archivo; la segunda corrida se para; batería **43/43** (00–42) |
 | Aplicar la 207 + fila del ledger (`207` / `fe_cruce_bandeja`), un bloque DO (todo o nada), texto compactado con `sql_compacto` (R37: cuerpos intactos) | **staging** `hwiatgic…`, 28-nov ~23:50 CR | Aplicada. Ledger staging 205 → **207**. 6 tablas + vista. **9/9 cuerpos = archivo** (md5 sin espacios). `anon` sin `execute` |
 | Batería «aplicada» (`--staging-aplicada`, casos 00–37) | staging | **NO CORRIÓ:** el conector canceló la confirmación (el SQL tiene `delete`). Regla 14: no se reescribió. La sesión de CC del dueño la corrió el 30-nov 06:45 CR y **falló antes de los casos**: `42704 type "public.movement_status" does not exist` (la batería casteaba a un enum que solo existe en la base local; staging y prod tienen `status` TEXT + CHECK). **Arreglado (R38):** sin cast, `207_preludio_local.sql` deja la base local como la real y la batería arranca con una guarda de esquema. Local con el esquema real: 39/39, 31/31 mutaciones; `--staging-aplicada` sobre la 207 aplicada en esa base: 38/38. **Falta volver a correrla en staging** (sesión del dueño, abajo) |
 | Permisos con los usuarios de prueba REALES de staging (JWT de cada uno, solo lectura) | staging | owner, contador, manager leen (manager con avisos `[]`); barback, barman, cajero, cocina, proveedor, runner, salonero → **42501**; reclasificar: owner y contador pasan el control de rol, manager 42501 |
@@ -97,9 +100,9 @@ su fila del ledger, **todo o nada**, y al final compara el md5 de cada cuerpo de
 python3 scripts/sql/207_staging_a_la_par.py --previa  > /tmp/previa.sql    # solo lectura: ledger y tablas de la 207 vacías
 python3 scripts/sql/207_staging_a_la_par.py --aplicar > /tmp/alapar.sql    # UN bloque DO; se para si el ledger no es el esperado
 python3 scripts/sql/207_staging_a_la_par.py --despues > /tmp/despues.sql   # solo lectura: ledger 199–207 y 15 cuerpos «igual» = true
-python3 scripts/sql/207_pruebas.py --armar --staging-aplicada > /tmp/b207_apl.sql   # 42 casos (00–41); termina en ERROR con el JSON
-# en ese orden, en el SQL Editor de staging o por la Management API. El último ERROR trae {"bateria":"207","ok":42,"fallas":0,...}
-# y deshace todo (no queda nada). ok = 42 y fallas = 0 → listo.
+python3 scripts/sql/207_pruebas.py --armar --staging-aplicada > /tmp/b207_apl.sql   # 43 casos (00–42); termina en ERROR con el JSON
+# en ese orden, en el SQL Editor de staging o por la Management API. El último ERROR trae {"bateria":"207","ok":43,"fallas":0,...}
+# y deshace todo (no queda nada). ok = 43 y fallas = 0 → listo.
 ```
 
 ## 4. Humo antes y después (prod, solo lectura)
@@ -160,7 +163,7 @@ El dueño firma solo si las contesta sin mirar; si falla una, se le explica ese 
 |---|---|---|
 | 2026-11-28 ~23:50 | 207 aplicada en STAGING (ledger 205 → 207), 9/9 cuerpos = archivo | agente constructor |
 | 2026-11-30 06:45 | Batería `--staging-aplicada` en staging: falló antes de los casos (42704 `movement_status`); arreglado en el PR (R38) | sesión de CC del dueño |
-| | Staging a la par (`207_staging_a_la_par.py`: 207 vieja fuera → 202, 203, 204, 206 → 207 nueva) y batería `--staging-aplicada` (42/42 esperado) | sesión de CC del dueño |
+| | Staging a la par (`207_staging_a_la_par.py`: 207 vieja fuera → 202, 203, 204, 206 → 207 nueva) y batería `--staging-aplicada` (43/43 esperado) | sesión de CC del dueño |
 | | Firma sobre el SHA de cabeza | dueño |
 | | Merge → Branching · humo §4 | sesión coordinadora |
 | | Validación física §5 | dueño |

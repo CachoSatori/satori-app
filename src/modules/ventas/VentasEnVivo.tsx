@@ -5,7 +5,7 @@ import {
 } from './ventasUtils'
 import VentasEnVivoRitmo from './VentasEnVivoRitmo'
 import {
-  esSinAsignar, getSnapshotEnVivo, horaCorteCR, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
+  esSinAsignar, getSnapshotEnVivo, horaCorteCR, horaCRHHMM, estadoComparacion, avisoSinVentas, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
 } from './ventasEnVivoDatos'
 import {
   LOCALES, mixPorCategoria, prodsDelDia, promPorPaxDe, ticketsDelDia, ticketPromedioDe,
@@ -42,7 +42,7 @@ const LOCALES_ORDEN = ordenarLocales(LOCALES, l => ({ id: l.id, nombre: l.label 
 // fecha y nadie sabría cuál vale.
 //
 // ── LO PROPIO DE «EN VIVO» ─────────────────────────────────────────────────────────────────
-// Lo que el modelo del xls no tiene: conteo de tickets, ticket promedio, proyección, ritmo por
+// Lo que el modelo del xls no tiene: conteo de tickets, ticket promedio, en curso y abierto ≈, ritmo por
 // hora, mesas abiertas, comparativa contra el mismo día de semana, mix por familia del PoS, y
 // el corte por TURNO (07→16 mañana · 16→07 tarde), que es dato del PoS y no del xls.
 
@@ -114,7 +114,10 @@ function duracion(iso: string, ahora: number): string {
 }
 
 /** ▲/▼ + porcentaje. La flecha es la codificación secundaria: el color nunca va solo. */
-function Delta({ actual, referencia }: { actual: number; referencia: number }) {
+function Delta({ actual, referencia }: { actual: number | null; referencia: number }) {
+  // Sin nada propio que comparar no hay delta: un −100 % a media tarde mentía (el PoS sube lo
+  // cobrado en lote al cierre de caja).
+  if (actual === null) return <span className="apos-delta is-nulo">—</span>
   const pct = variacionPct(actual, referencia)
   if (pct == null) return <span className="apos-delta is-nulo">sin referencia</span>
   return (
@@ -225,7 +228,7 @@ export default function VentasEnVivo({ metas }: Props) {
   }
 
   const {
-    dia, pm, porHora, historico, calidadPax, proyeccionCierre, turnos, turnosPoS, canales,
+    dia, pm, porHora, historico, calidadPax, turnos, turnosPoS, canales,
     abiertasPorSalonero, mesasDetalle, mesasJornadaAnterior, frescura, ordenes, porTurno,
   } = snap
 
@@ -269,6 +272,20 @@ export default function VentasEnVivo({ metas }: Props) {
   // en la misma unidad que la neta (`netaVenta.ts`). El generador de ejemplo no lo trae: 0.
   const sinCerrar          = snap.provisional?.monto   ?? 0
   const provisionalTickets = snap.provisional?.tickets ?? 0
+  // «Abierto ≈»: estimado por catálogo de las mesas abiertas. Renglón propio, nunca sumado.
+  const abierto            = snap.abiertoEstimado
+  const mesasAbiertasN     = snap.mesasAbiertas ?? 0
+  // El % contra los días anteriores solo después de un cierre de caja o con la jornada cerrada
+  // (dueño, 30-nov, ronda 3). En servicio: Cobrado y Abierto ≈ sin %. Ver `estadoComparacion`.
+  const comparacion        = estadoComparacion({
+    servicioEnCurso:      snap.servicioEnCurso,
+    cobrado:              stats.ventaNeta,
+    mesasAbiertasJornada: Math.max(0, mesasAbiertasN - (snap.mesasJornadaAnterior ?? 0)),
+    ultimoCierre:         snap.ultimoCierreCaja ?? null,
+    feedViejo:            snap.frescura?.desactualizado === true,
+  })
+  const horaCierreCaja     = snap.ultimoCierreCaja ? horaCRHHMM(snap.ultimoCierreCaja) : null
+  const horaSnap           = horaCRHHMM(snap.generadoEn)
 
   // ── LOS TRES TICKET PROMEDIO, cada uno con su regla ────────────────────────────────────────
   // Son cifras DISTINTAS a propósito y por eso van con nombre. Antes había dos sin rótulo y
@@ -351,6 +368,14 @@ export default function VentasEnVivo({ metas }: Props) {
   // Sin una sola factura cerrada en la jornada. No es un error ni algo que rellenar: es que
   // todavía no se vendió nada (o que el agente aún no empujó el primer lote).
   const sinVentas = tickets === 0 && stats.ventaNeta === 0
+  // Qué decir sin ventas: el agente solo si su latido está viejo (`frescuraDe`); en servicio con el
+  // PoS al día y sin cierre de caja todavía, es lo normal (lo cobrado entra al cerrar caja).
+  // Sin dato de frescura en servicio no se puede afirmar que esté al día: cuenta como viejo.
+  const aviso = avisoSinVentas({
+    servicioEnCurso: snap.servicioEnCurso,
+    feedViejo:       snap.frescura === undefined || snap.frescura.desactualizado,
+    ultimoCierre:    snap.ultimoCierreCaja ?? null,
+  })
 
   return (
     <div className="vt-section">
@@ -406,7 +431,7 @@ export default function VentasEnVivo({ metas }: Props) {
               </h3>
               <span className="apos-panel-sub">
                 {snap.paxAbierto ? `${snap.paxAbierto} pax sentados · ` : ''}
-                todavía sin cobrar: <strong>no</strong> entran en las cifras de abajo
+                todavía sin cobrar: entran solo en «Abierto ≈»
               </span>
               <span className="apos-spacer" />
               {frescura && (
@@ -445,11 +470,9 @@ export default function VentasEnVivo({ metas }: Props) {
               </p>
             )}
 
-            {/* Mesa por mesa. Las columnas de plata van SIEMPRE en «—»: `pos_ndf_open` no
-                trae monto en ninguna de las tres capas del puente (el SELECT contra el PoS
-                no lo pide, el payload no lo lleva, la tabla no tiene la columna). Un «₡0»
-                acá se leería como «esta mesa no consumió nada», que es falso.
-                // TODO monto abierto: pendiente de columna en el bridge. */}
+            {/* Mesa por mesa. «Pedido ₡» es el ESTIMADO por catálogo (`monto_estimado_crc`),
+                rotulado «≈ … estimado»; su suma es «Abierto ≈». Sin total → «sin total»,
+                nunca «₡0» (se leería como «no consumió nada»). */}
             {mesasDetalle && mesasDetalle.length > 0 && (
               <div className="apos-tabla-wrap">
                 <table className="apos-tabla apos-tabla-abiertas">
@@ -460,7 +483,7 @@ export default function VentasEnVivo({ metas }: Props) {
                       <th scope="col">Canal</th>
                       <th scope="col" className="r">PAX</th>
                       <th scope="col" className="r">Abierta</th>
-                      <th scope="col" className="r">Pedido ₡</th>
+                      <th scope="col" className="r" title="Estimado con IVA y servicio">Pedido ₡ (con IVA y serv.)</th>
                       <th scope="col" className="r">Prom/pax</th>
                     </tr>
                   </thead>
@@ -586,13 +609,24 @@ export default function VentasEnVivo({ metas }: Props) {
               </button>
               <label className="apos-fecha">
                 Jornada{' '}
+                {/* N7: el campo muestra SIEMPRE la fecha de lo que se ve. «En vivo» es un sello
+                    al lado, no un campo vacío. Elegir la jornada de hoy (o borrar el campo)
+                    vuelve al vivo, que es lo que prende el refresco automático. */}
                 <input
                   type="date"
-                  value={fecha}
+                  value={fecha || snap.fecha}
                   max={hoyJornada}
-                  onChange={e => setFecha(e.target.value)}
+                  onChange={e => {
+                    const v = e.target.value
+                    setFecha(!v || v >= hoyJornada ? '' : v)
+                  }}
                 />
               </label>
+              {!fecha && snap.servicioEnCurso && (
+                <span className="apos-sello-vivo" data-testid="sello-en-vivo">
+                  <span className="apos-pulso" aria-hidden="true" /> en vivo
+                </span>
+              )}
               <button
                 type="button"
                 className="apos-btn-nav"
@@ -622,8 +656,21 @@ export default function VentasEnVivo({ metas }: Props) {
         {sinVentas && (
           <div className="apos-panel">
             <p className="apos-nota" style={{ marginBottom: 0 }}>
-              <strong>Sin ventas todavía en esta jornada</strong> ({snap.fecha}). Ninguna cuenta
-              cerrada. Si esperabas movimiento, revisá que el agente del PoS esté corriendo.
+              {aviso === 'cierre-pendiente' ? (
+                <span data-testid="aviso-sin-ventas">
+                  Lo cobrado aparece en cada cierre de caja (el primero, ~16:00). Mientras tanto mirá
+                  lo abierto.
+                </span>
+              ) : aviso === 'agente' ? (
+                <span data-testid="aviso-sin-ventas">
+                  <strong>Sin ventas todavía en esta jornada</strong> ({snap.fecha}) y sin lecturas
+                  recientes del PoS. Revisá que el agente del PoS esté corriendo.
+                </span>
+              ) : (
+                <span data-testid="aviso-sin-ventas">
+                  <strong>Sin ventas en esta jornada</strong> ({snap.fecha}). Ninguna cuenta cerrada.
+                </span>
+              )}
             </p>
           </div>
         )}
@@ -647,7 +694,7 @@ export default function VentasEnVivo({ metas }: Props) {
           {snap.servicioEnCurso ? (
             <span className="apos-fresco">
               <span className="apos-pulso" aria-hidden="true" />
-              en servicio · actualizado {haceCuanto(snap.generadoEn, ahora)}
+              en servicio · {horaSnap ? `a las ${horaSnap} CR · ` : ''}actualizado {haceCuanto(snap.generadoEn, ahora)}
             </span>
           ) : (
             <span className="apos-fresco is-cerrado">
@@ -657,85 +704,81 @@ export default function VentasEnVivo({ metas }: Props) {
         </div>
 
         {/* ── KPIs ──────────────────────────────────────────────────────────────
-            El encuadre operable, en TRES cifras rotuladas y una sola unidad (NETO):
-              · Cobrado    = la venta oficial (`getDayStats`, solo cuentas cerradas, estado C).
-              · Sin cerrar = cuentas en curso (estado R). Plata que existe pero puede cambiar
-                             hasta que el cajero cierre el lote. Sale de `snap.provisional`,
-                             NUNCA de `getDayStats`: la neta oficial no la lleva.
-              · Abierto    = mesas abiertas ahora (conteo, sin monto: el PoS no lo manda).
-            La cifra PRINCIPAL es el total de la JORNADA, cobrado + sin cerrar. El desglose por
-            turno (mañana / tarde) vive abajo, en «Por turno», como detalle. Antes el principal
-            decía «al cierre de las 16:00» con la hora ACTUAL, que se leía como un corte y era
-            solo el reloj. */}
+            Tres renglones de plata, cada uno con su nombre y NUNCA sumados entre sí (Fase A):
+              · Cobrado  = la venta oficial (solo cuentas cerradas, estado C).
+              · En curso = cuentas en estado R: plata real que puede cambiar hasta el cierre.
+                           Sale de `snap.provisional`, nunca de `getDayStats`.
+              · Abierto ≈ = estimado por catálogo de las mesas abiertas (`abiertoEstimado`).
+                           No es venta.
+            Ya no hay «vendido hasta ahora» (cobrado + en curso) ni «proyección de cierre»: la
+            proyección de antes era el cobrado con otro nombre (A-01). */}
         <div className="apos-kpis">
-          <div className="apos-kpi is-principal">
-            <span className="apos-kpi-lbl">Vendido hasta ahora</span>
-            <span className="apos-kpi-val">{fi(stats.ventaNeta + sinCerrar)}</span>
-            <span className="apos-kpi-sub">
-              neto · cobrado + sin cerrar · {snap.servicioEnCurso ? 'jornada en curso' : 'jornada completa'}
-            </span>
-          </div>
-          <div className="apos-kpi">
+          <div className="apos-kpi is-principal" data-testid="kpi-cobrado">
             <span className="apos-kpi-lbl">Cobrado</span>
             <span className="apos-kpi-val">{fi(stats.ventaNeta)}</span>
-            <span className="apos-kpi-sub">neto oficial · solo cuentas cerradas</span>
-          </div>
-          <div className={`apos-kpi${sinCerrar > 0 ? ' is-provisional' : ' is-tenue'}`}>
-            <span className="apos-kpi-lbl">Sin cerrar</span>
-            <span className="apos-kpi-val">{fi(sinCerrar)}</span>
             <span className="apos-kpi-sub">
-              {sinCerrar > 0
-                ? `${provisionalTickets} ${provisionalTickets === 1 ? 'cuenta' : 'cuentas'} en curso · puede cambiar hasta el cierre`
-                : 'nada en curso · cuentas en R'}
+              venta oficial · solo cuentas cerradas · {snap.servicioEnCurso ? 'jornada en curso' : 'jornada completa'}
             </span>
           </div>
-          <div className="apos-kpi">
-            <span className="apos-kpi-lbl">Abierto</span>
-            <span className="apos-kpi-val">{(snap.mesasAbiertas ?? 0).toLocaleString('es-CR')}</span>
+          {/* «En curso» solo si hay cuentas R: el PoS no las manda hoy (0 en 60 días) y una
+              tarjeta siempre en ₡0 no dice nada. La grilla sigue fluyendo sin ella. */}
+          {(sinCerrar > 0 || provisionalTickets > 0) && (
+            <div className={`apos-kpi${sinCerrar > 0 ? ' is-provisional' : ' is-tenue'}`} data-testid="kpi-en-curso">
+              <span className="apos-kpi-lbl">En curso</span>
+              <span className="apos-kpi-val">{fi(sinCerrar)}</span>
+              <span className="apos-kpi-sub">
+                {sinCerrar > 0
+                  ? `${provisionalTickets} ${provisionalTickets === 1 ? 'cuenta' : 'cuentas'} sin cerrar · puede cambiar`
+                  : 'ninguna cuenta sin cerrar'}
+              </span>
+            </div>
+          )}
+          <div className={`apos-kpi${abierto && abierto.monto > 0 ? ' is-provisional' : ' is-tenue'}`} data-testid="kpi-abierto">
+            <span className="apos-kpi-lbl">Abierto ≈</span>
+            <span className="apos-kpi-val">
+              {abierto && abierto.mesasConTotal > 0 ? `≈ ${fi(abierto.monto)}` : '—'}
+            </span>
             <span className="apos-kpi-sub">
-              {(snap.mesasAbiertas ?? 0) === 1 ? 'mesa abierta ahora' : 'mesas abiertas ahora'} · sin monto: el PoS no lo manda
+              {mesasAbiertasN.toLocaleString('es-CR')} {mesasAbiertasN === 1 ? 'mesa abierta' : 'mesas abiertas'}
+              {' · ≈ estimado en neto (sin IVA ni servicio), no es venta'}
+              {abierto && abierto.mesasSinTotal > 0 ? ` · ${abierto.mesasSinTotal} sin total` : ''}
+              {abierto && abierto.deJornadaAnterior > 0 ? ` · ${abierto.deJornadaAnterior} de otra jornada, fuera de la suma` : ''}
             </span>
           </div>
           <div className="apos-kpi">
             <span className="apos-kpi-lbl">Venta bruta</span>
-            {/* Con el feed real la bruta es el dato del PoS (Σ medios de pago − vuelto); con el
-                mock se sigue derivando como antes. El IVA se muestra PENDIENTE cuando el PoS lo
-                informa en cero: NO se deriva de neta × 0,13 (SPEC-valor-servido-regalias). */}
+            {/* Con el feed real la bruta es el dato del PoS (Σ medios de pago − vuelto). El IVA
+                se muestra PENDIENTE cuando el PoS lo informa en cero: NO se deriva de neta × 0,13. */}
             <span className="apos-kpi-val">{fi(snap.bruto ?? stats.ventaBruta)}</span>
             <span className="apos-kpi-sub">
-              neta + IVA {snap.ivaPendiente ? <em>pendiente</em> : fi(snap.iva ?? stats.iva)}
+              cobrado + IVA {snap.ivaPendiente ? <em>pendiente</em> : fi(snap.iva ?? stats.iva)}
               {' '}+ serv. {fi(snap.servicio ?? stats.serv)}
             </span>
           </div>
           <div className="apos-kpi">
             <span className="apos-kpi-lbl">Tickets</span>
             <span className="apos-kpi-val">{tickets.toLocaleString('es-CR')}</span>
-            <span className="apos-kpi-sub">cuentas cerradas · solo en vivo</span>
+            <span className="apos-kpi-sub">cuentas cerradas</span>
           </div>
           <div className="apos-kpi">
             <span className="apos-kpi-lbl">Ticket promedio</span>
             <span className="apos-kpi-val">{ticketProm > 0 ? fi(ticketProm) : '—'}</span>
             {/* Rótulo explícito: NO es el mismo número que el ticket promedio de los meseros.
                 Este es del restaurante entero e incluye caja y sistema. */}
-            <span className="apos-kpi-sub">restaurante · neto ÷ tickets</span>
+            <span className="apos-kpi-sub">restaurante · cobrado ÷ tickets</span>
           </div>
           <div className="apos-kpi">
             <span className="apos-kpi-lbl">Promedio por pax</span>
             <span className="apos-kpi-val">{stats.promPax > 0 ? fi(Math.round(stats.promPax)) : '—'}</span>
             <span className="apos-kpi-sub">
-              NETO / pax · {stats.pax.toLocaleString('es-CR')} pax vía artículo pax (§3.F)
+              cobrado ÷ pax · {stats.pax.toLocaleString('es-CR')} pax (artículo PAX del PoS)
             </span>
           </div>
-          <div className="apos-kpi is-proyeccion">
-            <span className="apos-kpi-lbl">Proyección de cierre</span>
-            {/* Con el servicio cerrado no hay nada que proyectar: la proyección ES la venta
-                acumulada. Mostrar el mismo número dos veces hace dudar de los dos. */}
-            <span className="apos-kpi-val">
-              {snap.servicioEnCurso && proyeccionCierre > 0 ? fi(proyeccionCierre) : '—'}
-            </span>
-            <span className="apos-kpi-sub">
-              {snap.servicioEnCurso ? 'estimado, no es venta real' : 'el servicio ya cerró'}
-            </span>
+          {/* A-01: sin cifra. La proyección real es una fase posterior y va a traer dos cifras con
+              nombre propio («cierre estimado» y «cierre estimado incluyendo lo comandado ≈»). */}
+          <div className="apos-kpi is-tenue" data-testid="kpi-sin-proyeccion">
+            <span className="apos-kpi-lbl">Cierre</span>
+            <span className="apos-kpi-sub">Todavía no hay proyección de cierre</span>
           </div>
         </div>
 
@@ -744,7 +787,7 @@ export default function VentasEnVivo({ metas }: Props) {
           <div className="apos-panel-hd">
             <h3>Restaurante</h3>
             <span className="apos-panel-sub">
-              el total de la jornada, en NETO · el mismo <code>getDayStats</code> de «Hoy»
+              el total cobrado de la jornada, en neto
             </span>
           </div>
           <div className="apos-kpis apos-kpis-libre">
@@ -884,14 +927,11 @@ export default function VentasEnVivo({ metas }: Props) {
                     ⚠ no cuadra con el neto del día ({fi(stats.ventaNeta)})
                   </span>}
               . El turno lo decide el <strong>cajero que cerró la caja</strong>, no el reloj:
-              un turno es un <em>lote</em> = la clave (<code>cajero_login</code>,{' '}
-              <code>fecha_cierra</code>), y todas las facturas de una misma pasada de caja van
-              juntas. La <strong>fecha de la jornada sale de la apertura</strong> (el primer
-              ticket del lote, en hora de Costa Rica): el <code>222</code> que cierra a la 01:00
-              sigue perteneciendo al día que abrió. Las cajas salen de un mapa —{' '}
-              <code>CAJAS_POR_LOGIN</code>—, así que sumar una barra o un desayuno es una fila
-              ahí y esta tabla la muestra sola. Ojo: el <em>canal</em> «barra» de cada factura
-              es otra cosa, y no entra en esta cuenta.
+              todas las facturas de una misma pasada de caja van juntas. La{' '}
+              <strong>fecha de la jornada sale de la apertura</strong> de esa caja (hora de Costa
+              Rica): el <code>222</code> que cierra a la 01:00 sigue perteneciendo al día que
+              abrió. Ojo: el <em>canal</em> «barra» de cada factura es otra cosa, y no entra en
+              esta cuenta.
             </p>
 
             {/* La otra lectura del mismo día: la que guarda el PoS según qué caja estaba
@@ -922,25 +962,60 @@ export default function VentasEnVivo({ metas }: Props) {
           <VentasEnVivoRitmo datos={porHora} horaActual={hora} />
         </section>
 
-        {/* ── Contra el histórico: el MISMO día de semana ────────────────────── */}
-        <section className="apos-panel">
+        {/* ── Contra el histórico: el MISMO día de semana ──────────────────────
+            Ronda 3: sin % en servicio. Tras un cierre de caja sin mesas abiertas, las comparables
+            se cortan a la hora de ese cierre (`historico.aLaHora`); jornada cerrada, día completo.
+            El cierre entero va en su renglón, sin delta. */}
+        <section className="apos-panel" data-testid="panel-comparativa">
           <div className="apos-panel-hd">
             <h3>Contexto de los {DIAS_SEMANA[dow]}</h3>
             <span className="apos-panel-sub">
-              contra los {DIAS_SEMANA[dow]} anteriores, a la misma hora — no contra el día cerrado
+              {comparacion !== 'comparable'
+                ? `los ${DIAS_SEMANA[dow]} anteriores, como referencia`
+                : historico.aLaHora
+                  ? `cobrado contra lo registrado los ${DIAS_SEMANA[dow]} anteriores hasta el cierre de caja de las ${historico.aLaHora}`
+                  : `jornada completa contra los ${DIAS_SEMANA[dow]} anteriores completos`}
             </span>
           </div>
           <div className="apos-comp">
-            <div className="apos-comp-fila">
-              <span className="apos-comp-lbl">Mismo día, semana pasada</span>
-              <span className="apos-comp-val">{fi(historico.mismoDiaSemanaPasada)}</span>
-              <Delta actual={stats.ventaNeta} referencia={historico.mismoDiaSemanaPasada} />
-            </div>
-            <div className="apos-comp-fila">
-              <span className="apos-comp-lbl">Promedio de 4 semanas</span>
-              <span className="apos-comp-val">{fi(historico.promedio4Semanas)}</span>
-              <Delta actual={stats.ventaNeta} referencia={historico.promedio4Semanas} />
-            </div>
+            {/* Lo de hoy, sin mezclar. El % solo con `comparacion === 'comparable'`. */}
+            <p className="apos-nota" data-testid="comp-hoy" style={{ margin: 0 }}>
+              {comparacion === 'sin-ventas'
+                ? 'Todavía sin ventas para comparar'
+                : comparacion === 'en-servicio'
+                  ? <>Cobrado {fi(stats.ventaNeta)} · Abierto ≈ {fi(abierto?.monto ?? 0)} · La comparación aparece después de cada cierre de caja</>
+                  : snap.servicioEnCurso
+                    ? <>Cobrado {fi(stats.ventaNeta)} hasta el cierre de caja de las {horaCierreCaja}</>
+                    : <>Cobrado {fi(stats.ventaNeta)} · jornada completa</>}
+            </p>
+            {comparacion === 'comparable' && (
+              <>
+                <div className="apos-comp-fila" data-testid="comp-semana-pasada">
+                  <span className="apos-comp-lbl">
+                    Mismo día, semana pasada{historico.aLaHora ? ` · hasta las ${historico.aLaHora}` : ''}
+                  </span>
+                  <span className="apos-comp-val">{fi(historico.mismoDiaSemanaPasada)}</span>
+                  <Delta actual={stats.ventaNeta} referencia={historico.mismoDiaSemanaPasada} />
+                </div>
+                <div className="apos-comp-fila" data-testid="comp-promedio">
+                  <span className="apos-comp-lbl">
+                    Promedio de 4 semanas{historico.aLaHora ? ` · hasta las ${historico.aLaHora}` : ''}
+                  </span>
+                  <span className="apos-comp-val">{fi(historico.promedio4Semanas)}</span>
+                  <Delta actual={stats.ventaNeta} referencia={historico.promedio4Semanas} />
+                </div>
+              </>
+            )}
+            {historico.aLaHora && historico.cierreSemanaPasada !== undefined && (
+              <div className="apos-comp-fila is-tenue" data-testid="comp-cierre">
+                <span className="apos-comp-lbl">Cierre de ese día</span>
+                <span className="apos-comp-val">
+                  semana pasada {fi(historico.cierreSemanaPasada)}
+                  {' · '}promedio {fi(historico.cierrePromedio4Semanas ?? 0)}
+                </span>
+                <span className="apos-delta is-nulo">referencia</span>
+              </div>
+            )}
           </div>
         </section>
 
@@ -1113,7 +1188,7 @@ export default function VentasEnVivo({ metas }: Props) {
                       {/* Un login sin empleado cargado NO desaparece del ranking: se muestra con
                           su número y marcado, para que se vea que falta el mapeo. */}
                       {esSinAsignar(s.nombre) && (
-                        <em className="apos-barra-cat" title="Cargá el pos_login del empleado en Empleados">
+                        <em className="apos-barra-cat" title="Cargá el login del PoS del empleado en Admin → Empleados">
                           sin asignar
                         </em>
                       )}
@@ -1147,7 +1222,7 @@ export default function VentasEnVivo({ metas }: Props) {
           </div>
           <p className="apos-nota" style={{ marginBottom: 0 }}>
             «vs general» compara el Prom/PAX del mesero contra el del salón ({fi(gen.promPax)}).
-            El pax sale del <strong>artículo pax</strong> (§3.F) — mirá la calidad del pax al pie
+            El pax sale del <strong>artículo PAX</strong> del PoS — mirá la calidad del pax al pie
             antes de usar estos promedios para decidir algo.
           </p>
         </section>
@@ -1259,14 +1334,14 @@ export default function VentasEnVivo({ metas }: Props) {
           </ul>
         </section>
 
-        {/* ── Calidad del pax (§3.F) ─────────────────────────────────────────── */}
+        {/* ── Calidad del pax (SPEC §3.F) ─────────────────────────────────────── */}
         <section className="apos-panel">
           <div className="apos-panel-hd">
             <h3>Calidad del pax</h3>
             <span className="apos-panel-sub">no mide ventas: mide si se puede confiar en el Prom/PAX</span>
           </div>
           <p className="apos-nota">
-            El pax de esta pantalla sale del <strong>artículo PAX</strong> del PoS (§3.F), no del
+            El pax de esta pantalla sale del <strong>artículo PAX</strong> del PoS, no del
             campo nativo de comensales: el nativo no es obligatorio y hoy llega sin cargar en buena
             parte de las mesas. Los dos <strong>nunca se suman</strong>. Por debajo de{' '}
             {UMBRAL_PAX_CONFIABLE}% de mesas con pax nativo cargado, el Prom/PAX de ese mesero
@@ -1309,13 +1384,6 @@ export default function VentasEnVivo({ metas }: Props) {
           </div>
         </section>
 
-        <p className="apos-pie">
-          El día se arma como <code>DiaData</code>, el mismo tipo que produce el import de xls, y
-          se le pasa a las funciones de <code>ventasUtils</code> que ya usaba «Hoy». Por eso las
-          dos pestañas se pueden cotejar: <strong>«Hoy» sigue leyendo el xls y no cambió</strong>,
-          «En vivo» lee <code>pos_ndf</code>. Si dicen números distintos para la misma fecha, eso
-          es información — no un empate a resolver borrando una de las dos.
-        </p>
       </div>
     </div>
   )

@@ -6,9 +6,10 @@ import { MODULES, modulosPara, menuPara, barraPara, llevaMenu, MAX_BOTONES_BARRA
 import { entradasVisibles } from '../../modules/ventas/ventasTabs'
 
 const GRILLA_DE_HOY: Record<string, string[]> = {
-  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'dashboard', 'inventario', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
-  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'dashboard', 'inventario', 'clientes', 'club', 'finanzas', 'sops'],
-  contador:  ['resumen', 'semana', 'reporte-mensual', 'cash', 'tips', 'dashboard', 'inventario', 'club', 'finanzas'],
+  // Pulso (fase 1, SPEC-feed-pulso §8): solo gerencia, antes de Ventas. El personal no lo ve.
+  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
+  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'clientes', 'club', 'finanzas', 'sops'],
+  contador:  ['resumen', 'semana', 'reporte-mensual', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'club', 'finanzas'],
   cajero:    ['cash', 'tips', 'clientes', 'club', 'sops'],
   salonero:  ['mi-rendimiento', 'sops'],
   barman:    ['mi-rendimiento', 'sops'],
@@ -61,6 +62,9 @@ describe('B3 · Ventas en el menú', () => {
   it.each(['owner', 'manager', 'contador'])('%s: las entradas de Ventas llevan a /ventas?tab=…', role => {
     const ventas = menuPara(role).find(g => g.id === 'ventas')!
     const esperadas = entradasVisibles(role)
+    // El grupo «Ventas» lleva primero «Pulso» (fase 1) y después las entradas de Ventas.
+    expect(ventas.items[0]).toMatchObject({ moduloId: 'pulso', to: '/pulso' })
+    ventas.items = ventas.items.filter(i => i.moduloId === 'dashboard')
     expect(ventas.items.map(i => i.entrada)).toEqual(esperadas.map(e => e.id))
     for (const [k, it] of ventas.items.entries()) {
       expect(it.to).toBe(`/ventas?tab=${esperadas[k].id}`)
@@ -69,6 +73,7 @@ describe('B3 · Ventas en el menú', () => {
 
   it.each(['owner', 'manager', 'contador'])('%s: 3.5.2, el menú lateral muestra las siete entradas de Ventas (con «Regalías»)', role => {
     const ventas = menuPara(role).find(g => g.id === 'ventas')!
+    ventas.items = ventas.items.filter(i => i.moduloId === 'dashboard')
     expect(ventas.items.map(i => i.label)).toEqual(['Resumen', 'Productos', 'Equipo de Ventas', 'Tiempos', 'Regalías', 'En vivo', 'Ajustes de Ventas'])
     expect(ventas.items.map(i => i.to)).toEqual([
       '/ventas?tab=resumen', '/ventas?tab=productos', '/ventas?tab=equipo', '/ventas?tab=tiempos',

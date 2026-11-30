@@ -145,6 +145,16 @@ describe('Pulso · feed vertical (29-nov: una tarjeta por pantalla, se pasa haci
     fireEvent.click(anterior)
     expect(screen.getByText(`1 de ${n}`)).toBeTruthy()
   })
+  it('el lector anuncia la posición Y la etiqueta de la tarjeta; el feed se presenta como «tarjetas»', async () => {
+    abrir()
+    const tarjetas = await screen.findAllByRole('article')
+    const vivo = document.querySelector('[aria-live="polite"].pulso-posicion')!
+    const etq = (i: number) => tarjetas[i].querySelector('.est-etq')!.textContent
+    expect(vivo.textContent).toBe(`1 de ${tarjetas.length}: ${etq(0)}`)
+    fireEvent.click(screen.getByRole('button', { name: 'Tarjeta siguiente' }))
+    expect(vivo.textContent).toBe(`2 de ${tarjetas.length}: ${etq(1)}`)
+    expect(screen.getByRole('region', { name: 'Pulso del viernes 27 de noviembre' }).getAttribute('aria-roledescription')).toBe('tarjetas')
+  })
   it('teclado en el feed: ↓ y ↑ pasan de a una, Fin va al cierre y Inicio a la primera; dentro de un botón, no', async () => {
     abrir()
     const n = (await screen.findAllByRole('article')).length

@@ -204,7 +204,7 @@ function Feed({ r, D, local, reintentar }: { r: ResultadoPulso; D: string; local
         </p>
       )}
       <div className="pulso-visor">
-        <div className="pulso-pista" ref={pista} role="region" aria-roledescription="feed"
+        <div className="pulso-pista" ref={pista} role="region" aria-roledescription="tarjetas"
           aria-label={`Pulso del ${fechaEnPalabras(D)}`} tabIndex={0} onScroll={alDesplazar} onKeyDown={alTeclear}>
           {r.tarjetas.map((t, i) => <TarjetaVista key={t.id} t={t} i={i} total={total} D={D} local={local} />)}
           <div className="pulso-fin">
@@ -225,7 +225,11 @@ function Feed({ r, D, local, reintentar }: { r: ResultadoPulso; D: string; local
             <IconChevronDown {...PROPS_ICONO} />
           </button>
         </nav>
-        <p className="pulso-posicion" aria-live="polite">{enFin ? 'Fin' : `${actual + 1} de ${total}`}</p>
+        {/* Lo que anuncia el lector al cambiar: la posición y la etiqueta de la tarjeta (la etiqueta no se ve acá). */}
+        <p className="pulso-posicion" aria-live="polite">
+          {enFin ? 'Fin' : `${actual + 1} de ${total}`}
+          {!enFin && <span className="pulso-oculto">{`: ${r.tarjetas[actual].etiqueta}`}</span>}
+        </p>
       </div>
     </>
   )

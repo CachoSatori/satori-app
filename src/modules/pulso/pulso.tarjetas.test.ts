@@ -7,7 +7,8 @@ import { describe, it, expect } from 'vitest'
 import { fi } from '../../shared/utils'
 import { armarPulso, periodosDelPulso, TOPE_DIARIO, type EntradaPulso, type Tarjeta } from './pulso'
 import { lecturaDe, prod, rangoDe, rpcProductos, tiemposDe, type Dia } from './pulso.fixture'
-import { cifrasDelRango } from '../ventas/resumenV2'
+import { cifrasDelRango, personasVpp } from '../ventas/resumenV2'
+import { bebidasPorPersona } from '../ventas/productosV2'
 import { mesDe, proyectarMes, rangoDeLecturaProyeccion } from '../ventas/proyeccion'
 import { PRIMERA_JORNADA_POS } from '../ventas/ventasFuente'
 
@@ -70,6 +71,17 @@ describe('G7 · Tiempo en mesa (pos_ventas_tiempos, 193)', () => {
     expect(g7.frase).toBe('Las mesas de 3 a 4 personas estuvieron 80 minutos, 10 más que el jueves pasado.')
     expect(g7.cambio?.tono).toBe('gris')
   })
+  it('empate en cantidad de mesas: gana el tamaño más chico, sin importar el orden en que responde la 193', () => {
+    const ayer = (orden: 'chico' | 'grande') => {
+      const s = [{ tamano: '2' as const, n: 25, mediana: 50 }, { tamano: '4' as const, n: 25, mediana: 90 }]
+      return tiemposDe('2026-11-26', orden === 'chico' ? s : [...s].reverse(), [])
+    }
+    const base = tiemposDe('2026-11-19', [{ tamano: '2', n: 25, mediana: 35 }, { tamano: '4', n: 25, mediana: 70 }], [])
+    for (const orden of ['chico', 'grande'] as const) {
+      const g7 = de(armarPulso(entrada(VIE, dias, { tiempos: { ayer: ayer(orden), base } })).tarjetas, 'G7')!
+      expect(g7.frase).toBe('Las mesas de 1 a 2 personas estuvieron 50 minutos, 15 más que el jueves pasado.')
+    }
+  })
   it('con 9 minutos de cambio o menos de 20 mesas, no sale', () => {
     expect(de(armarPulso(entrada(VIE, dias, { tiempos: t(30, 79, 70) })).tarjetas, 'G7')).toBeUndefined()
     expect(de(armarPulso(entrada(VIE, dias, { tiempos: t(19, 90, 70) })).tarjetas, 'G7')).toBeUndefined()
@@ -131,6 +143,14 @@ describe('G10 · Delivery (totales.delivery de la 190)', () => {
     expect(g10.nota).toBe('el 50 % de la venta')
     expect(g10.frase).toBe('El delivery fue el 50 % de la venta: 100 % más que el jueves pasado.')
   })
+  it('con mucho cambio pero menos del 5 % de la venta, no sale', () => {
+    // Ayer: ₡4.000 de delivery sobre ₡104.000 (3,8 %) contra ₡2.000 el jueves pasado (+100 %).
+    const poco = fondo('2026-10-01', '2026-11-26', [], [
+      { fecha: '2026-11-26', facturas: 1, monto: 4_000, pax: 0, canal: 'delivery', tag: 'd' },
+      { fecha: '2026-11-19', facturas: 1, monto: 2_000, pax: 0, canal: 'delivery', tag: 'd' },
+    ])
+    expect(de(armarPulso(entrada(VIE, poco)).tarjetas, 'G10')).toBeUndefined()
+  })
   it('con 11 % de cambio no sale; sin delivery en la base, tampoco (sin comparación)', () => {
     expect(de(armarPulso(entrada(VIE, con(9))).tarjetas, 'G10')).toBeUndefined()
     expect(de(armarPulso(entrada(VIE, con(0))).tarjetas, 'G10')).toBeUndefined()
@@ -154,6 +174,13 @@ describe('G12 y G13 · Lunes: semana cerrada y mejor día', () => {
     const g12 = de(armarPulso(entrada(LUN, dias)).tarjetas, 'G12')!
     expect(g12.cifra).toBe(fi(200_000))
     expect(g12.frase).toBe(`El sábado fue el mejor día: ${fi(200_000)}. La semana pasada había sido el viernes.`)
+  })
+  it('lunes después de un domingo cerrado: «Ayer no hubo ventas» y, igual, los cierres de la semana', () => {
+    const cerrado = dias.filter(d => d.fecha !== '2026-11-29')
+    const r = armarPulso(entrada(LUN, cerrado))
+    expect(ids(r.tarjetas)).toEqual(['G0', 'G13', 'G12'])
+    expect(r.tarjetas[0].frase).toBe('Ayer no hubo ventas en Local Ejemplo.')
+    expect(de(r.tarjetas, 'G13')!.cifra).toBe(fi(700_000))
   })
   it('un martes no salen', () => {
     const r = armarPulso(entrada('2026-12-01', fondo('2026-10-01', '2026-11-30')))
@@ -196,6 +223,20 @@ describe('G17, G18 y G19 · Día 1: el mes cerrado', () => {
     const borde = rpcProductos([prod('Bebida Ejemplo', 726, 1, 'bebida')])
     expect(de(armarPulso(entrada(UNO, dias, { productosMes: { mes: borde, base: mixOct } })).tarjetas, 'G19')?.frase)
       .toBe('Cada persona tomó 1,1 bebidas, 0,1 más que en octubre.')
+  })
+  it('G19 usa las personas de la venta por persona (cargadas + ESTIMADAS), no solo las cargadas', () => {
+    // Noviembre con una mesa sin personas por día: el estimador le suma personas; el PAX cargado no.
+    const conSinPax = [...dias, ...rangoDe('2026-11-01', '2026-11-30', 1, 10_000, 0).map(d => ({ ...d, tag: 's' }))]
+    const l = lecturaDe(conSinPax)
+    const pm = periodosDelPulso(UNO).mes!
+    const c = cifrasDelRango(l, pm)
+    expect(c.vpp.personasEstimadas).toBeGreaterThan(0)
+    const conEstimadas = bebidasPorPersona(mixNov, personasVpp(c)).valor!
+    const soloCargadas = bebidasPorPersona(mixNov, c.totales.pax).valor!
+    const dec = (x: number) => x.toFixed(1).replace('.', ',')
+    expect(dec(conEstimadas)).not.toBe(dec(soloCargadas))   // si no, la prueba no distinguiría
+    const g19 = de(armarPulso(entrada(UNO, conSinPax, { productosMes: { mes: mixNov, base: mixOct } })).tarjetas, 'G19')!
+    expect(g19.cifra).toBe(dec(conEstimadas))
   })
   it('si los productos del mes no se pudieron leer, G18 y G19 cuentan como fallidas', () => {
     expect(armarPulso(entrada(UNO, dias, { productosMes: null })).fallidas).toBe(2)

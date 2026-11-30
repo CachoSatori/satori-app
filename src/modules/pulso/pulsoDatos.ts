@@ -37,7 +37,8 @@ export async function cargarPulsoGerencia(local: string, nombreLocal: string, D:
   // Las metas de «Metas» son del local principal (igual que «Resumen»): en otro local no se piden y G6/G17 no la usan.
   const conMeta = local === LOCAL_POR_DEFECTO
   const [lectura, prodAyer, prodBase, latido, tAyer, tBase, metas, prodMes, prodMesBase] = await Promise.allSettled([
-    cargarLecturaDeRangos(local, rangosDelPulso(periodos)),
+    // Sin los nombres de los saloneros: ninguna tarjeta los usa (§4.1).
+    cargarLecturaDeRangos(local, rangosDelPulso(periodos), { nombres: false }),
     getVentasProductos(local, N, N),
     bP ? getVentasProductos(local, bP.desde, bP.hasta) : Promise.resolve(null),
     getLatidoVentas(local),

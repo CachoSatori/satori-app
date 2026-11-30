@@ -489,9 +489,12 @@ function g6(e: EntradaPulso, l: Lectura, meta: number, incompleto: boolean): Tar
   }, incompleto)
 }
 
-/** G7 · Tiempo en mesa: mediana del tamaño de mesa con más mesas ayer. 20 mesas o más y cambio de 10 minutos o más. */
+/**
+ * G7 · Tiempo en mesa: mediana del tamaño de mesa con más mesas ayer. 20 mesas o más y cambio de 10 minutos o más.
+ * Empate en cantidad de mesas: gana el tamaño más chico (orden fijo de `tamano`), no el orden en que responde la 193.
+ */
 function g7(e: EntradaPulso, t: { ayer: TiemposRpc; base: TiemposRpc | null }, incompleto: boolean): Tarjeta | null {
-  const top = [...t.ayer.sentados].filter(x => Number.isFinite(x.mediana)).sort((a, b) => b.n - a.n)[0]
+  const top = [...t.ayer.sentados].filter(x => Number.isFinite(x.mediana)).sort((a, b) => b.n - a.n || a.tamano.localeCompare(b.tamano))[0]
   if (!top || top.n < MINIMO_MESAS_TIEMPO) return null
   const b = t.base?.sentados.find(x => x.tamano === top.tamano)
   if (!b || !Number.isFinite(b.mediana) || b.n <= 0) return null

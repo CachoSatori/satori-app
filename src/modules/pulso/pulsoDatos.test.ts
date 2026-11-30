@@ -3,11 +3,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const ll = vi.hoisted(() => ({
-  rangos: [] as unknown[], productos: [] as unknown[][], latido: [] as unknown[], tiempos: [] as unknown[][], metas: 0,
+  rangos: [] as unknown[], opciones: [] as unknown[], productos: [] as unknown[][], latido: [] as unknown[], tiempos: [] as unknown[][], metas: 0,
   fallaTiempos: false, fallaMetas: false,
 }))
 vi.mock('../ventas/resumenV2Datos', () => ({
-  cargarLecturaDeRangos: async (local: string, rangos: unknown) => { ll.rangos.push([local, rangos]); return { tickets: [], lineas: [], facturas: [], nombres: {} } },
+  cargarLecturaDeRangos: async (local: string, rangos: unknown, opciones: unknown) => {
+    ll.rangos.push([local, rangos]); ll.opciones.push(opciones)
+    return { tickets: [], lineas: [], facturas: [], nombres: {} }
+  },
 }))
 vi.mock('../ventas/tiemposV2Datos', () => ({
   cargarTiempos: async (...a: unknown[]) => {
@@ -31,7 +34,7 @@ vi.mock('../../shared/api/posNdf', () => ({
 import { cargarPulsoGerencia } from './pulsoDatos'
 
 beforeEach(() => {
-  ll.rangos = []; ll.productos = []; ll.latido = []; ll.tiempos = []; ll.metas = 0
+  ll.rangos = []; ll.opciones = []; ll.productos = []; ll.latido = []; ll.tiempos = []; ll.metas = 0
   ll.fallaTiempos = false; ll.fallaMetas = false
 })
 
@@ -67,6 +70,8 @@ describe('Pulso · cargarPulsoGerencia', () => {
     ]]])
     expect(ll.metas).toBe(1)
     expect(entrada.meta).toBe(30_000_000)
+    // Sin los nombres de los saloneros: Pulso no los muestra.
+    expect(ll.opciones).toEqual([{ nombres: false }])
   })
   it('un lunes: también la semana cerrada y sus bases', async () => {
     await cargarPulsoGerencia('santa-teresa', 'Local Ejemplo', '2026-11-30')

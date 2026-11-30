@@ -1,0 +1,255 @@
+/**
+ * «🧮 Líneas y costos» v2, Fase 0 (sin migración) — lógica PURA de la vista por factura.
+ * Spec: docs/specs/SPEC-lineas-y-costos-v2.md §2, §3 y §8 (Fase 0). Decisiones D1–D5 del dueño (30-nov).
+ *
+ *  · `normalizar`, `unidadLlave`, `llave`: gemelas EXACTAS de `_inv_norm`, `_inv_unidad` y `_inv_llave` de la 208 (con
+ *    ellas se sabe qué renglón de la factura ya tiene regla y a qué grupo de `inv_cola` pertenece). Contrato en la prueba.
+ *  · `factorUnidad` / `unidadPropuesta`: la tabla de §2.2 desde `UnidadMedida` del XML. Un par sin fila da null (se pide):
+ *    NUNCA «1» por defecto (arregla «1 kg = 1 gramos»). D3: «Unid» → «ud» con factor 1.
+ *  · `tamanoDelNombre`: «750 ml», «1 kg» escrito en el detalle, solo para un producto en g o litro (marcado «leído del nombre»).
+ *  · `limpiarNombre` y `similitud`: el nombre propuesto y la similitud por palabras contra el catálogo (sugerencia 5).
+ *  · `sugerirLinea`: la cascada de §2.1 que corre en el cliente: misma llave con otra unidad (por código) → servicio a
+ *    cuenta → mismo CABYS → nombre parecido / igual → producto nuevo ya llenado. Cada propuesta dice de dónde sale.
+ * La base sigue siendo la autoridad: nada de acá escribe. Lo aceptado va por `inv_producto_crear` e `inv_linea_resolver`.
+ */
+import { convertirLinea, UNIDADES, type ProductoCat, type Unidad } from './costos'
+
+// ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
+const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
+const SIN_ACENTO = 'aeiouunaeiouaeiouaeio'
+const MAPA_ACENTOS = new Map([...ACENTOS].map((c, i) => [c, SIN_ACENTO[i]]))
+/** `_inv_norm`: minúsculas, sin esos acentos, espacios simples, recortado; vacío → null. */
+export function normalizar(p: string | null | undefined): string | null {
+  const s = [...(p ?? '').toLowerCase()].map(c => MAPA_ACENTOS.get(c) ?? c).join('').replace(/\s+/g, ' ').replace(/^ +| +$/g, '')
+  return s === '' ? null : s
+}
+/** `_inv_unidad`: la comercial y, si no viene, la de medida; si no, «s/u». */
+export function unidadLlave(unidad: string | null, unidadComercial: string | null): string {
+  return normalizar(unidadComercial) ?? normalizar(unidad) ?? 's/u'
+}
+const recortar = (s: string | null | undefined) => (s ?? '').replace(/^ +| +$/g, '')
+/** `_inv_llave`: con código, «c|código|unidad»; sin código, «d|cabys|detalle|unidad». */
+export function llave(codigo: string | null, cabys: string | null, detalle: string | null, unidad: string | null): string {
+  const u = unidad ?? 's/u'
+  const c = recortar(codigo)
+  if (c !== '') return `c|${c}|${u}`
+  const k = recortar(cabys)
+  return `d|${k === '' ? '-' : k}|${normalizar(detalle) ?? '-'}|${u}`
+}
+
+// ── Conversión desde UnidadMedida (§2.2) ───────────────────────────────────────────────────────────────────────────
+const UNIDAD_FE: Record<string, { propuesta: Unidad; factores: Partial<Record<Unidad, number>> }> = {
+  kg: { propuesta: 'g', factores: { g: 1000 } },
+  g: { propuesta: 'g', factores: { g: 1 } },
+  oz: { propuesta: 'g', factores: { g: 28.35 } },
+  l: { propuesta: 'litro', factores: { litro: 1 } },
+  ml: { propuesta: 'litro', factores: { litro: 0.001 } },
+  gal: { propuesta: 'galon', factores: { galon: 1, litro: 3.785 } },
+  // D3: «Unid» → «ud» con factor 1; botella, paquete, cubeta y orden también son «una unidad». g o litro: se pide.
+  unid: { propuesta: 'ud', factores: { ud: 1, botella: 1, paquete: 1, cubeta: 1, orden: 1 } },
+}
+/** Unidades de servicio del catálogo de Hacienda: no son producto, van a una cuenta (sugerencia 7). */
+export const UNIDADES_SERVICIO = ['sp', 'spe', 'st', 'os', 'al', 'alc', 'cm', 'i', 'h', 'd'] as const
+const claveUnidad = (u: string | null | undefined) => normalizar(u) ?? ''
+export const esServicio = (unidadFe: string | null | undefined) => (UNIDADES_SERVICIO as readonly string[]).includes(claveUnidad(unidadFe))
+
+/** Unidad del producto nuevo según la del XML: Kg/g/Oz → g · L/mL → litro · Gal → galón · Unid → ud. Otra: null. */
+export function unidadPropuesta(unidadFe: string | null | undefined): Unidad | null {
+  return UNIDAD_FE[claveUnidad(unidadFe)]?.propuesta ?? null
+}
+/** Factor «1 <unidad del XML> = N <unidad del producto>». null si el par no está en la tabla: se pide, nunca 1. */
+export function factorUnidad(unidadFe: string | null | undefined, unidadProducto: string | null | undefined): number | null {
+  const fila = UNIDAD_FE[claveUnidad(unidadFe)]
+  if (!fila || !unidadProducto) return null
+  return fila.factores[unidadProducto as Unidad] ?? null
+}
+
+const TAMANO = /(\d+(?:[.,]\d+)?)\s*(kgs?|kilos?|gramos|grs?|g|ml|cc|litros?|lts?|l)(?![a-z])/gi
+const A_GRAMOS: Record<string, number> = { kg: 1000, kgs: 1000, kilo: 1000, kilos: 1000, g: 1, gr: 1, grs: 1, gramos: 1 }
+const A_LITROS: Record<string, number> = { l: 1, lt: 1, lts: 1, litro: 1, litros: 1, ml: 0.001, cc: 0.001 }
+/**
+ * El contenido escrito en el detalle («Vino tinto 750 ml» → 0,75 litro) para una línea por «Unid» de un producto en g o
+ * litro. Un solo tamaño legible de la misma clase; si hay dos distintos o ninguno, null (se pide).
+ */
+export function tamanoDelNombre(detalle: string | null, unidadProducto: string | null): number | null {
+  if (unidadProducto !== 'g' && unidadProducto !== 'litro') return null
+  const tabla = unidadProducto === 'g' ? A_GRAMOS : A_LITROS
+  const vistos = new Set<number>()
+  for (const m of (detalle ?? '').matchAll(TAMANO)) {
+    const mult = tabla[m[2].toLowerCase()]
+    if (mult === undefined) continue
+    const n = Number(m[1].replace(',', '.')) * mult
+    if (n > 0 && Number.isFinite(n)) vistos.add(Math.round(n * 1e6) / 1e6)
+  }
+  return vistos.size === 1 ? [...vistos][0] : null
+}
+
+// ── Nombre propuesto y similitud ───────────────────────────────────────────────────────────────────────────────────
+/** El detalle limpio: sin códigos largos, sin dobles espacios, mayúscula inicial; tope 120 (el de `inv_productos`). */
+export function limpiarNombre(detalle: string | null): string {
+  const palabras = (detalle ?? '').replace(/[*_#|]+/g, ' ').split(/\s+/).filter(w => w !== '')
+    // un código: 5 o más caracteres hechos solo de dígitos, guiones y puntos («00123», «12-345»)
+    .filter(w => !/^[\d.-]{5,}$/.test(w))
+  const s = palabras.join(' ').toLowerCase().slice(0, 120).trim()
+  return s ? s[0].toUpperCase() + s.slice(1) : ''
+}
+const VACIAS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'en', 'y', 'x', 'para', 'por', 'sin', 'al'])
+const raiz = (w: string) => (w.length > 4 && w.endsWith('es') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
+export function palabras(s: string | null): Set<string> {
+  return new Set((normalizar(s) ?? '').split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !VACIAS.has(w) && !/^\d+$/.test(w)).map(raiz))
+}
+/** Coeficiente de Dice sobre las palabras (orden, acentos, mayúsculas y plural no importan). 0 a 1. */
+export function similitud(a: string | null, b: string | null): number {
+  const A = palabras(a)
+  const B = palabras(b)
+  if (!A.size || !B.size) return 0
+  let comunes = 0
+  for (const w of A) if (B.has(w)) comunes += 1
+  return (2 * comunes) / (A.size + B.size)
+}
+export const UMBRAL_NOMBRE = 0.6
+
+// ── La cascada (§2.1) ──────────────────────────────────────────────────────────────────────────────────────────────
+/** Una regla vigente de `inv_linea_producto` (la lee la pantalla por RLS). */
+export interface ReglaProducto { location_id: string; proveedor: string; llave: string; codigo_comercial: string | null; cabys: string | null; unidad: string; producto_id: string; factor: number }
+/** Una regla vigente de `fe_linea_cuenta`. */
+export interface ReglaCuenta { location_id: string; proveedor: string; llave: string; cuenta_pl: string; creado_en: string }
+
+export interface LineaFe {
+  location_id: string
+  proveedor: string
+  numero_linea: number
+  codigo: string | null
+  cabys: string | null
+  detalle: string | null
+  /** `UnidadMedida` del XML, tal cual (la conversión sale de acá) */
+  unidad: string | null
+  unidad_comercial: string | null
+  cantidad: number | null
+  precio_unitario: number | null
+  descuento: number | null
+  subtotal: number | null
+  monto_total: number | null
+  impuesto_tarifa: number | null
+  impuesto_monto: number | null
+  total_linea: number | null
+}
+
+export type Origen = 'codigo' | 'servicio' | 'cabys' | 'nombre' | 'nuevo' | 'manual'
+export const ORIGEN_TEXTO: Record<Origen, string> = {
+  codigo: 'mismo código, otra unidad', servicio: 'servicio: la cuenta de antes', cabys: 'por CABYS', nombre: 'nombre parecido',
+  nuevo: 'producto nuevo', manual: 'elegido a mano',
+}
+export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: string; categoria: string; cuenta: string }
+export type Propuesta =
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean }
+  | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean }
+  | { tipo: 'cuenta'; cuenta: string; origen: Origen }
+  | { tipo: 'nada' }
+
+export interface Contexto {
+  productos: readonly ProductoCat[]
+  reglas: readonly ReglaProducto[]
+  reglasCuenta: readonly ReglaCuenta[]
+}
+
+/** El más repetido; a igual cantidad, el primero en orden alfabético (desempate fijo, R06). */
+function masUsado(valores: readonly string[]): string | null {
+  const n = new Map<string, number>()
+  for (const v of valores) if (v) n.set(v, (n.get(v) ?? 0) + 1)
+  let mejor: string | null = null
+  for (const [v, c] of n) if (mejor === null || c > (n.get(mejor) ?? 0) || (c === n.get(mejor) && v < mejor)) mejor = v
+  return mejor
+}
+
+/** Factor sugerido para un producto de esa unidad: la tabla; si «Unid» a g o litro, el tamaño escrito en el nombre. */
+export function factorPara(l: LineaFe, unidadProducto: string): { factor: number | null; leidoDelNombre: boolean } {
+  const f = factorUnidad(l.unidad, unidadProducto)
+  if (f !== null) return { factor: f, leidoDelNombre: false }
+  if (claveUnidad(l.unidad) === 'unid') {
+    const t = tamanoDelNombre(l.detalle, unidadProducto)
+    if (t !== null) return { factor: t, leidoDelNombre: true }
+  }
+  return { factor: null, leidoDelNombre: false }
+}
+function aProducto(l: LineaFe, p: ProductoCat, origen: Origen): Propuesta {
+  const { factor, leidoDelNombre } = factorPara(l, p.unidad)
+  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}) }
+}
+
+/** Producto nuevo ya llenado (§2.3): categoría, cuenta y área del proveedor; si no, por CABYS; si no, por tarifa (1 % → Alimentos). */
+export function nuevoDesdeLinea(l: LineaFe, ctx: Contexto): NuevoProducto {
+  const prods = new Map(ctx.productos.map(p => [p.id, p]))
+  const deReglas = (rs: readonly ReglaProducto[]) => rs.map(r => prods.get(r.producto_id)).filter((p): p is ProductoCat => !!p)
+  const delProv = deReglas(ctx.reglas.filter(r => r.location_id === l.location_id && r.proveedor === l.proveedor))
+  const cab = recortar(l.cabys)
+  const delCabys = cab ? deReglas(ctx.reglas.filter(r => r.location_id === l.location_id && recortar(r.cabys) === cab)) : []
+  const base = delProv.length ? delProv : delCabys
+  const canasta = l.impuesto_tarifa === 1
+  return {
+    nombre: limpiarNombre(l.detalle),
+    unidad: unidadPropuesta(l.unidad) ?? '',
+    area: masUsado(delProv.map(p => p.area)) ?? 'general',
+    categoria: masUsado(base.map(p => p.categoria)) ?? (canasta ? 'alimentos' : ''),
+    cuenta: masUsado(base.map(p => p.cuenta_pl)) ?? (canasta ? 'alimentos' : ''),
+  }
+}
+
+/** La cascada para una línea SIN regla vigente. La primera que acierta gana. */
+export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
+  const propios = ctx.productos.filter(p => p.location_id === l.location_id)
+  const porId = new Map(propios.map(p => [p.id, p]))
+  const reglasLocal = ctx.reglas.filter(r => r.location_id === l.location_id)
+  const unico = (ids: readonly string[]) => {
+    const s = [...new Set(ids)].filter(id => porId.has(id))
+    return s.length === 1 ? porId.get(s[0]) ?? null : null
+  }
+  // 2 · mismo proveedor + código con otra unidad: mismo producto, factor por la tabla (nunca el viejo)
+  const cod = recortar(l.codigo)
+  if (cod) {
+    const p = unico(reglasLocal.filter(r => r.proveedor === l.proveedor && recortar(r.codigo_comercial) === cod).map(r => r.producto_id))
+    if (p) return aProducto(l, p, 'codigo')
+  }
+  // 7 · unidad de servicio: la última cuenta usada con ese proveedor en el local
+  if (esServicio(l.unidad)) {
+    const ult = ctx.reglasCuenta.filter(r => r.location_id === l.location_id && r.proveedor === l.proveedor)
+      .sort((a, b) => (a.creado_en < b.creado_en ? 1 : a.creado_en > b.creado_en ? -1 : a.cuenta_pl.localeCompare(b.cuenta_pl)))[0]
+    return ult ? { tipo: 'cuenta', cuenta: ult.cuenta_pl, origen: 'servicio' } : { tipo: 'nada' }
+  }
+  // 4 · mismo CABYS ya asociado en el local a un único producto
+  const cab = recortar(l.cabys)
+  if (cab) {
+    const p = unico(reglasLocal.filter(r => recortar(r.cabys) === cab).map(r => r.producto_id))
+    if (p) return aProducto(l, p, 'cabys')
+  }
+  // 5 · nombre: igual (normalizado) o un único candidato parecido sobre el umbral
+  const nombre = limpiarNombre(l.detalle)
+  const igual = propios.filter(p => normalizar(p.nombre) === normalizar(nombre))
+  if (igual.length === 1) return aProducto(l, igual[0], 'nombre')
+  const sobre = propios.filter(p => similitud(l.detalle, p.nombre) >= UMBRAL_NOMBRE)
+  if (sobre.length === 1) return aProducto(l, sobre[0], 'nombre')
+  // 6 · producto nuevo ya llenado
+  const nuevo = nuevoDesdeLinea(l, ctx)
+  const { factor, leidoDelNombre } = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false }
+  return { tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}) }
+}
+
+/** ¿Se puede aceptar tal como está? (producto + factor; nuevo con todo; cuenta elegida). */
+export function propuestaCompleta(p: Propuesta): boolean {
+  if (p.tipo === 'producto') return !!p.producto_id && p.factor !== null && p.factor > 0 && p.factor <= 100000
+  if (p.tipo === 'cuenta') return !!p.cuenta
+  if (p.tipo === 'nuevo') {
+    const n = p.nuevo
+    return n.nombre.trim().length >= 2 && (UNIDADES as readonly string[]).includes(n.unidad) && !!n.area && !!n.categoria && !!n.cuenta
+      && p.factor !== null && p.factor > 0 && p.factor <= 100000
+  }
+  return false
+}
+
+/** «2 Kg → 2000 g a ₡X/g»: la cuenta que hará la base, para mostrar ANTES de aceptar. */
+export function vistaPrevia(l: LineaFe, factor: number | null, tipoCambio: number | null) {
+  const sub = l.subtotal ?? (l.monto_total !== null ? l.monto_total - (l.descuento ?? 0) : null)
+  const c = convertirLinea(l.cantidad, sub, factor)
+  if (!c) return null
+  return { cantidad: c.cantidad, costoCrc: tipoCambio && tipoCambio > 0 ? Math.round(c.costoUnitario * tipoCambio * 1e6) / 1e6 : null }
+}

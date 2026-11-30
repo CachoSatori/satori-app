@@ -1,0 +1,172 @@
+// @vitest-environment happy-dom
+// «🧮 Líneas y costos» v2, Fase 0 — vista por factura (SPEC-lineas-y-costos-v2 §3.1, §9.2 «Render»): lista de facturas,
+// comprobante dibujado a la par de sus líneas con ✓ 💡 ✏️, tocar una línea resalta su renglón, «Aceptar las N
+// sugeridas» manda EXACTAMENTE la lista visible (y nada de lo que falta un dato), «Cambiar» y las pestañas del teléfono.
+// Datos ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { Factura } from '../../shared/fe/porFactura'
+import { claveGrupo } from '../../shared/fe/porFactura'
+import type { GrupoCola, ProductoCat } from '../../shared/fe/costos'
+
+const H = vi.hoisted(() => ({ datos: null as unknown }))
+const api = vi.hoisted(() => ({
+  getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: H.datos })),
+  crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
+  resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
+}))
+vi.mock('../../shared/api/invCompras', () => api)
+
+import InvPorFactura from './InvPorFactura'
+
+const PROV = '999000000001'
+const renglon = (n: number, o: Partial<Factura['renglones'][number]> = {}): Factura['renglones'][number] => {
+  const codigo = o.codigo === undefined ? `C-${n}` : o.codigo
+  const uni = (o.unidad ?? 'Kg').toLowerCase()
+  const ll = `c|${codigo}|${uni}`
+  return {
+    location_id: 'local-a', proveedor: PROV, numero_linea: n, codigo, cabys: null, detalle: `Producto ${n}`, unidad: 'Kg', unidad_comercial: null,
+    cantidad: 2, precio_unitario: 5000, descuento: null, subtotal: 10000, monto_total: 10000, impuesto_tarifa: 1, impuesto_monto: 100,
+    total_linea: 10100, unidad_llave: uni, llave: ll, grupo: claveGrupo('local-a', PROV, ll), pendiente: true, ...o,
+  }
+}
+const factura = (o: Partial<Factura> & { id: string; renglones: Factura['renglones'] }): Factura => ({
+  location_id: 'local-a', clave: `5060000000000000000000000000000000000000000000000${o.id}`.slice(-50), tipo: 'factura', fecha: '2026-11-30',
+  proveedor: PROV, emisor_nombre: 'Proveedor de prueba 1', consecutivo: '00100001010000000042', moneda: 'CRC', tipo_cambio: 1,
+  total_venta_neta: 30000, total_descuentos: null, total_impuesto: 300, total_comprobante: 30300,
+  pendientes: o.renglones.filter(r => r.pendiente).length, ...o,
+})
+const prods: ProductoCat[] = [{ id: 'pA', location_id: 'local-a', nombre: 'Producto uno', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }]
+const cuentas = [{ id: 'alimentos', nombre: 'Alimentos', tipo: 'costo_ventas', finance_account_id: null },
+                 { id: 'servicios', nombre: 'Servicios', tipo: 'gasto_operativo', finance_account_id: null }]
+const grupos: GrupoCola[] = []
+const onHecho = vi.fn()
+
+const montar = () => render(<InvPorFactura grupos={grupos} productos={prods} cuentas={cuentas} ultimoDe={new Map([['pA', 5]])} local={() => ''} onHecho={onHecho} />)
+
+beforeEach(() => {
+  const r1 = renglon(1, { detalle: 'PRODUCTO UNO' })                       // 💡 nombre igual → pA, Kg → g × 1000
+  const r2 = renglon(2, { detalle: 'Producto dos', unidad: 'Otros', unidad_llave: 'otros',
+                          llave: 'c|C-2|otros', grupo: claveGrupo('local-a', PROV, 'c|C-2|otros') })   // ✏️ unidad sin fila: falta el factor
+  const r3 = renglon(3, { pendiente: false, llave: 'c|C-3|kg' })           // ✓ ya aprendida
+  const r4 = renglon(4, { detalle: 'Producto cuatro' })                    // 💡 nuevo ya llenado (tarifa 1 %)
+  H.datos = {
+    facturas: [factura({ id: 'f1', renglones: [r1, r2, r3, r4] }), factura({ id: 'f2', fecha: '2026-11-29', renglones: [renglon(1, { detalle: 'Otro' })] })],
+    reglas: [{ location_id: 'local-a', proveedor: PROV, llave: 'c|C-3|kg', codigo_comercial: 'C-3', cabys: null, unidad: 'kg', producto_id: 'pA', factor: 1000 }],
+    reglasCuenta: [], sinFactura: 0,
+  }
+  window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+})
+afterEach(() => vi.clearAllMocks())
+
+describe('InvPorFactura', () => {
+  it('lista: un número arriba y cada factura con «N de M líneas listas»', async () => {
+    montar()
+    const tabla = await screen.findByRole('table', { name: 'Facturas con líneas por asociar' })
+    expect(document.querySelector('.vt-kpi-val')?.textContent).toBe('2')
+    const f1 = tabla.querySelector('[data-factura="f1"]') as HTMLElement
+    expect(f1.textContent).toContain('1 de 4 líneas listas')
+    expect(f1.textContent).toContain('…000042')
+  })
+
+  it('al abrir: el comprobante a la par de sus líneas, en el mismo orden, con ✓ 💡 ✏️ y la conversión propuesta', async () => {
+    montar()
+    fireEvent.click(within(await screen.findByRole('table', { name: 'Facturas con líneas por asociar' })).getAllByText('Abrir')[0])
+    const comp = screen.getByRole('table', { name: 'Detalle de la factura' })
+    expect([...comp.querySelectorAll('[data-renglon]')].map(x => x.getAttribute('data-renglon'))).toEqual(['1', '2', '3', '4'])
+    expect(document.querySelector('[data-bloque="comprobante"]')?.textContent).toContain('Total ₡30.300')
+    const lineas = [...document.querySelectorAll('[data-linea]')]
+    expect(lineas.map(x => [x.getAttribute('data-linea'), x.getAttribute('data-estado')]))
+      .toEqual([['1', 'sugerida'], ['2', 'falta'], ['3', 'aprendida'], ['4', 'sugerida']])
+    expect(lineas[0].textContent).toContain('→ Producto uno')
+    expect(lineas[0].textContent).toContain('2 Kg → 2.000 gramos a ₡5,0/g')
+    expect(lineas[0].textContent).not.toMatch(/1 kg = 1 gramos/i)
+    expect(lineas[1].textContent).toContain('falta el factor: 1 «Otros» = ¿cuántos')
+    expect(lineas[2].textContent).toContain('ya aprendida → Producto uno')
+    expect(lineas[3].textContent).toContain('→ nuevo: «Producto cuatro» · Alimentos')
+  })
+
+  it('tocar una línea resalta su renglón en la factura', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    fireEvent.click(document.querySelector('[data-linea="4"]') as HTMLElement)
+    expect(document.querySelector('[data-renglon="4"]')?.getAttribute('data-resaltado')).toBe('si')
+    expect(document.querySelector('[data-renglon="1"]')?.getAttribute('data-resaltado')).toBeNull()
+  })
+
+  it('«Aceptar las N sugeridas» manda EXACTAMENTE lo visible (no la ✏️ ni la ✓), en fila, y relee', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
+    expect(api.crearProducto).toHaveBeenCalledTimes(1)
+    expect(api.crearProducto).toHaveBeenCalledWith({ local: 'local-a', nombre: 'Producto cuatro', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta: 'alimentos' })
+    expect(api.resolverLinea.mock.calls).toEqual([
+      [{ local: 'local-a', proveedor: PROV, codigo: 'C-1', cabys: null, detalle: 'PRODUCTO UNO', unidad: 'kg' }, 'producto', 'pA', 1000, null],
+      [{ local: 'local-a', proveedor: PROV, codigo: 'C-4', cabys: null, detalle: 'Producto cuatro', unidad: 'kg' }, 'producto', 'p-nuevo', 1000, null],
+    ])
+    expect(screen.getByRole('status').textContent).toContain('Listo: 2 asociada(s)')
+  })
+
+  it('si la base frena una línea, lo dice con el número de línea y no sigue', async () => {
+    api.resolverLinea.mockImplementationOnce(async () => ({ ok: false, error: 'No tenés permiso para esto (o ese local no es tuyo).' }) as never)
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Se frenó en la línea 1: No tenés permiso'))
+    expect(api.resolverLinea).toHaveBeenCalledTimes(1)
+    expect(api.crearProducto).not.toHaveBeenCalled()
+    expect(onHecho).not.toHaveBeenCalled()
+  })
+
+  it('«Cambiar»: completar la ✏️ la suma a la lista; un factor ilegible la saca y avisa', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
+    fireEvent.click(within(l2).getByText('Cambiar'))
+    fireEvent.change(screen.getByLabelText('Unidad del producto nuevo de la línea 2'), { target: { value: 'ud' } })
+    expect(l2.getAttribute('data-estado')).toBe('falta')                 // «Otros» → ud no tiene fila: el factor se pide
+    expect((screen.getByLabelText('Factor de la línea 2') as HTMLInputElement).value).toBe('')
+    fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '12' } })
+    expect(l2.getAttribute('data-estado')).toBe('sugerida')
+    expect(screen.getByText('Aceptar las 3 sugeridas')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '2x' } })
+    expect(screen.getByText(/«Factor»: lo escrito no es un número/)).toBeTruthy()
+    expect(l2.getAttribute('data-estado')).toBe('falta')
+    expect(screen.getByText('Aceptar las 2 sugeridas')).toBeTruthy()
+  })
+
+  it('«Cambiar» → «Es un gasto, no un producto»: va a la cuenta elegida', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    fireEvent.click(within(document.querySelector('[data-linea="1"]') as HTMLElement).getByText('Cambiar'))
+    fireEvent.change(screen.getByLabelText('Qué es PRODUCTO UNO'), { target: { value: 'cuenta' } })
+    fireEvent.change(screen.getByLabelText('Cuenta para PRODUCTO UNO'), { target: { value: 'servicios' } })
+    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'C-1' }), 'cuenta', null, null, 'servicios'))
+  })
+
+  it('«Siguiente factura» abre la que sigue; el filtro por proveedor achica la lista', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    fireEvent.click(screen.getByText('Siguiente factura'))
+    expect(document.querySelector('[data-factura-abierta]')?.getAttribute('data-factura-abierta')).toBe('f2')
+  })
+
+  it('teléfono: dos pestañas «Factura» · «Líneas», una a la vez', async () => {
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    expect(document.querySelector('[data-bloque="lineas-factura"]')).toBeTruthy()
+    expect(document.querySelector('[data-bloque="comprobante"]')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Factura' }))
+    expect(document.querySelector('[data-bloque="comprobante"]')).toBeTruthy()
+    expect(document.querySelector('[data-bloque="lineas-factura"]')).toBeNull()
+  })
+
+  it('error al leer: lo dice, sin inventar facturas', async () => {
+    api.getFacturasPorAsociar.mockImplementationOnce(async () => ({ ok: false, error: 'No se pudieron leer las facturas.' }) as never)
+    montar()
+    expect(await screen.findByText('No se pudieron leer las facturas.')).toBeTruthy()
+  })
+})

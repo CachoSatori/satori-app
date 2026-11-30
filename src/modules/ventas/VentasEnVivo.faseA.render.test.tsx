@@ -197,6 +197,46 @@ describe('Ronda 3 · el % aparece después de un cierre de caja', () => {
   })
 })
 
+describe('Lo que vio el dueño a las 12:07 (en servicio, mesas abiertas, cobrado 0)', () => {
+  it('PoS al día y sin cierre de caja: explica el cierre, no culpa al agente', async () => {
+    h.snap = snapshot(true, 0)
+    render(<VentasEnVivo />)
+    await screen.findByTestId('aviso-sin-ventas')
+    expect(textoDe('aviso-sin-ventas')).toContain('Lo cobrado aparece en cada cierre de caja (el primero, ~16:00)')
+    expect(textoDe('aviso-sin-ventas')).toContain('mirá lo abierto')
+    expect(document.body.textContent).not.toContain('agente del PoS esté corriendo')
+  })
+
+  it('latido del PoS viejo: ahí sí el aviso del agente', async () => {
+    const s = snapshot(true, 0)
+    h.snap = { ...s, frescura: { ultimoPollAt: '2026-11-11T15:00:00-06:00', minutos: 30, desactualizado: true, error: null } }
+    render(<VentasEnVivo />)
+    await screen.findByTestId('aviso-sin-ventas')
+    expect(textoDe('aviso-sin-ventas')).toContain('Revisá que el agente del PoS esté corriendo')
+    expect(textoDe('aviso-sin-ventas')).not.toContain('Lo cobrado aparece')
+  })
+
+  it('el panel de mesas dice que entran solo en «Abierto ≈»', async () => {
+    h.snap = snapshot(true, 0)
+    render(<VentasEnVivo />)
+    await screen.findByTestId('kpi-abierto')
+    expect(document.body.textContent).toContain('todavía sin cobrar: entran solo en «Abierto ≈»')
+    expect(document.body.textContent).not.toContain('entran en las cifras de abajo')
+  })
+
+  it('«En curso» no se muestra sin cuentas R; con R, sí', async () => {
+    h.snap = { ...snapshot(true), provisional: { monto: 0, tickets: 0 } }
+    const { unmount } = render(<VentasEnVivo />)
+    await screen.findByTestId('kpi-cobrado')
+    expect(screen.queryByTestId('kpi-en-curso')).toBeNull()
+    unmount()
+    h.snap = snapshot(true)   // provisional 7.000 en 1 cuenta
+    render(<VentasEnVivo />)
+    await screen.findByTestId('kpi-en-curso')
+    expect(textoDe('kpi-en-curso')).toContain(fi(7_000))
+  })
+})
+
 describe('En vivo · Fase A, mirando una jornada cerrada', () => {
   beforeEach(() => { h.snap = snapshot(false) })
 

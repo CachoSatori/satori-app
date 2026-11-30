@@ -39,7 +39,7 @@ vi.mock('../../shared/api/posNdf', async (importOriginal) => {
 
 import type { MesaAbiertaRow, TicketNdfConId } from '../../shared/api/posNdf'
 import {
-  armarSnapshot, compararAMismaHora, estadoComparacion, horaCRHHMM, netoDeEstimado, ultimoCierreDeCaja, filasComparables, getSnapshotEnVivo, horaDelCorte,
+  armarSnapshot, compararAMismaHora, avisoSinVentas, estadoComparacion, horaCRHHMM, netoDeEstimado, ultimoCierreDeCaja, filasComparables, getSnapshotEnVivo, horaDelCorte,
   jornadasComparables, olvidarCacheEnVivo, resumirAbiertoEstimado, ritmoPorHora, transcurridoDeJornada,
   type FilaComparable,
 } from './ventasEnVivoDatos'
@@ -296,5 +296,16 @@ describe('Ronda 2 · la vara de hoy y el estimado en neto (dueño, 30-nov)', () 
     expect(horaCRHHMM('2026-11-11T21:30:00Z')).toBe('15:30')
     expect(horaCRHHMM('2026-12-01T05:30:00Z')).toBe('23:30')
     expect(horaCRHHMM('basura')).toBeNull()
+  })
+})
+
+describe('avisoSinVentas (dueño, 30-nov)', () => {
+  it('en servicio: agente solo con el latido viejo; al día y sin cierre, «cierre pendiente»', () => {
+    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: true,  ultimoCierre: null })).toBe('agente')
+    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: false, ultimoCierre: null })).toBe('cierre-pendiente')
+    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: false, ultimoCierre: '2026-11-11T16:05:00-06:00' })).toBe('sin-ventas')
+  })
+  it('jornada pasada: sin ventas, sin culpar al agente', () => {
+    expect(avisoSinVentas({ servicioEnCurso: false, feedViejo: true, ultimoCierre: null })).toBe('sin-ventas')
   })
 })

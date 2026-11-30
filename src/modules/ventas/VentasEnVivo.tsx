@@ -5,7 +5,7 @@ import {
 } from './ventasUtils'
 import VentasEnVivoRitmo from './VentasEnVivoRitmo'
 import {
-  esSinAsignar, getSnapshotEnVivo, horaCorteCR, horaCRHHMM, estadoComparacion, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
+  esSinAsignar, getSnapshotEnVivo, horaCorteCR, horaCRHHMM, estadoComparacion, avisoSinVentas, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
 } from './ventasEnVivoDatos'
 import {
   LOCALES, mixPorCategoria, prodsDelDia, promPorPaxDe, ticketsDelDia, ticketPromedioDe,
@@ -368,6 +368,14 @@ export default function VentasEnVivo({ metas }: Props) {
   // Sin una sola factura cerrada en la jornada. No es un error ni algo que rellenar: es que
   // todavía no se vendió nada (o que el agente aún no empujó el primer lote).
   const sinVentas = tickets === 0 && stats.ventaNeta === 0
+  // Qué decir sin ventas: el agente solo si su latido está viejo (`frescuraDe`); en servicio con el
+  // PoS al día y sin cierre de caja todavía, es lo normal (lo cobrado entra al cerrar caja).
+  // Sin dato de frescura en servicio no se puede afirmar que esté al día: cuenta como viejo.
+  const aviso = avisoSinVentas({
+    servicioEnCurso: snap.servicioEnCurso,
+    feedViejo:       snap.frescura === undefined || snap.frescura.desactualizado,
+    ultimoCierre:    snap.ultimoCierreCaja ?? null,
+  })
 
   return (
     <div className="vt-section">
@@ -423,7 +431,7 @@ export default function VentasEnVivo({ metas }: Props) {
               </h3>
               <span className="apos-panel-sub">
                 {snap.paxAbierto ? `${snap.paxAbierto} pax sentados · ` : ''}
-                todavía sin cobrar: <strong>no</strong> entran en las cifras de abajo
+                todavía sin cobrar: entran solo en «Abierto ≈»
               </span>
               <span className="apos-spacer" />
               {frescura && (
@@ -648,8 +656,21 @@ export default function VentasEnVivo({ metas }: Props) {
         {sinVentas && (
           <div className="apos-panel">
             <p className="apos-nota" style={{ marginBottom: 0 }}>
-              <strong>Sin ventas todavía en esta jornada</strong> ({snap.fecha}). Ninguna cuenta
-              cerrada. Si esperabas movimiento, revisá que el agente del PoS esté corriendo.
+              {aviso === 'cierre-pendiente' ? (
+                <span data-testid="aviso-sin-ventas">
+                  Lo cobrado aparece en cada cierre de caja (el primero, ~16:00). Mientras tanto mirá
+                  lo abierto.
+                </span>
+              ) : aviso === 'agente' ? (
+                <span data-testid="aviso-sin-ventas">
+                  <strong>Sin ventas todavía en esta jornada</strong> ({snap.fecha}) y sin lecturas
+                  recientes del PoS. Revisá que el agente del PoS esté corriendo.
+                </span>
+              ) : (
+                <span data-testid="aviso-sin-ventas">
+                  <strong>Sin ventas en esta jornada</strong> ({snap.fecha}). Ninguna cuenta cerrada.
+                </span>
+              )}
             </p>
           </div>
         )}
@@ -699,15 +720,19 @@ export default function VentasEnVivo({ metas }: Props) {
               venta oficial · solo cuentas cerradas · {snap.servicioEnCurso ? 'jornada en curso' : 'jornada completa'}
             </span>
           </div>
-          <div className={`apos-kpi${sinCerrar > 0 ? ' is-provisional' : ' is-tenue'}`} data-testid="kpi-en-curso">
-            <span className="apos-kpi-lbl">En curso</span>
-            <span className="apos-kpi-val">{fi(sinCerrar)}</span>
-            <span className="apos-kpi-sub">
-              {sinCerrar > 0
-                ? `${provisionalTickets} ${provisionalTickets === 1 ? 'cuenta' : 'cuentas'} sin cerrar · puede cambiar`
-                : 'ninguna cuenta sin cerrar'}
-            </span>
-          </div>
+          {/* «En curso» solo si hay cuentas R: el PoS no las manda hoy (0 en 60 días) y una
+              tarjeta siempre en ₡0 no dice nada. La grilla sigue fluyendo sin ella. */}
+          {(sinCerrar > 0 || provisionalTickets > 0) && (
+            <div className={`apos-kpi${sinCerrar > 0 ? ' is-provisional' : ' is-tenue'}`} data-testid="kpi-en-curso">
+              <span className="apos-kpi-lbl">En curso</span>
+              <span className="apos-kpi-val">{fi(sinCerrar)}</span>
+              <span className="apos-kpi-sub">
+                {sinCerrar > 0
+                  ? `${provisionalTickets} ${provisionalTickets === 1 ? 'cuenta' : 'cuentas'} sin cerrar · puede cambiar`
+                  : 'ninguna cuenta sin cerrar'}
+              </span>
+            </div>
+          )}
           <div className={`apos-kpi${abierto && abierto.monto > 0 ? ' is-provisional' : ' is-tenue'}`} data-testid="kpi-abierto">
             <span className="apos-kpi-lbl">Abierto ≈</span>
             <span className="apos-kpi-val">

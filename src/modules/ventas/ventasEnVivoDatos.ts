@@ -1187,6 +1187,24 @@ export function estadoComparacion(e: {
   return 'comparable'
 }
 
+/**
+ * Qué aviso dar cuando la jornada no tiene nada cobrado (dueño, 30-nov):
+ *   · 'agente'           → en servicio y el latido del PoS está viejo (mismo umbral que «PoS
+ *                          leído hace…», `frescuraDe`): ahí sí hay que revisar el agente.
+ *   · 'cierre-pendiente' → en servicio, PoS al día y todavía sin cierre de caja: es lo normal,
+ *                          lo cobrado entra en cada cierre (~16:00 y ~22:30).
+ *   · 'sin-ventas'       → el resto (jornada pasada sin ventas, o ya hubo cierre y sigue en 0).
+ */
+export function avisoSinVentas(e: {
+  servicioEnCurso: boolean
+  feedViejo: boolean
+  ultimoCierre: string | null
+}): 'agente' | 'cierre-pendiente' | 'sin-ventas' {
+  if (!e.servicioEnCurso) return 'sin-ventas'
+  if (e.feedViejo) return 'agente'
+  return e.ultimoCierre === null ? 'cierre-pendiente' : 'sin-ventas'
+}
+
 /** 'HH:MM' de Costa Rica de un instante ISO. `null` si no se puede leer. */
 export function horaCRHHMM(iso: string): string | null {
   const t = Date.parse(iso)

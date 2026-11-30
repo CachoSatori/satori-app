@@ -1,0 +1,104 @@
+// @vitest-environment happy-dom
+//
+// Compras F2 (mig 207) en Caja → Pendientes: quien paga ve el estado del cruce de la factura electrónica en cada
+// pendiente (spec §9) y la sugerencia «este pago cubre N facturas» (§5.3). SOLO señal: el botón «✓ Pagado» sigue
+// haciendo exactamente lo mismo (pagar no depende del cruce) y sin rol de gerencia no se pide nada. Datos ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { CashMovement } from '../../shared/types/database'
+import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
+
+const H = vi.hoisted(() => ({ conc: null as unknown }))
+const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
+const cruce = vi.hoisted(() => ({
+  getConciliacion: vi.fn(async () => (H.conc ? { ok: true, data: H.conc } : { ok: false, error: 'x' })),
+  confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
+}))
+vi.mock('../../shared/api/cash', () => api)
+vi.mock('../../shared/api/feCruce', () => cruce)
+vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
+
+import CashPendientes from './CashPendientes'
+
+const mov = (over: Partial<CashMovement>): CashMovement => ({
+  id: 'm', session_id: null, status: 'pendiente', amount_crc: 1000, amount_usd: 0, created_at: '2026-11-25T18:00:00Z',
+  description: '', subcategory: '', shift: null, supplier_name: 'Proveedor de prueba 1', employee_name: null,
+  supplier_id: 'sup-1', location_id: 'local-a', ...over,
+} as unknown as CashMovement)
+const rec = (o: Partial<RecepcionCruce>): RecepcionCruce => ({
+  document_id: 'd', indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1',
+  cedula: null, numero: null, clave_fin: null, fecha: '2026-11-25', total: 1000, moneda: 'CRC', pago_estado: 'pendiente',
+  comprobante_id: null, estado: 'falta_fe', dias: 2, dias_limite: 15, ...o,
+})
+const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => ({
+  clave_fin: null, consecutivo: null, tipo: 'factura', location_id: 'local-a', location_original: 'local-a', clase: 'normal',
+  emisor_cedula: null, emisor_nombre: null, supplier_id: 'sup-7', fecha_emision: '2026-11-20', moneda: 'CRC', total: 0, esperado: 0,
+  margen: 100, estado: 'espera_recepcion', motivo: null, metodo: null, document_id: null, indice: null, total_recepcion: null,
+  diferencia: null, hacienda: null, notas: [], factura_id: null, vence: null, candidatos: [], pago_movimiento: null,
+  pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, ...o,
+})
+
+const movs = [
+  mov({ id: 'm1', description: 'Factura 1', amount_crc: 10000 }),
+  mov({ id: 'm2', description: 'Factura 2', amount_crc: 25000, supplier_name: 'Proveedor de prueba 2', supplier_id: 'sup-2' }),
+  mov({ id: 'm3', description: 'Pago semanal', amount_crc: 25000, supplier_name: 'Proveedor de prueba 7', supplier_id: 'sup-7' }),
+]
+const C: Conciliacion = {
+  hoy: '2026-11-28', rol: 'manager', avisos_locales: [],
+  comprobantes: [
+    fe({ id: 'c2', supplier_id: 'sup-2', estado: 'montos_distintos', esperado: 25900, total_recepcion: 25000 }),
+    fe({ id: 'c29', esperado: 10000, fecha_emision: '2026-11-18' }), fe({ id: 'c30', esperado: 15000, fecha_emision: '2026-11-20' }),
+  ],
+  recepciones: [
+    rec({ document_id: 'd1', movimiento: 'm1', estado: 'conciliada', comprobante_id: 'c1' }),
+    rec({ document_id: 'd2', movimiento: 'm2', estado: 'montos_distintos', comprobante_id: 'c2', total: 25000, supplier_id: 'sup-2' }),
+  ],
+}
+const pintar = (rol?: string) => render(
+  <CashPendientes movements={movs} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol={rol} />)
+
+beforeEach(() => { H.conc = C; window.confirm = vi.fn(() => true) })
+afterEach(() => { vi.clearAllMocks() })
+
+describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 207)', () => {
+  it('manager (quien paga): conciliada, montos distintos con las dos cifras, y la sugerencia de pago agrupado', async () => {
+    pintar('manager')
+    expect(await screen.findByText('✓ Conciliada')).toBeTruthy()
+    expect(screen.getByText('⚠ Montos distintos: FE ₡25.900 · foto ₡25.000 — revisar antes de pagar')).toBeTruthy()
+    expect(screen.getByText(/Este pago cubre 2 facturas electrónicas \(suma ₡25\.000\)/)).toBeTruthy()
+    expect(cruce.getConciliacion).toHaveBeenCalledTimes(1)
+  })
+  it('«Confirmar» solo une el pago con sus facturas (no paga) y vuelve a leer el cruce', async () => {
+    pintar('contador')
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(cruce.confirmarPagoGrupo).toHaveBeenCalledWith('m3', ['c29', 'c30']))
+    expect(api.updateMovementStatus).not.toHaveBeenCalled()
+    expect(api.updateCashMovement).not.toHaveBeenCalled()
+    await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalledTimes(2))
+  })
+  it('pagar sigue igual aunque el cruce diga «montos distintos» (la señal no bloquea ni cambia el pago)', async () => {
+    pintar('manager')
+    await screen.findByText(/Montos distintos/)
+    const fila = screen.getByText('Factura 2').closest('tr')!
+    fireEvent.click(fila.querySelector('button')!)   // «✓ Pagado» de esa fila
+    await waitFor(() => expect(api.updateMovementStatus).toHaveBeenCalledWith('m2', 'aprobado'))
+    expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
+  })
+  it('sin rol, o cajero: no se pide nada y no aparece ninguna señal (la pantalla queda como antes)', async () => {
+    const { unmount } = pintar(undefined)
+    await screen.findByText('Factura 1')
+    expect(screen.queryByText('✓ Conciliada')).toBeNull()
+    unmount()
+    pintar('cajero')
+    await screen.findByText('Factura 1')
+    expect(cruce.getConciliacion).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-senal-cruce]')).toBeNull()
+  })
+  it('si la base no responde (antes de la 207, sin red): sin señal, sin error en pantalla', async () => {
+    H.conc = null
+    pintar('owner')
+    await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalled())
+    expect(document.querySelector('[data-senal-cruce]')).toBeNull()
+    expect(screen.getByText('Factura 1')).toBeTruthy()
+  })
+})

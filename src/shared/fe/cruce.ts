@@ -1,0 +1,388 @@
+/**
+ * Compras F2 (mig 207) — lógica PURA del cruce factura electrónica ↔ Bandeja ↔ pago, del lado de la app.
+ *
+ * El cruce lo calcula la base (`fe_conciliacion`, SECURITY DEFINER, permisos por rol y local adentro). Acá solo:
+ *  · `parsearConciliacion`: lee la respuesta sin inventar nada (lo que no viene, null; lo que no es número, null);
+ *  · `ESTADOS`: texto y tono de cada estado (spec §5.2), para que todas las pantallas digan lo mismo;
+ *  · `senalPendiente`: la señal que ve quien paga en cada pendiente de Caja → Pendientes (spec §9);
+ *  · `sugerirPagoAgrupado`: «este pago cubre N facturas» (spec §5.3). Solo sugiere: confirma quien paga y la base
+ *    vuelve a validar la suma (`fe_pago_grupo_confirmar`);
+ *  · `fichasProveedor`: la ficha automática (spec §5.4) que el owner corrige;
+ *  · `avisosCompras`: lo que va a «Avisos» (FE sin recepción, para revisar, falta FE vencida, NC posterior), filtrado por
+ *    el interruptor del manager (§12.1: arranca apagado).
+ * Nada de esto mueve plata ni marca pagado. Spec: docs/inventario/SPEC-compras-stock-costos.md §5.
+ */
+import { fd, fi } from '../utils'
+
+export type EstadoCruce =
+  | 'conciliada' | 'montos_distintos' | 'espera_recepcion' | 'fe_sin_recepcion' | 'para_revisar' | 'anulada_nc'
+  | 'nota_credito' | 'nota_debito' | 'descartada' | 'rechazada_hacienda' | 'excluida'
+export type EstadoRecepcion = EstadoCruce | 'falta_fe' | 'falta_fe_vencida' | 'recibo_sin_fe'
+export type ClaseComprobante = 'normal' | 'otro_local' | 'otra_empresa' | 'personal'
+
+export interface CandidatoCruce { document_id: string; indice: number; total: number | null; fecha: string | null; diferencia: number | null }
+export interface NotaUnida { id: string; tipo: string; total: number | null }
+
+export interface ComprobanteCruce {
+  id: string
+  clave_fin: string | null
+  consecutivo: string | null
+  tipo: string
+  location_id: string | null
+  location_original: string | null
+  clase: ClaseComprobante
+  emisor_cedula: string | null
+  emisor_nombre: string | null
+  supplier_id: string | null
+  fecha_emision: string | null
+  moneda: string
+  total: number | null
+  esperado: number | null
+  margen: number | null
+  estado: EstadoCruce
+  motivo: string | null
+  metodo: 'clave' | 'cedula_total_fecha' | 'manual' | null
+  document_id: string | null
+  indice: number | null
+  total_recepcion: number | null
+  diferencia: number | null
+  hacienda: string | null
+  notas: NotaUnida[]
+  factura_id: string | null
+  vence: string | null
+  candidatos: CandidatoCruce[]
+  pago_movimiento: string | null
+  pago_estado: string | null
+  pago_via: 'recepcion' | 'grupo' | null
+  pagada_con_nc_posterior: boolean
+}
+
+export interface RecepcionCruce {
+  document_id: string
+  indice: number
+  movimiento: string | null
+  location_id: string | null
+  supplier_id: string | null
+  proveedor: string | null
+  cedula: string | null
+  numero: string | null
+  clave_fin: string | null
+  fecha: string | null
+  total: number | null
+  moneda: string
+  pago_estado: string | null
+  comprobante_id: string | null
+  estado: EstadoRecepcion
+  dias: number | null
+  dias_limite: number | null
+}
+
+export interface Conciliacion {
+  hoy: string | null
+  rol: string | null
+  /** Locales con avisos encendidos para este usuario; `['*']` = todos (owner y contador). */
+  avisos_locales: string[]
+  comprobantes: ComprobanteCruce[]
+  recepciones: RecepcionCruce[]
+}
+
+const ESTADOS_FE: readonly string[] = ['conciliada', 'montos_distintos', 'espera_recepcion', 'fe_sin_recepcion', 'para_revisar',
+  'anulada_nc', 'nota_credito', 'nota_debito', 'descartada', 'rechazada_hacienda', 'excluida']
+const ESTADOS_REC: readonly string[] = [...ESTADOS_FE, 'falta_fe', 'falta_fe_vencida', 'recibo_sin_fe']
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null
+  const n = typeof v === 'number' ? v : Number(v)
+  return Number.isFinite(n) ? n : null
+}
+const txt = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+
+/** Un estado que la app no conoce se muestra como «Para revisar» (nunca como conciliada). */
+function estadoFe(v: unknown): EstadoCruce {
+  return (typeof v === 'string' && ESTADOS_FE.includes(v) ? v : 'para_revisar') as EstadoCruce
+}
+function estadoRec(v: unknown): EstadoRecepcion {
+  return (typeof v === 'string' && ESTADOS_REC.includes(v) ? v : 'para_revisar') as EstadoRecepcion
+}
+
+export function parsearConciliacion(raw: unknown): Conciliacion {
+  const r = obj(raw)
+  const comprobantes = arr(r.comprobantes).map((x): ComprobanteCruce | null => {
+    const c = obj(x)
+    const id = txt(c.id)
+    if (!id) return null
+    const clase = txt(c.clase)
+    const metodo = txt(c.metodo)
+    const via = txt(c.pago_via)
+    return {
+      id, clave_fin: txt(c.clave_fin), consecutivo: txt(c.consecutivo), tipo: txt(c.tipo) ?? 'factura',
+      location_id: txt(c.location_id), location_original: txt(c.location_original),
+      clase: (clase === 'otro_local' || clase === 'otra_empresa' || clase === 'personal' ? clase : 'normal'),
+      emisor_cedula: txt(c.emisor_cedula), emisor_nombre: txt(c.emisor_nombre), supplier_id: txt(c.supplier_id),
+      fecha_emision: txt(c.fecha_emision), moneda: txt(c.moneda) ?? 'CRC', total: num(c.total), esperado: num(c.esperado),
+      margen: num(c.margen), estado: estadoFe(c.estado), motivo: txt(c.motivo),
+      metodo: metodo === 'clave' || metodo === 'cedula_total_fecha' || metodo === 'manual' ? metodo : null,
+      document_id: txt(c.document_id), indice: num(c.indice), total_recepcion: num(c.total_recepcion), diferencia: num(c.diferencia),
+      hacienda: txt(c.hacienda),
+      notas: arr(c.notas).map(n => { const o = obj(n); return { id: txt(o.id) ?? '', tipo: txt(o.tipo) ?? '', total: num(o.total) } }),
+      factura_id: txt(c.factura_id), vence: txt(c.vence),
+      candidatos: arr(c.candidatos).map(k => {
+        const o = obj(k)
+        return { document_id: txt(o.document_id) ?? '', indice: num(o.indice) ?? 0, total: num(o.total), fecha: txt(o.fecha), diferencia: num(o.diferencia) }
+      }).filter(k => k.document_id !== ''),
+      pago_movimiento: txt(c.pago_movimiento), pago_estado: txt(c.pago_estado),
+      pago_via: via === 'recepcion' || via === 'grupo' ? via : null,
+      pagada_con_nc_posterior: c.pagada_con_nc_posterior === true,
+    }
+  }).filter((c): c is ComprobanteCruce => c !== null)
+  const recepciones = arr(r.recepciones).map((x): RecepcionCruce | null => {
+    const d = obj(x)
+    const id = txt(d.document_id)
+    if (!id) return null
+    return {
+      document_id: id, indice: num(d.indice) ?? 0, movimiento: txt(d.movimiento), location_id: txt(d.location_id),
+      supplier_id: txt(d.supplier_id), proveedor: txt(d.proveedor), cedula: txt(d.cedula), numero: txt(d.numero),
+      clave_fin: txt(d.clave_fin), fecha: txt(d.fecha), total: num(d.total), moneda: txt(d.moneda) ?? 'CRC',
+      pago_estado: txt(d.pago_estado), comprobante_id: txt(d.comprobante_id), estado: estadoRec(d.estado),
+      dias: num(d.dias), dias_limite: num(d.dias_limite),
+    }
+  }).filter((d): d is RecepcionCruce => d !== null)
+  return {
+    hoy: txt(r.hoy), rol: txt(r.rol),
+    avisos_locales: arr(r.avisos_locales).filter((x): x is string => typeof x === 'string'),
+    comprobantes, recepciones,
+  }
+}
+
+export type Tono = 'ok' | 'alerta' | 'info' | 'neutro'
+export const ESTADOS: Record<EstadoRecepcion, { texto: string; tono: Tono }> = {
+  conciliada:         { texto: '✓ Conciliada', tono: 'ok' },
+  montos_distintos:   { texto: '⚠ Montos distintos', tono: 'alerta' },
+  espera_recepcion:   { texto: '… En espera de recepción', tono: 'info' },
+  fe_sin_recepcion:   { texto: '⚠ FE sin recepción', tono: 'alerta' },
+  para_revisar:       { texto: '? Para revisar', tono: 'alerta' },
+  anulada_nc:         { texto: 'Anulada por NC', tono: 'neutro' },
+  nota_credito:       { texto: 'Nota de crédito', tono: 'neutro' },
+  nota_debito:        { texto: 'Nota de débito', tono: 'neutro' },
+  descartada:         { texto: 'Descartada (sin recepción)', tono: 'neutro' },
+  rechazada_hacienda: { texto: '⚠ Rechazada por Hacienda', tono: 'alerta' },
+  excluida:           { texto: 'Fuera del P&L', tono: 'neutro' },
+  falta_fe:           { texto: '… Recibida, falta FE', tono: 'info' },
+  falta_fe_vencida:   { texto: '⚠ Recibida, falta FE (vencida)', tono: 'alerta' },
+  recibo_sin_fe:      { texto: '· Recibo sin FE (no emite)', tono: 'neutro' },
+}
+export const CLASES: Record<ClaseComprobante, string> = {
+  normal: 'De este local', otro_local: 'Otro local', otra_empresa: 'Otra empresa', personal: 'Personal',
+}
+
+/** Monto para mostrar, con el estándar de la app: «₡10.000» (fi) o «$ 12,50» (fd). null → «—». */
+export function monto(v: number | null, moneda = 'CRC'): string {
+  if (v === null || !Number.isFinite(v)) return '—'
+  return moneda === 'USD' ? fd(v) : moneda === 'CRC' ? fi(v) : `${moneda} ${v.toFixed(2).replace('.', ',')}`
+}
+
+// Qué estado manda cuando un pago tiene varias fotos: el que más pide atención.
+const GRAVEDAD: EstadoRecepcion[] = ['montos_distintos', 'rechazada_hacienda', 'para_revisar', 'falta_fe_vencida', 'fe_sin_recepcion',
+  'falta_fe', 'espera_recepcion', 'anulada_nc', 'descartada', 'excluida', 'recibo_sin_fe', 'conciliada', 'nota_credito', 'nota_debito']
+
+export interface SenalPendiente {
+  estado: EstadoRecepcion
+  tono: Tono
+  texto: string
+  /** true = «revisar antes de pagar» (montos distintos, para revisar, rechazada). */
+  revisarAntes: boolean
+  comprobanteId: string | null
+}
+
+/**
+ * La señal de UN pendiente de Caja (por id del movimiento): el estado de su(s) foto(s) en la Bandeja o del grupo de
+ * facturas confirmado. Sin foto ni grupo → null (no se dibuja nada: hoy tampoco hay nada).
+ */
+export function senalPendiente(movimientoId: string, c: Conciliacion | null): SenalPendiente | null {
+  if (!c) return null
+  const grupo = c.comprobantes.filter(x => x.pago_via === 'grupo' && x.pago_movimiento === movimientoId)
+  if (grupo.length > 0) {
+    const suma = grupo.reduce((s, x) => s + (x.esperado ?? 0), 0)
+    return { estado: 'conciliada', tono: 'ok', revisarAntes: false, comprobanteId: null,
+             texto: `✓ Cubre ${grupo.length} facturas electrónicas (${monto(suma, grupo[0].moneda)})` }
+  }
+  const recs = c.recepciones.filter(r => r.movimiento === movimientoId)
+  if (!recs.length) return null
+  const r = [...recs].sort((a, b) => GRAVEDAD.indexOf(a.estado) - GRAVEDAD.indexOf(b.estado)
+    || (a.document_id < b.document_id ? -1 : a.document_id > b.document_id ? 1 : a.indice - b.indice))[0]
+  const fe = r.comprobante_id ? c.comprobantes.find(x => x.id === r.comprobante_id) ?? null : null
+  const base = ESTADOS[r.estado]
+  let texto = base.texto
+  if (r.estado === 'montos_distintos' && fe) {
+    texto = `⚠ Montos distintos: FE ${monto(fe.esperado, fe.moneda)} · foto ${monto(fe.total_recepcion ?? r.total, fe.moneda)} — revisar antes de pagar`
+  } else if (r.estado === 'para_revisar' || r.estado === 'rechazada_hacienda') {
+    texto = `${base.texto} — revisar antes de pagar`
+  } else if ((r.estado === 'falta_fe' || r.estado === 'falta_fe_vencida') && r.dias !== null && r.dias_limite !== null) {
+    texto = `${base.texto} (día ${r.dias} de ${r.dias_limite})`
+  }
+  return { estado: r.estado, tono: base.tono, texto, comprobanteId: r.comprobante_id,
+           revisarAntes: r.estado === 'montos_distintos' || r.estado === 'para_revisar' || r.estado === 'rechazada_hacienda' }
+}
+
+export interface PagoParaAgrupar {
+  id: string
+  supplier_id: string | null
+  location_id?: string | null
+  amount_crc?: number | string | null
+  amount_usd?: number | string | null
+}
+export type SugerenciaGrupo =
+  | { tipo: 'ninguna' }
+  | { tipo: 'una'; ids: string[]; suma: number; moneda: string; diferencia: number }
+  | { tipo: 'varias'; combinaciones: number }
+
+/** Tope de facturas candidatas que se prueban (2^14 combinaciones): más que eso, se pide revisión a mano. */
+export const MAX_CANDIDATAS_GRUPO = 14
+
+/**
+ * «Este pago cubre N facturas» (spec §5.3): si el pago no tiene una foto cruzada con una FE, busca las FE del mismo
+ * proveedor y local, sin pago, cuya SUMA (factura − NC + ND) da el monto dentro del margen (el mayor entre 1 % y ₡100,
+ * o US$1). Una sola combinación → se sugiere; varias → revisión; ninguna → nada. Orden fijo (R06): por fecha y id.
+ */
+export function sugerirPagoAgrupado(p: PagoParaAgrupar, c: Conciliacion | null): SugerenciaGrupo {
+  if (!c || !p.supplier_id) return { tipo: 'ninguna' }
+  if (c.recepciones.some(r => r.movimiento === p.id && r.comprobante_id)) return { tipo: 'ninguna' }
+  if (c.comprobantes.some(x => x.pago_via === 'grupo' && x.pago_movimiento === p.id)) return { tipo: 'ninguna' }
+  const crc = num(p.amount_crc), usd = num(p.amount_usd)
+  const moneda = usd && usd > 0 && !(crc && crc > 0) ? 'USD' : 'CRC'
+  const objetivo = Math.abs((moneda === 'USD' ? usd : crc) ?? 0)
+  if (!objetivo) return { tipo: 'ninguna' }
+  const libres = c.comprobantes
+    .filter(x => ['factura', 'tiquete', 'factura_compra'].includes(x.tipo) && x.supplier_id === p.supplier_id
+      && (p.location_id == null || x.location_id === p.location_id) && x.moneda === moneda && x.pago_via === null
+      && ['conciliada', 'espera_recepcion', 'fe_sin_recepcion', 'montos_distintos'].includes(x.estado)
+      && x.esperado !== null && x.esperado > 0)
+    .sort((a, b) => (a.fecha_emision ?? '').localeCompare(b.fecha_emision ?? '') || a.id.localeCompare(b.id))
+  if (libres.length < 2) return { tipo: 'ninguna' }
+  if (libres.length > MAX_CANDIDATAS_GRUPO) return { tipo: 'varias', combinaciones: Infinity }
+  const minimo = moneda === 'CRC' ? 100 : 1
+  const encontradas: number[] = []
+  for (let mask = 1; mask < (1 << libres.length); mask++) {
+    let n = 0, suma = 0
+    for (let i = 0; i < libres.length; i++) if (mask & (1 << i)) { n++; suma += libres[i].esperado as number }
+    if (n < 2) continue
+    if (Math.abs(objetivo - suma) <= Math.max(suma * 0.01, minimo)) {
+      encontradas.push(mask)
+      if (encontradas.length > 1) return { tipo: 'varias', combinaciones: encontradas.length }
+    }
+  }
+  if (!encontradas.length) return { tipo: 'ninguna' }
+  const elegidas = libres.filter((_, i) => encontradas[0] & (1 << i))
+  const suma = elegidas.reduce((s, x) => s + (x.esperado as number), 0)
+  return { tipo: 'una', ids: elegidas.map(x => x.id), suma, moneda, diferencia: objetivo - suma }
+}
+
+export interface FichaProveedor {
+  /** Cédula del emisor (null = proveedor de la Bandeja del que nunca llegó una FE). */
+  cedula: string | null
+  nombre: string | null
+  supplier_id: string | null
+  /** Proveedor que sale de los cruces por clave (la foto de esa FE estaba en un pago de ese proveedor). */
+  sugerido_supplier_id: string | null
+  n_fe: number
+  fe_por_mes: number
+  n_cruzadas: number
+  pct_montos_distintos: number | null
+  /** Cuándo factura respecto de la entrega (mediana de recepción − emisión). */
+  cuando: 'antes' | 'despues' | 'mismo_dia' | null
+  dias_mediana: number | null
+  /** Calculado: false = hay recepciones y nunca una FE (con 3 o más fotos); null = no se sabe. */
+  emite_fe_calc: boolean | null
+  n_recepciones: number
+}
+
+const diasEntre = (a: string, b: string) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86_400_000)
+function mediana(xs: number[]): number | null {
+  if (!xs.length) return null
+  const s = [...xs].sort((a, b) => a - b)
+  const m = Math.floor(s.length / 2)
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
+}
+
+/** Ficha automática por emisor (y por proveedor de la Bandeja sin FE). Orden fijo: nombre, cédula. */
+export function fichasProveedor(c: Conciliacion | null): FichaProveedor[] {
+  if (!c) return []
+  const facturas = c.comprobantes.filter(x => ['factura', 'tiquete', 'factura_compra'].includes(x.tipo) && x.clase !== 'otra_empresa' && x.clase !== 'personal')
+  const recDe = new Map<string, RecepcionCruce>()
+  for (const r of c.recepciones) recDe.set(`${r.document_id}|${r.indice}`, r)
+  const grupos = new Map<string, ComprobanteCruce[]>()
+  for (const f of facturas) {
+    if (!f.emisor_cedula) continue
+    grupos.set(f.emisor_cedula, [...(grupos.get(f.emisor_cedula) ?? []), f])
+  }
+  const fichas: FichaProveedor[] = []
+  const conFe = new Set<string>()
+  for (const [cedula, fs] of grupos) {
+    const cruzadas = fs.filter(f => f.document_id && (f.estado === 'conciliada' || f.estado === 'montos_distintos'))
+    const difs: number[] = []
+    const votos = new Map<string, number>()
+    for (const f of cruzadas) {
+      const r = recDe.get(`${f.document_id}|${f.indice ?? 0}`)
+      if (r?.fecha && f.fecha_emision) difs.push(diasEntre(f.fecha_emision, r.fecha))
+      if (f.metodo === 'clave' && r?.supplier_id) votos.set(r.supplier_id, (votos.get(r.supplier_id) ?? 0) + 1)
+    }
+    const sugerido = [...votos.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null
+    const fechas = fs.map(f => f.fecha_emision).filter((x): x is string => !!x).sort()
+    const span = fechas.length ? diasEntre(fechas[0], fechas[fechas.length - 1]) + 1 : 0
+    const med = mediana(difs)
+    const sup = fs.find(f => f.supplier_id)?.supplier_id ?? null
+    if (sup) conFe.add(sup)
+    if (sugerido) conFe.add(sugerido)
+    fichas.push({
+      cedula, nombre: fs.find(f => f.emisor_nombre)?.emisor_nombre ?? null, supplier_id: sup, sugerido_supplier_id: sup ? null : sugerido,
+      n_fe: fs.length, fe_por_mes: Math.round((fs.length / Math.max(1, span / 30)) * 10) / 10,
+      n_cruzadas: cruzadas.length,
+      pct_montos_distintos: cruzadas.length ? Math.round(100 * cruzadas.filter(f => f.estado === 'montos_distintos').length / cruzadas.length) : null,
+      cuando: med === null ? null : med > 0 ? 'antes' : med < 0 ? 'despues' : 'mismo_dia',
+      dias_mediana: med === null ? null : Math.abs(med),
+      emite_fe_calc: true, n_recepciones: cruzadas.length,
+    })
+  }
+  // proveedores de la Bandeja con fotos y sin ninguna FE (cruzada ni vinculada)
+  const sinFe = new Map<string, RecepcionCruce[]>()
+  for (const r of c.recepciones) {
+    if (!r.supplier_id || conFe.has(r.supplier_id) || r.comprobante_id) continue
+    sinFe.set(r.supplier_id, [...(sinFe.get(r.supplier_id) ?? []), r])
+  }
+  for (const [sup, rs] of sinFe) {
+    fichas.push({
+      cedula: null, nombre: rs.find(r => r.proveedor)?.proveedor ?? null, supplier_id: sup, sugerido_supplier_id: null,
+      n_fe: 0, fe_por_mes: 0, n_cruzadas: 0, pct_montos_distintos: null, cuando: null, dias_mediana: null,
+      emite_fe_calc: rs.length >= 3 ? false : null, n_recepciones: rs.length,
+    })
+  }
+  return fichas.sort((a, b) => (a.nombre ?? '').localeCompare(b.nombre ?? '') || (a.cedula ?? '').localeCompare(b.cedula ?? '')
+    || (a.supplier_id ?? '').localeCompare(b.supplier_id ?? ''))
+}
+
+export interface AvisosCompras {
+  /** false = el manager tiene los avisos apagados en todos sus locales (lo enciende el owner). */
+  activos: boolean
+  feSinRecepcion: ComprobanteCruce[]
+  paraRevisar: ComprobanteCruce[]
+  faltaFeVencida: RecepcionCruce[]
+  ncPosterior: ComprobanteCruce[]
+}
+
+/** Lo que va a «Avisos», solo de los locales con avisos encendidos para este usuario (owner y contador: todos). */
+export function avisosCompras(c: Conciliacion | null): AvisosCompras {
+  const vacio: AvisosCompras = { activos: false, feSinRecepcion: [], paraRevisar: [], faltaFeVencida: [], ncPosterior: [] }
+  if (!c) return vacio
+  const todos = c.avisos_locales.includes('*')
+  const ve = (loc: string | null) => todos || (loc !== null && c.avisos_locales.includes(loc))
+  if (!todos && c.avisos_locales.length === 0) return vacio
+  return {
+    activos: true,
+    feSinRecepcion: c.comprobantes.filter(x => x.estado === 'fe_sin_recepcion' && ve(x.location_id)),
+    paraRevisar: c.comprobantes.filter(x => x.estado === 'para_revisar' && ve(x.location_id)),
+    faltaFeVencida: c.recepciones.filter(r => r.estado === 'falta_fe_vencida' && ve(r.location_id)),
+    ncPosterior: c.comprobantes.filter(x => x.pagada_con_nc_posterior && ve(x.location_id)),
+  }
+}

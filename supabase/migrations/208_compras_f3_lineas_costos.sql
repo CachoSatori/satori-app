@@ -1061,8 +1061,12 @@ begin
                  'costo_crc', m.costo_crc,
                  'ultimo_crc', (select u.costo_crc from public.inv_movimientos u where u.producto_id = m.producto_id and u.tipo = 'compra'
                                   and u.estado = 'vigente' order by u.fecha desc, u.creado_en desc, u.id desc limit 1),
-                 'motivo', m.motivo_estado) order by m.fecha desc, m.id)
+                 'motivo', m.motivo_estado,
+                 -- la llave de la regla (solo FE), para corregir el factor desde la misma tarjeta
+                 'regla_proveedor', rg.proveedor, 'regla_codigo', rg.codigo_comercial, 'regla_cabys', rg.cabys,
+                 'regla_detalle', rg.detalle_norm, 'regla_unidad', rg.unidad) order by m.fecha desc, m.id)
                from public.inv_movimientos m join public.inv_productos p on p.id = m.producto_id
+               left join public.inv_linea_producto rg on m.origen = 'fe' and rg.id = m.regla_id
               where m.estado = 'a_confirmar' and m.location_id in (select id from locs)), '[]'::jsonb),
     'sin_cantidad', coalesce((select jsonb_agg(jsonb_build_object('location_id', lk.loc, 'proveedor', lk.prov,
                  'emisor_nombre', lk.emisor_nombre, 'clave_fin', right(lk.clave, 10), 'linea', lk.numero_linea, 'detalle', lk.detalle)

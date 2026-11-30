@@ -10,6 +10,8 @@ import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
 import { waNumber, descargarComprobantePNG, compartirComprobanteWhatsApp, puedeCompartirArchivos, type ComprobanteData } from './comprobante'
 import { comprobantePago } from './comprobanteProveedor'
 import { agruparEnvios, type ReceptorPago } from './envioPagoProveedor'
+import { SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
+import { useCruceFe } from './useCruceFe'
 
 interface Props {
   movements: CashMovement[]
@@ -19,6 +21,9 @@ interface Props {
   applications: CreditApplication[]
   onRefresh: () => void
   refrescando?: boolean   // (19-nov) el padre está releyendo en silencio: los datos en pantalla pueden estar viejos
+  // (mig 207, compras F2) rol del usuario: con owner/manager/contador se muestra el estado del cruce de la factura
+  // electrónica en cada pendiente. Sin rol, nada (y la pantalla queda igual que antes).
+  rol?: string
 }
 
 const N = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
@@ -50,8 +55,9 @@ interface Group {
 // Clave sentinela (no puede colisionar con el nombre lowercase de un proveedor real).
 const PROPINAS_KEY = '__propinas__'
 
-export default function CashPendientes({ movements, sessions, suppliers, credits, applications, onRefresh, refrescando = false }: Props) {
+export default function CashPendientes({ movements, sessions, suppliers, credits, applications, onRefresh, refrescando = false, rol }: Props) {
   const requireManager = useManagerOverride()
+  const cruce = useCruceFe(rol)   // compras F2: solo señal, no cambia el pago
   const sesionMap = useMemo(() => new Map(sessions.map(s => [s.id, s])), [sessions])
   // Día del movimiento (regla 11): el del turno; a nivel día, la fecha CR del registro. La usa el FIFO del crédito.
   const fechaMov = useCallback(
@@ -365,7 +371,13 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                             ) : (r.crc ? fi(r.crc) : '—')}
                           </td>
                           <td style={{ textAlign: 'right', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--c-azul)' }}>{r.usd ? fd(r.usd) : '—'}</td>
-                          <td style={{ fontSize: '0.78rem', color: 'var(--c-tinta)' }}>{r.ref || '—'}</td>
+                          <td style={{ fontSize: '0.78rem', color: 'var(--c-tinta)' }}>
+                            {r.ref || '—'}
+                            {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} />}
+                            {!g.esPropinas && movById.get(r.id) && (
+                              <SugerenciaGrupo pago={movById.get(r.id)!} conc={cruce.conc} onConfirmado={cruce.recargar} />
+                            )}
+                          </td>
                           <td style={{ textAlign: 'center' }}>
                             <div style={{ display: 'inline-flex', gap: '0.3rem', flexWrap: 'wrap', justifyContent: 'center' }}>
                               <button className="tips-btn-teal" disabled={ocupado} style={{ fontSize: '0.72rem', padding: '0.3rem 0.7rem' }}

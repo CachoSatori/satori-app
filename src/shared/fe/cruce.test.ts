@@ -1,0 +1,195 @@
+// Compras F2 (mig 207): lógica pura del cruce del lado de la app. Datos ficticios («Proveedor de prueba N», cédulas y
+// montos inventados). El cruce en sí lo calcula la base y lo prueba scripts/sql/207_pruebas.sql; acá se prueba que la
+// app lo lea sin inventar, que la señal de cada pendiente diga lo correcto, la sugerencia de pago agrupado, la ficha y
+// el filtro de avisos.
+import { describe, expect, it } from 'vitest'
+import {
+  avisosCompras, fichasProveedor, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, senalPendiente, sugerirPagoAgrupado,
+  type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
+} from './cruce'
+
+const comp = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => ({
+  clave_fin: null, consecutivo: null, tipo: 'factura', location_id: 'local-a', location_original: 'local-a', clase: 'normal',
+  emisor_cedula: '310100000901', emisor_nombre: 'Proveedor de prueba 1', supplier_id: 'sup-1', fecha_emision: '2026-11-20',
+  moneda: 'CRC', total: 1000, esperado: 1000, margen: 100, estado: 'espera_recepcion', motivo: null, metodo: null,
+  document_id: null, indice: null, total_recepcion: null, diferencia: null, hacienda: null, notas: [], factura_id: null,
+  vence: null, candidatos: [], pago_movimiento: null, pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, ...o,
+})
+const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
+  indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
+  numero: null, clave_fin: null, fecha: '2026-11-21', total: 1000, moneda: 'CRC', pago_estado: 'pendiente', comprobante_id: null,
+  estado: 'falta_fe', dias: 2, dias_limite: 15, ...o,
+})
+const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({ hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], comprobantes: [], recepciones: [], ...o })
+
+describe('parsearConciliacion', () => {
+  it('lee lo que manda la base y no inventa: número ilegible → null, estado desconocido → «Para revisar»', () => {
+    const c = parsearConciliacion({
+      hoy: '2026-11-28', rol: 'manager', avisos_locales: ['local-a', 3],
+      comprobantes: [
+        { id: 'c1', tipo: 'factura', estado: 'conciliada', total: '1000.50', esperado: 'abc', clase: 'personal', metodo: 'clave',
+          pago_via: 'grupo', pagada_con_nc_posterior: true, candidatos: [{ document_id: 'd1', indice: 1, total: 900 }, { indice: 2 }],
+          notas: [{ id: 'n1', tipo: 'nota_credito', total: 100 }] },
+        { id: 'c2', estado: 'algo_nuevo', clase: 'rara', metodo: 'otro', pago_via: 'x', pagada_con_nc_posterior: 'si' },
+        { sin_id: true },
+      ],
+      recepciones: [{ document_id: 'd1', estado: 'falta_fe_vencida', dias: 20, dias_limite: 15 }, { estado: 'falta_fe' }],
+    })
+    expect(c.avisos_locales).toEqual(['local-a'])
+    expect(c.comprobantes).toHaveLength(2)
+    expect(c.comprobantes[0]).toMatchObject({ total: 1000.5, esperado: null, clase: 'personal', metodo: 'clave', pago_via: 'grupo', pagada_con_nc_posterior: true })
+    expect(c.comprobantes[0].candidatos).toEqual([{ document_id: 'd1', indice: 1, total: 900, fecha: null, diferencia: null }])
+    expect(c.comprobantes[1]).toMatchObject({ estado: 'para_revisar', clase: 'normal', metodo: null, pago_via: null, pagada_con_nc_posterior: false })
+    expect(c.recepciones).toHaveLength(1)
+    expect(c.recepciones[0]).toMatchObject({ estado: 'falta_fe_vencida', dias: 20, dias_limite: 15 })
+  })
+  it('respuesta vacía o rara: listas vacías, sin tirar', () => {
+    expect(parsearConciliacion(null)).toEqual({ hoy: null, rol: null, avisos_locales: [], comprobantes: [], recepciones: [] })
+    expect(parsearConciliacion('x').comprobantes).toEqual([])
+  })
+})
+
+describe('senalPendiente (lo que ve quien paga)', () => {
+  it('sin foto ni grupo → nada (hoy tampoco hay nada)', () => {
+    expect(senalPendiente('m1', conc())).toBeNull()
+    expect(senalPendiente('m1', null)).toBeNull()
+  })
+  it('conciliada', () => {
+    const c = conc({ recepciones: [rec({ document_id: 'd1', movimiento: 'm1', estado: 'conciliada', comprobante_id: 'c1' })] })
+    expect(senalPendiente('m1', c)).toMatchObject({ estado: 'conciliada', texto: '✓ Conciliada', revisarAntes: false })
+  })
+  it('montos distintos: las dos cifras y «revisar antes de pagar»', () => {
+    const c = conc({
+      comprobantes: [comp({ id: 'c1', estado: 'montos_distintos', esperado: 25900, total_recepcion: 25000 })],
+      recepciones: [rec({ document_id: 'd1', movimiento: 'm1', estado: 'montos_distintos', comprobante_id: 'c1', total: 25000 })],
+    })
+    const s = senalPendiente('m1', c)!
+    expect(s.texto).toBe('⚠ Montos distintos: FE ₡25.900 · foto ₡25.000 — revisar antes de pagar')
+    expect(s.revisarAntes).toBe(true)
+    expect(s.tono).toBe('alerta')
+  })
+  it('falta FE: «día N de M»; recibo sin FE: neutro', () => {
+    const c = conc({ recepciones: [
+      rec({ document_id: 'd1', movimiento: 'm1', estado: 'falta_fe', dias: 2, dias_limite: 5 }),
+      rec({ document_id: 'd2', movimiento: 'm2', estado: 'recibo_sin_fe' }),
+    ] })
+    expect(senalPendiente('m1', c)!.texto).toBe('… Recibida, falta FE (día 2 de 5)')
+    expect(senalPendiente('m2', c)).toMatchObject({ texto: '· Recibo sin FE (no emite)', tono: 'neutro', revisarAntes: false })
+  })
+  it('varias fotos en un pago: manda la que más pide atención, sin importar el orden en que llegan', () => {
+    const a = rec({ document_id: 'd1', movimiento: 'm1', estado: 'conciliada', comprobante_id: 'c1' })
+    const b = rec({ document_id: 'd2', movimiento: 'm1', estado: 'para_revisar' })
+    expect(senalPendiente('m1', conc({ recepciones: [a, b] }))!.estado).toBe('para_revisar')
+    expect(senalPendiente('m1', conc({ recepciones: [b, a] }))!.estado).toBe('para_revisar')
+    expect(senalPendiente('m1', conc({ recepciones: [b, a] }))!.texto).toBe('? Para revisar — revisar antes de pagar')
+  })
+  it('un pago con grupo de facturas confirmado lo dice con la suma', () => {
+    const c = conc({ comprobantes: [
+      comp({ id: 'c1', pago_via: 'grupo', pago_movimiento: 'm9', esperado: 10000 }),
+      comp({ id: 'c2', pago_via: 'grupo', pago_movimiento: 'm9', esperado: 15000 }),
+    ] })
+    expect(senalPendiente('m9', c)!.texto).toBe('✓ Cubre 2 facturas electrónicas (₡25.000)')
+  })
+})
+
+describe('sugerirPagoAgrupado (solo sugiere; confirma quien paga)', () => {
+  const pago = { id: 'm1', supplier_id: 'sup-7', location_id: 'local-a', amount_crc: 25000 }
+  const fe = (id: string, esperado: number, o: Partial<ComprobanteCruce> = {}) =>
+    comp({ id, supplier_id: 'sup-7', esperado, fecha_emision: `2026-11-${10 + id.length}`, ...o })
+  it('una sola combinación que suma el pago → la sugiere, con la diferencia', () => {
+    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 15030), fe('ccc', 7000)] }))
+    expect(s).toEqual({ tipo: 'una', ids: ['a', 'bb'], suma: 25030, moneda: 'CRC', diferencia: -30 })
+  })
+  it('dos combinaciones posibles → «varias» (no elige)', () => {
+    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 15000), fe('ccc', 15000)] }))
+    expect(s.tipo).toBe('varias')
+  })
+  it('no mira otras FE: de otro proveedor, otro local, ya pagadas por su foto o por otro grupo, anuladas, otra moneda, o una sola', () => {
+    const otras = [
+      fe('a', 10000), fe('x1', 15000, { supplier_id: 'sup-1' }), fe('x2', 15000, { location_id: 'local-b' }),
+      fe('x3', 15000, { pago_via: 'recepcion' }), fe('x4', 15000, { pago_via: 'grupo', pago_movimiento: 'm8' }),
+      fe('x5', 15000, { estado: 'anulada_nc' }), fe('x6', 15000, { moneda: 'USD' }), fe('x7', 15000, { tipo: 'nota_credito' }),
+    ]
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: otras }))).toEqual({ tipo: 'ninguna' })
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 25000)] }))).toEqual({ tipo: 'ninguna' })
+  })
+  it('si el pago ya tiene una foto cruzada con una FE, o ya tiene grupo, no sugiere nada', () => {
+    const base = [fe('a', 10000), fe('bb', 15000)]
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: base, recepciones: [rec({ document_id: 'd', movimiento: 'm1', comprobante_id: 'z' })] }))).toEqual({ tipo: 'ninguna' })
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: [...base, fe('g', 1, { pago_via: 'grupo', pago_movimiento: 'm1' })] }))).toEqual({ tipo: 'ninguna' })
+    expect(sugerirPagoAgrupado({ ...pago, supplier_id: null }, conc({ comprobantes: base }))).toEqual({ tipo: 'ninguna' })
+  })
+  it('fuera del margen (1 % o ₡100) no calza', () => {
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 14700)] }))).toEqual({ tipo: 'ninguna' })
+  })
+  it(`más de ${MAX_CANDIDATAS_GRUPO} facturas candidatas → revisión a mano (no prueba combinaciones sin fin)`, () => {
+    const muchas = Array.from({ length: MAX_CANDIDATAS_GRUPO + 1 }, (_, i) => fe('f'.repeat(i + 1), 1000 + i))
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: muchas })).tipo).toBe('varias')
+  })
+  it('pago en dólares: compara con las FE en USD', () => {
+    const s = sugerirPagoAgrupado({ ...pago, amount_crc: 0, amount_usd: 300 },
+      conc({ comprobantes: [fe('a', 100, { moneda: 'USD' }), fe('bb', 200, { moneda: 'USD' })] }))
+    expect(s).toMatchObject({ tipo: 'una', moneda: 'USD', suma: 300 })
+  })
+})
+
+describe('fichasProveedor (automática; el owner corrige)', () => {
+  it('por emisor: cuántas FE, % de montos distintos, cuándo factura y el proveedor sugerido por los cruces por clave', () => {
+    const c = conc({
+      comprobantes: [
+        comp({ id: 'c1', supplier_id: null, fecha_emision: '2026-11-01', estado: 'conciliada', metodo: 'clave', document_id: 'd1', indice: 0 }),
+        comp({ id: 'c2', supplier_id: null, fecha_emision: '2026-11-11', estado: 'montos_distintos', metodo: 'clave', document_id: 'd2', indice: 0 }),
+        comp({ id: 'c3', supplier_id: null, fecha_emision: '2026-11-21', estado: 'espera_recepcion' }),
+        comp({ id: 'c4', supplier_id: null, emisor_cedula: '310100000999', clase: 'personal' }),
+      ],
+      recepciones: [
+        rec({ document_id: 'd1', fecha: '2026-11-03', supplier_id: 'sup-5', comprobante_id: 'c1' }),
+        rec({ document_id: 'd2', fecha: '2026-11-12', supplier_id: 'sup-5', comprobante_id: 'c2' }),
+      ],
+    })
+    const [f] = fichasProveedor(c)
+    expect(fichasProveedor(c)).toHaveLength(1)   // la personal no arma ficha
+    expect(f).toMatchObject({ cedula: '310100000901', n_fe: 3, n_cruzadas: 2, pct_montos_distintos: 50, cuando: 'antes',
+                              dias_mediana: 1.5, sugerido_supplier_id: 'sup-5', supplier_id: null })
+  })
+  it('proveedor de la Bandeja con 3 fotos y ninguna FE: «no parece emitir FE»; con 2, no se sabe', () => {
+    const c = conc({ recepciones: [
+      rec({ document_id: 'a', supplier_id: 'sup-3' }), rec({ document_id: 'b', supplier_id: 'sup-3' }), rec({ document_id: 'c', supplier_id: 'sup-3' }),
+      rec({ document_id: 'd', supplier_id: 'sup-4' }), rec({ document_id: 'e', supplier_id: 'sup-4' }),
+    ] })
+    const f = fichasProveedor(c)
+    expect(f.find(x => x.supplier_id === 'sup-3')).toMatchObject({ cedula: null, emite_fe_calc: false, n_recepciones: 3 })
+    expect(f.find(x => x.supplier_id === 'sup-4')).toMatchObject({ emite_fe_calc: null })
+  })
+})
+
+describe('avisosCompras (§12.1: al manager le llegan solo si el owner los encendió)', () => {
+  const c0 = {
+    comprobantes: [
+      comp({ id: 'a', estado: 'fe_sin_recepcion' }), comp({ id: 'b', estado: 'para_revisar', location_id: 'local-b' }),
+      comp({ id: 'c', estado: 'conciliada', pagada_con_nc_posterior: true }),
+    ],
+    recepciones: [rec({ document_id: 'd', estado: 'falta_fe_vencida' }), rec({ document_id: 'e', estado: 'falta_fe' })],
+  }
+  it('owner / contador (*): todo', () => {
+    const a = avisosCompras(conc({ ...c0, avisos_locales: ['*'] }))
+    expect([a.activos, a.feSinRecepcion.length, a.paraRevisar.length, a.faltaFeVencida.length, a.ncPosterior.length]).toEqual([true, 1, 1, 1, 1])
+  })
+  it('manager con avisos apagados: nada', () => {
+    expect(avisosCompras(conc({ ...c0, avisos_locales: [], rol: 'manager' }))).toMatchObject({ activos: false, feSinRecepcion: [], paraRevisar: [] })
+  })
+  it('manager con avisos encendidos en su local: solo los de ese local', () => {
+    const a = avisosCompras(conc({ ...c0, avisos_locales: ['local-a'], rol: 'manager' }))
+    expect(a.activos).toBe(true)
+    expect(a.feSinRecepcion.map(x => x.id)).toEqual(['a'])
+    expect(a.paraRevisar).toEqual([])
+  })
+})
+
+describe('monto', () => {
+  it('₡ y $ con el estándar de la app; null → —', () => {
+    expect(monto(1460000)).toBe('₡1.460.000')
+    expect(monto(null)).toBe('—')
+    expect(monto(12.5, 'USD')).toMatch(/^\$ 12,50$/)
+  })
+})

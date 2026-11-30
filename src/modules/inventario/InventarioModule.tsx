@@ -21,8 +21,10 @@ const InvConsumo      = lazy(() => import('./InvConsumo'))
 const InvFoodCost     = lazy(() => import('./InvFoodCost'))
 const InvRevision     = lazy(() => import('./InvRevision'))
 const InvFacturasFe   = lazy(() => import('./InvFacturasFe'))
+const InvCruceFe      = lazy(() => import('./InvCruceFe'))
+const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
 
-type Tab = 'dashboard' | 'revision' | 'ingredientes' | 'recetas' | 'consumo' | 'foodcost' | 'movimientos' | 'fe'
+type Tab = 'dashboard' | 'revision' | 'ingredientes' | 'recetas' | 'consumo' | 'foodcost' | 'movimientos' | 'fe' | 'cruce' | 'costos'
 
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'dashboard',    label: '📊 Stock',       roles: ['owner','manager','contador'] },
@@ -34,6 +36,10 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'movimientos',  label: '📦 Movimientos',  roles: ['owner','manager','contador'] },
   // Compras F1 (mig 199): control de la ingesta de facturas electrónicas del correo. Solo owner y contador (spec §7.8).
   { id: 'fe',           label: '📨 Facturas electrónicas', roles: ['owner','contador'] },
+  // Compras F2 (mig 207): cruce FE ↔ Bandeja ↔ pago. El manager ve solo sus locales (lo filtra la base, spec §5.5).
+  { id: 'cruce',        label: '🔗 Cruce de compras', roles: ['owner','contador','manager'] },
+  // Compras F3-mín (mig 208): línea de factura → producto o cuenta, y costos. El manager ve su local (spec §12.1).
+  { id: 'costos',       label: '🧮 Líneas y costos', roles: ['owner','contador','manager'] },
 ]
 
 export default function InventarioModule() {
@@ -116,6 +122,8 @@ export default function InventarioModule() {
             {tab === 'foodcost'     && <InvFoodCost     ingredients={ingredients} />}
             {tab === 'movimientos'  && <InvMovimientos  ingredients={ingredients} movements={movements} onRefresh={reload} profile={profile} />}
             {tab === 'fe'           && <InvFacturasFe rol={role} />}
+            {tab === 'cruce'        && <InvCruceFe rol={role} />}
+            {tab === 'costos'       && <InvLineasCostos rol={role} />}
           </div>
         </Suspense>
       )}

@@ -14,6 +14,7 @@ Fuente única de rama, gate, pruebas, privacidad y reporte; las otras skills apu
 
 ## 1. Rama
 - [ ] `git fetch origin && git switch -c claude/<tema> origin/main`. Un tema por rama; nunca sobre `main` ni `staging`. Traer `main` con `git merge origin/main`.
+- [ ] **Una sesión, un worktree.** Si puede haber otra sesión o agente en paralelo, cada uno trabaja en su propio worktree o clon (`git worktree add ../<tema> -b claude/<tema> origin/main`, o un directorio propio) y su rama `claude/<tema>`. Nunca dos sesiones sobre la misma rama ni el mismo directorio. Solo la sesión coordinadora mergea (`satori-merge-y-deploy`).
 - [ ] Force-push solo `--force-with-lease` y en tu rama. Nunca en `main`, `staging`, ramas de Edge ni la del agente del PoS.
 
 ## 2. Sagrados (regla 8; hashes en ESTADO)
@@ -53,6 +54,9 @@ Reglas y las dos excepciones del correo: `CLAUDE.md`. Revisá el diff antes de c
 - [ ] Cuerpo: qué y por qué · gate con números · hashes de sagrados · mutaciones · guía SOP · riesgos · vuelta atrás · qué quedó afuera.
 - [ ] No mergear desde acá: `satori-merge-y-deploy`.
 - [ ] Reporte: ≤ ~200 palabras + una tabla (archivo · qué cambió · prueba); detalle al PR.
+- [ ] El reporte y el cuerpo del PR llevan siempre, aunque sea «ninguna»/«nada»:
+  - **Decisiones propias:** lo que el agente decidió sin que lo dijera la spec o el pedido (valores por defecto, qué dejó afuera, qué requisito reinterpretó cuando dos chocaban).
+  - **Qué NO se verificó:** qué prueba cada check verde y qué no cubre (pantallas sin recorrer, roles sin probar, staging o prod sin correr, casos sin prueba). Un verde no se presenta como «probado» más allá de lo que prueba.
 
 ## 9. Rondas
 - El autor corre el gate antes de abrir el PR y pone el SHA en el cuerpo. El verificador (otro agente) recibe hallazgos y gate de ESE SHA y no los rehace; en plata, esquema y seguridad recalcula con su SQL de solo lectura.

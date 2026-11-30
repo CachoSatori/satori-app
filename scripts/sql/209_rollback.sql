@@ -1,9 +1,10 @@
--- Vuelta atrás de la 209 (facturas históricas solo para costos). Deja las 3 funciones EXACTAMENTE como la 207 (copiadas
--- de supabase/migrations/207_fe_cruce_bandeja.sql; lo cuida feHistorico.contrato209.test.ts por md5) y saca lo nuevo.
+-- Vuelta atrás de la 209 (facturas históricas solo para costos). Deja las 3 funciones de la 207 y las 2 de la 208
+-- EXACTAMENTE como en su migración (copiadas de 207_fe_cruce_bandeja.sql y 208_compras_f3_lineas_costos.sql; lo cuida
+-- feHistorico.contrato209.test.ts por md5) y saca lo nuevo.
 -- Los comprobantes históricos que hayan entrado NO se borran: con la 207 vuelven a verse en el cruce como cualquier otro
 -- (para sacarlos de ahí hace falta volver a aplicar la 209 o reclasificarlos). Correr en UN solo bloque (el SQL Editor
 -- corre instrucción por instrucción): `begin; … commit;` desde psql, o pegarlo entero en el conector.
--- Si además hubiera que deshacer la 207, primero esta.
+-- Si además hubiera que deshacer la 208 o la 207, primero esta.
 
 -- 207 tal cual (fe_conciliacion)
 create or replace function public.fe_conciliacion(p_location_id text default null, p_dias integer default 120)
@@ -555,6 +556,233 @@ begin
   insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol)
   select p_movimiento, x, v_m.location_id, v_uid, v_rol from unnest(v_ids) x;
   return jsonb_build_object('resultado', 'confirmado', 'n', array_length(v_ids, 1), 'suma', v_suma, 'diferencia', abs(v_pago) - v_suma);
+end;
+$function$;
+
+-- 208 tal cual (inv_cola)
+create or replace function public.inv_cola(p_local text default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_rol  text := public._fe_rol_compras();
+  v_hoy  date := (now() at time zone 'America/Costa_Rica')::date;
+  v_conc jsonb;
+  v_res  jsonb;
+begin
+  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
+    raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
+  end if;
+  v_conc := public.fe_conciliacion(p_local, 400);
+  with locs as (
+    select l.id from public.locations l where (p_local is null or l.id = p_local) and public._fe_puede_local(l.id)
+  ), lin as (
+    select c.location_id as loc, c.emisor_cedula as prov, c.clave, c.tipo, c.moneda, c.tipo_cambio,
+           (c.fecha_emision at time zone 'America/Costa_Rica')::date as fecha,
+           x.emisor_nombre, l.numero_linea, l.codigo_comercial, l.cabys, l.detalle, l.cantidad,
+           public._inv_unidad(l.unidad, l.unidad_comercial) as uni,
+           coalesce(l.subtotal, l.monto_total - coalesce(l.descuento, 0)) as sub
+      from public.fe_comprobantes_pl c
+      join locs on locs.id = c.location_id
+      join public.fe_comprobantes x on x.id = c.id
+      join public.fe_lineas l on l.comprobante_id = c.id
+     where c.tipo in ('factura', 'tiquete', 'factura_compra', 'nota_credito', 'nota_debito') and c.emisor_cedula is not null
+  ), lk as (
+    select lin.*, public._inv_llave(lin.codigo_comercial, lin.cabys, lin.detalle, lin.uni) as llave from lin
+  ), sin as (
+    select lk.* from lk
+     where not exists (select 1 from public.inv_linea_producto r where r.vigente and r.location_id = lk.loc and r.proveedor = lk.prov and r.llave = lk.llave)
+       and not exists (select 1 from public.fe_linea_cuenta r where r.vigente and r.location_id = lk.loc and r.proveedor = lk.prov and r.llave = lk.llave)
+  ), grupos as (
+    select s.loc, s.prov, s.llave, count(*) as n, max(s.fecha) as ultima_fecha,
+           (array_agg(jsonb_build_object('emisor_nombre', s.emisor_nombre, 'codigo', nullif(btrim(coalesce(s.codigo_comercial, '')), ''),
+                                         'cabys', s.cabys, 'detalle', s.detalle, 'unidad', s.uni, 'cantidad', s.cantidad,
+                                         'moneda', s.moneda, 'costo_linea', case when s.cantidad > 0 and s.sub > 0 then round(s.sub / s.cantidad, 6) end,
+                                         'tipo_cambio', s.tipo_cambio, 'fecha', s.fecha)
+                      order by (s.tipo = 'nota_credito'), s.fecha desc, s.clave desc, s.numero_linea))[1] as ej
+      from sin s group by s.loc, s.prov, s.llave
+  ), fotos as (
+    select r ->> 'location_id' as loc, (r ->> 'document_id')::uuid as doc, (r ->> 'indice')::int as idx, r, it.v as item, it.i - 1 as item_i
+      from jsonb_array_elements(coalesce(v_conc -> 'recepciones', '[]'::jsonb)) r
+      join public.documents d on d.id = (r ->> 'document_id')::uuid
+      cross join lateral (select case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos' -> (r ->> 'indice')::int
+                                      when (r ->> 'indice')::int = 0 then d.raw_json end as el) e
+      cross join lateral jsonb_array_elements(case when jsonb_typeof(e.el -> 'items') = 'array' then e.el -> 'items' else '[]'::jsonb end)
+           with ordinality it(v, i)
+     where r ->> 'estado' in ('recibo_sin_fe', 'falta_fe_vencida') and r ->> 'location_id' is not null
+       and not exists (select 1 from public.inv_foto_lineas f where f.document_id = (r ->> 'document_id')::uuid
+                         and f.indice = (r ->> 'indice')::int and f.item = it.i - 1)
+  )
+  select jsonb_build_object(
+    'hoy', v_hoy, 'rol', v_rol,
+    'grupos', coalesce((select jsonb_agg(g.ej || jsonb_build_object(
+                 'location_id', g.loc, 'proveedor', g.prov, 'llave', g.llave, 'lineas', g.n, 'ultima_fecha', g.ultima_fecha,
+                 'antecedentes', coalesce((select jsonb_agg(jsonb_build_object('unidad', a.unidad, 'factor', a.factor,
+                                                   'producto_id', a.producto_id, 'producto', p.nombre, 'producto_unidad', p.unidad)
+                                                   order by a.unidad, a.id)
+                                             from public.inv_linea_producto a join public.inv_productos p on p.id = a.producto_id
+                                            where a.vigente and a.location_id = g.loc and a.proveedor = g.prov
+                                              and g.ej ->> 'codigo' is not null and a.codigo_comercial = g.ej ->> 'codigo'
+                                              and a.unidad <> g.ej ->> 'unidad'), '[]'::jsonb))
+                 order by g.n desc, g.ultima_fecha desc, g.loc, g.prov, g.llave) from grupos g), '[]'::jsonb),
+    'fotos', coalesce((select jsonb_agg(jsonb_build_object(
+                 'location_id', f.loc, 'document_id', f.doc, 'indice', f.idx, 'item', f.item_i, 'estado', f.r ->> 'estado',
+                 'proveedor', f.r ->> 'proveedor', 'fecha', f.r ->> 'fecha', 'moneda', f.r ->> 'moneda',
+                 'descripcion', f.item ->> 'descripcion', 'codigo', f.item ->> 'codigo', 'unidad', f.item ->> 'unidad',
+                 'cantidad', public.fe_num(f.item ->> 'cantidad'), 'precio_unitario', public.fe_num(f.item ->> 'precio_unitario'),
+                 'total', public.fe_num(f.item ->> 'total'))
+                 order by f.r ->> 'fecha' desc, f.doc, f.idx, f.item_i) from fotos f), '[]'::jsonb),
+    'a_confirmar', coalesce((select jsonb_agg(jsonb_build_object(
+                 'id', m.id, 'estado', m.estado, 'location_id', m.location_id, 'producto_id', m.producto_id, 'producto', p.nombre, 'unidad', p.unidad,
+                 'fecha', m.fecha, 'proveedor_nombre', m.proveedor_nombre, 'origen', m.origen, 'cantidad', m.cantidad,
+                 'cantidad_original', m.cantidad_original, 'unidad_original', m.unidad_original, 'factor', m.factor_usado,
+                 'costo_crc', m.costo_crc,
+                 'ultimo_crc', (select u.costo_crc from public.inv_movimientos u where u.producto_id = m.producto_id and u.tipo = 'compra'
+                                  and u.estado = 'vigente' order by u.fecha desc, u.creado_en desc, u.id desc limit 1),
+                 'motivo', m.motivo_estado,
+                 -- la llave de la regla (solo FE), para corregir el factor desde la misma tarjeta
+                 'regla_proveedor', rg.proveedor, 'regla_codigo', rg.codigo_comercial, 'regla_cabys', rg.cabys,
+                 'regla_detalle', rg.detalle_norm, 'regla_unidad', rg.unidad) order by m.fecha desc, m.id)
+               from public.inv_movimientos m join public.inv_productos p on p.id = m.producto_id
+               left join public.inv_linea_producto rg on m.origen = 'fe' and rg.id = m.regla_id
+              where m.estado in ('a_confirmar', 'sin_documento') and m.location_id in (select id from locs)), '[]'::jsonb),
+    'sin_cantidad', coalesce((select jsonb_agg(jsonb_build_object('location_id', lk.loc, 'proveedor', lk.prov,
+                 'emisor_nombre', lk.emisor_nombre, 'clave_fin', right(lk.clave, 10), 'linea', lk.numero_linea, 'detalle', lk.detalle)
+                 order by lk.fecha desc, lk.clave, lk.numero_linea)
+               from lk where lk.tipo <> 'nota_debito' and not (lk.cantidad > 0 and lk.sub > 0)
+                 and exists (select 1 from public.inv_linea_producto r where r.vigente and r.location_id = lk.loc
+                               and r.proveedor = lk.prov and r.llave = lk.llave)), '[]'::jsonb),
+    'productos', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'location_id', p.location_id, 'nombre', p.nombre,
+                 'unidad', p.unidad, 'area', p.area, 'categoria', p.categoria, 'cuenta_pl', p.cuenta_pl)
+                 order by p.location_id, lower(p.nombre), p.id)
+               from public.inv_productos p where p.activo and p.location_id in (select id from locs)), '[]'::jsonb),
+    'cuentas', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'nombre', c.nombre, 'tipo', c.tipo,
+                 'finance_account_id', c.finance_account_id) order by c.orden, c.id)
+               from public.pl_cuentas c where c.activo), '[]'::jsonb))
+    into v_res;
+  return v_res;
+end;
+$function$;
+
+-- 208 tal cual (inv_foto_confirmar)
+create or replace function public.inv_foto_confirmar(p_document_id uuid, p_indice integer, p_item integer, p_destino text,
+                                          p_producto uuid default null, p_factor numeric default null,
+                                          p_cantidad numeric default null, p_costo numeric default null,
+                                          p_cuenta text default null, p_tipo_cambio numeric default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid  uuid := auth.uid();
+  v_rol  text := public._fe_rol_compras();
+  v_rec  jsonb;
+  v_loc  text;
+  v_doc  record;
+  v_el   jsonb;
+  v_it   jsonb;
+  v_mon  text;
+  v_tc   numeric;
+  v_cant numeric;
+  v_cost numeric;
+  v_crc  numeric;
+  v_ult  numeric;
+  v_est  text;
+  v_mov  uuid;
+  v_fl   uuid;
+  v_prov text;
+begin
+  if v_rol is null then
+    raise exception 'Solo owner, contador y manager confirman compras' using errcode = '42501';
+  end if;
+  if p_destino is null or p_destino not in ('producto', 'cuenta') then
+    raise exception 'inv_foto_confirmar: destino inválido' using errcode = '22023';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('inv-foto:' || coalesce(p_document_id::text, '') || ':' || coalesce(p_indice, 0), 208));
+  -- la recepción tiene que estar en la conciliación como «sin FE» (lo que el usuario ve: el manager, solo su local)
+  select r into v_rec
+    from jsonb_array_elements(coalesce(public.fe_conciliacion(null, 400) -> 'recepciones', '[]'::jsonb)) r
+   where (r ->> 'document_id')::uuid = p_document_id and (r ->> 'indice')::int = coalesce(p_indice, 0);
+  if v_rec is null then
+    -- ¿no la ve porque es de otro local? (el manager solo recibe sus locales en la conciliación)
+    if exists (select 1 from public.documents d join public.cash_movements m on m.id = d.linked_movement_id
+                where d.id = p_document_id and not public._fe_puede_local(m.location_id)) then
+      raise exception 'Esa recepción no es de tu local' using errcode = '42501';
+    end if;
+    raise exception 'Esa recepción no está en la Bandeja vigente' using errcode = '22023';
+  end if;
+  v_loc := v_rec ->> 'location_id';
+  if v_loc is null or not public._fe_puede_local(v_loc) then
+    raise exception 'Esa recepción no es de tu local' using errcode = '42501';
+  end if;
+  if v_rec ->> 'estado' not in ('recibo_sin_fe', 'falta_fe_vencida') then
+    raise exception 'Solo se confirman de foto las compras sin factura electrónica (recibo sin FE o FE que no llegó)' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.inv_foto_lineas f where f.document_id = p_document_id and f.indice = coalesce(p_indice, 0) and f.item = p_item) then
+    return jsonb_build_object('resultado', 'ya_estaba');
+  end if;
+  select d.* into v_doc from public.documents d where d.id = p_document_id;
+  v_el := case when jsonb_typeof(v_doc.raw_json -> 'documentos') = 'array' then v_doc.raw_json -> 'documentos' -> coalesce(p_indice, 0)
+               when coalesce(p_indice, 0) = 0 then v_doc.raw_json end;
+  v_it := case when jsonb_typeof(v_el -> 'items') = 'array' then v_el -> 'items' -> p_item end;
+  if v_it is null or p_item is null or p_item < 0 then
+    raise exception 'Esa foto no tiene una línea en esa posición' using errcode = '22023';
+  end if;
+  v_prov := coalesce(v_rec ->> 'cedula', 'sup:' || (v_rec ->> 'supplier_id'), 'doc:' || p_document_id::text);
+  if p_destino = 'cuenta' then
+    if p_cuenta is null or not exists (select 1 from public.pl_cuentas c where c.id = p_cuenta and c.activo) then
+      raise exception 'Elegí una cuenta de la lista' using errcode = '22023';
+    end if;
+    insert into public.inv_foto_lineas (location_id, document_id, indice, item, destino, cuenta_pl, por, rol)
+    values (v_loc, p_document_id, coalesce(p_indice, 0), p_item, 'cuenta', p_cuenta, v_uid, v_rol);
+    return jsonb_build_object('resultado', 'cuenta');
+  end if;
+  if p_producto is null or not exists (select 1 from public.inv_productos p where p.id = p_producto and p.location_id = v_loc and p.activo) then
+    raise exception 'Elegí un producto activo de este local' using errcode = '22023';
+  end if;
+  if p_factor is null or not (p_factor > 0 and p_factor <= 100000) then
+    raise exception 'El factor de conversión tiene que ser mayor que cero' using errcode = '22023';
+  end if;
+  if p_cantidad is null or not (p_cantidad > 0) or p_costo is null or not (p_costo > 0) then
+    raise exception 'Confirmá cantidad y costo (mayores que cero): la lectura de una foto no es exacta' using errcode = '22023';
+  end if;
+  v_mon := coalesce(nullif(upper(btrim(coalesce(v_rec ->> 'moneda', ''))), ''), 'CRC');
+  if v_mon !~ '^[A-Z]{3}$' then
+    raise exception 'Moneda de la foto no reconocida' using errcode = '22023';
+  end if;
+  v_tc := case when v_mon = 'CRC' then 1 else p_tipo_cambio end;
+  if v_tc is null or not (v_tc > 0) then
+    raise exception 'La foto está en %: hace falta el tipo de cambio', v_mon using errcode = '22023';
+  end if;
+  v_cant := p_cantidad * p_factor;
+  v_cost := round(p_costo / p_factor, 6);
+  v_crc := round(v_cost * v_tc, 6);
+  select m.costo_crc into v_ult from public.inv_movimientos m
+   where m.producto_id = p_producto and m.tipo = 'compra' and m.estado = 'vigente'
+   order by m.fecha desc, m.creado_en desc, m.id desc limit 1;
+  v_est := case when v_ult is not null and (v_crc > v_ult * 3 or v_crc * 3 < v_ult) then 'a_confirmar' else 'vigente' end;
+  v_fl := gen_random_uuid();
+  insert into public.inv_movimientos (location_id, tipo, producto_id, cantidad, costo_unitario, impuesto_unitario, moneda,
+                                      tipo_cambio, fecha, recibido_en, proveedor, proveedor_nombre, origen, origen_linea, idem_key,
+                                      document_id, regla_id, factor_usado, cantidad_original, unidad_original, estado,
+                                      motivo_estado, creado_por)
+  values (v_loc, 'compra', p_producto, v_cant, v_cost, 0, v_mon, v_tc, coalesce((v_rec ->> 'fecha')::date, (now() at time zone 'America/Costa_Rica')::date),
+          v_doc.created_at, v_prov, v_rec ->> 'proveedor', 'foto',
+          'foto:' || p_document_id || ':' || coalesce(p_indice, 0) || ':' || p_item,
+          'foto:' || p_document_id || ':' || coalesce(p_indice, 0) || ':' || p_item, p_document_id, v_fl, p_factor, p_cantidad,
+          public._inv_norm(v_it ->> 'unidad'), v_est,
+          case when v_est = 'a_confirmar' then 'factor: el costo se aleja más de 3 veces del último' end, v_uid)
+  returning id into v_mov;
+  insert into public.inv_foto_lineas (id, location_id, document_id, indice, item, destino, producto_id, factor, cantidad,
+                                      costo_unitario, movimiento_id, por, rol)
+  values (v_fl, v_loc, p_document_id, coalesce(p_indice, 0), p_item, 'producto', p_producto, p_factor, p_cantidad, p_costo,
+          v_mov, v_uid, v_rol);
+  return jsonb_build_object('resultado', 'confirmada', 'movimiento', v_mov, 'estado', v_est);
 end;
 $function$;
 

@@ -1,8 +1,9 @@
 // Mig 209 — facturas electrónicas HISTÓRICAS (antes del corte) solo para precios y costos. Lee la migración y frena:
-//   · que el corte se escriba en más de un lugar (un literal de fecha en las funciones, o el corte de la base distinto del
-//     FE_DESDE por defecto del script de correo);
-//   · que la 209 reemplace las funciones de la 207 desde otra versión (R13: la guarda tiene el md5 de la 207) o que la
-//     vuelta atrás no deje los cuerpos de la 207 tal cual;
+//   · que el corte se escriba en más de un lugar (un literal de fecha en las funciones) o quede después del FE_DESDE por
+//     defecto del script de correo;
+//   · que la 209 reemplace las funciones de la 207/208 desde otra versión (R13: la guarda tiene su md5) o que la vuelta
+//     atrás no deje esos cuerpos tal cual;
+//   · que la cola de F3 ofrezca, o deje confirmar, una foto anterior al corte (doble costo con su FE histórica);
 //   · que la 209 escriba la Caja, la Bandeja o F1, o deje el corte escribible por la API;
 //   · que el cruce, la decisión a mano o el pago agrupado dejen de mirar el corte.
 import { createHash } from 'node:crypto'
@@ -13,7 +14,7 @@ import { describe, expect, it } from 'vitest'
 const raiz = path.resolve(__dirname, '../../..')
 const leer = (r: string) => fs.readFileSync(path.join(raiz, r), 'utf8')
 const sql = leer('supabase/migrations/209_fe_historico_costos.sql')
-const sql207 = leer('supabase/migrations/207_fe_cruce_bandeja.sql')
+const sql207 = leer('supabase/migrations/207_fe_cruce_bandeja.sql') + leer('supabase/migrations/208_compras_f3_lineas_costos.sql')
 const rollback = leer('scripts/sql/209_rollback.sql')
 const correo = leer('scripts/apps-script/fe-correo/Codigo.gs')
 const sinComentarios = (s: string) => s.replace(/--.*$/gm, '')
@@ -21,7 +22,7 @@ const codigo = sinComentarios(sql)
 const sinCommentOn = (s: string) => s.replace(/comment on [\s\S]*?';\n/g, '')
 const plano = (s: string) => s.replace(/\s+/g, ' ')
 const md5 = (s: string) => createHash('md5').update(s.replace(/\s/g, '')).digest('hex')
-const REEMPLAZADAS = ['fe_conciliacion', 'fe_cruce_resolver', 'fe_pago_grupo_confirmar']
+const REEMPLAZADAS = ['fe_conciliacion', 'fe_cruce_resolver', 'fe_pago_grupo_confirmar', 'inv_cola', 'inv_foto_confirmar']
 
 /** nombre → cuerpo ($function$ … $function$) de cada función del texto */
 function cuerpos(texto: string): Record<string, string> {
@@ -33,15 +34,16 @@ const c207 = cuerpos(sql207)
 const c209 = cuerpos(sql)
 
 describe('mig 209 — el corte vive en UN lugar', () => {
-  it('el único literal de fecha del código es el valor inicial de fe_ajustes (2026-11-30 00:00 hora CR)', () => {
-    expect([...sinCommentOn(codigo).matchAll(/\d{4}-\d{2}-\d{2}/g)].map(m => m[0])).toEqual(['2026-11-30'])
-    expect(plano(codigo)).toContain("insert into public.fe_ajustes (id, corte_historico) values (true, timestamptz '2026-11-30 00:00:00-06');")
+  it('el único literal de fecha del código es el valor inicial de fe_ajustes (2026-11-29 00:00 hora CR, en la migración)', () => {
+    expect([...sinCommentOn(codigo).matchAll(/\d{4}-\d{2}-\d{2}/g)].map(m => m[0])).toEqual(['2026-11-29'])
+    expect(plano(codigo)).toContain("insert into public.fe_ajustes (id, corte_historico) values (true, timestamptz '2026-11-29 00:00:00-06');")
+    expect(codigo).not.toMatch(/update\s+public\.fe_ajustes/i)
   })
   it('fe_ajustes es de UNA fila (pk boolean = true) y fe_corte_historico() la lee', () => {
     expect(plano(codigo)).toContain('id boolean primary key default true check (id)')
     expect(plano(c209.fe_corte_historico)).toContain('select a.corte_historico from public.fe_ajustes a where a.id')
   })
-  it('las 3 funciones miran el corte por fe_corte_historico(), nunca con una fecha escrita', () => {
+  it('las 5 funciones miran el corte por fe_corte_historico(), nunca con una fecha escrita', () => {
     for (const f of REEMPLAZADAS) {
       expect(c209[f], f).toBeTruthy()
       expect(c209[f], f).not.toMatch(/\d{4}-\d{2}-\d{2}/)
@@ -49,8 +51,10 @@ describe('mig 209 — el corte vive en UN lugar', () => {
     }
     expect(c209.fe_es_historico).toContain('public.fe_corte_historico()')
   })
-  it('el FE_DESDE por defecto del script de correo es el mismo día del corte (lo nuevo entra al cruce)', () => {
-    expect(correo).toContain("var DESDE_POR_DEFECTO = '2026/11/30';")
+  it('el FE_DESDE por defecto del script de correo no es anterior al corte (lo que carga solo, sin tocar la propiedad, es nuevo)', () => {
+    const desde = /var DESDE_POR_DEFECTO = '(\d{4})\/(\d{2})\/(\d{2})';/.exec(correo)
+    expect(desde).toBeTruthy()
+    expect(`${desde![1]}-${desde![2]}-${desde![3]}` >= '2026-11-29').toBe(true)
   })
 })
 
@@ -68,10 +72,16 @@ describe('mig 209 — qué mira el corte', () => {
     expect(plano(c209.fe_cruce_resolver)).toContain('if coalesce(v_c.fecha_emision, v_c.recibido_en) < public.fe_corte_historico() then raise exception')
     expect(plano(c209.fe_pago_grupo_confirmar)).toContain('and coalesce(c.fecha_emision, c.recibido_en) >= public.fe_corte_historico()')
   })
+  it('F3: la cola no ofrece y la confirmación rechaza una foto cargada antes del corte (doble costo)', () => {
+    expect(c209.inv_cola).toContain('  v_corte timestamptz := public.fe_corte_historico();   -- 209\n')
+    expect(c209.inv_cola).toContain('       and d.created_at >= v_corte   -- 209:')
+    expect(plano(c209.inv_foto_confirmar)).toContain("if (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then raise exception")
+    expect(plano(c209.inv_foto_confirmar)).toContain("using errcode = '22023'; end if;")
+  })
   it('la regla de fe_es_historico es la misma (emisión, o recepción si falta; el corte cuenta como nuevo)', () => {
     expect(plano(c209.fe_es_historico)).toContain('select coalesce(p_fecha_emision, p_recibido_en) < public.fe_corte_historico();')
   })
-  it('fuera de los cambios marcados «209», los 3 cuerpos son los de la 207 (sacando lo agregado, queda la 207 letra por letra)', () => {
+  it('fuera de los cambios marcados «209», los 5 cuerpos son los de la 207/208 (sacando lo agregado, quedan letra por letra)', () => {
     const agregado: Record<string, [string, string][]> = {
       fe_conciliacion: [
         ['  v_corte timestamptz := public.fe_corte_historico();   -- 209: el corte se lee UNA vez (fe_ajustes)\n', ''],
@@ -94,6 +104,16 @@ describe('mig 209 — qué mira el corte', () => {
         ['       and coalesce(c.fecha_emision, c.recibido_en) >= public.fe_corte_historico()   -- 209: un histórico no se agrupa en un pago\n', ''],
         ['(rechazada, reclasificada, para revisar o histórica)', '(rechazada, reclasificada o para revisar)'],
       ],
+      inv_cola: [
+        ['  v_corte timestamptz := public.fe_corte_historico();   -- 209\n', ''],
+        ['       and d.created_at >= v_corte   -- 209: una foto anterior al corte no se ofrece (su FE histórica nunca se cruza: doble costo)\n', ''],
+      ],
+      inv_foto_confirmar: [
+        ['  -- 209: una foto anterior al corte no se confirma (su FE histórica nunca se cruza con ella: el costo entraría dos veces)\n'
+          + '  if (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then\n'
+          + "    raise exception 'Esa foto es anterior al corte de facturas históricas: su costo sale de la factura electrónica, no de la foto' using errcode = '22023';\n"
+          + '  end if;\n', ''],
+      ],
     }
     for (const f of REEMPLAZADAS) {
       let a = c209[f]
@@ -107,10 +127,10 @@ describe('mig 209 — qué mira el corte', () => {
 })
 
 describe('mig 209 — R13 y vuelta atrás', () => {
-  it('la guarda tiene el md5 de los 3 cuerpos de la 207 (lo que reemplaza)', () => {
+  it('la guarda tiene el md5 de los 5 cuerpos de la 207/208 (lo que reemplaza)', () => {
     for (const f of REEMPLAZADAS) expect(plano(sql)).toContain(`('${f}', '${md5(c207[f])}')`)
   })
-  it('la vuelta atrás deja los 3 cuerpos EXACTAMENTE como la 207 y saca lo nuevo', () => {
+  it('la vuelta atrás deja los 5 cuerpos EXACTAMENTE como la 207/208 y saca lo nuevo', () => {
     const rb = cuerpos(rollback)
     for (const f of REEMPLAZADAS) expect(md5(rb[f]), f).toBe(md5(c207[f]))
     expect(rollback).toContain('drop table if exists public.fe_ajustes;')
@@ -124,8 +144,8 @@ describe('mig 209 — R13 y vuelta atrás', () => {
 describe('mig 209 — solo lectura sobre la Caja, la Bandeja y F1; el corte no se escribe por la API', () => {
   it('ninguna escritura sobre cash_movements, documents ni tablas de F1/F2', () => {
     for (const t of ['cash_movements', 'documents', 'fe_comprobantes', 'fe_lineas', 'fe_respuestas', 'fe_emisores_conocidos',
-      'fe_cruces', 'fe_pago_grupos', 'fe_clasificaciones', 'suppliers']) {
-      const fuera = codigo.replace(/\$function\$[\s\S]*?\$function\$/g, '')   // las 3 de la 207 escriben fe_cruces/fe_pago_grupos como antes
+      'fe_cruces', 'fe_pago_grupos', 'fe_clasificaciones', 'suppliers', 'inv_movimientos', 'inv_foto_lineas']) {
+      const fuera = codigo.replace(/\$function\$[\s\S]*?\$function\$/g, '')   // las de la 207/208 escriben sus tablas como antes
       expect(fuera, `escribe ${t}`).not.toMatch(new RegExp(`(insert\\s+into|update|delete\\s+from)\\s+public\\.${t}\\b`, 'i'))
       expect(codigo, `cambia ${t}`).not.toMatch(new RegExp(`alter\\s+table\\s+public\\.${t}\\b`, 'i'))
     }
@@ -139,6 +159,8 @@ describe('mig 209 — solo lectura sobre la Caja, la Bandeja y F1; el corte no s
       'execute on function public.fe_conciliacion(text, integer)',
       'execute on function public.fe_cruce_resolver(uuid, text, uuid, integer, text)',
       'execute on function public.fe_pago_grupo_confirmar(uuid, uuid[])',
+      'execute on function public.inv_cola(text)',
+      'execute on function public.inv_foto_confirmar(uuid, integer, integer, text, uuid, numeric, numeric, numeric, text, numeric)',
     ])
     expect(codigo).not.toMatch(/to\s+(anon|public)\s*;/)
     expect(codigo).not.toMatch(/create policy \w+ on public\.fe_ajustes\s+for (insert|update|delete|all)/)

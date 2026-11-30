@@ -6,17 +6,17 @@ transacción que termina en ROLLBACK.
 
   python3 scripts/sql/209_pruebas.py --armar [--local] [--mutar X] [--compacto]  # imprime el SQL armado (psql)
   python3 scripts/sql/209_pruebas.py --armar --staging                      # UN bloque DO: el resultado sale como ERROR JSON
-  python3 scripts/sql/209_pruebas.py --armar --staging-aplicada             # ídem, para una base que YA tiene la 209
+  python3 scripts/sql/209_pruebas.py --armar --staging-aplicada             # ídem, para una base que YA tiene la 209 (00–53)
   python3 scripts/sql/209_pruebas.py --psql "<conexión>" [--local] [--mutar todas | X]   # corre con psql y dice si muerde
   python3 scripts/sql/209_pruebas.py --lista                                # mutaciones y casos que tienen que caer
 
 --local: suma scripts/sql/207_preludio_local.sql (esquema REAL de staging/prod, R38) para un Postgres 16 armado con
-  `HASTA=207 PGHOST=/tmp PGPORT=5499 PGUSER=pgv bash scripts/sql/local_armar_base.sh <base>` (con la 207 y SIN la 209).
+  `HASTA=208 PGHOST=/tmp PGPORT=5499 PGUSER=pgv bash scripts/sql/local_armar_base.sh <base>` (con la 208 y SIN la 209).
 --staging: para pegar en el SQL Editor de staging o en el conector: sin begin/rollback; todo va en `do $bat209$ … $bat209$`
   y termina con `raise exception` cuyo texto es el JSON {"ok", "fallas", "fallaron"}. El error deshace TODO.
---staging-aplicada: igual, para staging que YA tiene la 209 (casos 00–40: el 00 compara los 3 cuerpos con el archivo;
+--staging-aplicada: igual, para staging que YA tiene la 209 (casos 00–53: el 00 compara los 5 cuerpos con el archivo;
   la guarda y la vuelta atrás, 90/91, se corren ANTES de aplicar, R15).
-Necesita la 207 y NO la 209 (salvo --staging-aplicada). Staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
+Necesita la 208 y NO la 209 (salvo --staging-aplicada). Staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
 """
 from __future__ import annotations
 import hashlib, json, re, subprocess, sys
@@ -28,18 +28,23 @@ from sql_compacto import compactar  # noqa: E402  (R37: respeta los cuerpos doll
 RAIZ = Path(__file__).resolve().parents[2]
 MIG = RAIZ / 'supabase/migrations/209_fe_historico_costos.sql'
 MIG207 = RAIZ / 'supabase/migrations/207_fe_cruce_bandeja.sql'
+MIG208 = RAIZ / 'supabase/migrations/208_compras_f3_lineas_costos.sql'
 ROLLBACK = RAIZ / 'scripts/sql/209_rollback.sql'
 PRELUDIO = RAIZ / 'scripts/sql/207_preludio_local.sql'
 BATERIA = RAIZ / 'scripts/sql/209_pruebas.sql'
-REEMPLAZADAS = ('fe_conciliacion', 'fe_cruce_resolver', 'fe_pago_grupo_confirmar')
+REEMPLAZADAS = ('fe_conciliacion', 'fe_cruce_resolver', 'fe_pago_grupo_confirmar', 'inv_cola', 'inv_foto_confirmar')
 
 # nombre → ([(archivo 'mig'|'rb', texto, reemplazo)], casos que tienen que caer)
 MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
     'sin_corte_conciliacion': ([('mig', "       and coalesce(c.fecha_emision, c.recibido_en) >= v_corte\n", "")], {'10', '11', '12', '22'}),
     'corte_exclusivo': ([('mig', "       and coalesce(c.fecha_emision, c.recibido_en) >= v_corte\n",
-                          "       and coalesce(c.fecha_emision, c.recibido_en) > v_corte\n")], {'12'}),
-    'corte_fijo': ([('mig', "  v_corte timestamptz := public.fe_corte_historico();",
-                     "  v_corte timestamptz := timestamptz '2026-11-30 00:00:00-06';")], {'40'}),
+                          "       and coalesce(c.fecha_emision, c.recibido_en) > v_corte\n")], {'12', '15'}),
+    'corte_fijo': ([('mig', "  v_corte timestamptz := public.fe_corte_historico();   -- 209: el corte se lee UNA vez",
+                     "  v_corte timestamptz := timestamptz '2026-11-29 00:00:00-06';   -- 209: el corte se lee UNA vez")], {'40'}),
+    'resolver_borde_inclusivo': ([('mig', "  if coalesce(v_c.fecha_emision, v_c.recibido_en) < public.fe_corte_historico() then\n",
+                                   "  if coalesce(v_c.fecha_emision, v_c.recibido_en) <= public.fe_corte_historico() then\n")], {'23'}),
+    'grupo_borde_exclusivo': ([('mig', "       and coalesce(c.fecha_emision, c.recibido_en) >= public.fe_corte_historico()   -- 209: un histórico",
+                                "       and coalesce(c.fecha_emision, c.recibido_en) > public.fe_corte_historico()   -- 209: un histórico")], {'24'}),
     'resolver_sin_guarda': ([('mig', "  if coalesce(v_c.fecha_emision, v_c.recibido_en) < public.fe_corte_historico() then\n",
                               "  if false then\n")], {'20'}),
     'grupo_sin_corte': ([('mig', "       and coalesce(c.fecha_emision, c.recibido_en) >= public.fe_corte_historico()   -- 209: un histórico no se agrupa en un pago\n",
@@ -50,7 +55,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
                                  "  select coalesce(p_fecha_emision, p_recibido_en) <= public.fe_corte_historico();")], {'31'}),
     'es_historico_sin_recepcion': ([('mig', "  select coalesce(p_fecha_emision, p_recibido_en) < public.fe_corte_historico();",
                                      "  select p_fecha_emision < public.fe_corte_historico();")], {'31'}),
-    'corte_otro_valor': ([('mig', "values (true, timestamptz '2026-11-30 00:00:00-06');", "values (true, timestamptz '2026-11-30 00:00:00+00');")],
+    'corte_otro_valor': ([('mig', "values (true, timestamptz '2026-11-29 00:00:00-06');", "values (true, timestamptz '2026-11-30 00:00:00-06');")],
                          {'01'}),
     'ajustes_escribible': ([('mig', "grant select on table public.fe_ajustes to authenticated;",
                              "grant select, update on table public.fe_ajustes to authenticated;\n"
@@ -59,7 +64,17 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
     'sin_guarda': ([('mig', "  if to_regclass('public.fe_ajustes') is not null or to_regprocedure('public.fe_corte_historico()') is not null\n"
                             "     or to_regprocedure('public.fe_es_historico(timestamptz,timestamptz)') is not null then",
                      "  if false then")], {'91'}),
+    'cola_sin_corte': ([('mig', "       and d.created_at >= v_corte   -- 209: una foto anterior al corte no se ofrece (su FE histórica nunca se cruza: doble costo)\n", "")],
+                       {'51'}),
+    'cola_corte_exclusivo': ([('mig', "       and d.created_at >= v_corte   -- 209:", "       and d.created_at > v_corte   -- 209:")], {'51'}),
+    'foto_sin_guarda': ([('mig', "  if (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then\n",
+                          "  if false then\n")], {'52'}),
+    'foto_guarda_inclusiva': ([('mig', "  if (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then\n",
+                                "  if (select d.created_at from public.documents d where d.id = p_document_id) <= public.fe_corte_historico() then\n")],
+                              {'53'}),
     'rollback_deja_tabla': ([('rb', "drop table if exists public.fe_ajustes;\n", "")], {'90'}),
+    'rollback_sin_cola': ([('rb', "\n-- 208 tal cual (inv_cola)\ncreate or replace function public.inv_cola(",
+                            "\n-- 208 tal cual (inv_cola)\ncreate or replace function public._no_es_inv_cola(")], {'90'}),
     'rollback_sin_conciliacion': ([('rb', "\n-- 207 tal cual (fe_conciliacion)\ncreate or replace function public.fe_conciliacion(",
                                     "\n-- 207 tal cual (fe_conciliacion)\ncreate or replace function public._no_es_fe_conciliacion(")], {'90'}),
 }
@@ -110,7 +125,7 @@ def armar(mutar: str | None = None, local: bool = False, staging: bool = False, 
             raise SystemExit(f'el marcador {marcador.strip()} aparece {sql.count(marcador)} veces (tienen que ser {n})')
     sql = sql.replace('-- @@preludio@@\n', (PRELUDIO.read_text() + '\n') if local else '')
     sql = sql.replace('-- @@209_rollback@@\n', rb + '\n')
-    sql = sql.replace('@@H207@@', valores(huellas(MIG207.read_text())))
+    sql = sql.replace('@@H207@@', valores(huellas(MIG207.read_text() + MIG208.read_text())))
     if not staging:
         sql = sql.replace('-- @@209@@\n', cuerpo + '\n')
         return sql.replace('-- @@209_texto@@\n', '$mig209$' + cuerpo + '$mig209$\n')
@@ -140,12 +155,12 @@ def envolver(cabeza: str) -> str:
 
 
 def armar_aplicada(cuerpo: str) -> str:
-    """Staging CON la 209 ya aplicada: casos 01–40, sin la guarda ni la vuelta atrás (91/90, ya corridas antes de aplicar,
-    R15), y con el caso 00: los 3 cuerpos en la base son los del archivo de la 209 (md5 sin espacios)."""
+    """Staging CON la 209 ya aplicada: casos 01–53, sin la guarda ni la vuelta atrás (91/90, ya corridas antes de aplicar,
+    R15), y con el caso 00: los 5 cuerpos en la base son los del archivo de la 209 (md5 sin espacios)."""
     sql = BATERIA.read_text()
     caso00 = ("insert into _r209 (caso, ok, detalle)\n"
-              "select '00 staging tiene la 209 tal cual: los 3 cuerpos reemplazados = los del archivo (md5 sin espacios)',\n"
-              "       count(*) = 3 and bool_and(md5(regexp_replace(p.prosrc, '\\s', '', 'g')) = x.h),\n"
+              "select '00 staging tiene la 209 tal cual: los 5 cuerpos reemplazados = los del archivo (md5 sin espacios)',\n"
+              "       count(*) = 5 and bool_and(md5(regexp_replace(p.prosrc, '\\s', '', 'g')) = x.h),\n"
               "       string_agg(x.f || case when md5(regexp_replace(p.prosrc, '\\s', '', 'g')) = x.h then '' else ' DISTINTA' end, ', ' order by x.f)\n"
               f"  from (values {valores(huellas(cuerpo))}) x(f, h)\n"
               "  left join pg_proc p on p.proname = x.f and p.pronamespace = 'public'::regnamespace;\n")

@@ -14,8 +14,9 @@ facturas «sin pago» sugeridas para agrupar en pagos de hoy.
 **Después:**
 
 - Un comprobante es **histórico** si su fecha de emisión (o la de recepción, si el XML no la trae) es **anterior al
-  corte**. Corte = `2026-11-30 00:00` hora de Costa Rica, guardado en **un solo lugar**: la fila única
-  `public.fe_ajustes.corte_historico`, que leen todas las funciones por `public.fe_corte_historico()`.
+  corte**. Corte = `2026-11-29 00:00` hora de Costa Rica, **puesto por la migración** (no hay un update aparte) y guardado
+  en **un solo lugar**: la fila única `public.fe_ajustes.corte_historico`, que leen todas las funciones por
+  `public.fe_corte_historico()`.
 - Un histórico **se guarda igual** (`fe_comprobantes`, `fe_lineas`, XML en el bucket: la ingesta y la Edge no cambian) y
   sigue en `fe_comprobantes_pl` (lo que lee F3 para precio y costo).
 - Un histórico **no entra** a `fe_conciliacion` → no sale en «🔗 Cruce de compras», ni en «Para revisar», «FE sin
@@ -24,10 +25,16 @@ facturas «sin pago» sugeridas para agrupar en pagos de hoy.
   `fe_pago_grupos`.
 - Una nota de crédito/débito **nueva** de una factura histórica sale con su tipo y el motivo «nota de una factura
   histórica (anterior al corte)…», no a «Para revisar».
+- **F3 (208), doble costo (verificador, 30-nov):** una FOTO de la Bandeja cargada antes del corte **no se ofrece** en
+  `inv_cola` («🧮 Líneas y costos» → «Compras leídas de foto») y `inv_foto_confirmar` la rechaza (22023). Motivo: su FE
+  histórica nunca se cruza con ella, así que la 208 no podría dejar «reemplazado» el movimiento de foto y el costo
+  entraría dos veces (foto + FE). El costo de esas compras sale de la FE. Vale también para «recibo sin FE» viejo (regla
+  única por fecha; si un proveedor que no emite FE necesita costo histórico, se carga a mano).
 - Nuevo: `fe_es_historico(emisión, recepción)` (la misma regla, para F3 o una pantalla).
 - **No toca:** Caja, Bandeja, las tablas de F1, la Edge `fe-ingesta`, sagrados (`tipCalculations.ts` `7603ba5a` ·
-  `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44`). Reemplaza 3 funciones de la 207 con guarda de md5 (R13) y deja
-  el resto de sus cuerpos letra por letra (lo cuida `feHistorico.contrato209.test.ts`).
+  `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44`). Reemplaza 3 funciones de la 207 (`fe_conciliacion`,
+  `fe_cruce_resolver`, `fe_pago_grupo_confirmar`) y 2 de la 208 (`inv_cola`, `inv_foto_confirmar`) con guarda de md5 (R13,
+  medida en prod el 30-nov con ledger 208) y deja el resto de sus cuerpos letra por letra (`feHistorico.contrato209.test.ts`).
 
 **Mecanismo, y por qué:** fila única + función. Una **columna generada** en `fe_comprobantes` no sirve: su expresión es
 inmutable (el corte quedaría escrito en la tabla y moverlo obliga a reescribirla) y no puede consultar otra tabla. Una
@@ -35,29 +42,23 @@ inmutable (el corte quedaría escrito en la tabla y moverlo obliga a reescribirl
 por la API no la escribe nadie (ni el owner): solo SQL con la firma del dueño.
 
 **Detalles que el dueño debería conocer:**
-- **La única FE que hay hoy en prod pasa a histórica.** Se emitió el 29-nov a las ~20:00 hora CR (llegó por correo el 30).
-  Con el corte en 30-nov 00:00 deja de verse en el cruce. Si se quiere en el cruce, el corte va al 29-nov 00:00
-  (sentencia del §6) — decisión del dueño.
+- **Por qué el 29-nov y no el 30:** la única FE que hay en prod se emitió el 29-nov a las 20:02 hora CR y llegó a las 20:08.
+  Con el corte en 29-nov 00:00 sigue en el cruce (es nueva). Decisión del coordinador con el verificador (30-nov).
 - **Emisores por confirmar:** `fe_emisores_conocidos` tiene 1 emisor. Las históricas de un emisor no conocido entran
   «revisar» (F1) y **no cuentan para costos** (`fe_comprobantes_pl` pide «ok») hasta que el owner o el contador tocan
   «Es un proveedor real · recordar» en «📨 Facturas electrónicas». La carga histórica va a llenar esa lista: es el paso
   que destraba los costos.
-- Las fotos de la Bandeja de esos meses siguen como hoy («falta FE»): no se cruzan con su FE histórica (a propósito).
+- Las fotos de la Bandeja de esos meses siguen como hoy («falta FE») en el cruce: no se cruzan con su FE histórica (a
+  propósito) y no entran a la cola de F3 (arriba).
 - `fe_conciliacion` hace menos trabajo (lo histórico sale en el primer filtro): local 3x, 157 ms → 77 ms.
 
-### Cómo lo usa F3 (#400, mig 208), sin depender de que esté mergeada
+### Cómo lo usa F3 (mig 208, en prod desde el 30-nov)
 
 - La 208 lee precio y costo de `fe_comprobantes_pl` + `fe_lineas` (`inv_compras_sincronizar`, `inv_cola`,
-  `inv_linea_resolver`), **sin filtro de fecha**: las líneas históricas ya entran a su ledger y a la cola de líneas sin
-  asociar. No hay que cambiar nada para que funcione. El «último costo» ordena por fecha: una compra histórica no pisa
-  una nueva.
-- **Ojo, doble conteo foto ↔ FE (para #400 o una 210):** la 208 deja «reemplazado» el movimiento de una FOTO cuando
-  `fe_conciliacion` cruzó esa foto con su FE. Con la 209, una FE histórica nunca se cruza: si alguien confirma en la cola
-  de F3 las líneas de una foto vieja («falta FE vencida», que la 208 lista en `inv_cola.fotos`) y además la FE histórica de
-  esa compra tiene regla de producto, el costo entra dos veces. Arreglo sugerido (no en este PR, no se toca la rama de
-  #400): que `inv_cola` y `inv_foto_confirmar` no ofrezcan fotos con fecha anterior a `fe_corte_historico()`.
-- **Orden de merge (R16):** la 208 y la 209 no dependen una de la otra, pero Branching rechaza un número menor que el
-  último del ledger. **La 208 entra primero.** Si la 209 tuviera que entrar antes, #400 renumera la 208 al siguiente libre.
+  `inv_linea_resolver`), **sin filtro de fecha**: las líneas históricas entran a su ledger y a la cola de líneas sin
+  asociar. El «último costo» ordena por fecha: una compra histórica no pisa una nueva.
+- Fotos anteriores al corte: fuera de la cola y sin confirmar (arriba). En prod no hay ninguna foto confirmada todavía
+  (`inv_foto_lineas` = 0, 30-nov), así que no queda nada viejo que limpiar.
 - `fe_comprobantes_pl` también incluye las históricas para un P&L-mín futuro: si ese P&L debe arrancar en el corte, que
   filtre por `fe_es_historico`.
 
@@ -65,39 +66,41 @@ por la API no la escribe nadie (ni el owner): solo SQL con la firma del dueño.
 
 ```sql
 begin read only;
-select (select max(version) from supabase_migrations.schema_migrations)  as ledger,      -- 207 o 208 (< 209)
+select (select max(version) from supabase_migrations.schema_migrations)  as ledger,      -- 208 (< 209)
        to_regclass('public.fe_ajustes')                                    as ya_209,      -- null
        (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
          where proname = 'fe_conciliacion' and pronamespace = 'public'::regnamespace) as conc,  -- 4e19c4cd22864d8a0fcd2bce43747966
        (select count(*) from public.fe_comprobantes)                       as comprobantes,
        (select count(*) from public.fe_cruces)                             as cruces,
-       (select count(*) from public.fe_pago_grupos)                        as grupos;
+       (select count(*) from public.fe_pago_grupos)                        as grupos,
+       (select count(*) from public.inv_foto_lineas)                       as fotos_confirmadas;
 rollback;
 ```
 
-30-nov (solo lectura): ledger 207 · 1 comprobante · 0 cruces · 0 grupos · md5 de los 3 cuerpos = la 207. Otro md5 → la
-guarda de la 209 frena el merge (Branching falla): no mergear, avisar.
+30-nov (solo lectura): ledger 208 · 1 comprobante · 0 cruces · 0 grupos · 0 fotos confirmadas · md5 de los 5 cuerpos =
+207/208 (`fe_conciliacion` 4e19c4cd · `fe_cruce_resolver` e898a05e · `fe_pago_grupo_confirmar` bf908883 · `inv_cola`
+977d746f · `inv_foto_confirmar` 440eeaae). Otro md5 → la guarda de la 209 frena el merge (Branching falla): no mergear,
+avisar.
 
 ## 3. Pruebas
 
 | Qué | Dónde | Resultado |
 |---|---|---|
-| Batería ANTES de aplicar (R15): casos 01–40, 90 vuelta atrás, 91 guarda | Postgres 16 local (`HASTA=207 local_armar_base.sh` + `207_preludio_local.sql`, R38) | **15/15** · `--mutar todas`: **13/13 muerden** |
-| `--staging` (un bloque DO, como en staging) y `--staging-aplicada` (con la 209 aplicada: 00–40) | local | **15/15** y **14/14** |
-| Vuelta atrás a mano + volver a aplicar | local | 3 cuerpos = 207 (md5), `fe_ajustes` fuera; la 209 se vuelve a aplicar sin error |
+| Batería ANTES de aplicar (R15): casos 01–53 (bordes exactos del corte en cruce, NC, cruce a mano, pago agrupado y fotos de F3), 90 vuelta atrás, 91 guarda | Postgres 16 local (`HASTA=208 local_armar_base.sh` + `207_preludio_local.sql`, R38) | **22/22** · `--mutar todas`: **20/20 muerden** |
+| `--staging` (un bloque DO, como en staging) y `--staging-aplicada` (con la 209 aplicada: 00–53) | local | **22/22** y **21/21** |
+| Vuelta atrás a mano | local | 5 cuerpos = 207/208 (md5), `fe_ajustes` fuera |
 | Contrato (`feHistorico.contrato209.test.ts`) + script del correo (`feCorreo.test.ts`) | gate | ver PR |
 | Staging | sesión de CC del dueño (abajo) | **pendiente** |
 
-**Para la sesión de CC del dueño (SOLO staging, ref `hwiatgic…`; nada de prod):** staging tiene la 207 (ledger 207). Si ya
-tiene la 208 no importa (no se tocan).
+**Para la sesión de CC del dueño (SOLO staging, ref `hwiatgic…`; nada de prod):** staging tiene la 208 (ledger 208).
 
 ```bash
-python3 scripts/sql/209_pruebas.py --armar --staging > /tmp/b209.sql            # 15 casos; aplica la 209 adentro y deshace todo
-# correrlo en el SQL Editor de staging o por la Management API: termina en ERROR con {"bateria":"209","ok":15,"fallas":0,...}
-# ok = 15 y fallas = 0 → seguir. Después, aplicar la 209 en staging en UN pedido (todo o nada; el SQL Editor corre
+python3 scripts/sql/209_pruebas.py --armar --staging > /tmp/b209.sql            # 22 casos; aplica la 209 adentro y deshace todo
+# correrlo por la Management API: termina en ERROR con {"bateria":"209","ok":22,"fallas":0,...}
+# ok = 22 y fallas = 0 → seguir. Después, aplicar la 209 en staging en UN pedido (todo o nada; el SQL Editor corre
 # instrucción por instrucción): «begin;» + el archivo supabase/migrations/209_fe_historico_costos.sql entero +
 # «insert into supabase_migrations.schema_migrations (version, name) values ('209', 'fe_historico_costos'); commit;»
-python3 scripts/sql/209_pruebas.py --armar --staging-aplicada > /tmp/b209_apl.sql   # 14 casos (00–40): ok = 14, fallas = 0
+python3 scripts/sql/209_pruebas.py --armar --staging-aplicada > /tmp/b209_apl.sql   # 21 casos (00–53): ok = 21, fallas = 0
 ```
 
 ## 4. Firma → prod (merge → Branching) → humo
@@ -107,7 +110,7 @@ Firma del dueño sobre el SHA de cabeza → la sesión coordinadora mergea (vent
 ```sql
 begin read only;
 select (select string_agg(version || ':' || name, ', ') from supabase_migrations.schema_migrations where version = '209') as ledger, -- 209:fe_historico_costos
-       public.fe_corte_historico()                                    as corte,       -- 2026-11-30 06:00:00+00 (= 00:00 CR)
+       public.fe_corte_historico()                                    as corte,       -- 2026-11-29 06:00:00+00 (= 00:00 CR)
        (select count(*) from public.fe_ajustes)                       as filas,       -- 1
        has_table_privilege('authenticated', 'public.fe_ajustes', 'update') as api_cambia, -- false
        has_function_privilege('anon', 'public.fe_corte_historico()', 'execute') as anon, -- false
@@ -115,7 +118,7 @@ select (select string_agg(version || ':' || name, ', ') from supabase_migrations
 rollback;
 ```
 
-Más: los 3 cuerpos = los del archivo (caso 00 de `--staging-aplicada`) · «Supabase Preview» en success · las Edge con el
+Más: los 5 cuerpos = los del archivo (caso 00 de `--staging-aplicada`) · «Supabase Preview» en success · las Edge con el
 mismo `ezbr_sha256` (la 209 no toca Edge). **Parada:** la guarda · más de una fila 209 en el ledger · cambia el conteo de
 comprobantes · una Edge cambia de hash.
 
@@ -144,29 +147,37 @@ o 1,5 MB por envío (la Edge acepta 2 MB); el bucket `fe-xml` acepta archivos de
 **Si algo falla:** un 401 frena sin etiquetar (revisar el secreto); un error de red o 5xx deja el correo sin etiqueta y se
 reintenta; un XML roto queda «fe-error» para el contador. La ingesta es idempotente por clave: repetir no duplica.
 
-## 6. Mover el corte (solo con la firma del dueño)
+## 6. Mover el corte (solo con la firma del dueño, y SOLO HACIA ATRÁS)
 
 UNA sentencia, en prod por el SQL Editor (ref `yiczgdti…` confirmado antes, regla 7):
 
 ```sql
-update public.fe_ajustes set corte_historico = timestamptz '2026-11-29 00:00:00-06';   -- ejemplo: incluir el 29-nov en el cruce
+update public.fe_ajustes set corte_historico = timestamptz '2026-11-01 00:00:00-06';   -- ejemplo: meter noviembre en el cruce
 ```
 
-Lo que queda antes del corte nuevo sale del cruce en la próxima lectura; lo que queda después entra. Decisiones a mano ya
-guardadas no se borran.
+**Hacia atrás** (fecha más vieja): lo que queda después del corte nuevo entra al cruce y a la cola de F3 en la próxima
+lectura, como cualquier factura o foto nueva.
+
+**Hacia adelante, NUNCA.** Las FE y fotos entre el corte viejo y el nuevo pasarían a históricas con decisiones ya tomadas
+encima: sus cruces y grupos de pago quedarían escondidos y, sobre todo, la 208 **revive** los movimientos de foto que había
+dejado «reemplazados» porque su FE estaba cruzada (`inv_compras_sincronizar` los vuelve a «vigente» como «fe_descruzada»
+apenas la FE sale del cruce): esa compra contaría dos veces en el costo. Si alguna vez hiciera falta, es una migración
+nueva con su limpieza, no esta sentencia.
 
 ## 7. Vuelta atrás
 
-`scripts/sql/209_rollback.sql` en UN bloque (deja las 3 funciones como la 207, saca `fe_ajustes`, `fe_corte_historico` y
+`scripts/sql/209_rollback.sql` en UN bloque (deja las 5 funciones como la 207/208, saca `fe_ajustes`, `fe_corte_historico` y
 `fe_es_historico`). Las históricas ya cargadas **no se borran**: con la 207 vuelven a aparecer en el cruce (para evitarlo,
 no hacer la vuelta atrás después de la carga sin antes volver `FE_DESDE` y decidir qué hacer con ellas). Regla 10: el
-`.sql` de la 209 se queda en `main` si ya está en el ledger. Si además hubiera que deshacer la 207, primero esta.
+`.sql` de la 209 se queda en `main` si ya está en el ledger. Con la vuelta atrás, las fotos viejas vuelven a la cola de F3
+(riesgo de doble costo). Si además hubiera que deshacer la 208 o la 207, primero esta.
 
 ## 8. Tres preguntas antes de la firma
 
 1. **¿Una factura vieja puede aparecer «sin pago» o meterse en un pago de hoy?** — No: no sale en el cruce y la base no
    deja agruparla ni cruzarla.
-2. **¿Dónde se cambia la fecha de corte?** — En un solo lugar (`fe_ajustes`), con una sentencia y su firma.
+2. **¿Dónde se cambia la fecha de corte, y hacia dónde?** — En un solo lugar (`fe_ajustes`), con una sentencia y su
+   firma, y solo hacia atrás.
 3. **¿Cuándo cuenta una factura vieja para costos?** — Cuando su emisor está recordado (queda «ok») y F3 asocia la línea a
    un producto.
 
@@ -175,7 +186,8 @@ no hacer la vuelta atrás después de la carga sin antes volver `FE_DESDE` y dec
 | Cuándo (-06:00) | Qué | Quién |
 |---|---|---|
 | 2026-11-30 | PR en borrador; batería local 15/15, 13/13 mutaciones | agente constructor |
-| | Batería `--staging` (15/15) · aplicar en staging · `--staging-aplicada` (14/14) | sesión de CC del dueño |
-| | Firma sobre el SHA de cabeza (después de la 208, R16) | dueño |
+| 2026-11-30 | Ronda 2 (verificador): main con la 208; fotos viejas fuera de la cola de F3; corte 29-nov en la migración; bordes de NC, cruce a mano y pago; local 22/22, 20/20 mutaciones | agente constructor |
+| | Batería `--staging` (22/22) · aplicar en staging · `--staging-aplicada` (21/21) | sesión de CC del dueño |
+| | Firma sobre el SHA de cabeza | dueño |
 | | Merge → Branching · humo §4 | sesión coordinadora |
 | | §5: código del script, `FE_NO_PROVEEDOR` (opcional), `FE_DESDE` = 2026/06/01 | dueño |

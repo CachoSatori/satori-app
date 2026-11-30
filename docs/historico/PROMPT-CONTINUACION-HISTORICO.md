@@ -934,3 +934,22 @@ riesgo sin ganancia funcional). Dos grupos:
 > L69: 6. **🖊️👁️ Hora-CR en bordes de período.** Las queries de plata (P&L, `finance.ts`) acotan `created_at`
 > L70:    en **UTC** (+6h vs CR) → un cierre de noche puede caer en el período equivocado. **Cambia números.**
 > L71: 7. **🖊️ Decisión Etapa 2 de la Bandeja** (entrada foto-primero 100% dentro de Caja Diaria, hoy
+
+
+## P0 del 23-nov, movido tal cual en la poda del 30-nov
+## 🟥 P0 — Ahora (20/11)
+1. **👁️ Cron del Club:** repetir el 23/11 la verificación del jobid 8 (solo `select`; nunca `for update` sobre `cron.job`).
+2. **👁️ Validaciones del dueño:** cierre del 20-nov (Resumen del día, correo `cierre-email` v19, aviso de propinas sin repartir) · correo de pago agrupado, paso 2 (pagar 2 de 3 facturas del proveedor de prueba) · próximo crédito real (#310, FIFO) · #229 al lanzar el Club. **Club en PAUSA** hasta Apple.
+3. **Firma del dueño (#317):** no se probó en vivo; probarla el 21-nov con el primer merge de código.
+3a. **Cola (en orden):** menores del #317 (comillas en `cd`; CI que verifique `git ls-files '.claude/*.local'` vacío; permitir `reset --keep`/`switch -C`) · script de anonimización de staging (spec firmada, D1/D3/D4/D5) · rehacer lo útil del #73 (Opus) · rehacer el #75 (Sonnet) · rama `staging` congelada (decidir) · métricas por PR · WhatsApp a proveedores F0 → F1a (**🖊️** migración) · costos de producto junto con Inventario · H3 de propinas (decidir).
+3b. **👁️ Revisar en 20–30 días** (≈ 8–18/12) si se sigue pisando la clave FE de los tiquetes 04 (el agente toma `clave_fe` por consecutivo sin filtrar el tipo).
+3c. ~~Alerta de latido del agente~~: el dueño dijo que no por ahora (19/11).
+3d. **Recorrer con `satori-verificar` en staging Tiempos y Resumen** cuando haya sesión (capturas por rol).
+3f. **Inventario (prioridad 4 del proyecto):** inicio de spec en [docs/inventario/SPEC-inventario-v0.md](docs/inventario/SPEC-inventario-v0.md) (24-nov). F0 = piloto en planillas (barra desde 23-nov, cocina desde 30-nov; Nosara espera al contador) → con las ENTREGAS G-012 y G-014 del Auditor, spec completa (Fable) → F1 esquema `inv_*` + conteo en la app (🖊️). Absorbe «costos de producto junto con Inventario» de la 3a.
+3e. **Cola del 23-nov (detalle en ⚡ARRANQUE):** Ventas 3.5.4 (#340, en verificación) → 3.5.5 limpieza · spec 3.1 catálogo (🖊️; propuesta en [docs/ventas/SPEC-3.1-catalogo.md](docs/ventas/SPEC-3.1-catalogo.md), dos rondas de decisiones del dueño del 24-nov incorporadas; faltan los nombres de seis familias leídos en la PC del PoS y la firma de la 196 sobre el SHA del PR 3.1a; la subcategoría del PoS va aparte, 3.1c) · la precarga de la apertura pisa el monto tecleado · texto en Caja Diaria cuando queda en déficit · 11 cuadros numéricos con hueco · tope de 50 puntos no validado («1e3») · 3.4 Regalías (🖊️) · deuda multi-local 067/080/190 (🖊️).
+4. ~~Correos desplegados~~: en `main` y prod desde el ítem 11 (#313, #314); cerrados sin merge #241, #242, #243, #245, #235.
+4b. **🧹 A04 · sacar del repo el nombre de la PC del PoS** (`pos-bridge/README.md`, `pos-bridge/.env.example` y el ESTADO de la rama del agente): se hace en la rama del agente, no desde `main` ([R12](docs/REGLAS-POR-INCIDENTE.md)).
+4d. **Portal del socio (club-web):** pestañas con mayúscula uniforme «Tu red · Club Satori · Local» (decisión del dueño 17/11, B). Va en el próximo PR del portal.
+4e. **🔐 Revisión de SiteGround (semana del 18/11, solo configuración, no se borra ningún sitio):** DMARC con dirección de reportes y después «quarantine» · copia de backups fuera de SiteGround · verificación en dos pasos de la cuenta · registros viejos de `staging3`.
+5. **🧹 Staging:** reintentar el `drop` del índice de la v1 de la 183 (`pos_ndf_tickets_local_fecha_efectiva_idx`). La herramienta cancela los `drop`: va por sesión de CC.
+

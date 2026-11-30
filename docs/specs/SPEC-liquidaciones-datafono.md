@@ -8,7 +8,7 @@ igual. Las funciones de la 067 no se tocan (ESTADO regla 6, §6).
 **Verificado contra:** `main` = `749d615` · prod en solo lectura (`SELECT`) · 6 liquidaciones reales del buzón (leídas,
 no copiadas).
 
-Ejemplos: **todos ficticios** (terminal `59990001`, montos inventados). El nombre del banco, el remitente, los números de
+Ejemplos: **todos ficticios** (terminal `80000001`, montos inventados). El nombre del banco, el remitente, los números de
 terminal, de afiliado y de cuenta y los montos reales no van a este repo (público).
 
 ## 0. Resumen en una página
@@ -49,7 +49,7 @@ Contenido del PDF (título «LIQUIDACION DEL COMERCIO»):
 El lote de 24 dígitos se descompone así (se cumple en las 20 liquidaciones del 26 al 30-nov, por asunto):
 
 ```
-270152301 59990001 188 1501      ← ejemplo ficticio
+270152301 80000001 188 1501      ← ejemplo ficticio
 └ batch ┘ └termin.┘ └m┘ └ddmm┘
 AADDDHHMM            188 = CRC · 840 = USD
 ```

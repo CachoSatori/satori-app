@@ -13,9 +13,11 @@
 --   · `fe_cruce_resolver` no lo deja cruzar a mano y `fe_pago_grupo_confirmar` no lo deja agrupar en un pago (22023);
 --   · SÍ sigue en `fe_comprobantes_pl` y en `fe_lineas` (lo que lee F3 para precio y costo) y en la pestaña de
 --     «Facturas electrónicas» (emisores por recordar), igual que cualquier otro.
--- Y para F3 (208, verificador 30-nov, doble costo): una FOTO de la Bandeja cargada antes del corte no se ofrece en la
--- cola (`inv_cola`) ni se confirma (`inv_foto_confirmar`, 22023): su FE histórica nunca se cruza con ella, así que la 208
--- no podría reemplazar el movimiento de foto y el costo entraría dos veces. El costo de esa compra sale de la FE.
+-- Y para F3 (208, verificador 30-nov, doble costo): una FOTO de la Bandeja cargada antes del corte que esperaba una FE
+-- (estado «falta FE» de la conciliación, vencidas incluidas) no se ofrece en la cola (`inv_cola`) ni se confirma
+-- (`inv_foto_confirmar`, 22023): su FE histórica nunca se cruza con ella, así que la 208 no podría reemplazar el movimiento
+-- de foto y el costo entraría dos veces. El costo de esa compra sale de la FE. Un «recibo sin FE» (proveedor que no emite
+-- FE) sigue entrando al costo aunque sea viejo (decisión del dueño, 30-nov).
 -- Una nota de crédito/débito NUEVA de una factura histórica no se manda a «Para revisar»: sale con su tipo y el motivo.
 --
 -- Mecanismo (el más simple que deja el corte en UN lugar): la fila única `fe_ajustes.corte_historico` y la función
@@ -744,7 +746,9 @@ begin
       cross join lateral jsonb_array_elements(case when jsonb_typeof(e.el -> 'items') = 'array' then e.el -> 'items' else '[]'::jsonb end)
            with ordinality it(v, i)
      where r ->> 'estado' in ('recibo_sin_fe', 'falta_fe_vencida') and r ->> 'location_id' is not null
-       and d.created_at >= v_corte   -- 209: una foto anterior al corte no se ofrece (su FE histórica nunca se cruza: doble costo)
+       -- 209: una foto anterior al corte que esperaba una FE («falta FE», con las vencidas) no se ofrece: su FE histórica
+       -- nunca se cruza con ella (doble costo). Un «recibo sin FE» (proveedor que no emite FE) sigue entrando (dueño, 30-nov)
+       and (r ->> 'estado' = 'recibo_sin_fe' or d.created_at >= v_corte)
        and not exists (select 1 from public.inv_foto_lineas f where f.document_id = (r ->> 'document_id')::uuid
                          and f.indice = (r ->> 'indice')::int and f.item = it.i - 1)
   )
@@ -857,8 +861,10 @@ begin
   if v_rec ->> 'estado' not in ('recibo_sin_fe', 'falta_fe_vencida') then
     raise exception 'Solo se confirman de foto las compras sin factura electrónica (recibo sin FE o FE que no llegó)' using errcode = '22023';
   end if;
-  -- 209: una foto anterior al corte no se confirma (su FE histórica nunca se cruza con ella: el costo entraría dos veces)
-  if (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then
+  -- 209: una foto anterior al corte que esperaba una FE no se confirma (su FE histórica nunca se cruza con ella: el costo
+  -- entraría dos veces). Un «recibo sin FE» sí (el estado es el de la conciliación, como arriba)
+  if v_rec ->> 'estado' <> 'recibo_sin_fe'
+     and (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then
     raise exception 'Esa foto es anterior al corte de facturas históricas: su costo sale de la factura electrónica, no de la foto' using errcode = '22023';
   end if;
   if exists (select 1 from public.inv_foto_lineas f where f.document_id = p_document_id and f.indice = coalesce(p_indice, 0) and f.item = p_item) then

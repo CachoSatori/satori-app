@@ -72,10 +72,10 @@ describe('mig 209 — qué mira el corte', () => {
     expect(plano(c209.fe_cruce_resolver)).toContain('if coalesce(v_c.fecha_emision, v_c.recibido_en) < public.fe_corte_historico() then raise exception')
     expect(plano(c209.fe_pago_grupo_confirmar)).toContain('and coalesce(c.fecha_emision, c.recibido_en) >= public.fe_corte_historico()')
   })
-  it('F3: la cola no ofrece y la confirmación rechaza una foto cargada antes del corte (doble costo)', () => {
+  it('F3: una foto «falta FE» anterior al corte ni se ofrece ni se confirma; un «recibo sin FE» sí (estado de la conciliación)', () => {
     expect(c209.inv_cola).toContain('  v_corte timestamptz := public.fe_corte_historico();   -- 209\n')
-    expect(c209.inv_cola).toContain('       and d.created_at >= v_corte   -- 209:')
-    expect(plano(c209.inv_foto_confirmar)).toContain("if (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then raise exception")
+    expect(c209.inv_cola).toContain("       and (r ->> 'estado' = 'recibo_sin_fe' or d.created_at >= v_corte)\n")
+    expect(plano(c209.inv_foto_confirmar)).toContain("if v_rec ->> 'estado' <> 'recibo_sin_fe' and (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then raise exception")
     expect(plano(c209.inv_foto_confirmar)).toContain("using errcode = '22023'; end if;")
   })
   it('la regla de fe_es_historico es la misma (emisión, o recepción si falta; el corte cuenta como nuevo)', () => {
@@ -106,11 +106,15 @@ describe('mig 209 — qué mira el corte', () => {
       ],
       inv_cola: [
         ['  v_corte timestamptz := public.fe_corte_historico();   -- 209\n', ''],
-        ['       and d.created_at >= v_corte   -- 209: una foto anterior al corte no se ofrece (su FE histórica nunca se cruza: doble costo)\n', ''],
+        ['       -- 209: una foto anterior al corte que esperaba una FE («falta FE», con las vencidas) no se ofrece: su FE histórica\n'
+          + '       -- nunca se cruza con ella (doble costo). Un «recibo sin FE» (proveedor que no emite FE) sigue entrando (dueño, 30-nov)\n'
+          + "       and (r ->> 'estado' = 'recibo_sin_fe' or d.created_at >= v_corte)\n", ''],
       ],
       inv_foto_confirmar: [
-        ['  -- 209: una foto anterior al corte no se confirma (su FE histórica nunca se cruza con ella: el costo entraría dos veces)\n'
-          + '  if (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then\n'
+        ['  -- 209: una foto anterior al corte que esperaba una FE no se confirma (su FE histórica nunca se cruza con ella: el costo\n'
+          + '  -- entraría dos veces). Un «recibo sin FE» sí (el estado es el de la conciliación, como arriba)\n'
+          + "  if v_rec ->> 'estado' <> 'recibo_sin_fe'\n"
+          + '     and (select d.created_at from public.documents d where d.id = p_document_id) < public.fe_corte_historico() then\n'
           + "    raise exception 'Esa foto es anterior al corte de facturas históricas: su costo sale de la factura electrónica, no de la foto' using errcode = '22023';\n"
           + '  end if;\n', ''],
       ],

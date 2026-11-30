@@ -25,11 +25,13 @@ facturas «sin pago» sugeridas para agrupar en pagos de hoy.
   `fe_pago_grupos`.
 - Una nota de crédito/débito **nueva** de una factura histórica sale con su tipo y el motivo «nota de una factura
   histórica (anterior al corte)…», no a «Para revisar».
-- **F3 (208), doble costo (verificador, 30-nov):** una FOTO de la Bandeja cargada antes del corte **no se ofrece** en
-  `inv_cola` («🧮 Líneas y costos» → «Compras leídas de foto») y `inv_foto_confirmar` la rechaza (22023). Motivo: su FE
-  histórica nunca se cruza con ella, así que la 208 no podría dejar «reemplazado» el movimiento de foto y el costo
-  entraría dos veces (foto + FE). El costo de esas compras sale de la FE. Vale también para «recibo sin FE» viejo (regla
-  única por fecha; si un proveedor que no emite FE necesita costo histórico, se carga a mano).
+- **F3 (208), doble costo (verificador, 30-nov):** una FOTO de la Bandeja cargada antes del corte que **esperaba una FE**
+  (estado «falta FE» de la conciliación de la 207, vencidas incluidas) **no se ofrece** en `inv_cola` («🧮 Líneas y
+  costos» → «Compras leídas de foto») y `inv_foto_confirmar` la rechaza (22023). Motivo: su FE histórica nunca se cruza
+  con ella, así que la 208 no podría dejar «reemplazado» el movimiento de foto y el costo entraría dos veces (foto + FE).
+  El costo de esas compras sale de la FE. **Decisión del dueño (30-nov):** un «recibo sin FE» (proveedor marcado «no emite
+  FE») viejo **sigue entrando** al costo: no hay FE que lo duplique. El estado es el mismo que calcula `fe_conciliacion`
+  para la Bandeja (no hay criterio nuevo).
 - Nuevo: `fe_es_historico(emisión, recepción)` (la misma regla, para F3 o una pantalla).
 - **No toca:** Caja, Bandeja, las tablas de F1, la Edge `fe-ingesta`, sagrados (`tipCalculations.ts` `7603ba5a` ·
   `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44`). Reemplaza 3 funciones de la 207 (`fe_conciliacion`,
@@ -57,8 +59,13 @@ por la API no la escribe nadie (ni el owner): solo SQL con la firma del dueño.
 - La 208 lee precio y costo de `fe_comprobantes_pl` + `fe_lineas` (`inv_compras_sincronizar`, `inv_cola`,
   `inv_linea_resolver`), **sin filtro de fecha**: las líneas históricas entran a su ledger y a la cola de líneas sin
   asociar. El «último costo» ordena por fecha: una compra histórica no pisa una nueva.
-- Fotos anteriores al corte: fuera de la cola y sin confirmar (arriba). En prod no hay ninguna foto confirmada todavía
-  (`inv_foto_lineas` = 0, 30-nov), así que no queda nada viejo que limpiar.
+- Fotos «falta FE» anteriores al corte: fuera de la cola y sin confirmar; «recibo sin FE»: igual que siempre (arriba). En
+  prod no hay ninguna foto confirmada todavía (`inv_foto_lineas` = 0, 30-nov), así que no queda nada viejo que limpiar.
+- **Backlog (menor del verificador, ronda 2):** la foto se mide por su **subida** (`documents.created_at`) y la FE por su
+  **emisión**. Una compra con FE emitida antes del corte (histórica) y foto subida después queda «falta FE» sin cruzar:
+  la cola la ofrece y, si se confirma, ese costo puede entrar dos veces (foto + FE histórica). Ventana chica (días
+  alrededor del corte). Para otro PR: cruzar también contra las FE históricas solo para costos, o no ofrecer una foto si
+  hay una FE histórica del mismo emisor y total en su ventana.
 - `fe_comprobantes_pl` también incluye las históricas para un P&L-mín futuro: si ese P&L debe arrancar en el corte, que
   filtre por `fe_es_historico`.
 
@@ -86,7 +93,7 @@ avisar.
 
 | Qué | Dónde | Resultado |
 |---|---|---|
-| Batería ANTES de aplicar (R15): casos 01–53 (bordes exactos del corte en cruce, NC, cruce a mano, pago agrupado y fotos de F3), 90 vuelta atrás, 91 guarda | Postgres 16 local (`HASTA=208 local_armar_base.sh` + `207_preludio_local.sql`, R38) | **22/22** · `--mutar todas`: **20/20 muerden** |
+| Batería ANTES de aplicar (R15): casos 01–53 (bordes exactos del corte en cruce, NC, cruce a mano, pago agrupado y fotos de F3: «falta FE» vieja afuera, «recibo sin FE» viejo adentro), 90 vuelta atrás, 91 guarda | Postgres 16 local (`HASTA=208 local_armar_base.sh` + `207_preludio_local.sql`, R38) | **22/22** · `--mutar todas`: **22/22 muerden** |
 | `--staging` (un bloque DO, como en staging) y `--staging-aplicada` (con la 209 aplicada: 00–53) | local | **22/22** y **21/21** |
 | Vuelta atrás a mano | local | 5 cuerpos = 207/208 (md5), `fe_ajustes` fuera |
 | Contrato (`feHistorico.contrato209.test.ts`) + script del correo (`feCorreo.test.ts`) | gate | ver PR |
@@ -187,6 +194,7 @@ no hacer la vuelta atrás después de la carga sin antes volver `FE_DESDE` y dec
 |---|---|---|
 | 2026-11-30 | PR en borrador; batería local 15/15, 13/13 mutaciones | agente constructor |
 | 2026-11-30 | Ronda 2 (verificador): main con la 208; fotos viejas fuera de la cola de F3; corte 29-nov en la migración; bordes de NC, cruce a mano y pago; local 22/22, 20/20 mutaciones | agente constructor |
+| 2026-11-30 | Ronda 3 (dueño): el filtro de fotos solo para «falta FE»; «recibo sin FE» viejo entra; backlog del menor del verificador; local 22/22, 22/22 mutaciones | agente constructor |
 | | Batería `--staging` (22/22) · aplicar en staging · `--staging-aplicada` (21/21) | sesión de CC del dueño |
 | | Firma sobre el SHA de cabeza | dueño |
 | | Merge → Branching · humo §4 | sesión coordinadora |

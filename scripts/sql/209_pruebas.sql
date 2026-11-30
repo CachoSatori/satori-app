@@ -8,7 +8,7 @@
 -- MARCADORES: «-- @@preludio@@» · «-- @@209@@» → supabase/migrations/209_fe_historico_costos.sql (con --mutar, rota a
 -- propósito) · «-- @@209_rollback@@» → scripts/sql/209_rollback.sql · «-- @@209_texto@@» → la 209 como texto (caso 91)
 -- · «@@H207» + «@@» (juntos) → (función, md5) de los 3 cuerpos de la 207 · «-- @@fin@@» → el resultado.
--- El corte de los escenarios se pone RELATIVO a hoy (T = hace 10 días, 00:00 CR) moviendo fe_ajustes: así la batería no
+-- El corte de los escenarios se pone RELATIVO a hoy (T = hace 20 días, 00:00 CR) moviendo fe_ajustes: así la batería no
 -- depende del día en que se corre, y de paso prueba que el corte vive en UN lugar.
 begin;
 -- @@preludio@@
@@ -57,8 +57,8 @@ insert into public.profile_locations (profile_id, location_id) select mgr, 'prue
 -- ── utilidades ─────────────────────────────────────────────────────────────────────────────────────────────────────
 create function pg_temp.id(k text) returns uuid language sql as $$ select id from _id209 where _id209.k = $1 $$;
 create function pg_temp.d(n integer) returns date language sql stable as $$ select (now() at time zone 'America/Costa_Rica')::date - n $$;
--- T: el corte de los escenarios = hace 10 días a las 00:00 hora CR
-create function pg_temp.t() returns timestamptz language sql stable as $$ select (pg_temp.d(10) + time '00:00') at time zone 'America/Costa_Rica' $$;
+-- T: el corte de los escenarios = hace 20 días a las 00:00 hora CR (así una foto JUSTO en el corte ya es «falta FE vencida»)
+create function pg_temp.t() returns timestamptz language sql stable as $$ select (pg_temp.d(20) + time '00:00') at time zone 'America/Costa_Rica' $$;
 create function pg_temp.clave(n integer) returns text language sql immutable as
 $$ select '506' || '281126' || '310100000900' || lpad(n::text, 20, '0') || '1' || '00000209' $$;
 create function pg_temp.ced(n integer) returns text language sql immutable as $$ select '3101000009' || lpad(n::text, 2, '0') $$;
@@ -198,7 +198,7 @@ select '02 por la API nadie cambia el corte (ni el owner: 42501); owner lee 1 fi
        and public.fe_corte_historico() = timestamptz '2026-11-29 00:00:00-06',
        concat_ws(' | ', pg_temp.a('aj_owner_lee'), pg_temp.a('aj_cajero_lee'), pg_temp.a('aj_owner_cambia'), pg_temp.a('aj_owner_alta'));
 
--- los escenarios usan T = hace 10 días 00:00 CR: el corte se mueve con UNA sentencia (la del PASE)
+-- los escenarios usan T = hace 20 días 00:00 CR: el corte se mueve con UNA sentencia (la del PASE)
 update public.fe_ajustes set corte_historico = pg_temp.t();
 
 -- ── Escenarios ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -243,14 +243,19 @@ select pg_temp.mov('mP0', 's12', 3000);
 select pg_temp.fe('fP1', 27, 13, 1500, pg_temp.t() - interval '1 second');
 select pg_temp.fe('fP1b', 28, 13, 2500, pg_temp.t() + interval '1 day');
 select pg_temp.mov('mP1', 's13', 4000);
--- FB · fotos para la cola de F3 (208): «recibo sin FE» justo en el corte (se ofrece) y un segundo antes (no) ·
---      «falta FE vencida» de antes del corte (18 días: su FE sería histórica → no)
+-- FB · fotos para la cola de F3 (208), decisión del dueño (30-nov): el corte saca SOLO las que esperaban una FE.
+--      «recibo sin FE» (no emite FE): justo en el corte y un segundo antes → las dos entran.
+--      «falta FE vencida»: justo en el corte → entra · un segundo antes y 8 días antes → afuera (su FE sería histórica)
 select pg_temp.mov('mS0', 's10', 900);
 select pg_temp.doc('dS0', 30, '310100000910', 900, pg_temp.t(), null, 'mS0');
 select pg_temp.mov('mS1', 's10', 950);
 select pg_temp.doc('dS1', 31, '310100000910', 950, pg_temp.t() - interval '1 second', null, 'mS1');
 select pg_temp.mov('mV', 's11', 777);
 select pg_temp.doc('dV', 32, '310100000911', 777, pg_temp.t() - interval '8 days', null, 'mV');
+select pg_temp.mov('mF0', 's11', 778);
+select pg_temp.doc('dF0', 33, '310100000911', 778, pg_temp.t(), null, 'mF0');
+select pg_temp.mov('mF1', 's11', 779);
+select pg_temp.doc('dF1', 34, '310100000911', 779, pg_temp.t() - interval '1 second', null, 'mF1');
 
 create temp table _n209 on commit drop as
 select (select count(*) from public.cash_movements) as movs, (select count(*) from public.documents) as docs;
@@ -335,28 +340,33 @@ create temp table _f209 on commit drop as
 select (select count(*) from public.inv_foto_lineas) as fl, (select count(*) from public.inv_movimientos) as mv;
 grant select on _f209 to public;
 insert into _r209 (caso, ok, detalle)
-select '50 la conciliación ve las 3 fotos como antes (sin FE): recibo sin FE ×2 y falta FE vencida',
-       pg_temp.re('o1', 'dS0') = 'recibo_sin_fe' and pg_temp.re('o1', 'dS1') = 'recibo_sin_fe' and pg_temp.re('o1', 'dV') = 'falta_fe_vencida',
-       concat_ws(' | ', pg_temp.re('o1', 'dS0'), pg_temp.re('o1', 'dS1'), pg_temp.re('o1', 'dV'));
+select '50 la conciliación ve las fotos como antes (sin FE): recibo sin FE ×2 y falta FE vencida ×3',
+       pg_temp.re('o1', 'dS0') = 'recibo_sin_fe' and pg_temp.re('o1', 'dS1') = 'recibo_sin_fe' and pg_temp.re('o1', 'dV') = 'falta_fe_vencida'
+       and pg_temp.re('o1', 'dF0') = 'falta_fe_vencida' and pg_temp.re('o1', 'dF1') = 'falta_fe_vencida',
+       concat_ws(' | ', pg_temp.re('o1', 'dS0'), pg_temp.re('o1', 'dS1'), pg_temp.re('o1', 'dV'), pg_temp.re('o1', 'dF0'), pg_temp.re('o1', 'dF1'));
 insert into _r209 (caso, ok, detalle)
-select '51 cola de F3 (owner y manager): la foto JUSTO en el corte se ofrece; la de un segundo antes y la vencida vieja, no',
-       pg_temp.en_cola(c.owner_id, 'dS0') = 'true' and pg_temp.en_cola(c.owner_id, 'dS1') = 'false' and pg_temp.en_cola(c.owner_id, 'dV') = 'false'
-       and pg_temp.en_cola(c.mgr, 'dS0') = 'true' and pg_temp.en_cola(c.mgr, 'dV') = 'false',
-       concat_ws(' | ', pg_temp.en_cola(c.owner_id, 'dS0'), pg_temp.en_cola(c.owner_id, 'dS1'), pg_temp.en_cola(c.owner_id, 'dV'))
+select '51 cola de F3 (owner y manager): «falta FE» JUSTO en el corte entra; un segundo antes y la vieja, afuera; «recibo sin FE» viejo entra',
+       pg_temp.en_cola(c.owner_id, 'dF0') = 'true' and pg_temp.en_cola(c.owner_id, 'dF1') = 'false' and pg_temp.en_cola(c.owner_id, 'dV') = 'false'
+       and pg_temp.en_cola(c.owner_id, 'dS0') = 'true' and pg_temp.en_cola(c.owner_id, 'dS1') = 'true'
+       and pg_temp.en_cola(c.mgr, 'dS1') = 'true' and pg_temp.en_cola(c.mgr, 'dV') = 'false',
+       concat_ws(' | ', pg_temp.en_cola(c.owner_id, 'dF0'), pg_temp.en_cola(c.owner_id, 'dF1'), pg_temp.en_cola(c.owner_id, 'dV'),
+                 pg_temp.en_cola(c.owner_id, 'dS0'), pg_temp.en_cola(c.owner_id, 'dS1'))
   from _c209 c;
-insert into _a209 select 'conf_s1', pg_temp.confirmar(c.mgr, 'dS1') from _c209 c on conflict (k) do update set v = excluded.v;
+insert into _a209 select 'conf_f1', pg_temp.confirmar(c.mgr, 'dF1') from _c209 c on conflict (k) do update set v = excluded.v;
 insert into _a209 select 'conf_v', pg_temp.confirmar(c.owner_id, 'dV') from _c209 c on conflict (k) do update set v = excluded.v;
 insert into _r209 (caso, ok, detalle)
-select '52 confirmar una foto de antes del corte (un segundo antes, o vencida vieja): 22023, sin línea ni movimiento',
-       pg_temp.a('conf_s1') like 'ERR 22023%anterior al corte%' and pg_temp.a('conf_v') like 'ERR 22023%anterior al corte%'
+select '52 confirmar una «falta FE» de antes del corte (un segundo antes, o vieja): 22023, sin línea ni movimiento',
+       pg_temp.a('conf_f1') like 'ERR 22023%anterior al corte%' and pg_temp.a('conf_v') like 'ERR 22023%anterior al corte%'
        and (select fl from _f209) = (select count(*) from public.inv_foto_lineas)
        and (select mv from _f209) = (select count(*) from public.inv_movimientos),
-       concat_ws(' | ', pg_temp.a('conf_s1'), pg_temp.a('conf_v'));
-insert into _a209 select 'conf_s0', pg_temp.confirmar(c.mgr, 'dS0') from _c209 c on conflict (k) do update set v = excluded.v;
+       concat_ws(' | ', pg_temp.a('conf_f1'), pg_temp.a('conf_v'));
+insert into _a209 select 'conf_f0', pg_temp.confirmar(c.mgr, 'dF0') from _c209 c on conflict (k) do update set v = excluded.v;
+insert into _a209 select 'conf_s1', pg_temp.confirmar(c.mgr, 'dS1') from _c209 c on conflict (k) do update set v = excluded.v;
 insert into _r209 (caso, ok, detalle)
-select '53 la foto JUSTO en el corte se confirma (control: la 208 sigue andando)',
-       pg_temp.a('conf_s0') like '{%"resultado": "cuenta"%' and exists (select 1 from public.inv_foto_lineas f where f.document_id = pg_temp.id('dS0')),
-       pg_temp.a('conf_s0');
+select '53 se confirman la «falta FE» JUSTO en el corte y el «recibo sin FE» de un segundo antes (no emite FE: entra al costo)',
+       pg_temp.a('conf_f0') like '{%"resultado": "cuenta"%' and pg_temp.a('conf_s1') like '{%"resultado": "cuenta"%'
+       and (select count(*) from public.inv_foto_lineas f where f.document_id in (pg_temp.id('dF0'), pg_temp.id('dS1'))) = 2,
+       concat_ws(' | ', pg_temp.a('conf_f0'), pg_temp.a('conf_s1'));
 
 -- ═══ D. Para costos sí (lo que lee F3) ═══════════════════════════════════════════════════════════════════════════
 insert into _r209 (caso, ok, detalle)

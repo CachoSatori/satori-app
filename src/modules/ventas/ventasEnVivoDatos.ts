@@ -1014,6 +1014,12 @@ export function compararContra(netoPorJornada: Record<string, number>, comparabl
 // íbamos mal. Ahora cada jornada comparable se corta en el MISMO punto de su jornada (07:00 CR
 // + lo que va de la de hoy) y el cierre entero viaja aparte, rotulado como cierre.
 //
+// EL CAMPO DEL CORTE es `fecha_registra`, el MISMO para hoy (ritmo por hora, cobrado) y para las
+// comparables: manzana con manzana. NO es la hora de cobro (es el registro de la factura); y
+// `fecha_cierra` tampoco sirve: es el cierre de CAJA, una sola estampa por lote (2–3 por día,
+// verificado en prod el 30-nov). Sesgo aceptado (dueño/coordinador, opción A): se compara lo
+// REGISTRADO hasta esta hora.
+//
 // Se guardan las FACTURAS (jornada, instante, neta) y no el total: el corte cambia con cada
 // refresco, pero las facturas de jornadas cerradas no. Misma lectura de siempre (A5), una vez.
 

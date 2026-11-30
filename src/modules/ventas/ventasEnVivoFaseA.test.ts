@@ -40,7 +40,7 @@ vi.mock('../../shared/api/posNdf', async (importOriginal) => {
 import type { MesaAbiertaRow, TicketNdfConId } from '../../shared/api/posNdf'
 import {
   armarSnapshot, compararAMismaHora, filasComparables, getSnapshotEnVivo, horaDelCorte,
-  jornadasComparables, olvidarCacheEnVivo, resumirAbiertoEstimado, transcurridoDeJornada,
+  jornadasComparables, olvidarCacheEnVivo, resumirAbiertoEstimado, ritmoPorHora, transcurridoDeJornada,
   type FilaComparable,
 } from './ventasEnVivoDatos'
 import { getDayStats } from './ventasUtils'
@@ -218,5 +218,29 @@ describe('getSnapshotEnVivo · media tarde con mesas abiertas (A-02 + A-03)', ()
     const s = await getSnapshotEnVivo('santa-teresa')
     expect(s.historico.mismoDiaSemanaPasada).toBe(120_000)
     expect(s.historico.aLaHora).toBe('21:00')
+  })
+})
+
+describe('A-02 · hoy y las comparables se cortan por el MISMO campo (fecha_registra)', () => {
+  // Factura registrada a las 13:00 CR y cerrada la caja a las 16:07 (una estampa por lote).
+  const REG = '13:00', CIERRE_CAJA = '16:07'
+
+  it('hoy: el ritmo ubica la factura por su registro, no por el cierre de caja', () => {
+    const t = { ...TICKET_BASE, fecha_registra: `${HOY}T${REG}:00-06:00`, fecha_cierra: `${HOY}T${CIERRE_CAJA}:00-06:00` }
+    expect(ritmoPorHora([t], () => 1).map(h => h.hora)).toEqual([13])
+  })
+
+  it('comparable: la misma factura entra en el corte de las 15:30 por su registro', () => {
+    const comp = jornadasComparables(HOY)
+    // El objeto trae `fecha_cierra` aunque la consulta no lo pida: si alguien cambiara el campo
+    // del corte, esta factura quedaría fuera (16:07 > 15:30) y la prueba cae.
+    const tk = { id: 'x', numero_factura: 'x', fecha_registra: `${comp[0]}T${REG}:00-06:00`,
+                 fecha_cierra: `${comp[0]}T${CIERRE_CAJA}:00-06:00`, valor_servido_crc: 1 }
+    const filas = filasComparables([tk],
+      [{ ticket_id: 'x', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: 25_000, familia: 3, usuario_registra: null }],
+      comp)
+    expect(filas[0].instante).toBe(Date.parse(tk.fecha_registra))
+    const h = compararAMismaHora(filas, comp, transcurridoDeJornada(HOY, MEDIA_TARDE), HOY)
+    expect(h.mismoDiaSemanaPasada).toBe(25_000)
   })
 })

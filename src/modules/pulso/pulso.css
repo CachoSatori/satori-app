@@ -65,27 +65,29 @@
   object-fit: cover; object-position: 50% 65%;
 }
 
-/* Velo (scrim) ARRIBA, donde va el texto: así el plato, abajo, queda limpio. Medido sobre las 20 fotos del set
-   (scripts/pulso/contraste_fotos.py): con negro al 82 % en el 45 % de arriba, el 95 % de los píxeles de esa zona da
-   contraste ≥ 4,5:1 con el texto blanco en TODAS las fotos (la más exigente pedía 0,76). Después se desvanece. */
+/* Sin filtros sobre la foto (decisión del dueño, 30-nov 10:10): la foto va con su color y contraste originales.
+   Detrás del texto, SOLO una franja corta arriba (60 % → 55 % hasta el 32 % del alto, nada desde el 42 %) que no
+   llega al plato; la lectura la completa una sombra fuerte alrededor de cada letra y el peso de la letra.
+   Medición sobre el set: scripts/pulso/contraste_fotos.py (sin contar la sombra, y con una estimación con sombra). */
 .pulso-velo {
   position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.82) 45%, rgba(0, 0, 0, 0) 75%);
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0.55) 32%, rgba(0, 0, 0, 0) 42%);
 }
 
-/* El dato va directo sobre la foto: texto blanco, sin recuadro, con sombra suave. */
+/* El dato va directo sobre la foto: texto blanco, sin recuadro, con sombra fuerte (halo) y peso. */
 .pulso-post-info {
   position: absolute; top: 0; left: 0; right: 0; padding: var(--e-4);
   display: flex; flex-direction: column; gap: var(--e-1);
-  color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  color: #fff;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9), 0 1px 4px rgba(0, 0, 0, 0.85), 0 0 14px rgba(0, 0, 0, 0.6);
 }
 .pulso-post.alerta .pulso-post-info { border-top: 3px solid var(--c-laca); }
-.pulso-post-etq { font: 500 14px/1.3 var(--font-sans); color: #fff; letter-spacing: 0.01em; }
+.pulso-post-etq { font: 600 14px/1.3 var(--font-sans); color: #fff; letter-spacing: 0.01em; }
 .pulso-cifra {
-  display: block; font: 600 clamp(40px, 13vw, 60px)/1.05 var(--font-sans); font-variant-numeric: tabular-nums;
+  display: block; font: 700 clamp(40px, 13vw, 60px)/1.05 var(--font-sans); font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em; overflow-wrap: anywhere; color: #fff;
 }
-.pulso-post-nota { font: 400 14px/1.35 var(--font-sans); color: #fff; }
+.pulso-post-nota { font: 500 14px/1.35 var(--font-sans); color: #fff; }
 /* El cambio en blanco (el color solo no alcanza AA sobre cualquier foto): la flecha y la palabra dicen si sube o baja;
    una rayita de color al costado acompaña. */
 .pulso-cambio { font: 600 15px/1.35 var(--font-sans); color: #fff; padding-left: var(--e-2); border-left: 3px solid rgba(255, 255, 255, 0.6); }
@@ -93,7 +95,7 @@
 .pulso-post-info .pulso-cambio[data-tono] { color: #fff; }
 .pulso-post-info .pulso-cambio[data-tono='musgo'] { border-left-color: #7fc79a; }
 .pulso-post-info .pulso-cambio[data-tono='laca']  { border-left-color: #f08a7e; }
-.pulso-secundario { font: 400 13px/1.35 var(--font-sans); color: #fff; }
+.pulso-secundario { font: 500 13px/1.35 var(--font-sans); color: #fff; }
 .pulso-incompleto { font: 600 13px var(--font-sans); color: #fff; }
 
 /* El comentario: la frase (con «Pulso» como autor, como en Instagram) y el contexto. */

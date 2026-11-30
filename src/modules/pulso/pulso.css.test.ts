@@ -18,19 +18,29 @@ describe('Pulso · CSS del post', () => {
     expect(regla('.pulso-post-foto')).toMatch(/object-position:\s*50% 65%/)
     expect(regla('.pulso-post-foto')).toMatch(/width:\s*100%; height:\s*100%/)
   })
-  it('sin recuadro blanco: texto blanco con sombra sobre un velo oscuro arriba (≥ 0,80 en la zona del texto)', () => {
+  it('la foto va sin filtros: nada de filter, opacity ni mezcla sobre la imagen', () => {
+    for (const sel of ['.pulso-post-imagen', '.pulso-post-foto', '.pulso-velo']) {
+      expect(regla(sel)).not.toMatch(/filter|opacity|mix-blend|backdrop/)
+    }
+    expect(css).not.toMatch(/filter\s*:|mix-blend-mode/)
+  })
+  it('velo corto solo detrás del texto: nada desde el 42 % del alto (no toca el plato), y no más de 0,6', () => {
+    const velo = regla('.pulso-velo')
+    const stops = [...velo.matchAll(/rgba\(0, 0, 0, ([\d.]+)\) (\d+)%/g)].map(m => [Number(m[1]), Number(m[2])])
+    expect(stops.length).toBeGreaterThanOrEqual(3)
+    expect(Math.max(...stops.map(s => s[0]))).toBeLessThanOrEqual(0.6)
+    const ultimo = stops[stops.length - 1]
+    expect(ultimo[0]).toBe(0)
+    expect(ultimo[1]).toBeLessThanOrEqual(42)
+  })
+  it('sin recuadro blanco: texto blanco con sombra fuerte (halo) y la cifra en negrita', () => {
     const info = regla('.pulso-post-info')
     expect(info).not.toMatch(/background/)
     expect(info).not.toMatch(/border-radius/)
     expect(info).toMatch(/color:\s*#fff/)
-    expect(info).toMatch(/text-shadow/)
-    const velo = regla('.pulso-velo')
-    const m = velo.match(/rgba\(0, 0, 0, (0\.\d+)\) 0%, rgba\(0, 0, 0, (0\.\d+)\) 45%/)
-    expect(m).not.toBeNull()
-    expect(Number(m![1])).toBeGreaterThanOrEqual(0.8)
-    expect(Number(m![2])).toBeGreaterThanOrEqual(0.8)
-    // El texto va en esa zona (arriba).
+    expect((info.match(/rgba\(0, 0, 0, 0\.\d+\)/g) ?? []).length).toBeGreaterThanOrEqual(3)
     expect(info).toMatch(/top:\s*0/)
+    expect(regla('.pulso-cifra')).toMatch(/font:\s*700/)
   })
   it('el cambio en blanco (la flecha y la palabra dicen el sentido; el color solo acompaña)', () => {
     expect(regla('.pulso-cambio')).toMatch(/color:\s*#fff/)

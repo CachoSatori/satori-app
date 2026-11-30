@@ -24,7 +24,7 @@ import { armarPulso, DIAS_ATRAS, diaSiguienteDelFeed, fechaDelPulso, fechaEnPala
 import { cargarPulsoGerencia } from './pulsoDatos'
 import { compartirTarjeta } from './pulsoImagen'
 import { FOTOS } from './fotos'
-import { elegirFoto, fondoRespaldo, semillaPost } from './pulsoFotos'
+import { fondoRespaldo, fotoEnSecuencia, posicionInicial, semillaPost } from './pulsoFotos'
 import { sumarDias } from '../ventas/periodos'
 import './pulso.css'
 
@@ -117,11 +117,22 @@ function preferirMovimientoReducido(): boolean {
  */
 function Feed({ hoyPulso, local, nombreLocal }: { hoyPulso: string; local: string; nombreLocal: string }) {
   const [dias, setDias] = useState<string[]>([hoyPulso])
-  const [listos, setListos] = useState<ReadonlySet<string>>(new Set())
+  // Cuántos posts salieron en cada día ya leído: arma la posición de cada post en la secuencia de fotos (baraja).
+  const [cuentas, setCuentas] = useState<ReadonlyMap<string, number>>(new Map())
+  const listos = cuentas
   const ultimo = dias[dias.length - 1]
   const siguiente = diaSiguienteDelFeed(hoyPulso, ultimo)
   const puedeSeguir = siguiente !== null && listos.has(ultimo)
-  const marcarListo = useCallback((D: string) => setListos(s => (s.has(D) ? s : new Set(s).add(D))), [])
+  const marcarListo = useCallback((D: string, n: number) =>
+    setCuentas(m => (m.get(D) === n ? m : new Map(m).set(D, n))), [])
+  // Posición del primer post de cada día: continua a lo largo del feed (un día se pinta recién cuando los anteriores
+  // ya están leídos, así que su posición ya se conoce).
+  const inicio = posicionInicial(hoyPulso)
+  const primerIndice = (D: string): number => {
+    let k = inicio
+    for (const d of dias) { if (d === D) break; k += cuentas.get(d) ?? 0 }
+    return k
+  }
   const cargarMas = useCallback(() => {
     if (siguiente) setDias(d => (d.includes(siguiente) ? d : [...d, siguiente]))
   }, [siguiente])
@@ -156,7 +167,7 @@ function Feed({ hoyPulso, local, nombreLocal }: { hoyPulso: string; local: strin
   return (
     <div className="pulso-feed" role="feed" aria-label={`Pulso de ${nombreLocal}`} aria-busy={!listos.has(ultimo)}
       ref={feed} tabIndex={0} onKeyDown={alTeclear}>
-      {dias.map(D => <DiaPulso key={D} D={D} local={local} nombreLocal={nombreLocal} onListo={marcarListo} />)}
+      {dias.map(D => <DiaPulso key={D} D={D} local={local} nombreLocal={nombreLocal} onListo={marcarListo} primerIndice={primerIndice(D)} />)}
       {puedeSeguir && siguiente && (
         <div className="pulso-mas" ref={centinela}>
           <button type="button" className="est-btn texto" onClick={cargarMas}>Ver el Pulso del {fechaEnPalabras(siguiente)}</button>
@@ -173,7 +184,9 @@ function Feed({ hoyPulso, local, nombreLocal }: { hoyPulso: string; local: strin
 }
 
 /** Un día del feed: separador con la fecha y sus posts. Se lee al montarse (o sea, al llegar a él). */
-function DiaPulso({ D, local, nombreLocal, onListo }: { D: string; local: string; nombreLocal: string; onListo: (D: string) => void }) {
+function DiaPulso({ D, local, nombreLocal, onListo, primerIndice }: {
+  D: string; local: string; nombreLocal: string; onListo: (D: string, n: number) => void; primerIndice: number
+}) {
   const [intento, setIntento] = useState(0)
   const [estado, setEstado] = useState<{ intento: number; e: Estado } | null>(null)
   useEffect(() => {
@@ -187,7 +200,7 @@ function DiaPulso({ D, local, nombreLocal, onListo }: { D: string; local: string
     return () => { vivo = false }
   }, [D, local, nombreLocal, intento])
   const e = estado && estado.intento === intento ? estado.e : null
-  useEffect(() => { if (e) onListo(D) }, [e, D, onListo])
+  useEffect(() => { if (e) onListo(D, e.tipo === 'listo' ? e.r.tarjetas.length : 0) }, [e, D, onListo])
   const reintentar = () => setIntento(i => i + 1)
   const N = sumarDias(D, -1)
 
@@ -217,7 +230,7 @@ function DiaPulso({ D, local, nombreLocal, onListo }: { D: string; local: string
           )}
           {e.r.tarjetas.length === 0
             ? <p className="pulso-vacio">Ese día no hubo nada distinto para contar.</p>
-            : e.r.tarjetas.map((t, i) => <Post key={t.id} t={t} i={i} total={e.r.tarjetas.length} D={D} local={local} />)}
+            : e.r.tarjetas.map((t, i) => <Post key={t.id} t={t} i={i} total={e.r.tarjetas.length} D={D} local={local} indiceFoto={primerIndice + i} />)}
         </>
       )}
     </section>
@@ -227,7 +240,7 @@ function DiaPulso({ D, local, nombreLocal, onListo }: { D: string; local: string
 const TONO: Record<'sube' | 'baja' | 'gris', string | undefined> = { sube: 'musgo', baja: 'laca', gris: undefined }
 
 /** Un post: cabecera (fecha del dato + Ventas + Compartir), imagen con la tarjeta encima y el comentario. */
-function Post({ t, i, total, D, local }: { t: Tarjeta; i: number; total: number; D: string; local: string }) {
+function Post({ t, i, total, D, local, indiceFoto }: { t: Tarjeta; i: number; total: number; D: string; local: string; indiceFoto: number }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const destino = enlaceVentas(t, local)
   const compartir = async () => {
@@ -236,7 +249,7 @@ function Post({ t, i, total, D, local }: { t: Tarjeta; i: number; total: number;
     if (r === 'descarga') { setAviso('Imagen descargada'); setTimeout(() => setAviso(null), 2500) }
   }
   const semilla = semillaPost(D, t.id)
-  const elegida = elegirFoto(FOTOS, semilla)
+  const elegida = fotoEnSecuencia(FOTOS, indiceFoto)
   // Si la foto no carga, se saca y queda el fondo de la paleta (el color va SIEMPRE debajo).
   const [fallo, setFallo] = useState(false)
   const foto = elegida && !fallo ? elegida : null

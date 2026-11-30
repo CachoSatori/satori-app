@@ -188,6 +188,16 @@ describe('Pulso · el feed sigue con el día anterior', () => {
     expect(await screen.findByRole('button', { name: 'Ver el Pulso del jueves 26 de noviembre' })).toBeTruthy()
     expect(feed.getAttribute('aria-busy')).toBe('false')
   })
+  it('fotos en orden de baraja a lo largo del feed: el día anterior sigue la secuencia, sin repetir', async () => {
+    st.fotos = Array.from({ length: 30 }, (_, i) => `f${String(i).padStart(2, '0')}.jpg`)
+    abrir()
+    await posts()
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver el Pulso del jueves 26 de noviembre' }))
+    await waitFor(() => expect(delDia('2026-11-26').querySelectorAll('article').length).toBeGreaterThan(0))
+    const src = Array.from(document.querySelectorAll('article img.pulso-post-foto')).map(i => i.getAttribute('src'))
+    expect(src.length).toBeGreaterThan(5)
+    expect(new Set(src).size).toBe(src.length)
+  })
   it('hasta 30 días atrás', () => {
     expect(DIAS_ATRAS).toBe(30)
     expect(diaSiguienteDelFeed('2026-11-27', '2026-11-27')).toBe('2026-11-26')

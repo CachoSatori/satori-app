@@ -10,6 +10,8 @@
  *   fe-sin-xml    · tenía adjunto pero ningún XML (solo PDF o imagen): se avisa el conteo
  *   fe-error      · XML ilegible, rechazado (4xx), zip dentro de zip o XML de más de 1 MB → lo mira el contador
  *   fe-otro-remitente · con FE_REMITENTES cargado, el remitente no está en la lista: NO se manda nada (lo mira el contador)
+ *   fe-no-proveedor · (FE_NO_PROVEEDOR) correo SIN XML de un remitente que no es proveedor (p. ej. la liquidación del
+ *                   datáfono del banco): no se manda nada y NO cuenta como «sin XML». Si trae XML, se procesa como siempre.
  *   (sin etiqueta)· error de red o 5xx: se reintenta en la próxima corrida (la ingesta es idempotente por clave)
  *
  * CONFIGURACIÓN (una vez, el dueño, guiado paso a paso en docs/pases/PASE-199-fe-ingesta.md):
@@ -22,6 +24,8 @@
  *                        adelante. Vacía = se mandan todos. El filtro es solo una primera barrera: la base igual deja
  *                        a «revisar» un emisor que no está en emisores conocidos y guarda aparte otro XML con la misma
  *                        clave (hallazgo 257). Las direcciones van SOLO en la propiedad, nunca en este archivo.
+ *     FE_NO_PROVEEDOR    (opcional) mismo formato que FE_REMITENTES: remitentes que mandan adjuntos que no son facturas
+ *                        (la liquidación del datáfono). Sus correos sin XML quedan «fe-no-proveedor» y no se cuentan.
  *   Servicios → agregar «Gmail API» (servicio avanzado; ya declarado en appsscript.json).
  *   Ejecutar `instalar` una vez y autorizar: crea las etiquetas y el disparador cada 15 min.
  *
@@ -29,15 +33,25 @@
  * 6 min por ejecución, 20.000 UrlFetch/día, 20.000 lecturas de Gmail/día. Con un disparador cada 15 min son 96
  * corridas por día: el promedio tiene que quedar por debajo de ~55 s. Por eso el tope por corrida es 45 s y 20
  * mensajes (lo que sobra queda para la siguiente). Una corrida sin correos nuevos dura 1–3 s.
+ *
+ * CARGA HISTÓRICA (mig 209: lo emitido antes del corte solo cuenta para precios y costos; docs/pases/PASE-209-fe-historico-costos.md):
+ * cambiar FE_DESDE a la fecha más vieja que se quiere cargar. El disparador la va levantando sola, 20 correos por corrida
+ * (lo más nuevo primero: cada correo procesado queda etiquetado y no vuelve a salir). Para ir más rápido, correr a mano
+ * `cargaHistorica` las veces que haga falta: hasta 150 correos o 4,5 min por corrida (el tope de una ejecución es 6 min;
+ * una corrida a mano no gasta los 90 min/día de los disparadores). Si el disparador está corriendo, la corrida a mano
+ * sale sin hacer nada (mismo candado) y viceversa. Cuando ya no quedan correos sin etiqueta, termina en segundos.
  */
 
-var ETIQUETAS = { ok: 'fe-procesada', sinXml: 'fe-sin-xml', error: 'fe-error', otroRemitente: 'fe-otro-remitente' };
+var ETIQUETAS = { ok: 'fe-procesada', sinXml: 'fe-sin-xml', error: 'fe-error', otroRemitente: 'fe-otro-remitente',
+  noProveedor: 'fe-no-proveedor' };
 var TOPE_MS = 45 * 1000;
 var TOPE_MENSAJES = 20;
 var TOPE_XML_BYTES = 1024 * 1024;          // igual que la Edge
 var TOPE_B64_POR_PEDIDO = 1500 * 1024;     // la Edge acepta hasta 2 MB por pedido
 var TOPE_XML_POR_PEDIDO = 20;
 var DESDE_POR_DEFECTO = '2026/11/30';
+var TOPE_MS_A_MANO = 270 * 1000;          // carga histórica a mano: 4,5 min (la ejecución corta a los 6)
+var TOPE_MENSAJES_A_MANO = 150;
 
 function config_() {
   var p = PropertiesService.getScriptProperties();
@@ -47,6 +61,7 @@ function config_() {
     fuente: p.getProperty('FE_FUENTE'),
     desde: p.getProperty('FE_DESDE') || DESDE_POR_DEFECTO,
     remitentes: listaRemitentes_(p.getProperty('FE_REMITENTES')),
+    noProveedor: listaRemitentes_(p.getProperty('FE_NO_PROVEEDOR')),
   };
   if (!c.url || !/^https:\/\//.test(c.url)) throw new Error('Falta FE_INGESTA_URL (https) en las propiedades del script');
   if (!c.secreto || c.secreto.length < 32) throw new Error('Falta FE_INGESTA_SECRET (32 o más caracteres) en las propiedades del script');
@@ -170,8 +185,17 @@ function mandarXmls_(c, blobs) {
   return res;
 }
 
-/** El disparador. */
+/** El disparador (cada 15 min). */
 function correr() {
+  correr_(TOPE_MS, TOPE_MENSAJES);
+}
+
+/** Carga histórica, a mano desde el editor: tandas más grandes (ver CARGA HISTÓRICA arriba). */
+function cargaHistorica() {
+  correr_(TOPE_MS_A_MANO, TOPE_MENSAJES_A_MANO);
+}
+
+function correr_(topeMs, topeMensajes) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return; // otra corrida en curso
   var inicio = Date.now();
@@ -183,10 +207,10 @@ function correr() {
     }
     var ids = idsEtiquetas_();
     var q = 'has:attachment after:' + c.desde + ' -label:' + ETIQUETAS.ok + ' -label:' + ETIQUETAS.sinXml + ' -label:' + ETIQUETAS.error +
-            ' -label:' + ETIQUETAS.otroRemitente;
-    var lista = Gmail.Users.Messages.list('me', { q: q, maxResults: TOPE_MENSAJES }).messages || [];
+            ' -label:' + ETIQUETAS.otroRemitente + ' -label:' + ETIQUETAS.noProveedor;
+    var lista = Gmail.Users.Messages.list('me', { q: q, maxResults: topeMensajes }).messages || [];
     for (var i = 0; i < lista.length; i++) {
-      if (Date.now() - inicio > TOPE_MS) break; // lo que sobra queda para la próxima
+      if (Date.now() - inicio > topeMs) break; // lo que sobra queda para la próxima
       var id = lista[i].id;
       var mensaje = GmailApp.getMessageById(id);
       if (!remitentePermitido_(c.remitentes, mensaje.getFrom())) {
@@ -195,6 +219,10 @@ function correr() {
       }
       var x = xmlsDe_(mensaje);
       var res;
+      if (!x.xmls.length && !x.problema && c.noProveedor.length && remitentePermitido_(c.noProveedor, mensaje.getFrom())) {
+        etiquetar_(id, ids.noProveedor); // no es de un proveedor (datáfono): no se manda nada ni cuenta como «sin XML»
+        continue;
+      }
       if (!x.xmls.length && !x.problema) {
         res = clasificar_(enviar_(c, { fuente: c.fuente, lote: Utilities.getUuid(), sin_xml: true }));
         if (res === 'ok') etiquetar_(id, ids.sinXml);

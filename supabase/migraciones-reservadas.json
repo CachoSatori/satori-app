@@ -697,6 +697,11 @@
       "nombre": "fe_cruce_bandeja",
       "bloque": "operacion2",
       "rama": "feat/compras-f2-cruce"
+    },
+    "209": {
+      "nombre": "fe_historico_costos",
+      "bloque": "operacion2",
+      "rama": "claude/fe-historico-costos"
     }
   }
 }

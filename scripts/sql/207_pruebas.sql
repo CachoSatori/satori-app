@@ -2,7 +2,7 @@
 -- Transacción que termina en ROLLBACK: no deja nada. LOCALES FICTICIOS ('prueba-207', 'prueba-207b'), cédulas con patrón
 -- obvio (3102020707NN receptor, 3101000007NN emisor), proveedores «Proveedor de prueba 207-N», usuarios, sha y montos
 -- inventados. Necesita una base CON la 201 y SIN la 207: staging (ledger 205) o un Postgres 16 local armado con
--- `bash scripts/sql/local_armar_base.sh <base>` (+ 203_preludio_local.sql, que pone `--local`).
+-- `bash scripts/sql/local_armar_base.sh <base>` (+ 207_preludio_local.sql, que pone `--local`: deja el esquema como el real, R38).
 -- Se arma y se corre con scripts/sql/207_pruebas.py (--armar [--local] [--staging] | --psql "<conexión>" [--local]
 -- [--mutar todas | X]). --staging: UN solo bloque DO que devuelve el resultado como ERROR con el JSON (sin begin/rollback:
 -- el error deshace todo). Nunca contra PROD.
@@ -11,6 +11,18 @@
 -- · «-- @@fin@@» → el resultado (select en psql; raise en --staging).
 begin;
 -- @@preludio@@
+-- R38: la batería corre sobre el esquema REAL (staging/prod). Si la base no se parece, se para acá con el motivo.
+do $esquema207$
+begin
+  if (select data_type from information_schema.columns
+       where table_schema = 'public' and table_name = 'cash_movements' and column_name = 'status') is distinct from 'text' then
+    raise exception '207_pruebas: cash_movements.status no es text como en staging/prod (local: falta 207_preludio_local.sql, --local)';
+  end if;
+  if to_regtype('public.movement_status') is not null or to_regtype('public.currency') is null or to_regtype('public.user_role') is null then
+    raise exception '207_pruebas: tipos distintos de staging/prod (movement_status no existe, currency y user_role sí)';
+  end if;
+end
+$esquema207$;
 create temp table _r207 (n serial, caso text, ok boolean, detalle text) on commit drop;
 grant all on _r207 to public;
 grant usage on sequence _r207_n_seq to public;
@@ -71,7 +83,7 @@ declare i uuid;
 begin
   insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id,
                                      approved_at)
-  select c.owner_id, 'egreso_mercaderia', monto, 'Prueba 207 ' || k, estado::public.movement_status, loc, pg_temp.id(sup),
+  select c.owner_id, 'egreso_mercaderia', monto, 'Prueba 207 ' || k, estado, loc, pg_temp.id(sup),   -- status es TEXT en staging/prod (R38)
          case when estado = 'aprobado' then now() - interval '2 days' end
     from _c207 c returning id into i;
   insert into _id207 values (k, i);

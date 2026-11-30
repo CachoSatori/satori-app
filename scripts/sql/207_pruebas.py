@@ -10,7 +10,8 @@ ROLLBACK.
   python3 scripts/sql/207_pruebas.py --psql "<conexión>" [--local] [--mutar todas | X]   # corre con psql y dice si muerde
   python3 scripts/sql/207_pruebas.py --lista                                # mutaciones y casos que tienen que caer
 
---local: suma scripts/sql/203_preludio_local.sql (privilegios por defecto como Supabase) para un Postgres 16 armado con
+--local: suma scripts/sql/207_preludio_local.sql (privilegios por defecto como Supabase y el esquema REAL de staging/prod:
+  cash_movements.status TEXT + CHECK, sin enum movement_status, moneda `currency`; R38) para un Postgres 16 armado con
   `PGHOST=/tmp PGPORT=5499 PGUSER=pgv bash scripts/sql/local_armar_base.sh <base>`.
 --compacto: el SQL armado completo, compactado con sql_compacto (R37: respeta los cuerpos; lo cuida compacto.test.ts).
 --staging: para pegar en el SQL Editor de staging o en el conector (que no confirma escrituras): sin begin/rollback; todo
@@ -30,7 +31,7 @@ from sql_compacto import compactar  # noqa: E402  (R37: respeta los cuerpos doll
 RAIZ = Path(__file__).resolve().parents[2]
 MIG = RAIZ / 'supabase/migrations/207_fe_cruce_bandeja.sql'
 ROLLBACK = RAIZ / 'scripts/sql/207_rollback.sql'
-PRELUDIO = RAIZ / 'scripts/sql/203_preludio_local.sql'
+PRELUDIO = RAIZ / 'scripts/sql/207_preludio_local.sql'
 BATERIA = RAIZ / 'scripts/sql/207_pruebas.sql'
 
 # nombre → ([(archivo 'mig'|'rb', texto, reemplazo)], casos que tienen que caer)

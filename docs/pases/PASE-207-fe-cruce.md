@@ -66,10 +66,10 @@ rollback;
 
 | Qué | Dónde | Resultado |
 |---|---|---|
-| Batería completa ANTES de aplicar (R15): 39 casos (00 en el modo aplicada; acá 01–37, 90 vuelta atrás, 91 guarda) | Postgres 16 local armado con `local_armar_base.sh` | **39/39** · `--mutar todas`: **31/31 muerden** |
+| Batería completa ANTES de aplicar (R15): 39 casos (00 en el modo aplicada; acá 01–37, 90 vuelta atrás, 91 guarda) | Postgres 16 local armado con `local_armar_base.sh` + `207_preludio_local.sql` (esquema real, R38) | **39/39** · `--mutar todas`: **31/31 muerden** |
 | Misma batería en «un solo bloque DO, resultado como error JSON» (`--staging`) | Postgres 16 local | 39/39 |
 | Aplicar la 207 + fila del ledger (`207` / `fe_cruce_bandeja`), un bloque DO (todo o nada), texto compactado con `sql_compacto` (R37: cuerpos intactos) | **staging** `hwiatgic…`, 28-nov ~23:50 CR | Aplicada. Ledger staging 205 → **207**. 6 tablas + vista. **9/9 cuerpos = archivo** (md5 sin espacios). `anon` sin `execute` |
-| Batería «aplicada» (`--staging-aplicada`, casos 00–37) | staging | **NO CORRIÓ:** el conector canceló la confirmación (el SQL tiene `delete`). Regla 14: no se reescribió. **La corre la sesión de CC del dueño** (abajo) |
+| Batería «aplicada» (`--staging-aplicada`, casos 00–37) | staging | **NO CORRIÓ:** el conector canceló la confirmación (el SQL tiene `delete`). Regla 14: no se reescribió. La sesión de CC del dueño la corrió el 30-nov 06:45 CR y **falló antes de los casos**: `42704 type "public.movement_status" does not exist` (la batería casteaba a un enum que solo existe en la base local; staging y prod tienen `status` TEXT + CHECK). **Arreglado (R38):** sin cast, `207_preludio_local.sql` deja la base local como la real y la batería arranca con una guarda de esquema. Local con el esquema real: 39/39, 31/31 mutaciones; `--staging-aplicada` sobre la 207 aplicada en esa base: 38/38. **Falta volver a correrla en staging** (sesión del dueño, abajo) |
 | Permisos con los usuarios de prueba REALES de staging (JWT de cada uno, solo lectura) | staging | owner, contador, manager leen (manager con avisos `[]`); barback, barman, cajero, cocina, proveedor, runner, salonero → **42501**; reclasificar: owner y contador pasan el control de rol, manager 42501 |
 
 **Para la sesión de CC del dueño (staging, ref `hwiatgic…` fijo):**
@@ -122,12 +122,24 @@ decidió una persona, ver su cabecera) + PR que saca el `.sql` de `main` **solo*
 revert del merge (la pestaña y la línea de Pendientes desaparecen; Caja queda como antes).
 Staging (si hiciera falta): `207_rollback.sql` + `delete from supabase_migrations.schema_migrations where version = '207'`.
 
-## 7. Firma y bitácora
+## 7. Tres preguntas antes de la firma
+
+El dueño firma solo si las contesta sin mirar; si falla una, se le explica ese punto antes de firmar.
+
+1. **¿Este cambio puede marcar algo como pagado o cambiar un monto en Caja?** — No. Solo muestra el estado del cruce; el
+   pago sigue siendo «✓ Pagado» de siempre. «Confirmar» un pago agrupado solo une el pago con sus facturas en el cruce.
+2. **¿Quién puede sacar una factura del P&L («Personal» u «Otra empresa») y qué queda?** — Solo el owner y el contador. La
+   factura no se borra: queda con quién y cuándo, y se puede volver con «Volver: de su local».
+3. **¿Qué se pierde si hay que volver atrás?** — Las decisiones tomadas a mano (qué foto era de qué factura, descartes,
+   reclasificaciones, grupos de pago, vínculos y ficha). Las facturas, las fotos de la Bandeja y la Caja no se tocan.
+
+## 8. Firma y bitácora
 
 | Cuándo (-06:00) | Qué | Quién |
 |---|---|---|
 | 2026-11-28 ~23:50 | 207 aplicada en STAGING (ledger 205 → 207), 9/9 cuerpos = archivo | agente constructor |
-| | Batería `--staging-aplicada` en staging (38/38 esperado) | sesión de CC del dueño |
+| 2026-11-30 06:45 | Batería `--staging-aplicada` en staging: falló antes de los casos (42704 `movement_status`); arreglado en el PR (R38) | sesión de CC del dueño |
+| | Batería `--staging-aplicada` en staging otra vez (38/38 esperado) | sesión de CC del dueño |
 | | Firma sobre el SHA de cabeza | dueño |
 | | Merge → Branching · humo §4 | sesión coordinadora |
 | | Validación física §5 | dueño |

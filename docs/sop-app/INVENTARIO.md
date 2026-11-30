@@ -17,7 +17,7 @@
 | 6.6 | [Admin](6.6%20Admin.md) | `/admin` | No |
 | 6.7 | [SoP](6.7%20SoP.md) | `/sops` | Sí |
 | 6.13 | [Club Satori](6.13%20Club%20Satori.md) (**solo staging**, PR #59; incluye multilocal, descuentos y las páginas públicas) | `/club` | Sí |
-| 6.14 | [Pulso](6.14%20Pulso.md) (fase 1, gerencia, feed vertical y hasta 12 tarjetas; **PR en borrador**, rama `claude/pulso-fase1` en `1b072621`) | `/pulso` | No |
+| 6.14 | [Pulso](6.14%20Pulso.md) (fase 1, gerencia, feed vertical y hasta 12 tarjetas; **PR en borrador**, rama `claude/pulso-fase1` en `bb0ec955`) | `/pulso` | No |
 
 Todavía **sin guía**: Inventario, Clientes, Finanzas, Bandeja y Prueba (ver abajo). Los códigos 6.8 en adelante
 quedan para ellos.

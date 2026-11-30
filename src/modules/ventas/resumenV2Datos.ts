@@ -147,8 +147,20 @@ export async function cargarLecturaResumen(local: string, p: PeriodoV2): Promise
  * Lo mismo para una lista cualquiera de rangos («Tiempos»: el período, sus bases y las últimas
  * quincenas con las suyas). Mismo camino rápido (190) y mismo respaldo (067).
  */
-export async function cargarLecturaDeRangos(local: string, rangos: readonly Rango[]): Promise<Lectura> {
-  return cargarLecturaDeTramos(local, tramosDeRangos(rangos))
+export async function cargarLecturaDeRangos(
+  local: string,
+  rangos: readonly Rango[],
+  opciones: OpcionesLectura = {},
+): Promise<Lectura> {
+  return cargarLecturaDeTramos(local, tramosDeRangos(rangos), opciones)
+}
+
+export interface OpcionesLectura {
+  /**
+   * `false` = no pide los nombres de los saloneros (`getSaloneroNombres`): la lectura sale con `nombres` vacío. Lo usa
+   * Pulso, que no muestra nombres (un pedido menos y menos datos personales). Por defecto se piden, como siempre.
+   */
+  nombres?: boolean
 }
 
 /**
@@ -161,8 +173,10 @@ export async function cargarLecturaRango(local: string, r: Rango): Promise<Lectu
   return cargarLecturaDeTramos(local, desde <= e.hasta ? [{ desde, hasta: e.hasta }] : [])
 }
 
-async function cargarLecturaDeTramos(local: string, tramos: Rango[]): Promise<Lectura> {
-  const nombres = getSaloneroNombres().catch(() => ({} as Record<string, string>))
+async function cargarLecturaDeTramos(local: string, tramos: Rango[], opciones: OpcionesLectura = {}): Promise<Lectura> {
+  const nombres = opciones.nombres === false
+    ? Promise.resolve({} as Record<string, string>)
+    : getSaloneroNombres().catch(() => ({} as Record<string, string>))
   // Las mesas internas se piden en paralelo. Su resultado (o su error) se atiende SIEMPRE: si el resumen falla
   // primero, la falla de esta promesa no puede quedar sin atender (verificador de #294).
   const internas: Promise<{ ok: true; v: InternaRpc[] | null } | { ok: false; e: unknown }> =

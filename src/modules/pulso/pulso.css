@@ -94,6 +94,7 @@
   width: 48px; height: 48px; display: grid; place-items: center;
   border: 1px solid var(--c-linea); border-radius: 50%; background: var(--c-fondo); color: var(--c-tinta); cursor: pointer;
 }
+.pulso-flecha.arriba .est-ico { transform: rotate(180deg); }
 .pulso-flecha:disabled { opacity: 0.3; cursor: default; }
 .pulso-flecha:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
 .pulso-puntos { list-style: none; display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; }

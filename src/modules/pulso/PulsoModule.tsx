@@ -14,7 +14,7 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { LOCAL_POR_DEFECTO } from '../ventas/ventasDiasDesdePos'
 import { getLocalesVentas, type LocalVentas } from '../ventas/resumenV2Datos'
 import { Aviso, Boton } from '../../shared/ui/estandar'
-import { IconChevronDown, IconChevronUp, PROPS_ICONO } from '../../shared/ui/iconos'
+import { IconChevronDown, PROPS_ICONO } from '../../shared/ui/iconos'
 import { armarPulso, fechaDelPulso, fechaEnPalabras, puedeVerPulso, type ResultadoPulso, type Tarjeta } from './pulso'
 import { cargarPulsoGerencia } from './pulsoDatos'
 import { compartirTarjeta } from './pulsoImagen'
@@ -214,8 +214,9 @@ function Feed({ r, D, local, reintentar }: { r: ResultadoPulso; D: string; local
           </div>
         </div>
         <nav className="pulso-lado" aria-label="Mover entre tarjetas">
-          <button type="button" className="pulso-flecha" aria-label="Tarjeta anterior" disabled={actual <= 0} onClick={() => ir(actual - 1)}>
-            <IconChevronUp {...PROPS_ICONO} />
+          {/* La lista cerrada de íconos (iconos.ts) no tiene la flecha hacia arriba: es la de abajo, girada por CSS. */}
+          <button type="button" className="pulso-flecha arriba" aria-label="Tarjeta anterior" disabled={actual <= 0} onClick={() => ir(actual - 1)}>
+            <IconChevronDown {...PROPS_ICONO} />
           </button>
           <ol className="pulso-puntos" aria-hidden="true">
             {r.tarjetas.map((t, i) => <li key={t.id} className={i === actual ? 'activa' : undefined} />)}

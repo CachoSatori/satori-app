@@ -7,7 +7,6 @@ export {
   IconCheck,
   IconChevronRight,
   IconChevronDown,
-  IconChevronUp,
   IconCalendar,
   IconDownload,
   IconPencil,

@@ -286,7 +286,7 @@ queda chico en la cabecera, como marca; no habla.
 | Esquema | Ninguno | Tabla nueva, política por rol, tarea programada: **migración y firma** |
 | Privacidad | La de las funciones que ya existen; no hay copia de cifras por persona | Guarda filas por empleado con cifras personales: superficie nueva que hay que proteger y auditar |
 | Frescura | Siempre lo último; si se corrige una factura, la tarjeta cambia sola | Queda la foto de la madrugada; corregir obliga a regenerar |
-| Costo por apertura (gerencia, MVP) | 2 lecturas de `pos_ventas_resumen` (una ventana de unas 8 semanas, que cubre ayer, su base, la quincena, la quincena base y el respaldo del estimador; y unos días del año pasado) + 2 de `pos_ventas_productos` (ayer y su base). **4 pedidos, sin líneas crudas.** Es menos que abrir «Resumen» en «Mes» | 1 pedido |
+| Costo por apertura (gerencia, MVP) | 2 lecturas de `pos_ventas_resumen` (una ventana de unas 8 semanas, que cubre ayer, su base, la quincena, la quincena base y el respaldo del estimador; y unos días del año pasado) + 2 de `pos_ventas_productos` (ayer y su base). **4 pedidos, sin líneas crudas.** Es menos que abrir «Resumen» en «Mes». **Real con las tarjetas del 29-nov (medido en el código, `pulsoDatos.ts`):** ≈ 10 a 14 pedidos en paralelo y sin repetidos — 190 y mesas internas de la 193 (uno de cada uno por tramo: 2 a 3 tramos), 198 (2; 4 el día 1), tiempos de la 193 (2), metas (1, solo el local principal) y latido (1); sin los nombres de los saloneros. Bajarlo de ahí pide juntar todo en una sola función o en una tabla del día: es el precálculo (B), con migración y firma | 1 pedido |
 | Costo por apertura (personal) | Lo mismo que abrir «Mi Rendimiento» en «Semana» | 1 pedido |
 | Costo de construir | 2 a 3 PRs chicos de pantalla | Lo de A, más migración, tarea, monitoreo y vuelta atrás |
 | Avisar «ya está tu Pulso» (push, WhatsApp, correo) | No puede | Puede |
@@ -332,7 +332,7 @@ si el dueño prefiere que el personal lo tenga antes, se invierten.
 **Aceptación del MVP (para el PR de construcción):** para una fecha y un local, las cifras de G1 a G4 son las
 de «Resumen» con período «Ayer» y «Quincena», y la de G5 la de «Productos» con «Ayer» (prueba de paridad) ·
 misma entrada, mismo feed · nunca más de 6 u 8 · reloj fijo de noche en CR (23:30 CR) · un rol P no recibe
-ninguna tarjeta G · la imagen no se corta a 390 px · 4 pedidos o menos al abrir · ningún sagrado tocado ·
+ninguna tarjeta G · la imagen no se corta a 390 px · ~~4 pedidos o menos al abrir~~ ≈ 10 a 14 en paralelo con las tarjetas del 29-nov (§6; menos pide precálculo) · ningún sagrado tocado ·
 mutación: sacar el recorte «a la fecha» de G4 → cae la prueba.
 
 ## 9. Preguntas abiertas para el dueño

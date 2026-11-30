@@ -71,5 +71,8 @@ export function confirmarFoto(f: FotoAConfirmar, destino: 'producto' | 'cuenta',
 }
 export const confirmarMovimiento = (id: string) =>
   rpc('inv_movimiento_confirmar', { p_id: id }, 'No se pudo confirmar.', resultadoDe)
+/** Owner y contador: descartar una compra cuya foto se borró en Caja (queda «reemplazado», no se borra). */
+export const descartarMovimiento = (id: string) =>
+  rpc('inv_movimiento_descartar', { p_id: id }, 'No se pudo descartar.', resultadoDe)
 export const avisoVisto = (movimiento: string) =>
   rpc('inv_aviso_visto', { p_movimiento: movimiento }, 'No se pudo marcar como visto.', resultadoDe)

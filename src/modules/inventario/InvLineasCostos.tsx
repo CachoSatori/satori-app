@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, crearProducto, getAvisosPrecio, getCola, getCostos,
+  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, crearProducto, descartarMovimiento, getAvisosPrecio, getCola, getCostos,
   resolverLinea, sincronizarCompras,
 } from '../../shared/api/invCompras'
 import { getLocalesCorreo } from '../../shared/api/locales'
@@ -125,8 +125,8 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       {/* ── Factor a confirmar ── */}
       {cola.a_confirmar.length > 0 && (
         <>
-          <div className="vt-sl">⚠ Factor a confirmar (no cuentan hasta que alguien los mire)</div>
-          {cola.a_confirmar.map(m => <AConfirmarCard key={m.id} m={m} local={local(m.location_id)} ocupado={!!ocupado} correr={correr} />)}
+          <div className="vt-sl">⚠ Compras a confirmar (no cuentan hasta que alguien las mire)</div>
+          {cola.a_confirmar.map(m => <AConfirmarCard key={m.id} m={m} local={local(m.location_id)} decide={COSTO_A_MANO.includes(rol)} ocupado={!!ocupado} correr={correr} />)}
         </>
       )}
 
@@ -283,8 +283,28 @@ function GrupoCard({ g, local, productos, cuentas, ultimoDe, ocupado, correr }: 
 }
 
 // ── Un movimiento frenado por la guarda del factor ────────────────────────────────────────────────────────────────
-function AConfirmarCard({ m, local, ocupado, correr }: { m: AConfirmar; local: string; ocupado: boolean; correr: Correr }) {
+function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; local: string; decide: boolean; ocupado: boolean; correr: Correr }) {
   const [factor, setFactor] = useState('')
+  if (m.estado === 'sin_documento') {
+    return (
+      <div data-a-confirmar={m.id} data-estado="sin_documento" className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
+        <div style={ENVUELVE}><strong>{m.producto ?? '—'}</strong> · {m.proveedor_nombre ?? '—'} · {m.fecha ?? '—'}{local}</div>
+        <div>La foto de esta compra se borró en Caja (se borró el pago). {m.cantidad ?? '—'} {nUnidad(m.unidad)} a {costoTexto(m.costo_crc)} c/u: no cuenta para el costo hasta decidir.</div>
+        {decide ? (
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.3rem', flexWrap: 'wrap' }}>
+            <button className="tips-btn-ghost" disabled={ocupado} onClick={() => {
+              if (!window.confirm('¿La compra existió igual? Vuelve a contar para el costo, sin foto.')) return
+              void correr(m.id, () => confirmarMovimiento(m.id), 'Listo: la compra se mantiene.')
+            }}>Mantener la compra</button>
+            <button className="tips-btn-ghost" disabled={ocupado} onClick={() => {
+              if (!window.confirm('¿Descartar esta compra? No se borra: queda registrada como descartada.')) return
+              void correr(m.id, () => descartarMovimiento(m.id), 'Listo: compra descartada.')
+            }}>Descartar</button>
+          </div>
+        ) : <div style={{ color: 'var(--c-gris)' }}>Lo deciden el owner o el contador.</div>}
+      </div>
+    )
+  }
   const err = factor ? errorDeNumeros([{ nombre: 'Factor correcto', valor: factor, mayorQue: 0, max: 100000, ejemplo: '1' }]) : null
   return (
     <div data-a-confirmar={m.id} className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>

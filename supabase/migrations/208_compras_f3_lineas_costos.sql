@@ -27,7 +27,11 @@
 --        lectura:   `inv_cola(local)` · `inv_costos(local)` · `inv_avisos_precio(local, umbral)`
 --        escritura: `inv_producto_crear` · `inv_producto_activo` · `inv_producto_costo_manual` (owner y contador) ·
 --                   `inv_linea_resolver` · `inv_compras_sincronizar` · `inv_foto_confirmar` · `inv_movimiento_confirmar` ·
---                   `inv_aviso_visto`
+--                   `inv_aviso_visto` · `inv_movimiento_descartar` (owner y contador)
+-- Interacción con `documents` (la única con Caja/Bandeja): `inv_movimientos.document_id` y `inv_foto_lineas.document_id`
+-- apuntan a la foto. NO la escriben; si Caja la borra (delete_movement_cascade, fase 8), la línea de foto se va (cascade)
+-- y el movimiento queda con document_id null y estado «sin_documento» (el disparador lo permite SOLO hacia null). Borrar en
+-- Caja nunca se traba por inventario.
 -- Permisos: owner y contador, todos los locales; manager, los suyos (también ve costos de su local, §12.1 respuesta 8).
 -- Cajero, salonero, el resto y anon: nada. Vuelta atrás: scripts/sql/208_rollback.sql. Pruebas: scripts/sql/208_pruebas.sql.
 
@@ -59,7 +63,7 @@ begin
                            'public.inv_linea_resolver(text,text,text,text,text,text,text,uuid,numeric,text)',
                            'public.inv_compras_sincronizar(text)',
                            'public.inv_foto_confirmar(uuid,integer,integer,text,uuid,numeric,numeric,numeric,text,numeric)',
-                           'public.inv_movimiento_confirmar(uuid)', 'public.inv_aviso_visto(uuid)',
+                           'public.inv_movimiento_confirmar(uuid)', 'public.inv_movimiento_descartar(uuid)', 'public.inv_aviso_visto(uuid)',
                            'public.inv_cola(text)', 'public.inv_costos(text)', 'public.inv_avisos_precio(text,numeric)'] loop
     if to_regprocedure(o) is not null then
       raise exception '208: % ya existe: se para sin tocar nada', o;
@@ -216,12 +220,13 @@ create table public.inv_movimientos (
   idem_key           text        not null unique,
   fe_comprobante_id  uuid        references public.fe_comprobantes (id),
   fe_numero_linea    integer,
-  document_id        uuid        references public.documents (id) on delete set null,
+  document_id        uuid        references public.documents (id) on delete set null,   -- ver _inv_movimientos_solo_estado
   regla_id           uuid,                                                   -- inv_linea_producto o inv_foto_lineas
   factor_usado       numeric     not null check (factor_usado > 0),
   cantidad_original  numeric     not null,
   unidad_original    text,
-  estado             text        not null default 'vigente' check (estado in ('vigente', 'reemplazado', 'a_confirmar')),
+  -- sin_documento: la foto de la Bandeja se borró en Caja (delete_movement_cascade); no cuenta hasta que decidan owner o contador
+  estado             text        not null default 'vigente' check (estado in ('vigente', 'reemplazado', 'a_confirmar', 'sin_documento')),
   motivo_estado      text,
   estado_por         uuid,
   estado_en          timestamptz,
@@ -243,8 +248,23 @@ language plpgsql
 set search_path = public, pg_temp
 as $function$
 begin
-  if tg_op = 'DELETE' then
+  if tg_op in ('DELETE', 'TRUNCATE') then
     raise exception 'inv_movimientos: solo inserta (un movimiento no se borra; se marca reemplazado)' using errcode = '42501';
+  end if;
+  -- Borrar en Caja NUNCA se traba por inventario: cuando delete_movement_cascade borra la foto (fase 8), la FK
+  -- (on delete set null) deja document_id en null. Es el ÚNICO cambio fuera del estado que se acepta, y solo hacia null;
+  -- en el mismo momento el movimiento (si contaba) pasa a «sin_documento»: sale del costo y va a la cola para que
+  -- owner o contador decidan (mantener o descartar).
+  if old.document_id is not null and new.document_id is null
+     and (to_jsonb(new) - array['estado', 'motivo_estado', 'estado_por', 'estado_en', 'costo_crc', 'document_id'])
+         = (to_jsonb(old) - array['estado', 'motivo_estado', 'estado_por', 'estado_en', 'costo_crc', 'document_id']) then
+    if old.estado <> 'reemplazado' then
+      new.estado := 'sin_documento';
+      new.motivo_estado := 'la foto de la Bandeja se borró en Caja: decidir si se mantiene';
+      new.estado_por := auth.uid();
+      new.estado_en := now();
+    end if;
+    return new;
   end if;
   -- (costo_crc es generada: en un BEFORE viene vacía en NEW; sale de costo_unitario y tipo_cambio, que sí se comparan)
   if (to_jsonb(new) - array['estado', 'motivo_estado', 'estado_por', 'estado_en', 'costo_crc'])
@@ -257,6 +277,8 @@ $function$;
 revoke all on function public._inv_movimientos_solo_estado() from public, anon, authenticated;
 create trigger trg_inv_movimientos_solo_estado before update or delete on public.inv_movimientos
   for each row execute function public._inv_movimientos_solo_estado();
+create trigger trg_inv_movimientos_sin_truncate before truncate on public.inv_movimientos
+  for each statement execute function public._inv_movimientos_solo_estado();
 
 -- ── 7. «Visto» de un aviso de precio ─────────────────────────────────────────────────────
 create table public.inv_avisos_vistos (
@@ -414,8 +436,14 @@ as $function$
 declare
   v_loc text;
 begin
+  if public._fe_rol_compras() is null then
+    raise exception 'Solo owner, contador y el manager de ese local cambian el catálogo' using errcode = '42501';
+  end if;
   select p.location_id into v_loc from public.inv_productos p where p.id = p_id;
-  if public._fe_rol_compras() is null or not public._fe_puede_local(v_loc) then
+  if v_loc is null then
+    raise exception 'inv_producto_activo: no existe ese producto' using errcode = '22023';
+  end if;
+  if not public._fe_puede_local(v_loc) then
     raise exception 'Solo owner, contador y el manager de ese local cambian el catálogo' using errcode = '42501';
   end if;
   if p_activo is null then
@@ -809,22 +837,56 @@ security definer
 set search_path = public, pg_temp
 as $function$
 declare
-  v_m record;
+  v_m   record;
+  v_rol text := public._fe_rol_compras();
 begin
   select m.* into v_m from public.inv_movimientos m where m.id = p_id for update;
-  if public._fe_rol_compras() is null or not public._fe_puede_local(v_m.location_id) then
+  if v_rol is null or not public._fe_puede_local(v_m.location_id) then
     raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
   end if;
-  if v_m.estado is distinct from 'a_confirmar' then
+  if v_m.estado = 'sin_documento' and v_rol not in ('owner', 'contador') then
+    raise exception 'Una compra cuya foto se borró en Caja la deciden el owner o el contador' using errcode = '42501';
+  end if;
+  if v_m.estado is distinct from 'a_confirmar' and v_m.estado is distinct from 'sin_documento' then
     raise exception 'Ese movimiento no está «a confirmar»' using errcode = '22023';
   end if;
-  update public.inv_movimientos m set estado = 'vigente', motivo_estado = 'factor confirmado', estado_por = auth.uid(), estado_en = now()
+  update public.inv_movimientos m
+     set estado = 'vigente', motivo_estado = case when v_m.estado = 'sin_documento' then 'se mantiene sin foto' else 'factor confirmado' end,
+         estado_por = auth.uid(), estado_en = now()
    where m.id = p_id;
   return jsonb_build_object('resultado', 'confirmado');
 end;
 $function$;
 revoke all on function public.inv_movimiento_confirmar(uuid) from public, anon, authenticated;
 grant execute on function public.inv_movimiento_confirmar(uuid) to authenticated;
+
+-- Compra cuya foto se borró en Caja: owner o contador la descartan (queda «reemplazado», no se borra).
+create function public.inv_movimiento_descartar(p_id uuid)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_m   record;
+  v_rol text := public._fe_rol_compras();
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Solo el owner y el contador descartan una compra' using errcode = '42501';
+  end if;
+  select m.* into v_m from public.inv_movimientos m where m.id = p_id for update;
+  if v_m.estado is distinct from 'sin_documento' then
+    raise exception 'Solo se descarta una compra cuya foto se borró en Caja' using errcode = '22023';
+  end if;
+  update public.inv_movimientos m set estado = 'reemplazado', motivo_estado = 'descartada: la foto se borró en Caja',
+         estado_por = auth.uid(), estado_en = now()
+   where m.id = p_id;
+  return jsonb_build_object('resultado', 'descartado');
+end;
+$function$;
+revoke all on function public.inv_movimiento_descartar(uuid) from public, anon, authenticated;
+grant execute on function public.inv_movimiento_descartar(uuid) to authenticated;
 
 create function public.inv_aviso_visto(p_movimiento uuid)
 returns jsonb
@@ -977,7 +1039,7 @@ grant execute on function public.inv_avisos_precio(text, numeric) to authenticat
 --           (una decisión resuelve todas, también las pasadas), con el antecedente «antes: caja × 24» si el mismo
 --           código del mismo proveedor ya se asoció con otra unidad (§6.1: no se aplica el factor viejo).
 --   fotos:  líneas leídas de foto de recepciones «recibo sin FE» / «falta FE» vencida, sin confirmar (§6.4).
---   a_confirmar: movimientos frenados por la guarda del factor (3×).
+--   a_confirmar: movimientos frenados por la guarda del factor (3×) y los «sin_documento» (foto borrada en Caja).
 --   sin_cantidad: líneas con regla de producto pero sin cantidad o monto legible (no entran al ledger: se ven acá).
 create function public.inv_cola(p_local text default null)
 returns jsonb
@@ -1055,7 +1117,7 @@ begin
                  'total', public.fe_num(f.item ->> 'total'))
                  order by f.r ->> 'fecha' desc, f.doc, f.idx, f.item_i) from fotos f), '[]'::jsonb),
     'a_confirmar', coalesce((select jsonb_agg(jsonb_build_object(
-                 'id', m.id, 'location_id', m.location_id, 'producto_id', m.producto_id, 'producto', p.nombre, 'unidad', p.unidad,
+                 'id', m.id, 'estado', m.estado, 'location_id', m.location_id, 'producto_id', m.producto_id, 'producto', p.nombre, 'unidad', p.unidad,
                  'fecha', m.fecha, 'proveedor_nombre', m.proveedor_nombre, 'origen', m.origen, 'cantidad', m.cantidad,
                  'cantidad_original', m.cantidad_original, 'unidad_original', m.unidad_original, 'factor', m.factor_usado,
                  'costo_crc', m.costo_crc,
@@ -1067,7 +1129,7 @@ begin
                  'regla_detalle', rg.detalle_norm, 'regla_unidad', rg.unidad) order by m.fecha desc, m.id)
                from public.inv_movimientos m join public.inv_productos p on p.id = m.producto_id
                left join public.inv_linea_producto rg on m.origen = 'fe' and rg.id = m.regla_id
-              where m.estado = 'a_confirmar' and m.location_id in (select id from locs)), '[]'::jsonb),
+              where m.estado in ('a_confirmar', 'sin_documento') and m.location_id in (select id from locs)), '[]'::jsonb),
     'sin_cantidad', coalesce((select jsonb_agg(jsonb_build_object('location_id', lk.loc, 'proveedor', lk.prov,
                  'emisor_nombre', lk.emisor_nombre, 'clave_fin', right(lk.clave, 10), 'linea', lk.numero_linea, 'detalle', lk.detalle)
                  order by lk.fecha desc, lk.clave, lk.numero_linea)

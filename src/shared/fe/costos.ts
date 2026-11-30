@@ -170,6 +170,8 @@ export interface FotoCola {
 }
 export interface AConfirmar {
   id: string
+  /** a_confirmar: la guarda del factor (3×) · sin_documento: la foto se borró en Caja (deciden owner o contador) */
+  estado: 'a_confirmar' | 'sin_documento'
   location_id: string
   producto_id: string
   producto: string | null
@@ -232,7 +234,8 @@ export function parsearCola(d: unknown): Cola {
     a_confirmar: arr(r.a_confirmar).map(x => {
       const m = obj(x)
       return {
-        id: txt(m.id) ?? '', location_id: txt(m.location_id) ?? '', producto_id: txt(m.producto_id) ?? '', producto: txt(m.producto),
+        id: txt(m.id) ?? '', estado: m.estado === 'sin_documento' ? 'sin_documento' : 'a_confirmar',
+        location_id: txt(m.location_id) ?? '', producto_id: txt(m.producto_id) ?? '', producto: txt(m.producto),
         unidad: txt(m.unidad), fecha: txt(m.fecha), proveedor_nombre: txt(m.proveedor_nombre), origen: txt(m.origen) ?? '',
         cantidad: num(m.cantidad), cantidad_original: num(m.cantidad_original), unidad_original: txt(m.unidad_original),
         factor: num(m.factor), costo_crc: num(m.costo_crc), ultimo_crc: num(m.ultimo_crc), motivo: txt(m.motivo),

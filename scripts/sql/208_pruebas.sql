@@ -200,9 +200,15 @@ select pg_temp.fe('f7', 7, 1, 4, jsonb_build_array(pg_temp.l(1, 'ABC-24', 'caja'
 select pg_temp.mov('m9', 'prueba-208', 's9', 11300);
 select pg_temp.doc('d9', 9, null, 11300, 6, null, 'm9',
   '[{"descripcion":"Producto A suelto","cantidad":10,"unidad":"Ud","precio_unitario":1000,"total":10000},{"descripcion":"Bolsas","cantidad":1,"unidad":"paq","precio_unitario":1300,"total":1300}]'::jsonb);
+-- el paso «Inventario» de la Bandeja (módulo viejo) dejó la foto 9 ligada a su pago: así delete_movement_cascade la BORRA
+-- en su fase 8 (caso 40), igual que en la operación real
+insert into public.ingredients (name, unit) values ('Ingrediente de prueba 208', 'unidad');
+insert into public.inventory_movements (ingredient_id, movement_type, qty_delta, unit, document_id, cash_movement_id, notes)
+select i.id, 'purchase', 10, 'unidad', pg_temp.id('d9'), pg_temp.id('m9'), 'prueba 208'
+  from public.ingredients i where i.name = 'Ingrediente de prueba 208';
 select pg_temp.mov('m8', 'prueba-208', 's3', 5650);
 select pg_temp.doc('d8', 8, '310100000803', 5650, 40, 8, 'm8',
-  '[{"descripcion":"Producto A","cantidad":5,"unidad":"Ud","precio_unitario":1000,"total":5000}]'::jsonb);
+  '[{"descripcion":"Producto A","cantidad":5,"unidad":"Ud","precio_unitario":1000,"total":5000},{"descripcion":"Producto A extra","cantidad":1,"unidad":"Ud","precio_unitario":1000,"total":1000}]'::jsonb);
 
 -- ═══ La 208 ══════════════════════════════════════════════════════════════════════════════════════════════════════
 -- @@208@@
@@ -297,6 +303,11 @@ select '10 guarda del factor: X1 (por unidad) con factor 24 da ₡45,83 contra �
        and jsonb_array_length(pg_temp.j('q1') -> 'a_confirmar') = 1
        and (pg_temp.j('q1') -> 'a_confirmar' -> 0 ->> 'ultimo_crc')::numeric = 1100,
        (pg_temp.j('q1') -> 'a_confirmar')::text;
+select pg_temp.como('cf_mgr_b', c.mgr_b, format('select public.inv_movimiento_confirmar(%L)::text',
+         (select id from public.inv_movimientos where origen_linea = 'fe:' || pg_temp.clave(5) || ':1' and estado = 'a_confirmar'))) from _c208 c;
+insert into _r208 (caso, ok, detalle)
+select '35 el manager de OTRO local no confirma un movimiento «a confirmar» de este (42501) y sigue «a confirmar»',
+       pg_temp.a('cf_mgr_b') = 'ERR 42501' and pg_temp.mv(5, 'a_confirmar') = 1, pg_temp.a('cf_mgr_b');
 select pg_temp.como('rX1', c.owner_id, pg_temp.rq('prueba-208', 2, 'X1', 'ud', 'producto', 'pA', 1, null)) from _c208 c;
 insert into _r208 (caso, ok, detalle)
 select '11 reasociar con factor 1: la regla vieja queda reemplazada (con quién) y el movimiento viejo también; uno solo vigente (24 Ud a ₡1.100)',
@@ -335,8 +346,8 @@ select pg_temp.como('f9_0', c.mgr_a, format('select public.inv_foto_confirmar(%L
 insert into _r208 (caso, ok, detalle)
 select '13 fotos: las líneas de «recibo sin FE» y «falta FE» vencida entran a la cola marcadas, y SOLO cuentan cuando una persona las confirma',
        (select count(*) from jsonb_array_elements(pg_temp.j('q2') -> 'fotos') x where x ->> 'document_id' = pg_temp.id('d9')::text) = 2
-       and (select count(*) from jsonb_array_elements(pg_temp.j('q2') -> 'fotos') x where x ->> 'document_id' = pg_temp.id('d8')::text) = 1
-       and (select count(*) from jsonb_array_elements(pg_temp.j('q2') -> 'fotos') x where x ->> 'estado' = 'falta_fe_vencida') = 1
+       and (select count(*) from jsonb_array_elements(pg_temp.j('q2') -> 'fotos') x where x ->> 'document_id' = pg_temp.id('d8')::text) = 2
+       and (select count(*) from jsonb_array_elements(pg_temp.j('q2') -> 'fotos') x where x ->> 'estado' = 'falta_fe_vencida') = 2
        and pg_temp.res('f9_0') = 'confirmada' and pg_temp.res('f9_1') = 'cuenta' and pg_temp.res('f9_0b') = 'ya_estaba'
        and pg_temp.res('f8_0') = 'confirmada'
        and (select count(*) from public.inv_movimientos m where m.origen = 'foto' and m.document_id = pg_temp.id('d9')) = 1,
@@ -354,6 +365,12 @@ select '15 foto + FE de la misma compra: 1 movimiento vigente (el de la FE) y 1 
        and (select estado = 'reemplazado' and motivo_estado = 'fe_llego' from public.inv_movimientos m where m.origen = 'foto' and m.document_id = pg_temp.id('d8'))
        and (select estado = 'vigente' from public.inv_movimientos m where m.origen = 'foto' and m.document_id = pg_temp.id('d9')),
        (select string_agg(estado || ':' || coalesce(motivo_estado, ''), ', ') from public.inv_movimientos m where m.origen = 'foto');
+
+select pg_temp.como('f8_1', c.owner_id, format('select public.inv_foto_confirmar(%L, 0, 1, ''producto'', %L, 1, 1, 1000, null, null)::text', pg_temp.id('d8'), pg_temp.id('pA'))) from _c208 c;
+insert into _r208 (caso, ok, detalle)
+select '37 foto de una recepción que F2 ya concilió con su FE: no se confirma de foto (22023; manda la FE)',
+       pg_temp.a('f8_1') = 'ERR 22023' and not exists (select 1 from public.inv_foto_lineas where document_id = pg_temp.id('d8') and item = 1),
+       pg_temp.a('f8_1');
 
 -- ═══ D. Costos (§6.3, §12.1) y «sin precio» (§7.4) ════════════════════════════════════════════════════════════════
 select pg_temp.jg('c1', c.mgr_a, 'select public.inv_costos(''prueba-208'')::text') from _c208 c;
@@ -499,6 +516,59 @@ select '34 desactivar un producto: no se borra; inactivo no se ofrece para asoci
        and exists (select 1 from public.inv_productos where id = pg_temp.id('pC')),
        null
   from _c208 c;
+
+-- ═══ G. Ronda 2 del verificador ════════════════════════════════════════════════════════════════════════════════════
+select pg_temp.como('rls_b_mov', c.mgr_b, 'select count(*)::text from public.inv_movimientos where location_id = ''prueba-208'''),
+       pg_temp.como('rls_b_prod', c.mgr_b, 'select count(*)::text from public.inv_productos where location_id = ''prueba-208'''),
+       pg_temp.como('rls_b_regla', c.mgr_b, 'select count(*)::text from public.inv_linea_producto where location_id = ''prueba-208'''),
+       pg_temp.como('rls_a_mov', c.mgr_a, 'select count(*)::text from public.inv_movimientos where location_id = ''prueba-208'''),
+       pg_temp.como('rls_caj', c.cajero, 'select count(*)::text from public.inv_movimientos'),
+       pg_temp.como('act_x', c.owner_id, 'select public.inv_producto_activo(''00000000-0000-4000-8208-00000000ffff'', true)::text')
+  from _c208 c;
+insert into _r208 (caso, ok, detalle)
+select '36 lectura directa (RLS): el manager B no ve movimientos, productos ni reglas del local A (0 filas); el A sí; el cajero nada',
+       pg_temp.a('rls_b_mov') = '0' and pg_temp.a('rls_b_prod') = '0' and pg_temp.a('rls_b_regla') = '0'
+       and pg_temp.a('rls_a_mov')::int > 0 and pg_temp.a('rls_caj') = '0',
+       concat_ws(' / ', pg_temp.a('rls_b_mov'), pg_temp.a('rls_b_prod'), pg_temp.a('rls_b_regla'), pg_temp.a('rls_a_mov'), pg_temp.a('rls_caj'));
+insert into _r208 (caso, ok, detalle)
+select '38 activar un producto que no existe → 22023 (no responde «activo»)', pg_temp.a('act_x') = 'ERR 22023', pg_temp.a('act_x');
+insert into _a208 select 't_trunc', pg_temp.error_de('truncate public.inv_movimientos cascade');
+insert into _r208 (caso, ok, detalle)
+select '39 TRUNCATE del ledger: frenado (42501) aunque lo corra el dueño de la tabla', pg_temp.a('t_trunc') like '42501 %', pg_temp.a('t_trunc');
+
+-- borrar en Caja el pago de la foto 9 (con su línea confirmada) con la RPC REAL de Caja: no se traba
+create temp table _m9 on commit drop as
+  select id from public.inv_movimientos where origen = 'foto' and document_id = pg_temp.id('d9');
+grant select on _m9 to public;
+select pg_temp.como('rpc_m9', c.owner_id,
+  format('select ''ok'' from (select public.delete_movement_cascade(%L, ''prueba 208: borrar pago con foto en inventario'')) x', pg_temp.id('m9'))) from _c208 c;
+select pg_temp.jg('q9', c.owner_id, 'select public.inv_cola(''prueba-208'')::text'),
+       pg_temp.jg('c9', c.owner_id, 'select public.inv_costos(''prueba-208'')::text'),
+       pg_temp.como('sd_mgr', c.mgr_a, format('select public.inv_movimiento_descartar(%L)::text', (select id from _m9))),
+       pg_temp.como('sd_mgr_conf', c.mgr_a, format('select public.inv_movimiento_confirmar(%L)::text', (select id from _m9)))
+  from _c208 c;
+insert into _r208 (caso, ok, detalle)
+select '40 borrar en Caja (delete_movement_cascade) un pago cuya foto tiene una compra confirmada: NO se traba; la foto se va, el movimiento queda «sin_documento» (document_id null), sale del promedio (₡1.038,4 = 129.800 / 125) y va a la cola',
+       pg_temp.a('rpc_m9') = 'ok'
+       and not exists (select 1 from public.documents where id = pg_temp.id('d9'))
+       and not exists (select 1 from public.cash_movements where id = pg_temp.id('m9'))
+       and coalesce((select estado = 'sin_documento' and document_id is null from public.inv_movimientos where id = (select id from _m9)), false)
+       and (pg_temp.pc('c9', 'Producto A') ->> 'promedio_90')::numeric = 1038.4
+       and exists (select 1 from jsonb_array_elements(pg_temp.j('q9') -> 'a_confirmar') x
+                    where x ->> 'id' = (select id from _m9)::text and x ->> 'estado' = 'sin_documento'),
+       concat_ws(' / ', pg_temp.a('rpc_m9'), (select estado from public.inv_movimientos where id = (select id from _m9)),
+                 pg_temp.pc('c9', 'Producto A') ->> 'promedio_90');
+select pg_temp.como('sd_ct', c.contador, format('select public.inv_movimiento_descartar(%L)::text', (select id from _m9))),
+       pg_temp.como('sd_ct2', c.contador, format('select public.inv_movimiento_descartar(%L)::text', (select id from _m9)))
+  from _c208 c;
+insert into _r208 (caso, ok, detalle)
+select '41 «sin_documento» lo deciden owner o contador: el manager no descarta ni mantiene (42501); el contador descarta → «reemplazado» (no se borra); otra vez → 22023',
+       pg_temp.a('sd_mgr') = 'ERR 42501' and pg_temp.a('sd_mgr_conf') = 'ERR 42501' and pg_temp.res('sd_ct') = 'descartado'
+       and pg_temp.a('sd_ct2') = 'ERR 22023'
+       and coalesce((select estado = 'reemplazado' from public.inv_movimientos where id = (select id from _m9)), false),
+       concat_ws(' / ', pg_temp.a('sd_mgr'), pg_temp.a('sd_mgr_conf'), pg_temp.a('sd_ct'), pg_temp.a('sd_ct2'));
+-- la huella de Caja/Bandeja cambió A PROPÓSITO (el borrado de arriba): la vuelta atrás se compara contra la de ahora
+update _h208 set antes = pg_temp.huella();
 
 -- ═══ J. Vuelta atrás ═════════════════════════════════════════════════════════════════════════════════════════════
 -- @@208_rollback@@

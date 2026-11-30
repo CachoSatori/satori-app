@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   activarProducto: vi.fn(async () => ({ ok: true, data: {} })),
+  descartarMovimiento: vi.fn(async () => ({ ok: true, data: { resultado: 'descartado' } })),
   costoManual: vi.fn(async () => ({ ok: true, data: {} })),
   confirmarFoto: vi.fn(async () => ({ ok: true, data: {} })),
   confirmarMovimiento: vi.fn(async () => ({ ok: true, data: {} })),
@@ -201,7 +202,7 @@ describe('InvLineasCostos', () => {
   })
 
   it('factor a confirmar: «Corregir factor» reasocia la misma llave con el factor nuevo', async () => {
-    H.cola = cola({ a_confirmar: [{ id: 'mv5', location_id: 'local-a', producto_id: 'pA', producto: 'Producto A', unidad: 'ud', fecha: '2026-11-27',
+    H.cola = cola({ a_confirmar: [{ id: 'mv5', estado: 'a_confirmar', location_id: 'local-a', producto_id: 'pA', producto: 'Producto A', unidad: 'ud', fecha: '2026-11-27',
       proveedor_nombre: 'Proveedor de prueba 2', origen: 'fe', cantidad: 576, cantidad_original: 24, unidad_original: 'ud', factor: 24,
       costo_crc: 45.833333, ultimo_crc: 1100, motivo: 'factor', regla: { proveedor: '310100000902', codigo: 'X1', cabys: null, detalle: 'detalle x1', unidad: 'ud' } }] })
     render(<InvLineasCostos rol="manager" />)
@@ -209,5 +210,22 @@ describe('InvLineasCostos', () => {
     fireEvent.click(screen.getByText('Corregir factor'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(
       { local: 'local-a', proveedor: '310100000902', codigo: 'X1', cabys: null, detalle: 'detalle x1', unidad: 'ud' }, 'producto', 'pA', 1, null))
+  })
+
+  it('compra cuya foto se borró en Caja: owner y contador mantienen o descartan; el manager solo lo ve', async () => {
+    const sinDoc = { id: 'mv9', estado: 'sin_documento' as const, location_id: 'local-a', producto_id: 'pA', producto: 'Producto A', unidad: 'ud',
+      fecha: '2026-11-24', proveedor_nombre: 'Proveedor de prueba 9', origen: 'foto', cantidad: 10, cantidad_original: 10, unidad_original: 'ud',
+      factor: 1, costo_crc: 1000, ultimo_crc: 1100, motivo: null, regla: null }
+    H.cola = cola({ a_confirmar: [sinDoc] })
+    const { unmount } = render(<InvLineasCostos rol="manager" />)
+    expect(await screen.findByText(/La foto de esta compra se borró en Caja/)).toBeTruthy()
+    expect(screen.queryByText('Descartar')).toBeNull()
+    expect(screen.getByText('Lo deciden el owner o el contador.')).toBeTruthy()
+    unmount()
+    render(<InvLineasCostos rol="contador" />)
+    fireEvent.click(await screen.findByText('Descartar'))
+    await waitFor(() => expect(api.descartarMovimiento).toHaveBeenCalledWith('mv9'))
+    fireEvent.click(screen.getByText('Mantener la compra'))
+    await waitFor(() => expect(api.confirmarMovimiento).toHaveBeenCalledWith('mv9'))
   })
 })

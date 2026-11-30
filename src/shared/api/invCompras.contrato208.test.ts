@@ -77,7 +77,7 @@ describe('mig 208 — permisos y ledger', () => {
   })
   it('cada función: SECURITY DEFINER con search_path fijo, y anon sin execute', () => {
     const fns = [...codigo.matchAll(/create function public\.(\w+)\(([^)]*)\)/g)]
-    expect(fns.length).toBe(15)
+    expect(fns.length).toBe(16)
     for (const [, fn] of fns) {
       const b = cuerpo(fn)
       expect(b, fn).toContain('set search_path = public, pg_temp')
@@ -88,8 +88,9 @@ describe('mig 208 — permisos y ledger', () => {
   it('F3-mín: el ledger acepta solo compra y nc (nada de conteo, merma ni consumo teórico)', () => {
     expect(codigo).toContain("tipo               text        not null check (tipo in ('compra', 'nc'))")
   })
-  it('el ledger solo cambia de estado: disparador before update or delete', () => {
+  it('el ledger solo cambia de estado: disparador before update or delete, y TRUNCATE frenado', () => {
     expect(codigo).toMatch(/create trigger trg_inv_movimientos_solo_estado before update or delete on public\.inv_movimientos/)
+    expect(codigo).toMatch(/create trigger trg_inv_movimientos_sin_truncate before truncate on public\.inv_movimientos/)
   })
   it('«hoy» es Costa Rica en costos, avisos y cola', () => {
     for (const fn of ['inv_costos', 'inv_avisos_precio', 'inv_cola']) {

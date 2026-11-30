@@ -10,14 +10,14 @@ ROLLBACK.
   python3 scripts/sql/208_pruebas.py --psql "<conexión>" [--local] [--mutar todas | X]   # corre con psql y dice si muerde
   python3 scripts/sql/208_pruebas.py --lista                                # mutaciones y casos que tienen que caer
 
---local: suma scripts/sql/207_preludio_local.sql (privilegios por defecto como Supabase y el esquema REAL de staging/prod:
+--local: suma scripts/sql/207_preludio_local.sql + la delete_movement_cascade REAL de la 206 (privilegios por defecto como Supabase y el esquema REAL de staging/prod:
   cash_movements.status TEXT + CHECK, sin enum movement_status, moneda `currency`; R38) para un Postgres 16 armado con
   `HASTA=207 PGHOST=/tmp PGPORT=5499 PGUSER=pgv bash scripts/sql/local_armar_base.sh <base>`. La 208 no toca otras
   tablas reales: el mismo preludio alcanza (lo verifica la guarda $esquema208$ de la batería).
 --staging: para pegar en el SQL Editor de staging o en el conector (que no confirma escrituras): sin begin/rollback; todo
   va en `do $bat208$ … $bat208$` y termina con `raise exception` cuyo texto es el JSON {"ok", "fallas", "fallaron"}. El
   error deshace TODO (no queda nada en staging). Compactado con sql_compacto (R37: respeta los cuerpos).
---staging-aplicada: igual, para una base que YA tiene la 208 (casos 00–34: el 00 compara los 15 cuerpos con el archivo;
+--staging-aplicada: igual, para una base que YA tiene la 208 (casos 00–34: el 00 compara los 16 cuerpos con el archivo;
   la vuelta atrás y la guarda, 90/91, se corren antes de aplicar, R15).
 Necesita la 207 y NO la 208 (salvo --staging-aplicada). Corre en staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
 """
@@ -33,7 +33,19 @@ MIG = RAIZ / 'supabase/migrations/208_compras_f3_lineas_costos.sql'
 ROLLBACK = RAIZ / 'scripts/sql/208_rollback.sql'
 PRELUDIO = RAIZ / 'scripts/sql/207_preludio_local.sql'
 BATERIA = RAIZ / 'scripts/sql/208_pruebas.sql'
-N_FUNCIONES = 15
+N_FUNCIONES = 16
+DMC206 = RAIZ / 'supabase/migrations/206_caja_reemplazo_freno_clave.sql'
+
+
+def preludio_local() -> str:
+    """El preludio de la 207 (esquema real, R38) + la delete_movement_cascade REAL de la 206 (en la base local la 200/202/206
+    no entran; sin esto el caso del borrado en Caja correría contra la versión vieja de la 053)."""
+    t = DMC206.read_text()
+    i = t.index('-- ── 2. delete_movement_cascade')
+    j = t.index('grant  execute on function public.delete_movement_cascade', i)
+    j = t.index('\n', j) + 1
+    return PRELUDIO.read_text() + '\n' + t[i:j]
+
 
 # nombre → ([(archivo 'mig'|'rb', texto, reemplazo)], casos que tienen que caer)
 MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
@@ -72,6 +84,17 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
                           {'28'}),
     'ledger_editable': ([('mig', "     is distinct from (to_jsonb(old) - array", "     is distinct from (to_jsonb(new) - array")], {'29'}),
     'hoy_utc': ([('mig', "  select jsonb_build_object('hoy', v_hoy, 'rol', v_rol, 'productos'", "  select jsonb_build_object('hoy', (now() at time zone 'UTC')::date + 1, 'rol', v_rol, 'productos'")], {'33'}),
+    'borrar_en_caja_trabado': ([('mig', "  if old.document_id is not null and new.document_id is null\n", "  if false\n")], {'40'}),
+    'sin_documento_sigue_contando': ([('mig', "      new.estado := 'sin_documento';\n", "")], {'40'}),
+    'manager_decide_sin_documento': ([('mig', "  if v_rol is null or v_rol not in ('owner', 'contador') then\n    raise exception 'Solo el owner y el contador descartan",
+                                       "  if v_rol is null then\n    raise exception 'Solo el owner y el contador descartan")], {'41'}),
+    'rls_manager_otro_local': ([('mig', "create policy inv_movimientos_leer on public.inv_movimientos\n  for select to authenticated\n  using ((select public.get_my_role()) in ('owner', 'contador')\n         or ((select public.get_my_role()) = 'manager' and public.puede_ver_local(location_id)));",
+                                 "create policy inv_movimientos_leer on public.inv_movimientos\n  for select to authenticated\n  using ((select public.get_my_role()) in ('owner', 'contador', 'manager'));")], {'36'}),
+    'foto_conciliada': ([('mig', "  if v_rec ->> 'estado' not in ('recibo_sin_fe', 'falta_fe_vencida') then", "  if false then")], {'37'}),
+    'confirmar_otro_local': ([('mig', "  if v_rol is null or not public._fe_puede_local(v_m.location_id) then\n    raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';\n  end if;\n  if v_m.estado = 'sin_documento'",
+                               "  if v_rol is null then\n    raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';\n  end if;\n  if v_m.estado = 'sin_documento'")], {'35'}),
+    'activo_inexistente': ([('mig', "  if v_loc is null then\n    raise exception 'inv_producto_activo: no existe", "  if false then\n    raise exception 'inv_producto_activo: no existe")], {'38'}),
+    'truncate_libre': ([('mig', "create trigger trg_inv_movimientos_sin_truncate before truncate on public.inv_movimientos\n  for each statement execute function public._inv_movimientos_solo_estado();\n", "")], {'39'}),
     'rollback_deja_funcion': ([('rb', "drop function if exists public.inv_cola(text);\n", "")], {'90'}),
     'sin_guarda': ([('mig', "    if to_regclass(o) is not null then\n      raise exception '208: % ya existe: se para sin tocar nada', o;",
                      "    if false then\n      raise exception '208: % ya existe: se para sin tocar nada', o;"),
@@ -117,7 +140,7 @@ def armar(mutar: str | None = None, local: bool = False, staging: bool = False, 
     for marcador, n in (('-- @@preludio@@\n', 1), ('-- @@208@@\n', 1), ('-- @@208_rollback@@\n', 1), ('-- @@208_texto@@\n', 2), ('-- @@fin@@\n', 1)):
         if sql.count(marcador) != n:
             raise SystemExit(f'el marcador {marcador.strip()} aparece {sql.count(marcador)} veces (tienen que ser {n})')
-    sql = sql.replace('-- @@preludio@@\n', (PRELUDIO.read_text() + '\n') if local else '')
+    sql = sql.replace('-- @@preludio@@\n', (preludio_local() + '\n') if local else '')
     sql = sql.replace('-- @@208_rollback@@\n', rb + '\n')
     if not staging:
         sql = sql.replace('-- @@208@@\n', cuerpo + '\n')
@@ -149,13 +172,13 @@ def envolver(cabeza: str) -> str:
 
 def armar_aplicada(cuerpo: str) -> str:
     """Staging CON la 208 ya aplicada: mismos casos 01–34, sin la vuelta atrás ni la guarda (90/91, ya corridas antes de
-    aplicar, R15), y con el caso 00: los 15 cuerpos en la base son los del archivo (md5 sin espacios)."""
+    aplicar, R15), y con el caso 00: los 16 cuerpos en la base son los del archivo (md5 sin espacios)."""
     sql = BATERIA.read_text()
     h = huellas(cuerpo)
     valores = ', '.join(f"('{k}', '{v}')" for k, v in sorted(h.items()))
     caso00 = ("insert into _r208 (caso, ok, detalle)\n"
-              "select '00 staging tiene la 208 tal cual: los 15 cuerpos de función = los del archivo (md5 sin espacios)',\n"
-              "       count(*) = 15 and bool_and(md5(regexp_replace(p.prosrc, '\\s', '', 'g')) = x.h),\n"
+              "select '00 staging tiene la 208 tal cual: los 16 cuerpos de función = los del archivo (md5 sin espacios)',\n"
+              "       count(*) = 16 and bool_and(md5(regexp_replace(p.prosrc, '\\s', '', 'g')) = x.h),\n"
               "       string_agg(x.f || case when md5(regexp_replace(p.prosrc, '\\s', '', 'g')) = x.h then '' else ' DISTINTA' end, ', ' order by x.f)\n"
               f"  from (values {valores}) x(f, h)\n"
               "  left join pg_proc p on p.proname = x.f and p.pronamespace = 'public'::regnamespace;\n")

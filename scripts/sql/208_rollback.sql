@@ -13,6 +13,7 @@ drop function if exists public.inv_cola(text);
 drop function if exists public.inv_avisos_precio(text, numeric);
 drop function if exists public.inv_costos(text);
 drop function if exists public.inv_aviso_visto(uuid);
+drop function if exists public.inv_movimiento_descartar(uuid);
 drop function if exists public.inv_movimiento_confirmar(uuid);
 drop function if exists public.inv_foto_confirmar(uuid, integer, integer, text, uuid, numeric, numeric, numeric, text, numeric);
 drop function if exists public.inv_linea_resolver(text, text, text, text, text, text, text, uuid, numeric, text);

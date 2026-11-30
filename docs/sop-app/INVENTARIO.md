@@ -17,7 +17,7 @@
 | 6.6 | [Admin](6.6%20Admin.md) | `/admin` | No |
 | 6.7 | [SoP](6.7%20SoP.md) | `/sops` | Sí |
 | 6.13 | [Club Satori](6.13%20Club%20Satori.md) (**solo staging**, PR #59; incluye multilocal, descuentos y las páginas públicas) | `/club` | Sí |
-| 6.14 | [Pulso](6.14%20Pulso.md) (fase 1 v2, gerencia: posts estilo Instagram, hasta 12 por día y 30 días atrás; **PR en borrador**, rama `claude/pulso-fase1` en `e20872e5`) | `/pulso` | No |
+| 6.14 | [Pulso](6.14%20Pulso.md) (fase 1 v2, gerencia: posts estilo Instagram, hasta 12 por día y 30 días atrás; **PR en borrador**, rama `claude/pulso-fase1` en `18f844e1`) | `/pulso` | No |
 
 Todavía **sin guía**: Inventario, Clientes, Finanzas, Bandeja y Prueba (ver abajo). Los códigos 6.8 en adelante
 quedan para ellos.

@@ -448,6 +448,11 @@ y lunes; un envío va a la última fecha del calendario que ya llegó).
 - **La unidad siempre a la vista**, del catálogo; nunca un campo libre.
 - **«¿Son gramos?»:** producto en gramos con un valor mayor a 0 y menor a 20 → pregunta antes de aceptar (el error
   típico es anotar kilos). «Sí» queda registrado como confirmado.
+- **Botella abierta, con fracción (decisión del dueño 30-nov):** en los productos de barra que se cuentan por botella,
+  además de las botellas cerradas hay un selector de fracción para la abierta (0,25 · 0,5 · 0,75; la lista de pasos
+  se define al armar el catálogo). El valor contado es botellas cerradas + fracción (p. ej. 2 + 0,5 = 2,5). La
+  fracción es una estimación a ojo: queda guardada aparte del total para poder revisarla. La idea sale del
+  inventario que usa el contador en el otro local; ese archivo no entra al repo, solo la idea.
 - **Vacío no es cero.** Cada producto lleva un número o «No hay (0)». «Enviar» con vacíos avisa cuántos faltan y
   deja elegir: completar o enviar **parcial**.
 - **Conteo a medias:** «Seguir después» guarda el borrador en el aparato (por lugar y fecha) y, si hay señal, también
@@ -494,6 +499,10 @@ y lunes; un envío va a la última fecha del calendario que ya llegó).
 - **Cumplimiento de conteos:** por área y fecha del calendario: Hecho · En curso · Incompleto · Atrasado; quién
   contó cada lugar; % de las últimas 8 semanas. Aviso por correo de la v0 (lunes y día 1, 21:00 CR) se mantiene.
 - **Stock valorizado y consumo con costo** (owner y contador): cantidades × costo de F3.
+- **Marca «sin precio» (decisión del dueño 30-nov):** el Catálogo marca todo producto que todavía no tiene costo
+  cargado (ni de F3 ni a mano). Los reportes que valorizan (stock valorizado, consumo con costo, resumen por categoría
+  de §15) **señalan** esos productos en una lista aparte y dicen cuánto de la cantidad quedó sin valorizar; no los
+  muestran como costo cero ni los esconden. Se quita la marca al cargar el primer costo.
 
 ### 7.5 Pedido sugerido
 
@@ -763,6 +772,19 @@ cierra el período del P&L (§15) y su final es el inicial del mes siguiente.
 - **Se apagan los dos motores de hoy cuando entre este** (D-CSC-7): el botón manual por día de `InvConsumo` y
   `depleteOrderInventory` (por pedido; hoy sin llamadores en `main`, §1.1). Cómo se retiran, y qué pasa con los
   `sale_deduction` ya escritos, va en la spec de F5.
+- **Versión de receta con fecha de vigencia (decisión del dueño 30-nov, de la entrega G-011 del Auditor):** editar
+  una receta no pisa la anterior: crea una **versión nueva** con su fecha de vigencia. Cada venta y cada costo usan la
+  versión vigente en su fecha, así que **el costo histórico no cambia** al editar. La vista del costo del plato
+  (arriba) se calcula por versión.
+- **Ficha para el personal (decisión del dueño 30-nov, G-011):** cada receta tiene una ficha de cocina con pasos con
+  foto, rendimiento, porción y alérgenos, y **sin costos** (los costos los ve solo gerencia). Campos de la ficha
+  (formato que el dueño usa hoy en una planilla privada): nombre · estación · categoría · tiempo · rendimiento ·
+  porción · ingredientes (unidad y cantidad) · procedimiento con tiempos · montaje · alérgenos · vida útil · puntos
+  críticos · notas.
+- **Limpieza y despiece del pescado como sub-receta de rendimiento (decisión del dueño 30-nov, G-011):** comprado →
+  usable + **recorte aprovechable** (lo que sirve para otra preparación). El rendimiento real de cada limpieza alimenta
+  el **costo por kg usable** del pescado (costo de compra ÷ rendimiento), que es el que usan las recetas que lo llevan;
+  el recorte aprovechable se reparte como sub-producto con su propio costo, no se pierde de vista.
 - **Ganchos que F1–F4 dejan listos:** una unidad por producto con factores · `inv_costos` · consumo entre conteos por
   producto · productos marcados «preparación».
 - **Qué pasa con `recipes` / `recipe_ingredients` / `ingredients`:** se decide en la spec de F5 (migrar lo cargado o
@@ -984,6 +1006,22 @@ costo de ventas del mes (cuenta) = inventario inicial + compras del mes − inve
 - **CSV para el contador:** mes, local, cuenta, tipo y monto, más el detalle por comprobante. Es la única salida.
 - Solo lectura sobre `fe_*`, conteos, ventas y `cash_movements`. Permisos: owner y contador; el manager, lo de su
   local si el dueño lo habilita (misma lógica que §12.1, respuesta 8).
+
+**Resumen mensual y anual por categoría (decisión del dueño 30-nov):** además de la vista por cuenta, el dueño y el
+contador ven un resumen **por categoría de producto** (alimentos, licores, cervezas, vinos, bebidas sin alcohol,
+insumos), mensual y anual, con **detalle mes a mes**. Por categoría y período muestra: inventario inicial · compras ·
+inventario final · **consumo real**.
+
+```
+consumo real = inventario inicial + compras − inventario final
+```
+
+Aclaración que no se pierde: la **«variación» final − inicial sola NO es consumo.** Solo dice si el inventario subió o
+bajó; ignora lo que se compró en el medio. Si se compró más de lo que se gastó, la variación puede ser positiva con un
+consumo alto. El resumen muestra el consumo real y, si se quiere ver, la variación como dato aparte y rotulada.
+El anual suma los meses (inicial del año = inicial de enero; final = final de diciembre). Mismas reglas de §15: conteo
+completo o «sin conteo», y los productos «sin precio» (§7.4) se señalan, no se valorizan en cero. La idea sale del
+inventario que usa el contador en el otro local; ese archivo no entra al repo.
 
 **Aceptación:** con dos conteos completos del día 1 y las compras del medio, el food cost real coincide con el cálculo
 a mano de la hoja «Contador» del piloto sobre el mismo set ficticio (prueba de paridad en staging).

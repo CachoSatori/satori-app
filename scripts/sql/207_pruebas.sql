@@ -268,12 +268,32 @@ select pg_temp.mov('m30', 'prueba-207', 's7', 30000);
 select pg_temp.fe('f32', 32, 1, 15000, 8);   -- otro proveedor (1), mismo total que la 30: la suma calzaría
 -- 31 · otra FE del local B (para permisos)
 select pg_temp.fe('f31', 31, 1, 3100, 3, receptor => '310202070702');
+-- 38 · una recepción de otro local (su pago es de B) no se elige para una FE de A
+select pg_temp.mov('mB', 'prueba-207b', 's13', 100);
+select pg_temp.doc('dB', 38, '310100000713', 100, 1, null, 'mB');
+-- 39 · la misma clave en dos fotos → «Para revisar» (no «en espera»)
+select pg_temp.fe('f33', 33, 17, 3300, 3);
+select pg_temp.doc('d33a', 331, '310100000717', 3300, 2, 33);
+select pg_temp.doc('d33b', 332, '310100000717', 3300, 1, 33);
+-- 40 · un grupo no toma una factura de otro local (proveedor 7, en B; la suma calzaría)
+select pg_temp.fe('f34', 34, 7, 15000, 8, receptor => '310202070702');
+select pg_temp.fe('f35', 35, 7, 9000, 9);
+select pg_temp.mov('m40', 'prueba-207', 's7', 24000);
+-- 41 · un grupo no toma una factura que ya tiene su pago por la foto (f1, pagada por m1; f32 + f1 = 25.000)
+select pg_temp.mov('m41', 'prueba-207', 's1', 25000);
 
 -- decisión a mano del 23, antes de borrar su pago (como contador)
 select pg_temp.como('r23', c.contador, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text', pg_temp.id('f23'), pg_temp.id('d23'))) from _c207 c;
 select pg_temp.leer('antes_borrar', c.owner_id) from _c207 c;
-delete from public.cash_movements where id in (pg_temp.id('m22'), pg_temp.id('m23'));
--- y la foto del 23 se borra, como hace delete_movement_cascade (053/206): no se puede trabar por el cruce a mano
+delete from public.cash_movements where id = pg_temp.id('m22');
+-- el pago del 23 se borra con la RPC REAL de Caja (owner, como la app): borra el movimiento, la FK de la 016 (SET NULL)
+-- deja la foto huérfana ANTES de su paso 8, así que la foto NO se borra: queda huérfana (deja de ser vigente)
+select pg_temp.como('rpc_m23', c.owner_id,
+  format('select ''ok'' from (select public.delete_movement_cascade(%L, ''prueba 207: borrar pago'')) x', pg_temp.id('m23'))) from _c207 c;
+select pg_temp.leer('tras_rpc', c.owner_id) from _c207 c;
+insert into _a207 select 'd23_tras_rpc', (select coalesce(estado || '|' || coalesce(linked_movement_id::text, 'sin pago'), 'borrada')
+                                            from public.documents where id = pg_temp.id('d23'));
+-- y si alguien borra esa foto huérfana a mano, el cruce a mano no lo traba
 insert into _a207 select 'del_d23', pg_temp.error_de(format('delete from public.documents where id = %L', pg_temp.id('d23')));
 
 -- ═══ Lectura 1 (owner, todos los locales: las fotos «nuevo» todavía no tienen local) ══════════════════════════════════════════════════════════════════════════════════
@@ -398,11 +418,13 @@ select '21 lectura dudosa de F1 (emisor no conocido) → «Para revisar» con el
        pg_temp.cj('o1', 'f25') ->> 'motivo';
 
 insert into _r207 (caso, ok, detalle)
-select '37 borrar la foto (como delete_movement_cascade) no se traba por un cruce a mano: el cruce queda sin foto, vigente, y la FE «Para revisar»',
-       pg_temp.a('del_d23') = 'ok'
+select '37 borrar el pago con delete_movement_cascade (RPC real): la foto queda huérfana (no se borra) y la FE elegida a mano pasa a «Para revisar»; borrar después la foto no se traba',
+       pg_temp.a('rpc_m23') = 'ok' and pg_temp.a('d23_tras_rpc') = 'procesado|sin pago'
+       and pg_temp.e('tras_rpc', 'f23') = 'para_revisar'
+       and pg_temp.a('del_d23') = 'ok'
        and (select document_id is null and vigente from public.fe_cruces x where x.comprobante_id = pg_temp.id('f23'))
        and pg_temp.e('o1', 'f23') = 'para_revisar',
-       pg_temp.a('del_d23');
+       concat_ws(' / ', pg_temp.a('rpc_m23'), pg_temp.a('d23_tras_rpc'), pg_temp.e('tras_rpc', 'f23'), pg_temp.a('del_d23'));
 
 -- ═══ D. Resolver a mano (regla 4) ═════════════════════════════════════════════════════════════════════════════════
 select pg_temp.como('r8_caj', c.cajero, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text', pg_temp.id('f8'), pg_temp.id('d8b'))),
@@ -413,7 +435,8 @@ select pg_temp.como('r8_caj', c.cajero, format('select public.fe_cruce_resolver(
        pg_temp.como('r9_sin_nota', c.mgr_a, format('select public.fe_cruce_resolver(%L, ''descartar'', null, 0, ''  '')::text', pg_temp.id('f9a'))),
        pg_temp.como('r9', c.mgr_a, format('select public.fe_cruce_resolver(%L, ''descartar'', null, 0, ''servicio sin entrega física'')::text', pg_temp.id('f9a'))),
        pg_temp.como('r_clave_ajena', c.owner_id, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text', pg_temp.id('f4'), pg_temp.id('d1'))),
-       pg_temp.como('r_nota', c.owner_id, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text', pg_temp.id('n15'), pg_temp.id('d4')))
+       pg_temp.como('r_nota', c.owner_id, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text', pg_temp.id('n15'), pg_temp.id('d4'))),
+       pg_temp.como('r_otro_local', c.owner_id, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text', pg_temp.id('f6'), pg_temp.id('dB')))
   from _c207 c;
 -- un candidato «mejor» aparece después de la decisión: la decisión a mano no se pisa
 select pg_temp.doc('d8c', 83, '310100000704', 8000, 3);
@@ -500,7 +523,9 @@ select pg_temp.como('g_caj', c.cajero, format('select public.fe_pago_grupo_confi
        pg_temp.como('g_otro_prov', c.mgr_a, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m29'), pg_temp.id('f29'), pg_temp.id('f32'))),
        pg_temp.como('g_uno', c.mgr_a, format('select public.fe_pago_grupo_confirmar(%L, array[%L]::uuid[])::text', pg_temp.id('m29'), pg_temp.id('f29'))),
        pg_temp.como('g', c.mgr_a, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m29'), pg_temp.id('f29'), pg_temp.id('f30'))),
-       pg_temp.como('g_bis', c.mgr_a, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m30'), pg_temp.id('f29'), pg_temp.id('f30')))
+       pg_temp.como('g_bis', c.mgr_a, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m30'), pg_temp.id('f29'), pg_temp.id('f30'))),
+       pg_temp.como('g_otro_local', c.owner_id, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m40'), pg_temp.id('f34'), pg_temp.id('f35'))),
+       pg_temp.como('g_ya_pagada', c.owner_id, format('select public.fe_pago_grupo_confirmar(%L, array[%L, %L]::uuid[])::text', pg_temp.id('m41'), pg_temp.id('f1'), pg_temp.id('f32')))
   from _c207 c;
 select pg_temp.leer('o6', c.owner_id) from _c207 c;
 insert into _r207 (caso, ok, detalle)
@@ -570,6 +595,21 @@ select '36 «hoy» es Costa Rica (no UTC) y dos lecturas seguidas dan lo mismo (
            = pg_temp.ver(c.owner_id, 'select public.fe_conciliacion(''prueba-207'', 120)::text'),
        (select v ->> 'hoy' from _j207 where k = 'o7')
   from _c207 c;
+
+insert into _r207 (caso, ok, detalle)
+select '38 resolver a mano: una recepción cuyo pago es de otro local no se elige (22023)',
+       pg_temp.a('r_otro_local') = 'ERR 22023', pg_temp.a('r_otro_local');
+insert into _r207 (caso, ok, detalle)
+select '39 la misma clave en dos fotos → «Para revisar» con el motivo (no «en espera de recepción»); las dos fotos toman ese estado',
+       pg_temp.e('o1', 'f33') = 'para_revisar' and pg_temp.cj('o1', 'f33') ->> 'motivo' = 'misma clave en 2 recepciones'
+       and pg_temp.re('o1', 'd33a') = 'para_revisar' and pg_temp.re('o1', 'd33b') = 'para_revisar',
+       concat_ws(' / ', pg_temp.e('o1', 'f33'), pg_temp.cj('o1', 'f33') ->> 'motivo');
+insert into _r207 (caso, ok, detalle)
+select '40 pago agrupado: una factura de otro local (mismo proveedor, la suma calza con un pago de 24.000) → 22023',
+       pg_temp.a('g_otro_local') = 'ERR 22023', pg_temp.a('g_otro_local');
+insert into _r207 (caso, ok, detalle)
+select '41 pago agrupado: una factura que ya tiene su pago por la foto (pago_via recepción) → 22023 en la base, no solo en la pantalla',
+       pg_temp.cj('o1', 'f1') ->> 'pago_via' = 'recepcion' and pg_temp.a('g_ya_pagada') = 'ERR 22023', pg_temp.a('g_ya_pagada');
 
 -- ═══ J. Vuelta atrás ═════════════════════════════════════════════════════════════════════════════════════════════
 -- @@207_rollback@@

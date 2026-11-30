@@ -38,9 +38,11 @@ begin
     end loop;
   end if;
   -- el enum tampoco existe en staging ni prod: se saca si ya nadie lo usa
+  -- (si solo lo usa un cast que dejó otro preludio local, el cast se va con él)
   if to_regtype('public.movement_status') is not null
-     and not exists (select 1 from pg_depend d where d.refobjid = 'public.movement_status'::regtype and d.deptype = 'n') then
-    drop type public.movement_status;
+     and not exists (select 1 from pg_depend d where d.refobjid = 'public.movement_status'::regtype and d.deptype = 'n'
+                       and d.classid <> 'pg_cast'::regclass) then
+    drop type public.movement_status cascade;
   end if;
   if to_regtype('public.currency_type') is not null and to_regtype('public.currency') is null then
     alter type public.currency_type rename to currency;

@@ -38,8 +38,21 @@ y ninguna lectura lo pisa (regla 4). `fe_cruces.metodo` admite los tres valores 
   30 después de la emisión. «Recibida, falta FE» dura los 15 días «antes» de la ventana; después, aviso.
 - Una foto «nuevo» (sin pago todavía) no tiene local: cuenta como candidata para cualquier local y se lista solo sin
   filtro de local.
-- Si un pago se borra, `delete_movement_cascade` borra su foto: el cruce a mano queda sin foto y la factura vuelve a
-  «Para revisar» (no se traba el borrado: lo cuida el caso 37). Un grupo de pago se va con su pago (`on delete cascade`).
+- Si un pago se borra con `delete_movement_cascade`, la foto **no** se borra: al borrar el movimiento, la FK de la 016
+  (`on delete set null`) deja la foto huérfana antes del paso 8 de la RPC, que ya no la encuentra. La foto deja de ser
+  vigente, la factura vuelve a esperar y, si era un cruce a mano, pasa a «Para revisar» (caso 37, con la RPC real). Si
+  después alguien borra esa foto a mano, el cruce no lo traba (el `document_id` queda en null).
+- **Riesgo aceptado (verificador, 30-nov):** un grupo de pago se va con su pago (`fe_pago_grupos.cash_movement_id … on
+  delete cascade`): si se borra el pago, se pierde también el rastro de quién confirmó ese grupo. La auditoría del borrado
+  del pago queda en Caja. No se cambia en esta entrega.
+- **Rendimiento (verificador, 30-nov):** `fe_conciliacion` se llama en cada carga de Caja → Pendientes. Con la primera
+  versión tardaba ~1,8 s (604 FE / 1200 fotos) y ~10 s al triple, casi cuadrático: las CTE se estimaban en ~1 fila y el
+  planificador cruzaba fotos × facturas con bucles anidados. Ahora: los joins por factura en un CTE (hash), los locales
+  visibles calculados una vez, y la función con `enable_nestloop = off` y `jit = off` solo para ella. Medido en local
+  (`scripts/sql/207_rendimiento.sql`, mediana de 5): **antes 578 ms (1x) · 3016 ms (3x); ahora 76–94 ms (1x) · 271–285 ms
+  (3x) · 483–503 ms (6x)**, con y sin estadísticas. Lineal.
+- **Decisión del dueño (30-nov 07:02, opción A):** el manager ve la línea «revisar antes de pagar» en Caja → Pendientes
+  aunque los avisos de compras de su local estén apagados (los avisos son la sección «Avisos» de la pestaña del cruce).
 - Reclasificar a «otro local» no edita `fe_comprobantes`: el local efectivo sale de la reclasificación. El RLS de
   `fe_comprobantes` (de la 199) sigue mirando el local original: el manager del local nuevo lo ve en el cruce (función),
   no en la tabla cruda.
@@ -62,22 +75,28 @@ rollback;
 
 `ya_207` no nulo o `tiene_201` = 0 → la guarda de la 207 para el merge (Branching falla): no mergear, avisar.
 
-## 3. Prueba en staging (hecha por el agente constructor, 28-nov)
+## 3. Pruebas (local y staging)
 
 | Qué | Dónde | Resultado |
 |---|---|---|
-| Batería completa ANTES de aplicar (R15): 39 casos (00 en el modo aplicada; acá 01–37, 90 vuelta atrás, 91 guarda) | Postgres 16 local armado con `local_armar_base.sh` + `207_preludio_local.sql` (esquema real, R38) | **39/39** · `--mutar todas`: **31/31 muerden** |
-| Misma batería en «un solo bloque DO, resultado como error JSON» (`--staging`) | Postgres 16 local | 39/39 |
+| Batería completa ANTES de aplicar (R15): 43 casos (01–41, 90 vuelta atrás, 91 guarda; el 00 es del modo aplicada) | Postgres 16 local armado con `local_armar_base.sh` + `207_preludio_local.sql` (esquema real, R38) | **43/43** · `--mutar todas`: **36/36 muerden** |
+| Simulación de staging en local: base con 199, 200, 201, 205 y la 207 vieja → `207_staging_a_la_par.py --aplicar` → `--staging-aplicada` | Postgres 16 local | Ledger 199–207 completo, 15/15 cuerpos = archivo; la segunda corrida se para; batería **42/42** (00–41) |
 | Aplicar la 207 + fila del ledger (`207` / `fe_cruce_bandeja`), un bloque DO (todo o nada), texto compactado con `sql_compacto` (R37: cuerpos intactos) | **staging** `hwiatgic…`, 28-nov ~23:50 CR | Aplicada. Ledger staging 205 → **207**. 6 tablas + vista. **9/9 cuerpos = archivo** (md5 sin espacios). `anon` sin `execute` |
 | Batería «aplicada» (`--staging-aplicada`, casos 00–37) | staging | **NO CORRIÓ:** el conector canceló la confirmación (el SQL tiene `delete`). Regla 14: no se reescribió. La sesión de CC del dueño la corrió el 30-nov 06:45 CR y **falló antes de los casos**: `42704 type "public.movement_status" does not exist` (la batería casteaba a un enum que solo existe en la base local; staging y prod tienen `status` TEXT + CHECK). **Arreglado (R38):** sin cast, `207_preludio_local.sql` deja la base local como la real y la batería arranca con una guarda de esquema. Local con el esquema real: 39/39, 31/31 mutaciones; `--staging-aplicada` sobre la 207 aplicada en esa base: 38/38. **Falta volver a correrla en staging** (sesión del dueño, abajo) |
 | Permisos con los usuarios de prueba REALES de staging (JWT de cada uno, solo lectura) | staging | owner, contador, manager leen (manager con avisos `[]`); barback, barman, cajero, cocina, proveedor, runner, salonero → **42501**; reclasificar: owner y contador pasan el control de rol, manager 42501 |
 
-**Para la sesión de CC del dueño (staging, ref `hwiatgic…` fijo):**
+**Para la sesión de CC del dueño (SOLO staging, ref `hwiatgic…` fijo; nada de prod):** staging tiene en el ledger 199, 200,
+201, 205 y la 207 **vieja**; le faltan 202, 203, 204 y 206 (prod tiene hasta 206). Ninguna choca con la 207, pero la 207
+cambió en esta ronda: el bloque saca la 207 vieja, aplica 202 → 203 → 204 → 206 tal cual y pone la 207 nueva, cada una con
+su fila del ledger, **todo o nada**, y al final compara el md5 de cada cuerpo de función con el archivo.
 
 ```bash
-python3 scripts/sql/207_pruebas.py --armar --staging-aplicada > /tmp/b207_apl.sql   # 38 casos (00–37); termina en ERROR con el JSON
-# pegarlo en el SQL Editor de staging o correrlo por la Management API: el ERROR trae {"bateria":"207","ok":38,"fallas":0,...}
-# y deshace todo (no queda nada). ok = 38 y fallas = 0 → listo.
+python3 scripts/sql/207_staging_a_la_par.py --previa  > /tmp/previa.sql    # solo lectura: ledger y tablas de la 207 vacías
+python3 scripts/sql/207_staging_a_la_par.py --aplicar > /tmp/alapar.sql    # UN bloque DO; se para si el ledger no es el esperado
+python3 scripts/sql/207_staging_a_la_par.py --despues > /tmp/despues.sql   # solo lectura: ledger 199–207 y 15 cuerpos «igual» = true
+python3 scripts/sql/207_pruebas.py --armar --staging-aplicada > /tmp/b207_apl.sql   # 42 casos (00–41); termina en ERROR con el JSON
+# en ese orden, en el SQL Editor de staging o por la Management API. El último ERROR trae {"bateria":"207","ok":42,"fallas":0,...}
+# y deshace todo (no queda nada). ok = 42 y fallas = 0 → listo.
 ```
 
 ## 4. Humo antes y después (prod, solo lectura)
@@ -126,12 +145,11 @@ Staging (si hiciera falta): `207_rollback.sql` + `delete from supabase_migration
 
 El dueño firma solo si las contesta sin mirar; si falla una, se le explica ese punto antes de firmar.
 
-1. **¿Este cambio puede marcar algo como pagado o cambiar un monto en Caja?** — No. Solo muestra el estado del cruce; el
-   pago sigue siendo «✓ Pagado» de siempre. «Confirmar» un pago agrupado solo une el pago con sus facturas en el cruce.
-2. **¿Quién puede sacar una factura del P&L («Personal» u «Otra empresa») y qué queda?** — Solo el owner y el contador. La
-   factura no se borra: queda con quién y cuándo, y se puede volver con «Volver: de su local».
-3. **¿Qué se pierde si hay que volver atrás?** — Las decisiones tomadas a mano (qué foto era de qué factura, descartes,
-   reclasificaciones, grupos de pago, vínculos y ficha). Las facturas, las fotos de la Bandeja y la Caja no se tocan.
+1. **¿Puede marcar algo como pagado o cambiar un monto?** — No. Solo lee Caja y Bandeja; «Confirmar» solo une facturas
+   con el pago.
+2. **¿Quién reclasifica?** — Solo el owner y el contador. Nunca se borra: queda quién y cuándo, y sale del P&L.
+3. **¿Qué se pierde si se vuelve atrás?** — Las decisiones a mano, las reclasificaciones, los grupos y la ficha de
+   proveedores (exportarlas antes: cabecera de `207_rollback.sql`). Caja, Bandeja y F1 quedan intactas.
 
 ## 8. Firma y bitácora
 
@@ -139,7 +157,7 @@ El dueño firma solo si las contesta sin mirar; si falla una, se le explica ese 
 |---|---|---|
 | 2026-11-28 ~23:50 | 207 aplicada en STAGING (ledger 205 → 207), 9/9 cuerpos = archivo | agente constructor |
 | 2026-11-30 06:45 | Batería `--staging-aplicada` en staging: falló antes de los casos (42704 `movement_status`); arreglado en el PR (R38) | sesión de CC del dueño |
-| | Batería `--staging-aplicada` en staging otra vez (38/38 esperado) | sesión de CC del dueño |
+| | Staging a la par (`207_staging_a_la_par.py`: 207 vieja fuera → 202, 203, 204, 206 → 207 nueva) y batería `--staging-aplicada` (42/42 esperado) | sesión de CC del dueño |
 | | Firma sobre el SHA de cabeza | dueño |
 | | Merge → Branching · humo §4 | sesión coordinadora |
 | | Validación física §5 | dueño |

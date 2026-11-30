@@ -136,8 +136,9 @@ create table public.fe_cruces (
   vigente          boolean     not null default true,
   reemplazado_por  uuid,
   reemplazado_en   timestamptz,
-  -- (sin check «elegir ⇒ document_id»: delete_movement_cascade BORRA la foto y la FK la deja en null; un check acá
-  -- trabaría el borrado de un pago en Caja. El cruce queda sin foto y la FE vuelve a «Para revisar».)
+  -- (sin check «elegir ⇒ document_id»: una foto se puede borrar (limpieza a mano, o la fase 8 de delete_movement_cascade
+  -- cuando la foto sale por inventario) y la FK la deja en null; un check acá trabaría ese borrado. El cruce queda sin
+  -- foto y la FE vuelve a «Para revisar». Al borrar un pago con delete_movement_cascade la foto NO se borra: queda huérfana.)
   constraint fe_cruces_descartar_chk check (decision <> 'descartar' or nullif(btrim(nota), '') is not null),
   constraint fe_cruces_reemplazo_chk check (vigente = (reemplazado_en is null))
 );
@@ -309,22 +310,35 @@ revoke all on function public._fe_puede_local(text) from public, anon, authentic
 -- src/shared/api/feCruce.contrato207.test.ts. Estados (spec §5.2): conciliada · montos_distintos · espera_recepcion ·
 -- fe_sin_recepcion · para_revisar · anulada_nc · nota_credito · nota_debito · descartada · rechazada_hacienda ·
 -- excluida (otra empresa / personal); de la recepción: falta_fe · falta_fe_vencida · recibo_sin_fe + los de su FE.
+-- (rendimiento, verificador 30-nov) Las CTE se estiman en ~1 fila y el planificador elegía bucles anidados
+-- (fotos × facturas: ~1,8 s con 604 FE / 1200 fotos y ~10 s con el triple). `enable_nestloop = off` SOLO dentro de esta
+-- función obliga a hash/merge joins: queda casi lineal. No cambia ningún resultado (lo cuida la batería) y no afecta a
+-- nada fuera de esta función. `jit = off`: con esa penalización de costo el JIT compilaba la consulta (~8 s). Medición:
+-- scripts/sql/207_rendimiento.sql.
 create function public.fe_conciliacion(p_location_id text default null, p_dias integer default 120)
 returns jsonb
 language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
+set enable_nestloop = off
+set jit = off
 as $function$
 declare
   v_rol   text := public._fe_rol_compras();
   v_hoy   date := (now() at time zone 'America/Costa_Rica')::date;
   v_desde date;
   v_res   jsonb;
+  v_todos boolean;
+  v_locs  text[];
 begin
   if v_rol is null then
     raise exception 'Solo owner, contador y manager ven el cruce de compras' using errcode = '42501';
   end if;
+  -- (rendimiento) los locales que ve el usuario se calculan UNA vez, no por fila: owner y contador todos (y lo sin
+  -- local); manager, los suyos (mis_locales, como _fe_puede_local)
+  v_todos := v_rol in ('owner', 'contador');
+  v_locs  := case when v_todos then array[]::text[] else coalesce(public.mis_locales(), array[]::text[]) end;
   if p_location_id is not null and not public._fe_puede_local(p_location_id) then
     raise exception 'Ese local no es tuyo' using errcode = '42501';
   end if;
@@ -355,7 +369,7 @@ begin
            g.emite_fe
       from c0
       left join public.proveedor_compras_config g on g.supplier_id = c0.sup and g.location_id = c0.el
-     where public._fe_puede_local(c0.el) and (p_location_id is null or c0.el = p_location_id)
+     where (v_todos or c0.el = any (v_locs)) and (p_location_id is null or c0.el = p_location_id)
   ),
   -- notas de crédito / débito unidas a su factura por ref_clave (misma moneda; las rechazadas no cuentan)
   nc as (
@@ -419,15 +433,16 @@ begin
            g.emite_fe as d_emite_fe, coalesce(g.ventana_antes, 15) as d_antes
       from d1
       left join public.proveedor_compras_config g on g.supplier_id = d1.dsup and g.location_id = d1.dl
-     where d1.dl is null or public._fe_puede_local(d1.dl)
+     where d1.dl is null or v_todos or d1.dl = any (v_locs)
   ),
   -- decisiones a mano vigentes y recepciones que tomó cada una (si la recepción sigue vigente)
   mm as (
     select x.comprobante_id as cid, x.decision, x.document_id, x.indice_documento as idx, x.resuelto_en, x.nota,
-           (select d2.total from d2 where d2.document_id = x.document_id and d2.idx = x.indice_documento) as d_total,
-           exists (select 1 from d2 where d2.document_id = x.document_id and d2.idx = x.indice_documento) as d_viva
+           dv.total as d_total, dv.document_id is not null as d_viva
       from public.fe_cruces x
-     where x.vigente and x.comprobante_id in (select id from f)
+      join f on f.id = x.comprobante_id
+      left join d2 dv on dv.document_id = x.document_id and dv.idx = x.indice_documento
+     where x.vigente
   ),
   -- regla 1: por clave (la clave es exacta: no mira el local)
   mk as (
@@ -435,6 +450,7 @@ begin
       from f join d2 on d2.clave = f.clave
   ),
   mkn as (select cid, count(*) as n from mk group by cid),
+  mk1 as (select distinct on (cid) cid, document_id, idx, total from mk order by cid, document_id, idx),
   tomadas as (
     select document_id, idx from mm where decision = 'elegir' and d_viva
     union
@@ -462,59 +478,76 @@ begin
       join ccn on ccn.cid = cand.cid and ccn.n = 1
       join dcn on dcn.document_id = cand.document_id and dcn.idx = cand.idx and dcn.n = 1
   ),
+  -- posible refacturación: otra factura del mismo emisor, local y moneda, mismo total (margen) y a 7 días o menos
+  refact as (
+    select distinct f.id, true as hay
+      from f join f g on g.emisor_cedula = f.emisor_cedula and g.id <> f.id
+     where f.base is null and g.el is not distinct from f.el and g.moneda = f.moneda
+       and g.base is distinct from 'excluida' and g.base is distinct from 'rechazada_hacienda' and g.base is distinct from 'anulada_nc'
+       and abs(coalesce(g.total, 0) - coalesce(f.total, 0)) <= f.margen and abs(g.f_em - f.f_em) <= 7
+  ),
+  -- (rendimiento) todo lo que decide el estado de cada factura, en UNA fila por factura con joins por llave (hash);
+  -- la lateral de abajo queda solo con expresiones, sin recorrer tablas por fila
+  fx0 as (
+    select f.id as fid, m.cid as m_cid, m.decision as m_decision, m.d_viva as m_d_viva, m.d_total as m_d_total, m.nota as m_nota,
+           m.document_id as m_doc, m.idx as m_idx, kn.n as kn_n, k1.document_id as k1_doc, k1.idx as k1_idx, k1.total as k1_total,
+           a.cid as a_cid, a.document_id as a_doc, a.idx as a_idx, a.total as a_total, cn.n as cn_n, rf.hay as rf_hay
+      from f
+      left join mm m on m.cid = f.id
+      left join mkn kn on kn.cid = f.id
+      left join mk1 k1 on k1.cid = f.id and kn.n = 1
+      left join auto a on a.cid = f.id
+      left join ccn cn on cn.cid = f.id
+      left join refact rf on rf.id = f.id   -- solo llega a usarse si no hubo decisión, clave ni candidatos (orden del case)
+  ),
   -- estado final de cada factura
   fe as (
     select f.*, x.estado, x.motivo, x.metodo, x.document_id, x.idx, x.d_total,
            case when x.d_total is not null then x.d_total - f.esperado end as diferencia
       from f
+      join fx0 j on j.fid = f.id
       cross join lateral (
         select
           case when f.base is not null then f.base
-               when m.cid is not null and m.decision = 'descartar' then 'descartada'
-               when m.cid is not null and not m.d_viva then 'para_revisar'
-               when m.cid is not null then case when abs(m.d_total - f.esperado) <= f.margen then 'conciliada' else 'montos_distintos' end
-               when kn.n > 1 then 'para_revisar'
-               when kn.n = 1 then case when k1.total is not null and abs(k1.total - f.esperado) <= f.margen then 'conciliada' else 'montos_distintos' end
-               when a.cid is not null then 'conciliada'
-               when cn.n > 0 then 'para_revisar'
-               when rf.hay then 'para_revisar'
+               when j.m_cid is not null and j.m_decision = 'descartar' then 'descartada'
+               when j.m_cid is not null and not j.m_d_viva then 'para_revisar'
+               when j.m_cid is not null then case when abs(j.m_d_total - f.esperado) <= f.margen then 'conciliada' else 'montos_distintos' end
+               when j.kn_n > 1 then 'para_revisar'
+               when j.kn_n = 1 then case when j.k1_total is not null and abs(j.k1_total - f.esperado) <= f.margen then 'conciliada' else 'montos_distintos' end
+               when j.a_cid is not null then 'conciliada'
+               when j.cn_n > 0 then 'para_revisar'
+               when j.rf_hay then 'para_revisar'
                when v_hoy <= f.f_em + f.v_despues then 'espera_recepcion'
                else 'fe_sin_recepcion' end as estado,
           case when f.base = 'para_revisar' then 'lectura de la FE: ' || coalesce(f.motivo_parseo, 'revisar')
                when f.base is not null then null
-               when m.cid is not null and m.decision = 'descartar' then m.nota
-               when m.cid is not null and not m.d_viva then 'la recepción elegida a mano ya no está vigente (pago borrado o descartada)'
-               when m.cid is not null then null
-               when kn.n > 1 then 'misma clave en ' || kn.n || ' recepciones'
-               when kn.n = 1 then case when k1.total is null then 'la foto no trae total legible' end
-               when a.cid is not null then null
-               when cn.n > 0 then cn.n || ' recepciones posibles (o una que calza con otra factura): elegí cuál'
-               when rf.hay then 'posible refacturación: otra factura del mismo emisor, mismo total y fecha cercana'
+               when j.m_cid is not null and j.m_decision = 'descartar' then j.m_nota
+               when j.m_cid is not null and not j.m_d_viva then 'la recepción elegida a mano ya no está vigente (pago borrado o descartada)'
+               when j.m_cid is not null then null
+               when j.kn_n > 1 then 'misma clave en ' || j.kn_n || ' recepciones'
+               when j.kn_n = 1 then case when j.k1_total is null then 'la foto no trae total legible' end
+               when j.a_cid is not null then null
+               when j.cn_n > 0 then j.cn_n || ' recepciones posibles (o una que calza con otra factura): elegí cuál'
+               when j.rf_hay then 'posible refacturación: otra factura del mismo emisor, mismo total y fecha cercana'
           end as motivo,
-          case when m.cid is not null then 'manual' when kn.n = 1 then 'clave' when a.cid is not null then 'cedula_total_fecha' end as metodo,
-          case when m.cid is not null and m.d_viva and m.decision = 'elegir' then m.document_id
-               when m.cid is null and kn.n = 1 then k1.document_id
-               when m.cid is null and kn.n is null and a.cid is not null then a.document_id end as document_id,
-          case when m.cid is not null and m.d_viva and m.decision = 'elegir' then m.idx
-               when m.cid is null and kn.n = 1 then k1.idx
-               when m.cid is null and kn.n is null and a.cid is not null then a.idx end as idx,
-          case when m.cid is not null and m.d_viva and m.decision = 'elegir' then m.d_total
-               when m.cid is null and kn.n = 1 then k1.total
-               when m.cid is null and kn.n is null and a.cid is not null then a.total end as d_total
-          from (select 1) uno
-          left join mm m on m.cid = f.id
-          left join mkn kn on kn.cid = f.id
-          left join lateral (select mk.* from mk where mk.cid = f.id order by mk.document_id, mk.idx limit 1) k1 on kn.n = 1
-          left join auto a on a.cid = f.id
-          left join ccn cn on cn.cid = f.id
-          left join lateral (
-            select true as hay where f.base is null and m.cid is null and kn.n is null and a.cid is null and cn.n is null
-               and exists (select 1 from f g
-                            where g.id <> f.id and g.emisor_cedula = f.emisor_cedula and g.el is not distinct from f.el
-                              and g.moneda = f.moneda and g.base is distinct from 'excluida' and g.base is distinct from 'rechazada_hacienda'
-                              and g.base is distinct from 'anulada_nc'
-                              and abs(coalesce(g.total, 0) - coalesce(f.total, 0)) <= f.margen and abs(g.f_em - f.f_em) <= 7)) rf on true
+          case when j.m_cid is not null then 'manual' when j.kn_n = 1 then 'clave' when j.a_cid is not null then 'cedula_total_fecha' end as metodo,
+          case when j.m_cid is not null and j.m_d_viva and j.m_decision = 'elegir' then j.m_doc
+               when j.m_cid is null and j.kn_n = 1 then j.k1_doc
+               when j.m_cid is null and j.kn_n is null and j.a_cid is not null then j.a_doc end as document_id,
+          case when j.m_cid is not null and j.m_d_viva and j.m_decision = 'elegir' then j.m_idx
+               when j.m_cid is null and j.kn_n = 1 then j.k1_idx
+               when j.m_cid is null and j.kn_n is null and j.a_cid is not null then j.a_idx end as idx,
+          case when j.m_cid is not null and j.m_d_viva and j.m_decision = 'elegir' then j.m_d_total
+               when j.m_cid is null and j.kn_n = 1 then j.k1_total
+               when j.m_cid is null and j.kn_n is null and j.a_cid is not null then j.a_total end as d_total
       ) x
+  ),
+  cand_j as (
+    select c.cid, jsonb_agg(jsonb_build_object('document_id', c.document_id, 'indice', c.idx, 'total', c.total,
+                                               'fecha', c.f_rec, 'diferencia', c.total - f.esperado)
+                            order by c.dif, c.dist, c.created_at, c.document_id, c.idx) as j
+      from cand c join f on f.id = c.cid
+     group by c.cid
   ),
   -- pago de cada factura: por su recepción (el movimiento enlazado) o por un grupo confirmado
   pg as (
@@ -528,6 +561,9 @@ begin
       from fe
       left join d2 dd on dd.document_id = fe.document_id and dd.idx = fe.idx
       left join pg on pg.cid = fe.id
+  ),
+  fe3 as (
+    select fe2.*, cj.j as cand_json from fe2 left join cand_j cj on cj.cid = fe2.id and fe2.estado = 'para_revisar'
   ),
   -- notas sueltas (y comprobantes «otro»): su propio estado
   notas as (
@@ -555,17 +591,14 @@ begin
              'document_id', fe2.document_id, 'indice', fe2.idx, 'total_recepcion', fe2.d_total, 'diferencia', fe2.diferencia,
              'hacienda', fe2.hacienda, 'notas', coalesce(fe2.notas, '[]'::jsonb), 'factura_id', null,
              'ventana_despues', fe2.v_despues, 'vence', fe2.f_em + fe2.v_despues,
-             'candidatos', coalesce((select jsonb_agg(jsonb_build_object('document_id', c.document_id, 'indice', c.idx, 'total', c.total,
-                                                                         'fecha', c.f_rec, 'diferencia', c.total - fe2.esperado)
-                                                      order by c.dif, c.dist, c.created_at, c.document_id, c.idx)
-                                       from cand c where c.cid = fe2.id and fe2.estado = 'para_revisar'), '[]'::jsonb),
+             'candidatos', coalesce(fe2.cand_json, '[]'::jsonb),
              'pago_movimiento', coalesce(fe2.g_mov, fe2.d_mov), 'pago_estado', coalesce(fe2.g_status, fe2.d_pstatus),
              'pago_via', case when fe2.g_mov is not null then 'grupo' when fe2.d_mov is not null then 'recepcion' end,
              'pagada_con_nc_posterior', coalesce(fe2.nc_ultima is not null
                   and coalesce(fe2.g_status, fe2.d_pstatus) = 'aprobado'
                   and fe2.nc_ultima > coalesce(fe2.g_aprobado, fe2.d_aprobado, '-infinity'::timestamptz), false)
            ) as j, fe2.f_em, fe2.clave
-      from fe2
+      from fe3 fe2
     union all
     select jsonb_build_object(
              'id', n.id, 'clave_fin', right(n.clave, 10), 'consecutivo', n.consecutivo, 'tipo', n.tipo,
@@ -581,14 +614,17 @@ begin
       from notas n
   ),
   -- estado de cada recepción
+  fe_clave as (select distinct on (clave) clave, id, estado from fe order by clave, id),
+  en_rev as (
+    select distinct c.document_id, c.idx from cand c join fe on fe.id = c.cid and fe.estado = 'para_revisar'
+  ),
   rec as (
     select d2.*, coalesce(fx.id, kx.id) as cid, coalesce(fx.estado, kx.estado) as estado_fe,
-           exists (select 1 from cand c join fe on fe.id = c.cid and fe.estado = 'para_revisar'
-                    where c.document_id = d2.document_id and c.idx = d2.idx) as en_revision
+           er.document_id is not null as en_revision
       from d2
       left join fe fx on fx.document_id = d2.document_id and fx.idx = d2.idx
-      left join lateral (select fe.id, fe.estado from fe where fe.clave = d2.clave and fx.id is null
-                          order by fe.id limit 1) kx on true
+      left join fe_clave kx on kx.clave = d2.clave and fx.id is null
+      left join en_rev er on er.document_id = d2.document_id and er.idx = d2.idx
      where p_location_id is null or d2.dl = p_location_id
   ),
   recj as (
@@ -609,7 +645,7 @@ begin
   select jsonb_build_object(
            'hoy', v_hoy,
            'rol', v_rol,
-           'avisos_locales', case when v_rol in ('owner', 'contador') then to_jsonb(array['*'])
+           'avisos_locales', case when v_todos then to_jsonb(array['*'])
                                   else coalesce((select jsonb_agg(a.location_id order by a.location_id) from public.compras_avisos_local a
                                                   where a.avisos_manager and public.puede_ver_local(a.location_id)), '[]'::jsonb) end,
            'comprobantes', coalesce((select jsonb_agg(j order by f_em desc, clave) from comp), '[]'::jsonb),
@@ -829,8 +865,8 @@ grant execute on function public.fe_reclasificar(uuid, text, text, text) to auth
 
 -- ── 12. Pago que agrupa varias facturas: confirmar / deshacer ────────────────────────────
 -- Valida en la base: el pago existe, no está rechazado y es de un local tuyo; cada factura es del mismo local, de un
--- emisor vinculado al proveedor del pago, sin otro grupo, y la SUMA (factura − NC + ND) calza con el pago dentro del
--- margen. NO toca el pago. → { resultado: 'confirmado', n, suma, diferencia }
+-- emisor vinculado al proveedor del pago, sin otro grupo ni pago por su foto, y la SUMA (factura − NC + ND) calza con
+-- el pago dentro del margen. NO toca el pago. → { resultado: 'confirmado', n, suma, diferencia }
 create function public.fe_pago_grupo_confirmar(p_movimiento uuid, p_comprobantes uuid[])
 returns jsonb
 language plpgsql
@@ -900,6 +936,12 @@ begin
   end if;
   if v_n <> 1 then
     raise exception 'fe_pago_grupo_confirmar: las facturas tienen que ser de una sola moneda' using errcode = '22023';
+  end if;
+  -- (verificador 30-nov) ninguna de esas facturas puede tener YA su pago por la foto de la Bandeja (pago_via =
+  -- 'recepcion'): lo dice el mismo cruce que ve la pantalla (fe_conciliacion, del local del pago), no solo la pantalla
+  if exists (select 1 from jsonb_array_elements(public.fe_conciliacion(v_m.location_id, 400) -> 'comprobantes') c
+              where (c ->> 'id')::uuid = any (v_ids) and c ->> 'pago_via' = 'recepcion') then
+    raise exception 'Alguna factura ya tiene su pago (por su foto de la Bandeja): no se puede agrupar en otro' using errcode = '22023';
   end if;
   v_pago := case when v_mon = 'CRC' then v_m.amount_crc when v_mon = 'USD' then v_m.amount_usd end;
   select greatest(abs(v_suma) * coalesce(g.margen_pct, 1) / 100, coalesce(g.margen_min, case when v_mon = 'CRC' then 100 else 1 end))

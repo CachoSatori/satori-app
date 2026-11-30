@@ -938,16 +938,18 @@ export default function VentasEnVivo({ metas }: Props) {
         </section>
 
         {/* ── Contra el histórico: el MISMO día de semana ──────────────────────
-            A-02: en servicio, las jornadas comparables se cortan a la MISMA hora de hoy
-            (`historico.aLaHora`). El cierre entero va en su renglón, sin delta. Mirando una
-            jornada cerrada, jornada completa contra jornada completa. */}
+            Ronda 3: sin % en servicio. Tras un cierre de caja sin mesas abiertas, las comparables
+            se cortan a la hora de ese cierre (`historico.aLaHora`); jornada cerrada, día completo.
+            El cierre entero va en su renglón, sin delta. */}
         <section className="apos-panel" data-testid="panel-comparativa">
           <div className="apos-panel-hd">
             <h3>Contexto de los {DIAS_SEMANA[dow]}</h3>
             <span className="apos-panel-sub">
-              {historico.aLaHora
-                ? `cobrado contra lo registrado los ${DIAS_SEMANA[dow]} anteriores hasta la misma hora`
-                : `jornada completa contra los ${DIAS_SEMANA[dow]} anteriores completos`}
+              {comparacion !== 'comparable'
+                ? `los ${DIAS_SEMANA[dow]} anteriores, como referencia`
+                : historico.aLaHora
+                  ? `cobrado contra lo registrado los ${DIAS_SEMANA[dow]} anteriores hasta el cierre de caja de las ${historico.aLaHora}`
+                  : `jornada completa contra los ${DIAS_SEMANA[dow]} anteriores completos`}
             </span>
           </div>
           <div className="apos-comp">

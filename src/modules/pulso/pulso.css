@@ -1,42 +1,69 @@
-/* ── Pulso (SPEC-feed-pulso §5.2–§5.6) · línea de los SOP, dentro de .est ─────────────────────────────── */
-.est.pulso { min-height: 100%; padding: var(--e-4) var(--e-4) var(--e-7); max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
+/* ── Pulso (SPEC-feed-pulso §5.2–§5.6; D2 del 29-nov: estilo Reels, vertical) · línea de los SOP, dentro de .est ──
 
-.pulso-cab { margin-bottom: var(--e-4); }
-.pulso-cab-fila { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--e-3); flex-wrap: wrap; }
+   La pantalla entera es una columna de alto fijo: cabecera arriba y, debajo, el «visor» que ocupa todo lo que queda.
+   Adentro, la pista se desplaza en VERTICAL con scroll-snap: cada tarjeta mide exactamente el alto del visor (una por
+   pantalla). Zonas seguras: abajo descuenta la barra de la app (--shell-barra-alto) y env(safe-area-inset-bottom);
+   arriba, env(safe-area-inset-top) por si algún día se usa viewport-fit=cover. Desde 1024 px no hay barra inferior. */
+.est.pulso {
+  --pulso-alto: calc(100vh - var(--shell-barra-alto) - env(safe-area-inset-bottom, 0px));
+  display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden;
+  height: var(--pulso-alto);
+  max-width: 720px; margin: 0 auto;
+  padding: max(var(--e-3), env(safe-area-inset-top, 0px)) var(--e-4) 0;
+}
+@supports (height: 100dvh) {
+  .est.pulso { --pulso-alto: calc(100dvh - var(--shell-barra-alto) - env(safe-area-inset-bottom, 0px)); }
+}
+@media (min-width: 1024px) {
+  .est.pulso { --pulso-alto: 100vh; }
+  @supports (height: 100dvh) { .est.pulso { --pulso-alto: 100dvh; } }
+}
+
+.pulso-cab { flex: none; margin-bottom: var(--e-2); }
+.pulso-cab-fila { display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); }
+.pulso-cab .est-titulo { margin: 0; }
+.pulso-local { display: flex; align-items: center; gap: var(--e-2); margin-top: var(--e-2); }
 .pulso-local select { min-height: 44px; padding: 0 var(--e-3); border: 1px solid var(--c-linea); border-radius: var(--radio); font: 400 15px var(--font-sans); }
-.pulso-fecha { display: flex; align-items: center; gap: var(--e-2); margin-top: var(--e-3); }
-.pulso-fecha-txt { margin: 0; flex: 1; min-width: 0; }
-.pulso-fecha-txt strong { display: block; font: 500 16px/1.3 var(--font-sans); }
+.pulso-fecha { display: flex; align-items: center; gap: var(--e-1); min-width: 0; }
+.pulso-fecha-txt { margin: 0; min-width: 0; text-align: center; }
+.pulso-fecha-txt strong { display: block; font: 500 15px/1.25 var(--font-sans); }
 .pulso-fecha-txt strong::first-letter { text-transform: uppercase; }
+.pulso-fecha-txt .est-nota { display: block; font-size: 12px; }
 .pulso-dia {
   width: 44px; height: 44px; flex: none; border: 1px solid var(--c-linea); border-radius: var(--radio);
   background: none; color: var(--c-tinta); font: 500 20px var(--font-sans); cursor: pointer;
 }
 .pulso-dia:disabled { opacity: 0.38; cursor: default; }
 .pulso-dia:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
+.pulso-fallidas { flex: none; margin: 0 0 var(--e-1); font: 400 13px var(--font-sans); color: var(--c-oro-texto); }
 
-/* Rayitas de avance: una por tarjeta. */
-.pulso-rayas { list-style: none; display: flex; gap: var(--e-1); padding: 0; margin: 0 0 var(--e-3); }
-.pulso-rayas li { flex: 1; height: 3px; background: var(--c-linea); border-radius: 2px; }
-.pulso-rayas li.activa { background: var(--c-tinta); }
-
-/* El carrusel: una tarjeta por pantalla, desplazamiento nativo con scroll-snap. 16 px libres en los bordes
-   para no pelear con el gesto de «atrás» del sistema. */
+/* El visor: todo el alto que queda. La pista adentro, con la columna de navegación al costado derecho. */
+.pulso-visor { position: relative; flex: 1 1 auto; min-height: 0; }
 .pulso-pista {
-  display: flex; gap: var(--e-4); overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth;
-  padding: 0 var(--e-4) var(--e-2); margin: 0 calc(-1 * var(--e-4)); scroll-padding: 0 var(--e-4);
-  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  position: relative; height: 100%; overflow-y: auto; overflow-x: hidden;
+  scroll-snap-type: y mandatory; scroll-behavior: smooth; overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
-.pulso-pista:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
+.pulso-pista:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: -2px; }
+
+/* Una tarjeta = una pantalla. 56 px libres a la derecha para la columna de navegación (48 px + aire). */
 .pulso-tarjeta, .pulso-fin {
-  flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always; box-sizing: border-box; min-width: 0;
+  height: 100%; box-sizing: border-box; min-width: 0;
+  scroll-snap-align: start; scroll-snap-stop: always;
 }
 .pulso-tarjeta {
-  display: flex; flex-direction: column; gap: var(--e-2);
-  background: var(--c-crema); border-top: 1px solid var(--c-oro); border-bottom: 1px solid var(--c-linea);
-  padding: var(--e-5) 0 var(--e-4);
+  display: flex; flex-direction: column;
+  background: var(--c-crema); border-top: 1px solid var(--c-oro);
+  padding: var(--e-4) 56px var(--e-3) 0;
 }
 .pulso-tarjeta.alerta { border-top: 2px solid var(--c-oro); }
+.pulso-cuerpo {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--e-2);
+}
+/* Centrado vertical que no corta: con texto agrandado el cuerpo se desplaza en vez de perder la parte de arriba. */
+.pulso-cuerpo > :first-child { margin-top: auto; }
+.pulso-cuerpo > :last-child  { margin-bottom: auto; }
 .pulso-cifra {
   display: block; font: 600 clamp(36px, 14vw, 56px)/1.05 var(--font-sans); font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em; overflow-wrap: anywhere; color: var(--c-tinta);
@@ -45,14 +72,38 @@
 .pulso-cambio[data-tono='musgo'] { color: var(--c-musgo); }
 .pulso-cambio[data-tono='laca']  { color: var(--c-laca); }
 .pulso-secundario { font: 400 13px/1.35 var(--font-sans); color: var(--c-gris); }
-.pulso-frase { margin: var(--e-2) 0 0; font: 400 15px/1.45 var(--font-sans); color: var(--c-tinta); }
+.pulso-frase { margin: var(--e-2) 0 0; font: 400 17px/1.45 var(--font-sans); color: var(--c-tinta); }
 .pulso-incompleto { font: 500 13px var(--font-sans); color: var(--c-oro-texto); }
-.pulso-pie { display: flex; align-items: center; gap: var(--e-4); flex-wrap: wrap; margin-top: auto; padding-top: var(--e-3); }
-.pulso-fin { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--e-2); padding: var(--e-6) 0; }
+.pulso-pie {
+  flex: none; display: flex; align-items: center; gap: var(--e-4); flex-wrap: wrap;
+  padding-top: var(--e-3); border-top: 1px solid var(--c-linea);
+}
+.pulso-fin {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--e-2);
+  padding: var(--e-4) 56px var(--e-4) 0;
+}
 .pulso-fin p, .pulso-vacio p { margin: 0; font: 400 15px var(--font-sans); }
 .pulso-vacio { padding: var(--e-5) 0; }
 
-.pulso-nav { display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); margin-top: var(--e-3); }
+/* Columna de navegación: flecha arriba, puntos (uno por tarjeta, discretos), flecha abajo. */
+.pulso-lado {
+  position: absolute; top: 50%; right: 0; transform: translateY(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: var(--e-2);
+}
+.pulso-flecha {
+  width: 48px; height: 48px; display: grid; place-items: center;
+  border: 1px solid var(--c-linea); border-radius: 50%; background: var(--c-fondo); color: var(--c-tinta); cursor: pointer;
+}
+.pulso-flecha:disabled { opacity: 0.3; cursor: default; }
+.pulso-flecha:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
+.pulso-puntos { list-style: none; display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; }
+.pulso-puntos li { width: 6px; height: 6px; border-radius: 50%; background: var(--c-linea); }
+.pulso-puntos li.activa { background: var(--c-tinta); height: 14px; border-radius: 3px; }
+.pulso-posicion {
+  position: absolute; right: 0; bottom: var(--e-3); width: 48px; margin: 0; text-align: center;
+  font: 500 12px var(--font-sans); color: var(--c-gris); font-variant-numeric: tabular-nums;
+}
+
 .pulso-acciones { display: flex; gap: var(--e-4); align-items: center; flex-wrap: wrap; }
 
 /* Cargando: la silueta de una tarjeta, sin girador. */
@@ -62,17 +113,6 @@
 .pulso-sil-cifra { width: 70%; height: 52px; }
 .pulso-sil-frase { width: 100%; height: 16px; }
 .pulso-sil-frase.corta { width: 60%; }
-
-/* Desde 700 px: grilla de dos o tres columnas, sin carrusel. */
-@media (min-width: 700px) {
-  .pulso-pista {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); overflow: visible;
-    scroll-snap-type: none; margin: 0; padding: 0;
-  }
-  .pulso-tarjeta { padding: var(--e-4); border: 1px solid var(--c-linea); border-top: 1px solid var(--c-oro); }
-  .pulso-fin { grid-column: 1 / -1; padding: var(--e-4) 0; }
-  .pulso-nav, .pulso-rayas { display: none; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .pulso-pista { scroll-behavior: auto; }

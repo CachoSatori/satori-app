@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 //
 // Pulso · pantalla (fase 1). Gerencia ve las tarjetas; el personal no entra (vuelve a «Inicio») aunque escriba la URL.
-// Estados: cargando, error total con «Reintentar», tarjeta que falló. La base está simulada. Datos ficticios.
+// Estados: cargando, error total con «Reintentar», tarjeta que falló. Feed vertical estilo Reels (29-nov): botones
+// «Tarjeta anterior / siguiente», teclado ↑ ↓ / Inicio / Fin, posición «N de M». La base está simulada. Datos ficticios.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -124,5 +125,50 @@ describe('Pulso · gerencia', () => {
     st.locales = [{ id: 'nosara', name: 'Local Dos' }, { id: 'santa-teresa', name: 'Local Ejemplo' }]
     abrir()
     await waitFor(() => expect((screen.getByLabelText('Local') as HTMLSelectElement).value).toBe('santa-teresa'))
+  })
+})
+
+describe('Pulso · feed vertical (29-nov: una tarjeta por pantalla, se pasa hacia arriba)', () => {
+  it('botones de 48 px «Tarjeta anterior / siguiente», puntos discretos y la posición «N de M»', async () => {
+    abrir()
+    const tarjetas = await screen.findAllByRole('article')
+    const n = tarjetas.length
+    const anterior = screen.getByRole('button', { name: 'Tarjeta anterior' }) as HTMLButtonElement
+    const siguiente = screen.getByRole('button', { name: 'Tarjeta siguiente' }) as HTMLButtonElement
+    expect(anterior.disabled).toBe(true)
+    expect(screen.getByText(`1 de ${n}`)).toBeTruthy()
+    expect(document.querySelectorAll('.pulso-puntos li')).toHaveLength(n)
+    fireEvent.click(siguiente)
+    expect(screen.getByText(`2 de ${n}`)).toBeTruthy()
+    expect(anterior.disabled).toBe(false)
+    expect(document.querySelectorAll('.pulso-puntos li')[1].className).toBe('activa')
+    fireEvent.click(anterior)
+    expect(screen.getByText(`1 de ${n}`)).toBeTruthy()
+  })
+  it('teclado en el feed: ↓ y ↑ pasan de a una, Fin va al cierre y Inicio a la primera; dentro de un botón, no', async () => {
+    abrir()
+    const n = (await screen.findAllByRole('article')).length
+    const feed = screen.getByRole('region', { name: 'Pulso del viernes 27 de noviembre' })
+    expect(feed.tabIndex).toBe(0)
+    fireEvent.keyDown(feed, { key: 'ArrowDown' })
+    fireEvent.keyDown(feed, { key: 'ArrowDown' })
+    expect(screen.getByText(`3 de ${n}`)).toBeTruthy()
+    fireEvent.keyDown(feed, { key: 'ArrowUp' })
+    expect(screen.getByText(`2 de ${n}`)).toBeTruthy()
+    fireEvent.keyDown(feed, { key: 'End' })
+    expect(screen.getByText('Fin')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Tarjeta siguiente' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(feed, { key: 'Home' })
+    expect(screen.getByText(`1 de ${n}`)).toBeTruthy()
+    // Una flecha con el foco en «Compartir» no mueve el feed.
+    fireEvent.keyDown(screen.getAllByRole('button', { name: 'Compartir esta tarjeta' })[0], { key: 'ArrowDown' })
+    expect(screen.getByText(`1 de ${n}`)).toBeTruthy()
+  })
+  it('cada tarjeta mantiene «Ver en Ventas» y «Compartir»', async () => {
+    abrir()
+    for (const t of await screen.findAllByRole('article')) {
+      expect(t.querySelector('a')?.textContent).toBe('Ver en Ventas')
+      expect(t.querySelector('button[aria-label="Compartir esta tarjeta"]')).toBeTruthy()
+    }
   })
 })

@@ -1,11 +1,12 @@
 // ── Pulso · la pantalla (SPEC-feed-pulso §5; fase 1 = gerencia) ────────────────────────────────────────────────────
 //
-// Una tarjeta por pantalla, que se pasa de costado (D2 = A) con `scroll-snap` (el desplazamiento nativo: lector de
-// pantalla y teclado andan sin trabajo extra). Botones «Anterior» / «Siguiente» de 48 px. Desde 700 px, grilla.
+// Estilo Reels (decisión del dueño del 29-nov, reemplaza D2): cada tarjeta ocupa la pantalla y se pasa en VERTICAL,
+// una por pantalla, con `scroll-snap` (el desplazamiento nativo, sin biblioteca). Indicador discreto al costado y
+// botones «Tarjeta anterior» / «Tarjeta siguiente» de 48 px; teclado con ↑ ↓. Igual en teléfono y computadora.
 // Las tarjetas se arman en el cliente al abrir (D: §6 opción A), con las funciones de Ventas v2: sin tabla nueva.
 // Defensa por URL: `PrivateRoute` en App.tsx con `ROLES_PULSO`, y además acá (un rol sin acceso vuelve a «Inicio»).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { todayCR } from '../../shared/utils'
@@ -13,6 +14,7 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { LOCAL_POR_DEFECTO } from '../ventas/ventasDiasDesdePos'
 import { getLocalesVentas, type LocalVentas } from '../ventas/resumenV2Datos'
 import { Aviso, Boton } from '../../shared/ui/estandar'
+import { IconChevronDown, IconChevronUp, PROPS_ICONO } from '../../shared/ui/iconos'
 import { armarPulso, fechaDelPulso, fechaEnPalabras, puedeVerPulso, type ResultadoPulso, type Tarjeta } from './pulso'
 import { cargarPulsoGerencia } from './pulsoDatos'
 import { compartirTarjeta } from './pulsoImagen'
@@ -90,24 +92,24 @@ function Pulso({ role }: { role: string }) {
       <header className="pulso-cab">
         <div className="pulso-cab-fila">
           <h1 className="est-titulo">Pulso</h1>
-          {lista.length > 1 && (
-            <label className="pulso-local">
-              <span className="est-etq">Local</span>
-              <select aria-label="Local" value={local} onChange={e => setElegido(e.target.value)}>
-                {lista.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
-              </select>
-            </label>
-          )}
+          <div className="pulso-fecha">
+            <button type="button" className="pulso-dia" aria-label="Pulso del día anterior" onClick={() => setD(d => sumarDias(d, -1))}>‹</button>
+            <p className="pulso-fecha-txt">
+              <strong>{fechaEnPalabras(D)}</strong>
+              <span className="est-nota">ventas del {fechaEnPalabras(N)}</span>
+            </p>
+            <button type="button" className="pulso-dia" aria-label="Pulso del día siguiente" disabled={D >= hoyPulso}
+              onClick={() => setD(d => (d < hoyPulso ? sumarDias(d, 1) : d))}>›</button>
+          </div>
         </div>
-        <div className="pulso-fecha">
-          <button type="button" className="pulso-dia" aria-label="Pulso del día anterior" onClick={() => setD(d => sumarDias(d, -1))}>‹</button>
-          <p className="pulso-fecha-txt">
-            <strong>{fechaEnPalabras(D)}</strong>
-            <span className="est-nota">con las ventas del {fechaEnPalabras(N)}</span>
-          </p>
-          <button type="button" className="pulso-dia" aria-label="Pulso del día siguiente" disabled={D >= hoyPulso}
-            onClick={() => setD(d => (d < hoyPulso ? sumarDias(d, 1) : d))}>›</button>
-        </div>
+        {lista.length > 1 && (
+          <label className="pulso-local">
+            <span className="est-etq">Local</span>
+            <select aria-label="Local" value={local} onChange={e => setElegido(e.target.value)}>
+              {lista.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
+            </select>
+          </label>
+        )}
         {D === hoyPulso && hoyPulso !== todayCR() && (
           <p className="est-nota">Todavía no son las 6:00: este es el Pulso de ayer.</p>
         )}
@@ -125,7 +127,7 @@ function Pulso({ role }: { role: string }) {
           </div>
         </div>
       )}
-      {estado?.tipo === 'listo' && <Feed r={estado.r} D={D} local={local} reintentar={reintentar} />}
+      {estado?.tipo === 'listo' && <Feed key={clave} r={estado.r} D={D} local={local} reintentar={reintentar} />}
     </div>
   )
 }
@@ -138,25 +140,49 @@ function Silueta() {
   )
 }
 
+/** Teclas que mueven el feed (además del gesto y de los botones). */
+const TECLAS_SIGUIENTE = new Set(['ArrowDown', 'PageDown', 'j'])
+const TECLAS_ANTERIOR = new Set(['ArrowUp', 'PageUp', 'k'])
+
+/**
+ * El feed estilo Reels (decisión del dueño, 29-nov, reemplaza D2): una tarjeta por pantalla que se pasa hacia ARRIBA,
+ * con `scroll-snap` vertical (el gesto nativo: sin biblioteca). Al costado, un indicador discreto (puntos) y los botones
+ * «Tarjeta anterior» / «Tarjeta siguiente» de 48 px. Teclado: ↑ ↓, Re Pág / Av Pág, Inicio y Fin. La última posición es
+ * «Eso es todo por hoy» (no es una tarjeta ni cuenta en el indicador).
+ */
 function Feed({ r, D, local, reintentar }: { r: ResultadoPulso; D: string; local: string; reintentar: () => void }) {
   const pista = useRef<HTMLDivElement>(null)
   const [actual, setActual] = useState(0)
   const total = r.tarjetas.length
 
   const ir = useCallback((i: number) => {
-    const el = pista.current
-    if (!el) return
     const destino = Math.max(0, Math.min(total, i))
-    const reducido = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    const hijo = el.children[destino] as HTMLElement | undefined
-    if (hijo && typeof el.scrollTo === 'function') el.scrollTo({ left: hijo.offsetLeft - el.offsetLeft, behavior: reducido ? 'auto' : 'smooth' })
+    const el = pista.current
+    const hijo = el?.children[destino] as HTMLElement | undefined
+    if (el && hijo && typeof el.scrollTo === 'function') {
+      const reducido = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      el.scrollTo({ top: hijo.offsetTop, behavior: reducido ? 'auto' : 'smooth' })
+    }
     setActual(destino)
   }, [total])
 
   const alDesplazar = () => {
     const el = pista.current
-    if (!el || el.clientWidth === 0) return
-    setActual(Math.round(el.scrollLeft / el.clientWidth))
+    if (!el || el.clientHeight === 0) return
+    setActual(Math.max(0, Math.min(total, Math.round(el.scrollTop / el.clientHeight))))
+  }
+
+  const alTeclear = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Solo cuando el foco está en el feed mismo: dentro de un botón o enlace de la tarjeta, las teclas son de ellos.
+    if (e.target !== e.currentTarget) return
+    let a: number | null = null
+    if (TECLAS_SIGUIENTE.has(e.key) || (e.key === ' ' && !e.shiftKey)) a = actual + 1
+    else if (TECLAS_ANTERIOR.has(e.key) || (e.key === ' ' && e.shiftKey)) a = actual - 1
+    else if (e.key === 'Home') a = 0
+    else if (e.key === 'End') a = total
+    if (a === null) return
+    e.preventDefault()
+    ir(a)
   }
 
   if (total === 0) {
@@ -168,30 +194,38 @@ function Feed({ r, D, local, reintentar }: { r: ResultadoPulso; D: string; local
     )
   }
 
+  const enFin = actual >= total
   return (
     <>
-      <ol className="pulso-rayas" aria-hidden="true">
-        {r.tarjetas.map((t, i) => <li key={t.id} className={i === actual ? 'activa' : undefined} />)}
-      </ol>
-      <div className="pulso-pista" ref={pista} role="region" aria-label={`Pulso del ${fechaEnPalabras(D)}`}
-        tabIndex={0} onScroll={alDesplazar}
-        onKeyDown={e => { if (e.key === 'ArrowRight') { e.preventDefault(); ir(actual + 1) } if (e.key === 'ArrowLeft') { e.preventDefault(); ir(actual - 1) } }}>
-        {r.tarjetas.map((t, i) => <TarjetaVista key={t.id} t={t} i={i} total={total} D={D} local={local} />)}
-        <div className="pulso-fin">
-          <p>Eso es todo por hoy.</p>
-          <Link className="est-btn texto" to="/ventas">Ver en Ventas</Link>
-        </div>
-      </div>
-      <div className="pulso-nav">
-        <Boton variante="secundario" onClick={() => ir(actual - 1)} disabled={actual <= 0}>Anterior</Boton>
-        <span className="est-nota" aria-live="polite">{Math.min(actual + 1, total)} de {total}</span>
-        <Boton variante="secundario" onClick={() => ir(actual + 1)} disabled={actual >= total}>Siguiente</Boton>
-      </div>
       {r.fallidas > 0 && (
-        <Aviso tipo="atencion" titulo={`No se ${r.fallidas === 1 ? 'pudo leer 1 tarjeta' : `pudieron leer ${r.fallidas} tarjetas`}.`}>
+        <p className="pulso-fallidas" role="status">
+          {r.fallidas === 1 ? 'No se pudo leer 1 tarjeta.' : `No se pudieron leer ${r.fallidas} tarjetas.`}{' '}
           <button type="button" className="est-btn texto" onClick={reintentar}>Reintentar</button>
-        </Aviso>
+        </p>
       )}
+      <div className="pulso-visor">
+        <div className="pulso-pista" ref={pista} role="region" aria-roledescription="feed"
+          aria-label={`Pulso del ${fechaEnPalabras(D)}`} tabIndex={0} onScroll={alDesplazar} onKeyDown={alTeclear}>
+          {r.tarjetas.map((t, i) => <TarjetaVista key={t.id} t={t} i={i} total={total} D={D} local={local} />)}
+          <div className="pulso-fin">
+            <p>Eso es todo por hoy.</p>
+            <Link className="est-btn texto" to="/ventas">Ver en Ventas</Link>
+            <button type="button" className="est-btn texto" onClick={() => ir(0)}>Volver a la primera</button>
+          </div>
+        </div>
+        <nav className="pulso-lado" aria-label="Mover entre tarjetas">
+          <button type="button" className="pulso-flecha" aria-label="Tarjeta anterior" disabled={actual <= 0} onClick={() => ir(actual - 1)}>
+            <IconChevronUp {...PROPS_ICONO} />
+          </button>
+          <ol className="pulso-puntos" aria-hidden="true">
+            {r.tarjetas.map((t, i) => <li key={t.id} className={i === actual ? 'activa' : undefined} />)}
+          </ol>
+          <button type="button" className="pulso-flecha" aria-label="Tarjeta siguiente" disabled={enFin} onClick={() => ir(actual + 1)}>
+            <IconChevronDown {...PROPS_ICONO} />
+          </button>
+        </nav>
+        <p className="pulso-posicion" aria-live="polite">{enFin ? 'Fin' : `${actual + 1} de ${total}`}</p>
+      </div>
     </>
   )
 }
@@ -209,13 +243,17 @@ function TarjetaVista({ t, i, total, D, local }: { t: Tarjeta; i: number; total:
   return (
     <article className={`pulso-tarjeta${t.id === 'G11' ? ' alerta' : ''}`} aria-label={`Tarjeta ${i + 1} de ${total}: ${t.etiqueta}`}
       data-tarjeta={t.id}>
-      <span className="est-etq">{t.etiqueta}</span>
-      <span className="pulso-cifra">{t.cifra}</span>
-      {t.nota && <span className="est-nota">{t.nota}</span>}
-      {t.cambio && <span className="pulso-cambio" data-tono={TONO[t.cambio.tono]}>{t.cambio.texto}</span>}
-      {t.secundario && <span className="pulso-secundario">{t.secundario}</span>}
-      <p className="pulso-frase">{t.frase}</p>
-      {t.incompleto && t.id !== 'G11' && <span className="pulso-incompleto">Dato incompleto</span>}
+      {/* El cuerpo se centra con margen automático (no con justify-content): si el texto agrandado no entra, se
+          desplaza dentro de la tarjeta en vez de cortarse arriba. */}
+      <div className="pulso-cuerpo">
+        <span className="est-etq">{t.etiqueta}</span>
+        <span className="pulso-cifra">{t.cifra}</span>
+        {t.nota && <span className="est-nota">{t.nota}</span>}
+        {t.cambio && <span className="pulso-cambio" data-tono={TONO[t.cambio.tono]}>{t.cambio.texto}</span>}
+        {t.secundario && <span className="pulso-secundario">{t.secundario}</span>}
+        <p className="pulso-frase">{t.frase}</p>
+        {t.incompleto && t.id !== 'G11' && <span className="pulso-incompleto">Dato incompleto</span>}
+      </div>
       <div className="pulso-pie">
         {destino && <Link className="est-btn texto" to={destino}>Ver en Ventas</Link>}
         {t.compartible && (

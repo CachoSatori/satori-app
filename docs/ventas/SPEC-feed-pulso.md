@@ -121,6 +121,10 @@ vivos: no se usa como fuente de tarjetas hasta que el P&L gerencial esté firmad
 
 ## 3. Orden y tope diario
 
+> **Cambiado por el dueño el 29-nov (§9, D2 y D3):** tope de **12** todos los días y orden «avisos y lo del día
+> primero; después semana, quincena y mes». Lo que sigue en esta sección es el diseño del 28-nov; donde no coincida,
+> manda §9.
+
 **Tope:** 6 tarjetas un día común; **8** los días con cierre de calendario (lunes, 1 y 16). No hay mínimo: si
 solo tres tarjetas dicen algo, salen tres. El aviso G11 no cuenta para el tope.
 
@@ -208,6 +212,11 @@ Un módulo propio, «Pulso» (`/pulso`), visible para todos los roles activos sa
 que le tocan a cada uno. Se suma a la lista de `src/shared/layout/modulos.ts`. Alternativas en la pregunta D1.
 
 ### 5.2 Pantalla y gesto
+
+> **Cambiado por el dueño el 29-nov (§9, D2):** estilo Reels. Cada tarjeta ocupa la pantalla y se pasa en
+> **vertical**, una por pantalla (`scroll-snap` vertical, sin biblioteca), con indicador discreto al costado, botones
+> arriba/abajo de 48 px, teclado ↑ ↓ y zonas seguras del teléfono. Igual en computadora (sin grilla). Lo que sigue es
+> el diseño del 28-nov.
 
 - **Una tarjeta por pantalla**, a lo ancho, que se pasa **de costado**. Con `scroll-snap` de CSS: el gesto es
   el desplazamiento nativo, sin biblioteca nueva, y lector de pantalla y teclado funcionan sin trabajo extra.
@@ -312,7 +321,7 @@ lo que tarda «Resumen».
 | Fase | Qué entra | Tarjetas | Necesita | ¿Firma? |
 |---|---|---|---|---|
 | **1 · MVP gerencia** | Módulo `/pulso`, carrusel, selección y tope, compartir como imagen, estados, guía SOP nueva | **G1, G2, G3, G4, G5** + el aviso G11 | Solo lo que existe (migs 190, 191, 198) | OK + validación física + verificador (pantalla nueva) |
-| **2 · Calendario y tiempos** | Tarjetas de lunes, de quincena y de mes; meta; tiempo en mesa | G6, G7, G8, G9, G10, G12, G13, G14, G15, G16, G17, G18, G19 | Solo lo que existe (mig 193 además) | OK + validación física |
+| **2 · Calendario y tiempos** | Tarjetas de lunes, de quincena y de mes; meta; tiempo en mesa. **29-nov:** G6–G10, G12, G13 y G16–G19 pasaron a la fase 1 (§9); quedan acá G14 (no va, decisión del dueño) y G15 | G6, G7, G8, G9, G10, G12, G13, G14, G15, G16, G17, G18, G19 | Solo lo que existe (mig 193 además) | OK + validación física |
 | **3 · Personal** | Pulso para el personal, con recorrido por rol en staging (`satori-verificar`) | P1 a P9 | Solo lo que existe (mig 194). P9 junto con la 2.4 de Ventas v2 | OK + validación física + verificador (privacidad) |
 | **4 · Lo que espera a otros** | G20 con la 3.4 de Ventas · P10 si se decide · G21 y avisos si se pasa a precálculo | G20, G21, P10 | **Dato nuevo** en cada caso | **Firma** en cada uno |
 | **5 · Finanzas** | Tarjetas mensuales de P&L | F1 a F4 | P&L gerencial (SPEC-compras §15), Planilla y la definición de D7 | **Firma** |
@@ -343,6 +352,14 @@ mutación: sacar el recorte «a la fecha» de G4 → cae la prueba.
 | D11 | «Lo más vendido»: cómo se cuenta | **A** por unidades, solo comida, con la bebida en la frase · **B** por venta en colones · **C** dos tarjetas, comida y bebida | **A** |
 
 **Decidido por el dueño (28-nov):** las once según la recomendación — D1 A (`/pulso`), D2 A, D3 A, D4 A, D5 B, D6 A, D7 A, D8 A, D9 A, D10 A, D11 A. La construcción de la fase 1 va con su OK aparte.
+
+**Cambiado por el dueño (29-nov, 00:40 CR), después de validar la fase 1 en staging:**
+
+| # | Antes | Ahora |
+|---|---|---|
+| D2 | A · de costado, una tarjeta por pantalla | **Vertical, pantalla completa, estilo Instagram/Reels:** cada tarjeta ocupa la pantalla y se desliza hacia arriba, una por pantalla, con `scroll-snap` vertical (sin biblioteca). Indicador de posición discreto, sin cortes a 390 px, zonas seguras del teléfono (notch y barra inferior), accesible con teclado y lector (↑ ↓ y botones «Tarjeta anterior / siguiente»). «Compartir» y «Ver en Ventas» siguen en cada tarjeta |
+| D3 | A · 6 un día común y 8 con cierre | **Hasta 12 por día**, con la misma regla de relevancia. Orden: aviso del PoS → ancla → alertas del día (G9) → lo del día por puntaje → cierres en orden fijo, semana (G13, G12) → quincena (G16) → mes (G17, G18, G19). G11 no cuenta para el tope |
+| Fases | Fase 1 = G1–G5 + G11 | **Pasan a la fase 1:** diarias G6 meta del mes, G7 tiempo en mesa, G8 hora pico, G9 mesas sin personas, G10 delivery · lunes G12 mejor día y G13 semana cerrada · días 1 y 16 G16 cierre de quincena (es el cierre que ya hacía G4 esos días: una sola tarjeta) · día 1 G17 mes cerrado, G18 la categoría que movió el mes y G19 bebidas por persona. **G14 no va.** G15 sigue en la fase 2 |
 
 Ninguna de estas preguntas lleva firma para contestarse; D4-B, D4-C y D8-B/C sí la llevan para construirse.
 

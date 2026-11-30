@@ -121,6 +121,10 @@ vivos: no se usa como fuente de tarjetas hasta que el P&L gerencial esté firmad
 
 ## 3. Orden y tope diario
 
+> **Cambiado por el dueño el 29-nov (§9, D2 y D3):** tope de **12** todos los días y orden «avisos y lo del día
+> primero; después semana, quincena y mes». Lo que sigue en esta sección es el diseño del 28-nov; donde no coincida,
+> manda §9.
+
 **Tope:** 6 tarjetas un día común; **8** los días con cierre de calendario (lunes, 1 y 16). No hay mínimo: si
 solo tres tarjetas dicen algo, salen tres. El aviso G11 no cuenta para el tope.
 
@@ -209,6 +213,13 @@ que le tocan a cada uno. Se suma a la lista de `src/shared/layout/modulos.ts`. A
 
 ### 5.2 Pantalla y gesto
 
+> **Cambiado otra vez el 30-nov (§9, v2):** post de Instagram en un feed libre, con foto, comentario y días hacia atrás.
+>
+> **Cambiado por el dueño el 29-nov (§9, D2):** estilo Reels. Cada tarjeta ocupa la pantalla y se pasa en
+> **vertical**, una por pantalla (`scroll-snap` vertical, sin biblioteca), con indicador discreto al costado, botones
+> arriba/abajo de 48 px, teclado ↑ ↓ y zonas seguras del teléfono. Igual en computadora (sin grilla). Lo que sigue es
+> el diseño del 28-nov.
+
 - **Una tarjeta por pantalla**, a lo ancho, que se pasa **de costado**. Con `scroll-snap` de CSS: el gesto es
   el desplazamiento nativo, sin biblioteca nueva, y lector de pantalla y teclado funcionan sin trabajo extra.
 - Arriba: «Pulso», la fecha en palabras («viernes 27 de noviembre»), el **local** (selector si hay más de uno)
@@ -277,7 +288,7 @@ queda chico en la cabecera, como marca; no habla.
 | Esquema | Ninguno | Tabla nueva, política por rol, tarea programada: **migración y firma** |
 | Privacidad | La de las funciones que ya existen; no hay copia de cifras por persona | Guarda filas por empleado con cifras personales: superficie nueva que hay que proteger y auditar |
 | Frescura | Siempre lo último; si se corrige una factura, la tarjeta cambia sola | Queda la foto de la madrugada; corregir obliga a regenerar |
-| Costo por apertura (gerencia, MVP) | 2 lecturas de `pos_ventas_resumen` (una ventana de unas 8 semanas, que cubre ayer, su base, la quincena, la quincena base y el respaldo del estimador; y unos días del año pasado) + 2 de `pos_ventas_productos` (ayer y su base). **4 pedidos, sin líneas crudas.** Es menos que abrir «Resumen» en «Mes» | 1 pedido |
+| Costo por apertura (gerencia, MVP) | 2 lecturas de `pos_ventas_resumen` (una ventana de unas 8 semanas, que cubre ayer, su base, la quincena, la quincena base y el respaldo del estimador; y unos días del año pasado) + 2 de `pos_ventas_productos` (ayer y su base). **4 pedidos, sin líneas crudas.** Es menos que abrir «Resumen» en «Mes». **Real con las tarjetas del 29-nov (medido en el código, `pulsoDatos.ts`):** ≈ 10 a 14 pedidos en paralelo y sin repetidos — 190 y mesas internas de la 193 (uno de cada uno por tramo: 2 a 3 tramos), 198 (2; 4 el día 1), tiempos de la 193 (2), metas (1, solo el local principal) y latido (1); sin los nombres de los saloneros. Bajarlo de ahí pide juntar todo en una sola función o en una tabla del día: es el precálculo (B), con migración y firma | 1 pedido |
 | Costo por apertura (personal) | Lo mismo que abrir «Mi Rendimiento» en «Semana» | 1 pedido |
 | Costo de construir | 2 a 3 PRs chicos de pantalla | Lo de A, más migración, tarea, monitoreo y vuelta atrás |
 | Avisar «ya está tu Pulso» (push, WhatsApp, correo) | No puede | Puede |
@@ -312,7 +323,7 @@ lo que tarda «Resumen».
 | Fase | Qué entra | Tarjetas | Necesita | ¿Firma? |
 |---|---|---|---|---|
 | **1 · MVP gerencia** | Módulo `/pulso`, carrusel, selección y tope, compartir como imagen, estados, guía SOP nueva | **G1, G2, G3, G4, G5** + el aviso G11 | Solo lo que existe (migs 190, 191, 198) | OK + validación física + verificador (pantalla nueva) |
-| **2 · Calendario y tiempos** | Tarjetas de lunes, de quincena y de mes; meta; tiempo en mesa | G6, G7, G8, G9, G10, G12, G13, G14, G15, G16, G17, G18, G19 | Solo lo que existe (mig 193 además) | OK + validación física |
+| **2 · Calendario y tiempos** | Tarjetas de lunes, de quincena y de mes; meta; tiempo en mesa. **29-nov:** G6–G10, G12, G13 y G16–G19 pasaron a la fase 1 (§9); quedan acá G14 (no va, decisión del dueño) y G15 | G6, G7, G8, G9, G10, G12, G13, G14, G15, G16, G17, G18, G19 | Solo lo que existe (mig 193 además) | OK + validación física |
 | **3 · Personal** | Pulso para el personal, con recorrido por rol en staging (`satori-verificar`) | P1 a P9 | Solo lo que existe (mig 194). P9 junto con la 2.4 de Ventas v2 | OK + validación física + verificador (privacidad) |
 | **4 · Lo que espera a otros** | G20 con la 3.4 de Ventas · P10 si se decide · G21 y avisos si se pasa a precálculo | G20, G21, P10 | **Dato nuevo** en cada caso | **Firma** en cada uno |
 | **5 · Finanzas** | Tarjetas mensuales de P&L | F1 a F4 | P&L gerencial (SPEC-compras §15), Planilla y la definición de D7 | **Firma** |
@@ -323,7 +334,7 @@ si el dueño prefiere que el personal lo tenga antes, se invierten.
 **Aceptación del MVP (para el PR de construcción):** para una fecha y un local, las cifras de G1 a G4 son las
 de «Resumen» con período «Ayer» y «Quincena», y la de G5 la de «Productos» con «Ayer» (prueba de paridad) ·
 misma entrada, mismo feed · nunca más de 6 u 8 · reloj fijo de noche en CR (23:30 CR) · un rol P no recibe
-ninguna tarjeta G · la imagen no se corta a 390 px · 4 pedidos o menos al abrir · ningún sagrado tocado ·
+ninguna tarjeta G · la imagen no se corta a 390 px · ~~4 pedidos o menos al abrir~~ ≈ 10 a 14 en paralelo con las tarjetas del 29-nov (§6; menos pide precálculo) · ningún sagrado tocado ·
 mutación: sacar el recorte «a la fecha» de G4 → cae la prueba.
 
 ## 9. Preguntas abiertas para el dueño
@@ -343,6 +354,29 @@ mutación: sacar el recorte «a la fecha» de G4 → cae la prueba.
 | D11 | «Lo más vendido»: cómo se cuenta | **A** por unidades, solo comida, con la bebida en la frase · **B** por venta en colones · **C** dos tarjetas, comida y bebida | **A** |
 
 **Decidido por el dueño (28-nov):** las once según la recomendación — D1 A (`/pulso`), D2 A, D3 A, D4 A, D5 B, D6 A, D7 A, D8 A, D9 A, D10 A, D11 A. La construcción de la fase 1 va con su OK aparte.
+
+**Cambiado por el dueño (29-nov, 00:40 CR), después de validar la fase 1 en staging:**
+
+| # | Antes | Ahora |
+|---|---|---|
+| D2 | A · de costado, una tarjeta por pantalla | **Vertical, pantalla completa, estilo Instagram/Reels:** cada tarjeta ocupa la pantalla y se desliza hacia arriba, una por pantalla, con `scroll-snap` vertical (sin biblioteca). Indicador de posición discreto, sin cortes a 390 px, zonas seguras del teléfono (notch y barra inferior), accesible con teclado y lector (↑ ↓ y botones «Tarjeta anterior / siguiente»). «Compartir» y «Ver en Ventas» siguen en cada tarjeta |
+| D3 | A · 6 un día común y 8 con cierre | **Hasta 12 por día**, con la misma regla de relevancia. Orden: aviso del PoS → ancla → alertas del día (G9) → lo del día por puntaje → cierres en orden fijo, semana (G13, G12) → quincena (G16) → mes (G17, G18, G19). G11 no cuenta para el tope |
+| Fases | Fase 1 = G1–G5 + G11 | **Pasan a la fase 1:** diarias G6 meta del mes, G7 tiempo en mesa, G8 hora pico, G9 mesas sin personas, G10 delivery · lunes G12 mejor día y G13 semana cerrada · días 1 y 16 G16 cierre de quincena (es el cierre que ya hacía G4 esos días: una sola tarjeta) · día 1 G17 mes cerrado, G18 la categoría que movió el mes y G19 bebidas por persona. **G14 no va.** G15 sigue en la fase 2 |
+
+**Cambiado por el dueño (30-nov, 08:29 y 08:36 CR), después de validar en el teléfono («está muy bien»), antes del
+merge — v2:**
+
+| Tema | Antes (29-nov) | Ahora (30-nov) |
+|---|---|---|
+| Formato | Una tarjeta por pantalla, estilo Reels, con scroll-snap | **Post de Instagram, uno por tarjeta**, en un feed que se baja libre (sin snap). Cabecera: la **fecha del dato**; a la derecha, chicos, «Ventas» (Ver en Ventas) y «Compartir». Imagen **cuadrada** con una **foto de fondo** y la tarjeta de información encima (número grande y comparación), legible sobre cualquier foto (panel crema + velo). Debajo, el **comentario**: la frase y 2–3 líneas de **contexto** |
+| Contexto | — | Plantillas por tarjeta, **sin IA**, con datos que ya se leen (sin pedido nuevo): G1 el mismo día de semana de las últimas 8 semanas y el promedio por día del mes · G2 mesas y personas por mesa · G3 venta de salón y personas (estimadas) · G4 días abiertos y venta por día contra la quincena anterior · G16/G17 días abiertos y el mejor día · G5 cuánto suman los tres primeros · G6 lo que hace falta por día · G7 mesas medidas y qué mide · G8 la hora que siguió al pico · G9 cómo se estima · G10 el delivery de la base y el resto de ayer · G12 parte del mejor día · G13 promedio por día contra la anterior · G18 el mix · G19 bebidas y personas · G0, G11 qué hacer |
+| Días | «‹ ›» para otro día | Al terminar un día **sigue el anterior** (separador con la fecha), leído **recién al llegar**, hasta **30 días** atrás |
+| Dónde | `/pulso` dentro del layout de la app | `/pulso` como **experiencia propia**: sin el menú ni el layout de módulos, con la misma sesión y los mismos roles (owner, manager, contador) y «Volver a la app». «Ver en Ventas» abre Ventas con el período del dato |
+| Fotos | — | **Set fijo** dentro de la app (`src/modules/pulso/fotos/`), elegido al azar de forma **estable** por fecha + tarjeta. El dueño revisa una carpeta curada de ~28 fotos de platos y cócteles (sin personas) y entran como archivos (~1080 px, ≤ 200 KB). Sin fotos: fondo de la paleta de los SOP. **Descartado (08:36):** Drive en vivo con una Edge y cuenta de servicio |
+
+Se mantienen: las mismas tarjetas, el tope de 12 por día y el orden, privacidad, multi-local, hora CR, accesibilidad
+(patrón ARIA «feed»), sin esquema y sagrados intactos. Pedidos: los de §6 **por cada día** que se baja (el día de hoy al
+abrir; los anteriores solo al llegar).
 
 Ninguna de estas preguntas lleva firma para contestarse; D4-B, D4-C y D8-B/C sí la llevan para construirse.
 

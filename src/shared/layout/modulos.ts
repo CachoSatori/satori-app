@@ -8,6 +8,7 @@
 // Si se cambia un `roles` acá, se cambia también lo que ve la grilla, y el test lo marca.
 import type { UserRole } from '../types/database'
 import { entradasVisibles } from '../../modules/ventas/ventasTabs'
+import { ROLES_PULSO } from '../../modules/pulso/rolesPulso'
 
 export type Grupo = 'operacion' | 'ventas' | 'equipo' | 'gestion' | 'ajustes'
 
@@ -58,6 +59,12 @@ export const MODULES: Module[] = [
     id: 'tips', path: '/propinas', label: 'Propinas', kanji: '心',
     description: 'Pool del turno', ready: true,
     roles: ['owner', 'manager', 'cajero', 'contador'], grupo: 'operacion',
+  },
+  {
+    // Pulso · fase 1 (SPEC-feed-pulso, D1 = A): módulo propio, solo gerencia (los roles de «Resumen» de Ventas v2).
+    id: 'pulso', path: '/pulso', label: 'Pulso', kanji: '脈',
+    description: 'Las tarjetas de la mañana', ready: true,
+    roles: [...ROLES_PULSO], grupo: 'ventas',
   },
   {
     id: 'dashboard', path: '/ventas', label: 'Ventas', kanji: '売',
@@ -121,7 +128,7 @@ export const GRUPOS: { id: Grupo; label: string }[] = [
 /** Orden dentro de cada grupo (por id de módulo). */
 const ORDEN_EN_GRUPO: Record<Grupo, string[]> = {
   operacion: ['cash', 'tips', 'club'],
-  ventas:    ['dashboard'],
+  ventas:    ['pulso', 'dashboard'],
   equipo:    ['mi-rendimiento', 'sops'],
   gestion:   ['resumen', 'semana', 'reporte-mensual', 'finanzas', 'inventario', 'clientes'],
   ajustes:   ['admin', 'prueba'],
@@ -190,7 +197,7 @@ function itemDe(m: Module): ItemMenu {
 const PRIORIDAD_BARRA = [
   'cash', 'tips', 'dashboard', 'club', 'mi-rendimiento',
   'resumen', 'sops', 'inventario', 'finanzas', 'clientes', 'semana', 'reporte-mensual',
-  'admin', 'prueba',
+  'pulso', 'admin', 'prueba',
 ]
 
 export const MAX_BOTONES_BARRA = 5

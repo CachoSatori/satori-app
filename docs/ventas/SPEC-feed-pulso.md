@@ -213,6 +213,8 @@ que le tocan a cada uno. Se suma a la lista de `src/shared/layout/modulos.ts`. A
 
 ### 5.2 Pantalla y gesto
 
+> **Cambiado otra vez el 30-nov (§9, v2):** post de Instagram en un feed libre, con foto, comentario y días hacia atrás.
+>
 > **Cambiado por el dueño el 29-nov (§9, D2):** estilo Reels. Cada tarjeta ocupa la pantalla y se pasa en
 > **vertical**, una por pantalla (`scroll-snap` vertical, sin biblioteca), con indicador discreto al costado, botones
 > arriba/abajo de 48 px, teclado ↑ ↓ y zonas seguras del teléfono. Igual en computadora (sin grilla). Lo que sigue es
@@ -360,6 +362,21 @@ mutación: sacar el recorte «a la fecha» de G4 → cae la prueba.
 | D2 | A · de costado, una tarjeta por pantalla | **Vertical, pantalla completa, estilo Instagram/Reels:** cada tarjeta ocupa la pantalla y se desliza hacia arriba, una por pantalla, con `scroll-snap` vertical (sin biblioteca). Indicador de posición discreto, sin cortes a 390 px, zonas seguras del teléfono (notch y barra inferior), accesible con teclado y lector (↑ ↓ y botones «Tarjeta anterior / siguiente»). «Compartir» y «Ver en Ventas» siguen en cada tarjeta |
 | D3 | A · 6 un día común y 8 con cierre | **Hasta 12 por día**, con la misma regla de relevancia. Orden: aviso del PoS → ancla → alertas del día (G9) → lo del día por puntaje → cierres en orden fijo, semana (G13, G12) → quincena (G16) → mes (G17, G18, G19). G11 no cuenta para el tope |
 | Fases | Fase 1 = G1–G5 + G11 | **Pasan a la fase 1:** diarias G6 meta del mes, G7 tiempo en mesa, G8 hora pico, G9 mesas sin personas, G10 delivery · lunes G12 mejor día y G13 semana cerrada · días 1 y 16 G16 cierre de quincena (es el cierre que ya hacía G4 esos días: una sola tarjeta) · día 1 G17 mes cerrado, G18 la categoría que movió el mes y G19 bebidas por persona. **G14 no va.** G15 sigue en la fase 2 |
+
+**Cambiado por el dueño (30-nov, 08:29 y 08:36 CR), después de validar en el teléfono («está muy bien»), antes del
+merge — v2:**
+
+| Tema | Antes (29-nov) | Ahora (30-nov) |
+|---|---|---|
+| Formato | Una tarjeta por pantalla, estilo Reels, con scroll-snap | **Post de Instagram, uno por tarjeta**, en un feed que se baja libre (sin snap). Cabecera: la **fecha del dato**; a la derecha, chicos, «Ventas» (Ver en Ventas) y «Compartir». Imagen **cuadrada** con una **foto de fondo** y la tarjeta de información encima (número grande y comparación), legible sobre cualquier foto (panel crema + velo). Debajo, el **comentario**: la frase y 2–3 líneas de **contexto** |
+| Contexto | — | Plantillas por tarjeta, **sin IA**, con datos que ya se leen (sin pedido nuevo): G1 el mismo día de semana de las últimas 8 semanas y el promedio por día del mes · G2 mesas y personas por mesa · G3 venta de salón y personas (estimadas) · G4 días abiertos y venta por día contra la quincena anterior · G16/G17 días abiertos y el mejor día · G5 cuánto suman los tres primeros · G6 lo que hace falta por día · G7 mesas medidas y qué mide · G8 la hora que siguió al pico · G9 cómo se estima · G10 el delivery de la base y el resto de ayer · G12 parte del mejor día · G13 promedio por día contra la anterior · G18 el mix · G19 bebidas y personas · G0, G11 qué hacer |
+| Días | «‹ ›» para otro día | Al terminar un día **sigue el anterior** (separador con la fecha), leído **recién al llegar**, hasta **30 días** atrás |
+| Dónde | `/pulso` dentro del layout de la app | `/pulso` como **experiencia propia**: sin el menú ni el layout de módulos, con la misma sesión y los mismos roles (owner, manager, contador) y «Volver a la app». «Ver en Ventas» abre Ventas con el período del dato |
+| Fotos | — | **Set fijo** dentro de la app (`src/modules/pulso/fotos/`), elegido al azar de forma **estable** por fecha + tarjeta. El dueño revisa una carpeta curada de ~28 fotos de platos y cócteles (sin personas) y entran como archivos (~1080 px, ≤ 200 KB). Sin fotos: fondo de la paleta de los SOP. **Descartado (08:36):** Drive en vivo con una Edge y cuenta de servicio |
+
+Se mantienen: las mismas tarjetas, el tope de 12 por día y el orden, privacidad, multi-local, hora CR, accesibilidad
+(patrón ARIA «feed»), sin esquema y sagrados intactos. Pedidos: los de §6 **por cada día** que se baja (el día de hoy al
+abrir; los anteriores solo al llegar).
 
 Ninguna de estas preguntas lleva firma para contestarse; D4-B, D4-C y D8-B/C sí la llevan para construirse.
 

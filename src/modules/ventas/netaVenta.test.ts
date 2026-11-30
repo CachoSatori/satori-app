@@ -132,7 +132,7 @@ describe('armarDia — la neta del día sale de las líneas; el valor servido qu
 
   it('«En vivo»: los turnos y el ritmo por hora suman la MISMA neta que el día', () => {
     const snap = armarSnapshot({
-      local: 'santa-teresa', fecha: '2026-10-02', tickets: T, lineas: L, neto4Sem: {},
+      local: 'santa-teresa', fecha: '2026-10-02', tickets: T, lineas: L, comparables: [],
       ahora: new Date('2026-10-03T01:00:00Z'), enServicio: false, nombres: NOMBRES,
     })
     const neta = netaDia(snap.dia)

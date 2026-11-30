@@ -2,7 +2,7 @@ import type { CajeroDay, CrudoCts, DiaData, ProductMap, SaloneroDay } from '../.
 import {
   businessDateDe, getLineasDeTickets, getMesasAbiertas, getTicketsDeJornadas,
   getPedidosCerradosJornada, getSaloneroNombres, getTicketsJornada, getUltimoPollPoS,
-  HORA_CORTE_JORNADA, type LatidoPoS, type LineaNdfRow, type MesaAbiertaRow,
+  HORA_CORTE_JORNADA, ventanaJornada, type LatidoPoS, type LineaNdfRow, type MesaAbiertaRow,
   type TicketComparable, type TicketNdfConId, type TicketVentaRow,
 } from '../../shared/api/posNdf'
 import {
@@ -1007,6 +1007,121 @@ export function compararContra(netoPorJornada: Record<string, number>, comparabl
   }
 }
 
+// ── Comparativa A LA MISMA HORA (Fase A, A-02) ─────────────────────────────────────────────
+//
+// Antes se comparaba lo cobrado HASTA AHORA contra la neta del día ENTERO de las jornadas
+// comparables: a las 15:00 «semana pasada» ya traía la cena, y la pantalla decía que siempre
+// íbamos mal. Ahora cada jornada comparable se corta en el MISMO punto de su jornada (07:00 CR
+// + lo que va de la de hoy) y el cierre entero viaja aparte, rotulado como cierre.
+//
+// Se guardan las FACTURAS (jornada, instante, neta) y no el total: el corte cambia con cada
+// refresco, pero las facturas de jornadas cerradas no. Misma lectura de siempre (A5), una vez.
+
+/** Una factura de una jornada comparable: a qué jornada cae, cuándo se registró y su neta. */
+export interface FilaComparable {
+  jornada:  string
+  /** `fecha_registra` en ms. El mismo sello que usa el ritmo por hora. */
+  instante: number
+  neta:     number
+}
+
+/** Las facturas de las jornadas pedidas, con la MISMA neta por ticket que `netaPorJornada`. */
+export function filasComparables(
+  tickets: readonly TicketComparable[],
+  lineas: readonly LineaNdfRow[],
+  fechas: readonly string[],
+): FilaComparable[] {
+  const netas = netaPorTicket(tickets, lineas)
+  const pedidas = new Set(fechas)
+  const out: FilaComparable[] = []
+  for (const t of tickets) {
+    const j = businessDateDe(t.fecha_registra)
+    const instante = Date.parse(t.fecha_registra)
+    if (!pedidas.has(j) || !Number.isFinite(instante)) continue
+    out.push({ jornada: j, instante, neta: netas.get(t.id) ?? 0 })
+  }
+  return out
+}
+
+/** Instante (ms) en que arranca una jornada: las 07:00 CR de su fecha. */
+export function inicioJornadaMs(fecha: string): number {
+  return Date.parse(ventanaJornada(fecha).desde)
+}
+
+/**
+ * Cuánto va de la jornada `fecha` en el instante `ahora`, en ms. `null` cuando `ahora` no cae
+ * dentro de la jornada (antes de que abra o cuando ya terminó): ahí no hay «misma hora» y la
+ * comparación es de jornada completa.
+ */
+export function transcurridoDeJornada(fecha: string, ahora: Date): number | null {
+  const desde = inicioJornadaMs(fecha)
+  const t = ahora.getTime() - desde
+  if (!Number.isFinite(t) || t < 0 || t >= 24 * 3_600_000) return null
+  return t
+}
+
+/** 'HH:MM' de hora CR del corte. Es el rótulo «a las …» de la comparativa. */
+export function horaDelCorte(fecha: string, transcurrido: number): string {
+  const d = new Date(inicioJornadaMs(fecha) + transcurrido - 6 * 3_600_000)
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * La comparativa contra las jornadas comparables, cortada en `transcurrido` ms desde las 07:00
+ * CR de cada una. `transcurrido = null` → jornada completa (se está mirando un día cerrado).
+ *
+ * El promedio cuenta los días que EXISTIERON por su CIERRE, no por lo acumulado al corte: un
+ * jueves que abrió a las 17:00 no deja de existir porque a las 15:00 todavía no había vendido, y
+ * sacarlo del promedio lo inflaría.
+ */
+export function compararAMismaHora(
+  filas: readonly FilaComparable[],
+  comparables: readonly string[],
+  transcurrido: number | null,
+  fechaHoy?: string,
+): ComparativaHistorico {
+  const cierre: Record<string, number> = {}
+  const acum:   Record<string, number> = {}
+  for (const f of comparables) { cierre[f] = 0; acum[f] = 0 }
+  for (const r of filas) {
+    if (!(r.jornada in cierre)) continue
+    cierre[r.jornada] += r.neta
+    if (transcurrido === null || r.instante < inicioJornadaMs(r.jornada) + transcurrido) {
+      acum[r.jornada] += r.neta
+    }
+  }
+  const deCierre = compararContra(cierre, [...comparables])
+  const existieron = comparables.filter(f => cierre[f] > 0)
+  return {
+    mismoDiaSemanaPasada: Math.round(acum[comparables[0]] ?? 0),
+    promedio4Semanas: existieron.length
+      ? Math.round(existieron.reduce((s, f) => s + acum[f], 0) / existieron.length)
+      : 0,
+    cierreSemanaPasada:     deCierre.mismoDiaSemanaPasada,
+    cierrePromedio4Semanas: deCierre.promedio4Semanas,
+    aLaHora: transcurrido === null || !fechaHoy ? null : horaDelCorte(fechaHoy, transcurrido),
+  }
+}
+
+/**
+ * «Abierto ≈»: la Σ del ESTIMADO por catálogo de las mesas abiertas que traen total. No es
+ * venta y nunca se suma a «Cobrado» ni a «En curso». Las mesas arrastradas de una jornada
+ * anterior no suman (lo más probable es que ya se hayan cobrado o sean basura del puente): se
+ * cuentan aparte para que la pantalla lo diga.
+ */
+export function resumirAbiertoEstimado(detalle: readonly MesaAbiertaDetalle[]): {
+  monto: number; mesasConTotal: number; mesasSinTotal: number; deJornadaAnterior: number
+} {
+  let monto = 0, mesasConTotal = 0, mesasSinTotal = 0, deJornadaAnterior = 0
+  for (const m of detalle) {
+    if (m.deJornadaAnterior) { deJornadaAnterior += 1; continue }
+    if (m.montoEstimado === null || !Number.isFinite(m.montoEstimado)) { mesasSinTotal += 1; continue }
+    monto += m.montoEstimado
+    mesasConTotal += 1
+  }
+  return { monto: Math.round(monto), mesasConTotal, mesasSinTotal, deJornadaAnterior }
+}
+
 // ── El snapshot completo ───────────────────────────────────────────────────────────────────
 
 export interface EntradaSnapshot {
@@ -1014,7 +1129,8 @@ export interface EntradaSnapshot {
   fecha:      string
   tickets:    TicketNdfConId[]
   lineas:     LineaNdfRow[]
-  neto4Sem:   Record<string, number>
+  /** Facturas de las 4 jornadas comparables (`filasComparables`). */
+  comparables: FilaComparable[]
   ahora:      Date
   enServicio: boolean
   /** `pos_login` → nombre del empleado. Sin él, los saloneros salen por número. */
@@ -1024,11 +1140,13 @@ export interface EntradaSnapshot {
 /** PURO: todo lo de arriba junto. Se prueba sin Supabase. */
 export function armarSnapshot(e: EntradaSnapshot): SnapshotEnVivo {
   const armado = armarDia(e.fecha, e.tickets, e.lineas, e.ahora.toISOString(), e.nombres ?? {})
-  const neto = Object.values(armado.dia.saloneros).reduce((s, v) => s + v.total, 0)
   // La MISMA neta por ticket que usó `armarDia`, para que turnos y ritmo sumen lo del total.
   const netas = netaPorTicket(e.tickets, e.lineas)
   const netoDe = (t: TicketNdfConId): number => netas.get(t.id) ?? 0
   const comparables = jornadasComparables(e.fecha)
+  // En servicio, la comparativa se corta a la MISMA hora de la jornada; mirando un día cerrado,
+  // jornada completa contra jornada completa.
+  const transcurrido = e.enServicio ? transcurridoDeJornada(e.fecha, e.ahora) : null
 
   return {
     local: e.local,
@@ -1038,9 +1156,9 @@ export function armarSnapshot(e: EntradaSnapshot): SnapshotEnVivo {
     dia: armado.dia,
     pm: armado.pm,
     porHora: ritmoPorHora(e.tickets, netoDe),
-    // La proyección no es un dato del PoS: con el servicio terminado no se proyecta nada.
-    proyeccionCierre: neto,
-    historico: compararContra(e.neto4Sem, comparables),
+    // Sin proyección de cierre (Fase A, A-01): antes acá iba el NETO COBRADO con el rótulo de
+    // proyección. La proyección real es una fase posterior y llevará su propio nombre.
+    historico: compararAMismaHora(e.comparables, comparables, transcurrido, e.fecha),
     calidadPax: calidadPaxPorSalonero(e.tickets, e.nombres ?? {}),
 
     // Extras del feed real (campos opcionales del contrato).
@@ -1127,7 +1245,7 @@ export function esJornadaEnCurso(fecha: string, ahora: Date = new Date()): boole
 // se guardan en memoria. Mismas funciones, mismos parámetros, misma cuenta: cambia solo CUÁNDO.
 // Un error no se guarda: el próximo refresco lo vuelve a pedir.
 
-const cacheNeto4Sem = new Map<string, Promise<Record<string, number>>>()
+const cacheComparables = new Map<string, Promise<FilaComparable[]>>()
 const cacheNombres  = new Map<string, Promise<Awaited<ReturnType<typeof getSaloneroNombres>>>>()
 
 function unaVez<T>(cache: Map<string, Promise<T>>, clave: string, pedir: () => Promise<T>): Promise<T> {
@@ -1139,12 +1257,12 @@ function unaVez<T>(cache: Map<string, Promise<T>>, clave: string, pedir: () => P
   return p
 }
 
-function neto4SemDe(local: LocalId, jornada: string): Promise<Record<string, number>> {
-  return unaVez(cacheNeto4Sem, `${local}|${jornada}`, async () => {
+function comparablesDe(local: LocalId, jornada: string): Promise<FilaComparable[]> {
+  return unaVez(cacheComparables, `${local}|${jornada}`, async () => {
     const comparables = jornadasComparables(jornada)
     const ticketsComparables = await getTicketsDeJornadas(local, comparables)
     const lineasComparables  = await getLineasDeTickets(ticketsComparables.map(t => t.id))
-    return netaPorJornada(ticketsComparables, lineasComparables, comparables)
+    return filasComparables(ticketsComparables, lineasComparables, comparables)
   })
 }
 
@@ -1154,7 +1272,7 @@ function nombresDeJornada(jornada: string) {
 
 /** Solo para tests: vacía lo guardado en memoria. */
 export function olvidarCacheEnVivo(): void {
-  cacheNeto4Sem.clear()
+  cacheComparables.clear()
   cacheNombres.clear()
 }
 
@@ -1187,7 +1305,7 @@ export async function getSnapshotEnVivo(local: LocalId, fecha?: string): Promise
   const nombres = await nombresDeJornada(jornada)
   // La comparativa en la MISMA neta que el día: facturas de las 4 jornadas + sus líneas.
   // Son jornadas cerradas: se piden UNA vez por jornada mirada (A5), no en cada refresco.
-  const neto4Sem = await neto4SemDe(local, jornada)
+  const filasComp = await comparablesDe(local, jornada)
   // El snapshot de mesas abiertas es de AHORA: mirando un día viejo no significa nada.
   const crudas = enCurso ? await getMesasAbiertas(local) : []
   // La llave de exclusión y el latido del agente solo se piden cuando hay algo en vivo que mirar.
@@ -1209,7 +1327,7 @@ export async function getSnapshotEnVivo(local: LocalId, fecha?: string): Promise
   const detalle = enCurso ? detallarMesasAbiertas(abiertas, nombres, confiable, jornada) : undefined
 
   const snap = armarSnapshot({
-    local, fecha: jornada, tickets, lineas, neto4Sem, ahora, enServicio: enCurso, nombres,
+    local, fecha: jornada, tickets, lineas, comparables: filasComp, ahora, enServicio: enCurso, nombres,
   })
   return {
     ...snap,
@@ -1217,6 +1335,8 @@ export async function getSnapshotEnVivo(local: LocalId, fecha?: string): Promise
     paxAbierto:    enCurso ? abiertas.reduce((s, m) => s + n(m.pax), 0) : undefined,
     abiertasPorSalonero: enCurso ? resumirMesasAbiertas(abiertas, nombres) : undefined,
     mesasDetalle:  detalle,
+    // «Abierto ≈»: estimado de las mesas abiertas. Renglón propio, nunca sumado a nada.
+    abiertoEstimado: detalle === undefined ? undefined : resumirAbiertoEstimado(detalle),
     // Rótulo, no filtro: `mesasAbiertas` las sigue contando a todas.
     mesasJornadaAnterior: detalle === undefined ? undefined : contarJornadaAnterior(detalle),
     frescura,

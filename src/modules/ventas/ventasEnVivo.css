@@ -522,6 +522,20 @@
 }
 .apos-btn-hoy:hover { border-color: currentColor; }
 
+/* N7: el sello «en vivo» al lado del campo de jornada (que siempre muestra la fecha). */
+.apos-sello-vivo {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  margin-left: .5rem;
+  font-size: .72rem;
+  font-weight: 600;
+  color: var(--apos-muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.apos-comp-fila.is-tenue { opacity: .75; }
+
 /* ── Paridad con «Hoy» ──────────────────────────────────────── */
 
 /* Los bloques que replican «Hoy» no tienen 6 tarjetas fijas: son 3 (restaurante) o 9

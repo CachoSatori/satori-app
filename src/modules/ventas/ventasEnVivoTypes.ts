@@ -59,12 +59,20 @@ export interface VentaPorHora {
  * La comparación contra el histórico, sobre la venta acumulada A LA MISMA HORA. Comparar las
  * 19:00 de hoy contra un día entero diría que siempre vamos mal.
  *
- * FUENTE FUTURA: Σ de días ya cerrados de nuestra propia base (`ventas_dias`), no del PoS.
- * Es lo primero que se puede cablear de verdad: el módulo ya carga `dias`.
+ * Fuente: las facturas cerradas de las 4 jornadas comparables (`pos_ndf_*`), con la misma neta
+ * que el día (`compararAMismaHora` en `ventasEnVivoDatos.ts`).
  */
 export interface ComparativaHistorico {
+  /** Neta de la jornada de hace 7 días HASTA la misma hora (o entera, mirando un día cerrado). */
   mismoDiaSemanaPasada: number    // CRC
+  /** Promedio de las jornadas comparables que existieron, HASTA la misma hora. */
   promedio4Semanas:     number    // CRC
+  /** El cierre ENTERO de la semana pasada. Renglón aparte, nunca la vara del delta en servicio. */
+  cierreSemanaPasada?:     number
+  /** El promedio del cierre ENTERO de las comparables. */
+  cierrePromedio4Semanas?: number
+  /** 'HH:MM' CR del corte; `null`/ausente = jornada completa contra jornada completa. */
+  aLaHora?: string | null
 }
 
 /**
@@ -100,12 +108,10 @@ export interface CalidadPax {
 /**
  * Una mesa abierta, fila por fila.
  *
- * ── SIN MONTO, Y NO ES UN OLVIDO ───────────────────────────────────────────────────────────
- * `pos_ndf_open` no tiene columna de plata, y no la tiene en NINGUNA de las tres capas: el
- * SELECT del agente contra el PoS no pide ningún campo de monto, el payload de la ingesta no lo
- * lleva y la tabla no tiene dónde ponerlo. Por eso «pedido ₡» y «ticket/mesa» de una mesa
- * abierta se muestran como «—» y nunca como «₡0»: un cero acá se leería como «esta mesa no
- * consumió nada», que es falso. Destrabarlo son tres cambios coordinados en el puente más firma.
+ * ── EL MONTO ES UN ESTIMADO ────────────────────────────────────────────────────────────────
+ * `pos_ndf_open.monto_estimado_crc` (Frente C) es un estimado por catálogo mientras la mesa
+ * sigue abierta, no venta. Cuando no viene (`null`), la pantalla muestra «sin total» y nunca
+ * «₡0»: un cero se leería como «esta mesa no consumió nada», que es falso.
  */
 export interface MesaAbiertaDetalle {
   /** `pedido:<NumeroPedido>` — la identidad estable de la mesa dentro del local. */
@@ -200,8 +206,9 @@ export interface SnapshotEnVivo {
 
   /** ── Extras que solo existen en vivo ── */
   porHora:          VentaPorHora[]
-  /** Estimación NUESTRA, no un dato del PoS. La pantalla lo dice con esas palabras. */
-  proyeccionCierre: number    // CRC
+  // Sin `proyeccionCierre` (Fase A, A-01): se llenaba con el neto cobrado y la pantalla lo
+  // mostraba como proyección. La proyección real (decisión del dueño, 30-nov) va a traer DOS
+  // cifras con nombre propio: «cierre estimado» y «cierre estimado incluyendo lo comandado ≈».
   historico:        ComparativaHistorico
   /** ⚠ Fase B — hoy son datos de ejemplo, la pantalla los marca como tales. */
   calidadPax:       CalidadPax[]
@@ -260,7 +267,7 @@ export interface SnapshotEnVivo {
    */
   turnosPoS?: { turno: string; neto: number; tickets: number }[]
 
-  /** Quién tiene abierta cada mesa AHORA. Sin monto: `pos_ndf_open` todavía no lo trae. */
+  /** Quién tiene abierta cada mesa AHORA (conteo y pax; el estimado va en `abiertoEstimado`). */
   abiertasPorSalonero?: { salonero: string; mesas: number; pax: number }[]
 
   /**
@@ -268,6 +275,15 @@ export interface SnapshotEnVivo {
    * Es el mismo universo que `abiertasPorSalonero`, sin agrupar.
    */
   mesasDetalle?: MesaAbiertaDetalle[]
+
+  /**
+   * «Abierto ≈»: Σ de `monto_estimado_crc` de las mesas abiertas de la jornada que traen total.
+   * ESTIMADO por catálogo, no venta: nunca se suma a «Cobrado» (`dia`) ni a «En curso»
+   * (`provisional`). Las mesas sin total y las de una jornada anterior se cuentan aparte.
+   */
+  abiertoEstimado?: {
+    monto: number; mesasConTotal: number; mesasSinTotal: number; deJornadaAnterior: number
+  }
 
   /**
    * Cuántas de esas mesas vienen de una jornada anterior (ver `MesaAbiertaDetalle.deJornadaAnterior`).

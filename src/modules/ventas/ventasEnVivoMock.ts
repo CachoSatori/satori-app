@@ -92,16 +92,6 @@ export function horaCorteCR(): number {
   return servicioEnCursoCR() ? horaActualCR() : HORA_CIERRE
 }
 
-/** Cuánto del día ya pasó, según la curva: 0 antes de abrir, 1 con el servicio terminado. */
-function fraccionTranscurrida(hora: number): number {
-  const total = Object.values(CURVA_HORARIA).reduce((s, v) => s + v, 0)
-  let acum = 0
-  for (const [h, peso] of Object.entries(CURVA_HORARIA)) {
-    if (Number(h) <= hora) acum += peso
-  }
-  return total > 0 ? acum / total : 0
-}
-
 const VENTA_DIA_COMPLETO: Record<LocalId, number> = {
   'santa-teresa': 1_850_000,
   'nosara':         980_000,
@@ -343,10 +333,6 @@ export async function getSnapshotEnVivo(local: LocalId): Promise<SnapshotEnVivo>
   const ventaAcum = porHora.reduce((s, h) => s + h.monto, 0)
   const tickets   = porHora.reduce((s, h) => s + h.tickets, 0)
 
-  // La proyección es NUESTRA, no del PoS: lo que falta del día según la curva. Antes de abrir
-  // no se proyecta nada — dividir por una fracción casi cero daría un número absurdo.
-  const transcurrido = fraccionTranscurrida(hora)
-
   return {
     local,
     fecha,
@@ -355,7 +341,6 @@ export async function getSnapshotEnVivo(local: LocalId): Promise<SnapshotEnVivo>
     dia:              armarDiaData(local, fecha, ventaAcum, tickets),
     pm:               PM_MOCK,
     porHora,
-    proyeccionCierre: transcurrido > 0.02 ? Math.round(ventaAcum / transcurrido) : 0,
     historico:        armarHistorico(local, fecha, ventaAcum),
     calidadPax:       armarCalidadPax(local, fecha),
   }

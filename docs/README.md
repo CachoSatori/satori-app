@@ -1,7 +1,11 @@
 # 📚 Índice de documentación — Satori App
 
-> **Actualizado 2026-07-22.** Todos los enlaces de este índice fueron verificados contra la rama
+> **Actualizado 2026-11-30.** Todos los enlaces de este índice fueron verificados contra la rama
 > actual (`main`). Si algo no está enlazado, es porque **no existe en esta rama**.
+>
+> **Contexto mínimo:** al arrancar se lee solo el ⚡ARRANQUE y las reglas de `ESTADO.md`. No se leen `ESTADO-ARCHIVO.md`,
+> `ROADMAP-ARCHIVO.md`, `HALLAZGOS.md`, `AUDITORIA.md`, `REPORTE-*.md`, `INFORME-LIMPIEZA.md`, `HANG-RCA.md` ni `docs/historico/`
+> salvo que la tarea los nombre.
 
 Dos clases de documento conviven acá, y **no valen lo mismo**:
 

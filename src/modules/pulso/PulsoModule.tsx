@@ -236,9 +236,11 @@ function Post({ t, i, total, D, local }: { t: Tarjeta; i: number; total: number;
     if (r === 'descarga') { setAviso('Imagen descargada'); setTimeout(() => setAviso(null), 2500) }
   }
   const semilla = semillaPost(D, t.id)
-  const foto = elegirFoto(FOTOS, semilla)
-  // El color de respaldo va SIEMPRE debajo: si la foto no carga, se ve el fondo de la paleta.
-  const fondo = { backgroundColor: fondoRespaldo(semilla), ...(foto ? { backgroundImage: `url("${foto}")` } : {}) }
+  const elegida = elegirFoto(FOTOS, semilla)
+  // Si la foto no carga, se saca y queda el fondo de la paleta (el color va SIEMPRE debajo).
+  const [fallo, setFallo] = useState(false)
+  const foto = elegida && !fallo ? elegida : null
+  const fondo = { backgroundColor: fondoRespaldo(semilla) }
   const idEtq = `pulso-${D}-${t.id}`
   return (
     <article className={`pulso-post${t.id === 'G11' ? ' alerta' : ''}`} data-post data-tarjeta={t.id} tabIndex={-1}
@@ -258,6 +260,10 @@ function Post({ t, i, total, D, local }: { t: Tarjeta; i: number; total: number;
         </div>
       </header>
       <div className="pulso-post-imagen" style={fondo} data-foto={foto ? 'si' : 'respaldo'}>
+        {/* La foto es decorativa (el dato está en el texto): alt vacío. Llena el post sin deformarse (object-fit: cover) y
+            encuadra el plato, que en el set está en el tercio inferior-central. */}
+        {foto && <img className="pulso-post-foto" src={foto} alt="" loading="lazy" decoding="async" width={1080} height={1620} onError={() => setFallo(true)} />}
+        <div className="pulso-velo" aria-hidden="true" />
         <div className="pulso-post-info">
           <span className="pulso-post-etq" id={idEtq}>{t.etiqueta}</span>
           <span className="pulso-cifra">{t.cifra}</span>

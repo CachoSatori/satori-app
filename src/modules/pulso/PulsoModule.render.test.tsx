@@ -124,24 +124,33 @@ describe('Pulso · el post', () => {
       expect(t.querySelector('button[aria-label="Compartir esta tarjeta"]')).toBeTruthy()
     }
   })
-  it('foto de fondo del set, estable al volver a abrir; el fondo de la paleta queda debajo', async () => {
+  it('foto del set como <img> decorativa, estable al volver a abrir; el fondo de la paleta queda debajo', async () => {
     abrir()
-    const fondos1 = (await posts()).map(p => (p.querySelector('.pulso-post-imagen') as HTMLElement).style.backgroundImage)
-    expect(fondos1.every(f => /foto-[ab]\.jpg/.test(f))).toBe(true)
-    const img = (await posts())[0].querySelector('.pulso-post-imagen') as HTMLElement
-    expect(img.getAttribute('data-foto')).toBe('si')
-    expect(img.style.backgroundColor).toMatch(/var\(--c-/)
+    const fotos1 = (await posts()).map(p => p.querySelector('img.pulso-post-foto')!.getAttribute('src'))
+    expect(fotos1.every(f => /^foto-[ab]\.jpg$/.test(f ?? ''))).toBe(true)
+    const caja = (await posts())[0].querySelector('.pulso-post-imagen') as HTMLElement
+    expect(caja.getAttribute('data-foto')).toBe('si')
+    expect(caja.style.backgroundColor).toMatch(/var\(--c-/)
+    expect(caja.querySelector('img')!.getAttribute('alt')).toBe('')
+    // Sin recuadro: el dato va directo sobre la foto, con el velo detrás.
+    expect(caja.querySelector('.pulso-velo')).toBeTruthy()
     cleanup()
     abrir()
-    const fondos2 = (await posts()).map(p => (p.querySelector('.pulso-post-imagen') as HTMLElement).style.backgroundImage)
-    expect(fondos2).toEqual(fondos1)
+    expect((await posts()).map(p => p.querySelector('img.pulso-post-foto')!.getAttribute('src'))).toEqual(fotos1)
+  })
+  it('si la foto no carga, queda el fondo de la paleta', async () => {
+    abrir()
+    const caja = (await posts())[0].querySelector('.pulso-post-imagen') as HTMLElement
+    fireEvent.error(caja.querySelector('img')!)
+    await waitFor(() => expect(caja.getAttribute('data-foto')).toBe('respaldo'))
+    expect(caja.querySelector('img')).toBeNull()
   })
   it('sin fotos en el set: respaldo con el fondo de la paleta, sin romper nada', async () => {
     st.fotos = []
     abrir()
     const img = (await posts())[0].querySelector('.pulso-post-imagen') as HTMLElement
     expect(img.getAttribute('data-foto')).toBe('respaldo')
-    expect(img.style.backgroundImage).toBe('')
+    expect(img.querySelector('img')).toBeNull()
     expect(img.style.backgroundColor).toMatch(/var\(--c-/)
   })
 })

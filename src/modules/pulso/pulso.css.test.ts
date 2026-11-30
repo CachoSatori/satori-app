@@ -11,11 +11,31 @@ const regla = (sel: string): string => {
 }
 
 describe('Pulso · CSS del post', () => {
-  it('imagen cuadrada con la foto cubriendo y la tarjeta encima, sobre un panel crema y un velo', () => {
-    expect(regla('.pulso-post-imagen')).toMatch(/aspect-ratio:\s*1 \/ 1/)
-    expect(regla('.pulso-post-imagen')).toMatch(/background-size:\s*cover/)
-    expect(regla('.pulso-post-imagen::before')).toMatch(/linear-gradient/)
-    expect(regla('.pulso-post-info')).toMatch(/background:\s*rgba\(250, 248, 244, 0\.9\d\)/)
+  it('imagen 4:5 a todo el ancho; la foto llena sin deformarse y encuadra el plato (abajo-centro)', () => {
+    expect(regla('.pulso-post-imagen')).toMatch(/aspect-ratio:\s*4 \/ 5/)
+    expect(regla('.pulso-post-imagen')).toMatch(/width:\s*100%/)
+    expect(regla('.pulso-post-foto')).toMatch(/object-fit:\s*cover/)
+    expect(regla('.pulso-post-foto')).toMatch(/object-position:\s*50% 65%/)
+    expect(regla('.pulso-post-foto')).toMatch(/width:\s*100%; height:\s*100%/)
+  })
+  it('sin recuadro blanco: texto blanco con sombra sobre un velo oscuro arriba (≥ 0,80 en la zona del texto)', () => {
+    const info = regla('.pulso-post-info')
+    expect(info).not.toMatch(/background/)
+    expect(info).not.toMatch(/border-radius/)
+    expect(info).toMatch(/color:\s*#fff/)
+    expect(info).toMatch(/text-shadow/)
+    const velo = regla('.pulso-velo')
+    const m = velo.match(/rgba\(0, 0, 0, (0\.\d+)\) 0%, rgba\(0, 0, 0, (0\.\d+)\) 45%/)
+    expect(m).not.toBeNull()
+    expect(Number(m![1])).toBeGreaterThanOrEqual(0.8)
+    expect(Number(m![2])).toBeGreaterThanOrEqual(0.8)
+    // El texto va en esa zona (arriba).
+    expect(info).toMatch(/top:\s*0/)
+  })
+  it('el cambio en blanco (la flecha y la palabra dicen el sentido; el color solo acompaña)', () => {
+    expect(regla('.pulso-cambio')).toMatch(/color:\s*#fff/)
+    // Le gana a `.est [data-tono]` de estandar.css (0,2,0), que lo pintaba musgo o laca sobre la foto.
+    expect(regla('.pulso-post-info .pulso-cambio[data-tono]')).toMatch(/color:\s*#fff/)
   })
   it('feed con la página: sin scroll-snap', () => {
     expect(css).not.toMatch(/scroll-snap-type/)
@@ -25,8 +45,8 @@ describe('Pulso · CSS del post', () => {
     expect(regla('.pulso-cab')).toMatch(/env\(safe-area-inset-top/)
     expect(regla('.est.pulso')).toMatch(/env\(safe-area-inset-bottom/)
   })
-  it('sin cortes: la cifra baja de 48 a 32 px y parte la palabra antes que truncar', () => {
-    expect(regla('.pulso-cifra')).toMatch(/clamp\(32px, 11vw, 48px\)/)
+  it('sin cortes: la cifra baja de 60 a 40 px y parte la palabra antes que truncar', () => {
+    expect(regla('.pulso-cifra')).toMatch(/clamp\(40px, 13vw, 60px\)/)
     expect(regla('.pulso-cifra')).toMatch(/overflow-wrap:\s*anywhere/)
     expect(css).not.toMatch(/text-overflow:\s*ellipsis/)
   })

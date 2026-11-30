@@ -69,6 +69,11 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
                                "       and (r ->> 'estado' = 'recibo_sin_fe' or d.created_at > v_corte)\n")], {'51'}),
     'cola_sin_excepcion': ([('mig', "       and (r ->> 'estado' = 'recibo_sin_fe' or d.created_at >= v_corte)\n",
                              "       and d.created_at >= v_corte\n")], {'51'}),
+    # ronda 3 (dueño): la condición de estado invertida → el «recibo sin FE» viejo queda afuera y la «falta FE» vieja entra
+    'cola_estado_invertido': ([('mig', "       and (r ->> 'estado' = 'recibo_sin_fe' or d.created_at >= v_corte)\n",
+                                "       and (r ->> 'estado' <> 'recibo_sin_fe' or d.created_at >= v_corte)\n")], {'51'}),
+    'foto_estado_invertido': ([('mig', "  if v_rec ->> 'estado' <> 'recibo_sin_fe'\n     and (select d.created_at",
+                                "  if v_rec ->> 'estado' = 'recibo_sin_fe'\n     and (select d.created_at")], {'52', '53'}),
     'foto_sin_guarda': ([('mig', "  if v_rec ->> 'estado' <> 'recibo_sin_fe'\n     and (select d.created_at",
                           "  if false\n     and (select d.created_at")], {'52'}),
     'foto_sin_excepcion': ([('mig', "  if v_rec ->> 'estado' <> 'recibo_sin_fe'\n     and (select d.created_at",

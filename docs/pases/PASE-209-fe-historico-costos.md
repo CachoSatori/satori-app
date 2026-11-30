@@ -93,7 +93,7 @@ avisar.
 
 | Qué | Dónde | Resultado |
 |---|---|---|
-| Batería ANTES de aplicar (R15): casos 01–53 (bordes exactos del corte en cruce, NC, cruce a mano, pago agrupado y fotos de F3: «falta FE» vieja afuera, «recibo sin FE» viejo adentro), 90 vuelta atrás, 91 guarda | Postgres 16 local (`HASTA=208 local_armar_base.sh` + `207_preludio_local.sql`, R38) | **22/22** · `--mutar todas`: **22/22 muerden** |
+| Batería ANTES de aplicar (R15): casos 01–53 (bordes exactos del corte en cruce, NC, cruce a mano, pago agrupado y fotos de F3: «falta FE» vieja afuera, «recibo sin FE» viejo adentro), 90 vuelta atrás, 91 guarda | Postgres 16 local (`HASTA=208 local_armar_base.sh` + `207_preludio_local.sql`, R38) | **22/22** · `--mutar todas`: **24/24 muerden** (ronda 3: + estado invertido en cola y en confirmar) |
 | `--staging` (un bloque DO, como en staging) y `--staging-aplicada` (con la 209 aplicada: 00–53) | local | **22/22** y **21/21** |
 | Vuelta atrás a mano | local | 5 cuerpos = 207/208 (md5), `fe_ajustes` fuera |
 | Contrato (`feHistorico.contrato209.test.ts`) + script del correo (`feCorreo.test.ts`) | gate | ver PR |
@@ -194,7 +194,7 @@ no hacer la vuelta atrás después de la carga sin antes volver `FE_DESDE` y dec
 |---|---|---|
 | 2026-11-30 | PR en borrador; batería local 15/15, 13/13 mutaciones | agente constructor |
 | 2026-11-30 | Ronda 2 (verificador): main con la 208; fotos viejas fuera de la cola de F3; corte 29-nov en la migración; bordes de NC, cruce a mano y pago; local 22/22, 20/20 mutaciones | agente constructor |
-| 2026-11-30 | Ronda 3 (dueño): el filtro de fotos solo para «falta FE»; «recibo sin FE» viejo entra; backlog del menor del verificador; local 22/22, 22/22 mutaciones | agente constructor |
+| 2026-11-30 | Ronda 3 (dueño): el filtro de fotos solo para «falta FE»; «recibo sin FE» viejo entra; backlog del menor del verificador; local 22/22, 24/24 mutaciones (+ estado invertido en cola y confirmar) | agente constructor |
 | | Batería `--staging` (22/22) · aplicar en staging · `--staging-aplicada` (21/21) | sesión de CC del dueño |
 | | Firma sobre el SHA de cabeza | dueño |
 | | Merge → Branching · humo §4 | sesión coordinadora |

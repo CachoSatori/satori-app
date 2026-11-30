@@ -80,6 +80,8 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
 - **[ventas/SPEC-ventas-v2.md](./ventas/SPEC-ventas-v2.md)** — ✅ **cerrada el 23-nov-2026.** Ventas ordenado en cinco
   pestañas (Resumen · Productos · Equipo · Tiempos · Regalías), con el estado real por fase, las decisiones y los
   criterios de aceptación de la unificación (fase 3.5). Cada PR necesita el OK del dueño; los de esquema, su firma.
+- **[specs/SPEC-pos-cuenta-al-pagarse.md](./specs/SPEC-pos-cuenta-al-pagarse.md)** — 🔎 **30-nov-2026, investigación.** Requisito de «En vivo» Fase B:
+  la cuenta ya sube al pagarse como factura `R`; lo que llega en tanda es el paso a `C`. Opciones y plan de pruebas.
 - **[ventas/SPEC-3.1-catalogo.md](./ventas/SPEC-3.1-catalogo.md)** — ⏳ **24-nov-2026, propuesta con las decisiones del dueño
   del 24-nov; falta la firma de la 196.** Ventas 3.1 (D8 y D17): catálogo único por código que sale del PoS, por
   local, ordenado por categoría y familia; función `pos_ventas_productos`; por código se ajustan «rinde» y categoría

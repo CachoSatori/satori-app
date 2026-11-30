@@ -39,7 +39,7 @@ vi.mock('../../shared/api/posNdf', async (importOriginal) => {
 
 import type { MesaAbiertaRow, TicketNdfConId } from '../../shared/api/posNdf'
 import {
-  armarSnapshot, compararAMismaHora, horaCRHHMM, netoDeEstimado, ventaParaComparar, filasComparables, getSnapshotEnVivo, horaDelCorte,
+  armarSnapshot, compararAMismaHora, estadoComparacion, horaCRHHMM, netoDeEstimado, ultimoCierreDeCaja, filasComparables, getSnapshotEnVivo, horaDelCorte,
   jornadasComparables, olvidarCacheEnVivo, resumirAbiertoEstimado, ritmoPorHora, transcurridoDeJornada,
   type FilaComparable,
 } from './ventasEnVivoDatos'
@@ -255,18 +255,41 @@ describe('Ronda 2 · la vara de hoy y el estimado en neto (dueño, 30-nov)', () 
     expect(netoDeEstimado(12_300, null)).toBeCloseTo(10_000)
   })
 
-  it('cobrado 0 y abierto > 0 en servicio: hay vara (no −100 %)', () => {
-    expect(ventaParaComparar(0, 15_000, true)).toBe(15_000)
+  it('ronda 3: en servicio sin cierre o con mesas abiertas, sin %; después del cierre, sí', () => {
+    const base = { servicioEnCurso: true, cobrado: 40_000, mesasAbiertasJornada: 0, ultimoCierre: '2026-11-11T16:05:00-06:00' }
+    expect(estadoComparacion(base)).toBe('comparable')
+    expect(estadoComparacion({ ...base, mesasAbiertasJornada: 2 })).toBe('en-servicio')
+    expect(estadoComparacion({ ...base, ultimoCierre: null })).toBe('en-servicio')
+    expect(estadoComparacion({ ...base, feedViejo: true })).toBe('en-servicio')
+    expect(estadoComparacion({ ...base, servicioEnCurso: false, mesasAbiertasJornada: 2 })).toBe('comparable')
   })
 
-  it('en servicio la vara es cobrado + abierto; jornada cerrada, solo cobrado', () => {
-    expect(ventaParaComparar(40_000, 15_000, true)).toBe(55_000)
-    expect(ventaParaComparar(40_000, 15_000, false)).toBe(40_000)
+  it('sin cobrado: sin % en cualquier estado (nunca −100 %)', () => {
+    for (const servicioEnCurso of [true, false]) {
+      expect(estadoComparacion({ servicioEnCurso, cobrado: 0, mesasAbiertasJornada: 0, ultimoCierre: '2026-11-11T16:05:00-06:00' }))
+        .toBe('sin-ventas')
+    }
   })
 
-  it('sin cobrado ni abierto: null (sin delta)', () => {
-    expect(ventaParaComparar(0, 0, true)).toBeNull()
-    expect(ventaParaComparar(0, 0, false)).toBeNull()
+  it('ultimoCierreDeCaja: la fecha_cierra más nueva; null sin cierres', () => {
+    expect(ultimoCierreDeCaja([{ fecha_cierra: null }])).toBeNull()
+    expect(ultimoCierreDeCaja([
+      { fecha_cierra: '2026-11-11T16:05:00-06:00' }, { fecha_cierra: '2026-11-11T22:30:00-06:00' }, { fecha_cierra: null },
+    ])).toBe('2026-11-11T22:30:00-06:00')
+  })
+
+  it('armarSnapshot corta las comparables a la hora del último cierre de caja, no a la de ahora', () => {
+    const comp = jornadasComparables(HOY)
+    const s = armarSnapshot({
+      local: 'santa-teresa', fecha: HOY,
+      tickets: [{ ...TICKET_BASE, fecha_cierra: `${HOY}T15:05:00-06:00` }],
+      lineas: [{ ticket_id: 'h1', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: 10_000, familia: 3, usuario_registra: null }],
+      comparables: comp.flatMap(f => [fila(f, '13:00', 30_000), fila(f, '15:20', 5_000), fila(f, '20:00', 90_000)]),
+      ahora: new Date('2026-11-12T03:00:00Z'), enServicio: true,   // 21:00 CR
+    })
+    expect(s.ultimoCierreCaja).toBe(`${HOY}T15:05:00-06:00`)
+    expect(s.historico.aLaHora).toBe('15:05')
+    expect(s.historico.mismoDiaSemanaPasada).toBe(30_000)      // no 35.000 (15:20) ni 125.000 (21:00)
   })
 
   it('horaCRHHMM da la hora de Costa Rica', () => {

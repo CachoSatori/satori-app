@@ -199,6 +199,12 @@ export interface SnapshotEnVivo {
    * puede mostrar un día vacío como si fuera el de hoy.
    */
   servicioEnCurso: boolean
+  /**
+   * La `fecha_cierra` más nueva de las facturas cerradas (ISO), o `null` sin cierre de caja
+   * todavía. Decide si en servicio se muestra el % (`estadoComparacion`) y es el corte de las
+   * comparables. Opcional: el generador de ejemplo no lo trae.
+   */
+  ultimoCierreCaja?: string | null
 
   /** ── El día, en el modelo de siempre ── */
   dia: DiaData

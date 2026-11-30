@@ -5,7 +5,7 @@ import {
 } from './ventasUtils'
 import VentasEnVivoRitmo from './VentasEnVivoRitmo'
 import {
-  esSinAsignar, getSnapshotEnVivo, horaCorteCR, horaCRHHMM, ventaParaComparar, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
+  esSinAsignar, getSnapshotEnVivo, horaCorteCR, horaCRHHMM, estadoComparacion, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
 } from './ventasEnVivoDatos'
 import {
   LOCALES, mixPorCategoria, prodsDelDia, promPorPaxDe, ticketsDelDia, ticketPromedioDe,
@@ -275,10 +275,16 @@ export default function VentasEnVivo({ metas }: Props) {
   // «Abierto ≈»: estimado por catálogo de las mesas abiertas. Renglón propio, nunca sumado.
   const abierto            = snap.abiertoEstimado
   const mesasAbiertasN     = snap.mesasAbiertas ?? 0
-  // La vara de HOY contra las comparables (dueño, 30-nov): en servicio, Cobrado + Abierto ≈ en
-  // neto; jornada cerrada, Cobrado. `null` = todavía sin ventas → sin delta.
-  const actualComparable   = ventaParaComparar(stats.ventaNeta, abierto?.monto ?? 0, snap.servicioEnCurso)
-  const incluyeAbierto     = snap.servicioEnCurso && (abierto?.monto ?? 0) > 0
+  // El % contra los días anteriores solo después de un cierre de caja o con la jornada cerrada
+  // (dueño, 30-nov, ronda 3). En servicio: Cobrado y Abierto ≈ sin %. Ver `estadoComparacion`.
+  const comparacion        = estadoComparacion({
+    servicioEnCurso:      snap.servicioEnCurso,
+    cobrado:              stats.ventaNeta,
+    mesasAbiertasJornada: Math.max(0, mesasAbiertasN - (snap.mesasJornadaAnterior ?? 0)),
+    ultimoCierre:         snap.ultimoCierreCaja ?? null,
+    feedViejo:            snap.frescura?.desactualizado === true,
+  })
+  const horaCierreCaja     = snap.ultimoCierreCaja ? horaCRHHMM(snap.ultimoCierreCaja) : null
   const horaSnap           = horaCRHHMM(snap.generadoEn)
 
   // ── LOS TRES TICKET PROMEDIO, cada uno con su regla ────────────────────────────────────────
@@ -940,31 +946,39 @@ export default function VentasEnVivo({ metas }: Props) {
             <h3>Contexto de los {DIAS_SEMANA[dow]}</h3>
             <span className="apos-panel-sub">
               {historico.aLaHora
-                ? `cobrado + abierto ≈ contra lo registrado los ${DIAS_SEMANA[dow]} anteriores hasta las ${historico.aLaHora}`
+                ? `cobrado contra lo registrado los ${DIAS_SEMANA[dow]} anteriores hasta la misma hora`
                 : `jornada completa contra los ${DIAS_SEMANA[dow]} anteriores completos`}
             </span>
           </div>
           <div className="apos-comp">
-            {/* La vara de hoy, con su rótulo: en servicio incluye lo abierto ≈ (en neto). */}
+            {/* Lo de hoy, sin mezclar. El % solo con `comparacion === 'comparable'`. */}
             <p className="apos-nota" data-testid="comp-hoy" style={{ margin: 0 }}>
-              {actualComparable === null
+              {comparacion === 'sin-ventas'
                 ? 'Todavía sin ventas para comparar'
-                : <>Hoy {fi(actualComparable)}{incluyeAbierto ? ' · incluye lo abierto ≈' : ''}</>}
+                : comparacion === 'en-servicio'
+                  ? <>Cobrado {fi(stats.ventaNeta)} · Abierto ≈ {fi(abierto?.monto ?? 0)} · La comparación aparece después de cada cierre de caja</>
+                  : snap.servicioEnCurso
+                    ? <>Cobrado {fi(stats.ventaNeta)} hasta el cierre de caja de las {horaCierreCaja}</>
+                    : <>Cobrado {fi(stats.ventaNeta)} · jornada completa</>}
             </p>
-            <div className="apos-comp-fila" data-testid="comp-semana-pasada">
-              <span className="apos-comp-lbl">
-                Mismo día, semana pasada{historico.aLaHora ? ` · hasta las ${historico.aLaHora}` : ''}
-              </span>
-              <span className="apos-comp-val">{fi(historico.mismoDiaSemanaPasada)}</span>
-              <Delta actual={actualComparable} referencia={historico.mismoDiaSemanaPasada} />
-            </div>
-            <div className="apos-comp-fila" data-testid="comp-promedio">
-              <span className="apos-comp-lbl">
-                Promedio de 4 semanas{historico.aLaHora ? ` · hasta las ${historico.aLaHora}` : ''}
-              </span>
-              <span className="apos-comp-val">{fi(historico.promedio4Semanas)}</span>
-              <Delta actual={actualComparable} referencia={historico.promedio4Semanas} />
-            </div>
+            {comparacion === 'comparable' && (
+              <>
+                <div className="apos-comp-fila" data-testid="comp-semana-pasada">
+                  <span className="apos-comp-lbl">
+                    Mismo día, semana pasada{historico.aLaHora ? ` · hasta las ${historico.aLaHora}` : ''}
+                  </span>
+                  <span className="apos-comp-val">{fi(historico.mismoDiaSemanaPasada)}</span>
+                  <Delta actual={stats.ventaNeta} referencia={historico.mismoDiaSemanaPasada} />
+                </div>
+                <div className="apos-comp-fila" data-testid="comp-promedio">
+                  <span className="apos-comp-lbl">
+                    Promedio de 4 semanas{historico.aLaHora ? ` · hasta las ${historico.aLaHora}` : ''}
+                  </span>
+                  <span className="apos-comp-val">{fi(historico.promedio4Semanas)}</span>
+                  <Delta actual={stats.ventaNeta} referencia={historico.promedio4Semanas} />
+                </div>
+              </>
+            )}
             {historico.aLaHora && historico.cierreSemanaPasada !== undefined && (
               <div className="apos-comp-fila is-tenue" data-testid="comp-cierre">
                 <span className="apos-comp-lbl">Cierre de ese día</span>

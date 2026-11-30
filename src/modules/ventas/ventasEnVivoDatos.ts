@@ -1128,8 +1128,7 @@ export function netoDeEstimado(montoBruto: number, canal: string | null | undefi
 /**
  * «Abierto ≈»: la Σ del ESTIMADO por catálogo de las mesas abiertas que traen total, llevada a
  * NETO (`monto`; el bruto viaja en `montoBruto`). No es venta oficial: nunca se suma a
- * «Cobrado» ni a «En curso»; solo entra, rotulado, en la vara del delta en servicio
- * (`ventaParaComparar`). Las mesas arrastradas de una jornada anterior no suman (lo más
+ * «Cobrado» ni a «En curso», ni entra en ninguna comparación. Las mesas arrastradas de una jornada anterior no suman (lo más
  * probable es que ya se hayan cobrado o sean basura del puente): se cuentan aparte.
  */
 export function resumirAbiertoEstimado(detalle: readonly MesaAbiertaDetalle[]): {
@@ -1147,16 +1146,45 @@ export function resumirAbiertoEstimado(detalle: readonly MesaAbiertaDetalle[]): 
 }
 
 /**
- * Lo de HOY que se compara contra las jornadas comparables (decisión del dueño, 30-nov).
- *
- * El PoS sube las facturas cerradas EN LOTE al cierre de caja: a media tarde «Cobrado» está en 0
- * aunque el salón esté lleno, y el delta daba −100 %. En servicio, la vara es Cobrado + Abierto ≈
- * (en neto); jornada cerrada, solo Cobrado. `null` = todavía no hay nada que comparar: la
- * pantalla dice «Todavía sin ventas para comparar» y no muestra delta, nunca −100 %.
+ * El último cierre de caja de la jornada: la `fecha_cierra` más nueva de las facturas cerradas.
+ * El PoS sube lo cobrado EN LOTE al cerrar caja (~16:00 y ~22:30 CR, medido en prod el 30-nov),
+ * así que todo lo que figura como cobrado se registró ANTES de este instante. `null` = todavía
+ * no hubo ningún cierre de caja en la jornada.
  */
-export function ventaParaComparar(cobrado: number, abiertoNeto: number, enServicio: boolean): number | null {
-  const v = (Number.isFinite(cobrado) ? cobrado : 0) + (enServicio && Number.isFinite(abiertoNeto) ? abiertoNeto : 0)
-  return v > 0 ? Math.round(v) : null
+export function ultimoCierreDeCaja(tickets: readonly Pick<TicketNdfConId, 'fecha_cierra'>[]): string | null {
+  let max: number | null = null, iso: string | null = null
+  for (const t of tickets) {
+    const ms = t.fecha_cierra ? Date.parse(t.fecha_cierra) : NaN
+    if (Number.isFinite(ms) && (max === null || ms > max)) { max = ms; iso = t.fecha_cierra }
+  }
+  return iso
+}
+
+/** Qué muestra la comparación con los días anteriores. */
+export type EstadoComparacion = 'sin-ventas' | 'en-servicio' | 'comparable'
+
+/**
+ * ── LA REGLA DEL % (decisión del dueño, 30-nov, ronda 3) ──────────────────────────────────────
+ * Durante el servicio NO hay %: lo cobrado llega en lote al cerrar caja y queda corto en plena
+ * cena. El % aparece:
+ *   · con la jornada cerrada (jornada completa contra jornada completa), o
+ *   · «después de un cierre de caja»: hubo al menos un cierre en la jornada, NO hay mesas
+ *     abiertas de esta jornada (las arrastradas de otra no cuentan) y la lectura del PoS no está
+ *     vieja. El corte de las comparables es la HORA DE ESE CIERRE (por `fecha_registra`), no
+ *     la de ahora: así lo cobrado (todo registrado antes del cierre) y lo comparado miden lo mismo.
+ *   · Sin nada cobrado → 'sin-ventas': nunca un −100 %.
+ */
+export function estadoComparacion(e: {
+  servicioEnCurso: boolean
+  cobrado: number
+  mesasAbiertasJornada: number
+  ultimoCierre: string | null
+  feedViejo?: boolean
+}): EstadoComparacion {
+  if (!(e.cobrado > 0)) return 'sin-ventas'
+  if (!e.servicioEnCurso) return 'comparable'
+  if (e.ultimoCierre === null || e.mesasAbiertasJornada > 0 || e.feedViejo === true) return 'en-servicio'
+  return 'comparable'
 }
 
 /** 'HH:MM' de Costa Rica de un instante ISO. `null` si no se puede leer. */
@@ -1189,15 +1217,19 @@ export function armarSnapshot(e: EntradaSnapshot): SnapshotEnVivo {
   const netas = netaPorTicket(e.tickets, e.lineas)
   const netoDe = (t: TicketNdfConId): number => netas.get(t.id) ?? 0
   const comparables = jornadasComparables(e.fecha)
-  // En servicio, la comparativa se corta a la MISMA hora de la jornada; mirando un día cerrado,
-  // jornada completa contra jornada completa.
-  const transcurrido = e.enServicio ? transcurridoDeJornada(e.fecha, e.ahora) : null
+  // En servicio, las comparables se cortan a la hora del ÚLTIMO CIERRE DE CAJA (todo lo cobrado
+  // se registró antes); sin cierre todavía, a la hora actual (sin % en pantalla, ver
+  // `estadoComparacion`). Mirando un día cerrado, jornada completa contra jornada completa.
+  const ultimoCierre = ultimoCierreDeCaja(e.tickets)
+  const corte = ultimoCierre !== null ? new Date(ultimoCierre) : e.ahora
+  const transcurrido = e.enServicio ? transcurridoDeJornada(e.fecha, corte) : null
 
   return {
     local: e.local,
     fecha: e.fecha,
     generadoEn: e.ahora.toISOString(),
     servicioEnCurso: e.enServicio,
+    ultimoCierreCaja: ultimoCierre,
     dia: armado.dia,
     pm: armado.pm,
     porHora: ritmoPorHora(e.tickets, netoDe),

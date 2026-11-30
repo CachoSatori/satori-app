@@ -84,6 +84,14 @@ const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', '
 const MESES = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre',
   'octubre', 'noviembre', 'diciembre'] as const
 
+/** Hasta cuántos días atrás se puede bajar en el feed (decisión del dueño, 30-nov). */
+export const DIAS_ATRAS = 30
+
+/** El día que sigue en el feed después de `ultimo` (el anterior), o `null` si ya se llegó a `DIAS_ATRAS`. */
+export function diaSiguienteDelFeed(hoyPulso: string, ultimo: string): string | null {
+  return ultimo > sumarDias(hoyPulso, -DIAS_ATRAS) ? sumarDias(ultimo, -1) : null
+}
+
 /** «viernes 27 de noviembre». */
 export function fechaEnPalabras(d: string): string {
   return `${DIAS[diaSemana(d)]} ${Number(d.slice(8, 10))} de ${MESES[Number(d.slice(5, 7))]}`

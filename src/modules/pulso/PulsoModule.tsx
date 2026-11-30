@@ -1,9 +1,15 @@
-// ── Pulso · la pantalla (SPEC-feed-pulso §5; fase 1 = gerencia) ────────────────────────────────────────────────────
+// ── Pulso · la pantalla (SPEC-feed-pulso §5 y §9; v2 del 30-nov) ──────────────────────────────────────────────────
 //
-// Estilo Reels (decisión del dueño del 29-nov, reemplaza D2): cada tarjeta ocupa la pantalla y se pasa en VERTICAL,
-// una por pantalla, con `scroll-snap` (el desplazamiento nativo, sin biblioteca). Indicador discreto al costado y
-// botones «Tarjeta anterior» / «Tarjeta siguiente» de 48 px; teclado con ↑ ↓. Igual en teléfono y computadora.
-// Las tarjetas se arman en el cliente al abrir (D: §6 opción A), con las funciones de Ventas v2: sin tabla nueva.
+// v2 (decisión del dueño, 30-nov): cada tarjeta es un POST de Instagram y el feed se recorre hacia abajo.
+//   · Cabecera del post: la FECHA DEL DATO; a la derecha, chicos, «Ventas» (Ver en Ventas) y «Compartir».
+//   · Imagen cuadrada: foto de fondo del set fijo (estable por tarjeta + fecha; sin fotos, fondo de la paleta) y,
+//     encima, la tarjeta con la cifra y la comparación, legible sobre cualquier foto (panel crema + velo).
+//   · Debajo, el «comentario»: la frase y el CONTEXTO (plantillas de `pulso.ts`, sin IA).
+//   · Al terminar las tarjetas de un día sigue el día anterior (separador con la fecha), y cada día se lee recién al
+//     llegar; hasta 30 días atrás.
+//   · Experiencia propia: `/pulso` va sin el menú ni el layout de módulos (`SIN_MENU` en useMenuVisible), con la misma
+//     sesión y los mismos roles; «Volver a la app» arriba.
+// Patrón ARIA «feed»: cada post es un `article` enfocable; ↓ / ↑ (o J / K, Av Pág / Re Pág) pasan de uno a otro.
 // Defensa por URL: `PrivateRoute` en App.tsx con `ROLES_PULSO`, y además acá (un rol sin acceso vuelve a «Inicio»).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -14,16 +20,17 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { LOCAL_POR_DEFECTO } from '../ventas/ventasDiasDesdePos'
 import { getLocalesVentas, type LocalVentas } from '../ventas/resumenV2Datos'
 import { Aviso, Boton } from '../../shared/ui/estandar'
-import { IconChevronDown, PROPS_ICONO } from '../../shared/ui/iconos'
-import { armarPulso, fechaDelPulso, fechaEnPalabras, puedeVerPulso, type ResultadoPulso, type Tarjeta } from './pulso'
+import { armarPulso, DIAS_ATRAS, diaSiguienteDelFeed, fechaDelPulso, fechaEnPalabras, puedeVerPulso, type ResultadoPulso, type Tarjeta } from './pulso'
 import { cargarPulsoGerencia } from './pulsoDatos'
 import { compartirTarjeta } from './pulsoImagen'
+import { FOTOS } from './fotos'
+import { elegirFoto, fondoRespaldo, semillaPost } from './pulsoFotos'
 import { sumarDias } from '../ventas/periodos'
 import './pulso.css'
 
 type Estado =
-  | { tipo: 'listo'; clave: string; r: ResultadoPulso }
-  | { tipo: 'error'; clave: string; msg: string }
+  | { tipo: 'listo'; r: ResultadoPulso }
+  | { tipo: 'error'; msg: string }
 
 function enlaceVentas(t: Pick<Tarjeta, 'enlace'>, local: string): string | null {
   const e = t.enlace
@@ -42,9 +49,8 @@ export default function PulsoModule() {
 }
 
 function Pulso({ role }: { role: string }) {
-  // La fecha del Pulso (hora CR; antes de las 06:00, la de ayer). «‹» y «›» recorren otros días sin guardar nada.
+  // La fecha del Pulso (hora CR; antes de las 06:00, la de ayer).
   const hoyPulso = useMemo(() => fechaDelPulso(), [])
-  const [D, setD] = useState(hoyPulso)
 
   // Se espera la lista de locales antes de leer: la etiqueta y la imagen llevan el NOMBRE del local, no su id.
   const [locales, setLocales] = useState<LocalVentas[] | null>(null)
@@ -54,26 +60,9 @@ function Pulso({ role }: { role: string }) {
     getLocalesVentas(role).then(l => { if (vivo) setLocales(l) }).catch(() => { if (vivo) setLocales([]) })
     return () => { vivo = false }
   }, [role])
-  const listos = locales !== null
   const lista = locales ?? []
   const local = lista.length === 0 ? (elegido ?? LOCAL_POR_DEFECTO) : (localPorDefecto(lista, elegido) ?? LOCAL_POR_DEFECTO)
   const nombreLocal = lista.find(l => l.id === local)?.nombre ?? local
-
-  const [intento, setIntento] = useState(0)
-  const clave = `${local}|${D}|${intento}`
-  const [leido, setEstado] = useState<Estado | null>(null)
-  useEffect(() => {
-    if (!listos) return
-    let vivo = true
-    cargarPulsoGerencia(local, nombreLocal, D)
-      .then(({ entrada, error }) => {
-        if (!vivo) return
-        if (error) setEstado({ tipo: 'error', clave, msg: error })
-        else setEstado({ tipo: 'listo', clave, r: armarPulso(entrada) })
-      })
-      .catch(e => { if (vivo) setEstado({ tipo: 'error', clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
-    return () => { vivo = false }
-  }, [clave, listos, local, nombreLocal, D])
 
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine !== false)
   useEffect(() => {
@@ -82,52 +71,27 @@ function Pulso({ role }: { role: string }) {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
   }, [])
 
-  const N = sumarDias(D, -1)
-  // Cargando = todavía no llegó lo de ESTA clave (local, día, intento): no se muestra lo de otro día ni otro local.
-  const estado = leido && leido.clave === clave ? leido : null
-  const reintentar = () => setIntento(i => i + 1)
-
   return (
     <div className="est pulso">
       <header className="pulso-cab">
-        <div className="pulso-cab-fila">
-          <h1 className="est-titulo">Pulso</h1>
-          <div className="pulso-fecha">
-            <button type="button" className="pulso-dia" aria-label="Pulso del día anterior" onClick={() => setD(d => sumarDias(d, -1))}>‹</button>
-            <p className="pulso-fecha-txt">
-              <strong>{fechaEnPalabras(D)}</strong>
-              <span className="est-nota">ventas del {fechaEnPalabras(N)}</span>
-            </p>
-            <button type="button" className="pulso-dia" aria-label="Pulso del día siguiente" disabled={D >= hoyPulso}
-              onClick={() => setD(d => (d < hoyPulso ? sumarDias(d, 1) : d))}>›</button>
-          </div>
-        </div>
-        {lista.length > 1 && (
+        <Link className="pulso-volver" to="/">‹ Volver a la app</Link>
+        <h1 className="est-titulo">Pulso</h1>
+        {lista.length > 1 ? (
           <label className="pulso-local">
-            <span className="est-etq">Local</span>
+            <span className="pulso-oculto">Local</span>
             <select aria-label="Local" value={local} onChange={e => setElegido(e.target.value)}>
               {lista.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
             </select>
           </label>
-        )}
-        {D === hoyPulso && hoyPulso !== todayCR() && (
-          <p className="est-nota">Todavía no son las 6:00: este es el Pulso de ayer.</p>
-        )}
+        ) : <span className="pulso-local-nombre">{locales ? nombreLocal : ''}</span>}
       </header>
-
-      {!enLinea && <Aviso tipo="atencion" titulo="Sin conexión.">El Pulso se arma cuando vuelva la señal.</Aviso>}
-
-      {!estado && <Silueta />}
-      {estado?.tipo === 'error' && (
-        <div>
-          <Aviso tipo="error" titulo="No se pudo armar el Pulso.">No se pudieron leer las ventas del PoS.</Aviso>
-          <div className="pulso-acciones">
-            <Boton variante="primario" onClick={reintentar}>Reintentar</Boton>
-            <Link className="est-btn texto" to="/ventas">Ir a Ventas</Link>
-          </div>
-        </div>
+      {hoyPulso !== todayCR() && (
+        <p className="est-nota pulso-aviso-hora">Todavía no son las 6:00: arriba está el Pulso de ayer.</p>
       )}
-      {estado?.tipo === 'listo' && <Feed key={clave} r={estado.r} D={D} local={local} reintentar={reintentar} />}
+      {!enLinea && <Aviso tipo="atencion" titulo="Sin conexión.">El Pulso se arma cuando vuelva la señal.</Aviso>}
+      {locales === null
+        ? <Silueta />
+        : <Feed key={local} hoyPulso={hoyPulso} local={local} nombreLocal={nombreLocal} />}
     </div>
   )
 }
@@ -135,109 +99,135 @@ function Pulso({ role }: { role: string }) {
 function Silueta() {
   return (
     <div className="pulso-silueta" role="status" aria-label="Armando el Pulso">
-      <span className="pulso-sil-etq" /><span className="pulso-sil-cifra" /><span className="pulso-sil-frase" /><span className="pulso-sil-frase corta" />
+      <span className="pulso-sil-cab" /><span className="pulso-sil-img" /><span className="pulso-sil-frase" /><span className="pulso-sil-frase corta" />
     </div>
   )
 }
 
-/** Teclas que mueven el feed (además del gesto y de los botones). */
 const TECLAS_SIGUIENTE = new Set(['ArrowDown', 'PageDown', 'j'])
 const TECLAS_ANTERIOR = new Set(['ArrowUp', 'PageUp', 'k'])
 
+function preferirMovimientoReducido(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+}
+
 /**
- * El feed estilo Reels (decisión del dueño, 29-nov, reemplaza D2): una tarjeta por pantalla que se pasa hacia ARRIBA,
- * con `scroll-snap` vertical (el gesto nativo: sin biblioteca). Al costado, un indicador discreto (puntos) y los botones
- * «Tarjeta anterior» / «Tarjeta siguiente» de 48 px. Teclado: ↑ ↓, Re Pág / Av Pág, Inicio y Fin. La última posición es
- * «Eso es todo por hoy» (no es una tarjeta ni cuenta en el indicador).
+ * El feed: el día de hoy y, al llegar al final, el anterior (hasta `DIAS_ATRAS`). Cada día se lee recién cuando se
+ * pide: con el botón «Ver el Pulso del …» o solo, cuando ese botón entra en pantalla (IntersectionObserver).
  */
-function Feed({ r, D, local, reintentar }: { r: ResultadoPulso; D: string; local: string; reintentar: () => void }) {
-  const pista = useRef<HTMLDivElement>(null)
-  const [actual, setActual] = useState(0)
-  const total = r.tarjetas.length
+function Feed({ hoyPulso, local, nombreLocal }: { hoyPulso: string; local: string; nombreLocal: string }) {
+  const [dias, setDias] = useState<string[]>([hoyPulso])
+  const [listos, setListos] = useState<ReadonlySet<string>>(new Set())
+  const ultimo = dias[dias.length - 1]
+  const siguiente = diaSiguienteDelFeed(hoyPulso, ultimo)
+  const puedeSeguir = siguiente !== null && listos.has(ultimo)
+  const marcarListo = useCallback((D: string) => setListos(s => (s.has(D) ? s : new Set(s).add(D))), [])
+  const cargarMas = useCallback(() => {
+    if (siguiente) setDias(d => (d.includes(siguiente) ? d : [...d, siguiente]))
+  }, [siguiente])
 
-  const ir = useCallback((i: number) => {
-    const destino = Math.max(0, Math.min(total, i))
-    const el = pista.current
-    const hijo = el?.children[destino] as HTMLElement | undefined
-    if (el && hijo && typeof el.scrollTo === 'function') {
-      const reducido = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      el.scrollTo({ top: hijo.offsetTop, behavior: reducido ? 'auto' : 'smooth' })
-    }
-    setActual(destino)
-  }, [total])
+  // El botón del final se aprieta solo al entrar en pantalla (como el «cargar más» de Instagram).
+  const centinela = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = centinela.current
+    if (!el || !puedeSeguir || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) cargarMas() }, { rootMargin: '600px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [puedeSeguir, cargarMas])
 
-  const alDesplazar = () => {
-    const el = pista.current
-    if (!el || el.clientHeight === 0) return
-    setActual(Math.max(0, Math.min(total, Math.round(el.scrollTop / el.clientHeight))))
-  }
-
+  // Teclado (patrón ARIA «feed»): con el foco en un post o en el feed, ↓ / ↑ pasan al post siguiente o anterior.
+  const feed = useRef<HTMLDivElement>(null)
   const alTeclear = (e: KeyboardEvent<HTMLDivElement>) => {
-    // Solo cuando el foco está en el feed mismo: dentro de un botón o enlace de la tarjeta, las teclas son de ellos.
-    if (e.target !== e.currentTarget) return
-    let a: number | null = null
-    if (TECLAS_SIGUIENTE.has(e.key) || (e.key === ' ' && !e.shiftKey)) a = actual + 1
-    else if (TECLAS_ANTERIOR.has(e.key) || (e.key === ' ' && e.shiftKey)) a = actual - 1
-    else if (e.key === 'Home') a = 0
-    else if (e.key === 'End') a = total
-    if (a === null) return
+    const t = e.target as HTMLElement
+    const enPost = t.matches?.('article[data-post]') ?? false
+    if (t !== e.currentTarget && !enPost) return   // dentro de un botón o enlace, las teclas son de ellos
+    const sig = TECLAS_SIGUIENTE.has(e.key), ant = TECLAS_ANTERIOR.has(e.key)
+    if (!sig && !ant) return
+    const posts = Array.from(feed.current?.querySelectorAll<HTMLElement>('article[data-post]') ?? [])
+    if (posts.length === 0) return
+    const i = enPost ? posts.indexOf(t) : -1
+    const destino = posts[Math.max(0, Math.min(posts.length - 1, sig ? i + 1 : i - 1))]
     e.preventDefault()
-    ir(a)
+    destino.focus()
+    destino.scrollIntoView?.({ block: 'start', behavior: preferirMovimientoReducido() ? 'auto' : 'smooth' })
   }
 
-  if (total === 0) {
-    return (
-      <div className="pulso-vacio">
-        <p>Hoy no hay nada distinto para contar.</p>
-        <Link className="est-btn texto" to="/ventas">Ver en Ventas</Link>
-      </div>
-    )
-  }
-
-  const enFin = actual >= total
   return (
-    <>
-      {r.fallidas > 0 && (
-        <p className="pulso-fallidas" role="status">
-          {r.fallidas === 1 ? 'No se pudo leer 1 tarjeta.' : `No se pudieron leer ${r.fallidas} tarjetas.`}{' '}
-          <button type="button" className="est-btn texto" onClick={reintentar}>Reintentar</button>
-        </p>
+    <div className="pulso-feed" role="feed" aria-label={`Pulso de ${nombreLocal}`} aria-busy={!listos.has(ultimo)}
+      ref={feed} tabIndex={0} onKeyDown={alTeclear}>
+      {dias.map(D => <DiaPulso key={D} D={D} local={local} nombreLocal={nombreLocal} onListo={marcarListo} />)}
+      {puedeSeguir && siguiente && (
+        <div className="pulso-mas" ref={centinela}>
+          <button type="button" className="est-btn texto" onClick={cargarMas}>Ver el Pulso del {fechaEnPalabras(siguiente)}</button>
+        </div>
       )}
-      <div className="pulso-visor">
-        <div className="pulso-pista" ref={pista} role="region" aria-roledescription="tarjetas"
-          aria-label={`Pulso del ${fechaEnPalabras(D)}`} tabIndex={0} onScroll={alDesplazar} onKeyDown={alTeclear}>
-          {r.tarjetas.map((t, i) => <TarjetaVista key={t.id} t={t} i={i} total={total} D={D} local={local} />)}
-          <div className="pulso-fin">
-            <p>Eso es todo por hoy.</p>
-            <Link className="est-btn texto" to="/ventas">Ver en Ventas</Link>
-            <button type="button" className="est-btn texto" onClick={() => ir(0)}>Volver a la primera</button>
+      {siguiente === null && listos.has(ultimo) && (
+        <div className="pulso-fin">
+          <p>Hasta acá: {DIAS_ATRAS} días atrás.</p>
+          <Link className="est-btn texto" to="/ventas">Lo anterior, en Ventas</Link>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Un día del feed: separador con la fecha y sus posts. Se lee al montarse (o sea, al llegar a él). */
+function DiaPulso({ D, local, nombreLocal, onListo }: { D: string; local: string; nombreLocal: string; onListo: (D: string) => void }) {
+  const [intento, setIntento] = useState(0)
+  const [estado, setEstado] = useState<{ intento: number; e: Estado } | null>(null)
+  useEffect(() => {
+    let vivo = true
+    cargarPulsoGerencia(local, nombreLocal, D)
+      .then(({ entrada, error }) => {
+        if (!vivo) return
+        setEstado({ intento, e: error ? { tipo: 'error', msg: error } : { tipo: 'listo', r: armarPulso(entrada) } })
+      })
+      .catch(err => { if (vivo) setEstado({ intento, e: { tipo: 'error', msg: err instanceof Error ? err.message : 'No se pudo leer el PoS' } }) })
+    return () => { vivo = false }
+  }, [D, local, nombreLocal, intento])
+  const e = estado && estado.intento === intento ? estado.e : null
+  useEffect(() => { if (e) onListo(D) }, [e, D, onListo])
+  const reintentar = () => setIntento(i => i + 1)
+  const N = sumarDias(D, -1)
+
+  return (
+    <section className="pulso-dia" aria-labelledby={`pulso-dia-${D}`}>
+      <h2 className="pulso-separador" id={`pulso-dia-${D}`}>
+        <span>Pulso del {fechaEnPalabras(D)}</span>
+        <span className="pulso-separador-nota">ventas del {fechaEnPalabras(N)}</span>
+      </h2>
+      {!e && <Silueta />}
+      {e?.tipo === 'error' && (
+        <div>
+          <Aviso tipo="error" titulo="No se pudo armar este Pulso.">No se pudieron leer las ventas del PoS.</Aviso>
+          <div className="pulso-acciones">
+            <Boton variante="primario" onClick={reintentar}>Reintentar</Boton>
+            <Link className="est-btn texto" to="/ventas">Ir a Ventas</Link>
           </div>
         </div>
-        <nav className="pulso-lado" aria-label="Mover entre tarjetas">
-          {/* La lista cerrada de íconos (iconos.ts) no tiene la flecha hacia arriba: es la de abajo, girada por CSS. */}
-          <button type="button" className="pulso-flecha arriba" aria-label="Tarjeta anterior" disabled={actual <= 0} onClick={() => ir(actual - 1)}>
-            <IconChevronDown {...PROPS_ICONO} />
-          </button>
-          <ol className="pulso-puntos" aria-hidden="true">
-            {r.tarjetas.map((t, i) => <li key={t.id} className={i === actual ? 'activa' : undefined} />)}
-          </ol>
-          <button type="button" className="pulso-flecha" aria-label="Tarjeta siguiente" disabled={enFin} onClick={() => ir(actual + 1)}>
-            <IconChevronDown {...PROPS_ICONO} />
-          </button>
-        </nav>
-        {/* Lo que anuncia el lector al cambiar: la posición y la etiqueta de la tarjeta (la etiqueta no se ve acá). */}
-        <p className="pulso-posicion" aria-live="polite">
-          {enFin ? 'Fin' : `${actual + 1} de ${total}`}
-          {!enFin && <span className="pulso-oculto">{`: ${r.tarjetas[actual].etiqueta}`}</span>}
-        </p>
-      </div>
-    </>
+      )}
+      {e?.tipo === 'listo' && (
+        <>
+          {e.r.fallidas > 0 && (
+            <p className="pulso-fallidas" role="status">
+              {e.r.fallidas === 1 ? 'No se pudo leer 1 tarjeta.' : `No se pudieron leer ${e.r.fallidas} tarjetas.`}{' '}
+              <button type="button" className="est-btn texto" onClick={reintentar}>Reintentar</button>
+            </p>
+          )}
+          {e.r.tarjetas.length === 0
+            ? <p className="pulso-vacio">Ese día no hubo nada distinto para contar.</p>
+            : e.r.tarjetas.map((t, i) => <Post key={t.id} t={t} i={i} total={e.r.tarjetas.length} D={D} local={local} />)}
+        </>
+      )}
+    </section>
   )
 }
 
 const TONO: Record<'sube' | 'baja' | 'gris', string | undefined> = { sube: 'musgo', baja: 'laca', gris: undefined }
 
-function TarjetaVista({ t, i, total, D, local }: { t: Tarjeta; i: number; total: number; D: string; local: string }) {
+/** Un post: cabecera (fecha del dato + Ventas + Compartir), imagen con la tarjeta encima y el comentario. */
+function Post({ t, i, total, D, local }: { t: Tarjeta; i: number; total: number; D: string; local: string }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const destino = enlaceVentas(t, local)
   const compartir = async () => {
@@ -245,28 +235,42 @@ function TarjetaVista({ t, i, total, D, local }: { t: Tarjeta; i: number; total:
     if (r === 'copiado') { setAviso('✓ Copiado'); setTimeout(() => setAviso(null), 2500) }
     if (r === 'descarga') { setAviso('Imagen descargada'); setTimeout(() => setAviso(null), 2500) }
   }
+  const semilla = semillaPost(D, t.id)
+  const foto = elegirFoto(FOTOS, semilla)
+  // El color de respaldo va SIEMPRE debajo: si la foto no carga, se ve el fondo de la paleta.
+  const fondo = { backgroundColor: fondoRespaldo(semilla), ...(foto ? { backgroundImage: `url("${foto}")` } : {}) }
+  const idEtq = `pulso-${D}-${t.id}`
   return (
-    <article className={`pulso-tarjeta${t.id === 'G11' ? ' alerta' : ''}`} aria-label={`Tarjeta ${i + 1} de ${total}: ${t.etiqueta}`}
-      data-tarjeta={t.id}>
-      {/* El cuerpo se centra con margen automático (no con justify-content): si el texto agrandado no entra, se
-          desplaza dentro de la tarjeta en vez de cortarse arriba. */}
-      <div className="pulso-cuerpo">
-        <span className="est-etq">{t.etiqueta}</span>
-        <span className="pulso-cifra">{t.cifra}</span>
-        {t.nota && <span className="est-nota">{t.nota}</span>}
-        {t.cambio && <span className="pulso-cambio" data-tono={TONO[t.cambio.tono]}>{t.cambio.texto}</span>}
-        {t.secundario && <span className="pulso-secundario">{t.secundario}</span>}
-        <p className="pulso-frase">{t.frase}</p>
-        {t.incompleto && t.id !== 'G11' && <span className="pulso-incompleto">Dato incompleto</span>}
+    <article className={`pulso-post${t.id === 'G11' ? ' alerta' : ''}`} data-post data-tarjeta={t.id} tabIndex={-1}
+      aria-labelledby={idEtq} aria-describedby={`${idEtq}-frase`} aria-posinset={i + 1} aria-setsize={total}>
+      <header className="pulso-post-cab">
+        <div className="pulso-post-fecha">
+          <strong>{t.fechaDato}</strong>
+          <span>{i + 1} de {total}</span>
+        </div>
+        <div className="pulso-post-acciones">
+          {destino && <Link className="pulso-accion" to={destino} aria-label="Ver en Ventas">Ventas</Link>}
+          {t.compartible && (
+            <button type="button" className="pulso-accion" aria-label="Compartir esta tarjeta" onClick={() => void compartir()}>
+              Compartir
+            </button>
+          )}
+        </div>
+      </header>
+      <div className="pulso-post-imagen" style={fondo} data-foto={foto ? 'si' : 'respaldo'}>
+        <div className="pulso-post-info">
+          <span className="pulso-post-etq" id={idEtq}>{t.etiqueta}</span>
+          <span className="pulso-cifra">{t.cifra}</span>
+          {t.nota && <span className="pulso-post-nota">{t.nota}</span>}
+          {t.cambio && <span className="pulso-cambio" data-tono={TONO[t.cambio.tono]}>{t.cambio.texto}</span>}
+          {t.secundario && <span className="pulso-secundario">{t.secundario}</span>}
+          {t.incompleto && t.id !== 'G11' && <span className="pulso-incompleto">Dato incompleto</span>}
+        </div>
       </div>
-      <div className="pulso-pie">
-        {destino && <Link className="est-btn texto" to={destino}>Ver en Ventas</Link>}
-        {t.compartible && (
-          <button type="button" className="est-btn secundario" aria-label="Compartir esta tarjeta" onClick={() => void compartir()}>
-            Compartir
-          </button>
-        )}
-        {aviso && <span className="est-nota" role="status">{aviso}</span>}
+      <div className="pulso-post-comentario">
+        <p className="pulso-frase" id={`${idEtq}-frase`}><strong>Pulso</strong> {t.frase}</p>
+        {t.contexto && <p className="pulso-contexto">{t.contexto}</p>}
+        {aviso && <p className="est-nota" role="status">{aviso}</p>}
       </div>
     </article>
   )

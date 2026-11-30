@@ -13,7 +13,7 @@ import CambiarPasswordInicial from './pages/auth/CambiarPasswordInicial'
 import { debeCambiarPassword } from './shared/api/altaEmpleado'
 import HomePage from './pages/HomePage'
 import AppShell from './shared/layout/AppShell'
-import { useMenuVisible } from './shared/layout/useMenuVisible'
+import { SIN_BOTON_INICIO, useMenuVisible } from './shared/layout/useMenuVisible'
 import { ROLES_PULSO } from './modules/pulso/rolesPulso'
 
 // ── Lazy-loaded modules — each chunk only loads when navigated ─
@@ -127,7 +127,7 @@ function FloatingHomeBtn() {
   // Con el menú global (rediseño B3) «Inicio» ya está en el menú: el botón flotante sobra.
   const conMenu   = useMenuVisible()
   // Don't show on home, login, or when not logged in
-  if (conMenu || !user || location.pathname === '/' || location.pathname === '/login') return null
+  if (conMenu || !user || location.pathname === '/' || location.pathname === '/login' || SIN_BOTON_INICIO.includes(location.pathname)) return null
   return (
     <button
       onClick={() => navigate('/')}

@@ -4,8 +4,13 @@ import { useAuth } from '../hooks/useAuth'
 import { debeCambiarPassword } from '../api/altaEmpleado'
 import { llevaMenu } from './modulos'
 
-/** Rutas sin menú: las públicas. */
-const SIN_MENU = ['/login', '/registro']
+/**
+ * Rutas sin menú: las públicas y Pulso, que se abre como experiencia propia (decisión del dueño, 30-nov), con la misma
+ * sesión y los mismos roles (PrivateRoute en App.tsx) y su propio «Volver a la app».
+ */
+export const SIN_MENU = ['/login', '/registro', '/pulso']
+/** Rutas sin menú que además no llevan el botón 🏠 flotante (tienen su propio «volver»). */
+export const SIN_BOTON_INICIO = ['/pulso']
 
 export function useMenuVisible(): boolean {
   const { user, profile, loading } = useAuth()

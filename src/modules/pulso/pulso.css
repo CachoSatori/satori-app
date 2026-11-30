@@ -1,111 +1,101 @@
-/* ── Pulso (SPEC-feed-pulso §5.2–§5.6; D2 del 29-nov: estilo Reels, vertical) · línea de los SOP, dentro de .est ──
+/* ── Pulso v2 (SPEC-feed-pulso §9, 30-nov): feed de posts estilo Instagram · línea de los SOP, dentro de .est ─────
 
-   La pantalla entera es una columna de alto fijo: cabecera arriba y, debajo, el «visor» que ocupa todo lo que queda.
-   Adentro, la pista se desplaza en VERTICAL con scroll-snap: cada tarjeta mide exactamente el alto del visor (una por
-   pantalla). Zonas seguras: abajo descuenta la barra de la app (--shell-barra-alto) y env(safe-area-inset-bottom);
-   arriba, env(safe-area-inset-top) por si algún día se usa viewport-fit=cover. HOY index.html NO lo tiene: env() vale 0
-   y el navegador ya deja la página fuera del notch y de la barra del sistema (agregarlo cambiaría todas las pantallas;
-   queda anotado en el PR #393). Desde 1024 px no hay barra inferior. */
+   Experiencia propia: /pulso va SIN el menú ni el layout de módulos, así que la página es el feed y se desplaza con la
+   ventana (como Instagram), sin scroll-snap. Columna de hasta 560 px, centrada.
+   Zonas seguras: arriba y abajo con env(safe-area-inset-*). HOY index.html NO tiene viewport-fit=cover, así que env()
+   vale 0 y el navegador ya deja la página fuera del notch y de la barra del sistema (agregarlo cambiaría todas las
+   pantallas; anotado en el PR #393). */
 .est.pulso {
-  --pulso-alto: calc(100vh - var(--shell-barra-alto) - env(safe-area-inset-bottom, 0px));
-  display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden;
-  height: var(--pulso-alto);
-  max-width: 720px; margin: 0 auto;
-  padding: max(var(--e-3), env(safe-area-inset-top, 0px)) var(--e-4) 0;
-}
-@supports (height: 100dvh) {
-  .est.pulso { --pulso-alto: calc(100dvh - var(--shell-barra-alto) - env(safe-area-inset-bottom, 0px)); }
-}
-@media (min-width: 1024px) {
-  .est.pulso { --pulso-alto: 100vh; }
-  @supports (height: 100dvh) { .est.pulso { --pulso-alto: 100dvh; } }
+  min-height: 100vh; box-sizing: border-box; max-width: 560px; margin: 0 auto;
+  padding: 0 0 max(var(--e-7), env(safe-area-inset-bottom, 0px));
 }
 
-.pulso-cab { flex: none; margin-bottom: var(--e-2); }
-.pulso-cab-fila { display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); }
-.pulso-cab .est-titulo { margin: 0; }
-.pulso-local { display: flex; align-items: center; gap: var(--e-2); margin-top: var(--e-2); }
+/* Cabecera fija arriba: volver a la app, «Pulso» y el local. */
+.pulso-cab {
+  position: sticky; top: 0; z-index: 5; background: var(--c-fondo);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--e-3);
+  padding: max(var(--e-2), env(safe-area-inset-top, 0px)) var(--e-4) var(--e-2);
+  border-bottom: 1px solid var(--c-linea);
+}
+.pulso-cab .est-titulo { margin: 0; font-size: 24px; }
+.pulso-volver {
+  min-height: 44px; display: inline-flex; align-items: center;
+  font: 500 14px var(--font-sans); color: var(--c-tinta); text-decoration: none;
+}
 .pulso-local select { min-height: 44px; padding: 0 var(--e-3); border: 1px solid var(--c-linea); border-radius: var(--radio); font: 400 15px var(--font-sans); }
-.pulso-fecha { display: flex; align-items: center; gap: var(--e-1); min-width: 0; }
-.pulso-fecha-txt { margin: 0; min-width: 0; text-align: center; }
-.pulso-fecha-txt strong { display: block; font: 500 15px/1.25 var(--font-sans); }
-.pulso-fecha-txt strong::first-letter { text-transform: uppercase; }
-.pulso-fecha-txt .est-nota { display: block; font-size: 12px; }
-.pulso-dia {
-  width: 44px; height: 44px; flex: none; border: 1px solid var(--c-linea); border-radius: var(--radio);
-  background: none; color: var(--c-tinta); font: 500 20px var(--font-sans); cursor: pointer;
-}
-.pulso-dia:disabled { opacity: 0.38; cursor: default; }
-.pulso-dia:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
-.pulso-fallidas { flex: none; margin: 0 0 var(--e-1); font: 400 13px var(--font-sans); color: var(--c-oro-texto); }
+.pulso-local-nombre { font: 500 13px var(--font-sans); color: var(--c-gris); }
+.pulso-aviso-hora { padding: var(--e-2) var(--e-4) 0; }
 
-/* El visor: todo el alto que queda. La pista adentro, con la columna de navegación al costado derecho. */
-.pulso-visor { position: relative; flex: 1 1 auto; min-height: 0; }
-.pulso-pista {
-  position: relative; height: 100%; overflow-y: auto; overflow-x: hidden;
-  scroll-snap-type: y mandatory; scroll-behavior: smooth; overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
-}
-.pulso-pista:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: -2px; }
+.pulso-feed:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: -2px; }
 
-/* Una tarjeta = una pantalla. 56 px libres a la derecha para la columna de navegación (48 px + aire). */
-.pulso-tarjeta, .pulso-fin {
-  height: 100%; box-sizing: border-box; min-width: 0;
-  scroll-snap-align: start; scroll-snap-stop: always;
+/* Separador de día: «Pulso del viernes 27 de noviembre · ventas del jueves 26». */
+.pulso-separador {
+  display: flex; flex-direction: column; gap: 2px; margin: 0; padding: var(--e-5) var(--e-4) var(--e-3);
+  font: 600 17px/1.25 var(--font-serif); color: var(--c-tinta);
 }
-.pulso-tarjeta {
-  display: flex; flex-direction: column;
-  background: var(--c-crema); border-top: 1px solid var(--c-oro);
-  padding: var(--e-4) 56px var(--e-3) 0;
+.pulso-separador span:first-child::first-letter { text-transform: uppercase; }
+.pulso-separador-nota { font: 400 13px var(--font-sans); color: var(--c-gris); }
+.pulso-fallidas { margin: 0 var(--e-4) var(--e-2); font: 400 13px var(--font-sans); color: var(--c-oro-texto); }
+
+/* ── El post ── */
+.pulso-post { border-top: 1px solid var(--c-linea); padding-bottom: var(--e-4); scroll-margin-top: 64px; }
+.pulso-post:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: -2px; }
+.pulso-post-cab {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--e-3);
+  padding: var(--e-2) var(--e-4);
 }
-.pulso-tarjeta.alerta { border-top: 2px solid var(--c-oro); }
-.pulso-cuerpo {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; gap: var(--e-2);
+.pulso-post-fecha { display: flex; flex-direction: column; min-width: 0; }
+.pulso-post-fecha strong { font: 600 14px/1.25 var(--font-sans); color: var(--c-tinta); }
+.pulso-post-fecha strong::first-letter { text-transform: uppercase; }
+.pulso-post-fecha span { font: 400 12px var(--font-sans); color: var(--c-gris); }
+.pulso-post-acciones { display: flex; align-items: center; gap: var(--e-1); flex: none; }
+/* Acciones chicas a la vista, pero con 44 px de área táctil. */
+.pulso-accion {
+  min-height: 44px; min-width: 44px; padding: 0 var(--e-2); display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: none; font: 500 13px var(--font-sans); color: var(--c-oro-texto); text-decoration: none; cursor: pointer;
 }
-/* Centrado vertical que no corta: con texto agrandado el cuerpo se desplaza en vez de perder la parte de arriba. */
-.pulso-cuerpo > :first-child { margin-top: auto; }
-.pulso-cuerpo > :last-child  { margin-bottom: auto; }
+.pulso-accion:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
+
+/* La imagen: cuadrada, foto (o fondo de la paleta) y la tarjeta encima, legible sobre cualquier foto. */
+.pulso-post-imagen {
+  position: relative; aspect-ratio: 1 / 1; width: 100%;
+  background-size: cover; background-position: center; background-repeat: no-repeat;
+  display: flex; align-items: flex-end; overflow: hidden;
+}
+/* Velo: oscurece la parte de abajo de la foto para que el panel no compita con ella. */
+.pulso-post-imagen::before {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(to bottom, rgba(31, 33, 32, 0) 35%, rgba(31, 33, 32, 0.45) 100%);
+}
+.pulso-post-info {
+  position: relative; margin: var(--e-4); padding: var(--e-4); box-sizing: border-box; max-width: calc(100% - 2 * var(--e-4));
+  display: flex; flex-direction: column; gap: var(--e-1);
+  background: rgba(250, 248, 244, 0.94); border-top: 2px solid var(--c-oro); border-radius: var(--radio);
+  box-shadow: 0 2px 16px rgba(31, 33, 32, 0.25);
+}
+.pulso-post.alerta .pulso-post-info { border-top-color: var(--c-laca); }
+.pulso-post-etq { font: 500 13px/1.3 var(--font-sans); color: var(--c-gris); }
 .pulso-cifra {
-  display: block; font: 600 clamp(36px, 14vw, 56px)/1.05 var(--font-sans); font-variant-numeric: tabular-nums;
+  display: block; font: 600 clamp(32px, 11vw, 48px)/1.05 var(--font-sans); font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em; overflow-wrap: anywhere; color: var(--c-tinta);
 }
-.pulso-cambio { font: 500 15px/1.35 var(--font-sans); color: var(--c-gris); }
+.pulso-post-nota { font: 400 13px/1.35 var(--font-sans); color: var(--c-gris); }
+.pulso-cambio { font: 500 14px/1.35 var(--font-sans); color: var(--c-gris); }
 .pulso-cambio[data-tono='musgo'] { color: var(--c-musgo); }
 .pulso-cambio[data-tono='laca']  { color: var(--c-laca); }
-.pulso-secundario { font: 400 13px/1.35 var(--font-sans); color: var(--c-gris); }
-.pulso-frase { margin: var(--e-2) 0 0; font: 400 17px/1.45 var(--font-sans); color: var(--c-tinta); }
-.pulso-incompleto { font: 500 13px var(--font-sans); color: var(--c-oro-texto); }
-.pulso-pie {
-  flex: none; display: flex; align-items: center; gap: var(--e-4); flex-wrap: wrap;
-  padding-top: var(--e-3); border-top: 1px solid var(--c-linea);
-}
-.pulso-fin {
-  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--e-2);
-  padding: var(--e-4) 56px var(--e-4) 0;
-}
-.pulso-fin p, .pulso-vacio p { margin: 0; font: 400 15px var(--font-sans); }
-.pulso-vacio { padding: var(--e-5) 0; }
+.pulso-secundario { font: 400 12px/1.35 var(--font-sans); color: var(--c-gris); }
+.pulso-incompleto { font: 500 12px var(--font-sans); color: var(--c-oro-texto); }
 
-/* Columna de navegación: flecha arriba, puntos (uno por tarjeta, discretos), flecha abajo. */
-.pulso-lado {
-  position: absolute; top: 50%; right: 0; transform: translateY(-50%);
-  display: flex; flex-direction: column; align-items: center; gap: var(--e-2);
-}
-.pulso-flecha {
-  width: 48px; height: 48px; display: grid; place-items: center;
-  border: 1px solid var(--c-linea); border-radius: 50%; background: var(--c-fondo); color: var(--c-tinta); cursor: pointer;
-}
-.pulso-flecha.arriba .est-ico { transform: rotate(180deg); }
-.pulso-flecha:disabled { opacity: 0.3; cursor: default; }
-.pulso-flecha:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
-.pulso-puntos { list-style: none; display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; }
-.pulso-puntos li { width: 6px; height: 6px; border-radius: 50%; background: var(--c-linea); }
-.pulso-puntos li.activa { background: var(--c-tinta); height: 14px; border-radius: 3px; }
-.pulso-posicion {
-  position: absolute; right: 0; bottom: var(--e-3); width: 48px; margin: 0; text-align: center;
-  font: 500 12px var(--font-sans); color: var(--c-gris); font-variant-numeric: tabular-nums;
-}
+/* El comentario: la frase (con «Pulso» como autor, como en Instagram) y el contexto. */
+.pulso-post-comentario { padding: var(--e-3) var(--e-4) 0; }
+.pulso-frase { margin: 0; font: 400 15px/1.45 var(--font-sans); color: var(--c-tinta); }
+.pulso-frase strong { font-weight: 600; margin-right: var(--e-1); }
+.pulso-contexto { margin: var(--e-1) 0 0; font: 400 14px/1.45 var(--font-sans); color: var(--c-gris); }
+
+.pulso-mas, .pulso-fin { display: flex; flex-direction: column; align-items: center; gap: var(--e-2); padding: var(--e-5) var(--e-4); }
+.pulso-fin p, .pulso-vacio { margin: 0; font: 400 15px var(--font-sans); }
+.pulso-vacio { padding: var(--e-2) var(--e-4); }
+.pulso-acciones { display: flex; gap: var(--e-4); align-items: center; flex-wrap: wrap; padding: 0 var(--e-4); }
 
 /* Solo para el lector de pantalla. */
 .pulso-oculto {
@@ -113,16 +103,10 @@
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
-.pulso-acciones { display: flex; gap: var(--e-4); align-items: center; flex-wrap: wrap; }
-
-/* Cargando: la silueta de una tarjeta, sin girador. */
-.pulso-silueta { display: flex; flex-direction: column; gap: var(--e-3); padding: var(--e-5) 0; border-top: 1px solid var(--c-oro); }
+/* Cargando: la silueta de un post, sin girador. */
+.pulso-silueta { display: flex; flex-direction: column; gap: var(--e-3); padding: var(--e-3) var(--e-4); }
 .pulso-silueta span { display: block; background: var(--c-panel); border-radius: var(--radio); }
-.pulso-sil-etq   { width: 45%; height: 14px; }
-.pulso-sil-cifra { width: 70%; height: 52px; }
+.pulso-sil-cab   { width: 45%; height: 14px; }
+.pulso-sil-img   { width: 100%; aspect-ratio: 1 / 1; }
 .pulso-sil-frase { width: 100%; height: 16px; }
 .pulso-sil-frase.corta { width: 60%; }
-
-@media (prefers-reduced-motion: reduce) {
-  .pulso-pista { scroll-behavior: auto; }
-}

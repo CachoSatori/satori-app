@@ -304,6 +304,11 @@ describe('Comentario de cada post (contexto por plantilla, 30-nov) y fecha del d
     const dias = fondo('2026-10-01', '2026-11-26', [{ fecha: '2026-11-26', facturas: 10, monto: 10_000, pax: 3 }])
     expect(ctx(armarPulso(entrada(VIE, dias)).tarjetas, 'G2')).toBe('Fueron 10 mesas de salón con personas cargadas: 3,0 personas por mesa (el jueves pasado, 2,0).')
   })
+  it('G2: las mesas sin personas no cuentan para «personas por mesa»', () => {
+    const dias = fondo('2026-10-01', '2026-11-26', [{ fecha: '2026-11-26', facturas: 10, monto: 10_000, pax: 3 }],
+      [{ fecha: '2026-11-26', facturas: 2, monto: 10_000, pax: 0, tag: 's' }])
+    expect(ctx(armarPulso(entrada(VIE, dias)).tarjetas, 'G2')).toBe('Fueron 10 mesas de salón con personas cargadas: 3,0 personas por mesa (el jueves pasado, 2,0).')
+  })
   it('G4: días abiertos y venta por día contra la quincena anterior', () => {
     expect(ctx(armarPulso(entrada(VIE, fondo('2026-10-01', '2026-11-26'))).tarjetas, 'G4'))
       .toBe(`Van 11 días abiertos, ${fi(100_000)} por día; la 2.ª quincena de octubre iba en ${fi(100_000)} por día.`)

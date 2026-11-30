@@ -67,6 +67,7 @@ describe('Pulso · cargarPulsoGerencia', () => {
       { desde: '2025-11-27', hasta: '2025-11-27' },
       { desde: '2026-10-16', hasta: '2026-10-26' },
       { desde: '2026-09-28', hasta: '2026-11-26' },
+      { desde: '2026-10-01', hasta: '2026-11-19' },   // el comentario de G1: los jueves de 8 semanas
     ]]])
     expect(ll.metas).toBe(1)
     expect(entrada.meta).toBe(30_000_000)

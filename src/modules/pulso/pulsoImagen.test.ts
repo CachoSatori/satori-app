@@ -11,7 +11,7 @@ const tarjeta: Tarjeta = {
   id: 'G1', grupo: 1, puntaje: 0, etiqueta: 'venta de ayer · Local Ejemplo', cifra: '₡1.000.000', nota: null,
   cambio: { texto: '↑ 10 % contra el jueves pasado (19 nov)', tono: 'sube' }, secundario: null,
   frase: 'Ayer se vendieron ₡1.000.000: 10 % más que el jueves pasado.', enlace: null, roles: ROLES_PULSO,
-  incompleto: false, compartible: true,
+  incompleto: false, compartible: true, contexto: null, fechaDato: '',
 }
 
 describe('Pulso · la imagen no se corta', () => {

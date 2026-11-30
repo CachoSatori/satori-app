@@ -127,6 +127,8 @@ export function rangosDelPulso(p: PeriodosPulso): Rango[] {
     for (const b of [c.bases.anteriorEquivalente, c.bases.anioMismoDiaSemana]) if (b) out.push(b)
   }
   out.push(p.lecturaMeta)
+  // El comentario de G1: el mismo día de semana de las últimas 8 semanas (queda dentro del mismo tramo: sin pedido nuevo).
+  out.push({ desde: sumarDias(p.ayer.N, -7 * SEMANAS_CONTEXTO), hasta: sumarDias(p.ayer.N, -7) })
   return out.map(r => ({ desde: r.desde, hasta: r.hasta }))
 }
 
@@ -177,6 +179,14 @@ export interface Tarjeta {
   /** Segunda base, en gris (G1: año pasado, mismo día de semana). */
   secundario:  string | null
   frase:       string
+  /**
+   * El «comentario» del post (decisión del dueño, 30-nov): 2 o 3 líneas que dan CONTEXTO al dato, armadas por plantilla
+   * con datos que ya están en la lectura (día de semana, promedio del mes, mesas, el resto del mix…). Sin IA. `null` si
+   * no hay con qué armarlo.
+   */
+  contexto:    string | null
+  /** La fecha del DATO, para la cabecera del post: «jueves 26 de noviembre», «semana del 23–29 nov», «noviembre». */
+  fechaDato:   string
   /** «Ver en Ventas»: la pestaña y el período de donde sale la cifra. */
   enlace:      EnlaceVentas | null
   roles:       readonly string[]
@@ -291,10 +301,48 @@ interface Ctx {
   baseAnio: CifrasRango | null
 }
 
-function base(t: Omit<Tarjeta, 'roles' | 'incompleto' | 'compartible' | 'nota' | 'secundario'> &
-  Partial<Pick<Tarjeta, 'nota' | 'secundario'>>, incompleto: boolean): Tarjeta {
-  return { nota: null, secundario: null, ...t, roles: ROLES_G, incompleto, compartible: true }
+function base(t: Omit<Tarjeta, 'roles' | 'incompleto' | 'compartible' | 'nota' | 'secundario' | 'contexto' | 'fechaDato'> &
+  Partial<Pick<Tarjeta, 'nota' | 'secundario' | 'contexto' | 'fechaDato'>>, incompleto: boolean): Tarjeta {
+  // `fechaDato` vacío = la del día del dato (`N`); lo completa `candidatas`.
+  return { nota: null, secundario: null, contexto: null, fechaDato: '', ...t, roles: ROLES_G, incompleto, compartible: true }
 }
+
+// ── Plantillas del comentario (contexto) ────────────────────────────────────────────────────
+
+const DIAS_PLURAL = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados', 'domingos'] as const
+/** «el sábado 14». */
+const elDia = (d: string) => `el ${DIAS[diaSemana(d)]} ${Number(d.slice(8, 10))}`
+/** Semanas que mira el contexto de G1 (el mismo día de semana). */
+export const SEMANAS_CONTEXTO = 8
+
+/**
+ * G1: el mismo día de semana de las últimas 8 semanas (promedio de los que abrieron, como mínimo 2) y el promedio por
+ * día abierto del mes a la fecha (desde el día 3). Todo con `cifrasDelRango`: los mismos números que «Resumen».
+ */
+export function contextoG1(l: Lectura, N: string, venta: number): string | null {
+  const partes: string[] = []
+  const previos = Array.from({ length: SEMANAS_CONTEXTO }, (_, k) => sumarDias(N, -7 * (k + 1)))
+    .map(d => cifrasDelRango(l, { desde: d, hasta: d }).totales.ventaNeta)
+    .filter(v => v > 0)
+  if (previos.length >= 2) {
+    const prom = previos.reduce((a, b) => a + b, 0) / previos.length
+    const c = cambioPct(venta, prom)
+    if (c !== null) {
+      partes.push(`Los ${DIAS_PLURAL[diaSemana(N)]} de las últimas ${SEMANAS_CONTEXTO} semanas promediaron ${fi(Math.round(prom))}: ayer quedó ${Math.abs(c) < 1 ? 'parejo' : `${pctTxt(c)} ${c > 0 ? 'arriba' : 'abajo'}`}.`)
+    }
+  }
+  if (Number(N.slice(8, 10)) >= 3) {
+    const mes = cifrasDelRango(l, { desde: `${N.slice(0, 8)}01`, hasta: N })
+    if (mes.ventaPorDiaAbierto !== null) {
+      partes.push(`En ${mesNombre(N)} el promedio por día abierto va en ${fi(Math.round(mes.ventaPorDiaAbierto))}.`)
+    }
+  }
+  return partes.length ? partes.join(' ') : null
+}
+
+/** Mesas de salón con personas cargadas (sin dueños, regalías totales ni las que quedaron sin pax). */
+const mesasConPax = (c: CifrasRango) => c.vpp.facturasSalon - c.vpp.mesasDuenos - c.vpp.regaliasTotales - c.vpp.facturasSinPax
+const personasPorMesa = (c: CifrasRango): number | null => (mesasConPax(c) > 0 ? c.vpp.personasCargadas / mesasConPax(c) : null)
 
 function g11(e: EntradaPulso): Tarjeta {
   return base({
@@ -303,6 +351,7 @@ function g11(e: EntradaPulso): Tarjeta {
     cifra: 'Faltan datos',
     cambio: null,
     frase: `Faltan datos de ayer: el PoS no respondió después del cierre del ${fechaEnPalabras(e.periodos.ayer.N)}. Las cifras pueden cambiar.`,
+    contexto: 'Cuando el PoS mande lo que falta, el Pulso se vuelve a armar solo con las cifras completas.',
     enlace: null,
   }, true)
 }
@@ -314,6 +363,7 @@ function g0(e: EntradaPulso, incompleto: boolean): Tarjeta {
     cifra: fi(0),
     cambio: null,
     frase: `Ayer no hubo ventas en ${e.nombreLocal}.`,
+    contexto: 'El PoS no registró ninguna factura ese día. Si el local abrió, conviene revisar el agente del PoS.',
     enlace: enlaceDe('resumen', 'ayer', e.periodos.ayer.N),
   }, incompleto)
 }
@@ -338,6 +388,7 @@ function g1({ e, incompleto, ayer, base: b, baseAnio }: Ctx): Tarjeta {
     cambio: textoCambio(c, diaPasado(N), bA ? fechasCortas(bA, anioDe(e.D)) : null),
     secundario,
     frase,
+    contexto: e.lectura ? contextoG1(e.lectura, N, ayer.totales.ventaNeta) : null,
     enlace: enlaceDe('resumen', 'ayer', N),
   }, incompleto)
 }
@@ -356,6 +407,11 @@ function g2({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
     cifra: numTxt(ayer.totales.pax),
     cambio: textoCambio(c, diaPasado(N), bA ? fechasCortas(bA, anioDe(e.D)) : null),
     frase: `Entraron ${numTxt(ayer.totales.pax)} personas, ${numTxt(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'} que ${diaPasado(N)}.`,
+    contexto: (() => {
+      const a = personasPorMesa(ayer), pb = personasPorMesa(b)
+      if (a === null) return null
+      return `Fueron ${numTxt(mesasConPax(ayer))} mesas de salón con personas cargadas: ${decTxt(a)} personas por mesa${pb === null ? '' : ` (${diaPasado(N)}, ${decTxt(pb)})`}.`
+    })(),
     enlace: enlaceDe('resumen', 'ayer', N),
   }, incompleto)
 }
@@ -379,6 +435,7 @@ function g3({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
     nota: estimado > 0 ? `incluye ${estimado} % estimado` : null,
     cambio: textoCambio(c, diaPasado(N), bA ? fechasCortas(bA, anioDe(e.D)) : null),
     frase: `Cada persona dejó ${fi(ayer.vpp.valor)}: ${masMenos(c)} ${diaPasado(N)}.${gente}`,
+    contexto: `La venta de salón fue ${fi(Math.round(ayer.vpp.netaSalon))} entre ${numTxt(personasVpp(ayer))} personas${estimado > 0 ? `, ${estimado} % estimadas` : ''}. Las mesas de dueños y las regalías totales no cuentan.`,
     enlace: enlaceDe('resumen', 'ayer', N),
   }, incompleto)
 }
@@ -422,6 +479,13 @@ function g4(e: EntradaPulso, l: Lectura, incompleto: boolean): Tarjeta | null {
     nota: `${mayus}${cerrada ? `, ${fi(p.ventaPorDiaAbierto)} por día abierto` : `, ${q.dias} ${q.dias === 1 ? 'día' : 'días'}`}`,
     cambio: textoCambio(c, contra || 'la quincena anterior', fechasBase, porDia),
     frase,
+    fechaDato: cerrada ? nombre : '',
+    contexto: cerrada
+      ? (() => {
+          const mejor = calendario(p.dias, q).mejor
+          return `Tuvo ${p.diasAbiertos} ${p.diasAbiertos === 1 ? 'día abierto' : 'días abiertos'}.${mejor ? ` El mejor fue ${elDia(mejor.fecha)}, con ${fi(mejor.ventaNeta)}.` : ''}`
+        })()
+      : `Van ${p.diasAbiertos} ${p.diasAbiertos === 1 ? 'día abierto' : 'días abiertos'}, ${fi(Math.round(p.ventaPorDiaAbierto ?? 0))} por día${b?.ventaPorDiaAbierto && nombreBase ? `; la ${nombreBase} iba en ${fi(Math.round(b.ventaPorDiaAbierto))} por día` : ''}.`,
     // «Ver en Ventas» abre EXACTAMENTE el rango de la tarjeta (también para días anteriores y antes de las 06:00).
     enlace: { tab: 'resumen', p: 'rango', desde: q.desde, hasta: q.hasta },
   }, incompleto)
@@ -458,6 +522,12 @@ function g5(e: EntradaPulso, prod: NonNullable<EntradaPulso['productos']>, incom
     nota: `unidades de ${primero.nombre}`,
     cambio,
     frase: partes.join(' '),
+    contexto: (() => {
+      const k = Math.min(3, comida.length)
+      if (k < 2) return null
+      const suma = comida.slice(0, k).reduce((s2, x) => s2 + x.servidas, 0)
+      return `Los ${k === 3 ? 'tres' : 'dos'} primeros suman ${numTxt(suma)} de las ${numTxt(total)} unidades de comida (${Math.round((suma / total) * 100)} %).`
+    })(),
     enlace: enlaceDe('productos', 'ayer', N),
   }, incompleto)
 }
@@ -485,6 +555,9 @@ function g6(e: EntradaPulso, l: Lectura, meta: number, incompleto: boolean): Tar
       ? { texto: '= ritmo justo para la meta', tono: 'gris' }
       : { texto: `${puntos > 0 ? '↑' : '↓'} ritmo ${Math.round(p.ritmo * 100)} % de lo que tocaba a la fecha`, tono: puntos > 0 ? 'sube' : 'baja' },
     frase: `Vas al ${Math.round(p.avancePct)} % de la meta con el ${parte} % del mes. A este ritmo cerrás en ${fi(p.proyeccion)}${rango}.`,
+    contexto: p.necesarioPorDia === 0 || p.necesarioPorDia === null
+      ? 'La meta del mes ya está cumplida.'
+      : `Faltan ${p.diasQueFaltan} ${p.diasQueFaltan === 1 ? 'día' : 'días'}: para llegar a la meta hacen falta ${fi(Math.round(p.necesarioPorDia))} por día.`,
     enlace: enlaceRango('resumen', { desde: mes.desde, hasta: N }),
   }, incompleto)
 }
@@ -511,19 +584,25 @@ function g7(e: EntradaPulso, t: { ayer: TiemposRpc; base: TiemposRpc | null }, i
     // Más o menos tiempo sentado no es bueno ni malo por sí solo: va en gris, con flecha y palabra.
     cambio: { texto: `${dif > 0 ? '↑' : '↓'} ${Math.abs(dif)} min contra ${diaPasado(N)}${bA ? ` (${fechasCortas(bA, anioDe(e.D))})` : ''}`, tono: 'gris' },
     frase: `Las mesas de ${tam} estuvieron ${Math.round(top.mediana)} minutos, ${Math.abs(dif)} ${dif > 0 ? 'más' : 'menos'} que ${diaPasado(N)}.`,
+    contexto: `Se midieron ${top.n} mesas de ${tam}. Es el tiempo desde que se abre la cuenta hasta que se cobra, no el de cocina.`,
     enlace: enlaceDe('tiempos', 'ayer', N),
   }, incompleto)
 }
 
 /** La hora pico de un día (todos los canales, 193) y su parte de la venta del día, con `mapaHorasTodos`. */
-function picoDelDia(t: TiemposRpc, dia: string): { hora: number; pct: number } | null {
+function picoDelDia(t: TiemposRpc, dia: string): { hora: number; pct: number; segunda: { hora: number; pct: number } | null } | null {
   const abiertos = [0, 0, 0, 0, 0, 0, 0]
   abiertos[diaSemana(dia)] = 1
   const m = mapaHorasTodos(t.horas, { desde: dia, hasta: dia }, abiertos)
   if (m.totalSalon <= 0 || m.horas.length === 0) return null
   const fila = m.celdas[diaSemana(dia)]
   const hora = m.horas.reduce((x, h) => (fila[h] > fila[x] ? h : x), m.horas[0])
-  return { hora, pct: (fila[hora] / m.totalSalon) * 100 }
+  const resto = m.horas.filter(h => h !== hora && fila[h] > 0)
+  const h2 = resto.length ? resto.reduce((x, h) => (fila[h] > fila[x] ? h : x), resto[0]) : null
+  return {
+    hora, pct: (fila[hora] / m.totalSalon) * 100,
+    segunda: h2 === null ? null : { hora: h2, pct: (fila[h2] / m.totalSalon) * 100 },
+  }
 }
 
 /** G8 · Hora pico. Sale si la hora pico cambió contra la base o concentra 30 % o más de la venta del día. */
@@ -545,6 +624,9 @@ function g8(e: EntradaPulso, t: { ayer: TiemposRpc; base: TiemposRpc | null }, i
       : cambio ? { texto: `${diaPasado(N)} fue a las ${horaTxt(pb.hora)}`, tono: 'gris' }
       : { texto: `= misma hora pico que ${diaPasado(N)}`, tono: 'gris' },
     frase: `El pico fue a las ${horaTxt(p.hora)}, con el ${pct} % de la venta del día.${cambio ? ` ${mayus(diaPasado(N))} había sido a las ${horaTxt(pb!.hora)}.` : ''}`,
+    contexto: p.segunda
+      ? `La hora que le siguió fue las ${horaTxt(p.segunda.hora)}, con el ${Math.round(p.segunda.pct)} %. Cuenta todos los canales, delivery incluido.`
+      : 'Cuenta todos los canales, delivery incluido.',
     enlace: enlaceDe('tiempos', 'ayer', N),
   }, incompleto)
 }
@@ -562,6 +644,7 @@ function g9({ e, incompleto, ayer }: Ctx): Tarjeta | null {
     cambio: { texto: `↑ arriba del límite de ${UMBRAL_SIN_PAX_PCT} %`, tono: 'baja' },
     // Sin nombres: el detalle por salonero queda en «Resumen».
     frase: `Al ${pct} % de las mesas de ayer le faltó cargar las personas. La venta por persona de ayer lleva más estimación.`,
+    contexto: 'Sin personas cargadas, la venta por persona se estima con mesas parecidas. El detalle de cada mesa está en «Resumen».',
     enlace: enlaceDe('resumen', 'ayer', e.periodos.ayer.N),
   }, incompleto)
 }
@@ -582,6 +665,7 @@ function g10({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
     nota: `el ${Math.round(parte)} % de la venta`,
     cambio: textoCambio(c, diaPasado(N), bA ? fechasCortas(bA, anioDe(e.D)) : null),
     frase: `El delivery fue el ${Math.round(parte)} % de la venta: ${masMenos(c)} ${diaPasado(N)}.`,
+    contexto: `${mayus(diaPasado(N))} el delivery fue ${fi(b.totales.delivery)}, el ${Math.round((b.totales.delivery / b.totales.ventaNeta) * 100)} % de la venta. El resto de ayer, ${fi(ayer.totales.ventaNeta - d)}, fue salón y para llevar.`,
     enlace: enlaceDe('resumen', 'ayer', N),
   }, incompleto)
 }
@@ -607,6 +691,11 @@ function g13(e: EntradaPulso, l: Lectura, s: PeriodoV2, incompleto: boolean): Ta
     secundario: cY === null || !bY ? null
       : `Año pasado, misma semana (${fechasCortas(bY, anioDe(e.D))}): ${Math.abs(cY) < 1 ? '= parejo' : `${cY > 0 ? '↑' : '↓'} ${pctTxt(cY)}`}`,
     frase: `La semana cerró en ${fi(p.totales.ventaNeta)}${tramo}.`,
+    fechaDato: `semana del ${fechasCortas(s, anioDe(e.D))}`,
+    contexto: (() => {
+      const bv = bA ? cifrasDelRango(l, bA).ventaPorDiaAbierto : null
+      return `Promedió ${fi(Math.round(p.ventaPorDiaAbierto ?? 0))} por día abierto (${p.diasAbiertos} ${p.diasAbiertos === 1 ? 'día' : 'días'})${bv ? `; la anterior, ${fi(Math.round(bv))}` : ''}.`
+    })(),
     enlace: enlaceRango('resumen', s),
   }, incompleto)
 }
@@ -629,6 +718,11 @@ function g12(e: EntradaPulso, l: Lectura, s: PeriodoV2, incompleto: boolean): Ta
       : igual ? { texto: `= también el ${dia} la semana pasada`, tono: 'gris' }
       : { texto: `la semana pasada fue el ${diaAntes}`, tono: 'gris' },
     frase: `El ${dia} fue el mejor día: ${fi(mejor.ventaNeta)}.${diaAntes === null ? '' : igual ? ' La semana pasada también.' : ` La semana pasada había sido el ${diaAntes}.`}`,
+    fechaDato: `semana del ${fechasCortas(s, anioDe(e.D))}`,
+    contexto: (() => {
+      const total = cifrasDelRango(l, s).totales.ventaNeta
+      return total > 0 ? `Fue el ${Math.round((mejor.ventaNeta / total) * 100)} % de la venta de la semana (${fi(total)}).` : null
+    })(),
     enlace: enlaceRango('resumen', s),
   }, incompleto)
 }
@@ -659,6 +753,11 @@ function g17(e: EntradaPulso, l: Lectura, m: PeriodoV2, meta: number | null | un
     secundario: cY === null || !bY ? null
       : `Año pasado, mismos días de semana: ${Math.abs(cY) < 1 ? '= parejo' : `${cY > 0 ? '↑' : '↓'} ${pctTxt(cY)}`} por día`,
     frase: `${nombre} cerró en ${fi(p.totales.ventaNeta)} (${fi(p.ventaPorDiaAbierto)} por día abierto)${tramo}.${conMeta}`,
+    fechaDato: mesNombre(m.desde),
+    contexto: (() => {
+      const mejor = calendario(p.dias, m).mejor
+      return `Tuvo ${p.diasAbiertos} días abiertos.${mejor ? ` El mejor fue ${elDia(mejor.fecha)}, con ${fi(mejor.ventaNeta)}.` : ''}`
+    })(),
     enlace: enlaceRango('resumen', m),
   }, incompleto)
 }
@@ -681,6 +780,9 @@ function g18(e: EntradaPulso, m: PeriodoV2, pm: { mes: VentasProductosRpc; base:
     nota: `${rot}: parte de la venta de ${mesNombre(m.desde)}`,
     cambio: { texto: `${puntos > 0 ? '↑' : '↓'} ${decTxt(Math.abs(puntos))} puntos contra ${nombreBase}`, tono: 'gris' },
     frase: `${mayus(rot)} pasó del ${Math.round(antes)} % al ${Math.round(ahora)} % de la venta.`,
+    fechaDato: mesNombre(m.desde),
+    contexto: `Así quedó la venta de ${mesNombre(m.desde)}: ${[...actual.categorias].sort((x, y) => y.participacion - x.participacion).slice(0, 3)
+      .map(x => `${x.rotulo || x.categoria} ${Math.round(x.participacion * 100)} %`).join(', ')}.`,
     enlace: enlaceRango('productos', m),
   }, incompleto)
 }
@@ -689,7 +791,9 @@ function g18(e: EntradaPulso, m: PeriodoV2, pm: { mes: VentasProductosRpc; base:
 function g19(e: EntradaPulso, l: Lectura, m: PeriodoV2, pm: { mes: VentasProductosRpc; base: VentasProductosRpc | null }, incompleto: boolean): Tarjeta | null {
   const bA = m.bases.anteriorEquivalente
   if (!pm.base || !bA) return null
-  const a = bebidasPorPersona(pm.mes, personasVpp(cifrasDelRango(l, m))).valor
+  const cm = cifrasDelRango(l, m)
+  const bm = bebidasPorPersona(pm.mes, personasVpp(cm))
+  const a = bm.valor
   const b = bebidasPorPersona(pm.base, personasVpp(cifrasDelRango(l, bA))).valor
   if (a === null || b === null) return null
   const dif = Math.round((a - b) * 10) / 10
@@ -702,6 +806,8 @@ function g19(e: EntradaPulso, l: Lectura, m: PeriodoV2, pm: { mes: VentasProduct
     nota: `bebidas por persona de salón en ${mesNombre(m.desde)}`,
     cambio: { texto: `${dif > 0 ? '↑' : '↓'} ${decTxt(Math.abs(dif))} contra ${nombreBase} (${decTxt(b)})`, tono: dif > 0 ? 'sube' : 'baja' },
     frase: `Cada persona tomó ${decTxt(a)} bebidas, ${decTxt(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'} que en ${nombreBase}.`,
+    fechaDato: mesNombre(m.desde),
+    contexto: `En salón se vendieron ${numTxt(bm.vendidas)} bebidas para ${numTxt(personasVpp(cm))} personas${Math.round(cm.vpp.pctEstimado) > 0 ? ` (${Math.round(cm.vpp.pctEstimado)} % de las personas, estimadas)` : ''}.`,
     enlace: enlaceRango('productos', m),
   }, incompleto)
 }
@@ -724,8 +830,14 @@ export function seleccionar(candidatas: readonly Tarjeta[], tope: number): Tarje
   return out
 }
 
-/** Las candidatas del día, sin ordenar (las que pasan su regla de relevancia). */
+/** Las candidatas del día, sin ordenar (las que pasan su regla de relevancia), con la fecha del dato completa. */
 export function candidatas(e: EntradaPulso): { tarjetas: Tarjeta[]; fallidas: number } {
+  const r = candidatasCrudas(e)
+  const N = fechaEnPalabras(e.periodos.ayer.N)
+  return { ...r, tarjetas: r.tarjetas.map(t => (t.fechaDato ? t : { ...t, fechaDato: N })) }
+}
+
+function candidatasCrudas(e: EntradaPulso): { tarjetas: Tarjeta[]; fallidas: number } {
   const out: Tarjeta[] = []
   let fallidas = 0
   const incompleto = e.latido === 'incompleto'

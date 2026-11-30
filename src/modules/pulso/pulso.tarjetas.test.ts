@@ -287,3 +287,80 @@ describe('Un lunes 1 con todo: tope de 12 y orden (avisos y lo del día primero,
     expect(r.tarjetas.slice(primerCierre).every(t => t.grupo === 4)).toBe(true)
   })
 })
+
+describe('Comentario de cada post (contexto por plantilla, 30-nov) y fecha del dato', () => {
+  const ctx = (ts: readonly Tarjeta[], id: string) => de(ts, id)?.contexto
+  it('G1: el mismo día de semana de las últimas 8 semanas y el promedio del mes', () => {
+    const dias = fondo('2026-09-01', '2026-11-26', [{ fecha: '2026-11-26', facturas: 12, monto: 10_000, pax: 2 }])
+    const g1 = de(armarPulso(entrada(VIE, dias)).tarjetas, 'G1')!
+    expect(g1.contexto).toBe(`Los jueves de las últimas 8 semanas promediaron ${fi(100_000)}: ayer quedó 20 % arriba. En noviembre el promedio por día abierto va en ${fi(100_769)}.`)
+    expect(g1.fechaDato).toBe('jueves 26 de noviembre')
+  })
+  it('G1 el día 1 o 2 del mes no habla del promedio del mes; con menos de 2 semanas de historia, tampoco del día de semana', () => {
+    const g1 = de(armarPulso(entrada('2026-11-03', fondo('2026-10-27', '2026-11-02'))).tarjetas, 'G1')!
+    expect(g1.contexto).toBeNull()
+  })
+  it('G2: mesas y personas por mesa, contra el jueves pasado', () => {
+    const dias = fondo('2026-10-01', '2026-11-26', [{ fecha: '2026-11-26', facturas: 10, monto: 10_000, pax: 3 }])
+    expect(ctx(armarPulso(entrada(VIE, dias)).tarjetas, 'G2')).toBe('Fueron 10 mesas de salón con personas cargadas: 3,0 personas por mesa (el jueves pasado, 2,0).')
+  })
+  it('G4: días abiertos y venta por día contra la quincena anterior', () => {
+    expect(ctx(armarPulso(entrada(VIE, fondo('2026-10-01', '2026-11-26'))).tarjetas, 'G4'))
+      .toBe(`Van 11 días abiertos, ${fi(100_000)} por día; la 2.ª quincena de octubre iba en ${fi(100_000)} por día.`)
+  })
+  it('G5: cuánto suman los tres primeros', () => {
+    const ayer = rpcProductos([prod('Rollo Ejemplo', 30, 1), prod('Plato Ejemplo', 20, 1), prod('Entrada Ejemplo', 10, 1), prod('Postre Ejemplo', 40, 1, 'postre')])
+    const r = armarPulso(entrada(VIE, fondo('2026-10-01', '2026-11-26'), { productos: { ayer, base: null } }))
+    expect(ctx(r.tarjetas, 'G5')).toBe('Los tres primeros suman 60 de las 60 unidades de comida (100 %).')
+  })
+  it('G6: lo que hace falta por día para llegar', () => {
+    const r = armarPulso(entrada(VIE, fondo('2026-09-01', '2026-11-26'), { meta: 4_000_000 }))
+    expect(ctx(r.tarjetas, 'G6')).toBe(`Faltan 4 días: para llegar a la meta hacen falta ${fi(350_000)} por día.`)
+  })
+  it('G7 y G8: cuántas mesas se midieron y la hora que siguió al pico', () => {
+    const t = {
+      ayer: tiemposDe('2026-11-26', [{ tamano: '4', n: 30, mediana: 80 }], [{ hora: 20, neta: 40_000 }, { hora: 19, neta: 35_000 }, { hora: 21, neta: 25_000 }]),
+      base: tiemposDe('2026-11-19', [{ tamano: '4', n: 30, mediana: 60 }], [{ hora: 20, neta: 1 }]),
+    }
+    const r = armarPulso(entrada(VIE, fondo('2026-10-01', '2026-11-26'), { tiempos: t }))
+    expect(ctx(r.tarjetas, 'G7')).toBe('Se midieron 30 mesas de 3 a 4 personas. Es el tiempo desde que se abre la cuenta hasta que se cobra, no el de cocina.')
+    expect(ctx(r.tarjetas, 'G8')).toBe('La hora que le siguió fue las 19:00, con el 35 %. Cuenta todos los canales, delivery incluido.')
+  })
+  it('G10: el delivery de la base y el resto de ayer', () => {
+    const dias = fondo('2026-10-01', '2026-11-26', [], [
+      { fecha: '2026-11-26', facturas: 10, monto: 10_000, pax: 0, canal: 'delivery', tag: 'd' },
+      { fecha: '2026-11-19', facturas: 5, monto: 10_000, pax: 0, canal: 'delivery', tag: 'd' },
+    ])
+    expect(ctx(armarPulso(entrada(VIE, dias)).tarjetas, 'G10'))
+      .toBe(`El jueves pasado el delivery fue ${fi(50_000)}, el 33 % de la venta. El resto de ayer, ${fi(100_000)}, fue salón y para llevar.`)
+  })
+  it('G12 y G13 (lunes): parte del mejor día y promedio por día; la fecha del dato es la semana', () => {
+    const dias = fondo('2026-10-01', '2026-11-29', [{ fecha: '2026-11-28', facturas: 20, monto: 10_000, pax: 2 }])
+    const r = armarPulso(entrada('2026-11-30', dias))
+    expect(ctx(r.tarjetas, 'G12')).toBe(`Fue el 25 % de la venta de la semana (${fi(800_000)}).`)
+    expect(ctx(r.tarjetas, 'G13')).toBe(`Promedió ${fi(114_286)} por día abierto (7 días); la anterior, ${fi(100_000)}.`)
+    expect(de(r.tarjetas, 'G13')!.fechaDato).toBe('semana del 23–29 nov')
+  })
+  it('G16, G17, G18 y G19 (día 1): días abiertos, el mejor día, el mix y las bebidas', () => {
+    const dias = fondo('2026-09-01', '2026-11-30', [{ fecha: '2026-11-21', facturas: 30, monto: 10_000, pax: 2 }])
+    const mes = rpcProductos([prod('Rollo Ejemplo', 100, 75_000_000), prod('Bebida Ejemplo', 1_200, 25_000_000, 'bebida')])
+    const base = rpcProductos([prod('Rollo Ejemplo', 100, 80_000_000), prod('Bebida Ejemplo', 620, 20_000_000, 'bebida')])
+    const r = armarPulso(entrada('2026-12-01', dias, { productosMes: { mes, base } }))
+    expect(ctx(r.tarjetas, 'G16')).toBe(`Tuvo 15 días abiertos. El mejor fue el sábado 21, con ${fi(300_000)}.`)
+    expect(de(r.tarjetas, 'G16')!.fechaDato).toBe('2.ª quincena de noviembre')
+    expect(ctx(r.tarjetas, 'G17')).toBe(`Tuvo 30 días abiertos. El mejor fue el sábado 21, con ${fi(300_000)}.`)
+    expect(de(r.tarjetas, 'G17')!.fechaDato).toBe('noviembre')
+    expect(ctx(r.tarjetas, 'G18')).toBe('Así quedó la venta de noviembre: Comida 75 %, Bebida 25 %.')
+    // 30 días × 20 personas + 40 más el sábado 21 = 640.
+    expect(ctx(r.tarjetas, 'G19')).toBe('En salón se vendieron 1.200 bebidas para 640 personas.')
+  })
+  it('G0: ayer sin ventas lo dice y sugiere revisar el PoS', () => {
+    const r = armarPulso(entrada(VIE, fondo('2026-10-01', '2026-11-25')))
+    expect(ctx(r.tarjetas, 'G0')).toBe('El PoS no registró ninguna factura ese día. Si el local abrió, conviene revisar el agente del PoS.')
+  })
+  it('ningún comentario lleva nombres de personas', () => {
+    const dias = fondo('2026-10-01', '2026-11-26', [{ fecha: '2026-11-26', facturas: 10, monto: 10_000, pax: 3 }])
+    const r = armarPulso(entrada(VIE, dias, { lectura: lecturaDe(dias, { '026': 'Ana Ficticia' }) }))
+    expect(r.tarjetas.map(t => t.contexto ?? '').join(' ')).not.toMatch(/Ana|Fictici/)
+  })
+})

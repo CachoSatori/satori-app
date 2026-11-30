@@ -62,7 +62,7 @@ describe('Pulso · tope de 12 y orden (decisión del dueño del 29-nov)', () => 
 
   const falsa = (id: Tarjeta['id'], grupo: Tarjeta['grupo'], puntaje: number): Tarjeta => ({
     id, grupo, puntaje, etiqueta: id, cifra: '1', nota: null, cambio: null, secundario: null, frase: id,
-    enlace: null, roles: ROLES_PULSO, incompleto: false, compartible: true,
+    enlace: null, roles: ROLES_PULSO, incompleto: false, compartible: true, contexto: null, fechaDato: '',
   })
   // Todas las tarjetas posibles, desordenadas. Grupo: 0 aviso · 1 ancla · 2 alerta del día · 3 novedades del día ·
   // 4 cierres de calendario (semana → quincena → mes).

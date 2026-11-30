@@ -5,7 +5,7 @@
 // cócteles, SIN PERSONAS: repo público) y borrar las `prueba-*.svg`. El orden es el del nombre del archivo, así la
 // elección «al azar» de cada tarjeta (`elegirFoto`) no cambia al volver a abrir mientras el set sea el mismo.
 //
-// Hoy: 3 imágenes NEUTRAS de prueba (degradés de la paleta), no fotos reales.
+// Hoy: 20 fotos curadas de platos y cócteles (30-nov), sin personas, ≈1080 px y ≤ 200 KB, sin metadatos EXIF.
 
 const archivos = import.meta.glob('./*.{jpg,jpeg,webp,png,svg}', { eager: true, import: 'default', query: '?url' }) as Record<string, string>
 

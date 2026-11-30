@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080" width="1080" height="1080">
-  <!-- Imagen NEUTRA de prueba de Pulso (no es una foto real). Se reemplaza por el set curado de platos y cócteles. -->
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b48e50"/><stop offset="1" stop-color="#8a6a33"/></linearGradient></defs>
-  <rect width="1080" height="1080" fill="url(#g)"/>
-  <circle cx="780" cy="300" r="220" fill="#faf8f4" fill-opacity="0.08"/>
-  <circle cx="300" cy="820" r="160" fill="#faf8f4" fill-opacity="0.06"/>
-</svg>

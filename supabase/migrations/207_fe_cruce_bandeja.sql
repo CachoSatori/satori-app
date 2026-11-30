@@ -939,6 +939,8 @@ begin
   end if;
   -- (verificador 30-nov) ninguna de esas facturas puede tener YA su pago por la foto de la Bandeja (pago_via =
   -- 'recepcion'): lo dice el mismo cruce que ve la pantalla (fe_conciliacion, del local del pago), no solo la pantalla
+  -- LÍMITE: fe_conciliacion mira solo los últimos 400 días; una factura emitida antes se saltea esta guarda (las de arriba
+  -- —proveedor, local, sin otro grupo— y la suma se revisan igual). Documentado en el PASE-207 §1.
   if exists (select 1 from jsonb_array_elements(public.fe_conciliacion(v_m.location_id, 400) -> 'comprobantes') c
               where (c ->> 'id')::uuid = any (v_ids) and c ->> 'pago_via' = 'recepcion') then
     raise exception 'Alguna factura ya tiene su pago (por su foto de la Bandeja): no se puede agrupar en otro' using errcode = '22023';

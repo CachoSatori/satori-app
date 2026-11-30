@@ -4,6 +4,11 @@ Estado, reglas y punteros: [ESTADO.md](ESTADO.md). Backlog: [PROMPT-CONTINUACION
 [docs/REGLAS-POR-INCIDENTE.md](docs/REGLAS-POR-INCIDENTE.md). Lo podado, tal cual: [ESTADO-HISTORICO](docs/historico/ESTADO-HISTORICO.md) y
 [PROMPT-CONTINUACION-HISTORICO](docs/historico/PROMPT-CONTINUACION-HISTORICO.md). Poda al pasar 15 KB (`satori-estandar-pr` §10).
 
+## Contexto mínimo al arrancar
+
+Se lee solo el ⚡ARRANQUE y las reglas numeradas de `ESTADO.md`. **No** se leen `ESTADO-ARCHIVO.md`, `ROADMAP-ARCHIVO.md`, `HALLAZGOS.md`,
+`AUDITORIA.md`, `REPORTE-*.md`, `INFORME-LIMPIEZA.md`, `HANG-RCA.md` ni `docs/historico/`, salvo que la tarea los nombre.
+
 ## Guías de uso de la app (`docs/sop-app/`)
 
 Todo PR que cambie pantallas, botones, roles o reglas de un módulo actualiza su guía **en el mismo PR** (incluido `verificado_en_commit`);

@@ -14,6 +14,7 @@ Fuente única de rama, gate, pruebas, privacidad y reporte; las otras skills apu
 
 ## 1. Rama
 - [ ] `git fetch origin && git switch -c claude/<tema> origin/main`. Un tema por rama; nunca sobre `main` ni `staging`. Traer `main` con `git merge origin/main`.
+- [ ] **Una sesión, un worktree.** Si puede haber otra sesión o agente en paralelo, cada uno trabaja en su propio worktree o clon (`git worktree add ../<tema> -b claude/<tema> origin/main`, o un directorio propio) y su rama `claude/<tema>`. Nunca dos sesiones sobre la misma rama ni el mismo directorio. Solo la sesión coordinadora mergea (`satori-merge-y-deploy`).
 - [ ] Force-push solo `--force-with-lease` y en tu rama. Nunca en `main`, `staging`, ramas de Edge ni la del agente del PoS.
 
 ## 2. Sagrados (regla 8; hashes en ESTADO)

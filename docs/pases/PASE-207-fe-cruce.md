@@ -42,9 +42,12 @@ y ninguna lectura lo pisa (regla 4). `fe_cruces.metodo` admite los tres valores 
   (`on delete set null`) deja la foto huérfana antes del paso 8 de la RPC, que ya no la encuentra. La foto deja de ser
   vigente, la factura vuelve a esperar y, si era un cruce a mano, pasa a «Para revisar» (caso 37, con la RPC real). Si
   después alguien borra esa foto a mano, el cruce no lo traba (el `document_id` queda en null).
-- **Riesgo aceptado (verificador, 30-nov):** un grupo de pago se va con su pago (`fe_pago_grupos.cash_movement_id … on
-  delete cascade`): si se borra el pago, se pierde también el rastro de quién confirmó ese grupo. La auditoría del borrado
-  del pago queda en Caja. No se cambia en esta entrega.
+- **Riesgo aceptado por el dueño (30-nov, chat):** un grupo de pago se va con su pago (`fe_pago_grupos.cash_movement_id …
+  on delete cascade`): si se borra el pago, se pierde también el rastro de quién confirmó ese grupo. La auditoría del
+  borrado del pago queda en Caja. No se cambia en esta entrega.
+- **Límite de la guarda «ya pagada por su foto» (pago agrupado):** la base la revisa con `fe_conciliacion(local del pago,
+  400)`, que solo mira facturas emitidas en los últimos 400 días. Una factura de más de 400 días se saltea esa guarda (las
+  demás —proveedor, local, sin otro grupo, suma— se revisan igual). La pantalla tampoco la sugiere: solo mira 120 días.
 - **Rendimiento (verificador, 30-nov):** `fe_conciliacion` se llama en cada carga de Caja → Pendientes. Con la primera
   versión tardaba ~1,8 s (604 FE / 1200 fotos) y ~10 s al triple, casi cuadrático: las CTE se estimaban en ~1 fila y el
   planificador cruzaba fotos × facturas con bucles anidados. Ahora: los joins por factura en un CTE (hash), los locales
@@ -79,7 +82,7 @@ rollback;
 
 | Qué | Dónde | Resultado |
 |---|---|---|
-| Batería completa ANTES de aplicar (R15): 43 casos (01–41, 90 vuelta atrás, 91 guarda; el 00 es del modo aplicada) | Postgres 16 local armado con `local_armar_base.sh` + `207_preludio_local.sql` (esquema real, R38) | **43/43** · `--mutar todas`: **36/36 muerden** |
+| Batería completa ANTES de aplicar (R15): 43 casos (01–41, 90 vuelta atrás, 91 guarda; el 00 es del modo aplicada) | Postgres 16 local armado con `local_armar_base.sh` + `207_preludio_local.sql` (esquema real, R38) | **43/43 local** · `--mutar todas`: **36/36 muerden** · en staging (`--staging-aplicada`, 00–41): **42/42 esperado** |
 | Simulación de staging en local: base con 199, 200, 201, 205 y la 207 vieja → `207_staging_a_la_par.py --aplicar` → `--staging-aplicada` | Postgres 16 local | Ledger 199–207 completo, 15/15 cuerpos = archivo; la segunda corrida se para; batería **42/42** (00–41) |
 | Aplicar la 207 + fila del ledger (`207` / `fe_cruce_bandeja`), un bloque DO (todo o nada), texto compactado con `sql_compacto` (R37: cuerpos intactos) | **staging** `hwiatgic…`, 28-nov ~23:50 CR | Aplicada. Ledger staging 205 → **207**. 6 tablas + vista. **9/9 cuerpos = archivo** (md5 sin espacios). `anon` sin `execute` |
 | Batería «aplicada» (`--staging-aplicada`, casos 00–37) | staging | **NO CORRIÓ:** el conector canceló la confirmación (el SQL tiene `delete`). Regla 14: no se reescribió. La sesión de CC del dueño la corrió el 30-nov 06:45 CR y **falló antes de los casos**: `42704 type "public.movement_status" does not exist` (la batería casteaba a un enum que solo existe en la base local; staging y prod tienen `status` TEXT + CHECK). **Arreglado (R38):** sin cast, `207_preludio_local.sql` deja la base local como la real y la batería arranca con una guarda de esquema. Local con el esquema real: 39/39, 31/31 mutaciones; `--staging-aplicada` sobre la 207 aplicada en esa base: 38/38. **Falta volver a correrla en staging** (sesión del dueño, abajo) |

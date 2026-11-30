@@ -646,7 +646,12 @@ describe('armarSnapshot', () => {
                salonero_login: '027' }),
     ],
     lineas: [linea({ ticket_id: 'a', monto: 10000 })],
-    neto4Sem: { '2026-08-25': 20000, '2026-08-18': 30000, '2026-08-11': 0, '2026-08-04': 40000 },
+    // Una factura por jornada comparable a las 19:00 CR; el corte (20:00 CR) las incluye todas.
+    comparables: [
+      { jornada: '2026-08-25', instante: Date.parse('2026-08-25T19:00:00-06:00'), neta: 20000 },
+      { jornada: '2026-08-18', instante: Date.parse('2026-08-18T19:00:00-06:00'), neta: 30000 },
+      { jornada: '2026-08-04', instante: Date.parse('2026-08-04T19:00:00-06:00'), neta: 40000 },
+    ],
     ahora: new Date('2026-09-02T02:00:00Z'), enServicio: true,
   })
 
@@ -661,7 +666,8 @@ describe('armarSnapshot', () => {
   it('el acumulado del día es la suma del neto de los saloneros', () => {
     const neto = Object.values(snap.dia.saloneros).reduce((s, v) => s + v.total, 0)
     expect(neto).toBe(25000)
-    expect(snap.proyeccionCierre).toBe(25000)
+    // A-01: ya no existe una «proyección» que sea el cobrado con otro nombre.
+    expect('proyeccionCierre' in snap).toBe(false)
   })
 
   it('trae el ritmo, la comparativa y la calidad del pax', () => {
@@ -689,20 +695,19 @@ describe('armarSnapshot', () => {
 
   it('una jornada sin ventas da CERO, nunca datos inventados', () => {
     const vacio = armarSnapshot({
-      local: 'santa-teresa', fecha: '2026-09-01', tickets: [], lineas: [], neto4Sem: {},
+      local: 'santa-teresa', fecha: '2026-09-01', tickets: [], lineas: [], comparables: [],
       ahora: new Date('2026-09-02T02:00:00Z'), enServicio: true,
     })
     expect(vacio.dia.saloneros).toEqual({})
     expect(vacio.porHora).toEqual([])
     expect(vacio.bruto).toBe(0)
-    expect(vacio.proyeccionCierre).toBe(0)
     expect(vacio.fuente).toBe('pos')
   })
 
   it('con IVA real informado por el PoS, deja de estar pendiente', () => {
     const conIva = armarSnapshot({
       local: 'santa-teresa', fecha: '2026-09-01',
-      tickets: [ticket({ iva_crc: 1560 })], lineas: [], neto4Sem: {},
+      tickets: [ticket({ iva_crc: 1560 })], lineas: [], comparables: [],
       ahora: new Date('2026-09-02T02:00:00Z'), enServicio: true,
     })
     expect(conIva.iva).toBe(1560)
@@ -879,7 +884,7 @@ describe('la fusión Hoy ↔ En vivo no toca la plata del día', () => {
                salonero_login: '027' }),
     ],
     lineas: [linea({ ticket_id: 'a', monto: 10000 })],
-    neto4Sem: {},
+    comparables: [],
     ahora: new Date('2026-09-02T02:00:00Z'), enServicio: true,
   })
 

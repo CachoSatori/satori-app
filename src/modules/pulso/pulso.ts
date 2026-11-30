@@ -1,23 +1,31 @@
-// ── Pulso · fase 1 (SPEC-feed-pulso §2.1, §3, §8; decisiones D1–D11 del dueño, 28-nov) — PURO ─────────────────────
+// ── Pulso · fase 1 (SPEC-feed-pulso §2, §3, §8; D1–D11 del dueño del 28-nov, D2 y D3 cambiadas el 29-nov) — PURO ─────
 //
-// Sin I/O ni Supabase: recibe la lectura del PoS que ya arma Ventas v2 (`cargarLecturaDeRangos`, función 190), las dos
-// lecturas de productos (función 198) y el latido (067), y devuelve las tarjetas del día YA ORDENADAS Y CORTADAS.
+// Sin I/O ni Supabase: recibe lo que ya leen las pantallas de Ventas v2 —la lectura del PoS (`cargarLecturaDeRangos`,
+// 190), productos (198), tiempos y horas (193), la meta (`ventas_metas`) y el latido (067)— y devuelve las tarjetas del
+// día YA ORDENADAS Y CORTADAS.
 //
 // Reglas que este módulo hace cumplir:
 //   · Pulso NO calcula nada propio (§1.3): cada cifra sale de `cifrasDelRango` / `cambioPct` (resumenV2.ts) y de
-//     `popularidad` (productosV2.ts), con los períodos de `calcularPeriodo` (periodos.ts). Si Pulso y «Resumen» no
-//     coinciden, es un bug (lo cuida la prueba de paridad).
+//     `popularidad`, `mixDelPeriodo`, `categoriaQueMasMovio`, `bebidasPorPersona` (productosV2.ts), `proyectarMes`
+//     (proyeccion.ts), `calendario` y `mapaHorasTodos` (tiemposV2.ts), con los períodos de `calcularPeriodo`. Si Pulso y
+//     Ventas no coinciden, es un bug (lo cuida la prueba de paridad).
 //   · Misma entrada → mismo feed (§1.5): sin azar ni reloj. La fecha la decide `fechaDelPulso` (hora CR) afuera.
 //   · Una idea por tarjeta: etiqueta · cifra · un cambio con su base · una frase (§1.1).
-//   · Tope (D3 = A): 6 un día común, 8 los lunes y los días 1 y 16. El aviso del PoS (G11) no cuenta.
+//   · Tope (D3, cambiada por el dueño el 29-nov): hasta 12 por día. El aviso del PoS (G11) no cuenta.
+//   · Orden (29-nov): avisos y lo del día primero; después semana, quincena y mes (ver `Grupo`).
 //   · Ninguna tarjeta de gerencia lleva nombres de personas (§4.1). Fase 1 = solo gerencia (owner, manager, contador).
 
 import { dateCR, fi, horaCR } from '../../shared/utils'
 import type { VentasProductosRpc } from '../../shared/api/posNdf'
-import { popularidad } from '../ventas/productosV2'
+import { bebidasPorPersona, categoriaQueMasMovio, mixDelPeriodo, popularidad } from '../ventas/productosV2'
 import { calcularPeriodo, diaSemana, fechasCortas, sumarDias, type PeriodoV2, type Rango } from '../ventas/periodos'
-import { cambioPct, cifrasDelRango, personasVpp, MUESTRA_CHICA_PERSONAS, type CifrasRango, type Lectura } from '../ventas/resumenV2'
-import { nombreQuincena } from '../ventas/tiemposV2'
+import {
+  avisoCalidad, cambioPct, cifrasDelRango, personasVpp, MUESTRA_CHICA_PERSONAS, UMBRAL_SIN_PAX_PCT, type CifrasRango, type Lectura,
+} from '../ventas/resumenV2'
+import { calendario, mapaHorasTodos, nombreQuincena } from '../ventas/tiemposV2'
+import { mesDe, proyectarMes, rangoDeLecturaProyeccion } from '../ventas/proyeccion'
+import { TAMANOS, type TiemposRpc } from '../ventas/tiemposV2Rpc'
+import { PRIMERA_JORNADA_POS } from '../ventas/ventasFuente'
 
 // ── Quién ve Pulso (fase 1) ─────────────────────────────────────────────────────────────────
 
@@ -41,8 +49,23 @@ export const MINIMO_UNIDADES_COMIDA = 50
 /** G5: puntaje si el más pedido cambió contra la base (si no, 0). */
 export const PUNTAJE_G5_CAMBIO = 1
 
-export const TOPE_COMUN = 6
-export const TOPE_CIERRE = 8
+/** G6: el ritmo tiene que apartarse de 100 % al menos estos puntos (o es lunes). */
+export const UMBRAL_RITMO_PUNTOS = 5
+/** G7: mesas medidas en el tamaño con más mesas, y cambio mínimo de la mediana en minutos. */
+export const MINIMO_MESAS_TIEMPO = 20
+export const UMBRAL_TIEMPO_MIN = 10
+/** G8: parte del día que concentra la hora pico para salir aunque no haya cambiado. */
+export const UMBRAL_PICO_PCT = 30
+/** G10: cambio mínimo del delivery y parte mínima de la venta. */
+export const UMBRAL_DELIVERY_PCT = 20
+export const PARTE_MINIMA_DELIVERY_PCT = 5
+/** G18: cambio mínimo de la parte de la venta de una categoría, en puntos. */
+export const UMBRAL_MIX_PUNTOS = 2
+/** G19: cambio mínimo de bebidas por persona. */
+export const UMBRAL_BEBIDAS = 0.1
+
+/** Tope diario (D3, cambiada por el dueño el 29-nov): hasta 12 tarjetas, sin contar el aviso del PoS. */
+export const TOPE_DIARIO = 12
 
 // ── Fecha ───────────────────────────────────────────────────────────────────────────────────
 
@@ -56,13 +79,6 @@ export function fechaDelPulso(ahora: Date = new Date(), horaDisponible = HORA_DI
   return hora < horaDisponible ? sumarDias(hoy, -1) : hoy
 }
 
-/** ¿`D` es día de cierre de calendario? Lunes, 1 y 16 (D3 = A). */
-export function esDiaDeCierre(D: string): boolean {
-  const dia = Number(D.slice(8, 10))
-  return diaSemana(D) === 0 || dia === 1 || dia === 16
-}
-
-export const topeDelDia = (D: string): number => (esDiaDeCierre(D) ? TOPE_CIERRE : TOPE_COMUN)
 
 const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const
 const MESES = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre',
@@ -80,12 +96,23 @@ export interface PeriodosPulso {
   ayer:     PeriodoV2
   /** La quincena de `N`, hasta `N`, con la misma quincena del mes anterior a los mismos días transcurridos. */
   quincena: PeriodoV2
+  /** Solo los lunes: la semana cerrada (lunes a domingo = `N`), con la anterior y la del año pasado (−364). */
+  semana:   PeriodoV2 | null
+  /** Solo el día 1: el mes cerrado (el de `N`), con el anterior y el del año pasado (−364). */
+  mes:      PeriodoV2 | null
+  /** G6: el mes de `N` y lo que hay que leer para proyectarlo (el mes y las 8 semanas de los pesos). */
+  mesEnCurso:  Rango
+  lecturaMeta: Rango
 }
 
 export function periodosDelPulso(D: string): PeriodosPulso {
   const ayer = calcularPeriodo({ tipo: 'ayer', ancla: D })
-  const quincena = calcularPeriodo({ tipo: 'quincena', ancla: D, dia: ayer.N })
-  return { ayer, quincena }
+  const N = ayer.N
+  const quincena = calcularPeriodo({ tipo: 'quincena', ancla: D, dia: N })
+  const semana = diaSemana(D) === 0 ? calcularPeriodo({ tipo: 'semana', ancla: D, dia: N }) : null
+  const mes = Number(D.slice(8, 10)) === 1 ? calcularPeriodo({ tipo: 'mes', ancla: D, dia: N }) : null
+  const mesEnCurso = mesDe(N)
+  return { ayer, quincena, semana, mes, mesEnCurso, lecturaMeta: rangoDeLecturaProyeccion(mesEnCurso, N) }
 }
 
 /** Los rangos que hay que leer de la 190 (se juntan y se estiran en `cargarLecturaDeRangos`). */
@@ -94,17 +121,33 @@ export function rangosDelPulso(p: PeriodosPulso): Rango[] {
   for (const b of [p.ayer.bases.anteriorEquivalente, p.ayer.bases.anioMismoDiaSemana, p.quincena.bases.anteriorEquivalente]) {
     if (b) out.push(b)
   }
+  for (const c of [p.semana, p.mes]) {
+    if (!c) continue
+    out.push(c)
+    for (const b of [c.bases.anteriorEquivalente, c.bases.anioMismoDiaSemana]) if (b) out.push(b)
+  }
+  out.push(p.lecturaMeta)
   return out.map(r => ({ desde: r.desde, hasta: r.hasta }))
 }
 
 // ── La tarjeta ──────────────────────────────────────────────────────────────────────────────
 
-export type TarjetaId = 'G11' | 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5'
+export type TarjetaId =
+  | 'G11' | 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5' | 'G6' | 'G7' | 'G8' | 'G9' | 'G10'
+  | 'G13' | 'G12' | 'G16' | 'G17' | 'G18' | 'G19'
 
-/** Orden del catálogo: desempata dentro del grupo (§3). */
-const ORDEN_CATALOGO: Record<TarjetaId, number> = { G11: 0, G0: 1, G1: 2, G2: 3, G3: 4, G4: 5, G5: 6 }
+/** Orden del catálogo: desempata dentro del grupo. En el grupo 4 ES el orden: semana → quincena → mes. */
+const ORDEN_CATALOGO: Record<TarjetaId, number> = {
+  G11: 0, G0: 1, G1: 2, G9: 3, G2: 4, G3: 5, G4: 6, G5: 7, G6: 8, G7: 9, G8: 10, G10: 11,
+  G13: 12, G12: 13, G16: 14, G17: 15, G18: 16, G19: 17,
+}
 
-/** 0 estado del dato · 1 ancla · 2 cierres de calendario · 3 alertas · 4 novedades (§3). */
+/**
+ * Orden con 12 (decisión del dueño del 29-nov: avisos y lo del día primero, después semana y mes):
+ * 0 estado del dato (G11) · 1 ancla (G1 o G0) · 2 alertas del día (G9) · 3 novedades del día, de lo que más cambió a lo
+ * que menos (|cambio| ÷ umbral) · 4 cierres de calendario, en orden fijo: semana (G13, G12) → quincena (G16) → mes
+ * (G17, G18, G19).
+ */
 export type Grupo = 0 | 1 | 2 | 3 | 4
 
 export type TonoCambio = 'sube' | 'baja' | 'gris'
@@ -117,8 +160,8 @@ export interface Cambio {
 
 /** Dónde abre «Ver en Ventas»: «Ayer» de un día, o el rango exacto de la tarjeta (la barra de Ventas: `p=rango`). */
 export type EnlaceVentas =
-  | { tab: 'resumen' | 'productos'; p: 'ayer'; d: string }
-  | { tab: 'resumen'; p: 'rango'; desde: string; hasta: string }
+  | { tab: 'resumen' | 'productos' | 'tiempos'; p: 'ayer'; d: string }
+  | { tab: 'resumen' | 'productos' | 'tiempos'; p: 'rango'; desde: string; hasta: string }
 
 export interface Tarjeta {
   id:          TarjetaId
@@ -171,6 +214,19 @@ export interface EntradaPulso {
   /** Las dos lecturas de la 198 (ayer y su base). `null` = no se pudo leer (la tarjeta G5 no sale). */
   productos:   { ayer: VentasProductosRpc; base: VentasProductosRpc | null } | null
   latido:      EstadoLatido
+  /**
+   * Tiempo sentado y horas de ayer y de su base (193). `null` = no se pudo leer (G7 y G8 cuentan como falladas);
+   * `ayer: null` = la base no tiene la 193 (no salen, sin aviso). Ausente = no se pidió.
+   */
+  tiempos?:    { ayer: TiemposRpc | null; base: TiemposRpc | null } | null
+  /**
+   * Meta del mes de `N` en colones (`ventas_metas`, la misma de «Metas» y de «Resumen»: solo el local principal).
+   * 0 = sin meta · `null` = no se pudo leer · ausente = no se pidió (otro local). El día 1, `N` es el último día del mes
+   * que cerró: la misma meta sirve a G6 (mes en curso, no sale) y a G17 (mes cerrado).
+   */
+  meta?:       number | null
+  /** El día 1: productos del mes cerrado y del anterior (198), para G18 y G19. `null` = no se pudo leer. */
+  productosMes?: { mes: VentasProductosRpc; base: VentasProductosRpc | null } | null
 }
 
 export interface ResultadoPulso {
@@ -213,9 +269,17 @@ function masMenos(c: number): string {
 
 const etiqueta = (que: string, local: string) => `${que} · ${local}`
 
-function enlaceDe(tab: 'resumen' | 'productos', p: 'ayer', d: string): EnlaceVentas {
+function enlaceDe(tab: 'resumen' | 'productos' | 'tiempos', p: 'ayer', d: string): EnlaceVentas {
   return { tab, p, d }
 }
+
+const enlaceRango = (tab: 'resumen' | 'productos' | 'tiempos', r: Rango): EnlaceVentas =>
+  ({ tab, p: 'rango', desde: r.desde, hasta: r.hasta })
+
+const decTxt = (x: number) => x.toFixed(1).replace('.', ',')
+const mesNombre = (d: string) => MESES[Number(d.slice(5, 7))]
+const mayus = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+const horaTxt = (h: number) => `${String(h).padStart(2, '0')}:00`
 
 // ── Las tarjetas ────────────────────────────────────────────────────────────────────────────
 
@@ -287,7 +351,7 @@ function g2({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
   const bA = e.periodos.ayer.bases.anteriorEquivalente
   const dif = Math.round(ayer.totales.pax - b.totales.pax)
   return base({
-    id: 'G2', grupo: 4, puntaje: Math.abs(c) / UMBRAL_PERSONAS_PCT,
+    id: 'G2', grupo: 3, puntaje: Math.abs(c) / UMBRAL_PERSONAS_PCT,
     etiqueta: etiqueta('personas de ayer', e.nombreLocal),
     cifra: numTxt(ayer.totales.pax),
     cambio: textoCambio(c, diaPasado(N), bA ? fechasCortas(bA, anioDe(e.D)) : null),
@@ -309,7 +373,7 @@ function g3({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
     : cGente > 0 ? ' Entró más gente.' : ' Entró menos gente.'
   const estimado = Math.round(ayer.vpp.pctEstimado)
   return base({
-    id: 'G3', grupo: 4, puntaje: Math.abs(c) / UMBRAL_VPP_PCT,
+    id: 'G3', grupo: 3, puntaje: Math.abs(c) / UMBRAL_VPP_PCT,
     etiqueta: etiqueta('venta por persona de ayer', e.nombreLocal),
     cifra: fi(ayer.vpp.valor),
     nota: estimado > 0 ? `incluye ${estimado} % estimado` : null,
@@ -320,10 +384,11 @@ function g3({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
 }
 
 /**
- * G4 · Quincena a la fecha. Sale desde el día 3 de la quincena (contra la misma quincena del mes anterior, los mismos
- * días transcurridos: mismo largo). El día que la quincena cierra (D = 1 o 16) sale como cierre, en el grupo de cierres
- * de calendario, y compara la VENTA POR DÍA ABIERTO (`ventaPorDiaAbierto`, como G16): la 2.ª quincena tiene de 13 a 16
- * días según el mes, y comparar el total entero daría un cambio que es solo el largo del mes.
+ * G4 · Quincena a la fecha y G16 · Cierre de quincena: UNA sola función, así no se duplican. G4 sale desde el día 3 de
+ * la quincena, contra la misma quincena del mes anterior a los mismos días transcurridos (mismo largo). El día que la
+ * quincena cierra (D = 1 o 16) sale G16, con los cierres de calendario, y compara la VENTA POR DÍA ABIERTO
+ * (`ventaPorDiaAbierto`): la 2.ª quincena tiene de 13 a 16 días según el mes, y comparar el total daría un cambio que es
+ * solo el largo del mes.
  */
 function g4(e: EntradaPulso, l: Lectura, incompleto: boolean): Tarjeta | null {
   const q = e.periodos.quincena
@@ -351,8 +416,8 @@ function g4(e: EntradaPulso, l: Lectura, incompleto: boolean): Tarjeta | null {
   else if (Math.abs(c) < 1) frase = `${cabeza}, pareja${porDia} con ${contra} (${fechasBase}).`
   else frase = `${cabeza}, ${pctTxt(c)} ${c > 0 ? 'arriba' : 'abajo'}${porDia} de ${contra} (${fechasBase}).`
   return base({
-    id: 'G4', grupo: cerrada ? 2 : 4, puntaje: c === null ? 0 : Math.abs(c) / UMBRAL_QUINCENA_PCT,
-    etiqueta: etiqueta(cerrada ? 'quincena cerrada' : 'quincena a la fecha', e.nombreLocal),
+    id: cerrada ? 'G16' : 'G4', grupo: cerrada ? 4 : 3, puntaje: c === null ? 0 : Math.abs(c) / UMBRAL_QUINCENA_PCT,
+    etiqueta: etiqueta(cerrada ? 'cierre de quincena' : 'quincena a la fecha', e.nombreLocal),
     cifra: monto,
     nota: `${mayus}${cerrada ? `, ${fi(p.ventaPorDiaAbierto)} por día abierto` : `, ${q.dias} ${q.dias === 1 ? 'día' : 'días'}`}`,
     cambio: textoCambio(c, contra || 'la quincena anterior', fechasBase, porDia),
@@ -387,7 +452,7 @@ function g5(e: EntradaPulso, prod: NonNullable<EntradaPulso['productos']>, incom
   if (segundo) partes.push(`Segundo, ${segundo.nombre}.`)
   if (bebida) partes.push(`En bebidas, ${bebida.nombre} (${numTxt(bebida.servidas)}).`)
   return base({
-    id: 'G5', grupo: 4, puntaje: cambio1 ? PUNTAJE_G5_CAMBIO : 0,
+    id: 'G5', grupo: 3, puntaje: cambio1 ? PUNTAJE_G5_CAMBIO : 0,
     etiqueta: etiqueta('lo más pedido ayer', e.nombreLocal),
     cifra: numTxt(primero.servidas),
     nota: `unidades de ${primero.nombre}`,
@@ -397,13 +462,254 @@ function g5(e: EntradaPulso, prod: NonNullable<EntradaPulso['productos']>, incom
   }, incompleto)
 }
 
+// ── Tarjetas del día que se sumaron el 29-nov (G6–G10) ──────────────────────────────────────
+
+/** G6 · Meta del mes. Solo con meta. Sale si el ritmo se aparta 5 puntos o más de 100 %, o los lunes. */
+function g6(e: EntradaPulso, l: Lectura, meta: number, incompleto: boolean): Tarjeta | null {
+  if (!(meta > 0)) return null
+  const { mesEnCurso: mes, lecturaMeta, ayer } = e.periodos
+  const N = ayer.N
+  const netaPorDia = new Map(cifrasDelRango(l, lecturaMeta).dias.map(d => [d.fecha, d.ventaNeta]))
+  const p = proyectarMes({ meta, mes, N, netaPorDia, primerDiaConDatos: PRIMERA_JORNADA_POS })
+  if (p.estado !== 'enCurso' || p.ritmo === null || p.avancePct === null) return null
+  const puntos = (p.ritmo - 1) * 100
+  if (Math.abs(puntos) < UMBRAL_RITMO_PUNTOS && diaSemana(e.D) !== 0) return null
+  const parte = Math.round(p.parteDelMes * 100)
+  const rango = p.ponderada && p.rango > 0 ? ` (± ${fi(p.rango)})` : ''
+  return base({
+    id: 'G6', grupo: 3, puntaje: Math.abs(puntos) / UMBRAL_RITMO_PUNTOS,
+    etiqueta: etiqueta(`meta de ${mesNombre(N)}`, e.nombreLocal),
+    cifra: `${Math.round(p.avancePct)} %`,
+    nota: `de la meta (${fi(p.meta)}), con el ${parte} % del mes`,
+    cambio: Math.abs(puntos) < 1
+      ? { texto: '= ritmo justo para la meta', tono: 'gris' }
+      : { texto: `${puntos > 0 ? '↑' : '↓'} ritmo ${Math.round(p.ritmo * 100)} % de lo que tocaba a la fecha`, tono: puntos > 0 ? 'sube' : 'baja' },
+    frase: `Vas al ${Math.round(p.avancePct)} % de la meta con el ${parte} % del mes. A este ritmo cerrás en ${fi(p.proyeccion)}${rango}.`,
+    enlace: enlaceRango('resumen', { desde: mes.desde, hasta: N }),
+  }, incompleto)
+}
+
+/** G7 · Tiempo en mesa: mediana del tamaño de mesa con más mesas ayer. 20 mesas o más y cambio de 10 minutos o más. */
+function g7(e: EntradaPulso, t: { ayer: TiemposRpc; base: TiemposRpc | null }, incompleto: boolean): Tarjeta | null {
+  const top = [...t.ayer.sentados].filter(x => Number.isFinite(x.mediana)).sort((a, b) => b.n - a.n)[0]
+  if (!top || top.n < MINIMO_MESAS_TIEMPO) return null
+  const b = t.base?.sentados.find(x => x.tamano === top.tamano)
+  if (!b || !Number.isFinite(b.mediana) || b.n <= 0) return null
+  const dif = Math.round(top.mediana - b.mediana)
+  if (Math.abs(dif) < UMBRAL_TIEMPO_MIN) return null
+  const N = e.periodos.ayer.N
+  const tam = TAMANOS.find(x => x.id === top.tamano)?.label ?? top.tamano
+  const bA = e.periodos.ayer.bases.anteriorEquivalente
+  return base({
+    id: 'G7', grupo: 3, puntaje: Math.abs(dif) / UMBRAL_TIEMPO_MIN,
+    etiqueta: etiqueta('tiempo en mesa de ayer', e.nombreLocal),
+    cifra: `${Math.round(top.mediana)} min`,
+    nota: `mesas de ${tam} · ${top.n} mesas`,
+    // Más o menos tiempo sentado no es bueno ni malo por sí solo: va en gris, con flecha y palabra.
+    cambio: { texto: `${dif > 0 ? '↑' : '↓'} ${Math.abs(dif)} min contra ${diaPasado(N)}${bA ? ` (${fechasCortas(bA, anioDe(e.D))})` : ''}`, tono: 'gris' },
+    frase: `Las mesas de ${tam} estuvieron ${Math.round(top.mediana)} minutos, ${Math.abs(dif)} ${dif > 0 ? 'más' : 'menos'} que ${diaPasado(N)}.`,
+    enlace: enlaceDe('tiempos', 'ayer', N),
+  }, incompleto)
+}
+
+/** La hora pico de un día (todos los canales, 193) y su parte de la venta del día, con `mapaHorasTodos`. */
+function picoDelDia(t: TiemposRpc, dia: string): { hora: number; pct: number } | null {
+  const abiertos = [0, 0, 0, 0, 0, 0, 0]
+  abiertos[diaSemana(dia)] = 1
+  const m = mapaHorasTodos(t.horas, { desde: dia, hasta: dia }, abiertos)
+  if (m.totalSalon <= 0 || m.horas.length === 0) return null
+  const fila = m.celdas[diaSemana(dia)]
+  const hora = m.horas.reduce((x, h) => (fila[h] > fila[x] ? h : x), m.horas[0])
+  return { hora, pct: (fila[hora] / m.totalSalon) * 100 }
+}
+
+/** G8 · Hora pico. Sale si la hora pico cambió contra la base o concentra 30 % o más de la venta del día. */
+function g8(e: EntradaPulso, t: { ayer: TiemposRpc; base: TiemposRpc | null }, incompleto: boolean): Tarjeta | null {
+  const N = e.periodos.ayer.N
+  const bA = e.periodos.ayer.bases.anteriorEquivalente
+  const p = picoDelDia(t.ayer, N)
+  if (!p) return null
+  const pb = t.base && bA ? picoDelDia(t.base, bA.desde) : null
+  const cambio = pb !== null && pb.hora !== p.hora
+  if (!cambio && p.pct < UMBRAL_PICO_PCT) return null
+  const pct = Math.round(p.pct)
+  return base({
+    id: 'G8', grupo: 3, puntaje: cambio ? 1 : p.pct / UMBRAL_PICO_PCT,
+    etiqueta: etiqueta('hora pico de ayer', e.nombreLocal),
+    cifra: horaTxt(p.hora),
+    nota: `el ${pct} % de la venta del día`,
+    cambio: pb === null ? { texto: 'sin comparación', tono: 'gris' }
+      : cambio ? { texto: `${diaPasado(N)} fue a las ${horaTxt(pb.hora)}`, tono: 'gris' }
+      : { texto: `= misma hora pico que ${diaPasado(N)}`, tono: 'gris' },
+    frase: `El pico fue a las ${horaTxt(p.hora)}, con el ${pct} % de la venta del día.${cambio ? ` ${mayus(diaPasado(N))} había sido a las ${horaTxt(pb!.hora)}.` : ''}`,
+    enlace: enlaceDe('tiempos', 'ayer', N),
+  }, incompleto)
+}
+
+/** G9 · Mesas sin personas cargadas (alerta): solo si pasa el 5 % (`avisoCalidad`, el mismo aviso de «Resumen»). */
+function g9({ e, incompleto, ayer }: Ctx): Tarjeta | null {
+  const a = avisoCalidad(ayer)
+  if (!a.supera) return null
+  const pct = Math.round(a.pctSinPax)
+  return base({
+    id: 'G9', grupo: 2, puntaje: 0,
+    etiqueta: etiqueta('mesas sin personas cargadas', e.nombreLocal),
+    cifra: `${pct} %`,
+    nota: `${ayer.vpp.facturasSinPax} de ${ayer.vpp.facturasSalon - ayer.vpp.mesasDuenos - ayer.vpp.regaliasTotales} mesas de salón de ayer`,
+    cambio: { texto: `↑ arriba del límite de ${UMBRAL_SIN_PAX_PCT} %`, tono: 'baja' },
+    // Sin nombres: el detalle por salonero queda en «Resumen».
+    frase: `Al ${pct} % de las mesas de ayer le faltó cargar las personas. La venta por persona de ayer lleva más estimación.`,
+    enlace: enlaceDe('resumen', 'ayer', e.periodos.ayer.N),
+  }, incompleto)
+}
+
+/** G10 · Delivery: cambio de 20 % o más contra la base y 5 % o más de la venta. */
+function g10({ e, incompleto, ayer, base: b }: Ctx): Tarjeta | null {
+  if (!b || ayer.totales.ventaNeta <= 0) return null
+  const d = ayer.totales.delivery
+  const parte = (d / ayer.totales.ventaNeta) * 100
+  const c = cambioPct(d, b.totales.delivery)
+  if (c === null || Math.abs(c) < UMBRAL_DELIVERY_PCT || parte < PARTE_MINIMA_DELIVERY_PCT) return null
+  const N = e.periodos.ayer.N
+  const bA = e.periodos.ayer.bases.anteriorEquivalente
+  return base({
+    id: 'G10', grupo: 3, puntaje: Math.abs(c) / UMBRAL_DELIVERY_PCT,
+    etiqueta: etiqueta('delivery de ayer', e.nombreLocal),
+    cifra: fi(d),
+    nota: `el ${Math.round(parte)} % de la venta`,
+    cambio: textoCambio(c, diaPasado(N), bA ? fechasCortas(bA, anioDe(e.D)) : null),
+    frase: `El delivery fue el ${Math.round(parte)} % de la venta: ${masMenos(c)} ${diaPasado(N)}.`,
+    enlace: enlaceDe('resumen', 'ayer', N),
+  }, incompleto)
+}
+
+// ── Cierres de calendario (G12, G13, G17–G19) ───────────────────────────────────────────────
+
+/** G13 · Semana cerrada (lunes): la venta neta de lunes a domingo contra la anterior; en gris, el año pasado. */
+function g13(e: EntradaPulso, l: Lectura, s: PeriodoV2, incompleto: boolean): Tarjeta | null {
+  const p = cifrasDelRango(l, s)
+  if (p.totales.ventaNeta <= 0) return null
+  const bA = s.bases.anteriorEquivalente
+  const bY = s.bases.anioMismoDiaSemana
+  const c = bA ? cambioPct(p.totales.ventaNeta, cifrasDelRango(l, bA).totales.ventaNeta) : null
+  const cY = bY ? cambioPct(p.totales.ventaNeta, cifrasDelRango(l, bY).totales.ventaNeta) : null
+  const fA = bA ? fechasCortas(bA, anioDe(e.D)) : null
+  const tramo = c === null ? '' : Math.abs(c) < 1 ? `, pareja con la anterior (${fA})` : `, ${pctTxt(c)} ${c > 0 ? 'arriba' : 'abajo'} de la anterior (${fA})`
+  return base({
+    id: 'G13', grupo: 4, puntaje: 0,
+    etiqueta: etiqueta('semana cerrada', e.nombreLocal),
+    cifra: fi(p.totales.ventaNeta),
+    nota: `lunes a domingo, ${fechasCortas(s, anioDe(e.D))}`,
+    cambio: textoCambio(c, 'la semana anterior', fA),
+    secundario: cY === null || !bY ? null
+      : `Año pasado, misma semana (${fechasCortas(bY, anioDe(e.D))}): ${Math.abs(cY) < 1 ? '= parejo' : `${cY > 0 ? '↑' : '↓'} ${pctTxt(cY)}`}`,
+    frase: `La semana cerró en ${fi(p.totales.ventaNeta)}${tramo}.`,
+    enlace: enlaceRango('resumen', s),
+  }, incompleto)
+}
+
+/** G12 · Mejor día de la semana (lunes): `calendario(...).mejor`, y si fue el mismo día de semana que la anterior. */
+function g12(e: EntradaPulso, l: Lectura, s: PeriodoV2, incompleto: boolean): Tarjeta | null {
+  const mejor = calendario(cifrasDelRango(l, s).dias, s).mejor
+  if (!mejor) return null
+  const bA = s.bases.anteriorEquivalente
+  const antes = bA ? calendario(cifrasDelRango(l, bA).dias, bA).mejor : null
+  const dia = DIAS[diaSemana(mejor.fecha)]
+  const diaAntes = antes ? DIAS[diaSemana(antes.fecha)] : null
+  const igual = diaAntes === dia
+  return base({
+    id: 'G12', grupo: 4, puntaje: 0,
+    etiqueta: etiqueta('mejor día de la semana', e.nombreLocal),
+    cifra: fi(mejor.ventaNeta),
+    nota: `${dia} ${Number(mejor.fecha.slice(8, 10))}`,
+    cambio: diaAntes === null ? { texto: 'sin comparación', tono: 'gris' }
+      : igual ? { texto: `= también el ${dia} la semana pasada`, tono: 'gris' }
+      : { texto: `la semana pasada fue el ${diaAntes}`, tono: 'gris' },
+    frase: `El ${dia} fue el mejor día: ${fi(mejor.ventaNeta)}.${diaAntes === null ? '' : igual ? ' La semana pasada también.' : ` La semana pasada había sido el ${diaAntes}.`}`,
+    enlace: enlaceRango('resumen', s),
+  }, incompleto)
+}
+
+/**
+ * G17 · Mes cerrado (día 1). Compara la VENTA POR DÍA ABIERTO contra el mes anterior (los meses tienen de 28 a 31
+ * días: la misma regla que G16); el total va en la cifra y, si hay meta, cuánto se llegó.
+ */
+function g17(e: EntradaPulso, l: Lectura, m: PeriodoV2, meta: number | null | undefined, incompleto: boolean): Tarjeta | null {
+  const p = cifrasDelRango(l, m)
+  if (p.totales.ventaNeta <= 0) return null
+  const bA = m.bases.anteriorEquivalente
+  const bY = m.bases.anioMismoDiaSemana
+  const b = bA ? cifrasDelRango(l, bA) : null
+  const c = b ? cambioPct(p.ventaPorDiaAbierto, b.ventaPorDiaAbierto) : null
+  const cY = bY ? cambioPct(p.ventaPorDiaAbierto, cifrasDelRango(l, bY).ventaPorDiaAbierto) : null
+  const nombre = mayus(mesNombre(m.desde))
+  const nombreBase = bA ? mesNombre(bA.desde) : ''
+  const fA = bA ? fechasCortas(bA, anioDe(e.D)) : null
+  const conMeta = meta && meta > 0 ? ` Llegó al ${Math.round((p.totales.ventaNeta / meta) * 100)} % de la meta.` : ''
+  const tramo = c === null ? '' : Math.abs(c) < 1 ? `, parejo por día con ${nombreBase}` : `, ${pctTxt(c)} ${c > 0 ? 'arriba' : 'abajo'} por día de ${nombreBase}`
+  return base({
+    id: 'G17', grupo: 4, puntaje: 0,
+    etiqueta: etiqueta('mes cerrado', e.nombreLocal),
+    cifra: fi(p.totales.ventaNeta),
+    nota: `${nombre}, ${fi(p.ventaPorDiaAbierto)} por día abierto`,
+    cambio: textoCambio(c, nombreBase || 'el mes anterior', fA, ' por día'),
+    secundario: cY === null || !bY ? null
+      : `Año pasado, mismos días de semana: ${Math.abs(cY) < 1 ? '= parejo' : `${cY > 0 ? '↑' : '↓'} ${pctTxt(cY)}`} por día`,
+    frase: `${nombre} cerró en ${fi(p.totales.ventaNeta)} (${fi(p.ventaPorDiaAbierto)} por día abierto)${tramo}.${conMeta}`,
+    enlace: enlaceRango('resumen', m),
+  }, incompleto)
+}
+
+/** G18 · La categoría que movió el mes (día 1): `categoriaQueMasMovio`; solo si cambió 2 puntos o más. */
+function g18(e: EntradaPulso, m: PeriodoV2, pm: { mes: VentasProductosRpc; base: VentasProductosRpc | null }, incompleto: boolean): Tarjeta | null {
+  if (!pm.base) return null
+  const actual = mixDelPeriodo(pm.mes)
+  const previo = mixDelPeriodo(pm.base)
+  const { categoria, puntos } = categoriaQueMasMovio(actual, previo)
+  if (!categoria || puntos === null || Math.abs(puntos) < UMBRAL_MIX_PUNTOS) return null
+  const antes = (previo.categorias.find(c => c.categoria === categoria.categoria)?.participacion ?? 0) * 100
+  const ahora = (actual.categorias.find(c => c.categoria === categoria.categoria)?.participacion ?? 0) * 100
+  const rot = categoria.rotulo || categoria.categoria
+  const nombreBase = m.bases.anteriorEquivalente ? mesNombre(m.bases.anteriorEquivalente.desde) : 'el mes anterior'
+  return base({
+    id: 'G18', grupo: 4, puntaje: 0,
+    etiqueta: etiqueta('la categoría que movió el mes', e.nombreLocal),
+    cifra: `${Math.round(ahora)} %`,
+    nota: `${rot}: parte de la venta de ${mesNombre(m.desde)}`,
+    cambio: { texto: `${puntos > 0 ? '↑' : '↓'} ${decTxt(Math.abs(puntos))} puntos contra ${nombreBase}`, tono: 'gris' },
+    frase: `${mayus(rot)} pasó del ${Math.round(antes)} % al ${Math.round(ahora)} % de la venta.`,
+    enlace: enlaceRango('productos', m),
+  }, incompleto)
+}
+
+/** G19 · Bebidas por persona del mes (día 1): `bebidasPorPersona` con las personas de la venta por persona (D4). */
+function g19(e: EntradaPulso, l: Lectura, m: PeriodoV2, pm: { mes: VentasProductosRpc; base: VentasProductosRpc | null }, incompleto: boolean): Tarjeta | null {
+  const bA = m.bases.anteriorEquivalente
+  if (!pm.base || !bA) return null
+  const a = bebidasPorPersona(pm.mes, personasVpp(cifrasDelRango(l, m))).valor
+  const b = bebidasPorPersona(pm.base, personasVpp(cifrasDelRango(l, bA))).valor
+  if (a === null || b === null) return null
+  const dif = Math.round((a - b) * 10) / 10
+  if (Math.abs(dif) < UMBRAL_BEBIDAS) return null
+  const nombreBase = mesNombre(bA.desde)
+  return base({
+    id: 'G19', grupo: 4, puntaje: 0,
+    etiqueta: etiqueta('bebidas por persona del mes', e.nombreLocal),
+    cifra: decTxt(a),
+    nota: `bebidas por persona de salón en ${mesNombre(m.desde)}`,
+    cambio: { texto: `${dif > 0 ? '↑' : '↓'} ${decTxt(Math.abs(dif))} contra ${nombreBase} (${decTxt(b)})`, tono: dif > 0 ? 'sube' : 'baja' },
+    frase: `Cada persona tomó ${decTxt(a)} bebidas, ${decTxt(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'} que en ${nombreBase}.`,
+    enlace: enlaceRango('productos', m),
+  }, incompleto)
+}
+
 // ── Selección (§3): función pura, misma entrada → mismo feed ────────────────────────────────
 
 /** Ordena por grupo, puntaje (solo «Novedades») y orden del catálogo, y corta en el tope. G11 no cuenta. */
 export function seleccionar(candidatas: readonly Tarjeta[], tope: number): Tarjeta[] {
   const orden = [...candidatas].sort((a, b) =>
     a.grupo - b.grupo
-    || (a.grupo === 4 ? b.puntaje - a.puntaje : 0)
+    || (a.grupo === 3 ? b.puntaje - a.puntaje : 0)
     || ORDEN_CATALOGO[a.id] - ORDEN_CATALOGO[b.id])
   const out: Tarjeta[] = []
   let contadas = 0
@@ -421,7 +727,7 @@ export function candidatas(e: EntradaPulso): { tarjetas: Tarjeta[]; fallidas: nu
   let fallidas = 0
   const incompleto = e.latido === 'incompleto'
   if (incompleto) out.push(g11(e))
-  if (!e.lectura) return { tarjetas: out, fallidas: 5 }
+  if (!e.lectura) return { tarjetas: out, fallidas: 1 }
   const l = e.lectura
   const pa = e.periodos.ayer
   const ayer = cifrasDelRango(l, pa)
@@ -432,26 +738,43 @@ export function candidatas(e: EntradaPulso): { tarjetas: Tarjeta[]; fallidas: nu
     base: bA ? cifrasDelRango(l, bA) : null,
     baseAnio: bAnio ? cifrasDelRango(l, bAnio) : null,
   }
+  const agregar = (...ts: (Tarjeta | null)[]) => { for (const t of ts) if (t) out.push(t) }
+
+  // Cierres de calendario: salen también si ayer no hubo ventas (§3).
+  const { semana, mes } = e.periodos
+  const q = g4(e, l, incompleto)
+  const calendarioDelDia = (): void => {
+    if (semana) agregar(g13(e, l, semana, incompleto), g12(e, l, semana, incompleto))
+    if (q && q.id === 'G16') agregar(q)
+    if (mes) {
+      agregar(g17(e, l, mes, e.meta, incompleto))
+      if (e.productosMes === null) fallidas += 2
+      else if (e.productosMes) agregar(g18(e, mes, e.productosMes, incompleto), g19(e, l, mes, e.productosMes, incompleto))
+    }
+  }
+
   if (ayer.totales.ventaNeta <= 0) {
-    // §3: «Ayer no hubo ventas»: una sola tarjeta, más las de calendario si tocan (en fase 1, solo el cierre de quincena).
-    out.push(g0(e, incompleto))
-    const q = g4(e, l, incompleto)
-    if (q && q.grupo === 2) out.push(q)
+    agregar(g0(e, incompleto))
+    calendarioDelDia()
     return { tarjetas: out, fallidas }
   }
-  out.push(g1(ctx))
-  for (const t of [g2(ctx), g3(ctx), g4(e, l, incompleto)]) if (t) out.push(t)
+  agregar(g1(ctx), g9(ctx), g2(ctx), g3(ctx), q && q.id === 'G4' ? q : null, g10(ctx))
   if (!e.productos) fallidas += 1
-  else {
-    const t = g5(e, e.productos, incompleto)
-    if (t) out.push(t)
+  else agregar(g5(e, e.productos, incompleto))
+  if (e.meta === null) fallidas += 1
+  else if (e.meta) agregar(g6(e, l, e.meta, incompleto))
+  if (e.tiempos === null) fallidas += 2
+  else if (e.tiempos?.ayer) {
+    const t = { ayer: e.tiempos.ayer, base: e.tiempos.base }
+    agregar(g7(e, t, incompleto), g8(e, t, incompleto))
   }
+  calendarioDelDia()
   return { tarjetas: out, fallidas }
 }
 
 /** El Pulso de gerencia del día: candidatas → relevancia → orden → tope. */
 export function armarPulso(e: EntradaPulso): ResultadoPulso {
-  const tope = topeDelDia(e.D)
+  const tope = TOPE_DIARIO
   const { tarjetas, fallidas } = candidatas(e)
   return { tarjetas: seleccionar(tarjetas, tope), fallidas, tope }
 }

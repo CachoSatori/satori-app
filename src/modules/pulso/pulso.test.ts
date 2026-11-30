@@ -1,10 +1,11 @@
-// Pulso · fase 1 (SPEC-feed-pulso §2.1, §3, §8). Datos ficticios. Las pruebas que muerden: relevancia, tope diario
-// (6 / 8 los lunes, 1 y 16), comparación correcta, quincena en hora CR, paridad con «Resumen» y sin nombres.
+// Pulso · fase 1 (SPEC-feed-pulso §2, §3, §8; D2 y D3 cambiadas por el dueño el 29-nov). Datos ficticios. Las pruebas
+// que muerden: relevancia, tope de 12, orden (avisos y lo del día primero; después semana, quincena y mes), comparación
+// correcta, quincena en hora CR, paridad con «Resumen» y sin nombres. Las tarjetas nuevas: `pulso.tarjetas.test.ts`.
 import { describe, it, expect } from 'vitest'
 import { fi } from '../../shared/utils'
 import {
-  armarPulso, candidatas, esDiaDeCierre, estadoLatido, fechaDelPulso, periodosDelPulso, puedeVerPulso, seleccionar,
-  topeDelDia, ROLES_PULSO, TOPE_CIERRE, TOPE_COMUN, type EntradaPulso, type Tarjeta,
+  armarPulso, candidatas, estadoLatido, fechaDelPulso, periodosDelPulso, puedeVerPulso, seleccionar,
+  ROLES_PULSO, TOPE_DIARIO, type EntradaPulso, type Tarjeta,
 } from './pulso'
 import { lecturaDe, prod, rangoDe, rpcProductos, type Dia } from './pulso.fixture'
 import { calcularPeriodo } from '../ventas/periodos'
@@ -51,36 +52,43 @@ describe('Pulso · fecha en hora CR (§3)', () => {
   })
 })
 
-describe('Pulso · tope diario (D3 = A)', () => {
-  it('8 los lunes y los días 1 y 16; 6 los demás', () => {
-    expect([TOPE_COMUN, TOPE_CIERRE]).toEqual([6, 8])
-    expect(topeDelDia('2026-11-30')).toBe(8)   // lunes
-    expect(topeDelDia('2026-12-01')).toBe(8)   // día 1 (martes)
-    expect(topeDelDia('2026-12-16')).toBe(8)   // día 16 (miércoles)
-    expect(topeDelDia('2026-11-27')).toBe(6)   // viernes
-    expect(topeDelDia('2026-11-15')).toBe(6)   // domingo 15
-    expect(esDiaDeCierre('2026-11-17')).toBe(false)
+describe('Pulso · tope de 12 y orden (decisión del dueño del 29-nov)', () => {
+  it('hasta 12 todos los días (también lunes, 1 y 16)', () => {
+    expect(TOPE_DIARIO).toBe(12)
+    for (const fecha of ['2026-11-27', '2026-11-30', '2026-12-01', '2026-12-16']) {
+      expect(armarPulso(entrada(conFondo([], '2026-10-01', '2026-12-15'), { D: fecha })).tope).toBe(12)
+    }
   })
 
   const falsa = (id: Tarjeta['id'], grupo: Tarjeta['grupo'], puntaje: number): Tarjeta => ({
     id, grupo, puntaje, etiqueta: id, cifra: '1', nota: null, cambio: null, secundario: null, frase: id,
     enlace: null, roles: ROLES_PULSO, incompleto: false, compartible: true,
   })
-  it('nunca más del tope; G11 va primero y no cuenta', () => {
-    const muchas = [
-      falsa('G5', 4, 3), falsa('G2', 4, 1), falsa('G3', 4, 2), falsa('G1', 1, 0), falsa('G11', 0, 0),
-      ...Array.from({ length: 8 }, (_, i) => falsa('G4', 4, 0.1 * i)),
-    ]
-    const seis = seleccionar(muchas, 6)
-    expect(seis.filter(t => t.id !== 'G11')).toHaveLength(6)
-    expect(seis[0].id).toBe('G11')
-    expect(seis[1].id).toBe('G1')
-    // Novedades por puntaje, de mayor a menor.
-    expect(ids(seis.slice(2, 5))).toEqual(['G5', 'G3', 'G2'])
-    expect(seleccionar(muchas, 8).filter(t => t.id !== 'G11')).toHaveLength(8)
+  // Todas las tarjetas posibles, desordenadas. Grupo: 0 aviso · 1 ancla · 2 alerta del día · 3 novedades del día ·
+  // 4 cierres de calendario (semana → quincena → mes).
+  const todas = [
+    falsa('G19', 4, 0), falsa('G5', 3, 1), falsa('G17', 4, 0), falsa('G2', 3, 5), falsa('G13', 4, 0), falsa('G9', 2, 0),
+    falsa('G16', 4, 0), falsa('G10', 3, 20), falsa('G1', 1, 0), falsa('G12', 4, 0), falsa('G18', 4, 0), falsa('G3', 3, 4),
+    falsa('G7', 3, 1.5), falsa('G11', 0, 0), falsa('G8', 3, 1), falsa('G6', 3, 2), falsa('G4', 3, 0.5),
+  ]
+  it('orden: aviso, ancla, alerta, lo del día por puntaje; después semana → quincena → mes', () => {
+    expect(ids(seleccionar(todas, 99))).toEqual([
+      'G11', 'G1', 'G9', 'G10', 'G2', 'G3', 'G6', 'G7', 'G5', 'G8', 'G4',
+      'G13', 'G12', 'G16', 'G17', 'G18', 'G19',
+    ])
+  })
+  it('se corta en 12 desde el final (lo de mes es lo primero que queda afuera); G11 no cuenta', () => {
+    const doce = seleccionar(todas, TOPE_DIARIO)
+    expect(doce.filter(t => t.id !== 'G11')).toHaveLength(12)
+    expect(ids(doce)).toEqual(['G11', 'G1', 'G9', 'G10', 'G2', 'G3', 'G6', 'G7', 'G5', 'G8', 'G4', 'G13', 'G12'])
+    expect(seleccionar(todas.filter(t => t.id !== 'G11'), 12)).toHaveLength(12)
+  })
+  it('un cierre de calendario nunca va antes que algo del día, aunque tenga más puntaje', () => {
+    const r = seleccionar([falsa('G13', 4, 99), falsa('G4', 3, 0), falsa('G1', 1, 0)], 12)
+    expect(ids(r)).toEqual(['G1', 'G4', 'G13'])
   })
   it('no hay mínimo: si solo tres dicen algo, salen tres', () => {
-    expect(seleccionar([falsa('G1', 1, 0), falsa('G4', 4, 1)], 6)).toHaveLength(2)
+    expect(seleccionar([falsa('G1', 1, 0), falsa('G4', 3, 1)], 12)).toHaveLength(2)
   })
 })
 
@@ -173,7 +181,7 @@ describe('Pulso · G4 quincena a la fecha, en hora CR', () => {
     expect(g4.cifra).toBe(fi(11 * 100_000))
     expect(g4.cambio?.texto).toBe('= parejo con la 2.ª quincena de octubre a la misma fecha (16–26 oct)')
     expect(g4.frase).toBe(`La 2.ª quincena de noviembre va en ${fi(1_100_000)}, pareja con la 2.ª quincena de octubre a la misma fecha (16–26 oct).`)
-    expect(g4.grupo).toBe(4)
+    expect(g4.grupo).toBe(3)
   })
 
   it('reloj a las 23:30 CR del 15 (05:30 UTC del 16): el Pulso es del 15 y la quincena va del 1 al 14', () => {
@@ -183,19 +191,20 @@ describe('Pulso · G4 quincena a la fecha, en hora CR', () => {
     expect(p.quincena.bases.anteriorEquivalente).toMatchObject({ desde: '2026-10-01', hasta: '2026-10-14' })
   })
 
-  it('el 16 desde las 06:00 CR: la 1.ª quincena cerró, entera contra la entera de octubre, como cierre (grupo 2)', () => {
+  it('el 16 desde las 06:00 CR: la 1.ª quincena cerró y sale UNA tarjeta, G16 (cierre), no G4', () => {
     const fecha = fechaDelPulso(new Date('2026-11-16T12:00:00Z'))
     expect(fecha).toBe('2026-11-16')
-    const dias = conFondo([], '2026-10-01', '2026-11-15')
+    // Ayer (15) con más gente: G2 sale; el cierre va DESPUÉS de lo del día.
+    const dias = conFondo([{ fecha: '2026-11-15', facturas: 10, monto: 10_000, pax: 3 }], '2026-10-01', '2026-11-15')
     const r = armarPulso(entrada(dias, { D: fecha }))
-    const g4 = de(r.tarjetas, 'G4')!
-    expect(g4.etiqueta).toBe('quincena cerrada · Local Ejemplo')
-    expect(g4.grupo).toBe(2)
-    expect(g4.cifra).toBe(fi(15 * 100_000))
-    expect(g4.cambio?.texto).toBe('= parejo por día con la 1.ª quincena de octubre (1–15 oct)')
-    expect(r.tope).toBe(8)
-    // Va después del ancla y antes de las novedades.
-    expect(ids(r.tarjetas).indexOf('G4')).toBe(1)
+    expect(de(r.tarjetas, 'G4')).toBeUndefined()
+    const g16 = de(r.tarjetas, 'G16')!
+    expect(g16.etiqueta).toBe('cierre de quincena · Local Ejemplo')
+    expect(g16.grupo).toBe(4)
+    expect(g16.cifra).toBe(fi(15 * 100_000))
+    expect(g16.cambio?.texto).toBe('= parejo por día con la 1.ª quincena de octubre (1–15 oct)')
+    // El 16-nov-2026 es lunes: también cierra la semana. Orden: lo del día, semana, quincena.
+    expect(ids(r.tarjetas)).toEqual(['G1', 'G2', 'G13', 'G12', 'G16'])
   })
 
   it('los días 1 y 2 de la quincena no sale (es casi la de ayer)', () => {
@@ -245,7 +254,7 @@ describe('Pulso · aviso del PoS (G11) y privacidad', () => {
   })
 })
 
-describe('Pulso · G4 el día 1: venta POR DÍA, no el total (la 2.ª quincena cambia de largo según el mes)', () => {
+describe('Pulso · G16 (G4 el día 1): venta POR DÍA, no el total (la 2.ª quincena cambia de largo según el mes)', () => {
   // Venta pareja todos los días (₡100.000): el total de la 2.ª quincena cambia solo por el largo del mes.
   it.each([
     ['2026-12-01', '16–30 nov', '16–31 oct', 15, 'noviembre', 'octubre'],    // 30 contra 31 días
@@ -254,8 +263,9 @@ describe('Pulso · G4 el día 1: venta POR DÍA, no el total (la 2.ª quincena c
   ])('D = %s: «parejo por día» contra (%s vs %s)', (fecha, _q, fechasBase, dias, mes, mesBase) => {
     const dias0 = rangoDe('2026-01-01', '2026-11-30', 10, 10_000, 2).concat(rangoDe('2025-12-01', '2025-12-31', 10, 10_000, 2))
     const r = armarPulso(entrada(dias0, { D: fecha }))
-    const g4 = de(r.tarjetas, 'G4')!
-    expect(g4.grupo).toBe(2)
+    expect(de(r.tarjetas, 'G4')).toBeUndefined()
+    const g4 = de(r.tarjetas, 'G16')!
+    expect(g4.grupo).toBe(4)
     expect(g4.cifra).toBe(fi(dias * 100_000))
     expect(g4.cambio).toEqual({ texto: `= parejo por día con la 2.ª quincena de ${mesBase} (${fechasBase})`, tono: 'gris' })
     expect(g4.frase).toBe(`La 2.ª quincena de ${mes} cerró en ${fi(dias * 100_000)} (${fi(100_000)} por día abierto), pareja por día con la 2.ª quincena de ${mesBase} (${fechasBase}).`)
@@ -264,7 +274,7 @@ describe('Pulso · G4 el día 1: venta POR DÍA, no el total (la 2.ª quincena c
   it('una suba real por día se ve, aunque el total sea menor por el largo del mes', () => {
     // Febrero 16–28: ₡110.000 por día (13 días) contra enero 16–31: ₡100.000 por día (16 días).
     const dias0 = conFondo(rangoDe('2026-02-16', '2026-02-28', 11, 10_000, 2), '2026-01-01', '2026-02-28')
-    const g4 = de(armarPulso(entrada(dias0, { D: '2026-03-01' })).tarjetas, 'G4')!
+    const g4 = de(armarPulso(entrada(dias0, { D: '2026-03-01' })).tarjetas, 'G16')!
     expect(g4.cambio).toEqual({ texto: '↑ 10 % por día contra la 2.ª quincena de enero (16–31 ene)', tono: 'sube' })
   })
   it('«Ver en Ventas» abre el rango exacto de la quincena de la tarjeta', () => {

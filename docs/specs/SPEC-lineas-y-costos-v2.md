@@ -318,6 +318,21 @@ Dependencias: fase 0, ninguna (sirve con o sin la 209). Fase 1 después de la 20
 | D7 | Catálogo inicial | se arma solo al aceptar facturas · semilla desde las planillas de inventario (fase 2) · las dos | **las dos**: arranca con las facturas y la semilla entra revisada | sí para la carga a prod |
 | D8 | Mig 210 | reservar y construir tras la 209 · no | **sí** | sí (esquema) |
 
+### 10.1 Lo que decidió el dueño (30-nov ~14:30 CR, firmado en el chat)
+
+| # | Decisión |
+|---|---|
+| D1 | **B**: por factura + sugerencia + un toque |
+| D2 | **Fase 0 esta semana, sin migración** (OK de merge + validación física) |
+| D3 | «Unid» → **«ud» con factor 1**; el contenido en g o litro solo cuando la receta lo pida |
+| D4 | Fotos en costos: **solo proveedores «no emite FE», últimos 45 días, por documento** (va con la 210) |
+| D5 | Hasta que entre la 209: **ocultar** la tarjeta «De foto por confirmar» |
+| D6 | PDF: **no por ahora** (comprobante dibujado desde los datos) |
+| D7 | Catálogo inicial: **desde planillas + facturas**; la carga a prod va aparte y con firma |
+| D8 | **Mig 210 después de la 209** (no es parte de la Fase 0) |
+
+Construcción de la Fase 0: rama `claude/lineas-costos-v2-f0` (PR en borrador).
+
 ## 11. Qué queda afuera
 
 Stock y conteo (F4) · recetas y contenido por unidad (F5) · P&L · cambios a la ingesta, la Bandeja, la Caja o el cruce

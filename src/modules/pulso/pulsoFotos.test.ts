@@ -1,17 +1,45 @@
-// Pulso · fotos de fondo: set fijo local, elegido al azar de forma ESTABLE por tarjeta + fecha; respaldo con la paleta.
+// Pulso · fotos de fondo: set fijo local, mostrado en orden de BARAJA (permutación fija, sin repetir hasta usar todas);
+// respaldo con la paleta. Y el set mismo: tope de tamaño y sin EXIF.
 import { describe, it, expect } from 'vitest'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { FOTOS, NOMBRES_FOTOS } from './fotos'
 import { fondoRespaldo, FONDOS_RESPALDO, fotoEnSecuencia, indiceEnSecuencia, LUGARES_POR_DIA, posicionInicial, semillaPost } from './pulsoFotos'
 
 describe('Pulso · fotos', () => {
-  it('el set sale de la carpeta fotos/, ordenado por nombre (hoy: 3 imágenes neutras de prueba)', () => {
+  it('el índice sale de la carpeta fotos/, ordenado por nombre', () => {
     const enDisco = readdirSync(join(process.cwd(), 'src/modules/pulso/fotos')).filter(f => /\.(jpe?g|webp|png|svg)$/.test(f)).sort()
     expect(FOTOS).toHaveLength(enDisco.length)
     expect(FOTOS.length).toBeGreaterThanOrEqual(1)
     expect(NOMBRES_FOTOS.map(n => n.replace('./', ''))).toEqual(enDisco)
     for (const u of FOTOS) expect(u.length).toBeGreaterThan(0)
+  })
+  it('cada foto pesa como mucho 200.000 bytes, mide ≤ 1080 px de ancho y no trae EXIF', () => {
+    const dir = join(process.cwd(), 'src/modules/pulso/fotos')
+    const jpgs = readdirSync(dir).filter(f => /\.jpe?g$/.test(f))
+    expect(jpgs.length).toBeGreaterThan(0)
+    for (const f of jpgs) {
+      const b = readFileSync(join(dir, f))
+      expect(statSync(join(dir, f)).size, f).toBeLessThanOrEqual(200_000)
+      expect(b.includes(Buffer.from('Exif\0\0')), `${f} trae EXIF`).toBe(false)
+      // Ancho del marco SOF0/SOF2 del JPEG.
+      let i = 2, ancho = 0
+      while (i < b.length) {
+        const m = b[i + 1], largo = b.readUInt16BE(i + 2)
+        if (m === 0xc0 || m === 0xc2) { ancho = b.readUInt16BE(i + 7); break }
+        i += 2 + largo
+      }
+      expect(ancho, f).toBeGreaterThan(0)
+      expect(ancho, f).toBeLessThanOrEqual(1080)
+    }
+  })
+  it('no están las fotos sacadas por marcas ajenas (repo público)', () => {
+    const nombres = readdirSync(join(process.cwd(), 'src/modules/pulso/fotos'))
+    for (const f of ['carpaccio-blanco-1.jpg', 'carpaccio-blanco-2.jpg', 'tempura-camarones-2.jpg']) expect(nombres).not.toContain(f)
+  })
+  it('baraja con la semilla fija: el orden esperado queda fijado (si alguien mete azar, cae)', () => {
+    expect(Array.from({ length: 12 }, (_, k) => indiceEnSecuencia(20, k))).toEqual([10, 16, 14, 19, 0, 17, 13, 2, 5, 9, 8, 7])
+    expect(Array.from({ length: 6 }, (_, k) => indiceEnSecuencia(51, k))).toEqual([20, 50, 28, 4, 17, 6])
   })
   it('baraja: dentro de una vuelta no se repite ninguna, con cualquier cantidad de fotos', () => {
     for (const n of [1, 2, 3, 7, 20, 21, 57, 200]) {

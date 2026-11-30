@@ -1,11 +1,11 @@
 // ── Pulso · el set fijo de fotos de fondo (decisión del dueño, 30-nov: NO Drive en vivo) ──────────────────────────────
 //
 // Las fotos viven en ESTA carpeta y entran con el build (sin red, sin secretos, sin Edge). El índice se arma solo con
-// `import.meta.glob`: para cargar el set curado alcanza con copiar acá los JPG (≈ 1080 px, ≤ 200 KB cada uno, platos y
-// cócteles, SIN PERSONAS: repo público) y borrar las `prueba-*.svg`. El orden es el del nombre del archivo, así la
-// elección «al azar» de cada tarjeta (`elegirFoto`) no cambia al volver a abrir mientras el set sea el mismo.
+// `import.meta.glob`: para sumar fotos alcanza con copiar acá los JPG (≤ 1080 px de ancho, ≤ 200.000 bytes, sin EXIF,
+// platos y cócteles, sin personas ni marcas ajenas: repo público). Lo cuida `pulsoFotos.test.ts`. El índice va en orden
+// de nombre; el orden en que se MUESTRAN es la baraja de `pulsoFotos.ts` (`fotoEnSecuencia`).
 //
-// Hoy: 20 fotos curadas de platos y cócteles (30-nov), sin personas, ≈1080 px y ≤ 200 KB, sin metadatos EXIF.
+// Hoy: 51 fotos curadas (30-nov).
 
 const archivos = import.meta.glob('./*.{jpg,jpeg,webp,png,svg}', { eager: true, import: 'default', query: '?url' }) as Record<string, string>
 

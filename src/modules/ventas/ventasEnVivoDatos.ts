@@ -1110,22 +1110,61 @@ export function compararAMismaHora(
 }
 
 /**
- * «Abierto ≈»: la Σ del ESTIMADO por catálogo de las mesas abiertas que traen total. No es
- * venta y nunca se suma a «Cobrado» ni a «En curso». Las mesas arrastradas de una jornada
- * anterior no suman (lo más probable es que ya se hayan cobrado o sean basura del puente): se
- * cuentan aparte para que la pantalla lo diga.
+ * Multiplicador con el que el agente arma `monto_estimado_crc` (mig 064): IVA 13 % + servicio
+ * 10 % en salón y barra (×1,23); IVA solo en delivery y para llevar (×1,13). Se DIVIDE por él
+ * para llevar el estimado a NETO, la misma base que «Cobrado», «En curso» y las comparables.
+ * Canal desconocido (`otro`/`null`): ×1,23, la regla de piso (es lo más común y no subestima
+ * el neto de una mesa de salón).
+ */
+export function multiplicadorEstimado(canal: string | null | undefined): number {
+  return canal === 'delivery' || canal === 'llevar' ? 1.13 : 1.23
+}
+
+/** Estimado bruto de una mesa abierta → neto (sin IVA ni servicio). */
+export function netoDeEstimado(montoBruto: number, canal: string | null | undefined): number {
+  return montoBruto / multiplicadorEstimado(canal)
+}
+
+/**
+ * «Abierto ≈»: la Σ del ESTIMADO por catálogo de las mesas abiertas que traen total, llevada a
+ * NETO (`monto`; el bruto viaja en `montoBruto`). No es venta oficial: nunca se suma a
+ * «Cobrado» ni a «En curso»; solo entra, rotulado, en la vara del delta en servicio
+ * (`ventaParaComparar`). Las mesas arrastradas de una jornada anterior no suman (lo más
+ * probable es que ya se hayan cobrado o sean basura del puente): se cuentan aparte.
  */
 export function resumirAbiertoEstimado(detalle: readonly MesaAbiertaDetalle[]): {
-  monto: number; mesasConTotal: number; mesasSinTotal: number; deJornadaAnterior: number
+  monto: number; montoBruto: number; mesasConTotal: number; mesasSinTotal: number; deJornadaAnterior: number
 } {
-  let monto = 0, mesasConTotal = 0, mesasSinTotal = 0, deJornadaAnterior = 0
+  let monto = 0, montoBruto = 0, mesasConTotal = 0, mesasSinTotal = 0, deJornadaAnterior = 0
   for (const m of detalle) {
     if (m.deJornadaAnterior) { deJornadaAnterior += 1; continue }
     if (m.montoEstimado === null || !Number.isFinite(m.montoEstimado)) { mesasSinTotal += 1; continue }
-    monto += m.montoEstimado
+    montoBruto += m.montoEstimado
+    monto += netoDeEstimado(m.montoEstimado, m.canal)
     mesasConTotal += 1
   }
-  return { monto: Math.round(monto), mesasConTotal, mesasSinTotal, deJornadaAnterior }
+  return { monto: Math.round(monto), montoBruto: Math.round(montoBruto), mesasConTotal, mesasSinTotal, deJornadaAnterior }
+}
+
+/**
+ * Lo de HOY que se compara contra las jornadas comparables (decisión del dueño, 30-nov).
+ *
+ * El PoS sube las facturas cerradas EN LOTE al cierre de caja: a media tarde «Cobrado» está en 0
+ * aunque el salón esté lleno, y el delta daba −100 %. En servicio, la vara es Cobrado + Abierto ≈
+ * (en neto); jornada cerrada, solo Cobrado. `null` = todavía no hay nada que comparar: la
+ * pantalla dice «Todavía sin ventas para comparar» y no muestra delta, nunca −100 %.
+ */
+export function ventaParaComparar(cobrado: number, abiertoNeto: number, enServicio: boolean): number | null {
+  const v = (Number.isFinite(cobrado) ? cobrado : 0) + (enServicio && Number.isFinite(abiertoNeto) ? abiertoNeto : 0)
+  return v > 0 ? Math.round(v) : null
+}
+
+/** 'HH:MM' de Costa Rica de un instante ISO. `null` si no se puede leer. */
+export function horaCRHHMM(iso: string): string | null {
+  const t = Date.parse(iso)
+  if (!Number.isFinite(t)) return null
+  const d = new Date(t - 6 * 3_600_000)
+  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
 }
 
 // ── El snapshot completo ───────────────────────────────────────────────────────────────────

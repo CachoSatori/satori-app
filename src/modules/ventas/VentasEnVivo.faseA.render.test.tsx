@@ -46,23 +46,24 @@ const mesa = (over: Partial<MesaAbiertaRow>): MesaAbiertaRow => ({
   clave: 'pedido:1', numero_factura: null, id_pedido: '1', mesa: '4',
   salonero_login: '026', canal: 'salon', pax: 2, pax_alerta: 'ok',
   updated_at: '2026-11-11T14:00:00-06:00',
-  monto_estimado_crc: 18_500, pax_pedido: 2, items_valor: 3, detalle_productos: null,
+  // salón ×1,23 → 15.000 neto
+  monto_estimado_crc: 18_450, pax_pedido: 2, items_valor: 3, detalle_productos: null,
   ...over,
 })
 
-function snapshot(enServicio: boolean): SnapshotEnVivo {
+function snapshot(enServicio: boolean, cobrado = 40_000, estimado: number | null = 18_450): SnapshotEnVivo {
   const comp = jornadasComparables(HOY)
   const filas: FilaComparable[] = comp.flatMap(f => [
     { jornada: f, instante: Date.parse(`${f}T13:00:00-06:00`), neta: 32_000 },
     { jornada: f, instante: Date.parse(`${f}T20:00:00-06:00`), neta: 88_000 },
   ])
   const base = armarSnapshot({
-    local: 'santa-teresa', fecha: HOY, tickets: [TICKET],
-    lineas: [{ ticket_id: 'h1', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: 40_000, familia: 3, usuario_registra: null }],
+    local: 'santa-teresa', fecha: HOY, tickets: cobrado > 0 ? [TICKET] : [],
+    lineas: [{ ticket_id: 'h1', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: cobrado, familia: 3, usuario_registra: null }],
     comparables: filas, ahora: MEDIA_TARDE, enServicio,
   })
   if (!enServicio) return base
-  const detalle = detallarMesasAbiertas([mesa({})], { '026': 'SALONERO A' }, true, HOY)
+  const detalle = detallarMesasAbiertas([mesa({ monto_estimado_crc: estimado })], { '026': 'SALONERO A' }, true, HOY)
   return {
     ...base,
     mesasAbiertas: 1, paxAbierto: 2,
@@ -103,11 +104,14 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
     render(<VentasEnVivo />)
     await screen.findByTestId('kpi-cobrado')
     expect(textoDe('kpi-cobrado')).toContain(fi(40_000))
-    expect(textoDe('kpi-cobrado')).not.toContain(fi(40_000 + 18_500))
+    expect(textoDe('kpi-cobrado')).not.toContain(fi(40_000 + 15_000))
     expect(textoDe('kpi-cobrado')).not.toContain(fi(40_000 + 7_000))
     expect(textoDe('kpi-en-curso')).toContain(fi(7_000))
     expect(textoDe('kpi-en-curso')).toContain('puede cambiar')
-    expect(textoDe('kpi-abierto')).toContain(`≈ ${fi(18_500)}`)
+    // En NETO (18.450 ÷ 1,23), la misma base que Cobrado y En curso; dice que es sin IVA ni servicio.
+    expect(textoDe('kpi-abierto')).toContain(`≈ ${fi(15_000)}`)
+    expect(textoDe('kpi-abierto')).not.toContain(fi(18_450))
+    expect(textoDe('kpi-abierto')).toContain('sin IVA ni servicio')
     expect(textoDe('kpi-abierto')).toContain('no es venta')
     // Ni la suma cobrado + en curso ni el texto contradictorio de antes.
     const todo = document.body.textContent ?? ''
@@ -122,7 +126,10 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
     expect(fila).toContain('hasta las 15:30')
     expect(fila).toContain(fi(32_000))
     expect(fila).not.toContain(fi(120_000))
-    expect(fila).toContain('25.0%')                     // (40.000 − 32.000) / 32.000
+    // Hoy = cobrado 40.000 + abierto ≈ 15.000 neto = 55.000 → (55.000 − 32.000) / 32.000
+    expect(fila).toContain('71.9%')
+    expect(textoDe('comp-hoy')).toContain(fi(55_000))
+    expect(textoDe('comp-hoy')).toContain('incluye lo abierto ≈')
     expect(textoDe('comp-cierre')).toContain('Cierre de ese día')
     expect(textoDe('comp-cierre')).toContain(fi(120_000))
   })
@@ -146,6 +153,34 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
                            'fecha_cierra', 'CAJAS_POR_LOGIN', '«Hoy»', 'cuentas en R']) {
       expect(todo, interno).not.toContain(interno)
     }
+  })
+})
+
+describe('Ronda 2 · la vara de hoy a media tarde (el PoS sube lo cobrado al cierre de caja)', () => {
+  it('cobrado 0 y abierto > 0: el delta NO da −100 %, compara contra lo abierto ≈', async () => {
+    h.snap = snapshot(true, 0)
+    render(<VentasEnVivo />)
+    await screen.findByTestId('comp-semana-pasada')
+    const fila = textoDe('comp-semana-pasada')
+    expect(fila).not.toContain('100.0%')
+    expect(fila).toContain('▼ 53.1%')                  // (15.000 − 32.000) / 32.000
+    expect(textoDe('comp-hoy')).toContain('incluye lo abierto ≈')
+  })
+
+  it('sin cobrado ni abierto: «Todavía sin ventas para comparar» y ningún %', async () => {
+    h.snap = snapshot(true, 0, null)
+    render(<VentasEnVivo />)
+    await screen.findByTestId('comp-semana-pasada')
+    expect(textoDe('comp-hoy')).toContain('Todavía sin ventas para comparar')
+    expect(textoDe('comp-semana-pasada')).not.toMatch(/%/)
+    expect(textoDe('comp-promedio')).not.toMatch(/%/)
+  })
+
+  it('el sello dice la hora CR del snapshot además de «hace N s»', async () => {
+    h.snap = snapshot(true)
+    render(<VentasEnVivo />)
+    await screen.findByTestId('kpi-cobrado')
+    expect(document.body.textContent).toContain('a las 15:30 CR')
   })
 })
 

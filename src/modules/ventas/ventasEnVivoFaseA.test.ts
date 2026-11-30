@@ -29,7 +29,7 @@ vi.mock('../../shared/api/posNdf', async (importOriginal) => {
       { id: `${f}-cena`,     numero_factura: `${f}-c`, fecha_registra: `${f}T20:00:00-06:00`, valor_servido_crc: 90_000 },
     ])),
     getMesasAbiertas:          vi.fn(async () => [
-      mesa({ clave: 'pedido:1', id_pedido: '1', mesa: '4', monto_estimado_crc: 18_000 }),
+      mesa({ clave: 'pedido:1', id_pedido: '1', mesa: '4', monto_estimado_crc: 24_600 }),   // salón ×1,23 → 20.000 neto
       mesa({ clave: 'pedido:2', id_pedido: '2', mesa: '7', monto_estimado_crc: null }),
     ]),
     getPedidosCerradosJornada: vi.fn(async () => new Set<string>()),
@@ -39,7 +39,7 @@ vi.mock('../../shared/api/posNdf', async (importOriginal) => {
 
 import type { MesaAbiertaRow, TicketNdfConId } from '../../shared/api/posNdf'
 import {
-  armarSnapshot, compararAMismaHora, filasComparables, getSnapshotEnVivo, horaDelCorte,
+  armarSnapshot, compararAMismaHora, horaCRHHMM, netoDeEstimado, ventaParaComparar, filasComparables, getSnapshotEnVivo, horaDelCorte,
   jornadasComparables, olvidarCacheEnVivo, resumirAbiertoEstimado, ritmoPorHora, transcurridoDeJornada,
   type FilaComparable,
 } from './ventasEnVivoDatos'
@@ -172,16 +172,17 @@ describe('A-03 · resumirAbiertoEstimado', () => {
 
   it('suma solo las mesas de la jornada con total; cuenta aparte las sin total y las viejas', () => {
     const r = resumirAbiertoEstimado([
-      det({ clave: 'a', montoEstimado: 18_000 }),
+      det({ clave: 'a', montoEstimado: 24_600 }),                       // salón: ÷1,23 → 20.000
+      det({ clave: 'e', montoEstimado: 22_600, canal: 'delivery' }),    // delivery: ÷1,13 → 20.000
       det({ clave: 'b', montoEstimado: 0 }),               // cortesía: cero real, tiene total
       det({ clave: 'c', montoEstimado: null }),
       det({ clave: 'd', montoEstimado: 50_000, deJornadaAnterior: true }),
     ])
-    expect(r).toEqual({ monto: 18_000, mesasConTotal: 2, mesasSinTotal: 1, deJornadaAnterior: 1 })
+    expect(r).toEqual({ monto: 40_000, montoBruto: 47_200, mesasConTotal: 3, mesasSinTotal: 1, deJornadaAnterior: 1 })
   })
 
   it('sin mesas, cero y nada con total', () => {
-    expect(resumirAbiertoEstimado([])).toEqual({ monto: 0, mesasConTotal: 0, mesasSinTotal: 0, deJornadaAnterior: 0 })
+    expect(resumirAbiertoEstimado([])).toEqual({ monto: 0, montoBruto: 0, mesasConTotal: 0, mesasSinTotal: 0, deJornadaAnterior: 0 })
   })
 })
 
@@ -201,7 +202,7 @@ describe('getSnapshotEnVivo · media tarde con mesas abiertas (A-02 + A-03)', ()
     expect(getDayStats(s.dia).ventaNeta).toBe(10_000)
     expect(s.provisional).toEqual({ monto: 7_000, tickets: 1 })
     // La mesa con estimado aparece en «Abierto ≈»; la que no trae total, contada aparte.
-    expect(s.abiertoEstimado).toEqual({ monto: 18_000, mesasConTotal: 1, mesasSinTotal: 1, deJornadaAnterior: 0 })
+    expect(s.abiertoEstimado).toEqual({ monto: 20_000, montoBruto: 24_600, mesasConTotal: 1, mesasSinTotal: 1, deJornadaAnterior: 0 })
   })
 
   it('la comparativa usa lo acumulado de las comparables a las 15:30, no su cierre', async () => {
@@ -242,5 +243,35 @@ describe('A-02 · hoy y las comparables se cortan por el MISMO campo (fecha_regi
     expect(filas[0].instante).toBe(Date.parse(tk.fecha_registra))
     const h = compararAMismaHora(filas, comp, transcurridoDeJornada(HOY, MEDIA_TARDE), HOY)
     expect(h.mismoDiaSemanaPasada).toBe(25_000)
+  })
+})
+
+describe('Ronda 2 · la vara de hoy y el estimado en neto (dueño, 30-nov)', () => {
+  it('netoDeEstimado: salón y barra ÷1,23; delivery y para llevar ÷1,13; canal desconocido ÷1,23', () => {
+    expect(netoDeEstimado(12_300, 'salon')).toBeCloseTo(10_000)
+    expect(netoDeEstimado(12_300, 'barra')).toBeCloseTo(10_000)
+    expect(netoDeEstimado(11_300, 'delivery')).toBeCloseTo(10_000)
+    expect(netoDeEstimado(11_300, 'llevar')).toBeCloseTo(10_000)
+    expect(netoDeEstimado(12_300, null)).toBeCloseTo(10_000)
+  })
+
+  it('cobrado 0 y abierto > 0 en servicio: hay vara (no −100 %)', () => {
+    expect(ventaParaComparar(0, 15_000, true)).toBe(15_000)
+  })
+
+  it('en servicio la vara es cobrado + abierto; jornada cerrada, solo cobrado', () => {
+    expect(ventaParaComparar(40_000, 15_000, true)).toBe(55_000)
+    expect(ventaParaComparar(40_000, 15_000, false)).toBe(40_000)
+  })
+
+  it('sin cobrado ni abierto: null (sin delta)', () => {
+    expect(ventaParaComparar(0, 0, true)).toBeNull()
+    expect(ventaParaComparar(0, 0, false)).toBeNull()
+  })
+
+  it('horaCRHHMM da la hora de Costa Rica', () => {
+    expect(horaCRHHMM('2026-11-11T21:30:00Z')).toBe('15:30')
+    expect(horaCRHHMM('2026-12-01T05:30:00Z')).toBe('23:30')
+    expect(horaCRHHMM('basura')).toBeNull()
   })
 })

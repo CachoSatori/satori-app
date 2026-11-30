@@ -277,12 +277,16 @@ export interface SnapshotEnVivo {
   mesasDetalle?: MesaAbiertaDetalle[]
 
   /**
-   * «Abierto ≈»: Σ de `monto_estimado_crc` de las mesas abiertas de la jornada que traen total.
-   * ESTIMADO por catálogo, no venta: nunca se suma a «Cobrado» (`dia`) ni a «En curso»
+   * «Abierto ≈»: Σ de `monto_estimado_crc` de las mesas abiertas de la jornada que traen total,
+   * llevada a NETO. ESTIMADO por catálogo, no venta: nunca se suma a «Cobrado» (`dia`) ni a «En curso»
    * (`provisional`). Las mesas sin total y las de una jornada anterior se cuentan aparte.
    */
   abiertoEstimado?: {
-    monto: number; mesasConTotal: number; mesasSinTotal: number; deJornadaAnterior: number
+    /** NETO (sin IVA ni servicio): misma base que Cobrado y En curso. */
+    monto: number
+    /** El estimado tal como lo manda el agente (con IVA y servicio según el canal). */
+    montoBruto: number
+    mesasConTotal: number; mesasSinTotal: number; deJornadaAnterior: number
   }
 
   /**

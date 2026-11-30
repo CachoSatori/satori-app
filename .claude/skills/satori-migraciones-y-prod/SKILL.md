@@ -21,7 +21,6 @@ description: Usala antes de crear una migración, tocar una base (staging o prod
 
 ## 3. Paquete del pase (`docs/pases/PASE-NNN-….md`)
 Formato del `PASE-089`: qué pasa y qué no · SHA y huellas · responsables (ejecución y control, no la misma persona) · prerrequisitos · lecturas previas en prod (solo lectura) · prueba en staging · humo antes y después (después = antes salvo lo esperado) · criterios de parada · vuelta atrás · orden · firma y bitácora.
-- [ ] **Tres preguntas antes de la firma** (arriba de «Firma»): 3 preguntas cortas, en lenguaje del negocio, sobre qué cambia en plata, datos o permisos y qué pasa si sale mal (p. ej. «¿Este cambio puede marcar algo como pagado?», «¿Quién puede reclasificar una factura?», «¿Qué se pierde si hay que volver atrás?»). Las respuestas van en un bloque plegado debajo. El dueño firma solo si las contesta sin mirar; si falla una, se le explica ese punto antes de firmar.
 
 ## 4. Vías a prod (el PASE dice cuál; nunca se mezclan)
 - **Merge → Branching** (desde la 085): no se aplica nada a mano; el merge la aplica. Si el día del pase aparece una razón para hacerlo a mano, se para y se rehace el paquete.

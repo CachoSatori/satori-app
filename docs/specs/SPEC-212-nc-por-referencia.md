@@ -291,6 +291,11 @@ Caja porque nada se escribió ahí. El `.sql` de la 212 no se borra del repo (re
 | D10 | Aviso al cajero en la Bandeja | **A** aviso con el total a pagar, sin bloquear · **B** nada en la Bandeja | **A** (lleva validación física) | sí (lo ve el personal) |
 | D11 | Entrega | **A** un PR (mig 212 + parser + pantallas + guía) y la relectura con el PR 2 de la 211 · **B** esperar la Edge «releer» y todo junto | **A** | sí (orden de pase) |
 
+## 11 bis. Firma de diseño del dueño (1-dic-2026, ~15:50 CR, por el chat)
+- **D1–D11 firmadas tal como las recomienda la §11.** D3 y D7 (costos) quedan firmadas como diseño; la migración y el backfill en prod llevan su propia firma sobre el SHA, con batería y medición P2 en staging.
+- D6: hereda la cuenta de su factura; queda la consulta al contador (no bloquea la construcción).
+- **Numeración:** la NC por referencia es la **212**; el PR 2 de la 211 toma la **213**.
+
 ## 12. Qué queda afuera y qué no se verificó
 
 - **Afuera:** bajar el costo por una NC de precio (lo impide la firma de la 208; si se quiere, es reabrirla aparte) ·

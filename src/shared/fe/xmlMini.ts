@@ -16,7 +16,8 @@ export interface NodoXml {
   texto: string
 }
 
-export type LecturaXml = { ok: true; raiz: NodoXml; cola: boolean } | { ok: false; motivo: string }
+/** `cola`: hubo algo después del cierre de la raíz (solo con `cortarTrasRaiz`); `colaConMarcado`: y trae un «<». */
+export type LecturaXml = { ok: true; raiz: NodoXml; cola: boolean; colaConMarcado: boolean } | { ok: false; motivo: string }
 
 export interface OpcionesLectura {
   /** Corta al cerrar el elemento raíz y descarta lo que venga después (`cola: true`). SOLO para respuestas de Hacienda
@@ -66,6 +67,7 @@ function leerAtributos(s: string): Record<string, string> {
 export function leerXml(entrada: string, opciones: OpcionesLectura = {}): LecturaXml {
   try {
     let cola = false
+    let colaConMarcado = false
     const s = entrada.charCodeAt(0) === 0xfeff ? entrada.slice(1) : entrada
     if (/<!DOCTYPE|<!ENTITY/i.test(s)) return { ok: false, motivo: 'trae DTD o entidades (no se aceptan)' }
     const pila: NodoXml[] = []
@@ -105,7 +107,9 @@ export function leerXml(entrada: string, opciones: OpcionesLectura = {}): Lectur
         if (!abierto || abierto.nombre !== sinPrefijo(nombre)) throw new ErrorXml(`cierre </${nombre.slice(0, 40)}> sin su apertura`)
         i = fin + 1
         if (!pila.length && opciones.cortarTrasRaiz) {
-          cola = s.slice(i).trim() !== ''
+          const resto = s.slice(i)
+          cola = resto.trim() !== ''
+          colaConMarcado = resto.includes('<')
           break
         }
       } else {
@@ -137,7 +141,7 @@ export function leerXml(entrada: string, opciones: OpcionesLectura = {}): Lectur
     }
     if (pila.length) throw new ErrorXml(`<${pila[pila.length - 1].nombre}> sin cerrar`)
     if (!raiz) throw new ErrorXml('no hay elemento raíz')
-    return { ok: true, raiz, cola }
+    return { ok: true, raiz, cola, colaConMarcado }
   } catch (e) {
     return { ok: false, motivo: e instanceof ErrorXml ? e.message : 'XML ilegible' }
   }

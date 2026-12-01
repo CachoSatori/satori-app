@@ -139,11 +139,14 @@ export function margenSuma(total: number): number {
 export function parsearFe(xml: string): ResultadoFe {
   const l = leerXml(xml)
   if (!l.ok) {
-    // Respuesta de Hacienda con algo DESPUÉS del cierre de la raíz (p. ej. el separador MIME del correo): se descarta la
-    // cola y se lee. Solo si el principio dice MensajeHacienda y la lectura cortada también: una FE con cola sigue rota.
+    // Respuesta de Hacienda con TEXTO después del cierre de la raíz (p. ej. el separador MIME del correo): se descarta la
+    // cola y se lee. Si la cola trae marcado («<»), es error del ítem. Solo si el principio dice MensajeHacienda y la lectura cortada también: una FE con cola sigue rota.
     if (raizDelPrefijo(xml) === RAIZ_RESPUESTA) {
       const c = leerXml(xml, { cortarTrasRaiz: true })
       if (c.ok && c.raiz.nombre === RAIZ_RESPUESTA) {
+        // Otro elemento después de la respuesta no se descarta en silencio: error visible del correo («fe-error», 422).
+        // Solo texto (p. ej. el separador MIME) se tolera.
+        if (c.colaConMarcado) return { clase: 'roto', motivo: 'contenido después de la respuesta' }
         return parsearRespuesta(c.raiz, c.cola ? ['texto después del cierre de MensajeHacienda descartado'] : [])
       }
       return { clase: 'roto', motivo: `respuesta de Hacienda ilegible: ${l.motivo}`, es_respuesta: true }

@@ -226,12 +226,24 @@ describe('fase A — respuestas de Hacienda tolerantes (solo respuestas)', () =>
     expect(r).toMatchObject({ clase: 'respuesta', respuesta: { mensaje: 'rechazado', receptor_cedula: CEDULA_RECEPTOR } })
     expect((r as { notas: string[] }).notas).toEqual(['texto después del cierre de MensajeHacienda descartado'])
   })
+  it('cola con OTRO elemento después de la respuesta → error que frena el correo (422), no se descarta en silencio', async () => {
+    const clave = claveFicticia({ numero: 5 })
+    const r = parsearFe(mensajeHaciendaFicticio(clave) + '\n<FacturaElectronica><Clave>x</Clave></FacturaElectronica>')
+    expect(r).toEqual({ clase: 'roto', motivo: 'contenido después de la respuesta' })
+    const b = baseFalsa()
+    const p = await procesarSobre(sobreDe([b64(xmlFicticio({ clave })), b64(mensajeHaciendaFicticio(clave) + SEPARADOR_MIME + '<Otro/>')]), b.deps)
+    expect(p.status).toBe(422)
+    expect(b.comprobantes.has(clave)).toBe(true)   // la FE del correo igual entró
+    expect(p.cuerpo.resultados[1]).toMatchObject({ resultado: 'error', motivo: 'contenido después de la respuesta' })
+    expect(p.cuerpo.resultados[1].es_respuesta).toBeUndefined()
+  })
   it('respuesta normal: sin notas', () => {
     expect(parsearFe(mensajeHaciendaFicticio(claveFicticia()))).toMatchObject({ clase: 'respuesta', notas: [] })
   })
   it('leerXml estricto sigue rechazando la cola; cortado la marca', () => {
     expect(leerXml('<a/>\n--x--').ok).toBe(false)
-    expect(leerXml('<a></a>\n--x--', { cortarTrasRaiz: true })).toMatchObject({ ok: true, cola: true })
+    expect(leerXml('<a></a>\n--x--', { cortarTrasRaiz: true })).toMatchObject({ ok: true, cola: true, colaConMarcado: false })
+    expect(leerXml('<a></a>\n<b/>', { cortarTrasRaiz: true })).toMatchObject({ ok: true, cola: true, colaConMarcado: true })
     expect(leerXml('<a></a>\n  ', { cortarTrasRaiz: true })).toMatchObject({ ok: true, cola: false })
   })
   it('raizDelPrefijo: BOM, declaración, comentarios y prefijo de espacio de nombres', () => {

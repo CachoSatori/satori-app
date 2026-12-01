@@ -11,7 +11,7 @@
 | # | Antes (main `a02563f1`) | Después |
 |---|---|---|
 | a | Un solo XML que no es UTF-8 válido (o base64 roto) → **400 al sobre entero** → el script marca «fe-error» y no reintenta → la FE válida del mismo correo **nunca se guarda** (47 correos en 90 días) | La falla es **por XML**: ese ítem queda `error` con motivo en la bitácora y el resto se procesa. La forma del sobre (fuente, lote, `b64` presente, 1 MB por XML, 20 por pedido) se sigue validando entera (400) |
-| b | `MensajeHacienda` con un byte Latin-1, con texto después del cierre (separador MIME), sin `Clave` válida o «procesando» → roto → **422** | **Solo respuestas** (raíz `MensajeHacienda`, detectada en los bytes ASCII del principio ANTES de decodificar): bytes inválidos → se lee como windows-1252 con nota · cola después del cierre → se descarta con nota · sin Clave válida o «procesando» → `no_comprobante` con motivo. **FacturaElectronica / NotaCredito / NotaDebito / Tiquete / FacturaCompra siguen en UTF-8 estricto**: una FE con un byte inválido es `error` de ESE ítem. Segunda barrera: si algo leído con tolerancia resultara un comprobante, no entra |
+| b | `MensajeHacienda` con un byte Latin-1, con texto después del cierre (separador MIME), sin `Clave` válida o «procesando» → roto → **422** | **Solo respuestas** (raíz `MensajeHacienda`, detectada en los bytes ASCII del principio ANTES de decodificar): bytes inválidos → se lee como windows-1252 con nota · cola de solo texto después del cierre (p. ej. separador MIME) → se descarta con nota; si la cola trae otro elemento («<») → `error` del ítem «contenido después de la respuesta» (422, «fe-error» visible) · sin Clave válida o «procesando» → `no_comprobante` con motivo. **FacturaElectronica / NotaCredito / NotaDebito / Tiquete / FacturaCompra siguen en UTF-8 estricto**: una FE con un byte inválido es `error` de ESE ítem. Segunda barrera: si algo leído con tolerancia resultara un comprobante, no entra |
 | c | 422 si cualquier ítem es `error` | **422 solo si alguna FE (o algo que pudo ser FE) no entró.** Si todas las FE quedaron guardadas y falló solo una respuesta → **200 «fe-procesada»** (el error de la respuesta queda en la bitácora) |
 | d | XML = extensión `.xml` **o tipo que contenga «xml»** → los `.xlsx` del banco iban a la Edge y daban «fe-error» (104 de 158) | XML = extensión `.xml` (también como `application/octet-stream`) **o tipo exacto** `application/xml` / `text/xml`. Zip: `.zip` o tipo exacto de zip. Un `.xlsx` queda «fe-sin-xml» |
 | d | `FE_NO_PROVEEDOR` solo si el correo no traía XML | `FE_NO_PROVEEDOR` se mira **primero**, antes de los adjuntos y de `FE_REMITENTES`: todo correo de esos remitentes queda «fe-no-proveedor» y no se manda nada |
@@ -70,6 +70,11 @@ sin nada antes). Las direcciones van **solo ahí**, nunca al repo ni al chat. Gu
 `FE_REPROCESAR_DESDE` = `2026/09/01` y guardar. Arriba, elegir la función `reprocesarErrores` → «Ejecutar». En el
 registro tiene que decir «reprocesarErrores: N correos sin «fe-error» desde 2026/09/01». Si además dice
 «OJO: FE_DESDE es …», bajar `FE_DESDE` a `2026/09/01` (si no, los correos anteriores a `FE_DESDE` no se releen).
+> **Ojo: bajar `FE_DESDE` (o usar una ventana vieja) no relee solo los «fe-error».** Cada corrida toma TODO correo con
+> adjunto de esa ventana que no tenga ninguna etiqueta `fe-*`, así que también se leen **por primera vez** los correos
+> que nunca se procesaron. Es esperable y no duplica nada: la base es idempotente por clave (lo que ya estaba queda
+> «duplicado»). Lo nuevo puede sumar trabajo en «revisar» (emisores sin confirmar, sumas que no calzan) y, si la FE es
+> anterior al corte de la 209, entra solo para costos.
 Después elegir `cargaHistorica` → «Ejecutar», y repetir hasta que termine en segundos (cada corrida toma hasta 150
 correos). Correr `reprocesarErrores` dos veces no hace daño: la segunda dice 0.
 

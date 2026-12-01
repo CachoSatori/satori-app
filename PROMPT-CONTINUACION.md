@@ -1,4 +1,4 @@
-# Continuación — backlog abierto y priorizado (al día: 2026-12-01 ~09:00 CR)
+# Continuación — backlog abierto y priorizado (al día: 2026-12-01 ~14:00 CR)
 
 > **Punto de arranque:** [ESTADO.md](ESTADO.md) (⚡ARRANQUE y reglas) y [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md).
 > Solo lo **abierto**. Lo hecho y el detalle heredado (backlog de `staging` del 29/10, pases y olas de jun–jul, lo hecho del 05 y 10–11/11,
@@ -8,8 +8,8 @@
 
 **Marcas:** 🖊️ firma del dueño · 👁️ validación en piso · 🔐 seguridad · 🧹 limpieza · ⛔ no mergear sin OK.
 
-## 🟥 P0 — Ahora (1-dic mañana)
-**Abierto:** viejos #324, #287, #262, #252. Mig 209, 210 y Líneas y costos (#407, #412) en prod; lector de FE sin pérdidas (#414) en prod; 211 en construcción (#415). Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
+## 🟥 P0 — Ahora (1-dic tarde)
+**Abierto:** viejos #324, #287, #262, #252, #404. Mig 209, 210 y 211 (#415), Líneas y costos (#407, #412), lector de FE (#414), control de tipo de cambio (#418) y factor desde la descripción (#420) en prod. Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
 
 **Cola (en orden):**
 1. **Ventas En vivo B tras P2** (bitácora temporal P2 en staging, #404, hasta la medición del 1-dic ~16:35; spec del PoS que sube la cuenta al pagarse: #403).
@@ -38,8 +38,18 @@
 24. Prueba inestable `PulsoModule` bajo carga (R11: causa, no reintento).
 25. Hallazgo 263 latente (lo cubre la 211).
 26. Una FE recuperada del 1-dic trae respuesta de Hacienda «rechazado»: la ve el contador.
+27. **La foto/OCR («Líneas y costos») no lee la descripción en ninguna línea** (pendiente del #420: hoy solo lo hace la factura electrónica).
+28. **Revisar `anterior_al_corte` de la 211** (325, techo 330) en la próxima medición.
+29. **🖊️ NC por referencia** (mig 212).
+30. **🖊️ Costo real** de la compra (impuestos y `OtrosCargos`).
+31. **Hallazgo 242 global** (manager sin local asignado, más allá de lo nuevo de la 211).
+32. **Primera medición de la métrica de compras.**
+33. **🖊️ Tope de costo en la base** (AUD-262: hoy el tope vive solo en la pantalla).
+34. **«Listo» en verde** en «Productos» (Líneas y costos).
+35. **Bitácora del lector** de FE (motivos y conteos).
+36. **Guía de Inventario:** documentar los remitentes del banco y el corte 1-nov.
 
-**Además:** `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json`: lo sube la 211 (en #415) · `ezbr_sha256` de `ingest-ndf` en prod empieza `49eb0967` (ESTADO decía `4d2eb62b`): revisar en el próximo humo · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
+**Además:** `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json` sigue en 210 (la 211 ya está en prod): subirlo en el próximo PR de código · `ezbr_sha256` de `ingest-ndf` en prod empieza `49eb0967` (ESTADO decía `4d2eb62b`): revisar en el próximo humo · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
 
 **Lecciones a respetar:** baterías y firmas solo con la rama congelada · cortes por hora con `fecha_registra`, no `fecha_cierra`/`ingested_at` (el PoS los carga en tanda al cerrar caja) · los reinicios cortan agentes: push seguido y verificar lo pusheado · regla 15 de ESTADO (`strict`).
 

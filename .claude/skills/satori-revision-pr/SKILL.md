@@ -44,6 +44,7 @@ repite uno, el hallazgo es **Importante** y cita la fila.
 | C22 | `*.test.ts` / `*.test.tsx` que recorren el repo, usan timers, `sleep` o carga | Sin reintentos ni `sleep`; tope explícito; causa buscada o reportada. | R11 |
 | C23 | `.github/**`, `vite.config.ts`, `public/**`, `wrangler.toml`, service worker, `package.json` | Qué cambia en el deploy y en el CI (el gate de CI y `npm test` en `deploy.yml` existen: no los da por únicos), `navigateFallbackDenylist`, variables o bindings que hay que cargar antes. Build local: `tsc -b`, no `tsc --noEmit`; `VITE_APP_ENV=production` para un build de prod. | R19; R20 |
 | C24 | `ESTADO.md`, `PROMPT-CONTINUACION.md`, `docs/historico/**` | ⚡ARRANQUE al día; ≤ 15 KB cada uno (lo podado va tal cual al histórico); tabla de numeración coincide con `migraciones-reservadas.json` (`migraciones.test.ts`). | `satori-estandar-pr` §10 |
+| C25 | RPC, consulta pesada o pantalla de compras, ventas o inventario que recorre historial (`fe_*`, `inv_*`, `pos_ventas_*`, `src/modules/{compras,ventas,inventario}/**`) | **Medición con volumen (P2):** ¿el PR y el PASE traen la medición en staging con volumen parecido al de prod (filas, tiempo, meta)? Si falta, es **Importante** y no se pide la firma. | R39; práctica P2 (1-dic-2026) |
 
 ## 3. Salida
 Primero una línea: **«Filas aplicadas: C01, C02, C03, …. No coincidieron: …»** y el SHA revisado.
@@ -67,5 +68,5 @@ Lo que no pudiste verificar (sin acceso a la base, al panel, etc.) va aparte com
 
 ## 4. Rondas
 - Recibís o dejás hallazgos y gate para ESE SHA; no los rehacés: revisás lo cambiado desde el SHA anterior y que cada hallazgo previo quedó cerrado. **Excepción: plata, esquema y seguridad**: recalculás con tu propio SQL de solo lectura.
-- Tras 3 rondas con un check fallando, parás y lo traés al coordinador con la causa. Test inestable: ni reintento ni `sleep` (R11).
+- **Práctica P1 (obligatoria desde el 1-dic-2026): máximo 3 rondas por PR.** Desde la 2.ª ronda revisás solo el diff entre la cabeza anterior y la actual (`git diff <sha-anterior>..<sha-actual>`), salvo que ese cambio toque algo de lo ya aprobado: ahí volvés a mirar eso. Si llegás a la 3.ª ronda sin «Listo», no hay 4.ª: parás y traés al coordinador la causa y lo descartado para replantear el enfoque (y al dueño si es plata o esquema). Test inestable: ni reintento ni `sleep` (R11).
 - Tu informe termina con el trailer propuesto: `Verificado: gate | gate+staging | gate+verificador | ninguno (motivo)`.

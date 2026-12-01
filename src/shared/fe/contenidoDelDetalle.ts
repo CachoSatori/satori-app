@@ -8,8 +8,9 @@
  *  · empaque (multipack): «NxM» con uno de los dos en 1 («1X24»), «x12», «6x1L», «caja/cj N», «paq N», «N ud/und/unid».
  * Qué NO lee: pulgadas (″, ", «pulg»), porcentajes («13%», «5,2 %»), «p/» (= «para») y «c/u»; «14X4» sin unidad es ambiguo
  * (medida de herramienta o 14 paquetes de 4): baja. Un número pegado a «/» o «-» no se lee solo («1/2 lb» no es «2 lb»):
- * las fracciones simples (1/2, 1/3, 3/4, 1/8, «1 1/2») con unidad se leen enteras; otra fracción, baja. Un CABYS que no
- * es de alimento ni bebida (limpieza, descartables, maquinaria, servicios…) no se lee: la medida puede ser capacidad.
+ * las fracciones simples (1/2, 1/3, 3/4, 1/8, «1 1/2») con unidad se leen enteras; otra fracción, baja. Con un CABYS que no
+ * es de alimento ni bebida (limpieza, descartables, maquinaria…) NO se lee el contenido (puede ser capacidad: «3/4 galón»,
+ * «50 lb»), pero sí el empaque en unidades («paq 100», «caja 24», «1X24»), siempre con confianza media (ronda 3).
  *
  * Confianza:
  *  · alta: un único contenido y empaque, y la unidad COMERCIAL lo respalda (CJ, caja, PQ, paquete, saco, bolsa: el empaque;
@@ -124,9 +125,11 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   if (UM_MEDIDA.has(um)) {
     return resultado({ confianza: 'baja', sinContenido: true, porque: `la cantidad ya viene en ${unidadMedida}: manda la unidad de la factura` })
   }
-  if (cabysNoAlimento(cabys)) {
-    return resultado({ confianza: 'baja', sinContenido: true, porque: 'el CABYS no es de alimento ni bebida: la medida de la descripción puede ser capacidad, no contenido' })
-  }
+  // ronda 3: con CABYS no alimentario NO se lee el contenido (g/ml: puede ser capacidad), pero SÍ el empaque en unidades
+  // («paq 100», «caja 24», «1X24»); si no hay empaque legible, como antes
+  const noAlimento = cabysNoAlimento(cabys)
+  const sinLecturaNoAlimento = () =>
+    resultado({ confianza: 'baja', sinContenido: true, porque: 'el CABYS no es de alimento ni bebida: la medida de la descripción puede ser capacidad, no contenido' })
   let s = ` ${norm(detalle)} `
   // «p/» = para, «c/u» = cada uno: palabras, no medidas
   s = s.replace(/\bc\s*\/\s*u\b/g, ' ').replace(/\bp\s*\/\s*/g, ' para ')
@@ -206,6 +209,15 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   // F · «24 und», «12 unidades»
   for (const m of s.matchAll(/(?<![\w.,/-])(\d+)\s*(?:uds?|unds?|unid|unidad|unidades)\b/g)) empaque(m[1])
 
+  if (noAlimento) {
+    // solo el empaque, siempre «a confirmar» (media): nunca alta, aunque la unidad comercial diga CJ o PQ
+    const packsNa = [...new Set(multipacks.filter(n => n > 1))]
+    if (ambiguo || packsNa.length !== 1) return sinLecturaNoAlimento()
+    const n = packsNa[0]
+    const lecturaNa = paquetes ? `${paquetes} × ${n / paquetes} unidades` : `${n} unidades`
+    return resultado({ base: 'ud', porUnidad: 1, multipack: n, paquetes, factorPropuesto: n, confianza: 'media', lectura: lecturaNa,
+      porque: `el CABYS no es de alimento: se leyó el empaque (${lecturaNa}), confirmalo` })
+  }
   if (ambiguo) return resultado({ confianza: 'baja', porque: `ambiguo: ${ambiguo}` })
   // contenidos distintos («350 ml y 473 ml») o de dos clases (g y ml): no se adivina
   const unicos = new Map<string, Leido>()

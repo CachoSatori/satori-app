@@ -109,6 +109,30 @@ describe('«Por factura» · factor leído de la descripción', () => {
   })
 })
 
+describe('ronda 3 · CABYS no alimentario: empaque leído «a confirmar», fuera del bloque', () => {
+  it('«Vaso desechable 1X24» (CJ, CABYS 364) sale × 24 con el porqué y NO entra en «Aceptar las N»; la cerveza (alta) sí', async () => {
+    const vaso: ProductoCat = { id: 'pV', location_id: 'local-a', nombre: 'Vaso desechable', unidad: 'ud', area: 'barra', categoria: 'insumos', cuenta_pl: 'descartables' }
+    H.datos = {
+      facturas: [factura([renglon(1, 'Cerveza 330ML 1X24', 'CJ'), renglon(2, 'Vaso desechable 1X24', 'CJ', { cabys: '3641111111111' })])],
+      reglas: [reglaCab], reglasCuenta: [], sinFactura: 0,
+    }
+    render(<InvPorFactura grupos={grupos} productos={[...prods, vaso]} cuentas={cuentas} ultimoDe={new Map([['pC', 950]])} local={() => ''} onHecho={onHecho} />)
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
+    expect(l2.querySelector('[data-bloque="leido-descripcion"]')?.textContent).toContain('Leído de la descripción: 24 unidades = 24 ud')
+    expect(l2.querySelector('[data-bloque="a-confirmar"]')?.textContent)
+      .toContain('A confirmar: el CABYS no es de alimento: se leyó el empaque (24 unidades), confirmalo')
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
+    expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-1', 'pC', 24]])
+    vi.clearAllMocks()
+    // se confirma en su línea, con el factor leído
+    fireEvent.click(within(l2).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    expect(llamadas()[0].slice(2, 4)).toEqual(['pV', 24])
+  })
+})
+
 describe('ronda 2 · «¿O es X?» sin resolver queda fuera del bloque', () => {
   const montarAlt = async () => {
     // único producto con ese CABYS y nombre distinto: la línea propone «producto nuevo» con la alternativa «Cerveza»

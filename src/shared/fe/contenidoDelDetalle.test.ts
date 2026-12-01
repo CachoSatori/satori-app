@@ -69,7 +69,19 @@ const CONTRATO: Fila[] = [
   // ronda 2: con CABYS que no es alimento ni bebida la medida puede ser capacidad: no se lee
   ['Cloro 3.8 L', 'Unid', 'garrafa', 'ud', 1, 1, null, 'baja', '3533111111111'],      // limpieza (CPC 353)
   ['Bolsa basura 30 gal', 'Unid', 'PQ', 'ud', 1, 1, null, 'baja', '3641111111111'],  // descartable (CPC 364): capacidad
-  ['Servilleta 2 capas 100 und', 'Unid', 'PQ', 'ud', 1, 1, null, 'baja', '3219311111111'],
+  // ronda 3: con CABYS no alimentario SÍ se lee el empaque en unidades, siempre «media» (nunca alta, aunque diga PQ o CJ)
+  ['Servilleta 2 capas 100 und', 'Unid', 'PQ', 'ud', 1, 100, 100, 'media', '3219311111111'],
+  ['Servilletas paq 100', 'Unid', 'PQ', 'ud', 1, 100, 100, 'media', '3219311111111'],
+  ['Producto B caja 24 Ud', 'Unid', null, 'ud', 1, 24, 24, 'media', '1234567890123'],
+  ['Vaso desechable 1X24', 'Unid', 'CJ', 'ud', 1, 24, 24, 'media', '3641111111111'],
+  ['Bolsa basura 30 gal x 10', 'Unid', null, 'ud', 1, 10, 10, 'media', '3641111111111'], // capacidad no; empaque sí
+  ['Pintura 1 galón', 'Unid', null, 'ud', 1, 1, null, 'baja', '3511111111111'],          // capacidad: nada leído
+  ['Tornillo 3/4"', 'Unid', null, 'ud', 1, 1, null, 'baja', '4291111111111'],            // pulgadas: nada leído
+  ['Herramienta 14X4', 'Unid', null, 'ud', 1, 1, null, 'baja', '4291111111111'],         // ambiguo: como antes
+  ['Tornillo 14X4 caja 100', 'Unid', null, 'ud', 1, 1, null, 'baja', '4291111111111'],   // ambiguo con empaque: como antes
+  ['Bolsa 1.000 ml paq 50', 'Unid', null, 'ud', 1, 1, null, 'baja', '3641111111111'],    // «1.000»: ambiguo, como antes
+  ['Vasos caja 50 paq 25', 'Unid', null, 'ud', 1, 1, null, 'baja', '3641111111111'],     // dos empaques: como antes
+  ['Producto B caja 24 Ud', 'Unid', null, 'ud', 1, 24, 24, 'media', '2311111111111'],    // alimento: sin cambios
   ['Sal fina 1 kg', 'Unid', 'bolsa', 'ud', 1, 1, null, 'baja', '1621111111111'],   // división no verificada: no se lee
   // ronda 2: fracciones («1/2 lb» no es «2 lb»)
   ['Mantequilla 1/2 lb', 'Unid', 'bolsa', 'g', 226.8, 1, 226.8, 'alta'],
@@ -100,6 +112,24 @@ describe('contenidoDelDetalle — tabla de contrato', () => {
     expect(contenidoDelDetalle('Tornillo 14X4"', 'Unid', null).sinContenido).toBe(true)
     expect(contenidoDelDetalle('Tornillo 14X4', 'Unid', null).sinContenido).toBe(false)
     expect(contenidoDelDetalle('Pack 350 ml y 473 ml', 'Unid', null).porque).toContain('más de un contenido')
+  })
+  it('ronda 3, no alimento: empaque leído con su porqué en voseo y sinContenido=false; sin empaque, como antes (sinContenido)', () => {
+    const paq = contenidoDelDetalle('Servilletas paq 100', 'Unid', null, '3219311111111')
+    expect(paq.sinContenido).toBe(false)
+    expect(paq.porque).toBe('el CABYS no es de alimento: se leyó el empaque (100 unidades), confirmalo')
+    expect(paq.lectura).toBe('100 unidades')
+    for (const d of ['Pintura 1 galón', 'Tornillo 3/4"', 'Bolsa basura 30 gal', 'Cloro 3.8 L', 'Saco 50 lb']) {
+      const c = contenidoDelDetalle(d, 'Unid', null, '3511111111111')
+      expect({ d, sin: c.sinContenido, f: c.factorPropuesto }).toEqual({ d, sin: true, f: null })
+      expect(c.porque).toContain('capacidad')
+    }
+    // la capacidad nunca se lee aunque el producto destino sea g o litro
+    const bolsa = contenidoDelDetalle('Bolsa basura 30 gal x 10', 'Unid', null, '3641111111111')
+    expect(factorDesdeContenido(bolsa, 'litro')).toBeNull()
+    expect(factorDesdeContenido(bolsa, 'galon')).toBeNull()
+    expect(factorDesdeContenido(bolsa, 'ud')).toBe(10)
+    // «24X12U» a un producto en paquete: 24 paquetes, también con no alimento
+    expect(factorDesdeContenido(contenidoDelDetalle('Vasos 24X12U', 'Unid', null, '3641111111111'), 'paquete')).toBe(24)
   })
   it('CABYS: solo vacío, 01, 02, 04 y 21–24 (alimentos y bebidas) se leen; el resto (limpieza, descartables, maquinaria…) no', () => {
     expect(['4211111111111', '5411111111111', '9111111111111', '3533111111111', '3641111111111', '0311111111111', '1621111111111'].map(cabysNoAlimento))

@@ -88,6 +88,10 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   (la categoría nunca cambia qué es venta neta); categoría nueva `menu_especial`. Trae la migración 196 propuesta
   (no aplicada), su vuelta atrás, la batería con 20 mutaciones, el encargo de la 3.1c (subcategoría desde el
   agente del PoS, firma aparte) y lo que sigue abierto.
+- **[specs/SPEC-lineas-y-costos-v2.md](./specs/SPEC-lineas-y-costos-v2.md)** — ⏳ **30-nov-2026, propuesta sin firmar.**
+  Rediseño de Inventario → «Líneas y costos» (F3-mín, mig 208) tras la prueba del dueño en prod: vista **por factura** con
+  el comprobante al lado, sugerencia automática (regla → código → CABYS → nombre), conversión desde `UnidadMedida`,
+  «Aceptar las sugeridas», qué hay detrás de las fotos por confirmar y fases (fase 0 sin migración; mig 210 a reservar).
 - **[inventario/SPEC-compras-stock-costos.md](./inventario/SPEC-compras-stock-costos.md)** — ⏳ **25-nov-2026, propuesta con las
   decisiones del dueño del 25-nov.** Spec única «Compras → Stock → Costos» en cinco fases, cada una con su firma:
   F1 ingesta de XML de factura electrónica desde el correo de proveedores (Apps Script → Edge con secreto), F2 cruce

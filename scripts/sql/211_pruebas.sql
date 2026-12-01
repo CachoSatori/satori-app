@@ -451,24 +451,58 @@ select pg_temp.ok('P1 el manager (aun de ese local) NO deshace una decisión: 42
        pg_temp.a('P1') like 'ERR 42501%'
        and (select count(*) from public.fe_emisor_servicio where cedula = pg_temp.ced(1) and location_id = 'prueba-211a' and vigente) = 1,
        pg_temp.a('P1'));
+-- Ronda 4 (1-dic, caso 58 en staging): un manager SIN local asignado cae en santa-teresa por mis_locales() (hallazgo 242,
+-- mig 091). En local no había FE en santa-teresa y el caso pasaba; en staging hay datos reales y el manager sin local
+-- recibió el desglose con montos. Para que muerda en las dos bases: UNA FE ficticia de servicio en santa-teresa (todo se
+-- descarta con el ROLLBACK), su emisor confirmado por banco, un egreso parecido (candidato) y otro descartado («No»).
+select pg_temp.fe('st58', 580, 58, 'santa-teresa', pg_temp.tt(3), 15000);
+select pg_temp.lin('st58', 1, '8410000000000', 'Sp', 15000);
+select pg_temp.confirmar('st58k', c.owner_id, 'santa-teresa', 58, true, 'banco', 'servicios') from _c211 c;
+select pg_temp.egr('est58', 'santa-teresa', 15000, pg_temp.tt(5));
+select pg_temp.egr('est58n', 'santa-teresa', 15050, pg_temp.tt(6));
+select pg_temp.como('st58n', c.owner_id, format('select public.fe_servicio_pago_decidir(%L, %L, false)::text', pg_temp.id('st58'), pg_temp.id('est58n')))
+  from _c211 c;
 select pg_temp.como('P2o', c.owner_id, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+-- el owner, local por local (todos los locales de la base: en staging también los reales)
+select pg_temp.como('P2o:' || l.id, c.owner_id, format('select public.fe_gastos_por_cuenta(%L, %L, %L)::text', l.id, pg_temp.d(40), pg_temp.d(0)))
+  from _c211 c, public.locations l;
 select pg_temp.como('P2a', c.mgr, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
 select pg_temp.como('P2b', c.mgrb, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
 select pg_temp.como('P2z', c.mgr0, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
-select pg_temp.ok('P2 gastos con local null: el manager ve SOLO su local (a ≠ total del owner; b = 9000 del agua de b); sin local, nada',
+select pg_temp.ok('P2 gastos con local null: el manager ve SOLO su local (a = S14; b = 9000 del agua de b); el owner, la suma de todos los locales (con santa-teresa); sin local, nada',
        (pg_temp.j('P2a') ->> 'total_crc')::numeric = (pg_temp.j('S14') ->> 'total_crc')::numeric
        and (pg_temp.j('P2b') ->> 'total_crc')::numeric = 9000
-       and (pg_temp.j('P2o') ->> 'total_crc')::numeric = (pg_temp.j('S14') ->> 'total_crc')::numeric + 9000
+       and (pg_temp.j('P2o') ->> 'total_crc')::numeric
+           = (select sum((pg_temp.j('P2o:' || l.id) ->> 'total_crc')::numeric) from public.locations l)
+       and (pg_temp.j('P2o:santa-teresa') ->> 'total_crc')::numeric >= 15000   -- la FE ficticia st58 está (la semilla muerde)
        and (pg_temp.j('P2z') ->> 'total_crc')::numeric = 0 and jsonb_array_length(pg_temp.j('P2z') -> 'cuentas') = 0,
        pg_temp.a('P2a') || ' | ' || pg_temp.a('P2b') || ' | ' || pg_temp.a('P2z'));
 select pg_temp.como('P2x', c.mgr0, format('select public.fe_gastos_por_cuenta(''prueba-211a'', %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+select pg_temp.como('P2s', c.mgr0, format('select public.fe_gastos_por_cuenta(''santa-teresa'', %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+select pg_temp.como('P2as', c.mgr, format('select public.fe_gastos_por_cuenta(''santa-teresa'', %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
 select pg_temp.como('P3z', c.mgr0, 'select public.fe_servicios(null)::text') from _c211 c;
+select pg_temp.como('P3s', c.mgr0, 'select public.fe_servicios(''santa-teresa'')::text') from _c211 c;
+select pg_temp.como('P3o', c.owner_id, 'select public.fe_servicios(''santa-teresa'')::text') from _c211 c;
 select pg_temp.como('P3b', c.mgrb, 'select public.fe_servicios(null)::text') from _c211 c;
-select pg_temp.ok('P3 manager sin local: gastos de un local → 42501 y fe_servicios vacío; el de b ve solo b',
-       pg_temp.a('P2x') like 'ERR 42501%' and jsonb_array_length(pg_temp.j('P3z') -> 'emisores') = 0
+select pg_temp.ok('P3 manager sin local: gastos de un local (también santa-teresa) → 42501 y fe_servicios vacío (santa-teresa → 42501); el de a no ve santa-teresa; el de b ve solo b',
+       pg_temp.a('P2x') like 'ERR 42501%' and pg_temp.a('P2s') like 'ERR 42501%' and pg_temp.a('P2as') like 'ERR 42501%'
+       and jsonb_array_length(pg_temp.j('P3z') -> 'emisores') = 0 and pg_temp.a('P3s') like 'ERR 42501%'
+       -- el owner sí ve el emisor ficticio de santa-teresa (la semilla muerde)
+       and exists (select 1 from jsonb_array_elements(pg_temp.j('P3o') -> 'emisores') e where e ->> 'cedula' = pg_temp.ced(58))
        and jsonb_array_length(pg_temp.j('P3b') -> 'emisores') > 0
        and (select bool_and(e ->> 'location_id' = 'prueba-211b') from jsonb_array_elements(pg_temp.j('P3b') -> 'emisores') e),
-       pg_temp.a('P2x') || ' | ' || pg_temp.a('P3z'));
+       pg_temp.a('P2x') || ' | ' || pg_temp.a('P2s') || ' | ' || pg_temp.a('P3z') || ' | ' || pg_temp.a('P3s'));
+-- P4: las tablas NUEVAS de la 211 (RLS de lectura directa): el manager sin local no lee las decisiones ni los descartes
+-- de santa-teresa; el de a, solo las de a
+select pg_temp.como('P4z', c.mgr0, 'select (select count(*) from public.fe_emisor_servicio) || ''/'' || (select count(*) from public.fe_servicio_pago_descartes)') from _c211 c;
+select pg_temp.como('P4a', c.mgr, 'select (select count(*) from public.fe_emisor_servicio where location_id <> ''prueba-211a'') || ''/'' || (select count(*) from public.fe_emisor_servicio where location_id = ''prueba-211a'')') from _c211 c;
+select pg_temp.ok('P4 RLS de fe_emisor_servicio y fe_servicio_pago_descartes: manager sin local 0/0; el de a no ve otros locales y sí el suyo',
+       pg_temp.a('P4z') = '0/0'
+       and split_part(pg_temp.a('P4a'), '/', 1) = '0' and split_part(pg_temp.a('P4a'), '/', 2)::int > 0
+       -- lo que hay que no ver existe: la decisión y el descarte de santa-teresa
+       and exists (select 1 from public.fe_emisor_servicio where location_id = 'santa-teresa' and cedula = pg_temp.ced(58) and vigente)
+       and exists (select 1 from public.fe_servicio_pago_descartes where cash_movement_id = pg_temp.id('est58n')),
+       pg_temp.a('P4z') || ' | ' || pg_temp.a('P4a') || ' | ' || pg_temp.a('st58n'));
 
 -- ═══ V. «¿Es este el pago?» — egresos de Caja parecidos a un servicio por banco (ronda 2, decisión del dueño 1-dic) ═══
 -- emisor 16 (seguridad): s16 20000 (T+5), s16b 7000 (T+6), s16c 20000 (T+15: a 10 días, no es «refacturación»)
@@ -509,15 +543,19 @@ select pg_temp.como('V3c', c.cajero, format('select public.fe_servicio_pago_deci
 select pg_temp.como('V3l', c.mgr, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
 select pg_temp.como('V3b', c.mgr, 'select public.fe_servicio_pago_candidatos(''prueba-211b'')::text') from _c211 c;
 select pg_temp.como('V3z', c.mgr0, 'select public.fe_servicio_pago_candidatos(null)::text') from _c211 c;
+select pg_temp.como('V3s', c.mgr0, 'select public.fe_servicio_pago_candidatos(''santa-teresa'')::text') from _c211 c;   -- ronda 4
+select pg_temp.como('V3o', c.owner_id, 'select public.fe_servicio_pago_candidatos(''santa-teresa'')::text') from _c211 c;
 select pg_temp.ok('V3 permisos: manager y cajero no deciden (42501, sin grupo); el manager ve los de su local, no los del otro (42501); sin local, nada',
        pg_temp.a('V3m') like 'ERR 42501%' and pg_temp.a('V3c') like 'ERR 42501%'
        and not exists (select 1 from public.fe_pago_grupos g where g.cash_movement_id = pg_temp.id('e16a'))
        and pg_temp.cand('V3l', 's16') = pg_temp.id('e16a')::text and pg_temp.a('V3b') like 'ERR 42501%'
-       and jsonb_array_length(pg_temp.j('V3z') -> 'facturas') = 0
+       and jsonb_array_length(pg_temp.j('V3z') -> 'facturas') = 0 and jsonb_array_length(pg_temp.j('V3z') -> 'unidos') = 0
+       -- ronda 4: el manager sin local tampoco ve santa-teresa pidiéndolo (42501); el owner sí ve su candidato (la semilla muerde)
+       and pg_temp.a('V3s') like 'ERR 42501%' and pg_temp.cand('V3o', 'st58') = pg_temp.id('est58')::text
        and pg_temp.anon(format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) like 'ERR%'
        and pg_temp.anon('select public.fe_servicio_pago_candidatos(null)::text') like 'ERR%'
        and pg_temp.anon('select count(*)::text from public.fe_servicio_pago_descartes') like 'ERR%',
-       pg_temp.a('V3m') || ' | ' || pg_temp.a('V3b'));
+       pg_temp.a('V3m') || ' | ' || pg_temp.a('V3b') || ' | ' || pg_temp.a('V3z') || ' | ' || pg_temp.a('V3s'));
 select pg_temp.como('V4d', c.owner_id, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) from _c211 c;
 select pg_temp.leer('V4');
 select pg_temp.como('V4k', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
@@ -706,6 +744,7 @@ select pg_temp.ok('92 la vuelta atrás deja los tres cuerpos de la 209/210 (md5)
        and to_regprocedure('public.fe_servicio_pago_candidatos(text,text)') is null
        and to_regprocedure('public.fe_servicio_pago_decidir(uuid,uuid,boolean,text)') is null
        and to_regprocedure('public.fe_servicio_pago_deshacer(uuid,text)') is null
+       and to_regprocedure('public._fe211_puede_local(text)') is null   -- ronda 4
        and not exists (select 1 from pg_trigger where tgname = 'trg_fe_pago_grupos_candidato')
        and to_regclass('public.fe_emisor_servicio') is not null and to_regclass('public.fe_servicio_pago_descartes') is not null);
 select pg_temp.ok('92b con la base vieja, la foto H6 sigue en su movimiento (los movimientos fe_historica vuelven a vigente)',

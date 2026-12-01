@@ -636,4 +636,15 @@ grant execute on function public.inv_compras_sincronizar(text) to authenticated;
 -- el clasificador va al final: los cuerpos de la 211 lo usaban (ya no)
 drop function if exists public.fe_clase_linea(text, text);
 
+-- ronda 4: las políticas de lectura de las dos tablas que quedan usaban _fe211_puede_local. Con la base vieja nadie lee
+-- esas tablas desde la app: quedan para owner y contador (el manager deja de leerlas directo) y la función se borra.
+-- Al reaplicar, la 211 las vuelve a crear como estaban.
+drop policy if exists fe_emisor_servicio_leer on public.fe_emisor_servicio;
+create policy fe_emisor_servicio_leer on public.fe_emisor_servicio
+  for select to authenticated using ((select public.get_my_role()) in ('owner', 'contador'));
+drop policy if exists fe_servicio_pago_descartes_leer on public.fe_servicio_pago_descartes;
+create policy fe_servicio_pago_descartes_leer on public.fe_servicio_pago_descartes
+  for select to authenticated using ((select public.get_my_role()) in ('owner', 'contador'));
+drop function if exists public._fe211_puede_local(text);
+
 commit;

@@ -112,6 +112,20 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # ronda 2 · hallazgo 4: fotos ↔ FE histórica 1 a 1
     'hist_n_a_1': ([("    select distinct on (hm0.hid) hm0.document_id, hm0.idx, hm0.hid\n", "    select hm0.document_id, hm0.idx, hm0.hid\n")], {'H12'}),
     'hist_la_peor': ([("     order by hm0.hid, hm0.regla, hm0.dist, hm0.dif,", "     order by hm0.hid, hm0.regla, hm0.dist desc, hm0.dif,")], {'H12'}),
+    # ronda 4 (1-dic, caso 58 en staging): manager SIN local → nada en lo nuevo de la 211 (no cae en santa-teresa, hallazgo 242)
+    'r4_helper_como_242': ([("           when 'manager' then p_local is not null\n"
+                             "                and exists (select 1 from public.profile_locations pl where pl.profile_id = auth.uid() and pl.location_id = p_local)",
+                             "           when 'manager' then p_local is not null and public.puede_ver_local(p_local)")],
+                           {'P2', 'P3', 'P4', 'V3'}),
+    'r4_gastos_mis_locales': ([("  v_locs text[] := array(select l.id from public.locations l where public._fe211_puede_local(l.id));   -- ronda 4\n  v_res  jsonb;",
+                                "  v_locs text[] := array(select l.id from public.locations l where public._fe_puede_local(l.id));\n  v_res  jsonb;")], {'P2'}),
+    'r4_servicios_mis_locales': ([("  v_locs  text[] := array(select l.id from public.locations l where public._fe211_puede_local(l.id));   -- ronda 4\n  v_srv",
+                                   "  v_locs  text[] := array(select l.id from public.locations l where public._fe_puede_local(l.id));\n  v_srv")], {'P3'}),
+    'r4_cand_sin_filtro': ([("       and c ->> 'location_id' = any (v_locs)   -- ronda 4\n", "")], {'V3'}),
+    'r4_rls_puede_ver_local': ([("public._fe211_puede_local(location_id)));   -- ronda 4: sin local, nada\nrevoke all on table public.fe_emisor_servicio",
+                                 "public.puede_ver_local(location_id)));\nrevoke all on table public.fe_emisor_servicio"),
+                                ("public._fe211_puede_local(location_id)));   -- ronda 4: sin local, nada\nrevoke all on table public.fe_servicio_pago_descartes",
+                                 "public.puede_ver_local(location_id)));\nrevoke all on table public.fe_servicio_pago_descartes")], {'P4'}),
     # guarda
     'sin_guarda_md5': ([("      raise exception '211: public.% no es la de la 209/210 (md5 distinto): se para sin tocar nada', o;",
                          "      null;")], {'91'}),

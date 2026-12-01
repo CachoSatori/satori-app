@@ -24,6 +24,13 @@ verde, verificador independiente y validación física: el personal ve el cambio
   nota; la factura vuelve a «por banco» y el egreso vuelve a ofrecerse) · trigger `trg_fe_pago_grupos_candidato` que cierra
   `fe_pago_grupo_deshacer` (207) al manager **solo** para esas filas (con JWT; sin usuario pasa: mantenimiento firmado) ·
   `fe_servicio_pago_candidatos` devuelve `unidos` y marca `proveedor_distinto` (aviso, no bloquea).
+- **Ronda 4 acotada (excepción del dueño, 1-dic: «cast + caso 58»; nada más):** la batería en staging daba 0/97 (cast a
+  `public.movement_type`, que en staging no existe) y, sin el cast, 96/97 (caso 58). Diagnóstico y arreglo en §3 «Ronda 4».
+  En la base: función nueva `_fe211_puede_local(local)` (owner y contador todos; manager **solo** sus locales de
+  `profile_locations`; sin asignación, ninguno). La usan `fe_servicios`, `fe_gastos_por_cuenta`,
+  `fe_servicio_pago_candidatos` y las políticas de lectura de `fe_emisor_servicio` y `fe_servicio_pago_descartes`.
+  `mis_locales` / `puede_ver_local` / `_fe_puede_local` y los cuerpos que reemplaza la 211 (`fe_conciliacion`, `inv_cola`,
+  `inv_compras_sincronizar`) quedan como están (hallazgo 242 abierto para lo existente).
 - Reemplaza `fe_conciliacion` (209), `inv_cola` (209) e `inv_compras_sincronizar` (210): estados `servicio_por_confirmar` /
   `servicio_sin_recepcion` (pago por banco); recepciones `fe_historica` / `anterior_al_corte` (D7, D10 = 7 días); en la cola,
   `clase`, la línea de servicio del emisor confirmado sale de la cola (la 63 no, D5) y las listas `sin_fecha` (M2), `costo_cero`
@@ -48,17 +55,43 @@ hacer nada.
 |---|---|
 | Guarda R13 — cuerpo vivo esperado (prod y staging, ledger 210) | `fe_conciliacion d2d5e0f9…` · `inv_cola a13f78a5…` · `inv_compras_sincronizar 4d34a84d…` (staging medido el 1-dic, solo lectura; prod: mismas migraciones 209/210; **releer en prod antes del merge**, §4) |
 | Guarda releída en prod (1-dic 08:46 -06:00, solo lectura) | ledger 210 · `fe_conciliacion d2d5e0f9` · `inv_cola a13f78a5` · `inv_compras_sincronizar 4d34a84d` · sin `fe_clase_linea` ni `fe_servicio_pago_candidatos` |
-| Cuerpos DESPUÉS (md5 sin espacios; ronda 3) | `fe_conciliacion e86fb1f8` · `inv_cola 07b57c79` · `inv_compras_sincronizar 0c904430` · `fe_clase_linea 60587f7d` · `fe_servicios 87a9c4b5` · `fe_gastos_por_cuenta 9b521661` · `fe_emisor_servicio_confirmar 4212e0d6` · `fe_emisor_servicio_deshacer 0c75c6a8` · `fe_servicio_pago_candidatos 2185065f` · `fe_servicio_pago_decidir 7926cc0c` · `fe_servicio_pago_deshacer b3cabdb5` · `_fe_pago_grupo_candidato_guarda 2ecf2d92` |
-| `sha256` (16; ronda 3) | `211_fe_servicios_clasificador.sql 9ae2a496face0af7` · `211_rollback.sql 887f09d6c9208986` |
+| Cuerpos DESPUÉS (md5 sin espacios; ronda 4) | `fe_conciliacion e86fb1f8` · `inv_cola 07b57c79` · `inv_compras_sincronizar 0c904430` · `fe_clase_linea 60587f7d` · `fe_servicios 14cc4595` · `fe_gastos_por_cuenta d74f9d8e` · `fe_emisor_servicio_confirmar 4212e0d6` · `fe_emisor_servicio_deshacer 0c75c6a8` · `fe_servicio_pago_candidatos 4e92c3d7` · `fe_servicio_pago_decidir 7926cc0c` · `fe_servicio_pago_deshacer b3cabdb5` · `_fe_pago_grupo_candidato_guarda 2ecf2d92` · `_fe211_puede_local 687c6708` |
+| `sha256` (16; ronda 4) | `211_fe_servicios_clasificador.sql e6df1bbfad2744f2` · `211_rollback.sql 4f5eb755dab96357` |
 | Contratos | `src/shared/api/feServicios.contrato211.test.ts` (guarda, vuelta atrás letra por letra, nada de la 209/210 perdido, precedencias) · `src/shared/fe/clasificador.test.ts` (tabla compartida) |
 
 ## 3. Prueba y medición
 
+**Ronda 4 (1-dic, excepción acotada del dueño: cast + caso 58).** Lo que reportó la sesión del dueño en staging
+(`hwiatgic…`, ledger 210) y qué se encontró, con evidencia de solo lectura en staging:
+- **0/97, `type "public.movement_type" does not exist`** en `pg_temp.egr`. Causa: en staging `cash_movements.movement_type`
+  es `text` + CHECK `cash_movements_movement_type_check` (seis valores) y el enum no existe (`to_regtype` null); la base local
+  sale de las migraciones y lo tiene como enum, y la guarda R38 solo miraba `status`. Mismo error de la 207 (R38) con otra
+  columna. Arreglo: sin el cast (texto), también en `--medir`; la guarda se para si `movement_type` no es `text`, si existe
+  `movement_type` o `movement_status`, si `profiles.role` no es `user_role` (el único cast propio que queda, al tipo real) o si
+  falta `santa-teresa`; nuevo `scripts/sql/211_preludio_local.sql` (con `--local`, después del de la 207) deja la base local
+  como staging. Buscados todos los casts a tipos propios de la batería, el `.py`, la migración y la vuelta atrás: solo
+  quedaban ese y `user_role`.
+- **96/97, caso 58** («P2 gastos con local null…»). El detalle que se ve en la falla es el de `P2a` (manager del local a:
+  alimentos, descartables, mantenimiento, servicios, sin cuenta — correcto); lo que fallaba era `P2z` (manager **sin** local
+  → tenía que dar 0) y `P2o` (owner = S14 + 9000, que no cuenta los datos reales de staging). Causa: **hallazgo 242**. Con el
+  JWT del manager real de staging sin asignación (solo lectura, `do … raise`): `mis_locales() = {santa-teresa}`,
+  `_fe_puede_local('santa-teresa') = true`, `v_locs = {santa-teresa}`; staging tiene 1 FE real en santa-teresa en el período
+  (2 líneas, montos ≠ 0): esas le llegaban. En local no había FE en santa-teresa y el caso pasaba (por eso 97/97 local). No es
+  la semilla del manager (sale sin `profile_locations`, como dice) ni una función viva distinta (`mis_locales` en staging es la
+  de la 091, md5 `905c29da…`).
+- Arreglo (solo lo NUEVO de la 211): `_fe211_puede_local` (ver §1). Prueba que muerde en las dos bases: una FE ficticia de
+  servicio en `santa-teresa` (dentro de la transacción descartada), su emisor confirmado por banco, un egreso candidato y otro
+  descartado. P2 (gastos: manager sin local 0; owner con local null = suma de **todos** los locales, también los reales), P3
+  (gastos y `fe_servicios` de santa-teresa → 42501 para el manager sin local y para el de a; el owner sí ve el emisor
+  ficticio), P4 nuevo (RLS de las dos tablas: sin local 0/0; el de a solo lo suyo) y V3 (candidatos: sin local vacío y
+  `santa-teresa` → 42501; el owner sí ve el candidato). Antes del arreglo, en local: **94/98** (caen P2, P3, P4, V3, con el
+  desglose de santa-teresa en el detalle).
+
 **Batería** `scripts/sql/211_pruebas.py` (arma `211_pruebas.sql`; transacción que termina en ROLLBACK; datos ficticios):
-local (Postgres 16 con 001–210 + `207_preludio_local.sql`, R38): **97/97** (ronda 2: +P1–P3 permisos, +V1–V7 «¿Es este
+local (Postgres 16 con 001–210 + `207_preludio_local.sql` + `211_preludio_local.sql`, R38): **98/98** (ronda 4: +P4); antes **97/97** (ronda 2: +P1–P3 permisos, +V1–V7 «¿Es este
 el pago?», +H12 foto ↔ FE histórica 1 a 1; ronda 3: +V8/V8b/V8c deshacer un «Sí», +V9 proveedor distinto). Casos de la spec §6: clasificador C1–C19
 (tabla compartida), S1–S15, D5, cascada (a)(c), H1–H11, M2, 265, guarda (90, 91), vuelta atrás (92) y reaplicar después de
-la vuelta atrás (93). **Mutaciones: 40/40 muerden** (ronda 3: `deshacer_pago_manager`, `guarda_207_abierta`, `sin_origen_al_unir`,
+la vuelta atrás (93). **Mutaciones: 45/45 muerden** (ronda 4: `r4_helper_como_242` → P2, P3, P4, V3 · `r4_gastos_mis_locales` → P2 · `r4_servicios_mis_locales` → P3 · `r4_cand_sin_filtro` → V3 · `r4_rls_puede_ver_local` → P4; ronda 3: `deshacer_pago_manager`, `guarda_207_abierta`, `sin_origen_al_unir`,
 `deshacer_pago_sin_nota` → V8/V8b · `prov_distinto_nunca` → V9) (`--mutar todas`; lista con `--lista`). Ronda 2: `deshacer_manager` → P1 ·
 `gastos_sin_filtro_local` → P2 · `servicios_sin_filtro_local` → P3, S11 · `cand_*` (por confirmar, con foto, sin ventana,
 margen ×10, otro local, sin tipo, ya unido, sin descartes) → V1/V2/V5/V6 · `decidir_manager` → V3 · `decidir_sin_revalidar`
@@ -98,7 +131,7 @@ tres reemplazadas (son plpgsql: el plan de adentro solo sale con `auto_explain`,
 
 ## 4. Checklist de firma (en este orden)
 - [ ] Verificador independiente (otro agente que no vio el trabajo) sobre el SHA de cabeza: plata, esquema, permisos, pantallas.
-- [ ] Batería en staging 81/81 y `--medir` en staging (sesión del dueño, regla 14) — resultado pegado acá.
+- [ ] Batería en staging 98/98 (ronda 4) y `--medir` en staging (sesión del dueño, regla 14) — resultado pegado acá.
 - [ ] Validación física del dueño en la vista previa (Cruce: tarjeta de servicios, estados; Líneas y costos: 💡 de servicio,
       aviso antes de producto, listas). Recorrido por rol con `satori-verificar`.
 - [ ] **Antes del merge, en prod, solo lectura** (`begin read only` … `rollback`, ref `yiczgdti…`):
@@ -147,7 +180,9 @@ caso 93). Las filas de `fe_pago_grupos` que unió «Sí, es este pago» (`origen
 con la base vieja son un pago agrupado de UNA factura, válido, pero **con la base vieja la app no tiene cómo deshacerlas**
 (Caja → Pendientes solo muestra egresos pendientes y el Cruce viejo no tiene ese botón). Por eso, **antes** de correr la vuelta
 atrás, el dueño o el contador deshacen en el Cruce las uniones equivocadas («Deshacer: no era este pago»); después, solo con
-`fe_pago_grupo_deshacer` (207) por SQL con la firma del dueño. La vuelta atrás borra el trigger y `fe_servicio_pago_deshacer`. El
+`fe_pago_grupo_deshacer` (207) por SQL con la firma del dueño. La vuelta atrás borra el trigger y `fe_servicio_pago_deshacer`. Ronda 4: también borra `_fe211_puede_local`; antes deja las
+políticas de lectura de las dos tablas que quedan solo para owner y contador (con la base vieja nadie las lee desde la app;
+al reaplicar, la 211 las vuelve a crear). El
 `.sql` de la 211 **no** se borra de `main` si ya está en el ledger (regla 10). Pantallas: revert del PR (con base vieja y front
 nuevo, los estados nuevos no llegan; con base nueva y front viejo, se ven «Para revisar»).
 
@@ -178,6 +213,13 @@ nuevo, los estados nuevos no llegan; con base nueva y front viejo, se ven «Para
   falta cualquiera de los dos no se marca.
 - Foto ↔ FE histórica 1 a 1 es por FE (cada FE elige su mejor foto). Si una foto es la mejor de dos FE, sigue «(2 posibles)»
   como antes, y la segunda foto de esas FE no se reasigna (caso raro: en prod 4 FE con más de una foto, ninguna pierde).
+- **Ronda 4:** el manager sin local queda sin nada también en las **políticas** de las dos tablas nuevas (no solo en las
+  funciones que nombraba el pedido): es la misma fuga por otra puerta (lectura directa). `fe_servicio_pago_decidir` y
+  `fe_servicio_pago_deshacer` no cambian: ya eran solo owner y contador. `fe_conciliacion` (cuerpo de la 209 + cambios 211)
+  sigue con `mis_locales`: lo existente queda como está; `candidatos` filtra encima con `_fe211_puede_local`. La semilla de la
+  prueba usa el local real `santa-teresa` (dentro del ROLLBACK) porque ahí cae el manager sin local; la guarda se para si no
+  existe. Execute de `_fe211_puede_local` para `authenticated` (la necesitan las políticas): solo dice si el mismo usuario ve un
+  local.
 - Visto al recalcular (no se tocó): el corte vigente en prod es 1-nov-2026 00:00 CR; la guía de Inventario dice «29-nov».
 
 ## 9. Bitácora
@@ -186,5 +228,6 @@ nuevo, los estados nuevos no llegan; con base nueva y front viejo, se ven «Para
 | 2026-12-01 | agente (Opus) | Rama, migración, pantallas, batería local 81/81, mutaciones 20/20, medición P2 local | PR en borrador |
 | 2026-12-01 | verificador (Opus) | Ronda 1 sobre `1d368ef2`: guarda md5 coincide en staging y prod; vuelta atrás probada; sin doble conteo foto/FE | CAMBIOS (5 hallazgos) |
 | 2026-12-01 | verificador (Opus) | Ronda 2: permisos, humo, aviso con candidatos, H12 y guarda md5 confirmados | CAMBIOS (deshacer un «Sí», «Listo» con candidatos, proveedor distinto) |
+| 2026-12-01 | agente (Opus) | **Ronda 4 acotada (excepción del dueño: cast + caso 58)**: merge de main (#417); batería sin cast a `movement_type` + guarda + preludio 211; caso 58 = hallazgo 242 (manager sin local → santa-teresa), arreglado solo en lo nuevo de la 211 con `_fe211_puede_local` | batería local 98/98 (antes del arreglo 94/98); mutaciones 45/45 |
 | 2026-12-01 | agente (Opus) | Ronda 3 (última, P1): «Deshacer: no era este pago» con guarda en la base, «Listo» con N egresos y error visible, proveedor distinto, «Cubre 1 factura» | batería 97/97, mutaciones 40/40 |
 | 2026-12-01 08:46 | agente (Opus) | Ronda 2: merge de main (#412, #414), permisos que muerden, «¿Es este el pago?», 1 a 1, humo recalculado en prod (solo lectura) | batería 93/93, mutaciones 35/35, P2 local; PR en borrador |

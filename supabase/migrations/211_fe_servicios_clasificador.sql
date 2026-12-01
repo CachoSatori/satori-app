@@ -29,6 +29,10 @@
 -- El resto de cada cuerpo queda letra por letra (lo cuida src/shared/api/feServicios.contrato211.test.ts). No toca el
 -- .sql de ninguna migración anterior (regla 10), ni Caja, pagos, la Bandeja, sagrados, `inv_foto_confirmar` (ya filtra
 -- por estado) ni `pl_cuentas` (abrir cuentas es del contador, D4). No crea productos ni movimientos de stock.
+-- Ronda 4 (1-dic, excepción acotada del dueño; caso 58 de la batería en staging): todo lo NUEVO de la 211 que mira el
+-- local (fe_servicios, fe_gastos_por_cuenta, fe_servicio_pago_candidatos y la lectura directa de fe_emisor_servicio y
+-- fe_servicio_pago_descartes) usa `_fe211_puede_local`: un manager SIN local asignado no ve nada. NO cae en santa-teresa
+-- como con mis_locales() / puede_ver_local / _fe_puede_local (hallazgo 242, mig 091), que quedan como están.
 -- Vuelta atrás: scripts/sql/211_rollback.sql. Pruebas y medición: scripts/sql/211_pruebas.py. PASE:
 -- docs/pases/PASE-211-servicios-clasificador.md.
 
@@ -54,7 +58,8 @@ begin
      or to_regprocedure('public.fe_servicio_pago_candidatos(text,text)') is not null
      or to_regprocedure('public.fe_servicio_pago_decidir(uuid,uuid,boolean,text)') is not null
      or to_regprocedure('public.fe_servicio_pago_deshacer(uuid,text)') is not null
-     or to_regprocedure('public._fe_pago_grupo_candidato_guarda()') is not null then
+     or to_regprocedure('public._fe_pago_grupo_candidato_guarda()') is not null
+     or to_regprocedure('public._fe211_puede_local(text)') is not null then
     raise exception '211: fe_clase_linea / funciones de la 211 ya existen: se para sin tocar nada';
   end if;
   if to_regclass('public.fe_emisor_servicio') is not null
@@ -81,6 +86,28 @@ begin
   end loop;
 end
 $guarda211$;
+
+-- ── 0b. Locales de lo NUEVO de la 211 (ronda 4, caso 58 / hallazgo 242) ──────────────────────────────────────
+-- owner y contador: todos; manager: SOLO los de profile_locations (sin asignación → ninguno, 42501 o vacío); el resto,
+-- ninguno. Distinto a propósito de _fe_puede_local / puede_ver_local (mis_locales manda al manager sin asignación a
+-- santa-teresa: hallazgo 242), que no se tocan. Execute para authenticated: la usan las políticas de lectura de las dos
+-- tablas nuevas (dice solo si el MISMO usuario ve ese local).
+create function public._fe211_puede_local(p_local text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+  select case public._fe_rol_compras()
+           when 'owner' then true
+           when 'contador' then true
+           when 'manager' then p_local is not null
+                and exists (select 1 from public.profile_locations pl where pl.profile_id = auth.uid() and pl.location_id = p_local)
+           else false end;
+$function$;
+revoke all on function public._fe211_puede_local(text) from public, anon, authenticated;
+grant execute on function public._fe211_puede_local(text) to authenticated;
 
 -- ── 1. El clasificador único (§3.1) ─────────────────────────────────────────────────────────────────────
 -- → 'servicio_cabys' · 'gasto_cabys' · 'servicio_unidad' · null (mercancía: sigue la cascada de producto).
@@ -131,7 +158,7 @@ drop policy if exists fe_emisor_servicio_leer on public.fe_emisor_servicio;
 create policy fe_emisor_servicio_leer on public.fe_emisor_servicio
   for select to authenticated
   using ((select public.get_my_role()) in ('owner', 'contador')
-         or ((select public.get_my_role()) = 'manager' and public.puede_ver_local(location_id)));
+         or ((select public.get_my_role()) = 'manager' and public._fe211_puede_local(location_id)));   -- ronda 4: sin local, nada
 revoke all on table public.fe_emisor_servicio from public, anon, authenticated;
 grant select on table public.fe_emisor_servicio to authenticated;
 
@@ -268,11 +295,11 @@ declare
   v_rol   text := public._fe_rol_compras();
   v_corte timestamptz := public.fe_corte_historico();
   -- los locales que puede ver, UNA vez (R39)
-  v_locs  text[] := array(select l.id from public.locations l where public._fe_puede_local(l.id));
+  v_locs  text[] := array(select l.id from public.locations l where public._fe211_puede_local(l.id));   -- ronda 4
   v_srv   text := (select c.id from public.pl_cuentas c where c.id = 'servicios' and c.activo);
   v_res   jsonb;
 begin
-  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
+  if v_rol is null or (p_local is not null and not public._fe211_puede_local(p_local)) then   -- ronda 4
     raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
   end if;
   with lin as materialized (
@@ -344,10 +371,10 @@ set search_path = public, pg_temp
 as $function$
 declare
   v_rol  text := public._fe_rol_compras();
-  v_locs text[] := array(select l.id from public.locations l where public._fe_puede_local(l.id));
+  v_locs text[] := array(select l.id from public.locations l where public._fe211_puede_local(l.id));   -- ronda 4
   v_res  jsonb;
 begin
-  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
+  if v_rol is null or (p_local is not null and not public._fe211_puede_local(p_local)) then   -- ronda 4
     raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
   end if;
   if p_desde is null or p_hasta is null or p_desde > p_hasta or p_hasta - p_desde > 400 then
@@ -418,7 +445,7 @@ drop policy if exists fe_servicio_pago_descartes_leer on public.fe_servicio_pago
 create policy fe_servicio_pago_descartes_leer on public.fe_servicio_pago_descartes
   for select to authenticated
   using ((select public.get_my_role()) in ('owner', 'contador')
-         or ((select public.get_my_role()) = 'manager' and public.puede_ver_local(location_id)));
+         or ((select public.get_my_role()) = 'manager' and public._fe211_puede_local(location_id)));   -- ronda 4: sin local, nada
 revoke all on table public.fe_servicio_pago_descartes from public, anon, authenticated;
 grant select on table public.fe_servicio_pago_descartes to authenticated;
 
@@ -462,10 +489,12 @@ set search_path = public, pg_temp
 as $function$
 declare
   v_rol  text := public._fe_rol_compras();
+  -- ronda 4: los locales que ve, UNA vez (R39); fe_conciliacion (cuerpo de la 209) usa mis_locales (hallazgo 242)
+  v_locs text[] := array(select l.id from public.locations l where public._fe211_puede_local(l.id));
   v_conc jsonb;
   v_res  jsonb;
 begin
-  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
+  if v_rol is null or (p_local is not null and not public._fe211_puede_local(p_local)) then   -- ronda 4
     raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
   end if;
   -- la verdad del estado y del pago es la del cruce (la misma que ve la pantalla)
@@ -479,6 +508,7 @@ begin
       left join public.fe_emisor_proveedor ep on ep.cedula = c ->> 'emisor_cedula' and ep.activo
       left join public.suppliers se on se.id = ep.supplier_id
      where c ->> 'estado' = 'servicio_sin_recepcion' and c ->> 'pago_via' = 'banco'
+       and c ->> 'location_id' = any (v_locs)   -- ronda 4
        and (p_cedula is null or c ->> 'emisor_cedula' = btrim(p_cedula))
   ), eg as materialized (
     select m.id, m.location_id as loc, m.movement_type::text as movement_type, m.amount_crc, m.amount_usd, s.name as supplier_name, m.supplier_id,
@@ -524,7 +554,7 @@ begin
                      order by g.confirmado_en desc, g.id)
       from public.fe_pago_grupos g join public.cash_movements m on m.id = g.cash_movement_id
      where g.vigente and g.origen = 'candidato_211'
-       and public._fe_puede_local(g.location_id) and (p_local is null or g.location_id = p_local)), '[]'::jsonb));
+       and g.location_id = any (v_locs) and (p_local is null or g.location_id = p_local)), '[]'::jsonb));   -- ronda 4
   return v_res;
 end;
 $function$;

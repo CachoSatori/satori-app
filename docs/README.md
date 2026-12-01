@@ -88,6 +88,12 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   (la categoría nunca cambia qué es venta neta); categoría nueva `menu_especial`. Trae la migración 196 propuesta
   (no aplicada), su vuelta atrás, la batería con 20 mutaciones, el encargo de la 3.1c (subcategoría desde el
   agente del PoS, firma aparte) y lo que sigue abierto.
+- **[specs/SPEC-liquidaciones-datafono.md](./specs/SPEC-liquidaciones-datafono.md)** — ⏳ **30-nov-2026, propuesta; espera
+  decisiones del dueño.** Liquidaciones de datáfono: el PDF que manda el banco por lote se ingiere solo (script del
+  buzón → Edge nueva `liq-ingesta`, patrón de `fe-ingesta`), con parser que se comprueba solo. Resumen mensual para el
+  contador (bruto, comisión, retención IVA, retención renta, neto) y cruce por día y turno contra la tarjeta del PoS
+  con una función nueva solo de totales para gerencia (la 067 no se toca). Retenciones verificadas, 3 opciones,
+  4 fases, 9 decisiones abiertas. Migración 210 o próximo libre.
 - **[specs/SPEC-lineas-y-costos-v2.md](./specs/SPEC-lineas-y-costos-v2.md)** — ⏳ **30-nov-2026, propuesta sin firmar.**
   Rediseño de Inventario → «Líneas y costos» (F3-mín, mig 208) tras la prueba del dueño en prod: vista **por factura** con
   el comprobante al lado, sugerencia automática (regla → código → CABYS → nombre), conversión desde `UnidadMedida`,

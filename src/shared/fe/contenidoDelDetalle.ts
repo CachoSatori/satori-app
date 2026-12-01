@@ -59,6 +59,17 @@ const MEDIDAS: Record<string, UnidadMedida> = {
 // más largas primero: «kgs» antes que «kg», «lts» antes que «l»
 const UNIDAD_RE = Object.keys(MEDIDAS).sort((a, b) => b.length - a.length).join('|')
 const NUM = String.raw`\d+(?:[.,]\d+)?`
+const FIN_U = String.raw`(?![a-z0-9])`
+const PULG = String.raw`(?:"|″|''|pulg(?:adas?)?\b\.?)`
+// compiladas una vez (P2: la cascada corre por cada línea)
+const RE = {
+  pulgDoble: new RegExp(String.raw`${NUM}\s*x\s*${NUM}\s*${PULG}`, 'g'),
+  pulg: new RegExp(String.raw`\d+(?:\s*\/\s*\d+|[.,]\d+)?\s*${PULG}`, 'g'),
+  porcentaje: new RegExp(String.raw`${NUM}\s*%`, 'g'),
+  nxContenido: new RegExp(String.raw`(?<![\w.,])(\d+)\s*x\s*(${NUM})\s*(${UNIDAD_RE})${FIN_U}`, 'g'),
+  contenidoXn: new RegExp(String.raw`(?<![\w.,])(${NUM})\s*(${UNIDAD_RE})\s*x\s*(\d+)(?![\d.,])`, 'g'),
+  contenido: new RegExp(String.raw`(?<![\w.,])(${NUM})\s*(${UNIDAD_RE})${FIN_U}`, 'g'),
+}
 
 /** Unidad comercial que es un EMPAQUE (respalda el contenido y el multipack). */
 const UC_EMPAQUE = new Set(['cj', 'cja', 'caja', 'cajas', 'pq', 'paq', 'pqt', 'paquete', 'paquetes', 'bolsa', 'bolsas', 'saco', 'sacos',
@@ -112,11 +123,9 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   // «p/» = para, «c/u» = cada uno: palabras, no medidas
   s = s.replace(/\bc\s*\/\s*u\b/g, ' ').replace(/\bp\s*\/\s*/g, ' para ')
   // pulgadas: «14X4"», «1/2"», «3 pulg», «2″»; primero la medida doble, después la simple
-  const PULG = String.raw`(?:"|″|''|pulg(?:adas?)?\b\.?)`
-  s = s.replace(new RegExp(String.raw`${NUM}\s*x\s*${NUM}\s*${PULG}`, 'g'), ' ')
-  s = s.replace(new RegExp(String.raw`\d+(?:\s*\/\s*\d+|[.,]\d+)?\s*${PULG}`, 'g'), ' ')
+  s = s.replace(RE.pulgDoble, ' ').replace(RE.pulg, ' ')
   // porcentajes: «13%», «5,2 %»
-  s = s.replace(new RegExp(String.raw`${NUM}\s*%`, 'g'), ' ')
+  s = s.replace(RE.porcentaje, ' ')
 
   const contenidos: Leido[] = []
   const multipacks: number[] = []
@@ -134,21 +143,20 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
     const n = Number(nTxt)
     if (Number.isInteger(n) && n > 0 && n <= 1000) multipacks.push(n)
   }
-  const FIN_U = String.raw`(?![a-z0-9])`
   // A · «6x1L», «12 x 355 ml»: N piezas de M
-  s = s.replace(new RegExp(String.raw`(?<![\w.,])(\d+)\s*x\s*(${NUM})\s*(${UNIDAD_RE})${FIN_U}`, 'g'), (_m, n: string, c: string, u: string) => {
+  s = s.replace(RE.nxContenido, (_m, n: string, c: string, u: string) => {
     const l = medida(c, u)
     if (l) { contenidos.push(l); empaque(n) }
     return ' ; '
   })
   // A' · «330ml x 24», «1 L x 6»: M por N piezas
-  s = s.replace(new RegExp(String.raw`(?<![\w.,])(${NUM})\s*(${UNIDAD_RE})\s*x\s*(\d+)(?![\d.,])`, 'g'), (_m, c: string, u: string, n: string) => {
+  s = s.replace(RE.contenidoXn, (_m, c: string, u: string, n: string) => {
     const l = medida(c, u)
     if (l) { contenidos.push(l); empaque(n) }
     return ' ; '
   })
   // B · contenido suelto: «50lb», «2.5kg», «750 ml»
-  s = s.replace(new RegExp(String.raw`(?<![\w.,])(${NUM})\s*(${UNIDAD_RE})${FIN_U}`, 'g'), (_m, c: string, u: string) => {
+  s = s.replace(RE.contenido, (_m, c: string, u: string) => {
     const l = medida(c, u)
     if (l) contenidos.push(l)
     return ' ; '

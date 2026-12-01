@@ -264,6 +264,21 @@ export function categoriaPorCabys(cabys: string | null | undefined): { categoria
   return mejor ? { categoria: mejor[1], cuenta: mejor[2] } : null
 }
 
+// P2: las palabras de cada producto se calculan una vez por objeto (la cascada corre por cada línea de la factura)
+const PALABRAS_PRODUCTO = new WeakMap<ProductoCat, Set<string>>()
+function palabrasDe(p: ProductoCat): Set<string> {
+  let w = PALABRAS_PRODUCTO.get(p)
+  if (!w) { w = palabras(p.nombre); PALABRAS_PRODUCTO.set(p, w) }
+  return w
+}
+/** Igual que `similitud`, con las palabras ya calculadas. */
+function diceDe(A: Set<string>, B: Set<string>): number {
+  if (!A.size || !B.size) return 0
+  let comunes = 0
+  for (const w of A) if (B.has(w)) comunes += 1
+  return (2 * comunes) / (A.size + B.size)
+}
+
 /** Nombre del producto nuevo: el detalle limpio, con la medida separada («Edamame 1 lb») y sin «cj»/«und» sueltos. */
 export function nombreNuevo(detalle: string | null): string {
   const s = limpiarNombre(detalle)
@@ -288,8 +303,9 @@ export function nuevoDesdeLinea(l: LineaFe, ctx: Contexto): NuevoProducto {
   const delCabys = cab ? deReglas(ctx.reglas.filter(r => r.location_id === l.location_id && recortar(r.cabys) === cab)) : []
   let cat: { categoria: string; cuenta: string } | null = null
   // (a) nombre parecido en el local: el más parecido, si es único
+  const D = palabras(l.detalle)
   const parecidos = ctx.productos.filter(p => p.location_id === l.location_id)
-    .map(p => ({ p, s: similitud(l.detalle, p.nombre) })).filter(x => x.s >= UMBRAL_CABYS_BLOQUE).sort((a, b) => b.s - a.s)
+    .map(p => ({ p, s: diceDe(D, palabrasDe(p)) })).filter(x => x.s >= UMBRAL_CABYS_BLOQUE).sort((a, b) => b.s - a.s)
   if (parecidos.length && (parecidos.length === 1 || parecidos[1].s < parecidos[0].s)) cat = { categoria: parecidos[0].p.categoria, cuenta: parecidos[0].p.cuenta_pl }
   // (b) CABYS por la tabla; los productos del mismo CABYS solo si su categoría es la de la tabla
   if (!cat) {

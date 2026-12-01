@@ -19,7 +19,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import {
-  aConfirmarPorDescripcion, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
+  aConfirmarPorDescripcion, alternativaPendiente, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import PreguntaMiles from './PreguntaMiles'
@@ -189,7 +189,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     vistos.add(r.grupo)
     const it = itemDe(r)
     // factor leído de la descripción con confianza media o baja: «a confirmar», nunca en bloque
-    if (it && !soloUno(r.grupo) && !aConfirmarPorDescripcion(propuestaDe(r.grupo))) aAceptar.push(it)
+    // y una «¿O es X?» sin resolver tampoco (crearía un producto duplicado)
+    if (it && !soloUno(r.grupo) && !aConfirmarPorDescripcion(propuestaDe(r.grupo)) && !alternativaPendiente(propuestaDe(r.grupo))) aAceptar.push(it)
   }
 
   async function aceptar(items: ItemAceptar[]) {
@@ -332,10 +333,12 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
           const { factor, leidoDelNombre, leido } = factorPara(r, alt.unidad, { ultimo: ultimoDe.get(alt.id) ?? null, tipoCambio: f.tipo_cambio })
           onPropuesta({ tipo: 'producto', producto_id: alt.id, factor, origen: 'manual', leidoDelNombre, ...(leido ? { leido } : {}) })
         }
+        const nuevo = () => { if (p.tipo === 'producto' || p.tipo === 'nuevo') onPropuesta({ ...p, alternativa: undefined }) }
         return (
           <div data-bloque="alternativa">
-            ¿O es «{alt.nombre}»? Tiene el mismo CABYS, pero el nombre no se parece: no se propone.{' '}
-            <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); usar() }}>Es ese</button>
+            ¿O es «{alt.nombre}»? Tiene el mismo CABYS, pero el nombre no se parece: no se propone. Elegí antes de aceptar (no entra en «Aceptar las N sugeridas»).{' '}
+            <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); usar() }}>Es ese</button>{' '}
+            <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); nuevo() }}>{p.tipo === 'nuevo' ? 'Producto nuevo' : 'No, es lo propuesto'}</button>
           </div>
         )
       })()}

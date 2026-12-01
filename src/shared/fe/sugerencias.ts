@@ -403,6 +403,13 @@ export function vistaPrevia(l: LineaFe, factor: number | null, tipoCambio: numbe
  * Factor leído de la descripción con confianza media o baja: la línea queda «a confirmar» con este porqué y NUNCA entra
  * en «Aceptar las N sugeridas» (se acepta en su línea). null si no aplica.
  */
+/**
+ * Ronda 2: una línea con «¿O es X?» sin resolver NO entra en el bloque (si no, crea un producto nuevo duplicado del que
+ * ya existe): espera «Es ese» o «Producto nuevo». true mientras la alternativa esté pendiente.
+ */
+export function alternativaPendiente(p: Propuesta): boolean {
+  return (p.tipo === 'producto' || p.tipo === 'nuevo') && !!p.alternativa
+}
 export function aConfirmarPorDescripcion(p: Propuesta): string | null {
   if ((p.tipo === 'producto' || p.tipo === 'nuevo') && p.leido && p.leido.confianza !== 'alta') return p.leido.porque
   return null

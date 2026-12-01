@@ -21,6 +21,8 @@ export interface OpcionesXml {
   fecha?: string
   receptor?: string | null
   moneda?: string | null
+  /** TipoCambio del XML; null = sin el elemento. Por defecto 1.00000. */
+  tipoCambio?: string | null
   lineas?: { total: string; impuesto?: string; codigo?: string }[]
   total?: string
   referencia?: string | null
@@ -65,7 +67,7 @@ export function xmlFicticio(o: OpcionesXml = {}): string {
   const receptor = o.receptor === null ? '' :
     `<Receptor><Nombre>Negocio de prueba</Nombre><Identificacion><Tipo>02</Tipo><Numero>${o.receptor ?? CEDULA_RECEPTOR}</Numero></Identificacion></Receptor>`
   const moneda = o.moneda === null ? '' :
-    `<CodigoTipoMoneda><CodigoMoneda>${o.moneda ?? 'CRC'}</CodigoMoneda><TipoCambio>1.00000</TipoCambio></CodigoTipoMoneda>`
+    `<CodigoTipoMoneda><CodigoMoneda>${o.moneda ?? 'CRC'}</CodigoMoneda>${o.tipoCambio === null ? '' : `<TipoCambio>${o.tipoCambio ?? '1.00000'}</TipoCambio>`}</CodigoTipoMoneda>`
   const ref = o.referencia ? `<InformacionReferencia><${v === '4.4' ? 'TipoDocIR' : 'TipoDoc'}>01</${v === '4.4' ? 'TipoDocIR' : 'TipoDoc'}><Numero>${o.referencia}</Numero><FechaEmisionIR>2026-11-30T08:00:00-06:00</FechaEmisionIR><Codigo>01</Codigo><Razon>Anula documento de prueba</Razon></InformacionReferencia>` : ''
   return `<?xml version="1.0" encoding="utf-8"?>
 <!-- comprobante ficticio de prueba -->

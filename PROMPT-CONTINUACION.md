@@ -1,4 +1,4 @@
-# Continuación — backlog abierto y priorizado (al día: 2026-11-30 ~23:40 CR)
+# Continuación — backlog abierto y priorizado (al día: 2026-12-01 ~09:00 CR)
 
 > **Punto de arranque:** [ESTADO.md](ESTADO.md) (⚡ARRANQUE y reglas) y [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md).
 > Solo lo **abierto**. Lo hecho y el detalle heredado (backlog de `staging` del 29/10, pases y olas de jun–jul, lo hecho del 05 y 10–11/11,
@@ -8,13 +8,13 @@
 
 **Marcas:** 🖊️ firma del dueño · 👁️ validación en piso · 🔐 seguridad · 🧹 limpieza · ⛔ no mergear sin OK.
 
-## 🟥 P0 — Ahora (cierre del 30-nov noche)
-**Abierto:** viejos #324, #287, #262, #252. Mig 209 y Líneas y costos v2 Fase 0 (#407) en prod. Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
+## 🟥 P0 — Ahora (1-dic mañana)
+**Abierto:** viejos #324, #287, #262, #252. Mig 209, 210 y Líneas y costos (#407, #412) en prod; lector de FE sin pérdidas (#414) en prod; 211 en construcción (#415). Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
 
 **Cola (en orden):**
 1. **Ventas En vivo B tras P2** (bitácora temporal P2 en staging, #404, hasta la medición del 1-dic ~16:35; spec del PoS que sube la cuenta al pagarse: #403).
 2. **Próxima migración de compras** 🖊️: cruce fotos viejas ↔ FE históricas · proveedores de servicio sin recepción física (tipo «Servicio» en la ficha) · guarda de unidad en la base · D4 en esquema · RLS de las FE reclasificadas (spec #405).
-3. **🖊️ Lector de `FechaEmision` de 2 emisores de servicios** en `fe-ingesta` (Edge, firma) + reprocesar 12 FE.
+3. **🖊️ PR 2 de la 211:** lector de `FechaEmision` (2 emisores de servicios) + `fe_releer` + relectura de las 12 FE.
 4. **🔐 Rotar `FE_INGESTA_SECRET`** (quedó visible parcial en un chat).
 5. **🖊️ Carga del catálogo** (planillas + facturas).
 6. **Recetario interactivo** (spec #408).
@@ -30,8 +30,16 @@
 16. Redireccionamiento oculto de la web.
 17. Aviso en «Borrar día».
 18. Menor de la 209: foto por fecha de subida vs FE por fecha de emisión.
+19. **Leer el peso de la descripción** («50lb», «25 lb», «5kg») y proponer el factor de conversión (relacionado con G016-12).
+20. **Una FE en USD con tipo de cambio ~3,4** (debería rondar 500): revisar ingesta y costo.
+21. **🖊️ Migración chica:** guardar el motivo de respuesta tolerada y `sin_xml_pdf` / `sin_xml_imagen` en la bitácora y mostrarlos en `fe_ingesta_resumen` (hoy solo en el log de la Edge).
+22. **Alta de proveedor desde la FE** (G016 Fase B).
+23. Menor del #412: limpiar la pregunta de miles al cambiar de producto.
+24. Prueba inestable `PulsoModule` bajo carga (R11: causa, no reintento).
+25. Hallazgo 263 latente (lo cubre la 211).
+26. Una FE recuperada del 1-dic trae respuesta de Hacienda «rechazado»: la ve el contador.
 
-**Además:** alinear `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json` (hoy 207, prod 209; hallazgo de la auditoría semanal de Grok; es JSON, va en un PR aparte) · `ezbr_sha256` de `ingest-ndf` en prod empieza `49eb0967` (ESTADO decía `4d2eb62b`): revisar en el próximo humo · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
+**Además:** `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json`: lo sube la 211 (en #415) · `ezbr_sha256` de `ingest-ndf` en prod empieza `49eb0967` (ESTADO decía `4d2eb62b`): revisar en el próximo humo · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
 
 **Lecciones a respetar:** baterías y firmas solo con la rama congelada · cortes por hora con `fecha_registra`, no `fecha_cierra`/`ingested_at` (el PoS los carga en tanda al cerrar caja) · los reinicios cortan agentes: push seguido y verificar lo pusheado · regla 15 de ESTADO (`strict`).
 

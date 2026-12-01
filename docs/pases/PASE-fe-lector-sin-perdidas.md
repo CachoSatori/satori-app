@@ -1,4 +1,4 @@
-# Pase · Fase A «Lector de FE sin pérdidas y sin ruido» (Edge `fe-ingesta` + script `fe-correo`) — EN ESPERA DE FIRMA
+# Pase · Fase A «Lector de FE sin pérdidas y sin ruido» (Edge `fe-ingesta` + script `fe-correo`) — HECHO (1-dic)
 
 > **Qué es:** el lector de facturas electrónicas del correo de proveedores deja de perder FE válidas por un adjunto
 > vecino mal codificado y deja de marcar «fe-error» lo que no es un error (Excel del banco, respuestas de Hacienda
@@ -107,4 +107,10 @@ correos). Correr `reprocesarErrores` dos veces no hace daño: la segunda dice 0.
 | Fecha (CR) | Quién | Qué |
 |---|---|---|
 | 2026-12-01 | agente (Opus 5.5) | PR en borrador con Gate verde; sin despliegue |
-| | dueño | firma sobre el SHA · merge · humo · pasos 1–4 |
+| 2026-12-01 07:37 (-06:00) | dueño | Firma sobre `a8559c4d`, OK condicionado (SHA que resulte de traer main, solo ese cambio, Gate verde) → merge `8dbb4bc0` como `2c890487` (07:46) |
+| 2026-12-01 07:46 | humo (solo lectura) | `fe-ingesta` v7 desplegada por Branching; `ezbr_sha256` `551e841c…`; `verify_jwt` false; el código nuevo está presente (windows-1252, `colaConMarcado`) |
+| 2026-12-01 | dueño | Pasos hechos: script nuevo pegado · `FE_NO_PROVEEDOR` cargada (un solo remitente del banco; sin datos en el repo) · `reprocesarErrores` desde 2026/09/01 desmarcó 160 correos |
+| 2026-12-01 08:35–08:38 | corrida automática | Procesó los 160: 48 FE nuevas, 8 duplicadas, 4 respuestas «procesando» como `no_comprobante`, 0 errores |
+| 2026-12-01 08:42 | dueño | Gmail `label:fe-error after:2026/09/01` = 0. `FE_REPROCESAR_DESDE` borrada |
+
+**Pendiente que dejó:** una de las FE recuperadas trae respuesta de Hacienda «rechazado»: queda para el contador (sin datos en el repo).

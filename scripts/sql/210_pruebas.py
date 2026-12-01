@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """
-Arma scripts/sql/210_pruebas.sql (rendimiento de inv_compras_sincronizar): llena @@ESCENARIO@@ (el mismo antes y después),
-@@MIGRACION@@ (la 210 como texto) y @@ROLLBACK@@ (su vuelta atrás sin begin/commit). Sale UN bloque DO que termina con
+Arma scripts/sql/210_pruebas.sql (rendimiento de inv_compras_sincronizar): llena el marcador ESCENARIO (el mismo antes y después),
+el de MIGRACION (la 210 como texto) y el de ROLLBACK (su vuelta atrás sin begin/commit). Sale UN bloque DO que termina con
 `raise exception` cuyo texto es el JSON {"ok", "fallas", "ms_antes", "ms_despues", …}: el error deshace TODO.
 
   python3 scripts/sql/210_pruebas.py                 # imprime el SQL (para el conector o el SQL Editor de STAGING)
   python3 scripts/sql/210_pruebas.py --psql "<conn>" # lo corre con psql y muestra el JSON
+  python3 scripts/sql/210_pruebas.py --medir         # versión corta para el conector de STAGING: misma semilla, solo
+                                                     # e1–e3 antes y después + huella (sin los casos 05/06)
 
 Necesita la 208 y la 209 y NO la 210. Staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
 """
 from __future__ import annotations
 import re, subprocess, sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sql_compacto import compactar  # noqa: E402
 
 RAIZ = Path(__file__).resolve().parents[2]
 MIG = RAIZ / 'supabase/migrations/210_inv_costos_rendimiento.sql'
@@ -85,8 +90,26 @@ def armar() -> str:
     return s
 
 
+def medir() -> str:
+    """Corta: e1–e3 (sincronizar inicial, de nuevo y resolver con 33 reglas del proveedor) antes y después."""
+    s = armar()
+    corte = s.index("      t0 := clock_timestamp();\n      x := public.inv_linea_resolver('santa-teresa', '3101999001', 'P01'")
+    fin = s.index("      v_esc := jsonb_build_object('resp', j, 'ms', ms,")
+    s = s.replace(s[corte:fin], '')
+    a = s.index('  -- 05: la guarda frena una segunda corrida')
+    b = s.index('  -- ── DESPUÉS')
+    s = s[:a] + s[b:]
+    a = s.index('  -- 06: vuelta atrás')
+    b = s.index("  raise exception '%', jsonb_build_object('ok'")
+    s = s[:a] + s[b:]
+    s = s.replace("and (v_despues #>> '{resp,e4,reemplazados}')::int > 0", '')
+    s = s.replace("and (v_despues #>> '{resp,e7,revividos}')::int > 0", '')
+    s = s.replace("and v_despues #>> '{resp,e5,resultado}' = 'cuenta' and v_despues #>> '{resp,e8,resultado}' = 'ya_estaba'", '')
+    return compactar(s)  # R37: no toca lo de adentro de los cuerpos dollar-quoted
+
+
 if __name__ == '__main__':
-    sql = armar()
+    sql = medir() if '--medir' in sys.argv else armar()
     if len(sys.argv) > 2 and sys.argv[1] == '--psql':
         if 'yiczgdti' in sys.argv[2]:
             sys.exit('210_pruebas: nunca contra PROD')

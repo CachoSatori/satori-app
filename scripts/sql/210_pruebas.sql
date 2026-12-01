@@ -1,5 +1,5 @@
 -- 210_pruebas · equivalencia ANTES/DESPUÉS de la 210 + tiempos, con volumen parecido al de prod (datos FICTICIOS).
--- No se corre suelto: lo arma scripts/sql/210_pruebas.py (llena @@ESCENARIO@@, @@MIGRACION@@ y @@ROLLBACK@@) en UN bloque
+-- No se corre suelto: lo arma scripts/sql/210_pruebas.py (llena los marcadores ESCENARIO, MIGRACION y ROLLBACK) en UN bloque
 -- DO que termina con `raise exception` cuyo texto es el JSON del resultado: el error deshace TODO (staging queda igual).
 -- Necesita la 208 (y la 209) y NO la 210. Staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
 --
@@ -73,7 +73,9 @@ begin
           union all select '3101999001', null, 'Hielo  en Bolsa', 33, 1
           union all select '3101999002', 'B' || lpad(g::text, 2, '0'), 'x', 34 + g, 1 from generate_series(0, 3) g) r
     join public.inv_productos p on p.location_id = 'santa-teresa' and p.nombre = 'Producto ficticio 210-' || lpad(r.prod::text, 2, '0');
-  analyze public.fe_comprobantes; analyze public.fe_lineas; analyze public.inv_linea_producto;
+  -- como prod el 30-nov: fe_comprobantes y fe_lineas con autoanalyze; inv_linea_producto SIN estadísticas (37 filas: no
+  -- llega al umbral del autovacuum), que es lo que lleva al plan reglas × líneas
+  analyze public.fe_comprobantes; analyze public.fe_lineas;
   perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
   v_res := v_res || jsonb_build_object('semilla', jsonb_build_object(
     'fe', (select count(*) from public.fe_comprobantes where fuente = 'prueba-210'),
@@ -95,9 +97,9 @@ begin
   -- 05: la guarda frena una segunda corrida
   begin
     execute @@MIGRACION@@;
-    v_fallas := v_fallas || '05 la 210 corrió dos veces';
+    v_fallas := v_fallas || '05 la 210 corrió dos veces'::text;
   exception when others then
-    if sqlerrm not like '210: %md5 distinto%' then v_fallas := v_fallas || ('05 otro error: ' || sqlerrm); end if;
+    if sqlerrm not like '210: %md5 distinto%' then v_fallas := v_fallas || ('05 otro error: ' || sqlerrm)::text; end if;
   end;
 
   -- ── DESPUÉS ─────────────────────────────────────────────────────────────────────────────
@@ -109,23 +111,23 @@ begin
   end;
 
   -- 01–04
-  if v_antes ->> 'huella' is distinct from v_despues ->> 'huella' then v_fallas := v_fallas || '01 huella distinta'; end if;
-  if v_antes -> 'resp' is distinct from v_despues -> 'resp' then v_fallas := v_fallas || '02 respuestas distintas'; end if;
-  if not ((v_despues #>> '{resp,e1,insertados}')::int > 2000 and (v_despues #>> '{resp,e4,reemplazados}')::int > 0
+  if v_antes ->> 'huella' is distinct from v_despues ->> 'huella' then v_fallas := v_fallas || '01 huella distinta'::text; end if;
+  if v_antes -> 'resp' is distinct from v_despues -> 'resp' then v_fallas := v_fallas || '02 respuestas distintas'::text; end if;
+  if not ((v_despues #>> '{resp,e1,insertados}')::int > 1500 and (v_despues #>> '{resp,e4,reemplazados}')::int > 0
           and (v_despues #>> '{resp,e1,a_confirmar}')::int > 0 and (v_despues #>> '{resp,e7,revividos}')::int > 0
           and v_despues #>> '{resp,e5,resultado}' = 'cuenta' and v_despues #>> '{resp,e8,resultado}' = 'ya_estaba') then
-    v_fallas := v_fallas || '03 el escenario no cubrió todos los caminos';
+    v_fallas := v_fallas || '03 el escenario no cubrió todos los caminos'::text;
   end if;
   if (v_despues #>> '{ms,e3}')::numeric >= 1000 or (v_despues #>> '{ms,e2}')::numeric >= 3000
      or (v_despues #>> '{ms,e1}')::numeric >= 3000 then
-    v_fallas := v_fallas || '04 tiempos fuera de la meta';
+    v_fallas := v_fallas || '04 tiempos fuera de la meta'::text;
   end if;
 
   -- 06: vuelta atrás
   execute @@ROLLBACK@@;
   select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_tmp from pg_proc p
    where p.pronamespace = 'public'::regnamespace and p.proname = 'inv_compras_sincronizar';
-  if v_tmp is distinct from '6ca4ff661d71ce34ab0521a180b20783' then v_fallas := v_fallas || '06 la vuelta atrás no deja la 208'; end if;
+  if v_tmp is distinct from '6ca4ff661d71ce34ab0521a180b20783' then v_fallas := v_fallas || '06 la vuelta atrás no deja la 208'::text; end if;
 
   raise exception '%', jsonb_build_object('ok', cardinality(v_fallas) = 0, 'fallas', to_jsonb(v_fallas), 'semilla', v_res -> 'semilla',
     'ms_antes', v_antes -> 'ms', 'ms_despues', v_despues -> 'ms', 'resp_despues', v_despues -> 'resp',

@@ -20,6 +20,13 @@ const cuerpoConciliacion = (() => {
   const i = codigo.indexOf('create function public.fe_conciliacion(')
   return codigo.slice(i, codigo.indexOf('$function$;', i))
 })()
+// la 211 reemplaza fe_conciliacion y SUMA campos (servicio, historicas_posibles, historica): un campo que lee la app
+// tiene que salir de la 207 o de la 211 (el cuerpo vigente; lo cuida feServicios.contrato211.test.ts)
+const cuerpo211 = (() => {
+  const c = fs.readFileSync(path.join(raiz, 'supabase/migrations/211_fe_servicios_clasificador.sql'), 'utf8').replace(/--.*$/gm, '')
+  const i = c.indexOf('create or replace function public.fe_conciliacion(')
+  return c.slice(i, c.indexOf('$function$;', i))
+})()
 
 describe('mig 207 — forma de fe_conciliacion (la app la lee por nombre de campo)', () => {
   // los campos que lee parsearConciliacion: c.xxx (comprobante), d.xxx (recepción), r.xxx (raíz)
@@ -27,12 +34,12 @@ describe('mig 207 — forma de fe_conciliacion (la app la lee por nombre de camp
   it('cada campo del comprobante que lee la app sale de la base', () => {
     const campos = leidos('c')
     expect(campos.length).toBeGreaterThan(25)
-    for (const k of campos) expect(cuerpoConciliacion, `falta '${k}'`).toContain(`'${k}', `)
+    for (const k of campos) expect(cuerpoConciliacion + cuerpo211, `falta '${k}'`).toContain(`'${k}', `)
   })
   it('cada campo de la recepción que lee la app sale de la base', () => {
     const campos = leidos('d')
     expect(campos.length).toBeGreaterThan(14)
-    for (const k of campos) expect(cuerpoConciliacion, `falta '${k}'`).toContain(`'${k}', `)
+    for (const k of campos) expect(cuerpoConciliacion + cuerpo211, `falta '${k}'`).toContain(`'${k}', `)
   })
   it('raíz: hoy, rol, avisos_locales, comprobantes, recepciones', () => {
     for (const k of ['hoy', 'rol', 'avisos_locales', 'comprobantes', 'recepciones']) expect(cuerpoConciliacion).toContain(`'${k}', `)

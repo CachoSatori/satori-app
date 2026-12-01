@@ -1,0 +1,33 @@
+{
+  "_que_es": "Mig 211 · contrato del clasificador (SPEC-servicios-clasificador-211 §6.1). La MISMA tabla la corren src/shared/fe/clasificador.test.ts (claseLinea) y scripts/sql/211_pruebas.sql (fe_clase_linea). CABYS ficticios: prefijo + ceros hasta 13 dígitos.",
+  "casos": [
+    { "id": "C1", "cabys": "6921000000000", "unidad": "m³", "esperado": "servicio_cabys" },
+    { "id": "C2", "cabys": "2300000000000", "unidad": "Sp", "esperado": "servicio_unidad" },
+    { "id": "C3", "cabys": "8700000000000", "unidad": "Unid", "esperado": "servicio_cabys" },
+    { "id": "C4", "cabys": "2700000000000", "unidad": "cm", "esperado": null },
+    { "id": "C5a", "cabys": "7100000000000", "unidad": "Cm", "esperado": "servicio_cabys" },
+    { "id": "C5b", "cabys": "2300000000000", "unidad": "Cm", "esperado": "servicio_unidad" },
+    { "id": "C6", "cabys": "1700000000000", "unidad": "Unid", "esperado": "gasto_cabys" },
+    { "id": "C7", "cabys": "1800000000000", "unidad": "m³", "esperado": "gasto_cabys" },
+    { "id": "C8", "cabys": "2300000000000", "unidad": "Kg", "esperado": null },
+    { "id": "C9", "cabys": "800000000000", "unidad": "Unid", "esperado": null },
+    { "id": "C10a", "cabys": "2300000000000", "unidad": "H", "esperado": null },
+    { "id": "C10b", "cabys": "2300000000000", "unidad": "D", "esperado": null },
+    { "id": "C10c", "cabys": "2300000000000", "unidad": "S", "esperado": null },
+    { "id": "C10d", "cabys": "2300000000000", "unidad": "MIN", "esperado": null },
+    { "id": "C10e", "cabys": "2300000000000", "unidad": "sp", "esperado": null },
+    { "id": "C11a", "cabys": "2300000000000", "unidad": "min", "esperado": "servicio_unidad" },
+    { "id": "C11b", "cabys": "2300000000000", "unidad": "s", "esperado": "servicio_unidad" },
+    { "id": "C11c", "cabys": "2300000000000", "unidad": "h", "esperado": "servicio_unidad" },
+    { "id": "C11d", "cabys": "2300000000000", "unidad": "d", "esperado": "servicio_unidad" },
+    { "id": "C12a", "cabys": null, "unidad": "Os", "esperado": "servicio_unidad" },
+    { "id": "C12b", "cabys": "", "unidad": "Os", "esperado": "servicio_unidad" },
+    { "id": "C13", "cabys": " 8400000000000 ", "unidad": " St ", "esperado": "servicio_cabys" },
+    { "id": "C14", "cabys": "4500000000000", "unidad": " Al\t", "esperado": "servicio_unidad" },
+    { "id": "C15", "cabys": "1900000000000", "unidad": "Unid", "esperado": null },
+    { "id": "C16", "cabys": "17000000000000", "unidad": "Unid", "esperado": null },
+    { "id": "C17", "cabys": "63000000000AB", "unidad": "Unid", "esperado": null },
+    { "id": "C18", "cabys": "6300000000000", "unidad": "Unid", "esperado": "servicio_cabys" },
+    { "id": "C19", "cabys": "2300000000000", "unidad": null, "esperado": null }
+  ]
+}

@@ -151,6 +151,10 @@ export interface GrupoCola {
   lineas: number
   ultima_fecha: string | null
   antecedentes: Antecedente[]
+  /** 211: clase según fe_clase_linea (unidad cruda del XML); null = mercancía */
+  clase: string | null
+  /** 211: UnidadMedida del XML tal cual */
+  unidad_fe: string | null
 }
 export interface FotoCola {
   location_id: string
@@ -192,6 +196,19 @@ export interface AConfirmar {
 export interface ProductoCat { id: string; location_id: string; nombre: string; unidad: string; area: string; categoria: string; cuenta_pl: string }
 export interface CuentaPl { id: string; nombre: string; tipo: string; finance_account_id: string | null }
 export interface SinCantidad { location_id: string; proveedor: string; emisor_nombre: string | null; clave_fin: string | null; linea: number | null; detalle: string | null }
+/** 211 (hallazgo 265): línea con regla cuyo costo por unidad del producto redondea a 0: no entra al costo. */
+export interface CostoCero extends SinCantidad { factor: number | null; producto_id: string | null }
+/** 211 (D11): regla vigente a PRODUCTO sobre líneas que Hacienda clasifica como servicio. */
+export interface ServicioAProducto {
+  location_id: string
+  proveedor: string
+  emisor_nombre: string | null
+  producto_id: string
+  producto: string | null
+  clase: string | null
+  lineas: number
+  regla: { proveedor: string; codigo: string | null; cabys: string | null; detalle: string | null; unidad: string }
+}
 export interface Cola {
   hoy: string | null
   rol: string | null
@@ -199,10 +216,19 @@ export interface Cola {
   fotos: FotoCola[]
   a_confirmar: AConfirmar[]
   sin_cantidad: SinCantidad[]
+  /** 211 (M2): líneas con regla de una FE sin fecha legible */
+  sin_fecha: SinCantidad[]
+  costo_cero: CostoCero[]
+  servicios_producto: ServicioAProducto[]
   productos: ProductoCat[]
   cuentas: CuentaPl[]
 }
 
+export function parsearSinCantidad(x: unknown): SinCantidad {
+  const s = obj(x)
+  return { location_id: txt(s.location_id) ?? '', proveedor: txt(s.proveedor) ?? '', emisor_nombre: txt(s.emisor_nombre),
+           clave_fin: txt(s.clave_fin), linea: num(s.linea), detalle: txt(s.detalle) }
+}
 export function parsearCola(d: unknown): Cola {
   const r = obj(d)
   return {
@@ -220,6 +246,7 @@ export function parsearCola(d: unknown): Cola {
           return { unidad: txt(a.unidad) ?? '', factor: num(a.factor), producto_id: txt(a.producto_id) ?? '', producto: txt(a.producto),
                    producto_unidad: txt(a.producto_unidad) }
         }),
+        clase: txt(g.clase), unidad_fe: txt(g.unidad_fe),
       }
     }),
     fotos: arr(r.fotos).map(x => {
@@ -245,11 +272,18 @@ export function parsearCola(d: unknown): Cola {
           : null,
       }
     }),
-    sin_cantidad: arr(r.sin_cantidad).map(x => {
-      const s = obj(x)
-      return { location_id: txt(s.location_id) ?? '', proveedor: txt(s.proveedor) ?? '', emisor_nombre: txt(s.emisor_nombre),
-               clave_fin: txt(s.clave_fin), linea: num(s.linea), detalle: txt(s.detalle) }
-    }),
+    sin_cantidad: arr(r.sin_cantidad).map(parsearSinCantidad),
+    sin_fecha: arr(r.sin_fecha).map(parsearSinCantidad),
+    costo_cero: arr(r.costo_cero).map(x => ({ ...parsearSinCantidad(x), factor: num(obj(x).factor), producto_id: txt(obj(x).producto_id) })),
+    servicios_producto: arr(r.servicios_producto).map(x => {
+      const m = obj(x)
+      return {
+        location_id: txt(m.location_id) ?? '', proveedor: txt(m.proveedor) ?? '', emisor_nombre: txt(m.emisor_nombre),
+        producto_id: txt(m.producto_id) ?? '', producto: txt(m.producto), clase: txt(m.clase), lineas: num(m.lineas) ?? 0,
+        regla: { proveedor: txt(m.proveedor) ?? '', codigo: txt(m.regla_codigo), cabys: txt(m.regla_cabys), detalle: txt(m.regla_detalle),
+                 unidad: txt(m.regla_unidad) ?? '' },
+      }
+    }).filter(x => x.proveedor && x.regla.unidad),
     productos: arr(r.productos).map(x => {
       const p = obj(x)
       return { id: txt(p.id) ?? '', location_id: txt(p.location_id) ?? '', nombre: txt(p.nombre) ?? '', unidad: txt(p.unidad) ?? '',

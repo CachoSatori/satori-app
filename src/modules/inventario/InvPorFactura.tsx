@@ -9,6 +9,10 @@
  *    → producto nuevo ya llenado; la conversión, desde `UnidadMedida` (nunca «1» por defecto).
  *  · «Aceptar las N sugeridas» manda EXACTAMENTE lo que está en pantalla, en fila, por las funciones de la 208; si una
  *    falla, se frena y lo dice. «Cambiar» permite otro producto, otro factor, producto nuevo o «es un gasto» (cuenta).
+ *  · Mig 211: una línea de SERVICIO (clasificador único: CABYS primero, unidad exacta) propone CUENTA con su porqué
+ *    («por CABYS (servicio)», «por la unidad (Sp)», «cuenta del proveedor»); la división 63 va una por una (D5). Mandarla
+ *    a un producto pide confirmar antes («Hacienda la clasifica como servicio…»). La línea de servicio de un proveedor de
+ *    servicios confirmado ya tiene cuenta: sale ✓ «cuenta del proveedor».
  * Owner, contador y manager (su local): la base valida rol y local en cada llamada (42501).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -19,6 +23,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Propuesta } from '../../shared/fe/sugerencias'
+import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import PreguntaMiles from './PreguntaMiles'
 
@@ -156,7 +161,10 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   const [ocupado, setOcupado] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
 
-  const ctx: Contexto = useMemo(() => ({ productos, reglas: datos.reglas, reglasCuenta: datos.reglasCuenta }), [productos, datos])
+  const ctx: Contexto = useMemo(() => ({
+    productos, reglas: datos.reglas, reglasCuenta: datos.reglasCuenta, emisores: datos.emisores,
+    cuentaServicios: cuentas.some(c => c.id === 'servicios') ? 'servicios' : null,
+  }), [productos, datos, cuentas])
   const sugeridas = useMemo(() => {
     const m = new Map<string, Propuesta>()
     for (const r of f.renglones) if (r.pendiente && !m.has(r.grupo)) m.set(r.grupo, sugerirLinea(r, ctx))
@@ -177,7 +185,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     if (p.tipo === 'cuenta') return { grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'cuenta', cuenta: p.cuenta } }
     return null
   }
-  const soloUno = (g: string) => { const p = propuestaDe(g); return p.tipo === 'producto' && !!p.soloUnoPorUno }
+  const soloUno = (g: string) => { const p = propuestaDe(g); return (p.tipo === 'producto' || p.tipo === 'cuenta') && !!p.soloUnoPorUno }
   // lo que se manda en bloque: los grupos pendientes completos, sin conflicto y sin «solo uno por uno», en el orden de la factura
   const aAceptar: ItemAceptar[] = []
   const vistos = new Set<string>()
@@ -306,14 +314,20 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
     estado = 'aprendida'
     const rp = datos.reglas.find(x => x.location_id === r.location_id && x.proveedor === r.proveedor && x.llave === r.llave)
     const rc = datos.reglasCuenta.find(x => x.location_id === r.location_id && x.proveedor === r.proveedor && x.llave === r.llave)
+    // 211: línea de servicio de un proveedor de servicios confirmado (no división 63): toma la cuenta del proveedor
+    const em = !rp && !rc && claseLinea(r.cabys, r.unidad) && !esDivision63(r.cabys)
+      ? (datos.emisores ?? []).find(x => x.location_id === r.location_id && x.cedula === r.proveedor && x.es_servicio && x.cuenta_pl) : undefined
     texto = rp ? <>ya aprendida → {prodPorId.get(rp.producto_id)?.nombre ?? 'producto'} (× {num(rp.factor, 6)})</>
-      : rc ? <>ya aprendida → cuenta {cuentaTxt(rc.cuenta_pl)}</> : <>ya aprendida</>
+      : rc ? <>ya aprendida → cuenta {cuentaTxt(rc.cuenta_pl)}</>
+      : em?.cuenta_pl ? <>servicio → cuenta {cuentaTxt(em.cuenta_pl)} · cuenta del proveedor</> : <>ya aprendida</>
   } else {
     estado = propuestaCompleta(p) && !conflicto ? 'sugerida' : 'falta'
     texto = <>
       <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
       {conflicto && <div data-bloque="conflicto">Otra línea de esta factura propone un producto nuevo con el mismo nombre y otra unidad: elegí con «Cambiar» (otro nombre o el producto).</div>}
-      {soloUno && <div data-bloque="solo-uno">Mismo CABYS pero el nombre no se parece: revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>}
+      {soloUno && (p?.tipo === 'cuenta'
+        ? <div data-bloque="solo-uno">Comida o bebida servida (CABYS 63): puede ser para revender. Revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
+        : <div data-bloque="solo-uno">Mismo CABYS pero el nombre no se parece: revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>)}
     </>
   }
   const icono = estado === 'aprendida' ? '✓' : estado === 'sugerida' ? '💡' : '✏️'
@@ -343,7 +357,10 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
 }) {
   if (p.tipo === 'nada') return <>Falta elegir qué es (producto o cuenta).</>
   const origen = ` · ${ORIGEN_TEXTO[p.origen]}`
-  if (p.tipo === 'cuenta') return <>→ cuenta {cuentaTxt(p.cuenta)}{origen}</>
+  if (p.tipo === 'cuenta') {
+    if (p.motivo) return <span data-bloque="servicio">Servicio → cuenta {p.cuenta ? <strong>{cuentaTxt(p.cuenta)}</strong> : <em>falta elegir la cuenta</em>} · {p.motivo}{p.origen === 'emisor' ? ' · cuenta del proveedor' : ''}</span>
+    return <>→ cuenta {cuentaTxt(p.cuenta)}{origen}</>
+  }
   const unidad = p.tipo === 'producto' ? prodPorId.get(p.producto_id)?.unidad ?? '' : p.nuevo.unidad
   const quien = p.tipo === 'producto'
     ? <>→ {prodPorId.get(p.producto_id)?.nombre ?? 'producto'}</>
@@ -395,6 +412,9 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta }: {
     <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem', alignItems: 'center' }}>
       <select aria-label={`Qué es ${nombre}`} value={destino} onChange={e => {
         const d = e.target.value
+        // 211: Hacienda la clasifica como servicio → se pregunta antes (uno por uno); «No» la deja como gasto
+        if ((d === 'producto' || d === 'nuevo') && claseLinea(r.cabys, r.unidad)
+            && !window.confirm('Hacienda la clasifica como servicio. ¿Seguro que es un producto que se cuenta en inventario?\n\nAceptar = Sí, es un producto · Cancelar = No, dejarla como gasto')) return
         if (d === 'cuenta') onPropuesta({ tipo: 'cuenta', cuenta: '', origen: 'manual' })
         else if (d === 'nuevo') onPropuesta({ tipo: 'nuevo', nuevo: p.tipo === 'nuevo' ? p.nuevo : nuevoBase, factor: null, origen: 'manual' })
         else if (d === 'producto') onPropuesta({ tipo: 'producto', producto_id: '', factor: null, origen: 'manual' })

@@ -7,6 +7,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { parsearAvisos, parsearCola, parsearCostos, type AvisoPrecio, type Cola, type Costos } from '../fe/costos'
+import { armarFacturas, claveGrupo, type CabeceraFe, type Factura, type FilaLinea } from '../fe/porFactura'
+import type { ReglaCuenta, ReglaProducto } from '../fe/sugerencias'
+import { dateCR } from '../utils'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -76,3 +79,123 @@ export const descartarMovimiento = (id: string) =>
   rpc('inv_movimiento_descartar', { p_id: id }, 'No se pudo descartar.', resultadoDe)
 export const avisoVisto = (movimiento: string) =>
   rpc('inv_aviso_visto', { p_movimiento: movimiento }, 'No se pudo marcar como visto.', resultadoDe)
+
+// ── v2 Fase 0 (spec SPEC-lineas-y-costos-v2 §3, sin migración): la factura se dibuja desde los datos ─────────────────
+// Lee `fe_comprobantes_pl` (lo que cuenta para el P&L, con el local efectivo), `fe_comprobantes` (emisor y consecutivo),
+// `fe_lineas` y las reglas vigentes de la 208, TODO por RLS (199/207/208: owner y contador todo; manager su local; el
+// resto, nada). No abre Storage. Solo las facturas de proveedores con algo pendiente en la cola.
+
+export const PAGINA_FACTURAS = 200
+export const MAX_PAGINAS = 5
+const TROZO = 40
+/** Filas por pedido a PostgREST (su tope por defecto es 1000): se pide de a esto hasta que vuelva menos. */
+export const FILAS_POR_PEDIDO = 1000
+export const MAX_PEDIDOS = 50
+
+type Pedido = PromiseLike<{ data: unknown[] | null; error: unknown }>
+/**
+ * Lee TODAS las filas de una consulta, de a FILAS_POR_PEDIDO (ronda 2, hallazgo 6: una factura de 30+ líneas con el
+ * histórico se cortaba sin aviso). `armar(desde, hasta)` arma la misma consulta con su `.range`. Error o tope → null.
+ */
+export async function leerTodo(armar: (desde: number, hasta: number) => Pedido): Promise<Record<string, unknown>[] | null> {
+  const filas: Record<string, unknown>[] = []
+  for (let i = 0; i < MAX_PEDIDOS; i += 1) {
+    const r = await armar(i * FILAS_POR_PEDIDO, (i + 1) * FILAS_POR_PEDIDO - 1)
+    if (r.error) return null
+    const d = (r.data ?? []) as Record<string, unknown>[]
+    filas.push(...d)
+    if (d.length < FILAS_POR_PEDIDO) return filas
+  }
+  return null   // más de MAX_PEDIDOS × FILAS_POR_PEDIDO: se avisa en vez de mostrar algo cortado
+}
+const n = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
+const t = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+
+export interface DatosFacturas {
+  facturas: Factura[]
+  reglas: ReglaProducto[]
+  reglasCuenta: ReglaCuenta[]
+  /** grupos pendientes de la cola que no aparecieron en las facturas leídas (más de MAX_PAGINAS páginas) */
+  sinFactura: number
+}
+
+async function paginaCabeceras(provs: string[], desde: number) {
+  return sb.from('fe_comprobantes_pl')
+    .select('id, location_id, clave, tipo, fecha_emision, emisor_cedula, moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante')
+    .in('emisor_cedula', provs)
+    .order('fecha_emision', { ascending: false }).order('clave', { ascending: true })
+    .range(desde, desde + PAGINA_FACTURAS - 1)
+}
+
+/**
+ * Facturas con algo pendiente, más nueva primero. Lee de a PAGINA_FACTURAS comprobantes de los proveedores con grupos
+ * pendientes hasta cubrir todos los grupos (o MAX_PAGINAS páginas: lo que falte se cuenta en `sinFactura`).
+ */
+export async function getFacturasPorAsociar(pendientes: readonly { location_id: string; proveedor: string; llave: string }[]): Promise<Resultado<DatosFacturas>> {
+  const error = 'No se pudieron leer las facturas.'
+  try {
+    const [rp, rc] = await Promise.all([
+      leerTodo((a, b) => sb.from('inv_linea_producto').select('location_id, proveedor, llave, codigo_comercial, cabys, unidad, producto_id, factor')
+        .eq('vigente', true).order('id').range(a, b)),
+      leerTodo((a, b) => sb.from('fe_linea_cuenta').select('location_id, proveedor, llave, cuenta_pl, creado_en').eq('vigente', true).order('id').range(a, b)),
+    ])
+    if (!rp || !rc) return { ok: false, error }
+    const reglas: ReglaProducto[] = rp.map(r => ({
+      location_id: String(r.location_id), proveedor: String(r.proveedor), llave: String(r.llave), codigo_comercial: t(r.codigo_comercial),
+      cabys: t(r.cabys), unidad: String(r.unidad), producto_id: String(r.producto_id), factor: Number(r.factor),
+    }))
+    const reglasCuenta: ReglaCuenta[] = rc.map(r => ({
+      location_id: String(r.location_id), proveedor: String(r.proveedor), llave: String(r.llave), cuenta_pl: String(r.cuenta_pl),
+      creado_en: String(r.creado_en),
+    }))
+    const grupos = new Set(pendientes.map(g => claveGrupo(g.location_id, g.proveedor, g.llave)))
+    const provs = [...new Set(pendientes.map(g => g.proveedor))].filter(Boolean)
+    const facturas: Factura[] = []
+    const cubiertos = new Set<string>()
+    for (let pag = 0; provs.length && pag < MAX_PAGINAS && cubiertos.size < grupos.size; pag += 1) {
+      const cab = await paginaCabeceras(provs, pag * PAGINA_FACTURAS)
+      if (cab.error) return { ok: false, error }
+      const filas = (cab.data ?? []) as Record<string, unknown>[]
+      const ids = filas.map(c => String(c.id))
+      const extra = new Map<string, Record<string, unknown>>()
+      const lineas: FilaLinea[] = []
+      for (let i = 0; i < ids.length; i += TROZO) {
+        const trozo = ids.slice(i, i + TROZO)
+        const [e, l] = await Promise.all([
+          sb.from('fe_comprobantes').select('id, consecutivo, emisor_nombre, emisor_nombre_comercial, total_descuentos').in('id', trozo),
+          leerTodo((a, b) => sb.from('fe_lineas').select('comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, unidad_comercial, '
+            + 'precio_unitario, monto_total, descuento, subtotal, impuesto_tarifa, impuesto_monto, total_linea')
+            .in('comprobante_id', trozo).order('comprobante_id').order('numero_linea').range(a, b) as unknown as Pedido),
+        ])
+        if (e.error || !l) return { ok: false, error: 'No se pudieron leer todas las líneas de las facturas: no se muestra una factura incompleta.' }
+        for (const x of (e.data ?? []) as Record<string, unknown>[]) extra.set(String(x.id), x)
+        for (const x of l) {
+          lineas.push({
+            comprobante_id: String(x.comprobante_id), numero_linea: Number(x.numero_linea), cabys: t(x.cabys), codigo_comercial: t(x.codigo_comercial),
+            detalle: t(x.detalle), cantidad: n(x.cantidad), unidad: t(x.unidad), unidad_comercial: t(x.unidad_comercial),
+            precio_unitario: n(x.precio_unitario), monto_total: n(x.monto_total), descuento: n(x.descuento), subtotal: n(x.subtotal),
+            impuesto_tarifa: n(x.impuesto_tarifa), impuesto_monto: n(x.impuesto_monto), total_linea: n(x.total_linea),
+          })
+        }
+      }
+      const cabeceras: CabeceraFe[] = filas.map(c => {
+        const x = extra.get(String(c.id)) ?? {}
+        const f = t(c.fecha_emision)
+        return {
+          id: String(c.id), location_id: String(c.location_id), clave: String(c.clave), tipo: String(c.tipo),
+          fecha: f ? dateCR(f) || null : null, proveedor: String(c.emisor_cedula), emisor_nombre: t(x.emisor_nombre_comercial) ?? t(x.emisor_nombre),
+          consecutivo: t(x.consecutivo), moneda: t(c.moneda) ?? 'CRC', tipo_cambio: n(c.tipo_cambio), total_venta_neta: n(c.total_venta_neta),
+          total_descuentos: n(x.total_descuentos), total_impuesto: n(c.total_impuesto), total_comprobante: n(c.total_comprobante),
+        }
+      })
+      for (const f of armarFacturas(cabeceras, lineas, grupos)) {
+        facturas.push(f)
+        for (const r of f.renglones) if (r.pendiente) cubiertos.add(r.grupo)
+      }
+      if (filas.length < PAGINA_FACTURAS) break
+    }
+    return { ok: true, data: { facturas, reglas, reglasCuenta, sinFactura: grupos.size - cubiertos.size } }
+  } catch {
+    return { ok: false, error }
+  }
+}

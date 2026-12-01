@@ -53,7 +53,7 @@ beforeEach(() => {
   H.datos = {
     facturas: [factura({ id: 'f1', renglones: [r1, r2, r3, r4] }), factura({ id: 'f2', fecha: '2026-11-29', renglones: [renglon(1, { detalle: 'Otro' })] })],
     reglas: [{ location_id: 'local-a', proveedor: PROV, llave: 'c|C-3|kg', codigo_comercial: 'C-3', cabys: null, unidad: 'kg', producto_id: 'pA', factor: 1000 }],
-    reglasCuenta: [], sinFactura: 0,
+    reglasCuenta: [], emisores: [], sinFactura: 0,
   }
   window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
 })
@@ -245,5 +245,58 @@ describe('InvPorFactura', () => {
     api.getFacturasPorAsociar.mockImplementationOnce(async () => ({ ok: false, error: 'No se pudieron leer las facturas.' }) as never)
     montar()
     expect(await screen.findByText('No se pudieron leer las facturas.')).toBeTruthy()
+  })
+})
+
+// ── Mig 211: servicios (SPEC-servicios-clasificador-211 §5) ──────────────────────────────────────────────────────
+describe('InvPorFactura — 211 servicios', () => {
+  const servicio = () => {
+    const agua = renglon(1, { detalle: 'Consumo de agua', cabys: '6921000000000', unidad: 'm³', codigo: null, unidad_llave: 'm³',
+                               llave: 'd|6921000000000|consumo de agua|m³', grupo: claveGrupo('local-a', PROV, 'd|6921000000000|consumo de agua|m³') })
+    const tecnico = renglon(2, { detalle: 'Mano de obra', unidad: 'Sp', codigo: 'MO', unidad_llave: 'sp', llave: 'c|MO|sp',
+                                 grupo: claveGrupo('local-a', PROV, 'c|MO|sp') })
+    const comida = renglon(3, { detalle: 'Almuerzo', cabys: '6300000000000', unidad: 'Unid', codigo: 'ALM', unidad_llave: 'unid',
+                                llave: 'c|ALM|unid', grupo: claveGrupo('local-a', PROV, 'c|ALM|unid') })
+    H.datos = { facturas: [factura({ id: 'fs', renglones: [agua, tecnico, comida] })], reglas: [], reglasCuenta: [], emisores: [], sinFactura: 0 }
+  }
+  it('💡 «Servicio → cuenta Servicios» con el porqué; la división 63 no entra en bloque (D5)', async () => {
+    servicio()
+    montar()
+    fireEvent.click(within(await screen.findByRole('table', { name: 'Facturas con líneas por asociar' })).getByText('Abrir'))
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    expect(l1.getAttribute('data-estado')).toBe('sugerida')
+    expect(l1.textContent).toContain('Servicio → cuenta Servicios · por CABYS (servicio)')
+    expect((document.querySelector('[data-linea="2"]') as HTMLElement).textContent).toContain('por la unidad (Sp)')
+    const l3 = document.querySelector('[data-linea="3"]') as HTMLElement
+    expect(l3.textContent).toContain('Comida o bebida servida (CABYS 63)')
+    fireEvent.click(screen.getByRole('button', { name: 'Aceptar las 2 sugeridas' }))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(2))
+    for (const c of api.resolverLinea.mock.calls as unknown as unknown[][]) expect(c.slice(1)).toEqual(['cuenta', null, null, 'servicios'])
+    expect(api.crearProducto).not.toHaveBeenCalled()
+  })
+  it('«Cambiar» → producto en una línea de servicio pide confirmar; «No» la deja como gasto', async () => {
+    servicio()
+    window.confirm = vi.fn(() => false)
+    montar()
+    fireEvent.click(within(await screen.findByRole('table', { name: 'Facturas con líneas por asociar' })).getByText('Abrir'))
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByRole('button', { name: 'Cambiar' }))
+    fireEvent.change(within(l1).getByLabelText('Qué es Consumo de agua'), { target: { value: 'producto' } })
+    expect(vi.mocked(window.confirm).mock.calls.at(-1)?.[0]).toMatch(/^Hacienda la clasifica como servicio\. ¿Seguro que es un producto/)
+    expect(within(l1).queryByLabelText('Producto para Consumo de agua')).toBeNull()
+    window.confirm = vi.fn(() => true)
+    fireEvent.change(within(l1).getByLabelText('Qué es Consumo de agua'), { target: { value: 'producto' } })
+    expect(within(l1).getByLabelText('Producto para Consumo de agua')).toBeTruthy()
+  })
+  it('proveedor de servicios confirmado: su línea ya tiene cuenta («cuenta del proveedor»)', async () => {
+    servicio()
+    const d = H.datos as { facturas: Factura[]; emisores: unknown[] }
+    d.facturas[0].renglones[0].pendiente = false
+    d.emisores = [{ location_id: 'local-a', cedula: PROV, es_servicio: true, cuenta_pl: 'servicios' }]
+    montar()
+    fireEvent.click(within(await screen.findByRole('table', { name: 'Facturas con líneas por asociar' })).getByText('Abrir'))
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    expect(l1.getAttribute('data-estado')).toBe('aprendida')
+    expect(l1.textContent).toContain('servicio → cuenta Servicios · cuenta del proveedor')
   })
 })

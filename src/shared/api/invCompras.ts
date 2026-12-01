@@ -8,7 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { parsearAvisos, parsearCola, parsearCostos, type AvisoPrecio, type Cola, type Costos } from '../fe/costos'
 import { armarFacturas, claveGrupo, type CabeceraFe, type Factura, type FilaLinea } from '../fe/porFactura'
-import type { ReglaCuenta, ReglaProducto } from '../fe/sugerencias'
+import type { EmisorServicio, ReglaCuenta, ReglaProducto } from '../fe/sugerencias'
 import type { Asociacion, CompraProducto } from '../fe/productosAsociaciones'
 import { dateCR } from '../utils'
 
@@ -116,6 +116,8 @@ export interface DatosFacturas {
   facturas: Factura[]
   reglas: ReglaProducto[]
   reglasCuenta: ReglaCuenta[]
+  /** 211: proveedores de servicios decididos (vigentes), para el 💡 y el «ya tiene cuenta del proveedor» */
+  emisores: EmisorServicio[]
   /** grupos pendientes de la cola que no aparecieron en las facturas leídas (más de MAX_PAGINAS páginas) */
   sinFactura: number
 }
@@ -135,12 +137,17 @@ async function paginaCabeceras(provs: string[], desde: number) {
 export async function getFacturasPorAsociar(pendientes: readonly { location_id: string; proveedor: string; llave: string }[]): Promise<Resultado<DatosFacturas>> {
   const error = 'No se pudieron leer las facturas.'
   try {
-    const [rp, rc] = await Promise.all([
+    const [rp, rc, re] = await Promise.all([
       leerTodo((a, b) => sb.from('inv_linea_producto').select('location_id, proveedor, llave, codigo_comercial, cabys, unidad, producto_id, factor')
         .eq('vigente', true).order('id').range(a, b)),
       leerTodo((a, b) => sb.from('fe_linea_cuenta').select('location_id, proveedor, llave, cuenta_pl, creado_en').eq('vigente', true).order('id').range(a, b)),
+      // 211: si la tabla todavía no existe (base vieja), sigue sin ella: solo se pierde el texto «cuenta del proveedor»
+      leerTodo((a, b) => sb.from('fe_emisor_servicio').select('location_id, cedula, es_servicio, cuenta_pl').eq('vigente', true).order('id').range(a, b)),
     ])
     if (!rp || !rc) return { ok: false, error }
+    const emisores: EmisorServicio[] = (re ?? []).map(r => ({
+      location_id: String(r.location_id), cedula: String(r.cedula), es_servicio: r.es_servicio === true, cuenta_pl: t(r.cuenta_pl),
+    }))
     const reglas: ReglaProducto[] = rp.map(r => ({
       location_id: String(r.location_id), proveedor: String(r.proveedor), llave: String(r.llave), codigo_comercial: t(r.codigo_comercial),
       cabys: t(r.cabys), unidad: String(r.unidad), producto_id: String(r.producto_id), factor: Number(r.factor),
@@ -195,7 +202,7 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
       }
       if (filas.length < PAGINA_FACTURAS) break
     }
-    return { ok: true, data: { facturas, reglas, reglasCuenta, sinFactura: grupos.size - cubiertos.size } }
+    return { ok: true, data: { facturas, reglas, reglasCuenta, emisores, sinFactura: grupos.size - cubiertos.size } }
   } catch {
     return { ok: false, error }
   }

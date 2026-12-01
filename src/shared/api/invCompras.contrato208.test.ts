@@ -26,8 +26,11 @@ const leidos = (src: string, pref: string) => [...new Set([...src.matchAll(new R
 
 describe('mig 208 — la app lee solo campos que la base manda', () => {
   it('inv_cola: grupos (g.), fotos (f.), a confirmar (m.), productos (p.), cuentas (c.), sin cantidad (s.), antecedentes (a.)', () => {
-    const body = cuerpo('inv_cola')
-    const p = parser('parsearCola')
+    // la 211 reemplaza inv_cola y SUMA campos y listas (clase, unidad_fe, sin_fecha, costo_cero, servicios_producto)
+    const c211 = fs.readFileSync(path.join(raiz, 'supabase/migrations/211_fe_servicios_clasificador.sql'), 'utf8').replace(/--.*$/gm, '')
+    const i211 = c211.indexOf('create or replace function public.inv_cola(')
+    const body = cuerpo('inv_cola') + c211.slice(i211, c211.indexOf('$function$;', i211))
+    const p = parser('parsearCola') + parser('parsearSinCantidad')
     for (const pref of ['g', 'f', 'm', 'p', 'c', 's', 'a']) {
       const campos = leidos(p, pref)
       expect(campos.length, pref).toBeGreaterThan(1)

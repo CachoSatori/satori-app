@@ -29,8 +29,11 @@ describe('§2.2 conversión desde UnidadMedida — una fila por caso (A3, A4)', 
       .toEqual(['g', 'g', 'g', 'litro', 'litro', 'galon', 'ud', null, null])
   })
   it('unidades de servicio', () => {
-    expect(['Sp', 'Os', 'Al', 'Spe', 'St'].every(esServicio)).toBe(true)
-    expect(['Kg', 'Unid', 'L', null].some(esServicio)).toBe(false)
+    // 211: lo decide el clasificador único (CABYS primero, unidad EXACTA)
+    expect(['Sp', 'Os', 'Al', 'Spe', 'St', 'min', 's'].every(u => esServicio(null, u))).toBe(true)
+    expect(['Kg', 'Unid', 'L', null, 'sp', 'cm', 'H'].some(u => esServicio(null, u))).toBe(false)
+    expect(esServicio('6921000000000', 'm³')).toBe(true)
+    expect(esServicio('8700000000000', 'Unid')).toBe(true)
   })
   it('tamaño leído del nombre: solo para g o litro y con un único tamaño', () => {
     expect(tamanoDelNombre('Vino tinto de prueba 750 ml', 'litro')).toBe(0.75)
@@ -157,7 +160,8 @@ describe('sugerirLinea — §2.1', () => {
   })
   it('V4 · la cuenta de servicio de OTRO local no se propone (multi-local)', () => {
     const reglasCuenta = [{ location_id: 'local-b', proveedor: '999000000001', llave: 'a', cuenta_pl: 'limpieza', creado_en: '2026-11-20T10:00:00Z' }]
-    expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ reglasCuenta }))).toEqual({ tipo: 'nada' })
+    expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ reglasCuenta })))
+      .toEqual({ tipo: 'cuenta', cuenta: '', origen: 'servicios', motivo: 'por la unidad (Sp)' })
   })
   it('5 · un producto con el MISMO nombre en otro local no se ofrece (multi-local)', () => {
     const productos = [prod({ id: 'pB', nombre: 'Limón mandarina', location_id: 'local-b' })]
@@ -185,8 +189,51 @@ describe('sugerirLinea — §2.1', () => {
       { location_id: 'local-a', proveedor: '999000000001', llave: 'a', cuenta_pl: 'limpieza', creado_en: '2026-11-01T10:00:00Z' },
       { location_id: 'local-a', proveedor: '999000000001', llave: 'b', cuenta_pl: 'servicios', creado_en: '2026-11-20T10:00:00Z' },
     ]
-    expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ reglasCuenta }))).toEqual({ tipo: 'cuenta', cuenta: 'servicios', origen: 'servicio' })
-    expect(sugerirLinea(linea({ unidad: 'Os' }), ctx())).toEqual({ tipo: 'nada' })
+    expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ reglasCuenta })))
+      .toEqual({ tipo: 'cuenta', cuenta: 'servicios', origen: 'servicio', motivo: 'por la unidad (Sp)' })
+    // 211: sin historia sigue siendo CUENTA (por elegir), nunca «nada» ni producto
+    expect(sugerirLinea(linea({ unidad: 'Os' }), ctx())).toEqual({ tipo: 'cuenta', cuenta: '', origen: 'servicios', motivo: 'por la unidad (Os)' })
+  })
+  describe('211 · clasificador primero (SPEC-servicios-clasificador-211 §3.1, §6.1 cascada)', () => {
+    it('C2 · unidad Sp sin historial, con «Servicios» activa → cuenta Servicios, completa (entra en «Aceptar las sugeridas»)', () => {
+      const p = sugerirLinea(linea({ unidad: 'Sp' }), ctx({ cuentaServicios: 'servicios' }))
+      expect(p).toEqual({ tipo: 'cuenta', cuenta: 'servicios', origen: 'servicios', motivo: 'por la unidad (Sp)' })
+      expect(propuestaCompleta(p)).toBe(true)
+    })
+    it('C3 · CABYS de servicio con «Unid» → cuenta (hoy salía como producto nuevo «ud»)', () => {
+      const p = sugerirLinea(linea({ cabys: '8700000000000', unidad: 'Unid', codigo: null }), ctx({ cuentaServicios: 'servicios' }))
+      expect(p).toMatchObject({ tipo: 'cuenta', cuenta: 'servicios', motivo: 'por CABYS (servicio)' })
+    })
+    it('C1 · agua por m³ (CABYS 69) → cuenta; C6 · electricidad como bien (17) → cuenta «agua, luz o gas»', () => {
+      expect(sugerirLinea(linea({ cabys: '6921000000000', unidad: 'm³' }), ctx({ cuentaServicios: 'servicios' }))).toMatchObject({ tipo: 'cuenta' })
+      expect(sugerirLinea(linea({ cabys: '1700000000000', unidad: 'Unid' }), ctx({ cuentaServicios: 'servicios' })))
+        .toMatchObject({ tipo: 'cuenta', motivo: 'por CABYS (agua, luz o gas)' })
+    })
+    it('C4 · «cm» (centímetro) NO es servicio: sigue la cascada de producto', () => {
+      expect(sugerirLinea(linea({ unidad: 'cm', cabys: null, detalle: 'Zzz' }), ctx({ cuentaServicios: 'servicios' })).tipo).toBe('nuevo')
+    })
+    it('(b) servicio con el MISMO código que una regla de producto en otra unidad → propone CUENTA, no ese producto', () => {
+      const productos = [prod({ id: 'pS', nombre: 'Salmón' })]
+      const reglas = [regla({ producto_id: 'pS', codigo_comercial: 'P-1', unidad: 'caja', factor: 5000 })]
+      expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ productos, reglas, cuentaServicios: 'servicios' })))
+        .toMatchObject({ tipo: 'cuenta', cuenta: 'servicios' })
+    })
+    it('(c) emisor confirmado como proveedor de servicios → su cuenta («cuenta del proveedor»); solo en SU local', () => {
+      const emisores = [{ location_id: 'local-a', cedula: '999000000001', es_servicio: true, cuenta_pl: 'mantenimiento' }]
+      expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ emisores, cuentaServicios: 'servicios' })))
+        .toMatchObject({ tipo: 'cuenta', cuenta: 'mantenimiento', origen: 'emisor' })
+      const otro = [{ location_id: 'local-b', cedula: '999000000001', es_servicio: true, cuenta_pl: 'mantenimiento' }]
+      expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ emisores: otro, cuentaServicios: 'servicios' }))).toMatchObject({ cuenta: 'servicios' })
+      const no = [{ location_id: 'local-a', cedula: '999000000001', es_servicio: false, cuenta_pl: null }]
+      expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ emisores: no, cuentaServicios: 'servicios' }))).toMatchObject({ cuenta: 'servicios', origen: 'servicios' })
+    })
+    it('D5 · división 63 (comida servida): cuenta, pero solo UNA POR UNA', () => {
+      expect(sugerirLinea(linea({ cabys: '6300000000000', unidad: 'Unid' }), ctx({ cuentaServicios: 'servicios' })))
+        .toMatchObject({ tipo: 'cuenta', soloUnoPorUno: true })
+    })
+    it('C8 · mercadería de siempre (Kg, CABYS 23) no cambia', () => {
+      expect(sugerirLinea(linea({ cabys: '2300000000000', detalle: 'Zzz' }), ctx({ cuentaServicios: 'servicios' })).tipo).toBe('nuevo')
+    })
   })
   it('vista previa: 2 Kg → 2000 g a ₡5/g (y con tipo de cambio en otra moneda)', () => {
     expect(vistaPrevia(linea(), 1000, 1)).toEqual({ cantidad: 2000, costoCrc: 5 })

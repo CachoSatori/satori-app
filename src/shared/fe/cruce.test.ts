@@ -13,12 +13,12 @@ const comp = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce =
   emisor_cedula: '310100000901', emisor_nombre: 'Proveedor de prueba 1', supplier_id: 'sup-1', fecha_emision: '2026-11-20',
   moneda: 'CRC', total: 1000, esperado: 1000, margen: 100, estado: 'espera_recepcion', motivo: null, metodo: null,
   document_id: null, indice: null, total_recepcion: null, diferencia: null, hacienda: null, notas: [], factura_id: null,
-  vence: null, candidatos: [], pago_movimiento: null, pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, ...o,
+  vence: null, candidatos: [], pago_movimiento: null, pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, ...o,
 })
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
   numero: null, clave_fin: null, fecha: '2026-11-21', total: 1000, moneda: 'CRC', pago_estado: 'pendiente', comprobante_id: null,
-  estado: 'falta_fe', dias: 2, dias_limite: 15, ...o,
+  estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, ...o,
 })
 const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({ hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], comprobantes: [], recepciones: [], ...o })
 
@@ -89,6 +89,10 @@ describe('senalPendiente (lo que ve quien paga)', () => {
       comp({ id: 'c2', pago_via: 'grupo', pago_movimiento: 'm9', esperado: 15000 }),
     ] })
     expect(senalPendiente('m9', c)!.texto).toBe('✓ Cubre 2 facturas electrónicas (₡25.000)')
+  })
+  it('211 ronda 3: un pago unido a UNA factura (servicio por Caja) dice «1 factura», en singular', () => {
+    const c = conc({ comprobantes: [comp({ id: 'c1', pago_via: 'grupo', pago_movimiento: 'm8', esperado: 20000 })] })
+    expect(senalPendiente('m8', c)!.texto).toBe('✓ Cubre 1 factura electrónica (₡20.000)')
   })
 })
 

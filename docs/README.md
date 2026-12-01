@@ -80,12 +80,24 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
 - **[ventas/SPEC-ventas-v2.md](./ventas/SPEC-ventas-v2.md)** — ✅ **cerrada el 23-nov-2026.** Ventas ordenado en cinco
   pestañas (Resumen · Productos · Equipo · Tiempos · Regalías), con el estado real por fase, las decisiones y los
   criterios de aceptación de la unificación (fase 3.5). Cada PR necesita el OK del dueño; los de esquema, su firma.
+- **[specs/SPEC-pos-cuenta-al-pagarse.md](./specs/SPEC-pos-cuenta-al-pagarse.md)** — 🔎 **30-nov-2026, investigación.** Requisito de «En vivo» Fase B:
+  la cuenta ya sube al pagarse como factura `R`; lo que llega en tanda es el paso a `C`. Opciones y plan de pruebas.
 - **[ventas/SPEC-3.1-catalogo.md](./ventas/SPEC-3.1-catalogo.md)** — ⏳ **24-nov-2026, propuesta con las decisiones del dueño
   del 24-nov; falta la firma de la 196.** Ventas 3.1 (D8 y D17): catálogo único por código que sale del PoS, por
   local, ordenado por categoría y familia; función `pos_ventas_productos`; por código se ajustan «rinde» y categoría
   (la categoría nunca cambia qué es venta neta); categoría nueva `menu_especial`. Trae la migración 196 propuesta
   (no aplicada), su vuelta atrás, la batería con 20 mutaciones, el encargo de la 3.1c (subcategoría desde el
   agente del PoS, firma aparte) y lo que sigue abierto.
+- **[specs/SPEC-liquidaciones-datafono.md](./specs/SPEC-liquidaciones-datafono.md)** — ⏳ **30-nov-2026, propuesta; espera
+  decisiones del dueño.** Liquidaciones de datáfono: el PDF que manda el banco por lote se ingiere solo (script del
+  buzón → Edge nueva `liq-ingesta`, patrón de `fe-ingesta`), con parser que se comprueba solo. Resumen mensual para el
+  contador (bruto, comisión, retención IVA, retención renta, neto) y cruce por día y turno contra la tarjeta del PoS
+  con una función nueva solo de totales para gerencia (la 067 no se toca). Retenciones verificadas, 3 opciones,
+  4 fases, 9 decisiones abiertas. Migración 210 o próximo libre.
+- **[specs/SPEC-lineas-y-costos-v2.md](./specs/SPEC-lineas-y-costos-v2.md)** — ⏳ **30-nov-2026, propuesta sin firmar.**
+  Rediseño de Inventario → «Líneas y costos» (F3-mín, mig 208) tras la prueba del dueño en prod: vista **por factura** con
+  el comprobante al lado, sugerencia automática (regla → código → CABYS → nombre), conversión desde `UnidadMedida`,
+  «Aceptar las sugeridas», qué hay detrás de las fotos por confirmar y fases (fase 0 sin migración; mig 210 a reservar).
 - **[inventario/SPEC-compras-stock-costos.md](./inventario/SPEC-compras-stock-costos.md)** — ⏳ **25-nov-2026, propuesta con las
   decisiones del dueño del 25-nov.** Spec única «Compras → Stock → Costos» en cinco fases, cada una con su firma:
   F1 ingesta de XML de factura electrónica desde el correo de proveedores (Apps Script → Edge con secreto), F2 cruce

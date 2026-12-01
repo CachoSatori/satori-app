@@ -5,30 +5,34 @@
  *  · Avisos de precio: suba o baja > 8 % contra las 3 compras anteriores, ordenados por plata (impacto del mes).
  *    «Visto» o «Copiar texto para el proveedor» (la app nunca envía, principio 6).
  *  · Factor a confirmar: compras que se alejan más de 3× del último costo; no cuentan hasta que alguien las confirme.
- *  · Líneas sin asociar: una decisión resuelve todas las líneas iguales (proveedor + código + unidad), también las
- *    pasadas. Producto + factor (con la vista previa del resultado) o cuenta del P&L (servicio o gasto). Se puede
- *    crear el producto ahí mismo: nombre, unidad, área, categoría y cuenta (sin unidad o cuenta no se crea).
- *  · Compras leídas de foto (proveedor sin FE o FE que no llegó): siempre las confirma una persona (§6.4).
+ *  · v2 Fase 0 (SPEC-lineas-y-costos-v2, D1–D5 del 30-nov): las líneas sin asociar se ven POR FACTURA, con el
+ *    comprobante dibujado al lado, la sugerencia ya puesta y «Aceptar las N sugeridas» (InvPorFactura). Una decisión
+ *    sigue resolviendo todas las líneas iguales (proveedor + código + unidad), también las pasadas.
+ *  · Compras leídas de foto (D4/D5; la 209 ya está en main): solo las de proveedores que NO emiten FE («recibo sin FE»),
+ *    de los últimos 45 días (lo anterior detrás de «Ver anteriores»). Las «falta FE» no se ofrecen: su costo sale de la FE.
  *  · Catálogo con costo: referencia = promedio de 90 días sin IVA, el último al lado; «sin precio» se marca (nunca ₡0).
  *    Owner y contador pueden cargar un costo a mano.
  * Nada de esta pantalla toca la Caja, la Bandeja ni las facturas.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, crearProducto, descartarMovimiento, getAvisosPrecio, getCola, getCostos,
+  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, getAvisosPrecio, getCola, getCostos,
   resolverLinea, sincronizarCompras,
 } from '../../shared/api/invCompras'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, convertirLinea, costoTexto, guardaFactor, textoAvisoProveedor, UNIDAD_TEXTO, UNIDADES,
-  type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type GrupoCola, type ProductoCat,
+  CATEGORIA_TEXTO, costoTexto, textoAvisoProveedor, UNIDAD_TEXTO,
+  type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat,
 } from '../../shared/fe/costos'
+import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
+import { factorUnidad } from '../../shared/fe/sugerencias'
+import InvPorFactura from './InvPorFactura'
 import { errorDeNumeros, numeroDe } from '../../shared/cuadrosNumericos'
 import { fi } from '../../shared/utils'
 
 const COSTO_A_MANO = ['owner', 'contador']
+
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
-const NUEVO = '__nuevo__'
 const FUENTE: Record<string, string> = { promedio_90: 'promedio 90 d', ultimo: 'último (sin compras en 90 d)', manual: 'a mano' }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as keyof typeof UNIDAD_TEXTO] : (u ?? ''))
 
@@ -42,6 +46,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
+  const [verAnteriores, setVerAnteriores] = useState(false)
 
   const leer = useCallback(async (sincronizar: boolean) => {
     // aplicar lo aprendido a las facturas que llegaron (idempotente); si falla, igual se lee lo que hay
@@ -81,8 +86,9 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   if (error) return <div className="tips-error" style={{ margin: '0.75rem 0' }}><span>{error}</span></div>
   if (!cola) return null
 
-  const multilocal = new Set([...costos.map(p => p.location_id), ...cola.grupos.map(g => g.location_id)]).size > 1
+  const multilocal = new Set([...costos.map(p => p.location_id), ...cola.grupos.map(g => g.location_id), ...cola.productos.map(p => p.location_id)]).size > 1
   const sinPrecio = costos.filter(p => p.activo && p.sin_precio)
+  const fotos = fotosDeCostos(cola.fotos, cola.hoy)
   const local = (id: string) => (multilocal ? ` · ${locNombre.get(id) ?? id}` : '')
 
   return (
@@ -97,8 +103,6 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
 
       <div className="vt-kpi-grid" style={{ margin: '1rem 0' }}>
-        <div className={`vt-kpi${cola.grupos.length ? ' red' : ''}`}><div className="vt-kpi-label">Líneas sin asociar</div><div className="vt-kpi-val">{cola.grupos.length}</div></div>
-        <div className={`vt-kpi${cola.fotos.length ? ' red' : ''}`}><div className="vt-kpi-label">De foto por confirmar</div><div className="vt-kpi-val">{cola.fotos.length}</div></div>
         <div className={`vt-kpi${avisos.length ? ' red' : ''}`}><div className="vt-kpi-label">Avisos de precio</div><div className="vt-kpi-val">{avisos.length}</div></div>
         <div className={`vt-kpi${sinPrecio.length ? ' red' : ''}`}><div className="vt-kpi-label">Productos sin precio</div><div className="vt-kpi-val">{sinPrecio.length}</div></div>
       </div>
@@ -130,13 +134,10 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         </>
       )}
 
-      {/* ── Cola ── */}
-      <div className="vt-sl">Líneas sin asociar ({cola.grupos.length})</div>
-      {cola.grupos.length === 0 ? <p style={{ opacity: 0.7 }}>Todo asociado. 🎉</p> : cola.grupos.map(g => (
-        <GrupoCard key={JSON.stringify([g.location_id, g.proveedor, g.llave])} g={g} local={local(g.location_id)}
-          productos={cola.productos.filter(p => p.location_id === g.location_id)} cuentas={cola.cuentas}
-          ultimoDe={ultimoDe} ocupado={!!ocupado} correr={correr} />
-      ))}
+      {/* ── Por factura (v2 Fase 0) ── */}
+      <div className="vt-sl">Facturas con líneas por asociar</div>
+      <InvPorFactura grupos={cola.grupos} productos={cola.productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
+        onHecho={() => cargar(false)} />
       {cola.sin_cantidad.length > 0 && (
         <p style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
           {cola.sin_cantidad.length} línea(s) asociada(s) sin cantidad o monto legible en la factura: no entran al costo
@@ -144,140 +145,30 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         </p>
       )}
 
-      {/* ── Fotos ── */}
-      {cola.fotos.length > 0 && (
+      {/* ── Fotos (D4/D5, ronda 2: la 209 ya está): solo «recibo sin FE», últimos 45 días; lo anterior detrás de «Ver anteriores» ── */}
+      {(fotos.recientes.length > 0 || fotos.anteriores.length > 0) && (
         <>
-          <div className="vt-sl">Compras leídas de foto (sin factura electrónica): confirmá cada línea</div>
-          {cola.fotos.map(f => (
+          <div className="vt-sl">Compras sin factura electrónica (proveedores que no emiten FE): confirmá cada línea</div>
+          {[...fotos.recientes, ...(verAnteriores ? fotos.anteriores : [])].map(f => (
             <FotoCard key={JSON.stringify([f.document_id, f.indice, f.item])} f={f} local={local(f.location_id)}
               productos={cola.productos.filter(p => p.location_id === f.location_id)} cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
           ))}
+          {fotos.anteriores.length > 0 && (
+            <button className="tips-btn-ghost" onClick={() => setVerAnteriores(v => !v)}>
+              {verAnteriores ? 'Ocultar anteriores' : `Ver anteriores (${fotos.anteriores.length}, de más de ${DIAS_FOTOS} días o sin fecha)`}
+            </button>
+          )}
         </>
+      )}
+      {fotos.esperanFe > 0 && (
+        <p data-bloque="fotos-esperan-fe" style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
+          {fotos.esperanFe} línea(s) de fotos esperan la factura electrónica del proveedor: no se confirman acá; el costo sale de esa
+          factura cuando llega. Si el proveedor no emite FE, marcalo así en la ficha de «🔗 Cruce de compras» y sus compras pasan a esta lista.
+        </p>
       )}
 
       {/* ── Catálogo con costos ── */}
       <Catalogo costos={costos} costoAMano={COSTO_A_MANO.includes(rol)} local={local} ocupado={!!ocupado} correr={correr} />
-    </div>
-  )
-}
-
-// ── Una llave de la cola ───────────────────────────────────────────────────────────────────────────────────────────
-interface PropsGrupo {
-  g: GrupoCola
-  local: string
-  productos: ProductoCat[]
-  cuentas: CuentaPl[]
-  ultimoDe: Map<string, number | null>
-  ocupado: boolean
-  correr: Correr
-}
-function GrupoCard({ g, local, productos, cuentas, ultimoDe, ocupado, correr }: PropsGrupo) {
-  const [destino, setDestino] = useState<'' | 'producto' | 'cuenta'>('')
-  const [producto, setProducto] = useState('')
-  const [factor, setFactor] = useState(g.antecedentes.length ? '' : '1')
-  const [cuenta, setCuenta] = useState('')
-  const [nuevo, setNuevo] = useState({ nombre: '', unidad: '', area: '', categoria: '', cuenta: '' })
-  const nombre = g.detalle ?? g.codigo ?? 'Línea sin detalle'
-  const prod = productos.find(p => p.id === producto)
-  const unidadProd = producto === NUEVO ? nuevo.unidad : prod?.unidad
-  const f = numeroDe(factor)
-  const prev = f !== null && Number.isFinite(f) ? convertirLinea(1, g.costo_linea, f) : null
-  const crc = prev && g.tipo_cambio ? prev.costoUnitario * g.tipo_cambio : null
-  const ultimo = producto && producto !== NUEVO ? (ultimoDe.get(producto) ?? null) : null
-  const frenado = crc !== null && guardaFactor(crc, ultimo) === 'a_confirmar'
-  const errFactor = destino === 'producto' ? errorDeNumeros([{ nombre: 'Factor', valor: factor, mayorQue: 0, max: 100000, ejemplo: '24' }]) : null
-
-  async function guardar() {
-    const linea = { local: g.location_id, proveedor: g.proveedor, codigo: g.codigo, cabys: g.cabys, detalle: g.detalle, unidad: g.unidad }
-    if (destino === 'cuenta') {
-      void correr(g.llave, () => resolverLinea(linea, 'cuenta', null, null, cuenta), `Listo: «${nombre}» va a la cuenta elegida (también las ${g.lineas} línea(s) iguales).`)
-      return
-    }
-    if (errFactor || f === null) return
-    let id = producto
-    if (producto === NUEVO) {
-      const r = await crearProducto({ local: g.location_id, ...nuevo, nombre: nuevo.nombre.trim() })
-      if (!r.ok) { void correr(g.llave, async () => r, ''); return }
-      id = String(r.data.id ?? '')
-    }
-    void correr(g.llave, () => resolverLinea(linea, 'producto', id, f, null),
-      `Listo: «${nombre}» asociada (${g.lineas} línea(s), también las pasadas).`)
-  }
-  const listo = destino === 'cuenta' ? !!cuenta
-    : destino === 'producto' && !errFactor && (producto === NUEVO
-      ? nuevo.nombre.trim().length >= 2 && !!nuevo.unidad && !!nuevo.area && !!nuevo.categoria && !!nuevo.cuenta
-      : !!producto)
-
-  return (
-    <div data-grupo={g.llave} className="cd-prov-card" style={{ padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-        <strong style={ENVUELVE}>{nombre}</strong>
-        <span style={{ fontSize: '0.8rem' }}>{g.emisor_nombre ?? g.proveedor}{local} · {g.lineas} línea(s) · última {g.ultima_fecha ?? '—'}</span>
-      </div>
-      <div style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
-        {g.codigo ? `código ${g.codigo} · ` : ''}viene por «{g.unidad}» a {costoTexto(g.costo_linea, g.moneda)} sin IVA
-      </div>
-      {g.antecedentes.map(a => (
-        <div key={a.unidad + a.producto_id} style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
-          Antes: «{a.unidad}» × {a.factor ?? '—'} → {a.producto ?? '—'}. Unidad nueva: revisá el factor (no se usa el viejo).
-        </div>
-      ))}
-      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem', alignItems: 'center' }}>
-        <select aria-label={`Destino de ${nombre}`} value={destino} disabled={ocupado} onChange={e => setDestino(e.target.value as typeof destino)}>
-          <option value="">¿Qué es?</option>
-          <option value="producto">Producto del inventario</option>
-          <option value="cuenta">No es de inventario (servicio o gasto)</option>
-        </select>
-        {destino === 'producto' && (
-          <>
-            <select aria-label={`Producto para ${nombre}`} value={producto} disabled={ocupado} onChange={e => setProducto(e.target.value)}>
-              <option value="">Elegí el producto…</option>
-              {productos.map(p => <option key={p.id} value={p.id}>{p.nombre} ({nUnidad(p.unidad)})</option>)}
-              <option value={NUEVO}>+ Crear producto nuevo…</option>
-            </select>
-            <label style={{ fontSize: '0.8rem' }}>1 «{g.unidad}» ={' '}
-              <input aria-label={`Factor de ${nombre}`} type="text" inputMode="decimal" value={factor} disabled={ocupado} size={6}
-                onChange={e => setFactor(e.target.value)} /> {nUnidad(unidadProd) || 'unidades del producto'}
-            </label>
-          </>
-        )}
-        {destino === 'cuenta' && (
-          <select aria-label={`Cuenta para ${nombre}`} value={cuenta} disabled={ocupado} onChange={e => setCuenta(e.target.value)}>
-            <option value="">Elegí la cuenta…</option>
-            {cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-          </select>
-        )}
-      </div>
-      {destino === 'producto' && producto === NUEVO && (
-        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
-          <input aria-label="Nombre del producto nuevo" placeholder="Nombre" value={nuevo.nombre} onChange={e => setNuevo({ ...nuevo, nombre: e.target.value })} />
-          <select aria-label="Unidad del producto nuevo" value={nuevo.unidad} onChange={e => setNuevo({ ...nuevo, unidad: e.target.value })}>
-            <option value="">Unidad…</option>{UNIDADES.map(u => <option key={u} value={u}>{UNIDAD_TEXTO[u]}</option>)}
-          </select>
-          <select aria-label="Área del producto nuevo" value={nuevo.area} onChange={e => setNuevo({ ...nuevo, area: e.target.value })}>
-            <option value="">Área…</option>{AREAS.map(a => <option key={a} value={a}>{AREA_TEXTO[a]}</option>)}
-          </select>
-          <select aria-label="Categoría del producto nuevo" value={nuevo.categoria} onChange={e => setNuevo({ ...nuevo, categoria: e.target.value })}>
-            <option value="">Categoría…</option>{CATEGORIAS.map(c => <option key={c} value={c}>{CATEGORIA_TEXTO[c]}</option>)}
-          </select>
-          <select aria-label="Cuenta del producto nuevo" value={nuevo.cuenta} onChange={e => setNuevo({ ...nuevo, cuenta: e.target.value })}>
-            <option value="">Cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-          </select>
-        </div>
-      )}
-      {destino === 'producto' && (
-        <div data-bloque="vista-previa" style={{ fontSize: '0.8rem', marginTop: '0.4rem' }}>
-          {errFactor ? <span style={{ color: 'var(--c-laca)' }}>{errFactor}</span>
-            : prev ? <>Resultado: 1 «{g.unidad}» = {prev.cantidad} {nUnidad(unidadProd)} a {costoTexto(prev.costoUnitario, g.moneda)} c/u
-                {frenado ? <strong style={{ color: 'var(--c-laca)' }}> · ⚠ se aleja más de 3 veces del último ({costoTexto(ultimo)}): va a quedar «a confirmar»</strong> : null}</>
-            : <span style={{ color: 'var(--c-gris)' }}>La factura no trae monto legible: se asocia igual, pero sin costo hasta que llegue uno.</span>}
-        </div>
-      )}
-      {destino && (
-        <button className="tips-btn" style={{ marginTop: '0.5rem' }} disabled={ocupado || !listo} onClick={() => void guardar()}>
-          {destino === 'cuenta' ? 'Guardar cuenta' : 'Asociar'}
-        </button>
-      )}
     </div>
   )
 }
@@ -340,7 +231,8 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
 }) {
   const [destino, setDestino] = useState<'' | 'producto' | 'cuenta'>('')
   const [producto, setProducto] = useState('')
-  const [factor, setFactor] = useState('1')
+  // ronda 3: nunca «1» por defecto; sale de la unidad de la foto y la del producto (tabla §2.2), si no, vacío y obligatorio
+  const [factor, setFactor] = useState('')
   const [cantidad, setCantidad] = useState(f.cantidad !== null ? String(f.cantidad) : '')
   const [costo, setCosto] = useState(f.precio_unitario !== null ? String(f.precio_unitario) : '')
   const [tc, setTc] = useState('')
@@ -365,7 +257,11 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
         </select>
         {destino === 'producto' && (
           <>
-            <select aria-label={`Producto de la foto ${nombre}`} value={producto} onChange={e => setProducto(e.target.value)}>
+            <select aria-label={`Producto de la foto ${nombre}`} value={producto} onChange={e => {
+              setProducto(e.target.value)
+              const f0 = factorUnidad(f.unidad, productos.find(p => p.id === e.target.value)?.unidad)
+              setFactor(f0 !== null ? String(f0) : '')
+            }}>
               <option value="">Elegí el producto…</option>{productos.map(p => <option key={p.id} value={p.id}>{p.nombre} ({nUnidad(p.unidad)})</option>)}
             </select>
             <label>Cantidad <input aria-label="Cantidad de la foto" type="text" inputMode="decimal" size={5} value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
@@ -395,7 +291,7 @@ function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
   costos: CostoProducto[]; costoAMano: boolean; local: (id: string) => string; ocupado: boolean; correr: Correr
 }) {
   const [manual, setManual] = useState<Record<string, string>>({})
-  if (!costos.length) return <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo: se crean desde una línea de la cola.</p>
+  if (!costos.length) return <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo: se crean al aceptar las líneas de una factura.</p>
   const sin = costos.filter(p => p.activo && p.sin_precio)
   return (
     <>

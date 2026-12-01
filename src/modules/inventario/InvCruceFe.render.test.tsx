@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
-const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null, servicios: null as unknown, candidatos: { rol: 'owner', facturas: [] } as unknown }))
+const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null, servicios: null as unknown, candidatos: { rol: 'owner', facturas: [] } as unknown,
+  saldos: [] as unknown[] }))
 // 211: proveedores de servicios (la tarjeta de arriba)
 const srv = vi.hoisted(() => ({
   getServicios: vi.fn(async () => ({ ok: true, data: H.servicios })),
@@ -30,6 +31,10 @@ const api = vi.hoisted(() => ({
   guardarConfigCompras: vi.fn(async () => ({ ok: true, data: null })),
   vincularEmisor: vi.fn(async () => ({ ok: true, data: null })),
   setAvisosManager: vi.fn(async () => ({ ok: true, data: null })),
+  // 212
+  getSaldosAFavor: vi.fn(async () => ({ ok: true, data: H.saldos })),
+  decidirNota: vi.fn(async () => ({ ok: true, data: { resultado: 'ok' } })),
+  deshacerNota: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
 vi.mock('../../shared/api/feCruce', () => api)
 vi.mock('../../shared/api/feServicios', () => srv)
@@ -43,7 +48,8 @@ const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => 
   emisor_cedula: '310100000904', emisor_nombre: 'Proveedor de prueba 4', supplier_id: null, fecha_emision: '2026-11-25', moneda: 'CRC',
   total: 8000, esperado: 8000, margen: 100, estado: 'espera_recepcion', motivo: null, metodo: null, document_id: null, indice: null,
   total_recepcion: null, diferencia: null, hacienda: null, notas: [], factura_id: null, vence: null, candidatos: [], pago_movimiento: null,
-  pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, ...o,
+  pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, 
+  nc_efecto: null, nc_vinculo: null, nc_origen: null, factura_ref: null, saldo_a_favor: 0, ...o,
 })
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
@@ -68,7 +74,7 @@ const emisor = (o: Record<string, unknown> = {}) => ({
   pago: null, cuenta: null, facturas: 7, mixtas: 0, lineas: 7, posteriores_al_corte: 2, divisiones: ['69'], cuenta_sugerida: 'servicios',
   otro_local: [], ...o,
 })
-beforeEach(() => { H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [], unidos: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
+beforeEach(() => { H.saldos = []; H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [], unidos: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
 afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
@@ -300,5 +306,66 @@ describe('InvCruceFe', () => {
     render(<InvCruceFe rol="cajero" />)
     expect(await screen.findByText('No tenés permiso para esto (o ese local no es tuyo).')).toBeTruthy()
     expect(screen.queryByText('Conciliadas')).toBeNull()
+  })
+
+  // ── 212: notas de crédito por referencia ──────────────────────────────────────────────────────────────────────
+  const notasConc = () => conc({ comprobantes: [
+    fe({ id: 'f2', consecutivo: '00000000000000000002', clave_fin: '0000000002', estado: 'conciliada', total: 30000, esperado: 20000,
+         nc_efecto: 'devolucion', notas: [{ id: 'n2', tipo: 'nota_credito', total: 10000, efecto: 'devolucion', origen: 'auto', descontado: false, clave_fin: '0000000102' }] }),
+    fe({ id: 'n2', tipo: 'nota_credito', clave_fin: '0000000102', estado: 'nota_credito', total: 10000, esperado: null, factura_id: 'f2',
+         nc_vinculo: 'unida', nc_efecto: 'devolucion', nc_origen: 'auto',
+         factura_ref: { id: 'f2', clave_fin: '0000000002', consecutivo: '00000000000000000002', emisor_nombre: 'Proveedor de prueba 4' } }),
+    fe({ id: 'n7', tipo: 'nota_credito', clave_fin: '0000000108', estado: 'nota_sin_factura', total: 5000, esperado: null,
+         nc_vinculo: 'sin_factura', motivo: 'nota sin su factura: pasaron 15 días o el número no es clave ni consecutivo' }),
+    fe({ id: 'n3', tipo: 'nota_credito', clave_fin: '0000000104', estado: 'para_revisar', total: 12000, esperado: null, nc_vinculo: 'unida',
+         nc_efecto: 'por_decidir', motivo: '¿Qué corrige? Lo decide el dueño o el contador',
+         factura_ref: { id: 'f2', clave_fin: '0000000002', consecutivo: '00000000000000000002', emisor_nombre: 'Proveedor de prueba 4' } }),
+  ], recepciones: [] })
+  it('212 · la factura dice sus notas y el total a pagar; la nota, qué factura corrige', async () => {
+    H.conc = notasConc()
+    render(<InvCruceFe rol="owner" />)
+    expect(await screen.findByText('Tiene 1 nota de crédito: devolución · ₡10.000 · Total a pagar ₡20.000')).toBeTruthy()
+    expect(screen.getAllByText('Corrige la factura …0002 de Proveedor de prueba 4: devolución').length).toBeGreaterThan(0)
+    expect(screen.getByRole('option', { name: 'Notas por resolver (2)' })).toBeTruthy()
+  })
+  it('212 · owner: «Notas por resolver»: unir a una factura del mismo emisor, «No tenemos esa factura» y «¿Qué corrige?», con nota obligatoria', async () => {
+    H.conc = notasConc()
+    render(<InvCruceFe rol="owner" />)
+    const bloque = await waitFor(() => { const b = document.querySelector('[data-bloque="notas-por-resolver"]') as HTMLElement; expect(b).toBeTruthy(); return b })
+    expect(within(bloque).getByText('Notas por resolver (2)')).toBeTruthy()
+    const n7 = bloque.querySelector('[data-nota="n7"]') as HTMLElement
+    fireEvent.change(within(n7).getByLabelText(/¿De qué factura es la nota/), { target: { value: 'f2' } })
+    await waitFor(() => expect(api.decidirNota).toHaveBeenCalledWith('n7', 'unir', { factura: 'f2', texto: 'servicio sin entrega física' }))
+    window.prompt = vi.fn(() => 'x')
+    fireEvent.click(within(n7).getByRole('button', { name: 'No tenemos esa factura' }))
+    expect(await screen.findByText('Hace falta una nota de al menos 3 letras.')).toBeTruthy()
+    expect(api.decidirNota).toHaveBeenCalledTimes(1)
+    window.prompt = vi.fn(() => 'El proveedor nunca la mandó')
+    const n3 = bloque.querySelector('[data-nota="n3"]') as HTMLElement
+    fireEvent.change(within(n3).getByLabelText(/¿Qué corrige la nota/), { target: { value: 'ajuste_precio' } })
+    await waitFor(() => expect(api.decidirNota).toHaveBeenCalledWith('n3', 'efecto', { efecto: 'ajuste_precio', texto: 'El proveedor nunca la mandó' }))
+    fireEvent.click(within(n3).getByRole('button', { name: 'Deshacer' }))
+    await waitFor(() => expect(api.deshacerNota).toHaveBeenCalledWith('n3', 'El proveedor nunca la mandó'))
+  })
+  it('212 · manager: ve las notas por resolver SIN botones («Lo resuelve el dueño o el contador») ni «Deshacer»', async () => {
+    H.conc = { ...notasConc(), rol: 'manager' }
+    render(<InvCruceFe rol="manager" />)
+    const bloque = await waitFor(() => { const b = document.querySelector('[data-bloque="notas-por-resolver"]') as HTMLElement; expect(b).toBeTruthy(); return b })
+    expect(within(bloque).getAllByText('Lo resuelve el dueño o el contador.').length).toBe(2)
+    expect(within(bloque).queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Deshacer' })).toBeNull()
+  })
+  it('212 · saldos a favor: «te debe» y «Ya lo descontaron» (owner/contador) marca la nota como descontada; el manager no ve el botón', async () => {
+    H.saldos = [{ factura_id: 'f2', location_id: 'local-a', emisor_nombre: 'Proveedor de prueba 4', consecutivo: '2', clave_fin: '0000000002',
+                  moneda: 'CRC', saldo: 4000, nota_id: 'n2', nota_clave_fin: '0000000102' }]
+    const { unmount } = render(<InvCruceFe rol="contador" />)
+    expect(await screen.findByText(/te debe/)).toBeTruthy()
+    expect(screen.getByText('₡4.000')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ya lo descontaron' }))
+    await waitFor(() => expect(api.decidirNota).toHaveBeenCalledWith('n2', 'efecto', { descontado: true, texto: 'servicio sin entrega física' }))
+    unmount()
+    render(<InvCruceFe rol="manager" />)
+    await screen.findByText(/te debe/)
+    expect(screen.queryByRole('button', { name: 'Ya lo descontaron' })).toBeNull()
   })
 })

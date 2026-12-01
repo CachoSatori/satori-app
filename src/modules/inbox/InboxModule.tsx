@@ -20,6 +20,7 @@ import { PAGO_META, isLocalRole, type Pago } from '../../shared/utils/pagoMatrix
 import { normalizeInvoiceImage } from '../../shared/utils/imageNormalize'
 
 import { ROLE_LABELS } from '../../shared/constants'
+import AvisoNotasFe from './AvisoNotasFe'
 const N = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 const esFacturaTipo = (t?: string | null) => t === 'factura' || t === 'proforma'
 
@@ -554,6 +555,9 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
                 <div style={{ fontSize: '0.82rem', color: 'var(--t-muted)', padding: '0.4rem 0' }}>{asiento}</div>
               </Field>
             </div>
+
+            {/* 212 (D10): si la factura ya tiene notas de crédito, el total a pagar. Solo aviso: no cambia el monto */}
+            {tipo === 'factura' && <AvisoNotasFe clave={doc.clave_fe ?? ex?.clave_fe} />}
 
             {revisar && (
               <div style={{ marginTop: '0.75rem', padding: '0.7rem 0.85rem', borderRadius: 4, background: 'rgba(194,59,34,.08)', border: '1px solid #c23b22' }}>

@@ -65,6 +65,69 @@ export function deshacerPagoGrupo(movimientoId: string, nota: string | null = nu
   return rpc('fe_pago_grupo_deshacer', { p_movimiento: movimientoId, p_nota: nota }, 'No se pudo deshacer.', resultadoDe)
 }
 
+// ── Mig 212: notas de crédito / débito por referencia ──────────────────────────────────────────────────────────────
+export type DecisionNota = 'unir' | 'sin_factura' | 'efecto'
+export type EfectoAMano = 'devolucion' | 'ajuste_precio' | 'anula' | 'sin_efecto'
+
+/** Owner y contador (D8): unir la nota a una factura, «No tenemos esa factura», «¿Qué corrige?» o «Ya lo descontaron». */
+export function decidirNota(notaId: string, decision: DecisionNota, opciones: { factura?: string | null; efecto?: EfectoAMano | null;
+                            texto: string; descontado?: boolean }) {
+  return rpc('fe_nota_decidir', { p_nota: notaId, p_decision: decision, p_factura: opciones.factura ?? null, p_efecto: opciones.efecto ?? null,
+                                  p_texto: opciones.texto, p_descontado: opciones.descontado ?? false },
+             'No se pudo guardar la decisión sobre la nota.', resultadoDe)
+}
+
+export function deshacerNota(notaId: string, texto: string) {
+  return rpc('fe_nota_deshacer', { p_nota: notaId, p_texto: texto }, 'No se pudo deshacer.', resultadoDe)
+}
+
+export interface SaldoAFavor {
+  factura_id: string
+  location_id: string | null
+  emisor_nombre: string | null
+  consecutivo: string | null
+  clave_fin: string | null
+  moneda: string
+  saldo: number
+  /** la nota más nueva que lo genera (para «Ya lo descontaron») */
+  nota_id: string | null
+  nota_clave_fin: string | null
+}
+const t = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null)
+export function leerSaldos(raw: unknown): SaldoAFavor[] {
+  const r = resultadoDe(raw)
+  return (Array.isArray(r.saldos) ? r.saldos : []).map((x): SaldoAFavor | null => {
+    const o = resultadoDe(x)
+    const id = t(o.factura_id)
+    const saldo = Number(o.saldo)
+    if (!id || !Number.isFinite(saldo) || saldo <= 0) return null
+    const notas = (Array.isArray(o.notas) ? o.notas : []).map(resultadoDe)
+      .filter(n => n.tipo === 'nota_credito' && n.descontado !== true)
+    const ultima = notas[notas.length - 1]
+    return { factura_id: id, location_id: t(o.location_id), emisor_nombre: t(o.emisor_nombre), consecutivo: t(o.consecutivo),
+             clave_fin: t(o.clave_fin), moneda: t(o.moneda) ?? 'CRC', saldo, nota_id: ultima ? t(ultima.id) : null,
+             nota_clave_fin: ultima ? t(ultima.clave_fin) : null }
+  }).filter((x): x is SaldoAFavor => x !== null)
+}
+/** «El proveedor te debe…»: facturas pagadas cuyas NC llegaron después (solo lectura; no toca Caja). */
+export function getSaldosAFavor(local: string | null = null): Promise<Resultado<SaldoAFavor[]>> {
+  return rpc('fe_saldos_a_favor', { p_local: local }, 'No se pudieron leer los saldos a favor.', leerSaldos)
+}
+
+export interface AvisoNotas { moneda: string; total: number; esperado: number; notas_credito: number; notas_debito: number; anulada: boolean }
+export function leerAvisoNotas(raw: unknown): AvisoNotas | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Record<string, unknown>
+  const total = Number(o.total), esperado = Number(o.esperado)
+  if (!Number.isFinite(total) || !Number.isFinite(esperado)) return null
+  return { moneda: t(o.moneda) ?? 'CRC', total, esperado, notas_credito: Number(o.notas_credito) || 0,
+           notas_debito: Number(o.notas_debito) || 0, anulada: o.anulada === true }
+}
+/** D10: aviso de la Bandeja (cualquier rol con el local; también el cajero). Solo lectura: no cambia el monto. */
+export function getAvisoNotas(clave: string): Promise<Resultado<AvisoNotas | null>> {
+  return rpc('fe_factura_notas_aviso', { p_clave: clave }, 'No se pudo leer si la factura tiene notas.', leerAvisoNotas)
+}
+
 // ── Lo que corrige el owner (tablas con RLS: solo el owner escribe; quién y cuándo lo pone la base) ──────────────────
 export interface ConfigCompras {
   supplier_id: string

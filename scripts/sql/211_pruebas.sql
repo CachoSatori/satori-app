@@ -42,16 +42,19 @@ create temp table _c211 on commit drop as
 select '00000000-0000-4000-8211-0000000000b1'::uuid as owner_id,
        '00000000-0000-4000-8211-0000000000d1'::uuid as contador,
        '00000000-0000-4000-8211-0000000000a1'::uuid as mgr,
-       '00000000-0000-4000-8211-0000000000e2'::uuid as cajero;
+       '00000000-0000-4000-8211-0000000000e2'::uuid as cajero,
+       '00000000-0000-4000-8211-0000000000a2'::uuid as mgr0,   -- ronda 2: manager SIN local
+       '00000000-0000-4000-8211-0000000000a3'::uuid as mgrb;   -- ronda 2: manager del local b
 grant select on _c211 to public;
 insert into public.locations (id, name, is_active) values ('prueba-211a', 'Local de prueba 211a', false),
   ('prueba-211b', 'Local de prueba 211b', false) on conflict (id) do nothing;
 insert into auth.users (id, raw_user_meta_data)
-select x, '{"full_name":"Ficticio 211"}'::jsonb from _c211 c, unnest(array[c.owner_id, c.contador, c.mgr, c.cajero]) x;
+select x, '{"full_name":"Ficticio 211"}'::jsonb from _c211 c, unnest(array[c.owner_id, c.contador, c.mgr, c.cajero, c.mgr0, c.mgrb]) x;
 update public.profiles p set role = r.rol::public.user_role, is_active = true
-  from _c211 c, (values (1, 'owner'), (2, 'contador'), (3, 'manager'), (4, 'cajero')) r(i, rol)
- where p.id = (array[c.owner_id, c.contador, c.mgr, c.cajero])[r.i];
+  from _c211 c, (values (1, 'owner'), (2, 'contador'), (3, 'manager'), (4, 'cajero'), (5, 'manager'), (6, 'manager')) r(i, rol)
+ where p.id = (array[c.owner_id, c.contador, c.mgr, c.cajero, c.mgr0, c.mgrb])[r.i];
 insert into public.profile_locations (profile_id, location_id) select mgr, 'prueba-211a' from _c211;
+insert into public.profile_locations (profile_id, location_id) select mgrb, 'prueba-211b' from _c211;
 
 -- ── utilidades ─────────────────────────────────────────────────────────────────────────────────────────────────────
 create function pg_temp.id(k text) returns uuid language sql as $$ select id from _id211 where _id211.k = $1 $$;
@@ -93,6 +96,16 @@ begin
   insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id)
   select c.owner_id, 'egreso_mercaderia', monto, 'Prueba 211 ' || k, 'pendiente', loc, pg_temp.id(sup)   -- status TEXT (R38)
     from _c211 c returning id into i;
+  insert into _id211 values (k, i);
+  return i;
+end $$;
+-- ronda 2: egreso de Caja SIN proveedor ni foto, con su fecha (created_at)
+create function pg_temp.egr(k text, loc text, monto numeric, cuando timestamptz, tipo text default 'egreso_operativo',
+                            estado text default 'aprobado') returns uuid language plpgsql as $$
+declare i uuid;
+begin
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, created_at)
+  select c.owner_id, tipo::public.movement_type, monto, 'Prueba 211 egreso ' || k, estado, loc, cuando from _c211 c returning id into i;
   insert into _id211 values (k, i);
   return i;
 end $$;
@@ -170,8 +183,8 @@ grant execute on all functions in schema pg_temp to public;
 -- Emisores: 1 agua · 2 electricidad · 3 internet · 4 técnico de refrigeración · 5 distribuidora · 6..12 fotos ↔ históricas
 -- · 13 restaurante (división 63) · 14 proveedor «no emite FE»
 update public.fe_ajustes set corte_historico = pg_temp.t();
-insert into public.suppliers (name) select 'Proveedor de prueba 211-' || n from generate_series(1, 14) n;
-insert into _id211 select 'sup' || n, s.id from generate_series(1, 14) n join public.suppliers s on s.name = 'Proveedor de prueba 211-' || n;
+insert into public.suppliers (name) select 'Proveedor de prueba 211-' || n from generate_series(1, 15) n;
+insert into _id211 select 'sup' || n, s.id from generate_series(1, 15) n join public.suppliers s on s.name = 'Proveedor de prueba 211-' || n;
 insert into public.proveedor_compras_config (supplier_id, location_id, emite_fe) select pg_temp.id('sup14'), 'prueba-211a', false;
 insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol)
 select 'prueba-211a', 'Producto de prueba 211-' || n, 'ud', 'cocina', 'alimentos', 'alimentos', c.owner_id, 'owner'
@@ -415,6 +428,114 @@ select pg_temp.ok('S15 la FE de servicio histórica no aparece en el cruce y sí
              where x ->> 'origen' = 'emisor' and x ->> 'cuenta' = 'servicios') = 12000 + 11000 + 13000 + 30000, pg_temp.a('S14'));
 select pg_temp.como('S14x', c.owner_id, 'select public.fe_gastos_por_cuenta(null, current_date, current_date - 1)::text') from _c211 c;
 select pg_temp.ok('S14c período inválido → 22023', pg_temp.a('S14x') like 'ERR 22023%', pg_temp.a('S14x'));
+-- ═══ P. Permisos que muerden (ronda 2, hallazgo 1 del verificador) ═══════════════════════════════════════════════════
+-- manager del local a (mgr), manager SIN local (mgr0) y manager del local b (mgrb)
+select pg_temp.como('P1', c.mgr, format('select public.fe_emisor_servicio_deshacer(%L, %L)::text',
+       (select id from public.fe_emisor_servicio where cedula = pg_temp.ced(1) and location_id = 'prueba-211a' and vigente), 'Lo deshace el manager')) from _c211 c;
+select pg_temp.ok('P1 el manager (aun de ese local) NO deshace una decisión: 42501 y la decisión sigue vigente',
+       pg_temp.a('P1') like 'ERR 42501%'
+       and (select count(*) from public.fe_emisor_servicio where cedula = pg_temp.ced(1) and location_id = 'prueba-211a' and vigente) = 1,
+       pg_temp.a('P1'));
+select pg_temp.como('P2o', c.owner_id, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+select pg_temp.como('P2a', c.mgr, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+select pg_temp.como('P2b', c.mgrb, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+select pg_temp.como('P2z', c.mgr0, format('select public.fe_gastos_por_cuenta(null, %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+select pg_temp.ok('P2 gastos con local null: el manager ve SOLO su local (a ≠ total del owner; b = 9000 del agua de b); sin local, nada',
+       (pg_temp.j('P2a') ->> 'total_crc')::numeric = (pg_temp.j('S14') ->> 'total_crc')::numeric
+       and (pg_temp.j('P2b') ->> 'total_crc')::numeric = 9000
+       and (pg_temp.j('P2o') ->> 'total_crc')::numeric = (pg_temp.j('S14') ->> 'total_crc')::numeric + 9000
+       and (pg_temp.j('P2z') ->> 'total_crc')::numeric = 0 and jsonb_array_length(pg_temp.j('P2z') -> 'cuentas') = 0,
+       pg_temp.a('P2a') || ' | ' || pg_temp.a('P2b') || ' | ' || pg_temp.a('P2z'));
+select pg_temp.como('P2x', c.mgr0, format('select public.fe_gastos_por_cuenta(''prueba-211a'', %L, %L)::text', pg_temp.d(40), pg_temp.d(0))) from _c211 c;
+select pg_temp.como('P3z', c.mgr0, 'select public.fe_servicios(null)::text') from _c211 c;
+select pg_temp.como('P3b', c.mgrb, 'select public.fe_servicios(null)::text') from _c211 c;
+select pg_temp.ok('P3 manager sin local: gastos de un local → 42501 y fe_servicios vacío; el de b ve solo b',
+       pg_temp.a('P2x') like 'ERR 42501%' and jsonb_array_length(pg_temp.j('P3z') -> 'emisores') = 0
+       and jsonb_array_length(pg_temp.j('P3b') -> 'emisores') > 0
+       and (select bool_and(e ->> 'location_id' = 'prueba-211b') from jsonb_array_elements(pg_temp.j('P3b') -> 'emisores') e),
+       pg_temp.a('P2x') || ' | ' || pg_temp.a('P3z'));
+
+-- ═══ V. «¿Es este el pago?» — egresos de Caja parecidos a un servicio por banco (ronda 2, decisión del dueño 1-dic) ═══
+-- emisor 16 (seguridad): s16 20000 (T+5), s16b 7000 (T+6), s16c 20000 (T+15: a 10 días, no es «refacturación»)
+select pg_temp.fe('s16', 160, 16, 'prueba-211a', pg_temp.tt(5), 20000);  select pg_temp.lin('s16', 1, '8530000000000', 'Sp', 20000);
+select pg_temp.fe('s16b', 161, 16, 'prueba-211a', pg_temp.tt(6), 7000);  select pg_temp.lin('s16b', 1, '8530000000000', 'Sp', 7000);
+select pg_temp.fe('s16c', 162, 16, 'prueba-211a', pg_temp.tt(15), 20000); select pg_temp.lin('s16c', 1, '8530000000000', 'Sp', 20000);
+select pg_temp.egr('e16a', 'prueba-211a', 20000, pg_temp.tt(9));                                -- el pago (4 días después)
+select pg_temp.egr('e16c', 'prueba-211a', 7000, pg_temp.tt(8));                                 -- parecido a s16b
+select pg_temp.egr('x_fecha', 'prueba-211a', 20000, pg_temp.tt(-5));                            -- 10 días antes de s16: fuera
+select pg_temp.egr('x_monto', 'prueba-211a', 20500, pg_temp.tt(9));                             -- fuera del margen (₡200)
+select pg_temp.egr('x_local', 'prueba-211b', 20000, pg_temp.tt(9));                             -- otro local
+select pg_temp.egr('x_rech', 'prueba-211a', 20000, pg_temp.tt(9), 'egreso_operativo', 'rechazado');
+select pg_temp.egr('x_pers', 'prueba-211a', 20000, pg_temp.tt(9), 'egreso_personal');
+select pg_temp.egr('x_foto', 'prueba-211a', 20000, pg_temp.tt(8));                              -- tiene foto en la Bandeja
+select pg_temp.doc('dx_foto', 163, pg_temp.ced(99), 20000, pg_temp.tt(8), null, 'x_foto');
+select pg_temp.como('V1', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
+select pg_temp.ok('V1 sin confirmar el emisor (servicio por confirmar) no se buscan candidatos',
+       not exists (select 1 from jsonb_array_elements(pg_temp.j('V1') -> 'facturas') f where f ->> 'emisor_cedula' = pg_temp.ced(16)),
+       pg_temp.a('V1'));
+select pg_temp.confirmar('V2k', c.owner_id, 'prueba-211a', 16, true, 'banco', 'servicios') from _c211 c;
+select pg_temp.como('V2', c.owner_id, format('select public.fe_servicio_pago_candidatos(''prueba-211a'', %L)::text', pg_temp.ced(16))) from _c211 c;
+-- local b: el agua (emisor 1) confirmada por banco y un egreso del MISMO monto pero en el local a: no es candidato
+select pg_temp.confirmar('V2kb', c.owner_id, 'prueba-211b', 1, true, 'banco', 'servicios') from _c211 c;
+select pg_temp.egr('x_s13', 'prueba-211a', 9000, pg_temp.tt(12));
+select pg_temp.como('V2n', c.owner_id, 'select public.fe_servicio_pago_candidatos(null)::text') from _c211 c;
+create function pg_temp.cand(k text, comp text) returns text language sql as
+$$ select coalesce((select string_agg(x ->> 'movimiento', ',' order by x ->> 'movimiento') from jsonb_array_elements(f -> 'candidatos') x), '')
+     from jsonb_array_elements(pg_temp.j(k) -> 'facturas') f where f ->> 'id' = pg_temp.id(comp)::text $$;
+grant execute on function pg_temp.cand(text, text) to public;
+select pg_temp.ok('V2 confirmado por banco: s16 tiene UN candidato (el egreso parecido; no los de otra fecha, monto, local, rechazado, personal ni con foto) y s16b el suyo',
+       pg_temp.cand('V2', 's16') = pg_temp.id('e16a')::text and pg_temp.cand('V2', 's16b') = pg_temp.id('e16c')::text
+       and (select (f #>> '{candidatos,0,dias}')::int from jsonb_array_elements(pg_temp.j('V2') -> 'facturas') f where f ->> 'id' = pg_temp.id('s16')::text) = 4
+       -- todos los locales a la vez: cada factura solo con egresos de SU local
+       and pg_temp.cand('V2n', 's16') = pg_temp.id('e16a')::text and pg_temp.cand('V2n', 's13') is null,
+       pg_temp.a('V2'));
+select pg_temp.como('V3m', c.mgr, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) from _c211 c;
+select pg_temp.como('V3c', c.cajero, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) from _c211 c;
+select pg_temp.como('V3l', c.mgr, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
+select pg_temp.como('V3b', c.mgr, 'select public.fe_servicio_pago_candidatos(''prueba-211b'')::text') from _c211 c;
+select pg_temp.como('V3z', c.mgr0, 'select public.fe_servicio_pago_candidatos(null)::text') from _c211 c;
+select pg_temp.ok('V3 permisos: manager y cajero no deciden (42501, sin grupo); el manager ve los de su local, no los del otro (42501); sin local, nada',
+       pg_temp.a('V3m') like 'ERR 42501%' and pg_temp.a('V3c') like 'ERR 42501%'
+       and not exists (select 1 from public.fe_pago_grupos g where g.cash_movement_id = pg_temp.id('e16a'))
+       and pg_temp.cand('V3l', 's16') = pg_temp.id('e16a')::text and pg_temp.a('V3b') like 'ERR 42501%'
+       and jsonb_array_length(pg_temp.j('V3z') -> 'facturas') = 0
+       and pg_temp.anon(format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) like 'ERR%'
+       and pg_temp.anon('select public.fe_servicio_pago_candidatos(null)::text') like 'ERR%'
+       and pg_temp.anon('select count(*)::text from public.fe_servicio_pago_descartes') like 'ERR%',
+       pg_temp.a('V3m') || ' | ' || pg_temp.a('V3b'));
+select pg_temp.como('V4d', c.owner_id, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) from _c211 c;
+select pg_temp.leer('V4');
+select pg_temp.como('V4k', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
+select pg_temp.ok('V4 «Sí» → se une como pago por Caja (1 fila de fe_pago_grupos): s16 sigue sin recepción, pago_via grupo con ese egreso, y deja de ofrecerse',
+       pg_temp.j('V4d') ->> 'resultado' = 'unido'
+       and pg_temp.e('V4', 's16') = 'servicio_sin_recepcion' and pg_temp.cj('V4', 's16') ->> 'pago_via' = 'grupo'
+       and pg_temp.cj('V4', 's16') ->> 'pago_movimiento' = pg_temp.id('e16a')::text
+       and (select count(*) from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = pg_temp.id('e16a')) = 1
+       and pg_temp.cand('V4k', 's16') is null, pg_temp.a('V4d'));
+select pg_temp.ok('V6 el egreso ya unido no se ofrece para otra factura del mismo monto (s16c queda sin candidatos)',
+       pg_temp.cand('V4k', 's16c') is null and pg_temp.cand('V2', 's16c') = pg_temp.id('e16a')::text, pg_temp.a('V4k'));
+select pg_temp.como('V5d', c.contador, format('select public.fe_servicio_pago_decidir(%L, %L, false, %L)::text', pg_temp.id('s16b'), pg_temp.id('e16c'), 'Es un pago de otra cosa')) from _c211 c;
+select pg_temp.leer('V5');
+select pg_temp.como('V5k', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
+select pg_temp.ok('V5 «No» → s16b sigue por banco (servicio_sin_recepcion, pago_via banco), el descarte queda registrado y no se vuelve a ofrecer',
+       pg_temp.j('V5d') ->> 'resultado' = 'descartado'
+       and pg_temp.e('V5', 's16b') = 'servicio_sin_recepcion' and pg_temp.cj('V5', 's16b') ->> 'pago_via' = 'banco'
+       and (select count(*) from public.fe_servicio_pago_descartes x where x.comprobante_id = pg_temp.id('s16b') and x.cash_movement_id = pg_temp.id('e16c')
+              and x.rol = 'contador' and x.nota = 'Es un pago de otra cosa') = 1
+       and pg_temp.cand('V5k', 's16b') is null, pg_temp.a('V5d'));
+select pg_temp.como('V6a', c.owner_id, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16c'), pg_temp.id('e16a'))) from _c211 c;
+select pg_temp.como('V6b', c.owner_id, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) from _c211 c;
+select pg_temp.como('V6c', c.owner_id, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('x_monto'))) from _c211 c;
+select pg_temp.ok('V6b la base revalida: unir un egreso ya unido, repetir el «Sí» o un egreso fuera del margen → 22023 (sin filas nuevas)',
+       pg_temp.a('V6a') like 'ERR 22023%' and pg_temp.a('V6b') like 'ERR 22023%' and pg_temp.a('V6c') like 'ERR 22023%'
+       and (select count(*) from public.fe_pago_grupos g where g.cash_movement_id = pg_temp.id('e16a')) = 1,
+       pg_temp.a('V6a') || ' | ' || pg_temp.a('V6b') || ' | ' || pg_temp.a('V6c'));
+-- deshacer el grupo (función de la 207) → la factura vuelve a «por banco» y el egreso vuelve a ser candidato
+select pg_temp.como('V7d', c.owner_id, format('select public.fe_pago_grupo_deshacer(%L, %L)::text', pg_temp.id('e16a'), 'prueba')) from _c211 c;
+select pg_temp.como('V7', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
+select pg_temp.ok('V7 deshacer el pago agrupado (Caja) → s16 vuelve a ofrecer el egreso',
+       pg_temp.j('V7d') ->> 'resultado' = 'deshecho' and pg_temp.cand('V7', 's16') = pg_temp.id('e16a')::text, pg_temp.a('V7'));
+
 -- D5 y cascada
 select pg_temp.cola('D5');
 select pg_temp.confirmar('D5c', c.owner_id, 'prueba-211a', 13, true, 'banco', 'servicios') from _c211 c;
@@ -433,6 +554,12 @@ select pg_temp.ok('Kd cada grupo de la cola trae su clase (calculada con la unid
        (select bool_and(g ? 'clase' and g ? 'unidad_fe') from jsonb_array_elements(pg_temp.j('D5') -> 'grupos') g));
 
 -- ═══ H. Fotos ↔ FE históricas ═════════════════════════════════════════════════════════════════════════════════════
+-- H12 (ronda 2): UNA FE histórica (emisor 15) y DOS fotos sin clave que calzan (a 3 y a 5 días): 1 a 1
+select pg_temp.fe('h12', 120, 15, 'prueba-211a', pg_temp.tt(-2), 5500);  select pg_temp.lin('h12', 1, '2300000000000', 'Kg', 5500, 'H12');
+select pg_temp.mov('mh12a', 'sup15', 'prueba-211a', 5500);
+select pg_temp.doc('dh12a', 121, pg_temp.ced(15), 5500, pg_temp.tt(1), null, 'mh12a');
+select pg_temp.mov('mh12b', 'sup15', 'prueba-211a', 5500);
+select pg_temp.doc('dh12b', 122, pg_temp.ced(15), 5480, pg_temp.tt(3), null, 'mh12b');
 select pg_temp.leer('H');
 select pg_temp.ok('H1 foto anterior al corte con la clave de una FE histórica → fe_historica con su comprobante',
        pg_temp.re('H', 'dh1') = 'fe_historica' and pg_temp.rj('H', 'dh1') #>> '{historica,id}' = pg_temp.id('h1')::text
@@ -453,6 +580,10 @@ select pg_temp.ok('H5 dos FE históricas calzan con la misma foto → fe_histori
        pg_temp.re('H', 'dh5') = 'fe_historica' and (pg_temp.rj('H', 'dh5') ->> 'historicas_posibles')::int = 2
        and pg_temp.rj('H', 'dh5') -> 'historica' = 'null'::jsonb
        and pg_temp.foto_confirmar(c.owner_id, 'dh5', pg_temp.id('p4')) like 'ERR 22023%', pg_temp.rj('H', 'dh5')::text) from _c211 c;
+select pg_temp.ok('H12 dos fotos y UNA FE histórica → 1 a 1: la más cercana (3 días) queda fe_historica con esa FE; la otra sigue como estaba',
+       pg_temp.re('H', 'dh12a') = 'fe_historica' and pg_temp.rj('H', 'dh12a') #>> '{historica,id}' = pg_temp.id('h12')::text
+       and pg_temp.re('H', 'dh12b') = 'falta_fe_vencida' and (pg_temp.rj('H', 'dh12b') ->> 'historicas_posibles')::int = 0,
+       pg_temp.re('H', 'dh12a') || ' ' || pg_temp.re('H', 'dh12b'));
 select pg_temp.ok('H8 foto anterior al corte sin candidata → anterior_al_corte (D7)', pg_temp.re('H', 'dh8') = 'anterior_al_corte', pg_temp.re('H', 'dh8'));
 select pg_temp.ok('H9 foto de proveedor «no emite FE» sin candidata → recibo_sin_fe, igual que hoy', pg_temp.re('H', 'dh9') = 'recibo_sin_fe', pg_temp.re('H', 'dh9'));
 select pg_temp.ok('H10 FE histórica rechazada por Hacienda no es candidata', pg_temp.re('H', 'dh10') = 'falta_fe_vencida', pg_temp.re('H', 'dh10'));
@@ -513,7 +644,9 @@ select pg_temp.ok('92 la vuelta atrás deja los tres cuerpos de la 209/210 (md5)
        and to_regprocedure('public.fe_gastos_por_cuenta(text,date,date)') is null
        and to_regprocedure('public.fe_emisor_servicio_confirmar(text,text,boolean,text,text,text)') is null
        and to_regprocedure('public.fe_emisor_servicio_deshacer(uuid,text)') is null
-       and to_regclass('public.fe_emisor_servicio') is not null);
+       and to_regprocedure('public.fe_servicio_pago_candidatos(text,text)') is null
+       and to_regprocedure('public.fe_servicio_pago_decidir(uuid,uuid,boolean,text)') is null
+       and to_regclass('public.fe_emisor_servicio') is not null and to_regclass('public.fe_servicio_pago_descartes') is not null);
 select pg_temp.ok('92b con la base vieja, la foto H6 sigue en su movimiento (los movimientos fe_historica vuelven a vigente)',
        not exists (select 1 from public.inv_movimientos m where m.estado = 'reemplazado' and m.motivo_estado = 'fe_historica'));
 -- 91: la guarda md5 (sobre la base vieja que dejó la vuelta atrás)

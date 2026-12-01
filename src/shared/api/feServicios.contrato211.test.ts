@@ -130,7 +130,9 @@ describe('mig 211 — precedencias y arreglos', () => {
 
 describe('mig 211 — permisos y lo que llama la app', () => {
   const NUEVAS = ['fe_emisor_servicio_confirmar(text, text, boolean, text, text, text)', 'fe_emisor_servicio_deshacer(uuid, text)',
-    'fe_servicios(text)', 'fe_gastos_por_cuenta(text, date, date)']
+    'fe_servicios(text)', 'fe_gastos_por_cuenta(text, date, date)',
+    // ronda 2: «¿Es este el pago?» (riesgo §11.1)
+    'fe_servicio_pago_candidatos(text, text)', 'fe_servicio_pago_decidir(uuid, uuid, boolean, text)']
   it('funciones nuevas: security definer + search_path, revoke de public/anon/authenticated y grant solo a authenticated', () => {
     for (const f of NUEVAS) {
       const nombre = f.slice(0, f.indexOf('('))
@@ -141,13 +143,16 @@ describe('mig 211 — permisos y lo que llama la app', () => {
       expect(sql).toContain(`revoke all on function public.${f} from public, anon, authenticated;`)
       expect(sql).toContain(`grant execute on function public.${f} to authenticated;`)
     }
-    // confirmar y deshacer: solo owner y contador (D2)
-    expect(sql.match(/if v_rol is null or v_rol not in \('owner', 'contador'\) then/g)).toHaveLength(2)
+    // confirmar, deshacer y decidir el pago: solo owner y contador (D2)
+    expect(sql.match(/if v_rol is null or v_rol not in \('owner', 'contador'\) then/g)).toHaveLength(3)
     // la tabla: RLS y sin escritura por la API
     expect(sql).toContain('alter table public.fe_emisor_servicio enable row level security;')
     expect(sql).toContain('revoke all on table public.fe_emisor_servicio from public, anon, authenticated;')
     expect(sql).toContain('grant select on table public.fe_emisor_servicio to authenticated;')
     expect(sql).not.toMatch(/grant (insert|update|delete)[^;]*fe_emisor_servicio/)
+    expect(sql).toContain('alter table public.fe_servicio_pago_descartes enable row level security;')
+    expect(sql).toContain('revoke all on table public.fe_servicio_pago_descartes from public, anon, authenticated;')
+    expect(sql).not.toMatch(/grant (insert|update|delete)[^;]*fe_servicio_pago_descartes/)
   })
   it('cada rpc y cada parámetro que llama la app existen en la 211', () => {
     const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)]

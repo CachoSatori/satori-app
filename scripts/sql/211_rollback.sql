@@ -1,7 +1,10 @@
 -- 211_rollback · vuelta atrás de la migración 211 (servicios, clasificador, fotos ↔ FE históricas). UNA transacción.
 -- Vuelve fe_conciliacion e inv_cola al cuerpo de la 209 y inv_compras_sincronizar al de la 210, LETRA POR LETRA (lo
--- cuida src/shared/api/feServicios.contrato211.test.ts), y borra las funciones nuevas. NO borra public.fe_emisor_servicio:
--- guarda decisiones de personas; queda sin uso (los cuerpos viejos no la leen) y la 211 la reusa al reaplicar.
+-- cuida src/shared/api/feServicios.contrato211.test.ts), y borra las funciones nuevas. NO borra public.fe_emisor_servicio
+-- ni public.fe_servicio_pago_descartes: guardan decisiones de personas; quedan sin uso (los cuerpos viejos no las leen) y
+-- la 211 las reusa al reaplicar. Las filas de fe_pago_grupos que unió «Sí, es este pago» (nota «Servicio pagado por Caja
+-- (mig 211)») tampoco se borran: con la base vieja son un pago agrupado de UNA factura, válido (Caja → Pendientes lo ve
+-- y se deshace desde ahí).
 -- Lo que no vuelve solo: un movimiento de foto marcado «reemplazado» con motivo fe_historica vuelve a vigente (como
 -- fe_descruzada) para que la base vieja quede como la dejaba la 210.
 -- Si la 211 ya está en el ledger de prod, su .sql NO se borra de main (regla 10): se apaga con una migración nueva.
@@ -10,6 +13,8 @@ begin;
 update public.inv_movimientos m set estado = 'vigente', motivo_estado = 'fe_descruzada', estado_por = auth.uid(), estado_en = now()
  where m.origen = 'foto' and m.estado = 'reemplazado' and m.motivo_estado = 'fe_historica';
 
+drop function if exists public.fe_servicio_pago_decidir(uuid, uuid, boolean, text);
+drop function if exists public.fe_servicio_pago_candidatos(text, text);
 drop function if exists public.fe_gastos_por_cuenta(text, date, date);
 drop function if exists public.fe_servicios(text);
 drop function if exists public.fe_emisor_servicio_deshacer(uuid, text);

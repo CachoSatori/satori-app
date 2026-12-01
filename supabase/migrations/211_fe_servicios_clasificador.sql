@@ -44,13 +44,15 @@ begin
       raise exception '211: falta % (migraciones 199/207/208/209)', o;
     end if;
   end loop;
-  -- la TABLA fe_emisor_servicio puede existir: la vuelta atrás la conserva (guarda decisiones de personas) y se reusa
+  -- las TABLAS fe_emisor_servicio y fe_servicio_pago_descartes pueden existir: la vuelta atrás la conserva (guarda decisiones de personas) y se reusa
   -- al reaplicar; las funciones no
   if to_regprocedure('public.fe_clase_linea(text,text)') is not null
      or to_regprocedure('public.fe_emisor_servicio_confirmar(text,text,boolean,text,text,text)') is not null
      or to_regprocedure('public.fe_emisor_servicio_deshacer(uuid,text)') is not null
      or to_regprocedure('public.fe_servicios(text)') is not null
-     or to_regprocedure('public.fe_gastos_por_cuenta(text,date,date)') is not null then
+     or to_regprocedure('public.fe_gastos_por_cuenta(text,date,date)') is not null
+     or to_regprocedure('public.fe_servicio_pago_candidatos(text,text)') is not null
+     or to_regprocedure('public.fe_servicio_pago_decidir(uuid,uuid,boolean,text)') is not null then
     raise exception '211: fe_clase_linea / funciones de la 211 ya existen: se para sin tocar nada';
   end if;
   if to_regclass('public.fe_emisor_servicio') is not null
@@ -58,6 +60,11 @@ begin
            and column_name in ('id', 'location_id', 'cedula', 'es_servicio', 'pago', 'cuenta_pl', 'nota', 'por', 'rol', 'en',
                                'vigente', 'reemplazada_por', 'reemplazada_en', 'nota_baja')) <> 14 then
     raise exception '211: public.fe_emisor_servicio existe con otra forma: se para sin tocar nada';
+  end if;
+  if to_regclass('public.fe_servicio_pago_descartes') is not null
+     and (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'fe_servicio_pago_descartes'
+           and column_name in ('id', 'comprobante_id', 'cash_movement_id', 'location_id', 'por', 'rol', 'en', 'nota')) <> 8 then
+    raise exception '211: public.fe_servicio_pago_descartes existe con otra forma: se para sin tocar nada';
   end if;
   -- R13: reemplaza estas tres; si su cuerpo vivo no es el de la 209 / 210, se para sin tocar nada
   for o, h in select x.f, x.h from (values
@@ -381,6 +388,153 @@ end;
 $function$;
 revoke all on function public.fe_gastos_por_cuenta(text, date, date) from public, anon, authenticated;
 grant execute on function public.fe_gastos_por_cuenta(text, date, date) to authenticated;
+
+-- ── 6b. ¿Este egreso de Caja es el pago? (riesgo §11.1, decisión del dueño 1-dic: «aviso con candidatos») ──────────
+-- Un servicio confirmado «por banco» que en realidad se pagó desde Caja contaría dos veces en el P&L (la FE y el egreso).
+-- Al confirmar, la pantalla muestra, por cada factura «Servicio · sin recepción» (pago por banco, sin pago unido), los
+-- egresos de Caja parecidos: mismo local, egreso de mercadería u operativo no rechazado, SIN foto de la Bandeja, no unido
+-- a otra factura (fe_pago_grupos) ni descartado para esa factura, monto dentro del margen del cruce (el de la 207: 1 % o
+-- ₡100, o el del proveedor) en la moneda de la factura, y registrado entre 7 días antes y 30 días después de la emisión
+-- (medido en prod el 1-dic, solo agregados: con ese margen y esa ventana, 7 pares en 68 facturas de servicio y ninguno
+-- con más de un candidato; ver PASE-211 §3). «Sí» lo une como pago por Caja (una fila de fe_pago_grupos: D6);
+-- «No» deja el servicio por banco y el candidato descartado (no se vuelve a ofrecer para esa factura).
+create table if not exists public.fe_servicio_pago_descartes (   -- «if not exists»: la vuelta atrás la conserva
+  id               uuid        primary key default gen_random_uuid(),
+  comprobante_id   uuid        not null references public.fe_comprobantes (id),
+  cash_movement_id uuid        not null references public.cash_movements (id) on delete cascade,
+  location_id      text        not null references public.locations (id),
+  por              uuid        not null,
+  rol              text        not null,
+  en               timestamptz not null default now(),
+  nota             text        check (nota is null or length(nota) <= 500),
+  constraint fe_servicio_pago_descartes_uq unique (comprobante_id, cash_movement_id)
+);
+comment on table public.fe_servicio_pago_descartes is
+  'Mig 211 (ronda 2). Egresos de Caja que owner o contador dijeron que NO son el pago de una factura de servicio confirmada por banco. Registro: la escribe SOLO fe_servicio_pago_decidir.';
+alter table public.fe_servicio_pago_descartes enable row level security;
+drop policy if exists fe_servicio_pago_descartes_leer on public.fe_servicio_pago_descartes;
+create policy fe_servicio_pago_descartes_leer on public.fe_servicio_pago_descartes
+  for select to authenticated
+  using ((select public.get_my_role()) in ('owner', 'contador')
+         or ((select public.get_my_role()) = 'manager' and public.puede_ver_local(location_id)));
+revoke all on table public.fe_servicio_pago_descartes from public, anon, authenticated;
+grant select on table public.fe_servicio_pago_descartes to authenticated;
+
+-- → { rol, facturas: [ { id, location_id, emisor_cedula, emisor_nombre, consecutivo, fecha_emision, moneda, total, esperado,
+--                        candidatos: [ { movimiento, fecha, monto, diferencia, dias, tipo, proveedor, descripcion } ] } ] }
+-- Solo las facturas con al menos un candidato. Owner y contador: todos los locales; manager: el suyo (solo ve).
+create function public.fe_servicio_pago_candidatos(p_local text default null, p_cedula text default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_rol  text := public._fe_rol_compras();
+  v_conc jsonb;
+  v_res  jsonb;
+begin
+  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
+    raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
+  end if;
+  -- la verdad del estado y del pago es la del cruce (la misma que ve la pantalla)
+  v_conc := public.fe_conciliacion(p_local, 400);
+  with fac as materialized (
+    select (c ->> 'id')::uuid as id, c ->> 'location_id' as loc, c ->> 'emisor_cedula' as ced, c ->> 'emisor_nombre' as nombre,
+           c ->> 'consecutivo' as consecutivo, (c ->> 'fecha_emision')::date as f_em, c ->> 'moneda' as moneda,
+           (c ->> 'total')::numeric as total, (c ->> 'esperado')::numeric as esperado, (c ->> 'margen')::numeric as margen
+      from jsonb_array_elements(coalesce(v_conc -> 'comprobantes', '[]'::jsonb)) c
+     where c ->> 'estado' = 'servicio_sin_recepcion' and c ->> 'pago_via' = 'banco'
+       and (p_cedula is null or c ->> 'emisor_cedula' = btrim(p_cedula))
+  ), eg as materialized (
+    select m.id, m.location_id as loc, m.movement_type::text as movement_type, m.amount_crc, m.amount_usd, s.name as supplier_name,
+           m.description, (m.created_at at time zone 'America/Costa_Rica')::date as f
+      from public.cash_movements m
+      left join public.suppliers s on s.id = m.supplier_id
+     where m.movement_type::text in ('egreso_mercaderia', 'egreso_operativo') and m.status is distinct from 'rechazado'
+       and m.location_id in (select fac.loc from fac)
+       and not exists (select 1 from public.documents d where d.linked_movement_id = m.id)
+       and not exists (select 1 from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = m.id)
+  ), par as (
+    select fac.id as fid, eg.id as mid, eg.f, eg.movement_type, eg.supplier_name, eg.description,
+           abs(case when fac.moneda = 'USD' then eg.amount_usd else eg.amount_crc end) as monto,
+           abs(case when fac.moneda = 'USD' then eg.amount_usd else eg.amount_crc end) - fac.esperado as dif,
+           eg.f - fac.f_em as dias
+      from fac
+      join eg on eg.loc = fac.loc
+             and eg.f between fac.f_em - 7 and fac.f_em + 30
+             and abs(abs(case when fac.moneda = 'USD' then eg.amount_usd else eg.amount_crc end) - fac.esperado) <= fac.margen
+     where fac.moneda in ('CRC', 'USD')
+       and not exists (select 1 from public.fe_servicio_pago_descartes x where x.comprobante_id = fac.id and x.cash_movement_id = eg.id)
+  )
+  select jsonb_build_object('rol', v_rol, 'facturas', coalesce(jsonb_agg(jsonb_build_object(
+           'id', fac.id, 'location_id', fac.loc, 'emisor_cedula', fac.ced, 'emisor_nombre', fac.nombre, 'consecutivo', fac.consecutivo,
+           'fecha_emision', fac.f_em, 'moneda', fac.moneda, 'total', fac.total, 'esperado', fac.esperado,
+           'candidatos', (select jsonb_agg(jsonb_build_object('movimiento', p.mid, 'fecha', p.f, 'monto', p.monto, 'diferencia', p.dif,
+                                                              'dias', p.dias, 'tipo', p.movement_type, 'proveedor', p.supplier_name,
+                                                              'descripcion', left(p.description, 80))
+                                           order by abs(p.dif), abs(p.dias), p.mid)
+                            from par p where p.fid = fac.id))
+           order by fac.f_em desc, fac.id), '[]'::jsonb))
+    into v_res
+    from fac
+   where exists (select 1 from par p where p.fid = fac.id);
+  return v_res;
+end;
+$function$;
+revoke all on function public.fe_servicio_pago_candidatos(text, text) from public, anon, authenticated;
+grant execute on function public.fe_servicio_pago_candidatos(text, text) to authenticated;
+
+-- «¿Es este el pago?» → Sí: se une como pago por Caja (fe_pago_grupos, una factura) · No: queda descartado. Owner y contador.
+create function public.fe_servicio_pago_decidir(p_comprobante uuid, p_movimiento uuid, p_es_el_pago boolean,
+                                                p_nota text default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid  uuid := auth.uid();
+  v_rol  text := public._fe_rol_compras();
+  v_nota text := nullif(btrim(coalesce(p_nota, '')), '');
+  v_loc  text;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Lo decide el dueño o el contador' using errcode = '42501';
+  end if;
+  if p_comprobante is null or p_movimiento is null or p_es_el_pago is null then
+    raise exception 'Falta la factura, el egreso o la respuesta' using errcode = '22023';
+  end if;
+  if v_nota is not null and length(v_nota) > 500 then
+    raise exception 'La nota es muy larga (máximo 500)' using errcode = '22023';
+  end if;
+  -- mismo candado que fe_pago_grupo_confirmar (207): nadie une el mismo egreso dos veces a la vez
+  perform pg_advisory_xact_lock(hashtextextended('fe-pago:' || p_movimiento::text, 207));
+  select c.location_id into v_loc from public.fe_comprobantes_pl c where c.id = p_comprobante;
+  if v_loc is null then
+    raise exception 'Esa factura no existe o no cuenta' using errcode = '22023';
+  end if;
+  -- tiene que seguir siendo candidato (misma regla que ve la pantalla): estado, pago, margen, ventana, sin foto, libre
+  if not exists (select 1 from jsonb_array_elements(public.fe_servicio_pago_candidatos(v_loc, null) -> 'facturas') f
+                  cross join lateral jsonb_array_elements(f -> 'candidatos') k
+                  where (f ->> 'id')::uuid = p_comprobante and (k ->> 'movimiento')::uuid = p_movimiento) then
+    raise exception 'Ese egreso ya no es candidato de esa factura (ya se unió, se descartó o cambió)' using errcode = '22023';
+  end if;
+  if p_es_el_pago then
+    insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, nota)
+    values (p_movimiento, p_comprobante, v_loc, v_uid, v_rol, coalesce(v_nota, 'Servicio pagado por Caja (mig 211)'));
+    return jsonb_build_object('resultado', 'unido', 'comprobante', p_comprobante, 'movimiento', p_movimiento);
+  end if;
+  insert into public.fe_servicio_pago_descartes (comprobante_id, cash_movement_id, location_id, por, rol, nota)
+  values (p_comprobante, p_movimiento, v_loc, v_uid, v_rol, v_nota)
+  on conflict on constraint fe_servicio_pago_descartes_uq do nothing;
+  return jsonb_build_object('resultado', 'descartado', 'comprobante', p_comprobante, 'movimiento', p_movimiento);
+end;
+$function$;
+revoke all on function public.fe_servicio_pago_decidir(uuid, uuid, boolean, text) from public, anon, authenticated;
+grant execute on function public.fe_servicio_pago_decidir(uuid, uuid, boolean, text) to authenticated;
 
 -- ── 7. fe_conciliacion: cuerpo de la 209 + los cambios marcados «211» (servicios y fotos ↔ FE históricas) ──────────
 create or replace function public.fe_conciliacion(p_location_id text default null, p_dias integer default 120)
@@ -756,12 +910,13 @@ begin
   ),
   -- regla 1: misma clave · regla 2 (foto sin clave): misma cédula, mismo local (o foto sin local), misma moneda, total
   -- dentro del margen de la 207 (el del proveedor, si tiene) y fecha de la foto a 7 días o menos de la emisión (D10)
-  hm as (
-    select r.document_id, r.idx, h.id as hid
+  hm0 as (
+    select r.document_id, r.idx, h.id as hid, 0 as regla, abs(r.f_rec - h.f_em) as dist,
+           abs(coalesce(r.total, 0) - coalesce(h.total, 0)) as dif, r.created_at
       from rec r join hc h on h.clave = r.clave
      where r.cid is null and not r.en_revision
-    union
-    select r.document_id, r.idx, h.id
+    union all
+    select r.document_id, r.idx, h.id, 1, abs(r.f_rec - h.f_em), abs(r.total - (coalesce(h.total, 0) + coalesce(hn.aj, 0))), r.created_at
       from rec r
       join hc h on r.clave is null and h.ced = r.cedula and h.moneda = r.moneda
       left join hn on hn.ref_clave = h.clave and hn.moneda = h.moneda
@@ -772,6 +927,13 @@ begin
        and abs(r.total - (coalesce(h.total, 0) + coalesce(hn.aj, 0)))
            <= greatest(abs(coalesce(h.total, 0)) * coalesce(g.margen_pct, 1) / 100,
                        coalesce(g.margen_min, case when h.moneda = 'CRC' then 100 else 1 end))
+  ),
+  -- 211 (ronda 2): 1 a 1 — cada FE histórica se queda con UNA foto: la de su clave; si no, la más cercana en fecha y
+  -- después en monto (desempate: la foto más vieja). Las otras fotos que calzaban con esa FE siguen como estaban
+  hm as (
+    select distinct on (hm0.hid) hm0.document_id, hm0.idx, hm0.hid
+      from hm0
+     order by hm0.hid, hm0.regla, hm0.dist, hm0.dif, hm0.created_at, hm0.document_id, hm0.idx
   ),
   hfoto as (select hm.hid, count(*) as n from hm group by hm.hid),
   -- por foto: cuántas históricas posibles y, si es UNA y esa FE tiene UNA sola foto, cuál es (no se elige a mano)

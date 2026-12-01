@@ -1,4 +1,5 @@
-// Mig 210 — rendimiento de inv_compras_sincronizar (lo llama inv_linea_resolver). Lee la migración y frena:
+// Mig 210 — rendimiento de inv_compras_sincronizar (lo llama inv_linea_resolver) e inv_avisos_precio (ronda 2).
+// Lee la migración y frena:
 //   · que la 210 reemplace la función desde otra versión (R13: la guarda tiene el md5 de la 208, medido en prod y
 //     staging el 30-nov) o que la vuelta atrás no deje el cuerpo de la 208 tal cual;
 //   · que el cuerpo nuevo cambie algo FUERA de los dos bloques marcados «210» (el resto, letra por letra);
@@ -18,6 +19,7 @@ const sinComentarios = (s: string) => s.replace(/--.*$/gm, '')
 const plano = (s: string) => s.replace(/\s+/g, ' ')
 const md5 = (s: string) => createHash('md5').update(s.replace(/\s/g, '')).digest('hex')
 const MD5_208 = '6ca4ff661d71ce34ab0521a180b20783'
+const MD5_AVISOS_208 = '1d804c8448c4d97e3bb69ee4118e5db1'
 
 function cuerpos(texto: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -27,6 +29,10 @@ function cuerpos(texto: string): Record<string, string> {
 const c208 = cuerpos(sql208).inv_compras_sincronizar
 const c210 = cuerpos(sql).inv_compras_sincronizar
 const cRb = cuerpos(rollback).inv_compras_sincronizar
+const a208 = cuerpos(sql208).inv_avisos_precio
+const a210 = cuerpos(sql).inv_avisos_precio
+const aRb = cuerpos(rollback).inv_avisos_precio
+const sinLineasComentario = (t: string) => t.replace(/^\s*--.*\n/gm, '')
 
 // los dos bloques que cambia la 210: la consulta del bucle y el «fuera»
 const BUCLE = / {4}for r in\n[\s\S]*?\n {4}loop\n/
@@ -52,7 +58,6 @@ describe('mig 210 — guarda y vuelta atrás', () => {
 describe('mig 210 — el resto del cuerpo queda letra por letra', () => {
   it('fuera de los dos bloques marcados, el cuerpo de la 210 es el de la 208', () => {
     const sacar = (s: string) => s.replace(BUCLE, '<<BUCLE>>').replace(FUERA, '<<FUERA>>')
-    const sinLineasComentario = (t: string) => t.replace(/^\s*--.*\n/gm, '')
     expect(sinLineasComentario(sacar(c210))).toBe(sinLineasComentario(sacar(c208)))
   })
   it('la consulta del bucle devuelve las mismas columnas, con los mismos nombres, en el mismo orden de filas', () => {
@@ -81,10 +86,43 @@ describe('mig 210 — el resto del cuerpo queda letra por letra', () => {
   })
 })
 
-describe('mig 210 — no toca otra cosa', () => {
-  it('solo reemplaza inv_compras_sincronizar, con la misma firma, dueño y permisos', () => {
+describe('mig 210 ronda 2 — inv_avisos_precio: el permiso, una vez por local', () => {
+  it('guarda con el md5 de la 208 (prod = staging = repo) y vuelta atrás al cuerpo de la 208 tal cual', () => {
+    expect(md5(a208)).toBe(MD5_AVISOS_208)
+    expect(sql).toContain(`is distinct from '${MD5_AVISOS_208}' then`)
+    expect(sql).toContain("raise exception '210: public.inv_avisos_precio no es la de la 208 (md5 distinto): se para sin tocar nada'")
+    expect(aRb).toBe(a208)
+    expect(md5(a210)).not.toBe(MD5_AVISOS_208)
+  })
+  it('los locales permitidos se calculan UNA vez (arreglo) y el filtro por movimiento ya no llama a _fe_puede_local', () => {
+    expect(a210).toContain('  v_locs text[] := array(select l.id from public.locations l where public._fe_puede_local(l.id));\n')
+    expect(a210).toContain('       and x.location_id = any (v_locs)\n')
+    expect(a210).not.toContain('public._fe_puede_local(x.location_id)')
+    // la primera comprobación (owner/contador/manager del local; el resto 42501) no cambia
+    expect(plano(a210)).toContain("if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then raise exception 'Solo owner, contador y el manager de ese local ven costos' using errcode = '42501';")
+  })
+  it('fuera de esas dos líneas, el cuerpo es el de la 208 letra por letra', () => {
+    const sacar = (t: string) => t
+      .replace('  v_locs text[] := array(select l.id from public.locations l where public._fe_puede_local(l.id));\n', '')
+      .replace('       and x.location_id = any (v_locs)\n', '<<PERMISO>>')
+      .replace('       and public._fe_puede_local(x.location_id)\n', '<<PERMISO>>')
+    expect(sinLineasComentario(sacar(a210))).toBe(sinLineasComentario(sacar(a208)))
+  })
+  it('misma firma, stable, security definer, search_path y permisos', () => {
     const codigo = sinComentarios(sql)
-    expect(Object.keys(cuerpos(sql))).toEqual(['inv_compras_sincronizar'])
+    expect(codigo).toContain('create or replace function public.inv_avisos_precio(p_local text default null, p_umbral numeric default 8)\nreturns jsonb\nlanguage plpgsql\nstable\nsecurity definer\nset search_path = public, pg_temp')
+    expect(codigo).toContain('revoke all on function public.inv_avisos_precio(text, numeric) from public, anon, authenticated;')
+    expect(codigo).toContain('grant execute on function public.inv_avisos_precio(text, numeric) to authenticated;')
+  })
+})
+
+describe('mig 210 — no toca otra cosa', () => {
+  it('termina analizando inv_linea_producto (nunca analizada en prod: el plan creía que había 1 regla)', () => {
+    expect(sinComentarios(sql).trimEnd().endsWith('analyze public.inv_linea_producto;')).toBe(true)
+  })
+  it('solo reemplaza inv_compras_sincronizar e inv_avisos_precio, con la misma firma, dueño y permisos', () => {
+    const codigo = sinComentarios(sql)
+    expect(Object.keys(cuerpos(sql))).toEqual(['inv_compras_sincronizar', 'inv_avisos_precio'])
     expect(codigo).toContain('create or replace function public.inv_compras_sincronizar(p_local text default null)\nreturns jsonb\nlanguage plpgsql\nvolatile\nsecurity definer\nset search_path = public, pg_temp')
     expect(codigo).toContain('revoke all on function public.inv_compras_sincronizar(text) from public, anon, authenticated;')
     expect(codigo).toContain('grant execute on function public.inv_compras_sincronizar(text) to authenticated;')

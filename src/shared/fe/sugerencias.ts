@@ -13,7 +13,8 @@
  *    cuenta → mismo CABYS → nombre parecido / igual → producto nuevo ya llenado. Cada propuesta dice de dónde sale.
  * La base sigue siendo la autoridad: nada de acá escribe. Lo aceptado va por `inv_producto_crear` e `inv_linea_resolver`.
  */
-import { convertirLinea, UNIDADES, type ProductoCat, type Unidad } from './costos'
+import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
+import { contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
 const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
@@ -170,8 +171,8 @@ export const ORIGEN_TEXTO: Record<Origen, string> = {
 export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: string; categoria: string; cuenta: string }
 export type Propuesta =
   /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
-  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean }
-  | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean }
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion }
+  | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion }
   | { tipo: 'cuenta'; cuenta: string; origen: Origen }
   | { tipo: 'nada' }
 
@@ -179,7 +180,14 @@ export interface Contexto {
   productos: readonly ProductoCat[]
   reglas: readonly ReglaProducto[]
   reglasCuenta: readonly ReglaCuenta[]
+  /** factor desde la descripción: último costo ₡ por unidad base de cada producto (guarda ×3) y tipo de cambio de la factura */
+  ultimoDe?: ReadonlyMap<string, number | null>
+  tipoCambio?: number | null
 }
+/** Factor leído de la descripción (`contenidoDelDetalle`): qué se leyó, con qué confianza y por qué. Solo «alta» va en bloque. */
+export interface LeidoDescripcion { texto: string; confianza: Confianza; porque: string }
+/** El historial para la guarda ×3 de la confianza alta: último costo ₡ por unidad del producto y tipo de cambio. */
+export interface Historial { ultimo: number | null; tipoCambio: number | null }
 
 /** El más repetido; a igual cantidad, el primero en orden alfabético (desempate fijo, R06). */
 function masUsado(valores: readonly string[]): string | null {
@@ -190,19 +198,38 @@ function masUsado(valores: readonly string[]): string | null {
   return mejor
 }
 
-/** Factor sugerido para un producto de esa unidad: la tabla; si «Unid» a g o litro, el tamaño escrito en el nombre. */
-export function factorPara(l: LineaFe, unidadProducto: string): { factor: number | null; leidoDelNombre: boolean } {
+/**
+ * Factor sugerido para un producto de esa unidad: la tabla; con «Unid» (o una unidad que la tabla no conoce), lo que dice
+ * la DESCRIPCIÓN (`contenidoDelDetalle`: «50 lb», «330 ml 1X24», «6x1L») si la unidad del producto es compatible. La
+ * confianza alta además exige que el costo por unidad quede dentro de ×3 del último del producto (si lo hay). Si la
+ * descripción es ambigua, NO se propone (ni el 1 de D3): se pide, con el porqué.
+ */
+export function factorPara(l: LineaFe, unidadProducto: string, historial?: Historial): { factor: number | null; leidoDelNombre: boolean; leido?: LeidoDescripcion } {
   const f = factorUnidad(l.unidad, unidadProducto)
-  if (f !== null) return { factor: f, leidoDelNombre: false }
-  if (claveUnidad(l.unidad) === 'unid') {
-    const t = tamanoDelNombre(l.detalle, unidadProducto)
-    if (t !== null) return { factor: t, leidoDelNombre: true }
+  const k = claveUnidad(l.unidad)
+  if (f !== null && k !== 'unid') return { factor: f, leidoDelNombre: false }
+  if (k === 'unid' || (f === null && !esServicio(l.unidad))) {
+    const c = contenidoDelDetalle(l.detalle, l.unidad, l.unidad_comercial, l.cabys)
+    const fd = factorDesdeContenido(c, unidadProducto)
+    if (fd !== null) {
+      let { confianza, porque } = c
+      if (confianza === 'alta' && historial && historial.ultimo !== null && historial.ultimo > 0) {
+        const prev = vistaPrevia(l, fd, historial.tipoCambio)
+        if (prev?.costoCrc == null) { confianza = 'media'; porque = 'no se pudo comparar con el último costo del producto' }
+        else if (guardaFactor(prev.costoCrc, historial.ultimo) === 'a_confirmar') {
+          confianza = 'media'; porque = 'con este factor el costo se aleja más de 3 veces del último del producto'
+        }
+      }
+      return { factor: fd, leidoDelNombre: true, leido: { texto: textoLeido(c, fd, unidadProducto), confianza, porque } }
+    }
+    if (c.confianza === 'baja' && !c.sinContenido) return { factor: null, leidoDelNombre: false, leido: { texto: '', confianza: 'baja', porque: c.porque } }
   }
-  return { factor: null, leidoDelNombre: false }
+  return { factor: f, leidoDelNombre: false }
 }
-function aProducto(l: LineaFe, p: ProductoCat, origen: Origen): Propuesta {
-  const { factor, leidoDelNombre } = factorPara(l, p.unidad)
-  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}) }
+function aProducto(l: LineaFe, p: ProductoCat, origen: Origen, ctx?: Contexto): Propuesta {
+  const historial = ctx?.ultimoDe ? { ultimo: ctx.ultimoDe.get(p.id) ?? null, tipoCambio: ctx.tipoCambio ?? null } : undefined
+  const { factor, leidoDelNombre, leido } = factorPara(l, p.unidad, historial)
+  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) }
 }
 
 /** Producto nuevo ya llenado (§2.3): categoría, cuenta y área del proveedor; si no, por CABYS; si no, por tarifa (1 % → Alimentos). */
@@ -236,7 +263,7 @@ export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
   const cod = recortar(l.codigo)
   if (cod) {
     const p = unico(reglasLocal.filter(r => r.proveedor === l.proveedor && recortar(r.codigo_comercial) === cod).map(r => r.producto_id))
-    if (p) return aProducto(l, p, 'codigo')
+    if (p) return aProducto(l, p, 'codigo', ctx)
   }
   // 7 · unidad de servicio: la última cuenta usada con ese proveedor en el local
   if (esServicio(l.unidad)) {
@@ -249,20 +276,25 @@ export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
   if (cab) {
     const p = unico(reglasLocal.filter(r => recortar(r.cabys) === cab).map(r => r.producto_id))
     if (p) {
-      const prop = aProducto(l, p, 'cabys')
+      const prop = aProducto(l, p, 'cabys', ctx)
       return similitud(l.detalle, p.nombre) >= UMBRAL_CABYS_BLOQUE || prop.tipo !== 'producto' ? prop : { ...prop, soloUnoPorUno: true }
     }
   }
   // 5 · nombre: igual (normalizado) o un único candidato que coincide (todas sus palabras, cubriendo 2/3 del detalle)
   const nombre = limpiarNombre(l.detalle)
   const igual = propios.filter(p => normalizar(p.nombre) === normalizar(nombre))
-  if (igual.length === 1) return aProducto(l, igual[0], 'nombre')
+  if (igual.length === 1) return aProducto(l, igual[0], 'nombre', ctx)
   const sobre = propios.filter(p => coincideNombre(l.detalle, p.nombre))
-  if (sobre.length === 1) return aProducto(l, sobre[0], 'nombre')
+  if (sobre.length === 1) return aProducto(l, sobre[0], 'nombre', ctx)
   // 6 · producto nuevo ya llenado
   const nuevo = nuevoDesdeLinea(l, ctx)
-  const { factor, leidoDelNombre } = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false }
-  return { tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}) }
+  // «Arroz 50lb» por Unid: el producto nuevo va en g (o litro), no en ud; con multipack («1X24») sigue en ud
+  if (nuevo.unidad === 'ud') {
+    const c = contenidoDelDetalle(l.detalle, l.unidad, l.unidad_comercial, l.cabys)
+    if (c.factorPropuesto !== null && c.multipack === 1 && c.base !== 'ud') nuevo.unidad = c.base === 'g' ? 'g' : 'litro'
+  }
+  const { factor, leidoDelNombre, leido } = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false, leido: undefined }
+  return { tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) }
 }
 
 /** ¿Se puede aceptar tal como está? (producto + factor; nuevo con todo; cuenta elegida). */
@@ -283,4 +315,13 @@ export function vistaPrevia(l: LineaFe, factor: number | null, tipoCambio: numbe
   const c = convertirLinea(l.cantidad, sub, factor)
   if (!c) return null
   return { cantidad: c.cantidad, costoCrc: tipoCambio && tipoCambio > 0 ? Math.round(c.costoUnitario * tipoCambio * 1e6) / 1e6 : null }
+}
+
+/**
+ * Factor leído de la descripción con confianza media o baja: la línea queda «a confirmar» con este porqué y NUNCA entra
+ * en «Aceptar las N sugeridas» (se acepta en su línea). null si no aplica.
+ */
+export function aConfirmarPorDescripcion(p: Propuesta): string | null {
+  if ((p.tipo === 'producto' || p.tipo === 'nuevo') && p.leido && p.leido.confianza !== 'alta') return p.leido.porque
+  return null
 }

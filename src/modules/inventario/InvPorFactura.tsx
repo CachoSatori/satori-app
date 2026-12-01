@@ -18,7 +18,9 @@ import {
   type CuentaPl, type GrupoCola, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
 import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
-import { factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Propuesta } from '../../shared/fe/sugerencias'
+import {
+  aConfirmarPorDescripcion, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
+} from '../../shared/fe/sugerencias'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import PreguntaMiles from './PreguntaMiles'
 
@@ -156,7 +158,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   const [ocupado, setOcupado] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
 
-  const ctx: Contexto = useMemo(() => ({ productos, reglas: datos.reglas, reglasCuenta: datos.reglasCuenta }), [productos, datos])
+  const ctx: Contexto = useMemo(() => ({ productos, reglas: datos.reglas, reglasCuenta: datos.reglasCuenta, ultimoDe, tipoCambio: f.tipo_cambio }),
+    [productos, datos, ultimoDe, f.tipo_cambio])
   const sugeridas = useMemo(() => {
     const m = new Map<string, Propuesta>()
     for (const r of f.renglones) if (r.pendiente && !m.has(r.grupo)) m.set(r.grupo, sugerirLinea(r, ctx))
@@ -185,7 +188,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     if (!r.pendiente || vistos.has(r.grupo)) continue
     vistos.add(r.grupo)
     const it = itemDe(r)
-    if (it && !soloUno(r.grupo)) aAceptar.push(it)
+    // factor leído de la descripción con confianza media o baja: «a confirmar», nunca en bloque
+    if (it && !soloUno(r.grupo) && !aConfirmarPorDescripcion(propuestaDe(r.grupo))) aAceptar.push(it)
   }
 
   async function aceptar(items: ItemAceptar[]) {
@@ -313,6 +317,13 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
     texto = <>
       <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
       {conflicto && <div data-bloque="conflicto">Otra línea de esta factura propone un producto nuevo con el mismo nombre y otra unidad: elegí con «Cambiar» (otro nombre o el producto).</div>}
+      {(() => {
+        const porque = aConfirmarPorDescripcion(p)
+        if (!porque) return null
+        return (p.tipo === 'producto' || p.tipo === 'nuevo') && p.factor !== null
+          ? <div data-bloque="a-confirmar">A confirmar: {porque}. Revisá el factor y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
+          : <div data-bloque="a-confirmar">No se propone el factor desde la descripción: {porque}.</div>
+      })()}
       {soloUno && <div data-bloque="solo-uno">Mismo CABYS pero el nombre no se parece: revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>}
     </>
   }
@@ -331,7 +342,8 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
       <div style={{ color: estado === 'falta' ? 'var(--c-laca)' : 'var(--c-gris)' }}>{texto}</div>
       {editando && p && (
         <div onClick={e => e.stopPropagation()}>
-          <Editor r={r} p={p} productos={productos} cuentas={cuentas} onPropuesta={onPropuesta} />
+          <Editor r={r} p={p} productos={productos} cuentas={cuentas} onPropuesta={onPropuesta}
+            historial={id => ({ ultimo: ultimoDe.get(id) ?? null, tipoCambio: f.tipo_cambio })} />
         </div>
       )}
     </div>
@@ -359,7 +371,7 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
         : prev
           ? <> · {num(r.cantidad, 3)} {r.unidad} → {num(prev.cantidad, 3)} {nUnidad(unidad)} a {prev.costoCrc !== null ? costoTexto(prev.costoCrc) : '—'}/{unidad}</>
           : <> · 1 {r.unidad} = {num(p.factor, 6)} {nUnidad(unidad)} (sin monto legible: sin costo por ahora)</>}
-      {p.leidoDelNombre ? ' · leído del nombre' : ''}
+      {p.leido?.texto ? <span data-bloque="leido-descripcion"> · Leído de la descripción: {p.leido.texto}</span> : p.leidoDelNombre ? ' · leído del nombre' : ''}
       {frenado ? <strong style={{ color: 'var(--c-laca)' }}> · ⚠ se aleja más de 3 veces del último ({costoTexto(ultimo)}): va a quedar «a confirmar»</strong> : null}
     </span>
   )
@@ -368,8 +380,10 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
 // ── «Cambiar»: otro producto, otro factor, producto nuevo o cuenta ────────────────────────────────────────────────
 // Exportado: «Productos» (InvProductos) lo reusa para «Cambiar» una asociación ya aceptada. `etiqueta` solo cambia los
 // nombres accesibles de los cuadros («de la línea N» por defecto, igual que antes).
-export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta }: {
+export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta, historial }: {
   r: RenglonFe; p: Propuesta; productos: ProductoCat[]; cuentas: CuentaPl[]; onPropuesta: (p: Propuesta) => void; etiqueta?: string
+  /** último costo del producto elegido y tipo de cambio: la guarda ×3 de la confianza alta del factor leído de la descripción */
+  historial?: (productoId: string) => Historial
 }) {
   const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
   const de = etiqueta ?? `la línea ${r.numero_linea}`
@@ -384,11 +398,12 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta }: {
     const v = numeroDe(txt)
     return v !== null && Number.isFinite(v) && v > 0 && v <= 100000 ? v : null
   }
-  const conFactor = (unidad: string, base: Propuesta) => {
-    const { factor, leidoDelNombre } = factorPara(r, unidad)
+  // el factor que pone la app (tabla o leído de la descripción) es un número, no algo tecleado: no pregunta «¿mil o uno?»
+  const conFactor = (unidad: string, base: Propuesta, productoId?: string) => {
+    const { factor, leidoDelNombre, leido } = factorPara(r, unidad, productoId && historial ? historial(productoId) : undefined)
     setFactorTxt(factor !== null ? String(factor) : '')
     setDuda(null)
-    return { ...base, factor, leidoDelNombre } as Propuesta
+    return { ...base, factor, leidoDelNombre, leido } as Propuesta
   }
   const nuevoBase = { nombre: '', unidad: '' as const, area: 'general', categoria: '', cuenta: '' }
   return (
@@ -407,7 +422,7 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta }: {
       {p.tipo === 'producto' && (
         <select aria-label={`Producto para ${nombre}`} value={p.producto_id} onChange={e => {
           const prod = productos.find(x => x.id === e.target.value)
-          onPropuesta(prod ? conFactor(prod.unidad, { tipo: 'producto', producto_id: prod.id, factor: null, origen: 'manual' })
+          onPropuesta(prod ? conFactor(prod.unidad, { tipo: 'producto', producto_id: prod.id, factor: null, origen: 'manual' }, prod.id)
                            : { tipo: 'producto', producto_id: '', factor: null, origen: 'manual' })
         }}>
           <option value="">Elegí el producto…</option>
@@ -442,15 +457,22 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta }: {
             onChange={e => {
               const d = dudaDeMiles(e.target.value)
               setFactorTxt(e.target.value); setDuda(d)
-              onPropuesta({ ...p, factor: d ? null : leerFactor(e.target.value), leidoDelNombre: false, origen: 'manual' })
+              onPropuesta({ ...p, factor: d ? null : leerFactor(e.target.value), leidoDelNombre: false, leido: undefined, origen: 'manual' })
             }} />
         </label>
+      )}
+      {(p.tipo === 'producto' || p.tipo === 'nuevo') && p.leido && (
+        <div data-bloque="leido-editor" style={{ width: '100%', fontSize: '0.8rem', color: p.leido.confianza === 'alta' ? 'var(--c-gris)' : 'var(--c-laca)' }}>
+          {p.leido.texto && p.factor !== null
+            ? <>Leído de la descripción: {p.leido.texto}{p.leido.confianza !== 'alta' ? ` · a confirmar: ${p.leido.porque}` : ''}</>
+            : <>No se propone el factor desde la descripción: {p.leido.porque}</>}
+        </div>
       )}
       {(p.tipo === 'producto' || p.tipo === 'nuevo') && duda && (
         <div style={{ width: '100%' }}>
           <PreguntaMiles nombre="Factor" d={duda} ocupado={false} onElegir={t => {
             setFactorTxt(t); setDuda(null)
-            onPropuesta({ ...p, factor: leerFactor(t), leidoDelNombre: false, origen: 'manual' })
+            onPropuesta({ ...p, factor: leerFactor(t), leidoDelNombre: false, leido: undefined, origen: 'manual' })
           }} />
         </div>
       )}

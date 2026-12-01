@@ -18,7 +18,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
-import { propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
+import { factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
@@ -139,9 +139,7 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
   a: Asociacion; p: CostoProducto; det: DetalleProducto; puedeCambiar: boolean; productos: ProductoCat[]; cuentas: CuentaPl[]
   onListo: (texto: string) => void
 }) {
-  const inicial: Propuesta = { tipo: 'producto', producto_id: a.producto_id, factor: a.factor, origen: 'manual' }
   const [editando, setEditando] = useState(false)
-  const [prop, setProp] = useState<Propuesta>(inicial)
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const linea = lineaDeRegla(a)
@@ -155,6 +153,13 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
     impuesto_tarifa: null, impuesto_monto: null, total_linea: null, unidad_llave: a.unidad, llave: a.llave,
     grupo: claveGrupo(a.location_id, a.proveedor, a.llave), pendiente: true,
   }
+  // «Cambiar» arranca con el factor leído de la descripción si difiere del guardado («cerveza 330ml 1x24» en ud × 1 → × 24):
+  // es una propuesta, se ve «Leído de la descripción: …» y no se guarda hasta «Guardar cambio» y la confirmación
+  const leida = factorPara(r, p.unidad, { ultimo: p.ultimo, tipoCambio: null })
+  const inicial: Propuesta = leida.factor !== null && leida.leido && leida.factor !== a.factor
+    ? { tipo: 'producto', producto_id: a.producto_id, factor: leida.factor, origen: 'manual', leidoDelNombre: true, leido: leida.leido }
+    : { tipo: 'producto', producto_id: a.producto_id, factor: a.factor, origen: 'manual' }
+  const [prop, setProp] = useState<Propuesta>(inicial)
   const igual = prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor === a.factor
   const completo = propuestaCompleta(prop) && !igual
 

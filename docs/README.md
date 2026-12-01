@@ -106,6 +106,12 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   [inventario/SPEC-inventario-v0.md](./inventario/SPEC-inventario-v0.md). Esquema en borrador: requiere firma.
   **27-nov:** suma la entrega G-012 v3 y las decisiones D-CSC-5 a 7 (ledger único `inv_movimientos`, P&L gerencial de
   mercadería antes de F5, un solo motor de consumo teórico al cierre de turno); lo pendiente de decidir, en su §12.2.
+- **[specs/SPEC-recetario-interactivo.md](./specs/SPEC-recetario-interactivo.md)** — ⏳ **30-nov-2026, espera decisiones del
+  dueño.** Recetario dentro de la app para cocina y barra (desarrolla la mitad operativa de F5): módulo «Recetario» con
+  tablas `inv_receta*` (receta, versión inmutable, base + variante por local, insumos, sub-recetas, pasos, PCC,
+  alérgenos, foto en bucket privado), vista de línea (paso a paso, escalar, sin red, PDF), propuestas del personal con
+  aprobación y diff, costo vivo y enlace con el PoS solo para gerencia, importación desde las planillas. Cuatro fases,
+  tres migraciones propuestas (numeración coordinada con Líneas y costos v2) y 11 decisiones abiertas.
 - **[SPEC-COMANDA-GAPS.md](./SPEC-COMANDA-GAPS.md)** — 3 gaps priorizados para decidir: **Comp vs
   Void** (P&L), **fire-by-prep-time** (el campo prep ya existe), **revenue centers**.
 

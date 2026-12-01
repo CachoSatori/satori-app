@@ -57,7 +57,7 @@ Volumen: 1200 FE · 5587 líneas · 50 emisores · 37 reglas (33 de un proveedor
 Respuestas de avisos antes = después en 7 casos (owner todos / por local / otro umbral; manager de cada local; manager
 pidiendo el otro local → 42501). Mutación: `v_locs` con todos los locales → caen 02 y 03 (el manager ve el otro local).
 
-Huella de movimientos y respuestas antes = después (`a14955b0…` staging y local, corta; completa local `e1d52d19…`).
+Huella de movimientos y respuestas antes = después (staging, medida con la 210 final: `d955c8d65f39a32cb08adc8e13de77a8`; `a14955b0…` era de la ronda 1; completa local `e1d52d19…`).
 Mutación (orden invertido) → caen 01 y 02.
 
 ## 4. Lecturas previas en prod (solo lectura, el día del pase)
@@ -80,4 +80,8 @@ Si la guarda frena o algo no coincide: se para y se avisa. Vuelta atrás: `scrip
 208 tal cual, en una transacción; el analyze no se deshace: solo estadísticas) + PR que saca el `.sql` de `main`. No hay datos que deshacer (no escribe filas).
 
 ## 8. Firma y bitácora
-- [ ] Firma del dueño (SHA, fecha y hora -06:00):
+- [x] Firma del dueño por chat el 1-dic-2026 05:20 (-06:00) sobre el SHA `94ecfe10`. OK condicionado: «SHA que resulte de traer main, solo ese cambio y Gate verde».
+- [x] Merge `7b7b1a0c` (trae #409; conflicto solo en `ESTADO.md`) → `a02563f1` (#410), 05:25 (-06:00).
+- [x] Staging 210 aplicado por el dueño antes de la firma. Verificador independiente: LISTO en ronda 1 y en ronda 2.
+- [x] Ledger prod 210 y staging 210 verificados (`select max(version)`) el 1-dic ~05:50. md5 de cuerpos prod = staging: `inv_avisos_precio` `dc085bcd`, `inv_compras_sincronizar` `4d34a84d`.
+- [ ] Humo funcional («Líneas y costos» sin «statement timeout» en logs): PENDIENTE, lo hace el dueño al probar la pantalla.

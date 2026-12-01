@@ -17,6 +17,7 @@ description: Usala antes de crear una migración, tocar una base (staging o prod
 
 ## 2. Staging: transacción descartada
 - [ ] Cada prueba en `begin; <migración>; <pruebas>; rollback;`; lecturas en `begin read only` … `rollback`. Las mutaciones van dentro: cada assert cae sin el arreglo.
+- [ ] **Antes de pedir la firma (P2, obligatoria desde el 1-dic-2026):** toda función de compras, ventas o inventario (RPC, consulta pesada o pantalla que recorre historial) se mide en staging con volumen parecido al de prod. La medición (filas, tiempo, meta) va en el PR y en el PASE. Sin ella no se pide la firma (R39: la 208 se probó con 1 factura y con 5594 líneas cortó a los 8 s).
 - [ ] Recién con eso y el OK del dueño se aplica en staging con su fila del ledger (hora CR y resultado). Staging tiene deuda conocida (filas 065 y 066): no es espejo exacto de prod.
 
 ## 3. Paquete del pase (`docs/pases/PASE-NNN-….md`)
@@ -38,6 +39,7 @@ Verificación en las dos: ledger con **exactamente 1 fila por versión con su `n
 - [ ] Migración: `NNN_rollback.sql` en orden inverso y, en el mismo momento, un PR que saca su `.sql` de `main` (si queda, Branching la reaplica). Con actividad real en las tablas no se borra: se apaga la función o el local y se corrige con migración nueva.
 - [ ] Edge: volver a la fuente anterior (hash) o al secreto anterior (digest). App: revert del merge (el `.sql` del ledger se queda).
 - [ ] Si algo no coincide con lo esperado, se para y se avisa; no se improvisa en prod.
+- [ ] **P1:** máximo 3 rondas de revisión por PR (desde la 2.ª, solo el diff entre cabezas); sin LISTO en la 3.ª se para y se replantea con el coordinador (`satori-revision-pr` §4).
 
 ## 7. Reporte
 Ref leído · qué se corrió y dónde · hora CR · ledger antes → después · Edge antes → después (versión, hash, digest) · humo · vuelta atrás disponible. Sin valores de secretos.

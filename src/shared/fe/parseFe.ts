@@ -10,7 +10,7 @@
 //   · sin clave legible (50 caracteres) no hay idempotencia posible → «roto» (la Edge lo anota en la bitácora como error).
 // No valida la firma digital (spec §4.3, queda como mejora).
 
-import { hijo, hijos, leerXml, textoDe, type NodoXml } from './xmlMini.ts'
+import { hijo, hijos, leerXml, raizDelPrefijo, textoDe, type NodoXml } from './xmlMini.ts'
 
 export type TipoFe = 'factura' | 'nota_credito' | 'nota_debito' | 'tiquete' | 'factura_compra' | 'otro'
 
@@ -82,11 +82,18 @@ export interface RespuestaFe {
   receptor_cedula: string | null
 }
 
+/**
+ * `es_respuesta`: el ítem es una respuesta de Hacienda (raíz `MensajeHacienda`), no una FE. Una respuesta que no se
+ * puede leer no frena el correo (la FE que vino con ella ya quedó guardada); una FE ilegible, sí.
+ * `notas`: lo que se toleró al leer una respuesta (nunca una FE).
+ */
 export type ResultadoFe =
   | { clase: 'comprobante'; comprobante: ComprobanteFe; lineas: LineaFe[]; estado: 'ok' | 'revisar'; motivos: string[] }
-  | { clase: 'respuesta'; respuesta: RespuestaFe }
-  | { clase: 'no_comprobante'; raiz: string }
-  | { clase: 'roto'; motivo: string }
+  | { clase: 'respuesta'; respuesta: RespuestaFe; notas: string[] }
+  | { clase: 'no_comprobante'; raiz: string; motivo?: string }
+  | { clase: 'roto'; motivo: string; es_respuesta?: true }
+
+export const RAIZ_RESPUESTA = 'MensajeHacienda'
 
 const DECIMAL = /^-?\d{1,18}(\.\d{1,10})?$/
 const CLAVE = /^[0-9A-Za-z]{50}$/
@@ -131,10 +138,21 @@ export function margenSuma(total: number): number {
 
 export function parsearFe(xml: string): ResultadoFe {
   const l = leerXml(xml)
-  if (!l.ok) return { clase: 'roto', motivo: `XML ilegible: ${l.motivo}` }
+  if (!l.ok) {
+    // Respuesta de Hacienda con algo DESPUÉS del cierre de la raíz (p. ej. el separador MIME del correo): se descarta la
+    // cola y se lee. Solo si el principio dice MensajeHacienda y la lectura cortada también: una FE con cola sigue rota.
+    if (raizDelPrefijo(xml) === RAIZ_RESPUESTA) {
+      const c = leerXml(xml, { cortarTrasRaiz: true })
+      if (c.ok && c.raiz.nombre === RAIZ_RESPUESTA) {
+        return parsearRespuesta(c.raiz, c.cola ? ['texto después del cierre de MensajeHacienda descartado'] : [])
+      }
+      return { clase: 'roto', motivo: `respuesta de Hacienda ilegible: ${l.motivo}`, es_respuesta: true }
+    }
+    return { clase: 'roto', motivo: `XML ilegible: ${l.motivo}` }
+  }
   const raiz = l.raiz
 
-  if (raiz.nombre === 'MensajeHacienda') return parsearRespuesta(raiz)
+  if (raiz.nombre === RAIZ_RESPUESTA) return parsearRespuesta(raiz, [])
 
   const claveTxt = textoDe(raiz, 'Clave')
   const tipoConocido: Exclude<TipoFe, 'otro'> | undefined = RAIZ_A_TIPO[raiz.nombre]
@@ -270,9 +288,22 @@ export function parsearFe(xml: string): ResultadoFe {
   return { clase: 'comprobante', comprobante, lineas, estado: motivos.length ? 'revisar' : 'ok', motivos }
 }
 
-function parsearRespuesta(raiz: NodoXml): ResultadoFe {
+/** ¿La «respuesta» dice que Hacienda todavía está procesando? (`<ind-estado>procesando</ind-estado>` y parecidos) */
+function estaProcesando(raiz: NodoXml): boolean {
+  const pila: [NodoXml, number][] = [[raiz, 0]]
+  while (pila.length) {
+    const [n, d] = pila.pop()!
+    if (/estado/i.test(n.nombre) && !n.hijos.length && n.texto.trim().toLowerCase() === 'procesando') return true
+    if (d < 3) for (const h of n.hijos) pila.push([h, d + 1])
+  }
+  return false
+}
+
+function parsearRespuesta(raiz: NodoXml, notas: string[]): ResultadoFe {
+  // Sin resultado final de Hacienda no hay nada que guardar: queda anotada como «no comprobante», no como error.
+  if (estaProcesando(raiz)) return { clase: 'no_comprobante', raiz: RAIZ_RESPUESTA, motivo: 'respuesta de Hacienda «procesando» (sin resultado final)' }
   const clave = textoDe(raiz, 'Clave')
-  if (clave == null || !CLAVE.test(clave)) return { clase: 'roto', motivo: 'MensajeHacienda sin Clave válida' }
+  if (clave == null || !CLAVE.test(clave)) return { clase: 'no_comprobante', raiz: RAIZ_RESPUESTA, motivo: 'respuesta de Hacienda sin Clave válida' }
   // Mensaje: 1 = aceptado · 2 = aceptado parcial · 3 = rechazado
   const m = textoDe(raiz, 'Mensaje')
   const mensaje: MensajeHacienda = m === '1' ? 'aceptado' : m === '2' ? 'parcial' : m === '3' ? 'rechazado' : 'desconocido'
@@ -284,6 +315,7 @@ function parsearRespuesta(raiz: NodoXml): ResultadoFe {
       detalle: corto(textoDe(raiz, 'DetalleMensaje'), 1000),
       receptor_cedula: soloId(textoDe(raiz, 'NumeroCedulaReceptor')),
     },
+    notas,
   }
 }
 

@@ -707,6 +707,11 @@
       "nombre": "fe_historico_costos",
       "bloque": "operacion2",
       "rama": "claude/fe-historico-costos"
+    },
+    "210": {
+      "nombre": "inv_costos_rendimiento",
+      "bloque": "operacion2",
+      "rama": "claude/costos-rendimiento"
     }
   }
 }

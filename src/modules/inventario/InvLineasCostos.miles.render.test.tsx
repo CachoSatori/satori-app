@@ -2,7 +2,8 @@
 // AUD-262 · «🧮 Líneas y costos»: la pantalla muestra los montos con punto de miles («₡1.250») y `numeroDe` lee el punto
 // como decimal. «1.250» escrito a mano en Cantidad, Costo sin IVA, Factor o Costo a mano NO se guarda sin elegir
 // «¿Mil doscientos cincuenta o uno con veinticinco?» en la misma tarjeta; «1250», «1250,5», «1,25», «1,250» y «1.5» guardan
-// normal. Topes: costo ₡2 000 000 (5000 en otra moneda), cantidad 10 000; sobre el tope, aviso con el cuadro y botón apagado.
+// normal. Topes: costo ₡2 000 000 (5000 en otra moneda), cantidad 100 000, factor 100 000, tipo de cambio 2000; sobre el
+// tope, aviso con el cuadro y botón apagado.
 // Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -134,20 +135,43 @@ describe('AUD-262 · «1.250» en Líneas y costos', () => {
     await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.anything(), 'producto', 'pA', 1000, 10, 1000, null, null))
   })
 
-  it('topes: costo sobre ₡2 000 000 y cantidad sobre 10 000 → aviso con el cuadro y «Confirmar» apagado; en el tope, guarda', async () => {
+  it('topes: costo sobre ₡2 000 000 y cantidad sobre 100 000 → aviso con el cuadro y «Confirmar» apagado; en el tope, guarda', async () => {
     const t = await abrirFoto()
     fireEvent.change(within(t).getByLabelText('Costo de la foto'), { target: { value: '2000001' } })
     expect(t.textContent).toContain('«Costo sin IVA»: va un número mayor que 0 y hasta 2000000.')
     expect(boton(t, 'Confirmar').disabled).toBe(true)
     fireEvent.click(boton(t, 'Confirmar'))
     fireEvent.change(within(t).getByLabelText('Costo de la foto'), { target: { value: '2000000' } })
-    fireEvent.change(within(t).getByLabelText('Cantidad de la foto'), { target: { value: '10000,5' } })
-    expect(t.textContent).toContain('«Cantidad»: va un número mayor que 0 y hasta 10000.')
+    fireEvent.change(within(t).getByLabelText('Cantidad de la foto'), { target: { value: '100000,5' } })
+    expect(t.textContent).toContain('«Cantidad»: va un número mayor que 0 y hasta 100000.')
     expect(boton(t, 'Confirmar').disabled).toBe(true)
     expect(api.confirmarFoto).not.toHaveBeenCalled()
-    fireEvent.change(within(t).getByLabelText('Cantidad de la foto'), { target: { value: '10000' } })
+    fireEvent.change(within(t).getByLabelText('Cantidad de la foto'), { target: { value: '35000' } })
     fireEvent.click(boton(t, 'Confirmar'))
-    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.anything(), 'producto', 'pA', 1, 10000, 2000000, null, null))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.anything(), 'producto', 'pA', 1, 35000, 2000000, null, null))
+  })
+
+  it('tope de factor: sobre 100 000 aviso «Factor» y «Confirmar» apagado; 100 000 guarda', async () => {
+    const t = await abrirFoto()
+    fireEvent.change(within(t).getByLabelText('Factor de la foto'), { target: { value: '100001' } })
+    expect(t.textContent).toContain('«Factor»: va un número mayor que 0 y hasta 100000')
+    expect(boton(t, 'Confirmar').disabled).toBe(true)
+    fireEvent.click(boton(t, 'Confirmar'))
+    expect(api.confirmarFoto).not.toHaveBeenCalled()
+    fireEvent.change(within(t).getByLabelText('Factor de la foto'), { target: { value: '100000' } })
+    fireEvent.click(boton(t, 'Confirmar'))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.anything(), 'producto', 'pA', 100000, 10, 1000, null, null))
+  })
+
+  it('tope de tipo de cambio: sobre 2000 aviso «Tipo de cambio» y «Confirmar» apagado; 2000 guarda', async () => {
+    H.cola = cola([foto({ moneda: 'USD', precio_unitario: 20 })])
+    const t = await abrirFoto()
+    fireEvent.change(within(t).getByLabelText('Tipo de cambio de la foto'), { target: { value: '2001' } })
+    expect(t.textContent).toContain('«Tipo de cambio»: va un número mayor que 0 y hasta 2000.')
+    expect(boton(t, 'Confirmar').disabled).toBe(true)
+    fireEvent.change(within(t).getByLabelText('Tipo de cambio de la foto'), { target: { value: '2000' } })
+    fireEvent.click(boton(t, 'Confirmar'))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.anything(), 'producto', 'pA', 1, 10, 20, null, 2000))
   })
 
   it('tope en otra moneda: costo USD sobre 5000 apaga «Confirmar»', async () => {
@@ -207,6 +231,12 @@ describe('AUD-262 · «1.250» en Líneas y costos', () => {
     fireEvent.click(screen.getByText('Corregir factor'))
     expect(document.querySelector('[data-duda-miles="Factor correcto"]')?.textContent).toContain('¿Mil o uno?')
     expect(api.resolverLinea).not.toHaveBeenCalled()
+    expect((screen.getByText('Corregir factor') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Factor correcto de Producto A'), { target: { value: '2' } })
+    expect(document.querySelector('[data-duda-miles]')).toBeNull()
+    expect((screen.getByText('Corregir factor') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('Factor correcto de Producto A'), { target: { value: '1.000' } })
+    fireEvent.click(screen.getByText('Corregir factor'))
     fireEvent.click(screen.getByRole('button', { name: '1 (uno)' }))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'X1' }), 'producto', 'pA', 1, null))
   })

@@ -29,17 +29,21 @@ import {
 import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
 import { factorUnidad } from '../../shared/fe/sugerencias'
 import InvPorFactura from './InvPorFactura'
+import PreguntaMiles from './PreguntaMiles'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import { fi } from '../../shared/utils'
 
 const COSTO_A_MANO = ['owner', 'contador']
 
 // AUD-262: topes de los cuadros que se escriben a mano (el factor ya tenía 100 000). Un costo por unidad de compra de
-// inventario (caja, kilo, botella) no llega a ₡2 000 000; en otra moneda (USD/EUR), a 5000. Una línea no trae más de
-// 10 000 unidades. Más que eso es un cero de más: se avisa nombrando el cuadro y no se guarda (R35).
+// inventario (caja, kilo, botella) no llega a ₡2 000 000; en otra moneda (USD/EUR), a 5000. Cantidad: 100 000 (ronda 2,
+// verificador sobre prod, 1-dic, solo agregados: el máximo de una línea legítima es ~35 000 en factura y ~20 500 en
+// foto, con percentil 99 de 50 y 130; 10 000 frenaba compras reales). Tipo de cambio: colones por USD/EUR, hasta 2000.
+// Más que eso es un cero de más: se avisa nombrando el cuadro y no se guarda (R35).
 const TOPE_COSTO_CRC = 2_000_000
 const TOPE_COSTO_OTRA_MONEDA = 5_000
-const TOPE_CANTIDAD = 10_000
+const TOPE_CANTIDAD = 100_000
+const TOPE_TIPO_CAMBIO = 2_000
 const TOPE_FACTOR = 100_000
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -48,16 +52,6 @@ const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNID
 
 type Correr = (clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) => Promise<boolean>
 
-/** AUD-262: «1.250» no se guarda sin elegir cuál de las dos lecturas es (la pantalla muestra los montos con punto de miles). */
-function PreguntaMiles({ nombre, d, ocupado, onElegir }: { nombre: string; d: DudaMiles; ocupado: boolean; onElegir: (texto: string) => void }) {
-  return (
-    <div data-duda-miles={nombre} role="alert" style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.4rem', fontSize: '0.85rem', color: 'var(--c-laca)' }}>
-      <span style={ENVUELVE}>«{nombre}»: escribiste «{d.texto}». ¿{d.pregunta}?</span>
-      <button className="tips-btn-ghost" disabled={ocupado} onClick={() => onElegir(d.milesTexto)}>{d.milesTexto} ({d.milesLetras})</button>
-      <button className="tips-btn-ghost" disabled={ocupado} onClick={() => onElegir(d.decimalTexto)}>{d.decimalTexto} ({d.decimalLetras})</button>
-    </div>
-  )
-}
 
 export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [cola, setCola] = useState<Cola | null>(null)
@@ -279,7 +273,7 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
     { nombre: 'Factor', valor: v.factor, mayorQue: 0, max: TOPE_FACTOR, ejemplo: '24' },
     { nombre: 'Cantidad', valor: v.cantidad, mayorQue: 0, max: TOPE_CANTIDAD },
     { nombre: 'Costo sin IVA', valor: v.costo, mayorQue: 0, max: otraMoneda ? TOPE_COSTO_OTRA_MONEDA : TOPE_COSTO_CRC },
-    ...(otraMoneda ? [{ nombre: 'Tipo de cambio', valor: v.tc, mayorQue: 0 }] : []),
+    ...(otraMoneda ? [{ nombre: 'Tipo de cambio', valor: v.tc, mayorQue: 0, max: TOPE_TIPO_CAMBIO }] : []),
   ])
   const err = destino === 'producto' ? errDe(vals) : null
   const nombre = f.descripcion ?? 'Línea sin detalle'

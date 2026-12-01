@@ -110,12 +110,15 @@ describe('sugerirLinea — §2.1', () => {
     expect(p.tipo === 'nuevo' && p.nuevo.categoria).toBe('')
     expect(propuestaCompleta(p)).toBe(false)
   })
-  it('categoría, cuenta y área: las más usadas por ese proveedor', () => {
+  it('categoría y cuenta (1-dic): proveedor que vende de todo → vacías (no se adivina); de una sola categoría → esa; área la más usada', () => {
     const productos = [prod({ id: 'a', nombre: 'A', categoria: 'licores', cuenta_pl: 'licores', area: 'barra' }),
                        prod({ id: 'b', nombre: 'B', categoria: 'licores', cuenta_pl: 'licores', area: 'barra' }),
                        prod({ id: 'c', nombre: 'C', categoria: 'vinos', cuenta_pl: 'vinos', area: 'barra' })]
     const reglas = ['a', 'b', 'c'].map(id => regla({ producto_id: id }))
     expect(nuevoDesdeLinea(linea({ impuesto_tarifa: 13, detalle: 'Otra cosa' }), ctx({ productos, reglas })))
+      .toMatchObject({ categoria: '', cuenta: '', area: 'barra' })
+    const dos = ['a', 'b'].map(id => regla({ producto_id: id }))
+    expect(nuevoDesdeLinea(linea({ impuesto_tarifa: 13, detalle: 'Otra cosa' }), ctx({ productos, reglas: dos })))
       .toMatchObject({ categoria: 'licores', cuenta: 'licores', area: 'barra' })
   })
   it('2 · mismo proveedor + código con otra unidad → mismo producto, factor por la tabla (no el viejo)', () => {
@@ -144,11 +147,11 @@ describe('sugerirLinea — §2.1', () => {
     expect(coincideNombre('Queso crema philadelphia', 'Queso crema')).toBe(true)
     expect(coincideNombre('Queso', 'Queso crema')).toBe(false)
   })
-  it('ronda 2 · CABYS con nombre muy distinto (Costilla → Lomo): 💡 pero SOLO uno por uno; con nombre parecido, en bloque', () => {
+  it('4 · CABYS con nombre muy distinto (Costilla → Lomo): NO se propone (sigue la cascada) y queda como alternativa; parecido, sí', () => {
     const productos = [prod({ id: 'pLo', nombre: 'Lomo de res' })]
     const reglas = [regla({ producto_id: 'pLo', proveedor: '999000000002', cabys: '1111111111111' })]
     expect(sugerirLinea(linea({ codigo: null, detalle: 'COSTILLA DE CERDO' }), ctx({ productos, reglas })))
-      .toEqual({ tipo: 'producto', producto_id: 'pLo', factor: 1000, origen: 'cabys', soloUnoPorUno: true })
+      .toMatchObject({ tipo: 'nuevo', alternativa: 'pLo', nuevo: { nombre: 'Costilla de cerdo' } })
     expect(sugerirLinea(linea({ codigo: null, detalle: 'LOMO RES PREMIUM' }), ctx({ productos, reglas })))
       .toEqual({ tipo: 'producto', producto_id: 'pLo', factor: 1000, origen: 'cabys' })
   })

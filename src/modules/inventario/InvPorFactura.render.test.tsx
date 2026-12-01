@@ -213,7 +213,7 @@ describe('InvPorFactura', () => {
     expect(api.crearProducto).not.toHaveBeenCalled()
   })
 
-  it('ronda 2 · CABYS con nombre muy distinto: 💡 «solo uno por uno», fuera del bloque, y «Aceptar esta» la guarda sola', async () => {
+  it('CABYS con nombre muy distinto (1-dic): NO se propone ese producto; sale producto nuevo y «¿O es …?» con «Es ese»', async () => {
     const r1 = renglon(1, { detalle: 'COSTILLA DE CERDO', codigo: null, cabys: '2222222222222', llave: 'd|2222222222222|costilla de cerdo|kg',
                             grupo: claveGrupo('local-a', PROV, 'd|2222222222222|costilla de cerdo|kg') })
     H.datos = { ...(H.datos as object), facturas: [factura({ id: 'f8', renglones: [r1] })],
@@ -221,9 +221,11 @@ describe('InvPorFactura', () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
     const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
-    expect(l1.getAttribute('data-estado')).toBe('sugerida')
-    expect(l1.querySelector('[data-bloque="solo-uno"]')).toBeTruthy()
-    expect((screen.getByText('Aceptar las 0 sugeridas') as HTMLButtonElement).disabled).toBe(true)
+    expect(l1.textContent).toContain('→ nuevo: «Costilla de cerdo» · Alimentos')   // CABYS 22 → Alimentos (tabla CPC)
+    expect(l1.textContent).not.toContain('→ Producto uno')
+    expect(l1.querySelector('[data-bloque="alternativa"]')?.textContent).toContain('¿O es «Producto uno»?')
+    fireEvent.click(within(l1).getByText('Es ese'))
+    expect(l1.textContent).toContain('→ Producto uno')
     fireEvent.click(within(l1).getByText('Aceptar esta'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ cabys: '2222222222222' }), 'producto', 'pA', 1000, null))
   })

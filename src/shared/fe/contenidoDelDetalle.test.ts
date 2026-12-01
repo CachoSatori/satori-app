@@ -13,7 +13,7 @@ const CONTRATO: Fila[] = [
   ['Arroz p/sushi 50lb', 'Unid', 'SACO', 'g', 22680, 1, 22680, 'alta'],
   ['Arroz p/sushi 50lb', 'Unid', 'LB', 'ud', 1, 1, null, 'baja'],            // ¿por libra o por saco? no se adivina
   ['Salmón entero 10 lbs', 'Unid', 'CJ', 'g', 4536, 1, 4536, 'alta'],
-  ['Pimienta negra 8 oz', 'Unid', 'bolsa', 'g', 227, 1, 227, 'alta'],
+  ['Pimienta negra 8 oz', 'Unid', 'bolsa', 'g', 226.8, 1, 226.8, 'alta'],
   ['Aceite vegetal 1 gal', 'Unid', 'GAL', 'ml', 3785, 1, 3785, 'alta'],
   ['Aceite 18L', 'Unid', 'GAL', 'ud', 1, 1, null, 'baja'],
   ['Detergente 5 gal', 'Unid', 'cubeta', 'ml', 18925, 1, 18925, 'alta'],
@@ -153,7 +153,7 @@ describe('sugerirLinea — factor desde la descripción', () => {
   })
   it('«Arroz p/sushi 50lb» con catálogo vacío: producto nuevo en g (no ud), × 22 680, «Leído de la descripción»', () => {
     const p = sugerirLinea(linea({ detalle: 'Arroz p/sushi 50lb', unidad_comercial: 'SACO', impuesto_tarifa: 1 }), ctx())
-    expect(p).toMatchObject({ tipo: 'nuevo', factor: 22680, nuevo: { unidad: 'g', nombre: 'Arroz p/sushi 50lb' }, leido: { texto: '50 lb = 22 680 g', confianza: 'alta' } })
+    expect(p).toMatchObject({ tipo: 'nuevo', factor: 22680, nuevo: { unidad: 'g', nombre: 'Arroz p/sushi 50 lb' }, leido: { texto: '50 lb = 22 680 g', confianza: 'alta' } })
     expect(propuestaCompleta(p)).toBe(true)
   })
   it('producto nuevo con multipack («1X24») sigue en ud con × 24', () => {
@@ -178,5 +178,50 @@ describe('sugerirLinea — factor desde la descripción', () => {
     const l = linea({ detalle: 'Salsa 6x1L', unidad_comercial: 'CJ' })
     expect(sugerirLinea(l, ctx({ productos: [prod({ id: 'pS', nombre: 'Salsa', unidad: 'litro' })] }))).toMatchObject({ factor: 6 })
     expect(sugerirLinea(l, ctx({ productos: [prod({ id: 'pS', nombre: 'Salsa', unidad: 'galon' })] }))).toMatchObject({ factor: 1.5852 })
+  })
+})
+
+// ── Agregado del coordinador (1-dic): caso real visto por el dueño, con datos FICTICIOS de la misma forma ─────────────
+describe('paso 4 y producto nuevo: CABYS genérico, categoría y nombre', () => {
+  const CAB_ALIM = '2399999999999'                       // «otros alimentos»: genérico
+  const dulce = prod({ id: 'pDL', nombre: 'Dulce de leche pq 6kg', unidad: 'g', categoria: 'alimentos', cuenta_pl: 'alimentos' })
+  const refresco = prod({ id: 'pRf', nombre: 'Refresco de cola', unidad: 'ud', categoria: 'bebidas_sin_alcohol', cuenta_pl: 'bebidas_sin_alcohol' })
+  const agua = prod({ id: 'pAg', nombre: 'Agua embotellada', unidad: 'ud', categoria: 'bebidas_sin_alcohol', cuenta_pl: 'bebidas_sin_alcohol' })
+  const PROV = '999000000001'
+  const r = (producto_id: string, cabys: string, proveedor = PROV) =>
+    ({ location_id: 'local-a', proveedor, llave: `k-${producto_id}`, codigo_comercial: null, cabys, unidad: 'unid', producto_id, factor: 1 })
+  const c4 = (): Contexto => ({
+    productos: [dulce, refresco, agua], reglasCuenta: [],
+    // el proveedor vende de todo (dos bebidas y el dulce); el dulce es el ÚNICO producto con ese CABYS en el local
+    reglas: [r('pDL', CAB_ALIM), r('pRf', '2441111111111'), r('pAg', '2441222222222')],
+  })
+  const L = (detalle: string, o: Partial<LineaFe> = {}) => linea({ detalle, cabys: CAB_ALIM, unidad: 'Unid', impuesto_tarifa: 1, ...o })
+
+  it.each([
+    ['EDAMAME 1LB', 'Edamame 1 lb', 'g', 453.6],
+    ['EDAMAME SHELLED 1 LB', 'Edamame shelled 1 lb', 'g', 453.6],
+    ['GYOZA DE CERDO 24X12U CJ', 'Gyoza de cerdo 24x12u', 'ud', 288],
+  ])('«%s»: NO propone «Dulce de leche…» por CABYS; nuevo «%s» en %s × %s, con la alternativa visible', (detalle, nombre, unidad, factor) => {
+    const p = sugerirLinea(L(detalle), c4())
+    expect(p).toMatchObject({ tipo: 'nuevo', factor, alternativa: 'pDL', nuevo: { nombre, unidad, categoria: 'alimentos', cuenta: 'alimentos' } })
+    expect(p.tipo === 'producto' && p.producto_id).toBe(false)
+  })
+  it('«24X12U» a un producto en paquete: 24 (paquetes de 12)', () => {
+    const c = contenidoDelDetalle('GYOZA DE CERDO 24X12U CJ', 'Unid', null)
+    expect([c.multipack, c.paquetes, factorDesdeContenido(c, 'ud'), factorDesdeContenido(c, 'paquete')]).toEqual([288, 24, 288, 24])
+    expect(c.lectura).toBe('24 × 12 unidades')
+  })
+  it('«FILETE DE TILAPIA CAJA 4.54 KG» de un proveedor que vende de todo: Alimentos por CABYS (no «Bebidas sin alcohol»), × 4540 g', () => {
+    const p = sugerirLinea(L('FILETE DE TILAPIA CAJA 4.54 KG', { cabys: '2122222222222', impuesto_tarifa: 13 }), c4())
+    expect(p).toMatchObject({ tipo: 'nuevo', factor: 4540, nuevo: { nombre: 'Filete de tilapia caja 4.54 kg', unidad: 'g', categoria: 'alimentos', cuenta: 'alimentos' } })
+  })
+  it('sin certeza (CABYS fuera de la tabla, proveedor mixto, IVA 13 %): categoría y cuenta vacías', () => {
+    const p = sugerirLinea(L('Cosa rara', { cabys: '3899999999999', impuesto_tarifa: 13 }), c4())
+    expect(p).toMatchObject({ tipo: 'nuevo', nuevo: { categoria: '', cuenta: '' } })
+  })
+  it('categoría por nombre parecido del local antes que el CABYS', () => {
+    const p = sugerirLinea(L('Agua embotellada sabor limón', { cabys: '2122222222222' }), c4())
+    // «Agua embotellada» cubre 2 de 4 palabras: no es el mismo producto (nombre), pero es el más parecido → su categoría
+    expect(p).toMatchObject({ tipo: 'nuevo', nuevo: { categoria: 'bebidas_sin_alcohol', cuenta: 'bebidas_sin_alcohol' } })
   })
 })

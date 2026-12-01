@@ -24,8 +24,10 @@ export interface Contenido {
   base: BaseContenido
   /** contenido de UNA pieza en la base (g, ml) o 1 si base = ud */
   porUnidad: number
-  /** piezas por unidad de la factura (1X24 → 24); 1 si no hay */
+  /** piezas por unidad de la factura (1X24 → 24; «24X12U» → 288); 1 si no hay */
   multipack: number
+  /** paquetes por unidad de la factura cuando el detalle dice «N paquetes de M unidades» («24X12U» → 24); si no, null */
+  paquetes: number | null
   /** porUnidad × multipack: cuántas g, ml o ud trae 1 unidad de la factura. null = no se propone */
   factorPropuesto: number | null
   confianza: Confianza
@@ -81,16 +83,17 @@ function leerNumero(t: string): number {
   return Number(t.replace(',', '.'))
 }
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6
-/** Redondeo de lo propuesto: g y ml enteros desde 100 (50 lb = 22 680 g, como lo escribe el dueño); si no, 6 decimales. */
+/** Redondeo de lo propuesto: enteros desde 1000 (50 lb = 22 680 g, como lo escribe el dueño); desde 10, un decimal
+ * (1 lb = 453,6 g); si no, 6 decimales. */
 export function redondearBase(n: number): number {
-  return n >= 100 ? Math.round(n) : r6(n)
+  return n >= 1000 ? Math.round(n) : n >= 10 ? Math.round(n * 10) / 10 : r6(n)
 }
 const numTexto = (n: number) => String(r6(n)).replace('.', ',')
 
 interface Leido { base: 'g' | 'ml'; cantidad: number; texto: string }
 
 const resultado = (o: Partial<Contenido> & Pick<Contenido, 'confianza' | 'porque'>): Contenido => ({
-  base: 'ud', porUnidad: 1, multipack: 1, factorPropuesto: null, lectura: '', sinContenido: false, ...o,
+  base: 'ud', porUnidad: 1, multipack: 1, paquetes: null, factorPropuesto: null, lectura: '', sinContenido: false, ...o,
 })
 
 /**
@@ -117,6 +120,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
 
   const contenidos: Leido[] = []
   const multipacks: number[] = []
+  let paquetes = null as number | null
   let ambiguo = null as string | null
   const medida = (nTxt: string, uTxt: string): Leido | null => {
     const u = MEDIDAS[uTxt]
@@ -147,6 +151,13 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   s = s.replace(new RegExp(String.raw`(?<![\w.,])(${NUM})\s*(${UNIDAD_RE})${FIN_U}`, 'g'), (_m, c: string, u: string) => {
     const l = medida(c, u)
     if (l) contenidos.push(l)
+    return ' ; '
+  })
+  // C0 · «24X12U», «4 x 6 und»: N paquetes de M unidades = N × M unidades
+  s = s.replace(/(?<![\w.,])(\d+)\s*x\s*(\d+)\s*(?:u|uds?|unds?|unid|unidades)\b/g, (_m, a: string, b: string) => {
+    const na = Number(a)
+    const nb = Number(b)
+    if (na > 0 && nb > 0) { empaque(String(na * nb)); if (na > 1 && nb > 1) paquetes = na }
     return ' ; '
   })
   // C · «1X24», «24x1»: un lado en 1. «14X4»: ambiguo (herramienta o 14 paquetes de 4)
@@ -195,8 +206,8 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   const base: BaseContenido = c ? c.base : 'ud'
   const porUnidad = c ? redondearBase(c.cantidad) : 1
   const factor = c ? redondearBase(c.cantidad * m) : m
-  const lectura = c ? (m > 1 ? `${m} × ${c.texto}` : c.texto) : `${m} unidades`
-  const leido = { base, porUnidad, multipack: m, lectura }
+  const lectura = c ? (m > 1 ? `${m} × ${c.texto}` : c.texto) : paquetes ? `${paquetes} × ${m / paquetes} unidades` : `${m} unidades`
+  const leido = { base, porUnidad, multipack: m, lectura, paquetes: base === 'ud' ? paquetes : null }
 
   if (ucMedida) {
     // «Arroz 50lb» con unidad comercial LB: ¿se factura por libra o por saco? Solo si coincide con 1 LB, alta.
@@ -218,7 +229,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
 }
 
 // ── Del contenido al factor de un producto ─────────────────────────────────────────────────────────────────────────
-const SIMBOLO: Record<string, string> = { g: 'g', litro: 'L', galon: 'gal', ud: 'ud', botella: 'botellas' }
+const SIMBOLO: Record<string, string> = { g: 'g', litro: 'L', galon: 'gal', ud: 'ud', botella: 'botellas', paquete: 'paquetes' }
 /** Litros en un galón: el mismo 3,785 de la tabla de §2.2. */
 export const ML_POR_GALON = 3785
 
@@ -232,6 +243,8 @@ export function factorDesdeContenido(c: Contenido, unidadProducto: string | null
   if (unidadProducto === 'litro') return c.base === 'ml' ? r6(c.factorPropuesto / 1000) : null
   if (unidadProducto === 'galon') return c.base === 'ml' ? Math.round((c.factorPropuesto / ML_POR_GALON) * 1e4) / 1e4 : null
   if (unidadProducto === 'ud' || unidadProducto === 'botella') return c.multipack > 1 ? c.multipack : null
+  // «24X12U» a un producto en paquete: 24 paquetes (de 12)
+  if (unidadProducto === 'paquete') return c.paquetes
   return null
 }
 

@@ -324,6 +324,21 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
           ? <div data-bloque="a-confirmar">A confirmar: {porque}. Revisá el factor y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
           : <div data-bloque="a-confirmar">No se propone el factor desde la descripción: {porque}.</div>
       })()}
+      {(() => {
+        // paso 4 sin propuesta: el único producto del mismo CABYS con un nombre distinto se ofrece, no se propone
+        const alt = (p.tipo === 'producto' || p.tipo === 'nuevo') && p.alternativa ? prodPorId.get(p.alternativa) : undefined
+        if (!alt) return null
+        const usar = () => {
+          const { factor, leidoDelNombre, leido } = factorPara(r, alt.unidad, { ultimo: ultimoDe.get(alt.id) ?? null, tipoCambio: f.tipo_cambio })
+          onPropuesta({ tipo: 'producto', producto_id: alt.id, factor, origen: 'manual', leidoDelNombre, ...(leido ? { leido } : {}) })
+        }
+        return (
+          <div data-bloque="alternativa">
+            ¿O es «{alt.nombre}»? Tiene el mismo CABYS, pero el nombre no se parece: no se propone.{' '}
+            <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); usar() }}>Es ese</button>
+          </div>
+        )
+      })()}
       {soloUno && <div data-bloque="solo-uno">Mismo CABYS pero el nombre no se parece: revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>}
     </>
   }

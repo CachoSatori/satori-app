@@ -21,6 +21,7 @@ function entorno(o: { mensajes: Record<string, Adjunto[]>; de?: Record<string, s
   const etiquetas: Record<string, string[]> = {}
   const labels: { id: string; name: string }[] = []
   const listas: { q: string; maxResults: number }[] = []
+  const lotesQuitados: number[] = []
   const props: Record<string, string> = {
     FE_INGESTA_URL: 'https://proyecto-ficticio.ejemplo.test/functions/v1/fe-ingesta',
     FE_INGESTA_SECRET: 'x'.repeat(40), FE_FUENTE: 'prueba',
@@ -51,11 +52,22 @@ function entorno(o: { mensajes: Record<string, Adjunto[]>; de?: Record<string, s
           create: (l: { name: string }) => { const n = { id: `L-${l.name}`, name: l.name }; labels.push(n); return n },
         },
         Messages: {
-          list: (_yo: string, op: { q: string; maxResults: number }) => {
+          list: (_yo: string, op: { q: string; maxResults: number; pageToken?: string }) => {
             listas.push(op)
-            return { messages: Object.keys(o.mensajes).slice(0, op.maxResults).map(id => ({ id })) }
+            // «label:fe-error» (reprocesar) → los que la tienen; la búsqueda de `correr` → los que no tienen ninguna fe-*
+            const conError = /(^|\s)label:fe-error/.test(op.q)
+            const ids = Object.keys(o.mensajes).filter(id =>
+              conError ? (etiquetas[id] ?? []).includes('L-fe-error') : !(etiquetas[id] ?? []).length)
+            const desde = Number(op.pageToken ?? 0)
+            const pagina = ids.slice(desde, desde + op.maxResults)
+            const sigue = desde + op.maxResults < ids.length
+            return { messages: pagina.map(id => ({ id })), ...(sigue ? { nextPageToken: String(desde + op.maxResults) } : {}) }
           },
           modify: (m: { addLabelIds: string[] }, _yo: string, id: string) => { (etiquetas[id] ??= []).push(...m.addLabelIds) },
+          batchModify: (m: { ids: string[]; removeLabelIds: string[] }) => {
+            lotesQuitados.push(m.ids.length)
+            for (const id of m.ids) etiquetas[id] = (etiquetas[id] ?? []).filter(l => !m.removeLabelIds.includes(l))
+          },
         },
       },
     },
@@ -65,11 +77,14 @@ function entorno(o: { mensajes: Record<string, Adjunto[]>; de?: Record<string, s
   vm.createContext(ctx)
   vm.runInContext(CODIGO, ctx)
   return { correr: () => vm.runInContext('correr()', ctx), cargaHistorica: () => vm.runInContext('cargaHistorica()', ctx),
-    pedidos, etiquetas, props, listas }
+    reprocesar: (desde?: string) => vm.runInContext(desde === undefined ? 'reprocesarErrores()' : `reprocesarErrores(${JSON.stringify(desde)})`, ctx) as number,
+    pedidos, etiquetas, props, listas, lotesQuitados }
 }
 
 const XML: Adjunto = { nombre: 'Factura.XML' }
 const PDF: Adjunto = { nombre: 'factura.pdf', tipo: 'application/pdf' }
+const XLSX: Adjunto = { nombre: 'liquidacion.xlsx', tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }
+const OCTETO = 'application/octet-stream'
 
 describe('fe-correo — etiquetas según la respuesta', () => {
   it('200 → fe-procesada; solo PDF → fe-sin-xml; 422 → fe-error; red o 500 → sin etiqueta', () => {
@@ -223,19 +238,113 @@ describe('fe-correo — carga histórica (mig 209)', () => {
 })
 
 describe('fe-correo — FE_NO_PROVEEDOR (liquidación del datáfono, mig 209)', () => {
-  it('sin XML de un remitente de la lista → «fe-no-proveedor» y NO se avisa «sin XML»; con XML se procesa igual', () => {
+  it('remitente de la lista → «fe-no-proveedor» ANTES de mirar adjuntos (traiga lo que traiga); nada a la Edge', () => {
     const e = entorno({
       mensajes: { liq: [PDF], liqXml: [XML, PDF], prov: [PDF] },
       de: { liq: 'Banco <avisos@banco.test>', liqXml: 'avisos@banco.test', prov: 'Proveedor <ventas@proveedor.test>' },
     })
     e.props.FE_NO_PROVEEDOR = '@banco.test'
     e.correr()
-    expect(e.etiquetas).toEqual({ liq: ['L-fe-no-proveedor'], liqXml: ['L-fe-procesada'], prov: ['L-fe-sin-xml'] })
+    expect(e.etiquetas).toEqual({ liq: ['L-fe-no-proveedor'], liqXml: ['L-fe-no-proveedor'], prov: ['L-fe-sin-xml'] })
     expect(e.pedidos.filter(p => p.sin_xml)).toHaveLength(1)
+    expect(e.pedidos.filter(p => p.xmls)).toHaveLength(0)
+  })
+  it('FE_NO_PROVEEDOR gana sobre FE_REMITENTES (el banco no queda «otro remitente»)', () => {
+    const e = entorno({ mensajes: { liq: [XLSX] }, de: { liq: 'avisos@banco.test' } })
+    e.props.FE_NO_PROVEEDOR = '@banco.test'
+    e.props.FE_REMITENTES = '@proveedor.test'
+    e.correr()
+    expect(e.etiquetas).toEqual({ liq: ['L-fe-no-proveedor'] })
   })
   it('vacía: todo sin XML sigue siendo «sin XML» (lo de siempre)', () => {
     const e = entorno({ mensajes: { liq: [PDF] }, de: { liq: 'avisos@banco.test' } })
     e.correr()
     expect(e.etiquetas).toEqual({ liq: ['L-fe-sin-xml'] })
+  })
+})
+
+describe('fe-correo — qué es un XML (fase A: lector sin pérdidas)', () => {
+  it('T5: un .xlsx (application/vnd.openxmlformats-…) NO es XML: «fe-sin-xml» (otro), nunca «fe-error»', () => {
+    const e = entorno({ mensajes: { x: [XLSX] }, de: { x: 'avisos@otro-banco.test' } })
+    e.correr()
+    expect(e.etiquetas).toEqual({ x: ['L-fe-sin-xml'] })
+    expect(e.pedidos.filter(p => p.xmls)).toHaveLength(0)
+    expect(e.pedidos.find(p => p.sin_xml)).toMatchObject({ sin_xml: true, sin_xml_tipo: 'otro' })
+  })
+  it('T5 / T6: .xlsx o PDF solo de un remitente de FE_NO_PROVEEDOR → «fe-no-proveedor», nada a la Edge', () => {
+    const e = entorno({ mensajes: { x: [XLSX], p: [PDF] }, de: { x: 'avisos@banco.test', p: 'Banco <avisos@banco.test>' } })
+    e.props.FE_NO_PROVEEDOR = '@banco.test'
+    e.correr()
+    expect(e.etiquetas).toEqual({ x: ['L-fe-no-proveedor'], p: ['L-fe-no-proveedor'] })
+    expect(e.pedidos.filter(p => !p.latido)).toHaveLength(0)
+  })
+  it('T4: .xml como octet-stream entra por extensión; los logos octet-stream no', () => {
+    const e = entorno({
+      mensajes: { t4: [{ nombre: 'FE-0001.xml', tipo: OCTETO }, { nombre: 'Respuesta.XML', tipo: OCTETO }, { nombre: 'logo.png', tipo: OCTETO }, { nombre: 'logo2.jpg', tipo: OCTETO }] },
+    })
+    e.correr()
+    expect((e.pedidos.filter(p => p.xmls) as { xmls: unknown[] }[]).map(p => p.xmls.length)).toEqual([2])
+    expect(e.etiquetas).toEqual({ t4: ['L-fe-procesada'] })
+  })
+  it('tipo exacto application/xml o text/xml (con parámetros) entra aunque el nombre no diga .xml', () => {
+    const e = entorno({ mensajes: { a: [{ nombre: 'sin-extension', tipo: 'application/xml' }, { nombre: 'otro', tipo: 'text/xml; charset=UTF-8' }] } })
+    e.correr()
+    expect((e.pedidos.filter(p => p.xmls) as { xmls: unknown[] }[]).map(p => p.xmls.length)).toEqual([2])
+  })
+  it.each([
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], ['application/xhtml+xml'], ['application/vnd.ms-excel.sheet.macroenabled.12'],
+    ['image/svg+xml'],
+  ])('un tipo que solo CONTIENE «xml» (%s) no es XML', tipo => {
+    const e = entorno({ mensajes: { a: [{ nombre: 'adjunto', tipo }] } })
+    e.correr()
+    expect(e.pedidos.filter(p => p.xmls)).toHaveLength(0)
+    expect(e.etiquetas).toEqual({ a: ['L-fe-sin-xml'] })
+  })
+  it('T12 / T1: solo un jpg → «sin_xml_tipo: imagen»; PDF (con o sin imagen) → «pdf»; el pedido no lleva nombres', () => {
+    const e = entorno({ mensajes: { j: [{ nombre: 'foto.JPG', tipo: 'image/jpeg' }], pj: [{ nombre: 'f.png', tipo: OCTETO }, PDF] } })
+    e.correr()
+    const sx = e.pedidos.filter(p => p.sin_xml)
+    expect(sx.map(p => p.sin_xml_tipo)).toEqual(['imagen', 'pdf'])
+    for (const p of sx) expect(Object.keys(p).sort()).toEqual(['fuente', 'lote', 'sin_xml', 'sin_xml_tipo'])
+    expect(JSON.stringify(e.pedidos)).not.toMatch(/foto|factura|\.png|\.jpg|\.pdf|f\.png/i)
+    expect(e.etiquetas).toEqual({ j: ['L-fe-sin-xml'], pj: ['L-fe-sin-xml'] })
+  })
+})
+
+describe('fe-correo — reprocesarErrores (fase A)', () => {
+  it('quita «fe-error» de la ventana y la próxima corrida relee; dos veces no cambia nada', () => {
+    let edge = 422
+    const e = entorno({ mensajes: { a: [XML], b: [XML, PDF] }, respuestas: () => edge })
+    e.correr()
+    expect(e.etiquetas).toEqual({ a: ['L-fe-error'], b: ['L-fe-error'] })
+    edge = 200   // la Edge nueva ya no rechaza el correo entero
+    expect(e.reprocesar('2026-09-01')).toBe(2)
+    const q = e.listas[e.listas.length - 1].q
+    expect(q).toContain('label:fe-error')
+    expect(q).toContain('after:2026/09/01')
+    expect(e.etiquetas).toEqual({ a: [], b: [] })
+    expect(e.reprocesar('2026/09/01')).toBe(0)   // idempotente: no quedó nada con «fe-error»
+    e.correr()
+    expect(e.etiquetas).toEqual({ a: ['L-fe-procesada'], b: ['L-fe-procesada'] })
+  })
+  it('no toca otras etiquetas, no manda nada a la Edge y pagina de a 500', () => {
+    const muchos = Object.fromEntries(Array.from({ length: 620 }, (_, i) => [`m${i}`, [XML]]))
+    const e = entorno({ mensajes: { ...muchos, ok: [XML], sx: [PDF] }, respuestas: (cu) => (cu.sin_xml ? 200 : 422) })
+    e.cargaHistorica(); e.cargaHistorica(); e.cargaHistorica(); e.cargaHistorica(); e.cargaHistorica()
+    const conError = Object.values(e.etiquetas).filter(l => l.includes('L-fe-error')).length
+    expect(conError).toBe(620 + 1)
+    const antes = e.pedidos.length
+    expect(e.reprocesar('2026/09/01')).toBe(621)
+    expect(e.pedidos.length).toBe(antes)
+    expect(e.lotesQuitados).toEqual([500, 121])
+    expect(e.etiquetas.sx).toEqual(['L-fe-sin-xml'])
+  })
+  it('sin fecha (ni argumento ni FE_REPROCESAR_DESDE) no hace nada; con la propiedad, la usa', () => {
+    const e = entorno({ mensajes: { a: [XML] }, respuestas: () => 422 })
+    e.correr()
+    expect(() => e.reprocesar()).toThrow(/fecha/)
+    expect(e.etiquetas).toEqual({ a: ['L-fe-error'] })
+    e.props.FE_REPROCESAR_DESDE = '2026/09/01'
+    expect(e.reprocesar()).toBe(1)
   })
 })

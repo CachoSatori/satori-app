@@ -156,7 +156,7 @@ describe('mig 211 — permisos y lo que llama la app', () => {
   })
   it('cada rpc y cada parámetro que llama la app existen en la 211', () => {
     const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)]
-    expect(llamadas.length).toBe(4)
+    expect(llamadas.length).toBe(6)
     for (const [, fn, args] of llamadas) {
       const i = sql.indexOf(`create function public.${fn}(`)
       expect(i, `falta ${fn}`).toBeGreaterThan(-1)

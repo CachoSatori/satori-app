@@ -189,6 +189,16 @@ begin
         j := j || jsonb_build_object('gastos_mes', pg_temp._ms(format('select public.fe_gastos_por_cuenta(%L, %L, %L)',
                      'prueba-211a', (now() at time zone 'America/Costa_Rica')::date - 30, (now() at time zone 'America/Costa_Rica')::date), 3));
         j := j || jsonb_build_object('confirmar', pg_temp._ms($q$select public.fe_emisor_servicio_confirmar('prueba-211a', '310100021118', true, 'banco', 'servicios', null)$q$, 1));
+        -- ronda 2: «¿Es este el pago?» (sobre ~2800 movimientos de Caja, 2200 egresos sin foto)
+        j := j || jsonb_build_object('pago_candidatos', pg_temp._ms($q$select public.fe_servicio_pago_candidatos('prueba-211a')$q$, 5));
+        j := j || jsonb_build_object('pago_candidatos_todos', pg_temp._ms($q$select public.fe_servicio_pago_candidatos(null)$q$, 5));
+        x := public.fe_servicio_pago_candidatos('prueba-211a');
+        j := j || jsonb_build_object('pago_candidatos_facturas', jsonb_array_length(x -> 'facturas'),
+                                     'pago_candidatos_egresos', (select count(*) from jsonb_array_elements(x -> 'facturas') f, jsonb_array_elements(f -> 'candidatos') k));
+        if jsonb_array_length(x -> 'facturas') > 0 then
+          j := j || jsonb_build_object('pago_decidir_no', pg_temp._ms(format('select public.fe_servicio_pago_decidir(%L, %L, false)',
+                       x #>> '{facturas,0,id}', x #>> '{facturas,0,candidatos,0,movimiento}'), 1));
+        end if;
         x := public.fe_conciliacion('prueba-211a', 400);
         j := j || jsonb_build_object('estados_recepciones', (select jsonb_object_agg(e, n) from (select r ->> 'estado' as e, count(*) as n
                      from jsonb_array_elements(x -> 'recepciones') r group by 1) z),
@@ -267,6 +277,13 @@ begin
          'procesado', cm.id, f.cuando
     from _f211 f join _m211 m on m.n = f.fe_n
     join public.cash_movements cm on cm.description = 'Prueba 211 medir ' || f.n;
+  -- ronda 2: 2200 egresos de Caja SIN foto (prod 1-dic: ~2800 movimientos, 620 egresos sin foto): montos de las FE de
+  -- servicio (muchos candidatos posibles) y fechas en los últimos 200 días
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, created_at)
+  select v_owner, (case when k % 3 = 0 then 'egreso_mercaderia' else 'egreso_operativo' end)::public.movement_type,
+         (1000 + ((k % 300) * 37) % 9000)::numeric, 'Prueba 211 medir egreso ' || k, 'aprobado',
+         case when k % 24 = 0 then 'prueba-211b' else 'prueba-211a' end, now() - (k % 200) * interval '1 day'
+    from generate_series(1, 2200) k;
   analyze public.fe_comprobantes; analyze public.fe_lineas; analyze public.documents; analyze public.cash_movements;
   analyze public.inv_linea_producto; analyze public.fe_linea_cuenta;
   v_semilla := jsonb_build_object(
@@ -274,6 +291,7 @@ begin
     'lineas', (select count(*) from public.fe_lineas l join public.fe_comprobantes c on c.id = l.comprobante_id where c.fuente = 'prueba-211'),
     'historicas', (select count(*) from public.fe_comprobantes where fuente = 'prueba-211' and fecha_emision < public.fe_corte_historico()),
     'fotos', (select count(*) from public.documents where image_path like 'prueba-211/medir-%'),
+    'egresos_sin_foto', (select count(*) from public.cash_movements where description like 'Prueba 211 medir egreso %'),
     'fotos_antes_del_corte', (select count(*) from public.documents where image_path like 'prueba-211/medir-%' and created_at < public.fe_corte_historico()),
     'reglas', (select count(*) from public.inv_linea_producto where creado_por = v_owner) + (select count(*) from public.fe_linea_cuenta where creado_por = v_owner));
 

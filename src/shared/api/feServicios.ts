@@ -5,7 +5,9 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { parsearGastos, parsearServicios, type GastosPorCuenta, type PagoServicio, type Servicios } from '../fe/servicios'
+import {
+  parsearGastos, parsearPagoCandidatos, parsearServicios, type GastosPorCuenta, type PagoCandidatos, type PagoServicio, type Servicios,
+} from '../fe/servicios'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -46,6 +48,16 @@ export function confirmarServicio(local: string, cedula: string, esServicio: boo
 /** Deshacer (con nota obligatoria): sus facturas vuelven a «Servicio · por confirmar». Owner y contador. */
 export const deshacerServicio = (id: string, nota: string) =>
   rpc('fe_emisor_servicio_deshacer', { p_id: id, p_nota: nota }, 'No se pudo deshacer.', resultadoDe)
+
+/** Ronda 2 · «¿Es este el pago?»: facturas de servicio por banco con egresos de Caja parecidos (sin foto, libres). */
+export const getPagoCandidatos = (local: string | null = null, cedula: string | null = null): Promise<Resultado<PagoCandidatos>> =>
+  rpc('fe_servicio_pago_candidatos', { p_local: local, p_cedula: cedula }, 'No se pudieron leer los egresos de Caja parecidos.', parsearPagoCandidatos)
+
+/** Sí → el egreso se une como pago por Caja de esa factura (fe_pago_grupos). No → la factura sigue por banco y el
+ *  egreso no se vuelve a ofrecer para ella. Owner y contador; la base revalida que siga siendo candidato. */
+export const decidirPagoCandidato = (comprobante: string, movimiento: string, esElPago: boolean, nota: string | null = null) =>
+  rpc('fe_servicio_pago_decidir', { p_comprobante: comprobante, p_movimiento: movimiento, p_es_el_pago: esElPago, p_nota: nota },
+      'No se pudo guardar la respuesta.', resultadoDe)
 
 /** Monto sin IVA en colones por cuenta del P&L y origen, devengado por fecha de emisión (fechas «AAAA-MM-DD», hora CR). */
 export const getGastosPorCuenta = (local: string | null, desde: string, hasta: string): Promise<Resultado<GastosPorCuenta>> =>

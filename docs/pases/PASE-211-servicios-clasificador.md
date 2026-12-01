@@ -14,6 +14,11 @@ verde, verificador independiente y validación física: el personal ve el cambio
 - Tabla `fe_emisor_servicio` (decisión por emisor y local; RLS de lectura; sin escritura por la API) y las funciones
   `fe_emisor_servicio_confirmar` / `fe_emisor_servicio_deshacer` (owner y contador), `fe_servicios` y `fe_gastos_por_cuenta`
   (lectura; manager su local).
+- **Ronda 2 (riesgo §11.1, decisión del dueño 1-dic «aviso con candidatos»):** tabla `fe_servicio_pago_descartes` (RLS de
+  lectura; sin escritura por la API), `fe_servicio_pago_candidatos` (lectura: por factura «Servicio · sin recepción» por
+  banco, los egresos de Caja parecidos — mismo local, mercadería u operativo no rechazado, sin foto, no unido a otra factura
+  ni descartado, margen del cruce, −7/+30 días de la emisión) y `fe_servicio_pago_decidir` (owner y contador: «Sí» → UNA
+  fila de `fe_pago_grupos`; «No» → descarte). Y en `fe_conciliacion`, foto ↔ FE histórica **1 a 1**.
 - Reemplaza `fe_conciliacion` (209), `inv_cola` (209) e `inv_compras_sincronizar` (210): estados `servicio_por_confirmar` /
   `servicio_sin_recepcion` (pago por banco); recepciones `fe_historica` / `anterior_al_corte` (D7, D10 = 7 días); en la cola,
   `clase`, la línea de servicio del emisor confirmado sale de la cola (la 63 no, D5) y las listas `sin_fecha` (M2), `costo_cero`
@@ -37,16 +42,21 @@ hacer nada.
 | Qué | Valor |
 |---|---|
 | Guarda R13 — cuerpo vivo esperado (prod y staging, ledger 210) | `fe_conciliacion d2d5e0f9…` · `inv_cola a13f78a5…` · `inv_compras_sincronizar 4d34a84d…` (staging medido el 1-dic, solo lectura; prod: mismas migraciones 209/210; **releer en prod antes del merge**, §4) |
-| Cuerpos DESPUÉS (md5 sin espacios) | `fe_conciliacion 9563acd7` · `inv_cola 07b57c79` · `inv_compras_sincronizar 0c904430` · `fe_clase_linea 60587f7d` · `fe_servicios 87a9c4b5` · `fe_gastos_por_cuenta 9b521661` · `fe_emisor_servicio_confirmar 4212e0d6` · `fe_emisor_servicio_deshacer 0c75c6a8` |
-| `sha256` (16) | `211_fe_servicios_clasificador.sql fcd682f8e55a306e` · `211_rollback.sql 7833304dec72646f` |
+| Guarda releída en prod (1-dic 08:46 -06:00, solo lectura) | ledger 210 · `fe_conciliacion d2d5e0f9` · `inv_cola a13f78a5` · `inv_compras_sincronizar 4d34a84d` · sin `fe_clase_linea` ni `fe_servicio_pago_candidatos` |
+| Cuerpos DESPUÉS (md5 sin espacios; ronda 2) | `fe_conciliacion e86fb1f8` · `inv_cola 07b57c79` · `inv_compras_sincronizar 0c904430` · `fe_clase_linea 60587f7d` · `fe_servicios 87a9c4b5` · `fe_gastos_por_cuenta 9b521661` · `fe_emisor_servicio_confirmar 4212e0d6` · `fe_emisor_servicio_deshacer 0c75c6a8` · `fe_servicio_pago_candidatos 1c1f56a8` · `fe_servicio_pago_decidir 3ae06665` |
+| `sha256` (16; ronda 2) | `211_fe_servicios_clasificador.sql f6c8c56909829036` · `211_rollback.sql 5528acd13ee45883` |
 | Contratos | `src/shared/api/feServicios.contrato211.test.ts` (guarda, vuelta atrás letra por letra, nada de la 209/210 perdido, precedencias) · `src/shared/fe/clasificador.test.ts` (tabla compartida) |
 
 ## 3. Prueba y medición
 
 **Batería** `scripts/sql/211_pruebas.py` (arma `211_pruebas.sql`; transacción que termina en ROLLBACK; datos ficticios):
-local (Postgres 16 con 001–210 + `207_preludio_local.sql`, R38): **81/81**. Casos de la spec §6: clasificador C1–C19
+local (Postgres 16 con 001–210 + `207_preludio_local.sql`, R38): **93/93** (ronda 2: +P1–P3 permisos, +V1–V7 «¿Es este
+el pago?», +H12 foto ↔ FE histórica 1 a 1). Casos de la spec §6: clasificador C1–C19
 (tabla compartida), S1–S15, D5, cascada (a)(c), H1–H11, M2, 265, guarda (90, 91), vuelta atrás (92) y reaplicar después de
-la vuelta atrás (93). **Mutaciones: 20/20 muerden** (`--mutar todas`; lista con `--lista`).
+la vuelta atrás (93). **Mutaciones: 35/35 muerden** (`--mutar todas`; lista con `--lista`). Ronda 2: `deshacer_manager` → P1 ·
+`gastos_sin_filtro_local` → P2 · `servicios_sin_filtro_local` → P3, S11 · `cand_*` (por confirmar, con foto, sin ventana,
+margen ×10, otro local, sin tipo, ya unido, sin descartes) → V1/V2/V5/V6 · `decidir_manager` → V3 · `decidir_sin_revalidar`
+→ V6b · `hist_n_a_1` / `hist_la_peor` → H12.
 **Staging: NO CORRIDA todavía** — la corre la sesión del dueño (regla 14): `python3 scripts/sql/211_pruebas.py --armar` →
 Management API, ref `hwiatgic…`, ROLLBACK.
 
@@ -64,6 +74,14 @@ máquina tiene ±30 % de ruido entre corridas; tres corridas):
 | `inv_cola(local)` | 456–745 ms | 614–778 ms | < 3 s ✓ · ≤ 1,2×: **no se cumple siempre** (1,04× a 1,34×) |
 | `fe_servicios` · `fe_gastos_por_cuenta` (mes) · `confirmar` | — | 30–41 · 26–37 · 2–3 ms | < 1 s ✓ |
 | manager: `fe_conciliacion(null,120)` · `inv_cola(null)` | 6–8 · 31–57 ms | 11–31 · 44–70 ms | ✓ |
+| **Ronda 2** (semilla + 2200 egresos de Caja sin foto; prod 1-dic: ~2800 movimientos, 620 egresos sin foto): `fe_servicio_pago_candidatos(local)` · `(null)` · `decidir` («No») | — | 47–52 · 48–52 · 49–53 ms (18 facturas, 352 candidatos: semilla a propósito densa) | < 1 s ✓ |
+| Ronda 2, misma corrida: `fe_conciliacion(local,120)` · `inv_cola(local)` | 25–31 · 437–485 ms | 38–46 · 501–619 ms | < 3 s ✓ |
+
+La búsqueda de candidatos es ~10 ms sobre `fe_conciliacion(local, 400)` (la reusa: la verdad del estado y del pago es la
+del cruce). **Margen y ventana con evidencia de prod (1-dic, solo agregados):** 68 facturas de solo servicio (12 posteriores al
+corte); egresos de mercadería u operativos sin foto: 620. Con el margen del cruce (1 % o ₡100) y −7/+30 días: 7 pares en 68
+facturas, ninguna con más de un candidato, 0 en las posteriores al corte (con ±15 días: 5; con 5 % de margen: 10 y 1
+posterior). Los pares están en +4, +17 (×4), +23 y +30 días: el pago de un servicio suele ir después de la factura.
 
 `inv_cola`: el grueso es la llave por línea de la 209 (`lk`, sin cambios; `auto_explain`: ~95 % del tiempo). Lo nuevo
 (clase y las tres listas) suma ~50–100 ms; `costo_cero` lleva un prefiltro exacto (factor ≤ 100 000 ⇒ solo puede dar 0
@@ -83,7 +101,7 @@ tres reemplazadas (son plpgsql: el plan de adentro solo sale con `auto_explain`,
   select p.proname, md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
    where p.pronamespace = 'public'::regnamespace and p.proname in ('fe_conciliacion', 'inv_cola', 'inv_compras_sincronizar', 'fe_clase_linea');
   -- d2d5e0f9… · a13f78a5… · 4d34a84d… · (sin fe_clase_linea)
-  select to_regclass('public.fe_emisor_servicio');   -- null
+  select to_regclass('public.fe_emisor_servicio'), to_regclass('public.fe_servicio_pago_descartes');   -- null · null
   select (select count(*) from public.inv_movimientos where origen = 'foto') as mov_foto,           -- 0 (1-dic)
          (select count(*) from public.fe_comprobantes) as fe, (select count(*) from public.fe_lineas) as lineas;
   -- humo «antes» (como owner, con su JWT): cuántos comprobantes por estado y recepciones por estado de fe_conciliacion(null, 120)
@@ -93,22 +111,34 @@ tres reemplazadas (son plpgsql: el plan de adentro solo sale con `auto_explain`,
 
 ## 5. Humo después (prod, solo lectura salvo lo dicho)
 - Ledger: exactamente 1 fila `211` con su `name`; «Supabase Preview» en success.
-- Los md5 «después» de §2; `fe_emisor_servicio` existe, 0 filas, RLS activa; `has_function_privilege('anon', …)` = false en
-  las cinco funciones nuevas.
-- `fe_conciliacion(null, 120)` como owner: mismos conteos que «antes» salvo lo esperado — `fe_sin_recepcion` /
-  `espera_recepcion` de facturas solo de servicio → `servicio_por_confirmar` (spec §1.5: 27 posteriores al corte); recepciones
-  `falta_fe_vencida` anteriores al corte → `fe_historica` (≈ 47) o `anterior_al_corte` (≈ 359). Nada más cambia.
+- Los md5 «después» de §2; `fe_emisor_servicio` y `fe_servicio_pago_descartes` existen, 0 filas, RLS activa;
+  `has_function_privilege('anon', …)` = false en las siete funciones nuevas.
+- **Esperados recalculados en prod el 1-dic 08:46 (-06:00), solo lectura y solo agregados, DESPUÉS de las ~48 FE que
+  recuperó el lector nuevo a las 08:36** (definición de la 211 sobre `fe_comprobantes_pl`; corte vigente 1-nov-2026 00:00 CR;
+  1200 FE · 5767 líneas). Antes (209): comprobantes `espera_recepcion` 124 · `para_revisar` 42 · `conciliada` 45 ·
+  `nota_credito` 6 · `anulada_nc` 2 · `montos_distintos` 1 · `rechazada_hacienda` 1; recepciones `falta_fe_vencida` 442 ·
+  `conciliada` 45 · `falta_fe` 30 · `para_revisar` 4 · `montos_distintos` 1.
+- `fe_conciliacion(null, 120)` como owner: mismos conteos que «antes» salvo lo esperado — facturas solo de servicio
+  posteriores al corte: 12 (9 en `espera_recepcion` → `servicio_por_confirmar`; 3 siguen `para_revisar`, manda eso);
+  recepciones `falta_fe_vencida` → `fe_historica` **≈ 90** (88 anteriores al corte + 2 posteriores, ya 1 a 1) o
+  `anterior_al_corte` **≈ 316**; `falta_fe_vencida` queda en ≈ 36. Nada más cambia. **Rango para seguir** (el correo sigue
+  entrando): `servicio_por_confirmar` 8–15 · `fe_historica` 75–105 · `anterior_al_corte` 295–330; fuera de eso se para y se
+  recalcula antes de seguir.
 - «Actualizar» en «🧮 Líneas y costos» (sincronizar): resultado `ok`, `insertados` 0 o lo que ya faltaba, `costo_cero` ≥ 0.
-- `fe_servicios(null)`: 19 emisores «por confirmar» (spec §1.5).
+- `fe_servicios(null)`: **11** emisores con al menos una factura de solo servicio, todos «por confirmar» (rango 10–15).
+- `fe_servicio_pago_candidatos(null)`: `facturas` vacío (nada confirmado todavía); al confirmar el primer proveedor por banco
+  puede aparecer alguno (7 pares en el histórico, 0 posteriores al corte).
 
 ## 6. Criterios de parada
 La guarda md5 no coincide (la 211 se para sola, nada cambia) · batería en staging con algo en rojo · una meta absoluta de §3
-sin cumplir en staging · el humo «después» muestra cambios fuera de lo esperado. Se para y se avisa; no se improvisa.
+sin cumplir en staging · el humo «después» muestra cambios fuera de lo esperado o fuera de los rangos de §5. Se para y se avisa; no se improvisa.
 
 ## 7. Vuelta atrás
 `scripts/sql/211_rollback.sql`, una transacción: vuelve `fe_conciliacion` e `inv_cola` (209) e `inv_compras_sincronizar` (210)
 **letra por letra**, borra las funciones nuevas, y devuelve a vigente (como `fe_descruzada`) cualquier movimiento de foto marcado
-`fe_historica` (hoy 0). **No borra `fe_emisor_servicio`** (decisiones de personas; la 211 la reusa al reaplicar: caso 93). El
+`fe_historica` (hoy 0). **No borra `fe_emisor_servicio` ni `fe_servicio_pago_descartes`** (decisiones de personas; la 211 las reusa al reaplicar:
+caso 93). Las filas de `fe_pago_grupos` que unió «Sí, es este pago» (nota «Servicio pagado por Caja (mig 211)») quedan: con la
+base vieja son un pago agrupado de UNA factura, válido, y se deshacen con `fe_pago_grupo_deshacer` (caso V7). El
 `.sql` de la 211 **no** se borra de `main` si ya está en el ledger (regla 10). Pantallas: revert del PR (con base vieja y front
 nuevo, los estados nuevos no llegan; con base nueva y front viejo, se ven «Para revisar»).
 
@@ -124,8 +154,20 @@ nuevo, los estados nuevos no llegan; con base nueva y front viejo, se ven «Para
 - `fe_pago_grupo_confirmar` no se cambió: un servicio «por banco» no se ofrece en pantalla para agrupar (filtro de la app por
   `pago_via`), pero la base no lo bloquea.
 - `fe_gastos_por_cuenta` no tiene pantalla en este PR (solo API y pruebas).
+- **Ronda 2:** «¿Es este el pago?» no frena la confirmación del proveedor: se confirma por banco y, al recargar, el bloque
+  muestra los candidatos de sus facturas (la decisión del dueño: «No → se confirma por banco igual»). Se ofrece por factura
+  («uno por uno»), no por proveedor. Decide owner y contador (como confirmar); el manager lo ve sin botones.
+- «Sí» usa `fe_pago_grupos` con UNA factura (la 207 pedía 2–20 en `fe_pago_grupo_confirmar`, que no se toca): así Caja,
+  el cruce y la vuelta atrás ya lo entienden. La fecha del egreso es `created_at` (hora CR).
+- Solo se buscan egresos de mercadería u operativos (no personal, socios, traspasos ni ingresos); el proveedor del egreso no
+  se exige (los egresos operativos casi nunca lo traen).
+- Foto ↔ FE histórica 1 a 1 es por FE (cada FE elige su mejor foto). Si una foto es la mejor de dos FE, sigue «(2 posibles)»
+  como antes, y la segunda foto de esas FE no se reasigna (caso raro: en prod 4 FE con más de una foto, ninguna pierde).
+- Visto al recalcular (no se tocó): el corte vigente en prod es 1-nov-2026 00:00 CR; la guía de Inventario dice «29-nov».
 
 ## 9. Bitácora
 | Fecha y hora (-06:00) | Quién | Qué | Resultado |
 |---|---|---|---|
 | 2026-12-01 | agente (Opus) | Rama, migración, pantallas, batería local 81/81, mutaciones 20/20, medición P2 local | PR en borrador |
+| 2026-12-01 | verificador (Opus) | Ronda 1 sobre `1d368ef2`: guarda md5 coincide en staging y prod; vuelta atrás probada; sin doble conteo foto/FE | CAMBIOS (5 hallazgos) |
+| 2026-12-01 08:46 | agente (Opus) | Ronda 2: merge de main (#412, #414), permisos que muerden, «¿Es este el pago?», 1 a 1, humo recalculado en prod (solo lectura) | batería 93/93, mutaciones 35/35, P2 local; PR en borrador |

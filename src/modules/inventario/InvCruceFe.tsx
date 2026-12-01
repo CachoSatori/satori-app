@@ -21,8 +21,11 @@ import {
   resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type VinculoEmisor,
 } from '../../shared/api/feCruce'
 import { getSuppliers } from '../../shared/api/cash'
-import { confirmarServicio, deshacerServicio, getCuentasActivas, getServicios } from '../../shared/api/feServicios'
-import { resumenEmisor, textoConfirmado, type EmisorServicioFila, type PagoServicio, type Servicios } from '../../shared/fe/servicios'
+import { confirmarServicio, decidirPagoCandidato, deshacerServicio, getCuentasActivas, getPagoCandidatos, getServicios } from '../../shared/api/feServicios'
+import {
+  resumenEmisor, textoConfirmado, textoDias, type EgresoCandidato, type EmisorServicioFila, type FacturaConCandidatos, type PagoCandidatos,
+  type PagoServicio, type Servicios,
+} from '../../shared/fe/servicios'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
   avisosCompras, CLASES, DETALLE_ESTADO, ESTADOS, fichasProveedor, monto, type ClaseComprobante, type ComprobanteCruce, type Conciliacion,
@@ -59,16 +62,18 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [vinculos, setVinculos] = useState<VinculoEmisor[]>([])
   const [avisosLoc, setAvisosLoc] = useState<AvisosLocal[]>([])
   const [servicios, setServicios] = useState<Servicios | null>(null)
+  const [candidatos, setCandidatos] = useState<PagoCandidatos | null>(null)
   const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([])
   const esOwner = rol === 'owner'
   const reclasifica = RECLASIFICAN.includes(rol)
 
   const leerTodo = useCallback(async () => {
-    const [c, s, l, k, v, a, sv, ct] = await Promise.all([
+    const [c, s, l, k, v, a, sv, ct, pc] = await Promise.all([
       getConciliacion(null, 120), getSuppliers().catch(() => [] as Supplier[]), getLocalesCorreo().catch(() => []),
       getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
+      getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
     ])
-    return { c, s, l, k, v, a, sv, ct }
+    return { c, s, l, k, v, a, sv, ct, pc }
   }, [])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
@@ -78,6 +83,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
     if (r.a.ok) setAvisosLoc(r.a.data)
     // 211: si la lista de servicios no se puede leer, el cruce se muestra igual (sin la tarjeta)
     setServicios(r.sv.ok ? r.sv.data : null)
+    setCandidatos(r.pc.ok ? r.pc.data : null)
     if (r.ct.ok) setCuentas(r.ct.data)
   }, [])
   const cargar = useCallback(() => { void leerTodo().then(aplicar) }, [leerTodo, aplicar])
@@ -155,7 +161,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
       </div>
 
       {servicios && (
-        <ServiciosPorConfirmar servicios={servicios} confirma={reclasifica} cuentas={cuentas} locNombre={locNombre}
+        <ServiciosPorConfirmar servicios={servicios} candidatos={candidatos} confirma={reclasifica} cuentas={cuentas} locNombre={locNombre}
           multilocal={locales.length > 1} ocupado={!!ocupado} correr={correr} />
       )}
 
@@ -416,6 +422,7 @@ function Fichas({ fichas, esOwner, suppliers, supNombre, vinculos, config, local
 // ── 211: proveedores de servicios por confirmar (owner y contador confirman; el manager ve) ─────────────────────
 interface PropsServicios {
   servicios: Servicios
+  candidatos: PagoCandidatos | null
   confirma: boolean
   cuentas: { id: string; nombre: string }[]
   locNombre: Map<string, string>
@@ -423,7 +430,7 @@ interface PropsServicios {
   ocupado: boolean
   correr: (clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) => Promise<void>
 }
-function ServiciosPorConfirmar({ servicios, confirma, cuentas, locNombre, multilocal, ocupado, correr }: PropsServicios) {
+function ServiciosPorConfirmar({ servicios, candidatos, confirma, cuentas, locNombre, multilocal, ocupado, correr }: PropsServicios) {
   const [abierto, setAbierto] = useState<string | null>(null)
   const [pago, setPago] = useState<PagoServicio>('banco')
   const [cuenta, setCuenta] = useState('')
@@ -433,7 +440,8 @@ function ServiciosPorConfirmar({ servicios, confirma, cuentas, locNombre, multil
   const nombreCuenta = (id: string | null) => (id ? cuentas.find(c => c.id === id)?.nombre ?? id : '—')
   const clave = (e: EmisorServicioFila) => `${e.location_id}|${e.cedula}`
   const nombre = (e: EmisorServicioFila) => `${e.emisor_nombre ?? e.cedula}${multilocal ? ` · ${locNombre.get(e.location_id) ?? e.location_id}` : ''}`
-  if (!porConfirmar.length && !decididos.length) return null
+  const conCandidatos = candidatos?.facturas ?? []
+  if (!porConfirmar.length && !decididos.length && !conCandidatos.length) return null
   const abrir = (e: EmisorServicioFila) => { setAbierto(clave(e)); setPago('banco'); setCuenta(e.cuenta_sugerida ?? '') }
   const confirmar = (e: EmisorServicioFila) => {
     const p = pago
@@ -494,6 +502,9 @@ function ServiciosPorConfirmar({ servicios, confirma, cuentas, locNombre, multil
           )}
         </div>
       ))}
+      {conCandidatos.length > 0 && (
+        <PagosParecidos facturas={conCandidatos} confirma={confirma} locNombre={locNombre} multilocal={multilocal} ocupado={ocupado} correr={correr} />
+      )}
       {decididos.length > 0 && (
         <>
           <button className="tips-btn-ghost" style={{ marginTop: '0.4rem' }} onClick={() => setVerDecididos(v => !v)}>
@@ -509,6 +520,58 @@ function ServiciosPorConfirmar({ servicios, confirma, cuentas, locNombre, multil
           ))}
         </>
       )}
+    </div>
+  )
+}
+
+// ── 211 ronda 2: «¿Es este el pago?» — egresos de Caja parecidos a un servicio confirmado por banco ─────────────────
+// Riesgo §11.1 de la spec: si el servicio en realidad salió de Caja, la FE y el egreso contarían dos veces. «Sí» lo une
+// como pago por Caja; «No» deja la factura por banco y ese egreso no se vuelve a ofrecer para ella.
+function PagosParecidos({ facturas, confirma, locNombre, multilocal, ocupado, correr }: {
+  facturas: FacturaConCandidatos[]
+  confirma: boolean
+  locNombre: Map<string, string>
+  multilocal: boolean
+  ocupado: boolean
+  correr: PropsServicios['correr']
+}) {
+  const nombreFactura = (f: FacturaConCandidatos) =>
+    `${f.emisor_nombre ?? f.emisor_cedula ?? 'Emisor sin nombre'}${f.consecutivo ? ` · fact ${f.consecutivo.replace(/^0+(?=.)/, '')}` : ''}`
+  const si = (f: FacturaConCandidatos, e: EgresoCandidato) => {
+    if (!window.confirm(`¿El egreso de Caja del ${e.fecha ?? '—'} por ${monto(e.monto, f.moneda)} es el pago de ${nombreFactura(f)}?\n\nQueda unido como pago por Caja de esa factura (así no se cuenta dos veces). Queda con tu nombre y la hora.`)) return
+    void correr(`pago${f.id}|${e.movimiento}`, () => decidirPagoCandidato(f.id, e.movimiento, true), 'Listo: quedó como pago por Caja de esa factura.')
+  }
+  const no = (f: FacturaConCandidatos, e: EgresoCandidato) => {
+    if (!window.confirm(`¿El egreso de Caja del ${e.fecha ?? '—'} NO es el pago de ${nombreFactura(f)}?\n\nLa factura sigue pagada por banco y este egreso no se vuelve a ofrecer para ella. Queda con tu nombre y la hora.`)) return
+    void correr(`pago${f.id}|${e.movimiento}`, () => decidirPagoCandidato(f.id, e.movimiento, false), 'Listo: la factura sigue por banco.')
+  }
+  return (
+    <div data-bloque="pagos-parecidos" style={{ borderTop: '1px solid var(--c-borde, #eee)', marginTop: '0.5rem', paddingTop: '0.5rem' }}>
+      <div className="vt-sl" style={{ marginTop: 0 }}>¿Es este el pago? ({facturas.length})</div>
+      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0 0 0.4rem' }}>
+        Servicios confirmados «por banco» con un egreso de Caja parecido (mismo local, monto y fecha cercana, sin foto). Si salió de Caja, contaría dos veces.
+        {confirma ? '' : ' Lo decide el dueño o el contador.'}
+      </p>
+      {facturas.map(f => (
+        <div key={f.id} data-factura-servicio={f.id} style={{ padding: '0.3rem 0' }}>
+          <div style={{ fontSize: '0.85rem', ...ENVUELVE }}>
+            <strong>{nombreFactura(f)}</strong> · {f.fecha_emision ?? '—'} · {monto(f.esperado ?? f.total, f.moneda)}
+            {multilocal && f.location_id ? ` · ${locNombre.get(f.location_id) ?? f.location_id}` : ''}
+          </div>
+          {f.candidatos.map(e => (
+            <div key={e.movimiento} data-egreso={e.movimiento} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8rem', paddingLeft: '0.75rem' }}>
+              <span style={ENVUELVE}>Egreso de Caja del {e.fecha ?? '—'} ({textoDias(e.dias)}) · {monto(e.monto, f.moneda)}
+                {e.proveedor ? ` · ${e.proveedor}` : ''}{e.descripcion ? ` · ${e.descripcion}` : ''}</span>
+              {confirma && (
+                <span style={{ display: 'flex', gap: '0.3rem' }}>
+                  <button className="tips-btn" disabled={ocupado} onClick={() => si(f, e)}>Sí, es este pago</button>
+                  <button className="tips-btn-ghost" disabled={ocupado} onClick={() => no(f, e)}>No</button>
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   )
 }

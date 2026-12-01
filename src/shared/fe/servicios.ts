@@ -92,3 +92,63 @@ export function textoConfirmado(es: boolean, pago: PagoServicio, facturas: numbe
   if (pago === 'caja') return `Listo: se paga por Caja, así que sus ${facturas} factura(s) siguen esperando foto y pago, como cualquier compra.`
   return `Listo: ${facturas} factura(s) quedaron como servicio sin recepción.`
 }
+
+// ── Ronda 2: «¿Es este el pago?» (riesgo §11.1, decisión del dueño 1-dic: aviso con candidatos) ─────────────────────
+// fe_servicio_pago_candidatos: por cada factura «Servicio · sin recepción» pagada por banco, los egresos de Caja
+// parecidos (mismo local, sin foto, libres, monto dentro del margen del cruce, −7/+30 días de la emisión).
+export interface EgresoCandidato {
+  movimiento: string
+  fecha: string | null
+  monto: number | null
+  diferencia: number | null
+  /** días entre la emisión de la factura y el egreso (negativo: antes) */
+  dias: number | null
+  tipo: string | null
+  proveedor: string | null
+  descripcion: string | null
+}
+export interface FacturaConCandidatos {
+  id: string
+  location_id: string | null
+  emisor_cedula: string | null
+  emisor_nombre: string | null
+  consecutivo: string | null
+  fecha_emision: string | null
+  moneda: string
+  total: number | null
+  esperado: number | null
+  candidatos: EgresoCandidato[]
+}
+export interface PagoCandidatos { rol: string | null; facturas: FacturaConCandidatos[] }
+
+export function parsearPagoCandidatos(raw: unknown): PagoCandidatos {
+  const r = obj(raw)
+  return {
+    rol: txt(r.rol),
+    facturas: arr(r.facturas).map((x): FacturaConCandidatos | null => {
+      const f = obj(x)
+      const id = txt(f.id)
+      if (!id) return null
+      const candidatos = arr(f.candidatos).map((y): EgresoCandidato | null => {
+        const c = obj(y)
+        const mov = txt(c.movimiento)
+        if (!mov) return null
+        return { movimiento: mov, fecha: txt(c.fecha), monto: num(c.monto), diferencia: num(c.diferencia), dias: num(c.dias),
+                 tipo: txt(c.tipo), proveedor: txt(c.proveedor), descripcion: txt(c.descripcion) }
+      }).filter((c): c is EgresoCandidato => c !== null)
+      return {
+        id, location_id: txt(f.location_id), emisor_cedula: txt(f.emisor_cedula), emisor_nombre: txt(f.emisor_nombre),
+        consecutivo: txt(f.consecutivo), fecha_emision: txt(f.fecha_emision), moneda: txt(f.moneda) ?? 'CRC',
+        total: num(f.total), esperado: num(f.esperado), candidatos,
+      }
+    }).filter((f): f is FacturaConCandidatos => f !== null && f.candidatos.length > 0),
+  }
+}
+
+/** «4 días después de la factura» · «el mismo día» · «2 días antes». */
+export function textoDias(dias: number | null): string {
+  if (dias === null) return ''
+  if (dias === 0) return 'el mismo día de la factura'
+  const n = Math.abs(dias)
+  return `${n} día${n === 1 ? '' : 's'} ${dias > 0 ? 'después' : 'antes'} de la factura`
+}

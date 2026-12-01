@@ -177,7 +177,7 @@ describe('sugerirLinea — §2.1', () => {
   })
   it('«Unid» a un producto en litro con el tamaño en el nombre → propuesto y marcado «leído del nombre»', () => {
     const productos = [prod({ id: 'pV', nombre: 'Vino tinto', unidad: 'litro' })]
-    expect(sugerirLinea(linea({ detalle: 'Vino tinto 750 ml', unidad: 'Unid' }), ctx({ productos })))
+    expect(sugerirLinea(linea({ detalle: 'Vino tinto 750 ml', unidad: 'Unid', cabys: '2421111111111' }), ctx({ productos })))
       .toMatchObject({ producto_id: 'pV', factor: 0.75, leidoDelNombre: true })
   })
   it('7 · unidad de servicio → la última cuenta del proveedor; sin historia, falta elegir', () => {

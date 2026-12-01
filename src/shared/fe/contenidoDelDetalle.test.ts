@@ -1,7 +1,7 @@
 // Factor automático desde la descripción (G017-04/269, B-1/B-2): tabla de contrato con descripciones FICTICIAS pero
 // realistas, y la cascada de `sugerencias.ts` con el producto destino (unidad compatible, confianza, guarda ×3, bloque).
 import { describe, expect, it } from 'vitest'
-import { cabysNoConsumible, contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
+import { cabysNoAlimento, contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
 import { aConfirmarPorDescripcion, propuestaCompleta, sugerirLinea, type Contexto, type LineaFe } from './sugerencias'
 import type { ProductoCat } from './costos'
 
@@ -66,7 +66,24 @@ const CONTRATO: Fila[] = [
   ['Producto sin contenido', 'Unid', null, 'ud', 1, 1, null, 'baja'],
   ['Harina 1 kg', 'Kg', null, 'ud', 1, 1, null, 'baja'],                  // la cantidad ya viene en kg: manda la tabla
   ['Taladro 500 W 2 kg', 'Unid', null, 'ud', 1, 1, null, 'baja', '4211111111111'], // CABYS de maquinaria
-  ['Cloro 3.8 L', 'Unid', 'garrafa', 'ml', 3800, 1, 3800, 'alta', '3111111111111'],  // insumo: se lee
+  // ronda 2: con CABYS que no es alimento ni bebida la medida puede ser capacidad: no se lee
+  ['Cloro 3.8 L', 'Unid', 'garrafa', 'ud', 1, 1, null, 'baja', '3533111111111'],      // limpieza (CPC 353)
+  ['Bolsa basura 30 gal', 'Unid', 'PQ', 'ud', 1, 1, null, 'baja', '3641111111111'],  // descartable (CPC 364): capacidad
+  ['Servilleta 2 capas 100 und', 'Unid', 'PQ', 'ud', 1, 1, null, 'baja', '3219311111111'],
+  ['Sal fina 1 kg', 'Unid', 'bolsa', 'ud', 1, 1, null, 'baja', '1621111111111'],   // división no verificada: no se lee
+  // ronda 2: fracciones («1/2 lb» no es «2 lb»)
+  ['Mantequilla 1/2 lb', 'Unid', 'bolsa', 'g', 226.8, 1, 226.8, 'alta'],
+  ['Queso 3/4 lb', 'Unid', 'paquete', 'g', 340.2, 1, 340.2, 'alta'],
+  ['Leche 1/2 galón', 'Unid', null, 'ml', 1893, 1, 1893, 'media'],
+  ['Harina 1 1/2 kg', 'Unid', 'bolsa', 'g', 1500, 1, 1500, 'alta'],
+  ['Harina 1-1/2 kg', 'Unid', 'bolsa', 'g', 1500, 1, 1500, 'alta'],
+  ['Crema 1/3 L', 'Unid', 'BOT', 'ml', 333.3, 1, 333.3, 'alta'],
+  ['Pimienta 1/4 lb x 12', 'Unid', 'CJ', 'g', 113.4, 12, 1361, 'alta'],
+  ['Salsa 5/7 kg', 'Unid', 'CJ', 'ud', 1, 1, null, 'baja'],                    // fracción no reconocida
+  ['Queso 3/2 lb', 'Unid', 'CJ', 'ud', 1, 1, null, 'baja'],                    // impropia: no se adivina
+  ['Papel 4pq/10ud', 'Unid', null, 'ud', 1, 1, null, 'baja'],                  // número tras «/»: no se lee solo
+  ['Arroz 2-3 kg', 'Unid', 'SACO', 'ud', 1, 1, null, 'baja'],                  // rango: no se lee «3 kg»
+  ['Tornillo 5/16"', 'Unid', null, 'ud', 1, 1, null, 'baja'],                  // pulgadas con fracción
 ]
 
 describe('contenidoDelDetalle — tabla de contrato', () => {
@@ -84,9 +101,11 @@ describe('contenidoDelDetalle — tabla de contrato', () => {
     expect(contenidoDelDetalle('Tornillo 14X4', 'Unid', null).sinContenido).toBe(false)
     expect(contenidoDelDetalle('Pack 350 ml y 473 ml', 'Unid', null).porque).toContain('más de un contenido')
   })
-  it('CABYS: secciones 4–9 no se leen; vacío, alimentos, bebidas e insumos sí', () => {
-    expect(['4211111111111', '5411111111111', '9111111111111'].map(cabysNoConsumible)).toEqual([true, true, true])
-    expect(['2111111111111', '2411111111111', '0111111111111', '3111111111111', '', null].map(cabysNoConsumible)).toEqual([false, false, false, false, false, false])
+  it('CABYS: solo vacío, 01, 02, 04 y 21–24 (alimentos y bebidas) se leen; el resto (limpieza, descartables, maquinaria…) no', () => {
+    expect(['4211111111111', '5411111111111', '9111111111111', '3533111111111', '3641111111111', '0311111111111', '1621111111111'].map(cabysNoAlimento))
+      .toEqual([true, true, true, true, true, true, true])
+    expect(['2111111111111', '2411111111111', '0111111111111', '0411111111111', '2299999999999', '', null].map(cabysNoAlimento))
+      .toEqual([false, false, false, false, false, false, false])
   })
 })
 

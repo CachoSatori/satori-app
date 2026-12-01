@@ -105,6 +105,8 @@ export interface EgresoCandidato {
   dias: number | null
   tipo: string | null
   proveedor: string | null
+  /** ronda 3: el egreso trae proveedor y NO es el vinculado al emisor (se avisa, no se bloquea) */
+  proveedor_distinto: boolean
   descripcion: string | null
 }
 export interface FacturaConCandidatos {
@@ -117,9 +119,13 @@ export interface FacturaConCandidatos {
   moneda: string
   total: number | null
   esperado: number | null
+  /** proveedor de la Bandeja vinculado al emisor (207), si hay */
+  proveedor_emisor: string | null
   candidatos: EgresoCandidato[]
 }
-export interface PagoCandidatos { rol: string | null; facturas: FacturaConCandidatos[] }
+/** ronda 3: lo unido por «Sí», vigente (para «Deshacer: no era este pago») */
+export interface PagoUnido { id: string; movimiento: string; fecha: string | null; monto: number | null; en: string | null; rol: string | null }
+export interface PagoCandidatos { rol: string | null; facturas: FacturaConCandidatos[]; unidos: PagoUnido[] }
 
 export function parsearPagoCandidatos(raw: unknown): PagoCandidatos {
   const r = obj(raw)
@@ -134,14 +140,22 @@ export function parsearPagoCandidatos(raw: unknown): PagoCandidatos {
         const mov = txt(c.movimiento)
         if (!mov) return null
         return { movimiento: mov, fecha: txt(c.fecha), monto: num(c.monto), diferencia: num(c.diferencia), dias: num(c.dias),
-                 tipo: txt(c.tipo), proveedor: txt(c.proveedor), descripcion: txt(c.descripcion) }
+                 tipo: txt(c.tipo), proveedor: txt(c.proveedor), proveedor_distinto: c.proveedor_distinto === true,
+                 descripcion: txt(c.descripcion) }
       }).filter((c): c is EgresoCandidato => c !== null)
       return {
         id, location_id: txt(f.location_id), emisor_cedula: txt(f.emisor_cedula), emisor_nombre: txt(f.emisor_nombre),
         consecutivo: txt(f.consecutivo), fecha_emision: txt(f.fecha_emision), moneda: txt(f.moneda) ?? 'CRC',
-        total: num(f.total), esperado: num(f.esperado), candidatos,
+        total: num(f.total), esperado: num(f.esperado), proveedor_emisor: txt(f.proveedor_emisor), candidatos,
       }
     }).filter((f): f is FacturaConCandidatos => f !== null && f.candidatos.length > 0),
+    unidos: arr(r.unidos).map((x): PagoUnido | null => {
+      const u = obj(x)
+      const id = txt(u.id)
+      const mov = txt(u.movimiento)
+      if (!id || !mov) return null
+      return { id, movimiento: mov, fecha: txt(u.fecha), monto: num(u.monto), en: txt(u.en), rol: txt(u.rol) }
+    }).filter((u): u is PagoUnido => u !== null),
   }
 }
 

@@ -59,6 +59,11 @@ export const decidirPagoCandidato = (comprobante: string, movimiento: string, es
   rpc('fe_servicio_pago_decidir', { p_comprobante: comprobante, p_movimiento: movimiento, p_es_el_pago: esElPago, p_nota: nota },
       'No se pudo guardar la respuesta.', resultadoDe)
 
+/** Ronda 3 · «Deshacer: no era este pago» (owner y contador; nota obligatoria): la factura vuelve a «por banco» y el
+ *  egreso vuelve a ofrecerse. La base lo exige también para la función de la 207 (trigger). */
+export const deshacerPagoCandidato = (comprobante: string, nota: string) =>
+  rpc('fe_servicio_pago_deshacer', { p_comprobante: comprobante, p_nota: nota }, 'No se pudo deshacer.', resultadoDe)
+
 /** Monto sin IVA en colones por cuenta del P&L y origen, devengado por fecha de emisión (fechas «AAAA-MM-DD», hora CR). */
 export const getGastosPorCuenta = (local: string | null, desde: string, hasta: string): Promise<Resultado<GastosPorCuenta>> =>
   rpc('fe_gastos_por_cuenta', { p_local: local, p_desde: desde, p_hasta: hasta }, 'No se pudieron leer los gastos por cuenta.', parsearGastos)

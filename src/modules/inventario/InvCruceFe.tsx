@@ -21,7 +21,9 @@ import {
   resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type VinculoEmisor,
 } from '../../shared/api/feCruce'
 import { getSuppliers } from '../../shared/api/cash'
-import { confirmarServicio, decidirPagoCandidato, deshacerServicio, getCuentasActivas, getPagoCandidatos, getServicios } from '../../shared/api/feServicios'
+import {
+  confirmarServicio, decidirPagoCandidato, deshacerPagoCandidato, deshacerServicio, getCuentasActivas, getPagoCandidatos, getServicios,
+} from '../../shared/api/feServicios'
 import {
   resumenEmisor, textoConfirmado, textoDias, type EgresoCandidato, type EmisorServicioFila, type FacturaConCandidatos, type PagoCandidatos,
   type PagoServicio, type Servicios,
@@ -63,6 +65,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [avisosLoc, setAvisosLoc] = useState<AvisosLocal[]>([])
   const [servicios, setServicios] = useState<Servicios | null>(null)
   const [candidatos, setCandidatos] = useState<PagoCandidatos | null>(null)
+  const [candError, setCandError] = useState<string | null>(null)
   const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([])
   const esOwner = rol === 'owner'
   const reclasifica = RECLASIFICAN.includes(rol)
@@ -84,6 +87,8 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
     // 211: si la lista de servicios no se puede leer, el cruce se muestra igual (sin la tarjeta)
     setServicios(r.sv.ok ? r.sv.data : null)
     setCandidatos(r.pc.ok ? r.pc.data : null)
+    // ronda 3: si no se pueden leer los egresos parecidos se dice (no se calla)
+    setCandError(r.pc.ok ? null : r.pc.error)
     if (r.ct.ok) setCuentas(r.ct.data)
   }, [])
   const cargar = useCallback(() => { void leerTodo().then(aplicar) }, [leerTodo, aplicar])
@@ -99,12 +104,21 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const avisos = useMemo(() => avisosCompras(conc), [conc])
   const fichas = useMemo(() => fichasProveedor(conc), [conc])
 
-  async function correr(clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) {
+  async function correr(clave: string, accion: () => Promise<{ ok: boolean; error?: string; mensaje?: string }>, listo: string) {
     setOcupado(clave); setAviso(null)
     const r = await accion()
     setOcupado(null)
-    setAviso(r.ok ? listo : (r as { error: string }).error)
+    setAviso(r.ok ? (r.mensaje ?? listo) : (r as { error: string }).error)
     if (r.ok) cargar()
+  }
+  // ronda 3: lo unido por «Sí» (vigente) → «Deshacer: no era este pago» (owner y contador; la base lo exige)
+  const unidos = useMemo(() => new Set((candidatos?.unidos ?? []).map(u => u.id)), [candidatos])
+  const deshacerPago = (c: ComprobanteCruce) => {
+    if (!window.confirm(`¿El egreso de Caja unido a ${nombreFe(c)} NO era su pago?\n\nLa factura vuelve a «por banco» y el egreso vuelve a aparecer en «¿Es este el pago?». Queda con tu nombre, la hora y la nota.`)) return
+    const nota = window.prompt('¿Por qué no era este pago? (obligatorio)')
+    if (nota === null) return
+    if (nota.trim().length < 3) { setAviso('Para deshacer hace falta una nota.'); return }
+    void correr(c.id, () => deshacerPagoCandidato(c.id, nota.trim()), 'Listo: la factura vuelve a «por banco» y el egreso vuelve a ofrecerse.')
   }
   const elegir = (c: ComprobanteCruce, documentId: string, indice: number) => {
     if (!window.confirm(`¿La recepción elegida es la de ${nombreFe(c)}?\n\nQueda con tu nombre y la hora. No cambia la Caja ni la Bandeja.`)) return
@@ -161,7 +175,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
       </div>
 
       {servicios && (
-        <ServiciosPorConfirmar servicios={servicios} candidatos={candidatos} confirma={reclasifica} cuentas={cuentas} locNombre={locNombre}
+        <ServiciosPorConfirmar servicios={servicios} candidatos={candidatos} candError={candError} confirma={reclasifica} cuentas={cuentas} locNombre={locNombre}
           multilocal={locales.length > 1} ocupado={!!ocupado} correr={correr} />
       )}
 
@@ -257,6 +271,9 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
                 <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
                   {(c.metodo === 'manual' || c.estado === 'descartada') && (
                     <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => deshacer(c)}>Deshacer</button>
+                  )}
+                  {reclasifica && unidos.has(c.id) && c.pago_via === 'grupo' && (
+                    <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => deshacerPago(c)}>Deshacer: no era este pago</button>
                   )}
                   {reclasifica && (
                     <select aria-label={`Reclasificar ${nombreFe(c)}`} value="" disabled={!!ocupado} onChange={e => reclasificarA(c, e.target.value)}>
@@ -423,14 +440,15 @@ function Fichas({ fichas, esOwner, suppliers, supNombre, vinculos, config, local
 interface PropsServicios {
   servicios: Servicios
   candidatos: PagoCandidatos | null
+  candError: string | null
   confirma: boolean
   cuentas: { id: string; nombre: string }[]
   locNombre: Map<string, string>
   multilocal: boolean
   ocupado: boolean
-  correr: (clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) => Promise<void>
+  correr: (clave: string, accion: () => Promise<{ ok: boolean; error?: string; mensaje?: string }>, listo: string) => Promise<void>
 }
-function ServiciosPorConfirmar({ servicios, candidatos, confirma, cuentas, locNombre, multilocal, ocupado, correr }: PropsServicios) {
+function ServiciosPorConfirmar({ servicios, candidatos, candError, confirma, cuentas, locNombre, multilocal, ocupado, correr }: PropsServicios) {
   const [abierto, setAbierto] = useState<string | null>(null)
   const [pago, setPago] = useState<PagoServicio>('banco')
   const [cuenta, setCuenta] = useState('')
@@ -441,14 +459,21 @@ function ServiciosPorConfirmar({ servicios, candidatos, confirma, cuentas, locNo
   const clave = (e: EmisorServicioFila) => `${e.location_id}|${e.cedula}`
   const nombre = (e: EmisorServicioFila) => `${e.emisor_nombre ?? e.cedula}${multilocal ? ` · ${locNombre.get(e.location_id) ?? e.location_id}` : ''}`
   const conCandidatos = candidatos?.facturas ?? []
-  if (!porConfirmar.length && !decididos.length && !conCandidatos.length) return null
+  if (!porConfirmar.length && !decididos.length && !conCandidatos.length && !candError) return null
   const abrir = (e: EmisorServicioFila) => { setAbierto(clave(e)); setPago('banco'); setCuenta(e.cuenta_sugerida ?? '') }
   const confirmar = (e: EmisorServicioFila) => {
     const p = pago
     void correr(`srv${clave(e)}`, async () => {
       const r = await confirmarServicio(e.location_id, e.cedula, true, p, cuenta)
-      if (r.ok) setAbierto(null)
-      return r.ok ? { ok: true } : r
+      if (!r.ok) return r
+      setAbierto(null)
+      const listo = textoConfirmado(true, p, e.facturas)
+      if (p !== 'banco') return { ok: true }
+      // ronda 3: ¿hay egresos de Caja parecidos? Se dice en el mismo «Listo»; si no se pudo leer, también
+      const pc = await getPagoCandidatos(e.location_id, e.cedula)
+      if (!pc.ok) return { ok: true, mensaje: `${listo} ${pc.error} Recargá para ver si hay egresos de Caja parecidos.` }
+      const n = pc.data.facturas.reduce((s, f) => s + f.candidatos.length, 0)
+      return { ok: true, mensaje: n > 0 ? `${listo} Hay ${n} egreso${n === 1 ? '' : 's'} de Caja parecido${n === 1 ? '' : 's'}: mirá abajo, «¿Es este el pago?».` : listo }
     }, textoConfirmado(true, p, e.facturas))
   }
   const noEs = (e: EmisorServicioFila) => {
@@ -502,6 +527,7 @@ function ServiciosPorConfirmar({ servicios, candidatos, confirma, cuentas, locNo
           )}
         </div>
       ))}
+      {candError && <p data-bloque="pagos-parecidos-error" role="alert" style={{ fontSize: '0.8rem', color: 'var(--c-rojo, #b00)', margin: '0.4rem 0 0' }}>{candError}</p>}
       {conCandidatos.length > 0 && (
         <PagosParecidos facturas={conCandidatos} confirma={confirma} locNombre={locNombre} multilocal={multilocal} ocupado={ocupado} correr={correr} />
       )}
@@ -538,7 +564,11 @@ function PagosParecidos({ facturas, confirma, locNombre, multilocal, ocupado, co
   const nombreFactura = (f: FacturaConCandidatos) =>
     `${f.emisor_nombre ?? f.emisor_cedula ?? 'Emisor sin nombre'}${f.consecutivo ? ` · fact ${f.consecutivo.replace(/^0+(?=.)/, '')}` : ''}`
   const si = (f: FacturaConCandidatos, e: EgresoCandidato) => {
-    if (!window.confirm(`¿El egreso de Caja del ${e.fecha ?? '—'} por ${monto(e.monto, f.moneda)} es el pago de ${nombreFactura(f)}?\n\nQueda unido como pago por Caja de esa factura (así no se cuenta dos veces). Queda con tu nombre y la hora.`)) return
+    // ronda 3: proveedor del egreso DISTINTO al vinculado al emisor → se dice claro y se pide otra confirmación
+    const distinto = e.proveedor_distinto
+      ? `\n\n⚠ Ojo: este egreso es de «${e.proveedor ?? 'otro proveedor'}», no de «${f.proveedor_emisor ?? 'el proveedor de esta factura'}».` : ''
+    if (!window.confirm(`¿El egreso de Caja del ${e.fecha ?? '—'} por ${monto(e.monto, f.moneda)} es el pago de ${nombreFactura(f)}?${distinto}\n\nQueda unido como pago por Caja de esa factura (así no se cuenta dos veces). Queda con tu nombre y la hora.`)) return
+    if (e.proveedor_distinto && !window.confirm(`¿Seguro? El egreso es de otro proveedor («${e.proveedor ?? '—'}»). Solo si de verdad pagaste ${nombreFactura(f)} con ese egreso.`)) return
     void correr(`pago${f.id}|${e.movimiento}`, () => decidirPagoCandidato(f.id, e.movimiento, true), 'Listo: quedó como pago por Caja de esa factura.')
   }
   const no = (f: FacturaConCandidatos, e: EgresoCandidato) => {
@@ -561,7 +591,8 @@ function PagosParecidos({ facturas, confirma, locNombre, multilocal, ocupado, co
           {f.candidatos.map(e => (
             <div key={e.movimiento} data-egreso={e.movimiento} style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8rem', paddingLeft: '0.75rem' }}>
               <span style={ENVUELVE}>Egreso de Caja del {e.fecha ?? '—'} ({textoDias(e.dias)}) · {monto(e.monto, f.moneda)}
-                {e.proveedor ? ` · ${e.proveedor}` : ''}{e.descripcion ? ` · ${e.descripcion}` : ''}</span>
+                {e.proveedor ? ` · ${e.proveedor}` : ''}{e.descripcion ? ` · ${e.descripcion}` : ''}
+                {e.proveedor_distinto && <strong data-proveedor-distinto style={{ color: 'var(--c-rojo, #b00)' }}> · ⚠ otro proveedor (no {f.proveedor_emisor ?? 'el de la factura'})</strong>}</span>
               {confirma && (
                 <span style={{ display: 'flex', gap: '0.3rem' }}>
                   <button className="tips-btn" disabled={ocupado} onClick={() => si(f, e)}>Sí, es este pago</button>

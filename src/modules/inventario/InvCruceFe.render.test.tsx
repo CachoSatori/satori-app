@@ -17,6 +17,7 @@ const srv = vi.hoisted(() => ({
   // 211 ronda 2: «¿Es este el pago?»
   getPagoCandidatos: vi.fn(async () => ({ ok: true, data: H.candidatos })),
   decidirPagoCandidato: vi.fn(async () => ({ ok: true, data: { resultado: 'unido' } })),
+  deshacerPagoCandidato: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
 const api = vi.hoisted(() => ({
   getConciliacion: vi.fn(async () => (H.error ? { ok: false, error: H.error } : { ok: true, data: H.conc })),
@@ -67,7 +68,7 @@ const emisor = (o: Record<string, unknown> = {}) => ({
   pago: null, cuenta: null, facturas: 7, mixtas: 0, lineas: 7, posteriores_al_corte: 2, divisiones: ['69'], cuenta_sugerida: 'servicios',
   otro_local: [], ...o,
 })
-beforeEach(() => { H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
+beforeEach(() => { H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [], unidos: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
 afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
@@ -233,6 +234,66 @@ describe('InvCruceFe', () => {
     render(<InvCruceFe rol="owner" />)
     expect(await screen.findByText('Proveedores de servicios por confirmar (0)')).toBeTruthy()
     expect(document.querySelector('[data-bloque="pagos-parecidos"]')).toBeNull()
+  })
+  it('211 ronda 3 · confirmar por banco: el «Listo» dice cuántos egresos parecidos hay y la recarga los trae', async () => {
+    const conCand = { rol: 'owner', unidos: [], facturas: [{ id: 'fs1', location_id: 'local-a', emisor_cedula: '310100000905', emisor_nombre: 'Proveedor de agua de prueba',
+      consecutivo: null, fecha_emision: '2026-11-20', moneda: 'CRC', total: 20000, esperado: 20000, proveedor_emisor: null,
+      candidatos: [{ movimiento: 'mov-1', fecha: '2026-11-24', monto: 20000, diferencia: 0, dias: 4, tipo: 'egreso_operativo', proveedor: null, proveedor_distinto: false, descripcion: null }] }] }
+    srv.confirmarServicio.mockImplementationOnce(async () => { H.candidatos = conCand; return { ok: true, data: { resultado: 'confirmado', facturas: 7, lineas: 7 } } })
+    render(<InvCruceFe rol="owner" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Es de servicios' }))
+    expect(document.querySelector('[data-bloque="pagos-parecidos"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    expect(await screen.findByText(/Listo: 7 factura\(s\) quedaron como servicio sin recepción\. Hay 1 egreso de Caja parecido: mirá abajo/)).toBeTruthy()
+    await waitFor(() => expect(srv.getPagoCandidatos).toHaveBeenCalledWith('local-a', '310100000905'))
+    expect(await screen.findByText('¿Es este el pago? (1)')).toBeTruthy()   // la recarga después de confirmar los trae
+  })
+  it('211 ronda 3 · si no se pueden leer los egresos parecidos, se dice (al cargar y en el «Listo»)', async () => {
+    srv.getPagoCandidatos.mockImplementation(async () => ({ ok: false, error: 'No se pudieron leer los egresos de Caja parecidos.' }) as never)
+    render(<InvCruceFe rol="owner" />)
+    expect((await screen.findByRole('alert')).textContent).toBe('No se pudieron leer los egresos de Caja parecidos.')
+    fireEvent.click(screen.getByRole('button', { name: 'Es de servicios' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    expect(await screen.findByText(/quedaron como servicio sin recepción\. No se pudieron leer los egresos de Caja parecidos\. Recargá/)).toBeTruthy()
+    srv.getPagoCandidatos.mockImplementation(async () => ({ ok: true, data: H.candidatos }) as never)
+  })
+  it('211 ronda 3 · «Deshacer: no era este pago» sobre la factura unida por «Sí»: owner con confirmación y nota; el manager no lo ve', async () => {
+    H.conc = conc({ comprobantes: [fe({ id: 'su1', estado: 'servicio_sin_recepcion', pago_via: 'grupo', pago_estado: 'aprobado', servicio: true }),
+                                   fe({ id: 'su2', consecutivo: '00000000000000000005', estado: 'conciliada', pago_via: 'grupo', pago_estado: 'aprobado' })] })
+    H.candidatos = { rol: 'owner', facturas: [], unidos: [{ id: 'su1', movimiento: 'mov-9', fecha: '2026-11-24', monto: 20000, en: null, rol: 'owner' }] }
+    const { unmount } = render(<InvCruceFe rol="owner" />)
+    const boton = await screen.findByRole('button', { name: 'Deshacer: no era este pago' })
+    expect(screen.getAllByRole('button', { name: 'Deshacer: no era este pago' }).length).toBe(1)   // solo la unida por «Sí»
+    window.prompt = vi.fn(() => '  ')
+    fireEvent.click(boton)
+    expect(srv.deshacerPagoCandidato).not.toHaveBeenCalled()
+    expect(await screen.findByText('Para deshacer hace falta una nota.')).toBeTruthy()
+    window.prompt = vi.fn(() => 'Era de otra cosa')
+    fireEvent.click(boton)
+    expect(vi.mocked(window.confirm).mock.calls.at(-1)?.[0]).toMatch(/La factura vuelve a «por banco» y el egreso vuelve a aparecer/)
+    await waitFor(() => expect(srv.deshacerPagoCandidato).toHaveBeenCalledWith('su1', 'Era de otra cosa'))
+    unmount()
+    H.conc = conc({ rol: 'manager', comprobantes: (H.conc as Conciliacion).comprobantes })
+    render(<InvCruceFe rol="manager" />)
+    await screen.findAllByText(/en grupo/)
+    expect(screen.queryByRole('button', { name: 'Deshacer: no era este pago' })).toBeNull()
+  })
+  it('211 ronda 3 · egreso de OTRO proveedor: se marca y el «Sí» pide una segunda confirmación', async () => {
+    H.servicios = { rol: 'owner', emisores: [emisor({ estado: 'confirmado', decision_id: 'dec-1', pago: 'banco', cuenta: 'servicios' })] }
+    H.candidatos = { rol: 'owner', unidos: [], facturas: [{ id: 'fs1', location_id: 'local-a', emisor_cedula: '310100000905', emisor_nombre: 'Proveedor de agua de prueba',
+      consecutivo: null, fecha_emision: '2026-11-20', moneda: 'CRC', total: 20000, esperado: 20000, proveedor_emisor: 'Proveedor de prueba 1',
+      candidatos: [{ movimiento: 'mov-1', fecha: '2026-11-24', monto: 20000, diferencia: 0, dias: 4, tipo: 'egreso_operativo', proveedor: 'Proveedor de prueba 2', proveedor_distinto: true, descripcion: null }] }] }
+    render(<InvCruceFe rol="owner" />)
+    expect((await screen.findByText(/⚠ otro proveedor \(no Proveedor de prueba 1\)/))).toBeTruthy()
+    window.confirm = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, es este pago' }))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/este egreso es de «Proveedor de prueba 2», no de «Proveedor de prueba 1»/)
+    expect(vi.mocked(window.confirm).mock.calls[1][0]).toMatch(/¿Seguro\? El egreso es de otro proveedor/)
+    expect(srv.decidirPagoCandidato).not.toHaveBeenCalled()
+    window.confirm = vi.fn(() => true)
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, es este pago' }))
+    expect(vi.mocked(window.confirm)).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(srv.decidirPagoCandidato).toHaveBeenCalledWith('fs1', 'mov-1', true))
   })
   it('error de la base (42501): lo dice, sin inventar números', async () => {
     H.error = 'No tenés permiso para esto (o ese local no es tuyo).'

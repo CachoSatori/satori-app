@@ -702,6 +702,11 @@
       "nombre": "compras_f3_lineas_costos",
       "bloque": "operacion2",
       "rama": "claude/compras-f3-min"
+    },
+    "209": {
+      "nombre": "fe_historico_costos",
+      "bloque": "operacion2",
+      "rama": "claude/fe-historico-costos"
     }
   }
 }

@@ -20,6 +20,7 @@ function entorno(o: { mensajes: Record<string, Adjunto[]>; de?: Record<string, s
   const pedidos: Record<string, unknown>[] = []
   const etiquetas: Record<string, string[]> = {}
   const labels: { id: string; name: string }[] = []
+  const listas: { q: string; maxResults: number }[] = []
   const props: Record<string, string> = {
     FE_INGESTA_URL: 'https://proyecto-ficticio.ejemplo.test/functions/v1/fe-ingesta',
     FE_INGESTA_SECRET: 'x'.repeat(40), FE_FUENTE: 'prueba',
@@ -50,7 +51,10 @@ function entorno(o: { mensajes: Record<string, Adjunto[]>; de?: Record<string, s
           create: (l: { name: string }) => { const n = { id: `L-${l.name}`, name: l.name }; labels.push(n); return n },
         },
         Messages: {
-          list: () => ({ messages: Object.keys(o.mensajes).map(id => ({ id })) }),
+          list: (_yo: string, op: { q: string; maxResults: number }) => {
+            listas.push(op)
+            return { messages: Object.keys(o.mensajes).slice(0, op.maxResults).map(id => ({ id })) }
+          },
           modify: (m: { addLabelIds: string[] }, _yo: string, id: string) => { (etiquetas[id] ??= []).push(...m.addLabelIds) },
         },
       },
@@ -60,7 +64,8 @@ function entorno(o: { mensajes: Record<string, Adjunto[]>; de?: Record<string, s
   }
   vm.createContext(ctx)
   vm.runInContext(CODIGO, ctx)
-  return { correr: () => vm.runInContext('correr()', ctx), pedidos, etiquetas, props }
+  return { correr: () => vm.runInContext('correr()', ctx), cargaHistorica: () => vm.runInContext('cargaHistorica()', ctx),
+    pedidos, etiquetas, props, listas }
 }
 
 const XML: Adjunto = { nombre: 'Factura.XML' }
@@ -179,5 +184,58 @@ describe('fe-correo — repo público', () => {
     expect(CODIGO).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/)
     expect(CODIGO).not.toMatch(/[a-z]{20}\.supabase\.co/)
     expect(CODIGO).not.toMatch(/FE_INGESTA_SECRET\s*[:=]\s*['"][^'"]{8,}/)
+  })
+})
+
+describe('fe-correo — carga histórica (mig 209)', () => {
+  const muchos = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`m${i}`, [XML]]))
+  it('el disparador toma 20 por corrida; cargaHistorica (a mano) hasta 150', () => {
+    const e = entorno({ mensajes: muchos(200) })
+    e.correr()
+    expect(Object.keys(e.etiquetas)).toHaveLength(20)
+    const h = entorno({ mensajes: muchos(200) })
+    h.cargaHistorica()
+    expect(Object.keys(h.etiquetas)).toHaveLength(150)
+    expect(h.listas[0].maxResults).toBe(150)
+  })
+  it('cargaHistorica corta a los 270 s (la ejecución muere a los 360), el disparador a los 45 s', () => {
+    let t = 0
+    const h = entorno({ mensajes: muchos(150), ahora: () => (t += 10_000) })
+    h.cargaHistorica()
+    const n = Object.keys(h.etiquetas).length
+    expect(n).toBeGreaterThan(5)
+    expect(n).toBeLessThan(28)
+    let u = 0
+    const e = entorno({ mensajes: muchos(20), ahora: () => (u += 10_000) })
+    e.correr()
+    expect(Object.keys(e.etiquetas).length).toBeLessThan(5)
+  })
+  it('FE_DESDE manda en la búsqueda (2026/06/01 para la carga histórica); sin propiedad, 2026/11/30', () => {
+    const e = entorno({ mensajes: { a: [XML] } })
+    e.correr()
+    expect(e.listas[0].q).toContain('after:2026/11/30 ')
+    const h = entorno({ mensajes: { a: [XML] } })
+    h.props.FE_DESDE = '2026/06/01'
+    h.cargaHistorica()
+    expect(h.listas[0].q).toContain('after:2026/06/01 ')
+    expect(h.listas[0].q).toContain('-label:fe-no-proveedor')
+  })
+})
+
+describe('fe-correo — FE_NO_PROVEEDOR (liquidación del datáfono, mig 209)', () => {
+  it('sin XML de un remitente de la lista → «fe-no-proveedor» y NO se avisa «sin XML»; con XML se procesa igual', () => {
+    const e = entorno({
+      mensajes: { liq: [PDF], liqXml: [XML, PDF], prov: [PDF] },
+      de: { liq: 'Banco <avisos@banco.test>', liqXml: 'avisos@banco.test', prov: 'Proveedor <ventas@proveedor.test>' },
+    })
+    e.props.FE_NO_PROVEEDOR = '@banco.test'
+    e.correr()
+    expect(e.etiquetas).toEqual({ liq: ['L-fe-no-proveedor'], liqXml: ['L-fe-procesada'], prov: ['L-fe-sin-xml'] })
+    expect(e.pedidos.filter(p => p.sin_xml)).toHaveLength(1)
+  })
+  it('vacía: todo sin XML sigue siendo «sin XML» (lo de siempre)', () => {
+    const e = entorno({ mensajes: { liq: [PDF] }, de: { liq: 'avisos@banco.test' } })
+    e.correr()
+    expect(e.etiquetas).toEqual({ liq: ['L-fe-sin-xml'] })
   })
 })

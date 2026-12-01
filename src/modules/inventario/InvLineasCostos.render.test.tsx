@@ -2,6 +2,7 @@
 // Inventario → 🧮 Líneas y costos (compras F3-mín, mig 208): qué ve y qué puede hacer cada rol. «Sin precio» se ve
 // como tal (nunca ₡0); la vista previa del factor sale antes de aceptar; un factor ilegible no llega a la base; el costo
 // a mano solo para owner y contador; los avisos de precio vienen ordenados por plata y el texto se COPIA (no se envía).
+// v2 Fase 0: las líneas se asocian por factura (InvPorFactura.render.test.tsx); fotos solo «recibo sin FE», 45 días (ronda 2).
 // Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -21,6 +22,7 @@ const api = vi.hoisted(() => ({
   confirmarFoto: vi.fn(async () => ({ ok: true, data: {} })),
   confirmarMovimiento: vi.fn(async () => ({ ok: true, data: {} })),
   avisoVisto: vi.fn(async () => ({ ok: true, data: {} })),
+  getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: { facturas: [], reglas: [], reglasCuenta: [], sinFactura: 0 } })),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))
@@ -99,71 +101,13 @@ describe('InvLineasCostos', () => {
     expect(api.costoManual).not.toHaveBeenCalled()
   })
 
-  it('asociar: vista previa del factor ANTES de aceptar (1 caja = 24 ud a ₡1.000) y la base recibe la llave y el factor', async () => {
+  it('v2 Fase 0: las líneas sin asociar se ven por factura (no como tarjetas sueltas); sin el número «De foto por confirmar»', async () => {
     render(<InvLineasCostos rol="manager" />)
-    fireEvent.change(await screen.findByLabelText('Destino de Producto A caja 24 Ud'), { target: { value: 'producto' } })
-    fireEvent.change(screen.getByLabelText('Producto para Producto A caja 24 Ud'), { target: { value: 'pA' } })
-    fireEvent.change(screen.getByLabelText('Factor de Producto A caja 24 Ud'), { target: { value: '24' } })
-    const prev = document.querySelector('[data-bloque="vista-previa"]') as HTMLElement
-    expect(prev.textContent).toContain('1 «caja» = 24 unidad a ₡1.000,00 c/u')
-    expect(prev.textContent).not.toContain('a confirmar')
-    fireEvent.click(screen.getByText('Asociar'))
-    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(
-      { local: 'local-a', proveedor: '310100000901', codigo: 'ABC-24', cabys: '1234567890123', detalle: 'Producto A caja 24 Ud', unidad: 'caja' },
-      'producto', 'pA', 24, null))
-  })
-
-  it('factor que se aleja más de 3× del último: la vista previa avisa que va a quedar «a confirmar»', async () => {
-    render(<InvLineasCostos rol="owner" />)
-    fireEvent.change(await screen.findByLabelText('Destino de Producto A caja 24 Ud'), { target: { value: 'producto' } })
-    fireEvent.change(screen.getByLabelText('Producto para Producto A caja 24 Ud'), { target: { value: 'pA' } })
-    fireEvent.change(screen.getByLabelText('Factor de Producto A caja 24 Ud'), { target: { value: '1' } })
-    expect(document.querySelector('[data-bloque="vista-previa"]')?.textContent).toMatch(/se aleja más de 3 veces del último \(₡1\.100,00\): va a quedar «a confirmar»/)
-  })
-
-  it('factor ilegible o cero: aviso y el botón no llama a la base', async () => {
-    render(<InvLineasCostos rol="owner" />)
-    fireEvent.change(await screen.findByLabelText('Destino de Producto A caja 24 Ud'), { target: { value: 'producto' } })
-    fireEvent.change(screen.getByLabelText('Producto para Producto A caja 24 Ud'), { target: { value: 'pA' } })
-    fireEvent.change(screen.getByLabelText('Factor de Producto A caja 24 Ud'), { target: { value: '2,4x' } })
-    expect(screen.getByText(/«Factor»: lo escrito no es un número/)).toBeTruthy()
-    expect((screen.getByText('Asociar') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('Factor de Producto A caja 24 Ud'), { target: { value: '0' } })
-    expect((screen.getByText('Asociar') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByText('Asociar'))
-    expect(api.resolverLinea).not.toHaveBeenCalled()
-  })
-
-  it('«no es de inventario» pide la cuenta; producto nuevo: sin unidad o cuenta no se crea', async () => {
-    render(<InvLineasCostos rol="owner" />)
-    fireEvent.change(await screen.findByLabelText('Destino de Producto A caja 24 Ud'), { target: { value: 'cuenta' } })
-    expect((screen.getByText('Guardar cuenta') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('Cuenta para Producto A caja 24 Ud'), { target: { value: 'servicios' } })
-    fireEvent.click(screen.getByText('Guardar cuenta'))
-    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'ABC-24' }), 'cuenta', null, null, 'servicios'))
-
-    fireEvent.change(screen.getByLabelText('Destino de Producto A caja 24 Ud'), { target: { value: 'producto' } })
-    fireEvent.change(screen.getByLabelText('Producto para Producto A caja 24 Ud'), { target: { value: '__nuevo__' } })
-    fireEvent.change(screen.getByLabelText('Factor de Producto A caja 24 Ud'), { target: { value: '24' } })
-    fireEvent.change(screen.getByLabelText('Nombre del producto nuevo'), { target: { value: 'Producto A' } })
-    fireEvent.change(screen.getByLabelText('Área del producto nuevo'), { target: { value: 'cocina' } })
-    fireEvent.change(screen.getByLabelText('Categoría del producto nuevo'), { target: { value: 'alimentos' } })
-    expect((screen.getByText('Asociar') as HTMLButtonElement).disabled).toBe(true)   // falta unidad y cuenta
-    fireEvent.change(screen.getByLabelText('Unidad del producto nuevo'), { target: { value: 'ud' } })
-    expect((screen.getByText('Asociar') as HTMLButtonElement).disabled).toBe(true)   // falta cuenta
-    fireEvent.change(screen.getByLabelText('Cuenta del producto nuevo'), { target: { value: 'alimentos' } })
-    fireEvent.click(screen.getByText('Asociar'))
-    await waitFor(() => expect(api.crearProducto).toHaveBeenCalledWith({ local: 'local-a', nombre: 'Producto A', unidad: 'ud', area: 'cocina', categoria: 'alimentos', cuenta: 'alimentos' }))
-    await waitFor(() => expect(api.resolverLinea).toHaveBeenLastCalledWith(expect.anything(), 'producto', 'p-nuevo', 24, null))
-  })
-
-  it('unidad nueva: muestra el antecedente y no precarga el factor viejo', async () => {
-    H.cola = cola({ grupos: [{ ...(cola().grupos[0]), llave: 'c|ABC-24|unid', unidad: 'unid', antecedentes: [
-      { unidad: 'caja', factor: 24, producto_id: 'pA', producto: 'Producto A', producto_unidad: 'ud' }] }] })
-    render(<InvLineasCostos rol="owner" />)
-    expect(await screen.findByText(/Antes: «caja» × 24 → Producto A/)).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('Destino de Producto A caja 24 Ud'), { target: { value: 'producto' } })
-    expect((screen.getByLabelText('Factor de Producto A caja 24 Ud') as HTMLInputElement).value).toBe('')
+    await waitFor(() => expect(document.querySelector('[data-bloque="por-factura"]')).toBeTruthy())
+    expect(api.getFacturasPorAsociar).toHaveBeenCalledWith([{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|ABC-24|caja' }])
+    expect(screen.queryByText('Líneas sin asociar')).toBeNull()
+    expect(screen.queryByText('De foto por confirmar')).toBeNull()
+    expect(screen.queryByText('¿Qué es?')).toBeNull()
   })
 
   it('avisos de precio en el orden de la base (por plata), «Visto» y copiar el texto (no envía nada)', async () => {
@@ -185,7 +129,27 @@ describe('InvLineasCostos', () => {
     await waitFor(() => expect(api.avisoVisto).toHaveBeenCalledWith('m1'))
   })
 
-  it('foto: se confirma con cantidad y costo (precargados de la lectura) y el factor; cantidad vacía no pasa', async () => {
+  it('ronda 2 (D4/D5): solo «recibo sin FE» de los últimos 45 días; las «falta FE» no se ofrecen y el texto dice de dónde sale su costo', async () => {
+    H.cola = cola({ fotos: [
+      { location_id: 'local-a', document_id: 'd1', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9',
+      fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto A suelto', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 },
+      { location_id: 'local-a', document_id: 'd2', indice: 0, item: 0, estado: 'falta_fe_vencida', proveedor: 'Proveedor de prueba 9',
+      fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto con FE pendiente', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 },
+      { location_id: 'local-a', document_id: 'd3', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9',
+      fecha: '2026-09-01', moneda: 'CRC', descripcion: 'Producto viejo', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 },
+    ] })
+    render(<InvLineasCostos rol="manager" />)
+    expect(await screen.findByText(/Compras sin factura electrónica/)).toBeTruthy()
+    expect(document.querySelector('[data-foto="d1|0|0"]')).toBeTruthy()
+    expect(document.querySelector('[data-foto="d2|0|0"]')).toBeNull()
+    expect(document.querySelector('[data-foto="d3|0|0"]')).toBeNull()
+    expect(document.querySelector('[data-bloque="fotos-esperan-fe"]')?.textContent).toMatch(/1 línea\(s\) de fotos esperan la factura electrónica/)
+    expect(screen.queryByText(/Las compras viejas toman el costo/)).toBeNull()
+    fireEvent.click(screen.getByText(/Ver anteriores \(1, de más de 45 días o sin fecha\)/))
+    expect(document.querySelector('[data-foto="d3|0|0"]')).toBeTruthy()
+  })
+
+  it('foto «recibo sin FE»: se confirma con cantidad y costo precargados y el factor; cantidad vacía no pasa', async () => {
     H.cola = cola({ fotos: [{ location_id: 'local-a', document_id: 'd9', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9',
       fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto A suelto', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 }] })
     render(<InvLineasCostos rol="manager" />)
@@ -196,9 +160,30 @@ describe('InvLineasCostos', () => {
     expect((within(tarjeta).getByText('Confirmar') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(screen.getByLabelText('Cantidad de la foto'), { target: { value: '10' } })
     fireEvent.click(within(tarjeta).getByText('Confirmar'))
-    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith({ location_id: 'local-a', document_id: 'd9', indice: 0, item: 0,
-      estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9', fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto A suelto',
-      codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 }, 'producto', 'pA', 1, 10, 1000, null, null))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'd9', indice: 0, item: 0 }),
+      'producto', 'pA', 1, 10, 1000, null, null))
+  })
+
+  it('ronda 3 · foto: el factor NUNCA arranca en 1; sale de la unidad (kg → g = 1000) y si no se conoce queda vacío y obligatorio', async () => {
+    const f = (doc: string, unidad: string, desc: string) => ({ location_id: 'local-a', document_id: doc, indice: 0, item: 0, estado: 'recibo_sin_fe',
+      proveedor: 'Proveedor de prueba 9', fecha: '2026-11-24', moneda: 'CRC', descripcion: desc, codigo: null, unidad, cantidad: 10, precio_unitario: 1000, total: 10000 })
+    H.cola = cola({ fotos: [f('dk', 'kg', 'Pescado suelto'), f('dc', 'caja', 'Producto A en caja')],
+      productos: [...cola().productos, { id: 'pG', location_id: 'local-a', nombre: 'Pescado', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }] })
+    render(<InvLineasCostos rol="owner" />)
+    for (const d of ['Pescado suelto', 'Producto A en caja']) fireEvent.change(await screen.findByLabelText(`Destino de la foto ${d}`), { target: { value: 'producto' } })
+    const tk = document.querySelector('[data-foto="dk|0|0"]') as HTMLElement
+    const tc = document.querySelector('[data-foto="dc|0|0"]') as HTMLElement
+    expect((within(tk).getByLabelText('Factor de la foto') as HTMLInputElement).value).toBe('')
+    fireEvent.change(screen.getByLabelText('Producto de la foto Pescado suelto'), { target: { value: 'pG' } })
+    expect((within(tk).getByLabelText('Factor de la foto') as HTMLInputElement).value).toBe('1000')
+    fireEvent.change(screen.getByLabelText('Producto de la foto Producto A en caja'), { target: { value: 'pA' } })
+    expect((within(tc).getByLabelText('Factor de la foto') as HTMLInputElement).value).toBe('')
+    expect((within(tc).getByText('Confirmar') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(tc).getByText('Confirmar'))
+    expect(api.confirmarFoto).not.toHaveBeenCalled()
+    fireEvent.change(within(tc).getByLabelText('Factor de la foto'), { target: { value: '24' } })
+    fireEvent.click(within(tc).getByText('Confirmar'))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'dc' }), 'producto', 'pA', 24, 10, 1000, null, null))
   })
 
   it('factor a confirmar: «Corregir factor» reasocia la misma llave con el factor nuevo', async () => {

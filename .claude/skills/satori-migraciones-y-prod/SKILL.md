@@ -15,6 +15,8 @@ description: Usala antes de crear una migración, tocar una base (staging o prod
 - [ ] Número = siguiente libre del bloque de tu rama (bloques y reglas de numeración: «Numeración de migraciones» de `ESTADO.md` en `main`). Registrarlo en `supabase/migraciones-reservadas.json` (el test lo exige). Número ≤ último del ledger de prod: se renumera a 150–199 con `origen`.
 - [ ] Junto: `supabase/migrations/NNN_nombre.sql`, `scripts/sql/NNN_rollback.sql` y pruebas (`scripts/sql/NNN_pruebas…`).
 
+- [ ] La spec de la migración responde el bloque A de [docs/BASE-PROFUNDIDAD.md](../../../docs/BASE-PROFUNDIDAD.md) (y el PR, el bloque B).
+
 ## 2. Staging: transacción descartada
 - [ ] Cada prueba en `begin; <migración>; <pruebas>; rollback;`; lecturas en `begin read only` … `rollback`. Las mutaciones van dentro: cada assert cae sin el arreglo.
 - [ ] **Antes de pedir la firma (P2, obligatoria desde el 1-dic-2026):** toda función de compras, ventas o inventario (RPC, consulta pesada o pantalla que recorre historial) se mide en staging con volumen parecido al de prod. La medición (filas, tiempo, meta) va en el PR y en el PASE. Sin ella no se pide la firma (R39: la 208 se probó con 1 factura y con 5594 líneas cortó a los 8 s).

@@ -7,6 +7,8 @@
 > `ROADMAP-ARCHIVO.md`, `HALLAZGOS.md`, `AUDITORIA.md`, `REPORTE-*.md`, `INFORME-LIMPIEZA.md`, `HANG-RCA.md` ni `docs/historico/`
 > salvo que la tarea los nombre.
 
+**Toda spec nueva arranca respondiendo el bloque A de [BASE-PROFUNDIDAD.md](BASE-PROFUNDIDAD.md)** (decisión del 1-dic-2026).
+
 Dos clases de documento conviven acá, y **no valen lo mismo**:
 
 - **SPEC de IMPLEMENTACIÓN** — firmado, autoriza construir.

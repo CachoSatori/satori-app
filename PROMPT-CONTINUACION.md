@@ -71,6 +71,7 @@
 12. **Propinas · aviso sin repartir (#320), menores del verificador:** la propiedad «avisa ⇔ guardas» no cubre montos con céntimos (barra < ₡0,5 bloquea sin aviso) · falta una mutación del aviso con cobertura (rol efectivo vs natural en `TipsModule`) · «Quincenal» recalcula con los puntos y roles **actuales** de `role_tip_points`, no con los del turno (`payout_crc` guardado).
 13. **Caja · 6 traspasos viejos con ₡ negativo (#326):** desde `validarMovimiento` ya no se editan sus montos ni los $ en la tabla (solo un ingreso con $ admite ₡ negativos al editar); decidir si se corrigen a mano (con firma) o se dejan.
 14. **Feed «Pulso»** (tarjetas de la mañana, por rol): propuesta en [docs/ventas/SPEC-feed-pulso.md](docs/ventas/SPEC-feed-pulso.md) (28-nov). Faltan las decisiones D1–D11 del dueño; el MVP (5 tarjetas de gerencia) no pide esquema.
+15. **Compras F1 · corregir el tipo de cambio de una FE en «revisar»** (owner/contador, con rastro; hallazgo 267, PR #418): desde #418 una FE en USD/EUR con tipo de cambio fuera de rango, sin `TipoCambio` o un CRC con tipo de cambio ≠ 1 entra a «revisar» y queda **fuera de costos y del P&L**. Hoy no hay vía para pasarla a «ok» (solo `fe_emisor_recordar`, y solo por el motivo del emisor). Hace falta una función (🖊️ migración y firma) para cargar el tipo de cambio correcto con quién, cuándo y el valor original, y una vuelta atrás.
 
 ## 🟧 P1 — Seguridad, Edge y deploy
 1. ~~Ítem 11 · `config.toml`~~: hecho (#313, 20-nov). Cada merge que toca `supabase/functions/` despliega por Branching (regla 2 de ESTADO).

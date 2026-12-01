@@ -51,6 +51,7 @@ Reglas y las dos excepciones del correo: `CLAUDE.md`. Revisá el diff antes de c
 ## 8. PR
 - [ ] Commit con el trailer de la sesión y `Verificado:` = `gate` (la línea `GATE:` tal cual) · `gate+staging` · `gate+verificador` (solo si otro agente que no vio el trabajo lo revisó sobre ese SHA) · `ninguno (motivo)`. Push: `git -c push.negotiate=true push -u origin claude/<tema>`.
 - [ ] PR por REST (GraphQL no anda), en borrador si hay que esperar OK (`-F draft=true`). Si toca plata, esquema o prod, el título empieza «⛔ NO MERGEAR sin OK —».
+- [ ] **Base de profundidad:** todo PR de código arranca respondiendo el bloque B de [docs/BASE-PROFUNDIDAD.md](../../../docs/BASE-PROFUNDIDAD.md), en una sección «Base de profundidad» del cuerpo.
 - [ ] Cuerpo: qué y por qué · gate con números · hashes de sagrados · mutaciones · guía SOP · riesgos · vuelta atrás · qué quedó afuera.
 - [ ] No mergear desde acá: `satori-merge-y-deploy`.
 - [ ] Reporte: ≤ ~200 palabras + una tabla (archivo · qué cambió · prueba); detalle al PR.

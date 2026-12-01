@@ -1,7 +1,8 @@
--- 210_rollback · vuelve inv_compras_sincronizar al cuerpo de la 208, tal cual (letra por letra; lo cuida
+-- 210_rollback · vuelve inv_compras_sincronizar e inv_avisos_precio a los cuerpos de la 208, tal cual (letra por letra; lo cuida
 -- src/shared/api/invCompras.contrato210.test.ts). No hay tablas ni índices que sacar. Con firma del dueño, en una
 -- transacción, y en el mismo momento un PR que saca 210_inv_costos_rendimiento.sql de main (si queda, Branching la
--- reaplica). Después: md5(regexp_replace(prosrc, '\s', '', 'g')) = '6ca4ff661d71ce34ab0521a180b20783'.
+-- reaplica). Después: md5(regexp_replace(prosrc, '\s', '', 'g')) = '6ca4ff661d71ce34ab0521a180b20783' (sincronizar) y
+-- '1d804c8448c4d97e3bb69ee4118e5db1' (avisos). El analyze de la 210 no se deshace (solo estadísticas).
 begin;
 create or replace function public.inv_compras_sincronizar(p_local text default null)
 returns jsonb
@@ -127,4 +128,61 @@ $function$;
 revoke all on function public.inv_compras_sincronizar(text) from public, anon, authenticated;
 grant execute on function public.inv_compras_sincronizar(text) to authenticated;
 
+
+create or replace function public.inv_avisos_precio(p_local text default null, p_umbral numeric default 8)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_rol text := public._fe_rol_compras();
+  v_hoy date := (now() at time zone 'America/Costa_Rica')::date;
+  v_res jsonb;
+begin
+  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
+    raise exception 'Solo owner, contador y el manager de ese local ven costos' using errcode = '42501';
+  end if;
+  if p_umbral is null or not (p_umbral > 0 and p_umbral <= 100) then
+    raise exception 'inv_avisos_precio: umbral fuera de rango' using errcode = '22023';
+  end if;
+  with m as (
+    select x.* from public.inv_movimientos x
+     where x.tipo = 'compra' and x.estado = 'vigente' and (p_local is null or x.location_id = p_local)
+       and public._fe_puede_local(x.location_id)
+  ), ultima as (
+    select distinct on (m.producto_id, m.proveedor) m.*
+      from m order by m.producto_id, m.proveedor, m.fecha desc, m.creado_en desc, m.id desc
+  ), cmp as (
+    select u.*, a.prev, a.n_prev, a.otro_factor
+      from ultima u
+      cross join lateral (
+        select avg(q.costo_crc) as prev, count(*) as n_prev, bool_or(q.factor_usado <> u.factor_usado) as otro_factor
+          from (select y.costo_crc, y.factor_usado from m y
+                 where y.producto_id = u.producto_id and y.proveedor = u.proveedor and y.id <> u.id
+                   and (y.fecha, y.creado_en, y.id) < (u.fecha, u.creado_en, u.id)
+                 order by y.fecha desc, y.creado_en desc, y.id desc limit 3) q) a
+  ), av as (
+    select c.*, p.nombre, p.unidad,
+           round((c.costo_crc - c.prev) / c.prev * 100, 1) as pct,
+           (select coalesce(sum(z.cantidad), 0) from m z where z.producto_id = c.producto_id and z.fecha > v_hoy - 30) as cant30
+      from cmp c join public.inv_productos p on p.id = c.producto_id
+     where c.n_prev > 0 and not c.otro_factor and c.prev > 0
+       and abs(c.costo_crc - c.prev) / c.prev * 100 > p_umbral
+       and not exists (select 1 from public.inv_avisos_vistos v where v.movimiento_id = c.id)
+  )
+  select jsonb_build_object('hoy', v_hoy, 'umbral', p_umbral, 'avisos', coalesce(jsonb_agg(jsonb_build_object(
+           'movimiento_id', a.id, 'location_id', a.location_id, 'producto_id', a.producto_id, 'producto', a.nombre,
+           'unidad', a.unidad, 'proveedor', a.proveedor, 'proveedor_nombre', a.proveedor_nombre, 'fecha', a.fecha,
+           'antes', round(a.prev, 6), 'despues', a.costo_crc, 'pct', a.pct, 'sentido', case when a.costo_crc > a.prev then 'suba' else 'baja' end,
+           'cantidad_30d', a.cant30, 'impacto_mensual', round((a.costo_crc - a.prev) * a.cant30, 2))
+           order by abs((a.costo_crc - a.prev) * a.cant30) desc, lower(a.nombre), a.id), '[]'::jsonb))
+    into v_res
+    from av a;
+  return v_res;
+end;
+$function$;
+revoke all on function public.inv_avisos_precio(text, numeric) from public, anon, authenticated;
+grant execute on function public.inv_avisos_precio(text, numeric) to authenticated;
 commit;

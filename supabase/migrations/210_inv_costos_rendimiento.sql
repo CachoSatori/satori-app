@@ -1,5 +1,5 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 210 · Costos: rendimiento de inv_compras_sincronizar (lo llama inv_linea_resolver)   ║
+-- ║ 210 · Costos: rendimiento de inv_compras_sincronizar (y resolver) e inv_avisos_precio ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- Problema (prod, 30-nov ~23:37–23:41 CR): en Inventario → «Líneas y costos», al aceptar sugerencias salía «Se frenó en
@@ -15,29 +15,41 @@
 --
 -- Arreglo, SIN cambiar el comportamiento (mismas filas, mismo orden, mismos movimientos y estados):
 --   1. La llave se calcula UNA vez por línea (CTE materializada) y solo de proveedores que tienen alguna regla vigente
---      en el local; después se cruza con la regla por (local, proveedor, llave) usando el índice único que ya existe
---      (inv_linea_producto_vigente_uq). Trabajo ∝ líneas, no reglas × líneas.
+--      en el local; después se cruza con la regla por igualdad (proveedor, llave). Las funciones ya no se llaman por par
+--      regla × línea. Ojo (verificador, EXPLAIN de prod): sin estadísticas de inv_linea_producto el plan usa el índice
+--      solo por location_id y compara proveedor y llave como filtro del join (texto contra texto, barato); por eso la
+--      210 termina con `analyze public.inv_linea_producto` (§3), para que el planificador vea cuántas reglas hay.
 --   2. «Lo que ya no corresponde»: `not (idem_key = any (v_keys))` (recorre el arreglo entero por cada movimiento,
 --      movimientos × claves) pasa a un anti-join `not exists (… unnest(v_keys) …)`. v_keys nunca tiene nulos e
 --      idem_key es not null, así que el resultado es el mismo.
--- El resto del cuerpo queda letra por letra (lo cuida src/shared/api/invCompras.contrato210.test.ts). No toca
+-- Ronda 2 (verificador, P1): inv_avisos_precio (208) tardaba en prod 2,4 s de promedio y 7,6 s de máximo
+-- (pg_stat_statements): llamaba a _fe_puede_local por cada movimiento. Ahora el permiso se evalúa una vez por local
+-- (arreglo `v_locs`, calculado una vez; `x.location_id = any (v_locs)`), con la misma semántica: owner y contador todos; manager solo los suyos;
+-- el resto 42501 (la primera comprobación no cambia).
+-- El resto de los dos cuerpos queda letra por letra (lo cuida src/shared/api/invCompras.contrato210.test.ts). No toca
 -- inv_linea_resolver, ni tablas, ni índices, ni permisos (create or replace conserva dueño y grants; igual se repiten).
--- Guarda (R13): si el cuerpo vivo no es el de la 208 (md5 medido en prod y staging el 30-nov, ledger 209), se para.
--- Vuelta atrás: scripts/sql/210_rollback.sql (vuelve el cuerpo de la 208 tal cual). Pruebas y medición:
+-- Guarda (R13): si un cuerpo vivo no es el de la 208 (md5 medidos en prod y staging, ledger 209), se para sin tocar nada.
+-- Vuelta atrás: scripts/sql/210_rollback.sql (vuelve los dos cuerpos de la 208 tal cual). Pruebas y medición:
 -- scripts/sql/210_pruebas.py (arma 210_pruebas.sql: equivalencia antes/después con datos ficticios + tiempos).
 
--- ── 0. Guarda: el cuerpo vivo tiene que ser el de la 208 (y así no corre dos veces) ──────────────
+-- ── 0. Guarda: los dos cuerpos vivos tienen que ser los de la 208 (y así no corre dos veces) ──────────────
 do $guarda210$
 begin
   if to_regprocedure('public.inv_compras_sincronizar(text)') is null
      or to_regprocedure('public.inv_linea_resolver(text,text,text,text,text,text,text,uuid,numeric,text)') is null
-     or to_regprocedure('public._inv_llave(text,text,text,text)') is null then
-    raise exception '210: falta la 208 (inv_compras_sincronizar / inv_linea_resolver / _inv_llave)';
+     or to_regprocedure('public._inv_llave(text,text,text,text)') is null
+     or to_regprocedure('public.inv_avisos_precio(text,numeric)') is null then
+    raise exception '210: falta la 208 (inv_compras_sincronizar / inv_linea_resolver / _inv_llave / inv_avisos_precio)';
   end if;
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.proname = 'inv_compras_sincronizar') is distinct from '6ca4ff661d71ce34ab0521a180b20783' then
     raise exception '210: public.inv_compras_sincronizar no es la de la 208 (md5 distinto): se para sin tocar nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'inv_avisos_precio') is distinct from '1d804c8448c4d97e3bb69ee4118e5db1' then
+    raise exception '210: public.inv_avisos_precio no es la de la 208 (md5 distinto): se para sin tocar nada';
   end if;
 end
 $guarda210$;
@@ -180,3 +192,67 @@ $function$;
 revoke all on function public.inv_compras_sincronizar(text) from public, anon, authenticated;
 grant execute on function public.inv_compras_sincronizar(text) to authenticated;
 
+-- ── 2. inv_avisos_precio: cuerpo de la 208 + el permiso por local (marcado «210») ───────────────
+create or replace function public.inv_avisos_precio(p_local text default null, p_umbral numeric default 8)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_rol text := public._fe_rol_compras();
+  v_hoy date := (now() at time zone 'America/Costa_Rica')::date;
+  v_res jsonb;
+  -- 210: los locales que puede ver, calculados UNA vez (arreglo: no depende del plan ni de las estadísticas)
+  v_locs text[] := array(select l.id from public.locations l where public._fe_puede_local(l.id));
+begin
+  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
+    raise exception 'Solo owner, contador y el manager de ese local ven costos' using errcode = '42501';
+  end if;
+  if p_umbral is null or not (p_umbral > 0 and p_umbral <= 100) then
+    raise exception 'inv_avisos_precio: umbral fuera de rango' using errcode = '22023';
+  end if;
+  with m as (
+    select x.* from public.inv_movimientos x
+     where x.tipo = 'compra' and x.estado = 'vigente' and (p_local is null or x.location_id = p_local)
+       -- 210: el permiso se evalúa UNA vez por local (v_locs), no por cada movimiento (~0,3 ms c/u). location_id es
+       -- NOT NULL con FK a locations: mismo conjunto de filas que «_fe_puede_local(x.location_id)».
+       and x.location_id = any (v_locs)
+  ), ultima as (
+    select distinct on (m.producto_id, m.proveedor) m.*
+      from m order by m.producto_id, m.proveedor, m.fecha desc, m.creado_en desc, m.id desc
+  ), cmp as (
+    select u.*, a.prev, a.n_prev, a.otro_factor
+      from ultima u
+      cross join lateral (
+        select avg(q.costo_crc) as prev, count(*) as n_prev, bool_or(q.factor_usado <> u.factor_usado) as otro_factor
+          from (select y.costo_crc, y.factor_usado from m y
+                 where y.producto_id = u.producto_id and y.proveedor = u.proveedor and y.id <> u.id
+                   and (y.fecha, y.creado_en, y.id) < (u.fecha, u.creado_en, u.id)
+                 order by y.fecha desc, y.creado_en desc, y.id desc limit 3) q) a
+  ), av as (
+    select c.*, p.nombre, p.unidad,
+           round((c.costo_crc - c.prev) / c.prev * 100, 1) as pct,
+           (select coalesce(sum(z.cantidad), 0) from m z where z.producto_id = c.producto_id and z.fecha > v_hoy - 30) as cant30
+      from cmp c join public.inv_productos p on p.id = c.producto_id
+     where c.n_prev > 0 and not c.otro_factor and c.prev > 0
+       and abs(c.costo_crc - c.prev) / c.prev * 100 > p_umbral
+       and not exists (select 1 from public.inv_avisos_vistos v where v.movimiento_id = c.id)
+  )
+  select jsonb_build_object('hoy', v_hoy, 'umbral', p_umbral, 'avisos', coalesce(jsonb_agg(jsonb_build_object(
+           'movimiento_id', a.id, 'location_id', a.location_id, 'producto_id', a.producto_id, 'producto', a.nombre,
+           'unidad', a.unidad, 'proveedor', a.proveedor, 'proveedor_nombre', a.proveedor_nombre, 'fecha', a.fecha,
+           'antes', round(a.prev, 6), 'despues', a.costo_crc, 'pct', a.pct, 'sentido', case when a.costo_crc > a.prev then 'suba' else 'baja' end,
+           'cantidad_30d', a.cant30, 'impacto_mensual', round((a.costo_crc - a.prev) * a.cant30, 2))
+           order by abs((a.costo_crc - a.prev) * a.cant30) desc, lower(a.nombre), a.id), '[]'::jsonb))
+    into v_res
+    from av a;
+  return v_res;
+end;
+$function$;
+revoke all on function public.inv_avisos_precio(text, numeric) from public, anon, authenticated;
+grant execute on function public.inv_avisos_precio(text, numeric) to authenticated;
+
+-- ── 3. Estadísticas de inv_linea_producto (nunca analizada: el autovacuum no llega con < 50 filas) ──
+analyze public.inv_linea_producto;

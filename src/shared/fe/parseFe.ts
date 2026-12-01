@@ -26,6 +26,30 @@ export const RAIZ_A_TIPO: Record<string, Exclude<TipoFe, 'otro'>> = {
 /** Monedas que se aceptan sin revisión. Otra moneda ISO entra igual, a «revisar». */
 export const MONEDAS_CONOCIDAS = ['CRC', 'USD', 'EUR'] as const
 
+/**
+ * Control de cordura del tipo de cambio (hallazgo 267 / G017-02): colones por unidad de la moneda, [mín, máx] inclusive.
+ * Fijo, sin API en tiempo de ejecución. Evidencia (BCCR, tipo de cambio de referencia / MONEX): en la última década el
+ * dólar anduvo entre ~₡444 (mínimo histórico, 2026) y ~₡700 (pico de 2022); el euro, con EUR/USD entre ~0,95 y ~1,25,
+ * entre ~₡420 y ~₡875. Los rangos dejan holgura amplia a los dos lados: no buscan el valor exacto, buscan el error de
+ * orden de magnitud (₡3,4 en vez de ₡510, el inverso 0,002, «1» en una factura en dólares). Si el colón sale del rango,
+ * el comprobante cae a «revisar» (nunca se pierde) y se ajusta acá con evidencia nueva.
+ */
+export const RANGO_TIPO_CAMBIO: Record<'USD' | 'EUR', readonly [number, number]> = {
+  USD: [350, 900],
+  EUR: [350, 1100],
+}
+
+/** Motivo de «revisar» por tipo de cambio, o null si está bien. `tcLeido` = número válido del XML o null; `vino` = el
+ *  elemento estaba (si vino ilegible, `num` ya dejó su motivo). Moneda inválida o no prevista ya tiene su motivo. */
+export function motivoTipoCambio(moneda: string, tcLeido: string | null, vino: boolean): string | null {
+  if (moneda === 'CRC') return tcLeido == null || Number(tcLeido) === 1 ? null : `tipo de cambio fuera de rango: ${tcLeido} para CRC (debe ser 1)`
+  if (moneda !== 'USD' && moneda !== 'EUR') return null
+  if (tcLeido == null) return vino ? `tipo de cambio ilegible para ${moneda}` : `falta TipoCambio para ${moneda}`
+  const [min, max] = RANGO_TIPO_CAMBIO[moneda]
+  const v = Number(tcLeido)
+  return v >= min && v <= max ? null : `tipo de cambio fuera de rango: ${tcLeido} para ${moneda}`
+}
+
 export interface ComprobanteFe {
   clave: string
   tipo: TipoFe
@@ -202,8 +226,10 @@ export function parsearFe(xml: string): ResultadoFe {
   const moneda = textoDe(resumen, 'CodigoTipoMoneda/CodigoMoneda') ?? 'CRC'   // ausente = colones (v4.3)
   if (!/^[A-Z]{3}$/.test(moneda)) motivos.push(`moneda inválida («${moneda.slice(0, 10)}»)`)
   else if (!(MONEDAS_CONOCIDAS as readonly string[]).includes(moneda)) motivos.push(`moneda no prevista (${moneda})`)
-  let tc = num(resumen, 'CodigoTipoMoneda/TipoCambio', 'TipoCambio') ?? '1'
+  const tcLeido = num(resumen, 'CodigoTipoMoneda/TipoCambio', 'TipoCambio')
+  let tc = tcLeido ?? '1'
   if (!(Number(tc) > 0)) { motivos.push('TipoCambio no positivo'); tc = '1' }
+  else { const m = motivoTipoCambio(moneda, tcLeido, textoDe(resumen, 'CodigoTipoMoneda/TipoCambio') != null); if (m) motivos.push(m) }
   // InformacionReferencia (NC/ND): v4.4 TipoDocIR · v4.3 TipoDoc
   const ref = hijo(raiz, 'InformacionReferencia')
   const refClave = textoDe(ref, 'Numero')

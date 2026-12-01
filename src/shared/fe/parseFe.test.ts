@@ -116,6 +116,11 @@ describe('parsearFe — versiones tolerantes', () => {
   it('moneda no prevista → revisar', () => {
     expect(comp(xmlFicticio({ moneda: 'JPY' })).motivos.join()).toMatch(/moneda no prevista/)
   })
+  it('moneda no prevista: no se le aplica rango (ya está a revisar por la moneda)', () => {
+    const r = comp(xmlFicticio({ moneda: 'JPY', tipoCambio: '3.40000' }))
+    expect(r.estado).toBe('revisar')
+    expect(r.motivos.join()).not.toMatch(/tipo de cambio/)
+  })
   it('raíz nueva con Clave (p. ej. un recibo de pago v4.4) → «otro», a revisar', () => {
     const r = comp(xmlFicticio({ raiz: 'ReciboElectronicoPago' }))
     expect(r.comprobante.tipo).toBe('otro')
@@ -337,5 +342,59 @@ describe('fixturas: la cédula del emisor no puede ser real (repo público)', ()
     expect(sinCeros).not.toMatch(/^1\d{10,11}$/)      // DIMEX
     expect(sinCeros).not.toMatch(/^\d{10}$/)          // NITE
     expect(partesClave(claveFicticia()).emisor).toBe(CEDULA_EMISOR)
+  })
+})
+
+// Hallazgo 267 / G017-02: una FE en USD con tipo de cambio ~3,4 entró «ok» y su costo quedó ~130 veces abajo.
+describe('parsearFe — cordura del tipo de cambio (267)', () => {
+  const caso = (moneda: string | null, tipoCambio: string | null | undefined) => comp(xmlFicticio({ moneda, tipoCambio }))
+  it.each([
+    ['USD', '3.41700', 'tipo de cambio fuera de rango: 3.41700 para USD'],
+    ['USD', '0.00196', 'tipo de cambio fuera de rango: 0.00196 para USD'],
+    ['USD', '1.00000', 'tipo de cambio fuera de rango: 1.00000 para USD'],
+    ['USD', '5100.00000', 'tipo de cambio fuera de rango: 5100.00000 para USD'],
+    ['EUR', '5.80000', 'tipo de cambio fuera de rango: 5.80000 para EUR'],
+    ['CRC', '500.00000', 'tipo de cambio fuera de rango: 500.00000 para CRC (debe ser 1)'],
+    ['CRC', '0.50000', 'tipo de cambio fuera de rango: 0.50000 para CRC (debe ser 1)'],
+  ])('%s con %s → revisar con motivo claro', (moneda, tc, motivo) => {
+    const r = caso(moneda, tc)
+    expect(r.estado).toBe('revisar')
+    expect(r.motivos).toEqual([motivo])
+    expect(r.comprobante.tipo_cambio).toBe(tc)   // se guarda lo que dice el XML: la prueba del error queda a la vista
+  })
+  it.each([
+    ['USD', '510.00000'], ['USD', '444.85000'], ['USD', '700.00000'], ['USD', '350'], ['USD', '900'],
+    ['EUR', '590.12000'], ['EUR', '1100'], ['CRC', '1.00000'], ['CRC', '1'],
+  ])('%s con %s → ok', (moneda, tc) => {
+    const r = caso(moneda, tc)
+    expect(r.motivos).toEqual([])
+    expect(r.estado).toBe('ok')
+  })
+  it('bordes del rango: 349,99 y 900,01 en USD → revisar', () => {
+    expect(caso('USD', '349.99').estado).toBe('revisar')
+    expect(caso('USD', '900.01').estado).toBe('revisar')
+  })
+  it('USD sin TipoCambio → revisar «falta TipoCambio para USD» (antes valía 1 y entraba ok)', () => {
+    const r = caso('USD', null)
+    expect(r.estado).toBe('revisar')
+    expect(r.motivos).toEqual(['falta TipoCambio para USD'])
+  })
+  it('CRC sin TipoCambio → ok (1)', () => {
+    const r = caso('CRC', null)
+    expect(r.estado).toBe('ok')
+    expect(r.comprobante.tipo_cambio).toBe('1')
+  })
+  it.each(['USD', 'EUR'])('%s con TipoCambio ilegible → revisar, con los dos motivos', (moneda) => {
+    const r = caso(moneda, 'quinientos')
+    expect(r.estado).toBe('revisar')
+    expect(r.motivos.join(' | ')).toMatch(/TipoCambio no es un número/)
+    expect(r.motivos.join(' | ')).toMatch(new RegExp(`tipo de cambio ilegible para ${moneda}`))
+  })
+  it('USD con TipoCambio vacío → revisar', () => {
+    expect(caso('USD', '').estado).toBe('revisar')
+  })
+  it('TipoCambio cero o negativo: sigue el motivo de antes', () => {
+    expect(caso('USD', '0').motivos).toEqual(['TipoCambio no positivo'])
+    expect(caso('USD', '-510').motivos).toEqual(['TipoCambio no positivo'])
   })
 })

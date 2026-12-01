@@ -9,7 +9,7 @@ hallazgo 265) y la medición con volumen de prod (P2, R39). Todo termina en ROLL
   python3 scripts/sql/211_pruebas.py --medir [--psql "<conexión>"]       # P2: UN bloque DO (sirve para el conector de
                                                                          # STAGING); el resultado sale como ERROR JSON
 
---local: suma scripts/sql/207_preludio_local.sql (esquema REAL de staging/prod, R38) para un Postgres 16 armado con
+--local: suma scripts/sql/207_preludio_local.sql y 211_preludio_local.sql (esquema REAL de staging/prod, R38) para un Postgres 16 armado con
   `HASTA=210 PGHOST=/tmp PGPORT=5499 PGUSER=pgv bash scripts/sql/local_armar_base.sh <base>`.
 Necesita la 210 y NO la 211. Staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
 """
@@ -24,6 +24,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 MIG = RAIZ / 'supabase/migrations/211_fe_servicios_clasificador.sql'
 ROLLBACK = RAIZ / 'scripts/sql/211_rollback.sql'
 PRELUDIO = RAIZ / 'scripts/sql/207_preludio_local.sql'
+PRELUDIO_211 = RAIZ / 'scripts/sql/211_preludio_local.sql'   # ronda 4: movement_type TEXT (R38)
 BATERIA = RAIZ / 'scripts/sql/211_pruebas.sql'
 CASOS = RAIZ / 'src/shared/fe/clasificador.casos.json'
 
@@ -141,7 +142,7 @@ def armar(local: bool, mutar: str | None = None) -> str:
     rb = re.sub(r'^begin;\n', '', rb, flags=re.M)
     rb = re.sub(r'^commit;\n', '', rb, flags=re.M)
     assert '$mig211$' not in mig
-    s = s.replace('-- @@preludio@@', PRELUDIO.read_text() if local else '-- (sin preludio: staging)')
+    s = s.replace('-- @@preludio@@', PRELUDIO.read_text() + '\n' + PRELUDIO_211.read_text() if local else '-- (sin preludio: staging)')
     s = s.replace('-- @@casos_clasificador@@', casos_sql())
     s = s.replace('-- @@211@@', mig)
     s = s.replace('@@211_texto@@', '$mig211$' + mig + '$mig211$')
@@ -291,7 +292,7 @@ begin
   -- ronda 2: 2200 egresos de Caja SIN foto (prod 1-dic: ~2800 movimientos, 620 egresos sin foto): montos de las FE de
   -- servicio (muchos candidatos posibles) y fechas en los últimos 200 días
   insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, created_at)
-  select v_owner, (case when k % 3 = 0 then 'egreso_mercaderia' else 'egreso_operativo' end)::public.movement_type,
+  select v_owner, case when k % 3 = 0 then 'egreso_mercaderia' else 'egreso_operativo' end,   -- TEXT (R38)
          (1000 + ((k % 300) * 37) % 9000)::numeric, 'Prueba 211 medir egreso ' || k, 'aprobado',
          case when k % 24 = 0 then 'prueba-211b' else 'prueba-211a' end, now() - (k % 200) * interval '1 day'
     from generate_series(1, 2200) k;

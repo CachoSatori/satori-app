@@ -17,8 +17,23 @@ begin
        where table_schema = 'public' and table_name = 'cash_movements' and column_name = 'status') is distinct from 'text' then
     raise exception '211_pruebas: cash_movements.status no es text como en staging/prod (local: falta 207_preludio_local.sql, --local)';
   end if;
-  if to_regtype('public.movement_status') is not null or to_regtype('public.currency') is null or to_regtype('public.user_role') is null then
-    raise exception '211_pruebas: tipos distintos de staging/prod (movement_status no existe, currency y user_role sí)';
+  -- ronda 4 (1-dic): en staging `movement_type` también es TEXT + CHECK y el enum no existe (la batería se cortaba en pg_temp.egr)
+  if (select data_type from information_schema.columns
+       where table_schema = 'public' and table_name = 'cash_movements' and column_name = 'movement_type') is distinct from 'text' then
+    raise exception '211_pruebas: cash_movements.movement_type no es text como en staging/prod (local: falta 211_preludio_local.sql, --local)';
+  end if;
+  if to_regtype('public.movement_status') is not null or to_regtype('public.movement_type') is not null
+     or to_regtype('public.currency') is null or to_regtype('public.user_role') is null then
+    raise exception '211_pruebas: tipos distintos de staging/prod (movement_status y movement_type no existen, currency y user_role sí)';
+  end if;
+  -- el único cast a un tipo propio que queda (profiles.role) es al tipo REAL de la columna
+  if (select udt_name from information_schema.columns
+       where table_schema = 'public' and table_name = 'profiles' and column_name = 'role') is distinct from 'user_role' then
+    raise exception '211_pruebas: profiles.role no es user_role como en staging/prod';
+  end if;
+  -- ronda 4 (caso 58): el local al que mis_locales() manda a un manager sin asignación (hallazgo 242)
+  if not exists (select 1 from public.locations where id = 'santa-teresa') then
+    raise exception '211_pruebas: falta el local santa-teresa (al que cae un manager sin local, hallazgo 242)';
   end if;
   if to_regprocedure('public.fe_corte_historico()') is null or to_regprocedure('public.inv_compras_sincronizar(text)') is null then
     raise exception '211_pruebas: falta la 209/210';
@@ -105,7 +120,7 @@ create function pg_temp.egr(k text, loc text, monto numeric, cuando timestamptz,
 declare i uuid;
 begin
   insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, created_at, supplier_id)
-  select c.owner_id, tipo::public.movement_type, monto, 'Prueba 211 egreso ' || k, estado, loc, cuando, sup from _c211 c returning id into i;
+  select c.owner_id, tipo, monto, 'Prueba 211 egreso ' || k, estado, loc, cuando, sup from _c211 c returning id into i;   -- movement_type TEXT (R38)
   insert into _id211 values (k, i);
   return i;
 end $$;

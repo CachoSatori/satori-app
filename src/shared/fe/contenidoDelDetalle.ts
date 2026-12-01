@@ -60,7 +60,7 @@ const NUM = String.raw`\d+(?:[.,]\d+)?`
 
 /** Unidad comercial que es un EMPAQUE (respalda el contenido y el multipack). */
 const UC_EMPAQUE = new Set(['cj', 'cja', 'caja', 'cajas', 'pq', 'paq', 'pqt', 'paquete', 'paquetes', 'bolsa', 'bolsas', 'saco', 'sacos',
-  'bulto', 'bultos', 'fardo', 'fardos', 'pack', 'six', 'sixpack', 'display', 'tarro'])
+  'bulto', 'bultos', 'fardo', 'fardos', 'pack', 'six', 'sixpack', 'display', 'tarro', 'cubeta', 'balde', 'lata', 'frasco', 'garrafa', 'bidon'])
 /** Unidad comercial botella: una pieza (respalda el contenido, nunca un multipack). */
 const UC_BOTELLA = new Set(['bot', 'bt', 'btl', 'botella', 'botellas'])
 /** Unidad de medida del XML que ya es una medida: manda la tabla de §2.2, no el detalle. */
@@ -166,7 +166,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   // E · «x12», «x 24»
   s = s.replace(/(?<![\w.,])x\s*(\d+)(?![\w.,])/g, (_m, n: string) => { empaque(n); return ' ; ' })
   // F · «24 und», «12 unidades»
-  s = s.replace(/(?<![\w.,])(\d+)\s*(?:uds?|unds?|unid|unidad|unidades)\b/g, (_m, n: string) => { empaque(n); return ' ; ' })
+  for (const m of s.matchAll(/(?<![\w.,])(\d+)\s*(?:uds?|unds?|unid|unidad|unidades)\b/g)) empaque(m[1])
 
   if (ambiguo) return resultado({ confianza: 'baja', porque: `ambiguo: ${ambiguo}` })
   // contenidos distintos («350 ml y 473 ml») o de dos clases (g y ml): no se adivina

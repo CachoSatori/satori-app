@@ -508,6 +508,8 @@ lectura y `pg_stat_statements` de las tres durante un día.
 | D11 | Reglas a producto sobre servicios (3 hoy) | lista para corregir a mano · pasarlas solas a cuenta | **lista**; nada cambia solo | no |
 | D12 | Entrega | **A** un PR de construcción (mig 211 + pantalla) y otro del lector + relectura (Edge) · **B** todo junto | **A**: la Edge depende del otro agente | sí (orden de pase) |
 
+**Firma de diseño del dueño (1-dic-2026, 06:50 -06:00, por chat):** aprobadas D1–D12 con la opción recomendada, incluidas D5 (división 63 una por una, fuera de «Aceptar las sugeridas») y D6 (ofrecer «Pagado por Caja» aunque lo normal sea el banco). La migración 211 y el cambio de la Edge llevan además su firma sobre el SHA de cada PR.
+
 ## 10. Orden de construcción
 
 | Paso | Qué | Firma | Lo ve el personal |

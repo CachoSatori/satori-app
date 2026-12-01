@@ -101,11 +101,11 @@ begin
 end $$;
 -- ronda 2: egreso de Caja SIN proveedor ni foto, con su fecha (created_at)
 create function pg_temp.egr(k text, loc text, monto numeric, cuando timestamptz, tipo text default 'egreso_operativo',
-                            estado text default 'aprobado') returns uuid language plpgsql as $$
+                            estado text default 'aprobado', sup uuid default null) returns uuid language plpgsql as $$
 declare i uuid;
 begin
-  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, created_at)
-  select c.owner_id, tipo::public.movement_type, monto, 'Prueba 211 egreso ' || k, estado, loc, cuando from _c211 c returning id into i;
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, created_at, supplier_id)
+  select c.owner_id, tipo::public.movement_type, monto, 'Prueba 211 egreso ' || k, estado, loc, cuando, sup from _c211 c returning id into i;
   insert into _id211 values (k, i);
   return i;
 end $$;
@@ -535,6 +535,50 @@ select pg_temp.como('V7d', c.owner_id, format('select public.fe_pago_grupo_desha
 select pg_temp.como('V7', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
 select pg_temp.ok('V7 deshacer el pago agrupado (Caja) → s16 vuelve a ofrecer el egreso',
        pg_temp.j('V7d') ->> 'resultado' = 'deshecho' and pg_temp.cand('V7', 's16') = pg_temp.id('e16a')::text, pg_temp.a('V7'));
+-- ronda 3: «Deshacer: no era este pago» — solo owner y contador, EN LA BASE (también por la función de la 207)
+select pg_temp.como('V8s', c.contador, format('select public.fe_servicio_pago_decidir(%L, %L, true)::text', pg_temp.id('s16'), pg_temp.id('e16a'))) from _c211 c;
+select pg_temp.como('V8u', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
+select pg_temp.como('V8m', c.mgr, format('select public.fe_servicio_pago_deshacer(%L, %L)::text', pg_temp.id('s16'), 'no era')) from _c211 c;
+select pg_temp.como('V8g', c.mgr, format('select public.fe_pago_grupo_deshacer(%L, %L)::text', pg_temp.id('e16a'), 'no era')) from _c211 c;
+select pg_temp.como('V8n', c.contador, format('select public.fe_servicio_pago_deshacer(%L, %L)::text', pg_temp.id('s16'), ' ')) from _c211 c;
+select pg_temp.ok('V8 el manager no deshace un pago unido por «Sí» (ni con la función de la 207): 42501 y sigue unido; sin nota → 22023; aparece en «unidos»',
+       pg_temp.j('V8s') ->> 'resultado' = 'unido'
+       and pg_temp.a('V8m') like 'ERR 42501 Un pago unido lo deshace%'   -- la función misma, no solo el trigger
+       and pg_temp.a('V8g') like 'ERR 42501%' and pg_temp.a('V8n') like 'ERR 22023%'
+       and (select count(*) from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = pg_temp.id('e16a') and g.origen = 'candidato_211') = 1
+       and exists (select 1 from jsonb_array_elements(pg_temp.j('V8u') -> 'unidos') u
+                    where u ->> 'id' = pg_temp.id('s16')::text and u ->> 'movimiento' = pg_temp.id('e16a')::text),
+       pg_temp.a('V8m') || ' | ' || pg_temp.a('V8g') || ' | ' || pg_temp.a('V8n'));
+select pg_temp.como('V8d', c.contador, format('select public.fe_servicio_pago_deshacer(%L, %L)::text', pg_temp.id('s16'), 'Era el pago de otra cosa')) from _c211 c;
+select pg_temp.leer('V8l');
+select pg_temp.como('V8k', c.owner_id, 'select public.fe_servicio_pago_candidatos(''prueba-211a'')::text') from _c211 c;
+select pg_temp.como('V8x', c.contador, format('select public.fe_servicio_pago_deshacer(%L, %L)::text', pg_temp.id('s16'), 'Otra vez')) from _c211 c;
+select pg_temp.ok('V8b el contador deshace con nota: queda el rastro (quién, cuándo, nota), s16 vuelve a «por banco» y el egreso vuelve a ofrecerse; segunda vez → no_habia',
+       pg_temp.j('V8d') ->> 'resultado' = 'deshecho'
+       and pg_temp.e('V8l', 's16') = 'servicio_sin_recepcion' and pg_temp.cj('V8l', 's16') ->> 'pago_via' = 'banco'
+       and pg_temp.cand('V8k', 's16') = pg_temp.id('e16a')::text
+       and not exists (select 1 from jsonb_array_elements(pg_temp.j('V8k') -> 'unidos') u where u ->> 'id' = pg_temp.id('s16')::text)
+       and (select count(*) from public.fe_pago_grupos g, _c211 c where g.cash_movement_id = pg_temp.id('e16a') and not g.vigente
+              and g.origen = 'candidato_211' and g.deshecho_por = c.contador and g.deshecho_en is not null and g.nota = 'Era el pago de otra cosa') = 1
+       and pg_temp.j('V8x') ->> 'resultado' = 'no_habia', pg_temp.a('V8d'));
+insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol)
+select pg_temp.id('x_s13'), pg_temp.id('s5'), 'prueba-211a', c.mgr, 'manager' from _c211 c;   -- un grupo de la 207 (sin origen)
+select pg_temp.como('V8o', c.mgr, format('select public.fe_pago_grupo_deshacer(%L)::text', pg_temp.id('x_s13'))) from _c211 c;
+select pg_temp.ok('V8c el resto de los pagos agrupados (207) no cambia: el manager sigue deshaciendo los suyos; anon no ejecuta el deshacer nuevo',
+       pg_temp.j('V8o') ->> 'resultado' = 'deshecho' and not has_function_privilege('anon', 'public.fe_servicio_pago_deshacer(uuid,text)', 'execute'), pg_temp.a('V8o'));
+-- ronda 3: el egreso trae un proveedor DISTINTO al vinculado al emisor → se avisa (no se bloquea)
+insert into public.fe_emisor_proveedor (cedula, supplier_id) values (pg_temp.ced(16), pg_temp.id('sup13'));
+select pg_temp.fe('s16d', 164, 16, 'prueba-211a', pg_temp.tt(16), 3300); select pg_temp.lin('s16d', 1, '8530000000000', 'Sp', 3300);
+select pg_temp.egr('e16d', 'prueba-211a', 3300, pg_temp.tt(17), 'egreso_operativo', 'aprobado', pg_temp.id('sup12'));
+select pg_temp.egr('e16e', 'prueba-211a', 3320, pg_temp.tt(18), 'egreso_operativo', 'aprobado', pg_temp.id('sup13'));
+select pg_temp.egr('e16f', 'prueba-211a', 3300, pg_temp.tt(18));
+select pg_temp.como('V9', c.owner_id, format('select public.fe_servicio_pago_candidatos(''prueba-211a'', %L)::text', pg_temp.ced(16))) from _c211 c;
+select pg_temp.ok('V9 proveedor distinto: el egreso de otro proveedor sale marcado; el del mismo proveedor y el sin proveedor no; dice el proveedor del emisor',
+       (select string_agg((k ->> 'movimiento') || '=' || (k ->> 'proveedor_distinto'), ',' order by k ->> 'movimiento')
+          from jsonb_array_elements(pg_temp.j('V9') -> 'facturas') f, jsonb_array_elements(f -> 'candidatos') k where f ->> 'id' = pg_temp.id('s16d')::text)
+       = (select string_agg(x.m || '=' || x.d, ',' order by x.m) from (values (pg_temp.id('e16d')::text, 'true'), (pg_temp.id('e16e')::text, 'false'), (pg_temp.id('e16f')::text, 'false')) x(m, d))
+       and (select f ->> 'proveedor_emisor' from jsonb_array_elements(pg_temp.j('V9') -> 'facturas') f where f ->> 'id' = pg_temp.id('s16d')::text) = 'Proveedor de prueba 211-13',
+       pg_temp.a('V9'));
 
 -- D5 y cascada
 select pg_temp.cola('D5');
@@ -646,6 +690,8 @@ select pg_temp.ok('92 la vuelta atrás deja los tres cuerpos de la 209/210 (md5)
        and to_regprocedure('public.fe_emisor_servicio_deshacer(uuid,text)') is null
        and to_regprocedure('public.fe_servicio_pago_candidatos(text,text)') is null
        and to_regprocedure('public.fe_servicio_pago_decidir(uuid,uuid,boolean,text)') is null
+       and to_regprocedure('public.fe_servicio_pago_deshacer(uuid,text)') is null
+       and not exists (select 1 from pg_trigger where tgname = 'trg_fe_pago_grupos_candidato')
        and to_regclass('public.fe_emisor_servicio') is not null and to_regclass('public.fe_servicio_pago_descartes') is not null);
 select pg_temp.ok('92b con la base vieja, la foto H6 sigue en su movimiento (los movimientos fe_historica vuelven a vigente)',
        not exists (select 1 from public.inv_movimientos m where m.estado = 'reemplazado' and m.motivo_estado = 'fe_historica'));

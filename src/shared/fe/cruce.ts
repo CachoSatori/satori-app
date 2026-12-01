@@ -240,7 +240,7 @@ export function senalPendiente(movimientoId: string, c: Conciliacion | null): Se
   if (grupo.length > 0) {
     const suma = grupo.reduce((s, x) => s + (x.esperado ?? 0), 0)
     return { estado: 'conciliada', tono: 'ok', revisarAntes: false, comprobanteId: null,
-             texto: `✓ Cubre ${grupo.length} facturas electrónicas (${monto(suma, grupo[0].moneda)})` }
+             texto: `✓ Cubre ${grupo.length} ${grupo.length === 1 ? 'factura electrónica' : 'facturas electrónicas'} (${monto(suma, grupo[0].moneda)})` }
   }
   const recs = c.recepciones.filter(r => r.movimiento === movimientoId)
   if (!recs.length) return null

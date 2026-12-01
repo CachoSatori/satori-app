@@ -97,6 +97,17 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                           "  if v_rol is null then\n    raise exception 'Lo decide el dueño o el contador'")], {'V3'}),
     'decidir_sin_revalidar': ([("  if not exists (select 1 from jsonb_array_elements(public.fe_servicio_pago_candidatos(v_loc, null) -> 'facturas') f",
                                 "  if false and exists (select 1 from jsonb_array_elements(public.fe_servicio_pago_candidatos(v_loc, null) -> 'facturas') f")], {'V6b'}),
+    # ronda 3: deshacer un «Sí» y proveedor distinto
+    'deshacer_pago_manager': ([("    raise exception 'Un pago unido lo deshace el dueño o el contador' using errcode = '42501';\n  end if;\n  if v_nota is null or length(v_nota) < 3 or length(v_nota) > 500 then\n    raise exception 'Escribí por qué no era este pago",
+                                "    null;\n  end if;\n  if v_nota is null or length(v_nota) < 3 or length(v_nota) > 500 then\n    raise exception 'Escribí por qué no era este pago")], {'V8'}),
+    'guarda_207_abierta': ([("  if old.origen = 'candidato_211' and old.vigente and not new.vigente and auth.uid() is not null",
+                             "  if false and old.origen = 'candidato_211' and old.vigente and not new.vigente and auth.uid() is not null")], {'V8'}),
+    'sin_origen_al_unir': ([("v_uid, v_rol, coalesce(v_nota, 'Servicio pagado por Caja (mig 211)'), 'candidato_211');",
+                             "v_uid, v_rol, coalesce(v_nota, 'Servicio pagado por Caja (mig 211)'), null);")], {'V8', 'V8b'}),
+    'deshacer_pago_sin_nota': ([("  if v_nota is null or length(v_nota) < 3 or length(v_nota) > 500 then\n    raise exception 'Escribí por qué no era este pago",
+                                 "  if false then\n    raise exception 'Escribí por qué no era este pago")], {'V8'}),
+    'prov_distinto_nunca': ([("           (eg.supplier_id is not null and fac.sup_emisor is not null and eg.supplier_id <> fac.sup_emisor) as prov_distinto,",
+                              "           false as prov_distinto,")], {'V9'}),
     # ronda 2 · hallazgo 4: fotos ↔ FE histórica 1 a 1
     'hist_n_a_1': ([("    select distinct on (hm0.hid) hm0.document_id, hm0.idx, hm0.hid\n", "    select hm0.document_id, hm0.idx, hm0.hid\n")], {'H12'}),
     'hist_la_peor': ([("     order by hm0.hid, hm0.regla, hm0.dist, hm0.dif,", "     order by hm0.hid, hm0.regla, hm0.dist desc, hm0.dif,")], {'H12'}),

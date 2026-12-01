@@ -90,6 +90,10 @@ describe('senalPendiente (lo que ve quien paga)', () => {
     ] })
     expect(senalPendiente('m9', c)!.texto).toBe('✓ Cubre 2 facturas electrónicas (₡25.000)')
   })
+  it('211 ronda 3: un pago unido a UNA factura (servicio por Caja) dice «1 factura», en singular', () => {
+    const c = conc({ comprobantes: [comp({ id: 'c1', pago_via: 'grupo', pago_movimiento: 'm8', esperado: 20000 })] })
+    expect(senalPendiente('m8', c)!.texto).toBe('✓ Cubre 1 factura electrónica (₡20.000)')
+  })
 })
 
 describe('sugerirPagoAgrupado (solo sugiere; confirma quien paga)', () => {

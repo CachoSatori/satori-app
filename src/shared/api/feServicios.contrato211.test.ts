@@ -132,7 +132,9 @@ describe('mig 211 — permisos y lo que llama la app', () => {
   const NUEVAS = ['fe_emisor_servicio_confirmar(text, text, boolean, text, text, text)', 'fe_emisor_servicio_deshacer(uuid, text)',
     'fe_servicios(text)', 'fe_gastos_por_cuenta(text, date, date)',
     // ronda 2: «¿Es este el pago?» (riesgo §11.1)
-    'fe_servicio_pago_candidatos(text, text)', 'fe_servicio_pago_decidir(uuid, uuid, boolean, text)']
+    'fe_servicio_pago_candidatos(text, text)', 'fe_servicio_pago_decidir(uuid, uuid, boolean, text)',
+    // ronda 3: «Deshacer: no era este pago»
+    'fe_servicio_pago_deshacer(uuid, text)']
   it('funciones nuevas: security definer + search_path, revoke de public/anon/authenticated y grant solo a authenticated', () => {
     for (const f of NUEVAS) {
       const nombre = f.slice(0, f.indexOf('('))
@@ -143,8 +145,10 @@ describe('mig 211 — permisos y lo que llama la app', () => {
       expect(sql).toContain(`revoke all on function public.${f} from public, anon, authenticated;`)
       expect(sql).toContain(`grant execute on function public.${f} to authenticated;`)
     }
-    // confirmar, deshacer y decidir el pago: solo owner y contador (D2)
-    expect(sql.match(/if v_rol is null or v_rol not in \('owner', 'contador'\) then/g)).toHaveLength(3)
+    // confirmar, deshacer, decidir el pago y deshacer el pago: solo owner y contador (D2)
+    expect(sql.match(/if v_rol is null or v_rol not in \('owner', 'contador'\) then/g)).toHaveLength(4)
+    // y el deshacer de la 207 sobre un pago unido por «Sí», también (trigger)
+    expect(sql).toContain('create trigger trg_fe_pago_grupos_candidato before update on public.fe_pago_grupos')
     // la tabla: RLS y sin escritura por la API
     expect(sql).toContain('alter table public.fe_emisor_servicio enable row level security;')
     expect(sql).toContain('revoke all on table public.fe_emisor_servicio from public, anon, authenticated;')

@@ -2,9 +2,12 @@
 -- Vuelve fe_conciliacion e inv_cola al cuerpo de la 209 y inv_compras_sincronizar al de la 210, LETRA POR LETRA (lo
 -- cuida src/shared/api/feServicios.contrato211.test.ts), y borra las funciones nuevas. NO borra public.fe_emisor_servicio
 -- ni public.fe_servicio_pago_descartes: guardan decisiones de personas; quedan sin uso (los cuerpos viejos no las leen) y
--- la 211 las reusa al reaplicar. Las filas de fe_pago_grupos que unió «Sí, es este pago» (nota «Servicio pagado por Caja
--- (mig 211)») tampoco se borran: con la base vieja son un pago agrupado de UNA factura, válido (Caja → Pendientes lo ve
--- y se deshace desde ahí).
+-- la 211 las reusa al reaplicar. Las filas de fe_pago_grupos que unió «Sí, es este pago» (origen = 'candidato_211') tampoco
+-- se borran, ni la columna `origen`: con la base vieja son un pago agrupado de UNA factura, válido. OJO: con la base vieja
+-- NO hay botón para deshacerlas (Caja → Pendientes solo muestra egresos pendientes y el Cruce viejo no tiene «Deshacer» de
+-- pagos agrupados): antes de correr esta vuelta atrás, que el dueño o el contador deshagan en el Cruce las uniones
+-- equivocadas («Deshacer: no era este pago»); después, solo con `fe_pago_grupo_deshacer` (207) y la firma del dueño.
+-- El trigger que limita ese deshacer a owner y contador se borra acá.
 -- Lo que no vuelve solo: un movimiento de foto marcado «reemplazado» con motivo fe_historica vuelve a vigente (como
 -- fe_descruzada) para que la base vieja quede como la dejaba la 210.
 -- Si la 211 ya está en el ledger de prod, su .sql NO se borra de main (regla 10): se apaga con una migración nueva.
@@ -13,6 +16,9 @@ begin;
 update public.inv_movimientos m set estado = 'vigente', motivo_estado = 'fe_descruzada', estado_por = auth.uid(), estado_en = now()
  where m.origen = 'foto' and m.estado = 'reemplazado' and m.motivo_estado = 'fe_historica';
 
+drop trigger if exists trg_fe_pago_grupos_candidato on public.fe_pago_grupos;
+drop function if exists public._fe_pago_grupo_candidato_guarda();
+drop function if exists public.fe_servicio_pago_deshacer(uuid, text);
 drop function if exists public.fe_servicio_pago_decidir(uuid, uuid, boolean, text);
 drop function if exists public.fe_servicio_pago_candidatos(text, text);
 drop function if exists public.fe_gastos_por_cuenta(text, date, date);

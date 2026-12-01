@@ -52,7 +52,9 @@ begin
      or to_regprocedure('public.fe_servicios(text)') is not null
      or to_regprocedure('public.fe_gastos_por_cuenta(text,date,date)') is not null
      or to_regprocedure('public.fe_servicio_pago_candidatos(text,text)') is not null
-     or to_regprocedure('public.fe_servicio_pago_decidir(uuid,uuid,boolean,text)') is not null then
+     or to_regprocedure('public.fe_servicio_pago_decidir(uuid,uuid,boolean,text)') is not null
+     or to_regprocedure('public.fe_servicio_pago_deshacer(uuid,text)') is not null
+     or to_regprocedure('public._fe_pago_grupo_candidato_guarda()') is not null then
     raise exception '211: fe_clase_linea / funciones de la 211 ya existen: se para sin tocar nada';
   end if;
   if to_regclass('public.fe_emisor_servicio') is not null
@@ -420,9 +422,37 @@ create policy fe_servicio_pago_descartes_leer on public.fe_servicio_pago_descart
 revoke all on table public.fe_servicio_pago_descartes from public, anon, authenticated;
 grant select on table public.fe_servicio_pago_descartes to authenticated;
 
+-- Ronda 3: la unión por «Sí» queda MARCADA en fe_pago_grupos (origen = 'candidato_211'), para poder deshacerla desde el
+-- Cruce y para que SOLO owner y contador la deshagan, también por la función de la 207 (el manager podía: 207 §deshacer).
+-- La columna queda con la vuelta atrás (marca filas de personas); la 207 no la conoce (inserta null).
+alter table public.fe_pago_grupos add column if not exists origen text
+  constraint fe_pago_grupos_origen_chk check (origen is null or origen = 'candidato_211');
+create or replace function public._fe_pago_grupo_candidato_guarda()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+begin
+  -- con JWT de usuario (la app): solo owner y contador. Sin usuario (mantenimiento firmado por el dueño, SQL) pasa
+  if old.origen = 'candidato_211' and old.vigente and not new.vigente and auth.uid() is not null
+     and coalesce(public._fe_rol_compras(), '') not in ('owner', 'contador') then
+    raise exception 'Un pago unido como «¿Es este el pago?» lo deshace el dueño o el contador' using errcode = '42501';
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public._fe_pago_grupo_candidato_guarda() from public, anon, authenticated;
+drop trigger if exists trg_fe_pago_grupos_candidato on public.fe_pago_grupos;
+create trigger trg_fe_pago_grupos_candidato before update on public.fe_pago_grupos
+  for each row execute function public._fe_pago_grupo_candidato_guarda();
+
 -- → { rol, facturas: [ { id, location_id, emisor_cedula, emisor_nombre, consecutivo, fecha_emision, moneda, total, esperado,
---                        candidatos: [ { movimiento, fecha, monto, diferencia, dias, tipo, proveedor, descripcion } ] } ] }
--- Solo las facturas con al menos un candidato. Owner y contador: todos los locales; manager: el suyo (solo ve).
+--                        proveedor_emisor, candidatos: [ { movimiento, fecha, monto, diferencia, dias, tipo, proveedor,
+--                        proveedor_distinto, descripcion } ] } ],
+--   unidos: [ { id, movimiento, fecha, monto, en, rol } ] }   (ronda 3: lo unido por «Sí», vigente, para «Deshacer»)
+-- Solo las facturas con al menos un candidato. proveedor_distinto: el egreso trae proveedor y NO es el vinculado al emisor
+-- (fe_emisor_proveedor, 207); no bloquea (muchos egresos no traen proveedor): la pantalla lo dice y pide otra confirmación. Owner y contador: todos los locales; manager: el suyo (solo ve).
 create function public.fe_servicio_pago_candidatos(p_local text default null, p_cedula text default null)
 returns jsonb
 language plpgsql
@@ -443,12 +473,15 @@ begin
   with fac as materialized (
     select (c ->> 'id')::uuid as id, c ->> 'location_id' as loc, c ->> 'emisor_cedula' as ced, c ->> 'emisor_nombre' as nombre,
            c ->> 'consecutivo' as consecutivo, (c ->> 'fecha_emision')::date as f_em, c ->> 'moneda' as moneda,
-           (c ->> 'total')::numeric as total, (c ->> 'esperado')::numeric as esperado, (c ->> 'margen')::numeric as margen
+           (c ->> 'total')::numeric as total, (c ->> 'esperado')::numeric as esperado, (c ->> 'margen')::numeric as margen,
+           ep.supplier_id as sup_emisor, se.name as prov_emisor   -- ronda 3
       from jsonb_array_elements(coalesce(v_conc -> 'comprobantes', '[]'::jsonb)) c
+      left join public.fe_emisor_proveedor ep on ep.cedula = c ->> 'emisor_cedula' and ep.activo
+      left join public.suppliers se on se.id = ep.supplier_id
      where c ->> 'estado' = 'servicio_sin_recepcion' and c ->> 'pago_via' = 'banco'
        and (p_cedula is null or c ->> 'emisor_cedula' = btrim(p_cedula))
   ), eg as materialized (
-    select m.id, m.location_id as loc, m.movement_type::text as movement_type, m.amount_crc, m.amount_usd, s.name as supplier_name,
+    select m.id, m.location_id as loc, m.movement_type::text as movement_type, m.amount_crc, m.amount_usd, s.name as supplier_name, m.supplier_id,
            m.description, (m.created_at at time zone 'America/Costa_Rica')::date as f
       from public.cash_movements m
       left join public.suppliers s on s.id = m.supplier_id
@@ -458,6 +491,7 @@ begin
        and not exists (select 1 from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = m.id)
   ), par as (
     select fac.id as fid, eg.id as mid, eg.f, eg.movement_type, eg.supplier_name, eg.description,
+           (eg.supplier_id is not null and fac.sup_emisor is not null and eg.supplier_id <> fac.sup_emisor) as prov_distinto,   -- ronda 3
            abs(case when fac.moneda = 'USD' then eg.amount_usd else eg.amount_crc end) as monto,
            abs(case when fac.moneda = 'USD' then eg.amount_usd else eg.amount_crc end) - fac.esperado as dif,
            eg.f - fac.f_em as dias
@@ -471,8 +505,10 @@ begin
   select jsonb_build_object('rol', v_rol, 'facturas', coalesce(jsonb_agg(jsonb_build_object(
            'id', fac.id, 'location_id', fac.loc, 'emisor_cedula', fac.ced, 'emisor_nombre', fac.nombre, 'consecutivo', fac.consecutivo,
            'fecha_emision', fac.f_em, 'moneda', fac.moneda, 'total', fac.total, 'esperado', fac.esperado,
+           'proveedor_emisor', fac.prov_emisor,
            'candidatos', (select jsonb_agg(jsonb_build_object('movimiento', p.mid, 'fecha', p.f, 'monto', p.monto, 'diferencia', p.dif,
                                                               'dias', p.dias, 'tipo', p.movement_type, 'proveedor', p.supplier_name,
+                                                              'proveedor_distinto', p.prov_distinto,
                                                               'descripcion', left(p.description, 80))
                                            order by abs(p.dif), abs(p.dias), p.mid)
                             from par p where p.fid = fac.id))
@@ -480,6 +516,15 @@ begin
     into v_res
     from fac
    where exists (select 1 from par p where p.fid = fac.id);
+  -- ronda 3: lo ya unido por «Sí» (vigente) en los locales que ve, para «Deshacer: no era este pago»
+  v_res := v_res || jsonb_build_object('unidos', coalesce((
+    select jsonb_agg(jsonb_build_object('id', g.comprobante_id, 'movimiento', g.cash_movement_id,
+                                        'fecha', (m.created_at at time zone 'America/Costa_Rica')::date,
+                                        'monto', abs(m.amount_crc), 'en', g.confirmado_en, 'rol', g.confirmado_rol)
+                     order by g.confirmado_en desc, g.id)
+      from public.fe_pago_grupos g join public.cash_movements m on m.id = g.cash_movement_id
+     where g.vigente and g.origen = 'candidato_211'
+       and public._fe_puede_local(g.location_id) and (p_local is null or g.location_id = p_local)), '[]'::jsonb));
   return v_res;
 end;
 $function$;
@@ -523,8 +568,8 @@ begin
     raise exception 'Ese egreso ya no es candidato de esa factura (ya se unió, se descartó o cambió)' using errcode = '22023';
   end if;
   if p_es_el_pago then
-    insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, nota)
-    values (p_movimiento, p_comprobante, v_loc, v_uid, v_rol, coalesce(v_nota, 'Servicio pagado por Caja (mig 211)'));
+    insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, nota, origen)
+    values (p_movimiento, p_comprobante, v_loc, v_uid, v_rol, coalesce(v_nota, 'Servicio pagado por Caja (mig 211)'), 'candidato_211');
     return jsonb_build_object('resultado', 'unido', 'comprobante', p_comprobante, 'movimiento', p_movimiento);
   end if;
   insert into public.fe_servicio_pago_descartes (comprobante_id, cash_movement_id, location_id, por, rol, nota)
@@ -535,6 +580,45 @@ end;
 $function$;
 revoke all on function public.fe_servicio_pago_decidir(uuid, uuid, boolean, text) from public, anon, authenticated;
 grant execute on function public.fe_servicio_pago_decidir(uuid, uuid, boolean, text) to authenticated;
+
+-- Ronda 3: «Deshacer: no era este pago» (owner y contador; nota obligatoria). Saca la unión vigente que hizo «Sí» (deja
+-- rastro: deshecho_por, deshecho_en, nota); la factura vuelve a «Servicio · sin recepción» por banco y el egreso vuelve a
+-- ofrecerse como candidato (no queda descartado: se puede contestar de nuevo).
+create function public.fe_servicio_pago_deshacer(p_comprobante uuid, p_nota text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid  uuid := auth.uid();
+  v_rol  text := public._fe_rol_compras();
+  v_nota text := nullif(btrim(coalesce(p_nota, '')), '');
+  v_g    public.fe_pago_grupos%rowtype;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Un pago unido lo deshace el dueño o el contador' using errcode = '42501';
+  end if;
+  if v_nota is null or length(v_nota) < 3 or length(v_nota) > 500 then
+    raise exception 'Escribí por qué no era este pago (de 3 a 500 caracteres)' using errcode = '22023';
+  end if;
+  select * into v_g from public.fe_pago_grupos g
+   where g.comprobante_id = p_comprobante and g.vigente and g.origen = 'candidato_211';
+  if not found then
+    return jsonb_build_object('resultado', 'no_habia', 'comprobante', p_comprobante);
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('fe-pago:' || v_g.cash_movement_id::text, 207));
+  update public.fe_pago_grupos g set vigente = false, deshecho_por = v_uid, deshecho_en = now(), nota = v_nota
+   where g.id = v_g.id and g.vigente;
+  if not found then
+    return jsonb_build_object('resultado', 'no_habia', 'comprobante', p_comprobante);
+  end if;
+  return jsonb_build_object('resultado', 'deshecho', 'comprobante', p_comprobante, 'movimiento', v_g.cash_movement_id);
+end;
+$function$;
+revoke all on function public.fe_servicio_pago_deshacer(uuid, text) from public, anon, authenticated;
+grant execute on function public.fe_servicio_pago_deshacer(uuid, text) to authenticated;
 
 -- ── 7. fe_conciliacion: cuerpo de la 209 + los cambios marcados «211» (servicios y fotos ↔ FE históricas) ──────────
 create or replace function public.fe_conciliacion(p_location_id text default null, p_dias integer default 120)

@@ -12,6 +12,8 @@
  *    de los últimos 45 días (lo anterior detrás de «Ver anteriores»). Las «falta FE» no se ofrecen: su costo sale de la FE.
  *  · Catálogo con costo: referencia = promedio de 90 días sin IVA, el último al lado; «sin precio» se marca (nunca ₡0).
  *    Owner y contador pueden cargar un costo a mano.
+ *  · AUD-262: «1.250» escrito a mano (Cantidad, Costo, Factor, TC, Costo a mano) no se guarda sin elegir miles o decimal
+ *    (`dudaDeMiles`, R40); topes de costo y cantidad en `errorDeNumeros`.
  * Nada de esta pantalla toca la Caja, la Bandeja ni las facturas.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -27,16 +29,35 @@ import {
 import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
 import { factorUnidad } from '../../shared/fe/sugerencias'
 import InvPorFactura from './InvPorFactura'
-import { errorDeNumeros, numeroDe } from '../../shared/cuadrosNumericos'
+import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import { fi } from '../../shared/utils'
 
 const COSTO_A_MANO = ['owner', 'contador']
+
+// AUD-262: topes de los cuadros que se escriben a mano (el factor ya tenía 100 000). Un costo por unidad de compra de
+// inventario (caja, kilo, botella) no llega a ₡2 000 000; en otra moneda (USD/EUR), a 5000. Una línea no trae más de
+// 10 000 unidades. Más que eso es un cero de más: se avisa nombrando el cuadro y no se guarda (R35).
+const TOPE_COSTO_CRC = 2_000_000
+const TOPE_COSTO_OTRA_MONEDA = 5_000
+const TOPE_CANTIDAD = 10_000
+const TOPE_FACTOR = 100_000
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const FUENTE: Record<string, string> = { promedio_90: 'promedio 90 d', ultimo: 'último (sin compras en 90 d)', manual: 'a mano' }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as keyof typeof UNIDAD_TEXTO] : (u ?? ''))
 
 type Correr = (clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) => Promise<boolean>
+
+/** AUD-262: «1.250» no se guarda sin elegir cuál de las dos lecturas es (la pantalla muestra los montos con punto de miles). */
+function PreguntaMiles({ nombre, d, ocupado, onElegir }: { nombre: string; d: DudaMiles; ocupado: boolean; onElegir: (texto: string) => void }) {
+  return (
+    <div data-duda-miles={nombre} role="alert" style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.4rem', fontSize: '0.85rem', color: 'var(--c-laca)' }}>
+      <span style={ENVUELVE}>«{nombre}»: escribiste «{d.texto}». ¿{d.pregunta}?</span>
+      <button className="tips-btn-ghost" disabled={ocupado} onClick={() => onElegir(d.milesTexto)}>{d.milesTexto} ({d.milesLetras})</button>
+      <button className="tips-btn-ghost" disabled={ocupado} onClick={() => onElegir(d.decimalTexto)}>{d.decimalTexto} ({d.decimalLetras})</button>
+    </div>
+  )
+}
 
 export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [cola, setCola] = useState<Cola | null>(null)
@@ -176,6 +197,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
 // ── Un movimiento frenado por la guarda del factor ────────────────────────────────────────────────────────────────
 function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; local: string; decide: boolean; ocupado: boolean; correr: Correr }) {
   const [factor, setFactor] = useState('')
+  const [duda, setDuda] = useState<DudaMiles | null>(null)
   if (m.estado === 'sin_documento') {
     return (
       <div data-a-confirmar={m.id} data-estado="sin_documento" className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
@@ -196,7 +218,17 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
       </div>
     )
   }
-  const err = factor ? errorDeNumeros([{ nombre: 'Factor correcto', valor: factor, mayorQue: 0, max: 100000, ejemplo: '1' }]) : null
+  const errDe = (v: string) => (v ? errorDeNumeros([{ nombre: 'Factor correcto', valor: v, mayorQue: 0, max: TOPE_FACTOR, ejemplo: '1' }]) : null)
+  const err = errDe(factor)
+  const corregir = (v: string) => {
+    const r = m.regla
+    const d = dudaDeMiles(v)
+    if (d) { setDuda(d); return }
+    setDuda(null)
+    if (!r || !v || errDe(v)) return
+    void correr(m.id, () => resolverLinea({ local: m.location_id, ...r }, 'producto', m.producto_id, numeroDe(v), null),
+      'Listo: factor corregido; el movimiento viejo quedó reemplazado.')
+  }
   return (
     <div data-a-confirmar={m.id} className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
       <div style={ENVUELVE}><strong>{m.producto ?? '—'}</strong> · {m.proveedor_nombre ?? '—'} · {m.fecha ?? '—'}{local}</div>
@@ -210,20 +242,19 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
           <>
             <label>Factor correcto: 1 «{m.regla.unidad}» ={' '}
               <input aria-label={`Factor correcto de ${m.producto ?? ''}`} type="text" inputMode="decimal" size={5} value={factor}
-                onChange={e => setFactor(e.target.value)} /> {nUnidad(m.unidad)}</label>
-            <button className="tips-btn-ghost" disabled={ocupado || !factor || !!err} onClick={() => {
-              const r = m.regla
-              if (!r) return
-              void correr(m.id, () => resolverLinea({ local: m.location_id, ...r }, 'producto', m.producto_id, numeroDe(factor), null),
-                'Listo: factor corregido; el movimiento viejo quedó reemplazado.')
-            }}>Corregir factor</button>
+                onChange={e => { setFactor(e.target.value); setDuda(null) }} /> {nUnidad(m.unidad)}</label>
+            <button className="tips-btn-ghost" disabled={ocupado || !factor || !!err || !!duda} onClick={() => corregir(factor)}>Corregir factor</button>
           </>
         )}
       </div>
+      {duda && <PreguntaMiles nombre="Factor correcto" d={duda} ocupado={ocupado} onElegir={t => { setFactor(t); corregir(t) }} />}
       {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>{err}</div>}
     </div>
   )
 }
+
+type ClaveFoto = 'factor' | 'cantidad' | 'costo' | 'tc'
+type ValoresFoto = Record<ClaveFoto, string>
 
 // ── Una línea de foto ──────────────────────────────────────────────────────────────────────────────────────────────
 function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
@@ -233,19 +264,42 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
   const [producto, setProducto] = useState('')
   // ronda 3: nunca «1» por defecto; sale de la unidad de la foto y la del producto (tabla §2.2), si no, vacío y obligatorio
   const [factor, setFactor] = useState('')
-  const [cantidad, setCantidad] = useState(f.cantidad !== null ? String(f.cantidad) : '')
-  const [costo, setCosto] = useState(f.precio_unitario !== null ? String(f.precio_unitario) : '')
+  // lo que puso la app (foto o unidad conocida) es un número, no algo tecleado: no se pregunta «¿miles o decimal?»
+  const [factorAuto, setFactorAuto] = useState<string | null>(null)
+  const cantidadFoto = f.cantidad !== null ? String(f.cantidad) : ''
+  const costoFoto = f.precio_unitario !== null ? String(f.precio_unitario) : ''
+  const [cantidad, setCantidad] = useState(cantidadFoto)
+  const [costo, setCosto] = useState(costoFoto)
   const [tc, setTc] = useState('')
   const [cuenta, setCuenta] = useState('')
+  const [duda, setDuda] = useState<{ clave: ClaveFoto; nombre: string; d: DudaMiles } | null>(null)
   const otraMoneda = f.moneda !== 'CRC'
-  const err = destino === 'producto' ? errorDeNumeros([
-    { nombre: 'Factor', valor: factor, mayorQue: 0, max: 100000, ejemplo: '24' },
-    { nombre: 'Cantidad', valor: cantidad, mayorQue: 0 },
-    { nombre: 'Costo sin IVA', valor: costo, mayorQue: 0 },
-    ...(otraMoneda ? [{ nombre: 'Tipo de cambio', valor: tc, mayorQue: 0 }] : []),
-  ]) : null
+  const vals: ValoresFoto = { factor, cantidad, costo, tc }
+  const errDe = (v: ValoresFoto) => errorDeNumeros([
+    { nombre: 'Factor', valor: v.factor, mayorQue: 0, max: TOPE_FACTOR, ejemplo: '24' },
+    { nombre: 'Cantidad', valor: v.cantidad, mayorQue: 0, max: TOPE_CANTIDAD },
+    { nombre: 'Costo sin IVA', valor: v.costo, mayorQue: 0, max: otraMoneda ? TOPE_COSTO_OTRA_MONEDA : TOPE_COSTO_CRC },
+    ...(otraMoneda ? [{ nombre: 'Tipo de cambio', valor: v.tc, mayorQue: 0 }] : []),
+  ])
+  const err = destino === 'producto' ? errDe(vals) : null
   const nombre = f.descripcion ?? 'Línea sin detalle'
   const listo = destino === 'cuenta' ? !!cuenta : destino === 'producto' && !!producto && !err
+  const poner: Record<ClaveFoto, (t: string) => void> = { factor: setFactor, cantidad: setCantidad, costo: setCosto, tc: setTc }
+  const escribir = (clave: ClaveFoto) => (e: { target: { value: string } }) => { poner[clave](e.target.value); setDuda(null) }
+  const guardarProducto = (v: ValoresFoto) => {
+    const campos: [ClaveFoto, string, string | null][] = [
+      ['cantidad', 'Cantidad', cantidadFoto], ['costo', 'Costo sin IVA', costoFoto], ['factor', 'Factor', factorAuto],
+      ...(otraMoneda ? [['tc', 'Tipo de cambio', null] as [ClaveFoto, string, null]] : []),
+    ]
+    for (const [clave, nom, auto] of campos) {
+      const d = v[clave] === auto ? null : dudaDeMiles(v[clave])
+      if (d) { setDuda({ clave, nombre: nom, d }); return }
+    }
+    setDuda(null)
+    if (!producto || errDe(v)) return
+    void correr(`f${f.document_id}${f.item}`, () => confirmarFoto(f, 'producto', producto, numeroDe(v.factor), numeroDe(v.cantidad), numeroDe(v.costo), null,
+      otraMoneda ? numeroDe(v.tc) : null), 'Listo: compra de foto confirmada.')
+  }
   return (
     <div data-foto={`${f.document_id}|${f.indice}|${f.item}`} className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
       <div style={ENVUELVE}><strong>{nombre}</strong> · {f.proveedor ?? '—'} · {f.fecha ?? '—'}{local} · leído de foto
@@ -261,13 +315,15 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
               setProducto(e.target.value)
               const f0 = factorUnidad(f.unidad, productos.find(p => p.id === e.target.value)?.unidad)
               setFactor(f0 !== null ? String(f0) : '')
+              setFactorAuto(f0 !== null ? String(f0) : null)
+              setDuda(null)
             }}>
               <option value="">Elegí el producto…</option>{productos.map(p => <option key={p.id} value={p.id}>{p.nombre} ({nUnidad(p.unidad)})</option>)}
             </select>
-            <label>Cantidad <input aria-label="Cantidad de la foto" type="text" inputMode="decimal" size={5} value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
-            <label>Costo sin IVA c/u <input aria-label="Costo de la foto" type="text" inputMode="decimal" size={7} value={costo} onChange={e => setCosto(e.target.value)} /></label>
-            <label>Factor <input aria-label="Factor de la foto" type="text" inputMode="decimal" size={4} value={factor} onChange={e => setFactor(e.target.value)} /></label>
-            {otraMoneda && <label>Tipo de cambio <input aria-label="Tipo de cambio de la foto" type="text" inputMode="decimal" size={6} value={tc} onChange={e => setTc(e.target.value)} /></label>}
+            <label>Cantidad <input aria-label="Cantidad de la foto" type="text" inputMode="decimal" size={5} value={cantidad} onChange={escribir('cantidad')} /></label>
+            <label>Costo sin IVA c/u <input aria-label="Costo de la foto" type="text" inputMode="decimal" size={7} value={costo} onChange={escribir('costo')} /></label>
+            <label>Factor <input aria-label="Factor de la foto" type="text" inputMode="decimal" size={4} value={factor} onChange={escribir('factor')} /></label>
+            {otraMoneda && <label>Tipo de cambio <input aria-label="Tipo de cambio de la foto" type="text" inputMode="decimal" size={6} value={tc} onChange={escribir('tc')} /></label>}
           </>
         )}
         {destino === 'cuenta' && (
@@ -275,12 +331,15 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
             <option value="">Elegí la cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
           </select>
         )}
-        {destino && <button className="tips-btn" disabled={ocupado || !listo} onClick={() => {
+        {destino && <button className="tips-btn" disabled={ocupado || !listo || (destino === 'producto' && !!duda)} onClick={() => {
           if (destino === 'cuenta') { void correr(`f${f.document_id}${f.item}`, () => confirmarFoto(f, 'cuenta', null, null, null, null, cuenta), 'Listo: línea de foto a la cuenta.'); return }
-          void correr(`f${f.document_id}${f.item}`, () => confirmarFoto(f, 'producto', producto, numeroDe(factor), numeroDe(cantidad), numeroDe(costo), null,
-            otraMoneda ? numeroDe(tc) : null), 'Listo: compra de foto confirmada.')
+          guardarProducto(vals)
         }}>Confirmar</button>}
       </div>
+      {destino === 'producto' && duda && <PreguntaMiles nombre={duda.nombre} d={duda.d} ocupado={ocupado} onElegir={t => {
+        poner[duda.clave](t)
+        guardarProducto({ ...vals, [duda.clave]: t })
+      }} />}
       {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>{err}</div>}
     </div>
   )
@@ -291,6 +350,15 @@ function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
   costos: CostoProducto[]; costoAMano: boolean; local: (id: string) => string; ocupado: boolean; correr: Correr
 }) {
   const [manual, setManual] = useState<Record<string, string>>({})
+  const [duda, setDuda] = useState<{ id: string; d: DudaMiles } | null>(null)
+  const errDe = (p: CostoProducto, v: string) => (v ? errorDeNumeros([{ nombre: `Costo de ${p.nombre}`, valor: v, mayorQue: 0, max: TOPE_COSTO_CRC }]) : null)
+  const guardar = (p: CostoProducto, v: string) => {
+    const d = dudaDeMiles(v)
+    if (d) { setDuda({ id: p.id, d }); return }
+    setDuda(null)
+    if (!v || errDe(p, v)) return
+    void correr(`m${p.id}`, () => costoManual(p.id, numeroDe(v)), `Listo: costo a mano de ${p.nombre}.`)
+  }
   if (!costos.length) return <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo: se crean al aceptar las líneas de una factura.</p>
   const sin = costos.filter(p => p.activo && p.sin_precio)
   return (
@@ -306,7 +374,8 @@ function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
           {costoAMano && <th>Costo a mano</th>}<th></th></tr></thead>
         <tbody>{costos.map(p => {
           const v = manual[p.id] ?? ''
-          const err = v ? errorDeNumeros([{ nombre: `Costo de ${p.nombre}`, valor: v, mayorQue: 0 }]) : null
+          const err = errDe(p, v)
+          const dudaFila = duda?.id === p.id ? duda.d : null
           return (
             <tr key={p.id} data-producto={p.id} style={p.activo ? undefined : { opacity: 0.5 }}>
               <td style={ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</td>
@@ -321,11 +390,14 @@ function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
                 <td style={{ whiteSpace: 'nowrap' }}>
                   <input aria-label={`Costo a mano de ${p.nombre}`} type="text" inputMode="decimal" size={7}
                     placeholder={p.costo_manual !== null ? String(p.costo_manual) : '₡ sin IVA'} value={v}
-                    onChange={e => setManual({ ...manual, [p.id]: e.target.value })} />{' '}
-                  <button className="tips-btn-ghost" disabled={ocupado || !v || !!err}
-                    onClick={() => void correr(`m${p.id}`, () => costoManual(p.id, numeroDe(v)), `Listo: costo a mano de ${p.nombre}.`)}>Guardar</button>
+                    onChange={e => { setManual({ ...manual, [p.id]: e.target.value }); setDuda(null) }} />{' '}
+                  <button className="tips-btn-ghost" disabled={ocupado || !v || !!err || !!dudaFila} onClick={() => guardar(p, v)}>Guardar</button>
                   {p.costo_manual !== null && <button className="tips-btn-ghost" disabled={ocupado}
                     onClick={() => void correr(`m${p.id}`, () => costoManual(p.id, null), `Listo: se quitó el costo a mano de ${p.nombre}.`)}>Quitar</button>}
+                  {dudaFila && <PreguntaMiles nombre={`Costo de ${p.nombre}`} d={dudaFila} ocupado={ocupado} onElegir={t => {
+                    setManual({ ...manual, [p.id]: t })
+                    guardar(p, t)
+                  }} />}
                   {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.75rem' }}>{err}</div>}
                 </td>
               )}

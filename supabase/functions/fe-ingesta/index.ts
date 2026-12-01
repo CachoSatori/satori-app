@@ -21,9 +21,10 @@
 // Supabase. Necesita las migraciones 199 y 201 aplicadas ANTES (con la 199 sola funciona, pero «el primero gana»).
 //
 // CONTRATO: POST /fe-ingesta · headers x-fe-secret, content-type: application/json
-//   body: { fuente, lote, xmls: [{ b64 }] } | { fuente, lote, sin_xml: true } | { fuente, latido: true }
-//   200 todo guardado (o duplicado / no comprobante) · 401 secreto · 413 muy grande · 400 sobre inválido
-//   422 algún XML ilegible o rechazado por la base (lo bueno quedó guardado) · 500 reintentar
+//   body: { fuente, lote, xmls: [{ b64 }] } | { fuente, lote, sin_xml: true, sin_xml_tipo? } | { fuente, latido: true }
+//   200 todas las FE guardadas (o duplicado / no comprobante), aunque falle una respuesta de Hacienda · 401 secreto ·
+//   413 muy grande · 400 sobre mal armado (forma o topes; un XML mal codificado ya NO tumba el sobre: es error de ese ítem)
+//   422 alguna FE ilegible o rechazada por la base (lo bueno quedó guardado) · 500 reintentar
 // Sin CORS a propósito: la llama un script, no un navegador.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -94,6 +95,10 @@ Deno.serve(async (req) => {
 
     const r = await procesarSobre(sobre.valor, deps)
     if (r.status === 500) console.error(`fe-ingesta [${sobre.valor.fuente}] falla de base o Storage: se reintenta`)
+    // Lo tolerado en respuestas de Hacienda (windows-1252, cola después del cierre) queda en el log; sin contenido.
+    for (const x of r.cuerpo.resultados) {
+      if (x.motivo && x.resultado !== 'sin_xml') console.warn(`fe-ingesta [${sobre.valor.fuente}] ítem ${x.i + 1} ${x.resultado}: ${x.motivo}`)
+    }
     return json(r.cuerpo, r.status)
   } catch (e) {
     console.error('fe-ingesta: excepción', e instanceof Error ? e.message : String(e))

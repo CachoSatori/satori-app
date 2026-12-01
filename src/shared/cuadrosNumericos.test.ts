@@ -64,3 +64,28 @@ describe('errorDeNumeros · aviso que nombra el cuadro', () => {
     expect(reglaDe({ nombre: 'x', valor: 1, ejemplo: '15 o 12.5', max: 100 })).toBe('un número de 0 a 100 (por ejemplo 15 o 12.5)')
   })
 })
+
+describe('dudaDeMiles · «1.250» (AUD-262)', () => {
+  it('un solo punto con 3 dígitos detrás: las dos lecturas, en número y en letras', () => {
+    expect(shared.dudaDeMiles('1.250')).toEqual({
+      texto: '1.250', milesTexto: '1250', milesLetras: 'mil doscientos cincuenta', decimalTexto: '1,25', decimalLetras: 'uno con veinticinco',
+      pregunta: 'Mil doscientos cincuenta o uno con veinticinco',
+    })
+    expect(shared.dudaDeMiles('1.000')?.pregunta).toBe('Mil o uno')
+    expect(shared.dudaDeMiles('1.050')?.decimalLetras).toBe('uno con cero cinco')
+    expect(shared.dudaDeMiles('21.500')?.milesLetras).toBe('veintiún mil quinientos')
+    expect(shared.dudaDeMiles('101.001')?.milesLetras).toBe('ciento un mil uno')
+    expect(shared.dudaDeMiles(' 12.345 ')?.milesTexto).toBe('12345')
+  })
+  it.each(['1250', '1250,5', '1,25', '1,250', '1.5', '1.25', '0.250', '1234.567', '1.250,5', '1.250.000', '', 'abc'])('«%s» no pregunta', t => {
+    expect(shared.dudaDeMiles(t)).toBeNull()
+  })
+  it('un número (no texto) no pregunta', () => expect(shared.dudaDeMiles(1.25)).toBeNull())
+  it('enLetras: casos de borde', () => {
+    expect(shared.enLetras(0)).toBe('cero')
+    expect(shared.enLetras(100)).toBe('cien')
+    expect(shared.enLetras(131)).toBe('ciento treinta y uno')
+    expect(shared.enLetras(999999)).toBe('novecientos noventa y nueve mil novecientos noventa y nueve')
+    expect(shared.enLetras(31000)).toBe('treinta y un mil')
+  })
+})

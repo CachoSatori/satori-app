@@ -136,6 +136,41 @@ describe('InvPorFactura', () => {
     expect(screen.getByText('Aceptar las 2 sugeridas')).toBeTruthy()
   })
 
+  it('AUD-262 · factor «1.000» tecleado en «Cambiar»: pregunta mil o uno; mientras tanto ✏️, fuera de «Aceptar esta» y del bloque', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Cambiar'))
+    expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('1000')   // propuesto: no pregunta
+    expect(l1.querySelector('[data-duda-miles]')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1.000' } })
+    expect(l1.querySelector('[data-duda-miles="Factor"]')?.textContent).toContain('¿Mil o uno?')
+    expect(l1.getAttribute('data-estado')).toBe('falta')
+    expect(within(l1).queryByText('Aceptar esta')).toBeNull()
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    const llamadas = api.resolverLinea.mock.calls as unknown as [{ codigo: string }][]
+    expect(llamadas[0][0]).toMatchObject({ codigo: 'C-4' })                                      // la línea 1 no se mandó
+    expect(llamadas.some(c => c[0].codigo === 'C-1')).toBe(false)
+  })
+
+  it('AUD-262 · cada opción de «¿Mil o uno?» deja su factor y la línea vuelve a 💡', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Cambiar'))
+    fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1.000' } })
+    fireEvent.click(within(l1).getByRole('button', { name: '1 (uno)' }))
+    expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('1')
+    expect(l1.getAttribute('data-estado')).toBe('sugerida')
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'C-1' }), 'producto', 'pA', 1, null))
+    fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1.000' } })
+    fireEvent.click(within(l1).getByRole('button', { name: '1000 (mil)' }))
+    expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('1000')
+    expect(l1.getAttribute('data-estado')).toBe('sugerida')
+  })
+
   it('«Cambiar» → «Es un gasto, no un producto»: va a la cuenta elegida', async () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])

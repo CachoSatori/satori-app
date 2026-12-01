@@ -96,3 +96,73 @@ export function errorDeNumeros(cuadros: readonly CuadroNumero[]): string | null 
   }
   return null
 }
+
+// ── «1.250»: ¿mil doscientos cincuenta o uno con veinticinco? (AUD-262) ──
+//
+// `numeroDe` lee el punto como decimal («1.250» = 1,25) y así sigue en toda la app. Pero hay pantallas que muestran
+// los montos con punto de miles («₡1.250»): quien copia lo que ve puede guardar un costo 1000 veces menor. Esas
+// pantallas (hoy solo «🧮 Líneas y costos» de Inventario) preguntan antes de guardar con `dudaDeMiles`.
+
+// Un solo punto, 1 a 3 dígitos delante (sin 0 inicial: «0.250» no se escribe como miles) y exactamente 3 detrás; sin coma.
+const MILES_AMBIGUO = /^[1-9]\d{0,2}\.\d{3}$/
+
+const UNIDADES = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece',
+  'catorce', 'quince', 'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', 'veintiuno', 'veintidós', 'veintitrés',
+  'veinticuatro', 'veinticinco', 'veintiséis', 'veintisiete', 'veintiocho', 'veintinueve']
+const DECENAS = ['', '', '', 'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa']
+const CENTENAS = ['', 'ciento', 'doscientos', 'trescientos', 'cuatrocientos', 'quinientos', 'seiscientos', 'setecientos', 'ochocientos', 'novecientos']
+
+function menorQueMil(n: number): string {
+  if (n === 100) return 'cien'
+  const c = Math.floor(n / 100)
+  const r = n % 100
+  const resto = r < 30 ? UNIDADES[r] : `${DECENAS[Math.floor(r / 10)]}${r % 10 ? ` y ${UNIDADES[r % 10]}` : ''}`
+  if (!c) return resto
+  return r ? `${CENTENAS[c]} ${resto}` : CENTENAS[c]
+}
+
+/** Un entero de 0 a 999 999 en letras («mil doscientos cincuenta», «veintiún mil»). */
+export function enLetras(n: number): string {
+  if (!Number.isInteger(n) || n < 0 || n > 999999) return String(n)
+  if (n < 1000) return menorQueMil(n)
+  const m = Math.floor(n / 1000)
+  const r = n % 1000
+  const miles = m === 1 ? 'mil' : `${menorQueMil(m).replace(/veintiuno$/, 'veintiún').replace(/uno$/, 'un')} mil`
+  return r ? `${miles} ${menorQueMil(r)}` : miles
+}
+
+export interface DudaMiles {
+  /** Lo escrito, tal cual. */
+  texto: string
+  /** Leído como miles: texto para el cuadro («1250») y en letras. */
+  milesTexto: string
+  milesLetras: string
+  /** Leído como decimal: texto para el cuadro («1,25», con coma: no vuelve a preguntar) y en letras. */
+  decimalTexto: string
+  decimalLetras: string
+  /** «Mil doscientos cincuenta o uno con veinticinco» (va entre ¿?). */
+  pregunta: string
+}
+
+/** null si lo escrito no se puede confundir; si es «1.250», las dos lecturas para preguntar cuál es. */
+export function dudaDeMiles(v: unknown): DudaMiles | null {
+  if (typeof v !== 'string') return null
+  const t = v.replace(/[\s\u00a0\u202f]/g, '')
+  if (!MILES_AMBIGUO.test(t)) return null
+  const [ent, dec] = t.split('.')
+  const miles = Number(ent + dec)
+  const sinCeros = dec.replace(/0+$/, '')
+  const ceros = sinCeros.length - sinCeros.replace(/^0+/, '').length
+  const decimalLetras = sinCeros
+    ? `${enLetras(Number(ent))} con ${'cero '.repeat(ceros)}${enLetras(Number(sinCeros))}`
+    : enLetras(Number(ent))
+  const milesLetras = enLetras(miles)
+  return {
+    texto: t,
+    milesTexto: String(miles),
+    milesLetras,
+    decimalTexto: sinCeros ? `${ent},${sinCeros}` : ent,
+    decimalLetras,
+    pregunta: `${milesLetras.charAt(0).toUpperCase()}${milesLetras.slice(1)} o ${decimalLetras}`,
+  }
+}

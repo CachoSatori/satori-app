@@ -16,7 +16,14 @@ export interface NodoXml {
   texto: string
 }
 
-export type LecturaXml = { ok: true; raiz: NodoXml } | { ok: false; motivo: string }
+/** `cola`: hubo algo después del cierre de la raíz (solo con `cortarTrasRaiz`); `colaConMarcado`: y trae un «<». */
+export type LecturaXml = { ok: true; raiz: NodoXml; cola: boolean; colaConMarcado: boolean } | { ok: false; motivo: string }
+
+export interface OpcionesLectura {
+  /** Corta al cerrar el elemento raíz y descarta lo que venga después (`cola: true`). SOLO para respuestas de Hacienda
+   *  (parseFe decide cuándo): una FE con algo después de la raíz sigue siendo ilegible. */
+  cortarTrasRaiz?: boolean
+}
 
 export const TOPE_PROFUNDIDAD = 64
 export const TOPE_NODOS = 50_000
@@ -57,8 +64,10 @@ function leerAtributos(s: string): Record<string, string> {
 }
 
 /** Lee el texto entero. Nunca tira: devuelve `{ ok: false, motivo }`. */
-export function leerXml(entrada: string): LecturaXml {
+export function leerXml(entrada: string, opciones: OpcionesLectura = {}): LecturaXml {
   try {
+    let cola = false
+    let colaConMarcado = false
     const s = entrada.charCodeAt(0) === 0xfeff ? entrada.slice(1) : entrada
     if (/<!DOCTYPE|<!ENTITY/i.test(s)) return { ok: false, motivo: 'trae DTD o entidades (no se aceptan)' }
     const pila: NodoXml[] = []
@@ -97,6 +106,12 @@ export function leerXml(entrada: string): LecturaXml {
         const abierto = pila.pop()
         if (!abierto || abierto.nombre !== sinPrefijo(nombre)) throw new ErrorXml(`cierre </${nombre.slice(0, 40)}> sin su apertura`)
         i = fin + 1
+        if (!pila.length && opciones.cortarTrasRaiz) {
+          const resto = s.slice(i)
+          cola = resto.trim() !== ''
+          colaConMarcado = resto.includes('<')
+          break
+        }
       } else {
         // apertura: buscar el «>» que no esté dentro de comillas
         let j = lt + 1
@@ -126,10 +141,38 @@ export function leerXml(entrada: string): LecturaXml {
     }
     if (pila.length) throw new ErrorXml(`<${pila[pila.length - 1].nombre}> sin cerrar`)
     if (!raiz) throw new ErrorXml('no hay elemento raíz')
-    return { ok: true, raiz }
+    return { ok: true, raiz, cola, colaConMarcado }
   } catch (e) {
     return { ok: false, motivo: e instanceof ErrorXml ? e.message : 'XML ilegible' }
   }
+}
+
+/**
+ * Nombre LOCAL del elemento raíz mirando solo el principio del texto (BOM, espacios, `<?…?>` y comentarios), sin leer
+ * el resto. Sirve sobre el texto ya decodificado y sobre la «cadena binaria» de `atob` (un carácter por byte): los
+ * nombres de Hacienda son ASCII. Mismo criterio que `leerXml` para saltar el prólogo. null si no se reconoce.
+ */
+export function raizDelPrefijo(s: string): string | null {
+  let i = 0
+  if (s.charCodeAt(0) === 0xfeff) i = 1
+  else if (s.startsWith('\xef\xbb\xbf')) i = 3      // BOM UTF-8 en una cadena binaria
+  const n = Math.min(s.length, 64 * 1024)
+  while (i < n) {
+    while (i < n && /\s/.test(s[i])) i++
+    if (s.startsWith('<?', i)) {
+      const fin = s.indexOf('?>', i + 2)
+      if (fin === -1) return null
+      i = fin + 2
+    } else if (s.startsWith('<!--', i)) {
+      const fin = s.indexOf('-->', i + 4)
+      if (fin === -1) return null
+      i = fin + 3
+    } else if (s[i] === '<') {
+      const m = /^<([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)[\s/>]/.exec(s.slice(i, i + 200))
+      return m ? sinPrefijo(m[1]) : null
+    } else return null
+  }
+  return null
 }
 
 /** Primer hijo directo con ese nombre local. */

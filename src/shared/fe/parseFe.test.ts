@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import { leerXml, textoDe } from './xmlMini'
 import { margenSuma, parsearFe, partesClave, sumaDecimal } from './parseFe'
-import { codigoHttp, decodificarB64, rutaXml, TOPE_XMLS_POR_PEDIDO, validarSobre } from './sobreFe'
+import { codigoHttp, decodificarB64, rutaXml, TOPE_XMLS_POR_PEDIDO, validarSobre, type ResultadoIngesta } from './sobreFe'
 import { b64, CEDULA_EMISOR, CEDULA_RECEPTOR, claveFicticia, mensajeHaciendaFicticio, xmlFicticio } from './fixturasFe.testutil'
 
 const comp = (xml: string) => {
@@ -233,7 +233,7 @@ describe('sobreFe — lo que manda el script', () => {
   it('acepta un correo con XML y los decodifica (UTF-8 con tildes)', () => {
     const v = validarSobre({ fuente: 'santa-teresa', lote: 'lote-prueba-0001', xmls: [{ b64: b64(xml) }] })
     expect(v.ok).toBe(true)
-    if (v.ok) expect(v.valor.xmls[0]).toBe(xml)
+    if (v.ok) expect(v.valor.xmls[0]).toEqual({ ok: true, texto: xml, tolerante: false, nota: null })
   })
   it('latido sin XML', () => {
     expect(validarSobre({ fuente: 'santa-teresa', latido: true })).toMatchObject({ ok: true, valor: { latido: true } })
@@ -247,7 +247,6 @@ describe('sobreFe — lo que manda el script', () => {
     ['sin lote', { fuente: 'x', xmls: [{ b64: b64(xml) }] }],
     ['sin XML', { fuente: 'x', lote: 'lote-prueba-0003', xmls: [] }],
     ['sin_xml con XML', { fuente: 'x', lote: 'lote-prueba-0003', sin_xml: true, xmls: [{ b64: b64(xml) }] }],
-    ['b64 inválido', { fuente: 'x', lote: 'lote-prueba-0003', xmls: [{ b64: '%%%%' }] }],
     ['demasiados', { fuente: 'x', lote: 'lote-prueba-0003', xmls: Array(TOPE_XMLS_POR_PEDIDO + 1).fill({ b64: b64(xml) }) }],
     ['XML de más de 1 MB', { fuente: 'x', lote: 'lote-prueba-0003', xmls: [{ b64: 'A'.repeat(1_500_000) }] }],
     ['no es objeto', [1, 2]],
@@ -258,9 +257,10 @@ describe('sobreFe — lo que manda el script', () => {
     expect(decodificarB64(btoa('\xff\xfe\xfa'))).toBeNull()
   })
   it('código HTTP: 200 todo guardado · 422 algún XML ilegible · 500 falla de base', () => {
-    expect(codigoHttp(['nuevo', 'duplicado', 'no_comprobante', 'revisar'], false)).toBe(200)
-    expect(codigoHttp(['nuevo', 'error'], false)).toBe(422)
-    expect(codigoHttp(['nuevo'], true)).toBe(500)
+    const r = (...xs: ResultadoIngesta[]) => xs.map(resultado => ({ resultado }))
+    expect(codigoHttp(r('nuevo', 'duplicado', 'no_comprobante', 'revisar'), false)).toBe(200)
+    expect(codigoHttp(r('nuevo', 'error'), false)).toBe(422)
+    expect(codigoHttp(r('nuevo'), true)).toBe(500)
   })
   it('ruta del XML por año y mes de la clave, con el sha del XML (mig 201)', () => {
     const sha = 'ab'.repeat(32)

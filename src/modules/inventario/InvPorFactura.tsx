@@ -383,10 +383,13 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
 }
 
 // ── «Cambiar»: otro producto, otro factor, producto nuevo o cuenta ────────────────────────────────────────────────
-function Editor({ r, p, productos, cuentas, onPropuesta }: {
-  r: RenglonFe; p: Propuesta; productos: ProductoCat[]; cuentas: CuentaPl[]; onPropuesta: (p: Propuesta) => void
+// Exportado: «Productos» (InvProductos) lo reusa para «Cambiar» una asociación ya aceptada. `etiqueta` solo cambia los
+// nombres accesibles de los cuadros («de la línea N» por defecto, igual que antes).
+export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta }: {
+  r: RenglonFe; p: Propuesta; productos: ProductoCat[]; cuentas: CuentaPl[]; onPropuesta: (p: Propuesta) => void; etiqueta?: string
 }) {
   const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
+  const de = etiqueta ?? `la línea ${r.numero_linea}`
   const [factorTxt, setFactorTxt] = useState(p.tipo === 'producto' || p.tipo === 'nuevo' ? (p.factor !== null ? String(p.factor) : '') : '')
   // AUD-262: «1.000» tecleado (la pestaña muestra «1 Kg = 1.000 g») no se lee como 1: el factor queda vacío (✏️, fuera de
   // «Aceptar esta» y de «Aceptar las N») hasta elegir mil o uno. Lo que propone la app no pregunta (no pasa por onChange).
@@ -433,21 +436,21 @@ function Editor({ r, p, productos, cuentas, onPropuesta }: {
       )}
       {p.tipo === 'nuevo' && (
         <>
-          <input aria-label={`Nombre del producto nuevo de la línea ${r.numero_linea}`} placeholder="Nombre" value={p.nuevo.nombre}
+          <input aria-label={`Nombre del producto nuevo de ${de}`} placeholder="Nombre" value={p.nuevo.nombre}
             onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, nombre: e.target.value }, origen: 'manual' })} />
-          <select aria-label={`Unidad del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.unidad}
+          <select aria-label={`Unidad del producto nuevo de ${de}`} value={p.nuevo.unidad}
             onChange={e => onPropuesta(conFactor(e.target.value, { ...p, nuevo: { ...p.nuevo, unidad: e.target.value as Unidad }, origen: 'manual' }))}>
             <option value="">Unidad…</option>{UNIDADES.map(u => <option key={u} value={u}>{UNIDAD_TEXTO[u]}</option>)}
           </select>
-          <select aria-label={`Área del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.area}
+          <select aria-label={`Área del producto nuevo de ${de}`} value={p.nuevo.area}
             onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, area: e.target.value }, origen: 'manual' })}>
             {AREAS.map(a => <option key={a} value={a}>{AREA_TEXTO[a]}</option>)}
           </select>
-          <select aria-label={`Categoría del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.categoria}
+          <select aria-label={`Categoría del producto nuevo de ${de}`} value={p.nuevo.categoria}
             onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, categoria: e.target.value }, origen: 'manual' })}>
             <option value="">Categoría…</option>{CATEGORIAS.map(c => <option key={c} value={c}>{CATEGORIA_TEXTO[c]}</option>)}
           </select>
-          <select aria-label={`Cuenta del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.cuenta}
+          <select aria-label={`Cuenta del producto nuevo de ${de}`} value={p.nuevo.cuenta}
             onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, cuenta: e.target.value }, origen: 'manual' })}>
             <option value="">Cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
           </select>
@@ -455,7 +458,7 @@ function Editor({ r, p, productos, cuentas, onPropuesta }: {
       )}
       {(p.tipo === 'producto' || p.tipo === 'nuevo') && (
         <label>1 «{r.unidad ?? r.unidad_llave}» ={' '}
-          <input aria-label={`Factor de la línea ${r.numero_linea}`} type="text" inputMode="decimal" size={7} value={factorTxt}
+          <input aria-label={`Factor de ${de}`} type="text" inputMode="decimal" size={7} value={factorTxt}
             onChange={e => {
               const d = dudaDeMiles(e.target.value)
               setFactorTxt(e.target.value); setDuda(d)

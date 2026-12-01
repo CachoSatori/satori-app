@@ -1,4 +1,4 @@
-# Pase a PROD de la mig 209 `fe_historico_costos` (facturas electrónicas históricas solo para costos) — EN ESPERA DE FIRMA
+# Pase a PROD de la mig 209 `fe_historico_costos` (facturas electrónicas históricas solo para costos) — EN PROD (30-nov 14:45 CR)
 
 Formato de `PASE-207`. Decisión del dueño (30-nov): **«Historial solo para costos».** Vía: **merge → Branching** (nada a
 mano en prod; sin Edge, sin secretos, sin cron). Después del merge, el dueño cambia una propiedad del script del correo.
@@ -171,6 +171,15 @@ dejado «reemplazados» porque su FE estaba cruzada (`inv_compras_sincronizar` l
 apenas la FE sale del cruce): esa compra contaría dos veces en el costo. Si alguna vez hiciera falta, es una migración
 nueva con su limpieza, no esta sentencia.
 
+### Movimientos del corte (bitácora)
+
+| Cuándo (CR) | De → a | Quién firmó | FE que entraron al cruce |
+|---|---|---|---|
+| 2026-11-30 | (migración) → 2026-11-29 00:00 | dueño (firma de la 209) | n/a |
+| 2026-11-30 22:05 | 2026-11-29 00:00 → 2026-11-01 00:00 (hacia atrás) | dueño; una sentencia en prod por la sesión coordinadora | 179 (las de noviembre) |
+
+Una fila por cada movimiento, siempre hacia atrás.
+
 ## 7. Vuelta atrás
 
 `scripts/sql/209_rollback.sql` en UN bloque (deja las 5 funciones como la 207/208, saca `fe_ajustes`, `fe_corte_historico` y
@@ -195,7 +204,8 @@ no hacer la vuelta atrás después de la carga sin antes volver `FE_DESDE` y dec
 | 2026-11-30 | PR en borrador; batería local 15/15, 13/13 mutaciones | agente constructor |
 | 2026-11-30 | Ronda 2 (verificador): main con la 208; fotos viejas fuera de la cola de F3; corte 29-nov en la migración; bordes de NC, cruce a mano y pago; local 22/22, 20/20 mutaciones | agente constructor |
 | 2026-11-30 | Ronda 3 (dueño): el filtro de fotos solo para «falta FE»; «recibo sin FE» viejo entra; backlog del menor del verificador; local 22/22, 24/24 mutaciones (+ estado invertido en cola y confirmar) | agente constructor |
-| | Batería `--staging` (22/22) · aplicar en staging · `--staging-aplicada` (21/21) | sesión de CC del dueño |
-| | Firma sobre el SHA de cabeza | dueño |
-| | Merge → Branching · humo §4 | sesión coordinadora |
-| | §5: código del script, `FE_NO_PROVEEDOR` (opcional), `FE_DESDE` = 2026/06/01 | dueño |
+| 2026-11-30 | Batería `--staging` (22/22) · aplicada en staging · `--staging-aplicada` (21/21) · verificador LISTO (ronda 3) | sesión de CC del dueño |
+| 2026-11-30 | Firma sobre el SHA de cabeza | dueño |
+| 2026-11-30 14:45 | Merge de #401 → Branching · mig 209 en prod (ledger 209) | sesión coordinadora |
+| 2026-11-30 | §5: carga histórica del correo con `FE_DESDE` = 2026/06/01: 1151 FE, 54 emisores; emisores por confirmar, pendientes del dueño | dueño |
+| 2026-11-30 22:05 | Corte movido a 2026-11-01 00:00 (ver «Movimientos del corte», §6) | dueño firma · sesión coordinadora ejecuta |

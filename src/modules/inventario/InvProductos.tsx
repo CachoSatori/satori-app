@@ -18,7 +18,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
-import { propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
+import { factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
@@ -139,9 +139,7 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
   a: Asociacion; p: CostoProducto; det: DetalleProducto; puedeCambiar: boolean; productos: ProductoCat[]; cuentas: CuentaPl[]
   onListo: (texto: string) => void
 }) {
-  const inicial: Propuesta = { tipo: 'producto', producto_id: a.producto_id, factor: a.factor, origen: 'manual' }
   const [editando, setEditando] = useState(false)
-  const [prop, setProp] = useState<Propuesta>(inicial)
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const linea = lineaDeRegla(a)
@@ -155,6 +153,14 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
     impuesto_tarifa: null, impuesto_monto: null, total_linea: null, unidad_llave: a.unidad, llave: a.llave,
     grupo: claveGrupo(a.location_id, a.proveedor, a.llave), pendiente: true,
   }
+  // ronda 2: «Cambiar» arranca SIEMPRE con el factor vigente; si la descripción dice otro («cerveza 330ml 1x24» en × 1),
+  // se ofrece «Leído: …; ¿usarlo?» (un clic no recalcula todas las compras sin querer)
+  const inicial: Propuesta = { tipo: 'producto', producto_id: a.producto_id, factor: a.factor, origen: 'manual' }
+  const leida = factorPara(r, p.unidad, { ultimo: p.ultimo, tipoCambio: null })
+  const [prop, setProp] = useState<Propuesta>(inicial)
+  const [vueltaEditor, setVueltaEditor] = useState(0)
+  const ofrecerLeida = leida.factor !== null && !!leida.leido?.texto && leida.factor !== a.factor
+    && prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor !== leida.factor
   const igual = prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor === a.factor
   const completo = propuestaCompleta(prop) && !igual
 
@@ -206,7 +212,16 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
       )}
       {editando && (
         <div data-bloque="cambiar-asociacion">
-          <Editor r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} etiqueta={`la asociación de ${detalle}`} />
+          {ofrecerLeida && (
+            <div data-bloque="leido-sugerencia" style={{ fontSize: '0.8rem', marginTop: '0.4rem' }}>
+              Leído de la descripción: {leida.leido?.texto}; ¿usarlo?{' '}
+              <button className="tips-btn-ghost" onClick={() => {
+                setProp({ ...inicial, factor: leida.factor, leidoDelNombre: true, ...(leida.leido ? { leido: leida.leido } : {}) })
+                setVueltaEditor(v => v + 1)   // el cuadro del factor se rearma con el leído
+              }}>Usarlo</button>
+            </div>
+          )}
+          <Editor key={vueltaEditor} r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} etiqueta={`la asociación de ${detalle}`} />
           <button className="tips-btn" style={{ marginTop: '0.4rem' }} disabled={ocupado || !completo} onClick={() => void guardar()}>
             {ocupado ? 'Guardando…' : 'Guardar cambio'}
           </button>

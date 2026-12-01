@@ -1,0 +1,198 @@
+// @vitest-environment happy-dom
+// Factor automático desde la descripción (G017-04/269, B-1/B-2) en pantalla: «Por factura» (💡 con «Leído de la
+// descripción», confianza media «a confirmar» FUERA de «Aceptar las N sugeridas», editor prellenado sin la pregunta de
+// miles salvo que la persona edite) y «Cambiar» de «Productos» (arranca con el factor leído). Datos ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { Factura } from '../../shared/fe/porFactura'
+import { claveGrupo } from '../../shared/fe/porFactura'
+import type { CostoProducto, GrupoCola, ProductoCat } from '../../shared/fe/costos'
+import type { DetalleProducto } from '../../shared/api/invCompras'
+import type { Asociacion } from '../../shared/fe/productosAsociaciones'
+
+const H = vi.hoisted(() => ({ datos: null as unknown, det: null as unknown }))
+const api = vi.hoisted(() => ({
+  getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: H.datos })),
+  getDetalleProducto: vi.fn(async () => ({ ok: true, data: H.det })),
+  crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
+  resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
+}))
+vi.mock('../../shared/api/invCompras', () => api)
+
+import InvPorFactura from './InvPorFactura'
+import InvProductos from './InvProductos'
+
+const PROV = '999000000001'
+/** argumentos de cada llamada a resolverLinea: (línea, tipo, destino, factor, …) */
+const llamadas = () => api.resolverLinea.mock.calls as unknown as [{ codigo: string }, string, string, number][]
+const CAB = '2411111111111'
+const renglon = (n: number, detalle: string, uc: string | null, o: Partial<Factura['renglones'][number]> = {}): Factura['renglones'][number] => {
+  const ll = `c|C-${n}|${uc ? uc.toLowerCase() : 'unid'}`
+  return {
+    location_id: 'local-a', proveedor: PROV, numero_linea: n, codigo: `C-${n}`, cabys: CAB, detalle, unidad: 'Unid', unidad_comercial: uc,
+    cantidad: 1, precio_unitario: 24000, descuento: null, subtotal: 24000, monto_total: 24000, impuesto_tarifa: 13, impuesto_monto: 3120,
+    total_linea: 27120, unidad_llave: uc ? uc.toLowerCase() : 'unid', llave: ll, grupo: claveGrupo('local-a', PROV, ll), pendiente: true, ...o,
+  }
+}
+const factura = (renglones: Factura['renglones']): Factura => ({
+  id: 'f1', location_id: 'local-a', clave: '50600000000000000000000000000000000000000000000001', tipo: 'factura', fecha: '2026-11-30',
+  proveedor: PROV, emisor_nombre: 'Distribuidora ficticia', consecutivo: '00100001010000000042', moneda: 'CRC', tipo_cambio: 1,
+  total_venta_neta: 48000, total_descuentos: null, total_impuesto: 6240, total_comprobante: 54240, renglones, pendientes: renglones.length,
+})
+const prods: ProductoCat[] = [{ id: 'pC', location_id: 'local-a', nombre: 'Cerveza', unidad: 'ud', area: 'barra', categoria: 'cervezas', cuenta_pl: 'cervezas' },
+                              { id: 'pR', location_id: 'local-a', nombre: 'Arroz sushi', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }]
+const cuentas = [{ id: 'cervezas', nombre: 'Cervezas', tipo: 'costo_ventas', finance_account_id: null }]
+const grupos: GrupoCola[] = []
+const onHecho = vi.fn()
+const reglaCab = { location_id: 'local-a', proveedor: '999000000002', llave: 'x', codigo_comercial: null, cabys: CAB, unidad: 'unid', producto_id: 'pC', factor: 24 }
+
+beforeEach(() => {
+  H.datos = {
+    facturas: [factura([renglon(1, 'Cerveza 330ML 1X24', 'CJ'), renglon(2, 'Cerveza lata 330ML 1X24', null)])],
+    reglas: [reglaCab], reglasCuenta: [], sinFactura: 0,
+  }
+  window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+  window.confirm = vi.fn(() => true)
+})
+afterEach(() => vi.clearAllMocks())
+
+const abrirFactura = async () => {
+  render(<InvPorFactura grupos={grupos} productos={prods} cuentas={cuentas} ultimoDe={new Map([['pC', 950]])} local={() => ''} onHecho={onHecho} />)
+  fireEvent.click((await screen.findAllByText('Abrir'))[0])
+}
+
+describe('«Por factura» · factor leído de la descripción', () => {
+  it('alta (CJ) y media (sin unidad comercial): las dos × 24 con «Leído de la descripción»; la media dice el porqué', async () => {
+    await abrirFactura()
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
+    expect(l1.querySelector('[data-bloque="leido-descripcion"]')?.textContent).toContain('Leído de la descripción: 24 × 330 ml = 24 ud')
+    expect(l1.textContent).toContain('1 Unid → 24 unidad')
+    expect(l1.querySelector('[data-bloque="a-confirmar"]')).toBeNull()
+    expect(l2.querySelector('[data-bloque="leido-descripcion"]')?.textContent).toContain('24 × 330 ml = 24 ud')
+    expect(l2.querySelector('[data-bloque="a-confirmar"]')?.textContent).toMatch(/A confirmar: .*no confirma que sea el empaque/)
+  })
+
+  it('«Aceptar las N sugeridas» lleva SOLO la alta; la media se acepta en su línea', async () => {
+    await abrirFactura()
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
+    expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-1', 'pC', 24]])
+    vi.clearAllMocks()
+    const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
+    fireEvent.click(within(l2).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    expect(llamadas()[0][3]).toBe(24)
+  })
+
+  it('editor: elegir el producto prellena el factor leído y lo muestra, sin preguntar «¿mil o uno?»; si la persona edita, pregunta', async () => {
+    H.datos = { facturas: [factura([renglon(1, 'Arroz p/sushi 50lb', 'SACO', { cabys: null })])], reglas: [], reglasCuenta: [], sinFactura: 0 }
+    await abrirFactura()
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Cambiar'))
+    fireEvent.change(screen.getByLabelText('Qué es Arroz p/sushi 50lb'), { target: { value: 'producto' } })
+    fireEvent.change(screen.getByLabelText('Producto para Arroz p/sushi 50lb'), { target: { value: 'pR' } })
+    expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('22680')
+    expect(l1.querySelector('[data-bloque="leido-editor"]')?.textContent).toBe('Leído de la descripción: 50 lb = 22 680 g')
+    expect(l1.querySelector('[data-duda-miles]')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '22.680' } })
+    expect(l1.querySelector('[data-duda-miles="Factor"]')).not.toBeNull()
+    expect(l1.querySelector('[data-bloque="leido-editor"]')).toBeNull()   // lo tecleado ya no es «leído»
+  })
+
+  it('ambiguo («Cajas 4x6») a un producto en ud: ✏️ sin factor y el porqué', async () => {
+    H.datos = { facturas: [factura([renglon(1, 'Cajas 4x6', null)])], reglas: [reglaCab], reglasCuenta: [], sinFactura: 0 }
+    await abrirFactura()
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    expect(l1.getAttribute('data-estado')).toBe('falta')
+    expect(l1.querySelector('[data-bloque="a-confirmar"]')?.textContent).toContain('No se propone el factor desde la descripción: ambiguo')
+  })
+})
+
+describe('ronda 3 · CABYS no alimentario: empaque leído «a confirmar», fuera del bloque', () => {
+  it('«Vaso desechable 1X24» (CJ, CABYS 364) sale × 24 con el porqué y NO entra en «Aceptar las N»; la cerveza (alta) sí', async () => {
+    const vaso: ProductoCat = { id: 'pV', location_id: 'local-a', nombre: 'Vaso desechable', unidad: 'ud', area: 'barra', categoria: 'insumos', cuenta_pl: 'descartables' }
+    H.datos = {
+      facturas: [factura([renglon(1, 'Cerveza 330ML 1X24', 'CJ'), renglon(2, 'Vaso desechable 1X24', 'CJ', { cabys: '3641111111111' })])],
+      reglas: [reglaCab], reglasCuenta: [], sinFactura: 0,
+    }
+    render(<InvPorFactura grupos={grupos} productos={[...prods, vaso]} cuentas={cuentas} ultimoDe={new Map([['pC', 950]])} local={() => ''} onHecho={onHecho} />)
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
+    expect(l2.querySelector('[data-bloque="leido-descripcion"]')?.textContent).toContain('Leído de la descripción: 24 unidades = 24 ud')
+    expect(l2.querySelector('[data-bloque="a-confirmar"]')?.textContent)
+      .toContain('A confirmar: el CABYS no es de alimento: se leyó el empaque (24 unidades), confirmalo')
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
+    expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-1', 'pC', 24]])
+    vi.clearAllMocks()
+    // se confirma en su línea, con el factor leído
+    fireEvent.click(within(l2).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    expect(llamadas()[0].slice(2, 4)).toEqual(['pV', 24])
+  })
+})
+
+describe('ronda 2 · «¿O es X?» sin resolver queda fuera del bloque', () => {
+  const montarAlt = async () => {
+    // único producto con ese CABYS y nombre distinto: la línea propone «producto nuevo» con la alternativa «Cerveza»
+    H.datos = { facturas: [factura([renglon(1, 'Agua mineral natural', null, { impuesto_tarifa: 1 })])], reglas: [reglaCab], reglasCuenta: [], sinFactura: 0 }
+    await abrirFactura()
+    return document.querySelector('[data-linea="1"]') as HTMLElement
+  }
+  it('pendiente: no entra en «Aceptar las N sugeridas» (no crea un duplicado); «Producto nuevo» la habilita', async () => {
+    const l1 = await montarAlt()
+    expect(l1.querySelector('[data-bloque="alternativa"]')?.textContent).toContain('¿O es «Cerveza»?')
+    expect((screen.getByText('Aceptar las 0 sugeridas') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(l1).getByText('Producto nuevo'))
+    expect(l1.querySelector('[data-bloque="alternativa"]')).toBeNull()
+    expect(screen.getByText('Aceptar las 1 sugeridas')).toBeTruthy()
+  })
+  it('«Es ese» la asocia al existente (no crea nada)', async () => {
+    const l1 = await montarAlt()
+    fireEvent.click(within(l1).getByText('Es ese'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    expect(api.crearProducto).not.toHaveBeenCalled()
+    expect(llamadas()[0][2]).toBe('pC')
+  })
+})
+
+describe('«Productos» → «Cambiar» · factor leído como sugerencia', () => {
+  const costo: CostoProducto = {
+    id: 'pC', location_id: 'local-a', nombre: 'Cerveza', unidad: 'ud', area: 'barra', categoria: 'cervezas', cuenta_pl: 'cervezas', activo: true,
+    costo_manual: null, ultimo: null, ultimo_fecha: null, ultimo_proveedor: null, promedio_90: null, compras_90: 0,
+    cantidad_30d: 0, referencia: null, fuente: null, sin_precio: true,
+  }
+  const asoc = (detalle_norm: string): Asociacion => ({
+    id: 'r1', location_id: 'local-a', proveedor: PROV, llave: `d|${CAB}|${detalle_norm}|unid`, codigo_comercial: null, cabys: CAB,
+    detalle_norm, unidad: 'unid', producto_id: 'pC', factor: 1, creado_en: '2026-11-30T20:00:00Z', creado_rol: 'owner',
+  })
+  const det = (a: Asociacion): DetalleProducto => ({ asociaciones: [a], compras: [], comprasPorRegla: new Map([['r1', 2]]), nombreProveedor: new Map() })
+  const abrir = async () => {
+    render(<InvProductos costos={[costo]} productos={prods} cuentas={cuentas} rol="owner" local={() => ''} onHecho={onHecho} />)
+    fireEvent.click(within(screen.getByText('Cerveza').closest('tr') as HTMLElement).getByText('Abrir'))
+    await screen.findByText('Líneas de proveedor asociadas a este producto')
+    fireEvent.click(screen.getByText('Cambiar'))
+  }
+  it('ronda 2 · «cerveza 330ml 1x24» guardada × 1: «Cambiar» arranca en × 1 y ofrece «Leído: …; ¿usarlo?»; «Usarlo» pone × 24', async () => {
+    H.det = det(asoc('cerveza 330ml 1x24'))
+    await abrir()
+    const factor = () => (screen.getByLabelText('Factor de la asociación de cerveza 330ml 1x24') as HTMLInputElement).value
+    expect(factor()).toBe('1')
+    expect((screen.getByText('Guardar cambio') as HTMLButtonElement).disabled).toBe(true)   // un clic no recalcula nada
+    expect(document.querySelector('[data-bloque="leido-sugerencia"]')?.textContent).toContain('Leído de la descripción: 24 × 330 ml = 24 ud; ¿usarlo?')
+    fireEvent.click(screen.getByText('Usarlo'))
+    expect(factor()).toBe('24')
+    expect(document.querySelector('[data-bloque="leido-sugerencia"]')).toBeNull()
+    fireEvent.click(screen.getByText('Guardar cambio'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    expect(llamadas()[0][3]).toBe(24)
+  })
+  it('sin contenido en la descripción: arranca con el factor guardado (nada que guardar)', async () => {
+    H.det = det(asoc('cerveza nacional'))
+    await abrir()
+    expect((screen.getByLabelText('Factor de la asociación de cerveza nacional') as HTMLInputElement).value).toBe('1')
+    expect((screen.getByText('Guardar cambio') as HTMLButtonElement).disabled).toBe(true)
+  })
+})

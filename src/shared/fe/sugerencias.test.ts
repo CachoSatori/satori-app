@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ProductoCat } from './costos'
 import {
-  coincideNombre, esServicio, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
+  aConfirmarPorDescripcion, coincideNombre, esServicio, factorPara, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
   unidadLlave, unidadPropuesta, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
 } from './sugerencias'
 
@@ -113,12 +113,15 @@ describe('sugerirLinea — §2.1', () => {
     expect(p.tipo === 'nuevo' && p.nuevo.categoria).toBe('')
     expect(propuestaCompleta(p)).toBe(false)
   })
-  it('categoría, cuenta y área: las más usadas por ese proveedor', () => {
+  it('categoría y cuenta (1-dic): proveedor que vende de todo → vacías (no se adivina); de una sola categoría → esa; área la más usada', () => {
     const productos = [prod({ id: 'a', nombre: 'A', categoria: 'licores', cuenta_pl: 'licores', area: 'barra' }),
                        prod({ id: 'b', nombre: 'B', categoria: 'licores', cuenta_pl: 'licores', area: 'barra' }),
                        prod({ id: 'c', nombre: 'C', categoria: 'vinos', cuenta_pl: 'vinos', area: 'barra' })]
     const reglas = ['a', 'b', 'c'].map(id => regla({ producto_id: id }))
     expect(nuevoDesdeLinea(linea({ impuesto_tarifa: 13, detalle: 'Otra cosa' }), ctx({ productos, reglas })))
+      .toMatchObject({ categoria: '', cuenta: '', area: 'barra' })
+    const dos = ['a', 'b'].map(id => regla({ producto_id: id }))
+    expect(nuevoDesdeLinea(linea({ impuesto_tarifa: 13, detalle: 'Otra cosa' }), ctx({ productos, reglas: dos })))
       .toMatchObject({ categoria: 'licores', cuenta: 'licores', area: 'barra' })
   })
   it('2 · mismo proveedor + código con otra unidad → mismo producto, factor por la tabla (no el viejo)', () => {
@@ -147,11 +150,11 @@ describe('sugerirLinea — §2.1', () => {
     expect(coincideNombre('Queso crema philadelphia', 'Queso crema')).toBe(true)
     expect(coincideNombre('Queso', 'Queso crema')).toBe(false)
   })
-  it('ronda 2 · CABYS con nombre muy distinto (Costilla → Lomo): 💡 pero SOLO uno por uno; con nombre parecido, en bloque', () => {
+  it('4 · CABYS con nombre muy distinto (Costilla → Lomo): NO se propone (sigue la cascada) y queda como alternativa; parecido, sí', () => {
     const productos = [prod({ id: 'pLo', nombre: 'Lomo de res' })]
     const reglas = [regla({ producto_id: 'pLo', proveedor: '999000000002', cabys: '1111111111111' })]
     expect(sugerirLinea(linea({ codigo: null, detalle: 'COSTILLA DE CERDO' }), ctx({ productos, reglas })))
-      .toEqual({ tipo: 'producto', producto_id: 'pLo', factor: 1000, origen: 'cabys', soloUnoPorUno: true })
+      .toMatchObject({ tipo: 'nuevo', alternativa: 'pLo', nuevo: { nombre: 'Costilla de cerdo' } })
     expect(sugerirLinea(linea({ codigo: null, detalle: 'LOMO RES PREMIUM' }), ctx({ productos, reglas })))
       .toEqual({ tipo: 'producto', producto_id: 'pLo', factor: 1000, origen: 'cabys' })
   })
@@ -178,7 +181,7 @@ describe('sugerirLinea — §2.1', () => {
   })
   it('«Unid» a un producto en litro con el tamaño en el nombre → propuesto y marcado «leído del nombre»', () => {
     const productos = [prod({ id: 'pV', nombre: 'Vino tinto', unidad: 'litro' })]
-    expect(sugerirLinea(linea({ detalle: 'Vino tinto 750 ml', unidad: 'Unid' }), ctx({ productos })))
+    expect(sugerirLinea(linea({ detalle: 'Vino tinto 750 ml', unidad: 'Unid', cabys: '2421111111111' }), ctx({ productos })))
       .toMatchObject({ producto_id: 'pV', factor: 0.75, leidoDelNombre: true })
   })
   it('7 · unidad de servicio → la última cuenta del proveedor; sin historia, falta elegir', () => {
@@ -243,5 +246,54 @@ describe('sugerirLinea — §2.1', () => {
     expect(propuestaCompleta({ tipo: 'producto', producto_id: 'x', factor: 100001, origen: 'manual' })).toBe(false)
     expect(propuestaCompleta({ tipo: 'cuenta', cuenta: '', origen: 'manual' })).toBe(false)
     expect(propuestaCompleta({ tipo: 'nada' })).toBe(false)
+  })
+})
+
+// ronda 3: con CABYS no alimentario se lee el EMPAQUE (no la capacidad), siempre «a confirmar», nunca en bloque
+describe('factorPara — CABYS no alimentario (ronda 3)', () => {
+  const NA = '3219311111111'
+  const ud = (detalle: string, cabys = NA, unidad_comercial: string | null = null) =>
+    factorPara(linea({ unidad: 'Unid', detalle, cabys, unidad_comercial, codigo: null }), 'ud')
+  it.each([
+    ['Servilletas paq 100', NA, 100], ['Producto B caja 24 Ud', '1234567890123', 24], ['Vaso desechable 1X24', '3641111111111', 24],
+  ])('«%s» (CABYS %s) a un producto en ud → × %s, media, con el porqué', (detalle, cabys, f) => {
+    const r = ud(detalle, cabys)
+    expect(r.factor).toBe(f)
+    expect(r.leidoDelNombre).toBe(true)
+    expect(r.leido?.confianza).toBe('media')
+    expect(r.leido?.porque).toContain('el CABYS no es de alimento: se leyó el empaque')
+    expect(r.leido?.texto).toBe(`${f} unidades = ${f} ud`)
+  })
+  it('aunque la unidad comercial diga CJ o PQ, sigue media (no entra en «Aceptar las N»)', () => {
+    expect(ud('Vaso desechable 1X24', '3641111111111', 'CJ').leido?.confianza).toBe('media')
+    expect(ud('Servilletas paq 100', NA, 'PQ').leido?.confianza).toBe('media')
+  })
+  it.each(['Pintura 1 galón', 'Tornillo 3/4"', 'Producto sin empaque'])('«%s» no alimento sin empaque: nada leído, × 1 de D3 como antes', detalle => {
+    const r = ud(detalle, '3511111111111')
+    expect(r).toEqual({ factor: 1, leidoDelNombre: false })
+  })
+  it('no alimento a un producto en g o litro: la capacidad no se lee (factor vacío, como antes)', () => {
+    const l = linea({ unidad: 'Unid', detalle: 'Bolsa basura 30 gal x 10', cabys: '3641111111111', codigo: null })
+    expect(factorPara(l, 'litro')).toEqual({ factor: null, leidoDelNombre: false })
+    expect(factorPara(l, 'g')).toEqual({ factor: null, leidoDelNombre: false })
+  })
+  it('alimento sin cambios: «Producto B caja 24 Ud» con CABYS 23 → × 24 media; «Servilletas paq 100» sin CABYS y PQ → alta', () => {
+    expect(ud('Producto B caja 24 Ud', '2311111111111')).toMatchObject({ factor: 24, leido: { confianza: 'media' } })
+    expect(ud('Producto B caja 24 Ud', '2311111111111').leido?.porque).not.toContain('CABYS')
+    expect(ud('Servilletas paq 100', '', 'PQ')).toMatchObject({ factor: 100, leido: { confianza: 'alta' } })
+  })
+  it('en la cascada: producto del catálogo por nombre → propuesta a confirmar (fuera del bloque); producto nuevo → ud × 24 a confirmar', () => {
+    const vaso = prod({ id: 'p-vaso', nombre: 'Vaso desechable', unidad: 'ud', categoria: 'insumos', cuenta_pl: 'descartables' })
+    const l = linea({ unidad: 'Unid', detalle: 'Vaso desechable 1X24', cabys: '3641111111111', codigo: null, impuesto_tarifa: 13 })
+    const p = sugerirLinea(l, ctx({ productos: [vaso] }))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'p-vaso', factor: 24, origen: 'nombre' })
+    expect(aConfirmarPorDescripcion(p)).toContain('confirmalo')
+    const n = sugerirLinea(l, ctx())
+    expect(n).toMatchObject({ tipo: 'nuevo', factor: 24, nuevo: { unidad: 'ud' } })
+    expect(aConfirmarPorDescripcion(n)).toContain('confirmalo')
+    // sin empaque: × 1 y NO queda a confirmar (como antes)
+    const sin = sugerirLinea(linea({ unidad: 'Unid', detalle: 'Vaso desechable', cabys: '3641111111111', codigo: null }), ctx({ productos: [vaso] }))
+    expect(sin).toMatchObject({ tipo: 'producto', factor: 1 })
+    expect(aConfirmarPorDescripcion(sin)).toBeNull()
   })
 })

@@ -17,7 +17,8 @@
  * La base sigue siendo la autoridad: nada de acá escribe. Lo aceptado va por `inv_producto_crear` e `inv_linea_resolver`.
  */
 import { claseLinea, esDivision63, motivoClase } from './clasificador'
-import { convertirLinea, UNIDADES, type ProductoCat, type Unidad } from './costos'
+import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
+import { contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
 const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
@@ -108,11 +109,13 @@ export function limpiarNombre(detalle: string | null): string {
 }
 const VACIAS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'en', 'y', 'x', 'para', 'por', 'sin', 'al'])
 /** Palabras de medida o presentación («kg», «750ml», «und»): no dicen QUÉ es el producto. */
-const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|mls?|lts?|l|cc|oz|gal|unid|unds?|uds?|und)$/
+const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|lbs?|mls?|lts?|l|cc|oz|gal|unid|unds?|uds?|und)$/
+/** Empaques («1x24», «24x12u»): tampoco dicen qué es (si no, «Cerveza 330ML 1X24» no coincide con «Cerveza»). */
+const EMPAQUE = /^\d+x\d+[a-z]*$/
 const raiz = (w: string) => (w.length > 4 && w.endsWith('es') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
 export function palabras(s: string | null): Set<string> {
   return new Set((normalizar(s) ?? '').split(/[^a-z0-9]+/)
-    .filter(w => w.length >= 2 && !VACIAS.has(w) && !/^\d+$/.test(w) && !MEDIDA.test(w)).map(raiz))
+    .filter(w => w.length >= 2 && !VACIAS.has(w) && !/^\d+$/.test(w) && !MEDIDA.test(w) && !EMPAQUE.test(w)).map(raiz))
 }
 /** Coeficiente de Dice sobre las palabras (orden, acentos, mayúsculas, plural y medidas no importan). 0 a 1. */
 export function similitud(a: string | null, b: string | null): number {
@@ -175,8 +178,9 @@ export const ORIGEN_TEXTO: Record<Origen, string> = {
 export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: string; categoria: string; cuenta: string }
 export type Propuesta =
   /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
-  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean }
-  | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean }
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string }
+  /** alternativa: el único producto del mismo CABYS cuyo nombre NO se parece; no es la propuesta, se ofrece «¿o es X?» */
+  | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion; alternativa?: string }
   /** 211: motivo = el porqué del clasificador («por CABYS (servicio)», …) · soloUnoPorUno = división 63 (D5) */
   | { tipo: 'cuenta'; cuenta: string; origen: Origen; motivo?: string; soloUnoPorUno?: boolean }
   | { tipo: 'nada' }
@@ -185,11 +189,18 @@ export interface Contexto {
   productos: readonly ProductoCat[]
   reglas: readonly ReglaProducto[]
   reglasCuenta: readonly ReglaCuenta[]
+  /** factor desde la descripción: último costo ₡ por unidad base de cada producto (guarda ×3) y tipo de cambio de la factura */
+  ultimoDe?: ReadonlyMap<string, number | null>
+  tipoCambio?: number | null
   /** 211: proveedores de servicios decididos (vigentes) */
   emisores?: readonly EmisorServicio[]
   /** 211: id de la cuenta «Servicios» si está activa (la propuesta sin historial); null si no */
   cuentaServicios?: string | null
 }
+/** Factor leído de la descripción (`contenidoDelDetalle`): qué se leyó, con qué confianza y por qué. Solo «alta» va en bloque. */
+export interface LeidoDescripcion { texto: string; confianza: Confianza; porque: string }
+/** El historial para la guarda ×3 de la confianza alta: último costo ₡ por unidad del producto y tipo de cambio. */
+export interface Historial { ultimo: number | null; tipoCambio: number | null }
 
 /** El más repetido; a igual cantidad, el primero en orden alfabético (desempate fijo, R06). */
 function masUsado(valores: readonly string[]): string | null {
@@ -200,36 +211,129 @@ function masUsado(valores: readonly string[]): string | null {
   return mejor
 }
 
-/** Factor sugerido para un producto de esa unidad: la tabla; si «Unid» a g o litro, el tamaño escrito en el nombre. */
-export function factorPara(l: LineaFe, unidadProducto: string): { factor: number | null; leidoDelNombre: boolean } {
+/**
+ * Factor sugerido para un producto de esa unidad: la tabla; con «Unid» (o una unidad que la tabla no conoce), lo que dice
+ * la DESCRIPCIÓN (`contenidoDelDetalle`: «50 lb», «330 ml 1X24», «6x1L») si la unidad del producto es compatible. La
+ * confianza alta además exige que el costo por unidad quede dentro de ×3 del último del producto (si lo hay). Si la
+ * descripción es ambigua, NO se propone (ni el 1 de D3): se pide, con el porqué.
+ */
+export function factorPara(l: LineaFe, unidadProducto: string, historial?: Historial): { factor: number | null; leidoDelNombre: boolean; leido?: LeidoDescripcion } {
   const f = factorUnidad(l.unidad, unidadProducto)
-  if (f !== null) return { factor: f, leidoDelNombre: false }
-  if (claveUnidad(l.unidad) === 'unid') {
-    const t = tamanoDelNombre(l.detalle, unidadProducto)
-    if (t !== null) return { factor: t, leidoDelNombre: true }
+  const k = claveUnidad(l.unidad)
+  if (f !== null && k !== 'unid') return { factor: f, leidoDelNombre: false }
+  if (k === 'unid' || (f === null && !esServicio(l.cabys, l.unidad))) {
+    const c = contenidoDelDetalle(l.detalle, l.unidad, l.unidad_comercial, l.cabys)
+    const fd = factorDesdeContenido(c, unidadProducto)
+    if (fd !== null) {
+      let { confianza, porque } = c
+      if (confianza === 'alta' && historial && historial.ultimo !== null && historial.ultimo > 0) {
+        const prev = vistaPrevia(l, fd, historial.tipoCambio)
+        if (prev?.costoCrc == null) { confianza = 'media'; porque = 'no se pudo comparar con el último costo del producto' }
+        else if (guardaFactor(prev.costoCrc, historial.ultimo) === 'a_confirmar') {
+          confianza = 'media'; porque = 'con este factor el costo se aleja más de 3 veces del último del producto'
+        }
+      }
+      return { factor: fd, leidoDelNombre: true, leido: { texto: textoLeido(c, fd, unidadProducto), confianza, porque } }
+    }
+    if (c.confianza === 'baja' && !c.sinContenido) return { factor: null, leidoDelNombre: false, leido: { texto: '', confianza: 'baja', porque: c.porque } }
   }
-  return { factor: null, leidoDelNombre: false }
+  return { factor: f, leidoDelNombre: false }
 }
-function aProducto(l: LineaFe, p: ProductoCat, origen: Origen): Propuesta {
-  const { factor, leidoDelNombre } = factorPara(l, p.unidad)
-  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}) }
+function aProducto(l: LineaFe, p: ProductoCat, origen: Origen, ctx?: Contexto): Propuesta {
+  const historial = ctx?.ultimoDe ? { ultimo: ctx.ultimoDe.get(p.id) ?? null, tipoCambio: ctx.tipoCambio ?? null } : undefined
+  const { factor, leidoDelNombre, leido } = factorPara(l, p.unidad, historial)
+  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) }
 }
 
-/** Producto nuevo ya llenado (§2.3): categoría, cuenta y área del proveedor; si no, por CABYS; si no, por tarifa (1 % → Alimentos). */
+/**
+ * CABYS → categoría y cuenta, solo con prefijos verificados en la CPC de la ONU (base del CABYS según el BCCR; spec 211 §2):
+ * unstats.un.org/unsd/classifications/Econ/Structure/Detail/EN/1073/{0,2,24,353,3219,364} (CPC v2). NO VERIFICADO contra el
+ * Excel del CABYS línea por línea. Lo que no está acá no decide: la categoría queda vacía y la elige la persona.
+ */
+export const CABYS_CATEGORIA: readonly (readonly [prefijo: string, categoria: string, cuenta: string])[] = [
+  ['01', 'alimentos', 'alimentos'],              // productos agrícolas, hortícolas
+  ['02', 'alimentos', 'alimentos'],              // animales vivos y productos animales (huevos, leche cruda)
+  ['04', 'alimentos', 'alimentos'],              // pescado y otros productos de la pesca
+  ['21', 'alimentos', 'alimentos'],              // carne, pescado, frutas, verduras, aceites y grasas
+  ['22', 'alimentos', 'alimentos'],              // lácteos y huevo
+  ['23', 'alimentos', 'alimentos'],              // molinería, almidones y otros alimentos
+  ['241', 'licores', 'licores'],                 // alcohol etílico, destilados y licores
+  ['242', 'vinos', 'vinos'],                     // vinos
+  ['243', 'cervezas', 'cervezas'],               // cervezas de malta y malta
+  ['244', 'bebidas_sin_alcohol', 'bebidas_sin_alcohol'], // refrescos y aguas embotelladas
+  ['353', 'insumos', 'limpieza'],                // jabón, detergentes y preparaciones de limpieza
+  ['32193', 'insumos', 'descartables'],          // papel higiénico, servilletas, toallas de papel
+  ['364', 'insumos', 'descartables'],            // empaques de plástico (bolsas, tapas)
+]
+/** La categoría y cuenta del CABYS por el prefijo más largo de la tabla; null si no está (o no son 13 dígitos). */
+export function categoriaPorCabys(cabys: string | null | undefined): { categoria: string; cuenta: string } | null {
+  const k = recortar(cabys)
+  if (!/^\d{13}$/.test(k)) return null
+  let mejor: readonly [string, string, string] | null = null
+  for (const f of CABYS_CATEGORIA) if (k.startsWith(f[0]) && (!mejor || f[0].length > mejor[0].length)) mejor = f
+  return mejor ? { categoria: mejor[1], cuenta: mejor[2] } : null
+}
+
+// P2: las palabras de cada producto se calculan una vez por objeto (la cascada corre por cada línea de la factura)
+const PALABRAS_PRODUCTO = new WeakMap<ProductoCat, Set<string>>()
+function palabrasDe(p: ProductoCat): Set<string> {
+  let w = PALABRAS_PRODUCTO.get(p)
+  if (!w) { w = palabras(p.nombre); PALABRAS_PRODUCTO.set(p, w) }
+  return w
+}
+/** Igual que `similitud`, con las palabras ya calculadas. */
+function diceDe(A: Set<string>, B: Set<string>): number {
+  if (!A.size || !B.size) return 0
+  let comunes = 0
+  for (const w of A) if (B.has(w)) comunes += 1
+  return (2 * comunes) / (A.size + B.size)
+}
+
+/** Nombre del producto nuevo: el detalle limpio, con la medida separada («Edamame 1 lb») y sin «cj»/«und» sueltos. */
+export function nombreNuevo(detalle: string | null): string {
+  const s = limpiarNombre(detalle)
+    .replace(/(\d)(kgs?|grs?|g|lbs?|oz|mls?|lts?|l|cc|gal)(?![a-z])/gi, '$1 $2')
+    .replace(/(^|\s)(cj|cja|und|unds|unid|uds?)(?=\s|$)/gi, ' ')
+    .replace(/\s+/g, ' ').trim()
+  return s ? s[0].toUpperCase() + s.slice(1) : ''
+}
+
+/**
+ * Producto nuevo ya llenado (§2.3). Categoría y cuenta, en orden (pedido del coordinador, 1-dic): (a) las del producto del
+ * local con el nombre más parecido (similitud ≥ 0,5, único); (b) el CABYS por la tabla de prefijos (si hay productos del
+ * mismo CABYS en el local con esa categoría, su cuenta más usada); (c) el proveedor, SOLO si todo lo suyo es de una
+ * categoría; (d) la tarifa (1 % → Alimentos). Sin certeza, vacías: mejor que la elija la persona que una equivocada.
+ * Área: la más usada con ese proveedor; si no, «general».
+ */
 export function nuevoDesdeLinea(l: LineaFe, ctx: Contexto): NuevoProducto {
   const prods = new Map(ctx.productos.map(p => [p.id, p]))
   const deReglas = (rs: readonly ReglaProducto[]) => rs.map(r => prods.get(r.producto_id)).filter((p): p is ProductoCat => !!p)
   const delProv = deReglas(ctx.reglas.filter(r => r.location_id === l.location_id && r.proveedor === l.proveedor))
   const cab = recortar(l.cabys)
   const delCabys = cab ? deReglas(ctx.reglas.filter(r => r.location_id === l.location_id && recortar(r.cabys) === cab)) : []
-  const base = delProv.length ? delProv : delCabys
-  const canasta = l.impuesto_tarifa === 1
+  let cat: { categoria: string; cuenta: string } | null = null
+  // (a) nombre parecido en el local: el más parecido, si es único
+  const D = palabras(l.detalle)
+  const parecidos = ctx.productos.filter(p => p.location_id === l.location_id)
+    .map(p => ({ p, s: diceDe(D, palabrasDe(p)) })).filter(x => x.s >= UMBRAL_CABYS_BLOQUE).sort((a, b) => b.s - a.s)
+  if (parecidos.length && (parecidos.length === 1 || parecidos[1].s < parecidos[0].s)) cat = { categoria: parecidos[0].p.categoria, cuenta: parecidos[0].p.cuenta_pl }
+  // (b) CABYS por la tabla; los productos del mismo CABYS solo si su categoría es la de la tabla
+  if (!cat) {
+    const t = categoriaPorCabys(l.cabys)
+    if (t) cat = { categoria: t.categoria, cuenta: masUsado(delCabys.filter(p => p.categoria === t.categoria).map(p => p.cuenta_pl)) ?? t.cuenta }
+  }
+  // (c) el proveedor, solo si vende UNA sola categoría
+  if (!cat && delProv.length && new Set(delProv.map(p => p.categoria)).size === 1) {
+    cat = { categoria: delProv[0].categoria, cuenta: masUsado(delProv.map(p => p.cuenta_pl)) ?? '' }
+  }
+  // (d) la tarifa
+  if (!cat && l.impuesto_tarifa === 1) cat = { categoria: 'alimentos', cuenta: 'alimentos' }
   return {
-    nombre: limpiarNombre(l.detalle),
+    nombre: nombreNuevo(l.detalle),
     unidad: unidadPropuesta(l.unidad) ?? '',
     area: masUsado(delProv.map(p => p.area)) ?? 'general',
-    categoria: masUsado(base.map(p => p.categoria)) ?? (canasta ? 'alimentos' : ''),
-    cuenta: masUsado(base.map(p => p.cuenta_pl)) ?? (canasta ? 'alimentos' : ''),
+    categoria: cat?.categoria ?? '',
+    cuenta: cat?.cuenta ?? '',
   }
 }
 
@@ -258,27 +362,37 @@ export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
   const cod = recortar(l.codigo)
   if (cod) {
     const p = unico(reglasLocal.filter(r => r.proveedor === l.proveedor && recortar(r.codigo_comercial) === cod).map(r => r.producto_id))
-    if (p) return aProducto(l, p, 'codigo')
+    if (p) return aProducto(l, p, 'codigo', ctx)
   }
-  // 4 · mismo CABYS ya asociado en el local a un único producto
+  // 4 · mismo CABYS ya asociado en el local a un único producto, SOLO si el nombre se parece (los CABYS de alimentos son
+  // genéricos: «Edamame» y «Gyoza» comparten CABYS con «Dulce de leche»). Si no se parece, sigue la cascada y ese
+  // producto queda como alternativa visible («¿o es X?»), nunca como propuesta.
   const cab = recortar(l.cabys)
+  let alternativa: string | undefined
   if (cab) {
     const p = unico(reglasLocal.filter(r => recortar(r.cabys) === cab).map(r => r.producto_id))
     if (p) {
-      const prop = aProducto(l, p, 'cabys')
-      return similitud(l.detalle, p.nombre) >= UMBRAL_CABYS_BLOQUE || prop.tipo !== 'producto' ? prop : { ...prop, soloUnoPorUno: true }
+      if (similitud(l.detalle, p.nombre) >= UMBRAL_CABYS_BLOQUE) return aProducto(l, p, 'cabys', ctx)
+      alternativa = p.id
     }
   }
+  const conAlt = (prop: Propuesta): Propuesta =>
+    alternativa && (prop.tipo === 'nuevo' || (prop.tipo === 'producto' && prop.producto_id !== alternativa)) ? { ...prop, alternativa } : prop
   // 5 · nombre: igual (normalizado) o un único candidato que coincide (todas sus palabras, cubriendo 2/3 del detalle)
   const nombre = limpiarNombre(l.detalle)
   const igual = propios.filter(p => normalizar(p.nombre) === normalizar(nombre))
-  if (igual.length === 1) return aProducto(l, igual[0], 'nombre')
+  if (igual.length === 1) return conAlt(aProducto(l, igual[0], 'nombre', ctx))
   const sobre = propios.filter(p => coincideNombre(l.detalle, p.nombre))
-  if (sobre.length === 1) return aProducto(l, sobre[0], 'nombre')
+  if (sobre.length === 1) return conAlt(aProducto(l, sobre[0], 'nombre', ctx))
   // 6 · producto nuevo ya llenado
   const nuevo = nuevoDesdeLinea(l, ctx)
-  const { factor, leidoDelNombre } = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false }
-  return { tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}) }
+  // «Arroz 50lb» por Unid: el producto nuevo va en g (o litro), no en ud; con multipack («1X24») sigue en ud
+  if (nuevo.unidad === 'ud') {
+    const c = contenidoDelDetalle(l.detalle, l.unidad, l.unidad_comercial, l.cabys)
+    if (c.factorPropuesto !== null && c.multipack === 1 && c.base !== 'ud') nuevo.unidad = c.base === 'g' ? 'g' : 'litro'
+  }
+  const { factor, leidoDelNombre, leido } = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false, leido: undefined }
+  return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) })
 }
 
 /** ¿Se puede aceptar tal como está? (producto + factor; nuevo con todo; cuenta elegida). */
@@ -299,4 +413,21 @@ export function vistaPrevia(l: LineaFe, factor: number | null, tipoCambio: numbe
   const c = convertirLinea(l.cantidad, sub, factor)
   if (!c) return null
   return { cantidad: c.cantidad, costoCrc: tipoCambio && tipoCambio > 0 ? Math.round(c.costoUnitario * tipoCambio * 1e6) / 1e6 : null }
+}
+
+/**
+ * Ronda 2: una línea con «¿O es X?» sin resolver NO entra en el bloque (si no, crea un producto nuevo duplicado del que
+ * ya existe): espera «Es ese» o «Producto nuevo». true mientras la alternativa esté pendiente.
+ */
+export function alternativaPendiente(p: Propuesta): boolean {
+  return (p.tipo === 'producto' || p.tipo === 'nuevo') && !!p.alternativa
+}
+/**
+ * Factor leído de la descripción con confianza media o baja: la línea queda «a confirmar» con este porqué y NUNCA entra
+ * en «Aceptar las N sugeridas» (se acepta en su línea). También el empaque leído con CABYS no alimentario (ronda 3,
+ * siempre media). null si no aplica.
+ */
+export function aConfirmarPorDescripcion(p: Propuesta): string | null {
+  if ((p.tipo === 'producto' || p.tipo === 'nuevo') && p.leido && p.leido.confianza !== 'alta') return p.leido.porque
+  return null
 }

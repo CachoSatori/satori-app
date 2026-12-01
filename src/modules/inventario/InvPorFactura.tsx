@@ -1,0 +1,445 @@
+/**
+ * InvPorFactura — «🧮 Líneas y costos» v2, Fase 0 (sin migración). Spec: docs/specs/SPEC-lineas-y-costos-v2.md §2, §3, §8.
+ *
+ *  · Lista de facturas con líneas por asociar (más nueva primero), con «N de M líneas listas» y filtro por proveedor.
+ *  · Al abrir una: a la izquierda el comprobante DIBUJADO desde los datos (`fe_comprobantes`/`fe_lineas`, por RLS; no
+ *    abre Storage), a la derecha las mismas líneas en el mismo orden con su estado: ✓ ya aprendida · 💡 sugerida ·
+ *    ✏️ falta un dato. Tocar una línea resalta su renglón en la factura. En teléfono, dos pestañas: «Factura» · «Líneas».
+ *  · La sugerencia sale en el cliente (`sugerirLinea`): mismo código con otra unidad → servicio a cuenta → CABYS → nombre
+ *    → producto nuevo ya llenado; la conversión, desde `UnidadMedida` (nunca «1» por defecto).
+ *  · «Aceptar las N sugeridas» manda EXACTAMENTE lo que está en pantalla, en fila, por las funciones de la 208; si una
+ *    falla, se frena y lo dice. «Cambiar» permite otro producto, otro factor, producto nuevo o «es un gasto» (cuenta).
+ * Owner, contador y manager (su local): la base valida rol y local en cada llamada (42501).
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { crearProducto, getFacturasPorAsociar, resolverLinea, type DatosFacturas } from '../../shared/api/invCompras'
+import {
+  AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, guardaFactor, UNIDAD_TEXTO, UNIDADES,
+  type CuentaPl, type GrupoCola, type ProductoCat, type Unidad,
+} from '../../shared/fe/costos'
+import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
+import { factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Propuesta } from '../../shared/fe/sugerencias'
+import { errorDeNumeros, numeroDe } from '../../shared/cuadrosNumericos'
+
+const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
+const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : (u ?? ''))
+const TIPO: Record<string, string> = { factura: 'Factura electrónica', tiquete: 'Tiquete electrónico', factura_compra: 'Factura de compra',
+                                       nota_credito: 'Nota de crédito', nota_debito: 'Nota de débito' }
+/** «2.000», «0,75»: miles con punto y decimales con coma (sin depender del Intl del aparato). */
+function num(v: number | null, dec = 2): string {
+  if (v === null || !Number.isFinite(v)) return '—'
+  const [ent, frac = ''] = Math.abs(v).toFixed(dec).split('.')
+  const f = frac.replace(/0+$/, '')
+  return `${v < 0 ? '-' : ''}${ent.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}${f ? `,${f}` : ''}`
+}
+const plata = (v: number | null, moneda: string) => (v === null ? '—' : costoTexto(v, moneda))
+
+function useAngosto() {
+  const q = '(max-width: 760px)'
+  const [angosto, setAngosto] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches)
+  useEffect(() => {
+    const m = window.matchMedia?.(q)
+    if (!m?.addEventListener) return
+    const f = () => setAngosto(m.matches)
+    m.addEventListener('change', f)
+    return () => m.removeEventListener('change', f)
+  }, [])
+  return angosto
+}
+
+interface Props {
+  grupos: GrupoCola[]
+  productos: ProductoCat[]
+  cuentas: CuentaPl[]
+  ultimoDe: Map<string, number | null>
+  local: (id: string) => string
+  /** después de guardar: releer la cola (y con ella, esta lista) */
+  onHecho: () => void
+}
+
+export default function InvPorFactura({ grupos, productos, cuentas, ultimoDe, local, onHecho }: Props) {
+  const [datos, setDatos] = useState<DatosFacturas | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [abierta, setAbierta] = useState<string | null>(null)
+  const [proveedor, setProveedor] = useState('')
+  const firma = useMemo(() => JSON.stringify(grupos.map(g => [g.location_id, g.proveedor, g.llave])), [grupos])
+
+  useEffect(() => {
+    let vivo = true
+    const pend = JSON.parse(firma) as [string, string, string][]
+    void getFacturasPorAsociar(pend.map(([location_id, proveedor, llave]) => ({ location_id, proveedor, llave }))).then(r => {
+      if (!vivo) return
+      if (r.ok) { setDatos(r.data); setError(null) } else setError(r.error)
+    })
+    return () => { vivo = false }
+  }, [firma])
+
+  if (error) return <div className="tips-error" style={{ margin: '0.75rem 0' }}><span>{error}</span></div>
+  if (!datos) return <div style={{ padding: '1rem', textAlign: 'center', opacity: 0.5 }}>Cargando facturas…</div>
+
+  const provs = [...new Map(datos.facturas.map(f => [f.proveedor, f.emisor_nombre ?? f.proveedor])).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))
+  const lista = datos.facturas.filter(f => !proveedor || f.proveedor === proveedor)
+  const actual = abierta ? datos.facturas.find(f => f.id === abierta) ?? null : null
+
+  return (
+    <div data-bloque="por-factura">
+      <div className="vt-kpi-grid" style={{ margin: '0.5rem 0 1rem' }}>
+        <div className={`vt-kpi${datos.facturas.length ? ' red' : ''}`}>
+          <div className="vt-kpi-label">Facturas con líneas por asociar</div><div className="vt-kpi-val">{datos.facturas.length}</div>
+        </div>
+      </div>
+      {actual ? (
+        <VistaFactura key={actual.id} f={actual} datos={datos} productos={productos} cuentas={cuentas} ultimoDe={ultimoDe} local={local}
+          onVolver={() => setAbierta(null)}
+          onSiguiente={() => {
+            const i = lista.findIndex(x => x.id === actual.id)
+            const sig = lista.slice(i + 1).concat(lista.slice(0, Math.max(i, 0))).find(x => x.id !== actual.id)
+            setAbierta(sig ? sig.id : null)
+          }}
+          onHecho={onHecho} />
+      ) : (
+        <>
+          {provs.length > 1 && (
+            <label style={{ fontSize: '0.85rem' }}>Proveedor{' '}
+              <select aria-label="Filtrar por proveedor" value={proveedor} onChange={e => setProveedor(e.target.value)}>
+                <option value="">Todos</option>
+                {provs.map(([id, nombre]) => <option key={id} value={id}>{nombre}</option>)}
+              </select>
+            </label>
+          )}
+          {lista.length === 0 ? <p style={{ opacity: 0.7 }}>Todo asociado. 🎉</p> : (
+            <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Facturas con líneas por asociar">
+              <thead><tr><th>Proveedor</th><th>Fecha</th><th>N.º</th><th className="r">Total</th><th>Avance</th><th></th></tr></thead>
+              <tbody>{lista.map(f => (
+                <tr key={f.id} data-factura={f.id}>
+                  <td style={ENVUELVE}>{f.emisor_nombre ?? f.proveedor}{local(f.location_id)}{f.tipo === 'nota_credito' ? ' · NC' : ''}</td>
+                  <td>{f.fecha ?? '—'}</td>
+                  <td>…{(f.consecutivo ?? f.clave).slice(-6)}</td>
+                  <td className="r">{plata(f.total_comprobante, f.moneda)}</td>
+                  <td>{f.renglones.length - f.pendientes} de {f.renglones.length} líneas listas</td>
+                  <td><button className="tips-btn-ghost" onClick={() => setAbierta(f.id)}>Abrir</button></td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </>
+      )}
+      {datos.sinFactura > 0 && (
+        <p style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
+          {datos.sinFactura} grupo(s) de líneas pendientes están en facturas más viejas que no se cargaron: aparecen al ir resolviendo estas.
+        </p>
+      )}
+    </div>
+  )
+}
+
+// ── Una factura abierta: comprobante a la izquierda, líneas a la derecha ──────────────────────────────────────────
+interface PropsVista {
+  f: Factura
+  datos: DatosFacturas
+  productos: ProductoCat[]
+  cuentas: CuentaPl[]
+  ultimoDe: Map<string, number | null>
+  local: (id: string) => string
+  onVolver: () => void
+  onSiguiente: () => void
+  onHecho: () => void
+}
+function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver, onSiguiente, onHecho }: PropsVista) {
+  const angosto = useAngosto()
+  const [pestana, setPestana] = useState<'factura' | 'lineas'>('lineas')
+  const [resaltada, setResaltada] = useState<number | null>(null)
+  const [cambios, setCambios] = useState<Record<string, Propuesta>>({})
+  const [editando, setEditando] = useState<string | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [aviso, setAviso] = useState<string | null>(null)
+
+  const ctx: Contexto = useMemo(() => ({ productos, reglas: datos.reglas, reglasCuenta: datos.reglasCuenta }), [productos, datos])
+  const sugeridas = useMemo(() => {
+    const m = new Map<string, Propuesta>()
+    for (const r of f.renglones) if (r.pendiente && !m.has(r.grupo)) m.set(r.grupo, sugerirLinea(r, ctx))
+    return m
+  }, [f, ctx])
+  const propuestaDe = useCallback((g: string): Propuesta => cambios[g] ?? sugeridas.get(g) ?? { tipo: 'nada' }, [cambios, sugeridas])
+  const prodPorId = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos])
+
+  // ronda 2: dos productos NUEVOS con el mismo nombre y distinta unidad no se aceptan: quedan ✏️ hasta decidir
+  const conflictos = conflictosNuevos(f.renglones.filter(r => r.pendiente).map(r => ({ r, p: propuestaDe(r.grupo) }))
+    .flatMap(({ r, p }) => (p.tipo === 'nuevo' && p.nuevo.unidad ? [{ grupo: r.grupo, local: r.location_id, nombre: p.nuevo.nombre, unidad: p.nuevo.unidad }] : [])))
+  const itemDe = (r: RenglonFe): ItemAceptar | null => {
+    const p = propuestaDe(r.grupo)
+    if (!r.pendiente || conflictos.has(r.grupo) || !propuestaCompleta(p)) return null
+    const linea = { local: r.location_id, proveedor: r.proveedor, codigo: r.codigo, cabys: r.cabys, detalle: r.detalle, unidad: r.unidad_llave }
+    if (p.tipo === 'producto') return { grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'producto', producto_id: p.producto_id, factor: p.factor as number } }
+    if (p.tipo === 'nuevo') return { grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'nuevo', nuevo: p.nuevo, factor: p.factor as number } }
+    if (p.tipo === 'cuenta') return { grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'cuenta', cuenta: p.cuenta } }
+    return null
+  }
+  const soloUno = (g: string) => { const p = propuestaDe(g); return p.tipo === 'producto' && !!p.soloUnoPorUno }
+  // lo que se manda en bloque: los grupos pendientes completos, sin conflicto y sin «solo uno por uno», en el orden de la factura
+  const aAceptar: ItemAceptar[] = []
+  const vistos = new Set<string>()
+  for (const r of f.renglones) {
+    if (!r.pendiente || vistos.has(r.grupo)) continue
+    vistos.add(r.grupo)
+    const it = itemDe(r)
+    if (it && !soloUno(r.grupo)) aAceptar.push(it)
+  }
+
+  async function aceptar(items: ItemAceptar[]) {
+    setOcupado(true); setAviso(null)
+    const r = await aceptarEnFila(items, { crearProducto, resolverLinea })
+    setOcupado(false)
+    setAviso(r.frenoEn
+      ? `Se frenó en la línea ${r.frenoEn.numero_linea}: ${r.frenoEn.error}${r.hechas ? ` Las ${r.hechas} anteriores quedaron guardadas.` : ''}`
+      : `Listo: ${r.hechas} asociada(s). Las facturas siguientes del mismo proveedor entran solas.`)
+    // si se creó un producto y después se frenó, el reintento tiene que ver el catálogo nuevo (si no, choca con el nombre)
+    if (r.creados > 0 && r.frenoEn) setCambios(c => Object.fromEntries(Object.entries(c).filter(([, p]) => p.tipo !== 'nuevo')))
+    if (r.hechas > 0 || r.creados > 0) onHecho()
+  }
+
+  const verFactura = !angosto || pestana === 'factura'
+  const verLineas = !angosto || pestana === 'lineas'
+  return (
+    <div data-factura-abierta={f.id}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+        <button className="tips-btn-ghost" onClick={onVolver}>← Facturas</button>
+        <strong style={ENVUELVE}>{f.emisor_nombre ?? f.proveedor}{local(f.location_id)} · {f.fecha ?? '—'}</strong>
+      </div>
+      {angosto && (
+        <div className="vt-nav-tabs" role="tablist">
+          {(['factura', 'lineas'] as const).map(p => (
+            <button key={p} role="tab" aria-selected={pestana === p} className={`vt-nav-tab ${pestana === p ? 'active' : ''}`} onClick={() => setPestana(p)}>
+              {p === 'factura' ? 'Factura' : 'Líneas'}
+            </button>
+          ))}
+        </div>
+      )}
+      {aviso && <div className="tips-error" role="status" style={{ margin: '0.5rem 0' }}><span>{aviso}</span></div>}
+      <div style={{ display: 'grid', gridTemplateColumns: angosto ? '1fr' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: '1rem', alignItems: 'start' }}>
+        {verFactura && <Comprobante f={f} resaltada={resaltada} />}
+        {verLineas && (
+          <div data-bloque="lineas-factura">
+            {f.renglones.map(r => (
+              <LineaCard key={r.numero_linea} r={r} f={f} p={r.pendiente ? propuestaDe(r.grupo) : null} datos={datos} prodPorId={prodPorId}
+                productos={productos.filter(p => p.location_id === r.location_id)} cuentas={cuentas} ultimoDe={ultimoDe}
+                resaltada={resaltada === r.numero_linea} editando={editando === r.grupo && r.pendiente}
+                conflicto={conflictos.has(r.grupo)} soloUno={r.pendiente && soloUno(r.grupo)}
+                onAceptarEsta={(() => { const it = itemDe(r); return it && !ocupado ? () => void aceptar([it]) : null })()}
+                onTocar={() => setResaltada(r.numero_linea)}
+                onCambiar={() => setEditando(editando === r.grupo ? null : r.grupo)}
+                onPropuesta={p => setCambios(c => ({ ...c, [r.grupo]: p }))} />
+            ))}
+          </div>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+        <button className="tips-btn" disabled={ocupado || aAceptar.length === 0} onClick={() => void aceptar(aAceptar)}>
+          {ocupado ? 'Guardando…' : `Aceptar las ${aAceptar.length} sugeridas`}
+        </button>
+        <button className="tips-btn-ghost" disabled={ocupado} onClick={onSiguiente}>Siguiente factura</button>
+      </div>
+    </div>
+  )
+}
+
+// ── El comprobante dibujado desde los datos ───────────────────────────────────────────────────────────────────────
+function Comprobante({ f, resaltada }: { f: Factura; resaltada: number | null }) {
+  return (
+    <div data-bloque="comprobante" className="cd-prov-card" style={{ padding: '0.75rem 1rem', fontSize: '0.8rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <strong style={ENVUELVE}>{f.emisor_nombre ?? '—'}</strong><span>{TIPO[f.tipo] ?? f.tipo}</span>
+      </div>
+      <div style={{ color: 'var(--c-gris)' }}>Fecha {f.fecha ?? '—'} · consecutivo {f.consecutivo ?? '—'} · clave …{f.clave.slice(-10)} · {f.moneda}</div>
+      <div className="vt-tbl-wrap" style={{ marginTop: '0.5rem' }}><table className="vt-tbl" aria-label="Detalle de la factura">
+        <thead><tr><th>#</th><th>Código</th><th>Detalle</th><th className="r">Cant.</th><th>Unid.</th><th className="r">Precio</th>
+          <th className="r">Desc.</th><th className="r">IVA</th><th className="r">Total</th></tr></thead>
+        <tbody>{f.renglones.map(r => (
+          <tr key={r.numero_linea} data-renglon={r.numero_linea} data-resaltado={resaltada === r.numero_linea ? 'si' : undefined}
+            style={resaltada === r.numero_linea ? { background: 'var(--c-oro-suave, rgba(201,162,39,0.18))' } : undefined}>
+            <td>{r.numero_linea}</td><td style={ENVUELVE}>{r.codigo ?? '—'}</td><td style={ENVUELVE}>{r.detalle ?? '—'}</td>
+            <td className="r">{num(r.cantidad, 3)}</td><td>{r.unidad_comercial ?? r.unidad ?? '—'}</td>
+            <td className="r">{plata(r.precio_unitario, f.moneda)}</td><td className="r">{r.descuento ? plata(r.descuento, f.moneda) : '—'}</td>
+            <td className="r">{r.impuesto_tarifa !== null ? `${num(r.impuesto_tarifa)} %` : '—'}</td>
+            <td className="r">{plata(r.total_linea ?? r.subtotal, f.moneda)}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      <div style={{ textAlign: 'right', marginTop: '0.4rem' }}>
+        <div>Venta neta {plata(f.total_venta_neta, f.moneda)}{f.total_descuentos ? ` · descuentos ${plata(f.total_descuentos, f.moneda)}` : ''}</div>
+        <div>IVA {plata(f.total_impuesto, f.moneda)}</div>
+        <div><strong>Total {plata(f.total_comprobante, f.moneda)}</strong></div>
+      </div>
+    </div>
+  )
+}
+
+// ── Una línea con su estado y su propuesta ───────────────────────────────────────────────────────────────────────
+interface PropsLinea {
+  r: RenglonFe
+  f: Factura
+  p: Propuesta | null
+  datos: DatosFacturas
+  prodPorId: Map<string, ProductoCat>
+  productos: ProductoCat[]
+  cuentas: CuentaPl[]
+  ultimoDe: Map<string, number | null>
+  resaltada: boolean
+  editando: boolean
+  /** otra línea propone un producto nuevo con el mismo nombre y otra unidad */
+  conflicto: boolean
+  /** 💡 que no entra en bloque (CABYS con nombre muy distinto): se acepta acá */
+  soloUno: boolean
+  onAceptarEsta: (() => void) | null
+  onTocar: () => void
+  onCambiar: () => void
+  onPropuesta: (p: Propuesta) => void
+}
+function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, conflicto, soloUno, onAceptarEsta, onTocar, onCambiar, onPropuesta }: PropsLinea) {
+  const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
+  const cuentaTxt = (id: string) => cuentas.find(c => c.id === id)?.nombre ?? id
+  let estado: 'aprendida' | 'sugerida' | 'falta'
+  let texto: React.ReactNode
+  if (!p) {
+    estado = 'aprendida'
+    const rp = datos.reglas.find(x => x.location_id === r.location_id && x.proveedor === r.proveedor && x.llave === r.llave)
+    const rc = datos.reglasCuenta.find(x => x.location_id === r.location_id && x.proveedor === r.proveedor && x.llave === r.llave)
+    texto = rp ? <>ya aprendida → {prodPorId.get(rp.producto_id)?.nombre ?? 'producto'} (× {num(rp.factor, 6)})</>
+      : rc ? <>ya aprendida → cuenta {cuentaTxt(rc.cuenta_pl)}</> : <>ya aprendida</>
+  } else {
+    estado = propuestaCompleta(p) && !conflicto ? 'sugerida' : 'falta'
+    texto = <>
+      <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
+      {conflicto && <div data-bloque="conflicto">Otra línea de esta factura propone un producto nuevo con el mismo nombre y otra unidad: elegí con «Cambiar» (otro nombre o el producto).</div>}
+      {soloUno && <div data-bloque="solo-uno">Mismo CABYS pero el nombre no se parece: revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>}
+    </>
+  }
+  const icono = estado === 'aprendida' ? '✓' : estado === 'sugerida' ? '💡' : '✏️'
+  return (
+    <div data-linea={r.numero_linea} data-estado={estado} className="cd-prov-card" onClick={onTocar}
+      style={{ padding: '0.5rem 0.75rem', marginBottom: '0.5rem', fontSize: '0.82rem', cursor: 'pointer',
+               outline: resaltada ? '2px solid var(--c-oro)' : undefined, opacity: estado === 'aprendida' ? 0.75 : 1 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <span style={ENVUELVE}><span aria-label={estado}>{icono}</span> <strong>{r.numero_linea}. {nombre}</strong></span>
+        <span style={{ display: 'flex', gap: '0.3rem' }}>
+          {p && onAceptarEsta && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onAceptarEsta() }}>Aceptar esta</button>}
+          {p && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onCambiar() }}>{editando ? 'Listo' : 'Cambiar'}</button>}
+        </span>
+      </div>
+      <div style={{ color: estado === 'falta' ? 'var(--c-laca)' : 'var(--c-gris)' }}>{texto}</div>
+      {editando && p && (
+        <div onClick={e => e.stopPropagation()}>
+          <Editor r={r} p={p} productos={productos} cuentas={cuentas} onPropuesta={onPropuesta} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
+  r: RenglonFe; f: Factura; p: Propuesta; prodPorId: Map<string, ProductoCat>; cuentaTxt: (id: string) => string; ultimoDe: Map<string, number | null>
+}) {
+  if (p.tipo === 'nada') return <>Falta elegir qué es (producto o cuenta).</>
+  const origen = ` · ${ORIGEN_TEXTO[p.origen]}`
+  if (p.tipo === 'cuenta') return <>→ cuenta {cuentaTxt(p.cuenta)}{origen}</>
+  const unidad = p.tipo === 'producto' ? prodPorId.get(p.producto_id)?.unidad ?? '' : p.nuevo.unidad
+  const quien = p.tipo === 'producto'
+    ? <>→ {prodPorId.get(p.producto_id)?.nombre ?? 'producto'}</>
+    : <>→ nuevo: «{p.nuevo.nombre || '(sin nombre)'}»{p.nuevo.categoria ? ` · ${CATEGORIA_TEXTO[p.nuevo.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.nuevo.categoria}` : ' · falta la categoría'}{p.nuevo.cuenta ? '' : ' · falta la cuenta'}</>
+  const prev = vistaPrevia(r, p.factor, f.tipo_cambio)
+  const ultimo = p.tipo === 'producto' ? ultimoDe.get(p.producto_id) ?? null : null
+  const frenado = prev?.costoCrc != null && guardaFactor(prev.costoCrc, ultimo) === 'a_confirmar'
+  return (
+    <span data-bloque="propuesta">
+      {quien}{origen}
+      {p.factor === null
+        ? <> · falta el factor: 1 «{r.unidad ?? r.unidad_llave}» = ¿cuántos {nUnidad(unidad) || 'del producto'}?</>
+        : prev
+          ? <> · {num(r.cantidad, 3)} {r.unidad} → {num(prev.cantidad, 3)} {nUnidad(unidad)} a {prev.costoCrc !== null ? costoTexto(prev.costoCrc) : '—'}/{unidad}</>
+          : <> · 1 {r.unidad} = {num(p.factor, 6)} {nUnidad(unidad)} (sin monto legible: sin costo por ahora)</>}
+      {p.leidoDelNombre ? ' · leído del nombre' : ''}
+      {frenado ? <strong style={{ color: 'var(--c-laca)' }}> · ⚠ se aleja más de 3 veces del último ({costoTexto(ultimo)}): va a quedar «a confirmar»</strong> : null}
+    </span>
+  )
+}
+
+// ── «Cambiar»: otro producto, otro factor, producto nuevo o cuenta ────────────────────────────────────────────────
+function Editor({ r, p, productos, cuentas, onPropuesta }: {
+  r: RenglonFe; p: Propuesta; productos: ProductoCat[]; cuentas: CuentaPl[]; onPropuesta: (p: Propuesta) => void
+}) {
+  const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
+  const [factorTxt, setFactorTxt] = useState(p.tipo === 'producto' || p.tipo === 'nuevo' ? (p.factor !== null ? String(p.factor) : '') : '')
+  const destino = p.tipo === 'nada' ? '' : p.tipo
+  const errFactor = (p.tipo === 'producto' || p.tipo === 'nuevo')
+    ? errorDeNumeros([{ nombre: 'Factor', valor: factorTxt, mayorQue: 0, max: 100000, ejemplo: '1000' }]) : null
+  const leerFactor = (txt: string) => {
+    const v = numeroDe(txt)
+    return v !== null && Number.isFinite(v) && v > 0 && v <= 100000 ? v : null
+  }
+  const conFactor = (unidad: string, base: Propuesta) => {
+    const { factor, leidoDelNombre } = factorPara(r, unidad)
+    setFactorTxt(factor !== null ? String(factor) : '')
+    return { ...base, factor, leidoDelNombre } as Propuesta
+  }
+  const nuevoBase = { nombre: '', unidad: '' as const, area: 'general', categoria: '', cuenta: '' }
+  return (
+    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem', alignItems: 'center' }}>
+      <select aria-label={`Qué es ${nombre}`} value={destino} onChange={e => {
+        const d = e.target.value
+        if (d === 'cuenta') onPropuesta({ tipo: 'cuenta', cuenta: '', origen: 'manual' })
+        else if (d === 'nuevo') onPropuesta({ tipo: 'nuevo', nuevo: p.tipo === 'nuevo' ? p.nuevo : nuevoBase, factor: null, origen: 'manual' })
+        else if (d === 'producto') onPropuesta({ tipo: 'producto', producto_id: '', factor: null, origen: 'manual' })
+      }}>
+        <option value="" disabled>¿Qué es?</option>
+        <option value="producto">Producto del catálogo</option>
+        <option value="nuevo">Producto nuevo</option>
+        <option value="cuenta">Es un gasto, no un producto</option>
+      </select>
+      {p.tipo === 'producto' && (
+        <select aria-label={`Producto para ${nombre}`} value={p.producto_id} onChange={e => {
+          const prod = productos.find(x => x.id === e.target.value)
+          onPropuesta(prod ? conFactor(prod.unidad, { tipo: 'producto', producto_id: prod.id, factor: null, origen: 'manual' })
+                           : { tipo: 'producto', producto_id: '', factor: null, origen: 'manual' })
+        }}>
+          <option value="">Elegí el producto…</option>
+          {productos.map(x => <option key={x.id} value={x.id}>{x.nombre} ({nUnidad(x.unidad)})</option>)}
+        </select>
+      )}
+      {p.tipo === 'nuevo' && (
+        <>
+          <input aria-label={`Nombre del producto nuevo de la línea ${r.numero_linea}`} placeholder="Nombre" value={p.nuevo.nombre}
+            onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, nombre: e.target.value }, origen: 'manual' })} />
+          <select aria-label={`Unidad del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.unidad}
+            onChange={e => onPropuesta(conFactor(e.target.value, { ...p, nuevo: { ...p.nuevo, unidad: e.target.value as Unidad }, origen: 'manual' }))}>
+            <option value="">Unidad…</option>{UNIDADES.map(u => <option key={u} value={u}>{UNIDAD_TEXTO[u]}</option>)}
+          </select>
+          <select aria-label={`Área del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.area}
+            onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, area: e.target.value }, origen: 'manual' })}>
+            {AREAS.map(a => <option key={a} value={a}>{AREA_TEXTO[a]}</option>)}
+          </select>
+          <select aria-label={`Categoría del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.categoria}
+            onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, categoria: e.target.value }, origen: 'manual' })}>
+            <option value="">Categoría…</option>{CATEGORIAS.map(c => <option key={c} value={c}>{CATEGORIA_TEXTO[c]}</option>)}
+          </select>
+          <select aria-label={`Cuenta del producto nuevo de la línea ${r.numero_linea}`} value={p.nuevo.cuenta}
+            onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, cuenta: e.target.value }, origen: 'manual' })}>
+            <option value="">Cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+          </select>
+        </>
+      )}
+      {(p.tipo === 'producto' || p.tipo === 'nuevo') && (
+        <label>1 «{r.unidad ?? r.unidad_llave}» ={' '}
+          <input aria-label={`Factor de la línea ${r.numero_linea}`} type="text" inputMode="decimal" size={7} value={factorTxt}
+            onChange={e => { setFactorTxt(e.target.value); onPropuesta({ ...p, factor: leerFactor(e.target.value), leidoDelNombre: false, origen: 'manual' }) }} />
+        </label>
+      )}
+      {p.tipo === 'cuenta' && (
+        <select aria-label={`Cuenta para ${nombre}`} value={p.cuenta} onChange={e => onPropuesta({ tipo: 'cuenta', cuenta: e.target.value, origen: 'manual' })}>
+          <option value="">Elegí la cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+        </select>
+      )}
+      {errFactor && factorTxt !== '' && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem', width: '100%' }}>{errFactor}</div>}
+    </div>
+  )
+}

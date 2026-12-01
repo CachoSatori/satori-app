@@ -146,9 +146,9 @@ Reglas de robustez:
 - Sin IA para leer montos: la lectura es determinista. (`extract-document` no se usa acá.)
 - PDF con clave, escaneado o de más de una página con filas partidas: `revisar`, nunca un total parcial.
 
-## 4. Modelo de datos (borrador, **requiere firma**) — migración **210** o el próximo libre
+## 4. Modelo de datos (borrador, **requiere firma**) — migración nueva (número: próxima libre según orden de entrada a prod)
 
-Hoy: ledger prod = 208, la 209 la reserva #401, próximo libre **210** (bloque 200–249). Se registra en
+Hoy: ledger prod = 208, la 209 la reserva #401; el número lo toma la próxima libre del bloque 200–249 según orden de entrada a prod. Se registra en
 `supabase/migraciones-reservadas.json` recién en el PR que la construya.
 
 | Tabla | Para qué | Columnas clave |
@@ -169,7 +169,7 @@ Decisiones de diseño:
   `estado = 'ok'`; `(location_id is null) = (estado = 'terminal_desconocido')`; motivo obligatorio si no es `ok`.
 - Al cargar un terminal nuevo, sus liquidaciones `terminal_desconocido` pasan a `ok` con ese local (función del owner).
 - Bucket `liq-pdf` privado, sin políticas: solo `service_role`.
-- Vuelta atrás: `scripts/sql/210_rollback.sql` (tablas nuevas, nada vivo depende de ellas).
+- Vuelta atrás: `scripts/sql/<n>_rollback.sql` (n = número que tome la migración) (tablas nuevas, nada vivo depende de ellas).
 
 ## 5. Idempotencia
 
@@ -321,7 +321,7 @@ ata dos pases a prod) y leer montos con IA (no determinista para plata).
 | Fase | Qué entra | Qué ve la gente | Firma |
 |---|---|---|---|
 | **0 · Prueba** (staging) | Elegir la biblioteca de PDF en Deno; parser puro con PDF **ficticio**; correr el parser contra un mes real **fuera del repo** y validar la tabla de jornada (§6.2) | Nada | No |
-| **1 · Ingesta** | Mig 210, Edge `liq-ingesta`, `liq-correo`, pantalla de control (latido, sin leer, terminales sin local) | Owner y contador: control | 🖊️ migración, Edge, secreto |
+| **1 · Ingesta** | Migración nueva, Edge `liq-ingesta`, `liq-correo`, pantalla de control (latido, sin leer, terminales sin local) | Owner y contador: control | 🖊️ migración, Edge, secreto |
 | **2 · Resumen del contador** | Pestaña «Datáfonos» en Finanzas: mes por concepto, por datáfono y moneda; exportar | Owner, manager, contador | Validación física |
 | **3 · Cruce** | Función `datafono_cruce` (migración aparte) y vista por día y turno | Owner, manager, contador | 🖊️ migración + validación |
 | **4 · Historia y avisos** | Carga hacia atrás (`LIQ_DESDE`), nota por diferencia («explicada»), tarjeta en Pulso | Gerencia | Según toque esquema |
@@ -372,7 +372,7 @@ Criterios:
 | Tasas (vitest) | «En tasa» en los bordes (± 0,01, por voucher) | Tabla de casos |
 | Sobre y Edge (vitest) | 401 sin secreto o con secreto corto, 413, 400, 422, 500 | Como `sobreFe` / `ingestaFe` |
 | Script (vitest) | Remitente obligatorio, etiquetas, que no salga asunto ni remitente | Como `feCorreo.test.ts` |
-| SQL (`210_pruebas.sql`, con ROLLBACK) | Idempotencia, carrera, versión distinta, restricciones, terminal desconocido → ok | Batería + `mutar_bateria.py` |
+| SQL (`<n>_pruebas.sql`, con ROLLBACK) | Idempotencia, carrera, versión distinta, restricciones, terminal desconocido → ok | Batería + `mutar_bateria.py` |
 | Permisos | Cada rol con su JWT en `begin read only` … `rollback` | Regla 4 |
 | Cruce | Jornada de madrugada, dólares, falta liquidación, sin PoS, compensación entre días | Datos sembrados en staging |
 | Regla 6 | 067 intacta; `datafono_cruce` niega al equipo | Guarda en el gate |
@@ -405,3 +405,16 @@ Criterios:
   valen lo mismo (el `local` del PoS es un `locations.id`); el cruce une por igualdad y una prueba lo cuida.
 - Preguntas al contador: ¿acredita por fecha de depósito? · ¿necesita los dólares convertidos y a qué tipo de cambio?
   · ¿qué tasa de IVA considera correcta? · ¿le sirve el Excel tal como está en §10 o necesita su formato?
+
+## Decisiones del dueño (30-nov-2026)
+
+- D1 · Camino A automático (script del correo → Edge nueva propia); la firma de Edge, secreto y migración se pide cuando se construya · firmada por chat
+- D2 · Cruce con función nueva solo de totales por día y turno, para gerencia; la 067 no se toca · firmada por chat
+- D3 · El mes del contador es la fecha de depósito (a confirmar con el contador) · firmada por chat
+- D4 · Corte de madrugada a las 05:00 (recomendación de la spec) · firmada por chat
+- D5 · Umbral de «cuadra»: ₡500 o 0,3 %, el mayor (recomendación de la spec) · firmada por chat
+- D6 · IVA esperado 5,31 % del bruto, consultado al contador · firmada por chat
+- D7 · Owner y contador bajan el PDF original (recomendación de la spec) · firmada por chat
+- D8 · Historia: año fiscal en curso, en la fase 4 (recomendación de la spec) · firmada por chat
+- D9 · El manager ve el resumen y el cruce de su local (recomendación de la spec) · firmada por chat
+- Prioridad · se construye después de ventas e inventario · firmada por chat

@@ -12,6 +12,8 @@
  *    de los últimos 45 días (lo anterior detrás de «Ver anteriores»). Las «falta FE» no se ofrecen: su costo sale de la FE.
  *  · Catálogo con costo: referencia = promedio de 90 días sin IVA, el último al lado; «sin precio» se marca (nunca ₡0).
  *    Owner y contador pueden cargar un costo a mano.
+ *  · «Productos» (InvProductos, sin migración): catálogo con buscador; al abrir uno, sus asociaciones vigentes y
+ *    últimas compras, y «Cambiar» para corregir una asociación ya aceptada (inv_linea_resolver la reemplaza).
  *  · AUD-262: «1.250» escrito a mano (Cantidad, Costo, Factor, TC, Costo a mano) no se guarda sin elegir miles o decimal
  *    (`dudaDeMiles`, R40); topes de costo y cantidad en `errorDeNumeros`.
  * Nada de esta pantalla toca la Caja, la Bandeja ni las facturas.
@@ -29,6 +31,7 @@ import {
 import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
 import { factorUnidad } from '../../shared/fe/sugerencias'
 import InvPorFactura from './InvPorFactura'
+import InvProductos from './InvProductos'
 import PreguntaMiles from './PreguntaMiles'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import { fi } from '../../shared/utils'
@@ -62,6 +65,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [verAnteriores, setVerAnteriores] = useState(false)
+  const [vista, setVista] = useState<'factura' | 'productos'>('factura')
 
   const leer = useCallback(async (sincronizar: boolean) => {
     // aplicar lo aprendido a las facturas que llegaron (idempotente); si falla, igual se lee lo que hay
@@ -149,10 +153,26 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         </>
       )}
 
-      {/* ── Por factura (v2 Fase 0) ── */}
-      <div className="vt-sl">Facturas con líneas por asociar</div>
-      <InvPorFactura grupos={cola.grupos} productos={cola.productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
-        onHecho={() => cargar(false)} />
+      {/* ── Por factura (v2 Fase 0) · Productos (corregir una asociación ya aceptada) ── */}
+      <div className="vt-nav-tabs" role="tablist" aria-label="Vista de líneas" style={{ marginTop: '0.5rem' }}>
+        {(['factura', 'productos'] as const).map(v => (
+          <button key={v} role="tab" aria-selected={vista === v} className={`vt-nav-tab ${vista === v ? 'active' : ''}`} onClick={() => setVista(v)}>
+            {v === 'factura' ? 'Por factura' : 'Productos'}
+          </button>
+        ))}
+      </div>
+      {vista === 'factura' ? (
+        <>
+          <div className="vt-sl">Facturas con líneas por asociar</div>
+          <InvPorFactura grupos={cola.grupos} productos={cola.productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
+            onHecho={() => cargar(false)} />
+        </>
+      ) : (
+        <>
+          <div className="vt-sl">Productos del catálogo y sus líneas de proveedor</div>
+          <InvProductos costos={costos} productos={cola.productos} cuentas={cola.cuentas} rol={rol} local={local} onHecho={() => cargar(false)} />
+        </>
+      )}
       {cola.sin_cantidad.length > 0 && (
         <p style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
           {cola.sin_cantidad.length} línea(s) asociada(s) sin cantidad o monto legible en la factura: no entran al costo

@@ -231,3 +231,12 @@ nuevo, los estados nuevos no llegan; con base nueva y front viejo, se ven «Para
 | 2026-12-01 | agente (Opus) | **Ronda 4 acotada (excepción del dueño: cast + caso 58)**: merge de main (#417); batería sin cast a `movement_type` + guarda + preludio 211; caso 58 = hallazgo 242 (manager sin local → santa-teresa), arreglado solo en lo nuevo de la 211 con `_fe211_puede_local` | batería local 98/98 (antes del arreglo 94/98); mutaciones 45/45 |
 | 2026-12-01 | agente (Opus) | Ronda 3 (última, P1): «Deshacer: no era este pago» con guarda en la base, «Listo» con N egresos y error visible, proveedor distinto, «Cubre 1 factura» | batería 97/97, mutaciones 40/40 |
 | 2026-12-01 08:46 | agente (Opus) | Ronda 2: merge de main (#412, #414), permisos que muerden, «¿Es este el pago?», 1 a 1, humo recalculado en prod (solo lectura) | batería 93/93, mutaciones 35/35, P2 local; PR en borrador |
+
+## 10. Bitácora del pase
+- **Merge:** `7899d615`, 2026-12-01 11:44 -06:00 (firma del dueño sobre `4caebe72`).
+- **Branching** aplicó la 211: ledger `211:fe_servicios_clasificador`.
+- **Tablas nuevas:** 0 filas, con RLS. **`anon` = false** en las 7 funciones.
+- **Conteos como owner (prod):** comprobantes `servicio_por_confirmar` 9 · `espera_recepcion` 117 · `para_revisar` 42 · `conciliada` 47. Recepciones `fe_historica` 79 · `anterior_al_corte` 325 · `falta_fe_vencida` 38 · `falta_fe` 28. `fe_servicios` 11. `candidatos` vacío.
+- **Rango:** todos dentro de lo esperado; `anterior_al_corte` (325) está cerca del techo (330): revisarlo en la próxima medición.
+- **Deploy Pages y CI:** success.
+- **Pendiente (dueño):** «Actualizar» en «Líneas y costos» en prod.

@@ -1,4 +1,4 @@
-# Continuación — backlog abierto y priorizado (al día: 2026-11-30, cierre)
+# Continuación — backlog abierto y priorizado (al día: 2026-11-30 ~23:40 CR)
 
 > **Punto de arranque:** [ESTADO.md](ESTADO.md) (⚡ARRANQUE y reglas) y [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md).
 > Solo lo **abierto**. Lo hecho y el detalle heredado (backlog de `staging` del 29/10, pases y olas de jun–jul, lo hecho del 05 y 10–11/11,
@@ -8,25 +8,30 @@
 
 **Marcas:** 🖊️ firma del dueño · 👁️ validación en piso · 🔐 seguridad · 🧹 limpieza · ⛔ no mergear sin OK.
 
-## 🟥 P0 — Ahora (cierre del 30-nov)
-**Abierto:** #401 (mig 209, FE histórico solo para costos) en ronda 3 + verificación · viejos #324, #287, #262, #252. Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
+## 🟥 P0 — Ahora (cierre del 30-nov noche)
+**Abierto:** viejos #324, #287, #262, #252. Mig 209 y Líneas y costos v2 Fase 0 (#407) en prod. Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
 
 **Cola (en orden):**
-1. Que el PoS suba cada cuenta al pagarse (requisito de Ventas En vivo B).
-2. Liquidaciones de datáfono: total del mes para el contador + cruce con la tarjeta del PoS.
-3. Ventas En vivo B y C.
-4. Compras F4.
-5. Spec de horarios y salarios (G-013).
-6. Hallazgos 261 y 260.
-7. Fotos de la Bandeja visibles entre locales.
-8. Manager sin local asignado.
-9. Guías de diseño.
-10. Catálogo de cuentas en /finanzas.
-11. Redireccionamiento oculto de la web.
-12. Aviso en «Borrar día».
-13. Menor de la 209: foto por fecha de subida vs FE por fecha de emisión.
+1. **Ventas En vivo B tras P2** (bitácora temporal P2 en staging, #404, hasta la medición del 1-dic ~16:35; spec del PoS que sube la cuenta al pagarse: #403).
+2. **Próxima migración de compras** 🖊️: cruce fotos viejas ↔ FE históricas · proveedores de servicio sin recepción física (tipo «Servicio» en la ficha) · guarda de unidad en la base · D4 en esquema · RLS de las FE reclasificadas (spec #405).
+3. **🖊️ Lector de `FechaEmision` de 2 emisores de servicios** en `fe-ingesta` (Edge, firma) + reprocesar 12 FE.
+4. **🔐 Rotar `FE_INGESTA_SECRET`** (quedó visible parcial en un chat).
+5. **🖊️ Carga del catálogo** (planillas + facturas).
+6. **Recetario interactivo** (spec #408).
+7. **Liquidaciones de datáfono** (spec #406): total del mes para el contador + cruce con la tarjeta del PoS.
+8. **Emisor ↔ proveedor** (confirmar los emisores de la carga histórica: pendiente del dueño).
+9. Compras F4.
+10. Spec de horarios y salarios (G-013).
+11. Hallazgos 261 y 260.
+12. Fotos de la Bandeja visibles entre locales.
+13. Manager sin local asignado.
+14. Guías de diseño.
+15. Catálogo de cuentas en /finanzas.
+16. Redireccionamiento oculto de la web.
+17. Aviso en «Borrar día».
+18. Menor de la 209: foto por fecha de subida vs FE por fecha de emisión.
 
-**Además:** alinear `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json` (hoy 207, prod 208; hallazgo de la auditoría semanal de Grok) · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
+**Además:** alinear `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json` (hoy 207, prod 209; hallazgo de la auditoría semanal de Grok; es JSON, va en un PR aparte) · `ezbr_sha256` de `ingest-ndf` en prod empieza `49eb0967` (ESTADO decía `4d2eb62b`): revisar en el próximo humo · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
 
 **Lecciones a respetar:** baterías y firmas solo con la rama congelada · cortes por hora con `fecha_registra`, no `fecha_cierra`/`ingested_at` (el PoS los carga en tanda al cerrar caja) · los reinicios cortan agentes: push seguido y verificar lo pusheado · regla 15 de ESTADO (`strict`).
 

@@ -29,8 +29,8 @@ const c210 = cuerpos(sql).inv_compras_sincronizar
 const cRb = cuerpos(rollback).inv_compras_sincronizar
 
 // los dos bloques que cambia la 210: la consulta del bucle y el «fuera»
-const BUCLE = /    for r in\n[\s\S]*?\n    loop\n/
-const FUERA = /     where m\.location_id = v_loc and m\.origen = 'fe' and m\.estado <> 'reemplazado'[\s\S]*?;\n/
+const BUCLE = / {4}for r in\n[\s\S]*?\n {4}loop\n/
+const FUERA = / {5}where m\.location_id = v_loc and m\.origen = 'fe' and m\.estado <> 'reemplazado'[\s\S]*?;\n/
 
 describe('mig 210 — guarda y vuelta atrás', () => {
   it('el cuerpo de la 208 en el repo tiene el md5 que la guarda espera (el medido en prod y staging)', () => {

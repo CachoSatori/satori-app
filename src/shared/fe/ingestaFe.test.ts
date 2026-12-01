@@ -57,6 +57,15 @@ describe('procesarSobre — nota de crédito y revisar', () => {
 })
 
 describe('procesarSobre — XML roto, no comprobante, respuesta', () => {
+  it('267: FE en USD con tipo de cambio 3,4 → la base recibe estado «revisar» con el motivo (no entra a costos ni P&L)', async () => {
+    const b = baseFalsa()
+    const r = await procesarSobre(sobre([xmlFicticio({ moneda: 'USD', tipoCambio: '3.41700' })]), b.deps)
+    expect(r.status).toBe(200)
+    expect(r.cuerpo.resultados[0].resultado).toBe('revisar')
+    const p = b.comprobantes.get(claveFicticia())!
+    expect(p.estado).toBe('revisar')
+    expect(p.motivos).toEqual(['tipo de cambio fuera de rango: 3.41700 para USD'])
+  })
   it('XML roto: bitácora «error» y 422 (el script lo marca fe-error)', async () => {
     const b = baseFalsa()
     const r = await procesarSobre(sobre(['<FacturaElectronica><Clave>']), b.deps)

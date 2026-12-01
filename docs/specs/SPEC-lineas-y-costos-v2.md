@@ -21,7 +21,7 @@
 - **«De foto por confirmar 1382»:** las 1382 son fotos viejas «falta FE vencida» (jun–nov). **Ninguna** es «recibo sin
   FE». La 209 (PR #401) las saca a **todas**: el número queda en 0 al entrar la 209, sin trabajo del dueño (§4).
 - **Recomendación:** Opción B (§7): vista por factura con el comprobante al lado, sugerencia automática y «Aceptar las
-  sugeridas». **Fase 0 sin migración** para destrabar esta semana; **mig 210** para lo que necesita base.
+  sugeridas». **Fase 0 sin migración** para destrabar esta semana; **una migración** (número: próxima libre según orden de entrada, D9) para lo que necesita base.
 
 ## 1. Qué trae el XML y qué guardamos
 
@@ -102,7 +102,7 @@ Con el catálogo vacío casi todo cae en la 6 las primeras semanas: por eso la 6
 
 ### 2.2 Conversión desde `UnidadMedida` (arregla «1 kg = 1 gramos»)
 
-Función pura, en un solo lugar (`src/shared/fe/` y su gemela SQL en la 210), con prueba por cada fila:
+Función pura, en un solo lugar (`src/shared/fe/` y su gemela SQL en la migración de esta spec), con prueba por cada fila:
 
 | `UnidadMedida` | Unidad del producto | Factor propuesto |
 |---|---|---|
@@ -129,7 +129,7 @@ Unidad propuesta del producto nuevo: `Kg`/`g`/`Oz` → **g** · `L`/`mL` → **l
 
 ### 2.4 Dónde corre
 
-- **Reglas (1–4) y la aceptación:** en la base (mig 210), que es la autoridad.
+- **Reglas (1–4) y la aceptación:** en la base (la migración de esta spec), que es la autoridad.
 - **Similitud de nombre (5):** en el cliente, función pura con vitest, sobre el catálogo que ya baja a la pantalla.
   `pg_trgm` no está instalado en prod y no vale una extensión nueva para un catálogo de cientos de filas.
 - El servidor **nunca acepta una sugerencia que la persona no vio**: «Aceptar las sugeridas» manda la lista explícita
@@ -217,7 +217,7 @@ de facturas; al abrir una, la factura a la izquierda y sus líneas a la derecha 
 
 ## 6. Impacto en esquema y multi-local
 
-**Número a reservar: 210** (próximo libre; la 209 es de #401). Se reserva en `supabase/migraciones-reservadas.json` y
+**Número: la próxima libre según orden de entrada a prod (D9)**; hoy sería la 210, pero no se fija acá (la 209 es de #401). Se reserva en `supabase/migraciones-reservadas.json` y
 en ESTADO al abrir el PR de construcción, no en este PR de docs. Con firma del dueño (toca esquema; no toca plata de
 caja).
 
@@ -234,7 +234,7 @@ caja).
 | `inv_fotos(local, dias)` | la pestaña de fotos por documento, con ventana | reemplaza a `inv_cola.fotos` en la pantalla |
 
 - **No se reemplaza ninguna función de la 208 ni de la 209** (`inv_cola`, `inv_linea_resolver`, `inv_foto_confirmar`
-  quedan tal cual): la 210 solo **agrega**. Así no depende de la guarda md5 de la 209 ni de su orden de entrada, y la
+  quedan tal cual): la migración de esta spec solo **agrega**. Así no depende de la guarda md5 de la 209 ni de su orden de entrada, y la
   vuelta atrás es borrar lo agregado. `inv_cola` queda sin uso en pantalla y se retira en una limpieza posterior.
 - **208:** tablas, ledger, guarda de 3×, promedio de 90 días y avisos de precio se reutilizan sin cambios. **209:** sin
   cambios; la v2 la necesita solo para que el histórico entre a costos y las fotos viejas salgan.
@@ -254,9 +254,9 @@ caja).
 | Qué es | misma pantalla por línea; arregla el factor y suma un botón «ver factura» en ventana aparte | §2–§5 | el sistema crea productos y asocia solo; el dueño revisa después |
 | Lo que tipea el dueño | casi lo mismo que hoy | nombre solo si quiere cambiarlo | nada |
 | Ve la factura | sí, pero en otra ventana | sí, al lado | solo si entra a revisar |
-| Riesgo | bajo; no resuelve la queja | medio; UI nueva + mig 210 | alto: catálogo sucio (duplicados, unidades mal) que después alimenta recetas, stock y P&L |
+| Riesgo | bajo; no resuelve la queja | medio; UI nueva + migración | alto: catálogo sucio (duplicados, unidades mal) que después alimenta recetas, stock y P&L |
 | Esfuerzo | 1 día | fase 0: 1–2 días · fase 1: 3–4 días | parecido a B, más limpieza permanente |
-| Migración | no | 210 (fase 1) | 210 |
+| Migración | no | sí (fase 1) | sí |
 
 **Recomendación: B.** C queda como evolución natural: cuando una sugerencia de un tipo acierte de forma sostenida, ese
 tipo puede pasar a aplicarse solo (decisión futura con datos de `origen_sugerencia`).
@@ -266,7 +266,7 @@ tipo puede pasar a aplicarse solo (decisión futura con datos de `origen_sugeren
 | Fase | Qué entra | Migración | Lo ve el personal | Cuándo |
 |---|---|---|---|---|
 | **0 · Destrabar** | vista por factura con el comprobante al lado (lee `fe_comprobantes`/`fe_lineas` por RLS) · conversión por `UnidadMedida` (arregla el «1 gramos») · producto nuevo ya llenado y «Crear y asociar» de un toque · «Aceptar las N sugeridas» como llamadas en fila a las funciones de la 208 (cada línea es su propia transacción; si una falla, se frena y lo dice) · tarjeta de fotos oculta | **no** | sí → validación física del dueño | esta semana |
-| **1 · Base** | mig 210: funciones de §6 (aceptación atómica, deshacer, editar producto, origen de la sugerencia) · sugerencias 2–4 y 7 en la base · pestaña «Compras sin FE» por documento con ventana y «no cuenta» | **210** (firma) | sí | semana siguiente; después de la 209 |
+| **1 · Base** | migración nueva: funciones de §6 (aceptación atómica, deshacer, editar producto, origen de la sugerencia) · sugerencias 2–4 y 7 en la base · pestaña «Compras sin FE» por documento con ventana y «no cuenta» | **próxima libre** (firma) | sí | semana siguiente; después de la 209 |
 | **2 · Catálogo** | semilla del catálogo desde las planillas de inventario de barra y cocina (carga revisada por el dueño, nunca automática) · unir duplicados · sugerencia entre locales | datos en prod (firma) | sí | con F4a |
 | **3 · PDF (opcional)** | el script de correo manda también el PDF; la Edge lo guarda; `pdf_path`; URL firmada de 60 s (§3.2) | sí + Edge + script | sí | solo si tras la fase 0 el dueño todavía lo pide |
 
@@ -296,7 +296,7 @@ Dependencias: fase 0, ninguna (sirve con o sin la 209). Fase 1 después de la 20
   (casos ficticios: acentos, plural, orden de palabras, falso amigo) · llave en TS = `_inv_llave` en SQL (contrato).
 - **Render:** vista de factura con datos ficticios (dos paneles, estados ✓ 💡 ✏️, teléfono) · «Aceptar las sugeridas» manda
   exactamente la lista visible.
-- **SQL (210, con ROLLBACK):** aceptación atómica (una línea inválida → no queda nada) · idempotencia (aceptar dos veces
+- **SQL (migración nueva, con ROLLBACK):** aceptación atómica (una línea inválida → no queda nada) · idempotencia (aceptar dos veces
   no duplica movimientos) · deshacer · editar producto con y sin compras · permisos por rol y local · mutaciones
   (`mutar_bateria.py`): quitar el chequeo de local, permitir cambiar unidad con compras, aceptar una línea no enviada.
 - **Staging:** cargar XML ficticios v4.4 (kg, Unid, servicio, NC, con descuento, en dólares) y recorrer por rol con
@@ -310,13 +310,13 @@ Dependencias: fase 0, ninguna (sirve con o sin la 209). Fase 1 después de la 20
 | # | Decisión | Opciones | Recomendación | ¿Firma? |
 |---|---|---|---|---|
 | D1 | Rumbo del rediseño | A parche · B por factura + sugerencia · C automático total | **B** | sí (dirección) |
-| D2 | Fase 0 esta semana, sin migración | sí · esperar a la 210 | **sí** | OK de merge + validación física |
+| D2 | Fase 0 esta semana, sin migración | sí · esperar a la migración | **sí** | OK de merge + validación física |
 | D3 | Unidad de los productos que vienen por «Unid» | «ud» con factor 1 (el contenido se carga con las recetas) · pedir el contenido siempre | **«ud» con factor 1** | sí |
 | D4 | Fotos en la cola de costos | solo proveedores «no emite FE», 45 días, por documento · todas como hoy | **solo «no emite FE»** | sí |
 | D5 | Tarjeta de fotos hasta la 209 | ocultarla · dejarla | **ocultarla** | no (va con D2) |
 | D6 | PDF del proveedor | no por ahora (comprobante dibujado desde el XML) · ingerirlo (fase 3) | **no por ahora**; se revisa tras la fase 0 | solo si se elige ingerirlo |
 | D7 | Catálogo inicial | se arma solo al aceptar facturas · semilla desde las planillas de inventario (fase 2) · las dos | **las dos**: arranca con las facturas y la semilla entra revisada | sí para la carga a prod |
-| D8 | Mig 210 | reservar y construir tras la 209 · no | **sí** | sí (esquema) |
+| D8 | Migración nueva | reservar y construir tras la 209 · no | **sí** | sí (esquema) |
 
 ### 10.1 Lo que decidió el dueño (30-nov ~14:30 CR, firmado en el chat)
 
@@ -325,11 +325,11 @@ Dependencias: fase 0, ninguna (sirve con o sin la 209). Fase 1 después de la 20
 | D1 | **B**: por factura + sugerencia + un toque |
 | D2 | **Fase 0 esta semana, sin migración** (OK de merge + validación física) |
 | D3 | «Unid» → **«ud» con factor 1**; el contenido en g o litro solo cuando la receta lo pida |
-| D4 | Fotos en costos: **solo proveedores «no emite FE», últimos 45 días, por documento** (va con la 210) |
+| D4 | Fotos en costos: **solo proveedores «no emite FE», últimos 45 días, por documento** (va con la migración nueva) |
 | D5 | Hasta que entre la 209: **ocultar** la tarjeta «De foto por confirmar» |
 | D6 | PDF: **no por ahora** (comprobante dibujado desde los datos) |
 | D7 | Catálogo inicial: **desde planillas + facturas**; la carga a prod va aparte y con firma |
-| D8 | **Mig 210 después de la 209** (no es parte de la Fase 0) |
+| D8 | **Migración nueva después de la 209** (no es parte de la Fase 0) |
 
 Construcción de la Fase 0: rama `claude/lineas-costos-v2-f0` (PR en borrador).
 
@@ -338,3 +338,21 @@ Construcción de la Fase 0: rama `claude/lineas-costos-v2-f0` (PR en borrador).
 Stock y conteo (F4) · recetas y contenido por unidad (F5) · P&L · cambios a la ingesta, la Bandeja, la Caja o el cruce
 de F2 · el aviso «este proveedor no mandó la FE» (se anota como pedido para F2) · aplicar sugerencias sin que nadie las
 vea (opción C).
+
+### 10.2 Decisión adicional del dueño (30-nov-2026)
+
+| # | Decisión |
+|---|---|
+| D9 | **Numeración por orden de entrada a prod:** la primera migración que llegue a prod entre Líneas y costos v2 y el Recetario toma la 210 y la siguiente la 211. El número se reserva en `supabase/migraciones-reservadas.json` al abrir el PR de construcción, no en esta spec. |
+
+## Decisiones del dueño (30-nov-2026)
+
+- D1 · B: por factura + sugerencia + un toque · firmada por chat
+- D2 · Fase 0 esta semana, sin migración · firmada por chat
+- D3 · «Unid» → «ud» con factor 1 · firmada por chat
+- D4 · Fotos en costos: solo proveedores «no emite FE», 45 días, por documento · firmada por chat
+- D5 · Ocultar la tarjeta «De foto por confirmar» hasta la 209 · firmada por chat
+- D6 · PDF del proveedor: no por ahora · firmada por chat
+- D7 · Catálogo inicial desde planillas + facturas; la carga a prod aparte y con firma · firmada por chat
+- D8 · Migración nueva después de la 209, fuera de la Fase 0 · firmada por chat
+- D9 · Numeración por orden de entrada a prod (la primera que llegue toma 210, la siguiente 211; se reserva al abrir el PR de construcción) · firmada por chat

@@ -9,6 +9,7 @@ import { supabase } from './supabase'
 import { parsearAvisos, parsearCola, parsearCostos, type AvisoPrecio, type Cola, type Costos } from '../fe/costos'
 import { armarFacturas, claveGrupo, type CabeceraFe, type Factura, type FilaLinea } from '../fe/porFactura'
 import type { ReglaCuenta, ReglaProducto } from '../fe/sugerencias'
+import type { Asociacion, CompraProducto } from '../fe/productosAsociaciones'
 import { dateCR } from '../utils'
 
 const sb = supabase as unknown as SupabaseClient
@@ -195,6 +196,67 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
       if (filas.length < PAGINA_FACTURAS) break
     }
     return { ok: true, data: { facturas, reglas, reglasCuenta, sinFactura: grupos.size - cubiertos.size } }
+  } catch {
+    return { ok: false, error }
+  }
+}
+
+// ── «Productos» (sin migración): asociaciones vigentes y compras de UN producto, por RLS ──────────────────────────────
+// inv_linea_producto e inv_movimientos: owner y contador todo; manager solo su local (puede_ver_local); el resto, nada
+// (políticas de la 208). Se lee al abrir un producto, nunca todo el catálogo junto. La corrección va por resolverLinea.
+
+/** Compras que se muestran al abrir un producto (las más nuevas). */
+export const COMPRAS_POR_PRODUCTO = 20
+
+export interface DetalleProducto {
+  asociaciones: Asociacion[]
+  compras: CompraProducto[]
+  /** regla → compras que cuentan hoy (no reemplazadas): la N de la confirmación */
+  comprasPorRegla: Map<string, number>
+  /** cédula → nombre del emisor (de las compras ya registradas) */
+  nombreProveedor: Map<string, string>
+}
+
+export async function getDetalleProducto(productoId: string): Promise<Resultado<DetalleProducto>> {
+  const error = 'No se pudieron leer las asociaciones del producto.'
+  try {
+    const [ra, rc] = await Promise.all([
+      leerTodo((a, b) => sb.from('inv_linea_producto')
+        .select('id, location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor, creado_en, creado_rol')
+        .eq('producto_id', productoId).eq('vigente', true).order('creado_en', { ascending: false }).order('id').range(a, b)),
+      sb.from('inv_movimientos')
+        .select('id, fecha, proveedor, proveedor_nombre, cantidad, cantidad_original, unidad_original, costo_crc, factor_usado, estado, regla_id, origen')
+        .eq('producto_id', productoId).order('fecha', { ascending: false }).order('creado_en', { ascending: false }).order('id')
+        .limit(COMPRAS_POR_PRODUCTO),
+    ])
+    if (!ra || rc.error) return { ok: false, error }
+    const asociaciones: Asociacion[] = ra.map(r => ({
+      id: String(r.id), location_id: String(r.location_id), proveedor: String(r.proveedor), llave: String(r.llave),
+      codigo_comercial: t(r.codigo_comercial), cabys: t(r.cabys), detalle_norm: t(r.detalle_norm), unidad: String(r.unidad),
+      producto_id: String(r.producto_id), factor: Number(r.factor), creado_en: String(r.creado_en), creado_rol: String(r.creado_rol),
+    }))
+    const compras: CompraProducto[] = ((rc.data ?? []) as Record<string, unknown>[]).map(r => ({
+      id: String(r.id), fecha: String(r.fecha), proveedor: String(r.proveedor), proveedor_nombre: t(r.proveedor_nombre),
+      cantidad: Number(r.cantidad), cantidad_original: n(r.cantidad_original), unidad_original: t(r.unidad_original),
+      costo_crc: n(r.costo_crc), factor_usado: Number(r.factor_usado), estado: String(r.estado), regla_id: t(r.regla_id), origen: String(r.origen),
+    }))
+    const comprasPorRegla = new Map<string, number>()
+    const nombreProveedor = new Map<string, string>()
+    for (const c of compras) if (c.proveedor_nombre && !nombreProveedor.has(c.proveedor)) nombreProveedor.set(c.proveedor, c.proveedor_nombre)
+    const ids = asociaciones.map(a => a.id)
+    for (let i = 0; i < ids.length; i += TROZO) {
+      const trozo = ids.slice(i, i + TROZO)
+      const m = await leerTodo((a, b) => sb.from('inv_movimientos').select('regla_id, proveedor, proveedor_nombre')
+        .in('regla_id', trozo).neq('estado', 'reemplazado').order('id').range(a, b))
+      if (!m) return { ok: false, error }
+      for (const x of m) {
+        const k = String(x.regla_id)
+        comprasPorRegla.set(k, (comprasPorRegla.get(k) ?? 0) + 1)
+        const nom = t(x.proveedor_nombre)
+        if (nom && !nombreProveedor.has(String(x.proveedor))) nombreProveedor.set(String(x.proveedor), nom)
+      }
+    }
+    return { ok: true, data: { asociaciones, compras, comprasPorRegla, nombreProveedor } }
   } catch {
     return { ok: false, error }
   }

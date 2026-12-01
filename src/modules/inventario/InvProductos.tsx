@@ -1,0 +1,219 @@
+/**
+ * InvProductos — «🧮 Líneas y costos» → «Productos» (sin migración). Spec: SPEC-lineas-y-costos-v2 §5 «Corregir», caso 1.
+ *
+ *  · Lista del catálogo `inv_productos` del local (nombre, unidad, categoría, costo vigente = referencia, último) con
+ *    buscador. Sale de `inv_costos` (ya filtrado por rol y local en la base).
+ *  · Al abrir un producto: sus asociaciones vigentes (proveedor, detalle o código de la línea, unidad, factor, desde
+ *    cuándo, qué rol) y sus últimas compras, leídas por RLS (manager: solo su local).
+ *  · «Cambiar» en cada asociación: el MISMO editor de «Por factura» (producto del catálogo / producto nuevo / cuenta, con
+ *    la pregunta de «1.000» y el tope del factor) y guarda por `inv_linea_resolver` (vía `aceptarEnFila`), que reemplaza
+ *    la regla y recalcula las compras. Antes, la confirmación «Las N compras de esta línea pasan de X a Y…».
+ *  · Al guardar se relee todo (`onHecho`): los avisos de precio y las compras a confirmar se calculan de nuevo solos.
+ * Owner, contador y manager (su local) ven «Cambiar»; la base valida rol y local igual (42501).
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { crearProducto, getDetalleProducto, resolverLinea, type DetalleProducto } from '../../shared/api/invCompras'
+import {
+  CATEGORIA_TEXTO, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
+} from '../../shared/fe/costos'
+import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
+import { filtrarProductos, lineaDeRegla, textoConfirmacion, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
+import { propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
+import { Editor } from './InvPorFactura'
+
+const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
+const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
+const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : (u ?? ''))
+const ESTADO_TEXTO: Record<string, string> = { vigente: 'cuenta', a_confirmar: 'a confirmar', reemplazado: 'reemplazada', sin_documento: 'sin foto' }
+const fx = (v: number) => String(v).replace('.', ',')
+
+interface Props {
+  costos: CostoProducto[]
+  /** catálogo activo (de la cola): lo que ofrece el editor */
+  productos: ProductoCat[]
+  cuentas: CuentaPl[]
+  rol: string
+  local: (id: string) => string
+  /** después de guardar: releer cola, costos y avisos */
+  onHecho: () => void
+}
+
+export default function InvProductos({ costos, productos, cuentas, rol, local, onHecho }: Props) {
+  const [q, setQ] = useState('')
+  const [abierto, setAbierto] = useState<string | null>(null)
+  const lista = useMemo(() => filtrarProductos([...costos].sort((a, b) => a.nombre.localeCompare(b.nombre) || a.id.localeCompare(b.id)), q), [costos, q])
+  const actual = abierto ? costos.find(p => p.id === abierto) ?? null : null
+
+  if (actual) {
+    return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)}
+      local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
+  }
+  return (
+    <div data-bloque="productos">
+      <label style={{ fontSize: '0.85rem' }}>Buscar{' '}
+        <input aria-label="Buscar producto" type="search" value={q} placeholder="Nombre del producto" onChange={e => setQ(e.target.value)} />
+      </label>
+      <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)', marginLeft: '0.5rem' }}>{lista.length} de {costos.length}</span>
+      {costos.length === 0 ? <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo.</p>
+        : lista.length === 0 ? <p style={{ opacity: 0.7 }}>Ningún producto con «{q}».</p> : (
+          <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Productos del catálogo">
+            <thead><tr><th>Producto</th><th>Unidad</th><th>Categoría</th><th className="r">Costo vigente</th><th className="r">Último</th><th></th></tr></thead>
+            <tbody>{lista.map(p => (
+              <tr key={p.id} data-fila-producto={p.id} style={p.activo ? undefined : { opacity: 0.5 }}>
+                <td style={ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</td>
+                <td>{nUnidad(p.unidad)}</td>
+                <td>{CATEGORIA_TEXTO[p.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.categoria}</td>
+                <td className="r">{p.sin_precio ? <span style={{ color: 'var(--c-laca)' }}>sin precio</span> : costoTexto(p.referencia)}</td>
+                <td className="r">{p.ultimo === null ? '—' : costoTexto(p.ultimo)}</td>
+                <td><button className="tips-btn-ghost" onClick={() => setAbierto(p.id)}>Abrir</button></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+    </div>
+  )
+}
+
+// ── Un producto abierto: asociaciones y últimas compras ───────────────────────────────────────────────────────────
+function FichaProducto({ p, productos, cuentas, puedeCambiar, local, onVolver, onHecho }: {
+  p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; local: (id: string) => string
+  onVolver: () => void; onHecho: () => void
+}) {
+  const [det, setDet] = useState<DetalleProducto | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [vuelta, setVuelta] = useState(0)
+  useEffect(() => {
+    let vivo = true
+    void getDetalleProducto(p.id).then(r => {
+      if (!vivo) return
+      if (r.ok) { setDet(r.data); setError(null) } else setError(r.error)
+    })
+    return () => { vivo = false }
+  }, [p.id, vuelta])
+  const listo = useCallback((texto: string) => { setAviso(texto); setVuelta(v => v + 1); onHecho() }, [onHecho])
+
+  return (
+    <div data-ficha-producto={p.id}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+        <button className="tips-btn-ghost" onClick={onVolver}>← Productos</button>
+        <strong style={ENVUELVE}>{p.nombre}{local(p.location_id)}</strong>
+        <span style={{ color: 'var(--c-gris)', fontSize: '0.85rem' }}>
+          · {nUnidad(p.unidad)} · costo vigente {p.sin_precio ? 'sin precio' : costoTexto(p.referencia)} · último {p.ultimo === null ? '—' : costoTexto(p.ultimo)}
+        </span>
+      </div>
+      {aviso && <div className="tips-error" role="status" style={{ margin: '0.5rem 0' }}><span>{aviso}</span></div>}
+      {error ? <div className="tips-error"><span>{error}</span></div> : !det ? <div style={{ opacity: 0.5 }}>Cargando…</div> : (
+        <>
+          <div className="vt-sl">Líneas de proveedor asociadas a este producto</div>
+          {det.asociaciones.length === 0
+            ? <p style={{ opacity: 0.7 }}>Ninguna línea de factura apunta a este producto hoy.</p>
+            : det.asociaciones.map(a => (
+              <AsociacionCard key={a.id} a={a} p={p} det={det} puedeCambiar={puedeCambiar} cuentas={cuentas}
+                productos={productos.filter(x => x.location_id === a.location_id)} onListo={listo} />
+            ))}
+          <div className="vt-sl">Últimas compras</div>
+          {det.compras.length === 0 ? <p style={{ opacity: 0.7 }}>Sin compras registradas.</p> : (
+            <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Últimas compras del producto">
+              <thead><tr><th>Fecha</th><th>Proveedor</th><th className="r">Factura</th><th className="r">Cantidad</th><th className="r">Costo c/u</th><th>Estado</th></tr></thead>
+              <tbody>{det.compras.map(c => (
+                <tr key={c.id} data-compra={c.id} style={c.estado === 'reemplazado' ? { opacity: 0.5 } : undefined}>
+                  <td>{c.fecha}</td>
+                  <td style={ENVUELVE}>{c.proveedor_nombre ?? c.proveedor}{c.origen === 'foto' ? ' · foto' : ''}</td>
+                  <td className="r">{c.cantidad_original ?? '—'} {c.unidad_original ?? ''} × {fx(c.factor_usado)}</td>
+                  <td className="r">{fx(c.cantidad)} {nUnidad(p.unidad)}</td>
+                  <td className="r">{costoTexto(c.costo_crc)}</td>
+                  <td>{ESTADO_TEXTO[c.estado] ?? c.estado}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+// ── Una asociación con «Cambiar» ────────────────────────────────────────────────────────────────────────────────
+function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }: {
+  a: Asociacion; p: CostoProducto; det: DetalleProducto; puedeCambiar: boolean; productos: ProductoCat[]; cuentas: CuentaPl[]
+  onListo: (texto: string) => void
+}) {
+  const inicial: Propuesta = { tipo: 'producto', producto_id: a.producto_id, factor: a.factor, origen: 'manual' }
+  const [editando, setEditando] = useState(false)
+  const [prop, setProp] = useState<Propuesta>(inicial)
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const linea = lineaDeRegla(a)
+  const detalle = a.detalle_norm ?? a.codigo_comercial ?? a.llave
+  const proveedor = det.nombreProveedor.get(a.proveedor) ?? a.proveedor
+  const n = det.comprasPorRegla.get(a.id) ?? 0
+  // la línea vista como un renglón de factura: lo que necesita el editor (factor sugerido por la unidad de la llave)
+  const r: RenglonFe = {
+    location_id: a.location_id, proveedor: a.proveedor, numero_linea: 0, codigo: a.codigo_comercial, cabys: a.cabys, detalle: a.detalle_norm,
+    unidad: a.unidad, unidad_comercial: null, cantidad: null, precio_unitario: null, descuento: null, subtotal: null, monto_total: null,
+    impuesto_tarifa: null, impuesto_monto: null, total_linea: null, unidad_llave: a.unidad, llave: a.llave,
+    grupo: claveGrupo(a.location_id, a.proveedor, a.llave), pendiente: true,
+  }
+  const igual = prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor === a.factor
+  const completo = propuestaCompleta(prop) && !igual
+
+  async function guardar() {
+    if (!linea || !completo) return
+    let destino: Destino
+    let item: ItemAceptar
+    const base = { grupo: r.grupo, numero_linea: 0, linea }
+    if (prop.tipo === 'producto') {
+      destino = { tipo: 'producto', nombre: productos.find(x => x.id === prop.producto_id)?.nombre ?? 'producto', factor: prop.factor as number }
+      item = { ...base, decision: { tipo: 'producto', producto_id: prop.producto_id, factor: prop.factor as number } }
+    } else if (prop.tipo === 'nuevo') {
+      destino = { tipo: 'nuevo', nuevo: prop.nuevo, factor: prop.factor as number }
+      item = { ...base, decision: { tipo: 'nuevo', nuevo: prop.nuevo, factor: prop.factor as number } }
+    } else if (prop.tipo === 'cuenta') {
+      destino = { tipo: 'cuenta', nombre: cuentas.find(c => c.id === prop.cuenta)?.nombre ?? prop.cuenta }
+      item = { ...base, decision: { tipo: 'cuenta', cuenta: prop.cuenta } }
+    } else return
+    if (!window.confirm(textoConfirmacion(n, { nombre: p.nombre, factor: a.factor }, destino))) return
+    setOcupado(true); setError(null)
+    const res = await aceptarEnFila([item], { crearProducto, resolverLinea })
+    setOcupado(false)
+    if (res.frenoEn) {
+      setError(res.frenoEn.error)
+      if (res.creados > 0) onListo('Se creó el producto nuevo pero no se pudo reasociar la línea: probá de nuevo eligiéndolo del catálogo.')
+      return
+    }
+    setEditando(false)
+    onListo(`Listo: «${detalle}» quedó reasociada; la asociación vieja quedó reemplazada y el costo se recalculó.`)
+  }
+
+  return (
+    <div data-asociacion={a.id} className="cd-prov-card" style={{ padding: '0.5rem 0.75rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <span style={ENVUELVE}>
+          <strong>{proveedor}</strong> · «{detalle}»{a.codigo_comercial ? ` · código ${a.codigo_comercial}` : ''} · 1 «{a.unidad}» = {fx(a.factor)} {nUnidad(p.unidad)}
+        </span>
+        {puedeCambiar && linea && (
+          <button className="tips-btn-ghost" disabled={ocupado} onClick={() => { setEditando(e => !e); setProp(inicial); setError(null) }}>
+            {editando ? 'Cancelar' : 'Cambiar'}
+          </button>
+        )}
+      </div>
+      <div style={{ color: 'var(--c-gris)', fontSize: '0.8rem' }}>
+        desde {a.creado_en.slice(0, 10)} · la asoció: {a.creado_rol} · {n === 1 ? '1 compra cuenta' : `${n} compras cuentan`} con esta asociación
+      </div>
+      {puedeCambiar && !linea && (
+        <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>Esta asociación no se puede cambiar desde acá (la llave guardada no se reproduce): avisale al equipo técnico.</div>
+      )}
+      {editando && (
+        <div data-bloque="cambiar-asociacion">
+          <Editor r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} etiqueta={`la asociación de ${detalle}`} />
+          <button className="tips-btn" style={{ marginTop: '0.4rem' }} disabled={ocupado || !completo} onClick={() => void guardar()}>
+            {ocupado ? 'Guardando…' : 'Guardar cambio'}
+          </button>
+          {igual && <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)', marginLeft: '0.5rem' }}>Elegí otro producto, otro factor o una cuenta.</span>}
+        </div>
+      )}
+      {error && <div className="tips-error" style={{ marginTop: '0.4rem' }}><span>{error}</span></div>}
+    </div>
+  )
+}

@@ -93,7 +93,9 @@ correos). Correr `reprocesarErrores` dos veces no hace daño: la segunda dice 0.
   T1, T2, T3, T4, T5, T6, T11, T12, reproceso idempotente, y el contrato «FE con un byte inválido = error de ese ítem».
 - Medición P2 (Node 22, 2 vCPU, contenedor de la sesión): `validarSobre` + parseo de un sobre con 20 XML de ~1 MB
   (1560 líneas c/u): mediana **~840 ms** (validar ~180 ms + parsear ~660 ms). Un sobre real no pasa de 2 MB de cuerpo
-  (cabe un XML de ~1 MB): **~60 ms**. NO medido en Deno ni en el runtime de Supabase.
+  (cabe un XML de ~1 MB): **~60 ms**. Meta: < 2 s de CPU por pedido (límite de CPU de las Edge de Supabase); el peor
+  caso imposible (20 × 1 MB, 20 MB de cuerpo) queda en ~0,8–1,1 s. NO medido en Deno ni en staging: es código puro sin base
+  (no recorre historial); la medición en la Edge real queda para el humo (tiempo de la corrida en los logs).
 
 ## 7. Bitácora
 

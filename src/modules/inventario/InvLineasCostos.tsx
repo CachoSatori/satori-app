@@ -22,7 +22,7 @@ import {
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
   CATEGORIA_TEXTO, costoTexto, textoAvisoProveedor, UNIDAD_TEXTO,
-  type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat,
+  type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat, type ServicioAProducto,
 } from '../../shared/fe/costos'
 import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
 import { factorUnidad } from '../../shared/fe/sugerencias'
@@ -138,6 +138,33 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       <div className="vt-sl">Facturas con líneas por asociar</div>
       <InvPorFactura grupos={cola.grupos} productos={cola.productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
         onHecho={() => cargar(false)} />
+      {/* 211 (M2): FE sin fecha legible con regla: no entran al costo */}
+      {cola.sin_fecha.length > 0 && (
+        <p data-bloque="sin-fecha" style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
+          {new Set(cola.sin_fecha.map(x => x.clave_fin)).size} factura(s) sin fecha legible: no entran al costo hasta corregirlas
+          ({cola.sin_fecha.slice(0, 3).map(x => `${x.emisor_nombre ?? x.proveedor} · …${x.clave_fin ?? ''}`).join('; ')}).
+        </p>
+      )}
+      {/* 211 (hallazgo 265): costo por unidad que redondea a 0 con el factor de la regla */}
+      {cola.costo_cero.length > 0 && (
+        <p data-bloque="costo-cero" style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
+          {cola.costo_cero.length} línea(s) con un costo por unidad que da cero con el factor guardado: no entran al costo. Revisá el factor
+          ({cola.costo_cero.slice(0, 3).map(x => `${x.emisor_nombre ?? x.proveedor} · línea ${x.linea ?? '—'} · factor ${x.factor ?? '—'}`).join('; ')}).
+        </p>
+      )}
+      {/* 211 (D11): reglas a producto sobre líneas que Hacienda clasifica como servicio; nada cambia solo */}
+      {COSTO_A_MANO.includes(rol) && cola.servicios_producto.length > 0 && (
+        <>
+          <div className="vt-sl">Servicios asociados a un producto ({cola.servicios_producto.length})</div>
+          <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0 0 0.4rem' }}>
+            Hacienda clasifica estas líneas como servicio pero están asociadas a un producto del inventario. Si es un gasto, pasala a una cuenta.
+          </p>
+          {cola.servicios_producto.map(x => (
+            <ServicioAProductoCard key={JSON.stringify([x.location_id, x.proveedor, x.regla])} x={x} local={local(x.location_id)}
+              cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
+          ))}
+        </>
+      )}
       {cola.sin_cantidad.length > 0 && (
         <p style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
           {cola.sin_cantidad.length} línea(s) asociada(s) sin cantidad o monto legible en la factura: no entran al costo
@@ -169,6 +196,26 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
 
       {/* ── Catálogo con costos ── */}
       <Catalogo costos={costos} costoAMano={COSTO_A_MANO.includes(rol)} local={local} ocupado={!!ocupado} correr={correr} />
+    </div>
+  )
+}
+
+// ── 211 (D11): una regla a producto sobre una línea de servicio → «Cambiar a cuenta» (inv_linea_resolver) ──────────
+function ServicioAProductoCard({ x, local, cuentas, ocupado, correr }: { x: ServicioAProducto; local: string; cuentas: CuentaPl[]; ocupado: boolean; correr: Correr }) {
+  const [cuenta, setCuenta] = useState(cuentas.some(c => c.id === 'servicios') ? 'servicios' : '')
+  return (
+    <div data-servicio-producto={x.producto_id} className="cd-prov-card" style={{ padding: '0.5rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
+      <div style={ENVUELVE}><strong>{x.producto ?? '—'}</strong> · {x.emisor_nombre ?? x.proveedor}{local} · {x.lineas} línea(s) · {x.regla.codigo ?? x.regla.detalle ?? '—'}</div>
+      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.3rem' }}>
+        <select aria-label={`Cuenta para ${x.producto ?? x.proveedor}`} value={cuenta} onChange={e => setCuenta(e.target.value)} disabled={ocupado}>
+          <option value="">Elegí la cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+        </select>
+        <button className="tips-btn-ghost" disabled={ocupado || !cuenta} onClick={() => {
+          if (!window.confirm(`¿Pasar estas líneas de «${x.producto ?? 'producto'}» a la cuenta elegida? Dejan de entrar al inventario; queda registrado.`)) return
+          void correr(`sp${x.producto_id}${x.regla.codigo ?? ''}`, () => resolverLinea({ local: x.location_id, ...x.regla }, 'cuenta', null, null, cuenta),
+                      'Listo: pasó a cuenta.')
+        }}>Cambiar a cuenta</button>
+      </div>
     </div>
   )
 }

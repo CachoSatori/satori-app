@@ -9,10 +9,14 @@
  *  · `tamanoDelNombre`: «750 ml», «1 kg» escrito en el detalle, solo para un producto en g o litro (marcado «leído del nombre»).
  *  · `limpiarNombre`, `coincideNombre` y `similitud`: el nombre propuesto, la coincidencia por nombre (sugerencia 5) y la
  *    similitud que deja a un CABYS de nombre muy distinto fuera del «Aceptar» en bloque (ronda 2).
- *  · `sugerirLinea`: la cascada de §2.1 que corre en el cliente: misma llave con otra unidad (por código) → servicio a
- *    cuenta → mismo CABYS → nombre parecido / igual → producto nuevo ya llenado. Cada propuesta dice de dónde sale.
+ *  · `sugerirLinea`: la cascada de §2.1 que corre en el cliente. Mig 211 (SPEC-servicios-clasificador-211 §3.1): el
+ *    clasificador único (`claseLinea`, gemela de `fe_clase_linea`) va PRIMERO, antes de «mismo código, otra unidad»: una
+ *    línea de servicio propone CUENTA, nunca producto (la del proveedor de servicios confirmado → la última usada con ese
+ *    emisor → «Servicios»). División 63 (D5): una por una. Después: mismo código con otra unidad → mismo CABYS → nombre
+ *    parecido / igual → producto nuevo ya llenado. Cada propuesta dice de dónde sale.
  * La base sigue siendo la autoridad: nada de acá escribe. Lo aceptado va por `inv_producto_crear` e `inv_linea_resolver`.
  */
+import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, UNIDADES, type ProductoCat, type Unidad } from './costos'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -49,8 +53,6 @@ const UNIDAD_FE: Record<string, { propuesta: Unidad; factores: Partial<Record<Un
   // D3: «Unid» → «ud» con factor 1; botella, paquete, cubeta y orden también son «una unidad». g o litro: se pide.
   unid: { propuesta: 'ud', factores: { ud: 1, botella: 1, paquete: 1, cubeta: 1, orden: 1 } },
 }
-/** Unidades de servicio del catálogo de Hacienda: no son producto, van a una cuenta (sugerencia 7). */
-export const UNIDADES_SERVICIO = ['sp', 'spe', 'st', 'os', 'al', 'alc', 'cm', 'i', 'h', 'd'] as const
 // Cómo escribe la unidad la lectura de una FOTO (texto libre) → la clave del catálogo de Hacienda. Las de la FE ya vienen así.
 const ALIAS_UNIDAD: Record<string, string> = {
   ud: 'unid', uds: 'unid', und: 'unid', unds: 'unid', unidad: 'unid', unidades: 'unid', u: 'unid',
@@ -61,7 +63,8 @@ const claveUnidad = (u: string | null | undefined) => {
   const k = normalizar(u) ?? ''
   return ALIAS_UNIDAD[k] ?? k
 }
-export const esServicio = (unidadFe: string | null | undefined) => (UNIDADES_SERVICIO as readonly string[]).includes(claveUnidad(unidadFe))
+/** 211: ¿la línea es de servicio o gasto? Ahora la decide el clasificador único (CABYS primero, unidad EXACTA). */
+export const esServicio = (cabys: string | null | undefined, unidadFe: string | null | undefined) => claseLinea(cabys, unidadFe) !== null
 
 /** Unidad del producto nuevo según la del XML: Kg/g/Oz → g · L/mL → litro · Gal → galón · Unid → ud. Otra: null. */
 export function unidadPropuesta(unidadFe: string | null | undefined): Unidad | null {
@@ -141,6 +144,8 @@ export const UMBRAL_CABYS_BLOQUE = 0.5
 export interface ReglaProducto { location_id: string; proveedor: string; llave: string; codigo_comercial: string | null; cabys: string | null; unidad: string; producto_id: string; factor: number }
 /** Una regla vigente de `fe_linea_cuenta`. */
 export interface ReglaCuenta { location_id: string; proveedor: string; llave: string; cuenta_pl: string; creado_en: string }
+/** 211: decisión vigente de `fe_emisor_servicio` (proveedor de servicios por local). */
+export interface EmisorServicio { location_id: string; cedula: string; es_servicio: boolean; cuenta_pl: string | null }
 
 export interface LineaFe {
   location_id: string
@@ -162,23 +167,28 @@ export interface LineaFe {
   total_linea: number | null
 }
 
-export type Origen = 'codigo' | 'servicio' | 'cabys' | 'nombre' | 'nuevo' | 'manual'
+export type Origen = 'codigo' | 'servicio' | 'emisor' | 'servicios' | 'cabys' | 'nombre' | 'nuevo' | 'manual'
 export const ORIGEN_TEXTO: Record<Origen, string> = {
-  codigo: 'mismo código, otra unidad', servicio: 'servicio: la cuenta de antes', cabys: 'por CABYS', nombre: 'nombre parecido',
-  nuevo: 'producto nuevo', manual: 'elegido a mano',
+  codigo: 'mismo código, otra unidad', servicio: 'servicio: la cuenta de antes', emisor: 'cuenta del proveedor',
+  servicios: 'servicio sin historial', cabys: 'por CABYS', nombre: 'nombre parecido', nuevo: 'producto nuevo', manual: 'elegido a mano',
 }
 export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: string; categoria: string; cuenta: string }
 export type Propuesta =
   /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
   | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean }
   | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean }
-  | { tipo: 'cuenta'; cuenta: string; origen: Origen }
+  /** 211: motivo = el porqué del clasificador («por CABYS (servicio)», …) · soloUnoPorUno = división 63 (D5) */
+  | { tipo: 'cuenta'; cuenta: string; origen: Origen; motivo?: string; soloUnoPorUno?: boolean }
   | { tipo: 'nada' }
 
 export interface Contexto {
   productos: readonly ProductoCat[]
   reglas: readonly ReglaProducto[]
   reglasCuenta: readonly ReglaCuenta[]
+  /** 211: proveedores de servicios decididos (vigentes) */
+  emisores?: readonly EmisorServicio[]
+  /** 211: id de la cuenta «Servicios» si está activa (la propuesta sin historial); null si no */
+  cuentaServicios?: string | null
 }
 
 /** El más repetido; a igual cantidad, el primero en orden alfabético (desempate fijo, R06). */
@@ -232,17 +242,23 @@ export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
     const s = [...new Set(ids)].filter(id => porId.has(id))
     return s.length === 1 ? porId.get(s[0]) ?? null : null
   }
+  // 211 · servicio o gasto (clasificador único, CABYS primero): CUENTA, nunca producto. Va antes de «mismo código»
+  const clase = claseLinea(l.cabys, l.unidad)
+  if (clase) {
+    const extra = { motivo: motivoClase(clase, l.unidad), ...(esDivision63(l.cabys) ? { soloUnoPorUno: true } : {}) }
+    const em = (ctx.emisores ?? []).find(e => e.location_id === l.location_id && e.cedula === l.proveedor && e.es_servicio && e.cuenta_pl)
+    if (em?.cuenta_pl) return { tipo: 'cuenta', cuenta: em.cuenta_pl, origen: 'emisor', ...extra }
+    const ult = ctx.reglasCuenta.filter(r => r.location_id === l.location_id && r.proveedor === l.proveedor)
+      .sort((a, b) => (a.creado_en < b.creado_en ? 1 : a.creado_en > b.creado_en ? -1 : a.cuenta_pl.localeCompare(b.cuenta_pl)))[0]
+    if (ult) return { tipo: 'cuenta', cuenta: ult.cuenta_pl, origen: 'servicio', ...extra }
+    // sin historial: «Servicios» si está activa; si no, la cuenta queda por elegir (✏️), pero sigue siendo cuenta
+    return { tipo: 'cuenta', cuenta: ctx.cuentaServicios ?? '', origen: 'servicios', ...extra }
+  }
   // 2 · mismo proveedor + código con otra unidad: mismo producto, factor por la tabla (nunca el viejo)
   const cod = recortar(l.codigo)
   if (cod) {
     const p = unico(reglasLocal.filter(r => r.proveedor === l.proveedor && recortar(r.codigo_comercial) === cod).map(r => r.producto_id))
     if (p) return aProducto(l, p, 'codigo')
-  }
-  // 7 · unidad de servicio: la última cuenta usada con ese proveedor en el local
-  if (esServicio(l.unidad)) {
-    const ult = ctx.reglasCuenta.filter(r => r.location_id === l.location_id && r.proveedor === l.proveedor)
-      .sort((a, b) => (a.creado_en < b.creado_en ? 1 : a.creado_en > b.creado_en ? -1 : a.cuenta_pl.localeCompare(b.cuenta_pl)))[0]
-    return ult ? { tipo: 'cuenta', cuenta: ult.cuenta_pl, origen: 'servicio' } : { tipo: 'nada' }
   }
   // 4 · mismo CABYS ya asociado en el local a un único producto
   const cab = recortar(l.cabys)

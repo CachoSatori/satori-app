@@ -39,9 +39,9 @@ const cola = (o: Partial<Cola> = {}): Cola => ({
   grupos: [{
     location_id: 'local-a', proveedor: '310100000901', emisor_nombre: 'Proveedor de prueba 1', llave: 'c|ABC-24|caja', codigo: 'ABC-24',
     cabys: '1234567890123', detalle: 'Producto A caja 24 Ud', unidad: 'caja', cantidad: 3, costo_linea: 24000, moneda: 'CRC', tipo_cambio: 1,
-    lineas: 5, ultima_fecha: '2026-11-20', antecedentes: [],
+    lineas: 5, ultima_fecha: '2026-11-20', antecedentes: [], clase: null, unidad_fe: 'Unid',
   }],
-  fotos: [], a_confirmar: [], sin_cantidad: [],
+  fotos: [], a_confirmar: [], sin_cantidad: [], sin_fecha: [], costo_cero: [], servicios_producto: [],
   productos: [{ id: 'pA', location_id: 'local-a', nombre: 'Producto A', unidad: 'ud', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }],
   cuentas: [{ id: 'alimentos', nombre: 'Alimentos', tipo: 'costo_ventas', finance_account_id: 'a5200' },
             { id: 'servicios', nombre: 'Servicios', tipo: 'gasto_operativo', finance_account_id: null }],
@@ -212,5 +212,23 @@ describe('InvLineasCostos', () => {
     await waitFor(() => expect(api.descartarMovimiento).toHaveBeenCalledWith('mv9'))
     fireEvent.click(screen.getByText('Mantener la compra'))
     await waitFor(() => expect(api.confirmarMovimiento).toHaveBeenCalledWith('mv9'))
+  })
+  it('211: listas nuevas — FE sin fecha (M2), costo que redondea a 0 (265) y «Servicios asociados a un producto» (D11, solo owner y contador)', async () => {
+    H.cola = cola({
+      sin_fecha: [{ location_id: 'local-a', proveedor: '310100000901', emisor_nombre: 'Proveedor de prueba 1', clave_fin: '0000000202', linea: 1, detalle: 'x' }],
+      costo_cero: [{ location_id: 'local-a', proveedor: '310100000901', emisor_nombre: 'Proveedor de prueba 1', clave_fin: '0000000201', linea: 1, detalle: 'x', factor: 100000, producto_id: 'pA' }],
+      servicios_producto: [{ location_id: 'local-a', proveedor: '310100000905', emisor_nombre: 'Proveedor de prueba 5', producto_id: 'pA', producto: 'Producto A',
+                             clase: 'servicio_cabys', lineas: 3, regla: { proveedor: '310100000905', codigo: 'FLETE', cabys: '8700000000000', detalle: null, unidad: 'unid' } }],
+    })
+    const { unmount } = render(<InvLineasCostos rol="manager" />)
+    expect(await screen.findByText(/1 factura\(s\) sin fecha legible: no entran al costo hasta corregirlas/)).toBeTruthy()
+    expect(screen.getByText(/1 línea\(s\) con un costo por unidad que da cero con el factor guardado/)).toBeTruthy()
+    expect(screen.queryByText(/Servicios asociados a un producto/)).toBeNull()   // el manager no la ve
+    unmount()
+    render(<InvLineasCostos rol="contador" />)
+    expect(await screen.findByText('Servicios asociados a un producto (1)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar a cuenta' }))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(
+      { local: 'local-a', proveedor: '310100000905', codigo: 'FLETE', cabys: '8700000000000', detalle: null, unidad: 'unid' }, 'cuenta', null, null, 'servicios'))
   })
 })

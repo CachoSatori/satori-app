@@ -7,7 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
-const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null }))
+const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null, servicios: null as unknown }))
+// 211: proveedores de servicios (la tarjeta de arriba)
+const srv = vi.hoisted(() => ({
+  getServicios: vi.fn(async () => ({ ok: true, data: H.servicios })),
+  getCuentasActivas: vi.fn(async () => ({ ok: true, data: [{ id: 'servicios', nombre: 'Servicios' }, { id: 'mantenimiento', nombre: 'Mantenimiento' }] })),
+  confirmarServicio: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado', facturas: 7, lineas: 7 } })),
+  deshacerServicio: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
+}))
 const api = vi.hoisted(() => ({
   getConciliacion: vi.fn(async () => (H.error ? { ok: false, error: H.error } : { ok: true, data: H.conc })),
   resolverCruce: vi.fn(async () => ({ ok: true, data: { resultado: 'elegida' } })),
@@ -21,6 +28,7 @@ const api = vi.hoisted(() => ({
   setAvisosManager: vi.fn(async () => ({ ok: true, data: null })),
 }))
 vi.mock('../../shared/api/feCruce', () => api)
+vi.mock('../../shared/api/feServicios', () => srv)
 vi.mock('../../shared/api/cash', () => ({ getSuppliers: vi.fn(async () => [{ id: 'sup-1', name: 'Proveedor de prueba 1', is_active: true }]) }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }, { id: 'local-b', name: 'Local B' }]) }))
 
@@ -31,12 +39,12 @@ const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => 
   emisor_cedula: '310100000904', emisor_nombre: 'Proveedor de prueba 4', supplier_id: null, fecha_emision: '2026-11-25', moneda: 'CRC',
   total: 8000, esperado: 8000, margen: 100, estado: 'espera_recepcion', motivo: null, metodo: null, document_id: null, indice: null,
   total_recepcion: null, diferencia: null, hacienda: null, notas: [], factura_id: null, vence: null, candidatos: [], pago_movimiento: null,
-  pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, ...o,
+  pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, ...o,
 })
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
   numero: null, clave_fin: null, fecha: '2026-11-20', total: 1300, moneda: 'CRC', pago_estado: null, comprobante_id: null,
-  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, ...o,
+  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, historicas_posibles: 0, historica: null, ...o,
 })
 const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({
   hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'],
@@ -51,7 +59,12 @@ const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({
   ...o,
 })
 
-beforeEach(() => { H.conc = conc(); H.error = null; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
+const emisor = (o: Record<string, unknown> = {}) => ({
+  location_id: 'local-a', cedula: '310100000905', emisor_nombre: 'Proveedor de agua de prueba', estado: 'por_confirmar', decision_id: null,
+  pago: null, cuenta: null, facturas: 7, mixtas: 0, lineas: 7, posteriores_al_corte: 2, divisiones: ['69'], cuenta_sugerida: 'servicios',
+  otro_local: [], ...o,
+})
+beforeEach(() => { H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
 afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
@@ -126,6 +139,51 @@ describe('InvCruceFe', () => {
     await waitFor(() => expect(api.vincularEmisor).toHaveBeenCalledWith('310100000904', 'sup-1'))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Local B' }))
     await waitFor(() => expect(api.setAvisosManager).toHaveBeenCalledWith('local-b', true))
+  })
+  it('211 · owner: «Proveedores de servicios por confirmar»; «Es de servicios» abre la hoja (dos listas) y confirma por banco con la cuenta', async () => {
+    render(<InvCruceFe rol="owner" />)
+    expect(await screen.findByText('Proveedores de servicios por confirmar (1)')).toBeTruthy()
+    expect(screen.getByText(/7 facturas, todas de servicio · cuenta propuesta: Servicios/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Es de servicios' }))
+    const pago = screen.getByLabelText('Cómo se paga Proveedor de agua de prueba') as HTMLSelectElement
+    expect(pago.value).toBe('banco')
+    expect(within(pago).getByText('Por Caja')).toBeTruthy()
+    expect((screen.getByLabelText('Cuenta de Proveedor de agua de prueba') as HTMLSelectElement).value).toBe('servicios')
+    expect(document.querySelector('[data-bloque="hoja-servicio"] input')).toBeNull()   // R35: sin cuadros de texto
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(srv.confirmarServicio).toHaveBeenCalledWith('local-a', '310100000905', true, 'banco', 'servicios'))
+    expect(await screen.findByText('Listo: 7 factura(s) quedaron como servicio sin recepción.')).toBeTruthy()
+  })
+  it('211 · «No es de servicios» pregunta y guarda; el manager ve la lista SIN botones', async () => {
+    const { unmount } = render(<InvCruceFe rol="contador" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'No es de servicios' }))
+    expect(vi.mocked(window.confirm).mock.calls.at(-1)?.[0]).toMatch(/Sus facturas siguen esperando recepción, como cualquier compra/)
+    await waitFor(() => expect(srv.confirmarServicio).toHaveBeenCalledWith('local-a', '310100000905', false))
+    unmount()
+    H.conc = conc({ rol: 'manager' })
+    render(<InvCruceFe rol="manager" />)
+    expect(await screen.findByText(/Lo confirma el dueño o el contador/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Es de servicios' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'No es de servicios' })).toBeNull()
+  })
+  it('211 · estados nuevos: servicio sin recepción (por banco, sin aviso) y fotos con FE histórica / anteriores al corte', async () => {
+    H.conc = conc({
+      comprobantes: [fe({ id: 's1', estado: 'servicio_sin_recepcion', pago_via: 'banco', servicio: true }),
+                     fe({ id: 's2', consecutivo: '00000000000000000003', estado: 'servicio_por_confirmar', servicio: true })],
+      recepciones: [rec({ document_id: 'h1', estado: 'fe_historica', historicas_posibles: 1,
+                          historica: { id: 'x', emisor_nombre: 'Proveedor de prueba 9', fecha: '2026-10-28', consecutivo: '00000000000000000044', clave_fin: null, total: 7000, moneda: 'CRC' } }),
+                    rec({ document_id: 'h2', estado: 'fe_historica', historicas_posibles: 2 }),
+                    rec({ document_id: 'h3', estado: 'anterior_al_corte' })],
+    })
+    render(<InvCruceFe rol="owner" />)
+    expect((await screen.findAllByText('Servicio · sin recepción')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Servicio · por confirmar').length).toBeGreaterThan(0)
+    expect(screen.getByText('por banco (fuera de Caja)')).toBeTruthy()
+    expect(screen.getAllByText('Con FE histórica').length).toBe(2)
+    expect(screen.getByText(/Proveedor de prueba 9 · 2026-10-28 · fact 44/)).toBeTruthy()
+    expect(screen.getByText(/\(2 posibles\)/)).toBeTruthy()
+    expect(screen.getByText('Anterior al corte')).toBeTruthy()
+    expect(document.querySelector('[data-bloque="avisos"]')).toBeNull()   // ninguno de los estados nuevos es aviso
   })
   it('error de la base (42501): lo dice, sin inventar números', async () => {
     H.error = 'No tenés permiso para esto (o ese local no es tuyo).'

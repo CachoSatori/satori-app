@@ -17,7 +17,7 @@
   prácticamente vacía (§1.2). El personal de cocina y barra **no entra** a Inventario.
 - **Recomendación: Opción B (§11):** módulo propio **«Recetario»** con tablas nuevas `inv_receta*`. La ficha guarda
   **cantidades y texto, nunca plata**: el costo es una lectura aparte, solo para gerencia, que sale de «Líneas y costos».
-- **Fase 0 (esta semana):** una migración chica + importación de las fichas existentes + vista de línea (buscar,
+- **Fase 0 (no es esta semana; arranca cuando termine Líneas y costos, D2):** una migración chica + importación de las fichas existentes + vista de línea (buscar,
   filtrar, ficha, paso a paso, escalar, imprimir, lectura sin red). Edita gerencia. El personal propone cambios con
   aprobación en la Fase 1.
 - **Tres cosas que hay que saber antes de decidir:**
@@ -425,14 +425,14 @@ Todas **solo agregan** (ninguna reemplaza una función viva): no llevan guarda d
   210 **no está** en `supabase/migraciones-reservadas.json`.
 - Restricción dura: Branching rechaza una versión menor que la última aplicada en prod. **El número tiene que seguir el
   orden de entrada a prod**, no el orden en que se escribieron las specs.
-- **Propuesta (D9):** numerar por orden de entrada. Si la Fase 0 del Recetario se construye esta semana, entra antes:
+- **Propuesta (D9):** numerar por orden de entrada. Con la decisión D2 (sin apuro), la de Líneas y costos entra primero y la tabla queda así:
 
 | Orden previsto | Migración | Número |
 |---|---|---|
-| 1 | Recetario A (Fase 0) | **210** |
-| 2 | Líneas y costos v2, Fase 1 | **211** |
-| 3 | Recetario B (Fase 1) | 212 |
-| 4 | Recetario C (Fase 2; va después de la de Líneas y costos v2) | 213 |
+| 1 | Líneas y costos v2, Fase 1 (entra primero, D2) | la próxima libre (hoy 210) |
+| 2 | Recetario A (Fase 0) | la siguiente (hoy 211) |
+| 3 | Recetario B (Fase 1) | la siguiente |
+| 4 | Recetario C (Fase 2; va después de la de Líneas y costos v2) | la siguiente |
 
 - Si el dueño prefiere no mover la 210 de Líneas y costos: Recetario A = 211 y **no se mergea hasta que la 210 esté en
   prod** (la Fase 0 pasa a la semana que viene).
@@ -466,7 +466,7 @@ dejar el recetario actual donde está unos días más, no cargarlo dos veces.
 
 | Fase | Qué entra | Migración | Lo ve el personal | Cuándo |
 |---|---|---|---|---|
-| **0 · Destrabar cocina** | modelo base · importador (recetario actual) · módulo «Recetario»: lista, buscador, categorías, ficha, paso a paso, escalar, imprimir una receta, lectura sin red · gerencia edita y publica (versión nueva con nota) · historial de solo lectura · cuentas (D3) · guía SOP nueva | **A** (firma) + carga de datos a prod (firma) | sí → validación física del dueño en la tablet de cocina | esta semana |
+| **0 · Destrabar cocina** | modelo base · importador (recetario actual) · módulo «Recetario»: lista, buscador, categorías, ficha, paso a paso, escalar, imprimir una receta, lectura sin red · gerencia edita y publica (versión nueva con nota) · historial de solo lectura · cuentas (D3) · guía SOP nueva | **A** (firma) + carga de datos a prod (firma) | sí → validación física del dueño en la tablet de cocina | cuando termine Líneas y costos (D2) |
 | **1 · Que el personal edite** | permisos por persona · proponer, revisar, aprobar o rechazar · diff · variantes por local y aviso de cambio en la base · vigencia con fecha · fotos subidas por el personal · PDF por categoría y completo | **B** (firma) | sí | semana siguiente |
 | **2 · Costo y PoS** | insumo → producto por local · costo vivo por ficha · enlace con el código del PoS, margen y aviso · teórico contra venta · la pestaña «Recetas» de Inventario abre el Recetario | **C** (firma) | no (solo gerencia) | cuando el catálogo de productos tenga con qué ligar (después de Líneas y costos v2) |
 | **3 · Barra y salón** | recetario de cócteles y fichas técnicas 2027 · impresión tipo carta para barra · ficha de salón con alérgenos (D8) | sin esquema nuevo (carga de datos, firma) | sí | después de la 1; barra puede adelantarse si su planilla está lista |
@@ -548,3 +548,17 @@ videos · traducción de fichas · avisos por correo o push · carta digital par
 | La cuenta de estación la usa cualquiera | solo lee; no propone ni aprueba; no ve costos |
 | La Fase 0 se cruza con Líneas y costos v2 | no comparten tablas hasta la Fase 2; numeración por orden de entrada (D9) |
 | La planilla y la app divergen mientras conviven | importación idempotente que no pisa lo editado; una sola fuente por receta desde que se publica en la app |
+
+## Decisiones del dueño (30-nov-2026)
+
+- D1 · Módulo propio `/recetario` (opción B) · firmada por chat
+- D2 · Sin apuro: no hay Fase 0 esta semana; arranca cuando termine Líneas y costos · firmada por chat
+- D3 · Cuenta de estación por local, solo lectura, más cuentas personales para quien propone o aprueba · firmada por chat
+- D4 · La base la publica el owner; la variante del local, el jefe o manager de ese local · firmada por chat
+- D5 · El recetario de muestra entra como base de la marca; cada local activa o varía receta por receta · firmada por chat
+- D6 · Una receta el personal; categoría y completo, solo quien aprueba y gerencia (recomendación de la spec) · firmada por chat
+- D7 · Alérgenos importados «por confirmar» hasta revisión de un jefe · firmada por chat
+- D8 · Ficha de salón en la Fase 3 (recomendación de la spec) · firmada por chat
+- D9 · Numeración por orden de entrada a prod (igual que #405): la primera que llegue toma 210, la siguiente 211 · firmada por chat
+- D10 · Preparaciones de la casa sin ficha: sub-recetas «por completar» (recomendación de la spec) · firmada por chat
+- D11 · Carga de las fichas a staging primero y a prod con firma · firmada por chat

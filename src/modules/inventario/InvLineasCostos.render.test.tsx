@@ -164,6 +164,28 @@ describe('InvLineasCostos', () => {
       'producto', 'pA', 1, 10, 1000, null, null))
   })
 
+  it('ronda 3 · foto: el factor NUNCA arranca en 1; sale de la unidad (kg → g = 1000) y si no se conoce queda vacío y obligatorio', async () => {
+    const f = (doc: string, unidad: string, desc: string) => ({ location_id: 'local-a', document_id: doc, indice: 0, item: 0, estado: 'recibo_sin_fe',
+      proveedor: 'Proveedor de prueba 9', fecha: '2026-11-24', moneda: 'CRC', descripcion: desc, codigo: null, unidad, cantidad: 10, precio_unitario: 1000, total: 10000 })
+    H.cola = cola({ fotos: [f('dk', 'kg', 'Pescado suelto'), f('dc', 'caja', 'Producto A en caja')],
+      productos: [...cola().productos, { id: 'pG', location_id: 'local-a', nombre: 'Pescado', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }] })
+    render(<InvLineasCostos rol="owner" />)
+    for (const d of ['Pescado suelto', 'Producto A en caja']) fireEvent.change(await screen.findByLabelText(`Destino de la foto ${d}`), { target: { value: 'producto' } })
+    const tk = document.querySelector('[data-foto="dk|0|0"]') as HTMLElement
+    const tc = document.querySelector('[data-foto="dc|0|0"]') as HTMLElement
+    expect((within(tk).getByLabelText('Factor de la foto') as HTMLInputElement).value).toBe('')
+    fireEvent.change(screen.getByLabelText('Producto de la foto Pescado suelto'), { target: { value: 'pG' } })
+    expect((within(tk).getByLabelText('Factor de la foto') as HTMLInputElement).value).toBe('1000')
+    fireEvent.change(screen.getByLabelText('Producto de la foto Producto A en caja'), { target: { value: 'pA' } })
+    expect((within(tc).getByLabelText('Factor de la foto') as HTMLInputElement).value).toBe('')
+    expect((within(tc).getByText('Confirmar') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(tc).getByText('Confirmar'))
+    expect(api.confirmarFoto).not.toHaveBeenCalled()
+    fireEvent.change(within(tc).getByLabelText('Factor de la foto'), { target: { value: '24' } })
+    fireEvent.click(within(tc).getByText('Confirmar'))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'dc' }), 'producto', 'pA', 24, 10, 1000, null, null))
+  })
+
   it('factor a confirmar: «Corregir factor» reasocia la misma llave con el factor nuevo', async () => {
     H.cola = cola({ a_confirmar: [{ id: 'mv5', estado: 'a_confirmar', location_id: 'local-a', producto_id: 'pA', producto: 'Producto A', unidad: 'ud', fecha: '2026-11-27',
       proveedor_nombre: 'Proveedor de prueba 2', origen: 'fe', cantidad: 576, cantidad_original: 24, unidad_original: 'ud', factor: 24,

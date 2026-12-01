@@ -51,7 +51,16 @@ const UNIDAD_FE: Record<string, { propuesta: Unidad; factores: Partial<Record<Un
 }
 /** Unidades de servicio del catálogo de Hacienda: no son producto, van a una cuenta (sugerencia 7). */
 export const UNIDADES_SERVICIO = ['sp', 'spe', 'st', 'os', 'al', 'alc', 'cm', 'i', 'h', 'd'] as const
-const claveUnidad = (u: string | null | undefined) => normalizar(u) ?? ''
+// Cómo escribe la unidad la lectura de una FOTO (texto libre) → la clave del catálogo de Hacienda. Las de la FE ya vienen así.
+const ALIAS_UNIDAD: Record<string, string> = {
+  ud: 'unid', uds: 'unid', und: 'unid', unds: 'unid', unidad: 'unid', unidades: 'unid', u: 'unid',
+  kgs: 'kg', kilo: 'kg', kilos: 'kg', gr: 'g', grs: 'g', gramo: 'g', gramos: 'g',
+  lt: 'l', lts: 'l', litro: 'l', litros: 'l', mls: 'ml', galon: 'gal', galones: 'gal',
+}
+const claveUnidad = (u: string | null | undefined) => {
+  const k = normalizar(u) ?? ''
+  return ALIAS_UNIDAD[k] ?? k
+}
 export const esServicio = (unidadFe: string | null | undefined) => (UNIDADES_SERVICIO as readonly string[]).includes(claveUnidad(unidadFe))
 
 /** Unidad del producto nuevo según la del XML: Kg/g/Oz → g · L/mL → litro · Gal → galón · Unid → ud. Otra: null. */

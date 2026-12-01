@@ -25,6 +25,7 @@ import {
   type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat,
 } from '../../shared/fe/costos'
 import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
+import { factorUnidad } from '../../shared/fe/sugerencias'
 import InvPorFactura from './InvPorFactura'
 import { errorDeNumeros, numeroDe } from '../../shared/cuadrosNumericos'
 import { fi } from '../../shared/utils'
@@ -230,7 +231,8 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
 }) {
   const [destino, setDestino] = useState<'' | 'producto' | 'cuenta'>('')
   const [producto, setProducto] = useState('')
-  const [factor, setFactor] = useState('1')
+  // ronda 3: nunca «1» por defecto; sale de la unidad de la foto y la del producto (tabla §2.2), si no, vacío y obligatorio
+  const [factor, setFactor] = useState('')
   const [cantidad, setCantidad] = useState(f.cantidad !== null ? String(f.cantidad) : '')
   const [costo, setCosto] = useState(f.precio_unitario !== null ? String(f.precio_unitario) : '')
   const [tc, setTc] = useState('')
@@ -255,7 +257,11 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
         </select>
         {destino === 'producto' && (
           <>
-            <select aria-label={`Producto de la foto ${nombre}`} value={producto} onChange={e => setProducto(e.target.value)}>
+            <select aria-label={`Producto de la foto ${nombre}`} value={producto} onChange={e => {
+              setProducto(e.target.value)
+              const f0 = factorUnidad(f.unidad, productos.find(p => p.id === e.target.value)?.unidad)
+              setFactor(f0 !== null ? String(f0) : '')
+            }}>
               <option value="">Elegí el producto…</option>{productos.map(p => <option key={p.id} value={p.id}>{p.nombre} ({nUnidad(p.unidad)})</option>)}
             </select>
             <label>Cantidad <input aria-label="Cantidad de la foto" type="text" inputMode="decimal" size={5} value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>

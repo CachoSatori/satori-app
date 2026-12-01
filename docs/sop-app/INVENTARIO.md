@@ -9,7 +9,7 @@
 > Fila de Inventario, «🧮 Líneas y costos» **«1.250» y topes** (AUD-262, sin migración): verificada contra la rama `claude/aud262-numeros-costos` sobre `main` en `a02563f` (01/12/2026); `verificado_en_commit` = `a02563f` + ese PR (en borrador).
 > Fila de Inventario, servicios y clasificador (mig 211): verificada contra la rama `claude/mig211-servicios-clasificador` sobre `main` en `2c89048` (01/12/2026, ronda 2: «¿Es este el pago?» y fotos ↔ FE histórica 1 a 1); `verificado_en_commit` = `2c89048` + ese PR (en borrador).
 > Fila de Inventario, «🧮 Líneas y costos» **«Productos»** (corregir una asociación ya aceptada, sin migración): verificada contra la rama `claude/inv-productos-asociaciones` sobre `main` en `505f857` (01/12/2026); `verificado_en_commit` = `505f857` + ese PR (en borrador).
-> Fila de Inventario, «🧮 Líneas y costos» **factor desde la descripción y CABYS sin forzar** (sin migración): verificada contra la rama `claude/fe-factor-desde-descripcion` sobre `main` en `aea661b` (01/12/2026); `verificado_en_commit` = `aea661b` + ese PR (en borrador).
+> Fila de Inventario, «🧮 Líneas y costos» **factor desde la descripción y CABYS sin forzar** (sin migración): verificada contra la rama `claude/fe-factor-desde-descripcion` sobre `main` en `7899d61` (01/12/2026, ronda 3: empaque de un CABYS no alimentario «a confirmar»); `verificado_en_commit` = `9defb43` (código final de la ronda 3) + ese PR (en borrador).
 > **Borrador, validar en el local.** Describe el comportamiento esperado: qué ve y qué puede hacer cada rol
 > en la pantalla.
 

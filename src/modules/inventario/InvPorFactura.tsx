@@ -19,7 +19,8 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Propuesta } from '../../shared/fe/sugerencias'
-import { errorDeNumeros, numeroDe } from '../../shared/cuadrosNumericos'
+import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
+import PreguntaMiles from './PreguntaMiles'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : (u ?? ''))
@@ -370,6 +371,9 @@ function Editor({ r, p, productos, cuentas, onPropuesta }: {
 }) {
   const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
   const [factorTxt, setFactorTxt] = useState(p.tipo === 'producto' || p.tipo === 'nuevo' ? (p.factor !== null ? String(p.factor) : '') : '')
+  // AUD-262: «1.000» tecleado (la pestaña muestra «1 Kg = 1.000 g») no se lee como 1: el factor queda vacío (✏️, fuera de
+  // «Aceptar esta» y de «Aceptar las N») hasta elegir mil o uno. Lo que propone la app no pregunta (no pasa por onChange).
+  const [duda, setDuda] = useState<DudaMiles | null>(null)
   const destino = p.tipo === 'nada' ? '' : p.tipo
   const errFactor = (p.tipo === 'producto' || p.tipo === 'nuevo')
     ? errorDeNumeros([{ nombre: 'Factor', valor: factorTxt, mayorQue: 0, max: 100000, ejemplo: '1000' }]) : null
@@ -380,6 +384,7 @@ function Editor({ r, p, productos, cuentas, onPropuesta }: {
   const conFactor = (unidad: string, base: Propuesta) => {
     const { factor, leidoDelNombre } = factorPara(r, unidad)
     setFactorTxt(factor !== null ? String(factor) : '')
+    setDuda(null)
     return { ...base, factor, leidoDelNombre } as Propuesta
   }
   const nuevoBase = { nombre: '', unidad: '' as const, area: 'general', categoria: '', cuenta: '' }
@@ -431,8 +436,20 @@ function Editor({ r, p, productos, cuentas, onPropuesta }: {
       {(p.tipo === 'producto' || p.tipo === 'nuevo') && (
         <label>1 «{r.unidad ?? r.unidad_llave}» ={' '}
           <input aria-label={`Factor de la línea ${r.numero_linea}`} type="text" inputMode="decimal" size={7} value={factorTxt}
-            onChange={e => { setFactorTxt(e.target.value); onPropuesta({ ...p, factor: leerFactor(e.target.value), leidoDelNombre: false, origen: 'manual' }) }} />
+            onChange={e => {
+              const d = dudaDeMiles(e.target.value)
+              setFactorTxt(e.target.value); setDuda(d)
+              onPropuesta({ ...p, factor: d ? null : leerFactor(e.target.value), leidoDelNombre: false, origen: 'manual' })
+            }} />
         </label>
+      )}
+      {(p.tipo === 'producto' || p.tipo === 'nuevo') && duda && (
+        <div style={{ width: '100%' }}>
+          <PreguntaMiles nombre="Factor" d={duda} ocupado={false} onElegir={t => {
+            setFactorTxt(t); setDuda(null)
+            onPropuesta({ ...p, factor: leerFactor(t), leidoDelNombre: false, origen: 'manual' })
+          }} />
+        </div>
       )}
       {p.tipo === 'cuenta' && (
         <select aria-label={`Cuenta para ${nombre}`} value={p.cuenta} onChange={e => onPropuesta({ tipo: 'cuenta', cuenta: e.target.value, origen: 'manual' })}>

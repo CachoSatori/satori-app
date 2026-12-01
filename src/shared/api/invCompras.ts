@@ -88,6 +88,26 @@ export const avisoVisto = (movimiento: string) =>
 export const PAGINA_FACTURAS = 200
 export const MAX_PAGINAS = 5
 const TROZO = 40
+/** Filas por pedido a PostgREST (su tope por defecto es 1000): se pide de a esto hasta que vuelva menos. */
+export const FILAS_POR_PEDIDO = 1000
+export const MAX_PEDIDOS = 50
+
+type Pedido = PromiseLike<{ data: unknown[] | null; error: unknown }>
+/**
+ * Lee TODAS las filas de una consulta, de a FILAS_POR_PEDIDO (ronda 2, hallazgo 6: una factura de 30+ líneas con el
+ * histórico se cortaba sin aviso). `armar(desde, hasta)` arma la misma consulta con su `.range`. Error o tope → null.
+ */
+export async function leerTodo(armar: (desde: number, hasta: number) => Pedido): Promise<Record<string, unknown>[] | null> {
+  const filas: Record<string, unknown>[] = []
+  for (let i = 0; i < MAX_PEDIDOS; i += 1) {
+    const r = await armar(i * FILAS_POR_PEDIDO, (i + 1) * FILAS_POR_PEDIDO - 1)
+    if (r.error) return null
+    const d = (r.data ?? []) as Record<string, unknown>[]
+    filas.push(...d)
+    if (d.length < FILAS_POR_PEDIDO) return filas
+  }
+  return null   // más de MAX_PEDIDOS × FILAS_POR_PEDIDO: se avisa en vez de mostrar algo cortado
+}
 const n = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const t = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
 
@@ -115,15 +135,16 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
   const error = 'No se pudieron leer las facturas.'
   try {
     const [rp, rc] = await Promise.all([
-      sb.from('inv_linea_producto').select('location_id, proveedor, llave, codigo_comercial, cabys, unidad, producto_id, factor').eq('vigente', true),
-      sb.from('fe_linea_cuenta').select('location_id, proveedor, llave, cuenta_pl, creado_en').eq('vigente', true),
+      leerTodo((a, b) => sb.from('inv_linea_producto').select('location_id, proveedor, llave, codigo_comercial, cabys, unidad, producto_id, factor')
+        .eq('vigente', true).order('id').range(a, b)),
+      leerTodo((a, b) => sb.from('fe_linea_cuenta').select('location_id, proveedor, llave, cuenta_pl, creado_en').eq('vigente', true).order('id').range(a, b)),
     ])
-    if (rp.error || rc.error) return { ok: false, error }
-    const reglas: ReglaProducto[] = ((rp.data ?? []) as Record<string, unknown>[]).map(r => ({
+    if (!rp || !rc) return { ok: false, error }
+    const reglas: ReglaProducto[] = rp.map(r => ({
       location_id: String(r.location_id), proveedor: String(r.proveedor), llave: String(r.llave), codigo_comercial: t(r.codigo_comercial),
       cabys: t(r.cabys), unidad: String(r.unidad), producto_id: String(r.producto_id), factor: Number(r.factor),
     }))
-    const reglasCuenta: ReglaCuenta[] = ((rc.data ?? []) as Record<string, unknown>[]).map(r => ({
+    const reglasCuenta: ReglaCuenta[] = rc.map(r => ({
       location_id: String(r.location_id), proveedor: String(r.proveedor), llave: String(r.llave), cuenta_pl: String(r.cuenta_pl),
       creado_en: String(r.creado_en),
     }))
@@ -142,13 +163,13 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
         const trozo = ids.slice(i, i + TROZO)
         const [e, l] = await Promise.all([
           sb.from('fe_comprobantes').select('id, consecutivo, emisor_nombre, emisor_nombre_comercial, total_descuentos').in('id', trozo),
-          sb.from('fe_lineas').select('comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, unidad_comercial, '
+          leerTodo((a, b) => sb.from('fe_lineas').select('comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, unidad_comercial, '
             + 'precio_unitario, monto_total, descuento, subtotal, impuesto_tarifa, impuesto_monto, total_linea')
-            .in('comprobante_id', trozo).order('comprobante_id').order('numero_linea'),
+            .in('comprobante_id', trozo).order('comprobante_id').order('numero_linea').range(a, b) as unknown as Pedido),
         ])
-        if (e.error || l.error) return { ok: false, error }
+        if (e.error || !l) return { ok: false, error: 'No se pudieron leer todas las líneas de las facturas: no se muestra una factura incompleta.' }
         for (const x of (e.data ?? []) as Record<string, unknown>[]) extra.set(String(x.id), x)
-        for (const x of (l.data ?? []) as unknown as Record<string, unknown>[]) {
+        for (const x of l) {
           lineas.push({
             comprobante_id: String(x.comprobante_id), numero_linea: Number(x.numero_linea), cabys: t(x.cabys), codigo_comercial: t(x.codigo_comercial),
             detalle: t(x.detalle), cantidad: n(x.cantidad), unidad: t(x.unidad), unidad_comercial: t(x.unidad_comercial),

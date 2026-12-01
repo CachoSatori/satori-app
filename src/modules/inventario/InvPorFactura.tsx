@@ -17,7 +17,7 @@ import {
   AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, guardaFactor, UNIDAD_TEXTO, UNIDADES,
   type CuentaPl, type GrupoCola, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
-import { aceptarEnFila, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
+import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Propuesta } from '../../shared/fe/sugerencias'
 import { errorDeNumeros, numeroDe } from '../../shared/cuadrosNumericos'
 
@@ -164,28 +164,39 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   const propuestaDe = useCallback((g: string): Propuesta => cambios[g] ?? sugeridas.get(g) ?? { tipo: 'nada' }, [cambios, sugeridas])
   const prodPorId = useMemo(() => new Map(productos.map(p => [p.id, p])), [productos])
 
-  // lo que se manda: los grupos pendientes con propuesta completa, en el orden de la factura (uno por grupo)
+  // ronda 2: dos productos NUEVOS con el mismo nombre y distinta unidad no se aceptan: quedan ✏️ hasta decidir
+  const conflictos = conflictosNuevos(f.renglones.filter(r => r.pendiente).map(r => ({ r, p: propuestaDe(r.grupo) }))
+    .flatMap(({ r, p }) => (p.tipo === 'nuevo' && p.nuevo.unidad ? [{ grupo: r.grupo, local: r.location_id, nombre: p.nuevo.nombre, unidad: p.nuevo.unidad }] : [])))
+  const itemDe = (r: RenglonFe): ItemAceptar | null => {
+    const p = propuestaDe(r.grupo)
+    if (!r.pendiente || conflictos.has(r.grupo) || !propuestaCompleta(p)) return null
+    const linea = { local: r.location_id, proveedor: r.proveedor, codigo: r.codigo, cabys: r.cabys, detalle: r.detalle, unidad: r.unidad_llave }
+    if (p.tipo === 'producto') return { grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'producto', producto_id: p.producto_id, factor: p.factor as number } }
+    if (p.tipo === 'nuevo') return { grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'nuevo', nuevo: p.nuevo, factor: p.factor as number } }
+    if (p.tipo === 'cuenta') return { grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'cuenta', cuenta: p.cuenta } }
+    return null
+  }
+  const soloUno = (g: string) => { const p = propuestaDe(g); return p.tipo === 'producto' && !!p.soloUnoPorUno }
+  // lo que se manda en bloque: los grupos pendientes completos, sin conflicto y sin «solo uno por uno», en el orden de la factura
   const aAceptar: ItemAceptar[] = []
   const vistos = new Set<string>()
   for (const r of f.renglones) {
     if (!r.pendiente || vistos.has(r.grupo)) continue
     vistos.add(r.grupo)
-    const p = propuestaDe(r.grupo)
-    if (!propuestaCompleta(p)) continue
-    const linea = { local: r.location_id, proveedor: r.proveedor, codigo: r.codigo, cabys: r.cabys, detalle: r.detalle, unidad: r.unidad_llave }
-    if (p.tipo === 'producto') aAceptar.push({ grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'producto', producto_id: p.producto_id, factor: p.factor as number } })
-    else if (p.tipo === 'nuevo') aAceptar.push({ grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'nuevo', nuevo: p.nuevo, factor: p.factor as number } })
-    else if (p.tipo === 'cuenta') aAceptar.push({ grupo: r.grupo, numero_linea: r.numero_linea, linea, decision: { tipo: 'cuenta', cuenta: p.cuenta } })
+    const it = itemDe(r)
+    if (it && !soloUno(r.grupo)) aAceptar.push(it)
   }
 
-  async function aceptar() {
+  async function aceptar(items: ItemAceptar[]) {
     setOcupado(true); setAviso(null)
-    const r = await aceptarEnFila(aAceptar, { crearProducto, resolverLinea })
+    const r = await aceptarEnFila(items, { crearProducto, resolverLinea })
     setOcupado(false)
     setAviso(r.frenoEn
       ? `Se frenó en la línea ${r.frenoEn.numero_linea}: ${r.frenoEn.error}${r.hechas ? ` Las ${r.hechas} anteriores quedaron guardadas.` : ''}`
       : `Listo: ${r.hechas} asociada(s). Las facturas siguientes del mismo proveedor entran solas.`)
-    if (r.hechas > 0) onHecho()
+    // si se creó un producto y después se frenó, el reintento tiene que ver el catálogo nuevo (si no, choca con el nombre)
+    if (r.creados > 0 && r.frenoEn) setCambios(c => Object.fromEntries(Object.entries(c).filter(([, p]) => p.tipo !== 'nuevo')))
+    if (r.hechas > 0 || r.creados > 0) onHecho()
   }
 
   const verFactura = !angosto || pestana === 'factura'
@@ -214,6 +225,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
               <LineaCard key={r.numero_linea} r={r} f={f} p={r.pendiente ? propuestaDe(r.grupo) : null} datos={datos} prodPorId={prodPorId}
                 productos={productos.filter(p => p.location_id === r.location_id)} cuentas={cuentas} ultimoDe={ultimoDe}
                 resaltada={resaltada === r.numero_linea} editando={editando === r.grupo && r.pendiente}
+                conflicto={conflictos.has(r.grupo)} soloUno={r.pendiente && soloUno(r.grupo)}
+                onAceptarEsta={(() => { const it = itemDe(r); return it && !ocupado ? () => void aceptar([it]) : null })()}
                 onTocar={() => setResaltada(r.numero_linea)}
                 onCambiar={() => setEditando(editando === r.grupo ? null : r.grupo)}
                 onPropuesta={p => setCambios(c => ({ ...c, [r.grupo]: p }))} />
@@ -222,7 +235,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
         )}
       </div>
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-        <button className="tips-btn" disabled={ocupado || aAceptar.length === 0} onClick={() => void aceptar()}>
+        <button className="tips-btn" disabled={ocupado || aAceptar.length === 0} onClick={() => void aceptar(aAceptar)}>
           {ocupado ? 'Guardando…' : `Aceptar las ${aAceptar.length} sugeridas`}
         </button>
         <button className="tips-btn-ghost" disabled={ocupado} onClick={onSiguiente}>Siguiente factura</button>
@@ -274,11 +287,16 @@ interface PropsLinea {
   ultimoDe: Map<string, number | null>
   resaltada: boolean
   editando: boolean
+  /** otra línea propone un producto nuevo con el mismo nombre y otra unidad */
+  conflicto: boolean
+  /** 💡 que no entra en bloque (CABYS con nombre muy distinto): se acepta acá */
+  soloUno: boolean
+  onAceptarEsta: (() => void) | null
   onTocar: () => void
   onCambiar: () => void
   onPropuesta: (p: Propuesta) => void
 }
-function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, onTocar, onCambiar, onPropuesta }: PropsLinea) {
+function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, conflicto, soloUno, onAceptarEsta, onTocar, onCambiar, onPropuesta }: PropsLinea) {
   const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
   const cuentaTxt = (id: string) => cuentas.find(c => c.id === id)?.nombre ?? id
   let estado: 'aprendida' | 'sugerida' | 'falta'
@@ -290,8 +308,12 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
     texto = rp ? <>ya aprendida → {prodPorId.get(rp.producto_id)?.nombre ?? 'producto'} (× {num(rp.factor, 6)})</>
       : rc ? <>ya aprendida → cuenta {cuentaTxt(rc.cuenta_pl)}</> : <>ya aprendida</>
   } else {
-    estado = propuestaCompleta(p) ? 'sugerida' : 'falta'
-    texto = <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
+    estado = propuestaCompleta(p) && !conflicto ? 'sugerida' : 'falta'
+    texto = <>
+      <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
+      {conflicto && <div data-bloque="conflicto">Otra línea de esta factura propone un producto nuevo con el mismo nombre y otra unidad: elegí con «Cambiar» (otro nombre o el producto).</div>}
+      {soloUno && <div data-bloque="solo-uno">Mismo CABYS pero el nombre no se parece: revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>}
+    </>
   }
   const icono = estado === 'aprendida' ? '✓' : estado === 'sugerida' ? '💡' : '✏️'
   return (
@@ -300,7 +322,10 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
                outline: resaltada ? '2px solid var(--c-oro)' : undefined, opacity: estado === 'aprendida' ? 0.75 : 1 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
         <span style={ENVUELVE}><span aria-label={estado}>{icono}</span> <strong>{r.numero_linea}. {nombre}</strong></span>
-        {p && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onCambiar() }}>{editando ? 'Listo' : 'Cambiar'}</button>}
+        <span style={{ display: 'flex', gap: '0.3rem' }}>
+          {p && onAceptarEsta && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onAceptarEsta() }}>Aceptar esta</button>}
+          {p && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onCambiar() }}>{editando ? 'Listo' : 'Cambiar'}</button>}
+        </span>
       </div>
       <div style={{ color: estado === 'falta' ? 'var(--c-laca)' : 'var(--c-gris)' }}>{texto}</div>
       {editando && p && (

@@ -7,7 +7,8 @@
  *  · `factorUnidad` / `unidadPropuesta`: la tabla de §2.2 desde `UnidadMedida` del XML. Un par sin fila da null (se pide):
  *    NUNCA «1» por defecto (arregla «1 kg = 1 gramos»). D3: «Unid» → «ud» con factor 1.
  *  · `tamanoDelNombre`: «750 ml», «1 kg» escrito en el detalle, solo para un producto en g o litro (marcado «leído del nombre»).
- *  · `limpiarNombre` y `similitud`: el nombre propuesto y la similitud por palabras contra el catálogo (sugerencia 5).
+ *  · `limpiarNombre`, `coincideNombre` y `similitud`: el nombre propuesto, la coincidencia por nombre (sugerencia 5) y la
+ *    similitud que deja a un CABYS de nombre muy distinto fuera del «Aceptar» en bloque (ronda 2).
  *  · `sugerirLinea`: la cascada de §2.1 que corre en el cliente: misma llave con otra unidad (por código) → servicio a
  *    cuenta → mismo CABYS → nombre parecido / igual → producto nuevo ya llenado. Cada propuesta dice de dónde sale.
  * La base sigue siendo la autoridad: nada de acá escribe. Lo aceptado va por `inv_producto_crear` e `inv_linea_resolver`.
@@ -94,11 +95,14 @@ export function limpiarNombre(detalle: string | null): string {
   return s ? s[0].toUpperCase() + s.slice(1) : ''
 }
 const VACIAS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'en', 'y', 'x', 'para', 'por', 'sin', 'al'])
+/** Palabras de medida o presentación («kg», «750ml», «und»): no dicen QUÉ es el producto. */
+const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|mls?|lts?|l|cc|oz|gal|unid|unds?|uds?|und)$/
 const raiz = (w: string) => (w.length > 4 && w.endsWith('es') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
 export function palabras(s: string | null): Set<string> {
-  return new Set((normalizar(s) ?? '').split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !VACIAS.has(w) && !/^\d+$/.test(w)).map(raiz))
+  return new Set((normalizar(s) ?? '').split(/[^a-z0-9]+/)
+    .filter(w => w.length >= 2 && !VACIAS.has(w) && !/^\d+$/.test(w) && !MEDIDA.test(w)).map(raiz))
 }
-/** Coeficiente de Dice sobre las palabras (orden, acentos, mayúsculas y plural no importan). 0 a 1. */
+/** Coeficiente de Dice sobre las palabras (orden, acentos, mayúsculas, plural y medidas no importan). 0 a 1. */
 export function similitud(a: string | null, b: string | null): number {
   const A = palabras(a)
   const B = palabras(b)
@@ -107,7 +111,21 @@ export function similitud(a: string | null, b: string | null): number {
   for (const w of A) if (B.has(w)) comunes += 1
   return (2 * comunes) / (A.size + B.size)
 }
-export const UMBRAL_NOMBRE = 0.6
+/** Cobertura mínima del detalle por el nombre del producto (ronda 2: «LECHE DE COCO» no es «Leche»). */
+export const COBERTURA_DETALLE = 2 / 3
+/**
+ * Sugerencia 5, por nombre: TODAS las palabras del producto del catálogo están en el detalle, y cubren al menos 2/3 de
+ * las palabras del detalle. «Limones mandarina» → «Limón mandarina» sí; «Leche de coco» → «Leche» no (cubre 1 de 2).
+ */
+export function coincideNombre(detalle: string | null, nombreProducto: string | null): boolean {
+  const D = palabras(detalle)
+  const P = palabras(nombreProducto)
+  if (!P.size || !D.size) return false
+  for (const w of P) if (!D.has(w)) return false
+  return P.size / D.size >= COBERTURA_DETALLE
+}
+/** Por CABYS con un nombre muy distinto («Costilla de cerdo» → «Lomo de res»): se sugiere, pero no entra en bloque. */
+export const UMBRAL_CABYS_BLOQUE = 0.5
 
 // ── La cascada (§2.1) ──────────────────────────────────────────────────────────────────────────────────────────────
 /** Una regla vigente de `inv_linea_producto` (la lee la pantalla por RLS). */
@@ -142,7 +160,8 @@ export const ORIGEN_TEXTO: Record<Origen, string> = {
 }
 export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: string; categoria: string; cuenta: string }
 export type Propuesta =
-  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean }
+  /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean }
   | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean }
   | { tipo: 'cuenta'; cuenta: string; origen: Origen }
   | { tipo: 'nada' }
@@ -220,13 +239,16 @@ export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
   const cab = recortar(l.cabys)
   if (cab) {
     const p = unico(reglasLocal.filter(r => recortar(r.cabys) === cab).map(r => r.producto_id))
-    if (p) return aProducto(l, p, 'cabys')
+    if (p) {
+      const prop = aProducto(l, p, 'cabys')
+      return similitud(l.detalle, p.nombre) >= UMBRAL_CABYS_BLOQUE || prop.tipo !== 'producto' ? prop : { ...prop, soloUnoPorUno: true }
+    }
   }
-  // 5 · nombre: igual (normalizado) o un único candidato parecido sobre el umbral
+  // 5 · nombre: igual (normalizado) o un único candidato que coincide (todas sus palabras, cubriendo 2/3 del detalle)
   const nombre = limpiarNombre(l.detalle)
   const igual = propios.filter(p => normalizar(p.nombre) === normalizar(nombre))
   if (igual.length === 1) return aProducto(l, igual[0], 'nombre')
-  const sobre = propios.filter(p => similitud(l.detalle, p.nombre) >= UMBRAL_NOMBRE)
+  const sobre = propios.filter(p => coincideNombre(l.detalle, p.nombre))
   if (sobre.length === 1) return aProducto(l, sobre[0], 'nombre')
   // 6 · producto nuevo ya llenado
   const nuevo = nuevoDesdeLinea(l, ctx)

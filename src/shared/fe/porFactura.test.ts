@@ -1,7 +1,7 @@
 // «🧮 Líneas y costos» v2, Fase 0 — armar las facturas con algo pendiente y «Aceptar las N sugeridas» en fila
 // (SPEC-lineas-y-costos-v2 §3.1, §2.4 y §8). Datos ficticios.
 import { describe, expect, it, vi } from 'vitest'
-import { aceptarEnFila, armarFacturas, claveGrupo, type CabeceraFe, type FilaLinea, type ItemAceptar } from './porFactura'
+import { aceptarEnFila, armarFacturas, claveGrupo, conflictosNuevos, fotosDeCostos, type CabeceraFe, type FilaLinea, type ItemAceptar } from './porFactura'
 
 const cab = (o: Partial<CabeceraFe> & { id: string }): CabeceraFe => ({
   location_id: 'local-a', clave: `clave-${o.id}`, tipo: 'factura', fecha: '2026-11-30', proveedor: '999000000001', emisor_nombre: 'Proveedor de prueba 1',
@@ -58,7 +58,7 @@ describe('aceptarEnFila — manda exactamente la lista, en fila, y se frena en e
   it('una llamada por grupo; el producto nuevo con el mismo nombre se crea UNA vez y se reusa', async () => {
     const d = deps()
     const r = await aceptarEnFila(items, d)
-    expect(r).toEqual({ hechas: 4, frenoEn: null })
+    expect(r).toEqual({ hechas: 4, creados: 1, frenoEn: null })
     expect(d.crearProducto).toHaveBeenCalledTimes(1)
     expect(d.crearProducto).toHaveBeenCalledWith({ local: 'local-a', nombre: 'Salmón fresco', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta: 'alimentos' })
     expect(d.resolverLinea.mock.calls).toEqual([
@@ -73,7 +73,7 @@ describe('aceptarEnFila — manda exactamente la lista, en fila, y se frena en e
     d.resolverLinea.mockImplementationOnce(async () => ({ ok: true as const, data: { resultado: 'asociada' } }))
       .mockImplementationOnce(async () => ({ ok: false as const, error: 'No tenés permiso para esto (o ese local no es tuyo).' }) as never)
     const r = await aceptarEnFila(items, d)
-    expect(r).toEqual({ hechas: 1, frenoEn: { numero_linea: 3, error: 'No tenés permiso para esto (o ese local no es tuyo).' } })
+    expect(r).toEqual({ hechas: 1, creados: 1, frenoEn: { numero_linea: 3, error: 'No tenés permiso para esto (o ese local no es tuyo).' } })
     expect(d.resolverLinea).toHaveBeenCalledTimes(2)
   })
   it('si crear el producto falla, no se asocia esa línea ni las siguientes', async () => {
@@ -85,7 +85,47 @@ describe('aceptarEnFila — manda exactamente la lista, en fila, y se frena en e
   })
   it('lista vacía: no llama a nada', async () => {
     const d = deps()
-    expect(await aceptarEnFila([], d)).toEqual({ hechas: 0, frenoEn: null })
+    expect(await aceptarEnFila([], d)).toEqual({ hechas: 0, creados: 0, frenoEn: null })
     expect(d.resolverLinea).not.toHaveBeenCalled()
+  })
+})
+
+describe('ronda 2 · mismo nombre nuevo con otra unidad («Tomate» por Kg y por Unid)', () => {
+  const L = (codigo: string, unidad: string) => ({ local: 'local-a', proveedor: '999000000001', codigo, cabys: null, detalle: 'Tomate', unidad })
+  const base = { nombre: 'Tomate', area: 'cocina', categoria: 'alimentos', cuenta: 'alimentos' }
+  it('conflictosNuevos marca los dos grupos (mismo nombre normalizado, distinta unidad); con la misma unidad, ninguno', () => {
+    expect(conflictosNuevos([{ grupo: 'g1', local: 'local-a', nombre: 'Tomate', unidad: 'g' },
+                             { grupo: 'g2', local: 'local-a', nombre: ' TOMATE ', unidad: 'ud' },
+                             { grupo: 'g3', local: 'local-a', nombre: 'Cebolla', unidad: 'g' }])).toEqual(new Set(['g1', 'g2']))
+    expect(conflictosNuevos([{ grupo: 'g1', local: 'local-a', nombre: 'Tomate', unidad: 'g' },
+                             { grupo: 'g2', local: 'local-a', nombre: 'tomate', unidad: 'g' }]).size).toBe(0)
+  })
+  it('aceptarEnFila: el segundo «Tomate» con otra unidad NO reusa el producto (nunca 1 Unid = 1 g): se frena', async () => {
+    const d = {
+      crearProducto: vi.fn(async () => ({ ok: true as const, data: { id: 'pT' } })),
+      resolverLinea: vi.fn(async () => ({ ok: true as const, data: { resultado: 'asociada' } })),
+    }
+    const r = await aceptarEnFila([
+      { grupo: 'g1', numero_linea: 1, linea: L('T1', 'kg'), decision: { tipo: 'nuevo', nuevo: { ...base, unidad: 'g' }, factor: 1000 } },
+      { grupo: 'g2', numero_linea: 2, linea: L('T2', 'unid'), decision: { tipo: 'nuevo', nuevo: { ...base, unidad: 'ud' }, factor: 1 } },
+    ], d)
+    expect(r.hechas).toBe(1)
+    expect(r.frenoEn?.numero_linea).toBe(2)
+    expect(r.frenoEn?.error).toMatch(/ya se creó en esta tanda con otra unidad/)
+    expect(d.resolverLinea.mock.calls).toEqual([[L('T1', 'kg'), 'producto', 'pT', 1000, null]])
+  })
+})
+
+describe('ronda 2 · fotos en costos (D4/D5): solo «recibo sin FE», últimos 45 días', () => {
+  const foto = (estado: string, fecha: string | null) => ({ estado, fecha })
+  it('las «falta FE» no se ofrecen (solo se cuentan); 44 días adentro, 45 afuera; sin fecha → anteriores', () => {
+    const r = fotosDeCostos([foto('recibo_sin_fe', '2026-11-30'), foto('recibo_sin_fe', '2026-10-17'), foto('recibo_sin_fe', '2026-10-16'),
+                             foto('recibo_sin_fe', null), foto('falta_fe_vencida', '2026-11-29'), foto('falta_fe', '2026-11-29')], '2026-11-30')
+    expect(r.recientes.map(f => f.fecha)).toEqual(['2026-11-30', '2026-10-17'])
+    expect(r.anteriores.map(f => f.fecha)).toEqual(['2026-10-16', null])
+    expect(r.esperanFe).toBe(2)
+  })
+  it('sin «hoy» de la base, nada pasa como reciente (no se adivina la fecha)', () => {
+    expect(fotosDeCostos([foto('recibo_sin_fe', '2026-11-30')], null).recientes).toEqual([])
   })
 })

@@ -95,16 +95,38 @@ export interface Deps {
   crearProducto: (p: { local: string; nombre: string; unidad: string; area: string; categoria: string; cuenta: string }) => Promise<Res>
   resolverLinea: (l: LlaveResolver, destino: 'producto' | 'cuenta', producto: string | null, factor: number | null, cuenta: string | null) => Promise<Res>
 }
-export interface ResultadoFila { hechas: number; frenoEn: { numero_linea: number; error: string } | null }
+export interface ResultadoFila {
+  hechas: number
+  /** productos creados en esta corrida (aunque después se frene): la pantalla relee el catálogo antes de reintentar */
+  creados: number
+  frenoEn: { numero_linea: number; error: string } | null
+}
+
+/**
+ * Ronda 2 (hallazgo 1 del verificador): dos grupos que proponen un producto NUEVO con el mismo nombre (normalizado, por
+ * local) y distinta unidad no se pueden aceptar juntos («Tomate» por Kg en g y «Tomate» por Unid en ud daría 1 Unid =
+ * 1 g, y la base no deja dos productos con el mismo nombre). Devuelve los grupos en conflicto: quedan ✏️ hasta decidir.
+ */
+export function conflictosNuevos(propuestas: readonly { grupo: string; local: string; nombre: string; unidad: string }[]): Set<string> {
+  const unidades = new Map<string, Set<string>>()
+  for (const p of propuestas) {
+    const k = JSON.stringify([p.local, normalizar(p.nombre)])
+    unidades.set(k, (unidades.get(k) ?? new Set()).add(p.unidad))
+  }
+  return new Set(propuestas.filter(p => (unidades.get(JSON.stringify([p.local, normalizar(p.nombre)]))?.size ?? 0) > 1).map(p => p.grupo))
+}
 
 /**
  * Una llamada por grupo (los renglones iguales comparten la decisión: la base los resuelve todos juntos). Un producto
- * nuevo con el mismo nombre (normalizado, por local) se crea una sola vez y se reusa. Se frena en el primer error.
+ * nuevo con el mismo nombre (normalizado, por local) Y LA MISMA UNIDAD se crea una sola vez y se reusa; con otra unidad
+ * se frena (nunca asocia una línea a un producto de otra unidad con su propio factor). Se frena en el primer error.
  */
 export async function aceptarEnFila(items: readonly ItemAceptar[], deps: Deps): Promise<ResultadoFila> {
   const hechos = new Set<string>()
-  const creados = new Map<string, string>()
+  // nombre (normalizado, por local) → { unidad, id }: se reusa SOLO con la misma unidad; con otra, se frena
+  const creados = new Map<string, { unidad: string; id: string }>()
   let hechas = 0
+  let nCreados = 0
   for (const it of items) {
     if (hechos.has(it.grupo)) continue
     const d = it.decision
@@ -115,21 +137,49 @@ export async function aceptarEnFila(items: readonly ItemAceptar[], deps: Deps): 
       let id = d.tipo === 'producto' ? d.producto_id : null
       if (d.tipo === 'nuevo') {
         const k = JSON.stringify([it.linea.local, normalizar(d.nuevo.nombre)])
-        id = creados.get(k) ?? null
+        const ya = creados.get(k)
+        if (ya && ya.unidad !== d.nuevo.unidad) {
+          return { hechas, creados: nCreados, frenoEn: { numero_linea: it.numero_linea,
+            error: `«${d.nuevo.nombre.trim()}» ya se creó en esta tanda con otra unidad: elegí otro nombre o el producto a mano.` } }
+        }
+        id = ya?.id ?? null
         if (!id) {
           const c = await deps.crearProducto({ local: it.linea.local, nombre: d.nuevo.nombre.trim(), unidad: d.nuevo.unidad,
                                                area: d.nuevo.area, categoria: d.nuevo.categoria, cuenta: d.nuevo.cuenta })
-          if (!c.ok) return { hechas, frenoEn: { numero_linea: it.numero_linea, error: c.error } }
+          if (!c.ok) return { hechas, creados: nCreados, frenoEn: { numero_linea: it.numero_linea, error: c.error } }
           id = typeof c.data.id === 'string' && c.data.id ? c.data.id : null
-          if (!id) return { hechas, frenoEn: { numero_linea: it.numero_linea, error: 'La base no devolvió el producto creado.' } }
-          creados.set(k, id)
+          if (!id) return { hechas, creados: nCreados, frenoEn: { numero_linea: it.numero_linea, error: 'La base no devolvió el producto creado.' } }
+          nCreados += 1
+          creados.set(k, { unidad: d.nuevo.unidad, id })
         }
       }
       r = await deps.resolverLinea(it.linea, 'producto', id, d.factor, null)
     }
-    if (!r.ok) return { hechas, frenoEn: { numero_linea: it.numero_linea, error: r.error } }
+    if (!r.ok) return { hechas, creados: nCreados, frenoEn: { numero_linea: it.numero_linea, error: r.error } }
     hechos.add(it.grupo)
     hechas += 1
   }
-  return { hechas, frenoEn: null }
+  return { hechas, creados: nCreados, frenoEn: null }
+}
+
+// ── Fotos en costos (D4/D5, ronda 2) ───────────────────────────────────────────────────────────────────────────────
+export const DIAS_FOTOS = 45
+const diasAntes = (fecha: string, hoy: string) => Math.round((Date.parse(`${hoy}T00:00:00Z`) - Date.parse(`${fecha}T00:00:00Z`)) / 86400000)
+/**
+ * Lo que `inv_cola` (con la 209) ofrece en `fotos`, filtrado en el cliente: SOLO «recibo sin FE» (proveedor marcado que
+ * no emite FE). `recientes` = de los últimos 45 días (hoy CR de la base incluido); `anteriores` = más viejas o sin fecha
+ * legible (detrás de «Ver anteriores»). Las «falta FE» no se confirman acá (`esperanFe` solo las cuenta).
+ */
+export function fotosDeCostos<T extends { estado: string; fecha: string | null }>(fotos: readonly T[], hoy: string | null) {
+  const recientes: T[] = []
+  const anteriores: T[] = []
+  let esperanFe = 0
+  for (const f of fotos) {
+    if (f.estado !== 'recibo_sin_fe') { esperanFe += 1; continue }
+    const fecha = f.fecha && /^\d{4}-\d{2}-\d{2}/.test(f.fecha) ? f.fecha.slice(0, 10) : null
+    const d = fecha && hoy ? diasAntes(fecha, hoy) : null
+    if (d !== null && Number.isFinite(d) && d < DIAS_FOTOS) recientes.push(f)
+    else anteriores.push(f)
+  }
+  return { recientes, anteriores, esperanFe }
 }

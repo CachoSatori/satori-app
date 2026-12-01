@@ -8,26 +8,29 @@
  *  · v2 Fase 0 (SPEC-lineas-y-costos-v2, D1–D5 del 30-nov): las líneas sin asociar se ven POR FACTURA, con el
  *    comprobante dibujado al lado, la sugerencia ya puesta y «Aceptar las N sugeridas» (InvPorFactura). Una decisión
  *    sigue resolviendo todas las líneas iguales (proveedor + código + unidad), también las pasadas.
- *  · Compras leídas de foto: la tarjeta queda OCULTA hasta la 209 (D5): las viejas toman el costo de su FE.
+ *  · Compras leídas de foto (D4/D5; la 209 ya está en main): solo las de proveedores que NO emiten FE («recibo sin FE»),
+ *    de los últimos 45 días (lo anterior detrás de «Ver anteriores»). Las «falta FE» no se ofrecen: su costo sale de la FE.
  *  · Catálogo con costo: referencia = promedio de 90 días sin IVA, el último al lado; «sin precio» se marca (nunca ₡0).
  *    Owner y contador pueden cargar un costo a mano.
  * Nada de esta pantalla toca la Caja, la Bandeja ni las facturas.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activarProducto, avisoVisto, confirmarMovimiento, costoManual, descartarMovimiento, getAvisosPrecio, getCola, getCostos,
+  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, getAvisosPrecio, getCola, getCostos,
   resolverLinea, sincronizarCompras,
 } from '../../shared/api/invCompras'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
   CATEGORIA_TEXTO, costoTexto, textoAvisoProveedor, UNIDAD_TEXTO,
-  type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto,
+  type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat,
 } from '../../shared/fe/costos'
+import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
 import InvPorFactura from './InvPorFactura'
 import { errorDeNumeros, numeroDe } from '../../shared/cuadrosNumericos'
 import { fi } from '../../shared/utils'
 
 const COSTO_A_MANO = ['owner', 'contador']
+
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const FUENTE: Record<string, string> = { promedio_90: 'promedio 90 d', ultimo: 'último (sin compras en 90 d)', manual: 'a mano' }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as keyof typeof UNIDAD_TEXTO] : (u ?? ''))
@@ -42,6 +45,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
+  const [verAnteriores, setVerAnteriores] = useState(false)
 
   const leer = useCallback(async (sincronizar: boolean) => {
     // aplicar lo aprendido a las facturas que llegaron (idempotente); si falla, igual se lee lo que hay
@@ -83,6 +87,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
 
   const multilocal = new Set([...costos.map(p => p.location_id), ...cola.grupos.map(g => g.location_id), ...cola.productos.map(p => p.location_id)]).size > 1
   const sinPrecio = costos.filter(p => p.activo && p.sin_precio)
+  const fotos = fotosDeCostos(cola.fotos, cola.hoy)
   const local = (id: string) => (multilocal ? ` · ${locNombre.get(id) ?? id}` : '')
 
   return (
@@ -139,10 +144,25 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         </p>
       )}
 
-      {/* ── Fotos: ocultas hasta la 209 (D5, 30-nov) ── */}
-      {cola.fotos.length > 0 && (
-        <p data-bloque="fotos-ocultas" style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
-          Las compras viejas toman el costo de su factura electrónica.
+      {/* ── Fotos (D4/D5, ronda 2: la 209 ya está): solo «recibo sin FE», últimos 45 días; lo anterior detrás de «Ver anteriores» ── */}
+      {(fotos.recientes.length > 0 || fotos.anteriores.length > 0) && (
+        <>
+          <div className="vt-sl">Compras sin factura electrónica (proveedores que no emiten FE): confirmá cada línea</div>
+          {[...fotos.recientes, ...(verAnteriores ? fotos.anteriores : [])].map(f => (
+            <FotoCard key={JSON.stringify([f.document_id, f.indice, f.item])} f={f} local={local(f.location_id)}
+              productos={cola.productos.filter(p => p.location_id === f.location_id)} cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
+          ))}
+          {fotos.anteriores.length > 0 && (
+            <button className="tips-btn-ghost" onClick={() => setVerAnteriores(v => !v)}>
+              {verAnteriores ? 'Ocultar anteriores' : `Ver anteriores (${fotos.anteriores.length}, de más de ${DIAS_FOTOS} días o sin fecha)`}
+            </button>
+          )}
+        </>
+      )}
+      {fotos.esperanFe > 0 && (
+        <p data-bloque="fotos-esperan-fe" style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
+          {fotos.esperanFe} línea(s) de fotos esperan la factura electrónica del proveedor: no se confirman acá; el costo sale de esa
+          factura cuando llega. Si el proveedor no emite FE, marcalo así en la ficha de «🔗 Cruce de compras» y sus compras pasan a esta lista.
         </p>
       )}
 
@@ -198,6 +218,62 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
             }}>Corregir factor</button>
           </>
         )}
+      </div>
+      {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>{err}</div>}
+    </div>
+  )
+}
+
+// ── Una línea de foto ──────────────────────────────────────────────────────────────────────────────────────────────
+function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
+  f: FotoCola; local: string; productos: ProductoCat[]; cuentas: CuentaPl[]; ocupado: boolean; correr: Correr
+}) {
+  const [destino, setDestino] = useState<'' | 'producto' | 'cuenta'>('')
+  const [producto, setProducto] = useState('')
+  const [factor, setFactor] = useState('1')
+  const [cantidad, setCantidad] = useState(f.cantidad !== null ? String(f.cantidad) : '')
+  const [costo, setCosto] = useState(f.precio_unitario !== null ? String(f.precio_unitario) : '')
+  const [tc, setTc] = useState('')
+  const [cuenta, setCuenta] = useState('')
+  const otraMoneda = f.moneda !== 'CRC'
+  const err = destino === 'producto' ? errorDeNumeros([
+    { nombre: 'Factor', valor: factor, mayorQue: 0, max: 100000, ejemplo: '24' },
+    { nombre: 'Cantidad', valor: cantidad, mayorQue: 0 },
+    { nombre: 'Costo sin IVA', valor: costo, mayorQue: 0 },
+    ...(otraMoneda ? [{ nombre: 'Tipo de cambio', valor: tc, mayorQue: 0 }] : []),
+  ]) : null
+  const nombre = f.descripcion ?? 'Línea sin detalle'
+  const listo = destino === 'cuenta' ? !!cuenta : destino === 'producto' && !!producto && !err
+  return (
+    <div data-foto={`${f.document_id}|${f.indice}|${f.item}`} className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
+      <div style={ENVUELVE}><strong>{nombre}</strong> · {f.proveedor ?? '—'} · {f.fecha ?? '—'}{local} · leído de foto
+        ({f.estado === 'recibo_sin_fe' ? 'proveedor sin FE' : 'la FE no llegó'})</div>
+      <div style={{ color: 'var(--c-gris)' }}>La foto dice: {f.cantidad ?? '—'} {f.unidad ?? ''} a {costoTexto(f.precio_unitario, f.moneda)} · total {costoTexto(f.total, f.moneda)}</div>
+      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem', alignItems: 'center' }}>
+        <select aria-label={`Destino de la foto ${nombre}`} value={destino} disabled={ocupado} onChange={e => setDestino(e.target.value as typeof destino)}>
+          <option value="">¿Qué es?</option><option value="producto">Producto del inventario</option><option value="cuenta">No es de inventario</option>
+        </select>
+        {destino === 'producto' && (
+          <>
+            <select aria-label={`Producto de la foto ${nombre}`} value={producto} onChange={e => setProducto(e.target.value)}>
+              <option value="">Elegí el producto…</option>{productos.map(p => <option key={p.id} value={p.id}>{p.nombre} ({nUnidad(p.unidad)})</option>)}
+            </select>
+            <label>Cantidad <input aria-label="Cantidad de la foto" type="text" inputMode="decimal" size={5} value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
+            <label>Costo sin IVA c/u <input aria-label="Costo de la foto" type="text" inputMode="decimal" size={7} value={costo} onChange={e => setCosto(e.target.value)} /></label>
+            <label>Factor <input aria-label="Factor de la foto" type="text" inputMode="decimal" size={4} value={factor} onChange={e => setFactor(e.target.value)} /></label>
+            {otraMoneda && <label>Tipo de cambio <input aria-label="Tipo de cambio de la foto" type="text" inputMode="decimal" size={6} value={tc} onChange={e => setTc(e.target.value)} /></label>}
+          </>
+        )}
+        {destino === 'cuenta' && (
+          <select aria-label={`Cuenta de la foto ${nombre}`} value={cuenta} onChange={e => setCuenta(e.target.value)}>
+            <option value="">Elegí la cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+          </select>
+        )}
+        {destino && <button className="tips-btn" disabled={ocupado || !listo} onClick={() => {
+          if (destino === 'cuenta') { void correr(`f${f.document_id}${f.item}`, () => confirmarFoto(f, 'cuenta', null, null, null, null, cuenta), 'Listo: línea de foto a la cuenta.'); return }
+          void correr(`f${f.document_id}${f.item}`, () => confirmarFoto(f, 'producto', producto, numeroDe(factor), numeroDe(cantidad), numeroDe(costo), null,
+            otraMoneda ? numeroDe(tc) : null), 'Listo: compra de foto confirmada.')
+        }}>Confirmar</button>}
       </div>
       {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>{err}</div>}
     </div>

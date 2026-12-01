@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ProductoCat } from './costos'
 import {
-  esServicio, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
+  coincideNombre, esServicio, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
   unidadLlave, unidadPropuesta, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
 } from './sugerencias'
 
@@ -134,6 +134,27 @@ describe('sugerirLinea — §2.1', () => {
     const productos = [prod({ id: 'pB', nombre: 'Uno', location_id: 'local-b' })]
     const reglas = [regla({ producto_id: 'pB', location_id: 'local-b', cabys: '1111111111111' })]
     expect(sugerirLinea(linea({ detalle: 'Zzz' }), ctx({ productos, reglas })).tipo).toBe('nuevo')
+  })
+  it('ronda 2 · falso amigo por nombre: «LECHE DE COCO» no es «Leche» (cubre 1 de 2 palabras); «Leche entera 1 L» sí es «Leche entera»', () => {
+    const productos = [prod({ id: 'pL', nombre: 'Leche', unidad: 'litro' })]
+    expect(sugerirLinea(linea({ detalle: 'LECHE DE COCO', cabys: null, unidad: 'L' }), ctx({ productos })).tipo).toBe('nuevo')
+    expect(coincideNombre('LECHE DE COCO', 'Leche')).toBe(false)
+    expect(coincideNombre('Leche entera 1 L', 'Leche entera')).toBe(true)
+    expect(coincideNombre('SALMON FRESCO 750ML KG', 'Salmón fresco')).toBe(true)
+    expect(coincideNombre('Queso crema philadelphia', 'Queso crema')).toBe(true)
+    expect(coincideNombre('Queso', 'Queso crema')).toBe(false)
+  })
+  it('ronda 2 · CABYS con nombre muy distinto (Costilla → Lomo): 💡 pero SOLO uno por uno; con nombre parecido, en bloque', () => {
+    const productos = [prod({ id: 'pLo', nombre: 'Lomo de res' })]
+    const reglas = [regla({ producto_id: 'pLo', proveedor: '999000000002', cabys: '1111111111111' })]
+    expect(sugerirLinea(linea({ codigo: null, detalle: 'COSTILLA DE CERDO' }), ctx({ productos, reglas })))
+      .toEqual({ tipo: 'producto', producto_id: 'pLo', factor: 1000, origen: 'cabys', soloUnoPorUno: true })
+    expect(sugerirLinea(linea({ codigo: null, detalle: 'LOMO RES PREMIUM' }), ctx({ productos, reglas })))
+      .toEqual({ tipo: 'producto', producto_id: 'pLo', factor: 1000, origen: 'cabys' })
+  })
+  it('V4 · la cuenta de servicio de OTRO local no se propone (multi-local)', () => {
+    const reglasCuenta = [{ location_id: 'local-b', proveedor: '999000000001', llave: 'a', cuenta_pl: 'limpieza', creado_en: '2026-11-20T10:00:00Z' }]
+    expect(sugerirLinea(linea({ unidad: 'Sp' }), ctx({ reglasCuenta }))).toEqual({ tipo: 'nada' })
   })
   it('5 · un producto con el MISMO nombre en otro local no se ofrece (multi-local)', () => {
     const productos = [prod({ id: 'pB', nombre: 'Limón mandarina', location_id: 'local-b' })]

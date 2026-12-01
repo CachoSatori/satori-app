@@ -94,6 +94,11 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   contador (bruto, comisión, retención IVA, retención renta, neto) y cruce por día y turno contra la tarjeta del PoS
   con una función nueva solo de totales para gerencia (la 067 no se toca). Retenciones verificadas, 3 opciones,
   4 fases, 9 decisiones abiertas. Migración 210 o próximo libre.
+- **[specs/SPEC-servicios-clasificador-211.md](./specs/SPEC-servicios-clasificador-211.md)** — ⏳ **1-dic-2026, propuesta; espera
+  decisiones del dueño.** Compras, mig 211: facturas de servicios sin recepción (se confirma el proveedor de servicios una
+  vez por emisor y local; estado propio en el cruce, pago por banco, cuenta del P&L sin producto ni stock), clasificador
+  de servicios en la base con gemela TS (CABYS antes que la unidad, mayúsculas exactas), fotos viejas ↔ FE históricas
+  (una sola compra) y lector de `FechaEmision` con relectura de 12 FE. 12 decisiones abiertas.
 - **[specs/SPEC-lineas-y-costos-v2.md](./specs/SPEC-lineas-y-costos-v2.md)** — ⏳ **30-nov-2026, propuesta sin firmar.**
   Rediseño de Inventario → «Líneas y costos» (F3-mín, mig 208) tras la prueba del dueño en prod: vista **por factura** con
   el comprobante al lado, sugerencia automática (regla → código → CABYS → nombre), conversión desde `UnidadMedida`,

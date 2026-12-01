@@ -2,7 +2,7 @@
 // Inventario → 🧮 Líneas y costos (compras F3-mín, mig 208): qué ve y qué puede hacer cada rol. «Sin precio» se ve
 // como tal (nunca ₡0); la vista previa del factor sale antes de aceptar; un factor ilegible no llega a la base; el costo
 // a mano solo para owner y contador; los avisos de precio vienen ordenados por plata y el texto se COPIA (no se envía).
-// v2 Fase 0: las líneas se asocian por factura (InvPorFactura.render.test.tsx) y la tarjeta de fotos queda oculta (D5).
+// v2 Fase 0: las líneas se asocian por factura (InvPorFactura.render.test.tsx); fotos solo «recibo sin FE», 45 días (ronda 2).
 // Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -129,15 +129,39 @@ describe('InvLineasCostos', () => {
     await waitFor(() => expect(api.avisoVisto).toHaveBeenCalledWith('m1'))
   })
 
-  it('D5: con fotos en la cola, la tarjeta queda oculta (ni el número ni los botones) y dice de dónde sale el costo', async () => {
-    H.cola = cola({ fotos: [{ location_id: 'local-a', document_id: 'd9', indice: 0, item: 0, estado: 'falta_fe_vencida', proveedor: 'Proveedor de prueba 9',
+  it('ronda 2 (D4/D5): solo «recibo sin FE» de los últimos 45 días; las «falta FE» no se ofrecen y el texto dice de dónde sale su costo', async () => {
+    H.cola = cola({ fotos: [
+      { location_id: 'local-a', document_id: 'd1', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9',
+      fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto A suelto', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 },
+      { location_id: 'local-a', document_id: 'd2', indice: 0, item: 0, estado: 'falta_fe_vencida', proveedor: 'Proveedor de prueba 9',
+      fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto con FE pendiente', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 },
+      { location_id: 'local-a', document_id: 'd3', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9',
+      fecha: '2026-09-01', moneda: 'CRC', descripcion: 'Producto viejo', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 },
+    ] })
+    render(<InvLineasCostos rol="manager" />)
+    expect(await screen.findByText(/Compras sin factura electrónica/)).toBeTruthy()
+    expect(document.querySelector('[data-foto="d1|0|0"]')).toBeTruthy()
+    expect(document.querySelector('[data-foto="d2|0|0"]')).toBeNull()
+    expect(document.querySelector('[data-foto="d3|0|0"]')).toBeNull()
+    expect(document.querySelector('[data-bloque="fotos-esperan-fe"]')?.textContent).toMatch(/1 línea\(s\) de fotos esperan la factura electrónica/)
+    expect(screen.queryByText(/Las compras viejas toman el costo/)).toBeNull()
+    fireEvent.click(screen.getByText(/Ver anteriores \(1, de más de 45 días o sin fecha\)/))
+    expect(document.querySelector('[data-foto="d3|0|0"]')).toBeTruthy()
+  })
+
+  it('foto «recibo sin FE»: se confirma con cantidad y costo precargados y el factor; cantidad vacía no pasa', async () => {
+    H.cola = cola({ fotos: [{ location_id: 'local-a', document_id: 'd9', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9',
       fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto A suelto', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000 }] })
-    render(<InvLineasCostos rol="owner" />)
-    expect((await screen.findByText('Las compras viejas toman el costo de su factura electrónica.'))).toBeTruthy()
-    expect(screen.queryByText('Producto A suelto', { exact: false })).toBeNull()
-    expect(screen.queryByText('Confirmar')).toBeNull()
-    expect(document.querySelector('[data-foto]')).toBeNull()
-    expect(api.confirmarFoto).not.toHaveBeenCalled()
+    render(<InvLineasCostos rol="manager" />)
+    fireEvent.change(await screen.findByLabelText('Destino de la foto Producto A suelto'), { target: { value: 'producto' } })
+    fireEvent.change(screen.getByLabelText('Producto de la foto Producto A suelto'), { target: { value: 'pA' } })
+    fireEvent.change(screen.getByLabelText('Cantidad de la foto'), { target: { value: '' } })
+    const tarjeta = document.querySelector('[data-foto="d9|0|0"]') as HTMLElement
+    expect((within(tarjeta).getByText('Confirmar') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Cantidad de la foto'), { target: { value: '10' } })
+    fireEvent.click(within(tarjeta).getByText('Confirmar'))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'd9', indice: 0, item: 0 }),
+      'producto', 'pA', 1, 10, 1000, null, null))
   })
 
   it('factor a confirmar: «Corregir factor» reasocia la misma llave con el factor nuevo', async () => {

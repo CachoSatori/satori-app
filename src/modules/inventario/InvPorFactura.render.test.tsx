@@ -164,6 +164,46 @@ describe('InvPorFactura', () => {
     expect(document.querySelector('[data-bloque="lineas-factura"]')).toBeNull()
   })
 
+  it('ronda 2 · «Tomate» por Kg y por Unid como productos nuevos: los dos ✏️, fuera del bloque (nunca 1 Unid = 1 g)', async () => {
+    const t1 = renglon(1, { detalle: 'TOMATE' })
+    const t2 = renglon(2, { detalle: 'Tomate', unidad: 'Unid', unidad_llave: 'unid', llave: 'c|C-2|unid', grupo: claveGrupo('local-a', PROV, 'c|C-2|unid') })
+    ;(H.datos as { facturas: Factura[] }).facturas = [factura({ id: 'f9', renglones: [t1, t2, renglon(3, { detalle: 'Producto tres' })] })]
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    expect([...document.querySelectorAll('[data-linea]')].map(x => x.getAttribute('data-estado'))).toEqual(['falta', 'falta', 'sugerida'])
+    expect(document.querySelectorAll('[data-bloque="conflicto"]').length).toBe(2)
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'C-3' }), 'producto', 'pA', 1000, null)
+    expect(api.crearProducto).not.toHaveBeenCalled()
+  })
+
+  it('ronda 2 · CABYS con nombre muy distinto: 💡 «solo uno por uno», fuera del bloque, y «Aceptar esta» la guarda sola', async () => {
+    const r1 = renglon(1, { detalle: 'COSTILLA DE CERDO', codigo: null, cabys: '2222222222222', llave: 'd|2222222222222|costilla de cerdo|kg',
+                            grupo: claveGrupo('local-a', PROV, 'd|2222222222222|costilla de cerdo|kg') })
+    H.datos = { ...(H.datos as object), facturas: [factura({ id: 'f8', renglones: [r1] })],
+      reglas: [{ location_id: 'local-a', proveedor: '999000000002', llave: 'x', codigo_comercial: null, cabys: '2222222222222', unidad: 'kg', producto_id: 'pA', factor: 1000 }] }
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    expect(l1.getAttribute('data-estado')).toBe('sugerida')
+    expect(l1.querySelector('[data-bloque="solo-uno"]')).toBeTruthy()
+    expect((screen.getByText('Aceptar las 0 sugeridas') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ cabys: '2222222222222' }), 'producto', 'pA', 1000, null))
+  })
+
+  it('ronda 2 · se creó el producto y falló la asociación: relee el catálogo (para que el reintento no choque)', async () => {
+    api.resolverLinea.mockImplementationOnce(async () => ({ ok: false, error: 'No se pudo guardar la asociación.' }) as never)
+    ;(H.datos as { facturas: Factura[] }).facturas = [factura({ id: 'f7', renglones: [renglon(4, { detalle: 'Producto cuatro' })] })]
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Se frenó en la línea 4'))
+    expect(api.crearProducto).toHaveBeenCalledTimes(1)
+    expect(onHecho).toHaveBeenCalledTimes(1)
+  })
+
   it('error al leer: lo dice, sin inventar facturas', async () => {
     api.getFacturasPorAsociar.mockImplementationOnce(async () => ({ ok: false, error: 'No se pudieron leer las facturas.' }) as never)
     montar()

@@ -150,3 +150,9 @@ punto 6 y la decisión de mostrarlo vuelve al dueño con ese dato.
 - Los 1 a 13 minutos entre `fecha_cierra` y la llegada de las `C`: no se sabe si el PoS tarda en cambiar el estado
   o si estampa la hora al empezar el cierre.
 - Nada del PoS se leyó directo: solo lo que el agente ya subió.
+
+## Decisiones del dueño (30-nov-2026)
+
+- D1 · Fase B por el camino A: solo lectura, cuenta las `R` a su hora; sin tocar agente, Edge ni esquema · firmada por chat
+- D2 · Antes de construir, medir P2 con bitácora temporal en staging durante 2 servicios (PR #404; medición el 1-dic ~16:35) · firmada por chat
+- D3 · Si P2 da más de 1 % de `R` que cambian de monto o se anulan, el % se muestra igual, con rótulo que lo aclare · firmada por chat

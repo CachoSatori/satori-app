@@ -10,7 +10,7 @@
 //   · sin clave legible (50 caracteres) no hay idempotencia posible → «roto» (la Edge lo anota en la bitácora como error).
 // No valida la firma digital (spec §4.3, queda como mejora).
 
-import { hijo, hijos, leerXml, raizDelPrefijo, textoDe, type NodoXml } from './xmlMini.ts'
+import { camino, hijo, hijos, leerXml, raizDelPrefijo, textoDe, type NodoXml } from './xmlMini.ts'
 
 export type TipoFe = 'factura' | 'nota_credito' | 'nota_debito' | 'tiquete' | 'factura_compra' | 'otro'
 
@@ -40,7 +40,7 @@ export const RANGO_TIPO_CAMBIO: Record<'USD' | 'EUR', readonly [number, number]>
 }
 
 /** Motivo de «revisar» por tipo de cambio, o null si está bien. `tcLeido` = número válido del XML o null; `vino` = el
- *  elemento estaba (si vino ilegible, `num` ya dejó su motivo). Moneda inválida o no prevista ya tiene su motivo. */
+ *  elemento estaba, aunque venga vacío o con hijos (ilegible; si traía texto no numérico, `num` ya dejó su motivo). Moneda inválida o no prevista ya tiene su motivo. */
 export function motivoTipoCambio(moneda: string, tcLeido: string | null, vino: boolean): string | null {
   if (moneda === 'CRC') return tcLeido == null || Number(tcLeido) === 1 ? null : `tipo de cambio fuera de rango: ${tcLeido} para CRC (debe ser 1)`
   if (moneda !== 'USD' && moneda !== 'EUR') return null
@@ -229,7 +229,7 @@ export function parsearFe(xml: string): ResultadoFe {
   const tcLeido = num(resumen, 'CodigoTipoMoneda/TipoCambio', 'TipoCambio')
   let tc = tcLeido ?? '1'
   if (!(Number(tc) > 0)) { motivos.push('TipoCambio no positivo'); tc = '1' }
-  else { const m = motivoTipoCambio(moneda, tcLeido, textoDe(resumen, 'CodigoTipoMoneda/TipoCambio') != null); if (m) motivos.push(m) }
+  else { const m = motivoTipoCambio(moneda, tcLeido, camino(resumen, 'CodigoTipoMoneda/TipoCambio') != null); if (m) motivos.push(m) }
   // InformacionReferencia (NC/ND): v4.4 TipoDocIR · v4.3 TipoDoc
   const ref = hijo(raiz, 'InformacionReferencia')
   const refClave = textoDe(ref, 'Numero')

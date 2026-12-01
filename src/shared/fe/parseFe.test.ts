@@ -390,9 +390,12 @@ describe('parsearFe — cordura del tipo de cambio (267)', () => {
     expect(r.motivos.join(' | ')).toMatch(/TipoCambio no es un número/)
     expect(r.motivos.join(' | ')).toMatch(new RegExp(`tipo de cambio ilegible para ${moneda}`))
   })
-  it('USD con TipoCambio vacío → revisar', () => {
-    expect(caso('USD', '').estado).toBe('revisar')
-  })
+  it.each([['vacío', ''], ['solo espacios', '   '], ['con un elemento adentro', '<Valor>510</Valor>']])(
+    'USD con TipoCambio %s → revisar «ilegible», no «falta»', (_, tc) => {
+      const r = caso('USD', tc)
+      expect(r.estado).toBe('revisar')
+      expect(r.motivos).toEqual(['tipo de cambio ilegible para USD'])
+    })
   it('TipoCambio cero o negativo: sigue el motivo de antes', () => {
     expect(caso('USD', '0').motivos).toEqual(['TipoCambio no positivo'])
     expect(caso('USD', '-510').motivos).toEqual(['TipoCambio no positivo'])

@@ -19,13 +19,14 @@ validación física: el personal ve el cambio). Rama: `claude/mig212-nc-referenc
   descontaron»; registro, una vigente por nota).
 - `fe_ref_efecto(version, codigo)` (tabla oficial, gemela TS `refEfecto` con el mismo JSON de casos) · `_fe_notas` (interna:
   vínculo y efecto en una pasada) · `fe_nota_decidir` / `fe_nota_deshacer` (owner y contador; 42501 al resto) ·
-  `fe_saldos_a_favor` (lectura) · `fe_factura_notas_aviso` (aviso de la Bandeja, cualquier rol con el local).
+  `fe_saldos_a_favor` (lectura; **solo owner y contador**, ronda 2) · `fe_factura_notas_aviso` (aviso de la Bandeja, cualquier rol con el local).
 - Reemplaza, con guarda md5 sobre el cuerpo vivo: `fe_conciliacion`, `inv_cola`, `inv_compras_sincronizar`,
   `fe_gastos_por_cuenta` (211) y `fe_ingestar` (201).
 - Reglas (§4): une por clave, por consecutivo con UNA factura del mismo emisor y local (D2) o a mano; **siempre mismo
   emisor, moneda y local**; espera 15 días (D5); el **monto manda** (Σ NC ≈ total → anula; Σ > total → «excede», a revisar) y
   el código afina (06 y 01/13 parcial → devolución por líneas que calzan, D4; 02/14/09/12 → ajuste de precio, sin stock;
-  05/07/15/16 → «¿Reemplaza a…?», nada automático, D9). **Factura anulada del todo → sus compras salen del costo**
+  05/07/15/16 → «¿Reemplaza a…?», nada automático, D9; 08/11/17 y el 02 de la v4.3 → informativa: **no suman** para anula ni
+  «excede» y **no bajan** el esperado —cruce, aviso de la Bandeja, foto ↔ FE histórica—, igual que «sustituye», ronda 2). **Factura anulada del todo → sus compras salen del costo**
   («reemplazado», `anulada_nc:<nota>`) y vuelven solas (D3), con todas las notas cargadas (D7). Devolución: `nc` solo por la
   línea que calza, con tope en lo comprado. ND: sube el esperado, nunca stock (208). Gastos: la línea de NC sin cuenta propia
   hereda las cuentas de su factura, en proporción (D6).
@@ -38,10 +39,18 @@ crea, edita ni borra nada en `cash_movements`, `fe_pago_grupos` ni `documents` (
 No toca sagrados, Caja, cobro ni pagos. El saldo a favor es una lista: si el proveedor devuelve plata, el cajero registra el
 ingreso como siempre (regla 11).
 
+**Decisiones del dueño (1-dic, ronda 2):**
+1. **Regla del «saldo a favor», aceptada tal como está:** saldo = Σ de las notas de crédito (anula, devolución, ajuste de
+   precio o por decidir; no «sustituye», «excede» ni informativas) **recibidas después de aprobar el pago** de la factura y
+   **no marcadas «Ya lo descontaron»**. Es una lista: no crea ni cambia nada de Caja.
+2. **El manager NO ve «Saldos a favor»:** solo owner y contador. En la pantalla (la tarjeta no se dibuja y el manager no la
+   pide) **y** en la base: `fe_saldos_a_favor` da 42501 a todo rol que no sea owner o contador, y `fe_conciliacion` le da
+   `saldo_a_favor` = 0 al manager (batería N18e y N18f).
+
 **Lo que va a ver el encargado (manager):** en «🔗 Cruce de compras», debajo de cada factura con notas «Tiene 1 nota de
 crédito: devolución · ₡… · Total a pagar ₡…»; en cada nota «Corrige la factura …0001 de …»; estados nuevos «Nota:
 esperando su factura» y «⚠ Nota sin su factura»; la tarjeta «Notas por resolver» **sin botones** («Lo resuelve el dueño o
-el contador.») y «Saldos a favor» sin «Ya lo descontaron». En «Líneas y costos → Productos → Últimas compras», «Devolución
+el contador.»); **no ve «Saldos a favor»** (decisión del dueño, ronda 2). En «Líneas y costos → Productos → Últimas compras», «Devolución
 (NC)» y las compras de una factura anulada tachadas («No cuenta: la factura se anuló con la nota …0002»). **El cajero**, en
 la Bandeja, al confirmar una factura con su clave que ya tiene NC: «ⓘ Esta factura tiene una nota de crédito. Total a pagar:
 ₡…» (no bloquea ni cambia el monto). Nadie tiene que hacer nada nuevo.
@@ -52,14 +61,18 @@ la Bandeja, al confirmar una factura con su clave que ya tiene NC: «ⓘ Esta fa
 |---|---|
 | Guarda R13 — cuerpo vivo esperado | `fe_conciliacion e86fb1f8` · `inv_cola 07b57c79` · `inv_compras_sincronizar 0c904430` · `fe_gastos_por_cuenta d74f9d8e` · `fe_ingestar 927be5f6` |
 | Guarda releída en PROD (1-dic ~16:40 -06:00, solo lectura) | ledger **211** · los cinco md5 de arriba **iguales** · sin `fe_referencias` ni `fe_nota_decisiones` |
-| Cuerpos DESPUÉS (md5 sin espacios) | `fe_conciliacion 3f4e1583` · `inv_cola 7500926e` · `inv_compras_sincronizar 4a3afc49` · `fe_gastos_por_cuenta ea4b1055` · `fe_ingestar d8c4a232` · `_fe_notas 4ce9296d` · `fe_ref_efecto 4b67f6f4` · `fe_nota_decidir 14b46630` · `fe_nota_deshacer b94096cd` · `fe_saldos_a_favor d1879018` · `fe_factura_notas_aviso 784781d3` · `_fe212_ts 6d7805a0` (recalcular sobre la cabeza final) |
-| `sha256` (16) | `212_fe_nc_referencia.sql a29c0cc700ae1dce` · `212_rollback.sql 4d3517992273f1a2` (recalcular sobre la cabeza final) |
+| Cuerpos DESPUÉS (md5 sin espacios) | `fe_conciliacion 39d116d5` · `inv_cola 7500926e` · `inv_compras_sincronizar 4a3afc49` · `fe_gastos_por_cuenta c12b7b27` · `fe_ingestar d8c4a232` · `_fe_notas f342487c` · `fe_ref_efecto 4b67f6f4` · `fe_nota_decidir 14b46630` · `fe_nota_deshacer b94096cd` · `fe_saldos_a_favor 82db7fa2` · `fe_factura_notas_aviso 72cedffa` · `_fe212_ts 6d7805a0` (ronda 2, código `c679c80`) |
+| `sha256` (16) | `212_fe_nc_referencia.sql d6ea3acf7063aca7` · `212_rollback.sql 4d3517992273f1a2` (ronda 2, código `c679c80`; el rollback no cambia) |
 | Contratos | `src/shared/api/feNotas.contrato212.test.ts` (guarda, vuelta atrás letra por letra, nada de la 211/201 perdido salvo la lista, tabla de códigos TS↔SQL, permisos, nada en Caja) · `src/shared/fe/refEfecto.casos.json` (lo corren vitest y la batería) |
 
 ## 3. Pruebas
 
-**Batería** (`scripts/sql/212_pruebas.py`, transacción con ROLLBACK, datos ficticios): **90/90 en Postgres 16 local** (base de
-las migraciones del repo hasta la 211 + preludios R38). **18 mutaciones, todas muerden** (`--mutar todas`): sin mismo emisor →
+**Batería** (`scripts/sql/212_pruebas.py`, transacción con ROLLBACK, datos ficticios): **97/97 en Postgres 16 local** (base de
+las migraciones del repo hasta la 211 + preludios R38; ronda 2: +N27, N27b, N28, H27, A3, N18e, N18f; N5 mira también «a
+confirmar»: en la ronda 1 la mutación «NC sin efecto a stock» NO mordía N5 —el `nc` caía en «a confirmar» por costo raro y la
+prueba solo miraba vigentes—). **25 mutaciones, todas muerden** (`--mutar todas`). Ronda 2: informativa suma → N27/N28 ·
+informativa baja el esperado del cruce → N27b/N28 · del aviso → A3 · de la FE histórica → H27 · saldos al manager → N18e ·
+saldo en el cruce del manager → N18f · gastos salta siempre `_fe_notas` → N4g. Ronda 1: sin mismo emisor →
 N8 · consecutivo sin unicidad → N14 · sin espera → N6 · el monto no manda → N1/N10/N13/N14/N15 · sin «excede» → N11 · sin calce
 ignorado → N3b · sustituye sin aviso → N19 · no excluir anuladas → N1/N10/N13 · NC sin efecto a stock → N1/N5/N10 · sin tope →
 N20 · sin «volvió» → N12 · gastos sin herencia → N4g · saldo ignora «descontado» → N17c · saltar guarda de rol / deshacer
@@ -74,7 +87,8 @@ egresos; mediana; **local**, no staging):
 | `fe_conciliacion(local, 120)` | 39–42 ms | 57–72 ms | ≤ 1,2× y < 2 s | < 2 s sí · ×1,2 **no** (~+20 ms fijos de `_fe_notas`) |
 | `fe_conciliacion(local, 400)` | 41–42 ms | 57–61 ms | ≤ 1,2× y < 3 s | < 3 s sí · ×1,2 **no** |
 | `inv_cola(local)` | 419–444 ms | 459–549 ms | ≤ 1,2× y < 3 s | sí (×1,1–1,24) |
-| `fe_gastos_por_cuenta(local, mes)` | 27 ms | 42–51 ms | ≤ 1,2× y < 1 s | < 1 s sí · ×1,2 **no** |
+| `fe_gastos_por_cuenta(local, mes)` con NC sin cuenta en el mes | 27 ms | 42–51 ms (r2: 40–50, igual: hace falta `_fe_notas`) | ≤ 1,2× y < 1 s | < 1 s sí · ×1,2 **no** |
+| `fe_gastos_por_cuenta(local, mes)` **sin** NC sin cuenta (ronda 2) | 21–22 ms | r1: 30–35 ms (×1,48) · **r2: 21–36, mediana 25 ms (×1,14)** | ≤ 1,2× y < 1 s | **sí** (no llama a `_fe_notas`) |
 | `inv_compras_sincronizar` 1.ª · 2.ª | 91–95 · 25–34 ms | 86–90 · 30–31 ms | < 3 s · < 1 s | sí |
 | `fe_nota_decidir` · `fe_saldos_a_favor` | — | 9–16 · 49–64 ms | < 1 s | sí |
 | manager `fe_conciliacion(null, 120)` | 7,5–8 ms | 20–28 ms | (referencia) | — |
@@ -91,11 +105,12 @@ Se corrió el cuerpo de `_fe_notas` como SELECT (con `fe_referencias` armada en 
 |---|---|
 | Notas (NC + ND) · filas que va a crear el backfill (NC + facturas con referencia 99/06 a órdenes de compra, ninguna a una factura nuestra) | 30 · **64** |
 | Vínculo / efecto | `historica/anula` 8 · `historica/devolucion` 7 · `historica/por_decidir` 3 · `historica/ajuste_precio` 2 · `unida/devolucion` 3 · `unida/anula` 2 · `sin_factura` 2 · `no_cuenta` 3 (2 «revisar» + 1 rechazada/receptor) |
-| Facturas anuladas del todo (D3, D7) · sus compras vigentes · productos tocados | **10 · 14 · 11** |
-| Movimientos `nc` vigentes hoy · los que siguen (devolución que calza) | **34 · 15** (los otros 19 quedan «fuera» en el primer «Actualizar») |
+| Facturas anuladas del todo (D3, D7) | **10 facturas anuladas (8 históricas); 5 de ellas con 14 compras vigentes de 11 productos** |
+| Movimientos `nc` vigentes hoy · los que siguen (devolución que calza) | **34** vigentes · **15** siguen (los otros 19 quedan «fuera» en el primer «Actualizar») |
 | Devoluciones con tope · líneas de devolución que calzan | 0 · 18 |
 | Referencias de facturas que «sustituyen» a una factura nuestra (D9) | 0 |
 | `cash_movements` · `fe_pago_grupos` · `inv_movimientos` | 2776 · 0 · 4626 |
+| Ronda 2 (1-dic ~18:20 -06:00, solo lectura): notas informativas (08/11/17 v4.4; 02 v4.3) | 0 de v4.4 · 1 de v4.3 (02), **sin su factura cargada** → no cambia ningún número de arriba |
 
 ## 5. Humo antes y después
 

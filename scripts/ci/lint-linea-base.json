@@ -1,6 +1,6 @@
 {
-  "problemas": 69,
-  "medido_en": "claude/cierre-fecha-pendiente (28-nov-2026, #390): `eslint .` da 69 (−1: loadCierres del Cierre del día ya no lee la fecha de la vuelta vieja)",
+  "problemas": 67,
+  "medido_en": "claude/compras-p1-pestanas-pausa (2-dic-2026): `eslint .` da 67 (−2: InventarioModule ya no llama setState dentro del efecto de carga)",
   "para_que": "Deuda de lint vieja (PROMPT-CONTINUACION §9). El CI (.github/workflows/ci.yml, job «Gate») falla si `eslint .` da MÁS problemas que este número; si da los mismos o menos, pasa.",
   "como_se_actualiza": "Cuando un PR baja la cuenta, el CI lo avisa: bajá este número en el mismo PR al valor nuevo. Subirlo solo con OK explícito del dueño y el motivo en el PR."
 }

@@ -10,6 +10,7 @@ import { totalesDelDia, totalesDelRango } from '../modules/ventas/totalesVentas'
 import { ROLE_LABELS } from '../shared/constants'
 import { modulosPara } from '../shared/layout/modulos'
 import AvisoProvisorio from '../shared/AvisoProvisorio'
+import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
 import { calcularPendientes, fraseEstado, TODAS_LAS_SENALES, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
@@ -96,8 +97,11 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
       .select('session_id,movement_type,amount_crc')
       .gte('created_at', today + 'T00:00:00')
       .neq('status', 'rechazado'),
-    // Ingredients (stock levels for low-stock alert)
-    supabase.from('ingredients').select('current_stock,min_stock'),
+    // Ingredients (stock levels for low-stock alert). Compras P1 (2-dic): con «📊 Stock» en pausa no se lee: no hay aviso
+    // de stock que mostrar y una falla de esta lectura no debe dar «no se pudo comprobar todo».
+    STOCK_EN_PAUSA
+      ? Promise.resolve({ data: [] as Array<{ current_stock: number; min_stock: number }>, error: null })
+      : supabase.from('ingredients').select('current_stock,min_stock'),
   ])
 
   const fallas = new Set<Lectura>()

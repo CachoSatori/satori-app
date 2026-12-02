@@ -1,5 +1,8 @@
 // Rediseño B4: qué pendientes salen en «Para hacer hoy» según los datos y el rol.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+// Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
+// Con Stock en pausa (lo de hoy), lo cubre `pendientes.pausa.test.ts`.
+vi.mock('../pantallasPausa', async (orig) => ({ ...(await orig<typeof import('../pantallasPausa')>()), STOCK_EN_PAUSA: false }))
 import { calcularPendientes, fraseEstado, HORAS_TURNO_LARGO, type SenalesInicio } from './pendientes'
 import { modulosPara } from './modulos'
 

@@ -167,3 +167,12 @@ Nada que revertir en Caja: no se escribió.
 | Hora (-06:00) | Quién | Qué |
 |---|---|---|
 | — | — | (pendiente) |
+
+## Bitácora (2-dic)
+
+- **Firma del dueño:** 09:44 CR, sobre `6b0bda7a`.
+- **Antes (09:50):** ledger 211; los cinco md5 de la guarda iguales; sin tablas nuevas; `cash_movements` 2785; `fe_pago_grupos` 0; `inv_movimientos` 4626; `nc` vigentes 34.
+- **Merge:** 09:50 → `185fcc60` (#423).
+- **Después (09:54):** ledger 212 con nombre; `fe_referencias` 64; `fe_nota_decisiones` 0; los 12 md5 «después» iguales a §2; `_fe_notas` por vínculo y efecto igual a §4; `cash_movements`, pagos e `inv_movimientos` iguales; `fe-ingesta` v11 con `ezbr` ≠ `8d47b7ac`, `verify_jwt` false; latido del PoS al día sin error. Las demás Edge se reempaquetaron (código = `main`).
+- **Pendiente:** §5.6 «Actualizar» del dueño · §5.7 variación de costo · §5.8 validación física · aplicar la 212 en staging.
+- **Excepción P2 aceptada por el dueño:** `fe_conciliacion(local,120)` 1,32× (+27 ms; absoluto muy bajo de 2 s); optimizarla va a la cola.

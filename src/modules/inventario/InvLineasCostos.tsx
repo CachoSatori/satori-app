@@ -5,6 +5,7 @@
  *  · Avisos de precio: suba o baja > 8 % contra las 3 compras anteriores, ordenados por plata (impacto del mes).
  *    «Visto» o «Copiar texto para el proveedor» (la app nunca envía, principio 6).
  *  · Factor a confirmar: compras que se alejan más de 3× del último costo; no cuentan hasta que alguien las confirme.
+ *  · Mig 214 (D6): «Por factura» trae solo lo de desde el corte FE; lo anterior va aparte, plegado y solo para ver.
  *  · v2 Fase 0 (SPEC-lineas-y-costos-v2, D1–D5 del 30-nov): las líneas sin asociar se ven POR FACTURA, con el
  *    comprobante dibujado al lado, la sugerencia ya puesta y «Aceptar las N sugeridas» (InvPorFactura). Una decisión
  *    sigue resolviendo todas las líneas iguales (proveedor + código + unidad), también las pasadas.
@@ -65,6 +66,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [aviso, setAviso] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [verAnteriores, setVerAnteriores] = useState(false)
+  const [verHistorico, setVerHistorico] = useState(false)
   const [vista, setVista] = useState<'factura' | 'productos'>('factura')
 
   const leer = useCallback(async (sincronizar: boolean) => {
@@ -164,8 +166,11 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       {vista === 'factura' ? (
         <>
           <div className="vt-sl">Facturas con líneas por asociar</div>
-          <InvPorFactura grupos={cola.grupos} productos={cola.productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
+          <InvPorFactura grupos={cola.grupos} historico={cola.historico} productos={cola.productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
             onHecho={() => cargar(false)} />
+          {cola.historico.length > 0 && (
+            <Historico grupos={cola.historico} abierto={verHistorico} onAlternar={() => setVerHistorico(v => !v)} local={local} />
+          )}
         </>
       ) : (
         <>
@@ -231,6 +236,36 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
 
       {/* ── Catálogo con costos ── */}
       <Catalogo costos={costos} costoAMano={COSTO_A_MANO.includes(rol)} local={local} ocupado={!!ocupado} correr={correr} />
+    </div>
+  )
+}
+
+// ── Mig 214 (D6): líneas anteriores al corte sin asociar, plegadas y solo para ver ─────────────────────────────────
+function Historico({ grupos, abierto, onAlternar, local }: { grupos: Cola['historico']; abierto: boolean; onAlternar: () => void; local: (id: string) => string }) {
+  const lineas = grupos.reduce((s, g) => s + g.lineas, 0)
+  return (
+    <div data-bloque="historico" style={{ margin: '0.75rem 0' }}>
+      <button className="tips-btn-ghost" aria-expanded={abierto} onClick={onAlternar}>
+        {abierto ? 'Ocultar anteriores al corte' : `Ver anteriores al corte (${grupos.length} artículo(s), ${lineas} línea(s))`}
+      </button>
+      {abierto && (
+        <>
+          <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.4rem 0' }}>
+            Líneas de facturas anteriores al corte del 1-nov que nunca se asociaron. No son pendientes: quedan para la historia de precios.
+          </p>
+          <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Líneas anteriores al corte sin asociar">
+            <thead><tr><th>Proveedor</th><th>Artículo</th><th className="r">Líneas</th><th>Última</th></tr></thead>
+            <tbody>{grupos.map(g => (
+              <tr key={JSON.stringify([g.location_id, g.proveedor, g.llave])}>
+                <td style={ENVUELVE}>{g.emisor_nombre ?? g.proveedor}{local(g.location_id)}</td>
+                <td style={ENVUELVE}>{g.detalle ?? g.codigo ?? '—'}{g.codigo && g.detalle ? ` · ${g.codigo}` : ''}</td>
+                <td className="r">{g.lineas}</td>
+                <td>{g.ultima_fecha ?? '—'}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </>
+      )}
     </div>
   )
 }

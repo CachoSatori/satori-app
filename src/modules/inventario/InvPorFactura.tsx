@@ -57,6 +57,8 @@ function useAngosto() {
 
 interface Props {
   grupos: GrupoCola[]
+  /** mig 214: grupos anteriores al corte; no traen facturas, pero un renglón suyo en una factura que entra sigue pendiente */
+  historico?: GrupoCola[]
   productos: ProductoCat[]
   cuentas: CuentaPl[]
   ultimoDe: Map<string, number | null>
@@ -65,17 +67,19 @@ interface Props {
   onHecho: () => void
 }
 
-export default function InvPorFactura({ grupos, productos, cuentas, ultimoDe, local, onHecho }: Props) {
+export default function InvPorFactura({ grupos, historico = [], productos, cuentas, ultimoDe, local, onHecho }: Props) {
   const [datos, setDatos] = useState<DatosFacturas | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [abierta, setAbierta] = useState<string | null>(null)
   const [proveedor, setProveedor] = useState('')
-  const firma = useMemo(() => JSON.stringify(grupos.map(g => [g.location_id, g.proveedor, g.llave])), [grupos])
+  const firma = useMemo(() => JSON.stringify([grupos.map(g => [g.location_id, g.proveedor, g.llave]),
+                                               historico.map(g => [g.location_id, g.proveedor, g.llave])]), [grupos, historico])
 
   useEffect(() => {
     let vivo = true
-    const pend = JSON.parse(firma) as [string, string, string][]
-    void getFacturasPorAsociar(pend.map(([location_id, proveedor, llave]) => ({ location_id, proveedor, llave }))).then(r => {
+    const [pend, hist] = JSON.parse(firma) as [string, string, string][][]
+    const aObj = ([location_id, proveedor, llave]: [string, string, string]) => ({ location_id, proveedor, llave })
+    void getFacturasPorAsociar(pend.map(aObj), hist.map(aObj)).then(r => {
       if (!vivo) return
       if (r.ok) { setDatos(r.data); setError(null) } else setError(r.error)
     })

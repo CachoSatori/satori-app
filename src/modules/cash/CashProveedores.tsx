@@ -12,6 +12,7 @@ import {
 import { fi, todayStr, METODOS_PAGO_PROVEEDOR, CATEGORIAS_PROV } from './cashUtils'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { useAuth } from '../../shared/hooks/useAuth'
+import { AVISO_SOLO_DUENO, campoProveedorEditable, paramsSegunRol, puedeCambiarDatosPago } from '../../shared/utils/proveedorDatosPago'
 import FacturaVerify from '../../shared/FacturaVerify'
 import { computeSupplierStatus } from './proveedoresStatus'
 import { saldoCredito } from './supplierCredits'
@@ -44,6 +45,8 @@ const empty: FormState = {
 export default function CashProveedores({ suppliers, movements, credits, applications, sessions = [], onRefresh }: Props) {
   const requireManager = useManagerOverride()
   const { profile } = useAuth()
+  // Mig 215 (AUD-277): datos de pago, desactivar y borrar, solo el dueño. La base lo hace cumplir; acá se ve de solo lectura.
+  const esDueno = puedeCambiarDatosPago(profile?.role)
 
   // Facturas enlazadas (foto por pago) — una sola consulta por lote, no por fila.
   const [docMap, setDocMap] = useState<Record<string, DocumentRow>>({})
@@ -109,7 +112,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
     setSaving(true); setError(null)
     // Notificar=Email SOLO si hay email cargado (null-safe; nunca 'email' sin destinatario).
     const notificar_pago = form.email.trim() && form.notificar_pago === 'email' ? 'email' : 'no'
-    try { await upsertSupplier({ ...form, notificar_pago }); setShowModal(false); onRefresh() }
+    try { await upsertSupplier(paramsSegunRol({ ...form, notificar_pago }, profile?.role)); setShowModal(false); onRefresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Error') }
     finally { setSaving(false) }
   }
@@ -122,6 +125,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
   }
 
   const up = (field: keyof FormState, val: string) => setForm(prev => ({ ...prev, [field]: val }))
+  const editable = (campo: keyof FormState) => campoProveedorEditable(campo, profile?.role, !form.id)
 
   // ── Reenvío del comprobante al proveedor (19-nov): WhatsApp (imagen por el menú de compartir → wa.me → descarga)
   // o PNG. Solo arma y comparte: no escribe nada ni cambia montos.
@@ -186,8 +190,10 @@ export default function CashProveedores({ suppliers, movements, credits, applica
               <div style={{ display: 'flex', gap: '0.4rem' }}>
                 <button className="tips-btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
                   onClick={() => openEdit(s)}>✏</button>
-                <button className="tips-btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem', color: 'var(--c-laca)', borderColor: 'var(--c-laca-borde)' }}
-                  onClick={() => handleDelete(s.id)}>×</button>
+                {esDueno && (
+                  <button className="tips-btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem', color: 'var(--c-laca)', borderColor: 'var(--c-laca-borde)' }}
+                    aria-label="Desactivar proveedor" onClick={() => handleDelete(s.id)}>×</button>
+                )}
               </div>
             </div>
             <div className="cd-prov-body">
@@ -370,6 +376,11 @@ export default function CashProveedores({ suppliers, movements, credits, applica
           <div className="cd-modal" onClick={e => e.stopPropagation()}>
             <div className="cd-modal-title">{form.id ? 'Editar Proveedor' : 'Nuevo Proveedor'}</div>
             {error && <div className="tips-error" style={{ marginBottom: '1rem' }}><span>{error}</span><button onClick={() => setError(null)}>✕</button></div>}
+            {!esDueno && (
+              <div role="note" style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '0.75rem' }}>
+                🔒 {AVISO_SOLO_DUENO}{form.id ? '' : ' (cuenta, correo, WhatsApp y aviso). El resto lo podés cargar vos'}.
+              </div>
+            )}
             <div className="cash-form-grid">
               <div className="tips-field">
                 <div className="tips-field-label">Nombre *</div>
@@ -383,7 +394,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
               </div>
               <div className="tips-field">
                 <div className="tips-field-label">Moneda preferida</div>
-                <select className="tips-input-dark" value={form.moneda} onChange={e => up('moneda', e.target.value)}>
+                <select className="tips-input-dark" disabled={!editable('moneda')} value={form.moneda} onChange={e => up('moneda', e.target.value)}>
                   <option value="CRC">₡ Colones (CRC)</option>
                   <option value="USD">$ Dólares (USD)</option>
                   <option value="Ambas">Ambas</option>
@@ -391,7 +402,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
               </div>
               <div className="tips-field">
                 <div className="tips-field-label">Ciclo de compra</div>
-                <select className="tips-input-dark" value={form.ciclo_pago} onChange={e => up('ciclo_pago', e.target.value)}>
+                <select className="tips-input-dark" disabled={!editable('ciclo_pago')} value={form.ciclo_pago} onChange={e => up('ciclo_pago', e.target.value)}>
                   {['Diario','Semanal','Quincenal','Mensual','Puntual'].map(c => <option key={c}>{c}</option>)}
                 </select>
                 <div style={{ fontSize: '0.68rem', color: 'var(--c-gris)', marginTop: 4 }}>
@@ -400,7 +411,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
               </div>
               <div className="tips-field">
                 <div className="tips-field-label">Método de pago</div>
-                <select className="tips-input-dark" value={form.metodo_pago} onChange={e => up('metodo_pago', e.target.value)}>
+                <select className="tips-input-dark" disabled={!editable('metodo_pago')} value={form.metodo_pago} onChange={e => up('metodo_pago', e.target.value)}>
                   {/* Proveedores: solo Efectivo/Transferencia (corrección 06-11). Si el proveedor
                       ya tenía SINPE/Bitcoin guardado, se muestra para no romper el valor actual. */}
                   {[...METODOS_PAGO_PROVEEDOR, 'Ambos', ...(form.metodo_pago && !['Efectivo','Transferencia','Ambos'].includes(form.metodo_pago) ? [form.metodo_pago] : [])].map(m => <option key={m}>{m}</option>)}
@@ -408,7 +419,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
               </div>
               <div className="tips-field">
                 <div className="tips-field-label">IBAN / Cuenta (opcional)</div>
-                <input className="tips-input-dark" value={form.cuenta_iban} onChange={e => up('cuenta_iban', e.target.value)} placeholder="CR00..." />
+                <input className="tips-input-dark" disabled={!editable('cuenta_iban')} value={form.cuenta_iban} onChange={e => up('cuenta_iban', e.target.value)} placeholder="CR00..." />
               </div>
               <div className="tips-field cash-form-desc">
                 <div className="tips-field-label">Contacto / Notas (opcional)</div>
@@ -417,15 +428,15 @@ export default function CashProveedores({ suppliers, movements, credits, applica
               {/* mig 047 — notificación de pago al proveedor */}
               <div className="tips-field">
                 <div className="tips-field-label">Email (para comprobante)</div>
-                <input className="tips-input-dark" type="email" value={form.email} onChange={e => up('email', e.target.value)} placeholder="proveedor@correo.com" />
+                <input className="tips-input-dark" disabled={!editable('email')} type="email" value={form.email} onChange={e => up('email', e.target.value)} placeholder="proveedor@correo.com" />
               </div>
               <div className="tips-field">
                 <div className="tips-field-label">WhatsApp (opcional)</div>
-                <input className="tips-input-dark" inputMode="tel" value={form.whatsapp} onChange={e => up('whatsapp', e.target.value)} placeholder="8 dígitos (sin 506)" />
+                <input className="tips-input-dark" disabled={!editable('whatsapp')} inputMode="tel" value={form.whatsapp} onChange={e => up('whatsapp', e.target.value)} placeholder="8 dígitos (sin 506)" />
               </div>
               <div className="tips-field">
                 <div className="tips-field-label">Notificar pagos</div>
-                <select className="tips-input-dark" value={form.notificar_pago} onChange={e => up('notificar_pago', e.target.value)}>
+                <select className="tips-input-dark" disabled={!editable('notificar_pago')} value={form.notificar_pago} onChange={e => up('notificar_pago', e.target.value)}>
                   <option value="no">No</option>
                   <option value="email" disabled={!form.email.trim()}>Email</option>
                 </select>

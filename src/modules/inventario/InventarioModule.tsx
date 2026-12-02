@@ -1,17 +1,28 @@
 /**
  * InventarioModule — Gestión de stock de ingredientes + recetas
  *
- * Tabs:
+ * Compras P1 (2-dic, SPEC-bandeja-compras-ia §2.2): Stock, Revisión, Ingredientes, Recetas, Consumo, Food Cost y
+ * Movimientos están EN PAUSA (`shared/pantallasPausa.ts`): fuera de la barra para todos; el owner las ve con el
+ * interruptor de Admin → Locales. `?vista=<id>` abre una pestaña; si está en pausa, un aviso con link a Inventario.
+ *
+ * Tabs (históricas):
  *   Dashboard   — stock cards, low-stock alerts, theoretical cost today
  *   Ingredientes — CRUD of ingredients with stock levels
  *   Recetas      — Link product_map items to ingredient recipes
  *   Movimientos  — Log purchases / waste / count adjustments + history
  */
 import { useState, useEffect, useCallback, Suspense, lazy } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getIngredients, getMovements } from '../../shared/api/inventario'
+import { getLocalesCorreo } from '../../shared/api/locales'
+import { localActual } from '../../shared/api/club'
+import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import type { Ingredient, InventoryMovement } from '../../shared/types/inventario'
+import {
+  AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO, estadoPestana, estaEnPausa, leerVerPausa, puedeVerPausa,
+  type PestanaInventario,
+} from '../../shared/pantallasPausa'
 
 const InvDashboard    = lazy(() => import('./InvDashboard'))
 const InvIngredientes = lazy(() => import('./InvIngredientes'))
@@ -24,7 +35,7 @@ const InvFacturasFe   = lazy(() => import('./InvFacturasFe'))
 const InvCruceFe      = lazy(() => import('./InvCruceFe'))
 const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
 
-type Tab = 'dashboard' | 'revision' | 'ingredientes' | 'recetas' | 'consumo' | 'foodcost' | 'movimientos' | 'fe' | 'cruce' | 'costos'
+type Tab = PestanaInventario
 
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'dashboard',    label: '📊 Stock',       roles: ['owner','manager','contador'] },
@@ -42,33 +53,70 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'costos',       label: '🧮 Líneas y costos', roles: ['owner','contador','manager'] },
 ]
 
+/** `?vista=` acepta el id de la pestaña; «stock» es un alias legible de `dashboard`. */
+const vistaDeURL = (v: string | null): string | null => (v === 'stock' ? 'dashboard' : v)
+
 export default function InventarioModule() {
   const { profile } = useAuth()
   const navigate    = useNavigate()
   const role        = profile?.role ?? ''
 
-  const visibleTabs = TABS.filter(t => t.roles.includes(role))
-  const [tab, setTab] = useState<Tab>(visibleTabs[0]?.id ?? 'dashboard')
+  // Compras P1 (SPEC-bandeja-compras-ia §2.2, D1): las pestañas en pausa salen de la barra para todos. El owner las ve
+  // si prendió «Ver pantallas en pausa» para el local con el que trabaja (Admin → Locales). Hasta saber el local, y si
+  // no se puede leer, quedan en pausa (lo seguro).
+  const [localPausa, setLocalPausa] = useState<{ id: string; nombre: string } | null>(null)
+  useEffect(() => {
+    if (!puedeVerPausa(role)) return
+    let vivo = true
+    getLocalesCorreo().then(ls => {
+      const activos = ls.filter(l => l.is_active)
+      const id = localPorDefecto(activos, localActual(), l => ({ id: l.id, nombre: l.name, activo: l.is_active }))
+      const l = activos.find(x => x.id === id)
+      if (vivo) setLocalPausa(l ? { id: l.id, nombre: l.name } : null)
+    }).catch(() => { if (vivo) setLocalPausa(null) })
+    return () => { vivo = false }
+  }, [role])
+  const verPausa = leerVerPausa(role, profile?.id, localPausa?.id)
+
+  const visibleTabs = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible')
+  const enPausaOcultas = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'en_pausa')
+
+  // Ruta directa (`/inventario?vista=…`): una pestaña visible abre; una en pausa muestra el aviso (nunca la pantalla
+  // rota); una que el rol no ve se ignora (el parámetro nunca da permisos).
+  const [params, setParams] = useSearchParams()
+  const pedida = vistaDeURL(params.get('vista'))
+  const pedidaDef = TABS.find(t => t.id === pedida)
+  const estadoPedida = pedidaDef ? estadoPestana(pedidaDef.id, pedidaDef.roles, role, verPausa) : 'sin_permiso'
+  const elegida: Tab | undefined = estadoPedida === 'visible' ? pedidaDef?.id : undefined
+  const [tabEstado, setTabEstado] = useState<Tab | null>(null)
+  const tab: Tab | null = elegida ?? (tabEstado && visibleTabs.some(t => t.id === tabEstado) ? tabEstado : visibleTabs[0]?.id ?? null)
+  const mostrarAvisoPausa = estadoPedida === 'en_pausa'
+  const setTab = (id: Tab) => {
+    setTabEstado(id)
+    setParams(prev => { const n = new URLSearchParams(prev); n.set('vista', id); return n }, { replace: true })
+  }
+
+  // Ingredientes y movimientos viejos solo los usan las pestañas en pausa: sin ninguna a la vista no se leen.
+  const usaStock = visibleTabs.some(t => estaEnPausa(t.id))
 
   const [ingredients, setIngredients] = useState<Ingredient[]>([])
   const [movements,   setMovements]   = useState<InventoryMovement[]>([])
-  const [loading, setLoading] = useState(true)
+  const [cargando, setCargando] = useState(true)
   const [error,   setError]   = useState<string | null>(null)
+  const [vuelta,  setVuelta]  = useState(0)
 
-  const reload = useCallback(async () => {
-    setLoading(true); setError(null)
-    try {
-      const [ings, movs] = await Promise.all([getIngredients(), getMovements(200)])
-      setIngredients(ings)
-      setMovements(movs)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error cargando datos')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => { reload() }, [reload])
+  // Lee ingredientes y movimientos solo si hay una pestaña en pausa a la vista; `reload` (las pantallas hijas) vuelve a leer.
+  useEffect(() => {
+    if (!usaStock) return
+    let vivo = true
+    Promise.all([getIngredients(), getMovements(200)])
+      .then(([ings, movs]) => { if (vivo) { setIngredients(ings); setMovements(movs); setError(null) } })
+      .catch(e => { if (vivo) setError(e instanceof Error ? e.message : 'Error cargando datos') })
+      .finally(() => { if (vivo) setCargando(false) })
+    return () => { vivo = false }
+  }, [usaStock, vuelta])
+  const reload = useCallback(() => { setCargando(true); setVuelta(n => n + 1) }, [])
+  const loading = usaStock && cargando
 
   return (
     <div className="vt-module">
@@ -95,13 +143,22 @@ export default function InventarioModule() {
       <div className="vt-nav-tabs">
         {visibleTabs.map(t => (
           <div key={t.id}
-            className={`vt-nav-tab ${tab === t.id ? 'active' : ''}`}
-            style={tab === t.id ? { borderBottomColor:'var(--c-oro)', color:'var(--c-oro-texto)' } : {}}
+            className={`vt-nav-tab ${tab === t.id && !mostrarAvisoPausa ? 'active' : ''}`}
+            style={tab === t.id && !mostrarAvisoPausa ? { borderBottomColor:'var(--c-oro)', color:'var(--c-oro-texto)' } : {}}
+            title={estaEnPausa(t.id) ? 'En pausa: solo la ves porque prendiste «Ver pantallas en pausa»' : undefined}
             onClick={() => setTab(t.id)}>
-            {t.label}
+            {t.label}{estaEnPausa(t.id) ? ' ⏸' : ''}
           </div>
         ))}
       </div>
+
+      {puedeVerPausa(role) && (verPausa || enPausaOcultas.length > 0) && (
+        <p data-testid="nota-pausa" style={{ fontSize:'0.7rem', color:'var(--c-gris)', margin:'0.5rem 1.5rem 0' }}>
+          {verPausa
+            ? `Estás viendo las pantallas en pausa (⏸) de ${localPausa?.nombre ?? 'este local'}. Se apagan en Admin → Locales.`
+            : `${enPausaOcultas.length} pantallas en pausa. Para verlas: Admin → Locales → «Ver pantallas en pausa».`}
+        </p>
+      )}
 
       {error && (
         <div className="tips-error" style={{ margin:'0.75rem 1.5rem' }}>
@@ -109,7 +166,19 @@ export default function InventarioModule() {
         </div>
       )}
 
-      {loading ? (
+      {mostrarAvisoPausa ? (
+        <div className="vt-content" role="status" data-testid="aviso-pausa" style={{ padding:'2rem 1.5rem', maxWidth:560 }}>
+          <div style={{ fontFamily:'var(--font-serif)', fontSize:'1.05rem', color:'var(--c-oro-texto)', marginBottom:'0.5rem' }}>
+            ⏸ {AVISO_PAUSA_TITULO}
+          </div>
+          <p style={{ fontSize:'0.85rem', lineHeight:1.5, marginBottom:'1rem' }}>{AVISO_PAUSA_TEXTO}</p>
+          <Link to="/inventario" style={{ color:'var(--c-oro-texto)', fontWeight:600 }}>Ir a Inventario →</Link>
+        </div>
+      ) : !tab ? (
+        <div className="vt-content" style={{ padding:'2rem 1.5rem', fontSize:'0.85rem', color:'var(--c-gris)' }}>
+          No hay pantallas de Inventario para tu rol.
+        </div>
+      ) : loading ? (
         <div className="module-loading"><span className="loading-mark">庫</span></div>
       ) : (
         <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>

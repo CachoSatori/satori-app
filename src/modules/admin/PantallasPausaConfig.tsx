@@ -1,0 +1,65 @@
+// Admin → Locales · «Ver pantallas en pausa» de Inventario (Compras P1, SPEC-bandeja-compras-ia §2.2 y §5.1).
+// Solo el owner, local por local. No toca la base: se recuerda en este navegador (`shared/pantallasPausa.ts`).
+import { useEffect, useState } from 'react'
+import { getLocalesCorreo } from '../../shared/api/locales'
+import type { LocalCorreo } from './aliasCorreo'
+import { guardarVerPausa, leerVerPausa, puedeVerPausa, PANTALLAS_EN_PAUSA } from '../../shared/pantallasPausa'
+
+const NOMBRES: Record<string, string> = {
+  dashboard: 'Stock', revision: 'Revisión', ingredientes: 'Ingredientes', recetas: 'Recetas',
+  consumo: 'Consumo', foodcost: 'Food Cost', movimientos: 'Movimientos',
+}
+
+export default function PantallasPausaConfig({ rol, usuario }: { rol: string | null | undefined; usuario: string | null | undefined }) {
+  const [locales, setLocales] = useState<LocalCorreo[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [, refrescar] = useState(0)
+
+  useEffect(() => {
+    if (!puedeVerPausa(rol)) return
+    getLocalesCorreo().then(setLocales).catch(e => { setError(e instanceof Error ? e.message : 'No se pudieron leer los locales'); setLocales([]) })
+  }, [rol])
+
+  if (!puedeVerPausa(rol)) return null
+  if (locales === null) return null
+
+  const cambiar = (local: string, ver: boolean) => {
+    if (!guardarVerPausa(rol, usuario, local, ver)) setError('No se pudo guardar en este navegador (¿modo privado?).')
+    else setError(null)
+    refrescar(n => n + 1)
+  }
+
+  return (
+    <div className="admin-section" style={{ maxWidth: 820, marginTop: '1.5rem' }} data-testid="pantallas-pausa">
+      <div className="admin-section-header">
+        <span className="admin-section-title">Inventario · pantallas en pausa</span>
+      </div>
+      <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
+        {PANTALLAS_EN_PAUSA.map(id => NOMBRES[id] ?? id).join(', ')} están fuera de la barra de Inventario para todos
+        mientras ordenamos Compras. No se borró nada. Prendelo para volver a verlas vos en ese local; el resto del equipo
+        no las ve igual. Queda guardado en este navegador.
+      </p>
+      {error && <p className="field-error" role="alert" style={{ marginBottom: '0.75rem' }}>{error}</p>}
+      <table className="admin-table">
+        <thead><tr><th>Local</th><th>Ver pantallas en pausa</th></tr></thead>
+        <tbody>
+          {locales.map(l => {
+            const on = leerVerPausa(rol, usuario, l.id)
+            return (
+              <tr key={l.id}>
+                <td>{l.name}{!l.is_active && <span style={{ marginLeft: '0.4rem', fontSize: '0.65rem', color: 'var(--c-gris)' }}>(apagado)</span>}</td>
+                <td>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minHeight: 44, cursor: 'pointer' }}>
+                    <input type="checkbox" aria-label={`Ver pantallas en pausa en ${l.name}`} checked={on}
+                      onChange={e => cambiar(l.id, e.target.checked)} />
+                    {on ? 'Prendido' : 'Apagado'}
+                  </label>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}

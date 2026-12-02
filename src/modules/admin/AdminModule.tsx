@@ -9,6 +9,7 @@ import ExchangeRateWidget from './ExchangeRateWidget'
 import EmployeeHours from './EmployeeHours'
 import UserApprovals from './UserApprovals'
 import LocalesConfig from './LocalesConfig'
+import PantallasPausaConfig from './PantallasPausaConfig'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { enviarReporteMensual, mensajeReporte } from '../../shared/api/reporteMensual'
 
@@ -140,7 +141,10 @@ export default function AdminModule() {
           <UserApprovals employees={employees} currentUserId={profile?.id} onEmployeesChanged={refreshEmployees} />
         )}
         {tab === 'locales' && (
-          <LocalesConfig />
+          <>
+            <LocalesConfig />
+            <PantallasPausaConfig rol={profile?.role} usuario={profile?.id} />
+          </>
         )}
         {tab === 'rolepoints' && (
           <RolePointsConfig rolePoints={rolePoints} onRefresh={loadData} />

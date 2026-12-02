@@ -7,6 +7,13 @@ import { render, screen, cleanup, waitFor, within, fireEvent } from '@testing-li
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 let role = 'owner'
+// Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
+// Con Stock en pausa (lo de hoy), lo cubre `shared/layout/pendientes.pausa.test.ts`.
+const pausa = vi.hoisted(() => ({ stock: false }))
+vi.mock('../shared/pantallasPausa', async (orig) => {
+  const real = await orig<typeof import('../shared/pantallasPausa')>()
+  return { ...real, get STOCK_EN_PAUSA() { return pausa.stock } }
+})
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: { id: 'p1', role, is_active: true, full_name: 'Persona Ficticia' },
@@ -16,6 +23,7 @@ vi.mock('../shared/hooks/useAuth', () => ({
 
 // Respuestas por tabla: { data, count, error }. Cualquier cadena de filtros devuelve lo mismo.
 let tablas: Record<string, { data?: unknown; count?: number; error?: unknown }> = {}
+const lecturas: string[] = []   // tablas que se pidieron a `supabase.from`
 let baseCaida = false   // `supabase.from` explota: `fetchHomeStatus` falla entero
 vi.mock('../shared/api/supabase', () => {
   const cadena = (t: string): unknown => {
@@ -29,6 +37,7 @@ vi.mock('../shared/api/supabase', () => {
   }
   return { supabase: { from: (t: string) => {
     if (baseCaida) throw new Error('sin conexión')
+    lecturas.push(t)
     return cadena(t)
   } } }
 })
@@ -112,6 +121,8 @@ beforeEach(() => {
   cierresFalla = false
   jornadasFalla = false
   baseCaida = false
+  pausa.stock = false
+  lecturas.length = 0
   cierresLecturas = 0
   cierresEnEspera = null
   clubFalla = false
@@ -516,5 +527,28 @@ describe('Inicio · «Contraseña» (llave)', () => {
     montarConRutas()
     fireEvent.click(screen.getByRole('button', { name: 'Cambiar mi contraseña' }))
     await waitFor(() => expect(screen.getByText('destino /mi-cuenta')).toBeTruthy())
+  })
+})
+
+// Compras P1 (#428, ronda 2): con «📊 Stock» en pausa el Inicio no lee `ingredients`, no avisa stock y una falla de
+// esa tabla no da «no se pudo comprobar todo».
+describe('Inicio · Stock en pausa', () => {
+  it.each(['owner', 'manager', 'contador'] as const)('%s: no lee ingredients y queda «Todo en orden.» aunque esa tabla falle', async r => {
+    pausa.stock = true
+    role = r
+    tablas.ingredients = { error: { message: 'falló' } }
+    montar()
+    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    expect(lecturas).not.toContain('ingredients')
+    expect(screen.queryByText('No se pudo comprobar todo — revisá Caja.')).toBeNull()
+    expect(screen.queryByText(/sin stock|stock bajo/)).toBeNull()
+  })
+
+  it('con stock en cero: tampoco hay renglón de stock ni etiqueta provisoria', async () => {
+    pausa.stock = true
+    tablas.ingredients = { data: [{ current_stock: 0, min_stock: 1 }] }
+    montar()
+    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    expect(screen.queryByText('Reponer lo que se quedó sin stock')).toBeNull()
   })
 })

@@ -96,6 +96,9 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   contador (bruto, comisión, retención IVA, retención renta, neto) y cruce por día y turno contra la tarjeta del PoS
   con una función nueva solo de totales para gerencia (la 067 no se toca). Retenciones verificadas, 3 opciones,
   4 fases, 9 decisiones abiertas. Migración 210 o próximo libre.
+- **[specs/SPEC-212-nc-por-referencia.md](./specs/SPEC-212-nc-por-referencia.md)** — ⏳ **1-dic-2026, propuesta; espera
+  decisiones del dueño (D1–D11).** Compras, mig 212: nota de crédito unida a su factura por la referencia del XML y efecto
+  según monto y código (anula, devolución, ajuste de precio), sin mover plata.
 - **[specs/SPEC-servicios-clasificador-211.md](./specs/SPEC-servicios-clasificador-211.md)** — ⏳ **1-dic-2026, propuesta; espera
   decisiones del dueño.** Compras, mig 211: facturas de servicios sin recepción (se confirma el proveedor de servicios una
   vez por emisor y local; estado propio en el cruce, pago por banco, cuenta del P&L sin producto ni stock), clasificador

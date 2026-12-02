@@ -1,4 +1,4 @@
-# Continuación — backlog abierto y priorizado (al día: 2026-12-01 ~14:00 CR)
+# Continuación — backlog abierto y priorizado (al día: 2026-12-02 ~10:00 CR)
 
 > **Punto de arranque:** [ESTADO.md](ESTADO.md) (⚡ARRANQUE y reglas) y [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md).
 > Solo lo **abierto**. Lo hecho y el detalle heredado (backlog de `staging` del 29/10, pases y olas de jun–jul, lo hecho del 05 y 10–11/11,
@@ -8,11 +8,11 @@
 
 **Marcas:** 🖊️ firma del dueño · 👁️ validación en piso · 🔐 seguridad · 🧹 limpieza · ⛔ no mergear sin OK.
 
-## 🟥 P0 — Ahora (1-dic tarde)
-**Abierto:** viejos #324, #287, #262, #252, #404. Mig 209, 210 y 211 (#415), Líneas y costos (#407, #412), lector de FE (#414), control de tipo de cambio (#418) y factor desde la descripción (#420) en prod. Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
+## 🟥 P0 — Ahora (2-dic)
+**Abierto:** viejos #324, #287, #262, #252, #424 (En vivo B, espera validación física) y #425 (runner de batería en staging). Mig 209, 210, 211 (#415) y 212 (#423), Líneas y costos (#407, #412), lector de FE (#414), control de tipo de cambio (#418) y factor desde la descripción (#420) en prod. Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
 
 **Cola (en orden):**
-1. **Ventas En vivo B tras P2** (bitácora temporal P2 en staging, #404, hasta la medición del 1-dic ~16:35; spec del PoS que sube la cuenta al pagarse: #403).
+1. **Ventas En vivo B** (#424): validación física en un servicio real, luego OK de merge. P2 cerrada (2-dic).
 2. **Próxima migración de compras** 🖊️: cruce fotos viejas ↔ FE históricas · proveedores de servicio sin recepción física (tipo «Servicio» en la ficha) · guarda de unidad en la base · D4 en esquema · RLS de las FE reclasificadas (spec #405).
 3. **🖊️ PR 2 de la 211:** lector de `FechaEmision` (2 emisores de servicios) + `fe_releer` + relectura de las 12 FE.
 4. **🔐 Rotar `FE_INGESTA_SECRET`** (quedó visible parcial en un chat).
@@ -40,16 +40,20 @@
 26. Una FE recuperada del 1-dic trae respuesta de Hacienda «rechazado»: la ve el contador.
 27. **La foto/OCR («Líneas y costos») no lee la descripción en ninguna línea** (pendiente del #420: hoy solo lo hace la factura electrónica).
 28. **Revisar `anterior_al_corte` de la 211** (325, techo 330) en la próxima medición.
-29. **🖊️ NC por referencia** (mig 212).
-30. **🖊️ Costo real** de la compra (impuestos y `OtrosCargos`).
-31. **Hallazgo 242 global** (manager sin local asignado, más allá de lo nuevo de la 211).
-32. **Primera medición de la métrica de compras.**
-33. **🖊️ Tope de costo en la base** (AUD-262: hoy el tope vive solo en la pantalla).
-34. **«Listo» en verde** en «Productos» (Líneas y costos).
-35. **Bitácora del lector** de FE (motivos y conteos).
-36. **Guía de Inventario:** documentar los remitentes del banco y el corte 1-nov.
+29. **🖊️ Costo real** de la compra (impuestos y `OtrosCargos`).
+30. **Hallazgo 242 global** (manager sin local asignado, más allá de lo nuevo de la 211).
+31. **Primera medición de la métrica de compras.**
+32. **🖊️ Tope de costo en la base** (AUD-262: hoy el tope vive solo en la pantalla).
+33. **«Listo» en verde** en «Productos» (Líneas y costos).
+34. **Bitácora del lector** de FE (motivos y conteos).
+35. **Guía de Inventario:** documentar los remitentes del banco y el corte 1-nov.
+36. **Medidor de slop** (por semana y por PR: hallazgos Importantes del verificador, rondas y merges revertidos o arreglados después; si sube, se arreglan los controles antes de pedir más volumen; solo lectura sobre GitHub, reporte semanal corto).
+37. **«Dividir por 30» con el PoS propio:** tomar la estimación, dividirla por 30 y listar qué haría falta para lograrlo en ese plazo; sirve para encontrar la restricción real (certificación de Hacienda, hardware, capacitación), no para recortar. Documento de un agente Fable que el dueño lee una vez.
+38. **Optimizar `fe_conciliacion(local,120)`** (excepción P2 de la 212: 1,32×, +27 ms).
+39. **Repo privado (Fase 2):** solo si el runner de batería y P2 vale la pena a las 2 semanas (sin intervención del dueño, sin falsos rojos, sin fugas, rama congelada→lista para firma < 1 h).
+40. **Evaluar «piezas ocultas» el 16-dic** (a prueba desde el 2-dic; ver ESTADO).
 
-**Además:** `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json` sigue en 210 (la 211 ya está en prod): subirlo en el próximo PR de código · `ezbr_sha256` de `ingest-ndf` en prod empieza `49eb0967` (ESTADO decía `4d2eb62b`): revisar en el próximo humo · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
+**Además:** `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json`: hoy dice 211 y prod está en 212: subirlo en el próximo PR de código · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
 
 **Lecciones a respetar:** baterías y firmas solo con la rama congelada · cortes por hora con `fecha_registra`, no `fecha_cierra`/`ingested_at` (el PoS los carga en tanda al cerrar caja) · los reinicios cortan agentes: push seguido y verificar lo pusheado · regla 15 de ESTADO (`strict`).
 
@@ -59,7 +63,7 @@
 3. **Wallet:** aviso de cumpleaños al Google Wallet con link de OpenTable (PR aparte, Edge `club-pase`); cumpleaños automático por Wallet (opción A, spec §13); estado de la aprobación en [docs/club-satori/WALLET-GOOGLE-ACTIVACION.md](docs/club-satori/WALLET-GOOGLE-ACTIVACION.md).
 4. **Rebase del #117** y punto de uso de la campaña `referente` de OpenTable (hoy lista, sin uso).
 5. **Nosara:** completar links (ubicación, reseña, OpenTable) cuando abra; todo pensado multi-local (no volver a preguntar).
-6. **Backlog sin fecha del Club:** el contador ve «Cohortes» · buscador de Escanear con socios · botón anfitrión → socio · fecha elegida en Bandeja · unificar la auditoría de la 161 y la 162 · SQL fijo de la 162 · `p_factura` tipeada por API sin ventana (174) · tarjeta del día 1 con factura del mes anterior cuenta en el mes nuevo (174) · ~~`getEdadSocio` lee tabla directo (176)~~ → mig 188 en prod (#273, 17-nov) · ~~retos de varios locales cuentan el total (176)~~ → mig 187 en prod (#272, 17-nov; también el tope de 3 armados por año, ahora por local: decisión del dueño 17-nov) · ~~el botón de WhatsApp de cumpleaños marca «enviado» sin deshacer (173)~~ → mig 186 en prod (#271, 17-nov) · la fecha del pase de Wallet (`club_pases.actualizado_en`) queda como está (decisión del dueño 17-nov; sin código) · topes por IP del portal (232).
+6. **Backlog sin fecha del Club:** movido tal cual al [histórico](docs/historico/PROMPT-CONTINUACION-HISTORICO.md) (sección «Backlog sin fecha del Club, 2-dic»).
 7. **🧹 Worker del Club:** `[[unsafe.bindings]]` → `[[ratelimits]]` en `club-web/worker/wrangler.toml` (`RL_CREAR` 2001 · 5/60 y `RL_LEER` 2002 · 60/60), con prueba en `club-web/worker/index.test.mjs`; el deploy lo hace el dueño y se verifica con `/api/salud`.
 
 ## 🟧 P1 — Caja, Bandeja y ventas

@@ -4,6 +4,7 @@
 > Fila de Inventario: etiqueta «provisorio» (P4) verificada contra la rama `claude/inventario-provisorio-p4` sobre `main` en `ed0d089` (27/11/2026); `verificado_en_commit` = `ed0d089` + este PR.
 > Fila de Inventario, «🔗 Cruce de compras» (compras F2, mig 207): verificada contra la rama `feat/compras-f2-cruce` sobre `main` en `023307d` (28/11/2026); `verificado_en_commit` = `023307d` + ese PR (en borrador).
 > Fila de Inventario, «🧮 Líneas y costos» (compras F3-mín, mig 208): verificada contra la rama `claude/compras-f3-min` sobre `main` en `562e165` (30/11/2026); `verificado_en_commit` = `562e165` + este PR (en borrador).
+> Fila de Inventario, «🧮 Líneas y costos» **desde el corte** (mig 214): verificada contra la rama `claude/compras-p2-cola-corte` sobre `main` en `a77f7a7` (02/12/2026); `verificado_en_commit` = `a77f7a7` + ese PR (en borrador). El texto está debajo de la tabla («Inventario · desde el corte»).
 > Fila de Inventario, «🧮 Líneas y costos» **v2 Fase 0** (vista por factura, sin migración): verificada contra la rama `claude/lineas-costos-v2-f0` sobre `main` en `3ce6b56` (30/11/2026, ronda 2, con la 209); `verificado_en_commit` = `3ce6b56` + ese PR (en borrador).
 > Fila de Inventario, facturas históricas (mig 209): verificada contra la rama `claude/fe-historico-costos` sobre `main` en `fb245d9` (30/11/2026); `verificado_en_commit` = `fb245d9` + este PR (en borrador). Sin pantallas nuevas.
 > Fila de Inventario, «🧮 Líneas y costos» **«1.250» y topes** (AUD-262, sin migración): verificada contra la rama `claude/aud262-numeros-costos` sobre `main` en `a02563f` (01/12/2026); `verificado_en_commit` = `a02563f` + ese PR (en borrador).
@@ -56,6 +57,8 @@ quedan para ellos.
 | SOPs | `/sops` | Todos los roles menos contador | Buscar, leer, «Ver PDF», «Imprimir», «Libros», editar, desactivar | URL firmada de 10 min. «Eliminar» desactiva, no borra |
 | Admin | `/admin` | owner | «Empleados», «Usuarios» («+ Nuevo empleado», rol, Habilitar/Deshabilitar, «Pedir cambio de contraseña»), «Puntos por rol», «Tipo de cambio», «Horas trabajadas», botones de reportes | La contraseña temporal se muestra una vez. No se puede crear un owner directo. Un tipo de cambio por fecha |
 | Prueba | `/prueba` | owner | «Simulador de cierre de Caja Fuerte» | Banco de pruebas |
+
+**Inventario · desde el corte (mig 214, 2-dic, PR en borrador; SPEC-bandeja-compras-ia pieza 2, D6).** En «🧮 Líneas y costos» → «Por factura», «Facturas con líneas por asociar» trae solo facturas emitidas **desde el corte** (1-nov-2026, 00:00 hora CR; una factura sin fecha legible cuenta por el día en que llegó) y solo sus líneas sin asociar. Las líneas sin asociar de facturas **anteriores al corte** (facturas, tiquetes y facturas de compra; no las notas de crédito) van aparte, **plegadas**, debajo de la lista: el botón **«Ver anteriores al corte (N artículo(s), M línea(s))»** abre una tabla de solo lectura (Proveedor, Artículo, Líneas, Última) con la nota «No son pendientes: quedan para la historia de precios.»; **«Ocultar anteriores al corte»** la cierra. No tiene botones de asociar: un artículo que también llega en una factura nueva se resuelve desde ella y sale de las dos listas. Nada más cambia en la pestaña.
 
 ## Solo en STAGING (no están en PROD; sin guía hasta que pasen)
 

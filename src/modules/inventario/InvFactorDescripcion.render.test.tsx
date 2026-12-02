@@ -196,3 +196,39 @@ describe('«Productos» → «Cambiar» · factor leído como sugerencia', () =>
     expect((screen.getByText('Guardar cambio') as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»', () => {
+  const vino: ProductoCat = { id: 'pW', location_id: 'local-a', nombre: 'Vino Ficticio Tinto 750 ml', unidad: 'botella', area: 'barra', categoria: 'vinos', cuenta_pl: 'vinos' }
+  const abrir = async () => {
+    render(<InvPorFactura grupos={grupos} productos={[...prods, vino]} cuentas={cuentas} ultimoDe={new Map()} local={() => ''} onHecho={onHecho} />)
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+  }
+  it('«VINO FICTICIO TINTO 375ML» → «… 750 ml»: el porqué a la vista y el lote lleva SOLO la de 750; la de 375 se acepta en su línea', async () => {
+    H.datos = {
+      facturas: [factura([renglon(1, 'VINO FICTICIO TINTO 375ML', null, { cabys: null }), renglon(2, 'Vino Ficticio Tinto 750 ml', 'BOT', { cabys: null })])],
+      reglas: [], reglasCuenta: [], sinFactura: 0,
+    }
+    await abrir()
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
+    expect(l1.querySelector('[data-bloque="otra-presentacion"]')?.textContent)
+      .toBe('A confirmar, otra presentación: la factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml. Revisá que sea ese producto y el factor, y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).')
+    expect(l2.querySelector('[data-bloque="otra-presentacion"]')).toBeNull()
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
+    expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-2', 'pW', 1]])
+    vi.clearAllMocks()
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
+    expect(llamadas()[0].slice(2, 4)).toEqual(['pW', 1])
+  })
+  it('elegido a mano en «Cambiar» también queda a confirmar', async () => {
+    H.datos = { facturas: [factura([renglon(1, 'Ron ficticio 375ML', null, { cabys: null })])], reglas: [], reglasCuenta: [], sinFactura: 0 }
+    await abrir()
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Cambiar'))
+    fireEvent.change(screen.getByLabelText('Qué es Ron ficticio 375ML'), { target: { value: 'producto' } })
+    fireEvent.change(screen.getByLabelText('Producto para Ron ficticio 375ML'), { target: { value: 'pW' } })
+    expect(l1.querySelector('[data-bloque="otra-presentacion"]')?.textContent).toContain('otra presentación: la factura dice 375 ml')
+  })
+})

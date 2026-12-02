@@ -19,6 +19,7 @@
 import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
 import { contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
+import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L } from './conversiones'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
 const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
@@ -44,13 +45,14 @@ export function llave(codigo: string | null, cabys: string | null, detalle: stri
 }
 
 // ── Conversión desde UnidadMedida (§2.2) ───────────────────────────────────────────────────────────────────────────
+// Los números salen de la tabla única `conversiones.ts` (AUD-296: antes la onza era 28,35 acá y 28,3495 en la descripción).
 const UNIDAD_FE: Record<string, { propuesta: Unidad; factores: Partial<Record<Unidad, number>> }> = {
-  kg: { propuesta: 'g', factores: { g: 1000 } },
+  kg: { propuesta: 'g', factores: { g: G_POR_KG } },
   g: { propuesta: 'g', factores: { g: 1 } },
-  oz: { propuesta: 'g', factores: { g: 28.35 } },
+  oz: { propuesta: 'g', factores: { g: G_POR_OZ } },
   l: { propuesta: 'litro', factores: { litro: 1 } },
-  ml: { propuesta: 'litro', factores: { litro: 0.001 } },
-  gal: { propuesta: 'galon', factores: { galon: 1, litro: 3.785 } },
+  ml: { propuesta: 'litro', factores: { litro: 1 / ML_POR_L } },
+  gal: { propuesta: 'galon', factores: { galon: 1, litro: ML_POR_GALON / ML_POR_L } },
   // D3: «Unid» → «ud» con factor 1; botella, paquete, cubeta y orden también son «una unidad». g o litro: se pide.
   unid: { propuesta: 'ud', factores: { ud: 1, botella: 1, paquete: 1, cubeta: 1, orden: 1 } },
 }
@@ -79,8 +81,8 @@ export function factorUnidad(unidadFe: string | null | undefined, unidadProducto
 }
 
 const TAMANO = /(\d+(?:[.,]\d+)?)\s*(kgs?|kilos?|gramos|grs?|g|ml|cc|litros?|lts?|l)(?![a-z])/gi
-const A_GRAMOS: Record<string, number> = { kg: 1000, kgs: 1000, kilo: 1000, kilos: 1000, g: 1, gr: 1, grs: 1, gramos: 1 }
-const A_LITROS: Record<string, number> = { l: 1, lt: 1, lts: 1, litro: 1, litros: 1, ml: 0.001, cc: 0.001 }
+const A_GRAMOS: Record<string, number> = { kg: G_POR_KG, kgs: G_POR_KG, kilo: G_POR_KG, kilos: G_POR_KG, g: 1, gr: 1, grs: 1, gramos: 1 }
+const A_LITROS: Record<string, number> = { l: 1, lt: 1, lts: 1, litro: 1, litros: 1, ml: 1 / ML_POR_L, cc: 1 / ML_POR_L }
 /**
  * El contenido escrito en el detalle («Vino tinto 750 ml» → 0,75 litro) para una línea por «Unid» de un producto en g o
  * litro. Un solo tamaño legible de la misma clase; si hay dos distintos o ninguno, null (se pide).
@@ -178,7 +180,8 @@ export const ORIGEN_TEXTO: Record<Origen, string> = {
 export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: string; categoria: string; cuenta: string }
 export type Propuesta =
   /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
-  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string }
+  /** presentacion (AUD-286): el detalle y el nombre del producto dicen contenidos distintos («375 ml» vs «750 ml»): el porqué */
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string; presentacion?: string }
   /** alternativa: el único producto del mismo CABYS cuyo nombre NO se parece; no es la propuesta, se ofrece «¿o es X?» */
   | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion; alternativa?: string }
   /** 211: motivo = el porqué del clasificador («por CABYS (servicio)», …) · soloUnoPorUno = división 63 (D5) */
@@ -242,7 +245,39 @@ export function factorPara(l: LineaFe, unidadProducto: string, historial?: Histo
 function aProducto(l: LineaFe, p: ProductoCat, origen: Origen, ctx?: Contexto): Propuesta {
   const historial = ctx?.ultimoDe ? { ultimo: ctx.ultimoDe.get(p.id) ?? null, tipoCambio: ctx.tipoCambio ?? null } : undefined
   const { factor, leidoDelNombre, leido } = factorPara(l, p.unidad, historial)
-  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) }
+  // AUD-286: todos los pasos que proponen un producto EXISTENTE (código, CABYS, nombre) pasan por acá
+  const presentacion = otraPresentacion(l.detalle, p.nombre)
+  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}),
+    ...(presentacion ? { presentacion } : {}) }
+}
+
+// ── Guarda de presentación (AUD-286) ───────────────────────────────────────────────────────────────────────────────
+/** Tolerancia por redondeo entre los dos contenidos: 1 % («1.75 L» = «1750 ml»; «1 lb» = «453,6 g»). */
+export const TOLERANCIA_PRESENTACION = 0.01
+interface ContenidoPieza { base: 'g' | 'ml'; cantidad: number }
+/** El contenido de UNA pieza escrito en un texto (g o ml), con la misma lectura que la descripción; null si no hay uno solo. */
+function contenidoDePieza(texto: string | null): ContenidoPieza | null {
+  const c = contenidoDelDetalle(texto, null, null)
+  if (c.factorPropuesto === null || c.base === 'ud') return null
+  return { base: c.base, cantidad: c.porUnidad }
+}
+const decimal = (n: number) => String(Math.round(n * 1000) / 1000).replace('.', ',')
+function textoPieza(c: ContenidoPieza): string {
+  if (c.base === 'ml') return c.cantidad >= 1000 ? `${decimal(c.cantidad / 1000)} L` : `${decimal(c.cantidad)} ml`
+  return c.cantidad >= 1000 ? `${decimal(c.cantidad / 1000)} kg` : `${decimal(c.cantidad)} g`
+}
+/**
+ * AUD-286: ¿la línea es OTRA presentación del producto propuesto? Si el detalle y el nombre del producto dicen, cada uno, un
+ * contenido por pieza (g o ml) y son distintos (otra clase, o más de 1 % de diferencia), devuelve el porqué; si alguno de
+ * los dos no dice el contenido (o lo dice ambiguo), null: sin cambio. «VINO TINTO 375ML» → «Vino tinto 750 ml»: distinta;
+ * «Leche 1000 ml» → «Leche 1 L»: la misma. El multipack («1X24») no cuenta: eso es el factor, no la presentación.
+ */
+export function otraPresentacion(detalle: string | null, nombreProducto: string | null): string | null {
+  const a = contenidoDePieza(detalle)
+  const b = contenidoDePieza(nombreProducto)
+  if (!a || !b) return null
+  if (a.base === b.base && Math.abs(a.cantidad - b.cantidad) <= Math.max(a.cantidad, b.cantidad) * TOLERANCIA_PRESENTACION) return null
+  return `la factura dice ${textoPieza(a)} y «${recortar(nombreProducto)}» es de ${textoPieza(b)}`
 }
 
 /**
@@ -421,6 +456,13 @@ export function vistaPrevia(l: LineaFe, factor: number | null, tipoCambio: numbe
  */
 export function alternativaPendiente(p: Propuesta): boolean {
   return (p.tipo === 'producto' || p.tipo === 'nuevo') && !!p.alternativa
+}
+/**
+ * AUD-286: la propuesta es un producto existente de OTRA presentación (`otraPresentacion`): queda «a confirmar: otra
+ * presentación» con este porqué y NUNCA entra en «Aceptar las N sugeridas» (ni en ningún lote). null si no aplica.
+ */
+export function aConfirmarPorPresentacion(p: Propuesta): string | null {
+  return p.tipo === 'producto' && p.presentacion ? p.presentacion : null
 }
 /**
  * Factor leído de la descripción con confianza media o baja: la línea queda «a confirmar» con este porqué y NUNCA entra

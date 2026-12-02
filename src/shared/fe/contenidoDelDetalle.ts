@@ -18,6 +18,7 @@
  *  · media: se lee un único contenido pero la unidad comercial no dice nada («Unid» o vacía): se propone «a confirmar».
  *  · baja: ambiguo, contradictorio o sin contenido: NO se propone (factorPropuesto null).
  */
+import { MEDIDA_BASE, ML_POR_GALON } from './conversiones'
 
 export type BaseContenido = 'g' | 'ml' | 'ud'
 export type Confianza = 'alta' | 'media' | 'baja'
@@ -43,20 +44,17 @@ export interface Contenido {
 
 // ── Tablas ────────────────────────────────────────────────────────────────────────────────────────────────────────
 interface UnidadMedida { base: 'g' | 'ml'; mult: number; texto: string }
+// los multiplicadores salen de la tabla única de `conversiones.ts` (AUD-296: gemela con la §2.2 de `sugerencias.ts`)
+const fila = (k: keyof typeof MEDIDA_BASE, texto: string): UnidadMedida => ({ ...MEDIDA_BASE[k], texto })
+const KG = fila('kg', 'kg'), G = fila('g', 'g'), LB = fila('lb', 'lb'), OZ = fila('oz', 'oz'), GAL = fila('gal', 'gal'), L = fila('l', 'L'), ML = fila('ml', 'ml')
 const MEDIDAS: Record<string, UnidadMedida> = {
-  kg: { base: 'g', mult: 1000, texto: 'kg' }, kgs: { base: 'g', mult: 1000, texto: 'kg' }, kilo: { base: 'g', mult: 1000, texto: 'kg' },
-  kilos: { base: 'g', mult: 1000, texto: 'kg' }, kilogramo: { base: 'g', mult: 1000, texto: 'kg' }, kilogramos: { base: 'g', mult: 1000, texto: 'kg' },
-  g: { base: 'g', mult: 1, texto: 'g' }, gr: { base: 'g', mult: 1, texto: 'g' }, grs: { base: 'g', mult: 1, texto: 'g' },
-  gramo: { base: 'g', mult: 1, texto: 'g' }, gramos: { base: 'g', mult: 1, texto: 'g' },
-  lb: { base: 'g', mult: 453.592, texto: 'lb' }, lbs: { base: 'g', mult: 453.592, texto: 'lb' },
-  libra: { base: 'g', mult: 453.592, texto: 'lb' }, libras: { base: 'g', mult: 453.592, texto: 'lb' },
-  oz: { base: 'g', mult: 28.3495, texto: 'oz' }, onz: { base: 'g', mult: 28.3495, texto: 'oz' },
-  onza: { base: 'g', mult: 28.3495, texto: 'oz' }, onzas: { base: 'g', mult: 28.3495, texto: 'oz' },
-  gal: { base: 'ml', mult: 3785, texto: 'gal' }, galon: { base: 'ml', mult: 3785, texto: 'gal' }, galones: { base: 'ml', mult: 3785, texto: 'gal' },
-  l: { base: 'ml', mult: 1000, texto: 'L' }, lt: { base: 'ml', mult: 1000, texto: 'L' }, lts: { base: 'ml', mult: 1000, texto: 'L' },
-  ltr: { base: 'ml', mult: 1000, texto: 'L' }, litro: { base: 'ml', mult: 1000, texto: 'L' }, litros: { base: 'ml', mult: 1000, texto: 'L' },
-  ml: { base: 'ml', mult: 1, texto: 'ml' }, mls: { base: 'ml', mult: 1, texto: 'ml' }, cc: { base: 'ml', mult: 1, texto: 'ml' },
-  mililitro: { base: 'ml', mult: 1, texto: 'ml' }, mililitros: { base: 'ml', mult: 1, texto: 'ml' },
+  kg: KG, kgs: KG, kilo: KG, kilos: KG, kilogramo: KG, kilogramos: KG,
+  g: G, gr: G, grs: G, gramo: G, gramos: G,
+  lb: LB, lbs: LB, libra: LB, libras: LB,
+  oz: OZ, onz: OZ, onza: OZ, onzas: OZ,
+  gal: GAL, galon: GAL, galones: GAL,
+  l: L, lt: L, lts: L, ltr: L, litro: L, litros: L,
+  ml: ML, mls: ML, cc: ML, mililitro: ML, mililitros: ML,
 }
 // más largas primero: «kgs» antes que «kg», «lts» antes que «l»
 const UNIDAD_RE = Object.keys(MEDIDAS).sort((a, b) => b.length - a.length).join('|')
@@ -269,8 +267,8 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
 
 // ── Del contenido al factor de un producto ─────────────────────────────────────────────────────────────────────────
 const SIMBOLO: Record<string, string> = { g: 'g', litro: 'L', galon: 'gal', ud: 'ud', botella: 'botellas', paquete: 'paquetes' }
-/** Litros en un galón: el mismo 3,785 de la tabla de §2.2. */
-export const ML_POR_GALON = 3785
+/** Mililitros en un galón: de la tabla única (`conversiones.ts`). Se reexporta por compatibilidad. */
+export { ML_POR_GALON }
 
 /**
  * Factor «1 unidad de la factura = N <unidad del producto>» desde lo leído, si la unidad del producto es compatible:

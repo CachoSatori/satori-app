@@ -231,4 +231,17 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     fireEvent.change(screen.getByLabelText('Producto para Ron ficticio 375ML'), { target: { value: 'pW' } })
     expect(l1.querySelector('[data-bloque="otra-presentacion"]')?.textContent).toContain('otra presentación: la factura dice 375 ml')
   })
+  it('ronda 2 · «Es ese» con otra presentación: queda a confirmar y fuera del lote', async () => {
+    // paso 4: el único producto del CABYS (el vino de 750) con un nombre que no se parece → «¿O es …?»
+    H.datos = {
+      facturas: [factura([renglon(1, 'Tinto reserva 375ML', null, { codigo: null, cabys: '2421111111111' })])],
+      reglas: [{ ...reglaCab, cabys: '2421111111111', producto_id: 'pW' }], reglasCuenta: [], sinFactura: 0,
+    }
+    await abrir()
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    expect(l1.querySelector('[data-bloque="otra-presentacion"]')).toBeNull()
+    fireEvent.click(within(l1).getByText('Es ese'))
+    expect(l1.querySelector('[data-bloque="otra-presentacion"]')?.textContent).toContain('otra presentación: la factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml')
+    expect(screen.getByText(/Aceptar las \d+ sugeridas/).textContent).toBe('Aceptar las 0 sugeridas')
+  })
 })

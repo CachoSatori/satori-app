@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { G_POR_KG, G_POR_LB, G_POR_OZ, MEDIDA_BASE, ML_POR_GALON, ML_POR_L } from './conversiones'
+import { G_POR_KG, G_POR_LB, G_POR_OZ, MEDIDA_BASE, ML_POR_CL, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversiones'
 import { contenidoDelDetalle, ML_POR_GALON as ML_POR_GALON_DETALLE } from './contenidoDelDetalle'
 import { factorUnidad, tamanoDelNombre } from './sugerencias'
 
@@ -16,6 +16,8 @@ describe('conversiones — tabla única (AUD-296)', () => {
     expect([G_POR_KG, G_POR_LB, G_POR_OZ, ML_POR_L, ML_POR_GALON]).toEqual([1000, 453.592, 28.3495, 1000, 3785])
     expect(MEDIDA_BASE.oz).toEqual({ base: 'g', mult: G_POR_OZ })
     expect(ML_POR_GALON_DETALLE).toBe(ML_POR_GALON)
+    expect([ML_POR_CL, ML_POR_OZ_LIQUIDA]).toEqual([10, 29.5735])
+    expect(contenidoDelDetalle('Vino ficticio 75cl', 'Unid', 'BOT')).toMatchObject({ base: 'ml', porUnidad: 750, confianza: 'alta' })
   })
   // 10 000 unidades para que la diferencia de la 296 (28,35 vs 28,3495) no se esconda en el redondeo de la descripción
   it.each([
@@ -32,7 +34,7 @@ describe('conversiones — tabla única (AUD-296)', () => {
   })
   it('ni sugerencias.ts ni contenidoDelDetalle.ts escriben un factor de conversión a mano', () => {
     for (const f of ['sugerencias.ts', 'contenidoDelDetalle.ts']) {
-      expect(codigo(f)).not.toMatch(/\b(28[.,]35\d*|453[.,]59\d*|3[.,]785|3785|0[.,]001)\b/)
+      expect(codigo(f)).not.toMatch(/\b(28[.,]35\d*|29[.,]57\d*|453[.,]59\d*|3[.,]785|3785|0[.,]001)\b/)
     }
   })
 })

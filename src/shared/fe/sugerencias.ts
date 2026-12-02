@@ -19,7 +19,7 @@
 import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
 import { contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
-import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L } from './conversiones'
+import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversiones'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
 const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
@@ -254,15 +254,22 @@ function aProducto(l: LineaFe, p: ProductoCat, origen: Origen, ctx?: Contexto): 
 // ── Guarda de presentación (AUD-286) ───────────────────────────────────────────────────────────────────────────────
 /** Tolerancia por redondeo entre los dos contenidos: 1 % («1.75 L» = «1750 ml»; «1 lb» = «453,6 g»). */
 export const TOLERANCIA_PRESENTACION = 0.01
-interface ContenidoPieza { base: 'g' | 'ml'; cantidad: number }
+/** onzas: si el contenido se leyó en oz (para pasarlo a onza líquida cuando el otro lado está en ml) */
+interface ContenidoPieza { base: 'g' | 'ml'; cantidad: number; onzas: number | null }
 /** El contenido de UNA pieza escrito en un texto (g o ml), con la misma lectura que la descripción; null si no hay uno solo. */
 function contenidoDePieza(texto: string | null): ContenidoPieza | null {
   const c = contenidoDelDetalle(texto, null, null)
   if (c.factorPropuesto === null || c.base === 'ud') return null
-  return { base: c.base, cantidad: c.porUnidad }
+  const onzas = c.base === 'g' && / oz$/.test(c.lectura) ? c.porUnidad / G_POR_OZ : null
+  return { base: c.base, cantidad: c.porUnidad, onzas }
+}
+/** Ronda 2: «12oz» contra «355 ml»: la onza del lado en g se toma como onza LÍQUIDA (29,5735 ml), no como peso. */
+function comoLiquido(c: ContenidoPieza, otro: ContenidoPieza): ContenidoPieza {
+  return c.onzas !== null && otro.base === 'ml' ? { base: 'ml', cantidad: c.onzas * ML_POR_OZ_LIQUIDA, onzas: c.onzas } : c
 }
 const decimal = (n: number) => String(Math.round(n * 1000) / 1000).replace('.', ',')
 function textoPieza(c: ContenidoPieza): string {
+  if (c.onzas !== null) return `${decimal(Math.round(c.onzas * 100) / 100)} oz`
   if (c.base === 'ml') return c.cantidad >= 1000 ? `${decimal(c.cantidad / 1000)} L` : `${decimal(c.cantidad)} ml`
   return c.cantidad >= 1000 ? `${decimal(c.cantidad / 1000)} kg` : `${decimal(c.cantidad)} g`
 }
@@ -273,9 +280,11 @@ function textoPieza(c: ContenidoPieza): string {
  * «Leche 1000 ml» → «Leche 1 L»: la misma. El multipack («1X24») no cuenta: eso es el factor, no la presentación.
  */
 export function otraPresentacion(detalle: string | null, nombreProducto: string | null): string | null {
-  const a = contenidoDePieza(detalle)
-  const b = contenidoDePieza(nombreProducto)
-  if (!a || !b) return null
+  const a0 = contenidoDePieza(detalle)
+  const b0 = contenidoDePieza(nombreProducto)
+  if (!a0 || !b0) return null
+  const a = comoLiquido(a0, b0)
+  const b = comoLiquido(b0, a0)
   if (a.base === b.base && Math.abs(a.cantidad - b.cantidad) <= Math.max(a.cantidad, b.cantidad) * TOLERANCIA_PRESENTACION) return null
   return `la factura dice ${textoPieza(a)} y «${recortar(nombreProducto)}» es de ${textoPieza(b)}`
 }

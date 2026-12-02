@@ -4,7 +4,7 @@
  * unidad que la tabla de §2.2 no conoce) y decide con el producto destino.
  *
  * Qué lee del detalle («Arroz p/sushi 50lb», «Cerveza 330ML 1X24», «Salsa 6x1L»…):
- *  · contenido: kg, g, lb (453,592 g), oz (28,3495 g), gal (3785 ml), L, ml y cc, con coma o punto decimal;
+ *  · contenido: kg, g, lb (453,592 g), oz (28,3495 g), gal (3785 ml), L, cl (10 ml), ml y cc, con coma o punto decimal;
  *  · empaque (multipack): «NxM» con uno de los dos en 1 («1X24»), «x12», «6x1L», «caja/cj N», «paq N», «N ud/und/unid».
  * Qué NO lee: pulgadas (″, ", «pulg»), porcentajes («13%», «5,2 %»), «p/» (= «para») y «c/u»; «14X4» sin unidad es ambiguo
  * (medida de herramienta o 14 paquetes de 4): baja. Un número pegado a «/» o «-» no se lee solo («1/2 lb» no es «2 lb»):
@@ -46,7 +46,7 @@ export interface Contenido {
 interface UnidadMedida { base: 'g' | 'ml'; mult: number; texto: string }
 // los multiplicadores salen de la tabla única de `conversiones.ts` (AUD-296: gemela con la §2.2 de `sugerencias.ts`)
 const fila = (k: keyof typeof MEDIDA_BASE, texto: string): UnidadMedida => ({ ...MEDIDA_BASE[k], texto })
-const KG = fila('kg', 'kg'), G = fila('g', 'g'), LB = fila('lb', 'lb'), OZ = fila('oz', 'oz'), GAL = fila('gal', 'gal'), L = fila('l', 'L'), ML = fila('ml', 'ml')
+const KG = fila('kg', 'kg'), G = fila('g', 'g'), LB = fila('lb', 'lb'), OZ = fila('oz', 'oz'), GAL = fila('gal', 'gal'), L = fila('l', 'L'), CL = fila('cl', 'cl'), ML = fila('ml', 'ml')
 const MEDIDAS: Record<string, UnidadMedida> = {
   kg: KG, kgs: KG, kilo: KG, kilos: KG, kilogramo: KG, kilogramos: KG,
   g: G, gr: G, grs: G, gramo: G, gramos: G,
@@ -54,6 +54,7 @@ const MEDIDAS: Record<string, UnidadMedida> = {
   oz: OZ, onz: OZ, onza: OZ, onzas: OZ,
   gal: GAL, galon: GAL, galones: GAL,
   l: L, lt: L, lts: L, ltr: L, litro: L, litros: L,
+  cl: CL, cls: CL, centilitro: CL, centilitros: CL,
   ml: ML, mls: ML, cc: ML, mililitro: ML, mililitros: ML,
 }
 // más largas primero: «kgs» antes que «kg», «lts» antes que «l»

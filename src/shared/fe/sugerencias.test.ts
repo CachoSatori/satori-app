@@ -336,6 +336,17 @@ describe('AUD-286 · guarda de presentación', () => {
     expect(otraPresentacion('Pack 350 ml y 473 ml', 'Pack 350 ml')).toBeNull()               // dos contenidos: no se lee uno
     expect(otraPresentacion('Harina ficticia 1.5L', 'Harina ficticia 25 kg')).toBe('la factura dice 1,5 L y «Harina ficticia 25 kg» es de 25 kg')
   })
+  it('ronda 2 · centilitros: «75cl» y «70 CL» se leen (× 10 ml)', () => {
+    expect(otraPresentacion('VINO FICTICIO TINTO 75CL', 'Vino Ficticio Tinto 750 ml')).toBeNull()
+    expect(otraPresentacion('Ron ficticio 70 CL', 'Ron ficticio 750 ml')).toBe('la factura dice 700 ml y «Ron ficticio 750 ml» es de 750 ml')
+  })
+  it('ronda 2 · onza contra ml: onza LÍQUIDA (29,5735 ml), no peso; contra g sigue siendo peso', () => {
+    expect(otraPresentacion('Cerveza ficticia 12oz', 'Cerveza ficticia 355 ml')).toBeNull()
+    expect(otraPresentacion('Cerveza ficticia 355 ml', 'Cerveza ficticia 12 oz')).toBeNull()
+    expect(otraPresentacion('Cerveza ficticia 16oz', 'Cerveza ficticia 355 ml')).toBe('la factura dice 16 oz y «Cerveza ficticia 355 ml» es de 355 ml')
+    expect(otraPresentacion('Pimienta ficticia 8 oz', 'Pimienta ficticia 226,8 g')).toBeNull()
+    expect(otraPresentacion('Pimienta ficticia 8 oz', 'Pimienta ficticia 500 g')).toContain('8 oz')
+  })
   it('un producto nuevo o una cuenta no llevan la guarda', () => {
     expect(aConfirmarPorPresentacion(sugerirLinea(l375(), ctx()))).toBeNull()
     expect(aConfirmarPorPresentacion({ tipo: 'cuenta', cuenta: 'x', origen: 'manual' })).toBeNull()

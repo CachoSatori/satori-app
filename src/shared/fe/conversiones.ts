@@ -13,17 +13,23 @@ export const G_POR_LB = 453.592
 export const G_POR_OZ = 28.3495
 /** Mililitros en un litro. */
 export const ML_POR_L = 1000
+/** Mililitros en un centilitro («75cl» = 750 ml). */
+export const ML_POR_CL = 10
+/** Mililitros en una onza LÍQUIDA (EE. UU., 29,5735 ml): solo para comparar una onza contra un contenido en ml
+ * («12oz» contra «355 ml»); la §2.2 y la descripción siguen leyendo la onza como peso. */
+export const ML_POR_OZ_LIQUIDA = 29.5735
 /** Mililitros en un galón (EE. UU.; 3,785 L, el mismo de la tabla de §2.2). */
 export const ML_POR_GALON = 3785
 
 export type BaseMedida = 'g' | 'ml'
 /** Cada medida en su base: g o ml. Una sola fila por medida; los alias apuntan a ella. */
-export const MEDIDA_BASE: Readonly<Record<'kg' | 'g' | 'lb' | 'oz' | 'l' | 'ml' | 'gal', { base: BaseMedida; mult: number }>> = {
+export const MEDIDA_BASE: Readonly<Record<'kg' | 'g' | 'lb' | 'oz' | 'l' | 'cl' | 'ml' | 'gal', { base: BaseMedida; mult: number }>> = {
   kg: { base: 'g', mult: G_POR_KG },
   g: { base: 'g', mult: 1 },
   lb: { base: 'g', mult: G_POR_LB },
   oz: { base: 'g', mult: G_POR_OZ },
   l: { base: 'ml', mult: ML_POR_L },
+  cl: { base: 'ml', mult: ML_POR_CL },
   ml: { base: 'ml', mult: 1 },
   gal: { base: 'ml', mult: ML_POR_GALON },
 }

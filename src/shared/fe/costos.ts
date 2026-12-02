@@ -212,7 +212,10 @@ export interface ServicioAProducto {
 export interface Cola {
   hoy: string | null
   rol: string | null
+  /** pendientes: líneas sin asociar desde el corte FE (mig 214) */
   grupos: GrupoCola[]
+  /** 214 (D6): líneas sin asociar ANTERIORES al corte (facturas, tiquetes y facturas de compra); solo para ver */
+  historico: GrupoCola[]
   fotos: FotoCola[]
   a_confirmar: AConfirmar[]
   sin_cantidad: SinCantidad[]
@@ -231,24 +234,27 @@ export function parsearSinCantidad(x: unknown): SinCantidad {
 }
 export function parsearCola(d: unknown): Cola {
   const r = obj(d)
+  const grupo = (x: unknown): GrupoCola => {
+    const g = obj(x)
+    return {
+      location_id: txt(g.location_id) ?? '', proveedor: txt(g.proveedor) ?? '', emisor_nombre: txt(g.emisor_nombre),
+      llave: txt(g.llave) ?? '', codigo: txt(g.codigo), cabys: txt(g.cabys), detalle: txt(g.detalle), unidad: txt(g.unidad) ?? 's/u',
+      cantidad: num(g.cantidad), costo_linea: num(g.costo_linea), moneda: txt(g.moneda) ?? 'CRC', tipo_cambio: num(g.tipo_cambio),
+      lineas: num(g.lineas) ?? 0, ultima_fecha: txt(g.ultima_fecha),
+      antecedentes: arr(g.antecedentes).map(y => {
+        const a = obj(y)
+        return { unidad: txt(a.unidad) ?? '', factor: num(a.factor), producto_id: txt(a.producto_id) ?? '', producto: txt(a.producto),
+                 producto_unidad: txt(a.producto_unidad) }
+      }),
+      clase: txt(g.clase), unidad_fe: txt(g.unidad_fe),
+    }
+  }
   return {
     hoy: txt(r.hoy),
     rol: txt(r.rol),
-    grupos: arr(r.grupos).map(x => {
-      const g = obj(x)
-      return {
-        location_id: txt(g.location_id) ?? '', proveedor: txt(g.proveedor) ?? '', emisor_nombre: txt(g.emisor_nombre),
-        llave: txt(g.llave) ?? '', codigo: txt(g.codigo), cabys: txt(g.cabys), detalle: txt(g.detalle), unidad: txt(g.unidad) ?? 's/u',
-        cantidad: num(g.cantidad), costo_linea: num(g.costo_linea), moneda: txt(g.moneda) ?? 'CRC', tipo_cambio: num(g.tipo_cambio),
-        lineas: num(g.lineas) ?? 0, ultima_fecha: txt(g.ultima_fecha),
-        antecedentes: arr(g.antecedentes).map(y => {
-          const a = obj(y)
-          return { unidad: txt(a.unidad) ?? '', factor: num(a.factor), producto_id: txt(a.producto_id) ?? '', producto: txt(a.producto),
-                   producto_unidad: txt(a.producto_unidad) }
-        }),
-        clase: txt(g.clase), unidad_fe: txt(g.unidad_fe),
-      }
-    }),
+    grupos: arr(r.grupos).map(grupo),
+    // 214 (D6): líneas anteriores al corte sin asociar, aparte; sin antecedentes (lista vacía). Base vieja: []
+    historico: arr(r.historico).map(grupo),
     fotos: arr(r.fotos).map(x => {
       const f = obj(x)
       return {

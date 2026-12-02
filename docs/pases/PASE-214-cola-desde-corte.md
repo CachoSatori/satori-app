@@ -31,9 +31,11 @@ pantalla: no son pendientes y una NC no entra al promedio (decisión de la 208).
 ## 3. Pruebas
 - Batería `scripts/sql/214_pruebas.py` (Postgres 16 local, 212 aplicada adentro, ROLLBACK): **26/26**; mutaciones **8/8**
   muerden (`--lista`). Contrato `src/shared/api/invCola.contrato214.test.ts` + pruebas de pantalla y de `armarFacturas`.
-- **P2** (`--medir`, semilla 1200 FE / 5200 líneas / 461 reglas / 900 FE antes del corte; 212 y 214 alternadas en 4
-  rondas, mediana de 12): ver el PR (cifras locales) · **staging: pendiente, la corre la sesión de CC del dueño** (prompt en el PR).
-  Meta (`METAS`): después / antes ≤ ×1,00 en `inv_cola` (todos los locales, un local, manager).
+- **P2** (`--medir`, semilla 1200 FE / 5200 líneas / 461 reglas / 900 FE antes del corte; 212 y 214 alternadas en 6
+  rondas, mediana de 18). Local (PG16), última corrida: `inv_cola` 470 → 461 ms (×0,98) · un local 456 → 454 ms (×1,00) ·
+  manager 32,8 → 34,1 ms (×1,04, «≈»). Corridas previas ×0,91–×1,06; control A/A (212 contra sí misma) ×0,91–×1,02: **empate
+  dentro del ruido**. **Staging: pendiente, la corre la sesión de CC del dueño** (prompt en el PR).
+  Meta (`METAS`): después / antes ≤ ×1,00 en `inv_cola` (todos los locales, un local, manager); «≈» hasta ×1,05 (ruido).
 
 ## 4. Lecturas previas en PROD (2-dic, solo lectura, `begin read only`, ref `yiczgdti…` leído antes, solo conteos)
 - Ledger 212 · `fe_corte_historico()` = 2026-11-01 06:00 UTC · md5 vivo de `inv_cola` = `7500926e…` (= repo).

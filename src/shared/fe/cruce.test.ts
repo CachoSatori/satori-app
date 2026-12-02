@@ -13,7 +13,8 @@ const comp = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce =
   emisor_cedula: '310100000901', emisor_nombre: 'Proveedor de prueba 1', supplier_id: 'sup-1', fecha_emision: '2026-11-20',
   moneda: 'CRC', total: 1000, esperado: 1000, margen: 100, estado: 'espera_recepcion', motivo: null, metodo: null,
   document_id: null, indice: null, total_recepcion: null, diferencia: null, hacienda: null, notas: [], factura_id: null,
-  vence: null, candidatos: [], pago_movimiento: null, pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, ...o,
+  vence: null, candidatos: [], pago_movimiento: null, pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, 
+  nc_efecto: null, nc_vinculo: null, nc_origen: null, factura_ref: null, saldo_a_favor: 0, ...o,
 })
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
@@ -57,6 +58,21 @@ describe('senalPendiente (lo que ve quien paga)', () => {
   it('conciliada', () => {
     const c = conc({ recepciones: [rec({ document_id: 'd1', movimiento: 'm1', estado: 'conciliada', comprobante_id: 'c1' })] })
     expect(senalPendiente('m1', c)).toMatchObject({ estado: 'conciliada', texto: '✓ Conciliada', revisarAntes: false })
+  })
+  it('212 (D10): la factura tiene NC → «tiene nota de crédito: total a pagar …» (solo dice; no cambia el estado)', () => {
+    const c = conc({
+      comprobantes: [comp({ id: 'c1', estado: 'conciliada', total: 30000, esperado: 20000,
+        notas: [{ id: 'n1', tipo: 'nota_credito', total: 10000, efecto: 'devolucion', origen: 'auto', descontado: false, clave_fin: null }] })],
+      recepciones: [rec({ document_id: 'd1', movimiento: 'm1', estado: 'conciliada', comprobante_id: 'c1' })],
+    })
+    expect(senalPendiente('m1', c)).toMatchObject({ estado: 'conciliada', texto: '✓ Conciliada · tiene nota de crédito: total a pagar ₡20.000', revisarAntes: false })
+  })
+  it('212: estados nuevos de la nota se leen; uno desconocido sigue cayendo en «Para revisar»', () => {
+    const r = parsearConciliacion({ comprobantes: [{ id: 'n', tipo: 'nota_credito', estado: 'nota_espera_factura', nc_vinculo: 'espera_factura',
+      nc_efecto: 'raro', saldo_a_favor: '4000', factura_ref: { id: 'f', clave_fin: '1' } }, { id: 'm', estado: 'otro_estado_nuevo' }] })
+    expect(r.comprobantes[0]).toMatchObject({ estado: 'nota_espera_factura', nc_vinculo: 'espera_factura', nc_efecto: null, saldo_a_favor: 4000,
+      factura_ref: { id: 'f', clave_fin: '1', consecutivo: null, emisor_nombre: null } })
+    expect(r.comprobantes[1].estado).toBe('para_revisar')
   })
   it('montos distintos: las dos cifras y «revisar antes de pagar»', () => {
     const c = conc({

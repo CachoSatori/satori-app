@@ -1,0 +1,116 @@
+# Runner de batería y P2 en STAGING (spec: docs/specs/SPEC-runner-bateria-staging.md).
+# Los logs de este repo son PÚBLICOS y staging NO está anonimizado (#324): solo salen agregados (ids de caso, conteos, ms).
+# Disparo: a mano (workflow_dispatch desde main, con PR y SHA) o con la etiqueta `correr-bateria` en un PR del mismo repo,
+# que solo pide el disparo a mano (no ve el secreto). Nunca en cada push. Sin pull_request_target.
+# El secreto vive SOLO en el job «bateria», que corre el código de main (confiable); el código del PR (NNN_pruebas.py) corre
+# antes, sin secreto, con el entorno vacío y como otro usuario del sistema.
+name: bateria-staging
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Número del PR'
+        required: true
+        type: string
+      sha:
+        description: 'SHA completo (40) de la cabeza del PR sobre el que se firma'
+        required: true
+        type: string
+  pull_request:
+    types: [labeled]
+permissions: {}
+concurrency:
+  group: bateria-staging-${{ github.event_name }}-${{ github.event.inputs.pr || github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  etiqueta:
+    name: Etiqueta → disparo a mano
+    if: github.event_name == 'pull_request' && github.event.label.name == 'correr-bateria' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Pedir la corrida sobre la cabeza del PR (código de main)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]{1,6}$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "PR o SHA con formato inválido"; exit 1; }
+          gh workflow run bateria-staging.yml --repo "$REPO" --ref main -f pr="$PR" -f sha="$SHA"
+          echo "Pedida la batería del PR #$PR sobre $SHA. Para volver a correr: sacar y poner la etiqueta."
+
+  bateria:
+    name: Batería y P2 en staging
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.inputs.pr }}
+      SHA: ${{ github.event.inputs.sha }}
+      PRIVADO: /tmp/bateria-privado
+      TRABAJO: /tmp/bateria-privado/trabajo
+      SALIDA: /tmp/bateria-privado/comentario.md
+    steps:
+      - name: Validar PR y SHA (la cabeza tiene que ser el SHA pedido)
+        id: validar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]{1,6}$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "PR o SHA con formato inválido"; exit 1; }
+          install -d -m 700 "$PRIVADO"   # antes de que corra código del PR: el usuario sin secreto no entra acá
+          read -r CABEZA REPO_CABEZA ESTADO < <(gh api "repos/$REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name, .state] | @tsv')
+          [ -n "${CABEZA:-}" ] || { echo "No se pudo leer el PR."; exit 1; }
+          if [ "$REPO_CABEZA" != "$REPO" ]; then echo "El PR no es de este repo (fork): no corre."; exit 1; fi
+          if [ "$ESTADO" != "open" ]; then echo "El PR no está abierto: no corre."; exit 1; fi
+          if [ "$CABEZA" != "$SHA" ]; then
+            printf '### Batería en staging · PR #%s\n\n**NO CORRIÓ:** la cabeza del PR es `%s`, no `%s`. Pedila de nuevo sobre la cabeza.\n' "$PR" "$CABEZA" "$SHA" > "$SALIDA"
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@"$SALIDA" > /dev/null
+            echo "La cabeza del PR ($CABEZA) no es el SHA pedido ($SHA): no corre."; exit 1
+          fi
+
+      - name: Código confiable (main, el commit de esta corrida) y código del PR (en /tmp, legible por el usuario sin secreto)
+        run: |
+          set -euo pipefail
+          command -v psql > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
+          git init -q confiable && git -C confiable fetch -q --depth 1 "https://github.com/$REPO" "$GITHUB_SHA" && git -C confiable checkout -q --detach FETCH_HEAD
+          git clone -q --filter=blob:none --no-checkout "https://github.com/$REPO" /tmp/bateria-pr
+          git -C /tmp/bateria-pr fetch -q origin "pull/$PR/head"
+          [ "$(git -C /tmp/bateria-pr rev-parse FETCH_HEAD)" = "$SHA" ] || { echo "pull/$PR/head no es $SHA"; exit 1; }
+          git -C /tmp/bateria-pr checkout -q --detach "$SHA"
+          chmod -R a+rX /tmp/bateria-pr
+
+      - name: Preparar el SQL (SIN secreto; el script del PR corre como otro usuario y con el entorno vacío)
+        run: |
+          set -euo pipefail
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin bateria-sin-secreto
+          python3 -I confiable/scripts/ci/bateria_staging.py preparar --pr-dir /tmp/bateria-pr --base origin/main --sha "$SHA" --trabajo "$TRABAJO" --como bateria-sin-secreto
+          sudo pkill -KILL -u bateria-sin-secreto || true
+          if pgrep -u bateria-sin-secreto > /dev/null; then echo "Quedó un proceso del usuario sin secreto: no corre."; exit 1; fi
+
+      - name: Correr en staging (único paso con el secreto; salida solo agregada)
+        id: correr
+        env:
+          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: python3 -I confiable/scripts/ci/bateria_staging.py correr --trabajo "$TRABAJO" --sha "$SHA" --pr "$PR" --salida "$SALIDA"
+
+      - name: Comentar UNA tabla en el PR
+        if: always() && steps.validar.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -s "$SALIDA" ]; then
+            printf '### Batería en staging · PR #%s · `%s`\n\n**NO CORRIÓ:** el runner no terminó (ver el paso que falló en Actions; el log no trae datos de la base).\n' "$PR" "$SHA" > "$SALIDA"
+          fi
+          cat "$SALIDA" >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$REPO/issues/$PR/comments" -F body=@"$SALIDA" > /dev/null

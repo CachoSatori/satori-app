@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# psql FALSO para scripts/ci/bateria-staging.test.ts. Datos 100 % ficticios. Mete «DATO-CRUDO» en todo lo que una base
+# real podría devolver (filas sueltas, detalle de casos, stderr, JSON de P2) para probar que el runner no lo deja salir.
+# La configuración va en config.json al lado (el runner le pasa a psql un entorno limpio, sin variables de la prueba).
+import json, os, sys
+
+CONF = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')))
+sql = sys.stdin.read()
+log = CONF['FAKE_LOG']
+cont = log + '.ledger'
+
+
+def anotar(tipo):
+    with open(log, 'a') as f:
+        f.write(json.dumps({'tipo': tipo, 'argv': sys.argv[1:], 'env_url': 'STAGING_DB_URL' in os.environ}) + '\n')
+
+
+if 'pg_control_system' in sql:
+    anotar('sysid')
+    print(CONF.get('FAKE_SYSID', '7642734024280108049'))
+    sys.exit(0)
+if 'schema_migrations' in sql:
+    n = int(open(cont).read()) if os.path.exists(cont) else 0
+    open(cont, 'w').write(str(n + 1))
+    anotar('ledger')
+    print('211 205' if n == 0 else CONF.get('FAKE_LEDGER_DESPUES', '211 205'))
+    sys.exit(0)
+if 'FIXTURE:medir' in sql:
+    anotar('medir')
+    p2 = json.loads(CONF.get('FAKE_P2', '{"antes_ms": {"f_a": 40, "f_b": 100}, "despues_ms": {"f_a": 44, "f_b": 900}}'))
+    p2['semilla'] = {'nota': 'DATO-CRUDO-json', 'fe': 1200}
+    p2['despues_ms']['DATO-CRUDO-clave'] = 1
+    p2['despues_ms']['texto'] = 'DATO-CRUDO-valor'
+    sys.stderr.write('psql:<stdin>:3: ERROR:  ' + json.dumps(p2) + '\nCONTEXT:  DATO-CRUDO-contexto\n')
+    sys.exit(3)
+if 'FIXTURE:error' in sql:
+    anotar('error')
+    print('00000000-0000-4000-8000-000000000001')
+    sys.stderr.write('psql:<stdin>:9: ERROR:  duplicate key DATO-CRUDO-error (cliente ficticio)\n')
+    sys.exit(3)
+if 'FIXTURE:bateria' in sql:
+    caen = set()
+    for linea in sql.splitlines():
+        if linea.startswith('-- FIXTURE:caen='):
+            caen = {x for x in linea.split('=', 1)[1].split(',') if x}
+    anotar('bateria:' + ','.join(sorted(caen)))
+    casos = [('1', '1 la tabla existe'), ('2', '2 el owner ve lo suyo'), ('3', 'C C4 clasificador mayúsculas'),
+             ('4', 'S7 servicio antes del cruce'), ('5', 'DATO-CRUDO-caso-con-nombre-largo-que-no-es-id')]
+    print('00000000-0000-4000-8000-0000000000aa')            # salida de un select suelto de la semilla
+    print('DATO-CRUDO-fila\tcliente ficticio\tmonto-ficticio')
+    ok = 0
+    for n, caso in casos:
+        k = caso.split(' ')[1] if caso.startswith('C ') else caso.split(' ')[0]
+        bien = k not in caen
+        ok += bien
+        print(f"{n}\t{'ok  ' if bien else 'FALLA'}\t{caso}\t{'' if bien else 'DATO-CRUDO-detalle'}")
+    print(f"RESUMEN {ok}/{len(casos)}{' TODO OK' if ok == len(casos) else ' HAY FALLAS'}")
+    sys.exit(0)
+anotar('otro')
+sys.exit(1)

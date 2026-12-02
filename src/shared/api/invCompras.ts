@@ -134,7 +134,8 @@ async function paginaCabeceras(provs: string[], desde: number) {
  * Facturas con algo pendiente, más nueva primero. Lee de a PAGINA_FACTURAS comprobantes de los proveedores con grupos
  * pendientes hasta cubrir todos los grupos (o MAX_PAGINAS páginas: lo que falte se cuenta en `sinFactura`).
  */
-export async function getFacturasPorAsociar(pendientes: readonly { location_id: string; proveedor: string; llave: string }[]): Promise<Resultado<DatosFacturas>> {
+export async function getFacturasPorAsociar(pendientes: readonly { location_id: string; proveedor: string; llave: string }[],
+                                           historicos: readonly { location_id: string; proveedor: string; llave: string }[] = []): Promise<Resultado<DatosFacturas>> {
   const error = 'No se pudieron leer las facturas.'
   try {
     const [rp, rc, re] = await Promise.all([
@@ -157,6 +158,8 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
       creado_en: String(r.creado_en),
     }))
     const grupos = new Set(pendientes.map(g => claveGrupo(g.location_id, g.proveedor, g.llave)))
+    // mig 214: los de antes del corte no traen facturas, pero dentro de una que entra siguen pendientes
+    const historicosSet = new Set(historicos.map(g => claveGrupo(g.location_id, g.proveedor, g.llave)))
     const provs = [...new Set(pendientes.map(g => g.proveedor))].filter(Boolean)
     const facturas: Factura[] = []
     const cubiertos = new Set<string>()
@@ -196,9 +199,9 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
           total_descuentos: n(x.total_descuentos), total_impuesto: n(c.total_impuesto), total_comprobante: n(c.total_comprobante),
         }
       })
-      for (const f of armarFacturas(cabeceras, lineas, grupos)) {
+      for (const f of armarFacturas(cabeceras, lineas, grupos, historicosSet)) {
         facturas.push(f)
-        for (const r of f.renglones) if (r.pendiente) cubiertos.add(r.grupo)
+        for (const r of f.renglones) if (grupos.has(r.grupo)) cubiertos.add(r.grupo)
       }
       if (filas.length < PAGINA_FACTURAS) break
     }

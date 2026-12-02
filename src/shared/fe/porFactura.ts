@@ -57,8 +57,14 @@ export interface FilaLinea {
   total_linea: number | null
 }
 
-/** Facturas con algo pendiente, más nueva primero (desempate fijo por clave, R06); renglones en su orden. */
-export function armarFacturas(cabeceras: readonly CabeceraFe[], lineas: readonly FilaLinea[], gruposPendientes: ReadonlySet<string>): Factura[] {
+/**
+ * Facturas con algo pendiente, más nueva primero (desempate fijo por clave, R06); renglones en su orden.
+ * Mig 214: `gruposPendientes` = los de desde el corte (deciden qué factura entra); `gruposHistoricos` = los de antes del
+ * corte: un renglón de esos dentro de una factura que ya entró sigue pendiente (no se muestra ✓ algo sin asociar), pero
+ * no hace entrar una factura por sí solo.
+ */
+export function armarFacturas(cabeceras: readonly CabeceraFe[], lineas: readonly FilaLinea[], gruposPendientes: ReadonlySet<string>,
+                              gruposHistoricos: ReadonlySet<string> = new Set()): Factura[] {
   const porComp = new Map<string, FilaLinea[]>()
   for (const l of lineas) porComp.set(l.comprobante_id, [...(porComp.get(l.comprobante_id) ?? []), l])
   const out: Factura[] = []
@@ -73,11 +79,11 @@ export function armarFacturas(cabeceras: readonly CabeceraFe[], lineas: readonly
         unidad: l.unidad, unidad_comercial: l.unidad_comercial, cantidad: l.cantidad, precio_unitario: l.precio_unitario,
         descuento: l.descuento, subtotal: l.subtotal, monto_total: l.monto_total, impuesto_tarifa: l.impuesto_tarifa,
         impuesto_monto: l.impuesto_monto, total_linea: l.total_linea, unidad_llave: uni, llave: ll, grupo,
-        pendiente: gruposPendientes.has(grupo),
+        pendiente: gruposPendientes.has(grupo) || gruposHistoricos.has(grupo),
       }
     })
     const pendientes = renglones.filter(r => r.pendiente).length
-    if (pendientes > 0) out.push({ ...c, renglones, pendientes })
+    if (renglones.some(r => gruposPendientes.has(r.grupo))) out.push({ ...c, renglones, pendientes })
   }
   return out.sort((a, b) => ((a.fecha ?? '') < (b.fecha ?? '') ? 1 : (a.fecha ?? '') > (b.fecha ?? '') ? -1 : a.clave.localeCompare(b.clave)))
 }

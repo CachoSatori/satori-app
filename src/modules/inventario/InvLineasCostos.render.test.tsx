@@ -41,7 +41,7 @@ const cola = (o: Partial<Cola> = {}): Cola => ({
     cabys: '1234567890123', detalle: 'Producto A caja 24 Ud', unidad: 'caja', cantidad: 3, costo_linea: 24000, moneda: 'CRC', tipo_cambio: 1,
     lineas: 5, ultima_fecha: '2026-11-20', antecedentes: [], clase: null, unidad_fe: 'Unid',
   }],
-  fotos: [], a_confirmar: [], sin_cantidad: [], sin_fecha: [], costo_cero: [], servicios_producto: [],
+  historico: [], fotos: [], a_confirmar: [], sin_cantidad: [], sin_fecha: [], costo_cero: [], servicios_producto: [],
   productos: [{ id: 'pA', location_id: 'local-a', nombre: 'Producto A', unidad: 'ud', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }],
   cuentas: [{ id: 'alimentos', nombre: 'Alimentos', tipo: 'costo_ventas', finance_account_id: 'a5200' },
             { id: 'servicios', nombre: 'Servicios', tipo: 'gasto_operativo', finance_account_id: null }],
@@ -104,10 +104,36 @@ describe('InvLineasCostos', () => {
   it('v2 Fase 0: las líneas sin asociar se ven por factura (no como tarjetas sueltas); sin el número «De foto por confirmar»', async () => {
     render(<InvLineasCostos rol="manager" />)
     await waitFor(() => expect(document.querySelector('[data-bloque="por-factura"]')).toBeTruthy())
-    expect(api.getFacturasPorAsociar).toHaveBeenCalledWith([{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|ABC-24|caja' }])
+    expect(api.getFacturasPorAsociar).toHaveBeenCalledWith([{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|ABC-24|caja' }], [])
     expect(screen.queryByText('Líneas sin asociar')).toBeNull()
     expect(screen.queryByText('De foto por confirmar')).toBeNull()
     expect(screen.queryByText('¿Qué es?')).toBeNull()
+  })
+
+  it('mig 214 (D6): lo anterior al corte va aparte y PLEGADO; abierto, solo se ve (sin botones de asociar)', async () => {
+    const viejo = { ...cola().grupos[0], llave: 'c|VIEJO-1|unid', codigo: 'VIEJO-1', detalle: 'Artículo viejo de prueba', lineas: 2,
+                    ultima_fecha: '2026-10-20', antecedentes: [] }
+    H.cola = cola({ historico: [viejo] })
+    render(<InvLineasCostos rol="owner" />)
+    const boton = await screen.findByRole('button', { name: /Ver anteriores al corte \(1 artículo\(s\), 2 línea\(s\)\)/ })
+    expect(screen.queryByText('Artículo viejo de prueba · VIEJO-1')).toBeNull()
+    expect(boton.getAttribute('aria-expanded')).toBe('false')
+    // lo anterior al corte no trae facturas a «Por factura»: va como segundo argumento (solo marca renglones)
+    expect(api.getFacturasPorAsociar).toHaveBeenCalledWith([{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|ABC-24|caja' }],
+      [{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|VIEJO-1|unid' }])
+    fireEvent.click(boton)
+    const tabla = screen.getByRole('table', { name: 'Líneas anteriores al corte sin asociar' })
+    expect(within(tabla).getByText('Artículo viejo de prueba · VIEJO-1')).toBeTruthy()
+    expect(within(tabla).getByText('2026-10-20')).toBeTruthy()
+    expect(within(tabla).queryAllByRole('button')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Ocultar anteriores al corte' }))
+    expect(screen.queryByRole('table', { name: 'Líneas anteriores al corte sin asociar' })).toBeNull()
+  })
+
+  it('mig 214: sin histórico (base vieja o todo asociado) no aparece el botón', async () => {
+    render(<InvLineasCostos rol="owner" />)
+    await waitFor(() => expect(document.querySelector('[data-bloque="por-factura"]')).toBeTruthy())
+    expect(document.querySelector('[data-bloque="historico"]')).toBeNull()
   })
 
   it('avisos de precio en el orden de la base (por plata), «Visto» y copiar el texto (no envía nada)', async () => {

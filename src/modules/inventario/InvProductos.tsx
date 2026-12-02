@@ -18,7 +18,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
-import { factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
+import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
@@ -165,6 +165,8 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
     && prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor !== leida.factor
   const igual = prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor === a.factor
   const completo = propuestaCompleta(prop) && !igual
+  // ronda 2: un cambio NUEVO cuyo factor contradice la medida de la descripción avisa (no bloquea; lo guardado no se toca)
+  const dudaFactor = editando && !igual ? aConfirmarPorFactor(r, prop, id => productos.find(x => x.id === id)?.unidad) : null
 
   async function guardar() {
     if (!linea || !completo) return
@@ -224,6 +226,7 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
             </div>
           )}
           <Editor key={vueltaEditor} r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} etiqueta={`la asociación de ${detalle}`} />
+          {dudaFactor && <div data-bloque="factor-descripcion" style={{ fontSize: '0.8rem', marginTop: '0.4rem', color: 'var(--c-laca)' }}>A confirmar: {dudaFactor}. Revisalo antes de guardar.</div>}
           <button className="tips-btn" style={{ marginTop: '0.4rem' }} disabled={ocupado || !completo} onClick={() => void guardar()}>
             {ocupado ? 'Guardando…' : 'Guardar cambio'}
           </button>

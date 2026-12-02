@@ -19,6 +19,7 @@
 import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
 import { contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
+import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversiones'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
 const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
@@ -44,13 +45,14 @@ export function llave(codigo: string | null, cabys: string | null, detalle: stri
 }
 
 // ── Conversión desde UnidadMedida (§2.2) ───────────────────────────────────────────────────────────────────────────
+// Los números salen de la tabla única `conversiones.ts` (AUD-296: antes la onza era 28,35 acá y 28,3495 en la descripción).
 const UNIDAD_FE: Record<string, { propuesta: Unidad; factores: Partial<Record<Unidad, number>> }> = {
-  kg: { propuesta: 'g', factores: { g: 1000 } },
+  kg: { propuesta: 'g', factores: { g: G_POR_KG } },
   g: { propuesta: 'g', factores: { g: 1 } },
-  oz: { propuesta: 'g', factores: { g: 28.35 } },
+  oz: { propuesta: 'g', factores: { g: G_POR_OZ } },
   l: { propuesta: 'litro', factores: { litro: 1 } },
-  ml: { propuesta: 'litro', factores: { litro: 0.001 } },
-  gal: { propuesta: 'galon', factores: { galon: 1, litro: 3.785 } },
+  ml: { propuesta: 'litro', factores: { litro: 1 / ML_POR_L } },
+  gal: { propuesta: 'galon', factores: { galon: 1, litro: ML_POR_GALON / ML_POR_L } },
   // D3: «Unid» → «ud» con factor 1; botella, paquete, cubeta y orden también son «una unidad». g o litro: se pide.
   unid: { propuesta: 'ud', factores: { ud: 1, botella: 1, paquete: 1, cubeta: 1, orden: 1 } },
 }
@@ -79,8 +81,8 @@ export function factorUnidad(unidadFe: string | null | undefined, unidadProducto
 }
 
 const TAMANO = /(\d+(?:[.,]\d+)?)\s*(kgs?|kilos?|gramos|grs?|g|ml|cc|litros?|lts?|l)(?![a-z])/gi
-const A_GRAMOS: Record<string, number> = { kg: 1000, kgs: 1000, kilo: 1000, kilos: 1000, g: 1, gr: 1, grs: 1, gramos: 1 }
-const A_LITROS: Record<string, number> = { l: 1, lt: 1, lts: 1, litro: 1, litros: 1, ml: 0.001, cc: 0.001 }
+const A_GRAMOS: Record<string, number> = { kg: G_POR_KG, kgs: G_POR_KG, kilo: G_POR_KG, kilos: G_POR_KG, g: 1, gr: 1, grs: 1, gramos: 1 }
+const A_LITROS: Record<string, number> = { l: 1, lt: 1, lts: 1, litro: 1, litros: 1, ml: 1 / ML_POR_L, cc: 1 / ML_POR_L }
 /**
  * El contenido escrito en el detalle («Vino tinto 750 ml» → 0,75 litro) para una línea por «Unid» de un producto en g o
  * litro. Un solo tamaño legible de la misma clase; si hay dos distintos o ninguno, null (se pide).
@@ -99,9 +101,29 @@ export function tamanoDelNombre(detalle: string | null, unidadProducto: string |
 }
 
 // ── Nombre propuesto y similitud ───────────────────────────────────────────────────────────────────────────────────
-/** El detalle limpio: sin códigos largos, sin dobles espacios, mayúscula inicial; tope 120 (el de `inv_productos`). */
+/**
+ * Ronda 2 (coordinador, 2-dic): el detalle SIN el código del proveedor al inicio. Saca el prefijo entre corchetes
+ * («[LM077] LAVAPLATOS 18.9 L» → «LAVAPLATOS 18.9 L») y, si se pasa, el `codigo_comercial` literal al inicio seguido de
+ * « - », «:» o espacio («LM077 - LAVAPLATOS», «LM077: LAVAPLATOS», «LM077 LAVAPLATOS»). Si no queda nada, el detalle tal cual.
+ */
+export function sinCodigo(detalle: string | null, codigo: string | null = null): string | null {
+  if (detalle == null) return detalle
+  let s = detalle.replace(/^\s*\[[^[\]]{1,40}\]\s*(?:[-:]\s*)?/, '')
+  const c = recortar(codigo)
+  if (c) {
+    const t = s.replace(/^\s+/, '')
+    if (t.toLowerCase().startsWith(c.toLowerCase())) {
+      const resto = t.slice(c.length)
+      const sep = /^(?:\s+-\s+|\s*:\s*|\s+)/.exec(resto)
+      if (sep && resto.slice(sep[0].length).trim() !== '') s = resto.slice(sep[0].length)
+    }
+  }
+  return s.trim() === '' ? detalle : s
+}
+
+/** El detalle limpio: sin códigos largos ni el código entre corchetes, sin dobles espacios, mayúscula inicial; tope 120 (el de `inv_productos`). */
 export function limpiarNombre(detalle: string | null): string {
-  const palabras = (detalle ?? '').replace(/[*_#|]+/g, ' ').split(/\s+/).filter(w => w !== '')
+  const palabras = (sinCodigo(detalle) ?? '').replace(/[*_#|]+/g, ' ').split(/\s+/).filter(w => w !== '')
     // un código: 5 o más caracteres hechos solo de dígitos, guiones y puntos («00123», «12-345»)
     .filter(w => !/^[\d.-]{5,}$/.test(w))
   const s = palabras.join(' ').toLowerCase().slice(0, 120).trim()
@@ -114,7 +136,7 @@ const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|lbs?|mls?|lts?|l|cc|oz|gal|unid|
 const EMPAQUE = /^\d+x\d+[a-z]*$/
 const raiz = (w: string) => (w.length > 4 && w.endsWith('es') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
 export function palabras(s: string | null): Set<string> {
-  return new Set((normalizar(s) ?? '').split(/[^a-z0-9]+/)
+  return new Set((normalizar(sinCodigo(s)) ?? '').split(/[^a-z0-9]+/)
     .filter(w => w.length >= 2 && !VACIAS.has(w) && !/^\d+$/.test(w) && !MEDIDA.test(w) && !EMPAQUE.test(w)).map(raiz))
 }
 /** Coeficiente de Dice sobre las palabras (orden, acentos, mayúsculas, plural y medidas no importan). 0 a 1. */
@@ -178,7 +200,8 @@ export const ORIGEN_TEXTO: Record<Origen, string> = {
 export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: string; categoria: string; cuenta: string }
 export type Propuesta =
   /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
-  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string }
+  /** presentacion (AUD-286): el detalle y el nombre del producto dicen contenidos distintos («375 ml» vs «750 ml»): el porqué */
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string; presentacion?: string }
   /** alternativa: el único producto del mismo CABYS cuyo nombre NO se parece; no es la propuesta, se ofrece «¿o es X?» */
   | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion; alternativa?: string }
   /** 211: motivo = el porqué del clasificador («por CABYS (servicio)», …) · soloUnoPorUno = división 63 (D5) */
@@ -242,7 +265,48 @@ export function factorPara(l: LineaFe, unidadProducto: string, historial?: Histo
 function aProducto(l: LineaFe, p: ProductoCat, origen: Origen, ctx?: Contexto): Propuesta {
   const historial = ctx?.ultimoDe ? { ultimo: ctx.ultimoDe.get(p.id) ?? null, tipoCambio: ctx.tipoCambio ?? null } : undefined
   const { factor, leidoDelNombre, leido } = factorPara(l, p.unidad, historial)
-  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) }
+  // AUD-286: todos los pasos que proponen un producto EXISTENTE (código, CABYS, nombre) pasan por acá
+  const presentacion = otraPresentacion(l.detalle, p.nombre)
+  return { tipo: 'producto', producto_id: p.id, factor, origen, ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}),
+    ...(presentacion ? { presentacion } : {}) }
+}
+
+// ── Guarda de presentación (AUD-286) ───────────────────────────────────────────────────────────────────────────────
+/** Tolerancia por redondeo entre los dos contenidos: 1 % («1.75 L» = «1750 ml»; «1 lb» = «453,6 g»). */
+export const TOLERANCIA_PRESENTACION = 0.01
+/** onzas: si el contenido se leyó en oz (para pasarlo a onza líquida cuando el otro lado está en ml) */
+interface ContenidoPieza { base: 'g' | 'ml'; cantidad: number; onzas: number | null }
+/** El contenido de UNA pieza escrito en un texto (g o ml), con la misma lectura que la descripción; null si no hay uno solo. */
+function contenidoDePieza(texto: string | null): ContenidoPieza | null {
+  const c = contenidoDelDetalle(texto, null, null)
+  if (c.factorPropuesto === null || c.base === 'ud') return null
+  const onzas = c.base === 'g' && / oz$/.test(c.lectura) ? c.porUnidad / G_POR_OZ : null
+  return { base: c.base, cantidad: c.porUnidad, onzas }
+}
+/** Ronda 2: «12oz» contra «355 ml»: la onza del lado en g se toma como onza LÍQUIDA (29,5735 ml), no como peso. */
+function comoLiquido(c: ContenidoPieza, otro: ContenidoPieza): ContenidoPieza {
+  return c.onzas !== null && otro.base === 'ml' ? { base: 'ml', cantidad: c.onzas * ML_POR_OZ_LIQUIDA, onzas: c.onzas } : c
+}
+const decimal = (n: number) => String(Math.round(n * 1000) / 1000).replace('.', ',')
+function textoPieza(c: ContenidoPieza): string {
+  if (c.onzas !== null) return `${decimal(Math.round(c.onzas * 100) / 100)} oz`
+  if (c.base === 'ml') return c.cantidad >= 1000 ? `${decimal(c.cantidad / 1000)} L` : `${decimal(c.cantidad)} ml`
+  return c.cantidad >= 1000 ? `${decimal(c.cantidad / 1000)} kg` : `${decimal(c.cantidad)} g`
+}
+/**
+ * AUD-286: ¿la línea es OTRA presentación del producto propuesto? Si el detalle y el nombre del producto dicen, cada uno, un
+ * contenido por pieza (g o ml) y son distintos (otra clase, o más de 1 % de diferencia), devuelve el porqué; si alguno de
+ * los dos no dice el contenido (o lo dice ambiguo), null: sin cambio. «VINO TINTO 375ML» → «Vino tinto 750 ml»: distinta;
+ * «Leche 1000 ml» → «Leche 1 L»: la misma. El multipack («1X24») no cuenta: eso es el factor, no la presentación.
+ */
+export function otraPresentacion(detalle: string | null, nombreProducto: string | null): string | null {
+  const a0 = contenidoDePieza(detalle)
+  const b0 = contenidoDePieza(nombreProducto)
+  if (!a0 || !b0) return null
+  const a = comoLiquido(a0, b0)
+  const b = comoLiquido(b0, a0)
+  if (a.base === b.base && Math.abs(a.cantidad - b.cantidad) <= Math.max(a.cantidad, b.cantidad) * TOLERANCIA_PRESENTACION) return null
+  return `la factura dice ${textoPieza(a)} y «${recortar(nombreProducto)}» es de ${textoPieza(b)}`
 }
 
 /**
@@ -305,7 +369,8 @@ export function nombreNuevo(detalle: string | null): string {
  * categoría; (d) la tarifa (1 % → Alimentos). Sin certeza, vacías: mejor que la elija la persona que una equivocada.
  * Área: la más usada con ese proveedor; si no, «general».
  */
-export function nuevoDesdeLinea(l: LineaFe, ctx: Contexto): NuevoProducto {
+export function nuevoDesdeLinea(l0: LineaFe, ctx: Contexto): NuevoProducto {
+  const l = conDetalleSinCodigo(l0)
   const prods = new Map(ctx.productos.map(p => [p.id, p]))
   const deReglas = (rs: readonly ReglaProducto[]) => rs.map(r => prods.get(r.producto_id)).filter((p): p is ProductoCat => !!p)
   const delProv = deReglas(ctx.reglas.filter(r => r.location_id === l.location_id && r.proveedor === l.proveedor))
@@ -337,8 +402,15 @@ export function nuevoDesdeLinea(l: LineaFe, ctx: Contexto): NuevoProducto {
   }
 }
 
+/** La línea con el detalle sin el código del proveedor (ronda 2): para comparar nombres, proponer y leer la descripción. */
+const conDetalleSinCodigo = (l: LineaFe): LineaFe => {
+  const d = sinCodigo(l.detalle, l.codigo)
+  return d === l.detalle ? l : { ...l, detalle: d }
+}
+
 /** La cascada para una línea SIN regla vigente. La primera que acierta gana. */
-export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
+export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
+  const l = conDetalleSinCodigo(l0)
   const propios = ctx.productos.filter(p => p.location_id === l.location_id)
   const porId = new Map(propios.map(p => [p.id, p]))
   const reglasLocal = ctx.reglas.filter(r => r.location_id === l.location_id)
@@ -421,6 +493,39 @@ export function vistaPrevia(l: LineaFe, factor: number | null, tipoCambio: numbe
  */
 export function alternativaPendiente(p: Propuesta): boolean {
   return (p.tipo === 'producto' || p.tipo === 'nuevo') && !!p.alternativa
+}
+// ── Factor que contradice la descripción (ronda 2, coordinador 2-dic) ─────────────────────────────────────────────
+/** Unidades del producto que son medida (el factor se puede contrastar con el contenido de la descripción). */
+const UNIDADES_MEDIDA = new Set(['g', 'litro', 'galon'])
+const numero = (n: number) => String(n).replace('.', ',')
+/**
+ * Si la descripción dice un contenido por unidad de la factura convertible a la unidad del producto (g, litro, galón;
+ * con el multipack: «24 × 330 ml») y `factor` se aleja más de 1 % de eso, el porqué; si no, null. Ejemplo: «LAVAPLATOS
+ * 18.9 L» a un producto en litro con factor 1000 → «el factor no coincide con la descripción (dice 18,9 L; factor 1000)».
+ * Lee el contenido sin CABYS (acá se contrasta, no se propone) y sin el código del proveedor. Una línea que ya viene en una
+ * medida (Kg, L…) no se contrasta: manda la tabla de §2.2. No mira reglas guardadas: solo lo que se propone o se elige.
+ */
+export function factorContraDescripcion(l: LineaFe, unidadProducto: string | null | undefined, factor: number | null): string | null {
+  if (factor === null || !(factor > 0) || !unidadProducto || !UNIDADES_MEDIDA.has(unidadProducto)) return null
+  const c = contenidoDelDetalle(sinCodigo(l.detalle, l.codigo), l.unidad, l.unidad_comercial, null)
+  const esperado = factorDesdeContenido(c, unidadProducto)
+  if (esperado === null || !(esperado > 0)) return null
+  if (Math.abs(factor - esperado) <= esperado * TOLERANCIA_PRESENTACION) return null
+  return `el factor no coincide con la descripción (dice ${c.lectura}; factor ${numero(factor)})`
+}
+/** El porqué de `factorContraDescripcion` para una propuesta de producto (existente o nuevo); null si no aplica. */
+export function aConfirmarPorFactor(l: LineaFe, p: Propuesta, unidadDe: (productoId: string) => string | null | undefined): string | null {
+  if (p.tipo === 'producto') return factorContraDescripcion(l, unidadDe(p.producto_id), p.factor)
+  if (p.tipo === 'nuevo') return factorContraDescripcion(l, p.nuevo.unidad, p.factor)
+  return null
+}
+
+/**
+ * AUD-286: la propuesta es un producto existente de OTRA presentación (`otraPresentacion`): queda «a confirmar: otra
+ * presentación» con este porqué y NUNCA entra en «Aceptar las N sugeridas» (ni en ningún lote). null si no aplica.
+ */
+export function aConfirmarPorPresentacion(p: Propuesta): string | null {
+  return p.tipo === 'producto' && p.presentacion ? p.presentacion : null
 }
 /**
  * Factor leído de la descripción con confianza media o baja: la línea queda «a confirmar» con este porqué y NUNCA entra

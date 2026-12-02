@@ -32,11 +32,12 @@ update public.profiles set is_active = true, role = case id
     else 'owner'::user_role end
  where id::text like '00000000-0000-4000-8215-%';
 
--- JWT de cada rol: 'sistema' = sin JWT (postgres), 'anon' = JWT anónimo sin usuario
+-- JWT de cada rol: 'sistema' = sin JWT (postgres), 'anon' = JWT anónimo sin usuario, 'auth_sin_sub' = authenticated sin sub
 create function pg_temp.jwt(p text) returns text language sql as $f$
   select case p
     when 'sistema' then ''
     when 'anon' then json_build_object('role', 'anon')::text
+    when 'auth_sin_sub' then json_build_object('role', 'authenticated')::text
     else json_build_object('role', 'authenticated', 'sub', case p
       when 'cajero' then '00000000-0000-4000-8215-0000000000c1' when 'manager' then '00000000-0000-4000-8215-0000000000a1'
       when 'contador' then '00000000-0000-4000-8215-0000000000d1' else '00000000-0000-4000-8215-0000000000f1' end)::text end
@@ -46,7 +47,7 @@ create function pg_temp.como(p_rol text, p_sql text) returns text language plpgs
 declare n bigint;
 begin
   perform set_config('request.jwt.claims', pg_temp.jwt(p_rol), true);
-  if p_rol not in ('sistema', 'anon') then set local role authenticated; end if;
+  if p_rol not in ('sistema', 'anon', 'auth_sin_sub') then set local role authenticated; end if;
   execute p_sql;
   get diagnostics n = row_count;
   reset role;
@@ -219,6 +220,10 @@ select pg_temp.ck('B3 ni postgres la edita ni la borra (trigger de inmutabilidad
   and pg_temp.definer('sistema', $q$delete from public.suppliers_bitacora$q$) = '42501', null);
 select pg_temp.ck('B4 un cambio de nombre del cajero queda anotado (C1)',
   exists (select 1 from public.suppliers_bitacora where supplier_id = '00000000-0000-4000-8215-000000000501' and columna = 'name' and rol = 'cajero'), null);
+select pg_temp.ck('B5 el alias que agregó el cajero (C12) queda anotado con su rol',
+  to_regprocedure('public.proveedor_agregar_alias(uuid,text)') is null
+  or exists (select 1 from public.suppliers_bitacora where supplier_id = '00000000-0000-4000-8215-000000000502' and columna = 'aliases'
+               and accion = 'cambio' and rol = 'cajero' and despues like '%Alias Ficticio Doscientos%'), null);
 
 -- ── S. sin usuario ──────────────────────────────────────────────────────────────────────────────────
 insert into _x215 values ('S1', pg_temp.definer('sistema', $q$update public.suppliers set cuenta_iban = 'CR00 0000 0000 0000 0000 2222' where id = '00000000-0000-4000-8215-000000000502'$q$));
@@ -227,6 +232,8 @@ select pg_temp.ck('S1 sistema (sin JWT: postgres, service_role, cron) cambia la 
   and exists (select 1 from public.suppliers_bitacora where supplier_id = '00000000-0000-4000-8215-000000000502' and columna = 'cuenta_iban' and rol = 'sistema'), null);
 select pg_temp.ck('S2 JWT anónimo (sin usuario) por una función DEFINER cambia la cuenta → 42501',
   pg_temp.definer('anon', $q$update public.suppliers set cuenta_iban = 'CR99' where id = '00000000-0000-4000-8215-000000000502'$q$) = '42501', null);
+select pg_temp.ck('S3 JWT authenticated SIN sub por una función DEFINER cambia la cuenta → 42501 (no es «sistema»)',
+  pg_temp.definer('auth_sin_sub', $q$update public.suppliers set cuenta_iban = 'CR99' where id = '00000000-0000-4000-8215-000000000502'$q$) = '42501', null);
 
 -- ── R. vuelta atrás (al final: deshace la 215 dentro de esta misma transacción) ───────────────────────
 -- @@215_rollback@@

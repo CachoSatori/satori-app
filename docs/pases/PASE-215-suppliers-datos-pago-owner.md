@@ -20,7 +20,9 @@ validación física: el cajero y el encargado ven el cambio). Rama: `claude/supp
   - **INSERT de cajero o manager (D1 = B):** moneda, ciclo y método libres; IBAN, email y WhatsApp vacíos, `notificar_pago =
     'no'`, activo. Si no: `42501`.
   - **DELETE → solo owner** (o sistema).
-  - Anota cada columna de pago y `name` que cambia (también del owner); en el alta, las que traen valor; en el borrado, una fila.
+  - Anota cada columna de pago, `name` y `aliases` que cambian (también del owner); en el alta, las que traen valor; en el
+    borrado, una fila. Nombre y alias siguen editables por cajero y manager, pero con rastro (ronda 2: renombrar o agregar
+    un alias puede desviar facturas o pagos a otro proveedor).
 - Políticas: `suppliers_op_write` (ALL) → `suppliers_op_insert` + `suppliers_op_update` (owner/manager/cajero, mismo texto)
   + `suppliers_owner_delete` (solo owner). Las de lectura no cambian.
 - App: Proveedores muestra los datos de pago en gris para cajero y manager con «🔒 Solo el dueño puede cambiar los datos de
@@ -64,10 +66,10 @@ Los 27 cambios de 30 días no se pueden atribuir (no hay bitácora): desde la 21
 
 ## 4. Prueba en staging (P2 incluida) — la corre la sesión de CC del dueño
 
-Ver «Prompt P2 en staging» en el PR. Criterios: `215_pruebas.py --psql <staging>` → **38/38 ok**; `--mutar todas` → **14/14
+Ver «Prompt P2 en staging» en el PR. Criterios: `215_pruebas.py --psql <staging>` → **40/40 ok**; `--mutar todas` → **16/16
 muerden**; `--medir` → `cumple: true` con las METAS (ms, mediana, 1000 proveedores ×11 de prod): update de 1 IBAN (owner)
 ≤ 5 · update de nombre (cajero) ≤ 5 · alta (cajero) ≤ 5 · update de los 1000 ≤ 400 · `getSuppliers` ≤ 20.
-Local (Postgres 16 + `215_preludio_local.sql`, 2-dic): 38/38 · 14/14 · antes → después (ms): 0,47 → 0,78 · 0,42 → 0,53 ·
+Local (Postgres 16 + `215_preludio_local.sql`, 2-dic, ronda 2): 40/40 · 16/16 · antes → después (ms): 0,47 → 0,78 · 0,42 → 0,53 ·
 0,08 → 0,19 · 28 → 65 · 6,2 → 6,4.
 
 ## 5. Humo antes y después (solo lectura)
@@ -100,6 +102,24 @@ suppliers_owner_delete,…` · 2 · true · 215, y **1 fila del ledger para la 2
 filas se conserva: es el rastro) y la fila 215 del ledger. En el mismo momento, un PR que saca el `.sql` de `main`
 (regla 10). App: revert del merge (los campos vuelven a ser editables; sin la 215 la base deja escribir como hoy).
 
+**Límites conocidos (ronda 2, verificador):**
+- **Rollback con la bitácora llena impide reaplicar la 215:** la vuelta atrás conserva `suppliers_bitacora` si tiene filas, y
+  la guarda de la 215 para si la tabla ya existe. Para volver a aplicarla hay que decidir antes qué hacer con esas filas
+  (renombrarla o exportarla); no se borra el rastro sin firma.
+- **`INSERT … ON CONFLICT DO UPDATE`:** el trigger BEFORE INSERT corre antes de detectar el conflicto, así que un upsert
+  deja filas «alta» en la bitácora aunque termine en UPDATE (y el UPDATE pasa además por la guarda). La app no usa upsert
+  sobre `suppliers` (`upsertSupplier` hace insert o update por separado).
+- **`contact` es texto libre** y no es columna de pago: cajero y manager lo editan y no queda en la bitácora. Si alguien
+  escribe ahí un IBAN o un correo, la regla no lo cubre. La guía 6.2 dice que los datos de pago van solo en sus campos, nunca
+  en notas; `pago-notificar` no lee `contact`.
+
+## 7 bis. Cola (preexistente, NO se arregla en este PR)
+
+- El rol `proveedor` lee **todas** las filas de `suppliers` (`suppliers_proveedor_select`, `get_my_role()::text = 'proveedor'`,
+  sin filtro por fila): incluye correo, WhatsApp e IBAN de otros proveedores. Va a su propio PR.
+- `anon` y `authenticated` tienen **TRUNCATE** en 20 y 44 tablas (dato del verificador). No se alcanza por PostgREST; quitarlo
+  es blindaje. Va a su propio PR.
+
 ## 8. Orden
 
 1. Firma del dueño sobre el SHA (con D1 decidida). 2. Gate verde sobre ese SHA. 3. Batería + mutaciones + P2 en staging
@@ -111,4 +131,6 @@ ventana. 7. Branching aplica. 8. Humo «después» + ledger. 9. Bitácora acá y
 | Cuándo (-06:00) | Quién | Qué |
 |---|---|---|
 | 2026-12-02 ~12:15 | agente constructor | Lectura previa en PROD (solo lectura, §3) y md5 de la política (§2). PR en borrador. |
+| 2026-12-02 | dueño | D1 = B (lo implementado). |
+| 2026-12-02 | agente constructor | Ronda 2 (menores del verificador, que dio LISTO): `aliases` en la bitácora (B5), S3 (authenticated sin `sub`), límites y cola en el PASE, main `86f02019`. 40/40 · 16/16 local. |
 | | dueño | Firma sobre el SHA: — |

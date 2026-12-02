@@ -21,7 +21,7 @@
 --        —CashTurno— los manda), pero la cuenta IBAN, el correo y el WhatsApp van vacíos, notificar_pago = 'no' y el
 --        proveedor nace activo. Los completa el dueño después.
 --      · DELETE → solo owner (o sistema).
---      · Anota en la bitácora cada columna de pago (y `name`) que cambia, también cuando la cambia el dueño; en el alta,
+--      · Anota en la bitácora cada columna de pago, `name` y `aliases` que cambian, también cuando la cambia el dueño; en el alta,
 --        cada columna de pago con valor; en el borrado, una fila con el nombre.
 --      Comparación: en texto, '' y null valen lo mismo y se ignoran los espacios de los extremos (la app manda '' o null
 --      según la pantalla: no tiene que frenar una edición que no cambió nada).
@@ -182,8 +182,10 @@ begin
       using errcode = '42501';
   end if;
 
-  -- Anotación: cada columna de pago (y el nombre) que cambia; en el alta, las que traen valor.
-  foreach c in array v_cols || 'name'::text loop
+  -- Anotación: cada columna de pago, el nombre y los alias que cambian; en el alta, las que traen valor. Nombre y alias
+  -- siguen editables por cajero y manager, pero con rastro: renombrar o agregar un alias puede desviar facturas o pagos
+  -- a otro proveedor (ronda 2).
+  foreach c in array v_cols || array['name', 'aliases'] loop
     a := nullif(btrim(coalesce(v_old ->> c, '')), '');
     b := nullif(btrim(coalesce(v_new ->> c, '')), '');
     if a is distinct from b and (tg_op = 'UPDATE' or b is not null) then

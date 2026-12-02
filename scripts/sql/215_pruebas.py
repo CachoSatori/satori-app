@@ -59,7 +59,11 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                              "    if v_rol <> 'owner' and a is distinct from b and (tg_op = 'UPDATE' or b is not null) then")],
                            {'O1', 'O2', 'O5'}),
     # el nombre no queda en la bitácora
-    'sin_nombre_en_bitacora': ([("  foreach c in array v_cols || 'name'::text loop", "  foreach c in array v_cols loop")], {'B4'}),
+    'sin_nombre_en_bitacora': ([("  foreach c in array v_cols || array['name', 'aliases'] loop", "  foreach c in array v_cols || array['aliases'] loop")], {'B4'}),
+    # ronda 2: los alias no quedan en la bitácora
+    'sin_alias_en_bitacora': ([("  foreach c in array v_cols || array['name', 'aliases'] loop", "  foreach c in array v_cols || array['name'] loop")], {'B5'}),
+    # ronda 2: un JWT authenticated SIN sub pasa como «sistema»
+    'auth_sin_sub_como_sistema': ([("  elsif v_claim in ('anon', 'authenticated') then", "  elsif v_claim in ('anon') then")], {'S3'}),
     # un JWT anónimo (sin usuario) pasa como «sistema»
     'anon_como_sistema': ([("  elsif v_claim in ('anon', 'authenticated') then\n    v_rol := 'sin_rol';\n", "")], {'S2'}),
     # la bitácora se puede editar y borrar (desde postgres)

@@ -104,8 +104,8 @@ begin
   return length(t);
 end $$;
 create function pg_temp.j(k text) returns jsonb language sql as $$ select v from _j214 where _j214.k = $1 $$;
--- códigos (ordenados) de una lista de la cola k, solo de los locales de prueba
-create function pg_temp.cods(k text, lista text) returns text language sql as (collate "C": el orden no depende de la base; en staging en_US daba otro orden, 2-dic)
+-- códigos (ordenados) de una lista de la cola k, solo de los locales de prueba · collate "C": el orden no depende de la base (staging en_US daba otro orden, 2-dic)
+create function pg_temp.cods(k text, lista text) returns text language sql as
 $$ select coalesce(string_agg(x ->> 'codigo', ',' order by x ->> 'codigo' collate "C"), '')
      from jsonb_array_elements(coalesce(pg_temp.j(k) -> lista, '[]')) x where x ->> 'location_id' like 'prueba-214%' $$;
 -- el elemento de una lista con ese código

@@ -23,7 +23,7 @@ import {
   deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getSaldosAFavor, getVinculosEmisor, guardarConfigCompras, reclasificar,
   resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type SaldoAFavor, type VinculoEmisor,
 } from '../../shared/api/feCruce'
-import { DECIDEN_NOTAS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
+import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
 import { BotonDeshacer, NotasPorResolver, SaldosAFavor } from './InvNotasFe'
 import { getSuppliers } from '../../shared/api/cash'
 import {
@@ -75,16 +75,18 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [saldos, setSaldos] = useState<SaldoAFavor[]>([])   // 212
   const esOwner = rol === 'owner'
   const reclasifica = RECLASIFICAN.includes(rol)
+  const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor (ni los pide)
 
   const leerTodo = useCallback(async () => {
     const [c, s, l, k, v, a, sv, ct, pc, sf] = await Promise.all([
       getConciliacion(null, 120), getSuppliers().catch(() => [] as Supplier[]), getLocalesCorreo().catch(() => []),
       getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
       getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
-      getSaldosAFavor(null),     // 212: si no se puede leer, el cruce se muestra igual (sin la tarjeta)
+      // 212: si no se puede leer, el cruce se muestra igual (sin la tarjeta); el manager no los pide (ronda 2)
+      veSaldos ? getSaldosAFavor(null) : Promise.resolve({ ok: true as const, data: [] as SaldoAFavor[] }),
     ])
     return { c, s, l, k, v, a, sv, ct, pc, sf }
-  }, [])
+  }, [veSaldos])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
     setError(null); setConc(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))

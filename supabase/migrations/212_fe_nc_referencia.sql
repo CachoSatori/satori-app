@@ -17,7 +17,9 @@
 --      historica, otro_emisor, otra_moneda, otro_local, varias_facturas, sin_referencia, no_cuenta) y el EFECTO: el monto
 --      manda (Σ NC ≈ total → anula; Σ > total → excede) y el código afina (06 y 01/13 parcial → devolución por líneas que
 --      calzan, D4; 02/14/09/12 → ajuste_precio; 05/07/15/16 → sustituye, D9; 08/11/17 → sin_efecto; el resto → por_decidir).
---   5. `fe_nota_decidir` / `fe_nota_deshacer` (owner y contador; manager 42501, D8), `fe_saldos_a_favor` (lectura) y
+--      «sustituye» y «sin_efecto» (informativa; el 02 de la v4.3) no suman para anula/excede ni bajan el esperado.
+--   5. `fe_nota_decidir` / `fe_nota_deshacer` (owner y contador; manager 42501, D8), `fe_saldos_a_favor` (lectura; solo
+--      owner y contador, decisión del dueño 1-dic: el manager no ve saldos a favor, ni en `fe_conciliacion`) y
 --      `fe_factura_notas_aviso` (aviso al cajero en la Bandeja, D10: solo lectura, no bloquea).
 -- Reemplaza (R13: guarda de md5 sobre el cuerpo VIVO; leído en PROD en solo lectura el 1-dic, ledger 211, y en la base
 -- local armada con las migraciones del repo: iguales):
@@ -28,7 +30,8 @@
 --   · `inv_cola` (211): las líneas de NC que nunca mueven stock (ajuste_precio, anula, sin_efecto) no se ofrecen.
 --   · `inv_compras_sincronizar` (211): compras de una factura anulada → «reemplazado» (`anulada_nc:<nota>`, D3) y vuelven
 --     solas; movimiento `nc` SOLO por devolución, por las líneas que calzan y con tope en lo comprado; nada por ajuste.
---   · `fe_gastos_por_cuenta` (211): una línea de NC sin cuenta propia hereda las cuentas de su factura, en proporción (D6).
+--   · `fe_gastos_por_cuenta` (211): una línea de NC sin cuenta propia hereda las cuentas de su factura, en proporción (D6);
+--     `_fe_notas` se llama solo si en el período hay alguna línea de NC sin cuenta propia (P2).
 --   · `fe_ingestar` (201): guarda las referencias (la lista `referencias` de la Edge nueva o, si no viene, la primera).
 -- El resto de cada cuerpo queda letra por letra (lo cuida src/shared/api/feNotas.contrato212.test.ts). No toca Caja,
 -- pagos, `fe_pago_grupos`, la Bandeja (solo un aviso de lectura), sagrados, ni el .sql de ninguna migración anterior.
@@ -342,7 +345,9 @@ begin
   ),
   sumas as (
     select lf.fid,
-           coalesce(sum(lf.monto) filter (where lf.tipo = 'nota_credito' and lf.clase <> 'sustituye'), 0) as snc,
+           -- ronda 2: las informativas (08/11/17; 02 de la v4.3) no suman para «anula» ni «excede», igual que «sustituye»
+           coalesce(sum(lf.monto) filter (where lf.tipo = 'nota_credito' and lf.clase <> 'sustituye'
+                                             and coalesce(lf.efecto_manual, lf.clase) <> 'sin_efecto'), 0) as snc,
            coalesce(sum(lf.monto) filter (where lf.tipo = 'nota_debito'), 0) as snd
       from lf group by lf.fid
   ),
@@ -585,8 +590,9 @@ declare
   v_rol  text := public._fe_rol_compras();
   v_conc jsonb;
 begin
-  if v_rol is null or (p_local is not null and not public._fe_puede_local(p_local)) then
-    raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
+  -- ronda 2 (decisión del dueño, 1-dic): los saldos a favor los ven SOLO el dueño y el contador (el manager no)
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Los saldos a favor los ven el dueño y el contador' using errcode = '42501';
   end if;
   v_conc := public.fe_conciliacion(p_local, 400);
   return jsonb_build_object('rol', v_rol,
@@ -632,7 +638,7 @@ begin
     return null;
   end if;
   select jsonb_build_object('moneda', v_f.moneda, 'total', v_f.total,
-           'esperado', v_f.total + sum(case when x.efecto = 'sustituye' then 0 when x.nota_tipo = 'nota_credito' then -x.monto else x.monto end),
+           'esperado', v_f.total + sum(case when x.efecto in ('sustituye', 'sin_efecto') then 0 when x.nota_tipo = 'nota_credito' then -x.monto else x.monto end),
            'notas_credito', count(*) filter (where x.nota_tipo = 'nota_credito'),
            'notas_debito', count(*) filter (where x.nota_tipo = 'nota_debito'),
            'anulada', bool_or(x.efecto = 'anula'))
@@ -719,7 +725,7 @@ begin
   ),
   aj as (
     select fact_id,
-           sum(case when efecto = 'sustituye' then 0 when tipo = 'nota_credito' then -coalesce(total, 0) else coalesce(total, 0) end) as ajuste,
+           sum(case when efecto in ('sustituye', 'sin_efecto') then 0 when tipo = 'nota_credito' then -coalesce(total, 0) else coalesce(total, 0) end) as ajuste,
            count(*) filter (where tipo = 'nota_credito') as n_nc,
            max(recibido_en) filter (where tipo = 'nota_credito') as nc_ultima,
            jsonb_agg(jsonb_build_object('id', id, 'tipo', tipo, 'total', total, 'efecto', efecto, 'origen', origen,           -- 212
@@ -1024,7 +1030,8 @@ begin
              'servicio', fe2.servicio,   -- 211
              'nc_efecto', fe2.nc_efecto, 'nc_vinculo', null, 'nc_origen', null, 'factura_ref', null,   -- 212
              -- 212 (§4.3): notas de crédito llegadas DESPUÉS de aprobar el pago y no descontadas: «el proveedor te debe»
-             'saldo_a_favor', case when coalesce(fe2.g_status, fe2.d_pstatus) = 'aprobado' then
+             -- ronda 2 (decisión del dueño): el manager no ve el saldo a favor (0), solo owner y contador
+             'saldo_a_favor', case when v_todos and coalesce(fe2.g_status, fe2.d_pstatus) = 'aprobado' then
                  (select coalesce(sum((n ->> 'total')::numeric), 0) from jsonb_array_elements(coalesce(fe2.notas, '[]'::jsonb)) n
                    where n ->> 'tipo' = 'nota_credito' and not coalesce((n ->> 'descontado')::boolean, false)
                      and n ->> 'efecto' in ('anula', 'devolucion', 'ajuste_precio', 'por_decidir')
@@ -1084,7 +1091,7 @@ begin
   -- 212: las notas de cada FE histórica salen de _fe_notas (fe_referencias, mismo emisor y moneda; o a mano)
   hn as (
     select x.factura_id as fid,
-           sum(case when x.efecto = 'sustituye' then 0 when x.nota_tipo = 'nota_credito' then -x.monto else x.monto end) as aj
+           sum(case when x.efecto in ('sustituye', 'sin_efecto') then 0 when x.nota_tipo = 'nota_credito' then -x.monto else x.monto end) as aj
       from nx x where x.vinculo = 'historica'
      group by x.factura_id
   ),
@@ -1530,6 +1537,7 @@ declare
   v_rol  text := public._fe_rol_compras();
   v_locs text[] := array(select l.id from public.locations l where public._fe211_puede_local(l.id));   -- ronda 4
   v_res  jsonb;
+  v_nc_sin boolean;   -- 212 (P2)
 begin
   if v_rol is null or (p_local is not null and not public._fe211_puede_local(p_local)) then   -- ronda 4
     raise exception 'Solo owner, contador y el manager de ese local' using errcode = '42501';
@@ -1537,10 +1545,30 @@ begin
   if p_desde is null or p_hasta is null or p_desde > p_hasta or p_hasta - p_desde > 400 then
     raise exception 'fe_gastos_por_cuenta: período inválido (máximo 400 días)' using errcode = '22023';
   end if;
+  -- 212 (P2): ¿alguna línea de NC del período sin cuenta propia (ni producto, ni regla, ni emisor de servicio)? Solo
+  -- entonces hace falta _fe_notas (heredar la cuenta de su factura, D6); si no, el resultado es el mismo sin llamarla
+  select exists (
+    select 1
+      from public.fe_comprobantes_pl c join public.fe_lineas l on l.comprobante_id = c.id
+     cross join lateral (select public._inv_llave(l.codigo_comercial, l.cabys, l.detalle, public._inv_unidad(l.unidad, l.unidad_comercial)) as llave,
+                                public.fe_clase_linea(l.cabys, l.unidad) as clase,
+                                regexp_replace(coalesce(l.cabys, ''), '[ \t\r\n]', '', 'g') like '63%' as div63) k
+     where c.tipo = 'nota_credito' and c.location_id = any (v_locs) and (p_local is null or c.location_id = p_local)
+       and c.fecha_emision is not null
+       and (c.fecha_emision at time zone 'America/Costa_Rica')::date between p_desde and p_hasta
+       and not exists (select 1 from public.inv_linea_producto rp
+                        where rp.vigente and rp.location_id = c.location_id and rp.proveedor = c.emisor_cedula and rp.llave = k.llave)
+       and not exists (select 1 from public.fe_linea_cuenta rc
+                        where rc.vigente and rc.location_id = c.location_id and rc.proveedor = c.emisor_cedula and rc.llave = k.llave)
+       and not (k.clase is not null and not k.div63
+                and exists (select 1 from public.fe_emisor_servicio es
+                             where es.vigente and es.es_servicio and es.location_id = c.location_id and es.cedula = c.emisor_cedula))
+  ) into v_nc_sin;
   with nx as materialized (
     -- 212 (D6): nota de crédito → su factura (una; la primera si se repartió), para heredar la cuenta
     select distinct on (x.nota_id) x.nota_id, x.factura_id from public._fe_notas(null, null) x
-     where x.nota_tipo = 'nota_credito' and x.vinculo in ('unida', 'historica') and x.factura_id is not null
+     where v_nc_sin   -- 212 (P2): sin NC sin cuenta en el período, no se llama
+       and x.nota_tipo = 'nota_credito' and x.vinculo in ('unida', 'historica') and x.factura_id is not null
      order by x.nota_id, x.factura_id
   ), lin as materialized (
     -- la llave y la clase se calculan UNA vez por línea (R39)

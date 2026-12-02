@@ -42,6 +42,8 @@ vi.mock('../../shared/api/cash', () => ({ getSuppliers: vi.fn(async () => [{ id:
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }, { id: 'local-b', name: 'Local B' }]) }))
 
 import InvCruceFe from './InvCruceFe'
+import { SaldosAFavor } from './InvNotasFe'
+import type { SaldoAFavor } from '../../shared/api/feCruce'
 
 const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => ({
   clave_fin: null, consecutivo: '00000000000000000008', tipo: 'factura', location_id: 'local-a', location_original: 'local-a', clase: 'normal',
@@ -355,7 +357,7 @@ describe('InvCruceFe', () => {
     expect(within(bloque).queryByRole('button')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Deshacer' })).toBeNull()
   })
-  it('212 · saldos a favor: «te debe» y «Ya lo descontaron» (owner/contador) marca la nota como descontada; el manager no ve el botón', async () => {
+  it('212 · saldos a favor: «te debe» y «Ya lo descontaron» (owner/contador) marca la nota como descontada', async () => {
     H.saldos = [{ factura_id: 'f2', location_id: 'local-a', emisor_nombre: 'Proveedor de prueba 4', consecutivo: '2', clave_fin: '0000000002',
                   moneda: 'CRC', saldo: 4000, nota_id: 'n2', nota_clave_fin: '0000000102' }]
     const { unmount } = render(<InvCruceFe rol="contador" />)
@@ -364,8 +366,27 @@ describe('InvCruceFe', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ya lo descontaron' }))
     await waitFor(() => expect(api.decidirNota).toHaveBeenCalledWith('n2', 'efecto', { descontado: true, texto: 'servicio sin entrega física' }))
     unmount()
-    render(<InvCruceFe rol="manager" />)
-    await screen.findByText(/te debe/)
-    expect(screen.queryByRole('button', { name: 'Ya lo descontaron' })).toBeNull()
+    render(<InvCruceFe rol="owner" />)
+    expect(await screen.findByText(/te debe/)).toBeTruthy()
+  })
+  it('212 ronda 2 · el manager NO ve «Saldos a favor» ni los pide a la base (decisión del dueño, 1-dic)', async () => {
+    H.saldos = [{ factura_id: 'f2', location_id: 'local-a', emisor_nombre: 'Proveedor de prueba 4', consecutivo: '2', clave_fin: '0000000002',
+                  moneda: 'CRC', saldo: 4000, nota_id: 'n2', nota_clave_fin: '0000000102' }]
+    api.getSaldosAFavor.mockClear()
+    const { unmount } = render(<InvCruceFe rol="manager" />)
+    expect(await screen.findByText('Conciliadas')).toBeTruthy()
+    await waitFor(() => expect(api.getConciliacion).toHaveBeenCalled())
+    expect(api.getSaldosAFavor).not.toHaveBeenCalled()
+    expect(screen.queryByText('Saldos a favor')).toBeNull()
+    expect(screen.queryByText(/te debe/)).toBeNull()
+    unmount()
+    // aunque le llegaran datos, la tarjeta no se dibuja para el manager (ni para el cajero)
+    for (const rol of ['manager', 'cajero']) {
+      const r = render(<SaldosAFavor saldos={H.saldos as SaldoAFavor[]} rol={rol} ocupado={false} correr={vi.fn()} setAviso={vi.fn()} />)
+      expect(r.container.querySelector('[data-bloque="saldos-a-favor"]'), rol).toBeNull()
+      r.unmount()
+    }
+    const r = render(<SaldosAFavor saldos={H.saldos as SaldoAFavor[]} rol="owner" ocupado={false} correr={vi.fn()} setAviso={vi.fn()} />)
+    expect(r.container.querySelector('[data-bloque="saldos-a-favor"]')).not.toBeNull()
   })
 })

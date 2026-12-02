@@ -10,7 +10,7 @@
  */
 import { decidirNota, deshacerNota, type EfectoAMano, type SaldoAFavor } from '../../shared/api/feCruce'
 import { monto, type ComprobanteCruce, type Conciliacion } from '../../shared/fe/cruce'
-import { DECIDEN_NOTAS, EFECTOS_A_MANO, facturasParaNota, notaPorResolver, textoNota } from '../../shared/fe/notas'
+import { DECIDEN_NOTAS, EFECTOS_A_MANO, VEN_SALDOS, facturasParaNota, notaPorResolver, textoNota } from '../../shared/fe/notas'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 type Correr = (clave: string, accion: () => Promise<{ ok: boolean; error?: string; mensaje?: string }>, listo: string) => Promise<void>
@@ -111,7 +111,8 @@ export function BotonDeshacer({ nota, ocupado, correr, setAviso }: { nota: Compr
 export function SaldosAFavor({ saldos, rol, ocupado, correr, setAviso }: {
   saldos: SaldoAFavor[]; rol: string; ocupado: boolean; correr: Correr; setAviso: (t: string) => void
 }) {
-  if (!saldos.length) return null
+  // ronda 2 (decisión del dueño): solo owner y contador ven los saldos a favor
+  if (!saldos.length || !VEN_SALDOS.includes(rol)) return null
   const decide = DECIDEN_NOTAS.includes(rol)
   const descontado = (s: SaldoAFavor) => {
     if (!s.nota_id) return

@@ -63,6 +63,21 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'rls_referencias_abierta': ([("         or ((select public.get_my_role()) = 'manager'\n             and exists (select 1 from public.fe_comprobantes c\n",
                                   "         or ((select public.get_my_role()) = 'manager'\n             or exists (select 1 from public.fe_comprobantes c\n")], {'N18b'}),
     'aviso_sin_local': ([("  if not found or v_f.el is null or not public.puede_ver_local(v_f.el) then", "  if not found then")], {'A1'}),
+    # ronda 2: NC informativa (sin efecto) fuera de anula/excede y del esperado
+    'informativa_suma': ([("\n                                             and coalesce(lf.efecto_manual, lf.clase) <> 'sin_efecto'), 0) as snc,",
+                           "), 0) as snc,")], {'N27', 'N28'}),
+    'informativa_baja_esperado_cruce': ([("sum(case when efecto in ('sustituye', 'sin_efecto') then 0 when tipo = 'nota_credito'",
+                                          "sum(case when efecto = 'sustituye' then 0 when tipo = 'nota_credito'")], {'N27b', 'N28'}),
+    'informativa_baja_esperado_aviso': ([("'esperado', v_f.total + sum(case when x.efecto in ('sustituye', 'sin_efecto') then 0",
+                                          "'esperado', v_f.total + sum(case when x.efecto = 'sustituye' then 0")], {'A3'}),
+    'informativa_resta_historica': ([("sum(case when x.efecto in ('sustituye', 'sin_efecto') then 0 when x.nota_tipo = 'nota_credito' then -x.monto else x.monto end) as aj",
+                                      "sum(case when x.efecto = 'sustituye' then 0 when x.nota_tipo = 'nota_credito' then -x.monto else x.monto end) as aj")], {'H27'}),
+    # ronda 2: saldos a favor solo owner y contador (decisión del dueño)
+    'saldos_manager': ([("  if v_rol is null or v_rol not in ('owner', 'contador') then\n    raise exception 'Los saldos a favor los ven el dueño y el contador'",
+                         "  if v_rol is null then\n    raise exception 'Los saldos a favor los ven el dueño y el contador'")], {'N18e'}),
+    'saldo_manager_conciliacion': ([("'saldo_a_favor', case when v_todos and coalesce(fe2.g_status", "'saldo_a_favor', case when coalesce(fe2.g_status")], {'N18f'}),
+    # ronda 2 (P2): gastos llama a _fe_notas solo si hay NC sin cuenta; si se saltara siempre, D6 cae
+    'gastos_salta_siempre': ([("     where v_nc_sin   -- 212 (P2)", "     where false   -- 212 (P2)")], {'N4g'}),
     # guarda
     'sin_guarda_md5': ([("      raise exception '212: public.% no es la de la 201/211 (md5 distinto): se para sin tocar nada', o;", "      null;")], {'91'}),
 }
@@ -147,6 +162,9 @@ begin
       j := j || jsonb_build_object('inv_cola', pg_temp._ms($q$select public.inv_cola('prueba-212a')$q$, 3));
       j := j || jsonb_build_object('gastos_mes', pg_temp._ms(format('select public.fe_gastos_por_cuenta(%L, %L, %L)',
                    'prueba-212a', (now() at time zone 'America/Costa_Rica')::date - 30, (now() at time zone 'America/Costa_Rica')::date), 3));
+      -- ronda 2 (P2): mes SIN notas de crédito (las 60 notas son de ayer): ahí la 212 no llama a _fe_notas
+      j := j || jsonb_build_object('gastos_mes_sin_nc', pg_temp._ms(format('select public.fe_gastos_por_cuenta(%L, %L, %L)',
+                   'prueba-212a', (now() at time zone 'America/Costa_Rica')::date - 59, (now() at time zone 'America/Costa_Rica')::date - 30), 3));
       if nuevo then
         j := j || jsonb_build_object('fe_notas', pg_temp._ms($q$select count(*)::text::jsonb from public._fe_notas(null, null)$q$, 3));
         j := j || jsonb_build_object('saldos_a_favor', pg_temp._ms($q$select public.fe_saldos_a_favor('prueba-212a')$q$, 3));

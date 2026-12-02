@@ -90,6 +90,8 @@ export function notaPorResolver(c: Pick<ComprobanteCruce, 'tipo' | 'estado' | 'n
 
 /** Quién decide una nota a mano (D8): owner y contador. El manager la ve. */
 export const DECIDEN_NOTAS = ['owner', 'contador']
+/** Quién ve los «Saldos a favor» (decisión del dueño, 1-dic): owner y contador; el manager no. La base lo cuida igual. */
+export const VEN_SALDOS = ['owner', 'contador']
 
 const FACTURAS = ['factura', 'tiquete', 'factura_compra']
 /** «¿De qué factura es esta nota?»: facturas del mismo emisor y moneda, la más nueva primero. */

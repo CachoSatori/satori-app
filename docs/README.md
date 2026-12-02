@@ -96,10 +96,10 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   contador (bruto, comisión, retención IVA, retención renta, neto) y cruce por día y turno contra la tarjeta del PoS
   con una función nueva solo de totales para gerencia (la 067 no se toca). Retenciones verificadas, 3 opciones,
   4 fases, 9 decisiones abiertas. Migración 210 o próximo libre.
-- **[specs/SPEC-runner-bateria-staging.md](./specs/SPEC-runner-bateria-staging.md)** — ⏳ **2-dic-2026, propuesta (PR en
-  borrador).** Fase 1 del runner: batería, mutaciones y P2 de cada migración nueva de un PR, corridas en staging por GitHub
-  Actions (etiqueta `correr-bateria` o disparo a mano con PR y SHA), con un solo secreto, `system_identifier`, ledger
-  antes = después y salida solo agregada en un comentario del PR.
+- **[specs/SPEC-runner-bateria.md](./specs/SPEC-runner-bateria.md)** — ⏳ **2-dic-2026, propuesta (PR #425 en borrador).**
+  Fase 1 del runner: batería, mutaciones y P2 sintética de cada migración nueva de un PR en un Postgres descartable dentro
+  de GitHub Actions (etiqueta `correr-bateria` o disparo a mano con PR y SHA), sin secretos ni staging; comentario con una
+  tabla solo de agregados. La P2 real en staging la sigue corriendo la sesión de CC del dueño.
 - **[specs/SPEC-212-nc-por-referencia.md](./specs/SPEC-212-nc-por-referencia.md)** — ⏳ **1-dic-2026, propuesta; espera
   decisiones del dueño (D1–D11).** Compras, mig 212: nota de crédito unida a su factura por la referencia del XML y efecto
   según monto y código (anula, devolución, ajuste de precio), sin mover plata.

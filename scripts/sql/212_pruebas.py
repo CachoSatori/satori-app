@@ -29,6 +29,17 @@ PRELUDIO_211 = RAIZ / 'scripts/sql/211_preludio_local.sql'
 BATERIA = RAIZ / 'scripts/sql/212_pruebas.sql'
 CASOS = RAIZ / 'src/shared/fe/refEfecto.casos.json'
 
+# P2 (R39): metas de --medir que lee scripts/ci/bateria_pr.py con ast (sin ejecutar este archivo). Clave de antes_ms /
+# despues_ms → techo absoluto en ms y, opcional, máximo × sobre el «antes». Las de SPEC-212 §8 y del prompt de staging del #423;
+# manager, las del owner.
+METAS = {
+    'conciliacion_120': {'max_ms': 2000, 'max_x': 1.2}, 'conciliacion_400': {'max_ms': 3000},
+    'inv_cola': {'max_ms': 3000, 'max_x': 1.2}, 'gastos_mes': {'max_ms': 1000}, 'gastos_mes_sin_nc': {'max_ms': 1000, 'max_x': 1.2},
+    'sincronizar_1': {'max_ms': 3000}, 'sincronizar_2': {'max_ms': 1000},
+    'nota_decidir': {'max_ms': 1000}, 'saldos_a_favor': {'max_ms': 1000},
+    'manager_conciliacion_120': {'max_ms': 2000}, 'manager_inv_cola': {'max_ms': 3000},
+}
+
 # nombre → ([(texto, reemplazo)] sobre la migración, ids de casos que tienen que caer)
 MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # vínculo (§4.1)
@@ -333,7 +344,8 @@ if __name__ == '__main__':
             print(f'{k}: caen {", ".join(sorted(caen))}')
         sys.exit(0)
     if '--medir' in a:
-        sql = medir()
+        # --local (runner del CI, R38): los preludios del esquema real van antes del bloque DO, en la misma transacción
+        sql = (PRELUDIO.read_text() + '\n' + PRELUDIO_211.read_text() + '\n' if local else '') + medir()
         if not conn:
             print(sql)
             sys.exit(0)

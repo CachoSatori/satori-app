@@ -1,6 +1,6 @@
 """
-Cliente mínimo del protocolo de Postgres (v3, «simple query»), solo biblioteca estándar. Lo usa scripts/ci/bateria_staging.py
-para mandar el SQL de un PR a staging SIN psql: el texto va tal cual al servidor en un mensaje Query y nadie del lado del
+Cliente mínimo del protocolo de Postgres (v3, «simple query»), solo biblioteca estándar. Lo usa scripts/ci/bateria_pr.py
+para mandar el SQL de un PR al Postgres descartable SIN psql: el texto va tal cual al servidor en un mensaje Query y nadie del lado del
 cliente lo interpreta (no hay metacomandos `\\!`, ni variables `:x`, ni lexer propio que pueda desfasarse del de psql).
 
 TLS obligatorio (como sslmode=require de libpq: cifra; verify-full además valida el certificado y el host). Autenticación:
@@ -44,7 +44,7 @@ def _campos(cuerpo: bytes) -> dict[str, str]:
 
 class Conexion:
     def __init__(self, host: str, port: int, usuario: str, clave: str, base: str, sslmode: str = 'require',
-                 timeout: float = 600.0, app: str = 'bateria-staging'):
+                 timeout: float = 600.0, app: str = 'bateria-pr'):
         if sslmode not in ('require', 'verify-ca', 'verify-full'):
             raise ErrorPg('sslmode tiene que ser require, verify-ca o verify-full (TLS obligatorio)')
         crudo = socket.create_connection((host, port), timeout=15)

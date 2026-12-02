@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# Servidor Postgres FALSO (protocolo v3, TLS, clave en claro) para scripts/ci/bateria-staging.test.ts. Datos 100 % ficticios.
+# Servidor Postgres FALSO (protocolo v3, TLS, clave en claro) para scripts/ci/bateria-pr.test.ts. Datos 100 % ficticios.
 # Mete «DATO-CRUDO» en todo lo que una base real podría devolver (filas sueltas, detalle de casos, mensajes de error,
 # JSON de P2) para probar que el runner no lo deja salir. Anota cada Query recibida, tal cual, en el log.
 #   python3 servidor_falso.py <cert> <key> <config.json>     → imprime el puerto y atiende hasta que lo maten
-# config.json (se relee en cada conexión): log, clave, sesion, sysid, ledger_despues, rol (lista t/f), rol_no_existe, p2
+# config.json (se relee en cada conexión): log, clave, p2
 import json, socket, ssl, struct, sys, threading
 
 CERT, KEY, CONF = sys.argv[1:4]
@@ -38,19 +38,6 @@ def error(m):
 
 def responder(sql, c):
     out = []
-    if 'session_user::text, current_user::text' in sql:
-        s = c.get('sesion', 'bateria_pruebas')
-        return [fila(s, s), tag('SELECT 1')]
-    if 'pg_control_system' in sql:
-        return [tag('BEGIN'), fila(c.get('sysid', '7642734024280108049')), tag('SELECT 1'), tag('ROLLBACK')]
-    if 'pg_has_role' in sql:
-        if c.get('rol_no_existe'):
-            return [tag('BEGIN'), tag('SELECT 0'), tag('ROLLBACK')]
-        return [tag('BEGIN'), fila(*c.get('rol', ['true'] * 6)), tag('SELECT 1'), tag('ROLLBACK')]
-    if 'schema_migrations' in sql:
-        n = c['_ledger']
-        c['_ledger'] += 1
-        return [tag('BEGIN'), fila('211 205' if n == 0 else c.get('ledger_despues', '211 205')), tag('SELECT 1'), tag('ROLLBACK')]
     if sql.strip() == 'begin':
         return [tag('BEGIN')]
     if 'FIXTURE:medir' in sql:
@@ -91,7 +78,6 @@ def responder(sql, c):
 
 def atender(crudo):
     c = conf()
-    c['_ledger'] = c.get('_ledger', 0)
     try:
         crudo.recv(8)                                          # SSLRequest
         crudo.sendall(b'S')
@@ -128,14 +114,7 @@ def atender(crudo):
             sql = cuerpo.rstrip(b'\0').decode()
             with open(c['log'], 'a') as f:
                 f.write(json.dumps({'sql': sql}) + '\n')
-            # el contador del ledger vive en un archivo al lado del log (cada lectura es una conexión nueva)
-            cont = c['log'] + '.ledger'
-            try:
-                c['_ledger'] = int(open(cont).read())
-            except OSError:
-                c['_ledger'] = 0
             r = responder(sql, c)
-            open(cont, 'w').write(str(c['_ledger']))
             s.sendall(b''.join(r) + msg(b'Z', b'I'))
     except (EOFError, OSError, ssl.SSLError):
         pass

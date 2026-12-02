@@ -728,6 +728,12 @@
       "bloque": "operacion2",
       "rama": "claude/mig213-fe-releer",
       "destino": "Reservada (1-dic, firma del dueño en SPEC-212 §11 bis): PR 2 de la SPEC-servicios-clasificador-211 (lector de FechaEmision, fe_releer, modo «releer» de la Edge). El nombre y la rama los confirma ese PR."
+    },
+    "214": {
+      "nombre": "inv_cola_desde_corte",
+      "bloque": "operacion2",
+      "rama": "claude/compras-p2-cola-corte",
+      "destino": "SPEC-bandeja-compras-ia pieza 2 (firma de diseño del dueño 2-dic): inv_cola separa pendientes desde el corte FE e histórico (D6). Sin aplicar: firma del dueño sobre el SHA."
     }
   }
 }

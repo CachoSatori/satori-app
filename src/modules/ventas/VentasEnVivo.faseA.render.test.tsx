@@ -142,6 +142,16 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
     expect(screen.queryByTestId('comp-semana-pasada')).toBeNull()
   })
 
+  it('Fase B r2: SIN dato de frescura del PoS, en servicio NO hay % (no se afirma que esté al día)', async () => {
+    const s0 = snapshot(true)
+    h.snap = { ...s0, frescura: undefined }
+    render(<VentasEnVivo />)
+    await screen.findByTestId('comp-hoy')
+    expect(textoDe('comp-hoy')).toContain('Sin comparación mientras la lectura del PoS esté vieja')
+    expect(textoDe('panel-comparativa')).not.toMatch(/%/)
+    expect(screen.queryByTestId('comp-semana-pasada')).toBeNull()
+  })
+
   it('N7: el campo de jornada muestra la fecha del snapshot y «en vivo» es un sello', async () => {
     render(<VentasEnVivo />)
     await screen.findByTestId('kpi-cobrado')

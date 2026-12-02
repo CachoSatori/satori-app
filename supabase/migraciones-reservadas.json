@@ -728,6 +728,12 @@
       "bloque": "operacion2",
       "rama": "claude/mig213-fe-releer",
       "destino": "Reservada (1-dic, firma del dueño en SPEC-212 §11 bis): PR 2 de la SPEC-servicios-clasificador-211 (lector de FechaEmision, fe_releer, modo «releer» de la Edge). El nombre y la rama los confirma ese PR."
+    },
+    "215": {
+      "nombre": "suppliers_datos_pago_owner",
+      "bloque": "operacion2",
+      "rama": "claude/suppliers-datos-pago-owner",
+      "destino": "PR-0 de AUD-277 (2-dic): datos de pago de proveedores solo owner + bitácora. La 213 está reservada (PR 2 de la 211) y la 214 la usa el PR #429."
     }
   }
 }

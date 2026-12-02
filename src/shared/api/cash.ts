@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { payloadProveedor, mensajeErrorProveedor, type ParamsProveedor } from '../utils/proveedorDatosPago'
 import type { CashSession, CashMovement, Supplier, MovementType } from '../types/database'
 import type { Database } from '../types/supabase.gen'
 import { cachedFetch } from '../offline/cache'
@@ -943,47 +944,26 @@ export async function getSuppliers(): Promise<Supplier[]> {
   })
 }
 
-export async function upsertSupplier(params: {
-  id?: string
-  name: string
-  category?: string
-  contact?: string
-  moneda?: string
-  ciclo_pago?: string
-  metodo_pago?: string
-  cuenta_iban?: string
-  email?: string
-  whatsapp?: string
-  notificar_pago?: string
-}): Promise<Supplier> {
-  const payload: Record<string, unknown> = {
-    name:        params.name,
-    category:    params.category    ?? null,
-    contact:     params.contact     ?? null,
-    moneda:      params.moneda      ?? 'CRC',
-    ciclo_pago:  params.ciclo_pago  ?? 'Semanal',
-    metodo_pago: params.metodo_pago ?? 'Efectivo',
-    cuenta_iban: params.cuenta_iban ?? '',
-    email:          params.email?.trim()    || null,   // mig 047
-    whatsapp:       params.whatsapp?.trim()  || null,   // mig 047
-    notificar_pago: params.notificar_pago === 'email' ? 'email' : 'no',  // mig 047 — null-safe
-    is_active:   true,
-  }
+export async function upsertSupplier(params: ParamsProveedor): Promise<Supplier> {
+  // Mig 215: la edición manda solo lo que vino (payloadProveedor); el trigger de la base frena a cajero y manager si
+  // tocan datos de pago, y el error se traduce a «Solo el dueño puede cambiar los datos de pago».
+  const payload = payloadProveedor(params)
   if (params.id) payload.id = params.id
 
   const { data, error } = params.id
     ? await supabase.from('suppliers').update(payload as unknown as Tables['suppliers']['Update']).eq('id', params.id).select().single()
     : await supabase.from('suppliers').insert(payload as unknown as Tables['suppliers']['Insert']).select().single()
-  if (error) throw new Error(error.message)
+  if (error) throw new Error(mensajeErrorProveedor(error))
   return data as Supplier
 }
 
+/** Mig 215: solo el dueño (la base frena al resto con SOLO_DUENO). */
 export async function deactivateSupplier(id: string): Promise<void> {
   const { error } = await supabase
     .from('suppliers')
     .update({ is_active: false })
     .eq('id', id)
-  if (error) throw new Error(error.message)
+  if (error) throw new Error(mensajeErrorProveedor(error))
 }
 
 // ── Saldo a favor de proveedores (mig 053 backend + 054 create) ───────────────

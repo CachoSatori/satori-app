@@ -47,6 +47,17 @@ describe('armarFacturas', () => {
     expect(fs[1].pendientes).toBe(2)
     expect(armarFacturas(cabs, lineas, new Set(), hist)).toEqual([])
   })
+  it('mig 214 ronda 2: con el corte, una factura emitida antes NO entra aunque comparta la llave con una nueva', () => {
+    const corte = '2026-11-01T06:00:00.000Z'
+    const cs = [cab({ id: 'nueva', fecha: '2026-11-20', emitida: '2026-11-20T16:00:00+00:00' }),
+                cab({ id: 'vieja', fecha: '2026-10-20', emitida: '2026-10-20T16:00:00+00:00' }),
+                cab({ id: 'borde', fecha: '2026-11-01', emitida: '2026-11-01T06:00:00+00:00' }),
+                cab({ id: 'sinfecha', fecha: null, emitida: '2026-10-31T23:00:00+00:00' })]
+    const ls = ['nueva', 'vieja', 'borde', 'sinfecha'].map(id => lin({ comprobante_id: id, numero_linea: 1 }))
+    expect(armarFacturas(cs, ls, pend, new Set(), corte).map(f => f.id).sort()).toEqual(['borde', 'nueva'])
+    // sin corte (como antes de la ronda 2) entraban las cuatro
+    expect(armarFacturas(cs, ls, pend).length).toBe(4)
+  })
 })
 
 describe('aceptarEnFila — manda exactamente la lista, en fila, y se frena en el primer error', () => {

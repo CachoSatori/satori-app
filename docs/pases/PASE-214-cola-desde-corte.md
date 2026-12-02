@@ -15,13 +15,18 @@ verde, batería y P2 en staging por la sesión de CC del dueño —regla 14—, 
   (sin fecha legible, la de llegada).
 - `historico` (nuevo, D6 a) = líneas sin asociar **anteriores** al corte, solo facturas, tiquetes y facturas de compra, sin
   `antecedentes`, la más reciente primero. Una llave con líneas a los dos lados aparece en las dos listas (igual que el anexo).
-- Pantalla: «Por factura» lista solo facturas con algo de desde el corte; debajo, plegado, «Ver anteriores al corte (N
-  artículo(s), M línea(s))», tabla de solo lectura. Un renglón anterior al corte dentro de una factura listada sigue pendiente
-  (no se muestra ✓ algo sin asociar). Guía 6.x de Inventario actualizada.
+- Pantalla: «Por factura» lista solo facturas **emitidas desde el corte** (sin fecha de emisión, llegadas desde el corte; el
+  corte se lee por RPC `fe_corte_historico()`, ronda 2): en prod ~40 facturas en vez de ~150. Debajo, plegado, «Ver anteriores
+  al corte (N artículo(s), M línea(s))», tabla de solo lectura. Guía de Inventario actualizada.
 
 **No pasa:** ninguna tabla, regla, movimiento, costo, Caja, pago, Bandeja, sagrado ni otra función. Ningún dato cambia; solo
-cómo se agrupa lo que se lee. Las 7 líneas de NC anteriores al corte (3 llaves que solo tienen eso) dejan de verse en la
-pantalla: no son pendientes y una NC no entra al promedio (decisión de la 208).
+cómo se agrupa lo que se lee.
+
+**Decisión para el dueño (D-214a, va con la firma):** las líneas de **notas de crédito y débito anteriores al corte** sin
+asociar quedan fuera de las dos listas (hoy en prod: **3 llaves, 7 líneas**; las llaves que además tienen facturas siguen en
+«historico» por esas facturas). Opciones: (a) fuera, como el SQL del anexo de la spec, que da 472 — una NC no entra al
+promedio de costo (decisión de la 208) y no es pendiente · (b) sumarlas a «historico» (daría 475, no 472). **Recomendación:
+(a).** Si el dueño elige (b), es un cambio de una línea en la 214 antes de aplicarla (cambia su md5).
 
 ## 2. Huellas (SHA de la rama: ver la cabeza del PR al firmar)
 - md5 sin espacios del cuerpo de `inv_cola`: vivo (212) `7500926e6e3c99f26d02fa2c6e4a12dd` → 214 `ec799d226f1417c1a105f4235227fb07`.

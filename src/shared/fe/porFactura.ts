@@ -26,6 +26,8 @@ export interface CabeceraFe {
   total_descuentos: number | null
   total_impuesto: number | null
   total_comprobante: number | null
+  /** mig 214 (ronda 2): fecha de emisión con hora, o la de llegada si no hay (ISO); la que se compara con el corte */
+  emitida?: string | null
 }
 export interface RenglonFe extends LineaFe {
   /** unidad de la llave (comercial o de medida, normalizada): la que espera `inv_linea_resolver` */
@@ -61,14 +63,17 @@ export interface FilaLinea {
  * Facturas con algo pendiente, más nueva primero (desempate fijo por clave, R06); renglones en su orden.
  * Mig 214: `gruposPendientes` = los de desde el corte (deciden qué factura entra); `gruposHistoricos` = los de antes del
  * corte: un renglón de esos dentro de una factura que ya entró sigue pendiente (no se muestra ✓ algo sin asociar), pero
- * no hace entrar una factura por sí solo.
+ * no hace entrar una factura por sí solo. `corte` (ronda 2, `fe_corte_historico()`): una factura emitida (o, sin fecha,
+ * llegada) ANTES del corte no entra aunque comparta una llave con una nueva: es histórica.
  */
 export function armarFacturas(cabeceras: readonly CabeceraFe[], lineas: readonly FilaLinea[], gruposPendientes: ReadonlySet<string>,
-                              gruposHistoricos: ReadonlySet<string> = new Set()): Factura[] {
+                              gruposHistoricos: ReadonlySet<string> = new Set(), corte: string | null = null): Factura[] {
+  const corteMs = corte ? Date.parse(corte) : NaN
   const porComp = new Map<string, FilaLinea[]>()
   for (const l of lineas) porComp.set(l.comprobante_id, [...(porComp.get(l.comprobante_id) ?? []), l])
   const out: Factura[] = []
   for (const c of cabeceras) {
+    if (Number.isFinite(corteMs) && c.emitida && Date.parse(c.emitida) < corteMs) continue
     const renglones = (porComp.get(c.id) ?? []).slice().sort((a, b) => a.numero_linea - b.numero_linea).map((l): RenglonFe => {
       const uni = unidadLlave(l.unidad, l.unidad_comercial)
       const ll = llave(l.codigo_comercial, l.cabys, l.detalle, uni)

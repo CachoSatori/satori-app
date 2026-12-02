@@ -2,8 +2,10 @@
 # Los logs de este repo son PÚBLICOS y staging NO está anonimizado (#324): solo salen agregados (ids de caso, conteos, ms).
 # Disparo: a mano (workflow_dispatch desde main, con PR y SHA) o con la etiqueta `correr-bateria` en un PR del mismo repo,
 # que solo pide el disparo a mano (no ve el secreto). Nunca en cada push. Sin pull_request_target.
-# El secreto vive SOLO en el job «bateria», que corre el código de main (confiable); el código del PR (NNN_pruebas.py) corre
-# antes, sin secreto, con el entorno vacío y como otro usuario del sistema.
+# El secreto vive SOLO en el job «bateria», que corre el código de main (confiable) y verifica que corre desde refs/heads/main;
+# el código del PR (NNN_pruebas.py) corre antes, sin secreto, con el entorno vacío y como otro usuario sin sudo. Antes del
+# paso con el secreto se le saca sudo al usuario del runner. El SQL del PR va a staging sin psql (scripts/ci/pg_simple.py).
+# Environment «staging»: solo rama main + revisor obligatorio (el dueño aprueba cada corrida). Ver la spec.
 name: bateria-staging
 on:
   workflow_dispatch:
@@ -60,12 +62,13 @@ jobs:
       TRABAJO: /tmp/bateria-privado/trabajo
       SALIDA: /tmp/bateria-privado/comentario.md
     steps:
-      - name: Validar PR y SHA (la cabeza tiene que ser el SHA pedido)
+      - name: Validar origen (main), PR y SHA (la cabeza tiene que ser el SHA pedido)
         id: validar
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "La corrida no es desde refs/heads/main: no corre."; exit 1; }
           [[ "$PR" =~ ^[0-9]{1,6}$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "PR o SHA con formato inválido"; exit 1; }
           install -d -m 700 "$PRIVADO"   # antes de que corra código del PR: el usuario sin secreto no entra acá
           read -r CABEZA REPO_CABEZA ESTADO < <(gh api "repos/$REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name, .state] | @tsv')
@@ -81,7 +84,6 @@ jobs:
       - name: Código confiable (main, el commit de esta corrida) y código del PR (en /tmp, legible por el usuario sin secreto)
         run: |
           set -euo pipefail
-          command -v psql > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
           git init -q confiable && git -C confiable fetch -q --depth 1 "https://github.com/$REPO" "$GITHUB_SHA" && git -C confiable checkout -q --detach FETCH_HEAD
           git clone -q --filter=blob:none --no-checkout "https://github.com/$REPO" /tmp/bateria-pr
           git -C /tmp/bateria-pr fetch -q origin "pull/$PR/head"
@@ -97,7 +99,14 @@ jobs:
           sudo pkill -KILL -u bateria-sin-secreto || true
           if pgrep -u bateria-sin-secreto > /dev/null; then echo "Quedó un proceso del usuario sin secreto: no corre."; exit 1; fi
 
-      - name: Correr en staging (único paso con el secreto; salida solo agregada)
+      - name: Sacarle sudo al usuario del runner (antes del secreto)
+        run: |
+          set -euo pipefail
+          sudo sh -c 'rm -f /etc/sudoers.d/*; for g in sudo admin wheel; do gpasswd -d runner "$g" 2>/dev/null || true; done; sed -i "/^runner[[:space:]]/d" /etc/sudoers'
+          sudo -k
+          if sudo -n true 2>/dev/null; then echo "El usuario del runner sigue con sudo: no corre."; exit 1; fi
+
+      - name: Correr en staging (único paso con el secreto; SQL por protocolo, sin metacomandos; salida solo agregada)
         id: correr
         env:
           STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}

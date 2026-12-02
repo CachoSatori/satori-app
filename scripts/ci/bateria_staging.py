@@ -2,18 +2,21 @@
 """
 Runner de batería y P2 en STAGING (spec: docs/specs/SPEC-runner-bateria-staging.md). Lo usa
 .github/workflows/bateria-staging.yml; los logs de Actions de este repo son PÚBLICOS y staging NO está anonimizado (#324):
-de acá solo salen agregados (conteos, ok/FALLA por id de caso, ms). Nunca filas ni mensajes de la base.
+de acá solo salen agregados (ids de caso que declara --lista, conteos, ok/FALLA, ms de las funciones de METAS).
 
   detectar  --pr-dir D --base REF --sha SHA                     migraciones nuevas del PR y su scripts/sql/NNN_pruebas.py (JSON)
   preparar  --pr-dir D --base REF --sha SHA --trabajo T [--como USUARIO]
             SIN secreto: corre el NNN_pruebas.py del PR (--armar, --lista, --mutar X --armar, --medir) como otro usuario
             del sistema y con el entorno vacío, y deja el SQL en T. Lee METAS del script sin ejecutarlo (ast).
   correr    --trabajo T --sha SHA --pr N --salida MD
-            CON STAGING_DB_URL (único secreto): máscaras → URL de staging → system_identifier → ledger → batería,
-            mutaciones, P2 ×3 → ledger otra vez. Escribe UNA tabla en MD. exit 0 = verde · 1 = rojo · 2 = no corrió.
-  filtrar-bateria  (stdin → JSON)   el filtro de salida solo, para las pruebas.
-  revisar-sql      (stdin → JSON)   la guarda de estructura del SQL sola, para las pruebas.
+            CON STAGING_DB_URL (único secreto): máscaras → ref de main → URL de staging → system_identifier → rol de
+            pruebas → ledger → batería, mutaciones, P2 ×3 → ledger otra vez. Escribe UNA tabla en MD.
+            exit 0 = verde · 1 = rojo · 2 = no corrió.
+  filtrar-bateria [--ids A,B]  (stdin → JSON)   el filtro de salida solo, para las pruebas.
 
+El SQL del PR NO pasa por psql ni por ningún lexer de este lado: va tal cual al servidor en un mensaje Query del protocolo
+(scripts/ci/pg_simple.py), en una conexión nueva por corrida, después de un `begin` propio. Quien decide qué es cada
+sentencia es el servidor: sus etiquetas (COMMIT, ROLLBACK…) dicen si algo pudo quedar confirmado.
 Solo biblioteca estándar. Nada de esto corre contra PROD (yiczgdti…): la URL y el system_identifier lo frenan antes.
 """
 from __future__ import annotations
@@ -28,53 +31,64 @@ import sys
 import urllib.parse
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pg_simple  # noqa: E402
+
 STAGING_REF = 'hwiatgicyyqyezqwldia'
 PROD_REF = 'yiczgdti'
 STAGING_SYSID = '7642734024280108049'
+ROL_PRUEBAS = 'bateria_pruebas'
 CORRIDAS_P2 = 3
-TIMEOUT_PSQL = int(os.environ.get('BATERIA_TIMEOUT_PSQL', '600'))
+TIMEOUT_SQL = int(os.environ.get('BATERIA_TIMEOUT_SQL', '600'))
 TIMEOUT_SCRIPT = 180
 
 RE_MIG = re.compile(r'^supabase/migrations/(\d{3})_[A-Za-z0-9_]+\.sql$')
 RE_ID = re.compile(r'^[A-Za-z0-9_.-]{1,16}$')
 RE_MUT = re.compile(r'^[a-z0-9_]{1,60}$')
 RE_CLAVE_P2 = re.compile(r'^[a-z0-9_]{1,48}$')
-# Lista blanca de la salida de psql (-At -F '\t'): «n<TAB>ok|FALLA<TAB>caso…» y «RESUMEN x/y …». Todo lo demás se descarta.
-RE_FILA = re.compile(r'^(\d{1,4})\t(ok|FALLA) *\t([^\t]*)')
 RE_RESUMEN = re.compile(r'^RESUMEN (\d{1,5})/(\d{1,5})(?: |$)')
+# Etiquetas del servidor que confirman o sueltan una transacción preparada: si aparecen, algo pudo quedar en staging.
+CONFIRMAN = ('COMMIT', 'PREPARE TRANSACTION', 'COMMIT PREPARED', 'ROLLBACK PREPARED')
 
 
 # ═════════════════════════════════════════ filtro de salida ═════════════════════════════════════════
-def id_de_caso(caso: str, n: str) -> str:
-    """Id corto del caso (convención de 211/212: primera palabra; «C C4 …» → C4). Si no calza la lista blanca: #n."""
-    p = caso.split(' ')
-    cand = p[1] if p[0] == 'C' and len(p) > 1 else p[0]
-    return cand if RE_ID.match(cand) else f'#{n}'
+def id_de_caso(caso: str) -> str:
+    """Id corto del caso (convención de 211/212: primera palabra; «C C4 …» → C4)."""
+    p = (caso or '').split(' ')
+    return p[1] if p[0] == 'C' and len(p) > 1 else p[0]
 
 
-def filtrar_bateria(stdout: str) -> dict:
-    """Solo ids, ok/FALLA y el RESUMEN. El nombre largo del caso y la columna `detalle` (sqlerrm) no salen nunca."""
+def filtrar_bateria(filas: list[list[str | None]], publicables: set[str]) -> dict:
+    """
+    De las filas de la batería (n, ok|FALLA, caso, detalle) saca solo ok/FALLA por id y el RESUMEN. Un id sale con su
+    nombre SOLO si está en `publicables` (los que declara --lista, armado sin secreto); el resto se cuenta, no se nombra.
+    El nombre largo del caso y `detalle` (sqlerrm) no salen nunca.
+    """
     casos: dict[str, bool] = {}
+    otros_caen = 0
     resumen = None
-    for linea in stdout.splitlines():
-        m = RE_FILA.match(linea)
-        if m:
-            k = id_de_caso(m.group(3), m.group(1))
-            casos[k] = casos.get(k, True) and m.group(2) == 'ok'
+    for f in filas:
+        if len(f) == 1 and f[0]:
+            m = RE_RESUMEN.match(f[0])
+            if m:
+                resumen = (int(m.group(1)), int(m.group(2)))
             continue
-        m = RE_RESUMEN.match(linea)
-        if m:
-            resumen = (int(m.group(1)), int(m.group(2)))
-    return {'casos': casos, 'resumen': resumen}
+        if len(f) >= 3 and f[0] and f[0].isdigit() and (f[1] or '').strip() in ('ok', 'FALLA'):
+            ok = (f[1] or '').strip() == 'ok'
+            k = id_de_caso(f[2] or '')
+            if k in publicables:
+                casos[k] = casos.get(k, True) and ok
+            elif not ok:
+                otros_caen += 1
+    return {'casos': casos, 'otros_caen': otros_caen, 'resumen': resumen}
 
 
-def numeros_p2(stderr: str) -> dict | None:
-    """Del ERROR JSON de --medir saca SOLO números de antes_ms/despues_ms con clave de la lista blanca."""
-    m = re.search(r'ERROR:\s+(\{.*\})\s*$', stderr, flags=re.M)
-    if not m:
+def numeros_p2(mensaje: str | None, claves: set[str]) -> dict | None:
+    """Del mensaje del ERROR JSON de --medir saca SOLO números de antes_ms/despues_ms cuyas claves están en METAS."""
+    if not mensaje:
         return None
     try:
-        j = json.loads(m.group(1))
+        j = json.loads(mensaje)
     except ValueError:
         return None
     out: dict[str, dict[str, float]] = {'antes': {}, 'despues': {}}
@@ -82,130 +96,9 @@ def numeros_p2(stderr: str) -> dict | None:
         d = j.get(clave) if isinstance(j, dict) else None
         if isinstance(d, dict):
             for k, v in d.items():
-                if isinstance(k, str) and RE_CLAVE_P2.match(k) and isinstance(v, (int, float)) and not isinstance(v, bool):
+                if k in claves and isinstance(v, (int, float)) and not isinstance(v, bool):
                     out[lado][k] = round(float(v), 1)
     return out if out['despues'] else None
-
-
-# ═════════════════════════════════════ guarda de estructura del SQL ═════════════════════════════════════
-def revisar_sql(sql: str) -> list[str]:
-    """
-    Lo que NO puede tener el SQL que se le pasa a psql (vacío = se puede correr):
-      · un comando de psql (barra invertida fuera de un literal): `\\!` correría en la máquina que tiene el secreto;
-      · algo que confirme: la primera sentencia tiene que ser `begin` y la última `rollback`; en el medio no hay
-        commit/end/abort/rollback/begin/start/prepare transaction.
-    Lexer al estilo de psql: '…' ('' adentro), E'…' (\\ escapa), "…", $tag$…$tag$, -- y /* */ anidados.
-    """
-    problemas: list[str] = []
-    sentencias: list[str] = []
-    actual: list[str] = []
-    i, n, linea = 0, len(sql), 1
-
-    def cerrar() -> None:
-        t = ' '.join(''.join(actual).split()).lower()
-        if t:
-            sentencias.append(t)
-        actual.clear()
-
-    while i < n:
-        c = sql[i]
-        if c == '\n':
-            linea += 1
-        if sql.startswith('--', i):
-            j = sql.find('\n', i)
-            i = n if j < 0 else j
-            continue
-        if sql.startswith('/*', i):
-            prof, i = 1, i + 2
-            while i < n and prof:
-                if sql.startswith('/*', i):
-                    prof, i = prof + 1, i + 2
-                elif sql.startswith('*/', i):
-                    prof, i = prof - 1, i + 2
-                else:
-                    linea += sql[i] == '\n'
-                    i += 1
-            if prof:
-                problemas.append('comentario /* sin cerrar')
-            actual.append(' ')
-            continue
-        if c == "'":
-            esc = i > 0 and sql[i - 1] in 'eE' and (i < 2 or not (sql[i - 2].isalnum() or sql[i - 2] == '_'))
-            i += 1
-            while i < n:
-                if esc and sql[i] == '\\':
-                    i += 2
-                    continue
-                if sql[i] == "'":
-                    if sql.startswith("''", i):
-                        i += 2
-                        continue
-                    break
-                linea += sql[i] == '\n'
-                i += 1
-            if i >= n:
-                problemas.append('literal \'…\' sin cerrar')
-            i += 1
-            actual.append(' L ')
-            continue
-        if c == '"':
-            i += 1
-            while i < n and not (sql[i] == '"' and not sql.startswith('""', i)):
-                i += 2 if sql.startswith('""', i) else 1
-            if i >= n:
-                problemas.append('identificador "…" sin cerrar')
-            i += 1
-            actual.append(' I ')
-            continue
-        if c == '$' and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] == '_')):
-            m = re.compile(r'\$([A-Za-z_][A-Za-z0-9_]*)?\$').match(sql, i)
-            if m:
-                fin = sql.find(m.group(0), m.end())
-                if fin < 0:
-                    problemas.append(f'cuerpo {m.group(0)} sin cerrar')
-                    break
-                linea += sql.count('\n', i, fin)
-                i = fin + len(m.group(0))
-                actual.append(' D ')
-                continue
-        if c == '\\':
-            problemas.append(f'comando de psql (barra invertida) en la línea {linea}')
-            i += 1
-            continue
-        if c == ';':
-            cerrar()
-            i += 1
-            continue
-        actual.append(c)
-        i += 1
-    cerrar()
-
-    def tipo(s: str) -> str:
-        w = s.split(' ')
-        if w[0] in ('begin', 'start'):
-            return 'abre'
-        if w[0] in ('rollback', 'abort') and not (len(w) > 1 and w[1] in ('to', 'prepared')):
-            return 'descarta'
-        if w[0] in ('commit', 'end') or (w[0] == 'prepare' and len(w) > 1 and w[1] == 'transaction') \
-                or (w[0] == 'rollback' and len(w) > 1 and w[1] == 'prepared'):
-            return 'confirma'
-        return ''
-
-    if not sentencias:
-        problemas.append('SQL vacío')
-        return problemas
-    if tipo(sentencias[0]) != 'abre':
-        problemas.append('la primera sentencia no es begin')
-    if tipo(sentencias[-1]) != 'descarta':
-        problemas.append('la última sentencia no es rollback')
-    for s in sentencias[1:-1]:
-        t = tipo(s)
-        if t:
-            problemas.append(f'sentencia de transacción en el medio ({s.split(" ")[0]})')
-    for s in sentencias:
-        if tipo(s) == 'confirma' and f'sentencia de transacción en el medio ({s.split(" ")[0]})' not in problemas:
-            problemas.append(f'sentencia que confirma ({s.split(" ")[0]})')
-    return problemas
 
 
 # ═════════════════════════════════════════ detectar y preparar ═════════════════════════════════════════
@@ -311,26 +204,24 @@ def preparar(pr_dir: str, base: str, sha: str, trabajo: str, como: str | None) -
     return plan
 
 
+
 # ═════════════════════════════════════════════ correr ═════════════════════════════════════════════
 class Base:
-    """psql con la conexión por variables PG* (nunca en la línea de comando, que se ve en /proc) y la salida filtrada."""
+    """Conexión por pg_simple (sin psql). La URL no va a ningún proceso hijo ni a la línea de comando."""
 
     def __init__(self, url: str):
         u = urllib.parse.urlsplit(url)
         q = dict(urllib.parse.parse_qsl(u.query))
-        self.partes = [p for p in (url, u.hostname or '', urllib.parse.unquote(u.username or ''),
-                                   urllib.parse.unquote(u.password or '')) if p]
-        self.host = (u.hostname or '').lower()
-        self.usuario = urllib.parse.unquote(u.username or '').lower()
-        self.env = {
-            'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'LANG': 'C.UTF-8',
-            'PGHOST': u.hostname or '', 'PGPORT': str(u.port or 5432), 'PGUSER': urllib.parse.unquote(u.username or ''),
-            'PGPASSWORD': urllib.parse.unquote(u.password or ''), 'PGDATABASE': (u.path or '/postgres').lstrip('/') or 'postgres',
-            'PGSSLMODE': q.get('sslmode', 'require'), 'PGAPPNAME': 'bateria-staging', 'PGCONNECT_TIMEOUT': '15',
-        }
+        self.usuario = urllib.parse.unquote(u.username or '')
+        self.clave = urllib.parse.unquote(u.password or '')
+        self.host = u.hostname or ''
+        self.port = u.port or 5432
+        self.base = (u.path or '/postgres').lstrip('/') or 'postgres'
+        self.sslmode = q.get('sslmode', 'require')
+        self.partes = [p for p in (url, self.host, self.usuario, self.clave) if p]
 
     def mascaras(self) -> list[str]:
-        """URL entera, host (y su primera etiqueta), usuario (y lo que va después del punto del pooler) y clave."""
+        """URL entera, host (y sus etiquetas), usuario (y lo que va después del punto del pooler) y clave."""
         out: list[str] = []
         for p in self.partes:
             for t in (p, *p.split('.')):
@@ -338,18 +229,52 @@ class Base:
                     out.append(t)
         return out
 
-    def psql(self, sql: str) -> tuple[int, str, str]:
-        try:
-            r = subprocess.run(['psql', '-X', '-q', '-At', '-F', '\t', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
-                               input=sql, text=True, capture_output=True, env=self.env, timeout=TIMEOUT_PSQL)
-        except subprocess.TimeoutExpired:
-            return 124, '', ''
-        return r.returncode, r.stdout, r.stderr
+    def conectar(self) -> pg_simple.Conexion:
+        return pg_simple.Conexion(self.host, self.port, self.usuario, self.clave, self.base, self.sslmode, TIMEOUT_SQL)
 
     def uno(self, sql: str, patron: str) -> str | None:
-        rc, out, _ = self.psql(sql)
-        lineas = [x for x in out.splitlines() if x.strip()]
-        return lineas[-1] if rc == 0 and lineas and re.fullmatch(patron, lineas[-1]) else None
+        """Lectura de control (SQL nuestro, no del PR). Última fila, primera columna, si calza el patrón."""
+        try:
+            c = self.conectar()
+        except (OSError, pg_simple.ErrorPg):
+            return None
+        try:
+            r = c.consulta(sql)
+        except (OSError, pg_simple.ErrorPg):
+            return None
+        finally:
+            c.cerrar()
+        if r.error or not r.filas or r.filas[-1][0] is None:
+            return None
+        v = r.filas[-1][0]
+        return v if re.fullmatch(patron, v) else None
+
+    def correr_del_pr(self, sql: str) -> dict:
+        """
+        SQL del PR, en una conexión NUEVA: comprueba que la sesión es el rol de pruebas, abre un `begin` propio y manda el
+        texto tal cual. Devuelve filas, si hubo error (sin su texto salvo el mensaje para la P2) y si algo pudo quedar
+        confirmado según las etiquetas del servidor.
+        """
+        try:
+            c = self.conectar()
+        except (OSError, pg_simple.ErrorPg):
+            return {'corrio': False, 'motivo': 'no se pudo conectar', 'filas': [], 'mensaje': None, 'confirmo': False}
+        try:
+            quien = c.consulta('select session_user::text, current_user::text')
+            if quien.error or quien.filas != [[ROL_PRUEBAS, ROL_PRUEBAS]]:
+                return {'corrio': False, 'motivo': 'la sesión no es el rol de pruebas', 'filas': [], 'mensaje': None, 'confirmo': False}
+            c.consulta('begin')
+            r = c.consulta(sql)
+        except (OSError, pg_simple.ErrorPg):
+            return {'corrio': False, 'motivo': 'se cortó la conexión o el tiempo', 'filas': [], 'mensaje': None, 'confirmo': False}
+        finally:
+            c.cerrar()
+        et = [e.split(' ')[0] if not e.startswith(('PREPARE TRANSACTION', 'COMMIT PREPARED', 'ROLLBACK PREPARED')) else
+              ' '.join(e.split(' ')[:2]) for e in r.etiquetas]
+        ult_rb = max((i for i, e in enumerate(et) if e == 'ROLLBACK'), default=None)
+        confirmo = any(e in CONFIRMAN for e in et) or (ult_rb is not None and ult_rb != len(et) - 1)
+        return {'corrio': r.error is None, 'motivo': None if r.error is None else 'error de la base (texto descartado)',
+                'filas': r.filas, 'mensaje': (r.error or {}).get('M'), 'confirmo': confirmo}
 
 
 def url_de_staging(url: str) -> str | None:
@@ -364,20 +289,50 @@ def url_de_staging(url: str) -> str | None:
     return None
 
 
-LEDGER_SQL = ("begin read only;\nselect coalesce(max(version)::text, '-') || ' ' || count(*) "
-              "from supabase_migrations.schema_migrations;\nrollback;\n")
-SYSID_SQL = 'begin read only;\nselect system_identifier::text from pg_control_system();\nrollback;\n'
+LEDGER_SQL = ("begin read only; select coalesce(max(version)::text, '-') || ' ' || count(*) "
+              "from supabase_migrations.schema_migrations; rollback;")
+SYSID_SQL = 'begin read only; select system_identifier::text from pg_control_system(); rollback;'
+# Rol de pruebas (definición en la spec, la aplica aparte la sesión del dueño SOLO en staging). Un «true/false» por chequeo;
+# todo tiene que dar true. Red y Vault se miran para el rol y para TODO rol al que puede pasar (set role) o del que hereda.
+_ALCANZABLES = "(select a.oid from pg_roles a where pg_has_role(session_user, a.oid, 'member'))"
+ROL_CHEQUEOS = [
+    ('la sesión es el rol de pruebas', f"session_user::text = '{ROL_PRUEBAS}'"),
+    ('sin superusuario, createrole, createdb, replication ni bypassrls',
+     'not (r.rolsuper or r.rolcreaterole or r.rolcreatedb or r.rolreplication or r.rolbypassrls)'),
+    ('no es miembro de roles con red, Vault, archivos o dueños',
+     "not exists (select 1 from pg_roles a where a.rolname in ('postgres', 'supabase_admin', 'service_role', 'supabase_functions_admin', "
+     "'supabase_storage_admin', 'supabase_auth_admin', 'pgsodium_keymaker', 'pgsodium_keyholder', 'pg_read_server_files', "
+     "'pg_write_server_files', 'pg_execute_server_program') and pg_has_role(session_user, a.oid, 'member'))"),
+    ('sin create en la base (no puede crear extensiones)',
+     f"not exists (select 1 from {_ALCANZABLES} x(o) where has_database_privilege(x.o, current_database(), 'create'))"),
+    ('sin Vault',
+     f"not exists (select 1 from {_ALCANZABLES} x(o), pg_namespace n where n.nspname in ('vault', 'pgsodium') "
+     "and has_schema_privilege(x.o, n.oid, 'usage'))"),
+    ('sin red (net, http, dblink, postgres_fdw)',
+     f"not exists (select 1 from {_ALCANZABLES} x(o), pg_namespace n where n.nspname = 'net' and has_schema_privilege(x.o, n.oid, 'usage')) "
+     f"and not exists (select 1 from {_ALCANZABLES} x(o), pg_extension e join pg_depend d on d.refobjid = e.oid and d.deptype = 'e' "
+     "join pg_proc p on p.oid = d.objid where e.extname in ('http', 'pg_net', 'dblink', 'postgres_fdw') "
+     "and has_function_privilege(x.o, p.oid, 'execute'))"),
+]
+ROL_SQL = ('begin read only; select ' + ', '.join(f'({q})::text' for _, q in ROL_CHEQUEOS)
+           + ' from pg_roles r where r.rolname = session_user; rollback;')
 
 
-def correr_bateria(db: Base, sql: str) -> dict:
-    prob = revisar_sql(sql)
-    if prob:
-        return {'corrio': False, 'motivo': 'SQL rechazado por la guarda: ' + '; '.join(sorted(set(prob)))[:200], 'casos': {}, 'resumen': None}
-    rc, out, _err = db.psql(sql)   # stderr se descarta: trae mensajes de la base
-    f = filtrar_bateria(out)
-    f['corrio'] = rc == 0 and f['resumen'] is not None
-    f['motivo'] = None if f['corrio'] else ('se cortó por tiempo' if rc == 124 else 'error de la base (texto descartado)')
-    return f
+def chequear_rol(db: Base) -> list[str]:
+    """Vacío = el rol está bien. Si no, qué falla (nombres de chequeo, nada de la base)."""
+    try:
+        c = db.conectar()
+    except (OSError, pg_simple.ErrorPg):
+        return ['no se pudo conectar']
+    try:
+        r = c.consulta(ROL_SQL)
+    except (OSError, pg_simple.ErrorPg):
+        return ['no se pudo leer']
+    finally:
+        c.cerrar()
+    if r.error or len(r.filas) != 1:
+        return [f'el rol {ROL_PRUEBAS} no existe o no se pudo leer']
+    return [n for (n, _), v in zip(ROL_CHEQUEOS, r.filas[0]) if v != 'true']
 
 
 def ms(x: float | None) -> str:
@@ -388,13 +343,14 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
     url = os.environ.get('STAGING_DB_URL', '')
     filas: list[tuple[str, str, str]] = []   # (chequeo, resultado, ok: ✓ / ✗ / —)
     rojo = False
+    alerta = False
 
     def fin(codigo: int, veredicto: str) -> int:
         md = [f'### Batería en staging · PR #{pr} · `{sha}`', '', f'**{veredicto}**', '',
               '| Chequeo | Resultado | OK |', '|---|---|---|']
         md += [f'| {a} | {b} | {c} |' for a, b, c in filas]
-        md += ['', '_Solo agregados (ids de caso, conteos, ms). Ninguna fila ni mensaje de la base sale de staging. '
-               'El dueño firma sobre el SHA de arriba._']
+        md += ['', '_Solo agregados: ids de caso que declara `--lista`, conteos y ms de las funciones de `METAS`. Ninguna fila '
+               'ni mensaje de la base sale de staging. El dueño firma sobre el SHA de arriba._']
         Path(salida).write_text('\n'.join(md) + '\n')
         print('\n'.join(md))
         return codigo
@@ -405,6 +361,9 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
     db = Base(url)
     for trozo in db.mascaras():               # antes de cualquier otra salida
         print(f'::add-mask::{trozo}', flush=True)
+    if os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_REF') != 'refs/heads/main':
+        filas.append(('Origen', 'la corrida no es desde refs/heads/main: no se corre nada', '✗'))
+        return fin(2, 'NO CORRIÓ')
     motivo = url_de_staging(url)
     if motivo:
         filas.append(('Base', motivo, '✗'))
@@ -414,6 +373,11 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
         filas.append(('Base', 'system_identifier no es el de staging (o no se pudo leer): no se corrió nada', '✗'))
         return fin(2, 'NO CORRIÓ')
     filas.append(('Base', 'staging (system_identifier verificado)', '✓'))
+    malos = chequear_rol(db)
+    if malos:
+        filas.append(('Rol de pruebas', f'`{ROL_PRUEBAS}` no cumple: ' + '; '.join(malos) + ' — no se corrió nada', '✗'))
+        return fin(2, 'NO CORRIÓ')
+    filas.append(('Rol de pruebas', f'`{ROL_PRUEBAS}`: sin red, sin Vault, sin crear extensiones, sin roles de más', '✓'))
     ledger_antes = db.uno(LEDGER_SQL, r'[0-9-]{1,20} \d{1,6}')
     if ledger_antes is None:
         filas.append(('Ledger antes', 'no se pudo leer: no se corrió nada', '✗'))
@@ -429,24 +393,34 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
     for mig in plan['migraciones']:
         num = mig['num']
         d = Path(trabajo) / num
+        muts: dict[str, list[str]] = mig.get('mutaciones', {})
+        publicables = {x for ids in muts.values() for x in ids if RE_ID.match(x)}
         for e in mig.get('errores', []):
             filas.append((f'{num} · preparar', e, '✗'))
             rojo = True
-        # batería
+
+        def bateria(sql: str) -> dict:
+            nonlocal alerta
+            r = db.correr_del_pr(sql)
+            alerta |= r['confirmo']
+            f = filtrar_bateria(r['filas'], publicables)
+            f['corrio'] = r['corrio'] and f['resumen'] is not None
+            f['motivo'] = r['motivo'] or (None if f['resumen'] else 'sin RESUMEN')
+            return f
+
         if (d / 'armar.sql').exists():
-            r = correr_bateria(db, (d / 'armar.sql').read_text())
+            r = bateria((d / 'armar.sql').read_text())
             if r['corrio']:
                 ok_n, tot = r['resumen']
                 caidos = sorted(k for k, v in r['casos'].items() if not v)
-                bien = ok_n == tot and not caidos and r['casos']
-                txt = f'RESUMEN {ok_n}/{tot}' + (f' · caen: {", ".join(caidos)}' if caidos else '')
+                bien = ok_n == tot and not caidos and not r['otros_caen']
+                txt = f'RESUMEN {ok_n}/{tot}' + (f' · caen: {", ".join(caidos)}' if caidos else '') \
+                    + (f' · {r["otros_caen"]} caso(s) más que caen (fuera de --lista: no se nombran)' if r['otros_caen'] else '')
                 filas.append((f'{num} · batería', txt, '✓' if bien else '✗'))
                 rojo |= not bien
             else:
                 filas.append((f'{num} · batería', f'no corrió: {r["motivo"]}', '✗'))
                 rojo = True
-        # mutaciones
-        muts: dict[str, list[str]] = mig.get('mutaciones', {})
         if muts:
             malas: list[str] = []
             for nombre, esperadas in muts.items():
@@ -454,7 +428,7 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
                 if not f.exists():
                     malas.append(f'{nombre} (no se armó)')
                     continue
-                r = correr_bateria(db, f.read_text())
+                r = bateria(f.read_text())
                 caen = {k for k, v in r['casos'].items() if not v}
                 if not r['casos']:
                     malas.append(f'{nombre} (no corrió)')
@@ -464,30 +438,25 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
             filas.append((f'{num} · mutaciones', f'{n_ok}/{len(muts)} mordieron' + (f' · no mordieron: {"; ".join(malas)}' if malas else ''),
                           '✓' if not malas else '✗'))
             rojo |= bool(malas)
-        # P2
         metas: dict = mig.get('metas') or {}
         if (d / 'medir.sql').exists():
-            sql = 'begin;\n' + (d / 'medir.sql').read_text() + '\nrollback;\n'
-            prob = revisar_sql(sql)
+            sql = (d / 'medir.sql').read_text()
             corridas: list[dict] = []
-            if prob:
-                filas.append((f'{num} · P2', 'SQL rechazado por la guarda: ' + '; '.join(sorted(set(prob)))[:200], '✗'))
+            for _ in range(CORRIDAS_P2):
+                r = db.correr_del_pr(sql)
+                alerta |= r['confirmo']
+                x = numeros_p2(r['mensaje'], set(metas))
+                if x:
+                    corridas.append(x)
+            if not metas:
+                filas.append((f'{num} · P2', 'el script no declara METAS: no se puede decir si cumple', '✗'))
+                rojo = True
+            elif len(corridas) < CORRIDAS_P2:
+                filas.append((f'{num} · P2', f'{len(corridas)}/{CORRIDAS_P2} corridas dieron números (texto de la base descartado)', '✗'))
                 rojo = True
             else:
-                for _ in range(CORRIDAS_P2):
-                    _rc, _out, err = db.psql(sql)
-                    x = numeros_p2(err)
-                    if x:
-                        corridas.append(x)
-                if len(corridas) < CORRIDAS_P2:
-                    filas.append((f'{num} · P2', f'{len(corridas)}/{CORRIDAS_P2} corridas dieron números (texto de la base descartado)', '✗'))
-                    rojo = True
-            if len(corridas) == CORRIDAS_P2:
                 med = {lado: {k: statistics.median(c[lado][k] for c in corridas if k in c[lado])
                               for k in set().union(*(c[lado] for c in corridas))} for lado in ('antes', 'despues')}
-                if not metas:
-                    filas.append((f'{num} · P2', 'el script no declara METAS: no se puede decir si cumple', '✗'))
-                    rojo = True
                 for k in sorted(metas):
                     m = metas[k]
                     a, dsp = med['antes'].get(k), med['despues'].get(k)
@@ -503,6 +472,9 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
             filas.append((f'{num} · P2', 'sin SQL de medición', '✗'))
             rojo = True
 
+    if alerta:
+        filas.append(('Transacción', '**ALERTA: el servidor confirmó algo (COMMIT o sentencias después del ROLLBACK): '
+                      'pudo quedar algo en staging; avisar al coordinador**', '✗'))
     ledger_despues = db.uno(LEDGER_SQL, r'[0-9-]{1,20} \d{1,6}')
     if ledger_despues != ledger_antes:
         filas.append(('Ledger antes = después', f'{ledger_antes.split(" ")[0]} → {(ledger_despues or "?").split(" ")[0]} · '
@@ -511,7 +483,7 @@ def correr(trabajo: str, sha: str, pr: str, salida: str) -> int:
     filas.append(('Ledger antes = después', f'{ledger_antes.split(" ")[0]} = {ledger_despues.split(" ")[0]} '
                   f'({ledger_antes.split(" ")[1]} filas)', '✓'))
     filas.append(('SHA corrido', f'`{sha}`', '✓'))
-    return fin(1 if rojo else 0, 'ROJO' if rojo else 'VERDE')
+    return fin(1 if (rojo or alerta) else 0, 'ROJO' if (rojo or alerta) else 'VERDE')
 
 
 # ═════════════════════════════════════════════ CLI ═════════════════════════════════════════════
@@ -528,10 +500,8 @@ def main(a: list[str]) -> int:
         sys.exit(__doc__)
     cmd = a[0]
     if cmd == 'filtrar-bateria':
-        print(json.dumps(filtrar_bateria(sys.stdin.read())))
-        return 0
-    if cmd == 'revisar-sql':
-        print(json.dumps(revisar_sql(sys.stdin.read()), ensure_ascii=False))
+        filas = [linea.split('\t') for linea in sys.stdin.read().splitlines()]
+        print(json.dumps(filtrar_bateria(filas, set(filter(None, arg(a, '--ids', '').split(','))))))
         return 0
     if cmd == 'detectar':
         print(json.dumps(detectar(arg(a, '--pr-dir'), arg(a, '--base'), arg(a, '--sha'))))

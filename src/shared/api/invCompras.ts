@@ -232,7 +232,7 @@ export async function getDetalleProducto(productoId: string): Promise<Resultado<
         .select('id, location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor, creado_en, creado_rol')
         .eq('producto_id', productoId).eq('vigente', true).order('creado_en', { ascending: false }).order('id').range(a, b)),
       sb.from('inv_movimientos')
-        .select('id, fecha, proveedor, proveedor_nombre, cantidad, cantidad_original, unidad_original, costo_crc, factor_usado, estado, regla_id, origen')
+        .select('id, fecha, proveedor, proveedor_nombre, cantidad, cantidad_original, unidad_original, costo_crc, factor_usado, estado, regla_id, origen, tipo, motivo_estado')
         .eq('producto_id', productoId).order('fecha', { ascending: false }).order('creado_en', { ascending: false }).order('id')
         .limit(COMPRAS_POR_PRODUCTO),
     ])
@@ -246,6 +246,7 @@ export async function getDetalleProducto(productoId: string): Promise<Resultado<
       id: String(r.id), fecha: String(r.fecha), proveedor: String(r.proveedor), proveedor_nombre: t(r.proveedor_nombre),
       cantidad: Number(r.cantidad), cantidad_original: n(r.cantidad_original), unidad_original: t(r.unidad_original),
       costo_crc: n(r.costo_crc), factor_usado: Number(r.factor_usado), estado: String(r.estado), regla_id: t(r.regla_id), origen: String(r.origen),
+      tipo: t(r.tipo) ?? 'compra', motivo_estado: t(r.motivo_estado),   // 212
     }))
     const comprasPorRegla = new Map<string, number>()
     const nombreProveedor = new Map<string, string>()

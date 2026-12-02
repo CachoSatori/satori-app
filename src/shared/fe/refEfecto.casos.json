@@ -1,0 +1,179 @@
+{
+ "_que_es": "Mig 212. Tabla oficial nota 9 (código de referencia) por versión del XML → clase. La corren vitest (refEfecto, src/shared/fe/notas.ts) y la batería SQL (fe_ref_efecto): falla si difieren. v4.4 según el anexo «Anexos y Estructuras v4.4» de Hacienda (verificado el 1-dic); v4.3: 01 anula, 02 corrige texto, 03 corrige monto, 04 referencia, 05 sustituye provisional, 99 otros. Sin versión = 4.4.",
+ "casos": [
+  {
+   "id": "44-01",
+   "version": "4.4",
+   "codigo": "01",
+   "esperado": "anula"
+  },
+  {
+   "id": "44-02",
+   "version": "4.4",
+   "codigo": "02",
+   "esperado": "ajuste_precio"
+  },
+  {
+   "id": "44-03",
+   "version": "4.4",
+   "codigo": "03",
+   "esperado": "por_decidir"
+  },
+  {
+   "id": "44-04",
+   "version": "4.4",
+   "codigo": "04",
+   "esperado": "por_decidir"
+  },
+  {
+   "id": "44-05",
+   "version": "4.4",
+   "codigo": "05",
+   "esperado": "sustituye"
+  },
+  {
+   "id": "44-06",
+   "version": "4.4",
+   "codigo": "06",
+   "esperado": "devolucion"
+  },
+  {
+   "id": "44-07",
+   "version": "4.4",
+   "codigo": "07",
+   "esperado": "sustituye"
+  },
+  {
+   "id": "44-08",
+   "version": "4.4",
+   "codigo": "08",
+   "esperado": "sin_efecto"
+  },
+  {
+   "id": "44-09",
+   "version": "4.4",
+   "codigo": "09",
+   "esperado": "ajuste_precio"
+  },
+  {
+   "id": "44-10",
+   "version": "4.4",
+   "codigo": "10",
+   "esperado": "debito"
+  },
+  {
+   "id": "44-11",
+   "version": "4.4",
+   "codigo": "11",
+   "esperado": "sin_efecto"
+  },
+  {
+   "id": "44-12",
+   "version": "4.4",
+   "codigo": "12",
+   "esperado": "ajuste_precio"
+  },
+  {
+   "id": "44-13",
+   "version": "4.4",
+   "codigo": "13",
+   "esperado": "anula"
+  },
+  {
+   "id": "44-14",
+   "version": "4.4",
+   "codigo": "14",
+   "esperado": "ajuste_precio"
+  },
+  {
+   "id": "44-15",
+   "version": "4.4",
+   "codigo": "15",
+   "esperado": "sustituye"
+  },
+  {
+   "id": "44-16",
+   "version": "4.4",
+   "codigo": "16",
+   "esperado": "sustituye"
+  },
+  {
+   "id": "44-17",
+   "version": "4.4",
+   "codigo": "17",
+   "esperado": "sin_efecto"
+  },
+  {
+   "id": "44-99",
+   "version": "4.4",
+   "codigo": "99",
+   "esperado": "por_decidir"
+  },
+  {
+   "id": "43-01",
+   "version": "4.3",
+   "codigo": "01",
+   "esperado": "anula"
+  },
+  {
+   "id": "43-02",
+   "version": "4.3",
+   "codigo": "02",
+   "esperado": "sin_efecto"
+  },
+  {
+   "id": "43-03",
+   "version": "4.3",
+   "codigo": "03",
+   "esperado": "ajuste_precio"
+  },
+  {
+   "id": "43-04",
+   "version": "4.3",
+   "codigo": "04",
+   "esperado": "por_decidir"
+  },
+  {
+   "id": "43-05",
+   "version": "4.3",
+   "codigo": "05",
+   "esperado": "sustituye"
+  },
+  {
+   "id": "43-06",
+   "version": "4.3",
+   "codigo": "06",
+   "esperado": "por_decidir"
+  },
+  {
+   "id": "43-99",
+   "version": "4.3",
+   "codigo": "99",
+   "esperado": "por_decidir"
+  },
+  {
+   "id": "sin-codigo",
+   "version": "4.4",
+   "codigo": null,
+   "esperado": "por_decidir"
+  },
+  {
+   "id": "sin-version",
+   "version": null,
+   "codigo": "06",
+   "esperado": "devolucion"
+  },
+  {
+   "id": "espacios",
+   "version": " 4.3 ",
+   "codigo": " 03 ",
+   "esperado": "ajuste_precio"
+  },
+  {
+   "id": "raro",
+   "version": "4.4",
+   "codigo": "XX",
+   "esperado": "por_decidir"
+  }
+ ]
+}

@@ -69,3 +69,25 @@ select count(*) lineas,
 rollback;
 ```
 Corte por `loc` y por `prov` para ver dónde falla. Si el resultado sale mal, el hallazgo va al backlog con la causa raíz (bloque B).
+
+### COMPRAS — notas de crédito y débito (mig 212)
+> **% de NC/ND desde el corte unidas solas a su factura y con efecto reconocido sin mano · y cantidad de facturas anuladas cuyas compras siguen contando en el costo (meta: 0).**
+
+- **Unida sola:** vínculo `unida` (o `historica`) con origen `auto` en `_fe_notas`. **Efecto reconocido:** efecto distinto de `por_decidir`, `excede` y `sustituye`.
+- Línea de base (SPEC-212 §0, prod 1-dic): unidas por clave 28 de 30; efecto reconocido 0 de 30; anuladas que siguen en el costo 5.
+- Corre como postgres en solo lectura (`_fe_notas` no la ejecuta authenticated). **No se corrió** al escribir esto (la 212 no está en prod).
+
+```sql
+begin read only;
+with x as (select * from public._fe_notas(null, public.fe_corte_historico()::date)),
+n as (select nota_id, bool_or(vinculo in ('unida', 'historica') and origen = 'auto') as sola,
+             bool_and(coalesce(efecto, 'por_decidir') not in ('por_decidir', 'excede', 'sustituye')) as reconocido
+        from x where vinculo <> 'no_cuenta' group by nota_id)
+select count(*) as notas, count(*) filter (where sola and reconocido) as solas_con_efecto,
+       round(100.0 * count(*) filter (where sola and reconocido) / nullif(count(*), 0), 1) as pct,
+       (select count(distinct m.fe_comprobante_id) from public.inv_movimientos m
+         where m.tipo = 'compra' and m.estado in ('vigente', 'a_confirmar')
+           and m.fe_comprobante_id in (select factura_id from public._fe_notas(null, null) where efecto = 'anula')) as anuladas_en_costo
+  from n;
+rollback;
+```

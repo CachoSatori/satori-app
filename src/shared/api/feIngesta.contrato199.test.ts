@@ -85,8 +85,14 @@ describe('mig 199 ↔ parser: los campos coinciden', () => {
   const r = parsearFe(xmlFicticio())
   if (r.clase !== 'comprobante') throw new Error('fixture')
   const fn = codigo.slice(codigo.indexOf('create function public.fe_ingestar('), codigo.indexOf('create function public.fe_respuesta_registrar('))
+  // 212: fe_ingestar (cuerpo vigente) lee además la lista `referencias` (c -> 'referencias')
+  const fn212 = (() => {
+    const c = fs.readFileSync(path.join(raiz, 'supabase/migrations/212_fe_nc_referencia.sql'), 'utf8')
+    const i = c.indexOf('create or replace function public.fe_ingestar(')
+    return c.slice(i, c.indexOf('$function$;', i))
+  })()
   it('cada campo del comprobante que manda el parser lo lee fe_ingestar', () => {
-    const leidos = new Set([...fn.matchAll(/c ->> '(\w+)'/g)].map(m => m[1]))
+    const leidos = new Set([...(fn + fn212).matchAll(/c ->>? '(\w+)'/g)].map(m => m[1]))
     expect(Object.keys(r.comprobante).filter(k => !leidos.has(k))).toEqual([])
   })
   it('cada campo de la línea que manda el parser lo lee fe_ingestar', () => {

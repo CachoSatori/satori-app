@@ -2,7 +2,7 @@
 // la vieja vigente). Simula lo que guarda inv_linea_resolver (208): código y CABYS recortados, detalle_norm = _inv_norm,
 // unidad = _inv_norm(unidad de la llave). Datos ficticios.
 import { describe, expect, it } from 'vitest'
-import { filtrarProductos, lineaDeRegla, textoConfirmacion, type Asociacion } from './productosAsociaciones'
+import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion } from './productosAsociaciones'
 import { llave, normalizar, unidadLlave } from './sugerencias'
 
 function guardada(codigo: string | null, cabys: string | null, detalle: string | null, unidad: string | null, unidadComercial: string | null): Asociacion {
@@ -41,5 +41,15 @@ describe('filtrarProductos y textoConfirmacion', () => {
       .toContain('Las 3 compras de esta línea pasan de «A» (× 0,75) a «B» (× 1000) y se recalcula el costo')
     expect(textoConfirmacion(1, { nombre: 'A', factor: 1 }, { tipo: 'cuenta', nombre: 'Servicios' })).toContain('La 1 compra de esta línea pasa de «A» (× 1) a la cuenta «Servicios»')
     expect(textoConfirmacion(0, { nombre: 'A', factor: 1 }, { tipo: 'producto', nombre: 'B', factor: 1 })).toContain('no tiene compras contadas todavía')
+  })
+})
+
+describe('vistaCompra (212)', () => {
+  it('devolución (NC) con su etiqueta; compra de factura anulada: tachada con la nota; el resto igual', () => {
+    expect(vistaCompra({ tipo: 'nc', estado: 'vigente', motivo_estado: null })).toEqual({ etiqueta: 'Devolución (NC)', tachada: false, nota: null })
+    expect(vistaCompra({ tipo: 'compra', estado: 'reemplazado', motivo_estado: 'anulada_nc:0000000102' }))
+      .toEqual({ etiqueta: null, tachada: true, nota: 'No cuenta: la factura se anuló con la nota …0102' })
+    expect(vistaCompra({ tipo: 'compra', estado: 'vigente', motivo_estado: 'volvio' })).toEqual({ etiqueta: null, tachada: false, nota: null })
+    expect(vistaCompra({ estado: 'reemplazado', motivo_estado: 'fuera' }).tachada).toBe(false)
   })
 })

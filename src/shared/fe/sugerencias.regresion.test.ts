@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { G_POR_OZ } from './conversiones'
 import { CATALOGO, casos, huella } from './sugerencias.corpus.testutil'
-import { aConfirmarPorDescripcion, aConfirmarPorPresentacion, otraPresentacion, propuestaCompleta, sugerirLinea, type Propuesta } from './sugerencias'
+import { aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, otraPresentacion, propuestaCompleta, sugerirLinea, type Propuesta } from './sugerencias'
 
 const base = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'sugerencias.regresion.base.json'), 'utf8')) as { casos: number; huellas: string }
 const huellas = base.huellas.split(' ')
@@ -54,5 +54,9 @@ describe('regresión de la cascada contra main (AUD-286/296)', () => {
       const prod = CATALOGO.find(x => x.id === p.producto_id)
       if (otraPresentacion(c.linea.detalle, prod?.nombre ?? null)) expect(aConfirmarPorPresentacion(p), c.id).not.toBeNull()
     }
+  })
+  it('ronda 2 · ninguna propuesta automática del corpus contradice la medida de su descripción (la guarda del factor mira lo manual)', () => {
+    const unidad = (id: string) => CATALOGO.find(x => x.id === id)?.unidad
+    expect(todos.filter(c => aConfirmarPorFactor(c.linea, sugerirLinea(c.linea, c.ctx), unidad)).map(c => c.id)).toEqual([])
   })
 })

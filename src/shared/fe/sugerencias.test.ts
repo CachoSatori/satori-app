@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ProductoCat } from './costos'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorPresentacion, coincideNombre, esServicio, otraPresentacion, factorPara, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
+  aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, coincideNombre, esServicio, factorContraDescripcion, nombreNuevo, otraPresentacion, palabras, sinCodigo, factorPara, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
   unidadLlave, unidadPropuesta, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
 } from './sugerencias'
 
@@ -350,5 +350,66 @@ describe('AUD-286 · guarda de presentación', () => {
   it('un producto nuevo o una cuenta no llevan la guarda', () => {
     expect(aConfirmarPorPresentacion(sugerirLinea(l375(), ctx()))).toBeNull()
     expect(aConfirmarPorPresentacion({ tipo: 'cuenta', cuenta: 'x', origen: 'manual' })).toBeNull()
+  })
+})
+
+// ── Ronda 2 (coordinador, 2-dic): código del proveedor en la descripción y factor que contradice la medida ─────────────
+describe('ronda 2 · código del proveedor dentro de la descripción', () => {
+  it('sinCodigo: el prefijo entre corchetes y el código literal al inicio con « - », «:» o espacio', () => {
+    expect(sinCodigo('[ZZ001] LAVAPLATOS FICTICIO 18.9 L')).toBe('LAVAPLATOS FICTICIO 18.9 L')
+    expect(sinCodigo('  [ZZ001]-LAVAPLATOS FICTICIO')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('ZZ001 - LAVAPLATOS FICTICIO', 'ZZ001')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('zz001: LAVAPLATOS FICTICIO', 'ZZ001')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('ZZ001 LAVAPLATOS FICTICIO', 'ZZ001')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('ZZ0012 LAVAPLATOS', 'ZZ001')).toBe('ZZ0012 LAVAPLATOS')        // pegado: no es el código
+    expect(sinCodigo('LAVAPLATOS ZZ001', 'ZZ001')).toBe('LAVAPLATOS ZZ001')          // solo al inicio
+    expect(sinCodigo('[ZZ001]')).toBe('[ZZ001]')                                      // no queda nada: tal cual
+    expect(sinCodigo(null)).toBeNull()
+  })
+  it('el nombre del producto nuevo sale sin el código; palabras() no lo usa', () => {
+    expect(nombreNuevo('[ZZ001] LAVAPLATOS FICTICIO 18.9 L')).toBe('Lavaplatos ficticio 18.9 l')
+    expect(limpiarNombre('[ZZ001] LAVAPLATOS FICTICIO')).toBe('Lavaplatos ficticio')
+    expect([...palabras('[ZZ001] LAVAPLATOS FICTICIO')]).toEqual(['lavaplato', 'ficticio'])
+    const p = sugerirLinea(linea({ detalle: 'ZZ001 - LAVAPLATOS FICTICIO 18.9 L', codigo: 'ZZ001', cabys: null, unidad: 'Unid' }), ctx())
+    expect(p.tipo === 'nuevo' && p.nuevo.nombre).toBe('Lavaplatos ficticio 18.9 l')
+  })
+  it('con el código adelante, la coincidencia por nombre encuentra el producto (antes el código restaba cobertura)', () => {
+    const productos = [prod({ id: 'pLv', nombre: 'Lavaplatos ficticio', unidad: 'litro' })]
+    expect(coincideNombre('[ZZ001] LAVAPLATOS FICTICIO 18.9 L', 'Lavaplatos ficticio')).toBe(true)
+    expect(sugerirLinea(linea({ detalle: 'ZZ001: LAVAPLATOS FICTICIO', codigo: 'ZZ001', cabys: null, unidad: 'L' }), ctx({ productos })))
+      .toMatchObject({ tipo: 'producto', producto_id: 'pLv', origen: 'nombre' })
+  })
+})
+
+describe('ronda 2 · factor que contradice la medida de la descripción', () => {
+  const lv = (o: Partial<LineaFe> = {}) => linea({ detalle: '[ZZ001] LAVAPLATOS FICTICIO 18.9 L', unidad: 'Unid', cabys: '3531111111111', ...o })
+  it('«… 18.9 L» a un producto en litro con factor 1000: a confirmar con el porqué; 18,9 (o dentro de 1 %) no', () => {
+    expect(factorContraDescripcion(lv(), 'litro', 1000)).toBe('el factor no coincide con la descripción (dice 18,9 L; factor 1000)')
+    expect(factorContraDescripcion(lv(), 'litro', 18.9)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'litro', 19)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'litro', 19.2)).toContain('factor 19,2')
+    expect(factorContraDescripcion(lv(), 'g', 1000)).toBeNull()                      // otra clase: no se contrasta
+  })
+  it('con multipack contrasta medida × piezas; en g y en galón también', () => {
+    const cer = linea({ detalle: 'Cerveza ficticia 330ML 1X24', unidad: 'Unid', cabys: null })
+    expect(factorContraDescripcion(cer, 'litro', 7.92)).toBeNull()
+    expect(factorContraDescripcion(cer, 'litro', 0.33)).toBe('el factor no coincide con la descripción (dice 24 × 330 ml; factor 0,33)')
+    expect(factorContraDescripcion(linea({ detalle: 'Arroz ficticio 50lb', unidad: 'Unid' }), 'g', 50)).toContain('dice 50 lb')
+    expect(factorContraDescripcion(lv(), 'galon', 5)).toBeNull()                     // 18,9 L = 4,9934 gal: dentro de 1 %
+  })
+  it('no aplica: línea que ya viene en una medida, producto en ud o botella, sin contenido o sin factor', () => {
+    expect(factorContraDescripcion(lv({ unidad: 'L' }), 'litro', 1)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'ud', 1)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'botella', 1)).toBeNull()
+    expect(factorContraDescripcion(lv({ detalle: 'LAVAPLATOS FICTICIO' }), 'litro', 1000)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'litro', null)).toBeNull()
+  })
+  it('aConfirmarPorFactor: producto existente (por su unidad), nuevo (la suya) y cuenta (nunca)', () => {
+    const unidad = (id: string) => (id === 'pLv' ? 'litro' : undefined)
+    expect(aConfirmarPorFactor(lv(), { tipo: 'producto', producto_id: 'pLv', factor: 1000, origen: 'manual' }, unidad)).toContain('factor 1000')
+    expect(aConfirmarPorFactor(lv(), { tipo: 'producto', producto_id: 'pLv', factor: 18.9, origen: 'manual' }, unidad)).toBeNull()
+    expect(aConfirmarPorFactor(lv(), { tipo: 'nuevo', nuevo: { nombre: 'X', unidad: 'litro', area: 'a', categoria: 'c', cuenta: 'c' }, factor: 1000, origen: 'manual' }, unidad))
+      .toContain('dice 18,9 L')
+    expect(aConfirmarPorFactor(lv(), { tipo: 'cuenta', cuenta: 'x', origen: 'manual' }, unidad)).toBeNull()
   })
 })

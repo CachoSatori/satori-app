@@ -245,3 +245,49 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     expect(screen.getByText(/Aceptar las \d+ sugeridas/).textContent).toBe('Aceptar las 0 sugeridas')
   })
 })
+
+describe('ronda 2 · factor que contradice la descripción (a confirmar, sin bloquear)', () => {
+  const lav: ProductoCat = { id: 'pLv', location_id: 'local-a', nombre: 'Lavaplatos ficticio', unidad: 'litro', area: 'cocina', categoria: 'insumos', cuenta_pl: 'limpieza' }
+  it('«Por factura»: el nombre propuesto no trae el código; escribir × 1000 a mano deja el aviso y saca la línea del lote', async () => {
+    H.datos = {
+      facturas: [factura([renglon(1, '[ZZ001] LAVAPLATOS FICTICIO 18.9 L', 'CJ', { cabys: null }), renglon(2, 'Cerveza 330ML 1X24', 'CJ')])],
+      reglas: [reglaCab], reglasCuenta: [], sinFactura: 0,
+    }
+    render(<InvPorFactura grupos={grupos} productos={[...prods, lav]} cuentas={cuentas} ultimoDe={new Map()} local={() => ''} onHecho={onHecho} />)
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    expect(l1.querySelector('[data-bloque="factor-descripcion"]')).toBeNull()     // propuesto × 18,9: coincide
+    expect(screen.getByText('Aceptar las 2 sugeridas')).toBeTruthy()
+    fireEvent.click(within(l1).getByText('Cambiar'))
+    fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1000' } })
+    expect(l1.querySelector('[data-bloque="factor-descripcion"]')?.textContent)
+      .toBe('A confirmar: el factor no coincide con la descripción (dice 18,9 L; factor 1000). Revisá el factor y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).')
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
+    expect(llamadas().map(c => c[0].codigo)).toEqual(['C-2'])
+  })
+  it('«Productos» → «Cambiar»: un factor nuevo que contradice avisa sin bloquear; lo guardado solo no avisa', async () => {
+    const costo: CostoProducto = {
+      id: 'pLv', location_id: 'local-a', nombre: 'Lavaplatos ficticio', unidad: 'litro', area: 'cocina', categoria: 'insumos', cuenta_pl: 'limpieza', activo: true,
+      costo_manual: null, ultimo: null, ultimo_fecha: null, ultimo_proveedor: null, promedio_90: null, compras_90: 0,
+      cantidad_30d: 0, referencia: null, fuente: null, sin_precio: true,
+    }
+    const a: Asociacion = {
+      id: 'r1', location_id: 'local-a', proveedor: PROV, llave: 'c|ZZ001|unid', codigo_comercial: 'ZZ001', cabys: null,
+      detalle_norm: '[zz001] lavaplatos ficticio 18.9 l', unidad: 'unid', producto_id: 'pLv', factor: 1000, creado_en: '2026-12-01T20:00:00Z', creado_rol: 'owner',
+    }
+    H.det = { asociaciones: [a], compras: [], comprasPorRegla: new Map([['r1', 1]]), nombreProveedor: new Map() } as DetalleProducto
+    render(<InvProductos costos={[costo]} productos={[...prods, lav]} cuentas={cuentas} rol="owner" local={() => ''} onHecho={onHecho} />)
+    fireEvent.click(within(screen.getByText('Lavaplatos ficticio').closest('tr') as HTMLElement).getByText('Abrir'))
+    await screen.findByText('Líneas de proveedor asociadas a este producto')
+    fireEvent.click(screen.getByText('Cambiar'))
+    expect(document.querySelector('[data-bloque="factor-descripcion"]')).toBeNull()   // la regla guardada (× 1000) no se toca
+    const cuadro = screen.getByLabelText('Factor de la asociación de [zz001] lavaplatos ficticio 18.9 l')
+    fireEvent.change(cuadro, { target: { value: '500' } })
+    expect(document.querySelector('[data-bloque="factor-descripcion"]')?.textContent)
+      .toBe('A confirmar: el factor no coincide con la descripción (dice 18,9 L; factor 500). Revisalo antes de guardar.')
+    expect((screen.getByText('Guardar cambio') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.change(cuadro, { target: { value: '18,9' } })
+    expect(document.querySelector('[data-bloque="factor-descripcion"]')).toBeNull()
+  })
+})

@@ -101,9 +101,29 @@ export function tamanoDelNombre(detalle: string | null, unidadProducto: string |
 }
 
 // ── Nombre propuesto y similitud ───────────────────────────────────────────────────────────────────────────────────
-/** El detalle limpio: sin códigos largos, sin dobles espacios, mayúscula inicial; tope 120 (el de `inv_productos`). */
+/**
+ * Ronda 2 (coordinador, 2-dic): el detalle SIN el código del proveedor al inicio. Saca el prefijo entre corchetes
+ * («[LM077] LAVAPLATOS 18.9 L» → «LAVAPLATOS 18.9 L») y, si se pasa, el `codigo_comercial` literal al inicio seguido de
+ * « - », «:» o espacio («LM077 - LAVAPLATOS», «LM077: LAVAPLATOS», «LM077 LAVAPLATOS»). Si no queda nada, el detalle tal cual.
+ */
+export function sinCodigo(detalle: string | null, codigo: string | null = null): string | null {
+  if (detalle == null) return detalle
+  let s = detalle.replace(/^\s*\[[^[\]]{1,40}\]\s*(?:[-:]\s*)?/, '')
+  const c = recortar(codigo)
+  if (c) {
+    const t = s.replace(/^\s+/, '')
+    if (t.toLowerCase().startsWith(c.toLowerCase())) {
+      const resto = t.slice(c.length)
+      const sep = /^(?:\s+-\s+|\s*:\s*|\s+)/.exec(resto)
+      if (sep && resto.slice(sep[0].length).trim() !== '') s = resto.slice(sep[0].length)
+    }
+  }
+  return s.trim() === '' ? detalle : s
+}
+
+/** El detalle limpio: sin códigos largos ni el código entre corchetes, sin dobles espacios, mayúscula inicial; tope 120 (el de `inv_productos`). */
 export function limpiarNombre(detalle: string | null): string {
-  const palabras = (detalle ?? '').replace(/[*_#|]+/g, ' ').split(/\s+/).filter(w => w !== '')
+  const palabras = (sinCodigo(detalle) ?? '').replace(/[*_#|]+/g, ' ').split(/\s+/).filter(w => w !== '')
     // un código: 5 o más caracteres hechos solo de dígitos, guiones y puntos («00123», «12-345»)
     .filter(w => !/^[\d.-]{5,}$/.test(w))
   const s = palabras.join(' ').toLowerCase().slice(0, 120).trim()
@@ -116,7 +136,7 @@ const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|lbs?|mls?|lts?|l|cc|oz|gal|unid|
 const EMPAQUE = /^\d+x\d+[a-z]*$/
 const raiz = (w: string) => (w.length > 4 && w.endsWith('es') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
 export function palabras(s: string | null): Set<string> {
-  return new Set((normalizar(s) ?? '').split(/[^a-z0-9]+/)
+  return new Set((normalizar(sinCodigo(s)) ?? '').split(/[^a-z0-9]+/)
     .filter(w => w.length >= 2 && !VACIAS.has(w) && !/^\d+$/.test(w) && !MEDIDA.test(w) && !EMPAQUE.test(w)).map(raiz))
 }
 /** Coeficiente de Dice sobre las palabras (orden, acentos, mayúsculas, plural y medidas no importan). 0 a 1. */
@@ -349,7 +369,8 @@ export function nombreNuevo(detalle: string | null): string {
  * categoría; (d) la tarifa (1 % → Alimentos). Sin certeza, vacías: mejor que la elija la persona que una equivocada.
  * Área: la más usada con ese proveedor; si no, «general».
  */
-export function nuevoDesdeLinea(l: LineaFe, ctx: Contexto): NuevoProducto {
+export function nuevoDesdeLinea(l0: LineaFe, ctx: Contexto): NuevoProducto {
+  const l = conDetalleSinCodigo(l0)
   const prods = new Map(ctx.productos.map(p => [p.id, p]))
   const deReglas = (rs: readonly ReglaProducto[]) => rs.map(r => prods.get(r.producto_id)).filter((p): p is ProductoCat => !!p)
   const delProv = deReglas(ctx.reglas.filter(r => r.location_id === l.location_id && r.proveedor === l.proveedor))
@@ -381,8 +402,15 @@ export function nuevoDesdeLinea(l: LineaFe, ctx: Contexto): NuevoProducto {
   }
 }
 
+/** La línea con el detalle sin el código del proveedor (ronda 2): para comparar nombres, proponer y leer la descripción. */
+const conDetalleSinCodigo = (l: LineaFe): LineaFe => {
+  const d = sinCodigo(l.detalle, l.codigo)
+  return d === l.detalle ? l : { ...l, detalle: d }
+}
+
 /** La cascada para una línea SIN regla vigente. La primera que acierta gana. */
-export function sugerirLinea(l: LineaFe, ctx: Contexto): Propuesta {
+export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
+  const l = conDetalleSinCodigo(l0)
   const propios = ctx.productos.filter(p => p.location_id === l.location_id)
   const porId = new Map(propios.map(p => [p.id, p]))
   const reglasLocal = ctx.reglas.filter(r => r.location_id === l.location_id)
@@ -466,6 +494,32 @@ export function vistaPrevia(l: LineaFe, factor: number | null, tipoCambio: numbe
 export function alternativaPendiente(p: Propuesta): boolean {
   return (p.tipo === 'producto' || p.tipo === 'nuevo') && !!p.alternativa
 }
+// ── Factor que contradice la descripción (ronda 2, coordinador 2-dic) ─────────────────────────────────────────────
+/** Unidades del producto que son medida (el factor se puede contrastar con el contenido de la descripción). */
+const UNIDADES_MEDIDA = new Set(['g', 'litro', 'galon'])
+const numero = (n: number) => String(n).replace('.', ',')
+/**
+ * Si la descripción dice un contenido por unidad de la factura convertible a la unidad del producto (g, litro, galón;
+ * con el multipack: «24 × 330 ml») y `factor` se aleja más de 1 % de eso, el porqué; si no, null. Ejemplo: «LAVAPLATOS
+ * 18.9 L» a un producto en litro con factor 1000 → «el factor no coincide con la descripción (dice 18,9 L; factor 1000)».
+ * Lee el contenido sin CABYS (acá se contrasta, no se propone) y sin el código del proveedor. Una línea que ya viene en una
+ * medida (Kg, L…) no se contrasta: manda la tabla de §2.2. No mira reglas guardadas: solo lo que se propone o se elige.
+ */
+export function factorContraDescripcion(l: LineaFe, unidadProducto: string | null | undefined, factor: number | null): string | null {
+  if (factor === null || !(factor > 0) || !unidadProducto || !UNIDADES_MEDIDA.has(unidadProducto)) return null
+  const c = contenidoDelDetalle(sinCodigo(l.detalle, l.codigo), l.unidad, l.unidad_comercial, null)
+  const esperado = factorDesdeContenido(c, unidadProducto)
+  if (esperado === null || !(esperado > 0)) return null
+  if (Math.abs(factor - esperado) <= esperado * TOLERANCIA_PRESENTACION) return null
+  return `el factor no coincide con la descripción (dice ${c.lectura}; factor ${numero(factor)})`
+}
+/** El porqué de `factorContraDescripcion` para una propuesta de producto (existente o nuevo); null si no aplica. */
+export function aConfirmarPorFactor(l: LineaFe, p: Propuesta, unidadDe: (productoId: string) => string | null | undefined): string | null {
+  if (p.tipo === 'producto') return factorContraDescripcion(l, unidadDe(p.producto_id), p.factor)
+  if (p.tipo === 'nuevo') return factorContraDescripcion(l, p.nuevo.unidad, p.factor)
+  return null
+}
+
 /**
  * AUD-286: la propuesta es un producto existente de OTRA presentación (`otraPresentacion`): queda «a confirmar: otra
  * presentación» con este porqué y NUNCA entra en «Aceptar las N sugeridas» (ni en ningún lote). null si no aplica.

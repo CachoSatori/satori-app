@@ -23,7 +23,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorPresentacion, alternativaPendiente, otraPresentacion, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
+  aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, alternativaPendiente, otraPresentacion, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
 import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
@@ -201,7 +201,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     const it = itemDe(r)
     // factor leído de la descripción con confianza media o baja: «a confirmar», nunca en bloque
     // y una «¿O es X?» sin resolver tampoco (crearía un producto duplicado)
-    if (it && !soloUno(r.grupo) && !aConfirmarPorPresentacion(propuestaDe(r.grupo)) && !aConfirmarPorDescripcion(propuestaDe(r.grupo)) && !alternativaPendiente(propuestaDe(r.grupo))) aAceptar.push(it)
+    if (it && !soloUno(r.grupo) && !aConfirmarPorPresentacion(propuestaDe(r.grupo)) && !aConfirmarPorFactor(r, propuestaDe(r.grupo), id => prodPorId.get(id)?.unidad) && !aConfirmarPorDescripcion(propuestaDe(r.grupo)) && !alternativaPendiente(propuestaDe(r.grupo))) aAceptar.push(it)
   }
 
   async function aceptar(items: ItemAceptar[]) {
@@ -333,6 +333,12 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
     texto = <>
       <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
       {conflicto && <div data-bloque="conflicto">Otra línea de esta factura propone un producto nuevo con el mismo nombre y otra unidad: elegí con «Cambiar» (otro nombre o el producto).</div>}
+      {(() => {
+        // ronda 2: el factor (propuesto o escrito a mano) contradice la medida de la descripción: a confirmar, sin bloquear
+        const duda = aConfirmarPorFactor(r, p, id => prodPorId.get(id)?.unidad)
+        if (!duda) return null
+        return <div data-bloque="factor-descripcion">A confirmar: {duda}. Revisá el factor y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
+      })()}
       {(() => {
         // AUD-286: otra presentación del producto propuesto («375 ml» contra «750 ml»): nunca en lote, el porqué a la vista
         const pres = aConfirmarPorPresentacion(p)

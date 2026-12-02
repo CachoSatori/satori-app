@@ -57,6 +57,8 @@ function snapshot(
   cierre: string | null = null,
   /** `false` = sin mesas abiertas (como justo después de cerrar caja). */
   conMesas = true,
+  /** Fase B: una cuenta cobrada con la caja abierta (R, 7.000, 14:10 CR). Solo en servicio. */
+  conR = true,
 ): SnapshotEnVivo {
   const comp = jornadasComparables(HOY)
   const filas: FilaComparable[] = comp.flatMap(f => [
@@ -67,6 +69,8 @@ function snapshot(
     local: 'santa-teresa', fecha: HOY, tickets: cobrado > 0 ? [{ ...TICKET, fecha_cierra: cierre }] : [],
     lineas: [{ ticket_id: 'h1', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: cobrado, familia: 3, usuario_registra: null }],
     comparables: filas, ahora: MEDIA_TARDE, enServicio,
+    provisionales: enServicio && conR ? [{ ...TICKET, id: 'r1', numero_factura: 'r1', estado: 'R', fecha_registra: '2026-11-11T14:10:00-06:00' }] : [],
+    lineasProvisionales: [{ ticket_id: 'r1', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: 7_000, familia: 3, usuario_registra: null }],
   })
   if (!enServicio) return base
   const detalle = conMesas
@@ -81,7 +85,6 @@ function snapshot(
     abiertoEstimado: resumirAbiertoEstimado(detalle),
     frescura: { ultimoPollAt: '2026-11-11T15:29:30-06:00', minutos: 0, desactualizado: false, error: null },
     tiempoAbiertaConfiable: true,
-    provisional: { monto: 7_000, tickets: 1 },
   }
 }
 
@@ -108,14 +111,14 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
     expect(todo).not.toContain('no es venta real')
   })
 
-  it('A-03: tres renglones de plata, sin mezclar; la mesa abierta con estimado va a «Abierto ≈»', async () => {
+  it('A-03 + Fase B: «Cobrado» = oficial + caja abierta; la mesa abierta con estimado va solo a «Abierto ≈»', async () => {
     render(<VentasEnVivo />)
     await screen.findByTestId('kpi-cobrado')
-    expect(textoDe('kpi-cobrado')).toContain(fi(40_000))
+    // Fase B: la R (7.000) ya está en «Cobrado»; el estimado de la mesa (15.000) nunca.
+    expect(textoDe('kpi-cobrado')).toContain(fi(40_000 + 7_000))
+    expect(textoDe('kpi-cobrado')).not.toContain(fi(40_000 + 7_000 + 15_000))
     expect(textoDe('kpi-cobrado')).not.toContain(fi(40_000 + 15_000))
-    expect(textoDe('kpi-cobrado')).not.toContain(fi(40_000 + 7_000))
-    expect(textoDe('kpi-en-curso')).toContain(fi(7_000))
-    expect(textoDe('kpi-en-curso')).toContain('puede cambiar')
+    expect(screen.queryByTestId('kpi-en-curso')).toBeNull()
     // En NETO (18.450 ÷ 1,23), la misma base que Cobrado y En curso; dice que es sin IVA ni servicio.
     expect(textoDe('kpi-abierto')).toContain(`≈ ${fi(15_000)}`)
     expect(textoDe('kpi-abierto')).not.toContain(fi(18_450))
@@ -127,16 +130,16 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
     expect(todo).not.toContain('el PoS no lo manda')
   })
 
-  it('ronda 3: en servicio NO hay %, aunque haya cobrado y abierto', async () => {
-    h.snap = snapshot(true, 40_000, 18_450, '2026-11-11T15:05:00-06:00', true)
+  it('Fase B: con la lectura del PoS vieja, en servicio NO hay %', async () => {
+    const s0 = snapshot(true)
+    h.snap = { ...s0, frescura: { ultimoPollAt: '2026-11-11T15:20:00-06:00', minutos: 10, desactualizado: true, error: null } }
     render(<VentasEnVivo />)
     await screen.findByTestId('comp-hoy')
-    expect(textoDe('comp-hoy')).toContain('La comparación aparece después de cada cierre de caja')
-    expect(textoDe('comp-hoy')).toContain(fi(40_000))
-    expect(textoDe('comp-hoy')).toContain(fi(15_000))      // Abierto ≈ en neto
+    expect(textoDe('comp-hoy')).toContain('Sin comparación mientras la lectura del PoS esté vieja')
+    expect(textoDe('comp-hoy')).toContain(fi(47_000))
+    expect(textoDe('comp-hoy')).toContain(fi(15_000))      // Abierto ≈ en neto, a la vista y aparte
     expect(textoDe('panel-comparativa')).not.toMatch(/%/)
     expect(screen.queryByTestId('comp-semana-pasada')).toBeNull()
-    expect(document.body.textContent).not.toContain('incluye lo abierto')
   })
 
   it('N7: el campo de jornada muestra la fecha del snapshot y «en vivo» es un sello', async () => {
@@ -161,28 +164,22 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
   })
 })
 
-describe('Ronda 3 · el % aparece después de un cierre de caja', () => {
-  it('cerró la caja a las 15:05 y no quedan mesas: % de Cobrado contra las comparables cortadas a las 15:05', async () => {
-    h.snap = snapshot(true, 40_000, null, '2026-11-11T15:05:00-06:00', false)
+describe('Fase B · el % en servicio, cortado a la hora actual', () => {
+  it('sin cierre de caja y con mesas abiertas: % de «Cobrado» (C + R) contra las comparables a las 15:30', async () => {
+    h.snap = snapshot(true, 40_000, 18_450, null, true)
     render(<VentasEnVivo />)
     await screen.findByTestId('comp-semana-pasada')
     const fila = textoDe('comp-semana-pasada')
-    expect(fila).toContain('hasta las 15:05')
+    expect(fila).toContain('hasta las 15:30')
     expect(fila).toContain(fi(32_000))                    // solo el almuerzo (13:00), no el cierre
-    expect(fila).toContain('▲ 25.0%')                     // (40.000 − 32.000) / 32.000: solo Cobrado
-    expect(textoDe('comp-hoy')).toContain('hasta el cierre de caja de las 15:05')
+    expect(fila).toContain('▲ 46.9%')                     // (47.000 − 32.000) / 32.000: C + R, sin Abierto ≈
+    expect(textoDe('comp-hoy')).toContain('hasta las 15:30')
+    expect(textoDe('comp-rotulo')).toContain('Incluye 1 cuenta cobrada con la caja todavía abierta')
     expect(textoDe('comp-cierre')).toContain(fi(120_000))
   })
 
-  it('sin cierre de caja todavía (y sin mesas): sigue sin %', async () => {
-    h.snap = snapshot(true, 40_000, null, null, false)
-    render(<VentasEnVivo />)
-    await screen.findByTestId('comp-hoy')
-    expect(textoDe('panel-comparativa')).not.toMatch(/%/)
-  })
-
   it('sin ventas: «Todavía sin ventas para comparar» y ningún %', async () => {
-    h.snap = snapshot(true, 0, null, null, false)
+    h.snap = snapshot(true, 0, null, null, false, false)
     render(<VentasEnVivo />)
     await screen.findByTestId('comp-hoy')
     expect(textoDe('comp-hoy')).toContain('Todavía sin ventas para comparar')
@@ -198,22 +195,23 @@ describe('Ronda 3 · el % aparece después de un cierre de caja', () => {
 })
 
 describe('Lo que vio el dueño a las 12:07 (en servicio, mesas abiertas, cobrado 0)', () => {
-  it('PoS al día y sin cierre de caja: explica el cierre, no culpa al agente', async () => {
-    h.snap = snapshot(true, 0)
+  it('PoS al día y nada cobrado: dice que cada cuenta aparece ~2 min después del cobro, no culpa al agente', async () => {
+    h.snap = snapshot(true, 0, 18_450, null, true, false)
     render(<VentasEnVivo />)
     await screen.findByTestId('aviso-sin-ventas')
-    expect(textoDe('aviso-sin-ventas')).toContain('Lo cobrado aparece en cada cierre de caja (el primero, ~16:00)')
+    expect(textoDe('aviso-sin-ventas')).toContain('unos 2 minutos después de cobrarse')
     expect(textoDe('aviso-sin-ventas')).toContain('mirá lo abierto')
+    expect(textoDe('aviso-sin-ventas')).not.toContain('cierre de caja')
     expect(document.body.textContent).not.toContain('agente del PoS esté corriendo')
   })
 
   it('latido del PoS viejo: ahí sí el aviso del agente', async () => {
-    const s = snapshot(true, 0)
+    const s = snapshot(true, 0, 18_450, null, true, false)
     h.snap = { ...s, frescura: { ultimoPollAt: '2026-11-11T15:00:00-06:00', minutos: 30, desactualizado: true, error: null } }
     render(<VentasEnVivo />)
     await screen.findByTestId('aviso-sin-ventas')
     expect(textoDe('aviso-sin-ventas')).toContain('Revisá que el agente del PoS esté corriendo')
-    expect(textoDe('aviso-sin-ventas')).not.toContain('Lo cobrado aparece')
+    expect(textoDe('aviso-sin-ventas')).not.toContain('2 minutos')
   })
 
   it('el panel de mesas dice que entran solo en «Abierto ≈»', async () => {
@@ -224,16 +222,18 @@ describe('Lo que vio el dueño a las 12:07 (en servicio, mesas abiertas, cobrado
     expect(document.body.textContent).not.toContain('entran en las cifras de abajo')
   })
 
-  it('«En curso» no se muestra sin cuentas R; con R, sí', async () => {
-    h.snap = { ...snapshot(true), provisional: { monto: 0, tickets: 0 } }
+  it('Fase B: el rótulo de caja abierta solo con cuentas R; sin R, «Cobrado» es la oficial sin rótulo', async () => {
+    h.snap = snapshot(true, 40_000, 18_450, null, true, false)
     const { unmount } = render(<VentasEnVivo />)
     await screen.findByTestId('kpi-cobrado')
-    expect(screen.queryByTestId('kpi-en-curso')).toBeNull()
+    expect(screen.queryByTestId('rotulo-caja-abierta')).toBeNull()
+    expect(textoDe('kpi-cobrado')).toContain(fi(40_000))
     unmount()
-    h.snap = snapshot(true)   // provisional 7.000 en 1 cuenta
+    h.snap = snapshot(true)   // 1 R de 7.000
     render(<VentasEnVivo />)
-    await screen.findByTestId('kpi-en-curso')
-    expect(textoDe('kpi-en-curso')).toContain(fi(7_000))
+    await screen.findByTestId('rotulo-caja-abierta')
+    expect(textoDe('rotulo-caja-abierta')).toContain('Tené en cuenta que alguna puede anularse')
+    expect(textoDe('kpi-cobrado')).toContain(`venta oficial ${fi(40_000)} + ${fi(7_000)} con la caja abierta`)
   })
 })
 
@@ -248,5 +248,23 @@ describe('En vivo · Fase A, mirando una jornada cerrada', () => {
     expect(screen.queryByTestId('comp-cierre')).toBeNull()
     expect(screen.queryByTestId('sello-en-vivo')).toBeNull()
     expect(document.querySelector<HTMLInputElement>('input[type="date"]')!.value).toBe(HOY)
+  })
+})
+
+describe('Fase B · jornada cerrada con una cuenta que quedó en R (huérfana)', () => {
+  it('«Cobrado» es solo la oficial, sin rótulo, y se avisa la huérfana', async () => {
+    h.snap = armarSnapshot({
+      local: 'santa-teresa', fecha: HOY, tickets: [TICKET],
+      lineas: [{ ticket_id: 'h1', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: 40_000, familia: 3, usuario_registra: null }],
+      comparables: [], ahora: MEDIA_TARDE, enServicio: false,
+      provisionales: [{ ...TICKET, id: 'r9', numero_factura: 'r9', estado: 'R', fecha_registra: '2026-11-11T21:00:00-06:00' }],
+      lineasProvisionales: [{ ticket_id: 'r9', codigo_producto: '1', nombre: 'ROLL', cantidad: 1, monto: 9_000, familia: 3, usuario_registra: null }],
+    })
+    render(<VentasEnVivo />)
+    await screen.findByTestId('aviso-huerfanas')
+    expect(textoDe('aviso-huerfanas')).toContain('1 cuenta quedó cobrada sin cierre de caja')
+    expect(textoDe('kpi-cobrado')).toContain(fi(40_000))
+    expect(textoDe('kpi-cobrado')).not.toContain(fi(49_000))
+    expect(screen.queryByTestId('rotulo-caja-abierta')).toBeNull()
   })
 })

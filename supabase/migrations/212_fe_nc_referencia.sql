@@ -219,9 +219,10 @@ revoke all on function public._fe212_ts(text) from public, anon, authenticated;
 -- con UNA sola factura del mismo emisor y local (D2). Siempre: mismo emisor, misma moneda, mismo local efectivo; la nota
 -- «ok», no rechazada y no «otra empresa»/«personal» (si no: no_cuenta, sin efecto). Una nota con referencias a varias
 -- facturas se reparte solo si todas son de código «anula» y la nota suma lo que ellas (cada una por su total).
--- Efecto (NC): decisión a mano · sustituye (nada automático, D9) · Σ NC > total + margen → excede · |total − Σ NC + Σ ND|
--- ≤ margen (el de la 207) → anula · anula/devolución parcial → devolucion (D4) si TODAS sus líneas calzan por llave con
--- una línea de la factura (si no, por_decidir) · ajuste_precio · sin_efecto · el resto, por_decidir. ND → debito.
+-- Efecto (NC): decisión a mano · sustituye (nada automático, D9) · sin_efecto (informativa) · Σ NC > total + margen →
+-- excede · |total − Σ NC + Σ ND| ≤ margen (el de la 207) → anula · anula/devolución parcial → devolucion (D4) si TODAS
+-- sus líneas calzan por llave con una línea de la factura (si no, por_decidir) · ajuste_precio · el resto, por_decidir.
+-- ND → debito.
 -- `lineas` (solo devolución): cada línea de la nota con la línea de la factura que calza y el TOPE (lo comprado de esa
 -- llave menos lo devuelto antes por otras notas de la misma factura). Interna: la llaman solo funciones definer.
 create function public._fe_notas(p_local text default null, p_desde date default null)
@@ -356,11 +357,13 @@ begin
            case when lf.tipo = 'nota_debito' then 'debito'
                 when lf.efecto_manual is not null then lf.efecto_manual
                 when lf.clase = 'sustituye' then 'sustituye'
+                -- ronda 3: la informativa (08/11/17; 02 de la v4.3) es sin_efecto ANTES de mirar excede/anula: si no,
+                -- hereda el efecto de las otras notas de la factura y vuelve a contar (esperado y saldo a favor)
+                when lf.clase = 'sin_efecto' then 'sin_efecto'
                 when s.snc > lf.ftotal + lf.margen then 'excede'
                 when abs(lf.ftotal - s.snc + s.snd) <= lf.margen then 'anula'
                 when lf.clase in ('anula', 'devolucion') then 'devolucion'
                 when lf.clase = 'ajuste_precio' then 'ajuste_precio'
-                when lf.clase = 'sin_efecto' then 'sin_efecto'
                 else 'por_decidir' end as efecto0
       from lf join sumas s on s.fid = lf.fid
   ),

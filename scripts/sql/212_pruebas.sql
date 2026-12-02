@@ -156,11 +156,11 @@ select 'prueba-212a', 'Producto de prueba 212-' || n, 'ud', 'cocina', 'alimentos
   from _c212 c, generate_series(1, 2) n;
 insert into _id212 select 'p' || n, p.id from generate_series(1, 2) n
   join public.inv_productos p on p.location_id = 'prueba-212a' and p.nombre = 'Producto de prueba 212-' || n;
--- reglas: CAJA (unidad) → producto 1 para los emisores 1..30 del local a
+-- reglas: CAJA (unidad) → producto 1 para los emisores 1..33 del local a
 insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor, creado_por, creado_rol)
 select 'prueba-212a', pg_temp.ced(e), public._inv_llave('CAJA', '2300000000000', 'x', 'unid'), 'CAJA', '2300000000000', null, 'unid',
        pg_temp.id('p1'), 1, c.owner_id, 'owner'
-  from _c212 c, generate_series(1, 30) e;
+  from _c212 c, generate_series(1, 33) e;
 
 -- N1 · NC total, código 01, misma clave → anulada; N12 la rechaza Hacienda después
 select pg_temp.fe('f1', 1, 1, 'prueba-212a', pg_temp.tt(5), 30000);  select pg_temp.lin('f1', 1, 'CAJA', 3, 30000);
@@ -282,6 +282,39 @@ values ('prueba-212/h27.jpg', md5('foto-212-h27'), null, 'factura',
         jsonb_build_object('tipo', 'factura', 'proveedor_cedula', pg_temp.ced(29), 'moneda', 'CRC', 'total', 8000),
         'procesado', pg_temp.id('m27'), pg_temp.tt(-8));
 insert into _id212 select 'dh27', id from public.documents where image_path = 'prueba-212/h27.jpg';
+-- N29 (ronda 3) · NC 01 por el total + informativa 08 de 500 en una factura de 10000 → la 08 queda sin_efecto (no «anula»):
+-- esperado 0, no −500
+select pg_temp.fe('f29', 36, 30, 'prueba-212a', pg_temp.tt(5), 10000); select pg_temp.lin('f29', 1, 'CAJA', 1, 10000);
+select pg_temp.fe('n29a', 136, 30, 'prueba-212a', pg_temp.tt(6), 10000, 'nota_credito', pg_temp.clave(36), '01');
+select pg_temp.lin('n29a', 1, 'CAJA', 1, 10000);
+select pg_temp.fe('n29b', 137, 30, 'prueba-212a', pg_temp.tt(7), 500, 'nota_credito', pg_temp.clave(36), '08');
+select pg_temp.lin('n29b', 1, 'CAJA', 1, 500);
+-- N30 (ronda 3) · devolución 06 de 12000 (excede) + informativa 17 de 300 en una factura de 10000 → la 17 sin_efecto:
+-- esperado −2000, no −2300
+select pg_temp.fe('f30x', 37, 31, 'prueba-212a', pg_temp.tt(5), 10000); select pg_temp.lin('f30x', 1, 'CAJA', 1, 10000);
+select pg_temp.fe('n30a', 138, 31, 'prueba-212a', pg_temp.tt(6), 12000, 'nota_credito', pg_temp.clave(37), '06');
+select pg_temp.lin('n30a', 1, 'CAJA', 1, 12000);
+select pg_temp.fe('n30b', 139, 31, 'prueba-212a', pg_temp.tt(7), 300, 'nota_credito', pg_temp.clave(37), '17');
+select pg_temp.lin('n30b', 1, 'CAJA', 1, 300);
+-- N31 (ronda 3) · factura de 10000 pagada y DESPUÉS una NC 01 por el total + una informativa 08 de 500 → saldo a favor
+-- 10000 (la informativa no entra), no 10500
+select pg_temp.fe('f31', 38, 32, 'prueba-212a', pg_temp.tt(3), 10000); select pg_temp.lin('f31', 1, 'CAJA', 1, 10000);
+insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, approved_at, created_at)
+select c.owner_id, 'egreso_mercaderia', 10000, 'Prueba 212 pago f31', 'aprobado', 'prueba-212a', pg_temp.tt(4), pg_temp.tt(4) from _c212 c;
+insert into _id212 select 'm31', id from public.cash_movements where description = 'Prueba 212 pago f31';
+insert into public.documents (image_path, sha256, clave_fe, tipo, raw_json, estado, linked_movement_id, created_at)
+values ('prueba-212/31.jpg', md5('foto-212-31'), pg_temp.clave(38), 'factura',
+        jsonb_build_object('tipo', 'factura', 'proveedor_cedula', pg_temp.ced(32), 'clave_fe', pg_temp.clave(38), 'moneda', 'CRC', 'total', 10000),
+        'procesado', pg_temp.id('m31'), pg_temp.tt(4));
+select pg_temp.fe('n31a', 140, 32, 'prueba-212a', pg_temp.tt(8), 10000, 'nota_credito', pg_temp.clave(38), '01');
+select pg_temp.lin('n31a', 1, 'CAJA', 1, 10000);
+select pg_temp.fe('n31b', 141, 32, 'prueba-212a', pg_temp.tt(8), 500, 'nota_credito', pg_temp.clave(38), '08');
+select pg_temp.lin('n31b', 1, 'CAJA', 1, 500);
+update public.fe_comprobantes set recibido_en = pg_temp.tt(8) where id in (pg_temp.id('n31a'), pg_temp.id('n31b'));
+-- N32 (ronda 3) · NC 01 por el total que el dueño marca a mano «sin efecto» (efecto_manual) → la factura no queda anulada
+select pg_temp.fe('f32', 39, 33, 'prueba-212a', pg_temp.tt(5), 10000); select pg_temp.lin('f32', 1, 'CAJA', 1, 10000);
+select pg_temp.fe('n32', 142, 33, 'prueba-212a', pg_temp.tt(7), 10000, 'nota_credito', pg_temp.clave(39), '01');
+select pg_temp.lin('n32', 1, 'CAJA', 1, 10000);
 -- S · NC sin referencia (leída «revisar» por el lector) y NC rechazada
 select pg_temp.fe('nsr', 125, 23, 'prueba-212a', pg_temp.tt(7), 1000, 'nota_credito');
 update public.fe_comprobantes set estado_parseo = 'revisar', motivo = 'nota sin InformacionReferencia/Numero' where id = pg_temp.id('nsr');
@@ -472,6 +505,19 @@ select pg_temp.ok('H27 foto ↔ FE histórica: la NC informativa no resta del to
               from jsonb_array_elements(pg_temp.j('L2') -> 'recepciones') x where x ->> 'document_id' = pg_temp.id('dh27')::text),
        pg_temp.nv('nh27') || ' | ' || coalesce((select x::text from jsonb_array_elements(pg_temp.j('L2') -> 'recepciones') x
                                                  where x ->> 'document_id' = pg_temp.id('dh27')::text), 'AUSENTE'));
+select pg_temp.ok('N29 NC 01 por el total + informativa 08 → la 01 anula y la 08 queda sin_efecto (no «anula»): esperado 0',
+       pg_temp.nv('n29a') = 'unida/anula/auto' and pg_temp.nv('n29b') = 'unida/sin_efecto/auto'
+       and pg_temp.e('L2', 'f29') = 'anulada_nc' and (pg_temp.cj('L2', 'f29') ->> 'esperado')::numeric = 0,
+       pg_temp.nv('n29a') || ' ' || pg_temp.nv('n29b') || ' | ' || (pg_temp.cj('L2', 'f29'))::text);
+select pg_temp.ok('N30 devolución que excede + informativa 17 → la 06 «excede» y la 17 sin_efecto: esperado −2000 (no −2300)',
+       pg_temp.nv('n30a') = 'unida/excede/auto' and pg_temp.nv('n30b') = 'unida/sin_efecto/auto'
+       and (pg_temp.cj('L2', 'f30x') ->> 'esperado')::numeric = -2000,
+       pg_temp.nv('n30a') || ' ' || pg_temp.nv('n30b') || ' | ' || (pg_temp.cj('L2', 'f30x'))::text);
+select pg_temp.ok('N31 pagada + NC 01 posterior + informativa 08 posterior → saldo a favor 10000 (la 08 no entra), también en fe_saldos_a_favor',
+       pg_temp.nv('n31b') = 'unida/sin_efecto/auto' and (pg_temp.cj('L2', 'f31') ->> 'saldo_a_favor')::numeric = 10000
+       and exists (select 1 from jsonb_array_elements(pg_temp.j('SF1') -> 'saldos') s
+                    where s ->> 'factura_id' = pg_temp.id('f31')::text and (s ->> 'saldo')::numeric = 10000),
+       pg_temp.nv('n31b') || ' | ' || coalesce(pg_temp.cj('L2', 'f31') ->> 'saldo_a_favor', 'AUSENTE'));
 
 -- N7: unir a mano, deshacer
 select pg_temp.decidir('D7m', c.mgr, 'n7', 'unir', 'f7') from _c212 c;
@@ -497,6 +543,13 @@ select pg_temp.decidir('D3b', c.owner_id, 'n3b', 'efecto', efecto => 'devolucion
 select pg_temp.sync('sync4');
 select pg_temp.ok('N3c el dueño decide «Devolvieron mercadería» → nc −1 solo por la línea que calza',
        pg_temp.nv('n3b') = 'unida/devolucion/auto' and pg_temp.vig('n3b') = 'nc:-1', pg_temp.nv('n3b') || ' | ' || pg_temp.movs('n3b') || ' | ' || pg_temp.a('D3b'));
+-- N32: «sin efecto» a mano sobre una NC 01 por el total (efecto_manual manda sobre «anula»)
+select pg_temp.decidir('D32', c.owner_id, 'n32', 'efecto', efecto => 'sin_efecto', texto => 'Era una corrección de datos, no anula nada') from _c212 c;
+select pg_temp.leer('L32');
+select pg_temp.ok('N32 el dueño decide «sin efecto» sobre una NC 01 por el total → sin_efecto: la factura NO queda anulada y el esperado sigue en 10000',
+       pg_temp.a('D32') like '{%' and pg_temp.nv('n32') = 'unida/sin_efecto/auto'
+       and pg_temp.e('L32', 'f32') <> 'anulada_nc' and (pg_temp.cj('L32', 'f32') ->> 'esperado')::numeric = 10000,
+       pg_temp.nv('n32') || ' | ' || pg_temp.e('L32', 'f32') || ' | ' || pg_temp.a('D32'));
 select pg_temp.decidir('Dx', c.owner_id, 'n15c', 'efecto', efecto => 'devolucion') from _c212 c;
 select pg_temp.ok('N23 «¿Qué corrige?» sobre una nota NO unida → 22023 «Primero uní la nota»', pg_temp.a('Dx') like 'ERR 22023%Primero uní%', pg_temp.a('Dx'));
 select pg_temp.decidir('Dm', c.owner_id, 'n9b', 'unir', 'f9') from _c212 c;
@@ -532,6 +585,9 @@ select pg_temp.como('AV27', c.cajero, format('select public.fe_factura_notas_avi
 select pg_temp.ok('A3 aviso de una factura con NC informativa (08) por el total: esperado 10000 (no 0) y no anulada',
        (pg_temp.j('AV27') ->> 'esperado')::numeric = 10000 and not (pg_temp.j('AV27') ->> 'anulada')::boolean
        and (pg_temp.j('AV27') ->> 'notas_credito')::int = 1, pg_temp.a('AV27'));
+select pg_temp.como('AV29', c.cajero, format('select public.fe_factura_notas_aviso(%L)::text', pg_temp.clave(36))) from _c212 c;
+select pg_temp.ok('A4 aviso de una factura con NC 01 por el total + informativa 08: esperado 0 (no −500) y anulada',
+       (pg_temp.j('AV29') ->> 'esperado')::numeric = 0 and (pg_temp.j('AV29') ->> 'anulada')::boolean, pg_temp.a('AV29'));
 select pg_temp.ok('A2 anon no puede pedir el aviso',
        pg_temp.anon(format('select public.fe_factura_notas_aviso(%L)::text', pg_temp.clave(2))) like 'ERR%');
 
@@ -564,7 +620,7 @@ select pg_temp.ok('N18d saldos a favor: manager de otro local → 42501; manager
        and pg_temp.ver(c.owner_id, 'select count(*)::text from public._fe_notas(null, null)') like 'ERR 42501%'
        and not has_function_privilege('authenticated', 'public._fe_notas(text,date)', 'execute'))
   from _c212 c;
-select pg_temp.ok('N18e el manager ve el cruce de su local con las notas y sus estados nuevos (sin decidir)',
+select pg_temp.ok('N18g el manager ve el cruce de su local con las notas y sus estados nuevos (sin decidir)',
        pg_temp.ver(c.mgr, format('select x ->> ''estado'' from jsonb_array_elements(public.fe_conciliacion(''prueba-212a'', 400) -> ''comprobantes'') x where x ->> ''id'' = %L', pg_temp.id('n2'))) = 'nota_credito')
   from _c212 c;
 

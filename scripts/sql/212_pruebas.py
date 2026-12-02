@@ -65,7 +65,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'aviso_sin_local': ([("  if not found or v_f.el is null or not public.puede_ver_local(v_f.el) then", "  if not found then")], {'A1'}),
     # ronda 2: NC informativa (sin efecto) fuera de anula/excede y del esperado
     'informativa_suma': ([("\n                                             and coalesce(lf.efecto_manual, lf.clase) <> 'sin_efecto'), 0) as snc,",
-                           "), 0) as snc,")], {'N27', 'N28'}),
+                           "), 0) as snc,")], {'N28', 'N29', 'N31', 'A4'}),   # ronda 3: N27 sola ya no depende de la suma (sin_efecto va antes)
     'informativa_baja_esperado_cruce': ([("sum(case when efecto in ('sustituye', 'sin_efecto') then 0 when tipo = 'nota_credito'",
                                           "sum(case when efecto = 'sustituye' then 0 when tipo = 'nota_credito'")], {'N27b', 'N28'}),
     'informativa_baja_esperado_aviso': ([("'esperado', v_f.total + sum(case when x.efecto in ('sustituye', 'sin_efecto') then 0",
@@ -78,6 +78,14 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'saldo_manager_conciliacion': ([("'saldo_a_favor', case when v_todos and coalesce(fe2.g_status", "'saldo_a_favor', case when coalesce(fe2.g_status")], {'N18f'}),
     # ronda 2 (P2): gastos llama a _fe_notas solo si hay NC sin cuenta; si se saltara siempre, D6 cae
     'gastos_salta_siempre': ([("     where v_nc_sin   -- 212 (P2)", "     where false   -- 212 (P2)")], {'N4g'}),
+    # ronda 3: la informativa es sin_efecto ANTES de excede/anula (orden viejo → hereda el efecto de las otras notas)
+    'informativa_hereda_efecto': ([("                when lf.clase = 'sin_efecto' then 'sin_efecto'\n                when s.snc > lf.ftotal + lf.margen then 'excede'\n",
+                                    "                when s.snc > lf.ftotal + lf.margen then 'excede'\n"),
+                                   ("                when lf.clase = 'ajuste_precio' then 'ajuste_precio'\n                else 'por_decidir' end as efecto0",
+                                    "                when lf.clase = 'ajuste_precio' then 'ajuste_precio'\n                when lf.clase = 'sin_efecto' then 'sin_efecto'\n                else 'por_decidir' end as efecto0")],
+                                  {'N29', 'N30', 'N31', 'A4'}),
+    # ronda 3: la decisión a mano «sin efecto» (efecto_manual) manda sobre lo automático
+    'ignora_efecto_manual': ([("                when lf.efecto_manual is not null then lf.efecto_manual\n", "")], {'N32'}),
     # guarda
     'sin_guarda_md5': ([("      raise exception '212: public.% no es la de la 201/211 (md5 distinto): se para sin tocar nada', o;", "      null;")], {'91'}),
 }

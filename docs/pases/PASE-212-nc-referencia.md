@@ -26,7 +26,8 @@ validación física: el personal ve el cambio). Rama: `claude/mig212-nc-referenc
   emisor, moneda y local**; espera 15 días (D5); el **monto manda** (Σ NC ≈ total → anula; Σ > total → «excede», a revisar) y
   el código afina (06 y 01/13 parcial → devolución por líneas que calzan, D4; 02/14/09/12 → ajuste de precio, sin stock;
   05/07/15/16 → «¿Reemplaza a…?», nada automático, D9; 08/11/17 y el 02 de la v4.3 → informativa: **no suman** para anula ni
-  «excede» y **no bajan** el esperado —cruce, aviso de la Bandeja, foto ↔ FE histórica—, igual que «sustituye», ronda 2). **Factura anulada del todo → sus compras salen del costo**
+  «excede» y **no bajan** el esperado —cruce, aviso de la Bandeja, foto ↔ FE histórica—, igual que «sustituye», ronda 2; y son
+  «sin efecto» **antes** de mirar anula/excede: no heredan el efecto de las otras notas de la factura, ronda 3). **Factura anulada del todo → sus compras salen del costo**
   («reemplazado», `anulada_nc:<nota>`) y vuelven solas (D3), con todas las notas cargadas (D7). Devolución: `nc` solo por la
   línea que calza, con tope en lo comprado. ND: sube el esperado, nunca stock (208). Gastos: la línea de NC sin cuenta propia
   hereda las cuentas de su factura, en proporción (D6).
@@ -61,16 +62,20 @@ la Bandeja, al confirmar una factura con su clave que ya tiene NC: «ⓘ Esta fa
 |---|---|
 | Guarda R13 — cuerpo vivo esperado | `fe_conciliacion e86fb1f8` · `inv_cola 07b57c79` · `inv_compras_sincronizar 0c904430` · `fe_gastos_por_cuenta d74f9d8e` · `fe_ingestar 927be5f6` |
 | Guarda releída en PROD (1-dic ~16:40 -06:00, solo lectura) | ledger **211** · los cinco md5 de arriba **iguales** · sin `fe_referencias` ni `fe_nota_decisiones` |
-| Cuerpos DESPUÉS (md5 sin espacios) | `fe_conciliacion 39d116d5` · `inv_cola 7500926e` · `inv_compras_sincronizar 4a3afc49` · `fe_gastos_por_cuenta c12b7b27` · `fe_ingestar d8c4a232` · `_fe_notas f342487c` · `fe_ref_efecto 4b67f6f4` · `fe_nota_decidir 14b46630` · `fe_nota_deshacer b94096cd` · `fe_saldos_a_favor 82db7fa2` · `fe_factura_notas_aviso 72cedffa` · `_fe212_ts 6d7805a0` (ronda 2, código `c679c80`) |
-| `sha256` (16) | `212_fe_nc_referencia.sql d6ea3acf7063aca7` · `212_rollback.sql 4d3517992273f1a2` (ronda 2, código `c679c80`; el rollback no cambia) |
+| Cuerpos DESPUÉS (md5 sin espacios) | `fe_conciliacion 39d116d5` · `inv_cola 7500926e` · `inv_compras_sincronizar 4a3afc49` · `fe_gastos_por_cuenta c12b7b27` · `fe_ingestar d8c4a232` · `_fe_notas 327633cb` · `fe_ref_efecto 4b67f6f4` · `fe_nota_decidir 14b46630` · `fe_nota_deshacer b94096cd` · `fe_saldos_a_favor 82db7fa2` · `fe_factura_notas_aviso 72cedffa` · `_fe212_ts 6d7805a0` (ronda 3: cambia solo `_fe_notas`) |
+| `sha256` (16) | `212_fe_nc_referencia.sql 5dbbcc457400741d` · `212_rollback.sql 4d3517992273f1a2` (ronda 3; el rollback no cambia) |
 | Contratos | `src/shared/api/feNotas.contrato212.test.ts` (guarda, vuelta atrás letra por letra, nada de la 211/201 perdido salvo la lista, tabla de códigos TS↔SQL, permisos, nada en Caja) · `src/shared/fe/refEfecto.casos.json` (lo corren vitest y la batería) |
 
 ## 3. Pruebas
 
-**Batería** (`scripts/sql/212_pruebas.py`, transacción con ROLLBACK, datos ficticios): **97/97 en Postgres 16 local** (base de
-las migraciones del repo hasta la 211 + preludios R38; ronda 2: +N27, N27b, N28, H27, A3, N18e, N18f; N5 mira también «a
+**Batería** (`scripts/sql/212_pruebas.py`, transacción con ROLLBACK, datos ficticios): **102/102 en Postgres 16 local** (base de
+las migraciones del repo hasta la 211 + preludios R38; ronda 3: +N29 anula + informativa (esperado 0, la 08 sin_efecto),
+N30 excede + informativa (esperado −2000), N31 saldo a favor con informativa (10000, no 10500), A4 aviso anula + informativa,
+N32 «sin efecto» a mano sobre una NC 01 total; el segundo N18e pasa a N18g; ronda 2: +N27, N27b, N28, H27, A3, N18e, N18f; N5 mira también «a
 confirmar»: en la ronda 1 la mutación «NC sin efecto a stock» NO mordía N5 —el `nc` caía en «a confirmar» por costo raro y la
-prueba solo miraba vigentes—). **25 mutaciones, todas muerden** (`--mutar todas`). Ronda 2: informativa suma → N27/N28 ·
+prueba solo miraba vigentes—). **27 mutaciones, todas muerden** (`--mutar todas`). Ronda 3: informativa hereda el efecto (orden viejo del CASE) →
+N29/N30/N31/A4 · ignora el efecto a mano → N32 · informativa suma → N28/N29/N31/A4 (N27 sola ya no depende de la suma: la
+cubre «NC sin efecto a stock»). Ronda 2: informativa suma → N27/N28 ·
 informativa baja el esperado del cruce → N27b/N28 · del aviso → A3 · de la FE histórica → H27 · saldos al manager → N18e ·
 saldo en el cruce del manager → N18f · gastos salta siempre `_fe_notas` → N4g. Ronda 1: sin mismo emisor →
 N8 · consecutivo sin unicidad → N14 · sin espera → N6 · el monto no manda → N1/N10/N13/N14/N15 · sin «excede» → N11 · sin calce
@@ -111,6 +116,7 @@ Se corrió el cuerpo de `_fe_notas` como SELECT (con `fe_referencias` armada en 
 | Referencias de facturas que «sustituyen» a una factura nuestra (D9) | 0 |
 | `cash_movements` · `fe_pago_grupos` · `inv_movimientos` | 2776 · 0 · 4626 |
 | Ronda 2 (1-dic ~18:20 -06:00, solo lectura): notas informativas (08/11/17 v4.4; 02 v4.3) | 0 de v4.4 · 1 de v4.3 (02), **sin su factura cargada** → no cambia ningún número de arriba |
+| Ronda 3 (orden del CASE: informativa antes de anula/excede) | sin lectura nueva: con 0 informativas unidas en prod (fila de arriba), el cambio de orden no mueve ningún número de §4 |
 
 ## 5. Humo antes y después
 

@@ -7,6 +7,8 @@
 // 15-nov (validación del dueño): donde el módulo tiene una vista concreta para lo que se avisa, el link abre esa
 // vista directo (`?vista=…`). El parámetro nunca da permisos: cada módulo lo ignora si el rol no ve esa pestaña.
 
+import { STOCK_EN_PAUSA } from '../pantallasPausa'
+
 export type Tono = 'malo' | 'pendiente'
 
 export interface Pendiente {
@@ -126,12 +128,14 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
   }
 
   // ── Inventario ──
-  if (ok('inventario') && s.invOutStock > 0) {
+  // Compras P1 (2-dic): con «📊 Stock» en pausa, el Inicio no avisa «sin stock» ni «stock bajo»: llevarían a una
+  // pantalla en pausa y esos números no son ciertos hasta que exista el conteo (SPEC-bandeja-compras-ia §1.5).
+  if (!STOCK_EN_PAUSA && ok('inventario') && s.invOutStock > 0) {
     add({ id: 'sin-stock', modulo: 'inventario', path: '/inventario', tono: 'malo',
       texto: 'Reponer lo que se quedó sin stock',
       estado: `${s.invOutStock} sin stock` })
   }
-  if (ok('inventario') && s.invLowStock > 0) {
+  if (!STOCK_EN_PAUSA && ok('inventario') && s.invLowStock > 0) {
     add({ id: 'stock-bajo', modulo: 'inventario', path: '/inventario', tono: 'pendiente',
       texto: 'Pedir lo que tiene stock bajo',
       estado: `${s.invLowStock} stock bajo` })

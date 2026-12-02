@@ -7,6 +7,9 @@ import { render, screen, cleanup, waitFor, within, fireEvent } from '@testing-li
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 let role = 'owner'
+// Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
+// Con Stock en pausa (lo de hoy), lo cubre `shared/layout/pendientes.pausa.test.ts`.
+vi.mock('../shared/pantallasPausa', async (orig) => ({ ...(await orig<typeof import('../shared/pantallasPausa')>()), STOCK_EN_PAUSA: false }))
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: { id: 'p1', role, is_active: true, full_name: 'Persona Ficticia' },

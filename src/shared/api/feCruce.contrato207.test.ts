@@ -34,18 +34,25 @@ const cuerpo212 = (() => {
   return c.slice(i, c.indexOf('$function$;', i))
 })()
 
+// la 216 suma clave_ignorada, clave_parecida y cruce_exacta_auto (lo cuida feCruce.contrato216.test.ts)
+const cuerpo216 = (() => {
+  const c = fs.readFileSync(path.join(raiz, 'supabase/migrations/216_fe_cruce_reglas_exacta.sql'), 'utf8').replace(/--.*$/gm, '')
+  const i = c.indexOf('create or replace function public.fe_conciliacion(')
+  return c.slice(i, c.indexOf('$function$;', i))
+})()
+
 describe('mig 207 — forma de fe_conciliacion (la app la lee por nombre de campo)', () => {
   // los campos que lee parsearConciliacion: c.xxx (comprobante), d.xxx (recepción), r.xxx (raíz)
   const leidos = (pref: string) => [...new Set([...parser.matchAll(new RegExp(`\\b${pref}\\.([a-z_]+)`, 'g'))].map(m => m[1]))]
   it('cada campo del comprobante que lee la app sale de la base', () => {
     const campos = leidos('c')
     expect(campos.length).toBeGreaterThan(25)
-    for (const k of campos) expect(cuerpoConciliacion + cuerpo211 + cuerpo212, `falta '${k}'`).toContain(`'${k}', `)
+    for (const k of campos) expect(cuerpoConciliacion + cuerpo211 + cuerpo212 + cuerpo216, `falta '${k}'`).toContain(`'${k}', `)
   })
   it('cada campo de la recepción que lee la app sale de la base', () => {
     const campos = leidos('d')
     expect(campos.length).toBeGreaterThan(14)
-    for (const k of campos) expect(cuerpoConciliacion + cuerpo211 + cuerpo212, `falta '${k}'`).toContain(`'${k}', `)
+    for (const k of campos) expect(cuerpoConciliacion + cuerpo211 + cuerpo212 + cuerpo216, `falta '${k}'`).toContain(`'${k}', `)
   })
   it('raíz: hoy, rol, avisos_locales, comprobantes, recepciones', () => {
     for (const k of ['hoy', 'rol', 'avisos_locales', 'comprobantes', 'recepciones']) expect(cuerpoConciliacion).toContain(`'${k}', `)

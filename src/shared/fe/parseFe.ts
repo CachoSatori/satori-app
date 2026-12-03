@@ -14,7 +14,8 @@ import { camino, hijo, hijos, leerXml, raizDelPrefijo, textoDe, type NodoXml } f
 
 export type TipoFe = 'factura' | 'nota_credito' | 'nota_debito' | 'tiquete' | 'factura_compra' | 'otro'
 
-/** Raíz del XML → tipo. Lo que no está acá y trae `Clave` es «otro» (a revisar): p. ej. exportación o el R.E.P. de v4.4. */
+/** Raíz del XML → tipo. Lo que no está acá y trae `Clave` es «otro» (a revisar): p. ej. exportación o el R.E.P. de v4.4.
+ *  Salvo los mensajes (`RAICES_MENSAJE`, AUD-279), que son `no_comprobante`. */
 export const RAIZ_A_TIPO: Record<string, Exclude<TipoFe, 'otro'>> = {
   FacturaElectronica: 'factura',
   NotaCreditoElectronica: 'nota_credito',
@@ -133,6 +134,14 @@ export type ResultadoFe =
 
 export const RAIZ_RESPUESTA = 'MensajeHacienda'
 
+/**
+ * AUD-279: mensajes que traen `Clave` (la del comprobante al que responden, anexo v4.4 «III. Mensajes») pero NO son un
+ * comprobante. Antes entraban como «otro» y le tomaban la clave a la FE verdadera (si llegaban antes, la FE quedaba
+ * solo como versión; si llegaban después, pasaban una FE «ok» a «revisar»). Se clasifican como `no_comprobante` ANTES
+ * del camino de comprobante. `MensajeHacienda` tiene su propio camino (`parsearRespuesta`).
+ */
+export const RAICES_MENSAJE: ReadonlySet<string> = new Set(['MensajeReceptor'])
+
 const DECIMAL = /^-?\d{1,18}(\.\d{1,10})?$/
 const CLAVE = /^[0-9A-Za-z]{50}$/
 // ISO con o sin zona. Muchos emisores v4.4 mandan la hora local sin zona (prueba con XML reales, 25-nov): se toma como hora
@@ -194,6 +203,7 @@ export function parsearFe(xml: string): ResultadoFe {
   const raiz = l.raiz
 
   if (raiz.nombre === RAIZ_RESPUESTA) return parsearRespuesta(raiz, [])
+  if (RAICES_MENSAJE.has(raiz.nombre)) return { clase: 'no_comprobante', raiz: raiz.nombre, motivo: 'mensaje del receptor, no es comprobante' }
 
   const claveTxt = textoDe(raiz, 'Clave')
   const tipoConocido: Exclude<TipoFe, 'otro'> | undefined = RAIZ_A_TIPO[raiz.nombre]
@@ -285,6 +295,13 @@ export function parsearFe(xml: string): ResultadoFe {
     ref_razon: corto(textoDe(ref, 'Razon'), 300),
     referencias,
   }
+  // AUD-282: la clave contra el cuerpo. Cédula del emisor (pos. 10–21, rellenada con ceros a la izquierda) y consecutivo
+  // (22–41). Si no coinciden, a «revisar» (nunca se descarta). Si falta el dato del cuerpo, ya tiene su «falta …».
+  const sinCeros = (s: string) => s.replace(/^0+/, '')
+  if (comprobante.emisor_cedula != null && sinCeros(comprobante.emisor_cedula) !== sinCeros(pc.emisor))
+    motivos.push('la cédula del emisor de la clave no coincide con Emisor/Identificacion/Numero')
+  if (comprobante.consecutivo != null && comprobante.consecutivo !== pc.consecutivo)
+    motivos.push('el consecutivo de la clave no coincide con NumeroConsecutivo')
   if (comprobante.receptor_cedula == null) motivos.push('sin cédula del receptor')
   if ((tipo === 'nota_credito' || tipo === 'nota_debito') && !refClave) motivos.push('nota sin InformacionReferencia/Numero')
 

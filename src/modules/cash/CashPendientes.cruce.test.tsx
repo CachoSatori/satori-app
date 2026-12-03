@@ -28,7 +28,7 @@ const mov = (over: Partial<CashMovement>): CashMovement => ({
 const rec = (o: Partial<RecepcionCruce>): RecepcionCruce => ({
   document_id: 'd', indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1',
   cedula: null, numero: null, clave_fin: null, fecha: '2026-11-25', total: 1000, moneda: 'CRC', pago_estado: 'pendiente',
-  comprobante_id: null, estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, ...o,
+  comprobante_id: null, estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, exacta_de: null, ...o,
 })
 const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => ({
   clave_fin: null, consecutivo: null, tipo: 'factura', location_id: 'local-a', location_original: 'local-a', clase: 'normal',
@@ -45,7 +45,7 @@ const movs = [
   mov({ id: 'm3', description: 'Pago semanal', amount_crc: 25000, supplier_name: 'Proveedor de prueba 7', supplier_id: 'sup-7' }),
 ]
 const C: Conciliacion = {
-  hoy: '2026-11-28', rol: 'manager', avisos_locales: [],
+  hoy: '2026-11-28', rol: 'manager', avisos_locales: [], cruce_exacta_auto: false,
   comprobantes: [
     fe({ id: 'c2', supplier_id: 'sup-2', estado: 'montos_distintos', esperado: 25900, total_recepcion: 25000 }),
     fe({ id: 'c29', esperado: 10000, fecha_emision: '2026-11-18' }), fe({ id: 'c30', esperado: 15000, fecha_emision: '2026-11-20' }),

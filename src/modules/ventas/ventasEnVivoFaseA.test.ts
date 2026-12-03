@@ -194,13 +194,14 @@ describe('getSnapshotEnVivo · media tarde con mesas abiertas (A-02 + A-03)', ()
   })
   afterEach(() => { vi.useRealTimers() })
 
-  it('Cobrado, En curso y Abierto ≈ son tres cifras separadas', async () => {
+  it('venta oficial, caja abierta y Abierto ≈ viajan separados (Fase B: «Cobrado» = oficial + caja abierta)', async () => {
     const s = await getSnapshotEnVivo('santa-teresa')
     expect(s.fecha).toBe(HOY)
     expect(s.servicioEnCurso).toBe(true)
-    // Cobrado: solo la C. Ni la R ni el estimado de la mesa abierta.
+    // Oficial: solo la C. Ni la R ni el estimado de la mesa abierta.
     expect(getDayStats(s.dia).ventaNeta).toBe(10_000)
-    expect(s.provisional).toEqual({ monto: 7_000, tickets: 1 })
+    // La R de la jornada, cobrada con la caja abierta: aparte del día.
+    expect(s.cajaAbierta).toEqual({ monto: 7_000, cuentas: 1, huerfanas: { cuentas: 0, monto: 0 } })
     // La mesa con estimado aparece en «Abierto ≈»; la que no trae total, contada aparte.
     expect(s.abiertoEstimado).toEqual({ monto: 20_000, montoBruto: 24_600, mesasConTotal: 1, mesasSinTotal: 1, deJornadaAnterior: 0 })
   })
@@ -255,19 +256,18 @@ describe('Ronda 2 · la vara de hoy y el estimado en neto (dueño, 30-nov)', () 
     expect(netoDeEstimado(12_300, null)).toBeCloseTo(10_000)
   })
 
-  it('ronda 3: en servicio sin cierre o con mesas abiertas, sin %; después del cierre, sí', () => {
-    const base = { servicioEnCurso: true, cobrado: 40_000, mesasAbiertasJornada: 0, ultimoCierre: '2026-11-11T16:05:00-06:00' }
+  // Fase B reemplaza la regla de la ronda 3 (SPEC-pos-cuenta-al-pagarse §4 punto 3): el % ya no
+  // espera un cierre de caja ni que no queden mesas. Las pruebas nuevas, en `ventasEnVivoFaseB.test.ts`.
+  it('Fase B: en servicio, % con algo cobrado y la lectura al día; sin %, solo con la lectura vieja', () => {
+    const base = { servicioEnCurso: true, cobrado: 40_000, feedViejo: false }
     expect(estadoComparacion(base)).toBe('comparable')
-    expect(estadoComparacion({ ...base, mesasAbiertasJornada: 2 })).toBe('en-servicio')
-    expect(estadoComparacion({ ...base, ultimoCierre: null })).toBe('en-servicio')
-    expect(estadoComparacion({ ...base, feedViejo: true })).toBe('en-servicio')
-    expect(estadoComparacion({ ...base, servicioEnCurso: false, mesasAbiertasJornada: 2 })).toBe('comparable')
+    expect(estadoComparacion({ ...base, feedViejo: true })).toBe('feed-viejo')
+    expect(estadoComparacion({ ...base, servicioEnCurso: false, feedViejo: true })).toBe('comparable')
   })
 
   it('sin cobrado: sin % en cualquier estado (nunca −100 %)', () => {
     for (const servicioEnCurso of [true, false]) {
-      expect(estadoComparacion({ servicioEnCurso, cobrado: 0, mesasAbiertasJornada: 0, ultimoCierre: '2026-11-11T16:05:00-06:00' }))
-        .toBe('sin-ventas')
+      expect(estadoComparacion({ servicioEnCurso, cobrado: 0, feedViejo: false })).toBe('sin-ventas')
     }
   })
 
@@ -278,7 +278,7 @@ describe('Ronda 2 · la vara de hoy y el estimado en neto (dueño, 30-nov)', () 
     ])).toBe('2026-11-11T22:30:00-06:00')
   })
 
-  it('armarSnapshot corta las comparables a la hora del último cierre de caja, no a la de ahora', () => {
+  it('Fase B: armarSnapshot corta las comparables a la hora ACTUAL, no a la del último cierre de caja', () => {
     const comp = jornadasComparables(HOY)
     const s = armarSnapshot({
       local: 'santa-teresa', fecha: HOY,
@@ -287,9 +287,9 @@ describe('Ronda 2 · la vara de hoy y el estimado en neto (dueño, 30-nov)', () 
       comparables: comp.flatMap(f => [fila(f, '13:00', 30_000), fila(f, '15:20', 5_000), fila(f, '20:00', 90_000)]),
       ahora: new Date('2026-11-12T03:00:00Z'), enServicio: true,   // 21:00 CR
     })
-    expect(s.ultimoCierreCaja).toBe(`${HOY}T15:05:00-06:00`)
-    expect(s.historico.aLaHora).toBe('15:05')
-    expect(s.historico.mismoDiaSemanaPasada).toBe(30_000)      // no 35.000 (15:20) ni 125.000 (21:00)
+    expect(s.ultimoCierreCaja).toBe(`${HOY}T15:05:00-06:00`)   // informativo
+    expect(s.historico.aLaHora).toBe('21:00')
+    expect(s.historico.mismoDiaSemanaPasada).toBe(125_000)     // 13:00 + 15:20 + 20:00; no 30.000 (corte 15:05)
   })
 
   it('horaCRHHMM da la hora de Costa Rica', () => {
@@ -299,13 +299,12 @@ describe('Ronda 2 · la vara de hoy y el estimado en neto (dueño, 30-nov)', () 
   })
 })
 
-describe('avisoSinVentas (dueño, 30-nov)', () => {
-  it('en servicio: agente solo con el latido viejo; al día y sin cierre, «cierre pendiente»', () => {
-    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: true,  ultimoCierre: null })).toBe('agente')
-    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: false, ultimoCierre: null })).toBe('cierre-pendiente')
-    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: false, ultimoCierre: '2026-11-11T16:05:00-06:00' })).toBe('sin-ventas')
+describe('avisoSinVentas (Fase B)', () => {
+  it('en servicio: agente solo con el latido viejo; al día, «esperando cobros»', () => {
+    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: true })).toBe('agente')
+    expect(avisoSinVentas({ servicioEnCurso: true, feedViejo: false })).toBe('esperando-cobros')
   })
   it('jornada pasada: sin ventas, sin culpar al agente', () => {
-    expect(avisoSinVentas({ servicioEnCurso: false, feedViejo: true, ultimoCierre: null })).toBe('sin-ventas')
+    expect(avisoSinVentas({ servicioEnCurso: false, feedViejo: true })).toBe('sin-ventas')
   })
 })

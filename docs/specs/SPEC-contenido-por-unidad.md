@@ -305,6 +305,17 @@ Con los números de hoy: 112 filas de receta (48 con sugerencia) y 50 de insumos
 
 ## 5. Migración 219 (se describe; **no se escribe** en este PR)
 
+> **3-dic (pieza 3): se escribió como 222**, no 219: la 220 entró a prod antes y Branching (R16) rechaza una versión menor
+> que la última aplicada. Archivo `supabase/migrations/222_inv_contenido_por_unidad.sql`, pase
+> [PASE-222](../pases/PASE-222-contenido-por-unidad.md). Diferencias con esta tabla (decisiones de la pieza 3, para el dueño):
+> (1) `fe_lineas` no tiene `id`: la función es `inv_asociar_igual_registrar(p_linea, p_producto, p_aviso)` con
+> `p_linea = 'fe:<clave>:<n.º de línea>'` (como la manda la pieza 2, #450; es la misma llave que `inv_movimientos.origen_linea`),
+> y la bitácora guarda esa llave (`fe_linea`) y, resuelta, `fe_comprobante_id` + `fe_numero_linea` (FK compuesta a `fe_lineas`); (2) `inv_producto_contenido`
+> suma `p_lectura` opcional (lo que mostró la pantalla); (3) `inv_producto_crear` nueva lleva también `p_origen` y no tiene
+> valores por defecto (con defaults, PostgREST no distingue las dos firmas); (4) D6-bis como lo ajustó el dueño el 3-dic:
+> el manager completa con factura, nombre o «Otro…» (manual) y deshace lo que él cargó; botones habituales y «no va en
+> recetas», no; (5) base `ud` ⇒ contenido entero (restricción nueva).
+
 Número **219, reservado el 3-dic** en `migraciones-reservadas.json` y en la tabla de ESTADO (solo el registro, sin
 `.sql`). El contraste con G-025 ya está hecho (§9.1); falta solo la firma de la 219.
 

@@ -108,6 +108,7 @@ describe('mig 217 — permisos', () => {
     expect(nuevos.fe_emisor_gasto_deshacer).toContain("v_rol not in ('owner', 'contador')")
     expect(nuevos.fe_emisor_gasto_pasar_anterior).toContain("if p_aplicar and v_rol <> 'owner' then")
     expect(nuevos.fe_emisor_gasto_confirmar).toContain("c.tipo <> 'costo_ventas'")
+    expect(nuevos.fe_emisor_gasto_pasar_anterior).toContain('v_d63')   // ronda 2: D5 deja la división 63
   })
 })
 
@@ -126,6 +127,12 @@ describe('mig 217 — la app y la base', () => {
     expect(parsearPaseGasto({ resultado: 'vista', reglas: 2, productos_nombres: ['a', 1] }))
       .toMatchObject({ resultado: 'vista', reglas: 2, movimientos: 0, productos_nombres: ['a'] })
     expect(parsearPaseGasto({ resultado: 'otra' }).resultado).toBeNull()
+    expect(parsearPaseGasto({ resultado: 'vista', reglas_div63_quedan: 1, meses: 2, meses_lista: ['2026-10', '2026-11'],
+                              cuentas: [{ de: 'limpieza', a: 'mantenimiento', lineas: '2' }] }))
+      .toMatchObject({ reglas_div63_quedan: 1, meses: 2, meses_lista: ['2026-10', '2026-11'], lineas_misma_cuenta: 0,
+                       cuentas: [{ de: 'limpieza', a: 'mantenimiento', lineas: 2 }] })
+    // la vista la manda la base
+    for (const k of ['reglas_div63_quedan', 'cuentas', 'lineas_misma_cuenta', 'meses', 'meses_lista']) expect(nuevos.fe_emisor_gasto_pasar_anterior).toContain(`'${k}'`)
   })
   it('cada rpc y cada parámetro que llama la app (feGasto.ts) existen en la 217', () => {
     const api = leer('src/shared/api/feGasto.ts')

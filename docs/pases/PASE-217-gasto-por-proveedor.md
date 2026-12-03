@@ -16,7 +16,9 @@ batería y P2 en staging por la sesión de CC del dueño —regla 14—, verific
 - `fe_emisor_gasto_confirmar` / `fe_emisor_gasto_deshacer` (owner y contador; manager 42501). Cuenta de **gasto** (no
   `costo_ventas`). No crea reglas, artículos ni movimientos.
 - `fe_emisor_gasto_pasar_anterior(id, aplicar)` (D5): sin `aplicar`, solo dice qué tocaría (owner y contador); con
-  `aplicar = true`, **solo el owner**. `fe_emisor_gasto_pase_deshacer` (owner y contador) lo devuelve exacto.
+  `aplicar = true`, **solo el owner**. `fe_emisor_gasto_pase_deshacer` (owner y contador) lo devuelve exacto. Las reglas de
+  líneas de la división 63 no se tocan (quedarían «sin cuenta»); la vista las cuenta como «quedan como están» y dice qué
+  cuentas cambian (de → a, con líneas) y en cuántos meses (solo conteos).
 - Reemplaza `inv_cola` (214) y `fe_gastos_por_cuenta` (212), con guarda md5 sobre el cuerpo vivo. Precedencia de cada línea,
   en un solo lugar: producto → regla a cuenta → servicio del emisor (211) → **gasto del emisor (217)** → sin cuenta. La
   división 63 sigue una por una (como la 211).
@@ -34,14 +36,14 @@ dueño desde la pantalla (pieza 5) o por RPC con su usuario, con la vista previa
 - Sagrados sin cambios (tabla de ESTADO).
 
 ## 3. Pruebas
-- Batería `scripts/sql/217_pruebas.py` (Postgres 16 local armado hasta la 215 con preludios R38, ROLLBACK): **37/37**;
-  mutaciones **14/14** muerden (`--lista`). Contrato `src/shared/api/feGasto.contrato217.test.ts`.
+- Batería `scripts/sql/217_pruebas.py` (Postgres 16 local armado hasta la 215 con preludios R38, ROLLBACK): **42/42**;
+  mutaciones **19/19** muerden (ronda 2: las tres guardas del deshacer, la división 63 en D5 y la vista de cuentas y meses) (`--lista`). Contrato `src/shared/api/feGasto.contrato217.test.ts`.
 - Aceptación de la spec: **los 21 renglones salen con un toque** (caso 1a/1b) · **deshacer devuelve el estado exacto**
   (3d: `inv_cola` y `fe_gastos_por_cuenta` jsonb idénticos y tablas idénticas; 6f/6g: lo mismo con D5, incluida una compra
   «a confirmar») · sin doble conteo (1e, 2a, 6d: total y líneas de `fe_gastos_por_cuenta` iguales antes y después).
 - **P2** (`--medir`, semilla 1200 FE / 5200 líneas / 461 reglas / 2703 movimientos; 214/212 y 217 alternadas en 3 rondas).
-  Local (PG16): `inv_cola` 480 → 489 ms (×1,02) · un local 480 → 451 ms (×0,94) · `fe_gastos_por_cuenta` 400 días 220 →
-  218 ms (×0,99) · confirmar 8,7 ms · deshacer 0,8 ms · D5 vista 6,1 ms · aplicar 11,7 ms · deshacer el pase 16,4 ms.
+  Local (PG16, ronda 2): `inv_cola` 483 → 453 ms (×0,94) · un local 430 → 432 ms (×1,01) · `fe_gastos_por_cuenta` 400 días
+  224 → 219 ms (×0,98) · confirmar 8,8 ms · deshacer 0,7 ms · D5 vista 15,5 ms · aplicar 12,4 ms · deshacer el pase 15,6 ms.
   Metas (`METAS`): ×1,10 en las dos lecturas; 300 / 50 / 300 / 600 / 600 ms en las operaciones. **Staging: pendiente, la
   corre la sesión de CC del dueño** (prompt en el PR). El emisor de gasto de la semilla tiene 16 reglas; en prod el mayor
   tiene 129 (D5 aplicar crece lineal con reglas y compras: ver §4).

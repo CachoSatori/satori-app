@@ -61,7 +61,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # el contador aplica D5
     'contador_aplica_d5': ([("  if p_aplicar and v_rol <> 'owner' then", "  if p_aplicar and v_rol not in ('owner', 'contador') then")], {'6b'}),
     # la vista de D5 aplica igual (no es solo vista)
-    'vista_aplica': ([("  if not p_aplicar then\n    return jsonb_build_object('resultado', 'vista'", "  if false then\n    return jsonb_build_object('resultado', 'vista'")],
+    'vista_aplica': ([("  if not p_aplicar then\n    -- qué cambia en el P&L", "  if false then\n    -- qué cambia en el P&L")],
                      {'6a', '6c'}),
     # D5 no guarda el estado previo de las compras: deshacer las deja «vigente» (la «a confirmar» se pierde)
     'pase_sin_estado_previo': ([("       set estado = m ->> 'estado', motivo_estado = m ->> 'motivo_estado',", "       set estado = 'vigente', motivo_estado = 'volvio',")],
@@ -73,6 +73,24 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'revertir_pisa': ([("     where r.id = v_r and not r.vigente and r.reemplazado_en = g.en\n       and not exists (select 1 from public.inv_linea_producto o where o.vigente and o.location_id = r.location_id\n                         and o.proveedor = r.proveedor and o.llave = r.llave)\n       and not exists (select 1 from public.fe_linea_cuenta o where o.vigente and o.location_id = r.location_id\n                         and o.proveedor = r.proveedor and o.llave = r.llave);",
                         "     where r.id = v_r and not r.vigente and r.reemplazado_en = g.en;")],
                       {'6h'}),
+    # ronda 2 · guarda de la regla: deshacer pisa una llave reasociada a OTRO artículo
+    'revertir_pisa_producto': ([("     where r.id = v_r and not r.vigente and r.reemplazado_en = g.en\n       and not exists (select 1 from public.inv_linea_producto o where o.vigente and o.location_id = r.location_id\n                         and o.proveedor = r.proveedor and o.llave = r.llave)\n",
+                                 "     where r.id = v_r and not r.vigente and r.reemplazado_en = g.en\n")],
+                               {'6l', '6m', '6n'}),
+    # ronda 2 · guarda de la compra: vuelve aunque la línea ya tenga otra compra que cuenta
+    'revertir_compra_doble': ([("       and not exists (select 1 from public.inv_movimientos o where o.origen_linea = x.origen_linea and o.estado <> 'reemplazado');",
+                                "       and true;")],
+                              {'6l', '6m', '6n'}),
+    # ronda 2 · guarda del artículo: vuelve a activo aunque se haya tocado después del pase
+    'revertir_producto_tocado': ([("     where x.id = (p ->> 'id')::uuid and not x.activo and x.actualizado_en = g.en;",
+                                   "     where x.id = (p ->> 'id')::uuid and not x.activo;")],
+                                 {'6n'}),
+    # ronda 2 · D5 da de baja también la regla de la división 63
+    'd5_con_div63': ([("  select coalesce(array_agg(r.id order by r.id) filter (where not (r.llave in (select llave from l63)",
+                       "  select coalesce(array_agg(r.id order by r.id) filter (where true or not (r.llave in (select llave from l63)")],
+                     {'6j', '6k'}),
+    # ronda 2 · la vista no dice qué cuentas cambian
+    'vista_sin_cuentas': ([("    return v_camb || jsonb_build_object('resultado', 'vista',", "    return jsonb_build_object('resultado', 'vista',")], {'6j'}),
     # deshacer la decisión no deshace el pase (quedan reglas dadas de baja sin decisión)
     'deshacer_sin_pase': ([("  if v_pase is not null then\n    v_pr := public._fe_emisor_gasto_pase_revertir(v_pase, v_nota);\n  end if;", "")],
                           {'6g'}),

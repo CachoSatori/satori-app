@@ -350,7 +350,9 @@ grant execute on function public.fe_emisor_gasto_deshacer(uuid, text) to authent
 -- cambia qué cuenta como costo de inventario). Las reglas a artículo vigentes del emisor en el local dejan de usarse
 -- (sus líneas pasan a la cuenta de la decisión), sus compras que contaban salen del costo («reemplazado»,
 -- motivo gasto_emisor) y el artículo que queda sin regla vigente ni compra que cuente pasa a inactivo (no se borra).
--- Se deshace con fe_emisor_gasto_pase_deshacer o al deshacer la decisión.
+-- Las reglas de líneas de la división 63 (comidas y alojamiento) NO se tocan: quedarían «sin cuenta» (el gasto del emisor no
+-- las cubre, como en la 211); la vista las cuenta como «quedan como están». La vista dice además qué meses y qué cuentas
+-- del P&L cambian (conteos, sin montos). Se deshace con fe_emisor_gasto_pase_deshacer o al deshacer la decisión.
 create function public.fe_emisor_gasto_pasar_anterior(p_id uuid, p_aplicar boolean default false)
 returns jsonb
 language plpgsql
@@ -368,6 +370,8 @@ declare
   v_pinfo jsonb;
   v_crc   numeric;
   v_pase  uuid;
+  v_d63   uuid[];   -- reglas de la división 63: quedan como están
+  v_camb  jsonb;    -- qué cuentas y meses cambian
 begin
   if v_rol is null or v_rol not in ('owner', 'contador') then
     raise exception 'Lo ve el dueño o el contador' using errcode = '42501';
@@ -387,8 +391,20 @@ begin
   if exists (select 1 from public.fe_emisor_gasto_pase g where g.vigente and g.location_id = d.location_id and g.cedula = d.cedula) then
     raise exception 'Lo anterior de este proveedor ya se pasó a gasto (deshacelo primero)' using errcode = '22023';
   end if;
-  v_reg := array(select r.id from public.inv_linea_producto r
-                  where r.vigente and r.location_id = d.location_id and r.proveedor = d.cedula order by r.id);
+  -- llaves del emisor en el local con líneas de la división 63 (una pasada por sus líneas)
+  with l63 as (
+    select distinct public._inv_llave(l.codigo_comercial, l.cabys, l.detalle, public._inv_unidad(l.unidad, l.unidad_comercial)) as llave
+      from public.fe_comprobantes_pl c join public.fe_lineas l on l.comprobante_id = c.id
+     where c.location_id = d.location_id and c.emisor_cedula = d.cedula
+       and regexp_replace(coalesce(l.cabys, ''), '[ \t\r\n]', '', 'g') like '63%'
+  )
+  select coalesce(array_agg(r.id order by r.id) filter (where not (r.llave in (select llave from l63)
+                                                                    or regexp_replace(coalesce(r.cabys, ''), '[ \t\r\n]', '', 'g') like '63%')), '{}'),
+         coalesce(array_agg(r.id order by r.id) filter (where r.llave in (select llave from l63)
+                                                         or regexp_replace(coalesce(r.cabys, ''), '[ \t\r\n]', '', 'g') like '63%'), '{}')
+    into v_reg, v_d63
+    from public.inv_linea_producto r
+   where r.vigente and r.location_id = d.location_id and r.proveedor = d.cedula;
   -- compras que hoy cuentan (o esperan confirmación) por esas reglas
   select coalesce(jsonb_agg(jsonb_build_object('id', m.id, 'estado', m.estado, 'motivo_estado', m.motivo_estado,
                                                'estado_por', m.estado_por, 'estado_en', m.estado_en) order by m.id), '[]'::jsonb),
@@ -404,7 +420,26 @@ begin
                                         and not (o.origen = 'fe' and o.regla_id = any (v_reg)))
                     order by p.id);
   if not p_aplicar then
-    return jsonb_build_object('resultado', 'vista', 'id', p_id, 'reglas', cardinality(v_reg),
+    -- qué cambia en el P&L: líneas de esas reglas cuya cuenta (la del artículo) no es la de la decisión, por par de cuentas,
+    -- y en cuántos meses (de emisión, hora CR). Solo conteos
+    with lin as (
+      select p.cuenta_pl as de, to_char(c.fecha_emision at time zone 'America/Costa_Rica', 'YYYY-MM') as mes
+        from public.fe_comprobantes_pl c join public.fe_lineas l on l.comprobante_id = c.id
+        join public.inv_linea_producto r on r.id = any (v_reg) and r.location_id = c.location_id and r.proveedor = c.emisor_cedula
+             and r.llave = public._inv_llave(l.codigo_comercial, l.cabys, l.detalle, public._inv_unidad(l.unidad, l.unidad_comercial))
+        join public.inv_productos p on p.id = r.producto_id
+       where c.location_id = d.location_id and c.emisor_cedula = d.cedula
+    )
+    select jsonb_build_object(
+             'cuentas', coalesce((select jsonb_agg(jsonb_build_object('de', z.de, 'a', d.cuenta_pl, 'lineas', z.n) order by z.de)
+                                    from (select lin.de, count(*) as n from lin where lin.de is distinct from d.cuenta_pl group by lin.de) z), '[]'::jsonb),
+             'lineas_misma_cuenta', (select count(*) from lin where lin.de = d.cuenta_pl),
+             'meses', (select count(distinct lin.mes) from lin where lin.de is distinct from d.cuenta_pl and lin.mes is not null),
+             'meses_lista', coalesce((select jsonb_agg(distinct lin.mes order by lin.mes) from lin
+                                       where lin.de is distinct from d.cuenta_pl and lin.mes is not null), '[]'::jsonb))
+      into v_camb;
+    return v_camb || jsonb_build_object('resultado', 'vista', 'id', p_id, 'reglas', cardinality(v_reg),
+                              'reglas_div63_quedan', cardinality(v_d63),
                               'movimientos', jsonb_array_length(v_movs), 'costo_crc', round(v_crc, 2),
                               'productos', cardinality(v_prods),
                               'productos_nombres', coalesce((select jsonb_agg(p.nombre order by lower(p.nombre))

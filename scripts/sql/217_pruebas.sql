@@ -359,6 +359,61 @@ select pg_temp.ok('6i el pase guarda quién y cuándo; deshacerlo otra vez → �
         pg_temp.js(pg_temp.ver(c.owner_id, format('select public.fe_emisor_gasto_confirmar(%L, %L, %L)::text', 'prueba-217a', pg_temp.ced(3), 'mantenimiento'))) ->> 'id'))) ->> 'resultado' = 'pasado'
   ) from _c217 c;
 
+-- 6j–6m · emisor 4 (aparte, para no mover los conteos de arriba): D5 deja la división 63, la vista dice cuentas y meses,
+-- y las tres guardas del deshacer (regla reasociada a otro artículo · otra compra que cuenta en la línea · artículo tocado después)
+insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol)
+select 'prueba-217a', 'Producto de prueba 217 ' || n, 'ud', 'general', 'insumos', 'limpieza', c.owner_id, 'owner'
+  from _c217 c, unnest(array['cuatro a', 'cuatro b', 'cuatro c', 'cuatro d']) n;
+insert into _id217 select 'p4' || right(p.nombre, 1), p.id from public.inv_productos p
+ where p.location_id = 'prueba-217a' and p.nombre like 'Producto de prueba 217 cuatro _';
+select pg_temp.fe('q1', 70, 4, 'prueba-217a', pg_temp.tt(-30));  select pg_temp.lin('q1', 1, 'L4A');
+select pg_temp.fe('q2', 71, 4, 'prueba-217a', pg_temp.tt(2));    select pg_temp.lin('q2', 1, 'L4B');  select pg_temp.lin('q2', 2, 'L4D', '6331000000000');
+insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor, creado_por, creado_rol)
+select 'prueba-217a', pg_temp.ced(4), public._inv_llave(cod, cab, 'x', 'unid'), cod, cab, null, 'unid', pg_temp.id(p), 1, c.owner_id, 'owner'
+  from _c217 c, (values ('L4A', '2300000000000', 'p4a'), ('L4B', '2300000000000', 'p4b'), ('L4D', '6331000000000', 'p4d')) v(cod, cab, p);
+select pg_temp.ver(owner_id, 'select public.inv_compras_sincronizar(''prueba-217a'')::text') from _c217;
+select pg_temp.g('c10', owner_id, format('select public.fe_emisor_gasto_confirmar(%L, %L, %L)::text', 'prueba-217a', pg_temp.ced(4), 'mantenimiento')) from _c217;
+select pg_temp.g('v10', owner_id, format('select public.fe_emisor_gasto_pasar_anterior(%L)::text', pg_temp.j('c10') ->> 'id')) from _c217;
+select pg_temp.ok('6j vista: la regla de la división 63 queda como está; cambian limpieza → mantenimiento en 2 líneas y 2 meses (sin montos nuevos)',
+  pg_temp.j('v10') @> '{"resultado": "vista", "reglas": 2, "reglas_div63_quedan": 1, "movimientos": 2, "productos": 2, "lineas_misma_cuenta": 0, "meses": 2}'
+  and pg_temp.j('v10') -> 'cuentas' = '[{"de": "limpieza", "a": "mantenimiento", "lineas": 2}]'::jsonb
+  and jsonb_array_length(pg_temp.j('v10') -> 'meses_lista') = 2, pg_temp.j('v10')::text);
+select pg_temp.g('p10', owner_id, format('select public.fe_emisor_gasto_pasar_anterior(%L, true)::text', pg_temp.j('c10') ->> 'id')) from _c217;
+select pg_temp.ok('6k aplicar no da de baja la regla de la división 63 (su línea sigue con artículo, no «sin cuenta»)',
+  pg_temp.j('p10') @> '{"resultado": "pasado", "reglas": 2}'
+  and exists (select 1 from public.inv_linea_producto r where r.vigente and r.proveedor = pg_temp.ced(4) and r.codigo_comercial = 'L4D')
+  and (select activo from public.inv_productos where id = pg_temp.id('p4d')), pg_temp.j('p10')::text);
+-- en el medio: (A) L4A se reasocia a OTRO artículo · (B) aparece otra compra que cuenta en la línea de L4B · (C) el artículo b se toca después
+select pg_temp.ver(owner_id, format('select public.inv_linea_resolver(%L, %L, %L, %L, %L, %L, %L, %L, 1)::text',
+                                    'prueba-217a', pg_temp.ced(4), 'L4A', '2300000000000', 'x', 'unid', 'producto', pg_temp.id('p4c'))) from _c217;
+insert into public.inv_movimientos (location_id, tipo, producto_id, cantidad, costo_unitario, impuesto_unitario, moneda, tipo_cambio, fecha,
+                                    proveedor, proveedor_nombre, origen, origen_linea, idem_key, fe_comprobante_id, fe_numero_linea, regla_id,
+                                    factor_usado, cantidad_original, unidad_original, estado, motivo_estado)
+select location_id, tipo, producto_id, cantidad, costo_unitario, impuesto_unitario, moneda, tipo_cambio, fecha, proveedor, proveedor_nombre,
+       origen, origen_linea, idem_key || ':otra', fe_comprobante_id, fe_numero_linea, null, factor_usado, cantidad_original, unidad_original,
+       'vigente', 'prueba 217: otra compra'
+  from public.inv_movimientos m where m.fe_comprobante_id = pg_temp.id('q2') and m.fe_numero_linea = 1 and m.motivo_estado = 'gasto_emisor';
+update public.inv_productos set actualizado_en = actualizado_en + interval '1 minute' where id = pg_temp.id('p4b');
+select pg_temp.g('u10', owner_id, format('select public.fe_emisor_gasto_pase_deshacer(%L, %L)::text', pg_temp.j('p10') ->> 'pase', 'guardas del deshacer')) from _c217;
+select pg_temp.ok('6l guarda de la regla: L4A reasociada a otro artículo no se pisa (queda, y se dice); la nueva sigue',
+  pg_temp.j('u10') ->> 'resultado' = 'deshecho'
+  and pg_temp.j('u10') -> 'quedaron' @> jsonb_build_array(jsonb_build_object('regla',
+        (select r.id from public.inv_linea_producto r where r.proveedor = pg_temp.ced(4) and r.codigo_comercial = 'L4A' and r.producto_id = pg_temp.id('p4a'))))
+  and exists (select 1 from public.inv_linea_producto r where r.vigente and r.proveedor = pg_temp.ced(4) and r.codigo_comercial = 'L4A' and r.producto_id = pg_temp.id('p4c'))
+  and exists (select 1 from public.inv_linea_producto r where r.vigente and r.proveedor = pg_temp.ced(4) and r.codigo_comercial = 'L4B'),
+  pg_temp.j('u10')::text);
+select pg_temp.ok('6m guarda de la compra: con otra compra que cuenta en la línea, la vieja queda «reemplazada» (y se dice); nunca dos a la vez',
+  pg_temp.j('u10') ->> 'resultado' = 'deshecho' and (pg_temp.j('u10') ->> 'movimientos')::int = 0
+  and (select count(*) from public.inv_movimientos m where m.fe_comprobante_id = pg_temp.id('q2') and m.fe_numero_linea = 1 and m.estado <> 'reemplazado') = 1
+  and pg_temp.j('u10') -> 'quedaron' @> jsonb_build_array(jsonb_build_object('movimiento',
+        (select m.id::text from public.inv_movimientos m where m.fe_comprobante_id = pg_temp.id('q2') and m.fe_numero_linea = 1 and m.motivo_estado = 'gasto_emisor'))),
+  pg_temp.j('u10')::text);
+select pg_temp.ok('6n guarda del artículo: el que se tocó después del pase queda como está (y se dice); el otro vuelve a activo',
+  pg_temp.j('u10') ->> 'resultado' = 'deshecho' and (pg_temp.j('u10') ->> 'productos')::int = 1
+  and pg_temp.j('u10') -> 'quedaron' @> jsonb_build_array(jsonb_build_object('producto', pg_temp.id('p4b')::text))
+  and (select not activo from public.inv_productos where id = pg_temp.id('p4b'))
+  and (select activo from public.inv_productos where id = pg_temp.id('p4a')), pg_temp.j('u10')::text);
+
 -- 90 · vuelta atrás: frena con un pase vigente; sin pase, deja los cuerpos de la 214/212 y conserva las tablas
 do $g90$
 begin

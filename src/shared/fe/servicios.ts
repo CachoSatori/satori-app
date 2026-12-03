@@ -193,6 +193,13 @@ export interface PaseGasto {
   costo_crc: number
   productos: number
   productos_nombres: string[]
+  /** reglas de la división 63: quedan como están (no se pasan a gasto) */
+  reglas_div63_quedan: number
+  /** cuentas del P&L que cambian (de la del artículo a la de la decisión), con cuántas líneas; solo conteos */
+  cuentas: { de: string | null; a: string | null; lineas: number }[]
+  lineas_misma_cuenta: number
+  meses: number
+  meses_lista: string[]
 }
 
 export function parsearConfirmarGasto(raw: unknown): ConfirmarGasto {
@@ -217,5 +224,8 @@ export function parsearPaseGasto(raw: unknown): PaseGasto {
     id: txt(r.id), pase: txt(r.pase),
     reglas: num(r.reglas) ?? 0, movimientos: num(r.movimientos) ?? 0, costo_crc: num(r.costo_crc) ?? 0,
     productos: num(r.productos) ?? 0, productos_nombres: textos(r.productos_nombres),
+    reglas_div63_quedan: num(r.reglas_div63_quedan) ?? 0,
+    cuentas: arr(r.cuentas).map(x => { const c = obj(x); return { de: txt(c.de), a: txt(c.a), lineas: num(c.lineas) ?? 0 } }),
+    lineas_misma_cuenta: num(r.lineas_misma_cuenta) ?? 0, meses: num(r.meses) ?? 0, meses_lista: textos(r.meses_lista),
   }
 }

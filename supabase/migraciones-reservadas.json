@@ -764,6 +764,12 @@
       "bloque": "operacion2",
       "rama": "claude/spec-contenido-por-unidad",
       "destino": "Reservada (3-dic, firma de diseño del dueño sobre D1 de SPEC-contenido-por-unidad): unidad base y contenido por unidad en inv_productos, bitácora, inv_costos con costo por unidad base. Solo el registro: sin .sql. El nombre y la rama los confirma el PR de la pieza 3; la firma de la 219 espera el contraste con G-025."
+    },
+    "221": {
+      "nombre": "club_descuento_pos",
+      "bloque": "operacion2",
+      "rama": "claude/excepciones-descuento-cuenta",
+      "destino": "Club → Excepciones, DESCUENTO_SIN_RESPALDO (decisión del dueño 3-dic): el descuento del PoS (pos_ndf_tickets.descuento_crc) es la fuente; la moda por línea solo reparte y clasifica (descuento a la cuenta); el reporte de descuentos suma el del PoS. La 220 puede usarla otro PR en curso. PR en borrador, SIN FIRMA."
     }
   }
 }

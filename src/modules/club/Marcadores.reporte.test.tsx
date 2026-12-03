@@ -18,13 +18,13 @@ vi.mock('../../shared/api/club', async orig => ({
 import Marcadores from './Marcadores'
 
 describe('Marcadores · reporte de descuentos (184)', () => {
-  it('el encabezado dice «Descuento sin respaldo: todas las líneas» y la columna del monto también', async () => {
+  it('el encabezado dice «Descuento sin respaldo: el registrado en el PoS» y la columna del monto también (221)', async () => {
     render(<Marcadores />)
     await screen.findByText('Ficticio 20')
     const t = document.body.textContent ?? ''
-    expect(t).toContain('Descuento sin respaldo: todas las líneas.')
-    expect(t).toContain('Una factura con líneas de dos tipos cuenta en los dos.')
-    expect(screen.getByText('Monto (todas las líneas)', { selector: 'th' })).toBeTruthy()
+    expect(t).toContain('Descuento sin respaldo: el registrado en el PoS.')
+    expect(t).toContain('Un descuento a la cuenta va entero al tipo de su porcentaje')
+    expect(screen.getByText('Monto (PoS)', { selector: 'th' })).toBeTruthy()
     expect(t).toContain('₡1.100')
   })
 })

@@ -12,6 +12,9 @@
 --   B · una compra que de verdad se aleja ×10 de la anterior (regla vigente): sigue «a confirmar» (la guarda sigue mordiendo).
 --   C · la referencia es una factura que sus notas anulan en la misma corrida (anulada_nc): antes frena, después no.
 --   D · la referencia es un comprobante que salió del P&L (Hacienda lo rechazó: «fuera» al final): antes frena, después no.
+--   E · la referencia es un comprobante que se reclasificó a OTRO local (sigue en el P&L, pero de otro local): ídem.
+-- Ronda 2 (verificador): E (multi-local), NC que no es referencia, desempates fijos, guarda md5 de inv_foto_confirmar y
+-- inv_foto_confirmar de punta a punta (recibo sin FE de la Bandeja).
 begin;
 -- @@preludio@@
 set local check_function_bodies = off;
@@ -36,12 +39,14 @@ create temp sequence _s218_a_vig minvalue 0 start 0;
 create temp sequence _s218_b_conf minvalue 0 start 0;
 create temp sequence _s218_c_conf minvalue 0 start 0;
 create temp sequence _s218_d_conf minvalue 0 start 0;
+create temp sequence _s218_e_conf minvalue 0 start 0;
 
 create temp table _c218 on commit drop as
 select '00000000-0000-4000-8218-0000000000b1'::uuid as owner_id,
        '00000000-0000-4000-8218-0000000000a1'::uuid as mgr;
 grant select on _c218 to public;
-insert into public.locations (id, name, is_active) values ('prueba-218a', 'Local de prueba 218a', false) on conflict (id) do nothing;
+insert into public.locations (id, name, is_active) values ('prueba-218a', 'Local de prueba 218a', false),
+  ('prueba-218b', 'Local de prueba 218b', false) on conflict (id) do nothing;
 insert into auth.users (id, raw_user_meta_data) select x, '{"full_name":"Ficticio 218"}'::jsonb from _c218 c, unnest(array[c.owner_id, c.mgr]) x;
 update public.profiles p set role = 'owner'::public.user_role, is_active = true from _c218 c where p.id = c.owner_id;
 update public.profiles p set role = 'manager'::public.user_role, is_active = true from _c218 c where p.id = c.mgr;
@@ -122,6 +127,35 @@ $$ select count(*) from public.inv_movimientos m where m.producto_id = pg_temp.i
 create function pg_temp.ref_vieja(p uuid) returns numeric language sql as
 $$ select m.costo_crc from public.inv_movimientos m where m.producto_id = p and m.tipo = 'compra' and m.estado = 'vigente'
     order by m.fecha desc, m.creado_en desc, m.id desc limit 1 $$;
+-- recepción de la Bandeja «procesado» enlazada a un pago de un proveedor que NO emite FE (recibo sin FE), con un ítem
+create function pg_temp.recibo(k text, n integer, total numeric) returns uuid language plpgsql as $$
+declare v_mov uuid; i uuid;
+begin
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id)
+  select c.owner_id, 'egreso_mercaderia', total, 'Prueba 218 ' || k, 'pendiente', 'prueba-218a', pg_temp.id('sup') from _c218 c
+  returning id into v_mov;
+  insert into public.documents (image_path, sha256, tipo, raw_json, estado, linked_movement_id, created_at)
+  values ('prueba-218/' || n || '.jpg', md5('foto-218-' || n), 'factura',
+          jsonb_build_object('tipo', 'factura', 'proveedor', 'Proveedor de prueba 218 foto', 'moneda', 'CRC', 'total', total,
+                             'items', jsonb_build_array(jsonb_build_object('descripcion', 'Insumo de foto 218', 'cantidad', 1,
+                                                                           'precio_unitario', total, 'total', total))),
+          'procesado', v_mov, now() - interval '2 days')
+  returning id into i;
+  insert into _id218 values (k, i) on conflict on constraint _id218_pkey do update set id = excluded.id;
+  return i;
+end $$;
+create function pg_temp.foto_confirmar(doc text, prod text, costo numeric) returns text language sql as
+$$ select pg_temp.ver((select owner_id from _c218), format('select public.inv_foto_confirmar(%L, 0, 0, ''producto'', %L, 1, 1, %s, null, null)::text',
+                                                            pg_temp.id(doc), pg_temp.id(prod), costo)) $$;
+-- compra vigente de foto puesta a mano (sin documento) con fecha, creado_en e id fijos: para los desempates
+create function pg_temp.mfoto(prod text, k text, costo numeric, fecha date, creado timestamptz, id uuid default gen_random_uuid(),
+                              tipo text default 'compra') returns void language sql as $$
+  insert into public.inv_movimientos (id, location_id, tipo, producto_id, cantidad, costo_unitario, moneda, tipo_cambio, fecha, proveedor,
+                                      origen, origen_linea, idem_key, factor_usado, cantidad_original, estado, creado_en)
+  values (id, 'prueba-218a', tipo, pg_temp.id(prod), case when tipo = 'nc' then -1 else 1 end, costo, 'CRC', 1, fecha, pg_temp.ced(9),
+          'foto', 'foto:prueba-218:' || k, 'foto:prueba-218:' || k, 1, 1, 'vigente', creado)
+$$;
+create function pg_temp.js(t text) returns jsonb language sql immutable as $$ select case when t like '{%' then t::jsonb end $$;
 create function pg_temp.ok(caso text, cond boolean, detalle text default null) returns void language sql as
 $$ insert into _r218 (caso, ok, detalle) values (caso, coalesce(cond, false), detalle) $$;
 
@@ -154,6 +188,11 @@ begin
   perform pg_temp.regla(4, 'pd', 1);
   perform pg_temp.fe('fd2', 32, 4, pg_temp.tt(5), 10000);
   perform pg_temp.lin('fd2', 1, 10000);
+  -- E · primero solo el comprobante nuevo de 10 000 (local a)
+  perform pg_temp.prod('pg');
+  perform pg_temp.regla(8, 'pg', 1);
+  perform pg_temp.fe('fg2', 52, 8, pg_temp.tt(5), 10000);
+  perform pg_temp.lin('fg2', 1, 10000);
   v_r := pg_temp.sync();
   if v_r not like '{%' then raise exception 'escenario: primera sincronización: %', v_r; end if;
 
@@ -173,6 +212,11 @@ begin
   insert into public.fe_respuestas (clave, mensaje, fuente, huella) values (pg_temp.clave(32), 'rechazado', 'prueba-218', md5('r218') || md5('r218b'));
   perform pg_temp.fe('fd1', 31, 4, pg_temp.tt(1), 1000);
   perform pg_temp.lin('fd1', 1, 1000);
+  -- E · el de 10 000 se reclasifica al local b (sigue en el P&L, de OTRO local) y llega uno MÁS VIEJO de 1000 al local a
+  insert into public.fe_clasificaciones (comprobante_id, clase, location_origen, location_destino, nota, por, rol)
+  select pg_temp.id('fg2'), 'otro_local', 'prueba-218a', 'prueba-218b', 'Prueba 218', c.owner_id, 'owner' from _c218 c;
+  perform pg_temp.fe('fg1', 51, 8, pg_temp.tt(1), 1000);
+  perform pg_temp.lin('fg1', 1, 1000);
   v_r := pg_temp.sync();
   if v_r not like '{%' then raise exception 'escenario: segunda sincronización: %', v_r; end if;
 end $$;
@@ -183,11 +227,14 @@ savepoint antes218;
 select pg_temp.escenario();
 select setval('_s218_a_conf', pg_temp.nconf('pa'), true), setval('_s218_b_conf', pg_temp.nconf('pb'), true),
        setval('_s218_c_conf', pg_temp.nconf('pc'), true), setval('_s218_d_conf', pg_temp.nconf('pd'), true),
+       setval('_s218_e_conf', pg_temp.nconf('pg'), true),
        setval('_s218_a_vig', (select count(*) from public.inv_movimientos m where m.producto_id = pg_temp.id('pa') and m.estado = 'vigente'), true);
 rollback to savepoint antes218;
-select pg_temp.ok('00 antes de la 218 el escenario reproduce el 2-dic: A 3 de 4 frenadas, C y D frenadas, B frenada',
-       currval('_s218_a_conf') = 3 and currval('_s218_c_conf') = 1 and currval('_s218_d_conf') = 1 and currval('_s218_b_conf') = 1,
-       format('A %s · B %s · C %s · D %s', currval('_s218_a_conf'), currval('_s218_b_conf'), currval('_s218_c_conf'), currval('_s218_d_conf')));
+select pg_temp.ok('00 antes de la 218 el escenario reproduce el 2-dic: A 3 de 4 frenadas, C, D y E frenadas, B frenada',
+       currval('_s218_a_conf') = 3 and currval('_s218_c_conf') = 1 and currval('_s218_d_conf') = 1 and currval('_s218_b_conf') = 1
+       and currval('_s218_e_conf') = 1,
+       format('A %s · B %s · C %s · D %s · E %s', currval('_s218_a_conf'), currval('_s218_b_conf'), currval('_s218_c_conf'),
+              currval('_s218_d_conf'), currval('_s218_e_conf')));
 
 -- ── la 218 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@218@@
@@ -207,6 +254,9 @@ select pg_temp.ok('3 C: la factura anulada por su nota no es referencia: la viej
        pg_temp.est('fc1') = 'vigente:-' and pg_temp.est('fc2') = 'reemplazado:anulada_nc', pg_temp.est('fc1') || ' / ' || pg_temp.est('fc2'));
 select pg_temp.ok('4 D: el comprobante rechazado no es referencia: el de 1000 entra vigente; el rechazado sale («fuera»)',
        pg_temp.est('fd1') = 'vigente:-' and pg_temp.est('fd2') = 'reemplazado:fuera', pg_temp.est('fd1') || ' / ' || pg_temp.est('fd2'));
+
+select pg_temp.ok('4b E: el comprobante reclasificado a OTRO local no es referencia: el de 1000 entra vigente; el otro sale («fuera»)',
+       pg_temp.est('fg1') = 'vigente:-' and pg_temp.est('fg2') = 'reemplazado:fuera', pg_temp.est('fg1') || ' / ' || pg_temp.est('fg2'));
 
 -- 5 · la función de referencia, directo
 do $c5$
@@ -232,6 +282,24 @@ begin
   values ('prueba-218a', 'compra', v_f, 1, 500, 'CRC', 1, pg_temp.d(3), pg_temp.ced(6), 'foto', 'foto:prueba-218:0:0', 'foto:prueba-218:0:0',
           1, 1, 'vigente');
   perform pg_temp.ok('5d una compra de foto vigente es referencia (no cambia)', public._inv_costo_referencia(v_f) = 500);
+  -- una NC vigente MÁS NUEVA del mismo artículo no es referencia (solo compras)
+  perform pg_temp.mfoto('pf', 'nc1', 9999, pg_temp.d(1), now(), tipo => 'nc');
+  perform pg_temp.ok('5e una NC vigente más nueva no es referencia (solo tipo compra)', public._inv_costo_referencia(v_f) = 500,
+          public._inv_costo_referencia(v_f)::text);
+  -- desempates: misma fecha → la de creado_en más nuevo; misma fecha y creado_en → el id mayor
+  perform pg_temp.prod('pt');
+  perform pg_temp.mfoto('pt', 't1', 700, pg_temp.d(3), now() - interval '1 hour');
+  perform pg_temp.mfoto('pt', 't2', 800, pg_temp.d(3), now() - interval '2 hours');
+  perform pg_temp.mfoto('pt', 't0', 900, pg_temp.d(4), now());
+  perform pg_temp.ok('5f empate de fecha: gana el creado_en más nuevo (no la fecha más vieja ni el creado más viejo)',
+          public._inv_costo_referencia(pg_temp.id('pt')) = 700 and pg_temp.ref_vieja(pg_temp.id('pt')) = 700,
+          public._inv_costo_referencia(pg_temp.id('pt'))::text);
+  perform pg_temp.prod('pu');
+  perform pg_temp.mfoto('pu', 'u1', 300, pg_temp.d(3), timestamptz '2026-01-01 10:00-06', '00000000-0000-4000-8218-0000000000f1');
+  perform pg_temp.mfoto('pu', 'u2', 400, pg_temp.d(3), timestamptz '2026-01-01 10:00-06', '00000000-0000-4000-8218-0000000000f2');
+  perform pg_temp.ok('5g empate de fecha y creado_en: gana el id mayor (= consulta de siempre)',
+          public._inv_costo_referencia(pg_temp.id('pu')) = 400 and pg_temp.ref_vieja(pg_temp.id('pu')) = 400,
+          public._inv_costo_referencia(pg_temp.id('pu'))::text);
 end
 $c5$;
 select pg_temp.ok('6 en régimen (después de sincronizar) la referencia nueva = la vieja en todos los artículos del local (salvo 5c)',
@@ -243,6 +311,31 @@ select pg_temp.ok('6 en régimen (después de sincronizar) la referencia nueva =
 select pg_temp.ok('7 _inv_costo_referencia: ni authenticated (manager) ni anon la ejecutan',
        pg_temp.ver((select mgr from _c218), format('select public._inv_costo_referencia(%L)::text', pg_temp.id('pa'))) like 'ERR 42501%'
        and pg_temp.anon(format('select public._inv_costo_referencia(%L)::text', pg_temp.id('pa'))) = 'ERR 42501');
+-- 8b/8c · inv_foto_confirmar de punta a punta (recibo sin FE de la Bandeja)
+insert into public.suppliers (name) values ('Proveedor de prueba 218 foto');
+insert into _id218 select 'sup', s.id from public.suppliers s where s.name = 'Proveedor de prueba 218 foto';
+insert into public.proveedor_compras_config (supplier_id, location_id, emite_fe) select pg_temp.id('sup'), 'prueba-218a', false;
+do $c8$
+declare v_r text;
+begin
+  -- ph: una compra de FE de 10 000 cuya regla se dio de baja sin sincronizar (referencia vieja)
+  perform pg_temp.prod('ph');
+  perform pg_temp.regla(7, 'ph', 1);
+  perform pg_temp.fe('fh1', 71, 7, pg_temp.tt(3), 10000);
+  perform pg_temp.lin('fh1', 1, 10000);
+  perform pg_temp.sync();
+  update public.inv_linea_producto set vigente = false, reemplazado_en = now() where location_id = 'prueba-218a' and proveedor = pg_temp.ced(7) and vigente;
+  perform pg_temp.recibo('dh1', 801, 1000);
+  v_r := pg_temp.foto_confirmar('dh1', 'ph', 1000);
+  perform pg_temp.ok('8b foto de punta a punta: la compra de 1000 entra vigente (la de 10 000 con la regla dada de baja no es referencia)',
+          pg_temp.js(v_r) ->> 'estado' = 'vigente', v_r);
+  -- pb: la última compra que cuenta es de 1000 (regla vigente): una foto de 20 000 sigue frenada
+  perform pg_temp.recibo('dh2', 802, 20000);
+  v_r := pg_temp.foto_confirmar('dh2', 'pb', 20000);
+  perform pg_temp.ok('8c foto de punta a punta: una compra que de verdad se aleja ×20 queda «a confirmar»',
+          pg_temp.js(v_r) ->> 'estado' = 'a_confirmar', v_r);
+end
+$c8$;
 select pg_temp.ok('8 los cuerpos nuevos: sincronizar y foto llaman a la referencia nueva y no traen la consulta vieja',
        (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_compras_sincronizar(text)'::regprocedure) = '@@md5_sync@@'
        and (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
@@ -295,6 +388,20 @@ begin
   end;
 end
 $g93$;
+do $g93b$
+begin
+  begin
+    -- (acá la 218 ya no está: la sacó el 91; el 93 se deshizo solo)
+    execute replace(pg_get_functiondef('public.inv_foto_confirmar(uuid,integer,integer,text,uuid,numeric,numeric,numeric,text,numeric)'::regprocedure),
+                    'v_prov text;', 'v_prov text; -- otra versión');
+    execute @@218_texto@@;
+    insert into _r218 (caso, ok, detalle) values ('93b la guarda md5 frena si inv_foto_confirmar viva es otra versión', false, 'corrió igual');
+  exception when others then
+    insert into _r218 (caso, ok, detalle) values ('93b la guarda md5 frena si inv_foto_confirmar viva es otra versión',
+                                                  sqlerrm like '218: public.inv_foto_confirmar no es la de la 209%', sqlerrm);
+  end;
+end
+$g93b$;
 do $g94$
 begin
   execute @@218_texto@@;

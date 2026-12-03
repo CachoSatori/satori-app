@@ -59,6 +59,25 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # la función queda ejecutable por authenticated
     'ref_abierta': ([("revoke all on function public._inv_costo_referencia(uuid, jsonb) from public, anon, authenticated;\n",
                       "grant execute on function public._inv_costo_referencia(uuid, jsonb) to authenticated;\n")], {'7'}),
+    # ronda 2 · el chequeo del P&L no mira el local (comprobante reclasificado a otro local)
+    'pl_sin_local': ([("                           where c.id = m.fe_comprobante_id and c.location_id = m.location_id)))\n",
+                       "                           where c.id = m.fe_comprobante_id)))\n")], {'4b'}),
+    # ronda 2 · la referencia toma también las NC
+    'ref_sin_tipo': ([("   where m.producto_id = p_producto and m.tipo = 'compra' and m.estado = 'vigente'\n",
+                       "   where m.producto_id = p_producto and m.estado = 'vigente'\n")], {'5e'}),
+    # ronda 2 · desempate invertido (creado_en, después id)
+    'desempate_creado_invertido': ([("   order by m.fecha desc, m.creado_en desc, m.id desc\n", "   order by m.fecha desc, m.creado_en asc, m.id desc\n")],
+                                   {'5f'}),
+    'desempate_id_invertido': ([("   order by m.fecha desc, m.creado_en desc, m.id desc\n", "   order by m.fecha desc, m.creado_en desc, m.id asc\n")],
+                               {'5g'}),
+    # ronda 2 · inv_foto_confirmar sigue con la consulta vieja
+    'foto_consulta_vieja': ([("  v_ult := public._inv_costo_referencia(p_producto, '{}'::jsonb);   -- 218: la misma referencia que inv_compras_sincronizar\n",
+                              "  select m.costo_crc into v_ult from public.inv_movimientos m\n"
+                              "   where m.producto_id = p_producto and m.tipo = 'compra' and m.estado = 'vigente'\n"
+                              "   order by m.fecha desc, m.creado_en desc, m.id desc limit 1;\n")], {'8b', '8'}),
+    # ronda 2 · sin la guarda md5 de inv_foto_confirmar
+    'sin_guarda_md5_foto': ([("    raise exception '218: public.inv_foto_confirmar no es la de la 209 (md5 distinto): se para sin tocar nada';",
+                              "    null;")], {'93b'}),
     # sin la guarda de md5 del cuerpo vivo
     'sin_guarda_md5': ([("    raise exception '218: public.inv_compras_sincronizar no es la de la 212 (md5 distinto): se para sin tocar nada';",
                          "    null;")], {'93'}),

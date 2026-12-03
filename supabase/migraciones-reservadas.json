@@ -740,6 +740,18 @@
       "bloque": "operacion2",
       "rama": "claude/suppliers-datos-pago-owner",
       "destino": "PR-0 de AUD-277 (2-dic): datos de pago de proveedores solo owner + bitácora. La 213 está reservada (PR 2 de la 211) y la 214 es del PR #429."
+    },
+    "216": {
+      "nombre": "fe_cruce_reglas",
+      "bloque": "operacion2",
+      "rama": "claude/compras-p3-reglas-cruce",
+      "destino": "Reservada (2-dic) para la pieza 3 de SPEC-bandeja-compras-ia (reglas del cruce §3.1–§3.3 en fe_conciliacion), que se construye en paralelo; la registró el PR de la pieza 4 porque la 3 todavía no lo había hecho. El nombre y la rama los confirma ese PR."
+    },
+    "217": {
+      "nombre": "fe_emisor_gasto",
+      "bloque": "operacion2",
+      "rama": "claude/compras-p4-gasto-proveedor",
+      "destino": "SPEC-bandeja-compras-ia pieza 4 (§3.4 y D5): gasto por proveedor. En PR (borrador), espera firma del dueño."
     }
   }
 }

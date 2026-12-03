@@ -28,7 +28,10 @@ export interface EmisorServicioFila {
 }
 export interface Servicios { rol: string | null; emisores: EmisorServicioFila[] }
 
-export type OrigenGasto = 'producto' | 'regla' | 'emisor' | 'sin_cuenta'
+/** emisor = proveedor de servicios (211) · heredada = NC que toma la cuenta de su factura (212) · gasto_emisor = «todo lo
+ *  de este proveedor es gasto de…» (217). Cada línea está en UN solo origen. */
+export type OrigenGasto = 'producto' | 'regla' | 'emisor' | 'heredada' | 'gasto_emisor' | 'sin_cuenta'
+const ORIGENES_GASTO: readonly OrigenGasto[] = ['producto', 'regla', 'emisor', 'heredada', 'gasto_emisor', 'sin_cuenta']
 export interface GastoCuenta { cuenta: string | null; nombre: string | null; origen: OrigenGasto; monto_crc: number; lineas: number }
 export interface GastosPorCuenta { desde: string | null; hasta: string | null; total_crc: number; cuentas: GastoCuenta[] }
 
@@ -74,7 +77,7 @@ export function parsearGastos(raw: unknown): GastosPorCuenta {
       const c = obj(x)
       const o = txt(c.origen)
       return { cuenta: txt(c.cuenta), nombre: txt(c.nombre),
-               origen: (o === 'producto' || o === 'regla' || o === 'emisor' ? o : 'sin_cuenta') as OrigenGasto,
+               origen: (ORIGENES_GASTO as readonly (string | null)[]).includes(o) ? o as OrigenGasto : 'sin_cuenta',
                monto_crc: num(c.monto_crc) ?? 0, lineas: num(c.lineas) ?? 0 }
     }),
   }
@@ -165,4 +168,54 @@ export function textoDias(dias: number | null): string {
   if (dias === 0) return 'el mismo día de la factura'
   const n = Math.abs(dias)
   return `${n} día${n === 1 ? '' : 's'} ${dias > 0 ? 'después' : 'antes'} de la factura`
+}
+
+// ── Mig 217: gasto por proveedor (SPEC-bandeja-compras-ia §3.4 y D5) ─────────────────────────────────────────────
+/** Lo que la decisión manda a la cuenta (respuesta de fe_emisor_gasto_confirmar → alcance). */
+export interface AlcanceGasto {
+  lineas: number
+  lineas_desde_corte: number
+  grupos_desde_corte: number
+  facturas: number
+  /** reglas a artículo vigentes del emisor: lo que «pasar también lo anterior» (D5) tocaría */
+  reglas_producto: number
+  /** líneas de la división 63 (comidas y alojamiento): siguen una por una */
+  lineas_div63: number
+}
+export interface ConfirmarGasto { resultado: 'confirmado' | 'ya_estaba' | null; id: string | null; alcance: AlcanceGasto }
+/** Vista o resultado de D5 (fe_emisor_gasto_pasar_anterior). */
+export interface PaseGasto {
+  resultado: 'vista' | 'pasado' | 'nada' | null
+  id: string | null
+  pase: string | null
+  reglas: number
+  movimientos: number
+  costo_crc: number
+  productos: number
+  productos_nombres: string[]
+}
+
+export function parsearConfirmarGasto(raw: unknown): ConfirmarGasto {
+  const r = obj(raw)
+  const a = obj(r.alcance)
+  const res = txt(r.resultado)
+  return {
+    resultado: res === 'confirmado' || res === 'ya_estaba' ? res : null,
+    id: txt(r.id),
+    alcance: {
+      lineas: num(a.lineas) ?? 0, lineas_desde_corte: num(a.lineas_desde_corte) ?? 0, grupos_desde_corte: num(a.grupos_desde_corte) ?? 0,
+      facturas: num(a.facturas) ?? 0, reglas_producto: num(a.reglas_producto) ?? 0, lineas_div63: num(a.lineas_div63) ?? 0,
+    },
+  }
+}
+
+export function parsearPaseGasto(raw: unknown): PaseGasto {
+  const r = obj(raw)
+  const res = txt(r.resultado)
+  return {
+    resultado: res === 'vista' || res === 'pasado' || res === 'nada' ? res : null,
+    id: txt(r.id), pase: txt(r.pase),
+    reglas: num(r.reglas) ?? 0, movimientos: num(r.movimientos) ?? 0, costo_crc: num(r.costo_crc) ?? 0,
+    productos: num(r.productos) ?? 0, productos_nombres: textos(r.productos_nombres),
+  }
 }

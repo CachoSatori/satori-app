@@ -209,6 +209,18 @@ export interface ServicioAProducto {
   lineas: number
   regla: { proveedor: string; codigo: string | null; cabys: string | null; detalle: string | null; unidad: string }
 }
+/** 217: decisión vigente de gasto por proveedor; reglas_producto = lo que D5 tocaría; pase_id = pase de lo anterior vigente. */
+export interface GastoEmisor {
+  decision_id: string
+  location_id: string
+  proveedor: string
+  emisor_nombre: string | null
+  cuenta: string
+  decidido_en: string | null
+  rol: string | null
+  reglas_producto: number
+  pase_id: string | null
+}
 export interface Cola {
   hoy: string | null
   rol: string | null
@@ -223,6 +235,8 @@ export interface Cola {
   sin_fecha: SinCantidad[]
   costo_cero: CostoCero[]
   servicios_producto: ServicioAProducto[]
+  /** 217 (§3.4): decisiones vigentes de «todo lo de este proveedor es gasto de…». Base vieja: [] */
+  gastos_emisor: GastoEmisor[]
   productos: ProductoCat[]
   cuentas: CuentaPl[]
 }
@@ -290,6 +304,15 @@ export function parsearCola(d: unknown): Cola {
                  unidad: txt(m.regla_unidad) ?? '' },
       }
     }).filter(x => x.proveedor && x.regla.unidad),
+    // 217 (§3.4): base vieja (sin la lista) → []
+    gastos_emisor: arr(r.gastos_emisor).map(x => {
+      const ge = obj(x)
+      return {
+        decision_id: txt(ge.decision_id) ?? '', location_id: txt(ge.location_id) ?? '', proveedor: txt(ge.proveedor) ?? '',
+        emisor_nombre: txt(ge.emisor_nombre), cuenta: txt(ge.cuenta) ?? '', decidido_en: txt(ge.decidido_en), rol: txt(ge.rol),
+        reglas_producto: num(ge.reglas_producto) ?? 0, pase_id: txt(ge.pase_id),
+      }
+    }).filter(x => x.decision_id && x.proveedor),
     productos: arr(r.productos).map(x => {
       const p = obj(x)
       return { id: txt(p.id) ?? '', location_id: txt(p.location_id) ?? '', nombre: txt(p.nombre) ?? '', unidad: txt(p.unidad) ?? '',

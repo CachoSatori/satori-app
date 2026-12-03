@@ -35,7 +35,7 @@ const foto = (o: Partial<FotoCola> = {}): FotoCola => ({
   fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Producto A suelto', codigo: null, unidad: 'Ud', cantidad: 10, precio_unitario: 1000, total: 10000, ...o,
 } as FotoCola)
 const cola = (fotos: FotoCola[]): Cola => ({
-  hoy: '2026-11-30', rol: 'owner', grupos: [], historico: [], fotos, a_confirmar: [], sin_cantidad: [], sin_fecha: [], costo_cero: [], servicios_producto: [],
+  hoy: '2026-11-30', rol: 'owner', grupos: [], historico: [], fotos, a_confirmar: [], sin_cantidad: [], sin_fecha: [], costo_cero: [], servicios_producto: [], gastos_emisor: [],
   productos: [
     { id: 'pA', location_id: 'local-a', nombre: 'Producto A', unidad: 'ud', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' },
     { id: 'pL', location_id: 'local-a', nombre: 'Producto L', unidad: 'litro', area: 'barra', categoria: 'licores', cuenta_pl: 'alimentos' },

@@ -27,6 +27,10 @@ export interface OpcionesXml {
   total?: string
   referencia?: string | null
   extra?: string
+  /** NumeroConsecutivo del cuerpo; por defecto, el de la clave (pos. 22–41) para que clave y cuerpo coincidan (AUD-282). */
+  consecutivo?: string
+  /** Emisor/Identificacion/Numero del cuerpo; por defecto CEDULA_EMISOR. */
+  emisorNumero?: string
 }
 
 const NS: Record<string, string> = {
@@ -75,11 +79,11 @@ export function xmlFicticio(o: OpcionesXml = {}): string {
   ${clave == null ? '' : `<Clave>${clave}</Clave>`}
   <ProveedorSistemas>${CEDULA_EMISOR}</ProveedorSistemas>
   <CodigoActividadEmisor>000000</CodigoActividadEmisor>
-  <NumeroConsecutivo>00100001010000000001</NumeroConsecutivo>
+  <NumeroConsecutivo>${o.consecutivo ?? (clave != null && clave.length === 50 ? clave.slice(21, 41) : '00100001010000000001')}</NumeroConsecutivo>
   <FechaEmision>${o.fecha ?? '2026-11-30T09:15:00-06:00'}</FechaEmision>
   <Emisor>
     <Nombre>Proveedor de prueba 1</Nombre>
-    <Identificacion><Tipo>02</Tipo><Numero>${CEDULA_EMISOR}</Numero></Identificacion>
+    <Identificacion><Tipo>02</Tipo><Numero>${o.emisorNumero ?? CEDULA_EMISOR}</Numero></Identificacion>
     <NombreComercial>Proveedor de prueba 1</NombreComercial>
   </Emisor>
   ${receptor}
@@ -115,6 +119,22 @@ export function mensajeHaciendaFicticio(clave: string, mensaje = '1'): string {
   <MontoTotalImpuesto>650.00000</MontoTotalImpuesto>
   <TotalFactura>10000.00000</TotalFactura>
 </MensajeHacienda>`
+}
+
+/** AUD-279: aceptación del receptor (anexo v4.4, «III. Mensajes»). Trae la MISMA `Clave` de la FE a la que responde. */
+export function mensajeReceptorFicticio(clave: string, version: '4.4' | '4.3' = '4.4'): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<MensajeReceptor xmlns="https://cdn.comprobanteselectronicos.go.cr/xml-schemas/v${version}/mensajeReceptor">
+  <Clave>${clave}</Clave>
+  <NumeroCedulaEmisor>${CEDULA_EMISOR}</NumeroCedulaEmisor>
+  <FechaEmisionDoc>2026-11-30T10:00:00-06:00</FechaEmisionDoc>
+  <Mensaje>1</Mensaje>
+  <DetalleMensaje>Aceptado de prueba</DetalleMensaje>
+  <MontoTotalImpuesto>650.00000</MontoTotalImpuesto>
+  <TotalFactura>10000.00000</TotalFactura>
+  <NumeroCedulaReceptor>${CEDULA_RECEPTOR}</NumeroCedulaReceptor>
+  <NumeroConsecutivoReceptor>00100001050000000001</NumeroConsecutivoReceptor>
+</MensajeReceptor>`
 }
 
 export const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)))

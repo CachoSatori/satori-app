@@ -9,7 +9,7 @@ verde, batería + mutaciones + P2 en staging por la sesión de CC del dueño —
 plata y permisos—).
 
 **Numeración:** la spec la reservó como **219**, pero la **220 entró a prod antes** (ledger 220, leído el 3-dic). Branching
-rechaza una versión menor que la última aplicada y `migraciones.test.ts` (R16) también: va como **222** (la 221 la usa otro PR).
+rechaza una versión menor que la última aplicada y `migraciones.test.ts` (R16) también: va como **222** (la 221 ya está en prod).
 La 219 queda registrada como «no se usa» (regla 4 de numeración: un número no se reutiliza).
 
 ## 1. Qué pasa y qué no
@@ -43,8 +43,8 @@ Ningún artículo cambia de unidad; el stock y el costo de referencia dan exacta
 nada. **Lo que ve el personal: nada todavía** (la pantalla es la pieza 4; la app de hoy ignora las claves nuevas).
 
 ## 2. Huellas (SHA de la rama: la cabeza del PR al firmar)
-- `sha256` `supabase/migrations/222_inv_contenido_por_unidad.sql` = `213713519aa1d0f15c64423a8560f904469ebb39e88e297ce31bda963b1fc59f`
-- `sha256` `scripts/sql/222_rollback.sql` = `ba8f4e74248d71e82955c4c97255c2744b44c9a77b63a842b8b13f68dbfceb30`
+- `sha256` `supabase/migrations/222_inv_contenido_por_unidad.sql` = `1655b647942db9fb77453fd6950e19176008a446f0bc0144d3fd0d8580c86299`
+- `sha256` `scripts/sql/222_rollback.sql` = `f8a75960b96a16d97569f64cab7daba1622dcd1282cf5b1ac37832d6c8ebe2ca`
 - md5 sin espacios (guarda R13): `inv_costos` 208 `ae342eb1…` → 222 `da7d8e49…` · `inv_producto_crear(6)` 208 `e5a39a02…` →
   222 `7ccee39e…` · `inv_producto_crear(9)` `1dba23b0…`. Sin las líneas «-- 222», el cuerpo de `inv_costos` da `ae342eb1…`.
 - Sagrados sin cambios: `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44`.
@@ -53,7 +53,7 @@ nada. **Lo que ve el personal: nada todavía** (la pantalla es la pieza 4; la ap
 
 | Qué | Valor |
 |---|---|
-| Ledger | **220** (`220 aviso_visto`, 218, 217, 216) |
+| Ledger | **220** a las ~16:00; **221** re-leído a las ~16:25 (`221`, `220`, `218`) |
 | md5 `inv_costos` / `inv_producto_crear(6)` | `ae342eb1…` / `e5a39a02…` (= repo, = staging, = local) |
 | `_fe_rol_compras` / `_fe_puede_local` / `_inv_costo_referencia` | `88a1994e…` / `10153659…` / `8c9edb0d…` (= staging) |
 | Artículos | 407 (269 activos) · **108 de medida** (79 g, 19 litro, 10 galón; **107 activos**) · **299 de conteo** (162 activos) · 0 con unidad fuera de la lista · 1 local |
@@ -75,7 +75,7 @@ mismos md5; 2 artículos y 2 movimientos (staging **no tiene datos de prod**: ve
   reglas y movimientos idénticos) · `inv_contenido_pendientes` (filtro, 90 días, regla vigente, orden de §4.3, permisos) ·
   grants · cuerpos que no se tocan (12 funciones) · guarda (segunda corrida, md5 ×2, unidad fuera de lista), vuelta atrás
   (sin exportar frena, cuerpos cambiados frena, «no está» frena, deja la 208) y reaplicar.
-- **Mutaciones: 57/57 muerden** (`--lista`; restricciones, relleno, D6-bis caso por caso, costo por unidad base, contrato,
+- **Mutaciones: 59/59 muerden** (`--lista`; restricciones, relleno, D6-bis caso por caso, costo por unidad base, contrato,
   pendientes, asociar igual, bitácora, crear, guardas, vuelta atrás).
 - **P2** (`--medir`, semilla ×3: 1 221 artículos, 16 200 líneas y movimientos, 900 reglas; local PG16, 2 núcleos):
   `inv_costos` **pareado** (cuerpo 208 contra 222 sobre los mismos datos, 30 pares alternados) mediana **×1,03–×1,05** (meta
@@ -102,7 +102,7 @@ select jsonb_build_object(
                    from jsonb_array_elements(public.inv_costos(null) -> 'productos') with ordinality y(e, o)))::text;
 rollback;
 ```
-- **Antes** (anotar): ledger 220 (o el último), md5 `ae342eb1…` / `e5a39a02…`, y `costos_md5`, `costos_n`, `movimientos`, `mov_ultimo`.
+- **Antes** (anotar): ledger 221 (o el último), md5 `ae342eb1…` / `e5a39a02…`, y `costos_md5`, `costos_n`, `movimientos`, `mov_ultimo`.
 - **Después:** ledger con **una fila 222** `inv_contenido_por_unidad` · md5 `da7d8e49…` / `7ccee39e…` · **`costos_md5` y `costos_n`
   iguales a los de antes** (si `movimientos` o `mov_ultimo` cambiaron entre las dos lecturas, repetir el antes sobre una copia
   no se puede: se compara con el `costos_md5` de una segunda lectura «después» inmediata y se anota) · y además:
@@ -144,15 +144,15 @@ rollback;
 ## 8. Prompt para la sesión de CC del dueño (staging, SIN psql)
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/mig219-contenido, cabeza <SHA del PR>.
-Objetivo: batería (97 casos), 57 mutaciones y P2 de la mig 222 en staging por el conector de Supabase (execute_sql), de a UNA
+Objetivo: batería (97 casos), 59 mutaciones y P2 de la mig 222 en staging por el conector de Supabase (execute_sql), de a UNA
 llamada, sin psql y sin dejar nada: cada consulta termina en un ERROR a propósito con el resultado en JSON (deshace todo).
 0. get_project hwiatgicyyqyezqwldia → name «satori-staging». Una llamada execute_sql:
    select max(version) from supabase_migrations.schema_migrations;   → 218 o más (la 222 no necesita la 220)
    y otra: select to_regclass('public.inv_producto_contenido_bitacora');   → null
-1. En el clon de la rama: python3 scripts/sql/222_pruebas.py --conector > /tmp/222_bateria.sql   (~126 KB)
+1. En el clon de la rama: python3 scripts/sql/222_pruebas.py --conector > /tmp/222_bateria.sql   (~129 KB)
    UNA llamada execute_sql (project_id hwiatgicyyqyezqwldia) con el archivo ENTERO como query.
-   Esperado: ERROR cuyo texto es un JSON con "todo_ok": true, "bateria": "97/97", "mutaciones": "57/57 muerden", "no_muerden": {}.
-2. python3 scripts/sql/222_pruebas.py --medir > /tmp/222_medir.sql   (~98 KB). UNA llamada execute_sql con el archivo entero.
+   Esperado: ERROR cuyo texto es un JSON con "todo_ok": true, "bateria": "97/97", "mutaciones": "59/59 muerden", "no_muerden": {}.
+2. python3 scripts/sql/222_pruebas.py --medir > /tmp/222_medir.sql   (~104 KB). UNA llamada execute_sql con el archivo entero.
    Esperado: ERROR con un JSON: "contrato_md5_igual": true · "pareado_mediana_x" ≤ 1.10 · "pendientes_mediana" ≤ 500.
 3. Repetí el 0 (to_regclass → null) y: select count(*) from auth.users where id::text like '00000000-0000-4000-8222-%';  → 0
 Guardrails: no apliques la 222 en staging ni toques prod. Si el conector pide confirmar por un drop/delete/truncate, NO

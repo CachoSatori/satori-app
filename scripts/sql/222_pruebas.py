@@ -147,7 +147,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
                                "  using (true);\n\ncreate function public._inv_contenido_bitacora_inmutable()")], {'B3'}),
     'bitacora_escritura_abierta': ([('mig', "grant select on table public.inv_producto_contenido_bitacora to authenticated;\n",
                                      "grant select, insert, update, delete on table public.inv_producto_contenido_bitacora to authenticated;\n")], {'G1'}),
-    'bitacora_tipo_suelto': ([('mig', "      else fe_comprobante_id is null and fe_numero_linea is null and aviso is null end)\n", "      else true end)\n")], {'B4'}),
+    'bitacora_tipo_suelto': ([('mig', "      else fe_linea is null and fe_comprobante_id is null and fe_numero_linea is null and aviso is null end)\n", "      else true end)\n")], {'B4'}),
     # ── inv_producto_crear
     'crear_mgr_habitual': ([('mig', "    if v_rol = 'manager' and v_org not in ('factura', 'nombre', 'manual') then\n", "    if false then\n")], {'P5'}),
     'crear_mgr_no_aplica': ([('mig', "    if v_org = 'no_aplica' and v_rol = 'manager' then\n", "    if false then\n")], {'P5'}),

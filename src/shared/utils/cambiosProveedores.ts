@@ -1,10 +1,12 @@
 // Hallazgo 297 (Grok, Baja): con la mig 215, cajero y manager siguen pudiendo cambiar el nombre y los alias de un proveedor.
 // Queda en `suppliers_bitacora` (la leen owner y contador), pero nadie se enteraba. Renombrar o sumar un alias puede desviar
 // el cruce de facturas o la elección del proveedor al pagar. Esta es la parte sin pantalla: qué filas cuentan, cómo se
-// dice el cambio y la marca «Visto» (por usuario, en este navegador; sin esquema).
+// dice el cambio y la copia local de la marca «Visto» (por usuario). La marca que vale entre aparatos está en la base
+// (mig 220, `aviso_visto`); la local es el respaldo si la base no responde.
 
 /** Fila de `suppliers_bitacora` que lee el Inicio (solo `name` y `aliases`). */
 export interface FilaBitacoraProveedor {
+  id:        number          // identity de la bitácora: desempate estable del orden (R06)
   en:        string          // timestamptz (ISO)
   proveedor: string | null   // nombre al momento del cambio
   columna:   string          // 'name' | 'aliases'
@@ -16,6 +18,8 @@ export interface FilaBitacoraProveedor {
 
 /** Ventana del aviso: los últimos 7 días. */
 export const DIAS_AVISO_PROVEEDORES = 7
+/** Cuántos cambios se muestran como máximo (con más: «50+»). */
+export const MAX_CAMBIOS_AVISO = 50
 /** Columnas que avisa: las que siguen editables por cajero y manager después de la 215. */
 export const COLUMNAS_AVISO = ['name', 'aliases'] as const
 /** Roles que NO avisan: el dueño (lo hizo él) y «sistema» (sin usuario: migraciones, service_role). */
@@ -33,6 +37,13 @@ export function leerVisto(usuario: string): string | null {
   try { return localStorage.getItem(claveVisto(usuario)) } catch { return null }
 }
 
+/** El más nuevo de dos «visto hasta» (null = nunca). */
+export function vistoMasNuevo(a: string | null, b: string | null): string | null {
+  if (!a) return b
+  if (!b) return a
+  return new Date(a).getTime() >= new Date(b).getTime() ? a : b
+}
+
 /** Guarda la marca «Visto». Se guarda el `en` del cambio más nuevo mostrado (no el reloj del aparato). */
 export function guardarVisto(usuario: string, en: string): void {
   try { localStorage.setItem(claveVisto(usuario), en) } catch { /* sin almacenamiento: vuelve a salir; no se pierde nada */ }
@@ -40,7 +51,7 @@ export function guardarVisto(usuario: string, en: string): void {
 
 /**
  * Las filas que avisan: `name` o `aliases`, hechas por un rol que no es owner ni sistema, dentro de los últimos 7 días
- * (contados desde `ahora`) y más nuevas que la marca «Visto». De la más nueva a la más vieja.
+ * (contados desde `ahora`) y más nuevas que la marca «Visto». De la más nueva a la más vieja; si empatan, por `id` (R06).
  */
 export function cambiosParaAvisar(filas: FilaBitacoraProveedor[], visto: string | null, ahora: Date): FilaBitacoraProveedor[] {
   const desde = ahora.getTime() - DIAS_AVISO_PROVEEDORES * 86_400_000
@@ -52,7 +63,7 @@ export function cambiosParaAvisar(filas: FilaBitacoraProveedor[], visto: string 
       const t = new Date(f.en).getTime()
       return !isNaN(t) && t >= desde && (isNaN(vistoMs) || t > vistoMs)
     })
-    .sort((a, b) => new Date(b.en).getTime() - new Date(a.en).getTime())
+    .sort((a, b) => (new Date(b.en).getTime() - new Date(a.en).getTime()) || (b.id - a.id))
 }
 
 /** Los alias como lista. La bitácora guarda el arreglo como JSON (`["A", "B"]`); si no se puede leer, el texto tal cual. */

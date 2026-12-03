@@ -7,6 +7,7 @@ import { render, screen, cleanup, waitFor, within, fireEvent } from '@testing-li
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 let role = 'owner'
+let perfilId = 'p1'
 // Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
 // Con Stock en pausa (lo de hoy), lo cubre `shared/layout/pendientes.pausa.test.ts`.
 const pausa = vi.hoisted(() => ({ stock: false }))
@@ -16,7 +17,7 @@ vi.mock('../shared/pantallasPausa', async (orig) => {
 })
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
-    profile: { id: 'p1', role, is_active: true, full_name: 'Persona Ficticia' },
+    profile: { id: perfilId, role, is_active: true, full_name: 'Persona Ficticia' },
     signOut: vi.fn(),
   }),
 }))
@@ -24,6 +25,8 @@ vi.mock('../shared/hooks/useAuth', () => ({
 // Respuestas por tabla: { data, count, error }. Cualquier cadena de filtros devuelve lo mismo.
 let tablas: Record<string, { data?: unknown; count?: number; error?: unknown }> = {}
 const lecturas: string[] = []   // tablas que se pidieron a `supabase.from`
+const rpcs: Array<[string, Record<string, unknown>]> = []
+let rpcFalla = false
 let baseCaida = false   // `supabase.from` explota: `fetchHomeStatus` falla entero
 vi.mock('../shared/api/supabase', () => {
   const cadena = (t: string): unknown => {
@@ -35,11 +38,18 @@ vi.mock('../shared/api/supabase', () => {
     }
     return new Proxy(p, { get: (o, k) => (k in o ? o[k as string] : () => cadena(t)) })
   }
-  return { supabase: { from: (t: string) => {
-    if (baseCaida) throw new Error('sin conexión')
-    lecturas.push(t)
-    return cadena(t)
-  } } }
+  return { supabase: {
+    from: (t: string) => {
+      if (baseCaida) throw new Error('sin conexión')
+      lecturas.push(t)
+      return cadena(t)
+    },
+    // mig 220: «Visto» en la base. `rpcFalla` simula que la base no responde.
+    rpc: (fn: string, args: Record<string, unknown>) => {
+      rpcs.push([fn, args])
+      return Promise.resolve(rpcFalla ? { data: null, error: { message: 'sin conexión' } } : { data: args.p_hasta, error: null })
+    },
+  } }
 })
 
 let alertaDias: string[] = []
@@ -113,6 +123,9 @@ beforeEach(() => {
 
   cleanup()
   role = 'owner'
+  perfilId = 'p1'
+  rpcs.length = 0
+  rpcFalla = false
   tablas = { sops: { count: 7 } }
   ventasFalla = false
   ventasPorDia = {}
@@ -556,11 +569,18 @@ describe('Inicio · Stock en pausa', () => {
 // Hallazgo 297: «Cambios en proveedores» (owner y contador). Datos ficticios; la fecha fija es martes 17-nov 15:00 CR.
 describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
   const region = () => screen.queryByRole('region', { name: /Cambios en proveedores/ })
-  const fila = (o: Partial<Record<string, string | null>>) => ({
-    en: '2026-11-17T15:00:00Z', proveedor: 'Proveedor Ficticio', columna: 'aliases',
+  let sigId = 1
+  const fila = (o: Partial<Record<string, string | number | null>>) => ({
+    id: sigId++, en: '2026-11-17T15:00:00Z', proveedor: 'Proveedor Ficticio', columna: 'aliases',
     antes: '["Alias Uno"]', despues: '["Alias Uno", "Alias Dos"]', por: 'u-cajero', rol: 'cajero', ...o,
   })
-  beforeEach(() => { localStorage.clear() })
+  const sinTarjeta = async () => {
+    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await new Promise(res => setTimeout(res, 20))
+    expect(region()).toBeNull()
+  }
+  beforeEach(() => { localStorage.clear(); sigId = 1 })
+  afterEach(() => { vi.restoreAllMocks() })
 
   it('owner con un cambio de alias del cajero: la tarjeta sale con qué, quién y cuándo, y abre Caja → Proveedores', async () => {
     tablas.suppliers_bitacora = { data: [fila({})] }
@@ -577,6 +597,7 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
     expect(within(r).getByText('Cambios en proveedores · 1 cambio en 7 días')).toBeTruthy()
     expect(within(r).getByText('Sumó el alias «Alias Dos»')).toBeTruthy()
     expect(within(r).getByText('Cajero Ficticio · 17 Nov 2026 09:00')).toBeTruthy()
+    expect(within(r).queryByText(/ver todos en Caja/)).toBeNull()
     within(r).getByText('Proveedor Ficticio').closest('button')!.click()
     await waitFor(() => expect(screen.getByText('destino /caja?vista=proveedores')).toBeTruthy())
   })
@@ -584,37 +605,97 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
   it('un cambio hecho por el owner (o por sistema) no la muestra', async () => {
     tablas.suppliers_bitacora = { data: [fila({ rol: 'owner', por: 'p1' }), fila({ rol: 'sistema', por: null })] }
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
-    await new Promise(res => setTimeout(res, 20))
-    expect(region()).toBeNull()
+    await sinTarjeta()
   })
 
   it('un cambio de más de 7 días o de una columna de pago no la muestra', async () => {
     tablas.suppliers_bitacora = { data: [fila({ en: '2026-11-10T14:00:00Z' }), fila({ columna: 'email' })] }
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
-    await new Promise(res => setTimeout(res, 20))
-    expect(region()).toBeNull()
+    await sinTarjeta()
   })
 
-  it('«Visto» la saca, y queda sacada al volver a entrar; un cambio más nuevo la vuelve a mostrar', async () => {
+  it('«Visto» la saca, la guarda en la base (mig 220) y queda sacada al volver; un cambio más nuevo la vuelve a mostrar', async () => {
     tablas.suppliers_bitacora = { data: [fila({ columna: 'name', antes: 'Nombre Viejo', despues: 'Nombre Nuevo', rol: 'manager' })] }
     montar()
     await waitFor(() => expect(region()).toBeTruthy())
     expect(within(region()!).getByText('Nombre: «Nombre Viejo» → «Nombre Nuevo»')).toBeTruthy()
     fireEvent.click(within(region()!).getByText('Visto'))
     await waitFor(() => expect(region()).toBeNull())
+    expect(rpcs).toEqual([['aviso_marcar_visto', { p_aviso: 'cambios_proveedores', p_hasta: '2026-11-17T15:00:00Z' }]])
 
     cleanup(); montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
-    await new Promise(res => setTimeout(res, 20))
-    expect(region()).toBeNull()
+    await sinTarjeta()
 
     cleanup()
     tablas.suppliers_bitacora = { data: [fila({ en: '2026-11-17T16:00:00Z' }), fila({ columna: 'name', rol: 'manager' })] }
     montar()
     await waitFor(() => expect(region()).toBeTruthy())
     expect(within(region()!).getByText('Cambios en proveedores · 1 cambio en 7 días')).toBeTruthy()
+  })
+
+  it('el «Visto» de otro aparato (en la base) también la saca, aunque este navegador no lo tenga', async () => {
+    tablas.aviso_visto = { data: { visto_hasta: '2026-11-17T15:00:00Z' } }
+    tablas.suppliers_bitacora = { data: [fila({})] }
+    montar()
+    await sinTarjeta()
+    expect(lecturas).toContain('aviso_visto')
+  })
+
+  it('si la base del «Visto» no responde: usa el de este navegador, y «Visto» igual la saca aquí', async () => {
+    tablas.aviso_visto = { error: { message: 'sin conexión' } }
+    rpcFalla = true
+    tablas.suppliers_bitacora = { data: [fila({})] }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    fireEvent.click(within(region()!).getByText('Visto'))
+    await waitFor(() => expect(region()).toBeNull())
+    cleanup(); montar()
+    await sinTarjeta()
+  })
+
+  it('la marca local es de cada usuario: el «Visto» de uno no se la saca a otro en el mismo navegador', async () => {
+    tablas.suppliers_bitacora = { data: [fila({})] }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    fireEvent.click(within(region()!).getByText('Visto'))
+    await waitFor(() => expect(region()).toBeNull())
+    cleanup(); perfilId = 'p2'
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+  })
+
+  it('al cambiar de usuario en la misma pestaña se relee el «Visto» (key por usuario)', async () => {
+    tablas.suppliers_bitacora = { data: [fila({})] }
+    localStorage.setItem('satori-proveedores-visto-p1', '2026-11-17T15:00:00Z')
+    const { rerender } = render(<MemoryRouter><HomePage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await new Promise(res => setTimeout(res, 20))
+    expect(region()).toBeNull()
+    perfilId = 'p2'
+    rerender(<MemoryRouter><HomePage /></MemoryRouter>)
+    await waitFor(() => expect(region()).toBeTruthy())
+  })
+
+  it('sin almacenamiento local (navegador privado, lleno): la tarjeta sale y «Visto» la saca igual', async () => {
+    // happy-dom: los métodos viven en el objeto, no en Storage.prototype
+    vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('bloqueado') })
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('bloqueado') })
+    tablas.suppliers_bitacora = { data: [fila({})] }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    fireEvent.click(within(region()!).getByText('Visto'))
+    await waitFor(() => expect(region()).toBeNull())
+    expect(rpcs).toHaveLength(1)
+  })
+
+  it('con más de 50 cambios: «50+ cambios» y «ver todos en Caja → Proveedores»; muestra 50', async () => {
+    tablas.suppliers_bitacora = { data: Array.from({ length: 51 }, (_, i) => fila({ id: 100 + i })) }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    const r = region()!
+    expect(within(r).getByText('Cambios en proveedores · 50+ cambios en 7 días')).toBeTruthy()
+    expect(within(r).getByText('Se muestran los 50 más nuevos · ver todos en Caja → Proveedores')).toBeTruthy()
+    expect(within(r).getAllByText('Proveedor Ficticio')).toHaveLength(50)
   })
 
   it('contador: la ve con el rol (no puede leer el nombre de otro perfil)', async () => {
@@ -625,14 +706,14 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
     expect(within(region()!).getByText('Cajero · 17 Nov 2026 09:00')).toBeTruthy()
   })
 
-  it('si la lectura falla: «sin comprobar», nunca silencio', async () => {
+  it('si la lectura de la bitácora falla: «sin comprobar», nunca silencio', async () => {
     tablas.suppliers_bitacora = { error: { message: 'sin conexión' } }
     montar()
     await waitFor(() => expect(region()).toBeTruthy())
     expect(within(region()!).getByText('sin comprobar')).toBeTruthy()
   })
 
-  it('manager y cajero: no la ven ni leen la bitácora', async () => {
+  it('manager y cajero: no la ven ni leen la bitácora ni el «Visto»', async () => {
     for (const r of ['manager', 'cajero']) {
       cleanup(); sessionStorage.clear(); lecturas.length = 0; role = r
       sessionStorage.setItem('satori-landed-p1', '1')   // el cajero se queda en el Inicio (no aterriza en Caja)
@@ -642,6 +723,7 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
       await new Promise(res => setTimeout(res, 20))
       expect(region()).toBeNull()
       expect(lecturas).not.toContain('suppliers_bitacora')
+      expect(lecturas).not.toContain('aviso_visto')
     }
   })
 })

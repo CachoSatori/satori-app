@@ -1,10 +1,13 @@
 // Hallazgo 297: «Cambios en proveedores» en el Inicio del owner y del contador.
-// Cambios de nombre y alias hechos por otro rol (cajero, manager…) en los últimos 7 días: quién, cuándo, de → a.
-// «Visto» la saca hasta que haya un cambio más nuevo (marca por usuario en este navegador). Sin cambios, no se muestra nada.
-// Si la lectura falla, lo dice («sin comprobar»): nunca se calla como si no hubiera cambios.
+// Cambios de nombre y alias hechos por otro rol (cajero, encargado) en los últimos 7 días: quién, cuándo, de → a.
+// «Visto» la saca hasta que haya un cambio más nuevo. La marca vale en todos los aparatos del usuario (mig 220,
+// decisión del dueño del 3-dic) y queda también una copia en este navegador: si la base no responde, se usa esa.
+// Sin cambios, no se muestra nada. Si la lectura de la bitácora falla, lo dice («sin comprobar»): nunca se calla.
+// HomePage la monta con `key={usuario}`: si cambia el usuario en la misma pestaña, se relee todo de cero.
 import { useEffect, useState } from 'react'
-import { leerCambiosProveedores, type CambiosProveedores } from '../shared/api/cambiosProveedores'
-import { cambiosParaAvisar, guardarVisto, leerVisto, textoCambio, veCambiosProveedores } from '../shared/utils/cambiosProveedores'
+import { leerCambiosProveedores, leerVistoRemoto, marcarVistoRemoto, type CambiosProveedores } from '../shared/api/cambiosProveedores'
+import { cambiosParaAvisar, guardarVisto, leerVisto, MAX_CAMBIOS_AVISO, textoCambio, veCambiosProveedores, vistoMasNuevo }
+  from '../shared/utils/cambiosProveedores'
 import { ROLE_LABELS } from '../shared/constants'
 import { fmtDate, dateCR, horaCR } from '../shared/utils'
 
@@ -16,18 +19,23 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
   usuario: string
   onIr:    (path: string) => void
 }) {
-  const ve = veCambiosProveedores(rol)
+  const ve = veCambiosProveedores(rol) && !!usuario
   const [datos, setDatos] = useState<CambiosProveedores | 'fallo' | null>(null)
-  const [visto, setVisto] = useState<string | null>(() => (ve && usuario ? leerVisto(usuario) : null))
+  const [visto, setVisto] = useState<string | null>(null)
 
   useEffect(() => {
     if (!ve) return
     let vivo = true
-    leerCambiosProveedores()
-      .then(d => { if (vivo) setDatos(d) })
-      .catch(() => { if (vivo) setDatos('fallo') })
+    ;(async () => {
+      // El «visto» de la base manda junto con el local (el más nuevo de los dos). Si la base no responde, queda el local.
+      const remoto = await leerVistoRemoto(usuario).catch(() => null)
+      const v = vistoMasNuevo(leerVisto(usuario), remoto)
+      if (vivo) setVisto(v)
+      const d = await leerCambiosProveedores(v)
+      if (vivo) setDatos(d)
+    })().catch(() => { if (vivo) setDatos('fallo') })
     return () => { vivo = false }
-  }, [ve])
+  }, [ve, usuario])
 
   if (!ve || datos === null) return null
   if (datos === 'fallo') {
@@ -43,26 +51,29 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
 
   const cambios = cambiosParaAvisar(datos.filas, visto, new Date())
   if (cambios.length === 0) return null
+  const cuantos = datos.hayMas ? `${MAX_CAMBIOS_AVISO}+ cambios` : `${cambios.length} ${cambios.length === 1 ? 'cambio' : 'cambios'}`
 
   const marcarVisto = () => {
     const masNuevo = cambios[0].en   // vienen de la más nueva a la más vieja
     guardarVisto(usuario, masNuevo)
     setVisto(masNuevo)
+    // En la base, para los otros aparatos. Si falla, este aparato ya la sacó (copia local); en otro puede volver a salir.
+    marcarVistoRemoto(masNuevo).catch(() => {})
   }
 
   return (
     <section className="inicio-seccion" aria-labelledby="inicio-cambios-proveedores">
       <h2 id="inicio-cambios-proveedores" className="inicio-subtitulo">
-        Cambios en proveedores · {cambios.length} {cambios.length === 1 ? 'cambio' : 'cambios'} en 7 días
+        Cambios en proveedores · {cuantos} en 7 días
       </h2>
       <p className="inicio-vacio">
         Nombre y alias los puede cambiar el personal de Caja. Revisá que no desvíen facturas o pagos a otro proveedor.
       </p>
       <ul className="inicio-pendientes">
-        {cambios.map((c, i) => {
+        {cambios.map(c => {
           const quien = (c.por && datos.nombres[c.por]) || ROLE_LABELS[c.rol] || c.rol
           return (
-            <li key={`${c.en}-${c.columna}-${i}`}>
+            <li key={c.id}>
               <button type="button" className="inicio-pendiente" onClick={() => onIr(RUTA_CAJA_PROVEEDORES)}>
                 <span className="inicio-pendiente-texto">
                   {c.proveedor ?? 'Proveedor'}
@@ -76,6 +87,14 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
           )
         })}
       </ul>
+      {datos.hayMas && (
+        <button type="button" className="inicio-pendiente" onClick={() => onIr(RUTA_CAJA_PROVEEDORES)}>
+          <span className="inicio-pendiente-texto">
+            Se muestran los {MAX_CAMBIOS_AVISO} más nuevos · ver todos en Caja → Proveedores
+          </span>
+          <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
+        </button>
+      )}
       <button type="button" className="inicio-pendiente" onClick={marcarVisto}>
         <span className="inicio-pendiente-texto">Visto</span>
         <span className="pildora pildora-bueno">Sacar del Inicio</span>

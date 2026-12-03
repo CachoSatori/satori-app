@@ -389,7 +389,7 @@ export default function HomePage() {
           )}
 
           {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador; si no hay, nada) */}
-          <CambiosProveedoresInicio rol={role} usuario={usuario} onIr={path => navigate(path)} />
+          <CambiosProveedoresInicio key={usuario} rol={role} usuario={usuario} onIr={path => navigate(path)} />
 
           {gestionaClub && <ClubParaRevisar alertas={clubAlertas} onIr={path => navigate(path)} />}
           {/* mig 173: cumpleaños de socios en los próximos días, con WhatsApp (owner y manager) */}

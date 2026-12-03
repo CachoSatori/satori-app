@@ -1,10 +1,11 @@
 // Hallazgo 297: qué cambios de proveedores avisan en el Inicio y cómo se dicen (datos ficticios).
 import { describe, it, expect } from 'vitest'
-import { cambiosParaAvisar, textoCambio, veCambiosProveedores, type FilaBitacoraProveedor } from './cambiosProveedores'
+import { cambiosParaAvisar, textoCambio, veCambiosProveedores, vistoMasNuevo, type FilaBitacoraProveedor } from './cambiosProveedores'
 
 const ahora = new Date('2026-11-17T21:00:00Z')
+let sig = 1
 const f = (o: Partial<FilaBitacoraProveedor>): FilaBitacoraProveedor => ({
-  en: '2026-11-17T15:00:00Z', proveedor: 'P', columna: 'name', antes: 'A', despues: 'B', por: 'u', rol: 'cajero', ...o,
+  id: sig++, en: '2026-11-17T15:00:00Z', proveedor: 'P', columna: 'name', antes: 'A', despues: 'B', por: 'u', rol: 'cajero', ...o,
 })
 
 describe('cambiosParaAvisar', () => {
@@ -20,6 +21,24 @@ describe('cambiosParaAvisar', () => {
       ['2026-11-17T10:00:00Z', '2026-11-16T10:00:00Z', '2026-11-10T21:00:00Z'])
     expect(cambiosParaAvisar(filas, '2026-11-16T10:00:00Z', ahora).map(x => x.en)).toEqual(['2026-11-17T10:00:00Z'])
     expect(cambiosParaAvisar(filas, '2026-11-17T10:00:00Z', ahora)).toEqual([])
+  })
+})
+
+describe('cambiosParaAvisar · desempate estable (R06)', () => {
+  it('mismo instante: el de id mayor primero, sin importar el orden en que llegan', () => {
+    const a = f({ id: 7 }), b = f({ id: 9 }), c = f({ id: 8 })
+    expect(cambiosParaAvisar([a, b, c], null, ahora).map(x => x.id)).toEqual([9, 8, 7])
+    expect(cambiosParaAvisar([c, a, b], null, ahora).map(x => x.id)).toEqual([9, 8, 7])
+  })
+})
+
+describe('vistoMasNuevo', () => {
+  it('el más nuevo de los dos; null = nunca', () => {
+    expect(vistoMasNuevo(null, null)).toBeNull()
+    expect(vistoMasNuevo('2026-11-17T15:00:00Z', null)).toBe('2026-11-17T15:00:00Z')
+    expect(vistoMasNuevo(null, '2026-11-17T15:00:00Z')).toBe('2026-11-17T15:00:00Z')
+    expect(vistoMasNuevo('2026-11-16T15:00:00Z', '2026-11-17T15:00:00+00:00')).toBe('2026-11-17T15:00:00+00:00')
+    expect(vistoMasNuevo('2026-11-18T15:00:00Z', '2026-11-17T15:00:00Z')).toBe('2026-11-18T15:00:00Z')
   })
 })
 

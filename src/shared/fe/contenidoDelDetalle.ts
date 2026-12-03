@@ -88,11 +88,17 @@ const RE = {
   fraccion: new RegExp(String.raw`(?<![\w.,/-])(?:(\d+)[\s-]+)?(\d+)\s*\/\s*(\d+)\s*(${UNIDAD_RE})${FIN_U}`, 'g'),
 }
 
-/** Unidad comercial que es un EMPAQUE (respalda el contenido y el multipack). */
-const UC_EMPAQUE = new Set(['cj', 'cja', 'caja', 'cajas', 'pq', 'paq', 'pqt', 'paquete', 'paquetes', 'bolsa', 'bolsas', 'saco', 'sacos',
-  'bulto', 'bultos', 'fardo', 'fardos', 'pack', 'six', 'sixpack', 'display', 'tarro', 'cubeta', 'balde', 'lata', 'frasco', 'garrafa', 'bidon'])
+/** Unidad comercial que es un EMPAQUE de varias piezas o a granel (respalda el contenido y el multipack). */
+export const UC_EMPAQUE: ReadonlySet<string> = new Set(['cj', 'cja', 'caja', 'cajas', 'pq', 'paq', 'pqt', 'paquete', 'paquetes', 'bolsa', 'bolsas', 'saco', 'sacos',
+  'bulto', 'bultos', 'fardo', 'fardos', 'pack', 'six', 'sixpack', 'display'])
 /** Unidad comercial botella: una pieza (respalda el contenido, nunca un multipack). */
-const UC_BOTELLA = new Set(['bot', 'bt', 'btl', 'botella', 'botellas'])
+export const UC_BOTELLA: ReadonlySet<string> = new Set(['bot', 'bt', 'btl', 'botella', 'botellas'])
+/**
+ * Hallazgo 313 (3-dic): ENVASE de una pieza (lata, frasco, garrafa, bidón, tarro, cubeta, balde). Como la botella: respalda el
+ * contenido de esa pieza, nunca un multipack («LATA» con «1X24» no son 24 latas en una lata). Antes vivía en UC_EMPAQUE.
+ */
+export const UC_ENVASE: ReadonlySet<string> = new Set(['lata', 'latas', 'frasco', 'frascos', 'garrafa', 'garrafas', 'bidon', 'bidones', 'tarro', 'tarros',
+  'cubeta', 'cubetas', 'balde', 'baldes'])
 /** Unidad de medida del XML que ya es una medida: manda la tabla de §2.2, no el detalle. */
 const UM_MEDIDA = new Set(['kg', 'g', 'oz', 'l', 'ml', 'gal', 'lb'])
 
@@ -288,6 +294,10 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   if (UC_BOTELLA.has(uc)) {
     if (m > 1) return resultado({ confianza: 'baja', porque: `la unidad comercial es una botella («${ucTexto}») y la descripción dice ${lectura}` })
     return resultado({ ...leido, factorPropuesto: factor, confianza: 'alta', porque: `una botella («${ucTexto}») de ${lectura}` })
+  }
+  if (UC_ENVASE.has(uc)) {
+    if (m > 1) return resultado({ confianza: 'baja', porque: `la unidad comercial es un envase de una pieza («${ucTexto}») y la descripción dice ${lectura}` })
+    return resultado({ ...leido, factorPropuesto: factor, confianza: 'alta', porque: `un envase («${ucTexto}») de ${lectura}` })
   }
   if (UC_EMPAQUE.has(uc)) {
     return resultado({ ...leido, factorPropuesto: factor, confianza: 'alta', porque: `la unidad comercial («${ucTexto}») es el empaque de ${lectura}` })

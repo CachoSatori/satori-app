@@ -118,9 +118,11 @@ describe('InvLineasCostos', () => {
     const boton = await screen.findByRole('button', { name: /Ver anteriores al corte \(1 artículo\(s\), 2 línea\(s\)\)/ })
     expect(screen.queryByText('Artículo viejo de prueba · VIEJO-1')).toBeNull()
     expect(boton.getAttribute('aria-expanded')).toBe('false')
-    // lo anterior al corte no trae facturas a «Por factura»: va como segundo argumento (solo marca renglones)
-    expect(api.getFacturasPorAsociar).toHaveBeenCalledWith([{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|ABC-24|caja' }],
-      [{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|VIEJO-1|unid' }])
+    // lo anterior al corte no trae facturas a «Por factura»: va como segundo argumento (solo marca renglones).
+    // «Por factura» pide sus facturas en SU efecto, después de pintar el botón: se espera la llamada, no se supone
+    // (bajo carga el botón aparecía antes del efecto; CI de main, 3-dic).
+    await waitFor(() => expect(api.getFacturasPorAsociar).toHaveBeenCalledWith([{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|ABC-24|caja' }],
+      [{ location_id: 'local-a', proveedor: '310100000901', llave: 'c|VIEJO-1|unid' }]))
     fireEvent.click(boton)
     const tabla = screen.getByRole('table', { name: 'Líneas anteriores al corte sin asociar' })
     expect(within(tabla).getByText('Artículo viejo de prueba · VIEJO-1')).toBeTruthy()

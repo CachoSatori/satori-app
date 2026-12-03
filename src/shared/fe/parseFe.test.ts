@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { leerXml, textoDe } from './xmlMini'
 import { margenSuma, parsearFe, partesClave, sumaDecimal } from './parseFe'
 import { codigoHttp, decodificarB64, rutaXml, TOPE_XMLS_POR_PEDIDO, validarSobre, type ResultadoIngesta } from './sobreFe'
-import { b64, CEDULA_EMISOR, CEDULA_RECEPTOR, claveFicticia, mensajeHaciendaFicticio, xmlFicticio } from './fixturasFe.testutil'
+import { b64, CEDULA_EMISOR, CEDULA_RECEPTOR, claveFicticia, mensajeHaciendaFicticio, mensajeReceptorFicticio, xmlFicticio } from './fixturasFe.testutil'
 
 const comp = (xml: string) => {
   const r = parsearFe(xml)
@@ -203,6 +203,30 @@ describe('parsearFe — controles (lo dudoso va a revisar, nunca se descarta)', 
     expect(r.comprobante.clave).toBe(k)
     expect(r.estado).toBe('revisar')
   })
+  it('AUD-282: cédula del emisor de la clave distinta de Emisor/Identificacion/Numero → revisar con motivo (no se descarta)', () => {
+    const r = comp(xmlFicticio({ emisorNumero: '999000000002' }))
+    expect(r.estado).toBe('revisar')
+    expect(r.motivos).toEqual(['la cédula del emisor de la clave no coincide con Emisor/Identificacion/Numero'])
+    expect(r.lineas).toHaveLength(2)
+  })
+  it('AUD-282: la cédula del cuerpo va sin el cero a la izquierda que rellenan la clave → ok', () => {
+    const k = claveFicticia({ emisor: '099900000001' })
+    const r = comp(xmlFicticio({ clave: k, emisorNumero: '99900000001' }))   // 11 dígitos con 9: ninguna identificación real
+    expect(r.motivos).toEqual([])
+    expect(r.estado).toBe('ok')
+    expect(r.comprobante.emisor_cedula).toBe('99900000001')
+  })
+  it('AUD-282: consecutivo de la clave distinto de NumeroConsecutivo → revisar con motivo', () => {
+    const r = comp(xmlFicticio({ consecutivo: '00100001010000000002' }))
+    expect(r.estado).toBe('revisar')
+    expect(r.motivos).toEqual(['el consecutivo de la clave no coincide con NumeroConsecutivo'])
+    expect(r.comprobante.consecutivo).toBe('00100001010000000002')   // se guarda lo del XML: la prueba queda a la vista
+  })
+  it('AUD-282: clave y cuerpo coherentes (factura y NC con otro consecutivo) → sin motivo de clave', () => {
+    const nc = comp(xmlFicticio({ raiz: 'NotaCreditoElectronica', clave: claveFicticia({ numero: 8, tipo: '03' }), referencia: claveFicticia({ numero: 7 }) }))
+    expect(nc.comprobante.consecutivo).toBe('00100001030000000008')
+    expect(nc.motivos).toEqual([])
+  })
   it('las partes de la clave', () => {
     const p = partesClave(claveFicticia())
     expect([p.pais, p.dia, p.mes, p.anio2, p.emisor, p.situacion]).toEqual(['506', '30', '11', '26', CEDULA_EMISOR, '1'])
@@ -225,6 +249,13 @@ describe('parsearFe — XML roto o que no es comprobante', () => {
   })
   it('MensajeReceptor (aceptación propia) → no_comprobante', () => {
     expect(parsearFe('<MensajeReceptor><NumeroCedulaEmisor>1</NumeroCedulaEmisor></MensajeReceptor>').clase).toBe('no_comprobante')
+  })
+  it('AUD-279: MensajeReceptor CON Clave de 50 (como manda el anexo v4.4) → no_comprobante, nunca un comprobante «otro»', () => {
+    const k = claveFicticia()
+    expect(k).toMatch(/^\d{50}$/)
+    for (const v of ['4.4', '4.3'] as const) {
+      expect(parsearFe(mensajeReceptorFicticio(k, v))).toEqual({ clase: 'no_comprobante', raiz: 'MensajeReceptor', motivo: 'mensaje del receptor, no es comprobante' })
+    }
   })
   it('XML con DTD (XXE) → roto, sin leer la entidad', () => {
     const x = xmlFicticio().replace('<?xml version="1.0" encoding="utf-8"?>', '<?xml version="1.0"?><!DOCTYPE f [<!ENTITY e SYSTEM "file:///etc/passwd">]>')

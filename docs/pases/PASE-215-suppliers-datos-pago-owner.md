@@ -1,4 +1,4 @@
-# Pase a PROD de la mig 215 `suppliers_datos_pago_owner` (AUD-277) — EN ESPERA DE FIRMA
+# Pase a PROD de la mig 215 `suppliers_datos_pago_owner` (AUD-277) — EN PROD (2-dic, #430)
 
 Formato de `PASE-212`. Vía: **merge → Branching** (nada a mano en prod; sin Edge, secretos ni cron; nada bajo
 `supabase/functions/`). Origen: hallazgo 277 de Grok (ALTO), confirmado por el coordinador en PROD en solo lectura el 2-dic
@@ -133,4 +133,8 @@ ventana. 7. Branching aplica. 8. Humo «después» + ledger. 9. Bitácora acá y
 | 2026-12-02 ~12:15 | agente constructor | Lectura previa en PROD (solo lectura, §3) y md5 de la política (§2). PR en borrador. |
 | 2026-12-02 | dueño | D1 = B (lo implementado). |
 | 2026-12-02 | agente constructor | Ronda 2 (menores del verificador, que dio LISTO): `aliases` en la bitácora (B5), S3 (authenticated sin `sub`), límites y cola en el PASE, main `86f02019`. 40/40 · 16/16 local. |
-| | dueño | Firma sobre el SHA: — |
+| 2026-12-02 | dueño | Firma sobre el SHA, por chat. |
+| 2026-12-02 14:43 | sesión coordinadora | Merge de #430 y humo en prod: ledger 215 · políticas `op_insert` / `op_update` / `owner_delete` · trigger `trg_suppliers_guarda_pago` · bitácora con 0 filas · 91 proveedores · caja igual. |
+| 2026-12-02 18:26 | sesión de CC del dueño | Aplicada en staging, con su propio `begin`/`commit` y la fila del ledger aparte. |
+| 2026-12-02 | dueño | Excepción P2: las metas de `select_activos` y del update masivo están mal calibradas; se corrigen en la cola. |
+| | dueño | Pendiente: validación de Caja → Proveedores como cajero. |

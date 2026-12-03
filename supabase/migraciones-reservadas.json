@@ -752,6 +752,12 @@
       "bloque": "operacion2",
       "rama": "claude/compras-p4-gasto-proveedor",
       "destino": "SPEC-bandeja-compras-ia pieza 4 (§3.4 y D5): gasto por proveedor. En prod el 3-dic (#433, firma del dueño)."
+    },
+    "218": {
+      "nombre": "inv_guarda_x3_referencia",
+      "bloque": "operacion2",
+      "rama": "claude/guarda-x3-reemplazados",
+      "destino": "Cola P0 ítem 5 (3-dic): la guarda ×3 del costo ignora las compras que la corrida va a dejar «reemplazado» (regla cambiada, anulada por NC, fuera del P&L). PR en borrador, SIN FIRMA."
     }
   }
 }

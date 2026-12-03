@@ -19,9 +19,9 @@ const comp = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce =
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
   numero: null, clave_fin: null, fecha: '2026-11-21', total: 1000, moneda: 'CRC', pago_estado: 'pendiente', comprobante_id: null,
-  estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, ...o,
+  estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, exacta_de: null, ...o,
 })
-const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({ hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], comprobantes: [], recepciones: [], ...o })
+const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({ hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], cruce_exacta_auto: false, comprobantes: [], recepciones: [], ...o })
 
 describe('parsearConciliacion', () => {
   it('lee lo que manda la base y no inventa: número ilegible → null, estado desconocido → «Para revisar»', () => {
@@ -39,13 +39,38 @@ describe('parsearConciliacion', () => {
     expect(c.avisos_locales).toEqual(['local-a'])
     expect(c.comprobantes).toHaveLength(2)
     expect(c.comprobantes[0]).toMatchObject({ total: 1000.5, esperado: null, clase: 'personal', metodo: 'clave', pago_via: 'grupo', pagada_con_nc_posterior: true })
-    expect(c.comprobantes[0].candidatos).toEqual([{ document_id: 'd1', indice: 1, total: 900, fecha: null, diferencia: null }])
+    expect(c.comprobantes[0].candidatos).toEqual([{ document_id: 'd1', indice: 1, total: 900, fecha: null, diferencia: null, exacta: false, clave_parecida: false }])
     expect(c.comprobantes[1]).toMatchObject({ estado: 'para_revisar', clase: 'normal', metodo: null, pago_via: null, pagada_con_nc_posterior: false })
     expect(c.recepciones).toHaveLength(1)
     expect(c.recepciones[0]).toMatchObject({ estado: 'falta_fe_vencida', dias: 20, dias_limite: 15 })
   })
+  it('216: estado exacta_por_confirmar, método exacta, interruptor y clave ignorada / parecida; base vieja → valores neutros', () => {
+    const c = parsearConciliacion({
+      cruce_exacta_auto: true,
+      comprobantes: [{ id: 'f1', estado: 'exacta_por_confirmar', metodo: 'exacta',
+                       candidatos: [{ document_id: 'd1', indice: 0, total: 10, diferencia: 0, exacta: true, clave_parecida: 'x' }] }],
+      recepciones: [{ document_id: 'd1', estado: 'exacta_por_confirmar', clave_ignorada: true, clave_parecida: { id: 'f1', clave_fin: '0000000041' } },
+                    { document_id: 'd2', estado: 'falta_fe' }],
+    })
+    expect(c.cruce_exacta_auto).toBe(true)
+    expect(c.comprobantes[0]).toMatchObject({ estado: 'exacta_por_confirmar', metodo: 'exacta' })
+    expect(c.comprobantes[0].candidatos[0]).toMatchObject({ exacta: true, clave_parecida: false })
+    expect(c.recepciones[0]).toMatchObject({ estado: 'exacta_por_confirmar', clave_ignorada: true, clave_parecida: { id: 'f1', clave_fin: '0000000041' } })
+    expect(c.recepciones[1]).toMatchObject({ clave_ignorada: false, clave_parecida: null })
+    expect(parsearConciliacion({}).cruce_exacta_auto).toBe(false)
+  })
+  it('216 ronda 2: Caja → Pendientes igual hasta el toque (la foto de una exacta trae su estado de antes y exacta_de)', () => {
+    const c = parsearConciliacion({
+      comprobantes: [{ id: 'f1', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd1', indice: 0 }],
+      recepciones: [{ document_id: 'd1', movimiento: 'm1', estado: 'para_revisar', comprobante_id: null, exacta_de: 'f1' },
+                    { document_id: 'd2', movimiento: 'm2', estado: 'falta_fe', comprobante_id: null, exacta_de: 'f9', dias: 2, dias_limite: 15 }],
+    })
+    expect(c.recepciones[0].exacta_de).toBe('f1')
+    expect(senalPendiente('m1', c)).toMatchObject({ estado: 'para_revisar', revisarAntes: true, comprobanteId: null })
+    expect(senalPendiente('m2', c)?.texto).toBe('… Recibida, falta FE (día 2 de 15)')
+  })
   it('respuesta vacía o rara: listas vacías, sin tirar', () => {
-    expect(parsearConciliacion(null)).toEqual({ hoy: null, rol: null, avisos_locales: [], comprobantes: [], recepciones: [] })
+    expect(parsearConciliacion(null)).toEqual({ hoy: null, rol: null, avisos_locales: [], cruce_exacta_auto: false, comprobantes: [], recepciones: [] })
     expect(parsearConciliacion('x').comprobantes).toEqual([])
   })
 })

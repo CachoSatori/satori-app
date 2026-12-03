@@ -159,6 +159,8 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
 
   const cuenta = (e: string) => facturas.filter(c => c.estado === e).length
   const paraRevisar = facturas.filter(c => c.estado === 'para_revisar')
+  // 216 (D2): misma plata y a 3 días o menos, sin otra que calce así: se confirma con un toque («Es esta recepción»)
+  const exactas = facturas.filter(c => c.estado === 'exacta_por_confirmar')
   const sinRecepcion = facturas.filter(c => c.estado === 'fe_sin_recepcion')
   const distintos = facturas.filter(c => c.estado === 'montos_distintos')
   const recepcionesLibres = (c: ComprobanteCruce) => conc.recepciones.filter(r => !r.comprobante_id
@@ -218,8 +220,8 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
       )}
 
       {/* ── Para revisar ── */}
-      {(paraRevisar.length > 0 || sinRecepcion.length > 0) && <div className="vt-sl">Para decidir</div>}
-      {[...paraRevisar, ...sinRecepcion].map(c => (
+      {(exactas.length > 0 || paraRevisar.length > 0 || sinRecepcion.length > 0) && <div className="vt-sl">Para decidir</div>}
+      {[...exactas, ...paraRevisar, ...sinRecepcion].map(c => (
         <div key={c.id} data-comprobante={c.id} className="cd-prov-card" style={{ padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
             <strong style={ENVUELVE}>{nombreFe(c)}</strong>
@@ -228,7 +230,8 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
           <div style={{ fontSize: '0.8rem', margin: '0.25rem 0' }}><Estado e={c.estado} />{c.motivo ? <> · <span style={ENVUELVE}>{c.motivo}</span></> : null}</div>
           {c.candidatos.map(k => (
             <div key={`${k.document_id}|${k.indice}`} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', fontSize: '0.8rem', flexWrap: 'wrap' }}>
-              <span>Recepción del {k.fecha ?? '—'} · {monto(k.total, c.moneda)}{k.diferencia ? ` (dif. ${monto(k.diferencia, c.moneda)})` : ''}</span>
+              <span>Recepción del {k.fecha ?? '—'} · {monto(k.total, c.moneda)}{k.diferencia ? ` (dif. ${monto(k.diferencia, c.moneda)})` : ''}
+                {k.exacta ? ' · exacta' : ''}{k.clave_parecida ? ' · su clave se parece a la de esta factura' : ''}</span>
               <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => elegir(c, k.document_id, k.indice)}>Es esta recepción</button>
             </div>
           ))}
@@ -286,7 +289,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
               </td>
               {multilocal && <td>{c.location_id ? (locNombre.get(c.location_id) ?? c.location_id) : 'Sin local'}</td>}
               <td className="r">{monto(c.esperado ?? c.total, c.moneda)}</td>
-              <td><Estado e={c.estado} />{c.metodo === 'manual' ? ' · a mano' : ''}</td>
+              <td><Estado e={c.estado} />{c.metodo === 'manual' ? ' · a mano' : c.metodo === 'exacta' ? ' · exacta' : ''}</td>
               <td>{c.pago_via === 'grupo' ? `en grupo (${c.pago_estado ?? '—'})` : c.pago_via === 'banco' ? 'por banco (fuera de Caja)' : (c.pago_estado ?? '—')}</td>
               <td>
                 <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>

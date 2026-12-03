@@ -62,7 +62,9 @@ describe('Escanear · plan B con facturas del día y búsqueda por tiquete (mig 
   it('la lista dice «cobradas hoy» y pide las de hoy (sin búsqueda)', async () => {
     await abrirPlanB()
     expect(await screen.findByText(/cobradas hoy\) o buscala por número de tiquete/)).toBeTruthy()
-    expect(api.buscarFacturas).toHaveBeenCalledWith(null)
+    // El plan B se prende cuando llega la lista de pedidos (vacía) y pide las facturas en SU efecto, después de pintar
+    // el texto: se espera el pedido, no se supone (R43).
+    await waitFor(() => expect(api.buscarFacturas).toHaveBeenCalledWith(null))
     expect(screen.queryByText(/últimas 2 horas/)).toBeNull()
     await screen.findByText(/19:03/)
   })

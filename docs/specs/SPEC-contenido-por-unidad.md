@@ -1,8 +1,9 @@
 # SPEC — Contenido por unidad: de «1 botella» a ml y g (base para recetas y food cost)
 
 > **3-dic-2026 · diseño FIRMADO por el dueño (D1–D8, opción recomendada en las ocho; por chat, 3-dic). No autoriza
-> todavía la migración: la 219 lleva su propia firma.** **G-025 de Grok (benchmark) llega el 4-dic; se contrasta antes de
-> la firma de la 219.** Base: `main` `f5a4423` (ledger prod
+> todavía la migración: la 219 lleva su propia firma.** **3-dic (tarde): el dueño decidió D6-bis, D9 y D10 (§9) y la
+> entrega G-025 del auditor externo ya se contrastó contra el código (hallazgos 310–314; qué se toma, en §9.1).**
+> Base: `main` `f5a4423` (ledger prod
 > y staging 218). Prioridad 4 (recetas, inventario y costos), dentro del orden aprobado el 2-dic: llegada, costo y
 > pantalla primero; **nada de pestañas nuevas** (meta: Pendientes · Artículos y costos · Facturas).
 > Repo público: acá solo hay conteos y porcentajes; ningún nombre de proveedor, artículo real, cédula ni monto. Todos
@@ -140,6 +141,10 @@ Reglas del modelo:
 - **Un contenido por artículo.** Si llega otra presentación (botella de 1 L de un artículo de 750 ml), **es otro
   artículo**: lo frena la guarda de §3.3. No hay «contenido por compra»: mantendría el costo por ml correcto, pero
   rompería el conteo (una botella contada no sabría de qué tamaño es).
+- **Mezcla de presentaciones (hallazgo 311; decisión D9 del dueño, 3-dic): no se hace nada.** Si en los 90 días del
+  costo de referencia un artículo recibió compras de más de una presentación (13 candidatos en prod), el costo por
+  unidad base se calcula igual que para cualquier otro (§2.3): sin marca de mezcla y sin `null`. Es una decisión
+  consciente: el riesgo queda escrito en §8 y se mide en §7.
 - **Multi-local:** `inv_productos` ya es por local, así que el contenido también. Al abrir el segundo local, la lista
   de §4 le propone a cada artículo nuevo el contenido del artículo de igual nombre del otro local, como una fuente más
   (nunca se copia solo).
@@ -164,7 +169,9 @@ Reglas del modelo:
   de bases distintas, p. ej. un insumo en ml ligado a un artículo en g, con densidad; fuera de esta spec).
 - Guarda de código: una prueba que falla si algún `.ts`/`.tsx` fuera de la capa de datos divide un costo por
   `contenido_base` (mismo patrón que `ventasSoloPos.test.ts`).
-- El costo por unidad base cambia cuando alguien corrige el contenido. Como el costo de la ficha es una lectura y no
+- **Sin caso especial por mezcla (D9):** `_inv_costo_base` no mira cuántas presentaciones entraron en los 90 días;
+  divide la referencia por el único `contenido_base` del artículo.
+- El costo por unidad base cambia cuando alguien corrige el contenido (owner o contador, D6-bis). Como el costo de la ficha es una lectura y no
   se guarda, se recalcula solo; la bitácora dice quién lo cambió y cuándo.
 
 ## 3. Lector e ingesta
@@ -180,10 +187,16 @@ Para un artículo de conteo, en este orden:
    unidad, unidad comercial, CABYS)`. Contenido por unidad de stock = lo leído por unidad de la factura ÷ el factor de
    esa regla (una caja de «24 × 330 ml» con factor 24 → 330 ml por botella). Si el cociente no da el contenido de una
    pieza (más de 1 % de diferencia), la fuente se descarta con su porqué.
-2. **Unidad comercial con contenido** («ud 250gr»): el mismo lector sobre ese texto (§1.4).
+2. **Unidad comercial con contenido** («ud 250gr»): la unidad comercial se lee **como texto**, con el mismo lector que
+   el detalle, y no solo como pista de empaque (§1.4; punto R-I4 de G-025).
 3. **Nombre del artículo** («… 750 ml»): la lectura que ya hace `otraPresentacion`.
 4. **Presentación habitual** de la categoría: no es una lectura, son botones a un toque (§4.2).
 5. **El mismo artículo en otro local** (cuando exista).
+
+La propuesta devuelve **todas las lecturas de contenido de los últimos 90 días** del artículo (una por línea de FE con
+regla vigente: qué leyó, de qué fuente y con qué fecha), no solo la última. Con eso se calcula la confianza de §3.2 y
+la pantalla puede mostrar de dónde sale cada número. **No marca mezcla** (D9): si las lecturas no coinciden, eso ya es
+confianza baja por «fuentes que se contradicen», nada más.
 
 ### 3.2 Confianza
 
@@ -192,6 +205,12 @@ Para un artículo de conteo, en este orden:
 | **Alta** | Dos fuentes **independientes** dicen lo mismo (±1 %) y ninguna contradice: dos líneas de FE con distinta llave o distinto proveedor · detalle + unidad comercial · o `contenidoDelDetalle` ya da alta (la unidad comercial es botella o empaque y lo respalda). CABYS de alimento o bebida. | Pre-llenado; puede entrar en «Aceptar las N» si D3 lo permite |
 | **Media** | Una sola fuente, o detalle + nombre del artículo (no son independientes: el nombre salió del detalle). Es el caso típico de «Unid». | Pre-llenado; un toque por artículo, nunca en lote |
 | **Baja** | Nada legible · fuentes que se contradicen · más de un contenido en el detalle · CABYS no alimentario (la medida puede ser capacidad) · solo se leyó el empaque. | Sin pre-llenar; muestra el porqué y los botones habituales |
+
+**Envases de una pieza aparte de los empaques (hallazgo 313).** Hoy `UC_EMPAQUE` de `contenidoDelDetalle.ts` junta
+empaques que agrupan piezas (caja, paquete, fardo) con envases que **son** una pieza (lata, frasco y parecidos), y a
+todos les acepta un multipack. La pieza 1 los separa en `UC_ENVASE`, que se comporta como `UC_BOTELLA`: respalda el
+contenido de una pieza, nunca un multipack. Qué entrada va a cada conjunto se fija en la pieza 1, con un fixture por
+entrada movida.
 
 Lo leído como **empaque** («x24», «caja 12») nunca es contenido de un artículo en `ud` o `botella` (eso es el factor);
 solo propone unidades para un artículo en `paquete`, con confianza media.
@@ -208,12 +227,15 @@ asistente):
 - Si contradice: la línea queda **«a confirmar: otro contenido»**, con el porqué en una frase («la factura dice 1 kg y
   este artículo se usa por unidad»), **no entra en ningún lote** y ofrece «Es otro artículo» (crear o elegir) antes que
   «Asociar igual».
-- «Asociar igual» pide un segundo toque y deja registro (quién, qué decía cada lado). No cambia el contenido del
-  artículo.
+- «Asociar igual» pide un segundo toque y deja **una fila en la bitácora de la 219** (hallazgo 314; D10 del dueño,
+  3-dic): quién, cuándo, qué línea y qué aviso se pasó por alto (§5). No cambia el contenido del artículo. Mientras la
+  219 no esté aplicada, el segundo toque existe pero no deja fila (la pieza 2 va antes que la 3).
 - Si alguno de los dos lados no dice nada: sin guarda, como hoy. La guarda **no reemplaza** a la ×3 del costo: se suma.
-- Dónde corre: en el cliente, en el único punto por el que pasan todas las propuestas a artículo existente
-  (`aProducto`) y en la elección a mano. La base no lee texto (no hay tabla gemela, decisión de AUD-296); si se quiere
-  además registro en la base, es D5.
+- Dónde corre: en el cliente, en **una sola función de guarda de presentación** (hallazgo 312) que usan los cuatro
+  caminos: «Por factura» (`aProducto`), la elección a mano, la confirmación de fotos y el asistente de IA cuando
+  exista. Ninguna pantalla compara por su cuenta. Una prueba de código falla si un camino que asocia una línea a un
+  artículo existente no pasa por esa función (mismo patrón que `ventasSoloPos.test.ts`). La base no lee texto (no hay
+  tabla gemela, decisión de AUD-296): solo guarda la fila de «Asociar igual» que le manda la pantalla (D10).
 
 ### 3.4 Aviso de nombre: «no se parece al artículo»
 
@@ -221,7 +243,8 @@ asistente):
   `similitud` que ya existe. Si es **menor que 0,34** y `coincideNombre` es falso → aviso «el nombre de la factura no se
   parece a “<artículo>”».
 - Efecto: fuera de lotes y segundo toque para asociar, igual que §3.3. No bloquea.
-- Vale también para la elección **a mano** (hoy el umbral de 0,5 solo cubre la sugerencia por CABYS).
+- Vale también para la elección **a mano**, la foto y el asistente (hoy el umbral de 0,5 solo cubre la sugerencia por
+  CABYS): vive en la misma función de guarda de §3.3.
 - El umbral 0,34 es un punto de partida: la pieza 1 lo fija repitiendo las 296 reglas vigentes; criterio, avisar en
   ≤ 5 % de las reglas que el dueño ya dio por buenas (techo medido hoy: 3,7 %).
 
@@ -248,7 +271,10 @@ Cada fila muestra: nombre · unidad de stock · de dónde sale la sugerencia («
 
 - «Otro…» abre un campo con número y unidad (g, kg, ml, L, oz, lb, ud); convierte con la tabla única y muestra el
   resultado antes de guardar («1 botella = 1 800 ml»).
-- Después de cada toque: «Deshacer» durante unos segundos, y siempre editable desde la ficha del artículo.
+- Después de cada toque: «Deshacer» durante unos segundos, y editable desde la ficha del artículo (owner y contador).
+- **Manager (D6-bis):** en su local ve solo las filas **sin contenido** y dos botones: «Sí, N» (la sugerencia que sale
+  de la factura) y «Se usa por unidad». No ve «Otro…», los botones habituales, «No va en recetas» ni «Deshacer», y en
+  la ficha el contenido ya cargado le aparece de solo lectura: si algo quedó mal, lo corrige owner o contador.
 - Si el contenido elegido contradice lo que dicen sus facturas, avisa antes de guardar (la misma guarda de §3.3, al
   revés).
 
@@ -264,20 +290,20 @@ Con los números de hoy: 112 filas de receta (48 con sugerencia) y 50 de insumos
 ## 5. Migración 219 (se describe; **no se escribe** en este PR)
 
 Número **219, reservado el 3-dic** en `migraciones-reservadas.json` y en la tabla de ESTADO (solo el registro, sin
-`.sql`). **G-025 de Grok (benchmark) llega el 4-dic; se contrasta antes de la firma de la 219.**
+`.sql`). El contraste con G-025 ya está hecho (§9.1); falta solo la firma de la 219.
 
 | Parte | Qué |
 |---|---|
 | **Columnas en `inv_productos`** | `unidad_base` text null (`g`, `ml`, `ud`) · `contenido_base` numeric null (> 0, ≤ 1 000 000) · `contenido_origen` text null (lista de §2.1) · `contenido_por` uuid · `contenido_en` timestamptz |
 | **Restricciones** | base y contenido, los dos o ninguno (salvo `no_aplica`: los dos nulos) · unidad g ⇒ (g, 1) · litro ⇒ (ml, 1 000) · galón ⇒ (ml, 3 785) · unidad `ud` con base `ud` ⇒ contenido 1 · `no_aplica` solo en artículos de conteo |
 | **Relleno** | Solo artículos de medida (activos e inactivos): base y contenido fijos, origen `medida`. **Ningún artículo de conteo se llena solo.** |
-| **Tabla nueva** | `inv_producto_contenido_bitacora` (solo inserta): artículo, local, antes, después, origen, lectura mostrada, quién, rol, cuándo. RLS de lectura como `inv_productos` |
-| **Funciones nuevas** | `_inv_base_de_unidad(unidad)` · `_inv_costo_base(referencia, contenido)` · `inv_producto_contenido(p_id, p_base, p_contenido, p_origen)` (guarda, valida, escribe bitácora; `null` lo quita) · `inv_contenido_pendientes(p_local)` (la lista de §4 con las líneas de FE necesarias para proponer) |
+| **Tabla nueva** | `inv_producto_contenido_bitacora` (solo inserta): `tipo` (`contenido` · `asociar_igual`), artículo, local, antes, después, origen, lectura mostrada, quién, rol, cuándo. **Cada fila lleva su fecha; no hay vigencia «desde/hasta»** (el contenido vigente es el de `inv_productos`; la historia es la lista de filas en orden). Para `asociar_igual` (D10): además `fe_linea_id` (la línea) y `aviso` (`otro_contenido` · `nombre` · `ambos`), con antes y después nulos. Restricción: `fe_linea_id` y `aviso` obligatorios en `asociar_igual` y nulos en `contenido`. RLS de lectura como `inv_productos` |
+| **Funciones nuevas** | `_inv_base_de_unidad(unidad)` · `_inv_costo_base(referencia, contenido)` · `inv_producto_contenido(p_id, p_base, p_contenido, p_origen)` (guarda, valida, escribe bitácora; `null` lo quita) · `inv_contenido_pendientes(p_local)` (la lista de §4 con las líneas de FE de 90 días necesarias para proponer) · `inv_asociar_igual_registrar(p_linea, p_producto, p_aviso)` (solo inserta la fila `asociar_igual`; valida rol y local; no asocia ni toca `inv_linea_resolver`) |
 | **Funciones que cambian** | `inv_costos`: suma `unidad_base`, `contenido_base`, `costo_base` por artículo; todo lo demás, idéntico · `inv_producto_crear`: acepta base y contenido opcionales (firma nueva; la vieja se conserva) |
 | **Guardas (R13)** | Para sin tocar nada si: falta la 208/210/218 · alguna columna o función nueva ya existe · el cuerpo vivo de `inv_costos` o `inv_producto_crear` no es el medido (md5 sin espacios, leído en prod en solo lectura antes de la firma) · existe un artículo con unidad fuera de la lista |
-| **Permisos** | Leer: owner y contador; manager, su local (la RLS de hoy) · completar o corregir contenido: **owner, contador y manager de su local** (`_fe_rol_compras` + `_fe_puede_local`, como `inv_producto_crear`) · `costo_base`: lo ve quien hoy ve `inv_costos` · cajero y resto del personal: nada · sin `grant` de escritura directa: solo por función |
+| **Permisos** | Leer: owner y contador; manager, su local (la RLS de hoy) · **completar un artículo sin contenido:** owner, contador y **manager de su local** (`_fe_rol_compras` + `_fe_puede_local`); el manager solo con origen `factura` o «se usa por unidad» · **corregir o quitar un contenido existente, y marcar «no va en recetas»: solo owner y contador** (D6-bis: el contenido define el costo por unidad, y el costo a mano ya es solo de owner y contador, mig 208:470). La regla vive en `inv_producto_contenido`, no en la pantalla · registrar «Asociar igual»: quien hoy puede asociar la línea · `costo_base`: lo ve quien hoy ve `inv_costos` · cajero y resto del personal: nada · sin `grant` de escritura directa: solo por función |
 | **Vuelta atrás** | `scripts/sql/219_rollback.sql`: repone los cuerpos anteriores de `inv_costos` e `inv_producto_crear` (guardados por md5), borra las funciones nuevas, la bitácora y las cinco columnas. No hay nada que «devolver» en stock ni en costos porque nada de eso cambió. Antes de borrar, la bitácora se exporta (son las decisiones de una persona) |
-| **Pruebas** | `scripts/sql/219_pruebas.py`: batería con mutaciones (quitar cada restricción y cada chequeo de rol → cae un caso), permisos con JWT de cada rol en `begin read only`, contrato «`inv_costos` antes = después menos las 3 claves nuevas» sobre datos de prod en staging, y P2 (§6) |
+| **Pruebas** | `scripts/sql/219_pruebas.py`: batería con mutaciones (quitar cada restricción y cada chequeo de rol → cae un caso), permisos con JWT de cada rol en `begin read only` (incluye: manager sobre un artículo que ya tiene contenido → rechaza; manager con origen `manual` o `habitual` → rechaza; manager de otro local → rechaza), contrato «`inv_costos` antes = después menos las 3 claves nuevas» sobre datos de prod en staging, y P2 (§6) |
 
 **Qué NO toca:** `inv_movimientos`, `inv_linea_producto`, `inv_linea_resolver`, `inv_compras_sincronizar`, la guarda
 ×3, `inv_cola`, `fe_*`, Caja (`documents`, `cash_movements`, `suppliers`), pagos, P&L, Edge Functions y los archivos
@@ -292,15 +318,20 @@ completa; máximo 3 rondas por PR; esquema con firma y verificador independiente
 | # | Pieza | Toca | Firma | Criterios de aceptación (medibles) |
 |---|---|---|---|---|
 | 0 | Esta spec y D1–D8 | docs | diseño (**firmado 3-dic**) | — |
-| 1 | **Lógica pura** `contenidoArticulo.ts`: propuesta por artículo, confianza, guarda de contenido, aviso de nombre; lectura de la unidad comercial. Script de medición de solo lectura | código sin pantalla | OK | ≥ 30 fixtures ficticios (tabla de §6.1) con mutación: cada regla rota tira al menos un caso · la medición con la función real reemplaza los números de §1.2 y §1.3 (se anota la diferencia con la aproximación) · umbral de nombre fijado con ≤ 5 % de avisos sobre las reglas vigentes · 0 cambios en las pruebas de `contenidoDelDetalle` y `sugerencias` |
-| 2 | **Guardas en la ingesta** (cliente): «a confirmar: otro contenido» y «no se parece» en Por factura / Pendientes y en la elección a mano; nunca en lote | pantalla | OK | Los dos casos de §1.6 (ficticios) quedan fuera del lote y piden segundo toque · repetición sobre las líneas de los últimos 30 días (1 154): avisos ≤ 5 % de las propuestas a artículo existente · el % de líneas aceptables en lote no baja más de 2 puntos · P2: la cascada sobre 1 154 × 3 líneas no tarda más de 10 % sobre hoy |
-| 3 | **Migración 219** (§5) | esquema | **firma** | Batería y mutaciones verdes · contrato de `inv_costos`: md5 idéntico de todo lo que ya devolvía, con datos de prod · 107 artículos de medida con base tras el relleno, 0 de conteo tocados · P2: `inv_costos` con 407 artículos y 4 789 movimientos ×3 ≤ 10 % sobre hoy; `inv_contenido_pendientes` ≤ 500 ms · permisos por rol probados con JWT real |
-| 4 | **«Completar contenido»** en Artículos y costos (§4) | pantalla + guía | OK | Contador = SQL del anexo (hoy 162; 112 de receta) · un toque guarda y la fila sale; deshacer devuelve el estado exacto (bitácora con dos filas) · carga ≤ 2 s en teléfono con volumen ×3 · 0 pestañas nuevas (prueba de `InventarioModule`) · recorrido por rol (`satori-verificar`): owner, contador, manager de su local; cajero no entra |
+| 1 | **Lógica pura** `contenidoArticulo.ts`: propuesta por artículo con todas las lecturas de 90 días (sin marca de mezcla, D9), confianza, **una sola función de guarda de presentación** (contenido + nombre) para Por factura, elección a mano, foto y asistente (312); `UC_ENVASE` separado de `UC_EMPAQUE` (313); unidad comercial leída como texto (R-I4). Script de medición de solo lectura | código sin pantalla | OK | ≥ 30 fixtures ficticios (tabla de §6.1) con mutación: cada regla rota tira al menos un caso · la medición con la función real reemplaza los números de §1.2 y §1.3 (se anota la diferencia con la aproximación) · umbral de nombre fijado con ≤ 5 % de avisos sobre las reglas vigentes · prueba de código que cae si un camino que asocia a un artículo existente no llama a la función de guarda (mutación: quitar la llamada en cada camino → cae) · 0 cambios en las pruebas de `sugerencias`; en las de `contenidoDelDetalle` cambian solo los casos de envase de una pieza (313), cada uno con su mutación |
+| 2 | **Guardas en la ingesta** (cliente): «a confirmar: otro contenido» y «no se parece» en Por factura / Pendientes, en la elección a mano y en la confirmación de fotos, todas por la función única de la pieza 1; nunca en lote | pantalla | OK | Los dos casos de §1.6 (ficticios) quedan fuera del lote y piden segundo toque · repetición sobre las líneas de los últimos 30 días (1 154): avisos ≤ 5 % de las propuestas a artículo existente · el % de líneas aceptables en lote no baja más de 2 puntos · P2: la cascada sobre 1 154 × 3 líneas no tarda más de 10 % sobre hoy |
+| 3 | **Migración 219** (§5) | esquema | **firma** | Batería y mutaciones verdes · contrato de `inv_costos`: md5 idéntico de todo lo que ya devolvía, con datos de prod · 107 artículos de medida con base tras el relleno, 0 de conteo tocados · D6-bis probada en la base (el manager completa, no corrige) · «Asociar igual» deja exactamente una fila `asociar_igual` · P2: `inv_costos` con 407 artículos y 4 789 movimientos ×3 ≤ 10 % sobre hoy; `inv_contenido_pendientes` ≤ 500 ms · permisos por rol probados con JWT real |
+| 4 | **«Completar contenido»** en Artículos y costos (§4) | pantalla + guía | OK | Contador = SQL del anexo (hoy 162; 112 de receta) · un toque guarda y la fila sale; deshacer devuelve el estado exacto (bitácora con dos filas) · carga ≤ 2 s en teléfono con volumen ×3 · 0 pestañas nuevas (prueba de `InventarioModule`) · recorrido por rol (`satori-verificar`): owner y contador (todo); manager de su local (solo completa: dos botones, sin corregir); cajero no entra · **depende de 291** |
 | 5 | **Costo por unidad base a la vista**: en Artículos y costos, «₡ por ml / g / ud» al lado del costo de hoy; guarda de código de §2.3 | pantalla | OK | Para cada artículo con contenido, `costo_base × contenido_base = referencia` (±0,000001) · sin contenido o sin precio: «falta el contenido» / «sin precio», nunca 0 · la prueba de guarda cae si un componente divide por su cuenta |
 | 6 | **Medición a 2 semanas** (§7) y ajuste de umbrales | docs + solo lectura | — | Tabla de §7 con los números reales; decisión «seguir / frenar» |
 
 Orden: **1 → 2** (ya frenan asociaciones equivocadas, sin esquema) **→ 3 → 4 → 5 → 6**. Las piezas 1 y 2 valen aunque
 la 219 no se firme.
+
+**Dependencia antes de la pieza 4: desactivar y reasignar artículos (hallazgo 291; cola #7 de
+`PROMPT-CONTINUACION.md`, edición del catálogo).** «Es otro artículo» y la limpieza de la lista van a dejar artículos
+duplicados o mal asociados a la vista; sin poder desactivarlos y pasar sus reglas a otro artículo, la lista no llega a
+cero. Va en su propio PR, antes de la pieza 4; las piezas 1 a 3 no lo necesitan.
 
 ### 6.1 Fixtures (todos ficticios)
 
@@ -332,6 +363,8 @@ la 219 no se firme.
 | Sugerencias aceptadas tal cual, sobre las mostradas | — | ≥ 70 % |
 | Contenidos corregidos después de aceptados | — | ≤ 2 % |
 | Asociaciones a otra presentación u otro artículo que entraron en lote | 2 conocidas | 0 |
+| «Asociar igual» registrados en la bitácora (D10) | — | cada uno revisado por owner o contador; si pasan de 1 de cada 5 avisos, el aviso es ruido |
+| Artículos activos con más de una presentación comprada en 90 días (mezcla, hallazgo 311; D9) | 13 candidatos | sin meta: se cuenta cada semana. Si sube, o si alguno está entre los de mayor monto comprado de su categoría, se reabre D9 |
 | Avisos (contenido + nombre) sobre propuestas a artículo existente | — | ≤ 5 %; y ≥ 30 % de los avisos terminan en «es otro artículo» (si no, es ruido: subir el umbral) |
 | Métrica semanal de COMPRAS (BASE-PROFUNDIDAD) | la vigente | sin retroceso |
 
@@ -346,12 +379,15 @@ y el contenido de los de conteo vuelve al plan anterior: pedirlo al ligar cada i
 | Un contenido mal cargado contamina el costo de todas las recetas que usan el artículo | Sugerencia con su origen a la vista; contradicción con las facturas avisa antes de guardar; bitácora; nunca se llena solo | Corregir el contenido: el costo se recalcula solo (no se guarda) |
 | La guarda frena compras legítimas y vuelve el ruido | Tolerancia 1 %; solo avisa si los dos lados dicen algo; tope de 5 % medido antes de entregar; no bloquea | Interruptor del dueño apagado: propuestas como hoy |
 | Dos presentaciones del mismo artículo (750 ml y 1 L) | Son dos artículos; la guarda ofrece «Es otro artículo» | — |
+| **Mezcla ya comprada (311, D9: no se hace nada).** Un artículo con compras de dos presentaciones en 90 días tiene un costo de referencia promediado entre las dos y un solo contenido: su costo por unidad base sale corrido, sin ninguna señal en pantalla, y lo arrastra toda receta que lo use | Riesgo **aceptado por el dueño** (3-dic). Lo que lo achica: la guarda de §3.3 frena las compras nuevas de otra presentación, y los 90 días van sacando las viejas. Se cuenta cada semana (§7) | Reabrir D9: marcar la mezcla o devolver `null` es un cambio de `_inv_costo_base`, sin tocar datos |
+| El manager completa mal un contenido y no puede corregirlo (D6-bis) | Solo puede aceptar lo que sale de la factura o «se usa por unidad»; bitácora con quién y cuándo | Lo corrige owner o contador desde la ficha |
+| «Asociar igual» se vuelve costumbre | Segundo toque, nunca en lote, fila en la bitácora (D10) y medida en §7 | — |
 | `inv_costos` más lenta (la usa Artículos y costos en cada carga) | P2 ×3; la división es por fila, sin lecturas nuevas | `219_rollback.sql` |
 | Alguien toma `contenido_base` y divide en la pantalla (dos cuentas distintas) | Prueba de guarda de código (§2.3) | — |
 | Artículo de medida con factor mal puesto («1 Unid = 1 g») da un costo por g absurdo | No lo arregla esta spec: lo muestra («revisar factor», 10 reglas hoy) | Camino de hoy (Líneas y costos) |
 | Densidad (insumo en ml, artículo en g) | Fuera de alcance; el recetario conserva su factor editable para ese caso | — |
 
-## 9. Decisiones para el dueño
+## 9. Decisiones del dueño
 
 | # | Decisión | Opciones | Recomendación | Firma |
 |---|---|---|---|---|
@@ -360,9 +396,28 @@ y el contenido de los de conteo vuelve al plan anterior: pedirlo al ligar cada i
 | **D3** | Cómo se completa | (a) un toque por artículo, siempre · (b) además «Aceptar las N de confianza alta» por categoría, con la lista a la vista | **(a)** al arrancar (son 112); (b) cuando abra el segundo local | **FIRMADA por el dueño 3-dic: opción (a)** |
 | **D4** | Botones de presentación habitual cuando la factura no dice el tamaño | (a) sí, por categoría (vinos y licores: 750 ml · 1 L · 375 ml; cervezas y bebidas: 330 · 355 · 500 ml), nunca preseleccionados · (b) no, siempre escribir | **(a)**: en vinos y licores el lector solo acierta 4 de 17 | **FIRMADA por el dueño 3-dic: opción (a)** |
 | **D5** | Dónde corre la guarda de contenido | (a) en la pantalla (único punto de paso de las propuestas) y se mide 2 semanas · (b) además, la base guarda en la regla lo que decía la factura y si se confirmó «igual» (otra migración, toca `inv_linea_resolver`) | **(a)**; (b) solo si en la medición se escapa alguna | **FIRMADA por el dueño 3-dic: opción (a)** |
-| **D6** | ¿El manager completa contenido en su local? | (a) sí: no es plata y él conoce el producto · (b) solo owner y contador | **(a)**; el costo a mano sigue siendo solo owner y contador | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D6** | ¿El manager completa contenido en su local? | (a) sí: no es plata y él conoce el producto · (b) solo owner y contador | **(a)**; el costo a mano sigue siendo solo owner y contador | Firmada el 3-dic (a) y **REEMPLAZADA el 3-dic (tarde) por D6-bis** |
+| **D6-bis** | Qué puede hacer el manager con el contenido | (a) solo **completar** artículos sin contenido de su local, desde la factura o con «se usa por unidad»; corregir un contenido existente es de owner y contador · (b) completar y corregir (la D6 original) | **(a)**: el contenido define el costo por unidad, y el costo a mano ya es solo de owner y contador (mig 208:470) | **DECIDIDA por el dueño 3-dic (tarde): opción (a).** Reemplaza a D6 y a la fila «Permisos» de §5 |
 | **D7** | Insumos (50 de conteo; limpieza, descartables) | (a) plegados, con «No va en recetas» como primer botón · (b) fuera de la lista hasta que exista «va / no va a inventario» · (c) se completan igual que el resto | **(a)** | **FIRMADA por el dueño 3-dic: opción (a)** |
 | **D8** | Las 10 reglas con factor 1 hacia litro, galón o g y las 11 sin palabras en común | (a) se muestran en la misma lista como «revisar», y se corrigen por el camino de hoy · (b) lista aparte · (c) no se muestran | **(a)** | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D9** | Artículos con mezcla de presentaciones en los 90 días del costo (hallazgo 311; 13 candidatos en prod) | (a) nada: el costo por unidad base se calcula como dice §2.3 · (b) marcar la mezcla en pantalla · (c) devolver `null` hasta que se separen | — | **DECIDIDA por el dueño 3-dic (tarde): «nada» (a).** Sin marca y sin `null`; decisión consciente, con el riesgo en §8 y la cuenta semanal en §7 |
+| **D10** | Registro de «Asociar igual» (hallazgo 314) | (a) una fila en la bitácora de la 219: quién, cuándo, línea y aviso pasado por alto · (b) sin registro en la base | — | **DECIDIDA por el dueño 3-dic (tarde): opción (a).** Columnas y función en §5. Ajusta D5: la guarda sigue corriendo en la pantalla, pero el «igual» queda en la base, sin tocar `inv_linea_resolver` |
+
+### 9.1 Contraste de la entrega G-025 (3-dic)
+
+Entrega del auditor externo, contrastada contra el código por el coordinador antes de tomar nada. Se anota por número
+de hallazgo; el texto de la entrega no se copia acá.
+
+| Hallazgo o punto | Qué se toma | Dónde queda |
+|---|---|---|
+| 311 | Mezcla de presentaciones: se conoce y **no se actúa** (D9) | §2.1, §2.3, §7, §8 |
+| 312 | Una sola función de guarda de presentación para Por factura, elección a mano, foto y asistente, con prueba que cae si un camino la saltea | §3.3, §3.4, piezas 1 y 2 |
+| 313 | Envases de una pieza (`UC_ENVASE`) separados de `UC_EMPAQUE` | §3.2, pieza 1 |
+| 314 | «Asociar igual» deja fila en la bitácora (D10) | §3.3, §5, §7 |
+| R-I4 | La unidad comercial se lee como texto | §3.1, pieza 1 |
+| Propuesta | Devuelve todas las lecturas de contenido de 90 días, sin marcar mezcla | §3.1, pieza 1 |
+| Bitácora | Filas con su fecha, no «desde/hasta» | §5 |
+| 291 | Desactivar y reasignar artículos antes de la pieza 4 (cola #7) | §6 |
 
 ## 10. Qué NO se verificó y decisiones propias de quien escribe
 
@@ -379,6 +434,17 @@ y el contenido de los de conteo vuelve al plan anterior: pedirlo al ligar cada i
   se agregó el estado «no va en recetas», los botones de presentación habitual y la lectura de la unidad comercial,
   que el pedido no traía · `cervezas` se ordenó después de vinos · la 219 quedó reservada (pedido del coordinador, 3-dic) · no se actualizó ninguna guía de `docs/sop-app/` (no cambia ninguna pantalla todavía) · la 219 no
   incluye la guarda en la base.
+- **3-dic (tarde), al anotar D6-bis, D9, D10 y G-025 (PR solo de docs):** no se releyó prod ni se corrió nada; el
+  «13 candidatos» de la mezcla y la verificación en código de 311–314 son del coordinador, no de quien escribe. Lo
+  único comprobado acá: `UC_EMPAQUE` en `src/shared/fe/contenidoDelDetalle.ts` y el chequeo de rol de la mig 208 en la
+  línea 470. Del hallazgo 310 el pedido no traía ningún cambio para esta spec: por eso no tiene fila en §9.1.
+  **Decisiones propias de esta vuelta, para que el dueño las confirme o cambie antes de la firma de la
+  219:** (1) el manager no tiene «Otro…», botones habituales, «No va en recetas» ni «Deshacer» (lectura estricta de
+  D6-bis); (2) «Asociar igual» se registra con una función nueva, `inv_asociar_igual_registrar`, y tres columnas
+  (`tipo`, `fe_linea_id`, `aviso`) en la misma bitácora; (3) hasta que la 219 esté aplicada, «Asociar igual» no deja
+  fila; (4) el criterio «0 cambios en las pruebas de `contenidoDelDetalle`» de la pieza 1 se aflojó para los casos de
+  envase (313), porque separar `UC_ENVASE` cambia ese archivo; (5) qué entradas pasan a `UC_ENVASE` se deja para la
+  pieza 1; (6) las metas de las dos filas nuevas de §7.
 - **Método de lectura de prod:** conector, ref `yiczgdtirrkdvohdquzf` confirmado antes, cada consulta dentro de
   `begin read only … rollback`. No se escribió nada. Ningún detalle, nombre ni monto salió de la sesión.
 

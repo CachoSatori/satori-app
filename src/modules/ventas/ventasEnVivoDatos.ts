@@ -16,7 +16,7 @@ import { nombreDeCodigo } from '../../shared/ndf/personasNdf'
 import { claveNoMesero, etiquetaNoMesero, etiquetaTurnoPoS } from './baldesNoMesero'
 import { netaDelTicket, netaPorTicket, type AvisoCatalogo } from './netaVenta'
 import { horaCorteCR } from './ventasEnVivoMock'
-import { ARTICULO_PAX, type CalidadPax, type ComparativaHistorico, type FrescuraPoS,
+import { ARTICULO_PAX, type CajaAbiertaResumen, type CalidadPax, type ComparativaHistorico, type FrescuraPoS,
          type LocalId, type MesaAbiertaDetalle, type SnapshotEnVivo,
          type VentaPorHora } from './ventasEnVivoTypes'
 
@@ -177,14 +177,15 @@ export function ventasPorCanal<T extends TicketVentaRow>(
  */
 // ── Oficial vs provisional: la ÚNICA definición ────────────────────────────────────────────
 //
-// `pos_ndf_tickets.estado`: `C` cerrada · `X` anulada · `R` en curso. La venta OFICIAL del día
-// son SOLO las `C`. Las `R` son cuentas abiertas que todavía pueden cambiar (y las `X` ya no
-// valen nada), así que no pueden entrar en un neto que después se compara contra el cierre.
+// `pos_ndf_tickets.estado`: `C` cobrada y con la caja cerrada · `X` anulada · `R` cobrada con la
+// caja todavía abierta (SPEC-pos-cuenta-al-pagarse §1). La venta OFICIAL del día son SOLO las `C`.
+// Una `R` todavía puede anularse antes del cierre (P2: 1 de 44), así que no entra en el neto
+// oficial; «En vivo» la suma aparte a «Cobrado» en servicio (Fase B, `cobradoAlMomento`).
 //
 // El filtro se aplica en `armarDia`, que es el EMBUDO: por ahí pasan «En vivo» (`armarSnapshot`),
 // «Hoy» y el módulo entero (`armarDiasMap`) y el split por turno (`diasPorTurno`). Filtrando ahí
 // quedan todos C-only sin que cada caller tenga que acordarse. `getSnapshotEnVivo` usa el MISMO
-// predicado para partir la lista cruda y calcular el provisional aparte — una definición, no dos.
+// predicado para partir la lista cruda y medir las `R` aparte — una definición, no dos.
 
 /** El único estado que cuenta como venta del día. */
 export const ESTADO_OFICIAL: EstadoFactura = 'C'
@@ -194,7 +195,7 @@ export function esTicketOficial(t: Pick<TicketNdfConId, 'estado'>): boolean {
   return t.estado === ESTADO_OFICIAL
 }
 
-/** ¿Este ticket es una cuenta EN CURSO (provisional)? Ni oficial ni anulada. */
+/** ¿Este ticket es una cuenta cobrada con la caja todavía abierta (`R`)? Ni oficial ni anulada. */
 export function esTicketProvisional(t: Pick<TicketNdfConId, 'estado'>): boolean {
   return t.estado === 'R'
 }
@@ -215,7 +216,8 @@ export function partirPorEstado<T extends Pick<TicketNdfConId, 'estado'>>(
 }
 
 /**
- * Lo provisional resumido: cuánto hay en cuentas abiertas y cuántas son. Solo «En vivo».
+ * Las `R` resumidas sin guarda de jornada: cuánto suman y cuántas son. La pantalla ya no la usa
+ * (Fase B: `cajaAbiertaDe`, que además separa las huérfanas); queda como la suma cruda de las `R`.
  *
  * `netoDe` es la neta de cada ticket (desde las líneas, `netaVenta.ts`), la MISMA unidad que la
  * venta oficial del día. Sin él se cae al valor servido de la cabecera.
@@ -1015,10 +1017,10 @@ export function compararContra(netoPorJornada: Record<string, number>, comparabl
 // + lo que va de la de hoy) y el cierre entero viaja aparte, rotulado como cierre.
 //
 // EL CAMPO DEL CORTE es `fecha_registra`, el MISMO para hoy (ritmo por hora, cobrado) y para las
-// comparables: manzana con manzana. NO es la hora de cobro (es el registro de la factura); y
-// `fecha_cierra` tampoco sirve: es el cierre de CAJA, una sola estampa por lote (2–3 por día,
-// verificado en prod el 30-nov). Sesgo aceptado (dueño/coordinador, opción A): se compara lo
-// REGISTRADO hasta esta hora.
+// comparables: manzana con manzana. Es el alta de la factura, que ocurre AL COBRAR
+// (SPEC-pos-cuenta-al-pagarse §1): las comparables son `C` con la misma `fecha_registra` que
+// tuvieron cuando eran `R`. `fecha_cierra` no sirve: es el cierre de CAJA, una sola estampa por
+// lote (2 por día, verificado en prod el 30-nov).
 //
 // Se guardan las FACTURAS (jornada, instante, neta) y no el total: el corte cambia con cada
 // refresco, pero las facturas de jornadas cerradas no. Misma lectura de siempre (A5), una vez.
@@ -1112,7 +1114,7 @@ export function compararAMismaHora(
 /**
  * Multiplicador con el que el agente arma `monto_estimado_crc` (mig 064): IVA 13 % + servicio
  * 10 % en salón y barra (×1,23); IVA solo en delivery y para llevar (×1,13). Se DIVIDE por él
- * para llevar el estimado a NETO, la misma base que «Cobrado», «En curso» y las comparables.
+ * para llevar el estimado a NETO, la misma base que «Cobrado» y las comparables.
  * Canal desconocido (`otro`/`null`): ×1,23, la regla de piso (es lo más común y no subestima
  * el neto de una mesa de salón).
  */
@@ -1128,7 +1130,7 @@ export function netoDeEstimado(montoBruto: number, canal: string | null | undefi
 /**
  * «Abierto ≈»: la Σ del ESTIMADO por catálogo de las mesas abiertas que traen total, llevada a
  * NETO (`monto`; el bruto viaja en `montoBruto`). No es venta oficial: nunca se suma a
- * «Cobrado» ni a «En curso», ni entra en ninguna comparación. Las mesas arrastradas de una jornada anterior no suman (lo más
+ * «Cobrado» (ni a la oficial ni a la caja abierta), ni entra en ninguna comparación. Las mesas arrastradas de una jornada anterior no suman (lo más
  * probable es que ya se hayan cobrado o sean basura del puente): se cuentan aparte.
  */
 export function resumirAbiertoEstimado(detalle: readonly MesaAbiertaDetalle[]): {
@@ -1147,9 +1149,10 @@ export function resumirAbiertoEstimado(detalle: readonly MesaAbiertaDetalle[]): 
 
 /**
  * El último cierre de caja de la jornada: la `fecha_cierra` más nueva de las facturas cerradas.
- * El PoS sube lo cobrado EN LOTE al cerrar caja (~16:00 y ~22:30 CR, medido en prod el 30-nov),
- * así que todo lo que figura como cobrado se registró ANTES de este instante. `null` = todavía
- * no hubo ningún cierre de caja en la jornada.
+ * Es una sola estampa por lote (~16:00 y ~22:30 CR, medido en prod el 30-nov). Al cerrar caja el
+ * PoS cambia el ESTADO de las cuentas (`R` → `C`); la cuenta ya había subido como `R` unos 60 s
+ * después de cobrarse (SPEC-pos-cuenta-al-pagarse §2). Informativo desde la Fase B: ya no decide
+ * el % ni el corte de las comparables. `null` = todavía no hubo ningún cierre de caja.
  */
 export function ultimoCierreDeCaja(tickets: readonly Pick<TicketNdfConId, 'fecha_cierra'>[]): string | null {
   let max: number | null = null, iso: string | null = null
@@ -1160,49 +1163,150 @@ export function ultimoCierreDeCaja(tickets: readonly Pick<TicketNdfConId, 'fecha
   return iso
 }
 
-/** Qué muestra la comparación con los días anteriores. */
-export type EstadoComparacion = 'sin-ventas' | 'en-servicio' | 'comparable'
+// ── Fase B · lo cobrado AL MOMENTO (SPEC-pos-cuenta-al-pagarse §4, camino A, D1–D3) ──────────
+//
+// La cuenta sube al pagarse: el agente la manda como `R` (cobrada, caja abierta) en el ciclo
+// siguiente al cobro, y al cerrar caja el PoS la pasa a `C` con el mismo total (P2: 100 % de las
+// R→C con el mismo total). Por eso «En vivo» cuenta, EN SERVICIO, las `C` + las `R` de la jornada,
+// cada una a su `fecha_registra` (el alta de la factura = el momento del cobro). La venta OFICIAL
+// (`armarDia`, `getDayStats`, Resumen, cierre, correo al contador) no cambia: sigue solo con `C`.
+//
+// P2 dio 1 R→X de 44 (2,3 % > 1 %): aplica D3, el % se muestra igual con el rótulo honesto del
+// punto 6 (`rotuloCajaAbierta`).
 
 /**
- * ── LA REGLA DEL % (decisión del dueño, 30-nov, ronda 3) ──────────────────────────────────────
- * Durante el servicio NO hay %: lo cobrado llega en lote al cerrar caja y queda corto en plena
- * cena. El % aparece:
- *   · con la jornada cerrada (jornada completa contra jornada completa), o
- *   · «después de un cierre de caja»: hubo al menos un cierre en la jornada, NO hay mesas
- *     abiertas de esta jornada (las arrastradas de otra no cuentan) y la lectura del PoS no está
- *     vieja. El corte de las comparables es la HORA DE ESE CIERRE (por `fecha_registra`), no
- *     la de ahora: así lo cobrado (todo registrado antes del cierre) y lo comparado miden lo mismo.
+ * Las cuentas cobradas con la caja todavía abierta, ya pasadas por la guarda de huérfanas:
+ * `monto`/`cuentas` = las `R` que cuentan; `huerfanas` = `R` de una jornada ya cerrada (o
+ * mirando una jornada pasada), que NO cuentan como cobradas (punto 7) y se avisan.
+ */
+export type CajaAbierta = CajaAbiertaResumen
+
+/**
+ * ¿Esta `R` cuenta como cobrada AHORA? Solo en servicio y solo si su `fecha_registra` cae en la
+ * jornada que se está mirando. Mirando una jornada cerrada ninguna `R` cuenta (punto 8: la
+ * jornada cerrada es solo `C`); una `R` que quedó de otra jornada es huérfana (punto 7).
+ */
+export function cuentaComoCobrada(
+  t: Pick<TicketNdfConId, 'estado' | 'fecha_registra'>,
+  jornada: string,
+  enServicio: boolean,
+): boolean {
+  return enServicio && esTicketProvisional(t) && businessDateDe(t.fecha_registra) === jornada
+}
+
+/**
+ * Las `R` partidas en las que cuentan y las huérfanas, con su resumen. Las `C` y las `X` que se
+ * cuelen en la lista se ignoran: esto es solo de la caja abierta.
+ */
+export function cajaAbiertaDe<T extends Pick<TicketNdfConId, 'estado' | 'fecha_registra'>>(
+  provisionales: readonly T[],
+  netoDe: (t: T) => number,
+  jornada: string,
+  enServicio: boolean,
+): { resumen: CajaAbierta; validas: T[] } {
+  const validas: T[] = []
+  let monto = 0, hMonto = 0, hCuentas = 0
+  for (const t of provisionales) {
+    if (!esTicketProvisional(t)) continue
+    if (cuentaComoCobrada(t, jornada, enServicio)) { validas.push(t); monto += netoDe(t) }
+    else { hCuentas += 1; hMonto += netoDe(t) }
+  }
+  return {
+    resumen: {
+      monto: Math.round(monto), cuentas: validas.length,
+      huerfanas: { cuentas: hCuentas, monto: Math.round(hMonto) },
+    },
+    validas,
+  }
+}
+
+/** Lo que muestra «Cobrado» en «En vivo»: la oficial y, en servicio, la caja abierta encima. */
+export interface CobradoAlMomento {
+  /** Lo que dice la tarjeta «Cobrado». */
+  total:       number
+  /** Venta oficial (solo `C`): la de `getDayStats`, sin tocar. */
+  oficial:     number
+  /** La parte de `total` que son cuentas cobradas con la caja todavía abierta. */
+  cajaAbierta: number
+  cuentasCajaAbierta: number
+}
+
+/**
+ * Cobrado al momento (punto 1) = venta oficial + neta de las `R` que cuentan. Con la jornada
+ * cerrada es solo la oficial (punto 8), aunque el snapshot trajera algo de caja abierta.
+ * «Abierto ≈» no entra NUNCA (punto 5): no es un parámetro de esta función.
+ */
+export function cobradoAlMomento(
+  oficial: number,
+  caja: Pick<CajaAbierta, 'monto' | 'cuentas'> | undefined,
+  enServicio: boolean,
+): CobradoAlMomento {
+  const cajaAbierta = enServicio && caja ? caja.monto : 0
+  const cuentasCajaAbierta = enServicio && caja ? caja.cuentas : 0
+  return { total: oficial + cajaAbierta, oficial, cajaAbierta, cuentasCajaAbierta }
+}
+
+/**
+ * Hasta dónde se cortan las comparables (punto 2): en servicio, la HORA ACTUAL (lo de hoy ya
+ * incluye lo cobrado hasta ahora); con la jornada cerrada, `null` = jornada completa.
+ */
+export function corteComparables(fecha: string, ahora: Date, enServicio: boolean): number | null {
+  return enServicio ? transcurridoDeJornada(fecha, ahora) : null
+}
+
+/**
+ * El rótulo honesto (punto 6 + D3): mientras «Cobrado» incluya cuentas con la caja abierta, lo
+ * dice. `null` sin cuentas de caja abierta.
+ */
+export function rotuloCajaAbierta(cuentas: number): string | null {
+  if (!(cuentas > 0)) return null
+  const c = cuentas === 1 ? '1 cuenta cobrada' : `${cuentas} cuentas cobradas`
+  return `Incluye ${c} con la caja todavía abierta. Tené en cuenta que alguna puede anularse antes del cierre de caja.`
+}
+
+/** El aviso de las huérfanas (punto 7). `null` si no hay. */
+export function avisoHuerfanas(cuentas: number): string | null {
+  if (!(cuentas > 0)) return null
+  const c = cuentas === 1 ? '1 cuenta quedó' : `${cuentas} cuentas quedaron`
+  return `${c} cobrada${cuentas === 1 ? '' : 's'} sin cierre de caja en esta jornada: no cuenta${cuentas === 1 ? '' : 'n'} en «Cobrado». Revisá el cierre de caja en el PoS.`
+}
+
+/** Qué muestra la comparación con los días anteriores. */
+export type EstadoComparacion = 'sin-ventas' | 'feed-viejo' | 'comparable'
+
+/**
+ * ── LA REGLA DEL % (Fase B, SPEC-pos-cuenta-al-pagarse §4 punto 3) ───────────────────────────
+ * El % se muestra en servicio si hay algo cobrado (`C` + `R`) y la lectura del PoS no está vieja.
+ * Ya no depende de que haya habido un cierre de caja ni de que no queden mesas abiertas: lo
+ * cobrado sube ~1 min después de cada cobro y las comparables se cortan a la hora actual.
  *   · Sin nada cobrado → 'sin-ventas': nunca un −100 %.
+ *   · Jornada cerrada → 'comparable' (jornada completa contra jornada completa).
+ *   · En servicio con la lectura vieja → 'feed-viejo': sin %, porque lo cobrado puede estar corto.
  */
 export function estadoComparacion(e: {
   servicioEnCurso: boolean
   cobrado: number
-  mesasAbiertasJornada: number
-  ultimoCierre: string | null
-  feedViejo?: boolean
+  feedViejo: boolean
 }): EstadoComparacion {
   if (!(e.cobrado > 0)) return 'sin-ventas'
   if (!e.servicioEnCurso) return 'comparable'
-  if (e.ultimoCierre === null || e.mesasAbiertasJornada > 0 || e.feedViejo === true) return 'en-servicio'
-  return 'comparable'
+  return e.feedViejo ? 'feed-viejo' : 'comparable'
 }
 
 /**
- * Qué aviso dar cuando la jornada no tiene nada cobrado (dueño, 30-nov):
- *   · 'agente'           → en servicio y el latido del PoS está viejo (mismo umbral que «PoS
- *                          leído hace…», `frescuraDe`): ahí sí hay que revisar el agente.
- *   · 'cierre-pendiente' → en servicio, PoS al día y todavía sin cierre de caja: es lo normal,
- *                          lo cobrado entra en cada cierre (~16:00 y ~22:30).
- *   · 'sin-ventas'       → el resto (jornada pasada sin ventas, o ya hubo cierre y sigue en 0).
+ * Qué aviso dar cuando la jornada no tiene nada cobrado:
+ *   · 'agente'           → en servicio y el latido del PoS está viejo (`frescuraDe`): hay que
+ *                          revisar el agente.
+ *   · 'esperando-cobros' → en servicio y PoS al día: todavía no se cobró nada. Cada cuenta
+ *                          aparece ~1–2 min después de cobrarse.
+ *   · 'sin-ventas'       → jornada pasada sin ventas.
  */
 export function avisoSinVentas(e: {
   servicioEnCurso: boolean
   feedViejo: boolean
-  ultimoCierre: string | null
-}): 'agente' | 'cierre-pendiente' | 'sin-ventas' {
+}): 'agente' | 'esperando-cobros' | 'sin-ventas' {
   if (!e.servicioEnCurso) return 'sin-ventas'
-  if (e.feedViejo) return 'agente'
-  return e.ultimoCierre === null ? 'cierre-pendiente' : 'sin-ventas'
+  return e.feedViejo ? 'agente' : 'esperando-cobros'
 }
 
 /** 'HH:MM' de Costa Rica de un instante ISO. `null` si no se puede leer. */
@@ -1226,6 +1330,12 @@ export interface EntradaSnapshot {
   enServicio: boolean
   /** `pos_login` → nombre del empleado. Sin él, los saloneros salen por número. */
   nombres?:   Record<string, string>
+  /**
+   * Fase B: las `R` de la jornada (cobradas, caja abierta) y sus líneas. NO entran al `DiaData`:
+   * solo a «Cobrado» (vía `cajaAbierta`) y al ritmo por hora. Sin ellas, todo como antes.
+   */
+  provisionales?:       TicketNdfConId[]
+  lineasProvisionales?: LineaNdfRow[]
 }
 
 /** PURO: todo lo de arriba junto. Se prueba sin Supabase. */
@@ -1235,12 +1345,17 @@ export function armarSnapshot(e: EntradaSnapshot): SnapshotEnVivo {
   const netas = netaPorTicket(e.tickets, e.lineas)
   const netoDe = (t: TicketNdfConId): number => netas.get(t.id) ?? 0
   const comparables = jornadasComparables(e.fecha)
-  // En servicio, las comparables se cortan a la hora del ÚLTIMO CIERRE DE CAJA (todo lo cobrado
-  // se registró antes); sin cierre todavía, a la hora actual (sin % en pantalla, ver
-  // `estadoComparacion`). Mirando un día cerrado, jornada completa contra jornada completa.
+  // Fase B (punto 2): en servicio las comparables se cortan a la HORA ACTUAL; mirando un día
+  // cerrado, jornada completa contra jornada completa.
   const ultimoCierre = ultimoCierreDeCaja(e.tickets)
-  const corte = ultimoCierre !== null ? new Date(ultimoCierre) : e.ahora
-  const transcurrido = e.enServicio ? transcurridoDeJornada(e.fecha, corte) : null
+  const transcurrido = corteComparables(e.fecha, e.ahora, e.enServicio)
+  // Fase B (puntos 1, 4, 7, 8): las `R` que cuentan como cobradas, con la MISMA neta por ticket.
+  const netasR = netaPorTicket(e.provisionales ?? [], e.lineasProvisionales ?? [])
+  const { resumen: cajaAbierta, validas } = cajaAbiertaDe(
+    e.provisionales ?? [], t => netasR.get(t.id) ?? 0, e.fecha, e.enServicio)
+  const netoCobradoDe = (t: TicketNdfConId): number => netas.get(t.id) ?? netasR.get(t.id) ?? 0
+  // El ritmo por hora es de lo COBRADO: las `C` y, en servicio, las `R` que cuentan.
+  const cobradas = [...e.tickets.filter(esTicketOficial), ...validas]
 
   return {
     local: e.local,
@@ -1250,7 +1365,7 @@ export function armarSnapshot(e: EntradaSnapshot): SnapshotEnVivo {
     ultimoCierreCaja: ultimoCierre,
     dia: armado.dia,
     pm: armado.pm,
-    porHora: ritmoPorHora(e.tickets, netoDe),
+    porHora: ritmoPorHora(cobradas, netoCobradoDe),
     // Sin proyección de cierre (Fase A, A-01): antes acá iba el NETO COBRADO con el rótulo de
     // proyección. La proyección real es una fase posterior y llevará su propio nombre.
     historico: compararAMismaHora(e.comparables, comparables, transcurrido, e.fecha),
@@ -1273,6 +1388,8 @@ export function armarSnapshot(e: EntradaSnapshot): SnapshotEnVivo {
     ordenes: armado.ordenes,
     // La jornada partida por turno, cada uno con su `DiaData` completo.
     porTurno: diasPorTurno(e.fecha, e.tickets, e.lineas, e.ahora.toISOString(), e.nombres ?? {}),
+    // Fase B: la caja abierta viaja aparte del día; «Cobrado» la suma con `cobradoAlMomento`.
+    cajaAbierta,
   }
 }
 
@@ -1385,18 +1502,16 @@ export async function getSnapshotEnVivo(local: LocalId, fecha?: string): Promise
   const jornada = fecha ?? jornadaActualCR(ahora)
   const enCurso = esJornadaEnCurso(jornada, ahora)
 
-  // La lista CRUDA trae C, X y R. Se parte ACÁ, antes de armar nada: `armarSnapshot` deriva
-  // ritmo por hora, turnos y calidad de pax de la lista que recibe, y todo eso tiene que ser
-  // C-only igual que el día. Lo provisional se resume aparte y nunca toca el `DiaData`.
+  // La lista CRUDA trae C, X y R. Se parte ACÁ, antes de armar nada: el `DiaData`, los turnos y
+  // la calidad de pax son C-only. Las R (cobradas, caja abierta) viajan aparte a `armarSnapshot`,
+  // que las suma solo a «Cobrado» y al ritmo por hora (Fase B). Las X no van a ningún lado.
   const crudos = await getTicketsJornada(local, jornada)
   const { oficiales: tickets, provisionales } = partirPorEstado(crudos)
   // Dos lecturas separadas A PROPÓSITO: las líneas del día son SOLO de las C (una R no arrastra su
-  // detalle al `DiaData`); las de las R se piden aparte y solo sirven para medir lo provisional
-  // con la MISMA neta que la venta oficial.
+  // detalle al `DiaData`); las de las R se piden aparte y solo sirven para medirlas con la MISMA
+  // neta que la venta oficial.
   const lineas  = await getLineasDeTickets(tickets.map(t => t.id))
   const lineasR = provisionales.length > 0 ? await getLineasDeTickets(provisionales.map(t => t.id)) : []
-  const netasProvisionales = netaPorTicket(provisionales, lineasR)
-  const provisional = resumirProvisional(crudos, t => netasProvisionales.get(t.id) ?? 0)
   const nombres = await nombresDeJornada(jornada)
   // La comparativa en la MISMA neta que el día: facturas de las 4 jornadas + sus líneas.
   // Son jornadas cerradas: se piden UNA vez por jornada mirada (A5), no en cada refresco.
@@ -1423,6 +1538,7 @@ export async function getSnapshotEnVivo(local: LocalId, fecha?: string): Promise
 
   const snap = armarSnapshot({
     local, fecha: jornada, tickets, lineas, comparables: filasComp, ahora, enServicio: enCurso, nombres,
+    provisionales, lineasProvisionales: lineasR,
   })
   return {
     ...snap,
@@ -1436,8 +1552,6 @@ export async function getSnapshotEnVivo(local: LocalId, fecha?: string): Promise
     mesasJornadaAnterior: detalle === undefined ? undefined : contarJornadaAnterior(detalle),
     frescura,
     tiempoAbiertaConfiable: enCurso ? confiable : undefined,
-    // Concepto de «En vivo»: cuentas abiertas que todavía pueden cambiar. «Hoy» no lo lleva.
-    provisional,
   }
 }
 

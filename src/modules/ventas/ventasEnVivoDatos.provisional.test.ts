@@ -4,7 +4,8 @@ import { describe, it, expect, vi } from 'vitest'
 //
 // Acá se mockea el borde de I/O (`posNdf`) y se deja pasar todo lo demás tal cual. Lo que se
 // prueba es el cableado: la lista cruda con C+X+R entra, el `dia` oficial sale con Σ de las C,
-// y el provisional sale aparte con Σ de las R. Nunca los dos en el mismo número.
+// y las R salen aparte (`cajaAbierta`). Nunca en el `dia`. Fase B: esta jornada (1-sep) ya está
+// cerrada, así que sus R son huérfanas (punto 7) y no cuentan como cobradas (punto 8).
 
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 
@@ -44,7 +45,7 @@ const CRUDOS: TicketNdfConId[] = [
   ticket({ id: 'x1', estado: 'X', valor_servido_crc: 99_000, total_crc: 99_000 }),
 ]
 
-describe('getSnapshotEnVivo: oficial = ΣC, provisional = ΣR, separados', () => {
+describe('getSnapshotEnVivo: oficial = ΣC, las R aparte (cajaAbierta), separados', () => {
   it('el día oficial suma SOLO las C', async () => {
     const snap = await getSnapshotEnVivo('santa-teresa', '2026-09-01')
     const neto = Object.values(snap.dia.saloneros).reduce((a, v) => a + v.total, 0)
@@ -52,9 +53,9 @@ describe('getSnapshotEnVivo: oficial = ΣC, provisional = ΣR, separados', () =>
     expect(snap.bruto).toBe(11_300 + 16_950)
   })
 
-  it('el provisional suma SOLO las R, y viaja aparte', async () => {
+  it('las R viajan aparte; con la jornada cerrada son huérfanas y no cuentan', async () => {
     const snap = await getSnapshotEnVivo('santa-teresa', '2026-09-01')
-    expect(snap.provisional).toEqual({ monto: 85_000, tickets: 2 })
+    expect(snap.cajaAbierta).toEqual({ monto: 0, cuentas: 0, huerfanas: { cuentas: 2, monto: 85_000 } })
   })
 
   it('ni las R ni la X tocan el pax ni el conteo de tickets del día', async () => {
@@ -68,13 +69,13 @@ describe('getSnapshotEnVivo: oficial = ΣC, provisional = ΣR, separados', () =>
     const posNdf = await import('../../shared/api/posNdf')
     vi.mocked(posNdf.getLineasDeTickets).mockClear()
     await getSnapshotEnVivo('santa-teresa', '2026-09-01')
-    // La PRIMERA lectura (la del día) es solo de las C. Las R se piden aparte, para el provisional.
+    // La PRIMERA lectura (la del día) es solo de las C. Las R se piden aparte, para la caja abierta.
     expect(vi.mocked(posNdf.getLineasDeTickets).mock.calls[0]).toEqual([['c1', 'c2']])
     expect(vi.mocked(posNdf.getLineasDeTickets)).toHaveBeenCalledWith(['r1', 'r2'])
     expect(vi.mocked(posNdf.getLineasDeTickets)).not.toHaveBeenCalledWith(expect.arrayContaining(['x1']))
   })
 
-  it('con líneas, el provisional se mide con la NETA nueva y no toca el día', async () => {
+  it('con líneas, las R se miden con la NETA nueva y no toca el día', async () => {
     const posNdf = await import('../../shared/api/posNdf')
     const lineasDe = (ids: string[]) => ids.flatMap(id => [
       { ticket_id: id, codigo_producto: '1', nombre: 'ROLL',   cantidad: 1, monto: 10_000, familia: 3,  usuario_registra: null },
@@ -85,7 +86,7 @@ describe('getSnapshotEnVivo: oficial = ΣC, provisional = ΣR, separados', () =>
     try {
       const snap = await getSnapshotEnVivo('santa-teresa', '2026-09-01')
       // 2 R × (10.000 + 14.000); la familia 6 no es venta.
-      expect(snap.provisional).toEqual({ monto: 48_000, tickets: 2 })
+      expect(snap.cajaAbierta?.huerfanas).toEqual({ cuentas: 2, monto: 48_000 })
       // El día: 2 C × 24.000. Ni las R ni la X entran.
       const neto = Object.values(snap.dia.saloneros).reduce((a, v) => a + v.total, 0)
       expect(neto).toBe(48_000)

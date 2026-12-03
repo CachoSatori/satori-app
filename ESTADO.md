@@ -4,11 +4,12 @@
 > (incluye el ESTADO íntegro previo a la poda del 20-nov).
 
 ## ⚡ ARRANQUE — foto real (se REEMPLAZA en cada entrega)
-**Al día: 2026-12-03 (~07:05 CR).** `main` = `1651848a` (#437, 06:45). **Ledger prod 217 · staging 217** (216 y 217 aplicadas en staging el 3-dic 06:54 por la sesión de CC del dueño, baterías 39/39 y 42/42 antes de aplicar). **Próximo libre: 218** (213 reservada para el PR 2 de la 211; la 189 se OMITE a propósito). **Punto de entrada:**
+**Al día: 2026-12-03 (~09:30 CR).** `main` = `2d9e2129` (#438, mig 218). **Ledger prod 218 · staging 218** (218 en staging 08:49 por la sesión de CC del dueño; md5 = prod). **Próximo libre: 219** (213 reservada para el PR 2 de la 211; la 189 se OMITE a propósito). **Punto de entrada:**
 [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md) (los handoffs del 21-nov en adelante viven en los documentos del proyecto de Claude, no en el repo).
 - **Entró del 2-dic 23:34 al 3-dic 06:04 (hora CR, todo con OK/firma y humo de solo lectura):** #432 docs (23:34) · **#424** Ventas En vivo B (23:41; validación física 2-dic 22:48; deploy OK) · **#434** lector FE: `MensajeReceptor` no es comprobante y clave contra el cuerpo (23:47; AUD-279/282; `fe-ingesta` redesplegada v14, contenido = `main`) · **#435 mig 216** reglas del cruce exacto (05:55; «para revisar» 42 → 20, `exacta_por_confirmar` 12, 55 conciliadas con la misma pareja, `cruce_exacta_auto` apagado; [PASE-216](docs/pases/PASE-216-reglas-cruce.md)) · **#433 mig 217** gasto por proveedor (06:04; `inv_cola` con `gastos_emisor` vacío, `grupos` y `fe_gastos_por_cuenta` idénticos; D5 sigue siendo decisión aparte; [PASE-217](docs/pases/PASE-217-gasto-por-proveedor.md)). Después: #436 docs (06:21) · **#437** la medida física del producto («85X120», «20X30 CM») no es cantidad por empaque (06:45; solo front). **Datos en prod con firma (D5 de la 217, 06:50):** lo anterior del proveedor de ferretería pasó a la cuenta Mantenimiento (129 reglas; se puede deshacer exacto con `fe_emisor_gasto_pase_deshacer`). #435 y #433 chocaron con #432 en `ESTADO.md` (y la 217 en el JSON): se resolvieron sin tocar `.sql` ni código y el dueño re-firmó.
 - **Corte FE histórico:** 2026-11-01 00:00 CR (firma del dueño, 30-nov), nunca hacia adelante. Bitácora: [PASE-209](docs/pases/PASE-209-fe-historico-costos.md) §6.
-- **Abierto:** #438 (mig 218, guarda ×3; borrador) · viejos #324, #287, #262, #252. «Checks protegidos» da `startup_failure` desde el 3-dic (no es requerido): diagnosticar.
+- **Entró después (3-dic):** **#438 mig 218** guarda ×3 sin la referencia vieja (08:4x; firma del dueño sobre 08b570e6; verificador independiente listo; staging 26/26 y 15/15; humo: md5 = PASE, movimientos sin cambios; «Líneas y costos» validada por el dueño) · **215 validada en piso** por el dueño (cajero: solo nombre y categoría editables).
+- **Abierto:** viejos #324, #287, #262, #252. «Checks protegidos» da `startup_failure` desde el 3-dic (no es requerido): diagnosticar.
 - **Decisiones (3-dic):** D-216a = aceptar «para revisar» 20 y medir el ≤ 12 cuando entre la 213 · las pruebas que vencían el 3-dic (regla 3, brief, skill de arranque) se extienden al 16-dic.
 - **Pendiente del dueño:** pregunta al contador sobre impuestos no IVA en el costo · validación de Caja → Proveedores como cajero (215) · tipo de los otros proveedores no alimentarios (menaje, oficina, servicios) · Malibu.
 - **Datos en prod con firma (3-dic ~07:10):** cuentas nuevas `menaje` y `oficina` en `pl_cuentas` (sin cuenta contable: la define el contador); papelería → Oficina y soporte de computación → Servicios (pases de la 217, se deshacen exacto); 15 artículos de un proveedor de utensilios reasignados a Menaje o Limpieza.
@@ -27,7 +28,7 @@
 
 | Puntero | Valor |
 |---|---|
-| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `1651848a` |
+| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `2d9e2129` |
 | `staging` (rama) | congelada desde el 13/11 (`5158698`, #167); no usar para pruebas |
 | `feat/pos-desglose` | `14bd278`: rama del **agente** del PoS (`pos-bridge/`), no se mergea a `main` |
 | Refs Supabase | **PROD `yiczgdtirrkdvohdquzf`** (`satori-app`) · **STAGING `hwiatgicyyqyezqwldia`** (`satori-staging`) |
@@ -92,7 +93,7 @@ El código de `main` es el desplegado (Branching); las fuentes por rama de antes
 3. **Pase a prod:** ninguna migración entra con número ≤ al último del ledger de prod; se renombra al siguiente libre del bloque 150–199, en el mismo PR (archivo, rollback, pruebas, scripts), con `origen` en el registro. Branching rechaza una versión menor que la última aplicada.
 4. Un número usado no se reutiliza. Las versiones son **texto**: `0090` y `0095` son históricas y distintas de `090` / `095`.
 
-**Ledger de prod: 217 · staging 217** (26-nov: 199–203; 27-nov: 204–206; 30-nov: 207–209; 1-dic: 210, 211; 2-dic: 212, 214, 215; 3-dic: 216, 217; 189 omitida; faltan filas viejas en staging).
+**Ledger de prod: 218 · staging 218** (26-nov: 199–203; 27-nov: 204–206; 30-nov: 207–209; 1-dic: 210, 211; 2-dic: 212, 214, 215; 3-dic: 216, 217, 218; 189 omitida; faltan filas viejas en staging).
 
 Números registrados (lo exige el test; origen y destino en el JSON y en el histórico):
 | 075 | 078 | 080 | 081 | 082 | 083 | 084 | 085 | 087 | 088 | 089 | 090 | 091 | 092 | 093 | 094 | 095 | 096 | 097 | 098 | 099 | 100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 | 108 | 109 | 110 | 111 | 112 | 113 | 114 | 115 | 116 | 117 | 118 | 119 | 120 | 121 | 122 | 124 | 125 | 126 | 127 | 128 | 129 | 130 | 131 | 132 | 133 | 134 | 135 | 136 | 137 | 138 | 139 | 140 | 141 | 142 | 150 | 151 | 153 | 155 | 156 | 157 | 158 | 159 | 160 | 161 | 162 | 163 | 164 | 165 | 166 | 167 | 168 | 169 | 170 | 171 | 172 | 173 | 174 | 175 | 176 | 177 | 178 | 179 | 180 | 181 | 182 | 183 | 184 | 185 | 186 | 187 | 188 | 189 | 190 | 191 | 192 | 193 | 194 | 195 | 197 | 198 | 199 | 200 | 201 | 202 | 203 | 204 | 205 | 206 | 207 | 208 | 209 | 210 | 211 | 212 | 213 | 214 | 215 | 216 | 217 | 218 |

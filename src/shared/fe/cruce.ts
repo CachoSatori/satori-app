@@ -15,6 +15,9 @@
  *    sus líneas de servicio; se paga por banco, fuera de Caja) y, en las recepciones, `fe_historica` / `anterior_al_corte`.
  *  · Mig 212 (SPEC-212-nc-por-referencia §5): notas `nota_espera_factura` / `nota_sin_factura`; en la factura `nc_efecto`
  *    y `saldo_a_favor`; en cada nota su vínculo, efecto, origen y la factura que corrige (`factura_ref`).
+ *  · Mig 216 (SPEC-bandeja-compras-ia §3.1–§3.3): `exacta_por_confirmar` (factura y recepción con la misma plata —₡1— y a
+ *    3 días o menos, sin otra exacta de ningún lado: se confirma con un toque, «Es esta recepción»), método `exacta`, el
+ *    interruptor `cruce_exacta_auto` (apagado: «un toque», D2) y, por recepción, `clave_ignorada` / `clave_parecida`.
  * Nada de esto mueve plata ni marca pagado. Spec: docs/inventario/SPEC-compras-stock-costos.md §5.
  */
 import { fd, fi } from '../utils'
@@ -25,10 +28,16 @@ export type EstadoCruce =
   | 'nota_credito' | 'nota_debito' | 'descartada' | 'rechazada_hacienda' | 'excluida'
   | 'servicio_por_confirmar' | 'servicio_sin_recepcion'
   | 'nota_espera_factura' | 'nota_sin_factura'
+  | 'exacta_por_confirmar'
 export type EstadoRecepcion = EstadoCruce | 'falta_fe' | 'falta_fe_vencida' | 'recibo_sin_fe' | 'fe_historica' | 'anterior_al_corte'
 export type ClaseComprobante = 'normal' | 'otro_local' | 'otra_empresa' | 'personal'
 
-export interface CandidatoCruce { document_id: string; indice: number; total: number | null; fecha: string | null; diferencia: number | null }
+export interface CandidatoCruce {
+  document_id: string; indice: number; total: number | null; fecha: string | null; diferencia: number | null
+  /** 216: misma plata (≤ ₡1) y a 3 días o menos · la foto trae una clave que difiere en ≤ 6 posiciones de esta factura */
+  exacta: boolean; clave_parecida: boolean
+}
+export type MetodoCruce = 'clave' | 'cedula_total_fecha' | 'manual' | 'exacta'
 export interface NotaUnida {
   id: string; tipo: string; total: number | null
   /** 212: efecto que le dio la base y si lo decidió una persona; «Ya lo descontaron» (saldo a favor) */
@@ -55,7 +64,7 @@ export interface ComprobanteCruce {
   margen: number | null
   estado: EstadoCruce
   motivo: string | null
-  metodo: 'clave' | 'cedula_total_fecha' | 'manual' | null
+  metodo: MetodoCruce | null
   document_id: string | null
   indice: number | null
   total_recepcion: number | null
@@ -106,6 +115,10 @@ export interface RecepcionCruce {
   /** 211: cuántas FE históricas calzan con la foto (0 = ninguna) y cuál, si es una sola */
   historicas_posibles: number
   historica: FeHistorica | null
+  /** 216 (§3.3): la foto trae una clave que no es de ninguna FE: no cuenta para el cruce (queda guardada) */
+  clave_ignorada: boolean
+  /** 216 (§3.3): esa clave difiere en ≤ 6 posiciones de UNA factura abierta del mismo emisor */
+  clave_parecida: { id: string; clave_fin: string | null } | null
 }
 
 export interface Conciliacion {
@@ -113,13 +126,15 @@ export interface Conciliacion {
   rol: string | null
   /** Locales con avisos encendidos para este usuario; `['*']` = todos (owner y contador). */
   avisos_locales: string[]
+  /** 216 (D2): true = la «exacta» se concilia sola; false (por defecto, o base sin la 216) = se confirma con un toque */
+  cruce_exacta_auto: boolean
   comprobantes: ComprobanteCruce[]
   recepciones: RecepcionCruce[]
 }
 
 const ESTADOS_FE: readonly string[] = ['conciliada', 'montos_distintos', 'espera_recepcion', 'fe_sin_recepcion', 'para_revisar',
   'anulada_nc', 'nota_credito', 'nota_debito', 'descartada', 'rechazada_hacienda', 'excluida',
-  'servicio_por_confirmar', 'servicio_sin_recepcion', 'nota_espera_factura', 'nota_sin_factura']
+  'servicio_por_confirmar', 'servicio_sin_recepcion', 'nota_espera_factura', 'nota_sin_factura', 'exacta_por_confirmar']
 const EFECTOS: readonly string[] = ['anula', 'devolucion', 'ajuste_precio', 'por_decidir', 'sustituye', 'sin_efecto', 'debito', 'excede']
 const VINCULOS: readonly string[] = ['unida', 'espera_factura', 'sin_factura', 'historica', 'otro_emisor', 'otra_moneda', 'otro_local',
   'varias_facturas', 'sin_referencia', 'no_cuenta']
@@ -160,7 +175,7 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
       emisor_cedula: txt(c.emisor_cedula), emisor_nombre: txt(c.emisor_nombre), supplier_id: txt(c.supplier_id),
       fecha_emision: txt(c.fecha_emision), moneda: txt(c.moneda) ?? 'CRC', total: num(c.total), esperado: num(c.esperado),
       margen: num(c.margen), estado: estadoFe(c.estado), motivo: txt(c.motivo),
-      metodo: metodo === 'clave' || metodo === 'cedula_total_fecha' || metodo === 'manual' ? metodo : null,
+      metodo: metodo === 'clave' || metodo === 'cedula_total_fecha' || metodo === 'manual' || metodo === 'exacta' ? metodo : null,
       document_id: txt(c.document_id), indice: num(c.indice), total_recepcion: num(c.total_recepcion), diferencia: num(c.diferencia),
       hacienda: txt(c.hacienda),
       notas: arr(c.notas).map(n => {
@@ -171,7 +186,8 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
       factura_id: txt(c.factura_id), vence: txt(c.vence),
       candidatos: arr(c.candidatos).map(k => {
         const o = obj(k)
-        return { document_id: txt(o.document_id) ?? '', indice: num(o.indice) ?? 0, total: num(o.total), fecha: txt(o.fecha), diferencia: num(o.diferencia) }
+        return { document_id: txt(o.document_id) ?? '', indice: num(o.indice) ?? 0, total: num(o.total), fecha: txt(o.fecha), diferencia: num(o.diferencia),
+                 exacta: o.exacta === true, clave_parecida: o.clave_parecida === true }
       }).filter(k => k.document_id !== ''),
       pago_movimiento: txt(c.pago_movimiento), pago_estado: txt(c.pago_estado),
       pago_via: via === 'recepcion' || via === 'grupo' || via === 'banco' ? via : null,
@@ -205,10 +221,16 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
         return hid ? { id: hid, emisor_nombre: txt(h.emisor_nombre), fecha: txt(h.fecha), consecutivo: txt(h.consecutivo),
                        clave_fin: txt(h.clave_fin), total: num(h.total), moneda: txt(h.moneda) ?? 'CRC' } : null
       })(),
+      clave_ignorada: d.clave_ignorada === true,
+      clave_parecida: (() => {
+        const p = obj(d.clave_parecida)
+        const pid = txt(p.id)
+        return pid ? { id: pid, clave_fin: txt(p.clave_fin) } : null
+      })(),
     }
   }).filter((d): d is RecepcionCruce => d !== null)
   return {
-    hoy: txt(r.hoy), rol: txt(r.rol),
+    hoy: txt(r.hoy), rol: txt(r.rol), cruce_exacta_auto: r.cruce_exacta_auto === true,
     avisos_locales: arr(r.avisos_locales).filter((x): x is string => typeof x === 'string'),
     comprobantes, recepciones,
   }
@@ -236,6 +258,7 @@ export const ESTADOS: Record<EstadoRecepcion, { texto: string; tono: Tono }> = {
   anterior_al_corte:  { texto: 'Anterior al corte', tono: 'neutro' },
   nota_espera_factura: { texto: 'Nota: esperando su factura', tono: 'neutro' },
   nota_sin_factura:   { texto: '⚠ Nota sin su factura', tono: 'alerta' },
+  exacta_por_confirmar: { texto: '≈ Calza exacta · falta confirmar', tono: 'info' },
 }
 /** 211: lo que se explica al abrir uno de los estados nuevos (spec §5). */
 export const DETALLE_ESTADO: Partial<Record<EstadoRecepcion, string>> = {
@@ -245,6 +268,7 @@ export const DETALLE_ESTADO: Partial<Record<EstadoRecepcion, string>> = {
   anterior_al_corte: 'Foto anterior al corte de facturas históricas. No se le busca factura ni entra al costo.',
   nota_espera_factura: 'La factura que corrige todavía no llegó. Se une sola cuando llegue (espera hasta 15 días).',
   nota_sin_factura: 'Pasaron 15 días y no llegó su factura (o el número no sirve). La une a mano el dueño o el contador.',
+  exacta_por_confirmar: 'La factura y la recepción tienen la misma plata y están a 3 días o menos, y ninguna otra calza así. Falta confirmarla con un toque («Es esta recepción»).',
 }
 export const CLASES: Record<ClaseComprobante, string> = {
   normal: 'De este local', otro_local: 'Otro local', otra_empresa: 'Otra empresa', personal: 'Personal',
@@ -258,7 +282,7 @@ export function monto(v: number | null, moneda = 'CRC'): string {
 
 // Qué estado manda cuando un pago tiene varias fotos: el que más pide atención.
 const GRAVEDAD: EstadoRecepcion[] = ['montos_distintos', 'rechazada_hacienda', 'para_revisar', 'falta_fe_vencida', 'fe_sin_recepcion',
-  'falta_fe', 'espera_recepcion', 'servicio_por_confirmar', 'anulada_nc', 'descartada', 'excluida', 'recibo_sin_fe', 'anterior_al_corte',
+  'falta_fe', 'exacta_por_confirmar', 'espera_recepcion', 'servicio_por_confirmar', 'anulada_nc', 'descartada', 'excluida', 'recibo_sin_fe', 'anterior_al_corte',
   'fe_historica', 'servicio_sin_recepcion', 'conciliada', 'nota_sin_factura', 'nota_espera_factura', 'nota_credito', 'nota_debito']
 
 export interface SenalPendiente {

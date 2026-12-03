@@ -56,14 +56,14 @@ const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => 
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
   numero: null, clave_fin: null, fecha: '2026-11-20', total: 1300, moneda: 'CRC', pago_estado: null, comprobante_id: null,
-  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, historicas_posibles: 0, historica: null, ...o,
+  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, ...o,
 })
 const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({
-  hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'],
+  hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], cruce_exacta_auto: false,
   comprobantes: [
     fe({ id: 'c8', estado: 'para_revisar', motivo: '2 recepciones posibles (o una que calza con otra factura): elegí cuál', candidatos: [
-      { document_id: 'd8a', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0 },
-      { document_id: 'd8b', indice: 0, total: 8000, fecha: '2026-11-26', diferencia: 0 }] }),
+      { document_id: 'd8a', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: false, clave_parecida: false },
+      { document_id: 'd8b', indice: 0, total: 8000, fecha: '2026-11-26', diferencia: 0, exacta: false, clave_parecida: false }] }),
     fe({ id: 'c11', consecutivo: '00000000000000000012', estado: 'fe_sin_recepcion', total: 1500, esperado: 1500 }),
     fe({ id: 'c1', consecutivo: '00000000000000000001', estado: 'conciliada', metodo: 'manual', document_id: 'd1', indice: 0 }),
   ],
@@ -92,6 +92,27 @@ describe('InvCruceFe', () => {
     await waitFor(() => expect(api.resolverCruce).toHaveBeenCalledWith('c8', 'elegir', 'd8b', 0))
     expect(await screen.findByText('Listo: quedó cruzada a mano.')).toBeTruthy()
     expect(api.getConciliacion).toHaveBeenCalledTimes(2)   // vuelve a leer
+  })
+  it('216: la «exacta» va primera en «Para decidir» con su recepción marcada; el toque la elige (no se cruza sola)', async () => {
+    H.conc = conc({ comprobantes: [
+      fe({ id: 'c20', consecutivo: '00000000000000000020', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd20', indice: 0,
+           motivo: 'misma plata (diferencia ≤ 1) y a 3 días o menos: confirmá con un toque',
+           candidatos: [{ document_id: 'd20', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: true, clave_parecida: false }] }),
+      fe({ id: 'c8', estado: 'para_revisar', motivo: '2 recepciones posibles (o una que calza con otra factura): elegí cuál', candidatos: [
+        { document_id: 'd8a', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: false, clave_parecida: true }] }),
+    ] })
+    render(<InvCruceFe rol="owner" />)
+    await screen.findAllByText(/fact 20/)
+    const tarjetas = [...document.querySelectorAll('div[data-comprobante]')].map(e => e.getAttribute('data-comprobante'))
+    expect(tarjetas.slice(0, 2)).toEqual(['c20', 'c8'])
+    const t = document.querySelector('div[data-comprobante="c20"]') as HTMLElement
+    expect(within(t).getByText(/Calza exacta · falta confirmar/)).toBeTruthy()
+    expect(within(t).getByText(/· exacta/)).toBeTruthy()
+    const t8 = document.querySelector('div[data-comprobante="c8"]') as HTMLElement
+    expect(within(t8).getByText(/su clave se parece a la de esta factura/)).toBeTruthy()
+    expect(api.resolverCruce).not.toHaveBeenCalled()
+    fireEvent.click(within(t).getByRole('button', { name: 'Es esta recepción' }))
+    await waitFor(() => expect(api.resolverCruce).toHaveBeenCalledWith('c20', 'elegir', 'd20', 0))
   })
   it('descartar pide nota: vacía → no llama; con nota → «descartar» con la nota', async () => {
     window.prompt = vi.fn(() => '   ')

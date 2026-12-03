@@ -48,3 +48,34 @@ describe('Excepciones · DESCUENTO_SIN_RESPALDO con todas las líneas (184)', ()
     expect(t).not.toContain('(esta línea)')
   })
 })
+
+// (221) el descuento sale del PoS: la ficha muestra el monto de la factura, «a la cuenta» si vino y las líneas como estimación
+describe('Excepciones · DESCUENTO_SIN_RESPALDO con el descuento del PoS (221)', () => {
+  const pos = (extra: Record<string, unknown>) => desc({
+    descuento_fuente: 'pos', descuento_crc: 800, descuento_pct: 10, linea_pct: 10, precio: 2700, referencia: 3000,
+    articulo: 'D1', nombre: 'Plato ficticio', descuento_crc_lineas: 800, lineas_sin_respaldo: [{}, {}, {}, {}, {}], ...extra })
+  it('a la cuenta: monto del PoS, chip y fila «Descuento a la cuenta», 5 líneas estimadas', async () => {
+    exc.lista = [pos({ descuento_a_la_cuenta: true })]
+    const t = await abrir()
+    expect(t).toContain('Descuento de la factura (PoS)')
+    expect(t).toContain('₡800 · 10 %')
+    expect(t).toContain('Descuento a la cuenta')
+    expect(t).toContain('a la cuenta')
+    expect(t).toContain('5 líneas · ₡800 estimado')
+    expect(t).toContain('Línea con más descuento')
+    expect(t).not.toContain('Monto estimado')
+  })
+  it('no pareja: sin «a la cuenta»', async () => {
+    exc.lista = [pos({ descuento_a_la_cuenta: false })]
+    const t = await abrir()
+    expect(t).toContain('Descuento de la factura (PoS)')
+    expect(t).not.toContain('Descuento a la cuenta')
+    expect(t).not.toContain('a la cuenta')
+  })
+  it('sin líneas estimables: lo dice y no inventa la línea ejemplo', async () => {
+    exc.lista = [pos({ articulo: null, nombre: null, precio: null, referencia: null, linea_pct: null, descuento_crc_lineas: 0, lineas_sin_respaldo: [] })]
+    const t = await abrir()
+    expect(t).toContain('Sin precio habitual para comparar')
+    expect(t).not.toContain('Línea con más descuento')
+  })
+})

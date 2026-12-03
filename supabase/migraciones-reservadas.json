@@ -771,6 +771,12 @@
       "rama": "claude/aviso-cambios-proveedor-297",
       "destino": "Hallazgo 297 (3-dic, decisión del dueño: el «Visto» se sincroniza entre aparatos): «visto hasta» por usuario y aviso del Inicio («Cambios en proveedores»), cada uno lo suyo, sin borrado. PR #445 en borrador, SIN FIRMA."
     },
+    "221": {
+      "nombre": "club_descuento_pos",
+      "bloque": "operacion2",
+      "rama": "claude/excepciones-descuento-cuenta",
+      "destino": "Club → Excepciones, DESCUENTO_SIN_RESPALDO (decisión del dueño 3-dic): el descuento del PoS (pos_ndf_tickets.descuento_crc) es la fuente; la moda por línea solo reparte y clasifica (descuento a la cuenta); el reporte de descuentos suma el del PoS. La 220 puede usarla otro PR en curso. PR en borrador, SIN FIRMA."
+    },
     "222": {
       "nombre": "inv_contenido_por_unidad",
       "bloque": "operacion2",

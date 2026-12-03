@@ -31,7 +31,8 @@ const TIPO_EXC: Record<TipoExcepcion, { titulo: string; que: string }> = {
   LC_SIN_REGISTRO:          { titulo: 'Local Club sin registro', que: 'Factura con el artículo LOCAL CLUB (856) o INVITADO (857) y sin visita de socio en la app: se dio el beneficio sin escanear al socio.' },
   REGISTRO_LC_SIN_856:      { titulo: 'Visita de socio sin el 856', que: 'Se registró la visita del socio (con beneficio), pero su factura no tiene el artículo LOCAL CLUB.' },
   CANJE_CON_DESCUENTO:      { titulo: 'Canje con descuento', que: 'Factura pagada con créditos que además tiene el Local Club, la promo, un marcador de descuento o una cortesía. Regla fija: con créditos, sin descuento.' },
-  DESCUENTO_SIN_RESPALDO:   { titulo: 'Descuento sin respaldo', que: 'Una línea por debajo de su precio habitual (moda de los 30 días anteriores) en una factura sin cupón ni marcador de descuento. Si era un descuento autorizado (tarjeta de hotel, personal…), cargá su artículo en Club → Descuentos y deja de salir.' },
+  // 221: el descuento sale del PoS (descuento registrado en la factura); las líneas por debajo de su precio habitual solo dicen dónde
+  DESCUENTO_SIN_RESPALDO:   { titulo: 'Descuento sin respaldo', que: 'Factura con un descuento registrado en el PoS sin cupón ni marcador de descuento que lo respalde. El monto es el del PoS; las líneas por debajo de su precio habitual (moda de los 30 días anteriores) muestran dónde se aplicó. Si era un descuento autorizado (tarjeta de hotel, personal…), cargá su artículo en Club → Descuentos y deja de salir.' },
   SOCIO_USO_ANOMALO:        { titulo: 'Uso raro del QR de socio', que: 'El mismo socio en dos mesas en la misma comida (almuerzo o cena), o más días con visita en la semana que el máximo configurado.' },
   CUPON_AUTOREFERIDO:       { titulo: 'Cupón autorreferido', que: 'Cupón de un anfitrión usado en una visita donde él mismo es socio: no debió sumar.' },
   CORTESIA_DISTINTA:        { titulo: 'Cortesía distinta', que: 'En la factura de la visita se cobró otra cortesía de «CORTESÍA CLUB» que la sorteada, o más de las sorteadas.' },
@@ -46,6 +47,24 @@ const crc = (n: unknown) => (typeof n === 'number' || typeof n === 'string') && 
  * «Qué es» del detalle. ANFITRION_SOBRE_TOPE dice el tope que trae la excepción (`detalle.tope_crc`, el
  * `anfitrion_tope_mes_crc` de la configuración del local): el tope es configuración, no un monto fijo.
  */
+/**
+ * 221: DESCUENTO_SIN_RESPALDO con el descuento del PoS (`detalle.descuento_fuente === 'pos'`). El monto es el registrado en la
+ * factura; las líneas por debajo de su precio habitual (moda) son una estimación de dónde se aplicó. «A la cuenta» = todas
+ * esas líneas bajan el mismo % que la factura.
+ */
+function filasDescuentoPos(d: Excepcion['detalle']): Array<[string, string]> {
+  const pct = (v: unknown) => `${String(v).replace('.', ',')} %`
+  const lineas = Array.isArray(d.lineas_sin_respaldo) ? (d.lineas_sin_respaldo as unknown[]).length : 0
+  return [
+    ['Descuento de la factura (PoS)', `${crc(d.descuento_crc)}${d.descuento_pct != null ? ` · ${pct(d.descuento_pct)}` : ''}`],
+    ...(d.descuento_a_la_cuenta === true ? [['Descuento a la cuenta', 'Sí: todas las líneas bajan el mismo %'] as [string, string]] : []),
+    ...(d.articulo != null ? [['Línea con más descuento', `${d.nombre ? `${String(d.nombre)} · ` : ''}${pct(d.linea_pct)} (precio ${crc(d.precio)} · habitual ${crc(d.referencia)})`] as [string, string]] : []),
+    [lineas > 0 ? 'Líneas bajo su precio habitual' : 'Líneas', lineas > 0
+      ? `${lineas} ${lineas === 1 ? 'línea' : 'líneas'} · ${crc(d.descuento_crc_lineas)} estimado`
+      : 'Sin precio habitual para comparar: se toma el % de la factura'],
+  ]
+}
+
 function queEs(e: Pick<Excepcion, 'tipo' | 'detalle'>): string {
   const base = TIPO_EXC[e.tipo].que
   const tope = e.detalle?.tope_crc
@@ -138,6 +157,7 @@ export default function Excepciones({ tipoInicial = null }: { tipoInicial?: stri
                       {e.tipo === 'DESCUENTO_SIN_RESPALDO' && (esClasificado(e)
                         ? <Chip color={C.teal}>{String(e.detalle.clasificacion)}</Chip>
                         : <Chip color={C.red}>sin clasificar</Chip>)}
+                      {e.tipo === 'DESCUENTO_SIN_RESPALDO' && e.detalle.descuento_a_la_cuenta === true && <Chip color={C.ink}>a la cuenta</Chip>}
                       <span style={{ marginLeft: 'auto', color: C.muted, fontSize: '0.85rem' }}>{fmtFechaHora(e.fecha)}</span>
                     </div>
                     <div style={{ fontSize: '0.85rem', color: C.muted, marginTop: 2 }}>
@@ -177,11 +197,13 @@ function Detalle({ e, onResuelta }: { e: Excepcion; onResuelta: () => Promise<vo
     // Club compartido: SOCIO_USO_ANOMALO dice en qué locales estuvo el socio
     ...(Array.isArray(d.locales) && d.locales.length > 0 ? [['Locales', (d.locales as string[]).join(' · ')] as [string, string]] : []),
     ...(e.tipo === 'DESCUENTO_SIN_RESPALDO' ? [['Clasificación', d.clasificacion ? String(d.clasificacion) : 'sin clasificar (ningún tipo ni marcador)'] as [string, string]] : []),
-    ...(d.descuento_pct != null ? [['Descuento', `${String(d.descuento_pct).replace('.', ',')} % (precio ${crc(d.precio)} · habitual ${crc(d.referencia)})`] as [string, string]] : []),
-    ...(d.descuento_crc != null ? [[Array.isArray(d.lineas_sin_respaldo) ? 'Monto estimado (esta línea)' : 'Monto estimado', crc(d.descuento_crc)] as [string, string]] : []),
-    // 184: todas las líneas sin respaldo de la factura (lo que suma el reporte de descuentos de Marcadores)
-    ...(e.tipo === 'DESCUENTO_SIN_RESPALDO' && Array.isArray(d.lineas_sin_respaldo) && d.descuento_crc_lineas != null
-      ? [['Sin respaldo en la factura', `${crc(d.descuento_crc_lineas)} en ${(d.lineas_sin_respaldo as unknown[]).length} ${(d.lineas_sin_respaldo as unknown[]).length === 1 ? 'línea' : 'líneas'}`] as [string, string]] : []),
+    ...(e.tipo === 'DESCUENTO_SIN_RESPALDO' && d.descuento_fuente === 'pos' ? filasDescuentoPos(d) : [
+      ...(d.descuento_pct != null ? [['Descuento', `${String(d.descuento_pct).replace('.', ',')} % (precio ${crc(d.precio)} · habitual ${crc(d.referencia)})`] as [string, string]] : []),
+      ...(d.descuento_crc != null ? [[Array.isArray(d.lineas_sin_respaldo) ? 'Monto estimado (esta línea)' : 'Monto estimado', crc(d.descuento_crc)] as [string, string]] : []),
+      // 184: todas las líneas sin respaldo de la factura (lo que suma el reporte de descuentos de Marcadores)
+      ...(e.tipo === 'DESCUENTO_SIN_RESPALDO' && Array.isArray(d.lineas_sin_respaldo) && d.descuento_crc_lineas != null
+        ? [['Sin respaldo en la factura', `${crc(d.descuento_crc_lineas)} en ${(d.lineas_sin_respaldo as unknown[]).length} ${(d.lineas_sin_respaldo as unknown[]).length === 1 ? 'línea' : 'líneas'}`] as [string, string]] : []),
+    ]),
     ...(Array.isArray(d.pos_logins) && d.pos_logins.length > 0
       ? [['Login del PoS', (d.pos_logins as string[]).map(l => Array.isArray(d.logins_fijos) && (d.logins_fijos as string[]).includes(l)
           ? `${l} (login fijo de caja)` : l).join(' · ')] as [string, string]] : []),

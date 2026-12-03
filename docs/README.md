@@ -100,8 +100,8 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   Fase 1 del runner: batería, mutaciones y P2 sintética de cada migración nueva de un PR en un Postgres descartable dentro
   de GitHub Actions (etiqueta `correr-bateria` o disparo a mano con PR y SHA), sin secretos ni staging; comentario con una
   tabla solo de agregados. La P2 real en staging la sigue corriendo la sesión de CC del dueño.
-- **[specs/SPEC-contenido-por-unidad.md](./specs/SPEC-contenido-por-unidad.md)** — ⏳ **3-dic-2026, propuesta; espera
-  decisiones del dueño (D1–D8).** Unidad de stock + unidad base de receta (g, ml, ud) + contenido por unidad en el
+- **[specs/SPEC-contenido-por-unidad.md](./specs/SPEC-contenido-por-unidad.md)** — ✅ **3-dic-2026, diseño firmado por el dueño (D1–D8); la
+  migración 219 (reservada) espera su firma y el contraste con G-025.** Unidad de stock + unidad base de receta (g, ml, ud) + contenido por unidad en el
   artículo, costo por unidad base en un solo lugar, guarda «la factura contradice al artículo» y aviso de nombre, y la
   lista «Completar contenido» dentro de Artículos y costos (sin pestañas nuevas). Describe la migración 219 sin
   escribirla. Diagnóstico con datos de prod (solo conteos).

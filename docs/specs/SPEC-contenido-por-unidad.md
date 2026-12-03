@@ -1,6 +1,8 @@
 # SPEC — Contenido por unidad: de «1 botella» a ml y g (base para recetas y food cost)
 
-> **3-dic-2026 · propuesta para firma de diseño. No autoriza código ni migración.** Base: `main` `f5a4423` (ledger prod
+> **3-dic-2026 · diseño FIRMADO por el dueño (D1–D8, opción recomendada en las ocho; por chat, 3-dic). No autoriza
+> todavía la migración: la 219 lleva su propia firma.** **G-025 de Grok (benchmark) llega el 4-dic; se contrasta antes de
+> la firma de la 219.** Base: `main` `f5a4423` (ledger prod
 > y staging 218). Prioridad 4 (recetas, inventario y costos), dentro del orden aprobado el 2-dic: llegada, costo y
 > pantalla primero; **nada de pestañas nuevas** (meta: Pendientes · Artículos y costos · Facturas).
 > Repo público: acá solo hay conteos y porcentajes; ningún nombre de proveedor, artículo real, cédula ni monto. Todos
@@ -261,7 +263,8 @@ Con los números de hoy: 112 filas de receta (48 con sugerencia) y 50 de insumos
 
 ## 5. Migración 219 (se describe; **no se escribe** en este PR)
 
-Número 219 (próximo libre según ESTADO; se reserva en `migraciones-reservadas.json` recién en el PR que la construye).
+Número **219, reservado el 3-dic** en `migraciones-reservadas.json` y en la tabla de ESTADO (solo el registro, sin
+`.sql`). **G-025 de Grok (benchmark) llega el 4-dic; se contrasta antes de la firma de la 219.**
 
 | Parte | Qué |
 |---|---|
@@ -288,7 +291,7 @@ completa; máximo 3 rondas por PR; esquema con firma y verificador independiente
 
 | # | Pieza | Toca | Firma | Criterios de aceptación (medibles) |
 |---|---|---|---|---|
-| 0 | Esta spec y D1–D8 | docs | diseño | — |
+| 0 | Esta spec y D1–D8 | docs | diseño (**firmado 3-dic**) | — |
 | 1 | **Lógica pura** `contenidoArticulo.ts`: propuesta por artículo, confianza, guarda de contenido, aviso de nombre; lectura de la unidad comercial. Script de medición de solo lectura | código sin pantalla | OK | ≥ 30 fixtures ficticios (tabla de §6.1) con mutación: cada regla rota tira al menos un caso · la medición con la función real reemplaza los números de §1.2 y §1.3 (se anota la diferencia con la aproximación) · umbral de nombre fijado con ≤ 5 % de avisos sobre las reglas vigentes · 0 cambios en las pruebas de `contenidoDelDetalle` y `sugerencias` |
 | 2 | **Guardas en la ingesta** (cliente): «a confirmar: otro contenido» y «no se parece» en Por factura / Pendientes y en la elección a mano; nunca en lote | pantalla | OK | Los dos casos de §1.6 (ficticios) quedan fuera del lote y piden segundo toque · repetición sobre las líneas de los últimos 30 días (1 154): avisos ≤ 5 % de las propuestas a artículo existente · el % de líneas aceptables en lote no baja más de 2 puntos · P2: la cascada sobre 1 154 × 3 líneas no tarda más de 10 % sobre hoy |
 | 3 | **Migración 219** (§5) | esquema | **firma** | Batería y mutaciones verdes · contrato de `inv_costos`: md5 idéntico de todo lo que ya devolvía, con datos de prod · 107 artículos de medida con base tras el relleno, 0 de conteo tocados · P2: `inv_costos` con 407 artículos y 4 789 movimientos ×3 ≤ 10 % sobre hoy; `inv_contenido_pendientes` ≤ 500 ms · permisos por rol probados con JWT real |
@@ -350,16 +353,16 @@ y el contenido de los de conteo vuelve al plan anterior: pedirlo al ligar cada i
 
 ## 9. Decisiones para el dueño
 
-| # | Decisión | Opciones | Recomendación |
-|---|---|---|---|
-| **D1** | Dónde vive el contenido | (a) en el artículo: unidad base + contenido, una vez por artículo y local · (b) en cada regla de proveedor (un contenido por presentación comprada) · (c) solo en el recetario, al ligar cada insumo (plan anterior) | **(a)** (firma: esquema, mig 219) |
-| **D2** | Otra presentación del mismo producto (750 ml y 1 L) | (a) son dos artículos; la guarda ofrece crear el otro · (b) un artículo con varios contenidos | **(a)**: el conteo necesita saber qué botella es |
-| **D3** | Cómo se completa | (a) un toque por artículo, siempre · (b) además «Aceptar las N de confianza alta» por categoría, con la lista a la vista | **(a)** al arrancar (son 112); (b) cuando abra el segundo local |
-| **D4** | Botones de presentación habitual cuando la factura no dice el tamaño | (a) sí, por categoría (vinos y licores: 750 ml · 1 L · 375 ml; cervezas y bebidas: 330 · 355 · 500 ml), nunca preseleccionados · (b) no, siempre escribir | **(a)**: en vinos y licores el lector solo acierta 4 de 17 |
-| **D5** | Dónde corre la guarda de contenido | (a) en la pantalla (único punto de paso de las propuestas) y se mide 2 semanas · (b) además, la base guarda en la regla lo que decía la factura y si se confirmó «igual» (otra migración, toca `inv_linea_resolver`) | **(a)**; (b) solo si en la medición se escapa alguna |
-| **D6** | ¿El manager completa contenido en su local? | (a) sí: no es plata y él conoce el producto · (b) solo owner y contador | **(a)**; el costo a mano sigue siendo solo owner y contador |
-| **D7** | Insumos (50 de conteo; limpieza, descartables) | (a) plegados, con «No va en recetas» como primer botón · (b) fuera de la lista hasta que exista «va / no va a inventario» · (c) se completan igual que el resto | **(a)** |
-| **D8** | Las 10 reglas con factor 1 hacia litro, galón o g y las 11 sin palabras en común | (a) se muestran en la misma lista como «revisar», y se corrigen por el camino de hoy · (b) lista aparte · (c) no se muestran | **(a)** |
+| # | Decisión | Opciones | Recomendación | Firma |
+|---|---|---|---|---|
+| **D1** | Dónde vive el contenido | (a) en el artículo: unidad base + contenido, una vez por artículo y local · (b) en cada regla de proveedor (un contenido por presentación comprada) · (c) solo en el recetario, al ligar cada insumo (plan anterior) | **(a)** (firma: esquema, mig 219) | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D2** | Otra presentación del mismo producto (750 ml y 1 L) | (a) son dos artículos; la guarda ofrece crear el otro · (b) un artículo con varios contenidos | **(a)**: el conteo necesita saber qué botella es | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D3** | Cómo se completa | (a) un toque por artículo, siempre · (b) además «Aceptar las N de confianza alta» por categoría, con la lista a la vista | **(a)** al arrancar (son 112); (b) cuando abra el segundo local | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D4** | Botones de presentación habitual cuando la factura no dice el tamaño | (a) sí, por categoría (vinos y licores: 750 ml · 1 L · 375 ml; cervezas y bebidas: 330 · 355 · 500 ml), nunca preseleccionados · (b) no, siempre escribir | **(a)**: en vinos y licores el lector solo acierta 4 de 17 | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D5** | Dónde corre la guarda de contenido | (a) en la pantalla (único punto de paso de las propuestas) y se mide 2 semanas · (b) además, la base guarda en la regla lo que decía la factura y si se confirmó «igual» (otra migración, toca `inv_linea_resolver`) | **(a)**; (b) solo si en la medición se escapa alguna | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D6** | ¿El manager completa contenido en su local? | (a) sí: no es plata y él conoce el producto · (b) solo owner y contador | **(a)**; el costo a mano sigue siendo solo owner y contador | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D7** | Insumos (50 de conteo; limpieza, descartables) | (a) plegados, con «No va en recetas» como primer botón · (b) fuera de la lista hasta que exista «va / no va a inventario» · (c) se completan igual que el resto | **(a)** | **FIRMADA por el dueño 3-dic: opción (a)** |
+| **D8** | Las 10 reglas con factor 1 hacia litro, galón o g y las 11 sin palabras en común | (a) se muestran en la misma lista como «revisar», y se corrigen por el camino de hoy · (b) lista aparte · (c) no se muestran | **(a)** | **FIRMADA por el dueño 3-dic: opción (a)** |
 
 ## 10. Qué NO se verificó y decisiones propias de quien escribe
 
@@ -374,8 +377,7 @@ y el contenido de los de conteo vuelve al plan anterior: pedirlo al ligar cada i
   otra, no las dos la misma.
 - **Decisiones propias:** el contenido va en el artículo y no en la regla (D1) · la guarda corre en el cliente (D5) ·
   se agregó el estado «no va en recetas», los botones de presentación habitual y la lectura de la unidad comercial,
-  que el pedido no traía · `cervezas` se ordenó después de vinos · no se reservó la 219 en el JSON (lo hace el PR que
-  la escribe) · no se actualizó ninguna guía de `docs/sop-app/` (no cambia ninguna pantalla todavía) · la 219 no
+  que el pedido no traía · `cervezas` se ordenó después de vinos · la 219 quedó reservada (pedido del coordinador, 3-dic) · no se actualizó ninguna guía de `docs/sop-app/` (no cambia ninguna pantalla todavía) · la 219 no
   incluye la guarda en la base.
 - **Método de lectura de prod:** conector, ref `yiczgdtirrkdvohdquzf` confirmado antes, cada consulta dentro de
   `begin read only … rollback`. No se escribió nada. Ningún detalle, nombre ni monto salió de la sesión.

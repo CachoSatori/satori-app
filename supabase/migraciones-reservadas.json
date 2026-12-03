@@ -758,6 +758,12 @@
       "bloque": "operacion2",
       "rama": "claude/guarda-x3-reemplazados",
       "destino": "Cola P0 ítem 5 (3-dic): la guarda ×3 del costo ignora las compras que la corrida va a dejar «reemplazado» (regla cambiada, anulada por NC, fuera del P&L). PR en borrador, SIN FIRMA."
+    },
+    "219": {
+      "nombre": "inv_contenido_por_unidad",
+      "bloque": "operacion2",
+      "rama": "claude/spec-contenido-por-unidad",
+      "destino": "Reservada (3-dic, firma de diseño del dueño sobre D1 de SPEC-contenido-por-unidad): unidad base y contenido por unidad en inv_productos, bitácora, inv_costos con costo por unidad base. Solo el registro: sin .sql. El nombre y la rama los confirma el PR de la pieza 3; la firma de la 219 espera el contraste con G-025."
     }
   }
 }

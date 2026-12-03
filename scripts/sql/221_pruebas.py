@@ -32,8 +32,8 @@ update public.profiles set role = 'owner', is_active = true where id = '00000000
 
 # Una mutación cambia el md5 final: se apagan las guardas de md5 de la migración (las del final de cada bloque y la de la
 # verificación) y el rollback se saltea (su propia guarda lo frenaría), así que además de los casos propios caen el 01 y el 16.
-SIN_GUARDAS = (("  if md5(pg_get_functiondef(v_fn)) <> '30a01271f74a91c0de553c17ba1b7edc' then", "  if false then"),
-               ("  if md5(pg_get_functiondef('public.club_excepciones__nucleo(date,date,text,text)'::regprocedure)) <> '30a01271f74a91c0de553c17ba1b7edc'\n"
+SIN_GUARDAS = (("  if md5(pg_get_functiondef(v_fn)) <> 'd0ba453f07456802acfb77ab77f1d806' then", "  if false then"),
+               ("  if md5(pg_get_functiondef('public.club_excepciones__nucleo(date,date,text,text)'::regprocedure)) <> 'd0ba453f07456802acfb77ab77f1d806'\n"
                 "     or md5(pg_get_functiondef('public.club_reporte_descuentos__nucleo(date,date,text)'::regprocedure)) <> '6e7a0f244c9d6d7ea6aed4247073c540' then",
                 "  if false then"))
 
@@ -82,6 +82,9 @@ MUTACIONES: dict[str, tuple] = {
     # la tolerancia del marcador con % pasa de ±1,5 a ±5: K1 (18 % con MK15) queda respaldada
     'tolerancia_5': ("where abs(100 * x.descuento_crc / (n.neto + x.descuento_crc) - z.p) <= 1.5",
                      "where abs(100 * x.descuento_crc / (n.neto + x.descuento_crc) - z.p) <= 5", {'18'}),
+    # el pax vuelve al neto: K6 baja a 7,5 % y sale sin clasificar
+    'pax_en_neto': ("                           where l.ticket_id = t.id and not coalesce(l.es_pax, false)) n",
+                    "                           where l.ticket_id = t.id) n", {'19'}),
     # las cortesías cuentan como línea
     'con_cortesias': ("     where l.cantidad > 0 and l.monto >= 0 and not l.es_cortesia and not l.es_pax and l.codigo_producto is not null),",
                       "     where l.cantidad > 0 and l.monto >= 0 and not l.es_pax and l.codigo_producto is not null),", {'08'}),

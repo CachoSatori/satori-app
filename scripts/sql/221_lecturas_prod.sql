@@ -59,3 +59,47 @@ select to_char(dia,'YYYY-MM') mes, dia >= date '2026-11-12' desde_corte,
   count(*) filter (where old_n > 0 and d = 0) antes_sin_descuento_pos,
   count(*) filter (where d = 0 and est_n > 0 and not cup and not mkt) precio_bajado_sin_descuento
 from tt group by 1,2 order by 1,2;
+
+-- ── Lectura 2 (ronda 2, 3-dic): pax fuera del neto. SOLO LECTURA, solo conteos. Mismas reglas de respaldo que la 221,
+-- con el % de la factura calculado con y sin las líneas de pax; cuántas cambian de «sale» y de clasificación.
+with par as (select 'santa-teresa'::text loc,
+                    ('2026-11-12'::timestamp at time zone 'America/Costa_Rica') vi, ('2026-12-03'::timestamp at time zone 'America/Costa_Rica') vf),
+dmk as materialized (
+  select t.id tid, bool_or(mk.pct_esperado is null) total, array_agg(mk.pct_esperado) filter (where mk.pct_esperado is not null) pcts
+    from par, public.pos_ndf_ticket_lines z join public.pos_ndf_tickets t on t.id = z.ticket_id
+    join public.club_marcadores_descuento mk on mk.activo and mk.codigo_producto = z.codigo_producto
+   where mk.location_id = par.loc and t.local = par.loc and t.estado = 'C' and t.fecha_registra >= par.vi and t.fecha_registra < par.vf
+   group by t.id),
+cup as materialized (
+  select distinct unnest(case when cm_t.id is not null then array[cm_t.id] else public.club_cruce_facturas(par.loc, m.pos_ref, m.factura_pos) end) tid
+    from par, public.club_movimientos m
+    left join public.club_cruces_manuales cm on cm.movimiento_id = m.id
+    left join public.pos_ndf_tickets cm_t on cm_t.local = m.location_id and cm_t.numero_factura = cm.numero_factura
+   where m.location_id = par.loc and m.origen = 'app' and m.tipo in ('tarjeta','canje') and m.cupon_id is not null
+     and (m.factura_pos is not null or m.pos_ref is not null) and m.fecha_visita >= par.vi - interval '1 day' and m.fecha_visita < par.vf + interval '1 day'),
+tks as (
+  select t.id tid, (t.fecha_registra at time zone 'America/Costa_Rica')::date dia, coalesce(t.descuento_crc,0) d,
+         (select coalesce(sum(l.monto),0) from public.pos_ndf_ticket_lines l where l.ticket_id = t.id) neto_con,
+         (select coalesce(sum(l.monto),0) from public.pos_ndf_ticket_lines l where l.ticket_id = t.id and not coalesce(l.es_pax,false)) neto_sin,
+         (select count(*) from public.pos_ndf_ticket_lines l where l.ticket_id = t.id and l.es_pax and l.monto > 0) pax_n,
+         (c.tid is not null) cup, coalesce(k.total,false) mkt, k.pcts
+    from par, public.pos_ndf_tickets t left join cup c on c.tid = t.id left join dmk k on k.tid = t.id
+   where t.local = par.loc and t.estado = 'C' and t.fecha_registra >= par.vi and t.fecha_registra < par.vf),
+tt as (
+  select t.*, case when neto_con + d > 0 then 100 * d / (neto_con + d) end pct_con,
+              case when neto_sin + d > 0 then 100 * d / (neto_sin + d) end pct_sin
+    from tks t where d > 0),
+uu as (
+  select tt.*,
+    (neto_con + d > 0 and not cup and not mkt and (pcts is null or not exists (select 1 from unnest(pcts) z(p) where abs(pct_con - z.p) <= 1.5))) sale_con,
+    (neto_sin + d > 0 and not cup and not mkt and (pcts is null or not exists (select 1 from unnest(pcts) z(p) where abs(pct_sin - z.p) <= 1.5))) sale_sin,
+    (select dt.nombre from public.club_descuentos_tipo dt where dt.location_id = 'santa-teresa' and dt.activo and abs(pct_con - dt.pct) <= 1.5 order by abs(pct_con - dt.pct), dt.pct limit 1) clas_con,
+    (select dt.nombre from public.club_descuentos_tipo dt where dt.location_id = 'santa-teresa' and dt.activo and abs(pct_sin - dt.pct) <= 1.5 order by abs(pct_sin - dt.pct), dt.pct limit 1) clas_sin
+    from tt)
+select case when dia <= date '2026-11-30' then 'nov 12-30' else 'dic 1-2' end tramo,
+  count(*) filter (where sale_con) sale_con_pax, count(*) filter (where sale_sin) sale_sin_pax,
+  count(*) filter (where sale_con <> sale_sin) cambian_si_sale,
+  count(*) filter (where sale_sin and pax_n > 0) sin_respaldo_con_linea_pax,
+  count(*) filter (where sale_sin and clas_con is distinct from clas_sin) cambian_clasificacion,
+  (select count(*) from public.club_descuentos_tipo where location_id = 'santa-teresa' and activo) tipos_activos
+from uu group by 1 order by 1 desc;

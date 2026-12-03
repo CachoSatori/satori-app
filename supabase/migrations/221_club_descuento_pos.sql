@@ -14,6 +14,7 @@
 --      0b7b956e…, el vivo en prod el 3-dic) y después:
 --      · Sale UNA excepción por factura C con descuento_crc > 0 sin respaldo. Respaldos (los mismos de hoy): cupón, marcador
 --        sin % y marcador con % que coincide (±1,5 puntos) con el % de la factura = descuento / (neto + descuento).
+--        Neto = suma de las líneas SIN las de pax (decisión del dueño 3-dic: el PoS no descuenta el pax).
 --      · El monto (detalle.descuento_crc) es el del PoS, exacto. certeza = 'exacta'.
 --      · La moda por línea queda solo para repartir y clasificar: lineas_sin_respaldo (cada línea por debajo de su
 --        referencia, con su % y su clasificación), descuento_a_la_cuenta (todas las líneas al mismo % que la factura,
@@ -88,7 +89,8 @@ $v0$, $n0$  -- DESCUENTO_SIN_RESPALDO: precios unitarios de las facturas C, desd
        and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')),
   -- 221 (decisión del dueño 3-dic): la fuente del descuento es el PoS. Facturas C del rango con descuento_crc > 0 (el PoS
   -- lo guarda exacto: lista − neto) SIN respaldo: ni cupón, ni marcador sin %, ni marcador con % que coincida (±1,5
-  -- puntos) con el % de la factura = descuento / (neto + descuento). Neto = suma de sus líneas (monto, sin IVA ni 10 %).
+  -- puntos) con el % de la factura = descuento / (neto + descuento). Neto = suma de sus líneas (monto, sin IVA ni 10 %)
+  -- SIN las de pax (decisión del dueño 3-dic: el PoS no descuenta el pax; con su monto adentro el % baja y clasifica mal).
   -- La regla del «cambio de lista» ya no decide qué factura sale: un descuento que registró el PoS no se esconde.
   dtk as materialized (
     select t.id as tid, x.descuento_crc as d, n.neto, 100 * x.descuento_crc / (n.neto + x.descuento_crc) as pct,
@@ -96,7 +98,8 @@ $v0$, $n0$  -- DESCUENTO_SIN_RESPALDO: precios unitarios de las facturas C, desd
       from tk t
       join public.pos_ndf_tickets x on x.id = t.id
       left join dmk k on k.tid = t.id
-      cross join lateral (select coalesce(sum(l.monto), 0) as neto from public.pos_ndf_ticket_lines l where l.ticket_id = t.id) n
+      cross join lateral (select coalesce(sum(l.monto), 0) as neto from public.pos_ndf_ticket_lines l
+                           where l.ticket_id = t.id and not coalesce(l.es_pax, false)) n   -- el pax no entra en el neto
      where t.estado = 'C' and x.descuento_crc > 0 and n.neto + x.descuento_crc > 0
        and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')
        and (v_cfg.lc_excepciones_desde is null or t.f >= v_cfg.lc_excepciones_desde::timestamp at time zone 'America/Costa_Rica')
@@ -218,8 +221,8 @@ $n1$)
     v_def := replace(v_def, r.viejo, r.nuevo);
   end loop;
   execute v_def;
-  if md5(pg_get_functiondef(v_fn)) <> '30a01271f74a91c0de553c17ba1b7edc' then
-    raise exception '221: club_excepciones__nucleo quedó con md5 % (se esperaba 30a01271f74a91c0de553c17ba1b7edc)', md5(pg_get_functiondef(v_fn));
+  if md5(pg_get_functiondef(v_fn)) <> 'd0ba453f07456802acfb77ab77f1d806' then
+    raise exception '221: club_excepciones__nucleo quedó con md5 % (se esperaba d0ba453f07456802acfb77ab77f1d806)', md5(pg_get_functiondef(v_fn));
   end if;
 end
 $$;
@@ -269,7 +272,7 @@ revoke all on function public.club_reporte_descuentos__nucleo(date, date, text) 
 -- Verificación (si algo no quedó como se espera, la transacción entera se deshace)
 do $$
 begin
-  if md5(pg_get_functiondef('public.club_excepciones__nucleo(date,date,text,text)'::regprocedure)) <> '30a01271f74a91c0de553c17ba1b7edc'
+  if md5(pg_get_functiondef('public.club_excepciones__nucleo(date,date,text,text)'::regprocedure)) <> 'd0ba453f07456802acfb77ab77f1d806'
      or md5(pg_get_functiondef('public.club_reporte_descuentos__nucleo(date,date,text)'::regprocedure)) <> '6e7a0f244c9d6d7ea6aed4247073c540' then
     raise exception '221: los núcleos no quedaron con el md5 esperado';
   end if;

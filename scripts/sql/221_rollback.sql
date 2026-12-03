@@ -10,7 +10,7 @@ declare
   v_def text := pg_get_functiondef('public.club_excepciones__nucleo(date,date,text,text)'::regprocedure);
   r     record;
 begin
-  if md5(v_def) <> '30a01271f74a91c0de553c17ba1b7edc' then
+  if md5(v_def) <> 'd0ba453f07456802acfb77ab77f1d806' then
     raise exception '221 rollback: club_excepciones__nucleo no es la esperada (la de la 221) (md5 %): se para sin tocar nada', md5(v_def);
   end if;
   for r in select * from (values
@@ -110,7 +110,8 @@ $n0$),
        and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')),
   -- 221 (decisión del dueño 3-dic): la fuente del descuento es el PoS. Facturas C del rango con descuento_crc > 0 (el PoS
   -- lo guarda exacto: lista − neto) SIN respaldo: ni cupón, ni marcador sin %, ni marcador con % que coincida (±1,5
-  -- puntos) con el % de la factura = descuento / (neto + descuento). Neto = suma de sus líneas (monto, sin IVA ni 10 %).
+  -- puntos) con el % de la factura = descuento / (neto + descuento). Neto = suma de sus líneas (monto, sin IVA ni 10 %)
+  -- SIN las de pax (decisión del dueño 3-dic: el PoS no descuenta el pax; con su monto adentro el % baja y clasifica mal).
   -- La regla del «cambio de lista» ya no decide qué factura sale: un descuento que registró el PoS no se esconde.
   dtk as materialized (
     select t.id as tid, x.descuento_crc as d, n.neto, 100 * x.descuento_crc / (n.neto + x.descuento_crc) as pct,
@@ -118,7 +119,8 @@ $n0$),
       from tk t
       join public.pos_ndf_tickets x on x.id = t.id
       left join dmk k on k.tid = t.id
-      cross join lateral (select coalesce(sum(l.monto), 0) as neto from public.pos_ndf_ticket_lines l where l.ticket_id = t.id) n
+      cross join lateral (select coalesce(sum(l.monto), 0) as neto from public.pos_ndf_ticket_lines l
+                           where l.ticket_id = t.id and not coalesce(l.es_pax, false)) n   -- el pax no entra en el neto
      where t.estado = 'C' and x.descuento_crc > 0 and n.neto + x.descuento_crc > 0
        and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')
        and (v_cfg.lc_excepciones_desde is null or t.f >= v_cfg.lc_excepciones_desde::timestamp at time zone 'America/Costa_Rica')

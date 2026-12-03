@@ -15,10 +15,11 @@
 
 ## 1. Qué cambia y qué no
 1. **Núcleo de excepciones** (`club_excepciones__nucleo`), 2 fragmentos exactos (la cadena de CTE del descuento y su rama
-   del `union`), guarda de md5 antes (`0b7b956e…`) y después (`30a01271f74a91c0de553c17ba1b7edc`):
+   del `union`), guarda de md5 antes (`0b7b956e…`) y después (`d0ba453f07456802acfb77ab77f1d806`):
    - **DESCUENTO_SIN_RESPALDO = factura C con `descuento_crc > 0` sin respaldo.** Respaldos, los mismos de hoy: cupón,
      marcador sin % y marcador con % que coincide (±1,5 puntos) con el **% de la factura** = descuento / (neto + descuento);
-     neto = suma de sus líneas. Corte `lc_excepciones_desde`: igual. Una por factura, misma `ref` (`desc:` + factura): las
+     neto = suma de sus líneas **sin las de pax** (decisión del dueño, 3-dic, ronda 2: el PoS no descuenta el pax; con su
+     monto adentro el % de la factura baja y clasifica mal; `not coalesce(es_pax, false)`). Corte `lc_excepciones_desde`: igual. Una por factura, misma `ref` (`desc:` + factura): las
      resoluciones cargadas siguen valiendo.
    - **Monto = `descuento_crc` del PoS** (exacto); `certeza` pasa de «probable» a «exacta».
    - **La moda por línea solo reparte y clasifica:** `lineas_sin_respaldo` (líneas bajo su precio habitual, con su % y su
@@ -60,20 +61,25 @@ Santa Teresa. Solo conteos y proporciones (los montos en colones no van al repo:
 - `descuento_crc` lleno en el 100 % de las facturas C de nov (914; 0 nulos, 0 negativos); `precio` de las líneas: nulo
   siempre. Las cortesías (₡0, `es_cortesia`) no están en `descuento_crc` (se comprobó en las 7 facturas de nov con
   cortesía y descuento: el descuento = suma de lo bajado en las otras líneas).
+- **Pax fuera del neto (ronda 2, 3-dic, misma ventana 12-nov a 2-dic, `club_descuentos_tipo` y marcadores vivos):**
+  nov 12–30 sigue en **130** facturas (103 → 130) y dic 1–2 en 7: **0 facturas** entran o salen por el pax (ningún marcador
+  con % cambia de veredicto). **16 facturas** sin respaldo tienen línea de pax con monto (15 en nov, 1 en dic) y les
+  cambia el %; **0 cambian de clasificación** hoy porque no hay tipos activos (cuando se carguen, esas 16 se clasifican
+  con el % sin pax). Líneas con `es_pax` nulo en el período: 0.
 - **Tipos de descuento activos en Santa Teresa: 0** → todo sale «sin clasificar» (como hoy) y el contador del Inicio
   sube con las facturas nuevas (≈ +27 en 30 días).
 
 ## 3. Pruebas
 - **Batería local** (`scripts/sql/221_pruebas.py --local … --semilla-local`, Postgres 16 armado con
-  `local_armar_base.sh`, con la 184): **19/19**. Casos: escenario con la 184 (la factura de 5 líneas al 10 % salía con 2;
+  `local_armar_base.sh`, con la 184): **20/20**. Casos: escenario con la 184 (la factura de 5 líneas al 10 % salía con 2;
   3 facturas tapadas por el cambio de lista; una sin descuento del PoS que salía), monto del PoS, a la cuenta, reparto que
   escala al PoS, respaldos (cupón, marcador sin %, marcador con % que coincide y que no), línea al 100 %, cortesía, sin
   líneas estimables, reporte exacto, cuadre Σ reporte = Σ lista = Σ PoS, multi-local, hora CR, otras excepciones
-  idénticas, permisos, rollback, corte `lc_excepciones_desde` en hora CR y tolerancia ±1,5 del marcador con % (local
+  idénticas, permisos, rollback, corte `lc_excepciones_desde` en hora CR, tolerancia ±1,5 del marcador con % y pax fuera del neto (local
   ficticio aparte, fuera de la foto; ronda 2).
-- **Mutaciones:** `--mutar todas` → **15/15 muerden** (sin_cupon, sin_marcador_pct, sin_marcador_total, pct_sobre_neto,
+- **Mutaciones:** `--mutar todas` → **16/16 muerden** (sin_cupon, sin_marcador_pct, sin_marcador_total, pct_sobre_neto,
   monto_estimado, sin_exigir_descuento, con_anuladas, parejo_sin_tolerancia, reparto_sin_escalar, solo_con_lineas,
-  reporte_lineas, mes_en_utc, sin_corte_lc, tolerancia_5, con_cortesias).
+  reporte_lineas, mes_en_utc, sin_corte_lc, tolerancia_5, pax_en_neto, con_cortesias).
 - **Migración y rollback:** aplicados y deshechos en local con sus guardas (md5 de la 184 de vuelta).
 - **P2 local** (`--armar-p2`, volumen ficticio: 19 350 facturas, 154 800 líneas, 430 días; prod ≈ 41 000 facturas en todo
   su historial), ms antes → después: lista 30 d 243 → 275 · 120 d 608 → 1192 · 400 d 2413 → 3172 · reporte 400 d 2783 →
@@ -81,7 +87,7 @@ Santa Teresa. Solo conteos y proporciones (los montos en colones no van al repo:
 - **NO PROBADO:** staging (lo corre la sesión de CC del dueño, §4); prod.
 
 ## 4. Staging (sesión de CC del dueño; transacciones descartadas, ref de staging fijo en el runner)
-`python3 scripts/sql/221_pruebas.py --staging` → 19/19 · `--staging --mutar todas` → 15/15 muerden ·
+`python3 scripts/sql/221_pruebas.py --staging` → 20/20 · `--staging --mutar todas` → 16/16 muerden ·
 `--staging-p2` → tiempos antes/después con datos reales (criterio: todo < 8 s) y facturas por mes del reporte (después ≥
 antes en cada mes). Nada queda aplicado: la 221 entra a staging solo por su fila con OK del dueño.
 
@@ -93,7 +99,7 @@ medida en el núcleo (p. ej. `set plan_cache_mode = force_custom_plan` en la fun
 
 ## 6. Humo (antes y después del merge; solo lectura en prod)
 - Antes: md5 de los dos núcleos = los de la 184 (§ encabezado) · ledger 221 ausente.
-- Después: ledger con 1 fila `221` · md5 = `30a01271…` y `6e7a0f24…` · envoltorios y permisos sin cambio · lista de 12-nov
+- Después: ledger con 1 fila `221` · md5 = `d0ba453f…` y `6e7a0f24…` · envoltorios y permisos sin cambio · lista de 12-nov
   a hoy: facturas = las de §2 (± las del día) y ninguna con `descuento_crc` nulo · Σ reporte del mes = Σ `descuento_crc` de
   la lista · Marcadores y Excepciones abren con el texto nuevo (validación física del dueño).
 - **Criterios de parada:** cualquier md5 distinto, una factura que salía y deja de salir, Σ reporte ≠ Σ lista, o un
@@ -109,4 +115,4 @@ ficha muestra las filas de antes (probado en `Excepciones.descuento.test.tsx`).
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | 2026-12-03 | agente | PR en borrador; batería local 17/17, 13/13 mutaciones; lecturas de prod §2 |
-| 2026-12-03 | agente | Ronda 2: montos reales fuera del encabezado de la 221 (md5 de funciones iguales); casos 17 (corte) y 18 (tolerancia ±1,5); 19/19, 15/15 |
+| 2026-12-03 | agente | Ronda 2: montos reales fuera del encabezado de la 221; pax fuera del neto (núcleo `30a01271…` → `d0ba453f…`; reporte igual `6e7a0f24…`); casos 17 (corte), 18 (tolerancia ±1,5) y 19 (pax); 20/20, 16/16; lectura de prod del pax §2 |

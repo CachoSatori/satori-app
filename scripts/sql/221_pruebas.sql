@@ -38,6 +38,8 @@
 --   K3  26-oct 23:30 CR (= 27-oct 05:30 UTC) · A 900, d 100 → no sale: antes del corte en hora CR
 --   K4  27-oct 00:30 CR · A 900, d 100                      → sale: el día del corte
 --   K5  20-oct 20:00 · A 900, d 100                         → no sale: antes del corte
+--   K6  27-oct 20:00 · A 900, B 1800 + PAX 1000 (línea de pax con monto), d 300 → % = 300 / (2700 + 300) = 10 %:
+--       Ficticio 10 (tipo de prueba221c). Con el pax en el neto sería 7,5 % y saldría sin clasificar.
 begin;
 set local timezone = 'UTC';   -- como Supabase: un mes calculado sin la hora de CR se ve acá
 create temp table _r221 (n serial, caso text, ok boolean, detalle text) on commit drop;
@@ -61,7 +63,7 @@ insert into public.club_config (location_id, nombre, club_activo) values
 insert into public.club_config (location_id, nombre, club_activo, lc_excepciones_desde) values
   ('prueba221c', 'Local Ficticio C', true, date '2026-10-27');
 insert into public.club_descuentos_tipo (location_id, nombre, pct) values
-  ('prueba221a', 'Ficticio 10', 10), ('prueba221a', 'Ficticio 20', 20);
+  ('prueba221a', 'Ficticio 10', 10), ('prueba221a', 'Ficticio 20', 20), ('prueba221c', 'Ficticio 10', 10);
 insert into public.club_marcadores_descuento (location_id, codigo_producto, nombre, pct_esperado) values
   ('prueba221a', 'MKT221', 'Marcador ficticio total', null), ('prueba221a', 'MK15221', 'Marcador ficticio 15', 15),
   ('prueba221c', 'MK15221', 'Marcador ficticio 15', 15);
@@ -105,11 +107,12 @@ insert into _t221 (k, loc, f, est, d) values
   ('K2',  'prueba221c', timestamp '2026-10-27 20:00', 'C', 492),
   ('K3',  'prueba221c', timestamp '2026-10-26 23:30', 'C', 100),
   ('K4',  'prueba221c', timestamp '2026-10-27 00:30', 'C', 100),
-  ('K5',  'prueba221c', timestamp '2026-10-20 20:00', 'C', 100);
+  ('K5',  'prueba221c', timestamp '2026-10-20 20:00', 'C', 100),
+  ('K6',  'prueba221c', timestamp '2026-10-27 20:00', 'C', 300);
 update _t221 set nf = '221' || lpad((row_number)::text, 5, '0')
   from (select id as i2, row_number() over (order by loc, f, k) from _t221) z where z.i2 = _t221.id;
 -- líneas: (clave, artículo, precio unitario, cantidad, cortesía)
-create temp table _l221 (k text, cod text, u numeric, q numeric, cort boolean default false) on commit drop;
+create temp table _l221 (k text, cod text, u numeric, q numeric, cort boolean default false, pax boolean default false) on commit drop;
 insert into _l221 (k, cod, u, q) values
   ('N', 'A221', 1000, 1), ('N', 'B221', 2000, 1), ('N', 'C221', 500, 1), ('N', 'D221', 3000, 1), ('N', 'E221', 1500, 1),
   ('F1', 'A221', 900, 1), ('F1', 'B221', 1800, 1), ('F1', 'C221', 450, 1), ('F1', 'D221', 2700, 1), ('F1', 'E221', 1350, 1),
@@ -131,7 +134,9 @@ insert into _l221 (k, cod, u, q) values
   ('H1', 'A221', 800, 1),
   ('K1', 'A221', 820, 1), ('K1', 'B221', 1640, 1), ('K1', 'MK15221', 0, 1),
   ('K2', 'A221', 836, 1), ('K2', 'B221', 1672, 1), ('K2', 'MK15221', 0, 1),
-  ('K3', 'A221', 900, 1), ('K4', 'A221', 900, 1), ('K5', 'A221', 900, 1);
+  ('K3', 'A221', 900, 1), ('K4', 'A221', 900, 1), ('K5', 'A221', 900, 1),
+  ('K6', 'A221', 900, 1), ('K6', 'B221', 1800, 1);
+insert into _l221 (k, cod, u, q, pax) values ('K6', 'PAX221', 1000, 1, true);   -- línea de pax con monto
 insert into _l221 (k, cod, u, q, cort) values ('F12', 'A221', 0, 1, true);   -- cortesía de un artículo con precio habitual
 
 insert into public.pos_ndf_tickets (id, local, numero_factura, fecha_registra, fecha_cierra, estado, canal, registrado_por,
@@ -139,8 +144,8 @@ insert into public.pos_ndf_tickets (id, local, numero_factura, fecha_registra, f
 select t.id, t.loc, t.nf, t.f at time zone 'America/Costa_Rica', t.f at time zone 'America/Costa_Rica', t.est, 'salon',
        'salonero', true, 1, 'ok', (select sum(l.u * l.q) from _l221 l where l.k = t.k), t.d
   from _t221 t;
-insert into public.pos_ndf_ticket_lines (ticket_id, codigo_producto, nombre, cantidad, precio, monto, familia, es_cortesia)
-select t.id, l.cod, 'Plato ficticio', l.q, null, l.u * l.q, 2, l.cort from _t221 t join _l221 l on l.k = t.k;
+insert into public.pos_ndf_ticket_lines (ticket_id, codigo_producto, nombre, cantidad, precio, monto, familia, es_cortesia, es_pax)
+select t.id, l.cod, 'Plato ficticio', l.q, null, l.u * l.q, 2, l.cort, l.pax from _t221 t join _l221 l on l.k = t.k;
 
 -- cupón de F7 (referente ficticio)
 insert into public.club_miembros (id, location_id, tipo, nombre) values
@@ -227,7 +232,7 @@ select pg_temp.como(null);
 -- 01. funciones: md5 nuevos; envoltorios y contador sin tocar; mismos permisos, dueño y atributos
 insert into _r221 (caso, ok, detalle)
 select '01 núcleos con md5 de la 221; envoltorios y abiertas idénticos; SECURITY DEFINER, search_path, volatilidad, ACL y dueño iguales',
-       (select md5 from _p221 where etapa = 'despues' and fn like 'club_excepciones__nucleo%') = '30a01271f74a91c0de553c17ba1b7edc'
+       (select md5 from _p221 where etapa = 'despues' and fn like 'club_excepciones__nucleo%') = 'd0ba453f07456802acfb77ab77f1d806'
        and (select md5 from _p221 where etapa = 'despues' and fn like 'club_reporte_descuentos__nucleo%') = '6e7a0f244c9d6d7ea6aed4247073c540'
        and not exists (select fn, secdef, cfg, vol, acl, dueno from _p221 where etapa = 'antes'
                        except select fn, secdef, cfg, vol, acl, dueno from _p221 where etapa = 'despues')
@@ -371,8 +376,8 @@ select '15 permisos iguales: cajero y manager fuera de su local 42501; manager e
 
 -- 17. corte lc_excepciones_desde (27-oct, en hora CR): K3 (26-oct 23:30 CR, ya 27-oct en UTC) y K5 no salen; K4 sí
 insert into _r221 (caso, ok, detalle)
-select '17 corte lc_excepciones_desde 27-oct (hora CR): salen K1 y K4; no K3 (26-oct 23:30 CR) ni K5 (20-oct)',
-       coalesce(pg_temp.dsr('c', 'prueba221c'), '—') = 'K1,K4',
+select '17 corte lc_excepciones_desde 27-oct (hora CR): salen K1, K4 y K6; no K3 (26-oct 23:30 CR) ni K5 (20-oct)',
+       coalesce(pg_temp.dsr('c', 'prueba221c'), '—') = 'K1,K4,K6',
        coalesce(pg_temp.dsr('c', 'prueba221c'), '—');
 
 -- 18. tolerancia del marcador con %: ±1,5 puntos. K1 (18 % con MK15) sale; K2 (16,4 % con MK15) queda respaldada
@@ -382,6 +387,16 @@ select '18 marcador MK15 ±1,5: K1 al 18 % sale con marcador_pct [15]; K2 al 16,
        and (pg_temp.exc('c', 'K1')->>'descuento_pct')::numeric = 18
        and pg_temp.exc('c', 'K2') is null,
        coalesce(pg_temp.dsr('c', 'prueba221c'), '—') || ' | K1=' || coalesce(pg_temp.exc('c', 'K1')::text, '—');
+
+-- 19. el pax no entra en el neto (decisión del dueño 3-dic): K6 al 10 % → Ficticio 10, neto 2700; el monto, el del PoS
+insert into _r221 (caso, ok, detalle)
+select '19 pax fuera del neto: K6 neto ₡2700, 10 %, Ficticio 10, reparto {F10: 300}, descuento_crc 300 del PoS',
+       (pg_temp.exc('c', 'K6')->>'neto_crc')::numeric = 2700
+       and (pg_temp.exc('c', 'K6')->>'descuento_pct')::numeric = 10
+       and pg_temp.exc('c', 'K6')->>'clasificacion' = 'Ficticio 10'
+       and pg_temp.reparto('c', 'K6') = '{"Ficticio 10": 300}'::jsonb
+       and (pg_temp.exc('c', 'K6')->>'descuento_crc')::numeric = 300,
+       coalesce(pg_temp.exc('c', 'K6')::text, '—');
 
 -- 16. vuelta atrás (en esta misma transacción descartada): md5 de antes, misma lista y mismo reporte que antes
 -- @@221R@@   (aquí va el cuerpo de scripts/sql/221_rollback.sql sin begin/commit)
@@ -401,12 +416,12 @@ select '16 rollback: núcleos 0b7b956e / 7a5e33e2; misma lista, mismo reporte y 
 select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', detalle) order by n) from _r221;
 
 -- ASSERT: cada caso que falla sale como WARNING («221 FALLA <caso> — <detalle>»), después el resumen
--- («221 RESUMEN: pasaron X / fallaron Y de 19») y, si Y > 0 o faltan casos, la transacción ABORTA con
+-- («221 RESUMEN: pasaron X / fallaron Y de 20») y, si Y > 0 o faltan casos, la transacción ABORTA con
 -- «221-FALLAN: <casos> · pasaron X / fallaron Y». Este bloque NO lleva «exception when others».
 do $$
 declare
   r record;
-  v_esp constant int := 19;
+  v_esp constant int := 20;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r221 where ok is not true order by n loop   -- null = falla

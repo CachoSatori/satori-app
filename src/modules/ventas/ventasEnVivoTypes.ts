@@ -188,6 +188,13 @@ export interface FrescuraPoS {
   error: string | null
 }
 
+/** Ver `cajaAbiertaDe` en `ventasEnVivoDatos.ts`. */
+export interface CajaAbiertaResumen {
+  monto:   number
+  cuentas: number
+  huerfanas: { cuentas: number; monto: number }
+}
+
 export interface SnapshotEnVivo {
   local:           LocalId
   fecha:           string    // 'YYYY-MM-DD' · la JORNADA de servicio, no el día civil
@@ -201,8 +208,8 @@ export interface SnapshotEnVivo {
   servicioEnCurso: boolean
   /**
    * La `fecha_cierra` más nueva de las facturas cerradas (ISO), o `null` sin cierre de caja
-   * todavía. Decide si en servicio se muestra el % (`estadoComparacion`) y es el corte de las
-   * comparables. Opcional: el generador de ejemplo no lo trae.
+   * todavía. Informativo desde la Fase B: ya no decide el % ni el corte de las comparables.
+   * Opcional: el generador de ejemplo no lo trae.
    */
   ultimoCierreCaja?: string | null
 
@@ -284,11 +291,11 @@ export interface SnapshotEnVivo {
 
   /**
    * «Abierto ≈»: Σ de `monto_estimado_crc` de las mesas abiertas de la jornada que traen total,
-   * llevada a NETO. ESTIMADO por catálogo, no venta: nunca se suma a «Cobrado» (`dia`) ni a «En curso»
-   * (`provisional`). Las mesas sin total y las de una jornada anterior se cuentan aparte.
+   * llevada a NETO. ESTIMADO por catálogo, no venta: nunca se suma a «Cobrado» (ni a la venta
+   * oficial `dia` ni a la caja abierta `cajaAbierta`). Las mesas sin total y las de una jornada anterior se cuentan aparte.
    */
   abiertoEstimado?: {
-    /** NETO (sin IVA ni servicio): misma base que Cobrado y En curso. */
+    /** NETO (sin IVA ni servicio): misma base que Cobrado. */
     monto: number
     /** El estimado tal como lo manda el agente (con IVA y servicio según el canal). */
     montoBruto: number
@@ -317,14 +324,12 @@ export interface SnapshotEnVivo {
   tiempoAbiertaConfiable?: boolean
 
   /**
-   * Cuentas EN CURSO (`estado = 'R'`): plata que todavía puede cambiar y por eso NO está en
-   * `dia` ni en ninguna cifra oficial. Es un concepto de «En vivo»: «Hoy» no lo lleva.
-   *
-   * `monto` es la Σ de la NETA de esos tickets (`netaVenta.ts`, desde sus líneas), la misma unidad que el neto
-   * oficial, para que se puedan leer lado a lado sin convertir nada. Siempre presente cuando
-   * el snapshot sale del PoS, en 0 si no hay nada abierto; el generador de ejemplo no lo trae.
+   * Fase B: cuentas COBRADAS con la caja todavía abierta (`estado = 'R'`) que cuentan en
+   * «Cobrado» durante el servicio, y las huérfanas (punto 7), que no cuentan y se avisan. NO
+   * están en `dia` ni en ninguna cifra oficial: la tarjeta las suma con `cobradoAlMomento`.
+   * Misma neta por ticket que la oficial. El generador de ejemplo no lo trae.
    */
-  provisional?: { monto: number; tickets: number }
+  cajaAbierta?: CajaAbiertaResumen
 
   /**
    * Cuántas FACTURAS lleva cada clave de `dia.saloneros`. `SaloneroDay` no tiene el campo —el

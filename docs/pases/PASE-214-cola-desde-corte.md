@@ -1,4 +1,4 @@
-# Pase a PROD de la mig 214 `inv_cola_desde_corte` (cola de compras desde el corte) — EN ESPERA DE FIRMA
+# Pase a PROD de la mig 214 `inv_cola_desde_corte` (cola de compras desde el corte) — EN PROD (2-dic, #429)
 
 Formato de `PASE-212`. Vía: **merge → Branching** (nada a mano en prod; sin Edge, sin secretos, sin cron). Spec:
 [SPEC-bandeja-compras-ia](../specs/SPEC-bandeja-compras-ia.md) §1.1, §1.2, §6 fila 2 y D6 (PR #427; firma de diseño del dueño
@@ -69,4 +69,9 @@ pantalla nueva lee `historico` como lista vacía con la 212: sigue andando. No h
 2. Firma del dueño por chat sobre el SHA. 3. Merge en ventana (regla 3). 4. Humo de §5 y bitácora.
 
 ## 9. Firma y bitácora
-Firma: — (pendiente). Bitácora: —.
+Firma: dueño, por chat (2-dic).
+
+**Bitácora (2-dic, hora CR):**
+- **Merge y humo en prod (14:20):** ledger 214 · grupos 62 (pendientes 510 → 62) · `historico` 471 · las claves de `inv_cola` iguales más `historico` · caja igual (sin cambios en caja ni pagos).
+- **Staging:** aplicada el 2-dic 18:26 por la sesión de CC del dueño.
+- **Lección de la batería:** el texto ordenado se compara con `collate "C"` (staging en_US dio 22/26).

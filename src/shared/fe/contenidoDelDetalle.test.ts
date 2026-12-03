@@ -78,7 +78,8 @@ const CONTRATO: Fila[] = [
   ['Pintura 1 galón', 'Unid', null, 'ud', 1, 1, null, 'baja', '3511111111111'],          // capacidad: nada leído
   ['Tornillo 3/4"', 'Unid', null, 'ud', 1, 1, null, 'baja', '4291111111111'],            // pulgadas: nada leído
   ['Herramienta 14X4', 'Unid', null, 'ud', 1, 1, null, 'baja', '4291111111111'],         // ambiguo: como antes
-  ['Tornillo 14X4 caja 100', 'Unid', null, 'ud', 1, 1, null, 'baja', '4291111111111'],   // ambiguo con empaque: como antes
+  // ítem 6: con CABYS no alimentario «14X4» es medida (no empaque); queda «caja 100», a confirmar (antes: ambiguo, sin factor)
+  ['Tornillo 14X4 caja 100', 'Unid', null, 'ud', 1, 100, 100, 'media', '4291111111111'],
   ['Bolsa 1.000 ml paq 50', 'Unid', null, 'ud', 1, 1, null, 'baja', '3641111111111'],    // «1.000»: ambiguo, como antes
   ['Vasos caja 50 paq 25', 'Unid', null, 'ud', 1, 1, null, 'baja', '3641111111111'],     // dos empaques: como antes
   ['Producto B caja 24 Ud', 'Unid', null, 'ud', 1, 24, 24, 'media', '2311111111111'],    // alimento: sin cambios
@@ -109,7 +110,9 @@ describe('contenidoDelDetalle — tabla de contrato', () => {
   })
   it('sin contenido vs ambiguo: la cascada distingue (sinContenido)', () => {
     expect(contenidoDelDetalle('Limones', 'Unid', null).sinContenido).toBe(true)
-    expect(contenidoDelDetalle('Tornillo 14X4"', 'Unid', null).sinContenido).toBe(true)
+    // ítem 6: «14X4"» es una medida física: ya no es «sin contenido» (D3 no pone × 1), es baja con el porqué
+    expect(contenidoDelDetalle('Tornillo 14X4"', 'Unid', null).sinContenido).toBe(false)
+    expect(contenidoDelDetalle('Tornillo 14X4"', 'Unid', null).porque).toContain('trae una medida')
     expect(contenidoDelDetalle('Tornillo 14X4', 'Unid', null).sinContenido).toBe(false)
     expect(contenidoDelDetalle('Pack 350 ml y 473 ml', 'Unid', null).porque).toContain('más de un contenido')
   })
@@ -215,8 +218,14 @@ describe('sugerirLinea — factor desde la descripción', () => {
     expect(propuestaCompleta(p)).toBe(false)
     expect(aConfirmarPorDescripcion(p)).toContain('ambiguo')
   })
-  it('pulgadas («Tornillo 14X4"») no se leen: D3 sigue (× 1, sin «leído»)', () => {
+  it('ítem 6: medida en pulgadas («Tornillo 14X4"») sin otro dato: sin factor (no el × 1 de D3), a confirmar', () => {
     const p = sugerirLinea(linea({ detalle: 'Tornillo 14X4"' }), ctx({ productos: [prod({ id: 'pT', nombre: 'Tornillo', unidad: 'ud' })] }))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pT', factor: null, origen: 'cabys', leido: { confianza: 'baja' } })
+    expect(propuestaCompleta(p)).toBe(false)
+    expect(aConfirmarPorDescripcion(p)).toContain('trae una medida')
+  })
+  it('pulgadas sueltas («Broca 1/2"») no se leen: D3 sigue (× 1, sin «leído»)', () => {
+    const p = sugerirLinea(linea({ detalle: 'Broca 1/2"' }), ctx({ productos: [prod({ id: 'pT', nombre: 'Broca', unidad: 'ud' })] }))
     expect(p).toEqual({ tipo: 'producto', producto_id: 'pT', factor: 1, origen: 'cabys' })
   })
   it('una línea por Kg no cambia: manda la tabla («Harina 25 kg» por Kg → × 1000)', () => {

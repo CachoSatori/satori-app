@@ -1,4 +1,4 @@
-# Continuación — backlog abierto y priorizado (al día: 2026-12-02 ~21:00 CR)
+# Continuación — backlog abierto y priorizado (al día: 2026-12-03 ~06:15 CR)
 
 > **Punto de arranque:** [ESTADO.md](ESTADO.md) (⚡ARRANQUE y reglas) y [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md).
 > Solo lo **abierto**. Lo hecho y el detalle heredado (backlog de `staging` del 29/10, pases y olas de jun–jul, lo hecho del 05 y 10–11/11,
@@ -8,11 +8,11 @@
 
 **Marcas:** 🖊️ firma del dueño · 👁️ validación en piso · 🔐 seguridad · 🧹 limpieza · ⛔ no mergear sin OK.
 
-## 🟥 P0 — Ahora (2-dic, ~21:00 CR)
-**Abierto:** #424 (En vivo B; validación física en curso, falta ver que suba con un cobro nuevo y que no salte al cierre) · PRs de las piezas 3 y 4 de compras cuando aparezcan · 216 y 217 en PR esta noche · viejos #324, #287, #262, #252. Hechos y en prod: mig 209–212, 214, 215, #425 (runner), #431, Líneas y costos, lector de FE, control de tipo de cambio y factor desde la descripción. **Club en PAUSA** hasta Apple.
+## 🟥 P0 — Ahora (3-dic, ~06:15 CR)
+**Abierto:** viejos #324, #287, #262, #252. Hechos y en prod (3-dic): #424 En vivo B, #434 lector FE, mig 216 (cruce exacto) y 217 (gasto por proveedor); staging de 216/217 pendiente (sesión de CC del dueño).
 
 **Cola (en orden):**
-1. **Ventas En vivo B** (#424): terminar la validación física, luego OK de merge.
+1. **Humo de #434:** la próxima FE entra bien y un `MensajeReceptor` no crea comprobante (solo lectura).
 2. **🖊️ Próxima migración de compras:** cruce fotos viejas ↔ FE históricas · proveedores de servicio sin recepción física · guarda de unidad en la base · D4 en esquema · RLS de las FE reclasificadas (spec #405).
 3. **🖊️ PR 2 de la 211** (mig 213): lector de `FechaEmision` (2 emisores de servicios) + `fe_releer` + relectura de las 12 FE.
 4. **🔐 Rotar `FE_INGESTA_SECRET`** (quedó visible parcial en un chat).
@@ -23,7 +23,7 @@
 9. **Metas P2 de la 215:** recalibrar las de `select_activos` y del update masivo.
 10. **2 menores de #431:** código numérico corto · prueba de B en ud/botella.
 11. **Menores del runner:** `pkill` antes de correr · prueba de claves de P2.
-12. **Grok G-018 a G-024 en curso** (G-018 y G-019 entregadas: 277 hecho en la 215, 286 en #431, 290 en la 214; 279/282 = PR-1 del lector).
+12. **Grok G-018 a G-024 en curso** (G-018/G-019 contrastadas; **G-020 parte 1** entregada el 3-dic: 4 huecos MEDIO de NC/ND (ND que anula NC, NC a varias facturas, ajuste de precio que no llega al costo, NC sobre factura histórica) → contrastar contra el repo y decidir; hallazgo 297 (alias y nombre de proveedor editables sin aviso) de la diaria).
 13. **287 impuestos no IVA:** vigilar (pregunta al contador; sin casos hoy).
 14. **Recetario interactivo** (spec #408).
 15. **Liquidaciones de datáfono** (spec #406): total del mes para el contador + cruce con la tarjeta del PoS.

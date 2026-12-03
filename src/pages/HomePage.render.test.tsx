@@ -552,3 +552,96 @@ describe('Inicio · Stock en pausa', () => {
     expect(screen.queryByText('Reponer lo que se quedó sin stock')).toBeNull()
   })
 })
+
+// Hallazgo 297: «Cambios en proveedores» (owner y contador). Datos ficticios; la fecha fija es martes 17-nov 15:00 CR.
+describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
+  const region = () => screen.queryByRole('region', { name: /Cambios en proveedores/ })
+  const fila = (o: Partial<Record<string, string | null>>) => ({
+    en: '2026-11-17T15:00:00Z', proveedor: 'Proveedor Ficticio', columna: 'aliases',
+    antes: '["Alias Uno"]', despues: '["Alias Uno", "Alias Dos"]', por: 'u-cajero', rol: 'cajero', ...o,
+  })
+  beforeEach(() => { localStorage.clear() })
+
+  it('owner con un cambio de alias del cajero: la tarjeta sale con qué, quién y cuándo, y abre Caja → Proveedores', async () => {
+    tablas.suppliers_bitacora = { data: [fila({})] }
+    tablas.profiles = { data: [{ id: 'u-cajero', full_name: 'Cajero Ficticio' }] }
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/caja" element={<Destino />} />
+        </Routes>
+      </MemoryRouter>)
+    await waitFor(() => expect(region()).toBeTruthy())
+    const r = region()!
+    expect(within(r).getByText('Cambios en proveedores · 1 cambio en 7 días')).toBeTruthy()
+    expect(within(r).getByText('Sumó el alias «Alias Dos»')).toBeTruthy()
+    expect(within(r).getByText('Cajero Ficticio · 17 Nov 2026 09:00')).toBeTruthy()
+    within(r).getByText('Proveedor Ficticio').closest('button')!.click()
+    await waitFor(() => expect(screen.getByText('destino /caja?vista=proveedores')).toBeTruthy())
+  })
+
+  it('un cambio hecho por el owner (o por sistema) no la muestra', async () => {
+    tablas.suppliers_bitacora = { data: [fila({ rol: 'owner', por: 'p1' }), fila({ rol: 'sistema', por: null })] }
+    montar()
+    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await new Promise(res => setTimeout(res, 20))
+    expect(region()).toBeNull()
+  })
+
+  it('un cambio de más de 7 días o de una columna de pago no la muestra', async () => {
+    tablas.suppliers_bitacora = { data: [fila({ en: '2026-11-10T14:00:00Z' }), fila({ columna: 'email' })] }
+    montar()
+    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await new Promise(res => setTimeout(res, 20))
+    expect(region()).toBeNull()
+  })
+
+  it('«Visto» la saca, y queda sacada al volver a entrar; un cambio más nuevo la vuelve a mostrar', async () => {
+    tablas.suppliers_bitacora = { data: [fila({ columna: 'name', antes: 'Nombre Viejo', despues: 'Nombre Nuevo', rol: 'manager' })] }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    expect(within(region()!).getByText('Nombre: «Nombre Viejo» → «Nombre Nuevo»')).toBeTruthy()
+    fireEvent.click(within(region()!).getByText('Visto'))
+    await waitFor(() => expect(region()).toBeNull())
+
+    cleanup(); montar()
+    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await new Promise(res => setTimeout(res, 20))
+    expect(region()).toBeNull()
+
+    cleanup()
+    tablas.suppliers_bitacora = { data: [fila({ en: '2026-11-17T16:00:00Z' }), fila({ columna: 'name', rol: 'manager' })] }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    expect(within(region()!).getByText('Cambios en proveedores · 1 cambio en 7 días')).toBeTruthy()
+  })
+
+  it('contador: la ve con el rol (no puede leer el nombre de otro perfil)', async () => {
+    role = 'contador'
+    tablas.suppliers_bitacora = { data: [fila({})] }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    expect(within(region()!).getByText('Cajero · 17 Nov 2026 09:00')).toBeTruthy()
+  })
+
+  it('si la lectura falla: «sin comprobar», nunca silencio', async () => {
+    tablas.suppliers_bitacora = { error: { message: 'sin conexión' } }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    expect(within(region()!).getByText('sin comprobar')).toBeTruthy()
+  })
+
+  it('manager y cajero: no la ven ni leen la bitácora', async () => {
+    for (const r of ['manager', 'cajero']) {
+      cleanup(); sessionStorage.clear(); lecturas.length = 0; role = r
+      sessionStorage.setItem('satori-landed-p1', '1')   // el cajero se queda en el Inicio (no aterriza en Caja)
+      tablas.suppliers_bitacora = { data: [fila({})] }
+      montar()
+      await waitFor(() => expect(screen.getByText(r === 'cajero' ? 'Tus módulos' : 'Módulos')).toBeTruthy())
+      await new Promise(res => setTimeout(res, 20))
+      expect(region()).toBeNull()
+      expect(lecturas).not.toContain('suppliers_bitacora')
+    }
+  })
+})

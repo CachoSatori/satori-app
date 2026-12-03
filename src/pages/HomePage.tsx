@@ -17,6 +17,7 @@ import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import type { AlertaInicio } from '../shared/api/club'
 import { avisoClub, canjesEnBloque } from '../modules/club/alertasInicio'
 import { CumplesInicio } from '../modules/club/CumplesInicio'
+import { CambiosProveedoresInicio } from './CambiosProveedoresInicio'
 
 // La lista de módulos vive en `shared/layout/modulos.ts`: es la misma fuente del menú global (B3).
 
@@ -386,6 +387,9 @@ export default function HomePage() {
               onIr={path => navigate(path)}
             />
           )}
+
+          {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador; si no hay, nada) */}
+          <CambiosProveedoresInicio rol={role} usuario={usuario} onIr={path => navigate(path)} />
 
           {gestionaClub && <ClubParaRevisar alertas={clubAlertas} onIr={path => navigate(path)} />}
           {/* mig 173: cumpleaños de socios en los próximos días, con WhatsApp (owner y manager) */}

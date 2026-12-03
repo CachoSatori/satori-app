@@ -29,6 +29,14 @@ describe('parsearGastos', () => {
   })
 })
 
+describe('parsearGastos · orígenes de la 212 y la 217', () => {
+  it('heredada y gasto_emisor se conservan (antes caían en sin_cuenta)', () => {
+    const g = parsearGastos({ cuentas: [{ cuenta: 'mantenimiento', origen: 'gasto_emisor', monto_crc: 3, lineas: 1 },
+                                        { cuenta: 'limpieza', origen: 'heredada', monto_crc: -1, lineas: 1 }] })
+    expect(g.cuentas.map(c => c.origen)).toEqual(['gasto_emisor', 'heredada'])
+  })
+})
+
 describe('textos', () => {
   it('resumen y confirmación (spec §5)', () => {
     const e = parsearServicios({ emisores: [{ location_id: 'a', cedula: '310100000905', facturas: 7, mixtas: 2 }] }).emisores[0]

@@ -17,7 +17,7 @@
 3. **🖊️ PR 2 de la 211** (mig 213): lector de `FechaEmision` (2 emisores de servicios) + `fe_releer` + relectura de las 12 FE.
 4. **🔐 Rotar `FE_INGESTA_SECRET`** (quedó visible parcial en un chat).
 5. **Guarda ×3 que ignore los movimientos reemplazados** (hoy compara contra el costo viejo).
-6. **La medida del producto («85X120») no se lee como cantidad.**
+6. **Que la medida del producto («85X120», «36x51», «26 8X27 3CM») no se lea como cantidad por pack.** #431 NO lo cubre: contrasta el factor contra medidas convertibles (g, ml, L) y contra otra presentación, pero el error de las bolsas era tomar una dimensión como cantidad de unidades. Casos reales del 2-dic: 6 bolsas y 1 alambrina con factor 85, 61, 36, 26, 20 y 40.
 7. **Edición del catálogo:** renombrar, recategorizar, fusionar (2 artículos con el código del proveedor en el nombre).
 8. **🔐 Blindaje:** quitar `TRUNCATE` a `anon`/`authenticated` y que el rol proveedor no lea todos los proveedores.
 9. **Metas P2 de la 215:** recalibrar las de `select_activos` y del update masivo.

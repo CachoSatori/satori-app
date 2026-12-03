@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { esYaExisteStorage, procesarSobre, subirIdempotente, type DepsIngesta } from './ingestaFe'
 import { baseFalsa } from './ingestaFalsa.testutil'
 import type { SobreFe } from './sobreFe'
-import { claveFicticia, mensajeHaciendaFicticio, xmlFicticio } from './fixturasFe.testutil'
+import { claveFicticia, mensajeHaciendaFicticio, mensajeReceptorFicticio, xmlFicticio } from './fixturasFe.testutil'
 
 const shaDe = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex')
 
@@ -84,6 +84,35 @@ describe('procesarSobre — XML roto, no comprobante, respuesta', () => {
     const r = await procesarSobre(sobre(['<rss/>']), b.deps)
     expect(r.status).toBe(200)
     expect(b.bitacora[0].resultado).toBe('no_comprobante')
+  })
+  it('AUD-279: MensajeReceptor ANTES de su FE no le toma la clave: la FE entra «nuevo» y «ok», con cabecera y líneas', async () => {
+    const b = baseFalsa()
+    const r = await procesarSobre(sobre([mensajeReceptorFicticio(claveFicticia()), xmlFicticio()]), b.deps)
+    expect(r.status).toBe(200)
+    expect(r.cuerpo.resultados.map(x => x.resultado)).toEqual(['no_comprobante', 'nuevo'])
+    expect(b.bitacora[0]).toMatchObject({ resultado: 'no_comprobante' })
+    const p = b.comprobantes.get(claveFicticia())!
+    expect(p.estado).toBe('ok')
+    expect((p.comprobante as { tipo: string }).tipo).toBe('factura')
+    expect((p.lineas as unknown[]).length).toBe(2)
+    expect(b.versiones.get(claveFicticia())!.size).toBe(1)
+    expect(b.objetos.size).toBe(1)   // el mensaje no se sube
+  })
+  it('AUD-279: MensajeReceptor DESPUÉS de su FE no la pasa a «revisar»', async () => {
+    const b = baseFalsa()
+    await procesarSobre(sobre([xmlFicticio()]), b.deps)
+    const r = await procesarSobre(sobre([mensajeReceptorFicticio(claveFicticia())]), b.deps)
+    expect(r.cuerpo.resultados[0].resultado).toBe('no_comprobante')
+    expect(b.versiones.get(claveFicticia())!.size).toBe(1)
+    expect(b.comprobantes.get(claveFicticia())!.estado).toBe('ok')
+  })
+  it('AUD-282: clave que no calza con el consecutivo → la base recibe «revisar» con el motivo, por fe_ingestar sin cambios', async () => {
+    const b = baseFalsa()
+    const r = await procesarSobre(sobre([xmlFicticio({ consecutivo: '00100001010000000002' })]), b.deps)
+    expect(r.status).toBe(200)
+    const p = b.comprobantes.get(claveFicticia())!
+    expect(p.estado).toBe('revisar')
+    expect(p.motivos).toEqual(['el consecutivo de la clave no coincide con NumeroConsecutivo'])
   })
   it('respuesta de Hacienda va a fe_respuesta_registrar (sin subir nada)', async () => {
     const b = baseFalsa()

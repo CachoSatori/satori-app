@@ -953,3 +953,64 @@ riesgo sin ganancia funcional). Dos grupos:
 4e. **🔐 Revisión de SiteGround (semana del 18/11, solo configuración, no se borra ningún sitio):** DMARC con dirección de reportes y después «quarantine» · copia de backups fuera de SiteGround · verificación en dos pasos de la cuenta · registros viejos de `staging3`.
 5. **🧹 Staging:** reintentar el `drop` del índice de la v1 de la 183 (`pos_ndf_tickets_local_fecha_efectiva_idx`). La herramienta cancela los `drop`: va por sesión de CC.
 
+
+
+## Backlog sin fecha del Club, 2-dic (movido tal cual desde PROMPT-CONTINUACION, P1 Club ítem 6)
+
+6. **Backlog sin fecha del Club:** el contador ve «Cohortes» · buscador de Escanear con socios · botón anfitrión → socio · fecha elegida en Bandeja · unificar la auditoría de la 161 y la 162 · SQL fijo de la 162 · `p_factura` tipeada por API sin ventana (174) · tarjeta del día 1 con factura del mes anterior cuenta en el mes nuevo (174) · ~~`getEdadSocio` lee tabla directo (176)~~ → mig 188 en prod (#273, 17-nov) · ~~retos de varios locales cuentan el total (176)~~ → mig 187 en prod (#272, 17-nov; también el tope de 3 armados por año, ahora por local: decisión del dueño 17-nov) · ~~el botón de WhatsApp de cumpleaños marca «enviado» sin deshacer (173)~~ → mig 186 en prod (#271, 17-nov) · la fecha del pase de Wallet (`club_pases.actualizado_en`) queda como está (decisión del dueño 17-nov; sin código) · topes por IP del portal (232).
+
+
+## P0 del 2-dic (~10:00 CR), movido tal cual en la poda del cierre del 2-dic
+## 🟥 P0 — Ahora (2-dic)
+**Abierto:** viejos #324, #287, #262, #252, #424 (En vivo B, espera validación física) y #425 (runner de batería en staging). Mig 209, 210, 211 (#415) y 212 (#423), Líneas y costos (#407, #412), lector de FE (#414), control de tipo de cambio (#418) y factor desde la descripción (#420) en prod. Validaciones del dueño y 👁️ cron del Club (job 8): ver ⚡ARRANQUE. **Club en PAUSA** hasta Apple.
+
+**Cola (en orden):**
+1. **Ventas En vivo B** (#424): validación física en un servicio real, luego OK de merge. P2 cerrada (2-dic).
+2. **Próxima migración de compras** 🖊️: cruce fotos viejas ↔ FE históricas · proveedores de servicio sin recepción física (tipo «Servicio» en la ficha) · guarda de unidad en la base · D4 en esquema · RLS de las FE reclasificadas (spec #405).
+3. **🖊️ PR 2 de la 211:** lector de `FechaEmision` (2 emisores de servicios) + `fe_releer` + relectura de las 12 FE.
+4. **🔐 Rotar `FE_INGESTA_SECRET`** (quedó visible parcial en un chat).
+5. **🖊️ Carga del catálogo** (planillas + facturas).
+6. **Recetario interactivo** (spec #408).
+7. **Liquidaciones de datáfono** (spec #406): total del mes para el contador + cruce con la tarjeta del PoS.
+8. **Emisor ↔ proveedor** (confirmar los emisores de la carga histórica: pendiente del dueño).
+9. Compras F4.
+10. Spec de horarios y salarios (G-013).
+11. Hallazgos 261 y 260.
+12. Fotos de la Bandeja visibles entre locales.
+13. Manager sin local asignado.
+14. Guías de diseño.
+15. Catálogo de cuentas en /finanzas.
+16. Redireccionamiento oculto de la web.
+17. Aviso en «Borrar día».
+18. Menor de la 209: foto por fecha de subida vs FE por fecha de emisión.
+19. **Leer el peso de la descripción** («50lb», «25 lb», «5kg») y proponer el factor de conversión (relacionado con G016-12).
+20. **Una FE en USD con tipo de cambio ~3,4** (debería rondar 500): revisar ingesta y costo.
+21. **🖊️ Migración chica:** guardar el motivo de respuesta tolerada y `sin_xml_pdf` / `sin_xml_imagen` en la bitácora y mostrarlos en `fe_ingesta_resumen` (hoy solo en el log de la Edge).
+22. **Alta de proveedor desde la FE** (G016 Fase B).
+23. Menor del #412: limpiar la pregunta de miles al cambiar de producto.
+24. Prueba inestable `PulsoModule` bajo carga (R11: causa, no reintento).
+25. Hallazgo 263 latente (lo cubre la 211).
+26. Una FE recuperada del 1-dic trae respuesta de Hacienda «rechazado»: la ve el contador.
+27. **La foto/OCR («Líneas y costos») no lee la descripción en ninguna línea** (pendiente del #420: hoy solo lo hace la factura electrónica).
+28. **Revisar `anterior_al_corte` de la 211** (325, techo 330) en la próxima medición.
+29. **🖊️ Costo real** de la compra (impuestos y `OtrosCargos`).
+30. **Hallazgo 242 global** (manager sin local asignado, más allá de lo nuevo de la 211).
+31. **Primera medición de la métrica de compras.**
+32. **🖊️ Tope de costo en la base** (AUD-262: hoy el tope vive solo en la pantalla).
+33. **«Listo» en verde** en «Productos» (Líneas y costos).
+34. **Bitácora del lector** de FE (motivos y conteos).
+35. **Guía de Inventario:** documentar los remitentes del banco y el corte 1-nov.
+36. **Medidor de slop** (por semana y por PR: hallazgos Importantes del verificador, rondas y merges revertidos o arreglados después; si sube, se arreglan los controles antes de pedir más volumen; solo lectura sobre GitHub, reporte semanal corto).
+37. **«Dividir por 30» con el PoS propio:** tomar la estimación, dividirla por 30 y listar qué haría falta para lograrlo en ese plazo; sirve para encontrar la restricción real (certificación de Hacienda, hardware, capacitación), no para recortar. Documento de un agente Fable que el dueño lee una vez.
+38. **Optimizar `fe_conciliacion(local,120)`** (excepción P2 de la 212: 1,32×, +27 ms).
+39. **Repo privado (Fase 2):** solo si el runner de batería y P2 vale la pena a las 2 semanas (sin intervención del dueño, sin falsos rojos, sin fugas, rama congelada→lista para firma < 1 h).
+40. **Evaluar «piezas ocultas» el 16-dic** (a prueba desde el 2-dic; ver ESTADO).
+
+**Además:** `ultimo_ledger_prod` de `supabase/migraciones-reservadas.json`: hoy dice 211 y prod está en 212: subirlo en el próximo PR de código · la rama `staging` sigue congelada desde el 13-nov (no usar para pruebas; decidir su destino).
+
+**Lecciones a respetar:** baterías y firmas solo con la rama congelada · cortes por hora con `fecha_registra`, no `fecha_cierra`/`ingested_at` (el PoS los carga en tanda al cerrar caja) · los reinicios cortan agentes: push seguido y verificar lo pusheado · regla 15 de ESTADO (`strict`).
+
+
+## P1 Seguridad: ítems cerrados, movidos tal cual en la poda del cierre del 2-dic
+1. ~~Ítem 11 · `config.toml`~~: hecho (#313, 20-nov). Cada merge que toca `supabase/functions/` despliega por Branching (regla 2 de ESTADO).
+9. **Guardia de Bash para las marcas = barrera blanda, cerrada (#317, #322):** #322 fue el último ajuste; no se persiguen más variantes. La barrera fuerte es la firma por «Aprobar» + el SHA exacto por REST + la protección de `main` (scripts/hooks/README.md).

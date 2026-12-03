@@ -4,20 +4,20 @@
 > (incluye el ESTADO íntegro previo a la poda del 20-nov).
 
 ## ⚡ ARRANQUE — foto real (se REEMPLAZA en cada entrega)
-**Al día: 2026-12-01 (~14:00 CR).** `main` = `0d79c301` (#420, 14:00). **Ledger prod = 211 · staging 210 (verificar; la 211 entra a staging cuando se aplique).** **Próximo libre: 212** (la 189 se OMITE a propósito). **Punto de entrada:**
+**Al día: 2026-12-02 (~21:00 CR).** `main` = `9c516a8a` (#431). **Ledger prod 215 · staging 215.** **Próximo libre: 216** (216 y 217 en PR esta noche; 213 reservada para el PR 2 de la 211; la 189 se OMITE a propósito). **Punto de entrada:**
 [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md) (los handoffs del 21-nov en adelante viven en los documentos del proyecto de Claude, no en el repo).
-- **Entró el 1-dic (hora CR):** #409 docs · #410 mig 210 ([PASE-210](docs/pases/PASE-210-inv-costos-rendimiento.md), 05:20) · #411 docs · #413 spec 211 (D1–D12) · #412 AUD-262 «1.250» y topes (07:40) · #414 lector de FE sin pérdidas, Edge `fe-ingesta` ([PASE](docs/pases/PASE-fe-lector-sin-perdidas.md) §7, 07:46) · #418 control de tipo de cambio (10:45, firma) · #419 base de profundidad · **#415 mig 211** ([PASE-211](docs/pases/PASE-211-servicios-clasificador.md); 11:44, firma del dueño sobre `4caebe72`; batería 98/98 y P2 en staging con metas cumplidas; humo §5 OK; bitácora al final del PASE) · **#420** factor automático desde la descripción + CABYS (14:00, OK del dueño sobre `ca7540d1`; 3 rondas, verificador r3 LISTO; validación física 4/4). Lo del 30-nov está en git y en los PASE.
-- **Corte FE histórico:** 2026-11-01 00:00 CR (firma del dueño, 30-nov). Nunca hacia adelante. Bitácora en [PASE-209](docs/pases/PASE-209-fe-historico-costos.md) §6.
-- **Carga histórica del correo hecha** (`FE_DESDE` 2026/06/01): 1151 FE, 54 emisores; emisores confirmados.
-- **Abierto:** viejos #324, #287, #262, #252 y **#404** (bitácora temporal P2 en staging hasta la medición del 1-dic ~16:35).
-- **Pendiente del dueño:** «Actualizar» en «Líneas y costos» en prod (último punto del humo 211) · medición P2 16:35 → decidir En vivo B · Malibu · consulta al contador · correo de pago agrupado, paso 2 · próximo crédito real (#310) · #229 al lanzar el Club · validación física de cuadros numéricos (Metas, Productos, Recetas, Cumpleaños, Puntos por rol).
-- **Decisiones de la 208 (firmadas):** `pl_cuentas` provisoria hasta la del contador · lo aprendido se aplica al abrir la pestaña o con «Actualizar» · ND no mueven stock y NC no entran al promedio · borrar en Caja el documento de una compra de foto confirmada la deja `sin_documento` y deciden owner o contador.
-- **Lecciones:** prompts de batería y de firma solo con la rama congelada · `fecha_cierra` e `ingested_at` del PoS se cargan en tanda: para cortes por hora usar `fecha_registra` · los reinicios cortan agentes: push seguido y verificar lo pusheado.
-- **Staging:** la clave del owner en staging no es la de prod. **La rama `staging` sigue congelada desde el 13-nov: no usar para pruebas** (van a la base de staging).
+- **Entró el 2-dic (hora CR):** #422 spec 212 · #423 mig 212 (09:50) · #426 docs · #427 spec bandeja de compras (firma de diseño D1–D18) · **#429 mig 214** `inv_cola` desde el corte (14:20; pendientes 510 → 62; P2 ×1,03 aceptada; D-214a: NC previas al corte fuera de la vista) · **#430 mig 215** datos de pago de proveedores solo owner + bitácora (14:43; AUD-277; D1 = B; excepción P2: metas de `select_activos` y del update masivo mal calibradas, se corrigen en cola) · #428 pestañas en pausa · #425 runner de batería en Postgres descartable, sin secretos (15:32; workflow `bateria-pr`) · #431 guarda de presentación, factor contra descripción y nombre sin código (AUD-286; 16:18). Bitácoras: [PASE-212](docs/pases/PASE-212-nc-referencia.md), [PASE-214](docs/pases/PASE-214-cola-desde-corte.md), [PASE-215](docs/pases/PASE-215-suppliers-datos-pago-owner.md).
+- **Datos corregidos en prod con firma del dueño (2-dic 17:24):** auditoría del catálogo contra la descripción de la última factura; 17 reglas corregidas (factores tomados de la medida en vez de la cantidad, 1 lb leído como 0,453 g, 18,9 L como 1000 L, bandejas asociadas a otro artículo), 4 artículos nuevos y 1 inactivo; 42 compras confirmadas después (la guarda ×3 las comparaba contra el costo viejo). Sin cambios en caja ni pagos. Solo conteos en el repo.
+- **Corte FE histórico:** 2026-11-01 00:00 CR (firma del dueño, 30-nov), nunca hacia adelante. Bitácora: [PASE-209](docs/pases/PASE-209-fe-historico-costos.md) §6.
+- **Abierto:** #424 (En vivo B; validación física en curso esta noche, todo bien hasta ahora; falta ver que suba con un cobro nuevo y que no salte al cierre) · los PRs de las piezas 3 y 4 de compras cuando aparezcan · viejos #324, #287, #262, #252.
+- **Pendiente del dueño:** pregunta al contador sobre impuestos no IVA en el costo (no hay casos hoy; 66 líneas con IVA de cálculo especial, código 07) · validación de Caja → Proveedores como cajero (215) · Malibu.
+- **Decisiones nuevas (2-dic):** «piezas ocultas, una validación por entrega» A PRUEBA hasta el 16-dic (piezas de una pantalla ocultas tras un interruptor por local/rol; plata y esquema siguen con firma pieza por pieza) · orden del módulo de compras: primero llegada, costo y pantalla al 100 %; después conteo; después recetas y food cost; nada de pestañas nuevas · runner: base descartable sin secreto; la P2 real en staging la sigue corriendo la sesión de CC del dueño antes de la firma · plan runner primero, repo privado después (criterio en la cola).
+- **Lecciones:** (a) Branching reempaqueta todas las Edge en cada push a `main`: comparar contenido (`get_edge_function` vs `main`), no `ezbr` · (b) una batería que compara texto ordenado usa `collate "C"` (staging en_US dio 22/26 en la 214) · (c) cuando un merge depende de traer main, el OK del dueño tiene que decir «o el SHA de traer main» · (d) GitHub Actions tuvo un incidente el 2-dic de 10:26 a ~13:00 CR: sin Gate no se mergea · prompts de batería y de firma solo con la rama congelada · cortes por hora con `fecha_registra` · los reinicios cortan agentes: push seguido y verificar lo pusheado.
+- **Protección de `main`:** «Gate» requerido · rama al día (`strict`, regla 15) · sin excepción para admins. Las sesiones en la nube no pueden cambiarla (403); arnés a prueba hasta el 3-dic.
 - **Archivos sagrados, sin cambios:** `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44` (tabla de abajo).
-- **Protección de `main`:** «Gate» requerido · rama al día (`strict`, regla 15) · sin excepción para admins. Las sesiones en la nube no pueden cambiarla (403). Arnés a prueba hasta el 3-dic.
-- **Decisiones vigentes:** base de profundidad obligatoria (`docs/BASE-PROFUNDIDAD.md`) · sin modo ahorro; el ahorro sale de chats más cortos · (P1) máx. 3 rondas por PR, desde la 2.ª solo el diff entre cabezas · (P2) toda función de compras, ventas o inventario se mide en staging con volumen de prod antes de pedir la firma · Club en PAUSA hasta que Apple apruebe la Wallet · sin alerta de latido · D1: 23:30–15:00 libre · 15:00–19:00 con OK · 19:00–23:30 solo urgente con OK · PRs solo `.md` sin OK únicamente de 23:30 a 15:00 · NO auto-merge de código.
-- **Cola:** ver [PROMPT-CONTINUACION](PROMPT-CONTINUACION.md). `ultimo_ledger_prod` del JSON de migraciones (`supabase/migraciones-reservadas.json`) sigue en 210: lo sube un PR aparte (no es `.md`).
+- **Decisiones vigentes:** base de profundidad obligatoria (`docs/BASE-PROFUNDIDAD.md`) · (P1) máx. 3 rondas por PR · (P2) toda función de compras, ventas o inventario se mide en staging con volumen de prod antes de pedir la firma · Club en PAUSA hasta que Apple apruebe la Wallet · D1: 23:30–15:00 libre · 15:00–19:00 con OK · 19:00–23:30 solo urgente con OK · PRs solo `.md` sin OK únicamente de 23:30 a 15:00 · NO auto-merge de código.
+- **Staging:** la clave del owner en staging no es la de prod. **La rama `staging` sigue congelada desde el 13-nov: no usar para pruebas** (van a la base de staging).
+- **Cola:** ver [PROMPT-CONTINUACION](PROMPT-CONTINUACION.md).
 - **Cron:** job 4 (quincena) **NO volver a aplicar**. Job 8 (Club): repetir la verificación. Job 10 (`ventas-dia-contador`): primer envío 1-dic.
 - **Deploy:** `version.json` y `/api/salud` dan 403 por el proxy de la sesión: verificar por los runs «Deploy to GitHub Pages», «Cloudflare Pages: satori-club» y «Supabase Preview».
 
@@ -25,7 +25,7 @@
 
 | Puntero | Valor |
 |---|---|
-| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `0d79c301` |
+| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `9c516a8a` |
 | `staging` (rama) | congelada desde el 13/11 (`5158698`, #167); no usar para pruebas |
 | `feat/pos-desglose` | `14bd278`: rama del **agente** del PoS (`pos-bridge/`), no se mergea a `main` |
 | Refs Supabase | **PROD `yiczgdtirrkdvohdquzf`** (`satori-app`) · **STAGING `hwiatgicyyqyezqwldia`** (`satori-staging`) |
@@ -46,7 +46,7 @@
 
 ## 🛑 Reglas operativas (leer antes de tocar `main` o una base)
 1. **Branching corre `migrate` contra PROD en cada push a `main`.** Las migraciones entran por merge → Branching; «a mano antes del merge» solo con firma del dueño y verificando el ref.
-2. **Edge Functions (ítem 11, PR #313, en `main` desde el 20-nov):** con `supabase/config.toml` válido (lista blanca: solo `project_id` y `verify_jwt` por función; R04 en `scripts/ci/edgeConfig.mjs`), **las Edge entran por merge y Branching las despliega en cada push a `main`**: código de Edge en `main` = cambio en prod (firma). El Preview por PR está desactivado. Humo después del merge: versión, `verify_jwt` y `ezbr_sha256` de las 8 funciones y latido del PoS (`satori-merge-y-deploy` §4). Paquete: [PASE-item11-config-edge](docs/pases/PASE-item11-config-edge.md).
+2. **Edge Functions (ítem 11, PR #313, en `main` desde el 20-nov):** con `supabase/config.toml` válido (lista blanca: solo `project_id` y `verify_jwt` por función; R04 en `scripts/ci/edgeConfig.mjs`), **las Edge entran por merge y Branching las despliega en cada push a `main`**: código de Edge en `main` = cambio en prod (firma). El Preview por PR está desactivado. Humo después del merge: versión, `verify_jwt` y contenido (`get_edge_function` vs `main`, no `ezbr`) de las 8 funciones y latido del PoS (`satori-merge-y-deploy` §4). Paquete: [PASE-item11-config-edge](docs/pases/PASE-item11-config-edge.md).
 3. **Merges (D1, cambio del dueño 20/11):** libre 23:30–15:00 · 15:00–19:00 solo con OK del dueño en el momento para ese PR · 19:00–23:30 solo si es urgente y con OK del dueño (la cita dice URGENTE). Una sola sesión de CC mergea a la vez, solo sus PRs. **Excepción (20/11, a prueba hasta el 3-dic):** un PR solo de `.md` con Gate verde se mergea sin OK del dueño **solo de 23:30 a 15:00**; fuera de esa franja sigue la regla general. Lo hace cumplir la guardia de `scripts/hooks/` (marca de OK con el número de PR y `--match-head-commit`).
 4. **«Ver como» usa los permisos del owner:** probar permisos con un usuario real del rol o su JWT en `begin read only` … `rollback`.
 5. **ICP = propina electrónica declarada (voluntaria: tarjeta/SINPE) / neta de sus mesas.** El 10 % de servicio no entra al numerador ni al denominador; `payout_crc` no es ICP; barra: «no aplica».
@@ -65,19 +65,14 @@
 ---
 
 ## ☁️ Edge, Cloudflare y agentes
-`verify_jwt`: **off** solo en `ingest-ndf` (el agente manda `x-ingest-secret`), `club-pase` (portón `x-club-web`) y `fe-ingesta` (portón `x-fe-secret`; desde #365, 26-nov); el resto **on** (`ingest-punches` no existe en prod). Secretos: por su lista (nombre + huella); código: por `ezbr_sha256`, no por versión.
+`verify_jwt`: **off** solo en `ingest-ndf` (el agente manda `x-ingest-secret`), `club-pase` (portón `x-club-web`) y `fe-ingesta` (portón `x-fe-secret`; desde #365, 26-nov); el resto **on** (`ingest-punches` no existe en prod). Secretos: por su lista (nombre + huella); código: por contenido contra `main`, no por `ezbr` ni versión.
 
-| Función en prod (26-nov; `fe-ingesta` 1-dic, #420) | `ezbr_sha256` (primeros 8) |
+| Función en prod (`fe-ingesta` v11, 2-dic, #423) | Versión / nota |
 |---|---|
-| `monthly-report` | `183a162d` |
-| `extract-document` | `cf860027` |
-| `cierre-email` | `dbbcc05a` |
-| `pago-notificar` | `8572b4f9` |
-| `ventas-dia-contador` | `834067…` (empieza así) |
-| `ingest-ndf` | `49eb0967` (verify_jwt false; antes decía `4d2eb62b`: revisar en el próximo humo) |
-| `alta-empleado` | `071d418e` |
-| `club-pase` | `84969b6f` (verify_jwt false) |
-| `fe-ingesta` | `8d47b7ac` (v10, 1-dic; verify_jwt false) |
+| `monthly-report`, `extract-document`, `cierre-email`, `pago-notificar`, `ventas-dia-contador`, `alta-empleado` | `ezbr_sha256` cambia en cada push a `main` (ver lección); verificar por contenido |
+| `ingest-ndf` | verify_jwt false; ídem |
+| `club-pase` | verify_jwt false; ídem |
+| `fe-ingesta` | v11 (2-dic, #423; verify_jwt false) |
 
 El código de `main` es el desplegado (Branching); las fuentes por rama de antes del ítem 11 están en el [histórico](docs/historico/ESTADO-HISTORICO.md).
 
@@ -90,15 +85,15 @@ El código de `main` es el desplegado (Branching); las fuentes por rama de antes
 ### Numeración de migraciones
 > **Fuente de verdad:** `supabase/migraciones-reservadas.json` (origen → número final de cada una), que lee `supabase/migraciones.test.ts`. La tabla número a número está en el [histórico](docs/historico/ESTADO-HISTORICO.md).
 
-1. **Bloques por rama:** CAJA / operación **087–99** (**lleno**; un número nuevo hay que pedirlo al dueño) · CLUB SATORI + puente **100–149** (próximo libre **143**) · PASE A PROD **150–199** (próximo libre **199**; la 196 no se usa) · CAJA / operación, segundo bloque **200–249** (ratificado por el dueño el 25-nov). Detalle por número: `supabase/migraciones-reservadas.json` y el [histórico](docs/historico/ESTADO-HISTORICO.md). La **207** (#394), la **208** (#400) y la **209** (#401, facturas históricas solo para costos) están en prod y staging; la **210** (#410, rendimiento de `inv_compras_sincronizar` e `inv_avisos_precio`) también está en prod y staging; la **211** (#415, servicios y clasificador) entró a prod el 1-dic; próximo libre **212**.
+1. **Bloques por rama:** CAJA / operación **087–99** (**lleno**; un número nuevo hay que pedirlo al dueño) · CLUB SATORI + puente **100–149** (próximo libre **143**) · PASE A PROD **150–199** (próximo libre **199**; la 196 no se usa) · CAJA / operación, segundo bloque **200–249** (ratificado por el dueño el 25-nov). Detalle por número: `supabase/migraciones-reservadas.json` y el [histórico](docs/historico/ESTADO-HISTORICO.md). La **207** a la **212** (#394, #400, #401, #410, #415, #423) y la **214** (#429) y **215** (#430) están en prod y staging; **213** reservada (PR 2 de la 211); 216 y 217 en PR; próximo libre **216**.
 2. Cada PR que agrega una migración actualiza el registro. El gate falla si no está registrada, queda fuera del bloque de su rama o repite número.
 3. **Pase a prod:** ninguna migración entra con número ≤ al último del ledger de prod; se renombra al siguiente libre del bloque 150–199, en el mismo PR (archivo, rollback, pruebas, scripts), con `origen` en el registro. Branching rechaza una versión menor que la última aplicada.
 4. Un número usado no se reutiliza. Las versiones son **texto**: `0090` y `0095` son históricas y distintas de `090` / `095`.
 
-**Ledger de prod: 211** (26-nov: 199–203; 27-nov: 204–206; 30-nov: 207 #394, 208 #400, 209 #401; 1-dic: 210 #410, 211 #415). Staging: 210 (verificar; la 211 entra cuando se aplique; 189 omitida; faltan filas viejas).
+**Ledger de prod: 215 · staging 215** (26-nov: 199–203; 27-nov: 204–206; 30-nov: 207–209; 1-dic: 210, 211; 2-dic: 212, 214, 215; 189 omitida; faltan filas viejas en staging).
 
 Números registrados (lo exige el test; origen y destino en el JSON y en el histórico):
-| 075 | 078 | 080 | 081 | 082 | 083 | 084 | 085 | 087 | 088 | 089 | 090 | 091 | 092 | 093 | 094 | 095 | 096 | 097 | 098 | 099 | 100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 | 108 | 109 | 110 | 111 | 112 | 113 | 114 | 115 | 116 | 117 | 118 | 119 | 120 | 121 | 122 | 124 | 125 | 126 | 127 | 128 | 129 | 130 | 131 | 132 | 133 | 134 | 135 | 136 | 137 | 138 | 139 | 140 | 141 | 142 | 150 | 151 | 153 | 155 | 156 | 157 | 158 | 159 | 160 | 161 | 162 | 163 | 164 | 165 | 166 | 167 | 168 | 169 | 170 | 171 | 172 | 173 | 174 | 175 | 176 | 177 | 178 | 179 | 180 | 181 | 182 | 183 | 184 | 185 | 186 | 187 | 188 | 189 | 190 | 191 | 192 | 193 | 194 | 195 | 197 | 198 | 199 | 200 | 201 | 202 | 203 | 204 | 205 | 206 | 207 | 208 | 209 | 210 | 211 |
+| 075 | 078 | 080 | 081 | 082 | 083 | 084 | 085 | 087 | 088 | 089 | 090 | 091 | 092 | 093 | 094 | 095 | 096 | 097 | 098 | 099 | 100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 | 108 | 109 | 110 | 111 | 112 | 113 | 114 | 115 | 116 | 117 | 118 | 119 | 120 | 121 | 122 | 124 | 125 | 126 | 127 | 128 | 129 | 130 | 131 | 132 | 133 | 134 | 135 | 136 | 137 | 138 | 139 | 140 | 141 | 142 | 150 | 151 | 153 | 155 | 156 | 157 | 158 | 159 | 160 | 161 | 162 | 163 | 164 | 165 | 166 | 167 | 168 | 169 | 170 | 171 | 172 | 173 | 174 | 175 | 176 | 177 | 178 | 179 | 180 | 181 | 182 | 183 | 184 | 185 | 186 | 187 | 188 | 189 | 190 | 191 | 192 | 193 | 194 | 195 | 197 | 198 | 199 | 200 | 201 | 202 | 203 | 204 | 205 | 206 | 207 | 208 | 209 | 210 | 211 | 212 | 213 | 214 | 215 |
 
 ## 🔒 Abierto que sigue vigente
 - **Seguridad en prod:** 4 `SECURITY DEFINER` ejecutables por `anon` (`get_my_role`, `handle_new_user`, `log_movement_edit`, `unif_on_cash_movement`); sin `supabase/config.toml`.

@@ -122,10 +122,12 @@ export interface DatosFacturas {
   sinFactura: number
 }
 
-async function paginaCabeceras(provs: string[], desde: number) {
+async function paginaCabeceras(provs: string[], desde: number, corte: string) {
+  // mig 214 (ronda 2): solo lo emitido desde el corte; sin fecha de emisión entra y se mira su llegada en armarFacturas
   return sb.from('fe_comprobantes_pl')
     .select('id, location_id, clave, tipo, fecha_emision, emisor_cedula, moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante')
     .in('emisor_cedula', provs)
+    .or(`fecha_emision.gte.${corte},fecha_emision.is.null`)
     .order('fecha_emision', { ascending: false }).order('clave', { ascending: true })
     .range(desde, desde + PAGINA_FACTURAS - 1)
 }
@@ -134,17 +136,22 @@ async function paginaCabeceras(provs: string[], desde: number) {
  * Facturas con algo pendiente, más nueva primero. Lee de a PAGINA_FACTURAS comprobantes de los proveedores con grupos
  * pendientes hasta cubrir todos los grupos (o MAX_PAGINAS páginas: lo que falte se cuenta en `sinFactura`).
  */
-export async function getFacturasPorAsociar(pendientes: readonly { location_id: string; proveedor: string; llave: string }[]): Promise<Resultado<DatosFacturas>> {
+export async function getFacturasPorAsociar(pendientes: readonly { location_id: string; proveedor: string; llave: string }[],
+                                           historicos: readonly { location_id: string; proveedor: string; llave: string }[] = []): Promise<Resultado<DatosFacturas>> {
   const error = 'No se pudieron leer las facturas.'
   try {
-    const [rp, rc, re] = await Promise.all([
+    const [rp, rc, re, rk] = await Promise.all([
       leerTodo((a, b) => sb.from('inv_linea_producto').select('location_id, proveedor, llave, codigo_comercial, cabys, unidad, producto_id, factor')
         .eq('vigente', true).order('id').range(a, b)),
       leerTodo((a, b) => sb.from('fe_linea_cuenta').select('location_id, proveedor, llave, cuenta_pl, creado_en').eq('vigente', true).order('id').range(a, b)),
       // 211: si la tabla todavía no existe (base vieja), sigue sin ella: solo se pierde el texto «cuenta del proveedor»
       leerTodo((a, b) => sb.from('fe_emisor_servicio').select('location_id, cedula, es_servicio, cuenta_pl').eq('vigente', true).order('id').range(a, b)),
+      // mig 214 (ronda 2): el corte FE, de la base (nunca escrito acá)
+      sb.rpc('fe_corte_historico'),
     ])
-    if (!rp || !rc) return { ok: false, error }
+    const corteMs = typeof rk.data === 'string' ? Date.parse(rk.data) : NaN
+    if (!rp || !rc || rk.error || !Number.isFinite(corteMs)) return { ok: false, error }
+    const corte = new Date(corteMs).toISOString()
     const emisores: EmisorServicio[] = (re ?? []).map(r => ({
       location_id: String(r.location_id), cedula: String(r.cedula), es_servicio: r.es_servicio === true, cuenta_pl: t(r.cuenta_pl),
     }))
@@ -157,11 +164,13 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
       creado_en: String(r.creado_en),
     }))
     const grupos = new Set(pendientes.map(g => claveGrupo(g.location_id, g.proveedor, g.llave)))
+    // mig 214: los de antes del corte no traen facturas, pero dentro de una que entra siguen pendientes
+    const historicosSet = new Set(historicos.map(g => claveGrupo(g.location_id, g.proveedor, g.llave)))
     const provs = [...new Set(pendientes.map(g => g.proveedor))].filter(Boolean)
     const facturas: Factura[] = []
     const cubiertos = new Set<string>()
     for (let pag = 0; provs.length && pag < MAX_PAGINAS && cubiertos.size < grupos.size; pag += 1) {
-      const cab = await paginaCabeceras(provs, pag * PAGINA_FACTURAS)
+      const cab = await paginaCabeceras(provs, pag * PAGINA_FACTURAS, corte)
       if (cab.error) return { ok: false, error }
       const filas = (cab.data ?? []) as Record<string, unknown>[]
       const ids = filas.map(c => String(c.id))
@@ -170,7 +179,7 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
       for (let i = 0; i < ids.length; i += TROZO) {
         const trozo = ids.slice(i, i + TROZO)
         const [e, l] = await Promise.all([
-          sb.from('fe_comprobantes').select('id, consecutivo, emisor_nombre, emisor_nombre_comercial, total_descuentos').in('id', trozo),
+          sb.from('fe_comprobantes').select('id, consecutivo, emisor_nombre, emisor_nombre_comercial, total_descuentos, recibido_en').in('id', trozo),
           leerTodo((a, b) => sb.from('fe_lineas').select('comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, unidad_comercial, '
             + 'precio_unitario, monto_total, descuento, subtotal, impuesto_tarifa, impuesto_monto, total_linea')
             .in('comprobante_id', trozo).order('comprobante_id').order('numero_linea').range(a, b) as unknown as Pedido),
@@ -194,11 +203,12 @@ export async function getFacturasPorAsociar(pendientes: readonly { location_id: 
           fecha: f ? dateCR(f) || null : null, proveedor: String(c.emisor_cedula), emisor_nombre: t(x.emisor_nombre_comercial) ?? t(x.emisor_nombre),
           consecutivo: t(x.consecutivo), moneda: t(c.moneda) ?? 'CRC', tipo_cambio: n(c.tipo_cambio), total_venta_neta: n(c.total_venta_neta),
           total_descuentos: n(x.total_descuentos), total_impuesto: n(c.total_impuesto), total_comprobante: n(c.total_comprobante),
+          emitida: f ?? t(x.recibido_en),
         }
       })
-      for (const f of armarFacturas(cabeceras, lineas, grupos)) {
+      for (const f of armarFacturas(cabeceras, lineas, grupos, historicosSet, corte)) {
         facturas.push(f)
-        for (const r of f.renglones) if (r.pendiente) cubiertos.add(r.grupo)
+        for (const r of f.renglones) if (grupos.has(r.grupo)) cubiertos.add(r.grupo)
       }
       if (filas.length < PAGINA_FACTURAS) break
     }
@@ -232,7 +242,7 @@ export async function getDetalleProducto(productoId: string): Promise<Resultado<
         .select('id, location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor, creado_en, creado_rol')
         .eq('producto_id', productoId).eq('vigente', true).order('creado_en', { ascending: false }).order('id').range(a, b)),
       sb.from('inv_movimientos')
-        .select('id, fecha, proveedor, proveedor_nombre, cantidad, cantidad_original, unidad_original, costo_crc, factor_usado, estado, regla_id, origen')
+        .select('id, fecha, proveedor, proveedor_nombre, cantidad, cantidad_original, unidad_original, costo_crc, factor_usado, estado, regla_id, origen, tipo, motivo_estado')
         .eq('producto_id', productoId).order('fecha', { ascending: false }).order('creado_en', { ascending: false }).order('id')
         .limit(COMPRAS_POR_PRODUCTO),
     ])
@@ -246,6 +256,7 @@ export async function getDetalleProducto(productoId: string): Promise<Resultado<
       id: String(r.id), fecha: String(r.fecha), proveedor: String(r.proveedor), proveedor_nombre: t(r.proveedor_nombre),
       cantidad: Number(r.cantidad), cantidad_original: n(r.cantidad_original), unidad_original: t(r.unidad_original),
       costo_crc: n(r.costo_crc), factor_usado: Number(r.factor_usado), estado: String(r.estado), regla_id: t(r.regla_id), origen: String(r.origen),
+      tipo: t(r.tipo) ?? 'compra', motivo_estado: t(r.motivo_estado),   // 212
     }))
     const comprasPorRegla = new Map<string, number>()
     const nombreProveedor = new Map<string, string>()

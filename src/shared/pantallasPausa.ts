@@ -1,0 +1,70 @@
+// Compras · pieza 1 (SPEC-bandeja-compras-ia §2.2 y §6 fila 1, D1; firmada el 2-dic): «pantallas en pausa».
+//
+// Las pestañas de Inventario que no se usan o no pueden decir nada cierto hasta que exista el conteo salen de la barra
+// para TODOS los roles. El código y la pantalla siguen: solo el owner las vuelve a ver, prendiendo «Ver pantallas en
+// pausa» en Admin → Locales, local por local.
+//
+// Dónde se guarda (sin esquema en esta pieza): la LISTA es esta constante; el interruptor del owner se recuerda por
+// navegador (localStorage, como el local del Club en `api/club.ts`), por usuario y por local. No es un permiso: las
+// pestañas en pausa ya las podía ver ese rol y la base sigue validando cada lectura y escritura. Un navegador sin
+// storage (modo privado) deja todo en pausa, que es lo seguro.
+
+/** Pestañas de Inventario (`InventarioModule`). `dashboard` es «📊 Stock». */
+export type PestanaInventario =
+  | 'dashboard' | 'revision' | 'ingredientes' | 'recetas' | 'consumo' | 'foodcost' | 'movimientos'
+  | 'fe' | 'cruce' | 'costos'
+
+/** Las que la spec pone en pausa (§6 fila 1): Stock, Revisión, Ingredientes, Recetas, Consumo, Food cost, Movimientos. */
+export const PANTALLAS_EN_PAUSA: readonly PestanaInventario[] = Object.freeze([
+  'dashboard', 'revision', 'ingredientes', 'recetas', 'consumo', 'foodcost', 'movimientos',
+] as const)
+
+const EN_PAUSA = new Set<string>(PANTALLAS_EN_PAUSA)
+export const estaEnPausa = (id: string): boolean => EN_PAUSA.has(id)
+
+/** «📊 Stock» en pausa: el Inicio no avisa «sin stock» ni «stock bajo» (llevarían a una pantalla en pausa). */
+export const STOCK_EN_PAUSA = estaEnPausa('dashboard')
+
+/** Solo el owner usa el interruptor (spec §5.1). */
+export const puedeVerPausa = (rol: string | null | undefined): boolean => rol === 'owner'
+
+const PREFIJO = 'inv.pausa.ver'
+const clave = (usuario: string, local: string) => `${PREFIJO}:${usuario}:${local}`
+const almacen = (): Storage | null => { try { return globalThis.localStorage ?? null } catch { return null } }
+
+/** ¿Este usuario ve las pantallas en pausa en este local? Fuera del owner, siempre no. */
+export function leerVerPausa(rol: string | null | undefined, usuario: string | null | undefined,
+  local: string | null | undefined): boolean {
+  if (!puedeVerPausa(rol) || !usuario || !local) return false
+  try { return almacen()?.getItem(clave(usuario, local)) === '1' } catch { return false }
+}
+
+/** Prende o apaga el interruptor. Fuera del owner no guarda nada (devuelve false). */
+export function guardarVerPausa(rol: string | null | undefined, usuario: string | null | undefined,
+  local: string | null | undefined, ver: boolean): boolean {
+  if (!puedeVerPausa(rol) || !usuario || !local) return false
+  try {
+    const s = almacen()
+    if (!s) return false
+    if (ver) s.setItem(clave(usuario, local), '1'); else s.removeItem(clave(usuario, local))
+    return true
+  } catch { return false }
+}
+
+export type EstadoPestana = 'visible' | 'en_pausa' | 'sin_permiso'
+
+/**
+ * Qué pasa con una pestaña para este rol: `sin_permiso` si el rol nunca la vio (se ignora, como cualquier `?vista=`),
+ * `en_pausa` si la vería pero está en pausa y el interruptor está apagado, `visible` si va a la barra.
+ */
+export function estadoPestana(id: string, rolesDeLaPestana: readonly string[], rol: string | null | undefined,
+  verPausa: boolean): EstadoPestana {
+  if (!rol || !rolesDeLaPestana.includes(rol)) return 'sin_permiso'
+  if (estaEnPausa(id) && !(verPausa && puedeVerPausa(rol))) return 'en_pausa'
+  return 'visible'
+}
+
+/** Texto del aviso de una ruta directa a una pestaña en pausa (voseo, corto). */
+export const AVISO_PAUSA_TITULO = 'Esta pantalla está en pausa'
+export const AVISO_PAUSA_TEXTO =
+  'La sacamos de la barra mientras ordenamos Compras. No se borró nada. Seguí en Inventario con lo que está activo.'

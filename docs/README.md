@@ -96,6 +96,16 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   contador (bruto, comisión, retención IVA, retención renta, neto) y cruce por día y turno contra la tarjeta del PoS
   con una función nueva solo de totales para gerencia (la 067 no se toca). Retenciones verificadas, 3 opciones,
   4 fases, 9 decisiones abiertas. Migración 210 o próximo libre.
+- **[specs/SPEC-runner-bateria.md](./specs/SPEC-runner-bateria.md)** — ⏳ **2-dic-2026, propuesta (PR #425 en borrador).**
+  Fase 1 del runner: batería, mutaciones y P2 sintética de cada migración nueva de un PR en un Postgres descartable dentro
+  de GitHub Actions (etiqueta `correr-bateria` o disparo a mano con PR y SHA), sin secretos ni staging; comentario con una
+  tabla solo de agregados. La P2 real en staging la sigue corriendo la sesión de CC del dueño.
+- **[specs/SPEC-bandeja-compras-ia.md](./specs/SPEC-bandeja-compras-ia.md)** — ⏳ **2-dic-2026, propuesta; espera
+  decisiones del dueño (D1–D18).** Consolidación de Inventario: de 10 pestañas a 3 (Pendientes · Artículos y costos ·
+  Facturas). «Pendientes» reemplaza a Cruce, Notas, Por factura, Revisión y Emisores; reglas para sacar ruido del cruce
+  («competencia real», refacturación con evidencia, clave mal leída), «gasto por proveedor» y asistente de IA en lote que
+  propone y nunca escribe solo; llegada de facturas al 100 %, proveedor único (identidad desde la FE) y taxonomía de
+  artículos. Diagnóstico con datos de prod (solo conteos) y plan por piezas.
 - **[specs/SPEC-212-nc-por-referencia.md](./specs/SPEC-212-nc-por-referencia.md)** — ⏳ **1-dic-2026, propuesta; espera
   decisiones del dueño (D1–D11).** Compras, mig 212: nota de crédito unida a su factura por la referencia del XML y efecto
   según monto y código (anula, devolución, ajuste de precio), sin mover plata.

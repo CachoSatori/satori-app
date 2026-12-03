@@ -75,7 +75,21 @@ export interface ComprobanteFe {
   ref_clave: string | null
   ref_codigo: string | null
   ref_razon: string | null
+  /** 212: TODAS las InformacionReferencia (hasta 10, el máximo del anexo), en orden; ref_* sigue siendo la primera */
+  referencias: ReferenciaFe[]
 }
+
+/** Mig 212: una InformacionReferencia tal cual el XML (v4.4 TipoDocIR / FechaEmisionIR · v4.3 TipoDoc / FechaEmision). */
+export interface ReferenciaFe {
+  tipo_doc: string | null
+  numero: string | null      // clave (50) o consecutivo (20) del documento que corrige
+  fecha: string | null       // crudo; la base lo lee y, si no puede, guarda null (no manda a «revisar»)
+  codigo: string | null
+  razon: string | null
+}
+
+/** Tope del anexo v4.4: InformacionReferencia se repite de 0 a 10 veces. */
+export const MAX_REFERENCIAS = 10
 
 export interface LineaFe {
   numero_linea: number
@@ -233,6 +247,16 @@ export function parsearFe(xml: string): ResultadoFe {
   // InformacionReferencia (NC/ND): v4.4 TipoDocIR · v4.3 TipoDoc
   const ref = hijo(raiz, 'InformacionReferencia')
   const refClave = textoDe(ref, 'Numero')
+  // 212: todas las referencias (la 11.ª en adelante no entra: el anexo permite 10)
+  const todasRef = hijos(raiz, 'InformacionReferencia')
+  if (todasRef.length > MAX_REFERENCIAS) motivos.push(`${todasRef.length} InformacionReferencia: se guardan las ${MAX_REFERENCIAS} primeras`)
+  const referencias: ReferenciaFe[] = todasRef.slice(0, MAX_REFERENCIAS).map(r => ({
+    tipo_doc: corto(textoDe(r, 'TipoDocIR') ?? textoDe(r, 'TipoDoc'), 5),
+    numero: corto(textoDe(r, 'Numero'), 50),
+    fecha: corto(textoDe(r, 'FechaEmisionIR') ?? textoDe(r, 'FechaEmision'), 40),
+    codigo: corto(textoDe(r, 'Codigo'), 5),
+    razon: corto(textoDe(r, 'Razon'), 180),
+  }))
 
   const comprobante: ComprobanteFe = {
     clave: claveTxt,
@@ -259,6 +283,7 @@ export function parsearFe(xml: string): ResultadoFe {
     ref_clave: corto(refClave, 50),
     ref_codigo: corto(textoDe(ref, 'Codigo'), 5),
     ref_razon: corto(textoDe(ref, 'Razon'), 300),
+    referencias,
   }
   if (comprobante.receptor_cedula == null) motivos.push('sin cédula del receptor')
   if ((tipo === 'nota_credito' || tipo === 'nota_debito') && !refClave) motivos.push('nota sin InformacionReferencia/Numero')

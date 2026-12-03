@@ -13,13 +13,18 @@
  *  · Mig 211 (SPEC-servicios-clasificador-211 §5): «Proveedores de servicios por confirmar» (owner y contador confirman
  *    con un toque: cómo se paga y la cuenta; el manager ve la lista sin botones). Sus facturas (todas las líneas de
  *    servicio) quedan «Servicio · sin recepción», sin aviso. Las fotos viejas dicen «Con FE histórica» o «Anterior al corte».
+ *  · Mig 212 (SPEC-212-nc-por-referencia §5): en cada factura «Tiene N nota(s) de crédito: … · Total a pagar …»; en cada
+ *    nota «Corrige la factura …0001 de …»; «Notas por resolver» y «Saldos a favor» (InvNotasFe; deciden owner y contador)
+ *    y el filtro «Notas por resolver».
  * Nada de esta pantalla mueve plata ni marca pagado: eso sigue en Caja → Pendientes. Spec: SPEC-compras-stock-costos §5.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getVinculosEmisor, guardarConfigCompras, reclasificar,
-  resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type VinculoEmisor,
+  deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getSaldosAFavor, getVinculosEmisor, guardarConfigCompras, reclasificar,
+  resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type SaldoAFavor, type VinculoEmisor,
 } from '../../shared/api/feCruce'
+import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
+import { BotonDeshacer, NotasPorResolver, SaldosAFavor } from './InvNotasFe'
 import { getSuppliers } from '../../shared/api/cash'
 import {
   confirmarServicio, decidirPagoCandidato, deshacerPagoCandidato, deshacerServicio, getCuentasActivas, getPagoCandidatos, getServicios,
@@ -67,17 +72,21 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [candidatos, setCandidatos] = useState<PagoCandidatos | null>(null)
   const [candError, setCandError] = useState<string | null>(null)
   const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([])
+  const [saldos, setSaldos] = useState<SaldoAFavor[]>([])   // 212
   const esOwner = rol === 'owner'
   const reclasifica = RECLASIFICAN.includes(rol)
+  const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor (ni los pide)
 
   const leerTodo = useCallback(async () => {
-    const [c, s, l, k, v, a, sv, ct, pc] = await Promise.all([
+    const [c, s, l, k, v, a, sv, ct, pc, sf] = await Promise.all([
       getConciliacion(null, 120), getSuppliers().catch(() => [] as Supplier[]), getLocalesCorreo().catch(() => []),
       getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
       getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
+      // 212: si no se puede leer, el cruce se muestra igual (sin la tarjeta); el manager no los pide (ronda 2)
+      veSaldos ? getSaldosAFavor(null) : Promise.resolve({ ok: true as const, data: [] as SaldoAFavor[] }),
     ])
-    return { c, s, l, k, v, a, sv, ct, pc }
-  }, [])
+    return { c, s, l, k, v, a, sv, ct, pc, sf }
+  }, [veSaldos])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
     setError(null); setConc(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
@@ -90,6 +99,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
     // ronda 3: si no se pueden leer los egresos parecidos se dice (no se calla)
     setCandError(r.pc.ok ? null : r.pc.error)
     if (r.ct.ok) setCuentas(r.ct.data)
+    setSaldos(r.sf.ok ? r.sf.data : [])
   }, [])
   const cargar = useCallback(() => { void leerTodo().then(aplicar) }, [leerTodo, aplicar])
   useEffect(() => {
@@ -153,7 +163,9 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const distintos = facturas.filter(c => c.estado === 'montos_distintos')
   const recepcionesLibres = (c: ComprobanteCruce) => conc.recepciones.filter(r => !r.comprobante_id
     && (r.estado === 'falta_fe' || r.estado === 'falta_fe_vencida') && (r.location_id === null || r.location_id === c.location_id))
-  const visibles = (conc.comprobantes).filter(c => !filtro || c.estado === filtro)
+  const visibles = (conc.comprobantes).filter(c => !filtro || (filtro === '__notas' ? notaPorResolver(c) : c.estado === filtro))
+  const decideNotas = DECIDEN_NOTAS.includes(rol)   // 212 (D8)
+  const notasPend = conc.comprobantes.filter(notaPorResolver).length
   const multilocal = new Set(conc.comprobantes.map(c => c.location_id)).size > 1
 
   return (
@@ -178,6 +190,10 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
         <ServiciosPorConfirmar servicios={servicios} candidatos={candidatos} candError={candError} confirma={reclasifica} cuentas={cuentas} locNombre={locNombre}
           multilocal={locales.length > 1} ocupado={!!ocupado} correr={correr} />
       )}
+
+      {/* ── 212: notas por resolver y saldos a favor ── */}
+      <NotasPorResolver conc={conc} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
+      <SaldosAFavor saldos={saldos} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
 
       {/* ── Avisos ── */}
       {avisos.activos ? (
@@ -252,6 +268,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
         <div className="vt-sl">Facturas electrónicas</div>
         <select aria-label="Filtrar por estado" value={filtro} onChange={e => setFiltro(e.target.value)}>
           <option value="">Todos los estados</option>
+          <option value="__notas">Notas por resolver ({notasPend})</option>
           {(Object.keys(ESTADOS) as EstadoRecepcion[]).filter(e => !['falta_fe', 'falta_fe_vencida', 'recibo_sin_fe', 'fe_historica', 'anterior_al_corte'].includes(e))
             .map(e => <option key={e} value={e}>{ESTADOS[e].texto}</option>)}
         </select>
@@ -262,13 +279,20 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
           <tbody>{visibles.map(c => (
             <tr key={c.id} data-comprobante={c.id}>
               <td>{c.fecha_emision ?? '—'}</td>
-              <td style={ENVUELVE}>{nombreFe(c)}{c.tipo !== 'factura' ? ` (${c.tipo.replace('_', ' ')})` : ''}{c.clase !== 'normal' ? ` · ${CLASES[c.clase]}` : ''}</td>
+              <td style={ENVUELVE}>{nombreFe(c)}{c.tipo !== 'factura' ? ` (${c.tipo.replace('_', ' ')})` : ''}{c.clase !== 'normal' ? ` · ${CLASES[c.clase]}` : ''}
+                {/* 212: la factura con sus notas · la nota con la factura que corrige */}
+                {resumenNotasFactura(c) && FACTURAS.includes(c.tipo) && <div data-resumen-notas style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}>{resumenNotasFactura(c)}</div>}
+                {textoNota(c) && <div data-texto-nota style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}>{textoNota(c)}</div>}
+              </td>
               {multilocal && <td>{c.location_id ? (locNombre.get(c.location_id) ?? c.location_id) : 'Sin local'}</td>}
               <td className="r">{monto(c.esperado ?? c.total, c.moneda)}</td>
               <td><Estado e={c.estado} />{c.metodo === 'manual' ? ' · a mano' : ''}</td>
               <td>{c.pago_via === 'grupo' ? `en grupo (${c.pago_estado ?? '—'})` : c.pago_via === 'banco' ? 'por banco (fuera de Caja)' : (c.pago_estado ?? '—')}</td>
               <td>
                 <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                  {decideNotas && (c.tipo === 'nota_credito' || c.tipo === 'nota_debito') && (
+                    <BotonDeshacer nota={c} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
+                  )}
                   {(c.metodo === 'manual' || c.estado === 'descartada') && (
                     <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => deshacer(c)}>Deshacer</button>
                   )}

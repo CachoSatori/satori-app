@@ -44,6 +44,19 @@ export interface CompraProducto {
   estado: string
   regla_id: string | null
   origen: string
+  /** 212: 'compra' o 'nc' (devolución) y por qué no cuenta (p. ej. «anulada_nc:<final de la clave de la nota>») */
+  tipo?: string
+  motivo_estado?: string | null
+}
+
+/** 212: cómo se muestra una compra del producto: la devolución (NC) y la compra de una factura anulada por su nota. */
+export function vistaCompra(c: Pick<CompraProducto, 'tipo' | 'estado' | 'motivo_estado'>): { etiqueta: string | null; tachada: boolean; nota: string | null } {
+  const etiqueta = c.tipo === 'nc' ? 'Devolución (NC)' : null
+  const m = /^anulada_nc:(\S*)/.exec(c.motivo_estado ?? '')
+  if (c.estado === 'reemplazado' && m) {
+    return { etiqueta, tachada: true, nota: `No cuenta: la factura se anuló con la nota ${m[1] ? `…${m[1].slice(-4)}` : 'de crédito'}` }
+  }
+  return { etiqueta, tachada: false, nota: null }
 }
 
 /** Lo que espera `inv_linea_resolver` para la misma llave; null si la gemela no reproduce la llave guardada. */

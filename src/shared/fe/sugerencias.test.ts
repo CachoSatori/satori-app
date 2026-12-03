@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ProductoCat } from './costos'
 import {
-  aConfirmarPorDescripcion, coincideNombre, esServicio, factorPara, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
+  aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, coincideNombre, esServicio, factorContraDescripcion, nombreNuevo, otraPresentacion, palabras, sinCodigo, factorPara, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
   unidadLlave, unidadPropuesta, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
 } from './sugerencias'
 
@@ -14,7 +14,7 @@ const fuente = fs.readFileSync(path.resolve(__dirname, 'sugerencias.ts'), 'utf8'
 
 describe('§2.2 conversión desde UnidadMedida — una fila por caso (A3, A4)', () => {
   it.each([
-    ['Kg', 'g', 1000], ['kg', 'g', 1000], ['g', 'g', 1], ['Oz', 'g', 28.35], ['L', 'litro', 1], ['mL', 'litro', 0.001],
+    ['Kg', 'g', 1000], ['kg', 'g', 1000], ['g', 'g', 1], ['Oz', 'g', 28.3495], ['L', 'litro', 1], ['mL', 'litro', 0.001],
     ['Gal', 'galon', 1], ['Gal', 'litro', 3.785],
     ['Unid', 'ud', 1], ['Unid', 'botella', 1], ['Unid', 'paquete', 1], ['Unid', 'cubeta', 1], ['Unid', 'orden', 1],
   ])('%s → %s = %s', (fe, prod, f) => expect(factorUnidad(fe, prod)).toBe(f))
@@ -295,5 +295,121 @@ describe('factorPara — CABYS no alimentario (ronda 3)', () => {
     const sin = sugerirLinea(linea({ unidad: 'Unid', detalle: 'Vaso desechable', cabys: '3641111111111', codigo: null }), ctx({ productos: [vaso] }))
     expect(sin).toMatchObject({ tipo: 'producto', factor: 1 })
     expect(aConfirmarPorDescripcion(sin)).toBeNull()
+  })
+})
+
+// ── AUD-286 · guarda de presentación (Grok G-019): otra presentación nunca va en lote ─────────────────────────────────
+describe('AUD-286 · guarda de presentación', () => {
+  const vino = prod({ id: 'pV', nombre: 'Vino Ficticio Tinto 750 ml', unidad: 'botella' })
+  const l375 = (o: Partial<LineaFe> = {}) => linea({ detalle: 'VINO FICTICIO TINTO 375ML', unidad: 'Unid', codigo: null, cabys: null, ...o })
+  it('el caso de la spec §1.1: 375 ml por Unid → «Vino … 750 ml» (botella) por nombre: × 1 completa, pero a confirmar y fuera del lote', () => {
+    const p = sugerirLinea(l375(), ctx({ productos: [vino] }))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pV', factor: 1, origen: 'nombre' })
+    expect(propuestaCompleta(p)).toBe(true)                                       // se puede aceptar en su línea
+    expect(aConfirmarPorPresentacion(p)).toBe('la factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml')
+  })
+  it('aplica a los tres pasos que proponen un producto existente: código, CABYS y nombre', () => {
+    const porCodigo = sugerirLinea(l375({ codigo: 'V-1' }), ctx({ productos: [vino], reglas: [regla({ producto_id: 'pV', codigo_comercial: 'V-1', unidad: 'bot', factor: 1 })] }))
+    const porCabys = sugerirLinea(l375({ cabys: '2421111111111' }), ctx({ productos: [vino], reglas: [regla({ producto_id: 'pV', proveedor: '999000000002', cabys: '2421111111111' })] }))
+    const porNombre = sugerirLinea(l375(), ctx({ productos: [vino] }))
+    expect([porCodigo, porCabys, porNombre].map(p => [p.tipo === 'producto' && p.origen, !!aConfirmarPorPresentacion(p)]))
+      .toEqual([['codigo', true], ['cabys', true], ['nombre', true]])
+  })
+  it('misma medida escrita distinto (1 L contra 1000 ml; 1.75 L contra 1750 ml): sin guarda, igual que antes', () => {
+    const leche = prod({ id: 'pL', nombre: 'Leche entera 1 L', unidad: 'litro' })
+    const p = sugerirLinea(linea({ detalle: 'LECHE ENTERA 1000 ML', unidad: 'L', codigo: null, cabys: null }), ctx({ productos: [leche] }))
+    expect(p).toEqual({ tipo: 'producto', producto_id: 'pL', factor: 1, origen: 'nombre' })
+    expect(aConfirmarPorPresentacion(p)).toBeNull()
+    expect(otraPresentacion('Ron ficticio 1.75L', 'Ron ficticio 1750 ml')).toBeNull()
+    expect(otraPresentacion('Pimienta 1 lb', 'Pimienta 453,6 g')).toBeNull()              // dentro del 1 %
+  })
+  it('un producto sin medida en el nombre (o una línea sin medida): sin cambio de comportamiento', () => {
+    const sinMedida = prod({ id: 'pV', nombre: 'Vino ficticio tinto', unidad: 'botella' })
+    expect(sugerirLinea(l375(), ctx({ productos: [sinMedida] }))).toEqual({ tipo: 'producto', producto_id: 'pV', factor: 1, origen: 'nombre' })
+    expect(sugerirLinea(l375({ detalle: 'Vino ficticio tinto' }), ctx({ productos: [vino] })))
+      .toEqual({ tipo: 'producto', producto_id: 'pV', factor: 1, origen: 'nombre' })
+  })
+  it('otra clase (g contra ml), el multipack no cuenta y lo ambiguo no decide', () => {
+    expect(otraPresentacion('Salsa ficticia 500 g', 'Salsa ficticia 500 ml')).toBe('la factura dice 500 g y «Salsa ficticia 500 ml» es de 500 ml')
+    expect(otraPresentacion('Cerveza ficticia 330ML 1X24', 'Cerveza ficticia 330 ml')).toBeNull()
+    expect(otraPresentacion('Cerveza ficticia 473ML 1X24', 'Cerveza ficticia 330 ml')).toContain('473 ml')
+    expect(otraPresentacion('Pack 350 ml y 473 ml', 'Pack 350 ml')).toBeNull()               // dos contenidos: no se lee uno
+    expect(otraPresentacion('Harina ficticia 1.5L', 'Harina ficticia 25 kg')).toBe('la factura dice 1,5 L y «Harina ficticia 25 kg» es de 25 kg')
+  })
+  it('ronda 2 · centilitros: «75cl» y «70 CL» se leen (× 10 ml)', () => {
+    expect(otraPresentacion('VINO FICTICIO TINTO 75CL', 'Vino Ficticio Tinto 750 ml')).toBeNull()
+    expect(otraPresentacion('Ron ficticio 70 CL', 'Ron ficticio 750 ml')).toBe('la factura dice 700 ml y «Ron ficticio 750 ml» es de 750 ml')
+  })
+  it('ronda 2 · onza contra ml: onza LÍQUIDA (29,5735 ml), no peso; contra g sigue siendo peso', () => {
+    expect(otraPresentacion('Cerveza ficticia 12oz', 'Cerveza ficticia 355 ml')).toBeNull()
+    expect(otraPresentacion('Cerveza ficticia 355 ml', 'Cerveza ficticia 12 oz')).toBeNull()
+    expect(otraPresentacion('Cerveza ficticia 16oz', 'Cerveza ficticia 355 ml')).toBe('la factura dice 16 oz y «Cerveza ficticia 355 ml» es de 355 ml')
+    expect(otraPresentacion('Pimienta ficticia 8 oz', 'Pimienta ficticia 226,8 g')).toBeNull()
+    expect(otraPresentacion('Pimienta ficticia 8 oz', 'Pimienta ficticia 500 g')).toContain('8 oz')
+  })
+  it('un producto nuevo o una cuenta no llevan la guarda', () => {
+    expect(aConfirmarPorPresentacion(sugerirLinea(l375(), ctx()))).toBeNull()
+    expect(aConfirmarPorPresentacion({ tipo: 'cuenta', cuenta: 'x', origen: 'manual' })).toBeNull()
+  })
+})
+
+// ── Ronda 2 (coordinador, 2-dic): código del proveedor en la descripción y factor que contradice la medida ─────────────
+describe('ronda 2 · código del proveedor dentro de la descripción', () => {
+  it('sinCodigo: el prefijo entre corchetes y el código literal al inicio con « - », «:» o espacio', () => {
+    expect(sinCodigo('[ZZ001] LAVAPLATOS FICTICIO 18.9 L')).toBe('LAVAPLATOS FICTICIO 18.9 L')
+    expect(sinCodigo('  [ZZ001]-LAVAPLATOS FICTICIO')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('ZZ001 - LAVAPLATOS FICTICIO', 'ZZ001')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('zz001: LAVAPLATOS FICTICIO', 'ZZ001')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('ZZ001 LAVAPLATOS FICTICIO', 'ZZ001')).toBe('LAVAPLATOS FICTICIO')
+    expect(sinCodigo('ZZ0012 LAVAPLATOS', 'ZZ001')).toBe('ZZ0012 LAVAPLATOS')        // pegado: no es el código
+    expect(sinCodigo('LAVAPLATOS ZZ001', 'ZZ001')).toBe('LAVAPLATOS ZZ001')          // solo al inicio
+    expect(sinCodigo('[ZZ001]')).toBe('[ZZ001]')                                      // no queda nada: tal cual
+    expect(sinCodigo(null)).toBeNull()
+  })
+  it('el nombre del producto nuevo sale sin el código; palabras() no lo usa', () => {
+    expect(nombreNuevo('[ZZ001] LAVAPLATOS FICTICIO 18.9 L')).toBe('Lavaplatos ficticio 18.9 l')
+    expect(limpiarNombre('[ZZ001] LAVAPLATOS FICTICIO')).toBe('Lavaplatos ficticio')
+    expect([...palabras('[ZZ001] LAVAPLATOS FICTICIO')]).toEqual(['lavaplato', 'ficticio'])
+    const p = sugerirLinea(linea({ detalle: 'ZZ001 - LAVAPLATOS FICTICIO 18.9 L', codigo: 'ZZ001', cabys: null, unidad: 'Unid' }), ctx())
+    expect(p.tipo === 'nuevo' && p.nuevo.nombre).toBe('Lavaplatos ficticio 18.9 l')
+  })
+  it('con el código adelante, la coincidencia por nombre encuentra el producto (antes el código restaba cobertura)', () => {
+    const productos = [prod({ id: 'pLv', nombre: 'Lavaplatos ficticio', unidad: 'litro' })]
+    expect(coincideNombre('[ZZ001] LAVAPLATOS FICTICIO 18.9 L', 'Lavaplatos ficticio')).toBe(true)
+    expect(sugerirLinea(linea({ detalle: 'ZZ001: LAVAPLATOS FICTICIO', codigo: 'ZZ001', cabys: null, unidad: 'L' }), ctx({ productos })))
+      .toMatchObject({ tipo: 'producto', producto_id: 'pLv', origen: 'nombre' })
+  })
+})
+
+describe('ronda 2 · factor que contradice la medida de la descripción', () => {
+  const lv = (o: Partial<LineaFe> = {}) => linea({ detalle: '[ZZ001] LAVAPLATOS FICTICIO 18.9 L', unidad: 'Unid', cabys: '3531111111111', ...o })
+  it('«… 18.9 L» a un producto en litro con factor 1000: a confirmar con el porqué; 18,9 (o dentro de 1 %) no', () => {
+    expect(factorContraDescripcion(lv(), 'litro', 1000)).toBe('el factor no coincide con la descripción (dice 18,9 L; factor 1000)')
+    expect(factorContraDescripcion(lv(), 'litro', 18.9)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'litro', 19)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'litro', 19.2)).toContain('factor 19,2')
+    expect(factorContraDescripcion(lv(), 'g', 1000)).toBeNull()                      // otra clase: no se contrasta
+  })
+  it('con multipack contrasta medida × piezas; en g y en galón también', () => {
+    const cer = linea({ detalle: 'Cerveza ficticia 330ML 1X24', unidad: 'Unid', cabys: null })
+    expect(factorContraDescripcion(cer, 'litro', 7.92)).toBeNull()
+    expect(factorContraDescripcion(cer, 'litro', 0.33)).toBe('el factor no coincide con la descripción (dice 24 × 330 ml; factor 0,33)')
+    expect(factorContraDescripcion(linea({ detalle: 'Arroz ficticio 50lb', unidad: 'Unid' }), 'g', 50)).toContain('dice 50 lb')
+    expect(factorContraDescripcion(lv(), 'galon', 5)).toBeNull()                     // 18,9 L = 4,9934 gal: dentro de 1 %
+  })
+  it('no aplica: línea que ya viene en una medida, producto en ud o botella, sin contenido o sin factor', () => {
+    expect(factorContraDescripcion(lv({ unidad: 'L' }), 'litro', 1)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'ud', 1)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'botella', 1)).toBeNull()
+    expect(factorContraDescripcion(lv({ detalle: 'LAVAPLATOS FICTICIO' }), 'litro', 1000)).toBeNull()
+    expect(factorContraDescripcion(lv(), 'litro', null)).toBeNull()
+  })
+  it('aConfirmarPorFactor: producto existente (por su unidad), nuevo (la suya) y cuenta (nunca)', () => {
+    const unidad = (id: string) => (id === 'pLv' ? 'litro' : undefined)
+    expect(aConfirmarPorFactor(lv(), { tipo: 'producto', producto_id: 'pLv', factor: 1000, origen: 'manual' }, unidad)).toContain('factor 1000')
+    expect(aConfirmarPorFactor(lv(), { tipo: 'producto', producto_id: 'pLv', factor: 18.9, origen: 'manual' }, unidad)).toBeNull()
+    expect(aConfirmarPorFactor(lv(), { tipo: 'nuevo', nuevo: { nombre: 'X', unidad: 'litro', area: 'a', categoria: 'c', cuenta: 'c' }, factor: 1000, origen: 'manual' }, unidad))
+      .toContain('dice 18,9 L')
+    expect(aConfirmarPorFactor(lv(), { tipo: 'cuenta', cuenta: 'x', origen: 'manual' }, unidad)).toBeNull()
   })
 })

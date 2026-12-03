@@ -142,6 +142,25 @@ describe('parsearFe — nota de crédito', () => {
     expect(r.comprobante.ref_tipo_doc).toBe('01')
     expect(r.estado).toBe('ok')
   })
+  it('212: guarda TODAS las referencias (0, 1, 10; la 11.ª no entra y queda el motivo); v4.3 lee TipoDoc y FechaEmision', () => {
+    const fac = claveFicticia({ numero: 7 })
+    const una = comp(xmlFicticio({ raiz: 'NotaCreditoElectronica', clave: claveFicticia({ numero: 8, tipo: '03' }), referencia: fac }))
+    expect(una.comprobante.referencias).toEqual([{ tipo_doc: '01', numero: fac, fecha: '2026-11-30T08:00:00-06:00', codigo: '01', razon: 'Anula documento de prueba' }])
+    expect(comp(xmlFicticio()).comprobante.referencias).toEqual([])
+    const refXml = (k: number) => `<InformacionReferencia><TipoDocIR>01</TipoDocIR><Numero>${claveFicticia({ numero: 100 + k })}</Numero><FechaEmisionIR>2026-11-30T08:00:00-06:00</FechaEmisionIR><Codigo>06</Codigo><Razon>Devolución ${k}</Razon></InformacionReferencia>`
+    const diez = comp(xmlFicticio({ raiz: 'NotaCreditoElectronica', clave: claveFicticia({ numero: 9, tipo: '03' }), referencia: fac,
+                                    extra: Array.from({ length: 9 }, (_, k) => refXml(k)).join('') }))
+    expect(diez.comprobante.referencias).toHaveLength(10)
+    expect(diez.comprobante.referencias[9].razon).toBe('Devolución 8')
+    expect(diez.motivos.join()).not.toMatch(/InformacionReferencia/)
+    const once = comp(xmlFicticio({ raiz: 'NotaCreditoElectronica', clave: claveFicticia({ numero: 9, tipo: '03' }), referencia: fac,
+                                    extra: Array.from({ length: 10 }, (_, k) => refXml(k)).join('') }))
+    expect(once.comprobante.referencias).toHaveLength(10)
+    expect(once.motivos.join()).toMatch(/11 InformacionReferencia: se guardan las 10 primeras/)
+    expect(once.comprobante.ref_clave).toBe(fac)   // ref_* sigue siendo la primera
+    const v43 = comp(xmlFicticio({ raiz: 'NotaCreditoElectronica', version: '4.3', clave: claveFicticia({ numero: 8, tipo: '03' }), referencia: fac }))
+    expect(v43.comprobante.referencias[0].tipo_doc).toBe('01')
+  })
   it('nota sin referencia → revisar', () => {
     const r = comp(xmlFicticio({ raiz: 'NotaCreditoElectronica' }))
     expect(r.estado).toBe('revisar')

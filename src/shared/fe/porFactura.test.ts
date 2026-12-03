@@ -38,6 +38,26 @@ describe('armarFacturas', () => {
   it('multi-local: la misma llave pendiente en otro local no marca esta factura', () => {
     expect(armarFacturas([cab({ id: 'x', location_id: 'local-b' })], [lin({ comprobante_id: 'x', numero_linea: 1 })], pend)).toEqual([])
   })
+  it('mig 214: un grupo anterior al corte NO trae su factura, pero dentro de una que entra sigue pendiente (no ✓)', () => {
+    const hist = new Set([claveGrupo('local-a', '999000000001', 'c|C-2|kg'), claveGrupo('local-a', '999000000001', 'c|YA|kg')])
+    const fs = armarFacturas(cabs, lineas, pend, hist)
+    // f3 solo tiene una línea histórica: no entra; f1 entra por su línea de desde el corte y la histórica queda pendiente
+    expect(fs.map(f => f.id)).toEqual(['f2', 'f1'])
+    expect(fs[1].renglones.map(r => [r.numero_linea, r.pendiente])).toEqual([[1, true], [2, true]])
+    expect(fs[1].pendientes).toBe(2)
+    expect(armarFacturas(cabs, lineas, new Set(), hist)).toEqual([])
+  })
+  it('mig 214 ronda 2: con el corte, una factura emitida antes NO entra aunque comparta la llave con una nueva', () => {
+    const corte = '2026-11-01T06:00:00.000Z'
+    const cs = [cab({ id: 'nueva', fecha: '2026-11-20', emitida: '2026-11-20T16:00:00+00:00' }),
+                cab({ id: 'vieja', fecha: '2026-10-20', emitida: '2026-10-20T16:00:00+00:00' }),
+                cab({ id: 'borde', fecha: '2026-11-01', emitida: '2026-11-01T06:00:00+00:00' }),
+                cab({ id: 'sinfecha', fecha: null, emitida: '2026-10-31T23:00:00+00:00' })]
+    const ls = ['nueva', 'vieja', 'borde', 'sinfecha'].map(id => lin({ comprobante_id: id, numero_linea: 1 }))
+    expect(armarFacturas(cs, ls, pend, new Set(), corte).map(f => f.id).sort()).toEqual(['borde', 'nueva'])
+    // sin corte (como antes de la ronda 2) entraban las cuatro
+    expect(armarFacturas(cs, ls, pend).length).toBe(4)
+  })
 })
 
 describe('aceptarEnFila — manda exactamente la lista, en fila, y se frena en el primer error', () => {

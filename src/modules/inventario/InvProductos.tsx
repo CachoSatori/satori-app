@@ -17,8 +17,8 @@ import {
   CATEGORIA_TEXTO, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
-import { filtrarProductos, lineaDeRegla, textoConfirmacion, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
-import { factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
+import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
+import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
@@ -117,9 +117,11 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, local, onVolver, o
             <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Últimas compras del producto">
               <thead><tr><th>Fecha</th><th>Proveedor</th><th className="r">Factura</th><th className="r">Cantidad</th><th className="r">Costo c/u</th><th>Estado</th></tr></thead>
               <tbody>{det.compras.map(c => (
-                <tr key={c.id} data-compra={c.id} style={c.estado === 'reemplazado' ? { opacity: 0.5 } : undefined}>
+                <tr key={c.id} data-compra={c.id} style={c.estado === 'reemplazado' ? { opacity: 0.5, textDecoration: vistaCompra(c).tachada ? 'line-through' : undefined } : undefined}>
                   <td>{c.fecha}</td>
-                  <td style={ENVUELVE}>{c.proveedor_nombre ?? c.proveedor}{c.origen === 'foto' ? ' · foto' : ''}</td>
+                  <td style={ENVUELVE}>{c.proveedor_nombre ?? c.proveedor}{c.origen === 'foto' ? ' · foto' : ''}
+                    {vistaCompra(c).etiqueta && <> · <strong>{vistaCompra(c).etiqueta}</strong></>}
+                    {vistaCompra(c).nota && <div data-anulada style={{ fontSize: '0.72rem' }}>{vistaCompra(c).nota}</div>}</td>
                   <td className="r">{c.cantidad_original ?? '—'} {c.unidad_original ?? ''} × {fx(c.factor_usado)}</td>
                   <td className="r">{fx(c.cantidad)} {nUnidad(p.unidad)}</td>
                   <td className="r">{costoTexto(c.costo_crc)}</td>
@@ -163,6 +165,8 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
     && prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor !== leida.factor
   const igual = prop.tipo === 'producto' && prop.producto_id === a.producto_id && prop.factor === a.factor
   const completo = propuestaCompleta(prop) && !igual
+  // ronda 2: un cambio NUEVO cuyo factor contradice la medida de la descripción avisa (no bloquea; lo guardado no se toca)
+  const dudaFactor = editando && !igual ? aConfirmarPorFactor(r, prop, id => productos.find(x => x.id === id)?.unidad) : null
 
   async function guardar() {
     if (!linea || !completo) return
@@ -222,6 +226,7 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
             </div>
           )}
           <Editor key={vueltaEditor} r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} etiqueta={`la asociación de ${detalle}`} />
+          {dudaFactor && <div data-bloque="factor-descripcion" style={{ fontSize: '0.8rem', marginTop: '0.4rem', color: 'var(--c-laca)' }}>A confirmar: {dudaFactor}. Revisalo antes de guardar.</div>}
           <button className="tips-btn" style={{ marginTop: '0.4rem' }} disabled={ocupado || !completo} onClick={() => void guardar()}>
             {ocupado ? 'Guardando…' : 'Guardar cambio'}
           </button>

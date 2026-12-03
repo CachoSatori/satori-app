@@ -35,7 +35,8 @@ const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => 
   emisor_cedula: null, emisor_nombre: null, supplier_id: 'sup-7', fecha_emision: '2026-11-20', moneda: 'CRC', total: 0, esperado: 0,
   margen: 100, estado: 'espera_recepcion', motivo: null, metodo: null, document_id: null, indice: null, total_recepcion: null,
   diferencia: null, hacienda: null, notas: [], factura_id: null, vence: null, candidatos: [], pago_movimiento: null,
-  pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, ...o,
+  pago_estado: null, pago_via: null, pagada_con_nc_posterior: false, servicio: false, 
+  nc_efecto: null, nc_vinculo: null, nc_origen: null, factura_ref: null, saldo_a_favor: 0, ...o,
 })
 
 const movs = [

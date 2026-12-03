@@ -32,6 +32,12 @@
 --   2026-10 · Ficticio 10    · mañana · 1 factura  · ₡100    (F12)
 --   2026-10 · Ficticio 10    · tarde  · 7 facturas · ₡2400   (F1 800, G1–G3 1050, F3 400, F11 100, F13 50)
 --   2026-10 · Ficticio 20    · tarde  · 1 factura  · ₡200    (F2)                Total ₡5000 = Σ d sin respaldo
+-- Local prueba221c (fuera de la foto; solo casos 17 y 18): club_config.lc_excepciones_desde = 27-oct y marcador MK15.
+--   K1  27-oct 20:00 · A 820, B 1640 + MK15, d 540 (18 %)   → sale: 3 puntos del 15 (fuera de ±1,5)
+--   K2  27-oct 20:00 · A 836, B 1672 + MK15, d 492 (16,4 %) → respaldada: 1,4 puntos del 15 (dentro de ±1,5)
+--   K3  26-oct 23:30 CR (= 27-oct 05:30 UTC) · A 900, d 100 → no sale: antes del corte en hora CR
+--   K4  27-oct 00:30 CR · A 900, d 100                      → sale: el día del corte
+--   K5  20-oct 20:00 · A 900, d 100                         → no sale: antes del corte
 begin;
 set local timezone = 'UTC';   -- como Supabase: un mes calculado sin la hora de CR se ve acá
 create temp table _r221 (n serial, caso text, ok boolean, detalle text) on commit drop;
@@ -47,14 +53,18 @@ select (select p.id from public.profiles p where p.is_active and p.role::text = 
        date '2026-10-01' as desde, date '2026-10-31' as hasta;
 
 -- ── Datos ficticios ───────────────────────────────────────────────────────────────────────────────────────────────
-insert into public.locations (id, name) values ('prueba221a', 'Local Ficticio A'), ('prueba221b', 'Local Ficticio B')
+insert into public.locations (id, name) values ('prueba221a', 'Local Ficticio A'), ('prueba221b', 'Local Ficticio B'),
+  ('prueba221c', 'Local Ficticio C')
 on conflict (id) do nothing;
 insert into public.club_config (location_id, nombre, club_activo) values
   ('prueba221a', 'Local Ficticio A', true), ('prueba221b', 'Local Ficticio B', true);
+insert into public.club_config (location_id, nombre, club_activo, lc_excepciones_desde) values
+  ('prueba221c', 'Local Ficticio C', true, date '2026-10-27');
 insert into public.club_descuentos_tipo (location_id, nombre, pct) values
   ('prueba221a', 'Ficticio 10', 10), ('prueba221a', 'Ficticio 20', 20);
 insert into public.club_marcadores_descuento (location_id, codigo_producto, nombre, pct_esperado) values
-  ('prueba221a', 'MKT221', 'Marcador ficticio total', null), ('prueba221a', 'MK15221', 'Marcador ficticio 15', 15);
+  ('prueba221a', 'MKT221', 'Marcador ficticio total', null), ('prueba221a', 'MK15221', 'Marcador ficticio 15', 15),
+  ('prueba221c', 'MK15221', 'Marcador ficticio 15', 15);
 
 insert into auth.users (id, raw_user_meta_data) values
   ((select cajero_id from _c221), '{"full_name":"Cajero Ficticio"}'), ((select manager_a from _c221), '{"full_name":"Manager Ficticio"}');
@@ -90,7 +100,12 @@ insert into _t221 (k, loc, f, est, d) values
   ('F11', 'prueba221a', timestamp '2026-10-31 23:30', 'C', 100),
   ('F12', 'prueba221a', timestamp '2026-10-26 12:00', 'C', 100),
   ('F13', 'prueba221a', timestamp '2026-10-26 20:00', 'C', 50),
-  ('H1',  'prueba221b', timestamp '2026-10-26 20:00', 'C', 200);
+  ('H1',  'prueba221b', timestamp '2026-10-26 20:00', 'C', 200),
+  ('K1',  'prueba221c', timestamp '2026-10-27 20:00', 'C', 540),
+  ('K2',  'prueba221c', timestamp '2026-10-27 20:00', 'C', 492),
+  ('K3',  'prueba221c', timestamp '2026-10-26 23:30', 'C', 100),
+  ('K4',  'prueba221c', timestamp '2026-10-27 00:30', 'C', 100),
+  ('K5',  'prueba221c', timestamp '2026-10-20 20:00', 'C', 100);
 update _t221 set nf = '221' || lpad((row_number)::text, 5, '0')
   from (select id as i2, row_number() over (order by loc, f, k) from _t221) z where z.i2 = _t221.id;
 -- líneas: (clave, artículo, precio unitario, cantidad, cortesía)
@@ -113,7 +128,10 @@ insert into _l221 (k, cod, u, q) values
   ('F11', 'A221', 900, 1),
   ('F12', 'A221', 900, 1),
   ('F13', 'Z221', 450, 1),
-  ('H1', 'A221', 800, 1);
+  ('H1', 'A221', 800, 1),
+  ('K1', 'A221', 820, 1), ('K1', 'B221', 1640, 1), ('K1', 'MK15221', 0, 1),
+  ('K2', 'A221', 836, 1), ('K2', 'B221', 1672, 1), ('K2', 'MK15221', 0, 1),
+  ('K3', 'A221', 900, 1), ('K4', 'A221', 900, 1), ('K5', 'A221', 900, 1);
 insert into _l221 (k, cod, u, q, cort) values ('F12', 'A221', 0, 1, true);   -- cortesía de un artículo con precio habitual
 
 insert into public.pos_ndf_tickets (id, local, numero_factura, fecha_registra, fecha_cierra, estado, canal, registrado_por,
@@ -200,6 +218,11 @@ select '00 escenario (184): F1 con 2 líneas (D, E); G1–G3, F8 y F13 no salen;
 -- @@221@@   (aquí va el cuerpo de supabase/migrations/221_… sin begin/commit)
 
 select pg_temp.foto('despues');
+-- prueba221c (fuera de la foto: no entra en 14 ni en 16), con el owner
+select pg_temp.como((select owner_id from _c221));
+insert into _f221 select 'c', 'prueba221c', to_jsonb(e)
+  from public.club_excepciones((select desde from _c221), (select hasta from _c221), 'prueba221c') e;
+select pg_temp.como(null);
 
 -- 01. funciones: md5 nuevos; envoltorios y contador sin tocar; mismos permisos, dueño y atributos
 insert into _r221 (caso, ok, detalle)
@@ -346,6 +369,20 @@ select '15 permisos iguales: cajero y manager fuera de su local 42501; manager e
        and not has_function_privilege('authenticated', 'public.club_excepciones__nucleo(date,date,text,text)', 'execute'),
        (select string_agg(loc || ' ' || valor, ' · ') from _a221 where etapa = 'despues' and valor not like 'abiertas=%');
 
+-- 17. corte lc_excepciones_desde (27-oct, en hora CR): K3 (26-oct 23:30 CR, ya 27-oct en UTC) y K5 no salen; K4 sí
+insert into _r221 (caso, ok, detalle)
+select '17 corte lc_excepciones_desde 27-oct (hora CR): salen K1 y K4; no K3 (26-oct 23:30 CR) ni K5 (20-oct)',
+       coalesce(pg_temp.dsr('c', 'prueba221c'), '—') = 'K1,K4',
+       coalesce(pg_temp.dsr('c', 'prueba221c'), '—');
+
+-- 18. tolerancia del marcador con %: ±1,5 puntos. K1 (18 % con MK15) sale; K2 (16,4 % con MK15) queda respaldada
+insert into _r221 (caso, ok, detalle)
+select '18 marcador MK15 ±1,5: K1 al 18 % sale con marcador_pct [15]; K2 al 16,4 % respaldada',
+       pg_temp.exc('c', 'K1')->'marcador_pct' = '[15]'::jsonb
+       and (pg_temp.exc('c', 'K1')->>'descuento_pct')::numeric = 18
+       and pg_temp.exc('c', 'K2') is null,
+       coalesce(pg_temp.dsr('c', 'prueba221c'), '—') || ' | K1=' || coalesce(pg_temp.exc('c', 'K1')::text, '—');
+
 -- 16. vuelta atrás (en esta misma transacción descartada): md5 de antes, misma lista y mismo reporte que antes
 -- @@221R@@   (aquí va el cuerpo de scripts/sql/221_rollback.sql sin begin/commit)
 select pg_temp.foto('rollback');
@@ -364,12 +401,12 @@ select '16 rollback: núcleos 0b7b956e / 7a5e33e2; misma lista, mismo reporte y 
 select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', detalle) order by n) from _r221;
 
 -- ASSERT: cada caso que falla sale como WARNING («221 FALLA <caso> — <detalle>»), después el resumen
--- («221 RESUMEN: pasaron X / fallaron Y de 17») y, si Y > 0 o faltan casos, la transacción ABORTA con
+-- («221 RESUMEN: pasaron X / fallaron Y de 19») y, si Y > 0 o faltan casos, la transacción ABORTA con
 -- «221-FALLAN: <casos> · pasaron X / fallaron Y». Este bloque NO lleva «exception when others».
 do $$
 declare
   r record;
-  v_esp constant int := 17;
+  v_esp constant int := 19;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r221 where ok is not true order by n loop   -- null = falla

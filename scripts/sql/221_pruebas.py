@@ -76,6 +76,12 @@ MUTACIONES: dict[str, tuple] = {
     # el mes en UTC, no en hora de Costa Rica
     'mes_en_utc': ("    select to_char(e.fecha at time zone 'America/Costa_Rica', 'YYYY-MM'),\n           coalesce(l.v",
                    "    select to_char(e.fecha, 'YYYY-MM'),\n           coalesce(l.v", {'10', '13'}),
+    # sin el corte lc_excepciones_desde: K3 y K5 (antes del corte) salen
+    'sin_corte_lc': ("       and (v_cfg.lc_excepciones_desde is null or t.f >= v_cfg.lc_excepciones_desde::timestamp at time zone 'America/Costa_Rica')\n",
+                     "", {'17'}),
+    # la tolerancia del marcador con % pasa de ±1,5 a ±5: K1 (18 % con MK15) queda respaldada
+    'tolerancia_5': ("where abs(100 * x.descuento_crc / (n.neto + x.descuento_crc) - z.p) <= 1.5",
+                     "where abs(100 * x.descuento_crc / (n.neto + x.descuento_crc) - z.p) <= 5", {'18'}),
     # las cortesías cuentan como línea
     'con_cortesias': ("     where l.cantidad > 0 and l.monto >= 0 and not l.es_cortesia and not l.es_pax and l.codigo_producto is not null),",
                       "     where l.cantidad > 0 and l.monto >= 0 and not l.es_pax and l.codigo_producto is not null),", {'08'}),

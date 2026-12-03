@@ -5,8 +5,9 @@
 -- Problema (prod, 3-dic, solo lectura; PASE-221 §2): la excepción salía de comparar cada línea con su precio habitual
 -- (moda de 30 días) y una regla de «cambio de lista» (≥ 60 % de las ventas del día a ese precio = precio nuevo) que, con
 -- pocas ventas y con los descuentos de otras mesas contando como precio nuevo, escondía descuentos reales. Del 12 al
--- 30-nov: 103 facturas y ≈ ₡217 mil. Pero el PoS YA guarda el descuento exacto por factura (pos_ndf_tickets.descuento_crc
--- = lista − neto, lleno en el 100 % de las facturas C desde ago-2026): con él, 130 facturas sin respaldo y ≈ ₡400 mil.
+-- 30-nov: 103 facturas. Pero el PoS YA guarda el descuento exacto por factura (pos_ndf_tickets.descuento_crc
+-- = lista − neto, lleno en el 100 % de las facturas C desde ago-2026): con él, 130 facturas sin respaldo; la regla vieja
+-- mostraba ≈ 54 % del monto que registra el PoS (montos en colones: fuera del repo, PASE-221 §2).
 --
 -- Qué cambia (y nada más):
 --   1. Núcleo de excepciones (club_excepciones__nucleo), 2 fragmentos exactos con guarda de md5 antes (el de la 184,

@@ -65,14 +65,15 @@ Santa Teresa. Solo conteos y proporciones (los montos en colones no van al repo:
 
 ## 3. Pruebas
 - **Batería local** (`scripts/sql/221_pruebas.py --local … --semilla-local`, Postgres 16 armado con
-  `local_armar_base.sh`, con la 184): **17/17**. Casos: escenario con la 184 (la factura de 5 líneas al 10 % salía con 2;
+  `local_armar_base.sh`, con la 184): **19/19**. Casos: escenario con la 184 (la factura de 5 líneas al 10 % salía con 2;
   3 facturas tapadas por el cambio de lista; una sin descuento del PoS que salía), monto del PoS, a la cuenta, reparto que
   escala al PoS, respaldos (cupón, marcador sin %, marcador con % que coincide y que no), línea al 100 %, cortesía, sin
   líneas estimables, reporte exacto, cuadre Σ reporte = Σ lista = Σ PoS, multi-local, hora CR, otras excepciones
-  idénticas, permisos, rollback.
-- **Mutaciones:** `--mutar todas` → **13/13 muerden** (sin_cupon, sin_marcador_pct, sin_marcador_total, pct_sobre_neto,
+  idénticas, permisos, rollback, corte `lc_excepciones_desde` en hora CR y tolerancia ±1,5 del marcador con % (local
+  ficticio aparte, fuera de la foto; ronda 2).
+- **Mutaciones:** `--mutar todas` → **15/15 muerden** (sin_cupon, sin_marcador_pct, sin_marcador_total, pct_sobre_neto,
   monto_estimado, sin_exigir_descuento, con_anuladas, parejo_sin_tolerancia, reparto_sin_escalar, solo_con_lineas,
-  reporte_lineas, mes_en_utc, con_cortesias).
+  reporte_lineas, mes_en_utc, sin_corte_lc, tolerancia_5, con_cortesias).
 - **Migración y rollback:** aplicados y deshechos en local con sus guardas (md5 de la 184 de vuelta).
 - **P2 local** (`--armar-p2`, volumen ficticio: 19 350 facturas, 154 800 líneas, 430 días; prod ≈ 41 000 facturas en todo
   su historial), ms antes → después: lista 30 d 243 → 275 · 120 d 608 → 1192 · 400 d 2413 → 3172 · reporte 400 d 2783 →
@@ -80,7 +81,7 @@ Santa Teresa. Solo conteos y proporciones (los montos en colones no van al repo:
 - **NO PROBADO:** staging (lo corre la sesión de CC del dueño, §4); prod.
 
 ## 4. Staging (sesión de CC del dueño; transacciones descartadas, ref de staging fijo en el runner)
-`python3 scripts/sql/221_pruebas.py --staging` → 17/17 · `--staging --mutar todas` → 13/13 muerden ·
+`python3 scripts/sql/221_pruebas.py --staging` → 19/19 · `--staging --mutar todas` → 15/15 muerden ·
 `--staging-p2` → tiempos antes/después con datos reales (criterio: todo < 8 s) y facturas por mes del reporte (después ≥
 antes en cada mes). Nada queda aplicado: la 221 entra a staging solo por su fila con OK del dueño.
 
@@ -108,3 +109,4 @@ ficha muestra las filas de antes (probado en `Excepciones.descuento.test.tsx`).
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | 2026-12-03 | agente | PR en borrador; batería local 17/17, 13/13 mutaciones; lecturas de prod §2 |
+| 2026-12-03 | agente | Ronda 2: montos reales fuera del encabezado de la 221 (md5 de funciones iguales); casos 17 (corte) y 18 (tolerancia ±1,5); 19/19, 15/15 |

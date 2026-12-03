@@ -57,23 +57,31 @@
 
 ### 1.2 Los 162 de conteo, por categoría
 
-| Categoría | De conteo | Con contenido legible en su última FE | En alguna FE | En el nombre del artículo | Solo empaque («x24», «caja 12») |
-|---|---|---|---|---|---|
-| Alimentos | 73 | 28 | 29 | 29 | 9 |
-| Bebidas sin alcohol | 11 | 8 | 8 | 7 | 0 |
-| Cervezas | 11 | 7 | 7 | 9 | 0 |
-| Licores | 6 | 1 | 1 | 1 | 0 |
-| Vinos | 11 | 3 | 3 | 3 | 0 |
-| **Subtotal recetas** | **112** | **47** | **48** | **49** | **9** |
-| Insumos | 50 | 4 | 4 | 3 | 19 |
-| **Total** | **162** | **51** | **52** | **52** | **28** |
+**Medido con la función real** (pieza 1, 3-dic ~15:30 CR, prod en solo lectura, `scripts/contenido/`; entre paréntesis, la
+aproximación por expresión regular de la mañana). «Legible» = una lectura que vale para el artículo: contenido en g o ml
+por unidad de stock (con el factor de la regla; si el cociente no da una pieza, se descarta, §3.1).
 
-- 157 de los 162 tienen al menos una compra vigente por FE; 5 no tienen ninguna.
-- En 147 de esos 157 la última FE vino en «Unid»; en 113 el factor usado fue 1.
-- 9 artículos tienen más de un proveedor y 3 más de un factor: casi siempre hay **una sola presentación por artículo**.
-- **Lectura honesta:** el lector puede pre-llenar ~43 % de los artículos de receta (48 de 112). Los otros 64 son, a ojo
-  de las categorías, frutas y verduras por unidad (respuesta: «se usa por unidad») y botellas cuyo detalle no dice el
-  tamaño (respuesta: presentación habitual a un toque).
+| Categoría | De conteo | Legible en su última FE | En alguna FE | En el nombre del artículo | Solo empaque | Propuesta (90 días): alta · media · baja |
+|---|---|---|---|---|---|---|
+| Alimentos | 73 | 17 (28) | 18 (29) | 18 (29) | 5 (9) | 1 · 18 · 54 |
+| Bebidas sin alcohol | 11 | 2 (8) | 3 (8) | 6 (7) | 0 (0) | 2 · 5 · 4 |
+| Cervezas | 11 | 6 (7) | 6 (7) | 7 (9) | 0 (0) | 0 · 8 · 3 |
+| Licores | 6 | 0 (1) | 0 (1) | 1 (1) | 0 (0) | 0 · 1 · 5 |
+| Vinos | 11 | 3 (3) | 3 (3) | 3 (3) | 0 (0) | 0 · 3 · 8 |
+| **Subtotal recetas** | **112** | **28 (47)** | **30 (48)** | **35 (49)** | **5 (9)** | **3 · 35 · 74** |
+| Insumos | 50 | 0 (4) | 0 (4) | 3 (3) | 12 (19) | 0 · 3 · 47 |
+| **Total** | **162** | **28 (51)** | **30 (52)** | **38 (52)** | **17 (28)** | **3 · 38 · 121** |
+
+- 157 de los 162 tienen al menos una compra vigente por FE; 5 no tienen ninguna (igual que la aproximación).
+- En 147 de esos 157 la última FE vino en «Unid»; en 113 el factor usado fue 1 (de la mañana; no re-medido).
+- 9 artículos tienen más de un proveedor y 3 más de un factor (de la mañana): casi siempre hay **una sola presentación por artículo**.
+- **Por qué baja tanto contra la aproximación:** **26 reglas** de artículos de conteo dicen un contenido que, con su factor,
+  no da una pieza (p. ej. «× 24» con factor 1 hacia ud: la unidad de stock es la caja entera; o factor 24 con un detalle
+  que solo dice la pieza). La regex las contaba como legibles; la función las descarta con su porqué (§3.1) y quedan
+  como candidatas a «revisar factor».
+- **Lectura honesta:** la propuesta pre-llena **38 de los 112 de receta (34 %)**, no ~43 %; solo **3 en alta**. Los otros
+  74 son frutas y verduras por unidad, botellas cuyo detalle no dice el tamaño (licores: 0 de 6 en las facturas) y esas
+  26 reglas: ahí la ayuda son los botones habituales (D4) y «Se usa por unidad».
 
 ### 1.3 Las reglas vigentes
 
@@ -86,13 +94,21 @@ paquete · 6 hacia galón · 3 hacia litro · 1 hacia g. (El pedido traía ~110;
 - El factor 1 hacia **litro, galón o g (10 reglas)** sí es para mirar: «1 Unid = 1 litro» puede ser cierto o no, y
   «1 Unid = 1 g» casi seguro no. Salen en la lista de §4 como «revisar factor» y se corrigen por el camino de hoy
   (Líneas y costos); esta spec no cambia factores.
-- En 113 reglas el detalle **y** el nombre del artículo dicen un contenido: **2 se contradicen** por más de 1 %.
-- **11 reglas** (8 fuera de insumos) no comparten ninguna palabra entre el detalle de la factura y el nombre del
-  artículo: el techo de lo que avisaría «el nombre no se parece» hoy (3,7 % de las reglas).
+- En **119** reglas (113 por regex) el detalle **y** el nombre del artículo dicen un contenido: **2 se contradicen** por más
+  de 1 % (igual que la aproximación).
+- **8 reglas** (4 fuera de insumos; la aproximación decía 11 y 8) no comparten ninguna palabra entre el detalle y el nombre
+  (con `palabras`, la misma de `similitud`; la mañana usó prefijos de 4 letras).
+- **Aviso de nombre, medido sobre las 296 reglas** (la última línea de cada una): umbral 0,2 → 9 avisos · 0,3 / 0,34 /
+  0,4 → 12 (4,1 %) · 0,45 / **0,5 → 14 (4,7 %)** · 0,6 → 19 (6,4 %). **Umbral fijado: 0,5** (el más alto con ≤ 5 %; es el
+  mismo «se parece» que `UMBRAL_CABYS_BLOQUE`).
+- **Guarda de contenido sobre las mismas 296 reglas:** 6 avisos (2,0 %). Con el aviso de nombre a 0,5, **18 reglas con
+  algún aviso (6,1 %)**: la pieza 2 mide su tope de 5 % sobre las propuestas de 30 días, no sobre las reglas, pero es el
+  riesgo a mirar.
 
 ### 1.4 La unidad comercial trae contenido y hoy no se lee
 
-En 21 reglas vigentes la unidad comercial trae el contenido pegado (con una forma como «ud 250gr», «pq 2kg», «cj 48ud/50gr»; ejemplos ficticios);
+**Medido con la función (pieza 1): 28 reglas** (21 por regex) con contenido legible en la unidad comercial; en **13** el
+detalle no lo dice (2 por regex). Aproximación de la mañana: en 21 reglas vigentes la unidad comercial trae el contenido pegado (con una forma como «ud 250gr», «pq 2kg», «cj 48ud/50gr»; ejemplos ficticios);
 en 2 de ellas el detalle no lo dice. `contenidoDelDetalle` usa la unidad comercial solo como pista (CJ, BOT, LB) y no
 lee ese texto. Es poco volumen, pero es lectura gratis y de buena calidad (lo escribió el proveedor como unidad).
 

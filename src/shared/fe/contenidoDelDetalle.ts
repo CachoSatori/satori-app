@@ -6,6 +6,12 @@
  * Qué lee del detalle («Arroz p/sushi 50lb», «Cerveza 330ML 1X24», «Salsa 6x1L»…):
  *  · contenido: kg, g, lb (453,592 g), oz (28,3495 g), gal (3785 ml), L, cl (10 ml), ml y cc, con coma o punto decimal;
  *  · empaque (multipack): «NxM» con uno de los dos en 1 («1X24»), «x12», «6x1L», «caja/cj N», «paq N», «N ud/und/unid».
+ * MEDIDA FÍSICA (cola P0 ítem 6, 3-dic): «85X120», «20X30 CM», «26,8X27,3CM», «26 8X27 3CM», «40 X 1 MT», «14X4"»: un
+ * «N x M» (o «N x M x P») con unidad de longitud (cm, mm, m, mt, metro, pulgada) o con decimales es una DIMENSIÓN, no un
+ * empaque: se saca antes de leer y ninguno de sus números es factor ni cantidad por empaque. «85X120» sin unidad (los dos
+ * mayores que 1) sigue ambiguo como antes y, con CABYS no alimentario, también cuenta como medida. Si después de sacar la
+ * medida no queda contenido ni empaque, baja con el porqué (sin factor: a confirmar, fuera del lote; no el 1 de D3). Un
+ * pack con unidad de contenido («6X1L», «12X355ML», «2X5KG») no es medida: se lee como siempre.
  * Qué NO lee: pulgadas (″, ", «pulg»), porcentajes («13%», «5,2 %»), «p/» (= «para») y «c/u»; «14X4» sin unidad es ambiguo
  * (medida de herramienta o 14 paquetes de 4): baja. Un número pegado a «/» o «-» no se lee solo («1/2 lb» no es «2 lb»):
  * las fracciones simples (1/2, 1/3, 3/4, 1/8, «1 1/2») con unidad se leen enteras; otra fracción, baja. Con un CABYS que no
@@ -62,8 +68,16 @@ const UNIDAD_RE = Object.keys(MEDIDAS).sort((a, b) => b.length - a.length).join(
 const NUM = String.raw`\d+(?:[.,]\d+)?`
 const FIN_U = String.raw`(?![a-z0-9])`
 const PULG = String.raw`(?:"|″|''|pulg(?:adas?)?\b\.?)`
+// medida física: número con decimal de punto o coma; con unidad de longitud también «26 8» (la coma perdida en el XML)
+const NUM_DIM = String.raw`\d+(?:[.,]\d+)?`
+const NUM_DIM_U = String.raw`\d+(?:[.,]\d+| \d(?!\d))?`
+const LONGITUD = String.raw`(?:cms?|mm|mts?|metros?|m(?![a-z0-9])|${PULG})`
 // compiladas una vez (P2: la cascada corre por cada línea)
 const RE = {
+  // «20X30 CM», «85 x 120cm», «26 8X27 3CM», «40 X 1 MT», «14X4"», «20x30x10 cm»: con unidad de longitud
+  dimensionU: new RegExp(String.raw`(?<![\w.,/-])${NUM_DIM_U}\s*x\s*${NUM_DIM_U}(?:\s*x\s*${NUM_DIM_U})?\s*${LONGITUD}(?![a-z0-9])`, 'g'),
+  // «26,8X27,3», «85.5x120»: con decimales y sin unidad de contenido detrás (no es «1.5x2L»)
+  dimensionDec: new RegExp(String.raw`(?<![\w.,/-])(?:\d+[.,]\d+\s*x\s*${NUM_DIM}|\d+\s*x\s*\d+[.,]\d+)(?:\s*x\s*${NUM_DIM})?(?![\d.,])(?!\s*(?:${UNIDAD_RE})(?![a-z0-9]))`, 'g'),
   pulgDoble: new RegExp(String.raw`${NUM}\s*x\s*${NUM}\s*${PULG}`, 'g'),
   pulg: new RegExp(String.raw`\d+(?:\s*\/\s*\d+|[.,]\d+)?\s*${PULG}`, 'g'),
   porcentaje: new RegExp(String.raw`${NUM}\s*%`, 'g'),
@@ -132,7 +146,12 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   let s = ` ${norm(detalle)} `
   // «p/» = para, «c/u» = cada uno: palabras, no medidas
   s = s.replace(/\bc\s*\/\s*u\b/g, ' ').replace(/\bp\s*\/\s*/g, ' para ')
-  // pulgadas: «14X4"», «1/2"», «3 pulg», «2″»; primero la medida doble, después la simple
+  // medida física (ítem 6): «85X120 CM», «26,8X27,3CM», «14X4"»: se saca entera y se anota; sus números no son empaque
+  s = s.replace(/×/g, 'x')
+  const medidas: string[] = []
+  const anotarMedida = (m: string) => { medidas.push(m.trim().replace(/\s*x\s*/g, '×')); return ' ; ' }
+  s = s.replace(RE.dimensionU, anotarMedida).replace(RE.dimensionDec, anotarMedida)
+  // pulgadas: «1/2"», «3 pulg», «2″» (la doble ya salió como medida)
   s = s.replace(RE.pulgDoble, ' ').replace(RE.pulg, ' ')
   // porcentajes: «13%», «5,2 %»
   s = s.replace(RE.porcentaje, ' ')
@@ -141,11 +160,14 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   const multipacks: number[] = []
   let paquetes = null as number | null
   let ambiguo = null as string | null
+  /** «85x120» sin unidad (los dos mayores que 1): ambiguo como antes; con CABYS no alimentario, medida */
+  const sinUnidadDudosas: string[] = []
+  let ambiguoOtro = false
   const medida = (nTxt: string, uTxt: string): Leido | null => {
     const u = MEDIDAS[uTxt]
     const n = leerNumero(nTxt)
     if (!u) return null
-    if (!Number.isFinite(n)) { ambiguo = `«${nTxt} ${uTxt}»: ¿mil o uno?`; return null }
+    if (!Number.isFinite(n)) { ambiguo = `«${nTxt} ${uTxt}»: ¿mil o uno?`; ambiguoOtro = true; return null }
     if (!(n > 0)) return null
     return { base: u.base, cantidad: n * u.mult, texto: `${numTexto(n)} ${u.texto}` }
   }
@@ -159,7 +181,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
     const nb = Number(b)
     const n0 = ent ? Number(ent) : 0
     const um = MEDIDAS[u]
-    if (!um || ![2, 3, 4, 8].includes(nb) || !(na > 0 && na < nb)) { ambiguo = `«${ent ? `${ent} ` : ''}${a}/${b} ${u}»: fracción no reconocida`; return ' ; ' }
+    if (!um || ![2, 3, 4, 8].includes(nb) || !(na > 0 && na < nb)) { ambiguo = `«${ent ? `${ent} ` : ''}${a}/${b} ${u}»: fracción no reconocida`; ambiguoOtro = true; return ' ; ' }
     const n = n0 + na / nb
     contenidos.push({ base: um.base, cantidad: n * um.mult, texto: `${ent ? `${ent} ` : ''}${a}/${b} ${um.texto}` })
     return ' ; '
@@ -195,7 +217,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
     const nb = Number(b)
     if (na === 1) empaque(b)
     else if (nb === 1) empaque(a)
-    else ambiguo = `«${a}x${b}» no dice si es empaque o medida`
+    else { ambiguo = `«${a}x${b}» no dice si es empaque o medida`; sinUnidadDudosas.push(`${a}×${b}`) }
     return ' ; '
   })
   // D · «caja 12», «cj/24», «paq x 6», «pack de 6»
@@ -208,9 +230,16 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   // F · «24 und», «12 unidades»
   for (const m of s.matchAll(/(?<![\w.,/-])(\d+)\s*(?:uds?|unds?|unid|unidad|unidades)\b/g)) empaque(m[1])
 
+  /** ítem 6: hay medida física y no queda otro dato: sin factor (a confirmar), con el porqué */
+  const soloMedida = (ms: readonly string[]) => resultado({ confianza: 'baja',
+    porque: `la descripción trae una medida (${ms.join(', ')}): no es la cantidad por empaque; escribí el factor` })
   if (noAlimento) {
     // solo el empaque, siempre «a confirmar» (media): nunca alta, aunque la unidad comercial diga CJ o PQ
     const packsNa = [...new Set(multipacks.filter(n => n > 1))]
+    // ítem 6: con CABYS no alimentario, «85X120» sin unidad también es medida (bolsas, papel, mallas)
+    const medidasNa = [...medidas, ...sinUnidadDudosas]
+    if (medidasNa.length && (ambiguoOtro || packsNa.length !== 1)) return soloMedida(medidasNa)
+    if (medidasNa.length) ambiguo = null
     if (ambiguo || packsNa.length !== 1) return sinLecturaNoAlimento()
     const n = packsNa[0]
     const lecturaNa = paquetes ? `${paquetes} × ${n / paquetes} unidades` : `${n} unidades`
@@ -233,6 +262,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   const ucTexto = unidadComercial?.trim() || ''
 
   if (!c && m === 1) {
+    if (medidas.length) return soloMedida(medidas)
     if (ucMedida) {
       const cant = ucMedida.mult
       return resultado({ base: ucMedida.base, porUnidad: redondearBase(cant), factorPropuesto: redondearBase(cant), confianza: 'media',

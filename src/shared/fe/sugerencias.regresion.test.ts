@@ -2,7 +2,9 @@
 // base generada con main 215a63c4 ANTES de este cambio (`sugerencias.regresion.base.json`: una huella por caso con la
 // propuesta, si está completa y su «a confirmar» por descripción). Toda diferencia tiene que ser una de dos, y nada más:
 //  · presentación: la guarda agregó `presentacion` (y nada más cambió); el detalle y el producto dicen contenidos distintos;
-//  · onza (AUD-296): una línea por «Oz» con factor 28,3495 donde antes era 28,35.
+//  · onza (AUD-296): una línea por «Oz» con factor 28,3495 donde antes era 28,35;
+//  · medida física (cola P0 ítem 6): el detalle trae una dimensión («14X4"») y no queda otro dato: sin factor, «a confirmar»,
+//    fuera del lote (antes D3 ponía × 1). Son solo los 18 casos de «Tornillo 14X4"» con «Unid» o sin unidad.
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,11 +30,19 @@ describe('regresión de la cascada contra main (AUD-286/296)', () => {
     expect(huellas.length).toBe(base.casos)
   })
   it('fuera de «otra presentación» y de la onza, ninguna propuesta cambia', () => {
-    const cuenta = { iguales: 0, presentacion: 0, onza: 0 }
+    const cuenta = { iguales: 0, presentacion: 0, onza: 0, medida: 0 }
     const otras: string[] = []
     todos.forEach((c, i) => {
       const p = sugerirLinea(c.linea, c.ctx)
       if (firma(p) === huellas[i]) { cuenta.iguales += 1; expect(aConfirmarPorPresentacion(p)).toBeNull(); return }
+      if (aConfirmarPorDescripcion(p)?.includes('trae una medida')) {
+        // ítem 6: la medida no es empaque; sin factor y fuera del lote
+        expect(p.tipo === 'producto' || p.tipo === 'nuevo' ? p.factor : 'otro', c.id).toBeNull()
+        expect(propuestaCompleta(p), c.id).toBe(false)
+        expect(c.linea.detalle, c.id).toBe('Tornillo 14X4"')
+        cuenta.medida += 1
+        return
+      }
       const pres = aConfirmarPorPresentacion(p)
       if (pres) {
         // la guarda solo agrega el porqué, y solo cuando el detalle y el producto dicen contenidos distintos
@@ -44,8 +54,8 @@ describe('regresión de la cascada contra main (AUD-286/296)', () => {
     })
     expect(otras).toEqual([])
     // números a la vista (van al PR): la mayoría no cambia; las dos clases de cambio existen
-    expect(cuenta.iguales + cuenta.presentacion + cuenta.onza).toBe(todos.length)
-    expect(cuenta).toEqual({ iguales: 1866, presentacion: 666, onza: 168 })    // fijo: si cambia, que se explique
+    expect(cuenta.iguales + cuenta.presentacion + cuenta.onza + cuenta.medida).toBe(todos.length)
+    expect(cuenta).toEqual({ iguales: 1848, presentacion: 666, onza: 168, medida: 18 })    // fijo: si cambia, que se explique
   })
   it('ningún caso de otra presentación entra en el lote', () => {
     for (const c of todos) {

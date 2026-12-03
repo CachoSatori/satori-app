@@ -36,7 +36,7 @@
 22. **🖊️ Migración chica:** guardar el motivo de respuesta tolerada y `sin_xml_pdf` / `sin_xml_imagen` en la bitácora y mostrarlos en `fe_ingesta_resumen`.
 23. **Alta de proveedor desde la FE** (G016 Fase B).
 24. Menor del #412: limpiar la pregunta de miles al cambiar de producto.
-25. Prueba inestable `PulsoModule` bajo carga (R11: causa, no reintento).
+25. ~~Prueba inestable `PulsoModule` bajo carga~~: resuelta en #443 (R43, 3-dic). Pendiente: buscar el mismo patrón (afirmar un efecto justo después de `findBy`) en las demás pruebas de pantalla.
 26. Una FE recuperada del 1-dic trae respuesta de Hacienda «rechazado»: la ve el contador.
 27. **La foto/OCR («Líneas y costos») no lee la descripción en ninguna línea** (hoy solo la factura electrónica).
 28. **Revisar `anterior_al_corte` de la 211** (325, techo 330) en la próxima medición.

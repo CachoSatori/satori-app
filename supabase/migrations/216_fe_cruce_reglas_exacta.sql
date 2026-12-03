@@ -263,35 +263,8 @@ begin
      where not exists (select 1 from auto0 a where a.cid = c.cid)
        and not exists (select 1 from auto0 a where a.document_id = c.document_id and a.idx = c.idx)
   ),
-  ccn as (select cid, count(*) as n from cand1 group by cid),
-  dcn as (select document_id, idx, count(*) as n from cand1 group by document_id, idx),
-  auto as (
-    select auto0.* from auto0
-    union all
-    select cand1.* from cand1
-      join ccn on ccn.cid = cand1.cid and ccn.n = 1
-      join dcn on dcn.document_id = cand1.document_id and dcn.idx = cand1.idx and dcn.n = 1
-  ),
-  -- 216 (§3.1): pareja exacta e INEQUÍVOCA = la única exacta de la factura y la recepción es exacta solo de esa factura.
-  -- Lo que ya cruza la regla 2 (única de los dos lados) queda como está (ninguna conciliada cambia); tampoco entra una
-  -- factura con aviso «¿Reemplaza a…?» (212, D9: lo decide una persona)
-  exf as (select cid, count(*) as n from cand1 where exacta group by cid),
-  exd as (select document_id, idx, count(*) as n from cand1 where exacta group by document_id, idx),
-  exa as (
-    select c.cid, c.document_id, c.idx, c.total from cand1 c
-      join exf on exf.cid = c.cid and exf.n = 1
-      join exd on exd.document_id = c.document_id and exd.idx = c.idx and exd.n = 1
-     where c.exacta
-       and not exists (select 1 from auto a where a.cid = c.cid)
-       and not exists (select 1 from sx where sx.fid = c.cid)
-  ),
-  -- 216: candidatas que siguen en juego para cada factura = sin las recepciones que tomó la pareja exacta de OTRA factura
-  -- (la rival que se queda sin ninguna vuelve a «en espera» o «FE sin recepción», sin aviso nuevo)
-  cvi as (
-    select c.* from cand1 c
-     where not exists (select 1 from exa x where x.document_id = c.document_id and x.idx = c.idx and x.cid <> c.cid)
-  ),
-  ccv as (select cid, count(*) as n from cvi group by cid),
+  -- ronda 2 (D2): una foto de clave ignorada NUNCA cruza sola por la regla 2: solo como «exacta» (un toque, abajo)
+  auto as (select auto0.* from auto0),
   -- 216 (§3.2): posible refacturación SOLO con evidencia: otra factura del mismo emisor, local y moneda con total
   -- idéntico (≤ ₡1 / 0,01) a 7 días o menos y las mismas líneas; o que una de las dos referencie a la otra (212)
   rfr as (
@@ -331,6 +304,28 @@ begin
       left join rfl b on b.cid = rf0.gid
      where rf0.por_ref or a.firma is not distinct from b.firma
   ),
+  -- 216 (§3.1): pareja exacta e INEQUÍVOCA = la única exacta de la factura y la recepción es exacta solo de esa factura.
+  -- Lo que ya cruza la regla 2 (única de los dos lados) queda como está (ninguna conciliada cambia); tampoco entra una
+  -- factura con aviso «¿Reemplaza a…?» (212, D9: lo decide una persona) ni la gemela de una refacturación (ronda 2: una
+  -- rival con el mismo total y las mismas líneas no es «aparente»)
+  exf as (select cid, count(*) as n from cand1 where exacta group by cid),
+  exd as (select document_id, idx, count(*) as n from cand1 where exacta group by document_id, idx),
+  exa as (
+    select c.cid, c.document_id, c.idx, c.total from cand1 c
+      join exf on exf.cid = c.cid and exf.n = 1
+      join exd on exd.document_id = c.document_id and exd.idx = c.idx and exd.n = 1
+     where c.exacta
+       and not exists (select 1 from auto a where a.cid = c.cid)
+       and not exists (select 1 from sx where sx.fid = c.cid)
+       and not exists (select 1 from refact rf where rf.id = c.cid)   -- ronda 2
+  ),
+  -- 216: candidatas que siguen en juego para cada factura = sin las recepciones que tomó la pareja exacta de OTRA factura
+  -- (la rival que se queda sin ninguna vuelve a «en espera» o «FE sin recepción», sin aviso nuevo)
+  cvi as (
+    select c.* from cand1 c
+     where not exists (select 1 from exa x where x.document_id = c.document_id and x.idx = c.idx and x.cid <> c.cid)
+  ),
+  ccv as (select cid, count(*) as n from cvi group by cid),
   -- 216 (§3.3): clave de la foto ignorada (50 dígitos, de ninguna FE) que difiere en 6 posiciones o menos de UNA sola
   -- factura abierta del mismo emisor: esa factura va primera en las candidatas. Solo fotos sin pareja por clave
   cpa0 as (
@@ -632,8 +627,17 @@ begin
              'document_id', r.document_id, 'indice', r.idx, 'movimiento', r.mov, 'location_id', r.dl, 'supplier_id', r.dsup,
              'proveedor', r.proveedor, 'cedula', r.cedula, 'numero', r.numero, 'clave_fin', right(r.clave, 10),
              'fecha', r.f_rec, 'total', r.total, 'moneda', r.moneda, 'pago_estado', r.pstatus,
-             'comprobante_id', r.cid,
-             'estado', case when r.cid is not null then r.estado_fe
+             'comprobante_id', case when r.estado_fe is distinct from 'exacta_por_confirmar' then r.cid end,   -- ronda 2
+             'exacta_de', case when r.estado_fe = 'exacta_por_confirmar' then r.cid end,                        -- ronda 2
+             -- ronda 2: la foto de una «exacta por confirmar» muestra en Caja lo MISMO que con la 212 hasta el toque: «para
+             -- revisar» si competía (foto con clave) o lo de una foto sin pareja (clave ignorada); la factura va en exacta_de
+             'estado', case when r.estado_fe = 'exacta_por_confirmar' and r.clave is not null and r.clave_cruce is null then
+                              case when r.d_emite_fe is false then 'recibo_sin_fe'
+                                   when r.created_at < v_corte then 'anterior_al_corte'
+                                   when v_hoy - r.f_rec <= r.d_antes then 'falta_fe'
+                                   else 'falta_fe_vencida' end
+                            when r.estado_fe = 'exacta_por_confirmar' then 'para_revisar'
+                            when r.cid is not null then r.estado_fe
                             when r.en_revision then 'para_revisar'
                             when hr.n > 0 then 'fe_historica'                       -- 211: si la FE existe, manda la FE
                             when r.d_emite_fe is false then 'recibo_sin_fe'

@@ -85,6 +85,26 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'ignoradas_rompen_auto': ([("      join dcn0 on dcn0.document_id = cand.document_id and dcn0.idx = cand.idx and dcn0.n = 1\n     where not cand.ign\n",
                                 "      join dcn0 on dcn0.document_id = cand.document_id and dcn0.idx = cand.idx and dcn0.n = 1\n     where false\n")],
                               {'6b', '6c'}),
+    # ronda 2 (D2): la foto de clave ignorada vuelve a cruzar SOLA por la regla 2 (sin toque)
+    'ign_concilia_sola': ([("  auto as (select auto0.* from auto0),\n",
+                            "  auto as (select auto0.* from auto0 union all select c.* from cand1 c\n"
+                            "            where (select count(*) from cand1 x where x.cid = c.cid) = 1\n"
+                            "              and (select count(*) from cand1 x where x.document_id = c.document_id and x.idx = c.idx) = 1),\n")],
+                          {'20', 'CJ'}),
+    # ronda 2: Caja muestra el estado nuevo en la foto antes del toque
+    'caja_ve_exacta': ([("             'estado', case when r.estado_fe = 'exacta_por_confirmar' and r.clave is not null and r.clave_cruce is null then",
+                         "             'estado', case when false then"),
+                        ("                            when r.estado_fe = 'exacta_por_confirmar' then 'para_revisar'\n", "")],
+                       {'1c', '20'}),
+    'caja_une_exacta': ([("             'comprobante_id', case when r.estado_fe is distinct from 'exacta_por_confirmar' then r.cid end,",
+                          "             'comprobante_id', r.cid,")], {'1c', '20', 'CJ'}),
+    # ronda 2: la gemela de una refacturación cuenta como rival aparente
+    'exacta_con_refact': ([("       and not exists (select 1 from refact rf where rf.id = c.cid)   -- ronda 2\n", "")], {'27'}),
+    # ronda 2: «¿Reemplaza a…?» entra a la exacta
+    'exacta_con_reemplazo': ([("       and not exists (select 1 from sx where sx.fid = c.cid)\n       and not exists (select 1 from refact",
+                               "       and not exists (select 1 from refact")], {'28'}),
+    # ronda 2: sin el filtro de local en la regla 2
+    'cand_sin_local': ([("             and (d2.dl is null or d2.dl = f.el)\n", "")], {'29'}),
     # guarda
     'sin_guarda_md5': ([("    raise exception '216: public.fe_conciliacion no es la de la 212 (md5 distinto): se para sin tocar nada';",
                          "    null;")], {'91'}),

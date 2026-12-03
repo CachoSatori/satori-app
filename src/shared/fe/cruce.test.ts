@@ -19,7 +19,7 @@ const comp = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce =
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
   numero: null, clave_fin: null, fecha: '2026-11-21', total: 1000, moneda: 'CRC', pago_estado: 'pendiente', comprobante_id: null,
-  estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, ...o,
+  estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, exacta_de: null, ...o,
 })
 const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({ hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], cruce_exacta_auto: false, comprobantes: [], recepciones: [], ...o })
 
@@ -59,12 +59,15 @@ describe('parsearConciliacion', () => {
     expect(c.recepciones[1]).toMatchObject({ clave_ignorada: false, clave_parecida: null })
     expect(parsearConciliacion({}).cruce_exacta_auto).toBe(false)
   })
-  it('216: en Caja → Pendientes la exacta por confirmar no pide «revisar antes de pagar» y dice que falta confirmar', () => {
-    const c = conc({ comprobantes: [comp({ id: 'f1', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd1', indice: 0 })],
-                     recepciones: [rec({ document_id: 'd1', movimiento: 'm1', comprobante_id: 'f1', estado: 'exacta_por_confirmar' })] })
-    const s = senalPendiente('m1', c)
-    expect(s).toMatchObject({ estado: 'exacta_por_confirmar', tono: 'info', revisarAntes: false, comprobanteId: 'f1' })
-    expect(s?.texto).toBe('≈ Calza exacta · falta confirmar')
+  it('216 ronda 2: Caja → Pendientes igual hasta el toque (la foto de una exacta trae su estado de antes y exacta_de)', () => {
+    const c = parsearConciliacion({
+      comprobantes: [{ id: 'f1', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd1', indice: 0 }],
+      recepciones: [{ document_id: 'd1', movimiento: 'm1', estado: 'para_revisar', comprobante_id: null, exacta_de: 'f1' },
+                    { document_id: 'd2', movimiento: 'm2', estado: 'falta_fe', comprobante_id: null, exacta_de: 'f9', dias: 2, dias_limite: 15 }],
+    })
+    expect(c.recepciones[0].exacta_de).toBe('f1')
+    expect(senalPendiente('m1', c)).toMatchObject({ estado: 'para_revisar', revisarAntes: true, comprobanteId: null })
+    expect(senalPendiente('m2', c)?.texto).toBe('… Recibida, falta FE (día 2 de 15)')
   })
   it('respuesta vacía o rara: listas vacías, sin tirar', () => {
     expect(parsearConciliacion(null)).toEqual({ hoy: null, rol: null, avisos_locales: [], cruce_exacta_auto: false, comprobantes: [], recepciones: [] })

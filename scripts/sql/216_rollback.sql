@@ -9,7 +9,7 @@ do $guarda216rb$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.proname = 'fe_conciliacion') is distinct from '79f56754c777c7b45028c95e34016517' then
+       where n.nspname = 'public' and p.proname = 'fe_conciliacion') is distinct from '1d361f8a4ca16ba4135749c265276678' then
     raise exception '216_rollback: public.fe_conciliacion no es la de la 216 (md5 distinto): se para sin tocar nada';
   end if;
   if not exists (select 1 from information_schema.columns

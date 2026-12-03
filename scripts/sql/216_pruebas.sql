@@ -189,6 +189,19 @@ select pg_temp.foto('r23', 23, 1800, pg_temp.tt(22), pg_temp.clave(43));
 -- 24 · foto anterior al corte con clave mal leída ↔ FE histórica del mismo emisor y monto → «Con FE histórica»
 select pg_temp.fe('h24', 44, 24, pg_temp.tt(-5), 1500);
 select pg_temp.foto('r24', 24, 1500, pg_temp.tt(-3), 'XYZ');
+-- 27 · (ronda 2) la gemela de una refacturación (mismo total y mismas líneas a 5 días) no es rival «aparente»
+select pg_temp.fe('f27', 60, 27, pg_temp.tt(20), 2700, 'X27', 2);
+select pg_temp.fe('f27r', 61, 27, pg_temp.tt(25), 2700, 'X27', 2);
+select pg_temp.foto('r27', 27, 2700, pg_temp.tt(20));
+-- 28 · (ronda 2) una factura que sustituye a otra (código 05, 212 D9) no se vuelve «exacta» aunque calce
+select pg_temp.fe('f28old', 62, 31, pg_temp.tt(15), 5500, 'Y28');
+select pg_temp.fe('f28', 63, 28, pg_temp.tt(20), 2800, 'X28');
+select pg_temp.fe('f28r', 64, 28, pg_temp.tt(30), 2850, 'Z28');
+insert into public.fe_referencias (comprobante_id, orden, tipo_doc, codigo, numero) values (pg_temp.id('f28'), 1, '01', '05', pg_temp.clave(62));
+select pg_temp.foto('r28', 28, 2800, pg_temp.tt(20));
+-- 29 · (ronda 2) la foto de OTRO local no es candidata (filtro de local de la regla 2)
+select pg_temp.fe('f29', 65, 29, pg_temp.tt(20), 2900);
+select pg_temp.foto('r29', 29, 2900, pg_temp.tt(20), null, 'prueba-216b');
 -- P · local b (el manager del local a no lo ve)
 select pg_temp.fe('fb', 50, 30, pg_temp.tt(30), 10000, 'CAJA', 1, 'prueba-216b');
 select pg_temp.fe('fbr', 51, 30, pg_temp.tt(11), 10050, 'CAJA', 1, 'prueba-216b');
@@ -196,6 +209,7 @@ select pg_temp.foto('rb', 30, 10000, pg_temp.tt(30), null, 'prueba-216b');
 
 -- ── antes (la 212) ──
 select pg_temp.leer('antes');
+select pg_temp.leer('antes_todos', null, null);
 
 -- ── la 216 ──
 -- @@216@@
@@ -212,9 +226,10 @@ select pg_temp.ok('1b la rival que se queda sin candidatas vuelve a «en espera�
   pg_temp.e('antes', 'f1r') = 'para_revisar' and pg_temp.e('o1', 'f1r') = 'espera_recepcion'
   and pg_temp.cj('o1', 'f1r') ->> 'motivo' is null and jsonb_array_length(pg_temp.cj('o1', 'f1r') -> 'candidatos') = 0,
   pg_temp.cj('o1', 'f1r')::text);
-select pg_temp.ok('1c la recepción (pago pendiente de Caja) queda unida a SU factura con el estado nuevo (ya no «para revisar»)',
-  pg_temp.re('antes', 'r1') = 'para_revisar' and pg_temp.re('o1', 'r1') = 'exacta_por_confirmar'
-  and pg_temp.rj('o1', 'r1') ->> 'comprobante_id' = pg_temp.id('f1')::text and pg_temp.rj('o1', 'r1') ->> 'pago_estado' = 'pendiente',
+select pg_temp.ok('1c Caja igual hasta el toque: la foto (pago pendiente) sigue «para revisar», sin factura unida, y dice de qué factura es la exacta',
+  pg_temp.re('antes', 'r1') = 'para_revisar' and pg_temp.re('o1', 'r1') = 'para_revisar'
+  and pg_temp.rj('o1', 'r1') ->> 'comprobante_id' is null and pg_temp.rj('o1', 'r1') ->> 'exacta_de' = pg_temp.id('f1')::text
+  and pg_temp.rj('o1', 'r1') ->> 'pago_estado' = 'pendiente',
   pg_temp.rj('o1', 'r1')::text);
 select pg_temp.ok('1d la exacta trae su candidata marcada exacta (para el toque)',
   pg_temp.cands('o1', 'f1') = 'r1' and (pg_temp.cj('o1', 'f1') -> 'candidatos' -> 0 ->> 'exacta')::boolean,
@@ -267,13 +282,14 @@ select pg_temp.ok('14 mismo total y mismas líneas a 9 días → fuera de la ven
   pg_temp.e('o1', 'f14a') || '/' || pg_temp.e('o1', 'f14b'));
 
 -- ═══ 20–24. La clave mal leída no bloquea ══════════════════════════════════════════════════════════════════════════
-select pg_temp.ok('20 clave que no es clave → se ignora: la foto cruza por regla 2 y se marca clave_ignorada',
-  pg_temp.e('antes', 'f20') = 'espera_recepcion' and pg_temp.e('o1', 'f20') = 'conciliada'
+select pg_temp.ok('20 clave que no es clave → se ignora: la foto calza exacta y queda POR CONFIRMAR (nunca se concilia sola, D2); en Caja la foto sigue igual',
+  pg_temp.e('antes', 'f20') = 'espera_recepcion' and pg_temp.e('o1', 'f20') = 'exacta_por_confirmar'
   and pg_temp.cj('o1', 'f20') ->> 'document_id' = pg_temp.id('r20')::text
-  and (pg_temp.rj('o1', 'r20') ->> 'clave_ignorada')::boolean and pg_temp.re('o1', 'r20') = 'conciliada',
+  and (pg_temp.rj('o1', 'r20') ->> 'clave_ignorada')::boolean and pg_temp.re('o1', 'r20') = pg_temp.re('antes', 'r20')
+  and pg_temp.rj('o1', 'r20') ->> 'comprobante_id' is null and pg_temp.rj('o1', 'r20') ->> 'exacta_de' = pg_temp.id('f20')::text,
   pg_temp.e('o1', 'f20') || ' ' || pg_temp.re('o1', 'r20'));
-select pg_temp.ok('21 clave de 50 dígitos mal leída (3 posiciones) de UNA factura → cruza y trae clave_parecida = esa factura',
-  pg_temp.e('o1', 'f21') = 'conciliada' and pg_temp.rj('o1', 'r21') -> 'clave_parecida' ->> 'id' = pg_temp.id('f21')::text
+select pg_temp.ok('21 clave de 50 dígitos mal leída (3 posiciones) de UNA factura → por confirmar y trae clave_parecida = esa factura',
+  pg_temp.e('o1', 'f21') = 'exacta_por_confirmar' and pg_temp.rj('o1', 'r21') -> 'clave_parecida' ->> 'id' = pg_temp.id('f21')::text
   and pg_temp.rj('o1', 'r21') -> 'clave_parecida' ->> 'clave_fin' = right(pg_temp.clave(41), 10),
   pg_temp.rj('o1', 'r21')::text);
 select pg_temp.ok('22 la de clave parecida va primera en las candidatas (aunque otra calce mejor por monto)',
@@ -288,6 +304,26 @@ select pg_temp.ok('24 foto anterior al corte con clave mal leída ↔ FE histór
   pg_temp.re('antes', 'r24') = 'anterior_al_corte' and pg_temp.re('o1', 'r24') = 'fe_historica'
   and pg_temp.rj('o1', 'r24') -> 'historica' ->> 'id' = pg_temp.id('h24')::text,
   pg_temp.re('antes', 'r24') || ' → ' || pg_temp.re('o1', 'r24'));
+
+-- ═══ 27–29 · ronda 2 ══════════════════════════════════════════════════════════════════════════════════════════════
+select pg_temp.ok('27 la gemela de una refacturación no cuenta como rival aparente: no hay exacta, sigue para revisar',
+  pg_temp.e('o1', 'f27') = 'para_revisar' and pg_temp.cj('o1', 'f27') ->> 'document_id' is null and pg_temp.e('o1', 'f27r') = 'para_revisar',
+  pg_temp.e('o1', 'f27') || '/' || pg_temp.e('o1', 'f27r'));
+select pg_temp.ok('28 una factura «¿Reemplaza a…?» no toma su foto exacta: sigue para revisar sin foto y la rival no se libera',
+  pg_temp.e('o1', 'f28') = 'para_revisar' and pg_temp.cj('o1', 'f28') ->> 'document_id' is null
+  and pg_temp.cj('o1', 'f28') ->> 'motivo' like '¿Reemplaza%' and pg_temp.e('o1', 'f28r') = 'para_revisar',
+  pg_temp.e('o1', 'f28') || '/' || pg_temp.e('o1', 'f28r'));
+select pg_temp.leer('o1_todos', null, null);
+select pg_temp.ok('29 la foto de otro local no es candidata (owner ve los dos locales)',
+  pg_temp.e('o1_todos', 'f29') = 'espera_recepcion' and pg_temp.re('o1_todos', 'r29') like 'falta_fe%'
+  and jsonb_array_length(pg_temp.cj('o1_todos', 'f29') -> 'candidatos') = 0, pg_temp.e('o1_todos', 'f29') || ' ' || pg_temp.re('o1_todos', 'r29'));
+select pg_temp.ok('CJ Caja → Pendientes igual: ningún pago pendiente pasa a conciliada ni cambia de factura unida sin un toque',
+  not exists (select 1 from jsonb_array_elements(pg_temp.j('antes_todos') -> 'recepciones') a
+                join jsonb_array_elements(pg_temp.j('o1_todos') -> 'recepciones') b
+                  on b ->> 'document_id' = a ->> 'document_id' and b ->> 'indice' = a ->> 'indice'
+               where a ->> 'pago_estado' = 'pendiente'
+                 and ((b ->> 'comprobante_id') is distinct from (a ->> 'comprobante_id')
+                      or (b ->> 'estado' = 'conciliada' and a ->> 'estado' <> 'conciliada'))));
 
 -- ═══ C. Contrato ═══════════════════════════════════════════════════════════════════════════════════════════════════
 select pg_temp.ok('C1 la respuesta dice el interruptor (apagado por defecto) y la columna nace en false',
@@ -321,8 +357,9 @@ select pg_temp.ok('P2 el cajero y anon no leen el cruce (42501 / sin permiso)',
 -- ═══ 7. Interruptor ════════════════════════════════════════════════════════════════════════════════════════════════
 update public.fe_ajustes set cruce_exacta_auto = true;
 select pg_temp.leer('auto');
-select pg_temp.ok('7 con el interruptor prendido la exacta se concilia sola (método exacta, sin motivo); apagado vuelve a por confirmar',
-  pg_temp.e('auto', 'f1') = 'conciliada' and pg_temp.cj('auto', 'f1') ->> 'metodo' = 'exacta'
+select pg_temp.ok('7 con el interruptor prendido la exacta se concilia sola (método exacta, sin motivo); también la de clave ignorada',
+  pg_temp.e('auto', 'f20') = 'conciliada' and pg_temp.re('auto', 'r20') = 'conciliada'
+  and pg_temp.e('auto', 'f1') = 'conciliada' and pg_temp.cj('auto', 'f1') ->> 'metodo' = 'exacta'
   and pg_temp.cj('auto', 'f1') ->> 'document_id' = pg_temp.id('r1')::text and pg_temp.cj('auto', 'f1') ->> 'motivo' is null
   and pg_temp.e('auto', 'f1r') = 'espera_recepcion' and pg_temp.re('auto', 'r1') = 'conciliada'
   and (pg_temp.j('auto') ->> 'cruce_exacta_auto')::boolean,
@@ -361,7 +398,7 @@ end
 $g92$;
 select pg_temp.leer('rb');
 select pg_temp.ok('92b después de la vuelta atrás el cruce es el de antes (salvo F1, que quedó a mano con el toque)',
-  pg_temp.e('rb', 'f11a') = 'para_revisar' and pg_temp.e('rb', 'f20') = 'espera_recepcion' and pg_temp.e('rb', 'f5') = 'para_revisar'
+  pg_temp.e('rb', 'f11a') = 'para_revisar' and pg_temp.e('rb', 'f20') = 'espera_recepcion' and pg_temp.j('rb') -> 'recepciones' -> 0 -> 'exacta_de' is null and pg_temp.e('rb', 'f5') = 'para_revisar'
   and pg_temp.e('rb', 'f1') = 'conciliada' and pg_temp.cj('rb', 'f1') ->> 'metodo' = 'manual' and pg_temp.j('rb') -> 'cruce_exacta_auto' is null);
 do $g91$
 begin

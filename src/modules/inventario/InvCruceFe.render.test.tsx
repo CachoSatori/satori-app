@@ -56,7 +56,7 @@ const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => 
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
   numero: null, clave_fin: null, fecha: '2026-11-20', total: 1300, moneda: 'CRC', pago_estado: null, comprobante_id: null,
-  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, ...o,
+  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, exacta_de: null, ...o,
 })
 const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({
   hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], cruce_exacta_auto: false,

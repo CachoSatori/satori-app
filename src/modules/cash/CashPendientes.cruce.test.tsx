@@ -28,7 +28,7 @@ const mov = (over: Partial<CashMovement>): CashMovement => ({
 const rec = (o: Partial<RecepcionCruce>): RecepcionCruce => ({
   document_id: 'd', indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1',
   cedula: null, numero: null, clave_fin: null, fecha: '2026-11-25', total: 1000, moneda: 'CRC', pago_estado: 'pendiente',
-  comprobante_id: null, estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, ...o,
+  comprobante_id: null, estado: 'falta_fe', dias: 2, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, exacta_de: null, ...o,
 })
 const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => ({
   clave_fin: null, consecutivo: null, tipo: 'factura', location_id: 'local-a', location_original: 'local-a', clase: 'normal',

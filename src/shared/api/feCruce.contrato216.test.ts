@@ -37,6 +37,7 @@ const QUITADAS = [
   "      join d2 on d2.clave is null and d2.cedula = regexp_replace(coalesce(f.emisor_cedula, ''), '\\D', '', 'g')",
   "  ccn as (select cid, count(*) as n from cand group by cid),",
   "  dcn as (select document_id, idx, count(*) as n from cand group by document_id, idx),",
+  "  auto as (",
   "      join ccn on ccn.cid = cand.cid and ccn.n = 1",
   "      join dcn on dcn.document_id = cand.document_id and dcn.idx = cand.idx and dcn.n = 1",
   "  -- posible refacturación: otra factura del mismo emisor, local y moneda, mismo total (margen) y a 7 días o menos",
@@ -56,6 +57,8 @@ const QUITADAS = [
   "      left join fe_clave kx on kx.clave = d2.clave and fx.id is null",
   "      from rec r join hc h on h.clave = r.clave",
   "      join hc h on r.clave is null and h.ced = r.cedula and h.moneda = r.moneda",
+  "             'comprobante_id', r.cid,",
+  "             'estado', case when r.cid is not null then r.estado_fe",
   "                                 'total', hh.total, 'moneda', hh.moneda) end",
 ]
 
@@ -120,7 +123,7 @@ describe('mig 216 — la app y la base', () => {
     expect(c.comprobantes[0]).toMatchObject({ estado: 'exacta_por_confirmar', metodo: 'exacta' })
   })
   it('los campos nuevos salen de la base: cruce_exacta_auto, clave_ignorada, clave_parecida, exacta', () => {
-    for (const k of ['cruce_exacta_auto', 'clave_ignorada', 'clave_parecida', 'exacta']) expect(nuevo).toContain(`'${k}', `)
+    for (const k of ['cruce_exacta_auto', 'clave_ignorada', 'clave_parecida', 'exacta', 'exacta_de']) expect(nuevo).toContain(`'${k}', `)
   })
   it('la 216 está registrada (operacion2) y en la tabla de ESTADO', () => {
     const reg = JSON.parse(leer('supabase/migraciones-reservadas.json'))

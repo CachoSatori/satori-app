@@ -119,6 +119,9 @@ export interface RecepcionCruce {
   clave_ignorada: boolean
   /** 216 (§3.3): esa clave difiere en ≤ 6 posiciones de UNA factura abierta del mismo emisor */
   clave_parecida: { id: string; clave_fin: string | null } | null
+  /** 216 ronda 2: la factura de la que esta foto es la «exacta por confirmar». Hasta el toque la foto muestra en Caja lo
+   *  mismo que antes de la 216 (estado y comprobante_id sin cambios); esto solo lo dice */
+  exacta_de: string | null
 }
 
 export interface Conciliacion {
@@ -222,6 +225,7 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
                        clave_fin: txt(h.clave_fin), total: num(h.total), moneda: txt(h.moneda) ?? 'CRC' } : null
       })(),
       clave_ignorada: d.clave_ignorada === true,
+      exacta_de: txt(d.exacta_de),
       clave_parecida: (() => {
         const p = obj(d.clave_parecida)
         const pid = txt(p.id)

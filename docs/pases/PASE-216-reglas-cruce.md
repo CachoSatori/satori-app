@@ -20,14 +20,16 @@ el cuerpo vivo (`39d116d5…`, leído en PROD el 2-dic en solo lectura con ledge
 - **§3.2 refacturación con evidencia:** total idéntico (≤ ₡1) a ≤ 7 días **y** mismas líneas (llave de la 208 + cantidad), o
   que una factura referencie a la otra (`fe_referencias`, clave o consecutivo). Total «parecido» ya no alcanza.
 - **§3.3 clave mal leída:** la clave de la foto que no es la de ninguna FE se ignora para el cruce (queda guardada,
-  `clave_ignorada`); la foto juega la regla 2 (también contra FE históricas). Lo que la regla 2 ya cruzaba con fotos sin
-  clave se calcula **primero** y no se toca (ninguna conciliada se pierde por una foto de clave ignorada que también calza).
+  `clave_ignorada`); la foto vuelve a jugar (también contra FE históricas), pero **nunca se concilia sola** (ronda 2, D2):
+  si calza exacta queda `exacta_por_confirmar`. Lo que la regla 2 ya cruzaba con fotos sin clave se calcula **primero** y no
+  se toca. La exacta no sale si la otra es gemela de una refacturación o si hay «¿Reemplaza a…?».
+- **Caja igual hasta el toque (ronda 2):** la foto de una exacta trae el mismo `estado` y `comprobante_id` que con la 212 y
+  la factura en `exacta_de`.
   Clave a ≤ 6 posiciones de UNA factura abierta del mismo emisor → `clave_parecida` y esa foto va primera en sus candidatas.
 - **P2:** `fe_num(total)` de cada foto escrito en línea (misma expresión; la función lleva `set search_path` y no se
   «inlinea», R39) y la búsqueda de la clave por subconsulta con hash.
 - App: contrato TS (`exacta_por_confirmar`, `exacta`, `cruce_exacta_auto`, `clave_ignorada`, `clave_parecida`); «🔗 Cruce de
-  compras» pone las exactas primero en «Para decidir»; Caja → Pendientes muestra «≈ Calza exacta · falta confirmar» sin
-  «revisar antes de pagar». Guías 6.2 e INVENTARIO actualizadas.
+  compras» pone las exactas primero en «Para decidir»; Caja → Pendientes no cambia. Guías 6.2 e INVENTARIO actualizadas.
 
 **No pasa:** ninguna escritura de datos, regla, movimiento, costo, Caja, pago, Bandeja, sagrado ni otra función (tampoco
 `fe_cruce_resolver`, `inv_cola` ni `inv_compras_sincronizar`, que solo usa `conciliada` / `montos_distintos`). El auto-cruce
@@ -39,26 +41,25 @@ exacto **no se prende** en este pase.
 - `git hash-object` de la migración y la vuelta atrás: en el cuerpo del PR. Sagrados sin cambios (tabla de ESTADO).
 
 ## 3. Pruebas (local, Postgres 16; ROLLBACK)
-- Batería `scripts/sql/216_pruebas.py --local` (base `HASTA=215`): **35/35**; mutaciones **18/18** muerden (`--lista`).
+- Batería `scripts/sql/216_pruebas.py --local` (base `HASTA=215`): **39/39**; mutaciones **24/24** muerden (`--lista`).
 - Batería de la **212** con la 216 encima (`--bateria212`, base `HASTA=211`): **102/102**.
 - Batería de la **207** (casos 01–42, con 208…214 encima y el corte al pasado; `--bateria207`, base `HASTA=206`): **41/42
   con y sin la 216**; el caso 14 cae igual en los dos (efecto de la 212: la NC queda «por decidir»), no por la 216.
 - **P2** (`--medir`, semilla de la 212 + fotos con clave mal leída, pares de total idéntico y referencias; 212 y 216
-  alternadas en 6 rondas, mediana de 18): `conciliacion_local_120` 45,5 → 51,3 ms (×1,13) · `local_400` 47,6 → 53,3 (×1,12) ·
-  `todos_120` 39,8 → 43,0 (×1,08) · manager 11,8 → 12,8 (×1,08) · `inv_cola` 489 → 505 (×1,03). Metas (`METAS`): < 2–3 s y
-  ≤ ×1,2; el runner no juzga el × con un «antes» < 100 ms. **Staging: pendiente, la corre la sesión de CC del dueño** (prompt
-  en el PR).
+  alternadas en 6 rondas, mediana de 18; ronda 2): `conciliacion_local_120` 44,0 → 50,2 ms (×1,14) · `local_400` 46,4 → 51,5
+  (×1,11) · `todos_120` 39,0 → 42,3 (×1,08) · manager 12,2 → 12,7 (×1,04) · `inv_cola` 478 → 480 (×1,00). Metas (`METAS`):
+  < 2–3 s y ≤ ×1,2; el runner no juzga el × con un «antes» < 100 ms. **Staging: pendiente, la corre la sesión de CC del
+  dueño** (prompt en el PR).
 
 ## 4. Lecturas previas en PROD (2-dic noche, solo lectura, `begin read only`, ref `yiczgdti…` leído antes, solo conteos)
 - Ledger **215** · md5 vivo de `fe_conciliacion` = `39d116d5…` (= repo) · `fe_ajustes` sin la columna.
-- `scripts/sql/216_comparar.py` (la viva contra el cuerpo 216 corrido como bloque anónimo, rol owner, interruptor apagado,
-  120 días): **«para revisar» 42 → 20** (refacturación 23 → 3 · recepciones posibles 4 → 2 · lectura de la FE 15 → 15) ·
-  `exacta_por_confirmar` 3 (2 salen de «para revisar», el caso del dueño entre ellas; 1 de «en espera») · 20 rivales
-  «para revisar → en espera» · 9 «en espera → conciliada» (fotos con clave ignorada que la regla 2 ahora cruza) ·
-  **conciliadas que cambian de pareja: 0 de 55** · los 238 comprobantes iguales fuera de estado/motivo/método/candidatas ·
-  recepciones: 36 «anterior al corte → con FE histórica», 9 «falta FE → conciliada», 3 → exacta; 180 con clave ignorada, 4
-  con clave parecida · **Caja → Pendientes:** de los pagos pendientes, 1 cambia («falta FE → conciliada»); ninguno pasa a
-  «revisar antes de pagar».
+- `scripts/sql/216_comparar.py` (ronda 2; la viva contra el cuerpo 216 corrido como bloque anónimo, rol owner, interruptor
+  apagado, 120 días): **«para revisar» 42 → 20** (refacturación 23 → 3 · recepciones posibles 4 → 2 · lectura de la FE 15
+  → 15) · **`exacta_por_confirmar` 12** (2 salen de «para revisar», el caso del dueño entre ellas; 10 de «en espera», 9 de
+  ellas fotos con clave ignorada) · 20 rivales «para revisar → en espera» · **conciliadas: 55 → 55, 0 cambian de pareja** ·
+  los 238 comprobantes iguales fuera de estado/motivo/método/candidatas · recepciones: solo 36 «anterior al corte → con FE
+  histórica» (ninguna con pago pendiente); 180 con clave ignorada, 4 con clave parecida · **Caja → Pendientes: 0 pagos
+  pendientes cambian** de estado ni de factura unida.
 - Las 3 refacturaciones que quedan tienen total idéntico y **las mismas líneas** (9 facturas así desde el corte).
 
 **Meta de la spec «≤ 12»: no se llega con esta pieza sola.** Los 15 de «lectura de la FE» (11 fecha con formato desconocido +

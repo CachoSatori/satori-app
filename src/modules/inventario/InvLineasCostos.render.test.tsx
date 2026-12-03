@@ -214,6 +214,22 @@ describe('InvLineasCostos', () => {
     await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'dc' }), 'producto', 'pA', 24, 10, 1000, null, null))
   })
 
+  it('pieza 2 · foto: la misma guarda (punto «foto»); con aviso, «Confirmar» deja lugar a «Asociar igual» con segundo toque', async () => {
+    H.cola = cola({ fotos: [{ location_id: 'local-a', document_id: 'dg', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Proveedor de prueba 9',
+      fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Papel aluminio rollo', codigo: null, unidad: 'Ud', cantidad: 2, precio_unitario: 1000, total: 2000 }] })
+    render(<InvLineasCostos rol="manager" />)
+    fireEvent.change(await screen.findByLabelText('Destino de la foto Papel aluminio rollo'), { target: { value: 'producto' } })
+    fireEvent.change(screen.getByLabelText('Producto de la foto Papel aluminio rollo'), { target: { value: 'pA' } })
+    fireEvent.change(screen.getByLabelText('Factor de la foto'), { target: { value: '1' } })
+    const tarjeta = document.querySelector('[data-foto="dg|0|0"]') as HTMLElement
+    expect(tarjeta.querySelector('[data-bloque="guarda-presentacion"]')?.textContent).toContain('El nombre de la factura no se parece a “Producto A”.')
+    expect(within(tarjeta).queryByText('Confirmar')).toBeNull()
+    fireEvent.click(within(tarjeta).getByText('Asociar igual'))
+    expect(api.confirmarFoto).not.toHaveBeenCalled()
+    fireEvent.click(within(tarjeta).getByText('Sí, asociar igual'))
+    await waitFor(() => expect(api.confirmarFoto).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'dg' }), 'producto', 'pA', 1, 2, 1000, null, null))
+  })
+
   it('factor a confirmar: «Corregir factor» reasocia la misma llave con el factor nuevo', async () => {
     H.cola = cola({ a_confirmar: [{ id: 'mv5', estado: 'a_confirmar', location_id: 'local-a', producto_id: 'pA', producto: 'Producto A', unidad: 'ud', fecha: '2026-11-27',
       proveedor_nombre: 'Proveedor de prueba 2', origen: 'fe', cantidad: 576, cantidad_original: 24, unidad_original: 'ud', factor: 24,

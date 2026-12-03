@@ -9,6 +9,9 @@
  *    la pregunta de «1.000» y el tope del factor) y guarda por `inv_linea_resolver` (vía `aceptarEnFila`), que reemplaza
  *    la regla y recalcula las compras. Antes, la confirmación «Las N compras de esta línea pasan de X a Y…».
  *  · Al guardar se relee todo (`onHecho`): los avisos de precio y las compras a confirmar se calculan de nuevo solos.
+ *  · Contenido por unidad, pieza 2: pasar la línea a OTRO artículo existente es una elección a mano y pasa por la guarda
+ *    única (`guardaDeLinea`, punto «a_mano»). Con aviso, «Guardar cambio» deja lugar a «Es otro artículo» / «Asociar
+ *    igual» (segundo toque). Acá no hay línea de factura: «Asociar igual» no deja fila en la bitácora de la 219.
  * Owner, contador y manager (su local) ven «Cambiar»; la base valida rol y local igual (42501).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -20,6 +23,8 @@ import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
 import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
+import AvisoGuarda from './AvisoGuarda'
+import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -167,6 +172,9 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
   const completo = propuestaCompleta(prop) && !igual
   // ronda 2: un cambio NUEVO cuyo factor contradice la medida de la descripción avisa (no bloquea; lo guardado no se toca)
   const dudaFactor = editando && !igual ? aConfirmarPorFactor(r, prop, id => productos.find(x => x.id === id)?.unidad) : null
+  // pieza 2: a OTRO artículo existente, la guarda de presentación (elección a mano)
+  const guarda = editando && prop.tipo === 'producto' && prop.producto_id && prop.producto_id !== a.producto_id
+    ? guardaDeLinea('a_mano', r, productos.find(x => x.id === prop.producto_id), prop.factor) : null
 
   async function guardar() {
     if (!linea || !completo) return
@@ -227,9 +235,15 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
           )}
           <Editor key={vueltaEditor} r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} etiqueta={`la asociación de ${detalle}`} />
           {dudaFactor && <div data-bloque="factor-descripcion" style={{ fontSize: '0.8rem', marginTop: '0.4rem', color: 'var(--c-laca)' }}>A confirmar: {dudaFactor}. Revisalo antes de guardar.</div>}
-          <button className="tips-btn" style={{ marginTop: '0.4rem' }} disabled={ocupado || !completo} onClick={() => void guardar()}>
-            {ocupado ? 'Guardando…' : 'Guardar cambio'}
-          </button>
+          {guarda?.fueraDeLote ? (
+            <AvisoGuarda guarda={guarda} ocupado={ocupado} textoEsOtro="Elegir otro artículo"
+              onEsOtro={() => { setProp({ tipo: 'producto', producto_id: '', factor: null, origen: 'manual' }); setVueltaEditor(v => v + 1) }}
+              onAsociarIgual={completo ? () => void guardar() : null} />
+          ) : (
+            <button className="tips-btn" style={{ marginTop: '0.4rem' }} disabled={ocupado || !completo} onClick={() => void guardar()}>
+              {ocupado ? 'Guardando…' : 'Guardar cambio'}
+            </button>
+          )}
           {igual && <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)', marginLeft: '0.5rem' }}>Elegí otro producto, otro factor o una cuenta.</span>}
         </div>
       )}

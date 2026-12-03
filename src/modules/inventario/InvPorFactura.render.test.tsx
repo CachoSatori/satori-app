@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: H.datos })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
+  registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
@@ -226,7 +227,10 @@ describe('InvPorFactura', () => {
     expect(l1.querySelector('[data-bloque="alternativa"]')?.textContent).toContain('¿O es «Producto uno»?')
     fireEvent.click(within(l1).getByText('Es ese'))
     expect(l1.textContent).toContain('→ Producto uno')
-    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    // pieza 2: el nombre no se parece → «Asociar igual» con segundo toque, en vez de «Aceptar esta»
+    expect(within(l1).queryByText('Aceptar esta')).toBeNull()
+    fireEvent.click(within(l1).getByText('Asociar igual'))
+    fireEvent.click(within(l1).getByText('Sí, asociar igual'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ cabys: '2222222222222' }), 'producto', 'pA', 1000, null))
   })
 

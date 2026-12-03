@@ -92,7 +92,9 @@ describe('InvProductos · «Cambiar»', () => {
     expect(api.resolverLinea).toHaveBeenCalledWith(
       { local: 'local-a', proveedor: PROV, codigo: null, cabys: '2208', detalle: 'ron coco lt', unidad: 'unid' }, 'producto', 'pY', 1, null)
     await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
-    expect(api.getDetalleProducto).toHaveBeenCalledTimes(2)
+    // La relectura de la ficha sale del efecto que dispara `vuelta`, DESPUÉS del commit en que se llama a `onHecho`:
+    // se espera, no se supone (R43).
+    await waitFor(() => expect(api.getDetalleProducto).toHaveBeenCalledTimes(2))
     expect(screen.getByRole('status').textContent).toContain('quedó reasociada')
   })
 

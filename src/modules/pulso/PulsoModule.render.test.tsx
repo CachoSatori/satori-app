@@ -55,6 +55,9 @@ class IOFalso {
 const entrarEnPantalla = () => {
   for (const o of observadores) if (o.el) o.cb([{ isIntersecting: true, target: o.el } as IntersectionObserverEntry], {} as IntersectionObserver)
 }
+// El feed empieza a observar el final en un efecto, DESPUÉS de pintar el botón: hay que esperar a que observe antes de
+// «entrar en pantalla». Si no, bajo carga no había nadie observando y no se leía el día anterior (CI de main, 1 y 3-dic).
+const observando = () => waitFor(() => expect(observadores.some(o => o.el)).toBe(true))
 
 const abrir = () => render(
   <MemoryRouter initialEntries={['/pulso']}>
@@ -174,6 +177,7 @@ describe('Pulso · el feed sigue con el día anterior', () => {
     abrir()
     await screen.findByRole('button', { name: 'Ver el Pulso del jueves 26 de noviembre' })
     expect(cargar).toHaveBeenCalledTimes(1)
+    await observando()
     entrarEnPantalla()
     await waitFor(() => expect(cargar).toHaveBeenLastCalledWith('santa-teresa', '2026-11-26'))
   })

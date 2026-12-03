@@ -63,6 +63,7 @@ import { armarDiasMap } from './ventasDiasDesdePos'
 import { fi, getContabilidadDays, totalesContabilidad } from './ventasUtils'
 import { diaSemana } from './periodos'
 import { fmtPctSigno } from './tiemposV2'
+import { CORTE_HIST } from './mesesTemporadas'
 
 const ultima = { url: '' }
 function Url() {
@@ -157,6 +158,10 @@ describe('VentasTiempos', () => {
   it('«Comparar con» una sola base: una sola columna de %, en la URL y sin volver a leer', async () => {
     abrir('/ventas?tab=tiempos')
     await screen.findByRole('table', { name: 'Día de semana' })
+    // «Meses y temporadas» se monta con la tabla y lee los años en SU efecto (después de pintar): bajo carga la
+    // tabla se encontraba antes de esa lectura y se contaba 1 en vez de 2 (CI de main, 3-dic). Se espera esa
+    // lectura antes de contar; así lo que se compara es solo lo que dispara el cambio de «Comparar con».
+    await vi.waitFor(() => expect(cargar).toHaveBeenCalledWith('santa-teresa', [{ desde: CORTE_HIST, hasta: '2026-11-17' }]))
     const llamadas = cargar.mock.calls.length
     fireEvent.change(screen.getByLabelText('Comparar con'), { target: { value: 'anterior' } })
     await vi.waitFor(() => expect(ultima.url).toContain('c=anterior'))
@@ -178,7 +183,9 @@ describe('VentasTiempos', () => {
       expect(document.querySelector('[data-dow="0"] [data-vs="anioMismasFechas"]')).not.toBeNull()
       expect(document.querySelectorAll('[data-dow="0"] [data-vs]')).toHaveLength(1)
     })
-    expect(cargar).toHaveBeenLastCalledWith('santa-teresa', expect.arrayContaining([{ desde: '2025-11-01', hasta: '2025-11-17' }]))
+    // Con alguna llamada, no con la ÚLTIMA: mientras se lee la base nueva el contenido se desmonta y, al volver,
+    // «Meses y temporadas» lee sus años de nuevo (de la memoria por tramo); esa lectura puede quedar última o no.
+    expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.arrayContaining([{ desde: '2025-11-01', hasta: '2025-11-17' }]))
     expect(document.body.textContent).toContain('contra el año pasado, mismas fechas (1–17 nov 2025)')
     expect(document.querySelector('[data-dow="0"] [data-vs="anioMismasFechas"]')!.textContent).toBe('—') // el fixture no tiene 2025
   })

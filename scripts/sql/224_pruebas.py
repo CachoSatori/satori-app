@@ -292,6 +292,18 @@ def medir(local: bool = False) -> str:
     return pre + compactar(MEDIR) + '\nrollback;\n'
 
 
+def json_del_error(txt: str) -> dict | None:
+    """El JSON que viene en el ERROR de la API (Postgres reordena las claves del jsonb: no se busca por la primera)."""
+    t = txt.replace('\\"', '"')
+    i = t.find('{"', t.find('P0001') if 'P0001' in t else 0)
+    while i != -1:
+        try:
+            return json.JSONDecoder().raw_decode(t, i)[0]
+        except json.JSONDecodeError:
+            i = t.find('{"', i + 1)
+    return None
+
+
 def contra_metas(r: dict) -> list[str]:
     out = []
     med = r['mediana_ms']
@@ -321,10 +333,9 @@ if __name__ == '__main__':
         sys.exit(0)
     if '--staging-medir' in a:
         _, txt = api_staging(medir(False))
-        m = re.search(r'(\{"semilla".*\})', txt.replace('\\"', '"'))
-        if not m:
+        res = json_del_error(txt)
+        if res is None:
             sys.exit(txt[:1500])
-        res = json.loads(m.group(1))
         print(json.dumps(res, indent=1, ensure_ascii=False))
         lineas = contra_metas(res)
         print('\n'.join(lineas))

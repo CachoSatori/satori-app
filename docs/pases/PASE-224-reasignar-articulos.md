@@ -77,9 +77,12 @@ sin botones. Resto: nada (guía `docs/sop-app/INVENTARIO.md`).
   518 compras): mediana **vista 11 ms** (meta < 500) · **reasignar 721 ms** (meta < 8 s y ≤ ×2 de corregir UNA regla con
   `inv_linea_resolver` sobre los mismos datos, 747 ms: **×0,97**) · **deshacer 656 ms** (×0,88) · sincronizar sin nada 582 ms.
   Las dos funciones cuestan lo que un «Cambiar» de hoy: el grueso es el sincronizador del local.
-- **Staging (regla 14): pendiente**, la corre la sesión de CC del dueño con el prompt de §8.
-- **NO PROBADO:** staging; el modo `--staging` del script (Management API) se probó solo armando el SQL y corriéndolo en local
-  por psql (el resultado sale en el ERROR: `{"ok": 60, "total": 60, "fallan": []}`); la pantalla en un teléfono real.
+- **Staging (regla 14): hecho** por la sesión de CC del dueño, 3-dic 20:47–20:49 CR, cabeza `f35f64c0`, ledger 221 antes y
+  después (sin fila 224): batería 60/60 · mutaciones 23/23 muerden · P2 con semilla 3 600 FE / 16 140 líneas: medianas vista
+  17,4 ms, reasignar 2 403,9 ms (×0,97 de `resolver_regla`), deshacer 2 281,5 ms (×0,92). El modo `--staging-medir` no
+  leía el JSON porque Postgres reordena las claves (buscaba `{"semilla"` al principio): arreglado con `json_del_error`; las
+  metas se evaluaron con `contra_metas` sobre la respuesta de esa corrida, sin otra llamada.
+- **NO PROBADO:** la pantalla en un teléfono real y por rol con usuarios reales.
 
 ## 5. Humo antes y después (prod, solo lectura; la MISMA consulta)
 ```sql

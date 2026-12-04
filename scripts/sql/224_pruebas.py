@@ -114,6 +114,20 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                               "    null;")], {'96'}),
     # sin la guarda de la 222
     'sin_guarda_222': ([("    raise exception '224: falta la 222 (inv_productos.unidad_base / contenido_base): se para sin tocar nada';", "    null;")], {'97'}),
+    # ── S4 · trigger: ninguna regla vigente nueva a un inactivo ──
+    # sin el trigger de insert
+    'sin_trigger_ins': ([("create trigger trg_inv_regla_a_activo_ins before insert on public.inv_linea_producto\n  for each row when (new.vigente) execute function public._inv_regla_a_activo();\n", "")],
+                        {'14a'}),
+    # sin el trigger de cambio de artículo
+    'sin_trigger_upd': ([("create trigger trg_inv_regla_a_activo_upd before update of producto_id on public.inv_linea_producto\n  for each row when (new.vigente and new.producto_id is distinct from old.producto_id) execute function public._inv_regla_a_activo();\n", "")],
+                        {'14d'}),
+    # el trigger frena también la historia (reglas no vigentes)
+    'trigger_frena_historia': ([("  for each row when (new.vigente) execute function public._inv_regla_a_activo();\n",
+                                 "  for each row execute function public._inv_regla_a_activo();\n")], {'14b'}),
+    # el trigger frena también la vuelta a vigente (rompería los deshacer)
+    'trigger_frena_revivir': ([("create trigger trg_inv_regla_a_activo_upd before update of producto_id on public.inv_linea_producto\n  for each row when (new.vigente and new.producto_id is distinct from old.producto_id)",
+                                "create trigger trg_inv_regla_a_activo_upd before update of producto_id, vigente on public.inv_linea_producto\n  for each row when (new.vigente)")],
+                              {'14c', '9d'}),
     # sin la guarda de «ya existe»
     'sin_guarda_existe': ([("    raise exception '224: algo de la 224 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
 }
@@ -306,7 +320,7 @@ begin
   end loop;
   raise exception '%', jsonb_build_object('semilla', v_semilla,
     'md5_224', (select jsonb_object_agg(p.proname, md5(regexp_replace(p.prosrc, '\s', '', 'g'))) from pg_proc p
-                 where p.proname in ('inv_producto_reasignar', 'inv_producto_reasignacion_deshacer')),
+                 where p.proname in ('inv_producto_reasignar', 'inv_producto_reasignacion_deshacer', '_inv_regla_a_activo')),
     'mediana_ms', (select jsonb_object_agg(k, (select percentile_disc(0.5) within group (order by (e ->> k)::numeric) from jsonb_array_elements(v_res) e))
                    from unnest(array['sync_nada', 'resolver_regla', 'vista', 'reasignar', 'deshacer']) k),
     'rondas', v_res)::text;

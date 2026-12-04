@@ -15,8 +15,9 @@ Escenarios (T3 tiene tomado inv-sync del local para forzar el orden; después lo
   S2 deshacer mientras un resolver cambia una regla pasada: terminan los dos; el deshacer vuelve exacto y el resolver
      queda encima.
   S3 un resolver crea una regla NUEVA del origen (otra llave) antes del candado: reasignar se para con 40001 y no toca nada.
-  S4 (límite conocido, informativo): el resolver eligió el ORIGEN y pasó su chequeo de «activo» antes de que reasignar
-     confirme: su regla queda en el origen inactivo. Cerrarlo exige tocar inv_linea_resolver (otra migración).
+  S4 el resolver eligió el ORIGEN y pasó su chequeo de «activo» antes de que reasignar confirme: el trigger de la 224 lo
+     hace esperar (FOR SHARE contra el FOR UPDATE de reasignar) y, al ver el origen inactivo, frena con el error de siempre
+     del resolver (22023); el origen queda inactivo y SIN reglas vigentes. Antes de la ronda 3 (sin trigger) se reproducía.
 """
 from __future__ import annotations
 import os, subprocess, sys, time
@@ -34,6 +35,11 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # deshacer sin los candados de las llaves → deadlock en S2
     'deshacer_sin_lock_reglas': ([("    perform pg_advisory_xact_lock(hashtextextended(v_k, 208));\n  end loop;\n  perform 1 from public.inv_productos p where p.id in (g.origen_id, g.destino_id)",
                                    "    null;\n  end loop;\n  perform 1 from public.inv_productos p where p.id in (g.origen_id, g.destino_id)")], {'S2'}),
+    # sin el trigger: el límite S4 vuelve a reproducirse (regla vigente en el origen inactivo)
+    'sin_trigger': ([("create trigger trg_inv_regla_a_activo_ins before insert on public.inv_linea_producto\n  for each row when (new.vigente) execute function public._inv_regla_a_activo();\n", "")],
+                    {'S4'}),
+    # reasignar sin el FOR UPDATE de los artículos: el trigger no tiene con qué esperar (S4 se reproduce o hay deadlock)
+    'sin_for_update': ([("    perform 1 from public.inv_productos p where p.id in (p_origen, p_destino) order by p.id for update;\n", "")], {'S4'}),
     # sin la relectura que frena si apareció una llave sin candado
     'sin_relectura': ([("  if p_aplicar and exists (select 1 from public.inv_linea_producto r\n", "  if false and exists (select 1 from public.inv_linea_producto r\n")], {'S3'}),
 }
@@ -195,9 +201,10 @@ def correr(plantilla: str, mutar: str | None) -> dict[str, bool]:
                                resolver('NUEVA4', '310100022401', 'G', 1))
         fin = q(base, f"""select (select activo from public.inv_productos where id = {pid_de('G')})
                           || '|' || (select count(*) from public.inv_linea_producto where vigente and producto_id = {pid_de('G')})""")
-        print(f"· S4 límite conocido (resolver que eligió el origen antes del candado): activo|reglas vigentes del origen = {fin}"
-              f"{' (se reproduce: queda una regla en el inactivo)' if fin == 'false|1' else ''}"
-              f"{'' if 'ERROR' not in o1 + o2 else ' · error: ' + (o1 + o2).strip()[:200]}")
+        res['S4'] = ok and 'ERROR' not in o1 and 'Elegí un producto activo de este local' in o2 and fin == 'false|0'
+        print(f"{'✓' if res['S4'] else '✗'} S4 resolver que eligió el origen antes del candado: frena con el error de siempre; "
+              f"activo|reglas vigentes del origen = {fin}"
+              + ('' if res['S4'] else f"\n   t1: {o1.strip()[:300]}\n   t2: {o2.strip()[:300]}"))
     finally:
         subprocess.run(['psql', '-X', '-q', '-d', 'postgres', '-c', f'drop database if exists {base} with (force)'], capture_output=True)
     return res

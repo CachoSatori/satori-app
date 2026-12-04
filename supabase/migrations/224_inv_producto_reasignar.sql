@@ -33,6 +33,15 @@
 --   resolver que eligió el ORIGEN como producto y pasó su chequeo de «activo» antes de que esto confirme puede dejar su
 --   regla en el origen inactivo; cerrarlo exige tocar inv_linea_resolver (otra migración).
 -- Banda ×3 (hallazgo 324): al aplicar se vuelve a calcular bajo candado y se devuelve (y se guarda) en el resultado.
+-- Límite S4 cerrado (decisión del dueño, 4-dic): trigger nuevo en inv_linea_producto. Una regla VIGENTE que NACE (insert) o
+--   que pasa a OTRO artículo (update de producto_id) no puede apuntar a un artículo inactivo: toma FOR SHARE de la fila del
+--   artículo (espera el FOR UPDATE de reasignar) y, si está inactivo, levanta el MISMO error que inv_linea_resolver
+--   («Elegí un producto activo de este local», 22023). Quién inserta reglas: solo inv_linea_resolver (acción de una persona)
+--   y esta 224; la ingesta (inv_compras_sincronizar) solo las lee. Si el resolver choca, su transacción vuelve atrás entera y
+--   la línea sigue sin regla en la cola («para revisar»), como hoy con un artículo inactivo: no se pierde nada.
+--   NO mira la vuelta a vigente de una regla vieja (update de «vigente»): los deshacer (217 y esta) devuelven reglas
+--   antes de reactivar el artículo o a un artículo que ya estaba inactivo; frenarlos rompería el deshacer de la 217 en prod.
+--   Las reglas no vigentes (historia) a inactivos siguen permitidas.
 -- No toca: inv_linea_resolver, inv_compras_sincronizar, la guarda ×3, inv_producto_activo, inv_foto_lineas ni las compras
 -- de foto (quedan en el origen; prod 3-dic: 0), fe_*, Caja, P&L, Edge, sagrados. No cambia ninguna función existente.
 -- Guarda (R13): si falta la 208/217/218/222, si el cuerpo vivo de inv_compras_sincronizar no es el de la 218 (md5 sin
@@ -55,7 +64,8 @@ begin
   if to_regclass('public.inv_producto_reasignacion') is not null
      or to_regprocedure('public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)') is not null
      or to_regprocedure('public.inv_producto_reasignacion_deshacer(uuid,text)') is not null
-     or to_regprocedure('public._inv_reasignar_contenido(public.inv_productos)') is not null then
+     or to_regprocedure('public._inv_reasignar_contenido(public.inv_productos)') is not null
+     or to_regprocedure('public._inv_regla_a_activo()') is not null then
     raise exception '224: algo de la 224 ya existe (¿corrió dos veces?): se para sin tocar nada';
   end if;
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
@@ -403,3 +413,27 @@ end;
 $function$;
 revoke all on function public.inv_producto_reasignacion_deshacer(uuid, text) from public, anon, authenticated;
 grant execute on function public.inv_producto_reasignacion_deshacer(uuid, text) to authenticated;
+
+-- ── 4. Guarda: ninguna regla vigente NUEVA hacia un artículo inactivo (límite S4 del hallazgo 323) ────────────────────
+create function public._inv_regla_a_activo()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $function$
+declare
+  v_activo boolean;
+begin
+  -- FOR SHARE: si reasignar tiene la fila del artículo (FOR UPDATE), espera a que termine y lee cómo quedó
+  select p.activo into v_activo from public.inv_productos p where p.id = new.producto_id for share;
+  if v_activo is not true then
+    raise exception 'Elegí un producto activo de este local' using errcode = '22023',
+      detail = 'inv_linea_producto: una regla vigente no puede apuntar a un artículo inactivo (mig 224)';
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public._inv_regla_a_activo() from public, anon, authenticated;
+create trigger trg_inv_regla_a_activo_ins before insert on public.inv_linea_producto
+  for each row when (new.vigente) execute function public._inv_regla_a_activo();
+create trigger trg_inv_regla_a_activo_upd before update of producto_id on public.inv_linea_producto
+  for each row when (new.vigente and new.producto_id is distinct from old.producto_id) execute function public._inv_regla_a_activo();

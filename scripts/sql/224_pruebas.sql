@@ -145,9 +145,11 @@ $$ select coalesce(sum(m.cantidad * m.costo_crc), 0) from public.inv_movimientos
 
 -- ── escenario ──────────────────────────────────────────────────────────────────────────────────────────────────────
 update public.fe_ajustes set corte_historico = (pg_temp.d(20) + time '00:00') at time zone 'America/Costa_Rica';
-select pg_temp.prod('A', 'ud'), pg_temp.prod('B', 'ud'), pg_temp.prod('C', 'botella'), pg_temp.prod('D', 'ud', 'prueba-224a', false),
+select pg_temp.prod('A', 'ud'), pg_temp.prod('B', 'ud'), pg_temp.prod('C', 'botella'), pg_temp.prod('D', 'ud'),
        pg_temp.prod('E', 'ud'), pg_temp.prod('X', 'ud', 'prueba-224b'), pg_temp.prod('F', 'ud');
 select pg_temp.regla(1, 'CAJA', 'A', 1), pg_temp.regla(2, 'BOLSA', 'A', 12), pg_temp.regla(1, 'OTRO', 'B', 1), pg_temp.regla(3, 'DUP', 'D', 1);
+-- D queda inactivo CON su regla vigente (como el «Desactivar» suelto de hoy: el trigger de la 224 no mira el artículo)
+update public.inv_productos set activo = false where id = pg_temp.id('D');
 select pg_temp.fe('a1', 1, 1, pg_temp.tt(1), 'CAJA', 2, 2000), pg_temp.fe('a2', 2, 1, pg_temp.tt(2), 'CAJA', 1, 1100),
        pg_temp.fe('a3', 3, 1, pg_temp.tt(3), 'CAJA', 1, 11000),   -- ×10: queda a confirmar y se confirma a mano
        pg_temp.fe('a4', 4, 2, pg_temp.tt(4), 'BOLSA', 1, 12000), pg_temp.fe('a5', 5, 2, pg_temp.tt(5), 'BOLSA', 2, 25200),
@@ -441,6 +443,50 @@ begin
 end
 $c12$;
 
+-- ── 14 · guarda S4: ninguna regla vigente NUEVA hacia un artículo inactivo ────────────────────────────────────────
+-- K inactivo desde el principio; las pruebas corren como dueño de la tabla (el trigger vale para todos).
+select pg_temp.prod('K', 'ud');
+update public.inv_productos set activo = false where id = pg_temp.id('K');
+do $c14$
+declare v text; v_r uuid;
+begin
+  begin
+    perform pg_temp.regla(7, 'NUEVA14', 'K', 1);
+    perform pg_temp.ok('14a regla vigente nueva hacia un inactivo: frena (22023, el mensaje del resolver)', false, 'insertó');
+  exception when others then
+    perform pg_temp.ok('14a regla vigente nueva hacia un inactivo: frena (22023, el mensaje del resolver)',
+                       sqlstate = '22023' and sqlerrm = 'Elegí un producto activo de este local', sqlstate || ' ' || sqlerrm);
+  end;
+  begin
+    insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor,
+                                           creado_por, creado_rol, vigente, reemplazado_por, reemplazado_en)
+    select 'prueba-224a', pg_temp.ced(7), public._inv_llave('HIST14', '2300000000000', 'x', 'unid'), 'HIST14', '2300000000000', null, 'unid',
+           pg_temp.id('K'), 1, c.owner_id, 'owner', false, c.owner_id, now() from _c224 c
+    returning id into v_r;
+    perform pg_temp.ok('14b regla histórica (no vigente) hacia un inactivo: se permite', v_r is not null);
+  exception when others then perform pg_temp.ok('14b regla histórica (no vigente) hacia un inactivo: se permite', false, sqlerrm);
+  end;
+  begin
+    update public.inv_linea_producto set vigente = true, reemplazado_por = null, reemplazado_en = null where id = v_r;
+    perform pg_temp.ok('14c volver a vigente una regla vieja de un inactivo (lo que hacen los deshacer de la 217 y la 224): se permite',
+                       exists (select 1 from public.inv_linea_producto where id = v_r and vigente));
+    update public.inv_linea_producto set vigente = false, reemplazado_por = (select owner_id from _c224), reemplazado_en = now() where id = v_r;
+  exception when others then perform pg_temp.ok('14c volver a vigente una regla vieja de un inactivo: se permite', false, sqlerrm);
+  end;
+  begin
+    update public.inv_linea_producto set producto_id = pg_temp.id('K') where vigente and producto_id = pg_temp.id('B') and codigo_comercial = 'OTRO';
+    perform pg_temp.ok('14d pasar una regla vigente a un inactivo (update de producto_id): frena', false, 'actualizó');
+  exception when others then
+    perform pg_temp.ok('14d pasar una regla vigente a un inactivo (update de producto_id): frena', sqlstate = '22023', sqlstate || ' ' || sqlerrm);
+  end;
+  v := pg_temp.dueno(format('select public.inv_linea_resolver(''prueba-224a'', %L, ''CAJA'', ''2300000000000'', ''x'', ''Unid'', ''producto'', %L, 1, null)::text',
+                            pg_temp.ced(1), pg_temp.id('K')));
+  perform pg_temp.ok('14e el resolver hacia un inactivo sigue diciendo lo de siempre', v like 'ERR 22023%Elegí un producto activo%', v);
+  perform pg_temp.ok('14f una regla vigente a un artículo activo nace igual que siempre',
+    (select count(*) from public.inv_linea_producto where vigente and producto_id = pg_temp.id('B')) >= 1);
+end
+$c14$;
+
 -- ── 90–97 · guarda, vuelta atrás y reaplicar ────────────────────────────────────────────────────────────────────
 do $g90$
 begin
@@ -468,6 +514,8 @@ begin
     and to_regprocedure('public.inv_producto_reasignacion_deshacer(uuid,text)') is null
     and to_regprocedure('public._inv_producto_reasignacion_inmutable()') is null
     and to_regprocedure('public._inv_reasignar_contenido(public.inv_productos)') is null
+    and to_regprocedure('public._inv_regla_a_activo()') is null
+    and not exists (select 1 from pg_trigger where tgname like 'trg_inv_regla_a_activo%')
     and exists (select 1 from public.inv_linea_producto r where r.vigente and r.producto_id = pg_temp.id('B') and r.proveedor = pg_temp.ced(2)));
   perform set_config('satori.rollback_224_exportado', '', true);
 exception when others then perform pg_temp.ok('92 vuelta atrás (exportada)', false, sqlerrm);

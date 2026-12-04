@@ -17,6 +17,9 @@ begin
   end if;
 end
 $rb224$;
+drop trigger trg_inv_regla_a_activo_upd on public.inv_linea_producto;
+drop trigger trg_inv_regla_a_activo_ins on public.inv_linea_producto;
+drop function public._inv_regla_a_activo();
 drop function public.inv_producto_reasignacion_deshacer(uuid, text);
 drop function public.inv_producto_reasignar(uuid, uuid, boolean, text, boolean);
 drop function public._inv_reasignar_contenido(public.inv_productos);

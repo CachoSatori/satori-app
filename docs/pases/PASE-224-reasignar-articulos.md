@@ -12,7 +12,8 @@ verificador independiente —esquema, plata y permisos—).
 esta) en su propio PR, como dice ESTADO («Numeración», regla 3). **La 224 necesita la 222** (guarda).
 
 **Ronda 3 (4-dic, decisiones del dueño):** D-291-3 = (a) · **D-291-4 / hallazgo 322** dentro de la 224 (contenido) ·
-**hallazgo 323** (carrera con `inv_linea_resolver`) · **hallazgo 324** (banda ×3 al aplicar). D-291-1/2/5/6 como recomendó el PR.
+**hallazgo 323** (carrera con `inv_linea_resolver`) · **hallazgo 324** (banda ×3 al aplicar) · **límite S4: guarda dentro de
+la 224** (trigger, decisión del dueño, 4-dic). D-291-1/2/5/6 como recomendó el PR.
 
 ## 1. Qué pasa y qué no
 
@@ -35,6 +36,21 @@ esta) en su propio PR, como dice ESTADO («Numeración», regla 3). **La 224 nec
   (con `and vigente`; si no era 1 fila, 40001) y una copia igual (proveedor, llave, código, CABYS, detalle, unidad,
   **factor**) hacia el destino; origen → inactivo; `inv_compras_sincronizar(local)`; fila en la bitácora.
 - `_inv_reasignar_contenido(inv_productos)` (auxiliar, sin grant): `{unidad_base, contenido_base}` o null.
+- **Guarda S4 (trigger nuevo en `inv_linea_producto`, `_inv_regla_a_activo`):** una regla **vigente** que **nace** (insert)
+  o que **pasa a otro artículo** (update de `producto_id`) no puede apuntar a un artículo inactivo. Toma `FOR SHARE` de la fila
+  del artículo (espera el `FOR UPDATE` de reasignar y lee cómo quedó) y, si está inactivo, levanta **el mismo error del
+  resolver** («Elegí un producto activo de este local», 22023).
+  - **Cómo se maneja hoy un error ahí (208/218/222, leído en el código):** las reglas las inserta SOLO `inv_linea_resolver`
+    (acción de una persona en «Por factura», «Cambiar» o «Productos») y esta 224. La ingesta (`inv_compras_sincronizar`, la
+    cola, `inv_costos`) solo las LEE: un error en el insert nunca corta una factura. Si el resolver choca, su transacción vuelve
+    atrás entera (también el reemplazo de la regla anterior) y la línea sigue sin regla en la cola, «para revisar»: lo mismo
+    que pasa hoy cuando el artículo elegido está inactivo (el resolver ya lo frena con ese texto). No hizo falta otro
+    mecanismo.
+  - **No mira la vuelta a vigente de una regla vieja** (update de `vigente`): los deshacer de la 217 (en prod: reviven las
+    reglas ANTES de reactivar los artículos) y de esta 224 (un origen que ya estaba inactivo) la usan; frenarla rompería el
+    deshacer de la 217. La mutación `trigger_frena_revivir` lo demuestra (caen 25 casos). Tampoco mira las reglas no vigentes
+    (historia) ni el «Desactivar» suelto del catálogo (D-291-5: deja sus reglas como están).
+  - No cambia `inv_linea_resolver` ni ninguna función existente (guardas md5 intactas).
 - `inv_producto_reasignacion_deshacer(id, nota)` (owner y contador; nota de 3 a 500): reglas nuevas → no vigentes; sus compras
   → «reemplazado · reasignacion_deshecha»; reglas viejas → vigentes otra vez (**las mismas filas**, como el pase de la 217);
   compras del origen → el estado de la foto (mismas filas, también lo confirmado a mano); origen → activo si lo estaba;
@@ -56,10 +72,11 @@ catálogo de compras (ninguna FK a `inv_productos` fuera de la 208): nada que pa
 sin botones. Resto: nada (guía `docs/sop-app/INVENTARIO.md`).
 
 ## 2. Huellas (SHA de la rama: la cabeza del PR al firmar)
-- `sha256` `supabase/migrations/224_inv_producto_reasignar.sql` = `bd72af8116613f5536dbb1add0676c5d38b7881a78f8d16932babe859f548fd3`
-  (md5 del archivo `18fde78df3b699d367553d8b80553710`)
-- `sha256` `scripts/sql/224_rollback.sql` = `f6644f551f150ffd2f20b22942bcdedbc84ee1d85151c39c63c1dab94a6ee000`
-- md5 sin espacios de los cuerpos nuevos: `inv_producto_reasignar` `c7451ede…` · `inv_producto_reasignacion_deshacer` `704350930f07…`
+- `sha256` `supabase/migrations/224_inv_producto_reasignar.sql` = `093047b15f92e6e7c329460fca2bccbc669ad94dbb67fc990e47b7a6acb84e00`
+  (md5 del archivo `b280a97c7ad85b61c6624d87adfd215b`)
+- `sha256` `scripts/sql/224_rollback.sql` = `ecf7cdcb1bb33ca06499564c87f2946d1050bd56c817b430365bb00be7b83e29`
+- md5 sin espacios de los cuerpos nuevos: `inv_producto_reasignar` `c7451ede…` · `inv_producto_reasignacion_deshacer` `704350930f07…` ·
+  `_inv_regla_a_activo` `71339871…`
   (`--medir` los devuelve en `md5_224`: así se ve que lo medido es este archivo).
 - Guarda R13: md5 sin espacios de `inv_compras_sincronizar` viva = `529f1a3083fe8b1e85f24e8eb576bb4b` (la de la 218) ·
   `inv_linea_resolver` = `1f4730478c63670d7fa1d198bd76d255` (208: la llave de su candado es la que se replica) · columnas
@@ -78,8 +95,13 @@ sin botones. Resto: nada (guía `docs/sop-app/INVENTARIO.md`).
 | Objetos de la 224 | no existen |
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=222` + preludios 207/211; ROLLBACK)
-- **Ronda 3 (4-dic, cabeza al final del PR):** batería **82/82** · mutaciones **32/32 muerden** · carrera con sesiones reales
-  **3/3** y 3/3 mutaciones · P2 abajo. Casos nuevos: **11a–11m** contenido (mismo contenido pasa; distinto frena y no toca
+- **Ronda 3 (4-dic, cabeza al final del PR):** batería **88/88** · mutaciones **36/36 muerden** · carrera con sesiones reales
+  **4/4** (S1–S4) y **5/5** mutaciones · P2 abajo. **Guarda S4 (14a–14f):** regla vigente nueva hacia un inactivo frena con
+  el error del resolver · regla histórica (no vigente) hacia un inactivo se permite · volver a vigente una regla vieja de un
+  inactivo se permite · pasar una regla vigente a un inactivo (update de `producto_id`) frena · el resolver hacia un inactivo
+  dice lo de siempre · lo normal nace igual. El escenario ahora desactiva D DESPUÉS de crear su regla (antes la insertaba
+  vigente a un inactivo). Mutaciones nuevas: `sin_trigger_ins` (14a), `sin_trigger_upd` (14d), `trigger_frena_historia`
+  (14b, 14c), `trigger_frena_revivir` (25, entre ellos 9d y 7a–7i: rompe los deshacer). Casos nuevos: **11a–11m** contenido (mismo contenido pasa; distinto frena y no toca
   nada; confirmado sin nota o con nota < 3 frena; confirmado con nota pasa y queda anotado con quién, nota y los dos
   contenidos; otra base (ml contra g) frena; destino u origen sin contenido pasa; **deshacer exacto** en cada camino contra
   una foto de compras, reglas y artículos) · **12a–12e** banda ×3 al aplicar directo (sin vista): devuelve `lejos_x3` y las
@@ -94,15 +116,18 @@ sin botones. Resto: nada (guía `docs/sop-app/INVENTARIO.md`).
   va después) · **S2** deshacer y un resolver sobre una regla pasada: terminan los dos, deshacer exacto y el resolver encima ·
   **S3** un resolver crea una regla NUEVA del origen antes del candado: reasignar frena con 40001 y no toca nada. Mutaciones:
   sin los candados de reasignar → **deadlock** en S1 · sin los del deshacer → **deadlock** en S2 · sin la relectura → S3 pasa
-  igual. **S4 (límite conocido, se reproduce):** si el resolver ya eligió el ORIGEN como producto y pasó su chequeo de
-  «activo» antes de que reasignar confirme, su regla queda vigente en el origen inactivo (el `FOR UPDATE` solo lo hace
-  esperar). Cerrarlo exige tocar `inv_linea_resolver` o una guarda en `inv_linea_producto` (otra migración, decisión del
-  dueño). Ventana: dos personas en el mismo segundo, una eligiendo justo el artículo que la otra está pasando.
+  igual. **S4 (cerrado con el trigger):** el resolver ya eligió el ORIGEN y pasó su chequeo de «activo» antes de que
+  reasignar confirme → el trigger espera el `FOR UPDATE`, ve el origen inactivo y el resolver frena con su error de siempre;
+  el origen queda inactivo y sin reglas vigentes. Mutaciones: **sin el trigger → S4 se reproduce** (regla vigente en el
+  inactivo) · **sin el `FOR UPDATE` de reasignar → S4 cae** (deadlock entre el `FOR SHARE` del trigger y la desactivación):
+  es la prueba que muerde del `FOR UPDATE`.
 - **P2 ronda 3** (`--medir --local`, misma semilla ×3: 3 600 FE, 16 140 líneas, 631 reglas, 16 140 compras; origen con 6
   reglas y 518 compras), 5 corridas de 5 rondas: en caliente, medianas **reasignar 1 092–1 374 ms** vs `resolver_regla`
   1 062–1 320 ms (**×1,03–1,04**), **deshacer 915–1 243 ms** (×0,86–0,94), vista 17–18 ms. Dos corridas en frío (la primera
   después de arrancar la base, y una con el Gate corriendo al lado) dieron reasignar ×2,6–2,7 de `resolver_regla`
-  (3,8–5,7 s, bajo la meta de 8 s pero sobre la de ×2). **Falta confirmarlo en staging** (§8). Staging tiene 2 artículos y 2
+  (3,8–5,7 s, bajo la meta de 8 s pero sobre la de ×2). **Con el trigger:** en caliente reasignar 992 ms vs `resolver_regla`
+  999 ms (×0,99), deshacer ×1,03; la primera corrida después de una pausa volvió a dar ×2,6 (3,4 s). Patrón: la primera
+  corrida en frío; hay que mirarlo en staging. **Falta confirmarlo en staging** (§8). Staging tiene 2 artículos y 2
   líneas (4-dic): sin el volumen, la medición siembra ×3 dentro de la transacción (R45).
 - **Staging ronda 3: NO corrido** por esta sesión: la Management API está bloqueada por el proxy y el conector de Supabase
   canceló la llamada (pide confirmación de un humano para un script con `create`/`drop`). Prompt en §8.
@@ -156,7 +181,10 @@ select jsonb_build_object(
                    and has_function_privilege('anon', oid, 'EXECUTE')),                                     -- 0
   'auth_escribe', has_table_privilege('authenticated', 'public.inv_producto_reasignacion', 'INSERT'),       -- false
   'politicas', (select count(*) from pg_policies where tablename = 'inv_producto_reasignacion'),            -- 1
-  'triggers', (select count(*) from pg_trigger where tgrelid = 'public.inv_producto_reasignacion'::regclass and not tgisinternal))::text;  -- 2
+  'triggers', (select count(*) from pg_trigger where tgrelid = 'public.inv_producto_reasignacion'::regclass and not tgisinternal),  -- 2
+  'trigger_reglas', (select count(*) from pg_trigger where tgrelid = 'public.inv_linea_producto'::regclass and tgname like 'trg_inv_regla_a_activo%'),  -- 2
+  'reglas_vigentes_a_inactivos', (select count(*) from public.inv_linea_producto r join public.inv_productos p on p.id = r.producto_id
+                                  where r.vigente and not p.activo))::text;  -- 0 (igual que antes)
 rollback;
 ```
 - Check «Supabase Preview» en success. La app: «Líneas y costos» → «Productos» → abrir un artículo carga igual.
@@ -180,17 +208,18 @@ rollback;
 ## 8. Prompt para la sesión de CC del dueño (staging; Management API, ref fijo)
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/291-reasignar-articulos, cabeza <SHA del PR>.
-Objetivo: batería (82 casos), 32 mutaciones y P2 de la mig 224 (ronda 3) en STAGING, sin dejar nada: cada corrida termina en
+Objetivo: batería (88 casos), 36 mutaciones y P2 de la mig 224 (ronda 3) en STAGING, sin dejar nada: cada corrida termina en
 un ERROR a propósito con el resultado en JSON (la transacción nunca llega a commit). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura: select max(version) from supabase_migrations.schema_migrations;  → 222 o más
    select to_regclass('public.inv_producto_reasignacion');  → null
    select md5(regexp_replace(prosrc,'\s','','g')) from pg_proc where oid='public.inv_compras_sincronizar(text)'::regprocedure;  → 529f1a30…
    (ídem inv_linea_resolver(text,text,text,text,text,text,text,uuid,numeric,text) → 1f473047…)
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres):
-   python3 scripts/sql/224_pruebas.py --staging                 → {"ok": 82, "total": 82, "fallan": []}
-   python3 scripts/sql/224_pruebas.py --staging --mutar todas   → 32 líneas «✓», ninguna «✗»
+   python3 scripts/sql/224_pruebas.py --staging                 → {"ok": 88, "total": 88, "fallan": []}
+   python3 scripts/sql/224_pruebas.py --staging --mutar todas   → 36 líneas «✓», ninguna «✗»
    python3 scripts/sql/224_pruebas.py --staging-medir           → 3 líneas «✓» (vista < 500 ms; reasignar y deshacer < 8 s y ≤ ×2 de resolver_regla);
-                                                                  md5_224 = c7451ede… / 704350930f07…
+                                                                  md5_224 = reasignar c7451ede… · deshacer 704350930f07… · trigger 71339871…
+   md5 del .sql en el clon: b280a97c7ad85b61c6624d87adfd215b
    Si reasignar da > ×2, corré --staging-medir UNA vez más y traé las dos salidas (en local la primera en frío dio ×2,6).
    La carrera (224_carrera.py) es solo local: no la corras en staging.
 2. Repetí el 0 (to_regclass → null) y: select count(*) from auth.users where id::text like '00000000-0000-4000-8224-%';  → 0
@@ -205,9 +234,7 @@ Ver la descripción del PR (D-291-1 a D-291-6).
 **D-291-4 (hallazgo 322) — decidido por el dueño el 4-dic:** dentro de la 224, frenar con contenido distinto salvo
 confirmación con nota (§1). Hecho en la ronda 3.
 
-**Abierta (nueva, del hallazgo 323):** el límite S4 (§4). Opciones: (a) dejarlo documentado (ventana de un segundo, se ve en
-la lista de reglas a inactivos, que hoy da 0 en prod) — **recomendado** para no tocar el resolver ahora; (b) guarda nueva en
-`inv_linea_producto` (trigger: ninguna regla vigente nueva hacia un artículo inactivo) en otra migración con su batería.
+**Límite S4 del hallazgo 323 — decidido por el dueño el 4-dic:** guarda dentro de la 224 (trigger, §1). Hecho en la ronda 3.
 
 ## 10. Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué |

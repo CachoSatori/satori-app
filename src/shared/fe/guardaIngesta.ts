@@ -24,7 +24,7 @@ export interface GuardaLinea extends ResultadoGuarda {
   aviso: AvisoPasado | null
 }
 
-/** Lo que la guarda necesita del artículo (hoy `ProductoCat`; con la 222, también `unidad_base` y `contenido_base`). */
+/** Lo que la guarda necesita del artículo: `ProductoCat` con `unidad_base` y `contenido_base` (pieza 4: `conContenido` los trae de `inv_costos`). */
 export type ArticuloGuarda = Pick<ProductoCat, 'nombre' | 'unidad' | 'categoria'>
   & { unidad_base?: 'g' | 'ml' | 'ud' | null; contenido_base?: number | null }
 

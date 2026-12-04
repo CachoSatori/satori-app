@@ -11,6 +11,7 @@ import { armarFacturas, claveGrupo, type CabeceraFe, type Factura, type FilaLine
 import type { EmisorServicio, ReglaCuenta, ReglaProducto } from '../fe/sugerencias'
 import type { Asociacion, CompraProducto } from '../fe/productosAsociaciones'
 import { dateCR } from '../utils'
+import { parsearPendientes, type Pendientes } from '../fe/completarContenido'
 import { parsearReasignaciones, parsearVista, type Reasignacion, type VistaReasignar } from '../fe/reasignar'
 
 const sb = supabase as unknown as SupabaseClient
@@ -94,6 +95,16 @@ export async function getReasignaciones(productoId: string): Promise<Resultado<R
     return { ok: false, error }
   }
 }
+
+// ── Mig 222 (contenido por unidad, pieza 4): «Completar contenido». La base valida rol, local y D6-bis (42501 / 22023). ──
+/** Artículos de conteo ACTIVOS sin contenido, con sus líneas de FE de 90 días (owner, contador; manager su local). */
+export const getContenidoPendientes = (local: string | null = null): Promise<Resultado<Pendientes>> =>
+  rpc('inv_contenido_pendientes', { p_local: local }, 'No se pudo leer la lista de contenido.', parsearPendientes)
+/** Completa (o corrige / quita, owner y contador) el contenido de un artículo; deja la fila en la bitácora de la 222.
+ *  base y contenido null + origen null: lo vuelve a vacío (deshacer). origen «no_aplica»: «No va en recetas». */
+export const guardarContenido = (id: string, base: string | null, contenido: number | null, origen: string | null, lectura: string | null = null) =>
+  rpc('inv_producto_contenido', { p_id: id, p_base: base, p_contenido: contenido, p_origen: origen, p_lectura: lectura },
+      'No se pudo guardar el contenido.', resultadoDe)
 
 export interface FotoAConfirmar { document_id: string; indice: number; item: number }
 export function confirmarFoto(f: FotoAConfirmar, destino: 'producto' | 'cuenta', producto: string | null, factor: number | null,

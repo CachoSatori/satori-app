@@ -76,7 +76,7 @@ sin botones. Resto: nada (guía `docs/sop-app/INVENTARIO.md`).
   (md5 del archivo `b280a97c7ad85b61c6624d87adfd215b`)
 - `sha256` `scripts/sql/224_rollback.sql` = `ecf7cdcb1bb33ca06499564c87f2946d1050bd56c817b430365bb00be7b83e29`
 - md5 sin espacios de los cuerpos nuevos: `inv_producto_reasignar` `c7451ede…` · `inv_producto_reasignacion_deshacer` `704350930f07…` ·
-  `_inv_regla_a_activo` `71339871…`
+  `_inv_regla_a_activo` `71339871e524…`
   (`--medir` los devuelve en `md5_224`: así se ve que lo medido es este archivo).
 - Guarda R13: md5 sin espacios de `inv_compras_sincronizar` viva = `529f1a3083fe8b1e85f24e8eb576bb4b` (la de la 218) ·
   `inv_linea_resolver` = `1f4730478c63670d7fa1d198bd76d255` (208: la llave de su candado es la que se replica) · columnas
@@ -218,7 +218,7 @@ un ERROR a propósito con el resultado en JSON (la transacción nunca llega a co
    python3 scripts/sql/224_pruebas.py --staging                 → {"ok": 88, "total": 88, "fallan": []}
    python3 scripts/sql/224_pruebas.py --staging --mutar todas   → 36 líneas «✓», ninguna «✗»
    python3 scripts/sql/224_pruebas.py --staging-medir           → 3 líneas «✓» (vista < 500 ms; reasignar y deshacer < 8 s y ≤ ×2 de resolver_regla);
-                                                                  md5_224 = reasignar c7451ede… · deshacer 704350930f07… · trigger 71339871…
+                                                                  md5_224 = reasignar c7451ede… · deshacer 704350930f07… · trigger 71339871e524…
    md5 del .sql en el clon: b280a97c7ad85b61c6624d87adfd215b
    Si reasignar da > ×2, corré --staging-medir UNA vez más y traé las dos salidas (en local la primera en frío dio ×2,6).
    La carrera (224_carrera.py) es solo local: no la corras en staging.

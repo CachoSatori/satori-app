@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })),
+  registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
+  reintentarAsociarIgual: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
@@ -149,10 +151,17 @@ describe('ronda 2 · «¿O es X?» sin resolver queda fuera del bloque', () => {
     expect(l1.querySelector('[data-bloque="alternativa"]')).toBeNull()
     expect(screen.getByText('Aceptar las 1 sugeridas')).toBeTruthy()
   })
-  it('«Es ese» la asocia al existente (no crea nada)', async () => {
+  it('«Es ese» la asocia al existente (no crea nada): «Es ese» es el segundo toque del aviso de nombre → un solo «Aceptar esta», que lo anota', async () => {
     const l1 = await montarAlt()
     fireEvent.click(within(l1).getByText('Es ese'))
-    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    // pieza 2, ronda 2 (decisión del dueño): el aviso de nombre ya está confirmado; sigue fuera del lote
+    const g = l1.querySelector('[data-bloque="guarda-presentacion"]') as HTMLElement
+    expect([g.getAttribute('data-aviso'), g.getAttribute('data-confirmado')]).toEqual(['nombre', 'es-ese'])
+    expect(g.textContent).toContain('Lo confirmaste con «Es ese»')
+    expect(within(l1).queryByText('Asociar igual')).toBeNull()
+    expect(screen.getByText('Aceptar las 0 sugeridas')).toBeTruthy()
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:\d+:1$/), 'pC', 'nombre'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(api.crearProducto).not.toHaveBeenCalled()
     expect(llamadas()[0][2]).toBe('pC')
@@ -212,16 +221,21 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     await abrir()
     const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
     const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
-    expect(l1.querySelector('[data-bloque="otra-presentacion"]')?.textContent)
-      .toBe('A confirmar, otra presentación: la factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml. Revisá que sea ese producto y el factor, y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).')
-    expect(l2.querySelector('[data-bloque="otra-presentacion"]')).toBeNull()
+    // pieza 2: la guarda única reemplaza a la «otra presentación» de AUD-286 (mismo porqué, ahora con segundo toque)
+    expect(l1.querySelector('[data-bloque="guarda-presentacion"]')?.textContent)
+      .toContain('A confirmar: otro contenido. La factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml. Puede ser otro artículo. No entra en «Aceptar las N sugeridas».')
+    expect(l2.querySelector('[data-bloque="guarda-presentacion"]')).toBeNull()
+    expect(within(l1).queryByText('Aceptar esta')).toBeNull()
     fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
     expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-2', 'pW', 1]])
     vi.clearAllMocks()
-    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    fireEvent.click(within(l1).getByText('Asociar igual'))
+    fireEvent.click(within(l1).getByText('Sí, asociar igual'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(llamadas()[0].slice(2, 4)).toEqual(['pW', 1])
+    // D10: la fila de «Asociar igual» (sin la 222 no deja fila, pero el llamado sale con la línea y el aviso)
+    await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:\d+:1$/), 'pW', 'otro_contenido'))
   })
   it('elegido a mano en «Cambiar» también queda a confirmar', async () => {
     H.datos = { facturas: [factura([renglon(1, 'Ron ficticio 375ML', null, { cabys: null })])], reglas: [], reglasCuenta: [], sinFactura: 0 }
@@ -230,7 +244,8 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     fireEvent.click(within(l1).getByText('Cambiar'))
     fireEvent.change(screen.getByLabelText('Qué es Ron ficticio 375ML'), { target: { value: 'producto' } })
     fireEvent.change(screen.getByLabelText('Producto para Ron ficticio 375ML'), { target: { value: 'pW' } })
-    expect(l1.querySelector('[data-bloque="otra-presentacion"]')?.textContent).toContain('otra presentación: la factura dice 375 ml')
+    expect(l1.querySelector('[data-bloque="guarda-presentacion"]')?.textContent).toContain('La factura dice 375 ml')
+    expect(screen.getByText('Aceptar las 0 sugeridas')).toBeTruthy()
   })
   it('ronda 2 · «Es ese» con otra presentación: queda a confirmar y fuera del lote', async () => {
     // paso 4: el único producto del CABYS (el vino de 750) con un nombre que no se parece → «¿O es …?»
@@ -240,10 +255,13 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     }
     await abrir()
     const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
-    expect(l1.querySelector('[data-bloque="otra-presentacion"]')).toBeNull()
+    expect(l1.querySelector('[data-bloque="guarda-presentacion"]')).toBeNull()
     fireEvent.click(within(l1).getByText('Es ese'))
-    expect(l1.querySelector('[data-bloque="otra-presentacion"]')?.textContent).toContain('otra presentación: la factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml')
+    expect(l1.querySelector('[data-bloque="guarda-presentacion"]')?.textContent).toContain('La factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml')
     expect(screen.getByText(/Aceptar las \d+ sugeridas/).textContent).toBe('Aceptar las 0 sugeridas')
+    // ronda 2: «Es ese» confirma solo el NOMBRE; con otro contenido sigue el segundo toque
+    expect(within(l1).queryByText('Aceptar esta')).toBeNull()
+    expect(within(l1).getByText('Asociar igual')).toBeTruthy()
   })
 })
 

@@ -101,6 +101,34 @@ export function confirmarFoto(f: FotoAConfirmar, destino: 'producto' | 'cuenta',
     p_cantidad: cantidad, p_costo: costo, p_cuenta: cuenta, p_tipo_cambio: tipoCambio,
   }, 'No se pudo confirmar la línea de la foto.', resultadoDe)
 }
+/**
+ * Contenido por unidad, pieza 2 (D10): «Asociar igual» deja una fila en la bitácora de la migración que la crea (222;
+ * la spec la llamaba 219) con `inv_asociar_igual_registrar`. Mientras no esté aplicada la función no existe: se detecta
+ * por el error (PGRST202 / 42883) y no se vuelve a llamar por `REPROBAR_ASOCIAR_IGUAL_MS` (o hasta
+ * `reintentarAsociarIgual()`, que la pantalla llama al recargar sus datos). Cualquier otro error (42501, 22023, red) va
+ * al diagnóstico de la consola y tampoco frena. NUNCA frena la asociación: devuelve si dejó fila.
+ */
+/** No está en la 208 (la crea una migración con firma, todavía no escrita): por constante, fuera del contrato de la 208. */
+export const FN_ASOCIAR_IGUAL = 'inv_asociar_igual_registrar'
+export const REPROBAR_ASOCIAR_IGUAL_MS = 10 * 60 * 1000
+let asociarIgualNoExisteHasta = 0
+export async function registrarAsociarIgual(linea: string, producto: string, aviso: 'otro_contenido' | 'nombre' | 'ambos',
+                                            ahora: () => number = Date.now): Promise<{ registrado: boolean }> {
+  if (ahora() < asociarIgualNoExisteHasta) return { registrado: false }
+  try {
+    const { error } = await sb.rpc(FN_ASOCIAR_IGUAL, { p_linea: linea, p_producto: producto, p_aviso: aviso })
+    if (!error) return { registrado: true }
+    if (error.code === 'PGRST202' || error.code === '42883') asociarIgualNoExisteHasta = ahora() + REPROBAR_ASOCIAR_IGUAL_MS
+    else console.warn(`[compras-diag] «Asociar igual» no quedó anotado (${error.code ?? 'sin código'})`)
+    return { registrado: false }
+  } catch {
+    console.warn('[compras-diag] «Asociar igual» no quedó anotado (red)')
+    return { registrado: false }
+  }
+}
+/** Vuelve a probar si la función existe (al recargar los datos de la pantalla). */
+export const reintentarAsociarIgual = () => { asociarIgualNoExisteHasta = 0 }
+
 export const confirmarMovimiento = (id: string) =>
   rpc('inv_movimiento_confirmar', { p_id: id }, 'No se pudo confirmar.', resultadoDe)
 /** Owner y contador: descartar una compra cuya foto se borró en Caja (queda «reemplazado», no se borra). */

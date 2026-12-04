@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   verReasignar: vi.fn(),
   reasignarProducto: vi.fn(),
   deshacerReasignacion: vi.fn(),
+  registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
+  reintentarAsociarIgual: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
@@ -141,13 +143,14 @@ describe('InvProductos · «Cambiar»', () => {
     fireEvent.change(screen.getByLabelText('Producto para ron coco lt'), { target: { value: 'pZ' } })   // botella → g: factor a escribir
     fireEvent.change(screen.getByLabelText('Factor de la asociación de ron coco lt'), { target: { value: '1.000' } })
     expect(document.querySelector('[data-duda-miles="Factor"]')).not.toBeNull()
-    const guardar = screen.getByText('Guardar cambio') as HTMLButtonElement
-    expect(guardar.disabled).toBe(true)
-    fireEvent.click(guardar)
+    // pieza 2: «Limón ácido» no se parece a «ron coco lt» → aviso de nombre; sin el factor no se ofrece «Asociar igual»
+    expect(document.querySelector('[data-bloque="guarda-presentacion"]')?.getAttribute('data-aviso')).toBe('nombre')
+    expect(screen.queryByText('Asociar igual')).toBeNull()
     expect(api.resolverLinea).not.toHaveBeenCalled()
     fireEvent.click(within(document.querySelector('[data-duda-miles="Factor"]') as HTMLElement).getByText(/^1000 /))
-    expect(guardar.disabled).toBe(false)
-    fireEvent.click(guardar)
+    fireEvent.click(screen.getByText('Asociar igual'))
+    expect(api.resolverLinea).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Sí, asociar igual'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.anything(), 'producto', 'pZ', 1000, null))
   })
 

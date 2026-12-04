@@ -91,3 +91,25 @@ select count(*) as notas, count(*) filter (where sola and reconocido) as solas_c
   from n;
 rollback;
 ```
+
+### COMPRAS — costo por unidad base (SPEC-contenido-por-unidad §7, mig 222)
+> **% del monto comprado en los últimos 30 días, en categorías de receta (todas menos `insumos`), sobre artículos que ya
+> dicen cuánto traen (`contenido_base`; con precio, eso es `costo_base` en `inv_costos`).** Meta: ≥ 95 %.
+
+- Línea de base (prod, 3-dic, solo lectura, antes de la 222: «tiene base» = artículo de medida g, litro o galón):
+  **58,7 %** del monto, 417 de 762 compras. Con la 222 aplicada, el mismo número sale de `contenido_base` (los de medida ya
+  lo tienen; sube a medida que se completa la lista «Completar contenido»).
+- Corre como postgres en solo lectura; no devuelve montos, solo el porcentaje.
+
+```sql
+begin read only;
+with c as (
+  select p.contenido_base is not null as con_base, m.cantidad * m.costo_crc as monto
+    from public.inv_movimientos m join public.inv_productos p on p.id = m.producto_id
+   where m.tipo = 'compra' and m.estado = 'vigente' and p.categoria <> 'insumos'
+     and m.fecha > (now() at time zone 'America/Costa_Rica')::date - 30)
+select round(100.0 * sum(monto) filter (where con_base) / nullif(sum(monto), 0), 1) as pct_con_base, count(*) as compras,
+       count(*) filter (where con_base) as compras_con_base
+  from c;
+rollback;
+```

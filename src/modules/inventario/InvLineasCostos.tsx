@@ -17,6 +17,7 @@
  *    últimas compras, y «Cambiar» para corregir una asociación ya aceptada (inv_linea_resolver la reemplaza).
  *  · AUD-262: «1.250» escrito a mano (Cantidad, Costo, Factor, TC, Costo a mano) no se guarda sin elegir miles o decimal
  *    (`dudaDeMiles`, R40); topes de costo y cantidad en `errorDeNumeros`.
+ *  · Contenido por unidad, pieza 2: la línea de foto elegida a un artículo pasa por la guarda única (punto «foto»).
  * Nada de esta pantalla toca la Caja, la Bandeja ni las facturas.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -34,6 +35,8 @@ import { factorUnidad } from '../../shared/fe/sugerencias'
 import InvPorFactura from './InvPorFactura'
 import InvProductos from './InvProductos'
 import PreguntaMiles from './PreguntaMiles'
+import AvisoGuarda from './AvisoGuarda'
+import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import { fi } from '../../shared/utils'
 
@@ -380,6 +383,12 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
   const err = destino === 'producto' ? errDe(vals) : null
   const nombre = f.descripcion ?? 'Línea sin detalle'
   const listo = destino === 'cuenta' ? !!cuenta : destino === 'producto' && !!producto && !err
+  // pieza 2: la guarda única de presentación (punto «foto»), con el artículo y el factor elegidos. Sin línea de FE:
+  // «Asociar igual» no deja fila en la bitácora de la 222.
+  const guarda = destino === 'producto' && producto
+    ? guardaDeLinea('foto', { detalle: f.descripcion, codigo: f.codigo, unidad: f.unidad, unidad_comercial: null, cabys: null },
+                    productos.find(p => p.id === producto), numeroDe(factor))
+    : null
   const poner: Record<ClaveFoto, (t: string) => void> = { factor: setFactor, cantidad: setCantidad, costo: setCosto, tc: setTc }
   const escribir = (clave: ClaveFoto) => (e: { target: { value: string } }) => { poner[clave](e.target.value); setDuda(null) }
   const guardarProducto = (v: ValoresFoto) => {
@@ -427,11 +436,20 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
             <option value="">Elegí la cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
           </select>
         )}
-        {destino && <button className="tips-btn" disabled={ocupado || !listo || (destino === 'producto' && !!duda)} onClick={() => {
+        {destino && !(destino === 'producto' && guarda?.fueraDeLote) && <button className="tips-btn" disabled={ocupado || !listo || (destino === 'producto' && !!duda)} onClick={() => {
           if (destino === 'cuenta') { void correr(`f${f.document_id}${f.item}`, () => confirmarFoto(f, 'cuenta', null, null, null, null, cuenta), 'Listo: línea de foto a la cuenta.'); return }
           guardarProducto(vals)
         }}>Confirmar</button>}
       </div>
+      {/* pieza 2: con aviso, «Confirmar» deja lugar a «Es otro artículo» / «Asociar igual» (segundo toque) */}
+      {destino === 'producto' && guarda?.fueraDeLote && (
+        <AvisoGuarda guarda={guarda} ocupado={ocupado}
+          onEsOtro={() => {
+            setProducto(''); setFactor(''); setFactorAuto(null); setDuda(null)
+            requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-foto="${f.document_id}|${f.indice}|${f.item}"] select[aria-label^="Producto de la foto"]`)?.focus())
+          }}
+          onAsociarIgual={listo && !duda ? () => guardarProducto(vals) : null} />
+      )}
       {destino === 'producto' && duda && <PreguntaMiles nombre={duda.nombre} d={duda.d} ocupado={ocupado} onElegir={t => {
         poner[duda.clave](t)
         guardarProducto({ ...vals, [duda.clave]: t })

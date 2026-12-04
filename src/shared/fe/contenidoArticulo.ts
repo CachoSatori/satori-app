@@ -4,7 +4,7 @@
  * `sugerencias.ts`. Sin pantalla: la pieza 2 conecta la guarda, la 4 la lista «Completar contenido».
  *
  *  · `baseDeUnidad`: g → (g, 1) · litro → (ml, 1 000) · galón → (ml, 3 785), de la tabla única (`conversiones.ts`). Gemela
- *    futura: `_inv_base_de_unidad` de la 219. Los artículos de conteo (ud, botella, paquete, cubeta, orden) dan null.
+ *    futura: `_inv_base_de_unidad` de la 222. Los artículos de conteo (ud, botella, paquete, cubeta, orden) dan null.
  *  · `proponerContenido`: para un artículo de conteo, TODAS las lecturas de los últimos 90 días (detalle de cada línea de
  *    FE con regla vigente, la unidad comercial leída como texto —R-I4— y el nombre del artículo), y una propuesta con su
  *    confianza (§3.2) y los botones de §4.2. Si las lecturas no coinciden, no se adivina (baja); no hay estado «mezcla»
@@ -19,7 +19,7 @@ import { G_POR_OZ, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversio
 import { coincideNombre, palabras, similitud, sinCodigo, TOLERANCIA_PRESENTACION } from './sugerencias'
 
 export type BaseUso = 'g' | 'ml' | 'ud'
-/** Lista de §2.1 (`contenido_origen` de la 219). */
+/** Lista de §2.1 (`contenido_origen` de la 222). */
 export type OrigenContenido = 'medida' | 'factura' | 'nombre' | 'habitual' | 'manual' | 'no_aplica'
 
 // ── Base fija de los artículos de medida ────────────────────────────────────────────────────────────────────────
@@ -36,7 +36,7 @@ export function baseDeUnidad(unidad: string | null | undefined): { base: BaseUso
 export const CATEGORIAS_RECETA = ['alimentos', 'bebidas_sin_alcohol', 'cervezas', 'licores', 'vinos'] as const
 const BEBIDAS = new Set(['bebidas_sin_alcohol', 'cervezas', 'licores', 'vinos'])
 
-/** El artículo, como lo lee la lista (las tres columnas de la 219 son opcionales: hoy no existen). */
+/** El artículo, como lo lee la lista (las tres columnas de la 222 son opcionales: hoy no existen). */
 export interface ArticuloContenido {
   nombre: string
   /** unidad de stock (`inv_productos.unidad`) */
@@ -330,15 +330,22 @@ function piezaDeLinea(l: LineaGuarda, factor: number | null, articulo: ArticuloC
   const cantidad = paquete ? c.factorPropuesto / f : c.porUnidad
   return { base: c.base, cantidad, onzas: esOnza(c) ? cantidad / G_POR_OZ : null }
 }
-/** El contenido del artículo: el guardado; si no, el fijo de su unidad de medida; si no, su nombre (lo de hoy). */
+/**
+ * El contenido del artículo. De medida (g, litro, galón): si su NOMBRE dice el tamaño de una pieza («Ron 750 ml» en
+ * litro), ese tamaño (como la «otra presentación» de AUD-286, ronda 2 de la pieza 2); si no, solo la clase de su base
+ * fija (la cantidad la cuida el factor). De conteo: el contenido guardado; si no, su nombre (lo de hoy).
+ */
 function piezaDeArticulo(a: ArticuloContenido): (Pieza & { medida: boolean; delNombre: boolean }) | null {
-  if (a.unidad_base && a.contenido_base) return { base: a.unidad_base, cantidad: a.contenido_base, onzas: null, medida: false, delNombre: false }
+  const delNombre = (): (Pieza & { medida: boolean; delNombre: boolean }) | null => {
+    const c = contenidoDelDetalle(a.nombre, null, null)
+    if (c.factorPropuesto === null || c.base === 'ud') return null
+    const cantidad = a.unidad === 'paquete' ? c.factorPropuesto : c.porUnidad
+    return { base: c.base, cantidad, onzas: esOnza(c) ? cantidad / G_POR_OZ : null, medida: false, delNombre: true }
+  }
   const fija = baseDeUnidad(a.unidad)
-  if (fija) return { base: fija.base, cantidad: fija.contenido, onzas: null, medida: true, delNombre: false }
-  const c = contenidoDelDetalle(a.nombre, null, null)
-  if (c.factorPropuesto === null || c.base === 'ud') return null
-  const cantidad = a.unidad === 'paquete' ? c.factorPropuesto : c.porUnidad
-  return { base: c.base, cantidad, onzas: esOnza(c) ? cantidad / G_POR_OZ : null, medida: false, delNombre: true }
+  if (fija) return delNombre() ?? { base: fija.base, cantidad: fija.contenido, onzas: null, medida: true, delNombre: false }
+  if (a.unidad_base && a.contenido_base) return { base: a.unidad_base, cantidad: a.contenido_base, onzas: null, medida: false, delNombre: false }
+  return delNombre()
 }
 const comoLiquido = (p: Pieza, otro: Pieza): Pieza =>
   (p.onzas !== null && otro.base === 'ml' ? { base: 'ml', cantidad: p.onzas * ML_POR_OZ_LIQUIDA, onzas: p.onzas } : p)

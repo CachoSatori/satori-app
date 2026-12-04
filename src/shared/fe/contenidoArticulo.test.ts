@@ -1,10 +1,12 @@
 // Contenido por unidad, pieza 1 (SPEC-contenido-por-unidad §3, §6.1). TODOS los datos son FICTICIOS: artículos,
 // detalles, proveedores («P1», «P2») y llaves inventados. Mutación: `scripts/contenido/mutar_contenido.py`.
 import { describe, expect, it } from 'vitest'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import {
   avisoNombre, baseDeUnidad, guardaContenido, guardaPresentacion, HABITUALES, lecturaDelNombre, lecturasDeLinea, proponerContenido,
   PUNTOS_DE_ENTRADA, revisarRegla, textoContenido, textoUnidadComercial, UMBRAL_AVISO_NOMBRE,
-  type ArticuloContenido, type EntradaGuarda, type LineaArticulo, type LineaGuarda,
+  type ArticuloContenido, type EntradaGuarda, type LineaArticulo, type LineaGuarda, type PuntoDeEntrada,
 } from './contenidoArticulo'
 import { contenidoDelDetalle, UC_BOTELLA, UC_EMPAQUE, UC_ENVASE } from './contenidoDelDetalle'
 
@@ -231,6 +233,14 @@ describe('guardaPresentacion — reglas', () => {
     expect(guardaContenido(g('HARINA 25KG'), 25000, art('Harina', 'g'))).toBeNull()
     expect(guardaContenido(g('SOYA 1 GAL'), 1, art('Soya', 'galon'))).toBeNull()
   })
+  it('F37b artículo de medida con el tamaño en el NOMBRE: avisa la presentación (ronda 2 de la pieza 2, como AUD-286)', () => {
+    expect(guardaContenido(g('RON AÑEJO 375ML', { cabys: '2419999000000' }), 0.375, art('Ron añejo 750 ml', 'litro', 'licores')))
+      .toBe('la factura dice 375 ml y «Ron añejo 750 ml» es de 750 ml')
+    expect(guardaContenido(g('RON AÑEJO 750ML', { cabys: '2419999000000' }), 0.75, art('Ron añejo 750 ml', 'litro', 'licores'))).toBeNull()
+    // con la base guardada (la 222: g → g, 1) un artículo de medida sigue comparando solo la clase, nunca 25 000 contra 1
+    expect(guardaContenido(g('HARINA 25KG'), 25000, art('Harina', 'g', 'alimentos', { unidad_base: 'g', contenido_base: 1 }))).toBeNull()
+    expect(guardaContenido(g('ACEITE 500ML'), 0.5, art('Harina', 'g', 'alimentos', { unidad_base: 'g', contenido_base: 1 }))).toMatch(/peso \(g\)/)
+  })
   it('F38 paquete en unidades, con el factor: «x50» a un paquete de 100 contradice; de 50, no', () => {
     expect(guardaContenido(g('NORI X50', { unidad_comercial: 'PQ' }), 1, art('Alga', 'paquete', 'alimentos', { unidad_base: 'ud', contenido_base: 100 })))
       .toBe('la factura dice 50 ud y el artículo es de 100 ud')
@@ -294,5 +304,98 @@ describe('D8 y textos', () => {
   it('F48 textoContenido', () => {
     expect([textoContenido('ml', 750), textoContenido('ml', 1800), textoContenido('g', 250), textoContenido('g', 1000), textoContenido('ud', 50)])
       .toEqual(['750 ml', '1,8 L', '250 g', '1 kg', '50 ud'])
+  })
+})
+
+// ── Pieza 2: los puntos de entrada DE VERDAD llaman a la guarda (hallazgo 312; patrón de `ventasSoloPos.test.ts`) ──
+describe('contrato pieza 2: cada camino que asocia a un artículo existente pasa por la guarda única', () => {
+  const RAIZ = new URL('../../..', import.meta.url).pathname
+  const leer = (r: string) => readFileSync(join(RAIZ, r), 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '')
+  const archivos = (dir: string): string[] => readdirSync(dir).flatMap(n => {
+    const p = join(dir, n)
+    return statSync(p).isDirectory() ? archivos(p) : [p]
+  })
+  const fuentes = archivos(join(RAIZ, 'src'))
+    .filter(p => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$|\.testutil\.ts$/.test(p))
+    .map(p => ({ ruta: relative(RAIZ, p), texto: readFileSync(p, 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '') }))
+  // dónde vive cada punto de entrada que existe hoy, y la llamada que lo prueba
+  const CABLEADO: Record<Exclude<PuntoDeEntrada, 'asistente_ia'>, { archivo: string; llamada: RegExp }[]> = {
+    por_factura: [{ archivo: 'src/modules/inventario/InvPorFactura.tsx', llamada: /guardaDePropuesta\(\s*r\s*,\s*propuestaDe\(/ }],
+    a_mano: [
+      // «Por factura»: lo elegido a mano (Editor, «Es ese») es una propuesta con origen «manual» → punto «a_mano»
+      { archivo: 'src/shared/fe/guardaIngesta.ts', llamada: /p\.origen === 'manual' \? 'a_mano'/ },
+      { archivo: 'src/modules/inventario/InvProductos.tsx', llamada: /guardaDeLinea\(\s*'a_mano'/ },
+    ],
+    foto: [{ archivo: 'src/modules/inventario/InvLineasCostos.tsx', llamada: /guardaDeLinea\(\s*'foto'/ }],
+  }
+  it('F49 cada punto de entrada que existe en el código llama a la guarda; el asistente de IA todavía no existe', () => {
+    for (const [punto, sitios] of Object.entries(CABLEADO)) {
+      for (const s of sitios) expect(leer(s.archivo), `${punto} en ${s.archivo}`).toMatch(s.llamada)
+    }
+    expect([...PUNTOS_DE_ENTRADA].filter(p => !(p in CABLEADO))).toEqual(['asistente_ia'])
+    // si aparece un camino del asistente que asocia, esta prueba obliga a cablearlo
+    expect(fuentes.filter(f => /'asistente_ia'/.test(f.texto)).map(f => f.ruta)).toEqual(['src/shared/fe/contenidoArticulo.ts'])
+  })
+  // ronda 2 (verificador): F50 mira LLAMADA por llamada y su componente, no el archivo entero
+  /** Llamadas que asocian sin pasar por la guarda A PROPÓSITO (una por una, con el porqué). */
+  const PERMITIDAS: { archivo: string; componente: string; llamada: RegExp; porque: string }[] = [
+    { archivo: 'src/modules/inventario/InvLineasCostos.tsx', componente: 'AConfirmarCard', llamada: /^resolverLinea\(\{ local: m\.location_id, \.\.\.r \}, 'producto', m\.producto_id,/,
+      porque: '«Corregir factor»: el MISMO artículo con otro factor (no cambia de artículo)' },
+  ]
+  /** Cada llamada a `aceptarEnFila`, `resolverLinea` o `confirmarFoto` en src/modules, con su componente (función de arriba). */
+  const llamadas = (f: { ruta: string; texto: string }) => {
+    const out: { componente: string; llamada: string; cuerpo: string }[] = []
+    const funciones = [...f.texto.matchAll(/^(?:export (?:default )?)?function (\w+)/gm)].map(m => ({ nombre: m[1], desde: m.index ?? 0 }))
+    for (const m of f.texto.matchAll(/\b(aceptarEnFila|resolverLinea|confirmarFoto)\(/g)) {
+      const en = m.index ?? 0
+      let k = en + m[0].length, nivel = 1
+      while (k < f.texto.length && nivel > 0) { if (f.texto[k] === '(') nivel += 1; else if (f.texto[k] === ')') nivel -= 1; k += 1 }
+      const i = funciones.findLastIndex(x => x.desde < en)
+      const fn = funciones[i] ?? { nombre: '(módulo)', desde: 0 }
+      const hasta = funciones[i + 1]?.desde ?? f.texto.length
+      out.push({ componente: fn.nombre, llamada: f.texto.slice(en, k).replace(/\s+/g, ' '), cuerpo: f.texto.slice(fn.desde, hasta) })
+    }
+    return out
+  }
+  /** Los argumentos de primer nivel de una llamada («f(a, { b, c }, 'x')» → ['a', '{ b, c }', "'x'"]). */
+  const argumentos = (llamada: string) => {
+    const dentro = llamada.slice(llamada.indexOf('(') + 1, -1)
+    const out: string[] = []
+    let nivel = 0, desde = 0
+    for (let k = 0; k < dentro.length; k += 1) {
+      const ch = dentro[k]
+      if ('([{'.includes(ch)) nivel += 1
+      else if (')]}'.includes(ch)) nivel -= 1
+      else if (ch === ',' && nivel === 0) { out.push(dentro.slice(desde, k).trim()); desde = k + 1 }
+    }
+    out.push(dentro.slice(desde).trim())
+    return out
+  }
+  it('F50 cada LLAMADA que asocia una línea a un artículo pasa por la guarda en su componente (o está permitida con su porqué)', () => {
+    const sinGuarda: string[] = []
+    let vistas = 0
+    for (const f of fuentes.filter(x => x.ruta.startsWith('src/modules/'))) {
+      for (const c of llamadas(f)) {
+        vistas += 1
+        // a una cuenta (literal): no hay artículo
+        if (argumentos(c.llamada)[1] === "'cuenta'") continue
+        if (PERMITIDAS.some(p => p.archivo === f.ruta && p.componente === c.componente && p.llamada.test(c.llamada))) continue
+        if (!/\bguardaDe(Linea|Propuesta)\(/.test(c.cuerpo)) sinGuarda.push(`${f.ruta} · ${c.componente} · ${c.llamada.slice(0, 80)}`)
+      }
+    }
+    expect(vistas).toBeGreaterThanOrEqual(6)
+    expect(sinGuarda).toEqual([])
+    // y nadie llama a las funciones de la base por fuera de la API
+    expect(fuentes.filter(f => f.ruta.startsWith('src/modules/') && /inv_linea_resolver|inv_foto_confirmar/.test(f.texto)).map(f => f.ruta)).toEqual([])
+  })
+  it('F51 ninguna pantalla compara por su cuenta: `otraPresentacion`, `guardaContenido` y `avisoNombre` solo dentro de src/shared/fe', () => {
+    const porSuCuenta = fuentes.filter(f => !f.ruta.startsWith('src/shared/fe/') && /\b(otraPresentacion|guardaContenido|avisoNombre|guardaPresentacion)\(/.test(f.texto))
+    expect(porSuCuenta.map(f => f.ruta)).toEqual([])
+    // y la única llamada a `guardaPresentacion` fuera de su archivo es el adaptador de la ingesta
+    expect(fuentes.filter(f => f.ruta !== 'src/shared/fe/contenidoArticulo.ts' && /\bguardaPresentacion\(/.test(f.texto)).map(f => f.ruta))
+      .toEqual(['src/shared/fe/guardaIngesta.ts'])
+  })
+  it('F52 «Por factura»: el lote filtra con la guarda (`motivoFueraDeLote` con `guardaDe(r)`)', () => {
+    expect(leer('src/modules/inventario/InvPorFactura.tsx')).toMatch(/motivoFueraDeLote\(r, propuestaDe\(r\.grupo\), [^)]*\)?[^)]*, guardaDe\(r\)\)/)
   })
 })

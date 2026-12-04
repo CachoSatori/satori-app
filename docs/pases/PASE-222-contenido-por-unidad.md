@@ -88,7 +88,8 @@ mismos md5; 2 artículos y 2 movimientos (staging **no tiene datos de prod**: ve
   con 747 artículos pendientes (meta ≤ 500 ms) · `inv_producto_contenido` ~1–4 ms.
 - **Contrato con datos de prod:** staging no tiene datos de prod (2 artículos): el «md5 por fila con datos de prod» se hace en
   prod en solo lectura **antes de la firma** (§4 bis: 407/407, 0 distintas) y de nuevo en el humo del pase (§5).
-- **Staging (regla 14): pendiente**, la corre la sesión de CC del dueño con el prompt de §8 (conector, sin psql).
+- **Staging (regla 14): hecho** por la sesión de CC del dueño, 3-dic 21:08–21:10 CR, cabeza `84d77f22`: batería 100/100 · mutaciones
+  59/59 muerden · P2 `contrato_md5_igual` true, pareado ×1,047, pendientes 93,2 ms. Ledger 221 antes y después, sin restos.
 
 ## 4 bis. Contrato de `inv_costos` en PROD, solo lectura — PASO PREVIO A LA FIRMA (propuesta del verificador, ronda 2)
 El cuerpo de `inv_costos` de la 222 como **consulta suelta** (la base fija y `_inv_costo_base` puestas inline, sacadas de la propia
@@ -244,4 +245,5 @@ Entrega: los dos JSON tal cual, hora CR y SHA.
 ## 9. Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
-| — | — | (sin firma) |
+| 2026-12-03 22:37 | dueño | FIRMO #451 sobre `84d77f22` o el SHA de traer main sin choques: mig 222 (merge con «URGENTE: mergear ya») |
+| 2026-12-03 22:43 | sesión de Claude | merge `927db701` · Supabase Preview success · humo §5 antes = después (`costos_md5` y `costos_n` 407 iguales; ledger 222; md5 `da7d8e49…`/`7ccee39e…`; medida 108; conteo 0; bitácora 0; anon 0; políticas 1) |

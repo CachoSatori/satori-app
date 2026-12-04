@@ -4,9 +4,9 @@
 > (incluye el ESTADO íntegro previo a la poda del 20-nov).
 
 ## ⚡ ARRANQUE — foto real (se REEMPLAZA en cada entrega)
-**Al día: 2026-12-03 (~16:45 CR).** `main` = `5311289` (#447, mig 221). **Ledger prod 221 · staging 218** (220 #445 y 221 #447 en prod el 3-dic; staging sigue en 218). **Próximo libre: 223** (219 no se usa: la pieza 3 de SPEC-contenido-por-unidad va como **222**, PR #451 sin firma, porque la 220 entró antes (R16); 213 reservada para el PR 2 de la 211; la 189 se OMITE a propósito). **Punto de entrada:**
+**Al día: 2026-12-03 (~23:00 CR).** `main` = `ba34721` (#452). **Ledger prod 222 · staging 222** (222 #451 en prod el 3-dic 22:43; staging: 220 y 221 a las 19:35 y 222 a las 23:10, por la sesión de CC del dueño, md5 = prod). **Próximo libre: 225** (223 reservada para el cruce «exacta», cola #39; 224 en PR #453 sin firma, hallazgo 291; 219 no se usa; 213 reservada para el PR 2 de la 211; la 189 se OMITE a propósito). **Punto de entrada:**
 [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md) (los handoffs del 21-nov en adelante viven en los documentos del proyecto de Claude, no en el repo).
-- **Entró del 2-dic 23:34 al 3-dic 06:04 (hora CR, todo con OK/firma y humo de solo lectura):** #432 docs (23:34) · **#424** Ventas En vivo B (23:41; validación física 2-dic 22:48; deploy OK) · **#434** lector FE: `MensajeReceptor` no es comprobante y clave contra el cuerpo (23:47; AUD-279/282; `fe-ingesta` redesplegada v14, contenido = `main`) · **#435 mig 216** reglas del cruce exacto (05:55; «para revisar» 42 → 20, `exacta_por_confirmar` 12, 55 conciliadas con la misma pareja, `cruce_exacta_auto` apagado; [PASE-216](docs/pases/PASE-216-reglas-cruce.md)) · **#433 mig 217** gasto por proveedor (06:04; `inv_cola` con `gastos_emisor` vacío, `grupos` y `fe_gastos_por_cuenta` idénticos; D5 sigue siendo decisión aparte; [PASE-217](docs/pases/PASE-217-gasto-por-proveedor.md)). Después: #436 docs (06:21) · **#437** la medida física del producto («85X120», «20X30 CM») no es cantidad por empaque (06:45; solo front). **Datos en prod con firma (D5 de la 217, 06:50):** lo anterior del proveedor de ferretería pasó a la cuenta Mantenimiento (129 reglas; se puede deshacer exacto con `fe_emisor_gasto_pase_deshacer`). #435 y #433 chocaron con #432 en `ESTADO.md` (y la 217 en el JSON): se resolvieron sin tocar `.sql` ni código y el dueño re-firmó.
+- **Entró el 3-dic de noche (OK del dueño «URGENTE: mergear ya», restaurante cerrado; regla 3):** **#451 mig 222** contenido por unidad, pieza 3 (22:43; firma sobre `84d77f22`; staging 100/100 y 59/59, P2 ×1,047; humo PASE-222 §5: ledger 222, md5 `da7d8e49…`/`7ccee39e…`, `costos_md5` y `costos_n` 407 iguales a antes, 108 de medida, 0 de conteo tocados, bitácora 0, anon 0) · **#450** pieza 2, guardas en la ingesta (22:49, SHA de traer main `487258990e`, sin choques) · **#452** docs del cierre (22:52). Lo anterior del 2-dic/3-dic: [ESTADO-HISTORICO](docs/historico/ESTADO-HISTORICO.md).
 - **Corte FE histórico:** 2026-11-01 00:00 CR (firma del dueño, 30-nov), nunca hacia adelante. Bitácora: [PASE-209](docs/pases/PASE-209-fe-historico-costos.md) §6.
 - **Entró después (3-dic):** **#438 mig 218** guarda ×3 sin la referencia vieja (08:4x; firma del dueño sobre 08b570e6; verificador independiente listo; staging 26/26 y 15/15; humo: md5 = PASE, movimientos sin cambios; «Líneas y costos» validada por el dueño) · **215 validada en piso** por el dueño (cajero: solo nombre y categoría editables).
 - **Abierto:** viejos #324, #287, #262, #252. «Checks protegidos» da `startup_failure` desde el 3-dic (no es requerido): diagnosticar.
@@ -28,7 +28,7 @@
 
 | Puntero | Valor |
 |---|---|
-| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `5311289` |
+| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `ba34721` |
 | `staging` (rama) | congelada desde el 13/11 (`5158698`, #167); no usar para pruebas |
 | `feat/pos-desglose` | `14bd278`: rama del **agente** del PoS (`pos-bridge/`), no se mergea a `main` |
 | Refs Supabase | **PROD `yiczgdtirrkdvohdquzf`** (`satori-app`) · **STAGING `hwiatgicyyqyezqwldia`** (`satori-staging`) |

@@ -106,10 +106,12 @@ begin
   return r;
 end $$;
 create function pg_temp.dueno(q text) returns text language sql as $$ select pg_temp.ver((select owner_id from _c224), q) $$;
-create function pg_temp.reasignar(o text, d text, aplicar boolean, quien text default 'owner') returns text language sql as $$
+create function pg_temp.reasignar(o text, d text, aplicar boolean, quien text default 'owner', confirmar boolean default false,
+                                  nota text default 'duplicado de prueba') returns text language sql as $$
   select pg_temp.ver((select case quien when 'owner' then owner_id when 'contador' then cont when 'manager' then mgr
                                         when 'manager_b' then mgr_b else caj end from _c224),
-                     format('select public.inv_producto_reasignar(%L, %L, %L::boolean, %L)::text', pg_temp.id(o), pg_temp.id(d), aplicar, 'duplicado de prueba'))
+                     format('select public.inv_producto_reasignar(%L, %L, %L::boolean, %L, %L::boolean)::text', pg_temp.id(o), pg_temp.id(d),
+                            aplicar, nota, confirmar))
 $$;
 create function pg_temp.deshacer(rid uuid, nota text default 'prueba de deshacer', quien text default 'owner') returns text language sql as $$
   select pg_temp.ver((select case quien when 'owner' then owner_id when 'contador' then cont when 'manager' then mgr else caj end from _c224),
@@ -189,7 +191,7 @@ $c1$;
 select pg_temp.ok('2a manager de su local: no (42501)', pg_temp.reasignar('A', 'B', true, 'manager') like 'ERR 42501%', pg_temp.reasignar('A', 'B', true, 'manager'));
 select pg_temp.ok('2b manager de otro local: no (42501)', pg_temp.reasignar('A', 'B', false, 'manager_b') like 'ERR 42501%');
 select pg_temp.ok('2c cajero: no (42501)', pg_temp.reasignar('A', 'B', false, 'cajero') like 'ERR 42501%');
-select pg_temp.ok('2d anon: no', pg_temp.anon(format('select public.inv_producto_reasignar(%L, %L, false, null)::text', pg_temp.id('A'), pg_temp.id('B'))) like 'ERR%');
+select pg_temp.ok('2d anon: no', pg_temp.anon(format('select public.inv_producto_reasignar(%L, %L, false, null, false)::text', pg_temp.id('A'), pg_temp.id('B'))) like 'ERR%');
 select pg_temp.ok('2e authenticated no escribe la bitácora directo',
   pg_temp.dueno(format('insert into public.inv_producto_reasignacion (location_id, origen_id, destino_id, origen_activo_antes, reglas_viejas, reglas_nuevas, por, rol) values (''prueba-224a'', %L, %L, true, ''{}'', ''{}'', %L, ''owner'') returning ''{}''',
                        pg_temp.id('A'), pg_temp.id('B'), (select owner_id from _c224))) like 'ERR 42501%');
@@ -202,7 +204,7 @@ select pg_temp.ok('3b otro local: no', pg_temp.reasignar('A', 'X', false) like '
 select pg_temp.ok('3c destino inactivo: no', pg_temp.reasignar('A', 'D', false) like 'ERR 22023%inactivo%');
 select pg_temp.ok('3d otra unidad: no, y dice cuáles', pg_temp.reasignar('A', 'C', false) like 'ERR 22023%misma unidad (ud y botella)%',
   pg_temp.reasignar('A', 'C', false));
-select pg_temp.ok('3e falta aplicar: no', pg_temp.dueno(format('select public.inv_producto_reasignar(%L, %L, null, null)::text', pg_temp.id('A'), pg_temp.id('B'))) like 'ERR 22023%');
+select pg_temp.ok('3e falta aplicar: no', pg_temp.dueno(format('select public.inv_producto_reasignar(%L, %L, null, null, false)::text', pg_temp.id('A'), pg_temp.id('B'))) like 'ERR 22023%');
 
 -- ── 4 · aplicar A → B ────────────────────────────────────────────────────────────────────────────────────────────
 create temp table _ap on commit drop as select pg_temp.js(pg_temp.reasignar('A', 'B', true)) v;
@@ -320,10 +322,126 @@ select pg_temp.ok('10e grants: authenticated solo lee; anon nada',
   and not has_table_privilege('authenticated', 'public.inv_producto_reasignacion', 'insert')
   and not has_table_privilege('authenticated', 'public.inv_producto_reasignacion', 'update')
   and not has_table_privilege('anon', 'public.inv_producto_reasignacion', 'select')
-  and not has_function_privilege('anon', 'public.inv_producto_reasignar(uuid,uuid,boolean,text)', 'execute')
+  and not has_function_privilege('anon', 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)', 'execute')
   and not has_function_privilege('anon', 'public.inv_producto_reasignacion_deshacer(uuid,text)', 'execute'));
 
--- ── 90–95 · guarda, vuelta atrás y reaplicar ────────────────────────────────────────────────────────────────────
+-- ── 11 · contenido por unidad (222; D-291-4 del dueño, hallazgo 322) ─────────────────────────────────────────────
+-- G, H: botella de 750 ml · I: botella de 1 L (1000 ml) · L: botella de 750 g (otra base) · J: botella sin contenido.
+-- G tiene una regla (proveedor 4 «VINO») y una compra; cada aplicar se deshace y se compara contra la foto de antes.
+create temp table _snap (k text, id uuid, est text) on commit drop;
+create temp table _snapx (k text primary key, r text, p text) on commit drop;
+create function pg_temp.snap(k text) returns void language sql as $$
+  insert into _snap select k, m.id, m.estado || '|' || coalesce(m.motivo_estado, '') || '|' || coalesce(m.estado_por::text, '') || '|'
+                                    || coalesce(m.estado_en::text, '') || '|' || m.producto_id
+    from public.inv_movimientos m where m.location_id = 'prueba-224a';
+  insert into _snapx values (k, pg_temp.h_reglas(), pg_temp.h_prods());
+$$;
+create function pg_temp.igual(k text) returns boolean language sql as $$
+  select not exists (select 1 from _snap s join public.inv_movimientos m on m.id = s.id
+                      where s.k = $1 and s.est is distinct from m.estado || '|' || coalesce(m.motivo_estado, '') || '|'
+                            || coalesce(m.estado_por::text, '') || '|' || coalesce(m.estado_en::text, '') || '|' || m.producto_id)
+     and (select count(*) from _snap s join public.inv_movimientos m on m.id = s.id where s.k = $1) = (select count(*) from _snap s where s.k = $1)
+     and not exists (select 1 from public.inv_movimientos m where m.location_id = 'prueba-224a' and m.estado <> 'reemplazado'
+                       and m.id not in (select s.id from _snap s where s.k = $1))
+     and (select r = pg_temp.h_reglas() and p = pg_temp.h_prods() from _snapx x where x.k = $1)
+$$;
+create function pg_temp.contenido(k text, base text, c numeric) returns void language sql as $$
+  update public.inv_productos set unidad_base = base, contenido_base = c, contenido_origen = 'manual' where id = pg_temp.id(k)
+$$;
+select pg_temp.prod('G', 'botella'), pg_temp.prod('H', 'botella'), pg_temp.prod('I', 'botella'), pg_temp.prod('J', 'botella'),
+       pg_temp.prod('L', 'botella');
+select pg_temp.contenido('G', 'ml', 750), pg_temp.contenido('H', 'ml', 750), pg_temp.contenido('I', 'ml', 1000),
+       pg_temp.contenido('L', 'g', 750);
+select pg_temp.regla(4, 'VINO', 'G', 1);
+select pg_temp.fe('g1', 21, 4, pg_temp.tt(3), 'VINO', 2, 9000);
+select pg_temp.sync();
+select pg_temp.snap('G0');
+do $c11$
+declare v jsonb; w jsonb;
+begin
+  perform pg_temp.ok('11-0 escenario: G cuenta su compra', pg_temp.cuenta('G') = 1);
+  -- mismo contenido: pasa sin pedir nada
+  v := pg_temp.js(pg_temp.reasignar('G', 'H', false));
+  perform pg_temp.ok('11a vista G → H (750 ml y 750 ml): trae los dos contenidos y no son distintos',
+    (v -> 'contenido_origen' ->> 'contenido_base')::numeric = 750 and (v -> 'contenido_destino' ->> 'unidad_base') = 'ml'
+    and (v ->> 'contenido_distinto')::boolean = false, v::text);
+  v := pg_temp.js(pg_temp.reasignar('G', 'H', true, 'owner', false, null));
+  perform pg_temp.ok('11b mismo contenido: aplica sin confirmar ni nota', v ->> 'resultado' = 'reasignado' and (v ->> 'contenido_confirmado')::boolean = false
+    and pg_temp.cuenta('H') = 1 and pg_temp.cuenta('G') = 0, v::text);
+  w := pg_temp.js(pg_temp.deshacer((v ->> 'id')::uuid));
+  perform pg_temp.ok('11c deshacer exacto (mismo contenido)', w ->> 'resultado' = 'deshecho' and pg_temp.igual('G0'), w::text);
+  -- contenido distinto: la vista lo dice; aplicar frena salvo confirmación con nota
+  v := pg_temp.js(pg_temp.reasignar('G', 'I', false));
+  perform pg_temp.ok('11d vista G → I (750 ml y 1000 ml): contenido_distinto',
+    (v ->> 'contenido_distinto')::boolean and (v -> 'contenido_origen' ->> 'contenido_base')::numeric = 750
+    and (v -> 'contenido_destino' ->> 'contenido_base')::numeric = 1000, v::text);
+  perform pg_temp.ok('11e contenido distinto sin confirmar: frena (22023) y no toca nada',
+    pg_temp.reasignar('G', 'I', true) like 'ERR 22023%distinto contenido (750 ml y 1000 ml)%' and pg_temp.igual('G0')
+    and not exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = pg_temp.id('G') and r.vigente),
+    pg_temp.reasignar('G', 'I', true));
+  perform pg_temp.ok('11f confirmado pero sin nota (o de menos de 3): frena',
+    pg_temp.reasignar('G', 'I', true, 'owner', true, 'ok') like 'ERR 22023%por qué se pasa%'
+    and pg_temp.reasignar('G', 'I', true, 'owner', true, null) like 'ERR 22023%por qué se pasa%' and pg_temp.igual('G0'),
+    pg_temp.reasignar('G', 'I', true, 'owner', true, 'ok'));
+  v := pg_temp.js(pg_temp.reasignar('G', 'I', true, 'contador', true, 'el proveedor cambió de botella'));
+  perform pg_temp.ok('11g confirmado con nota: pasa y queda anotado (quién, nota, contenidos)',
+    v ->> 'resultado' = 'reasignado' and (v ->> 'contenido_confirmado')::boolean and pg_temp.cuenta('I') = 1
+    and exists (select 1 from public.inv_producto_reasignacion r where r.id = (v ->> 'id')::uuid and r.contenido_confirmado
+                and r.nota = 'el proveedor cambió de botella' and r.rol = 'contador' and r.por = (select cont from _c224)
+                and (r.resultado -> 'contenido_origen' ->> 'contenido_base')::numeric = 750
+                and (r.resultado -> 'contenido_destino' ->> 'contenido_base')::numeric = 1000 and (r.resultado ->> 'contenido_distinto')::boolean),
+    v::text);
+  w := pg_temp.js(pg_temp.deshacer((v ->> 'id')::uuid));
+  perform pg_temp.ok('11h deshacer exacto (contenido distinto confirmado)', w ->> 'resultado' = 'deshecho' and pg_temp.igual('G0'), w::text);
+  perform pg_temp.ok('11i otra base (750 ml y 750 g): también es distinto y frena',
+    (pg_temp.js(pg_temp.reasignar('G', 'L', false)) ->> 'contenido_distinto')::boolean
+    and pg_temp.reasignar('G', 'L', true) like 'ERR 22023%distinto contenido%' and pg_temp.igual('G0'));
+  -- a uno le falta el contenido: el flujo de siempre
+  v := pg_temp.js(pg_temp.reasignar('G', 'J', false));
+  perform pg_temp.ok('11j destino sin contenido: no es distinto (contenido_destino null)',
+    (v ->> 'contenido_distinto')::boolean = false and v -> 'contenido_destino' = 'null'::jsonb and v -> 'contenido_origen' is not null, v::text);
+  v := pg_temp.js(pg_temp.reasignar('G', 'J', true, 'owner', false, null));
+  perform pg_temp.ok('11k destino sin contenido: aplica sin confirmar', v ->> 'resultado' = 'reasignado' and pg_temp.cuenta('J') = 1, v::text);
+  w := pg_temp.js(pg_temp.deshacer((v ->> 'id')::uuid));
+  perform pg_temp.ok('11l deshacer exacto (sin contenido en uno)', w ->> 'resultado' = 'deshecho' and pg_temp.igual('G0'), w::text);
+  perform pg_temp.ok('11m origen sin contenido (J → I): no es distinto',
+    (pg_temp.js(pg_temp.reasignar('J', 'I', false)) ->> 'contenido_distinto')::boolean = false);
+end
+$c11$;
+
+-- ── 12 · banda ×3 al aplicar directo (hallazgo 324) ────────────────────────────────────────────────────────────────
+-- P (ud) compró a 1000 la unidad y Q (ud) a 20 000: se alejan 20 veces. Se aplica SIN pedir la vista antes.
+select pg_temp.prod('P', 'ud'), pg_temp.prod('Q', 'ud');
+select pg_temp.regla(5, 'LEJOS', 'P', 1), pg_temp.regla(6, 'CERCA', 'Q', 1);
+select pg_temp.fe('p1', 31, 5, pg_temp.tt(2), 'LEJOS', 1, 1000), pg_temp.fe('q1', 32, 6, pg_temp.tt(1), 'CERCA', 1, 20000);
+select pg_temp.sync();
+select pg_temp.snap('P0');
+do $c12$
+declare v jsonb; w jsonb;
+begin
+  v := pg_temp.js(pg_temp.reasignar('P', 'Q', true));
+  perform pg_temp.ok('12a aplicar directo fuera de banda: devuelve lejos_x3 y las dos referencias',
+    v ->> 'resultado' = 'reasignado' and (v ->> 'lejos_x3')::boolean
+    and (v ->> 'referencia_origen')::numeric = 1000 and (v ->> 'referencia_destino')::numeric = 20000, v::text);
+  perform pg_temp.ok('12b y lo guarda en la bitácora', exists (select 1 from public.inv_producto_reasignacion r
+    where r.id = (v ->> 'id')::uuid and (r.resultado ->> 'lejos_x3')::boolean and (r.resultado ->> 'referencia_destino')::numeric = 20000));
+  perform pg_temp.ok('12c la compra que pasó quedó «a confirmar» (la guarda de siempre) y el resultado lo cuenta',
+    (v ->> 'a_confirmar')::int = 1, v::text);
+  -- 323: el candado de la llave de la regla del origen quedó tomado en esta transacción (inv-regla:, la del resolver)
+  perform pg_temp.ok('13a toma el candado inv-regla: de cada llave del origen (el mismo del resolver)',
+    exists (select 1 from pg_locks l, public.inv_linea_producto r,
+                   lateral (select hashtextextended('inv-regla:' || r.location_id || '|' || r.proveedor || '|' || r.llave, 208) h) k
+             where r.id = any ((select g.reglas_viejas from public.inv_producto_reasignacion g where g.id = (v ->> 'id')::uuid)::uuid[])
+               and l.pid = pg_backend_pid() and l.locktype = 'advisory' and l.granted
+               and l.classid::bigint = ((k.h >> 32) & 4294967295) and l.objid::bigint = (k.h & 4294967295) and l.objsubid = 1));
+  w := pg_temp.js(pg_temp.deshacer((v ->> 'id')::uuid));
+  perform pg_temp.ok('12d deshacer exacto (fuera de banda)', w ->> 'resultado' = 'deshecho' and pg_temp.igual('P0'), w::text);
+  v := pg_temp.js(pg_temp.reasignar('P', 'Q', false));
+  perform pg_temp.ok('12e la vista dice lo mismo', (v ->> 'lejos_x3')::boolean, v::text);
+end
+$c12$;
+
+-- ── 90–97 · guarda, vuelta atrás y reaplicar ────────────────────────────────────────────────────────────────────
 do $g90$
 begin
   execute @@224_texto@@;
@@ -346,9 +464,10 @@ begin
   perform set_config('satori.rollback_224_exportado', 'si', true);
   execute @@224_rollback_texto@@;
   perform pg_temp.ok('92 vuelta atrás (exportada): no queda nada de la 224; las reglas pasadas siguen en el destino',
-    to_regclass('public.inv_producto_reasignacion') is null and to_regprocedure('public.inv_producto_reasignar(uuid,uuid,boolean,text)') is null
+    to_regclass('public.inv_producto_reasignacion') is null and to_regprocedure('public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)') is null
     and to_regprocedure('public.inv_producto_reasignacion_deshacer(uuid,text)') is null
     and to_regprocedure('public._inv_producto_reasignacion_inmutable()') is null
+    and to_regprocedure('public._inv_reasignar_contenido(public.inv_productos)') is null
     and exists (select 1 from public.inv_linea_producto r where r.vigente and r.producto_id = pg_temp.id('B') and r.proveedor = pg_temp.ced(2)));
   perform set_config('satori.rollback_224_exportado', '', true);
 exception when others then perform pg_temp.ok('92 vuelta atrás (exportada)', false, sqlerrm);
@@ -384,6 +503,33 @@ begin
   end;
 end
 $g95$;
+
+do $g96$
+begin
+  begin
+    execute @@224_rollback_texto@@;
+    execute replace(pg_get_functiondef('public.inv_linea_resolver(text,text,text,text,text,text,text,uuid,numeric,text)'::regprocedure),
+                    'v_sync  jsonb;', 'v_sync  jsonb; -- otra versión');
+    execute @@224_texto@@;
+    perform pg_temp.ok('96 la guarda md5 frena si inv_linea_resolver viva es otra versión (la llave del candado)', false, 'corrió igual');
+  exception when others then
+    perform pg_temp.ok('96 la guarda md5 frena si inv_linea_resolver viva es otra versión (la llave del candado)',
+                       sqlerrm like '224: public.inv_linea_resolver no es la de la 208%', sqlerrm);
+  end;
+end
+$g96$;
+do $g97$
+begin
+  begin
+    execute @@224_rollback_texto@@;
+    alter table public.inv_productos rename column contenido_base to contenido_base_x;
+    execute @@224_texto@@;
+    perform pg_temp.ok('97 la guarda frena sin la 222 (contenido_base)', false, 'corrió igual');
+  exception when others then
+    perform pg_temp.ok('97 la guarda frena sin la 222 (contenido_base)', sqlerrm like '224: falta la 222%', sqlerrm);
+  end;
+end
+$g97$;
 
 select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 600) end as detalle from _r224 order by n;
 select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end from _r224;

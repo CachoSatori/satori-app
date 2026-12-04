@@ -23,7 +23,8 @@ import {
   type DetalleProducto,
 } from '../../shared/api/invCompras'
 import {
-  destinosPosibles, notaDeshacerValida, puedeReasignar, textoReasignar, type Reasignacion, type VistaReasignar,
+  destinosPosibles, notaContenidoValida, notaDeshacerValida, puedeReasignar, textoContenido, textoReasignar, type Reasignacion,
+  type VistaReasignar,
 } from '../../shared/fe/reasignar'
 import {
   CATEGORIA_TEXTO, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
@@ -276,26 +277,34 @@ function PasarAOtro({ p, catalogo, onListo }: { p: CostoProducto; catalogo: Cost
   const [nota, setNota] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // D-291-4: con contenidos distintos, «Pasar y desactivar» abre un segundo toque que pide la nota
+  const [segundo, setSegundo] = useState(false)
   const opciones = useMemo(() => destinosPosibles(p, catalogo), [p, catalogo])
   const nombreDestino = opciones.find(x => x.id === destino)?.nombre ?? ''
+  const distinto = vista?.contenidoDistinto === true
 
   async function ver(id: string) {
-    setDestino(id); setVista(null); setError(null)
+    setDestino(id); setVista(null); setError(null); setSegundo(false)
     if (!id) return
     setOcupado(true)
     const r = await verReasignar(p.id, id)
     setOcupado(false)
     if (r.ok) setVista(r.data); else setError(r.error)
   }
-  async function aplicar() {
+  async function aplicar(confirmarContenido: boolean) {
     if (!vista || !destino) return
+    if (distinto && !confirmarContenido) { setSegundo(true); return }
+    if (confirmarContenido && !notaContenidoValida(nota)) return
     if (!window.confirm(textoReasignar(p.nombre, nombreDestino, vista))) return
     setOcupado(true); setError(null)
-    const r = await reasignarProducto(p.id, destino, nota)
+    const r = await reasignarProducto(p.id, destino, nota, confirmarContenido)
     setOcupado(false)
     if (!r.ok) { setError(r.error); return }
     const conf = Number(r.data.a_confirmar ?? 0)
-    onListo(`Listo: «${p.nombre}» pasó a «${nombreDestino}» y quedó inactivo.${conf > 0 ? ` ${conf} compra(s) quedaron «a confirmar» en «${nombreDestino}».` : ''}`)
+    const lejos = r.data.lejos_x3 === true
+    onListo(`Listo: «${p.nombre}» pasó a «${nombreDestino}» y quedó inactivo.`
+      + `${lejos ? ' Los costos de los dos se alejaban más de 3 veces.' : ''}`
+      + `${conf > 0 ? ` ${conf} compra(s) quedaron «a confirmar» en «${nombreDestino}».` : ''}`)
   }
 
   return (
@@ -324,14 +333,27 @@ function PasarAOtro({ p, catalogo, onListo }: { p: CostoProducto; catalogo: Cost
           )}
           {vista && (
             <div style={{ marginTop: '0.4rem' }}>
-              <label>Nota (opcional){' '}
+              <label>{distinto ? 'Por qué se pasa igual (obligatorio)' : 'Nota (opcional)'}{' '}
                 <input aria-label="Nota de la reasignación" type="text" maxLength={500} value={nota} onChange={e => setNota(e.target.value)} />
               </label>{' '}
-              <button className="tips-btn" disabled={ocupado} onClick={() => void aplicar()}>{ocupado ? 'Pasando…' : 'Pasar y desactivar'}</button>
+              {!segundo && (
+                <button className="tips-btn" disabled={ocupado} onClick={() => void aplicar(false)}>{ocupado ? 'Pasando…' : 'Pasar y desactivar'}</button>
+              )}
+            </div>
+          )}
+          {vista && segundo && vista.contenidoOrigen && vista.contenidoDestino && (
+            <div data-bloque="confirmar-contenido" style={{ marginTop: '0.4rem', color: 'var(--c-laca)' }}>
+              <div>
+                «{p.nombre}» trae {textoContenido(vista.contenidoOrigen)} y «{nombreDestino}» trae {textoContenido(vista.contenidoDestino)}.
+                {' '}¿Seguro que es el mismo artículo? Escribí arriba por qué se pasa igual (de 3 a 500 caracteres); queda anotado.
+              </div>
+              <button className="tips-btn" style={{ marginTop: '0.3rem' }} disabled={ocupado || !notaContenidoValida(nota)}
+                onClick={() => void aplicar(true)}>{ocupado ? 'Pasando…' : 'Sí, pasar igual'}</button>{' '}
+              <button className="tips-btn-ghost" disabled={ocupado} onClick={() => setSegundo(false)}>No</button>
             </div>
           )}
           <button className="tips-btn-ghost" style={{ marginTop: '0.4rem' }} disabled={ocupado}
-            onClick={() => { setAbierto(false); setDestino(''); setVista(null); setError(null) }}>Cancelar</button>
+            onClick={() => { setAbierto(false); setDestino(''); setVista(null); setError(null); setSegundo(false) }}>Cancelar</button>
           {error && <div className="tips-error" style={{ marginTop: '0.4rem' }}><span>{error}</span></div>}
         </div>
       )}

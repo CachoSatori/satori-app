@@ -16,6 +16,12 @@ export function destinosPosibles(origen: Pick<CostoProducto, 'id' | 'location_id
     .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es') || a.id.localeCompare(b.id))
 }
 
+/** Contenido por unidad de un artículo (mig 222): cuántas unidades base (g, ml, ud) trae una unidad de stock. */
+export interface Contenido {
+  base: string
+  contenido: number
+}
+
 export interface VistaReasignar {
   reglas: number
   movimientos: number
@@ -24,9 +30,24 @@ export interface VistaReasignar {
   referenciaDestino: number | null
   /** los costos de referencia se alejan más de 3 veces (la misma banda que la guarda ×3) */
   lejosX3: boolean
+  /** contenido cargado de cada uno (null si le falta) */
+  contenidoOrigen: Contenido | null
+  contenidoDestino: Contenido | null
+  /** los DOS tienen contenido y es distinto (o en otra base): la base pide confirmarlo con nota (D-291-4) */
+  contenidoDistinto: boolean
 }
 
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
+
+function parsearContenido(v: unknown): Contenido | null {
+  if (!v || typeof v !== 'object') return null
+  const r = v as Record<string, unknown>
+  const c = num(r.contenido_base)
+  return typeof r.unidad_base === 'string' && r.unidad_base && c !== null && c > 0 ? { base: r.unidad_base, contenido: c } : null
+}
+
+/** «750 ml», «1000 ml», «6 ud». */
+export const textoContenido = (c: Contenido) => `${c.contenido} ${c.base}`
 
 export function parsearVista(d: unknown): VistaReasignar {
   const r = (d && typeof d === 'object' ? d : {}) as Record<string, unknown>
@@ -37,6 +58,9 @@ export function parsearVista(d: unknown): VistaReasignar {
     referenciaOrigen: num(r.referencia_origen),
     referenciaDestino: num(r.referencia_destino),
     lejosX3: r.lejos_x3 === true,
+    contenidoOrigen: parsearContenido(r.contenido_origen),
+    contenidoDestino: parsearContenido(r.contenido_destino),
+    contenidoDistinto: r.contenido_distinto === true,
   }
 }
 
@@ -52,6 +76,9 @@ export function textoReasignar(origen: string, destino: string, v: VistaReasigna
   ]
   if (v.fotosQuedan > 0) partes.push(`${plural(v.fotosQuedan, 'compra de foto queda', 'compras de foto quedan')} en «${origen}».`)
   if (v.lejosX3) partes.push('Ojo: los costos de los dos se alejan más de 3 veces. ¿Seguro que es el mismo artículo? Algunas compras pueden quedar «a confirmar».')
+  if (v.contenidoDistinto && v.contenidoOrigen && v.contenidoDestino)
+    partes.push(`Ojo: el contenido es distinto: «${origen}» trae ${textoContenido(v.contenidoOrigen)} y «${destino}» trae ${textoContenido(v.contenidoDestino)}. `
+      + 'Para pasarlo igual, confirmalo y escribí por qué.')
   return partes.join(' ')
 }
 
@@ -77,3 +104,5 @@ export function parsearReasignaciones(filas: readonly Record<string, unknown>[])
 
 /** La nota del deshacer: la base pide de 3 a 500 caracteres. */
 export const notaDeshacerValida = (t: string) => t.trim().length >= 3 && t.trim().length <= 500
+/** La nota de «pasar igual» con otro contenido (D-291-4): la base pide lo mismo, de 3 a 500 caracteres. */
+export const notaContenidoValida = notaDeshacerValida

@@ -69,11 +69,13 @@ export const costoManual = (id: string, costo: number | null) =>
 // ── Mig 224 (hallazgo 291): pasar un artículo a otro y desactivarlo; deshacer exacto. Owner y contador (42501 si no). ──
 /** Solo dice qué pasaría (no toca nada). */
 export const verReasignar = (origen: string, destino: string): Promise<Resultado<VistaReasignar>> =>
-  rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: false, p_nota: null },
+  rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: false, p_nota: null, p_confirmar_contenido: false },
       'No se pudo calcular qué pasaría.', parsearVista)
-/** Pasa las asociaciones vigentes del origen al destino (mismo factor), lo desactiva y recalcula las compras. */
-export const reasignarProducto = (origen: string, destino: string, nota: string | null) =>
-  rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: true, p_nota: nota && nota.trim() ? nota.trim() : null },
+/** Pasa las asociaciones vigentes del origen al destino (mismo factor), lo desactiva y recalcula las compras.
+ *  Con contenidos distintos (D-291-4) la base frena salvo `confirmarContenido` con nota de 3 a 500 caracteres. */
+export const reasignarProducto = (origen: string, destino: string, nota: string | null, confirmarContenido = false) =>
+  rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: true, p_nota: nota && nota.trim() ? nota.trim() : null,
+                                  p_confirmar_contenido: confirmarContenido },
       'No se pudo pasar el artículo.', resultadoDe)
 /** Vuelve exacto lo que hizo una reasignación (la base frena si alguna asociación cambió después). */
 export const deshacerReasignacion = (id: string, nota: string) =>

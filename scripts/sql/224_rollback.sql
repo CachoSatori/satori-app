@@ -18,7 +18,8 @@ begin
 end
 $rb224$;
 drop function public.inv_producto_reasignacion_deshacer(uuid, text);
-drop function public.inv_producto_reasignar(uuid, uuid, boolean, text);
+drop function public.inv_producto_reasignar(uuid, uuid, boolean, text, boolean);
+drop function public._inv_reasignar_contenido(public.inv_productos);
 drop table public.inv_producto_reasignacion;
 drop function public._inv_producto_reasignacion_inmutable();
 commit;

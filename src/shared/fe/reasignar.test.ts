@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CostoProducto } from './costos'
 import {
-  destinosPosibles, notaDeshacerValida, parsearReasignaciones, parsearVista, puedeReasignar, textoReasignar,
+  destinosPosibles, notaContenidoValida, notaDeshacerValida, parsearReasignaciones, parsearVista, puedeReasignar, textoContenido, textoReasignar,
 } from './reasignar'
 
 const c = (id: string, nombre: string, o: Partial<CostoProducto> = {}): CostoProducto => ({
@@ -33,8 +33,10 @@ describe('reasignar · destinos posibles', () => {
 describe('reasignar · vista y texto', () => {
   it('lee la vista de la base; números ausentes o basura no inventan nada', () => {
     expect(parsearVista({ reglas: 2, movimientos: '5', fotos_quedan: 0, referencia_origen: 1000, referencia_destino: null, lejos_x3: true }))
-      .toEqual({ reglas: 2, movimientos: 5, fotosQuedan: 0, referenciaOrigen: 1000, referenciaDestino: null, lejosX3: true })
-    expect(parsearVista(null)).toEqual({ reglas: 0, movimientos: 0, fotosQuedan: 0, referenciaOrigen: null, referenciaDestino: null, lejosX3: false })
+      .toEqual({ reglas: 2, movimientos: 5, fotosQuedan: 0, referenciaOrigen: 1000, referenciaDestino: null, lejosX3: true,
+        contenidoOrigen: null, contenidoDestino: null, contenidoDistinto: false })
+    expect(parsearVista(null)).toEqual({ reglas: 0, movimientos: 0, fotosQuedan: 0, referenciaOrigen: null, referenciaDestino: null, lejosX3: false,
+      contenidoOrigen: null, contenidoDestino: null, contenidoDistinto: false })
     expect(parsearVista({ referencia_origen: 'x', lejos_x3: 'true' }).referenciaOrigen).toBeNull()
     expect(parsearVista({ lejos_x3: 'true' }).lejosX3).toBe(false)
   })
@@ -49,6 +51,31 @@ describe('reasignar · vista y texto', () => {
     const t = textoReasignar('A', 'B', parsearVista({ reglas: 1, movimientos: 1, fotos_quedan: 1, lejos_x3: true }))
     expect(t).toContain('1 compra de foto queda en «A»')
     expect(t).toContain('se alejan más de 3 veces')
+  })
+})
+
+describe('reasignar · contenido por unidad (D-291-4, hallazgo 322)', () => {
+  const distinta = { reglas: 1, movimientos: 1, contenido_origen: { unidad_base: 'ml', contenido_base: 750 },
+    contenido_destino: { unidad_base: 'ml', contenido_base: '1000' }, contenido_distinto: true }
+  it('lee los dos contenidos y si son distintos; basura o faltante es null', () => {
+    const v = parsearVista(distinta)
+    expect([v.contenidoOrigen, v.contenidoDestino, v.contenidoDistinto]).toEqual([{ base: 'ml', contenido: 750 }, { base: 'ml', contenido: 1000 }, true])
+    expect(parsearVista({ contenido_origen: { unidad_base: 'ml', contenido_base: 0 } }).contenidoOrigen).toBeNull()
+    expect(parsearVista({ contenido_origen: { contenido_base: 750 } }).contenidoOrigen).toBeNull()
+    expect(parsearVista({ contenido_origen: 'x', contenido_distinto: 'true' })).toMatchObject({ contenidoOrigen: null, contenidoDistinto: false })
+  })
+  it('el texto muestra los dos contenidos y pide confirmar con el porqué', () => {
+    const t = textoReasignar('Vino A', 'Vino B', parsearVista(distinta))
+    expect(t).toContain('Ojo: el contenido es distinto: «Vino A» trae 750 ml y «Vino B» trae 1000 ml.')
+    expect(t).toContain('confirmalo y escribí por qué')
+  })
+  it('mismo contenido o uno sin contenido: el texto no lo menciona', () => {
+    expect(textoReasignar('A', 'B', parsearVista({ ...distinta, contenido_distinto: false }))).not.toContain('contenido')
+    expect(textoReasignar('A', 'B', parsearVista({ ...distinta, contenido_destino: null, contenido_distinto: false }))).not.toContain('contenido')
+  })
+  it('«750 ml»; la nota de pasar igual va de 3 a 500 (como la base)', () => {
+    expect(textoContenido({ base: 'g', contenido: 750 })).toBe('750 g')
+    expect(['', ' ok ', 'otra', 'x'.repeat(501)].map(notaContenidoValida)).toEqual([false, false, true, false])
   })
 })
 

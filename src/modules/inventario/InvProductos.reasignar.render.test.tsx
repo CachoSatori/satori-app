@@ -13,7 +13,8 @@ const api = vi.hoisted(() => ({
   resolverLinea: vi.fn(),
   getFacturasPorAsociar: vi.fn(),
   getReasignaciones: vi.fn(async () => ({ ok: true, data: H.hist })),
-  verReasignar: vi.fn(async () => ({ ok: true, data: { reglas: 2, movimientos: 5, fotosQuedan: 0, referenciaOrigen: 1000, referenciaDestino: 1050, lejosX3: false } })),
+  verReasignar: vi.fn(async () => ({ ok: true, data: { reglas: 2, movimientos: 5, fotosQuedan: 0, referenciaOrigen: 1000, referenciaDestino: 1050, lejosX3: false,
+    contenidoOrigen: null, contenidoDestino: null, contenidoDistinto: false } })),
   reasignarProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'reasignado', id: 'g1', a_confirmar: 0 } })),
   deshacerReasignacion: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
@@ -57,7 +58,7 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
     expect(api.reasignarProducto).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText('Nota de la reasignación'), { target: { value: 'duplicado' } })
     fireEvent.click(screen.getByText('Pasar y desactivar'))
-    await waitFor(() => expect(api.reasignarProducto).toHaveBeenCalledWith('pA', 'pB', 'duplicado'))
+    await waitFor(() => expect(api.reasignarProducto).toHaveBeenCalledWith('pA', 'pB', 'duplicado', false))
     expect(window.confirm).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(onHecho).toHaveBeenCalled())
     expect(screen.getByRole('status').textContent).toContain('pasó a «Alga ficticia» y quedó inactivo')
@@ -74,12 +75,26 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
   })
 
   it('costos que se alejan ×3: la vista lo avisa', async () => {
-    api.verReasignar.mockResolvedValueOnce({ ok: true, data: { reglas: 1, movimientos: 1, fotosQuedan: 0, referenciaOrigen: 100, referenciaDestino: 1000, lejosX3: true } })
+    api.verReasignar.mockResolvedValueOnce({ ok: true, data: { reglas: 1, movimientos: 1, fotosQuedan: 0, referenciaOrigen: 100, referenciaDestino: 1000, lejosX3: true,
+      contenidoOrigen: null, contenidoDestino: null, contenidoDistinto: false } })
     montar('owner')
     await abrir('Alga ficticia COD-12')
     fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
     fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
     expect((await screen.findByText(/se alejan más de 3 veces/)).textContent).toContain('¿Seguro que es el mismo artículo?')
+  })
+
+  it('aplicado fuera de banda ×3 (324): el aviso final lo dice', async () => {
+    api.reasignarProducto.mockResolvedValueOnce({ ok: true, data: { resultado: 'reasignado', id: 'g1', a_confirmar: 1, lejos_x3: true } })
+    montar('owner')
+    await abrir('Alga ficticia COD-12')
+    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
+    fireEvent.click(await screen.findByText('Pasar y desactivar'))
+    await waitFor(() => expect(onHecho).toHaveBeenCalled())
+    const t = screen.getByRole('status').textContent ?? ''
+    expect(t).toContain('se alejaban más de 3 veces')
+    expect(t).toContain('1 compra(s) quedaron «a confirmar»')
   })
 
   it('el error de la base se muestra y no se da por hecho', async () => {
@@ -106,6 +121,49 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
     montar('owner')
     await abrir('Alga vieja (inactivo)')
     expect(screen.queryByText('Pasar a otro artículo y desactivar…')).toBeNull()
+  })
+})
+
+describe('InvProductos · contenido distinto (D-291-4, hallazgo 322)', () => {
+  const distinta = { reglas: 1, movimientos: 2, fotosQuedan: 0, referenciaOrigen: 1000, referenciaDestino: 1000, lejosX3: false,
+    contenidoOrigen: { base: 'ml', contenido: 750 }, contenidoDestino: { base: 'ml', contenido: 1000 }, contenidoDistinto: true }
+  const elegir = async () => {
+    api.verReasignar.mockResolvedValueOnce({ ok: true, data: distinta })
+    montar('owner')
+    await abrir('Alga ficticia COD-12')
+    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
+    return screen.findByText(/el contenido es distinto/)
+  }
+  it('la vista muestra los dos contenidos y la nota pasa a obligatoria', async () => {
+    expect((await elegir()).textContent).toContain('«Alga ficticia COD-12» trae 750 ml y «Alga ficticia» trae 1000 ml')
+    expect(screen.getByText(/Por qué se pasa igual \(obligatorio\)/)).toBeTruthy()
+  })
+  it('«Pasar y desactivar» no llama a la base: pide un segundo toque con nota', async () => {
+    await elegir()
+    fireEvent.click(screen.getByText('Pasar y desactivar'))
+    const bloque = document.querySelector('[data-bloque="confirmar-contenido"]') as HTMLElement
+    expect(bloque.textContent).toContain('trae 750 ml')
+    expect(bloque.textContent).toContain('trae 1000 ml')
+    expect(api.reasignarProducto).not.toHaveBeenCalled()
+    expect(window.confirm).not.toHaveBeenCalled()
+    const si = within(bloque).getByText('Sí, pasar igual') as HTMLButtonElement
+    expect(si.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Nota de la reasignación'), { target: { value: 'ok' } })
+    expect(si.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Nota de la reasignación'), { target: { value: 'cambió la botella' } })
+    expect(si.disabled).toBe(false)
+    fireEvent.click(si)
+    await waitFor(() => expect(api.reasignarProducto).toHaveBeenCalledWith('pA', 'pB', 'cambió la botella', true))
+    expect(window.confirm).toHaveBeenCalledTimes(1)
+  })
+  it('«No» vuelve atrás sin llamar a la base', async () => {
+    await elegir()
+    fireEvent.click(screen.getByText('Pasar y desactivar'))
+    fireEvent.click(within(document.querySelector('[data-bloque="confirmar-contenido"]') as HTMLElement).getByText('No'))
+    expect(document.querySelector('[data-bloque="confirmar-contenido"]')).toBeNull()
+    expect(screen.getByText('Pasar y desactivar')).toBeTruthy()
+    expect(api.reasignarProducto).not.toHaveBeenCalled()
   })
 })
 

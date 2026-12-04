@@ -14,8 +14,8 @@ hallazgo 291) y la medición con volumen de prod (P2, R39). Todo termina en ROLL
                                                                          # con --psql, se compara contra METAS
 
 --local: suma scripts/sql/207_preludio_local.sql y 211_preludio_local.sql (esquema REAL de staging/prod, R38) para un
-  Postgres 16 armado con `HASTA=221 PGHOST=… PGPORT=… PGUSER=… bash scripts/sql/local_armar_base.sh <base>`.
-Necesita la 218 (y la 217) y NO la 224. Staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
+  Postgres 16 armado con `HASTA=222 PGHOST=… PGPORT=… PGUSER=… bash scripts/sql/local_armar_base.sh <base>`.
+Necesita la 222 (y la 218, 217) y NO la 224. Staging (ref hwiatgic…) o local. Nunca contra PROD (ref yiczgdti…).
 """
 from __future__ import annotations
 import json, os, re, subprocess, sys, urllib.error, urllib.request
@@ -87,6 +87,33 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # sin la guarda de md5
     'sin_guarda_md5': ([("    raise exception '224: public.inv_compras_sincronizar no es la de la 218 (md5 distinto): se para sin tocar nada';", "    null;")],
                        {'93'}),
+    # ── 322 · contenido (D-291-4) ──
+    # contenido distinto pasa sin confirmar
+    'contenido_sin_freno': ([("    if p_confirmar_contenido is not true then\n", "    if false then\n")], {'11e', '11i'}),
+    # confirmado sin nota pasa
+    'contenido_sin_nota': ([("    if v_nota is null or length(v_nota) < 3 then\n      raise exception 'Escribí por qué se pasa",
+                             "    if false then\n      raise exception 'Escribí por qué se pasa")], {'11f'}),
+    # mira solo el número y no la base (750 ml contra 750 g pasa)
+    'contenido_ignora_base': ([("(o.unidad_base is distinct from d.unidad_base or o.contenido_base <> d.contenido_base)",
+                                "(o.contenido_base <> d.contenido_base)")], {'11i'}),
+    # si a uno le falta el contenido, frena igual
+    'contenido_falta_uno_frena': ([("  v_cdis := v_co is not null and v_cd is not null\n            and",
+                                    "  v_cdis := (v_co is null) <> (v_cd is null) or")], {'11j', '11k'}),
+    # la confirmación no queda en la bitácora
+    'contenido_no_anota': ([("          v_nota, v_conf, v_uid, v_rol)\n", "          v_nota, false, v_uid, v_rol)\n")], {'11g'}),
+    # ── 324 · banda ×3 ──
+    # al aplicar no se devuelve la banda (solo la vista la calcula)
+    'x3_solo_vista': ([("                            'referencia_destino', v_rd, 'lejos_x3', v_lejos, 'contenido_origen', v_co,\n",
+                        "                            'referencia_destino', v_rd, 'lejos_x3', false, 'contenido_origen', v_co,\n")], {'12a'}),
+    # ── 323 · carrera con inv_linea_resolver (la carrera de verdad, con dos sesiones: 224_carrera.py, solo local) ──
+    # sin los candados de las llaves de las reglas
+    'sin_lock_reglas': ([("      perform pg_advisory_xact_lock(hashtextextended(v_k, 208));\n    end loop;\n    perform 1 from public.inv_productos p where p.id in (p_origen, p_destino)",
+                          "      null;\n    end loop;\n    perform 1 from public.inv_productos p where p.id in (p_origen, p_destino)")], {'13a'}),
+    # sin la guarda md5 del resolver
+    'sin_guarda_resolver': ([("    raise exception '224: public.inv_linea_resolver no es la de la 208 (md5 distinto; la llave del candado puede ser otra): se para sin tocar nada';",
+                              "    null;")], {'96'}),
+    # sin la guarda de la 222
+    'sin_guarda_222': ([("    raise exception '224: falta la 222 (inv_productos.unidad_base / contenido_base): se para sin tocar nada';", "    null;")], {'97'}),
     # sin la guarda de «ya existe»
     'sin_guarda_existe': ([("    raise exception '224: algo de la 224 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
 }
@@ -263,9 +290,9 @@ begin
     exception when sqlstate 'P0224' then o := sqlerrm::jsonb;
     end;
     begin
-      t0 := clock_timestamp(); x := public.inv_producto_reasignar(v_org, v_dst, false, null);
+      t0 := clock_timestamp(); x := public.inv_producto_reasignar(v_org, v_dst, false, null, false);
       o := o || jsonb_build_object('vista', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
-      t0 := clock_timestamp(); x := public.inv_producto_reasignar(v_org, v_dst, true, null);
+      t0 := clock_timestamp(); x := public.inv_producto_reasignar(v_org, v_dst, true, null, false);
       o := o || jsonb_build_object('reasignar', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1),
                                    'reglas', (x ->> 'reglas')::int, 'compras_pasadas', (x ->> 'movimientos')::int);
       v_id := (x ->> 'id')::uuid;

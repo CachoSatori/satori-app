@@ -56,6 +56,19 @@ describe('mig 224 — contrato app ↔ base', () => {
       for (const col of m[1].split(',').map(x => x.trim().split(/\s*=/)[0]))
         expect(['estado', 'motivo_estado', 'estado_por', 'estado_en'], col).toContain(col)
   })
+  it('323: los candados van en el orden del resolver (llave de regla → fila del artículo → inv-sync) y con su misma llave', () => {
+    const m208 = fs.readFileSync(path.join(raiz, 'supabase/migrations/208_compras_f3_lineas_costos.sql'), 'utf8')
+    expect(m208).toContain("hashtextextended('inv-regla:' || p_local || '|' || p_proveedor || '|' || v_llave, 208)")
+    for (const fn of ['inv_producto_reasignar', 'inv_producto_reasignacion_deshacer']) {
+      const c = cuerpo(fn)
+      const regla = c.indexOf("'inv-regla:' || r.location_id || '|' || r.proveedor || '|' || r.llave")
+      const fila = c.indexOf('for update')
+      const sync = c.indexOf("hashtextextended('inv-sync:'")
+      expect(regla, fn).toBeGreaterThan(0)
+      expect(fila, fn).toBeGreaterThan(regla)
+      expect(sync, fn).toBeGreaterThan(fila)
+    }
+  })
   it('owner y contador: las dos funciones lo exigen en la base', () => {
     expect(cuerpo('inv_producto_reasignar')).toContain("v_rol not in ('owner', 'contador')")
     expect(cuerpo('inv_producto_reasignacion_deshacer')).toContain("v_rol not in ('owner', 'contador')")

@@ -1,7 +1,7 @@
 // Contenido por unidad, pieza 4 (SPEC-contenido-por-unidad §4): la lógica de la lista «Completar contenido». Datos FICTICIOS.
 import { describe, expect, it } from 'vitest'
 import {
-  armarFilas, botonesDeRol, contradiceFacturas, desdeOtro, guardarDeBoton, parsearPendientes, puedeCompletar, puedeCorregir,
+  aplicarCambio, armarFilas, botonesDeRol, contradiceFacturas, desdeOtro, guardarDeBoton, parsearPendientes, puedeCompletar, puedeCorregir,
   type ArticuloPendiente, type LineaPendiente, type Pendientes,
 } from './completarContenido'
 import { conContenido, parsearCostos, type ProductoCat } from './costos'
@@ -133,5 +133,20 @@ describe('P2 · volumen ×3 de prod (4-dic: 162 artículos sin contenido, 972 l�
     const ms = performance.now() - t0
     expect(filas).toHaveLength(486)
     expect(ms).toBeLessThan(1000)
+  })
+})
+
+describe('ronda 2 · aplicarCambio (el ítem en el lugar, sin volver a bajar la lista)', () => {
+  it('guardar saca el artículo y baja el contador; deshacer lo devuelve una sola vez', () => {
+    const a = art({ id: 'a', nombre: 'A' })
+    const b = art({ id: 'b', nombre: 'B' })
+    const p = datos([a, b])
+    const sin = aplicarCambio(p, { tipo: 'guardado', id: 'a' })
+    expect(sin.productos.map(x => x.id)).toEqual(['b'])
+    expect(sin.faltan).toBe(1)
+    const con = aplicarCambio(sin, { tipo: 'deshecho', articulo: a })
+    expect(con.productos.map(x => x.id).sort()).toEqual(['a', 'b'])
+    expect(con.faltan).toBe(2)
+    expect(aplicarCambio(con, { tipo: 'deshecho', articulo: a }).faltan).toBe(2)
   })
 })

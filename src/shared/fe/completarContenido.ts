@@ -209,5 +209,15 @@ export function contradiceFacturas(a: ArticuloPendiente, g: Pick<Guardar, 'base'
   return null
 }
 
+/** Lo que cambió en la lista después de un toque (guardar saca el artículo; deshacer lo devuelve). */
+export type CambioContenido = { tipo: 'guardado'; id: string } | { tipo: 'deshecho'; articulo: ArticuloPendiente }
+/** La lista con el cambio aplicado en el lugar, sin volver a pedirla a la base (el orden lo vuelve a poner `armarFilas`). */
+export function aplicarCambio(p: Pendientes, c: CambioContenido): Pendientes {
+  const productos = c.tipo === 'guardado'
+    ? p.productos.filter(a => a.id !== c.id)
+    : p.productos.some(a => a.id === c.articulo.id) ? p.productos : [...p.productos, c.articulo]
+  return { ...p, productos, faltan: productos.length }
+}
+
 /** Cuánto dura «Deshacer» después de un toque. */
 export const DESHACER_MS = 10_000

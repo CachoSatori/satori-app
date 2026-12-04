@@ -63,9 +63,11 @@ interface Props {
   abrir?: string | null
   /** pieza 4: ids de los artículos activos sin contenido (de `inv_contenido_pendientes`); null si el rol no la lee */
   sinContenido?: ReadonlySet<string> | null
+  /** ronda 2: la lista de pendientes no se pudo leer: un artículo sin contenido queda «sin comprobar» (sin acciones) */
+  contenidoSinComprobar?: boolean
 }
 
-export default function InvProductos({ costos, productos, cuentas, rol, local, onHecho, abrir = null, sinContenido = null }: Props) {
+export default function InvProductos({ costos, productos, cuentas, rol, local, onHecho, abrir = null, sinContenido = null, contenidoSinComprobar = false }: Props) {
   const [q, setQ] = useState('')
   const [abierto, setAbierto] = useState<string | null>(abrir)
   const [soloSin, setSoloSin] = useState(false)
@@ -75,7 +77,7 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 
   if (actual) {
     return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)}
-      catalogo={costos} reasignar={puedeReasignar(rol)} corrige={puedeCorregir(rol)} pendiente={!!sinContenido?.has(actual.id)}
+      catalogo={costos} reasignar={puedeReasignar(rol)} corrige={puedeCorregir(rol)} pendiente={contenidoSinComprobar ? null : !!sinContenido?.has(actual.id)}
       local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
   }
   return (
@@ -112,7 +114,7 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 // ── Un producto abierto: asociaciones y últimas compras ───────────────────────────────────────────────────────────
 function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, corrige, pendiente, local, onVolver, onHecho }: {
   p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; catalogo: CostoProducto[]; reasignar: boolean
-  corrige: boolean; pendiente: boolean; local: (id: string) => string; onVolver: () => void; onHecho: () => void
+  corrige: boolean; pendiente: boolean | null; local: (id: string) => string; onVolver: () => void; onHecho: () => void
 }) {
   const [det, setDet] = useState<DetalleProducto | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -433,7 +435,7 @@ function Historial({ p, catalogo, reasignar, vuelta, onListo }: {
 
 // ── Pieza 4: el contenido del artículo en la ficha (owner y contador lo cambian; el resto lo ve) ────────────────────
 function ContenidoFicha({ p, corrige, pendiente, onListo }: {
-  p: CostoProducto; corrige: boolean; pendiente: boolean; onListo: (texto: string) => void
+  p: CostoProducto; corrige: boolean; pendiente: boolean | null; onListo: (texto: string) => void
 }) {
   const [editando, setEditando] = useState(false)
   const [ocupado, setOcupado] = useState(false)
@@ -441,8 +443,10 @@ function ContenidoFicha({ p, corrige, pendiente, onListo }: {
   const fija = baseDeUnidad(p.unidad)
   const texto = fija ? `${textoUnaUnidad(p.unidad, fija.base, fija.contenido)} (fijo)`
     : p.unidad_base && p.contenido_base ? textoUnaUnidad(p.unidad, p.unidad_base, p.contenido_base)
-      : pendiente || !p.activo ? 'sin contenido' : 'no va en recetas'
-  const tiene = !fija && (!!p.unidad_base || (!pendiente && p.activo))
+      : !p.activo ? 'sin contenido' : pendiente === null ? 'sin comprobar (no se pudo cargar lo pendiente)' : pendiente ? 'sin contenido' : 'no va en recetas'
+  const tiene = !fija && (!!p.unidad_base || (pendiente === false && p.activo))
+  // sin comprobar y sin contenido cargado: no se ofrece ninguna acción basada en ese dato
+  const sinComprobar = pendiente === null && !p.unidad_base
 
   async function guardar(g: Pick<Guardar, 'base' | 'contenido' | 'origen'>, listo: string) {
     setOcupado(true); setError(null)
@@ -456,7 +460,7 @@ function ContenidoFicha({ p, corrige, pendiente, onListo }: {
   return (
     <div data-bloque="contenido-ficha" style={{ fontSize: '0.85rem', margin: '0.25rem 0 0.5rem' }}>
       Contenido: <strong data-contenido>{texto}</strong>
-      {corrige && !fija && p.activo && !editando && (
+      {corrige && !fija && p.activo && !editando && !sinComprobar && (
         <>
           {' '}<button className="tips-btn-ghost" disabled={ocupado} onClick={() => setEditando(true)}>{tiene ? 'Cambiar contenido' : 'Completar contenido'}</button>
           {pendiente && (

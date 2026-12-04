@@ -28,7 +28,7 @@ import {
   activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, getAvisosPrecio, getCola,
   getContenidoPendientes, getCostos, resolverLinea, sincronizarCompras,
 } from '../../shared/api/invCompras'
-import { puedeCompletar, puedeCorregir, type Pendientes } from '../../shared/fe/completarContenido'
+import { aplicarCambio, puedeCompletar, puedeCorregir, type CambioContenido, type Pendientes } from '../../shared/fe/completarContenido'
 import InvCompletarContenido from './InvCompletarContenido'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
@@ -59,8 +59,8 @@ const TOPE_TIPO_CAMBIO = 2_000
 const TOPE_FACTOR = 100_000
 
 // pieza 4: la lista de contenido nunca frena el resto de la pantalla (si falla, sin franja)
-async function leerPendientes() {
-  try { return await getContenidoPendientes(null) } catch { return null }
+async function leerPendientes(): Promise<Awaited<ReturnType<typeof getContenidoPendientes>>> {
+  try { return await getContenidoPendientes(null) } catch { return { ok: false, error: 'No se pudo leer la lista de contenido.' } }
 }
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -83,6 +83,8 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [vista, setVista] = useState<'factura' | 'productos'>('factura')
   // pieza 4: la lista «Completar contenido» (null: el rol no la ve o la base no la pudo leer → sin franja)
   const [pendientes, setPendientes] = useState<Pendientes | null>(null)
+  // ronda 2: la lista no se pudo leer → la franja lo dice («Reintentar») y la ficha no afirma nada del contenido vacío
+  const [pendientesFallo, setPendientesFallo] = useState(false)
   const [verContenido, setVerContenido] = useState(false)
   const [abrirProducto, setAbrirProducto] = useState<string | null>(null)
   const completa = puedeCompletar(rol)
@@ -102,6 +104,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     if (r.a.ok) setAvisos(r.a.data)
     setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
     setPendientes(r.pc && r.pc.ok ? r.pc.data : null)
+    setPendientesFallo(r.pc === null ? false : !r.pc.ok)
     if (r.s && !r.s.ok) setAviso(r.s.error)
   }, [])
   const cargar = useCallback((sincronizar = false) => { void leer(sincronizar).then(aplicar) }, [leer, aplicar])
@@ -121,10 +124,15 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   }, [cargar])
 
   // pieza 4: después de un toque en «Completar contenido», solo la lista y los costos (no toda la pantalla)
-  const recargarContenido = useCallback(() => {
-    void Promise.all([leerPendientes(), getCostos(null)]).then(([pc, k]) => {
-      if (pc?.ok) setPendientes(pc.data)
-      if (k.ok) setCostos(k.data.productos)
+  // ronda 2: un toque cambia el ítem en el lugar (no se vuelve a bajar la lista entera); los costos sí se releen
+  const cambioContenido = useCallback((c: CambioContenido) => {
+    setPendientes(p => (p ? aplicarCambio(p, c) : p))
+    void getCostos(null).then(k => { if (k.ok) setCostos(k.data.productos) })
+  }, [])
+  const reintentarPendientes = useCallback(() => {
+    void leerPendientes().then(pc => {
+      setPendientesFallo(!pc?.ok)
+      setPendientes(pc?.ok ? pc.data : null)
     })
   }, [])
 
@@ -187,6 +195,12 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       )}
 
       {/* ── Pieza 4: «Completar contenido» (franja; abre la lista acá mismo, sin pestaña nueva) ── */}
+      {completa && pendientesFallo && (
+        <div data-franja="completar-contenido-error" role="alert" className="tips-error" style={{ margin: '0 0 0.75rem' }}>
+          <span>No se pudo cargar lo pendiente de «Completar contenido».</span>{' '}
+          <button className="tips-btn-ghost" onClick={reintentarPendientes}>Reintentar</button>
+        </div>
+      )}
       {completa && pendientes && !verContenido && pendientes.productos.length > 0 && (
         <button data-franja="completar-contenido" className="tips-btn-ghost" style={{ width: '100%', textAlign: 'left', margin: '0 0 0.75rem' }}
           onClick={() => setVerContenido(true)}>
@@ -195,7 +209,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       )}
       {completa && pendientes && verContenido && (
         <InvCompletarContenido datos={pendientes} hoy={pendientes.hoy ?? cola.hoy ?? todayCR()} rol={rol} local={local}
-          onCambio={recargarContenido} onCerrar={() => setVerContenido(false)}
+          onCambio={cambioContenido} onCerrar={() => setVerContenido(false)}
           onPasarAOtro={puedeCorregir(rol) ? id => { setVerContenido(false); setVista('productos'); setAbrirProducto(id) } : null} />
       )}
 
@@ -220,7 +234,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         <>
           <div className="vt-sl">Productos del catálogo y sus líneas de proveedor</div>
           <InvProductos key={abrirProducto ?? ''} costos={costos} productos={productos} cuentas={cola.cuentas} rol={rol} local={local}
-            abrir={abrirProducto} sinContenido={completa && pendientes ? sinContenido : null} onHecho={() => cargar(false)} />
+            abrir={abrirProducto} sinContenido={completa && pendientes ? sinContenido : null} contenidoSinComprobar={completa && !pendientes} onHecho={() => cargar(false)} />
         </>
       )}
       {/* 211 (M2): FE sin fecha legible con regla: no entran al costo */}

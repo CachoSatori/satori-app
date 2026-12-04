@@ -83,13 +83,43 @@ describe('Completar contenido · owner y contador', () => {
     fireEvent.click(within(filaDe('pAc')).getByText('Sí, 500 ml'))
     await waitFor(() => expect(api.guardarContenido).toHaveBeenCalledWith('pAc', 'ml', 500, 'factura', expect.stringContaining('500 ml')))
     await waitFor(() => expect(filaDe('pAc')).toBeNull())
-    await waitFor(() => expect(api.getContenidoPendientes).toHaveBeenCalledTimes(2))   // recarga lista + costos, no toda la pantalla
+    // ronda 2: el ítem cambia en el lugar; solo se releen los costos (ni la lista entera ni toda la pantalla)
+    await waitFor(() => expect(api.getCostos).toHaveBeenCalledTimes(2))
+    expect(api.getContenidoPendientes).toHaveBeenCalledTimes(1)
     expect(api.getCola).toHaveBeenCalledTimes(1)
+    expect(lista.querySelector('.vt-sl')?.textContent).toBe('Completar contenido · faltan 2')
     const reciente = document.querySelector('[data-reciente="pAc"]') as HTMLElement
     expect(reciente.textContent).toContain('«Aceite de sésamo» = 500 ml')
     fireEvent.click(within(reciente).getByText('Deshacer'))
     await waitFor(() => expect(api.guardarContenido).toHaveBeenLastCalledWith('pAc', null, null, null, null))
     expect(await screen.findByText('Listo: «Aceite de sésamo» volvió a la lista, sin contenido.')).toBeTruthy()
+    // vuelve a la lista sin pedirla de nuevo
+    await waitFor(() => expect(filaDe('pAc')).toBeTruthy())
+    expect(api.getContenidoPendientes).toHaveBeenCalledTimes(1)
+    expect(lista.querySelector('.vt-sl')?.textContent).toBe('Completar contenido · faltan 3')
+  })
+
+  it('ronda 2 · si la base rechaza el guardado, el aviso lo dice y la fila queda (sin «Deshacer»)', async () => {
+    api.guardarContenido.mockImplementationOnce(async () => ({ ok: false, error: 'Artículo inactivo: activalo antes de completar o cambiar su contenido' }))
+    render(<InvLineasCostos rol="owner" />)
+    await abrirLista()
+    fireEvent.click(within(filaDe('pAc')).getByText('Sí, 500 ml'))
+    const aviso = await screen.findByText('Artículo inactivo: activalo antes de completar o cambiar su contenido')
+    expect(aviso.closest('[role="status"]')).toBeTruthy()
+    expect(filaDe('pAc')).toBeTruthy()
+    expect(document.querySelector('[data-reciente="pAc"]')).toBeNull()
+  })
+
+  it('ronda 2 · si «Deshacer» falla, el aviso lo dice y el «Deshacer» sigue a mano', async () => {
+    render(<InvLineasCostos rol="manager" />)
+    await abrirLista()
+    fireEvent.click(within(filaDe('pAc')).getByText('Sí, 500 ml'))
+    const reciente = (await screen.findByText(/«Aceite de sésamo» = 500 ml/)).closest('[data-reciente]') as HTMLElement
+    api.guardarContenido.mockImplementationOnce(async () => ({ ok: false, error: 'No tenés permiso para esto (o ese local no es tuyo).' }))
+    fireEvent.click(within(reciente).getByText('Deshacer'))
+    expect(await screen.findByText('No tenés permiso para esto (o ese local no es tuyo).')).toBeTruthy()
+    expect(document.querySelector('[data-reciente="pAc"]')).toBeTruthy()
+    expect(filaDe('pAc')).toBeNull()
   })
 
   it('contador: «No va en recetas» guarda origen no_aplica; «Pasar a otro…» abre la ficha del artículo con «Pasar a otro artículo»', async () => {
@@ -136,14 +166,14 @@ describe('Completar contenido · owner y contador', () => {
     const { unmount } = render(<InvLineasCostos rol="owner" />)
     fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     fireEvent.click(within(prods().querySelector('[data-fila-producto="pLi"]') as HTMLElement).getByText('Abrir'))
-    const bloque = await waitFor(() => document.querySelector('[data-bloque="contenido-ficha"]') as HTMLElement)
+    const bloque = await waitFor(() => { const e = document.querySelector('[data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
     expect(bloque.textContent).toContain('1 botella = 750 ml')
     expect(within(bloque).getByText('Cambiar contenido')).toBeTruthy()
     unmount()
     render(<InvLineasCostos rol="manager" />)
     fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     fireEvent.click(within(prods().querySelector('[data-fila-producto="pLi"]') as HTMLElement).getByText('Abrir'))
-    const b2 = await waitFor(() => document.querySelector('[data-bloque="contenido-ficha"]') as HTMLElement)
+    const b2 = await waitFor(() => { const e = document.querySelector('[data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
     expect(b2.textContent).toContain('1 botella = 750 ml')
     expect(within(b2).queryByText('Cambiar contenido')).toBeNull()
     expect(within(b2).queryByText('Quitar')).toBeNull()
@@ -181,11 +211,36 @@ describe('Completar contenido · manager y cajero (D6-bis)', () => {
     expect(screen.queryByText(/Completar contenido/)).toBeNull()
   })
 
-  it('si la lista no se puede leer, el resto de la pantalla sigue (sin franja)', async () => {
-    api.getContenidoPendientes.mockImplementationOnce(async () => { throw new Error('red') })
+  it.each([
+    ['tira', async () => { throw new Error('red') }],
+    ['devuelve error', async () => ({ ok: false, error: 'No se pudo leer la lista de contenido.' })],
+  ])('ronda 2 · si la lista %s: el resto sigue, la franja dice «No se pudo cargar lo pendiente» y «Reintentar» la trae', async (_, falla) => {
+    api.getContenidoPendientes.mockImplementationOnce(falla as never)
     render(<InvLineasCostos rol="owner" />)
     await screen.findByRole('tab', { name: 'Por factura' })
-    expect(screen.queryByText(/Completar contenido/)).toBeNull()
+    const franja = await waitFor(() => { const e = document.querySelector('[data-franja="completar-contenido-error"]'); expect(e).toBeTruthy(); return e as HTMLElement })
+    expect(franja.textContent).toContain('No se pudo cargar lo pendiente')
+    expect(screen.queryByText(/Completar contenido · faltan/)).toBeNull()
+    fireEvent.click(within(franja).getByText('Reintentar'))
+    expect(await screen.findByText(/Completar contenido · faltan 3/)).toBeTruthy()
+    expect(document.querySelector('[data-franja="completar-contenido-error"]')).toBeNull()
+  })
+
+  it('ronda 2 · sin la lista, la ficha de un artículo vacío dice «sin comprobar» y no ofrece acciones; uno con contenido sigue igual', async () => {
+    api.getContenidoPendientes.mockImplementationOnce(async () => ({ ok: false, error: 'x' }) as never)
+    render(<InvLineasCostos rol="owner" />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
+    expect(screen.queryByLabelText(/Solo sin contenido/)).toBeNull()
+    fireEvent.click(within(prods().querySelector('[data-fila-producto="pAc"]') as HTMLElement).getByText('Abrir'))
+    const b = await waitFor(() => { const e = document.querySelector('[data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
+    expect(b.textContent).toContain('sin comprobar')
+    expect(b.textContent).not.toContain('no va en recetas')
+    expect(b.querySelectorAll('button')).toHaveLength(0)
+    fireEvent.click(screen.getByText('← Productos'))
+    fireEvent.click(within(prods().querySelector('[data-fila-producto="pLi"]') as HTMLElement).getByText('Abrir'))
+    const b2 = await waitFor(() => { const e = document.querySelector('[data-ficha-producto="pLi"] [data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
+    expect(b2.textContent).toContain('1 botella = 750 ml')
+    expect(within(b2).getByText('Cambiar contenido')).toBeTruthy()
   })
 })
 

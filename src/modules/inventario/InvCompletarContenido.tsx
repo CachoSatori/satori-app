@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { guardarContenido } from '../../shared/api/invCompras'
 import {
-  armarFilas, botonesDeRol, contradiceFacturas, DESHACER_MS, desdeOtro, guardarDeBoton, puedeCorregir, UNIDADES_OTRO,
+  armarFilas, botonesDeRol, type CambioContenido, contradiceFacturas, DESHACER_MS, desdeOtro, guardarDeBoton, puedeCorregir, UNIDADES_OTRO,
   type ArticuloPendiente, type FilaContenido, type Guardar, type Pendientes, type UnidadOtro,
 } from '../../shared/fe/completarContenido'
 import { textoContenido, type Boton } from '../../shared/fe/contenidoArticulo'
@@ -28,12 +28,12 @@ const nUnidad = (u: string) => (u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : 
 const nCategoria = (c: string) => CATEGORIA_TEXTO[c as keyof typeof CATEGORIA_TEXTO] ?? c
 const CONFIANZA: Record<string, string> = { alta: 'confianza alta', media: 'confirmalo', baja: '' }
 
-interface Reciente { id: string; nombre: string; texto: string }
+interface Reciente { id: string; nombre: string; texto: string; articulo: ArticuloPendiente }
 
 export default function InvCompletarContenido({ datos, hoy, rol, local, onCambio, onPasarAOtro, onCerrar }: {
   datos: Pendientes; hoy: string; rol: string; local: (id: string) => string
-  /** después de guardar o deshacer: releer la lista y los costos */
-  onCambio: () => void
+  /** después de guardar o deshacer: el cambio de la lista (se aplica en el lugar) y releer los costos */
+  onCambio: (c: CambioContenido) => void
   /** mig 224 (owner y contador): abrir la ficha del artículo para pasarlo a otro; null si el rol no puede */
   onPasarAOtro: ((id: string) => void) | null
   onCerrar: () => void
@@ -64,9 +64,9 @@ export default function InvCompletarContenido({ datos, hoy, rol, local, onCambio
     setOcupado(false)
     if (!r.ok) { setAviso(r.error); return false }
     const texto = g.origen === 'no_aplica' ? 'no va en recetas' : g.base && g.contenido ? textoContenido(g.base, g.contenido) : ''
-    setRecientes(rs => [...rs.filter(x => x.id !== a.id), { id: a.id, nombre: a.nombre, texto }])
+    setRecientes(rs => [...rs.filter(x => x.id !== a.id), { id: a.id, nombre: a.nombre, texto, articulo: a }])
     timers.current.set(a.id, setTimeout(() => sacarReciente(a.id), DESHACER_MS))
-    onCambio()
+    onCambio({ tipo: 'guardado', id: a.id })
     return true
   }
   async function deshacer(r: Reciente) {
@@ -76,7 +76,7 @@ export default function InvCompletarContenido({ datos, hoy, rol, local, onCambio
     if (!res.ok) { setAviso(res.error); return }
     sacarReciente(r.id)
     setAviso(`Listo: «${r.nombre}» volvió a la lista, sin contenido.`)
-    onCambio()
+    onCambio({ tipo: 'deshecho', articulo: r.articulo })
   }
 
   const fila = (f: FilaContenido) => (

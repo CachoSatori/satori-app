@@ -100,7 +100,7 @@ describe('Completar contenido · owner y contador', () => {
   })
 
   it('ronda 2 · si la base rechaza el guardado, el aviso lo dice y la fila queda (sin «Deshacer»)', async () => {
-    api.guardarContenido.mockImplementationOnce(async () => ({ ok: false, error: 'Artículo inactivo: activalo antes de completar o cambiar su contenido' }))
+    api.guardarContenido.mockImplementationOnce(async () => ({ ok: false, error: 'Artículo inactivo: activalo antes de completar o cambiar su contenido' }) as never)
     render(<InvLineasCostos rol="owner" />)
     await abrirLista()
     fireEvent.click(within(filaDe('pAc')).getByText('Sí, 500 ml'))
@@ -115,7 +115,7 @@ describe('Completar contenido · owner y contador', () => {
     await abrirLista()
     fireEvent.click(within(filaDe('pAc')).getByText('Sí, 500 ml'))
     const reciente = (await screen.findByText(/«Aceite de sésamo» = 500 ml/)).closest('[data-reciente]') as HTMLElement
-    api.guardarContenido.mockImplementationOnce(async () => ({ ok: false, error: 'No tenés permiso para esto (o ese local no es tuyo).' }))
+    api.guardarContenido.mockImplementationOnce(async () => ({ ok: false, error: 'No tenés permiso para esto (o ese local no es tuyo).' }) as never)
     fireEvent.click(within(reciente).getByText('Deshacer'))
     expect(await screen.findByText('No tenés permiso para esto (o ese local no es tuyo).')).toBeTruthy()
     expect(document.querySelector('[data-reciente="pAc"]')).toBeTruthy()

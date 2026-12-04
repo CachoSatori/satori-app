@@ -9,7 +9,7 @@
 **Marcas:** 🖊️ firma del dueño · 👁️ validación en piso · 🔐 seguridad · 🧹 limpieza · ⛔ no mergear sin OK.
 
 ## 🟥 P0 — Ahora (3-dic, ~06:15 CR)
-**Abierto:** viejos #324, #287, #262, #252. Hechos y en prod (3-dic): #424 En vivo B, #434 lector FE, mig 216 (cruce exacto) y 217 (gasto por proveedor); staging de 216/217 pendiente (sesión de CC del dueño).
+**Abierto:** viejos #324, #287, #262, #252. Hechos y en prod (3-dic): #424 En vivo B, #434 lector FE, mig 216 (cruce exacto), 217 (gasto por proveedor), 220 (#445) y 221 (#447, 3-dic). **Prod está en 221; staging tiene 218 desde el 3-dic y NO tiene 220 ni 221: falta ponerlo al día.**
 
 **Cola (en orden):**
 1. **Humo de #434:** la próxima FE entra bien y un `MensajeReceptor` no crea comprobante (solo lectura).
@@ -36,7 +36,7 @@
 22. **🖊️ Migración chica:** guardar el motivo de respuesta tolerada y `sin_xml_pdf` / `sin_xml_imagen` en la bitácora y mostrarlos en `fe_ingesta_resumen`.
 23. **Alta de proveedor desde la FE** (G016 Fase B).
 24. Menor del #412: limpiar la pregunta de miles al cambiar de producto.
-25. ~~Prueba inestable `PulsoModule` bajo carga~~: resuelta en #443 (R43, 3-dic). Pendiente: buscar el mismo patrón (afirmar un efecto justo después de `findBy`) en las demás pruebas de pantalla.
+25. _(resuelta en #443, ver histórico)_ Pendiente: buscar el mismo patrón (`findBy` + efecto) en las demás pruebas de pantalla.
 26. Una FE recuperada del 1-dic trae respuesta de Hacienda «rechazado»: la ve el contador.
 27. **La foto/OCR («Líneas y costos») no lee la descripción en ninguna línea** (hoy solo la factura electrónica).
 28. **Revisar `anterior_al_corte` de la 211** (325, techo 330) en la próxima medición.
@@ -50,6 +50,27 @@
 36. **Optimizar `fe_conciliacion(local,120)`** (excepción P2 de la 212: 1,32×, +27 ms).
 37. **Repo privado (Fase 2):** solo si el runner vale la pena a las 2 semanas (sin intervención del dueño, sin falsos rojos, sin fugas, rama congelada→lista para firma < 1 h).
 38. **Evaluar «piezas ocultas» el 16-dic** (a prueba desde el 2-dic).
+
+39. **🖊️ Mig 223:** cruce «exacta» con guarda de emisor y moneda + 318 (foto con líneas → reemplazada cuando llega su FE; gemelas con un toque, nunca solas).
+40. **Registro de saldos a favor** (B4 con B5 adentro; D-B1 sí, D-B2 pide confirmación, D-B4 no entre locales). C0: medir la pantalla antes de tocar `_fe_notas` (D-C1 ratificada).
+41. **Impuestos por código en `fe_lineas`** (C1; mide 287).
+42. **Editar, fusionar y aceptar en lote con deshacer** (B1 de G-019), después de la 222.
+43. **Desactivar y reasignar artículos** (291) antes de la pieza 4 de contenido.
+44. **Cargar `descuento_crc` en staging** (hoy 0 en todas las facturas: el P2 del Club no se puede medir ahí).
+45. **Rendimiento del núcleo de excepciones** (>60 s con varias llamadas de 400 días).
+46. **Tablero y Ranking del Club** con `descuento_crc`.
+47. **Historial de cambios de proveedores** (si el dueño lo pide).
+48. **Caso «caja de 500 sobres»** con base `ud` (se resuelve con base ml/g o factor en la regla).
+49. **Spec de recepción física (G-022):** D-G21-2/4 diferidas; marcar «No emite FE» recién con 312 y 318 cerrados.
+50. **Ya estaban:** descuento por línea desde el PoS (B, a futuro) · factura personal o del negocio según recepción · equipo como activo · cuenta de decoración · «40X1» · origen de los factores del 2-dic · poda de ESTADO · «Checks protegidos» · correos solo PDF · #434 (falta ver un `MensajeReceptor`).
+
+**Decisiones del 3-dic (tarde):**
+- D-B5: el manager SIGUE viendo los montos de NC (se descarta B8).
+- Contenido por unidad, D6-bis: el manager completa vacíos con sugerencia u «Otro…» y deshace lo suyo; mezcla = nada; «Asociar igual» va a la bitácora.
+- La 219 no se usa: la migración es la 222.
+- Pax fuera del neto; regla «cambio de lista» eliminada (221).
+
+**Para el contador** (se suman a sus 7 preguntas): D-B3 (ajuste de precio y ND 02 al costo; NC/ND 09/10 a otros ingresos) y 287 (impuestos que no son IVA en el costo).
 
 **Además:** la rama `staging` sigue congelada desde el 13-nov (decidir su destino).
 
@@ -73,26 +94,14 @@
    - El aviso «⚠ Confianza baja» sale también con `requiere_revision` y confianza alta: ahí debe decir «Requiere revisión».
 3. **Caja · documentos huérfanos al borrar un movimiento** (después del piloto, 🖊️ con firma): `delete_movement_cascade` busca los documentos después de que la FK los desvinculó. Medido en prod el 12/11: 114 `procesado` sin vínculo (112 limpiables, 2 referenciados). Propuesta: migración que sume a `v_doc_ids` los vinculados antes de la FASE 7 + script con conteo, respaldo y marcar `descartado`. No toca plata.
 4. **Conciliación de compras** (recepción en la Bandeja, facturas electrónicas de Hacienda y pagos a proveedores): spec `SPEC-conciliacion-compras-FE` en los docs del proyecto (no está en este repo).
-5. **Cierres de Fase 1 nunca completados en prod** (07/06 y 06/07): decidir si se completan o se documentan como hueco.
-6. **Propinas · reparto semanal de cocina:** pasar la exclusión de un nombre fijo en el código a una marca en la base (🖊️ spec y firma: toca propinas).
-7. **Mi Rendimiento:** Semana → Por día (alcance con el dueño) · empleados inactivos sin nombre para el salonero (el RLS de `employees` muestra el código del PoS) · día sin pax muestra −100 % en vez de «sin dato».
-8. **🖊️ Umbrales del ICP** (hoy ≥13 % excelente, <10 % a mejorar): recalibrar; el histórico real da 5–9 % y el del equipo en octubre 10,6 % con el PoS.
-9. **Ventas 3.4 · reporte quincenal de excepciones con anotación** (spec en [docs/ventas/SPEC-ventas-v2.md](docs/ventas/SPEC-ventas-v2.md) §5.5 ítem 6, PR #330). Antes va la fase 3.5: unificar las vistas viejas en las 5 pestañas (§12).
-10. **Policy de `pos_mesas_internas` por local** (backlog del #294): hoy un manager lee la lista de todos los locales; limitar con `puede_ver_local`. 🖊️ toca permisos.
-11. **Ventas · «Contexto jueves» de «Hoy»** mostró un promedio mal mientras cargaba el histórico: revisar si mezcla días del Excel y del PoS en la comparativa de las 4 últimas ocurrencias.
-12. **Propinas · aviso sin repartir (#320), menores del verificador:** la propiedad «avisa ⇔ guardas» no cubre montos con céntimos (barra < ₡0,5 bloquea sin aviso) · falta una mutación del aviso con cobertura (rol efectivo vs natural en `TipsModule`) · «Quincenal» recalcula con los puntos y roles **actuales** de `role_tip_points`, no con los del turno (`payout_crc` guardado).
-13. **Caja · 6 traspasos viejos con ₡ negativo (#326):** desde `validarMovimiento` ya no se editan sus montos ni los $ en la tabla (solo un ingreso con $ admite ₡ negativos al editar); decidir si se corrigen a mano (con firma) o se dejan.
+5–13. Movidos tal cual al [histórico](docs/historico/PROMPT-CONTINUACION-HISTORICO.md) (poda del cierre del 3-dic): cierres de Fase 1, reparto de cocina, Mi Rendimiento, umbrales del ICP, Ventas 3.4, `pos_mesas_internas`, «Contexto jueves», menores de #320 y traspasos con ₡ negativo (#326).
 14. **Feed «Pulso»** (tarjetas de la mañana, por rol): propuesta en [docs/ventas/SPEC-feed-pulso.md](docs/ventas/SPEC-feed-pulso.md) (28-nov). Faltan las decisiones D1–D11 del dueño; el MVP (5 tarjetas de gerencia) no pide esquema.
 15. **Compras F1 · corregir el tipo de cambio de una FE en «revisar»** (owner/contador, con rastro; hallazgo 267, PR #418): desde #418 una FE en USD/EUR con tipo de cambio fuera de rango, sin `TipoCambio` o un CRC con tipo de cambio ≠ 1 entra a «revisar» y queda **fuera de costos y del P&L**. Hoy no hay vía para pasarla a «ok» (solo `fe_emisor_recordar`, y solo por el motivo del emisor). Hace falta una función (🖊️ migración y firma) para cargar el tipo de cambio correcto con quién, cuándo y el valor original, y una vuelta atrás.
 
 ## 🟧 P1 — Seguridad, Edge y deploy
 1. **🔐 Rotar los secretos de ingesta** (`POS_INGEST_SECRET` prod y staging, `INGEST_SECRET` de BioTime, y su copia en los `.env` de las PCs): pospuesto por el dueño (06/11); con las tareas paradas y verificando `pos_ndf_cursor.last_error` null después. **Revocar `claude-code-prod`** solo después de identificar en Supabase si es la credencial de las sesiones de CC (se reemplaza, nunca se revoca solo).
 2. **🔐 4 `SECURITY DEFINER` ejecutables por `anon`:** `get_my_role` (analizar policies antes del revoke), `handle_new_user`, `log_movement_edit`, `unif_on_cash_movement`.
-3. **Gate en el deploy:** `deploy.yml` publica sin correr `vitest` (HALLAZGOS #14).
-4. **`version.json` lleva al login** desde el navegador (el service worker responde `index.html`): agregar `/\/version\.json$/` a `navigateFallbackDenylist` en `vite.config.ts`.
-5. **👁️ Proveedores A+B** sin validar en piso y **DNS de Resend + `RESEND_API_KEY`** (depende del dueño).
-6. **Edge `extract-document`:** prueba funcional en staging (v29) antes de cualquier pase.
-7. **Sin confirmar desde el 30/10:** el environment `github-pages` dejó un deploy en `waiting` (regla de protección): revisar Settings → Environments.
+3–7. Movidos tal cual al [histórico](docs/historico/PROMPT-CONTINUACION-HISTORICO.md) (poda del 3-dic): gate en el deploy, `version.json`, Proveedores A+B y DNS de Resend, `extract-document`, deploy en `waiting`.
 
 ## 🟦 P2 — Esperan decisión o firma del dueño
 - **Bloque 152+ de migraciones:** la 083 (`my_turno_stats_higiene`), la 084 (SAL-AUD-01), la 087 (`employee_edits_audit`) y la 088 (`employees_recibe_reparto_cocina`) con su paquete de pase; la MAINTAIN de `authenticated` en las tablas de caja.

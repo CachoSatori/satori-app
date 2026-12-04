@@ -16,6 +16,9 @@
  *  · Mig 224 (hallazgo 291): «Pasar a otro artículo y desactivar» (owner y contador): elegir un destino activo del
  *    mismo local y unidad, ver qué pasaría (asociaciones, compras, costos que se alejan ×3) y confirmar. El historial de
  *    la ficha muestra cada paso con «Deshacer» (con nota; vuelve exacto o la base frena si algo cambió después).
+ *  · Contenido por unidad, pieza 4 (mig 222): filtro «Solo sin contenido» y, en la ficha, el contenido del artículo
+ *    («1 botella = 750 ml»). Owner y contador lo cambian, lo quitan o marcan «No va en recetas» (D6-bis); el manager lo ve
+ *    de solo lectura (completa desde «Completar contenido»). La base vuelve a validar todo.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -36,6 +39,10 @@ import { Editor } from './InvPorFactura'
 import { dateCR } from '../../shared/utils'
 import AvisoGuarda from './AvisoGuarda'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
+import { guardarContenido } from '../../shared/api/invCompras'
+import { baseDeUnidad } from '../../shared/fe/contenidoArticulo'
+import { puedeCorregir, textoUnaUnidad, type Guardar } from '../../shared/fe/completarContenido'
+import { EditorOtro } from './InvCompletarContenido'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -52,17 +59,24 @@ interface Props {
   local: (id: string) => string
   /** después de guardar: releer cola, costos y avisos */
   onHecho: () => void
+  /** pieza 4: abrir de entrada la ficha de este artículo («Pasar a otro…» desde «Completar contenido») */
+  abrir?: string | null
+  /** pieza 4: ids de los artículos activos sin contenido (de `inv_contenido_pendientes`); null si el rol no la lee */
+  sinContenido?: ReadonlySet<string> | null
 }
 
-export default function InvProductos({ costos, productos, cuentas, rol, local, onHecho }: Props) {
+export default function InvProductos({ costos, productos, cuentas, rol, local, onHecho, abrir = null, sinContenido = null }: Props) {
   const [q, setQ] = useState('')
-  const [abierto, setAbierto] = useState<string | null>(null)
-  const lista = useMemo(() => filtrarProductos([...costos].sort((a, b) => a.nombre.localeCompare(b.nombre) || a.id.localeCompare(b.id)), q), [costos, q])
+  const [abierto, setAbierto] = useState<string | null>(abrir)
+  const [soloSin, setSoloSin] = useState(false)
+  const lista = useMemo(() => filtrarProductos([...costos].sort((a, b) => a.nombre.localeCompare(b.nombre) || a.id.localeCompare(b.id))
+    .filter(p => !soloSin || !!sinContenido?.has(p.id)), q), [costos, q, soloSin, sinContenido])
   const actual = abierto ? costos.find(p => p.id === abierto) ?? null : null
 
   if (actual) {
     return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)}
-      catalogo={costos} reasignar={puedeReasignar(rol)} local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
+      catalogo={costos} reasignar={puedeReasignar(rol)} corrige={puedeCorregir(rol)} pendiente={!!sinContenido?.has(actual.id)}
+      local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
   }
   return (
     <div data-bloque="productos">
@@ -70,6 +84,11 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
         <input aria-label="Buscar producto" type="search" value={q} placeholder="Nombre del producto" onChange={e => setQ(e.target.value)} />
       </label>
       <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)', marginLeft: '0.5rem' }}>{lista.length} de {costos.length}</span>
+      {sinContenido && (
+        <label style={{ fontSize: '0.85rem', marginLeft: '0.75rem' }}>
+          <input type="checkbox" checked={soloSin} onChange={e => setSoloSin(e.target.checked)} /> Solo sin contenido ({sinContenido.size})
+        </label>
+      )}
       {costos.length === 0 ? <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo.</p>
         : lista.length === 0 ? <p style={{ opacity: 0.7 }}>Ningún producto con «{q}».</p> : (
           <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Productos del catálogo">
@@ -91,9 +110,9 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 }
 
 // ── Un producto abierto: asociaciones y últimas compras ───────────────────────────────────────────────────────────
-function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, local, onVolver, onHecho }: {
+function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, corrige, pendiente, local, onVolver, onHecho }: {
   p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; catalogo: CostoProducto[]; reasignar: boolean
-  local: (id: string) => string; onVolver: () => void; onHecho: () => void
+  corrige: boolean; pendiente: boolean; local: (id: string) => string; onVolver: () => void; onHecho: () => void
 }) {
   const [det, setDet] = useState<DetalleProducto | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -119,6 +138,7 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasigna
         </span>
       </div>
       {aviso && <div className="tips-error" role="status" style={{ margin: '0.5rem 0' }}><span>{aviso}</span></div>}
+      <ContenidoFicha p={p} corrige={corrige} pendiente={pendiente} onListo={listo} />
       {error ? <div className="tips-error"><span>{error}</span></div> : !det ? <div style={{ opacity: 0.5 }}>Cargando…</div> : (
         <>
           <div className="vt-sl">Líneas de proveedor asociadas a este producto</div>
@@ -407,6 +427,55 @@ function Historial({ p, catalogo, reasignar, vuelta, onListo }: {
         </div>
       ))}
       {error && <div className="tips-error"><span>{error}</span></div>}
+    </div>
+  )
+}
+
+// ── Pieza 4: el contenido del artículo en la ficha (owner y contador lo cambian; el resto lo ve) ────────────────────
+function ContenidoFicha({ p, corrige, pendiente, onListo }: {
+  p: CostoProducto; corrige: boolean; pendiente: boolean; onListo: (texto: string) => void
+}) {
+  const [editando, setEditando] = useState(false)
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const fija = baseDeUnidad(p.unidad)
+  const texto = fija ? `${textoUnaUnidad(p.unidad, fija.base, fija.contenido)} (fijo)`
+    : p.unidad_base && p.contenido_base ? textoUnaUnidad(p.unidad, p.unidad_base, p.contenido_base)
+      : pendiente || !p.activo ? 'sin contenido' : 'no va en recetas'
+  const tiene = !fija && (!!p.unidad_base || (!pendiente && p.activo))
+
+  async function guardar(g: Pick<Guardar, 'base' | 'contenido' | 'origen'>, listo: string) {
+    setOcupado(true); setError(null)
+    const r = await guardarContenido(p.id, g.base, g.contenido, g.origen, null)
+    setOcupado(false)
+    if (!r.ok) { setError(r.error); return }
+    setEditando(false)
+    onListo(listo)
+  }
+
+  return (
+    <div data-bloque="contenido-ficha" style={{ fontSize: '0.85rem', margin: '0.25rem 0 0.5rem' }}>
+      Contenido: <strong data-contenido>{texto}</strong>
+      {corrige && !fija && p.activo && !editando && (
+        <>
+          {' '}<button className="tips-btn-ghost" disabled={ocupado} onClick={() => setEditando(true)}>{tiene ? 'Cambiar contenido' : 'Completar contenido'}</button>
+          {pendiente && (
+            <>{' '}<button className="tips-btn-ghost" disabled={ocupado}
+              onClick={() => void guardar({ base: null, contenido: null, origen: 'no_aplica' }, `Listo: «${p.nombre}» no va en recetas.`)}>No va en recetas</button></>
+          )}
+          {tiene && (
+            <>{' '}<button className="tips-btn-ghost" disabled={ocupado} onClick={() => {
+              if (!window.confirm(`¿Quitar el contenido de «${p.nombre}»? Vuelve a la lista «Completar contenido»; queda registrado.`)) return
+              void guardar({ base: null, contenido: null, origen: null }, `Listo: «${p.nombre}» quedó sin contenido.`)
+            }}>Quitar</button></>
+          )}
+        </>
+      )}
+      {editando && (
+        <EditorOtro articulo={p} ocupado={ocupado} onCancelar={() => setEditando(false)}
+          onListo={g => void guardar(g, `Listo: el contenido de «${p.nombre}» quedó guardado.`)} />
+      )}
+      {error && <div className="tips-error" style={{ marginTop: '0.3rem' }}><span>{error}</span></div>}
     </div>
   )
 }

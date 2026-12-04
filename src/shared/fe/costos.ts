@@ -193,7 +193,12 @@ export interface AConfirmar {
   /** La llave de la regla que lo generó (solo FE): para corregir el factor. null en las de foto. */
   regla: { proveedor: string; codigo: string | null; cabys: string | null; detalle: string | null; unidad: string } | null
 }
-export interface ProductoCat { id: string; location_id: string; nombre: string; unidad: string; area: string; categoria: string; cuenta_pl: string }
+export interface ProductoCat {
+  id: string; location_id: string; nombre: string; unidad: string; area: string; categoria: string; cuenta_pl: string
+  /** 222: `inv_cola` no los manda; los completa `conContenido` desde `inv_costos` (pieza 4: la guarda compara contra el contenido real) */
+  unidad_base?: 'g' | 'ml' | 'ud' | null
+  contenido_base?: number | null
+}
 export interface CuentaPl { id: string; nombre: string; tipo: string; finance_account_id: string | null }
 export interface SinCantidad { location_id: string; proveedor: string; emisor_nombre: string | null; clave_fin: string | null; linea: number | null; detalle: string | null }
 /** 211 (hallazgo 265): línea con regla cuyo costo por unidad del producto redondea a 0: no entra al costo. */
@@ -344,8 +349,31 @@ export interface CostoProducto {
   referencia: number | null
   fuente: FuenteCosto | null
   sin_precio: boolean
+  /** 222: g · ml · ud; null si falta el contenido o «no va en recetas» (base vieja: null) */
+  unidad_base?: 'g' | 'ml' | 'ud' | null
+  /** 222: cuántas unidades base trae UNA unidad de stock; null si falta */
+  contenido_base?: number | null
 }
 export interface Costos { hoy: string | null; productos: CostoProducto[] }
+
+const BASES = new Set(['g', 'ml', 'ud'])
+function baseYContenido(b: unknown, c: unknown): { unidad_base: 'g' | 'ml' | 'ud' | null; contenido_base: number | null } {
+  const n = num(c)
+  return typeof b === 'string' && BASES.has(b) && n !== null && n > 0
+    ? { unidad_base: b as 'g' | 'ml' | 'ud', contenido_base: n } : { unidad_base: null, contenido_base: null }
+}
+
+/**
+ * Pieza 4 (residual de 312/314): el catálogo de `inv_cola` con la base y el contenido de `inv_costos`, para que la guarda
+ * de presentación compare contra el contenido REAL del artículo y no contra su nombre. Lo que no está en costos, sin contenido.
+ */
+export function conContenido(productos: readonly ProductoCat[], costos: readonly Pick<CostoProducto, 'id' | 'unidad_base' | 'contenido_base'>[]): ProductoCat[] {
+  const por = new Map(costos.map(c => [c.id, c]))
+  return productos.map(p => {
+    const c = por.get(p.id)
+    return { ...p, unidad_base: c?.unidad_base ?? null, contenido_base: c?.contenido_base ?? null }
+  })
+}
 
 export function parsearCostos(d: unknown): Costos {
   const r = obj(d)
@@ -364,6 +392,8 @@ export function parsearCostos(d: unknown): Costos {
         fuente: fuente === 'promedio_90' || fuente === 'ultimo' || fuente === 'manual' ? fuente : null,
         // «sin precio» si la base lo dice o si no hay un número mayor que cero (nunca se toma un 0 como precio)
         sin_precio: p.sin_precio === true || referencia === null || !(referencia > 0),
+        // 222: base y contenido van juntos o ninguno (un contenido sin base, o ≤ 0, no se toma)
+        ...baseYContenido(p.unidad_base, p.contenido_base),
       }
     }),
   }

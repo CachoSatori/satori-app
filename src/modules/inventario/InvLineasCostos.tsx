@@ -18,16 +18,21 @@
  *  · AUD-262: «1.250» escrito a mano (Cantidad, Costo, Factor, TC, Costo a mano) no se guarda sin elegir miles o decimal
  *    (`dudaDeMiles`, R40); topes de costo y cantidad en `errorDeNumeros`.
  *  · Contenido por unidad, pieza 2: la línea de foto elegida a un artículo pasa por la guarda única (punto «foto»).
+ *  · Pieza 4 (mig 222): franja «Completar contenido · faltan N» (owner, contador; manager su local) que abre la lista en el
+ *    mismo lugar (InvCompletarContenido, sin pestaña nueva). El catálogo que usan las guardas lleva la base y el contenido
+ *    de `inv_costos` (`conContenido`): la guarda compara contra el contenido real, no contra el nombre.
  * Nada de esta pantalla toca la Caja, la Bandeja ni las facturas.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, getAvisosPrecio, getCola, getCostos,
-  resolverLinea, sincronizarCompras,
+  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, getAvisosPrecio, getCola,
+  getContenidoPendientes, getCostos, resolverLinea, sincronizarCompras,
 } from '../../shared/api/invCompras'
+import { puedeCompletar, puedeCorregir, type Pendientes } from '../../shared/fe/completarContenido'
+import InvCompletarContenido from './InvCompletarContenido'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  CATEGORIA_TEXTO, costoTexto, textoAvisoProveedor, UNIDAD_TEXTO,
+  CATEGORIA_TEXTO, conContenido, costoTexto, textoAvisoProveedor, UNIDAD_TEXTO,
   type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat, type ServicioAProducto,
 } from '../../shared/fe/costos'
 import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
@@ -38,7 +43,7 @@ import PreguntaMiles from './PreguntaMiles'
 import AvisoGuarda from './AvisoGuarda'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
-import { fi } from '../../shared/utils'
+import { fi, todayCR } from '../../shared/utils'
 
 const COSTO_A_MANO = ['owner', 'contador']
 
@@ -52,6 +57,11 @@ const TOPE_COSTO_OTRA_MONEDA = 5_000
 const TOPE_CANTIDAD = 100_000
 const TOPE_TIPO_CAMBIO = 2_000
 const TOPE_FACTOR = 100_000
+
+// pieza 4: la lista de contenido nunca frena el resto de la pantalla (si falla, sin franja)
+async function leerPendientes() {
+  try { return await getContenidoPendientes(null) } catch { return null }
+}
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const FUENTE: Record<string, string> = { promedio_90: 'promedio 90 d', ultimo: 'último (sin compras en 90 d)', manual: 'a mano' }
@@ -71,13 +81,19 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [verAnteriores, setVerAnteriores] = useState(false)
   const [verHistorico, setVerHistorico] = useState(false)
   const [vista, setVista] = useState<'factura' | 'productos'>('factura')
+  // pieza 4: la lista «Completar contenido» (null: el rol no la ve o la base no la pudo leer → sin franja)
+  const [pendientes, setPendientes] = useState<Pendientes | null>(null)
+  const [verContenido, setVerContenido] = useState(false)
+  const [abrirProducto, setAbrirProducto] = useState<string | null>(null)
+  const completa = puedeCompletar(rol)
 
   const leer = useCallback(async (sincronizar: boolean) => {
     // aplicar lo aprendido a las facturas que llegaron (idempotente); si falla, igual se lee lo que hay
     const s = sincronizar ? await sincronizarCompras(null) : null
-    const [c, k, a, l] = await Promise.all([getCola(null), getCostos(null), getAvisosPrecio(null, 8), getLocalesCorreo().catch(() => [])])
-    return { s, c, k, a, l }
-  }, [])
+    const [c, k, a, l, pc] = await Promise.all([getCola(null), getCostos(null), getAvisosPrecio(null, 8), getLocalesCorreo().catch(() => []),
+      completa ? leerPendientes() : Promise.resolve(null)])
+    return { s, c, k, a, l, pc }
+  }, [completa])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leer>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
     setError(null)
@@ -85,6 +101,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     if (r.k.ok) setCostos(r.k.data.productos)
     if (r.a.ok) setAvisos(r.a.data)
     setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
+    setPendientes(r.pc && r.pc.ok ? r.pc.data : null)
     if (r.s && !r.s.ok) setAviso(r.s.error)
   }, [])
   const cargar = useCallback((sincronizar = false) => { void leer(sincronizar).then(aplicar) }, [leer, aplicar])
@@ -103,6 +120,17 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     return r.ok
   }, [cargar])
 
+  // pieza 4: después de un toque en «Completar contenido», solo la lista y los costos (no toda la pantalla)
+  const recargarContenido = useCallback(() => {
+    void Promise.all([leerPendientes(), getCostos(null)]).then(([pc, k]) => {
+      if (pc?.ok) setPendientes(pc.data)
+      if (k.ok) setCostos(k.data.productos)
+    })
+  }, [])
+
+  // residual de 312/314: el catálogo de la cola con el contenido real de cada artículo (de inv_costos)
+  const productos = useMemo(() => conContenido(cola?.productos ?? [], costos), [cola, costos])
+  const sinContenido = useMemo(() => new Set((pendientes?.productos ?? []).map(p => p.id)), [pendientes])
   const locNombre = useMemo(() => new Map(locales.map(l => [l.id, l.name])), [locales])
   const ultimoDe = useMemo(() => new Map(costos.map(p => [p.id, p.ultimo])), [costos])
 
@@ -158,10 +186,23 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         </>
       )}
 
+      {/* ── Pieza 4: «Completar contenido» (franja; abre la lista acá mismo, sin pestaña nueva) ── */}
+      {completa && pendientes && !verContenido && pendientes.productos.length > 0 && (
+        <button data-franja="completar-contenido" className="tips-btn-ghost" style={{ width: '100%', textAlign: 'left', margin: '0 0 0.75rem' }}
+          onClick={() => setVerContenido(true)}>
+          Completar contenido · faltan {pendientes.productos.length} (cuánto trae cada botella, paquete o unidad)
+        </button>
+      )}
+      {completa && pendientes && verContenido && (
+        <InvCompletarContenido datos={pendientes} hoy={pendientes.hoy ?? cola.hoy ?? todayCR()} rol={rol} local={local}
+          onCambio={recargarContenido} onCerrar={() => setVerContenido(false)}
+          onPasarAOtro={puedeCorregir(rol) ? id => { setVerContenido(false); setVista('productos'); setAbrirProducto(id) } : null} />
+      )}
+
       {/* ── Por factura (v2 Fase 0) · Productos (corregir una asociación ya aceptada) ── */}
       <div className="vt-nav-tabs" role="tablist" aria-label="Vista de líneas" style={{ marginTop: '0.5rem' }}>
         {(['factura', 'productos'] as const).map(v => (
-          <button key={v} role="tab" aria-selected={vista === v} className={`vt-nav-tab ${vista === v ? 'active' : ''}`} onClick={() => setVista(v)}>
+          <button key={v} role="tab" aria-selected={vista === v} className={`vt-nav-tab ${vista === v ? 'active' : ''}`} onClick={() => { setVista(v); setAbrirProducto(null) }}>
             {v === 'factura' ? 'Por factura' : 'Productos'}
           </button>
         ))}
@@ -169,7 +210,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       {vista === 'factura' ? (
         <>
           <div className="vt-sl">Facturas con líneas por asociar</div>
-          <InvPorFactura grupos={cola.grupos} historico={cola.historico} productos={cola.productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
+          <InvPorFactura grupos={cola.grupos} historico={cola.historico} productos={productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
             onHecho={() => cargar(false)} />
           {cola.historico.length > 0 && (
             <Historico grupos={cola.historico} abierto={verHistorico} onAlternar={() => setVerHistorico(v => !v)} local={local} />
@@ -178,7 +219,8 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       ) : (
         <>
           <div className="vt-sl">Productos del catálogo y sus líneas de proveedor</div>
-          <InvProductos costos={costos} productos={cola.productos} cuentas={cola.cuentas} rol={rol} local={local} onHecho={() => cargar(false)} />
+          <InvProductos key={abrirProducto ?? ''} costos={costos} productos={productos} cuentas={cola.cuentas} rol={rol} local={local}
+            abrir={abrirProducto} sinContenido={completa && pendientes ? sinContenido : null} onHecho={() => cargar(false)} />
         </>
       )}
       {/* 211 (M2): FE sin fecha legible con regla: no entran al costo */}
@@ -221,7 +263,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
           <div className="vt-sl">Compras sin factura electrónica (proveedores que no emiten FE): confirmá cada línea</div>
           {[...fotos.recientes, ...(verAnteriores ? fotos.anteriores : [])].map(f => (
             <FotoCard key={JSON.stringify([f.document_id, f.indice, f.item])} f={f} local={local(f.location_id)}
-              productos={cola.productos.filter(p => p.location_id === f.location_id)} cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
+              productos={productos.filter(p => p.location_id === f.location_id)} cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
           ))}
           {fotos.anteriores.length > 0 && (
             <button className="tips-btn-ghost" onClick={() => setVerAnteriores(v => !v)}>

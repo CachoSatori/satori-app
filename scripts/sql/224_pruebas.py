@@ -305,6 +305,8 @@ begin
     v_res := v_res || jsonb_build_array(o);
   end loop;
   raise exception '%', jsonb_build_object('semilla', v_semilla,
+    'md5_224', (select jsonb_object_agg(p.proname, md5(regexp_replace(p.prosrc, '\s', '', 'g'))) from pg_proc p
+                 where p.proname in ('inv_producto_reasignar', 'inv_producto_reasignacion_deshacer')),
     'mediana_ms', (select jsonb_object_agg(k, (select percentile_disc(0.5) within group (order by (e ->> k)::numeric) from jsonb_array_elements(v_res) e))
                    from unnest(array['sync_nada', 'resolver_regla', 'vista', 'reasignar', 'deshacer']) k),
     'rondas', v_res)::text;

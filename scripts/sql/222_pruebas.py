@@ -321,7 +321,8 @@ def conector(local: bool) -> str:
     muts = 'insert into _mut222 values\n' + ',\n'.join(filas) + ';\n'
     s = ('begin;\n' + (preludio(local) + '\n' if local else '') + tabla_textos(mig, rb)
          + f"insert into _txt222 values ('casos', {lit('casos222', compactar(cuerpo()))});\n"
-         + CONECTOR.replace('@@mutaciones@@', muts))
+         + CONECTOR.replace('@@mutaciones@@', muts)
+         + '\nrollback;\n')  # la guardia de SQL exige que la prueba termine en ROLLBACK
     return s
 
 
@@ -478,7 +479,7 @@ def medir(local: bool = False) -> str:
     c208 = re.search(r'create or replace function public\.inv_costos\(.*?\n\$function\$;\n', rb, re.S).group(0)
     c208 = c208.replace('create or replace function public.inv_costos(', 'create function pg_temp.inv_costos_208(', 1)
     return pre + compactar(MEDIR.replace('@@222_texto@@', lit('mig222', mig)).replace('@@222_rollback_texto@@', lit('rb222', rb))
-                           .replace('@@costos_208@@', lit('c208', c208)))
+                           .replace('@@costos_208@@', lit('c208', c208))) + '\nrollback;\n'  # ídem
 
 
 def contra_metas(r: dict) -> list[str]:

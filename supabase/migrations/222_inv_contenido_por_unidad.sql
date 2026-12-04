@@ -20,9 +20,10 @@
 --   5. inv_costos: el cuerpo de la 208 tal cual + 3 claves por artículo (unidad_base, contenido_base, costo_base). Las dos
 --      líneas nuevas llevan la marca «-- 222»: sin ellas, el cuerpo es byte a byte el de la 208 (lo prueba la batería).
 -- Permisos (D6-bis del dueño, 3-dic, por encima de la spec): owner y contador, todo · manager, en su local, SOLO completa un
--- artículo sin contenido (desde la factura, el nombre o «Otro…»: origen factura · nombre · manual) y DESHACE lo que él mismo
--- cargó (lo vuelve a vacío si el último cambio de contenido es suyo y partió de vacío); no corrige un contenido de otro, no
--- marca «no va en recetas» ni usa los botones habituales · cajero y resto: nada. Mezcla de presentaciones (311, D9): nada.
+-- artículo sin contenido (desde la factura, el nombre, los botones de sugerencia «750 ml»/«1 kg» u «Otro…»: origen factura ·
+-- nombre · habitual · manual) y DESHACE lo que él mismo cargó (lo vuelve a vacío si el último cambio de contenido es suyo y
+-- partió de vacío); no corrige un contenido de otro ni marca «no va en recetas» · cajero y resto: nada. Solo artículos ACTIVOS
+-- (decisión del dueño, ronda 2). Mezcla de presentaciones (311, D9): nada.
 -- No toca: inv_movimientos, inv_linea_producto, inv_linea_resolver, inv_compras_sincronizar, la guarda ×3, inv_cola, fe_*,
 -- Caja, pagos, P&L, Edge ni sagrados.
 -- Guarda (R13): para sin tocar nada si falta la 208/210/218, si algo nuevo ya existe, si el cuerpo vivo de inv_costos o de
@@ -225,6 +226,9 @@ begin
   if not public._fe_puede_local(v_p.location_id) then
     raise exception 'Solo owner, contador y el manager de ese local completan el contenido' using errcode = '42501';
   end if;
+  if not v_p.activo then
+    raise exception 'Artículo inactivo: activalo antes de completar o cambiar su contenido' using errcode = '22023';
+  end if;
   if (public._inv_base_de_unidad(v_p.unidad)).base is not null then
     raise exception 'Artículo de medida: su base es fija y no se edita' using errcode = '22023';
   end if;
@@ -261,11 +265,11 @@ begin
     return jsonb_build_object('resultado', 'sin_cambio', 'unidad_base', v_p.unidad_base, 'contenido_base', v_p.contenido_base,
                               'contenido_origen', v_p.contenido_origen);
   end if;
-  -- D6-bis: el manager solo completa un artículo vacío (factura · nombre · «Otro…») o deshace lo que él mismo cargó
+  -- D6-bis: el manager solo completa un artículo vacío (factura · nombre · sugerencia · «Otro…») o deshace lo que él mismo cargó
   if v_rol = 'manager' then
     if v_p.contenido_origen is null then
-      if p_base is null or p_origen not in ('factura', 'nombre', 'manual') then
-        raise exception 'El manager solo completa el contenido desde la factura, el nombre o «Otro…»; lo demás, owner o contador'
+      if p_base is null or p_origen not in ('factura', 'nombre', 'habitual', 'manual') then
+        raise exception 'El manager solo completa un artículo vacío con un contenido; «no va en recetas», owner o contador'
           using errcode = '42501';
       end if;
     else
@@ -293,7 +297,7 @@ begin
 end;
 $function$;
 comment on function public.inv_producto_contenido(uuid, text, numeric, text, text) is
-  'Mig 222. Completa, corrige o quita el contenido de un artículo de conteo y deja la fila en la bitácora. D6-bis: manager solo completa vacíos (factura, nombre, manual) y deshace lo suyo; corregir y «no va en recetas», owner y contador.';
+  'Mig 222. Completa, corrige o quita el contenido de un artículo de conteo y deja la fila en la bitácora. D6-bis: manager solo completa vacíos (factura, nombre, habitual, manual) y deshace lo suyo; corregir y «no va en recetas», owner y contador. Solo artículos activos.';
 revoke all on function public.inv_producto_contenido(uuid, text, numeric, text, text) from public, anon, authenticated;
 grant execute on function public.inv_producto_contenido(uuid, text, numeric, text, text) to authenticated;
 
@@ -454,7 +458,7 @@ begin
     raise exception 'Ya hay un producto con ese nombre en este local' using errcode = '22023';
   end if;
   -- 222: el contenido. De medida: la base fija (si mandan otra, error). De conteo: vacío o lo que mandan, con las reglas de
-  -- inv_producto_contenido (D6-bis: el manager, solo factura · nombre · manual).
+  -- inv_producto_contenido (D6-bis: el manager completa con cualquier origen menos «no va en recetas»).
   select * into v_fija from public._inv_base_de_unidad(p_unidad);
   if v_fija.base is not null then
     if (v_base is not null and v_base is distinct from v_fija.base) or (v_c is not null and v_c is distinct from v_fija.contenido)
@@ -467,7 +471,7 @@ begin
       raise exception 'Sin contenido, el origen solo puede ser «no va en recetas» o vacío' using errcode = '22023';
     end if;
     if v_org = 'no_aplica' and v_rol = 'manager' then
-      raise exception 'El manager solo completa el contenido desde la factura, el nombre o «Otro…»; lo demás, owner o contador'
+      raise exception 'El manager solo completa un artículo vacío con un contenido; «no va en recetas», owner o contador'
         using errcode = '42501';
     end if;
   elsif v_base is null or v_c is null then
@@ -481,10 +485,6 @@ begin
     end if;
     if v_org is null or v_org not in ('factura', 'nombre', 'habitual', 'manual') then
       raise exception 'Origen del contenido inválido' using errcode = '22023';
-    end if;
-    if v_rol = 'manager' and v_org not in ('factura', 'nombre', 'manual') then
-      raise exception 'El manager solo completa el contenido desde la factura, el nombre o «Otro…»; lo demás, owner o contador'
-        using errcode = '42501';
     end if;
     if v_base = 'ud' and v_c <> trunc(v_c) then
       raise exception 'En unidades, el contenido es un número entero' using errcode = '22023';

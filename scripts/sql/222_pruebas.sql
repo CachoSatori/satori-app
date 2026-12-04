@@ -186,6 +186,7 @@ select pg_temp.prod('g1', 'prueba-222a', 'g', 'alimentos'), pg_temp.prod('l1', '
        pg_temp.prod('bot1', 'prueba-222a', 'botella', 'vinos'), pg_temp.prod('bot2', 'prueba-222a', 'botella', 'licores'),
        pg_temp.prod('bot3', 'prueba-222a', 'botella', 'cervezas'), pg_temp.prod('bot4', 'prueba-222a', 'botella', 'vinos'),
        pg_temp.prod('bot5', 'prueba-222a', 'botella', 'vinos'), pg_temp.prod('bot6', 'prueba-222a', 'botella', 'licores'),
+       pg_temp.prod('bot7', 'prueba-222a', 'botella', 'vinos'),
        pg_temp.prod('ud1', 'prueba-222a', 'ud', 'alimentos'), pg_temp.prod('ud2', 'prueba-222a', 'ud', 'alimentos'),
        pg_temp.prod('ud3', 'prueba-222a', 'ud', 'bebidas_sin_alcohol'),
        pg_temp.prod('paq1', 'prueba-222a', 'paquete', 'insumos'), pg_temp.prod('udx', 'prueba-222a', 'ud', 'alimentos', false),
@@ -343,8 +344,12 @@ select pg_temp.ok('M4 manager completa bot3 vacío con «Otro…» (manual) → 
 select pg_temp.ok('M4b manager completa ud3 vacío desde el nombre y «se usa por unidad» en paq1 (ud 50) → guardado',
   pg_temp.js(pg_temp.contenido('mgr_a', 'ud3', 'ud', 1, 'nombre')) ->> 'resultado' = 'guardado'
   and pg_temp.js(pg_temp.contenido('mgr_a', 'paq1', 'ud', 50, 'factura')) ->> 'resultado' = 'guardado');
-select pg_temp.ok('M5 manager con botón habitual sobre un vacío → 42501',
-  pg_temp.contenido('mgr_a', 'bot5', 'ml', 750, 'habitual') like 'ERR 42501%' and pg_temp.est('bot5') = '-:-:-');
+select pg_temp.g('m5', pg_temp.contenido('mgr_a', 'bot7', 'ml', 750, 'habitual'));
+select pg_temp.ok('M5 manager completa un vacío con un botón de sugerencia («750 ml», habitual) → guardado (dueño, ronda 2)',
+  pg_temp.r('m5') ->> 'resultado' = 'guardado' and pg_temp.est('bot7') = 'ml:750.000000:habitual' and pg_temp.nbit('bot7') = 1,
+  pg_temp.rt('m5'));
+select pg_temp.ok('M5b manager con un botón de sugerencia sobre un contenido que cargó otro (owner) → 42501',
+  pg_temp.contenido('mgr_a', 'bot1', 'ml', 1000, 'habitual') like 'ERR 42501%' and pg_temp.est('bot1') = 'ml:700.000000:manual');
 select pg_temp.ok('M6 manager marca «no va en recetas» → 42501',
   pg_temp.contenido('mgr_a', 'bot5', null, null, 'no_aplica') like 'ERR 42501%' and pg_temp.est('bot5') = '-:-:-');
 select pg_temp.ok('M7 manager corrige un contenido cargado por el owner → 42501',
@@ -399,6 +404,15 @@ select pg_temp.ok('M20 el manager no deshace si el contenido vivo ya no es el qu
   and pg_temp.pg(format('update public.inv_productos set contenido_base = 750 where id = %L', pg_temp.id('bot5'))) = 'ok');
 select pg_temp.ok('M21 «no va en recetas» del contador: el manager no lo toca → 42501',
   pg_temp.contenido('mgr_a', 'bot6', 'ml', 750, 'factura') like 'ERR 42501%' and pg_temp.est('bot6') = '-:-:no_aplica');
+
+select pg_temp.g('m22_antes', (select actualizado_en::text from public.inv_productos where id = pg_temp.id('udx')));
+select pg_temp.ok('M22 artículo INACTIVO → 22023 claro (owner y manager), sin tocar el contenido ni actualizado_en ni la bitácora',
+  pg_temp.contenido('owner', 'udx', 'ud', 1, 'manual') like 'ERR 22023 Artículo inactivo%'
+  and pg_temp.contenido('mgr_a', 'udx', 'ud', 1, 'factura') like 'ERR 22023 Artículo inactivo%'
+  and pg_temp.contenido('owner', 'udx', null, null, 'no_aplica') like 'ERR 22023 Artículo inactivo%'
+  and pg_temp.est('udx') = '-:-:-' and pg_temp.nbit('udx') = 0
+  and (select actualizado_en::text from public.inv_productos where id = pg_temp.id('udx')) = pg_temp.rt('m22_antes'),
+  pg_temp.contenido('owner', 'udx', 'ud', 1, 'manual'));
 
 -- ── K (sigue) · costo por unidad base con contenido cargado ──────────────────────────────────────────────────────
 do $k2$
@@ -544,10 +558,12 @@ select pg_temp.ok('P4 firma nueva, manager, botella con contenido de la factura 
      from public.inv_productos where id = (pg_temp.r('p4') ->> 'id')::uuid)
   and (select count(*) from public.inv_producto_contenido_bitacora where producto_id = (pg_temp.r('p4') ->> 'id')::uuid and antes_origen is null
         and despues_contenido = 750 and rol = 'manager') = 1, pg_temp.rt('p4'));
-select pg_temp.ok('P5 firma nueva, manager con habitual o «no va en recetas» → 42501 y no crea',
-  pg_temp.ver('mgr_a', 'select public.inv_producto_crear(''prueba-222a'', ''Vino de prueba 222 P5'', ''botella'', ''barra'', ''vinos'', ''alimentos'', ''ml'', 750, ''habitual'')::text') like 'ERR 42501%'
-  and pg_temp.ver('mgr_a', 'select public.inv_producto_crear(''prueba-222a'', ''Vino de prueba 222 P5'', ''botella'', ''barra'', ''vinos'', ''alimentos'', null, null, ''no_aplica'')::text') like 'ERR 42501%'
+select pg_temp.ok('P5 firma nueva, manager con «no va en recetas» → 42501 y no crea',
+  pg_temp.ver('mgr_a', 'select public.inv_producto_crear(''prueba-222a'', ''Vino de prueba 222 P5'', ''botella'', ''barra'', ''vinos'', ''alimentos'', null, null, ''no_aplica'')::text') like 'ERR 42501%'
   and not exists (select 1 from public.inv_productos where nombre = 'Vino de prueba 222 P5'));
+select pg_temp.g('p5b', pg_temp.ver('mgr_a', 'select public.inv_producto_crear(''prueba-222a'', ''Vino de prueba 222 P5b'', ''botella'', ''barra'', ''vinos'', ''alimentos'', ''ml'', 375, ''habitual'')::text'));
+select pg_temp.ok('P5b firma nueva, manager con un botón de sugerencia (habitual) → creado con contenido (dueño, ronda 2)',
+  (select contenido_origen = 'habitual' and contenido_base = 375 from public.inv_productos where id = (pg_temp.r('p5b') ->> 'id')::uuid), pg_temp.rt('p5b'));
 select pg_temp.g('p6', pg_temp.ver('owner', 'select public.inv_producto_crear(''prueba-222a'', ''Servilleta de prueba 222'', ''paquete'', ''general'', ''insumos'', ''alimentos'', null, null, ''no_aplica'')::text'));
 select pg_temp.ok('P6 firma nueva, owner, «no va en recetas» → creado sin base',
   (select contenido_origen = 'no_aplica' and unidad_base is null from public.inv_productos where id = (pg_temp.r('p6') ->> 'id')::uuid), pg_temp.rt('p6'));

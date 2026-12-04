@@ -6,6 +6,9 @@ medición con volumen de prod ×3 (P2, R39). Todo termina en ROLLBACK (o en un E
   python3 scripts/sql/222_pruebas.py --armar [--local] [--mutar X]               # imprime la batería armada (psql)
   python3 scripts/sql/222_pruebas.py --psql "<conexión>" [--local] [--mutar todas | X]   # corre y dice si muerde
   python3 scripts/sql/222_pruebas.py --lista                                      # mutaciones y casos que tienen que caer
+  python3 scripts/sql/222_pruebas.py --contrato-prod                              # contrato de inv_costos en PROD, SOLO
+                                                                                  # LECTURA (antes de la firma): el cuerpo de
+                                                                                  # la 222 como consulta suelta vs la viva
   python3 scripts/sql/222_pruebas.py --conector [--local]                         # UNA consulta para execute_sql (conector
                                                                                   # de Supabase, sin psql): la batería sana
                                                                                   # + TODAS las mutaciones; el resultado sale
@@ -72,11 +75,14 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
     'base_galon_mal': ([('mig', "when 'galon' then 3785::numeric", "when 'galon' then 3785.41::numeric")], {'R1'}),
     # ── inv_producto_contenido (D6-bis)
     'mgr_sin_d6bis': ([('mig', _MGR, "  if false then\n    if v_p.contenido_origen is null then\n")],
-                      {'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M19', 'M20', 'M21'}),
-    'mgr_habitual': ([('mig', "      if p_base is null or p_origen not in ('factura', 'nombre', 'manual') then\n",
-                       "      if p_base is null or p_origen not in ('factura', 'nombre', 'manual', 'habitual') then\n")], {'M5'}),
-    'mgr_no_aplica': ([('mig', "      if p_base is null or p_origen not in ('factura', 'nombre', 'manual') then\n",
-                        "      if p_base is not null and p_origen not in ('factura', 'nombre', 'manual') then\n")], {'M6'}),
+                      {'M5b', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M19', 'M20', 'M21'}),
+    # ronda 2 (dueño): el manager SÍ usa los botones de sugerencia en un vacío
+    'mgr_sin_habitual': ([('mig', "      if p_base is null or p_origen not in ('factura', 'nombre', 'habitual', 'manual') then\n",
+                           "      if p_base is null or p_origen not in ('factura', 'nombre', 'manual') then\n")], {'M5'}),
+    'mgr_no_aplica': ([('mig', "      if p_base is null or p_origen not in ('factura', 'nombre', 'habitual', 'manual') then\n",
+                        "      if p_base is not null and p_origen not in ('factura', 'nombre', 'habitual', 'manual') then\n")], {'M6'}),
+    # ronda 2 (dueño): solo artículos activos
+    'contenido_inactivo': ([('mig', "  if not v_p.activo then\n    raise exception 'Artículo inactivo", "  if false then\n    raise exception 'Artículo inactivo")], {'M22'}),
     'mgr_undo_sin_por': ([('mig', "              and v_ult.por is not distinct from v_uid and v_ult.antes_origen is null\n",
                            "              and v_ult.antes_origen is null\n")], {'M10'}),
     'mgr_undo_sin_antes': ([('mig', "              and v_ult.por is not distinct from v_uid and v_ult.antes_origen is null\n",
@@ -149,7 +155,6 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
                                      "grant select, insert, update, delete on table public.inv_producto_contenido_bitacora to authenticated;\n")], {'G1'}),
     'bitacora_tipo_suelto': ([('mig', "      else fe_linea is null and fe_comprobante_id is null and fe_numero_linea is null and aviso is null end)\n", "      else true end)\n")], {'B4'}),
     # ── inv_producto_crear
-    'crear_mgr_habitual': ([('mig', "    if v_rol = 'manager' and v_org not in ('factura', 'nombre', 'manual') then\n", "    if false then\n")], {'P5'}),
     'crear_mgr_no_aplica': ([('mig', "    if v_org = 'no_aplica' and v_rol = 'manager' then\n", "    if false then\n")], {'P5'}),
     'crear6_con_contenido': ([('mig', "p_cuenta, null::text, null::numeric, null::text);", "p_cuenta, 'ud'::text, 1::numeric, 'manual'::text);")], {'P1', 'P2'}),
     'crear_con_defaults': ([('mig', "                                          p_base text, p_contenido numeric, p_origen text)\n",
@@ -489,12 +494,61 @@ def contra_metas(r: dict) -> list[str]:
     return out
 
 
+# ═════════════ contrato en PROD, solo lectura (propuesta del verificador, ronda 2): el cuerpo de la 222 como consulta suelta ═════════════
+def contrato_prod() -> str:
+    """El cuerpo de inv_costos de la 222 como consulta suelta, con la base fija INLINE (sale del cuerpo de _inv_base_de_unidad y
+    de _inv_costo_base de la propia migración), comparado fila por fila (md5 sin las 3 claves) contra inv_costos(null) VIVA.
+    Corre en PROD en `begin read only` como el owner (JWT en la sesión). No escribe nada; devuelve solo conteos."""
+    mig = MIG.read_text()
+    c = re.search(r'create or replace function public\.inv_costos\(.*?\$function\$(.*?)\$function\$;', mig, re.S).group(1)
+    q = c[c.index('  with p as ('):c.index('    into v_res\n')] + '    from filas f'
+    q = q.replace('\n    into v_res\n', '\n')
+    base = re.search(r'select (case p_unidad .*?end),\s*(case p_unidad .*?end)\n', cuerpo_fn(mig, '_inv_base_de_unidad'), re.S)
+    b1, b2 = (base.group(i).replace('p_unidad', 'x.unidad') for i in (1, 2))
+    cb = re.search(r'select (case .*? end)\n', cuerpo_fn(mig, '_inv_costo_base'), re.S).group(1)
+    cb = cb.replace('p_referencia', 'f.referencia').replace('p_contenido', 'f.contenido_base')
+    viejo_p = '    select x.* from public.inv_productos x\n'
+    assert q.count(viejo_p) == 1 and q.count('public._inv_costo_base(f.referencia, f.contenido_base)') == 1
+    q = q.replace(viejo_p, f'    select x.*, ({b1})::text as unidad_base, ({b2})::numeric as contenido_base from public.inv_productos x\n')
+    q = q.replace('public._inv_costo_base(f.referencia, f.contenido_base)', f'({cb})')
+    q = q.replace('p_local', 'null::text').replace('v_hoy', "(now() at time zone 'America/Costa_Rica')::date").replace('v_rol', 'public._fe_rol_compras()')
+    q = re.sub(r' *-- 222', '', q)
+    return f"""begin read only;
+select set_config('request.jwt.claims', json_build_object('sub', (select id from public.profiles where role = 'owner' and is_active
+       order by id limit 1), 'role', 'authenticated')::text, true);
+with nuevo as (select ({q.strip()}) as r), viejo as (select public.inv_costos(null) as r),
+v as (select e, o from viejo, jsonb_array_elements(viejo.r -> 'productos') with ordinality y(e, o)),
+n as (select e, o from nuevo, jsonb_array_elements(nuevo.r -> 'productos') with ordinality y(e, o))
+select jsonb_build_object(
+  'filas_viva', (select count(*) from v), 'filas_222', (select count(*) from n),
+  'filas_distintas', (select count(*) from v full join n on n.e ->> 'id' = v.e ->> 'id'
+                       where v.e is null or n.e is null or md5(v.e::text) <> md5((n.e - 'unidad_base' - 'contenido_base' - 'costo_base')::text)),
+  'orden_igual', (select array_agg(e ->> 'id' order by o) from v) is not distinct from (select array_agg(e ->> 'id' order by o) from n),
+  'cabecera_igual', (select (viejo.r - 'productos') = (nuevo.r - 'productos') from viejo, nuevo),
+  'con_base', (select count(*) from n where n.e ->> 'unidad_base' is not null),
+  'con_costo_base', (select count(*) from n where n.e ->> 'costo_base' is not null),
+  'costo_base_cero', (select count(*) from n where (n.e ->> 'costo_base')::numeric = 0),
+  'costo_base_x_contenido_fuera', (select count(*) from n where n.e ->> 'costo_base' is not null
+       and abs((n.e ->> 'costo_base')::numeric * (n.e ->> 'contenido_base')::numeric - (n.e ->> 'referencia')::numeric) > 0.000001))::text;
+rollback;
+"""
+
+
+def cuerpo_fn(mig: str, fn: str) -> str:
+    m = re.search(r'create function public\.' + fn + r'\(.*?\$function\$(.*?)\$function\$;', mig, re.S)
+    assert m, fn
+    return m.group(1)
+
+
 if __name__ == '__main__':
     a = sys.argv[1:]
     local = '--local' in a
     conn = a[a.index('--psql') + 1] if '--psql' in a else None
     if conn and 'yiczgdti' in conn:
         sys.exit('222_pruebas: nunca contra PROD')
+    if '--contrato-prod' in a:
+        print(contrato_prod())
+        sys.exit(0)
     if '--lista' in a:
         for k, (_, caen) in MUTACIONES.items():
             print(f'{k}: caen {", ".join(sorted(caen))}')

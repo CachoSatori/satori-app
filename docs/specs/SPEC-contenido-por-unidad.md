@@ -312,9 +312,9 @@ Con los números de hoy: 112 filas de receta (48 con sugerencia) y 50 de insumos
 > `p_linea = 'fe:<clave>:<n.º de línea>'` (como la manda la pieza 2, #450; es la misma llave que `inv_movimientos.origen_linea`),
 > y la bitácora guarda esa llave (`fe_linea`) y, resuelta, `fe_comprobante_id` + `fe_numero_linea` (FK compuesta a `fe_lineas`); (2) `inv_producto_contenido`
 > suma `p_lectura` opcional (lo que mostró la pantalla); (3) `inv_producto_crear` nueva lleva también `p_origen` y no tiene
-> valores por defecto (con defaults, PostgREST no distingue las dos firmas); (4) D6-bis como lo ajustó el dueño el 3-dic:
-> el manager completa con factura, nombre o «Otro…» (manual) y deshace lo que él cargó; botones habituales y «no va en
-> recetas», no; (5) base `ud` ⇒ contenido entero (restricción nueva).
+> valores por defecto (con defaults, PostgREST no distingue las dos firmas); (4) D6-bis como lo ajustó el dueño el 3-dic (y en la
+> ronda 2): el manager completa un vacío con factura, nombre, los botones de sugerencia u «Otro…» y deshace lo que él cargó;
+> corregir lo de otro y «no va en recetas», no; solo artículos activos; (5) base `ud` ⇒ contenido entero (restricción nueva).
 
 Número **219, reservado el 3-dic** en `migraciones-reservadas.json` y en la tabla de ESTADO (solo el registro, sin
 `.sql`). El contraste con G-025 ya está hecho (§9.1); falta solo la firma de la 219.

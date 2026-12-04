@@ -74,9 +74,10 @@ describe('mig 222 · contrato con la lógica pura', () => {
     expect(c.split('\n').filter(l => l.includes('-- 222')).length).toBe(2)
   })
 
-  it('D6-bis en la base: el manager solo completa con factura, nombre o «Otro…» (manual)', () => {
+  it('D6-bis en la base: el manager completa un vacío con factura, nombre, sugerencia u «Otro…»; solo artículos activos', () => {
     const f = cuerpo('inv_producto_contenido')
     expect(f).toContain("if v_rol = 'manager' then")
-    expect(f).toContain("p_origen not in ('factura', 'nombre', 'manual')")
+    expect(f).toContain("p_origen not in ('factura', 'nombre', 'habitual', 'manual')")
+    expect(f).toContain('if not v_p.activo then')
   })
 })

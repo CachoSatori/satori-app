@@ -29,6 +29,7 @@ import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
 import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
+import { dateCR } from '../../shared/utils'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -353,9 +354,9 @@ function Historial({ p, catalogo, reasignar, vuelta, onListo }: {
       {filas.map(r => (
         <div key={r.id} data-reasignacion={r.id} style={{ marginBottom: '0.4rem' }}>
           {r.origen_id === p.id ? `Pasó a «${nombre(r.destino_id)}»` : `Recibió de «${nombre(r.origen_id)}»`}
-          {' '}· {r.en.slice(0, 10)} · {r.rol} · {r.reglas === 1 ? '1 asociación' : `${r.reglas} asociaciones`}
+          {' '}· {dateCR(r.en)} · {r.rol} · {r.reglas === 1 ? '1 asociación' : `${r.reglas} asociaciones`}
           {r.nota ? ` · ${r.nota}` : ''}
-          {!r.vigente && <strong> · deshecho {r.deshecho_en?.slice(0, 10) ?? ''}</strong>}
+          {!r.vigente && <strong> · deshecho {dateCR(r.deshecho_en)}</strong>}
           {reasignar && r.vigente && (
             <span style={{ marginLeft: '0.5rem' }}>
               <input aria-label={`Por qué se deshace ${r.id}`} type="text" placeholder="Por qué se deshace" maxLength={500} size={18}

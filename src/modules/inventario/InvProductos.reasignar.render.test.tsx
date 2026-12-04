@@ -124,6 +124,16 @@ describe('InvProductos · historial y deshacer (mig 224)', () => {
     await waitFor(() => expect(onHecho).toHaveBeenCalled())
   })
 
+  it('R10: las fechas del historial son de Costa Rica (23:30 CR del 3-dic = 05:30 UTC del 4-dic)', async () => {
+    H.hist = [fila({ en: '2026-12-04T05:30:00Z', vigente: false, deshecho_en: '2026-12-05T05:45:00Z' })]
+    montar('owner')
+    await abrir('Alga ficticia COD-12')
+    const t = (await screen.findByText(/Pasó a «Alga ficticia»/)).closest('[data-reasignacion]')?.textContent ?? ''
+    expect(t).toContain('· 2026-12-03 ·')
+    expect(t).toContain('deshecho 2026-12-04')
+    expect(t).not.toContain('2026-12-05')
+  })
+
   it('una ya deshecha se marca y no ofrece «Deshacer»', async () => {
     H.hist = [fila({ vigente: false, deshecho_en: '2026-12-03T18:00:00Z' })]
     montar('owner')

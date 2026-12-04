@@ -38,6 +38,8 @@ describe('mig 224 — contrato app ↔ base', () => {
     const tabla = sql.slice(sql.indexOf('create table public.inv_producto_reasignacion ('), sql.indexOf(');', sql.indexOf('create table public.inv_producto_reasignacion (')))
     const sel = /from\('inv_producto_reasignacion'\)\s*\.select\('([^']+)'\)/.exec(api)
     expect(sel).not.toBeNull()
+    // R06: orden estable (dos pasos en el mismo instante no se cambian de lugar entre lecturas)
+    expect(api).toContain(".order('en', { ascending: false }).order('id')")
     for (const c of (sel as RegExpExecArray)[1].split(',').map(x => x.trim())) expect(tabla, c).toMatch(new RegExp(`\\n\\s+${c}\\s`))
   })
   it('no reemplaza ninguna función existente ni escribe Caja, Bandeja o FE (R13)', () => {

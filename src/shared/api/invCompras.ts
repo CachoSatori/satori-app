@@ -85,7 +85,7 @@ export async function getReasignaciones(productoId: string): Promise<Resultado<R
   try {
     const { data, error: e } = await sb.from('inv_producto_reasignacion')
       .select('id, origen_id, destino_id, en, rol, vigente, deshecho_en, reglas_nuevas, nota')
-      .or(`origen_id.eq.${productoId},destino_id.eq.${productoId}`).order('en', { ascending: false }).limit(50)
+      .or(`origen_id.eq.${productoId},destino_id.eq.${productoId}`).order('en', { ascending: false }).order('id').limit(50)
     if (e) return { ok: false, error }
     return { ok: true, data: parsearReasignaciones((data ?? []) as Record<string, unknown>[]) }
   } catch {

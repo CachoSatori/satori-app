@@ -149,6 +149,11 @@ Entrega: las tres salidas, hora CR y SHA.
 ## 9. Decisiones abiertas (D-291-x; la recomendación entre paréntesis)
 Ver la descripción del PR (D-291-1 a D-291-6).
 
+**Junto a D-291-4 (hallazgo 3 del verificador, ronda 2):** cuando entre la 222, «misma unidad» deja pasar una botella de
+750 ml a una botella de 1 L (las dos son `botella`): el factor copiado ya no sería el mismo producto y el costo por ml del
+destino saldría corrido. **Propuesta:** una guarda por `contenido_base` (si los dos lo tienen y es distinto, se frena o se
+pide confirmar) en una migración posterior a la 222. **Decisión del dueño.** La 224 no cambia.
+
 ## 10. Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|

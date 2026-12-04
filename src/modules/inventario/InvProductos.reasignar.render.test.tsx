@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { CostoProducto, ProductoCat } from '../../shared/fe/costos'
-import type { Reasignacion } from '../../shared/fe/reasignar'
+import type { Reasignacion, VistaReasignar } from '../../shared/fe/reasignar'
 
 const H = vi.hoisted(() => ({ hist: [] as unknown[] }))
 const api = vi.hoisted(() => ({
@@ -14,8 +14,8 @@ const api = vi.hoisted(() => ({
   getFacturasPorAsociar: vi.fn(),
   getReasignaciones: vi.fn(async () => ({ ok: true, data: H.hist })),
   verReasignar: vi.fn(async () => ({ ok: true, data: { reglas: 2, movimientos: 5, fotosQuedan: 0, referenciaOrigen: 1000, referenciaDestino: 1050, lejosX3: false,
-    contenidoOrigen: null, contenidoDestino: null, contenidoDistinto: false } })),
-  reasignarProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'reasignado', id: 'g1', a_confirmar: 0 } })),
+    contenidoOrigen: null, contenidoDestino: null, contenidoDistinto: false } as VistaReasignar })),
+  reasignarProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'reasignado', id: 'g1', a_confirmar: 0 } as Record<string, unknown> })),
   deshacerReasignacion: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
 vi.mock('../../shared/api/invCompras', () => api)

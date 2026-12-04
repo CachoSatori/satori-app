@@ -13,6 +13,10 @@ const api = vi.hoisted(() => ({
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada', lineas: 3 } })),
   getFacturasPorAsociar: vi.fn(),
+  getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })),
+  verReasignar: vi.fn(),
+  reasignarProducto: vi.fn(),
+  deshacerReasignacion: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 

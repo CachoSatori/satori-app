@@ -776,6 +776,12 @@
       "bloque": "operacion2",
       "rama": "claude/excepciones-descuento-cuenta",
       "destino": "Club → Excepciones, DESCUENTO_SIN_RESPALDO (decisión del dueño 3-dic): el descuento del PoS (pos_ndf_tickets.descuento_crc) es la fuente; la moda por línea solo reparte y clasifica (descuento a la cuenta); el reporte de descuentos suma el del PoS. La 220 puede usarla otro PR en curso. PR en borrador, SIN FIRMA."
+    },
+    "224": {
+      "nombre": "inv_producto_reasignar",
+      "bloque": "operacion2",
+      "rama": "claude/291-reasignar-articulos",
+      "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en el PR #451 y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR en borrador, SIN FIRMA."
     }
   }
 }

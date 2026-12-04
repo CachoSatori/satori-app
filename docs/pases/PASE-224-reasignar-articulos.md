@@ -59,7 +59,7 @@ sin botones. Resto: nada (guía `docs/sop-app/INVENTARIO.md`).
 - `sha256` `supabase/migrations/224_inv_producto_reasignar.sql` = `bd72af8116613f5536dbb1add0676c5d38b7881a78f8d16932babe859f548fd3`
   (md5 del archivo `18fde78df3b699d367553d8b80553710`)
 - `sha256` `scripts/sql/224_rollback.sql` = `f6644f551f150ffd2f20b22942bcdedbc84ee1d85151c39c63c1dab94a6ee000`
-- md5 sin espacios de los cuerpos nuevos: `inv_producto_reasignar` `c7451ede…` · `inv_producto_reasignacion_deshacer` `70435093…`
+- md5 sin espacios de los cuerpos nuevos: `inv_producto_reasignar` `c7451ede…` · `inv_producto_reasignacion_deshacer` `704350930f07…`
   (`--medir` los devuelve en `md5_224`: así se ve que lo medido es este archivo).
 - Guarda R13: md5 sin espacios de `inv_compras_sincronizar` viva = `529f1a3083fe8b1e85f24e8eb576bb4b` (la de la 218) ·
   `inv_linea_resolver` = `1f4730478c63670d7fa1d198bd76d255` (208: la llave de su candado es la que se replica) · columnas
@@ -190,7 +190,7 @@ un ERROR a propósito con el resultado en JSON (la transacción nunca llega a co
    python3 scripts/sql/224_pruebas.py --staging                 → {"ok": 82, "total": 82, "fallan": []}
    python3 scripts/sql/224_pruebas.py --staging --mutar todas   → 32 líneas «✓», ninguna «✗»
    python3 scripts/sql/224_pruebas.py --staging-medir           → 3 líneas «✓» (vista < 500 ms; reasignar y deshacer < 8 s y ≤ ×2 de resolver_regla);
-                                                                  md5_224 = c7451ede… / 70435093…
+                                                                  md5_224 = c7451ede… / 704350930f07…
    Si reasignar da > ×2, corré --staging-medir UNA vez más y traé las dos salidas (en local la primera en frío dio ×2,6).
    La carrera (224_carrera.py) es solo local: no la corras en staging.
 2. Repetí el 0 (to_regclass → null) y: select count(*) from auth.users where id::text like '00000000-0000-4000-8224-%';  → 0

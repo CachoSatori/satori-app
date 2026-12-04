@@ -11,6 +11,7 @@ import { armarFacturas, claveGrupo, type CabeceraFe, type Factura, type FilaLine
 import type { EmisorServicio, ReglaCuenta, ReglaProducto } from '../fe/sugerencias'
 import type { Asociacion, CompraProducto } from '../fe/productosAsociaciones'
 import { dateCR } from '../utils'
+import { parsearReasignaciones, parsearVista, type Reasignacion, type VistaReasignar } from '../fe/reasignar'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -64,6 +65,35 @@ export const activarProducto = (id: string, activo: boolean) =>
 /** Owner y contador: costo a mano (₡ sin IVA por unidad del producto). null lo quita. */
 export const costoManual = (id: string, costo: number | null) =>
   rpc('inv_producto_costo_manual', { p_id: id, p_costo: costo }, 'No se pudo guardar el costo.', resultadoDe)
+
+// ── Mig 224 (hallazgo 291): pasar un artículo a otro y desactivarlo; deshacer exacto. Owner y contador (42501 si no). ──
+/** Solo dice qué pasaría (no toca nada). */
+export const verReasignar = (origen: string, destino: string): Promise<Resultado<VistaReasignar>> =>
+  rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: false, p_nota: null, p_confirmar_contenido: false },
+      'No se pudo calcular qué pasaría.', parsearVista)
+/** Pasa las asociaciones vigentes del origen al destino (mismo factor), lo desactiva y recalcula las compras.
+ *  Con contenidos distintos (D-291-4) la base frena salvo `confirmarContenido` con nota de 3 a 500 caracteres. */
+export const reasignarProducto = (origen: string, destino: string, nota: string | null, confirmarContenido = false) =>
+  rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: true, p_nota: nota && nota.trim() ? nota.trim() : null,
+                                  p_confirmar_contenido: confirmarContenido },
+      'No se pudo pasar el artículo.', resultadoDe)
+/** Vuelve exacto lo que hizo una reasignación (la base frena si alguna asociación cambió después). */
+export const deshacerReasignacion = (id: string, nota: string) =>
+  rpc('inv_producto_reasignacion_deshacer', { p_id: id, p_nota: nota.trim() }, 'No se pudo deshacer.', resultadoDe)
+/** Reasignaciones donde el artículo es origen o destino, la más nueva primero (RLS: owner, contador; manager su local). */
+export async function getReasignaciones(productoId: string): Promise<Resultado<Reasignacion[]>> {
+  const error = 'No se pudo leer el historial de reasignaciones.'
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(productoId)) return { ok: false, error }
+  try {
+    const { data, error: e } = await sb.from('inv_producto_reasignacion')
+      .select('id, origen_id, destino_id, en, rol, vigente, deshecho_en, reglas_nuevas, nota')
+      .or(`origen_id.eq.${productoId},destino_id.eq.${productoId}`).order('en', { ascending: false }).order('id').limit(50)
+    if (e) return { ok: false, error }
+    return { ok: true, data: parsearReasignaciones((data ?? []) as Record<string, unknown>[]) }
+  } catch {
+    return { ok: false, error }
+  }
+}
 
 export interface FotoAConfirmar { document_id: string; indice: number; item: number }
 export function confirmarFoto(f: FotoAConfirmar, destino: 'producto' | 'cuenta', producto: string | null, factor: number | null,

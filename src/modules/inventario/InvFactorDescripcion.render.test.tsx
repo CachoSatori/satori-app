@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   getDetalleProducto: vi.fn(async () => ({ ok: true, data: H.det })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
+  getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })),
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
   reintentarAsociarIgual: vi.fn(),
 }))

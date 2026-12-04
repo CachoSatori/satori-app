@@ -13,9 +13,19 @@
  *    única (`guardaDeLinea`, punto «a_mano»). Con aviso, «Guardar cambio» deja lugar a «Es otro artículo» / «Asociar
  *    igual» (segundo toque). Acá no hay línea de factura: «Asociar igual» no deja fila en la bitácora de la 222.
  * Owner, contador y manager (su local) ven «Cambiar»; la base valida rol y local igual (42501).
+ *  · Mig 224 (hallazgo 291): «Pasar a otro artículo y desactivar» (owner y contador): elegir un destino activo del
+ *    mismo local y unidad, ver qué pasaría (asociaciones, compras, costos que se alejan ×3) y confirmar. El historial de
+ *    la ficha muestra cada paso con «Deshacer» (con nota; vuelve exacto o la base frena si algo cambió después).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { crearProducto, getDetalleProducto, resolverLinea, type DetalleProducto } from '../../shared/api/invCompras'
+import {
+  crearProducto, deshacerReasignacion, getDetalleProducto, getReasignaciones, reasignarProducto, resolverLinea, verReasignar,
+  type DetalleProducto,
+} from '../../shared/api/invCompras'
+import {
+  destinosPosibles, notaContenidoValida, notaDeshacerValida, puedeReasignar, textoContenido, textoReasignar, type Reasignacion,
+  type VistaReasignar,
+} from '../../shared/fe/reasignar'
 import {
   CATEGORIA_TEXTO, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
@@ -23,6 +33,7 @@ import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
 import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
+import { dateCR } from '../../shared/utils'
 import AvisoGuarda from './AvisoGuarda'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 
@@ -51,7 +62,7 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 
   if (actual) {
     return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)}
-      local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
+      catalogo={costos} reasignar={puedeReasignar(rol)} local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
   }
   return (
     <div data-bloque="productos">
@@ -80,9 +91,9 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 }
 
 // ── Un producto abierto: asociaciones y últimas compras ───────────────────────────────────────────────────────────
-function FichaProducto({ p, productos, cuentas, puedeCambiar, local, onVolver, onHecho }: {
-  p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; local: (id: string) => string
-  onVolver: () => void; onHecho: () => void
+function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, local, onVolver, onHecho }: {
+  p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; catalogo: CostoProducto[]; reasignar: boolean
+  local: (id: string) => string; onVolver: () => void; onHecho: () => void
 }) {
   const [det, setDet] = useState<DetalleProducto | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -117,6 +128,8 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, local, onVolver, o
               <AsociacionCard key={a.id} a={a} p={p} det={det} puedeCambiar={puedeCambiar} cuentas={cuentas}
                 productos={productos.filter(x => x.location_id === a.location_id)} onListo={listo} />
             ))}
+          {reasignar && p.activo && <PasarAOtro p={p} catalogo={catalogo} onListo={listo} />}
+          <Historial p={p} catalogo={catalogo} reasignar={reasignar} vuelta={vuelta} onListo={listo} />
           <div className="vt-sl">Últimas compras</div>
           {det.compras.length === 0 ? <p style={{ opacity: 0.7 }}>Sin compras registradas.</p> : (
             <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Últimas compras del producto">
@@ -252,6 +265,148 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
         </div>
       )}
       {error && <div className="tips-error" style={{ marginTop: '0.4rem' }}><span>{error}</span></div>}
+    </div>
+  )
+}
+
+// ── Mig 224: pasar este artículo a otro y desactivarlo ──────────────────────────────────────────────────────────────
+function PasarAOtro({ p, catalogo, onListo }: { p: CostoProducto; catalogo: CostoProducto[]; onListo: (texto: string) => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const [destino, setDestino] = useState('')
+  const [vista, setVista] = useState<VistaReasignar | null>(null)
+  const [nota, setNota] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  // D-291-4: con contenidos distintos, «Pasar y desactivar» abre un segundo toque que pide la nota
+  const [segundo, setSegundo] = useState(false)
+  const opciones = useMemo(() => destinosPosibles(p, catalogo), [p, catalogo])
+  const nombreDestino = opciones.find(x => x.id === destino)?.nombre ?? ''
+  const distinto = vista?.contenidoDistinto === true
+
+  async function ver(id: string) {
+    setDestino(id); setVista(null); setError(null); setSegundo(false)
+    if (!id) return
+    setOcupado(true)
+    const r = await verReasignar(p.id, id)
+    setOcupado(false)
+    if (r.ok) setVista(r.data); else setError(r.error)
+  }
+  async function aplicar(confirmarContenido: boolean) {
+    if (!vista || !destino) return
+    if (distinto && !confirmarContenido) { setSegundo(true); return }
+    if (confirmarContenido && !notaContenidoValida(nota)) return
+    if (!window.confirm(textoReasignar(p.nombre, nombreDestino, vista))) return
+    setOcupado(true); setError(null)
+    const r = await reasignarProducto(p.id, destino, nota, confirmarContenido)
+    setOcupado(false)
+    if (!r.ok) { setError(r.error); return }
+    const conf = Number(r.data.a_confirmar ?? 0)
+    const lejos = r.data.lejos_x3 === true
+    onListo(`Listo: «${p.nombre}» pasó a «${nombreDestino}» y quedó inactivo.`
+      + `${lejos ? ' Los costos de los dos se alejaban más de 3 veces.' : ''}`
+      + `${conf > 0 ? ` ${conf} compra(s) quedaron «a confirmar» en «${nombreDestino}».` : ''}`)
+  }
+
+  return (
+    <div data-bloque="pasar-a-otro" style={{ margin: '0.75rem 0' }}>
+      {!abierto ? (
+        <button className="tips-btn-ghost" onClick={() => setAbierto(true)}>Pasar a otro artículo y desactivar…</button>
+      ) : (
+        <div className="cd-prov-card" style={{ padding: '0.5rem 0.75rem', fontSize: '0.85rem' }}>
+          <div className="vt-sl">Pasar a otro artículo y desactivar</div>
+          <p style={{ margin: '0.25rem 0', color: 'var(--c-gris)' }}>
+            Para un duplicado o un artículo mal creado: sus asociaciones pasan al otro con el mismo factor y sus compras se recalculan ahí.
+            Solo artículos activos del mismo local y la misma unidad ({p.unidad}).
+          </p>
+          {opciones.length === 0 ? <p style={{ opacity: 0.7 }}>No hay otro artículo activo de este local con la misma unidad.</p> : (
+            <label>Pasar a{' '}
+              <select aria-label="Artículo de destino" value={destino} disabled={ocupado} onChange={e => void ver(e.target.value)}>
+                <option value="">Elegí el artículo que queda…</option>
+                {opciones.map(o => <option key={o.id} value={o.id}>{o.nombre}</option>)}
+              </select>
+            </label>
+          )}
+          {vista && (
+            <div data-bloque="vista-reasignar" style={{ marginTop: '0.4rem', color: vista.lejosX3 ? 'var(--c-laca)' : undefined }}>
+              {textoReasignar(p.nombre, nombreDestino, vista)}
+            </div>
+          )}
+          {vista && (
+            <div style={{ marginTop: '0.4rem' }}>
+              <label>{distinto ? 'Por qué se pasa igual (obligatorio)' : 'Nota (opcional)'}{' '}
+                <input aria-label="Nota de la reasignación" type="text" maxLength={500} value={nota} onChange={e => setNota(e.target.value)} />
+              </label>{' '}
+              {!segundo && (
+                <button className="tips-btn" disabled={ocupado} onClick={() => void aplicar(false)}>{ocupado ? 'Pasando…' : 'Pasar y desactivar'}</button>
+              )}
+            </div>
+          )}
+          {vista && segundo && vista.contenidoOrigen && vista.contenidoDestino && (
+            <div data-bloque="confirmar-contenido" style={{ marginTop: '0.4rem', color: 'var(--c-laca)' }}>
+              <div>
+                «{p.nombre}» trae {textoContenido(vista.contenidoOrigen)} y «{nombreDestino}» trae {textoContenido(vista.contenidoDestino)}.
+                {' '}¿Seguro que es el mismo artículo? Escribí arriba por qué se pasa igual (de 3 a 500 caracteres); queda anotado.
+              </div>
+              <button className="tips-btn" style={{ marginTop: '0.3rem' }} disabled={ocupado || !notaContenidoValida(nota)}
+                onClick={() => void aplicar(true)}>{ocupado ? 'Pasando…' : 'Sí, pasar igual'}</button>{' '}
+              <button className="tips-btn-ghost" disabled={ocupado} onClick={() => setSegundo(false)}>No</button>
+            </div>
+          )}
+          <button className="tips-btn-ghost" style={{ marginTop: '0.4rem' }} disabled={ocupado}
+            onClick={() => { setAbierto(false); setDestino(''); setVista(null); setError(null); setSegundo(false) }}>Cancelar</button>
+          {error && <div className="tips-error" style={{ marginTop: '0.4rem' }}><span>{error}</span></div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Mig 224: historial de reasignaciones del artículo, con «Deshacer» ────────────────────────────────────────────
+function Historial({ p, catalogo, reasignar, vuelta, onListo }: {
+  p: CostoProducto; catalogo: CostoProducto[]; reasignar: boolean; vuelta: number; onListo: (texto: string) => void
+}) {
+  const [filas, setFilas] = useState<Reasignacion[]>([])
+  const [nota, setNota] = useState<Record<string, string>>({})
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    void getReasignaciones(p.id).then(r => { if (vivo && r.ok) setFilas(r.data) })
+    return () => { vivo = false }
+  }, [p.id, vuelta])
+  if (filas.length === 0) return null
+  const nombre = (id: string) => catalogo.find(x => x.id === id)?.nombre ?? 'otro artículo'
+
+  async function deshacer(r: Reasignacion) {
+    const t = nota[r.id] ?? ''
+    if (!notaDeshacerValida(t)) return
+    if (!window.confirm(`Se deshace: las asociaciones vuelven a «${nombre(r.origen_id)}» y sus compras quedan como estaban. ¿Seguir?`)) return
+    setOcupado(true); setError(null)
+    const res = await deshacerReasignacion(r.id, t)
+    setOcupado(false)
+    if (!res.ok) { setError(res.error); return }
+    onListo(`Listo: se deshizo; «${nombre(r.origen_id)}» volvió a como estaba.`)
+  }
+
+  return (
+    <div data-bloque="historial-reasignaciones" style={{ margin: '0.5rem 0', fontSize: '0.85rem' }}>
+      <div className="vt-sl">Pasado a otro artículo</div>
+      {filas.map(r => (
+        <div key={r.id} data-reasignacion={r.id} style={{ marginBottom: '0.4rem' }}>
+          {r.origen_id === p.id ? `Pasó a «${nombre(r.destino_id)}»` : `Recibió de «${nombre(r.origen_id)}»`}
+          {' '}· {dateCR(r.en)} · {r.rol} · {r.reglas === 1 ? '1 asociación' : `${r.reglas} asociaciones`}
+          {r.nota ? ` · ${r.nota}` : ''}
+          {!r.vigente && <strong> · deshecho {dateCR(r.deshecho_en)}</strong>}
+          {reasignar && r.vigente && (
+            <span style={{ marginLeft: '0.5rem' }}>
+              <input aria-label={`Por qué se deshace ${r.id}`} type="text" placeholder="Por qué se deshace" maxLength={500} size={18}
+                value={nota[r.id] ?? ''} onChange={e => setNota({ ...nota, [r.id]: e.target.value })} />{' '}
+              <button className="tips-btn-ghost" disabled={ocupado || !notaDeshacerValida(nota[r.id] ?? '')} onClick={() => void deshacer(r)}>Deshacer</button>
+            </span>
+          )}
+        </div>
+      ))}
+      {error && <div className="tips-error"><span>{error}</span></div>}
     </div>
   )
 }

@@ -781,7 +781,13 @@
       "nombre": "inv_contenido_por_unidad",
       "bloque": "operacion2",
       "rama": "claude/mig219-contenido",
-      "destino": "SPEC-contenido-por-unidad pieza 3 (§5; D1–D10 y D6-bis del dueño, 3-dic): unidad base y contenido por unidad en inv_productos (relleno solo de artículos de medida), bitácora inv_producto_contenido_bitacora (contenido y «Asociar igual»), inv_costos con costo por unidad base, inv_producto_crear con contenido. Era la «219» (renumerada: la 220 ya estaba en prod). PR en borrador, SIN FIRMA."
+      "destino": "SPEC-contenido-por-unidad pieza 3 (§5; D1–D10 y D6-bis del dueño, 3-dic): unidad base y contenido por unidad en inv_productos (relleno solo de artículos de medida), bitácora inv_producto_contenido_bitacora (contenido y «Asociar igual»), inv_costos con costo por unidad base, inv_producto_crear con contenido. Era la «219» (renumerada: la 220 ya estaba en prod). En prod el 3-dic (#451, firma del dueño)."
+    },
+    "224": {
+      "nombre": "inv_producto_reasignar",
+      "bloque": "operacion2",
+      "rama": "claude/291-reasignar-articulos",
+      "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
     }
   }
 }

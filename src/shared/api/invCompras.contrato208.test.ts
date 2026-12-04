@@ -41,8 +41,8 @@ describe('mig 208 — la app lee solo campos que la base manda', () => {
     for (const k of leidos(parser('parsearCostos'), 'p')) expect(cuerpo('inv_costos'), k).toContain(`'${k}'`)
     for (const k of leidos(parser('parsearAvisos'), 'a')) expect(cuerpo('inv_avisos_precio'), k).toContain(`'${k}'`)
   })
-  it('cada rpc y cada parámetro que llama la app existen en la 208', () => {
-    const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)]
+  it('cada rpc y cada parámetro que llama la app existen en la 208 (o en la 224: reasignar, invCompras.contrato224.test.ts)', () => {
+    const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)].filter(([, fn]) => !fn.startsWith('inv_producto_reasign'))
     expect(llamadas.length).toBeGreaterThanOrEqual(10)
     for (const [, fn, args] of llamadas) {
       const firma = codigo.slice(codigo.indexOf(`create function public.${fn}(`), codigo.indexOf(')\nreturns', codigo.indexOf(`create function public.${fn}(`)))

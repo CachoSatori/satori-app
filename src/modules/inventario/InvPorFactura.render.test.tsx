@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
+  reintentarAsociarIgual: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
@@ -227,10 +228,10 @@ describe('InvPorFactura', () => {
     expect(l1.querySelector('[data-bloque="alternativa"]')?.textContent).toContain('¿O es «Producto uno»?')
     fireEvent.click(within(l1).getByText('Es ese'))
     expect(l1.textContent).toContain('→ Producto uno')
-    // pieza 2: el nombre no se parece → «Asociar igual» con segundo toque, en vez de «Aceptar esta»
-    expect(within(l1).queryByText('Aceptar esta')).toBeNull()
-    fireEvent.click(within(l1).getByText('Asociar igual'))
-    fireEvent.click(within(l1).getByText('Sí, asociar igual'))
+    // pieza 2, ronda 2: «Es ese» confirma el aviso de nombre → un solo «Aceptar esta», que anota el aviso
+    expect(within(l1).queryByText('Asociar igual')).toBeNull()
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:/), 'pA', 'nombre'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ cabys: '2222222222222' }), 'producto', 'pA', 1000, null))
   })
 

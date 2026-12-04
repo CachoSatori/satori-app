@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   registrarAsociarIgual: vi.fn(async () => ({ registrado: true })),
+  reintentarAsociarIgual: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
@@ -34,7 +35,7 @@ const renglon = (n: number, detalle: string, o: Partial<Factura['renglones'][num
 // La regla de «mismo código, otra unidad» (paso 2 de la cascada): propone el artículo existente con el factor de la tabla.
 const regla = (n: number, producto_id: string) =>
   ({ location_id: 'local-a', proveedor: PROV, llave: `c|C-${n}|caja`, codigo_comercial: `C-${n}`, cabys: ALIM, unidad: 'caja', producto_id, factor: 1 })
-// Con la 219 el artículo trae unidad base y contenido; la guarda ya los usa si vienen (acá, a mano en el fixture).
+// Con la 222 el artículo trae unidad base y contenido; la guarda ya los usa si vienen (acá, a mano en el fixture).
 const prods = [
   { id: 'pCaf', location_id: 'local-a', nombre: 'Café en cápsulas', unidad: 'ud', area: 'barra', categoria: 'alimentos', cuenta_pl: 'alimentos', unidad_base: 'ud', contenido_base: 1 },
   { id: 'pLic', location_id: 'local-a', nombre: 'Licor de coco', unidad: 'botella', area: 'barra', categoria: 'licores', cuenta_pl: 'licores', unidad_base: 'ml', contenido_base: 750 },
@@ -67,6 +68,8 @@ const abrir = async () => {
 describe('pieza 2 · «Por factura»: los dos casos de §1.6', () => {
   it('café molido 1 kg → cápsulas (otro contenido) y ron → licor de coco (nombre): fuera del lote; la leche sí entra', async () => {
     const linea = await abrir()
+    // al cargar los datos se vuelve a probar si existe la función de «Asociar igual» (ronda 2)
+    expect(api.reintentarAsociarIgual).toHaveBeenCalled()
     const g1 = linea(1).querySelector('[data-bloque="guarda-presentacion"]') as HTMLElement
     expect(g1.getAttribute('data-aviso')).toBe('otro_contenido')
     expect(g1.textContent).toContain('A confirmar: otro contenido. La factura dice 1 kg y este artículo se usa por unidad.')
@@ -109,13 +112,41 @@ describe('pieza 2 · «Por factura»: los dos casos de §1.6', () => {
     expect(api.registrarAsociarIgual).not.toHaveBeenCalled()
   })
 
-  it('«Es otro artículo» abre la elección, y lo elegido a mano también pasa por la guarda', async () => {
+  it('«Es otro artículo» abre la elección con el foco en el editor (también si ya estaba abierto), y lo elegido a mano también pasa por la guarda', async () => {
     const linea = await abrir()
     fireEvent.click(within(linea(2)).getByText('Es otro artículo'))
-    const sel = screen.getByLabelText('Producto para RON AÑEJO 750ML')
+    const sel = screen.getByLabelText('Qué es RON AÑEJO 750ML')
+    await waitFor(() => expect(document.activeElement).toBe(sel))
+    ;(document.activeElement as HTMLElement).blur()
+    fireEvent.click(within(linea(2)).getByText('Es otro artículo'))   // ya abierto: no lo cierra y vuelve a enfocar
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Qué es RON AÑEJO 750ML')))
     // a mano también pasa por la guarda: el café sigue avisando
-    fireEvent.change(sel, { target: { value: 'pCaf' } })
+    fireEvent.change(screen.getByLabelText('Producto para RON AÑEJO 750ML'), { target: { value: 'pCaf' } })
     expect(linea(2).querySelector('[data-bloque="guarda-presentacion"]')).not.toBeNull()
     expect(screen.getByText('Aceptar las 1 sugeridas')).toBeTruthy()
+  })
+})
+
+describe('pieza 2, ronda 2', () => {
+  it('un grupo con un renglón que avisa queda ENTERO fuera del lote; el renglón sin aviso no ofrece «Aceptar esta»', async () => {
+    // dos renglones con la MISMA llave (mismo código y unidad): una sola decisión; el segundo dice otro tamaño
+    const g = (n: number, detalle: string) => renglon(n, detalle, { codigo: 'C-9', llave: 'c|C-9|unid', grupo: claveGrupo('local-a', PROV, 'c|C-9|unid') })
+    ;(H.datos as { facturas: Factura[]; reglas: unknown[] }).facturas[0].renglones = [g(1, 'LECHE ENTERA 1000 ML'), g(2, 'LECHE ENTERA 500 ML')]
+    ;(H.datos as { reglas: unknown[] }).reglas = [{ ...regla(9, 'pLe') }]
+    const linea = await abrir()
+    expect(linea(2).querySelector('[data-bloque="guarda-presentacion"]')?.getAttribute('data-aviso')).toBe('otro_contenido')
+    expect(linea(1).querySelector('[data-bloque="guarda-presentacion"]')).toBeNull()
+    expect(linea(1).querySelector('[data-bloque="grupo-con-aviso"]')).not.toBeNull()
+    expect(within(linea(1)).queryByText('Aceptar esta')).toBeNull()
+    expect(screen.getByText('Aceptar las 0 sugeridas')).toBeTruthy()
+  })
+  it('artículo de MEDIDA con el tamaño en el nombre (litro, «750 ml») contra una factura de 375 ml: avisa', async () => {
+    const ron = { id: 'pRon', location_id: 'local-a', nombre: 'Ron añejo 750 ml', unidad: 'litro', area: 'barra', categoria: 'licores', cuenta_pl: 'licores' } as ProductoCat
+    ;(H.datos as { facturas: Factura[] }).facturas[0].renglones = [renglon(1, 'RON AÑEJO 375ML', { cabys: '2419999000000' })]
+    ;(H.datos as { reglas: unknown[] }).reglas = [regla(1, 'pRon')]
+    render(<InvPorFactura grupos={grupos} productos={[...prods, ron]} cuentas={cuentas} ultimoDe={new Map()} local={() => ''} onHecho={onHecho} />)
+    fireEvent.click(await screen.findByText('Abrir'))
+    const g = document.querySelector('[data-linea="1"] [data-bloque="guarda-presentacion"]') as HTMLElement
+    expect(g.textContent).toContain('La factura dice 375 ml y «Ron añejo 750 ml» es de 750 ml.')
   })
 })

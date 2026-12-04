@@ -11,7 +11,7 @@
  *  · Al guardar se relee todo (`onHecho`): los avisos de precio y las compras a confirmar se calculan de nuevo solos.
  *  · Contenido por unidad, pieza 2: pasar la línea a OTRO artículo existente es una elección a mano y pasa por la guarda
  *    única (`guardaDeLinea`, punto «a_mano»). Con aviso, «Guardar cambio» deja lugar a «Es otro artículo» / «Asociar
- *    igual» (segundo toque). Acá no hay línea de factura: «Asociar igual» no deja fila en la bitácora de la 219.
+ *    igual» (segundo toque). Acá no hay línea de factura: «Asociar igual» no deja fila en la bitácora de la 222.
  * Owner, contador y manager (su local) ven «Cambiar»; la base valida rol y local igual (42501).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -237,7 +237,11 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
           {dudaFactor && <div data-bloque="factor-descripcion" style={{ fontSize: '0.8rem', marginTop: '0.4rem', color: 'var(--c-laca)' }}>A confirmar: {dudaFactor}. Revisalo antes de guardar.</div>}
           {guarda?.fueraDeLote ? (
             <AvisoGuarda guarda={guarda} ocupado={ocupado} textoEsOtro="Elegir otro artículo"
-              onEsOtro={() => { setProp({ tipo: 'producto', producto_id: '', factor: null, origen: 'manual' }); setVueltaEditor(v => v + 1) }}
+              onEsOtro={() => {
+                setProp({ tipo: 'producto', producto_id: '', factor: null, origen: 'manual' }); setVueltaEditor(v => v + 1)
+                // ronda 2: el foco va a la elección del artículo
+                requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-asociacion="${a.id}"] [data-bloque="cambiar-asociacion"] select`)?.focus())
+              }}
               onAsociarIgual={completo ? () => void guardar() : null} />
           ) : (
             <button className="tips-btn" style={{ marginTop: '0.4rem' }} disabled={ocupado || !completo} onClick={() => void guardar()}>

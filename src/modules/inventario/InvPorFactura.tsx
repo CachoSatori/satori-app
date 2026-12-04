@@ -15,12 +15,14 @@
  *    servicios confirmado ya tiene cuenta: sale ✓ «cuenta del proveedor».
  *  · Contenido por unidad, pieza 2: toda propuesta a un artículo EXISTENTE (de la cascada o elegida a mano) pasa por la
  *    guarda única (`guardaDePropuesta` → `guardaPresentacion`). Con aviso («otro contenido» o «el nombre no se parece»)
- *    la línea sale del lote y ofrece «Es otro artículo» antes que «Asociar igual» (segundo toque; deja fila en la
- *    bitácora cuando exista la 219).
+ *    la línea (y todo su grupo) sale del lote y ofrece «Es otro artículo» antes que «Asociar igual» (segundo toque; deja
+ *    fila en la bitácora cuando exista la migración 222). Decisión del dueño (ronda 2): «Es ese» ya es el segundo toque
+ *    del aviso de NOMBRE: la línea queda con un solo «Aceptar esta», que anota el aviso «nombre». «Otro contenido» sigue
+ *    pidiendo el segundo toque.
  * Owner, contador y manager (su local): la base valida rol y local en cada llamada (42501).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { crearProducto, getFacturasPorAsociar, registrarAsociarIgual, resolverLinea, type DatosFacturas } from '../../shared/api/invCompras'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { crearProducto, getFacturasPorAsociar, registrarAsociarIgual, reintentarAsociarIgual, resolverLinea, type DatosFacturas } from '../../shared/api/invCompras'
 import {
   AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, guardaFactor, UNIDAD_TEXTO, UNIDADES,
   type CuentaPl, type GrupoCola, type ProductoCat, type Unidad,
@@ -29,7 +31,7 @@ import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type R
 import {
   aConfirmarPorDescripcion, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
-import { guardaDePropuesta, lineaFe, motivoFueraDeLote, type GuardaLinea } from '../../shared/fe/guardaIngesta'
+import { guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda, type GuardaLinea } from '../../shared/fe/guardaIngesta'
 import AvisoGuarda from './AvisoGuarda'
 import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
@@ -85,6 +87,8 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
     let vivo = true
     const [pend, hist] = JSON.parse(firma) as [string, string, string][][]
     const aObj = ([location_id, proveedor, llave]: [string, string, string]) => ({ location_id, proveedor, llave })
+    // al recargar: si la función de «Asociar igual» no existía, se vuelve a probar (puede haber entrado la migración)
+    reintentarAsociarIgual()
     void getFacturasPorAsociar(pend.map(aObj), hist.map(aObj)).then(r => {
       if (!vivo) return
       if (r.ok) { setDatos(r.data); setError(null) } else setError(r.error)
@@ -172,6 +176,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   const [editando, setEditando] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
+  // ronda 2 (decisión del dueño): «Es ese» confirma el aviso de NOMBRE de ese artículo en ese grupo (grupo → artículo)
+  const [esEse, setEsEse] = useState<Record<string, string>>({})
 
   const ctx: Contexto = useMemo(() => ({
     productos, reglas: datos.reglas, reglasCuenta: datos.reglasCuenta, ultimoDe, tipoCambio: f.tipo_cambio, emisores: datos.emisores,
@@ -200,6 +206,12 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   const soloUno = (g: string) => { const p = propuestaDe(g); return (p.tipo === 'producto' || p.tipo === 'cuenta') && !!p.soloUnoPorUno }
   // pieza 2: LA guarda de presentación, para lo que propone la cascada y para lo elegido a mano (con el factor de ahora)
   const guardaDe = (r: RenglonFe): GuardaLinea | null => (r.pendiente ? guardaDePropuesta(r, propuestaDe(r.grupo), id => prodPorId.get(id)) : null)
+  // ronda 2: un grupo (renglones iguales, una sola decisión) con CUALQUIER renglón con aviso queda entero fuera del lote
+  const grupoConAviso = new Set(f.renglones.filter(r => guardaDe(r)?.fueraDeLote).map(r => r.grupo))
+  const nombreConfirmado = (r: RenglonFe) => {
+    const p = propuestaDe(r.grupo)
+    return guardaDe(r)?.aviso === 'nombre' && p.tipo === 'producto' && esEse[r.grupo] === p.producto_id
+  }
   // lo que se manda en bloque: los grupos pendientes completos, sin conflicto y sin ningún motivo para ir uno por uno
   // (solo uno por uno, factor a confirmar, «¿O es X?» sin resolver, aviso de la guarda), en el orden de la factura
   const aAceptar: ItemAceptar[] = []
@@ -208,13 +220,13 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     if (!r.pendiente || vistos.has(r.grupo)) continue
     vistos.add(r.grupo)
     const it = itemDe(r)
-    if (it && !motivoFueraDeLote(r, propuestaDe(r.grupo), id => prodPorId.get(id)?.unidad, guardaDe(r))) aAceptar.push(it)
+    if (it && !grupoConAviso.has(r.grupo) && !motivoFueraDeLote(r, propuestaDe(r.grupo), id => prodPorId.get(id)?.unidad, guardaDe(r))) aAceptar.push(it)
   }
 
   async function aceptar(items: ItemAceptar[], igual?: { linea: string; producto: string; aviso: NonNullable<GuardaLinea['aviso']> }) {
     setOcupado(true); setAviso(null)
     const r = await aceptarEnFila(items, { crearProducto, resolverLinea })
-    // «Asociar igual» (D10): la fila de la bitácora, solo si la asociación entró. Sin la 219 no deja fila y no frena nada.
+    // «Asociar igual» (D10): la fila de la bitácora, solo si la asociación entró. Sin la 222 no deja fila y no frena nada.
     const reg = igual && !r.frenoEn && r.hechas > 0 ? await registrarAsociarIgual(igual.linea, igual.producto, igual.aviso) : null
     setOcupado(false)
     setAviso(r.frenoEn
@@ -252,6 +264,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
                 productos={productos.filter(p => p.location_id === r.location_id)} cuentas={cuentas} ultimoDe={ultimoDe}
                 resaltada={resaltada === r.numero_linea} editando={editando === r.grupo && r.pendiente}
                 conflicto={conflictos.has(r.grupo)} soloUno={r.pendiente && soloUno(r.grupo)} guarda={guardaDe(r)} ocupado={ocupado}
+                nombreConfirmado={nombreConfirmado(r)} otraLineaAvisa={grupoConAviso.has(r.grupo) && !guardaDe(r)?.fueraDeLote}
+                onEsEse={id => setEsEse(m => ({ ...m, [r.grupo]: id }))}
                 onAceptarEsta={(() => { const it = itemDe(r); return it && !ocupado ? () => void aceptar([it]) : null })()}
                 onAsociarIgual={(() => {
                   const it = itemDe(r); const g = guardaDe(r); const p = propuestaDe(r.grupo)
@@ -329,11 +343,21 @@ interface PropsLinea {
   onAceptarEsta: (() => void) | null
   /** segundo toque de «Asociar igual»; null si todavía falta un dato */
   onAsociarIgual: (() => void) | null
+  /** ronda 2: el aviso de nombre ya se confirmó con «Es ese» (un solo «Aceptar esta», que lo anota) */
+  nombreConfirmado: boolean
+  /** ronda 2: otro renglón del mismo grupo tiene aviso: se decide en ése */
+  otraLineaAvisa: boolean
+  onEsEse: (productoId: string) => void
   onTocar: () => void
   onCambiar: () => void
   onPropuesta: (p: Propuesta) => void
 }
-function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, conflicto, soloUno, guarda, ocupado, onAceptarEsta, onAsociarIgual, onTocar, onCambiar, onPropuesta }: PropsLinea) {
+function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, conflicto, soloUno, guarda, ocupado, onAceptarEsta, onAsociarIgual,
+                    nombreConfirmado, otraLineaAvisa, onEsEse, onTocar, onCambiar, onPropuesta }: PropsLinea) {
+  // ronda 2: «Es otro artículo» abre el editor y le pone el foco (también si ya estaba abierto)
+  const editorRef = useRef<HTMLDivElement>(null)
+  const [enfocar, setEnfocar] = useState(0)
+  useEffect(() => { if (enfocar && editando) editorRef.current?.querySelector<HTMLElement>('select, input')?.focus() }, [enfocar, editando])
   const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
   const cuentaTxt = (id: string) => cuentas.find(c => c.id === id)?.nombre ?? id
   let estado: 'aprendida' | 'sugerida' | 'falta'
@@ -360,10 +384,15 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
         return <div data-bloque="factor-descripcion">A confirmar: {duda}. Revisá el factor y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
       })()}
       {/* pieza 2 (reemplaza la «otra presentación» de AUD-286): otro contenido o un nombre que no se parece; nunca en lote */}
-      {guarda?.fueraDeLote && (
+      {guarda?.fueraDeLote && (nombreConfirmado ? (
+        <div data-bloque="guarda-presentacion" data-aviso="nombre" data-confirmado="es-ese">
+          {textosGuarda(guarda).join(' ')} Lo confirmaste con «Es ese»: aceptala en esta línea (no entra en «Aceptar las N sugeridas»).
+        </div>
+      ) : (
         <AvisoGuarda guarda={guarda} ocupado={ocupado} onAsociarIgual={onAsociarIgual}
-          onEsOtro={() => { if (!editando) onCambiar() }} />
-      )}
+          onEsOtro={() => { if (!editando) onCambiar(); setEnfocar(n => n + 1) }} />
+      ))}
+      {otraLineaAvisa && <div data-bloque="grupo-con-aviso">Otra línea igual de esta factura tiene un aviso: se decide en esa (no entra en «Aceptar las N sugeridas»).</div>}
       {(() => {
         const porque = aConfirmarPorDescripcion(p)
         if (!porque) return null
@@ -379,6 +408,7 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
           // elegido a mano: la guarda la corre la tarjeta sobre la propuesta (guardaDePropuesta, punto «a_mano»)
           const { factor, leidoDelNombre, leido } = factorPara(r, alt.unidad, { ultimo: ultimoDe.get(alt.id) ?? null, tipoCambio: f.tipo_cambio })
           onPropuesta({ tipo: 'producto', producto_id: alt.id, factor, origen: 'manual', leidoDelNombre, ...(leido ? { leido } : {}) })
+          onEsEse(alt.id)
         }
         const nuevo = () => { if (p.tipo === 'producto' || p.tipo === 'nuevo') onPropuesta({ ...p, alternativa: undefined }) }
         return (
@@ -402,13 +432,14 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
         <span style={ENVUELVE}><span aria-label={estado}>{icono}</span> <strong>{r.numero_linea}. {nombre}</strong></span>
         <span style={{ display: 'flex', gap: '0.3rem' }}>
-          {p && onAceptarEsta && !guarda?.fueraDeLote && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onAceptarEsta() }}>Aceptar esta</button>}
+          {p && onAceptarEsta && !guarda?.fueraDeLote && !otraLineaAvisa && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onAceptarEsta() }}>Aceptar esta</button>}
+          {p && nombreConfirmado && guarda?.fueraDeLote && onAsociarIgual && !ocupado && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onAsociarIgual() }}>Aceptar esta</button>}
           {p && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onCambiar() }}>{editando ? 'Listo' : 'Cambiar'}</button>}
         </span>
       </div>
       <div style={{ color: estado === 'falta' ? 'var(--c-laca)' : 'var(--c-gris)' }}>{texto}</div>
       {editando && p && (
-        <div onClick={e => e.stopPropagation()}>
+        <div ref={editorRef} onClick={e => e.stopPropagation()}>
           <Editor r={r} p={p} productos={productos} cuentas={cuentas} onPropuesta={onPropuesta}
             historial={id => ({ ultimo: ultimoDe.get(id) ?? null, tipoCambio: f.tipo_cambio })} />
         </div>

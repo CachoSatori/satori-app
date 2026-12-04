@@ -17,14 +17,14 @@ import {
   aConfirmarPorDescripcion, aConfirmarPorFactor, alternativaPendiente, type LineaFe, type Propuesta,
 } from './sugerencias'
 
-/** El aviso que se pasó por alto con «Asociar igual» (columna `aviso` de la bitácora de la 219, D10). */
+/** El aviso que se pasó por alto con «Asociar igual» (columna `aviso` de la bitácora de la 222, D10). */
 export type AvisoPasado = 'otro_contenido' | 'nombre' | 'ambos'
 export interface GuardaLinea extends ResultadoGuarda {
   /** null si no hay aviso */
   aviso: AvisoPasado | null
 }
 
-/** Lo que la guarda necesita del artículo (hoy `ProductoCat`; con la 219, también `unidad_base` y `contenido_base`). */
+/** Lo que la guarda necesita del artículo (hoy `ProductoCat`; con la 222, también `unidad_base` y `contenido_base`). */
 export type ArticuloGuarda = Pick<ProductoCat, 'nombre' | 'unidad' | 'categoria'>
   & { unidad_base?: 'g' | 'ml' | 'ud' | null; contenido_base?: number | null }
 

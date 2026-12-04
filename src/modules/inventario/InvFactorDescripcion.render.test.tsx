@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
+  reintentarAsociarIgual: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
@@ -149,15 +150,17 @@ describe('ronda 2 · «¿O es X?» sin resolver queda fuera del bloque', () => {
     expect(l1.querySelector('[data-bloque="alternativa"]')).toBeNull()
     expect(screen.getByText('Aceptar las 1 sugeridas')).toBeTruthy()
   })
-  it('«Es ese» la asocia al existente (no crea nada): el nombre no se parece → fuera del lote, «Asociar igual» con segundo toque', async () => {
+  it('«Es ese» la asocia al existente (no crea nada): «Es ese» es el segundo toque del aviso de nombre → un solo «Aceptar esta», que lo anota', async () => {
     const l1 = await montarAlt()
     fireEvent.click(within(l1).getByText('Es ese'))
-    // pieza 2: elegido a mano con un nombre que no se parece → aviso de nombre, fuera del lote
-    expect(l1.querySelector('[data-bloque="guarda-presentacion"]')?.getAttribute('data-aviso')).toBe('nombre')
+    // pieza 2, ronda 2 (decisión del dueño): el aviso de nombre ya está confirmado; sigue fuera del lote
+    const g = l1.querySelector('[data-bloque="guarda-presentacion"]') as HTMLElement
+    expect([g.getAttribute('data-aviso'), g.getAttribute('data-confirmado')]).toEqual(['nombre', 'es-ese'])
+    expect(g.textContent).toContain('Lo confirmaste con «Es ese»')
+    expect(within(l1).queryByText('Asociar igual')).toBeNull()
     expect(screen.getByText('Aceptar las 0 sugeridas')).toBeTruthy()
-    fireEvent.click(within(l1).getByText('Asociar igual'))
-    expect(api.resolverLinea).not.toHaveBeenCalled()
-    fireEvent.click(within(l1).getByText('Sí, asociar igual'))
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:\d+:1$/), 'pC', 'nombre'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(api.crearProducto).not.toHaveBeenCalled()
     expect(llamadas()[0][2]).toBe('pC')
@@ -230,7 +233,7 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     fireEvent.click(within(l1).getByText('Sí, asociar igual'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(llamadas()[0].slice(2, 4)).toEqual(['pW', 1])
-    // D10: la fila de «Asociar igual» (sin la 219 no deja fila, pero el llamado sale con la línea y el aviso)
+    // D10: la fila de «Asociar igual» (sin la 222 no deja fila, pero el llamado sale con la línea y el aviso)
     await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:\d+:1$/), 'pW', 'otro_contenido'))
   })
   it('elegido a mano en «Cambiar» también queda a confirmar', async () => {
@@ -255,6 +258,9 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     fireEvent.click(within(l1).getByText('Es ese'))
     expect(l1.querySelector('[data-bloque="guarda-presentacion"]')?.textContent).toContain('La factura dice 375 ml y «Vino Ficticio Tinto 750 ml» es de 750 ml')
     expect(screen.getByText(/Aceptar las \d+ sugeridas/).textContent).toBe('Aceptar las 0 sugeridas')
+    // ronda 2: «Es ese» confirma solo el NOMBRE; con otro contenido sigue el segundo toque
+    expect(within(l1).queryByText('Aceptar esta')).toBeNull()
+    expect(within(l1).getByText('Asociar igual')).toBeTruthy()
   })
 })
 

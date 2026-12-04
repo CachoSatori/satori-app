@@ -72,17 +72,22 @@ export function medirIngesta(d: DatosIngesta, ahora: () => number = () => perfor
   let avisos = 0, avisosContenido = 0, avisosNombre = 0, avisosAmbos = 0, avisosAlt = 0
   let aud286 = 0, aud286SinGuardaContenido = 0, guardaContenidoSinAud286 = 0
   const porOrigen: Record<string, { propuestas: number; avisos: number }> = {}
+  const props = d.lineas.map((l, i) => sugerirLinea(l, ctxs[i]))
+  const guardas = d.lineas.map((l, i) => guardaDePropuesta(l, props[i], id => porId.get(id)))
+  // ronda 2: el grupo (misma llave de proveedor y local) con CUALQUIER renglón con aviso sale entero del lote
+  const grupo = (l: LineaIngesta) => `${l.location_id}|${l.proveedor}|${l.llave}`
+  const gruposConAviso = new Set(d.lineas.filter((_, i) => guardas[i]?.fueraDeLote).map(grupo))
   d.lineas.forEach((l, i) => {
     const w = l.veces
     total += w
-    const p = sugerirLinea(l, ctxs[i])
-    const g = guardaDePropuesta(l, p, id => porId.get(id))
+    const p = props[i]
+    const g = guardas[i]
     const completa = propuestaCompleta(p)
     const antes = completa && !fueraDeLoteAntes(l, p, unidadDe)
-    const despues = completa && !motivoFueraDeLote(l, p, unidadDe, g)
+    const despues = completa && !gruposConAviso.has(grupo(l)) && !motivoFueraDeLote(l, p, unidadDe, g)
     if (antes) loteAntes += w
     if (despues) loteDespues += w
-    if (antes && !despues && g?.fueraDeLote) salenPorGuarda += w
+    if (antes && !despues && (g?.fueraDeLote || gruposConAviso.has(grupo(l)))) salenPorGuarda += w
     if (p.tipo !== 'producto' || !p.producto_id) return
     aExistente += w; distintasAExistente += 1
     const o = (porOrigen[p.origen] ??= { propuestas: 0, avisos: 0 })

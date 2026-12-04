@@ -384,7 +384,7 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
   const nombre = f.descripcion ?? 'Línea sin detalle'
   const listo = destino === 'cuenta' ? !!cuenta : destino === 'producto' && !!producto && !err
   // pieza 2: la guarda única de presentación (punto «foto»), con el artículo y el factor elegidos. Sin línea de FE:
-  // «Asociar igual» no deja fila en la bitácora de la 219.
+  // «Asociar igual» no deja fila en la bitácora de la 222.
   const guarda = destino === 'producto' && producto
     ? guardaDeLinea('foto', { detalle: f.descripcion, codigo: f.codigo, unidad: f.unidad, unidad_comercial: null, cabys: null },
                     productos.find(p => p.id === producto), numeroDe(factor))
@@ -444,7 +444,10 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
       {/* pieza 2: con aviso, «Confirmar» deja lugar a «Es otro artículo» / «Asociar igual» (segundo toque) */}
       {destino === 'producto' && guarda?.fueraDeLote && (
         <AvisoGuarda guarda={guarda} ocupado={ocupado}
-          onEsOtro={() => { setProducto(''); setFactor(''); setFactorAuto(null); setDuda(null) }}
+          onEsOtro={() => {
+            setProducto(''); setFactor(''); setFactorAuto(null); setDuda(null)
+            requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-foto="${f.document_id}|${f.indice}|${f.item}"] select[aria-label^="Producto de la foto"]`)?.focus())
+          }}
           onAsociarIgual={listo && !duda ? () => guardarProducto(vals) : null} />
       )}
       {destino === 'producto' && duda && <PreguntaMiles nombre={duda.nombre} d={duda.d} ocupado={ocupado} onElegir={t => {

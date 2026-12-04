@@ -24,6 +24,8 @@ const api = vi.hoisted(() => ({
   confirmarMovimiento: vi.fn(async () => ({ ok: true, data: {} })),
   avisoVisto: vi.fn(async () => ({ ok: true, data: {} })),
   getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: { facturas: [], reglas: [], reglasCuenta: [], sinFactura: 0 } })),
+  registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
+  reintentarAsociarIgual: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))

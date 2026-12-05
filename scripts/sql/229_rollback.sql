@@ -1,25 +1,25 @@
--- Vuelta atrás de la mig 227 (ítem 42: editar, fusionar con gancho I17, aceptar en lote con deshacer). Orden inverso.
+-- Vuelta atrás de la mig 229 (ítem 42: editar, fusionar con gancho I17, aceptar en lote con deshacer). Orden inverso.
 -- Deja inv_producto_reasignar EXACTAMENTE como la deja la 228 (md5 35ffa74a…) y saca las funciones nuevas. NO borra las tablas
 -- inv_lote ni inv_producto_edicion ni la columna inv_productos.inventariable: son decisiones de personas (SPEC-flujo-
--- compras-stock §3.3 regla 2). Sin las funciones nadie las escribe (no tienen grant de escritura); la 227 se puede volver
+-- compras-stock §3.3 regla 2). Sin las funciones nadie las escribe (no tienen grant de escritura); la 229 se puede volver
 -- a aplicar (crea las tablas «si no existen»).
 -- NO deshace los lotes aceptados ni las ediciones: las reglas de un lote son reglas comunes de la 208. Para devolver un lote,
 -- ANTES de esto: inv_lote_deshacer(id, nota).
--- Acompaña un PR que saca supabase/migrations/227_inv_catalogo_editar_lote.sql de main (si no, Branching la reaplica); si la
--- 227 ya está en el ledger de prod, el .sql NO se borra (regla 10): se corrige con migración nueva.
+-- Acompaña un PR que saca supabase/migrations/229_inv_catalogo_editar_lote.sql de main (si no, Branching la reaplica); si la
+-- 229 ya está en el ledger de prod, el .sql NO se borra (regla 10): se corrige con migración nueva.
 begin;
-do $rb227$
+do $rb229$
 begin
   if to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is null then
-    raise exception '227_rollback: la 227 no está en esta base: no hay nada que deshacer';
+    raise exception '229_rollback: la 229 no está en esta base: no hay nada que deshacer';
   end if;
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
        where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure)
-     is distinct from 'c0466c776e3be1037d2ac899d40831be' then
-    raise exception '227_rollback: public.inv_producto_reasignar no es la de la 227 (md5 distinto: ¿la cambió otra migración?): se para sin tocar nada';
+     is distinct from '044c8d7b5a637b7e480a8d2cd7da5ca9' then
+    raise exception '229_rollback: public.inv_producto_reasignar no es la de la 229 (md5 distinto: ¿la cambió otra migración?): se para sin tocar nada';
   end if;
 end
-$rb227$;
+$rb229$;
 drop function public.inv_lote_deshacer(uuid, text);
 drop function public.inv_lote_aceptar(text, jsonb, uuid);
 -- inv_producto_reasignar vuelve al cuerpo de la 228 (sin el gancho)
@@ -192,13 +192,13 @@ revoke all on function public.inv_producto_reasignar(uuid, uuid, boolean, text, 
 grant execute on function public.inv_producto_reasignar(uuid, uuid, boolean, text, boolean) to authenticated;
 drop function public._inv_freno_baja_articulo(uuid);
 drop function public.inv_producto_editar(uuid, text, text, text, boolean, text);
-do $rb227fin$
+do $rb229fin$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
        where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure)
      is distinct from '35ffa74ae1e20e8d415d2586e39fe8c1' then
-    raise exception '227_rollback: inv_producto_reasignar no quedó como la de la 228: no se tocó nada';
+    raise exception '229_rollback: inv_producto_reasignar no quedó como la de la 228: no se tocó nada';
   end if;
 end
-$rb227fin$;
+$rb229fin$;
 commit;

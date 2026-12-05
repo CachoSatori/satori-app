@@ -97,7 +97,7 @@ export async function getReasignaciones(productoId: string): Promise<Resultado<R
   }
 }
 
-// ── Mig 227 (ítem 42): editar artículo, aceptar en lote con deshacer. La base valida rol y local (42501 / 22023). ──
+// ── Mig 229 (ítem 42): editar artículo, aceptar en lote con deshacer. La base valida rol y local (42501 / 22023). ──
 /** Owner y contador: nombre, área, categoría e inventariable (null = no cambia). Deja fila en la bitácora de ediciones. */
 export const editarProducto = (id: string, c: CambiosEdicion, nota: string | null) =>
   rpc('inv_producto_editar', { p_id: id, p_nombre: c.nombre, p_area: c.area, p_categoria: c.categoria, p_inventariable: c.inventariable,
@@ -116,7 +116,7 @@ export async function getEditable(id: string): Promise<Resultado<DatosEditables>
     return { ok: false, error }
   }
 }
-/** Texto cuando la base todavía no tiene la 227 (la pantalla vuelve a aceptar en fila, como antes, sin «Deshacer»). */
+/** Texto cuando la base todavía no tiene la 229 (la pantalla vuelve a aceptar en fila, como antes, sin «Deshacer»). */
 export const LOTE_NO_DISPONIBLE = 'inv_lote_aceptar no está en esta base'
 /** «Aceptar las N sugeridas» en UNA transacción: o entran todas o ninguna. `op` igual en un reintento = no duplica. */
 export async function aceptarLote(local: string, items: readonly ItemLote[], op: string): Promise<Resultado<ResultadoLote>> {

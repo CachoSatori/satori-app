@@ -7,10 +7,10 @@
  *    ✏️ falta un dato. Tocar una línea resalta su renglón en la factura. En teléfono, dos pestañas: «Factura» · «Líneas».
  *  · La sugerencia sale en el cliente (`sugerirLinea`): mismo código con otra unidad → servicio a cuenta → CABYS → nombre
  *    → producto nuevo ya llenado; la conversión, desde `UnidadMedida` (nunca «1» por defecto).
- *  · «Aceptar las N sugeridas» manda EXACTAMENTE lo que está en pantalla. Mig 227 (ítem 42): en UNA transacción
+ *  · «Aceptar las N sugeridas» manda EXACTAMENTE lo que está en pantalla. Mig 229 (ítem 42): en UNA transacción
  *    (`inv_lote_aceptar`): entran todas o ninguna, y queda «Deshacer» (un toque) arriba de la lista hasta que se
  *    deshace o se acepta otro lote; el deshacer vuelve exacto lo que nadie cambió después y lo cambiado después no lo
- *    pisa (lo dice). Sin la 227 en la base, en fila por las funciones de la 208, como antes (sin deshacer).
+ *    pisa (lo dice). Sin la 229 en la base, en fila por las funciones de la 208, como antes (sin deshacer).
  *    «Cambiar» permite otro producto, otro factor, producto nuevo o «es un gasto» (cuenta).
  *  · Mig 211: una línea de SERVICIO (clasificador único: CABYS primero, unidad exacta) propone CUENTA con su porqué
  *    («por CABYS (servicio)», «por la unidad (Sp)», «cuenta del proveedor»); la división 63 va una por una (D5). Mandarla
@@ -87,7 +87,7 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
   const [error, setError] = useState<string | null>(null)
   const [abierta, setAbierta] = useState<string | null>(null)
   const [proveedor, setProveedor] = useState('')
-  // mig 227: el último lote aceptado en esta pantalla, con su «Deshacer» (un toque)
+  // mig 229: el último lote aceptado en esta pantalla, con su «Deshacer» (un toque)
   const [lote, setLote] = useState<{ id: string; hechas: number } | null>(null)
   const [avisoLote, setAvisoLote] = useState<string | null>(null)
   const [deshaciendo, setDeshaciendo] = useState(false)
@@ -200,7 +200,7 @@ interface PropsVista {
   onVolver: () => void
   onSiguiente: () => void
   onHecho: () => void
-  /** mig 227: se aceptó un lote (id null: sin deshacer, p. ej. «sin cambios») */
+  /** mig 229: se aceptó un lote (id null: sin deshacer, p. ej. «sin cambios») */
   onLote?: (id: string | null, hechas: number, texto: string) => void
 }
 function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver, onSiguiente, onHecho, onLote }: PropsVista) {
@@ -258,7 +258,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     if (it && !grupoConAviso.has(r.grupo) && !motivoFueraDeLote(r, propuestaDe(r.grupo), id => prodPorId.get(id)?.unidad, guardaDe(r))) aAceptar.push(it)
   }
 
-  // mig 227: el mismo op en un reintento sin señal (la base no duplica); se renueva después de una respuesta de la base
+  // mig 229: el mismo op en un reintento sin señal (la base no duplica); se renueva después de una respuesta de la base
   const opRef = useRef<string | null>(null)
   async function aceptarTodas(items: ItemAceptar[]) {
     const armado = armarLote(items)
@@ -268,7 +268,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     opRef.current = op
     const r = await aceptarLote(armado.local, armado.items, op)
     if (!r.ok && r.error === LOTE_NO_DISPONIBLE) {
-      // la base todavía no tiene la 227: como antes (en fila, sin deshacer)
+      // la base todavía no tiene la 229: como antes (en fila, sin deshacer)
       opRef.current = null
       setOcupado(false)
       await aceptar(items)

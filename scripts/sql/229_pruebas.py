@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
 """
-Arma y corre scripts/sql/227_pruebas.sql (catálogo: editar, fusionar con el gancho de I17 y aceptar en lote con deshacer;
-ítem 42), el CONTRATO de igualdad (la batería de la 224 sobre la 224 + 227) y la medición con volumen de prod (P2, R39).
+Arma y corre scripts/sql/229_pruebas.sql (catálogo: editar, fusionar con el gancho de I17 y aceptar en lote con deshacer;
+ítem 42), el CONTRATO de igualdad (la batería de la 224 sobre la 224 + 229) y la medición con volumen de prod (P2, R39).
 Todo termina en ROLLBACK.
 
-  python3 scripts/sql/227_pruebas.py --armar [--local] [--bloque 1|2] [--mutar X]   # imprime la batería armada (psql)
-  python3 scripts/sql/227_pruebas.py --psql "<conexión>" [--local] [--bloques] [--mutar todas | X]   # corre y dice si muerde
+  python3 scripts/sql/229_pruebas.py --armar [--local] [--bloque 1|2] [--mutar X]   # imprime la batería armada (psql)
+  python3 scripts/sql/229_pruebas.py --psql "<conexión>" [--local] [--bloques] [--mutar todas | X]   # corre y dice si muerde
                                                                          # (--bloques: en los 2 bloques de staging, < 100 KB c/u)
-  python3 scripts/sql/227_pruebas.py --contrato --psql "<conexión>" [--local]  # batería de la 224 con la 228 y la 227 encima
+  python3 scripts/sql/229_pruebas.py --contrato --psql "<conexión>" [--local] [--previas 225.sql,226.sql]   # batería de la 224
+                                                                         # con (225, 226,) 228 y 229 encima, en orden de archivo
                                                                          # (base SIN la 224: HASTA=222)
-  python3 scripts/sql/227_pruebas.py --contrato228 --psql "<conexión>" [--local]   # batería de la 228 con la 227 encima
+  python3 scripts/sql/229_pruebas.py --contrato228 --psql "<conexión>" [--local]   # batería de la 228 con la 229 encima
                                                                          # (base CON la 224, SIN la 228: HASTA=224)
-  python3 scripts/sql/227_pruebas.py --staging [--mutar todas | X]       # STAGING por la Management API, en 2 bloques (ref FIJO; termina
+  python3 scripts/sql/229_pruebas.py --staging [--mutar todas | X]       # STAGING por la Management API, en 2 bloques (ref FIJO; termina
                                                                          # siempre en un ERROR con el resultado: no queda nada)
-  python3 scripts/sql/227_pruebas.py --staging-medir                     # P2 en STAGING (ídem)
+  python3 scripts/sql/229_pruebas.py --staging-medir                     # P2 en STAGING (ídem)
   … --con228: la base todavía no tiene la 228 (#462): se aplica adentro de la misma transacción descartada (3 bloques)
-  python3 scripts/sql/227_pruebas.py --lista                             # mutaciones y casos que tienen que caer
-  python3 scripts/sql/227_pruebas.py --medir [--local] [--psql "<conexión>"]   # P2: UN bloque DO; el resultado sale como
+  python3 scripts/sql/229_pruebas.py --lista                             # mutaciones y casos que tienen que caer
+  python3 scripts/sql/229_pruebas.py --medir [--local] [--psql "<conexión>"]   # P2: UN bloque DO; el resultado sale como
                                                                          # ERROR JSON y, con --psql, se compara con METAS
 
 --local: suma scripts/sql/207_preludio_local.sql y 211_preludio_local.sql (esquema REAL de staging/prod, R38) para un
   Postgres 16 armado con `HASTA=224 PGHOST=… PGPORT=… PGUSER=… bash scripts/sql/local_armar_base.sh <base>` + la 228 (psql -f).
-Necesita la 224 y la 228 (#462: la 227 va DESPUÉS) y NO la 227 (contratos: bases HASTA=222 y HASTA=224). Staging (ref hwiatgic…) o local. Nunca contra PROD.
+Necesita la 224 y la 228 (#462: la 229 va DESPUÉS) y NO la 229 (contratos: bases HASTA=222 y HASTA=224). Staging (ref hwiatgic…) o local. Nunca contra PROD.
 """
 from __future__ import annotations
 import importlib.util, json, os, re, subprocess, sys, urllib.error, urllib.request
@@ -31,11 +32,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sql_compacto import compactar  # noqa: E402  (R37: respeta los cuerpos dollar-quoted)
 
 RAIZ = Path(__file__).resolve().parents[2]
-MIG = RAIZ / 'supabase/migrations/227_inv_catalogo_editar_lote.sql'
-ROLLBACK = RAIZ / 'scripts/sql/227_rollback.sql'
+MIG = RAIZ / 'supabase/migrations/229_inv_catalogo_editar_lote.sql'
+ROLLBACK = RAIZ / 'scripts/sql/229_rollback.sql'
 PRELUDIO = RAIZ / 'scripts/sql/207_preludio_local.sql'
 PRELUDIO_211 = RAIZ / 'scripts/sql/211_preludio_local.sql'
-BATERIA = RAIZ / 'scripts/sql/227_pruebas.sql'
+BATERIA = RAIZ / 'scripts/sql/229_pruebas.sql'
 MIG224 = RAIZ / 'supabase/migrations/224_inv_producto_reasignar.sql'
 BATERIA224 = RAIZ / 'scripts/sql/224_pruebas.sql'
 ROLLBACK224 = RAIZ / 'scripts/sql/224_rollback.sql'
@@ -99,7 +100,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'deshacer_sin_i14': ([("      if v_act is not true then\n", "      if false then\n")], {'l29'}),
     'deshacer_sin_sync': ([("  v_sync := public.inv_compras_sincronizar(g.location_id);\n", "")], {'l22'}),
     # ── ronda 2: las 17 del verificador independiente (#461; la 17.ª, sin el candado de artículos del deshacer, va en
-    #    227_carrera.py: solo se ve con dos sesiones) ──
+    #    229_carrera.py: solo se ve con dos sesiones) ──
     'v_lote_sin_sync': ([('  v_sync := public.inv_compras_sincronizar(p_local);\n  select count(*) filter', '  v_sync := null;\n  select count(*) filter')], {'l10'}),
     'v_lote_no_reemplaza_cuenta': ([("    update public.fe_linea_cuenta x set vigente = false, reemplazado_por = v_uid, reemplazado_en = now()\n     where x.vigente and x.location_id = p_local and x.proveedor = v_prov and x.llave = v_llave;\n    if v_dest = 'producto' then", "    if v_dest = 'producto' then")], {'l9'}),
     'v_lote_sin_ya_estaba': ([('    if v_prev.tabla is not null and v_prev.tabla = v_dest and v_prev.producto_id', '    if false and v_prev.tabla is not null and v_prev.tabla = v_dest and v_prev.producto_id')], {'l14'}),
@@ -117,15 +118,18 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'v_deshacer_sin_prod_inactivo_check': ([("      if v_act is not true then\n        v_toc := v_toc || jsonb_build_array(jsonb_build_object('i', it -> 'i', 'linea', it -> 'linea', 'motivo', 'articulo_inactivo'));", "      if false then\n        v_toc := v_toc || jsonb_build_array(jsonb_build_object('i', it -> 'i', 'linea', it -> 'linea', 'motivo', 'articulo_inactivo'));")], {'l29'}),
     'v_deshacer_owner_otro_lote_no': ([("  if v_rol not in ('owner', 'contador') and g.por is distinct from v_uid then", '  if g.por is distinct from v_uid then')], {'l29'}),
     # ── guarda ──
-    'sin_guarda_reasignar': ([("    raise exception '227: public.inv_producto_reasignar no es la de la 228 (md5 distinto; la 227 va DESPUÉS de la 228, #462): se para sin tocar nada';", "    null;")],
+    'sin_guarda_reasignar': ([("    raise exception '229: public.inv_producto_reasignar no es la de la 228 (md5 distinto; la 229 va DESPUÉS de la 228, #462): se para sin tocar nada';", "    null;")],
                              {'93'}),
-    'sin_guarda_resolver': ([("    raise exception '227: public.inv_linea_resolver no es la de la 208 (md5 distinto; su lógica y su candado se replican): se para sin tocar nada';",
+    'sin_guarda_resolver': ([("    raise exception '229: public.inv_linea_resolver no es la de la 208 (md5 distinto; su lógica y su candado se replican): se para sin tocar nada';",
                               "    null;")], {'94'}),
-    'sin_guarda_crear9': ([("    raise exception '227: public.inv_producto_crear de 9 argumentos no es la de la 222 (md5 distinto): se para sin tocar nada';", "    null;")], {'97'}),
-    'sin_guarda_sync_candado': ([("    raise exception '227: public.inv_compras_sincronizar ya no toma el candado inv-sync: (o cambió su firma): se para sin tocar nada';", "    null;")], {'98b'}),
-    'guarda_sync_por_md5': ([("  -- estructural (no md5: la 226 la reemplaza): una sola, con la firma (text), y su cuerpo toma «inv-sync:»\n  if (",
-                              "  if (select md5(regexp_replace(p.prosrc, '\\s', '', 'g')) from pg_proc p where p.proname = 'inv_compras_sincronizar') <> '529f1a3083fe8b1e85f24e8eb576bb4b' or (")], {'98a'}),
-    'sin_guarda_existe': ([("    raise exception '227: alguna función de la 227 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
+    'sin_guarda_crear9': ([("    raise exception '229: public.inv_producto_crear de 9 argumentos no es la de la 222 (md5 distinto): se para sin tocar nada';", "    null;")], {'97'}),
+    'sin_guarda_sync_candado': ([("    raise exception '229: public.inv_compras_sincronizar ya no toma el candado inv-sync: (o cambió su firma): se para sin tocar nada';", "    null;")], {'98b'}),
+    # la guarda vuelve a fijar UNA versión de sincronizar (como el md5 de la 218): cualquier otra, aunque tome inv-sync:, frena.
+    # (Con el md5 literal de la 218 no corre ni la batería sobre la 226: por eso se simula fijando la versión viva.)
+    'guarda_sync_fija_version': ([("         and position('hashtextextended(''inv-sync:''' in p.prosrc) > 0) <> 1\n",
+                                   "         and position('hashtextextended(''inv-sync:''' in p.prosrc) > 0 and position('otra versión' in p.prosrc) = 0) <> 1\n")],
+                                 {'98a'}),
+    'sin_guarda_existe': ([("    raise exception '229: alguna función de la 229 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
 }
 
 # P2: semilla ×3 de prod (la de la 224: 3600 FE, 16 140 líneas, 631 reglas). El lote es el PEOR caso: 20 líneas que YA
@@ -163,7 +167,7 @@ def preludio() -> str:
 
 
 # Bloques (ronda 2, PASE §8): la Management API y el conector aceptan ~100 KB por llamada. La migración y la vuelta atrás van
-# UNA vez, como texto en una tabla temporal (_txt227), y se ejecutan desde ahí; la batería se parte en dos bloques
+# UNA vez, como texto en una tabla temporal (_txt229), y se ejecutan desde ahí; la batería se parte en dos bloques
 # independientes (cada uno con el mismo escenario): 1 = E (editar) y L (lote y deshacer) · 2 = F (fusionar) y 90+ (guardas).
 BLOQUES = (1, 2)
 MAX_BLOQUE = 100_000
@@ -183,16 +187,16 @@ def con228() -> str:
 def armar(local: bool, mutar: str | None = None, bloque: int | str | None = None, con_228: bool = False) -> str:
     s = BATERIA.read_text()
     mig = migracion(mutar)
-    assert '$mig227$' not in mig
+    assert '$mig229$' not in mig
     s = s.replace('-- @@preludio@@', (preludio() if local else '-- (sin preludio: staging)') + ('\n' + con228() if con_228 else ''))
-    rb = rollback_texto(ROLLBACK, 'rb227t')
+    rb = rollback_texto(ROLLBACK, 'rb229t')
     if bloque in ('1a', '1b', '1c', '2a', 1):
         rb = "''"   # la vuelta atrás solo la usan los casos 90+ (bloque 2)
     if bloque is not None:
         # sin comentarios ni sangría FUERA de los cuerpos (sql_compacto respeta los $…$: las huellas md5 no cambian)
         mig = compactar(mig)
-        rb = '$rb227t$' + compactar(rb[len('$rb227t$'):-len('$rb227t$')]) + '$rb227t$'
-    s = s.replace('-- @@227_textos@@', 'create temp table _txt227 on commit drop as select $mig227$' + mig + '$mig227$::text as mig, '
+        rb = '$rb229t$' + compactar(rb[len('$rb229t$'):-len('$rb229t$')]) + '$rb229t$'
+    s = s.replace('-- @@229_textos@@', 'create temp table _txt229 on commit drop as select $mig229$' + mig + '$mig229$::text as mig, '
                   + rb + '::text as rb;')
     if bloque is not None:
         i1, i1b, i1c = s.index('-- @@b1@@'), s.index('-- @@b1b@@'), s.index('-- @@b1c@@')
@@ -204,23 +208,25 @@ def armar(local: bool, mutar: str | None = None, bloque: int | str | None = None
                  '2b': s[i2b:i2c], '2c': s[i2c:fin]}[bloque]
         s = s[:i1] + parte + s[fin:]
         s = compactar(s)
-    assert not re.search(r'@@(preludio|227\w*)@@', s)
+    assert not re.search(r'@@(preludio|229\w*)@@', s)
     return s
 
 
-def armar_contrato(local: bool) -> str:
-    """Contrato de igualdad (§3.3 regla 1): la batería ENTERA de la 224 con la 228 y la 227 aplicadas encima (gancho en null)."""
+def armar_contrato(local: bool, previas: list[Path] | None = None) -> str:
+    """Contrato de igualdad (§3.3 regla 1): la batería ENTERA de la 224 con la 228 y la 229 aplicadas encima (gancho en null).
+    previas: migraciones de otros PRs que van entre la 224 y la 228 en orden de archivo (225, 226), con --previas."""
     s = BATERIA224.read_text()
-    m224, m228, m227 = MIG224.read_text(), MIG228.read_text(), MIG.read_text()
+    m224, m228, m229 = MIG224.read_text(), MIG228.read_text(), MIG.read_text()
+    medio = ''.join(x.read_text() + '\n' for x in (previas or []))
     s = s.replace('-- @@preludio@@', preludio() if local else '-- (sin preludio: staging)')
-    s = s.replace('-- @@224@@', m224 + '\n' + m228 + '\n' + m227)
+    s = s.replace('-- @@224@@', m224 + '\n' + medio + m228 + '\n' + m229)
     s = s.replace('@@224_texto@@', '$mig224$' + m224 + '$mig224$')
     s = s.replace('@@224_rollback_texto@@', rollback_texto(ROLLBACK224, 'rb224t'))
     return s
 
 
 def armar_contrato228(local: bool) -> str:
-    """La batería de la 228 (#462) con la 227 encima: se aplica justo después de la 228 y se deshace (227_rollback) antes de
+    """La batería de la 228 (#462) con la 229 encima: se aplica justo después de la 228 y se deshace (229_rollback) antes de
     los casos 90+ de la 228 (guarda y vuelta atrás de la 228, que miden los cuerpos de la 228 sin nada encima)."""
     spec = importlib.util.spec_from_file_location('p228', RAIZ / 'scripts/sql/228_pruebas.py')
     p228 = importlib.util.module_from_spec(spec)
@@ -231,16 +237,16 @@ def armar_contrato228(local: bool) -> str:
     guardas = '-- ── 90–95 · guarda, vuelta atrás y reaplicar'
     assert s.count(ancla) == 1 and s.count(guardas) == 1
     rb = ROLLBACK.read_text().replace('begin;\n', '', 1).replace('commit;\n', '')
-    s = s.replace(ancla, ancla + 'do $c227$ begin execute $mig227$' + MIG.read_text() + '$mig227$; end $c227$;\n')
-    s = s.replace(guardas, 'do $c227rb$ begin execute $rb227t$' + rb + '$rb227t$; end $c227rb$;\n' + guardas)
+    s = s.replace(ancla, ancla + 'do $c229$ begin execute $mig229$' + MIG.read_text() + '$mig229$; end $c229$;\n')
+    s = s.replace(guardas, 'do $c229rb$ begin execute $rb229t$' + rb + '$rb229t$; end $c229rb$;\n' + guardas)
     return s
 
 
 # En staging no hay psql: la cola de la batería se cambia por un ERROR con el resultado en JSON (la transacción nunca
 # llega a commit: el error la aborta) y se lee del cuerpo de la respuesta.
 _COLA = re.compile(r"\nselect n, case when ok[\s\S]*\nrollback;\n?$")
-_FIN = ("\ndo $fin227$ begin raise exception '227-RESULTADO %', (select jsonb_build_object('total', count(*), 'ok', count(*) filter (where ok),"
-        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where not ok), '[]'::jsonb)) from _r227)::text; end $fin227$;\n")
+_FIN = ("\ndo $fin229$ begin raise exception '229-RESULTADO %', (select jsonb_build_object('total', count(*), 'ok', count(*) filter (where ok),"
+        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where not ok), '[]'::jsonb)) from _r229)::text; end $fin229$;\n")
 
 
 def para_staging(sql: str) -> str:
@@ -279,7 +285,7 @@ def correr_staging_bloques(local: bool, mutar: str | None, con_228: bool = False
 
 def correr_staging(sql: str) -> tuple[dict[str, bool], str]:
     _, txt = api_staging(para_staging(sql))
-    m = re.search(r'227-RESULTADO (\{.*?\})(?:"|\\n|$)', txt.replace('\\"', '"'))
+    m = re.search(r'229-RESULTADO (\{.*?\})(?:"|\\n|$)', txt.replace('\\"', '"'))
     if not m:
         return {}, txt[:1500]
     r = json.loads(m.group(1))
@@ -291,7 +297,7 @@ def correr_staging(sql: str) -> tuple[dict[str, bool], str]:
 
 def correr(conn: str, sql: str) -> tuple[dict[str, bool], str]:
     if 'yiczgdti' in conn:
-        sys.exit('227_pruebas: nunca contra PROD')
+        sys.exit('229_pruebas: nunca contra PROD')
     r = subprocess.run(['psql', conn, '-X', '-q', '-At', '-F', '\t', '-v', 'ON_ERROR_STOP=1'], input=sql, text=True,
                        capture_output=True)
     res: dict[str, bool] = {}
@@ -305,9 +311,9 @@ def correr(conn: str, sql: str) -> tuple[dict[str, bool], str]:
 
 # ═════════════════════════════ P2: medición con volumen de prod ×3 ═════════════════════════════
 MEDIR = r"""
-do $med227$
+do $med229$
 declare
-  v_owner uuid := '00000000-0000-4000-8227-00000000aa01';
+  v_owner uuid := '00000000-0000-4000-8229-00000000aa01';
   v_cuenta text;
   v_semilla jsonb;
   v_org uuid;
@@ -320,35 +326,35 @@ declare
   o  jsonb;
   x  jsonb;
 begin
-  insert into public.locations (id, name, is_active) values ('prueba-227m', 'Local de prueba 227 medir', false) on conflict (id) do nothing;
-  insert into auth.users (id, raw_user_meta_data) values (v_owner, '{"full_name":"Ficticio 227 medir"}');
+  insert into public.locations (id, name, is_active) values ('prueba-229m', 'Local de prueba 229 medir', false) on conflict (id) do nothing;
+  insert into auth.users (id, raw_user_meta_data) values (v_owner, '{"full_name":"Ficticio 229 medir"}');
   update public.profiles set role = 'owner', is_active = true where id = v_owner;
   update public.fe_ajustes set corte_historico = timestamptz '2025-01-01 00:00:00-06';
   select c.id into v_cuenta from public.pl_cuentas c where c.activo order by c.orden limit 1;
   insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol)
-  select 'prueba-227m', 'Producto ficticio 227-' || lpad(n::text, 4, '0'), 'ud', 'cocina', 'alimentos', v_cuenta, v_owner, 'owner'
+  select 'prueba-229m', 'Producto ficticio 229-' || lpad(n::text, 4, '0'), 'ud', 'cocina', 'alimentos', v_cuenta, v_owner, 'owner'
     from generate_series(1, 1221) n;
-  create temp table _c227m on commit drop as
+  create temp table _c229m on commit drop as
   select n, case when n <= 1740 then 1 else 2 + n % 59 end as em,
-         'Z227' || lpad(n::text, 46, '0') as clave,
+         'Z229' || lpad(n::text, 46, '0') as clave,
          timestamptz '2025-02-01 10:00:00-06' + n * interval '3 hours' as fecha
     from generate_series(1, 3600) n;
   insert into public.fe_comprobantes (location_id, clave, tipo, moneda, tipo_cambio, xml_path, xml_sha256, estado_parseo, fuente,
                                       emisor_cedula, emisor_nombre, fecha_emision)
-  select 'prueba-227m', c.clave, 'factura', 'CRC', 1, 'prueba-227m/' || c.clave || '.xml', md5(c.clave) || md5(c.clave || 'b'), 'ok',
-         'prueba-227m', '31010002' || lpad(c.em::text, 4, '0'), 'Proveedor ficticio 227-' || c.em, c.fecha
-    from _c227m c;
+  select 'prueba-229m', c.clave, 'factura', 'CRC', 1, 'prueba-229m/' || c.clave || '.xml', md5(c.clave) || md5(c.clave || 'b'), 'ok',
+         'prueba-229m', '31010002' || lpad(c.em::text, 4, '0'), 'Proveedor ficticio 229-' || c.em, c.fecha
+    from _c229m c;
   insert into public.fe_lineas (comprobante_id, numero_linea, codigo_comercial, cabys, detalle, cantidad, unidad, unidad_comercial,
                                 subtotal, monto_total, impuesto_neto)
   select f.id, k, case when c.em = 1 then 'P' || lpad(((c.n * 7 + k) % 100)::text, 2, '0') else 'X' || lpad(((c.n + k) % 9)::text, 2, '0') end,
          '2300000000000', 'Artículo ficticio ' || k, (1 + (c.n + k) % 4)::numeric, 'Unid', 'Unid',
          (1 + (c.n + k) % 4) * (1000 + ((c.n * 7 + k) % 100) * 10), null, 0
-    from _c227m c join public.fe_comprobantes f on f.clave = c.clave
+    from _c229m c join public.fe_comprobantes f on f.clave = c.clave
     cross join generate_series(1, case when c.em = 1 then 5 else 4 end) k;
   insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor,
                                          creado_por, creado_rol)
-  select 'prueba-227m', r.prov, public._inv_llave(r.cod, '2300000000000', 'x', 'unid'), r.cod, '2300000000000', null, 'unid',
-         (select p.id from public.inv_productos p where p.location_id = 'prueba-227m' and p.nombre = 'Producto ficticio 227-' || lpad(r.prod::text, 4, '0')),
+  select 'prueba-229m', r.prov, public._inv_llave(r.cod, '2300000000000', 'x', 'unid'), r.cod, '2300000000000', null, 'unid',
+         (select p.id from public.inv_productos p where p.location_id = 'prueba-229m' and p.nombre = 'Producto ficticio 229-' || lpad(r.prod::text, 4, '0')),
          1, v_owner, 'owner'
     from (select '310100020001' as prov, 'P' || lpad(g::text, 2, '0') as cod, case when g < 6 then 1 else 1 + g end as prod
             from generate_series(0, 99) g
@@ -357,62 +363,62 @@ begin
             from generate_series(2, 60) e cross join generate_series(0, 8) g) r;
   analyze public.fe_comprobantes; analyze public.fe_lineas; analyze public.inv_linea_producto;
   perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
-  x := public.inv_compras_sincronizar('prueba-227m');
+  x := public.inv_compras_sincronizar('prueba-229m');
   analyze public.inv_movimientos;
-  select p.id into v_org from public.inv_productos p where p.location_id = 'prueba-227m' and p.nombre = 'Producto ficticio 227-0001';
-  select p.id into v_dst from public.inv_productos p where p.location_id = 'prueba-227m' and p.nombre = 'Producto ficticio 227-1221';
+  select p.id into v_org from public.inv_productos p where p.location_id = 'prueba-229m' and p.nombre = 'Producto ficticio 229-0001';
+  select p.id into v_dst from public.inv_productos p where p.location_id = 'prueba-229m' and p.nombre = 'Producto ficticio 229-1221';
   select r.proveedor, r.codigo_comercial into v_regla from public.inv_linea_producto r
-   where r.location_id = 'prueba-227m' and r.vigente and r.producto_id = v_org order by r.codigo_comercial limit 1;
+   where r.location_id = 'prueba-229m' and r.vigente and r.producto_id = v_org order by r.codigo_comercial limit 1;
   -- el lote: 20 líneas del emisor grande que YA tienen regla (P06..P25) → a v_dst (cada una con la foto de sus compras)
   select jsonb_agg(jsonb_build_object('linea', g, 'proveedor', '310100020001', 'codigo', 'P' || lpad(g::text, 2, '0'),
                                       'cabys', '2300000000000', 'detalle', 'x', 'unidad', 'Unid', 'destino', 'producto',
                                       'producto_id', v_dst, 'factor', 2) order by g)
     into v_items from generate_series(6, 25) g;
-  v_semilla := jsonb_build_object('fe', (select count(*) from public.fe_comprobantes where fuente = 'prueba-227m'),
-    'lineas', (select count(*) from public.fe_lineas l join public.fe_comprobantes c on c.id = l.comprobante_id where c.fuente = 'prueba-227m'),
-    'reglas', (select count(*) from public.inv_linea_producto where location_id = 'prueba-227m' and vigente),
-    'movimientos', (select count(*) from public.inv_movimientos where location_id = 'prueba-227m'),
+  v_semilla := jsonb_build_object('fe', (select count(*) from public.fe_comprobantes where fuente = 'prueba-229m'),
+    'lineas', (select count(*) from public.fe_lineas l join public.fe_comprobantes c on c.id = l.comprobante_id where c.fuente = 'prueba-229m'),
+    'reglas', (select count(*) from public.inv_linea_producto where location_id = 'prueba-229m' and vigente),
+    'movimientos', (select count(*) from public.inv_movimientos where location_id = 'prueba-229m'),
     'lote_lineas', jsonb_array_length(v_items),
     'lote_compras', (select count(*) from public.inv_movimientos m join public.inv_linea_producto r on r.id = m.regla_id
                       where r.vigente and r.proveedor = '310100020001' and r.codigo_comercial between 'P06' and 'P25' and m.estado <> 'reemplazado'));
   for i in 1..5 loop
     o := '{}';
     begin
-      t0 := clock_timestamp(); x := public.inv_compras_sincronizar('prueba-227m');
+      t0 := clock_timestamp(); x := public.inv_compras_sincronizar('prueba-229m');
       o := o || jsonb_build_object('sync_nada', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
       t0 := clock_timestamp();
-      x := public.inv_linea_resolver('prueba-227m', v_regla.proveedor, v_regla.codigo_comercial, '2300000000000', 'x', 'Unid', 'producto',
+      x := public.inv_linea_resolver('prueba-229m', v_regla.proveedor, v_regla.codigo_comercial, '2300000000000', 'x', 'Unid', 'producto',
                                      v_dst, 1, null);
       o := o || jsonb_build_object('resolver_regla', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
-      raise exception using errcode = 'P0227', message = o::text;
-    exception when sqlstate 'P0227' then o := sqlerrm::jsonb;
+      raise exception using errcode = 'P0229', message = o::text;
+    exception when sqlstate 'P0229' then o := sqlerrm::jsonb;
     end;
     begin
       t0 := clock_timestamp(); x := public.inv_producto_reasignar(v_org, v_dst, false, null, false);
       o := o || jsonb_build_object('vista', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
-      t0 := clock_timestamp(); x := public.inv_producto_editar(v_org, 'Producto ficticio 227 renombrado', 'barra', null, false, 'medición');
+      t0 := clock_timestamp(); x := public.inv_producto_editar(v_org, 'Producto ficticio 229 renombrado', 'barra', null, false, 'medición');
       o := o || jsonb_build_object('editar', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
-      t0 := clock_timestamp(); x := public.inv_lote_aceptar('prueba-227m', v_items, gen_random_uuid());
+      t0 := clock_timestamp(); x := public.inv_lote_aceptar('prueba-229m', v_items, gen_random_uuid());
       o := o || jsonb_build_object('lote20', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1),
                                    'hechas', (x ->> 'hechas')::int, 'compras_lote', (x ->> 'movimientos')::int);
       v_id := (x ->> 'id')::uuid;
       t0 := clock_timestamp(); x := public.inv_lote_deshacer(v_id, 'medición');
       o := o || jsonb_build_object('deshacer20', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1),
                                    'deshechas', (x ->> 'deshechas')::int);
-      raise exception using errcode = 'P0227', message = o::text;
-    exception when sqlstate 'P0227' then o := sqlerrm::jsonb;
+      raise exception using errcode = 'P0229', message = o::text;
+    exception when sqlstate 'P0229' then o := sqlerrm::jsonb;
     end;
     v_res := v_res || jsonb_build_array(o);
   end loop;
   raise exception '%', jsonb_build_object('semilla', v_semilla,
-    'md5_227', (select jsonb_object_agg(p.proname, md5(regexp_replace(p.prosrc, '\s', '', 'g'))) from pg_proc p
+    'md5_229', (select jsonb_object_agg(p.proname, md5(regexp_replace(p.prosrc, '\s', '', 'g'))) from pg_proc p
                  where p.proname in ('inv_producto_reasignar', 'inv_lote_aceptar', 'inv_lote_deshacer', 'inv_producto_editar',
                                      '_inv_freno_baja_articulo')),
     'mediana_ms', (select jsonb_object_agg(k, (select percentile_disc(0.5) within group (order by (e ->> k)::numeric) from jsonb_array_elements(v_res) e))
                    from unnest(array['sync_nada', 'resolver_regla', 'vista', 'editar', 'lote20', 'deshacer20']) k),
     'rondas', v_res)::text;
 end
-$med227$;
+$med229$;
 """
 
 
@@ -454,7 +460,7 @@ if __name__ == '__main__':
     local = '--local' in a
     conn = a[a.index('--psql') + 1] if '--psql' in a else None
     if conn and 'yiczgdti' in conn:
-        sys.exit('227_pruebas: nunca contra PROD')
+        sys.exit('229_pruebas: nunca contra PROD')
     if '--lista' in a:
         for k, (_, caen) in MUTACIONES.items():
             print(f'{k}: caen {", ".join(sorted(caen))}')
@@ -462,7 +468,7 @@ if __name__ == '__main__':
         sys.exit(0)
     if '--contrato228' in a:
         if not conn:
-            sys.exit('--contrato228 necesita --psql (base local CON la 224 y SIN la 228 ni la 227: HASTA=224)')
+            sys.exit('--contrato228 necesita --psql (base local CON la 224 y SIN la 228 ni la 229: HASTA=224)')
         r = subprocess.run(['psql', conn, '-X', '-q', '-At', '-F', '\t', '-v', 'ON_ERROR_STOP=1'], input=armar_contrato228(local),
                            text=True, capture_output=True)
         print(r.stdout + r.stderr)
@@ -470,7 +476,8 @@ if __name__ == '__main__':
     if '--contrato' in a:
         if not conn:
             sys.exit('--contrato necesita --psql (base local SIN la 224: HASTA=222)')
-        r = subprocess.run(['psql', conn, '-X', '-q', '-At', '-F', '\t', '-v', 'ON_ERROR_STOP=1'], input=armar_contrato(local),
+        prev = [Path(x) for x in a[a.index('--previas') + 1].split(',')] if '--previas' in a else None
+        r = subprocess.run(['psql', conn, '-X', '-q', '-At', '-F', '\t', '-v', 'ON_ERROR_STOP=1'], input=armar_contrato(local, prev),
                            text=True, capture_output=True)
         print(r.stdout + r.stderr)
         sys.exit(0 if 'TODO OK' in r.stdout else 1)

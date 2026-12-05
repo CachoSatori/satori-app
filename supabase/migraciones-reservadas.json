@@ -789,17 +789,29 @@
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
     },
-    "227": {
-      "nombre": "inv_catalogo_editar_lote",
-      "bloque": "operacion2",
-      "rama": "claude/42-catalogo-editar-fusionar",
-      "destino": "Ítem 42 (B1 de G-019; SPEC-flujo-compras-stock §2.7 I14/I17, §4.1): editar artículo (nombre, área, categoría, inventariable) con bitácora; fusionar = inv_producto_reasignar con el gancho de I17 (_inv_freno_baja_articulo, hoy null); aceptar en lote las sugerencias de Por factura en una transacción con un deshacer exacto que no pisa lo cambiado después. 225 y 226 tomadas por PRs abiertos y 223 no se usa: 227. Reservada al PR #461 (en borrador, SIN FIRMA); depende de la 228 (#462): se mergea después."
-    },
     "228": {
       "nombre": "inv_menores_224_aviso_asociar",
       "bloque": "operacion2",
       "rama": "claude/menores-224-325-326",
       "destino": "Cola #51–53 (5-dic): menores de la 224 (inactivo sin reglas no se pasa; orden de candados inv-regla → inv-sync → filas; prueba de la vista del manager), Grok 325 (aviso_marcar_visto acotado a now()) y Grok 326 (Asociar igual verificado e idempotente). 225 (#457) y 226 (#459, era 223) en PRs abiertos; la 227 queda para el ítem 42 (otro PR): por eso 228. PR en borrador, SIN FIRMA."
+    },
+    "229": {
+      "nombre": "inv_catalogo_editar_lote",
+      "bloque": "operacion2",
+      "rama": "claude/42-catalogo-editar-fusionar",
+      "destino": "Ítem 42 (B1 de G-019; SPEC-flujo-compras-stock §2.7 I14/I17, §4.1): editar artículo (nombre, área, categoría, inventariable) con bitácora; fusionar = inv_producto_reasignar con el gancho de I17 (_inv_freno_baja_articulo, hoy null); aceptar en lote las sugerencias de Por factura en una transacción con un deshacer exacto que no pisa lo cambiado después. Era la 227: renumerada a 229 (ronda 3 del #461) porque se mergea DESPUÉS de la 228 (#462) y Branching rechaza una versión menor que la última aplicada; aplicada de cero en orden de archivo tiene que correr después de la 228 (su guarda la exige). Orden de merge previsto 225 → 226 → 228 → 229. PR #461 en borrador, SIN FIRMA."
+    },
+    "230": {
+      "nombre": "inv_revision_apagar",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic, coordinador): PR 9 de SPEC-flujo-compras-stock §4.2, apagar «Revisión» en la fuente (D7). Sin .sql todavía."
+    },
+    "231": {
+      "nombre": "proveedor_unico",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic, coordinador): PR 11 de SPEC-flujo-compras-stock §4.2, proveedor único (C-5). Sin .sql todavía."
     }
   }
 }

@@ -16,7 +16,7 @@
  *  · Mig 224 (hallazgo 291): «Pasar a otro artículo y desactivar» (owner y contador): elegir un destino activo del
  *    mismo local y unidad, ver qué pasaría (asociaciones, compras, costos que se alejan ×3) y confirmar. El historial de
  *    la ficha muestra cada paso con «Deshacer» (con nota; vuelve exacto o la base frena si algo cambió después).
- *  · Mig 227 (ítem 42): «Editar artículo…» (owner y contador; D6-bis: el manager solo completa vacíos): nombre, área,
+ *  · Mig 229 (ítem 42): «Editar artículo…» (owner y contador; D6-bis: el manager solo completa vacíos): nombre, área,
  *    categoría y «se cuenta en el inventario»; deja fila en la bitácora. La unidad y la cuenta del P&L no se editan acá.
  *    «Pasar a otro artículo» se llama ahora «Fusionar con otro artículo…»: es la MISMA función de la 224 (con el gancho
  *    de I17: si la base dice que algo frena la baja, lo muestra y no ofrece fusionar).
@@ -298,7 +298,7 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
   )
 }
 
-// ── Mig 227: editar nombre, área, categoría e inventariable (owner y contador) ─────────────────────────────────────
+// ── Mig 229: editar nombre, área, categoría e inventariable (owner y contador) ─────────────────────────────────────
 function EditarArticulo({ p, catalogo, onListo }: { p: CostoProducto; catalogo: CostoProducto[]; onListo: (texto: string) => void }) {
   const [abierto, setAbierto] = useState(false)
   const [actual, setActual] = useState<DatosEditables | null>(null)

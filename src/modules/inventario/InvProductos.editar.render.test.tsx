@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Mig 227 (ítem 42): «Productos» → ficha → «Editar artículo…» (owner y contador) y «Fusionar con otro artículo…» con el
+// Mig 229 (ítem 42): «Productos» → ficha → «Editar artículo…» (owner y contador) y «Fusionar con otro artículo…» con el
 // gancho de I17 (si la base dice que algo frena, no se ofrece fusionar). Por rol. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -42,7 +42,7 @@ const abrir = async (nombre: string) => {
 beforeEach(() => { H.freno = null; window.confirm = vi.fn(() => true) })
 afterEach(() => vi.clearAllMocks())
 
-describe('InvProductos · editar artículo (mig 227)', () => {
+describe('InvProductos · editar artículo (mig 229)', () => {
   it.each(['owner', 'contador'])('%s: renombra; manda SOLO lo que cambió y relee', async rol => {
     montar(rol)
     await abrir('Alga ficticia COD-12')
@@ -104,7 +104,7 @@ describe('InvProductos · editar artículo (mig 227)', () => {
   })
 })
 
-describe('InvProductos · fusionar con el gancho de I17 (mig 227)', () => {
+describe('InvProductos · fusionar con el gancho de I17 (mig 229)', () => {
   it('sin freno: la vista ofrece «Fusionar y desactivar» y llama a la MISMA función de la 224', async () => {
     montar()
     await abrir('Alga ficticia COD-12')

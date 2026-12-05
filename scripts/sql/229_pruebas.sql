@@ -1,8 +1,8 @@
--- 227_pruebas · catálogo: editar, fusionar (gancho I17) y aceptar en lote con deshacer (mig 227, ítem 42).
--- Transacción que termina en ROLLBACK: no deja nada. LOCALES FICTICIOS 'prueba-227a' / 'prueba-227b', cédulas con patrón
--- obvio (3101000227NN), «Proveedor de prueba 227-N», usuarios, sha y montos inventados. Necesita una base CON la 224 y
--- SIN la 227 y CON la 228 (#462): staging con la 228 o un Postgres 16 local `HASTA=224 bash scripts/sql/local_armar_base.sh <base>` + la 228
--- (+ preludios con --local: R38). Se arma y se corre con scripts/sql/227_pruebas.py. Nunca contra PROD.
+-- 229_pruebas · catálogo: editar, fusionar (gancho I17) y aceptar en lote con deshacer (mig 229, ítem 42).
+-- Transacción que termina en ROLLBACK: no deja nada. LOCALES FICTICIOS 'prueba-229a' / 'prueba-229b', cédulas con patrón
+-- obvio (3101000229NN), «Proveedor de prueba 229-N», usuarios, sha y montos inventados. Necesita una base CON la 224 y
+-- SIN la 229 y CON la 228 (#462): staging con la 228 o un Postgres 16 local `HASTA=224 bash scripts/sql/local_armar_base.sh <base>` + la 228
+-- (+ preludios con --local: R38). Se arma y se corre con scripts/sql/229_pruebas.py. Nunca contra PROD.
 -- MARCADORES (los llena el .py): preludio · la migración (rota a propósito con --mutar) · la migración y la vuelta atrás
 -- como texto (casos 90–96).
 -- Escenario: A, B y K (ud) activos; C (botella); X de otro local; Z (ud) inactivo. Reglas: proveedor 1 «CAJA» → A × 1 (con
@@ -11,57 +11,57 @@
 begin;
 -- @@preludio@@
 set local check_function_bodies = off;
-do $esquema227$
+do $esquema229$
 begin
   if to_regclass('public.inv_producto_reasignacion') is null then
-    raise exception '227_pruebas: falta la 224';
+    raise exception '229_pruebas: falta la 224';
   end if;
   if position('no hay nada que pasar' in (select prosrc from pg_proc where proname = 'inv_producto_reasignar')) = 0 then
-    raise exception '227_pruebas: falta la 228 (#462): la 227 va después';
+    raise exception '229_pruebas: falta la 228 (#462): la 229 va después';
   end if;
   if to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null then
-    raise exception '227_pruebas: la 227 ya está aplicada en esta base';
+    raise exception '229_pruebas: la 229 ya está aplicada en esta base';
   end if;
 end
-$esquema227$;
-create temp table _r227 (n serial, caso text, ok boolean, detalle text) on commit drop;
-grant all on _r227 to public;
-grant usage on sequence _r227_n_seq to public;
-create temp table _id227 (k text primary key, id uuid) on commit drop;
-grant all on _id227 to public;
-create temp table _c227 on commit drop as
-select '00000000-0000-4000-8227-0000000000b1'::uuid as owner_id,
-       '00000000-0000-4000-8227-0000000000c1'::uuid as cont,
-       '00000000-0000-4000-8227-0000000000a1'::uuid as mgr,
-       '00000000-0000-4000-8227-0000000000a3'::uuid as mgr2,
-       '00000000-0000-4000-8227-0000000000a2'::uuid as mgr_b,
-       '00000000-0000-4000-8227-0000000000d1'::uuid as caj;
-grant select on _c227 to public;
-insert into public.locations (id, name, is_active) values ('prueba-227a', 'Local de prueba 227a', false),
-  ('prueba-227b', 'Local de prueba 227b', false) on conflict (id) do nothing;
+$esquema229$;
+create temp table _r229 (n serial, caso text, ok boolean, detalle text) on commit drop;
+grant all on _r229 to public;
+grant usage on sequence _r229_n_seq to public;
+create temp table _id229 (k text primary key, id uuid) on commit drop;
+grant all on _id229 to public;
+create temp table _c229 on commit drop as
+select '00000000-0000-4000-8229-0000000000b1'::uuid as owner_id,
+       '00000000-0000-4000-8229-0000000000c1'::uuid as cont,
+       '00000000-0000-4000-8229-0000000000a1'::uuid as mgr,
+       '00000000-0000-4000-8229-0000000000a3'::uuid as mgr2,
+       '00000000-0000-4000-8229-0000000000a2'::uuid as mgr_b,
+       '00000000-0000-4000-8229-0000000000d1'::uuid as caj;
+grant select on _c229 to public;
+insert into public.locations (id, name, is_active) values ('prueba-229a', 'Local de prueba 229a', false),
+  ('prueba-229b', 'Local de prueba 229b', false) on conflict (id) do nothing;
 insert into auth.users (id, raw_user_meta_data)
-select x, '{"full_name":"Ficticio 227"}'::jsonb from _c227 c, unnest(array[c.owner_id, c.cont, c.mgr, c.mgr2, c.mgr_b, c.caj]) x;
-update public.profiles p set role = 'owner'::public.user_role, is_active = true from _c227 c where p.id = c.owner_id;
-update public.profiles p set role = 'contador'::public.user_role, is_active = true from _c227 c where p.id = c.cont;
-update public.profiles p set role = 'manager'::public.user_role, is_active = true from _c227 c where p.id in (c.mgr, c.mgr2, c.mgr_b);
-update public.profiles p set role = 'cajero'::public.user_role, is_active = true from _c227 c where p.id = c.caj;
+select x, '{"full_name":"Ficticio 229"}'::jsonb from _c229 c, unnest(array[c.owner_id, c.cont, c.mgr, c.mgr2, c.mgr_b, c.caj]) x;
+update public.profiles p set role = 'owner'::public.user_role, is_active = true from _c229 c where p.id = c.owner_id;
+update public.profiles p set role = 'contador'::public.user_role, is_active = true from _c229 c where p.id = c.cont;
+update public.profiles p set role = 'manager'::public.user_role, is_active = true from _c229 c where p.id in (c.mgr, c.mgr2, c.mgr_b);
+update public.profiles p set role = 'cajero'::public.user_role, is_active = true from _c229 c where p.id = c.caj;
 insert into public.profile_locations (profile_id, location_id)
-select mgr, 'prueba-227a' from _c227 union all select mgr2, 'prueba-227a' from _c227
-  union all select mgr_b, 'prueba-227b' from _c227 union all select caj, 'prueba-227a' from _c227;
+select mgr, 'prueba-229a' from _c229 union all select mgr2, 'prueba-229a' from _c229
+  union all select mgr_b, 'prueba-229b' from _c229 union all select caj, 'prueba-229a' from _c229;
 
--- @@227_textos@@
-do $apl227$ begin execute (select mig from _txt227); end $apl227$;
+-- @@229_textos@@
+do $apl229$ begin execute (select mig from _txt229); end $apl229$;
 
 -- ── utilidades ─────────────────────────────────────────────────────────────────────────────────────────────────────
-create function pg_temp.id(k text) returns uuid language sql as $$ select id from _id227 where _id227.k = $1 $$;
+create function pg_temp.id(k text) returns uuid language sql as $$ select id from _id229 where _id229.k = $1 $$;
 create function pg_temp.d(n integer) returns date language sql stable as $$ select (now() at time zone 'America/Costa_Rica')::date - n $$;
 create function pg_temp.tt(n integer) returns timestamptz language sql stable as
 $$ select (pg_temp.d(20) + n + time '10:00') at time zone 'America/Costa_Rica' $$;
 create function pg_temp.clave(n integer) returns text language sql immutable as
-$$ select '506' || '051226' || '310100022700' || lpad(n::text, 20, '0') || '1' || '00000227' $$;
-create function pg_temp.ced(n integer) returns text language sql immutable as $$ select '3101000227' || lpad(n::text, 2, '0') $$;
+$$ select '506' || '051226' || '310100022900' || lpad(n::text, 20, '0') || '1' || '00000229' $$;
+create function pg_temp.ced(n integer) returns text language sql immutable as $$ select '3101000229' || lpad(n::text, 2, '0') $$;
 create function pg_temp.fe(k text, n integer, emisor integer, emision timestamptz, cod text, cant numeric, sub numeric,
-                            loc text default 'prueba-227a')
+                            loc text default 'prueba-229a')
 returns uuid language plpgsql as $$
 declare i uuid;
 begin
@@ -69,39 +69,39 @@ begin
                                       moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante,
                                       xml_path, xml_sha256, estado_parseo, fuente, recibido_en)
   values (loc, pg_temp.clave(n), 'factura', '4.4', lpad(n::text, 20, '0'), emision, pg_temp.ced(emisor),
-          'Proveedor de prueba 227-' || emisor, 'CRC', 1, sub, 0, sub,
-          'prueba-227/' || n || '.xml', md5('227-' || n) || md5('227b-' || n), 'ok', 'prueba-227', emision)
+          'Proveedor de prueba 229-' || emisor, 'CRC', 1, sub, 0, sub,
+          'prueba-229/' || n || '.xml', md5('229-' || n) || md5('229b-' || n), 'ok', 'prueba-229', emision)
   returning id into i;
   insert into public.fe_lineas (comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, unidad_comercial,
                                 precio_unitario, monto_total, subtotal, impuesto_neto, total_linea)
-  values (i, 1, '2300000000000', cod, 'Renglón de prueba 227', cant, 'Unid', null, sub / cant, sub, sub, 0, sub);
-  insert into _id227 values (k, i) on conflict on constraint _id227_pkey do update set id = excluded.id;
+  values (i, 1, '2300000000000', cod, 'Renglón de prueba 229', cant, 'Unid', null, sub / cant, sub, sub, 0, sub);
+  insert into _id229 values (k, i) on conflict on constraint _id229_pkey do update set id = excluded.id;
   return i;
 end $$;
-create function pg_temp.prod(k text, unidad text, loc text default 'prueba-227a', activo boolean default true) returns uuid language plpgsql as $$
+create function pg_temp.prod(k text, unidad text, loc text default 'prueba-229a', activo boolean default true) returns uuid language plpgsql as $$
 declare i uuid;
 begin
   insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol, activo)
-  select loc, 'Artículo de prueba 227 ' || k, unidad, 'cocina', 'alimentos', 'alimentos', c.owner_id, 'owner', activo from _c227 c
+  select loc, 'Artículo de prueba 229 ' || k, unidad, 'cocina', 'alimentos', 'alimentos', c.owner_id, 'owner', activo from _c229 c
   returning id into i;
-  insert into _id227 values (k, i) on conflict on constraint _id227_pkey do update set id = excluded.id;
+  insert into _id229 values (k, i) on conflict on constraint _id229_pkey do update set id = excluded.id;
   return i;
 end $$;
 create function pg_temp.regla(emisor integer, cod text, prod text, factor numeric) returns void language sql as $$
   insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id,
                                          factor, creado_por, creado_rol)
-  select 'prueba-227a', pg_temp.ced(emisor), public._inv_llave(cod, '2300000000000', 'x', 'unid'), cod, '2300000000000', null,
-         'unid', pg_temp.id(prod), factor, c.owner_id, 'owner' from _c227 c
+  select 'prueba-229a', pg_temp.ced(emisor), public._inv_llave(cod, '2300000000000', 'x', 'unid'), cod, '2300000000000', null,
+         'unid', pg_temp.id(prod), factor, c.owner_id, 'owner' from _c229 c
 $$;
 create function pg_temp.regla_cuenta(emisor integer, cod text, cuenta text) returns void language sql as $$
   insert into public.fe_linea_cuenta (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, cuenta_pl,
                                       creado_por, creado_rol)
-  select 'prueba-227a', pg_temp.ced(emisor), public._inv_llave(cod, '2300000000000', 'x', 'unid'), cod, '2300000000000', null,
-         'unid', cuenta, c.owner_id, 'owner' from _c227 c
+  select 'prueba-229a', pg_temp.ced(emisor), public._inv_llave(cod, '2300000000000', 'x', 'unid'), cod, '2300000000000', null,
+         'unid', cuenta, c.owner_id, 'owner' from _c229 c
 $$;
 create function pg_temp.quien(q text) returns uuid language sql as $$
   select case q when 'owner' then owner_id when 'contador' then cont when 'manager' then mgr when 'manager2' then mgr2
-                when 'manager_b' then mgr_b else caj end from _c227 $$;
+                when 'manager_b' then mgr_b else caj end from _c229 $$;
 create function pg_temp.ver(u uuid, q text) returns text language plpgsql as $$
 declare r text;
 begin
@@ -121,10 +121,10 @@ begin
   reset role;
   return r;
 end $$;
-create function pg_temp.dueno(q text) returns text language sql as $$ select pg_temp.ver((select owner_id from _c227), q) $$;
+create function pg_temp.dueno(q text) returns text language sql as $$ select pg_temp.ver((select owner_id from _c229), q) $$;
 create function pg_temp.js(t text) returns jsonb language sql immutable as $$ select case when t like '{%' then t::jsonb end $$;
 create function pg_temp.ok(caso text, cond boolean, detalle text default null) returns void language sql as
-$$ insert into _r227 (caso, ok, detalle) values (caso, coalesce(cond, false), detalle) $$;
+$$ insert into _r229 (caso, ok, detalle) values (caso, coalesce(cond, false), detalle) $$;
 -- editar(quien, artículo, nombre, área, categoría, inventariable, nota)
 create function pg_temp.editar(quien text, prod text, nombre text, area text default null, categoria text default null,
                                inventariable boolean default null, nota text default null) returns text language sql as $$
@@ -139,21 +139,21 @@ $$;
 create function pg_temp.it(emisor integer, cod text, destino text, prod text default null, factor numeric default null,
                            cuenta text default null, nuevo jsonb default null) returns jsonb language sql as $$
   select jsonb_strip_nulls(jsonb_build_object('linea', 1, 'proveedor', pg_temp.ced(emisor), 'codigo', cod, 'cabys', '2300000000000',
-         'detalle', 'Renglón de prueba 227', 'unidad', 'Unid', 'destino', destino, 'producto_id', pg_temp.id(prod), 'factor', factor,
+         'detalle', 'Renglón de prueba 229', 'unidad', 'Unid', 'destino', destino, 'producto_id', pg_temp.id(prod), 'factor', factor,
          'cuenta', cuenta, 'nuevo', nuevo))
 $$;
-create function pg_temp.lote(quien text, items jsonb, op uuid, loc text default 'prueba-227a') returns text language sql as $$
+create function pg_temp.lote(quien text, items jsonb, op uuid, loc text default 'prueba-229a') returns text language sql as $$
   select pg_temp.ver(pg_temp.quien(quien), format('select public.inv_lote_aceptar(%L, %L::jsonb, %L)::text', loc, items, op))
 $$;
 create function pg_temp.deshacer(rid uuid, quien text default 'owner', nota text default null) returns text language sql as $$
   select pg_temp.ver(pg_temp.quien(quien), format('select public.inv_lote_deshacer(%L, %L)::text', rid, nota))
 $$;
 create function pg_temp.resolver(emisor integer, cod text, prod text, factor numeric) returns text language sql as $$
-  select pg_temp.dueno(format('select public.inv_linea_resolver(%L, %L, %L, %L, %L, %L, %L, %L, %L, null)::text', 'prueba-227a',
-                              pg_temp.ced(emisor), cod, '2300000000000', 'Renglón de prueba 227', 'Unid', 'producto', pg_temp.id(prod), factor))
+  select pg_temp.dueno(format('select public.inv_linea_resolver(%L, %L, %L, %L, %L, %L, %L, %L, %L, null)::text', 'prueba-229a',
+                              pg_temp.ced(emisor), cod, '2300000000000', 'Renglón de prueba 229', 'Unid', 'producto', pg_temp.id(prod), factor))
 $$;
 create function pg_temp.sync() returns text language sql as
-$$ select pg_temp.dueno('select public.inv_compras_sincronizar(''prueba-227a'')::text') $$;
+$$ select pg_temp.dueno('select public.inv_compras_sincronizar(''prueba-229a'')::text') $$;
 create function pg_temp.llave(cod text) returns text language sql as $$ select public._inv_llave(cod, '2300000000000', 'x', 'unid') $$;
 -- huellas
 create temp table _pre (id uuid primary key) on commit drop;
@@ -166,10 +166,10 @@ create function pg_temp.h_estado() returns text language sql as $$
 create function pg_temp.h_reglas(salvo text[] default '{}') returns text language sql as $$
   select md5(coalesce(string_agg(x, ',' order by x), '')) from (
     select 'p|' || r.id || '|' || r.producto_id || '|' || r.factor x from public.inv_linea_producto r
-     where r.location_id = 'prueba-227a' and r.vigente and not r.llave = any (salvo)
+     where r.location_id = 'prueba-229a' and r.vigente and not r.llave = any (salvo)
     union all
     select 'c|' || r.id || '|' || r.cuenta_pl from public.fe_linea_cuenta r
-     where r.location_id = 'prueba-227a' and r.vigente and not r.llave = any (salvo)) s $$;
+     where r.location_id = 'prueba-229a' and r.vigente and not r.llave = any (salvo)) s $$;
 create function pg_temp.h_prods() returns text language sql as $$
   select md5(string_agg(p.id || '|' || p.activo || '|' || p.nombre || '|' || p.area || '|' || p.categoria || '|' || p.cuenta_pl
                         || '|' || p.unidad, ',' order by p.id))
@@ -177,15 +177,15 @@ create function pg_temp.h_prods() returns text language sql as $$
 -- compras que cuentan (de cualquier regla)
 create function pg_temp.h_cuentan() returns text language sql as $$
   select md5(coalesce(string_agg(m.id::text, ',' order by m.id), '')) from public.inv_movimientos m
-   where m.location_id = 'prueba-227a' and m.estado <> 'reemplazado' $$;
+   where m.location_id = 'prueba-229a' and m.estado <> 'reemplazado' $$;
 create function pg_temp.vigente_a_inactivo() returns bigint language sql as $$
   select count(*) from public.inv_linea_producto r join public.inv_productos p on p.id = r.producto_id
-   where r.location_id = 'prueba-227a' and r.vigente and not p.activo $$;
+   where r.location_id = 'prueba-229a' and r.vigente and not p.activo $$;
 
 -- ── escenario ──────────────────────────────────────────────────────────────────────────────────────────────────────
 update public.fe_ajustes set corte_historico = (pg_temp.d(20) + time '00:00') at time zone 'America/Costa_Rica';
 select pg_temp.prod('A', 'ud'), pg_temp.prod('B', 'ud'), pg_temp.prod('K', 'ud'), pg_temp.prod('C', 'botella'),
-       pg_temp.prod('X', 'ud', 'prueba-227b'), pg_temp.prod('Z', 'ud'), pg_temp.prod('E', 'ud');
+       pg_temp.prod('X', 'ud', 'prueba-229b'), pg_temp.prod('Z', 'ud'), pg_temp.prod('E', 'ud');
 select pg_temp.regla(1, 'CAJA', 'A', 1), pg_temp.regla(1, 'OTRO', 'B', 1), pg_temp.regla_cuenta(4, 'SERVI', 'alimentos');
 update public.inv_productos set activo = false where id = pg_temp.id('Z');
 select pg_temp.fe('a1', 1, 1, pg_temp.tt(1), 'CAJA', 2, 2000), pg_temp.fe('a2', 2, 1, pg_temp.tt(2), 'CAJA', 1, 1100),
@@ -194,7 +194,7 @@ select pg_temp.fe('a1', 1, 1, pg_temp.tt(1), 'CAJA', 2, 2000), pg_temp.fe('a2', 
        pg_temp.fe('l1', 5, 2, pg_temp.tt(4), 'L1', 2, 2400), pg_temp.fe('l2', 6, 2, pg_temp.tt(4), 'L2', 1, 6000),
        pg_temp.fe('l3', 7, 2, pg_temp.tt(5), 'L3', 4, 800), pg_temp.fe('s1', 8, 3, pg_temp.tt(5), 'SERV', 1, 5000),
        pg_temp.fe('s4', 9, 4, pg_temp.tt(5), 'SERVI', 1, 7000),
-       pg_temp.fe('xb', 11, 2, pg_temp.tt(4), 'LB', 1, 500, 'prueba-227b'),   -- solo en el OTRO local
+       pg_temp.fe('xb', 11, 2, pg_temp.tt(4), 'LB', 1, 500, 'prueba-229b'),   -- solo en el OTRO local
        pg_temp.fe('lk', 12, 2, pg_temp.tt(4), 'LK', 1, 500),                  -- candado (l31)
        pg_temp.fe('dup1', 13, 5, pg_temp.tt(3), 'DUP', 1, 1000);              -- guarda de compra duplicada (l30)
 do $esc$
@@ -206,30 +206,30 @@ begin
   if v_m is null then raise exception 'escenario: la compra ×10 no quedó a confirmar'; end if;
   v := pg_temp.dueno(format('select public.inv_movimiento_confirmar(%L)::text', v_m));
   if v not like '{%' then raise exception 'escenario: confirmar: %', v; end if;
-  insert into _pre select m.id from public.inv_movimientos m where m.location_id = 'prueba-227a';
-  insert into _pprev select p.id from public.inv_productos p where p.location_id in ('prueba-227a', 'prueba-227b');
+  insert into _pre select m.id from public.inv_movimientos m where m.location_id = 'prueba-229a';
+  insert into _pprev select p.id from public.inv_productos p where p.location_id in ('prueba-229a', 'prueba-229b');
 end
 $esc$;
 create temp table _h0 on commit drop as
 select pg_temp.h_estado() e, pg_temp.h_reglas() r, pg_temp.h_prods() p, pg_temp.h_cuentan() q,
        pg_temp.h_reglas(array[pg_temp.llave('CAJA')]) rx,
-       (select count(*) from public.inv_movimientos where location_id = 'prueba-227a') nmov,
-       (select count(*) from public.inv_productos where location_id = 'prueba-227a') nprod;
+       (select count(*) from public.inv_movimientos where location_id = 'prueba-229a') nmov,
+       (select count(*) from public.inv_productos where location_id = 'prueba-229a') nprod;
 select pg_temp.ok('0 escenario: A cuenta 3 compras (una confirmada a mano), B 1; L1, L2, L3 y SERV sin regla',
   (select count(*) from public.inv_movimientos m where m.producto_id = pg_temp.id('A') and m.estado <> 'reemplazado') = 3
   and exists (select 1 from public.inv_movimientos m where m.fe_comprobante_id = pg_temp.id('a3') and m.estado = 'vigente' and m.estado_por is not null)
-  and not exists (select 1 from public.inv_linea_producto r where r.location_id = 'prueba-227a' and r.vigente
+  and not exists (select 1 from public.inv_linea_producto r where r.location_id = 'prueba-229a' and r.vigente
                    and r.llave in (pg_temp.llave('L1'), pg_temp.llave('L2'), pg_temp.llave('L3'), pg_temp.llave('SERV'))));
 
 -- @@b1@@
 -- ══ E · editar un artículo ══════════════════════════════════════════════════════════════════════════════════════
-create temp table _e1 on commit drop as select pg_temp.js(pg_temp.editar('owner', 'E', 'Artículo de prueba 227 E renombrado', null, null, null, 'nombre con código')) v;
+create temp table _e1 on commit drop as select pg_temp.js(pg_temp.editar('owner', 'E', 'Artículo de prueba 229 E renombrado', null, null, null, 'nombre con código')) v;
 select pg_temp.ok('e1 owner renombra: «editado» y la bitácora guarda antes, después, nota, quién y rol',
   (select v ->> 'resultado' = 'editado' from _e1)
-  and (select nombre = 'Artículo de prueba 227 E renombrado' from public.inv_productos where id = pg_temp.id('E'))
+  and (select nombre = 'Artículo de prueba 229 E renombrado' from public.inv_productos where id = pg_temp.id('E'))
   and exists (select 1 from public.inv_producto_edicion b where b.producto_id = pg_temp.id('E')
-               and b.antes = jsonb_build_object('nombre', 'Artículo de prueba 227 E') and b.despues = jsonb_build_object('nombre', 'Artículo de prueba 227 E renombrado')
-               and b.nota = 'nombre con código' and b.por = (select owner_id from _c227) and b.rol = 'owner'),
+               and b.antes = jsonb_build_object('nombre', 'Artículo de prueba 229 E') and b.despues = jsonb_build_object('nombre', 'Artículo de prueba 229 E renombrado')
+               and b.nota = 'nombre con código' and b.por = (select owner_id from _c229) and b.rol = 'owner'),
   (select v::text from _e1));
 create temp table _e2 on commit drop as select pg_temp.js(pg_temp.editar('contador', 'E', null, 'barra', 'licores', false)) v;
 select pg_temp.ok('e2 contador recategoriza (área, categoría, inventariable): solo lo que cambió queda en la bitácora',
@@ -239,27 +239,27 @@ select pg_temp.ok('e2 contador recategoriza (área, categoría, inventariable): 
                and b.despues = '{"area":"barra","categoria":"licores","inventariable":false}'::jsonb
                and b.antes = '{"area":"cocina","categoria":"alimentos","inventariable":true}'::jsonb),
   (select v::text from _e2));
-select pg_temp.ok('e3 manager de su local: no edita (42501)', pg_temp.editar('manager', 'E', 'Otro nombre 227') like 'ERR 42501%',
-  pg_temp.editar('manager', 'E', 'Otro nombre 227'));
-select pg_temp.ok('e4 cajero: no (42501)', pg_temp.editar('cajero', 'E', 'Otro nombre 227') like 'ERR 42501%');
+select pg_temp.ok('e3 manager de su local: no edita (42501)', pg_temp.editar('manager', 'E', 'Otro nombre 229') like 'ERR 42501%',
+  pg_temp.editar('manager', 'E', 'Otro nombre 229'));
+select pg_temp.ok('e4 cajero: no (42501)', pg_temp.editar('cajero', 'E', 'Otro nombre 229') like 'ERR 42501%');
 select pg_temp.ok('e5 anon: no', pg_temp.anon(format('select public.inv_producto_editar(%L, %L, null, null, null, null)::text', pg_temp.id('E'), 'x x')) like 'ERR%');
 select pg_temp.ok('e6 nombre de otro artículo del local (sin importar mayúsculas): no (22023)',
-  pg_temp.editar('owner', 'E', 'ARTÍCULO DE PRUEBA 227 A') like 'ERR 22023%Ya hay un producto con ese nombre%', pg_temp.editar('owner', 'E', 'ARTÍCULO DE PRUEBA 227 A'));
+  pg_temp.editar('owner', 'E', 'ARTÍCULO DE PRUEBA 229 A') like 'ERR 22023%Ya hay un producto con ese nombre%', pg_temp.editar('owner', 'E', 'ARTÍCULO DE PRUEBA 229 A'));
 select pg_temp.ok('e7 el mismo nombre de un artículo de OTRO local: sí se puede',
-  pg_temp.js(pg_temp.editar('owner', 'B', 'Artículo de prueba 227 X')) ->> 'resultado' = 'editado');
-select pg_temp.editar('owner', 'B', 'Artículo de prueba 227 B');
+  pg_temp.js(pg_temp.editar('owner', 'B', 'Artículo de prueba 229 X')) ->> 'resultado' = 'editado');
+select pg_temp.editar('owner', 'B', 'Artículo de prueba 229 B');
 create temp table _e8 on commit drop as select (select count(*) from public.inv_producto_edicion) n0,
-  pg_temp.js(pg_temp.editar('owner', 'E', 'Artículo de prueba 227 E renombrado', 'barra')) v;
+  pg_temp.js(pg_temp.editar('owner', 'E', 'Artículo de prueba 229 E renombrado', 'barra')) v;
 select pg_temp.ok('e8 sin cambios: «sin_cambios» y no deja fila', (select v ->> 'resultado' = 'sin_cambios' and n0 = (select count(*) from public.inv_producto_edicion) from _e8));
 select pg_temp.ok('e9 área fuera de la lista: no (22023)', pg_temp.editar('owner', 'E', null, 'patio') like 'ERR 22023%');
 select pg_temp.ok('e10 nombre de 1 letra: no (22023)', pg_temp.editar('owner', 'E', ' x ') like 'ERR 22023%');
-select pg_temp.ok('e11 nota de más de 500: no', pg_temp.editar('owner', 'E', 'Otro 227 nombre', null, null, null, repeat('n', 501)) like 'ERR 22023%');
+select pg_temp.ok('e11 nota de más de 500: no', pg_temp.editar('owner', 'E', 'Otro 229 nombre', null, null, null, repeat('n', 501)) like 'ERR 22023%');
 select pg_temp.ok('e12 editar no toca unidad, cuenta, reglas ni compras',
   (select unidad = 'ud' and cuenta_pl = 'alimentos' from public.inv_productos where id = pg_temp.id('E'))
   and (select r = pg_temp.h_reglas() and e = pg_temp.h_estado() from _h0));
 select pg_temp.ok('e13 authenticated no escribe la bitácora directo',
-  pg_temp.dueno(format('insert into public.inv_producto_edicion (location_id, producto_id, antes, despues, por, rol) values (''prueba-227a'', %L, ''{}'', ''{"a":1}'', %L, ''owner'') returning ''{}''',
-                       pg_temp.id('E'), (select owner_id from _c227))) like 'ERR 42501%');
+  pg_temp.dueno(format('insert into public.inv_producto_edicion (location_id, producto_id, antes, despues, por, rol) values (''prueba-229a'', %L, ''{}'', ''{"a":1}'', %L, ''owner'') returning ''{}''',
+                       pg_temp.id('E'), (select owner_id from _c229))) like 'ERR 42501%');
 select pg_temp.ok('e13b authenticated sin grant de escritura en la bitácora de ediciones',
   not has_table_privilege('authenticated', 'public.inv_producto_edicion', 'INSERT')
   and not has_table_privilege('authenticated', 'public.inv_producto_edicion', 'UPDATE'));
@@ -278,29 +278,29 @@ begin
 end
 $e14$;
 select pg_temp.ok('e16 la bitácora la ve el manager de su local; no el de otro ni el cajero',
-  pg_temp.ver((select mgr from _c227), 'select count(*)::text from public.inv_producto_edicion') <> '0'
-  and pg_temp.ver((select mgr_b from _c227), 'select count(*)::text from public.inv_producto_edicion') = '0'
-  and pg_temp.ver((select caj from _c227), 'select count(*)::text from public.inv_producto_edicion') = '0');
+  pg_temp.ver((select mgr from _c229), 'select count(*)::text from public.inv_producto_edicion') <> '0'
+  and pg_temp.ver((select mgr_b from _c229), 'select count(*)::text from public.inv_producto_edicion') = '0'
+  and pg_temp.ver((select caj from _c229), 'select count(*)::text from public.inv_producto_edicion') = '0');
 select pg_temp.ok('e17 inventariable: default true en los artículos de antes',
-  (select bool_and(inventariable) from public.inv_productos where location_id = 'prueba-227a' and id <> pg_temp.id('E')));
+  (select bool_and(inventariable) from public.inv_productos where location_id = 'prueba-229a' and id <> pg_temp.id('E')));
 
 -- @@b1b@@
 -- ══ L · aceptar en lote y deshacer ══════════════════════════════════════════════════════════════════════════════
 create temp table _l1i on commit drop as select jsonb_build_array(
   pg_temp.it(2, 'L1', 'producto', 'K', 1),
-  pg_temp.it(2, 'L2', 'nuevo', null, 6, null, '{"nombre":"Nuevo de prueba 227","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}'),
+  pg_temp.it(2, 'L2', 'nuevo', null, 6, null, '{"nombre":"Nuevo de prueba 229","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}'),
   pg_temp.it(3, 'SERV', 'cuenta', null, null, 'servicios'),
   pg_temp.it(1, 'CAJA', 'producto', 'K', 2),
   pg_temp.it(1, 'OTRO', 'producto', 'K', 1),
   pg_temp.it(4, 'SERVI', 'producto', 'K', 1)) v, gen_random_uuid() op;
 select pg_temp.ok('l1 cajero: no (42501)', pg_temp.lote('cajero', (select v from _l1i), gen_random_uuid()) like 'ERR 42501%');
 select pg_temp.ok('l2 manager de otro local: no (42501)', pg_temp.lote('manager_b', (select v from _l1i), gen_random_uuid()) like 'ERR 42501%');
-select pg_temp.ok('l3 anon: no', pg_temp.anon(format('select public.inv_lote_aceptar(''prueba-227a'', %L::jsonb, %L)::text', (select v from _l1i), gen_random_uuid())) like 'ERR%');
+select pg_temp.ok('l3 anon: no', pg_temp.anon(format('select public.inv_lote_aceptar(''prueba-229a'', %L::jsonb, %L)::text', (select v from _l1i), gen_random_uuid())) like 'ERR%');
 -- atómico: la última línea falla (artículo inactivo) → no queda NADA de las anteriores
 create temp table _l4 on commit drop as select pg_temp.lote('manager', (select v || jsonb_build_array(pg_temp.it(2, 'L3', 'producto', 'Z', 1)) from _l1i), gen_random_uuid()) v;
 select pg_temp.ok('l4 una línea mala (artículo inactivo) frena el lote entero y no queda nada (ni el artículo nuevo)',
   (select v like 'ERR 22023%activo%' from _l4)
-  and (select r = pg_temp.h_reglas() and e = pg_temp.h_estado() and q = pg_temp.h_cuentan() and nprod = (select count(*) from public.inv_productos where location_id = 'prueba-227a') from _h0)
+  and (select r = pg_temp.h_reglas() and e = pg_temp.h_estado() and q = pg_temp.h_cuentan() and nprod = (select count(*) from public.inv_productos where location_id = 'prueba-229a') from _h0)
   and not exists (select 1 from public.inv_lote), (select v from _l4));
 select pg_temp.ok('l5 la misma línea dos veces en un lote: no (22023)',
   pg_temp.lote('manager', jsonb_build_array(pg_temp.it(2, 'L3', 'producto', 'K', 1), pg_temp.it(2, 'L3', 'producto', 'B', 1)), gen_random_uuid()) like 'ERR 22023%misma%');
@@ -311,16 +311,16 @@ select pg_temp.ok('l5b factor 0 o mayor que 100 000: no (22023)',
   pg_temp.lote('manager', jsonb_build_array(pg_temp.it(2, 'L3', 'producto', 'K', 0)), gen_random_uuid()) like 'ERR 22023%factor%'
   and pg_temp.lote('manager', jsonb_build_array(pg_temp.it(2, 'L3', 'producto', 'K', 100001)), gen_random_uuid()) like 'ERR 22023%factor%'
   and pg_temp.lote('manager', jsonb_build_array(pg_temp.it(2, 'L3', 'nuevo', null, 0, null,
-        '{"nombre":"Nuevo factor 227","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}')), gen_random_uuid()) like 'ERR 22023%factor%'
-  and not exists (select 1 from public.inv_productos where nombre = 'Nuevo factor 227'));
+        '{"nombre":"Nuevo factor 229","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}')), gen_random_uuid()) like 'ERR 22023%factor%'
+  and not exists (select 1 from public.inv_productos where nombre = 'Nuevo factor 229'));
 select pg_temp.ok('l6b una línea que solo está en una factura de OTRO local: no (22023), aunque el proveedor sea el mismo',
   pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'LB', 'producto', 'K', 1)), gen_random_uuid()) like 'ERR 22023%No hay líneas%');
 select pg_temp.ok('l5c el mismo artículo nuevo dos veces en un lote con otra unidad: no (22023) y no queda nada',
   pg_temp.lote('owner', jsonb_build_array(
-    pg_temp.it(2, 'L3', 'nuevo', null, 1, null, '{"nombre":"Doble de prueba 227","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}'),
-    pg_temp.it(3, 'SERV', 'nuevo', null, 1, null, '{"nombre":"doble de  prueba 227","unidad":"g","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}')),
+    pg_temp.it(2, 'L3', 'nuevo', null, 1, null, '{"nombre":"Doble de prueba 229","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}'),
+    pg_temp.it(3, 'SERV', 'nuevo', null, 1, null, '{"nombre":"doble de  prueba 229","unidad":"g","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}')),
     gen_random_uuid()) like 'ERR 22023%ya se creó en este lote con otra unidad%'
-  and not exists (select 1 from public.inv_productos where lower(nombre) = 'doble de prueba 227'));
+  and not exists (select 1 from public.inv_productos where lower(nombre) = 'doble de prueba 229'));
 -- el manager de su local acepta (D6-bis: completa vacíos)
 create temp table _hl on commit drop as select pg_temp.h_prods() p;   -- artículos antes del lote (E ya se editó)
 create temp table _l8 on commit drop as select pg_temp.js(pg_temp.lote('manager', (select v from _l1i), (select op from _l1i))) v;
@@ -330,7 +330,7 @@ select pg_temp.ok('l8 manager de su local: lote aceptado (6 líneas, 1 artículo
 select pg_temp.ok('l9 las 6 reglas nuevas vigentes con su destino y factor; las anteriores (CAJA, OTRO, SERVI) quedaron reemplazadas',
   exists (select 1 from public.inv_linea_producto r where r.vigente and r.llave = pg_temp.llave('L1') and r.producto_id = pg_temp.id('K') and r.factor = 1)
   and exists (select 1 from public.inv_linea_producto r join public.inv_productos p on p.id = r.producto_id
-               where r.vigente and r.llave = pg_temp.llave('L2') and p.nombre = 'Nuevo de prueba 227' and r.factor = 6 and p.activo)
+               where r.vigente and r.llave = pg_temp.llave('L2') and p.nombre = 'Nuevo de prueba 229' and r.factor = 6 and p.activo)
   and exists (select 1 from public.fe_linea_cuenta r where r.vigente and r.llave = pg_temp.llave('SERV') and r.cuenta_pl = 'servicios')
   and exists (select 1 from public.inv_linea_producto r where r.vigente and r.llave = pg_temp.llave('CAJA') and r.producto_id = pg_temp.id('K') and r.factor = 2)
   and exists (select 1 from public.inv_linea_producto r where r.vigente and r.llave = pg_temp.llave('SERVI') and r.producto_id = pg_temp.id('K'))
@@ -341,7 +341,7 @@ select pg_temp.ok('l10 las compras se sincronizaron UNA vez: A y B no cuentan na
   and (select count(*) from public.inv_movimientos m where m.producto_id = pg_temp.id('K') and m.estado <> 'reemplazado') = 6
   and (select bool_and(m.motivo_estado = 'regla_nueva') from public.inv_movimientos m where m.id in (select id from _pre) and m.estado = 'reemplazado'));
 select pg_temp.ok('l11 la bitácora guarda la regla anterior y la foto de sus compras (con la confirmada a mano)',
-  (select jsonb_array_length(items) = 6 and por = (select mgr from _c227) and rol = 'manager' and vigente from _g1)
+  (select jsonb_array_length(items) = 6 and por = (select mgr from _c229) and rol = 'manager' and vigente from _g1)
   and exists (select 1 from _g1, jsonb_array_elements(_g1.items) x where x ->> 'llave' = pg_temp.llave('CAJA')
                and x -> 'previa' ->> 'tabla' = 'producto' and jsonb_array_length(x -> 'movimientos') = 3
                and exists (select 1 from jsonb_array_elements(x -> 'movimientos') y where y ->> 'estado_por' is not null and y ->> 'motivo_estado' = 'factor confirmado'))
@@ -357,11 +357,11 @@ select pg_temp.ok('l14 todo igual a lo que ya está: «sin_cambios», sin fila',
   pg_temp.js(pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'L1', 'producto', 'K', 1)), gen_random_uuid())) ->> 'resultado' = 'sin_cambios'
   and (select count(*) from public.inv_lote) = 1);
 select pg_temp.ok('l15 la bitácora de lotes: la ve el manager de su local; no el de otro ni el cajero; nadie la escribe directo',
-  pg_temp.ver((select mgr from _c227), 'select count(*)::text from public.inv_lote') = '1'
-  and pg_temp.ver((select mgr_b from _c227), 'select count(*)::text from public.inv_lote') = '0'
-  and pg_temp.ver((select caj from _c227), 'select count(*)::text from public.inv_lote') = '0'
-  and pg_temp.dueno(format('insert into public.inv_lote (location_id, op, items, por, rol) values (''prueba-227a'', %L, ''[{}]'', %L, ''owner'') returning ''{}''',
-                           gen_random_uuid(), (select owner_id from _c227))) like 'ERR 42501%');
+  pg_temp.ver((select mgr from _c229), 'select count(*)::text from public.inv_lote') = '1'
+  and pg_temp.ver((select mgr_b from _c229), 'select count(*)::text from public.inv_lote') = '0'
+  and pg_temp.ver((select caj from _c229), 'select count(*)::text from public.inv_lote') = '0'
+  and pg_temp.dueno(format('insert into public.inv_lote (location_id, op, items, por, rol) values (''prueba-229a'', %L, ''[{}]'', %L, ''owner'') returning ''{}''',
+                           gen_random_uuid(), (select owner_id from _c229))) like 'ERR 42501%');
 select pg_temp.ok('l15b authenticated sin grant de escritura en la bitácora de lotes',
   not has_table_privilege('authenticated', 'public.inv_lote', 'INSERT')
   and not has_table_privilege('authenticated', 'public.inv_lote', 'UPDATE'));
@@ -386,11 +386,11 @@ create temp table _caja5 on commit drop as select r.id from public.inv_linea_pro
 -- y llega una factura nueva de L3 (no está en el lote) y otra de OTRO (sí está)
 select pg_temp.fe('b2', 10, 1, pg_temp.tt(6), 'OTRO', 1, 1000);
 select pg_temp.sync();
-update public.profile_locations set location_id = 'prueba-227b' where profile_id = (select mgr from _c227);
+update public.profile_locations set location_id = 'prueba-229b' where profile_id = (select mgr from _c229);
 select pg_temp.ok('l17b deshacer: el que lo aceptó, si ya no es de ese local, no (42501 «no es de tu local»)',
   pg_temp.deshacer((select id from _g1), 'manager') like 'ERR 42501%no es de tu local%'
   and (select vigente from public.inv_lote where id = (select id from _g1)), pg_temp.deshacer((select id from _g1), 'manager'));
-update public.profile_locations set location_id = 'prueba-227a' where profile_id = (select mgr from _c227);
+update public.profile_locations set location_id = 'prueba-229a' where profile_id = (select mgr from _c229);
 select pg_temp.ok('l17 deshacer: otro manager del mismo local no (solo el que lo aceptó; 42501)',
   pg_temp.deshacer((select id from _g1), 'manager2') like 'ERR 42501%');
 select pg_temp.ok('l18 deshacer: manager de otro local no (42501)', pg_temp.deshacer((select id from _g1), 'manager_b') like 'ERR 42501%');
@@ -416,18 +416,18 @@ select pg_temp.ok('l23 las compras que el lote había creado (L1, OTRO, SERVI) q
                                                                            where x ->> 'llave' <> pg_temp.llave('CAJA'))
                                                          and m.estado <> 'reemplazado'));
 select pg_temp.ok('l24 EXACTO: el artículo que creó el lote queda inactivo (no se borra) y nada vigente apunta a un inactivo; los de antes, como estaban',
-  (select not p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 227')
+  (select not p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 229')
   and pg_temp.vigente_a_inactivo() = 0 and (select p = pg_temp.h_prods() from _hl)
   and (select (v ->> 'desactivados')::int = 1 from _d1));
 select pg_temp.ok('l25 bitácora: deshecho por quién, nota y resultado; deshacer otra vez dice «ya_estaba»',
-  exists (select 1 from public.inv_lote l where l.id = (select id from _g1) and not l.vigente and l.deshecho_por = (select mgr from _c227)
+  exists (select 1 from public.inv_lote l where l.id = (select id from _g1) and not l.vigente and l.deshecho_por = (select mgr from _c229)
            and l.nota_baja = 'me equivoqué' and (l.deshacer ->> 'deshechas')::int = 5)
   and pg_temp.js(pg_temp.deshacer((select id from _g1), 'manager')) ->> 'resultado' = 'ya_estaba');
 select pg_temp.ok('l25b re-aceptar con el nombre del artículo del lote deshecho pero OTRA cuenta: no se reactiva, choca (22023)',
   pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'L2', 'nuevo', null, 6, null,
-    '{"nombre":"Nuevo de prueba 227","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"servicios"}')), gen_random_uuid())
+    '{"nombre":"Nuevo de prueba 229","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"servicios"}')), gen_random_uuid())
   like 'ERR 22023%Ya hay un producto%'
-  and not (select p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 227'));
+  and not (select p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 229'));
 do $l25c$
 begin
   update public.inv_lote set vigente = true, deshecho_por = null, deshecho_en = null, nota_baja = null, deshacer = null
@@ -438,25 +438,25 @@ end
 $l25c$;
 -- volver a aceptar con el mismo artículo nuevo: se reactiva el que creó el lote deshecho (no choca con el nombre)
 create temp table _l26 on commit drop as select pg_temp.js(pg_temp.lote('contador', jsonb_build_array(
-  pg_temp.it(2, 'L2', 'nuevo', null, 6, null, '{"nombre":"Nuevo de prueba 227","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}'),
+  pg_temp.it(2, 'L2', 'nuevo', null, 6, null, '{"nombre":"Nuevo de prueba 229","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}'),
   pg_temp.it(2, 'L1', 'producto', 'K', 1)), gen_random_uuid())) v;
 create temp table _g2 on commit drop as select l.* from public.inv_lote l where l.id = (select (v ->> 'id')::uuid from _l26);
 select pg_temp.ok('l26 re-aceptar después de deshacer: el artículo creado se reactiva (mismo id), no se crea otro',
   (select v ->> 'resultado' = 'aceptado' and (v ->> 'reactivados')::int = 1 and (v ->> 'creados')::int = 0 from _l26)
-  and (select count(*) from public.inv_productos p where p.nombre = 'Nuevo de prueba 227') = 1
-  and (select p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 227'), (select v::text from _l26));
+  and (select count(*) from public.inv_productos p where p.nombre = 'Nuevo de prueba 229') = 1
+  and (select p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 229'), (select v::text from _l26));
 select pg_temp.ok('l27 un artículo nuevo con el nombre de uno inactivo que NO creó un lote: choca como siempre (22023)',
   pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'L3', 'nuevo', null, 1, null,
-    '{"nombre":"Artículo de prueba 227 Z","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}')), gen_random_uuid())
+    '{"nombre":"Artículo de prueba 229 Z","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}')), gen_random_uuid())
   like 'ERR 22023%Ya hay un producto%');
 -- después del lote 2, alguien asocia OTRA línea (L3) al artículo reactivado: al deshacer, ese artículo queda activo (I14)
-select pg_temp.dueno(format('select public.inv_linea_resolver(%L, %L, %L, %L, %L, %L, %L, %L, %L, null)::text', 'prueba-227a',
-  pg_temp.ced(2), 'L3', '2300000000000', 'Renglón de prueba 227', 'Unid', 'producto', (select id from public.inv_productos where nombre = 'Nuevo de prueba 227'), 1));
+select pg_temp.dueno(format('select public.inv_linea_resolver(%L, %L, %L, %L, %L, %L, %L, %L, %L, null)::text', 'prueba-229a',
+  pg_temp.ced(2), 'L3', '2300000000000', 'Renglón de prueba 229', 'Unid', 'producto', (select id from public.inv_productos where nombre = 'Nuevo de prueba 229'), 1));
 create temp table _d2 on commit drop as select pg_temp.js(pg_temp.deshacer((select id from _g2), 'contador')) v;
 select pg_temp.ok('l28 deshacer (contador): el artículo reactivado queda activo porque otra asociación apunta a él',
   (select v ->> 'resultado' = 'deshecho' and (v ->> 'deshechas')::int = 2 and (v ->> 'desactivados')::int = 0
           and v -> 'quedan_activos' -> 0 ->> 'motivo' = 'tiene_asociaciones' from _d2)
-  and (select p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 227') and pg_temp.vigente_a_inactivo() = 0,
+  and (select p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 229') and pg_temp.vigente_a_inactivo() = 0,
   (select v::text from _d2));
 -- I14: si la regla anterior apunta a un artículo que hoy está inactivo, esa línea no se devuelve
 create temp table _l29 on commit drop as select pg_temp.js(pg_temp.lote('manager', jsonb_build_array(pg_temp.it(1, 'OTRO', 'producto', 'K', 1)), gen_random_uuid())) v;
@@ -478,8 +478,8 @@ create temp table _l30 on commit drop as select pg_temp.js(pg_temp.lote('owner',
 create temp table _m3 on commit drop as select m.id, m.estado, m.motivo_estado from public.inv_movimientos m
  where m.regla_id = (select (x ->> 'regla')::uuid from public.inv_lote l, jsonb_array_elements(l.items) x where l.id = (select (v ->> 'id')::uuid from _l30))
    and m.estado <> 'reemplazado';
-update public.inv_movimientos set estado = 'reemplazado', motivo_estado = 'prueba 227' where id in (select id from _m3);
-update public.inv_movimientos m set estado = 'vigente', motivo_estado = 'prueba 227: la línea cuenta por otra compra' where m.id = (select id from _m1)
+update public.inv_movimientos set estado = 'reemplazado', motivo_estado = 'prueba 229' where id in (select id from _m3);
+update public.inv_movimientos m set estado = 'vigente', motivo_estado = 'prueba 229: la línea cuenta por otra compra' where m.id = (select id from _m1)
    and not exists (select 1 from public.inv_movimientos o where o.origen_linea = m.origen_linea and o.estado <> 'reemplazado');
 select pg_temp.ok('l30 deshacer no devuelve una compra si su línea ya cuenta por otra (nunca dos): frena entero y no toca nada',
   (select v ->> 'resultado' = 'aceptado' from _l30)
@@ -492,15 +492,15 @@ update public.inv_movimientos set estado = 'reemplazado', motivo_estado = 'regla
 update public.inv_movimientos m set estado = x.estado, motivo_estado = x.motivo_estado from _m3 x where m.id = x.id;
 -- el candado de la llave (el del resolver) queda tomado por el lote
 do $l31$
-declare v jsonb; ok boolean; h bigint := hashtextextended('inv-regla:prueba-227a|' || pg_temp.ced(2) || '|' || pg_temp.llave('LK'), 208);
+declare v jsonb; ok boolean; h bigint := hashtextextended('inv-regla:prueba-229a|' || pg_temp.ced(2) || '|' || pg_temp.llave('LK'), 208);
 begin
   -- dentro de un bloque que se deshace (el lote no queda); el resultado se anota afuera
   begin
     v := pg_temp.js(pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'LK', 'producto', 'K', 1)), gen_random_uuid()));
     ok := v ->> 'resultado' = 'aceptado' and exists (select 1 from pg_locks l where l.pid = pg_backend_pid() and l.locktype = 'advisory' and l.granted
         and l.classid::bigint = ((h >> 32) & 4294967295) and l.objid::bigint = (h & 4294967295) and l.objsubid = 1);
-    raise exception using errcode = 'P0227';
-  exception when sqlstate 'P0227' then null;
+    raise exception using errcode = 'P0229';
+  exception when sqlstate 'P0229' then null;
   end;
   perform pg_temp.ok('l31 el lote toma el candado inv-regla: de cada llave (el mismo del resolver)', ok, v::text);
 end
@@ -516,16 +516,16 @@ select pg_temp.ok('f2 fusionar dos de otra unidad (ud → botella): rechazo (220
 select pg_temp.ok('f3 el manager no fusiona (42501)', pg_temp.reasignar('K', 'B', true, 'manager') like 'ERR 42501%');
 select pg_temp.ok('f4 el manager tampoco ve la vista previa (42501)', pg_temp.reasignar('K', 'B', false, 'manager') like 'ERR 42501%');
 create temp table _hf on commit drop as select pg_temp.h_reglas() r, pg_temp.h_cuentan() q,
-  (select string_agg(p.id || p.activo::text, ',' order by p.id) from public.inv_productos p where p.location_id = 'prueba-227a') p;
+  (select string_agg(p.id || p.activo::text, ',' order by p.id) from public.inv_productos p where p.location_id = 'prueba-229a') p;
 -- el PR 18 llena el gancho: acá se simula «tiene conteos vivos» para K
 create or replace function public._inv_freno_baja_articulo(p_producto uuid) returns text language sql stable
   set search_path = public, pg_temp
-  as $g$ select case when p_producto = (select id from _id227 where k = 'K') then 'tiene conteos o salidas vivas' end $g$;
+  as $g$ select case when p_producto = (select id from _id229 where k = 'K') then 'tiene conteos o salidas vivas' end $g$;
 select pg_temp.ok('f5 con el gancho lleno: la vista dice el freno', pg_temp.js(pg_temp.reasignar('K', 'B', false)) ->> 'freno' = 'tiene conteos o salidas vivas');
 select pg_temp.ok('f6 con el gancho lleno: fusionar frena (22023) con el motivo y no toca nada',
   pg_temp.reasignar('K', 'B', true) like 'ERR 22023%No se puede fusionar%tiene conteos o salidas vivas%'
   and (select r = pg_temp.h_reglas() and q = pg_temp.h_cuentan()
-              and p = (select string_agg(x.id || x.activo::text, ',' order by x.id) from public.inv_productos x where x.location_id = 'prueba-227a') from _hf),
+              and p = (select string_agg(x.id || x.activo::text, ',' order by x.id) from public.inv_productos x where x.location_id = 'prueba-229a') from _hf),
   pg_temp.reasignar('K', 'B', true));
 select pg_temp.ok('f7 el gancho mira el ORIGEN: B → K (K de destino) sigue', pg_temp.js(pg_temp.reasignar('B', 'K', false)) -> 'freno' = 'null'::jsonb);
 create or replace function public._inv_freno_baja_articulo(p_producto uuid) returns text language sql stable
@@ -536,13 +536,13 @@ select pg_temp.ok('f8 con el gancho en null: fusionar K → B funciona como la 2
   and not exists (select 1 from public.inv_linea_producto r where r.vigente and r.producto_id = pg_temp.id('K'))
   and pg_temp.vigente_a_inactivo() = 0, (select v::text from _f8));
 select pg_temp.ok('f9 y se deshace exacto con la función de la 224',
-  pg_temp.js(pg_temp.dueno(format('select public.inv_producto_reasignacion_deshacer(%L, %L)::text', (select (v ->> 'id')::uuid from _f8), 'prueba 227')))
+  pg_temp.js(pg_temp.dueno(format('select public.inv_producto_reasignacion_deshacer(%L, %L)::text', (select (v ->> 'id')::uuid from _f8), 'prueba 229')))
     ->> 'resultado' = 'deshecho'
   and (select r = pg_temp.h_reglas() and q = pg_temp.h_cuentan() from _hf));
 select pg_temp.ok('f10 inv_producto_reasignar sigue sin grant para anon',
   not has_function_privilege('anon', 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)', 'EXECUTE')
   and not has_function_privilege('authenticated', 'public._inv_freno_baja_articulo(uuid)', 'EXECUTE'));
-select pg_temp.ok('f11 ninguna función de la 227 escribe cash_movements',
+select pg_temp.ok('f11 ninguna función de la 229 escribe cash_movements',
   (select bool_and(p.prosrc !~* 'cash_movements') from pg_proc p
     where p.proname in ('inv_producto_editar', 'inv_lote_aceptar', 'inv_lote_deshacer', '_inv_freno_baja_articulo', 'inv_producto_reasignar')));
 select pg_temp.ok('f12 las funciones nuevas: security definer con search_path fijo; sin grant para anon',
@@ -555,16 +555,16 @@ select pg_temp.ok('f12 las funciones nuevas: security definer con search_path fi
 do $g90$
 begin
   begin
-    execute (select mig from _txt227);
+    execute (select mig from _txt229);
     perform pg_temp.ok('90 aplicar dos veces frena', false, 'corrió dos veces');
-  exception when others then perform pg_temp.ok('90 aplicar dos veces frena', sqlerrm like '227: alguna función de la 227 ya existe%', sqlerrm);
+  exception when others then perform pg_temp.ok('90 aplicar dos veces frena', sqlerrm like '229: alguna función de la 229 ya existe%', sqlerrm);
   end;
 end
 $g90$;
 create temp table _n91 on commit drop as select (select count(*) from public.inv_lote) l, (select count(*) from public.inv_producto_edicion) e;
 do $g91$
 begin
-  execute (select rb from _txt227);
+  execute (select rb from _txt229);
   perform pg_temp.ok('91 vuelta atrás: reasignar vuelve a la de la 228 (md5), sin funciones nuevas, y las bitácoras y la columna QUEDAN',
     (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure)
       = '35ffa74ae1e20e8d415d2586e39fe8c1'
@@ -578,7 +578,7 @@ end
 $g91$;
 do $g92$
 begin
-  execute (select mig from _txt227);
+  execute (select mig from _txt229);
   perform pg_temp.ok('92 reaplicar después de la vuelta atrás (las tablas ya estaban): sí, y las filas siguen',
     to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null and (select count(*) from public.inv_lote) = (select l from _n91));
 exception when others then perform pg_temp.ok('92 reaplicar después de la vuelta atrás', false, sqlerrm);
@@ -587,36 +587,36 @@ $g92$;
 do $g93$
 begin
   begin
-    execute (select rb from _txt227);
+    execute (select rb from _txt229);
     execute replace(pg_get_functiondef('public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure), 'v_conf  boolean := false;', 'v_conf  boolean := false; -- otra versión');
-    execute (select mig from _txt227);
+    execute (select mig from _txt229);
     perform pg_temp.ok('93 la guarda md5 frena si inv_producto_reasignar viva no es la de la 228', false, 'corrió igual');
   exception when others then
-    perform pg_temp.ok('93 la guarda md5 frena si inv_producto_reasignar viva no es la de la 228', sqlerrm like '227: public.inv_producto_reasignar no es la de la 228%', sqlerrm);
+    perform pg_temp.ok('93 la guarda md5 frena si inv_producto_reasignar viva no es la de la 228', sqlerrm like '229: public.inv_producto_reasignar no es la de la 228%', sqlerrm);
   end;
 end
 $g93$;
 do $g94$
 begin
   begin
-    execute (select rb from _txt227);
+    execute (select rb from _txt229);
     execute replace(pg_get_functiondef('public.inv_linea_resolver(text,text,text,text,text,text,text,uuid,numeric,text)'::regprocedure),
                     'v_sync  jsonb;', 'v_sync  jsonb; -- otra versión');
-    execute (select mig from _txt227);
+    execute (select mig from _txt229);
     perform pg_temp.ok('94 la guarda md5 frena si inv_linea_resolver viva es otra versión', false, 'corrió igual');
   exception when others then
-    perform pg_temp.ok('94 la guarda md5 frena si inv_linea_resolver viva es otra versión', sqlerrm like '227: public.inv_linea_resolver no es la de la 208%', sqlerrm);
+    perform pg_temp.ok('94 la guarda md5 frena si inv_linea_resolver viva es otra versión', sqlerrm like '229: public.inv_linea_resolver no es la de la 208%', sqlerrm);
   end;
 end
 $g94$;
 do $g95$
 begin
   begin
-    execute (select rb from _txt227);
-    execute (select rb from _txt227);
+    execute (select rb from _txt229);
+    execute (select rb from _txt229);
     perform pg_temp.ok('95 la vuelta atrás dos veces frena («no está»)', false, 'corrió');
   exception when others then
-    perform pg_temp.ok('95 la vuelta atrás dos veces frena («no está»)', sqlerrm like '227_rollback: la 227 no está%', sqlerrm);
+    perform pg_temp.ok('95 la vuelta atrás dos veces frena («no está»)', sqlerrm like '229_rollback: la 229 no está%', sqlerrm);
   end;
 end
 $g95$;
@@ -624,10 +624,10 @@ do $g96$
 begin
   begin
     execute replace(pg_get_functiondef('public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure), 'v_freno text;', 'v_freno text; -- otra');
-    execute (select rb from _txt227);
-    perform pg_temp.ok('96 la vuelta atrás frena si inv_producto_reasignar ya no es la de la 227', false, 'corrió');
+    execute (select rb from _txt229);
+    perform pg_temp.ok('96 la vuelta atrás frena si inv_producto_reasignar ya no es la de la 229', false, 'corrió');
   exception when others then
-    perform pg_temp.ok('96 la vuelta atrás frena si inv_producto_reasignar ya no es la de la 227', sqlerrm like '227_rollback: public.inv_producto_reasignar no es la de la 227%', sqlerrm);
+    perform pg_temp.ok('96 la vuelta atrás frena si inv_producto_reasignar ya no es la de la 229', sqlerrm like '229_rollback: public.inv_producto_reasignar no es la de la 229%', sqlerrm);
   end;
 end
 $g96$;
@@ -635,13 +635,13 @@ $g96$;
 do $g97$
 begin
   begin
-    execute (select rb from _txt227);
+    execute (select rb from _txt229);
     execute replace(pg_get_functiondef('public.inv_producto_crear(text,text,text,text,text,text,text,numeric,text)'::regprocedure),
                     'declare', 'declare -- otra versión');
-    execute (select mig from _txt227);
+    execute (select mig from _txt229);
     perform pg_temp.ok('97 la guarda md5 frena si inv_producto_crear de 9 argumentos es otra versión', false, 'corrió igual');
   exception when others then
-    perform pg_temp.ok('97 la guarda md5 frena si inv_producto_crear de 9 argumentos es otra versión', sqlerrm like '227: public.inv_producto_crear de 9 argumentos%', sqlerrm);
+    perform pg_temp.ok('97 la guarda md5 frena si inv_producto_crear de 9 argumentos es otra versión', sqlerrm like '229: public.inv_producto_crear de 9 argumentos%', sqlerrm);
   end;
 end
 $g97$;
@@ -649,32 +649,32 @@ $g97$;
 -- @@b2c@@
 do $g98a$
 begin
-  execute (select rb from _txt227);
-  -- otra versión de sincronizar (como la 226) que TOMA inv-sync: la 227 corre igual
+  execute (select rb from _txt229);
+  -- otra versión de sincronizar (como la 226) que TOMA inv-sync: la 229 corre igual
   execute replace(pg_get_functiondef('public.inv_compras_sincronizar(text)'::regprocedure), 'v_anu  int := 0;', 'v_anu  int := 0; -- otra versión');
-  execute (select mig from _txt227);
-  perform pg_temp.ok('98a sincronizar de otra versión que toma inv-sync: la 227 corre igual (no depende de su md5)',
+  execute (select mig from _txt229);
+  perform pg_temp.ok('98a sincronizar de otra versión que toma inv-sync: la 229 corre igual (no depende de su md5)',
                      to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null);
 exception when others then
-  perform pg_temp.ok('98a sincronizar de otra versión que toma inv-sync: la 227 corre igual (no depende de su md5)', false, sqlerrm);
+  perform pg_temp.ok('98a sincronizar de otra versión que toma inv-sync: la 229 corre igual (no depende de su md5)', false, sqlerrm);
 end
 $g98a$;
 do $g98b$
 begin
   begin
     if to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null then
-      execute (select rb from _txt227);
+      execute (select rb from _txt229);
     end if;
-    -- una sincronizar que ya NO toma inv-sync: la 227 frena
+    -- una sincronizar que ya NO toma inv-sync: la 229 frena
     execute replace(pg_get_functiondef('public.inv_compras_sincronizar(text)'::regprocedure), '''inv-sync:''', '''inv-sinc:''');
-    execute (select mig from _txt227);
-    perform pg_temp.ok('98b si sincronizar deja de tomar inv-sync:, la 227 frena', false, 'corrió igual');
+    execute (select mig from _txt229);
+    perform pg_temp.ok('98b si sincronizar deja de tomar inv-sync:, la 229 frena', false, 'corrió igual');
   exception when others then
-    perform pg_temp.ok('98b si sincronizar deja de tomar inv-sync:, la 227 frena', sqlerrm like '227: public.inv_compras_sincronizar ya no toma el candado inv-sync:%', sqlerrm);
+    perform pg_temp.ok('98b si sincronizar deja de tomar inv-sync:, la 229 frena', sqlerrm like '229: public.inv_compras_sincronizar ya no toma el candado inv-sync:%', sqlerrm);
   end;
 end
 $g98b$;
 
-select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 600) end as detalle from _r227 order by n;
-select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end from _r227;
+select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 600) end as detalle from _r229 order by n;
+select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end from _r229;
 rollback;

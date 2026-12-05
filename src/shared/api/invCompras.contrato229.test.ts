@@ -1,4 +1,4 @@
-// Mig 227 (ítem 42): la app llama solo funciones y parámetros que la 227 define y lee solo claves que devuelve; fusionar
+// Mig 229 (ítem 42): la app llama solo funciones y parámetros que la 229 define y lee solo claves que devuelve; fusionar
 // es la MISMA función de la 224 (cuerpo idéntico salvo el gancho de I17); ninguna escritura sobre Caja, Bandeja o FE; las
 // compras solo cambian de estado; los candados van en el orden del resolver. Lee los archivos del repo (sin base).
 import { describe, expect, it } from 'vitest'
@@ -6,11 +6,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const raiz = path.resolve(__dirname, '../../..')
-const crudo = fs.readFileSync(path.join(raiz, 'supabase/migrations/227_inv_catalogo_editar_lote.sql'), 'utf8')
+const crudo = fs.readFileSync(path.join(raiz, 'supabase/migrations/229_inv_catalogo_editar_lote.sql'), 'utf8')
 const sql = crudo.replace(/--.*$/gm, '')
-// la 227 va DESPUÉS de la 228 (#462): fusionar parte del cuerpo de inv_producto_reasignar que deja la 228
+// la 229 va DESPUÉS de la 228 (#462): fusionar parte del cuerpo de inv_producto_reasignar que deja la 228
 const m228 = fs.readFileSync(path.join(raiz, 'supabase/migrations/228_inv_menores_224_aviso_asociar.sql'), 'utf8')
-const rollback = fs.readFileSync(path.join(raiz, 'scripts/sql/227_rollback.sql'), 'utf8')
+const rollback = fs.readFileSync(path.join(raiz, 'scripts/sql/229_rollback.sql'), 'utf8')
 const api = fs.readFileSync(path.join(raiz, 'src/shared/api/invCompras.ts'), 'utf8')
 const logica = fs.readFileSync(path.join(raiz, 'src/shared/fe/catalogo.ts'), 'utf8')
 
@@ -25,8 +25,8 @@ const cuerpo = (fn: string, de = sql) => {
 }
 const fnParser = (nombre: string) => logica.slice(logica.indexOf(`export function ${nombre}(`), logica.indexOf('\n}\n', logica.indexOf(`export function ${nombre}(`)))
 
-describe('mig 227 — contrato app ↔ base', () => {
-  it('cada rpc de la 227 y cada parámetro existen en la 227', () => {
+describe('mig 229 — contrato app ↔ base', () => {
+  it('cada rpc de la 229 y cada parámetro existen en la 229', () => {
     const llamadas = [...api.matchAll(/rpc\('(inv_producto_editar|inv_lote_\w+)', \{([^}]*)\}/g)]
     expect(llamadas.map(l => l[1]).sort()).toEqual(['inv_lote_aceptar', 'inv_lote_deshacer', 'inv_producto_editar'])
     for (const [, fn, args] of llamadas) {
@@ -42,7 +42,7 @@ describe('mig 227 — contrato app ↔ base', () => {
     expect(cuerpo('inv_producto_reasignar')).toContain("'freno', v_freno")
     expect(fnParser('frenoDeVista')).toContain('r.freno')
   })
-  it('lo editable que se lee existe en inv_productos (208) o en la 227', () => {
+  it('lo editable que se lee existe en inv_productos (208) o en la 229', () => {
     const sel = /from\('inv_productos'\)\.select\('([^']+)'\)/.exec(api)
     expect(sel).not.toBeNull()
     const m208 = fs.readFileSync(path.join(raiz, 'supabase/migrations/208_compras_f3_lineas_costos.sql'), 'utf8')
@@ -52,11 +52,11 @@ describe('mig 227 — contrato app ↔ base', () => {
   })
 })
 
-describe('mig 227 — fusionar es la MISMA función de la 224/228 (§4.1 de SPEC-flujo-compras-stock)', () => {
+describe('mig 229 — fusionar es la MISMA función de la 224/228 (§4.1 de SPEC-flujo-compras-stock)', () => {
   it('el cuerpo de inv_producto_reasignar es el que deja la 228 más el gancho, y nada más', () => {
     const nuevo = cuerpo('inv_producto_reasignar', crudo)
-      .replace("  v_freno text;      -- 227 (I17): motivo del freno de baja del origen, o null\n", '')
-      .replace(/ {2}-- 227 \(I17, gancho\)[^\n]*\n {2}v_freno := public\._inv_freno_baja_articulo\(p_origen\);\n/, '')
+      .replace("  v_freno text;      -- 229 (I17): motivo del freno de baja del origen, o null\n", '')
+      .replace(/ {2}-- 229 \(I17, gancho\)[^\n]*\n {2}v_freno := public\._inv_freno_baja_articulo\(p_origen\);\n/, '')
       .replace(", 'freno', v_freno);", ');')
       .replace(/ {2}if v_freno is not null then\n[^\n]*\n {2}end if;\n/, '')
     expect(nuevo).toBe(cuerpo('inv_producto_reasignar', m228))
@@ -72,7 +72,7 @@ describe('mig 227 — fusionar es la MISMA función de la 224/228 (§4.1 de SPEC
   })
 })
 
-describe('mig 227 — guardas de escritura', () => {
+describe('mig 229 — guardas de escritura', () => {
   it('no escribe Caja, Bandeja ni FE (I5) ni inserta o borra compras', () => {
     for (const t of ['cash_movements', 'documents', 'fe_comprobantes', 'fe_lineas', 'inv_foto_lineas', 'suppliers', 'supplier_credits'])
       expect(sql, t).not.toMatch(new RegExp(`(insert\\s+into|update|delete\\s+from)\\s+public\\.${t}\\b`, 'i'))
@@ -117,7 +117,7 @@ describe('mig 227 — guardas de escritura', () => {
   it('la guarda mide las dos inv_producto_crear (6 y 9 argumentos), reasignar y el resolver; sincronizar, solo por su candado', () => {
     for (const h of ['35ffa74ae1e20e8d415d2586e39fe8c1', '1f4730478c63670d7fa1d198bd76d255',
                      '7ccee39ebe3bf25e84ee75a9ce52d8d8', '86053293231e9e7440d7ebf311ed4565']) expect(sql, h).toContain(`'${h}'`)
-    // la 226 (#459) reemplaza inv_compras_sincronizar: su md5 no se exige (orden 225 → 226 → 228 → 227)
+    // la 226 (#459) reemplaza inv_compras_sincronizar: su md5 no se exige (orden 225 → 226 → 228 → 229)
     expect(sql).not.toContain('529f1a3083fe8b1e85f24e8eb576bb4b')
     expect(sql).toContain("position('hashtextextended(''inv-sync:''' in p.prosrc) > 0")
   })

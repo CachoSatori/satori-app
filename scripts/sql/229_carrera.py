@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Carrera de la mig 227 (ítem 42) con sesiones de verdad: el lote y su deshacer contra la fusión (inv_producto_reasignar de la
+Carrera de la mig 229 (ítem 42) con sesiones de verdad: el lote y su deshacer contra la fusión (inv_producto_reasignar de la
 228) y contra la 217 (pasar lo anterior a gasto y revertirlo). SOLO LOCAL: necesita tres conexiones a la vez y datos
 confirmados (la Management API de staging da una consulta por llamada).
 
-  PGHOST=… PGPORT=… PGUSER=… python3 scripts/sql/227_carrera.py <base-plantilla> [--mutar X | --mutar todas]
+  PGHOST=… PGPORT=… PGUSER=… python3 scripts/sql/229_carrera.py <base-plantilla> [--mutar X | --mutar todas]
 
-<base-plantilla>: Postgres 16 local CON la 224 y la 228 (#462) y SIN la 227 (`HASTA=224 … local_armar_base.sh <base>` + la
-228). Cada escenario copia la plantilla a `<plantilla>_c227` (createdb -T), aplica la 227 (rota con --mutar) y datos
+<base-plantilla>: Postgres 16 local CON la 224 y la 228 (#462) y SIN la 229 (`HASTA=224 … local_armar_base.sh <base>` + la
+228). Cada escenario copia la plantilla a `<plantilla>_c229` (createdb -T), aplica la 229 (rota con --mutar) y datos
 ficticios confirmados, y la tira al final. Nunca staging ni prod.
 
 Orden común (228, alineado con la 217): llave «inv-regla:» → «inv-sync:<local>» → filas de artículos. En cada escenario T3
@@ -25,12 +25,12 @@ import os, subprocess, sys, time
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-MIG = (RAIZ / 'supabase/migrations/227_inv_catalogo_editar_lote.sql').read_text()
-OWNER = '00000000-0000-4000-8227-0000000000c9'
-LOC = 'prueba-227c'
-O = '00000000-0000-4000-8227-0000000000a1'   # id menor
-D = '00000000-0000-4000-8227-0000000000a2'
-XA = '00000000-0000-4000-8227-0000000000a3'
+MIG = (RAIZ / 'supabase/migrations/229_inv_catalogo_editar_lote.sql').read_text()
+OWNER = '00000000-0000-4000-8229-0000000000c9'
+LOC = 'prueba-229c'
+O = '00000000-0000-4000-8229-0000000000a1'   # id menor
+D = '00000000-0000-4000-8229-0000000000a2'
+XA = '00000000-0000-4000-8229-0000000000a3'
 JWT = f"select set_config('request.jwt.claims', '{{\"sub\":\"{OWNER}\",\"role\":\"authenticated\"}}', false);"
 
 MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
@@ -46,21 +46,21 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                                  {'S2', 'S4'}),
 }
 
-E1 = '310100022791'   # emisor de la regla vieja de O
-E2 = '310100022792'   # emisor de las líneas del lote
-E3 = '310100022793'   # emisor de gasto de la 217 (S3: su regla va a Q)
-Q = '00000000-0000-4000-8227-0000000000a4'
+E1 = '310100022991'   # emisor de la regla vieja de O
+E2 = '310100022992'   # emisor de las líneas del lote
+E3 = '310100022993'   # emisor de gasto de la 217 (S3: su regla va a Q)
+Q = '00000000-0000-4000-8229-0000000000a4'
 
 DATOS = f"""
-insert into public.locations (id, name, is_active) values ('{LOC}', 'Local de prueba 227c', false) on conflict (id) do nothing;
-insert into auth.users (id, raw_user_meta_data) values ('{OWNER}', '{{"full_name":"Ficticio 227c"}}');
+insert into public.locations (id, name, is_active) values ('{LOC}', 'Local de prueba 229c', false) on conflict (id) do nothing;
+insert into auth.users (id, raw_user_meta_data) values ('{OWNER}', '{{"full_name":"Ficticio 229c"}}');
 update public.profiles set role = 'owner', is_active = true where id = '{OWNER}';
 update public.fe_ajustes set corte_historico = now() - interval '60 days';
 insert into public.inv_productos (id, location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol) values
-  ('{O}', '{LOC}', 'Artículo de prueba 227c O', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
-  ('{D}', '{LOC}', 'Artículo de prueba 227c D', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
-  ('{XA}', '{LOC}', 'Artículo de prueba 227c X', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
-  ('{Q}', '{LOC}', 'Artículo de prueba 227c Q', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner');
+  ('{O}', '{LOC}', 'Artículo de prueba 229c O', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
+  ('{D}', '{LOC}', 'Artículo de prueba 229c D', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
+  ('{XA}', '{LOC}', 'Artículo de prueba 229c X', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
+  ('{Q}', '{LOC}', 'Artículo de prueba 229c Q', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner');
 do $d$
 declare i uuid; n int := 0; c text;
 begin
@@ -68,13 +68,13 @@ begin
     n := n + 1;
     insert into public.fe_comprobantes (location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, emisor_nombre,
       moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante, xml_path, xml_sha256, estado_parseo, fuente, recibido_en)
-    values ('{LOC}', '506051226310100022790' || lpad(n::text, 20, '0') || '100000227', 'factura', '4.4', lpad(n::text, 20, '0'),
-      now() - interval '2 days', case c when 'OLD' then '{E1}' when 'GQ' then '{E3}' else '{E2}' end, 'Proveedor de prueba 227c', 'CRC', 1,
-      100, 0, 100, 'c227/' || n || '.xml', md5('c227' || n) || md5('c227b' || n), 'ok', 'prueba-227c', now() - interval '2 days')
+    values ('{LOC}', '506051226310100022990' || lpad(n::text, 20, '0') || '100000229', 'factura', '4.4', lpad(n::text, 20, '0'),
+      now() - interval '2 days', case c when 'OLD' then '{E1}' when 'GQ' then '{E3}' else '{E2}' end, 'Proveedor de prueba 229c', 'CRC', 1,
+      100, 0, 100, 'c229/' || n || '.xml', md5('c229' || n) || md5('c229b' || n), 'ok', 'prueba-229c', now() - interval '2 days')
     returning id into i;
     insert into public.fe_lineas (comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, unidad_comercial,
       precio_unitario, monto_total, subtotal, impuesto_neto, total_linea)
-    values (i, 1, '2300000000000', c, 'Renglón de prueba 227c', 1, 'Unid', null, 100, 100, 100, 0, 100);
+    values (i, 1, '2300000000000', c, 'Renglón de prueba 229c', 1, 'Unid', null, 100, 100, 100, 0, 100);
   end loop;
 end $d$;
 insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor, creado_por, creado_rol)
@@ -84,7 +84,7 @@ values ('{LOC}', '{E1}', public._inv_llave('OLD', '2300000000000', 'x', 'unid'),
 
 
 def item(cod: str, destino: str, prod: str | None = None, nuevo: str | None = None) -> str:
-    base = (f'"linea":1,"proveedor":"{E2}","codigo":"{cod}","cabys":"2300000000000","detalle":"Renglón de prueba 227c",'
+    base = (f'"linea":1,"proveedor":"{E2}","codigo":"{cod}","cabys":"2300000000000","detalle":"Renglón de prueba 229c",'
             f'"unidad":"Unid","destino":"{destino}","factor":1')
     if prod:
         base += f',"producto_id":"{prod}"'
@@ -113,21 +113,21 @@ def unico(base: str, sql: str) -> str:
 # escenario → (preparación confirmada → (sql de B, sql de A), qué tiene que decir A, qué tiene que decir B)
 def preparar(base: str, esc: str) -> tuple[str, str, str, str]:
     if esc == 'S1':
-        return (f"select public.inv_producto_reasignar('{O}', '{D}', true, 'prueba 227c', null) ->> 'resultado';",
+        return (f"select public.inv_producto_reasignar('{O}', '{D}', true, 'prueba 229c', null) ->> 'resultado';",
                 f"select public.inv_lote_aceptar('{LOC}', '[{item('X', 'producto', D)},{item('Y', 'producto', O)}]'::jsonb, gen_random_uuid()) ->> 'resultado';",
                 'aceptado', 'reasignado')
     if esc in ('S2', 'S4'):
-        lote = unico(base, f"select public.inv_lote_aceptar('{LOC}', '[{item('N', 'nuevo', nuevo='Nuevo de prueba 227c')}]'::jsonb, gen_random_uuid()) ->> 'id';")
-        n = psql(base, "select id from public.inv_productos where nombre = 'Nuevo de prueba 227c';").stdout.strip()
-        a = f"select public.inv_lote_deshacer('{lote}', 'prueba 227c') ->> 'resultado';"
+        lote = unico(base, f"select public.inv_lote_aceptar('{LOC}', '[{item('N', 'nuevo', nuevo='Nuevo de prueba 229c')}]'::jsonb, gen_random_uuid()) ->> 'id';")
+        n = psql(base, "select id from public.inv_productos where nombre = 'Nuevo de prueba 229c';").stdout.strip()
+        a = f"select public.inv_lote_deshacer('{lote}', 'prueba 229c') ->> 'resultado';"
         if esc == 'S2':
-            return (f"select public.inv_producto_reasignar('{XA}', '{n}', true, 'prueba 227c', null) ->> 'resultado';", a, 'deshecho', 'reasignado')
-        dec = unico(base, f"select public.fe_emisor_gasto_confirmar('{LOC}', '{E2}', 'servicios', 'prueba 227c') ->> 'id';")
+            return (f"select public.inv_producto_reasignar('{XA}', '{n}', true, 'prueba 229c', null) ->> 'resultado';", a, 'deshecho', 'reasignado')
+        dec = unico(base, f"select public.fe_emisor_gasto_confirmar('{LOC}', '{E2}', 'servicios', 'prueba 229c') ->> 'id';")
         return (f"select public.fe_emisor_gasto_pasar_anterior('{dec}', true) ->> 'resultado';", a, 'deshecho', 'pasado')
     # S3: la 217 pasó lo anterior de E3 (Q quedó inactivo); B lo revierte mientras A manda un lote hacia Q
-    dec = unico(base, f"select public.fe_emisor_gasto_confirmar('{LOC}', '{E3}', 'servicios', 'prueba 227c') ->> 'id';")
+    dec = unico(base, f"select public.fe_emisor_gasto_confirmar('{LOC}', '{E3}', 'servicios', 'prueba 229c') ->> 'id';")
     pase = unico(base, f"select public.fe_emisor_gasto_pasar_anterior('{dec}', true) ->> 'pase';")
-    return (f"select public.fe_emisor_gasto_pase_deshacer('{pase}', 'prueba 227c') ->> 'resultado';",
+    return (f"select public.fe_emisor_gasto_pase_deshacer('{pase}', 'prueba 229c') ->> 'resultado';",
             f"select public.inv_lote_aceptar('{LOC}', '[{item('X', 'producto', Q)}]'::jsonb, gen_random_uuid()) ->> 'resultado';",
             'producto activo', 'deshecho')
 
@@ -141,7 +141,7 @@ def correr(plantilla: str, mutar: str | None) -> dict[str, tuple[bool, str]]:
         for viejo, nuevo in MUTACIONES[mutar][0]:
             assert mig.count(viejo) == 1, (mutar, mig.count(viejo), viejo[:80])
             mig = mig.replace(viejo, nuevo)
-    base = f'{plantilla}_c227'
+    base = f'{plantilla}_c229'
     res: dict[str, tuple[bool, str]] = {}
     for esc in ESCENARIOS:
         subprocess.run(['dropdb', '--if-exists', base], capture_output=True)
@@ -179,7 +179,7 @@ if __name__ == '__main__':
         sys.exit(__doc__)
     plantilla = a[0]
     if any(x in os.environ.get('PGHOST', '') + plantilla for x in ('yiczgdti', 'hwiatgic', 'supabase')):
-        sys.exit('227_carrera: solo local')
+        sys.exit('229_carrera: solo local')
     mutar = a[a.index('--mutar') + 1] if '--mutar' in a else None
     if mutar is None:
         r = correr(plantilla, None)

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Mig 227 (ítem 42): «Aceptar las N sugeridas» en UNA llamada (inv_lote_aceptar) y su «Deshacer» de un toque. Datos ficticios.
+// Mig 229 (ítem 42): «Aceptar las N sugeridas» en UNA llamada (inv_lote_aceptar) y su «Deshacer» de un toque. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Factura } from '../../shared/fe/porFactura'
@@ -61,7 +61,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.clearAllMocks())
 
-describe('InvPorFactura · lote con deshacer (mig 227)', () => {
+describe('InvPorFactura · lote con deshacer (mig 229)', () => {
   it('«Aceptar las N sugeridas» va en UNA llamada con lo visible (no en fila) y deja «Deshacer el lote»', async () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
@@ -117,7 +117,7 @@ describe('InvPorFactura · lote con deshacer (mig 227)', () => {
     expect(ops[0]).toBe(ops[1])
   })
 
-  it('sin la 227 en la base: vuelve a aceptar en fila, como antes, sin «Deshacer»', async () => {
+  it('sin la 229 en la base: vuelve a aceptar en fila, como antes, sin «Deshacer»', async () => {
     api.aceptarLote.mockResolvedValueOnce({ ok: false, error: 'inv_lote_aceptar no está en esta base' })
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])

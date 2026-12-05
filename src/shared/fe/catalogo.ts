@@ -1,4 +1,4 @@
-// ── Mig 227 (ítem 42): editar un artículo, fusionar (gancho I17) y aceptar en lote con deshacer ─────────────────────
+// ── Mig 229 (ítem 42): editar un artículo, fusionar (gancho I17) y aceptar en lote con deshacer ─────────────────────
 //
 // Lógica pura de las pantallas (sin red). La base valida igual rol, local, nombre único y cada línea del lote
 // (inv_producto_editar, inv_producto_reasignar, inv_lote_aceptar, inv_lote_deshacer).

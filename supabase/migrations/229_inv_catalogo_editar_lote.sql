@@ -1,5 +1,5 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 227 · Catálogo: editar, fusionar (gancho I17) y aceptar en lote con deshacer (ítem 42) ║
+-- ║ 229 · Catálogo: editar, fusionar (gancho I17) y aceptar en lote con deshacer (ítem 42) ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- Ítem 42 (B1 de G-019; P0 punto 7 «edición del catálogo»; SPEC-flujo-compras-stock §2.7 I14/I17, §3.3, §4.1). Tres cosas:
@@ -15,7 +15,7 @@
 --     devuelve el motivo del freno o null. HOY devuelve siempre null (no hay conteos ni salidas: PR 14 y 18); el PR 18 lo
 --     reemplaza con guarda md5. inv_producto_reasignar se reemplaza (guarda md5 del cuerpo que deja la 228) con el MISMO cuerpo y tres
 --     agregados: llama al gancho, la vista devuelve «freno» y aplicar frena (22023) si hay motivo. Con el gancho en null
---     el comportamiento es idéntico (contrato de igualdad: las baterías de la 224 y de la 228 corren igual con la 227 encima).
+--     el comportamiento es idéntico (contrato de igualdad: las baterías de la 224 y de la 228 corren igual con la 229 encima).
 -- (c) ACEPTAR EN LOTE las sugerencias de «Por factura» en UNA transacción, con UN «Deshacer»:
 --     · inv_lote_aceptar(local, items, op): por cada línea hace lo mismo que inv_linea_resolver (mismas validaciones, mismo
 --       candado inv-regla:<local>|<proveedor>|<llave>, la regla vigente anterior queda reemplazada en cualquiera de las dos
@@ -33,7 +33,7 @@
 --     Quién: los mismos de inv_linea_resolver (owner, contador y el manager de ese local: asociar una línea pendiente es
 --     completar un vacío, D6-bis). Deshacer: owner y contador cualquier lote de su local; el manager solo los suyos.
 -- Candados en el orden común que fija la 228 (#462, alineado con la 217): llaves de regla «inv-regla:» (ordenadas) →
--- «inv-sync:<local>» → filas de artículos (ordenadas por id). LA 227 VA DESPUÉS DE LA 228 (guarda md5 de reasignar).
+-- «inv-sync:<local>» → filas de artículos (ordenadas por id). LA 229 VA DESPUÉS DE LA 228 (guarda md5 de reasignar).
 -- Toda escritura por RPC security definer con search_path fijo, rol y local; las tablas nuevas sin grant de escritura.
 -- No toca: inv_linea_resolver, inv_compras_sincronizar, inv_producto_crear, inv_producto_activo,
 -- inv_producto_reasignacion_deshacer, la guarda ×3, cash_movements (ninguna función de acá lo escribe), fe_*, P&L, Edge,
@@ -41,14 +41,14 @@
 -- Guarda (R13): si falta la 208/218/222/224, si los cuerpos vivos de inv_producto_reasignar (el que deja la 228: 35ffa74a…),
 -- inv_linea_resolver (208: 1f473047…; se replica su lógica y su candado) o
 -- inv_producto_crear (222: la de 6, 7ccee39e…, que se llama, y la de 9, 86053293…, en la que delega) no son los esperados,
--- o si alguna función de la 227 ya existe, se para. inv_compras_sincronizar NO se mide por md5 (la 226, #459, la reemplaza;
--- orden de merge previsto 225 → 226 → 228 → 227): se exige que exista con su firma (text) y que su cuerpo vivo tome el
--- candado «inv-sync:» (chequeo estructural, como la 228), porque el orden de candados de la 227 se apoya en ese candado.
+-- o si alguna función de la 229 ya existe, se para. inv_compras_sincronizar NO se mide por md5 (la 226, #459, la reemplaza;
+-- orden de merge previsto 225 → 226 → 228 → 229): se exige que exista con su firma (text) y que su cuerpo vivo tome el
+-- candado «inv-sync:» (chequeo estructural, como la 228), porque el orden de candados de la 229 se apoya en ese candado.
 -- Las tablas se crean «si no existen»: la vuelta atrás NO borra las decisiones de las personas (§3.3 regla 2).
--- Vuelta atrás: scripts/sql/227_rollback.sql. Pruebas: scripts/sql/227_pruebas.py (batería, mutaciones, contrato y P2).
+-- Vuelta atrás: scripts/sql/229_rollback.sql. Pruebas: scripts/sql/229_pruebas.py (batería, mutaciones, contrato y P2).
 
 -- ── 0. Guarda ────────────────────────────────────────────────────────────────────────────────────────────────
-do $guarda227$
+do $guarda229$
 declare
   v_md5 text;
 begin
@@ -57,27 +57,27 @@ begin
      or to_regprocedure('public.inv_compras_sincronizar(text)') is null
      or to_regprocedure('public.inv_producto_crear(text,text,text,text,text,text)') is null
      or to_regprocedure('public._fe_rol_compras()') is null or to_regprocedure('public._fe_puede_local(text)') is null then
-    raise exception '227: falta la 208/218/224 (inv_producto_reasignar / inv_compras_sincronizar / inv_producto_crear): se para sin tocar nada';
+    raise exception '229: falta la 208/218/224 (inv_producto_reasignar / inv_compras_sincronizar / inv_producto_crear): se para sin tocar nada';
   end if;
   if (select count(*) from information_schema.columns
        where table_schema = 'public' and table_name = 'inv_productos' and column_name in ('unidad_base', 'contenido_base')) <> 2 then
-    raise exception '227: falta la 222 (inv_productos.unidad_base / contenido_base): se para sin tocar nada';
+    raise exception '229: falta la 222 (inv_productos.unidad_base / contenido_base): se para sin tocar nada';
   end if;
   if to_regprocedure('public._inv_freno_baja_articulo(uuid)') is not null
      or to_regprocedure('public.inv_producto_editar(uuid,text,text,text,boolean,text)') is not null
      or to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null
      or to_regprocedure('public.inv_lote_deshacer(uuid,text)') is not null then
-    raise exception '227: alguna función de la 227 ya existe (¿corrió dos veces?): se para sin tocar nada';
+    raise exception '229: alguna función de la 229 ya existe (¿corrió dos veces?): se para sin tocar nada';
   end if;
   select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
     from pg_proc p where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure;
   if v_md5 is distinct from '35ffa74ae1e20e8d415d2586e39fe8c1' then
-    raise exception '227: public.inv_producto_reasignar no es la de la 228 (md5 distinto; la 227 va DESPUÉS de la 228, #462): se para sin tocar nada';
+    raise exception '229: public.inv_producto_reasignar no es la de la 228 (md5 distinto; la 229 va DESPUÉS de la 228, #462): se para sin tocar nada';
   end if;
   select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'inv_linea_resolver';
   if v_md5 is distinct from '1f4730478c63670d7fa1d198bd76d255' then
-    raise exception '227: public.inv_linea_resolver no es la de la 208 (md5 distinto; su lógica y su candado se replican): se para sin tocar nada';
+    raise exception '229: public.inv_linea_resolver no es la de la 208 (md5 distinto; su lógica y su candado se replican): se para sin tocar nada';
   end if;
   -- estructural (no md5: la 226 la reemplaza): una sola, con la firma (text), y su cuerpo toma «inv-sync:»
   if (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -86,21 +86,21 @@ begin
          and position('hashtextextended(''inv-sync:''' in p.prosrc) > 0) <> 1
      or (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
           where n.nspname = 'public' and p.proname = 'inv_compras_sincronizar') <> 1 then
-    raise exception '227: public.inv_compras_sincronizar ya no toma el candado inv-sync: (o cambió su firma): se para sin tocar nada';
+    raise exception '229: public.inv_compras_sincronizar ya no toma el candado inv-sync: (o cambió su firma): se para sin tocar nada';
   end if;
   select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
     from pg_proc p where p.oid = 'public.inv_producto_crear(text,text,text,text,text,text)'::regprocedure;
   if v_md5 is distinct from '7ccee39ebe3bf25e84ee75a9ce52d8d8' then
-    raise exception '227: public.inv_producto_crear no es la de la 222 (md5 distinto): se para sin tocar nada';
+    raise exception '229: public.inv_producto_crear no es la de la 222 (md5 distinto): se para sin tocar nada';
   end if;
   -- la de 6 delega en la de 9 (222, con contenido): también se mide (prod 4-dic: 86053293…)
   select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
     from pg_proc p where p.oid = to_regprocedure('public.inv_producto_crear(text,text,text,text,text,text,text,numeric,text)');
   if v_md5 is distinct from '86053293231e9e7440d7ebf311ed4565' then
-    raise exception '227: public.inv_producto_crear de 9 argumentos no es la de la 222 (md5 distinto): se para sin tocar nada';
+    raise exception '229: public.inv_producto_crear de 9 argumentos no es la de la 222 (md5 distinto): se para sin tocar nada';
   end if;
 end
-$guarda227$;
+$guarda229$;
 
 -- ── 1. Editar un artículo ────────────────────────────────────────────────────────────────────────────────────
 -- inventariable: si el artículo se cuenta en el inventario físico. Default true (como hoy: todo cuenta). Lo escribe SOLO
@@ -120,7 +120,7 @@ create table if not exists public.inv_producto_edicion (
 );
 create index if not exists inv_producto_edicion_producto_idx on public.inv_producto_edicion (producto_id, en desc);
 comment on table public.inv_producto_edicion is
-  'Mig 227 (ítem 42). Bitácora de «Editar artículo»: qué campos cambiaron (antes → después), nota, quién y cuándo. Solo inserta. La escribe SOLO inv_producto_editar.';
+  'Mig 229 (ítem 42). Bitácora de «Editar artículo»: qué campos cambiaron (antes → después), nota, quién y cuándo. Solo inserta. La escribe SOLO inv_producto_editar.';
 
 -- solo inserta (no se edita, no se borra, no se vacía)
 create or replace function public._inv_bitacora_solo_inserta()
@@ -247,7 +247,7 @@ as $function$
 $function$;
 revoke all on function public._inv_freno_baja_articulo(uuid) from public, anon, authenticated;
 
--- El MISMO cuerpo que deja la 228 (224 + freno 224-1 + orden 224-2) con tres agregados (227): v_freno, la llamada al gancho
+-- El MISMO cuerpo que deja la 228 (224 + freno 224-1 + orden 224-2) con tres agregados (229): v_freno, la llamada al gancho
 -- y el freno al aplicar.
 create or replace function public.inv_producto_reasignar(p_origen uuid, p_destino uuid, p_aplicar boolean, p_nota text,
                                                          p_confirmar_contenido boolean)
@@ -277,7 +277,7 @@ declare
   v_cd    jsonb;
   v_cdis  boolean;
   v_conf  boolean := false;
-  v_freno text;      -- 227 (I17): motivo del freno de baja del origen, o null
+  v_freno text;      -- 229 (I17): motivo del freno de baja del origen, o null
   v_sync  jsonb;
   v_n     int;
   v_ac    int;
@@ -342,7 +342,7 @@ begin
   if exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = p_origen and r.vigente) then
     raise exception 'Este artículo ya se pasó a otro: deshacé eso primero' using errcode = '22023';
   end if;
-  -- 227 (I17, gancho): ¿algo frena dar de baja el origen? Hoy nada (null); el PR 18 lo llena (conteos o salidas vivas)
+  -- 229 (I17, gancho): ¿algo frena dar de baja el origen? Hoy nada (null); el PR 18 lo llena (conteos o salidas vivas)
   v_freno := public._inv_freno_baja_articulo(p_origen);
   -- reglas vigentes, releídas (al aplicar, bajo candado)
   v_vie := array(select r.id from public.inv_linea_producto r where r.vigente and r.producto_id = p_origen order by r.id);
@@ -448,7 +448,7 @@ create table if not exists public.inv_lote (
 create unique index if not exists inv_lote_op_uq on public.inv_lote (op);
 create index if not exists inv_lote_local_idx on public.inv_lote (location_id, en desc);
 comment on table public.inv_lote is
-  'Mig 227 (ítem 42). «Aceptar las N sugeridas» de Por factura en una transacción: qué regla había antes de cada línea, la nueva, cómo estaban sus compras y los artículos creados. Solo inserta; lo único que cambia después es «deshecho» (una vez, con el resultado). La escriben SOLO inv_lote_aceptar e inv_lote_deshacer.';
+  'Mig 229 (ítem 42). «Aceptar las N sugeridas» de Por factura en una transacción: qué regla había antes de cada línea, la nueva, cómo estaban sus compras y los artículos creados. Solo inserta; lo único que cambia después es «deshecho» (una vez, con el resultado). La escriben SOLO inv_lote_aceptar e inv_lote_deshacer.';
 
 create or replace function public._inv_lote_inmutable()
 returns trigger
@@ -539,7 +539,7 @@ begin
     raise exception 'El lote tiene que traer de 1 a 200 líneas' using errcode = '22023';
   end if;
   -- reintento sin señal: el mismo op devuelve lo que ya se hizo
-  perform pg_advisory_xact_lock(hashtextextended('inv-lote:' || p_op::text, 227));
+  perform pg_advisory_xact_lock(hashtextextended('inv-lote:' || p_op::text, 229));
   select * into l from public.inv_lote x where x.op = p_op;
   if found then
     if l.location_id <> p_local or l.por is distinct from v_uid then

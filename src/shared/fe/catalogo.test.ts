@@ -1,4 +1,4 @@
-// Mig 227 (ítem 42): lógica pura de editar, fusionar (freno de I17) y aceptar en lote con deshacer. Datos ficticios.
+// Mig 229 (ítem 42): lógica pura de editar, fusionar (freno de I17) y aceptar en lote con deshacer. Datos ficticios.
 import { describe, expect, it } from 'vitest'
 import {
   armarLote, cambiosDeEdicion, frenoDeVista, nuevoOp, parsearDeshacer, parsearLote, puedeEditar, textoDeshacer, textoLote,

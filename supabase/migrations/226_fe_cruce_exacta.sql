@@ -113,10 +113,9 @@ as $function$
   gem as (
     select p0.a, p0.b
       from p0 join firma fa on fa.cid = p0.a join firma fb on fb.cid = p0.b and fb.firma = fa.firma
-     where not exists (select 1 from public.fe_referencias r join public.fe_comprobantes g on g.id = p0.b
-                        where r.comprobante_id = p0.a and (r.clave_ref = g.clave or r.consecutivo_ref = g.consecutivo))
-       and not exists (select 1 from public.fe_referencias r join public.fe_comprobantes g on g.id = p0.a
-                        where r.comprobante_id = p0.b and (r.clave_ref = g.clave or r.consecutivo_ref = g.consecutivo))
+     -- (ronda 2) UNA sola guarda para los dos sentidos: cualquiera de las dos que mencione a la otra
+     where not exists (select 1 from public.fe_referencias r join public.fe_comprobantes g on g.id in (p0.a, p0.b) and g.id <> r.comprobante_id
+                        where r.comprobante_id in (p0.a, p0.b) and (r.clave_ref = g.clave or r.consecutivo_ref = g.consecutivo))
   ),
   gn as (select a, count(*) as n from gem group by a)
   select x.id, ea.doc, ea.idx, y.id, eb.doc, eb.idx
@@ -398,11 +397,11 @@ begin
                          and g.b = p_a and g.doc_b = p_documento_a and g.idx_b = coalesce(p_indice_a, 0))) then
     raise exception 'Ya no son gemelas con su recepción exacta cada una: actualizá y decidí de a una' using errcode = '22023';
   end if;
+  -- Las dos o ninguna: cualquier rechazo de _fe_cruce_aplicar aborta la transacción entera. (Ronda 2: se sacó el chequeo
+  -- «las dos conciliadas», inalcanzable: una candidata del cruce ya está dentro del margen del proveedor contra el esperado
+  -- de _fe_notas, y _fe_cruce_aplicar usa ese mismo margen y ese mismo esperado; «montos distintos» no puede salir.)
   v_ra := public._fe_cruce_aplicar(p_a, 'elegir', p_documento_a, coalesce(p_indice_a, 0), null, 'exacta_lote');
   v_rb := public._fe_cruce_aplicar(p_b, 'elegir', p_documento_b, coalesce(p_indice_b, 0), null, 'exacta_lote');
-  if v_ra ->> 'estado' is distinct from 'conciliada' or v_rb ->> 'estado' is distinct from 'conciliada' then
-    raise exception 'Las gemelas no quedaron conciliadas las dos: no se guardó ninguna' using errcode = '22023';
-  end if;
   return jsonb_build_object('resultado', 'elegidas', 'a', v_ra, 'b', v_rb);
 end;
 $function$;

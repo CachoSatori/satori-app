@@ -47,10 +47,10 @@ salida de hoy (en la tabla, una exacta confirmada se sigue viendo «Conciliada �
 ## 2. Huellas (SHA de la rama: la cabeza del PR al firmar)
 | Qué | Valor |
 |---|---|
-| `226_fe_cruce_exacta.sql` (md5 del archivo) | `e40a69bbd719eee235e1d53b98172e5d` |
+| `226_fe_cruce_exacta.sql` (md5 del archivo, ronda 2) | `8bb20e01a593ddb55224914a1e03791e` |
 | `226_rollback.sql` (md5 del archivo) | `27079acf1940c9e7c0adc3dcf0b5a40c` |
 | Cuerpos vivos esperados (md5 sin espacios, PROD 5-dic, ledger 224) | resolver `990617c8…` (209) · sincronizar `529f1a30…` (218) · conciliación `1d361f8a…` (216) |
-| Cuerpos con la 226 | resolver `5ba72865…` · sincronizar `11af9493…` · `_fe_cruce_aplicar` `a3f937b0…` · `_fe_gemelas` `638e89be…` |
+| Cuerpos con la 226 | resolver `5ba72865…` · sincronizar `11af9493…` · `_fe_cruce_aplicar` `a3f937b0…` · `_fe_gemelas` `4f0522c7…` · `fe_cruce_gemelas_confirmar` `a7234738…` (ronda 2) |
 
 ## 3. Lecturas previas en PROD (5-dic ~01:00 CR; ref `yiczgdti…`; solo SELECT, de a una; solo conteos)
 | Qué | Resultado |
@@ -66,16 +66,17 @@ salida de hoy (en la tabla, una exacta confirmada se sigue viendo «Conciliada �
 | Volumen (P2) | 1243 FE (264 desde el corte), 5957 líneas, 948 fotos, 4852 movimientos, 67 referencias, 1 local |
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=224` + preludios 207/211; ROLLBACK)
-- **Batería** `scripts/sql/226_pruebas.py --psql … --local`: **37/37**. Casos: C1 igualdad total del JSON antes/después ·
+- **Batería** `scripts/sql/226_pruebas.py --psql … --local`: **42/42** (ronda 2: +1f exacta con OTRA recepción → manual · +1h histórica → rechazo · +1l manager de otro local → 42501 · +5l gemelas solo del mismo local · +5r gemelas que se mencionan → no). Casos: C1 igualdad total del JSON antes/después ·
   C2 filas viejas `manual` · 1a–1e método (`exacta` en el toque, `ya_estaba`, `manual` en competencia, manager) · 2a/2c otro
   emisor (leído y por el proveedor del pago) → rechazo · 2b sin cédula → se puede · 3 otra moneda → rechazo · 4 esperado con
   NC por consecutivo · 5a/5t/5x/5y lista de gemelas (par sí; tres iguales, exacta compartida y exacta de una tercera, no) ·
   5s sola → rechazo · 5b par cruzado → rechazo · 5m otro local → 42501 · 5c «Cruzar las dos» → dos `exacta_lote` · 5d dos
   de tres → rechazo · 6a **318: antes 2 vigentes, con la 226 1** · 6b vuelve sola · P1–P5 permisos · I5 nadie escribe
   `cash_movements` · 90–93 guardas y vuelta atrás (las decisiones quedan, `manual` con la marca).
-- **Mutaciones** (`--mutar todas`): **16/16 muerden** + 1 informativa (`sin_lineas`: redundante con la 216, segunda llave).
+- **Mutaciones** (`--mutar todas`): **22/22 muerden** + 1 informativa (`sin_lineas`: redundante con la 216, segunda llave). Ronda 2 (verificador): `exacta_sin_documento` → 1f · `resolver_sin_local` → 1l · `gemelas_entre_locales` → 5l · `gemelas_otra_moneda` → 5a · `gemelas_con_referencia` → 5r · `resolver_sin_corte` → 1h.
+- **Ronda 2, código:** la guarda «sin referencia entre las dos» de `_fe_gemelas` era dos `not exists` (uno por sentido) que se cubrían entre sí (el par se arma en los dos órdenes): quitar uno no cambiaba nada. Ahora es UNA guarda para los dos sentidos (la mutación muerde). Se **sacó** el chequeo «las dos conciliadas» de `fe_cruce_gemelas_confirmar`: era inalcanzable (la candidata ya está dentro del margen del proveedor contra el esperado de `_fe_notas`, y `_fe_cruce_aplicar` usa ese mismo margen y esperado; «montos distintos» no puede salir). Las dos o ninguna lo sigue garantizando la transacción: cualquier rechazo de una aborta las dos (caso 5b).
 - **P2 local** (`--medir --local`, semilla ×3 de prod: 840 FE, 2800 fotos, 40 exactas, 12 pares de gemelas; mediana de 5):
-  conciliación 128 ms · toque exacta 128 ms · toque manual 176 ms · lista de gemelas 149 ms · «Cruzar las dos» 143 ms. Metas:
+  conciliación 116 ms · toque exacta 122 ms · toque manual 138 ms · lista de gemelas 134 ms · «Cruzar las dos» 140 ms (ronda 2). Metas:
   < 8 s y ≤ conciliación ×1,5 + 300 ms → **todas ✓**.
 - App: `cruce.test.ts` (gemelas, I10) y `InvCruceFe.render.test.tsx` (4 casos nuevos; mutar el filtro I10 o la exacta de la
   gemela → caen 2).
@@ -111,6 +112,7 @@ decisiones** (§3.3 regla 2): las `exacta` / `exacta_lote` pasan a `manual` con 
 que quedó reemplazada por una «exacta por confirmar» vuelve sola a contar en la próxima corrida (hoy en prod: 0 fotos).
 
 ## 8. Batería en STAGING (la corre el coordinador por el conector de Supabase; ref `hwiatgicyyqyezqwldia`)
+**SHA de la rama para armar los bloques: `@@SHA@@`** (ronda 2).
 Cada bloque termina en un `raise exception` con el resultado en JSON: la transacción nunca llega a commit. **De a UNA
 llamada por vez.** Se arman en el clon de la rama (no hace falta token):
 ```
@@ -126,7 +128,7 @@ python3 scripts/sql/226_pruebas.py --medir                           > /tmp/226_
    resolver / sincronizar / conciliación → `990617c8…` / `529f1a30…` / `1d361f8a…` (si no, se para: staging no es la base
    que espera la 226).
 1. `execute_sql` con el contenido de `/tmp/226_bateria.sql` → el error trae
-   `226-RESULTADO {"ok": 37, "total": 37, "fallan": []}`.
+   `226-RESULTADO {"ok": 42, "total": 42, "fallan": []}`.
 2. Cada mutación (un bloque por llamada) → `fallan` tiene que **incluir**: `sync_sin_exacta` → 6a · `sin_emisor` → 2a, 2c ·
    `gemela_sola` → 5s · `metodo_manual` → 1a, 1b, 1d (pueden caer más: es lo esperado).
 3. `/tmp/226_p2.sql` → el error trae `mediana_ms`: `conciliacion` < 3000; `toque_exacta`, `toque_manual`, `gemelas_lista` y
@@ -135,7 +137,23 @@ python3 scripts/sql/226_pruebas.py --medir                           > /tmp/226_
 Guardrails: no apliques la 226 en staging ni toques prod. Si el conector pide confirmar un drop/delete, NO reescribas el SQL
 (regla 14): pará y avisá. Si fallan casos, no reintentes: traé el JSON tal cual. Entrega: las salidas, hora CR y SHA.
 
-## 9. Decisiones propias (para revisar)
+## 9. DECISIÓN DEL DUEÑO: visible o detrás del interruptor
+La spec (SPEC-flujo-compras-stock §3.3 regla 4) pide que nada nuevo entre visible: interruptor solo-owner hasta la validación
+física. En las piezas 2 y 4 el dueño eligió «visible y valida en prod». **Este PR no agrega interruptor**: entra visible.
+Qué cambia en pantalla («Inventario → 🔗 Cruce de compras»; el cajero no ve esta pestaña):
+| Cambio | Owner | Contador | Manager (sus locales) |
+|---|---|---|---|
+| Toque «Es esta recepción» sobre una «≈ Calza exacta»: el aviso pasa a «Listo: quedó cruzada (exacta, con tu toque).» (antes «…a mano») | sí | sí | sí |
+| Bloque **«Pedido repetido: es igual a …»** con el botón **«Cruzar las dos»** (confirmación) en las dos tarjetas de gemelas | sí | sí | sí |
+| En esas tarjetas, la recepción exacta propia pierde «Es esta recepción» y dice «· va con «Cruzar las dos»» | sí | sí | sí |
+| «Es esta recepción» con foto de otro proveedor u otra moneda → mensaje de rechazo (antes se cruzaba) | sí | sí | sí |
+| «Elegir una recepción sin FE…» ya no lista fotos de otro proveedor ni de otra moneda | sí | sí | sí |
+| «🧮 Líneas y costos»: la compra de una foto con líneas deja de contar cuando su factura está «Calza exacta · falta confirmar» (hoy en prod: 0 fotos con líneas) | sí | sí | sí |
+Hoy en prod: 14 «exactas por confirmar» (verían el aviso nuevo al tocarlas) y **0 pares de gemelas** (el bloque no aparecería todavía).
+Opciones: (a) visible, como piezas 2 y 4, con validación física en prod · (b) detrás de un interruptor solo-owner (lo agrega
+otro commit de este PR). **Decide el dueño.**
+
+## 10. Decisiones propias (para revisar)
 1. **Número 226** (no 223) y orden 225 → 226 (arriba).
 2. **No se toca `fe_conciliacion`**: el método confirmado se guarda en `fe_cruces`; la tabla sigue diciendo «a mano» para una
    exacta confirmada (no cambia la forma de la salida; C-3 lo puede leer después).
@@ -145,7 +163,9 @@ Guardrails: no apliques la 226 en staging ni toques prod. Si el conector pide co
    (no la exacta) de una gemela sigue permitido. «Deshacer» sigue siendo de a una factura.
 6. La foto reemplazada por una «exacta por confirmar» usa el motivo de siempre (`fe_llego`), para volver por el mismo camino.
 
-## 10. Firma y bitácora
+## 11. Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | 2026-12-05 01:40 | Agente constructor | PR en borrador; batería local 37/37, 16 mutaciones, P2 local ✓; lecturas de prod §3 |
+| 2026-12-05 | Verificador independiente | LISTO en lo técnico (ronda 1); pide 6 casos más, revisar el chequeo «las dos conciliadas» y la decisión de visibilidad |
+| 2026-12-05 | Agente constructor | Ronda 2: 42/42, 22 mutaciones, P2 ✓; §9 para el dueño |

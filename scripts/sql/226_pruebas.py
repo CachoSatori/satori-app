@@ -38,6 +38,24 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'sin_cedula_del_pago': ([("                          where ep.activo and ep.supplier_id = (select m.supplier_id from public.cash_movements m where m.id = v_doc.linked_movement_id)\n",
                               "                          where false and ep.supplier_id = (select m.supplier_id from public.cash_movements m where m.id = v_doc.linked_movement_id)\n")],
                             {'2c'}),
+    # ── ronda 2 (verificador) ──
+    # (a) «exacta» sin mirar qué recepción se eligió
+    'exacta_sin_documento': ([("      if v_fx ->> 'estado' = 'exacta_por_confirmar' and v_fx ->> 'document_id' = p_document_id::text\n",
+                               "      if v_fx ->> 'estado' = 'exacta_por_confirmar'\n")], {'1f'}),
+    # (b) el resolver sin la guarda de local
+    'resolver_sin_local': ([("  if not public._fe_puede_local(v_el) or (v_el is null and v_rol = 'manager') then\n    raise exception 'Ese comprobante no es de tu local' using errcode = '42501';\n  end if;\n  if v_c.tipo not in",
+                             "  if false then\n    raise exception 'Ese comprobante no es de tu local' using errcode = '42501';\n  end if;\n  if v_c.tipo not in")], {'1l'}),
+    # (c) gemelas entre locales
+    'gemelas_entre_locales': ([(" and y.el is not distinct from x.el", "")], {'5l'}),
+    # (d) gemelas en otra moneda
+    'gemelas_otra_moneda': ([(" and y.mon = x.mon\n", "\n")], {'5a'}),
+    # (e) gemelas aunque una mencione a la otra
+    'gemelas_con_referencia': ([("     where not exists (select 1 from public.fe_referencias r join public.fe_comprobantes g on g.id in (p0.a, p0.b)",
+                                 "     where true or not exists (select 1 from public.fe_referencias r join public.fe_comprobantes g on g.id in (p0.a, p0.b)")],
+                               {'5r'}),
+    # (f) el resolver sin el freno del corte FE
+    'resolver_sin_corte': ([("  if coalesce(v_c.fecha_emision, v_c.recibido_en) < public.fe_corte_historico() then\n",
+                             "  if false then\n")], {'1h'}),
     # I10: sin la guarda de moneda
     'sin_moneda': ([("      raise exception 'Esa recepción está en otra moneda (%): no se une a esta factura (%)', v_mon_d, v_c.moneda using errcode = '22023';\n",
                      "      null;\n")], {'3'}),

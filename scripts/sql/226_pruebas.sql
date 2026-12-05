@@ -211,6 +211,25 @@ values ('prueba-226a', 'compra', pg_temp.id('p6'), 3, 2000, 'CRC', 1, pg_temp.d(
 insert into _id226 select 'm6', m.id from public.inv_movimientos m where m.origen_linea = 'foto:' || pg_temp.id('r6') || ':0:0';
 insert into public.inv_foto_lineas (location_id, document_id, indice, item, destino, producto_id, factor, cantidad, costo_unitario, movimiento_id, por, rol)
 select 'prueba-226a', pg_temp.id('r6'), 0, 0, 'producto', pg_temp.id('p6'), 1, 3, 2000, pg_temp.id('m6'), owner_id, 'owner' from _c226;
+-- ronda 2 · (a) exacta por confirmar con OTRA recepción posible (no exacta): elegir la otra es «manual»
+select pg_temp.fe('fa1', 50, 11, pg_temp.tt(30), 9000);
+select pg_temp.fe('fa1r', 51, 11, pg_temp.tt(11), 9050);
+select pg_temp.foto('ra1', 11, 9000, pg_temp.tt(30));
+select pg_temp.foto('ra1z', 11, 9040, pg_temp.tt(25));
+-- ronda 2 · (b) factura del local a sin foto (el manager del local b no la descarta)
+select pg_temp.fe('fl', 52, 12, pg_temp.tt(20), 4400);
+-- ronda 2 · (c) una tercera igual a ga/gb en el LOCAL B y (d) una en USD: no son gemelas de ga/gb
+select pg_temp.fe('gx', 53, 50, pg_temp.tt(22), 3000, 'G50', 2, 'prueba-226b');
+select pg_temp.fe('gy', 54, 50, pg_temp.tt(23), 3000, 'G50', 2, 'prueba-226a', 'factura', 'USD');
+-- ronda 2 · (e) iguales a 5 días con su exacta cada una, pero una MENCIONA a la otra (refacturación, no pedido fijo)
+select pg_temp.fe('ra', 55, 56, pg_temp.tt(20), 3500, 'R56', 2);
+select pg_temp.fe('rb', 56, 56, pg_temp.tt(25), 3500, 'R56', 2);
+insert into public.fe_referencias (comprobante_id, orden, tipo_doc, codigo, numero) values (pg_temp.id('rb'), 1, '01', '04', pg_temp.clave(55));
+select pg_temp.foto('pra', 56, 3500, pg_temp.tt(20));
+select pg_temp.foto('prb', 56, 3500, pg_temp.tt(25));
+-- ronda 2 · (f) factura histórica (antes del corte) con su foto
+select pg_temp.fe('h1', 57, 57, pg_temp.tt(-5), 2200);
+select pg_temp.foto('rh1', 57, 2200, pg_temp.tt(-5));
 -- C · una decisión a mano de ANTES de la 226 (fe_cruce_resolver de la 209): tiene que quedar «manual»
 select pg_temp.fe('fv', 40, 70, pg_temp.tt(20), 8000);
 select pg_temp.fe('fvr', 41, 70, pg_temp.tt(22), 8020);
@@ -285,6 +304,19 @@ select pg_temp.ok('1e después del toque el cruce la muestra conciliada con su r
   pg_temp.e('o2', 'f1') = 'conciliada' and pg_temp.cj('o2', 'f1') ->> 'document_id' = pg_temp.id('r1')::text
   and pg_temp.cj('o2', 'f1') ->> 'metodo' = 'manual', pg_temp.cj('o2', 'f1')::text);
 
+select pg_temp.elegir('t1f', 'fa1', 'ra1z');
+select pg_temp.ok('1f (ronda 2) en una «exacta por confirmar», elegir OTRA recepción (no la exacta) es «manual», no «exacta»',
+  pg_temp.e('o1', 'fa1') = 'exacta_por_confirmar' and pg_temp.dec('fa1') = 'manual/conciliada/ra1z',
+  pg_temp.e('o1', 'fa1') || ' ' || pg_temp.dec('fa1') || ' ' || coalesce(pg_temp.r('t1f'), ''));
+insert into _t226 select 't1h', pg_temp.ver(owner_id, format('select public.fe_cruce_resolver(%L, ''elegir'', %L, 0, null)::text',
+  pg_temp.id('h1'), pg_temp.id('rh1'))) from _c226;
+select pg_temp.ok('1h (ronda 2) una factura histórica (antes del corte FE) no se cruza a mano y no guarda nada',
+  pg_temp.r('t1h') like 'ERR 22023 Ese comprobante es histórico%' and pg_temp.dec('h1') = '-', pg_temp.r('t1h'));
+insert into _t226 select 't1l', pg_temp.ver(mgrb, format('select public.fe_cruce_resolver(%L, ''descartar'', null, 0, ''prueba 226: de otro local'')::text',
+  pg_temp.id('fl'))) from _c226;
+select pg_temp.ok('1l (ronda 2) el manager de OTRO local no decide sobre la factura (descartar: 42501) y no guarda nada',
+  pg_temp.r('t1l') like 'ERR 42501%' and pg_temp.dec('fl') = '-', pg_temp.r('t1l'));
+
 -- ═══ 2–3. I10: mismo emisor y misma moneda ═════════════════════════════════════════════════════════════════════════
 select pg_temp.elegir('t2x', 'f2', 'r2x');
 select pg_temp.ok('2a una recepción con la cédula de OTRO emisor se rechaza y no guarda nada',
@@ -327,6 +359,16 @@ select pg_temp.ok('5y gemelas cuya foto también es exacta de una tercera factur
                where p ->> 'a' in (pg_temp.id('ya')::text, pg_temp.id('yb')::text) or p ->> 'b' in (pg_temp.id('ya')::text, pg_temp.id('yb')::text))
   and pg_temp.e('o1', 'ya') = 'para_revisar' and pg_temp.e('o1', 'yb') = 'para_revisar',
   pg_temp.r('g_lista'));
+insert into _t226 select 'g_todos', pg_temp.ver(owner_id, 'select public.fe_cruce_gemelas(null)::text') from _c226;
+select pg_temp.ok('5l (ronda 2) con los dos locales a la vista, una tercera igual en OTRO local no rompe el par (gemelas solo del mismo local)',
+  exists (select 1 from jsonb_array_elements(pg_temp.rj('g_todos') -> 'pares') p
+           where (p ->> 'a', p ->> 'b') in ((pg_temp.id('ga')::text, pg_temp.id('gb')::text), (pg_temp.id('gb')::text, pg_temp.id('ga')::text)))
+  and jsonb_array_length(pg_temp.rj('g_todos') -> 'pares') = 2, pg_temp.r('g_todos'));
+select pg_temp.ok('5r (ronda 2) iguales con su exacta cada una pero que se mencionan (refacturación) no se proponen',
+  pg_temp.e('o1', 'ra') = 'para_revisar' and pg_temp.e('o1', 'rb') = 'para_revisar'
+  and not exists (select 1 from jsonb_array_elements(pg_temp.rj('g_lista') -> 'pares') p
+                   where p ->> 'a' in (pg_temp.id('ra')::text, pg_temp.id('rb')::text) or p ->> 'b' in (pg_temp.id('ra')::text, pg_temp.id('rb')::text)),
+  pg_temp.e('o1', 'ra') || '/' || pg_temp.e('o1', 'rb') || ' ' || pg_temp.r('g_lista'));
 select pg_temp.elegir('t5s', 'ga', 'pga');
 select pg_temp.elegir('t5s2', 'gb', 'pgb');
 select pg_temp.ok('5s la recepción exacta de una gemela, SOLA, se rechaza (nunca solas) y no guarda nada',

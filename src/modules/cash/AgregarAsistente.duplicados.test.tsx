@@ -18,12 +18,13 @@ const m = vi.hoisted(() => ({
   dupFoto: vi.fn(async (): Promise<unknown> => null),
   dupClave: vi.fn(async (): Promise<unknown> => null),
   parecida: vi.fn(async (): Promise<unknown> => null),
+  docPorMov: vi.fn(async (): Promise<unknown> => null),
 }))
 vi.mock('../../shared/api/cash', () => ({ createCashMovement: m.createSpy, upsertSupplier: vi.fn() }))
 vi.mock('../../shared/api/documents', async (orig) => {
   const actual = await orig<typeof import('../../shared/api/documents')>()
   return { ...actual, uploadImage: m.uploadSpy, extractImageDetalle: m.leer, createDocumentRow: m.createDocSpy,
-           sha256File: async () => 'sha-foto', findDuplicate: m.dupFoto, findDuplicateClave: m.dupClave, findFacturaParecida: m.parecida }
+           sha256File: async () => 'sha-foto', findDuplicate: m.dupFoto, findDuplicateClave: m.dupClave, findFacturaParecida: m.parecida, getDocByMovement: m.docPorMov }
 })
 vi.mock('../../shared/utils/imageNormalize', () => ({ normalizeInvoiceImage: async () => ({ blob: new Blob(['x']), filename: 'f.jpg' }) }))
 vi.mock('../../shared/api/finance', () => ({ getFinanceAccounts: vi.fn(async () => []) }))
@@ -141,7 +142,7 @@ describe('asistente «Agregar» — avisos después del pago (13-nov, verificaci
     fireEvent.click(confirmarBtn())
     await screen.findByText('Factura 3 de 3.')
     fireEvent.click(confirmarBtn())
-    const msg = (await avisoEnModal('Se registraron 3 de 3 facturas de la foto. Factura 1: El pago se registró, pero la factura no se enlazó: adjuntala en Revisión de inventario. No la subas a la Bandeja: se pagaría dos veces.')).slice(2)
+    const msg = (await avisoEnModal('Se registraron 3 de 3 facturas de la foto. Factura 1: El pago se registró, pero la factura no se enlazó: tocá «Reintentar enlace»; si sigue fallando, avisá al encargado. No la subas a la Bandeja: se pagaría dos veces.')).slice(2)
     expect(screen.getAllByRole('alert').filter(a => /El pago se registró/.test(a.textContent ?? ''))).toHaveLength(1)   // UN solo aviso
     expect(msg).not.toMatch(/sub[ií] la foto a la Bandeja/)
     expect(screen.queryByRole('button', { name: /Confirmar y registrar/ })).toBeNull()   // «listo»
@@ -153,9 +154,51 @@ describe('asistente «Agregar» — avisos después del pago (13-nov, verificaci
     abrirYSacarFoto()
     await waitFor(() => expect((screen.getByLabelText('Proveedor') as HTMLInputElement).value).toBe('Proveedor de prueba 2'))
     fireEvent.click(confirmarBtn())
-    await avisoEnModal('El pago se registró, pero la factura no se enlazó: adjuntala en Revisión de inventario. No la subas a la Bandeja: se pagaría dos veces.')
+    await avisoEnModal('El pago se registró, pero la factura no se enlazó: tocá «Reintentar enlace»; si sigue fallando, avisá al encargado. No la subas a la Bandeja: se pagaría dos veces.')
     expect(screen.queryByRole('button', { name: /Confirmar y registrar/ })).toBeNull()   // «listo»: no se puede pagar dos veces
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  // (ronda 2, hallazgo 217) El aviso ya no manda a Revisión de inventario (en pausa, sin acceso del cajero): «Reintentar enlace».
+  it('«Reintentar enlace» después del pago: enlaza la MISMA foto al MISMO movimiento, sin otro pago; el aviso se va', async () => {
+    m.createDocSpy.mockRejectedValueOnce(new Error('red'))
+    abrirYSacarFoto()
+    await waitFor(() => expect((screen.getByLabelText('Proveedor') as HTMLInputElement).value).toBe('Proveedor de prueba 2'))
+    fireEvent.click(confirmarBtn())
+    await avisoEnModal('El pago se registró, pero la factura no se enlazó: tocá «Reintentar enlace»; si sigue fallando, avisá al encargado. No la subas a la Bandeja: se pagaría dos veces.')
+    expect(document.body.textContent).not.toMatch(/Revisión de inventario/)
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar enlace' }))
+    expect((await screen.findByTestId('nota-enlace')).textContent).toBe('✓ Factura enlazada al pago.')
+    expect(m.createDocSpy).toHaveBeenCalledTimes(2)
+    expect(m.createDocSpy.mock.calls[1].slice(0, 2)).toEqual(m.createDocSpy.mock.calls[0].slice(0, 2))
+    expect(m.createDocSpy.mock.calls[1].slice(4)).toEqual(['mov-1', 'procesado'])
+    expect(m.createSpy).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('aviso-asistente')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reintentar enlace' })).toBeNull()
+  })
+
+  it('«Reintentar enlace» cuando el documento ya había entrado (falló solo la respuesta) → no crea otro', async () => {
+    m.createDocSpy.mockRejectedValueOnce(new Error('red'))
+    abrirYSacarFoto()
+    await waitFor(() => expect((screen.getByLabelText('Proveedor') as HTMLInputElement).value).toBe('Proveedor de prueba 2'))
+    fireEvent.click(confirmarBtn())
+    m.docPorMov.mockResolvedValueOnce({ id: 'doc-ya' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar enlace' }))
+    await screen.findByText('✓ Factura enlazada al pago.')
+    expect(m.docPorMov).toHaveBeenCalledWith('mov-1')
+    expect(m.createDocSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('«Reintentar enlace» que vuelve a fallar → el aviso queda, dice avisar al encargado y se puede reintentar', async () => {
+    m.createDocSpy.mockRejectedValue(new Error('red'))
+    abrirYSacarFoto()
+    await waitFor(() => expect((screen.getByLabelText('Proveedor') as HTMLInputElement).value).toBe('Proveedor de prueba 2'))
+    fireEvent.click(confirmarBtn())
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar enlace' }))
+    expect((await screen.findByTestId('nota-enlace')).textContent).toBe('No se pudo enlazar todavía (1). Reintentá con señal o avisá al encargado.')
+    await avisoEnModal('El pago se registró, pero la factura no se enlazó: tocá «Reintentar enlace»; si sigue fallando, avisá al encargado. No la subas a la Bandeja: se pagaría dos veces.')
+    expect(screen.getByRole('button', { name: 'Reintentar enlace' })).toBeTruthy()
+    expect(m.createSpy).toHaveBeenCalledTimes(1)
   })
 
   it('no se pudo verificar si la foto ya está cargada → aviso de conexión; no sube, no abre el formulario, no crea nada', async () => {

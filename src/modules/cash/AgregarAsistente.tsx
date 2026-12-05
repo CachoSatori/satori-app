@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import { createCashMovement, upsertSupplier } from '../../shared/api/cash'
 import { getFinanceAccounts, type FinanceAccount } from '../../shared/api/finance'
 import {
-  uploadImage, extractImageDetalle, createDocumentRow, cuadra, sha256File, findDuplicate, findDuplicateClave, findFacturaParecida, findDocsPorSha,
+  uploadImage, extractImageDetalle, createDocumentRow, getDocByMovement, cuadra, sha256File, findDuplicate, findDuplicateClave, findFacturaParecida, findDocsPorSha,
   type DocExtract,
 } from '../../shared/api/documents'
 import {
@@ -11,6 +11,7 @@ import {
   type DocRevisado, type ConFecha,
 } from '../../shared/utils/facturaDuplicada'
 import { normalizeInvoiceImage } from '../../shared/utils/imageNormalize'
+import { avisoClaveFE, avisoLectura } from '../../shared/utils/lecturaFactura'
 import { classifyMovement } from '../../shared/utils/classifyMovement'
 import { PAGO_META, formasPago, type Pago } from '../../shared/utils/pagoMatrix'
 import { norm } from '../../shared/api/inventoryIngest'
@@ -212,6 +213,13 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
   const hechasRef = useRef(0)
   const salteadasRef = useRef(0)
   const postAvisosRef = useRef<string[]>([])
+  // (5-dic, hallazgo 217) Enlaces de factura que fallaron después del pago: «Reintentar enlace» los vuelve a intentar desde
+  // «listo» (mismo documento, mismo movimiento). `texto` es el aviso que se sacó a postAvisosRef (se quita si se enlaza).
+  const enlacesFallidosRef = useRef<{ movId: string; ex: DocExtract | null; texto: string }[]>([])
+  const [enlacesPendientes, setEnlacesPendientes] = useState(0)
+  const [reenlazando, setReenlazando] = useState(false)
+  const reenlazandoRef = useRef(false)
+  const [notaEnlace, setNotaEnlace] = useState<string | null>(null)
   // (verificación #154, hallazgo 1) Las facturas YA registradas en esta pasada, en memoria: la siguiente se compara
   // contra esta lista además de contra la base. Si el enlace del documento falló, la base no la ve: la memoria sí.
   const registradasMemRef = useRef<DocExtract[]>([])
@@ -277,6 +285,41 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
     }
   }
 
+  // Aviso y título de «listo» a partir de lo que pasó (lo usan `terminar` y «Reintentar enlace»).
+  const avisoListo = (): { aviso: string | null; titulo: string } => {
+    const post = postAvisosRef.current
+    if (!varias) return { aviso: post.length ? post.join(' ') : null, titulo: '✓ El movimiento quedó registrado.' }
+    const r = resumenVarias(photo?.docs.length ?? 0, hechasRef.current, salteadasRef.current, post)
+    return { aviso: r?.aviso ?? null, titulo: r?.titulo ?? '✓ El movimiento quedó registrado.' }
+  }
+
+  // (5-dic, hallazgo 217) Reintenta enlazar las facturas cuyo enlace falló. Antes de crear, mira si el documento ya quedó
+  // enlazado (la primera vez pudo entrar y fallar solo la respuesta): así nunca hay dos documentos para el mismo pago.
+  // El pago no se toca. Si sigue fallando, el aviso queda (y dice que se avise al encargado).
+  const reintentarEnlace = async () => {
+    if (!photo || reenlazandoRef.current || !enlacesFallidosRef.current.length) return
+    reenlazandoRef.current = true
+    setReenlazando(true); setNotaEnlace(null)
+    let siguenFallando = 0
+    for (const f of [...enlacesFallidosRef.current]) {
+      try {
+        const ya = await getDocByMovement(f.movId)
+        if (!ya) await createDocumentRow(photo.path, photo.sha, f.ex, createdBy, f.movId, 'procesado')
+        enlacesFallidosRef.current = enlacesFallidosRef.current.filter(x => x !== f)
+        postAvisosRef.current = postAvisosRef.current.filter(t => t !== f.texto)
+      } catch {
+        siguenFallando += 1
+      }
+    }
+    setEnlacesPendientes(enlacesFallidosRef.current.length)
+    const { aviso: av, titulo } = avisoListo()
+    setAviso(av); setResumenListo(titulo)
+    setNotaEnlace(siguenFallando ? `No se pudo enlazar todavía (${siguenFallando}). Reintentá con señal o avisá al encargado.`
+      : '✓ Factura enlazada al pago.')
+    reenlazandoRef.current = false
+    setReenlazando(false)
+  }
+
   // Fin del recorrido (o salida a medias). Sin nada que avisar → se cierra como siempre; si no → «listo» con el resumen.
   const terminar = (salida: boolean) => {
     saliendoRef.current = true
@@ -311,7 +354,7 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
   // Cancelar / tocar afuera: con varias facturas a medias, primero se pregunta (dentro del modal). Se puede preguntar
   // también mientras se revisa la próxima factura; solo no se corta mientras se crea el movimiento.
   const intentarCerrar = () => {
-    if (creandoRef.current) return
+    if (creandoRef.current || reenlazandoRef.current) return
     if (vista === 'form' && varias && photo) {
       const quedan = photo.docs.length - hechasRef.current - salteadasRef.current
       if (quedan > 0) { setConfirmarSalida(quedan); return }
@@ -360,6 +403,7 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
       // Recorrido nuevo: nada registrado todavía de esta foto.
       registradasRef.current = new Set(); salteadasIdxRef.current = new Set(); registradasMemRef.current = []
       hechasRef.current = 0; salteadasRef.current = 0; postAvisosRef.current = []; saliendoRef.current = false
+      enlacesFallidosRef.current = []; setEnlacesPendientes(0); setNotaEnlace(null)
       notasAliasRef.current = []; setNotasAlias([])
       setHechas(0); setConfirmarSalida(null)
       // Revisión de la PRIMERA factura (clave FE y parecida); las siguientes se revisan al llegar a cada una.
@@ -566,7 +610,14 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
       // (13-nov, verificación) Si el enlace falló, nunca «subí la foto a la Bandeja»: entraría como «nuevo» y el pago
       // ya hecho se podría pagar dos veces. El aviso se junta y se muestra al final (en «listo»).
       const avisoPost = mensajePostPago(enlaceFallo, 0)
-      if (avisoPost) postAvisosRef.current.push(varias ? `Factura ${idx + 1}: ${avisoPost}` : avisoPost)
+      if (avisoPost) {
+        const texto = varias ? `Factura ${idx + 1}: ${avisoPost}` : avisoPost
+        postAvisosRef.current.push(texto)
+        if (enlaceFallo) {
+          enlacesFallidosRef.current.push({ movId: mov.id, ex: photo.extracted, texto })
+          setEnlacesPendientes(enlacesFallidosRef.current.length)
+        }
+      }
     }
     onCreated(mov)
     creandoRef.current = false
@@ -596,7 +647,12 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
   const lectura = photo?.extracted ?? null
   const lecturaPct = lectura ? Math.round((lectura.confianza ?? 0) * 100) : 0
   const lecturaCuadra = lectura ? cuadra(lectura) : true
-  const lecturaAlerta = !!lectura && (lectura.requiere_revision === true || (lectura.confianza ?? 0) < 0.5)
+  // (5-dic) «Confianza baja» solo si la confianza es baja; con requiere_revision y confianza alta dice «Requiere revisión».
+  const lecturaAlerta = avisoLectura(lectura)
+  // (5-dic) Clave FE leída: formato (50 dígitos, 506) y que fecha, cédula y consecutivo coincidan con lo leído. No bloquea.
+  // (ronda 2) Mientras la fecha siga la leída, la diferencia clave ↔ fecha impresa ya la dice el aviso de fecha
+  // («La clave dice … y la factura dice …»): no se repite. Si la cajera cambia la fecha, ese aviso se va y sale acá.
+  const claveAlerta = avisoClaveFE(lectura, { fechaYaAvisada: !!lectura?.aviso_fecha && fechaFactura === lectura.fecha })
   // Ítems leídos (read-only) para revisar antes de confirmar. El emparejamiento va en Revisión, no acá.
   const lineItems = lectura?.items ?? []
   const fmtMoney = (n: number) => (lectura?.moneda === 'USD' ? fd : fi)(n)
@@ -621,11 +677,17 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
           /* ── Pago registrado con aviso post-pago: solo el aviso (arriba) y «Cerrar». ── */
           <>
             <div className="cd-method-info ok" style={{ marginTop: '0.4rem' }}>{resumenListo}</div>
+            {notaEnlace && <div role="status" data-testid="nota-enlace" style={{ fontSize: '0.72rem', marginTop: 6 }}>{notaEnlace}</div>}
             {notasAlias.map((n, i) => (
               <div key={i} data-testid="nota-alias" style={{ fontSize: '0.66rem', color: 'var(--c-musgo)', marginTop: 4 }}>{n}</div>
             ))}
             <div className="cd-modal-actions" style={{ marginTop: '1rem' }}>
-              <button className="cd-btn-green" onClick={onClose}>Cerrar</button>
+              {enlacesPendientes > 0 && (
+                <button className="tips-btn-ghost" onClick={() => void reintentarEnlace()} disabled={reenlazando}>
+                  {reenlazando ? 'Enlazando…' : 'Reintentar enlace'}
+                </button>
+              )}
+              <button className="cd-btn-green" onClick={onClose} disabled={reenlazando}>Cerrar</button>
             </div>
           </>
         ) : vista === 'opciones' ? (
@@ -718,8 +780,13 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
                 {lecturaCuadra ? '✓ los ítems cuadran con el total leído' : '⚠ los ítems no suman el total — puede faltar alguna línea, revisá'}
               </div>
               {lecturaAlerta && (
-                <div className="cd-method-info pend" role="alert" style={{ marginTop: 4 }}>
-                  ⚠ Confianza baja — revisá bien los campos y los ítems antes de confirmar.
+                <div className="cd-method-info pend" role="alert" data-testid="aviso-lectura" style={{ marginTop: 4 }}>
+                  ⚠ {lecturaAlerta}
+                </div>
+              )}
+              {claveAlerta && (
+                <div className="cd-method-info pend" role="alert" data-testid="revisar-clave" style={{ marginTop: 4 }}>
+                  ⚠ {claveAlerta} Compará la clave con la factura; podés registrar igual.
                 </div>
               )}
             </div>

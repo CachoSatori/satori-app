@@ -23,14 +23,15 @@ beforeEach(() => { llamadas.length = 0; respuestas = {} })
 
 describe('leerCambiosProveedores', () => {
   const de = (m: string) => llamadas.filter(([t, k]) => t === 'suppliers_bitacora' && k === m).map(([, , a]) => a)
-  it('filtra en la base: cambios de name/aliases, sin owner ni sistema, de los últimos 7 días; orden (en, id); 51', async () => {
+  it('filtra en la base: cambios de name/aliases, sin owner ni sistema, de los últimos 7 días; los MÁS VIEJOS primero (en, id); 51', async () => {
     await leerCambiosProveedores(null, new Date('2026-11-17T21:00:00Z'))
     expect(de('eq')).toEqual([['accion', 'cambio']])
     expect(de('in')).toEqual([['columna', ['name', 'aliases']]])
     expect(de('not')).toEqual([['rol', 'in', '(owner,sistema)']])
     expect(de('gte')).toEqual([['en', '2026-11-10T21:00:00.000Z']])
     expect(de('gt')).toEqual([])
-    expect(de('order')).toEqual([['en', { ascending: false }], ['id', { ascending: false }]])
+    // Grok 325: con más de 50, los más viejos sin ver; «Visto» marca hasta ahí y los siguientes aparecen
+    expect(de('order')).toEqual([['en', { ascending: true }], ['id', { ascending: true }]])
     expect(de('limit')).toEqual([[51]])
   })
 
@@ -39,11 +40,21 @@ describe('leerCambiosProveedores', () => {
     expect(de('gt')).toEqual([['en', '2026-11-16T00:00:00Z']])
   })
 
-  it('51 filas → muestra 50 y avisa que hay más', async () => {
-    respuestas.suppliers_bitacora = { data: Array.from({ length: 51 }, (_, i) => ({ id: i, en: 'x', proveedor: 'P', columna: 'name', antes: 'a', despues: 'b', por: null, rol: 'cajero' })), error: null }
+  it('51 filas → muestra las 50 primeras (las más viejas), avisa que hay más y dice dónde empieza lo que quedó afuera', async () => {
+    const en = (i: number) => new Date(Date.UTC(2026, 10, 17, 0, i)).toISOString()
+    respuestas.suppliers_bitacora = { data: Array.from({ length: 51 }, (_, i) => ({ id: i, en: en(i), proveedor: 'P', columna: 'name', antes: 'a', despues: 'b', por: null, rol: 'cajero' })), error: null }
     const r = await leerCambiosProveedores()
     expect(r.filas).toHaveLength(50)
+    expect(r.filas[49].id).toBe(49)
     expect(r.hayMas).toBe(true)
+    expect(r.siguienteEn).toBe(en(50))
+  })
+
+  it('50 o menos → sin «siguiente»', async () => {
+    respuestas.suppliers_bitacora = { data: [{ id: 1, en: 'x', proveedor: 'P', columna: 'name', antes: 'a', despues: 'b', por: null, rol: 'cajero' }], error: null }
+    const r = await leerCambiosProveedores()
+    expect(r.hayMas).toBe(false)
+    expect(r.siguienteEn).toBeNull()
   })
 
   it('«visto» en la base: lee la fila del usuario y del aviso; marca con la función de la 220', async () => {

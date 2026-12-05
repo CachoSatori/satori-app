@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama) y en la tabla de ESTADO.md. El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
-  "ultimo_ledger_prod": 224,
+  "ultimo_ledger_prod": 226,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -800,6 +800,54 @@
       "bloque": "operacion2",
       "rama": "claude/223-cruce-exacta",
       "destino": "Cola #39, contrato C-1 de SPEC-flujo-compras-stock (D-G21-1 y D-G21-3 del dueño): fe_cruces.metodo admite exacta y exacta_lote (317); fe_cruce_resolver exige mismo emisor y moneda (316, I10) y calcula el esperado con _fe_notas; gemelas de a pares (fe_cruce_gemelas, fe_cruce_gemelas_confirmar); inv_compras_sincronizar reemplaza la foto ante «exacta por confirmar» (318, I3). No toca fe_conciliacion. Era la «223» (renumerada: la 224 ya estaba en prod); la 225 (ítem 40 PR-A) va antes. PR en borrador, SIN FIRMA."
+    },
+    "228": {
+      "nombre": "inv_menores_224_aviso_asociar",
+      "bloque": "operacion2",
+      "rama": "claude/menores-224-325-326",
+      "destino": "Cola #51–53 (5-dic): menores de la 224 (inactivo sin reglas no se pasa; orden de candados inv-regla → inv-sync → filas; prueba de la vista del manager), Grok 325 (aviso_marcar_visto acotado a now()) y Grok 326 (Asociar igual verificado e idempotente). 225 (#457) y 226 (#459, era 223) en PRs abiertos; la 227 queda para el ítem 42 (otro PR): por eso 228. PR en borrador, SIN FIRMA."
+    },
+    "225": {
+      "nombre": "fe_ingesta_item40",
+      "bloque": "operacion2",
+      "rama": "claude/item40-pr-a",
+      "destino": "Descartada (5-dic): no se usa con este número (decisión del dueño). Sin .sql."
+    },
+    "229": {
+      "nombre": "reservada_pr461",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #461. El nombre y la rama los confirma ese PR."
+    },
+    "230": {
+      "nombre": "reservada_pr465",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #465. El nombre y la rama los confirma ese PR."
+    },
+    "231": {
+      "nombre": "reservada_pr466",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #466. El nombre y la rama los confirma ese PR."
+    },
+    "232": {
+      "nombre": "reservada_pr467",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #467. El nombre y la rama los confirma ese PR."
+    },
+    "233": {
+      "nombre": "reservada_pr468",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #468. El nombre y la rama los confirma ese PR."
+    },
+    "234": {
+      "nombre": "saldos_v2_rediseno",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para saldos v2 (rediseño). El nombre y la rama los confirma ese PR."
     }
   }
 }

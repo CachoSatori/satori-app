@@ -231,7 +231,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     setOcupado(false)
     setAviso(r.frenoEn
       ? `Se frenó en la línea ${r.frenoEn.numero_linea}: ${r.frenoEn.error}${r.hechas ? ` Las ${r.hechas} anteriores quedaron guardadas.` : ''}`
-      : `Listo: ${r.hechas} asociada(s). Las facturas siguientes del mismo proveedor entran solas.${reg?.registrado ? ' Quedó anotado que se asoció igual.' : ''}`)
+      : `Listo: ${r.hechas} asociada(s). Las facturas siguientes del mismo proveedor entran solas.${reg?.registrado ? ' Quedó anotado que se asoció igual.' : ''}`
+        + `${reg?.fallo ? ' No se pudo anotar que se asoció igual (la asociación sí quedó).' : ''}`)
     // si se creó un producto y después se frenó, el reintento tiene que ver el catálogo nuevo (si no, choca con el nombre)
     if (r.creados > 0 && r.frenoEn) setCambios(c => Object.fromEntries(Object.entries(c).filter(([, p]) => p.tipo !== 'nuevo')))
     if (r.hechas > 0 || r.creados > 0) onHecho()

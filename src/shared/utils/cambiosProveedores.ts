@@ -37,11 +37,23 @@ export function leerVisto(usuario: string): string | null {
   try { return localStorage.getItem(claveVisto(usuario)) } catch { return null }
 }
 
+/**
+ * Instante de un timestamptz en MICROsegundos (la base guarda µs; `Date` corta a ms). Dos cambios en el mismo milisegundo
+ * no se confunden: el orden y la marca «Visto» usan la misma precisión que el filtro `en > visto` de la consulta (325,
+ * ronda 2). NaN si no se puede leer.
+ */
+export function instanteUs(iso: string): number {
+  const ms = new Date(iso).getTime()
+  if (isNaN(ms)) return NaN
+  const frac = /T\d{2}:\d{2}:\d{2}\.(\d+)/.exec(iso)?.[1] ?? ''
+  return ms * 1000 + Number((frac + '000000').slice(3, 6))
+}
+
 /** El más nuevo de dos «visto hasta» (null = nunca). */
 export function vistoMasNuevo(a: string | null, b: string | null): string | null {
   if (!a) return b
   if (!b) return a
-  return new Date(a).getTime() >= new Date(b).getTime() ? a : b
+  return instanteUs(a) >= instanteUs(b) ? a : b
 }
 
 /** Guarda la marca «Visto». Se guarda el `en` del cambio más nuevo mostrado (no el reloj del aparato). */
@@ -50,20 +62,36 @@ export function guardarVisto(usuario: string, en: string): void {
 }
 
 /**
+ * Hasta dónde marca «Visto» (Grok 325). Sin más cambios afuera: el más nuevo mostrado. Con más (`hayMas`): el más nuevo
+ * mostrado que sea ANTERIOR al primero que quedó afuera (`siguienteEn`), así un empate de instante en el borde no esconde
+ * el que no se vio. null = no hay nada que marcar (no debería pasar: 50 cambios en el mismo instante).
+ */
+export function vistoHastaAlMarcar(mostrados: Pick<FilaBitacoraProveedor, 'en'>[], hayMas: boolean, siguienteEn: string | null): string | null {
+  const tope = hayMas && siguienteEn ? instanteUs(siguienteEn) : Infinity
+  let mejor: string | null = null
+  let mejorUs = -Infinity
+  for (const f of mostrados) {
+    const t = instanteUs(f.en)
+    if (!isNaN(t) && t < tope && t > mejorUs) { mejor = f.en; mejorUs = t }
+  }
+  return hayMas && !siguienteEn ? null : mejor
+}
+
+/**
  * Las filas que avisan: `name` o `aliases`, hechas por un rol que no es owner ni sistema, dentro de los últimos 7 días
  * (contados desde `ahora`) y más nuevas que la marca «Visto». De la más nueva a la más vieja; si empatan, por `id` (R06).
  */
 export function cambiosParaAvisar(filas: FilaBitacoraProveedor[], visto: string | null, ahora: Date): FilaBitacoraProveedor[] {
-  const desde = ahora.getTime() - DIAS_AVISO_PROVEEDORES * 86_400_000
-  const vistoMs = visto ? new Date(visto).getTime() : NaN
+  const desde = (ahora.getTime() - DIAS_AVISO_PROVEEDORES * 86_400_000) * 1000
+  const vistoUs = visto ? instanteUs(visto) : NaN
   return filas
     .filter(f => (COLUMNAS_AVISO as readonly string[]).includes(f.columna))
     .filter(f => !(ROLES_SIN_AVISO as readonly string[]).includes(f.rol))
     .filter(f => {
-      const t = new Date(f.en).getTime()
-      return !isNaN(t) && t >= desde && (isNaN(vistoMs) || t > vistoMs)
+      const t = instanteUs(f.en)
+      return !isNaN(t) && t >= desde && (isNaN(vistoUs) || t > vistoUs)
     })
-    .sort((a, b) => (new Date(b.en).getTime() - new Date(a.en).getTime()) || (b.id - a.id))
+    .sort((a, b) => (instanteUs(b.en) - instanteUs(a.en)) || (b.id - a.id))
 }
 
 /** Los alias como lista. La bitácora guarda el arreglo como JSON (`["A", "B"]`); si no se puede leer, el texto tal cual. */

@@ -57,6 +57,7 @@
 51. **En PR abierto #462 (mig 228).** **Menores de la 224 (verificador, 4-dic):** (1) un caso por API que cruza con el deshacer de la 217 deja una regla vigente en un artículo inactivo: frenar origen inactivo sin reglas · (2) posible deadlock entre la 217 y la 224 por el orden de los candados · (3) prueba que muerda «el manager no ve la vista previa».
 52. **En PR abierto #462.** **Grok 325:** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
 53. **En PR abierto #462.** **Grok 326:** «Asociar igual»: verificar la asociación y su idempotencia.
+54. **Preexistente (verificador de la 228, 5-dic):** activar y desactivar el mismo artículo (208 mueve `actualizado_en`) y después deshacer el pase de la 217 deja una regla vigente en un inactivo: el deshacer de la 217 no reactiva un artículo tocado después del pase. No lo abre la 228.
 
 **Para el contador** (se suman a sus 7 preguntas): D-B3 (ajuste de precio y ND 02 al costo; NC/ND 09/10 a otros ingresos) y 287 (impuestos que no son IVA en el costo).
 

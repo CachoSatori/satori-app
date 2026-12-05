@@ -71,18 +71,34 @@
     usado en Caja → «no se puede cambiar. Hablalo con el contador»; cerrado sin usar → «reabrilo y deshacelo»; abierto →
     «deshacelo» (`_fe_nota_bloqueo_texto`, caso 129). **H5 (Menor)** caso 130: `fe_nota_deshacer` de la nota NO principal.
   - **P1 (TRUNCATE, preexistente):** no se toca; lo cubre la 233 (#468).
+- **Ronda 5 (acotada por el dueño: V22 Importante, V20 Menor, huecos de prueba, P2 y deuda de 400 días):**
+  - **V22/V20 · el saldo nunca supera la diferencia real de HOY.** `_fe_saldo_vigente` toma el monto real de la fila del
+    cruce (`d.monto`) y exige que no sea menor que el **monto total del crédito**. Se compara con el total (lo aplicado
+    + lo que queda) y no solo con lo que queda: si ya se aplicó una parte y la diferencia real bajó, lo que queda no
+    puede llevar el total por encima de lo real (con nada aplicado es lo mismo que el pedido). Si bajó: no se aplica, no
+    se confirma, y el aviso trae el monto real («la diferencia real hoy es ₡700, menos que el saldo de ₡1000»). Si subió,
+    el crédito no se agranda solo (caso 142). Lo que la achica queda «a revisar» antes de aplicar: el pago que baja ya
+    lo marcaba (`pago_cambio`); una nota nueva que apunta a la factura (`fe_referencias`, la ND de V22) o una nota unida
+    a mano a ella (`fe_nota_decisiones`) ahora también (`vinculo_cambio`). Casos 140 (ND posterior), 141 (pago que baja
+    + el contador NO puede confirmar), 142 (sube).
+  - **Huecos de la revalidación (verificador):** 143 estado (el pago a otro local: la fila deja de estar «por_abrir»),
+    144 local (nota, factura y pago a otro local), 145 «el pago se borró» va antes que el cruce. Cada uno con su mutación.
+  - **No se encontró otra falla de plata** al hacerlo.
+- **Deuda conocida (al backlog, ítem 54 de PROMPT-CONTINUACION):** la revalidación usa el cruce, que mira hasta **400
+  días**: una factura más vieja no se revalida al aplicar ni al confirmar. El verificador confirmó que no muerde hasta
+  **dic-2027** (corte 1-nov-2026). Antes: revalidar sin ventana o cerrar los saldos viejos.
 
 ## 2. Huellas
 | Qué | Valor |
 |---|---|
-| `.sql` (md5 del archivo, ronda 4) | `1d14d71d0e7b4301e7c9c2be67cc47e3` |
+| `.sql` (md5 del archivo, ronda 5) | `0fd91191b992ff0388fabb74fe3cece3` |
 | `fe_nota_decidir` antes (212) / después | `14b46630…` / `c661317d358edabd902f31f8081cd3bf` |
 | `fe_nota_deshacer` antes (212) / después | `b94096cd04f9db5faa897214e405f8f8` / `9bcdc2f1151b39f540fdcf3404c313af` |
 | `fe_saldos_registro` · `_fe_saldos_detectar` · `fe_saldo_abrir` | `b836dcac…` · `5ea63789…` · `a12fda46…` |
 | `fe_saldo_cerrar` · `fe_saldo_reabrir` · `_caja_fecha_pago` | `04466e21…` · `1fad90d4…` · `263c3ed1…` |
 | `_credito_aplicar_guarda` · `_credito_fe_no_borrar` | `cb77f76b…` · `f1f3f07e…` |
 | `fe_saldo_confirmar` · `_credito_fe_una_por_nota` · `_caja_pago_fe_revisar` | `53dade5e…` · `97e59ca4…` · `75921ed6…` |
-| `_fe_saldo_vigente` · `_fe_saldo_marcar` · `_fe_saldo_vinculo_cambio` · `_fe_nota_bloqueo_texto` (ronda 4) | `e9575162…` · `6c0584d8…` · `e86a475b…` · `3b96d772…` |
+| `_fe_saldo_vigente` · `_fe_saldo_marcar` · `_fe_saldo_vinculo_cambio` · `_fe_nota_bloqueo_texto` (ronda 5) | `2e836c9c…` · `908b65d5…` · `aa1ed1a0…` · `3b96d772…` |
 | Guardas (prod, 5-dic, ledger 224) | `fe_conciliacion` `1d361f8a…` · `apply_supplier_credit` `f3117871…` · `fe_nota_decidir` `14b46630…` · `fe_nota_deshacer` `b94096cd…` |
 
 ## 3. Lecturas previas en PROD (5-dic ~01:00 CR; ref `yiczgdti…`; solo SELECT, solo conteos)
@@ -104,6 +120,15 @@
   trigger nuevo existen: `status` (text en prod), `amount_crc`, `supplier_id`, `location_id`, `currency`.
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=224` + preludios 207/211; ROLLBACK)
+- **Ronda 5:** **106/106** (+ 140–145; 114 mira otro saldo: el de n1 ahora queda «a revisar» porque el caso 80c une OTRA
+  nota a su factura) · **69 mutaciones muerden + 1 informativa** (+ 5: `vigente_sin_monto`, `sin_marcar_referencia`,
+  `vigente_sin_estado`, `vigente_sin_local`, `vigente_borrado_sin_prioridad`) · verificador: sus casos (130) verdes salvo
+  el 92 (cuenta créditos; sus casos suman) y **v1–v13 muerden** · carrera 400 / 1 000 con la mutación · **212 + 216 + 225:
+  102/102** · **P2 (C25)**, ×3 (3 600 FE, 90 NC), 3 corridas de 5 rondas, la 1.ª con Postgres reiniciado y la caché del SO
+  vaciada (la siembra va en la misma transacción, así que los datos ya están en memoria): medianas **aplicar 403 / 425 /
+  443 ms**, **«Sigue valiendo» 425 / 426 / 432 ms** (1.ª ronda en frío: 467 y 452 ms), registro 428–463 ms, abrir 437–467
+  ms (×1,23–1,30), conciliación sola 339–358 ms. **Todo por debajo de 1 s.** Aplicar y confirmar cuestan UNA conciliación
+  del local (la revalidación); en Caja con «Aplicar el máximo» son ~0,4 s por cada factura a la que se aplica.
 - **Ronda 4:** **100/100** (+ 13: 117, 120–131) · **64 mutaciones muerden + 1 informativa** (`--mutar todas`: 65 ✓; + 11
   nuevas: `sin_revalidar`, `vigente_sin_pago`, `confirmar_sin_revalidar`, `sin_marcar_clasif`, `sin_marcar_cruce`,
   `sin_marcar_grupo`, `sin_marcar_foto`, `revisar_sin_approved`, `texto_sin_usado`, `deshacer_solo_principal`,
@@ -169,7 +194,7 @@ rollback;
 - **Antes:** `objetos_225` 0, `md5_decidir` `14b46630…`, `md5_deshacer` `b94096cd…`; anotar el resto.
 - **Después:** ledger con **una fila 225** `fe_saldos_registro` · `objetos_225` 17 · `md5_decidir` `c661317d…` ·
   `md5_deshacer` `9bcdc2f1…` · trigger `trg_caja_pago_fe_revisar` en `cash_movements` (y los tres de antes igual) ·
-  triggers `trg_fe_saldo_vinculo_*` en `fe_clasificaciones`, `fe_cruces`, `fe_pago_grupos` y `documents` (2) · **todo lo
+  triggers `trg_fe_saldo_vinculo_*` en `fe_clasificaciones`, `fe_cruces`, `fe_pago_grupos`, `documents` (2), `fe_referencias` y `fe_nota_decisiones` (ronda 5) · **todo lo
   demás igual** (si entró un pago entre las dos lecturas, `caja_md5` cambia: repetir el antes al instante). Y:
   `select count(*) from public.supplier_credits where fe_nota_id is not null` → 0 · `fe_saldo_bitacora` 0 filas ·
   `has_function_privilege('anon', 'public.fe_saldos_registro(text)', 'EXECUTE')` → false.
@@ -190,8 +215,8 @@ frena hasta exportar (encabezado del rollback) y marcar `set satori.rollback_225
 
 ## 8. Prompt para la sesión de CC del dueño (staging; conector de Supabase o Management API, ref fijo)
 ```
-TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/40-saldos-a-favor, código en 186a4b8 (ronda 4; la cabeza del PR #457 al firmar).
-Objetivo: batería (100 casos) y P2 de la mig 225 en STAGING, sin dejar nada: cada bloque termina en un ERROR a propósito con
+TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/40-saldos-a-favor, código en c196682 (ronda 5; la cabeza del PR #457 al firmar).
+Objetivo: batería (106 casos) y P2 de la mig 225 en STAGING, sin dejar nada: cada bloque termina en un ERROR a propósito con
 el resultado en JSON (nunca llega a commit). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura:
    select max(version) from supabase_migrations.schema_migrations;   → 216 o más (necesita 212 y 216)
@@ -203,10 +228,10 @@ el resultado en JSON (nunca llega a commit). De a UNA llamada por vez.
    Si un md5 no da, PARÁ y traelo (la guarda frenaría igual; staging no es espejo de prod).
 1. En el clon de la rama:  python3 scripts/sql/225_pruebas.py --bloque-staging > /tmp/b225.sql
    Corré /tmp/b225.sql en UNA llamada (execute_sql del conector o la Management API).
-   → ERROR «225-RESULTADO {"ok": 100, "total": 100, "fallan": []}»
+   → ERROR «225-RESULTADO {"ok": 106, "total": 106, "fallan": []}»
 2. python3 scripts/sql/225_pruebas.py --medir > /tmp/m225.sql   (sin --local) y corrélo en UNA llamada.
    → ERROR con un JSON: traé «semilla» y «mediana_ms». Metas: registro < 1500 ms y ≤ ×1,5 de «conciliacion»;
-     abrir < 2000 ms y ≤ ×1,6; cerrar < 100 ms. Staging no tiene el volumen: la medición siembra ×3 dentro de la transacción (R45).
+     abrir < 2000 ms y ≤ ×1,6; cerrar < 100 ms; confirmar y aplicar < 1000 ms (ronda 5). Staging no tiene el volumen: la medición siembra ×3 dentro de la transacción (R45).
 3. Repetí el último SELECT del 0 (→ 0) y: select count(*) from public.suppliers where name like 'Proveedor %225%';  → 0
 Guardrails: no apliques la 225 en staging ni toques prod. Si el conector pide confirmar un drop/delete, NO reescribas el SQL
 para esquivarlo (regla 14): pará y avisá. Si fallan casos, no reintentes: traé la salida tal cual.
@@ -226,3 +251,4 @@ Entrega: las dos salidas, hora CR y SHA.
 | 2026-12-05 | agente constructor | Ronda 2 (verificador: CAMBIOS sobre 67d9a9f1): V2/I7, V3, pago con factura anterior al corte, vuelta atrás sin local, 7 mutaciones nuevas. 70/70; 39 + 1 informativa. Sin firma. |
 | 2026-12-05 ~07:45 | agente constructor | Ronda 3 (auditor Grok NO-GO: 344 Alta, 345 Media). Los dos reproducidos en PG16 sobre 9024b2f3 y arreglados: una nota = un crédito vivo (`fe_notas`, índice por nota, trigger, guardas en decidir/deshacer/abrir) y «a revisar» al borrar o cambiar el pago (trigger que solo escribe `supplier_credits`, `fe_saldo_confirmar`). 87/87; 53 mutaciones muerden + 1 informativa. main (c83c143) traído por merge. Pendientes del auditor fuera de este PR: 302, 307, 308, 346, 347. Sin firma. |
 | 2026-12-05 ~08:40 | agente constructor | Ronda 4 (verificador independiente: CAMBIOS; H1 bloqueaba por plata). H1 revalidación al aplicar + «a revisar» por vínculo (triggers que solo escriben `supplier_credits`); H2 candados antes de calcular (prueba de carrera); H3 `approved_at`; H4 aviso de saldo ya usado; H5 caso. 100/100; 64 + 1 informativa; casos y mutaciones del verificador verdes/muerden; 212 con la 225 encima 102/102. «Crédito cerrado bloquea la nota»: recomendado, pendiente de confirmación del dueño. Sin firma. |
+| 2026-12-05 ~09:30 | agente constructor | Ronda 5 (acotada por el dueño): V22/V20 (el saldo nunca supera la diferencia real de hoy; ND posterior y pago que baja quedan «a revisar» y no se aplican), huecos de la revalidación (estado, local, pago borrado), P2 de aplicar y «Sigue valiendo» (< 0,5 s), deuda de 400 días al backlog (ítem 54). 106/106; 69 + 1 informativa. Sin firma. |

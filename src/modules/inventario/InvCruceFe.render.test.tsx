@@ -40,6 +40,8 @@ const api = vi.hoisted(() => ({
     n_fe: 2, ultima: null, sugerencia: 'alta', sugerido_supplier_id: null }] })),
   altaProveedorDesdeFe: vi.fn(async () => ({ ok: true, data: {} })),
   marcarNoEsProveedor: vi.fn(async () => ({ ok: true, data: {} })),
+  getEmisoresNoProveedor: vi.fn(async () => ({ ok: true, data: [] })),
+  quitarNoEsProveedor: vi.fn(async () => ({ ok: true, data: {} })),
 }))
 vi.mock('../../shared/api/feCruce', () => api)
 vi.mock('../../shared/api/feServicios', () => srv)

@@ -155,6 +155,7 @@ select pg_temp.sup('S3', 'Proveedor de prueba 231 Tres');
 select pg_temp.sup('S3b', 'proveedor de prueba 231 tres.');
 select pg_temp.sup('S4', 'Proveedor de prueba 231 Cuatro inactivo', false);
 select pg_temp.sup('S5', 'Proveedor de prueba 231 Cinco');
+select pg_temp.sup('S8', 'Proveedor de prueba 231 Ocho', true, array['Distribuidora ficticia ocho']);
 insert into public.fe_emisor_proveedor (cedula, supplier_id) values (pg_temp.ced(1), pg_temp.id('S1'));
 -- updated_at viejo (si el relleno lo pisara, el caso 2 lo ve: now() es la hora de la transacción)
 alter table public.suppliers disable trigger trg_suppliers_updated_at;
@@ -167,6 +168,14 @@ select pg_temp.fe(4, pg_temp.ced(4), 'Razón social ficticia 231 Cuatro', 'Emiso
 select pg_temp.fe(5, pg_temp.ced(4), 'Razón social ficticia 231 Cuatro', 'Emisor ficticio 231 Cuatro', 2, 'prueba-231b');
 select pg_temp.fe(6, pg_temp.ced(6), 'Razón social ficticia 231 Seis', null, 90);
 select pg_temp.fe(7, pg_temp.ced(7), 'Razón social ficticia 231 Siete', null, 3, 'prueba-231b');
+select pg_temp.fe(8, pg_temp.ced(8), 'Razón social ficticia 231 Ocho S.A.', 'Distribuidora Ficticia Ocho', 3);
+-- desempate (ronda 2): misma fecha_emision → manda la clave mayor. ced 1: la de clave mayor (60) entra DESPUÉS;
+-- ced 50: la de clave mayor (62) entra ANTES; ced 51: la de clave mayor (64) entra DESPUÉS.
+select pg_temp.fe(60, pg_temp.ced(1), 'Razón social ficticia 231 Uno bis', 'Uno ficticio', 5);
+select pg_temp.fe(62, pg_temp.ced(50), 'Razón social ficticia 231 Cincuenta Z', 'Emisor ficticio 231 Cincuenta Z', 2);
+select pg_temp.fe(61, pg_temp.ced(50), 'Razón social ficticia 231 Cincuenta A', 'Emisor ficticio 231 Cincuenta A', 2);
+select pg_temp.fe(63, pg_temp.ced(51), 'Razón social ficticia 231 Cincuentaiuno A', 'Emisor ficticio 231 Cincuentaiuno A', 2);
+select pg_temp.fe(64, pg_temp.ced(51), 'Razón social ficticia 231 Cincuentaiuno Z', 'Emisor ficticio 231 Cincuentaiuno Z', 2);
 select pg_temp.mov('M1', 'S1', 12000, 'pendiente');
 select pg_temp.mov('M2', 'S1', 3000, 'aprobado');
 select pg_temp.mov('M3', 'S2', 4500, 'pendiente');
@@ -214,8 +223,8 @@ $g93$;
 
 do $apl231$ begin execute (select t from _txt231 where k = 'mig'); end $apl231$;
 
-select pg_temp.ok('1a relleno: S1 queda con la cédula de su vínculo y origen «vinculo»',
-  (select cedula = pg_temp.ced(1) and cedula_origen = 'vinculo' and cedula_tipo = '02' and razon_social like 'Razón social ficticia 231 Uno%'
+select pg_temp.ok('1a relleno: S1 queda con la cédula de su vínculo, origen «vinculo» y la razón social de la FE más nueva (empate de fecha: clave mayor)',
+  (select cedula = pg_temp.ced(1) and cedula_origen = 'vinculo' and cedula_tipo = '02' and razon_social = 'Razón social ficticia 231 Uno bis'
      from public.suppliers where id = pg_temp.id('S1')));
 select pg_temp.ok('1b relleno: los que no tenían vínculo quedan sin cédula',
   (select count(*) = 0 from public.suppliers where id in (pg_temp.id('S2'), pg_temp.id('S3'), pg_temp.id('S5')) and cedula is not null));
@@ -288,15 +297,22 @@ select pg_temp.ok('10b vincular a un proveedor inactivo → rechazo',
   like 'ERR 22023%PROVEEDOR_INACTIVO%');
 select pg_temp.ok('10c el contador sigue sin escribir vínculos (RLS de la 207)',
   coalesce(pg_temp.como('contador', format('update public.fe_emisor_proveedor set activo = true where cedula = %L returning 1', pg_temp.ced(2))), 'nada') <> '1');
+select pg_temp.ok('10d el manager que vincula a un proveedor inactivo recibe 42501 (no el 22023 que cuenta que está inactivo)',
+  pg_temp.como('manager', format('insert into public.fe_emisor_proveedor (cedula, supplier_id) values (%L, %L) returning 1', pg_temp.ced(41), pg_temp.id('S4')))
+  like 'ERR 42501%');
+select pg_temp.ok('10e el manager que vincula a un proveedor con otra cédula recibe 42501 (no 22023)',
+  pg_temp.como('manager', format('insert into public.fe_emisor_proveedor (cedula, supplier_id) values (%L, %L) returning 1', pg_temp.ced(41), pg_temp.id('S1')))
+  like 'ERR 42501%');
 select pg_temp.ok('11 invariante después de 9–10', pg_temp.desfase() = 0, pg_temp.desfase()::text);
 
 -- ── 12–13 · lista de emisores sin proveedor ni destino ───────────────────────────────────────────────────────────
-select pg_temp.ok('12a la lista trae 2, 3, 4 y 7; no la 1 (vinculada) ni la 6 (antes del corte)',
-  pg_temp.en_lista(2) and pg_temp.en_lista(3) and pg_temp.en_lista(4) and pg_temp.en_lista(7) and not pg_temp.en_lista(1) and not pg_temp.en_lista(6),
+select pg_temp.ok('12a la lista trae 2, 3, 4, 7 y 8; no la 1 (vinculada) ni la 6 (antes del corte)',
+  pg_temp.en_lista(2) and pg_temp.en_lista(3) and pg_temp.en_lista(4) and pg_temp.en_lista(7) and pg_temp.en_lista(8) and not pg_temp.en_lista(1) and not pg_temp.en_lista(6),
   pg_temp.sin_destino());
-select pg_temp.ok('12b sugerencias: 2 → mismo nombre (S2, por alias) · 3 → ambiguo · 4 → alta',
+select pg_temp.ok('12b sugerencias: 8 → mismo nombre (S8, por alias) · 2 → a mano (se desvinculó en 9c) · 3 → ambiguo · 4 → alta',
   (select bool_and(case e ->> 'cedula'
-                     when pg_temp.ced(2) then e ->> 'sugerencia' = 'mismo_nombre' and e ->> 'sugerido_supplier_id' = pg_temp.id('S2')::text
+                     when pg_temp.ced(8) then e ->> 'sugerencia' = 'mismo_nombre' and e ->> 'sugerido_supplier_id' = pg_temp.id('S8')::text
+                     when pg_temp.ced(2) then e ->> 'sugerencia' = 'a_mano' and e ->> 'sugerido_supplier_id' is null
                      when pg_temp.ced(3) then e ->> 'sugerencia' = 'ambiguo'
                      when pg_temp.ced(4) then e ->> 'sugerencia' = 'alta' and (e ->> 'n_fe')::int = 2
                      else true end)
@@ -304,10 +320,16 @@ select pg_temp.ok('12b sugerencias: 2 → mismo nombre (S2, por alias) · 3 → 
 select pg_temp.ok('12c por local: prueba-231b trae 4 y 7, no 2',
   (select count(*) filter (where e ->> 'cedula' in (pg_temp.ced(4), pg_temp.ced(7))) = 2 and count(*) filter (where e ->> 'cedula' = pg_temp.ced(2)) = 0
      from jsonb_array_elements(pg_temp.j(pg_temp.sin_destino('owner', 'prueba-231b'))) e));
+select pg_temp.ok('12d desempate: misma fecha → nombre de la FE de clave mayor (entre antes o después)',
+  (select bool_and(case e ->> 'cedula' when pg_temp.ced(50) then e ->> 'nombre' = 'Emisor ficticio 231 Cincuenta Z'
+                                         when pg_temp.ced(51) then e ->> 'nombre' = 'Emisor ficticio 231 Cincuentaiuno Z' else true end)
+          and count(*) filter (where e ->> 'cedula' in (pg_temp.ced(50), pg_temp.ced(51))) = 2
+     from jsonb_array_elements(pg_temp.j(pg_temp.sin_destino())) e), pg_temp.sin_destino());
 select pg_temp.ok('13a cajero no lee la lista', pg_temp.sin_destino('cajero') like 'ERR 42501%');
-select pg_temp.ok('13b manager sin local no lee todo', pg_temp.sin_destino('manager') like 'ERR 42501%');
-select pg_temp.ok('13c manager lee su local', pg_temp.sin_destino('manager', 'prueba-231a') like '[%');
-select pg_temp.ok('13d manager no lee otro local', pg_temp.sin_destino('manager', 'prueba-231b') like 'ERR 42501%');
+select pg_temp.ok('13b manager no lee la lista (todo)', pg_temp.sin_destino('manager') like 'ERR 42501%');
+select pg_temp.ok('13c manager no lee la lista (su local)', pg_temp.sin_destino('manager', 'prueba-231a') like 'ERR 42501%');
+select pg_temp.ok('13d contador lee la lista (todo y por local)',
+  pg_temp.sin_destino('contador') like '[%' and pg_temp.sin_destino('contador', 'prueba-231b') like '[%');
 select pg_temp.ok('13e anon no ejecuta nada de la 231',
   pg_temp.anon('select public.fe_emisores_sin_destino(null)::text') like 'ERR 42501%'
   and pg_temp.anon(format('select public.proveedor_alta_desde_fe(%L)::text', pg_temp.ced(4))) like 'ERR 42501%');
@@ -319,6 +341,16 @@ select pg_temp.hacer('14a', 'contador', format('select public.fe_emisor_no_es_pr
 select pg_temp.ok('14a el contador marca «no es proveedor» y sale de la lista',
   pg_temp.r('14a') like '%marcado%'
   and not pg_temp.en_lista(7));
+select pg_temp.ok('14i la tabla de marcas (con la nota) la leen owner y contador; manager y cajero no ven filas',
+  pg_temp.como('owner', 'select count(*)::text from public.fe_emisor_destino') = '1'
+  and pg_temp.como('contador', 'select count(*)::text from public.fe_emisor_destino') = '1'
+  and pg_temp.como('manager', 'select count(*)::text from public.fe_emisor_destino') = '0'
+  and pg_temp.como('cajero', 'select count(*)::text from public.fe_emisor_destino') = '0');
+select pg_temp.ok('14j marcados: owner los lee (con nombre y nota); manager 42501',
+  (select e ->> 'nombre' = 'Razón social ficticia 231 Siete' and e ->> 'nota' = 'Es un alquiler ficticio'
+     from jsonb_array_elements(pg_temp.j(pg_temp.como('owner', 'select public.fe_emisores_no_proveedor()::text'))) e
+    where e ->> 'cedula' = pg_temp.ced(7))
+  and pg_temp.como('manager', 'select public.fe_emisores_no_proveedor()::text') like 'ERR 42501%');
 select pg_temp.ok('14b sin nota → 22023',
   pg_temp.como('owner', format('select public.fe_emisor_no_es_proveedor(%L, %L)::text', pg_temp.ced(4), 'x')) like 'ERR 22023%');
 select pg_temp.ok('14c el manager no marca', pg_temp.como('manager', format('select public.fe_emisor_no_es_proveedor(%L, %L)::text', pg_temp.ced(4), 'nota de prueba')) like 'ERR 42501%');
@@ -371,17 +403,25 @@ select pg_temp.ok('15e el alta queda en la bitácora de proveedores como alta de
   exists (select 1 from public.suppliers_bitacora b join public.suppliers s on s.id = b.supplier_id
            where s.cedula = pg_temp.ced(4) and b.accion = 'alta' and b.columna = 'cedula' and b.rol = 'owner'));
 
+select pg_temp.hacer('15f', 'owner', format('select public.proveedor_alta_desde_fe(%L)::text', pg_temp.ced(50)));
+select pg_temp.ok('15f desempate en el alta: misma fecha → nombre y razón social de la FE de clave mayor',
+  (select name = 'Emisor ficticio 231 Cincuenta Z' and razon_social = 'Razón social ficticia 231 Cincuenta Z' from public.suppliers where cedula = pg_temp.ced(50)),
+  pg_temp.r('15f'));
+
 -- ── 16 · resolver de una vez (el dueño) ─────────────────────────────────────────────────────────────────────────
 select pg_temp.hacer('16a', 'owner', 'select public.fe_emisores_resolver(false)::text');
-select pg_temp.ok('16a vista previa: cuenta sin escribir (2 por nombre, 3 ambiguo)',
-  (select (r -> 'resultado' ->> 'vinculado_por_nombre')::int = 1 and (r -> 'resultado' ->> 'ambiguo')::int = 1 and not (r ->> 'aplicado')::boolean
+select pg_temp.ok('16a vista previa: cuenta sin escribir (8 por nombre, 3 ambiguo, 2 a mano, 51 alta)',
+  (select (r -> 'resultado' ->> 'vinculado_por_nombre')::int = 1 and (r -> 'resultado' ->> 'ambiguo')::int = 1
+          and (r -> 'resultado' ->> 'decidido_a_mano')::int = 1 and (r -> 'resultado' ->> 'alta')::int = 1 and not (r ->> 'aplicado')::boolean
      from (select pg_temp.j(pg_temp.r('16a')) r) x)
-  and (select cedula is null from public.suppliers where id = pg_temp.id('S2')));
+  and (select cedula is null from public.suppliers where id = pg_temp.id('S8')), pg_temp.r('16a'));
 select pg_temp.ok('16b el contador no resuelve', pg_temp.como('contador', 'select public.fe_emisores_resolver(true)::text') like 'ERR 42501%');
 select pg_temp.hacer('16c', 'owner', 'select public.fe_emisores_resolver(true)::text');
-select pg_temp.ok('16c aplicar: 2 queda en S2 (por alias, origen fe_nombre); 3 ambiguo NO crea un tercero; queda 1',
-  (select (r ->> 'quedan_sin_destino')::int = 1 from (select pg_temp.j(pg_temp.r('16c')) r) x)
-  and (select cedula = pg_temp.ced(2) and cedula_origen = 'fe_nombre' from public.suppliers where id = pg_temp.id('S2'))
+select pg_temp.ok('16c aplicar: 8 queda en S8 (alias, fe_nombre); 2 (desvinculado a mano) NO se re-vincula; 3 ambiguo NO crea un tercero; quedan 2',
+  (select (r ->> 'quedan_sin_destino')::int = 2 from (select pg_temp.j(pg_temp.r('16c')) r) x)
+  and (select cedula = pg_temp.ced(8) and cedula_origen = 'fe_nombre' from public.suppliers where id = pg_temp.id('S8'))
+  and (select cedula is null from public.suppliers where id = pg_temp.id('S2'))
+  and not exists (select 1 from public.fe_emisor_proveedor where cedula = pg_temp.ced(2) and activo)
   and (select count(*) = 0 from public.suppliers where cedula = pg_temp.ced(3))
   and (select count(*) = 2 from public.suppliers where public._proveedor_norm(name) = public._proveedor_norm('Proveedor de prueba 231 Tres')));
 select pg_temp.ok('16d invariante después de 15–16', pg_temp.desfase() = 0, pg_temp.desfase()::text);
@@ -420,6 +460,25 @@ select pg_temp.ok('17f FE de un emisor ya vinculado → nada cambia', (select co
 select pg_temp.ok('17g sin usuario en el JWT (como la ingesta) el alta queda como «sistema» en la bitácora',
   exists (select 1 from public.suppliers_bitacora b join public.suppliers s on s.id = b.supplier_id
            where s.cedula = pg_temp.ced(11) and b.accion = 'alta' and b.columna = 'cedula' and b.rol = 'sistema'));
+-- V20: desvínculo a mano + FE nueva (encendido) → no se re-vincula sola
+select pg_temp.sup('S40', 'Proveedor de prueba 231 Cuarenta');
+select pg_temp.como('owner', format('insert into public.fe_emisor_proveedor (cedula, supplier_id) values (%L, %L) returning 1', pg_temp.ced(40), pg_temp.id('S40')));
+select pg_temp.como('owner', format('update public.fe_emisor_proveedor set activo = false where cedula = %L returning 1', pg_temp.ced(40)));
+select pg_temp.fe(40, pg_temp.ced(40), 'Razón social ficticia 231 Cuarenta', 'Proveedor de prueba 231 Cuarenta', 0);
+select pg_temp.ok('17i encendido: un emisor desvinculado a mano NO se re-vincula solo con la FE siguiente (queda «a mano» en la lista)',
+  not exists (select 1 from public.fe_emisor_proveedor where cedula = pg_temp.ced(40) and activo)
+  and (select cedula is null from public.suppliers where id = pg_temp.id('S40'))
+  and (select e ->> 'sugerencia' = 'a_mano' from jsonb_array_elements(pg_temp.j(pg_temp.sin_destino())) e where e ->> 'cedula' = pg_temp.ced(40)));
+-- V21: proveedor dado de baja + FE nueva (encendido) → no renace otro activo con la misma cédula
+select pg_temp.como('owner', format('update public.suppliers set is_active = false where id = %L returning 1', pg_temp.id('S12')));
+select pg_temp.fe(41, pg_temp.ced(12), 'Proveedor de prueba 231 Doce', null, 0);
+select pg_temp.ok('17j encendido: un proveedor dado de baja NO renace como otro activo con su cédula',
+  (select count(*) = 1 and bool_and(not is_active) from public.suppliers where cedula = pg_temp.ced(12)));
+select pg_temp.hacer('17k', 'owner', format('select public.proveedor_alta_desde_fe(%L)::text', pg_temp.ced(40)));
+select pg_temp.ok('17k «Crear proveedor» del dueño SÍ funciona sobre un emisor decidido a mano (vínculo activo al nuevo)',
+  pg_temp.r('17k') like '%"alta"%'
+  and exists (select 1 from public.fe_emisor_proveedor ep join public.suppliers s on s.id = ep.supplier_id
+               where ep.cedula = pg_temp.ced(40) and ep.activo and s.cedula_origen = 'fe_alta'), pg_temp.r('17k'));
 update public.fe_ajustes set proveedor_alta_auto = false;
 select pg_temp.ok('17h invariante después de 17', pg_temp.desfase() = 0, pg_temp.desfase()::text);
 
@@ -442,13 +501,15 @@ select pg_temp.ok('19 ninguna función de la 231 escribe cash_movements (I5)',
                  and p.proname in ('_cedula_norm', '_proveedor_norm', '_proveedor_rol', '_suppliers_cedula', '_suppliers_vinculo_derivado',
                                    '_fe_emisor_proveedor_a_supplier', '_proveedor_resolver_emisor', '_fe_comprobante_proveedor_auto',
                                    '_fe_emisor_destino_inmutable', 'proveedor_alta_desde_fe', 'fe_emisor_no_es_proveedor',
-                                   'fe_emisor_destino_quitar', 'fe_emisores_sin_destino', 'fe_emisores_resolver', 'proveedores_duplicados')
+                                   'fe_emisor_destino_quitar', 'fe_emisores_sin_destino', 'fe_emisores_resolver', 'proveedores_duplicados',
+                                   '_emisor_decidido_a_mano', 'fe_emisores_no_proveedor')
                  and p.prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?(cash_movements|supplier_credits|credit_applications)\M'));
 select pg_temp.ok('20 ninguna función de la 231 se puede ejecutar como anon',
   not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')
                  and p.proname in ('_proveedor_resolver_emisor', 'proveedor_alta_desde_fe', 'fe_emisor_no_es_proveedor', 'fe_emisor_destino_quitar',
-                                   'fe_emisores_sin_destino', 'fe_emisores_resolver', 'proveedores_duplicados', '_suppliers_vinculo_derivado')));
+                                   'fe_emisores_sin_destino', 'fe_emisores_resolver', 'proveedores_duplicados', '_suppliers_vinculo_derivado',
+                                   '_emisor_decidido_a_mano', 'fe_emisores_no_proveedor')));
 select pg_temp.ok('21 contrato de Caja: idéntico DESPUÉS de todo lo anterior (altas, vínculos, marcas, FE nuevas)',
   (select caja from _antes231) = pg_temp.caja());
 

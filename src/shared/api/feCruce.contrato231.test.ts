@@ -8,7 +8,7 @@ const H = vi.hoisted(() => ({ llamadas: [] as { fn: string; args: Record<string,
 vi.mock('./supabase', () => ({
   supabase: { rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { H.llamadas.push({ fn, args }); return H.resp }) },
 }))
-import { altaProveedorDesdeFe, getEmisoresSinDestino, leerEmisoresSinDestino, marcarNoEsProveedor, quitarNoEsProveedor } from './feCruce'
+import { altaProveedorDesdeFe, getEmisoresNoProveedor, getEmisoresSinDestino, leerEmisoresNoProveedor, leerEmisoresSinDestino, marcarNoEsProveedor, quitarNoEsProveedor } from './feCruce'
 
 const sql = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/231_proveedor_unico.sql'), 'utf8')
 
@@ -20,13 +20,14 @@ describe('231 · RPC', () => {
     await altaProveedorDesdeFe('310100023104')
     await marcarNoEsProveedor('310100023107', 'Alquiler ficticio')
     await quitarNoEsProveedor('310100023107', 'Me equivoqué')
+    await getEmisoresNoProveedor()
     for (const { fn, args } of H.llamadas) {
       const firma = new RegExp(`create function public\\.${fn}\\(([^)]*)\\)`).exec(sql)
       expect(firma, fn).not.toBeNull()
       for (const k of Object.keys(args)) expect(firma![1]).toContain(k)
       expect(sql).toMatch(new RegExp(`grant execute on function[\\s\\S]*public\\.${fn}\\([\\s\\S]*?to authenticated;`))
     }
-    expect(H.llamadas.map(l => l.fn)).toEqual(['fe_emisores_sin_destino', 'proveedor_alta_desde_fe', 'fe_emisor_no_es_proveedor', 'fe_emisor_destino_quitar'])
+    expect(H.llamadas.map(l => l.fn)).toEqual(['fe_emisores_sin_destino', 'proveedor_alta_desde_fe', 'fe_emisor_no_es_proveedor', 'fe_emisor_destino_quitar', 'fe_emisores_no_proveedor'])
   })
   it('un 22023 de la base se muestra sin la etiqueta; un 42501 con el texto de permiso', async () => {
     H.resp = { data: null, error: { code: '22023', message: 'YA_VINCULADO: ese emisor ya tiene proveedor' } }
@@ -54,7 +55,11 @@ describe('231 · lectura de la lista', () => {
     expect(leerEmisoresSinDestino(null)).toEqual([])
   })
   it('las sugerencias que conoce la app son las que manda la base', () => {
-    const m = /'sugerencia', case cardinality\(m\.ids\) when 0 then '(\w+)' when 1 then '(\w+)' else '(\w+)' end/.exec(sql)
-    expect(m?.slice(1)).toEqual(['alta', 'mismo_nombre', 'ambiguo'])
+    const m = /'sugerencia', case when m\.a_mano then '(\w+)' else case cardinality\(m\.ids\) when 0 then '(\w+)' when 1 then '(\w+)' else '(\w+)' end end/.exec(sql)
+    expect(m?.slice(1)).toEqual(['a_mano', 'alta', 'mismo_nombre', 'ambiguo'])
+  })
+  it('marcados: lee lo que manda la base y descarta lo que no tiene cédula', () => {
+    expect(leerEmisoresNoProveedor([{ cedula: '310100023107', nombre: 'Alquiler ficticio', nota: 'n', en: '2026-12-05T10:00:00Z' }, { nota: 'x' }]))
+      .toEqual([{ cedula: '310100023107', nombre: 'Alquiler ficticio', nota: 'n', en: '2026-12-05T10:00:00Z' }])
   })
 })

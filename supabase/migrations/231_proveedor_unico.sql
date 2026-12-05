@@ -24,7 +24,8 @@
 --      con «vigente», como fe_emisor_gasto). Hoy un solo destino: `no_proveedor`. Cuentan también como destino un gasto
 --      (217) o un servicio (211) vigentes del emisor.
 --   5. Emisor NUEVO: `_proveedor_resolver_emisor` (proveedor activo sin cédula con el mismo nombre o alias → se le pone
---      la cédula; ninguno → alta «desde la factura»; dos o más → no decide y queda listado como «ambiguo»). Corre:
+--      la cédula; ninguno → alta «desde la factura»; dos o más → no decide y queda listado como «ambiguo»; un emisor que
+--      una persona ya decidió —desvinculado a mano, proveedor dado de baja, marca quitada— tampoco: queda «a mano»). Corre:
 --        · sola al entrar una FE (trigger AFTER INSERT en fe_comprobantes) SOLO si `fe_ajustes.proveedor_alta_auto` está
 --          encendido (arranca APAGADO: lo enciende el dueño por SQL con firma, como `cruce_exacta_auto` de la 216). Nunca
 --          frena la ingesta: si falla, deja un WARNING y el emisor queda en la lista de pendientes;
@@ -32,7 +33,8 @@
 --   6. RPC (SECURITY DEFINER, search_path fijo, rol adentro → 42501):
 --        `proveedor_alta_desde_fe(cedula)`                     owner: alta con los datos de la última FE del emisor.
 --        `fe_emisor_no_es_proveedor(cedula, nota)` / `fe_emisor_destino_quitar(cedula, nota)`   owner y contador.
---        `fe_emisores_sin_destino(local)`                      owner y contador (todo); manager, su local.
+--        `fe_emisores_sin_destino(local)` / `fe_emisores_no_proveedor()`   owner y contador (el manager no: la tarjeta
+--                                                              es del dueño y la nota es de gerencia).
 --        `fe_emisores_resolver(aplicar)`                       owner.
 --        `proveedores_duplicados()`                            owner: candidatos a duplicado (misma cédula; mismo nombre
 --                                                              normalizado; un nombre contenido en otro) con conteos.
@@ -137,10 +139,10 @@ update public.suppliers s
        cedula_origen = 'vinculo',
        cedula_tipo = (select c.emisor_tipo_id from public.fe_comprobantes c
                        where c.emisor_cedula = ep.cedula and c.emisor_tipo_id ~ '^[0-9]{2}$'
-                       order by c.fecha_emision desc nulls last limit 1),
+                       order by c.fecha_emision desc nulls last, c.clave desc limit 1),
        razon_social = (select left(btrim(c.emisor_nombre), 200) from public.fe_comprobantes c
                         where c.emisor_cedula = ep.cedula and nullif(btrim(c.emisor_nombre), '') is not null
-                        order by c.fecha_emision desc nulls last limit 1)
+                        order by c.fecha_emision desc nulls last, c.clave desc limit 1)
   from public.fe_emisor_proveedor ep
  where ep.supplier_id = s.id and ep.activo;
 alter table public.suppliers enable trigger trg_suppliers_updated_at;
@@ -197,8 +199,10 @@ create trigger trg_fe_emisor_destino_inmutable before update or delete on public
   for each row execute function public._fe_emisor_destino_inmutable();
 
 alter table public.fe_emisor_destino enable row level security;
+-- Solo owner y contador (ronda 2): la nota es de gerencia y la tarjeta es del dueño. Sin location_id a propósito: el
+-- emisor es una empresa (global, como suppliers); lo que es por local vive en fe_emisor_gasto / fe_emisor_servicio.
 create policy fe_emisor_destino_leer on public.fe_emisor_destino
-  for select to authenticated using ((select public.get_my_role())::text in ('owner', 'contador', 'manager'));
+  for select to authenticated using ((select public.get_my_role())::text in ('owner', 'contador'));
 revoke all on table public.fe_emisor_destino from public, anon, authenticated;
 grant select on table public.fe_emisor_destino to authenticated;
 
@@ -326,6 +330,10 @@ begin
   if coalesce(current_setting('satori.vinculo_231', true), '') = 'si' then
     return new;                           -- la escribe el trigger de suppliers: ya está en sincronía
   end if;
+  -- el rol primero (ronda 2): un manager recibe 42501 y no un 22023 que cuente algo del proveedor
+  if public._proveedor_rol() not in ('owner', 'sistema') then
+    raise exception 'SOLO_DUENO: el vínculo emisor → proveedor lo carga el dueño' using errcode = '42501';
+  end if;
   new.cedula := public._cedula_norm(new.cedula);
   perform set_config('satori.vinculo_231', 'si', true);
   perform set_config('satori.proveedor_231', 'si', true);
@@ -361,8 +369,26 @@ create trigger trg_fe_emisor_proveedor_a_supplier before insert or update on pub
   for each row execute function public._fe_emisor_proveedor_a_supplier();
 
 -- ── 8. Resolver un emisor (interna) ──────────────────────────────────────────────────────────────────────────
--- p_modo: 'auto' (nombre o alias igual a UN proveedor activo sin cédula → se le pone; ninguno → alta; varios → no decide)
---         'alta' (siempre alta desde la factura).
+-- Una persona ya decidió sobre este emisor (ronda 2, V20/V21): hay una fila de vínculo (aunque esté apagada: se
+-- desvinculó a mano), un proveedor con esa cédula (aunque esté dado de baja), o una marca de destino (vigente o quitada)
+-- o un gasto / servicio (vigente o dado de baja). El modo «auto» no lo toca: lo resuelve el dueño desde la tarjeta.
+create function public._emisor_decidido_a_mano(p_cedula text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (select 1 from public.fe_emisor_proveedor ep where ep.cedula = p_cedula)
+      or exists (select 1 from public.suppliers s where s.cedula = p_cedula)
+      or exists (select 1 from public.fe_emisor_destino d where d.cedula = p_cedula)
+      or exists (select 1 from public.fe_emisor_gasto g where g.cedula = p_cedula)
+      or exists (select 1 from public.fe_emisor_servicio v where v.cedula = p_cedula)
+$$;
+
+-- p_modo: 'auto' (nombre o alias igual a UN proveedor activo sin cédula → se le pone; ninguno → alta; varios → no decide;
+--                 nunca sobre un emisor que una persona ya decidió: _emisor_decidido_a_mano)
+--         'alta' (siempre alta desde la factura: la pide el dueño).
 -- Nunca toca un emisor que ya tiene proveedor o destino (gasto, servicio o no_proveedor vigentes).
 create function public._proveedor_resolver_emisor(p_cedula text, p_modo text)
 returns jsonb
@@ -394,10 +420,13 @@ begin
      or exists (select 1 from public.fe_emisor_servicio s where s.cedula = v_ced and s.vigente) then
     return jsonb_build_object('cedula', v_ced, 'accion', 'ya_tenia_destino');
   end if;
+  if p_modo = 'auto' and public._emisor_decidido_a_mano(v_ced) then
+    return jsonb_build_object('cedula', v_ced, 'accion', 'decidido_a_mano');
+  end if;
   select k.emisor_nombre, k.emisor_nombre_comercial, k.emisor_tipo_id into c
     from public.fe_comprobantes k
    where k.emisor_cedula = v_ced
-   order by k.fecha_emision desc nulls last, k.creado_en desc
+   order by k.fecha_emision desc nulls last, k.clave desc
    limit 1;
   if not found then
     raise exception 'No hay facturas de ese emisor' using errcode = '22023';
@@ -566,17 +595,14 @@ as $$
 declare
   v_rol text := public._fe_rol_compras();
 begin
-  if v_rol is null then
-    raise exception 'Sin permiso' using errcode = '42501';
-  end if;
-  if (p_local is null and v_rol not in ('owner', 'contador')) or (p_local is not null and not public._fe_puede_local(p_local)) then
-    raise exception 'Sin permiso para ese local' using errcode = '42501';
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Lo ven el dueño y el contador' using errcode = '42501';
   end if;
   return coalesce((
     with fe as (
       select k.emisor_cedula as cedula, count(*) as n_fe, max(k.fecha_emision) as ultima,
-             (array_agg(k.emisor_nombre_comercial order by k.fecha_emision desc nulls last))[1] as nc,
-             (array_agg(k.emisor_nombre order by k.fecha_emision desc nulls last))[1] as nr
+             (array_agg(k.emisor_nombre_comercial order by k.fecha_emision desc nulls last, k.clave desc))[1] as nc,
+             (array_agg(k.emisor_nombre order by k.fecha_emision desc nulls last, k.clave desc))[1] as nr
         from public.fe_comprobantes k
        where k.emisor_cedula is not null and k.estado_parseo = 'ok'
          and k.fecha_emision >= public.fe_corte_historico()
@@ -594,7 +620,8 @@ begin
       union
       select s.id, public._proveedor_norm(a) from public.suppliers s, unnest(coalesce(s.aliases, '{}')) a
        where s.is_active and s.cedula is null),
-    sinn as materialized (select sin.*, public._proveedor_norm(sin.nc) as nnc, public._proveedor_norm(sin.nr) as nnr from sin),
+    sinn as materialized (select sin.*, public._proveedor_norm(sin.nc) as nnc, public._proveedor_norm(sin.nr) as nnr,
+                                 public._emisor_decidido_a_mano(sin.cedula) as a_mano from sin),
     m as (
       select sinn.*, coalesce((select array_agg(distinct c.id order by c.id) from cand c
                                 where c.n is not null and c.n in (sinn.nnc, sinn.nnr)), '{}') as ids
@@ -602,10 +629,34 @@ begin
     select jsonb_agg(jsonb_build_object(
              'cedula', m.cedula, 'nombre', coalesce(nullif(btrim(m.nc), ''), m.nr), 'razon_social', m.nr,
              'n_fe', m.n_fe, 'ultima', m.ultima,
-             'sugerencia', case cardinality(m.ids) when 0 then 'alta' when 1 then 'mismo_nombre' else 'ambiguo' end,
-             'sugerido_supplier_id', case when cardinality(m.ids) = 1 then m.ids[1] end)
+             'sugerencia', case when m.a_mano then 'a_mano' else case cardinality(m.ids) when 0 then 'alta' when 1 then 'mismo_nombre' else 'ambiguo' end end,
+             'sugerido_supplier_id', case when not m.a_mano and cardinality(m.ids) = 1 then m.ids[1] end)
            order by m.n_fe desc, m.cedula)
       from m), '[]'::jsonb);
+end
+$$;
+
+-- Emisores marcados «no es proveedor» (vigentes), para deshacer desde la tarjeta. Owner y contador.
+create function public.fe_emisores_no_proveedor()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_rol text := public._fe_rol_compras();
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Lo ven el dueño y el contador' using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'cedula', d.cedula, 'nota', d.nota, 'rol', d.rol, 'en', d.en,
+             'nombre', (select coalesce(nullif(btrim(k.emisor_nombre_comercial), ''), k.emisor_nombre) from public.fe_comprobantes k
+                         where k.emisor_cedula = d.cedula order by k.fecha_emision desc nulls last, k.clave desc limit 1))
+           order by d.en desc, d.cedula)
+      from public.fe_emisor_destino d where d.vigente and d.destino = 'no_proveedor'), '[]'::jsonb);
 end
 $$;
 
@@ -632,7 +683,8 @@ begin
       r := public._proveedor_resolver_emisor(e ->> 'cedula', 'auto');
       k := r ->> 'accion';
     else
-      k := case e ->> 'sugerencia' when 'alta' then 'alta' when 'mismo_nombre' then 'vinculado_por_nombre' else 'ambiguo' end;
+      k := case e ->> 'sugerencia' when 'alta' then 'alta' when 'mismo_nombre' then 'vinculado_por_nombre'
+                                    when 'a_mano' then 'decidido_a_mano' else 'ambiguo' end;
     end if;
     v_res := v_res || jsonb_build_object(k, coalesce((v_res ->> k)::int, 0) + 1);
   end loop;
@@ -682,12 +734,12 @@ $$;
 revoke all on function public._cedula_norm(text), public._proveedor_norm(text), public._proveedor_rol(),
                        public._suppliers_cedula(), public._suppliers_vinculo_derivado(), public._fe_emisor_proveedor_a_supplier(),
                        public._proveedor_resolver_emisor(text, text), public._fe_comprobante_proveedor_auto(),
-                       public._fe_emisor_destino_inmutable(),
+                       public._fe_emisor_destino_inmutable(), public._emisor_decidido_a_mano(text), public.fe_emisores_no_proveedor(),
                        public.proveedor_alta_desde_fe(text), public.fe_emisor_no_es_proveedor(text, text),
                        public.fe_emisor_destino_quitar(text, text), public.fe_emisores_sin_destino(text),
                        public.fe_emisores_resolver(boolean), public.proveedores_duplicados()
   from public, anon, authenticated;
 grant execute on function public.proveedor_alta_desde_fe(text), public.fe_emisor_no_es_proveedor(text, text),
                           public.fe_emisor_destino_quitar(text, text), public.fe_emisores_sin_destino(text),
-                          public.fe_emisores_resolver(boolean), public.proveedores_duplicados()
+                          public.fe_emisores_resolver(boolean), public.proveedores_duplicados(), public.fe_emisores_no_proveedor()
   to authenticated;

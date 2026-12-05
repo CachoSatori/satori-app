@@ -75,8 +75,29 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                           {'14a'}),
     # la lista mira también antes del corte
     'lista_sin_corte': ([("         and k.fecha_emision >= public.fe_corte_historico()\n         and (p_local", "         and (p_local")], {'12a'}),
-    # el manager lee todos los locales
-    'lista_sin_local': ([("  if (p_local is null and v_rol not in ('owner', 'contador')) or", "  if")], {'13b'}),
+    # el manager lee la lista (ronda 2: solo owner y contador)
+    'lista_manager': ([("  if v_rol is null or v_rol not in ('owner', 'contador') then\n    raise exception 'Lo ven el dueño y el contador' using errcode = '42501';\n  end if;\n  return coalesce((\n    with fe as",
+                        "  if v_rol is null then\n    raise exception 'Lo ven el dueño y el contador' using errcode = '42501';\n  end if;\n  return coalesce((\n    with fe as")],
+                      {'13b', '13c'}),
+    # el manager lee las marcas y sus notas
+    'destino_leer_manager': ([("  for select to authenticated using ((select public.get_my_role())::text in ('owner', 'contador'));",
+                               "  for select to authenticated using ((select public.get_my_role())::text in ('owner', 'contador', 'manager'));")], {'14i'}),
+    # el manager lee los marcados
+    'marcados_manager': ([("  if v_rol is null or v_rol not in ('owner', 'contador') then\n    raise exception 'Lo ven el dueño y el contador' using errcode = '42501';\n  end if;\n  return coalesce((\n    select jsonb_agg",
+                           "  if v_rol is null then\n    raise exception 'Lo ven el dueño y el contador' using errcode = '42501';\n  end if;\n  return coalesce((\n    select jsonb_agg")],
+                         {'14j'}),
+    # el trigger del vínculo directo no mira el rol primero (el manager recibe el 22023 que cuenta algo)
+    'vinculo_rol_despues': ([("  if public._proveedor_rol() not in ('owner', 'sistema') then\n    raise exception 'SOLO_DUENO: el vínculo emisor",
+                              "  if false then\n    raise exception 'SOLO_DUENO: el vínculo emisor")], {'10d', '10e'}),
+    # el auto no respeta lo decidido a mano (V20, V21)
+    'auto_ignora_a_mano': ([("  if p_modo = 'auto' and public._emisor_decidido_a_mano(v_ced) then\n", "  if false then\n")], {'16c', '17i', '17j'}),
+    # sin desempate por clave: en la lista, en el alta y en el relleno
+    'sin_desempate_lista': ([("(array_agg(k.emisor_nombre_comercial order by k.fecha_emision desc nulls last, k.clave desc))[1] as nc,",
+                              "(array_agg(k.emisor_nombre_comercial order by k.fecha_emision desc nulls last, k.clave asc))[1] as nc,")], {'12d'}),
+    'sin_desempate_alta': ([("   order by k.fecha_emision desc nulls last, k.clave desc\n", "   order by k.fecha_emision desc nulls last, k.clave asc\n")], {'15f'}),
+    'sin_desempate_relleno': ([("       razon_social = (select left(btrim(c.emisor_nombre), 200) from public.fe_comprobantes c\n                        where c.emisor_cedula = ep.cedula and nullif(btrim(c.emisor_nombre), '') is not null\n                        order by c.fecha_emision desc nulls last, c.clave desc limit 1)",
+                                "       razon_social = (select left(btrim(c.emisor_nombre), 200) from public.fe_comprobantes c\n                        where c.emisor_cedula = ep.cedula and nullif(btrim(c.emisor_nombre), '') is not null\n                        order by c.fecha_emision desc nulls last, c.clave asc limit 1)")],
+                              {'1a'}),
     # «no es proveedor» sin nota
     'destino_sin_nota': ([("  if v_nota is null or length(v_nota) < 3 or length(v_nota) > 500 then\n    raise exception 'Escribí por qué no es proveedor",
                            "  if false then\n    raise exception 'Escribí por qué no es proveedor")], {'14b'}),

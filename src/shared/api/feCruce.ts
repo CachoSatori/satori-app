@@ -185,7 +185,7 @@ export function setAvisosManager(locationId: string, encendido: boolean) {
 }
 
 // ── Mig 231: proveedor único (la cédula vive en el proveedor; emisor sin proveedor → alta o «no es proveedor») ─────────
-export type SugerenciaEmisor = 'alta' | 'mismo_nombre' | 'ambiguo'
+export type SugerenciaEmisor = 'alta' | 'mismo_nombre' | 'ambiguo' | 'a_mano'
 export interface EmisorSinDestino {
   cedula: string
   nombre: string | null
@@ -195,7 +195,7 @@ export interface EmisorSinDestino {
   sugerencia: SugerenciaEmisor
   sugerido_supplier_id: string | null
 }
-const SUGERENCIAS: SugerenciaEmisor[] = ['alta', 'mismo_nombre', 'ambiguo']
+const SUGERENCIAS: SugerenciaEmisor[] = ['alta', 'mismo_nombre', 'ambiguo', 'a_mano']
 export function leerEmisoresSinDestino(raw: unknown): EmisorSinDestino[] {
   return (Array.isArray(raw) ? raw : []).map((x): EmisorSinDestino | null => {
     const o = resultadoDe(x)
@@ -206,7 +206,7 @@ export function leerEmisoresSinDestino(raw: unknown): EmisorSinDestino[] {
              sugerencia: sug, sugerido_supplier_id: t(o.sugerido_supplier_id) }
   }).filter((x): x is EmisorSinDestino => x !== null)
 }
-/** Emisores desde el corte sin proveedor ni destino (owner y contador; manager, su local). */
+/** Emisores desde el corte sin proveedor ni destino (owner y contador; el manager no). */
 export function getEmisoresSinDestino(local: string | null = null): Promise<Resultado<EmisorSinDestino[]>> {
   return rpc('fe_emisores_sin_destino', { p_local: local }, 'No se pudo leer qué emisores faltan vincular.', leerEmisoresSinDestino)
 }
@@ -220,4 +220,16 @@ export function marcarNoEsProveedor(cedula: string, nota: string) {
 }
 export function quitarNoEsProveedor(cedula: string, nota: string) {
   return rpc('fe_emisor_destino_quitar', { p_cedula: cedula, p_nota: nota }, 'No se pudo quitar la marca.', resultadoDe)
+}
+export interface EmisorNoProveedor { cedula: string; nombre: string | null; nota: string | null; en: string | null }
+export function leerEmisoresNoProveedor(raw: unknown): EmisorNoProveedor[] {
+  return (Array.isArray(raw) ? raw : []).map((x): EmisorNoProveedor | null => {
+    const o = resultadoDe(x)
+    const cedula = t(o.cedula)
+    return cedula ? { cedula, nombre: t(o.nombre), nota: t(o.nota), en: t(o.en) } : null
+  }).filter((x): x is EmisorNoProveedor => x !== null)
+}
+/** Emisores marcados «no es proveedor» (vigentes), para deshacer. Owner y contador. */
+export function getEmisoresNoProveedor(): Promise<Resultado<EmisorNoProveedor[]>> {
+  return rpc('fe_emisores_no_proveedor', {}, 'No se pudo leer qué emisores están marcados.', leerEmisoresNoProveedor)
 }

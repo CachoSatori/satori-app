@@ -7,12 +7,16 @@
  *  · «Es <proveedor>» cuando hay UN proveedor sin cédula con el mismo nombre o alias (sugerido por la base);
  *  · «Vincular a…» cualquier proveedor activo (lo mismo que la Ficha de proveedores: la cédula pasa al proveedor);
  *  · «Crear proveedor con los datos de la factura» (nombre comercial, razón social y cédula de la última FE);
- *  · «No es proveedor…» con nota (alquiler, servicio público…).
+ *  · «No es proveedor…» con nota (alquiler, servicio público…), y debajo los marcados con «Deshacer» (confirmación y nota):
+ *    el emisor vuelve a la lista.
+ * Un emisor que una persona ya decidió (desvinculado a mano, proveedor dado de baja, marca quitada) dice «Ya se decidió a
+ * mano»: la base no lo resuelve sola (ronda 2).
  * Nada de esto toca Caja: ni egresos, ni pendientes, ni saldos a favor.
  */
 import { useCallback, useEffect, useState } from 'react'
 import {
-  altaProveedorDesdeFe, getEmisoresSinDestino, marcarNoEsProveedor, vincularEmisor, type EmisorSinDestino,
+  altaProveedorDesdeFe, getEmisoresNoProveedor, getEmisoresSinDestino, marcarNoEsProveedor, quitarNoEsProveedor, vincularEmisor,
+  type EmisorNoProveedor, type EmisorSinDestino,
 } from '../../shared/api/feCruce'
 import type { Supplier } from '../../shared/types/database'
 
@@ -22,6 +26,7 @@ const SUGERENCIA: Record<EmisorSinDestino['sugerencia'], string> = {
   alta: 'No se parece a ningún proveedor',
   mismo_nombre: 'Mismo nombre que un proveedor sin cédula',
   ambiguo: 'Se parece a más de un proveedor: elegí cuál',
+  a_mano: 'Ya se decidió a mano antes (desvinculado o dado de baja): elegí vos',
 }
 
 interface Props {
@@ -32,22 +37,23 @@ interface Props {
 
 export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) {
   const [lista, setLista] = useState<EmisorSinDestino[] | null>(null)
+  const [marcados, setMarcados] = useState<EmisorNoProveedor[]>([])
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
 
-  const leer = useCallback(async () => {
-    const r = await getEmisoresSinDestino(null)
+  const traer = useCallback(() => Promise.all([getEmisoresSinDestino(null), getEmisoresNoProveedor()]), [])
+  const aplicar = useCallback(([r, m]: Awaited<ReturnType<typeof traer>>) => {
     if (r.ok) { setLista(r.data); setError(null) } else { setError(r.error) }
+    // si los marcados no se pueden leer, la lista se muestra igual (sin «Deshacer»)
+    setMarcados(m.ok ? m.data : [])
   }, [])
+  const leer = useCallback(async () => { aplicar(await traer()) }, [traer, aplicar])
   useEffect(() => {
     let vivo = true
-    void getEmisoresSinDestino(null).then(r => {
-      if (!vivo) return
-      if (r.ok) { setLista(r.data); setError(null) } else { setError(r.error) }
-    })
+    void traer().then(x => { if (vivo) aplicar(x) })
     return () => { vivo = false }
-  }, [])
+  }, [traer, aplicar])
 
   async function correr(clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) {
     setOcupado(clave); setAviso(null)
@@ -58,7 +64,7 @@ export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) 
   }
 
   if (error) return <p role="alert" style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>{error}</p>
-  if (!lista || lista.length === 0) return null
+  if (!lista || (lista.length === 0 && marcados.length === 0)) return null
   const nombreDe = new Map(suppliers.map(s => [s.id, s.name]))
   const activos = suppliers.filter(s => s.is_active !== false && !s.cedula)
 
@@ -67,6 +73,13 @@ export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) 
     if (nota === null) return
     if (nota.trim().length < 3) { setAviso('Para marcarlo hace falta una nota.'); return }
     void correr(`n${e.cedula}`, () => marcarNoEsProveedor(e.cedula, nota.trim()), 'Listo: queda como «no es proveedor».')
+  }
+  const deshacer = (m: EmisorNoProveedor) => {
+    if (!window.confirm(`¿Deshacer «No es proveedor» de ${m.nombre ?? m.cedula}?\n\nVuelve a la lista de emisores sin proveedor. Queda con tu nombre, la hora y la nota.`)) return
+    const nota = window.prompt('¿Por qué se deshace? (obligatorio)')
+    if (nota === null) return
+    if (nota.trim().length < 3) { setAviso('Para deshacer hace falta una nota.'); return }
+    void correr(`q${m.cedula}`, () => quitarNoEsProveedor(m.cedula, nota.trim()), 'Listo: el emisor volvió a la lista.')
   }
 
   return (
@@ -77,7 +90,7 @@ export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) 
         la cédula queda en el proveedor y no se repite.
       </p>
       {aviso && <p role="status" style={{ fontSize: '0.8rem' }}>{aviso}</p>}
-      <div className="vt-tbl-wrap"><table className="vt-tbl">
+      {lista.length > 0 && <div className="vt-tbl-wrap"><table className="vt-tbl">
         <thead><tr><th>Emisor</th><th className="r">FE</th><th>Qué hacer</th></tr></thead>
         <tbody>{lista.map(e => (
           <tr key={e.cedula} data-cedula={e.cedula}>
@@ -114,7 +127,22 @@ export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) 
             </td>
           </tr>
         ))}</tbody>
-      </table></div>
+      </table></div>}
+      {marcados.length > 0 && (
+        <>
+          <div className="vt-sl">Marcados «no es proveedor» ({marcados.length})</div>
+          <div className="vt-tbl-wrap"><table className="vt-tbl">
+            <thead><tr><th>Emisor</th><th>Por qué</th><th></th></tr></thead>
+            <tbody>{marcados.map(m => (
+              <tr key={m.cedula} data-marcado={m.cedula}>
+                <td style={ENVUELVE}>{m.nombre ?? '—'}<div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>cédula {m.cedula}</div></td>
+                <td style={ENVUELVE}>{m.nota ?? '—'}</td>
+                <td><button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => deshacer(m)}>Deshacer</button></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </>
+      )}
     </section>
   )
 }

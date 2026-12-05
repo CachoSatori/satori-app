@@ -16,8 +16,16 @@
 - `fe_ajustes.proveedor_alta_auto` (**apagado**) + trigger AFTER INSERT en `fe_comprobantes` que, solo encendido,
   resuelve el emisor de una FE nueva (desde el corte, parseo `ok`); si falla deja un WARNING y la ingesta sigue.
 - RPC: `proveedor_alta_desde_fe` (owner) · `fe_emisor_no_es_proveedor` / `fe_emisor_destino_quitar` (owner y contador) ·
-  `fe_emisores_sin_destino` (owner y contador; manager su local) · `fe_emisores_resolver` (owner) ·
-  `proveedores_duplicados` (owner).
+  `fe_emisores_sin_destino` y `fe_emisores_no_proveedor` (**owner y contador**; el manager no, ronda 2) ·
+  `fe_emisores_resolver` (owner) · `proveedores_duplicados` (owner).
+- **Lo decidido a mano manda (ronda 2, V20/V21):** el modo automático (trigger y `fe_emisores_resolver`) **salta** un emisor
+  que una persona ya decidió: fila de vínculo apagada (desvinculado a mano), proveedor con esa cédula aunque esté dado de
+  baja, marca «no es proveedor» vigente o quitada, gasto o servicio aunque estén dados de baja. Queda en la lista como
+  «a mano»; «Crear proveedor» del dueño sí funciona sobre él.
+- **Por qué `fe_emisor_destino` no lleva `location_id`:** el emisor es una empresa (una cédula), global como `suppliers`;
+  «no es proveedor» habla de esa empresa, no de un local. Lo que sí es por local (a qué cuenta va un gasto o servicio)
+  ya vive en `fe_emisor_gasto` / `fe_emisor_servicio`, que llevan local. Como no hay local para filtrar, la tabla y la
+  lista las leen solo owner y contador (la nota es de gerencia); el manager no.
 - App (solo el owner la ve): tarjeta «Emisores sin proveedor (N)» en Inventario → 🔗 Cruce de compras.
 
 **No pasa:** nada de `cash_movements` (ninguna función de la 231 lo escribe), `supplier_credits`, `credit_applications`,
@@ -30,12 +38,22 @@
 | Qué | Valor |
 |---|---|
 | Rama · cabeza | `claude/pr11-proveedor-unico` · el SHA del PR al firmar |
-| md5 `supabase/migrations/231_proveedor_unico.sql` | `9519903b2819e749bbd62f5b84045e0e` |
-| md5 `scripts/sql/231_rollback.sql` | `2d66128ab199adc08c42f04fa7976e2a` |
-| Guarda: md5(prosrc) `_suppliers_guarda_pago` | `91acdec3cec3d0e3510db281ac3f641f` (prod 5-dic = local) |
-| Guarda: md5(prosrc) `fe_receptores_sello` | `ffb4f02ca8585c79169bd1b30ef65577` (prod 5-dic = local) |
+| md5 `supabase/migrations/231_proveedor_unico.sql` | `a0e3074c5333d1a37af479d508832eb0` |
+| md5 `scripts/sql/231_rollback.sql` | `7a89a089f5529ec7aa96c66c2bb11e82` |
+| Guarda: md5(prosrc) `_suppliers_guarda_pago` | `91acdec3cec3d0e3510db281ac3f641f` (prod 5-dic = local; **releído por el verificador independiente**, ronda 1) |
+| Guarda: md5(prosrc) `fe_receptores_sello` | `ffb4f02ca8585c79169bd1b30ef65577` (prod 5-dic = local; **releído por el verificador independiente**, ronda 1) |
 | Guarda: triggers | suppliers `trg_suppliers_guarda_pago,trg_suppliers_updated_at` · fe_emisor_proveedor `trg_fe_emisor_proveedor_sello` · fe_comprobantes ninguno |
 | Sagrados | `tipCalculations.ts` 7603ba5a · `cashUtils.ts` b597c697 · `cierrePozo.ts` bf22ee44 (sin cambios) |
+
+### 2.1 Convivencia con 225–230 (PR abiertos)
+
+Contrastado contra los borradores de la 225, 226, 228, 229 y 230 (copias del verificador, 5-dic): **ninguno** crea o
+reemplaza funciones con los nombres de la 231, ni triggers en `suppliers`, `fe_emisor_proveedor` o `fe_comprobantes`, ni
+columnas en `fe_ajustes`, ni toca `_suppliers_guarda_pago` / `fe_receptores_sello` (las guardas md5 de la 231 siguen
+valiendo en cualquier orden). La 225 solo **lee** `suppliers.name`; la 226 solo **lee** `fe_emisor_proveedor` (cédula del
+proveedor del pago «cuando tiene UN solo emisor vinculado», que la 231 garantiza: 1 proveedor = 1 cédula). La 227 no se
+vio (sin borrador a la vista). Orden de ledger: 231 va después de 225–230 por número; si alguna entra después, Branching
+la rechaza por versión menor (regla 3), no por choque con la 231.
 
 ## 3. Lecturas previas en PROD (5-dic, 04:40–05:20 CR; ref `yiczgdti…`; ledger 224; solo SELECT; solo conteos)
 
@@ -62,7 +80,8 @@ Consultas: [`scripts/sql/231_lecturas_prod.sql`](../../scripts/sql/231_lecturas_
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=230` + preludios 207/211/215/231 + la 215; ROLLBACK)
 
-- Batería `scripts/sql/231_pruebas.py --psql … --local`: **76/76**. Casos: relleno (1a, 1b), columnas viejas iguales con
+- Batería `scripts/sql/231_pruebas.py --psql … --local`: **85/85** (ronda 2: + 10d/10e rol primero, 12d/15f/1a desempate,
+  14i/14j lectura por rol, 17i/17j/17k lo decidido a mano). Casos: relleno (1a, 1b), columnas viejas iguales con
   `updated_at` (2), **contrato de Caja idéntico** después de migrar (3) y después de todo (21), dos activos misma cédula →
   23505 (4, 4b normalizada), inactivo sí (5a) y reactivar no (5b), roles (6a–7b; el cajero sigue dando de alta sin cédula,
   6c), vínculo derivado (8a–8f), pantalla de hoy (9a–10c), invariante vínculo ⇔ cédula (3b, 8f, 11, 16d, 17h), lista
@@ -70,11 +89,14 @@ Consultas: [`scripts/sql/231_lecturas_prod.sql`](../../scripts/sql/231_lecturas_
   FE nueva con el interruptor (17a–17h: apagado no hace nada; encendido alta o por nombre; antes del corte / revisar /
   otro receptor nada; **un fallo no frena la ingesta**), candidatos (18a–18c), I5 estática (19), anon (20), guardas y vuelta
   atrás (90–95).
-- Mutaciones `--mutar todas`: **29/29 muerden** (ver el cuerpo del PR).
-- Formato staging (`para_staging`, compactado): **76/76** en local; bloque de **77 KB** (< 100 KB); medición **47 KB**.
+- Mutaciones `--mutar todas`: **36/36 muerden** (ver el cuerpo del PR).
+- Casos y mutaciones del verificador independiente (28 casos V*, 12 mutaciones) contra esta cabeza: caen solo los que la
+  ronda 2 cambió a propósito (V9, V10: el manager ya no lee; V20-OBS, V21-OBS: observaban el defecto y ahora dan «no»);
+  2 de sus mutaciones ya no calzan (el texto cambió en la ronda 2) y las reemplazan `lista_manager` y `destino_leer_manager`.
+- Formato staging (`para_staging`, compactado): **85/85** en local; bloque de **86 KB** (< 100 KB); medición **50 KB**.
 - P2 sintética ×3 de prod (273 proveedores, 1 053 FE, 3 387 egresos; mediana de 3 rondas): insertar 150 FE **sin** la 231
-  3,7 ms → **con** la 231 apagada 7,4 ms (diferencia < 100 ms) · encendida con 150 altas 344 ms · `fe_emisores_sin_destino`
-  22 ms · `fe_emisores_resolver(false)` 22 ms · `proveedores_duplicados` 20 ms. Metas en `METAS` del script.
+  4,3 ms → **con** la 231 apagada 5,2 ms (diferencia < 100 ms) · encendida con 150 altas 309 ms · `fe_emisores_sin_destino`
+  18 ms · `fe_emisores_resolver(false)` 19 ms · `proveedores_duplicados` 13 ms (ronda 2). Metas en `METAS` del script.
 - TypeScript: contrato de Caja (`proveedorUnico.contratoCaja.test.ts`), RPC y lectura (`feCruce.contrato231.test.ts`),
   tarjeta (`InvEmisoresSinProveedor.render.test.tsx`) y «solo el owner» (`InvCruceFe.render.test.tsx`).
 
@@ -107,7 +129,7 @@ el que tiene egresos o cédula y desactivar el vacío**. Ninguno de los dos pare
 **D-231-2 · Los 10 emisores sin proveedor ni destino.** Opciones: (a) **recomendada**: después de D-231-1,
 `select fe_emisores_resolver(false);` (vista previa; hoy daría 6 altas · 3 por nombre · 1 ambiguo, que con el par 1
 resuelto pasa a «por nombre») y, si el dueño está de acuerdo, `select fe_emisores_resolver(true);` como owner; lo que quede,
-uno por uno en la tarjeta (vincular, crear o «No es proveedor…»). (b) Todos uno por uno en la tarjeta (≈ 10 toques).
+uno por uno en la tarjeta (vincular, crear o «No es proveedor…»; «Deshacer» en los marcados). (b) Todos uno por uno en la tarjeta (≈ 10 toques).
 Con eso se cumple el «Done»: **0 emisores desde el corte sin proveedor o destino**.
 
 **D-231-3 · Interruptor `proveedor_alta_auto`.** (a) **recomendada**: encenderlo después de D-231-2 y de la validación
@@ -131,7 +153,7 @@ esperado, o el ledger no tiene **una** fila 231 con su nombre → parar y avisar
 
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/pr11-proveedor-unico, cabeza <SHA del PR>.
-Objetivo: batería (76 casos), 29 mutaciones y P2 ×3 de la mig 231 en STAGING, sin dejar nada: cada corrida termina en un ERROR
+Objetivo: batería (85 casos), 36 mutaciones y P2 ×3 de la mig 231 en STAGING, sin dejar nada: cada corrida termina en un ERROR
 a propósito con el resultado en JSON (la transacción nunca llega a commit). De a UNA llamada por vez. Cada bloque pesa < 100 KB
 (el script lo comprueba antes de mandarlo).
 0. Leé el ref en pantalla. Solo lectura:
@@ -141,10 +163,10 @@ a propósito con el resultado en JSON (la transacción nunca llega a commit). De
    select md5(prosrc) from pg_proc where oid = 'public.fe_receptores_sello()'::regprocedure;     → ffb4f02c…
    (si staging no tiene la 215 o la 217, pará y avisá: la batería las necesita)
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres):
-   python3 scripts/sql/231_pruebas.py --staging                  → {"ok": 76, "total": 76, "fallan": []}
-   python3 scripts/sql/231_pruebas.py --staging --mutar todas    → 29 líneas «✓», ninguna «✗»
+   python3 scripts/sql/231_pruebas.py --staging                  → {"ok": 85, "total": 85, "fallan": []}
+   python3 scripts/sql/231_pruebas.py --staging --mutar todas    → 36 líneas «✓», ninguna «✗»
    python3 scripts/sql/231_pruebas.py --staging-medir            → corrélo 3 veces (P2 ×3); cada vez 5 líneas «✓»
-   md5 del .sql en el clon: 9519903b2819e749bbd62f5b84045e0e
+   md5 del .sql en el clon: a0e3074c5333d1a37af479d508832eb0
 2. Repetí el 0 (→ null) y: select count(*) from auth.users where id::text like '00000000-0000-4000-8231-%';  → 0
    select count(*) from public.suppliers where name like 'Proveedor ficticio 231m-%' or name like 'Proveedor de prueba 231%';  → 0
 Guardrails: no apliques la 231 en staging ni toques prod. Si algo pide confirmar un drop/delete/truncate, NO reescribas el SQL

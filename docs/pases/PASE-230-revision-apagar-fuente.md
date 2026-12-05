@@ -54,8 +54,8 @@ posteaba `complete_inventory_review` al completar una tarea). No afecta el P&L (
 
 ## 3. Lecturas previas en PROD (ref `yiczgdti…`; SOLO SELECT; la corre la sesión con turno de prod)
 
-**NO CORRIDAS por el agente** (el permiso de lectura de prod le fue denegado): las corre la sesión coordinadora con turno
-de prod, de a una, y anota el resultado acá antes de pedir la firma.
+Corridas por la **sesión coordinadora** (solo SELECT, 2026-12-05 ~05:00 -06:00); el agente no tenía permiso de lectura de
+prod. Anotadas tal cual las informó la coordinadora.
 
 ```sql
 -- 3.1 ledger
@@ -80,12 +80,16 @@ select count(*), count(*) filter (where created_at >= '2026-12-02 00:00-06') fro
 
 | Qué | Valor |
 |---|---|
-| Ledger | _pendiente_ |
-| md5 vivo | _pendiente_ (si no es `aa5c998d…`, se para: el md5 de la guarda sale del .sql de la 042) |
-| Trigger | _pendiente_ |
-| Otras fuentes | _pendiente_ |
-| Tareas por semana | _pendiente_ |
-| Total / desde el 2-dic | _pendiente_ (M8: 1 010 / 33) |
+| Ledger | no informado en esta lectura |
+| md5 vivo (sin espacios) | **`aa5c998da6148355c6a5b2db66fe1711`** = el de la guarda (042) ✔ |
+| Trigger | no informado en esta lectura |
+| Funciones vivas que mencionan la tabla | `unif_on_cash_movement`, `complete_inventory_review`, `discard_inventory_review`, `delete_movement_cascade`. **Solo la primera inserta** ✔ (las otras tres cambian el estado de tareas existentes; coincide con el repo) |
+| Tareas por estado | **860 PENDIENTE** (última del 5-dic) · **140 DESCARTADA** (última del 3-dic) · **10 COMPLETADA** (última del 13-ago) = 1 010 |
+| Tareas por semana | no informado en esta lectura (queda para el humo de §5 una semana después) |
+| Asientos `compra_inventario` | **10 en total** (7 en julio, 3 en agosto), ninguno desde entonces |
+
+**Lectura:** la guarda de la 230 pasa en prod y no hay otra fuente. El efecto lateral de §1 (sin tareas no hay asientos
+`compra_inventario`) es **nulo en la práctica**: el último se posteó en agosto.
 
 ## 4. Pruebas (local, Postgres 16, base con todas las migraciones de `main` hasta la 224; ROLLBACK)
 
@@ -159,3 +163,4 @@ Entrega: las salidas, hora CR y SHA.
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | 2026-12-05 | Agente constructor | PR en borrador; batería local 18/18, mutaciones 4/4; §3 y §8 pendientes |
+| 2026-12-05 ~05:00 | Sesión coordinadora | §3 en prod (solo SELECT): md5 vivo = guarda, una sola fuente, 860/140/10 tareas, 10 asientos `compra_inventario` (último en agosto) |

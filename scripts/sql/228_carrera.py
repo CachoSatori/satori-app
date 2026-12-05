@@ -16,6 +16,8 @@ T3 tiene tomado inv-sync del local; las dos sesiones quedan esperando y T3 lo su
      deadlock (40P01).
   S6 la 217 «pasar lo anterior» (llega primero) contra el DESHACER de una reasignación cuyo destino ese pase deja inactivo:
      sin deadlock; el pase termina y el deshacer frena («cambiaron después», fail closed de la 224). Orden viejo: deadlock.
+  S7 (Grok 326) dos «Asociar igual» a la vez sobre la misma línea, artículo y aviso (T3 tiene el candado inv-asociar-igual:):
+     queda UNA fila, uno dice «registrado» y el otro «ya_estaba». Con el candado después de la búsqueda: 2 filas.
 """
 from __future__ import annotations
 import importlib.util, subprocess, sys
@@ -35,19 +37,25 @@ def _cargar(nombre: str, archivo: str):
 c224 = _cargar('c224', '224_carrera.py')
 p228 = _cargar('p228', '228_pruebas.py')
 LOC, OWNER = c224.LOC, c224.OWNER
-CED5, CED6 = '310100022809', '310100022810'
+CED5, CED6, CED7 = '310100022809', '310100022810', '310100022811'
+_LOCK_IGUAL = "  perform pg_advisory_xact_lock(hashtextextended('inv-asociar-igual:' || p_linea || '|' || p_producto, 228));\n"
+_BUSCA_IGUAL = ("  if v_id is not null then\n    return jsonb_build_object('resultado', 'ya_estaba', 'id', v_id);\n  end if;\n")
 
 # 224_carrera.py tiene sus mutaciones sobre la 224; acá, sobre la 228 (mismo texto que 228_pruebas.py)
 MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'reasignar_orden_viejo': ([p228.MUT_ORDEN['reasignar_orden_viejo']], {'S5'}),
     'deshacer_orden_viejo': ([p228.MUT_ORDEN['deshacer_orden_viejo']], {'S6'}),
     'trigger_sin_sync': (p228.MUTACIONES['trigger_sin_sync'][0], {'S4'}),
+    # el candado de «Asociar igual» después de la búsqueda: los dos buscan, no ven nada y los dos insertan
+    'igual_candado_tarde': ([(_LOCK_IGUAL, ''), (_BUSCA_IGUAL, _BUSCA_IGUAL + _LOCK_IGUAL)], {'S7'}),
 }
 
 DATOS_228 = f"""
 select pg_temp.prod(x) from unnest(array['X5', 'Y5', 'C6', 'D6']) x;
 select pg_temp.regla('{CED5}', 'GAS5', 'X5'), pg_temp.regla('{CED6}', 'GAS6', 'C6');
-select pg_temp.fe(n, c, k) from (values (9, '{CED5}', 'GAS5'), (10, '{CED6}', 'GAS6')) v(n, c, k);
+select pg_temp.prod('IG');
+select pg_temp.regla('{CED7}', 'IGU9', 'IG');
+select pg_temp.fe(n, c, k) from (values (9, '{CED5}', 'GAS5'), (10, '{CED6}', 'GAS6'), (11, '{CED7}', 'IGU9')) v(n, c, k);
 select public.inv_compras_sincronizar('{LOC}') is not null;
 select public.inv_producto_reasignar({c224.pid_de('C6')}, {c224.pid_de('D6')}, true, 'previa 228', false) is not null;
 select public.fe_emisor_gasto_confirmar('{LOC}', '{CED5}', 'limpieza', null) is not null;
@@ -130,6 +138,22 @@ def correr(plantilla: str, mutar: str | None) -> dict[str, bool]:
         res['S6'] = ok and sin_deadlock(o1, o2) and 'ERROR' not in o2 and 'cambiaron después' in o1 and fin == 'false|true|1'
         print(f"{'✓' if res['S6'] else '✗'} S6 pase de la 217 + deshacer: sin deadlock, el deshacer frena (fail closed): {fin}"
               + ('' if res['S6'] else f"\n   t1: {o1.strip()[:300]}\n   t2: {o2.strip()[:300]}"))
+        # S7: dos «Asociar igual» a la vez (misma línea, artículo y aviso); T3 tiene el candado de esa línea y artículo
+        linea = q(base, f"select 'fe:' || clave || ':1' from public.fe_comprobantes where location_id = '{LOC}' and emisor_cedula = '{CED7}'")
+        prod = q(base, f"select {pid('IG')}")
+        igual = f"select public.inv_asociar_igual_registrar('{linea}', '{prod}', 'nombre')::text;"
+        viejo = c224.SYNC_LOCK
+        c224.SYNC_LOCK = f"select pg_advisory_xact_lock(hashtextextended('inv-asociar-igual:{linea}|{prod}', 228));"
+        try:
+            o1, o2, ok = c224.escenario(base, igual, igual)
+        finally:
+            c224.SYNC_LOCK = viejo
+        fin = q(base, f"""select count(*) from public.inv_producto_contenido_bitacora
+                          where tipo = 'asociar_igual' and fe_linea = '{linea}' and producto_id = '{prod}'""")
+        resultados = sorted(x for x in ('registrado', 'ya_estaba') for o in (o1, o2) if f'"resultado": "{x}"' in o)
+        res['S7'] = ok and 'ERROR' not in o1 + o2 and fin == '1' and resultados == ['registrado', 'ya_estaba']
+        print(f"{'✓' if res['S7'] else '✗'} S7 dos «Asociar igual» a la vez: filas = {fin}, resultados = {resultados}"
+              + ('' if res['S7'] else f"\n   t1: {o1.strip()[:300]}\n   t2: {o2.strip()[:300]}"))
     finally:
         subprocess.run(['psql', '-X', '-q', '-d', 'postgres', '-c', f'drop database if exists {base} with (force)'], capture_output=True)
     return res

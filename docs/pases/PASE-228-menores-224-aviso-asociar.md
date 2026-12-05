@@ -89,9 +89,10 @@ los corrige** (no toca datos); si `reglas_vigentes_a_inactivos` o `visto_en_el_f
   | `visto_null_pasa` (ronda 2) | 4h |
   | `deshacer_orden_viejo` / `reasignar_orden_viejo` (ronda 2; orden en el cuerpo vivo) | 2b / 2c |
   | `sin_guarda_md5` / `sin_guarda_sync` | 90, 93 / 94 |
-- `python3 scripts/sql/228_carrera.py <base>` (tres sesiones, solo local) → **6/6**: S1–S4 de la 224 con la 228 (mismo
+- `python3 scripts/sql/228_carrera.py <base>` (tres sesiones, solo local; se corre junto con la batería) → **7/7** (ronda 3:
+  **S7** dos «Asociar igual» a la vez → 1 fila, `registrado` + `ya_estaba`; `igual_candado_tarde` → 2 filas, cae S7): S1–S4 de la 224 con la 228 (mismo
   resultado) · **S5** pase de la 217 + reasignar del artículo que el pase deja inactivo: sin deadlock, reasignar frena (224-1)
-  · **S6** pase de la 217 + deshacer: sin deadlock, el deshacer frena (fail closed). `--mutar todas` → **3/3**:
+  · **S6** pase de la 217 + deshacer: sin deadlock, el deshacer frena (fail closed). `--mutar todas` → **4/4** (con `igual_candado_tarde`):
   `reasignar_orden_viejo` → S5 (y S3) con `deadlock detected` · `deshacer_orden_viejo` → S6 · `trigger_sin_sync` → S4.
 - **P2** (`--medir --local`, semilla ×3 de prod de la 224: 3600 FE, 16 140 líneas, 631 reglas; 5 rondas por corrida): 6
   corridas; la primera en frío, reasignar ×2,68 de `resolver_regla` (igual que con la 224: «en local la primera en frío dio
@@ -135,7 +136,9 @@ bloque pesa ~76 KB (tope 100 KB: el .py frena si pasa). De a UNA llamada por vez
    (Para verlo a mano: --armar-staging imprime el bloque; --mutar X, el de una mutación.)
    md5 del .sql en el clon: 0e33fb93a5b25b724fb892ff8489edb1
    Si reasignar da > ×2, corré --staging-medir UNA vez más y traé las dos salidas (en local la primera en frío dio ×2,68).
-   228_carrera.py es solo local: no la corras en staging.
+   228_carrera.py es solo local: no la corras en staging. Va JUNTO con la batería (la corre el agente o la coordinadora en un
+   Postgres 16 local, `HASTA=224`): `python3 scripts/sql/228_carrera.py <base>` → 7 «✓» y `--mutar todas` → 4 «✓». La batería
+   sola no prueba la carrera de «Asociar igual» (S7) ni el orden de candados entre sesiones (S5/S6).
 2. Repetí el 0 (mismos md5: la 228 no quedó) y:
    select count(*) from auth.users where id::text like '00000000-0000-4000-8228-%';  → 0
 Guardrails: no apliques la 228 en staging ni toques prod. Si algo pide confirmar un drop/delete/truncate, NO reescribas el SQL

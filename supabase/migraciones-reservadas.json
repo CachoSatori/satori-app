@@ -788,6 +788,24 @@
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
+    },
+    "229": {
+      "nombre": "(la confirma #461)",
+      "bloque": "operacion2",
+      "rama": "(la de #461)",
+      "destino": "Reservada (5-dic, coordinación): ítem 42 (#461) editar, fusionar y lote con deshacer. Nombre y rama los confirma ese PR."
+    },
+    "230": {
+      "nombre": "(la confirma el PR 9 de la spec de compras)",
+      "bloque": "operacion2",
+      "rama": "(la del PR 9)",
+      "destino": "Reservada (5-dic, coordinación): PR 9 de SPEC-flujo-compras-stock, apagar «Revisión» en la fuente (D7). Nombre y rama los confirma ese PR."
+    },
+    "231": {
+      "nombre": "proveedor_unico",
+      "bloque": "operacion2",
+      "rama": "claude/pr11-proveedor-unico",
+      "destino": "PR 11 de SPEC-flujo-compras-stock (contrato C-5): suppliers + cédula, tipo, razón social y origen; índice único parcial de cédula entre activos; fe_emisor_proveedor derivado de suppliers.cedula (con la pantalla de hoy llevada al proveedor); fe_emisor_destino («no es proveedor»); alta desde la factura; lista de emisores sin destino; interruptor fe_ajustes.proveedor_alta_auto (apagado). 225–228 en PRs abiertos, 229 #461, 230 PR 9: por eso 231. PR en borrador, SIN FIRMA."
     }
   }
 }

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import {
-  listInbox, uploadImage, extractImage, createDocumentRow, signedUrl, setDocEstado,
+  listInbox, uploadImage, extractImageDetalle, createDocumentRow, signedUrl, setDocEstado,
   insertInboxMovement, findDuplicate, findDuplicateClave, findFacturaParecida, sha256File, cuadra, conFechaCR,
   type DocumentRow, type DocExtract,
 } from '../../shared/api/documents'
@@ -18,6 +18,7 @@ import { tipShiftToCaja, todayCR, dateCR } from '../../shared/utils'
 import { avisoFechaFactura, fechaLarga, preguntaFechaAmbigua } from '../../shared/utils/fechaFactura'
 import { PAGO_META, isLocalRole, type Pago } from '../../shared/utils/pagoMatrix'
 import { normalizeInvoiceImage } from '../../shared/utils/imageNormalize'
+import { avisoClaveFE, avisoLectura, msgSinLectura } from '../../shared/utils/lecturaFactura'
 
 import { ROLE_LABELS } from '../../shared/constants'
 import AvisoNotasFe from './AvisoNotasFe'
@@ -51,6 +52,10 @@ export default function InboxModule() {
   const [error, setError]     = useState<string | null>(null)
   const [info, setInfo]       = useState<string | null>(null)
   const [active, setActive]   = useState<DocumentRow | null>(null)
+  // (5-dic) Fotos YA subidas cuya lectura no dio factura (falló la función o la IA no vio ninguna). NO se crea el
+  // documento solo (antes entraba vacío «en modo manual» sin decir que la lectura falló): se ofrece «Reintentar» (misma
+  // foto, sin subirla otra vez) o «Cargar a mano» (entra vacía a la Bandeja, como antes, pero a propósito).
+  const [sinLectura, setSinLectura] = useState<{ path: string; sha: string; fallo: boolean; intentos: number }[]>([])
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -75,6 +80,25 @@ export default function InboxModule() {
 
   useEffect(() => { loadAll() }, [loadAll])
 
+  // Revisa duplicados y crea una fila 'nuevo' por documento leído. Lo usan la carga y «Reintentar».
+  const entrarLeidos = useCallback(async (path: string, sha: string, detected: DocExtract[]) => {
+    if (!profile) return
+    // (13-nov, el dueño) misma clave FE → ese documento NO entra (bloqueo, sin excepción de rol);
+    // mismo proveedor + número + total (otra foto) → entra, con aviso para revisarlo antes de confirmar.
+    const { entran, bloqueados, parecidos, cuandoBloqueo: cuandoBloq, docBloqueo } = politicaBandeja(await revisarDocumentos(detected, {
+      porClave: c => withTimeout(findDuplicateClave(c)), parecida: d => withTimeout(findFacturaParecida(d)),
+    }))
+    if (entran.length === 0 && docBloqueo) { setError(mensajeBloqueo('clave', docBloqueo, 'bandeja')); return }
+    for (const ex of entran) await createDocumentRow(path, sha, ex, profile.id)
+    setInfo([
+      `${entran.length} documento(s) detectado(s) — la IA precargó los datos. Abrí cada uno, verificá la factura y confirmá. Nada se registra hasta confirmar.`,
+      bloqueados ? (docBloqueo?.estado === 'nuevo'
+        ? `${bloqueados} no entró/entraron: la misma factura (clave FE) ya está en esta Bandeja esperando confirmación${cuandoBloq ? ` (cargada el ${cuandoBloq})` : ''}: confirmala en la lista.`
+        : `${bloqueados} no entró/entraron: la misma factura (clave FE) ya estaba cargada${cuandoBloq ? ` (el ${cuandoBloq})` : ''}.`) : '',
+      parecidos ? `⚠ ${parecidos} se parece(n) a una factura ya cargada (mismo proveedor, número y total): revisá que no sea la misma antes de confirmar.` : '',
+    ].filter(Boolean).join(' '))
+  }, [profile])
+
   // ── Procesar una imagen (cámara, galería o compartida) ────────
   // SIN auto-commit: la IA solo PRECARGA. Cada documento detectado entra a la cola
   // 'nuevo'; NINGÚN movimiento se crea hasta que el humano confirme en la ConfirmCard.
@@ -90,31 +114,52 @@ export default function InboxModule() {
       const dup = await withTimeout(findDuplicate(sha, null))
       if (dup) { setError(mensajeBloqueo('foto', dup, 'bandeja')); setBusy(null); return }
       const { path } = await withTimeout(uploadImage(blob, filename), 30000)
-      const detected = await extractImage(path)   // una foto puede traer varios documentos
-      if (detected.length === 0) {
-        await createDocumentRow(path, sha, null, profile.id)
-        setInfo('Cargado en modo manual — abrilo y completá los datos.')
-      } else {
-        // (13-nov, el dueño) misma clave FE → ese documento NO entra (bloqueo, sin excepción de rol);
-        // mismo proveedor + número + total (otra foto) → entra, con aviso para revisarlo antes de confirmar.
-        const { entran, bloqueados, parecidos, cuandoBloqueo: cuandoBloq, docBloqueo } = politicaBandeja(await revisarDocumentos(detected, {
-          porClave: c => withTimeout(findDuplicateClave(c)), parecida: d => withTimeout(findFacturaParecida(d)),
-        }))
-        if (entran.length === 0 && docBloqueo) { setError(mensajeBloqueo('clave', docBloqueo, 'bandeja')); setBusy(null); return }
-        for (const ex of entran) await createDocumentRow(path, sha, ex, profile.id)
-        setInfo([
-          `${entran.length} documento(s) detectado(s) — la IA precargó los datos. Abrí cada uno, verificá la factura y confirmá. Nada se registra hasta confirmar.`,
-          bloqueados ? (docBloqueo?.estado === 'nuevo'
-            ? `${bloqueados} no entró/entraron: la misma factura (clave FE) ya está en esta Bandeja esperando confirmación${cuandoBloq ? ` (cargada el ${cuandoBloq})` : ''}: confirmala en la lista.`
-            : `${bloqueados} no entró/entraron: la misma factura (clave FE) ya estaba cargada${cuandoBloq ? ` (el ${cuandoBloq})` : ''}.`) : '',
-          parecidos ? `⚠ ${parecidos} se parece(n) a una factura ya cargada (mismo proveedor, número y total): revisá que no sea la misma antes de confirmar.` : '',
-        ].filter(Boolean).join(' '))
+      const { documentos, fallo } = await extractImageDetalle(path)   // una foto puede traer varios documentos
+      if (documentos.length === 0) {
+        setSinLectura(prev => [...prev.filter(x => x.path !== path), { path, sha, fallo, intentos: 1 }])
+        return
       }
+      await entrarLeidos(path, sha, documentos)
       await loadAll()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error procesando la imagen')
     } finally { setBusy(null) }
-  }, [profile, loadAll])
+  }, [profile, loadAll, entrarLeidos])
+
+  // «Reintentar»: vuelve a leer la MISMA foto (ya subida). Si sigue sin factura, el aviso queda (con el motivo nuevo).
+  const reintentarLectura = useCallback(async (path: string) => {
+    const item = sinLectura.find(x => x.path === path)
+    if (!profile || !item || busy) return
+    setBusy(`leer:${path}`); setError(null); setInfo(null)
+    try {
+      const { documentos, fallo } = await extractImageDetalle(path)
+      if (documentos.length === 0) {
+        setSinLectura(prev => prev.map(x => x.path === path ? { ...x, fallo, intentos: x.intentos + 1 } : x))
+        return
+      }
+      // Leída: sale de la lista ANTES de crear filas (si algo falla después, no se reintenta sobre filas ya creadas).
+      setSinLectura(prev => prev.filter(x => x.path !== path))
+      await entrarLeidos(path, item.sha, documentos)
+      await loadAll()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error procesando la imagen')
+    } finally { setBusy(null) }
+  }, [profile, busy, sinLectura, entrarLeidos, loadAll])
+
+  // «Cargar a mano»: la foto entra vacía a la Bandeja (como antes, ahora a propósito) y se completa al abrirla.
+  const cargarAMano = useCallback(async (path: string) => {
+    const item = sinLectura.find(x => x.path === path)
+    if (!profile || !item || busy) return
+    setBusy(`leer:${path}`); setError(null); setInfo(null)
+    try {
+      await createDocumentRow(path, item.sha, null, profile.id)
+      setSinLectura(prev => prev.filter(x => x.path !== path))
+      setInfo('Cargado en modo manual — abrilo y completá los datos.')
+      await loadAll()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo cargar la foto')
+    } finally { setBusy(null) }
+  }, [profile, busy, sinLectura, loadAll])
 
   // Varias fotos en una tanda (una factura por hoja) — secuencial para no saturar.
   const processFiles = useCallback(async (files: File[]) => {
@@ -177,6 +222,22 @@ export default function InboxModule() {
             <span>{info}</span><button onClick={() => setInfo(null)} style={{ background: 'none', border: 'none', color: 'var(--t-teal)', cursor: 'pointer' }}>✕</button>
           </div>
         )}
+
+        {/* (5-dic) Fotos sin lectura: el error se ve y se decide (Reintentar / Cargar a mano). Nada se guardó todavía. */}
+        {sinLectura.map((x, i) => (
+          <div key={x.path} data-testid="sin-lectura" className="tips-error" style={{ marginBottom: '0.75rem', flexWrap: 'wrap', gap: 6 }}>
+            <span role="alert" style={{ flexBasis: '100%' }}>
+              ⚠ {sinLectura.length > 1 ? `Foto ${i + 1}: ` : ''}{msgSinLectura(x.fallo)}
+              {x.intentos > 1 ? ` (intento ${x.intentos})` : ''}
+            </span>
+            <span style={{ display: 'inline-flex', gap: 6 }}>
+              <button type="button" className="tips-btn-ghost" onClick={() => void reintentarLectura(x.path)} disabled={busy !== null}>
+                {busy === `leer:${x.path}` ? 'Leyendo…' : 'Reintentar'}
+              </button>
+              <button type="button" className="tips-btn-ghost" onClick={() => void cargarAMano(x.path)} disabled={busy !== null}>Cargar a mano</button>
+            </span>
+          </div>
+        ))}
 
         {/* ── ARRANQUE CÁMARA-PRIMERO: el botón más grande de la pantalla ── */}
         <label style={{
@@ -338,6 +399,12 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
   const esFactura  = tipo === 'factura' || tipo === 'proforma'
   // Necesita validación humana: manuscrito/borroso/no cuadra (la IA lo marcó o el cruce falla)
   const revisar = !!(ex && (ex.requiere_revision || !cuadra(ex)))
+  // (5-dic) Misma lógica de lectura que Caja (lecturaFactura.ts): «Requiere revisión» ≠ «Confianza baja», y la clave FE
+  // leída se revisa (formato, 506, fecha, cédula, consecutivo). Ninguno de los dos avisos nuevos bloquea Confirmar.
+  const lecturaAviso = avisoLectura(ex)
+  const noCuadra = !!ex && !cuadra(ex)
+  // Mientras la fecha siga la leída, la diferencia clave ↔ fecha ya la dice el aviso de fecha: no se repite.
+  const claveAlerta = avisoClaveFE(ex, { fechaYaAvisada: !dudaFecha && !!ex?.aviso_fecha && fecha === ex.fecha })
 
   // Proveedor: ¿matchea uno existente o se creará nuevo? (la IA puede equivocarse,
   // el cajero confirma el nombre a mano). El indicador de abajo refleja esto en vivo.
@@ -559,9 +626,24 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
             {/* 212 (D10): si la factura ya tiene notas de crédito, el total a pagar. Solo aviso: no cambia el monto */}
             {tipo === 'factura' && <AvisoNotasFe clave={doc.clave_fe ?? ex?.clave_fe} />}
 
+            {claveAlerta && (
+              <div role="alert" data-testid="revisar-clave" style={{ marginTop: '0.75rem', fontSize: '0.78rem', color: '#a07030', fontWeight: 600 }}>
+                ⚠ {claveAlerta} Compará la clave con la factura; podés confirmar igual.
+              </div>
+            )}
+
+            {!revisar && lecturaAviso && (
+              <div role="alert" data-testid="aviso-lectura" style={{ marginTop: '0.75rem', fontSize: '0.78rem', color: '#a07030', fontWeight: 600 }}>
+                ⚠ {lecturaAviso}
+              </div>
+            )}
+
             {revisar && (
-              <div style={{ marginTop: '0.75rem', padding: '0.7rem 0.85rem', borderRadius: 4, background: 'rgba(194,59,34,.08)', border: '1px solid #c23b22' }}>
-                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#c23b22', marginBottom: '0.4rem' }}>⚠ Requiere revisión (manuscrito / baja confianza / no cuadra)</div>
+              <div data-testid="requiere-revision" style={{ marginTop: '0.75rem', padding: '0.7rem 0.85rem', borderRadius: 4, background: 'rgba(194,59,34,.08)', border: '1px solid #c23b22' }}>
+                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#c23b22', marginBottom: '0.4rem' }}>
+                  ⚠ {lecturaAviso ?? 'Requiere revisión.'}
+                  {noCuadra && <div>Los ítems no suman el total leído — puede faltar alguna línea.</div>}
+                </div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem', cursor: 'pointer' }}>
                   <input type="checkbox" checked={validado} onChange={e => setValidado(e.target.checked)} />
                   Revisé los montos contra la factura y están correctos

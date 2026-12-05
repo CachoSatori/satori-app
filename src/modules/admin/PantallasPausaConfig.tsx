@@ -1,9 +1,12 @@
 // Admin → Locales · «Ver pantallas en pausa» de Inventario (Compras P1, SPEC-bandeja-compras-ia §2.2 y §5.1).
 // Solo el owner, local por local. No toca la base: se recuerda en este navegador (`shared/pantallasPausa.ts`).
+// Mig 226 (PASE-226 §9, opción b del dueño 5-dic): segunda columna, la novedad de pantalla del cruce «exacta».
 import { useEffect, useState } from 'react'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import type { LocalCorreo } from './aliasCorreo'
-import { guardarVerPausa, leerVerPausa, puedeVerPausa, PANTALLAS_EN_PAUSA } from '../../shared/pantallasPausa'
+import {
+  guardarVerNovedad, guardarVerPausa, leerVerNovedad, leerVerPausa, NOVEDADES, puedeVerPausa, PANTALLAS_EN_PAUSA,
+} from '../../shared/pantallasPausa'
 
 const NOMBRES: Record<string, string> = {
   dashboard: 'Stock', revision: 'Revisión', ingredientes: 'Ingredientes', recetas: 'Recetas',
@@ -23,8 +26,10 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
   if (!puedeVerPausa(rol)) return null
   if (locales === null) return null
 
-  const cambiar = (local: string, ver: boolean) => {
-    if (!guardarVerPausa(rol, usuario, local, ver)) setError('No se pudo guardar en este navegador (¿modo privado?).')
+  const cambiar = (local: string, ver: boolean) => avisar(guardarVerPausa(rol, usuario, local, ver))
+  const cambiarCruce = (local: string, ver: boolean) => avisar(guardarVerNovedad('cruce226', rol, usuario, local, ver))
+  const avisar = (ok: boolean) => {
+    if (!ok) setError('No se pudo guardar en este navegador (¿modo privado?).')
     else setError(null)
     refrescar(n => n + 1)
   }
@@ -39,12 +44,17 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
         mientras ordenamos Compras. No se borró nada. Prendelo para volver a verlas vos en ese local; el resto del equipo
         no las ve igual. Queda guardado en este navegador.
       </p>
+      <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
+        «{NOVEDADES.cruce226}»: lo nuevo de «🔗 Cruce de compras» para validarlo antes de mostrarlo al equipo (el aviso
+        «quedó cruzada (exacta…)» y el bloque «Pedido repetido» con «Cruzar las dos»). Prendido lo ves solo vos en ese local.
+      </p>
       {error && <p className="field-error" role="alert" style={{ marginBottom: '0.75rem' }}>{error}</p>}
       <table className="admin-table">
-        <thead><tr><th>Local</th><th>Ver pantallas en pausa</th></tr></thead>
+        <thead><tr><th>Local</th><th>Ver pantallas en pausa</th><th>{NOVEDADES.cruce226}</th></tr></thead>
         <tbody>
           {locales.map(l => {
             const on = leerVerPausa(rol, usuario, l.id)
+            const onCruce = leerVerNovedad('cruce226', rol, usuario, l.id)
             return (
               <tr key={l.id}>
                 <td>{l.name}{!l.is_active && <span style={{ marginLeft: '0.4rem', fontSize: '0.65rem', color: 'var(--c-gris)' }}>(apagado)</span>}</td>
@@ -53,6 +63,13 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
                     <input type="checkbox" aria-label={`Ver pantallas en pausa en ${l.name}`} checked={on}
                       onChange={e => cambiar(l.id, e.target.checked)} />
                     {on ? 'Prendido' : 'Apagado'}
+                  </label>
+                </td>
+                <td>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minHeight: 44, cursor: 'pointer' }}>
+                    <input type="checkbox" aria-label={`Ver lo nuevo del cruce en ${l.name}`} checked={onCruce}
+                      onChange={e => cambiarCruce(l.id, e.target.checked)} />
+                    {onCruce ? 'Prendido' : 'Apagado'}
                   </label>
                 </td>
               </tr>

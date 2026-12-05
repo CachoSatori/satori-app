@@ -18,11 +18,19 @@
  *    y el filtro «Notas por resolver».
  *  · Mig 231 (SPEC-flujo-compras-stock C-5): «Emisores sin proveedor» (solo el dueño): vincular, crear el proveedor con
  *    los datos de la factura o «No es proveedor…». La cédula vive en el proveedor (una sola vez entre activos).
+ *  · Mig 226 (cola #39): el toque sobre la «exacta» queda guardado como «exacta» (lo decide la base). «Pedido repetido»:
+ *    dos facturas gemelas (mismo emisor, total y líneas a ≤ 7 días) con su recepción exacta cada una se cruzan juntas con
+ *    «Cruzar las dos» (D-G21-1: nunca solas). «Elegir una recepción sin FE…» ofrece solo las de la misma moneda y del
+ *    mismo emisor (o sin cédula leída): la base rechaza las otras (I10).
+ *    PASE-226 §9 (dueño 5-dic, opción b): el aviso «exacta» y «Pedido repetido» van detrás del interruptor solo-owner
+ *    (`verNuevo226`, Admin → Locales); apagado, todos ven la pantalla de antes. El filtro de «Elegir una recepción sin
+ *    FE…» y los rechazos de la base (otro proveedor u otra moneda) son de integridad: valen para todos.
  * Nada de esta pantalla mueve plata ni marca pagado: eso sigue en Caja → Pendientes. Spec: SPEC-compras-stock-costos §5.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getSaldosAFavor, getVinculosEmisor, guardarConfigCompras, reclasificar,
+  cruzarGemelas, deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getGemelas, getSaldosAFavor, getVinculosEmisor,
+  guardarConfigCompras, reclasificar,
   resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type SaldoAFavor, type VinculoEmisor,
 } from '../../shared/api/feCruce'
 import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
@@ -38,8 +46,8 @@ import {
 } from '../../shared/fe/servicios'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  avisosCompras, CLASES, DETALLE_ESTADO, ESTADOS, fichasProveedor, monto, type ClaseComprobante, type ComprobanteCruce, type Conciliacion,
-  type EstadoRecepcion, type FichaProveedor, type RecepcionCruce,
+  avisosCompras, CLASES, DETALLE_ESTADO, ESTADOS, fichasProveedor, gemelaDe, monto, recepcionCompatible, type ClaseComprobante,
+  type ComprobanteCruce, type Conciliacion, type EstadoRecepcion, type FichaProveedor, type ParGemelas, type RecepcionCruce,
 } from '../../shared/fe/cruce'
 import type { Supplier } from '../../shared/types/database'
 
@@ -60,7 +68,7 @@ export function Estado({ e }: { e: EstadoRecepcion }) {
 const nombreFe = (c: ComprobanteCruce) =>
   `${c.emisor_nombre ?? 'Emisor sin nombre'}${c.consecutivo ? ` · fact ${c.consecutivo.replace(/^0+(?=.)/, '')}` : ''}`
 
-export default function InvCruceFe({ rol = '' }: { rol?: string }) {
+export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: string; verNuevo226?: boolean }) {
   const [conc, setConc] = useState<Conciliacion | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -76,20 +84,27 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [candError, setCandError] = useState<string | null>(null)
   const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([])
   const [saldos, setSaldos] = useState<SaldoAFavor[]>([])   // 212
+  const [gemelas, setGemelas] = useState<ParGemelas[]>([])   // 226
   const esOwner = rol === 'owner'
+  // PASE-226 §9 (b): solo el owner con el interruptor prendido ve lo nuevo de pantalla (aunque alguien pase el prop)
+  const nuevo226 = esOwner && verNuevo226
   const reclasifica = RECLASIFICAN.includes(rol)
   const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor (ni los pide)
 
   const leerTodo = useCallback(async () => {
-    const [c, s, l, k, v, a, sv, ct, pc, sf] = await Promise.all([
+    const [c, s, l, k, v, a, sv, ct, pc, sf, gm] = await Promise.all([
       getConciliacion(null, 120), getSuppliers().catch(() => [] as Supplier[]), getLocalesCorreo().catch(() => []),
       getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
       getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
       // 212: si no se puede leer, el cruce se muestra igual (sin la tarjeta); el manager no los pide (ronda 2)
       veSaldos ? getSaldosAFavor(null) : Promise.resolve({ ok: true as const, data: [] as SaldoAFavor[] }),
+      // 226: si no se pueden leer, el cruce se muestra igual, sin «Cruzar las dos» (la base igual no deja elegirlas solas)
+      // PASE-226 §9 (b): con el interruptor apagado ni se piden
+      nuevo226 ? getGemelas(null).catch(() => ({ ok: false as const, error: '' }))
+               : Promise.resolve({ ok: true as const, data: [] as ParGemelas[] }),
     ])
-    return { c, s, l, k, v, a, sv, ct, pc, sf }
-  }, [veSaldos])
+    return { c, s, l, k, v, a, sv, ct, pc, sf, gm }
+  }, [veSaldos, nuevo226])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
     setError(null); setConc(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
@@ -103,6 +118,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
     setCandError(r.pc.ok ? null : r.pc.error)
     if (r.ct.ok) setCuentas(r.ct.data)
     setSaldos(r.sf.ok ? r.sf.data : [])
+    setGemelas(r.gm.ok ? r.gm.data : [])
   }, [])
   const cargar = useCallback(() => { void leerTodo().then(aplicar) }, [leerTodo, aplicar])
   useEffect(() => {
@@ -135,7 +151,17 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   }
   const elegir = (c: ComprobanteCruce, documentId: string, indice: number) => {
     if (!window.confirm(`¿La recepción elegida es la de ${nombreFe(c)}?\n\nQueda con tu nombre y la hora. No cambia la Caja ni la Bandeja.`)) return
-    void correr(c.id, () => resolverCruce(c.id, 'elegir', documentId, indice), 'Listo: quedó cruzada a mano.')
+    // 226: si era la pareja «exacta por confirmar», la base la guarda como «exacta» y lo dice
+    void correr(c.id, async () => {
+      const r = await resolverCruce(c.id, 'elegir', documentId, indice)
+      return nuevo226 && r.ok && r.data.metodo === 'exacta' ? { ...r, mensaje: 'Listo: quedó cruzada (exacta, con tu toque).' } : r
+    }, 'Listo: quedó cruzada a mano.')
+  }
+  // 226 (D-G21-1): pedido repetido → las dos juntas, con la recepción exacta de cada una
+  const cruzarDos = (c: ComprobanteCruce, otra: ComprobanteCruce | undefined, par: ParGemelas) => {
+    const nombreOtra = otra ? nombreFe(otra) : 'su gemela'
+    if (!window.confirm(`¿Cruzar ${nombreFe(c)} y ${nombreOtra}, cada una con su recepción exacta?\n\nSon un pedido repetido (mismo total y mismas líneas): se cruzan las dos juntas o ninguna. Queda con tu nombre y la hora. No cambia la Caja ni la Bandeja.`)) return
+    void correr(c.id, () => cruzarGemelas(par), 'Listo: las dos quedaron cruzadas (pedido repetido).')
   }
   const descartar = (c: ComprobanteCruce) => {
     const nota = window.prompt(`¿Por qué ${nombreFe(c)} no tiene recepción? (obligatorio; p. ej. «el proveedor la anuló por teléfono»)`)
@@ -167,7 +193,9 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const sinRecepcion = facturas.filter(c => c.estado === 'fe_sin_recepcion')
   const distintos = facturas.filter(c => c.estado === 'montos_distintos')
   const recepcionesLibres = (c: ComprobanteCruce) => conc.recepciones.filter(r => !r.comprobante_id
-    && (r.estado === 'falta_fe' || r.estado === 'falta_fe_vencida') && (r.location_id === null || r.location_id === c.location_id))
+    && (r.estado === 'falta_fe' || r.estado === 'falta_fe_vencida') && (r.location_id === null || r.location_id === c.location_id)
+    && recepcionCompatible(c, r))   // 226 (I10): misma moneda y mismo emisor (o sin cédula leída)
+  const porId = new Map(conc.comprobantes.map(x => [x.id, x]))
   const visibles = (conc.comprobantes).filter(c => !filtro || (filtro === '__notas' ? notaPorResolver(c) : c.estado === filtro))
   const decideNotas = DECIDEN_NOTAS.includes(rol)   // 212 (D8)
   const notasPend = conc.comprobantes.filter(notaPorResolver).length
@@ -231,13 +259,34 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
             <span>{monto(c.esperado ?? c.total, c.moneda)} · {c.fecha_emision}{multilocal && c.location_id ? ` · ${locNombre.get(c.location_id) ?? c.location_id}` : ''}</span>
           </div>
           <div style={{ fontSize: '0.8rem', margin: '0.25rem 0' }}><Estado e={c.estado} />{c.motivo ? <> · <span style={ENVUELVE}>{c.motivo}</span></> : null}</div>
-          {c.candidatos.map(k => (
-            <div key={`${k.document_id}|${k.indice}`} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', fontSize: '0.8rem', flexWrap: 'wrap' }}>
-              <span>Recepción del {k.fecha ?? '—'} · {monto(k.total, c.moneda)}{k.diferencia ? ` (dif. ${monto(k.diferencia, c.moneda)})` : ''}
-                {k.exacta ? ' · exacta' : ''}{k.clave_parecida ? ' · su clave se parece a la de esta factura' : ''}</span>
-              <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => elegir(c, k.document_id, k.indice)}>Es esta recepción</button>
-            </div>
-          ))}
+          {(() => {
+            // 226 (D-G21-1): pedido repetido con su gemela → «Cruzar las dos»; su recepción exacta no se elige sola
+            const g = nuevo226 ? gemelaDe(gemelas, c.id) : null
+            const otra = g ? porId.get(g.otra.id) : undefined
+            return (
+              <>
+                {g && (
+                  <div data-gemelas={c.id} style={{ fontSize: '0.8rem', margin: '0.25rem 0', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span style={ENVUELVE}>Pedido repetido: es igual a {otra ? nombreFe(otra) : 'otra factura'}{otra?.fecha_emision ? ` del ${otra.fecha_emision}` : ''} (mismo
+                      total y mismas líneas). Cada una tiene su recepción exacta: se cruzan las dos juntas.</span>
+                    <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => cruzarDos(c, otra, g.par)}>Cruzar las dos</button>
+                  </div>
+                )}
+                {c.candidatos.map(k => {
+                  const deLaPareja = g !== null && k.document_id === g.propia.document_id && k.indice === g.propia.indice
+                  return (
+                    <div key={`${k.document_id}|${k.indice}`} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', fontSize: '0.8rem', flexWrap: 'wrap' }}>
+                      <span>Recepción del {k.fecha ?? '—'} · {monto(k.total, c.moneda)}{k.diferencia ? ` (dif. ${monto(k.diferencia, c.moneda)})` : ''}
+                        {k.exacta ? ' · exacta' : ''}{k.clave_parecida ? ' · su clave se parece a la de esta factura' : ''}</span>
+                      {deLaPareja
+                        ? <span style={{ color: 'var(--c-gris)' }}>· va con «Cruzar las dos»</span>
+                        : <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => elegir(c, k.document_id, k.indice)}>Es esta recepción</button>}
+                    </div>
+                  )
+                })}
+              </>
+            )
+          })()}
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
             {c.candidatos.length === 0 && recepcionesLibres(c).length > 0 && (
               <select aria-label={`Elegir recepción para ${nombreFe(c)}`} defaultValue="" disabled={!!ocupado}

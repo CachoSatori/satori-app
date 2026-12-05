@@ -6,7 +6,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { parsearConciliacion, type ClaseComprobante, type Conciliacion } from '../fe/cruce'
+import { parsearConciliacion, parsearGemelas, type ClaseComprobante, type Conciliacion, type ParGemelas } from '../fe/cruce'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -43,6 +43,19 @@ export function resolverCruce(comprobanteId: string, decision: 'elegir' | 'desca
                               indice = 0, nota: string | null = null) {
   return rpc('fe_cruce_resolver', { p_comprobante_id: comprobanteId, p_decision: decision, p_document_id: documentId, p_indice: indice, p_nota: nota },
              'No se pudo guardar la decisión.', resultadoDe)
+}
+
+// ── Mig 226 (D-G21-1): gemelas de un pedido fijo, de a pares ──────────────────────────────────────────────────────
+/** Pares de gemelas con su recepción exacta cada una (owner, contador, manager de su local). Si no se puede leer
+ *  (p. ej. una base sin la 226), la pantalla sigue sin el bloque: nunca inventa un par. */
+export function getGemelas(local: string | null = null): Promise<Resultado<ParGemelas[]>> {
+  return rpc('fe_cruce_gemelas', { p_local: local }, 'No se pudieron leer los pedidos repetidos.', parsearGemelas)
+}
+/** «Cruzar las dos»: la base vuelve a validar el par contra el cruce de ahora y guarda las dos (o ninguna). */
+export function cruzarGemelas(p: ParGemelas) {
+  return rpc('fe_cruce_gemelas_confirmar', { p_a: p.a, p_documento_a: p.documento_a, p_indice_a: p.indice_a,
+                                            p_b: p.b, p_documento_b: p.documento_b, p_indice_b: p.indice_b },
+             'No se pudieron cruzar las dos facturas.', resultadoDe)
 }
 
 export function deshacerCruce(comprobanteId: string, nota: string | null = null) {

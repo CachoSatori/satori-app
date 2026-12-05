@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama) y en la tabla de ESTADO.md. El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
-  "ultimo_ledger_prod": 221,
+  "ultimo_ledger_prod": 226,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -783,29 +783,71 @@
       "rama": "claude/mig219-contenido",
       "destino": "SPEC-contenido-por-unidad pieza 3 (§5; D1–D10 y D6-bis del dueño, 3-dic): unidad base y contenido por unidad en inv_productos (relleno solo de artículos de medida), bitácora inv_producto_contenido_bitacora (contenido y «Asociar igual»), inv_costos con costo por unidad base, inv_producto_crear con contenido. Era la «219» (renumerada: la 220 ya estaba en prod). En prod el 3-dic (#451, firma del dueño)."
     },
+    "223": {
+      "nombre": "fe_cruce_exacta",
+      "bloque": "operacion2",
+      "rama": "claude/223-cruce-exacta",
+      "destino": "No se usa con este número (5-dic): estaba reservada para el cruce «exacta» (cola #39), pero la 224 entró a prod el 4-dic y Branching rechaza una versión menor que la última aplicada (R16). Va como 226 (misma rama). Sin .sql."
+    },
     "224": {
       "nombre": "inv_producto_reasignar",
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
     },
-    "229": {
-      "nombre": "(la confirma #461)",
+    "225": {
+      "nombre": "fe_saldos_registro",
       "bloque": "operacion2",
-      "rama": "(la de #461)",
-      "destino": "Reservada (5-dic, coordinación): ítem 42 (#461) editar, fusionar y lote con deshacer. Nombre y rama los confirma ese PR."
+      "rama": "claude/40-saldos-a-favor",
+      "destino": "Descartada (5-dic, coordinación): era el ítem 40 PR-A, registro de saldos a favor (#457). La 226 entró a prod antes y Branching rechaza una versión menor que la última aplicada (R16); los saldos van rediseñados como saldos v2 (234). Sin .sql."
+    },
+    "226": {
+      "nombre": "fe_cruce_exacta",
+      "bloque": "operacion2",
+      "rama": "claude/223-cruce-exacta",
+      "destino": "Cola #39, contrato C-1 de SPEC-flujo-compras-stock (D-G21-1 y D-G21-3 del dueño): fe_cruces.metodo admite exacta y exacta_lote (317); fe_cruce_resolver exige mismo emisor y moneda (316, I10) y calcula el esperado con _fe_notas; gemelas de a pares (fe_cruce_gemelas, fe_cruce_gemelas_confirmar); inv_compras_sincronizar reemplaza la foto ante «exacta por confirmar» (318, I3). No toca fe_conciliacion. Era la «223» (renumerada: la 224 ya estaba en prod); la 225 (ítem 40 PR-A) va antes. PR en borrador, SIN FIRMA."
+    },
+    "228": {
+      "nombre": "inv_menores_224_aviso_asociar",
+      "bloque": "operacion2",
+      "rama": "claude/menores-224-325-326",
+      "destino": "#462: menores de la 224, «Visto» acotado (Grok 325) y «Asociar igual» idempotente (Grok 326). PR en borrador, SIN FIRMA."
+    },
+    "229": {
+      "nombre": "inv_catalogo_editar_lote",
+      "bloque": "operacion2",
+      "rama": "claude/42-catalogo-editar-fusionar",
+      "destino": "#461: ítem 42, editar, fusionar y lote del catálogo con deshacer. PR en borrador, SIN FIRMA."
     },
     "230": {
-      "nombre": "(la confirma el PR 9 de la spec de compras)",
+      "nombre": "revision_apagar_fuente",
       "bloque": "operacion2",
-      "rama": "(la del PR 9)",
-      "destino": "Reservada (5-dic, coordinación): PR 9 de SPEC-flujo-compras-stock, apagar «Revisión» en la fuente (D7). Nombre y rama los confirma ese PR."
+      "rama": "claude/pr9-apagar-revision",
+      "destino": "#465: PR 9 de SPEC-flujo-compras-stock, apagar «Revisión» en la fuente (D7). PR en borrador, SIN FIRMA."
     },
     "231": {
       "nombre": "proveedor_unico",
       "bloque": "operacion2",
       "rama": "claude/pr11-proveedor-unico",
-      "destino": "PR 11 de SPEC-flujo-compras-stock (contrato C-5): suppliers + cédula, tipo, razón social y origen; índice único parcial de cédula entre activos; fe_emisor_proveedor derivado de suppliers.cedula (con la pantalla de hoy llevada al proveedor); fe_emisor_destino («no es proveedor»); alta desde la factura; lista de emisores sin destino; interruptor fe_ajustes.proveedor_alta_auto (apagado). 225–228 en PRs abiertos, 229 #461, 230 PR 9: por eso 231. PR en borrador, SIN FIRMA."
+      "destino": "PR 11 de SPEC-flujo-compras-stock (contrato C-5): suppliers + cédula, tipo, razón social y origen; índice único parcial de cédula entre activos; fe_emisor_proveedor derivado de suppliers.cedula (con la pantalla de hoy llevada al proveedor); fe_emisor_destino («no es proveedor»); alta desde la factura; lista de emisores sin destino; interruptor fe_ajustes.proveedor_alta_auto (apagado). 226 en prod, 228 #462, 229 #461, 230 #465: por eso 231 (#466). PR en borrador, SIN FIRMA."
+    },
+    "232": {
+      "nombre": "cerrar_libro_viejo_stock",
+      "bloque": "operacion2",
+      "rama": "claude/pr13-cerrar-libro-viejo",
+      "destino": "#467: cerrar el libro viejo de stock (C-6, hallazgo 328). PR en borrador, SIN FIRMA."
+    },
+    "233": {
+      "nombre": "revocar_truncate_public",
+      "bloque": "operacion2",
+      "rama": "claude/seg-revocar-truncate",
+      "destino": "#468: TRUNCATE fuera para anon y authenticated en public (seguridad, decisión del dueño). PR en borrador, SIN FIRMA."
+    },
+    "234": {
+      "nombre": "(la confirma el PR de saldos v2)",
+      "bloque": "operacion2",
+      "rama": "(la de saldos v2)",
+      "destino": "Reservada (5-dic, coordinación): saldos a favor v2 (DISENO-saldos-v2), reemplaza a la 225 descartada. Nombre y rama los confirma ese PR."
     }
   }
 }

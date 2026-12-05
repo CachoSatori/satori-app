@@ -19,6 +19,7 @@
 - **Archivos sagrados, sin cambios:** `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44` (tabla de abajo).
 - **Decisiones vigentes:** base de profundidad obligatoria (`docs/BASE-PROFUNDIDAD.md`) · (P1) máx. 3 rondas por PR · (P2) toda función de compras, ventas o inventario se mide en staging con volumen de prod antes de pedir la firma · Club en PAUSA hasta que Apple apruebe la Wallet · D1: 23:30–15:00 libre · 15:00–19:00 con OK · 19:00–23:30 solo urgente con OK · PRs solo `.md` sin OK únicamente de 23:30 a 15:00 · NO auto-merge de código.
 - **Staging:** la clave del owner en staging no es la de prod. **La rama `staging` sigue congelada desde el 13-nov: no usar para pruebas** (van a la base de staging).
+- **Spec vigente de compras y stock:** `claude/SPEC-flujo-compras-stock-2026-12-05.md` en el proyecto de Claude (no está en el repo). Orden de PRs en curso: **225 (#457) → 226 (#459) → 228 (#462) → 227 (#461)**; PR 1 de la spec = docs + prueba estática del invariante I5 (`supabase/i5_cash_movements.test.ts`: ninguna migración ≥ 225 escribe `cash_movements`).
 - **Cola:** ver [PROMPT-CONTINUACION](PROMPT-CONTINUACION.md).
 - **Cron:** job 4 (quincena) **NO volver a aplicar**. Job 8 (Club): repetir la verificación. Job 10 (`ventas-dia-contador`): días 1 y 16.
 - **Deploy:** `version.json` y `/api/salud` dan 403 por el proxy de la sesión: verificar por los runs «Deploy to GitHub Pages», «Cloudflare Pages: satori-club» y «Supabase Preview».

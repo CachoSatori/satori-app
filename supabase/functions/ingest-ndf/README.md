@@ -29,8 +29,8 @@ El portón es un **secreto compartido**, no un JWT (no hay usuario detrás). Si
 `POS_INGEST_SECRET` no está cargado, responde **401 a todo** (fail-closed).
 
 ```bash
-supabase secrets set POS_INGEST_SECRET=$(openssl rand -base64 48) --project-ref hwiatgicyyqyezqwldia
-supabase functions deploy ingest-ndf --project-ref hwiatgicyyqyezqwldia   # ← después de la 062
+supabase secrets set POS_INGEST_SECRET=$(openssl rand -base64 48) --project-ref staging
+supabase functions deploy ingest-ndf --project-ref staging   # ← después de la 062
 ```
 
 Es un secreto **distinto** del `INGEST_SECRET` de BioTime.

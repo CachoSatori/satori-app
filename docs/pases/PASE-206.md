@@ -37,7 +37,7 @@ La línea agregada es la misma en las dos: `perform pg_sleep(0.5)` antes del err
   - **`delete_movement_cascade` llamada directo:** clave mala o manager inactivo ≥ 500 ms; clave buena borra; owner y manager sin freno.
   - Vuelta atrás exacta, y la 206 entra de nuevo.
 - **Postgres 16 local** (27-nov): **17/17**, y con `--mutar todas` **21/21 mutaciones muerden** (salida 0).
-- **Staging: NO PROBADO desde el PR.** El conector no deja confirmar desde el agente. Lo corre la sesión del dueño o la coordinadora, con el ref `hwiatgic…` fijo:
+- **Staging: NO PROBADO desde el PR.** El conector no deja confirmar desde el agente. Lo corre la sesión del dueño o la coordinadora, con el ref `staging` fijo:
   `python3 -I scripts/sql/206_pruebas.py --armar --staging` (supone staging en la 200 y la 053: huellas `636d3776…` / `acc79624…`, leídas el 27-nov).
   El md5 del archivo armado está en el cuerpo del PR, para la cabeza que se firme.
   Resultado esperado: `{"ok": 17, "fallas": 0}`.

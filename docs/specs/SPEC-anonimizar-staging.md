@@ -3,7 +3,7 @@
 > **Propuesta, nada construido ni aplicado.** Es la D4 de [SPEC-staging-agentes](SPEC-staging-agentes.md): sin esto
 > el entorno de agentes no se habilita. Lleva firma del dueño.
 
-## 0. Qué se verificó (solo catálogo y conteos de `hwiatgicyyqyezqwldia`; ninguna fila leída)
+## 0. Qué se verificó (solo catálogo y conteos de `staging`; ninguna fila leída)
 - Auth: 21 usuarios, **11 con correo fuera de `.test`**. El clonado ya sanea Auth, pero la copia de hoy es anterior
   y [STAGING.md](../../STAGING.md) todavía dice «logins = prod».
 - Storage: `documents` tiene 170 objetos (29 bajo `sops/`), `facturas` 1 y `productos` 1, aunque «no se clona».

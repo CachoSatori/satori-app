@@ -99,7 +99,7 @@ avisar.
 | Contrato (`feHistorico.contrato209.test.ts`) + script del correo (`feCorreo.test.ts`) | gate | ver PR |
 | Staging | sesión de CC del dueño (abajo) | **pendiente** |
 
-**Para la sesión de CC del dueño (SOLO staging, ref `hwiatgic…`; nada de prod):** staging tiene la 208 (ledger 208).
+**Para la sesión de CC del dueño (SOLO staging, ref `staging`; nada de prod):** staging tiene la 208 (ledger 208).
 
 ```bash
 python3 scripts/sql/209_pruebas.py --armar --staging > /tmp/b209.sql            # 22 casos; aplica la 209 adentro y deshace todo
@@ -156,7 +156,7 @@ reintenta; un XML roto queda «fe-error» para el contador. La ingesta es idempo
 
 ## 6. Mover el corte (solo con la firma del dueño, y SOLO HACIA ATRÁS)
 
-UNA sentencia, en prod por el SQL Editor (ref `yiczgdti…` confirmado antes, regla 7):
+UNA sentencia, en prod por el SQL Editor (ref `prod` confirmado antes, regla 7):
 
 ```sql
 update public.fe_ajustes set corte_historico = timestamptz '2026-11-01 00:00:00-06';   -- ejemplo: meter noviembre en el cruce

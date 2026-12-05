@@ -29,7 +29,7 @@ pagos ni sagrados. No crea datos: la tabla arranca vacía.
 - SHA de la rama: el de la cabeza del PR al firmar.
 - No reemplaza nada (R13 no aplica). Guarda: aborta si `aviso_visto` o `aviso_marcar_visto` ya existen.
 
-## 3. Lectura previa en PROD (solo lectura, `begin read only … rollback`, ref `yiczgdti…` leído antes; solo conteos)
+## 3. Lectura previa en PROD (solo lectura, `begin read only … rollback`, ref `prod` leído antes; solo conteos)
 
 | Qué | Valor (3-dic) |
 |---|---|
@@ -61,7 +61,7 @@ la copia local.
 
 ## 8. Prompt para la sesión de CC del dueño (staging)
 ```
-TURNO DE STAGING (ref hwiatgicyyqyezqwldia; NO prod). Rama claude/aviso-cambios-proveedor-297, cabeza <SHA del PR>.
+TURNO DE STAGING (ref staging; NO prod). Rama claude/aviso-cambios-proveedor-297, cabeza <SHA del PR>.
 Objetivo: batería y mutaciones de la mig 220 en staging, sin dejar nada (todo en ROLLBACK).
 1. Confirmá el ref en pantalla y que la 220 NO está (select to_regclass('public.aviso_visto') → null).
 2. python3 scripts/sql/220_pruebas.py --psql "<conexión staging>"            → TOTAL ok (15/15)

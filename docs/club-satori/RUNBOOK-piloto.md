@@ -5,7 +5,7 @@
 > (hoy `075`; **en prod va con otro número**, ver «Regla de numeración» y el paso 3b). Por eso
 > el merge va **al final**, cuando todo ya está aplicado y verificado a mano.
 >
-> Refs: **PROD = `yiczgdtirrkdvohdquzf`**, staging = `hwiatgicyyqyezqwldia`.
+> Refs: **PROD = `prod`**, staging = `staging`.
 > **Ritual antes de cada comando de base:** leer el ref en la pantalla del editor SQL y decirlo en voz alta. Nunca
 > SQL de escritura sin haber leído el ref.
 
@@ -96,7 +96,7 @@ y con su fila (08-nov, texto idéntico: md5 `5db915c8a422519ce77050f1fb1b916a`).
 1. Según el paquete vigente: `docs/puente/PASE-PROD-2026-11-09.md` en `claude/puente-item11-prod-v2` (código
    `5da233a`, con la 082 v3; smoke test y rollback ahí). El pase quedó **reprogramado, fecha a definir por el dueño tras la auditoría de la 082 v3**, y va antes que la 085.
    Lo corre el dueño desde el clon del pase:
-   `supabase functions deploy ingest-ndf --no-verify-jwt --project-ref yiczgdtirrkdvohdquzf`.
+   `supabase functions deploy ingest-ndf --no-verify-jwt --project-ref prod`.
 2. Secreto por local (CLUB-AUD-32), en el panel de Supabase → Edge Functions → Secrets:
    `POS_INGEST_SECRETS = {"santa-teresa":"<secreto largo>"}`. Si no se carga, el `POS_INGEST_SECRET` de siempre sigue
    valiendo, pero solo para santa-teresa.

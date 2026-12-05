@@ -49,7 +49,7 @@
 - `to_regprocedure('public.pos_mi_rendimiento_equipo(text,date,date)')` = null.
 - `tip_sessions.location_id` usa los mismos ids que `pos_ndf_tickets.local` (`santa-teresa`).
 
-## 3. Pruebas en staging (`hwiatgic…`, transacción que termina en ROLLBACK, 18-nov-2026)
+## 3. Pruebas en staging (`staging`, transacción que termina en ROLLBACK, 18-nov-2026)
 - `scripts/sql/194_pruebas.py --armar --compacto --sin-drops --mutar todas`: la batería y cada mutación encima en la
   misma transacción. Staging está en 188: **190, 191, 192 y (desde `aaa3e1b`+1) 193 se aplican antes, tal cual, en la misma transacción**, como va a quedar en prod (con
   sus guardas md5). Única diferencia, por el conector (cancela todo `drop`): el `drop policy` + `create policy` de la

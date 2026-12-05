@@ -33,7 +33,7 @@ La 190 en prod (leída el 18-nov, solo lectura) valida el rol adentro (owner/man
 - Personal activo con perfil: todos con `pos_login` cargado (si falta, ese usuario deja de ver ventas en Mi Rendimiento).
 - `employees` en prod (y en staging) tiene `employees_pos_login_key`: índice único parcial sobre `pos_login` (`where pos_login is not null`), **sin `btrim`**. Dos filas con el mismo login exacto no pueden existir; sí `'X'` y `' X '`, que la 191 junta (gana la activa).
 
-## 3. Pruebas en staging (`hwiatgic…`, transacción que termina en ROLLBACK)
+## 3. Pruebas en staging (`staging`, transacción que termina en ROLLBACK)
 - `scripts/sql/191_pruebas.py --armar --compacto` (casos 01–10, sin la sección 11 de la vuelta atrás): **35/35**.
 - Tras el merge de `main` con la 190 (18-nov): 190 + 191 en la misma transacción, casos 01–10 y 12 (la 190 por rol): **41/41**.
 - **Sin el arreglo** (staging con la 067 tal cual, casos 01–07): **caen 9** (manager ve el local B, salonero ve

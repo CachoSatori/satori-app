@@ -94,7 +94,7 @@ select id from public.finance_accounts where id in ('a5200','a5321','a5330','a53
 select md5(string_agg(t::text, '|' order by id)) from public.cash_movements t;          -- huella «antes» (también documents y fe_comprobantes)
 ```
 
-## 6. Prueba en staging (`hwiatgic…`)
+## 6. Prueba en staging (`staging`)
 
 - Batería **antes de aplicar** (R15): `python3 scripts/sql/208_pruebas.py --armar --staging` → un bloque DO que termina en
   ERROR con el JSON `{"bateria":"208","ok":42,"fallas":0}` (el error deshace todo). Local (Postgres 16 + preludio R38):

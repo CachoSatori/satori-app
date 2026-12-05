@@ -6,7 +6,7 @@
 
 | Campo | Valor |
 |---|---|
-| Proyecto Supabase | `hwiatgicyyqyezqwldia` (STAGING) |
+| Proyecto Supabase | `staging` (STAGING) |
 | `cash_movements` | 980 |
 | `cash_cierres_dia` | 16 |
 | Pares de cierres completos consecutivos | 10 |

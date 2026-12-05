@@ -103,7 +103,7 @@ el estado. Hay que pasarla a «revisar» con una sentencia.
 **Identificación (sin datos en el repo):** la fila se busca por los **últimos 4 de la clave (`5434`)**, la **fecha de
 emisión (2026-06-01, hora CR)**, la **moneda (USD)** y el valor leído (3,417). El `id` exacto va en la firma por chat, no acá.
 
-**Ejecución (TURNO DE PROD; ref `yiczgdtirrkdvohdquzf` leído en pantalla; firma del dueño).** Un solo bloque: la base
+**Ejecución (TURNO DE PROD; ref `prod` leído en pantalla; firma del dueño).** Un solo bloque: la base
 verifica las guardas, cuenta las filas y verifica que la FE salga del P&L; si algo no da, `raise` y **no cambia nada**
 (el bloque entero se deshace). Quien lo corre no decide el criterio de parada.
 ```sql
@@ -188,7 +188,7 @@ queda **fuera de costos y del P&L**. La vía (owner/contador, con rastro del val
   `estado = 'revisar'` y el motivo, y responde 200 «revisar».
 - Mutaciones: rango USD a [1, 9999] → caen 5 · quitar el control de CRC → caen 2 · no empujar el motivo → caen 13.
 - Medición P2: no aplica (código puro, una comparación por FE; no recorre historial).
-- Paso B en **staging** (`hwiatgic…`, transacción descartada, con una FE ficticia de la misma forma): el bloque deja
+- Paso B en **staging** (`staging`, transacción descartada, con una FE ficticia de la misma forma): el bloque deja
   `revisar` con el motivo y `en_pl = 0`; la vuelta atrás deja `ok`, motivo nulo y `en_pl = 1`; con **dos** FE que
   cumplen las guardas, `PARADA … hay 2` y no cambia nada. Después: 0 filas de prueba en staging.
 - TipoCambio presente pero vacío, solo espacios o con un elemento adentro → «tipo de cambio ilegible para USD», no

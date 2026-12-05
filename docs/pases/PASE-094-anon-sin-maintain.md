@@ -93,7 +93,7 @@ Más la **prueba de humo de antes** (§4).
 ## 3. Prueba en staging
 | Cuándo | Qué | Resultado |
 |---|---|---|
-| 10-nov 10:40 CR (script @ `084c4ba`) | `094_pruebas.sh hwiatgicyyqyezqwldia`, transacciones descartadas | **8 OK · 0 FALLA · VERDE** |
+| 10-nov 10:40 CR (script @ `084c4ba`) | `094_pruebas.sh staging`, transacciones descartadas | **8 OK · 0 FALLA · VERDE** |
 
 Los 8 casos:
 - sin la 094, `anon` tiene MAINTAIN en las 23 tablas (el hueco existe);

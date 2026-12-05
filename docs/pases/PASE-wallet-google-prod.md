@@ -18,7 +18,7 @@ redespliegue del 15-nov). Lo que cambia con la aprobación de Google es **quién
 los secretos. Por eso este pase **no despliega nada salvo que el §3 dé distinto**: verifica, prueba en un Android y
 enciende el botón.
 
-| Qué | Prod `yiczgdti…` | Staging `hwiatgic…` |
+| Qué | Prod `prod` | Staging `staging` |
 |---|---|---|
 | `club-pase` | **v6 · `verify_jwt` off** · hash `3ee7558f…` · actualizado 15-nov 06:03 CR (desde `6c5848e`) | v11 · off · hash `0f87d4e4…` · actualizado 13-nov 11:36 CR (código anterior a la 157/168: sin «Personas registradas» ni avance de 90 días) |
 | Ledger | 180 | 180 |
@@ -59,8 +59,8 @@ el §3-b, solo si la verificación lo pide). `main` no cambia.
 §2, §4 y §8, por ejemplo una sesión de Claude en solo lectura u otra persona del equipo). No pueden ser la misma.
 
 ## 2. Los 8 secretos (verificar; cargar solo si falta alguno)
-**Dónde se miran:** Supabase → proyecto **PROD** (leer el ref en pantalla: `yiczgdti…`) → **Edge Functions** → **Secrets**
-(muestra nombre y digest; nunca el valor). En la terminal: `supabase secrets list --project-ref yiczgdtirrkdvohdquzf`
+**Dónde se miran:** Supabase → proyecto **PROD** (leer el ref en pantalla: `prod`) → **Edge Functions** → **Secrets**
+(muestra nombre y digest; nunca el valor). En la terminal: `supabase secrets list --project-ref prod`
 (nombre + digest). El del Worker: Cloudflare → Workers → `satori-club-api` → **Settings** → **Variables and Secrets**.
 
 | # | Nombre exacto | Dónde | Qué valor va (descripción, nunca el valor) | Digest al 13-nov (primeros 8) |
@@ -83,7 +83,7 @@ secretos (nombre + digest) y por el hash, nunca por la versión.
 
 ## 3. Antes (solo lectura; el control)
 a. **Edge de prod:** `club-pase` sigue en **v6 · `verify_jwt` off · hash `3ee7558f…`**. Las otras 6 funciones, con su hash
-   anotado (`supabase functions list --project-ref yiczgdtirrkdvohdquzf` o la Management API).
+   anotado (`supabase functions list --project-ref prod` o la Management API).
 b. **Solo si el hash de `club-pase` NO es `3ee7558f…`** (alguien lo cambió): se para y se avisa. Si el dueño firma volver
    a la fuente conocida, se despliega desde la rama (sin Docker; `--no-verify-jwt` es obligatorio: club-web llama sin JWT
    de usuario y el portón es `x-club-web`):
@@ -92,7 +92,7 @@ b. **Solo si el hash de `club-pase` NO es `3ee7558f…`** (alguien lo cambió): 
    git checkout claude/club-pase-edge
    git rev-parse --short HEAD
    supabase --version
-   supabase functions deploy club-pase --project-ref yiczgdtirrkdvohdquzf --no-verify-jwt --use-api
+   supabase functions deploy club-pase --project-ref prod --no-verify-jwt --use-api
    ```
    `git rev-parse` tiene que dar `5cc5073` (o un SHA posterior que este pase anote con su firma). CLI 2.122.0 o más
    nueva. Tiene que terminar en «Deployed Functions … club-pase». Después: `verify_jwt` **off** (si dice on, el botón da
@@ -114,7 +114,7 @@ Las claves se cargan sin que se vean ni queden en el historial (`read -rs`):
 ```bash
 read -rs ANON; echo
 read -rs CWK; echo
-E=https://yiczgdtirrkdvohdquzf.supabase.co/functions/v1/club-pase
+E=https://prod.supabase.co/functions/v1/club-pase
 ```
 `ANON` = la anon key de prod; `CWK` = la `CLUB_WEB_KEY` de prod.
 ```bash
@@ -183,7 +183,7 @@ prod: desplegar desde la rama con los secretos que staging **ya tiene** (`WALLET
 cuenta de servicio; ninguna clave de prod):
 ```bash
 git checkout claude/club-pase-edge && git rev-parse --short HEAD
-supabase functions deploy club-pase --project-ref hwiatgicyyqyezqwldia --no-verify-jwt --use-api
+supabase functions deploy club-pase --project-ref staging --no-verify-jwt --use-api
 ```
 y seguir los pasos 3 a 9 del §2 de `docs/club-satori/WALLET-GOOGLE-ACTIVACION.md`. No necesita firma de prod, sí el OK del
 dueño para tocar staging.
@@ -226,7 +226,7 @@ Worker en 401. En cualquiera: **no se enciende** (o se apaga, §9) y se avisa.
 2. **Cortar el Edge:** borrar un secreto obligatorio (por ejemplo `WALLET_ENTORNO`): todo responde 503 y el portal muestra
    «No pudimos preparar el pase». La caja y el portal siguen sin el pase.
 3. **Volver a la fuente anterior:** desplegar `6c5848e` (hash `3ee7558f…`) desde la rama, con `--no-verify-jwt`.
-4. Último recurso: `supabase functions delete club-pase --project-ref yiczgdtirrkdvohdquzf`.
+4. Último recurso: `supabase functions delete club-pase --project-ref prod`.
 Sin migraciones ni datos que deshacer. El cursor `google` se deja como está.
 
 **Orden respecto de las migraciones 181 y 182 (PR #229 y #226, en borrador con firma pendiente): no dependen.**

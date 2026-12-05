@@ -34,7 +34,7 @@ tabla nueva; `pos_ndf_*` siguen cerradas a gerencia; ningún dato; sagrados inta
   `pos_ndf_ticket_lines.monto`, `iva_crc`, `servicio_crc`, `valor_servido_crc` ≤ 2 (los céntimos son exactos).
 
 ## 3. Pruebas (antes de aplicar, R15)
-- **Staging (`hwiatgic…`), transacción descartada** (`begin … rollback`, 18-nov): batería de
+- **Staging (`staging`), transacción descartada** (`begin … rollback`, 18-nov): batería de
   `scripts/sql/190_pruebas.sql` (casos 00–07) **8/8 ok**, contra un cálculo por factura hecho por otro camino
   (subconsultas, sin los CTE de la función), octubre 2026. El caso 08 (rollback dentro de la batería) **no se corrió por
   la MCP**: la herramienta pide confirmación para `drop`/`delete` y no se forzó. Queda para `190_pruebas.py --psql`.

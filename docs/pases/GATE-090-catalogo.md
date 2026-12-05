@@ -1,7 +1,7 @@
 # Gate de la 090 (Grok) — catálogo de staging, solo lectura · 09-nov-2026 ~19:15 CR
 
-> Consultas de solo lectura en staging (`hwiatgicyyqyezqwldia`, ledger 83 filas / máx 085) y, para «quién crea las
-> tablas de Branching», en prod (`yiczgdtirrkdvohdquzf`, solo lectura). Nada se cambió. Sin esto la 090 no va a staging.
+> Consultas de solo lectura en staging (`staging`, ledger 83 filas / máx 085) y, para «quién crea las
+> tablas de Branching», en prod (`prod`, solo lectura). Nada se cambió. Sin esto la 090 no va a staging.
 
 ## Resultado
 | Qué | Staging | Lectura |

@@ -36,7 +36,7 @@ existe o si falta la 198):
   → `22023` · salto de línea y tab se vuelven un espacio · familia o local desconocidos → `22023` y no se crea nada ·
   `SECURITY DEFINER` + `search_path` · la guarda frena una segunda corrida · después del rollback no queda nada.
 - **Staging: NO PROBADO** desde este PR (regla 14: la batería la corre la sesión de CC del dueño o la coordinadora,
-  ref `hwiatgic…` fijo, `ROLLBACK`): `python3 scripts/sql/204_pruebas.py --armar` y correr el SQL armado. Esperado:
+  ref `staging` fijo, `ROLLBACK`): `python3 scripts/sql/204_pruebas.py --armar` y correr el SQL armado. Esperado:
   `{"ok": 21, "fallas": 0}`.
 
 ## 3. Lecturas previas en prod (solo lectura; antes de la firma)

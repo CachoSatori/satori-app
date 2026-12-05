@@ -130,7 +130,7 @@ Después de cualquiera: repetir el paso 3 (humo) y el 4.
 - Log de prod 15-nov 08:00:02 UTC, 2 s después del reporte quincenal (job 4): `date/time field value out of range: "2026-09-31"`.
   Parece venir de `monthly-report` armando una fecha «día 31» para septiembre. Vale un hallazgo propio.
 
-## 11. Bitácora staging (16-nov, ~21:45 CR, ref `hwiatgic…`; scripts de d48a547 sin cambios)
+## 11. Bitácora staging (16-nov, ~21:45 CR, ref `staging`; scripts de d48a547 sin cambios)
 | Paso | Resultado |
 |---|---|
 | Antes | `cron.job`: solo jobid 3 `club_socios_mantenimiento` (`15 9 * * *`, active, postgres); corridas: job 1 = 5, job 2 = 5, job 3 = 9 (última 16-nov 09:15 UTC) |

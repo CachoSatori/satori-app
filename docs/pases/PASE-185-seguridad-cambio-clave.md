@@ -112,7 +112,7 @@ app. Sin las funciones la app no bloquea a nadie (si la consulta falla, deja pas
 - **Staging: NO corrida.** La herramienta de SQL de la sesión cancela las escrituras (pide confirmación y no hay quien
   confirme) y el proxy bloquea la Management API. Para correrla en staging (todo en una transacción descartada; usa los
   owner/manager/salonero activos que ya existen sin cambiarles nada):
-  `python3 scripts/sql/185_pruebas.py --armar > /tmp/b185.sql` y correr ese archivo contra `hwiatgic…`.
+  `python3 scripts/sql/185_pruebas.py --armar > /tmp/b185.sql` y correr ese archivo contra `staging`.
 - App: `src/App.cambioClave.test.tsx` (7, enrutado real) y `src/modules/admin/UserApprovals.clave.test.tsx` (6), con
   mutaciones (§ del PR).
 

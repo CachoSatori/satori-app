@@ -241,13 +241,13 @@
 > **Ramas canónicas (fijado 2026-09-11):** `main` = PROD · `staging` **≡** `integracion/analitica-staging` = la **misma verdad**, alineadas — **todo FF va a las DOS** (Cloudflare Pages despliega desde `integracion/analitica-staging`) · `feat/pos-desglose` = la rama del **agente** del PoS (no se mergea a `main`). La `origin/staging` que citan las secciones históricas de abajo es **legado**: la canónica es el par.
 
 > **🔌 MODELO DE MIGRACIONES A PROD — ADOPTADO (2026-08-10, REEMPLAZA el viejo "db push frenado / prod solo por
-> canal firmado"):** `main` = la **base de producción** del proyecto Supabase de prod (`yiczgdti`, **Branching
+> canal firmado"):** `main` = la **base de producción** del proyecto Supabase de prod (`prod`, **Branching
 > ON**). **Mergear/pushear una migración a `main` la AUTO-APLICA a prod** (`db push` de la integración) + la
 > registra en `schema_migrations`. El check **"Supabase Preview"** verde sobre un commit de main con `.sql` nuevo =
 > **ya está en prod** (⚠️ NO correr apply/repair manual). **Guardrails:** (1) una migración llega a `main` **solo
 > cuando ya está lista para prod**, con el **ledger de prod consistente** (si hay drift → db push falla → check
 > rojo → no aplica); (2) **STAGING sigue MANUAL** (CLI `db query --linked` / Management API firmada), NO está atado
-> a la integración. Interruptor para desactivar: Dashboard → `yiczgdti` → Branches. Detalle + TODO de edge
+> a la integración. Interruptor para desactivar: Dashboard → `prod` → Branches. Detalle + TODO de edge
 > functions → [`_handoff/INTEGRACION-SUPABASE.md`](../../_handoff/INTEGRACION-SUPABASE.md).
 
 ---
@@ -320,7 +320,7 @@
    Cuando esté: smoke de un pago real con `notificar_pago='email'`.
 
 3. **✅🧪 SALARIOS · Fase 0 — Maestro de empleados: HECHA EN STAGING (2026-08-19).** Se entregó en los 2
-   tiempos de la regla §10 del SPEC: **mig `055`** (`f158bc2`, aditiva e idempotente, aplicada a `hwiatgic` con
+   tiempos de la regla §10 del SPEC: **mig `055`** (`f158bc2`, aditiva e idempotente, aplicada a `staging` con
    `db push`) y **después la UI** (`82bd0ce`: sección Salarios → pestaña Empleados/Tarifas). **Maestro cargado:
    18 empleados con código BioTime** (42 empleados · 24 activos). Prompt de la fase →
    [`claude/PROMPT-salarios-fase0.md`](../../claude/PROMPT-salarios-fase0.md).
@@ -485,14 +485,14 @@
 
 > **✅ CÓMO SE EJECUTÓ REALMENTE (vs este plan):** NO fue cherry-pick FF-only de los 10 commits (conflictúan — la ola edita archivos que main no tenía). Se **portó el CONTENIDO** de los archivos de staging a la rama `prod/pase-ola-2026-07` sobre `main`, **excluyendo el PoS**, y se hizo **FF a main** (`92c0831`). Las **migs 038–045 se aplicaron a prod out-of-band vía Management API curl** (`db query --linked` colgaba) **SIN** la reconciliación previa del ledger (el paso 1 quedó como deuda P1, no bloqueó). Secret Sonnet ✅. Sinceramiento USD y smoke físico → **quedaron pendientes (P0)**.
 >
-> **Plan original (histórico):** llevar toda la ola `a4b1be3..ddb1c08` de `staging` a `main`/PROD, en orden, sin romper nada. **Guardrails de siempre:** nada a `main` sin orden explícita, **NUNCA `staging`→`main` en bloque** (solo cherry-pick FF-only, en orden), sagrados intactos, build+tests verdes por commit, y el **RITUAL del link** antes de cualquier comando de base (`cat supabase/.temp/project-ref` → `hwiatgicyyqyezqwldia` para staging; para prod, confirmar `yiczgdtirrkdvohdquzf` a conciencia y con doble check).
+> **Plan original (histórico):** llevar toda la ola `a4b1be3..ddb1c08` de `staging` a `main`/PROD, en orden, sin romper nada. **Guardrails de siempre:** nada a `main` sin orden explícita, **NUNCA `staging`→`main` en bloque** (solo cherry-pick FF-only, en orden), sagrados intactos, build+tests verdes por commit, y el **RITUAL del link** antes de cualquier comando de base (`cat supabase/.temp/project-ref` → `staging` para staging; para prod, confirmar `prod` a conciencia y con doble check).
 
 **Los 5 pasos (en este orden):**
 
 1. **🔴 Reconciliación del ledger de migraciones — ANTES de aplicar nada nuevo a prod.** En staging, `schema_migrations` tiene 022–038 pero **039–045 se aplicaron out-of-band** (039 dashboard, 040–044 `db query`, 045 `db query --linked`), y arrastra 009 (drift) + 035 (fantasma, solo en `propina-pool`). `db push` se frena por 009/035. Hay que decidir cómo queda el ledger de **prod** (que hoy está en ≤021) para que las migs nuevas entren limpias. Sesión de reconciliación primero, o al menos su plan firmado. **Sin esto, aplicar migs a prod es a ciegas.**
 2. **Cherry-pick FF-only de la ola a `main`, en orden** (`a4b1be3` → `4fddc5e` → `46ab5c6` → `86739f5` → `a628dbf` → `d5c8138` → `2784d93` → `e959fe5` → `a0e361c` → `380cb9a` → `ddb1c08`). Recordar que gran parte de la ola **depende del esquema 038–045** (Revisión, cascada, autorización por contraseña) → el código no funciona en prod sin las migraciones aplicadas. Evaluar si el pase de código y el de esquema van juntos o el esquema primero.
 3. **Aplicar migraciones 038–045 en PROD** (con el resultado del paso 1). Verificar cada una; `verify_manager_password` (045) es SECURITY DEFINER — revisar grants/`revoke` como en staging.
-4. **Replicar el secret `ANTHROPIC_MODEL=claude-sonnet-4-5`** en el proyecto Supabase de **prod** (`supabase secrets set --project-ref yiczgdtirrkdvohdquzf ANTHROPIC_MODEL=claude-sonnet-4-5`). Hoy solo está en staging; mejora la lectura de facturas (validado por el dueño). Reversible al instante (env var).
+4. **Replicar el secret `ANTHROPIC_MODEL=claude-sonnet-4-5`** en el proyecto Supabase de **prod** (`supabase secrets set --project-ref prod ANTHROPIC_MODEL=claude-sonnet-4-5`). Hoy solo está en staging; mejora la lectura de facturas (validado por el dueño). Reversible al instante (env var).
 5. **Sinceramiento USD de Caja Fuerte en prod:** repetir el ajuste inicial (los −$2678 son espejo de staging) con el **conteo físico USD del día del pase** (Movimientos → Ingreso · Otro CF, USD = físico − saldo ledger, ₡ = 0). Recién la fórmula USD firmada empieza a cuadrar desde ese punto.
 6. **Verificar el deploy vivo:** `version.json` de GitHub Pages = el `main` nuevo, y smoke físico con la dueña.
 
@@ -559,15 +559,15 @@ auditoría/reversión, **no alimenta el P&L** (ver SPEC §19). Lo que sigue:
 1. **🟢 PRIMER PASO — regenerar los tipos TS contra staging.** Ya existen en la base `accounting_entries`,
    `inventory_review_task`, las RPCs (`post_accounting_entry`, `complete_inventory_review`, `discard_inventory_review`,
    `unif_on_cash_movement`) y las 3 columnas de `cash_movements`. ⚠️ **RITUAL del link primero** (ver abajo y HALLAZGOS):
-   confirmar `cat supabase/.temp/linked-project.json` → ref `hwiatgicyyqyezqwldia` ANTES de cualquier comando de Supabase.
+   confirmar `cat supabase/.temp/linked-project.json` → ref `staging` ANTES de cualquier comando de Supabase.
 2. **🟢 Construir F3–F5 del SPEC:** módulo de Inventarios (cola + completar revisión vía `complete_inventory_review`),
    el **"Agregar" único** en Caja Diaria con clasificación advisory, y la cascada extendida en la UI.
 3. **✅ RESUELTO — archivos `040–043*.sql` MERGEADOS a `staging`** (`63ca7ce`): el repo ya es **fiel** al esquema de la base
    (sin drift archivo↔base).
 
 > 🛑 **RITUAL OBLIGATORIO antes de CUALQUIER comando de base** (aprendizaje crítico de esta sesión, ver HALLAZGOS.md):
-> `cat supabase/.temp/linked-project.json` → el `"ref"` DEBE ser `hwiatgicyyqyezqwldia` (staging). El CLI estaba
-> **enlazado a PROD** (`yiczgdtirrkdvohdquzf`) sin avisar; lo cazó el guardrail. Nunca correr DB sin confirmar el ref.
+> `cat supabase/.temp/linked-project.json` → el `"ref"` DEBE ser `staging` (staging). El CLI estaba
+> **enlazado a PROD** (`prod`) sin avisar; lo cazó el guardrail. Nunca correr DB sin confirmar el ref.
 
 #### DIFERIDOS (sesiones dedicadas, no bloquean lo de arriba)
 - **Reconciliación del ledger de migraciones** (009 drift · 035 fantasma en `propina-pool` · 039 dashboard · 040–043 por
@@ -658,7 +658,7 @@ cualquier factura; CORS `*`. Fix (contrato `{ image_path }`→`{ documentos[] }`
 cliente con **ANON key + ese token** (aplica RLS), `auth.getUser()` (→`401`), **download con ese cliente** (no service_role) →
 RLS de storage de mig 016 es el portón (→`403`); CORS por **allowlist** (`https://cachosatori.github.io` +
 `https://satori-staging.pages.dev`). Validado: positivo (extracción en bandeja OK) + negativo (`curl` sin Authorization → `401`).
-**Era el prerequisito de seguridad #1 de la Ola 2.** **🆕 ACTUALIZACIÓN 2026-06-28: ya pasó a PROD** — la versión segura se desplegó al Supabase de prod (`functions deploy --project-ref yiczgdtirrkdvohdquzf`) y `main` quedó alineado (`a0d9f0d`, byte-idéntico a staging); smoke `401` + validación física (lectura OK con rol de caja). Pendiente OPCIONAL: prueba cross-user (→ `403`).
+**Era el prerequisito de seguridad #1 de la Ola 2.** **🆕 ACTUALIZACIÓN 2026-06-28: ya pasó a PROD** — la versión segura se desplegó al Supabase de prod (`functions deploy --project-ref prod`) y `main` quedó alineado (`a0d9f0d`, byte-idéntico a staging); smoke `401` + validación física (lectura OK con rol de caja). Pendiente OPCIONAL: prueba cross-user (→ `403`).
 
 **(2) Borrado de caja → cascada de inventario + auditoría — mig 039 + RPC** (`82d55cd`+tipos `a3dfacf`, **validado end-to-end
 por la dueña**). Antes `inventory_movements.cash_movement_id` era `ON DELETE SET NULL` (mig 017) → al borrar el `cash_movement`

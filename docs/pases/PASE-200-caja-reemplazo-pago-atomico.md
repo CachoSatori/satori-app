@@ -40,7 +40,7 @@ rota: antes de que la 200 esté, la app hace lo de hoy.
   para**: primero #365 (si no, Branching rechaza la 199 después).
 - [ ] Nadie más pushea a `main` entre la firma y el humo de después (Branching).
 
-## 3. Prueba en staging (`hwiatgicyyqyezqwldia`)
+## 3. Prueba en staging (`staging`)
 1. **Batería** (`scripts/sql/200_pruebas.sql`, termina en ROLLBACK; 23 casos): `python3 scripts/sql/200_pruebas.py
    --armar` y pegar, o `--psql "<conexión de staging>"`. Esperado: `{"ok": 23, "fallas": 0}`.
    **Mutaciones:** `--psql … --mutar todas` (corre primero sin mutar y sigue aunque una corrida aborte): las 15 tienen
@@ -63,7 +63,7 @@ rota: antes de que la 200 esté, la app hace lo de hoy.
 3. **Validación física del dueño** (staging, en su Chrome): editar un pago a proveedor guardado en la Caja Diaria →
    queda solo el nuevo, sin aviso rojo; con el cajero pide la autorización de gerencia como siempre.
 
-## 4. Lecturas previas en prod (`yiczgdtirrkdvohdquzf`, solo lectura)
+## 4. Lecturas previas en prod (`prod`, solo lectura)
 ```sql
 select max(version) from supabase_migrations.schema_migrations;                     -- 199 (si da 198: SE PARA, falta #365)
 select count(*) from supabase_migrations.schema_migrations where version = '200';   -- 0

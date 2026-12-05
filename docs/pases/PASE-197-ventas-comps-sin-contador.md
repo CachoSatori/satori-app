@@ -24,7 +24,7 @@
 columna de local: el manager sigue escribiendo cualquier competencia, como hoy.
 
 ## 2. Prerrequisitos (prod, solo lectura, antes del merge)
-Lectura del verificador independiente, 24-nov (prod `yiczgdti…` y staging `hwiatgic…`, idénticas):
+Lectura del verificador independiente, 24-nov (prod `prod` y staging `staging`, idénticas):
 - Ledger prod: `select max(version) from supabase_migrations.schema_migrations` = **195** (o 196 si #357 entró antes).
 - `pg_class.relrowsecurity` de `public.ventas_comps` = true; `relforcerowsecurity` = false.
 - Exactamente 2 policies en `ventas_comps`:

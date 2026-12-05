@@ -45,18 +45,18 @@ Firma: el dueño, por el chat.
    mergea; los siguientes (la Edge y su paquete) quedan en la rama como fuente del deploy. Ver «Merge» en el cuerpo del PR.
 
 ## 5. Edge — deploy a mano (sesión de CC del dueño)
-Antes (solo lectura, PROD `yiczgdti…` leído en pantalla):
+Antes (solo lectura, PROD `prod` leído en pantalla):
 ```bash
-supabase secrets list --project-ref yiczgdtirrkdvohdquzf     # deben estar REPORT_TO_EMAIL y RESEND_API_KEY (solo NOMBRE y huella)
-supabase functions list --project-ref yiczgdtirrkdvohdquzf   # ventas-dia-contador NO existe todavía
+supabase secrets list --project-ref prod     # deben estar REPORT_TO_EMAIL y RESEND_API_KEY (solo NOMBRE y huella)
+supabase functions list --project-ref prod   # ventas-dia-contador NO existe todavía
 ```
 Deploy, desde la rama en el SHA firmado (sin Docker; `verify_jwt` queda **on**, no pasar `--no-verify-jwt`):
 ```bash
 git fetch origin && git checkout <SHA firmado>
-supabase functions deploy ventas-dia-contador --project-ref yiczgdtirrkdvohdquzf --use-api
+supabase functions deploy ventas-dia-contador --project-ref prod --use-api
 ```
 Después: `ventas-dia-contador` v1, `verify_jwt` **on**, anotar `ezbr_sha256`.
-**Staging primero** (recomendado): lo mismo con `--project-ref hwiatgicyyqyezqwldia` y el dry_run del §6 contra la URL de
+**Staging primero** (recomendado): lo mismo con `--project-ref staging` y el dry_run del §6 contra la URL de
 staging (si staging no tiene `service_role_key` en el Vault, el dry_run responde 401: anotarlo, no es un fallo de la Edge).
 
 ## 6. Pruebas en prod
@@ -94,7 +94,7 @@ dos adjuntos; el dueño abre el Excel y el CSV y compara 2–3 días y el TOTAL 
 - **Cron:** `scripts/sql/189_rollback.sql` (baja solo la tarea y la fila del ledger) y, en el mismo momento, un PR que saca
   `supabase/migrations/189_cron_ventas_dia_contador.sql` de `main` (regla 10). Con la 189 en el ledger y la decisión de
   dejarla, alternativa: solo `cron.unschedule('satori-ventas-dia-contador')` + migración nueva hacia adelante (R14).
-- **Edge:** `supabase functions delete ventas-dia-contador --project-ref yiczgdtirrkdvohdquzf` (es nueva: no hay versión
+- **Edge:** `supabase functions delete ventas-dia-contador --project-ref prod` (es nueva: no hay versión
   anterior que restaurar). Sin la tarea, nadie la llama.
 - **App:** revert del merge (la función `totalesContabilidad` no cambia números).
 

@@ -47,7 +47,7 @@
 - `select count(*) from profile_locations pl join profiles p on p.id = pl.profile_id where p.role = 'manager' and p.is_active`.
 
 ## 4. Prueba en staging (pendiente con el dueño)
-`python3 scripts/sql/176_pruebas.py --armar` y correr el SQL en staging (ref `hwiatgic…`, nunca prod; transacción
+`python3 scripts/sql/176_pruebas.py --armar` y correr el SQL en staging (ref `staging`, nunca prod; transacción
 descartada, no deja nada). Esperado: 22/22. En local (Postgres 16, main + 174 + 175): 22/22 y `--mutar todas` 15/15 muerden.
 
 ## 5. Humo después (solo lectura)

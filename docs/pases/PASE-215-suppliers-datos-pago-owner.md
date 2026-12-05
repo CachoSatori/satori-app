@@ -48,7 +48,7 @@ Bandeja siguen igual (no mandan IBAN ni contacto).
 - PROD 2-dic: ningún trigger de usuario en `suppliers` salvo `trg_suppliers_updated_at` (`handle_updated_at`); los nombres
   `suppliers_bitacora`, `_suppliers_guarda_pago`, `_iban_enmascarado`, `_suppliers_bitacora_inmutable` están libres.
 
-## 3. Lectura previa en PROD (solo lectura, `begin read only … rollback`, ref `yiczgdti…` leído antes; solo conteos)
+## 3. Lectura previa en PROD (solo lectura, `begin read only … rollback`, ref `prod` leído antes; solo conteos)
 
 | Qué | Valor (2-dic) |
 |---|---|

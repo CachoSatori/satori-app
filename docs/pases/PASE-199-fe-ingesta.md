@@ -51,7 +51,7 @@ parser **en local, sin subirlos** (repo público). Lo que no calce va a «revisa
 | 9 | §4.6 tablas | Se agrega `fe_ingesta_latido` (una fila por cuenta) | «Última ingesta hace N h» tiene que verse aunque no lleguen correos |
 | 10 | — | En staging existe `fe_documentos` (comprobantes **emitidos** del PoS propio, rama `staging`) | No choca: las tablas de la 199 son de comprobantes **recibidos** |
 
-## 3. Estado en staging (`hwiatgic…`, 25-nov-2026, hora CR)
+## 3. Estado en staging (`staging`, 25-nov-2026, hora CR)
 
 | Qué | Resultado |
 |---|---|

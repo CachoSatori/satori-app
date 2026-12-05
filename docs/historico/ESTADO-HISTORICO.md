@@ -116,7 +116,7 @@
 - **Regla de merges D1 vigente:** libre 23:30–15:50 · bloqueado 15:50–19:00 · 19:00–23:30 solo con OK del dueño.
 - **Sagrados (hash de blob):** `tipCalculations.ts` **`7603ba5a`** · `cashUtils.ts` **`b597c697`** · `cierrePozo.ts` **`bf22ee44`** (referencia registrada el 16/11) (verificados en cada PR del 15/16-nov).
 - **Gate de `main` (17/11 02:21, main + #233):** `vitest run` 2653 pasan / 4 skip · eslint **80** (tope 83) · club-web: 176 pruebas, build OK.
-- **Refs Supabase:** **PROD = `yiczgdtirrkdvohdquzf`** (`satori-app`) · **STAGING = `hwiatgicyyqyezqwldia`** (`satori-staging`).
+- **Refs Supabase:** **PROD = `prod`** (`satori-app`) · **STAGING = `staging`** (`satori-staging`).
 
 Documentos: fases → [ROADMAP.md](../../ROADMAP.md) · backlog → [PROMPT-CONTINUACION.md](../../PROMPT-CONTINUACION.md) ·
 hallazgos → [HALLAZGOS.md](../../HALLAZGOS.md) · historial → [ESTADO-ARCHIVO.md](../../ESTADO-ARCHIVO.md) ·
@@ -165,8 +165,8 @@ pozo de caja → [PASE-POZO-A-PROD.md](../../PASE-POZO-A-PROD.md) · índice de 
    Excepción vigente y legítima: «En vivo» (solo gerencia) todavía lee las tablas directo
    (`getTicketsJornada`, `getTicketsDeJornadas`, `getMesasAbiertas`, `getUltimoPollPoS`,
    `getPedidosCerradosJornada`).
-7. **Ritual antes de cualquier comando de base:** confirmar el *ref* del proyecto (`yiczgdti…` = PROD,
-   `hwiatgic…` = staging). Nunca correr SQL de escritura sin haber leído el ref.
+7. **Ritual antes de cualquier comando de base:** confirmar el *ref* del proyecto (`prod` = PROD,
+   `staging` = staging). Nunca correr SQL de escritura sin haber leído el ref.
 8. **Sagrados por hash de blob, no por `git diff`** (ver arriba). Nunca reimplementarlos sin acuerdo explícito.
 9. **Verificar un deploy por contenido, no por HTTP 200:** el fallback del SPA devuelve `index.html` para
    cualquier ruta.
@@ -559,7 +559,7 @@ Leyenda: ✅ en prod y validado en piso · 🟢 en prod, falta validar en piso �
 | `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `1abcc825` |
 | `staging` | sin cambios desde el 13/11 (`4726b7f`); su base está en ledger 184 (ponerla al día: en cola) |
 | `feat/pos-desglose` | `14bd278`: rama del **agente** del PoS (`pos-bridge/`), no se mergea a `main` |
-| Refs Supabase | **PROD `yiczgdtirrkdvohdquzf`** (`satori-app`) · **STAGING `hwiatgicyyqyezqwldia`** (`satori-staging`) |
+| Refs Supabase | **PROD `prod`** (`satori-app`) · **STAGING `staging`** (`satori-staging`) |
 | Gate | `bash scripts/ci/gate.sh` (único; mismo en CI y local) |
 | Merges (regla D1) | libre 23:30–15:50 · bloqueado 15:50–19:00 · 19:00–23:30 solo con OK del dueño en el momento |
 
@@ -583,7 +583,7 @@ Docs: [ROADMAP.md](ROADMAP.md) · backlog [PROMPT-CONTINUACION.md](PROMPT-CONTIN
 4. **«Ver como» usa los permisos del owner:** probar permisos con un usuario real del rol o su JWT en `begin read only` … `rollback`.
 5. **ICP = propina electrónica declarada (voluntaria: tarjeta/SINPE) / neta de sus mesas.** El 10 % de servicio no entra al numerador ni al denominador; `payout_crc` no es ICP; barra: «no aplica».
 6. **El PoS se lee por las funciones de la 067** (`pos_ventas_tickets_rango`, `pos_ventas_lineas`, `pos_ventas_latido`), sin medios de pago ni `clase_ingreso`. **`pos_ndf_*` cerradas a gerencia** (`owner/manager/contador`), sin policy nueva. Excepción: «En vivo» (solo gerencia).
-7. **Ritual antes de cualquier comando de base:** confirmar el ref (`yiczgdti…` PROD, `hwiatgic…` staging); nunca SQL de escritura sin haberlo leído.
+7. **Ritual antes de cualquier comando de base:** confirmar el ref (`prod` PROD, `staging` staging); nunca SQL de escritura sin haberlo leído.
 8. **Sagrados por hash de blob, no por `git diff`.** Nunca reimplementarlos sin acuerdo explícito.
 9. **Un deploy se verifica por contenido, no por HTTP 200** (el fallback del SPA devuelve `index.html` a cualquier ruta).
 10. **Nunca revertir ni borrar el `.sql` de una migración que está en el ledger de prod** (si no, Branching falla en cada push; pasó con la 074). Si se revierte el código, el archivo se queda.

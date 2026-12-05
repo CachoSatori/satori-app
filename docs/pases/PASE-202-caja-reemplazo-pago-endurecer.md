@@ -32,7 +32,7 @@ sagrado. **La app no cambia:** el 42501 nuevo ya lo trata como «no» de la base
   **39/39 y las 32 mutaciones MUERDEN** (`--mutar todas`).
 - **Staging:** NO CORRIDA (la corre la sesión de CC del dueño, regla 14). Esperado `{"ok": 39, "fallas": 0}`.
 
-## 3. Lecturas previas en prod (`yiczgdtirrkdvohdquzf`, solo lectura)
+## 3. Lecturas previas en prod (`prod`, solo lectura)
 ```sql
 select max(version) from supabase_migrations.schema_migrations;                     -- = 201 (la 201 ya entró y la 202 aún no); si no, SE PARA
 select count(*) from supabase_migrations.schema_migrations where version = '202';   -- 0

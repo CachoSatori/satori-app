@@ -80,7 +80,7 @@ Lo revisado (commit `224c352`) cambiaba solo el tope. Ahora la 181 suma las secc
 - La app: el aviso del Inicio para socios dice «en N días distintos…» y la ficha de la excepción, «dos mesas en la misma
   comida (almuerzo o cena), o más días con visita en la semana».
 
-## 2. Antes del merge (prod `yiczgdtirrkdvohdquzf`, solo lectura, `begin read only` … `rollback`)
+## 2. Antes del merge (prod `prod`, solo lectura, `begin read only` … `rollback`)
 Leído el 16/11 entre 13:3x y 14:5x -06:00:
 - Ledger: última versión = **180**; ninguna ≥ 181.
 - `turno_corte`: santa-teresa 16:00, nosara 16:00. `socio_visitas_por_dia` = 1.
@@ -131,7 +131,7 @@ Leído el 16/11 entre 13:3x y 14:5x -06:00:
   día en UTC, anomalía por día, semana por visitas, mismo usuario por visitas, rollback que deja la base, las alertas o
   las excepciones.
 - App: `alertasInicio.test.ts` (aviso por días) y `Escanear.topeComida.test.tsx` (rojo con comida y hora).
-- **Staging (`hwiatgicyyqyezqwldia`):**
+- **Staging (`staging`):**
   - 16/11 ~13:46 -06:00: 181 (solo el tope) aplicada con su fila `181` del ledger.
   - 16/11 ~15:00 -06:00: **181 corregida**: se aplicaron, en una transacción, **solo las secciones 5 y 6 del archivo
     final** (el texto exacto; las secciones 1–4 ya eran iguales byte a byte), sin tocar el ledger. Resultado verificado:

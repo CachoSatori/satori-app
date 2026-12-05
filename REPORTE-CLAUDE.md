@@ -7,7 +7,7 @@ Handoff para la próxima sesión. Resume TODO lo trabajado, el estado de ramas, 
 - **Gate real = `npm run build`** (`tsc -b && vite build`). ⚠️ `tsc --noEmit` sobre el `tsconfig.json` raíz es **no-op** (solution file `files:[]`) → NO sirve como gate. Toda afirmación de "verde" va con output del build pegado.
 - **Caja / Propinas / Finanzas = módulos sagrados** (plata real). Ante la duda → opción conservadora + documentar.
 - Repo canónico de referencia de Caja: `github.com/CachoSatori/satori-caja` (SPA `index.html`).
-- Proyecto Supabase ref: `yiczgdtirrkdvohdquzf`.
+- Proyecto Supabase ref: `prod`.
 
 ## Ya en producción (`main`)
 - **Propinas hotfixes:** `savePayouts` = UPDATE por id (fix NOT NULL `session_id`); quitada la verificación/conteo de pool (Propinas = sólo cálculo + reparto).

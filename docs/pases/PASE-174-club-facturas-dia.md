@@ -42,7 +42,7 @@
   `club_socio_visita_base` (anotar: solo `club_tarjeta_manual__nucleo` cambia).
 
 ## 4. Prueba en staging (pendiente con el dueño)
-`python3 scripts/sql/174_pruebas.py --armar` y correr el SQL en staging (ref `hwiatgic…`, nunca prod): transacción
+`python3 scripts/sql/174_pruebas.py --armar` y correr el SQL en staging (ref `staging`, nunca prod): transacción
 descartada, no deja nada. Esperado: 31/31. En Postgres 16 local (15-nov, base nueva armada con `main` = `4ba922e`):
 31/31 y 15/15 mutaciones muerden (entre ellas: reabrir los 3 días para canje y visita de socio, o para el cupón, hace caer
 5a/5b/5c).

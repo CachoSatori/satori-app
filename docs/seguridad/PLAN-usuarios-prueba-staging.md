@@ -5,7 +5,7 @@
 
 ## 1. Problema
 
-- Los usuarios de Supabase Auth de **staging** (`hwiatgic…`) incluyen **copias exactas de prod** (`yiczgdti…`):
+- Los usuarios de Supabase Auth de **staging** (`staging`) incluyen **copias exactas de prod** (`prod`):
   mismo `id`, mismo correo y **mismo hash de contraseña**. Si staging se filtra, se filtran credenciales de prod.
 - Origen: `scripts/clone_prod_to_staging.py`, paso 3, copia `auth.users` e `auth.identities` de prod **con
   `encrypted_password`** (el comentario lo dice: «el login de staging usa las credenciales de PROD»).

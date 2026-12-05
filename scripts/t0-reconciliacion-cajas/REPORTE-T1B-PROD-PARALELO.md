@@ -7,7 +7,7 @@
 
 | Campo | Valor |
 |---|---|
-| Proyecto Supabase | `yiczgdtirrkdvohdquzf` (PRODUCCIÓN) |
+| Proyecto Supabase | `prod` (PRODUCCIÓN) |
 | `cash_movements` | 1423 |
 | `cash_sessions` | 167 |
 | `cash_cierres_dia` | 17 |
@@ -28,7 +28,7 @@
 
 | Campo | Valor |
 |---|---|
-| Proyecto | `yiczgdtirrkdvohdquzf` (PRODUCCIÓN) |
+| Proyecto | `prod` (PRODUCCIÓN) |
 | `cash_movements` | 1423 |
 | `cash_cierres_dia` | 17 |
 | Pares de cierres completos consecutivos | 14 |

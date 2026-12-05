@@ -48,7 +48,7 @@ dueño desde la pantalla (pieza 5) o por RPC con su usuario, con la vista previa
   corre la sesión de CC del dueño** (prompt en el PR). El emisor de gasto de la semilla tiene 16 reglas; en prod el mayor
   tiene 129 (D5 aplicar crece lineal con reglas y compras: ver §4).
 
-## 4. Lecturas previas en PROD (2-dic noche, solo lectura, `begin read only`, ref `yiczgdti…` leído antes, solo conteos)
+## 4. Lecturas previas en PROD (2-dic noche, solo lectura, `begin read only`, ref `prod` leído antes, solo conteos)
 - Ledger 215 · `fe_emisor_gasto` no existe · md5 vivos = los de §2 (= repo y = base local hasta la 215).
 - Volumen: 1217 FE, 5825 líneas, 435 reglas a artículo vigentes, 4768 movimientos, 8 emisores de servicios.
 - Emisor con más reglas a artículo (el de ferretería): **129 reglas**, sin decisión de servicios. Hoy tiene **17 líneas / 17

@@ -83,7 +83,7 @@ sin botones. Resto: nada (guía `docs/sop-app/INVENTARIO.md`).
   `unidad_base` y `contenido_base` (222). Staging 4-dic (solo lectura): ledger 222, los dos md5 iguales, columnas presentes.
 - Sagrados sin cambios: `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44`.
 
-## 3. Lecturas previas en PROD (3-dic ~19:40 CR; ref `yiczgdti…`; solo SELECT, solo conteos)
+## 3. Lecturas previas en PROD (3-dic ~19:40 CR; ref `prod`; solo SELECT, solo conteos)
 
 | Qué | Valor |
 |---|---|
@@ -207,7 +207,7 @@ rollback;
 
 ## 8. Prompt para la sesión de CC del dueño (staging; Management API, ref fijo)
 ```
-TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/291-reasignar-articulos, cabeza <SHA del PR>.
+TURNO DE STAGING (ref staging = satori-staging; NO prod). Rama claude/291-reasignar-articulos, cabeza <SHA del PR>.
 Objetivo: batería (88 casos), 36 mutaciones y P2 de la mig 224 (ronda 3) en STAGING, sin dejar nada: cada corrida termina en
 un ERROR a propósito con el resultado en JSON (la transacción nunca llega a commit). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura: select max(version) from supabase_migrations.schema_migrations;  → 222 o más

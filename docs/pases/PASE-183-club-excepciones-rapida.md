@@ -137,7 +137,7 @@ Diagnóstico, sin cambiar nada:
     - `tk_usa_cierra` (01–05, 07);
     - `desempate_menor_monto` (01, 07, 08, 09).
   - Guardas: la 183 para sin tocar nada sobre el núcleo de la 155 y con `fecha_registra` sin NOT NULL.
-- Staging (ref `hwiatgic…`): la herramienta de SQL cancela sola las sentencias que escriben en tablas, así que la batería
+- Staging (ref `staging`): la herramienta de SQL cancela sola las sentencias que escriben en tablas, así que la batería
   con datos ficticios no corrió ahí. Sí corrieron, en transacciones descartadas, con **datos reales**: la foto
   antes/después/rollback (0 diferencias), los 4 planes del reporte (§4) y EXPLAIN ANALYZE.
 

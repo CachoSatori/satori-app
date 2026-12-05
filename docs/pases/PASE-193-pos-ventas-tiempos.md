@@ -48,7 +48,7 @@ cambian**: no leen nada de esto.
   (`horas_sin_internas`, `sin_ceros`, `solo_mesa_pedido`, `pedido_por_factura`, `pax_max`, `sin_tope_240`,
   `dia_de_apertura`, `familia_20`, `manager_cualquier_local`, `sin_rol`, `manager_edita`, `helper_abierto`). La
   migración se aplicó dos veces seguidas (re-ejecutable) y la vuelta atrás la deja sin rastro.
-- **Staging (`hwiatgic…`, ledger 188), 18-nov tarde, por la MCP, en una transacción que termina en error a propósito
+- **Staging (`staging`, ledger 188), 18-nov tarde, por la MCP, en una transacción que termina en error a propósito
   (nada queda: leído después, sin tabla, sin funciones, sin local ni usuarios de prueba, ledger 188): 10/10 OK.** Dos
   recortes por la MCP: (a) pide confirmación para `drop` y `delete`, y sin nadie que la dé la cancela; por eso se
   corrió sin los `drop policy if exists` (la tabla es nueva), sin la policy de borrar y sin las comprobaciones de

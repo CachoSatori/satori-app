@@ -9,7 +9,7 @@
 
 ## 1 · Diff de esquema (read-only, ambas bases)
 
-| | prod `yiczgdtirrkdvohdquzf` | staging `hwiatgicyyqyezqwldia` |
+| | prod `prod` | staging `staging` |
 |---|---|---|
 | Tablas en `public` | 33 | 50 |
 

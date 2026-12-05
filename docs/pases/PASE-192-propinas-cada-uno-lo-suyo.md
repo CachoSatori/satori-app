@@ -36,7 +36,7 @@ desglose por persona); ningún cálculo de propinas ni de cierres; sagrados inta
   prod): `python3 scripts/sql/192_pruebas.py --local "dbname=…" --mutar todas` → **28/28** y las 6 mutaciones muerden:
   `personal_todo` (caen 6), `contador_afuera` (1), `inactivo_ve` (2), `solo_activos` (3), `anon_ejecuta` (2),
   `guarda_floja` (1). Owner/manager/cajero también leen por `op_write` (FOR ALL): sacarlos de la lista no muerde.
-- **Staging (`hwiatgic…`), transacción descartada: NO PROBADO por la MCP.** La herramienta pide confirmación para
+- **Staging (`staging`), transacción descartada: NO PROBADO por la MCP.** La herramienta pide confirmación para
   `drop policy`/DDL aunque termine en `rollback`, y en la sesión del agente se canceló sola. Se corre pegando
   `python3 scripts/sql/192_pruebas.py --armar --compacto` en una sola consulta (termina en `ROLLBACK`) desde una sesión
   que pueda confirmar. Esperado: `{"total": 28, "ok": 28, "fallan": []}`.

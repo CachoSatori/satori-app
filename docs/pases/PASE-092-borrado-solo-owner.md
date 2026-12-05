@@ -106,10 +106,10 @@ select tgname from pg_trigger where tgrelid = 'public.employees'::regclass and n
 ## 3. Prueba en staging
 | Cuándo | Qué | Resultado |
 |---|---|---|
-| 09-nov 23:37 CR (script @ `26ecde5`) | `092_pruebas.sh hwiatgicyyqyezqwldia`, transacciones descartadas | **10 OK · 0 FALLA · VERDE** |
+| 09-nov 23:37 CR (script @ `26ecde5`) | `092_pruebas.sh staging`, transacciones descartadas | **10 OK · 0 FALLA · VERDE** |
 | 09-nov 23:37 CR | Falla sin el arreglo (transacción descartada, sin la 092): un manager borra un empleado con login | `ok`, 1 fila: **el hueco existe** |
 | 09-nov 23:38 CR | Estado de staging al terminar | 0 empleados sintéticos; sin `employee_bajas` ni el trigger; ledger 85 / 090 |
-| **10-nov 10:59 CR** (script @ `8ecf8fc`, la 092 con Grok 140 y 142) | `092_pruebas.sh hwiatgicyyqyezqwldia`, transacciones descartadas | **12 OK · 0 FALLA · VERDE**: los 10 de antes + «el rastro guarda solo lo mínimo» (columnas exactas y datos) + «el rollback frena si `employee_bajas` tiene filas» |
+| **10-nov 10:59 CR** (script @ `8ecf8fc`, la 092 con Grok 140 y 142) | `092_pruebas.sh staging`, transacciones descartadas | **12 OK · 0 FALLA · VERDE**: los 10 de antes + «el rastro guarda solo lo mínimo» (columnas exactas y datos) + «el rollback frena si `employee_bajas` tiene filas» |
 
 Los 10 casos:
 - manager borra un empleado **con** login → 42501, nada borrado ni registrado;

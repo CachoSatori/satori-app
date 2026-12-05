@@ -4,7 +4,7 @@ Staging = una copia de la app con **base de datos separada** de producción, par
 riesgoso (cirugía de auth, tiempo real, offline) sin tocar plata real.
 
 ## 🔒 Regla innegociable
-- **Producción** = proyecto Supabase ref **`yiczgdtirrkdvohdquzf`** → NUNCA se toca desde staging.
+- **Producción** = proyecto Supabase ref **`prod`** → NUNCA se toca desde staging.
 - Todo lo de staging es contra un proyecto Supabase **distinto** (`satori-staging`).
 - Antes de aplicar migraciones se **imprime y verifica el project-ref** y que **≠ producción**.
 
@@ -24,9 +24,9 @@ riesgoso (cirugía de auth, tiempo real, offline) sin tocar plata real.
   ```bash
   SUPABASE_ACCESS_TOKEN=sbp_xxx ./scripts/clone-prod-to-staging.sh --yes
   ```
-- El script tiene los guardrails ADENTRO: prod (`yiczgdtirrkdvohdquzf`) es **solo lectura**
+- El script tiene los guardrails ADENTRO: prod (`prod`) es **solo lectura**
   (aborta ante cualquier sentencia no-SELECT) y la escritura va **únicamente** a
-  `hwiatgicyyqyezqwldia` (aborta si el destino no es ese ref). Hace backup corto previo en
+  `staging` (aborta si el destino no es ese ref). Hace backup corto previo en
   `.staging-backups/`, trunca public, copia todo + `auth.users`/`auth.identities`, restaura el
   owner (`<correo-del-negocio>` = owner activo), re-sincroniza secuencias y **verifica**
   (conteos por tabla + 3 spot-checks financieros idénticos).
@@ -50,7 +50,7 @@ Prod no tiene por qué tener un manager activo, y staging (copia de prod) tampoc
 
 - **Recrearlo** (después de re-clonar staging, o si alguien lo tocó): correr
   [`scripts/sql/staging_manager_prueba.sql`](scripts/sql/staging_manager_prueba.sql) en **staging** (ref
-  `hwiatgicyyqyezqwldia`; leer el ref antes, regla 7). Es idempotente, aborta si la base no está marcada como staging
+  `staging`; leer el ref antes, regla 7). Es idempotente, aborta si la base no está marcada como staging
   (`club_entorno`) y no cambia la contraseña de un usuario que ya existe. Los cambios de rol, activo y local quedan en la
   bitácora de permisos (165) con origen `sistema`.
 - **Contraseña:** el repo **no tiene** un lugar para credenciales de staging, así que el script le pone una contraseña
@@ -78,7 +78,7 @@ Con la CLI de Supabase y el token en el entorno (no-interactivo):
 ```bash
 export SUPABASE_ACCESS_TOKEN=<token>
 export SUPABASE_DB_PASSWORD=<db_password_staging>
-supabase link --project-ref <REF_STAGING>     # verificar: REF_STAGING ≠ yiczgdtirrkdvohdquzf
+supabase link --project-ref <REF_STAGING>     # verificar: REF_STAGING ≠ prod
 supabase db push                               # aplica supabase/migrations/* (incluida la 018)
 ```
 Verificar el esquema (que staging tenga las tablas/columnas clave): `cash_sessions`

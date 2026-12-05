@@ -83,7 +83,7 @@ No toca base, migraciones, Edge, `src/` ni sagrados. Lo nuevo: `.github/workflow
 ```text
 TURNO DE STAGING (no prod) — sesión de CC del dueño, regla 14. Repo CachoSatori/satori-app, rama <rama del PR>, SHA <SHA completo>.
 Objetivo: correr la batería y la medición P2 de la mig <NNN> en STAGING en transacciones descartadas y pegar el resultado en el PR.
-Ritual: leer el ref en pantalla antes de cada SQL: STAGING = hwiatgicyyqyezqwldia. Si aparece yiczgdti… (PROD): PARAR.
+Ritual: leer el ref en pantalla antes de cada SQL: STAGING = staging. Si aparece prod (PROD): PARAR.
 Prerrequisito (solo lectura): select max(version) from supabase_migrations.schema_migrations; → tiene que dar <NNN-1> (sin la
   <NNN>), más los to_regprocedure que pida el PASE. Si no: PARAR y avisar.
 Guardrails: nada persistente (todo termina en ROLLBACK o en un raise); no reescribir SQL para esquivar una confirmación del conector; sin datos reales en el PR.

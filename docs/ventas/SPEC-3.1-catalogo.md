@@ -9,7 +9,7 @@ que va sobre el SHA del PR 3.1a. Donde el coordinador tuvo que interpretar una d
 coordinador** (lista en §9.4); lo que sigue abierto para el dueño está en §9.3.1. La subcategoría del PoS
 (cervezas, vinos, cocteles) **no** entra en la 198: va en la 3.1c, con su firma (§11).
 
-**Cómo se verificó:** lecturas de solo lectura en staging (`hwiatgic…`) para medir los datos (§2.5 y §7.1), y la
+**Cómo se verificó:** lecturas de solo lectura en staging (`staging`) para medir los datos (§2.5 y §7.1), y la
 migración con su batería en un Postgres 16 local y vacío (el método de `scripts/sql/193_base_local.sql`), en una
 transacción que termina en `rollback` (§8.1). **La corrida completa en staging sigue NO PROBADA** (queda para el
 PR 3.1a, antes de la firma). Prod no se tocó ni se leyó.

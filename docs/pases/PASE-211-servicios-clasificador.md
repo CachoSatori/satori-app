@@ -62,7 +62,7 @@ hacer nada.
 ## 3. Prueba y medición
 
 **Ronda 4 (1-dic, excepción acotada del dueño: cast + caso 58).** Lo que reportó la sesión del dueño en staging
-(`hwiatgic…`, ledger 210) y qué se encontró, con evidencia de solo lectura en staging:
+(`staging`, ledger 210) y qué se encontró, con evidencia de solo lectura en staging:
 - **0/97, `type "public.movement_type" does not exist`** en `pg_temp.egr`. Causa: en staging `cash_movements.movement_type`
   es `text` + CHECK `cash_movements_movement_type_check` (seis valores) y el enum no existe (`to_regtype` null); la base local
   sale de las migraciones y lo tiene como enum, y la guarda R38 solo miraba `status`. Mismo error de la 207 (R38) con otra
@@ -97,7 +97,7 @@ la vuelta atrás (93). **Mutaciones: 45/45 muerden** (ronda 4: `r4_helper_como_2
 margen ×10, otro local, sin tipo, ya unido, sin descartes) → V1/V2/V5/V6 · `decidir_manager` → V3 · `decidir_sin_revalidar`
 → V6b · `hist_n_a_1` / `hist_la_peor` → H12.
 **Staging: NO CORRIDA todavía** — la corre la sesión del dueño (regla 14): `python3 scripts/sql/211_pruebas.py --armar` →
-Management API, ref `hwiatgic…`, ROLLBACK.
+Management API, ref `staging`, ROLLBACK.
 
 **P2 (R39) con volumen de prod** — `scripts/sql/211_pruebas.py --medir` (UN bloque DO que termina en `raise`: deshace todo;
 sirve para el conector de staging). Semilla: 1200 FE · 5700 líneas · 900 históricas · 600 fotos (400 antes del corte) · 110
@@ -134,7 +134,7 @@ tres reemplazadas (son plpgsql: el plan de adentro solo sale con `auto_explain`,
 - [ ] Batería en staging 98/98 (ronda 4) y `--medir` en staging (sesión del dueño, regla 14) — resultado pegado acá.
 - [ ] Validación física del dueño en la vista previa (Cruce: tarjeta de servicios, estados; Líneas y costos: 💡 de servicio,
       aviso antes de producto, listas). Recorrido por rol con `satori-verificar`.
-- [ ] **Antes del merge, en prod, solo lectura** (`begin read only` … `rollback`, ref `yiczgdti…`):
+- [ ] **Antes del merge, en prod, solo lectura** (`begin read only` … `rollback`, ref `prod`):
   ```sql
   select max(version) from supabase_migrations.schema_migrations;   -- 210
   select p.proname, md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p

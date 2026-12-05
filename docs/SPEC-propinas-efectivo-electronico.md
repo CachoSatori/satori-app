@@ -62,7 +62,7 @@ El efectivo (`pool_efectivo_*`, `pool_barra_crc`) **no entra** en el payable.
 ### 4.1 Migración — `supabase/migrations/046_pool_barra_electronico.sql`
 `ALTER TABLE tip_sessions ADD COLUMN IF NOT EXISTS pool_barra_electronico_crc numeric NOT NULL
 DEFAULT 0`. Idempotente. **NO se aplica** a ninguna base desde esta rama (db push FRENADO por la
-reconciliación del ledger). La aplica el dueño a STAGING (ref `hwiatgicyyqyezqwldia`) con el ritual.
+reconciliación del ledger). La aplica el dueño a STAGING (ref `staging`) con el ritual.
 Tipos TS actualizados a mano en `supabase.gen.ts` + `database.ts` (patrón de las columnas `pool_*`).
 
 ### 4.2 API — `src/shared/api/tips.ts`

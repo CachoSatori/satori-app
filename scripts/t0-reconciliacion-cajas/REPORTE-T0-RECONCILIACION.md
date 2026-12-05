@@ -6,7 +6,7 @@
 
 | Campo | Valor |
 |---|---|
-| Proyecto Supabase | `hwiatgicyyqyezqwldia` (STAGING) |
+| Proyecto Supabase | `staging` (STAGING) |
 | Transporte de lectura | `mgmt` |
 | `cash_movements` | 1423 |
 | `cash_sessions` | 167 |

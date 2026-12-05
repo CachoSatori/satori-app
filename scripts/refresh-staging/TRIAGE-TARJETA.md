@@ -15,8 +15,8 @@ error, no hay flag, la app cree que tiene todo.
 
 | proyecto | `max_rows` | filas | ¿trunca? |
 |---|---|---|---|
-| **PROD** `yiczgdtir…` | **10.000** | 1.423 | **NO** |
-| **STAGING** `hwiatgic…` | **1.000** | 1.425 | **SÍ** |
+| **PROD** `prod` | **10.000** | 1.423 | **NO** |
+| **STAGING** `staging` | **1.000** | 1.425 | **SÍ** |
 
 Prod **no "da bien de casualidad"**: da bien porque su cap está 10× más alto. El código es igual
 de frágil en las dos, pero hoy prod no miente. Se rompe pasadas las 10.000 filas.

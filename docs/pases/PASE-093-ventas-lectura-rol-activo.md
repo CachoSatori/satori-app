@@ -122,7 +122,7 @@ merge**.
 - **Merge commit**, con la firma de §9. Anotar el SHA y la hora (`-06:00`).
 
 ## 3. Prueba en staging (transacciones descartadas; la 093 NO queda aplicada)
-`scripts/sql/093_pruebas.sh hwiatgicyyqyezqwldia`, 21 casos:
+`scripts/sql/093_pruebas.sh staging`, 21 casos:
 - cada tabla recibe una fila sintética dentro de la transacción, para no comparar nunca «0 = 0»;
 - catálogo: hoy las 5 lecturas abiertas; con la 093, las 5 exigen rol y las 5 escrituras no cambian;
 - owner, manager, contador, cajero y salonero **activos**: ven lo mismo que la base, sin y con la 093 (10 casos);
@@ -133,8 +133,8 @@ merge**.
 
 | Cuándo | Qué | Resultado |
 |---|---|---|
-| 10-nov 00:53 CR (script @ `2282c8a`) | `093_pruebas.sh hwiatgicyyqyezqwldia` | **NO PROBADO**: la semilla del script no llenaba `data` (NOT NULL) de `ventas_dias` → 23502. Error del script, no de la 093; no se corrió ningún caso |
-| 10-nov 00:53 CR (script @ `5666e28`, semilla con las columnas NOT NULL reales leídas del catálogo) | `093_pruebas.sh hwiatgicyyqyezqwldia` | **21 OK · 0 FALLA · VERDE** |
+| 10-nov 00:53 CR (script @ `2282c8a`) | `093_pruebas.sh staging` | **NO PROBADO**: la semilla del script no llenaba `data` (NOT NULL) de `ventas_dias` → 23502. Error del script, no de la 093; no se corrió ningún caso |
+| 10-nov 00:53 CR (script @ `5666e28`, semilla con las columnas NOT NULL reales leídas del catálogo) | `093_pruebas.sh staging` | **21 OK · 0 FALLA · VERDE** |
 
 Detalle de la corrida verde (todo en transacciones descartadas):
 - catálogo: sin la 093, las 5 lecturas en `using (true)`; con la 093, las 5 exigen rol y las 5 escrituras no cambian;

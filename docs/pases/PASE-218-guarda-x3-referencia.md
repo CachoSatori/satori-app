@@ -49,7 +49,7 @@ comportamiento también fuera de una corrida). **Recomendación: (a).** **El due
   212 y **0** con la 218. Metas (`METAS`): < 8 s / 3 s / 3 s y ≤ ×2 el antes. **Staging: pendiente, la corre la sesión de CC
   del dueño** (prompt en el PR).
 
-## 4. Lecturas previas en PROD (re-medidas el 3-dic, ronda 2, después de usar la 217; solo lectura, `begin read only`, ref `yiczgdti…` = `satori-app` leído antes, solo conteos)
+## 4. Lecturas previas en PROD (re-medidas el 3-dic, ronda 2, después de usar la 217; solo lectura, `begin read only`, ref `prod` = `satori-app` leído antes, solo conteos)
 - Ledger **217** · md5 vivos: `inv_compras_sincronizar` `4a3afc49…`, `inv_foto_confirmar` `ed8ecefa…` (= repo, = base local; la 217 no los tocó).
 - Movimientos de compra hoy: 4267 vigentes sin motivo · 55 vigentes «factor confirmado» · **2 «a confirmar»** · 97 reemplazados
   por regla nueva · 30 «fuera» · 14 «anulada_nc» · **269 «gasto_emisor»** (los pasó a gasto la 217, D5). NC: 15 vigentes, 19

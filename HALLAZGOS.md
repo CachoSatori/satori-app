@@ -365,9 +365,9 @@ Investigado 100% read-only (`gh api` checks + Management API GET `/branches` + `
 - **Mecanismo:** lo hace la **Supabase GitHub App** (`app_slug: supabase`) con **Branching** activo — **NO** un
   workflow del repo (el único es `.github/workflows/deploy.yml`, solo frontend con la anon key) y **NO** hay
   `supabase/config.toml`. Es la app la que postea el check **"Supabase Preview"**.
-- **Alcance = SOLO PROD.** Management API `/branches` del proyecto prod (`yiczgdti`) devuelve 1 rama: `name:"main"`,
+- **Alcance = SOLO PROD.** Management API `/branches` del proyecto prod (`prod`) devuelve 1 rama: `name:"main"`,
   `is_default:true`, `git_branch:"main"` (la base de producción atada a git `main`). En commits de la rama git
-  `staging` el check sale **`skipped`** → el proyecto **STAGING (`hwiatgic`) NO está atado a la integración**
+  `staging` el check sale **`skipped`** → el proyecto **STAGING (`staging`) NO está atado a la integración**
   (sus migraciones siguen manuales por CLI/Management API).
 - **Disparo:** push a `main`. La app corre `db push` contra prod; si el commit trae un `.sql` nuevo en
   `supabase/migrations/`, lo **aplica + registra en `schema_migrations`**. Evidencia: `6bb9c33` (mig 052) → prod
@@ -386,7 +386,7 @@ Investigado 100% read-only (`gh api` checks + Management API GET `/branches` + `
   está en prod → **NO correr apply/repair manual después** (el repair duplicaría la fila del ledger).
 - **DECISIÓN: ADOPTADA** (el pase a prod pasa a ser el push a main + verificar). **Guardrails:** (1) una mig
   llega a `main` **solo cuando ya va para prod** y con el **ledger de prod consistente**; (2) **staging sigue
-  manual**. **Interruptor** si se quiere desactivar: Dashboard de Supabase → proyecto `yiczgdti` → **Branches**
+  manual**. **Interruptor** si se quiere desactivar: Dashboard de Supabase → proyecto `prod` → **Branches**
   (o Settings → Integrations → GitHub). No tocado (solo identificado).
 
 ### 🧾 2026-08-07 (tarde) — Auditoría de EDICIONES (mig 052) + ledger de STAGING reconciliado
@@ -498,7 +498,7 @@ El dueño validó en piso el pase completo en PROD y **todo pasó**: `version.js
 ### 🔥 Hotfix 2026-07-06 — faltaba el subset core de la mig 026 en PROD (columna `attachments`)
 
 - **Síntoma:** en prod, la Bandeja/Caja tiraba `Could not find the 'attachments' column of 'cash_movements' in the schema cache`. **Causa raíz:** el pase único (2026-07-04) excluyó las migs **022–037 como "PoS"**, pero la **026 (`operacion_roles`) tiene 4 secciones core que la Bandeja/Caja SÍ necesitan** — no son PoS. Se colaron en el corte por estar en un archivo "de PoS".
-- **Fix (out-of-band, Management API curl, mismo canal del pase):** se aplicaron a PROD (`yiczgdtirrkdvohdquzf`) las **secciones 1–4 de la 026** en una request: (1) `alter type user_role add value 'proveedor'`; (2) `cash_movements.attachments jsonb` (la columna del error); (3) bucket privado `facturas` + 3 políticas de Storage; (4) 4 políticas RLS del rol proveedor. Luego `NOTIFY pgrst, 'reload schema'`. **La sección 5 (`my_turno_stats`) quedó EXCLUIDA** — referencia `pos_orders`/`tip_entries` que prod no tiene y nada en prod la llama. Todo idempotente (`if not exists` / `on conflict` / `drop policy if exists`); aplicó limpio (HTTP 201).
+- **Fix (out-of-band, Management API curl, mismo canal del pase):** se aplicaron a PROD (`prod`) las **secciones 1–4 de la 026** en una request: (1) `alter type user_role add value 'proveedor'`; (2) `cash_movements.attachments jsonb` (la columna del error); (3) bucket privado `facturas` + 3 políticas de Storage; (4) 4 políticas RLS del rol proveedor. Luego `NOTIFY pgrst, 'reload schema'`. **La sección 5 (`my_turno_stats`) quedó EXCLUIDA** — referencia `pos_orders`/`tip_entries` que prod no tiene y nada en prod la llama. Todo idempotente (`if not exists` / `on conflict` / `drop policy if exists`); aplicó limpio (HTTP 201).
 - **Verificado (PROD):** columna `attachments` (jsonb) ✅ · enum `user_role='proveedor'` ✅ · bucket `facturas` ✅ · las 7 políticas creadas ✅ (`facturas_{insert,select,delete}` + `suppliers_proveedor_select` + `cash_sessions_proveedor_select` + `cash_movements_proveedor_{insert,select_own}`; una 8ª política pre-existente, `"Managers y owners ven proveedores"`, matchea el LIKE por el nombre pero es ajena).
 - **Ledger NO tocado · NO se creó archivo de migración nuevo** (es un subset de la 026 que ya existe; numerarlo duplicado ensuciaría la secuencia). Queda como **más deuda out-of-band de prod** (`038–045 + subset core de 026`), a saldar en la reconciliación del ledger. Prod ahora tiene lo core de la 026 aplicado FUERA del `schema_migrations`.
 
@@ -512,11 +512,11 @@ El dueño validó en piso el pase completo en PROD y **todo pasó**: `version.js
 
 ### 🔄 CAMBIO DE RITUAL (2026-07-03) — el guardrail pre-comando-de-base ahora chequea `project-ref`
 
-**El archivo del link del CLI cambió: `supabase/.temp/linked-project.json` YA NO EXISTE en el CLI v2.105.** El estado del link vive ahora en **`supabase/.temp/project-ref`** (texto plano con el ref; el mismo ref aparece también en `supabase/.temp/pooler-url`). El ritual obligatorio de abajo se actualiza: chequear **`cat supabase/.temp/project-ref`** (no `linked-project.json`). Debe decir `hwiatgicyyqyezqwldia` para staging. Si una checklist vieja pide verificar `linked-project.json`, el equivalente real es `project-ref`.
+**El archivo del link del CLI cambió: `supabase/.temp/linked-project.json` YA NO EXISTE en el CLI v2.105.** El estado del link vive ahora en **`supabase/.temp/project-ref`** (texto plano con el ref; el mismo ref aparece también en `supabase/.temp/pooler-url`). El ritual obligatorio de abajo se actualiza: chequear **`cat supabase/.temp/project-ref`** (no `linked-project.json`). Debe decir `staging` para staging. Si una checklist vieja pide verificar `linked-project.json`, el equivalente real es `project-ref`.
 
 ### ✅ Accionado 2026-06-28
 - **#1 IDOR en `extract-document` → RESUELTO EN PROD.** La versión segura (`c38a252`) se **desplegó al Supabase de prod**
-  (`supabase functions deploy extract-document --project-ref yiczgdtirrkdvohdquzf`; no va por git) y **`main` quedó alineado**
+  (`supabase functions deploy extract-document --project-ref prod`; no va por git) y **`main` quedó alineado**
   (`a0d9f0d`, `extract-document/index.ts` byte-idéntico a staging/prod). **Smoke** `POST` sin `Authorization` → **`401`**
   (`UNAUTHORIZED_NO_AUTH_HEADER`). ✅ **Validación física:** la dueña leyó una factura real en prod con rol de caja → OK.
   **Pendiente OPCIONAL no bloqueante:** prueba cross-user (rol fuera de caja → `403` "Sin acceso al documento"). Sale de la
@@ -547,8 +547,8 @@ El dueño validó en piso el pase completo en PROD y **todo pasó**: `version.js
   endurecimiento server-side queda como defensa en profundidad (no se tocó `supabase/` esta sesión).
 
 ### ⚠⚠ APRENDIZAJE CRÍTICO DE PROCESO (2026-06-26) — el CLI estaba enlazado a PRODUCCIÓN
-El CLI de Supabase quedó **enlazado a PROD** (`ref yiczgdtirrkdvohdquzf`, "satori-app"), **NO a staging**
-(`hwiatgicyyqyezqwldia`, "satori-staging"). Se descubrió al ir a diagnosticar el ledger; **lo cazó el guardrail
+El CLI de Supabase quedó **enlazado a PROD** (`ref prod`, "satori-app"), **NO a staging**
+(`staging`, "satori-staging"). Se descubrió al ir a diagnosticar el ledger; **lo cazó el guardrail
 ANTES de tocar nada**. El link puede quedar apuntando a prod **sin avisar** (un `supabase/.temp/linked-project.json`
 stale).
 
@@ -558,9 +558,9 @@ stale).
 
 > 🛑 **REGLA FIJA, ritual obligatorio — ANTES de CUALQUIER comando de base** (`migration list`, `db query`,
 > `db push`, `db dump`, `db pull`…): correr **`cat supabase/.temp/project-ref`** → **DEBE** decir
-> `hwiatgicyyqyezqwldia`. **🆕 CAMBIÓ (CLI v2.105): es `project-ref`, no `linked-project.json` (ya no existe).**
-> Si no es staging: `supabase link --project-ref hwiatgicyyqyezqwldia` y **re-verificar**.
-> **NUNCA correr un comando de DB sin confirmar el ref primero.** Bajo ningún concepto apuntar a `yiczgdtirrkdvohdquzf`.
+> `staging`. **🆕 CAMBIÓ (CLI v2.105): es `project-ref`, no `linked-project.json` (ya no existe).**
+> Si no es staging: `supabase link --project-ref staging` y **re-verificar**.
+> **NUNCA correr un comando de DB sin confirmar el ref primero.** Bajo ningún concepto apuntar a `prod`.
 > (En esta ola 2026-07-03 se usó `db query --linked` con doble check del `project-ref` para aplicar la mig 045 a staging.)
 
 ### ✅ Accionado esta sesión

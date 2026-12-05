@@ -7,7 +7,7 @@
 - **Firmado por el dueño el 13-nov-2026** (en el chat del asesor), sobre **`d8f0280`** de la rama `claude/club-pase-edge`.
 - Alcance: solo el Edge `club-pase` y 3 secretos de valor fijo. **Sin migraciones, sin tocar datos, sin merges.**
 - Ejecutó: Claude, por la Management API de Supabase (equivalente a `supabase functions deploy … --use-api`; en la
-  sesión no hay CLI). Proyecto **PROD `yiczgdtirrkdvohdquzf`** (`satori-app`), leído antes de cada paso.
+  sesión no hay CLI). Proyecto **PROD `prod`** (`satori-app`), leído antes de cada paso.
 - Fuente de lo desplegado: **el SHA `d8f0280`**: `supabase/functions/club-pase/index.ts` + `src/shared/wallet/`
   (`edgePase.ts`, `googlePase.ts`, `sincronizar.ts`, `applePase.ts`). No está en `main` (regla 2 de ESTADO, ítem 11).
 
@@ -74,8 +74,8 @@ Las otras seis subieron una versión por el cambio de secretos; su código no ca
 - Tickets del PoS: siguen entrando (4 ingestas después del despliegue; la última a las 10:43:36 CR).
 
 ## Vuelta atrás
-- **Del Edge:** borrar la función (`supabase functions delete club-pase --project-ref yiczgdtirrkdvohdquzf`, o
-  `DELETE /v1/projects/yiczgdtirrkdvohdquzf/functions/club-pase`) o borrar un secreto obligatorio (todo responde 503).
+- **Del Edge:** borrar la función (`supabase functions delete club-pase --project-ref prod`, o
+  `DELETE /v1/projects/prod/functions/club-pase`) o borrar un secreto obligatorio (todo responde 503).
 - El portal y la caja siguen funcionando sin el pase: los botones de Wallet siguen **apagados** (`VITE_WALLET_GOOGLE`).
 - Sin migraciones ni datos que deshacer. El cursor `google` se puede dejar (solo indica hasta dónde se leyó).
 

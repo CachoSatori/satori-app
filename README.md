@@ -12,7 +12,7 @@ Aplicación operativa de Satori Sushi Bar · Santa Teresa, Costa Rica.
 ```bash
 npm install
 # Crear .env.local con:
-# VITE_SUPABASE_URL=https://yiczgdtirrkdvohdquzf.supabase.co
+# VITE_SUPABASE_URL=https://prod.supabase.co
 # VITE_SUPABASE_ANON_KEY=tu_anon_key
 npm run dev
 ```

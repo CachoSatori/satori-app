@@ -51,7 +51,7 @@ exacto **no se prende** en este pase.
   < 2–3 s y ≤ ×1,2; el runner no juzga el × con un «antes» < 100 ms. **Staging: pendiente, la corre la sesión de CC del
   dueño** (prompt en el PR).
 
-## 4. Lecturas previas en PROD (2-dic noche, solo lectura, `begin read only`, ref `yiczgdti…` leído antes, solo conteos)
+## 4. Lecturas previas en PROD (2-dic noche, solo lectura, `begin read only`, ref `prod` leído antes, solo conteos)
 - Ledger **215** · md5 vivo de `fe_conciliacion` = `39d116d5…` (= repo) · `fe_ajustes` sin la columna.
 - `scripts/sql/216_comparar.py` (ronda 2; la viva contra el cuerpo 216 corrido como bloque anónimo, rol owner, interruptor
   apagado, 120 días): **«para revisar» 42 → 20** (refacturación 23 → 3 · recepciones posibles 4 → 2 · lectura de la FE 15

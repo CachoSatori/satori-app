@@ -42,7 +42,7 @@ promedio de costo (decisión de la 208) y no es pendiente · (b) sumarlas a «hi
   dentro del ruido**. **Staging: pendiente, la corre la sesión de CC del dueño** (prompt en el PR).
   Meta (`METAS`): después / antes ≤ ×1,00 en `inv_cola` (todos los locales, un local, manager); «≈» hasta ×1,05 (ruido).
 
-## 4. Lecturas previas en PROD (2-dic, solo lectura, `begin read only`, ref `yiczgdti…` leído antes, solo conteos)
+## 4. Lecturas previas en PROD (2-dic, solo lectura, `begin read only`, ref `prod` leído antes, solo conteos)
 - Ledger 212 · `fe_corte_historico()` = 2026-11-01 06:00 UTC · md5 vivo de `inv_cola` = `7500926e…` (= repo).
 - SQL del anexo: desde el corte **67 líneas / 62 grupos**; antes **788 / 472**.
 - La lógica nueva (CTE del cuerpo 214, rol owner, sin escribir): `grupos` **62** (67 líneas) · `historico` **472** (788

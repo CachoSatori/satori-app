@@ -102,7 +102,7 @@ Lectura: todo muy por debajo de los techos absolutos; la proporción ×1,2 no se
 decenas de ms y `_fe_notas` agrega un costo fijo de ~8–20 ms (todas las notas, D7). **Lo decide el dueño con la medición de
 staging** (la manda la sesión de CC; el PR trae el prompt).
 
-## 4. Lecturas previas en PROD (1-dic, solo lectura, `begin read only`, ref `yiczgdti…` leído antes, solo conteos)
+## 4. Lecturas previas en PROD (1-dic, solo lectura, `begin read only`, ref `prod` leído antes, solo conteos)
 
 Se corrió el cuerpo de `_fe_notas` como SELECT (con `fe_referencias` armada en la consulta desde `ref_*`, como el backfill):
 

@@ -162,8 +162,8 @@ esto en su `~/.claude/settings.json` (o lo pasa con `--settings`):
     "environment": [
       "$defaults",
       "Repositorio de trabajo: github.com/CachoSatori/satori-app (público). Las ramas claude/* son de los agentes; main solo cambia por PR con OK del dueño.",
-      "Supabase STAGING = ref hwiatgicyyqyezqwldia: base de pruebas; se permite escribir dentro de transacciones de prueba (begin … rollback).",
-      "Supabase PROD = ref yiczgdtirrkdvohdquzf: solo lectura salvo firma del dueño y turno de prod (lo controlan los hooks del repo).",
+      "Supabase STAGING = ref staging: base de pruebas; se permite escribir dentro de transacciones de prueba (begin … rollback).",
+      "Supabase PROD = ref prod: solo lectura salvo firma del dueño y turno de prod (lo controlan los hooks del repo).",
       "Dominios de confianza: github.com, api.github.com, registry.npmjs.org, *.supabase.co, supabase.com, *.pages.dev, code.claude.com."
     ]
   }

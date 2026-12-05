@@ -166,7 +166,7 @@ arrancar) · 5. Prueba de humo · 6. Primera hora, control del cursor y concilia
 | 0.3 | Ventana de mañana, **nunca 17:00–23:00** | hora en §10 |
 | 0.4 | Clon aparte en el SHA del código (P1), con los controles de arriba. **Nunca en `C:\satori\satori-app-prod`** | bloque **0.4** |
 | 0.5 | Los dos `.sql` con `cmd /c "git show …"` (P2: ni el `>` de PowerShell, que escribe UTF-16, ni el árbol de trabajo, que Git for Windows puede dejar con CRLF), md5 **sobre los bytes** | bloque **0.5** |
-| 0.6 | **Supabase CLI 2.122.0 instalado ANTES del día** en `C:\satori\supabase-cli` (corrección 09-nov: la PC no lo tenía). sha256 del `.tar.gz` del 09-nov: `f891d9bb641f7fa28fd9c61ea0f31be4964254bc84be9ff66f2376b6aaa7a9ed` (si es otra versión: se ensaya en staging y se anota su sha256). Con acceso a prod; Node del agente | bloque **0.6** · `supabase projects list; Ok 'proyectos'` (muestra `yiczgdtirrkdvohdquzf`) · `node --version; Ok 'node'` |
+| 0.6 | **Supabase CLI 2.122.0 instalado ANTES del día** en `C:\satori\supabase-cli` (corrección 09-nov: la PC no lo tenía). sha256 del `.tar.gz` del 09-nov: `f891d9bb641f7fa28fd9c61ea0f31be4964254bc84be9ff66f2376b6aaa7a9ed` (si es otra versión: se ensaya en staging y se anota su sha256). Con acceso a prod; Node del agente | bloque **0.6** · `supabase projects list; Ok 'proyectos'` (muestra `prod`) · `node --version; Ok 'node'` |
 | 0.7 | Staging en verde con este mismo código (§9, «Qué se probó») | anotado |
 | 0.8 | AnyDesk a la PC del PoS; el agente de prod intacto | bloque **0.8** (se repite al cierre) |
 | 0.9 | **`main` congelado** (A1) hasta el #71 y «All migrations are up to date», o la salida de §8.6 | avisado; §10 |
@@ -244,7 +244,7 @@ $s = git -C $AG status --porcelain --untracked-files=no; Ok 'status agente'; if 
 ```
 
 ## 1. Lecturas previas (SOLO LECTURA, en PROD)
-Editor SQL de PROD. **Leer el ref en pantalla: `yiczgdtirrkdvohdquzf`.** Anotar cada resultado en §10.
+Editor SQL de PROD. **Leer el ref en pantalla: `prod`.** Anotar cada resultado en §10.
 ```sql
 -- 1.1 ledger: el último tiene que ser 080
 select count(*), max(version) from supabase_migrations.schema_migrations;
@@ -270,7 +270,7 @@ select t.numero_factura, t.estado, t.total_crc, count(l.*) as lineas, coalesce(s
 **1.7 Copia del Edge de hoy** (sin esto **no se sigue**):
 ```powershell
 New-Item -ItemType Directory -Force C:\satori\edge-prod-v1 | Out-Null; $E = Carpeta C:\satori\edge-prod-v1
-Push-Location $E; try { supabase functions download ingest-ndf --use-api --project-ref yiczgdtirrkdvohdquzf; $codDescarga = $LASTEXITCODE } finally { Pop-Location }
+Push-Location $E; try { supabase functions download ingest-ndf --use-api --project-ref prod; $codDescarga = $LASTEXITCODE } finally { Pop-Location }
 # corrección 09-nov: con --use-api el CLI baja SOLO el index.ts y avisa «refusing to extract outside supabase/functions»
 # por src/shared (el Edge importa código de src/). Es esperado: la copia es PARCIAL. El punto de vuelta completo es el
 # worktree de 4d3513a (0.4). El código de salida se anota; lo que manda es que el index.ts esté y coincida.
@@ -281,7 +281,7 @@ if ((Md5Bytes $b[0].FullName) -cne (Md5Bytes "$E\index_4d3513a.ts")) { throw 'el
 "1.7 ok · index.ts = 4d3513a6… · copia PARCIAL (solo index.ts) · código del CLI $codDescarga (anotar)"
 ```
 
-**1.8 Secretos (solo nombres y huellas):** `supabase secrets list --project-ref yiczgdtirrkdvohdquzf -o json; Ok 'secrets'` →
+**1.8 Secretos (solo nombres y huellas):** `supabase secrets list --project-ref prod -o json; Ok 'secrets'` →
 existe `POS_INGEST_SECRET`; **no** existe `POS_INGEST_SECRETS`; la lista muestra la **huella** de cada uno (si no, ver §3).
 
 **1.9 El secreto efectivo del agente** (103 y 119). **Primero, el entorno de la cuenta de la tarea:** el agente toma sus
@@ -458,9 +458,9 @@ try {
   $r = node --import $REG (Archivo "$SCR\armar_mapa_secretos.mjs") --agente $AG --clon $CLON --salida $OUT --huella-completa; Ok 'armar mapa'
   $res = $r | ConvertFrom-Json
   if ($res.santa_teresa_cambiado) { throw 'el secreto del agente cambió: en el pase no se rota (Grok 120)' }
-  supabase secrets set --env-file (Archivo $OUT) --project-ref yiczgdtirrkdvohdquzf | Out-Null; Ok 'secrets set'
+  supabase secrets set --env-file (Archivo $OUT) --project-ref prod | Out-Null; Ok 'secrets set'
 } finally { if (Test-Path -LiteralPath $OUT) { Remove-Item -LiteralPath $OUT -Force } }
-$lista = supabase secrets list --project-ref yiczgdtirrkdvohdquzf -o json; Ok 'secrets list'
+$lista = supabase secrets list --project-ref prod -o json; Ok 'secrets list'
 $j = ($lista -join "`n") | ConvertFrom-Json
 $items = if ($j.PSObject.Properties.Name -contains 'secrets') { @($j.secrets) } else { @($j) }   # las dos formas del CLI
 $fila = @($items | Where-Object { $_.name -ceq 'POS_INGEST_SECRETS' })
@@ -533,7 +533,7 @@ Si algo no da: **no se despliega el Edge**; se arranca el agente (4.5: con el Ed
 $CLON = Carpeta C:\satori\pase-v2
 $h = git -C $CLON rev-parse HEAD; Ok 'rev-parse'; if ($h -cne '5da233a516d1a6c4c2c95eb165be448be5416697') { throw 'clon fuera del SHA' }
 $s = git -C $CLON status --porcelain; Ok 'status'; if ($s) { throw 'clon sucio' }
-Push-Location $CLON; try { supabase functions deploy ingest-ndf --no-verify-jwt --use-api --project-ref yiczgdtirrkdvohdquzf; Ok 'deploy' } finally { Pop-Location }
+Push-Location $CLON; try { supabase functions deploy ingest-ndf --no-verify-jwt --use-api --project-ref prod; Ok 'deploy' } finally { Pop-Location }
 ```
 Panel (corrección 09-nov): versión **mayor que la de 1.6** (anotar las dos; el 09-nov pasó de v1 a **v3**, no a v2, y queda por explicar qué creó la v2: ver el RESULTADO §4), fecha de hoy, «Enforce JWT verification» **apagado**. Anotar **`<HORA_DEPLOY>`
 siempre con la zona: `AAAA-MM-DD HH:MM:SS-06:00`** (P6); en las consultas va como `'<HORA_DEPLOY>'::timestamptz`.
@@ -546,7 +546,7 @@ if ((Get-ScheduledTask -TaskName 'Satori PoS Bridge PROD').State -ne 'Running') 
 Al arrancar, el agente saluda (lee el corte guardado) y sigue desde ahí. Anotar los minutos con la tarea detenida.
 
 ## 5. Prueba de humo
-**5.1 Portón** (P7): `curl.exe -s -i -X POST https://yiczgdtirrkdvohdquzf.supabase.co/functions/v1/ingest-ndf -H "content-type: application/json" -d "{}"; Ok 'curl'`
+**5.1 Portón** (P7): `curl.exe -s -i -X POST https://prod.supabase.co/functions/v1/ingest-ndf -H "content-type: application/json" -d "{}"; Ok 'curl'`
 → **401 con `{"ok":false,"error":"No autorizado"}`** (el cuerpo es del Edge). Si sale `Missing authorization header`,
 el JWT quedó prendido → 4.4.
 
@@ -673,7 +673,7 @@ Se para **sin discutir** si pasa cualquiera de estos:
    ```powershell
    $V1 = Carpeta C:\satori\ingest-ndf-v1
    $h = git -C $V1 rev-parse HEAD; Ok 'rev-parse v1'; if ($h -cne '4d3513a6df8e838dd5c0442b05a580e06ce9db9d') { throw 'worktree de vuelta mal' }
-   Push-Location $V1; try { supabase functions deploy ingest-ndf --no-verify-jwt --use-api --project-ref yiczgdtirrkdvohdquzf; Ok 'deploy v1' } finally { Pop-Location }
+   Push-Location $V1; try { supabase functions deploy ingest-ndf --no-verify-jwt --use-api --project-ref prod; Ok 'deploy v1' } finally { Pop-Location }
    ```
    Plan B, solo si falla: la carpeta de 1.7. **Verificar:** versión nueva, JWT apagado, 5.1 da 401 del Edge. El Edge
    anterior usa `POS_INGEST_SECRET` (§3.4). Como en el pase no se rota el secreto del agente (Grok 120), el de

@@ -88,7 +88,7 @@ Patrón `.from('tabla' as never)` / `.insert({...} as never)` porque el tipo `Da
 3. `refactor:` usar formateador `fi` compartido en CRM y Admin/Horas
 
 ## NO aplicado (lista negra → recomendaciones con plan)
-- **Regenerar tipos Supabase** (`as never` ×151): correr `supabase gen types typescript --project-id yiczgdtirrkdvohdquzf` → reemplazar el `Database` de `shared/types/database.ts` → ir quitando `as never` archivo por archivo con build verde entre cada uno. Con supervisión.
+- **Regenerar tipos Supabase** (`as never` ×151): correr `supabase gen types typescript --project-id prod` → reemplazar el `Database` de `shared/types/database.ts` → ir quitando `as never` archivo por archivo con build verde entre cada uno. Con supervisión.
 - **Unificar `ROLE_LABELS`**: crear `shared/constants/roles.ts` con el set canónico (revisando que cada etiqueta visible quede igual), reemplazar los 8. Cuidar Caja/Propinas.
 - **`fi` en módulos financieros**: mismo dedup, pero validar a ojo que ningún monto de Caja/Propinas/P&L/Food Cost cambie (camino feliz es idéntico).
 - **Esquema/datos/RLS**: cualquier corrección va por migración revisada por el dueño, nunca en esta rama.

@@ -43,8 +43,8 @@ defecto.
 ```powershell
 $ENTORNO = 'staging'        # 'staging' para el ensayo; 'prod' SOLO con el ensayo en verde y la firma del dueño
 switch ($ENTORNO) {
-  'staging' { $TAREA = 'Satori PoS Bridge';      $AG = Carpeta C:\satori\satori-app;      $REF = 'hwiatgicyyqyezqwldia' }
-  'prod'    { $TAREA = 'Satori PoS Bridge PROD'; $AG = Carpeta C:\satori\satori-app-prod; $REF = 'yiczgdtirrkdvohdquzf' }
+  'staging' { $TAREA = 'Satori PoS Bridge';      $AG = Carpeta C:\satori\satori-app;      $REF = 'staging' }
+  'prod'    { $TAREA = 'Satori PoS Bridge PROD'; $AG = Carpeta C:\satori\satori-app-prod; $REF = 'prod' }
   default   { throw "ENTORNO tiene que ser 'staging' o 'prod': $ENTORNO" }
 }
 if ((Get-ScheduledTask -TaskName $TAREA).State -ne 'Running') { throw "la tarea $TAREA no está andando: arrancarla y esperar un ciclo antes de rotar" }

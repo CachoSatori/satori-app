@@ -27,7 +27,7 @@
 
 ## 2. Red del entorno (Custom)
 ```text
-hwiatgicyyqyezqwldia.supabase.co
+staging.supabase.co
 satori-staging.pages.dev
 *.satori-staging.pages.dev
 ```
@@ -38,7 +38,7 @@ su proxy. **Nunca:** el host de prod, `*.supabase.co`, `*.pages.dev`.
 1. **Alcance del token y de la red:** el token no tiene permiso sobre prod y el host de datos de prod no está en la
    lista. **No es separación física:** los conectores MCP (el de Supabase del dueño llega a prod) y el navegador remoto
    no salen por la lista Custom. Por eso en este entorno los conectores de Supabase y Cloudflare van **apagados** (§7).
-2. **Ref fijo en cada script** (`hwiatgicyyqyezqwldia` escrito, no por parámetro; aborta si no coincide, como
+2. **Ref fijo en cada script** (`staging` escrito, no por parámetro; aborta si no coincide, como
    `scripts/staging-usuarios-prueba/lib.sh`). Las escrituras exigen además la marca de staging (`club_entorno`).
 3. **Hook PreToolUse** (lo arma `claude/settings-hooks`; este es el contrato). Se activa con una variable propia del
    entorno, `SATORI_ENTORNO=staging-agentes` (no con `CLAUDE_CODE_REMOTE`). **Niega**, sin preguntar: (a) todo Bash que

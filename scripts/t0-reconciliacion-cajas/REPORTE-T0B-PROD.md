@@ -6,7 +6,7 @@
 
 | Campo | Valor |
 |---|---|
-| Proyecto Supabase | `yiczgdtirrkdvohdquzf` (PRODUCCIÓN) |
+| Proyecto Supabase | `prod` (PRODUCCIÓN) |
 | Transporte de lectura | `mgmt` |
 | `cash_movements` | 1423 |
 | `cash_sessions` | 167 |

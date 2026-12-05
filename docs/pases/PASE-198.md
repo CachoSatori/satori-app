@@ -66,7 +66,7 @@ su spec. Los demás nombres van tal cual la lectura (mayúsculas y tildes como e
   transacción descartada: `sudo -u postgres python3 scripts/sql/198_pruebas.py --psql dbname=<base> --local --mutar todas`
   → **94/94 casos OK y 23/23 mutaciones muerden (24-nov tarde, tras la renumeración, las familias y M2)** (lista y casos que caen en el PR). Con las tres defensas de la
   categoría rotas a la vez, el reparto por categoría se rompe pero la neta contra la 190 **no cae**.
-- **Staging (`hwiatgic…`): NO PROBADO.** El 24-nov el conector MCP pidió confirmación para la batería (lleva `drop` y
+- **Staging (`staging`): NO PROBADO.** El 24-nov el conector MCP pidió confirmación para la batería (lleva `drop` y
   `delete` dentro del `begin … rollback`) y nadie respondió a tiempo; por la regla 14 no se reescribió el SQL para
   esquivarla. **La corre la sesión de CC del dueño** (Management API, ref de staging fijo, termina en ROLLBACK):
   `python3 scripts/sql/198_pruebas.py --armar --medir --compacto` → pegar el resultado. Trae los casos de staging

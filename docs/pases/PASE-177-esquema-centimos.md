@@ -23,7 +23,7 @@
   repo (§2b).
 
 ## 2. Las diferencias (todas las columnas numéricas de `public`)
-Lectura en prod (`yiczgdti…`, solo lectura: `pg_attribute`/`information_schema.columns`, 15-nov-2026 23:38 -06:00)
+Lectura en prod (`prod`, solo lectura: `pg_attribute`/`information_schema.columns`, 15-nov-2026 23:38 -06:00)
 contra una base Postgres 16 armada con `scripts/sql/local_armar_base.sh` desde `main` `4ba922e`. De 204 columnas
 numéricas de prod, 199 existen en la base del repo y **39 tienen otro tipo** (30 de plata):
 

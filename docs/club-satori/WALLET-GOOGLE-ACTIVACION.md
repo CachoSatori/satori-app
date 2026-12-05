@@ -74,7 +74,7 @@ Docker: se despliega con `--use-api`. Los secretos de §1 ya cargados **en stagi
    ```
 2. Desplegar en staging:
    ```bash
-   supabase functions deploy club-pase --project-ref hwiatgicyyqyezqwldia --no-verify-jwt --use-api
+   supabase functions deploy club-pase --project-ref staging --no-verify-jwt --use-api
    ```
    Tiene que terminar en «Deployed Functions … club-pase». `--no-verify-jwt` es obligatorio: club-web llama sin JWT de
    usuario y el portón es `x-club-web`.
@@ -83,7 +83,7 @@ Docker: se despliega con `--use-api`. Los secretos de §1 ya cargados **en stagi
    ```bash
    read -rs ANON; echo
    read -rs CWK; echo
-   E=https://hwiatgicyyqyezqwldia.supabase.co/functions/v1/club-pase
+   E=https://staging.supabase.co/functions/v1/club-pase
    ```
 4. **Portón** (sin datos de nadie). Sin `x-club-web` → **401**; con la clave y un token que no existe → **404**. Si da
    **503**, falta un secreto (o `CLUB_WEB_ORIGIN` está mal formado).

@@ -52,7 +52,7 @@ nada. **Lo que ve el personal: nada todavía** (la pantalla es la pieza 4; la ap
   222 `7ccee39e…` · `inv_producto_crear(9)` `8605…4565`. Sin las líneas «-- 222», el cuerpo de `inv_costos` da `ae342eb1…`.
 - Sagrados sin cambios: `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44`.
 
-## 3. Lecturas previas en PROD (3-dic ~16:00 CR; ref `yiczgdti…` = `satori-app` leído antes; `begin read only … rollback`; solo conteos)
+## 3. Lecturas previas en PROD (3-dic ~16:00 CR; ref `prod` = `satori-app` leído antes; `begin read only … rollback`; solo conteos)
 
 | Qué | Valor |
 |---|---|
@@ -65,7 +65,7 @@ nada. **Lo que ve el personal: nada todavía** (la pantalla es la pieza 4; la ap
 | `inv_productos`: políticas / grants a authenticated / triggers | `inv_productos_leer` (select) / SELECT / ninguno |
 | Métrica de altitud (BASE-PROFUNDIDAD, «costo por unidad base») | **58,7 %** del monto de 30 días en categorías de receta |
 
-Staging (`hwiatgic…` = `satori-staging`, leído en solo lectura): ledger **218** (no tiene la 220; **la 222 no la necesita**),
+Staging (`staging` = `satori-staging`, leído en solo lectura): ledger **218** (no tiene la 220; **la 222 no la necesita**),
 mismos md5; 2 artículos y 2 movimientos (staging **no tiene datos de prod**: ver §4).
 
 ## 4. Pruebas
@@ -96,7 +96,7 @@ El cuerpo de `inv_costos` de la 222 como **consulta suelta** (la base fija y `_i
 migración por `python3 scripts/sql/222_pruebas.py --contrato-prod`), comparado **fila por fila** (md5 sin las 3 claves), en orden y
 cabecera, contra `inv_costos(null)` **viva**, como el owner. No escribe nada; devuelve solo conteos.
 
-**Corrido el 3-dic ~16:45 CR** (ref `yiczgdti…` = `satori-app`, ledger 221): `filas_viva` 407 = `filas_222` 407 ·
+**Corrido el 3-dic ~16:45 CR** (ref `prod` = `satori-app`, ledger 221): `filas_viva` 407 = `filas_222` 407 ·
 **`filas_distintas` 0** · `orden_igual` true · `cabecera_igual` true · `con_base` 108 (los de medida) · `con_costo_base` 107 (uno sin
 precio) · `costo_base_cero` 0 · `costo_base_x_contenido_fuera` 0. **Repetirlo justo antes de firmar** (mismo resultado esperado,
 con los conteos del día):
@@ -224,14 +224,14 @@ rollback;
 ## 8. Prompt para la sesión de CC del dueño (staging, SIN psql)
 ```
 AVISO: el SQL trae textos con drop/delete/truncate DENTRO de la transacción descartada; si el conector pide confirmar, PARÁ (regla 14) y no reescribas nada.
-TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/mig219-contenido, cabeza <SHA del PR>.
+TURNO DE STAGING (ref staging = satori-staging; NO prod). Rama claude/mig219-contenido, cabeza <SHA del PR>.
 Objetivo: batería (100 casos), 59 mutaciones y P2 de la mig 222 en staging por el conector de Supabase (execute_sql), de a UNA
 llamada, sin psql y sin dejar nada: cada consulta termina en un ERROR a propósito con el resultado en JSON (deshace todo).
-0. get_project hwiatgicyyqyezqwldia → name «satori-staging». Una llamada execute_sql:
+0. get_project staging → name «satori-staging». Una llamada execute_sql:
    select max(version) from supabase_migrations.schema_migrations;   → 218 o más (la 222 no necesita la 220)
    y otra: select to_regclass('public.inv_producto_contenido_bitacora');   → null
 1. En el clon de la rama: python3 scripts/sql/222_pruebas.py --conector > /tmp/222_bateria.sql   (~131 KB)
-   UNA llamada execute_sql (project_id hwiatgicyyqyezqwldia) con el archivo ENTERO como query.
+   UNA llamada execute_sql (project_id staging) con el archivo ENTERO como query.
    Esperado: ERROR cuyo texto es un JSON con "todo_ok": true, "bateria": "100/100", "mutaciones": "59/59 muerden", "no_muerden": {}.
 2. python3 scripts/sql/222_pruebas.py --medir > /tmp/222_medir.sql   (~104 KB). UNA llamada execute_sql con el archivo entero.
    Esperado: ERROR con un JSON: "contrato_md5_igual": true · "pareado_mediana_x" ≤ 1.10 · "pendientes_mediana" ≤ 500.

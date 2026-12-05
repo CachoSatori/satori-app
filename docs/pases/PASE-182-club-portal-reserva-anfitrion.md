@@ -48,7 +48,7 @@
   Postgres 16 local (base nueva con `local_armar_base.sh` sobre `main` con la 180): **9/9**; mutaciones **6/6 muerden**
   (`python3 scripts/sql/182_pruebas.py --local --mutar todas`). Migración y rollback aplicados y deshechos en la base
   local: sin errores, `club_portal` vuelve a `e13efb39…`.
-- **Staging** (`hwiatgic…`): la batería en transacción descartada ANTES de aplicar: **9/9** (los cuerpos de
+- **Staging** (`staging`): la batería en transacción descartada ANTES de aplicar: **9/9** (los cuerpos de
   `club_portal`, `club_portal_datos`, `club_pase_datos` y sus internas son los mismos que en la base local). Aplicada el
   16/11 ~13:50 -06:00 (archivo exacto + fila del ledger): ledger 180 → 181 (otra rama) → **182**; humo después en
   transacción descartada: un anfitrión ficticio recibe `reserva_url` de OpenTable de su local.

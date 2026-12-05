@@ -472,7 +472,7 @@ de hallazgo; el texto de la entrega no se copia acá.
   fila; (4) el criterio «0 cambios en las pruebas de `contenidoDelDetalle`» de la pieza 1 se aflojó para los casos de
   envase (313), porque separar `UC_ENVASE` cambia ese archivo; (5) qué entradas pasan a `UC_ENVASE` se deja para la
   pieza 1; (6) las metas de las dos filas nuevas de §7.
-- **Método de lectura de prod:** conector, ref `yiczgdtirrkdvohdquzf` confirmado antes, cada consulta dentro de
+- **Método de lectura de prod:** conector, ref `prod` confirmado antes, cada consulta dentro de
   `begin read only … rollback`. No se escribió nada. Ningún detalle, nombre ni monto salió de la sesión.
 
 ## Anexo — SQL de solo lectura para recalcular

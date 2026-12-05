@@ -149,9 +149,9 @@ Más la **prueba de humo de antes** (§4): con una cuenta inactiva, **las cinco 
 ## 3. Prueba en staging (hecha; staging tiene la 085 desde el 08-nov 07:17 CR)
 | Cuándo | Qué | Resultado |
 |---|---|---|
-| 08-nov 23:39 CR | `085_pruebas.sh hwiatgicyyqyezqwldia DESPUES` | **31 OK · 0 FALLA · VERDE** |
-| 08-nov 23:39 CR | `085_pruebas.sh hwiatgicyyqyezqwldia ROLLBACK <respaldo>`: rollback en transacción descartada, 15 policies comparadas con el respaldo campo por campo | **33 OK · 0 FALLA · VERDE** |
-| **09-nov ~14:10 CR** (con la 089 y la 090 de caja puestas en staging, con este archivo) | `085_pruebas.sh hwiatgicyyqyezqwldia DESPUES` | **31 OK · 0 FALLA · 0 NO PROBADO · VERDE** |
+| 08-nov 23:39 CR | `085_pruebas.sh staging DESPUES` | **31 OK · 0 FALLA · VERDE** |
+| 08-nov 23:39 CR | `085_pruebas.sh staging ROLLBACK <respaldo>`: rollback en transacción descartada, 15 policies comparadas con el respaldo campo por campo | **33 OK · 0 FALLA · VERDE** |
+| **09-nov ~14:10 CR** (con la 089 y la 090 de caja puestas en staging, con este archivo) | `085_pruebas.sh staging DESPUES` | **31 OK · 0 FALLA · 0 NO PROBADO · VERDE** |
 | 09-nov | Prueba de humo de §4 con una cuenta inactiva | 0 · 0 · 0 · 0 · 0 · profiles 1 |
 | 09-nov ~15:30 CR (Grok 123) | `085_pruebas.sh` con `begin read only` en el modo prod y en las lecturas: modo DESPUES en staging | **31 OK · 0 FALLA · VERDE** |
 | 09-nov ~15:30 CR (Grok 123) | El **camino de prod** del script contra staging (copia local que trata a staging como prod; todo `read only`) | **13 OK · 0 FALLA** · 19 NO PROBADO (los que escribirían) · salida 3, como está diseñado |

@@ -3,7 +3,7 @@
 //
 // Clave FE de Hacienda (50 dígitos): 506 (país) · DDMMAA (fecha de emisión) · cédula del emisor (12, con ceros a la
 // izquierda) · consecutivo (20: sucursal 3 + terminal 5 + tipo 2 + número 10) · situación (1) · código de seguridad (8).
-import { fechaDeClaveFE, invertirDiaMes } from './fechaFactura'
+import { esFechaValida, fechaDeClaveFE, invertirDiaMes } from './fechaFactura'
 
 export type MotivoClave = 'formato' | 'largo' | 'pais' | 'fecha_invalida' | 'fecha' | 'cedula' | 'consecutivo'
 
@@ -46,7 +46,9 @@ export function revisarClaveFE(ex: LecturaConClave | null | undefined): MotivoCl
   if (!deClave) motivos.push('fecha_invalida')
   else {
     const leida = ex.fecha_leida !== undefined ? ex.fecha_leida : ex.fecha
-    if (leida && leida !== deClave && invertirDiaMes(leida) !== deClave) motivos.push('fecha')
+    // (5-dic, ronda 2) Solo una fecha ISO real se compara: si la lectura trae otra cosa («20/06/2026», texto), no se
+    // compara ni se marca error (no se sabe qué dice).
+    if (esFechaValida(leida) && leida !== deClave && invertirDiaMes(leida) !== deClave) motivos.push('fecha')
   }
 
   const ced = soloDigitos(ex.proveedor_cedula)
@@ -62,10 +64,14 @@ export function revisarClaveFE(ex: LecturaConClave | null | undefined): MotivoCl
   return motivos
 }
 
-/** Texto de «Revisar clave» para la pantalla, o null si la clave está bien (o no hay clave). */
-export function avisoClaveFE(ex: LecturaConClave | null | undefined): string | null {
-  const m = revisarClaveFE(ex)
-  if (!m || !m.length) return null
+/**
+ * Texto de «Revisar clave» para la pantalla, o null si la clave está bien (o no hay clave).
+ * `fechaYaAvisada`: la pantalla ya muestra el aviso de fecha de la lectura («La clave dice … y la factura dice …»,
+ * fechaFactura.msgClaveDistinta, la misma condición que el motivo 'fecha'): ese motivo no se repite acá (un solo aviso).
+ */
+export function avisoClaveFE(ex: LecturaConClave | null | undefined, opts: { fechaYaAvisada?: boolean } = {}): string | null {
+  const m = (revisarClaveFE(ex) ?? []).filter(x => !(opts.fechaYaAvisada && x === 'fecha'))
+  if (!m.length) return null
   return `Revisar clave: ${m.map(x => TEXTO_MOTIVO_CLAVE[x]).join('; ')}.`
 }
 

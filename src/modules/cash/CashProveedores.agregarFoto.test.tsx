@@ -89,6 +89,8 @@ describe('Caja/Proveedores — «➕ Agregar foto» (13-nov)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }))
     await waitFor(() => expect(m.leer).toHaveBeenCalledTimes(2))
     expect(await screen.findByRole('button', { name: 'Cargar a mano' })).toBeTruthy()
+    // (ronda 2) el error sigue a la vista después del segundo intento (no se vacía)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/No se pudo leer la factura \(falló la lectura\)\. No se guardó nada todavía/)
     expect(m.crear).not.toHaveBeenCalled()
   })
 

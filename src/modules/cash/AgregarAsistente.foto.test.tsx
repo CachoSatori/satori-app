@@ -185,6 +185,21 @@ describe('AgregarAsistente — cartel de calidad de lectura (confianza / cuadre)
     await waitFor(() => expect(createSpy).toHaveBeenCalled())
   })
 
+  // (ronda 2) Clave y fecha impresa distintas: UN solo aviso (el de fecha); si la cajera cambia la fecha, lo dice «Revisar clave».
+  it('clave ≠ fecha impresa → solo el aviso de fecha; al cambiar la fecha, «Revisar clave: la fecha…»', async () => {
+    extractSpy.mockResolvedValueOnce([{ tipo: 'factura', proveedor: 'Y', proveedor_cedula: '3101000000', numero_documento: '00100001010000000123',
+      clave_fe: CLAVE_OK, moneda: 'CRC', fecha: '2026-06-20', fecha_leida: '2026-06-18', fecha_origen: 'clave',
+      aviso_fecha: 'La clave dice 20 de junio y la factura dice 18 de junio: revisá la fecha.', total: 5000, confianza: 0.9, items: [] }])
+    renderAsistente()
+    takePhoto()
+    await screen.findByText(/La clave dice 20 de junio y la factura dice 18 de junio/)
+    expect(screen.queryByTestId('revisar-clave')).toBeNull()
+    const fecha = document.querySelector('input[type="date"]') as HTMLInputElement
+    fireEvent.change(fecha, { target: { value: '2026-06-19' } })
+    expect((await screen.findByTestId('revisar-clave')).textContent).toMatch(/Revisar clave: la fecha de la clave no coincide con la fecha leída\./)
+    expect(screen.queryByText(/La clave dice 20 de junio/)).toBeNull()
+  })
+
   it('los ítems no suman el total (cuadra=false) → muestra el aviso de cuadre', async () => {
     extractSpy.mockResolvedValueOnce([{ tipo: 'factura', proveedor: 'Z', moneda: 'CRC', total: 100000, confianza: 0.9, items: [{ descripcion: 'a', total: 1000 }] }])
     renderAsistente()

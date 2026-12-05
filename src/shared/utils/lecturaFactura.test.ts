@@ -48,6 +48,20 @@ describe('revisarClaveFE', () => {
     expect(revisarClaveFE({ ...base, fecha: '2026-06-20', fecha_leida: null })).toEqual([])   // no se leyó fecha
   })
 
+  it('(ronda 2) fecha leída que no es ISO → no se compara ni se marca', () => {
+    expect(revisarClaveFE({ ...base, fecha_leida: '21/06/2026' })).toEqual([])
+    expect(revisarClaveFE({ ...base, fecha_leida: '2026-02-30' })).toEqual([])
+    expect(revisarClaveFE({ ...base, fecha_leida: 'junio' })).toEqual([])
+  })
+
+  it('(ronda 2) con el aviso de fecha ya a la vista, «Revisar clave» no repite la fecha (el resto sí)', () => {
+    const ex = { ...base, fecha_leida: '2026-06-18' }
+    expect(avisoClaveFE(ex)).toBe('Revisar clave: la fecha de la clave no coincide con la fecha leída.')
+    expect(avisoClaveFE(ex, { fechaYaAvisada: true })).toBeNull()
+    expect(avisoClaveFE({ ...ex, proveedor_cedula: '9' }, { fechaYaAvisada: true }))
+      .toBe('Revisar clave: la cédula de la clave no coincide con la cédula leída.')
+  })
+
   it('día y mes invertidos en la lectura no es error de clave', () => {
     const clave = CLAVE.slice(0, 3) + '091126' + CLAVE.slice(9)   // 9-nov-26
     expect(revisarClaveFE({ ...base, clave_fe: clave, fecha: '2026-09-11' })).toEqual([])

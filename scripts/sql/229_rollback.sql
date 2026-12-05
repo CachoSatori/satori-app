@@ -1,5 +1,6 @@
 -- Vuelta atrás de la mig 229 (ítem 42: editar, fusionar con gancho I17, aceptar en lote con deshacer). Orden inverso.
--- Deja inv_producto_reasignar EXACTAMENTE como la deja la 228 (md5 35ffa74a…) y saca las funciones nuevas. NO borra las tablas
+-- Deja inv_producto_reasignar EXACTAMENTE como la deja la 228 (md5 35ffa74a…), inv_producto_activo como la 208 (md5
+-- df6c9848…; Grok 350) y saca las funciones nuevas. NO borra las tablas
 -- inv_lote ni inv_producto_edicion ni la columna inv_productos.inventariable: son decisiones de personas (SPEC-flujo-
 -- compras-stock §3.3 regla 2). Sin las funciones nadie las escribe (no tienen grant de escritura); la 229 se puede volver
 -- a aplicar (crea las tablas «si no existen»).
@@ -17,6 +18,11 @@ begin
        where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure)
      is distinct from '044c8d7b5a637b7e480a8d2cd7da5ca9' then
     raise exception '229_rollback: public.inv_producto_reasignar no es la de la 229 (md5 distinto: ¿la cambió otra migración?): se para sin tocar nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.inv_producto_activo(uuid,boolean)'::regprocedure)
+     is distinct from '03659179ee7e9bcf2ad1500cdd0a4975' then
+    raise exception '229_rollback: public.inv_producto_activo no es la de la 229 (md5 distinto: ¿la cambió otra migración?): se para sin tocar nada';
   end if;
 end
 $rb229$;
@@ -190,6 +196,36 @@ end;
 $function$;
 revoke all on function public.inv_producto_reasignar(uuid, uuid, boolean, text, boolean) from public, anon, authenticated;
 grant execute on function public.inv_producto_reasignar(uuid, uuid, boolean, text, boolean) to authenticated;
+-- inv_producto_activo vuelve al cuerpo de la 208 (sin el freno del pase vigente, Grok 350)
+create or replace function public.inv_producto_activo(p_id uuid, p_activo boolean)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_loc text;
+begin
+  if public._fe_rol_compras() is null then
+    raise exception 'Solo owner, contador y el manager de ese local cambian el catálogo' using errcode = '42501';
+  end if;
+  select p.location_id into v_loc from public.inv_productos p where p.id = p_id;
+  if v_loc is null then
+    raise exception 'inv_producto_activo: no existe ese producto' using errcode = '22023';
+  end if;
+  if not public._fe_puede_local(v_loc) then
+    raise exception 'Solo owner, contador y el manager de ese local cambian el catálogo' using errcode = '42501';
+  end if;
+  if p_activo is null then
+    raise exception 'inv_producto_activo: falta activo' using errcode = '22023';
+  end if;
+  update public.inv_productos p set activo = p_activo, actualizado_en = now() where p.id = p_id;
+  return jsonb_build_object('resultado', case when p_activo then 'activo' else 'inactivo' end);
+end;
+$function$;
+revoke all on function public.inv_producto_activo(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.inv_producto_activo(uuid, boolean) to authenticated;
 drop function public._inv_freno_baja_articulo(uuid);
 drop function public.inv_producto_editar(uuid, text, text, text, boolean, text);
 do $rb229fin$
@@ -198,6 +234,11 @@ begin
        where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure)
      is distinct from '35ffa74ae1e20e8d415d2586e39fe8c1' then
     raise exception '229_rollback: inv_producto_reasignar no quedó como la de la 228: no se tocó nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.inv_producto_activo(uuid,boolean)'::regprocedure)
+     is distinct from 'df6c9848adeda356ef9fc1fa5f13f2a2' then
+    raise exception '229_rollback: inv_producto_activo no quedó como la de la 208: no se tocó nada';
   end if;
 end
 $rb229fin$;

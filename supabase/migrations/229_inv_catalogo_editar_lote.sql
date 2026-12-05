@@ -29,16 +29,22 @@
 --       esa línea NO se toca: el deshacer no pisa lo hecho después y lo dice. Si la anterior apuntaba a un artículo que
 --       hoy está inactivo, tampoco (I14: ninguna regla vigente a un inactivo). Los artículos que creó el lote vuelven a
 --       inactivo si nada vigente apunta a ellos (no se borran: el ledger los referencia). Si después se vuelve a aceptar
---       con el mismo nombre, unidad, área, categoría y cuenta, inv_lote_aceptar reactiva ese artículo en vez de chocar.
+--       con el mismo nombre, unidad, área, categoría y cuenta, inv_lote_aceptar reactiva ese artículo en vez de chocar,
+--       SOLO si la última baja fue ese deshacer y no está pasado a otro (Grok 351): bajado a mano o fusionado, choca.
 --     Quién: los mismos de inv_linea_resolver (owner, contador y el manager de ese local: asociar una línea pendiente es
 --     completar un vacío, D6-bis). Deshacer: owner y contador cualquier lote de su local; el manager solo los suyos.
 -- Candados en el orden común que fija la 228 (#462, alineado con la 217): llaves de regla «inv-regla:» (ordenadas) →
 -- «inv-sync:<local>» → filas de artículos (ordenadas por id). LA 229 VA DESPUÉS DE LA 228 (guarda md5 de reasignar).
 -- Toda escritura por RPC security definer con search_path fijo, rol y local; las tablas nuevas sin grant de escritura.
--- No toca: inv_linea_resolver, inv_compras_sincronizar, inv_producto_crear, inv_producto_activo,
+-- (d) Grok 350 (preexistente, 208): inv_producto_activo no miraba inv_producto_reasignacion: cualquiera con permiso
+--     reactivaba un artículo fusionado (quedaba activo con el pase vigente). Ahora activar uno con un pase vigente frena
+--     (22023: se vuelve con «Deshacer» del pase) y toma la fila del artículo antes de mirar (FOR UPDATE: espera a una
+--     fusión en curso). Desactivar, igual que antes.
+-- No toca: inv_linea_resolver, inv_compras_sincronizar, inv_producto_crear,
 -- inv_producto_reasignacion_deshacer, la guarda ×3, cash_movements (ninguna función de acá lo escribe), fe_*, P&L, Edge,
--- sagrados. Reemplaza UNA función viva: inv_producto_reasignar (guarda md5).
+-- sagrados. Reemplaza DOS funciones vivas: inv_producto_reasignar e inv_producto_activo (guarda md5 de las dos).
 -- Guarda (R13): si falta la 208/218/222/224, si los cuerpos vivos de inv_producto_reasignar (el que deja la 228: 35ffa74a…),
+-- inv_producto_activo (208: df6c9848…, leído en PROD el 5-dic),
 -- inv_linea_resolver (208: 1f473047…; se replica su lógica y su candado) o
 -- inv_producto_crear (222: la de 6, 7ccee39e…, que se llama, y la de 9, 86053293…, en la que delega) no son los esperados,
 -- o si alguna función de la 229 ya existe, se para. inv_compras_sincronizar NO se mide por md5 (la 226, #459, la reemplaza;
@@ -73,6 +79,12 @@ begin
     from pg_proc p where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure;
   if v_md5 is distinct from '35ffa74ae1e20e8d415d2586e39fe8c1' then
     raise exception '229: public.inv_producto_reasignar no es la de la 228 (md5 distinto; la 229 va DESPUÉS de la 228, #462): se para sin tocar nada';
+  end if;
+  -- Grok 350: se reemplaza (sección 4); cuerpo vivo leído en PROD en solo lectura el 5-dic = el de la 208
+  select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
+    from pg_proc p where p.oid = 'public.inv_producto_activo(uuid,boolean)'::regprocedure;
+  if v_md5 is distinct from 'df6c9848adeda356ef9fc1fa5f13f2a2' then
+    raise exception '229: public.inv_producto_activo no es la de la 208 (md5 distinto): se para sin tocar nada';
   end if;
   select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'inv_linea_resolver';
@@ -607,8 +619,17 @@ begin
         v_prod := v_p.id;
       elsif not v_p.activo and v_p.unidad = v_nu ->> 'unidad' and v_p.area = v_nu ->> 'area' and v_p.categoria = v_nu ->> 'categoria'
             and v_p.cuenta_pl = v_nu ->> 'cuenta'
-            and exists (select 1 from public.inv_lote g where not g.vigente and g.location_id = p_local and v_p.id = any (g.productos_creados)) then
-        -- lo creó un lote que se deshizo: se reactiva en vez de chocar con el nombre (mismos datos)
+            -- Grok 351: la ÚLTIMA baja tiene que ser el deshacer del lote más nuevo que lo creó o reactivó (lo bajó él: no
+            -- quedó en «quedan_activos», y nada lo tocó después: actualizado_en = deshecho_en, la misma transacción) y no
+            -- puede estar pasado a otro artículo (fusión vigente). Bajado a mano o fusionado después → choca, como siempre.
+            and not exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = v_p.id and r.vigente)
+            and exists (select 1 from (select g.deshecho_en, g.deshacer from public.inv_lote g
+                                        where not g.vigente and g.location_id = p_local
+                                          and v_p.id = any (g.productos_creados || g.productos_reactivados)
+                                        order by g.deshecho_en desc, g.id desc limit 1) u
+                         where u.deshecho_en = v_p.actualizado_en
+                           and not coalesce(u.deshacer -> 'quedan_activos', '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id', v_p.id))) then
+        -- lo creó un lote que se deshizo (y nada lo bajó después): se reactiva en vez de chocar con el nombre (mismos datos)
         update public.inv_productos x set activo = true, actualizado_en = now() where x.id = v_p.id;
         v_prod := v_p.id;
         v_reac := v_reac || v_prod;
@@ -847,3 +868,41 @@ end;
 $function$;
 revoke all on function public.inv_lote_deshacer(uuid, text) from public, anon, authenticated;
 grant execute on function public.inv_lote_deshacer(uuid, text) to authenticated;
+
+-- ── 4. Grok 350: activar un artículo pasado a otro (fusión vigente) frena ───────────────────────────────────────
+-- Cuerpo de la 208 + lo marcado «229». Misma firma, mismos permisos.
+create or replace function public.inv_producto_activo(p_id uuid, p_activo boolean)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_loc text;
+begin
+  if public._fe_rol_compras() is null then
+    raise exception 'Solo owner, contador y el manager de ese local cambian el catálogo' using errcode = '42501';
+  end if;
+  select p.location_id into v_loc from public.inv_productos p where p.id = p_id;
+  if v_loc is null then
+    raise exception 'inv_producto_activo: no existe ese producto' using errcode = '22023';
+  end if;
+  if not public._fe_puede_local(v_loc) then
+    raise exception 'Solo owner, contador y el manager de ese local cambian el catálogo' using errcode = '42501';
+  end if;
+  if p_activo is null then
+    raise exception 'inv_producto_activo: falta activo' using errcode = '22023';
+  end if;
+  -- 229 (Grok 350): la fila primero (una fusión en curso la tiene FOR UPDATE: se espera y se ve su pase), después el pase
+  perform 1 from public.inv_productos p where p.id = p_id for update;
+  if p_activo and exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = p_id and r.vigente) then
+    raise exception 'Este artículo se pasó a otro: para volver a usarlo, deshacé el pase («Pasado a otro artículo» → «Deshacer»)'
+      using errcode = '22023';
+  end if;
+  update public.inv_productos p set activo = p_activo, actualizado_en = now() where p.id = p_id;
+  return jsonb_build_object('resultado', case when p_activo then 'activo' else 'inactivo' end);
+end;
+$function$;
+revoke all on function public.inv_producto_activo(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.inv_producto_activo(uuid, boolean) to authenticated;

@@ -506,6 +506,59 @@ begin
 end
 $l31$;
 
+-- ── Grok 351: el lote reactiva SOLO si la última baja del artículo es el deshacer de ese lote y no está fusionado ──
+-- (a) bajado a mano después del deshacer (lo reactivan y lo vuelven a bajar a mano): no se reactiva, choca
+create function pg_temp.nuevo351(n text) returns jsonb language sql as $$
+  select jsonb_build_object('nombre', 'Nuevo 351 ' || n, 'unidad', 'ud', 'area', 'cocina', 'categoria', 'alimentos', 'cuenta', 'alimentos') $$;
+create function pg_temp.p351(n text) returns uuid language sql as $$ select id from public.inv_productos where nombre = 'Nuevo 351 ' || n $$;
+create function pg_temp.lote351(cod text, n text) returns text language sql as $$
+  select pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, cod, 'nuevo', null, 1, null, pg_temp.nuevo351(n))), gen_random_uuid()) $$;
+create temp table _g351a on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'a')) v;
+select pg_temp.deshacer((select (v ->> 'id')::uuid from _g351a), 'owner', 'prueba 351');
+select pg_temp.dueno(format('select public.inv_producto_activo(%L, true)::text', pg_temp.p351('a')));
+select pg_temp.dueno(format('select public.inv_producto_activo(%L, false)::text', pg_temp.p351('a')));
+-- toda la batería es UNA transacción (now() fijo): se simula que la baja a mano fue en otra transacción, más tarde
+update public.inv_productos set actualizado_en = actualizado_en + interval '1 second' where id = pg_temp.p351('a');
+select pg_temp.ok('l32 Grok 351: artículo del lote deshecho, reactivado y bajado A MANO después: re-aceptar con su nombre no lo reactiva (22023)',
+  (select v ->> 'resultado' = 'aceptado' from _g351a)
+  and pg_temp.lote351('L3', 'a') like 'ERR 22023%Ya hay un producto%'
+  and not (select activo from public.inv_productos where id = pg_temp.p351('a')), pg_temp.lote351('L3', 'a'));
+-- (b) el deshacer lo dejó activo (otra asociación) y después lo bajaron a mano: la última baja no es del deshacer
+create temp table _g351b on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'b')) v;
+select pg_temp.dueno(format('select public.inv_linea_resolver(%L, %L, %L, %L, %L, %L, %L, %L, %L, null)::text', 'prueba-229a',
+  pg_temp.ced(2), 'L1', '2300000000000', 'Renglón de prueba 229', 'Unid', 'producto', pg_temp.p351('b'), 1));
+create temp table _d351b on commit drop as select pg_temp.js(pg_temp.deshacer((select (v ->> 'id')::uuid from _g351b), 'owner', 'prueba 351')) v;
+select pg_temp.resolver(2, 'L1', 'K', 1);
+select pg_temp.dueno(format('select public.inv_producto_activo(%L, false)::text', pg_temp.p351('b')));
+select pg_temp.ok('l33 Grok 351: el deshacer lo dejó activo y lo bajaron A MANO: re-aceptar con su nombre no lo reactiva (22023)',
+  (select v -> 'quedan_activos' -> 0 ->> 'motivo' = 'tiene_asociaciones' from _d351b)
+  and pg_temp.lote351('L3', 'b') like 'ERR 22023%Ya hay un producto%'
+  and not (select activo from public.inv_productos where id = pg_temp.p351('b')), pg_temp.lote351('L3', 'b'));
+-- (c) reactivado por otro lote y después FUSIONADO en K: no vuelve por re-aceptar (el pase sigue vigente)
+create temp table _g351c on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'c')) v;
+select pg_temp.deshacer((select (v ->> 'id')::uuid from _g351c), 'owner', 'prueba 351');
+create temp table _g351c2 on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'c')) v;
+create temp table _f351c on commit drop as select pg_temp.js(pg_temp.dueno(format(
+  'select public.inv_producto_reasignar(%L, %L, true, %L, false)::text', pg_temp.p351('c'), pg_temp.id('K'), 'prueba 351'))) v;
+select pg_temp.ok('l34 Grok 351: reactivado por un lote y después FUSIONADO: re-aceptar con su nombre no lo reactiva (22023)',
+  (select (v ->> 'reactivados')::int = 1 from _g351c2) and (select v ->> 'resultado' = 'reasignado' from _f351c)
+  and pg_temp.lote351('L2', 'c') like 'ERR 22023%Ya hay un producto%'
+  and not (select activo from public.inv_productos where id = pg_temp.p351('c')) and pg_temp.vigente_a_inactivo() = 0,
+  pg_temp.lote351('L2', 'c'));
+select pg_temp.dueno(format('select public.inv_producto_reasignacion_deshacer(%L, %L)::text', (select (v ->> 'id')::uuid from _f351c), 'prueba 351'));
+-- (d) control: creado por un lote, reactivado por otro, y los dos deshechos (nada después): re-aceptar SÍ lo reactiva
+--     (mira el lote MÁS NUEVO, que lo tiene en productos_reactivados)
+create temp table _g351d on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'd')) v;
+select pg_temp.deshacer((select (v ->> 'id')::uuid from _g351d), 'owner', 'prueba 351');
+create temp table _g351d2 on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'd')) v;
+select pg_temp.deshacer((select (v ->> 'id')::uuid from _g351d2), 'owner', 'prueba 351');
+create temp table _g351d3 on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'd')) v;
+select pg_temp.ok('l35 Grok 351 (control): creado, reactivado y deshecho dos veces, nada después: re-aceptar SÍ lo reactiva (mismo id)',
+  (select (v ->> 'reactivados')::int = 1 from _g351d2) and (select (v ->> 'reactivados')::int = 1 and (v ->> 'creados')::int = 0 from _g351d3)
+  and (select count(*) from public.inv_productos where nombre = 'Nuevo 351 d') = 1
+  and (select activo from public.inv_productos where id = pg_temp.p351('d')), (select v::text from _g351d3));
+select pg_temp.deshacer((select (v ->> 'id')::uuid from _g351d3), 'owner', 'prueba 351');
+
 -- @@b2@@
 -- ══ F · fusionar = inv_producto_reasignar + gancho I17 ══════════════════════════════════════════════════════════
 select pg_temp.ok('f1 vista: trae «freno» (null: hoy nada frena) y lo de siempre',
@@ -535,6 +588,19 @@ select pg_temp.ok('f8 con el gancho en null: fusionar K → B funciona como la 2
   (select v ->> 'resultado' = 'reasignado' from _f8)
   and not exists (select 1 from public.inv_linea_producto r where r.vigente and r.producto_id = pg_temp.id('K'))
   and pg_temp.vigente_a_inactivo() = 0, (select v::text from _f8));
+-- Grok 350: con el pase K → B vigente, nadie reactiva K con «Activar» (se vuelve con el deshacer del pase)
+select pg_temp.ok('f8b Grok 350: el manager de su local NO reactiva un artículo fusionado (22023) y K sigue inactivo',
+  pg_temp.ver(pg_temp.quien('manager'), format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('K'))) like 'ERR 22023%se pasó a otro%'
+  and not (select activo from public.inv_productos where id = pg_temp.id('K')),
+  pg_temp.ver(pg_temp.quien('manager'), format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('K'))));
+select pg_temp.ok('f8c Grok 350: el owner tampoco (22023); desactivarlo (ya inactivo) sigue andando',
+  pg_temp.dueno(format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('K'))) like 'ERR 22023%se pasó a otro%'
+  and pg_temp.js(pg_temp.dueno(format('select public.inv_producto_activo(%L, false)::text', pg_temp.id('K')))) ->> 'resultado' = 'inactivo'
+  and not (select activo from public.inv_productos where id = pg_temp.id('K')));
+select pg_temp.ok('f8d Grok 350 (control): un artículo sin pase se desactiva y se reactiva como siempre (manager de su local)',
+  pg_temp.js(pg_temp.ver(pg_temp.quien('manager'), format('select public.inv_producto_activo(%L, false)::text', pg_temp.id('E')))) ->> 'resultado' = 'inactivo'
+  and pg_temp.js(pg_temp.ver(pg_temp.quien('manager'), format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('E')))) ->> 'resultado' = 'activo'
+  and (select activo from public.inv_productos where id = pg_temp.id('E')));
 select pg_temp.ok('f9 y se deshace exacto con la función de la 224',
   pg_temp.js(pg_temp.dueno(format('select public.inv_producto_reasignacion_deshacer(%L, %L)::text', (select (v ->> 'id')::uuid from _f8), 'prueba 229')))
     ->> 'resultado' = 'deshecho'
@@ -544,7 +610,7 @@ select pg_temp.ok('f10 inv_producto_reasignar sigue sin grant para anon',
   and not has_function_privilege('authenticated', 'public._inv_freno_baja_articulo(uuid)', 'EXECUTE'));
 select pg_temp.ok('f11 ninguna función de la 229 escribe cash_movements',
   (select bool_and(p.prosrc !~* 'cash_movements') from pg_proc p
-    where p.proname in ('inv_producto_editar', 'inv_lote_aceptar', 'inv_lote_deshacer', '_inv_freno_baja_articulo', 'inv_producto_reasignar')));
+    where p.proname in ('inv_producto_editar', 'inv_lote_aceptar', 'inv_lote_deshacer', '_inv_freno_baja_articulo', 'inv_producto_reasignar', 'inv_producto_activo')));
 select pg_temp.ok('f12 las funciones nuevas: security definer con search_path fijo; sin grant para anon',
   (select bool_and(p.prosecdef and array_to_string(p.proconfig, ',') like '%search_path=public, pg_temp%'
                    and not has_function_privilege('anon', p.oid, 'EXECUTE'))
@@ -568,6 +634,8 @@ begin
   perform pg_temp.ok('91 vuelta atrás: reasignar vuelve a la de la 228 (md5), sin funciones nuevas, y las bitácoras y la columna QUEDAN',
     (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p where p.oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure)
       = '35ffa74ae1e20e8d415d2586e39fe8c1'
+    and (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p where p.oid = 'public.inv_producto_activo(uuid,boolean)'::regprocedure)
+      = 'df6c9848adeda356ef9fc1fa5f13f2a2'
     and to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is null and to_regprocedure('public._inv_freno_baja_articulo(uuid)') is null
     and to_regprocedure('public.inv_producto_editar(uuid,text,text,text,boolean,text)') is null
     and (select count(*) from public.inv_lote) = (select l from _n91) and (select count(*) from public.inv_producto_edicion) = (select e from _n91)
@@ -645,6 +713,30 @@ begin
   end;
 end
 $g97$;
+
+do $g99$
+begin
+  begin
+    execute (select rb from _txt229);
+    execute replace(pg_get_functiondef('public.inv_producto_activo(uuid,boolean)'::regprocedure), 'v_loc text;', 'v_loc text; -- otra versión');
+    execute (select mig from _txt229);
+    perform pg_temp.ok('99 la guarda md5 frena si inv_producto_activo viva no es la de la 208 (Grok 350)', false, 'corrió igual');
+  exception when others then
+    perform pg_temp.ok('99 la guarda md5 frena si inv_producto_activo viva no es la de la 208 (Grok 350)', sqlerrm like '229: public.inv_producto_activo no es la de la 208%', sqlerrm);
+  end;
+end
+$g99$;
+do $g99b$
+begin
+  begin
+    execute replace(pg_get_functiondef('public.inv_producto_activo(uuid,boolean)'::regprocedure), 'v_loc text;', 'v_loc text; -- otra');
+    execute (select rb from _txt229);
+    perform pg_temp.ok('99b la vuelta atrás frena si inv_producto_activo ya no es la de la 229', false, 'corrió');
+  exception when others then
+    perform pg_temp.ok('99b la vuelta atrás frena si inv_producto_activo ya no es la de la 229', sqlerrm like '229_rollback: public.inv_producto_activo no es la de la 229%', sqlerrm);
+  end;
+end
+$g99b$;
 
 -- @@b2c@@
 do $g98a$

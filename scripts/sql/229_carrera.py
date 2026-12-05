@@ -19,6 +19,12 @@ que B va a escribir y B tiene inv-sync que A espera → deadlock (40P01). Cada s
   S3 lote hacia Q contra el REVERTIR de un pase de la 217 que dejó Q inactivo (la 217 reactiva Q con inv-sync tomado; al
      soltar, Q vuelve a inactivo y el lote frena con «Elegí un producto activo»: lo esperado, no un deadlock).
   S4 deshacer de un lote que creó N (línea del emisor E2) contra el PASAR lo anterior de la 217 de E2 (desactiva N).
+  S5 (Grok 350) la fusión O → D confirma 1,5 s después de tomar la fila de O; mientras, «Activar» O (inv_producto_activo):
+     tiene que esperar la fila y frenar (22023 «se pasó a otro»); O queda inactivo. Sin el FOR UPDATE, el chequeo no ve el
+     pase (todavía sin confirmar), el UPDATE espera y después reactiva O con el pase vigente.
+  S6 (Grok 351, en transacciones confirmadas de verdad: el reloj corre) lote que crea N6 → deshacer → «Activar» N6 →
+     «Desactivar» N6 → re-aceptar con el nombre de N6: choca («Ya hay un producto»), N6 sigue inactivo.
+  S7 (control de S6, confirmado de verdad) lote que crea N7 → deshacer → re-aceptar: SÍ lo reactiva (mismo id).
 """
 from __future__ import annotations
 import os, subprocess, sys, time
@@ -44,6 +50,12 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                                   ("   order by p.id for update;\n  select * into g from public.inv_lote x where x.id = p_id for update;",
                                    "   order by p.id for update;\n  perform pg_advisory_xact_lock(hashtextextended('inv-sync:' || g.location_id, 208));\n  select * into g from public.inv_lote x where x.id = p_id for update;")],
                                  {'S2', 'S4'}),
+    # Grok 350: inv_producto_activo sin tomar la fila antes de mirar el pase → reactiva un fusionado en carrera
+    'activo_sin_for_update': ([("  perform 1 from public.inv_productos p where p.id = p_id for update;\n", "")], {'S5'}),
+    # Grok 351: sin «la última baja es el deshacer» (actualizado_en = deshecho_en)
+    # y si se compara con el reloj de pared (clock_timestamp) en vez de la transacción, el control S7 cae
+    'reactiva_reloj_de_pared': ([("                         where u.deshecho_en = v_p.actualizado_en\n", "                         where u.deshecho_en = clock_timestamp()\n")], {'S7'}),
+    'reactiva_sin_ultima_baja': ([("                         where u.deshecho_en = v_p.actualizado_en\n", "                         where true\n")], {'S6'}),
 }
 
 E1 = '310100022991'   # emisor de la regla vieja de O
@@ -132,7 +144,43 @@ def preparar(base: str, esc: str) -> tuple[str, str, str, str]:
             'producto activo', 'deshecho')
 
 
-ESCENARIOS = ('S1', 'S2', 'S3', 'S4')
+ESCENARIOS = ('S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7')
+
+
+def s5(base: str) -> tuple[bool, str]:
+    b = sesion(base)
+    b.stdin.write(f"begin;\n{JWT}\nselect public.inv_producto_reasignar('{O}', '{D}', true, 'prueba 229c', null) ->> 'resultado';\n"
+                  "select pg_sleep(1.5);\ncommit;\n")
+    b.stdin.close()
+    time.sleep(0.5)
+    a = sesion(base)
+    a.stdin.write(f"begin;\n{JWT}\nselect public.inv_producto_activo('{O}', true) ->> 'resultado';\ncommit;\n")
+    a.stdin.close()
+    oa = a.communicate(timeout=60)[0]
+    ob = b.communicate(timeout=60)[0]
+    fin = psql(base, f"select activo || '|' || (select count(*) from public.inv_producto_reasignacion r where r.origen_id = '{O}' and r.vigente) "
+                     f"from public.inv_productos where id = '{O}';").stdout.strip()
+    bien = 'reasignado' in ob and 'se pasó a otro' in oa and fin == 'false|1'
+    return bien, ('A: ' + oa.replace(JWT, '').strip() + ' | B: ' + ob.strip() + ' | O activo|pases: ' + fin).replace('\n', ' ')[:500]
+
+
+def s6(base: str, a_mano: bool = True) -> tuple[bool, str]:
+    nuevo = "Nuevo 351 S6" if a_mano else "Nuevo 351 S7"
+    lote = unico(base, f"select public.inv_lote_aceptar('{LOC}', '[{item('N', 'nuevo', nuevo=nuevo)}]'::jsonb, gen_random_uuid()) ->> 'id';")
+    unico(base, f"select public.inv_lote_deshacer('{lote}', 'prueba 351') ->> 'resultado';")
+    n = psql(base, f"select id from public.inv_productos where nombre = '{nuevo}';").stdout.strip()
+    if a_mano:
+        unico(base, f"select public.inv_producto_activo('{n}', true) ->> 'resultado';")
+        unico(base, f"select public.inv_producto_activo('{n}', false) ->> 'resultado';")
+    else:
+        r = psql(base, f"begin;\n{JWT}\nselect public.inv_lote_aceptar('{LOC}', '[{item('N', 'nuevo', nuevo=nuevo)}]'::jsonb, gen_random_uuid()) ->> 'reactivados';\ncommit;\n")
+        fin = psql(base, f"select activo || '|' || (select count(*) from public.inv_productos where nombre = '{nuevo}') from public.inv_productos where id = '{n}';").stdout.strip()
+        return r.stdout.strip().endswith('1') and fin == 'true|1', ('re-aceptar: ' + (r.stdout + r.stderr).replace(JWT, '').strip() + ' | N7 activo|n: ' + fin).replace('\n', ' ')[:500]
+    r = psql(base, f"begin;\n{JWT}\nselect public.inv_lote_aceptar('{LOC}', '[{item('N', 'nuevo', nuevo=nuevo)}]'::jsonb, gen_random_uuid()) ->> 'resultado';\ncommit;\n")
+    out = (r.stdout + r.stderr).replace(JWT, '')
+    fin = psql(base, f"select activo from public.inv_productos where id = '{n}';").stdout.strip()
+    bien = 'Ya hay un producto' in out and fin == 'f'
+    return bien, ('re-aceptar: ' + out.strip() + ' | N6 activo: ' + fin).replace('\n', ' ')[:500]
 
 
 def correr(plantilla: str, mutar: str | None) -> dict[str, tuple[bool, str]]:
@@ -151,6 +199,10 @@ def correr(plantilla: str, mutar: str | None) -> dict[str, tuple[bool, str]]:
         r = psql(base, 'begin;\n' + mig + '\n' + DATOS + '\ncommit;\n')
         if r.returncode:
             sys.exit(f'{esc}: no se armó la base:\n{r.stderr[-1500:]}')
+        if esc in ('S5', 'S6', 'S7'):
+            res[esc] = s5(base) if esc == 'S5' else s6(base, esc == 'S6')
+            subprocess.run(['dropdb', '--if-exists', base], capture_output=True)
+            continue
         sql_b, sql_a, espera_a, espera_b = preparar(base, esc)
         t3 = sesion(base)
         t3.stdin.write(f"begin;\nselect pg_advisory_xact_lock(hashtextextended('inv-sync:{LOC}', 208));\nselect pg_sleep(2);\nrollback;\n")

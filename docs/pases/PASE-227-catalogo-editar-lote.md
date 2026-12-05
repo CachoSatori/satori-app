@@ -1,0 +1,208 @@
+# Pase a PROD de la mig 227 `inv_catalogo_editar_lote` (ítem 42: editar, fusionar con gancho I17, aceptar en lote con deshacer) — SIN FIRMA
+
+**⚠ DEPENDE DE LA 228 (#462): se mergea DESPUÉS.** Orden fijado por el verificador del #462 y el coordinador (5-dic): primero
+la 228, después la 227. La rama está rebasada sobre `claude/menores-224-325-326` (#462, cabeza `537e0f53`). La 227 parte del
+cuerpo de `inv_producto_reasignar` que deja la 228 (freno 224-1 y orden 224-2) y le suma solo el gancho; guarda md5
+`35ffa74ae1e20e8d415d2586e39fe8c1`. Orden común de candados (228, alineado con la 217): llave «inv-regla:» → «inv-sync:» →
+filas de artículos ordenadas por id, también en `inv_lote_aceptar` e `inv_lote_deshacer` (reemplaza el arreglo de la ronda 2).
+
+**Ronda 2 (5-dic, verificador independiente: CAMBIOS):** 9 mutaciones del verificador no caían → 9 casos nuevos (factor, otro
+local, mismo nombre con otra unidad, reactivar con otra cuenta, compra duplicada al deshacer, owner deshace un lote ajeno,
+deshacer de otro local, lote deshecho no vuelve a vigente, candado de la llave) y `227_carrera.py` (candados de artículos)
+· deadlock lote ↔ fusión: el lote toma los artículos de destino ordenados por id antes de insertar · la guarda mide también
+`inv_producto_crear` de 9 argumentos · registro: `ultimo_ledger_prod` 224, 227 a este PR, 228 reservada para menores ·
+batería de staging en 2 bloques de < 100 KB y P2 ×3.
+
+Formato de `PASE-224`. Vía: **merge → Branching** (nada a mano en prod; sin Edge, sin secretos, sin cron; nada bajo
+`supabase/functions/`). Origen: ítem 42 de PROMPT-CONTINUACION (B1 de G-019; P0 punto 7) y SPEC-flujo-compras-stock
+(§2.7 I14/I17, §3.3, §4.1 fila «Ítem 42»). Rama `claude/42-catalogo-editar-fusionar`. Responsables: ejecución = sesión
+coordinadora del día · control = el dueño (firma por chat sobre el SHA de cabeza del PR, Gate verde, batería + mutaciones +
+contrato + P2 en staging por la sesión de CC del dueño —regla 14, §8—, verificador independiente —esquema, plata y permisos—).
+
+**Numeración:** 225 y 226 las toman PRs abiertos (ítem 40 y otro); 223 reservada/no se usa: **227**. Branching rechaza una
+versión menor que la última aplicada: si la 227 entra a prod ANTES que la 225/226, esas se renumeran en su propio PR
+(ESTADO, «Numeración», regla 3). **La 227 necesita la 224 y la 222** (guarda).
+
+## 1. Qué pasa y qué no
+
+**Pasa:**
+- `inv_productos.inventariable boolean not null default true` (todo sigue «se cuenta»; nadie la lee todavía: el conteo, PR 14).
+- `inv_producto_edicion` (bitácora; solo inserta; RLS de lectura como `inv_producto_reasignacion`; sin grant de escritura) e
+  `inv_producto_editar(id, nombre, area, categoria, inventariable, nota)`: **owner y contador**; null = no cambia; nombre
+  único por local (sin mayúsculas); deja antes/después de lo que cambió. **No** cambia unidad ni cuenta del P&L.
+- `_inv_freno_baja_articulo(id)` → texto o null: **el gancho de I17**. Hoy `select null`. Sin grant.
+- `inv_producto_reasignar` **reemplazada** (guarda md5 `35ffa74a…`, el cuerpo que deja la 228): el MISMO cuerpo + `v_freno`, la llamada al
+  gancho (después del «ya se pasó»), `'freno'` en la vista y `raise 22023 «No se puede fusionar …»` al aplicar si hay
+  motivo. Con el gancho en null es idéntica (contrato: la batería de la 224, 88/88, corre igual con la 227 encima; prueba
+  estática `invCompras.contrato227.test.ts` compara el cuerpo contra el de la 224 sacando solo esas líneas). **Fusionar = esta
+  función**: no hay `inv_producto_fusionar`.
+- `inv_lote` (bitácora; solo inserta; lo único que cambia es «deshecho» una vez, con el resultado; `op` único; RLS de
+  lectura owner/contador y manager su local; sin grant de escritura).
+- `inv_lote_aceptar(local, items, op)`: rol y local como `inv_linea_resolver` (owner, contador, manager de su local). Por
+  línea replica el resolver de la 208 (guarda md5 `1f473047…`): misma llave, mismo candado `inv-regla:` (todas las llaves
+  primero, ordenadas), mismas validaciones (líneas del proveedor con esa llave en el local —UNA lectura para todo el lote—,
+  producto activo del local, factor 0 < f ≤ 100 000, cuenta activa), «ya_estaba» si es igual, la vigente anterior queda
+  reemplazada en cualquiera de las dos tablas, nace la nueva. «nuevo» llama a `inv_producto_crear` (la de 6 argumentos,
+  md5 `7ccee39e…`); si el nombre es de un artículo que creó un lote **deshecho** y coincide unidad, área, categoría y cuenta,
+  lo reactiva en vez de chocar. Guarda la regla anterior y la foto de sus compras (`id, estado, motivo_estado, estado_por,
+  estado_en`). **Una** `inv_compras_sincronizar` al final. Todo o nada. `op` repetido → «ya_estaba» con el mismo resultado
+  (otra persona u otro local con el mismo op → 22023).
+- `inv_lote_deshacer(id, nota)`: owner y contador cualquier lote de su local; **manager solo los suyos**. Candados (orden de la 228): llaves →
+  `inv-sync:` → `FOR UPDATE` de los artículos creados y de las reglas anteriores, por id. Por línea: si la regla del lote **ya no está vigente** (se cambió
+  después) → no se toca («cambio_despues»); si la anterior apunta a un artículo **inactivo** → no se toca
+  («articulo_inactivo», I14); si no: la del lote sale y sus compras quedan «reemplazado · lote_deshecho», la anterior vuelve
+  (misma fila) y sus compras vuelven a su foto (mismas filas; si no vuelven todas, se para sin tocar nada). Sincroniza una
+  vez. Los artículos creados/reactivados por el lote quedan inactivos si nada vigente los usa y el gancho no frena; si no,
+  quedan activos y lo dice.
+
+**No pasa:** `inv_linea_resolver`, `inv_compras_sincronizar`, `inv_producto_crear`, `inv_producto_activo`,
+`inv_producto_reasignacion_deshacer`, la guarda ×3, `inv_costos`, `inv_cola`, foto, `fe_*`, Caja (**ninguna función escribe
+`cash_movements`**), P&L, Edge, sagrados. Ninguna fila de `inv_movimientos` se inserta ni se borra desde la 227 (las compras
+nuevas las hace el sincronizador; acá solo cambia el estado).
+
+**Lo que ve el personal:** ver la guía `docs/sop-app/INVENTARIO.md` («Inventario · editar, fusionar y lote»).
+
+## 2. Huellas (SHA de la rama: la cabeza del PR al firmar)
+- `sha256` `supabase/migrations/227_inv_catalogo_editar_lote.sql` = ver el cuerpo del PR (se recalcula en cada ronda)
+- md5 sin espacios de los cuerpos (ronda 2, sobre la 228; `--medir` los devuelve en `md5_227`): `inv_producto_reasignar`
+  `c0466c77…` · `inv_lote_aceptar` `7dabd952…` · `inv_lote_deshacer` `31f7e0c3…` · `inv_producto_editar` `16b088ea…` · gancho `28912d45…`
+- Guarda R13 (vivas): `inv_producto_reasignar` `35ffa74ae1e20e8d415d2586e39fe8c1` (el que deja la 228; en prod HOY sigue el de la 224, `c7451ede…`, hasta que entre la 228) · `inv_linea_resolver`
+  `1f4730478c63670d7fa1d198bd76d255` (208) · `inv_compras_sincronizar` `529f1a3083fe8b1e85f24e8eb576bb4b` (218) ·
+  `inv_producto_crear(6)` `7ccee39ebe3bf25e84ee75a9ce52d8d8` y `inv_producto_crear(9)` `86053293231e9e7440d7ebf311ed4565`
+  (222). Las otras cuatro iguales en local y en prod (§3).
+
+## 3. Lecturas previas en PROD (solo SELECT; las corre la sesión coordinadora con turno de prod, NO esta)
+**Ya leídas por el verificador independiente (5-dic, prod `yiczgdti…`, solo lectura):** `inv_producto_reasignar` `c7451ede…`
+(la de la 224: con la 228 en prod tiene que dar `35ffa74a…`) · `inv_linea_resolver` `1f473047…` · `inv_compras_sincronizar`
+`529f1a30…` · `inv_producto_crear(6)` `7ccee39e…` · `inv_producto_crear(9)` `86053293231e…`. Repetir la consulta el día del pase
+(DESPUÉS de que entre la 228):
+```sql
+begin read only;
+select jsonb_build_object(
+  'ledger', (select max(version) from supabase_migrations.schema_migrations),
+  'md5_reasignar', (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure),
+  'md5_resolver', (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where proname = 'inv_linea_resolver'),
+  'md5_sync', (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_compras_sincronizar(text)'::regprocedure),
+  'md5_crear6', (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_producto_crear(text,text,text,text,text,text)'::regprocedure),
+  'md5_crear9', (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_producto_crear(text,text,text,text,text,text,text,numeric,text)'::regprocedure),
+  'objetos_227', (select count(*) from pg_proc where proname in ('inv_lote_aceptar', 'inv_lote_deshacer', 'inv_producto_editar', '_inv_freno_baja_articulo')),
+  'reglas_vigentes_a_inactivos', (select count(*) from public.inv_linea_producto r join public.inv_productos p on p.id = r.producto_id where r.vigente and not p.activo)
+)::text;
+rollback;
+```
+Esperado: los 5 md5 de §2 (reasignar = `35ffa74a…`, el de la 228), `objetos_227` 0. Si alguno difiere, la migración frena sola (guarda) y se rehace el paquete.
+
+## 4. Pruebas (local, Postgres 16; ROLLBACK)
+- **Ronda 2 sobre la 228 (5-dic, cabeza nueva):** base local `HASTA=224` + la 228. Batería **77/77** entera; bloques
+  **57 + 21** (2 bloques, staging con la 228) y **19 + 21 + 19 + 13 + 9** (5 bloques, `--con228`: staging SIN la 228, se aplica
+  adentro de la transacción descartada) · **49/49 mutaciones** en los dos modos · las 16 del verificador que corren en una
+  sesión, con su script, **16/16 muerden** · **contrato 224: 88/88** (224 + 228 + 227) · **batería de la 228: 30/30 con la
+  227 encima** (`--contrato228`: la 227 se aplica después de la 228 y se deshace antes de los casos 90+ de la 228) ·
+  **carrera** `227_carrera.py` (T3 retiene inv-sync; la otra función entra primero a la cola): **S1** lote ↔ fusión, **S2**
+  deshacer ↔ fusión, **S3** lote ↔ revertir de la 217, **S4** deshacer ↔ pasar de la 217: sin deadlock; mutaciones
+  `lote_orden_invertido` → S1 y S3 con deadlock (40P01) y `deshacer_orden_invertido` → S2 y S4 con deadlock · **P2**
+  medianas: vista 12 ms · editar 1 ms · lote20 1 392 ms (×1,64) · deshacer20 1 191 ms (×1,40).
+- **Ronda 2 (primera versión, sobre la 224; reemplazada por la de arriba en el orden de candados):** batería **77/77** entera y **57/57 + 21/21** en los dos bloques de staging (corridos local, con y sin el
+  formato de la API: terminan en `227-RESULTADO`) · **49/49 mutaciones** muerden, enteras y por bloques (las 32 de la
+  ronda 1, las 16 del verificador que corren en una sesión y `sin_guarda_crear9`) · **carrera** `227_carrera.py b224`:
+  **S1** lote ↔ fusión y **S2** deshacer ↔ fusión sin deadlock; mutaciones `lote_sin_lock_destinos` → S1 deadlock y
+  `deshacer_sin_lock_productos` (la 17.ª del verificador, con el texto de la ronda 2) → S2 deadlock · **contrato 224: 88/88**
+  · **P2** medianas: vista 13 ms · editar 1 ms · lote20 1 393 ms (×1,66) · deshacer20 1 197 ms (×1,43).
+  Casos nuevos: l5b factor (0, > 100 000, también en «nuevo») · l6b línea solo en otro local · l5c mismo nombre nuevo con
+  otra unidad · l17b el autor ya no es de ese local · l25b reactivar con otra cuenta choca · l25c lote deshecho no vuelve a
+  vigente · l29 el **owner deshace el lote de un manager** (regla: owner y contador, cualquier lote de su local) · l30 no
+  devuelve una compra si su línea ya cuenta por otra · l31 candado `inv-regla:` de cada llave · 97 guarda de crear(9).
+- **Ronda 1:**
+- **Batería** `python3 scripts/sql/227_pruebas.py --psql … --local` (base `HASTA=224` + preludios 207/211): **68/68**.
+  E (editar): owner renombra y queda en la bitácora · contador recategoriza (solo lo que cambió) · manager, cajero y anon no
+  · nombre de otro del local (mayúsculas) no; de otro local sí · sin cambios no deja fila · área, nombre y nota inválidos ·
+  no toca unidad, cuenta, reglas ni compras · bitácora sin grant, no se edita ni se borra · RLS por rol.
+  L (lote): cajero, manager de otro local y anon no · **atómico** (la última línea mala → no queda nada, ni el artículo
+  nuevo) · misma línea dos veces · línea sin factura · vacío · manager de su local acepta 6 (producto, nuevo, cuenta, y tres
+  con regla anterior: producto→producto, producto→producto, cuenta→producto) · reglas y compras · foto de compras (con la
+  confirmada a mano) · mismo op = «ya_estaba» sin duplicar · op de otra persona no · «sin_cambios» · RLS y grants · bitácora
+  inmutable · **deshacer**: otro manager del local no, manager de otro local no; el autor deshace: 5 deshechas y **1 tocada
+  después (no la pisa)** · reglas EXACTAS (mismas filas) · compras EXACTAS (estado, motivo, quién, cuándo) y la factura que
+  llegó entre medio cuenta · las del lote «lote_deshecho» · artículo creado inactivo y **ninguna regla vigente a un inactivo**
+  · deshacer dos veces · re-aceptar reactiva el mismo artículo · nombre de un inactivo ajeno choca · artículo reactivado con
+  otra asociación queda activo · anterior a un inactivo → «articulo_inactivo».
+  F (fusionar): vista con «freno» null · **otra unidad → rechazo** · **el manager no fusiona** ni ve la vista · gancho lleno
+  → la vista lo dice y aplicar frena sin tocar nada · mira el origen, no el destino · gancho en null fusiona y se deshace
+  exacto con la 224 · sin grant para anon · ninguna función de la 227 escribe `cash_movements` · security definer + search_path.
+  90–96: dos veces frena · vuelta atrás (reasignar = md5 224, sin funciones, **bitácoras y columna quedan**) · reaplicar ·
+  guarda md5 de reasignar y del resolver · vuelta atrás dos veces · vuelta atrás frena si reasignar ya no es la de la 227.
+- **Mutaciones: 32/32 muerden** (`--mutar todas`; `--lista` dice qué cae con cada una).
+- **Contrato de igualdad:** `--contrato` (base `HASTA=222`): la batería de la 224 con la 224 + 227 → **88/88**.
+- **P2** (`--medir --local`, semilla ×3 de la 224: 3 600 FE, 16 140 líneas, 631 reglas; lote de 20 líneas que YA tienen
+  regla, 1 743 compras que se mueven = peor caso), dos corridas de 5 rondas: medianas vista 16–23 ms · editar 1 ms · **lote20
+  1 766–2 039 ms** (×1,50–2,06 de UNA línea con `inv_linea_resolver`; hoy esas 20 son 20 llamadas en fila, ~×20) · **deshacer20
+  1 363–1 468 ms** (×1,16–1,48). Metas: < 8 s; lote ≤ ×3 y deshacer ≤ ×2 de `resolver_regla`. **Falta en staging** (§8).
+- **Staging: NO corrido** por esta sesión (pedido: no tocar staging). Prompt en §8.
+- **NO PROBADO:** pantalla en teléfono real y por rol con usuarios reales; carrera lote ↔ resolver suelto (los dos toman
+  la misma llave primero; no hay escenario) y lote ↔ reactivación de un artículo de un lote deshecho (fila tomada a mitad).
+
+## 5. Humo antes y después (prod, solo lectura; la MISMA consulta)
+La de §3, antes y después. **Después:** ledger con **una fila 227** `inv_catalogo_editar_lote` · `md5_reasignar` =
+`c0466c77…` · `objetos_227` 4 · `reglas_vigentes_a_inactivos` igual que antes · y:
+```sql
+begin read only;
+select jsonb_build_object(
+  'lotes', (select count(*) from public.inv_lote), 'ediciones', (select count(*) from public.inv_producto_edicion),   -- 0, 0
+  'no_inventariables', (select count(*) from public.inv_productos where not inventariable),                            -- 0
+  'anon_ejecuta', (select count(*) from pg_proc where proname in ('inv_lote_aceptar', 'inv_lote_deshacer', 'inv_producto_editar', '_inv_freno_baja_articulo')
+                   and has_function_privilege('anon', oid, 'EXECUTE')),                                                  -- 0
+  'auth_escribe', has_table_privilege('authenticated', 'public.inv_lote', 'INSERT')
+                  or has_table_privilege('authenticated', 'public.inv_producto_edicion', 'INSERT'),                    -- false
+  'freno_hoy', (select count(*) from public.inv_productos p where public._inv_freno_baja_articulo(p.id) is not null)    -- 0
+)::text;
+rollback;
+```
+
+## 6. Criterios de parada
+Cualquier diferencia en §5 · Branching falla · la migración aborta por una guarda (no tocó nada: se investiga, no se fuerza)
+· «Productos» o «Por factura» no cargan.
+
+## 7. Vuelta atrás
+`scripts/sql/227_rollback.sql` (una transacción; frena si `inv_producto_reasignar` ya no es la de la 227) **y en el mismo
+momento** un PR que saca el `.sql` de `main` (si la 227 ya está en el ledger, el `.sql` no se borra: regla 10). Deja
+`inv_producto_reasignar` como la deja la 228 (md5 `35ffa74a…`) y saca las 4 funciones. **No borra** `inv_lote`,
+`inv_producto_edicion` ni `inventariable` (decisiones de personas, §3.3 regla 2): sin funciones nadie las escribe. **No
+deshace** lotes ni ediciones: antes, `inv_lote_deshacer(id, nota)` si hace falta. La pantalla, sin la 227, vuelve sola a
+aceptar en fila (`PGRST202` → camino viejo) y «Editar artículo…» falla con su mensaje: revertir también el front.
+
+## 8. Prompt para la sesión de CC del dueño (staging; Management API, ref fijo)
+Tamaños por llamada (< 100 KB c/u): con la 228 ya en staging, 2 bloques (≈ 85 y 78 KB) y P2 ≈ 52 KB; SIN la 228 en staging
+(`--con228`, la aplica adentro de la misma transacción descartada), 5 bloques (≈ 88, 91, 95, 86 y 98 KB) y P2 ≈ 75 KB. La
+migración va UNA vez por llamada (como texto en una tabla temporal; las huellas md5 de los cuerpos no cambian).
+```
+TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/42-catalogo-editar-fusionar, cabeza <SHA del PR>.
+Objetivo: batería, 49 mutaciones y P2 ×3 (C25/R39) de la mig 227 en STAGING, sin dejar nada: cada llamada termina en un ERROR a
+propósito con el resultado en JSON (la transacción nunca llega a commit). De a UNA llamada por vez.
+0. Leé el ref en pantalla. Solo lectura: select max(version) from supabase_migrations.schema_migrations;
+   select to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)');  → null
+   md5 sin espacios: inv_producto_reasignar → 35ffa74a… si la 228 ya está en staging (usá los comandos SIN --con228) o
+   c7451ede… si todavía no (usá los comandos CON --con228) · inv_linea_resolver → 1f473047… · inv_compras_sincronizar → 529f1a30…
+   · inv_producto_crear(6) → 7ccee39e… · inv_producto_crear(9) → 86053293231e…
+1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres); [--con228] según el paso 0:
+   python3 scripts/sql/227_pruebas.py --staging [--con228]                → un «bloque N: {"ok": …, "fallan": []}» por bloque, sin fallas
+   python3 scripts/sql/227_pruebas.py --staging [--con228] --mutar todas  → 49 líneas «✓», ninguna «✗»
+   python3 scripts/sql/227_pruebas.py --staging-medir [--con228]          → P2 con la semilla ×3 de prod DENTRO de la transacción
+                                     (3 600 FE, 16 140 líneas, 631 reglas; lote de 20 con 1 743 compras): 4 líneas «✓» (vista < 500 ms;
+                                     editar < 200 ms; lote20 < 8 s y ≤ ×3, deshacer20 < 8 s y ≤ ×2 de resolver_regla);
+                                     md5_227: reasignar c0466c77…, lote_aceptar 7dabd952…, lote_deshacer 31f7e0c3…
+   Corré --staging-medir TRES veces (P2 ×3) y traé las tres salidas; si alguna da «✗» por la proporción, decilo (la primera en
+   frío suele dar más).
+   Los contratos (--contrato, --contrato228) y la carrera (227_carrera.py) son SOLO locales: no los corras en staging.
+2. Repetí el 0 (to_regprocedure → null) y: select count(*) from auth.users where id::text like '00000000-0000-4000-8227-%';  → 0
+Guardrails: no apliques la 227 (ni la 228) en staging ni toques prod. Si algo pide confirmar un drop/delete/truncate, NO reescribas el
+SQL para esquivarlo (regla 14): pará y avisá. Si sale «✗» o fallan casos, no reintentes: traé la salida tal cual.
+Entrega: las salidas, hora CR y SHA.
+```
+
+## 9. Decisiones
+Ver la descripción del PR (spec, D-42-x y «DECISIÓN DEL DUEÑO»).
+
+## 10. Firma y bitácora
+| Fecha y hora (-06:00) | Quién | Qué |
+|---|---|---|
+| — | — | Sin firma todavía |

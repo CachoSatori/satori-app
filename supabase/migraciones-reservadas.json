@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama) y en la tabla de ESTADO.md. El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
-  "ultimo_ledger_prod": 221,
+  "ultimo_ledger_prod": 224,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -788,6 +788,12 @@
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
+    },
+    "227": {
+      "nombre": "inv_catalogo_editar_lote",
+      "bloque": "operacion2",
+      "rama": "claude/42-catalogo-editar-fusionar",
+      "destino": "Ítem 42 (B1 de G-019; SPEC-flujo-compras-stock §2.7 I14/I17, §4.1): editar artículo (nombre, área, categoría, inventariable) con bitácora; fusionar = inv_producto_reasignar con el gancho de I17 (_inv_freno_baja_articulo, hoy null); aceptar en lote las sugerencias de Por factura en una transacción con un deshacer exacto que no pisa lo cambiado después. 225 y 226 tomadas por PRs abiertos y 223 no se usa: 227. Reservada al PR #461 (en borrador, SIN FIRMA); depende de la 228 (#462): se mergea después."
     },
     "228": {
       "nombre": "inv_menores_224_aviso_asociar",

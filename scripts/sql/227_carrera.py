@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""
+Carrera de la mig 227 (ítem 42) con sesiones de verdad: el lote y su deshacer contra la fusión (inv_producto_reasignar de la
+228) y contra la 217 (pasar lo anterior a gasto y revertirlo). SOLO LOCAL: necesita tres conexiones a la vez y datos
+confirmados (la Management API de staging da una consulta por llamada).
+
+  PGHOST=… PGPORT=… PGUSER=… python3 scripts/sql/227_carrera.py <base-plantilla> [--mutar X | --mutar todas]
+
+<base-plantilla>: Postgres 16 local CON la 224 y la 228 (#462) y SIN la 227 (`HASTA=224 … local_armar_base.sh <base>` + la
+228). Cada escenario copia la plantilla a `<plantilla>_c227` (createdb -T), aplica la 227 (rota con --mutar) y datos
+ficticios confirmados, y la tira al final. Nunca staging ni prod.
+
+Orden común (228, alineado con la 217): llave «inv-regla:» → «inv-sync:<local>» → filas de artículos. En cada escenario T3
+retiene inv-sync; B (la otra función) entra primero a la cola y A (el lote o su deshacer) después; T3 suelta. Con el orden
+común A espera inv-sync SIN tener filas y no hay deadlock. Con el orden invertido (filas antes de inv-sync), A tiene la fila
+que B va a escribir y B tiene inv-sync que A espera → deadlock (40P01). Cada sesión: begin … rollback.
+  S1 lote [X → D, Y → O] contra la fusión O → D.
+  S2 deshacer de un lote que creó N contra la fusión X → N.
+  S3 lote hacia Q contra el REVERTIR de un pase de la 217 que dejó Q inactivo (la 217 reactiva Q con inv-sync tomado; al
+     soltar, Q vuelve a inactivo y el lote frena con «Elegí un producto activo»: lo esperado, no un deadlock).
+  S4 deshacer de un lote que creó N (línea del emisor E2) contra el PASAR lo anterior de la 217 de E2 (desactiva N).
+"""
+from __future__ import annotations
+import os, subprocess, sys, time
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[2]
+MIG = (RAIZ / 'supabase/migrations/227_inv_catalogo_editar_lote.sql').read_text()
+OWNER = '00000000-0000-4000-8227-0000000000c9'
+LOC = 'prueba-227c'
+O = '00000000-0000-4000-8227-0000000000a1'   # id menor
+D = '00000000-0000-4000-8227-0000000000a2'
+XA = '00000000-0000-4000-8227-0000000000a3'
+JWT = f"select set_config('request.jwt.claims', '{{\"sub\":\"{OWNER}\",\"role\":\"authenticated\"}}', false);"
+
+MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
+    # el lote con el orden invertido (filas de los destinos ANTES de inv-sync) → deadlock con la fusión y con la 217
+    'lote_orden_invertido': ([("  perform pg_advisory_xact_lock(hashtextextended('inv-sync:' || p_local, 208));\n  perform 1 from public.inv_productos x\n   where x.id in (select (e ->> 'producto_id')::uuid from jsonb_array_elements(p_items) e where e ->> 'destino' = 'producto')\n   order by x.id for share;\n",
+                               "  perform 1 from public.inv_productos x\n   where x.id in (select (e ->> 'producto_id')::uuid from jsonb_array_elements(p_items) e where e ->> 'destino' = 'producto')\n   order by x.id for share;\n  perform pg_advisory_xact_lock(hashtextextended('inv-sync:' || p_local, 208));\n")],
+                             {'S1', 'S3'}),
+    # el deshacer con el orden invertido (el de la ronda 1: filas ANTES de inv-sync) → deadlock con la fusión y con la 217
+    'deshacer_orden_invertido': ([("  perform pg_advisory_xact_lock(hashtextextended('inv-sync:' || g.location_id, 208));\n  -- los artículos que el lote creó",
+                                   "  -- los artículos que el lote creó"),
+                                  ("   order by p.id for update;\n  select * into g from public.inv_lote x where x.id = p_id for update;",
+                                   "   order by p.id for update;\n  perform pg_advisory_xact_lock(hashtextextended('inv-sync:' || g.location_id, 208));\n  select * into g from public.inv_lote x where x.id = p_id for update;")],
+                                 {'S2', 'S4'}),
+}
+
+E1 = '310100022791'   # emisor de la regla vieja de O
+E2 = '310100022792'   # emisor de las líneas del lote
+E3 = '310100022793'   # emisor de gasto de la 217 (S3: su regla va a Q)
+Q = '00000000-0000-4000-8227-0000000000a4'
+
+DATOS = f"""
+insert into public.locations (id, name, is_active) values ('{LOC}', 'Local de prueba 227c', false) on conflict (id) do nothing;
+insert into auth.users (id, raw_user_meta_data) values ('{OWNER}', '{{"full_name":"Ficticio 227c"}}');
+update public.profiles set role = 'owner', is_active = true where id = '{OWNER}';
+update public.fe_ajustes set corte_historico = now() - interval '60 days';
+insert into public.inv_productos (id, location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol) values
+  ('{O}', '{LOC}', 'Artículo de prueba 227c O', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
+  ('{D}', '{LOC}', 'Artículo de prueba 227c D', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
+  ('{XA}', '{LOC}', 'Artículo de prueba 227c X', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner'),
+  ('{Q}', '{LOC}', 'Artículo de prueba 227c Q', 'ud', 'cocina', 'alimentos', 'alimentos', '{OWNER}', 'owner');
+do $d$
+declare i uuid; n int := 0; c text;
+begin
+  foreach c in array array['OLD', 'X', 'Y', 'N', 'GQ'] loop
+    n := n + 1;
+    insert into public.fe_comprobantes (location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, emisor_nombre,
+      moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante, xml_path, xml_sha256, estado_parseo, fuente, recibido_en)
+    values ('{LOC}', '506051226310100022790' || lpad(n::text, 20, '0') || '100000227', 'factura', '4.4', lpad(n::text, 20, '0'),
+      now() - interval '2 days', case c when 'OLD' then '{E1}' when 'GQ' then '{E3}' else '{E2}' end, 'Proveedor de prueba 227c', 'CRC', 1,
+      100, 0, 100, 'c227/' || n || '.xml', md5('c227' || n) || md5('c227b' || n), 'ok', 'prueba-227c', now() - interval '2 days')
+    returning id into i;
+    insert into public.fe_lineas (comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, unidad_comercial,
+      precio_unitario, monto_total, subtotal, impuesto_neto, total_linea)
+    values (i, 1, '2300000000000', c, 'Renglón de prueba 227c', 1, 'Unid', null, 100, 100, 100, 0, 100);
+  end loop;
+end $d$;
+insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad, producto_id, factor, creado_por, creado_rol)
+values ('{LOC}', '{E1}', public._inv_llave('OLD', '2300000000000', 'x', 'unid'), 'OLD', '2300000000000', null, 'unid', '{O}', 1, '{OWNER}', 'owner'),
+       ('{LOC}', '{E3}', public._inv_llave('GQ', '2300000000000', 'x', 'unid'), 'GQ', '2300000000000', null, 'unid', '{Q}', 1, '{OWNER}', 'owner');
+"""
+
+
+def item(cod: str, destino: str, prod: str | None = None, nuevo: str | None = None) -> str:
+    base = (f'"linea":1,"proveedor":"{E2}","codigo":"{cod}","cabys":"2300000000000","detalle":"Renglón de prueba 227c",'
+            f'"unidad":"Unid","destino":"{destino}","factor":1')
+    if prod:
+        base += f',"producto_id":"{prod}"'
+    if nuevo:
+        base += f',"nuevo":{{"nombre":"{nuevo}","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}}'
+    return '{' + base + '}'
+
+
+def psql(base: str, sql: str) -> subprocess.CompletedProcess:
+    return subprocess.run(['psql', '-X', '-q', '-At', '-d', base, '-v', 'ON_ERROR_STOP=1'], input=sql, text=True, capture_output=True)
+
+
+def sesion(base: str) -> subprocess.Popen:
+    return subprocess.Popen(['psql', '-X', '-q', '-At', '-d', base], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+
+
+def unico(base: str, sql: str) -> str:
+    r = psql(base, f'begin;\n{JWT}\n{sql}\ncommit;\n')
+    out = [x for x in r.stdout.strip().splitlines() if x and not x.startswith('{"sub"')]
+    if r.returncode or not out:
+        sys.exit(f'preparación: {sql[:120]}…\n{r.stdout}{r.stderr}')
+    return out[-1]
+
+
+# escenario → (preparación confirmada → (sql de B, sql de A), qué tiene que decir A, qué tiene que decir B)
+def preparar(base: str, esc: str) -> tuple[str, str, str, str]:
+    if esc == 'S1':
+        return (f"select public.inv_producto_reasignar('{O}', '{D}', true, 'prueba 227c', null) ->> 'resultado';",
+                f"select public.inv_lote_aceptar('{LOC}', '[{item('X', 'producto', D)},{item('Y', 'producto', O)}]'::jsonb, gen_random_uuid()) ->> 'resultado';",
+                'aceptado', 'reasignado')
+    if esc in ('S2', 'S4'):
+        lote = unico(base, f"select public.inv_lote_aceptar('{LOC}', '[{item('N', 'nuevo', nuevo='Nuevo de prueba 227c')}]'::jsonb, gen_random_uuid()) ->> 'id';")
+        n = psql(base, "select id from public.inv_productos where nombre = 'Nuevo de prueba 227c';").stdout.strip()
+        a = f"select public.inv_lote_deshacer('{lote}', 'prueba 227c') ->> 'resultado';"
+        if esc == 'S2':
+            return (f"select public.inv_producto_reasignar('{XA}', '{n}', true, 'prueba 227c', null) ->> 'resultado';", a, 'deshecho', 'reasignado')
+        dec = unico(base, f"select public.fe_emisor_gasto_confirmar('{LOC}', '{E2}', 'servicios', 'prueba 227c') ->> 'id';")
+        return (f"select public.fe_emisor_gasto_pasar_anterior('{dec}', true) ->> 'resultado';", a, 'deshecho', 'pasado')
+    # S3: la 217 pasó lo anterior de E3 (Q quedó inactivo); B lo revierte mientras A manda un lote hacia Q
+    dec = unico(base, f"select public.fe_emisor_gasto_confirmar('{LOC}', '{E3}', 'servicios', 'prueba 227c') ->> 'id';")
+    pase = unico(base, f"select public.fe_emisor_gasto_pasar_anterior('{dec}', true) ->> 'pase';")
+    return (f"select public.fe_emisor_gasto_pase_deshacer('{pase}', 'prueba 227c') ->> 'resultado';",
+            f"select public.inv_lote_aceptar('{LOC}', '[{item('X', 'producto', Q)}]'::jsonb, gen_random_uuid()) ->> 'resultado';",
+            'producto activo', 'deshecho')
+
+
+ESCENARIOS = ('S1', 'S2', 'S3', 'S4')
+
+
+def correr(plantilla: str, mutar: str | None) -> dict[str, tuple[bool, str]]:
+    mig = MIG
+    if mutar:
+        for viejo, nuevo in MUTACIONES[mutar][0]:
+            assert mig.count(viejo) == 1, (mutar, mig.count(viejo), viejo[:80])
+            mig = mig.replace(viejo, nuevo)
+    base = f'{plantilla}_c227'
+    res: dict[str, tuple[bool, str]] = {}
+    for esc in ESCENARIOS:
+        subprocess.run(['dropdb', '--if-exists', base], capture_output=True)
+        r = subprocess.run(['createdb', '-T', plantilla, base], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(r.stderr)
+        r = psql(base, 'begin;\n' + mig + '\n' + DATOS + '\ncommit;\n')
+        if r.returncode:
+            sys.exit(f'{esc}: no se armó la base:\n{r.stderr[-1500:]}')
+        sql_b, sql_a, espera_a, espera_b = preparar(base, esc)
+        t3 = sesion(base)
+        t3.stdin.write(f"begin;\nselect pg_advisory_xact_lock(hashtextextended('inv-sync:{LOC}', 208));\nselect pg_sleep(2);\nrollback;\n")
+        t3.stdin.close()
+        time.sleep(0.3)
+        b = sesion(base)
+        b.stdin.write(f"begin;\n{JWT}\n{sql_b}\nrollback;\n")
+        b.stdin.close()
+        time.sleep(0.5)
+        a = sesion(base)
+        a.stdin.write(f"begin;\n{JWT}\n{sql_a}\nrollback;\n")
+        a.stdin.close()
+        t3.wait(timeout=60)
+        oa = a.communicate(timeout=60)[0]
+        ob = b.communicate(timeout=60)[0]
+        dead = 'deadlock detected' in oa or 'deadlock detected' in ob
+        bien = not dead and espera_a in oa and espera_b in ob
+        res[esc] = (bien, ('A: ' + oa.replace(JWT, '').strip() + ' | B: ' + ob.strip()).replace('\n', ' ')[:500])
+        subprocess.run(['dropdb', '--if-exists', base], capture_output=True)
+    return res
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if not a or a[0].startswith('-'):
+        sys.exit(__doc__)
+    plantilla = a[0]
+    if any(x in os.environ.get('PGHOST', '') + plantilla for x in ('yiczgdti', 'hwiatgic', 'supabase')):
+        sys.exit('227_carrera: solo local')
+    mutar = a[a.index('--mutar') + 1] if '--mutar' in a else None
+    if mutar is None:
+        r = correr(plantilla, None)
+        for k, (ok, t) in r.items():
+            print(f"{'✓' if ok else '✗'} {k}: {t}")
+        sys.exit(0 if all(ok for ok, _ in r.values()) else 1)
+    malas = 0
+    for nombre in (list(MUTACIONES) if mutar == 'todas' else [mutar]):
+        r = correr(plantilla, nombre)
+        caen = {k for k, (ok, _) in r.items() if not ok}
+        faltan = MUTACIONES[nombre][1] - caen
+        print(f"{'✗' if faltan else '✓'} {nombre}: caen {sorted(caen)}" + (f' (NO cayeron {sorted(faltan)})' if faltan else ''))
+        for k in sorted(caen):
+            print(f'    {k}: {r[k][1][:300]}')
+        malas += bool(faltan)
+    sys.exit(1 if malas else 0)

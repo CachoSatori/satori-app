@@ -35,6 +35,8 @@ export interface VistaReasignar {
   contenidoDestino: Contenido | null
   /** los DOS tienen contenido y es distinto (o en otra base): la base pide confirmarlo con nota (D-291-4) */
   contenidoDistinto: boolean
+  /** mig 227 (I17): motivo por el que la base no deja fusionar (conteos o salidas vivas); null o ausente si nada frena */
+  freno?: string | null
 }
 
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))

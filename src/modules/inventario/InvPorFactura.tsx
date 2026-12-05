@@ -7,8 +7,11 @@
  *    ✏️ falta un dato. Tocar una línea resalta su renglón en la factura. En teléfono, dos pestañas: «Factura» · «Líneas».
  *  · La sugerencia sale en el cliente (`sugerirLinea`): mismo código con otra unidad → servicio a cuenta → CABYS → nombre
  *    → producto nuevo ya llenado; la conversión, desde `UnidadMedida` (nunca «1» por defecto).
- *  · «Aceptar las N sugeridas» manda EXACTAMENTE lo que está en pantalla, en fila, por las funciones de la 208; si una
- *    falla, se frena y lo dice. «Cambiar» permite otro producto, otro factor, producto nuevo o «es un gasto» (cuenta).
+ *  · «Aceptar las N sugeridas» manda EXACTAMENTE lo que está en pantalla. Mig 227 (ítem 42): en UNA transacción
+ *    (`inv_lote_aceptar`): entran todas o ninguna, y queda «Deshacer» (un toque) arriba de la lista hasta que se
+ *    deshace o se acepta otro lote; el deshacer vuelve exacto lo que nadie cambió después y lo cambiado después no lo
+ *    pisa (lo dice). Sin la 227 en la base, en fila por las funciones de la 208, como antes (sin deshacer).
+ *    «Cambiar» permite otro producto, otro factor, producto nuevo o «es un gasto» (cuenta).
  *  · Mig 211: una línea de SERVICIO (clasificador único: CABYS primero, unidad exacta) propone CUENTA con su porqué
  *    («por CABYS (servicio)», «por la unidad (Sp)», «cuenta del proveedor»); la división 63 va una por una (D5). Mandarla
  *    a un producto pide confirmar antes («Hacienda la clasifica como servicio…»). La línea de servicio de un proveedor de
@@ -22,7 +25,11 @@
  * Owner, contador y manager (su local): la base valida rol y local en cada llamada (42501).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { crearProducto, getFacturasPorAsociar, registrarAsociarIgual, reintentarAsociarIgual, resolverLinea, type DatosFacturas } from '../../shared/api/invCompras'
+import {
+  aceptarLote, crearProducto, deshacerLote, getFacturasPorAsociar, LOTE_NO_DISPONIBLE, registrarAsociarIgual, reintentarAsociarIgual, resolverLinea,
+  type DatosFacturas,
+} from '../../shared/api/invCompras'
+import { armarLote, nuevoOp, textoDeshacer, textoLote } from '../../shared/fe/catalogo'
 import {
   AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, guardaFactor, UNIDAD_TEXTO, UNIDADES,
   type CuentaPl, type GrupoCola, type ProductoCat, type Unidad,
@@ -80,6 +87,10 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
   const [error, setError] = useState<string | null>(null)
   const [abierta, setAbierta] = useState<string | null>(null)
   const [proveedor, setProveedor] = useState('')
+  // mig 227: el último lote aceptado en esta pantalla, con su «Deshacer» (un toque)
+  const [lote, setLote] = useState<{ id: string; hechas: number } | null>(null)
+  const [avisoLote, setAvisoLote] = useState<string | null>(null)
+  const [deshaciendo, setDeshaciendo] = useState(false)
   const firma = useMemo(() => JSON.stringify([grupos.map(g => [g.location_id, g.proveedor, g.llave]),
                                                historico.map(g => [g.location_id, g.proveedor, g.llave])]), [grupos, historico])
 
@@ -104,8 +115,29 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
   const lista = datos.facturas.filter(f => !proveedor || f.proveedor === proveedor)
   const actual = abierta ? datos.facturas.find(f => f.id === abierta) ?? null : null
 
+  async function deshacer() {
+    if (!lote) return
+    setDeshaciendo(true)
+    const r = await deshacerLote(lote.id)
+    setDeshaciendo(false)
+    if (!r.ok) { setAvisoLote(r.error); return }
+    setLote(null)
+    setAvisoLote(textoDeshacer(r.data))
+    onHecho()
+  }
+
   return (
     <div data-bloque="por-factura">
+      {(lote || avisoLote) && (
+        <div data-bloque="ultimo-lote" className="cd-prov-card" role="status" style={{ padding: '0.5rem 0.75rem', margin: '0.5rem 0', fontSize: '0.85rem' }}>
+          {avisoLote && <span>{avisoLote} </span>}
+          {lote && (
+            <button className="tips-btn-ghost" disabled={deshaciendo} onClick={() => void deshacer()}>
+              {deshaciendo ? 'Deshaciendo…' : `Deshacer el lote (${lote.hechas} línea${lote.hechas === 1 ? '' : 's'})`}
+            </button>
+          )}
+        </div>
+      )}
       <div className="vt-kpi-grid" style={{ margin: '0.5rem 0 1rem' }}>
         <div className={`vt-kpi${datos.facturas.length ? ' red' : ''}`}>
           <div className="vt-kpi-label">Facturas con líneas por asociar</div><div className="vt-kpi-val">{datos.facturas.length}</div>
@@ -119,7 +151,8 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
             const sig = lista.slice(i + 1).concat(lista.slice(0, Math.max(i, 0))).find(x => x.id !== actual.id)
             setAbierta(sig ? sig.id : null)
           }}
-          onHecho={onHecho} />
+          onHecho={onHecho}
+          onLote={(id, hechas, texto) => { setLote(id ? { id, hechas } : null); setAvisoLote(texto) }} />
       ) : (
         <>
           {provs.length > 1 && (
@@ -167,8 +200,10 @@ interface PropsVista {
   onVolver: () => void
   onSiguiente: () => void
   onHecho: () => void
+  /** mig 227: se aceptó un lote (id null: sin deshacer, p. ej. «sin cambios») */
+  onLote?: (id: string | null, hechas: number, texto: string) => void
 }
-function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver, onSiguiente, onHecho }: PropsVista) {
+function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver, onSiguiente, onHecho, onLote }: PropsVista) {
   const angosto = useAngosto()
   const [pestana, setPestana] = useState<'factura' | 'lineas'>('lineas')
   const [resaltada, setResaltada] = useState<number | null>(null)
@@ -221,6 +256,36 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     vistos.add(r.grupo)
     const it = itemDe(r)
     if (it && !grupoConAviso.has(r.grupo) && !motivoFueraDeLote(r, propuestaDe(r.grupo), id => prodPorId.get(id)?.unidad, guardaDe(r))) aAceptar.push(it)
+  }
+
+  // mig 227: el mismo op en un reintento sin señal (la base no duplica); se renueva después de una respuesta de la base
+  const opRef = useRef<string | null>(null)
+  async function aceptarTodas(items: ItemAceptar[]) {
+    const armado = armarLote(items)
+    if ('error' in armado) { setAviso(armado.error); return }
+    setOcupado(true); setAviso(null)
+    const op = opRef.current ?? nuevoOp()
+    opRef.current = op
+    const r = await aceptarLote(armado.local, armado.items, op)
+    if (!r.ok && r.error === LOTE_NO_DISPONIBLE) {
+      // la base todavía no tiene la 227: como antes (en fila, sin deshacer)
+      opRef.current = null
+      setOcupado(false)
+      await aceptar(items)
+      return
+    }
+    setOcupado(false)
+    if (!r.ok) {
+      // un error de la base (permiso, dato) no se reintenta con el mismo op; uno de red sí
+      if (!r.error.startsWith('No se pudo aceptar')) opRef.current = null
+      setAviso(r.error)
+      return
+    }
+    opRef.current = null
+    const texto = textoLote(r.data)
+    if (onLote) onLote(r.data.resultado === 'sin_cambios' ? null : r.data.id, r.data.hechas, texto)
+    else setAviso(texto)
+    if (r.data.hechas > 0) onHecho()
   }
 
   async function aceptar(items: ItemAceptar[], igual?: { linea: string; producto: string; aviso: NonNullable<GuardaLinea['aviso']> }) {
@@ -282,7 +347,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
         )}
       </div>
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-        <button className="tips-btn" disabled={ocupado || aAceptar.length === 0} onClick={() => void aceptar(aAceptar)}>
+        <button className="tips-btn" disabled={ocupado || aAceptar.length === 0} onClick={() => void aceptarTodas(aAceptar)}>
           {ocupado ? 'Guardando…' : `Aceptar las ${aAceptar.length} sugeridas`}
         </button>
         <button className="tips-btn-ghost" disabled={ocupado} onClick={onSiguiente}>Siguiente factura</button>

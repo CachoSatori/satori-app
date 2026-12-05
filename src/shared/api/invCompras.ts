@@ -13,6 +13,7 @@ import type { Asociacion, CompraProducto } from '../fe/productosAsociaciones'
 import { dateCR } from '../utils'
 import { parsearPendientes, type Pendientes } from '../fe/completarContenido'
 import { parsearReasignaciones, parsearVista, type Reasignacion, type VistaReasignar } from '../fe/reasignar'
+import { frenoDeVista, parsearDeshacer, parsearLote, type CambiosEdicion, type DatosEditables, type ItemLote, type ResultadoDeshacer, type ResultadoLote } from '../fe/catalogo'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -71,7 +72,7 @@ export const costoManual = (id: string, costo: number | null) =>
 /** Solo dice qué pasaría (no toca nada). */
 export const verReasignar = (origen: string, destino: string): Promise<Resultado<VistaReasignar>> =>
   rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: false, p_nota: null, p_confirmar_contenido: false },
-      'No se pudo calcular qué pasaría.', parsearVista)
+      'No se pudo calcular qué pasaría.', d => ({ ...parsearVista(d), freno: frenoDeVista(d) }))
 /** Pasa las asociaciones vigentes del origen al destino (mismo factor), lo desactiva y recalcula las compras.
  *  Con contenidos distintos (D-291-4) la base frena salvo `confirmarContenido` con nota de 3 a 500 caracteres. */
 export const reasignarProducto = (origen: string, destino: string, nota: string | null, confirmarContenido = false) =>
@@ -95,6 +96,45 @@ export async function getReasignaciones(productoId: string): Promise<Resultado<R
     return { ok: false, error }
   }
 }
+
+// ── Mig 227 (ítem 42): editar artículo, aceptar en lote con deshacer. La base valida rol y local (42501 / 22023). ──
+/** Owner y contador: nombre, área, categoría e inventariable (null = no cambia). Deja fila en la bitácora de ediciones. */
+export const editarProducto = (id: string, c: CambiosEdicion, nota: string | null) =>
+  rpc('inv_producto_editar', { p_id: id, p_nombre: c.nombre, p_area: c.area, p_categoria: c.categoria, p_inventariable: c.inventariable,
+                               p_nota: nota && nota.trim() ? nota.trim() : null },
+      'No se pudo guardar el artículo.', resultadoDe)
+/** Lo editable de un artículo, tal como está hoy (RLS de inv_productos). */
+export async function getEditable(id: string): Promise<Resultado<DatosEditables>> {
+  const error = 'No se pudo leer el artículo.'
+  try {
+    const { data, error: e } = await sb.from('inv_productos').select('nombre, area, categoria, inventariable').eq('id', id).maybeSingle()
+    if (e || !data) return { ok: false, error }
+    const d = data as Record<string, unknown>
+    return { ok: true, data: { nombre: String(d.nombre ?? ''), area: String(d.area ?? ''), categoria: String(d.categoria ?? ''),
+                               inventariable: d.inventariable !== false } }
+  } catch {
+    return { ok: false, error }
+  }
+}
+/** Texto cuando la base todavía no tiene la 227 (la pantalla vuelve a aceptar en fila, como antes, sin «Deshacer»). */
+export const LOTE_NO_DISPONIBLE = 'inv_lote_aceptar no está en esta base'
+/** «Aceptar las N sugeridas» en UNA transacción: o entran todas o ninguna. `op` igual en un reintento = no duplica. */
+export async function aceptarLote(local: string, items: readonly ItemLote[], op: string): Promise<Resultado<ResultadoLote>> {
+  const porDefecto = 'No se pudo aceptar: no se guardó nada. Probá de nuevo.'
+  try {
+    const { data, error } = await sb.rpc('inv_lote_aceptar', { p_local: local, p_items: items, p_op: op })
+    if (error) {
+      if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, error: LOTE_NO_DISPONIBLE }
+      return { ok: false, error: textoError(error, porDefecto) }
+    }
+    return { ok: true, data: parsearLote(data) }
+  } catch {
+    return { ok: false, error: porDefecto }
+  }
+}
+/** Un solo «Deshacer» del lote: vuelve exacto lo que no se cambió después; lo cambiado después no se pisa (la base lo dice). */
+export const deshacerLote = (id: string, nota: string | null = null): Promise<Resultado<ResultadoDeshacer>> =>
+  rpc('inv_lote_deshacer', { p_id: id, p_nota: nota && nota.trim() ? nota.trim() : null }, 'No se pudo deshacer el lote.', parsearDeshacer)
 
 // ── Mig 222 (contenido por unidad, pieza 4): «Completar contenido». La base valida rol, local y D6-bis (42501 / 22023). ──
 /** Artículos de conteo ACTIVOS sin contenido, con sus líneas de FE de 90 días (owner, contador; manager su local). */

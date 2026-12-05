@@ -10,6 +10,10 @@ import type { AvisoPrecio, Cola, CostoProducto } from '../../shared/fe/costos'
 
 const H = vi.hoisted(() => ({ cola: null as unknown, costos: [] as unknown[], avisos: [] as unknown[] }))
 const api = vi.hoisted(() => ({
+  // mig 227: sin la función en la base, «Aceptar las N» vuelve a ir en fila (lo que prueban estos casos)
+  aceptarLote: vi.fn(async () => ({ ok: false, error: 'inv_lote_aceptar no está en esta base' })),
+  deshacerLote: vi.fn(),
+  LOTE_NO_DISPONIBLE: 'inv_lote_aceptar no está en esta base',
   sincronizarCompras: vi.fn(async () => ({ ok: true, data: { resultado: 'ok' } })),
   getCola: vi.fn(async () => ({ ok: true, data: H.cola })),
   getCostos: vi.fn(async () => ({ ok: true, data: { hoy: '2026-11-30', productos: H.costos } })),

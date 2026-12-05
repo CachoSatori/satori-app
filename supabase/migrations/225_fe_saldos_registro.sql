@@ -49,6 +49,10 @@
 --      no se aplica. Además, lo que cambia el vínculo por fuera de Caja (reclasificar, foto del pago, cruce a mano,
 --      pagos agrupados) deja el crédito «a revisar» (`vinculo_cambio`): triggers que SOLO escriben `supplier_credits`.
 --      «Sigue valiendo» vuelve a armar el saldo antes de confirmar.
+--  14. Ronda 5 (V22/V20): al aplicar y al confirmar, el saldo nunca supera la diferencia real recalculada en ese momento
+--      (una ND posterior o un pago que baja la achican): si bajó, no se aplica y queda «a revisar» con el monto real a la
+--      vista; si subió, no se agranda solo. Una nota NUEVA que apunta a la factura (fe_referencias) o una decisión de
+--      nota sobre ella (fe_nota_decisiones) también la deja «a revisar».
 --  13. (H2) «Pasar a Caja» toma el candado de TODAS las notas de la factura ANTES de calcular. (H3) `approved_at`
 --      también deja el crédito a revisar. (H4) si el saldo ya se usó en Caja, el aviso dice qué hacer de verdad.
 -- NO toca: `fe_conciliacion`, `_fe_notas`, `fe_saldos_a_favor` (queda sin uso en la app; se puede
@@ -306,7 +310,8 @@ as $function$
    where s.fe_nota_id is not null and s.revisar_en is null and s.cerrado_motivo is distinct from 'revertir'
      and (s.fe_factura_id = any (coalesce(p_facturas, '{}')) or s.fe_notas && coalesce(p_notas, '{}')
           or s.fe_pago_movimiento_id = any (coalesce(p_movs, '{}'))
-          or exists (select 1 from public.fe_comprobantes f where f.id = s.fe_factura_id and f.clave = any (coalesce(p_claves, '{}'))));
+          or exists (select 1 from public.fe_comprobantes f where f.id = s.fe_factura_id
+                      and (f.clave = any (coalesce(p_claves, '{}')) or f.consecutivo = any (coalesce(p_claves, '{}')))));
 $function$;
 revoke all on function public._fe_saldo_marcar(uuid[], uuid[], uuid[], text[]) from public, anon, authenticated;
 create function public._fe_saldo_vinculo_cambio()
@@ -323,6 +328,10 @@ begin
   elsif tg_table_name = 'fe_pago_grupos' then           -- fe_pago_grupo_confirmar / _deshacer
     perform public._fe_saldo_marcar(array[coalesce(new.comprobante_id, old.comprobante_id), old.comprobante_id],
                                     null, array[coalesce(new.cash_movement_id, old.cash_movement_id), old.cash_movement_id], null);
+  elsif tg_table_name = 'fe_referencias' then           -- ronda 5: llega una nota (ND o NC) que apunta a la factura
+    perform public._fe_saldo_marcar(null, null, null, array[btrim(new.numero)]);
+  elsif tg_table_name = 'fe_nota_decisiones' then       -- ronda 5: una nota (p. ej. una ND) se une a mano a la factura
+    perform public._fe_saldo_marcar(array[new.factura_id], null, null, null);
   elsif tg_table_name = 'documents' then                -- la foto: unir, desunir, cambiar de clave o de estado (hasta un cajero)
     perform public._fe_saldo_marcar(null, null,
       array[case when tg_op <> 'INSERT' then old.linked_movement_id end, case when tg_op <> 'DELETE' then new.linked_movement_id end],
@@ -338,6 +347,10 @@ create trigger trg_fe_saldo_vinculo_cruce after insert or update on public.fe_cr
   for each row execute function public._fe_saldo_vinculo_cambio();
 create trigger trg_fe_saldo_vinculo_grupo after insert or update or delete on public.fe_pago_grupos
   for each row execute function public._fe_saldo_vinculo_cambio();
+create trigger trg_fe_saldo_vinculo_ref after insert on public.fe_referencias
+  for each row execute function public._fe_saldo_vinculo_cambio();
+create trigger trg_fe_saldo_vinculo_dec after insert on public.fe_nota_decisiones
+  for each row when (new.factura_id is not null) execute function public._fe_saldo_vinculo_cambio();
 create trigger trg_fe_saldo_vinculo_foto after insert or delete on public.documents
   for each row execute function public._fe_saldo_vinculo_cambio();
 create trigger trg_fe_saldo_vinculo_foto_upd after update on public.documents
@@ -495,9 +508,10 @@ security definer
 set search_path = public, pg_temp
 as $function$
 declare
-  c record;
+  c      record;
+  v_real numeric;
 begin
-  select s.id, s.fe_nota_id, s.fe_notas, s.fe_factura_id, s.fe_origen, s.fe_pago_movimiento_id, s.location_id,
+  select s.id, s.fe_nota_id, s.fe_notas, s.fe_factura_id, s.fe_origen, s.fe_pago_movimiento_id, s.location_id, s.amount_crc,
          coalesce(f.fecha_emision, f.recibido_en) as f_em
     into c
     from public.supplier_credits s left join public.fe_comprobantes f on f.id = s.fe_factura_id
@@ -511,11 +525,19 @@ begin
   if c.f_em < now() - interval '399 days' then
     return null;
   end if;
-  if not exists (select 1 from public._fe_saldos_detectar(c.location_id, true) d
+  select max(d.monto) into v_real from public._fe_saldos_detectar(c.location_id, true) d
                   where d.factura_id = c.fe_factura_id and d.origen = c.fe_origen and d.notas && c.fe_notas
                     and d.pago_movimiento = c.fe_pago_movimiento_id and d.location_id = c.location_id
-                    and d.estado = 'por_abrir') then
+                    and d.estado = 'por_abrir';
+  if v_real is null then
     return 'la nota, la factura o su pago cambiaron';
+  end if;
+  -- ronda 5 (V22/V20): el saldo nunca supera la diferencia real de HOY (una ND posterior, un pago que bajó). Se compara
+  -- con el monto TOTAL del crédito (lo aplicado + lo que queda): si ya se aplicó una parte, lo que queda no puede
+  -- llevar el total por encima de lo real. Si la diferencia subió, el crédito no se agranda solo.
+  if v_real < c.amount_crc then
+    return 'la diferencia real hoy es ₡' || trim(to_char(v_real, 'FM999999990.##')) || ', menos que el saldo de ₡'
+           || trim(to_char(c.amount_crc, 'FM999999990.##'));
   end if;
   return null;
 end;

@@ -205,6 +205,24 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # la lista mira solo la nota principal de lo que ya está en Caja (la v12 del verificador)
     'detectar_solo_principal': ([("                      where s.fe_nota_id is not null and s.fe_notas && c.ids and s.cerrado_motivo",
                                   "                      where s.fe_nota_id = any (c.ids) and s.cerrado_motivo")], {'131'}),
+    # ── ronda 5 (V22/V20 y huecos de la revalidación) ──
+    # el saldo puede superar la diferencia real de hoy
+    'vigente_sin_monto': ([("  if v_real < c.amount_crc then\n", "  if false then\n")], {'140', '141'}),
+    # se compara con lo que QUEDA y no con el total del crédito (con nada aplicado es lo mismo; documenta el criterio)
+    # (sin caso propio: equivale a 'vigente_sin_monto' cuando no hay nada aplicado)
+    # una nota nueva que apunta a la factura no la deja a revisar
+    'sin_marcar_referencia': ([("create trigger trg_fe_saldo_vinculo_ref after insert on public.fe_referencias",
+                                "create trigger trg_fe_saldo_vinculo_ref after update on public.fe_referencias")], {'140'}),
+    # la revalidación no mira el estado de la fila del cruce
+    'vigente_sin_estado': ([("                    and d.estado = 'por_abrir';\n", "                    ;\n")], {'143'}),
+    # la revalidación no mira el local (ni en la llamada ni en el filtro)
+    'vigente_sin_local': ([("  select max(d.monto) into v_real from public._fe_saldos_detectar(c.location_id, true) d",
+                            "  select max(d.monto) into v_real from public._fe_saldos_detectar(null, true) d"),
+                           ("                    and d.pago_movimiento = c.fe_pago_movimiento_id and d.location_id = c.location_id\n",
+                            "                    and d.pago_movimiento = c.fe_pago_movimiento_id\n")], {'144'}),
+    # «el pago se borró» no va primero
+    'vigente_borrado_sin_prioridad': ([("  if c.fe_pago_movimiento_id is null then\n    return 'el pago de la factura se borró';\n  end if;\n", "")],
+                                      {'145'}),
     # sin la guarda de dos veces
     'sin_guarda_existe': ([("    raise exception '225: algo de la 225 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
     # sin la guarda md5 de fe_conciliacion
@@ -216,6 +234,9 @@ METAS = {
     'registro': {'max_ms': 1500, 'contra': 'conciliacion', 'max_x': 1.5},   # una conciliación + lo suyo
     'abrir': {'max_ms': 2000, 'contra': 'conciliacion', 'max_x': 1.6},
     'cerrar': {'max_ms': 100, 'contra': None},
+    # ronda 5 (C25): revalidan con UNA conciliación; aviso si pasa de ~1 s
+    'confirmar': {'max_ms': 1000, 'contra': None},
+    'aplicar': {'max_ms': 1000, 'contra': None},
 }
 
 
@@ -287,7 +308,7 @@ declare
   v_sup uuid[];
   v_res jsonb := '[]';
   v_semilla jsonb;
-  v_nota uuid; v_fact uuid; v_cred uuid;
+  v_nota uuid; v_fact uuid; v_cred uuid; v_pend uuid;
   t0 timestamptz;
   o jsonb;
   x jsonb;
@@ -348,7 +369,16 @@ begin
       t0 := clock_timestamp(); x := public.fe_saldo_abrir(v_nota, v_fact, 'medición');
       o := o || jsonb_build_object('abrir', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
       v_cred := (x ->> 'id')::uuid;
-      t0 := clock_timestamp(); x := public.fe_saldo_cerrar(v_cred, 'revertir', 'medición');
+      -- ronda 5 (C25): «Sigue valiendo» y aplicar revalidan con el cruce
+      update public.supplier_credits set revisar_en = now(), revisar_motivo = 'pago_cambio' where id = v_cred;
+      t0 := clock_timestamp(); x := public.fe_saldo_confirmar(v_cred, 'medición');
+      o := o || jsonb_build_object('confirmar', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
+      insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, created_at)
+      select v_owner, 'egreso_mercaderia', 50000, 'Prueba 225m pendiente', 'pendiente', 'prueba-225m', s.supplier_id, now()
+        from public.supplier_credits s where s.id = v_cred returning id into v_pend;
+      t0 := clock_timestamp(); perform public.apply_supplier_credit(v_cred, v_pend, 1, gen_random_uuid());
+      o := o || jsonb_build_object('aplicar', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
+      t0 := clock_timestamp(); x := public.fe_saldo_cerrar(v_cred, 'descontado', 'medición');
       o := o || jsonb_build_object('cerrar', round((extract(epoch from clock_timestamp() - t0) * 1000)::numeric, 1));
       raise exception using errcode = 'P0225', message = o::text;
     exception when sqlstate 'P0225' then o := sqlerrm::jsonb;
@@ -359,7 +389,7 @@ begin
     'md5_225', (select jsonb_object_agg(p.proname, md5(regexp_replace(p.prosrc, '\s', '', 'g'))) from pg_proc p
                  where p.proname in ('fe_saldos_registro', '_fe_saldos_detectar', 'fe_saldo_abrir', 'fe_saldo_cerrar', '_credito_aplicar_guarda')),
     'mediana_ms', (select jsonb_object_agg(k, (select percentile_disc(0.5) within group (order by (e ->> k)::numeric) from jsonb_array_elements(v_res) e))
-                   from unnest(array['conciliacion', 'registro', 'abrir', 'cerrar']) k),
+                   from unnest(array['conciliacion', 'registro', 'abrir', 'confirmar', 'aplicar', 'cerrar']) k),
     'rondas', v_res)::text;
 end
 $med225$;

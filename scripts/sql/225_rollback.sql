@@ -154,6 +154,8 @@ drop trigger trg_fe_saldo_vinculo_clasif on public.fe_clasificaciones;
 drop trigger trg_fe_saldo_vinculo_cruce on public.fe_cruces;
 drop trigger trg_fe_saldo_vinculo_grupo on public.fe_pago_grupos;
 drop trigger trg_fe_saldo_vinculo_foto on public.documents;
+drop trigger trg_fe_saldo_vinculo_ref on public.fe_referencias;   -- ronda 5
+drop trigger trg_fe_saldo_vinculo_dec on public.fe_nota_decisiones;   -- ronda 5
 drop trigger trg_fe_saldo_vinculo_foto_upd on public.documents;
 drop function public._fe_saldo_vinculo_cambio();
 drop function public._fe_saldo_marcar(uuid[], uuid[], uuid[], text[]);

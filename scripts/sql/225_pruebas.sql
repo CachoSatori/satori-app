@@ -299,6 +299,28 @@ select pg_temp.fe('f34', 34, 1, 'prueba-225a', pg_temp.tt(3), 2000);
 select pg_temp.pago('m33', 's1', 'prueba-225a', 4700, pg_temp.tt(4));   -- 3000 − 300 (la NC) + 2000
 select pg_temp.fe('n33', 133, 1, 'prueba-225a', pg_temp.tt(8), 300, 'nota_credito', pg_temp.clave(33), '02');
 select pg_temp.pago('p21', 's1', 'prueba-225a', 4000, pg_temp.tt(16), 'pendiente');
+-- ── Ronda 5 (V22/V20 y huecos de la revalidación) ──
+-- S40 (V22) · diferencia de ₡1000 (NC 600 + 400 antes del pago, pago del total); DESPUÉS llega una ND de ₡300
+select pg_temp.fe('f40', 40, 1, 'prueba-225a', pg_temp.tt(2), 10000);
+select pg_temp.fe('n40a', 140, 1, 'prueba-225a', pg_temp.tt(3), 600, 'nota_credito', pg_temp.clave(40), '02');
+select pg_temp.fe('n40b', 141, 1, 'prueba-225a', pg_temp.tt(3) + interval '1 hour', 400, 'nota_credito', pg_temp.clave(40), '02');
+select pg_temp.pago('m40', 's1', 'prueba-225a', 10000, pg_temp.tt(5)); select pg_temp.foto('f40', 'm40', 40, 1, 10000);
+-- S41 (V20) · diferencia de ₡1000; después el pago baja a ₡9700
+select pg_temp.fe('f41', 41, 1, 'prueba-225a', pg_temp.tt(2), 10000);
+select pg_temp.fe('n41', 142, 1, 'prueba-225a', pg_temp.tt(3), 1000, 'nota_credito', pg_temp.clave(41), '02');
+select pg_temp.pago('m41', 's1', 'prueba-225a', 10000, pg_temp.tt(5)); select pg_temp.foto('f41', 'm41', 41, 1, 10000);
+-- S42 · diferencia de ₡500 (pago 9500 con NC de 1000 antes); después el pago SUBE a 10 000 (la real pasa a 1000)
+select pg_temp.fe('f42', 42, 1, 'prueba-225a', pg_temp.tt(2), 10000);
+select pg_temp.fe('n42', 143, 1, 'prueba-225a', pg_temp.tt(3), 1000, 'nota_credito', pg_temp.clave(42), '02');
+select pg_temp.pago('m42', 's1', 'prueba-225a', 9500, pg_temp.tt(5)); select pg_temp.foto('f42', 'm42', 42, 1, 9500);
+-- S43–S45 · NC posteriores de ₡300 para los huecos de la revalidación (estado, local, pago borrado)
+do $s5$ declare i int; begin
+  foreach i in array array[43, 44, 45] loop
+    perform pg_temp.fe('f' || i, i, 1, 'prueba-225a', pg_temp.tt(3), 5000);
+    perform pg_temp.pago('m' || i, 's1', 'prueba-225a', 5000, pg_temp.tt(4)); perform pg_temp.foto('f' || i, 'm' || i, i, 1, 5000);
+    perform pg_temp.fe('n' || i, 200 + i, 1, 'prueba-225a', pg_temp.tt(8), 300, 'nota_credito', pg_temp.clave(i), '02');
+  end loop; end $s5$;
+select pg_temp.pago('p22', 's1', 'prueba-225a', 5000, pg_temp.tt(16), 'pendiente');
 
 -- pendientes de Caja del proveedor 1 (locales a y b) para aplicar
 select pg_temp.pago('p1', 's1', 'prueba-225a', 6000, pg_temp.tt(15), 'pendiente');
@@ -626,7 +648,7 @@ select pg_temp.ok('113 (345) el pago se borra → fe_pago_movimiento_id vacío, 
        (select v from _j225 where k = 'C3') || ' || ' || (select v from _j225 where k = 'C4'));
 select pg_temp.ok('114 (345) la lectura del cruce dice «a revisar» con su motivo',
        pg_temp.reg('RC') like '{%' and pg_temp.caja('RC', 'n26') ->> 'revisar_motivo' = 'pago_borrado'
-       and pg_temp.caja('RC', 'n24') ->> 'revisar_motivo' = 'pago_cambio' and pg_temp.caja('RC', 'n1') ->> 'revisar_motivo' is null, null);
+       and pg_temp.caja('RC', 'n24') ->> 'revisar_motivo' = 'pago_cambio' and pg_temp.caja('RC', 'n7') ->> 'revisar_motivo' is null, null);
 insert into _j225 select 'C5', pg_temp.ver(pg_temp.quien('manager'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n25'), 'sigue valiendo'));
 insert into _j225 select 'C6', pg_temp.ver(pg_temp.quien('contador'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n25'), 'x'));
 insert into _j225 select 'C7', pg_temp.ver(pg_temp.quien('contador'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n25'), 'el monto se corrigió, la nota sigue'));
@@ -736,6 +758,66 @@ select pg_temp.reg('RH5');
 select pg_temp.ok('131 (344) una nota que está dentro de una diferencia viva no se ofrece sola aunque ahora sea posterior',
        pg_temp.det('RH5', 'nXa') = 'AUSENTE', pg_temp.det('RH5', 'nXa'));
 
+-- ── 8e. Ronda 5: el saldo nunca supera la diferencia real de hoy (V22, V20) y huecos de la revalidación ────────────
+create function pg_temp.sinmarca(nota text) returns void language sql as
+$$ update public.supplier_credits set revisar_en = null, revisar_motivo = null where id = pg_temp.cred(nota) $$;
+grant execute on function pg_temp.sinmarca(text) to public;
+-- V22 · ND posterior
+insert into _j225 select 'R5a', pg_temp.abrir('n40b', 'f40', 'se pagó el total');
+select pg_temp.fe('nd40', 146, 1, 'prueba-225a', pg_temp.tt(9), 300, 'nota_debito', pg_temp.clave(40), '01');
+insert into _j225 select 'R5b', pg_temp.rev('n40b');
+insert into _j225 select 'R5c', pg_temp.aplicar('n40b', 'p22', 100);
+select pg_temp.sinmarca('n40b');
+insert into _j225 select 'R5d', pg_temp.aplicar('n40b', 'p22', 100);
+select pg_temp.ok('140 (V22) ND de ₡300 después de abrir una diferencia de ₡1000 → a revisar y no se aplica; la real (₡700) a la vista',
+       (select v from _j225 where k = 'R5a') like '%"monto": 1000%abierto%' and (select v from _j225 where k = 'R5b') = 'vinculo_cambio'
+       and (select v from _j225 where k = 'R5c') like 'ERR 22023%a revisar%'
+       and (select v from _j225 where k = 'R5d') like 'ERR 22023%diferencia real hoy es ₡700, menos que el saldo de ₡1000%'
+       and pg_temp.saldo('n40b') = 1000,
+       (select string_agg(k || '=' || left(v, 140), ' | ' order by k) from _j225 where k like 'R5%'));
+-- V20 · el pago baja y el contador confirma
+insert into _j225 select 'R6a', pg_temp.abrir('n41', 'f41', 'se pagó el total');
+update public.cash_movements set amount_crc = 9700 where id = pg_temp.id('m41');
+insert into _j225 select 'R6b', pg_temp.ver(pg_temp.quien('contador'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n41'), 'sigue valiendo'));
+select pg_temp.sinmarca('n41');
+insert into _j225 select 'R6c', pg_temp.aplicar('n41', 'p22', 1000);
+select pg_temp.ok('141 (V20) el pago baja a ₡9700: el contador NO puede confirmar ₡1000 y al aplicar tampoco pasa (real ₡700)',
+       (select v from _j225 where k = 'R6a') like '%"monto": 1000%abierto%'
+       and (select v from _j225 where k = 'R6b') like 'ERR 22023%No se puede confirmar: la diferencia real hoy es ₡700%'
+       and (select v from _j225 where k = 'R6c') like 'ERR 22023%diferencia real hoy es ₡700%' and pg_temp.saldo('n41') = 1000,
+       (select string_agg(k || '=' || left(v, 140), ' | ' order by k) from _j225 where k like 'R6%'));
+-- si la diferencia SUBE, el crédito no se agranda solo
+insert into _j225 select 'R7a', pg_temp.abrir('n42', 'f42', 'se pagó de más');
+update public.cash_movements set amount_crc = 10000 where id = pg_temp.id('m42');
+insert into _j225 select 'R7b', pg_temp.ver(pg_temp.quien('contador'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n42'), 'el pago se corrigió'));
+insert into _j225 select 'R7c', pg_temp.aplicar('n42', 'p22', 500);
+select pg_temp.ok('142 la diferencia sube a ₡1000: se confirma, el crédito sigue en ₡500 y se aplican ₡500',
+       (select v from _j225 where k = 'R7a') like '%"monto": 500%abierto%' and (select v from _j225 where k = 'R7b') like '%confirmado%'
+       and (select v from _j225 where k = 'R7c') not like 'ERR%'
+       and (select amount_crc from public.supplier_credits where id = pg_temp.cred('n42')) = 500 and pg_temp.saldo('n42') = 0,
+       (select string_agg(k || '=' || left(v, 140), ' | ' order by k) from _j225 where k like 'R7%'));
+-- huecos de la revalidación (verificador): estado, local y la prioridad de «el pago se borró»
+select pg_temp.abrir('n43', 'f43'); select pg_temp.abrir('n44', 'f44'); select pg_temp.abrir('n45', 'f45');
+update public.cash_movements set location_id = 'prueba-225b' where id = pg_temp.id('m43');   -- factura en a, pago en b → «otro_local»
+select pg_temp.sinmarca('n43');
+insert into _j225 select 'R8', pg_temp.aplicar('n43', 'p22', 100);
+select pg_temp.ok('143 revalidación por ESTADO: el pago pasó a otro local (la fila del cruce ya no está «por_abrir») → no se aplica',
+       (select v from _j225 where k = 'R8') like 'ERR 22023%cambiaron%', (select v from _j225 where k = 'R8'));
+insert into _j225 select 'R9a', pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_reclasificar(%L, %L, %L, %L)::text', pg_temp.id('f44'), 'otro_local', 'prueba-225b', 'era de b'));
+insert into _j225 select 'R9b', pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_reclasificar(%L, %L, %L, %L)::text', pg_temp.id('n44'), 'otro_local', 'prueba-225b', 'era de b'));
+update public.cash_movements set location_id = 'prueba-225b' where id = pg_temp.id('m44');   -- nota, factura y pago en b: «por_abrir» en b
+select pg_temp.sinmarca('n44');
+insert into _j225 select 'R9', pg_temp.aplicar('n44', 'p22', 100);
+select pg_temp.ok('144 revalidación por LOCAL: nota, factura y pago pasaron a otro local → el saldo del local a no se aplica',
+       (select v from _j225 where k = 'R9a') not like 'ERR%' and (select v from _j225 where k = 'R9b') not like 'ERR%'
+       and (select v from _j225 where k = 'R9') like 'ERR 22023%cambiaron%',
+       (select v from _j225 where k = 'R9a') || ' || ' || (select v from _j225 where k = 'R9'));
+insert into _j225 select 'R10a', pg_temp.ver(pg_temp.quien('owner'), format('select public.delete_movement_cascade(%L, %L)::text', pg_temp.id('m45'), 'prueba ronda 5'));
+select pg_temp.sinmarca('n45');
+insert into _j225 select 'R10', pg_temp.aplicar('n45', 'p22', 100);
+select pg_temp.ok('145 revalidación: con el pago borrado el aviso dice «el pago de la factura se borró» (antes que el cruce)',
+       (select v from _j225 where k = 'R10') like 'ERR 22023%a revisar (el pago de la factura se borró)%', (select v from _j225 where k = 'R10'));
+
 select pg_temp.ok('81 ninguna función nueva escribe cash_movements (I5: insert, update ni delete)',
        not exists (select 1 from pg_proc p where p.proname in ('_fe_saldos_detectar', 'fe_saldos_registro', 'fe_saldo_abrir', 'fe_saldo_cerrar',
                    'fe_saldo_reabrir', '_caja_fecha_pago', '_credito_aplicar_guarda', '_credito_fe_no_borrar', 'fe_nota_decidir',
@@ -775,10 +857,11 @@ begin
     and not exists (select 1 from pg_trigger where tgname in ('trg_credito_aplicar_guarda', 'trg_credito_fe_no_borrar',
                                                               'trg_credito_fe_una_por_nota', 'trg_caja_pago_fe_revisar',
                                                               'trg_fe_saldo_vinculo_clasif', 'trg_fe_saldo_vinculo_cruce', 'trg_fe_saldo_vinculo_grupo',
-                                                              'trg_fe_saldo_vinculo_foto', 'trg_fe_saldo_vinculo_foto_upd'))
+                                                              'trg_fe_saldo_vinculo_foto', 'trg_fe_saldo_vinculo_foto_upd',
+                                                              'trg_fe_saldo_vinculo_ref', 'trg_fe_saldo_vinculo_dec'))
     and to_regprocedure('public.fe_saldo_confirmar(uuid,text)') is null and to_regprocedure('public._fe_saldo_vigente(uuid)') is null
     and to_regprocedure('public._fe_nota_bloqueo_texto(uuid)') is null
-    and (select count(*) from public.supplier_credits where referencia like 'NC …%') = 20
+    and (select count(*) from public.supplier_credits where referencia like 'NC …%') = 26
     and not exists (select 1 from public.supplier_credits s where s.referencia like 'NC …%'
                     and s.amount_crc > coalesce((select sum(a.amount_applied) from public.credit_applications a where a.credit_id = s.id and not a.reversed), 0))
     and (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p

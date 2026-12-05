@@ -80,12 +80,12 @@ Consultas: [`scripts/sql/231_lecturas_prod.sql`](../../scripts/sql/231_lecturas_
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=230` + preludios 207/211/215/231 + la 215; ROLLBACK)
 
-- Batería `scripts/sql/231_pruebas.py --psql … --local`: **85/85** (ronda 2: + 10d/10e rol primero, 12d/15f/1a desempate,
+- Batería `scripts/sql/231_pruebas.py --psql … --local`: **87/87** (ronda 3, solo la prueba: 16a cuenta únicamente los emisores de la batería, porque staging tiene emisores reales sin destino que caen en «alta» y daba 84/85; + 16a2 un emisor ajeno sin destino no cambia el 16a, 16a3 se deshace; 16c compara «quedan» con la lista y cuenta 2 de la batería; probado también sobre una base con un emisor ajeno cargado: la batería vieja da 84/85, la nueva 87/87; ronda 2: + 10d/10e rol primero, 12d/15f/1a desempate,
   14i/14j lectura por rol, 17i/17j/17k lo decidido a mano). Casos: relleno (1a, 1b), columnas viejas iguales con
   `updated_at` (2), **contrato de Caja idéntico** después de migrar (3) y después de todo (21), dos activos misma cédula →
   23505 (4, 4b normalizada), inactivo sí (5a) y reactivar no (5b), roles (6a–7b; el cajero sigue dando de alta sin cédula,
   6c), vínculo derivado (8a–8f), pantalla de hoy (9a–10c), invariante vínculo ⇔ cédula (3b, 8f, 11, 16d, 17h), lista
-  (12a–13f), «no es proveedor» (14a–14h), alta desde FE (15a–15e), resolver (16a–16d: el ambiguo **no** crea un tercero),
+  (12a–13f), «no es proveedor» (14a–14h), alta desde FE (15a–15e), resolver (16a–16d, 16a2, 16a3: el ambiguo **no** crea un tercero),
   FE nueva con el interruptor (17a–17h: apagado no hace nada; encendido alta o por nombre; antes del corte / revisar /
   otro receptor nada; **un fallo no frena la ingesta**), candidatos (18a–18c), I5 estática (19), anon (20), guardas y vuelta
   atrás (90–95).
@@ -93,7 +93,7 @@ Consultas: [`scripts/sql/231_lecturas_prod.sql`](../../scripts/sql/231_lecturas_
 - Casos y mutaciones del verificador independiente (28 casos V*, 12 mutaciones) contra esta cabeza: caen solo los que la
   ronda 2 cambió a propósito (V9, V10: el manager ya no lee; V20-OBS, V21-OBS: observaban el defecto y ahora dan «no»);
   2 de sus mutaciones ya no calzan (el texto cambió en la ronda 2) y las reemplazan `lista_manager` y `destino_leer_manager`.
-- Formato staging (`para_staging`, compactado): **85/85** en local; bloque de **86 KB** (< 100 KB); medición **50 KB**.
+- Formato staging (`para_staging`, compactado): **87/87** en local; bloque de **88 KB** (< 100 KB); medición **50 KB**.
 - P2 sintética ×3 de prod (273 proveedores, 1 053 FE, 3 387 egresos; mediana de 3 rondas): insertar 150 FE **sin** la 231
   4,3 ms → **con** la 231 apagada 5,2 ms (diferencia < 100 ms) · encendida con 150 altas 309 ms · `fe_emisores_sin_destino`
   18 ms · `fe_emisores_resolver(false)` 19 ms · `proveedores_duplicados` 13 ms (ronda 2). Metas en `METAS` del script.
@@ -163,7 +163,7 @@ a propósito con el resultado en JSON (la transacción nunca llega a commit). De
    select md5(prosrc) from pg_proc where oid = 'public.fe_receptores_sello()'::regprocedure;     → ffb4f02c…
    (si staging no tiene la 215 o la 217, pará y avisá: la batería las necesita)
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres):
-   python3 scripts/sql/231_pruebas.py --staging                  → {"ok": 85, "total": 85, "fallan": []}
+   python3 scripts/sql/231_pruebas.py --staging                  → {"ok": 87, "total": 87, "fallan": []}
    python3 scripts/sql/231_pruebas.py --staging --mutar todas    → 36 líneas «✓», ninguna «✗»
    python3 scripts/sql/231_pruebas.py --staging-medir            → corrélo 3 veces (P2 ×3); cada vez 5 líneas «✓»
    md5 del .sql en el clon: a0e3074c5333d1a37af479d508832eb0

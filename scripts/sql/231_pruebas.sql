@@ -409,16 +409,52 @@ select pg_temp.ok('15f desempate en el alta: misma fecha → nombre y razón soc
   pg_temp.r('15f'));
 
 -- ── 16 · resolver de una vez (el dueño) ─────────────────────────────────────────────────────────────────────────
+-- La base puede traer emisores AJENOS a la batería (staging tiene datos reales): el resolver los cuenta igual. Se cuentan
+-- aparte, por grupo, desde la misma lista, y se restan: lo de la batería (cédulas pg_temp.ced) tiene que dar 1 por grupo.
+create function pg_temp.grupos_sd(propios boolean) returns jsonb language sql as $$
+  select coalesce(jsonb_object_agg(g, n), '{}'::jsonb) from (
+    select case e ->> 'sugerencia' when 'alta' then 'alta' when 'mismo_nombre' then 'vinculado_por_nombre'
+                                   when 'a_mano' then 'decidido_a_mano' else 'ambiguo' end g, count(*) n
+      from jsonb_array_elements(pg_temp.j(pg_temp.sin_destino())) e
+     where (e ->> 'cedula' like '3101000231%') = propios group by 1) x
+$$;
+create function pg_temp.uno_por_grupo(v jsonb) returns boolean language sql as $$
+  select not (v ->> 'aplicado')::boolean
+     and bool_and(coalesce((v -> 'resultado' ->> g)::int, 0) - coalesce((pg_temp.grupos_sd(false) ->> g)::int, 0) = 1
+                  and (pg_temp.grupos_sd(true) ->> g)::int = 1)
+    from unnest(array['vinculado_por_nombre', 'ambiguo', 'decidido_a_mano', 'alta']) g
+$$;
 select pg_temp.hacer('16a', 'owner', 'select public.fe_emisores_resolver(false)::text');
-select pg_temp.ok('16a vista previa: cuenta sin escribir (8 por nombre, 3 ambiguo, 2 a mano, 51 alta)',
-  (select (r -> 'resultado' ->> 'vinculado_por_nombre')::int = 1 and (r -> 'resultado' ->> 'ambiguo')::int = 1
-          and (r -> 'resultado' ->> 'decidido_a_mano')::int = 1 and (r -> 'resultado' ->> 'alta')::int = 1 and not (r ->> 'aplicado')::boolean
-     from (select pg_temp.j(pg_temp.r('16a')) r) x)
-  and (select cedula is null from public.suppliers where id = pg_temp.id('S8')), pg_temp.r('16a'));
+select pg_temp.ok('16a vista previa: cuenta sin escribir; de la batería, 1 por grupo (por nombre, ambiguo, a mano, alta), sin contar emisores ajenos',
+  pg_temp.uno_por_grupo(pg_temp.j(pg_temp.r('16a')))
+  and (select cedula is null from public.suppliers where id = pg_temp.id('S8')), pg_temp.r('16a') || ' ajenos ' || pg_temp.grupos_sd(false)::text);
+-- Variante: un emisor AJENO sin destino (cae en «alta») no cambia el 16a. Se deshace al salir (subtransacción).
+do $g16a2$
+declare v jsonb; aj jsonb; listo boolean := false; bien boolean := false; det text;
+begin
+  begin
+    perform pg_temp.fe(70, '310199923170', 'Emisor ajeno ficticio 231 Setenta', null, 1);
+    v := pg_temp.j(pg_temp.como('owner', 'select public.fe_emisores_resolver(false)::text'));
+    aj := pg_temp.grupos_sd(false);
+    bien := pg_temp.uno_por_grupo(v)
+            and (aj ->> 'alta')::int >= 1 and (v -> 'resultado' ->> 'alta')::int >= 2
+            and exists (select 1 from jsonb_array_elements(pg_temp.j(pg_temp.sin_destino())) e
+                         where e ->> 'cedula' = '310199923170' and e ->> 'sugerencia' = 'alta');
+    det := v::text || ' ajenos ' || aj::text;
+    listo := true;
+    raise exception 'deshacer 16a2';
+  exception when others then
+    if not listo then det := sqlerrm; bien := false; end if;
+  end;
+  perform pg_temp.ok('16a2 con un emisor ajeno sin destino (alta) el 16a sigue dando 1 por grupo de la batería', bien, det);
+end
+$g16a2$;
+select pg_temp.ok('16a3 el emisor ajeno de la variante no quedó', not exists (select 1 from public.fe_comprobantes where emisor_cedula = '310199923170'));
 select pg_temp.ok('16b el contador no resuelve', pg_temp.como('contador', 'select public.fe_emisores_resolver(true)::text') like 'ERR 42501%');
 select pg_temp.hacer('16c', 'owner', 'select public.fe_emisores_resolver(true)::text');
-select pg_temp.ok('16c aplicar: 8 queda en S8 (alias, fe_nombre); 2 (desvinculado a mano) NO se re-vincula; 3 ambiguo NO crea un tercero; quedan 2',
-  (select (r ->> 'quedan_sin_destino')::int = 2 from (select pg_temp.j(pg_temp.r('16c')) r) x)
+select pg_temp.ok('16c aplicar: 8 queda en S8 (alias, fe_nombre); 2 (desvinculado a mano) NO se re-vincula; 3 ambiguo NO crea un tercero; quedan 2 de la batería (los ajenos no cuentan)',
+  (select (r ->> 'quedan_sin_destino')::int = jsonb_array_length(pg_temp.j(pg_temp.sin_destino())) from (select pg_temp.j(pg_temp.r('16c')) r) x)
+  and (select count(*) = 2 from jsonb_array_elements(pg_temp.j(pg_temp.sin_destino())) e where e ->> 'cedula' like '3101000231%')
   and (select cedula = pg_temp.ced(8) and cedula_origen = 'fe_nombre' from public.suppliers where id = pg_temp.id('S8'))
   and (select cedula is null from public.suppliers where id = pg_temp.id('S2'))
   and not exists (select 1 from public.fe_emisor_proveedor where cedula = pg_temp.ced(2) and activo)

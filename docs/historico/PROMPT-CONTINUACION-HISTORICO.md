@@ -1032,3 +1032,19 @@ riesgo sin ganancia funcional). Dos grupos:
 5. **👁️ Proveedores A+B** sin validar en piso y **DNS de Resend + `RESEND_API_KEY`** (depende del dueño).
 6. **Edge `extract-document`:** prueba funcional en staging (v29) antes de cualquier pase.
 7. **Sin confirmar desde el 30/10:** el environment `github-pages` dejó un deploy en `waiting` (regla de protección): revisar Settings → Environments.
+
+### Podado del cierre del 4-dic (tal cual; la numeración del backlog no se corrió)
+
+**Decisiones del 3-dic (tarde):**
+- D-B5: el manager SIGUE viendo los montos de NC (se descarta B8).
+- Contenido por unidad, D6-bis: el manager completa vacíos con sugerencia u «Otro…» y deshace lo suyo; mezcla = nada; «Asociar igual» va a la bitácora.
+- La 219 no se usa: la migración es la 222.
+- Pax fuera del neto; regla «cambio de lista» eliminada (221).
+
+25. _(resuelta en #443, ver histórico)_ Pendiente: buscar el mismo patrón (`findBy` + efecto) en las demás pruebas de pantalla.
+
+43. _(hecha: mig 224 #453 y pieza 4 #455, 4-dic; ver Menores de la 224 en el 51)_
+
+1. **Humo de #434:** la próxima FE entra bien y un `MensajeReceptor` no crea comprobante (solo lectura).
+
+50. **Ya estaban:** descuento por línea desde el PoS (B, a futuro) · factura personal o del negocio según recepción · equipo como activo · cuenta de decoración · «40X1» · origen de los factores del 2-dic · poda de ESTADO · «Checks protegidos» · correos solo PDF · #434 (falta ver un `MensajeReceptor`).

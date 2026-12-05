@@ -90,3 +90,13 @@ export function avisoLectura(ex: { confianza?: number | null; requiere_revision?
   if (revisar) return 'Requiere revisión — la lectura marcó algo para revisar: mirá bien los campos y los ítems antes de confirmar.'
   return null
 }
+
+/**
+ * (5-dic) Lectura SIN factura (falló la función o la IA no vio ninguna): el mismo texto en Caja (Agregar foto) y en la
+ * Bandeja. No se guarda nada solo: la pantalla ofrece «Reintentar» (misma foto, sin subirla otra vez) o «Cargar a mano».
+ */
+export function msgSinLectura(fallo: boolean): string {
+  return fallo
+    ? 'No se pudo leer la factura (falló la lectura). No se guardó nada todavía: reintentá o cargala a mano.'
+    : 'La IA no encontró una factura en la foto. No se guardó nada todavía: reintentá o cargala a mano.'
+}

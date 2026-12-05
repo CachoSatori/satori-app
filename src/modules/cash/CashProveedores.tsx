@@ -6,7 +6,7 @@ import {
   type DocumentRow, type DocExtract,
 } from '../../shared/api/documents'
 import { normalizeInvoiceImage } from '../../shared/utils/imageNormalize'
-import { avisoClaveFE } from '../../shared/utils/lecturaFactura'
+import { avisoClaveFE, msgSinLectura } from '../../shared/utils/lecturaFactura'
 import {
   fechaCortaCR, revisarDocumentos, mensajeBloqueo, MSG_PARECIDA, MSG_FOTO_VARIAS_PAGO, elegirParaPago,
 } from '../../shared/utils/facturaDuplicada'
@@ -519,9 +519,7 @@ export function PagoFoto({ movement, doc, createdBy, onAdded, onRefresh }: {
     const { documentos, fallo } = await extractImageDetalle(path)   // la IA lee la factura (productos → inventario)
     if (!documentos.length) {
       setSinLectura({ path, sha })
-      setErr(fallo
-        ? 'No se pudo leer la factura (falló la lectura). No se guardó nada todavía: reintentá o cargala a mano.'
-        : 'La IA no encontró una factura en la foto. No se guardó nada todavía: reintentá o cargala a mano.')
+      setErr(msgSinLectura(fallo))
       return
     }
     setSinLectura(null)

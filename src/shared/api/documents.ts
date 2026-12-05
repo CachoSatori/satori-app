@@ -120,7 +120,9 @@ export async function uploadImage(file: Blob, filename = 'doc.jpg'): Promise<{ p
   return { path, sha }
 }
 
-// Llama a la Edge Function de visión → lista de documentos detectados en la imagen.
+// Llama a la Edge Function de visión → lista de documentos detectados en la imagen. Traga el error (lista vacía).
+// (5-dic) Solo la usa Inventario → Revisión (EN PAUSA); Caja y Bandeja usan extractImageDetalle. Se borra cuando
+// Revisión salga de la pausa y pase a extractImageDetalle.
 export async function extractImage(imagePath: string): Promise<DocExtract[]> {
   try {
     const { data, error } = await supabase.functions.invoke('extract-document', { body: { image_path: imagePath } })
@@ -133,7 +135,7 @@ export async function extractImage(imagePath: string): Promise<DocExtract[]> {
 }
 
 // (13-nov) Como extractImage, pero distingue «la lectura FALLÓ» (la función dio error, no está desplegada o no hubo red)
-// de «la IA no vio documentos» (respondió bien con una lista vacía). extractImage queda igual para las otras pantallas.
+// de «la IA no vio documentos» (respondió bien con una lista vacía). La usan Caja y la Bandeja.
 export async function extractImageDetalle(imagePath: string): Promise<{ documentos: DocExtract[]; fallo: boolean }> {
   try {
     const { data, error } = await supabase.functions.invoke('extract-document', { body: { image_path: imagePath } })

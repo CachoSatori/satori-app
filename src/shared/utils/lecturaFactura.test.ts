@@ -1,6 +1,6 @@
 // (5-dic) Chequeos de la lectura: clave FE (formato y coincidencia con lo leído) y aviso de calidad. Datos ficticios.
 import { describe, it, expect } from 'vitest'
-import { revisarClaveFE, avisoClaveFE, avisoLectura } from './lecturaFactura'
+import { revisarClaveFE, avisoClaveFE, avisoLectura, msgSinLectura } from './lecturaFactura'
 
 // 506 · 20-06-26 · cédula 3101000000 (12 con ceros) · consecutivo 001 00001 01 0000000123 · situación 1 · seguridad
 const CLAVE = '506' + '200626' + '003101000000' + '00100001010000000123' + '1' + '00000001'
@@ -105,5 +105,13 @@ describe('avisoLectura', () => {
     expect(avisoLectura({ confianza: 0.49 })).toMatch(/Confianza baja/)
     expect(avisoLectura({})).toMatch(/Confianza baja/)
     expect(avisoLectura(null)).toBeNull()
+  })
+})
+
+describe('msgSinLectura (Caja y Bandeja, el mismo texto)', () => {
+  it('distingue falla de «no vio factura» y dice que no se guardó nada', () => {
+    expect(msgSinLectura(true)).toContain('falló la lectura')
+    expect(msgSinLectura(false)).toContain('La IA no encontró una factura')
+    for (const f of [true, false]) expect(msgSinLectura(f)).toContain('No se guardó nada todavía')
   })
 })

@@ -1,0 +1,510 @@
+-- ╔══════════════════════════════════════════════════════════════════════════════════════╗
+-- ║ 225 · Compras: registro de saldos a favor de notas de crédito electrónicas (ítem 40, PR-A) ║
+-- ╚══════════════════════════════════════════════════════════════════════════════════════╝
+--
+-- Ítem 40 de PROMPT-CONTINUACION (B4 con B1 de G-020 parte 2). Decisiones del dueño: D-B1 sí · D-B2 pide confirmación ·
+-- D-B4 NO entre locales · D-B5 no (el manager sigue viendo montos de NC; nada de esto los esconde) · D-C1 ratificada ·
+-- D-40-1 nada antes del corte FE (2026-11-01 00:00 CR) · D-40-2 el saldo se ve en los PENDIENTES de cada proveedor y
+-- resta de lo que se le debe al pagar (sin pantalla aparte para el personal; owner y contador lo siguen viendo en el
+-- cruce). D-40-3 (NC física provisoria desde la Bandeja) va en el PR-B.
+--
+-- Idea: el registro de saldos a favor de Caja YA existe (053/054: `supplier_credits` + `credit_applications`, con
+-- residual por factura, reparto FIFO, comprobante y reposición al borrar). Un segundo libro aparte (el `fe_saldo_movs` de
+-- G-020) obligaría a Caja a restar dos cosas en cada pendiente. Acá el saldo de una NC electrónica ENTRA a ese mismo
+-- registro como un crédito más, marcado con su nota, su factura, su local y la fecha real del pago:
+--   1. `supplier_credits` + columnas: `location_id` (D-B4), `fe_nota_id` / `fe_factura_id` (una fila viva por nota y
+--      factura: idempotente), `fe_origen` (nc_posterior · dif_pago), `fe_pago_movimiento_id` / `fe_pago_en` (la fecha
+--      del pago queda guardada: resuelve que `_fe_notas` no la trae), `fe_rol`, y `cerrado_*` (descontado · devolvio ·
+--      revertir: un crédito cerrado vale 0 y no se aplica).
+--   2. `fe_saldo_bitacora`: abrir / cerrar / reabrir, con quién, rol, cuándo y por qué. Solo inserción.
+--   3. Guardas en la base (triggers, sin tocar `apply_supplier_credit`): un crédito con local NO se aplica a un pago de
+--      otro local (D-B4); un crédito cerrado no se aplica; un crédito de NC electrónica no se borra (se cierra).
+--   4. `_caja_fecha_pago(mov)`: la fecha real del pago. En prod `approved_at` está vacío en TODOS los egresos de
+--      mercadería (medido el 5-dic: 0 de 1 093): se toma el primer cambio a «aprobado» de `movement_edits` y, si el
+--      pago nació aprobado, su `created_at`.
+--   5. `_fe_saldos_detectar(local)`: lo que el cruce dice que el proveedor debe y todavía no está en Caja. UNA llamada a
+--      `fe_conciliacion` con la ventana desde el corte (D-40-1; antes `fe_saldos_a_favor` pedía 400 días). Por nota:
+--      · NC recibida DESPUÉS del pago (fecha real) → «nc_posterior» por el monto de la nota.
+--      · NC recibida ANTES del pago y el pago (de UNA sola factura) fue más que el esperado → «dif_pago» por la
+--        diferencia, con tope en esas notas (G-020 hallazgo 308; D-B2: lo confirma una persona).
+--      · «¿Qué corrige?» sin decidir (por_decidir / excede) → se lista pero no se abre (antes ya sumaba al saldo).
+--      · ya descontada, informativa o que sustituye → no aparece.
+--   6. `fe_saldos_registro(local)` (owner y contador): lo detectado + lo que ya está en Caja con su saldo y lo aplicado.
+--   7. `fe_saldo_abrir` (pasar a Caja; la confirmación de D-B2), `fe_saldo_cerrar` (ya lo descontaron · devolvió la
+--      plata · deshacer) y `fe_saldo_reabrir` (deshace un cierre). Owner y contador; el resto 42501.
+-- NO toca: `fe_conciliacion`, `_fe_notas`, `fe_nota_decidir`, `fe_saldos_a_favor` (queda sin uso en la app; se puede
+-- borrar en otro PR), `apply_supplier_credit`, `create_supplier_credit`, `delete_supplier_credit`, `cash_movements`,
+-- pagos, `fe_pago_grupos`, la Bandeja ni sagrados. No crea ni cambia ningún movimiento de caja: aplicar el saldo sigue
+-- siendo «💳 Aplicar crédito» en Caja → Pendientes (gerencia), que no cambia `amount_crc`.
+-- Vuelta atrás: scripts/sql/225_rollback.sql. Pruebas y medición: scripts/sql/225_pruebas.py. PASE:
+-- docs/pases/PASE-225-saldos-registro.md.
+
+-- ── 0. Guarda: lo que se usa tiene que ser lo de prod (md5 leído en PROD en solo lectura el 5-dic, ledger 224) ────
+do $guarda225$
+begin
+  if to_regprocedure('public._fe_notas(text,date)') is null or to_regprocedure('public.fe_corte_historico()') is null
+     or to_regprocedure('public._fe211_puede_local(text)') is null or to_regclass('public.credit_applications') is null
+     or to_regclass('public.movement_edits') is null then
+    raise exception '225: falta la 212, la 209, la 211, la 053 o movement_edits: se para sin tocar nada';
+  end if;
+  -- se lee el JSON de fe_conciliacion (claves de la 212/216) y se confía en que apply_supplier_credit inserte en
+  -- credit_applications con el crédito bloqueado (053/069): si cambiaron, se para
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '1d361f8a4ca16ba4135749c265276678' then
+    raise exception '225: public.fe_conciliacion no es la de la 216 (md5 distinto): se para sin tocar nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.apply_supplier_credit(uuid,uuid,numeric,uuid)'::regprocedure) is distinct from 'f3117871aba9577a2911c88cbd65c700' then
+    raise exception '225: public.apply_supplier_credit no es la de la 069 (md5 distinto): se para sin tocar nada';
+  end if;
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'supplier_credits' and column_name = 'fe_nota_id')
+     or to_regprocedure('public.fe_saldos_registro(text)') is not null then
+    raise exception '225: algo de la 225 ya existe (¿corrió dos veces?): se para sin tocar nada';
+  end if;
+end
+$guarda225$;
+
+-- ── 1. supplier_credits: el saldo de una NC electrónica es un crédito más del proveedor ───────────────────────────
+alter table public.supplier_credits
+  add column location_id            text        references public.locations (id),
+  add column fe_nota_id             uuid        references public.fe_comprobantes (id),
+  add column fe_factura_id          uuid        references public.fe_comprobantes (id),
+  add column fe_origen              text,
+  add column fe_pago_movimiento_id  uuid        references public.cash_movements (id) on delete set null,
+  add column fe_pago_en             timestamptz,
+  add column fe_rol                 text,
+  add column cerrado_en             timestamptz,
+  add column cerrado_por            uuid        references public.profiles (id),
+  add column cerrado_motivo         text,
+  add column cerrado_nota           text,
+  add constraint supplier_credits_fe_chk check (
+    (fe_nota_id is null and fe_factura_id is null and fe_origen is null)
+    or (fe_nota_id is not null and fe_factura_id is not null and location_id is not null
+        and fe_origen in ('nc_posterior', 'dif_pago') and currency = 'CRC' and amount_crc > 0)),
+  add constraint supplier_credits_cerrado_chk check (
+    (cerrado_en is null and cerrado_motivo is null and cerrado_por is null and cerrado_nota is null)
+    or (cerrado_en is not null and cerrado_motivo in ('descontado', 'devolvio', 'revertir')
+        and length(btrim(coalesce(cerrado_nota, ''))) between 3 and 500));
+comment on column public.supplier_credits.location_id is
+  'Mig 225 (D-B4). Local del saldo: no se aplica a un pago de otro local (trigger en credit_applications). null = crédito cargado a mano antes de la 225 (como siempre).';
+comment on column public.supplier_credits.fe_pago_en is
+  'Mig 225. Fecha real del pago de la factura cuando se abrió el saldo (_caja_fecha_pago): la NC posterior se mide contra esta fecha.';
+comment on column public.supplier_credits.cerrado_motivo is
+  'Mig 225. descontado (el proveedor lo rebajó) · devolvio (devolvió la plata: el ingreso se registra en Caja como siempre) · revertir (no correspondía; la nota vuelve a la lista del cruce). Cerrado = saldo 0, no se aplica.';
+-- una fila VIVA por nota y factura (abrir dos veces = una); una revertida deja abrir de nuevo
+create unique index supplier_credits_fe_nota_un on public.supplier_credits (fe_nota_id, fe_factura_id)
+  where fe_nota_id is not null and cerrado_motivo is distinct from 'revertir';
+create index supplier_credits_location_idx on public.supplier_credits (location_id) where location_id is not null;
+
+-- ── 2. Bitácora (solo inserción; la escriben SOLO las funciones de abajo) ───────────────────────────────────────────
+create table public.fe_saldo_bitacora (
+  id          uuid        primary key default gen_random_uuid(),
+  credito_id  uuid        not null references public.supplier_credits (id),
+  accion      text        not null check (accion in ('abrir', 'cerrar', 'reabrir')),
+  motivo      text        check (motivo is null or motivo in ('nc_posterior', 'dif_pago', 'descontado', 'devolvio', 'revertir')),
+  monto       numeric(12,2),
+  texto       text        check (texto is null or length(btrim(texto)) between 3 and 500),
+  por         uuid        not null references public.profiles (id),
+  rol         text        not null,
+  en          timestamptz not null default now()
+);
+create index fe_saldo_bitacora_credito_idx on public.fe_saldo_bitacora (credito_id, en);
+alter table public.fe_saldo_bitacora enable row level security;
+create policy fe_saldo_bitacora_select on public.fe_saldo_bitacora for select to authenticated
+  using ((select public.get_my_role())::text in ('owner', 'contador'));
+revoke all on table public.fe_saldo_bitacora from public, anon, authenticated;
+grant select on table public.fe_saldo_bitacora to authenticated;
+create function public._fe_saldo_bitacora_inmutable()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $function$
+begin
+  raise exception 'fe_saldo_bitacora: la bitácora no se cambia ni se borra' using errcode = '42501';
+end;
+$function$;
+create trigger trg_fe_saldo_bitacora_inmutable before update or delete on public.fe_saldo_bitacora
+  for each row execute function public._fe_saldo_bitacora_inmutable();
+
+-- ── 3. Guardas de Caja (sin tocar apply_supplier_credit ni delete_supplier_credit) ────────────────────────────────
+-- Al aplicar: crédito cerrado → no; crédito con local y pago de otro local → no (D-B4). La aplicación de la 053 ya exige
+-- mismo proveedor y tope; esto corre dentro de la misma transacción (el crédito ya está bloqueado «for update»).
+create function public._credito_aplicar_guarda()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  c record;
+  v_loc text;
+begin
+  select s.location_id, s.cerrado_en into c from public.supplier_credits s where s.id = new.credit_id;
+  if c.cerrado_en is not null then
+    raise exception 'Ese saldo a favor ya está cerrado: no se puede aplicar' using errcode = '22023';
+  end if;
+  if c.location_id is not null then
+    select m.location_id into v_loc from public.cash_movements m where m.id = new.applied_to_movement_id;
+    if v_loc is distinct from c.location_id then
+      raise exception 'Ese saldo a favor es de otro local: no se aplica entre locales' using errcode = '22023';
+    end if;
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public._credito_aplicar_guarda() from public, anon, authenticated;
+create trigger trg_credito_aplicar_guarda before insert on public.credit_applications
+  for each row execute function public._credito_aplicar_guarda();
+
+create function public._credito_fe_no_borrar()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $function$
+begin
+  if old.fe_nota_id is not null then
+    raise exception 'Un saldo de nota de crédito electrónica no se borra: se cierra desde «🔗 Cruce de compras»' using errcode = '42501';
+  end if;
+  return old;
+end;
+$function$;
+create trigger trg_credito_fe_no_borrar before delete on public.supplier_credits
+  for each row execute function public._credito_fe_no_borrar();
+
+-- ── 4. Fecha real de un pago de Caja ───────────────────────────────────────────────────────────────────────────────
+-- approved_at si está; si no, el primer cambio a «aprobado» (movement_edits, trigger cash_movements_audit_edit); si nació
+-- aprobado, su created_at. Un pago que no está aprobado: null.
+create function public._caja_fecha_pago(p_mov uuid)
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+  select case when m.status::text = 'aprobado' then
+           coalesce(m.approved_at,
+                    (select min(e.edited_at) from public.movement_edits e
+                      where e.movement_id = m.id and e.after ->> 'status' = 'aprobado'
+                        and (e.before ->> 'status') is distinct from 'aprobado'),
+                    m.created_at)
+         end
+    from public.cash_movements m where m.id = p_mov;
+$function$;
+revoke all on function public._caja_fecha_pago(uuid) from public, anon, authenticated;
+
+-- ── 5. Lo que el cruce dice que el proveedor debe y todavía no está en Caja ─────────────────────────────────────────
+-- Interna: la llaman fe_saldos_registro y fe_saldo_abrir (definer, con la sesión de quien llama: fe_conciliacion valida
+-- el rol). estado: por_abrir · falta_decidir · sin_proveedor · en_dolares · otro_local · pago_compartido.
+create function public._fe_saldos_detectar(p_local text default null)
+returns table (factura_id uuid, nota_id uuid, notas uuid[], location_id text, supplier_id uuid, emisor_nombre text,
+               factura_consecutivo text, factura_clave_fin text, nota_clave_fin text, moneda text, monto numeric,
+               origen text, estado text, pago_movimiento uuid, pago_en timestamptz, nota_recibido timestamptz)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+#variable_conflict use_column
+declare
+  v_corte timestamptz := public.fe_corte_historico();
+  v_hoy   date := (now() at time zone 'America/Costa_Rica')::date;
+  v_dias  integer;
+  v_conc  jsonb;
+begin
+  -- D-40-1: nada antes del corte. La ventana del cruce arranca en el corte (antes: 400 días)
+  v_dias := least(400, greatest(7, v_hoy - (v_corte at time zone 'America/Costa_Rica')::date + 1));
+  v_conc := public.fe_conciliacion(p_local, v_dias);
+  return query
+  with
+  fc as materialized (
+    select (c ->> 'id')::uuid as fid, c ->> 'location_id' as el, (c ->> 'supplier_id')::uuid as sup,
+           c ->> 'emisor_nombre' as emisor, c ->> 'consecutivo' as consec, c ->> 'clave_fin' as clave_fin,
+           c ->> 'moneda' as moneda, coalesce((c ->> 'total')::numeric, 0) as total, coalesce((c ->> 'margen')::numeric, 0) as margen,
+           (c ->> 'pago_movimiento')::uuid as mov, c -> 'notas' as notas
+      from jsonb_array_elements(coalesce(v_conc -> 'comprobantes', '[]'::jsonb)) c
+     where c ->> 'tipo' in ('factura', 'tiquete', 'factura_compra')
+       and c ->> 'pago_estado' = 'aprobado' and c ->> 'pago_movimiento' is not null
+       and c ->> 'estado' not in ('excluida', 'rechazada_hacienda')
+       and jsonb_array_length(coalesce(c -> 'notas', '[]'::jsonb)) > 0
+  ),
+  -- cuántas facturas cubre cada pago (la diferencia de pago solo se mide con UNA)
+  nmov as (
+    select (c ->> 'pago_movimiento')::uuid as mov, count(*) as n
+      from jsonb_array_elements(coalesce(v_conc -> 'comprobantes', '[]'::jsonb)) c
+     where c ->> 'pago_movimiento' is not null and c ->> 'tipo' in ('factura', 'tiquete', 'factura_compra')
+     group by 1
+  ),
+  pago as (
+    select fc.*, public._caja_fecha_pago(fc.mov) as pago_en, m.supplier_id as mov_sup, m.location_id as mov_loc,
+           coalesce(m.amount_crc, 0) - coalesce((select sum(a.amount_applied) from public.credit_applications a
+                                                  where a.applied_to_movement_id = m.id and not a.reversed), 0) as pagado,
+           coalesce(nm.n, 0) as n_fact
+      from fc join public.cash_movements m on m.id = fc.mov left join nmov nm on nm.mov = fc.mov
+  ),
+  nt as (
+    select p.*, (n ->> 'id')::uuid as nid, n ->> 'tipo' as ntipo, coalesce((n ->> 'total')::numeric, 0) as nmonto,
+           n ->> 'efecto' as efecto, coalesce((n ->> 'descontado')::boolean, false) as descontado,
+           n ->> 'clave_fin' as nclave, (n ->> 'recibido_en')::timestamptz as nrec
+      from pago p cross join jsonb_array_elements(p.notas) n
+  ),
+  -- notas de crédito que cuentan para un saldo (D-40-1: recibidas desde el corte; sin las ya descontadas)
+  nc as (
+    select nt.*, (nt.nrec > coalesce(nt.pago_en, '-infinity'::timestamptz)) as posterior
+      from nt
+     where nt.ntipo = 'nota_credito' and not nt.descontado and nt.nrec >= v_corte
+       and nt.efecto in ('anula', 'devolucion', 'ajuste_precio', 'por_decidir', 'excede')
+  ),
+  -- antes del pago: diferencia entre lo pagado y lo esperado SIN las posteriores (las ND suben el esperado)
+  ant as (
+    select nc.fid, sum(nc.nmonto) as suma, (array_agg(nc.nid order by nc.nrec desc, nc.nid))[1] as ultima,
+           array_agg(nc.nid order by nc.nrec, nc.nid) as ids, bool_or(nc.efecto in ('por_decidir', 'excede')) as sin_decidir,
+           max(nc.nrec) as nrec, (array_agg(nc.nclave order by nc.nrec desc, nc.nid))[1] as nclave
+      from nc where not nc.posterior group by nc.fid
+  ),
+  nd as (
+    select nt.fid, sum(nt.nmonto) as suma from nt where nt.ntipo = 'nota_debito' group by nt.fid
+  ),
+  cand as (
+    -- NC posterior al pago: una fila por nota
+    select nc.fid, nc.nid, array[nc.nid] as ids, nc.nmonto as monto, 'nc_posterior'::text as origen,
+           nc.efecto in ('por_decidir', 'excede') as sin_decidir, nc.nclave, nc.nrec
+      from nc where nc.posterior
+    union all
+    -- NC anterior y pago de más (una sola factura en ese pago): una fila por factura, colgada de la última nota
+    select p.fid, a.ultima, a.ids,
+           least(a.suma, p.pagado - (p.total - a.suma + coalesce(d.suma, 0)))::numeric(12,2), 'dif_pago', a.sin_decidir, a.nclave, a.nrec
+      from pago p join ant a on a.fid = p.fid left join nd d on d.fid = p.fid
+     where p.pagado - (p.total - a.suma + coalesce(d.suma, 0)) > p.margen
+  )
+  select c.fid, c.nid, c.ids, p.el, coalesce(p.mov_sup, p.sup), p.emisor, p.consec, p.clave_fin, c.nclave, p.moneda,
+         c.monto, c.origen,
+         case when c.sin_decidir then 'falta_decidir'
+              when p.moneda is distinct from 'CRC' then 'en_dolares'
+              when coalesce(p.mov_sup, p.sup) is null then 'sin_proveedor'
+              when p.mov_loc is distinct from p.el then 'otro_local'
+              when c.origen = 'dif_pago' and p.n_fact <> 1 then 'pago_compartido'
+              else 'por_abrir' end,
+         p.mov, p.pago_en, c.nrec
+    from cand c join pago p on p.fid = c.fid
+   where c.monto > 0
+     -- ya está en Caja (abierto, descontado o devuelto); una revertida vuelve a la lista
+     and not exists (select 1 from public.supplier_credits s
+                      where s.fe_nota_id = c.nid and s.fe_factura_id = c.fid and s.cerrado_motivo is distinct from 'revertir');
+end;
+$function$;
+revoke all on function public._fe_saldos_detectar(text) from public, anon, authenticated;
+
+-- ── 6. Lectura para el cruce (owner y contador; el manager no ve saldos a favor, decisión del dueño 1-dic) ─────────
+create function public.fe_saldos_registro(p_local text default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_rol text := public._fe_rol_compras();
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Los saldos a favor los ven el dueño y el contador' using errcode = '42501';
+  end if;
+  if p_local is not null and not public._fe211_puede_local(p_local) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  return jsonb_build_object('rol', v_rol,
+    'detectados', coalesce((select jsonb_agg(jsonb_build_object(
+        'factura_id', d.factura_id, 'nota_id', d.nota_id, 'notas', to_jsonb(d.notas), 'location_id', d.location_id,
+        'supplier_id', d.supplier_id, 'emisor_nombre', d.emisor_nombre, 'consecutivo', d.factura_consecutivo,
+        'clave_fin', d.factura_clave_fin, 'nota_clave_fin', d.nota_clave_fin, 'moneda', d.moneda, 'monto', d.monto,
+        'origen', d.origen, 'estado', d.estado, 'pago_en', d.pago_en, 'nota_recibido', d.nota_recibido)
+        order by d.emisor_nombre, d.nota_recibido, d.nota_id)
+      from public._fe_saldos_detectar(p_local) d), '[]'::jsonb),
+    'en_caja', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', s.id, 'factura_id', s.fe_factura_id, 'nota_id', s.fe_nota_id, 'location_id', s.location_id,
+        'supplier_id', s.supplier_id, 'proveedor', sp.name, 'origen', s.fe_origen, 'monto', s.amount_crc,
+        'aplicado', coalesce(ap.aplicado, 0),
+        'saldo', case when s.cerrado_en is null then s.amount_crc - coalesce(ap.aplicado, 0) else 0 end,
+        'aplicaciones', coalesce(ap.n, 0), 'abierto_en', s.created_at, 'pago_en', s.fe_pago_en,
+        'nota_clave_fin', right(n.clave, 10), 'factura_clave_fin', right(f.clave, 10), 'consecutivo', f.consecutivo,
+        'cerrado_en', s.cerrado_en, 'cerrado_motivo', s.cerrado_motivo, 'cerrado_nota', s.cerrado_nota)
+        order by (s.cerrado_en is not null), sp.name, s.created_at, s.id)
+      from public.supplier_credits s
+      left join public.suppliers sp on sp.id = s.supplier_id
+      left join public.fe_comprobantes n on n.id = s.fe_nota_id
+      left join public.fe_comprobantes f on f.id = s.fe_factura_id
+      left join lateral (select sum(a.amount_applied) as aplicado, count(*) as n from public.credit_applications a
+                          where a.credit_id = s.id and not a.reversed) ap on true
+     where s.fe_nota_id is not null and s.cerrado_motivo is distinct from 'revertir'
+       and (p_local is null or s.location_id = p_local)
+       and public._fe211_puede_local(s.location_id)), '[]'::jsonb));
+end;
+$function$;
+revoke all on function public.fe_saldos_registro(text) from public, anon, authenticated;
+grant execute on function public.fe_saldos_registro(text) to authenticated;
+
+-- ── 7. Pasar a Caja (D-B2: lo confirma una persona) ─────────────────────────────────────────────────────────────────
+-- Vuelve a calcular en la base (no confía en lo que mandó la pantalla). «dif_pago» pide por qué (3–500).
+create function public.fe_saldo_abrir(p_nota uuid, p_factura uuid, p_texto text default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid uuid := auth.uid();
+  v_rol text := public._fe_rol_compras();
+  v_txt text := nullif(btrim(coalesce(p_texto, '')), '');
+  v_loc text;
+  v_ya  uuid;
+  d     record;
+  v_id  uuid;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Pasar un saldo a favor a Caja lo hace el dueño o el contador' using errcode = '42501';
+  end if;
+  if v_txt is not null and (length(v_txt) < 3 or length(v_txt) > 500) then
+    raise exception 'La nota tiene que tener de 3 a 500 caracteres' using errcode = '22023';
+  end if;
+  select coalesce(case when k.clase = 'otro_local' then k.location_destino end, c.location_id) into v_loc
+    from public.fe_comprobantes c left join public.fe_clasificaciones k on k.comprobante_id = c.id and k.vigente
+   where c.id = p_factura;
+  if not found then
+    raise exception 'Esa factura no existe' using errcode = '22023';
+  end if;
+  if v_loc is null or not public._fe211_puede_local(v_loc) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('fe-saldo:' || p_nota::text || ':' || p_factura::text, 225));
+  select s.id into v_ya from public.supplier_credits s
+   where s.fe_nota_id = p_nota and s.fe_factura_id = p_factura and s.cerrado_motivo is distinct from 'revertir';
+  if v_ya is not null then
+    return jsonb_build_object('resultado', 'ya_estaba', 'id', v_ya);
+  end if;
+  select * into d from public._fe_saldos_detectar(v_loc) x where x.nota_id = p_nota and x.factura_id = p_factura;
+  if not found then
+    raise exception 'Ese saldo ya no está para pasar a Caja (actualizá la lista)' using errcode = '22023';
+  end if;
+  if d.estado <> 'por_abrir' then
+    raise exception '%', case d.estado
+      when 'falta_decidir' then 'Primero decidí qué corrige la nota'
+      when 'en_dolares' then 'Caja todavía no aplica saldos en dólares'
+      when 'sin_proveedor' then 'El pago no tiene proveedor: vinculá el emisor con un proveedor de Caja'
+      when 'otro_local' then 'El pago es de otro local que la factura: revisalo a mano'
+      else 'El pago cubre varias facturas: la diferencia se revisa a mano' end using errcode = '22023';
+  end if;
+  if d.origen = 'dif_pago' and v_txt is null then
+    raise exception 'Confirmá por qué (de 3 a 500 caracteres): ¿se pagó el total sin descontar la nota?' using errcode = '22023';
+  end if;
+  insert into public.supplier_credits (supplier_id, origin, amount_crc, amount_usd, currency, fecha_origen, motivo, referencia,
+                                       created_by, location_id, fe_nota_id, fe_factura_id, fe_origen, fe_pago_movimiento_id,
+                                       fe_pago_en, fe_rol)
+  values (d.supplier_id, 'nota_credito', d.monto, 0, 'CRC', (d.nota_recibido at time zone 'America/Costa_Rica')::date,
+          case d.origen when 'nc_posterior' then 'Nota de crédito electrónica llegada después del pago'
+                        else 'Pago de la factura sin descontar la nota de crédito' end
+            || ' · factura …' || right(coalesce(d.factura_clave_fin, ''), 4) || coalesce(' · ' || v_txt, ''),
+          'NC …' || coalesce(d.nota_clave_fin, ''), v_uid, d.location_id, p_nota, p_factura, d.origen, d.pago_movimiento,
+          d.pago_en, v_rol)
+  returning id into v_id;
+  insert into public.fe_saldo_bitacora (credito_id, accion, motivo, monto, texto, por, rol)
+  values (v_id, 'abrir', d.origen, d.monto, v_txt, v_uid, v_rol);
+  return jsonb_build_object('resultado', 'abierto', 'id', v_id, 'monto', d.monto, 'origen', d.origen);
+end;
+$function$;
+revoke all on function public.fe_saldo_abrir(uuid, uuid, text) from public, anon, authenticated;
+grant execute on function public.fe_saldo_abrir(uuid, uuid, text) to authenticated;
+
+-- ── 8. Cerrar (ya lo descontaron · devolvió la plata · deshacer) y reabrir ─────────────────────────────────────────
+-- «revertir» solo sin nada aplicado (lo aplicado en Caja no se toca desde acá). Cerrar deja el saldo en 0: lo aplicado
+-- antes queda como está.
+create function public.fe_saldo_cerrar(p_credito uuid, p_motivo text, p_texto text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid uuid := auth.uid();
+  v_rol text := public._fe_rol_compras();
+  v_txt text := nullif(btrim(coalesce(p_texto, '')), '');
+  s     record;
+  v_ap  numeric;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Cerrar un saldo a favor lo hace el dueño o el contador' using errcode = '42501';
+  end if;
+  if p_motivo is null or p_motivo not in ('descontado', 'devolvio', 'revertir') then
+    raise exception 'Motivo inválido' using errcode = '22023';
+  end if;
+  if v_txt is null or length(v_txt) < 3 or length(v_txt) > 500 then
+    raise exception 'Escribí por qué (de 3 a 500 caracteres)' using errcode = '22023';
+  end if;
+  select c.id, c.location_id, c.fe_nota_id, c.cerrado_en, c.amount_crc into s
+    from public.supplier_credits c where c.id = p_credito for update;
+  if not found or s.fe_nota_id is null then
+    raise exception 'Ese saldo no es de una nota de crédito electrónica' using errcode = '22023';
+  end if;
+  if not public._fe211_puede_local(s.location_id) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  if s.cerrado_en is not null then
+    return jsonb_build_object('resultado', 'ya_estaba');
+  end if;
+  select coalesce(sum(a.amount_applied), 0) into v_ap from public.credit_applications a where a.credit_id = p_credito and not a.reversed;
+  if p_motivo = 'revertir' and v_ap > 0 then
+    raise exception 'Ya se aplicó en Caja: no se puede deshacer. Si el proveedor ya lo descontó, usá «Ya lo descontaron»' using errcode = '22023';
+  end if;
+  update public.supplier_credits c set cerrado_en = now(), cerrado_por = v_uid, cerrado_motivo = p_motivo, cerrado_nota = v_txt
+   where c.id = p_credito;
+  insert into public.fe_saldo_bitacora (credito_id, accion, motivo, monto, texto, por, rol)
+  values (p_credito, 'cerrar', p_motivo, s.amount_crc - v_ap, v_txt, v_uid, v_rol);
+  return jsonb_build_object('resultado', 'cerrado', 'saldo_cerrado', s.amount_crc - v_ap);
+end;
+$function$;
+revoke all on function public.fe_saldo_cerrar(uuid, text, text) from public, anon, authenticated;
+grant execute on function public.fe_saldo_cerrar(uuid, text, text) to authenticated;
+
+-- Reabrir: deshace «ya lo descontaron» o «devolvió la plata» (un «revertir» no se reabre: se vuelve a pasar a Caja)
+create function public.fe_saldo_reabrir(p_credito uuid, p_texto text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid uuid := auth.uid();
+  v_rol text := public._fe_rol_compras();
+  v_txt text := nullif(btrim(coalesce(p_texto, '')), '');
+  s     record;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Reabrir un saldo a favor lo hace el dueño o el contador' using errcode = '42501';
+  end if;
+  if v_txt is null or length(v_txt) < 3 or length(v_txt) > 500 then
+    raise exception 'Escribí por qué se reabre (de 3 a 500 caracteres)' using errcode = '22023';
+  end if;
+  select c.id, c.location_id, c.fe_nota_id, c.cerrado_motivo into s from public.supplier_credits c where c.id = p_credito for update;
+  if not found or s.fe_nota_id is null then
+    raise exception 'Ese saldo no es de una nota de crédito electrónica' using errcode = '22023';
+  end if;
+  if not public._fe211_puede_local(s.location_id) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  if s.cerrado_motivo is null then
+    return jsonb_build_object('resultado', 'ya_estaba');
+  end if;
+  if s.cerrado_motivo = 'revertir' then
+    raise exception 'Un saldo deshecho no se reabre: pasalo a Caja otra vez desde la lista' using errcode = '22023';
+  end if;
+  update public.supplier_credits c set cerrado_en = null, cerrado_por = null, cerrado_motivo = null, cerrado_nota = null
+   where c.id = p_credito;
+  insert into public.fe_saldo_bitacora (credito_id, accion, motivo, texto, por, rol)
+  values (p_credito, 'reabrir', s.cerrado_motivo, v_txt, v_uid, v_rol);
+  return jsonb_build_object('resultado', 'reabierto');
+end;
+$function$;
+revoke all on function public.fe_saldo_reabrir(uuid, text) from public, anon, authenticated;
+grant execute on function public.fe_saldo_reabrir(uuid, text) to authenticated;

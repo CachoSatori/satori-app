@@ -788,6 +788,12 @@
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
+    },
+    "225": {
+      "nombre": "fe_saldos_registro",
+      "bloque": "operacion2",
+      "rama": "claude/40-saldos-a-favor",
+      "destino": "Ítem 40, PR-A (B4 + B1 de G-020; D-B1/B2/B4/B5, D-40-1/2 del dueño): el saldo a favor de una NC electrónica entra al registro de Caja (supplier_credits + local, nota, factura, fecha real del pago, cierre) con bitácora; guardas de local y de cierre al aplicar; detección y pase a Caja desde el cruce (owner y contador). 223 reservada (cruce «exacta»), 224 en prod: por eso 225. PR en borrador, SIN FIRMA."
     }
   }
 }

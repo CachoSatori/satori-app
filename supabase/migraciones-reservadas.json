@@ -788,6 +788,12 @@
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
+    },
+    "233": {
+      "nombre": "revocar_truncate_public",
+      "bloque": "operacion2",
+      "rama": "claude/seg-revocar-truncate",
+      "destino": "Seguridad (defensa en profundidad, 5-dic): TRUNCATE fuera para anon y authenticated en todo public (prod: 20 y 44 tablas) y en los privilegios por defecto de postgres en public; guarda si una función invocadora alcanzable vive de TRUNCATE; vuelta atrás con la lista explícita de prod. 225–232 tomadas por PRs abiertos: por eso 233. PR en borrador, SIN FIRMA."
     }
   }
 }

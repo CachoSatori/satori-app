@@ -16,8 +16,8 @@ interface ErrorPg { code?: string; message?: string }
 function textoError(e: ErrorPg | null, porDefecto: string): string {
   if (!e) return porDefecto
   if (e.code === '42501') return 'No tenés permiso para esto (o ese local no es tuyo).'
-  // 22023: los motivos los escribe la 207 en español, para la pantalla
-  if (e.code === '22023' && e.message) return e.message
+  // 22023: los motivos los escribe la base en español, para la pantalla (sin la etiqueta en mayúsculas de la 231)
+  if (e.code === '22023' && e.message) return e.message.replace(/^[A-Z_]+: /, '')
   return porDefecto
 }
 
@@ -182,4 +182,42 @@ export function vincularEmisor(cedula: string, supplierId: string, activo = true
 }
 export function setAvisosManager(locationId: string, encendido: boolean) {
   return guardarFila('compras_avisos_local', { location_id: locationId }, { avisos_manager: encendido })
+}
+
+// ── Mig 231: proveedor único (la cédula vive en el proveedor; emisor sin proveedor → alta o «no es proveedor») ─────────
+export type SugerenciaEmisor = 'alta' | 'mismo_nombre' | 'ambiguo'
+export interface EmisorSinDestino {
+  cedula: string
+  nombre: string | null
+  razon_social: string | null
+  n_fe: number
+  ultima: string | null
+  sugerencia: SugerenciaEmisor
+  sugerido_supplier_id: string | null
+}
+const SUGERENCIAS: SugerenciaEmisor[] = ['alta', 'mismo_nombre', 'ambiguo']
+export function leerEmisoresSinDestino(raw: unknown): EmisorSinDestino[] {
+  return (Array.isArray(raw) ? raw : []).map((x): EmisorSinDestino | null => {
+    const o = resultadoDe(x)
+    const cedula = t(o.cedula)
+    if (!cedula) return null
+    const sug = SUGERENCIAS.includes(o.sugerencia as SugerenciaEmisor) ? (o.sugerencia as SugerenciaEmisor) : 'ambiguo'
+    return { cedula, nombre: t(o.nombre), razon_social: t(o.razon_social), n_fe: Number(o.n_fe) || 0, ultima: t(o.ultima),
+             sugerencia: sug, sugerido_supplier_id: t(o.sugerido_supplier_id) }
+  }).filter((x): x is EmisorSinDestino => x !== null)
+}
+/** Emisores desde el corte sin proveedor ni destino (owner y contador; manager, su local). */
+export function getEmisoresSinDestino(local: string | null = null): Promise<Resultado<EmisorSinDestino[]>> {
+  return rpc('fe_emisores_sin_destino', { p_local: local }, 'No se pudo leer qué emisores faltan vincular.', leerEmisoresSinDestino)
+}
+/** Owner: proveedor nuevo con los datos de la última factura del emisor (nombre, razón social, cédula). No toca Caja. */
+export function altaProveedorDesdeFe(cedula: string) {
+  return rpc('proveedor_alta_desde_fe', { p_cedula: cedula }, 'No se pudo dar de alta el proveedor.', resultadoDe)
+}
+/** Owner y contador: el emisor no es proveedor (alquiler, servicio público…). Queda con quién, cuándo y la nota. */
+export function marcarNoEsProveedor(cedula: string, nota: string) {
+  return rpc('fe_emisor_no_es_proveedor', { p_cedula: cedula, p_nota: nota }, 'No se pudo marcar el emisor.', resultadoDe)
+}
+export function quitarNoEsProveedor(cedula: string, nota: string) {
+  return rpc('fe_emisor_destino_quitar', { p_cedula: cedula, p_nota: nota }, 'No se pudo quitar la marca.', resultadoDe)
 }

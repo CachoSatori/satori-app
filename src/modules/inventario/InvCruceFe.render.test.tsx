@@ -4,7 +4,7 @@
 // local, no reclasifica, y los avisos le llegan solo si el owner los encendió. «Para revisar» nunca elige solo: la
 // persona toca «Es esta recepción». Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
 const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null, servicios: null as unknown, candidatos: { rol: 'owner', facturas: [] } as unknown,
@@ -35,6 +35,11 @@ const api = vi.hoisted(() => ({
   getSaldosAFavor: vi.fn(async () => ({ ok: true, data: H.saldos })),
   decidirNota: vi.fn(async () => ({ ok: true, data: { resultado: 'ok' } })),
   deshacerNota: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
+  // 231: emisores sin proveedor (solo el owner la pide)
+  getEmisoresSinDestino: vi.fn(async () => ({ ok: true, data: [{ cedula: '310100023104', nombre: 'Emisor ficticio 231', razon_social: null,
+    n_fe: 2, ultima: null, sugerencia: 'alta', sugerido_supplier_id: null }] })),
+  altaProveedorDesdeFe: vi.fn(async () => ({ ok: true, data: {} })),
+  marcarNoEsProveedor: vi.fn(async () => ({ ok: true, data: {} })),
 }))
 vi.mock('../../shared/api/feCruce', () => api)
 vi.mock('../../shared/api/feServicios', () => srv)
@@ -161,6 +166,21 @@ describe('InvCruceFe', () => {
     render(<InvCruceFe rol="manager" />)
     await screen.findAllByText(/fact 12/)
     expect(document.querySelector('[data-bloque="avisos"]')).not.toBeNull()
+  })
+  it('231 · «Emisores sin proveedor»: el owner la ve (y la pide); contador y manager no', async () => {
+    H.conc = conc({})
+    render(<InvCruceFe rol="owner" />)
+    expect(await screen.findByText('Emisores sin proveedor (1)')).toBeTruthy()
+    cleanup()
+    api.getEmisoresSinDestino.mockClear()
+    for (const rol of ['contador', 'manager']) {
+      H.conc = conc({ rol })
+      render(<InvCruceFe rol={rol} />)
+      await screen.findAllByText(/fact 1\b/)
+      expect(screen.queryByText(/Emisores sin proveedor/)).toBeNull()
+      cleanup()
+    }
+    expect(api.getEmisoresSinDestino).not.toHaveBeenCalled()
   })
   it('owner: vincula el emisor con el proveedor sugerido y enciende los avisos del manager por local', async () => {
     H.conc = conc({ comprobantes: [fe({ id: 'k1', estado: 'conciliada', metodo: 'clave', document_id: 'dk', indice: 0 })],

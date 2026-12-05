@@ -140,11 +140,49 @@ describe('AgregarAsistente — cartel de calidad de lectura (confianza / cuadre)
     await waitFor(() => expect(createSpy).toHaveBeenCalled())
   })
 
-  it('requiere_revision=true → aviso prominente aunque la confianza sea alta', async () => {
+  it('requiere_revision=true → aviso prominente aunque la confianza sea alta, y dice «Requiere revisión» (no «Confianza baja»)', async () => {
     extractSpy.mockResolvedValueOnce([{ tipo: 'factura', proveedor: 'Y', moneda: 'CRC', total: 5000, confianza: 0.9, requiere_revision: true, items: [{ descripcion: 'a', total: 5000 }] }])
     renderAsistente()
     takePhoto()
-    await waitFor(() => expect(screen.getByText(/revisá bien los campos y los ítems/)).toBeTruthy())
+    const aviso = await screen.findByTestId('aviso-lectura')
+    expect(aviso.textContent).toMatch(/^⚠ Requiere revisión — /)
+    expect(aviso.textContent).not.toMatch(/Confianza baja/)
+  })
+
+  it('confianza baja sin requiere_revision → dice «Confianza baja»', async () => {
+    extractSpy.mockResolvedValueOnce([{ tipo: 'factura', proveedor: 'Y', moneda: 'CRC', total: 5000, confianza: 0.3, items: [{ descripcion: 'a', total: 5000 }] }])
+    renderAsistente()
+    takePhoto()
+    const aviso = await screen.findByTestId('aviso-lectura')
+    expect(aviso.textContent).toMatch(/^⚠ Confianza baja — /)
+  })
+
+  it('confianza alta sin requiere_revision → sin aviso de lectura', async () => {
+    extractSpy.mockResolvedValueOnce([{ tipo: 'factura', proveedor: 'Y', moneda: 'CRC', total: 5000, confianza: 0.9, items: [{ descripcion: 'a', total: 5000 }] }])
+    renderAsistente()
+    takePhoto()
+    await screen.findByText(/Factura leída/)
+    expect(screen.queryByTestId('aviso-lectura')).toBeNull()
+  })
+
+  // (5-dic) Clave FE leída que no coincide con lo leído → «Revisar clave», sin bloquear el registro.
+  const CLAVE_OK = '506' + '200626' + '003101000000' + '00100001010000000123' + '1' + '00000001'
+  it('clave FE coherente → sin «Revisar clave»', async () => {
+    extractSpy.mockResolvedValueOnce([{ tipo: 'factura', proveedor: 'Y', proveedor_cedula: '3-101-000000', numero_documento: '00100001010000000123', clave_fe: CLAVE_OK, moneda: 'CRC', fecha: '2026-06-20', total: 5000, confianza: 0.9, items: [] }])
+    renderAsistente()
+    takePhoto()
+    await screen.findByText(/Factura leída/)
+    expect(screen.queryByTestId('revisar-clave')).toBeNull()
+  })
+
+  it('clave FE con cédula distinta → «Revisar clave» y se puede registrar igual', async () => {
+    extractSpy.mockResolvedValueOnce([{ tipo: 'factura', proveedor: 'Y', proveedor_cedula: '3-101-999999', numero_documento: '00100001010000000123', clave_fe: CLAVE_OK, moneda: 'CRC', fecha: '2026-06-20', total: 5000, confianza: 0.9, items: [] }])
+    renderAsistente()
+    takePhoto()
+    const aviso = await screen.findByTestId('revisar-clave')
+    expect(aviso.textContent).toMatch(/Revisar clave: la cédula de la clave no coincide con la cédula leída\./)
+    confirmar()
+    await waitFor(() => expect(createSpy).toHaveBeenCalled())
   })
 
   it('los ítems no suman el total (cuadra=false) → muestra el aviso de cuadre', async () => {

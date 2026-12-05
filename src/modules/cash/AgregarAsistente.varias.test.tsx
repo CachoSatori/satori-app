@@ -23,7 +23,8 @@ import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-libra
 import type { CashMovement, CashSession, Supplier } from '../../shared/types/database'
 import { tablaDocs, vaciarDocs } from '../../shared/api/documentosEnMemoria.testutil'
 
-const clave = (n: number) => `506131126003101000000001000010100000${String(n).padStart(4, '0')}1100000001`
+// (5-dic) Clave coherente con lo leído (fecha 13-11-26, cédula, consecutivo = número): si no, sale «Revisar clave».
+const clave = (n: number) => `506131126003101000000${`0010000101000000${n}`.padStart(20, '0')}100000001`
 const fac = (n: number, total: number, over: Record<string, unknown> = {}) => ({
   tipo: 'factura', proveedor: 'Proveedor de prueba 2', proveedor_cedula: '3101000000', numero_documento: `0010000101000000${n}`,
   moneda: 'CRC', fecha: '2026-11-13', total, confianza: 0.9, items: [], clave_fe: clave(n), ...over,

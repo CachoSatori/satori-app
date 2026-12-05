@@ -11,6 +11,7 @@ import {
   type DocRevisado, type ConFecha,
 } from '../../shared/utils/facturaDuplicada'
 import { normalizeInvoiceImage } from '../../shared/utils/imageNormalize'
+import { avisoClaveFE, avisoLectura } from '../../shared/utils/lecturaFactura'
 import { classifyMovement } from '../../shared/utils/classifyMovement'
 import { PAGO_META, formasPago, type Pago } from '../../shared/utils/pagoMatrix'
 import { norm } from '../../shared/api/inventoryIngest'
@@ -596,7 +597,10 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
   const lectura = photo?.extracted ?? null
   const lecturaPct = lectura ? Math.round((lectura.confianza ?? 0) * 100) : 0
   const lecturaCuadra = lectura ? cuadra(lectura) : true
-  const lecturaAlerta = !!lectura && (lectura.requiere_revision === true || (lectura.confianza ?? 0) < 0.5)
+  // (5-dic) «Confianza baja» solo si la confianza es baja; con requiere_revision y confianza alta dice «Requiere revisión».
+  const lecturaAlerta = avisoLectura(lectura)
+  // (5-dic) Clave FE leída: formato (50 dígitos, 506) y que fecha, cédula y consecutivo coincidan con lo leído. No bloquea.
+  const claveAlerta = avisoClaveFE(lectura)
   // Ítems leídos (read-only) para revisar antes de confirmar. El emparejamiento va en Revisión, no acá.
   const lineItems = lectura?.items ?? []
   const fmtMoney = (n: number) => (lectura?.moneda === 'USD' ? fd : fi)(n)
@@ -718,8 +722,13 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
                 {lecturaCuadra ? '✓ los ítems cuadran con el total leído' : '⚠ los ítems no suman el total — puede faltar alguna línea, revisá'}
               </div>
               {lecturaAlerta && (
-                <div className="cd-method-info pend" role="alert" style={{ marginTop: 4 }}>
-                  ⚠ Confianza baja — revisá bien los campos y los ítems antes de confirmar.
+                <div className="cd-method-info pend" role="alert" data-testid="aviso-lectura" style={{ marginTop: 4 }}>
+                  ⚠ {lecturaAlerta}
+                </div>
+              )}
+              {claveAlerta && (
+                <div className="cd-method-info pend" role="alert" data-testid="revisar-clave" style={{ marginTop: 4 }}>
+                  ⚠ {claveAlerta} Compará la clave con la factura; podés registrar igual.
                 </div>
               )}
             </div>

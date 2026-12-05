@@ -38,7 +38,7 @@ todavía**: el control al aplicar, los créditos por factura y la bitácora son 
 |---|---|
 | Cabeza del PR | `<SHA del PR>` |
 | md5 vivos que exige la guarda (sin espacios) | `fe_conciliacion` `1d361f8a4ca16ba4135749c265276678` (216) · `fe_corte_historico` `bd52bfbba0ab3fdd72dbfe9be337ae98` (209) · `_fe_rol_compras` `88a1994ee678b4e3640426fb3e88260e` (207) · `_fe211_puede_local` `687c670838af5a67b5b77c014c4058fa` (211) |
-| md5 de las funciones nuevas | `<los da la P2 en staging: md5_234>` |
+| md5 de las funciones nuevas (sin espacios) | `_fe_saldo_base` `a858a07973c219737ad6d5fcc0cd0887` · `fe_saldos` `1f7f64fe221eda7cbb32ae4290dfcbcb` |
 | Sagrados | `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44` |
 
 ## 3. Lecturas previas en PROD (ref `yiczgdti…`; SOLO SELECT)
@@ -93,13 +93,14 @@ clave) no la ve: si `fe_saldos` trae una factura más, se explica con su motivo 
 - **Guardas y vuelta atrás:** 90 dos veces se para · 91 `fe_conciliacion` con otro cuerpo se para · 92 la vuelta atrás deja
   el catálogo de `public` exacto (firma, md5 y permisos de cada función) · 93 los bloques se deshicieron.
 
-**Mutaciones** (`--mutar todas`): ver la tabla del PR (todas muerden). Las de «tope», «tope por proveedor», «llave»,
+**Mutaciones** (`--mutar todas`): **27/27 muerden** (tabla en el PR). Las de «tope», «tope por proveedor», «llave»,
 «FOR SHARE», «calcular antes del candado» y «des-revertir» son del PR 2 (no hay nada que aplicar en el PR 1).
 
 **I5:** `supabase/i5_cash_movements.test.ts` (gate) — ninguna migración ≥ 225 escribe `cash_movements`; la 234 tampoco.
 
-**P2** (×3 de prod: 723 FE desde el corte con foto y pago, 27 notas, + 3 600 históricas de relleno): local, ver el PR.
-Meta < 1 s y ≤ ×1,5 de `fe_conciliacion` sola. En staging: §8 (sembrar · medir · limpiar).
+**P2** (×3 de prod: 723 FE desde el corte con foto y pago, 27 notas, + 3 600 históricas de relleno), local ×3:
+`_fe_saldo_base` 98 / 98 / 103 ms y `fe_saldos` 97 / 98 / 103 ms contra `fe_conciliacion` sola 85 / 85 / 88 ms (×1,14–1,17).
+Meta < 1 s y ≤ ×1,5 de `fe_conciliacion` sola ✔. En staging: §8 (sembrar · medir · limpiar).
 
 ## 5. Humo antes y después (prod, solo lectura; la MISMA consulta)
 
@@ -143,6 +144,7 @@ ERROR a propósito con el resultado en JSON (nunca llega a commit). De a UNA lla
    3b. python3 scripts/sql/234_pruebas.py --p2-staging medir     → ERROR con mediana_ms {conciliacion, base, saldos} (×3 la
        misma llamada; anotá las tres). Meta: base y saldos < 1000 ms y ≤ ×1,5 de conciliacion.
    3c. python3 scripts/sql/234_pruebas.py --p2-staging limpiar   → NOTICE «siembra limpia»
+       (borra el owner ficticio de la siembra: la guarda SEC-01 exige que quede otro owner activo, como en staging)
 4. Repetí el 0 y además:
    select count(*) from public.locations where id like 'prueba-234%';                     → 0
    select count(*) from auth.users where id::text like '00000000-0000-4000-8234-%';        → 0
@@ -161,4 +163,4 @@ Entrega: las salidas, hora CR y SHA.
 ## 10. Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
-| 2026-12-05 | Agente constructor | PR en borrador; §3 en prod (solo SELECT); batería local 31/31, oráculo 10 080 controles, mutaciones y P2 local en el PR; §8 pendiente |
+| 2026-12-05 | Agente constructor | PR en borrador; §3 en prod (solo SELECT); batería local 31/31 (oráculo 10 080 controles), mutaciones 27/27, P2 local ×3 ✔; §8 (staging) pendiente |

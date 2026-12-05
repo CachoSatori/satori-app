@@ -35,7 +35,7 @@ renumerarla. Si el coordinador prefiere la 226 primero, se intercambian los núm
 - **318 / I3 (D-G21-3):** `inv_compras_sincronizar` (cuerpo de la 218 + una línea) cuenta «exacta por confirmar» como
   cruzada: la foto con líneas queda `reemplazado` (`fe_llego`) y cuenta solo la FE; si después se elige otra recepción o se
   descarta, la foto vuelve sola (`fe_descruzada`, camino de siempre).
-- Pantalla «🔗 Cruce de compras»: aviso «quedó cruzada (exacta…)», bloque «Pedido repetido» con **«Cruzar las dos»**, la
+- Pantalla «🔗 Cruce de compras» (lo nuevo, detrás del interruptor solo-owner: §9): aviso «quedó cruzada (exacta…)», bloque «Pedido repetido» con **«Cruzar las dos»**, la
   exacta de una gemela sin botón suelto, y «Elegir una recepción sin FE…» solo con las de la misma moneda y emisor. Guía
   `docs/sop-app/INVENTARIO.md` al día.
 
@@ -139,7 +139,7 @@ Guardrails: no apliques la 226 en staging ni toques prod. Si el conector pide co
 
 ## 9. DECISIÓN DEL DUEÑO: visible o detrás del interruptor
 La spec (SPEC-flujo-compras-stock §3.3 regla 4) pide que nada nuevo entre visible: interruptor solo-owner hasta la validación
-física. En las piezas 2 y 4 el dueño eligió «visible y valida en prod». **Este PR no agrega interruptor**: entra visible.
+física. En las piezas 2 y 4 el dueño eligió «visible y valida en prod». ~~Este PR no agrega interruptor: entra visible.~~ (superado: ver la decisión al final de esta sección).
 Qué cambia en pantalla («Inventario → 🔗 Cruce de compras»; el cajero no ve esta pestaña):
 | Cambio | Owner | Contador | Manager (sus locales) |
 |---|---|---|---|
@@ -152,6 +152,22 @@ Qué cambia en pantalla («Inventario → 🔗 Cruce de compras»; el cajero no 
 Hoy en prod: 14 «exactas por confirmar» (verían el aviso nuevo al tocarlas) y **0 pares de gemelas** (el bloque no aparecería todavía).
 Opciones: (a) visible, como piezas 2 y 4, con validación física en prod · (b) detrás de un interruptor solo-owner (lo agrega
 otro commit de este PR). **Decide el dueño.**
+
+**Decidido por el dueño 5-dic: (b) interruptor solo-owner para la pantalla; correcciones de base para todos.** Aplicado:
+- **Mecanismo:** el que ya existía (compras P1, `shared/pantallasPausa.ts`): solo owner, por usuario y por local, en el
+  navegador; nada de esquema. Novedad `cruce226`, casilla «Ver lo nuevo del cruce» en Admin → Locales (guía 6.6, Tarea
+  5d). Inventario le pasa `verNuevo226` a la pantalla y `InvCruceFe` exige además `rol === 'owner'`.
+- **Detrás del interruptor (filas 1–3 de la tabla):** el aviso «Listo: quedó cruzada (exacta, con tu toque).» y el bloque
+  «Pedido repetido» con «Cruzar las dos» (con la «· va con «Cruzar las dos»» en lugar del botón). Apagado no se llama a
+  `fe_cruce_gemelas`; owner, contador y manager ven el aviso «…a mano» y cada foto con su «Es esta recepción», como hoy.
+- **Para todos (filas 4–6, integridad):** el rechazo de la base (otro proveedor u otra moneda, y la foto exacta de una
+  gemela elegida sola) se muestra tal cual (22023); «Elegir una recepción sin FE…» filtrada (`recepcionCompatible`) y
+  «🧮 Líneas y costos» (es la base: la 318). El método `exacta` se guarda igual para todos (lo decide la base).
+- **Consecuencia a saber:** con el interruptor apagado, un par de gemelas real no lo puede cruzar el contador ni el manager
+  (la base rechaza la exacta suelta y su mensaje nombra un botón que no ven); lo cruza el owner con el interruptor prendido,
+  o se elige a mano otra recepción / se descarta. Hoy en prod: **0 pares**.
+- **La migración no cambió:** `226_fe_cruce_exacta.sql` md5 `8bb20e01a593ddb55224914a1e03791e` (= §2), sha256
+  `1f0cdbae1fc413cef2f157e058ad8e869e1a5448ac090ce608e01ce605c3e58b` antes y después; rollback y pruebas SQL sin tocar.
 
 ## 10. Decisiones propias (para revisar)
 1. **Número 226** (no 223) y orden 225 → 226 (arriba).
@@ -169,3 +185,5 @@ otro commit de este PR). **Decide el dueño.**
 | 2026-12-05 01:40 | Agente constructor | PR en borrador; batería local 37/37, 16 mutaciones, P2 local ✓; lecturas de prod §3 |
 | 2026-12-05 | Verificador independiente | LISTO en lo técnico (ronda 1); pide 6 casos más, revisar el chequeo «las dos conciliadas» y la decisión de visibilidad |
 | 2026-12-05 | Agente constructor | Ronda 2: 42/42, 22 mutaciones, P2 ✓; §9 para el dueño |
+| 2026-12-05 | Dueño | §9: opción (b), interruptor solo-owner para la pantalla; correcciones de base para todos |
+| 2026-12-05 | Agente constructor | Interruptor `cruce226` (sin SQL; misma migración, mismo sha256); pruebas por rol prendido/apagado |

@@ -117,18 +117,33 @@ describe('InvCruceFe', () => {
     fireEvent.click(within(t).getByRole('button', { name: 'Es esta recepción' }))
     await waitFor(() => expect(api.resolverCruce).toHaveBeenCalledWith('c20', 'elegir', 'd20', 0))
   })
-  it('226: el toque sobre la exacta dice que quedó «exacta» (lo decide la base)', async () => {
+  // PASE-226 §9 (dueño 5-dic, opción b): lo nuevo de PANTALLA solo con el interruptor solo-owner prendido.
+  const exactaC20 = () => conc({ comprobantes: [
+    fe({ id: 'c20', consecutivo: '00000000000000000020', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd20', indice: 0,
+         candidatos: [{ document_id: 'd20', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: true, clave_parecida: false }] }),
+  ] })
+  it('226 (interruptor prendido, owner): el toque sobre la exacta dice que quedó «exacta» (lo decide la base)', async () => {
     H.metodo = 'exacta'
-    H.conc = conc({ comprobantes: [
-      fe({ id: 'c20', consecutivo: '00000000000000000020', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd20', indice: 0,
-           candidatos: [{ document_id: 'd20', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: true, clave_parecida: false }] }),
-    ] })
-    render(<InvCruceFe rol="manager" />)
+    H.conc = exactaC20()
+    render(<InvCruceFe rol="owner" verNuevo226 />)
     await screen.findAllByText(/fact 20/)
     fireEvent.click(within(document.querySelector('div[data-comprobante="c20"]') as HTMLElement).getByRole('button', { name: 'Es esta recepción' }))
     expect(await screen.findByText('Listo: quedó cruzada (exacta, con tu toque).')).toBeTruthy()
   })
-  it('226 (D-G21-1): gemelas → «Pedido repetido» y «Cruzar las dos» en las dos tarjetas; su recepción exacta no se elige sola', async () => {
+  it.each([
+    ['owner', false], ['contador', false], ['manager', false],
+    // el prop solo no alcanza: fuera del owner, el interruptor no existe
+    ['contador', true], ['manager', true],
+  ] as const)('226 (interruptor apagado) %s (prop %s): el toque sobre la exacta dice lo de hoy, «a mano»', async (rol, prop) => {
+    H.metodo = 'exacta'
+    H.conc = exactaC20()
+    render(<InvCruceFe rol={rol} verNuevo226={prop} />)
+    await screen.findAllByText(/fact 20/)
+    fireEvent.click(within(document.querySelector('div[data-comprobante="c20"]') as HTMLElement).getByRole('button', { name: 'Es esta recepción' }))
+    expect(await screen.findByText('Listo: quedó cruzada a mano.')).toBeTruthy()
+    expect(screen.queryByText(/exacta, con tu toque/)).toBeNull()
+  })
+  const cargarGemelas = () => {
     const cand = (d: string, exacta: boolean) => ({ document_id: d, indice: 0, total: 3000, fecha: '2026-11-20', diferencia: 0, exacta, clave_parecida: false })
     H.conc = conc({ comprobantes: [
       fe({ id: 'ga', consecutivo: '00000000000000000031', fecha_emision: '2026-11-20', total: 3000, esperado: 3000, estado: 'para_revisar',
@@ -137,7 +152,26 @@ describe('InvCruceFe', () => {
            motivo: '2 recepciones posibles (o una que calza con otra factura): elegí cuál', candidatos: [cand('pgb', true), cand('pga', false)] }),
     ] })
     H.gemelas = [{ a: 'ga', documento_a: 'pga', indice_a: 0, b: 'gb', documento_b: 'pgb', indice_b: 0 }]
-    render(<InvCruceFe rol="manager" />)
+  }
+  it.each([
+    ['owner', false], ['contador', false], ['manager', false], ['contador', true], ['manager', true],
+  ] as const)('226 (interruptor apagado) %s (prop %s): sin «Pedido repetido»; las dos recepciones con «Es esta recepción», como hoy', async (rol, prop) => {
+    cargarGemelas()
+    render(<InvCruceFe rol={rol} verNuevo226={prop} />)
+    await screen.findAllByText(/fact 31/)
+    const ta = document.querySelector('div[data-comprobante="ga"]') as HTMLElement
+    const tb = document.querySelector('div[data-comprobante="gb"]') as HTMLElement
+    expect(document.querySelector('[data-gemelas]')).toBeNull()
+    expect(screen.queryByText(/Pedido repetido/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cruzar las dos' })).toBeNull()
+    expect(screen.queryByText(/va con «Cruzar las dos»/)).toBeNull()
+    expect(within(ta).getAllByRole('button', { name: 'Es esta recepción' })).toHaveLength(2)
+    expect(within(tb).getAllByRole('button', { name: 'Es esta recepción' })).toHaveLength(2)
+    expect(api.getGemelas).not.toHaveBeenCalled()
+  })
+  it('226 (D-G21-1, interruptor prendido, owner): gemelas → «Pedido repetido» y «Cruzar las dos» en las dos tarjetas; su recepción exacta no se elige sola', async () => {
+    cargarGemelas()
+    render(<InvCruceFe rol="owner" verNuevo226 />)
     await screen.findAllByText(/fact 31/)
     const ta = document.querySelector('div[data-comprobante="ga"]') as HTMLElement
     const tb = document.querySelector('div[data-comprobante="gb"]') as HTMLElement
@@ -154,21 +188,29 @@ describe('InvCruceFe', () => {
   })
   it('226: sin la lista de gemelas (error), la pantalla sigue sin el bloque', async () => {
     api.getGemelas.mockImplementationOnce(async () => ({ ok: false, error: 'x' }) as never)
-    render(<InvCruceFe rol="owner" />)
+    render(<InvCruceFe rol="owner" verNuevo226 />)
     await screen.findAllByText(/fact 8/)
     expect(document.querySelector('[data-gemelas]')).toBeNull()
   })
-  it('226 (I10): «Elegir una recepción sin FE…» no ofrece las de otro emisor ni de otra moneda; la sin cédula sí', async () => {
+  it.each(['owner', 'contador', 'manager'])('226 (I10, para todos, interruptor apagado) %s: «Elegir una recepción sin FE…» no ofrece las de otro emisor ni de otra moneda; la sin cédula sí', async rol => {
     H.conc = conc({ recepciones: [
       rec({ document_id: 'd13' }),
       rec({ document_id: 'dOtro', cedula: '310100000999', proveedor: 'Proveedor de prueba 9' }),
       rec({ document_id: 'dUsd', cedula: '310100000904', moneda: 'USD', proveedor: 'Proveedor de prueba USD' }),
       rec({ document_id: 'dMismo', cedula: '310100000904', proveedor: 'Proveedor de prueba 4b' }),
     ] })
-    render(<InvCruceFe rol="contador" />)
+    render(<InvCruceFe rol={rol} />)
     const sel = await screen.findByLabelText(/Elegir recepción para Proveedor de prueba 4 · fact 12/)
     const valores = within(sel as HTMLElement).getAllByRole('option').map(o => (o as HTMLOptionElement).value).filter(Boolean)
     expect(valores).toEqual(['d13|0', 'dMismo|0'])
+  })
+  it.each(['owner', 'contador', 'manager'])('226 (I10, para todos, interruptor apagado) %s: el rechazo de la base se ve tal cual', async rol => {
+    H.conc = exactaC20()
+    api.resolverCruce.mockImplementationOnce(async () => ({ ok: false, error: 'Esa recepción es de otro proveedor (otra cédula): no se une a esta factura' }) as never)
+    render(<InvCruceFe rol={rol} />)
+    await screen.findAllByText(/fact 20/)
+    fireEvent.click(within(document.querySelector('div[data-comprobante="c20"]') as HTMLElement).getByRole('button', { name: 'Es esta recepción' }))
+    expect(await screen.findByText(/Esa recepción es de otro proveedor \(otra cédula\)/)).toBeTruthy()
   })
   it('descartar pide nota: vacía → no llama; con nota → «descartar» con la nota', async () => {
     window.prompt = vi.fn(() => '   ')

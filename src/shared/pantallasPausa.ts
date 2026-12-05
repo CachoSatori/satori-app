@@ -68,3 +68,35 @@ export function estadoPestana(id: string, rolesDeLaPestana: readonly string[], r
 export const AVISO_PAUSA_TITULO = 'Esta pantalla está en pausa'
 export const AVISO_PAUSA_TEXTO =
   'La sacamos de la barra mientras ordenamos Compras. No se borró nada. Seguí en Inventario con lo que está activo.'
+
+// ── Novedades detrás del interruptor (SPEC-flujo-compras-stock §3.3 regla 4) ─────────────────────────────────────────
+// Mismo mecanismo que «Ver pantallas en pausa»: solo el owner, por usuario y por local, en este navegador. Sirve para
+// las piezas que entran ocultas hasta la validación física del dueño. Apagado (o sin storage), todos ven lo de antes.
+// No es un permiso ni toca la base: las correcciones de integridad de la base valen para todos igual.
+
+/** `cruce226`: lo nuevo de PANTALLA del cruce «exacta» (mig 226, PASE-226 §9 opción b): el aviso «exacta, con tu
+ *  toque» y el bloque «Pedido repetido» con «Cruzar las dos». */
+export type Novedad = 'cruce226'
+export const NOVEDADES: Readonly<Record<Novedad, string>> = Object.freeze({
+  cruce226: 'Cruce: «exacta» y «Pedido repetido»',
+})
+const claveNovedad = (n: Novedad, usuario: string, local: string) => `inv.novedad.${n}:${usuario}:${local}`
+
+/** ¿Este usuario ve la novedad en este local? Fuera del owner, siempre no. */
+export function leerVerNovedad(n: Novedad, rol: string | null | undefined, usuario: string | null | undefined,
+  local: string | null | undefined): boolean {
+  if (!puedeVerPausa(rol) || !usuario || !local) return false
+  try { return almacen()?.getItem(claveNovedad(n, usuario, local)) === '1' } catch { return false }
+}
+
+/** Prende o apaga la novedad. Fuera del owner no guarda nada (devuelve false). */
+export function guardarVerNovedad(n: Novedad, rol: string | null | undefined, usuario: string | null | undefined,
+  local: string | null | undefined, ver: boolean): boolean {
+  if (!puedeVerPausa(rol) || !usuario || !local) return false
+  try {
+    const s = almacen()
+    if (!s) return false
+    if (ver) s.setItem(claveNovedad(n, usuario, local), '1'); else s.removeItem(claveNovedad(n, usuario, local))
+    return true
+  } catch { return false }
+}

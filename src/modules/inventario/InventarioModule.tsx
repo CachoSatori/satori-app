@@ -20,7 +20,7 @@ import { localActual } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import type { Ingredient, InventoryMovement } from '../../shared/types/inventario'
 import {
-  AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO, estadoPestana, estaEnPausa, leerVerPausa, puedeVerPausa,
+  AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO, estadoPestana, estaEnPausa, leerVerNovedad, leerVerPausa, puedeVerPausa,
   type PestanaInventario,
 } from '../../shared/pantallasPausa'
 
@@ -77,6 +77,8 @@ export default function InventarioModule() {
     return () => { vivo = false }
   }, [role])
   const verPausa = leerVerPausa(role, profile?.id, localPausa?.id)
+  // Mig 226 (PASE-226 §9, opción b): lo nuevo de pantalla del cruce, solo para el owner que lo prendió en este local.
+  const verCruce226 = leerVerNovedad('cruce226', role, profile?.id, localPausa?.id)
 
   const visibleTabs = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible')
   const enPausaOcultas = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'en_pausa')
@@ -191,7 +193,7 @@ export default function InventarioModule() {
             {tab === 'foodcost'     && <InvFoodCost     ingredients={ingredients} />}
             {tab === 'movimientos'  && <InvMovimientos  ingredients={ingredients} movements={movements} onRefresh={reload} profile={profile} />}
             {tab === 'fe'           && <InvFacturasFe rol={role} />}
-            {tab === 'cruce'        && <InvCruceFe rol={role} />}
+            {tab === 'cruce'        && <InvCruceFe rol={role} verNuevo226={verCruce226} />}
             {tab === 'costos'       && <InvLineasCostos rol={role} />}
           </div>
         </Suspense>

@@ -20,6 +20,9 @@
  *    dos facturas gemelas (mismo emisor, total y líneas a ≤ 7 días) con su recepción exacta cada una se cruzan juntas con
  *    «Cruzar las dos» (D-G21-1: nunca solas). «Elegir una recepción sin FE…» ofrece solo las de la misma moneda y del
  *    mismo emisor (o sin cédula leída): la base rechaza las otras (I10).
+ *    PASE-226 §9 (dueño 5-dic, opción b): el aviso «exacta» y «Pedido repetido» van detrás del interruptor solo-owner
+ *    (`verNuevo226`, Admin → Locales); apagado, todos ven la pantalla de antes. El filtro de «Elegir una recepción sin
+ *    FE…» y los rechazos de la base (otro proveedor u otra moneda) son de integridad: valen para todos.
  * Nada de esta pantalla mueve plata ni marca pagado: eso sigue en Caja → Pendientes. Spec: SPEC-compras-stock-costos §5.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -62,7 +65,7 @@ export function Estado({ e }: { e: EstadoRecepcion }) {
 const nombreFe = (c: ComprobanteCruce) =>
   `${c.emisor_nombre ?? 'Emisor sin nombre'}${c.consecutivo ? ` · fact ${c.consecutivo.replace(/^0+(?=.)/, '')}` : ''}`
 
-export default function InvCruceFe({ rol = '' }: { rol?: string }) {
+export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: string; verNuevo226?: boolean }) {
   const [conc, setConc] = useState<Conciliacion | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -80,6 +83,8 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [saldos, setSaldos] = useState<SaldoAFavor[]>([])   // 212
   const [gemelas, setGemelas] = useState<ParGemelas[]>([])   // 226
   const esOwner = rol === 'owner'
+  // PASE-226 §9 (b): solo el owner con el interruptor prendido ve lo nuevo de pantalla (aunque alguien pase el prop)
+  const nuevo226 = esOwner && verNuevo226
   const reclasifica = RECLASIFICAN.includes(rol)
   const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor (ni los pide)
 
@@ -91,10 +96,12 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
       // 212: si no se puede leer, el cruce se muestra igual (sin la tarjeta); el manager no los pide (ronda 2)
       veSaldos ? getSaldosAFavor(null) : Promise.resolve({ ok: true as const, data: [] as SaldoAFavor[] }),
       // 226: si no se pueden leer, el cruce se muestra igual, sin «Cruzar las dos» (la base igual no deja elegirlas solas)
-      getGemelas(null).catch(() => ({ ok: false as const, error: '' })),
+      // PASE-226 §9 (b): con el interruptor apagado ni se piden
+      nuevo226 ? getGemelas(null).catch(() => ({ ok: false as const, error: '' }))
+               : Promise.resolve({ ok: true as const, data: [] as ParGemelas[] }),
     ])
     return { c, s, l, k, v, a, sv, ct, pc, sf, gm }
-  }, [veSaldos])
+  }, [veSaldos, nuevo226])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
     setError(null); setConc(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
@@ -144,7 +151,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
     // 226: si era la pareja «exacta por confirmar», la base la guarda como «exacta» y lo dice
     void correr(c.id, async () => {
       const r = await resolverCruce(c.id, 'elegir', documentId, indice)
-      return r.ok && r.data.metodo === 'exacta' ? { ...r, mensaje: 'Listo: quedó cruzada (exacta, con tu toque).' } : r
+      return nuevo226 && r.ok && r.data.metodo === 'exacta' ? { ...r, mensaje: 'Listo: quedó cruzada (exacta, con tu toque).' } : r
     }, 'Listo: quedó cruzada a mano.')
   }
   // 226 (D-G21-1): pedido repetido → las dos juntas, con la recepción exacta de cada una
@@ -251,7 +258,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
           <div style={{ fontSize: '0.8rem', margin: '0.25rem 0' }}><Estado e={c.estado} />{c.motivo ? <> · <span style={ENVUELVE}>{c.motivo}</span></> : null}</div>
           {(() => {
             // 226 (D-G21-1): pedido repetido con su gemela → «Cruzar las dos»; su recepción exacta no se elige sola
-            const g = gemelaDe(gemelas, c.id)
+            const g = nuevo226 ? gemelaDe(gemelas, c.id) : null
             const otra = g ? porId.get(g.otra.id) : undefined
             return (
               <>

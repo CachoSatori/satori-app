@@ -169,6 +169,24 @@ otro commit de este PR). **Decide el dueño.**
 - **La migración no cambió:** `226_fe_cruce_exacta.sql` md5 `8bb20e01a593ddb55224914a1e03791e` (= §2), sha256
   `1f0cdbae1fc413cef2f157e058ad8e869e1a5448ac090ce608e01ce605c3e58b` antes y después; rollback y pruebas SQL sin tocar.
 
+## 9-bis. Hallazgo Grok 348 (Baja): dos toques simultáneos sobre facturas distintas con la MISMA recepción — sin cambios
+- **El hallazgo:** en `_fe_cruce_aplicar` el candado es por comprobante (`fe-cruce:<id>`) y el chequeo «Esa recepción ya la
+  eligieron para otra factura» es por recepción: dos sesiones que eligen la misma foto para dos facturas distintas no se
+  esperan y las dos pasan el chequeo (ninguna ve la fila de la otra sin confirmar).
+- **Prod (5-dic, solo SELECT, ref `yiczgdti…`, ledger 224):** `fe_cruces` ya tiene el índice único parcial
+  `fe_cruces_doc_vigente_uq on (document_id, indice_documento) where vigente and decision = 'elegir'` (de la **207**, línea
+  146); por lo tanto hoy hay 0 duplicados por construcción. La 226 no lo toca.
+- **Carrera reproducida (local, PG16, base `HASTA=224` + preludios + 226, datos ficticios confirmados, dos sesiones):** A
+  elige la foto para la factura 1 y espera 2 s antes de confirmar; B, 0,7 s después, elige la misma foto para la factura 2.
+  Resultado: A «elegida»; B pasa el chequeo y **el índice la frena** al insertar (`23505 fe_cruces_doc_vigente_uq`), su
+  transacción entera se descarta; queda **1** decisión vigente con esa foto. **Control que muerde:** la misma carrera sin el
+  índice deja **2** decisiones vigentes con la misma foto (las dos «elegida»).
+- **Decisión: no se cambia la 226** (migración, sha256, rollback y pruebas iguales). Lo único que pierde el que llega segundo
+  es el mensaje: ve «No se pudo guardar la decisión.» (el 23505 no se traduce en `feCruce.ts`) en vez de «Esa recepción ya la
+  eligieron para otra factura»; al releer la pantalla ve la foto tomada. Si se quiere el texto lindo, es un cambio de front
+  aparte (mapear 23505 de `fe_cruce_resolver`), sin esquema.
+- Lo mismo vale para «Cruzar las dos» (`fe_cruce_gemelas_confirmar` llama a `_fe_cruce_aplicar`: mismo índice).
+
 ## 10. Decisiones propias (para revisar)
 1. **Número 226** (no 223) y orden 225 → 226 (arriba).
 2. **No se toca `fe_conciliacion`**: el método confirmado se guarda en `fe_cruces`; la tabla sigue diciendo «a mano» para una
@@ -187,3 +205,4 @@ otro commit de este PR). **Decide el dueño.**
 | 2026-12-05 | Agente constructor | Ronda 2: 42/42, 22 mutaciones, P2 ✓; §9 para el dueño |
 | 2026-12-05 | Dueño | §9: opción (b), interruptor solo-owner para la pantalla; correcciones de base para todos |
 | 2026-12-05 | Agente constructor | Interruptor `cruce226` (sin SQL; misma migración, mismo sha256); pruebas por rol prendido/apagado |
+| 2026-12-05 | Agente constructor | Grok 348: el índice único de la 207 ya lo impide (prod, SELECT); carrera reproducida en local (con índice 1 vigente, sin índice 2); sin cambios en la 226; main al día (merge) |

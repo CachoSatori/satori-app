@@ -56,9 +56,9 @@ begin
   end if;
   -- se lee el JSON de fe_conciliacion (claves de la 212/216) y se confía en que apply_supplier_credit inserte en
   -- credit_applications con el crédito bloqueado (053/069): si cambiaron, se para
-  -- LISTA de cuerpos aceptados (se lee el JSON, no se reemplaza): hoy el de la 216. La 223 (cruce «exacta») va ANTES
-  -- que la 225 y reemplaza fe_conciliacion: al entrar, se SUMA su md5 a esta lista (mismo PR que rebasa la 225 sobre la
-  -- 223) y se corre otra vez la batería; las claves que lee la 225 no pueden cambiar (PASE-225 §1, dependencia).
+  -- LISTA de cuerpos aceptados (se lee el JSON, no se reemplaza): el de la 216. El cruce «exacta» (#459, renumerado a
+  -- 226) va DESPUÉS de la 225 y no toca fe_conciliacion. Si algún día otra migración la reemplaza ANTES de la 225, se
+  -- suma su md5 acá y se corre otra vez la batería (las claves del JSON que lee la 225 no pueden cambiar).
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
        where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure)
      not in ('1d361f8a4ca16ba4135749c265276678' /* 216 */) then
@@ -108,6 +108,9 @@ comment on column public.supplier_credits.cerrado_motivo is
 -- una fila VIVA por nota y factura (abrir dos veces = una); una revertida deja abrir de nuevo
 create unique index supplier_credits_fe_nota_un on public.supplier_credits (fe_nota_id, fe_factura_id)
   where fe_nota_id is not null and cerrado_motivo is distinct from 'revertir';
+-- ronda 2 (V2 / I7): una sola diferencia de pago viva por factura, también en la base
+create unique index supplier_credits_fe_dif_un on public.supplier_credits (fe_factura_id)
+  where fe_origen = 'dif_pago' and cerrado_motivo is distinct from 'revertir';
 create index supplier_credits_location_idx on public.supplier_credits (location_id) where location_id is not null;
 
 -- ── 2. Bitácora (solo inserción; la escriben SOLO las funciones de abajo) ───────────────────────────────────────────
@@ -186,8 +189,9 @@ create trigger trg_credito_fe_no_borrar before delete on public.supplier_credits
   for each row execute function public._credito_fe_no_borrar();
 
 -- ── 4. Fecha real de un pago de Caja ───────────────────────────────────────────────────────────────────────────────
--- approved_at si está; si no, el primer cambio a «aprobado» (movement_edits, trigger cash_movements_audit_edit); si nació
--- aprobado, su created_at. Un pago que no está aprobado: null.
+-- Ronda 2 (verificador, V3): la ÚLTIMA entrada a «aprobado» (movement_edits, trigger cash_movements_audit_edit), que es
+-- la vigente si hoy está aprobado (un pago aprobado, vuelto a pendiente y re-aprobado se pagó en la re-aprobación); si
+-- nunca cambió de estado, approved_at y, si nació aprobado, su created_at. Un pago que hoy no está aprobado: null.
 create function public._caja_fecha_pago(p_mov uuid)
 returns timestamptz
 language sql
@@ -196,11 +200,10 @@ security definer
 set search_path = public, pg_temp
 as $function$
   select case when m.status::text = 'aprobado' then
-           coalesce(m.approved_at,
-                    (select min(e.edited_at) from public.movement_edits e
+           coalesce((select max(e.edited_at) from public.movement_edits e
                       where e.movement_id = m.id and e.after ->> 'status' = 'aprobado'
                         and (e.before ->> 'status') is distinct from 'aprobado'),
-                    m.created_at)
+                    m.approved_at, m.created_at)
          end
     from public.cash_movements m where m.id = p_mov;
 $function$;
@@ -248,11 +251,18 @@ begin
      where c ->> 'pago_movimiento' is not null and c ->> 'tipo' in ('factura', 'tiquete', 'factura_compra')
      group by 1
   ),
+  -- ronda 2 (verificador, D-40-1): las facturas que cubre el pago se cuentan TAMBIÉN fuera del cruce (anteriores al
+  -- corte): cada foto unida al pago (con todas las facturas de la foto) y cada pago agrupado. Si son más de una, la
+  -- diferencia no se mide sola.
   pago as (
     select fc.*, public._caja_fecha_pago(fc.mov) as pago_en, m.supplier_id as mov_sup, m.location_id as mov_loc,
            coalesce(m.amount_crc, 0) - coalesce((select sum(a.amount_applied) from public.credit_applications a
                                                   where a.applied_to_movement_id = m.id and not a.reversed), 0) as pagado,
-           coalesce(nm.n, 0) as n_fact
+           greatest(coalesce(nm.n, 0),
+                    coalesce((select sum(greatest(1, case when jsonb_typeof(d.raw_json -> 'documentos') = 'array'
+                                                         then jsonb_array_length(d.raw_json -> 'documentos') else 1 end))
+                                from public.documents d where d.linked_movement_id = m.id), 0)
+                    + coalesce((select count(*) from public.fe_pago_grupos g where g.cash_movement_id = m.id and g.vigente), 0)) as n_fact
       from fc join public.cash_movements m on m.id = fc.mov left join nmov nm on nm.mov = fc.mov
   ),
   nt as (
@@ -289,6 +299,11 @@ begin
            least(a.suma, p.pagado - (p.total - a.suma + coalesce(d.suma, 0)))::numeric(12,2), 'dif_pago', a.sin_decidir, a.nclave, a.nrec
       from pago p join ant a on a.fid = p.fid left join nd d on d.fid = p.fid
      where p.pagado - (p.total - a.suma + coalesce(d.suma, 0)) > p.margen
+       -- ronda 2 (verificador, V2 / I7): UNA diferencia de pago por factura. Si ya hay una en Caja (de cualquier nota,
+       -- abierta o cerrada; una deshecha no cuenta), no se propone otra aunque cambien las notas (p. ej. una se
+       -- marcó descontada después): la factura nunca abre más crédito que su diferencia real
+       and not exists (select 1 from public.supplier_credits s
+                        where s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago' and s.cerrado_motivo is distinct from 'revertir')
   )
   select c.fid, c.nid, c.ids, p.el, coalesce(p.mov_sup, p.sup), p.emisor, p.consec, p.clave_fin, c.nclave, p.moneda,
          c.monto, c.origen,
@@ -389,7 +404,8 @@ begin
   if v_loc is null or not public._fe211_puede_local(v_loc) then
     raise exception 'Ese local no es tuyo' using errcode = '42501';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('fe-saldo:' || p_nota::text || ':' || p_factura::text, 225));
+  -- candado por FACTURA (ronda 2): dos notas de la misma factura no se abren a la vez
+  perform pg_advisory_xact_lock(hashtextextended('fe-saldo:' || p_factura::text, 225));
   select s.id into v_ya from public.supplier_credits s
    where s.fe_nota_id = p_nota and s.fe_factura_id = p_factura and s.cerrado_motivo is distinct from 'revertir';
   if v_ya is not null then

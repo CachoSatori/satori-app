@@ -39,8 +39,35 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'sin_trigger_aplicar': ([("create trigger trg_credito_aplicar_guarda before insert on public.credit_applications\n  for each row execute function public._credito_aplicar_guarda();\n", "")],
                             {'42', '52'}),
     # la fecha del pago ignora movement_edits (approved_at vacío → created_at)
-    'fecha_sin_edits': ([("                    (select min(e.edited_at) from public.movement_edits e\n                      where e.movement_id = m.id and e.after ->> 'status' = 'aprobado'\n                        and (e.before ->> 'status') is distinct from 'aprobado'),\n", "")],
-                        {'08'}),
+    'fecha_sin_edits': ([("           coalesce((select max(e.edited_at) from public.movement_edits e\n                      where e.movement_id = m.id and e.after ->> 'status' = 'aprobado'\n                        and (e.before ->> 'status') is distinct from 'aprobado'),\n                    m.approved_at, m.created_at)",
+                          "           coalesce(m.approved_at, m.created_at)")],
+                        {'08', '19b'}),
+    # ── ronda 2 (verificador) ──
+    # la PRIMERA aprobación en vez de la vigente (V3)
+    'primera_aprobacion': ([("           coalesce((select max(e.edited_at) from public.movement_edits e", "           coalesce((select min(e.edited_at) from public.movement_edits e")], {'19b'}),
+    # cualquier cambio estando aprobado cuenta como aprobación
+    'edits_sin_before': ([("                        and (e.before ->> 'status') is distinct from 'aprobado'),\n", "                        ),\n")], {'19c'}),
+    # D-40-1: notas recibidas antes del corte cuentan
+    'nc_antes_corte': ([("     where nt.ntipo = 'nota_credito' and not nt.descontado and nt.nrec >= v_corte",
+                         "     where nt.ntipo = 'nota_credito' and not nt.descontado")], {'14'}),
+    # sin el estado «otro_local» en la detección
+    'sin_otro_local_detectar': ([("              when p.mov_loc is distinct from p.el then 'otro_local'\n", "")], {'15'}),
+    # abrir sin mirar el local de la factura
+    'abrir_sin_local': ([("  if v_loc is null or not public._fe211_puede_local(v_loc) then\n    raise exception 'Ese local no es tuyo' using errcode = '42501';\n  end if;\n  -- candado",
+                          "  if false then\n    raise exception 'Ese local no es tuyo' using errcode = '42501';\n  end if;\n  -- candado")], {'45'}),
+    # se reabre un deshecho
+    'reabrir_revertido': ([("  if s.cerrado_motivo = 'revertir' then\n", "  if false then\n")], {'57'}),
+    # unir: dos cédulas vacías pasan como «mismo emisor»
+    'unir_cedula_vacia': ([("    if v_f.ced is distinct from v_n.ced or v_n.ced = '' then\n", "    if v_f.ced is distinct from v_n.ced then\n")], {'80d'}),
+    # sin el filtro de monto > 0
+    'monto_cero': ([("   where c.monto > 0\n", "   where c.monto > -1e9\n")], {'13'}),
+    # V2: una segunda diferencia de la misma factura se propone
+    'dif_dos_por_factura': ([("       and not exists (select 1 from public.supplier_credits s\n                        where s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago'",
+                              "       and not exists (select 1 from public.supplier_credits s\n                        where false and s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago'")], {'19a'}),
+    # sin el índice único de la diferencia
+    'sin_indice_dif': ([("create unique index supplier_credits_fe_dif_un", "create index supplier_credits_fe_dif_un")], {'19d'}),
+    # D-40-1: el pago se mide solo con las facturas del cruce (lo anterior al corte no cuenta)
+    'n_fact_solo_cruce': ([("           greatest(coalesce(nm.n, 0),\n", "           coalesce(nm.n, 0) + 0 * (\n")], {'18'}),
     # la fecha del pago es -infinity (como el saldo de la 216: toda NC es «posterior»)
     'fecha_infinito': ([("    select nt.*, (nt.nrec > coalesce(nt.pago_en, '-infinity'::timestamptz)) as posterior",
                          "    select nt.*, true as posterior")], {'02', '08', '09', '10', '36', '37'}),
@@ -60,7 +87,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # lo que ya está en Caja vuelve a aparecer
     'registrado_aparece': ([("     and not exists (select 1 from public.supplier_credits s\n                      where s.fe_nota_id = c.nid",
                              "     and not exists (select 1 from public.supplier_credits s\n                      where false and s.fe_nota_id = c.nid")],
-                           {'34', '53'}),
+                           {'34'}),   # el 53 lo cubre también la guarda por factura (ronda 2)
     # el manager abre
     'abrir_sin_rol': ([("    raise exception 'Pasar un saldo a favor a Caja lo hace el dueño o el contador' using errcode = '42501';", "    null;")], {'21'}),
     # el manager lee

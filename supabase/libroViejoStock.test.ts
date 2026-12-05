@@ -22,9 +22,28 @@ export function politicasDeEscritura(sql: string): string[] {
   return (sql.match(re) ?? []).filter(p => !/\bfor\s+select\b/i.test(p))
 }
 
+/** ¿La policy queda abierta a todo autenticado? (`using (true)`, `get_my_role() is not null`, `auth.role()`). */
+export function abiertaATodos(p: string): boolean {
+  return /\btrue\b|is\s+not\s+null|auth\.role\(\)|auth\.uid\(\)/i.test(p.replace(/\bto\s+authenticated\b/i, ''))
+}
+
 /** ¿La policy de escritura deja escribir a alguien que no es el owner? (`to authenticated` es el destinatario, no un rol). */
 export function abiertaANoOwner(p: string): boolean {
-  return /cajero|manager|contador|salonero|barman|auth\.role\(\)|\btrue\b/i.test(p.replace(/\bto\s+authenticated\b/i, ''))
+  return abiertaATodos(p) || /cajero|manager|contador|salonero|barman/i.test(p.replace(/\bto\s+authenticated\b/i, ''))
+}
+
+/** Cada `alter policy … on public.<tabla del libro viejo> …;` que la abre: a todos, o a un no-owner si es de escritura. */
+export function alterPolicyAbiertas(sql: string): string[] {
+  const re = new RegExp(String.raw`alter\s+policy\s+(\w+)\s+on\s+public\.(?:${TABLAS})\b[^;]*;`, 'gi')
+  return [...sql.matchAll(re)]
+    .filter(m => abiertaATodos(m[0]) || (/escrib|write/i.test(m[1]) && abiertaANoOwner(m[0])))
+    .map(m => m[0])
+}
+
+/** `grant` de escritura (o TRUNCATE) a anon/authenticated sobre esas tablas, por nombre o con `all tables in schema public`. */
+export function grantsAbiertos(sql: string): string[] {
+  const re = new RegExp(String.raw`grant\s+[^;]*\b(truncate|insert|update|delete|all)\b[^;]*\bon\s+(?:[^;]*public\.(?:${TABLAS})\b|all\s+tables\s+in\s+schema\s+public\b)[^;]*\bto\s+[^;]*\b(anon|authenticated|public)\b[^;]*;`, 'gi')
+  return sql.match(re) ?? []
 }
 
 describe('libro viejo de stock (232)', () => {
@@ -46,9 +65,13 @@ describe('libro viejo de stock (232)', () => {
     expect(malas).toEqual([])
   })
 
+  it('ninguna `alter policy` reabre esas tablas', () => {
+    const malas = migs.flatMap(m => alterPolicyAbiertas(m.sql).map(p => `${m.archivo}: ${p.replace(/\s+/g, ' ').slice(0, 160)}`))
+    expect(malas).toEqual([])
+  })
+
   it('nadie devuelve TRUNCATE (ni otra escritura directa) a anon/authenticated en esas tablas', () => {
-    const re = new RegExp(String.raw`grant\s+[^;]*\b(truncate|insert|update|delete|all)\b[^;]*on\s+[^;]*public\.(?:${TABLAS})\b[^;]*to\s+[^;]*\b(anon|authenticated)\b`, 'gi')
-    const malas = migs.filter(m => re.test(m.sql)).map(m => m.archivo)
+    const malas = migs.filter(m => grantsAbiertos(m.sql).length > 0).map(m => m.archivo)
     expect(malas).toEqual([])
   })
 
@@ -64,5 +87,25 @@ describe('libro viejo de stock (232)', () => {
     expect(politicasDeEscritura(buena)).toHaveLength(0)
     const owner = "create policy z on public.ingredients for all to authenticated using (public.get_my_role() = 'owner') with check (public.get_my_role() = 'owner');"
     expect(politicasDeEscritura(owner).filter(abiertaANoOwner)).toHaveLength(0)
+  })
+
+  it('fixture rojo: alter policy … using (true)', () => {
+    expect(alterPolicyAbiertas('alter policy inv_mov_leer_232 on public.inventory_movements using (true);')).toHaveLength(1)
+  })
+
+  it('fixture rojo: using (get_my_role() is not null)', () => {
+    const p = 'create policy x on public.ingredients for all to authenticated using (public.get_my_role() is not null);'
+    expect(politicasDeEscritura(p).filter(abiertaANoOwner)).toHaveLength(1)
+    expect(alterPolicyAbiertas('alter policy ip_escribir_232 on public.ingredient_prices using (get_my_role() is not null);')).toHaveLength(1)
+  })
+
+  it('fixture rojo: grant all on all tables in schema public', () => {
+    expect(grantsAbiertos('grant all on all tables in schema public to authenticated;')).toHaveLength(1)
+    expect(grantsAbiertos('grant truncate on public.ingredient_prices to anon;')).toHaveLength(1)
+    expect(grantsAbiertos('grant select on public.ingredients to authenticated;')).toHaveLength(0)
+  })
+
+  it('fixture verde: alter policy que deja la lectura del cajero no se marca', () => {
+    expect(alterPolicyAbiertas("alter policy inv_mov_leer_232 on public.inventory_movements using (public.get_my_role() in ('owner','cajero'));")).toHaveLength(0)
   })
 })

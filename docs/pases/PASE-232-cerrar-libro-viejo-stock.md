@@ -6,9 +6,10 @@ Formato de `PASE-224`. Vía: **merge → Branching** (nada a mano en prod; sin E
 sobre el SHA de cabeza del PR, Gate verde, batería + mutaciones en staging por la sesión de CC del dueño —regla 14, §8—,
 verificador independiente —permisos—).
 
-**Numeración:** ledger de prod 224; 225–231 están tomadas por PRs abiertos: **232**. Branching rechaza una versión menor que
-la última aplicada: si alguna de 225–231 entra **después** de la 232, se renumera ella (o esta) en su propio PR. La 232 no
-depende de ninguna de ellas (solo toca policies y grants de cuatro tablas que ninguna toca).
+**Numeración y orden:** ledger de prod 224; 225–231 están tomadas por PRs abiertos: **232**. **La 232 entra ÚLTIMA de
+225–232** (después de que mergeen las que vayan a entrar de 225–231): Branching rechaza una versión menor que la última
+aplicada, así que si la 232 entrara antes, cada una de las que queden atrás tendría que renumerarse por encima. La 232 no
+depende de ninguna de ellas (solo toca policies y grants de cuatro tablas que ninguna toca), así que esperar no le cuesta nada.
 
 ## 1. Qué pasa y qué no
 
@@ -92,20 +93,27 @@ salonero 2, barman 1.
 
 ## 4. Pruebas (local, Postgres 16 armado con `local_armar_base.sh` + `232_preludio_local.sql`; ROLLBACK)
 
-`python3 scripts/sql/232_pruebas.py --psql "<local>" --local` → **44/44**. Casos: cajero no inserta/cambia/borra en las cuatro
+`python3 scripts/sql/232_pruebas.py --psql "<local>" --local` → **50/50** (ronda 2: + 5c–5g, 8f y el 92 ampliado; el
+preludio suma las 3 FK de `inventory_movements` leídas en prod: ingrediente ON DELETE CASCADE, pago y documento SET NULL). Casos: cajero no inserta/cambia/borra en las cuatro
 tablas (1–3) · manager y contador no escriben (4) · TRUNCATE rechazado (5) · owner escribe y el trigger de stock suma (6) ·
-owner, manager y contador leen las cuatro (7) · cajero lee `inventory_movements` y no las otras; salonero no lee (8) ·
+TRUNCATE de anon y en `supplier_item_map`/`ingredient_prices` rechazado, y ninguno queda en las 4 (5c–5g) ·
+owner, manager y contador leen las cuatro (7) · cajero lee `inventory_movements` y no las otras (8b, 8c, 8f); salonero no lee (8) ·
 `complete_inventory_review` como manager y `delete_movement_cascade` como cajero con clave de gerencia siguen andando (9) ·
 guarda frena sobre la 232 ya aplicada y sobre una policy con el mismo nombre y otra definición (90, 94) · vuelta atrás deja el
-md5 de prod, devuelve TRUNCATE y el cajero vuelve a insertar; la 232 se reaplica encima (91–93b).
+md5 de prod, devuelve a anon y authenticated **exactamente** los permisos de tabla de antes (foto tomada antes de la 232, los
+7 privilegios × 4 tablas) y el cajero vuelve a insertar; la 232 se reaplica encima (91–93b).
 
-`--mutar todas` → **13/13 muerden**: `revertir` (la migración no cambia nada: caen 19) · `cajero_escribe_mov` (1a–1c) ·
+`--mutar todas` → **17/17 muerden**: `revertir` (la migración no cambia nada: caen 25) · `cajero_escribe_mov` (1a–1c) ·
 `manager_escribe_mov` (4a) · `cajero_escribe_ing` (2a–2c, 4b, 8b) · `cajero_escribe_sim` (3a, 8c) · `cajero_escribe_ip` (3b) ·
 `owner_sin_escritura` (6a, 6b) · `cajero_sin_lectura_mov` (8a) · `lectura_abierta_mov` (8d) · `lectura_abierta_ing` (8b, 8e) ·
-`contador_sin_lectura` (7b) · `truncate_queda` (5a, 5b) · `sin_guarda` (90, 94).
+`contador_sin_lectura` (7b) · `truncate_queda` (5a–5g) · `truncate_solo_authenticated` (5c, 5f, 5g) · `truncate_sin_ip`
+(5e, 5f, 5g) · `ip_leer_cajero` (8f) · `sin_guarda` (90, 94) · `rollback_sin_truncate_anon` (sobre la vuelta atrás: 92).
 
-Estática en el gate: `supabase/libroViejoStock.test.ts` (ninguna migración ≥ 232 reabre escritura a un no-owner ni devuelve
-TRUNCATE; I5). Mutación: abrir `inv_mov_escribir_232` al cajero → cae 1.
+Estática en el gate: `supabase/libroViejoStock.test.ts` (ninguna migración ≥ 232 reabre escritura a un no-owner —`create`
+o `alter policy`, incluidos `using (true)` y `get_my_role() is not null`— ni devuelve TRUNCATE o escritura, tampoco con
+`grant all on all tables in schema public`; I5), con un fixture rojo por patrón. Mutaciones sobre la 232: abrir
+`inv_mov_escribir_232` al cajero, sumar `alter policy … using (true)`, `… is not null` o `grant all on all tables in schema
+public` → cae 1 cada una.
 
 P2 no aplica: no hay función nueva ni consulta que recorra historial (las policies nuevas cuestan lo mismo que las viejas:
 `get_my_role()` por fila, como hoy en `sim_*`/`ip_*`).
@@ -167,4 +175,5 @@ Nada de escritura fuera de la batería; ningún secreto en la salida.
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | 2026-12-05 | agente constructor | lecturas de §3 en prod (solo SELECT), batería local 44/44 y 13/13 mutaciones; PR en borrador |
+| 2026-12-05 | agente constructor | ronda 2 (menores del verificador): FK de prod leídas (solo SELECT), batería 50/50, 17/17 mutaciones, estática ampliada |
 | | dueño | firma sobre el SHA |

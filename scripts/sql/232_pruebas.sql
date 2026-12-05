@@ -56,6 +56,15 @@ insert into public.ingredient_prices (ingredient_id, fecha, precio_unitario, uni
 insert into public.finance_accounts (id, name) values ('a5200', 'Cuenta de prueba 232') on conflict (id) do nothing;
 insert into public.inventory_review_task (id, status, amount_crc) select tarea, 'PENDIENTE', 500 from _c232;
 
+-- Foto de los permisos de tabla ANTES de la 232 (para comparar con la vuelta atrás, caso 92).
+create temp table _acl232 on commit drop as
+select c.relname::text as tabla, r.rol, p.priv, has_table_privilege(r.rol, c.oid, p.priv) as tiene
+  from pg_class c, unnest(array['anon', 'authenticated']) r(rol),
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p(priv)
+ where c.relnamespace = 'public'::regnamespace
+   and c.relname in ('ingredients', 'inventory_movements', 'supplier_item_map', 'ingredient_prices');
+grant select on _acl232 to public;
+
 -- @@232@@
 
 -- ── utilidades ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -140,22 +149,37 @@ begin
 end
 $c2$;
 do $c5$
-declare r text; t text;
+declare r text; x record;
 begin
   -- Si el TRUNCATE pasa, se deshace enseguida (excepción propia P0232) para no vaciar el escenario.
-  foreach t in array array['public.inventory_movements', 'public.ingredients cascade'] loop
-    perform pg_temp.como('caj');
+  for x in select * from (values
+      ('5a', 'caj',  'public.inventory_movements',  'authenticated (cajero) hace TRUNCATE de inventory_movements'),
+      ('5b', 'caj',  'public.ingredients cascade',  'authenticated (cajero) hace TRUNCATE de ingredients'),
+      ('5c', 'anon', 'public.inventory_movements',  'anon hace TRUNCATE de inventory_movements'),
+      ('5d', 'caj',  'public.supplier_item_map',    'authenticated (cajero) hace TRUNCATE de supplier_item_map'),
+      ('5e', 'caj',  'public.ingredient_prices',    'authenticated (cajero) hace TRUNCATE de ingredient_prices'),
+      ('5f', 'anon', 'public.ingredient_prices',    'anon hace TRUNCATE de ingredient_prices')) v(caso, k, t, txt) loop
+    if x.k = 'anon' then
+      perform set_config('request.jwt.claims', '', true);
+      set local role anon;
+    else
+      perform pg_temp.como(x.k);
+    end if;
     begin
-      execute 'truncate ' || t;
+      execute 'truncate ' || x.t;
       raise exception 'truncó' using errcode = 'P0232';
     exception
       when insufficient_privilege then r := 'rechazo';
       when sqlstate 'P0232' then r := 'truncó';
     end;
     perform pg_temp.fin();
-    perform pg_temp.ok(case when t like '%movements' then '5a authenticated (cajero) hace TRUNCATE de inventory_movements → rechazo'
-                            else '5b authenticated (cajero) hace TRUNCATE de ingredients → rechazo' end, r = 'rechazo', r);
+    perform pg_temp.ok(x.caso || ' ' || x.txt || ' → rechazo', r = 'rechazo', r);
   end loop;
+  perform pg_temp.ok('5g ni anon ni authenticated tienen TRUNCATE en ninguna de las 4 tablas',
+    not exists (select 1 from pg_class c, unnest(array['anon', 'authenticated']) r(rol)
+                 where c.relnamespace = 'public'::regnamespace
+                   and c.relname in ('ingredients', 'inventory_movements', 'supplier_item_map', 'ingredient_prices')
+                   and has_table_privilege(r.rol, c.oid, 'TRUNCATE')), 'queda TRUNCATE');
 end
 $c5$;
 
@@ -201,6 +225,8 @@ begin
   perform pg_temp.ok('8b cajero ya no lee ingredients', r = 'filas=0', r);
   r := pg_temp.intenta('caj', 'select count(*) from public.supplier_item_map');
   perform pg_temp.ok('8c cajero ya no lee supplier_item_map', r = 'filas=0', r);
+  r := pg_temp.intenta('caj', 'select count(*) from public.ingredient_prices');
+  perform pg_temp.ok('8f cajero ya no lee ingredient_prices', r = 'filas=0', r);
   r := pg_temp.intenta('sal', 'select count(*) from public.inventory_movements');
   perform pg_temp.ok('8d salonero ya no lee inventory_movements', r = 'filas=0', r);
   r := pg_temp.intenta('sal', 'select count(*) from public.ingredients');
@@ -263,8 +289,12 @@ begin
          from pg_policies where schemaname = 'public'
           and tablename in ('ingredients', 'inventory_movements', 'supplier_item_map', 'ingredient_prices'))
       = '9f27d04e3b41aa8783a5118cfe81edaf', 'md5 distinto');
-    perform pg_temp.ok('92 la vuelta atrás devuelve TRUNCATE a authenticated',
-      has_table_privilege('authenticated', 'public.inventory_movements', 'TRUNCATE'), 'sin TRUNCATE');
+    perform pg_temp.ok('92 la vuelta atrás devuelve a anon y authenticated EXACTAMENTE los permisos de antes (4 tablas)',
+      not exists (select 1 from _acl232 a join pg_class c on c.relname = a.tabla and c.relnamespace = 'public'::regnamespace
+                   where has_table_privilege(a.rol, c.oid, a.priv) is distinct from a.tiene),
+      (select string_agg(a.rol || '.' || a.tabla || '.' || a.priv, ', ') from _acl232 a
+         join pg_class c on c.relname = a.tabla and c.relnamespace = 'public'::regnamespace
+        where has_table_privilege(a.rol, c.oid, a.priv) is distinct from a.tiene));
     perform pg_temp.ok('93 con la vuelta atrás el cajero vuelve a insertar (la prueba 1a depende de la policy)',
       pg_temp.intenta('caj', format($q$insert into public.inventory_movements (ingredient_id, movement_type, qty_delta, unit)
                                         values (%L, 'count_adjustment', 1, 'kg')$q$, pg_temp.u('ing'))) = 'filas=1', 'no insertó');

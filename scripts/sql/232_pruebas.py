@@ -81,14 +81,31 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # TRUNCATE queda
     'truncate_queda': ([("revoke truncate on public.ingredients, public.inventory_movements, public.supplier_item_map, public.ingredient_prices\n"
                          "  from anon, authenticated;", "select 1;")] + SIN_FIN, {'5a', '5b'}),
+    # TRUNCATE quitado solo a authenticated (anon lo conserva)
+    'truncate_solo_authenticated': ([("  from anon, authenticated;", "  from authenticated;")], {'5c', '5f', '5g'}),
+    # TRUNCATE quitado en 3 de las 4 tablas (queda en ingredient_prices)
+    'truncate_sin_ip': ([("revoke truncate on public.ingredients, public.inventory_movements, public.supplier_item_map, public.ingredient_prices\n",
+                          "revoke truncate on public.ingredients, public.inventory_movements, public.supplier_item_map\n")], {'5e', '5f', '5g'}),
+    # ip_leer abierta al cajero
+    'ip_leer_cajero': ([("create policy ip_leer_232 on public.ingredient_prices for select to authenticated\n"
+                         "  using (public.get_my_role() in ('owner', 'manager', 'contador'));",
+                         "create policy ip_leer_232 on public.ingredient_prices for select to authenticated\n"
+                         "  using (public.get_my_role() in ('owner', 'manager', 'contador', 'cajero'));")], {'8f'}),
     # sin guarda: corre sobre policies que no son las de prod
     'sin_guarda': ([("  if v_md5 is distinct from '9f27d04e3b41aa8783a5118cfe81edaf' then", "  if false then")], {'90', '94'}),
 }
 
 
+# Mutaciones sobre la VUELTA ATRÁS (la migración queda como está): nombre → ([(texto, reemplazo)], casos que caen)
+MUTACIONES_RB: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
+    # la vuelta atrás no le devuelve TRUNCATE a anon
+    'rollback_sin_truncate_anon': ([("  to anon, authenticated;", "  to authenticated;")], {'92'}),
+}
+
+
 def migracion(mutar: str | None) -> str:
     s = MIG.read_text()
-    if mutar:
+    if mutar and mutar in MUTACIONES:
         cambios, _ = MUTACIONES[mutar]
         for viejo, nuevo in cambios:
             assert s.count(viejo) == 1, f'{mutar}: el ancla no está una sola vez: {viejo[:80]!r}'
@@ -96,8 +113,12 @@ def migracion(mutar: str | None) -> str:
     return s
 
 
-def rollback_texto() -> str:
+def rollback_texto(mutar: str | None = None) -> str:
     rb = ROLLBACK.read_text()
+    if mutar and mutar in MUTACIONES_RB:
+        for viejo, nuevo in MUTACIONES_RB[mutar][0]:
+            assert rb.count(viejo) == 1, f'{mutar}: el ancla no está una sola vez: {viejo[:80]!r}'
+            rb = rb.replace(viejo, nuevo)
     rb = re.sub(r'^begin;\n', '', rb, count=1, flags=re.M)
     rb = re.sub(r'^commit;\n?', '', rb, count=1, flags=re.M)
     assert '$rb232t$' not in rb
@@ -111,7 +132,7 @@ def armar(local: bool, mutar: str | None = None) -> str:
     s = s.replace('-- @@preludio@@', PRELUDIO.read_text() if local else '-- (sin preludio: staging)')
     s = s.replace('-- @@232@@', mig)
     s = s.replace('@@232_texto@@', '$mig232$' + mig + '$mig232$')
-    s = s.replace('@@232_rollback_texto@@', rollback_texto())
+    s = s.replace('@@232_rollback_texto@@', rollback_texto(mutar))
     assert not re.search(r'@@(preludio|232\w*)@@', s)
     return s
 
@@ -171,7 +192,7 @@ if __name__ == '__main__':
     if conn and 'yiczgdti' in conn:
         sys.exit('232_pruebas: nunca contra PROD')
     if '--lista' in a:
-        for k, (_, caen) in MUTACIONES.items():
+        for k, (_, caen) in {**MUTACIONES, **MUTACIONES_RB}.items():
             print(f'{k}: caen {", ".join(sorted(caen))}')
         sys.exit(0)
     mutar = a[a.index('--mutar') + 1] if '--mutar' in a else None
@@ -186,12 +207,13 @@ if __name__ == '__main__':
         res, salida = ejecutar(armar(local))
         print(salida)
         sys.exit(0 if res and all(res.values()) else 1)
-    nombres = list(MUTACIONES) if mutar == 'todas' else [mutar]
+    todas = {**MUTACIONES, **MUTACIONES_RB}
+    nombres = list(todas) if mutar == 'todas' else [mutar]
     malas = 0
     for nombre in nombres:
         res, salida = ejecutar(armar(local, nombre))
         caen = {k for k, v in res.items() if not v}
-        faltan = MUTACIONES[nombre][1] - caen
+        faltan = todas[nombre][1] - caen
         if not res:
             print(f'✗ {nombre}: la batería no corrió\n{salida[-1500:]}')
             malas += 1

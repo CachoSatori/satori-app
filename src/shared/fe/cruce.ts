@@ -14,7 +14,7 @@
  *  · Mig 211 (SPEC-servicios-clasificador-211 §5): `servicio_por_confirmar` / `servicio_sin_recepcion` (factura con todas
  *    sus líneas de servicio; se paga por banco, fuera de Caja) y, en las recepciones, `fe_historica` / `anterior_al_corte`.
  *  · Mig 212 (SPEC-212-nc-por-referencia §5): notas `nota_espera_factura` / `nota_sin_factura`; en la factura `nc_efecto`
- *    y `saldo_a_favor`; en cada nota su vínculo, efecto, origen y la factura que corrige (`factura_ref`).
+ *    y `saldo_a_favor` (desde la 225 ninguna pantalla lo usa: el saldo sale de fe_saldos_registro); en cada nota su vínculo, efecto, origen y la factura que corrige (`factura_ref`).
  *  · Mig 216 (SPEC-bandeja-compras-ia §3.1–§3.3): `exacta_por_confirmar` (factura y recepción con la misma plata —₡1— y a
  *    3 días o menos, sin otra exacta de ningún lado: se confirma con un toque, «Es esta recepción»), método `exacta`, el
  *    interruptor `cruce_exacta_auto` (apagado: «un toque», D2) y, por recepción, `clave_ignorada` / `clave_parecida`.
@@ -487,6 +487,8 @@ export function avisosCompras(c: Conciliacion | null): AvisosCompras {
     feSinRecepcion: c.comprobantes.filter(x => x.estado === 'fe_sin_recepcion' && ve(x.location_id)),
     paraRevisar: c.comprobantes.filter(x => x.estado === 'para_revisar' && ve(x.location_id)),
     faltaFeVencida: c.recepciones.filter(r => r.estado === 'falta_fe_vencida' && ve(r.location_id)),
-    ncPosterior: c.comprobantes.filter(x => x.pagada_con_nc_posterior && ve(x.location_id)),
+    // Mig 225 (ítem 40): «Pagada con NC posterior» comparaba contra approved_at, que en prod está vacío en todos los egresos de
+    // mercadería (toda NC salía «posterior»). Ya no se muestra: lo reemplaza «Saldos a favor» (fecha real del pago).
+    ncPosterior: [],
   }
 }

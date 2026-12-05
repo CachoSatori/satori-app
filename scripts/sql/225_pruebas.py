@@ -91,6 +91,12 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # las internas abiertas a authenticated
     'internas_abiertas': ([("revoke all on function public._fe_saldos_detectar(text) from public, anon, authenticated;\n",
                             "grant execute on function public._fe_saldos_detectar(text) to authenticated;\n")], {'23'}),
+    # 276: unir a mano sin mirar el emisor
+    'unir_otro_emisor': ([("    if v_f.ced is distinct from v_n.ced or v_n.ced = '' then\n", "    if false then\n")], {'80a'}),
+    # 276: unir a mano sin mirar el local
+    'unir_otro_local': ([("    if v_f.el is distinct from v_n.el then\n      raise exception 'La factura es de otro local", "    if false then\n      raise exception 'La factura es de otro local")], {'80b'}),
+    # sin la guarda md5 de fe_nota_decidir
+    'sin_guarda_decidir': ([("    raise exception '225: public.fe_nota_decidir no es la de la 212 (md5 distinto): se para sin tocar nada';", "    null;")], {'96'}),
     # sin la guarda de dos veces
     'sin_guarda_existe': ([("    raise exception '225: algo de la 225 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
     # sin la guarda md5 de fe_conciliacion

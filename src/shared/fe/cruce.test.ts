@@ -218,7 +218,7 @@ describe('avisosCompras (§12.1: al manager le llegan solo si el owner los encen
   }
   it('owner / contador (*): todo', () => {
     const a = avisosCompras(conc({ ...c0, avisos_locales: ['*'] }))
-    expect([a.activos, a.feSinRecepcion.length, a.paraRevisar.length, a.faltaFeVencida.length, a.ncPosterior.length]).toEqual([true, 1, 1, 1, 1])
+    expect([a.activos, a.feSinRecepcion.length, a.paraRevisar.length, a.faltaFeVencida.length, a.ncPosterior.length]).toEqual([true, 1, 1, 1, 0])   // 225: sin «NC posterior» (fecha vacía en prod)
   })
   it('manager con avisos apagados: nada', () => {
     expect(avisosCompras(conc({ ...c0, avisos_locales: [], rol: 'manager' }))).toMatchObject({ activos: false, feSinRecepcion: [], paraRevisar: [] })

@@ -1,5 +1,5 @@
 -- 225_rollback · vuelta atrás de la mig 225 (registro de saldos a favor de NC electrónicas). UNA transacción.
--- Saca las funciones, los triggers, la bitácora y las columnas nuevas de supplier_credits. Los créditos que se abrieron
+-- Devuelve fe_nota_decidir al cuerpo de la 212. Saca las funciones, los triggers, la bitácora y las columnas nuevas de supplier_credits. Los créditos que se abrieron
 -- desde el cruce QUEDAN como créditos comunes de Caja (origin «nota_credito», con su motivo y referencia «NC …»): su
 -- saldo y lo aplicado siguen igual (053). Lo que se pierde es el vínculo con la nota, el local y el cierre: por eso,
 -- si hay datos, primero se exportan (fuera del repo) y se marca `set satori.rollback_225_exportado = 'si'`:
@@ -22,6 +22,96 @@ begin
   end if;
 end
 $rb225$;
+-- fe_nota_decidir vuelve al cuerpo de la 212 (sin la guarda de emisor y local del hallazgo 276)
+create or replace function public.fe_nota_decidir(p_nota uuid, p_decision text, p_factura uuid default null, p_efecto text default null,
+                                       p_texto text default null, p_descontado boolean default false)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid  uuid := auth.uid();
+  v_rol  text := public._fe_rol_compras();
+  v_txt  text := nullif(btrim(coalesce(p_texto, '')), '');
+  v_n    record;
+  v_f    record;
+  v_prev public.fe_nota_decisiones%rowtype;
+  v_fid  uuid;
+  v_ef   text;
+  v_id   uuid;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Lo decide el dueño o el contador' using errcode = '42501';
+  end if;
+  if p_decision is null or p_decision not in ('unir', 'sin_factura', 'efecto') then
+    raise exception 'Decisión inválida' using errcode = '22023';
+  end if;
+  if v_txt is null or length(v_txt) < 3 or length(v_txt) > 500 then
+    raise exception 'Escribí por qué (de 3 a 500 caracteres)' using errcode = '22023';
+  end if;
+  if p_efecto is not null and p_efecto not in ('anula', 'devolucion', 'ajuste_precio', 'sin_efecto') then
+    raise exception 'Efecto inválido' using errcode = '22023';
+  end if;
+  select c.id, c.tipo, c.moneda, coalesce(case when k.clase = 'otro_local' then k.location_destino end, c.location_id) as el
+    into v_n
+    from public.fe_comprobantes c left join public.fe_clasificaciones k on k.comprobante_id = c.id and k.vigente
+   where c.id = p_nota;
+  if not found or v_n.tipo not in ('nota_credito', 'nota_debito') then
+    raise exception 'Esa nota no existe' using errcode = '22023';
+  end if;
+  if v_n.el is not null and not public._fe211_puede_local(v_n.el) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('fe-nota:' || p_nota::text, 212));
+  select * into v_prev from public.fe_nota_decisiones d where d.comprobante_id = p_nota and d.vigente;
+
+  if p_decision = 'unir' then
+    if p_factura is null then
+      raise exception 'Elegí la factura' using errcode = '22023';
+    end if;
+    select c.id, c.tipo, c.moneda into v_f from public.fe_comprobantes c where c.id = p_factura;
+    if not found or v_f.tipo not in ('factura', 'tiquete', 'factura_compra') then
+      raise exception 'Esa factura no existe' using errcode = '22023';
+    end if;
+    if v_f.moneda <> v_n.moneda then
+      raise exception 'La nota y la factura están en monedas distintas' using errcode = '22023';
+    end if;
+    if p_descontado then
+      raise exception '«Ya lo descontaron» va aparte, con la nota ya unida' using errcode = '22023';
+    end if;
+    v_fid := p_factura;
+    v_ef := p_efecto;
+  elsif p_decision = 'sin_factura' then
+    if p_factura is not null or p_efecto is not null or p_descontado then
+      raise exception '«No tenemos esa factura» no lleva factura ni efecto' using errcode = '22023';
+    end if;
+  else
+    if p_efecto is null and not coalesce(p_descontado, false) then
+      raise exception 'Elegí qué corrige la nota' using errcode = '22023';
+    end if;
+    if not exists (select 1 from public._fe_notas(null, null) x where x.nota_id = p_nota and x.vinculo in ('unida', 'historica')) then
+      raise exception 'Primero uní la nota a su factura' using errcode = '22023';
+    end if;
+    -- conserva la factura elegida a mano y el efecto anterior si solo se marca «Ya lo descontaron»
+    v_fid := case when v_prev.id is not null then v_prev.factura_id end;
+    v_ef := coalesce(p_efecto, case when v_prev.id is not null then v_prev.efecto end);
+  end if;
+
+  if v_prev.id is not null then
+    update public.fe_nota_decisiones d set vigente = false, reemplazada_por = v_uid, reemplazada_en = now()
+     where d.id = v_prev.id;
+  end if;
+  insert into public.fe_nota_decisiones (comprobante_id, location_id, decision, factura_id, efecto, descontado, nota, por, rol)
+  values (p_nota, v_n.el, p_decision, v_fid, v_ef, coalesce(p_descontado, false) and p_decision = 'efecto', v_txt, v_uid, v_rol)
+  returning id into v_id;
+  return jsonb_build_object('resultado', 'ok', 'id', v_id);
+end;
+$function$;
+revoke all on function public.fe_nota_decidir(uuid, text, uuid, text, text, boolean) from public, anon, authenticated;
+grant execute on function public.fe_nota_decidir(uuid, text, uuid, text, text, boolean) to authenticated;
+
 drop function public.fe_saldo_reabrir(uuid, text);
 drop function public.fe_saldo_cerrar(uuid, text, text);
 drop function public.fe_saldo_abrir(uuid, uuid, text);
@@ -38,7 +128,8 @@ drop index public.supplier_credits_location_idx;
 drop index public.supplier_credits_fe_nota_un;
 alter table public.supplier_credits
   drop constraint supplier_credits_cerrado_chk,
-  drop constraint supplier_credits_fe_chk;
+  drop constraint supplier_credits_fe_chk,
+  drop constraint supplier_credits_fe_origen_chk;
 -- los cerrados quedan con saldo 0 como créditos comunes (monto = lo aplicado)
 update public.supplier_credits s
    set amount_crc = coalesce((select sum(a.amount_applied) from public.credit_applications a where a.credit_id = s.id and not a.reversed), 0)

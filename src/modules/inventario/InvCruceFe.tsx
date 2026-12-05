@@ -20,8 +20,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getSaldosAFavor, getVinculosEmisor, guardarConfigCompras, reclasificar,
-  resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type SaldoAFavor, type VinculoEmisor,
+  deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getSaldosRegistro, getVinculosEmisor, guardarConfigCompras, reclasificar,
+  resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type RegistroSaldos, type VinculoEmisor,
 } from '../../shared/api/feCruce'
 import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
 import { BotonDeshacer, NotasPorResolver, SaldosAFavor } from './InvNotasFe'
@@ -57,6 +57,8 @@ export function Estado({ e }: { e: EstadoRecepcion }) {
 const nombreFe = (c: ComprobanteCruce) =>
   `${c.emisor_nombre ?? 'Emisor sin nombre'}${c.consecutivo ? ` · fact ${c.consecutivo.replace(/^0+(?=.)/, '')}` : ''}`
 
+const SIN_SALDOS: RegistroSaldos = { detectados: [], en_caja: [] }
+
 export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [conc, setConc] = useState<Conciliacion | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -72,7 +74,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
   const [candidatos, setCandidatos] = useState<PagoCandidatos | null>(null)
   const [candError, setCandError] = useState<string | null>(null)
   const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([])
-  const [saldos, setSaldos] = useState<SaldoAFavor[]>([])   // 212
+  const [saldos, setSaldos] = useState<RegistroSaldos>(SIN_SALDOS)   // 212 · 225: registro (detectados y en Caja)
   const esOwner = rol === 'owner'
   const reclasifica = RECLASIFICAN.includes(rol)
   const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor (ni los pide)
@@ -83,7 +85,8 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
       getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
       getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
       // 212: si no se puede leer, el cruce se muestra igual (sin la tarjeta); el manager no los pide (ronda 2)
-      veSaldos ? getSaldosAFavor(null) : Promise.resolve({ ok: true as const, data: [] as SaldoAFavor[] }),
+      // 225: el registro (UNA conciliación desde el corte, D-40-1) en lugar de fe_saldos_a_favor (400 días)
+      veSaldos ? getSaldosRegistro(null) : Promise.resolve({ ok: true as const, data: SIN_SALDOS }),
     ])
     return { c, s, l, k, v, a, sv, ct, pc, sf }
   }, [veSaldos])
@@ -99,7 +102,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
     // ronda 3: si no se pueden leer los egresos parecidos se dice (no se calla)
     setCandError(r.pc.ok ? null : r.pc.error)
     if (r.ct.ok) setCuentas(r.ct.data)
-    setSaldos(r.sf.ok ? r.sf.data : [])
+    setSaldos(r.sf.ok ? r.sf.data : SIN_SALDOS)
   }, [])
   const cargar = useCallback(() => { void leerTodo().then(aplicar) }, [leerTodo, aplicar])
   useEffect(() => {
@@ -195,7 +198,7 @@ export default function InvCruceFe({ rol = '' }: { rol?: string }) {
 
       {/* ── 212: notas por resolver y saldos a favor ── */}
       <NotasPorResolver conc={conc} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
-      <SaldosAFavor saldos={saldos} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
+      <SaldosAFavor registro={saldos} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
 
       {/* ── Avisos ── */}
       {avisos.activos ? (

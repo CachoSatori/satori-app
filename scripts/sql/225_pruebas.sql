@@ -202,6 +202,8 @@ select pg_temp.fe('f10b', 11, 3, 'prueba-225a', pg_temp.tt(2), 5000);
 select pg_temp.fe('n10', 110, 3, 'prueba-225a', pg_temp.tt(3), 500, 'nota_credito', pg_temp.clave(10), '02');
 select pg_temp.pago('m10', 's3', 'prueba-225a', 10000, pg_temp.tt(5));
 select pg_temp.foto('f10a', 'm10', 10, 3, 5000); select pg_temp.foto('f10b', 'm10', 11, 3, 5000);
+-- S11 · nota cuya factura no tenemos (para unir a mano: hallazgo 276)
+select pg_temp.fe('n11', 111, 1, 'prueba-225a', pg_temp.tt(10), 100, 'nota_credito', pg_temp.clave(99), '06');
 -- pendientes de Caja del proveedor 1 (locales a y b) para aplicar
 select pg_temp.pago('p1', 's1', 'prueba-225a', 6000, pg_temp.tt(15), 'pendiente');
 select pg_temp.pago('p7', 's1', 'prueba-225b', 3000, pg_temp.tt(15), 'pendiente');
@@ -374,6 +376,23 @@ select pg_temp.ok('75 el borrado de un pago (cascada) repone el saldo: la 053 si
        (select v from _j225 where k = 'A75') is distinct from 'ERR' and coalesce((select v from _j225 where k = 'A75'), '') not like 'ERR%'
        and pg_temp.saldo('n1') = 4000, (select v from _j225 where k = 'A75') || ' ' || pg_temp.saldo('n1'));
 
+-- ── 8. Hallazgo 276 (I9): unir a mano exige mismo emisor y mismo local ──────────────────────────────────────────────
+create function pg_temp.unir(nota text, fact text) returns text language sql as $$
+  select pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_decidir(%L, ''unir'', %L, null, %L, false)::text', pg_temp.id(nota), pg_temp.id(fact), 'prueba de unir')) $$;
+grant execute on function pg_temp.unir(text, text) to public;
+insert into _j225 select 'A80a', pg_temp.unir('n11', 'f6');
+insert into _j225 select 'A80b', pg_temp.unir('n11', 'f7');
+select pg_temp.ok('80a unir a mano a una factura de OTRO emisor → 22023', (select v from _j225 where k = 'A80a') like 'ERR 22023%otro emisor%', (select v from _j225 where k = 'A80a'));
+select pg_temp.ok('80b unir a mano a una factura de OTRO local → 22023', (select v from _j225 where k = 'A80b') like 'ERR 22023%otro local%', (select v from _j225 where k = 'A80b'));
+insert into _j225 select 'A80c', pg_temp.unir('n11', 'f1');
+select pg_temp.ok('80c mismo emisor y local → se une como siempre', (select v from _j225 where k = 'A80c') like '%"resultado": "ok"%', (select v from _j225 where k = 'A80c'));
+select pg_temp.ok('81 ninguna función nueva escribe cash_movements (I5: insert, update ni delete)',
+       not exists (select 1 from pg_proc p where p.proname in ('_fe_saldos_detectar', 'fe_saldos_registro', 'fe_saldo_abrir', 'fe_saldo_cerrar',
+                   'fe_saldo_reabrir', '_caja_fecha_pago', '_credito_aplicar_guarda', '_credito_fe_no_borrar', 'fe_nota_decidir')
+                   and p.prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?cash_movements'),
+       (select string_agg(p.proname, ',') from pg_proc p where p.prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?cash_movements'
+          and p.proname like any (array['%saldo%', '_caja_fecha_pago', '_credito%'])));
+
 -- ── 9. Guarda, vuelta atrás y reaplicar ────────────────────────────────────────────────────────────────────────────
 do $g90$
 begin
@@ -402,7 +421,9 @@ begin
     not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'supplier_credits' and column_name = 'fe_nota_id')
     and to_regprocedure('public.fe_saldos_registro(text)') is null and to_regclass('public.fe_saldo_bitacora') is null
     and not exists (select 1 from pg_trigger where tgname in ('trg_credito_aplicar_guarda', 'trg_credito_fe_no_borrar'))
-    and (select count(*) from public.supplier_credits where referencia like 'NC …%') = 5, null);
+    and (select count(*) from public.supplier_credits where referencia like 'NC …%') = 5
+    and (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+          where p.oid = 'public.fe_nota_decidir(uuid,text,uuid,text,text,boolean)'::regprocedure) = '14b46630b6e197f18fe600d14cc71028', null);
   execute @@225_texto@@;
   perform pg_temp.ok('93 reaplicar después de la vuelta atrás', to_regprocedure('public.fe_saldos_registro(text)') is not null, null);
 exception when others then
@@ -422,6 +443,21 @@ begin
   end;
 end
 $g94$;
+
+do $g96$
+begin
+  begin
+    execute @@225_rollback_texto@@;
+    create or replace function public.fe_nota_decidir(p_nota uuid, p_decision text, p_factura uuid default null, p_efecto text default null,
+                                                      p_texto text default null, p_descontado boolean default false) returns jsonb
+      language sql as $x$ select '{}'::jsonb $x$;
+    execute @@225_texto@@;
+    perform pg_temp.ok('96 la guarda frena si fe_nota_decidir no es la de la 212', false, 'corrió igual');
+  exception when others then
+    perform pg_temp.ok('96 la guarda frena si fe_nota_decidir no es la de la 212', sqlerrm like '225: public.fe_nota_decidir no es%', sqlerrm);
+  end;
+end
+$g96$;
 
 select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 600) end as detalle from _r225 order by n;
 select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end from _r225;

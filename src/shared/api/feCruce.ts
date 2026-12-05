@@ -109,9 +109,91 @@ export function leerSaldos(raw: unknown): SaldoAFavor[] {
              nota_clave_fin: ultima ? t(ultima.clave_fin) : null }
   }).filter((x): x is SaldoAFavor => x !== null)
 }
-/** «El proveedor te debe…»: facturas pagadas cuyas NC llegaron después (solo lectura; no toca Caja). */
+/** (212; desde la 225 la app usa getSaldosRegistro) «El proveedor te debe…»: facturas pagadas cuyas NC llegaron después. */
 export function getSaldosAFavor(local: string | null = null): Promise<Resultado<SaldoAFavor[]>> {
   return rpc('fe_saldos_a_favor', { p_local: local }, 'No se pudieron leer los saldos a favor.', leerSaldos)
+}
+
+// ── Mig 225 (ítem 40): registro de saldos a favor ─────────────────────────────────────────────────────────────────
+// El saldo de una NC electrónica entra al registro de Caja (supplier_credits) y se ve en Caja → Pendientes del proveedor.
+// Acá, owner y contador: lo detectado («Pasar a Caja», D-B2) y lo que ya está en Caja (cerrar / reabrir / deshacer).
+export type OrigenSaldo = 'nc_posterior' | 'dif_pago'
+export type EstadoDetectado = 'por_abrir' | 'falta_decidir' | 'sin_proveedor' | 'en_dolares' | 'otro_local' | 'pago_compartido'
+export type MotivoCierre = 'descontado' | 'devolvio' | 'revertir'
+export interface SaldoDetectado {
+  factura_id: string
+  nota_id: string
+  /** las notas que forman el saldo (una en «nc_posterior»; las anteriores al pago en «dif_pago»): «Ya lo descontaron» las marca todas */
+  notas: string[]
+  location_id: string | null
+  emisor_nombre: string | null
+  consecutivo: string | null
+  clave_fin: string | null
+  nota_clave_fin: string | null
+  moneda: string
+  monto: number
+  origen: OrigenSaldo
+  estado: EstadoDetectado
+}
+export interface SaldoEnCaja {
+  id: string
+  factura_id: string | null
+  nota_id: string | null
+  location_id: string | null
+  proveedor: string | null
+  origen: OrigenSaldo | null
+  monto: number
+  aplicado: number
+  saldo: number
+  aplicaciones: number
+  nota_clave_fin: string | null
+  factura_clave_fin: string | null
+  cerrado_motivo: MotivoCierre | null
+  cerrado_nota: string | null
+}
+export interface RegistroSaldos { detectados: SaldoDetectado[]; en_caja: SaldoEnCaja[] }
+const num = (v: unknown): number | null => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) ? n : null }
+const ORIGENES: readonly string[] = ['nc_posterior', 'dif_pago']
+const ESTADOS: readonly string[] = ['por_abrir', 'falta_decidir', 'sin_proveedor', 'en_dolares', 'otro_local', 'pago_compartido']
+const CIERRES: readonly string[] = ['descontado', 'devolvio', 'revertir']
+/** Lector del JSON de fe_saldos_registro: lo que no viene o no se entiende se descarta (nunca se inventa un monto). */
+export function leerRegistro(raw: unknown): RegistroSaldos {
+  const r = resultadoDe(raw)
+  const detectados = (Array.isArray(r.detectados) ? r.detectados : []).map((x): SaldoDetectado | null => {
+    const o = resultadoDe(x)
+    const fid = t(o.factura_id), nid = t(o.nota_id), monto = num(o.monto), origen = t(o.origen), estado = t(o.estado)
+    if (!fid || !nid || monto === null || monto <= 0 || !origen || !ORIGENES.includes(origen) || !estado || !ESTADOS.includes(estado)) return null
+    const notas = (Array.isArray(o.notas) ? o.notas : []).map(t).filter((z): z is string => !!z)
+    return { factura_id: fid, nota_id: nid, notas: notas.length ? notas : [nid], location_id: t(o.location_id), emisor_nombre: t(o.emisor_nombre),
+             consecutivo: t(o.consecutivo), clave_fin: t(o.clave_fin), nota_clave_fin: t(o.nota_clave_fin), moneda: t(o.moneda) ?? 'CRC',
+             monto, origen: origen as OrigenSaldo, estado: estado as EstadoDetectado }
+  }).filter((x): x is SaldoDetectado => x !== null)
+  const en_caja = (Array.isArray(r.en_caja) ? r.en_caja : []).map((x): SaldoEnCaja | null => {
+    const o = resultadoDe(x)
+    const id = t(o.id), monto = num(o.monto), aplicado = num(o.aplicado) ?? 0, saldo = num(o.saldo)
+    if (!id || monto === null || saldo === null) return null
+    const origen = t(o.origen), cierre = t(o.cerrado_motivo)
+    return { id, factura_id: t(o.factura_id), nota_id: t(o.nota_id), location_id: t(o.location_id), proveedor: t(o.proveedor),
+             origen: origen && ORIGENES.includes(origen) ? origen as OrigenSaldo : null, monto, aplicado, saldo,
+             aplicaciones: num(o.aplicaciones) ?? 0, nota_clave_fin: t(o.nota_clave_fin), factura_clave_fin: t(o.factura_clave_fin),
+             cerrado_motivo: cierre && CIERRES.includes(cierre) ? cierre as MotivoCierre : null, cerrado_nota: t(o.cerrado_nota) }
+  }).filter((x): x is SaldoEnCaja => x !== null)
+  return { detectados, en_caja }
+}
+/** Owner y contador (el manager 42501, decisión del dueño 1-dic). UNA conciliación desde el corte + el registro. */
+export function getSaldosRegistro(local: string | null = null): Promise<Resultado<RegistroSaldos>> {
+  return rpc('fe_saldos_registro', { p_local: local }, 'No se pudieron leer los saldos a favor.', leerRegistro)
+}
+/** «Pasar a Caja» (D-B2): la base lo vuelve a calcular; «dif_pago» pide por qué. No mueve plata. */
+export function abrirSaldo(notaId: string, facturaId: string, texto: string | null = null) {
+  return rpc('fe_saldo_abrir', { p_nota: notaId, p_factura: facturaId, p_texto: texto }, 'No se pudo pasar el saldo a Caja.', resultadoDe)
+}
+/** «Ya lo descontaron» · «Devolvió la plata» · «Deshacer» (solo sin nada aplicado). Con nota. */
+export function cerrarSaldo(creditoId: string, motivo: MotivoCierre, texto: string) {
+  return rpc('fe_saldo_cerrar', { p_credito: creditoId, p_motivo: motivo, p_texto: texto }, 'No se pudo cerrar el saldo.', resultadoDe)
+}
+export function reabrirSaldo(creditoId: string, texto: string) {
+  return rpc('fe_saldo_reabrir', { p_credito: creditoId, p_texto: texto }, 'No se pudo reabrir el saldo.', resultadoDe)
 }
 
 export interface AvisoNotas { moneda: string; total: number; esperado: number; notas_credito: number; notas_debito: number; anulada: boolean }

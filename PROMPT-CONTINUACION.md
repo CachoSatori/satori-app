@@ -52,7 +52,7 @@
 38. **Evaluar «piezas ocultas» el 16-dic** (a prueba desde el 2-dic).
 
 39. **🖊️ Mig 223:** cruce «exacta» con guarda de emisor y moneda + 318 (foto con líneas → reemplazada cuando llega su FE; gemelas con un toque, nunca solas).
-40. **Registro de saldos a favor** (B4 con B5 adentro; D-B1 sí, D-B2 pide confirmación, D-B4 no entre locales). C0: medir la pantalla antes de tocar `_fe_notas` (D-C1 ratificada).
+40. **Registro de saldos a favor** (B4 con B5 adentro; D-B1 sí, D-B2 pide confirmación, D-B4 no entre locales). **PR-A: #457 (mig 225, borrador SIN FIRMA; staging pendiente, PASE-225 §8).** Falta: PR-B (NC física provisoria desde la Bandeja, cruce con la electrónica, aviso a los 7 días; D-40-3) · PR-C (pago real en el cruce, D-B1). `_fe_notas` sin tocar (C0: 54 ms).
 41. **Impuestos por código en `fe_lineas`** (C1; mide 287).
 42. **Editar, fusionar y aceptar en lote con deshacer** (B1 de G-019), después de la 222.
 43. **Desactivar y reasignar artículos** (291) antes de la pieza 4 de contenido.

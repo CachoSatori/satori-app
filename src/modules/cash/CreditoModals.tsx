@@ -5,7 +5,8 @@ import { useState, useMemo } from 'react'
 import type { Supplier, CashMovement, SupplierCredit, CreditApplication } from '../../shared/types/database'
 import { createSupplierCredit, applySupplierCredit } from '../../shared/api/cash'
 import { fi } from './cashUtils'
-import { saldoCredito, saldoResidual, distribuirCreditoFIFO, compararFIFO } from './supplierCredits'
+import { saldoCredito, saldoResidual, distribuirCreditoFIFO, compararFIFO, creditoDelLocal } from './supplierCredits'
+import { localDe } from './fechaPendiente'
 import { parseMonto } from './montos'
 import { todayCR, dateCR } from '../../shared/utils'
 import { descargarComprobantePNG, compartirComprobanteWhatsApp, puedeCompartirArchivos } from './comprobante'
@@ -127,24 +128,31 @@ export function AplicarCreditoModal({ supplier, credits, applications, pendiente
     () => credits.filter(c => c.supplier_id === supplier.id && saldoCredito(c, applications) > 0),
     [credits, applications, supplier.id])
   // FIFO = más viejas primero (20-nov): fecha de factura (sin «· fact», la del movimiento), después created_at, después id.
-  const ordered = useMemo(
+  const todasOrdenadas = useMemo(
     () => pendientes
       .map(m => ({ m, k: { id: m.id, created_at: m.created_at, description: m.description, fecha_mov: fechaMovimiento(m) } }))
       .sort((a, b) => compararFIFO(a.k, b.k))
       .map(x => x.m),
     [pendientes, fechaMovimiento])
+  // Mig 225 (D-B4): un crédito con local solo se reparte entre los pendientes de ese local
+  const delCredito = (cId: string): CashMovement[] => {
+    const c = misCreditos.find(x => x.id === cId)
+    return c ? todasOrdenadas.filter(m => creditoDelLocal(c, localDe(m))) : todasOrdenadas
+  }
 
   // Reparto FIFO puro para un crédito dado → { facturaId: montoStr } (solo montos > 0).
   const buildFIFO = (cId: string): Record<string, string> => {
     const c = misCreditos.find(x => x.id === cId)
     const saldo = c ? saldoCredito(c, applications) : 0
-    const dist = distribuirCreditoFIFO(saldo, ordered.map(m => saldoResidual(m, applications)))
+    const lista = delCredito(cId)
+    const dist = distribuirCreditoFIFO(saldo, lista.map(m => saldoResidual(m, applications)))
     const next: Record<string, string> = {}
-    ordered.forEach((m, i) => { if (dist[i] > 0) next[m.id] = String(Math.round(dist[i] * 100) / 100) })
+    lista.forEach((m, i) => { if (dist[i] > 0) next[m.id] = String(Math.round(dist[i] * 100) / 100) })
     return next
   }
 
   const [creditId, setCreditId] = useState(misCreditos[0]?.id ?? '')
+  const ordered = delCredito(creditId)
   const [montos, setMontos]     = useState<Record<string, string>>(() => buildFIFO(misCreditos[0]?.id ?? ''))
   const [saving, setSaving]     = useState(false)
   const [error, setError]       = useState<string | null>(null)
@@ -252,12 +260,14 @@ export function AplicarCreditoModal({ supplier, credits, applications, pendiente
     )
   }
 
-  if (!misCreditos.length || !pendientes.length) {
+  if (!misCreditos.length || !pendientes.length || (!ordered.length && misCreditos.length === 1)) {
     return (
       <div className="cd-modal-overlay" onClick={onClose}><div className="cd-modal" onClick={e => e.stopPropagation()}>
         <div className="cd-modal-title">Aplicar crédito · {supplier.name}</div>
         <p style={{ color: 'var(--c-gris)', fontSize: '0.85rem' }}>
-          {!misCreditos.length ? 'Este proveedor no tiene saldo a favor disponible.' : 'No hay facturas pendientes para aplicar.'}
+          {!misCreditos.length ? 'Este proveedor no tiene saldo a favor disponible.'
+            : !pendientes.length ? 'No hay facturas pendientes para aplicar.'
+            : 'Este saldo a favor es de otro local: no hay facturas pendientes de ese local para aplicar.'}
         </p>
         <div className="cd-modal-actions"><button className="tips-btn-ghost" onClick={onClose}>Cerrar</button></div>
       </div></div>
@@ -273,7 +283,7 @@ export function AplicarCreditoModal({ supplier, credits, applications, pendiente
         <div className="tips-field">
           <div className="tips-field-label">Crédito</div>
           <select className="tips-input-dark" value={creditId} onChange={e => cambiarCredito(e.target.value)}>
-            {misCreditos.map(c => <option key={c.id} value={c.id}>{(c.fecha_origen ?? dateCR(c.created_at))} · saldo {fi(saldoCredito(c, applications))} · {c.referencia ?? ''}</option>)}
+            {misCreditos.map(c => <option key={c.id} value={c.id}>{(c.fecha_origen ?? dateCR(c.created_at))} · saldo {fi(saldoCredito(c, applications))} · {c.fe_nota_id ? 'Nota de crédito electrónica · ' : ''}{c.referencia ?? ''}</option>)}
           </select>
         </div>
 

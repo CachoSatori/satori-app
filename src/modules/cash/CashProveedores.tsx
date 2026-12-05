@@ -20,6 +20,11 @@ import { dateCR } from '../../shared/utils'
 import { descargarComprobantePNG, compartirComprobanteWhatsApp, puedeCompartirArchivos, type ComprobanteData } from './comprobante'
 import { comprobanteFacturaPagada, comprobanteReenvioCredito, liquidacionDeCredito } from './comprobanteProveedor'
 
+// Mig 225: un saldo de nota de crédito electrónica cerrado en «🔗 Cruce de compras» (vale 0; no se aplica)
+const TEXTO_CIERRE: Record<string, string> = {
+  descontado: 'ya lo descontaron', devolvio: 'devolvió la plata', revertir: 'deshecho',
+}
+
 interface Props {
   suppliers:    Supplier[]
   movements:    CashMovement[]
@@ -268,7 +273,8 @@ export default function CashProveedores({ suppliers, movements, credits, applica
                               <div key={c.id} style={{ padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)', fontSize: '0.72rem' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
                                   <span style={{ color: 'var(--c-gris)' }}>
-                                    {c.fecha_origen ?? dateCR(c.created_at)} · {c.origin === 'nota_credito' ? 'Nota de crédito' : 'Sobrepago'}
+                                    {c.fecha_origen ?? dateCR(c.created_at)} · {c.fe_nota_id ? 'Nota de crédito electrónica' : c.origin === 'nota_credito' ? 'Nota de crédito' : 'Sobrepago'}
+                                    {c.cerrado_motivo && <> · {TEXTO_CIERRE[c.cerrado_motivo] ?? 'cerrado'}</>}
                                   </span>
                                   <span style={{ fontWeight: 600, color: saldo > 0 ? 'var(--c-teal)' : 'var(--c-gris)' }} title="saldo / monto original">
                                     {fi(saldo)} / {fi(c.amount_crc)}

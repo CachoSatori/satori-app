@@ -32,7 +32,9 @@
 --   6. `fe_saldos_registro(local)` (owner y contador): lo detectado + lo que ya está en Caja con su saldo y lo aplicado.
 --   7. `fe_saldo_abrir` (pasar a Caja; la confirmación de D-B2), `fe_saldo_cerrar` (ya lo descontaron · devolvió la
 --      plata · deshacer) y `fe_saldo_reabrir` (deshace un cierre). Owner y contador; el resto 42501.
--- NO toca: `fe_conciliacion`, `_fe_notas`, `fe_nota_decidir`, `fe_saldos_a_favor` (queda sin uso en la app; se puede
+--   8. `fe_nota_decidir` (212) con guarda md5: «unir» a mano exige el MISMO emisor y el MISMO local (hallazgo 276,
+--      invariante I9). El resto del cuerpo queda letra por letra.
+-- NO toca: `fe_conciliacion`, `_fe_notas`, `fe_saldos_a_favor` (queda sin uso en la app; se puede
 -- borrar en otro PR), `apply_supplier_credit`, `create_supplier_credit`, `delete_supplier_credit`, `cash_movements`,
 -- pagos, `fe_pago_grupos`, la Bandeja ni sagrados. No crea ni cambia ningún movimiento de caja: aplicar el saldo sigue
 -- siendo «💳 Aplicar crédito» en Caja → Pendientes (gerencia), que no cambia `amount_crc`.
@@ -47,20 +49,29 @@ begin
      or to_regclass('public.movement_edits') is null then
     raise exception '225: falta la 212, la 209, la 211, la 053 o movement_edits: se para sin tocar nada';
   end if;
-  -- se lee el JSON de fe_conciliacion (claves de la 212/216) y se confía en que apply_supplier_credit inserte en
-  -- credit_applications con el crédito bloqueado (053/069): si cambiaron, se para
-  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
-       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '1d361f8a4ca16ba4135749c265276678' then
-    raise exception '225: public.fe_conciliacion no es la de la 216 (md5 distinto): se para sin tocar nada';
-  end if;
-  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
-       where p.oid = 'public.apply_supplier_credit(uuid,uuid,numeric,uuid)'::regprocedure) is distinct from 'f3117871aba9577a2911c88cbd65c700' then
-    raise exception '225: public.apply_supplier_credit no es la de la 069 (md5 distinto): se para sin tocar nada';
-  end if;
   if exists (select 1 from information_schema.columns
               where table_schema = 'public' and table_name = 'supplier_credits' and column_name = 'fe_nota_id')
      or to_regprocedure('public.fe_saldos_registro(text)') is not null then
     raise exception '225: algo de la 225 ya existe (¿corrió dos veces?): se para sin tocar nada';
+  end if;
+  -- se lee el JSON de fe_conciliacion (claves de la 212/216) y se confía en que apply_supplier_credit inserte en
+  -- credit_applications con el crédito bloqueado (053/069): si cambiaron, se para
+  -- LISTA de cuerpos aceptados (se lee el JSON, no se reemplaza): hoy el de la 216. La 223 (cruce «exacta») va ANTES
+  -- que la 225 y reemplaza fe_conciliacion: al entrar, se SUMA su md5 a esta lista (mismo PR que rebasa la 225 sobre la
+  -- 223) y se corre otra vez la batería; las claves que lee la 225 no pueden cambiar (PASE-225 §1, dependencia).
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure)
+     not in ('1d361f8a4ca16ba4135749c265276678' /* 216 */) then
+    raise exception '225: public.fe_conciliacion no es la de la 216 (md5 distinto): se para sin tocar nada';
+  end if;
+  -- fe_nota_decidir se REEMPLAZA (hallazgo 276): tiene que ser el cuerpo de la 212 (leído en prod el 5-dic, ledger 224)
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.fe_nota_decidir(uuid,text,uuid,text,text,boolean)'::regprocedure) is distinct from '14b46630b6e197f18fe600d14cc71028' then
+    raise exception '225: public.fe_nota_decidir no es la de la 212 (md5 distinto): se para sin tocar nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.apply_supplier_credit(uuid,uuid,numeric,uuid)'::regprocedure) is distinct from 'f3117871aba9577a2911c88cbd65c700' then
+    raise exception '225: public.apply_supplier_credit no es la de la 069 (md5 distinto): se para sin tocar nada';
   end if;
 end
 $guarda225$;
@@ -80,8 +91,10 @@ alter table public.supplier_credits
   add column cerrado_nota           text,
   add constraint supplier_credits_fe_chk check (
     (fe_nota_id is null and fe_factura_id is null and fe_origen is null)
-    or (fe_nota_id is not null and fe_factura_id is not null and location_id is not null
-        and fe_origen in ('nc_posterior', 'dif_pago') and currency = 'CRC' and amount_crc > 0)),
+    or (fe_nota_id is not null and fe_factura_id is not null and location_id is not null and fe_origen is not null
+        and currency = 'CRC' and amount_crc > 0)),
+  -- aparte A PROPÓSITO: el PR-B (NC física provisoria, D-40-3) suma su origen cambiando SOLO esta restricción
+  add constraint supplier_credits_fe_origen_chk check (fe_origen is null or fe_origen in ('nc_posterior', 'dif_pago')),
   add constraint supplier_credits_cerrado_chk check (
     (cerrado_en is null and cerrado_motivo is null and cerrado_por is null and cerrado_nota is null)
     or (cerrado_en is not null and cerrado_motivo in ('descontado', 'devolvio', 'revertir')
@@ -508,3 +521,106 @@ end;
 $function$;
 revoke all on function public.fe_saldo_reabrir(uuid, text) from public, anon, authenticated;
 grant execute on function public.fe_saldo_reabrir(uuid, text) to authenticated;
+
+-- ── 9. fe_nota_decidir: cuerpo de la 212 + la guarda de emisor y local al unir a mano (hallazgo 276, I9) ─────────────
+create or replace function public.fe_nota_decidir(p_nota uuid, p_decision text, p_factura uuid default null, p_efecto text default null,
+                                       p_texto text default null, p_descontado boolean default false)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid  uuid := auth.uid();
+  v_rol  text := public._fe_rol_compras();
+  v_txt  text := nullif(btrim(coalesce(p_texto, '')), '');
+  v_n    record;
+  v_f    record;
+  v_prev public.fe_nota_decisiones%rowtype;
+  v_fid  uuid;
+  v_ef   text;
+  v_id   uuid;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Lo decide el dueño o el contador' using errcode = '42501';
+  end if;
+  if p_decision is null or p_decision not in ('unir', 'sin_factura', 'efecto') then
+    raise exception 'Decisión inválida' using errcode = '22023';
+  end if;
+  if v_txt is null or length(v_txt) < 3 or length(v_txt) > 500 then
+    raise exception 'Escribí por qué (de 3 a 500 caracteres)' using errcode = '22023';
+  end if;
+  if p_efecto is not null and p_efecto not in ('anula', 'devolucion', 'ajuste_precio', 'sin_efecto') then
+    raise exception 'Efecto inválido' using errcode = '22023';
+  end if;
+  select c.id, c.tipo, c.moneda, coalesce(case when k.clase = 'otro_local' then k.location_destino end, c.location_id) as el,
+         regexp_replace(coalesce(c.emisor_cedula, ''), '\D', '', 'g') as ced   -- 225 (276)
+    into v_n
+    from public.fe_comprobantes c left join public.fe_clasificaciones k on k.comprobante_id = c.id and k.vigente
+   where c.id = p_nota;
+  if not found or v_n.tipo not in ('nota_credito', 'nota_debito') then
+    raise exception 'Esa nota no existe' using errcode = '22023';
+  end if;
+  if v_n.el is not null and not public._fe211_puede_local(v_n.el) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('fe-nota:' || p_nota::text, 212));
+  select * into v_prev from public.fe_nota_decisiones d where d.comprobante_id = p_nota and d.vigente;
+
+  if p_decision = 'unir' then
+    if p_factura is null then
+      raise exception 'Elegí la factura' using errcode = '22023';
+    end if;
+    select c.id, c.tipo, c.moneda, regexp_replace(coalesce(c.emisor_cedula, ''), '\D', '', 'g') as ced,   -- 225 (276)
+           coalesce(case when k.clase = 'otro_local' then k.location_destino end, c.location_id) as el
+      into v_f
+      from public.fe_comprobantes c left join public.fe_clasificaciones k on k.comprobante_id = c.id and k.vigente
+     where c.id = p_factura;
+    if not found or v_f.tipo not in ('factura', 'tiquete', 'factura_compra') then
+      raise exception 'Esa factura no existe' using errcode = '22023';
+    end if;
+    if v_f.moneda <> v_n.moneda then
+      raise exception 'La nota y la factura están en monedas distintas' using errcode = '22023';
+    end if;
+    -- 225 (hallazgo 276, invariante I9): unir a mano también exige el MISMO emisor y el MISMO local (efectivo)
+    if v_f.ced is distinct from v_n.ced or v_n.ced = '' then
+      raise exception 'La factura es de otro emisor: una nota solo corrige facturas de quien la emitió' using errcode = '22023';
+    end if;
+    if v_f.el is distinct from v_n.el then
+      raise exception 'La factura es de otro local: una nota solo se une a facturas del mismo local' using errcode = '22023';
+    end if;
+    if p_descontado then
+      raise exception '«Ya lo descontaron» va aparte, con la nota ya unida' using errcode = '22023';
+    end if;
+    v_fid := p_factura;
+    v_ef := p_efecto;
+  elsif p_decision = 'sin_factura' then
+    if p_factura is not null or p_efecto is not null or p_descontado then
+      raise exception '«No tenemos esa factura» no lleva factura ni efecto' using errcode = '22023';
+    end if;
+  else
+    if p_efecto is null and not coalesce(p_descontado, false) then
+      raise exception 'Elegí qué corrige la nota' using errcode = '22023';
+    end if;
+    if not exists (select 1 from public._fe_notas(null, null) x where x.nota_id = p_nota and x.vinculo in ('unida', 'historica')) then
+      raise exception 'Primero uní la nota a su factura' using errcode = '22023';
+    end if;
+    -- conserva la factura elegida a mano y el efecto anterior si solo se marca «Ya lo descontaron»
+    v_fid := case when v_prev.id is not null then v_prev.factura_id end;
+    v_ef := coalesce(p_efecto, case when v_prev.id is not null then v_prev.efecto end);
+  end if;
+
+  if v_prev.id is not null then
+    update public.fe_nota_decisiones d set vigente = false, reemplazada_por = v_uid, reemplazada_en = now()
+     where d.id = v_prev.id;
+  end if;
+  insert into public.fe_nota_decisiones (comprobante_id, location_id, decision, factura_id, efecto, descontado, nota, por, rol)
+  values (p_nota, v_n.el, p_decision, v_fid, v_ef, coalesce(p_descontado, false) and p_decision = 'efecto', v_txt, v_uid, v_rol)
+  returning id into v_id;
+  return jsonb_build_object('resultado', 'ok', 'id', v_id);
+end;
+$function$;
+revoke all on function public.fe_nota_decidir(uuid, text, uuid, text, text, boolean) from public, anon, authenticated;
+grant execute on function public.fe_nota_decidir(uuid, text, uuid, text, text, boolean) to authenticated;
+

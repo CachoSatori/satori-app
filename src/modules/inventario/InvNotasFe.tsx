@@ -5,10 +5,13 @@
  *    devuelve más de lo comprado. Owner y contador: «¿De qué factura es esta nota?» (facturas del mismo emisor y moneda),
  *    «No tenemos esa factura», «¿Qué corrige?» y «Deshacer». Nota obligatoria. El manager ve la lista: «Lo resuelve el
  *    dueño o el contador».
- *  · «Saldos a favor»: «Proveedor A te debe ₡… por la nota …0002 (factura ya pagada)» · «Ya lo descontaron».
- * Nada de esto paga, cobra ni cambia la Caja: el efecto en el cruce y en los costos se ve al «Actualizar».
+ *  · «Saldos a favor» (mig 225): lo detectado («Pasar a Caja», «Ya lo descontaron») y lo que ya está en Caja.
+ * Nada de esto paga ni crea movimientos de Caja: el saldo pasado a Caja se resta con «💳 Aplicar crédito» en Pendientes.
  */
-import { decidirNota, deshacerNota, type EfectoAMano, type SaldoAFavor } from '../../shared/api/feCruce'
+import {
+  abrirSaldo, cerrarSaldo, decidirNota, deshacerNota, reabrirSaldo,
+  type EfectoAMano, type MotivoCierre, type RegistroSaldos, type SaldoDetectado, type SaldoEnCaja,
+} from '../../shared/api/feCruce'
 import { monto, type ComprobanteCruce, type Conciliacion } from '../../shared/fe/cruce'
 import { DECIDEN_NOTAS, EFECTOS_A_MANO, VEN_SALDOS, facturasParaNota, notaPorResolver, textoNota } from '../../shared/fe/notas'
 
@@ -108,30 +111,106 @@ export function BotonDeshacer({ nota, ocupado, correr, setAviso }: { nota: Compr
   return <button className="tips-btn-ghost" disabled={ocupado} onClick={deshacer}>Deshacer</button>
 }
 
-export function SaldosAFavor({ saldos, rol, ocupado, correr, setAviso }: {
-  saldos: SaldoAFavor[]; rol: string; ocupado: boolean; correr: Correr; setAviso: (t: string) => void
+// Mig 225 (ítem 40): textos de lo detectado que no se puede pasar a Caja todavía
+const NO_SE_ABRE: Record<string, string> = {
+  falta_decidir: 'Primero decidí qué corrige la nota (arriba, en «Notas por resolver»).',
+  sin_proveedor: 'El pago no tiene proveedor: vinculá el emisor con un proveedor de Caja (Ficha de proveedores).',
+  en_dolares: 'En dólares: Caja todavía no aplica saldos en dólares.',
+  otro_local: 'El pago es de otro local que la factura: revisalo a mano.',
+  pago_compartido: 'El pago cubre varias facturas: la diferencia se revisa a mano.',
+}
+const CIERRE: Record<string, string> = { descontado: 'ya lo descontaron', devolvio: 'devolvió la plata', revertir: 'deshecho' }
+
+/**
+ * Mig 225 (ítem 40, D-40-2): «Saldos a favor». Arriba, lo que el cruce detecta y todavía no está en Caja: «Pasar a Caja»
+ * (D-B2: lo confirma una persona) o «Ya lo descontaron» (marca TODAS las notas de esa fila: G-020, 307). Abajo, lo que
+ * ya está en Caja (se ve en los Pendientes del proveedor y se resta al pagar con «💳 Aplicar crédito»): saldo, lo
+ * aplicado, «Ya lo descontaron», «Devolvió la plata», «Deshacer» (solo sin nada aplicado) y «Reabrir».
+ */
+export function SaldosAFavor({ registro, rol, ocupado, correr, setAviso }: {
+  registro: RegistroSaldos; rol: string; ocupado: boolean; correr: Correr; setAviso: (t: string) => void
 }) {
-  // ronda 2 (decisión del dueño): solo owner y contador ven los saldos a favor
-  if (!saldos.length || !VEN_SALDOS.includes(rol)) return null
+  // ronda 2 de la 212 (decisión del dueño): solo owner y contador ven los saldos a favor
+  if (!VEN_SALDOS.includes(rol)) return null
+  const { detectados, en_caja } = registro
+  if (!detectados.length && !en_caja.length) return null
   const decide = DECIDEN_NOTAS.includes(rol)
-  const descontado = (s: SaldoAFavor) => {
-    if (!s.nota_id) return
-    const texto = pedirTexto(`¿${s.emisor_nombre ?? 'El proveedor'} ya descontó ${monto(s.saldo, s.moneda)}? Escribí cómo (obligatorio; p. ej. «lo rebajó en la factura siguiente»).`)
+  const quien = (d: { emisor_nombre?: string | null; proveedor?: string | null }) => d.emisor_nombre ?? d.proveedor ?? 'El proveedor'
+  const pasar = (d: SaldoDetectado) => {
+    let texto: string | null = null
+    if (d.origen === 'dif_pago') {
+      const t = pedirTexto(`¿Se le pagó a ${quien(d)} el total de la factura sin descontar la nota (${monto(d.monto, d.moneda)} de más)? Escribí cómo lo sabés (obligatorio).`)
+      if (t === null) return
+      if (!t) { setAviso('Para pasarlo a Caja hace falta una nota de al menos 3 letras.'); return }
+      texto = t
+    } else if (!window.confirm(`¿Pasar a Caja ${monto(d.monto, d.moneda)} a favor de la nota …${(d.nota_clave_fin ?? '').slice(-4)}? Se va a ver en los pendientes de ${quien(d)} y se resta al pagar.`)) {
+      return
+    }
+    void correr(`saldo${d.nota_id}${d.factura_id}`, () => abrirSaldo(d.nota_id, d.factura_id, texto),
+      'Listo: el saldo está en Caja → Pendientes del proveedor. Se resta con «💳 Aplicar crédito».')
+  }
+  const descontado = (d: SaldoDetectado) => {
+    const texto = pedirTexto(`¿${quien(d)} ya descontó ${monto(d.monto, d.moneda)}? Escribí cómo (obligatorio; p. ej. «lo rebajó en la factura siguiente»).`)
     if (texto === null) return
     if (!texto) { setAviso('Hace falta una nota de al menos 3 letras.'); return }
-    void correr(`saldo${s.factura_id}`, () => decidirNota(s.nota_id as string, 'efecto', { descontado: true, texto }), 'Listo: el saldo a favor queda como descontado.')
+    void correr(`saldo${d.nota_id}${d.factura_id}`, async () => {
+      // una decisión por nota (307): todas las de la fila, no solo la última
+      for (const n of d.notas) {
+        const r = await decidirNota(n, 'efecto', { descontado: true, texto })
+        if (!r.ok) return r
+      }
+      return { ok: true }
+    }, 'Listo: queda como descontado.')
+  }
+  const cerrar = (c: SaldoEnCaja, motivo: MotivoCierre) => {
+    const pregunta = motivo === 'descontado' ? `¿${quien(c)} ya descontó lo que queda (${monto(c.saldo)})? Escribí cómo (obligatorio).`
+      : motivo === 'devolvio' ? `¿${quien(c)} devolvió la plata (${monto(c.saldo)})? El ingreso se registra en Caja como siempre. Escribí cómo (obligatorio).`
+      : '¿Deshacer? El saldo sale de Caja y la nota vuelve a la lista. Escribí por qué (obligatorio).'
+    const texto = pedirTexto(pregunta)
+    if (texto === null) return
+    if (!texto) { setAviso('Hace falta una nota de al menos 3 letras.'); return }
+    void correr(`caja${c.id}`, () => cerrarSaldo(c.id, motivo, texto), motivo === 'revertir' ? 'Listo: el saldo salió de Caja.' : 'Listo: el saldo quedó cerrado.')
+  }
+  const reabrir = (c: SaldoEnCaja) => {
+    const texto = pedirTexto('¿Reabrir este saldo? Vuelve a verse en Caja. Escribí por qué (obligatorio).')
+    if (texto === null) return
+    if (!texto) { setAviso('Hace falta una nota de al menos 3 letras.'); return }
+    void correr(`caja${c.id}`, () => reabrirSaldo(c.id, texto), 'Listo: el saldo volvió a Caja.')
   }
   return (
     <div data-bloque="saldos-a-favor" style={{ border: '1px solid var(--c-azul)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
       <div className="vt-sl" style={{ marginTop: 0 }}>Saldos a favor</div>
       <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0 0 0.4rem' }}>
-        Facturas que ya se pagaron y después recibieron una nota de crédito. Es para cobrar o descontar: la app no cambia la Caja.
+        Facturas ya pagadas con una nota de crédito que el proveedor todavía debe. «Pasar a Caja» lo deja en los pendientes del
+        proveedor: se resta al pagar con «💳 Aplicar crédito» (solo en el mismo local). Nada de esto mueve plata.
       </p>
-      {saldos.map(s => (
-        <div key={s.factura_id} data-saldo={s.factura_id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', ...ENVUELVE }}>
-          <span>{s.emisor_nombre ?? 'El proveedor'} te debe <strong>{monto(s.saldo, s.moneda)}</strong>
-            {s.nota_clave_fin ? ` por la nota …${s.nota_clave_fin.slice(-4)}` : ''} (factura ya pagada)</span>
-          {decide && s.nota_id && <button className="tips-btn-ghost" disabled={ocupado} onClick={() => descontado(s)}>Ya lo descontaron</button>}
+      {detectados.map(d => (
+        <div key={`${d.nota_id}${d.factura_id}`} data-saldo={d.factura_id} data-nota={d.nota_id}
+          style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', ...ENVUELVE }}>
+          <span>{quien(d)} te debe <strong>{monto(d.monto, d.moneda)}</strong>
+            {d.nota_clave_fin ? ` por la nota …${d.nota_clave_fin.slice(-4)}` : ''}
+            {d.origen === 'dif_pago' ? ' (la nota llegó antes y se pagó el total)' : ' (llegó después del pago)'}</span>
+          {d.estado !== 'por_abrir' && <span style={{ fontSize: '0.78rem', color: 'var(--c-laca)' }}>{NO_SE_ABRE[d.estado]}</span>}
+          {decide && d.estado === 'por_abrir' && <button className="tips-btn-teal" disabled={ocupado} onClick={() => pasar(d)}>Pasar a Caja</button>}
+          {decide && <button className="tips-btn-ghost" disabled={ocupado} onClick={() => descontado(d)}>Ya lo descontaron</button>}
+        </div>
+      ))}
+      {en_caja.length > 0 && <div className="vt-sl" style={{ fontSize: '0.8rem' }}>En Caja</div>}
+      {en_caja.map(c => (
+        <div key={c.id} data-en-caja={c.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', ...ENVUELVE }}>
+          <span>{quien(c)}{c.nota_clave_fin ? ` · nota …${c.nota_clave_fin.slice(-4)}` : ''}: {monto(c.monto)}
+            {c.aplicado > 0 ? ` · aplicado ${monto(c.aplicado)}` : ''}
+            {c.cerrado_motivo ? ` · ${CIERRE[c.cerrado_motivo]}` : <> · queda <strong>{monto(c.saldo)}</strong></>}</span>
+          {decide && !c.cerrado_motivo && c.saldo > 0 && <>
+            <button className="tips-btn-ghost" disabled={ocupado} onClick={() => cerrar(c, 'descontado')}>Ya lo descontaron</button>
+            <button className="tips-btn-ghost" disabled={ocupado} onClick={() => cerrar(c, 'devolvio')}>Devolvió la plata</button>
+          </>}
+          {decide && !c.cerrado_motivo && c.aplicaciones === 0 && (
+            <button className="tips-btn-ghost" disabled={ocupado} onClick={() => cerrar(c, 'revertir')}>Deshacer</button>
+          )}
+          {decide && c.cerrado_motivo && c.cerrado_motivo !== 'revertir' && (
+            <button className="tips-btn-ghost" disabled={ocupado} onClick={() => reabrir(c)}>Reabrir</button>
+          )}
         </div>
       ))}
     </div>

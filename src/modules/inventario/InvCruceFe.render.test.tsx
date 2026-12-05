@@ -6,9 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
+import type { RegistroSaldos } from '../../shared/api/feCruce'
 
 const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null, servicios: null as unknown, candidatos: { rol: 'owner', facturas: [] } as unknown,
-  saldos: [] as unknown[] }))
+  saldos: { detectados: [], en_caja: [] } as RegistroSaldos }))
 // 211: proveedores de servicios (la tarjeta de arriba)
 const srv = vi.hoisted(() => ({
   getServicios: vi.fn(async () => ({ ok: true, data: H.servicios })),
@@ -32,7 +33,10 @@ const api = vi.hoisted(() => ({
   vincularEmisor: vi.fn(async () => ({ ok: true, data: null })),
   setAvisosManager: vi.fn(async () => ({ ok: true, data: null })),
   // 212
-  getSaldosAFavor: vi.fn(async () => ({ ok: true, data: H.saldos })),
+  getSaldosRegistro: vi.fn(async () => ({ ok: true, data: H.saldos })),   // 225
+  abrirSaldo: vi.fn(async () => ({ ok: true, data: { resultado: 'abierto' } })),
+  cerrarSaldo: vi.fn(async () => ({ ok: true, data: { resultado: 'cerrado' } })),
+  reabrirSaldo: vi.fn(async () => ({ ok: true, data: { resultado: 'reabierto' } })),
   decidirNota: vi.fn(async () => ({ ok: true, data: { resultado: 'ok' } })),
   deshacerNota: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
@@ -43,7 +47,7 @@ vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () =>
 
 import InvCruceFe from './InvCruceFe'
 import { SaldosAFavor } from './InvNotasFe'
-import type { SaldoAFavor } from '../../shared/api/feCruce'
+import type { SaldoDetectado, SaldoEnCaja } from '../../shared/api/feCruce'
 
 const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => ({
   clave_fin: null, consecutivo: '00000000000000000008', tipo: 'factura', location_id: 'local-a', location_original: 'local-a', clase: 'normal',
@@ -76,7 +80,7 @@ const emisor = (o: Record<string, unknown> = {}) => ({
   pago: null, cuenta: null, facturas: 7, mixtas: 0, lineas: 7, posteriores_al_corte: 2, divisiones: ['69'], cuenta_sugerida: 'servicios',
   otro_local: [], ...o,
 })
-beforeEach(() => { H.saldos = []; H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [], unidos: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
+beforeEach(() => { H.saldos = { detectados: [], en_caja: [] }; H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [], unidos: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
 afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
@@ -378,36 +382,76 @@ describe('InvCruceFe', () => {
     expect(within(bloque).queryByRole('button')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Deshacer' })).toBeNull()
   })
-  it('212 · saldos a favor: «te debe» y «Ya lo descontaron» (owner/contador) marca la nota como descontada', async () => {
-    H.saldos = [{ factura_id: 'f2', location_id: 'local-a', emisor_nombre: 'Proveedor de prueba 4', consecutivo: '2', clave_fin: '0000000002',
-                  moneda: 'CRC', saldo: 4000, nota_id: 'n2', nota_clave_fin: '0000000102' }]
-    const { unmount } = render(<InvCruceFe rol="contador" />)
-    expect(await screen.findByText(/te debe/)).toBeTruthy()
+  // ── 225 (ítem 40): registro de saldos a favor ──
+  const det = (o: Partial<SaldoDetectado> = {}): SaldoDetectado => ({
+    factura_id: 'f2', nota_id: 'n2', notas: ['n2'], location_id: 'local-a', emisor_nombre: 'Proveedor de prueba 4', consecutivo: '2',
+    clave_fin: '0000000002', nota_clave_fin: '0000000102', moneda: 'CRC', monto: 4000, origen: 'nc_posterior', estado: 'por_abrir', ...o })
+  const caja = (o: Partial<SaldoEnCaja> = {}): SaldoEnCaja => ({
+    id: 'cr1', factura_id: 'f3', nota_id: 'n3', location_id: 'local-a', proveedor: 'Proveedor de prueba 5', origen: 'nc_posterior',
+    monto: 3000, aplicado: 0, saldo: 3000, aplicaciones: 0, nota_clave_fin: '0000000103', factura_clave_fin: '0000000003',
+    cerrado_motivo: null, cerrado_nota: null, ...o })
+  it('225 · «te debe» → «Pasar a Caja» (confirma) y «Ya lo descontaron» marca CADA nota de la fila (307)', async () => {
+    H.saldos = { detectados: [det(), det({ factura_id: 'f4', nota_id: 'n4b', notas: ['n4a', 'n4b'], origen: 'dif_pago', monto: 1000 })], en_caja: [] }
+    render(<InvCruceFe rol="contador" />)
+    expect(await screen.findAllByText(/te debe/)).toHaveLength(2)
     expect(screen.getByText('₡4.000')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Ya lo descontaron' }))
-    await waitFor(() => expect(api.decidirNota).toHaveBeenCalledWith('n2', 'efecto', { descontado: true, texto: 'servicio sin entrega física' }))
-    unmount()
-    render(<InvCruceFe rol="owner" />)
-    expect(await screen.findByText(/te debe/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pasar a Caja' })[0])
+    await waitFor(() => expect(api.abrirSaldo).toHaveBeenCalledWith('n2', 'f2', null))
+    // dif_pago: pide por qué (D-B2)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pasar a Caja' })[1])
+    await waitFor(() => expect(api.abrirSaldo).toHaveBeenCalledWith('n4b', 'f4', 'servicio sin entrega física'))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Ya lo descontaron' })[1])
+    await waitFor(() => expect(api.decidirNota).toHaveBeenCalledTimes(2))
+    expect(api.decidirNota).toHaveBeenCalledWith('n4a', 'efecto', { descontado: true, texto: 'servicio sin entrega física' })
+    expect(api.decidirNota).toHaveBeenCalledWith('n4b', 'efecto', { descontado: true, texto: 'servicio sin entrega física' })
   })
-  it('212 ronda 2 · el manager NO ve «Saldos a favor» ni los pide a la base (decisión del dueño, 1-dic)', async () => {
-    H.saldos = [{ factura_id: 'f2', location_id: 'local-a', emisor_nombre: 'Proveedor de prueba 4', consecutivo: '2', clave_fin: '0000000002',
-                  moneda: 'CRC', saldo: 4000, nota_id: 'n2', nota_clave_fin: '0000000102' }]
-    api.getSaldosAFavor.mockClear()
+  it('225 · «Pasar a Caja» cancelado no llama a la base; lo que no se puede abrir dice por qué y no tiene el botón', async () => {
+    window.confirm = vi.fn(() => false)
+    H.saldos = { detectados: [det(), det({ factura_id: 'f5', nota_id: 'n5', notas: ['n5'], estado: 'falta_decidir', monto: 500 })], en_caja: [] }
+    render(<InvCruceFe rol="owner" />)
+    expect(await screen.findAllByText(/te debe/)).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Pasar a Caja' })).toHaveLength(1)
+    expect(screen.getByText(/Primero decidí qué corrige la nota/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Pasar a Caja' }))
+    expect(api.abrirSaldo).not.toHaveBeenCalled()
+  })
+  it('225 · «En Caja»: queda, ya lo descontaron, devolvió, deshacer solo sin aplicado, reabrir lo cerrado', async () => {
+    H.saldos = { detectados: [], en_caja: [caja(), caja({ id: 'cr2', aplicado: 1000, saldo: 2000, aplicaciones: 1 }),
+                                           caja({ id: 'cr3', saldo: 0, cerrado_motivo: 'descontado', cerrado_nota: 'lo rebajó' })] }
+    const { container } = render(<InvCruceFe rol="owner" />)
+    expect(await screen.findByText('En Caja')).toBeTruthy()
+    const f1 = container.querySelector('[data-en-caja="cr1"]') as HTMLElement
+    const f2 = container.querySelector('[data-en-caja="cr2"]') as HTMLElement
+    const f3 = container.querySelector('[data-en-caja="cr3"]') as HTMLElement
+    expect(within(f1).getByRole('button', { name: 'Deshacer' })).toBeTruthy()
+    expect(within(f2).queryByRole('button', { name: 'Deshacer' })).toBeNull()       // ya se aplicó algo: no se deshace
+    expect(f2.textContent).toContain('aplicado ₡1.000')
+    expect(within(f3).queryByRole('button', { name: 'Ya lo descontaron' })).toBeNull()
+    expect(f3.textContent).toContain('ya lo descontaron')
+    fireEvent.click(within(f2).getByRole('button', { name: 'Ya lo descontaron' }))
+    await waitFor(() => expect(api.cerrarSaldo).toHaveBeenCalledWith('cr2', 'descontado', 'servicio sin entrega física'))
+    fireEvent.click(within(f1).getByRole('button', { name: 'Devolvió la plata' }))
+    await waitFor(() => expect(api.cerrarSaldo).toHaveBeenCalledWith('cr1', 'devolvio', 'servicio sin entrega física'))
+    fireEvent.click(within(f3).getByRole('button', { name: 'Reabrir' }))
+    await waitFor(() => expect(api.reabrirSaldo).toHaveBeenCalledWith('cr3', 'servicio sin entrega física'))
+  })
+  it('212 ronda 2 · 225 · el manager NO ve «Saldos a favor» ni los pide a la base (decisión del dueño, 1-dic)', async () => {
+    H.saldos = { detectados: [det()], en_caja: [caja()] }
+    api.getSaldosRegistro.mockClear()
     const { unmount } = render(<InvCruceFe rol="manager" />)
     expect(await screen.findByText('Conciliadas')).toBeTruthy()
     await waitFor(() => expect(api.getConciliacion).toHaveBeenCalled())
-    expect(api.getSaldosAFavor).not.toHaveBeenCalled()
+    expect(api.getSaldosRegistro).not.toHaveBeenCalled()
     expect(screen.queryByText('Saldos a favor')).toBeNull()
     expect(screen.queryByText(/te debe/)).toBeNull()
     unmount()
     // aunque le llegaran datos, la tarjeta no se dibuja para el manager (ni para el cajero)
     for (const rol of ['manager', 'cajero']) {
-      const r = render(<SaldosAFavor saldos={H.saldos as SaldoAFavor[]} rol={rol} ocupado={false} correr={vi.fn()} setAviso={vi.fn()} />)
+      const r = render(<SaldosAFavor registro={H.saldos} rol={rol} ocupado={false} correr={vi.fn()} setAviso={vi.fn()} />)
       expect(r.container.querySelector('[data-bloque="saldos-a-favor"]'), rol).toBeNull()
       r.unmount()
     }
-    const r = render(<SaldosAFavor saldos={H.saldos as SaldoAFavor[]} rol="owner" ocupado={false} correr={vi.fn()} setAviso={vi.fn()} />)
+    const r = render(<SaldosAFavor registro={H.saldos} rol="owner" ocupado={false} correr={vi.fn()} setAviso={vi.fn()} />)
     expect(r.container.querySelector('[data-bloque="saldos-a-favor"]')).not.toBeNull()
   })
 })

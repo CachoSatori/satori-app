@@ -5,7 +5,8 @@ import { aprobacionPropinaFields } from './propinaPago'
 import { fi, fd } from './cashUtils'
 import { dateCR } from '../../shared/utils'
 import { useManagerOverride } from '../../shared/ManagerOverride'
-import { saldoResidual, saldoCredito, facturaAplicado, diaDelMovimiento } from './supplierCredits'
+import { saldoResidual, saldoCredito, facturaAplicado, diaDelMovimiento, creditoDelLocal } from './supplierCredits'
+import { localDe } from './fechaPendiente'
 import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
 import { waNumber, descargarComprobantePNG, compartirComprobanteWhatsApp, puedeCompartirArchivos, type ComprobanteData } from './comprobante'
 import { comprobantePago } from './comprobanteProveedor'
@@ -75,8 +76,17 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
     return null
   }
   // Saldo a favor disponible del proveedor (mig 053) = Σ saldo de sus créditos (monto − aplicado no reversado).
-  const saldoDisponibleOf = (s: Supplier | null): number =>
-    s ? credits.filter(c => c.supplier_id === s.id).reduce((sum, c) => sum + saldoCredito(c, applications), 0) : 0
+  // Mig 225 (D-B4): solo los créditos del local de alguno de sus pendientes (o sin local, como siempre); un cerrado vale 0.
+  const creditosDe = (s: Supplier | null, g: Group): SupplierCredit[] => {
+    if (!s) return []
+    const locales = new Set(g.rows.map(r => localDe(movById.get(r.id))))
+    return credits.filter(c => c.supplier_id === s.id && [...locales].some(l => creditoDelLocal(c, l)))
+  }
+  const saldoDisponibleOf = (s: Supplier | null, g: Group): number =>
+    creditosDe(s, g).reduce((sum, c) => sum + saldoCredito(c, applications), 0)
+  // Mig 225 (D-40-2): cuánto de ese saldo viene de notas de crédito electrónicas (se dice en el encabezado)
+  const saldoNotasOf = (s: Supplier | null, g: Group): number =>
+    creditosDe(s, g).filter(c => !!c.fe_nota_id).reduce((sum, c) => sum + saldoCredito(c, applications), 0)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
@@ -301,7 +311,8 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
         const allSel = selInGroup.length === g.rows.length && g.rows.length > 0
         const isCollapsed = collapsed.has(g.key)
         const supG = supOfGroup(g)   // mig 047 — proveedor del grupo (para WhatsApp / config)
-        const saldoDisp = saldoDisponibleOf(supG)   // mig 053 — saldo a favor disponible del proveedor
+        const saldoDisp = saldoDisponibleOf(supG, g)   // mig 053 — saldo a favor disponible del proveedor (225: de su local)
+        const saldoNotas = saldoNotasOf(supG, g)        // mig 225 — de eso, lo que viene de notas de crédito electrónicas
         // Snapshot del comprobante post-pago (proveedor + filas pagadas). Propinas → null (no aplica).
         const snap = (rows: Row[]) => g.esPropinas ? null : { data: comprobanteDeRows(g, rows), whatsapp: supG?.whatsapp ?? null }
         return (
@@ -322,6 +333,9 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                   {saldoDisp > 0 && (
                     <div style={{ fontSize: '0.72rem', color: 'var(--c-teal)', fontWeight: 600, marginTop: 2 }}>
                       💳 crédito disponible {fi(saldoDisp)}
+                      {saldoNotas > 0 && (
+                        <span data-saldo-nc style={{ fontWeight: 400 }}> · {saldoNotas >= saldoDisp ? 'por' : 'incluye'} nota de crédito {fi(saldoNotas)}: se resta al aplicarlo</span>
+                      )}
                     </div>
                   )}
                 </div>

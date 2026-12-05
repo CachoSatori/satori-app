@@ -220,6 +220,14 @@ export interface SupplierCredit {
   created_by: string | null
   created_at: string
   client_op_id: string | null
+  // mig 225 (ítem 40): saldo de una nota de crédito electrónica pasado a Caja desde «🔗 Cruce de compras».
+  // Opcionales: la base sin la 225 no los trae (un crédito cargado a mano los tiene en null).
+  location_id?: string | null      // D-B4: no se aplica a un pago de otro local
+  fe_nota_id?: string | null
+  fe_factura_id?: string | null
+  fe_origen?: string | null        // 'nc_posterior' | 'dif_pago'
+  cerrado_en?: string | null       // cerrado = saldo 0, no se aplica
+  cerrado_motivo?: string | null   // 'descontado' | 'devolvio' | 'revertir'
 }
 export interface CreditApplication {
   id: string

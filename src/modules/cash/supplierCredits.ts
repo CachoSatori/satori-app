@@ -17,6 +17,10 @@ export interface CreditApplicationLike {
 export interface SupplierCreditLike {
   id: string
   amount_crc: number
+  /** mig 225: un crédito cerrado (ya lo descontaron, devolvió la plata o se deshizo) vale 0 y no se aplica. */
+  cerrado_en?: string | null
+  /** mig 225 (D-B4): local del saldo; null = crédito cargado a mano antes de la 225 (vale en cualquier local). */
+  location_id?: string | null
 }
 export interface FacturaLike {
   id: string
@@ -33,9 +37,19 @@ export function creditoAplicado(creditId: string, applications: CreditApplicatio
     .reduce((s, a) => s + N(a.amount_applied), 0))
 }
 
-/** Saldo disponible de un crédito = monto − aplicado (no reversado). */
+/** Saldo disponible de un crédito = monto − aplicado (no reversado). Cerrado (mig 225) = 0. */
 export function saldoCredito(credito: SupplierCreditLike, applications: CreditApplicationLike[]): number {
+  if (credito.cerrado_en) return 0
   return round2(N(credito.amount_crc) - creditoAplicado(credito.id, applications))
+}
+
+/**
+ * Mig 225 (D-B4, decisión del dueño: no entre locales): ¿este crédito se puede aplicar a un pago de `local`? Un crédito
+ * con local solo en ese local; uno sin local (cargado a mano antes de la 225) en cualquiera, como siempre. La base lo
+ * vuelve a exigir al aplicar (trigger de la 225).
+ */
+export function creditoDelLocal(credito: SupplierCreditLike, local: string): boolean {
+  return !credito.location_id || credito.location_id === local
 }
 
 /** Suma de lo aplicado (NO reversado) a una factura. */

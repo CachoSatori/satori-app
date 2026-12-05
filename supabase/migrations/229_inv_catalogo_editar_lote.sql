@@ -856,7 +856,10 @@ begin
       v_quedan := v_quedan || jsonb_build_array(jsonb_build_object('id', v_p, 'motivo', v_freno));
     else
       update public.inv_productos x set activo = false, actualizado_en = now() where x.id = v_p and x.activo;
-      v_des := v_des || v_p;
+      get diagnostics v_n = row_count;
+      if v_n = 1 then   -- cuenta solo los que pasaron de activo a inactivo (uno ya inactivo no se «desactiva»)
+        v_des := v_des || v_p;
+      end if;
     end if;
   end loop;
   v_res := jsonb_build_object('deshechas', v_hechas, 'tocadas', v_toc, 'fuera', v_fuera, 'desactivados', cardinality(v_des),

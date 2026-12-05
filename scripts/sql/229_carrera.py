@@ -25,6 +25,8 @@ que B va a escribir y B tiene inv-sync que A espera → deadlock (40P01). Cada s
   S6 (Grok 351, en transacciones confirmadas de verdad: el reloj corre) lote que crea N6 → deshacer → «Activar» N6 →
      «Desactivar» N6 → re-aceptar con el nombre de N6: choca («Ya hay un producto»), N6 sigue inactivo.
   S7 (control de S6, confirmado de verdad) lote que crea N7 → deshacer → re-aceptar: SÍ lo reactiva (mismo id).
+  S8 (DOS lotes, confirmado de verdad) lote 1 crea N8 → deshacer → lote 2 lo reactiva → deshacer → lote 3: SÍ lo reactiva
+     (mira el lote deshecho MÁS NUEVO, que lo tiene en productos_reactivados).
 """
 from __future__ import annotations
 import os, subprocess, sys, time
@@ -55,6 +57,11 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # Grok 351: sin «la última baja es el deshacer» (actualizado_en = deshecho_en)
     # y si se compara con el reloj de pared (clock_timestamp) en vez de la transacción, el control S7 cae
     'reactiva_reloj_de_pared': ([("                         where u.deshecho_en = v_p.actualizado_en\n", "                         where u.deshecho_en = clock_timestamp()\n")], {'S7'}),
+    # S8: mirar el lote deshecho más VIEJO, o solo productos_creados, bloquea el re-aceptar legítimo
+    'v1_orden_asc': ([("                                        order by g.deshecho_en desc, g.id desc limit 1) u\n",
+                       "                                        order by g.deshecho_en asc, g.id asc limit 1) u\n")], {'S8'}),
+    'v2_sin_reactivados': ([("                                          and v_p.id = any (g.productos_creados || g.productos_reactivados)\n",
+                             "                                          and v_p.id = any (g.productos_creados)\n")], {'S8'}),
     'reactiva_sin_ultima_baja': ([("                         where u.deshecho_en = v_p.actualizado_en\n", "                         where true\n")], {'S6'}),
 }
 
@@ -144,7 +151,7 @@ def preparar(base: str, esc: str) -> tuple[str, str, str, str]:
             'producto activo', 'deshecho')
 
 
-ESCENARIOS = ('S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7')
+ESCENARIOS = ('S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8')
 
 
 def s5(base: str) -> tuple[bool, str]:
@@ -162,6 +169,22 @@ def s5(base: str) -> tuple[bool, str]:
                      f"from public.inv_productos where id = '{O}';").stdout.strip()
     bien = 'reasignado' in ob and 'se pasó a otro' in oa and fin == 'false|1'
     return bien, ('A: ' + oa.replace(JWT, '').strip() + ' | B: ' + ob.strip() + ' | O activo|pases: ' + fin).replace('\n', ' ')[:500]
+
+
+def s8(base: str) -> tuple[bool, str]:
+    nuevo = 'Nuevo 351 S8'
+    it = item('N', 'nuevo', nuevo=nuevo)
+    for i in range(2):
+        # el 2.º lote ya es un re-aceptar: si una mutación lo frena, el escenario cae (no corta la corrida)
+        r = psql(base, f"begin;\n{JWT}\nselect public.inv_lote_aceptar('{LOC}', '[{it}]'::jsonb, gen_random_uuid()) ->> 'id';\ncommit;\n")
+        lote = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ''
+        if len(lote) != 36:
+            return False, (f'lote {i + 1}: ' + (r.stdout + r.stderr).replace(JWT, '').strip()).replace('\n', ' ')[:500]
+        unico(base, f"select public.inv_lote_deshacer('{lote}', 'prueba 351') ->> 'resultado';")
+    r = psql(base, f"begin;\n{JWT}\nselect public.inv_lote_aceptar('{LOC}', '[{it}]'::jsonb, gen_random_uuid()) ->> 'reactivados';\ncommit;\n")
+    fin = psql(base, f"select activo || '|' || count(*) over () from public.inv_productos where nombre = '{nuevo}';").stdout.strip()
+    out = (r.stdout + r.stderr).replace(JWT, '').strip()
+    return out.endswith('1') and fin == 'true|1', ('3.er lote: ' + out + ' | N8 activo|n: ' + fin).replace('\n', ' ')[:500]
 
 
 def s6(base: str, a_mano: bool = True) -> tuple[bool, str]:
@@ -199,8 +222,8 @@ def correr(plantilla: str, mutar: str | None) -> dict[str, tuple[bool, str]]:
         r = psql(base, 'begin;\n' + mig + '\n' + DATOS + '\ncommit;\n')
         if r.returncode:
             sys.exit(f'{esc}: no se armó la base:\n{r.stderr[-1500:]}')
-        if esc in ('S5', 'S6', 'S7'):
-            res[esc] = s5(base) if esc == 'S5' else s6(base, esc == 'S6')
+        if esc in ('S5', 'S6', 'S7', 'S8'):
+            res[esc] = s5(base) if esc == 'S5' else s8(base) if esc == 'S8' else s6(base, esc == 'S6')
             subprocess.run(['dropdb', '--if-exists', base], capture_output=True)
             continue
         sql_b, sql_a, espera_a, espera_b = preparar(base, esc)

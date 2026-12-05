@@ -83,7 +83,7 @@ nuevas las hace el sincronizador; acá solo cambia el estado).
   228; casos 98a/98b y mutaciones `sin_guarda_sync_candado` / `guarda_sync_por_md5`). Tampoco depende de `aviso_marcar_visto`.
 - `sha256` `supabase/migrations/229_inv_catalogo_editar_lote.sql` = ver el cuerpo del PR (se recalcula en cada ronda)
 - md5 sin espacios de los cuerpos (ronda 2, sobre la 228; `--medir` los devuelve en `md5_229`): `inv_producto_reasignar`
-  `044c8d7b…` · `inv_lote_aceptar` `768d8bce…` (ronda 4, Grok 351; antes `68d67f4a…`) · `inv_lote_deshacer` `31f7e0c3…` ·
+  `044c8d7b…` · `inv_lote_aceptar` `768d8bce…` (ronda 4, Grok 351; antes `68d67f4a…`) · `inv_lote_deshacer` `217e4fc3…` (ronda 5: «desactivados»; antes `31f7e0c3…`) ·
   `inv_producto_editar` `16b088ea…` · gancho `28912d45…` · `inv_producto_activo` `03659179…` (ronda 4, Grok 350)
 - Guarda R13 (vivas): `inv_producto_reasignar` `35ffa74ae1e20e8d415d2586e39fe8c1` (el que deja la 228; en prod HOY sigue el de la 224, `c7451ede…`, hasta que entre la 228) · `inv_linea_resolver`
   `1f4730478c63670d7fa1d198bd76d255` (208) · `inv_compras_sincronizar`: solo que tome `inv-sync:` (sin md5) ·
@@ -175,6 +175,12 @@ Esperado: los 6 md5 de §2 (reasignar = `35ffa74a…`, el de la 228; activo = `d
   lote20 1,58–1,65 s (×1,77–1,79) · deshacer20 1,28–1,38 s (×1,45–1,47); la primera corrida en frío dio lote20 12,5 s (lo de
   siempre, ver ronda 3). **Límite:** l32 simula «otra transacción» corriendo `actualizado_en` 1 s (la batería es UNA
   transacción); la versión de verdad es S6.
+- **Ronda 5 (menores del verificador, 5-dic):** `inv_lote_deshacer` cuenta en «desactivados» solo los artículos que pasó de
+  activo a inactivo (`get diagnostics`; uno ya inactivo no suma: l36). Casos nuevos: l36 · f9b (después de **deshacer el pase**,
+  el manager baja y vuelve a activar el artículo: solo frena un pase **vigente**). Carrera **S8** (confirmada, DOS lotes: crear →
+  deshacer → reactivar con otro lote → deshacer → el 3.er lote reactiva). Batería **90/90** (bloques 62/62 + 29/29, 94 y 89 KB) ·
+  mutaciones **59/59** (`v4_activo_sin_vigente` → f9b · `deshacer_cuenta_ya_inactivos` → l36) · carrera S1–S8 ✓ y 7/7 mutaciones
+  (`v1_orden_asc` → S8 · `v2_sin_reactivados` → S8 · `reactiva_reloj_de_pared` → S7, S8) · contratos 88/88 y 38/38.
 - **Mutaciones (rondas 1–3): 32/32 muerden** (`--mutar todas`; `--lista` dice qué cae con cada una).
 - **Contrato de igualdad:** `--contrato` (base `HASTA=222`): la batería de la 224 con la 224 + 229 → **88/88**.
 - **P2** (`--medir --local`, semilla ×3 de la 224: 3 600 FE, 16 140 líneas, 631 reglas; lote de 20 líneas que YA tienen
@@ -221,7 +227,7 @@ Tamaños por llamada (< 100 KB c/u): con la 228 ya en staging, 2 bloques (≈ 85
 migración va UNA vez por llamada (como texto en una tabla temporal; las huellas md5 de los cuerpos no cambian).
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/42-catalogo-editar-fusionar, cabeza <SHA del PR>.
-Objetivo: batería, 57 mutaciones y P2 ×3 (C25/R39) de la mig 229 en STAGING, sin dejar nada: cada llamada termina en un ERROR a
+Objetivo: batería, 59 mutaciones y P2 ×3 (C25/R39) de la mig 229 en STAGING, sin dejar nada: cada llamada termina en un ERROR a
 propósito con el resultado en JSON (la transacción nunca llega a commit). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura: select max(version) from supabase_migrations.schema_migrations;
    select to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)');  → null
@@ -230,11 +236,11 @@ propósito con el resultado en JSON (la transacción nunca llega a commit). De a
    · inv_producto_crear(6) → 7ccee39e… · inv_producto_crear(9) → 86053293231e… · inv_producto_activo → df6c9848…
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres); [--con228] según el paso 0:
    python3 scripts/sql/229_pruebas.py --staging [--con228]                → un «bloque N: {"ok": …, "fallan": []}» por bloque, sin fallas
-   python3 scripts/sql/229_pruebas.py --staging [--con228] --mutar todas  → 57 líneas «✓», ninguna «✗»
+   python3 scripts/sql/229_pruebas.py --staging [--con228] --mutar todas  → 59 líneas «✓», ninguna «✗»
    python3 scripts/sql/229_pruebas.py --staging-medir [--con228]          → P2 con la semilla ×3 de prod DENTRO de la transacción
                                      (3 600 FE, 16 140 líneas, 631 reglas; lote de 20 con 1 743 compras): 4 líneas «✓» (vista < 500 ms;
                                      editar < 200 ms; lote20 < 8 s y ≤ ×3, deshacer20 < 8 s y ≤ ×2 de resolver_regla);
-                                     md5_229: reasignar 044c8d7b…, lote_aceptar 768d8bce…, lote_deshacer 31f7e0c3…
+                                     md5_229: reasignar 044c8d7b…, lote_aceptar 768d8bce…, lote_deshacer 217e4fc3…
    Corré --staging-medir TRES veces (P2 ×3) y traé las tres salidas; si alguna da «✗» por la proporción, decilo (la primera en
    frío suele dar más).
    Los contratos (--contrato, --contrato228) y la carrera (229_carrera.py) son SOLO locales: no los corras en staging.
@@ -251,4 +257,5 @@ Ver la descripción del PR (spec, D-42-x y «DECISIÓN DEL DUEÑO»).
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | — | — | Sin firma todavía |
+| 2026-12-05 | Agente constructor | Ronda 5: menores del verificador (S8, f9b, «desactivados» solo los que pasaron a inactivo) |
 | 2026-12-05 | Agente constructor | Ronda 4 (Grok 350 y 351): guarda de reactivar en `inv_lote_aceptar` e `inv_producto_activo` frena con pase vigente; main al día (merge) |

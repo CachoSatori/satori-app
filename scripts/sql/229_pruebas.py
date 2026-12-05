@@ -89,6 +89,12 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # Grok 350: activar un fusionado
     'activo_reactiva_fusionado': ([("  if p_activo and exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = p_id and r.vigente) then\n",
                                     "  if false then\n")], {'f8b', 'f8c'}),
+    # verificador ronda 4: el pase que frena es solo el VIGENTE (uno deshecho no)
+    'v4_activo_sin_vigente': ([("  if p_activo and exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = p_id and r.vigente) then\n",
+                                "  if p_activo and exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = p_id) then\n")], {'f9b'}),
+    # «desactivados» contaba también los que ya estaban inactivos
+    'deshacer_cuenta_ya_inactivos': ([("      if v_n = 1 then   -- cuenta solo los que pasaron de activo a inactivo (uno ya inactivo no se «desactiva»)\n",
+                                       "      if true then\n")], {'l36'}),
     'sin_guarda_activo': ([("    raise exception '229: public.inv_producto_activo no es la de la 208 (md5 distinto): se para sin tocar nada';\n", "    null;\n")], {'99'}),
     'lote_tabla_abierta': ([("grant select on table public.inv_lote to authenticated;\n",
                              "grant select, insert on table public.inv_lote to authenticated;\n")], {'l15b'}),

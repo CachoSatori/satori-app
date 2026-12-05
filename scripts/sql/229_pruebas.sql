@@ -558,6 +558,13 @@ select pg_temp.ok('l35 Grok 351 (control): creado, reactivado y deshecho dos vec
   and (select count(*) from public.inv_productos where nombre = 'Nuevo 351 d') = 1
   and (select activo from public.inv_productos where id = pg_temp.p351('d')), (select v::text from _g351d3));
 select pg_temp.deshacer((select (v ->> 'id')::uuid from _g351d3), 'owner', 'prueba 351');
+-- «desactivados» cuenta solo los que el deshacer pasó de activo a inactivo: uno que ya estaba inactivo no suma
+create temp table _g36 on commit drop as select pg_temp.js(pg_temp.lote351('L3', 'e')) v;
+select pg_temp.dueno(format('select public.inv_producto_activo(%L, false)::text', pg_temp.p351('e')));
+create temp table _d36 on commit drop as select pg_temp.js(pg_temp.deshacer((select (v ->> 'id')::uuid from _g36), 'owner', 'prueba 36')) v;
+select pg_temp.ok('l36 deshacer: un artículo del lote que YA estaba inactivo no cuenta en «desactivados» (0) ni queda en «quedan_activos»',
+  (select v ->> 'resultado' = 'deshecho' and (v ->> 'desactivados')::int = 0 and jsonb_array_length(v -> 'quedan_activos') = 0 from _d36)
+  and not (select activo from public.inv_productos where id = pg_temp.p351('e')), (select v::text from _d36));
 
 -- @@b2@@
 -- ══ F · fusionar = inv_producto_reasignar + gancho I17 ══════════════════════════════════════════════════════════
@@ -605,6 +612,13 @@ select pg_temp.ok('f9 y se deshace exacto con la función de la 224',
   pg_temp.js(pg_temp.dueno(format('select public.inv_producto_reasignacion_deshacer(%L, %L)::text', (select (v ->> 'id')::uuid from _f8), 'prueba 229')))
     ->> 'resultado' = 'deshecho'
   and (select r = pg_temp.h_reglas() and q = pg_temp.h_cuentan() from _hf));
+-- con el pase K → B DESHECHO (no vigente), K se baja y se vuelve a activar a mano como siempre
+select pg_temp.ok('f9b Grok 350: después de deshacer el pase, el manager de su local baja y vuelve a activar K (el pase ya no frena)',
+  pg_temp.js(pg_temp.ver(pg_temp.quien('manager'), format('select public.inv_producto_activo(%L, false)::text', pg_temp.id('K')))) ->> 'resultado' = 'inactivo'
+  and pg_temp.js(pg_temp.ver(pg_temp.quien('manager'), format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('K')))) ->> 'resultado' = 'activo'
+  and (select activo from public.inv_productos where id = pg_temp.id('K'))
+  and exists (select 1 from public.inv_producto_reasignacion r where r.origen_id = pg_temp.id('K') and not r.vigente),
+  pg_temp.ver(pg_temp.quien('manager'), format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('K'))));
 select pg_temp.ok('f10 inv_producto_reasignar sigue sin grant para anon',
   not has_function_privilege('anon', 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)', 'EXECUTE')
   and not has_function_privilege('authenticated', 'public._inv_freno_baja_articulo(uuid)', 'EXECUTE'));

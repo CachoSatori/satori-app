@@ -6,7 +6,7 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 const loc = vi.hoisted(() => ({ getLocalesCorreo: vi.fn() }))
 vi.mock('../../shared/api/locales', () => loc)
 import PantallasPausaConfig from './PantallasPausaConfig'
-import { leerVerPausa } from '../../shared/pantallasPausa'
+import { leerVerNovedad, leerVerPausa } from '../../shared/pantallasPausa'
 
 beforeEach(() => {
   localStorage.clear()
@@ -31,6 +31,18 @@ describe('Admin → Locales · pantallas en pausa', () => {
     fireEvent.click(screen.getByLabelText('Ver pantallas en pausa en Local Ficticio A'))
     expect(leerVerPausa('owner', 'u1', 'santa-teresa')).toBe(false)
     expect(screen.getByText(/Stock, Revisión, Ingredientes, Recetas, Consumo, Food Cost, Movimientos/)).toBeTruthy()
+  })
+  it('owner: «Ver lo nuevo del cruce» (PASE-226 §9) se prende por local y no toca «pantallas en pausa»', async () => {
+    render(<PantallasPausaConfig rol="owner" usuario="u1" />)
+    const a = await screen.findByLabelText('Ver lo nuevo del cruce en Local Ficticio A') as HTMLInputElement
+    expect(a.checked).toBe(false)
+    fireEvent.click(a)
+    expect((screen.getByLabelText('Ver lo nuevo del cruce en Local Ficticio A') as HTMLInputElement).checked).toBe(true)
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', 'santa-teresa')).toBe(true)
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', 'nosara')).toBe(false)
+    expect(leerVerPausa('owner', 'u1', 'santa-teresa')).toBe(false)
+    fireEvent.click(screen.getByLabelText('Ver lo nuevo del cruce en Local Ficticio A'))
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', 'santa-teresa')).toBe(false)
   })
   it.each(['manager', 'contador', 'cajero'])('%s: no se dibuja ni lee locales', rol => {
     const { container } = render(<PantallasPausaConfig rol={rol} usuario="u1" />)

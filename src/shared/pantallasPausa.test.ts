@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 // Compras P1 (SPEC-bandeja-compras-ia §6 fila 1): lista de pantallas en pausa e interruptor solo del owner, por local.
 import { describe, expect, it, beforeEach } from 'vitest'
-import { PANTALLAS_EN_PAUSA, estadoPestana, guardarVerPausa, leerVerPausa, AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO } from './pantallasPausa'
+import {
+  PANTALLAS_EN_PAUSA, estadoPestana, guardarVerNovedad, guardarVerPausa, leerVerNovedad, leerVerPausa, AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO,
+} from './pantallasPausa'
 
 beforeEach(() => localStorage.clear())
 
@@ -36,5 +38,26 @@ describe('pantallas en pausa', () => {
   it('el aviso va con voseo y sin «usted»', () => {
     expect(`${AVISO_PAUSA_TITULO} ${AVISO_PAUSA_TEXTO}`).toMatch(/Seguí/)
     expect(`${AVISO_PAUSA_TITULO} ${AVISO_PAUSA_TEXTO}`).not.toMatch(/usted|Siga /i)
+  })
+})
+
+// PASE-226 §9 (dueño 5-dic, opción b): la novedad de pantalla del cruce, mismo mecanismo, clave aparte.
+describe('novedad cruce226 (interruptor solo-owner)', () => {
+  it('por usuario y por local; solo el owner la guarda y la lee; no se mezcla con «pantallas en pausa»', () => {
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', 'local-a')).toBe(false)
+    expect(guardarVerNovedad('cruce226', 'owner', 'u1', 'local-a', true)).toBe(true)
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', 'local-a')).toBe(true)
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', 'local-b')).toBe(false)
+    expect(leerVerNovedad('cruce226', 'owner', 'u2', 'local-a')).toBe(false)
+    expect(leerVerPausa('owner', 'u1', 'local-a')).toBe(false)
+    for (const rol of ['contador', 'manager', 'cajero', '', null]) {
+      expect(guardarVerNovedad('cruce226', rol, 'u3', 'local-a', true)).toBe(false)
+    }
+    localStorage.setItem('inv.novedad.cruce226:u3:local-a', '1')
+    expect(leerVerNovedad('cruce226', 'manager', 'u3', 'local-a')).toBe(false)
+    expect(leerVerNovedad('cruce226', 'contador', 'u3', 'local-a')).toBe(false)
+    expect(guardarVerNovedad('cruce226', 'owner', 'u1', 'local-a', false)).toBe(true)
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', 'local-a')).toBe(false)
+    expect(leerVerNovedad('cruce226', 'owner', 'u1', null)).toBe(false)
   })
 })

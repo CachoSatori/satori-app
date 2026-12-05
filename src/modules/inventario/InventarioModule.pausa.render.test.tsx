@@ -24,11 +24,12 @@ vi.mock('./InvConsumo', () => stub('consumo'))
 vi.mock('./InvFoodCost', () => stub('foodcost'))
 vi.mock('./InvRevision', () => stub('revision'))
 vi.mock('./InvFacturasFe', () => stub('fe'))
-vi.mock('./InvCruceFe', () => stub('cruce'))
+// el cruce muestra el valor de su interruptor (PASE-226 §9) para probar el cableado
+vi.mock('./InvCruceFe', () => ({ default: (p: { verNuevo226?: boolean }) => <div data-testid="pantalla-cruce">cruce nuevo226={String(!!p.verNuevo226)}</div> }))
 vi.mock('./InvLineasCostos', () => stub('costos'))
 
 import InventarioModule from './InventarioModule'
-import { guardarVerPausa, AVISO_PAUSA_TITULO } from '../../shared/pantallasPausa'
+import { guardarVerNovedad, guardarVerPausa, AVISO_PAUSA_TITULO } from '../../shared/pantallasPausa'
 
 const PAUSA = ['📊 Stock', '🧾 Revisión', '🧂 Ingredientes', '📋 Recetas', '🍽 Consumo', '💰 Food Cost', '📦 Movimientos']
 
@@ -131,5 +132,23 @@ describe('Inventario · pestañas en pausa', () => {
     abrir()
     await screen.findByTestId('pantalla-fe')
     for (const p of PAUSA) expect(pestanas()).not.toContain(p)
+  })
+})
+
+// PASE-226 §9 (dueño 5-dic, opción b): el interruptor del cruce llega solo al owner que lo prendió en su local.
+describe('Inventario · interruptor «lo nuevo del cruce» (226)', () => {
+  it.each([
+    ['owner', true, 'true'], ['owner', false, 'false'], ['manager', true, 'false'], ['contador', true, 'false'],
+  ] as const)('%s con la clave %s → el cruce recibe %s', async (rol, prendido, esperado) => {
+    H.profile = { id: 'u-ficticio', role: rol }
+    if (prendido) {
+      guardarVerNovedad('cruce226', 'owner', 'u-ficticio', 'santa-teresa', true)
+      guardarVerNovedad('cruce226', 'owner', 'u-ficticio', 'nosara', true)
+      // aunque alguien escriba la clave a mano, fuera del owner no cuenta
+      localStorage.setItem('inv.novedad.cruce226:u-ficticio:santa-teresa', '1')
+    }
+    abrir('/inventario?vista=cruce')
+    await waitFor(() => expect(screen.getByTestId('pantalla-cruce').textContent).toBe(`cruce nuevo226=${esperado}`))
+    H.profile = { id: 'u-ficticio', role: 'owner' }
   })
 })

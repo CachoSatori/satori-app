@@ -149,6 +149,15 @@ revoke all on function public.fe_nota_deshacer(uuid, text) from public, anon, au
 grant execute on function public.fe_nota_deshacer(uuid, text) to authenticated;
 
 drop function public.fe_saldo_confirmar(uuid, text);
+-- ronda 4 (H1/H4)
+drop trigger trg_fe_saldo_vinculo_clasif on public.fe_clasificaciones;
+drop trigger trg_fe_saldo_vinculo_cruce on public.fe_cruces;
+drop trigger trg_fe_saldo_vinculo_grupo on public.fe_pago_grupos;
+drop trigger trg_fe_saldo_vinculo_foto on public.documents;
+drop trigger trg_fe_saldo_vinculo_foto_upd on public.documents;
+drop function public._fe_saldo_vinculo_cambio();
+drop function public._fe_saldo_marcar(uuid[], uuid[], uuid[], text[]);
+drop function public._fe_nota_bloqueo_texto(uuid);
 drop trigger trg_caja_pago_fe_revisar on public.cash_movements;
 drop function public._caja_pago_fe_revisar();
 drop trigger trg_credito_fe_una_por_nota on public.supplier_credits;
@@ -157,7 +166,8 @@ drop function public.fe_saldo_reabrir(uuid, text);
 drop function public.fe_saldo_cerrar(uuid, text, text);
 drop function public.fe_saldo_abrir(uuid, uuid, text);
 drop function public.fe_saldos_registro(text);
-drop function public._fe_saldos_detectar(text);
+drop function public._fe_saldo_vigente(uuid);
+drop function public._fe_saldos_detectar(text, boolean);
 drop function public._caja_fecha_pago(uuid);
 drop trigger trg_credito_fe_no_borrar on public.supplier_credits;
 drop function public._credito_fe_no_borrar();

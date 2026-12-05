@@ -437,7 +437,8 @@ describe('InvCruceFe', () => {
     await waitFor(() => expect(api.reabrirSaldo).toHaveBeenCalledWith('cr3', 'servicio sin entrega física'))
   })
   it('225 ronda 3 (345) · un saldo «a revisar» lo dice y «Sigue valiendo» confirma con nota; uno normal no tiene el botón', async () => {
-    H.saldos = { detectados: [], en_caja: [caja(), caja({ id: 'cr4', revisar_motivo: 'pago_borrado' }), caja({ id: 'cr5', revisar_motivo: 'pago_cambio' })] }
+    H.saldos = { detectados: [], en_caja: [caja(), caja({ id: 'cr4', revisar_motivo: 'pago_borrado' }), caja({ id: 'cr5', revisar_motivo: 'pago_cambio' }),
+                                           caja({ id: 'cr6', revisar_motivo: 'vinculo_cambio' })] }
     const { container } = render(<InvCruceFe rol="contador" />)
     expect(await screen.findByText('En Caja')).toBeTruthy()
     const f1 = container.querySelector('[data-en-caja="cr1"]') as HTMLElement
@@ -447,6 +448,7 @@ describe('InvCruceFe', () => {
     expect(f1.querySelector('[data-revisar]')).toBeNull()
     expect(f4.textContent).toContain('el pago de la factura se borró')
     expect(f5.textContent).toContain('el pago de la factura cambió')
+    expect((container.querySelector('[data-en-caja="cr6"]') as HTMLElement).textContent).toContain('cambió la nota, la factura o su pago en el cruce')
     expect(f4.textContent).toContain('No se aplica en Caja hasta confirmarlo')
     window.prompt = vi.fn(() => '  ')
     fireEvent.click(within(f4).getByRole('button', { name: 'Sigue valiendo' }))

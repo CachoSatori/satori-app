@@ -43,6 +43,14 @@
 --      local o moneda, el crédito queda «a revisar» (`revisar_en`/`revisar_motivo`) y no se aplica hasta que owner o
 --      contador lo confirme (`fe_saldo_confirmar`). El trigger sobre `cash_movements` es AFTER UPDATE y SOLO escribe
 --      `supplier_credits` (I5); el borrado se detecta en `supplier_credits` (el SET NULL de la FK es un UPDATE ahí).
+--   Ronda 4 (verificador independiente):
+--  12. (H1) Al APLICAR, la base vuelve a armar el saldo con el cruce (`_fe_saldo_vigente`): la nota sigue unida a esa
+--      factura, la factura sigue pagada por ese pago, el local es el mismo y nada está excluido o reclasificado. Si no,
+--      no se aplica. Además, lo que cambia el vínculo por fuera de Caja (reclasificar, foto del pago, cruce a mano,
+--      pagos agrupados) deja el crédito «a revisar» (`vinculo_cambio`): triggers que SOLO escriben `supplier_credits`.
+--      «Sigue valiendo» vuelve a armar el saldo antes de confirmar.
+--  13. (H2) «Pasar a Caja» toma el candado de TODAS las notas de la factura ANTES de calcular. (H3) `approved_at`
+--      también deja el crédito a revisar. (H4) si el saldo ya se usó en Caja, el aviso dice qué hacer de verdad.
 -- NO toca: `fe_conciliacion`, `_fe_notas`, `fe_saldos_a_favor` (queda sin uso en la app; se puede
 -- borrar en otro PR), `apply_supplier_credit`, `create_supplier_credit`, `delete_supplier_credit`, `cash_movements`,
 -- pagos, `fe_pago_grupos`, la Bandeja ni sagrados. No crea ni cambia ningún movimiento de caja: aplicar el saldo sigue
@@ -120,7 +128,7 @@ alter table public.supplier_credits
   -- ronda 3 (345): «a revisar» = el pago enlazado se borró o cambió; no se aplica hasta que owner o contador confirme
   add constraint supplier_credits_revisar_chk check (
     (revisar_en is null and revisar_motivo is null)
-    or (revisar_en is not null and revisar_motivo in ('pago_borrado', 'pago_cambio')));
+    or (revisar_en is not null and revisar_motivo in ('pago_borrado', 'pago_cambio', 'vinculo_cambio')));
 comment on column public.supplier_credits.fe_notas is
   'Mig 225 ronda 3 (344). TODAS las notas que forman el saldo (una en nc_posterior; las anteriores al pago en dif_pago). Una nota está como mucho en UN crédito vivo (no revertido).';
 comment on column public.supplier_credits.revisar_en is
@@ -147,7 +155,7 @@ create table public.fe_saldo_bitacora (
   credito_id  uuid        not null references public.supplier_credits (id),
   accion      text        not null check (accion in ('abrir', 'cerrar', 'reabrir', 'confirmar')),
   motivo      text        check (motivo is null or motivo in ('nc_posterior', 'dif_pago', 'descontado', 'devolvio', 'revertir',
-                                                            'pago_borrado', 'pago_cambio')),
+                                                            'pago_borrado', 'pago_cambio', 'vinculo_cambio')),
   monto       numeric(12,2),
   texto       text        check (texto is null or length(btrim(texto)) between 3 and 500),
   por         uuid        not null references public.profiles (id),
@@ -184,8 +192,9 @@ as $function$
 declare
   c record;
   v_loc text;
+  v_vig text;
 begin
-  select s.location_id, s.cerrado_en, s.revisar_en into c from public.supplier_credits s where s.id = new.credit_id;
+  select s.location_id, s.cerrado_en, s.revisar_en, s.fe_nota_id into c from public.supplier_credits s where s.id = new.credit_id;
   if c.cerrado_en is not null then
     raise exception 'Ese saldo a favor ya está cerrado: no se puede aplicar' using errcode = '22023';
   end if;
@@ -197,6 +206,15 @@ begin
     select m.location_id into v_loc from public.cash_movements m where m.id = new.applied_to_movement_id;
     if v_loc is distinct from c.location_id then
       raise exception 'Ese saldo a favor es de otro local: no se aplica entre locales' using errcode = '22023';
+    end if;
+  end if;
+  -- ronda 4 (H1): el saldo se vuelve a armar con el cruce: la nota sigue unida a esa factura, la factura sigue pagada
+  -- por ese pago, mismo local, nada excluido. Si cambió por fuera de Caja (reclasificar, foto, cruce a mano, agrupado), no
+  -- se aplica. (No se puede dejar marcado acá: el error deshace todo; lo marcan los triggers de cada tabla.)
+  if c.fe_nota_id is not null then
+    v_vig := public._fe_saldo_vigente(new.credit_id);
+    if v_vig is not null then
+      raise exception 'Ese saldo a favor está a revisar (%): lo confirma el dueño o el contador en «🔗 Cruce de compras»', v_vig using errcode = '22023';
     end if;
   end if;
   return new;
@@ -237,9 +255,10 @@ begin
     raise exception 'Esa nota ya tiene un saldo a favor en Caja: no se abre otro' using errcode = '23505';
   end if;
   -- (345) el SET NULL de la FK al borrar el pago es un UPDATE acá: el crédito queda «a revisar»
+  -- (ronda 4: gana sobre «vinculo_cambio», que la cascada del borrado puede marcar antes por la foto)
   if tg_op = 'UPDATE' and old.fe_pago_movimiento_id is not null and new.fe_pago_movimiento_id is null
-     and new.fe_nota_id is not null and new.revisar_en is null then
-    new.revisar_en := now();
+     and new.fe_nota_id is not null and new.revisar_motivo is distinct from 'pago_borrado' then
+    new.revisar_en := coalesce(new.revisar_en, now());
     new.revisar_motivo := 'pago_borrado';
   end if;
   return new;
@@ -271,8 +290,61 @@ create trigger trg_caja_pago_fe_revisar after update on public.cash_movements
   for each row
   when (old.status is distinct from new.status or old.amount_crc is distinct from new.amount_crc
         or old.supplier_id is distinct from new.supplier_id or old.location_id is distinct from new.location_id
+        or old.approved_at is distinct from new.approved_at
         or old.currency is distinct from new.currency)
   execute function public._caja_pago_fe_revisar();
+
+-- Ronda 4 (H1): lo que cambia el vínculo nota ↔ factura ↔ pago POR FUERA de Caja deja el crédito «a revisar»
+-- (`vinculo_cambio`). SOLO escribe `supplier_credits`. Es aviso: la que manda es la revalidación al aplicar.
+create function public._fe_saldo_marcar(p_facturas uuid[], p_notas uuid[], p_movs uuid[], p_claves text[])
+returns void
+language sql
+security definer
+set search_path = public, pg_temp
+as $function$
+  update public.supplier_credits s set revisar_en = now(), revisar_motivo = 'vinculo_cambio'
+   where s.fe_nota_id is not null and s.revisar_en is null and s.cerrado_motivo is distinct from 'revertir'
+     and (s.fe_factura_id = any (coalesce(p_facturas, '{}')) or s.fe_notas && coalesce(p_notas, '{}')
+          or s.fe_pago_movimiento_id = any (coalesce(p_movs, '{}'))
+          or exists (select 1 from public.fe_comprobantes f where f.id = s.fe_factura_id and f.clave = any (coalesce(p_claves, '{}'))));
+$function$;
+revoke all on function public._fe_saldo_marcar(uuid[], uuid[], uuid[], text[]) from public, anon, authenticated;
+create function public._fe_saldo_vinculo_cambio()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+begin
+  if tg_table_name = 'fe_clasificaciones' then          -- fe_reclasificar (otra empresa, personal, otro local, normal)
+    perform public._fe_saldo_marcar(array[new.comprobante_id], array[new.comprobante_id], null, null);
+  elsif tg_table_name = 'fe_cruces' then                -- fe_cruce_resolver / fe_cruce_deshacer
+    perform public._fe_saldo_marcar(array[new.comprobante_id], null, null, null);
+  elsif tg_table_name = 'fe_pago_grupos' then           -- fe_pago_grupo_confirmar / _deshacer
+    perform public._fe_saldo_marcar(array[coalesce(new.comprobante_id, old.comprobante_id), old.comprobante_id],
+                                    null, array[coalesce(new.cash_movement_id, old.cash_movement_id), old.cash_movement_id], null);
+  elsif tg_table_name = 'documents' then                -- la foto: unir, desunir, cambiar de clave o de estado (hasta un cajero)
+    perform public._fe_saldo_marcar(null, null,
+      array[case when tg_op <> 'INSERT' then old.linked_movement_id end, case when tg_op <> 'DELETE' then new.linked_movement_id end],
+      array[case when tg_op <> 'INSERT' then old.clave_fe end, case when tg_op <> 'DELETE' then new.clave_fe end]);
+  end if;
+  return null;
+end;
+$function$;
+revoke all on function public._fe_saldo_vinculo_cambio() from public, anon, authenticated;
+create trigger trg_fe_saldo_vinculo_clasif after insert or update on public.fe_clasificaciones
+  for each row execute function public._fe_saldo_vinculo_cambio();
+create trigger trg_fe_saldo_vinculo_cruce after insert or update on public.fe_cruces
+  for each row execute function public._fe_saldo_vinculo_cambio();
+create trigger trg_fe_saldo_vinculo_grupo after insert or update or delete on public.fe_pago_grupos
+  for each row execute function public._fe_saldo_vinculo_cambio();
+create trigger trg_fe_saldo_vinculo_foto after insert or delete on public.documents
+  for each row execute function public._fe_saldo_vinculo_cambio();
+create trigger trg_fe_saldo_vinculo_foto_upd after update on public.documents
+  for each row
+  when (old.linked_movement_id is distinct from new.linked_movement_id or old.estado is distinct from new.estado
+        or old.clave_fe is distinct from new.clave_fe or old.raw_json is distinct from new.raw_json)
+  execute function public._fe_saldo_vinculo_cambio();
 
 -- ── 4. Fecha real de un pago de Caja ───────────────────────────────────────────────────────────────────────────────
 -- Ronda 2 (verificador, V3): la ÚLTIMA entrada a «aprobado» (movement_edits, trigger cash_movements_audit_edit), que es
@@ -298,7 +370,7 @@ revoke all on function public._caja_fecha_pago(uuid) from public, anon, authenti
 -- ── 5. Lo que el cruce dice que el proveedor debe y todavía no está en Caja ─────────────────────────────────────────
 -- Interna: la llaman fe_saldos_registro y fe_saldo_abrir (definer, con la sesión de quien llama: fe_conciliacion valida
 -- el rol). estado: por_abrir · falta_decidir · sin_proveedor · en_dolares · otro_local · pago_compartido.
-create function public._fe_saldos_detectar(p_local text default null)
+create function public._fe_saldos_detectar(p_local text default null, p_con_caja boolean default false)
 returns table (factura_id uuid, nota_id uuid, notas uuid[], location_id text, supplier_id uuid, emisor_nombre text,
                factura_consecutivo text, factura_clave_fin text, nota_clave_fin text, moneda text, monto numeric,
                origen text, estado text, pago_movimiento uuid, pago_en timestamptz, nota_recibido timestamptz)
@@ -388,8 +460,9 @@ begin
        -- ronda 2 (verificador, V2 / I7): UNA diferencia de pago por factura. Si ya hay una en Caja (de cualquier nota,
        -- abierta o cerrada; una deshecha no cuenta), no se propone otra aunque cambien las notas (p. ej. una se
        -- marcó descontada después): la factura nunca abre más crédito que su diferencia real
-       and not exists (select 1 from public.supplier_credits s
-                        where s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago' and s.cerrado_motivo is distinct from 'revertir')
+       -- ronda 4: con p_con_caja (revalidar un saldo ya abierto) no se excluye lo que ya está en Caja
+       and (p_con_caja or not exists (select 1 from public.supplier_credits s
+                        where s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago' and s.cerrado_motivo is distinct from 'revertir'))
   )
   select c.fid, c.nid, c.ids, p.el, coalesce(p.mov_sup, p.sup), p.emisor, p.consec, p.clave_fin, c.nclave, p.moneda,
          c.monto, c.origen,
@@ -404,11 +477,50 @@ begin
    where c.monto > 0
      -- ya está en Caja (abierto, descontado o devuelto); una revertida vuelve a la lista. Ronda 3 (344): por NOTA, con
      -- cualquier factura y cualquiera de las notas de una diferencia (re-unir la nota a otra factura no abre otro)
-     and not exists (select 1 from public.supplier_credits s
-                      where s.fe_nota_id is not null and s.fe_notas && c.ids and s.cerrado_motivo is distinct from 'revertir');
+     and (p_con_caja or not exists (select 1 from public.supplier_credits s
+                      where s.fe_nota_id is not null and s.fe_notas && c.ids and s.cerrado_motivo is distinct from 'revertir'));
 end;
 $function$;
-revoke all on function public._fe_saldos_detectar(text) from public, anon, authenticated;
+revoke all on function public._fe_saldos_detectar(text, boolean) from public, anon, authenticated;
+
+-- Ronda 4 (H1): ¿el saldo ya abierto sigue armándose igual en el cruce? null = sí; si no, el porqué (para el aviso).
+-- La nota (o las notas de la diferencia) sigue unida a ESA factura, la factura sigue pagada por ESE pago y aprobada,
+-- el mismo local, el mismo origen, nada excluido, rechazado ni reclasificado, y el estado es «por_abrir».
+-- LÍMITE: el cruce mira hasta 400 días; una factura más vieja no se revalida (como la guarda de agrupar de la 207/209).
+create function public._fe_saldo_vigente(p_credito uuid)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  c record;
+begin
+  select s.id, s.fe_nota_id, s.fe_notas, s.fe_factura_id, s.fe_origen, s.fe_pago_movimiento_id, s.location_id,
+         coalesce(f.fecha_emision, f.recibido_en) as f_em
+    into c
+    from public.supplier_credits s left join public.fe_comprobantes f on f.id = s.fe_factura_id
+   where s.id = p_credito;
+  if not found or c.fe_nota_id is null then
+    return null;
+  end if;
+  if c.fe_pago_movimiento_id is null then
+    return 'el pago de la factura se borró';
+  end if;
+  if c.f_em < now() - interval '399 days' then
+    return null;
+  end if;
+  if not exists (select 1 from public._fe_saldos_detectar(c.location_id, true) d
+                  where d.factura_id = c.fe_factura_id and d.origen = c.fe_origen and d.notas && c.fe_notas
+                    and d.pago_movimiento = c.fe_pago_movimiento_id and d.location_id = c.location_id
+                    and d.estado = 'por_abrir') then
+    return 'la nota, la factura o su pago cambiaron';
+  end if;
+  return null;
+end;
+$function$;
+revoke all on function public._fe_saldo_vigente(uuid) from public, anon, authenticated;
 
 -- ── 6. Lectura para el cruce (owner y contador; el manager no ve saldos a favor, decisión del dueño 1-dic) ─────────
 create function public.fe_saldos_registro(p_local text default null)
@@ -474,6 +586,7 @@ declare
   v_txt text := nullif(btrim(coalesce(p_texto, '')), '');
   v_loc text;
   v_ya  uuid;
+  v_notas uuid[];
   d     record;
   v_id  uuid;
 begin
@@ -494,8 +607,12 @@ begin
   end if;
   -- candado por FACTURA (ronda 2): dos notas de la misma factura no se abren a la vez
   perform pg_advisory_xact_lock(hashtextextended('fe-saldo:' || p_factura::text, 225));
-  -- ronda 3 (344): y el de la NOTA (el mismo que fe_nota_decidir y fe_nota_deshacer): no se cambia la nota mientras se abre
-  perform pg_advisory_xact_lock(hashtextextended('fe-nota:' || p_nota::text, 212));
+  -- ronda 4 (H2): ANTES de calcular, el candado de TODAS las notas unidas a la factura y de p_nota, en orden (el mismo
+  -- de fe_nota_decidir y fe_nota_deshacer): nadie cambia una nota de la diferencia entre el cálculo y el alta
+  v_notas := array(select distinct n.nota_id from public._fe_notas(null, null) n where n.factura_id = p_factura and n.nota_id is not null);
+  perform pg_advisory_xact_lock(hashtextextended('fe-nota:' || x::text, 212))
+     from (select distinct y as x from unnest(array_append(v_notas, p_nota)) y) z
+    order by x;
   select s.id into v_ya from public.supplier_credits s
    where s.fe_nota_id = p_nota and s.fe_factura_id = p_factura and s.cerrado_motivo is distinct from 'revertir';
   if v_ya is not null then
@@ -520,10 +637,10 @@ begin
   if d.origen = 'dif_pago' and v_txt is null then
     raise exception 'Confirmá por qué (de 3 a 500 caracteres): ¿se pagó el total sin descontar la nota?' using errcode = '22023';
   end if;
-  -- ronda 3 (344): el candado de las otras notas de una diferencia de pago, en orden (siempre después del de la factura y
-  -- del de p_nota: sin abrazo mortal). El trigger _credito_fe_una_por_nota vuelve a mirar al insertar.
-  perform pg_advisory_xact_lock(hashtextextended('fe-nota:' || x::text, 212))
-     from unnest(d.notas) x where x <> p_nota order by x;
+  -- (si la diferencia trae una nota que no estaba en los candados, se unió recién: que se actualice la lista)
+  if exists (select 1 from unnest(d.notas) x where x <> p_nota and not (x = any (v_notas))) then
+    raise exception 'Las notas de esa factura cambiaron mientras se pasaba a Caja (actualizá la lista)' using errcode = '22023';
+  end if;
   insert into public.supplier_credits (supplier_id, origin, amount_crc, amount_usd, currency, fecha_origen, motivo, referencia,
                                        created_by, location_id, fe_nota_id, fe_factura_id, fe_notas, fe_origen, fe_pago_movimiento_id,
                                        fe_pago_en, fe_rol)
@@ -684,7 +801,7 @@ begin
   -- 225 ronda 3 (hallazgo 344): con un saldo a favor vivo (abierto o cerrado sin deshacer) la nota no se cambia
   if exists (select 1 from public.supplier_credits s
               where s.fe_nota_id is not null and p_nota = any (s.fe_notas) and s.cerrado_motivo is distinct from 'revertir') then
-    raise exception 'Esta nota tiene un saldo a favor en Caja: primero deshacelo en «Saldos a favor» (si está cerrado, reabrilo y deshacelo)' using errcode = '22023';
+    raise exception '%', public._fe_nota_bloqueo_texto(p_nota) using errcode = '22023';
   end if;
   select * into v_prev from public.fe_nota_decisiones d where d.comprobante_id = p_nota and d.vigente;
 
@@ -775,7 +892,7 @@ begin
   -- 225 ronda 3 (hallazgo 344)
   if exists (select 1 from public.supplier_credits s
               where s.fe_nota_id is not null and p_nota = any (s.fe_notas) and s.cerrado_motivo is distinct from 'revertir') then
-    raise exception 'Esta nota tiene un saldo a favor en Caja: primero deshacelo en «Saldos a favor» (si está cerrado, reabrilo y deshacelo)' using errcode = '22023';
+    raise exception '%', public._fe_nota_bloqueo_texto(p_nota) using errcode = '22023';
   end if;
   update public.fe_nota_decisiones d set vigente = false, reemplazada_por = v_uid, reemplazada_en = now(), nota_baja = v_txt
    where d.comprobante_id = p_nota and d.vigente;
@@ -799,6 +916,7 @@ declare
   v_rol text := public._fe_rol_compras();
   v_txt text := nullif(btrim(coalesce(p_texto, '')), '');
   s     record;
+  v_vig text;
 begin
   if v_rol is null or v_rol not in ('owner', 'contador') then
     raise exception 'Confirmar un saldo a favor lo hace el dueño o el contador' using errcode = '42501';
@@ -817,6 +935,11 @@ begin
   if s.revisar_en is null then
     return jsonb_build_object('resultado', 'ya_estaba');
   end if;
+  -- ronda 4 (H1): solo se confirma si el saldo se sigue armando igual en el cruce
+  v_vig := public._fe_saldo_vigente(p_credito);
+  if v_vig is not null then
+    raise exception 'No se puede confirmar: %. Si no correspondía, «Deshacer»; si ya se usó, hablalo con el contador', v_vig using errcode = '22023';
+  end if;
   update public.supplier_credits c set revisar_en = null, revisar_motivo = null where c.id = p_credito;
   insert into public.fe_saldo_bitacora (credito_id, accion, motivo, texto, por, rol)
   values (p_credito, 'confirmar', s.revisar_motivo, v_txt, v_uid, v_rol);
@@ -825,3 +948,26 @@ end;
 $function$;
 revoke all on function public.fe_saldo_confirmar(uuid, text) from public, anon, authenticated;
 grant execute on function public.fe_saldo_confirmar(uuid, text) to authenticated;
+
+-- ── 12. Texto del freno de una nota con saldo (ronda 4, H4) ─────────────────────────────────────────────────────────
+-- Dice qué hacer de verdad: con algo ya aplicado en Caja no hay reabrir ni deshacer que valga.
+create function public._fe_nota_bloqueo_texto(p_nota uuid)
+returns text
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+  select case
+    when exists (select 1 from public.supplier_credits s
+                  where s.fe_nota_id is not null and p_nota = any (s.fe_notas) and s.cerrado_motivo is distinct from 'revertir'
+                    and exists (select 1 from public.credit_applications a where a.credit_id = s.id and not a.reversed))
+      then 'Esta nota tiene un saldo a favor que ya se usó en Caja: no se puede cambiar. Hablalo con el contador'
+    when exists (select 1 from public.supplier_credits s
+                  where s.fe_nota_id is not null and p_nota = any (s.fe_notas) and s.cerrado_en is not null
+                    and s.cerrado_motivo is distinct from 'revertir')
+      then 'Esta nota tiene un saldo a favor cerrado en Caja: para cambiarla, reabrilo y deshacelo en «Saldos a favor»'
+    else 'Esta nota tiene un saldo a favor en Caja: primero deshacelo en «Saldos a favor»'
+  end;
+$function$;
+revoke all on function public._fe_nota_bloqueo_texto(uuid) from public, anon, authenticated;

@@ -121,7 +121,10 @@ const NO_SE_ABRE: Record<string, string> = {
 }
 const CIERRE: Record<string, string> = { descontado: 'ya lo descontaron', devolvio: 'devolvió la plata', revertir: 'deshecho' }
 // ronda 3 (345): el pago de la factura cambió o se borró después de pasar el saldo a Caja
-const REVISAR: Record<string, string> = { pago_borrado: 'el pago de la factura se borró', pago_cambio: 'el pago de la factura cambió' }
+const REVISAR: Record<string, string> = {
+  pago_borrado: 'el pago de la factura se borró', pago_cambio: 'el pago de la factura cambió',
+  vinculo_cambio: 'cambió la nota, la factura o su pago en el cruce',   // ronda 4 (H1)
+}
 
 /**
  * Mig 225 (ítem 40, D-40-2): «Saldos a favor». Arriba, lo que el cruce detecta y todavía no está en Caja: «Pasar a Caja»

@@ -50,8 +50,20 @@ describe('contrato 225', () => {
   })
   it('ronda 3 (345): «a revisar» se lee; un motivo raro igual cuenta como «a revisar» (nunca se da por bueno)', () => {
     const r = leerRegistro({ en_caja: [{ id: 'a', monto: 1, saldo: 1 }, { id: 'b', monto: 1, saldo: 1, revisar_motivo: 'pago_borrado' },
-                                       { id: 'c', monto: 1, saldo: 1, revisar_motivo: 'otro' }] })
-    expect(r.en_caja.map(c => c.revisar_motivo)).toEqual([null, 'pago_borrado', 'pago_cambio'])
+                                       { id: 'c', monto: 1, saldo: 1, revisar_motivo: 'otro' },
+                                       { id: 'd', monto: 1, saldo: 1, revisar_motivo: 'vinculo_cambio' }] })
+    expect(r.en_caja.map(c => c.revisar_motivo)).toEqual([null, 'pago_borrado', 'pago_cambio', 'vinculo_cambio'])
+  })
+  it('ronda 4 (H1): los motivos de «a revisar» de la base son los que entiende la pantalla', () => {
+    const m = MIG.match(/revisar_motivo in \(([^)]*)\)/)
+    expect(m).not.toBeNull()
+    expect(m![1]).toContain("'vinculo_cambio'")
+    expect(API).toContain("'vinculo_cambio'")
+  })
+  it('ronda 4 (H1): los triggers de vínculo solo escriben supplier_credits (I5)', () => {
+    const cuerpo = MIG.slice(MIG.indexOf('create function public._fe_saldo_marcar('), MIG.indexOf('create trigger trg_fe_saldo_vinculo_clasif'))
+    expect(cuerpo).toContain('update public.supplier_credits')
+    expect(cuerpo).not.toMatch(/(insert\s+into|update|delete\s+from)\s+(public\.)?(cash_movements|documents|fe_)/i)
   })
   it('ronda 3: los triggers nuevos sobre cash_movements solo escriben supplier_credits (I5)', () => {
     const cuerpo = MIG.slice(MIG.indexOf('create function public._caja_pago_fe_revisar()'), MIG.indexOf('create trigger trg_caja_pago_fe_revisar'))

@@ -120,8 +120,9 @@ export function getSaldosAFavor(local: string | null = null): Promise<Resultado<
 export type OrigenSaldo = 'nc_posterior' | 'dif_pago'
 export type EstadoDetectado = 'por_abrir' | 'falta_decidir' | 'sin_proveedor' | 'en_dolares' | 'otro_local' | 'pago_compartido'
 export type MotivoCierre = 'descontado' | 'devolvio' | 'revertir'
-/** Ronda 3 (345): el pago de la factura se borró o cambió después de abrir el saldo; no se aplica hasta confirmarlo. */
-export type MotivoRevisar = 'pago_borrado' | 'pago_cambio'
+/** Ronda 3 (345): el pago de la factura se borró o cambió después de abrir el saldo; ronda 4 (H1): o cambió el vínculo
+ *  nota ↔ factura ↔ pago por fuera de Caja (reclasificar, foto, cruce a mano, pago agrupado). No se aplica hasta confirmarlo. */
+export type MotivoRevisar = 'pago_borrado' | 'pago_cambio' | 'vinculo_cambio'
 export interface SaldoDetectado {
   factura_id: string
   nota_id: string
@@ -160,7 +161,7 @@ const num = (v: unknown): number | null => { const n = Number(v); return v !== n
 const ORIGENES: readonly string[] = ['nc_posterior', 'dif_pago']
 const ESTADOS: readonly string[] = ['por_abrir', 'falta_decidir', 'sin_proveedor', 'en_dolares', 'otro_local', 'pago_compartido']
 const CIERRES: readonly string[] = ['descontado', 'devolvio', 'revertir']
-const REVISAR: readonly string[] = ['pago_borrado', 'pago_cambio']
+const REVISAR: readonly string[] = ['pago_borrado', 'pago_cambio', 'vinculo_cambio']
 /** Lector del JSON de fe_saldos_registro: lo que no viene o no se entiende se descarta (nunca se inventa un monto). */
 export function leerRegistro(raw: unknown): RegistroSaldos {
   const r = resultadoDe(raw)

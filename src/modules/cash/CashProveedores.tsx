@@ -276,7 +276,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
                                   <span style={{ color: 'var(--c-gris)' }}>
                                     {c.fecha_origen ?? dateCR(c.created_at)} · {c.fe_nota_id ? 'Nota de crédito electrónica' : c.origin === 'nota_credito' ? 'Nota de crédito' : 'Sobrepago'}
                                     {c.cerrado_motivo && <> · {TEXTO_CIERRE[c.cerrado_motivo] ?? 'cerrado'}</>}
-                                    {!c.cerrado_motivo && c.revisar_en && <> · a revisar (el pago de la factura cambió o se borró): lo confirma el dueño o el contador</>}
+                                    {!c.cerrado_motivo && c.revisar_en && <> · a revisar (cambió el pago o la factura de la nota): lo confirma el dueño o el contador</>}
                                   </span>
                                   <span style={{ fontWeight: 600, color: saldo > 0 ? 'var(--c-teal)' : 'var(--c-gris)' }} title="saldo / monto original">
                                     {fi(saldo)} / {fi(c.amount_crc)}

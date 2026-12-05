@@ -788,6 +788,24 @@
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
+    },
+    "229": {
+      "nombre": "inv_catalogo_editar_fusionar",
+      "bloque": "operacion2",
+      "rama": "claude/42-catalogo-editar-fusionar",
+      "destino": "Ítem 42 (#461): era la 227; pasa a 229 porque se mergea después de la 228 (aviso del coordinador, 5-dic). La registra con su .sql el propio #461."
+    },
+    "230": {
+      "nombre": "revision_apagar_fuente",
+      "bloque": "operacion2",
+      "rama": "claude/pr9-apagar-revision",
+      "destino": "SPEC-flujo-compras-stock PR 9 (costura D; D7 de la spec de bandeja): unif_on_cash_movement deja de crear tareas en inventory_review_task (la rama del asiento operativo queda igual); guarda md5 del cuerpo de la 042 y de «otra fuente». 225–229 en PRs abiertos (#457, #459, #462, #461): por eso 230. D-A4 (a) PENDIENTE de firma del dueño. PR en borrador, SIN FIRMA."
+    },
+    "231": {
+      "nombre": "proveedor_unico",
+      "bloque": "operacion2",
+      "rama": "(por crear) PR 11 de SPEC-flujo-compras-stock",
+      "destino": "Reservada para el PR 11 de SPEC-flujo-compras-stock (proveedor único, C-5). Sin .sql todavía."
     }
   }
 }

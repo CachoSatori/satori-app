@@ -41,7 +41,7 @@ candado `inv-sync:` (lo hace, en la 218 y en la 226). Entran en cualquier orden.
 ## 2. Huellas (cabeza del PR al firmar)
 - `supabase/migrations/228_inv_menores_224_aviso_asociar.sql` md5 `518e21eba64d5ddfea99e963925d7c42` · `scripts/sql/228_rollback.sql` md5 `efd6c81d3d2c9c4085a36d0823a0d2e7`.
 - Guarda (md5 del cuerpo vivo sin espacios, = archivo de su migración cargado en Postgres 16; staging lo confirma al correr la
-  batería): reasignar `c7451ede…` · deshacer `70435093…` · trigger `71339871…` · `aviso_marcar_visto` `2fee47ce…` ·
+  batería): reasignar `c7451ede…` · deshacer `704350930f07…` · trigger `…e524bd312f127ffb5eedd6c3` · `aviso_marcar_visto` `2fee47ce…` ·
   `inv_asociar_igual_registrar` `fad36d32…` · `inv_linea_resolver` `1f473047…` · `_fe_emisor_gasto_pase_revertir` `b3f32d96…` ·
   `fe_emisor_gasto_pasar_anterior` `129a51df…`.
 - Después de la 228: reasignar `35ffa74a…` · deshacer `651f984b…` · trigger `54d9260a…` · aviso `2ddc3be3…` · asociar `149de33b…`.
@@ -51,7 +51,7 @@ candado `inv-sync:` (lo hace, en la 218 y en la 226). Entran en cualquier orden.
 begin read only;
 select jsonb_build_object(
   'ledger', (select max(version) from supabase_migrations.schema_migrations),
-  'md5', (select jsonb_object_agg(proname, left(md5(regexp_replace(prosrc, '\s', '', 'g')), 8)) from pg_proc
+  'md5', (select jsonb_object_agg(proname, md5(regexp_replace(prosrc, '\s', '', 'g'))) from pg_proc
           where proname in ('inv_producto_reasignar', 'inv_producto_reasignacion_deshacer', '_inv_regla_a_activo', 'aviso_marcar_visto',
                             'inv_asociar_igual_registrar', 'inv_linea_resolver', '_fe_emisor_gasto_pase_revertir', 'fe_emisor_gasto_pasar_anterior')),
   'reglas_vigentes_a_inactivos', (select count(*) from public.inv_linea_producto r join public.inv_productos p on p.id = r.producto_id
@@ -118,10 +118,10 @@ termina en un ERROR a propósito con el resultado en JSON (raise exception '228-
 bloque pesa ~72 KB (tope 100 KB: el .py frena si pasa). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura:
    select max(version) from supabase_migrations.schema_migrations;   → 224 o más
-   select jsonb_object_agg(proname, left(md5(regexp_replace(prosrc,'\s','','g')),8)) from pg_proc
+   select jsonb_object_agg(proname, md5(regexp_replace(prosrc,'\s','','g'))) from pg_proc
     where proname in ('inv_producto_reasignar','inv_producto_reasignacion_deshacer','_inv_regla_a_activo','aviso_marcar_visto',
                       'inv_asociar_igual_registrar','inv_linea_resolver','_fe_emisor_gasto_pase_revertir','fe_emisor_gasto_pasar_anterior');
-     → c7451ede · 70435093 · 71339871 · 2fee47ce · fad36d32 · 1f473047 · b3f32d96 · 129a51df (si alguno es otro: pará y traelo)
+     → los 8 md5 de PASE-228 §2 (si alguno es otro: pará y traelo)
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres):
    python3 scripts/sql/228_pruebas.py --staging                 → {"ok": 30, "total": 30, "fallan": [], …}
    python3 scripts/sql/228_pruebas.py --staging --mutar todas   → 11 líneas «✓», ninguna «✗»

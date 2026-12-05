@@ -788,6 +788,12 @@
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
+    },
+    "232": {
+      "nombre": "cerrar_libro_viejo_stock",
+      "bloque": "operacion2",
+      "rama": "claude/pr13-cerrar-libro-viejo",
+      "destino": "SPEC-flujo-compras-stock PR 13 (contrato C-6, hallazgo 328): escritura de ingredients, inventory_movements, supplier_item_map e ingredient_prices solo owner; lectura acotada (inventory_movements: gerencia + cajero por la Bandeja; las otras tres: owner, manager, contador); sin TRUNCATE para anon/authenticated. Solo policies y grants, ninguna fila ni función. 225–231 tomadas por PRs abiertos: por eso 232. PR en borrador, SIN FIRMA."
     }
   }
 }

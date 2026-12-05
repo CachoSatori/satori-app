@@ -112,7 +112,7 @@ decisiones** (§3.3 regla 2): las `exacta` / `exacta_lote` pasan a `manual` con 
 que quedó reemplazada por una «exacta por confirmar» vuelve sola a contar en la próxima corrida (hoy en prod: 0 fotos).
 
 ## 8. Batería en STAGING (la corre el coordinador por el conector de Supabase; ref `hwiatgicyyqyezqwldia`)
-**SHA de la rama para armar los bloques: `@@SHA@@`** (ronda 2).
+**SHA para armar los bloques: `6eb43aff`** (ronda 2; los commits posteriores de este PR son solo de docs y dan los mismos bloques).
 Cada bloque termina en un `raise exception` con el resultado en JSON: la transacción nunca llega a commit. **De a UNA
 llamada por vez.** Se arman en el clon de la rama (no hace falta token):
 ```

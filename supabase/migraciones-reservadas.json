@@ -844,10 +844,10 @@
       "destino": "Reservada (5-dic) para #468. El nombre y la rama los confirma ese PR."
     },
     "234": {
-      "nombre": "saldos_v2_rediseno",
+      "nombre": "fe_saldo_base",
       "bloque": "operacion2",
-      "rama": "pendiente",
-      "destino": "Reservada (5-dic) para saldos v2 (rediseño). El nombre y la rama los confirma ese PR."
+      "rama": "claude/saldos-v2-pr1",
+      "destino": "Saldos a favor v2, PR 1 (ítem 40, reemplaza a la 225 / #457; D-1 a D-4 del dueño, 5-dic): SOLO LECTURA. _fe_saldo_base (la única cuenta: base = max(0, pagado neto − (factura − NC + ND)), no medible = 0 con su motivo) y fe_saldos (owner y contador). No toca supplier_credits ni Caja; nada se aplica todavía (PR 2, mig siguiente libre). Entra después de la 230. PR en borrador, SIN FIRMA."
     }
   }
 }

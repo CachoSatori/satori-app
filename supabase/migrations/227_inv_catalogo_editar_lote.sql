@@ -39,9 +39,11 @@
 -- inv_producto_reasignacion_deshacer, la guarda ×3, cash_movements (ninguna función de acá lo escribe), fe_*, P&L, Edge,
 -- sagrados. Reemplaza UNA función viva: inv_producto_reasignar (guarda md5).
 -- Guarda (R13): si falta la 208/218/222/224, si los cuerpos vivos de inv_producto_reasignar (el que deja la 228: 35ffa74a…),
--- inv_linea_resolver (208: 1f473047…; se replica su lógica y su candado), inv_compras_sincronizar (218: 529f1a30…) o
+-- inv_linea_resolver (208: 1f473047…; se replica su lógica y su candado) o
 -- inv_producto_crear (222: la de 6, 7ccee39e…, que se llama, y la de 9, 86053293…, en la que delega) no son los esperados,
--- o si alguna función de la 227 ya existe, se para.
+-- o si alguna función de la 227 ya existe, se para. inv_compras_sincronizar NO se mide por md5 (la 226, #459, la reemplaza;
+-- orden de merge previsto 225 → 226 → 228 → 227): se exige que exista con su firma (text) y que su cuerpo vivo tome el
+-- candado «inv-sync:» (chequeo estructural, como la 228), porque el orden de candados de la 227 se apoya en ese candado.
 -- Las tablas se crean «si no existen»: la vuelta atrás NO borra las decisiones de las personas (§3.3 regla 2).
 -- Vuelta atrás: scripts/sql/227_rollback.sql. Pruebas: scripts/sql/227_pruebas.py (batería, mutaciones, contrato y P2).
 
@@ -77,10 +79,14 @@ begin
   if v_md5 is distinct from '1f4730478c63670d7fa1d198bd76d255' then
     raise exception '227: public.inv_linea_resolver no es la de la 208 (md5 distinto; su lógica y su candado se replican): se para sin tocar nada';
   end if;
-  select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
-    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'inv_compras_sincronizar';
-  if v_md5 is distinct from '529f1a3083fe8b1e85f24e8eb576bb4b' then
-    raise exception '227: public.inv_compras_sincronizar no es la de la 218 (md5 distinto): se para sin tocar nada';
+  -- estructural (no md5: la 226 la reemplaza): una sola, con la firma (text), y su cuerpo toma «inv-sync:»
+  if (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'inv_compras_sincronizar'
+         and p.oid = 'public.inv_compras_sincronizar(text)'::regprocedure
+         and position('hashtextextended(''inv-sync:''' in p.prosrc) > 0) <> 1
+     or (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public' and p.proname = 'inv_compras_sincronizar') <> 1 then
+    raise exception '227: public.inv_compras_sincronizar ya no toma el candado inv-sync: (o cambió su firma): se para sin tocar nada';
   end if;
   select md5(regexp_replace(p.prosrc, '\s', '', 'g')) into v_md5
     from pg_proc p where p.oid = 'public.inv_producto_crear(text,text,text,text,text,text)'::regprocedure;

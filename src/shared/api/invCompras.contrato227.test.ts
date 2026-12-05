@@ -114,9 +114,12 @@ describe('mig 227 — guardas de escritura', () => {
     expect(sync).toBeGreaterThan(regla)
     expect(fila).toBeGreaterThan(sync)
   })
-  it('la guarda mide las dos inv_producto_crear (6 y 9 argumentos) y las otras tres vivas', () => {
-    for (const h of ['35ffa74ae1e20e8d415d2586e39fe8c1', '1f4730478c63670d7fa1d198bd76d255', '529f1a3083fe8b1e85f24e8eb576bb4b',
+  it('la guarda mide las dos inv_producto_crear (6 y 9 argumentos), reasignar y el resolver; sincronizar, solo por su candado', () => {
+    for (const h of ['35ffa74ae1e20e8d415d2586e39fe8c1', '1f4730478c63670d7fa1d198bd76d255',
                      '7ccee39ebe3bf25e84ee75a9ce52d8d8', '86053293231e9e7440d7ebf311ed4565']) expect(sql, h).toContain(`'${h}'`)
+    // la 226 (#459) reemplaza inv_compras_sincronizar: su md5 no se exige (orden 225 → 226 → 228 → 227)
+    expect(sql).not.toContain('529f1a3083fe8b1e85f24e8eb576bb4b')
+    expect(sql).toContain("position('hashtextextended(''inv-sync:''' in p.prosrc) > 0")
   })
   it('roles: editar owner y contador; el manager deshace solo sus lotes', () => {
     expect(cuerpo('inv_producto_editar')).toContain("v_rol not in ('owner', 'contador')")

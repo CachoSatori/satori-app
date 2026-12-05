@@ -646,6 +646,35 @@ begin
 end
 $g97$;
 
+-- @@b2c@@
+do $g98a$
+begin
+  execute (select rb from _txt227);
+  -- otra versión de sincronizar (como la 226) que TOMA inv-sync: la 227 corre igual
+  execute replace(pg_get_functiondef('public.inv_compras_sincronizar(text)'::regprocedure), 'v_anu  int := 0;', 'v_anu  int := 0; -- otra versión');
+  execute (select mig from _txt227);
+  perform pg_temp.ok('98a sincronizar de otra versión que toma inv-sync: la 227 corre igual (no depende de su md5)',
+                     to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null);
+exception when others then
+  perform pg_temp.ok('98a sincronizar de otra versión que toma inv-sync: la 227 corre igual (no depende de su md5)', false, sqlerrm);
+end
+$g98a$;
+do $g98b$
+begin
+  begin
+    if to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null then
+      execute (select rb from _txt227);
+    end if;
+    -- una sincronizar que ya NO toma inv-sync: la 227 frena
+    execute replace(pg_get_functiondef('public.inv_compras_sincronizar(text)'::regprocedure), '''inv-sync:''', '''inv-sinc:''');
+    execute (select mig from _txt227);
+    perform pg_temp.ok('98b si sincronizar deja de tomar inv-sync:, la 227 frena', false, 'corrió igual');
+  exception when others then
+    perform pg_temp.ok('98b si sincronizar deja de tomar inv-sync:, la 227 frena', sqlerrm like '227: public.inv_compras_sincronizar ya no toma el candado inv-sync:%', sqlerrm);
+  end;
+end
+$g98b$;
+
 select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 600) end as detalle from _r227 order by n;
 select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end from _r227;
 rollback;

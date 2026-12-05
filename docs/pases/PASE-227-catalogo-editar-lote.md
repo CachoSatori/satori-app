@@ -63,11 +63,14 @@ nuevas las hace el sincronizador; acá solo cambia el estado).
 **Lo que ve el personal:** ver la guía `docs/sop-app/INVENTARIO.md` («Inventario · editar, fusionar y lote»).
 
 ## 2. Huellas (SHA de la rama: la cabeza del PR al firmar)
+- **Orden de merge previsto: 225 → 226 → 228 → 227.** La 226 (#459) reemplaza `inv_compras_sincronizar`: la guarda de la 227 NO
+  exige su md5; exige que exista con la firma `(text)` y que su cuerpo vivo tome el candado `inv-sync:` (estructural, como la
+  228; casos 98a/98b y mutaciones `sin_guarda_sync_candado` / `guarda_sync_por_md5`). Tampoco depende de `aviso_marcar_visto`.
 - `sha256` `supabase/migrations/227_inv_catalogo_editar_lote.sql` = ver el cuerpo del PR (se recalcula en cada ronda)
 - md5 sin espacios de los cuerpos (ronda 2, sobre la 228; `--medir` los devuelve en `md5_227`): `inv_producto_reasignar`
   `c0466c77…` · `inv_lote_aceptar` `7dabd952…` · `inv_lote_deshacer` `31f7e0c3…` · `inv_producto_editar` `16b088ea…` · gancho `28912d45…`
 - Guarda R13 (vivas): `inv_producto_reasignar` `35ffa74ae1e20e8d415d2586e39fe8c1` (el que deja la 228; en prod HOY sigue el de la 224, `c7451ede…`, hasta que entre la 228) · `inv_linea_resolver`
-  `1f4730478c63670d7fa1d198bd76d255` (208) · `inv_compras_sincronizar` `529f1a3083fe8b1e85f24e8eb576bb4b` (218) ·
+  `1f4730478c63670d7fa1d198bd76d255` (208) · `inv_compras_sincronizar`: solo que tome `inv-sync:` (sin md5) ·
   `inv_producto_crear(6)` `7ccee39ebe3bf25e84ee75a9ce52d8d8` y `inv_producto_crear(9)` `86053293231e9e7440d7ebf311ed4565`
   (222). Las otras cuatro iguales en local y en prod (§3).
 
@@ -172,7 +175,7 @@ aceptar en fila (`PGRST202` → camino viejo) y «Editar artículo…» falla co
 
 ## 8. Prompt para la sesión de CC del dueño (staging; Management API, ref fijo)
 Tamaños por llamada (< 100 KB c/u): con la 228 ya en staging, 2 bloques (≈ 85 y 78 KB) y P2 ≈ 52 KB; SIN la 228 en staging
-(`--con228`, la aplica adentro de la misma transacción descartada), 5 bloques (≈ 88, 91, 95, 86 y 98 KB) y P2 ≈ 75 KB. La
+(`--con228`, la aplica adentro de la misma transacción descartada), 6 bloques (≈ 88, 92, 95, 87, 99 y 95 KB) y P2 ≈ 75 KB. La
 migración va UNA vez por llamada (como texto en una tabla temporal; las huellas md5 de los cuerpos no cambian).
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/42-catalogo-editar-fusionar, cabeza <SHA del PR>.
@@ -181,7 +184,7 @@ propósito con el resultado en JSON (la transacción nunca llega a commit). De a
 0. Leé el ref en pantalla. Solo lectura: select max(version) from supabase_migrations.schema_migrations;
    select to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)');  → null
    md5 sin espacios: inv_producto_reasignar → 35ffa74a… si la 228 ya está en staging (usá los comandos SIN --con228) o
-   c7451ede… si todavía no (usá los comandos CON --con228) · inv_linea_resolver → 1f473047… · inv_compras_sincronizar → 529f1a30…
+   c7451ede… si todavía no (usá los comandos CON --con228) · inv_linea_resolver → 1f473047… · inv_compras_sincronizar: que exista (sin md5)
    · inv_producto_crear(6) → 7ccee39e… · inv_producto_crear(9) → 86053293231e…
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres); [--con228] según el paso 0:
    python3 scripts/sql/227_pruebas.py --staging [--con228]                → un «bloque N: {"ok": …, "fallan": []}» por bloque, sin fallas

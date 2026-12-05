@@ -122,6 +122,9 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'sin_guarda_resolver': ([("    raise exception '227: public.inv_linea_resolver no es la de la 208 (md5 distinto; su lógica y su candado se replican): se para sin tocar nada';",
                               "    null;")], {'94'}),
     'sin_guarda_crear9': ([("    raise exception '227: public.inv_producto_crear de 9 argumentos no es la de la 222 (md5 distinto): se para sin tocar nada';", "    null;")], {'97'}),
+    'sin_guarda_sync_candado': ([("    raise exception '227: public.inv_compras_sincronizar ya no toma el candado inv-sync: (o cambió su firma): se para sin tocar nada';", "    null;")], {'98b'}),
+    'guarda_sync_por_md5': ([("  -- estructural (no md5: la 226 la reemplaza): una sola, con la firma (text), y su cuerpo toma «inv-sync:»\n  if (",
+                              "  if (select md5(regexp_replace(p.prosrc, '\\s', '', 'g')) from pg_proc p where p.proname = 'inv_compras_sincronizar') <> '529f1a3083fe8b1e85f24e8eb576bb4b' or (")], {'98a'}),
     'sin_guarda_existe': ([("    raise exception '227: alguna función de la 227 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
 }
 
@@ -166,7 +169,7 @@ BLOQUES = (1, 2)
 MAX_BLOQUE = 100_000
 
 
-BLOQUES_CON228 = ('1a', '1b', '1c', '2a', '2b')   # con la 228 adentro no entran en 2: E · L (2 partes) · F · 90+
+BLOQUES_CON228 = ('1a', '1b', '1c', '2a', '2b', '2c')   # con la 228 adentro no entran en 2: E · L (2 partes) · F · 90–97 · 98
 
 
 def con228() -> str:
@@ -193,12 +196,12 @@ def armar(local: bool, mutar: str | None = None, bloque: int | str | None = None
                   + rb + '::text as rb;')
     if bloque is not None:
         i1, i1b, i1c = s.index('-- @@b1@@'), s.index('-- @@b1b@@'), s.index('-- @@b1c@@')
-        i2, i2b, fin = s.index('-- @@b2@@'), s.index('-- @@b2b@@'), s.index("\nselect n, case when ok")
+        i2, i2b, i2c, fin = s.index('-- @@b2@@'), s.index('-- @@b2b@@'), s.index('-- @@b2c@@'), s.index("\nselect n, case when ok")
         # 1c (segunda mitad de L) arranca del lote ya aceptado: repite, sin casos, las 4 tablas que arma la primera mitad
         prep = ''.join(s[k:s.index('\n', s.index(';', k)) + 1] for k in (s.index('create temp table _l1i '), s.index('create temp table _hl '),
                                                             s.index('create temp table _l8 '), s.index('create temp table _g1 ')))
         parte = {1: s[i1:i2], '1a': s[i1:i1b], '1b': s[i1b:i1c], '1c': prep + s[i1c:i2], 2: s[i2:fin], '2a': s[i2:i2b],
-                 '2b': s[i2b:fin]}[bloque]
+                 '2b': s[i2b:i2c], '2c': s[i2c:fin]}[bloque]
         s = s[:i1] + parte + s[fin:]
         s = compactar(s)
     assert not re.search(r'@@(preludio|227\w*)@@', s)

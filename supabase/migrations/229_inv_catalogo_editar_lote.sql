@@ -528,8 +528,9 @@ declare
   v_reac   uuid[] := '{}';
   v_ya     int := 0;
   v_llaves text[] := '{}';
-  v_hay    text[];
+  v_hay    text[] := '{}';
   v_k      text;
+  v_cids   uuid[];   -- ronda 8 (rendimiento)
   v_nu     jsonb;
   v_nom    text;
   v_p      public.inv_productos%rowtype;
@@ -582,12 +583,16 @@ begin
   perform 1 from public.inv_productos x
    where x.id in (select (e ->> 'producto_id')::uuid from jsonb_array_elements(p_items) e where e ->> 'destino' = 'producto')
    order by x.id for share;
-  -- qué (proveedor, llave) tienen líneas de factura en este local: UNA lectura para todo el lote
-  v_hay := array(select distinct c.emisor_cedula || '|'
-                        || public._inv_llave(x.codigo_comercial, x.cabys, x.detalle, public._inv_unidad(x.unidad, x.unidad_comercial))
-                   from public.fe_comprobantes_pl c join public.fe_lineas x on x.comprobante_id = c.id
-                  where c.location_id = p_local
-                    and c.emisor_cedula in (select btrim(e ->> 'proveedor') from jsonb_array_elements(p_items) e));
+  -- qué (proveedor, llave) tienen líneas de factura en este local. Ronda 8 (rendimiento): por proveedor y en DOS pasos SIN
+  -- join entre la vista y fe_lineas (con estadísticas viejas el planificador elegía un nested loop que recorría la pkey de
+  -- fe_lineas entera por cada FE: 10–13 s con 20 líneas): (1) los comprobantes de la vista (mismo filtro de siempre) y (2)
+  -- sus líneas por la pkey (comprobante_id = any). Mismo resultado que la consulta de antes.
+  for v_k in select distinct btrim(e ->> 'proveedor') from jsonb_array_elements(p_items) e loop
+    v_cids := array(select c.id from public.fe_comprobantes_pl c where c.location_id = p_local and c.emisor_cedula = v_k);
+    v_hay := v_hay || array(select distinct v_k || '|'
+                                   || public._inv_llave(x.codigo_comercial, x.cabys, x.detalle, public._inv_unidad(x.unidad, x.unidad_comercial))
+                              from public.fe_lineas x where x.comprobante_id = any (v_cids));
+  end loop;
   for it in select value from jsonb_array_elements(p_items) loop
     v_i := v_i + 1;
     v_prov := btrim(it ->> 'proveedor');

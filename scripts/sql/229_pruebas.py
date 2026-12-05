@@ -138,7 +138,10 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'v_deshacer_sin_guarda_linea': ([("       where x.id = (m ->> 'id')::uuid and x.estado = 'reemplazado'\n         and not exists (select 1 from public.inv_movimientos o where o.origen_linea = x.origen_linea and o.estado <> 'reemplazado');", "       where x.id = (m ->> 'id')::uuid and x.estado = 'reemplazado';")], {'l30'}),
     'v_reusa_otra_unidad': ([("        if v_p.unidad is distinct from v_nu ->> 'unidad' then\n", '        if false then\n')], {'l5c'}),
     'v_vista_sin_freno': ([("'contenido_distinto', v_cdis, 'freno', v_freno);", "'contenido_distinto', v_cdis, 'freno', null);")], {'f5'}),
-    'v_lote_otro_local': ([('                  where c.location_id = p_local\n                    and c.emisor_cedula in', '                  where true\n                    and c.emisor_cedula in')], {'l6b'}),
+    'v_lote_otro_local': ([('where c.location_id = p_local and c.emisor_cedula = v_k);', 'where c.emisor_cedula = v_k);')], {'l6b'}),
+    # ronda 8: el segundo paso tiene que mirar solo las líneas de esos comprobantes
+    'v_hay_todas_las_lineas': ([('                              from public.fe_lineas x where x.comprobante_id = any (v_cids));',
+                                 '                              from public.fe_lineas x);')], {'l6b'}),
     'v_lote_sin_factor': ([("      if v_factor is null or not (v_factor > 0 and v_factor <= 100000) then\n        raise exception 'El factor", "      if false then\n        raise exception 'El factor")], {'l5b'}),
     'v_deshacer_sin_prod_inactivo_check': ([("      if v_act is not true then\n        v_toc := v_toc || jsonb_build_array(jsonb_build_object('i', it -> 'i', 'linea', it -> 'linea', 'motivo', 'articulo_inactivo'));", "      if false then\n        v_toc := v_toc || jsonb_build_array(jsonb_build_object('i', it -> 'i', 'linea', it -> 'linea', 'motivo', 'articulo_inactivo'));")], {'l29'}),
     'v_deshacer_owner_otro_lote_no': ([("  if v_rol not in ('owner', 'contador') and g.por is distinct from v_uid then", '  if g.por is distinct from v_uid then')], {'l29'}),
@@ -198,7 +201,7 @@ BLOQUES = (1, 2)
 MAX_BLOQUE = 95_000   # tope propio (la API acepta ~100 KB): margen para el SQL de la llamada
 
 
-# con la 228 adentro (≈ 71 KB de las dos migraciones) no entran en 2: E · L en 4 partes (1b, 1c; 1d = l30–l31 y 1e = Grok 351
+# con la 228 adentro (≈ 71 KB de las dos migraciones) no entran en 2: E · L en 4 partes (1b, 1c; 1d = l29–l31 y 1e = Grok 351
 # arrancan del escenario: no dependen de lo anterior de L) · F · guardas 90–94 · 95–99 · 98 (las guardas, sin escenario:
 # no lo usan y con la vuelta atrás adentro no entra)
 BLOQUES_CON228 = ('1a', '1b', '1c', '1d', '1e', '2a', '2b', '2b2', '2c')

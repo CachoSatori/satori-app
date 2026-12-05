@@ -458,6 +458,7 @@ select pg_temp.ok('l28 deshacer (contador): el artículo reactivado queda activo
           and v -> 'quedan_activos' -> 0 ->> 'motivo' = 'tiene_asociaciones' from _d2)
   and (select p.activo from public.inv_productos p where p.nombre = 'Nuevo de prueba 229') and pg_temp.vigente_a_inactivo() = 0,
   (select v::text from _d2));
+-- @@b1c2@@
 -- I14: si la regla anterior apunta a un artículo que hoy está inactivo, esa línea no se devuelve
 create temp table _l29 on commit drop as select pg_temp.js(pg_temp.lote('manager', jsonb_build_array(pg_temp.it(1, 'OTRO', 'producto', 'K', 1)), gen_random_uuid())) v;
 select pg_temp.dueno(format('select public.inv_producto_activo(%L, false)::text', pg_temp.id('B')));
@@ -467,7 +468,6 @@ select pg_temp.ok('l29 el OWNER deshace el lote de un manager (owner y contador:
   and exists (select 1 from public.inv_linea_producto r where r.vigente and r.llave = pg_temp.llave('OTRO') and r.producto_id = pg_temp.id('K'))
   and pg_temp.vigente_a_inactivo() = 0, (select v::text from _d3));
 select pg_temp.dueno(format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('B')));
--- @@b1c2@@
 -- guarda de compra duplicada: la línea DUP ya cuenta por otra compra cuando se deshace → no devuelve una segunda
 select pg_temp.regla(5, 'DUP', 'B', 1);
 select pg_temp.sync();

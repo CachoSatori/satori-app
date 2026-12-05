@@ -80,7 +80,7 @@
   trigger nuevo existen: `status` (text en prod), `amount_crc`, `supplier_id`, `location_id`, `currency`.
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=224` + preludios 207/211; ROLLBACK)
-- **Ronda 3:** **87/87** (+ 17: 19f, 19g, 97, 100–106 del 344, 110–116 del 345) y **54/54 mutaciones muerden** (+ 14 nuevas:
+- **Ronda 3:** **87/87** (+ 17: 19f, 19g, 97, 100–106 del 344, 110–116 del 345) y **53 mutaciones muerden + 1 informativa** (`--mutar todas`: 54 ✓; + 14 nuevas:
   `detectar_por_par`, `decidir_sin_guarda`, `deshacer_sin_guarda`, `abrir_sin_guarda_nota`, `fe_notas_solo_una`,
   `sin_una_por_nota`, `indice_por_par`, `aplicar_sin_revisar`, `sin_trigger_caja`, `revisar_sin_monto`, `revisar_todo`,
   `borrado_sin_revisar`, `confirmar_sin_rol`, `sin_guarda_deshacer`; `ventana_400` sigue informativa). Ajustes:
@@ -186,4 +186,4 @@ Entrega: las dos salidas, hora CR y SHA.
 |---|---|---|
 | 2026-12-05 ~01:30 | agente constructor | Mig 225 armada; batería 59/59, 29/29 mutaciones, P2 local. Staging pendiente (§8). Sin firma. |
 | 2026-12-05 | agente constructor | Ronda 2 (verificador: CAMBIOS sobre 67d9a9f1): V2/I7, V3, pago con factura anterior al corte, vuelta atrás sin local, 7 mutaciones nuevas. 70/70; 39 + 1 informativa. Sin firma. |
-| 2026-12-05 ~07:45 | agente constructor | Ronda 3 (auditor Grok NO-GO: 344 Alta, 345 Media). Los dos reproducidos en PG16 sobre 9024b2f3 y arreglados: una nota = un crédito vivo (`fe_notas`, índice por nota, trigger, guardas en decidir/deshacer/abrir) y «a revisar» al borrar o cambiar el pago (trigger que solo escribe `supplier_credits`, `fe_saldo_confirmar`). 87/87; 54/54 mutaciones. main (c83c143) traído por merge. Pendientes del auditor fuera de este PR: 302, 307, 308, 346, 347. Sin firma. |
+| 2026-12-05 ~07:45 | agente constructor | Ronda 3 (auditor Grok NO-GO: 344 Alta, 345 Media). Los dos reproducidos en PG16 sobre 9024b2f3 y arreglados: una nota = un crédito vivo (`fe_notas`, índice por nota, trigger, guardas en decidir/deshacer/abrir) y «a revisar» al borrar o cambiar el pago (trigger que solo escribe `supplier_credits`, `fe_saldo_confirmar`). 87/87; 53 mutaciones muerden + 1 informativa. main (c83c143) traído por merge. Pendientes del auditor fuera de este PR: 302, 307, 308, 346, 347. Sin firma. |

@@ -1,4 +1,4 @@
-# Pase a PROD de la mig 224 `inv_producto_reasignar` (desactivar y pasar a otro artículo, hallazgo 291) — SIN FIRMA
+# Pase a PROD de la mig 224 `inv_producto_reasignar` (desactivar y pasar a otro artículo, hallazgo 291) — EN PROD (4-dic)
 
 Formato de `PASE-222`. Vía: **merge → Branching** (nada a mano en prod; sin Edge, sin secretos, sin cron; nada bajo
 `supabase/functions/`). Origen: hallazgo 291, dependencia de la pieza 4 de
@@ -239,4 +239,15 @@ confirmación con nota (§1). Hecho en la ronda 3.
 ## 10. Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
-| — | — | (sin firma) |
+| 2026-12-04 | Dueño | Firma por chat sobre la cabeza del PR #453 (`a8df7dec`), con el verificador independiente listo |
+| 2026-12-04 08:57 | Sesión coordinadora | Merge de #453 (`77d4c3b0`); Branching aplica la 224 en prod |
+| 2026-12-04 | Sesión coordinadora | Humo de §5 en prod, la MISMA consulta antes y después: idéntico (ledger con la fila 224, `objetos_224` 3, bitácora 0, anon 0, todo lo demás igual) |
+| 2026-12-04 10:26 | Sesión de CC del dueño | Staging al día: 224 aplicada (ledger staging 224 = prod) |
+| 2026-12-04 10:47 | Sesión coordinadora | Entra #455 (pieza 4 «Completar contenido», `556dfc36`), sin migración, sobre la 224 |
+
+**Pruebas que respaldaron la firma:** batería 88/88 · mutaciones 36/36 · carrera 4/4 · P2 reasignar ×0,98 de `resolver_regla`.
+
+## 11. Menores que quedaron (al backlog, ítem 51 de PROMPT-CONTINUACION)
+1. Caso por API cruzado con el deshacer de la 217: deja una regla vigente en un artículo inactivo (frenar origen inactivo sin reglas).
+2. Posible deadlock 217 vs 224 por el orden de los candados.
+3. Prueba que muerda «el manager no ve la vista previa».

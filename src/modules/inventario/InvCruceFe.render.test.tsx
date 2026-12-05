@@ -8,7 +8,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
 const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null, servicios: null as unknown, candidatos: { rol: 'owner', facturas: [] } as unknown,
-  saldos: [] as unknown[] }))
+  saldos: [] as unknown[], gemelas: [] as unknown[], metodo: 'manual' }))
 // 211: proveedores de servicios (la tarjeta de arriba)
 const srv = vi.hoisted(() => ({
   getServicios: vi.fn(async () => ({ ok: true, data: H.servicios })),
@@ -22,7 +22,10 @@ const srv = vi.hoisted(() => ({
 }))
 const api = vi.hoisted(() => ({
   getConciliacion: vi.fn(async () => (H.error ? { ok: false, error: H.error } : { ok: true, data: H.conc })),
-  resolverCruce: vi.fn(async () => ({ ok: true, data: { resultado: 'elegida' } })),
+  resolverCruce: vi.fn(async () => ({ ok: true, data: { resultado: 'elegida', metodo: H.metodo } })),
+  // 226: gemelas (D-G21-1)
+  getGemelas: vi.fn(async () => ({ ok: true, data: H.gemelas })),
+  cruzarGemelas: vi.fn(async () => ({ ok: true, data: { resultado: 'elegidas' } })),
   deshacerCruce: vi.fn(async () => ({ ok: true, data: {} })),
   reclasificar: vi.fn(async () => ({ ok: true, data: {} })),
   getConfigCompras: vi.fn(async () => ({ ok: true, data: [] })),
@@ -76,7 +79,7 @@ const emisor = (o: Record<string, unknown> = {}) => ({
   pago: null, cuenta: null, facturas: 7, mixtas: 0, lineas: 7, posteriores_al_corte: 2, divisiones: ['69'], cuenta_sugerida: 'servicios',
   otro_local: [], ...o,
 })
-beforeEach(() => { H.saldos = []; H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [], unidos: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
+beforeEach(() => { H.gemelas = []; H.metodo = 'manual'; H.saldos = []; H.conc = conc(); H.error = null; H.servicios = { rol: 'owner', emisores: [emisor()] }; H.candidatos = { rol: 'owner', facturas: [], unidos: [] }; window.confirm = vi.fn(() => true); window.prompt = vi.fn(() => 'servicio sin entrega física') })
 afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
@@ -113,6 +116,59 @@ describe('InvCruceFe', () => {
     expect(api.resolverCruce).not.toHaveBeenCalled()
     fireEvent.click(within(t).getByRole('button', { name: 'Es esta recepción' }))
     await waitFor(() => expect(api.resolverCruce).toHaveBeenCalledWith('c20', 'elegir', 'd20', 0))
+  })
+  it('226: el toque sobre la exacta dice que quedó «exacta» (lo decide la base)', async () => {
+    H.metodo = 'exacta'
+    H.conc = conc({ comprobantes: [
+      fe({ id: 'c20', consecutivo: '00000000000000000020', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd20', indice: 0,
+           candidatos: [{ document_id: 'd20', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: true, clave_parecida: false }] }),
+    ] })
+    render(<InvCruceFe rol="manager" />)
+    await screen.findAllByText(/fact 20/)
+    fireEvent.click(within(document.querySelector('div[data-comprobante="c20"]') as HTMLElement).getByRole('button', { name: 'Es esta recepción' }))
+    expect(await screen.findByText('Listo: quedó cruzada (exacta, con tu toque).')).toBeTruthy()
+  })
+  it('226 (D-G21-1): gemelas → «Pedido repetido» y «Cruzar las dos» en las dos tarjetas; su recepción exacta no se elige sola', async () => {
+    const cand = (d: string, exacta: boolean) => ({ document_id: d, indice: 0, total: 3000, fecha: '2026-11-20', diferencia: 0, exacta, clave_parecida: false })
+    H.conc = conc({ comprobantes: [
+      fe({ id: 'ga', consecutivo: '00000000000000000031', fecha_emision: '2026-11-20', total: 3000, esperado: 3000, estado: 'para_revisar',
+           motivo: '2 recepciones posibles (o una que calza con otra factura): elegí cuál', candidatos: [cand('pga', true), cand('pgb', false)] }),
+      fe({ id: 'gb', consecutivo: '00000000000000000032', fecha_emision: '2026-11-25', total: 3000, esperado: 3000, estado: 'para_revisar',
+           motivo: '2 recepciones posibles (o una que calza con otra factura): elegí cuál', candidatos: [cand('pgb', true), cand('pga', false)] }),
+    ] })
+    H.gemelas = [{ a: 'ga', documento_a: 'pga', indice_a: 0, b: 'gb', documento_b: 'pgb', indice_b: 0 }]
+    render(<InvCruceFe rol="manager" />)
+    await screen.findAllByText(/fact 31/)
+    const ta = document.querySelector('div[data-comprobante="ga"]') as HTMLElement
+    const tb = document.querySelector('div[data-comprobante="gb"]') as HTMLElement
+    expect(within(ta).getByText(/Pedido repetido: es igual a Proveedor de prueba 4 · fact 32 del 2026-11-25/)).toBeTruthy()
+    expect(within(tb).getByText(/Pedido repetido: es igual a Proveedor de prueba 4 · fact 31/)).toBeTruthy()
+    // la exacta propia va con «Cruzar las dos» (sin botón suelto); la otra recepción sí se puede elegir a mano
+    expect(within(ta).getAllByRole('button', { name: 'Es esta recepción' })).toHaveLength(1)
+    expect(within(ta).getByText(/va con «Cruzar las dos»/)).toBeTruthy()
+    fireEvent.click(within(ta).getByRole('button', { name: 'Cruzar las dos' }))
+    expect(vi.mocked(window.confirm).mock.calls.at(-1)?.[0]).toMatch(/se cruzan las dos juntas o ninguna/)
+    await waitFor(() => expect(api.cruzarGemelas).toHaveBeenCalledWith(H.gemelas[0]))
+    expect(await screen.findByText('Listo: las dos quedaron cruzadas (pedido repetido).')).toBeTruthy()
+    expect(api.resolverCruce).not.toHaveBeenCalled()
+  })
+  it('226: sin la lista de gemelas (error), la pantalla sigue sin el bloque', async () => {
+    api.getGemelas.mockImplementationOnce(async () => ({ ok: false, error: 'x' }) as never)
+    render(<InvCruceFe rol="owner" />)
+    await screen.findAllByText(/fact 8/)
+    expect(document.querySelector('[data-gemelas]')).toBeNull()
+  })
+  it('226 (I10): «Elegir una recepción sin FE…» no ofrece las de otro emisor ni de otra moneda; la sin cédula sí', async () => {
+    H.conc = conc({ recepciones: [
+      rec({ document_id: 'd13' }),
+      rec({ document_id: 'dOtro', cedula: '310100000999', proveedor: 'Proveedor de prueba 9' }),
+      rec({ document_id: 'dUsd', cedula: '310100000904', moneda: 'USD', proveedor: 'Proveedor de prueba USD' }),
+      rec({ document_id: 'dMismo', cedula: '310100000904', proveedor: 'Proveedor de prueba 4b' }),
+    ] })
+    render(<InvCruceFe rol="contador" />)
+    const sel = await screen.findByLabelText(/Elegir recepción para Proveedor de prueba 4 · fact 12/)
+    const valores = within(sel as HTMLElement).getAllByRole('option').map(o => (o as HTMLOptionElement).value).filter(Boolean)
+    expect(valores).toEqual(['d13|0', 'dMismo|0'])
   })
   it('descartar pide nota: vacía → no llama; con nota → «descartar» con la nota', async () => {
     window.prompt = vi.fn(() => '   ')

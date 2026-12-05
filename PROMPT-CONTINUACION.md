@@ -49,7 +49,7 @@
 37. **Repo privado (Fase 2):** solo si el runner vale la pena a las 2 semanas (sin intervención del dueño, sin falsos rojos, sin fugas, rama congelada→lista para firma < 1 h).
 38. **Evaluar «piezas ocultas» el 16-dic** (a prueba desde el 2-dic).
 
-39. **🖊️ Mig 223:** cruce «exacta» con guarda de emisor y moneda + 318 (foto con líneas → reemplazada cuando llega su FE; gemelas con un toque, nunca solas).
+39. **🖊️ Mig 226 (era la «223»; R16: la 224 ya estaba en prod):** cruce «exacta» con guarda de emisor y moneda + 318 (foto con líneas → reemplazada cuando llega su FE; gemelas con un toque, nunca solas). PR en borrador, SIN FIRMA: [PASE-226](docs/pases/PASE-226-cruce-exacta.md). **La 225 (#457) mergea antes.**
 40. **Registro de saldos a favor** (B4 con B5 adentro; D-B1 sí, D-B2 pide confirmación, D-B4 no entre locales). **Próximo.** Decisiones del 4-dic: **D-40-1** nada antes del corte FE 2026-11-01 · **D-40-2** el saldo a favor se ve en los pendientes de cada proveedor, sin pantalla aparte para el personal (owner y contador lo ven en el cruce) · **D-40-3** NC física al entregar: el cajero la carga en la Bandeja, descuento provisorio, se paga el neto, cruce automático con la NC electrónica y aviso a owner/contador si a los 7 días no llegó. **C0 (medición):** `fe_conciliacion` lee toda la historia (debe cortar en el corte FE) y el saldo depende de la fecha de pago, que `_fe_notas` no trae. Medir antes de tocar `_fe_notas` (D-C1 ratificada).
 41. **Impuestos por código en `fe_lineas`** (C1; mide 287).
 42. **Editar, fusionar y aceptar en lote con deshacer** (B1 de G-019), después de la 222.

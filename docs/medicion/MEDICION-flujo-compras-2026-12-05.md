@@ -1,7 +1,7 @@
 # Medición del flujo compras → stock (PR 0) — 5-dic-2026
 
 Solo lectura. Una consulta por archivo en [`scripts/sql/medicion/`](../../scripts/sql/medicion/) (`flujo-compras-M01.sql` … `M12.sql`, más `M09b`).
-Corridas: **PROD** (`yiczgdti…`, ledger 224, 5-dic) con `select` y `limit`; **staging** (`hwiatgic…`, ledger 224) solo para M11.
+Corridas: **PROD** (`prod`, ledger 224, 5-dic) con `select` y `limit`; **staging** (`staging`, ledger 224) solo para M11.
 Sin nombres, cédulas, números de factura ni montos reales: conteos y proporciones. Corte FE = 2026-11-01 00:00 CR salvo que se diga otra cosa.
 «Desde el corte» hay 251 comprobantes (241 facturas, 7 notas de crédito, 3 tiquetes).
 

@@ -91,18 +91,18 @@ select count(*), count(*) filter (where created_at >= '2026-12-02 00:00-06') fro
 **Lectura:** la guarda de la 230 pasa en prod y no hay otra fuente. El efecto lateral de §1 (sin tareas no hay asientos
 `compra_inventario`) es **nulo en la práctica**: el último se posteó en agosto.
 
-## 4. Pruebas (local, Postgres 16, base con todas las migraciones de `main` hasta la 224; ROLLBACK)
+## 4. Pruebas (local, Postgres 16, base `HASTA=229` con las migraciones de `main`; ROLLBACK)
 
-`python3 scripts/sql/230_pruebas.py --psql "<base local>"` → **18/18**. Casos: 00–01 control antes de la 230 (el pago con
+`python3 scripts/sql/230_pruebas.py --psql "<base local>"` → **20/20**. Casos: 00–01 control antes de la 230 (el pago con
 foto **sí** crea su tarea; el gasto operativo sí asienta) · 10 pago con foto (pendiente → foto → aprobado) = 0 tareas ·
 11 el pago queda como lo confirmó el cajero · 12 foto enlazada · 13 mercadería que entra aprobada = 0 · 14 editar un pago
 viejo con tarea descartada = 0 · 15 huella de todas las tareas igual antes y después · 20 asiento operativo una sola vez ·
-30–33 trigger intacto, md5, ninguna función inserta, `security definer` + `search_path` · 40–41 vuelta atrás: md5 de la
+30–33 trigger intacto (`tgtype` 21: after insert or update, por fila), md5, ninguna función inserta, `security definer` + `search_path` · 40–41 vuelta atrás: md5 de la
 042 y el pago con foto vuelve a crear tarea · 42 la guarda frena con otra fuente · 43 la 230 corre sobre la 042
-restaurada · 44 la 230 dos veces se para.
+restaurada · 44 la 230 dos veces se para · 45 la guarda frena con el trigger apagado · 46 la vuelta atrás frena si la función no es la de la 230.
 
 Mutaciones (`--mutar todas`): `rama_b_vuelve` (la fuente vuelve) → caen 10, 13, 14, 15, 31, 32 · `sin_rama_a` → 20, 31 ·
-`guarda_sin_otras` → 42 · `guarda_sin_md5` → 44. **4/4 muerden.**
+`guarda_sin_otras` → 42 · `guarda_sin_md5` → 44 · `trigger_evento` (la 230 deja el trigger solo en insert) → 30 · `guarda_sin_trigger` → 45 · `rollback_sin_guarda` → 46. **7/7 muerden.**
 
 Prueba estática del gate (`supabase/revisionApagada230.test.ts`): la última definición de `unif_on_cash_movement` no
 inserta y mantiene el asiento; ninguna migración ≥ 230 inserta; ni el cliente ni una Edge insertan; el «Resultado» no
@@ -136,15 +136,15 @@ mismo contenido. Las tareas que no nacieron mientras la 230 estuvo aplicada no s
 ## 8. Prompt para la sesión de CC del dueño (staging; Management API, ref fijo)
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/pr9-apagar-revision, cabeza <SHA del PR>.
-Objetivo: batería (18 casos) y 4 mutaciones de la mig 230 en STAGING, sin dejar nada: cada corrida termina en un ERROR a
+Objetivo: batería (20 casos) y 7 mutaciones de la mig 230 en STAGING, sin dejar nada: cada corrida termina en un ERROR a
 propósito con el resultado en JSON (la transacción nunca llega a commit). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura:
    select max(version) from supabase_migrations.schema_migrations;                          → 224 o más (sin la 230)
    select md5(regexp_replace(prosrc,'\s','','g')) from pg_proc where oid='public.unif_on_cash_movement()'::regprocedure;  → aa5c998da6148355c6a5b2db66fe1711
    select count(*) from public.inventory_review_task;                                       → anotá el número (N0)
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres):
-   python3 scripts/sql/230_pruebas.py --staging                 → {"pasa": true, "casos": 18, "fallan": []}
-   python3 scripts/sql/230_pruebas.py --staging --mutar todas   → 4 líneas «MUERDE», ninguna «NO MUERDE»
+   python3 scripts/sql/230_pruebas.py --staging                 → {"pasa": true, "casos": 20, "fallan": []}
+   python3 scripts/sql/230_pruebas.py --staging --mutar todas   → 7 líneas «MUERDE», ninguna «NO MUERDE»
 2. Repetí el 0 (md5 igual, tareas = N0) y:
    select count(*) from auth.users where id::text like '00000000-0000-4000-8230-%';         → 0
 Guardrails: no apliques la 230 en staging ni toques prod. Si algo pide confirmar un drop/delete/truncate, NO reescribas el SQL
@@ -164,3 +164,4 @@ Entrega: las salidas, hora CR y SHA.
 |---|---|---|
 | 2026-12-05 | Agente constructor | PR en borrador; batería local 18/18, mutaciones 4/4; §3 y §8 pendientes |
 | 2026-12-05 ~05:00 | Sesión coordinadora | §3 en prod (solo SELECT): md5 vivo = guarda, una sola fuente, 860/140/10 tareas, 10 asientos `compra_inventario` (último en agosto) |
+| 2026-12-05 | Agente constructor | Menores del verificador: `tgtype` en el caso 30, casos 45 y 46, mutaciones 7/7 (batería 20/20) |

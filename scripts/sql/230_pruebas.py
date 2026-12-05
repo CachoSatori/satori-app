@@ -11,7 +11,7 @@ Todo termina en ROLLBACK o en un ERROR a propósito: no queda nada.
   python3 scripts/sql/230_pruebas.py --lista                             # mutaciones y casos que tienen que caer
 
 Base: con la 040 y la 042 y SIN la 230. Staging (ref hwiatgic…) o un Postgres 16 local armado con
-`HASTA=224 PGHOST=… PGPORT=… PGUSER=… bash scripts/sql/local_armar_base.sh <base>`. Nunca contra PROD (ref yiczgdti…).
+`HASTA=229 PGHOST=… PGPORT=… PGUSER=… bash scripts/sql/local_armar_base.sh <base>`. Nunca contra PROD (ref yiczgdti…).
 """
 from __future__ import annotations
 import json, os, subprocess, sys, urllib.error, urllib.request
@@ -59,6 +59,22 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'guarda_sin_otras': ([("  if v_otras is not null then\n", "  if false then\n")], {'42'}),
     # la guarda no mira el md5 (correría dos veces o sobre otro cuerpo)
     'guarda_sin_md5': ([("  if v_md5 is distinct from 'aa5c998da6148355c6a5b2db66fe1711' /* 042 */ then\n", "  if false then\n")], {'44'}),
+    # la 230 cambia el evento del trigger (solo después de insert)
+    'trigger_evento': ([("comment on function public.unif_on_cash_movement() is\n",
+                         "drop trigger cash_movements_unif on public.cash_movements;\n"
+                         "create trigger cash_movements_unif after insert on public.cash_movements\n"
+                         "  for each row execute function public.unif_on_cash_movement();\n"
+                         "comment on function public.unif_on_cash_movement() is\n")], {'30'}),
+    # la guarda no mira el trigger
+    'guarda_sin_trigger': ([("  if not exists (select 1 from pg_trigger t\n", "  if false and not exists (select 1 from pg_trigger t\n")], {'45'}),
+    # la vuelta atrás sin su guarda (correría sobre cualquier cuerpo)
+    'rollback_sin_guarda': ([], {'46'}),
+}
+
+# mutaciones que rompen la VUELTA ATRÁS (no la migración)
+MUT_ROLLBACK: dict[str, list[tuple[str, str]]] = {
+    'rollback_sin_guarda': [("       where p.oid = 'public.unif_on_cash_movement()'::regprocedure) is distinct from 'ec591690dede949e3dbbafff1d70c3be' /* 230 */ then\n",
+                             "       where p.oid = 'public.unif_on_cash_movement()'::regprocedure) is distinct from 'ec591690dede949e3dbbafff1d70c3be' and false then\n")],
 }
 
 
@@ -71,13 +87,22 @@ def migracion(mutar: str | None) -> str:
     return t
 
 
+def rollback(mutar: str | None) -> str:
+    t = ROLLBACK.read_text()
+    for x, y in MUT_ROLLBACK.get(mutar or '', []):
+        assert t.count(x) == 1, f'mutación {mutar}: el texto no aparece una sola vez en la vuelta atrás'
+        t = t.replace(x, y)
+    return t
+
+
 def armar(mutar: str | None = None) -> str:
     b = BATERIA.read_text()
     m = migracion(mutar)
-    for tag in ('$rb$', '$mg$', '$mg2$', '$mg3$'):
-        assert tag not in m and tag not in ROLLBACK.read_text(), f'{tag} choca con el texto'
+    rb = rollback(mutar)
+    for tag in ('$rb$', '$rb2$', '$mg$', '$mg2$', '$mg3$', '$mg4$'):
+        assert tag not in m and tag not in rb, f'{tag} choca con el texto'
     b = b.replace('-- @@230@@', m)
-    b = b.replace('-- @@rollback@@', ROLLBACK.read_text())
+    b = b.replace('-- @@rollback@@', rb)
     b = b.replace('-- @@230texto@@', m)
     return b
 
@@ -87,7 +112,7 @@ def para_staging(sql: str) -> str:
     cola = sql[sql.index('-- @@cola@@'):]
     return sql.replace(cola, """do $fin230$ begin
   raise exception 'RESULTADO230 %', (select json_build_object(
-    'pasa', bool_and(ok) and count(*) = 18, 'casos', count(*),
+    'pasa', bool_and(ok) and count(*) = 20, 'casos', count(*),
     'fallan', coalesce(json_agg(json_build_object('caso', caso, 'detalle', detalle)) filter (where not ok), '[]'))
     from _r230);
 end $fin230$;

@@ -1,7 +1,7 @@
 -- 230_pruebas · apagar «Revisión» en la fuente (mig 230, SPEC-flujo-compras-stock PR 9).
 -- Transacción que termina en ROLLBACK: no deja nada. Local ficticio 'prueba-230', «Proveedor de prueba 230», usuarios,
 -- cuentas y montos inventados. Necesita una base CON la 040 y la 042 y SIN la 230: staging o un Postgres 16 local armado
--- con `HASTA=224 bash scripts/sql/local_armar_base.sh <base>`. Se arma y se corre con scripts/sql/230_pruebas.py.
+-- con `HASTA=229 bash scripts/sql/local_armar_base.sh <base>`. Se arma y se corre con scripts/sql/230_pruebas.py.
 -- Nunca contra PROD.
 -- MARCADORES (los llena el .py): la migración (rota a propósito con --mutar) · la migración y la vuelta atrás como texto.
 -- Escenario: el cajero de prueba confirma un pago a proveedor con foto (insert pendiente → foto enlazada → aprobado),
@@ -145,8 +145,9 @@ $c20$;
 do $c30$
 begin
   perform pg_temp.ok('30', exists (select 1 from pg_trigger t where t.tgrelid = 'public.cash_movements'::regclass
-      and t.tgname = 'cash_movements_unif' and t.tgfoid = 'public.unif_on_cash_movement()'::regprocedure and t.tgenabled = 'O'),
-    'trigger cash_movements_unif intacto');
+      and t.tgname = 'cash_movements_unif' and t.tgfoid = 'public.unif_on_cash_movement()'::regprocedure and t.tgenabled = 'O'
+      and t.tgtype = 21 /* after insert or update, por fila */),
+    'trigger cash_movements_unif intacto (after insert or update, por fila)');
   perform pg_temp.ok('31', pg_temp.md5_fn() = 'ec591690dede949e3dbbafff1d70c3be', 'md5 del cuerpo de la 230: ' || pg_temp.md5_fn());
   perform pg_temp.ok('32', not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname not in ('pg_catalog', 'information_schema')
@@ -180,6 +181,26 @@ $mg$;
         case when sqlerrm = 'corrio230' then 'la 230 corrió con otra fuente presente' else sqlerrm end);
     end;
     execute 'drop function public._prueba230_otra()';
+    -- 45 · la guarda frena si el trigger no está vivo (deshabilitado): se corre la 230 con el trigger apagado
+    execute 'alter table public.cash_movements disable trigger cash_movements_unif';
+    begin
+      execute $mg4$-- @@230texto@@
+$mg4$;
+      raise exception 'corrio230';
+    exception when others then
+      perform pg_temp.ok('45', sqlerrm like '230: el trigger cash_movements_unif no está%',
+        case when sqlerrm = 'corrio230' then 'la 230 corrió con el trigger apagado' else sqlerrm end);
+    end;
+    execute 'alter table public.cash_movements enable trigger cash_movements_unif';
+    -- 46 · la vuelta atrás frena si la función no es la de la 230 (acá es la 042 restaurada)
+    begin
+      execute $rb2$-- @@rollback@@
+$rb2$;
+      raise exception 'corrio230';
+    exception when others then
+      perform pg_temp.ok('46', sqlerrm like '230_rollback: unif_on_cash_movement no es la de la 230%',
+        case when sqlerrm = 'corrio230' then 'la vuelta atrás corrió sobre otra función' else sqlerrm end);
+    end;
     -- 43 · la 230 corre limpia sobre la 042 restaurada (es la que se aplica en prod)
     execute $mg2$-- @@230texto@@
 $mg2$;
@@ -211,6 +232,6 @@ $c44$;
 
 -- @@cola@@
 select caso, ok, detalle from _r230 order by n;
-select 'RESULTADO ' || case when bool_and(ok) and count(*) = 18 then 'PASA' else 'FALLA' end
+select 'RESULTADO ' || case when bool_and(ok) and count(*) = 20 then 'PASA' else 'FALLA' end
        || ' casos=' || count(*) || ' fallan=' || coalesce(string_agg(caso, ',' order by n) filter (where not ok), '-') from _r230;
 rollback;

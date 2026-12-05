@@ -1048,3 +1048,11 @@ riesgo sin ganancia funcional). Dos grupos:
 1. **Humo de #434:** la próxima FE entra bien y un `MensajeReceptor` no crea comprobante (solo lectura).
 
 50. **Ya estaban:** descuento por línea desde el PoS (B, a futuro) · factura personal o del negocio según recepción · equipo como activo · cuenta de decoración · «40X1» · origen de los factores del 2-dic · poda de ESTADO · «Checks protegidos» · correos solo PDF · #434 (falta ver un `MensajeReceptor`).
+
+## Backlog absorbido por la spec de compras y stock, 5-dic (P0: ítems 2, 17, 29, 31, 41, 49; movidos tal cual)
+2. **🖊️ Próxima migración de compras:** cruce fotos viejas ↔ FE históricas · proveedores de servicio sin recepción física · guarda de unidad en la base · D4 en esquema · RLS de las FE reclasificadas (spec #405).
+17. Compras F4.
+29. **🖊️ Costo real** de la compra (impuestos y `OtrosCargos`).
+31. **🖊️ Tope de costo en la base** (AUD-262: hoy vive solo en la pantalla).
+41. **Impuestos por código en `fe_lineas`** (C1; mide 287).
+49. **Spec de recepción física (G-022):** D-G21-2/4 diferidas; marcar «No emite FE» recién con 312 y 318 cerrados.

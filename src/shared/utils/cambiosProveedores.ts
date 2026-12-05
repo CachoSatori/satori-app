@@ -50,6 +50,22 @@ export function guardarVisto(usuario: string, en: string): void {
 }
 
 /**
+ * Hasta dónde marca «Visto» (Grok 325). Sin más cambios afuera: el más nuevo mostrado. Con más (`hayMas`): el más nuevo
+ * mostrado que sea ANTERIOR al primero que quedó afuera (`siguienteEn`), así un empate de instante en el borde no esconde
+ * el que no se vio. null = no hay nada que marcar (no debería pasar: 50 cambios en el mismo instante).
+ */
+export function vistoHastaAlMarcar(mostrados: Pick<FilaBitacoraProveedor, 'en'>[], hayMas: boolean, siguienteEn: string | null): string | null {
+  const tope = hayMas && siguienteEn ? new Date(siguienteEn).getTime() : Infinity
+  let mejor: string | null = null
+  let mejorMs = -Infinity
+  for (const f of mostrados) {
+    const t = new Date(f.en).getTime()
+    if (!isNaN(t) && t < tope && t > mejorMs) { mejor = f.en; mejorMs = t }
+  }
+  return hayMas && !siguienteEn ? null : mejor
+}
+
+/**
  * Las filas que avisan: `name` o `aliases`, hechas por un rol que no es owner ni sistema, dentro de los últimos 7 días
  * (contados desde `ahora`) y más nuevas que la marca «Visto». De la más nueva a la más vieja; si empatan, por `id` (R06).
  */

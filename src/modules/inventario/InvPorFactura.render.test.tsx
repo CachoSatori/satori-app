@@ -235,6 +235,21 @@ describe('InvPorFactura', () => {
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ cabys: '2222222222222' }), 'producto', 'pA', 1000, null))
   })
 
+  it('Grok 326 · «Asociar igual» no quedó anotado: lo dice, y la asociación igual quedó', async () => {
+    api.registrarAsociarIgual.mockImplementationOnce(async () => ({ registrado: false, fallo: true }) as never)
+    const r1 = renglon(1, { detalle: 'COSTILLA DE CERDO', codigo: null, cabys: '2222222222222', llave: 'd|2222222222222|costilla de cerdo|kg',
+                            grupo: claveGrupo('local-a', PROV, 'd|2222222222222|costilla de cerdo|kg') })
+    H.datos = { ...(H.datos as object), facturas: [factura({ id: 'f9', renglones: [r1] })],
+      reglas: [{ location_id: 'local-a', proveedor: '999000000002', llave: 'x', codigo_comercial: null, cabys: '2222222222222', unidad: 'kg', producto_id: 'pA', factor: 1000 }] }
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Es ese'))
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('No se pudo anotar que se asoció igual (la asociación sí quedó).'))
+    expect(screen.getByRole('status').textContent).toContain('Listo: 1 asociada(s).')
+  })
+
   it('ronda 2 · se creó el producto y falló la asociación: relee el catálogo (para que el reintento no choque)', async () => {
     api.resolverLinea.mockImplementationOnce(async () => ({ ok: false, error: 'No se pudo guardar la asociación.' }) as never)
     ;(H.datos as { facturas: Factura[] }).facturas = [factura({ id: 'f7', renglones: [renglon(4, { detalle: 'Producto cuatro' })] })]

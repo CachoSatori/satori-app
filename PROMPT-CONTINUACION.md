@@ -59,9 +59,9 @@
 47. **Historial de cambios de proveedores** (si el dueño lo pide).
 48. **Caso «caja de 500 sobres»** con base `ud` (se resuelve con base ml/g o factor en la regla).
 49. **Spec de recepción física (G-022):** D-G21-2/4 diferidas; marcar «No emite FE» recién con 312 y 318 cerrados.
-51. **Menores de la 224 (verificador, 4-dic):** (1) un caso por API que cruza con el deshacer de la 217 deja una regla vigente en un artículo inactivo: frenar origen inactivo sin reglas · (2) posible deadlock entre la 217 y la 224 por el orden de los candados · (3) prueba que muerda «el manager no ve la vista previa».
-52. **Grok 325:** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
-53. **Grok 326:** «Asociar igual»: verificar la asociación y su idempotencia.
+51. **Menores de la 224 (verificador, 4-dic) — mig 228, PR en borrador ([PASE-228](docs/pases/PASE-228-menores-224-aviso-asociar.md)):** (1) un caso por API que cruza con el deshacer de la 217 deja una regla vigente en un artículo inactivo: frenar origen inactivo sin reglas · (2) posible deadlock entre la 217 y la 224 por el orden de los candados · (3) prueba que muerda «el manager no ve la vista previa».
+52. **Grok 325 (mig 228):** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
+53. **Grok 326 (mig 228):** «Asociar igual»: verificar la asociación y su idempotencia.
 
 **Para el contador** (se suman a sus 7 preguntas): D-B3 (ajuste de precio y ND 02 al costo; NC/ND 09/10 a otros ingresos) y 287 (impuestos que no son IVA en el costo).
 

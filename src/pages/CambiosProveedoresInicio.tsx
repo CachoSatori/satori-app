@@ -1,13 +1,14 @@
 // Hallazgo 297: «Cambios en proveedores» en el Inicio del owner y del contador.
 // Cambios de nombre y alias hechos por otro rol (cajero, encargado) en los últimos 7 días: quién, cuándo, de → a.
-// «Visto» la saca hasta que haya un cambio más nuevo. La marca vale en todos los aparatos del usuario (mig 220,
+// «Visto» la saca hasta que haya un cambio más nuevo. Con más de 50 (Grok 325) se muestran los más viejos sin ver y «Visto»
+// trae los siguientes: ninguno queda escondido. La marca vale en todos los aparatos del usuario (mig 220,
 // decisión del dueño del 3-dic) y queda también una copia en este navegador: si la base no responde, se usa esa.
 // Sin cambios, no se muestra nada. Si la lectura de la bitácora falla, lo dice («sin comprobar»): nunca se calla.
 // HomePage la monta con `key={usuario}`: si cambia el usuario en la misma pestaña, se relee todo de cero.
 import { useEffect, useState } from 'react'
 import { leerCambiosProveedores, leerVistoRemoto, marcarVistoRemoto, type CambiosProveedores } from '../shared/api/cambiosProveedores'
-import { cambiosParaAvisar, guardarVisto, leerVisto, MAX_CAMBIOS_AVISO, textoCambio, veCambiosProveedores, vistoMasNuevo }
-  from '../shared/utils/cambiosProveedores'
+import { cambiosParaAvisar, guardarVisto, leerVisto, MAX_CAMBIOS_AVISO, textoCambio, veCambiosProveedores, vistoHastaAlMarcar,
+  vistoMasNuevo } from '../shared/utils/cambiosProveedores'
 import { ROLE_LABELS } from '../shared/constants'
 import { fmtDate, dateCR, horaCR } from '../shared/utils'
 
@@ -54,11 +55,17 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
   const cuantos = datos.hayMas ? `${MAX_CAMBIOS_AVISO}+ cambios` : `${cambios.length} ${cambios.length === 1 ? 'cambio' : 'cambios'}`
 
   const marcarVisto = () => {
-    const masNuevo = cambios[0].en   // vienen de la más nueva a la más vieja
-    guardarVisto(usuario, masNuevo)
-    setVisto(masNuevo)
+    // Grok 325: con más de 50 se muestran los más viejos sin ver y «Visto» marca solo hasta ahí; después se releen los
+    // siguientes (sin esconder ninguno). Sin más, marca hasta el más nuevo y la tarjeta se va.
+    const hasta = vistoHastaAlMarcar(cambios, datos.hayMas, datos.siguienteEn)
+    if (!hasta) return
+    guardarVisto(usuario, hasta)
+    setVisto(hasta)
     // En la base, para los otros aparatos. Si falla, este aparato ya la sacó (copia local); en otro puede volver a salir.
-    marcarVistoRemoto(masNuevo).catch(() => {})
+    marcarVistoRemoto(hasta).catch(() => {})
+    if (datos.hayMas) {
+      leerCambiosProveedores(hasta).then(setDatos).catch(() => setDatos('fallo'))
+    }
   }
 
   return (
@@ -90,7 +97,7 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
       {datos.hayMas && (
         <button type="button" className="inicio-pendiente" onClick={() => onIr(RUTA_CAJA_PROVEEDORES)}>
           <span className="inicio-pendiente-texto">
-            Se muestran los {MAX_CAMBIOS_AVISO} más nuevos · ver todos en Caja → Proveedores
+            Se muestran los {MAX_CAMBIOS_AVISO} más viejos sin ver · «Visto» trae los siguientes · ver todos en Caja → Proveedores
           </span>
           <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
         </button>

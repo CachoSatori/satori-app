@@ -118,26 +118,42 @@ export function confirmarFoto(f: FotoAConfirmar, destino: 'producto' | 'cuenta',
  * Contenido por unidad, pieza 2 (D10): «Asociar igual» deja una fila en la bitácora de la migración que la crea (222;
  * la spec la llamaba 219) con `inv_asociar_igual_registrar`. Mientras no esté aplicada la función no existe: se detecta
  * por el error (PGRST202 / 42883) y no se vuelve a llamar por `REPROBAR_ASOCIAR_IGUAL_MS` (o hasta
- * `reintentarAsociarIgual()`, que la pantalla llama al recargar sus datos). Cualquier otro error (42501, 22023, red) va
- * al diagnóstico de la consola y tampoco frena. NUNCA frena la asociación: devuelve si dejó fila.
+ * `reintentarAsociarIgual()`, que la pantalla llama al recargar sus datos).
+ * Grok 326 (mig 228): la base verifica que la línea esté asociada a ese artículo y es idempotente (misma línea, artículo
+ * y aviso → «ya_estaba»), así que un error pasajero (red, 40001, 5xx) se reintenta UNA vez, corto. 42501 y 22023 no se
+ * reintentan (no cambian). Si al final no quedó, devuelve `fallo: true` para que la pantalla lo diga; NUNCA frena la
+ * asociación, que ya entró.
  */
 /** No está en la 208 (la crea una migración con firma, todavía no escrita): por constante, fuera del contrato de la 208. */
 export const FN_ASOCIAR_IGUAL = 'inv_asociar_igual_registrar'
 export const REPROBAR_ASOCIAR_IGUAL_MS = 10 * 60 * 1000
+/** Espera antes del único reintento. */
+export const REINTENTO_ASOCIAR_IGUAL_MS = 600
+const ASOCIAR_IGUAL_DEFINITIVOS = ['42501', '22023']
 let asociarIgualNoExisteHasta = 0
 export async function registrarAsociarIgual(linea: string, producto: string, aviso: 'otro_contenido' | 'nombre' | 'ambos',
-                                            ahora: () => number = Date.now): Promise<{ registrado: boolean }> {
-  if (ahora() < asociarIgualNoExisteHasta) return { registrado: false }
-  try {
-    const { error } = await sb.rpc(FN_ASOCIAR_IGUAL, { p_linea: linea, p_producto: producto, p_aviso: aviso })
-    if (!error) return { registrado: true }
-    if (error.code === 'PGRST202' || error.code === '42883') asociarIgualNoExisteHasta = ahora() + REPROBAR_ASOCIAR_IGUAL_MS
-    else console.warn(`[compras-diag] «Asociar igual» no quedó anotado (${error.code ?? 'sin código'})`)
-    return { registrado: false }
-  } catch {
-    console.warn('[compras-diag] «Asociar igual» no quedó anotado (red)')
-    return { registrado: false }
+                                            ahora: () => number = Date.now,
+                                            esperar: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms)),
+): Promise<{ registrado: boolean; fallo: boolean }> {
+  if (ahora() < asociarIgualNoExisteHasta) return { registrado: false, fallo: false }
+  let motivo = ''
+  for (let intento = 0; intento < 2; intento++) {
+    if (intento > 0) await esperar(REINTENTO_ASOCIAR_IGUAL_MS)
+    try {
+      const { error } = await sb.rpc(FN_ASOCIAR_IGUAL, { p_linea: linea, p_producto: producto, p_aviso: aviso })
+      if (!error) return { registrado: true, fallo: false }
+      if (error.code === 'PGRST202' || error.code === '42883') {
+        asociarIgualNoExisteHasta = ahora() + REPROBAR_ASOCIAR_IGUAL_MS
+        return { registrado: false, fallo: false }
+      }
+      motivo = error.code || 'sin código'
+      if (ASOCIAR_IGUAL_DEFINITIVOS.includes(error.code)) break
+    } catch {
+      motivo = 'red'
+    }
   }
+  console.warn(`[compras-diag] «Asociar igual» no quedó anotado (${motivo})`)
+  return { registrado: false, fallo: true }
 }
 /** Vuelve a probar si la función existe (al recargar los datos de la pantalla). */
 export const reintentarAsociarIgual = () => { asociarIgualNoExisteHasta = 0 }

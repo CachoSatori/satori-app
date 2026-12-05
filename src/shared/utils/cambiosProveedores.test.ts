@@ -1,6 +1,6 @@
 // Hallazgo 297: qué cambios de proveedores avisan en el Inicio y cómo se dicen (datos ficticios).
 import { describe, it, expect } from 'vitest'
-import { cambiosParaAvisar, textoCambio, veCambiosProveedores, vistoMasNuevo, type FilaBitacoraProveedor } from './cambiosProveedores'
+import { cambiosParaAvisar, textoCambio, veCambiosProveedores, vistoHastaAlMarcar, vistoMasNuevo, type FilaBitacoraProveedor } from './cambiosProveedores'
 
 const ahora = new Date('2026-11-17T21:00:00Z')
 let sig = 1
@@ -55,5 +55,27 @@ describe('veCambiosProveedores', () => {
   it('solo owner y contador (los que leen la bitácora)', () => {
     expect(['owner', 'contador', 'manager', 'cajero', 'salonero', ''].map(veCambiosProveedores))
       .toEqual([true, true, false, false, false, false])
+  })
+})
+
+// Grok 325: con más de 50, «Visto» no puede esconder los que no se mostraron
+describe('vistoHastaAlMarcar', () => {
+  const en = (m: number) => new Date(Date.UTC(2026, 10, 17, 15, m)).toISOString()
+  it('sin más: el más nuevo mostrado (lleguen en el orden que lleguen)', () => {
+    expect(vistoHastaAlMarcar([{ en: en(3) }, { en: en(9) }, { en: en(1) }], false, null)).toBe(en(9))
+  })
+  it('con más: el más nuevo mostrado ANTERIOR al primero que quedó afuera (con un cambio así, el siguiente vuelve a salir)', () => {
+    const mostrados = Array.from({ length: 50 }, (_, i) => ({ en: en(i) }))
+    const hasta = vistoHastaAlMarcar(mostrados, true, en(50))
+    expect(hasta).toBe(en(49))
+    // lo que relee el Inicio después: estrictamente más nuevo que «visto» → el que quedó afuera aparece
+    expect(new Date(en(50)).getTime()).toBeGreaterThan(new Date(hasta as string).getTime())
+  })
+  it('con más y empate en el borde: no marca el instante del que quedó afuera', () => {
+    const mostrados = [...Array.from({ length: 48 }, (_, i) => ({ en: en(i) })), { en: en(48) }, { en: en(48) }]
+    expect(vistoHastaAlMarcar(mostrados, true, en(48))).toBe(en(47))
+  })
+  it('con más y todo en el mismo instante que el siguiente: no marca nada', () => {
+    expect(vistoHastaAlMarcar([{ en: en(5) }, { en: en(5) }], true, en(5))).toBeNull()
   })
 })

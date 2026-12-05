@@ -788,6 +788,12 @@
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
+    },
+    "228": {
+      "nombre": "inv_menores_224_aviso_asociar",
+      "bloque": "operacion2",
+      "rama": "claude/menores-224-325-326",
+      "destino": "Cola #51–53 (5-dic): menores de la 224 (inactivo sin reglas no se pasa; orden de candados inv-regla → inv-sync → filas; prueba de la vista del manager), Grok 325 (aviso_marcar_visto acotado a now()) y Grok 326 (Asociar igual verificado e idempotente). 225 (#457) y 226 (#459, era 223) en PRs abiertos; la 227 queda para el ítem 42 (otro PR): por eso 228. PR en borrador, SIN FIRMA."
     }
   }
 }

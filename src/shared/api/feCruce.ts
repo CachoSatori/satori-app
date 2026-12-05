@@ -120,6 +120,8 @@ export function getSaldosAFavor(local: string | null = null): Promise<Resultado<
 export type OrigenSaldo = 'nc_posterior' | 'dif_pago'
 export type EstadoDetectado = 'por_abrir' | 'falta_decidir' | 'sin_proveedor' | 'en_dolares' | 'otro_local' | 'pago_compartido'
 export type MotivoCierre = 'descontado' | 'devolvio' | 'revertir'
+/** Ronda 3 (345): el pago de la factura se borró o cambió después de abrir el saldo; no se aplica hasta confirmarlo. */
+export type MotivoRevisar = 'pago_borrado' | 'pago_cambio'
 export interface SaldoDetectado {
   factura_id: string
   nota_id: string
@@ -150,12 +152,15 @@ export interface SaldoEnCaja {
   factura_clave_fin: string | null
   cerrado_motivo: MotivoCierre | null
   cerrado_nota: string | null
+  /** ronda 3 (345): «a revisar» (no se aplica en Caja hasta que owner o contador lo confirme) */
+  revisar_motivo: MotivoRevisar | null
 }
 export interface RegistroSaldos { detectados: SaldoDetectado[]; en_caja: SaldoEnCaja[] }
 const num = (v: unknown): number | null => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) ? n : null }
 const ORIGENES: readonly string[] = ['nc_posterior', 'dif_pago']
 const ESTADOS: readonly string[] = ['por_abrir', 'falta_decidir', 'sin_proveedor', 'en_dolares', 'otro_local', 'pago_compartido']
 const CIERRES: readonly string[] = ['descontado', 'devolvio', 'revertir']
+const REVISAR: readonly string[] = ['pago_borrado', 'pago_cambio']
 /** Lector del JSON de fe_saldos_registro: lo que no viene o no se entiende se descarta (nunca se inventa un monto). */
 export function leerRegistro(raw: unknown): RegistroSaldos {
   const r = resultadoDe(raw)
@@ -172,11 +177,13 @@ export function leerRegistro(raw: unknown): RegistroSaldos {
     const o = resultadoDe(x)
     const id = t(o.id), monto = num(o.monto), aplicado = num(o.aplicado) ?? 0, saldo = num(o.saldo)
     if (!id || monto === null || saldo === null) return null
-    const origen = t(o.origen), cierre = t(o.cerrado_motivo)
+    const origen = t(o.origen), cierre = t(o.cerrado_motivo), revisar = t(o.revisar_motivo)
     return { id, factura_id: t(o.factura_id), nota_id: t(o.nota_id), location_id: t(o.location_id), proveedor: t(o.proveedor),
              origen: origen && ORIGENES.includes(origen) ? origen as OrigenSaldo : null, monto, aplicado, saldo,
              aplicaciones: num(o.aplicaciones) ?? 0, nota_clave_fin: t(o.nota_clave_fin), factura_clave_fin: t(o.factura_clave_fin),
-             cerrado_motivo: cierre && CIERRES.includes(cierre) ? cierre as MotivoCierre : null, cerrado_nota: t(o.cerrado_nota) }
+             cerrado_motivo: cierre && CIERRES.includes(cierre) ? cierre as MotivoCierre : null, cerrado_nota: t(o.cerrado_nota),
+             // un motivo que no se entiende igual cuenta como «a revisar» (nunca se da por bueno un saldo dudoso)
+             revisar_motivo: revisar ? (REVISAR.includes(revisar) ? revisar as MotivoRevisar : 'pago_cambio') : null }
   }).filter((x): x is SaldoEnCaja => x !== null)
   return { detectados, en_caja }
 }
@@ -194,6 +201,10 @@ export function cerrarSaldo(creditoId: string, motivo: MotivoCierre, texto: stri
 }
 export function reabrirSaldo(creditoId: string, texto: string) {
   return rpc('fe_saldo_reabrir', { p_credito: creditoId, p_texto: texto }, 'No se pudo reabrir el saldo.', resultadoDe)
+}
+/** Ronda 3 (345): el pago de la factura cambió o se borró; owner o contador confirma que el saldo sigue valiendo. */
+export function confirmarSaldo(creditoId: string, texto: string) {
+  return rpc('fe_saldo_confirmar', { p_credito: creditoId, p_texto: texto }, 'No se pudo confirmar el saldo.', resultadoDe)
 }
 
 export interface AvisoNotas { moneda: string; total: number; esperado: number; notas_credito: number; notas_debito: number; anulada: boolean }

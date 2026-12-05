@@ -1,5 +1,5 @@
 -- 225_rollback · vuelta atrás de la mig 225 (registro de saldos a favor de NC electrónicas). UNA transacción.
--- Devuelve fe_nota_decidir al cuerpo de la 212. Saca las funciones, los triggers, la bitácora y las columnas nuevas de
+-- Devuelve fe_nota_decidir y fe_nota_deshacer (ronda 3) al cuerpo de la 212. Saca las funciones, los triggers, la bitácora y las columnas nuevas de
 -- supplier_credits. Lo que se pierde es el vínculo con la nota, el local y el cierre: por eso,
 -- si hay datos, primero se exportan (fuera del repo) y se marca `set satori.rollback_225_exportado = 'si'`:
 --   begin read only;
@@ -112,6 +112,47 @@ $function$;
 revoke all on function public.fe_nota_decidir(uuid, text, uuid, text, text, boolean) from public, anon, authenticated;
 grant execute on function public.fe_nota_decidir(uuid, text, uuid, text, text, boolean) to authenticated;
 
+-- ronda 3 (344): fe_nota_deshacer vuelve al cuerpo de la 212 (sin la guarda del saldo vivo)
+create or replace function public.fe_nota_deshacer(p_nota uuid, p_texto text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_uid uuid := auth.uid();
+  v_rol text := public._fe_rol_compras();
+  v_txt text := nullif(btrim(coalesce(p_texto, '')), '');
+  v_loc text;
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Lo deshace el dueño o el contador' using errcode = '42501';
+  end if;
+  if v_txt is null or length(v_txt) < 3 or length(v_txt) > 500 then
+    raise exception 'Escribí por qué se deshace (de 3 a 500 caracteres)' using errcode = '22023';
+  end if;
+  select d.location_id into v_loc from public.fe_nota_decisiones d where d.comprobante_id = p_nota and d.vigente;
+  if not found then
+    return jsonb_build_object('resultado', 'ya_estaba');
+  end if;
+  if v_loc is not null and not public._fe211_puede_local(v_loc) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('fe-nota:' || p_nota::text, 212));
+  update public.fe_nota_decisiones d set vigente = false, reemplazada_por = v_uid, reemplazada_en = now(), nota_baja = v_txt
+   where d.comprobante_id = p_nota and d.vigente;
+  return jsonb_build_object('resultado', 'deshecho');
+end;
+$function$;
+revoke all on function public.fe_nota_deshacer(uuid, text) from public, anon, authenticated;
+grant execute on function public.fe_nota_deshacer(uuid, text) to authenticated;
+
+drop function public.fe_saldo_confirmar(uuid, text);
+drop trigger trg_caja_pago_fe_revisar on public.cash_movements;
+drop function public._caja_pago_fe_revisar();
+drop trigger trg_credito_fe_una_por_nota on public.supplier_credits;
+drop function public._credito_fe_una_por_nota();
 drop function public.fe_saldo_reabrir(uuid, text);
 drop function public.fe_saldo_cerrar(uuid, text, text);
 drop function public.fe_saldo_abrir(uuid, uuid, text);
@@ -127,7 +168,9 @@ drop function public._fe_saldo_bitacora_inmutable();
 drop index public.supplier_credits_location_idx;
 drop index public.supplier_credits_fe_nota_un;
 drop index public.supplier_credits_fe_dif_un;
+drop index public.supplier_credits_fe_pago_idx;
 alter table public.supplier_credits
+  drop constraint supplier_credits_revisar_chk,
   drop constraint supplier_credits_cerrado_chk,
   drop constraint supplier_credits_fe_chk,
   drop constraint supplier_credits_fe_origen_chk;
@@ -139,6 +182,8 @@ update public.supplier_credits s
        motivo = left(coalesce(s.motivo, '') || ' · (vuelta atrás de la 225: saldo cerrado)', 500)
  where s.fe_nota_id is not null;
 alter table public.supplier_credits
+  drop column revisar_motivo,
+  drop column revisar_en,
   drop column cerrado_nota,
   drop column cerrado_motivo,
   drop column cerrado_por,
@@ -147,6 +192,7 @@ alter table public.supplier_credits
   drop column fe_pago_en,
   drop column fe_pago_movimiento_id,
   drop column fe_origen,
+  drop column fe_notas,
   drop column fe_factura_id,
   drop column fe_nota_id,
   drop column location_id;

@@ -250,6 +250,32 @@ select pg_temp.pago('mZ', 's1', 'prueba-225a', 6000, pg_temp.tt(2)); select pg_t
 insert into public.movement_edits (movement_id, edited_at, before, after, changed) values
  (pg_temp.id('mZ'), pg_temp.tt(4), '{"status":"pendiente"}', '{"status":"aprobado"}', '{}'),
  (pg_temp.id('mZ'), pg_temp.tt(9), '{"status":"aprobado","amount_crc":5900}', '{"status":"aprobado","amount_crc":6000}', '{}');
+-- ── Ronda 3 (auditor: hallazgos 344 y 345) ──
+-- S20 (344) · NC posterior de f20 (800) y OTRA factura pagada del mismo emisor y local (f21): re-unir la nota a f21
+select pg_temp.fe('f20', 20, 1, 'prueba-225a', pg_temp.tt(3), 7000);
+select pg_temp.pago('m20', 's1', 'prueba-225a', 7000, pg_temp.tt(4)); select pg_temp.foto('f20', 'm20', 20, 1, 7000);
+select pg_temp.fe('f21', 21, 1, 'prueba-225a', pg_temp.tt(3), 7000);
+select pg_temp.pago('m21', 's1', 'prueba-225a', 7000, pg_temp.tt(4)); select pg_temp.foto('f21', 'm21', 21, 1, 7000);
+select pg_temp.fe('n20', 120, 1, 'prueba-225a', pg_temp.tt(8), 800, 'nota_credito', pg_temp.clave(20), '02');
+-- S21 (344) · NC posterior (600) que después se quiere marcar descontada o sin efecto con el crédito vivo
+select pg_temp.fe('f22', 22, 1, 'prueba-225a', pg_temp.tt(3), 6000);
+select pg_temp.pago('m22', 's1', 'prueba-225a', 6000, pg_temp.tt(4)); select pg_temp.foto('f22', 'm22', 22, 1, 6000);
+select pg_temp.fe('n21', 121, 1, 'prueba-225a', pg_temp.tt(8), 600, 'nota_credito', pg_temp.clave(22), '02');
+-- S22 (344) · NC que apunta a una factura que no está (se une a mano a f23) y después se quiere deshacer lo decidido
+select pg_temp.fe('f23', 23, 1, 'prueba-225a', pg_temp.tt(3), 5000);
+select pg_temp.pago('m23', 's1', 'prueba-225a', 5000, pg_temp.tt(4)); select pg_temp.foto('f23', 'm23', 23, 1, 5000);
+select pg_temp.fe('n22', 122, 1, 'prueba-225a', pg_temp.tt(8), 400, 'nota_credito', pg_temp.clave(97), '02');
+-- S23–S25 (345) · tres NC posteriores (500, 300, 200) cuyos pagos después vuelven a pendiente, cambian de monto o se borran
+select pg_temp.fe('f24', 24, 1, 'prueba-225a', pg_temp.tt(3), 5000);
+select pg_temp.pago('m24', 's1', 'prueba-225a', 5000, pg_temp.tt(4)); select pg_temp.foto('f24', 'm24', 24, 1, 5000);
+select pg_temp.fe('n24', 124, 1, 'prueba-225a', pg_temp.tt(8), 500, 'nota_credito', pg_temp.clave(24), '02');
+select pg_temp.fe('f25', 25, 1, 'prueba-225a', pg_temp.tt(3), 5000);
+select pg_temp.pago('m25', 's1', 'prueba-225a', 5000, pg_temp.tt(4)); select pg_temp.foto('f25', 'm25', 25, 1, 5000);
+select pg_temp.fe('n25', 125, 1, 'prueba-225a', pg_temp.tt(8), 300, 'nota_credito', pg_temp.clave(25), '02');
+select pg_temp.fe('f26', 26, 1, 'prueba-225a', pg_temp.tt(3), 5000);
+select pg_temp.pago('m26', 's1', 'prueba-225a', 5000, pg_temp.tt(4)); select pg_temp.foto('f26', 'm26', 26, 1, 5000);
+select pg_temp.fe('n26', 126, 1, 'prueba-225a', pg_temp.tt(8), 200, 'nota_credito', pg_temp.clave(26), '02');
+select pg_temp.pago('p20', 's1', 'prueba-225a', 3000, pg_temp.tt(16), 'pendiente');
 
 -- pendientes de Caja del proveedor 1 (locales a y b) para aplicar
 select pg_temp.pago('p1', 's1', 'prueba-225a', 6000, pg_temp.tt(15), 'pendiente');
@@ -341,7 +367,8 @@ insert into _j225 select 'A37', pg_temp.abrir('n2', 'f2', 'se pagó el total sin
 select pg_temp.ok('37 dif_pago con «por qué» (contador) → abierto 1000', (select v from _j225 where k = 'A37') like '%"monto": 1000%abierto%', (select v from _j225 where k = 'A37'));
 select pg_temp.ok('38 pago compartido no se abre', pg_temp.abrir('n10', 'f10a', 'prueba') like 'ERR 22023%varias facturas%', pg_temp.abrir('n10', 'f10a', 'prueba'));
 select pg_temp.ok('39 una nota que no está para abrir (anterior al corte) → 22023', pg_temp.abrir('n5', 'f5') like 'ERR 22023%', pg_temp.abrir('n5', 'f5'));
-select pg_temp.ok('39b nota de una factura de otro par → 22023 (no confía en la pantalla)', pg_temp.abrir('n1', 'f2') like 'ERR 22023%', pg_temp.abrir('n1', 'f2'));
+-- (ronda 3: con una nota SIN crédito; la de n1 ya frena antes por la guarda de una nota, un crédito)
+select pg_temp.ok('39b nota de una factura de otro par → 22023 (no confía en la pantalla)', pg_temp.abrir('n6b', 'f2') like 'ERR 22023%', pg_temp.abrir('n6b', 'f2'));
 select pg_temp.ok('39c abrir y leer no tocan Caja, pagos agrupados ni decisiones de notas',
        (select md5(coalesce(string_agg(m.id || '|' || m.status || '|' || m.amount_crc, ',' order by m.id), '')) from public.cash_movements m) = (select caja from _antes225)
        and (select md5(coalesce(string_agg(g::text, '|' order by g.id), '')) from public.fe_pago_grupos g) = (select pg from _antes225)
@@ -368,7 +395,13 @@ select pg_temp.ok('44 crédito viejo sin local se aplica igual (nada cambia para
 
 -- V2 (I7): se abre la diferencia (1000), después la nota de 400 se marca descontada: NO aparece ni se abre otra de 600
 insert into _j225 select 'AV1', pg_temp.abrir('nXb', 'fX', 'se pagó el total');
-select pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_decidir(%L, ''efecto'', null, null, %L, true)::text', pg_temp.id('nXb'), 'lo descontó'));
+insert into _j225 select 'DV1', pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_decidir(%L, ''efecto'', null, null, %L, true)::text', pg_temp.id('nXb'), 'lo descontó'));
+insert into _j225 select 'DV2', pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_decidir(%L, ''efecto'', null, null, %L, true)::text', pg_temp.id('nXa'), 'lo descontó'));
+-- ronda 3: fe_nota_decidir ya no deja marcarla (19f); para seguir probando la guarda por factura, la decisión se carga
+-- directo (como si viniera de antes): las notas de la factura cambian y nXa sola daría otra diferencia de 600
+update public.fe_nota_decisiones set vigente = false, reemplazada_por = (select owner_id from _c225), reemplazada_en = now() where comprobante_id = pg_temp.id('nXb') and vigente;
+insert into public.fe_nota_decisiones (comprobante_id, location_id, decision, factura_id, efecto, descontado, nota, por, rol)
+select pg_temp.id('nXb'), 'prueba-225a', 'efecto', null, null, true, 'cargada directo (prueba 19a)', owner_id, 'owner' from _c225;
 select pg_temp.reg('RV2');
 insert into _j225 select 'AV2', pg_temp.abrir('nXa', 'fX', 'otra vez');
 select pg_temp.ok('19a V2: una factura no abre una segunda diferencia (no se lista ni se abre; total en Caja 1000)',
@@ -376,10 +409,26 @@ select pg_temp.ok('19a V2: una factura no abre una segunda diferencia (no se lis
        and (select v from _j225 where k = 'AV2') like 'ERR 22023%'
        and (select sum(amount_crc) from public.supplier_credits where fe_factura_id = pg_temp.id('fX') and cerrado_motivo is distinct from 'revertir') = 1000,
        pg_temp.det('RV2', 'nXa') || ' || ' || (select v from _j225 where k = 'AV2'));
+select pg_temp.ok('19f (344) la diferencia guarda TODAS sus notas y ninguna de las dos se marca descontada con el crédito vivo',
+       (select fe_notas from public.supplier_credits where fe_nota_id = pg_temp.id('nXb') and cerrado_motivo is distinct from 'revertir')
+         = (select array_agg(x order by x) from unnest(array[pg_temp.id('nXa'), pg_temp.id('nXb')]) x)
+       and (select v from _j225 where k = 'DV1') like 'ERR 22023%saldo a favor en Caja%'
+       and (select v from _j225 where k = 'DV2') like 'ERR 22023%saldo a favor en Caja%',
+       (select v from _j225 where k = 'DV1') || ' || ' || (select v from _j225 where k = 'DV2'));
+do $c19g$
+begin
+  insert into public.supplier_credits (supplier_id, origin, amount_crc, currency, location_id, fe_nota_id, fe_factura_id, fe_notas, fe_origen)
+  values (pg_temp.id('s1'), 'nota_credito', 600, 'CRC', 'prueba-225a', pg_temp.id('nXa'), pg_temp.id('fX'), array[pg_temp.id('nXa')], 'nc_posterior');
+  perform pg_temp.ok('19g (344) la base no deja otro crédito vivo de una nota que ya está dentro de una diferencia', false, 'entró');
+exception when unique_violation then
+  perform pg_temp.ok('19g (344) la base no deja otro crédito vivo de una nota que ya está dentro de una diferencia', true, null);
+end
+$c19g$;
 do $c19d$
 begin
-  insert into public.supplier_credits (supplier_id, origin, amount_crc, currency, location_id, fe_nota_id, fe_factura_id, fe_origen)
-  values (pg_temp.id('s1'), 'nota_credito', 600, 'CRC', 'prueba-225a', pg_temp.id('nXa'), pg_temp.id('fX'), 'dif_pago');
+  -- (ronda 3: con otra nota sin crédito, para que muerda el índice por factura y no el de la nota)
+  insert into public.supplier_credits (supplier_id, origin, amount_crc, currency, location_id, fe_nota_id, fe_factura_id, fe_notas, fe_origen)
+  values (pg_temp.id('s1'), 'nota_credito', 600, 'CRC', 'prueba-225a', pg_temp.id('n13'), pg_temp.id('fX'), array[pg_temp.id('n13')], 'dif_pago');
   perform pg_temp.ok('19d la base tampoco deja dos diferencias vivas de la misma factura (índice único)', false, 'entró');
 exception when unique_violation then
   perform pg_temp.ok('19d la base tampoco deja dos diferencias vivas de la misma factura (índice único)', true, null);
@@ -467,9 +516,111 @@ insert into _j225 select 'A80c', pg_temp.unir('n11', 'f1');
 select pg_temp.ok('80c mismo emisor y local → se une como siempre', (select v from _j225 where k = 'A80c') like '%"resultado": "ok"%', (select v from _j225 where k = 'A80c'));
 insert into _j225 select 'A80d', pg_temp.unir('n17', 'f17');
 select pg_temp.ok('80d nota y factura SIN cédula no se unen a mano (las dos vacías no son el mismo emisor)', (select v from _j225 where k = 'A80d') like 'ERR 22023%otro emisor%', (select v from _j225 where k = 'A80d'));
+
+-- ── 8b. Hallazgo 344: una nota abre como mucho UN crédito vivo ─────────────────────────────────────────────────────
+create function pg_temp.decidir(nota text, decision text, fact text, efecto text, desc_ boolean default false) returns text language sql as $$
+  select pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_decidir(%L, %L, %L, %L, %L, %L)::text', pg_temp.id(nota), decision,
+                     pg_temp.id(fact), efecto, 'prueba 344', desc_)) $$;
+grant execute on function pg_temp.decidir(text, text, text, text, boolean) to public;
+insert into _j225 select 'B1', pg_temp.abrir('n20', 'f20');
+insert into _j225 select 'B2', pg_temp.decidir('n20', 'unir', 'f21', 'ajuste_precio');
+select pg_temp.reg('RB');
+insert into _j225 select 'B3', pg_temp.abrir('n20', 'f21');
+select pg_temp.ok('100 (344) re-unir una nota con crédito vivo a otra factura pagada → 22023; no aparece ni se abre otro crédito',
+       (select v from _j225 where k = 'B1') like '%abierto%'
+       and (select v from _j225 where k = 'B2') like 'ERR 22023%saldo a favor en Caja%'
+       and pg_temp.det('RB', 'n20') = 'AUSENTE' and (select v from _j225 where k = 'B3') like 'ERR 22023%'
+       and (select count(*) from public.supplier_credits where fe_nota_id = pg_temp.id('n20')) = 1,
+       (select v from _j225 where k = 'B2') || ' || ' || pg_temp.det('RB', 'n20') || ' || ' || (select v from _j225 where k = 'B3'));
+-- aunque la decisión ya estuviera (vieja, cargada antes): ni la lista ni «Pasar a Caja» abren un segundo crédito de la nota
+update public.fe_nota_decisiones set vigente = false, reemplazada_por = (select owner_id from _c225), reemplazada_en = now() where comprobante_id = pg_temp.id('n20') and vigente;
+insert into public.fe_nota_decisiones (comprobante_id, location_id, decision, factura_id, efecto, descontado, nota, por, rol)
+select pg_temp.id('n20'), 'prueba-225a', 'unir', pg_temp.id('f21'), 'ajuste_precio', false, 'decisión vieja', owner_id, 'owner' from _c225;
+select pg_temp.reg('RB2');
+insert into _j225 select 'B4', pg_temp.abrir('n20', 'f21');
+select pg_temp.ok('101 (344) con la nota ya unida a otra factura pagada: no se lista y «Pasar a Caja» frena (una nota, un crédito)',
+       pg_temp.det('RB2', 'n20') = 'AUSENTE' and (select v from _j225 where k = 'B4') like 'ERR 22023%ya tiene un saldo%'
+       and (select count(*) from public.supplier_credits where fe_nota_id = pg_temp.id('n20')) = 1,
+       pg_temp.det('RB2', 'n20') || ' || ' || (select v from _j225 where k = 'B4'));
+do $c102$
+begin
+  insert into public.supplier_credits (supplier_id, origin, amount_crc, currency, location_id, fe_nota_id, fe_factura_id, fe_notas, fe_origen)
+  values (pg_temp.id('s1'), 'nota_credito', 800, 'CRC', 'prueba-225a', pg_temp.id('n20'), pg_temp.id('f21'), array[pg_temp.id('n20')], 'nc_posterior');
+  perform pg_temp.ok('102 (344) la base no deja dos créditos vivos de la misma nota con facturas distintas (índice único)', false, 'entró');
+exception when unique_violation then
+  perform pg_temp.ok('102 (344) la base no deja dos créditos vivos de la misma nota con facturas distintas (índice único)', true, null);
+end
+$c102$;
+insert into _j225 select 'B5', pg_temp.abrir('n21', 'f22');
+insert into _j225 select 'B6', pg_temp.decidir('n21', 'efecto', null, null, true);
+insert into _j225 select 'B7', pg_temp.decidir('n21', 'efecto', null, 'sin_efecto');
+insert into _j225 select 'B8', pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_decidir(%L, ''sin_factura'', null, null, %L, false)::text', pg_temp.id('n21'), 'prueba 344'));
+select pg_temp.ok('103 (344) marcar descontada, sin efecto o «no tenemos la factura» con el crédito vivo → 22023; el crédito sigue',
+       (select v from _j225 where k = 'B5') like '%abierto%'
+       and (select v from _j225 where k = 'B6') like 'ERR 22023%saldo a favor en Caja%' and (select v from _j225 where k = 'B7') like 'ERR 22023%saldo a favor en Caja%'
+       and (select v from _j225 where k = 'B8') like 'ERR 22023%saldo a favor en Caja%' and pg_temp.saldo('n21') = 600
+       and not exists (select 1 from public.fe_nota_decisiones where comprobante_id = pg_temp.id('n21')),
+       (select v from _j225 where k = 'B6') || ' || ' || (select v from _j225 where k = 'B7'));
+select pg_temp.cerrar('n21', 'descontado', 'lo rebajó en la siguiente');
+insert into _j225 select 'B9', pg_temp.decidir('n21', 'efecto', null, null, true);
+select pg_temp.ok('104 (344) un crédito CERRADO (descontado) sigue cuidando la nota: reabrirlo no puede quedar con otra decisión',
+       (select v from _j225 where k = 'B9') like 'ERR 22023%reabrilo y deshacelo%', (select v from _j225 where k = 'B9'));
+insert into _j225 select 'B10', pg_temp.decidir('n22', 'unir', 'f23', 'ajuste_precio');
+insert into _j225 select 'B11', pg_temp.abrir('n22', 'f23');
+insert into _j225 select 'B12', pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_deshacer(%L, %L)::text', pg_temp.id('n22'), 'prueba 344'));
+select pg_temp.ok('105 (344) deshacer lo decidido de una nota con crédito vivo → 22023; la decisión sigue vigente',
+       (select v from _j225 where k = 'B10') like '%"resultado": "ok"%' and (select v from _j225 where k = 'B11') like '%abierto%'
+       and (select v from _j225 where k = 'B12') like 'ERR 22023%saldo a favor en Caja%'
+       and exists (select 1 from public.fe_nota_decisiones where comprobante_id = pg_temp.id('n22') and vigente),
+       (select v from _j225 where k = 'B10') || ' || ' || (select v from _j225 where k = 'B11') || ' || ' || (select v from _j225 where k = 'B12'));
+select pg_temp.cerrar('n22', 'revertir', 'no correspondía');
+insert into _j225 select 'B13', pg_temp.ver(pg_temp.quien('owner'), format('select public.fe_nota_deshacer(%L, %L)::text', pg_temp.id('n22'), 'prueba 344'));
+select pg_temp.ok('106 (344) deshecho el saldo, la nota se puede deshacer como siempre', (select v from _j225 where k = 'B13') like '%deshecho%',
+       (select v from _j225 where k = 'B13'));
+
+-- ── 8c. Hallazgo 345: el pago enlazado se borra o cambia → el crédito queda «a revisar» ─────────────────────────────
+select pg_temp.abrir('n24', 'f24'); select pg_temp.abrir('n25', 'f25'); select pg_temp.abrir('n26', 'f26');
+update public.cash_movements set description = 'Prueba 225 m24 (otra descripción)' where id = pg_temp.id('m24');
+select pg_temp.ok('110 (345) cambiar algo que no es plata (descripción) no deja el crédito a revisar',
+       (select revisar_en is null from public.supplier_credits where id = pg_temp.cred('n24')), null);
+update public.cash_movements set status = 'pendiente' where id = pg_temp.id('m24');
+insert into _j225 select 'C1', pg_temp.aplicar('n24', 'p20', 100);
+select pg_temp.ok('111 (345) el pago vuelve a pendiente → crédito «a revisar» (pago_cambio) y apply_supplier_credit lo rechaza',
+       (select revisar_motivo from public.supplier_credits where id = pg_temp.cred('n24')) = 'pago_cambio'
+       and (select v from _j225 where k = 'C1') like 'ERR 22023%a revisar%' and pg_temp.saldo('n24') = 500,
+       (select v from _j225 where k = 'C1'));
+update public.cash_movements set amount_crc = 4800 where id = pg_temp.id('m25');
+insert into _j225 select 'C2', pg_temp.aplicar('n25', 'p20', 100);
+select pg_temp.ok('112 (345) el pago cambia de monto → «a revisar» y no se aplica',
+       (select revisar_motivo from public.supplier_credits where id = pg_temp.cred('n25')) = 'pago_cambio'
+       and (select v from _j225 where k = 'C2') like 'ERR 22023%a revisar%', (select v from _j225 where k = 'C2'));
+insert into _j225 select 'C3', pg_temp.ver(pg_temp.quien('owner'), format('select public.delete_movement_cascade(%L, %L)::text', pg_temp.id('m26'), 'prueba 345'));
+insert into _j225 select 'C4', pg_temp.aplicar('n26', 'p20', 100);
+select pg_temp.ok('113 (345) el pago se borra → fe_pago_movimiento_id vacío, «a revisar» (pago_borrado) y no se aplica',
+       (select v from _j225 where k = 'C3') not like 'ERR%'
+       and (select fe_pago_movimiento_id is null and revisar_motivo = 'pago_borrado' from public.supplier_credits where id = pg_temp.cred('n26'))
+       and (select v from _j225 where k = 'C4') like 'ERR 22023%a revisar%',
+       (select v from _j225 where k = 'C3') || ' || ' || (select v from _j225 where k = 'C4'));
+select pg_temp.ok('114 (345) la lectura del cruce dice «a revisar» con su motivo',
+       pg_temp.reg('RC') like '{%' and pg_temp.caja('RC', 'n26') ->> 'revisar_motivo' = 'pago_borrado'
+       and pg_temp.caja('RC', 'n24') ->> 'revisar_motivo' = 'pago_cambio' and pg_temp.caja('RC', 'n1') ->> 'revisar_motivo' is null, null);
+insert into _j225 select 'C5', pg_temp.ver(pg_temp.quien('manager'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n24'), 'sigue valiendo'));
+insert into _j225 select 'C6', pg_temp.ver(pg_temp.quien('contador'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n24'), 'x'));
+insert into _j225 select 'C7', pg_temp.ver(pg_temp.quien('contador'), format('select public.fe_saldo_confirmar(%L, %L)::text', pg_temp.cred('n24'), 'el pago se re-aprueba igual'));
+insert into _j225 select 'C8', pg_temp.aplicar('n24', 'p20', 100);
+select pg_temp.ok('115 (345) confirmar: manager 42501, sin por qué 22023; el contador confirma (bitácora) y recién ahí se aplica',
+       (select v from _j225 where k = 'C5') like 'ERR 42501%' and (select v from _j225 where k = 'C6') like 'ERR 22023%'
+       and (select v from _j225 where k = 'C7') like '%confirmado%' and (select v from _j225 where k = 'C8') not like 'ERR%'
+       and pg_temp.saldo('n24') = 400
+       and exists (select 1 from public.fe_saldo_bitacora b where b.credito_id = pg_temp.cred('n24') and b.accion = 'confirmar'
+                   and b.motivo = 'pago_cambio' and b.rol = 'contador'),
+       (select v from _j225 where k = 'C5') || ' || ' || (select v from _j225 where k = 'C7') || ' || ' || (select v from _j225 where k = 'C8'));
+select pg_temp.ok('116 (345) un crédito a revisar se puede deshacer (sin nada aplicado)', pg_temp.cerrar('n25', 'revertir', 'el pago cambió: no correspondía') like '%cerrado%', null);
+
 select pg_temp.ok('81 ninguna función nueva escribe cash_movements (I5: insert, update ni delete)',
        not exists (select 1 from pg_proc p where p.proname in ('_fe_saldos_detectar', 'fe_saldos_registro', 'fe_saldo_abrir', 'fe_saldo_cerrar',
-                   'fe_saldo_reabrir', '_caja_fecha_pago', '_credito_aplicar_guarda', '_credito_fe_no_borrar', 'fe_nota_decidir')
+                   'fe_saldo_reabrir', '_caja_fecha_pago', '_credito_aplicar_guarda', '_credito_fe_no_borrar', 'fe_nota_decidir',
+                   'fe_nota_deshacer', 'fe_saldo_confirmar', '_credito_fe_una_por_nota', '_caja_pago_fe_revisar')
                    and p.prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?cash_movements'),
        (select string_agg(p.proname, ',') from pg_proc p where p.prosrc ~* '(insert\s+into|update|delete\s+from)\s+(public\.)?cash_movements'
           and p.proname like any (array['%saldo%', '_caja_fecha_pago', '_credito%'])));
@@ -501,12 +652,17 @@ begin
   perform pg_temp.ok('92 vuelta atrás: sin columnas, funciones, triggers ni bitácora; los créditos de NC quedan con saldo 0 (no se aplican en otro local)',
     not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'supplier_credits' and column_name = 'fe_nota_id')
     and to_regprocedure('public.fe_saldos_registro(text)') is null and to_regclass('public.fe_saldo_bitacora') is null
-    and not exists (select 1 from pg_trigger where tgname in ('trg_credito_aplicar_guarda', 'trg_credito_fe_no_borrar'))
-    and (select count(*) from public.supplier_credits where referencia like 'NC …%') = 6
+    and not exists (select 1 from pg_trigger where tgname in ('trg_credito_aplicar_guarda', 'trg_credito_fe_no_borrar',
+                                                              'trg_credito_fe_una_por_nota', 'trg_caja_pago_fe_revisar'))
+    and to_regprocedure('public.fe_saldo_confirmar(uuid,text)') is null
+    and (select count(*) from public.supplier_credits where referencia like 'NC …%') = 12
     and not exists (select 1 from public.supplier_credits s where s.referencia like 'NC …%'
                     and s.amount_crc > coalesce((select sum(a.amount_applied) from public.credit_applications a where a.credit_id = s.id and not a.reversed), 0))
     and (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
-          where p.oid = 'public.fe_nota_decidir(uuid,text,uuid,text,text,boolean)'::regprocedure) = '14b46630b6e197f18fe600d14cc71028', null);
+          where p.oid = 'public.fe_nota_decidir(uuid,text,uuid,text,text,boolean)'::regprocedure) = '14b46630b6e197f18fe600d14cc71028'
+    and (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+          where p.oid = 'public.fe_nota_deshacer(uuid,text)'::regprocedure) = 'b94096cd04f9db5faa897214e405f8f8',
+    (select count(*)::text from public.supplier_credits where referencia like 'NC …%'));
   execute @@225_texto@@;
   perform pg_temp.ok('93 reaplicar después de la vuelta atrás', to_regprocedure('public.fe_saldos_registro(text)') is not null, null);
 exception when others then
@@ -541,6 +697,20 @@ begin
   end;
 end
 $g96$;
+
+do $g97$
+begin
+  begin
+    execute @@225_rollback_texto@@;
+    create or replace function public.fe_nota_deshacer(p_nota uuid, p_texto text) returns jsonb
+      language sql as $x$ select '{}'::jsonb $x$;
+    execute @@225_texto@@;
+    perform pg_temp.ok('97 la guarda frena si fe_nota_deshacer no es la de la 212 (ronda 3)', false, 'corrió igual');
+  exception when others then
+    perform pg_temp.ok('97 la guarda frena si fe_nota_deshacer no es la de la 212 (ronda 3)', sqlerrm like '225: public.fe_nota_deshacer no es%', sqlerrm);
+  end;
+end
+$g97$;
 
 select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 600) end as detalle from _r225 order by n;
 select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end from _r225;

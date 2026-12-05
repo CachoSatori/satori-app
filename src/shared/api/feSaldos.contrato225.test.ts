@@ -12,6 +12,7 @@ describe('contrato 225', () => {
   for (const [fn, params] of [
     ['fe_saldos_registro', ['p_local']], ['fe_saldo_abrir', ['p_nota', 'p_factura', 'p_texto']],
     ['fe_saldo_cerrar', ['p_credito', 'p_motivo', 'p_texto']], ['fe_saldo_reabrir', ['p_credito', 'p_texto']],
+    ['fe_saldo_confirmar', ['p_credito', 'p_texto']],
   ] as const) {
     it(`${fn}: existe con (${params.join(', ')}), solo authenticated`, () => {
       const m = MIG.match(new RegExp(`create function public\\.${fn}\\(([^)]*)\\)`))
@@ -26,7 +27,7 @@ describe('contrato 225', () => {
   }
   it('las claves que lee leerRegistro las arma la base', () => {
     for (const k of ['detectados', 'en_caja', 'factura_id', 'nota_id', 'notas', 'monto', 'origen', 'estado', 'nota_clave_fin',
-                     'aplicado', 'saldo', 'aplicaciones', 'cerrado_motivo', 'cerrado_nota', 'proveedor'])
+                     'aplicado', 'saldo', 'aplicaciones', 'cerrado_motivo', 'cerrado_nota', 'proveedor', 'revisar_motivo'])
       expect(MIG, k).toContain(`'${k}'`)
   })
   it('I5: ninguna función de la 225 escribe cash_movements', () => {
@@ -46,5 +47,15 @@ describe('contrato 225', () => {
     expect(r.en_caja).toHaveLength(1)
     expect(r.en_caja[0]).toMatchObject({ id: 'c', saldo: 0, aplicado: 0, cerrado_motivo: 'descontado' })
     expect(leerRegistro(null)).toEqual({ detectados: [], en_caja: [] })
+  })
+  it('ronda 3 (345): «a revisar» se lee; un motivo raro igual cuenta como «a revisar» (nunca se da por bueno)', () => {
+    const r = leerRegistro({ en_caja: [{ id: 'a', monto: 1, saldo: 1 }, { id: 'b', monto: 1, saldo: 1, revisar_motivo: 'pago_borrado' },
+                                       { id: 'c', monto: 1, saldo: 1, revisar_motivo: 'otro' }] })
+    expect(r.en_caja.map(c => c.revisar_motivo)).toEqual([null, 'pago_borrado', 'pago_cambio'])
+  })
+  it('ronda 3: los triggers nuevos sobre cash_movements solo escriben supplier_credits (I5)', () => {
+    const cuerpo = MIG.slice(MIG.indexOf('create function public._caja_pago_fe_revisar()'), MIG.indexOf('create trigger trg_caja_pago_fe_revisar'))
+    expect(cuerpo).toContain('update public.supplier_credits')
+    expect(cuerpo).not.toMatch(/cash_movements/)
   })
 })

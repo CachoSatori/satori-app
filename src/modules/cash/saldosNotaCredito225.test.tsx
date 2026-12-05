@@ -62,6 +62,12 @@ describe('225 · Caja → Pendientes (D-40-2)', () => {
       unmount()
     })
   }
+  it('ronda 3 (345): un saldo «a revisar» vale 0, no suma ni ofrece «Aplicar crédito»', () => {
+    expect(saldoCredito(credito({ revisar_en: '2026-11-29T12:00:00Z', revisar_motivo: 'pago_borrado' }), [])).toBe(0)
+    pintar([credito({ revisar_en: '2026-11-29T12:00:00Z', revisar_motivo: 'pago_cambio' })])
+    expect(screen.queryByText(/crédito disponible/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Aplicar crédito/ })).toBeNull()
+  })
   it('un saldo cerrado no suma ni ofrece «Aplicar crédito»', () => {
     pintar([credito({ cerrado_en: '2026-11-28T12:00:00Z', cerrado_motivo: 'descontado' })])
     expect(screen.queryByText(/crédito disponible/)).toBeNull()

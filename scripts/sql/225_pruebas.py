@@ -62,8 +62,11 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # sin el filtro de monto > 0
     'monto_cero': ([("   where c.monto > 0\n", "   where c.monto > -1e9\n")], {'13'}),
     # V2: una segunda diferencia de la misma factura se propone
+    # (ronda 3: la guarda por nota también lo cubre; se apagan las dos para que muerda la de la factura)
     'dif_dos_por_factura': ([("       and not exists (select 1 from public.supplier_credits s\n                        where s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago'",
-                              "       and not exists (select 1 from public.supplier_credits s\n                        where false and s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago'")], {'19a'}),
+                              "       and not exists (select 1 from public.supplier_credits s\n                        where false and s.fe_factura_id = p.fid and s.fe_origen = 'dif_pago'"),
+                             ("                      where s.fe_nota_id is not null and s.fe_notas && c.ids and s.cerrado_motivo",
+                              "                      where false and s.fe_notas && c.ids and s.cerrado_motivo")], {'19a'}),
     # sin el índice único de la diferencia
     'sin_indice_dif': ([("create unique index supplier_credits_fe_dif_un", "create index supplier_credits_fe_dif_un")], {'19d'}),
     # D-40-1: el pago se mide solo con las facturas del cruce (lo anterior al corte no cuenta)
@@ -85,8 +88,8 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'descontada_aparece': ([("     where nt.ntipo = 'nota_credito' and not nt.descontado and nt.nrec >= v_corte",
                              "     where nt.ntipo = 'nota_credito' and nt.nrec >= v_corte")], {'60'}),
     # lo que ya está en Caja vuelve a aparecer
-    'registrado_aparece': ([("     and not exists (select 1 from public.supplier_credits s\n                      where s.fe_nota_id = c.nid",
-                             "     and not exists (select 1 from public.supplier_credits s\n                      where false and s.fe_nota_id = c.nid")],
+    'registrado_aparece': ([("     and not exists (select 1 from public.supplier_credits s\n                      where s.fe_nota_id is not null and s.fe_notas && c.ids",
+                             "     and not exists (select 1 from public.supplier_credits s\n                      where false and s.fe_nota_id is not null and s.fe_notas && c.ids")],
                            {'34'}),   # el 53 lo cubre también la guarda por factura (ronda 2)
     # el manager abre
     'abrir_sin_rol': ([("    raise exception 'Pasar un saldo a favor a Caja lo hace el dueño o el contador' using errcode = '42501';", "    null;")], {'21'}),
@@ -124,6 +127,49 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'unir_otro_local': ([("    if v_f.el is distinct from v_n.el then\n      raise exception 'La factura es de otro local", "    if false then\n      raise exception 'La factura es de otro local")], {'80b'}),
     # sin la guarda md5 de fe_nota_decidir
     'sin_guarda_decidir': ([("    raise exception '225: public.fe_nota_decidir no es la de la 212 (md5 distinto): se para sin tocar nada';", "    null;")], {'96'}),
+    # ── ronda 3 (auditor: 344 y 345) ──
+    # 344: la lista vuelve a mirar el par (nota, factura) y no la nota
+    'detectar_por_par': ([("                      where s.fe_nota_id is not null and s.fe_notas && c.ids and s.cerrado_motivo",
+                           "                      where s.fe_nota_id = c.nid and s.fe_factura_id = c.fid and s.cerrado_motivo")], {'101'}),
+    # 344: fe_nota_decidir no mira el saldo vivo
+    'decidir_sin_guarda': ([("  -- 225 ronda 3 (hallazgo 344): con un saldo a favor vivo (abierto o cerrado sin deshacer) la nota no se cambia\n  if exists",
+                             "  -- 225 ronda 3 (hallazgo 344): con un saldo a favor vivo (abierto o cerrado sin deshacer) la nota no se cambia\n  if false and exists")],
+                           {'19f', '100', '103', '104'}),
+    # 344: fe_nota_deshacer no mira el saldo vivo
+    'deshacer_sin_guarda': ([("  -- 225 ronda 3 (hallazgo 344)\n  if exists", "  -- 225 ronda 3 (hallazgo 344)\n  if false and exists")], {'105'}),
+    # 344: «Pasar a Caja» no mira si la nota ya tiene un saldo con otra factura
+    'abrir_sin_guarda_nota': ([("  if exists (select 1 from public.supplier_credits s\n              where s.fe_nota_id is not null and p_nota = any (s.fe_notas) and s.cerrado_motivo is distinct from 'revertir') then\n    raise exception 'Esa nota ya tiene un saldo a favor en Caja (de otra factura)",
+                                "  if false then\n    raise exception 'Esa nota ya tiene un saldo a favor en Caja (de otra factura)")], {'101'}),
+    # 344: la diferencia guarda solo la nota de la que cuelga
+    'fe_notas_solo_una': ([("          (select array_agg(distinct x order by x) from unnest(array_append(d.notas, p_nota)) x), d.origen",
+                            "          array[p_nota], d.origen")], {'19f', '19g'}),
+    # 344: sin el trigger de una nota por crédito vivo (lo cubre solo el índice por fe_nota_id)
+    'sin_una_por_nota': ([("  if new.fe_nota_id is not null and new.cerrado_motivo is distinct from 'revertir'\n     and exists",
+                           "  if false\n     and exists")], {'19g'}),
+    # 344: índice por par (nota, factura) como en la ronda 2, y sin el trigger
+    'indice_por_par': ([("create unique index supplier_credits_fe_nota_un on public.supplier_credits (fe_nota_id)\n",
+                         "create unique index supplier_credits_fe_nota_un on public.supplier_credits (fe_nota_id, fe_factura_id)\n"),
+                        ("  if new.fe_nota_id is not null and new.cerrado_motivo is distinct from 'revertir'\n     and exists",
+                         "  if false\n     and exists")], {'102', '19g'}),
+    # 345: aplicar no mira «a revisar»
+    'aplicar_sin_revisar': ([("  if c.revisar_en is not null then\n", "  if false then\n")], {'111', '112', '113'}),
+    # 345: sin el trigger sobre cash_movements
+    'sin_trigger_caja': ([("create trigger trg_caja_pago_fe_revisar after update on public.cash_movements\n",
+                           "create trigger trg_caja_pago_fe_revisar after update of id on public.cash_movements\n")],
+                         {'111', '112', '114', '115'}),
+    # 345: el trigger no mira el monto
+    'revisar_sin_monto': ([("  when (old.status is distinct from new.status or old.amount_crc is distinct from new.amount_crc\n",
+                            "  when (old.status is distinct from new.status\n")], {'112'}),
+    # 345: cualquier cambio del pago (también la descripción) deja el crédito a revisar
+    'revisar_todo': ([("  when (old.status is distinct from new.status or old.amount_crc is distinct from new.amount_crc\n",
+                       "  when (true or old.status is distinct from new.status or old.amount_crc is distinct from new.amount_crc\n")], {'110'}),
+    # 345: el borrado del pago (SET NULL de la FK) no deja el crédito a revisar
+    'borrado_sin_revisar': ([("  if tg_op = 'UPDATE' and old.fe_pago_movimiento_id is not null", "  if false and old.fe_pago_movimiento_id is not null")],
+                            {'113', '114'}),
+    # 345: el manager confirma
+    'confirmar_sin_rol': ([("    raise exception 'Confirmar un saldo a favor lo hace el dueño o el contador' using errcode = '42501';", "    null;")], {'115'}),
+    # 344: sin la guarda md5 de fe_nota_deshacer
+    'sin_guarda_deshacer': ([("    raise exception '225: public.fe_nota_deshacer no es la de la 212 (md5 distinto): se para sin tocar nada';", "    null;")], {'97'}),
     # sin la guarda de dos veces
     'sin_guarda_existe': ([("    raise exception '225: algo de la 225 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'90'}),
     # sin la guarda md5 de fe_conciliacion

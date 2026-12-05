@@ -21,6 +21,8 @@ export interface SupplierCreditLike {
   cerrado_en?: string | null
   /** mig 225 (D-B4): local del saldo; null = crédito cargado a mano antes de la 225 (vale en cualquier local). */
   location_id?: string | null
+  /** mig 225 ronda 3 (345): «a revisar» (el pago de la factura cambió o se borró): no se aplica hasta que owner o contador lo confirme. */
+  revisar_en?: string | null
 }
 export interface FacturaLike {
   id: string
@@ -37,9 +39,9 @@ export function creditoAplicado(creditId: string, applications: CreditApplicatio
     .reduce((s, a) => s + N(a.amount_applied), 0))
 }
 
-/** Saldo disponible de un crédito = monto − aplicado (no reversado). Cerrado (mig 225) = 0. */
+/** Saldo disponible de un crédito = monto − aplicado (no reversado). Cerrado o «a revisar» (mig 225) = 0. */
 export function saldoCredito(credito: SupplierCreditLike, applications: CreditApplicationLike[]): number {
-  if (credito.cerrado_en) return 0
+  if (credito.cerrado_en || credito.revisar_en) return 0
   return round2(N(credito.amount_crc) - creditoAplicado(credito.id, applications))
 }
 

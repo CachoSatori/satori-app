@@ -228,6 +228,9 @@ export interface SupplierCredit {
   fe_origen?: string | null        // 'nc_posterior' | 'dif_pago'
   cerrado_en?: string | null       // cerrado = saldo 0, no se aplica
   cerrado_motivo?: string | null   // 'descontado' | 'devolvio' | 'revertir'
+  fe_notas?: string[] | null       // ronda 3 (344): todas las notas del saldo (una nota, un crédito vivo)
+  revisar_en?: string | null       // ronda 3 (345): el pago de la factura cambió o se borró → no se aplica hasta confirmarlo
+  revisar_motivo?: string | null   // 'pago_borrado' | 'pago_cambio'
 }
 export interface CreditApplication {
   id: string

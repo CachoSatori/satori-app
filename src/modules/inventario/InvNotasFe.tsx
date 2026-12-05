@@ -9,7 +9,7 @@
  * Nada de esto paga ni crea movimientos de Caja: el saldo pasado a Caja se resta con «💳 Aplicar crédito» en Pendientes.
  */
 import {
-  abrirSaldo, cerrarSaldo, decidirNota, deshacerNota, reabrirSaldo,
+  abrirSaldo, cerrarSaldo, confirmarSaldo, decidirNota, deshacerNota, reabrirSaldo,
   type EfectoAMano, type MotivoCierre, type RegistroSaldos, type SaldoDetectado, type SaldoEnCaja,
 } from '../../shared/api/feCruce'
 import { monto, type ComprobanteCruce, type Conciliacion } from '../../shared/fe/cruce'
@@ -120,6 +120,8 @@ const NO_SE_ABRE: Record<string, string> = {
   pago_compartido: 'El pago cubre varias facturas: la diferencia se revisa a mano.',
 }
 const CIERRE: Record<string, string> = { descontado: 'ya lo descontaron', devolvio: 'devolvió la plata', revertir: 'deshecho' }
+// ronda 3 (345): el pago de la factura cambió o se borró después de pasar el saldo a Caja
+const REVISAR: Record<string, string> = { pago_borrado: 'el pago de la factura se borró', pago_cambio: 'el pago de la factura cambió' }
 
 /**
  * Mig 225 (ítem 40, D-40-2): «Saldos a favor». Arriba, lo que el cruce detecta y todavía no está en Caja: «Pasar a Caja»
@@ -177,6 +179,12 @@ export function SaldosAFavor({ registro, rol, ocupado, correr, setAviso }: {
     if (!texto) { setAviso('Hace falta una nota de al menos 3 letras.'); return }
     void correr(`caja${c.id}`, () => reabrirSaldo(c.id, texto), 'Listo: el saldo volvió a Caja.')
   }
+  const confirmar = (c: SaldoEnCaja) => {
+    const texto = pedirTexto(`${REVISAR[c.revisar_motivo ?? 'pago_cambio']}. ¿El saldo de ${monto(c.saldo)} sigue valiendo? Escribí por qué (obligatorio). Si no correspondía, usá «Deshacer».`)
+    if (texto === null) return
+    if (!texto) { setAviso('Hace falta una nota de al menos 3 letras.'); return }
+    void correr(`caja${c.id}`, () => confirmarSaldo(c.id, texto), 'Listo: el saldo se puede aplicar en Caja otra vez.')
+  }
   return (
     <div data-bloque="saldos-a-favor" style={{ border: '1px solid var(--c-azul)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
       <div className="vt-sl" style={{ marginTop: 0 }}>Saldos a favor</div>
@@ -201,6 +209,14 @@ export function SaldosAFavor({ registro, rol, ocupado, correr, setAviso }: {
           <span>{quien(c)}{c.nota_clave_fin ? ` · nota …${c.nota_clave_fin.slice(-4)}` : ''}: {monto(c.monto)}
             {c.aplicado > 0 ? ` · aplicado ${monto(c.aplicado)}` : ''}
             {c.cerrado_motivo ? ` · ${CIERRE[c.cerrado_motivo]}` : <> · queda <strong>{monto(c.saldo)}</strong></>}</span>
+          {c.revisar_motivo && !c.cerrado_motivo && (
+            <span data-revisar={c.revisar_motivo} style={{ fontSize: '0.78rem', color: 'var(--c-laca)' }}>
+              ⚠ A revisar: {REVISAR[c.revisar_motivo]}. No se aplica en Caja hasta confirmarlo.
+            </span>
+          )}
+          {decide && c.revisar_motivo && !c.cerrado_motivo && (
+            <button className="tips-btn-teal" disabled={ocupado} onClick={() => confirmar(c)}>Sigue valiendo</button>
+          )}
           {decide && !c.cerrado_motivo && c.saldo > 0 && <>
             <button className="tips-btn-ghost" disabled={ocupado} onClick={() => cerrar(c, 'descontado')}>Ya lo descontaron</button>
             <button className="tips-btn-ghost" disabled={ocupado} onClick={() => cerrar(c, 'devolvio')}>Devolvió la plata</button>

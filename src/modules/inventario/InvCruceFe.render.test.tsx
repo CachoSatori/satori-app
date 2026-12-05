@@ -37,6 +37,7 @@ const api = vi.hoisted(() => ({
   abrirSaldo: vi.fn(async () => ({ ok: true, data: { resultado: 'abierto' } })),
   cerrarSaldo: vi.fn(async () => ({ ok: true, data: { resultado: 'cerrado' } })),
   reabrirSaldo: vi.fn(async () => ({ ok: true, data: { resultado: 'reabierto' } })),
+  confirmarSaldo: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
   decidirNota: vi.fn(async () => ({ ok: true, data: { resultado: 'ok' } })),
   deshacerNota: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
@@ -389,7 +390,7 @@ describe('InvCruceFe', () => {
   const caja = (o: Partial<SaldoEnCaja> = {}): SaldoEnCaja => ({
     id: 'cr1', factura_id: 'f3', nota_id: 'n3', location_id: 'local-a', proveedor: 'Proveedor de prueba 5', origen: 'nc_posterior',
     monto: 3000, aplicado: 0, saldo: 3000, aplicaciones: 0, nota_clave_fin: '0000000103', factura_clave_fin: '0000000003',
-    cerrado_motivo: null, cerrado_nota: null, ...o })
+    cerrado_motivo: null, cerrado_nota: null, revisar_motivo: null, ...o })
   it('225 · «te debe» → «Pasar a Caja» (confirma) y «Ya lo descontaron» marca CADA nota de la fila (307)', async () => {
     H.saldos = { detectados: [det(), det({ factura_id: 'f4', nota_id: 'n4b', notas: ['n4a', 'n4b'], origen: 'dif_pago', monto: 1000 })], en_caja: [] }
     render(<InvCruceFe rol="contador" />)
@@ -434,6 +435,25 @@ describe('InvCruceFe', () => {
     await waitFor(() => expect(api.cerrarSaldo).toHaveBeenCalledWith('cr1', 'devolvio', 'servicio sin entrega física'))
     fireEvent.click(within(f3).getByRole('button', { name: 'Reabrir' }))
     await waitFor(() => expect(api.reabrirSaldo).toHaveBeenCalledWith('cr3', 'servicio sin entrega física'))
+  })
+  it('225 ronda 3 (345) · un saldo «a revisar» lo dice y «Sigue valiendo» confirma con nota; uno normal no tiene el botón', async () => {
+    H.saldos = { detectados: [], en_caja: [caja(), caja({ id: 'cr4', revisar_motivo: 'pago_borrado' }), caja({ id: 'cr5', revisar_motivo: 'pago_cambio' })] }
+    const { container } = render(<InvCruceFe rol="contador" />)
+    expect(await screen.findByText('En Caja')).toBeTruthy()
+    const f1 = container.querySelector('[data-en-caja="cr1"]') as HTMLElement
+    const f4 = container.querySelector('[data-en-caja="cr4"]') as HTMLElement
+    const f5 = container.querySelector('[data-en-caja="cr5"]') as HTMLElement
+    expect(within(f1).queryByRole('button', { name: 'Sigue valiendo' })).toBeNull()
+    expect(f1.querySelector('[data-revisar]')).toBeNull()
+    expect(f4.textContent).toContain('el pago de la factura se borró')
+    expect(f5.textContent).toContain('el pago de la factura cambió')
+    expect(f4.textContent).toContain('No se aplica en Caja hasta confirmarlo')
+    window.prompt = vi.fn(() => '  ')
+    fireEvent.click(within(f4).getByRole('button', { name: 'Sigue valiendo' }))
+    expect(api.confirmarSaldo).not.toHaveBeenCalled()
+    window.prompt = vi.fn(() => 'el pago se cargó otra vez igual')
+    fireEvent.click(within(f4).getByRole('button', { name: 'Sigue valiendo' }))
+    await waitFor(() => expect(api.confirmarSaldo).toHaveBeenCalledWith('cr4', 'el pago se cargó otra vez igual'))
   })
   it('212 ronda 2 · 225 · el manager NO ve «Saldos a favor» ni los pide a la base (decisión del dueño, 1-dic)', async () => {
     H.saldos = { detectados: [det()], en_caja: [caja()] }

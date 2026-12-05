@@ -181,6 +181,15 @@ Esperado: los 6 md5 de §2 (reasignar = `35ffa74a…`, el de la 228; activo = `d
   deshacer → reactivar con otro lote → deshacer → el 3.er lote reactiva). Batería **90/90** (bloques 62/62 + 29/29, 94 y 89 KB) ·
   mutaciones **59/59** (`v4_activo_sin_vigente` → f9b · `deshacer_cuenta_ya_inactivos` → l36) · carrera S1–S8 ✓ y 7/7 mutaciones
   (`v1_orden_asc` → S8 · `v2_sin_reactivados` → S8 · `reactiva_reloj_de_pared` → S7, S8) · contratos 88/88 y 38/38.
+- **Ronda 7 · P2 en staging (local, mismo volumen, PG16):** sembrar 0,8–1,0 s · cada medición: con la base «tibia» 7,6–9,1 s
+  (armado de las compras ~3 s + lote20 1,4–2,1 s + deshacer20 1,1–1,4 s); la PRIMERA medición después de sembrar, 57–87 s, casi
+  todo en el armado (la sincronización completa de la 208/218 sobre una inv_movimientos sin historia: 69 s medidos), no en la
+  229 · limpiar < 1 s, 0 restos. En staging (~×2,7 de local) la 1.ª medición puede pasar los 2 min por ese armado.
+  **⚠ Hallazgo de rendimiento de la 229 (no del armado):** `inv_lote_aceptar` con 20 líneas tarda **10,4–13,4 s en frío** (>
+  8 s) en 6 de ~12 corridas locales, contra 1,4–2,1 s en caliente; el resolver y el deshacer no cambian. Con auto_explain: la
+  consulta `v_hay` (`fe_comprobantes_pl` × `fe_lineas` filtrada por proveedores del lote) elige nested loop con la pkey de
+  `fe_lineas` recorrida entera por cada FE (58 M filas descartadas, 11 s). Arreglo posible (no aplicado: la migración no se
+  toca): buscar por (proveedor, llave) con EXISTS por índice. Decide el coordinador.
 - **Mutaciones (rondas 1–3): 32/32 muerden** (`--mutar todas`; `--lista` dice qué cae con cada una).
 - **Contrato de igualdad:** `--contrato` (base `HASTA=222`): la batería de la 224 con la 224 + 229 → **88/88**.
 - **P2** (`--medir --local`, semilla ×3 de la 224: 3 600 FE, 16 140 líneas, 631 reglas; lote de 20 líneas que YA tienen
@@ -228,8 +237,9 @@ Tamaños por llamada (tope propio < 95 KB c/u, lo verifica el .py antes de manda
 migración va UNA vez por llamada (como texto en una tabla temporal; las huellas md5 de los cuerpos no cambian).
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/42-catalogo-editar-fusionar, cabeza <SHA del PR>.
-Objetivo: batería, 59 mutaciones y P2 ×3 (C25/R39) de la mig 229 en STAGING, sin dejar nada: cada llamada termina en un ERROR a
-propósito con el resultado en JSON (la transacción nunca llega a commit). De a UNA llamada por vez.
+Objetivo: batería, 59 mutaciones y P2 ×3 (C25/R39) de la mig 229 en STAGING, sin dejar nada: cada llamada de batería y de medición
+termina en un ERROR a propósito con el resultado en JSON (nunca llega a commit). Las ÚNICAS que hacen COMMIT son --staging-sembrar
+(datos ficticios con ids reservados) y --staging-limpiar (los borra). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura: select max(version) from supabase_migrations.schema_migrations;
    select to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)');  → null
    md5 sin espacios: inv_producto_reasignar → 35ffa74a… si la 228 ya está en staging (usá los comandos SIN --con228) o
@@ -238,12 +248,15 @@ propósito con el resultado en JSON (la transacción nunca llega a commit). De a
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres); [--con228] según el paso 0:
    python3 scripts/sql/229_pruebas.py --staging [--con228]                → un «bloque N: {"ok": …, "fallan": []}» por bloque, sin fallas
    python3 scripts/sql/229_pruebas.py --staging [--con228] --mutar todas  → 59 líneas «✓», ninguna «✗»
-   python3 scripts/sql/229_pruebas.py --staging-medir [--con228]          → P2 con la semilla ×3 de prod DENTRO de la transacción
-                                     (3 600 FE, 16 140 líneas, 631 reglas; lote de 20 con 1 743 compras): 4 líneas «✓» (vista < 500 ms;
-                                     editar < 200 ms; lote20 < 8 s y ≤ ×3, deshacer20 < 8 s y ≤ ×2 de resolver_regla);
-                                     md5_229: reasignar 044c8d7b…, lote_aceptar 768d8bce…, lote_deshacer 217e4fc3…
-   Corré --staging-medir TRES veces (P2 ×3) y traé las tres salidas; si alguna da «✗» por la proporción, decilo (la primera en
-   frío suele dar más).
+   P2 en TRES pasos (ronda 7; cada llamada de la API tiene statement_timeout de 2 min; staging ya tiene la 226 y la 228):
+   python3 scripts/sql/229_pruebas.py --staging-sembrar   → COMMIT de la semilla ×3 (3 600 FE, 16 140 líneas, 1 221 artículos,
+                                     631 reglas; local y fuente 'prueba-229m', usuario …8229-00000000aa01, claves Z229…; SIN compras):
+                                     «"sembrado": true». Frena si el ledger no es 228, si la 229 está o si ya hay semilla.
+   python3 scripts/sql/229_pruebas.py --staging-medir     → TRES veces (la 1.ª en frío): cada una aplica la 229, arma las compras de la
+                                     semilla, mide UNA ronda y termina en ERROR con el JSON (no deja nada); 4 líneas «✓»/«✗» por
+                                     corrida. Traé las tres salidas tal cual. Si una se corta por el timeout, repetila una vez y decilo.
+   python3 scripts/sql/229_pruebas.py --staging-limpiar   → SIEMPRE al final (aunque algo falle): «"limpio": true, "restos": 0,
+                                     "ledger": "228", "la_229": false». Si dice que hay compras del local de prueba, NO borra nada: avisá.
    Los contratos (--contrato, --contrato228) y la carrera (229_carrera.py) son SOLO locales: no los corras en staging.
 2. Repetí el 0 (to_regprocedure → null) y: select count(*) from auth.users where id::text like '00000000-0000-4000-8229-%';  → 0
 Guardrails: no apliques la 229 (ni la 228) en staging ni toques prod. Si algo pide confirmar un drop/delete/truncate, NO reescribas el
@@ -258,6 +271,7 @@ Ver la descripción del PR (spec, D-42-x y «DECISIÓN DEL DUEÑO»).
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | — | — | Sin firma todavía |
+| 2026-12-05 | Agente constructor | Ronda 7: P2 de staging en 3 pasos (sembrar con COMMIT · medir 1 ronda por llamada ×3 · limpiar); hallazgo de rendimiento: lote20 en frío 10–13 s (consulta `v_hay`) |
 | 2026-12-05 | Agente constructor | Ronda 6: `--con228` en 9 bloques < 95 KB (1c pesaba 104 KB); mismos casos, mismas mutaciones; migración sin cambios |
 | 2026-12-05 | Agente constructor | Ronda 5: menores del verificador (S8, f9b, «desactivados» solo los que pasaron a inactivo) |
 | 2026-12-05 | Agente constructor | Ronda 4 (Grok 350 y 351): guarda de reactivar en `inv_lote_aceptar` e `inv_producto_activo` frena con pase vigente; main al día (merge) |

@@ -14,7 +14,13 @@ Todo termina en ROLLBACK.
                                                                          # (base CON la 224, SIN la 228: HASTA=224)
   python3 scripts/sql/229_pruebas.py --staging [--mutar todas | X]       # STAGING por la Management API, en 2 bloques (ref FIJO; termina
                                                                          # siempre en un ERROR con el resultado: no queda nada)
-  python3 scripts/sql/229_pruebas.py --staging-medir                     # P2 en STAGING (ídem)
+  P2 en STAGING, en tres pasos (cada llamada tiene statement_timeout de 2 min; ref FIJO):
+  python3 scripts/sql/229_pruebas.py --staging-sembrar                   # 1. COMMIT de la semilla ×3 (ids reservados: local y fuente
+                                                                         #    'prueba-229m', usuario …8229-00000000aa01, claves Z229…); sin compras
+  python3 scripts/sql/229_pruebas.py --staging-medir [--rondas N]        # 2. UNA corrida (default 1 ronda): aplica la 229, arma las compras,
+                                                                         #    mide y termina en ERROR con el JSON (no deja nada). 3 veces.
+  python3 scripts/sql/229_pruebas.py --staging-limpiar                   # 3. COMMIT: borra exactamente la semilla, 0 restos, ledger 228
+  (local, lo mismo con --sembrar / --medir-corrida --local / --limpiar y --psql "<conexión>")
   … --con228: la base todavía no tiene la 228 (#462): se aplica adentro de la misma transacción descartada (3 bloques)
   python3 scripts/sql/229_pruebas.py --lista                             # mutaciones y casos que tienen que caer
   python3 scripts/sql/229_pruebas.py --medir [--local] [--psql "<conexión>"]   # P2: UN bloque DO; el resultado sale como
@@ -353,8 +359,11 @@ def correr(conn: str, sql: str) -> tuple[dict[str, bool], str]:
 
 
 # ═════════════════════════════ P2: medición con volumen de prod ×3 ═════════════════════════════
-MEDIR = r"""
-do $med229$
+# P2 en tres pedazos (ronda 7): la semilla, las compras de la semilla (sincronizar) y las rondas. --medir (local) los corre
+# juntos en UNA transacción, como siempre. En STAGING cada llamada tiene statement_timeout de 2 min: --staging-sembrar
+# guarda la semilla (COMMIT, ids reservados), --staging-medir mide UNA ronda por llamada (aplica la 229 y termina en ERROR:
+# no deja nada) y --staging-limpiar borra exactamente lo sembrado.
+MEDIR_DECL = r"""
 declare
   v_owner uuid := '00000000-0000-4000-8229-00000000aa01';
   v_cuenta text;
@@ -369,10 +378,10 @@ declare
   o  jsonb;
   x  jsonb;
 begin
-  insert into public.locations (id, name, is_active) values ('prueba-229m', 'Local de prueba 229 medir', false) on conflict (id) do nothing;
+"""
+MEDIR_SEMILLA = r"""  insert into public.locations (id, name, is_active) values ('prueba-229m', 'Local de prueba 229 medir', false) on conflict (id) do nothing;
   insert into auth.users (id, raw_user_meta_data) values (v_owner, '{"full_name":"Ficticio 229 medir"}');
   update public.profiles set role = 'owner', is_active = true where id = v_owner;
-  update public.fe_ajustes set corte_historico = timestamptz '2025-01-01 00:00:00-06';
   select c.id into v_cuenta from public.pl_cuentas c where c.activo order by c.orden limit 1;
   insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol)
   select 'prueba-229m', 'Producto ficticio 229-' || lpad(n::text, 4, '0'), 'ud', 'cocina', 'alimentos', v_cuenta, v_owner, 'owner'
@@ -405,10 +414,13 @@ begin
           select '31010002' || lpad(e::text, 4, '0'), 'X' || lpad(g::text, 2, '0'), 101 + ((e * 9 + g) % 1100)
             from generate_series(2, 60) e cross join generate_series(0, 8) g) r;
   analyze public.fe_comprobantes; analyze public.fe_lineas; analyze public.inv_linea_producto;
-  perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+"""
+MEDIR_CORTE = "  update public.fe_ajustes set corte_historico = timestamptz '2025-01-01 00:00:00-06';\n"
+MEDIR_MOVS = r"""  perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
   x := public.inv_compras_sincronizar('prueba-229m');
   analyze public.inv_movimientos;
-  select p.id into v_org from public.inv_productos p where p.location_id = 'prueba-229m' and p.nombre = 'Producto ficticio 229-0001';
+"""
+MEDIR_RONDAS = r"""  select p.id into v_org from public.inv_productos p where p.location_id = 'prueba-229m' and p.nombre = 'Producto ficticio 229-0001';
   select p.id into v_dst from public.inv_productos p where p.location_id = 'prueba-229m' and p.nombre = 'Producto ficticio 229-1221';
   select r.proveedor, r.codigo_comercial into v_regla from public.inv_linea_producto r
    where r.location_id = 'prueba-229m' and r.vigente and r.producto_id = v_org order by r.codigo_comercial limit 1;
@@ -424,7 +436,7 @@ begin
     'lote_lineas', jsonb_array_length(v_items),
     'lote_compras', (select count(*) from public.inv_movimientos m join public.inv_linea_producto r on r.id = m.regla_id
                       where r.vigente and r.proveedor = '310100020001' and r.codigo_comercial between 'P06' and 'P25' and m.estado <> 'reemplazado'));
-  for i in 1..5 loop
+  for i in 1..@@rondas@@ loop
     o := '{}';
     begin
       t0 := clock_timestamp(); x := public.inv_compras_sincronizar('prueba-229m');
@@ -463,11 +475,94 @@ begin
 end
 $med229$;
 """
+MEDIR = ('do $med229$\n' + MEDIR_DECL + MEDIR_CORTE + MEDIR_SEMILLA + MEDIR_MOVS + MEDIR_RONDAS).replace('@@rondas@@', '5')
 
 
 def medir(local: bool = False, con_228: bool = False) -> str:
     pre = 'begin;\n' + (preludio() + '\n' if local else '') + (con228() if con_228 else '') + compactar(MIG.read_text()) + '\n'
     return pre + compactar(MEDIR) + '\nrollback;\n'
+
+
+OWNER_P2 = '00000000-0000-4000-8229-00000000aa01'   # reservado (P2): usuario ficticio de la semilla
+LOC_P2 = 'prueba-229m'                               # reservado (P2): local y «fuente» de las FE de la semilla
+
+
+def _ledger_ok() -> str:
+    """Freno común de los 3 pasos de staging: ledger 228 y la 229 SIN aplicar (si no, no se toca nada)."""
+    return ("do $l229$ begin\n"
+            "  if to_regclass('supabase_migrations.schema_migrations') is not null\n"
+            "     and (select max(version) from supabase_migrations.schema_migrations) is distinct from '228' then\n"
+            "    raise exception '229-P2: el ledger no es 228: no se toca nada';\n  end if;\n"
+            "  if to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null then\n"
+            "    raise exception '229-P2: la 229 ya está aplicada: no se toca nada';\n  end if;\nend $l229$;\n")
+
+
+def sembrar() -> str:
+    """Paso 1 (COMMIT): la semilla ×3 de la P2 (FE, líneas, artículos, reglas, usuario y local ficticios, ids reservados). Sin
+    compras (inv_movimientos solo inserta: no se podrían borrar); esas las arma cada medición adentro de su transacción."""
+    return ('begin;\n' + _ledger_ok()
+            + f"do $s229$ begin if exists (select 1 from public.locations where id = '{LOC_P2}') "
+              f"or exists (select 1 from auth.users where id = '{OWNER_P2}') then "
+              "raise exception '229-P2: ya hay una semilla (corré --staging-limpiar primero)'; end if; end $s229$;\n"
+            + 'do $sem229$\n' + MEDIR_DECL + MEDIR_SEMILLA + '  analyze public.inv_productos;\nend\n$sem229$;\ncommit;\n'
+            + f"select jsonb_build_object('sembrado', (select count(*) from public.fe_comprobantes where fuente = '{LOC_P2}') = 3600, 'fe', (select count(*) from public.fe_comprobantes where fuente = '{LOC_P2}'),"
+              f" 'lineas', (select count(*) from public.fe_lineas l join public.fe_comprobantes c on c.id = l.comprobante_id where c.fuente = '{LOC_P2}'),"
+              f" 'productos', (select count(*) from public.inv_productos where location_id = '{LOC_P2}'),"
+              f" 'reglas', (select count(*) from public.inv_linea_producto where location_id = '{LOC_P2}'))::text as r;\n")
+
+
+def medir_corrida(local: bool = False, rondas: int = 1) -> str:
+    """Paso 2: UNA llamada por corrida. Aplica la 229, arma las compras de la semilla (sincronizar) y mide `rondas` rondas;
+    termina en ERROR con el JSON (la transacción no llega a commit: no queda la 229 ni nada de lo que hizo)."""
+    falta = (f"  if not exists (select 1 from public.inv_productos where location_id = '{LOC_P2}') then\n"
+             "    raise exception '229-P2: falta la semilla (corré --staging-sembrar)';\n  end if;\n")
+    return ('begin;\n' + (preludio() + '\n' if local else '') + _ledger_ok() + compactar(MIG.read_text()) + '\n'
+            + 'do $med229$\n' + MEDIR_DECL + falta + MEDIR_CORTE + MEDIR_MOVS + MEDIR_RONDAS.replace('@@rondas@@', str(rondas))
+            + '\nrollback;\n')
+
+
+def limpiar() -> str:
+    """Paso 3 (COMMIT): borra EXACTAMENTE lo sembrado (por los ids y el prefijo reservados), verifica 0 restos, ledger 228 y la
+    229 sin aplicar. Si algo apunta a la semilla (p. ej. una compra que alguien sincronizó con ese local), frena sin tocar nada."""
+    return ('begin;\n' + _ledger_ok()
+            + f"""do $lim229$
+declare v_n int;
+begin
+  select count(*) into v_n from public.inv_movimientos where location_id = '{LOC_P2}';
+  if v_n > 0 then
+    raise exception '229-P2: hay % compras del local de prueba (inv_movimientos solo inserta): no se borra nada; avisá', v_n;
+  end if;
+  delete from public.fe_lineas l using public.fe_comprobantes c
+   where l.comprobante_id = c.id and c.fuente = '{LOC_P2}' and c.location_id = '{LOC_P2}';
+  delete from public.fe_comprobantes where fuente = '{LOC_P2}' and location_id = '{LOC_P2}' and clave like 'Z229%';
+  delete from public.inv_linea_producto where location_id = '{LOC_P2}';
+  delete from public.inv_productos where location_id = '{LOC_P2}';
+  delete from public.profiles where id = '{OWNER_P2}';
+  delete from auth.users where id = '{OWNER_P2}';
+  delete from public.locations where id = '{LOC_P2}';
+  if exists (select 1 from public.fe_comprobantes where fuente = '{LOC_P2}' or location_id = '{LOC_P2}')
+     or exists (select 1 from public.inv_productos where location_id = '{LOC_P2}')
+     or exists (select 1 from public.inv_linea_producto where location_id = '{LOC_P2}')
+     or exists (select 1 from auth.users where id = '{OWNER_P2}')
+     or exists (select 1 from public.locations where id = '{LOC_P2}') then
+    raise exception '229-P2: quedaron restos de la semilla: no se borra nada';
+  end if;
+end
+$lim229$;
+commit;
+select jsonb_build_object('limpio', (select count(*) from public.locations where id = '{LOC_P2}') = 0
+                                   and (select count(*) from public.inv_productos where location_id = '{LOC_P2}') = 0
+                                   and (select count(*) from public.fe_comprobantes where fuente = '{LOC_P2}') = 0
+                                   and to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is null,
+  'restos', (select count(*) from public.fe_comprobantes where fuente = '{LOC_P2}' or location_id = '{LOC_P2}')
+          + (select count(*) from public.inv_productos where location_id = '{LOC_P2}')
+          + (select count(*) from public.inv_linea_producto where location_id = '{LOC_P2}')
+          + (select count(*) from public.locations where id = '{LOC_P2}')
+          + (select count(*) from auth.users where id = '{OWNER_P2}'),
+  'ledger', case when to_regclass('supabase_migrations.schema_migrations') is not null
+                 then (select max(version) from supabase_migrations.schema_migrations) end,
+  'la_229', to_regprocedure('public.inv_lote_aceptar(text,jsonb,uuid)') is not null)::text as r;
+""")
 
 
 def json_del_error(txt: str) -> dict | None:
@@ -524,8 +619,30 @@ if __name__ == '__main__':
                            text=True, capture_output=True)
         print(r.stdout + r.stderr)
         sys.exit(0 if 'TODO OK' in r.stdout else 1)
-    if '--staging-medir' in a:
-        _, txt = api_staging(medir(False, '--con228' in a))
+    rondas = int(a[a.index('--rondas') + 1]) if '--rondas' in a else 1
+    for paso, armar_paso in (('sembrar', sembrar), ('limpiar', limpiar)):
+        if f'--staging-{paso}' in a or f'--{paso}' in a:
+            if f'--staging-{paso}' in a:
+                cod, txt = api_staging(armar_paso())
+            elif conn:
+                r = subprocess.run(['psql', conn, '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1'], input=armar_paso(), text=True,
+                                   capture_output=True)
+                cod, txt = (200 if r.returncode == 0 else 400), r.stdout + r.stderr
+            else:
+                print(armar_paso())
+                sys.exit(0)
+            print(txt.strip()[-1500:])
+            sys.exit(0 if cod in (200, 201) and ('"sembrado": true' in txt or '"limpio": true' in txt) else 1)
+    if '--staging-medir' in a or '--medir-corrida' in a:
+        if '--staging-medir' in a:
+            _, txt = api_staging(medir_corrida(False, rondas))
+        else:
+            if not conn:
+                print(medir_corrida(local, rondas))
+                sys.exit(0)
+            r = subprocess.run(['psql', conn, '-X', '-q'], input=medir_corrida(local, rondas), text=True, capture_output=True)
+            m = re.search(r'ERROR:\s+(\{.*\})', r.stderr)
+            txt = m.group(1) if m else r.stderr + r.stdout
         res = json_del_error(txt)
         if res is None:
             sys.exit(txt[:1500])

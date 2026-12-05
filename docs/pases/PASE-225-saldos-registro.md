@@ -34,7 +34,7 @@
     (el mismo de la 212) y frena si la nota ya tiene saldo con otra factura · `fe_nota_decidir` (unir, sin factura,
     efecto, descontado) y **`fe_nota_deshacer` (también se reemplaza, guarda md5 sobre la 212)** frenan con «primero
     deshacelo en «Saldos a favor» (si está cerrado, reabrilo y deshacelo)».
-  - **Diferencia con el pedido (para la revisión):** «vivo» = **no revertido**, también un crédito CERRADO («ya lo
+  - **Recomendado, pendiente de confirmación del dueño** (el verificador de la ronda 4 lo validó): «vivo» = **no revertido**, también un crédito CERRADO («ya lo
     descontaron», «devolvió») frena el cambio de la nota. Si cerrar liberara la nota, «Reabrir» resucitaría un crédito
     colgado de una factura que la nota ya no corrige (y la nota sumaría dos veces). Para cambiar la nota: reabrir y
     deshacer (sin nada aplicado). Con algo aplicado, la nota queda fija: es plata ya usada, se revisa a mano.
@@ -52,17 +52,37 @@
     (`accounting_entries` / `inventory_review_task`), así que el orden entre ellos no importa. Tampoco toca
     `cash_movements_audit_edit` (`movement_edits`) ni `trg_cash_movements_updated_at`.
 - **Quedan para otro PR (auditor, NO van acá):** 302, 307, 308, 346, 347. Pendientes en la cola del ítem 40.
+- **Ronda 4 (verificador independiente: CAMBIOS sobre `9e29eaf`; lo del 344/345 aguantó todos sus intentos):**
+  - **H1 (Importante, plata) · el vínculo se cae por fuera de Caja.** Al **aplicar**, `_credito_aplicar_guarda` llama a
+    `_fe_saldo_vigente`: vuelve a armar el saldo con el cruce (`_fe_saldos_detectar(local, true)`, sin excluir lo que ya
+    está en Caja) y exige la misma factura, el mismo origen, alguna de sus notas, **el mismo pago**, el mismo local y
+    estado «por_abrir» (nada excluido, rechazado por Hacienda ni reclasificado). Si no, no se aplica. Como el error deshace
+    todo, el «a revisar» lo dejan triggers que SOLO escriben `supplier_credits` (`_fe_saldo_marcar`, motivo
+    `vinculo_cambio`) en `fe_clasificaciones` (reclasificar nota o factura), `fe_cruces` (resolver / deshacer el cruce a
+    mano), `fe_pago_grupos` (agrupar / deshacer) y `documents` (unir, desunir, clave, estado o lectura de la foto; hasta un
+    cajero). «Sigue valiendo» (`fe_saldo_confirmar`) también revalida. Lo que no tiene trigger (p. ej. Hacienda rechaza la
+    nota) lo frena igual la revalidación (caso 126). **LÍMITE:** el cruce mira 400 días; una factura más vieja no se
+    revalida (igual que la guarda de agrupar de la 207/209).
+  - **H2 (Menor) · carrera en «Pasar a Caja».** `fe_saldo_abrir` toma el candado de **todas** las notas unidas a la factura
+    (`_fe_notas`) y de `p_nota`, en orden, ANTES de calcular; si la diferencia trae una nota que no estaba, frena.
+    Prueba de carrera con dos sesiones: `scripts/sql/225_carrera.py` (abre ₡400; con `--mutar candado_despues` abre
+    ₡1 000 → MUERDE).
+  - **H3 (Menor)** `approved_at` en el WHEN del trigger de Caja (caso 128). **H4 (Menor)** el aviso distingue: saldo ya
+    usado en Caja → «no se puede cambiar. Hablalo con el contador»; cerrado sin usar → «reabrilo y deshacelo»; abierto →
+    «deshacelo» (`_fe_nota_bloqueo_texto`, caso 129). **H5 (Menor)** caso 130: `fe_nota_deshacer` de la nota NO principal.
+  - **P1 (TRUNCATE, preexistente):** no se toca; lo cubre la 233 (#468).
 
 ## 2. Huellas
 | Qué | Valor |
 |---|---|
-| `.sql` (md5 del archivo, ronda 3) | `1d86584c95ea4b1d55d8ebe6efe63cee` |
-| `fe_nota_decidir` antes (212) / después | `14b46630…` / `58687e935d7ea24e2cc51b208d72caf9` |
-| `fe_nota_deshacer` antes (212) / después (ronda 3) | `b94096cd04f9db5faa897214e405f8f8` / `32b6d06d961a9f0b7ff6297d7c092408` |
-| `fe_saldos_registro` · `_fe_saldos_detectar` · `fe_saldo_abrir` | `b836dcac…` · `ad03737e…` · `c64e2c51…` |
+| `.sql` (md5 del archivo, ronda 4) | `1d14d71d0e7b4301e7c9c2be67cc47e3` |
+| `fe_nota_decidir` antes (212) / después | `14b46630…` / `c661317d358edabd902f31f8081cd3bf` |
+| `fe_nota_deshacer` antes (212) / después | `b94096cd04f9db5faa897214e405f8f8` / `9bcdc2f1151b39f540fdcf3404c313af` |
+| `fe_saldos_registro` · `_fe_saldos_detectar` · `fe_saldo_abrir` | `b836dcac…` · `5ea63789…` · `a12fda46…` |
 | `fe_saldo_cerrar` · `fe_saldo_reabrir` · `_caja_fecha_pago` | `04466e21…` · `1fad90d4…` · `263c3ed1…` |
-| `_credito_aplicar_guarda` · `_credito_fe_no_borrar` | `a1b09ae2…` · `f1f3f07e…` |
-| `fe_saldo_confirmar` · `_credito_fe_una_por_nota` · `_caja_pago_fe_revisar` | `12c7a96e…` · `31aec6a6…` · `75921ed6…` |
+| `_credito_aplicar_guarda` · `_credito_fe_no_borrar` | `cb77f76b…` · `f1f3f07e…` |
+| `fe_saldo_confirmar` · `_credito_fe_una_por_nota` · `_caja_pago_fe_revisar` | `53dade5e…` · `97e59ca4…` · `75921ed6…` |
+| `_fe_saldo_vigente` · `_fe_saldo_marcar` · `_fe_saldo_vinculo_cambio` · `_fe_nota_bloqueo_texto` (ronda 4) | `e9575162…` · `6c0584d8…` · `e86a475b…` · `3b96d772…` |
 | Guardas (prod, 5-dic, ledger 224) | `fe_conciliacion` `1d361f8a…` · `apply_supplier_credit` `f3117871…` · `fe_nota_decidir` `14b46630…` · `fe_nota_deshacer` `b94096cd…` |
 
 ## 3. Lecturas previas en PROD (5-dic ~01:00 CR; ref `yiczgdti…`; solo SELECT, solo conteos)
@@ -72,6 +92,10 @@
   «posterior». La fecha real: primer cambio a «aprobado» en `movement_edits` (137 de 211 desde el corte) o, si nació
   aprobado, su `created_at` (74). Es `_caja_fecha_pago`.
 - Coordinador, C0 (4-dic): nov 8 NC (6 con factura, 2 sueltas), 0 ND; 22 NC antes del corte; `_fe_notas` 54 ms.
+- **Ronda 4 (5-dic ~08:30 CR, solo SELECT):** ledger 224 · triggers en las tablas que mira H1: solo
+  `fe_pago_grupos.trg_fe_pago_grupos_candidato` (ninguno en `documents`, `fe_clasificaciones`, `fe_cruces`) ·
+  `authenticated` tiene SELECT/UPDATE/DELETE sobre `documents` (un cajero puede desvincular la foto: H1c) · grupos
+  vigentes 0 · cruces a mano vigentes 10.
 - **Ronda 3 (5-dic ~07:30 CR, solo SELECT):** ledger **224** · md5 en prod = los de la guarda: `fe_conciliacion`
   `1d361f8a…`, `apply_supplier_credit` `f3117871…`, `fe_nota_decidir` `14b46630…`, **`fe_nota_deshacer` `b94096cd…`**
   (= local de la 212) · `supplier_credits` 4 filas, **sin triggers** · `fe_nota_decisiones` vigentes 1 · triggers de
@@ -80,6 +104,17 @@
   trigger nuevo existen: `status` (text en prod), `amount_crc`, `supplier_id`, `location_id`, `currency`.
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=224` + preludios 207/211; ROLLBACK)
+- **Ronda 4:** **100/100** (+ 13: 117, 120–131) · **64 mutaciones muerden + 1 informativa** (`--mutar todas`: 65 ✓; + 11
+  nuevas: `sin_revalidar`, `vigente_sin_pago`, `confirmar_sin_revalidar`, `sin_marcar_clasif`, `sin_marcar_cruce`,
+  `sin_marcar_grupo`, `sin_marcar_foto`, `revisar_sin_approved`, `texto_sin_usado`, `deshacer_solo_principal`,
+  `detectar_solo_principal`; `aplicar_sin_revisar` ahora espera solo el 112: el 111 y el 113 los frena también la
+  revalidación) · **casos y mutaciones del verificador** (`mis_casos.sql` + `mutar.py`, corridos contra esta rama):
+  V01–V14 verdes (V05/V06/V07/V08, los «huecos», ahora pasan) y **v1–v13 muerden las 13** (el 92 cae en su corrida solo
+  porque sus casos suman créditos y cambian el conteo) · **carrera** `225_carrera.py`: 400 (bien) / 1 000 con la mutación
+  · **batería 212 con 216 + 225 encima** (base HASTA=211): **102/102** (sola: 102/102) · P2 local: conciliación 359 ms ·
+  registro 469 ms (×1,31) · abrir 496 ms (×1,38; suma `_fe_notas` para los candados) · cerrar 1,1 ms: dentro de las metas.
+  Ajuste: 115 confirma el saldo cuyo pago solo cambió de monto (sigue armándose); 117 nuevo: con el pago en pendiente o
+  borrado «Sigue valiendo» NO confirma.
 - **Ronda 3:** **87/87** (+ 17: 19f, 19g, 97, 100–106 del 344, 110–116 del 345) y **53 mutaciones muerden + 1 informativa** (`--mutar todas`: 54 ✓; + 14 nuevas:
   `detectar_por_par`, `decidir_sin_guarda`, `deshacer_sin_guarda`, `abrir_sin_guarda_nota`, `fe_notas_solo_una`,
   `sin_una_por_nota`, `indice_por_par`, `aplicar_sin_revisar`, `sin_trigger_caja`, `revisar_sin_monto`, `revisar_todo`,
@@ -126,13 +161,15 @@ select jsonb_build_object(
   'md5_deshacer', (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.fe_nota_deshacer(uuid,text)'::regprocedure),
   'objetos_225', (select count(*) from pg_proc where proname in ('fe_saldos_registro', 'fe_saldo_abrir', 'fe_saldo_cerrar', 'fe_saldo_reabrir',
                   '_fe_saldos_detectar', '_caja_fecha_pago', '_credito_aplicar_guarda', '_credito_fe_no_borrar', '_fe_saldo_bitacora_inmutable',
-                  'fe_saldo_confirmar', '_credito_fe_una_por_nota', '_caja_pago_fe_revisar'))
+                  'fe_saldo_confirmar', '_credito_fe_una_por_nota', '_caja_pago_fe_revisar',
+                  '_fe_saldo_vigente', '_fe_saldo_marcar', '_fe_saldo_vinculo_cambio', '_fe_nota_bloqueo_texto'))
                  + (case when to_regclass('public.fe_saldo_bitacora') is null then 0 else 1 end))::text;
 rollback;
 ```
 - **Antes:** `objetos_225` 0, `md5_decidir` `14b46630…`, `md5_deshacer` `b94096cd…`; anotar el resto.
-- **Después:** ledger con **una fila 225** `fe_saldos_registro` · `objetos_225` 13 · `md5_decidir` `58687e93…` ·
-  `md5_deshacer` `32b6d06d…` · trigger `trg_caja_pago_fe_revisar` en `cash_movements` (y los tres de antes igual) · **todo lo
+- **Después:** ledger con **una fila 225** `fe_saldos_registro` · `objetos_225` 17 · `md5_decidir` `c661317d…` ·
+  `md5_deshacer` `9bcdc2f1…` · trigger `trg_caja_pago_fe_revisar` en `cash_movements` (y los tres de antes igual) ·
+  triggers `trg_fe_saldo_vinculo_*` en `fe_clasificaciones`, `fe_cruces`, `fe_pago_grupos` y `documents` (2) · **todo lo
   demás igual** (si entró un pago entre las dos lecturas, `caja_md5` cambia: repetir el antes al instante). Y:
   `select count(*) from public.supplier_credits where fe_nota_id is not null` → 0 · `fe_saldo_bitacora` 0 filas ·
   `has_function_privilege('anon', 'public.fe_saldos_registro(text)', 'EXECUTE')` → false.
@@ -145,15 +182,16 @@ si es la de `fe_conciliacion`, alguien la cambió: se para) · «Cruce de compra
 ## 7. Vuelta atrás
 `scripts/sql/225_rollback.sql` (una transacción) **y en el mismo momento** un PR que saca el `.sql` de `main` (si ya está
 en el ledger, el `.sql` se queda: regla 10). Devuelve `fe_nota_decidir` y `fe_nota_deshacer` a la 212 y saca los
-triggers de la ronda 3 (también el de `cash_movements`). **Todos** los créditos de NC electrónica
+triggers de las rondas 3 y 4 (también el de `cash_movements` y los de `documents`, `fe_clasificaciones`, `fe_cruces` y
+`fe_pago_grupos`). **Todos** los créditos de NC electrónica
 quedan con **saldo 0** (monto = lo ya aplicado; lo aplicado no cambia): sin la columna de local se podrían aplicar en
 cualquier local (D-B4). Lo que quedaba abierto va en la exportación; si hace falta, owner o manager lo cargan a mano. Con datos,
 frena hasta exportar (encabezado del rollback) y marcar `set satori.rollback_225_exportado = 'si'`.
 
 ## 8. Prompt para la sesión de CC del dueño (staging; conector de Supabase o Management API, ref fijo)
 ```
-TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/40-saldos-a-favor, código en 0b48f45 (ronda 3; la cabeza del PR #457 al firmar).
-Objetivo: batería (87 casos) y P2 de la mig 225 en STAGING, sin dejar nada: cada bloque termina en un ERROR a propósito con
+TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/40-saldos-a-favor, código en 186a4b8 (ronda 4; la cabeza del PR #457 al firmar).
+Objetivo: batería (100 casos) y P2 de la mig 225 en STAGING, sin dejar nada: cada bloque termina en un ERROR a propósito con
 el resultado en JSON (nunca llega a commit). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura:
    select max(version) from supabase_migrations.schema_migrations;   → 216 o más (necesita 212 y 216)
@@ -165,7 +203,7 @@ el resultado en JSON (nunca llega a commit). De a UNA llamada por vez.
    Si un md5 no da, PARÁ y traelo (la guarda frenaría igual; staging no es espejo de prod).
 1. En el clon de la rama:  python3 scripts/sql/225_pruebas.py --bloque-staging > /tmp/b225.sql
    Corré /tmp/b225.sql en UNA llamada (execute_sql del conector o la Management API).
-   → ERROR «225-RESULTADO {"ok": 87, "total": 87, "fallan": []}»
+   → ERROR «225-RESULTADO {"ok": 100, "total": 100, "fallan": []}»
 2. python3 scripts/sql/225_pruebas.py --medir > /tmp/m225.sql   (sin --local) y corrélo en UNA llamada.
    → ERROR con un JSON: traé «semilla» y «mediana_ms». Metas: registro < 1500 ms y ≤ ×1,5 de «conciliacion»;
      abrir < 2000 ms y ≤ ×1,6; cerrar < 100 ms. Staging no tiene el volumen: la medición siembra ×3 dentro de la transacción (R45).
@@ -187,3 +225,4 @@ Entrega: las dos salidas, hora CR y SHA.
 | 2026-12-05 ~01:30 | agente constructor | Mig 225 armada; batería 59/59, 29/29 mutaciones, P2 local. Staging pendiente (§8). Sin firma. |
 | 2026-12-05 | agente constructor | Ronda 2 (verificador: CAMBIOS sobre 67d9a9f1): V2/I7, V3, pago con factura anterior al corte, vuelta atrás sin local, 7 mutaciones nuevas. 70/70; 39 + 1 informativa. Sin firma. |
 | 2026-12-05 ~07:45 | agente constructor | Ronda 3 (auditor Grok NO-GO: 344 Alta, 345 Media). Los dos reproducidos en PG16 sobre 9024b2f3 y arreglados: una nota = un crédito vivo (`fe_notas`, índice por nota, trigger, guardas en decidir/deshacer/abrir) y «a revisar» al borrar o cambiar el pago (trigger que solo escribe `supplier_credits`, `fe_saldo_confirmar`). 87/87; 53 mutaciones muerden + 1 informativa. main (c83c143) traído por merge. Pendientes del auditor fuera de este PR: 302, 307, 308, 346, 347. Sin firma. |
+| 2026-12-05 ~08:40 | agente constructor | Ronda 4 (verificador independiente: CAMBIOS; H1 bloqueaba por plata). H1 revalidación al aplicar + «a revisar» por vínculo (triggers que solo escriben `supplier_credits`); H2 candados antes de calcular (prueba de carrera); H3 `approved_at`; H4 aviso de saldo ya usado; H5 caso. 100/100; 64 + 1 informativa; casos y mutaciones del verificador verdes/muerden; 212 con la 225 encima 102/102. «Crédito cerrado bloquea la nota»: recomendado, pendiente de confirmación del dueño. Sin firma. |

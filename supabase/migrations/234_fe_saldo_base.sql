@@ -1,0 +1,244 @@
+-- ╔══════════════════════════════════════════════════════════════════════════════════════╗
+-- ║ 234 · Compras: saldos a favor v2, PR 1 — la base se DERIVA de los hechos (solo lectura) ║
+-- ╚══════════════════════════════════════════════════════════════════════════════════════╝
+--
+-- Diseño: claude/DISENO-saldos-v2-2026-12-05.md (proyecto de Claude), §1, §2, §4, §6 y §7 fila «PR 1». Reemplaza a la
+-- 225 / PR #457 (cerrado sin mergear). Decisiones del dueño (5-dic), tal cual las recomienda el diseño:
+--   D-1 (a) el saldo se DERIVA por factura desde los hechos; el crédito (PR 2) guardará solo la decisión y un tope.
+--   D-2 (a) un exceso ya aplicado queda «a revisar» y resta de los otros saldos del proveedor y local (PR 2).
+--   D-3 (a) si la base sube, la amplía una persona (PR 2).
+--   D-4 (a) lo no medible vale 0 y se trata a mano.
+--
+-- QUÉ HACE (solo lectura; nada escribe):
+--   1. `_fe_saldo_base(local)` (interna): LA ÚNICA que hace la cuenta. Una fila por factura del cruce (las que
+--      `fe_conciliacion` devuelve con la ventana desde el corte; el vínculo factura ↔ pago lo da el cruce, una sola verdad):
+--        base = max(0, pagado_neto − (total − NC + ND))   si es medible;   0 si no (con el motivo).
+--      · pagado_neto: el pago aprobado que el cruce le da a la factura (`amount_crc`), menos los créditos aplicados a ese
+--        pago (que hoy siempre vale lo mismo: un pago con crédito aplicado es «no medible», D-4).
+--      · NC: notas de crédito unidas a la factura con efecto anula, devolución o ajuste de precio, recibidas desde el
+--        corte y no marcadas «ya lo descontaron». ND: TODAS las notas de débito unidas a la factura.
+--      · No medible ⇒ base 0 (motivo): sin pago · pago no aprobado · el cruce no está confirmado (estado distinto de
+--        conciliada, montos distintos o anulada por NC) · factura excluida, rechazada o reclasificada · factura o pago
+--        en otra moneda (solo CRC) · pago de otro proveedor o local, o factura sin proveedor · pago que cubre más de una
+--        factura (cruce, foto con varias facturas o grupo) · pago hecho en parte con crédito (D-4) · alguna nota
+--        «por decidir», «excede» o «sustituye» · una nota que apunta a la factura y no está unida a ella.
+--      · Lo que el cruce no trae (anterior al corte o fuera de la ventana) no aparece: vale 0 (deuda del ítem 54, hacia el
+--        lado seguro).
+--   2. `fe_saldos(local)` (owner y contador; el resto 42501): las facturas con base > 0 y las «a tratar a mano» (no
+--      medibles en las que el pago supera lo esperado), con los números de hoy.
+-- NO toca: `supplier_credits`, `credit_applications`, `apply_supplier_credit`, `cash_movements` (ni lee con candado: los
+-- candados van en el PR 2), `fe_conciliacion`, `_fe_notas`, `fe_saldos_a_favor`, `fe_nota_decidir`, `fe_nota_deshacer`,
+-- pantallas ni sagrados. Nada se puede aplicar todavía.
+-- Vuelta atrás: scripts/sql/234_rollback.sql. Pruebas, oráculo y medición: scripts/sql/234_pruebas.py.
+-- PASE: docs/pases/PASE-234-saldo-base.md.
+
+-- ── 0. Guarda: lo que se lee tiene que ser lo de prod (md5 leído en PROD en solo lectura el 5-dic, ledger 228) ──────
+do $guarda234$
+begin
+  if to_regprocedure('public.fe_corte_historico()') is null or to_regprocedure('public._fe211_puede_local(text)') is null
+     or to_regprocedure('public._fe_rol_compras()') is null or to_regclass('public.credit_applications') is null
+     or to_regclass('public.fe_pago_grupos') is null or to_regclass('public.fe_nota_decisiones') is null
+     or to_regclass('public.fe_referencias') is null then
+    raise exception '234: falta la 053, la 207, la 209, la 211 o la 212: se para sin tocar nada';
+  end if;
+  if to_regprocedure('public._fe_saldo_base(text)') is not null or to_regprocedure('public.fe_saldos(text)') is not null then
+    raise exception '234: algo de la 234 ya existe (¿corrió dos veces?): se para sin tocar nada';
+  end if;
+  -- se lee el JSON de fe_conciliacion (claves de la 212/216: comprobantes[].id, tipo, estado, clase, location_id,
+  -- supplier_id, moneda, total, margen, pago_movimiento, pago_estado, notas[].id/tipo/total/efecto/descontado/recibido_en).
+  -- La 226 y la 228 no la tocan. Si otra migración la reemplaza, se suma su md5 acá y se corre otra vez la batería.
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure)
+     is distinct from '1d361f8a4ca16ba4135749c265276678' /* 216 */ then
+    raise exception '234: public.fe_conciliacion no es la de la 216 (md5 distinto): se para sin tocar nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public.fe_corte_historico()'::regprocedure) is distinct from 'bd52bfbba0ab3fdd72dbfe9be337ae98' /* 209 */ then
+    raise exception '234: public.fe_corte_historico no es la de la 209 (md5 distinto): se para sin tocar nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public._fe_rol_compras()'::regprocedure) is distinct from '88a1994ee678b4e3640426fb3e88260e' /* 207 */ then
+    raise exception '234: public._fe_rol_compras no es la de la 207 (md5 distinto): se para sin tocar nada';
+  end if;
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+       where p.oid = 'public._fe211_puede_local(text)'::regprocedure) is distinct from '687c670838af5a67b5b77c014c4058fa' /* 211 */ then
+    raise exception '234: public._fe211_puede_local no es la de la 211 (md5 distinto): se para sin tocar nada';
+  end if;
+end
+$guarda234$;
+
+-- ── 1. _fe_saldo_base: la única cuenta ──────────────────────────────────────────────────────────────────────────────
+create function public._fe_saldo_base(p_local text default null)
+returns table (factura_id uuid, location_id text, supplier_id uuid, emisor_nombre text, consecutivo text, clave_fin text,
+               moneda text, total numeric, nc numeric, nd numeric, margen numeric, pago_movimiento uuid, pago_monto numeric,
+               aplicado_al_pago numeric, pagado_neto numeric, bruto numeric, base numeric, motivo text)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+#variable_conflict use_column
+declare
+  v_corte timestamptz := public.fe_corte_historico();
+  v_hoy   date := (now() at time zone 'America/Costa_Rica')::date;
+  v_dias  integer;
+  v_conc  jsonb;
+begin
+  -- la ventana del cruce arranca en el corte (D-40-1); lo que queda afuera no aparece = 0
+  v_dias := least(400, greatest(7, v_hoy - (v_corte at time zone 'America/Costa_Rica')::date + 1));
+  v_conc := public.fe_conciliacion(p_local, v_dias);
+  return query
+  with
+  cj as materialized (
+    select c from jsonb_array_elements(coalesce(v_conc -> 'comprobantes', '[]'::jsonb)) c
+     where c ->> 'tipo' in ('factura', 'tiquete', 'factura_compra')
+  ),
+  fc as materialized (
+    select (c ->> 'id')::uuid as fid, c ->> 'location_id' as el, (c ->> 'supplier_id')::uuid as sup,
+           c ->> 'emisor_nombre' as emisor, c ->> 'consecutivo' as consec, c ->> 'clave_fin' as clave_fin,
+           c ->> 'moneda' as moneda, coalesce((c ->> 'total')::numeric, 0) as total, coalesce((c ->> 'margen')::numeric, 0) as margen,
+           c ->> 'estado' as estado, coalesce(c ->> 'clase', 'normal') as clase,
+           (c ->> 'pago_movimiento')::uuid as mov, c ->> 'pago_estado' as pestado,
+           coalesce(c -> 'notas', '[]'::jsonb) as notas
+      from cj
+  ),
+  -- facturas que el cruce le da a cada pago
+  nmov as (
+    select fc.mov, count(*) as n from fc where fc.mov is not null group by fc.mov
+  ),
+  nt as (
+    select fc.fid, n ->> 'tipo' as ntipo, coalesce((n ->> 'total')::numeric, 0) as nmonto, n ->> 'efecto' as efecto,
+           coalesce((n ->> 'descontado')::boolean, false) as descontado, (n ->> 'recibido_en')::timestamptz as nrec,
+           (n ->> 'id')::uuid as nid
+      from fc cross join jsonb_array_elements(fc.notas) n
+  ),
+  ns as (
+    select nt.fid,
+           coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_credito' and not nt.descontado and nt.nrec >= v_corte
+                                             and nt.efecto in ('anula', 'devolucion', 'ajuste_precio')), 0) as nc,
+           coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_debito'), 0) as nd,
+           bool_or(nt.efecto in ('por_decidir', 'excede', 'sustituye')) as sin_decidir
+      from nt group by nt.fid
+  ),
+  -- notas que apuntan a la factura (referencia por clave, por consecutivo del mismo emisor, o decisión a mano) y NO
+  -- están unidas a ella: la cuenta no se puede hacer (una ND reclasificada o de otra moneda dejaría la base arriba)
+  fx as materialized (
+    select f.id as fid, f.clave, f.consecutivo, regexp_replace(coalesce(f.emisor_cedula, ''), '\D', '', 'g') as ced
+      from public.fe_comprobantes f where f.id in (select fc.fid from fc)
+  ),
+  apunta as (
+    select fx.fid, r.comprobante_id as nid
+      from fx join public.fe_referencias r on r.clave_ref = fx.clave
+    union
+    select fx.fid, r.comprobante_id
+      from fx join public.fe_referencias r on r.clave_ref is null and r.consecutivo_ref = fx.consecutivo
+      join public.fe_comprobantes n on n.id = r.comprobante_id
+     where regexp_replace(coalesce(n.emisor_cedula, ''), '\D', '', 'g') = fx.ced
+    union
+    select d.factura_id, d.comprobante_id
+      from public.fe_nota_decisiones d where d.vigente and d.factura_id in (select fc.fid from fc)
+  ),
+  sueltas as (
+    select distinct a.fid
+      from apunta a join public.fe_comprobantes n on n.id = a.nid and n.tipo in ('nota_credito', 'nota_debito')
+     where not exists (select 1 from nt where nt.fid = a.fid and nt.nid = a.nid)
+  ),
+  -- por pago (una pasada agregada cada uno, joins por llave): créditos aplicados, fotos unidas (con todas sus facturas)
+  -- y grupos vigentes
+  movs as materialized (select distinct fc.mov from fc where fc.mov is not null),
+  ap as (
+    select a.applied_to_movement_id as mov, sum(a.amount_applied) as aplicado
+      from public.credit_applications a where a.applied_to_movement_id in (select movs.mov from movs) and not a.reversed
+     group by 1
+  ),
+  dc as (
+    select d.linked_movement_id as mov,
+           sum(greatest(1, case when jsonb_typeof(d.raw_json -> 'documentos') = 'array'
+                                then jsonb_array_length(d.raw_json -> 'documentos') else 1 end)) as n
+      from public.documents d where d.linked_movement_id in (select movs.mov from movs)
+     group by 1
+  ),
+  gr as (
+    select g.cash_movement_id as mov, count(*) as n
+      from public.fe_pago_grupos g where g.vigente and g.cash_movement_id in (select movs.mov from movs)
+     group by 1
+  ),
+  pg as (
+    select fc.*, m.amount_crc as pmonto, m.currency::text as pmoneda, m.supplier_id as psup, m.location_id as ploc,
+           coalesce(ap.aplicado, 0) as aplicado,
+           -- facturas que cubre el pago, también fuera del cruce: cada foto unida (con todas sus facturas) y cada grupo
+           greatest(coalesce(nm.n, 0), coalesce(dc.n, 0) + coalesce(gr.n, 0)) as n_fact,
+           coalesce(ns.nc, 0) as nc, coalesce(ns.nd, 0) as nd, coalesce(ns.sin_decidir, false) as sin_decidir,
+           su.fid is not null as suelta
+      from fc
+      left join public.cash_movements m on m.id = fc.mov
+      left join nmov nm on nm.mov = fc.mov
+      left join ap on ap.mov = fc.mov
+      left join dc on dc.mov = fc.mov
+      left join gr on gr.mov = fc.mov
+      left join ns on ns.fid = fc.fid
+      left join sueltas su on su.fid = fc.fid
+  ),
+  mo as (
+    select pg.*,
+           case when pg.mov is null or pg.pmonto is null then 'sin_pago'
+                when pg.pestado is distinct from 'aprobado' then 'pago_no_aprobado'
+                when pg.estado in ('excluida', 'rechazada_hacienda') then 'excluida'
+                when pg.clase <> 'normal' then 'reclasificada'
+                when pg.estado not in ('conciliada', 'montos_distintos', 'anulada_nc') then 'cruce_sin_confirmar'
+                when pg.moneda is distinct from 'CRC' or pg.pmoneda is distinct from pg.moneda then 'moneda'
+                when pg.sup is null or pg.psup is distinct from pg.sup then 'otro_proveedor'
+                when pg.ploc is distinct from pg.el then 'otro_local'
+                when pg.n_fact <> 1 then 'pago_compartido'
+                when pg.aplicado <> 0 then 'pago_con_credito'
+                when pg.sin_decidir then 'nota_por_decidir'
+                when pg.suelta then 'nota_sin_unir'
+           end as motivo
+      from pg
+  )
+  select mo.fid, mo.el, mo.sup, mo.emisor, mo.consec, mo.clave_fin, mo.moneda, mo.total, mo.nc, mo.nd, mo.margen, mo.mov,
+         mo.pmonto, mo.aplicado, mo.pmonto - mo.aplicado,
+         (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd),
+         case when mo.motivo is null then greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd)) else 0 end,
+         mo.motivo
+    from mo;
+end;
+$function$;
+revoke all on function public._fe_saldo_base(text) from public, anon, authenticated;
+comment on function public._fe_saldo_base(text) is
+  'Mig 234 (saldos v2, D-1). LA ÚNICA cuenta del saldo a favor: por factura del cruce, base = max(0, pagado neto − (factura − NC + ND)); no medible ⇒ 0 con su motivo (D-4). Solo lectura. Interna: la llaman fe_saldos y (PR 2) el control al aplicar.';
+
+-- ── 2. fe_saldos: lectura para owner y contador ─────────────────────────────────────────────────────────────────────
+create function public.fe_saldos(p_local text default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_rol text := public._fe_rol_compras();
+begin
+  if v_rol is null or v_rol not in ('owner', 'contador') then
+    raise exception 'Los saldos a favor los ven el dueño y el contador' using errcode = '42501';
+  end if;
+  if p_local is not null and not public._fe211_puede_local(p_local) then
+    raise exception 'Ese local no es tuyo' using errcode = '42501';
+  end if;
+  return jsonb_build_object('rol', v_rol, 'corte', public.fe_corte_historico(),
+    'facturas', coalesce((select jsonb_agg(jsonb_build_object(
+        'factura_id', b.factura_id, 'location_id', b.location_id, 'supplier_id', b.supplier_id, 'proveedor', sp.name,
+        'emisor_nombre', b.emisor_nombre, 'consecutivo', b.consecutivo, 'clave_fin', b.clave_fin, 'moneda', b.moneda,
+        'total', b.total, 'nc', b.nc, 'nd', b.nd, 'margen', b.margen, 'pago_movimiento', b.pago_movimiento,
+        'pago_monto', b.pago_monto, 'aplicado_al_pago', b.aplicado_al_pago, 'pagado_neto', b.pagado_neto,
+        'bruto', b.bruto, 'base', b.base, 'motivo', b.motivo, 'a_mano', b.motivo is not null)
+        order by (b.motivo is not null), b.emisor_nombre, b.consecutivo, b.factura_id)
+      from public._fe_saldo_base(p_local) b
+      left join public.suppliers sp on sp.id = b.supplier_id
+     where b.base > 0 or (b.motivo is not null and b.bruto > 0)), '[]'::jsonb));
+end;
+$function$;
+revoke all on function public.fe_saldos(text) from public, anon, authenticated;
+grant execute on function public.fe_saldos(text) to authenticated;
+comment on function public.fe_saldos(text) is
+  'Mig 234 (saldos v2). Owner y contador: facturas con saldo a favor derivado (base > 0) y las no medibles que hay que tratar a mano (el pago supera lo esperado). Solo lectura; nada se aplica todavía (PR 2).';

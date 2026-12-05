@@ -100,7 +100,7 @@ frena hasta exportar (encabezado del rollback) y marcar `set satori.rollback_225
 
 ## 8. Prompt para la sesión de CC del dueño (staging; conector de Supabase o Management API, ref fijo)
 ```
-TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/40-saldos-a-favor, cabeza @@SHA@@ (o la que diga el PR #457).
+TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/40-saldos-a-favor, código en c1497b06 (la cabeza del PR #457 al firmar).
 Objetivo: batería (70 casos) y P2 de la mig 225 en STAGING, sin dejar nada: cada bloque termina en un ERROR a propósito con
 el resultado en JSON (nunca llega a commit). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura:

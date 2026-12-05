@@ -83,7 +83,7 @@ nuevas las hace el sincronizador; acá solo cambia el estado).
   228; casos 98a/98b y mutaciones `sin_guarda_sync_candado` / `guarda_sync_por_md5`). Tampoco depende de `aviso_marcar_visto`.
 - `sha256` `supabase/migrations/229_inv_catalogo_editar_lote.sql` = ver el cuerpo del PR (se recalcula en cada ronda)
 - md5 sin espacios de los cuerpos (ronda 2, sobre la 228; `--medir` los devuelve en `md5_229`): `inv_producto_reasignar`
-  `044c8d7b…` · `inv_lote_aceptar` `768d8bce…` (ronda 4, Grok 351; antes `68d67f4a…`) · `inv_lote_deshacer` `217e4fc3…` (ronda 5: «desactivados»; antes `31f7e0c3…`) ·
+  `044c8d7b…` · `inv_lote_aceptar` `1c826321…` (ronda 8, `v_hay`; antes `768d8bce…`, `68d67f4a…`) · `inv_lote_deshacer` `217e4fc3…` (ronda 5: «desactivados»; antes `31f7e0c3…`) ·
   `inv_producto_editar` `16b088ea…` · gancho `28912d45…` · `inv_producto_activo` `03659179…` (ronda 4, Grok 350)
 - Guarda R13 (vivas): `inv_producto_reasignar` `35ffa74ae1e20e8d415d2586e39fe8c1` (el que deja la 228; en prod HOY sigue el de la 224, `c7451ede…`, hasta que entre la 228) · `inv_linea_resolver`
   `1f4730478c63670d7fa1d198bd76d255` (208) · `inv_compras_sincronizar`: solo que tome `inv-sync:` (sin md5) ·
@@ -190,6 +190,23 @@ Esperado: los 6 md5 de §2 (reasignar = `35ffa74a…`, el de la 228; activo = `d
   consulta `v_hay` (`fe_comprobantes_pl` × `fe_lineas` filtrada por proveedores del lote) elige nested loop con la pkey de
   `fe_lineas` recorrida entera por cada FE (58 M filas descartadas, 11 s). Arreglo posible (no aplicado: la migración no se
   toca): buscar por (proveedor, llave) con EXISTS por índice. Decide el coordinador.
+- **Ronda 8 · arreglo de `v_hay` (hallazgo de la ronda 7):** la consulta «¿hay líneas de ese proveedor con esa llave en el
+  local?» de `inv_lote_aceptar` era UN join `fe_comprobantes_pl × fe_lineas` filtrado por los proveedores del lote. Plan malo
+  capturado (auto_explain, local, seed ×3 sin estadísticas, 11,0 s): `Nested Loop` (estimado rows=1) con `Index Scan using
+  fe_lineas_pkey` **sin Index Cond** (16 140 filas × 3 600 vueltas, `Rows Removed by Join Filter: 58 087 860`) debajo de un
+  `Hash Semi Join` sobre `jsonb_array_elements`. **Ahora:** por proveedor y en dos pasos sin join: (1) los ids de
+  `fe_comprobantes_pl` del local con `emisor_cedula = proveedor` (2,6 ms sin estadísticas) y (2) `fe_lineas where
+  comprobante_id = any (ids)` (una sola tabla; 180 ms sin estadísticas, casi todo `_inv_llave`). Ese plan de 58 M filas ya no
+  se puede armar. Mismo resultado (100 llaves en el escenario; batería igual). Mutaciones nuevas: `v_lote_otro_local` (paso 1
+  sin el local) → l6b · `v_hay_todas_las_lineas` (paso 2 sin los ids) → l6b.
+  **lote20, local, ×3, 12 corridas c/u** (frío = base recién armada + semilla recién sembrada + Postgres reiniciado; caliente
+  = la siguiente): **después** frío 1,41–2,17 s · caliente 1,43–1,98 s; **antes**, mismo protocolo, frío 1,43–2,78 s ·
+  caliente 1,47–2,31 s (este protocolo NO dispara el plan malo; las corridas de 10–13 s de la ronda 7 salieron de bases con
+  estadísticas viejas). **Peor caso sintético** (solo local: estadísticas de `fe_comprobantes` y `fe_lineas` borradas antes del
+  lote): antes 7,8–8,1 s, después 7,6–10,3 s, pero **8,4 de 9,3 s están adentro de `inv_compras_sincronizar` (208/218)**, una
+  sentencia por compra × 1 743 (6,1 s); lo propio de la 229 suma 0,6 s (`v_hay` 0,36 s). Eso es de la 208/218 y no se tocó.
+  Batería 90/90 · bloques 62+29 y `--con228` 9 bloques (máx. 94,3 KB) · mutaciones 60/60 · carrera S1–S8 y 7/7 · contratos
+  88/88 y 38/38.
 - **Mutaciones (rondas 1–3): 32/32 muerden** (`--mutar todas`; `--lista` dice qué cae con cada una).
 - **Contrato de igualdad:** `--contrato` (base `HASTA=222`): la batería de la 224 con la 224 + 229 → **88/88**.
 - **P2** (`--medir --local`, semilla ×3 de la 224: 3 600 FE, 16 140 líneas, 631 reglas; lote de 20 líneas que YA tienen
@@ -271,6 +288,7 @@ Ver la descripción del PR (spec, D-42-x y «DECISIÓN DEL DUEÑO»).
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | — | — | Sin firma todavía |
+| 2026-12-05 | Agente constructor | Ronda 8: `v_hay` en dos pasos sin join (plan de 58 M filas imposible); lote20 frío 1,4–2,2 s; el peor caso sintético está en la sincronización 208/218 |
 | 2026-12-05 | Agente constructor | Ronda 7: P2 de staging en 3 pasos (sembrar con COMMIT · medir 1 ronda por llamada ×3 · limpiar); hallazgo de rendimiento: lote20 en frío 10–13 s (consulta `v_hay`) |
 | 2026-12-05 | Agente constructor | Ronda 6: `--con228` en 9 bloques < 95 KB (1c pesaba 104 KB); mismos casos, mismas mutaciones; migración sin cambios |
 | 2026-12-05 | Agente constructor | Ronda 5: menores del verificador (S8, f9b, «desactivados» solo los que pasaron a inactivo) |

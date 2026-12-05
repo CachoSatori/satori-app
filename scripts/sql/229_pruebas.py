@@ -189,10 +189,31 @@ def preludio() -> str:
 # UNA vez, como texto en una tabla temporal (_txt229), y se ejecutan desde ahí; la batería se parte en dos bloques
 # independientes (cada uno con el mismo escenario): 1 = E (editar) y L (lote y deshacer) · 2 = F (fusionar) y 90+ (guardas).
 BLOQUES = (1, 2)
-MAX_BLOQUE = 100_000
+MAX_BLOQUE = 95_000   # tope propio (la API acepta ~100 KB): margen para el SQL de la llamada
 
 
-BLOQUES_CON228 = ('1a', '1b', '1c', '2a', '2b', '2c')   # con la 228 adentro no entran en 2: E · L (2 partes) · F · 90–97 · 98
+# con la 228 adentro (≈ 71 KB de las dos migraciones) no entran en 2: E · L en 4 partes (1b, 1c; 1d = l30–l31 y 1e = Grok 351
+# arrancan del escenario: no dependen de lo anterior de L) · F · guardas 90–94 · 95–99 · 98 (las guardas, sin escenario:
+# no lo usan y con la vuelta atrás adentro no entra)
+BLOQUES_CON228 = ('1a', '1b', '1c', '1d', '1e', '2a', '2b', '2b2', '2c')
+SIN_ESCENARIO = ('2b', '2b2', '2c')
+
+
+def podar_utilidades(cabecera: str, resto: str, sin_escenario: bool = False) -> str:
+    """Solo en bloques: saca de las utilidades las funciones pg_temp que el bloque no usa (ni directa ni indirectamente).
+    No cambia ningún caso: una función que faltara haría fallar el bloque con un error, nunca lo pondría en verde."""
+    i, j = cabecera.index('-- ── utilidades'), cabecera.index('-- ── escenario')
+    if sin_escenario:
+        cabecera = cabecera[:j]
+    trozos = re.split(r'(?m)^(?=create |-- )', cabecera[i:j])
+    nombre = lambda t: (re.match(r'create function pg_temp\.(\w+)\(', t) or [None, None])[1]
+    usadas = set(re.findall(r'pg_temp\.(\w+)\(', cabecera[:i] + cabecera[j:] + resto))
+    while True:
+        nuevas = {n for t in trozos if (nm := nombre(t)) in usadas for n in re.findall(r'pg_temp\.(\w+)\(', t)} - usadas
+        if not nuevas:
+            break
+        usadas |= nuevas
+    return cabecera[:i] + ''.join(t for t in trozos if nombre(t) is None or nombre(t) in usadas) + cabecera[j:]
 
 
 def con228() -> str:
@@ -209,7 +230,7 @@ def armar(local: bool, mutar: str | None = None, bloque: int | str | None = None
     assert '$mig229$' not in mig
     s = s.replace('-- @@preludio@@', (preludio() if local else '-- (sin preludio: staging)') + ('\n' + con228() if con_228 else ''))
     rb = rollback_texto(ROLLBACK, 'rb229t')
-    if bloque in ('1a', '1b', '1c', '2a', 1):
+    if bloque in ('1a', '1b', '1c', '1d', '1e', '2a', 1):
         rb = "''"   # la vuelta atrás solo la usan los casos 90+ (bloque 2)
     if bloque is not None:
         # sin comentarios ni sangría FUERA de los cuerpos (sql_compacto respeta los $…$: las huellas md5 no cambian)
@@ -218,14 +239,17 @@ def armar(local: bool, mutar: str | None = None, bloque: int | str | None = None
     s = s.replace('-- @@229_textos@@', 'create temp table _txt229 on commit drop as select $mig229$' + mig + '$mig229$::text as mig, '
                   + rb + '::text as rb;')
     if bloque is not None:
-        i1, i1b, i1c = s.index('-- @@b1@@'), s.index('-- @@b1b@@'), s.index('-- @@b1c@@')
-        i2, i2b, i2c, fin = s.index('-- @@b2@@'), s.index('-- @@b2b@@'), s.index('-- @@b2c@@'), s.index("\nselect n, case when ok")
+        i1, i1b, i1c, i1c2, i1d = (s.index('-- @@b1@@'), s.index('-- @@b1b@@'), s.index('-- @@b1c@@'), s.index('-- @@b1c2@@'),
+                                   s.index('-- @@b1d@@'))
+        i2, i2b, i2b2, i2c = s.index('-- @@b2@@'), s.index('-- @@b2b@@'), s.index('-- @@b2b2@@'), s.index('-- @@b2c@@')
+        fin = s.index("\nselect n, case when ok")
         # 1c (segunda mitad de L) arranca del lote ya aceptado: repite, sin casos, las 4 tablas que arma la primera mitad
         prep = ''.join(s[k:s.index('\n', s.index(';', k)) + 1] for k in (s.index('create temp table _l1i '), s.index('create temp table _hl '),
                                                             s.index('create temp table _l8 '), s.index('create temp table _g1 ')))
-        parte = {1: s[i1:i2], '1a': s[i1:i1b], '1b': s[i1b:i1c], '1c': prep + s[i1c:i2], 2: s[i2:fin], '2a': s[i2:i2b],
-                 '2b': s[i2b:i2c], '2c': s[i2c:fin]}[bloque]
-        s = s[:i1] + parte + s[fin:]
+        parte = {1: s[i1:i2], '1a': s[i1:i1b], '1b': s[i1b:i1c], '1c': prep + s[i1c:i1c2], '1d': s[i1c2:i1d], '1e': s[i1d:i2],
+                 2: s[i2:fin],
+                 '2a': s[i2:i2b], '2b': s[i2b:i2b2], '2b2': s[i2b2:i2c], '2c': s[i2c:fin]}[bloque]
+        s = podar_utilidades(s[:i1], parte + s[fin:], bloque in SIN_ESCENARIO) + parte + s[fin:]
         s = compactar(s)
     assert not re.search(r'@@(preludio|229\w*)@@', s)
     return s
@@ -543,7 +567,10 @@ if __name__ == '__main__':
         res: dict[str, bool] = {}
         salida = ''
         for b in (BLOQUES_CON228 if c228 else BLOQUES):
-            r, t = correr(conn, armar(local, mut, b, c228))
+            sql = armar(local, mut, b, c228)
+            n = len(para_staging(armar(False, mut, b, c228)).encode())   # lo que viajaría a staging (sin el preludio local)
+            assert n < MAX_BLOQUE, f'bloque {b}: {n} bytes'
+            r, t = correr(conn, sql)
             if not r:
                 return {}, t
             res.update(r)

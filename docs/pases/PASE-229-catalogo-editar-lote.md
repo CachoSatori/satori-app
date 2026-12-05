@@ -222,8 +222,9 @@ deshace** lotes ni ediciones: antes, `inv_lote_deshacer(id, nota)` si hace falta
 aceptar en fila (`PGRST202` → camino viejo) y «Editar artículo…» falla con su mensaje: revertir también el front.
 
 ## 8. Prompt para la sesión de CC del dueño (staging; Management API, ref fijo)
-Tamaños por llamada (< 100 KB c/u): con la 228 ya en staging, 2 bloques (≈ 85 y 78 KB) y P2 ≈ 52 KB; SIN la 228 en staging
-(`--con228`, la aplica adentro de la misma transacción descartada), 6 bloques (≈ 88, 92, 95, 87, 99 y 95 KB) y P2 ≈ 75 KB. La
+Tamaños por llamada (tope propio < 95 KB c/u, lo verifica el .py antes de mandar): con la 228 ya en staging, 2 bloques (≈ 94 y
+87 KB) y P2 ≈ 52 KB; SIN la 228 en staging (`--con228`, la aplica adentro de la misma transacción descartada), **9 bloques**
+(ronda 6: 90, 94, 95-, 88, 90, 90, 90, 90 y 88 KB; L en 4 partes, guardas en 3 y sin escenario) y P2 ≈ 79 KB. La
 migración va UNA vez por llamada (como texto en una tabla temporal; las huellas md5 de los cuerpos no cambian).
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/42-catalogo-editar-fusionar, cabeza <SHA del PR>.
@@ -257,5 +258,6 @@ Ver la descripción del PR (spec, D-42-x y «DECISIÓN DEL DUEÑO»).
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
 | — | — | Sin firma todavía |
+| 2026-12-05 | Agente constructor | Ronda 6: `--con228` en 9 bloques < 95 KB (1c pesaba 104 KB); mismos casos, mismas mutaciones; migración sin cambios |
 | 2026-12-05 | Agente constructor | Ronda 5: menores del verificador (S8, f9b, «desactivados» solo los que pasaron a inactivo) |
 | 2026-12-05 | Agente constructor | Ronda 4 (Grok 350 y 351): guarda de reactivar en `inv_lote_aceptar` e `inv_producto_activo` frena con pase vigente; main al día (merge) |

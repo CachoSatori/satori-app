@@ -467,6 +467,7 @@ select pg_temp.ok('l29 el OWNER deshace el lote de un manager (owner y contador:
   and exists (select 1 from public.inv_linea_producto r where r.vigente and r.llave = pg_temp.llave('OTRO') and r.producto_id = pg_temp.id('K'))
   and pg_temp.vigente_a_inactivo() = 0, (select v::text from _d3));
 select pg_temp.dueno(format('select public.inv_producto_activo(%L, true)::text', pg_temp.id('B')));
+-- @@b1c2@@
 -- guarda de compra duplicada: la línea DUP ya cuenta por otra compra cuando se deshace → no devuelve una segunda
 select pg_temp.regla(5, 'DUP', 'B', 1);
 select pg_temp.sync();
@@ -506,6 +507,7 @@ begin
 end
 $l31$;
 
+-- @@b1d@@
 -- ── Grok 351: el lote reactiva SOLO si la última baja del artículo es el deshacer de ese lote y no está fusionado ──
 -- (a) bajado a mano después del deshacer (lo reactivan y lo vuelven a bajar a mano): no se reactiva, choca
 create function pg_temp.nuevo351(n text) returns jsonb language sql as $$
@@ -691,6 +693,7 @@ begin
   end;
 end
 $g94$;
+-- @@b2b2@@
 do $g95$
 begin
   begin

@@ -80,6 +80,20 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # no es idempotente
     'igual_sin_idempotencia': ([("  if v_id is not null then\n    return jsonb_build_object('resultado', 'ya_estaba', 'id', v_id);\n",
                                  "  if false then\n    return jsonb_build_object('resultado', 'ya_estaba', 'id', v_id);\n")], {'5b'}),
+    # 326 · ronda 2 (verificador): cada condición de la regla y el permiso del local
+    'igual_sin_vigente': ([("                  where r.vigente and r.location_id = v_loc and r.proveedor = v_prov and r.llave = v_llave\n",
+                            "                  where r.location_id = v_loc and r.proveedor = v_prov and r.llave = v_llave\n")], {'5i'}),
+    'igual_sin_proveedor': ([("                  where r.vigente and r.location_id = v_loc and r.proveedor = v_prov and r.llave = v_llave\n",
+                              "                  where r.vigente and r.location_id = v_loc and r.llave = v_llave\n")], {'5j'}),
+    'igual_sin_local_regla': ([("                  where r.vigente and r.location_id = v_loc and r.proveedor = v_prov and r.llave = v_llave\n",
+                                "                  where r.vigente and r.proveedor = v_prov and r.llave = v_llave\n")], {'5k'}),
+    'igual_sin_puede_local': ([("  if not public._fe_puede_local(v_loc) then\n", "  if false then\n")], {'5l'}),
+    'igual_sin_candado': ([("  perform pg_advisory_xact_lock(hashtextextended('inv-asociar-igual:' || p_linea || '|' || p_producto, 228));\n", "")], {'5m'}),
+    # 325 · ronda 2: null marca todo hasta ahora
+    'visto_null_pasa': ([("  if p_hasta is null then\n", "  if false then\n")], {'4h'}),
+    # 224-2 · ronda 2: el orden viejo en el cuerpo (la carrera de verdad, 228_carrera.py)
+    'deshacer_orden_viejo': ([None], {'2b'}),
+    'reasignar_orden_viejo': ([None], {'2c'}),
     # ── guarda ──
     'sin_guarda_md5': ([("      raise exception '228: public.% no es la versión esperada (md5 %; ¿la 228 ya corrió?): se para sin tocar nada', v_k, coalesce(v_md5, 'no existe');\n",
                          "      null;\n")], {'90', '93'}),
@@ -99,6 +113,10 @@ MUT_ORDEN = {
                              "  perform 1 from public.inv_productos p where p.id in (g.origen_id, g.destino_id) order by p.id for update;\n"
                              "  perform pg_advisory_xact_lock(hashtextextended('inv-sync:' || g.location_id, 208));\n"),
 }
+
+
+MUTACIONES['deshacer_orden_viejo'] = ([MUT_ORDEN['deshacer_orden_viejo']], {'2b'})
+MUTACIONES['reasignar_orden_viejo'] = ([MUT_ORDEN['reasignar_orden_viejo']], {'2c'})
 
 
 def migracion(mutar: str | None, cambios: list[tuple[str, str]] | None = None) -> str:

@@ -19,7 +19,7 @@ candado `inv-sync:` (lo hace, en la 218 y en la 226). Entran en cualquier orden.
 | `inv_producto_reasignar` (224) | Frena (22023, también en la vista) un origen **inactivo y sin reglas vigentes**. Toma `inv-sync:<local>` **antes** del `FOR UPDATE` de los dos artículos | 224-1 y 224-2 |
 | `inv_producto_reasignacion_deshacer` (224) | `inv-sync:` antes del `FOR UPDATE` | 224-2 |
 | `_inv_regla_a_activo` (trigger S4 de la 224) | Toma `inv-sync:<local de la regla>` antes de su `FOR SHARE` del artículo | 224-2 (el resolver entra por acá) |
-| `aviso_marcar_visto` (220) | `least(p_hasta, now())`; una marca vieja en el futuro baja a `now()` en el próximo «Visto»; nunca baja de lo ya visto | Grok 325 |
+| `aviso_marcar_visto` (220) | `least(p_hasta, now())`; una marca vieja en el futuro baja a `now()` en el próximo «Visto»; nunca baja de lo ya visto; `p_hasta` null → 22023 (como la 220; ronda 2: pasa a plpgsql, sigue INVOKER) | Grok 325 |
 | `inv_asociar_igual_registrar` (222) | La línea tiene que estar **asociada a ese artículo** (regla vigente local + emisor + llave → producto; si no, 22023). **Idempotente:** misma línea, artículo y aviso → `ya_estaba` con la fila de antes (candado `inv-asociar-igual:`) | Grok 326 |
 
 - **224-1 (el caso):** el pase de la 217 deja X inactivo con sus reglas dadas de baja. Pasar X a otro le cambiaba
@@ -39,12 +39,12 @@ candado `inv-sync:` (lo hace, en la 218 y en la 226). Entran en cualquier orden.
   reintenta una vez un error pasajero y, si no queda, lo dice sin frenar (Grok 326).
 
 ## 2. Huellas (cabeza del PR al firmar)
-- `supabase/migrations/228_inv_menores_224_aviso_asociar.sql` md5 `518e21eba64d5ddfea99e963925d7c42` · `scripts/sql/228_rollback.sql` md5 `efd6c81d3d2c9c4085a36d0823a0d2e7`.
+- `supabase/migrations/228_inv_menores_224_aviso_asociar.sql` md5 `0e33fb93a5b25b724fb892ff8489edb1` · `scripts/sql/228_rollback.sql` md5 `e327c97bd26ec99771491f8ca6341d86`.
 - Guarda (md5 del cuerpo vivo sin espacios, = archivo de su migración cargado en Postgres 16; staging lo confirma al correr la
   batería): reasignar `c7451ede…` · deshacer `704350930f07…` · trigger `…e524bd312f127ffb5eedd6c3` · `aviso_marcar_visto` `2fee47ce…` ·
   `inv_asociar_igual_registrar` `fad36d32…` · `inv_linea_resolver` `1f473047…` · `_fe_emisor_gasto_pase_revertir` `b3f32d96…` ·
   `fe_emisor_gasto_pasar_anterior` `129a51df…`.
-- Después de la 228: reasignar `35ffa74a…` · deshacer `651f984b…` · trigger `54d9260a…` · aviso `2ddc3be3…` · asociar `149de33b…`.
+- Después de la 228: reasignar `35ffa74a…` · deshacer `651f984b…` · trigger `54d9260a…` · aviso `52ef4c1a…` · asociar `149de33b…`.
 
 ## 3. Lecturas previas en PROD (solo lectura; las hace la coordinadora antes de pedir la firma)
 ```sql
@@ -67,12 +67,14 @@ select jsonb_build_object(
                                   and r.llave = public._inv_llave(l.codigo_comercial, l.cabys, l.detalle, public._inv_unidad(l.unidad, l.unidad_comercial)))))::text;
 rollback;
 ```
-Esperado: los 8 md5 de §2 (si alguno es otro, la guarda frena: parar y avisar). Los conteos son datos de hoy: la 228 **no
+**Leído en PROD (5-dic, coordinadora, solo lectura):** los 8 md5 de «antes» coinciden con §2, y D-228-2 dio
+`reglas_vigentes_a_inactivos` 0 · `visto_en_el_futuro` 0 · `asociar_igual_repetidas` 0 (sin datos viejos que corregir).
+Esperado al repetirla antes del merge: lo mismo (si algún md5 es otro, la guarda frena: parar y avisar). Los conteos son datos de hoy: la 228 **no
 los corrige** (no toca datos); si `reglas_vigentes_a_inactivos` o `visto_en_el_futuro` dan > 0, se anotan y se decide aparte.
 
 ## 4. Pruebas (local, Postgres 16, base `HASTA=224` + preludios 207/211; ROLLBACK)
-- `python3 scripts/sql/228_pruebas.py --psql "dbname=<base>" --local` → **30/30**.
-- `--mutar todas` → **11/11 muerden** (cada una tira sus casos; 91/93/94 caen además en las que cambian cuerpos: la vuelta
+- `python3 scripts/sql/228_pruebas.py --psql "dbname=<base>" --local` → **38/38** (ronda 2: 2b/2c, 4h, 5i–5m).
+- `--mutar todas` → **19/19 muerden** (cada una tira sus casos; 91/93/94 caen además en las que cambian cuerpos: la vuelta
   atrás compara md5 de la 228 sin mutar).
 
   | Mutación | Caen |
@@ -83,6 +85,9 @@ los corrige** (no toca datos); si `reglas_vigentes_a_inactivos` o `visto_en_el_f
   | `vista_sin_rol` (224-3) | 3a (el manager ve la vista previa) |
   | `visto_sin_acotar` / `visto_no_baja_futuro` | 4a–4d / 4d |
   | `igual_sin_asociacion` / `igual_sin_idempotencia` | 5c, 5d / 5b |
+  | `igual_sin_vigente` / `_sin_proveedor` / `_sin_local_regla` / `_sin_puede_local` / `_sin_candado` (ronda 2) | 5i / 5j / 5k / 5l / 5m (sin candado, dos toques a la vez dejan 2 filas) |
+  | `visto_null_pasa` (ronda 2) | 4h |
+  | `deshacer_orden_viejo` / `reasignar_orden_viejo` (ronda 2; orden en el cuerpo vivo) | 2b / 2c |
   | `sin_guarda_md5` / `sin_guarda_sync` | 90, 93 / 94 |
 - `python3 scripts/sql/228_carrera.py <base>` (tres sesiones, solo local) → **6/6**: S1–S4 de la 224 con la 228 (mismo
   resultado) · **S5** pase de la 217 + reasignar del artículo que el pase deja inactivo: sin deadlock, reasignar frena (224-1)
@@ -113,9 +118,9 @@ archivo NO se borra (regla 10): se corrige con migración nueva.
 ## 8. Prompt para la sesión de CC del dueño (staging; Management API, ref fijo)
 ```
 TURNO DE STAGING (ref hwiatgicyyqyezqwldia = satori-staging; NO prod). Rama claude/menores-224-325-326, cabeza <SHA del PR>.
-Objetivo: batería (30 casos), 11 mutaciones y P2 de la mig 228 en STAGING, sin dejar nada: cada corrida es UN bloque que
+Objetivo: batería (38 casos), 19 mutaciones y P2 de la mig 228 en STAGING, sin dejar nada: cada corrida es UN bloque que
 termina en un ERROR a propósito con el resultado en JSON (raise exception '228-RESULTADO {…}'; nunca llega a commit). El
-bloque pesa ~72 KB (tope 100 KB: el .py frena si pasa). De a UNA llamada por vez.
+bloque pesa ~76 KB (tope 100 KB: el .py frena si pasa). De a UNA llamada por vez.
 0. Leé el ref en pantalla. Solo lectura:
    select max(version) from supabase_migrations.schema_migrations;   → 224 o más
    select jsonb_object_agg(proname, md5(regexp_replace(prosrc,'\s','','g'))) from pg_proc
@@ -123,12 +128,12 @@ bloque pesa ~72 KB (tope 100 KB: el .py frena si pasa). De a UNA llamada por vez
                       'inv_asociar_igual_registrar','inv_linea_resolver','_fe_emisor_gasto_pase_revertir','fe_emisor_gasto_pasar_anterior');
      → los 8 md5 de PASE-228 §2 (si alguno es otro: pará y traelo)
 1. En el clon de la rama, con SUPABASE_ACCESS_TOKEN de la sesión (no lo muestres):
-   python3 scripts/sql/228_pruebas.py --staging                 → {"ok": 30, "total": 30, "fallan": [], …}
-   python3 scripts/sql/228_pruebas.py --staging --mutar todas   → 11 líneas «✓», ninguna «✗»
+   python3 scripts/sql/228_pruebas.py --staging                 → {"ok": 38, "total": 38, "fallan": [], …}
+   python3 scripts/sql/228_pruebas.py --staging --mutar todas   → 19 líneas «✓», ninguna «✗»
    python3 scripts/sql/228_pruebas.py --staging-medir           → 3 líneas «✓» (vista < 500 ms; reasignar y deshacer < 8 s y
                                                                   ≤ ×2 de resolver_regla); md5_224 = 35ffa74a… · 651f984b… · 54d9260a…
    (Para verlo a mano: --armar-staging imprime el bloque; --mutar X, el de una mutación.)
-   md5 del .sql en el clon: 518e21eba64d5ddfea99e963925d7c42
+   md5 del .sql en el clon: 0e33fb93a5b25b724fb892ff8489edb1
    Si reasignar da > ×2, corré --staging-medir UNA vez más y traé las dos salidas (en local la primera en frío dio ×2,68).
    228_carrera.py es solo local: no la corras en staging.
 2. Repetí el 0 (mismos md5: la 228 no quedó) y:
@@ -138,13 +143,22 @@ para esquivarlo (regla 14): pará y avisá. Si sale «✗» o fallan casos, no r
 Entrega: las tres salidas, hora CR y SHA.
 ```
 
+**Límite conocido (325, «Visto»):** el cliente compara con la precisión de la base (µs, `instanteUs`) y ordena por (`en`, `id`)
+igual que la consulta. «Visto hasta» guarda solo el instante, no el `id`: si más de 50 cambios caen en el MISMO microsegundo que
+el primero que queda afuera, «Visto» marca solo los anteriores a ese instante (los del empate vuelven a salir; nunca se
+esconden). Si los 50 mostrados tienen ese mismo instante, «Visto» no marca nada. Guardar también el `id` sería otra columna en
+`aviso_visto` (no vale el costo: la bitácora escribe un cambio por transacción).
+**Preexistente (backlog #54):** activar y desactivar el mismo artículo (208 mueve `actualizado_en`) y después deshacer el pase
+de la 217 deja una regla vigente en un inactivo. No lo abre la 228.
+
 ## 9. Decisiones abiertas
 - **D-228-1 · límite 208 ↔ 217 (pre-existente):** (a) dejarlo (40P01 raro, se reintenta; **recomendada**) · (b) migración
   aparte que toque `inv_linea_resolver` para pedir `inv-sync:` antes de dar de baja la regla vieja · (c) tocar la 217.
-- **D-228-2 · datos viejos:** si §3 da `reglas_vigentes_a_inactivos` > 0 o `asociar_igual_repetidas` > 0, ¿se limpian? (la 228
-  no lo hace; recomendado: solo listar y decidir con los casos a la vista).
+- **D-228-2 · datos viejos:** cerrada: en prod dio 0/0/0 (§3), no hay nada que limpiar.
 
 ## 10. Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué |
 |---|---|---|
-| 2026-12-05 | Agente constructor | PR en borrador; local: batería 30/30, mutaciones 11/11, carrera 6/6 y 3/3, P2. Staging: pendiente (§8) |
+| 2026-12-05 | Agente constructor | PR #462 en borrador; local: batería 30/30, mutaciones 11/11, carrera 6/6 y 3/3, P2. Staging: pendiente (§8) |
+| 2026-12-05 | Coordinadora | Lecturas de §3 en prod: 8 md5 coinciden · D-228-2 0/0/0 |
+| 2026-12-05 | Agente constructor | Ronda 2 (verificador: CAMBIOS): null en «Visto», 8 casos y 8 mutaciones nuevas, µs en el cliente. Batería 38/38, mutaciones 19/19. Cuerpo de `inv_producto_reasignar` sin cambios (`35ffa74a…`, base del #461) |

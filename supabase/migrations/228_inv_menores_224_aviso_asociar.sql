@@ -24,7 +24,7 @@
 --      inv_linea_resolver o la 217 (DECISIÓN DEL DUEÑO; Postgres lo corta con 40P01 y la persona reintenta: no deja nada a medias).
 --   3. aviso_marcar_visto (220) — Grok 325: `p_hasta` se acota a now() (un «visto hasta» en el futuro escondía los cambios que
 --      llegaran hasta esa hora). Si la fila ya tenía uno en el futuro, se baja a now() en el próximo «Visto». Nunca retrocede
---      por debajo de lo ya visto. La parte de «más de 50» está en el cliente (CambiosProveedoresInicio).
+--      por debajo de lo ya visto. p_hasta null → 22023 (la 220 lo rechazaba por el not null). Pasa a plpgsql (sigue INVOKER). La parte de «más de 50» está en el cliente (CambiosProveedoresInicio).
 --   4. inv_asociar_igual_registrar (222) — Grok 326: (a) la línea tiene que estar ASOCIADA a ese artículo (regla vigente
 --      local + emisor + llave → producto), si no 22023; (b) idempotente: la misma línea, el mismo artículo y el mismo aviso
 --      devuelven `ya_estaba` con la fila de antes (candado por línea y artículo: dos toques a la vez dejan UNA fila).
@@ -355,17 +355,26 @@ $function$;
 -- ── 4. «Visto» de los avisos (220): p_hasta acotado a ahora (Grok 325) ─────────────────────────────────────────────
 create or replace function public.aviso_marcar_visto(p_aviso text, p_hasta timestamptz)
 returns timestamptz
-language sql
+language plpgsql
 security invoker
 set search_path = public, pg_temp
-as $$
+as $function$
+declare
+  v_hasta timestamptz;
+begin
+  -- sin instante no se marca nada (la 220 lo rechazaba por el not null; least(null, now()) marcaría todo hasta ahora)
+  if p_hasta is null then
+    raise exception 'aviso_marcar_visto: falta hasta cuándo se vio' using errcode = '22023';
+  end if;
   insert into public.aviso_visto as v (usuario, aviso, visto_hasta)
   values (auth.uid(), p_aviso, least(p_hasta, now()))
   on conflict (usuario, aviso) do update
     set visto_hasta = greatest(least(v.visto_hasta, now()), excluded.visto_hasta),
         actualizado = now()
-  returning v.visto_hasta
-$$;
+  returning v.visto_hasta into v_hasta;
+  return v_hasta;
+end;
+$function$;
 comment on function public.aviso_marcar_visto(text, timestamptz) is
   'Hallazgo 297: guarda el «visto hasta» del usuario para un aviso del Inicio; nunca retrocede y nunca pasa de now() (Grok 325, mig 228). INVOKER (RLS de aviso_visto). Mig 220.';
 

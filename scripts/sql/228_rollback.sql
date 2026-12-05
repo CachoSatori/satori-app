@@ -12,7 +12,7 @@ declare
     'inv_producto_reasignar', '35ffa74ae1e20e8d415d2586e39fe8c1',
     'inv_producto_reasignacion_deshacer', '651f984b923895913b998851834e9639',
     '_inv_regla_a_activo', '54d9260a91de5f68cf79098a4315bc70',
-    'aviso_marcar_visto', '2ddc3be3655e50668704314c4e11666f',
+    'aviso_marcar_visto', '52ef4c1a739ba0c6026870132753c67a',
     'inv_asociar_igual_registrar', '149de33bf535f26b156c8b3954f5a621');
   v_k text;
   v_md5 text;

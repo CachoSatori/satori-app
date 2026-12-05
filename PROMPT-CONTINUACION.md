@@ -62,6 +62,7 @@
 51. **Menores de la 224 (verificador, 4-dic) — mig 228, PR en borrador ([PASE-228](docs/pases/PASE-228-menores-224-aviso-asociar.md)):** (1) un caso por API que cruza con el deshacer de la 217 deja una regla vigente en un artículo inactivo: frenar origen inactivo sin reglas · (2) posible deadlock entre la 217 y la 224 por el orden de los candados · (3) prueba que muerda «el manager no ve la vista previa».
 52. **Grok 325 (mig 228):** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
 53. **Grok 326 (mig 228):** «Asociar igual»: verificar la asociación y su idempotencia.
+54. **Preexistente (verificador de la 228, 5-dic):** activar y desactivar el mismo artículo (208 mueve `actualizado_en`) y después deshacer el pase de la 217 deja una regla vigente en un inactivo: el deshacer de la 217 no reactiva un artículo tocado después del pase. No lo abre la 228.
 
 **Para el contador** (se suman a sus 7 preguntas): D-B3 (ajuste de precio y ND 02 al costo; NC/ND 09/10 a otros ingresos) y 287 (impuestos que no son IVA en el costo).
 

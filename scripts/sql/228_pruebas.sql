@@ -29,17 +29,19 @@ create temp table _c228 on commit drop as
 select '00000000-0000-4000-8228-0000000000b1'::uuid as owner_id,
        '00000000-0000-4000-8228-0000000000c1'::uuid as cont,
        '00000000-0000-4000-8228-0000000000a1'::uuid as mgr,
+       '00000000-0000-4000-8228-0000000000a2'::uuid as mgr_b,
        '00000000-0000-4000-8228-0000000000d1'::uuid as caj;
 grant select on _c228 to public;
 insert into public.locations (id, name, is_active) values ('prueba-228a', 'Local de prueba 228a', false),
   ('prueba-228b', 'Local de prueba 228b', false) on conflict (id) do nothing;
 insert into auth.users (id, raw_user_meta_data)
-select x, '{"full_name":"Ficticio 228"}'::jsonb from _c228 c, unnest(array[c.owner_id, c.cont, c.mgr, c.caj]) x;
+select x, '{"full_name":"Ficticio 228"}'::jsonb from _c228 c, unnest(array[c.owner_id, c.cont, c.mgr, c.mgr_b, c.caj]) x;
 update public.profiles p set role = 'owner'::public.user_role, is_active = true from _c228 c where p.id = c.owner_id;
 update public.profiles p set role = 'contador'::public.user_role, is_active = true from _c228 c where p.id = c.cont;
-update public.profiles p set role = 'manager'::public.user_role, is_active = true from _c228 c where p.id = c.mgr;
+update public.profiles p set role = 'manager'::public.user_role, is_active = true from _c228 c where p.id in (c.mgr, c.mgr_b);
 update public.profiles p set role = 'cajero'::public.user_role, is_active = true from _c228 c where p.id = c.caj;
-insert into public.profile_locations (profile_id, location_id) select mgr, 'prueba-228a' from _c228 union all select caj, 'prueba-228a' from _c228;
+insert into public.profile_locations (profile_id, location_id) select mgr, 'prueba-228a' from _c228 union all select caj, 'prueba-228a' from _c228
+  union all select mgr_b, 'prueba-228b' from _c228;
 
 -- la migración y su vuelta atrás, una vez cada una (como texto: se aplican y se re-aplican con execute)
 create function pg_temp.mig228() returns void language plpgsql as $f$ begin execute @@228_texto@@; end $f$;
@@ -114,7 +116,7 @@ begin
   return r;
 end $$;
 create function pg_temp.quien(q text) returns uuid language sql as $$
-  select case q when 'owner' then owner_id when 'contador' then cont when 'manager' then mgr else caj end from _c228 $$;
+  select case q when 'owner' then owner_id when 'contador' then cont when 'manager' then mgr when 'manager_b' then mgr_b else caj end from _c228 $$;
 create function pg_temp.dueno(q text) returns text language sql as $$ select pg_temp.ver(pg_temp.quien('owner'), q) $$;
 create function pg_temp.reasignar(o text, d text, aplicar boolean, quien text default 'owner') returns text language sql as $$
   select pg_temp.ver(pg_temp.quien(quien), format('select public.inv_producto_reasignar(%L, %L, %L::boolean, %L, false)::text',
@@ -130,8 +132,8 @@ create function pg_temp.js(t text) returns jsonb language sql immutable as $$ se
 create function pg_temp.ok(caso text, cond boolean, detalle text default null) returns void language sql as
 $$ insert into _r228 (caso, ok, detalle) values (caso, coalesce(cond, false), detalle) $$;
 -- ¿esta sesión tiene tomado el candado advisory de esta llave? (hashtextextended(…, 208) partido como lo muestra pg_locks)
-create function pg_temp.tiene(llave text) returns boolean language sql as $$
-  select exists (select 1 from pg_locks l, lateral (select hashtextextended(llave, 208) h) k
+create function pg_temp.tiene(llave text, semilla bigint default 208) returns boolean language sql as $$
+  select exists (select 1 from pg_locks l, lateral (select hashtextextended(llave, semilla) h) k
                   where l.pid = pg_backend_pid() and l.locktype = 'advisory' and l.granted
                     and l.classid::bigint = ((k.h >> 32) & 4294967295) and l.objid::bigint = (k.h & 4294967295) and l.objsubid = 1) $$;
 
@@ -147,15 +149,31 @@ begin
 end
 $c2$;
 
+-- 2b/2c: en el cuerpo VIVO, inv-sync: va antes del FOR UPDATE de los artículos (deshacer y reasignar). Una sola sesión no
+-- puede mostrar el orden en que se esperan los candados: se mira el texto (la carrera de verdad, 228_carrera.py S5/S6)
+select pg_temp.ok('2b deshacer: inv-sync: antes del FOR UPDATE de los artículos',
+  (select position('''inv-sync:''' in prosrc) between 1 and position('for update' in prosrc)
+     from pg_proc where oid = 'public.inv_producto_reasignacion_deshacer(uuid,text)'::regprocedure));
+select pg_temp.ok('2c reasignar: inv-sync: antes del FOR UPDATE de los artículos',
+  (select position('''inv-sync:''' in prosrc) between 1 and position('for update' in prosrc)
+     from pg_proc where oid = 'public.inv_producto_reasignar(uuid,uuid,boolean,text,boolean)'::regprocedure));
+
 -- ── escenario (local 228a) ─────────────────────────────────────────────────────────────────────────────────────────
 update public.fe_ajustes set corte_historico = (pg_temp.d(20) + time '00:00') at time zone 'America/Costa_Rica';
 select pg_temp.prod('A', 'ud'), pg_temp.prod('B', 'ud'), pg_temp.prod('X', 'ud'), pg_temp.prod('Y', 'ud'),
        pg_temp.prod('D', 'ud'), pg_temp.prod('E', 'ud'), pg_temp.prod('P', 'ud'), pg_temp.prod('Q', 'ud');
 select pg_temp.regla(1, 'CAJA', 'A'), pg_temp.regla(9, 'GAS1', 'X'), pg_temp.regla(3, 'DUP', 'D'), pg_temp.regla(5, 'IGU', 'P');
+-- 326: VIEJA fue de P (regla no vigente) y hoy es de Q · OTRO7 es de Q para el emisor 7 y de P para el 8 (otro proveedor, misma
+-- llave) · LOC8 es de Q en 228a y de P en 228b (otro local, mismo emisor y llave)
+select pg_temp.regla(5, 'VIEJA', 'P');
+update public.inv_linea_producto set vigente = false, reemplazado_en = now() where location_id = 'prueba-228a' and codigo_comercial = 'VIEJA';
+select pg_temp.regla(5, 'VIEJA', 'Q'), pg_temp.regla(7, 'OTRO7', 'Q'), pg_temp.regla(8, 'OTRO7', 'P'),
+       pg_temp.regla(5, 'LOC8', 'Q'), pg_temp.regla(5, 'LOC8', 'P', 'prueba-228b');
 update public.inv_productos set activo = false where id = pg_temp.id('D');   -- D: inactivo CON su regla vigente
 select pg_temp.fe('a1', 1, 1, pg_temp.tt(1), 'CAJA', 2, 2000), pg_temp.fe('x1', 2, 9, pg_temp.tt(2), 'GAS1', 1, 5000),
        pg_temp.fe('d1', 3, 3, pg_temp.tt(3), 'DUP', 1, 900), pg_temp.fe('i1', 4, 5, pg_temp.tt(4), 'IGU', 1, 1500),
-       pg_temp.fe('i2', 5, 5, pg_temp.tt(5), 'SINREGLA', 1, 1500);
+       pg_temp.fe('i2', 5, 5, pg_temp.tt(5), 'SINREGLA', 1, 1500), pg_temp.fe('i6', 6, 5, pg_temp.tt(6), 'VIEJA', 1, 1500),
+       pg_temp.fe('i7', 7, 7, pg_temp.tt(7), 'OTRO7', 1, 1500), pg_temp.fe('i8', 8, 5, pg_temp.tt(8), 'LOC8', 1, 1500);
 do $esc$
 declare v text;
 begin
@@ -236,6 +254,8 @@ begin
   v := pg_temp.visto('now() - interval ''5 hours''', 'contador');
   perform pg_temp.ok('4e otro usuario: su propia marca, en el pasado, tal cual', v not like 'ERR%' and v::timestamptz = now() - interval '5 hours', v);
   perform pg_temp.ok('4f anon no marca', pg_temp.anon('select public.aviso_marcar_visto(''cambios_proveedores'', now())::text') like 'ERR%');
+  v := pg_temp.visto('null');
+  perform pg_temp.ok('4h sin instante (null): frena (22023), no marca todo hasta ahora', v like 'ERR 22023%', v);
   perform pg_temp.ok('4g sigue SECURITY INVOKER',
                      not (select prosecdef from pg_proc where oid = 'public.aviso_marcar_visto(text,timestamptz)'::regprocedure));
 end
@@ -243,9 +263,12 @@ $c4$;
 
 -- ── 5 · Grok 326: «Asociar igual» solo si la línea está asociada a ese artículo, y una vez ───────────────────────────
 do $c5$
-declare v text; v2 text;
+declare v text; v2 text; v_lock_antes boolean := pg_temp.tiene('inv-asociar-igual:' || pg_temp.linea(4) || '|' || pg_temp.id('P'), 228);
 begin
   v := pg_temp.igual(pg_temp.linea(4), 'P', 'nombre');
+  -- doble toque a la vez: lo ordena el candado por línea y artículo (sin él, dos sesiones dejan 2 filas)
+  perform pg_temp.ok('5m toma el candado inv-asociar-igual: de la línea y el artículo',
+                     not v_lock_antes and pg_temp.tiene('inv-asociar-igual:' || pg_temp.linea(4) || '|' || pg_temp.id('P'), 228));
   perform pg_temp.ok('5a manager de su local, línea asociada a P: registrado', pg_temp.js(v) ->> 'resultado' = 'registrado', v);
   v2 := pg_temp.igual(pg_temp.linea(4), 'P', 'nombre');
   perform pg_temp.ok('5b segundo toque igual: ya_estaba, la misma fila, UNA sola fila',
@@ -262,6 +285,14 @@ begin
                            where b.tipo = 'asociar_igual' and b.fe_linea = pg_temp.linea(4)) = 2, v);
   v := pg_temp.igual(pg_temp.linea(4), 'P', 'nombre', 'cajero');
   perform pg_temp.ok('5f cajero: no (42501)', v like 'ERR 42501%', v);
+  v := pg_temp.igual(pg_temp.linea(6), 'P', 'nombre');
+  perform pg_temp.ok('5i la regla de P ya no está vigente (hoy es de Q): frena', v like 'ERR 22023%no está asociada%', v);
+  v := pg_temp.igual(pg_temp.linea(7), 'P', 'nombre');
+  perform pg_temp.ok('5j otro proveedor tiene esa llave en P, el de la línea no: frena', v like 'ERR 22023%no está asociada%', v);
+  v := pg_temp.igual(pg_temp.linea(8), 'P', 'nombre');
+  perform pg_temp.ok('5k otro local tiene esa llave en P, el de la línea no: frena', v like 'ERR 22023%no está asociada%', v);
+  v := pg_temp.igual(pg_temp.linea(4), 'P', 'otro_contenido', 'manager_b');
+  perform pg_temp.ok('5l manager de otro local: no (42501)', v like 'ERR 42501%', v);
   perform pg_temp.ok('5g anon: no', pg_temp.anon(format('select public.inv_asociar_igual_registrar(%L, %L, %L)::text',
                                                           pg_temp.linea(4), pg_temp.id('P'), 'nombre')) like 'ERR%');
 end

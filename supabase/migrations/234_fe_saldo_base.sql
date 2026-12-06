@@ -21,7 +21,8 @@
 --        conciliada, montos distintos o anulada por NC) · factura excluida, rechazada o reclasificada · factura o pago
 --        en otra moneda (solo CRC) · pago de otro proveedor o local, o factura sin proveedor · pago que cubre más de una
 --        factura (cruce, foto con varias facturas o grupo) · pago hecho en parte con crédito (D-4) · alguna nota
---        «por decidir», «excede» o «sustituye» · una nota que apunta a la factura y no está unida a ella.
+--        «por decidir», «excede» o «sustituye» · una nota que apunta a la factura y no está unida a ella · las notas
+--        superan la factura (factura − NC + ND < 0). Además la base nunca supera el pagado neto.
 --      · Lo que el cruce no trae (anterior al corte o fuera de la ventana) no aparece: vale 0 (deuda del ítem 54, hacia el
 --        lado seguro).
 --   2. `fe_saldos(local)` (owner y contador; el resto 42501): las facturas con base > 0 y las «a tratar a mano» (no
@@ -193,13 +194,19 @@ begin
                 when pg.aplicado <> 0 then 'pago_con_credito'
                 when pg.sin_decidir then 'nota_por_decidir'
                 when pg.suelta then 'nota_sin_unir'
+                -- ronda 1 del verificador: las notas no pueden dejar la factura por debajo de 0 (una «anula» dentro del margen,
+                -- un margen alto del proveedor, un efecto puesto a mano, una NC unida a mano a una factura más chica, varias
+                -- NC que juntas pasan el total): no se sabe cuánto se pagó de más → a mano (D-4)
+                when pg.total - pg.nc + pg.nd < 0 then 'notas_superan_factura'
            end as motivo
       from pg
   )
   select mo.fid, mo.el, mo.sup, mo.emisor, mo.consec, mo.clave_fin, mo.moneda, mo.total, mo.nc, mo.nd, mo.margen, mo.mov,
          mo.pmonto, mo.aplicado, mo.pmonto - mo.aplicado,
          (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd),
-         case when mo.motivo is null then greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd)) else 0 end,
+         -- red de seguridad: la base nunca supera lo que de verdad se pagó (pagado neto)
+         case when mo.motivo is null
+              then least(mo.pmonto - mo.aplicado, greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd))) else 0 end,
          mo.motivo
     from mo;
 end;

@@ -419,6 +419,124 @@ select pg_temp.pago('m19', 's2', 'prueba-234a', 10000, pg_temp.tt(4)); select pg
 select pg_temp.fe('x19', 233, 2, 'prueba-234a', pg_temp.tt(8), 400, 'nota_debito', pg_temp.clave(23), '10');
 select pg_temp.ok('19 ND sola: 600', pg_temp.b('f19') = '600|-', pg_temp.b('f19'));
 
+-- ══════════ CASOS DEL VERIFICADOR (#470 ronda 1, V01–V16) · la base nunca supera lo que de verdad se pagó de más ══════════
+create function pg_temp.saldos_todas(loc text) returns jsonb language plpgsql as $$
+declare r jsonb;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', (select owner_id from _c234), 'role', 'authenticated')::text, true);
+  select coalesce(jsonb_object_agg(b.factura_id::text, jsonb_build_object('base', b.base, 'neto', b.pagado_neto, 'motivo', b.motivo)), '{}')
+    into r from public._fe_saldo_base(loc) b;
+  perform set_config('request.jwt.claims', '', true);
+  return r;
+end $$;
+grant execute on all functions in schema pg_temp to public;
+select pg_temp.sup('s3', 3);
+-- V01 · NC «anula» que supera la factura dentro del margen (₡100): pagado 10000 → lo pagado de más no puede pasar 10000
+select pg_temp.fe('fv01', 301, 1, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv01', 's1', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('dv01', 'mv01', 301, 1, 10000);
+select pg_temp.fe('nv01', 401, 1, 'prueba-234a', pg_temp.tt(8), 10100, 'nota_credito', pg_temp.clave(301), '01');
+select pg_temp.ok('V01 NC anula 10100 sobre factura 10000 pagada 10000: base <= 10000', pg_temp.base('fv01') <= 10000, pg_temp.b('fv01'));
+-- V02 · margen del proveedor configurado en 20 % (máximo permitido): NC 01 de 12000 sobre 10000 → «anula»
+insert into public.proveedor_compras_config (supplier_id, location_id, margen_pct) values (pg_temp.id('s3'), 'prueba-234a', 20);
+select pg_temp.fe('fv02', 302, 3, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv02', 's3', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('dv02', 'mv02', 302, 3, 10000);
+select pg_temp.fe('nv02', 402, 3, 'prueba-234a', pg_temp.tt(8), 12000, 'nota_credito', pg_temp.clave(302), '01');
+select pg_temp.ok('V02 margen 20 %: NC 12000 sobre 10000 pagada 10000: base <= 10000', pg_temp.base('fv02') <= 10000, pg_temp.b('fv02'));
+-- V03 · NC que excede (auto → 0) y una persona le pone efecto «devolución» a mano (fe_nota_decidir lo permite)
+select pg_temp.fe('fv03', 303, 1, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv03', 's1', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('dv03', 'mv03', 303, 1, 10000);
+select pg_temp.fe('nv03', 403, 1, 'prueba-234a', pg_temp.tt(8), 15000, 'nota_credito', pg_temp.clave(303), '02');
+insert into _j234 select 'V03a', pg_temp.b('fv03');
+select pg_temp.nota_dec('nv03', 'efecto', null, false, 'devolucion');
+select pg_temp.ok('V03 NC 15000 excede; efecto manual «devolución»: base <= 10000 (pagado)', pg_temp.base('fv03') <= 10000,
+  (select v from _j234 where k = 'V03a') || ' → ' || pg_temp.b('fv03'));
+-- V04 · NC de 8000 (de otra factura del mismo emisor) unida a mano a una factura de 5000 pagada 5000
+select pg_temp.fe('fv04', 304, 1, 'prueba-234a', pg_temp.tt(3), 5000);
+select pg_temp.pago('mv04', 's1', 'prueba-234a', 5000, pg_temp.tt(4)); select pg_temp.foto('dv04', 'mv04', 304, 1, 5000);
+select pg_temp.fe('fv04b', 314, 1, 'prueba-234a', pg_temp.tt(3), 8000);
+select pg_temp.fe('nv04', 404, 1, 'prueba-234a', pg_temp.tt(8), 8000, 'nota_credito', pg_temp.clave(314), '02');
+select pg_temp.nota_dec('nv04', 'unir', 'fv04');
+select pg_temp.ok('V04 NC 8000 unida a mano a factura 5000 pagada 5000: base <= 5000', pg_temp.base('fv04') <= 5000, pg_temp.b('fv04'));
+-- V05 · dos NC (ajuste 6000 + devolución 4100) que juntas pasan la factura dentro del margen → «anula»
+select pg_temp.fe('fv05', 305, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv05', 's2', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('dv05', 'mv05', 305, 2, 10000);
+select pg_temp.fe('nv05a', 405, 2, 'prueba-234a', pg_temp.tt(8), 6000, 'nota_credito', pg_temp.clave(305), '02');
+select pg_temp.fe('nv05b', 415, 2, 'prueba-234a', pg_temp.tt(9), 4100, 'nota_credito', pg_temp.clave(305), '06');
+select pg_temp.ok('V05 NC 6000 + 4100 sobre 10000 pagada 10000: base <= 10000', pg_temp.base('fv05') <= 10000, pg_temp.b('fv05'));
+-- V06 · ND 3000, pagada 13000, y NC 13000 → excede: 0 (control)
+select pg_temp.fe('fv06', 306, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.fe('xv06', 506, 2, 'prueba-234a', pg_temp.tt(3), 3000, 'nota_debito', pg_temp.clave(306), '10');
+select pg_temp.pago('mv06', 's2', 'prueba-234a', 13000, pg_temp.tt(4)); select pg_temp.foto('dv06', 'mv06', 306, 2, 13000);
+select pg_temp.fe('nv06', 406, 2, 'prueba-234a', pg_temp.tt(8), 13000, 'nota_credito', pg_temp.clave(306), '02');
+select pg_temp.ok('V06 ND 3000 + NC 13000 (excede la factura): base <= 13000', pg_temp.base('fv06') <= 13000, pg_temp.b('fv06'));
+-- V07 · factura con foto a M1 y agrupada a M2: se mide solo M2 (lo pagado de verdad es más) → nunca más que M2 − total
+select pg_temp.fe('fv07', 307, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv07a', 's2', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dv07', 'mv07a', 307, 2, 12000);
+select pg_temp.pago('mv07b', 's2', 'prueba-234a', 10500, pg_temp.tt(5)); select pg_temp.agrupar('fv07', 'mv07b');
+select pg_temp.ok('V07 foto a M1 (12000) + grupo a M2 (10500): base <= 500', pg_temp.base('fv07') <= 500, pg_temp.b('fv07'));
+-- V08 · el pago tiene además otra foto (recibo, no factura) unida: no se puede saber qué cubre → 0
+select pg_temp.fe('fv08', 308, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv08', 's2', 'prueba-234a', 15000, pg_temp.tt(4)); select pg_temp.foto('dv08', 'mv08', 308, 2, 15000);
+insert into public.documents (image_path, sha256, tipo, raw_json, estado, linked_movement_id, created_at)
+values ('prueba-234/dv08b.jpg', md5('foto-234-dv08b'), 'recibo', '{"tipo":"recibo","total":5000}', 'procesado', pg_temp.id('mv08'), now());
+select pg_temp.ok('V08 pago con una segunda foto (recibo): 0', pg_temp.base('fv08') = 0, pg_temp.b('fv08'));
+-- V09 · NC en dólares que apunta a una factura en colones (no se une): 0 (no se suma 10 como colones)
+select pg_temp.fe('fv09', 309, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv09', 's2', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dv09', 'mv09', 309, 2, 12000);
+select pg_temp.fe('xv09', 509, 2, 'prueba-234a', pg_temp.tt(8), 10, 'nota_debito', pg_temp.clave(309), '10', 'USD');
+select pg_temp.ok('V09 ND en USD que apunta a factura CRC: 0 (nota_sin_unir)', pg_temp.b('fv09') = '0|nota_sin_unir', pg_temp.b('fv09'));
+-- V10 · NC «anula» repartida entre dos facturas (dos referencias), cada una pagada con su pago: cada base <= su pago
+select pg_temp.fe('fv10a', 310, 2, 'prueba-234a', pg_temp.tt(3), 4000);
+select pg_temp.pago('mv10a', 's2', 'prueba-234a', 4000, pg_temp.tt(4)); select pg_temp.foto('dv10a', 'mv10a', 310, 2, 4000);
+select pg_temp.fe('fv10b', 320, 2, 'prueba-234a', pg_temp.tt(3), 6000);
+select pg_temp.pago('mv10b', 's2', 'prueba-234a', 6000, pg_temp.tt(4)); select pg_temp.foto('dv10b', 'mv10b', 320, 2, 6000);
+select pg_temp.fe('nv10', 410, 2, 'prueba-234a', pg_temp.tt(8), 10000, 'nota_credito', pg_temp.clave(310), '01');
+insert into public.fe_referencias (comprobante_id, orden, tipo_doc, codigo, numero) values (pg_temp.id('nv10'), 2, '01', '01', pg_temp.clave(320));
+select pg_temp.ok('V10 NC anula repartida 4000+6000: bases <= 4000 y <= 6000',
+  pg_temp.base('fv10a') <= 4000 and pg_temp.base('fv10b') <= 6000, pg_temp.b('fv10a') || ' / ' || pg_temp.b('fv10b'));
+-- V11 · pago parcial: dos pagos para la misma factura (foto a uno, el otro sin foto): nunca más que lo medido
+select pg_temp.fe('fv11', 311, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv11', 's2', 'prueba-234a', 6000, pg_temp.tt(4)); select pg_temp.foto('dv11', 'mv11', 311, 2, 6000);
+select pg_temp.pago('mv11b', 's2', 'prueba-234a', 6000, pg_temp.tt(5));
+select pg_temp.ok('V11 pago parcial 6000 de 10000 (+6000 sin foto): base 0', pg_temp.base('fv11') = 0, pg_temp.b('fv11'));
+-- V12 · invariantes sobre TODAS las facturas de la batería: base <= pagado neto; base(local) = base(null)
+select pg_temp.ok('V12 invariante: ninguna base supera el pagado neto (todas las facturas)',
+  not exists (select 1 from jsonb_each(pg_temp.saldos_todas(null)) e
+               where (e.value ->> 'base')::numeric > coalesce((e.value ->> 'neto')::numeric, 0)),
+  (select string_agg(e.key || '=' || (e.value ->> 'base') || '>' || (e.value ->> 'neto'), ', ') from jsonb_each(pg_temp.saldos_todas(null)) e
+    where (e.value ->> 'base')::numeric > coalesce((e.value ->> 'neto')::numeric, 0)));
+select pg_temp.ok('V13 invariante: la base por local = la base sin local (locales a y b)',
+  not exists (select 1 from jsonb_each(pg_temp.saldos_todas('prueba-234a') || pg_temp.saldos_todas('prueba-234b')) e
+               where e.value -> 'base' is distinct from pg_temp.saldos_todas(null) -> e.key -> 'base'));
+-- V14 · ND marcada «ya lo descontaron»: la ND sigue sumando (pagado 11000, factura 10000, ND 400 → 600)
+select pg_temp.fe('fv14', 340, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv14', 's2', 'prueba-234a', 11000, pg_temp.tt(4)); select pg_temp.foto('dv14', 'mv14', 340, 2, 11000);
+select pg_temp.fe('xv14', 540, 2, 'prueba-234a', pg_temp.tt(8), 400, 'nota_debito', pg_temp.clave(340), '10');
+select pg_temp.nota_dec('xv14', 'efecto', null, true);
+select pg_temp.ok('V14 ND descontada sigue contando: 600', pg_temp.b('fv14') = '600|-', pg_temp.b('fv14'));
+-- V15 · ND de OTRO local que nombra la factura por consecutivo (no se une): no medible → 0
+select pg_temp.fe('fv15', 341, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv15', 's2', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dv15', 'mv15', 341, 2, 12000);
+select pg_temp.fe('xv15', 541, 2, 'prueba-234b', pg_temp.tt(8), 400, 'nota_debito', lpad('341', 20, '0'), '10');
+select pg_temp.ok('V15 ND de otro local por consecutivo, sin unir: 0', pg_temp.base('fv15') = 0, pg_temp.b('fv15'));
+-- V16 · ND unida a mano a la factura y después excluida (personal): la decisión sigue apuntando → 0
+select pg_temp.fe('fv16', 342, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv16', 's2', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dv16', 'mv16', 342, 2, 12000);
+select pg_temp.fe('fv16b', 343, 2, 'prueba-234a', pg_temp.tt(3), 3000);
+select pg_temp.fe('xv16', 542, 2, 'prueba-234a', pg_temp.tt(8), 700, 'nota_debito', pg_temp.clave(343), '10');
+select pg_temp.nota_dec('xv16', 'unir', 'fv16');
+insert into _j234 select 'V16a', pg_temp.b('fv16');
+select pg_temp.clasif('xv16', 'personal');
+select pg_temp.ok('V16 ND unida a mano 1300 → excluida: 0 (no 2000)', (select v from _j234 where k = 'V16a') = '1300|-' and pg_temp.base('fv16') = 0,
+  (select v from _j234 where k = 'V16a') || ' → ' || pg_temp.b('fv16'));
+
+-- 28 · (ronda 1) las notas superan la factura: no medible con motivo propio, y la base nunca supera el pagado
+select pg_temp.ok('28 notas que superan la factura (V01–V05): 0 «notas_superan_factura», a mano si el pago supera lo esperado',
+  pg_temp.b('fv01') = '0|notas_superan_factura' and pg_temp.b('fv02') = '0|notas_superan_factura'
+  and pg_temp.b('fv03') = '0|notas_superan_factura' and pg_temp.b('fv04') = '0|notas_superan_factura'
+  and pg_temp.b('fv05') = '0|notas_superan_factura',
+  pg_temp.b('fv01') || ' / ' || pg_temp.b('fv02') || ' / ' || pg_temp.b('fv03') || ' / ' || pg_temp.b('fv04') || ' / ' || pg_temp.b('fv05'));
+
 -- ══════════════════════════════ Permisos, forma y solo lectura ══════════════════════════════
 select pg_temp.reg('P_owner'); select pg_temp.reg('P_cont', 'contador'); select pg_temp.reg('P_mgr', 'manager');
 select pg_temp.reg('P_caj', 'cajero');

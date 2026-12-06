@@ -41,11 +41,11 @@ SEMILLA, PASOS = 234, 1440
 MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # ── las del diseño §7 que tocan el PR 1 ──
     # sacar la ND de la cuenta
-    'sin_nd': ([("(mo.total - mo.nc + mo.nd)) else 0 end", "(mo.total - mo.nc)) else 0 end")], {'01', '04', '19', 'O1'}),
+    'sin_nd': ([("(mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd))) else 0 end", "(mo.pmonto - mo.aplicado) - (mo.total - mo.nc))) else 0 end")], {'01', '04', '19', 'O1'}),
     # no restar los créditos del pagado y dejar medir un pago con crédito (D-4)
     'credito_no_resta': ([("                when pg.aplicado <> 0 then 'pago_con_credito'\n", ""),
-                          ("         case when mo.motivo is null then greatest(0, (mo.pmonto - mo.aplicado)",
-                           "         case when mo.motivo is null then greatest(0, (mo.pmonto - 0)")], {'16', 'O1'}),
+                          ("then least(mo.pmonto - mo.aplicado, greatest(0, (mo.pmonto - mo.aplicado)",
+                           "then least(mo.pmonto - 0, greatest(0, (mo.pmonto - 0)")], {'16', 'O1'}),
     # D-4: un pago hecho en parte con crédito se mide (restando lo aplicado)
     'credito_se_mide': ([("                when pg.aplicado <> 0 then 'pago_con_credito'\n", "")], {'16', 'O1'}),
     # ignorar la moneda
@@ -55,13 +55,13 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'moneda_solo_factura': ([("pg.moneda is distinct from 'CRC' or pg.pmoneda is distinct from pg.moneda then 'moneda'",
                               "pg.moneda is distinct from 'CRC' then 'moneda'")], {'05', 'O1'}),
     # «no medible» deja pasar (se calcula igual)
-    'no_medible_pasa': ([("         case when mo.motivo is null then greatest(0,", "         case when true then greatest(0,")],
+    'no_medible_pasa': ([("         case when mo.motivo is null\n", "         case when true\n")],
                         {'05', '08', '09', '10', '11', '12', '13', '16', '18', '25', '27', 'O1'}),
     # ── las propias del PR 1 ──
     'sin_pago_no_aprobado': ([("                when pg.pestado is distinct from 'aprobado' then 'pago_no_aprobado'\n", "")], {'08', 'O1'}),
     # (el oráculo no la ve: una factura excluida también tiene clase ≠ normal y cae como «reclasificada»; la cubre el 09)
     'sin_excluida': ([("                when pg.estado in ('excluida', 'rechazada_hacienda') then 'excluida'\n", "")], {'09'}),
-    'sin_reclasificada': ([("                when pg.clase <> 'normal' then 'reclasificada'\n", "")], {'09', 'O1'}),
+    'sin_reclasificada': ([("                when pg.clase <> 'normal' then 'reclasificada'\n", "")], {'09'}),
     'sin_estado': ([("                when pg.estado not in ('conciliada', 'montos_distintos', 'anulada_nc') then 'cruce_sin_confirmar'\n", "")],
                    {'11', 'O1'}),
     'sin_proveedor': ([("                when pg.sup is null or pg.psup is distinct from pg.sup then 'otro_proveedor'\n", "")], {'08', '18', 'O1'}),
@@ -77,9 +77,9 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'nc_antes_corte': ([("nt.ntipo = 'nota_credito' and not nt.descontado and nt.nrec >= v_corte",
                          "nt.ntipo = 'nota_credito' and not nt.descontado")], {'14'}),
     'nc_sin_efecto_cuenta': ([("and nt.efecto in ('anula', 'devolucion', 'ajuste_precio')), 0) as nc",
-                               "and nt.efecto in ('anula', 'devolucion', 'ajuste_precio', 'sin_efecto')), 0) as nc")], {'14', 'O1'}),
-    'base_negativa': ([("case when mo.motivo is null then greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd)) else 0 end",
-                        "case when mo.motivo is null then (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd) else 0 end")],
+                               "and nt.efecto in ('anula', 'devolucion', 'ajuste_precio', 'sin_efecto')), 0) as nc")], {'14'}),
+    'base_negativa': ([("then least(mo.pmonto - mo.aplicado, greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd))) else 0 end",
+                        "then (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd) else 0 end")],
                       {'03', '27', 'O1'}),
     'lista_sin_filtro': ([("     where b.base > 0 or (b.motivo is not null and b.bruto > 0)), '[]'::jsonb));",
                            "     ), '[]'::jsonb));")], {'03', '25'}),
@@ -93,6 +93,38 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                           {'90'}),
     'sin_guarda_md5': ([("    raise exception '234: public.fe_conciliacion no es la de la 216 (md5 distinto): se para sin tocar nada';", "    null;")],
                        {'91'}),
+    # ── ronda 1 del verificador (#470): la base nunca supera lo pagado ──
+    # sin la regla «notas que superan la factura» (el techo la tapa: la base no pasa lo pagado, pero ya no es «a mano»)
+    'sin_notas_superan': ([("                when pg.total - pg.nc + pg.nd < 0 then 'notas_superan_factura'\n", "")], {'28', 'O1'}),
+    # sin la regla ni el techo (la 234 de la cabeza d5e4bb1f)
+    'sin_regla_ni_techo': ([("                when pg.total - pg.nc + pg.nd < 0 then 'notas_superan_factura'\n", ""),
+                            ("then least(mo.pmonto - mo.aplicado, greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd))) else 0 end",
+                             "then greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd)) else 0 end")],
+                           {'V01', 'V02', 'V03', 'V04', 'V05', 'V12', '28', 'O1'}),
+    # las del verificador (mut_ver.py)
+    'nd_descontada_no_cuenta': ([("coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_debito'), 0) as nd",
+                                  "coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_debito' and not nt.descontado), 0) as nd")], {'V14'}),
+    'ap_cuenta_revertidas': ([("in (select movs.mov from movs) and not a.reversed", "in (select movs.mov from movs)")], {'16', 'O1'}),
+    'dc_sin_array': ([("sum(greatest(1, case when jsonb_typeof(d.raw_json -> 'documentos') = 'array'\n                                then jsonb_array_length(d.raw_json -> 'documentos') else 1 end)) as n",
+                       "count(*) as n")], {'12', '25'}),
+    'gr_sin_vigente': ([("where g.vigente and g.cash_movement_id", "where g.cash_movement_id")], {'12', 'O1'}),
+    'suelta_sin_consecutivo': ([("      from fx join public.fe_referencias r on r.clave_ref is null and r.consecutivo_ref = fx.consecutivo",
+                                 "      from fx join public.fe_referencias r on false")], {'V15'}),
+    'suelta_sin_decisiones': ([("      from public.fe_nota_decisiones d where d.vigente and d.factura_id in (select fc.fid from fc)",
+                                "      from public.fe_nota_decisiones d where false")], {'V16'}),
+    'nfact_sin_otras_fotos': ([("greatest(coalesce(nm.n, 0), coalesce(dc.n, 0) + coalesce(gr.n, 0)) as n_fact",
+                                "greatest(coalesce(nm.n, 0), coalesce(gr.n, 0)) as n_fact")], {'V08'}),
+    'estado_para_revisar_vale': ([("not in ('conciliada', 'montos_distintos', 'anulada_nc')",
+                                   "not in ('conciliada', 'montos_distintos', 'anulada_nc', 'para_revisar')")], {'11'}),
+    'pendiente_vale': ([("when pg.pestado is distinct from 'aprobado' then", "when pg.pestado not in ('aprobado', 'pendiente') then")], {'08', 'O1'}),
+    'saldos_manager': ([("v_rol not in ('owner', 'contador')", "v_rol not in ('owner', 'contador', 'manager')")], {'20'}),
+    'nc_cuenta_excede': ([("and nt.efecto in ('anula', 'devolucion', 'ajuste_precio')), 0) as nc",
+                           "and nt.efecto in ('anula', 'devolucion', 'ajuste_precio', 'excede')), 0) as nc")], set()),
+    # ↑ y ↓ EQUIVALENTES (set(): tienen que NO caer). Una nota «excede» ya deja la factura «para revisar» en el cruce
+    # (cruce_sin_confirmar) y, con la ronda 1, unas notas que pasan la factura son «notas_superan_factura»: la defensa
+    # por efecto es redundante. Se dejan para que el día que cambie el cruce, la batería avise.
+    'sin_decidir_sin_excede': ([("bool_or(nt.efecto in ('por_decidir', 'excede', 'sustituye'))", "bool_or(nt.efecto in ('por_decidir', 'sustituye'))")],
+                               set()),
 }
 # NO aplican al PR 1 (van en el PR 2, con el control al aplicar): «comparar solo con el tope», «sin tope por proveedor»,
 # «sin llave», «sin FOR SHARE», «calcular antes del candado», «permitir des-revertir».
@@ -131,7 +163,8 @@ class Oraculo:
         self.f: dict[str, dict] = {}       # factura → total, emisor, sup, moneda, clase, descartada, grupo (mov)
         self.mov: dict[str, dict] = {}     # pago → vivo, monto, estado, moneda, sup, loc
         self.foto: dict[str, dict] = {}    # foto → factura, mov (None = desvinculada o pago borrado)
-        self.nota: dict[str, dict] = {}    # nota → tipo, ref, monto, codigo, excluida, dec (None | 'desc' | ('unir', f))
+        self.nota: dict[str, dict] = {}    # nota → tipo, ref, monto, codigo, excluida, dec (None | 'desc' | ('unir', f) | ('efecto', e))
+        self.margen: dict[str, int] = {}   # proveedor → % de margen configurado en el local a (proveedor_compras_config)
         self.cred: dict[str, dict] = {}    # crédito → mov, revertido
         self.n = 0
         self.eventos: dict[str, int] = {}
@@ -174,7 +207,7 @@ class Oraculo:
         x = self.nota[n]
         if x['excluida']:
             return None
-        if isinstance(x['dec'], tuple):
+        if isinstance(x['dec'], tuple) and x['dec'][0] == 'unir':
             return x['dec'][1]
         # automática por la clave: mismo emisor y moneda (siempre), mismo local efectivo (la nota es del local a)
         return x['ref'] if self._el(x['ref']) == LOC_A else None
@@ -182,9 +215,11 @@ class Oraculo:
     def _notas_de(self, f: str) -> list[dict]:
         fa = self.f[f]
         ls = [dict(self.nota[n], id=n) for n in self.nota if self._unida(n) == f]
-        m = max(abs(fa['total']) / 100, 100 if fa['moneda'] == 'CRC' else 1)
+        pct = self.margen.get(fa['sup'], 1) if self._el(f) == LOC_A else 1
+        m = max(abs(fa['total']) * pct / 100, 100 if fa['moneda'] == 'CRC' else 1)
         for x in ls:
-            x['manual'] = 'ajuste_precio' if isinstance(x['dec'], tuple) or x['dec'] == 'resuelta' else None
+            d = x['dec']
+            x['manual'] = ('ajuste_precio' if d[0] == 'unir' else d[1]) if isinstance(d, tuple) else None
             x['clase'] = EFECTO_CODIGO[x['codigo']]
         snc = sum(x['monto'] for x in ls if x['tipo'] == 'nc' and x['clase'] != 'sustituye' and (x['manual'] or x['clase']) != 'sin_efecto')
         snd = sum(x['monto'] for x in ls if x['tipo'] == 'nd')
@@ -254,7 +289,8 @@ class Oraculo:
                 n_grupos = sum(1 for g in self.f.values() if g['grupo'] == mov)
                 aplicado = sum(1 for c in self.cred.values() if c['mov'] == mov and not c['revertido'])
                 suelta = any(x['ref'] == f and self._unida(n) != f for n, x in self.nota.items()) or \
-                    any(isinstance(x['dec'], tuple) and x['dec'][1] == f and self._unida(n) != f for n, x in self.nota.items())
+                    any(isinstance(x['dec'], tuple) and x['dec'][0] == 'unir' and x['dec'][1] == f and self._unida(n) != f
+                        for n, x in self.nota.items())
                 medible = (fa['moneda'] == 'CRC' and p['moneda'] == 'CRC' and p['sup'] == fa['sup'] and p['loc'] == self._el(f)
                            and max(n_cruce, n_fotos + n_grupos) == 1 and aplicado == 0
                            and not any(x['efecto'] in ('por_decidir', 'excede', 'sustituye') for x in ls) and not suelta)
@@ -262,7 +298,12 @@ class Oraculo:
                 nc = sum(x['monto'] for x in ls if x['tipo'] == 'nc' and x['dec'] != 'desc'
                          and x['efecto'] in ('anula', 'devolucion', 'ajuste_precio'))
                 nd = sum(x['monto'] for x in ls if x['tipo'] == 'nd')
-                base = max(0, self.mov[mov]['monto'] - (fa['total'] - nc + nd))
+                # las notas no pueden dejar la factura por debajo de 0: no se sabe cuánto se pagó de más → a mano (ronda 1)
+                medible = fa['total'] - nc + nd >= 0
+            if medible:
+                pagado = self.mov[mov]['monto']
+                base = min(pagado, max(0, pagado - (fa['total'] - nc + nd)))
+                assert base <= pagado
             else:
                 base = 0
             out[f] = f"{base:g}|{1 if medible else 0}"   # «base|medible»
@@ -274,7 +315,7 @@ class Oraculo:
         vivos = self._movs_vivos()
         ev = r.choice(['monto', 'monto', 'monto', 'borrar', 'pagar', 'pagar', 'estado', 'moneda', 'local', 'proveedor', 'nc', 'nc',
                        'nd', 'descontar', 'mover', 'excluir_nota', 'excluir_nota', 'reclasificar', 'desvincular', 'descartar',
-                       'agrupar', 'credito', 'credito', 'limpiar'])
+                       'agrupar', 'credito', 'credito', 'limpiar', 'margen'])
         f = r.choice(list(self.f))
         fa = self.f[f]
         q = self.sql
@@ -327,9 +368,9 @@ class Oraculo:
                     if x['dec'] is not None:
                         x['dec'] = None
                         q.append(f"select pg_temp.nota_dec_deshacer('{n}');")
-                    x['dec'] = 'resuelta'   # «¿Qué corrige?» decidido a mano: ajuste de precio
+                    x['dec'] = ('efecto', 'ajuste_precio')   # «¿Qué corrige?» decidido a mano: ajuste de precio
                     q.append(f"select pg_temp.nota_dec('{n}', 'efecto', null, false, 'ajuste_precio');")
-                elif isinstance(x['dec'], tuple) and x['dec'][1] == f:
+                elif isinstance(x['dec'], tuple) and x['dec'][0] == 'unir' and x['dec'][1] == f:
                     x['dec'] = None
                     q.append(f"select pg_temp.nota_dec_deshacer('{n}');")
             m = fa.get('mov')
@@ -371,8 +412,12 @@ class Oraculo:
             k = self._nuevo('on')
             codigo = r.choice(['02', '02', '02', '06', '06', '01', '04', '08']) if ev == 'nc' else '10'
             monto = r.randrange(3, 40) * 100 if fa['moneda'] == 'CRC' else r.randrange(1, 10)
+            if ev == 'nc' and fa['moneda'] == 'CRC' and r.random() < 0.3:
+                # NC grande: cerca del total o por encima (con un margen alto puede quedar «anula» y pasar la factura)
+                monto = int(fa['total'] * r.choice([0.5, 0.9, 1.0, 1.01, 1.05, 1.15, 1.3]))
             if ev == 'nc' and codigo == '01':
-                monto = fa['total']
+                monto = fa['total'] + (r.choice([0, 0, 50, 100, int(fa['total'] * self.margen.get(fa['sup'], 1) / 100)])
+                                       if fa['moneda'] == 'CRC' else 0)
             self.nota[k] = dict(tipo=ev, ref=f, monto=monto, codigo=codigo, excluida=False, dec=None)
             tipo = 'nota_credito' if ev == 'nc' else 'nota_debito'
             q.append(f"select pg_temp.fe('{k}', {self.base_n + 100 + self.n}, {fa['emisor']}, '{LOC_A}', pg_temp.tt(5), {monto}, '{tipo}', "
@@ -388,6 +433,11 @@ class Oraculo:
             elif x['dec'] is not None:
                 x['dec'] = None
                 q.append(f"select pg_temp.nota_dec_deshacer('{n}');")
+            elif ev == 'descontar' and x['tipo'] == 'nc' and r.random() < 0.4:
+                # efecto puesto a mano (también sobre una que excede: «devolución»)
+                e = r.choice(['devolucion', 'ajuste_precio', 'anula'])
+                x['dec'] = ('efecto', e)
+                q.append(f"select pg_temp.nota_dec('{n}', 'efecto', null, false, '{e}');")
             elif ev == 'descontar':
                 x['dec'] = 'desc'
                 q.append(f"select pg_temp.nota_dec('{n}', 'efecto', null, true);")
@@ -397,6 +447,12 @@ class Oraculo:
                 t = r.choice(otras)
                 x['dec'] = ('unir', t)
                 q.append(f"select pg_temp.nota_dec('{n}', 'unir', '{t}');")
+        elif ev == 'margen':
+            sp = r.choice(['s1', 's2'])
+            v = r.choice([1, 5, 10, 20])
+            self.margen[sp] = v
+            q.append(f"insert into public.proveedor_compras_config (supplier_id, location_id, margen_pct) values (pg_temp.id('{sp}'), "
+                     f"'{LOC_A}', {v}) on conflict (supplier_id, location_id) do update set margen_pct = excluded.margen_pct;")
         elif ev == 'reclasificar':
             v = r.choice(['personal', 'otro_local', 'normal'])
             if fa['clase'] != 'normal' or v == 'normal':
@@ -445,13 +501,22 @@ ORACULO_SQL = r"""
 -- ══════════════════════════════ ORÁCULO (secuencias al azar; semilla @@semilla@@, @@pasos@@ pasos) ══════════════════
 -- esperado: «base:medible» de las facturas <pre>f1 … <pre>f7, separadas por coma (compacto: los bloques de staging < 95 KB)
 create function pg_temp.chk(p integer, ev text, pre text, esperado text) returns void language plpgsql as $$
-declare b jsonb := pg_temp.bases(); e text[] := string_to_array(esperado, ','); r text;
+declare b jsonb; e text[] := string_to_array(esperado, ','); r text; x jsonb;
 begin
+  perform set_config('request.jwt.claims', json_build_object('sub', (select owner_id from _c234), 'role', 'authenticated')::text, true);
+  select coalesce(jsonb_object_agg(z.factura_id::text, jsonb_build_object('b', z.base, 'm', z.motivo, 'n', z.pagado_neto)), '{}')
+    into b from public._fe_saldo_base(null) z;
+  perform set_config('request.jwt.claims', '', true);
   for i in 1 .. array_length(e, 1) loop
-    r := b ->> pg_temp.id(pre || 'f' || i)::text;
-    r := case when r is null then 'AUSENTE' else split_part(r, '|', 1) || ':' || case when split_part(r, '|', 2) = '-' then '1' else '0' end end;
+    x := b -> pg_temp.id(pre || 'f' || i)::text;
+    r := case when x is null then 'AUSENTE'
+              else trim(to_char((x ->> 'b')::numeric, 'FM99999990.##')) || ':' || case when x ->> 'm' is null then '1' else '0' end end;
     if r is distinct from e[i] then
       insert into _o234 values (p, ev, pre || 'f' || i, e[i], r);
+    end if;
+    -- control global (ronda 1 del verificador): ninguna base supera lo que de verdad se pagó
+    if x is not null and (x ->> 'b')::numeric > greatest(0, coalesce((x ->> 'n')::numeric, 0)) then
+      insert into _o234 values (p, ev, pre || 'f' || i, 'base <= pagado neto', (x ->> 'b') || ' > ' || coalesce(x ->> 'n', 'null'));
     end if;
   end loop;
 end $$;
@@ -480,6 +545,8 @@ def oraculo_sql(semilla: int, pasos: int, secuencias: int = SECUENCIAS) -> str:
     for s in range(secuencias):
         pre = f'o{semilla + s}_'
         o = Oraculo(semilla + s, pre=pre, base_n=2000 + 1000 * ((semilla + s) % 40))
+        # el margen de los proveedores es de toda la base: cada secuencia arranca sin configuración
+        sql.append("delete from public.proveedor_compras_config where supplier_id in (pg_temp.id('s1'), pg_temp.id('s2'));")
         o.sql.append(f"select pg_temp.chk({paso}, 'inicio', '{pre}', '{_compacto(o.esperado())}');")
         for _ in range(por):
             paso += 1
@@ -753,7 +820,13 @@ if __name__ == '__main__':
                 malas += 1
                 continue
             faltan = esperadas - caen
-            if faltan or not caen:
+            if not esperadas:   # equivalente: no puede caer nada
+                if caen:
+                    print(f'✗ {k}: equivalente, pero cayeron {sorted(caen)} (¿cambió el cruce?)')
+                    malas += 1
+                else:
+                    print(f'✓ {k}: equivalente, no cae nada (esperado)')
+            elif faltan or not caen:
                 print(f'✗ {k}: tenían que caer {sorted(esperadas)}; cayeron {sorted(caen)}')
                 malas += 1
             else:

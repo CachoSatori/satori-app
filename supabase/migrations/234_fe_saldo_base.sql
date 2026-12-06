@@ -23,7 +23,9 @@
 --        factura (cruce, foto con varias facturas o grupo) · pago hecho en parte con crédito (D-4) · alguna nota
 --        «por decidir», «excede» o «sustituye» · una nota que apunta a la factura y no está unida a ella · una nota que
 --        cubre también otra factura («nc_repartida»: no se prorratea) · las notas superan la factura (factura − NC + ND
---        < 0). Además la base nunca supera el pagado neto.
+--        < 0) · el pago tiene un crédito de Caja nacido de él («credito_caja_previo») · una nota unida en otra moneda ·
+--        una ND del mismo emisor y local sin unir («nd_sin_unir»). Las facturas que toma cada pago se cuentan desde los
+--        hechos (fotos por clave, elegidas a mano y grupos), sin filtrar por local. La base nunca supera el pagado neto.
 --      · Lo que el cruce no trae (anterior al corte o fuera de la ventana) no aparece: vale 0 (deuda del ítem 54, hacia el
 --        lado seguro).
 --   2. `fe_saldos(local)` (owner y contador; el resto 42501): las facturas con base > 0 y las «a tratar a mano» (no
@@ -101,8 +103,19 @@ begin
            c ->> 'moneda' as moneda, coalesce((c ->> 'total')::numeric, 0) as total, coalesce((c ->> 'margen')::numeric, 0) as margen,
            c ->> 'estado' as estado, coalesce(c ->> 'clase', 'normal') as clase,
            (c ->> 'pago_movimiento')::uuid as mov, c ->> 'pago_estado' as pestado,
-           coalesce(c -> 'notas', '[]'::jsonb) as notas
+           coalesce(c -> 'notas', '[]'::jsonb) as notas,
+           regexp_replace(coalesce(c ->> 'emisor_cedula', ''), '\D', '', 'g') as ced
       from cj
+  ),
+  -- ronda 4 (H2): notas de DÉBITO del cruce (desde el corte) que no quedaron unidas a ninguna factura (sin referencia,
+  -- referencia ilegible, de otro local, etc.) y no están excluidas ni rechazadas: suben lo que se debe al emisor y no
+  -- se sabe a qué factura → las facturas de ese emisor en ese local, a mano (D-4)
+  ndsu as materialized (
+    select distinct regexp_replace(coalesce(c ->> 'emisor_cedula', ''), '\D', '', 'g') as ced, c ->> 'location_id' as el
+      from jsonb_array_elements(coalesce(v_conc -> 'comprobantes', '[]'::jsonb)) c
+     where c ->> 'tipo' = 'nota_debito' and c ->> 'factura_id' is null
+       and coalesce(c ->> 'nc_vinculo', '') <> 'historica'   -- unida a una factura anterior al corte: es de esa
+       and coalesce(c ->> 'estado', '') not in ('excluida', 'rechazada_hacienda')
   ),
   -- facturas que el cruce le da a cada pago
   nmov as (
@@ -113,6 +126,12 @@ begin
            coalesce((n ->> 'descontado')::boolean, false) as descontado, (n ->> 'recibido_en')::timestamptz as nrec,
            (n ->> 'id')::uuid as nid
       from fc cross join jsonb_array_elements(fc.notas) n
+  ),
+  -- ronda 4 (H4): la moneda de cada nota unida (el cruce no la trae en el JSON de la factura)
+  ntm as (
+    select nt.fid, bool_or(n.moneda is distinct from fc.moneda) as otra_moneda
+      from nt join public.fe_comprobantes n on n.id = nt.nid join fc on fc.fid = nt.fid
+     group by nt.fid
   ),
   -- ronda 2 del verificador: una nota que cubre MÁS de una factura (referencias a varias, o unida a varias: la «anula»
   -- repartida de _fe_notas cuenta en cada factura su total, no el monto de la nota) → las facturas que cubre, a mano (D-4)
@@ -175,11 +194,42 @@ begin
       from public.fe_pago_grupos g where g.vigente and g.cash_movement_id in (select movs.mov from movs)
      group by 1
   ),
+  -- ronda 4 (H1): facturas que toma cada pago DESDE LOS HECHOS, sin filtrar por local ni por rol: las que nombran sus
+  -- fotos por clave (también las de varias facturas), las elegidas a mano sobre esas fotos y las agrupadas al pago
+  fotos as materialized (
+    select d.id as did, d.linked_movement_id as mov,
+           nullif(btrim(coalesce(x.v ->> 'clave_fe', case when x.i = 1 then d.clave_fe end, '')), '') as clave
+      from public.documents d
+     cross join lateral jsonb_array_elements(
+             case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
+                  else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) with ordinality x(v, i)
+     where d.linked_movement_id in (select movs.mov from movs)
+  ),
+  hf as (
+    select z.mov, count(distinct z.fid) as n
+      from (select fo.mov, f.id as fid
+              from fotos fo join public.fe_comprobantes f on f.clave = fo.clave and f.tipo in ('factura', 'tiquete', 'factura_compra')
+            union
+            select fo.mov, x.comprobante_id
+              from fotos fo join public.fe_cruces x on x.document_id = fo.did and x.vigente and x.decision = 'elegir'
+            union
+            select g.cash_movement_id, g.comprobante_id
+              from public.fe_pago_grupos g where g.vigente and g.cash_movement_id in (select movs.mov from movs)) z
+     group by z.mov
+  ),
+  -- ronda 4 (H3): un crédito de Caja («sobrepago» u otro) que nació de ESTE pago: lo pagado de más ya se convirtió en
+  -- crédito (y quizá ya se usó) → a mano
+  cp as (
+    select distinct s.source_movement_id as mov from public.supplier_credits s where s.source_movement_id in (select movs.mov from movs)
+  ),
   pg as (
     select fc.*, m.amount_crc as pmonto, m.currency::text as pmoneda, m.supplier_id as psup, m.location_id as ploc,
            coalesce(ap.aplicado, 0) as aplicado,
            -- facturas que cubre el pago, también fuera del cruce: cada foto unida (con todas sus facturas) y cada grupo
-           greatest(coalesce(nm.n, 0), coalesce(dc.n, 0) + coalesce(gr.n, 0)) as n_fact,
+           greatest(coalesce(nm.n, 0), coalesce(dc.n, 0) + coalesce(gr.n, 0), coalesce(hf.n, 0)) as n_fact,
+           cp.mov is not null as credito_previo,
+           coalesce(ntm.otra_moneda, false) as nota_otra_moneda,
+           exists (select 1 from ndsu where ndsu.ced = fc.ced and ndsu.el is not distinct from fc.el) as nd_sin_unir,
            coalesce(ns.nc, 0) as nc, coalesce(ns.nd, 0) as nd, coalesce(ns.sin_decidir, false) as sin_decidir,
            coalesce(ns.repartida, false) as repartida,
            su.fid is not null as suelta
@@ -189,6 +239,9 @@ begin
       left join ap on ap.mov = fc.mov
       left join dc on dc.mov = fc.mov
       left join gr on gr.mov = fc.mov
+      left join hf on hf.mov = fc.mov
+      left join cp on cp.mov = fc.mov
+      left join ntm on ntm.fid = fc.fid
       left join ns on ns.fid = fc.fid
       left join sueltas su on su.fid = fc.fid
   ),
@@ -204,9 +257,12 @@ begin
                 when pg.ploc is distinct from pg.el then 'otro_local'
                 when pg.n_fact <> 1 then 'pago_compartido'
                 when pg.aplicado <> 0 then 'pago_con_credito'
+                when pg.credito_previo then 'credito_caja_previo'
+                when pg.nota_otra_moneda then 'nota_otra_moneda'
                 when pg.sin_decidir then 'nota_por_decidir'
                 when pg.suelta then 'nota_sin_unir'
                 when pg.repartida then 'nc_repartida'
+                when pg.nd_sin_unir then 'nd_sin_unir'
                 -- ronda 1 del verificador: las notas no pueden dejar la factura por debajo de 0 (una «anula» dentro del margen,
                 -- un margen alto del proveedor, un efecto puesto a mano, una NC unida a mano a una factura más chica, varias
                 -- NC que juntas pasan el total): no se sabe cuánto se pagó de más → a mano (D-4)

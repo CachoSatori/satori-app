@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama) y en la tabla de ESTADO.md. El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
-  "ultimo_ledger_prod": 231,
+  "ultimo_ledger_prod": 232,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -838,10 +838,10 @@
       "destino": "SPEC-flujo-compras-stock PR 13 (contrato C-6, hallazgo 328): escritura de ingredients, inventory_movements, supplier_item_map e ingredient_prices solo owner; lectura acotada (inventory_movements: gerencia + cajero por la Bandeja; las otras tres: owner, manager, contador); sin TRUNCATE para anon/authenticated. Solo policies y grants, ninguna fila ni función. 225–231 tomadas por PRs abiertos: por eso 232. PR en borrador, SIN FIRMA."
     },
     "233": {
-      "nombre": "reservada_pr468",
+      "nombre": "revocar_truncate_public",
       "bloque": "operacion2",
-      "rama": "pendiente",
-      "destino": "Reservada (5-dic) para #468. El nombre y la rama los confirma ese PR."
+      "rama": "claude/seg-revocar-truncate",
+      "destino": "Seguridad (defensa en profundidad, 5-dic): TRUNCATE fuera para anon y authenticated en todo public (prod: 20 y 44 tablas) y en los privilegios por defecto de postgres en public; guarda si una función invocadora alcanzable vive de TRUNCATE; vuelta atrás con la lista explícita de prod. 225–232 tomadas por PRs abiertos: por eso 233. PR en borrador, SIN FIRMA."
     },
     "234": {
       "nombre": "saldos_v2_rediseno",

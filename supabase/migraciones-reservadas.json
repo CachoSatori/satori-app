@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama) y en la tabla de ESTADO.md. El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
-  "ultimo_ledger_prod": 221,
+  "ultimo_ledger_prod": 229,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -783,17 +783,41 @@
       "rama": "claude/mig219-contenido",
       "destino": "SPEC-contenido-por-unidad pieza 3 (§5; D1–D10 y D6-bis del dueño, 3-dic): unidad base y contenido por unidad en inv_productos (relleno solo de artículos de medida), bitácora inv_producto_contenido_bitacora (contenido y «Asociar igual»), inv_costos con costo por unidad base, inv_producto_crear con contenido. Era la «219» (renumerada: la 220 ya estaba en prod). En prod el 3-dic (#451, firma del dueño)."
     },
+    "223": {
+      "nombre": "fe_cruce_exacta",
+      "bloque": "operacion2",
+      "rama": "claude/223-cruce-exacta",
+      "destino": "No se usa con este número (5-dic): estaba reservada para el cruce «exacta» (cola #39), pero la 224 entró a prod el 4-dic y Branching rechaza una versión menor que la última aplicada (R16). Va como 226 (misma rama). Sin .sql."
+    },
     "224": {
       "nombre": "inv_producto_reasignar",
       "bloque": "operacion2",
       "rama": "claude/291-reasignar-articulos",
       "destino": "Hallazgo 291 (dependencia de la pieza 4 de SPEC-contenido-por-unidad): desactivar un artículo y pasar sus reglas a otro del mismo local y unidad, con bitácora y deshacer exacto. 222 en prod (#451) y 223 reservada para el cruce «exacta» (cola #39): por eso 224. PR #453 en borrador, SIN FIRMA."
     },
+    "226": {
+      "nombre": "fe_cruce_exacta",
+      "bloque": "operacion2",
+      "rama": "claude/223-cruce-exacta",
+      "destino": "Cola #39, contrato C-1 de SPEC-flujo-compras-stock (D-G21-1 y D-G21-3 del dueño): fe_cruces.metodo admite exacta y exacta_lote (317); fe_cruce_resolver exige mismo emisor y moneda (316, I10) y calcula el esperado con _fe_notas; gemelas de a pares (fe_cruce_gemelas, fe_cruce_gemelas_confirmar); inv_compras_sincronizar reemplaza la foto ante «exacta por confirmar» (318, I3). No toca fe_conciliacion. Era la «223» (renumerada: la 224 ya estaba en prod); la 225 (ítem 40 PR-A) va antes. PR en borrador, SIN FIRMA."
+    },
+    "228": {
+      "nombre": "inv_menores_224_aviso_asociar",
+      "bloque": "operacion2",
+      "rama": "claude/menores-224-325-326",
+      "destino": "Cola #51–53 (5-dic): menores de la 224 (inactivo sin reglas no se pasa; orden de candados inv-regla → inv-sync → filas; prueba de la vista del manager), Grok 325 (aviso_marcar_visto acotado a now()) y Grok 326 (Asociar igual verificado e idempotente). 225 (#457) y 226 (#459, era 223) en PRs abiertos; la 227 queda para el ítem 42 (otro PR): por eso 228. PR en borrador, SIN FIRMA."
+    },
+    "225": {
+      "nombre": "fe_ingesta_item40",
+      "bloque": "operacion2",
+      "rama": "claude/item40-pr-a",
+      "destino": "Descartada (5-dic): no se usa con este número (decisión del dueño). Sin .sql."
+    },
     "229": {
-      "nombre": "inv_catalogo_editar_fusionar",
+      "nombre": "inv_catalogo_editar_lote",
       "bloque": "operacion2",
       "rama": "claude/42-catalogo-editar-fusionar",
-      "destino": "Ítem 42 (#461): era la 227; pasa a 229 porque se mergea después de la 228 (aviso del coordinador, 5-dic). La registra con su .sql el propio #461."
+      "destino": "Ítem 42 (B1 de G-019; SPEC-flujo-compras-stock §2.7 I14/I17, §4.1): editar artículo (nombre, área, categoría, inventariable) con bitácora; fusionar = inv_producto_reasignar con el gancho de I17 (_inv_freno_baja_articulo, hoy null); aceptar en lote las sugerencias de Por factura en una transacción con un deshacer exacto que no pisa lo cambiado después. Era la 227: renumerada a 229 (ronda 3 del #461) porque se mergea DESPUÉS de la 228 (#462) y Branching rechaza una versión menor que la última aplicada; aplicada de cero en orden de archivo tiene que correr después de la 228 (su guarda la exige). Orden de merge previsto 225 → 226 → 228 → 229. PR #461 en borrador, SIN FIRMA."
     },
     "230": {
       "nombre": "revision_apagar_fuente",
@@ -802,10 +826,28 @@
       "destino": "SPEC-flujo-compras-stock PR 9 (costura D; D7 de la spec de bandeja): unif_on_cash_movement deja de crear tareas en inventory_review_task (la rama del asiento operativo queda igual); guarda md5 del cuerpo de la 042 y de «otra fuente». 225–229 en PRs abiertos (#457, #459, #462, #461): por eso 230. D-A4 (a) PENDIENTE de firma del dueño. PR en borrador, SIN FIRMA."
     },
     "231": {
-      "nombre": "proveedor_unico",
+      "nombre": "reservada_pr466",
       "bloque": "operacion2",
-      "rama": "(por crear) PR 11 de SPEC-flujo-compras-stock",
-      "destino": "Reservada para el PR 11 de SPEC-flujo-compras-stock (proveedor único, C-5). Sin .sql todavía."
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #466. El nombre y la rama los confirma ese PR."
+    },
+    "232": {
+      "nombre": "reservada_pr467",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #467. El nombre y la rama los confirma ese PR."
+    },
+    "233": {
+      "nombre": "reservada_pr468",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para #468. El nombre y la rama los confirma ese PR."
+    },
+    "234": {
+      "nombre": "saldos_v2_rediseno",
+      "bloque": "operacion2",
+      "rama": "pendiente",
+      "destino": "Reservada (5-dic) para saldos v2 (rediseño). El nombre y la rama los confirma ese PR."
     }
   }
 }

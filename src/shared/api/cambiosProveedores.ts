@@ -14,17 +14,21 @@ const sb = supabase as unknown as SupabaseClient
 export const AVISO_CAMBIOS_PROVEEDORES = 'cambios_proveedores'
 
 export interface CambiosProveedores {
-  /** Los más nuevos, hasta `MAX_CAMBIOS_AVISO`. */
+  /** Los MÁS VIEJOS sin ver, hasta `MAX_CAMBIOS_AVISO` (Grok 325: con más, «Visto» trae los siguientes sin esconder ninguno). */
   filas:   FilaBitacoraProveedor[]
-  /** Hay más cambios que los que se muestran. */
+  /** Hay más cambios (más nuevos) que los que se muestran. */
   hayMas:  boolean
+  /** `en` del primer cambio que quedó afuera (null si no hay más): «Visto» marca solo lo anterior a eso. */
+  siguienteEn: string | null
   /** uid → nombre. Solo el owner puede leer los perfiles de otros: al contador le queda vacío y se muestra el rol. */
   nombres: Record<string, string>
 }
 
 /**
- * Cambios que avisan, más nuevos que `visto` (si hay) y de los últimos 7 días. Orden estable: `en` y, si empatan, `id`
- * (R06). Pide uno de más para saber si hay más de los que se muestran.
+ * Cambios que avisan, más nuevos que `visto` (si hay) y de los últimos 7 días. Pide los MÁS VIEJOS primero (`en` y, si
+ * empatan, `id`: R06) y uno de más para saber si hay más. Grok 325: con más de 50, pedir los más nuevos y marcar «Visto»
+ * escondía para siempre los más viejos sin ver; así, «Visto» marca hasta lo que se mostró y los siguientes aparecen.
+ * La pantalla los ordena del más nuevo al más viejo (`cambiosParaAvisar`).
  */
 export async function leerCambiosProveedores(visto: string | null = null, ahora: Date = new Date()): Promise<CambiosProveedores> {
   const desde = new Date(ahora.getTime() - DIAS_AVISO_PROVEEDORES * 86_400_000).toISOString()
@@ -36,8 +40,8 @@ export async function leerCambiosProveedores(visto: string | null = null, ahora:
     .gte('en', desde)
   if (visto) q = q.gt('en', visto)
   const { data, error } = await q
-    .order('en', { ascending: false })
-    .order('id', { ascending: false })
+    .order('en', { ascending: true })
+    .order('id', { ascending: true })
     .limit(MAX_CAMBIOS_AVISO + 1)
   if (error) throw new Error(error.message)
   const todas = (data ?? []) as FilaBitacoraProveedor[]
@@ -52,7 +56,8 @@ export async function leerCambiosProveedores(visto: string | null = null, ahora:
       if (p.full_name) nombres[p.id] = p.full_name
     }
   }
-  return { filas, hayMas: todas.length > MAX_CAMBIOS_AVISO, nombres }
+  const hayMas = todas.length > MAX_CAMBIOS_AVISO
+  return { filas, hayMas, siguienteEn: hayMas ? todas[MAX_CAMBIOS_AVISO].en : null, nombres }
 }
 
 /** «Visto hasta» del usuario guardado en la base (mig 220; la RLS devuelve solo la fila propia). null = nunca. */
@@ -63,7 +68,7 @@ export async function leerVistoRemoto(usuario: string): Promise<string | null> {
   return (data as { visto_hasta: string } | null)?.visto_hasta ?? null
 }
 
-/** Guarda el «visto hasta» en la base (nunca retrocede: lo asegura la función de la 220). */
+/** Guarda el «visto hasta» en la base (nunca retrocede ni pasa de ahora: lo aseguran la 220 y la 228). */
 export async function marcarVistoRemoto(hasta: string): Promise<void> {
   const { error } = await sb.rpc('aviso_marcar_visto', { p_aviso: AVISO_CAMBIOS_PROVEEDORES, p_hasta: hasta })
   if (error) throw new Error(error.message)

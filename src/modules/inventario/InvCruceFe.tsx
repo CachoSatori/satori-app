@@ -16,6 +16,8 @@
  *  · Mig 212 (SPEC-212-nc-por-referencia §5): en cada factura «Tiene N nota(s) de crédito: … · Total a pagar …»; en cada
  *    nota «Corrige la factura …0001 de …»; «Notas por resolver» y «Saldos a favor» (InvNotasFe; deciden owner y contador)
  *    y el filtro «Notas por resolver».
+ *  · Mig 231 (SPEC-flujo-compras-stock C-5): «Emisores sin proveedor» (solo el dueño): vincular, crear el proveedor con
+ *    los datos de la factura o «No es proveedor…». La cédula vive en el proveedor (una sola vez entre activos).
  *  · Mig 226 (cola #39): el toque sobre la «exacta» queda guardado como «exacta» (lo decide la base). «Pedido repetido»:
  *    dos facturas gemelas (mismo emisor, total y líneas a ≤ 7 días) con su recepción exacta cada una se cruzan juntas con
  *    «Cruzar las dos» (D-G21-1: nunca solas). «Elegir una recepción sin FE…» ofrece solo las de la misma moneda y del
@@ -33,6 +35,7 @@ import {
 } from '../../shared/api/feCruce'
 import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
 import { BotonDeshacer, NotasPorResolver, SaldosAFavor } from './InvNotasFe'
+import InvEmisoresSinProveedor from './InvEmisoresSinProveedor'
 import { getSuppliers } from '../../shared/api/cash'
 import {
   confirmarServicio, decidirPagoCandidato, deshacerPagoCandidato, deshacerServicio, getCuentasActivas, getPagoCandidatos, getServicios,
@@ -368,6 +371,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
       )}
 
       <RecepcionesSinFe recepciones={conc.recepciones} />
+      {esOwner && <InvEmisoresSinProveedor suppliers={suppliers} onCambio={cargar} />}
       <Fichas fichas={fichas} esOwner={esOwner} suppliers={suppliers} supNombre={supNombre} vinculos={vinculos}
         config={config} locales={locales} ocupado={!!ocupado} correr={correr} />
       {esOwner && (

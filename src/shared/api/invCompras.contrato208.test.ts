@@ -43,9 +43,10 @@ describe('mig 208 — la app lee solo campos que la base manda', () => {
     for (const k of leidos(parser('parsearCostos'), 'p').filter(k => !de222.has(k))) expect(cuerpo('inv_costos'), k).toContain(`'${k}'`)
     for (const k of leidos(parser('parsearAvisos'), 'a')) expect(cuerpo('inv_avisos_precio'), k).toContain(`'${k}'`)
   })
-  it('cada rpc y cada parámetro que llama la app existen en la 208 (o en la 222: contenido, invCompras.contrato222.test.ts; o en la 224: reasignar, invCompras.contrato224.test.ts)', () => {
+  it('cada rpc y cada parámetro que llama la app existen en la 208 (o en la 222: contenido, invCompras.contrato222.test.ts; o en la 224: reasignar, invCompras.contrato224.test.ts; o en la 229)', () => {
     const de222 = new Set(['inv_contenido_pendientes', 'inv_producto_contenido'])
-    const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)].filter(([, fn]) => !fn.startsWith('inv_producto_reasign') && !de222.has(fn))
+    const de229 = new Set(['inv_producto_editar', 'inv_lote_aceptar', 'inv_lote_deshacer'])   // invCompras.contrato229.test.ts
+    const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)].filter(([, fn]) => !fn.startsWith('inv_producto_reasign') && !de222.has(fn) && !de229.has(fn))
     expect(llamadas.length).toBeGreaterThanOrEqual(10)
     for (const [, fn, args] of llamadas) {
       const firma = codigo.slice(codigo.indexOf(`create function public.${fn}(`), codigo.indexOf(')\nreturns', codigo.indexOf(`create function public.${fn}(`)))

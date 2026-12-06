@@ -202,6 +202,11 @@ export interface Supplier {
   notificar_pago: string          // mig 047 — 'no' | 'email' (default 'no')
   created_at: string
   updated_at: string
+  // mig 231 — identidad fiscal (la carga el dueño o sale de la FE). Opcionales: Caja no las lee.
+  cedula?: string | null
+  cedula_tipo?: string | null
+  razon_social?: string | null
+  cedula_origen?: 'vinculo' | 'fe_nombre' | 'fe_alta' | 'manual' | null
 }
 
 // ── Saldo a favor de proveedores (mig 053/054) ──

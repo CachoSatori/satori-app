@@ -129,7 +129,7 @@ describe('Completar contenido · owner y contador', () => {
     fireEvent.click(within(filaDe('pBo')).getByText('No va en recetas'))
     await waitFor(() => expect(api.guardarContenido).toHaveBeenCalledWith('pBo', null, null, 'no_aplica', null))
     fireEvent.click(within(filaDe('pVi')).getByText('Pasar a otro…'))
-    expect(await screen.findByText('Pasar a otro artículo y desactivar…')).toBeTruthy()
+    expect(await screen.findByText('Fusionar con otro artículo…')).toBeTruthy()
     expect(document.querySelector('[data-ficha-producto="pVi"]')).toBeTruthy()
     expect(document.querySelector('[data-bloque="completar-contenido"]')).toBeNull()
   })

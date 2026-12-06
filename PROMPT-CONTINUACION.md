@@ -58,6 +58,7 @@
 52. **En PR abierto #462.** **Grok 325:** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
 53. **En PR abierto #462.** **Grok 326:** «Asociar igual»: verificar la asociación y su idempotencia.
 54. **Preexistente (verificador de la 228, 5-dic):** activar y desactivar el mismo artículo (208 mueve `actualizado_en`) y después deshacer el pase de la 217 deja una regla vigente en un inactivo: el deshacer de la 217 no reactiva un artículo tocado después del pase. No lo abre la 228.
+55. **Rendimiento de `inv_compras_sincronizar` (208/218), su propio PR:** en la P2 de la 229 (lote de 20 líneas que mueve ~1 743 compras, volumen ×3) llega a 10–12 s en 3 de cada ~30 corridas, incluso con estadísticas; el costo es una sentencia por compra (×1 743). La 229 no la toca (PASE-229 §4, rondas 7–8). Optimizarla en un PR aparte, con P2 en frío y en caliente.
 
 **Para el contador** (se suman a sus 7 preguntas): D-B3 (ajuste de precio y ND 02 al costo; NC/ND 09/10 a otros ingresos) y 287 (impuestos que no son IVA en el costo).
 

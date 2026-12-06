@@ -58,9 +58,9 @@ interface Props {
 }
 
 // Unificación Bandeja↔Caja (040-043): el pago a proveedor en Caja Diaria ES mercadería por
-// definición. Marcamos su egreso_mercaderia con classification='mercaderia' → el trigger del
-// server (unif_on_cash_movement) crea la tarea de Revisión de inventario (inventory_review_task
-// PENDIENTE, INV-1). No afecta montos ni la forma de pago. Espejo de InboxModule.MERCADERIA_CLASS.
+// definición. Marcamos su egreso_mercaderia con classification='mercaderia'. Desde la 230 (PR 9) el trigger
+// del server (unif_on_cash_movement) ya NO crea la tarea de Revisión de inventario (inventory_review_task).
+// No afecta montos ni la forma de pago. Espejo de InboxModule.MERCADERIA_CLASS.
 const MERCADERIA_CLASS = { classification: 'mercaderia', suggested_classification: 'mercaderia', suggested_confidence: 1 } as const
 
 // Evita que una request colgada (token vencido / red) deje "Cerrando…" para siempre.
@@ -481,7 +481,7 @@ export default function CashTurno({
         caja_origen:   pago.method === 'Efectivo' ? 'Caja Proveedores' : 'Banco',
         shift:         tipShiftToCaja(openSession.shift_type),
         attachments:   pago.attachments,
-        // Pago a proveedor = mercadería → el trigger del server crea la tarea de Revisión de inventario.
+        // Pago a proveedor = mercadería (desde la 230 ya no crea tarea de Revisión de inventario).
         ...MERCADERIA_CLASS,
       })
       // Ya está en la base → se mostrará vía dbPagos; quitamos el borrador en memoria.

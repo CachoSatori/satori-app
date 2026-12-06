@@ -18,6 +18,9 @@
  *  · Mig 216 (SPEC-bandeja-compras-ia §3.1–§3.3): `exacta_por_confirmar` (factura y recepción con la misma plata —₡1— y a
  *    3 días o menos, sin otra exacta de ningún lado: se confirma con un toque, «Es esta recepción»), método `exacta`, el
  *    interruptor `cruce_exacta_auto` (apagado: «un toque», D2) y, por recepción, `clave_ignorada` / `clave_parecida`.
+ *  · Mig 226 (cola #39, D-G21-1): pares de gemelas (pedido fijo: mismo emisor, total y líneas a ≤ 7 días, cada una con su
+ *    recepción exacta) que se cruzan de a pares («Cruzar las dos»), y la guarda de emisor y moneda al elegir una recepción
+ *    a mano (I10: la base lo rechaza; la pantalla no ofrece lo que se va a rechazar).
  * Nada de esto mueve plata ni marca pagado. Spec: docs/inventario/SPEC-compras-stock-costos.md §5.
  */
 import { fd, fi } from '../utils'
@@ -489,4 +492,43 @@ export function avisosCompras(c: Conciliacion | null): AvisosCompras {
     faltaFeVencida: c.recepciones.filter(r => r.estado === 'falta_fe_vencida' && ve(r.location_id)),
     ncPosterior: c.comprobantes.filter(x => x.pagada_con_nc_posterior && ve(x.location_id)),
   }
+}
+
+// ── Mig 226: gemelas (D-G21-1) e I10 ──────────────────────────────────────────────────────────────────────────────
+/** Un par de gemelas con la recepción exacta de cada una (fe_cruce_gemelas). Se cruzan juntas, nunca solas. */
+export interface ParGemelas { a: string; documento_a: string; indice_a: number; b: string; documento_b: string; indice_b: number }
+
+/** Lee `fe_cruce_gemelas` sin inventar: un par incompleto (o la misma factura dos veces) se descarta. */
+export function parsearGemelas(raw: unknown): ParGemelas[] {
+  return arr(obj(raw).pares).map((x): ParGemelas | null => {
+    const o = obj(x)
+    const a = txt(o.a), b = txt(o.b), da = txt(o.documento_a), db = txt(o.documento_b)
+    if (!a || !b || !da || !db || a === b) return null
+    return { a, documento_a: da, indice_a: num(o.indice_a) ?? 0, b, documento_b: db, indice_b: num(o.indice_b) ?? 0 }
+  }).filter((p): p is ParGemelas => p !== null)
+}
+
+export interface GemelaDe {
+  par: ParGemelas
+  /** la recepción exacta de ESTA factura (no se elige sola) */
+  propia: { document_id: string; indice: number }
+  /** la otra factura del par y su recepción */
+  otra: { id: string; document_id: string; indice: number }
+}
+/** Si la factura es parte de un par de gemelas, su recepción y la de la otra; si no, null. */
+export function gemelaDe(pares: ParGemelas[], id: string): GemelaDe | null {
+  for (const p of pares) {
+    if (p.a === id) return { par: p, propia: { document_id: p.documento_a, indice: p.indice_a }, otra: { id: p.b, document_id: p.documento_b, indice: p.indice_b } }
+    if (p.b === id) return { par: p, propia: { document_id: p.documento_b, indice: p.indice_b }, otra: { id: p.a, document_id: p.documento_a, indice: p.indice_a } }
+  }
+  return null
+}
+
+const soloDigitos = (v: string | null) => (v ?? '').replace(/\D/g, '')
+/** I10 en la pantalla: una recepción se puede ofrecer para una factura si está en la misma moneda y su cédula (si la
+ *  sabe) es la del emisor. La que no sabe la cédula se ofrece igual (la base tampoco la frena). */
+export function recepcionCompatible(c: Pick<ComprobanteCruce, 'moneda' | 'emisor_cedula'>, r: Pick<RecepcionCruce, 'moneda' | 'cedula'>): boolean {
+  if ((r.moneda || 'CRC').toUpperCase() !== (c.moneda || 'CRC').toUpperCase()) return false
+  const rc = soloDigitos(r.cedula), cc = soloDigitos(c.emisor_cedula)
+  return rc === '' || cc === '' || rc === cc
 }

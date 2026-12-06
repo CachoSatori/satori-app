@@ -45,10 +45,10 @@ beforeEach(() => { H.hist = []; window.confirm = vi.fn(() => true) })
 afterEach(() => vi.clearAllMocks())
 
 describe('InvProductos · pasar a otro artículo (mig 224)', () => {
-  it('owner: el selector ofrece solo activos del mismo local y unidad; la vista dice qué pasa; «Pasar y desactivar» llama a la base', async () => {
+  it('owner: el selector ofrece solo activos del mismo local y unidad; la vista dice qué pasa; «Fusionar y desactivar» llama a la base', async () => {
     montar('owner')
     await abrir('Alga ficticia COD-12')
-    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.click(screen.getByText('Fusionar con otro artículo…'))
     const sel = screen.getByLabelText('Artículo de destino') as HTMLSelectElement
     expect([...sel.options].map(o => o.value)).toEqual(['', 'pB'])
     fireEvent.change(sel, { target: { value: 'pB' } })
@@ -57,20 +57,20 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
     expect(vista.textContent).toContain('«Alga ficticia COD-12» queda inactivo (no se borra)')
     expect(api.reasignarProducto).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText('Nota de la reasignación'), { target: { value: 'duplicado' } })
-    fireEvent.click(screen.getByText('Pasar y desactivar'))
+    fireEvent.click(screen.getByText('Fusionar y desactivar'))
     await waitFor(() => expect(api.reasignarProducto).toHaveBeenCalledWith('pA', 'pB', 'duplicado', false))
     expect(window.confirm).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(onHecho).toHaveBeenCalled())
-    expect(screen.getByRole('status').textContent).toContain('pasó a «Alga ficticia» y quedó inactivo')
+    expect(screen.getByRole('status').textContent).toContain('se fusionó con «Alga ficticia» y quedó inactivo')
   })
 
   it('si el dueño cancela la confirmación, no se pasa nada', async () => {
     window.confirm = vi.fn(() => false)
     montar('contador')
     await abrir('Alga ficticia COD-12')
-    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.click(screen.getByText('Fusionar con otro artículo…'))
     fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
-    fireEvent.click(await screen.findByText('Pasar y desactivar'))
+    fireEvent.click(await screen.findByText('Fusionar y desactivar'))
     expect(api.reasignarProducto).not.toHaveBeenCalled()
   })
 
@@ -79,7 +79,7 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
       contenidoOrigen: null, contenidoDestino: null, contenidoDistinto: false } })
     montar('owner')
     await abrir('Alga ficticia COD-12')
-    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.click(screen.getByText('Fusionar con otro artículo…'))
     fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
     expect((await screen.findByText(/se alejan más de 3 veces/)).textContent).toContain('¿Seguro que es el mismo artículo?')
   })
@@ -88,9 +88,9 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
     api.reasignarProducto.mockResolvedValueOnce({ ok: true, data: { resultado: 'reasignado', id: 'g1', a_confirmar: 1, lejos_x3: true } })
     montar('owner')
     await abrir('Alga ficticia COD-12')
-    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.click(screen.getByText('Fusionar con otro artículo…'))
     fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
-    fireEvent.click(await screen.findByText('Pasar y desactivar'))
+    fireEvent.click(await screen.findByText('Fusionar y desactivar'))
     await waitFor(() => expect(onHecho).toHaveBeenCalled())
     const t = screen.getByRole('status').textContent ?? ''
     expect(t).toContain('se alejaban más de 3 veces')
@@ -101,9 +101,9 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
     api.reasignarProducto.mockResolvedValueOnce({ ok: false, error: 'Este artículo ya se pasó a otro: deshacé eso primero' } as never)
     montar('owner')
     await abrir('Alga ficticia COD-12')
-    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.click(screen.getByText('Fusionar con otro artículo…'))
     fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
-    fireEvent.click(await screen.findByText('Pasar y desactivar'))
+    fireEvent.click(await screen.findByText('Fusionar y desactivar'))
     expect(await screen.findByText('Este artículo ya se pasó a otro: deshacé eso primero')).toBeTruthy()
     expect(onHecho).not.toHaveBeenCalled()
   })
@@ -112,7 +112,7 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
     H.hist = [fila()]
     montar(rol)
     await abrir('Alga ficticia COD-12')
-    expect(screen.queryByText('Pasar a otro artículo y desactivar…')).toBeNull()
+    expect(screen.queryByText('Fusionar con otro artículo…')).toBeNull()
     expect(await screen.findByText(/Pasó a «Alga ficticia»/)).toBeTruthy()
     expect(screen.queryByText('Deshacer')).toBeNull()
   })
@@ -120,7 +120,7 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
   it('un artículo inactivo no ofrece pasarse (ya está fuera)', async () => {
     montar('owner')
     await abrir('Alga vieja (inactivo)')
-    expect(screen.queryByText('Pasar a otro artículo y desactivar…')).toBeNull()
+    expect(screen.queryByText('Fusionar con otro artículo…')).toBeNull()
   })
 })
 
@@ -131,7 +131,7 @@ describe('InvProductos · contenido distinto (D-291-4, hallazgo 322)', () => {
     api.verReasignar.mockResolvedValueOnce({ ok: true, data: distinta })
     montar('owner')
     await abrir('Alga ficticia COD-12')
-    fireEvent.click(screen.getByText('Pasar a otro artículo y desactivar…'))
+    fireEvent.click(screen.getByText('Fusionar con otro artículo…'))
     fireEvent.change(screen.getByLabelText('Artículo de destino'), { target: { value: 'pB' } })
     return screen.findByText(/el contenido es distinto/)
   }
@@ -139,15 +139,15 @@ describe('InvProductos · contenido distinto (D-291-4, hallazgo 322)', () => {
     expect((await elegir()).textContent).toContain('«Alga ficticia COD-12» trae 750 ml y «Alga ficticia» trae 1000 ml')
     expect(screen.getByText(/Por qué se pasa igual \(obligatorio\)/)).toBeTruthy()
   })
-  it('«Pasar y desactivar» no llama a la base: pide un segundo toque con nota', async () => {
+  it('«Fusionar y desactivar» no llama a la base: pide un segundo toque con nota', async () => {
     await elegir()
-    fireEvent.click(screen.getByText('Pasar y desactivar'))
+    fireEvent.click(screen.getByText('Fusionar y desactivar'))
     const bloque = document.querySelector('[data-bloque="confirmar-contenido"]') as HTMLElement
     expect(bloque.textContent).toContain('trae 750 ml')
     expect(bloque.textContent).toContain('trae 1000 ml')
     expect(api.reasignarProducto).not.toHaveBeenCalled()
     expect(window.confirm).not.toHaveBeenCalled()
-    const si = within(bloque).getByText('Sí, pasar igual') as HTMLButtonElement
+    const si = within(bloque).getByText('Sí, fusionar igual') as HTMLButtonElement
     expect(si.disabled).toBe(true)
     fireEvent.change(screen.getByLabelText('Nota de la reasignación'), { target: { value: 'ok' } })
     expect(si.disabled).toBe(true)
@@ -159,10 +159,10 @@ describe('InvProductos · contenido distinto (D-291-4, hallazgo 322)', () => {
   })
   it('«No» vuelve atrás sin llamar a la base', async () => {
     await elegir()
-    fireEvent.click(screen.getByText('Pasar y desactivar'))
+    fireEvent.click(screen.getByText('Fusionar y desactivar'))
     fireEvent.click(within(document.querySelector('[data-bloque="confirmar-contenido"]') as HTMLElement).getByText('No'))
     expect(document.querySelector('[data-bloque="confirmar-contenido"]')).toBeNull()
-    expect(screen.getByText('Pasar y desactivar')).toBeTruthy()
+    expect(screen.getByText('Fusionar y desactivar')).toBeTruthy()
     expect(api.reasignarProducto).not.toHaveBeenCalled()
   })
 })

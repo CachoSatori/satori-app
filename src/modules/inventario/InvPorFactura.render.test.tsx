@@ -11,6 +11,10 @@ import type { GrupoCola, ProductoCat } from '../../shared/fe/costos'
 
 const H = vi.hoisted(() => ({ datos: null as unknown }))
 const api = vi.hoisted(() => ({
+  // mig 229: sin la función en la base, «Aceptar las N» vuelve a ir en fila (lo que prueban estos casos)
+  aceptarLote: vi.fn(async () => ({ ok: false, error: 'inv_lote_aceptar no está en esta base' })),
+  deshacerLote: vi.fn(),
+  LOTE_NO_DISPONIBLE: 'inv_lote_aceptar no está en esta base',
   getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: H.datos })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
@@ -233,6 +237,21 @@ describe('InvPorFactura', () => {
     fireEvent.click(within(l1).getByText('Aceptar esta'))
     await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:/), 'pA', 'nombre'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ cabys: '2222222222222' }), 'producto', 'pA', 1000, null))
+  })
+
+  it('Grok 326 · «Asociar igual» no quedó anotado: lo dice, y la asociación igual quedó', async () => {
+    api.registrarAsociarIgual.mockImplementationOnce(async () => ({ registrado: false, fallo: true }) as never)
+    const r1 = renglon(1, { detalle: 'COSTILLA DE CERDO', codigo: null, cabys: '2222222222222', llave: 'd|2222222222222|costilla de cerdo|kg',
+                            grupo: claveGrupo('local-a', PROV, 'd|2222222222222|costilla de cerdo|kg') })
+    H.datos = { ...(H.datos as object), facturas: [factura({ id: 'f9', renglones: [r1] })],
+      reglas: [{ location_id: 'local-a', proveedor: '999000000002', llave: 'x', codigo_comercial: null, cabys: '2222222222222', unidad: 'kg', producto_id: 'pA', factor: 1000 }] }
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Es ese'))
+    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('No se pudo anotar que se asoció igual (la asociación sí quedó).'))
+    expect(screen.getByRole('status').textContent).toContain('Listo: 1 asociada(s).')
   })
 
   it('ronda 2 · se creó el producto y falló la asociación: relee el catálogo (para que el reintento no choque)', async () => {

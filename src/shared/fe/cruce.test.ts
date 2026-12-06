@@ -4,7 +4,8 @@
 // el filtro de avisos.
 import { describe, expect, it } from 'vitest'
 import {
-  avisosCompras, fichasProveedor, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, senalPendiente, sugerirPagoAgrupado,
+  avisosCompras, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, recepcionCompatible, senalPendiente,
+  sugerirPagoAgrupado,
   type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
 } from './cruce'
 
@@ -236,5 +237,29 @@ describe('monto', () => {
     expect(monto(1460000)).toBe('₡1.460.000')
     expect(monto(null)).toBe('—')
     expect(monto(12.5, 'USD')).toMatch(/^\$ 12,50$/)
+  })
+})
+
+// ── Mig 226: gemelas (D-G21-1) e I10 en la pantalla ───────────────────────────────────────────────────────────────────
+describe('226 · gemelas y recepción compatible', () => {
+  const par = { a: 'fa', documento_a: 'da', indice_a: 0, b: 'fb', documento_b: 'db', indice_b: 1 }
+  it('parsearGemelas lee los pares y descarta los incompletos o con la misma factura dos veces (no inventa)', () => {
+    expect(parsearGemelas({ pares: [par, { a: 'x', b: 'x', documento_a: 'd1', documento_b: 'd2' }, { a: 'y', documento_a: 'd' }, 'basura'] }))
+      .toEqual([par])
+    expect(parsearGemelas(null)).toEqual([])
+    expect(parsearGemelas({ pares: [{ ...par, indice_a: 'no' }] })[0].indice_a).toBe(0)
+  })
+  it('gemelaDe: cada lado del par trae SU recepción y la de la otra; fuera del par, null', () => {
+    expect(gemelaDe([par], 'fa')).toEqual({ par, propia: { document_id: 'da', indice: 0 }, otra: { id: 'fb', document_id: 'db', indice: 1 } })
+    expect(gemelaDe([par], 'fb')).toEqual({ par, propia: { document_id: 'db', indice: 1 }, otra: { id: 'fa', document_id: 'da', indice: 0 } })
+    expect(gemelaDe([par], 'fc')).toBeNull()
+  })
+  it('recepcionCompatible (I10): misma moneda y misma cédula; sin cédula leída se ofrece igual; la cédula se compara en dígitos', () => {
+    const c = { moneda: 'CRC', emisor_cedula: '3-101-000901' }
+    expect(recepcionCompatible(c, { moneda: 'CRC', cedula: '3101000901' })).toBe(true)
+    expect(recepcionCompatible(c, { moneda: 'CRC', cedula: null })).toBe(true)
+    expect(recepcionCompatible(c, { moneda: 'CRC', cedula: '3101000999' })).toBe(false)
+    expect(recepcionCompatible(c, { moneda: 'USD', cedula: '3101000901' })).toBe(false)
+    expect(recepcionCompatible({ moneda: 'USD', emisor_cedula: null }, { moneda: 'usd', cedula: '3101000999' })).toBe(true)
   })
 })

@@ -6,6 +6,7 @@ import {
   type DocumentRow, type DocExtract,
 } from '../../shared/api/documents'
 import { normalizeInvoiceImage } from '../../shared/utils/imageNormalize'
+import { avisoClaveFE, msgSinLectura } from '../../shared/utils/lecturaFactura'
 import {
   fechaCortaCR, revisarDocumentos, mensajeBloqueo, MSG_PARECIDA, MSG_FOTO_VARIAS_PAGO, elegirParaPago,
 } from '../../shared/utils/facturaDuplicada'
@@ -486,7 +487,8 @@ function BotonesReenvio({ whatsapp, puedeCompartir, data, etiqueta }: {
 // `documents`, enlaza el doc al movimiento (estado 'procesado') y corre la lectura —
 // si la IA detecta productos, la factura cae sola en "Inventario pendiente" (Bandeja).
 // (13-nov, el dueño) Igual que la Bandeja: normaliza la foto; misma foto o misma clave FE → BLOQUEA (no se enlaza);
-// si la lectura falla o no ve una factura, la foto se enlaza IGUAL y avisa (los productos no pasan solos a Inventario);
+// (5-dic) si la lectura falla o no ve una factura, NO se crea el documento: se muestra el error y se ofrece «Reintentar»
+// (misma foto, sin volver a subirla) o «Cargar a mano» (se enlaza sin lectura y avisa que no pasa sola a Inventario);
 // factura parecida (proveedor + número + total) → avisa. (#149) Si la foto trae VARIAS facturas, enlaza solo la que
 // corresponde al pago (total más parecido, o la primera) y avisa que las otras se cargan con «➕ Agregar factura».
 // Nada va a la Bandeja como «nuevo» desde acá.
@@ -500,6 +502,9 @@ export function PagoFoto({ movement, doc, createdBy, onAdded, onRefresh }: {
   const [busy, setBusy] = useState(false)
   const [err, setErr]   = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
+  // (5-dic) La foto ya subida cuya lectura no dio factura (falló o la IA no vio ninguna). NO se crea el documento solo:
+  // se ofrece «Reintentar» (vuelve a leer la misma foto, sin subirla otra vez) o «Cargar a mano» (se enlaza sin lectura).
+  const [sinLectura, setSinLectura] = useState<{ path: string; sha: string } | null>(null)
 
   // Con factura: el verificado ya muestra la foto (📷) y permite ampliarla. Si la carga dejó un aviso, se ve al lado.
   if (doc) return (
@@ -509,35 +514,63 @@ export function PagoFoto({ movement, doc, createdBy, onAdded, onRefresh }: {
     </span>
   )
 
+  // Lee la foto YA subida y, si trajo una factura, la revisa y la enlaza al pago. Sin factura leída → no crea nada.
+  const leerYEnlazar = async (path: string, sha: string) => {
+    const { documentos, fallo } = await extractImageDetalle(path)   // la IA lee la factura (productos → inventario)
+    if (!documentos.length) {
+      setSinLectura({ path, sha })
+      setErr(msgSinLectura(fallo))
+      return
+    }
+    setSinLectura(null)
+    // (#149) Solo la factura del pago se revisa y se enlaza; las demás de la foto no se tocan (ni Bandeja).
+    const ex: DocExtract = documentos[elegirParaPago(documentos, movement)]
+    const [rev] = await revisarDocumentos([ex], { porClave: findDuplicateClave, parecida: findFacturaParecida })
+    if (rev?.claveRepetida) { setErr(mensajeBloqueo('clave', rev.claveRepetida, 'caja')); return }
+    const par = rev?.parecida ?? null
+    const row = await createDocumentRow(path, sha, ex, createdBy, movement.id, 'procesado')
+    const avisos: string[] = []
+    if (documentos.length > 1) avisos.push(MSG_FOTO_VARIAS_PAGO(documentos.length))
+    if (par) avisos.push(MSG_PARECIDA(fechaCortaCR(par.created_at), String(ex.numero_documento ?? '')).replace(' Si es otra factura, tocá «Es otra».', ' Revisá que no sea la misma.'))
+    const clave = avisoClaveFE(ex)   // (5-dic) no bloquea: la foto ya quedó enlazada
+    if (clave) avisos.push(clave)
+    setAviso(avisos.length ? avisos.join(' ') : null)
+    onAdded(row)
+  }
+
+  const correr = async (paso: () => Promise<void>) => {
+    setBusy(true); setErr(null); setAviso(null)
+    try { await paso() }
+    catch (e2) { setErr(e2 instanceof Error ? e2.message : 'No se pudo agregar la foto') }
+    finally { setBusy(false) }
+  }
+
   const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    setBusy(true); setErr(null); setAviso(null)
-    try {
+    setSinLectura(null)
+    await correr(async () => {
       const { blob, filename } = await normalizeInvoiceImage(file)
       const dupFoto = await findDuplicate(await sha256File(blob), null)
       if (dupFoto) { setErr(mensajeBloqueo('foto', dupFoto, 'caja')); return }
       const { path, sha } = await uploadImage(blob, filename)
-      const { documentos, fallo } = await extractImageDetalle(path)   // la IA lee la factura (productos → inventario)
-      // (#149) Solo la factura del pago se revisa y se enlaza; las demás de la foto no se tocan (ni Bandeja).
-      const elegido: DocExtract | null = documentos.length ? documentos[elegirParaPago(documentos, movement)] : null
-      const [rev] = await revisarDocumentos(elegido ? [elegido] : [], { porClave: findDuplicateClave, parecida: findFacturaParecida })
-      if (rev?.claveRepetida) { setErr(mensajeBloqueo('clave', rev.claveRepetida, 'caja')); return }
-      const ex = elegido
-      const par = rev?.parecida ?? null
-      const row = await createDocumentRow(path, sha, ex, createdBy, movement.id, 'procesado')
-      const avisos: string[] = []
-      if (!ex) avisos.push(fallo
-        ? 'La foto quedó guardada, pero no se pudo leer (falló la lectura): los productos no pasan solos a Inventario.'
-        : 'La foto quedó guardada, pero la IA no encontró una factura: los productos no pasan solos a Inventario.')
-      if (documentos.length > 1) avisos.push(MSG_FOTO_VARIAS_PAGO(documentos.length))
-      if (par) avisos.push(MSG_PARECIDA(fechaCortaCR(par.created_at), String(ex?.numero_documento ?? '')).replace(' Si es otra factura, tocá «Es otra».', ' Revisá que no sea la misma.'))
-      setAviso(avisos.length ? avisos.join(' ') : null)
+      await leerYEnlazar(path, sha)
+    })
+  }
+
+  const reintentar = () => { if (sinLectura && !busy) void correr(() => leerYEnlazar(sinLectura.path, sinLectura.sha)) }
+
+  // «Cargar a mano»: la cajera elige enlazar la foto sin lectura (lo de antes, ahora a propósito y con aviso).
+  const cargarAMano = () => {
+    if (!sinLectura || busy) return
+    const { path, sha } = sinLectura
+    void correr(async () => {
+      const row = await createDocumentRow(path, sha, null, createdBy, movement.id, 'procesado')
+      setSinLectura(null)
+      setAviso('La foto quedó guardada sin lectura: los productos no pasan solos a Inventario.')
       onAdded(row)
-    } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : 'No se pudo agregar la foto')
-    } finally { setBusy(false) }
+    })
   }
 
   return (
@@ -549,6 +582,12 @@ export function PagoFoto({ movement, doc, createdBy, onAdded, onRefresh }: {
       </label>
       {/* (13-nov, caso B) El bloqueo se ve al lado del botón, como alerta en su propia línea (en el celular no se pierde). */}
       {err && <span role="alert" style={{ color: 'var(--c-laca)', fontWeight: 700, flexBasis: '100%' }}><span aria-hidden="true">⚠ </span><span>{err}</span></span>}
+      {sinLectura && !busy && (
+        <span style={{ display: 'inline-flex', gap: 6, flexBasis: '100%' }}>
+          <button type="button" className="tips-btn-ghost" style={{ padding: '1px 8px', fontSize: '0.66rem' }} onClick={reintentar}>Reintentar</button>
+          <button type="button" className="tips-btn-ghost" style={{ padding: '1px 8px', fontSize: '0.66rem' }} onClick={cargarAMano}>Cargar a mano</button>
+        </span>
+      )}
     </span>
   )
 }

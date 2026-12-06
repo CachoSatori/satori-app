@@ -391,6 +391,8 @@ fila «ancla» en el ledger (como propone la entrega) se cierra en el borrador d
 
 ## 7. F4 — Inventario: conteo, gerencia y pedido sugerido
 
+> **Decisión de la spec de compras y stock (5-dic): conteo = observación, sin subpestañas.** El conteo es una observación (no escribe el ledger ni aprueba quien contó) y la pantalla de conteo es una sola, sin subpestañas. Detalle: `claude/SPEC-flujo-compras-stock-2026-12-05.md` (§2.6 e invariante I16; en el proyecto, no en el repo).
+
 Parte de lo probado en el piloto (reglas 1–9 de la [v0](SPEC-inventario-v0.md) §2). Acá va solo lo que se agrega o
 se decide.
 

@@ -6,7 +6,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { parsearConciliacion, type ClaseComprobante, type Conciliacion } from '../fe/cruce'
+import { parsearConciliacion, parsearGemelas, type ClaseComprobante, type Conciliacion, type ParGemelas } from '../fe/cruce'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -16,8 +16,8 @@ interface ErrorPg { code?: string; message?: string }
 function textoError(e: ErrorPg | null, porDefecto: string): string {
   if (!e) return porDefecto
   if (e.code === '42501') return 'No tenés permiso para esto (o ese local no es tuyo).'
-  // 22023: los motivos los escribe la 207 en español, para la pantalla
-  if (e.code === '22023' && e.message) return e.message
+  // 22023: los motivos los escribe la base en español, para la pantalla (sin la etiqueta en mayúsculas de la 231)
+  if (e.code === '22023' && e.message) return e.message.replace(/^[A-Z_]+: /, '')
   return porDefecto
 }
 
@@ -43,6 +43,19 @@ export function resolverCruce(comprobanteId: string, decision: 'elegir' | 'desca
                               indice = 0, nota: string | null = null) {
   return rpc('fe_cruce_resolver', { p_comprobante_id: comprobanteId, p_decision: decision, p_document_id: documentId, p_indice: indice, p_nota: nota },
              'No se pudo guardar la decisión.', resultadoDe)
+}
+
+// ── Mig 226 (D-G21-1): gemelas de un pedido fijo, de a pares ──────────────────────────────────────────────────────
+/** Pares de gemelas con su recepción exacta cada una (owner, contador, manager de su local). Si no se puede leer
+ *  (p. ej. una base sin la 226), la pantalla sigue sin el bloque: nunca inventa un par. */
+export function getGemelas(local: string | null = null): Promise<Resultado<ParGemelas[]>> {
+  return rpc('fe_cruce_gemelas', { p_local: local }, 'No se pudieron leer los pedidos repetidos.', parsearGemelas)
+}
+/** «Cruzar las dos»: la base vuelve a validar el par contra el cruce de ahora y guarda las dos (o ninguna). */
+export function cruzarGemelas(p: ParGemelas) {
+  return rpc('fe_cruce_gemelas_confirmar', { p_a: p.a, p_documento_a: p.documento_a, p_indice_a: p.indice_a,
+                                            p_b: p.b, p_documento_b: p.documento_b, p_indice_b: p.indice_b },
+             'No se pudieron cruzar las dos facturas.', resultadoDe)
 }
 
 export function deshacerCruce(comprobanteId: string, nota: string | null = null) {
@@ -182,4 +195,54 @@ export function vincularEmisor(cedula: string, supplierId: string, activo = true
 }
 export function setAvisosManager(locationId: string, encendido: boolean) {
   return guardarFila('compras_avisos_local', { location_id: locationId }, { avisos_manager: encendido })
+}
+
+// ── Mig 231: proveedor único (la cédula vive en el proveedor; emisor sin proveedor → alta o «no es proveedor») ─────────
+export type SugerenciaEmisor = 'alta' | 'mismo_nombre' | 'ambiguo' | 'a_mano'
+export interface EmisorSinDestino {
+  cedula: string
+  nombre: string | null
+  razon_social: string | null
+  n_fe: number
+  ultima: string | null
+  sugerencia: SugerenciaEmisor
+  sugerido_supplier_id: string | null
+}
+const SUGERENCIAS: SugerenciaEmisor[] = ['alta', 'mismo_nombre', 'ambiguo', 'a_mano']
+export function leerEmisoresSinDestino(raw: unknown): EmisorSinDestino[] {
+  return (Array.isArray(raw) ? raw : []).map((x): EmisorSinDestino | null => {
+    const o = resultadoDe(x)
+    const cedula = t(o.cedula)
+    if (!cedula) return null
+    const sug = SUGERENCIAS.includes(o.sugerencia as SugerenciaEmisor) ? (o.sugerencia as SugerenciaEmisor) : 'ambiguo'
+    return { cedula, nombre: t(o.nombre), razon_social: t(o.razon_social), n_fe: Number(o.n_fe) || 0, ultima: t(o.ultima),
+             sugerencia: sug, sugerido_supplier_id: t(o.sugerido_supplier_id) }
+  }).filter((x): x is EmisorSinDestino => x !== null)
+}
+/** Emisores desde el corte sin proveedor ni destino (owner y contador; el manager no). */
+export function getEmisoresSinDestino(local: string | null = null): Promise<Resultado<EmisorSinDestino[]>> {
+  return rpc('fe_emisores_sin_destino', { p_local: local }, 'No se pudo leer qué emisores faltan vincular.', leerEmisoresSinDestino)
+}
+/** Owner: proveedor nuevo con los datos de la última factura del emisor (nombre, razón social, cédula). No toca Caja. */
+export function altaProveedorDesdeFe(cedula: string) {
+  return rpc('proveedor_alta_desde_fe', { p_cedula: cedula }, 'No se pudo dar de alta el proveedor.', resultadoDe)
+}
+/** Owner y contador: el emisor no es proveedor (alquiler, servicio público…). Queda con quién, cuándo y la nota. */
+export function marcarNoEsProveedor(cedula: string, nota: string) {
+  return rpc('fe_emisor_no_es_proveedor', { p_cedula: cedula, p_nota: nota }, 'No se pudo marcar el emisor.', resultadoDe)
+}
+export function quitarNoEsProveedor(cedula: string, nota: string) {
+  return rpc('fe_emisor_destino_quitar', { p_cedula: cedula, p_nota: nota }, 'No se pudo quitar la marca.', resultadoDe)
+}
+export interface EmisorNoProveedor { cedula: string; nombre: string | null; nota: string | null; en: string | null }
+export function leerEmisoresNoProveedor(raw: unknown): EmisorNoProveedor[] {
+  return (Array.isArray(raw) ? raw : []).map((x): EmisorNoProveedor | null => {
+    const o = resultadoDe(x)
+    const cedula = t(o.cedula)
+    return cedula ? { cedula, nombre: t(o.nombre), nota: t(o.nota), en: t(o.en) } : null
+  }).filter((x): x is EmisorNoProveedor => x !== null)
+}
+/** Emisores marcados «no es proveedor» (vigentes), para deshacer. Owner y contador. */
+export function getEmisoresNoProveedor(): Promise<Resultado<EmisorNoProveedor[]>> {
+  return rpc('fe_emisores_no_proveedor', {}, 'No se pudo leer qué emisores están marcados.', leerEmisoresNoProveedor)
 }

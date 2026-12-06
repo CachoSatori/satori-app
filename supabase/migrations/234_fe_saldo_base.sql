@@ -21,8 +21,9 @@
 --        conciliada, montos distintos o anulada por NC) · factura excluida, rechazada o reclasificada · factura o pago
 --        en otra moneda (solo CRC) · pago de otro proveedor o local, o factura sin proveedor · pago que cubre más de una
 --        factura (cruce, foto con varias facturas o grupo) · pago hecho en parte con crédito (D-4) · alguna nota
---        «por decidir», «excede» o «sustituye» · una nota que apunta a la factura y no está unida a ella · las notas
---        superan la factura (factura − NC + ND < 0). Además la base nunca supera el pagado neto.
+--        «por decidir», «excede» o «sustituye» · una nota que apunta a la factura y no está unida a ella · una nota que
+--        cubre también otra factura («nc_repartida»: no se prorratea) · las notas superan la factura (factura − NC + ND
+--        < 0). Además la base nunca supera el pagado neto.
 --      · Lo que el cruce no trae (anterior al corte o fuera de la ventana) no aparece: vale 0 (deuda del ítem 54, hacia el
 --        lado seguro).
 --   2. `fe_saldos(local)` (owner y contador; el resto 42501): las facturas con base > 0 y las «a tratar a mano» (no
@@ -113,8 +114,18 @@ begin
            (n ->> 'id')::uuid as nid
       from fc cross join jsonb_array_elements(fc.notas) n
   ),
+  -- ronda 2 del verificador: una nota que cubre MÁS de una factura (referencias a varias, o unida a varias: la «anula»
+  -- repartida de _fe_notas cuenta en cada factura su total, no el monto de la nota) → las facturas que cubre, a mano (D-4)
+  rep as (
+    select r.comprobante_id as nid
+      from public.fe_referencias r where r.comprobante_id in (select nt.nid from nt)
+     group by 1 having count(distinct coalesce(r.clave_ref, r.consecutivo_ref, btrim(r.numero))) > 1
+    union
+    select nt.nid from nt group by 1 having count(distinct nt.fid) > 1
+  ),
   ns as (
     select nt.fid,
+           bool_or(nt.nid in (select rep.nid from rep)) as repartida,
            coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_credito' and not nt.descontado and nt.nrec >= v_corte
                                              and nt.efecto in ('anula', 'devolucion', 'ajuste_precio')), 0) as nc,
            coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_debito'), 0) as nd,
@@ -170,6 +181,7 @@ begin
            -- facturas que cubre el pago, también fuera del cruce: cada foto unida (con todas sus facturas) y cada grupo
            greatest(coalesce(nm.n, 0), coalesce(dc.n, 0) + coalesce(gr.n, 0)) as n_fact,
            coalesce(ns.nc, 0) as nc, coalesce(ns.nd, 0) as nd, coalesce(ns.sin_decidir, false) as sin_decidir,
+           coalesce(ns.repartida, false) as repartida,
            su.fid is not null as suelta
       from fc
       left join public.cash_movements m on m.id = fc.mov
@@ -194,6 +206,7 @@ begin
                 when pg.aplicado <> 0 then 'pago_con_credito'
                 when pg.sin_decidir then 'nota_por_decidir'
                 when pg.suelta then 'nota_sin_unir'
+                when pg.repartida then 'nc_repartida'
                 -- ronda 1 del verificador: las notas no pueden dejar la factura por debajo de 0 (una «anula» dentro del margen,
                 -- un margen alto del proveedor, un efecto puesto a mano, una NC unida a mano a una factura más chica, varias
                 -- NC que juntas pasan el total): no se sabe cuánto se pagó de más → a mano (D-4)

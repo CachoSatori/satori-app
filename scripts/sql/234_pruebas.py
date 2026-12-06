@@ -63,7 +63,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'sin_excluida': ([("                when pg.estado in ('excluida', 'rechazada_hacienda') then 'excluida'\n", "")], {'09'}),
     'sin_reclasificada': ([("                when pg.clase <> 'normal' then 'reclasificada'\n", "")], {'09'}),
     'sin_estado': ([("                when pg.estado not in ('conciliada', 'montos_distintos', 'anulada_nc') then 'cruce_sin_confirmar'\n", "")],
-                   {'11', 'O1'}),
+                   {'11'}),
     'sin_proveedor': ([("                when pg.sup is null or pg.psup is distinct from pg.sup then 'otro_proveedor'\n", "")], {'08', '18', 'O1'}),
     'sin_otro_local': ([("                when pg.ploc is distinct from pg.el then 'otro_local'\n", "")], {'10', 'O1'}),
     'sin_compartido': ([("                when pg.n_fact <> 1 then 'pago_compartido'\n", "")], {'12', 'O1'}),
@@ -120,11 +120,14 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'saldos_manager': ([("v_rol not in ('owner', 'contador')", "v_rol not in ('owner', 'contador', 'manager')")], {'20'}),
     'nc_cuenta_excede': ([("and nt.efecto in ('anula', 'devolucion', 'ajuste_precio')), 0) as nc",
                            "and nt.efecto in ('anula', 'devolucion', 'ajuste_precio', 'excede')), 0) as nc")], set()),
-    # ↑ y ↓ EQUIVALENTES (set(): tienen que NO caer). Una nota «excede» ya deja la factura «para revisar» en el cruce
-    # (cruce_sin_confirmar) y, con la ronda 1, unas notas que pasan la factura son «notas_superan_factura»: la defensa
-    # por efecto es redundante. Se dejan para que el día que cambie el cruce, la batería avise.
+    # ↑ EQUIVALENTE (set(): tiene que NO caer): una NC «excede» ya deja la factura «para revisar» en el cruce y, desde la
+    # ronda 1, unas notas que pasan la factura son «notas_superan_factura». (La de abajo NO es equivalente: V18.)
     'sin_decidir_sin_excede': ([("bool_or(nt.efecto in ('por_decidir', 'excede', 'sustituye'))", "bool_or(nt.efecto in ('por_decidir', 'sustituye'))")],
-                               set()),
+                               {'V18'}),
+    # ── ronda 2 del verificador: NC repartida ──
+    'sin_repartida': ([("                when pg.repartida then 'nc_repartida'\n", "")], {'29', 'V17', 'O1'}),
+    'repartida_solo_unida': ([("    select r.comprobante_id as nid\n      from public.fe_referencias r where r.comprobante_id in (select nt.nid from nt)\n     group by 1 having count(distinct coalesce(r.clave_ref, r.consecutivo_ref, btrim(r.numero))) > 1\n    union\n", "")],
+                             {'30'}),
 }
 # NO aplican al PR 1 (van en el PR 2, con el control al aplicar): «comparar solo con el tope», «sin tope por proveedor»,
 # «sin llave», «sin FOR SHARE», «calcular antes del candado», «permitir des-revertir».
@@ -275,13 +278,26 @@ class Oraculo:
         mov = g or d_mov
         return mov, (self.mov[mov]['estado'] if mov else None), estado
 
+    def _repartidas(self) -> set[str]:
+        """Facturas que nombra (o a las que está unida) una nota con DOS referencias: a mano, sin prorratear (ronda 2)."""
+        out = set()
+        for n, x in self.nota.items():
+            if x.get('ref2'):
+                out |= {x['ref'], x['ref2']}
+                u = self._unida(n)
+                if u:
+                    out.add(u)
+        return out
+
     def esperado(self) -> dict[str, str]:
         pagos = {f: self._pago(f) for f in self.f}
+        rep = self._repartidas()
         out = {}
         for f, fa in self.f.items():
             mov, pest, estado = pagos[f]
             ls = self._notas_de(f)
-            medible = mov is not None and pest == 'aprobado' and estado in ('conciliada', 'anulada_nc') and fa['clase'] == 'normal'
+            medible = (mov is not None and pest == 'aprobado' and estado in ('conciliada', 'anulada_nc') and fa['clase'] == 'normal'
+                       and f not in rep)
             if medible:
                 p = self.mov[mov]
                 n_cruce = sum(1 for g in pagos.values() if g[0] == mov)
@@ -307,6 +323,10 @@ class Oraculo:
             else:
                 base = 0
             out[f] = f"{base:g}|{1 if medible else 0}"   # «base|medible»
+        # control por nota: lo que suman las bases de las facturas que cubre una nota repartida no pasa su monto
+        for n, x in self.nota.items():
+            if x.get('ref2'):
+                assert sum(float(out[g].split('|')[0]) for g in {x['ref'], x['ref2']}) <= x['monto']
         return out
 
     # ── eventos ──
@@ -315,7 +335,7 @@ class Oraculo:
         vivos = self._movs_vivos()
         ev = r.choice(['monto', 'monto', 'monto', 'borrar', 'pagar', 'pagar', 'estado', 'moneda', 'local', 'proveedor', 'nc', 'nc',
                        'nd', 'descontar', 'mover', 'excluir_nota', 'excluir_nota', 'reclasificar', 'desvincular', 'descartar',
-                       'agrupar', 'credito', 'credito', 'limpiar', 'margen'])
+                       'agrupar', 'credito', 'credito', 'limpiar', 'margen', 'nc2'])
         f = r.choice(list(self.f))
         fa = self.f[f]
         q = self.sql
@@ -360,6 +380,11 @@ class Oraculo:
                 if g['grupo'] and g['grupo'] == fa.get('mov'):
                     g['grupo'] = None
                     q.append(f"select pg_temp.desagrupar('{[k for k, y in self.f.items() if y is g][0]}');")
+            for n, x in self.nota.items():
+                if x.get('ref2') and f in (x['ref'], x['ref2']):
+                    # la nota deja de nombrar la segunda factura (se borra su segunda referencia)
+                    x['ref2'] = None
+                    q.append(f"delete from public.fe_referencias where comprobante_id = pg_temp.id('{n}') and orden = 2;")
             for n, x in self.nota.items():
                 if x['ref'] == f:
                     if x['excluida']:
@@ -447,6 +472,20 @@ class Oraculo:
                 t = r.choice(otras)
                 x['dec'] = ('unir', t)
                 q.append(f"select pg_temp.nota_dec('{n}', 'unir', '{t}');")
+        elif ev == 'nc2':
+            # NC «anula» REPARTIDA entre dos facturas del mismo emisor (en colones): a veces calza con la suma (±1 %), a veces no
+            otras = [g for g, y in self.f.items() if y['emisor'] == fa['emisor'] and g != f and y['moneda'] == 'CRC']
+            if fa['moneda'] != 'CRC' or not otras:
+                return self.paso()
+            g = r.choice(otras)
+            k = self._nuevo('on')
+            suma = fa['total'] + self.f[g]['total']
+            monto = int(suma * r.choice([1.0, 0.995, 0.999, 0.9, 1.2]))
+            self.nota[k] = dict(tipo='nc', ref=f, ref2=g, monto=monto, codigo='01', excluida=False, dec=None)
+            q.append(f"select pg_temp.fe('{k}', {self.base_n + 100 + self.n}, {fa['emisor']}, '{LOC_A}', pg_temp.tt(5), {monto}, 'nota_credito', "
+                     f"pg_temp.clave({fa['n']}), '01', 'CRC');")
+            q.append(f"insert into public.fe_referencias (comprobante_id, orden, tipo_doc, codigo, numero) "
+                     f"values (pg_temp.id('{k}'), 2, '01', '01', pg_temp.clave({self.f[g]['n']}));")
         elif ev == 'margen':
             sp = r.choice(['s1', 's2'])
             v = r.choice([1, 5, 10, 20])
@@ -519,6 +558,18 @@ begin
       insert into _o234 values (p, ev, pre || 'f' || i, 'base <= pagado neto', (x ->> 'b') || ' > ' || coalesce(x ->> 'n', 'null'));
     end if;
   end loop;
+  -- control por nota (ronda 2): lo que suman las bases de las facturas que nombra una NC con varias referencias (la que
+  -- se puede repartir) nunca pasa el monto de la nota. (Una NC movida a mano a otra factura no cuenta: esa base trae
+  -- también lo pagado de más por la factura misma.)
+  insert into _o234
+  select p, ev, k.k, 'Σ bases <= monto de la nota', sum(coalesce((b -> f.fid::text ->> 'b')::numeric, 0)) || ' > ' || n.total_comprobante
+    from _id234 k
+    join public.fe_comprobantes n on n.id = k.id and n.tipo = 'nota_credito'
+    cross join lateral (select fc.id as fid from public.fe_referencias r join public.fe_comprobantes fc on fc.clave = r.clave_ref
+                         where r.comprobante_id = n.id) f
+   where k.k like pre || 'on%'
+   group by k.k, n.total_comprobante
+  having count(*) > 1 and sum(coalesce((b -> f.fid::text ->> 'b')::numeric, 0)) > n.total_comprobante;
 end $$;
 """
 
@@ -572,12 +623,16 @@ def oraculo_sql(semilla: int, pasos: int, secuencias: int = SECUENCIAS) -> str:
 
 def armar(local: bool, mutar: str | None = None, semilla: int = SEMILLA, pasos: int = PASOS, parte: str = 'todo',
           secuencias: int = SECUENCIAS) -> str:
-    """parte: «todo» · «casos» (fijos, permisos, guardas; sin oráculo) · «oraculo» (solo el oráculo): para partir en staging."""
+    """parte: «todo» · «casos» (fijos, verificador y permisos) · «guardas» (90–93) · «oraculo»: para partir en staging."""
     s = BATERIA.read_text()
+    i, j = s.index('-- ══════════════════════════════ CASOS FIJOS'), s.index('-- @@oraculo@@')
+    k, f = s.index('-- ══════════════════════════════ Guardas y vuelta atrás'), s.index('\nselect n, case when ok')
     if parte == 'oraculo':
-        i, j = s.index('-- ══════════════════════════════ CASOS FIJOS'), s.index('-- @@oraculo@@')
-        k, f = s.index('-- ══════════════════════════════ Guardas y vuelta atrás'), s.index('\nselect n, case when ok')
         s = s[:i] + s[j:k] + s[f:]
+    elif parte == 'casos':     # sin las guardas (van en su propio bloque: < 95 KB cada uno)
+        s = s[:k] + s[f:]
+    elif parte == 'guardas':
+        s = s[:i] + s[k:]
     mig = migracion(mutar)
     assert '$mig234$' not in mig
     s = s.replace('-- @@preludio@@', PRELUDIO.read_text() + '\n' + PRELUDIO_211.read_text() if local else '-- (sin preludio: staging)')

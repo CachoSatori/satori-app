@@ -530,6 +530,44 @@ select pg_temp.clasif('xv16', 'personal');
 select pg_temp.ok('V16 ND unida a mano 1300 → excluida: 0 (no 2000)', (select v from _j234 where k = 'V16a') = '1300|-' and pg_temp.base('fv16') = 0,
   (select v from _j234 where k = 'V16a') || ' → ' || pg_temp.b('fv16'));
 
+-- ══════════ CASOS DEL VERIFICADOR, ronda 2 (V17–V18) ══════════
+-- V17 · NC «anula» REPARTIDA por 9950 entre facturas de 4000 y 6000 (diferencia dentro del 1 %), pagadas enteras:
+-- lo pagado de más real, sumado, es 9950
+select pg_temp.fe('fv17a', 350, 2, 'prueba-234a', pg_temp.tt(3), 4000);
+select pg_temp.pago('mv17a', 's2', 'prueba-234a', 4000, pg_temp.tt(4)); select pg_temp.foto('dv17a', 'mv17a', 350, 2, 4000);
+select pg_temp.fe('fv17b', 351, 2, 'prueba-234a', pg_temp.tt(3), 6000);
+select pg_temp.pago('mv17b', 's2', 'prueba-234a', 6000, pg_temp.tt(4)); select pg_temp.foto('dv17b', 'mv17b', 351, 2, 6000);
+select pg_temp.fe('nv17', 450, 2, 'prueba-234a', pg_temp.tt(8), 9950, 'nota_credito', pg_temp.clave(350), '01');
+insert into public.fe_referencias (comprobante_id, orden, tipo_doc, codigo, numero) values (pg_temp.id('nv17'), 2, '01', '01', pg_temp.clave(351));
+select pg_temp.ok('V17 NC repartida 9950 sobre 4000+6000: suma de bases <= 9950', pg_temp.base('fv17a') + pg_temp.base('fv17b') <= 9950,
+  pg_temp.b('fv17a') || ' + ' || pg_temp.b('fv17b'));
+-- V18 · una NC con efecto «anula» puesto a mano + otra automática que queda «excede»: la factura sale «anulada_nc»
+select pg_temp.fe('fv18', 352, 2, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mv18', 's2', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dv18', 'mv18', 352, 2, 12000);
+select pg_temp.fe('nv18a', 452, 2, 'prueba-234a', pg_temp.tt(8), 2000, 'nota_credito', pg_temp.clave(352), '02');
+select pg_temp.nota_dec('nv18a', 'efecto', null, false, 'anula');
+select pg_temp.fe('nv18b', 453, 2, 'prueba-234a', pg_temp.tt(9), 9000, 'nota_credito', pg_temp.clave(352), '02');
+select pg_temp.ok('V18 manual anula + otra que excede: 0 «a mano» (nota_por_decidir)', pg_temp.b('fv18') = '0|nota_por_decidir', pg_temp.b('fv18'));
+-- 29 · (ronda 2) una NC que cubre más de una factura: las dos a mano («nc_repartida»), no se prorratea
+select pg_temp.ok('29 NC repartida (V17): las dos facturas 0 «nc_repartida»',
+  pg_temp.b('fv17a') = '0|nc_repartida' and pg_temp.b('fv17b') = '0|nc_repartida' and pg_temp.b('fv10a') = '0|nc_repartida'
+  and pg_temp.b('fv10b') = '0|nc_repartida', pg_temp.b('fv17a') || ' / ' || pg_temp.b('fv17b') || ' / ' || pg_temp.b('fv10a') || ' / ' || pg_temp.b('fv10b'));
+
+-- 30 · (ronda 2) NC que nombra DOS facturas (no calza con la suma: no se reparte) y se une a mano a una tercera: la
+-- tercera también queda «nc_repartida» (cubre otras facturas por sus referencias); las nombradas, «nota_sin_unir»
+select pg_temp.fe('f30a', 360, 2, 'prueba-234a', pg_temp.tt(3), 4000);
+select pg_temp.pago('m30a', 's2', 'prueba-234a', 4000, pg_temp.tt(4)); select pg_temp.foto('d30a', 'm30a', 360, 2, 4000);
+select pg_temp.fe('f30b', 361, 2, 'prueba-234a', pg_temp.tt(3), 6000);
+select pg_temp.pago('m30b', 's2', 'prueba-234a', 6000, pg_temp.tt(4)); select pg_temp.foto('d30b', 'm30b', 361, 2, 6000);
+select pg_temp.fe('f30t', 362, 2, 'prueba-234a', pg_temp.tt(3), 8000);
+select pg_temp.pago('m30t', 's2', 'prueba-234a', 8000, pg_temp.tt(4)); select pg_temp.foto('d30t', 'm30t', 362, 2, 8000);
+select pg_temp.fe('n30', 460, 2, 'prueba-234a', pg_temp.tt(8), 1500, 'nota_credito', pg_temp.clave(360), '02');
+insert into public.fe_referencias (comprobante_id, orden, tipo_doc, codigo, numero) values (pg_temp.id('n30'), 2, '01', '02', pg_temp.clave(361));
+select pg_temp.nota_dec('n30', 'unir', 'f30t');
+select pg_temp.ok('30 NC con dos referencias unida a mano a otra factura: la unida 0 «nc_repartida», las nombradas 0',
+  pg_temp.b('f30t') = '0|nc_repartida' and pg_temp.base('f30a') = 0 and pg_temp.base('f30b') = 0,
+  pg_temp.b('f30t') || ' / ' || pg_temp.b('f30a') || ' / ' || pg_temp.b('f30b'));
+
 -- 28 · (ronda 1) las notas superan la factura: no medible con motivo propio, y la base nunca supera el pagado
 select pg_temp.ok('28 notas que superan la factura (V01–V05): 0 «notas_superan_factura», a mano si el pago supera lo esperado',
   pg_temp.b('fv01') = '0|notas_superan_factura' and pg_temp.b('fv02') = '0|notas_superan_factura'

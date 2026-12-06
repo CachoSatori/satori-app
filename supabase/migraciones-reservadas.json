@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama) y en la tabla de ESTADO.md. El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
-  "ultimo_ledger_prod": 228,
+  "ultimo_ledger_prod": 229,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -820,10 +820,10 @@
       "destino": "Ítem 42 (B1 de G-019; SPEC-flujo-compras-stock §2.7 I14/I17, §4.1): editar artículo (nombre, área, categoría, inventariable) con bitácora; fusionar = inv_producto_reasignar con el gancho de I17 (_inv_freno_baja_articulo, hoy null); aceptar en lote las sugerencias de Por factura en una transacción con un deshacer exacto que no pisa lo cambiado después. Era la 227: renumerada a 229 (ronda 3 del #461) porque se mergea DESPUÉS de la 228 (#462) y Branching rechaza una versión menor que la última aplicada; aplicada de cero en orden de archivo tiene que correr después de la 228 (su guarda la exige). Orden de merge previsto 225 → 226 → 228 → 229. PR #461 en borrador, SIN FIRMA."
     },
     "230": {
-      "nombre": "reservada_pr465",
+      "nombre": "revision_apagar_fuente",
       "bloque": "operacion2",
-      "rama": "pendiente",
-      "destino": "Reservada (5-dic) para #465. El nombre y la rama los confirma ese PR."
+      "rama": "claude/pr9-apagar-revision",
+      "destino": "SPEC-flujo-compras-stock PR 9 (costura D; D7 de la spec de bandeja): unif_on_cash_movement deja de crear tareas en inventory_review_task (la rama del asiento operativo queda igual); guarda md5 del cuerpo de la 042 y de «otra fuente». 225–229 en PRs abiertos (#457, #459, #462, #461): por eso 230. D-A4 (a) PENDIENTE de firma del dueño. PR en borrador, SIN FIRMA."
     },
     "231": {
       "nombre": "reservada_pr466",

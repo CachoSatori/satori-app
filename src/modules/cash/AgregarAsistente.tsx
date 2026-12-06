@@ -27,7 +27,7 @@ import type { CashSession, CashMovement, Supplier, UserRole } from '../../shared
 // F4.3a — el "➕ Agregar" único de Caja Diaria (SPEC §5). Asistente de UNA pantalla con secciones
 // progresivas: Captura MANUAL → Clasificación advisory (classifyMovement, RN-2) → Pago (matriz RN-3
 // reusada) → Confirmar. Crea el cash_movement vía createCashMovement (idempotente por client_op_id):
-//   · Mercadería → classification='mercaderia' → el trigger crea la tarea de Revisión (INV-1).
+//   · Mercadería → classification='mercaderia' (desde la 230 el trigger ya NO crea la tarea de Revisión).
 //   · Operativa(aprobado, con cuenta) → el trigger postea el asiento operativo.
 //   · Ingreso → movimiento de ingreso (dirección de flujo elegida explícitamente, NO se infiere).
 // FOTO/IA (aditivo, Opción A): opcionalmente el cajero saca una foto → el MISMO pipeline de la Bandeja
@@ -441,11 +441,11 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
   const ingresoCompleto = ingresoCategoria !== '' && ingresoMotivo.trim() !== ''
   const ingresoSuperaUmbral = clase === 'ingreso' && amountCRC + amountUSD * tc > INGRESO_UMBRAL_CRC
 
-  // Preview del destino, para que el cajero vea qué va a pasar antes de confirmar.
+  // Preview del destino, para que el cajero vea qué va a pasar antes de confirmar. (mig 230, PR 9) la mercadería ya
+  // no genera la tarea de Revisión de inventario: el «Resultado» no la anuncia (cae revisionApagada230.test.ts si vuelve).
   const preview = clase === 'ingreso'
     ? 'Ingreso → entra a la Registradora'
     : `${PAGO_META[pago].caja} · ${PAGO_META[pago].status === 'pendiente' ? 'Pendiente (cuenta por pagar)' : 'Pagado'}`
-      + (clase === 'mercaderia' ? ' · crea tarea de Revisión de inventario' : '')
 
   // ── Resolución de proveedor ────────────────────────────────
   // Lista total = proveedores del padre + los recién creados acá. El RESUELTO = el elegido/creado a mano

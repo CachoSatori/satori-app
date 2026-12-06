@@ -688,14 +688,28 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
     expect(rpcs).toHaveLength(1)
   })
 
-  it('con más de 50 cambios: «50+ cambios» y «ver todos en Caja → Proveedores»; muestra 50', async () => {
+  it('con más de 50 cambios: «50+ cambios», los 50 más viejos sin ver y «Visto trae los siguientes»; muestra 50', async () => {
     tablas.suppliers_bitacora = { data: Array.from({ length: 51 }, (_, i) => fila({ id: 100 + i })) }
     montar()
     await waitFor(() => expect(region()).toBeTruthy())
     const r = region()!
     expect(within(r).getByText('Cambios en proveedores · 50+ cambios en 7 días')).toBeTruthy()
-    expect(within(r).getByText('Se muestran los 50 más nuevos · ver todos en Caja → Proveedores')).toBeTruthy()
+    expect(within(r).getByText('Se muestran los 50 más viejos sin ver · «Visto» trae los siguientes · ver todos en Caja → Proveedores')).toBeTruthy()
     expect(within(r).getAllByText('Proveedor Ficticio')).toHaveLength(50)
+  })
+
+  it('Grok 325 · con más de 50, «Visto» marca antes del primero que quedó afuera (también si empata en el borde) y relee', async () => {
+    // la base los da del más viejo al más nuevo; el 50.º (índice 49) y el que quedó afuera (índice 50) tienen el mismo instante
+    const en = (i: number) => new Date(Date.UTC(2026, 10, 17, 10, Math.min(i, 49))).toISOString()
+    tablas.suppliers_bitacora = { data: Array.from({ length: 51 }, (_, i) => fila({ id: 100 + i, en: en(i) })) }
+    montar()
+    await waitFor(() => expect(region()).toBeTruthy())
+    const lecturasAntes = lecturas.filter(t => t === 'suppliers_bitacora').length
+    fireEvent.click(within(region()!).getByText('Visto'))
+    await waitFor(() => expect(rpcs).toHaveLength(1))
+    // no el más nuevo mostrado (10:49, que esconde al 51.º para siempre) sino el anterior (10:48)
+    expect(rpcs[0]).toEqual(['aviso_marcar_visto', { p_aviso: 'cambios_proveedores', p_hasta: en(48) }])
+    await waitFor(() => expect(lecturas.filter(t => t === 'suppliers_bitacora').length).toBe(lecturasAntes + 1))
   })
 
   it('contador: la ve con el rol (no puede leer el nombre de otro perfil)', async () => {

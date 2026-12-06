@@ -1,4 +1,4 @@
-# Continuación — backlog abierto y priorizado (al día: 2026-12-04, cierre)
+# Continuación — backlog abierto y priorizado (al día: 2026-12-05)
 
 > **Punto de arranque:** [ESTADO.md](ESTADO.md) (⚡ARRANQUE y reglas) y [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md).
 > Solo lo **abierto**. Lo hecho y el detalle heredado (backlog de `staging` del 29/10, pases y olas de jun–jul, lo hecho del 05 y 10–11/11,
@@ -9,10 +9,10 @@
 **Marcas:** 🖊️ firma del dueño · 👁️ validación en piso · 🔐 seguridad · 🧹 limpieza · ⛔ no mergear sin OK.
 
 ## 🟥 P0 — Ahora (4-dic, cierre)
-**Abierto:** viejos #324, #287, #262, #252. Hechos y en prod: #424 En vivo B, #434 lector FE, migs 216, 217, 220, 221, 222 (3-dic), **224 (#453, 4-dic 08:57)** y **pieza 4 «Completar contenido» (#455, 4-dic 10:47; cierra el 286)**. **Ledger prod 224 · staging 224.** Validaciones del dueño pendientes: pieza 4, ficha de la 224 y «Marcadores» (221).
+**Abierto:** viejos #324, #287, #262, #252. En prod: ver ESTADO. **Ledger prod 224 · staging 224.** Validaciones del dueño pendientes: pieza 4, ficha de la 224 y «Marcadores» (221).
 
 **Cola (en orden):**
-2. **🖊️ Próxima migración de compras:** cruce fotos viejas ↔ FE históricas · proveedores de servicio sin recepción física · guarda de unidad en la base · D4 en esquema · RLS de las FE reclasificadas (spec #405).
+2, 17, 29, 31, 41, 49. **Absorbidos por la spec de compras y stock** (`claude/SPEC-flujo-compras-stock-2026-12-05.md` en el proyecto, no en el repo): texto íntegro en el [histórico](docs/historico/PROMPT-CONTINUACION-HISTORICO.md). Orden: ESTADO.
 3. **🖊️ PR 2 de la 211** (mig 213): lector de `FechaEmision` (2 emisores de servicios) + `fe_releer` + relectura de las 12 FE.
 4. **🔐 Rotar `FE_INGESTA_SECRET`** (quedó visible parcial en un chat).
 5. **Guarda ×3 que ignore los movimientos reemplazados** (hoy compara contra el costo viejo).
@@ -27,7 +27,6 @@
 14. **Recetario interactivo** (spec #408).
 15. **Liquidaciones de datáfono** (spec #406): total del mes para el contador + cruce con la tarjeta del PoS.
 16. **Emisor ↔ proveedor** (confirmar los emisores de la carga histórica: pendiente del dueño).
-17. Compras F4.
 18. Spec de horarios y salarios (G-013).
 19. Hallazgos 261 y 260.
 20. **Menores varios:** fotos de la Bandeja visibles entre locales · manager sin local asignado (hallazgo 242 global) · guías de diseño · catálogo de cuentas en /finanzas · redireccionamiento oculto de la web · aviso en «Borrar día» · menor de la 209 (foto por fecha de subida vs FE por fecha de emisión).
@@ -38,9 +37,7 @@
 26. Una FE recuperada del 1-dic trae respuesta de Hacienda «rechazado»: la ve el contador.
 27. **La foto/OCR («Líneas y costos») no lee la descripción en ninguna línea** (hoy solo la factura electrónica).
 28. **Revisar `anterior_al_corte` de la 211** (325, techo 330) en la próxima medición.
-29. **🖊️ Costo real** de la compra (impuestos y `OtrosCargos`).
 30. **Primera medición de la métrica de compras.**
-31. **🖊️ Tope de costo en la base** (AUD-262: hoy vive solo en la pantalla).
 32. **«Listo» en verde** en «Productos» (Líneas y costos) · **bitácora del lector** de FE (motivos y conteos).
 33. **Guía de Inventario:** documentar los remitentes del banco y el corte 1-nov.
 34. **Medidor de slop** (por semana y por PR: hallazgos Importantes del verificador, rondas y merges revertidos o arreglados después; solo lectura sobre GitHub, reporte semanal corto).
@@ -49,19 +46,19 @@
 37. **Repo privado (Fase 2):** solo si el runner vale la pena a las 2 semanas (sin intervención del dueño, sin falsos rojos, sin fugas, rama congelada→lista para firma < 1 h).
 38. **Evaluar «piezas ocultas» el 16-dic** (a prueba desde el 2-dic).
 
-39. **🖊️ Mig 223:** cruce «exacta» con guarda de emisor y moneda + 318 (foto con líneas → reemplazada cuando llega su FE; gemelas con un toque, nunca solas).
-40. **Registro de saldos a favor** (B4 con B5 adentro; D-B1 sí, D-B2 pide confirmación, D-B4 no entre locales). **Próximo.** Decisiones del 4-dic: **D-40-1** nada antes del corte FE 2026-11-01 · **D-40-2** el saldo a favor se ve en los pendientes de cada proveedor, sin pantalla aparte para el personal (owner y contador lo ven en el cruce) · **D-40-3** NC física al entregar: el cajero la carga en la Bandeja, descuento provisorio, se paga el neto, cruce automático con la NC electrónica y aviso a owner/contador si a los 7 días no llegó. **C0 (medición):** `fe_conciliacion` lee toda la historia (debe cortar en el corte FE) y el saldo depende de la fecha de pago, que `_fe_notas` no trae. Medir antes de tocar `_fe_notas` (D-C1 ratificada).
-41. **Impuestos por código en `fe_lineas`** (C1; mide 287).
-42. **Editar, fusionar y aceptar en lote con deshacer** (B1 de G-019), después de la 222.
+39. **En PR abierto #459 (mig 226, ex-223).** **🖊️ Mig 223:** cruce «exacta» con guarda de emisor y moneda + 318 (foto con líneas → reemplazada cuando llega su FE; gemelas con un toque, nunca solas).
+40. **En PR abierto #457 (mig 225).** **Registro de saldos a favor** (B4 con B5 adentro; D-B1 sí, D-B2 pide confirmación, D-B4 no entre locales). **Próximo.** Decisiones del 4-dic: **D-40-1** nada antes del corte FE 2026-11-01 · **D-40-2** el saldo a favor se ve en los pendientes de cada proveedor, sin pantalla aparte para el personal (owner y contador lo ven en el cruce) · **D-40-3** NC física al entregar: el cajero la carga en la Bandeja, descuento provisorio, se paga el neto, cruce automático con la NC electrónica y aviso a owner/contador si a los 7 días no llegó. **C0 (medición):** `fe_conciliacion` lee toda la historia (debe cortar en el corte FE) y el saldo depende de la fecha de pago, que `_fe_notas` no trae. Medir antes de tocar `_fe_notas` (D-C1 ratificada).
+42. **En PR abierto #461 (mig 227).** **Editar, fusionar y aceptar en lote con deshacer** (B1 de G-019), después de la 222.
 44. **Cargar `descuento_crc` en staging** (hoy 0 en todas las facturas: el P2 del Club no se puede medir ahí).
 45. **Rendimiento del núcleo de excepciones** (>60 s con varias llamadas de 400 días).
 46. **Tablero y Ranking del Club** con `descuento_crc`.
 47. **Historial de cambios de proveedores** (si el dueño lo pide).
 48. **Caso «caja de 500 sobres»** con base `ud` (se resuelve con base ml/g o factor en la regla).
-49. **Spec de recepción física (G-022):** D-G21-2/4 diferidas; marcar «No emite FE» recién con 312 y 318 cerrados.
-51. **Menores de la 224 (verificador, 4-dic):** (1) un caso por API que cruza con el deshacer de la 217 deja una regla vigente en un artículo inactivo: frenar origen inactivo sin reglas · (2) posible deadlock entre la 217 y la 224 por el orden de los candados · (3) prueba que muerda «el manager no ve la vista previa».
-52. **Grok 325:** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
-53. **Grok 326:** «Asociar igual»: verificar la asociación y su idempotencia.
+51. **En PR abierto #462 (mig 228).** **Menores de la 224 (verificador, 4-dic):** (1) un caso por API que cruza con el deshacer de la 217 deja una regla vigente en un artículo inactivo: frenar origen inactivo sin reglas · (2) posible deadlock entre la 217 y la 224 por el orden de los candados · (3) prueba que muerda «el manager no ve la vista previa».
+52. **En PR abierto #462.** **Grok 325:** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
+53. **En PR abierto #462.** **Grok 326:** «Asociar igual»: verificar la asociación y su idempotencia.
+54. **Preexistente (verificador de la 228, 5-dic):** activar y desactivar el mismo artículo (208 mueve `actualizado_en`) y después deshacer el pase de la 217 deja una regla vigente en un inactivo: el deshacer de la 217 no reactiva un artículo tocado después del pase. No lo abre la 228.
+55. **Rendimiento de `inv_compras_sincronizar` (208/218), su propio PR:** en la P2 de la 229 (lote de 20 líneas que mueve ~1 743 compras, volumen ×3) llega a 10–12 s en 3 de cada ~30 corridas, incluso con estadísticas; el costo es una sentencia por compra (×1 743). La 229 no la toca (PASE-229 §4, rondas 7–8). Optimizarla en un PR aparte, con P2 en frío y en caliente.
 
 **Para el contador** (se suman a sus 7 preguntas): D-B3 (ajuste de precio y ND 02 al costo; NC/ND 09/10 a otros ingresos) y 287 (impuestos que no son IVA en el costo).
 

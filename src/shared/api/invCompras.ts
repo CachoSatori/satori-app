@@ -13,6 +13,7 @@ import type { Asociacion, CompraProducto } from '../fe/productosAsociaciones'
 import { dateCR } from '../utils'
 import { parsearPendientes, type Pendientes } from '../fe/completarContenido'
 import { parsearReasignaciones, parsearVista, type Reasignacion, type VistaReasignar } from '../fe/reasignar'
+import { frenoDeVista, parsearDeshacer, parsearLote, type CambiosEdicion, type DatosEditables, type ItemLote, type ResultadoDeshacer, type ResultadoLote } from '../fe/catalogo'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -71,7 +72,7 @@ export const costoManual = (id: string, costo: number | null) =>
 /** Solo dice qué pasaría (no toca nada). */
 export const verReasignar = (origen: string, destino: string): Promise<Resultado<VistaReasignar>> =>
   rpc('inv_producto_reasignar', { p_origen: origen, p_destino: destino, p_aplicar: false, p_nota: null, p_confirmar_contenido: false },
-      'No se pudo calcular qué pasaría.', parsearVista)
+      'No se pudo calcular qué pasaría.', d => ({ ...parsearVista(d), freno: frenoDeVista(d) }))
 /** Pasa las asociaciones vigentes del origen al destino (mismo factor), lo desactiva y recalcula las compras.
  *  Con contenidos distintos (D-291-4) la base frena salvo `confirmarContenido` con nota de 3 a 500 caracteres. */
 export const reasignarProducto = (origen: string, destino: string, nota: string | null, confirmarContenido = false) =>
@@ -96,6 +97,45 @@ export async function getReasignaciones(productoId: string): Promise<Resultado<R
   }
 }
 
+// ── Mig 229 (ítem 42): editar artículo, aceptar en lote con deshacer. La base valida rol y local (42501 / 22023). ──
+/** Owner y contador: nombre, área, categoría e inventariable (null = no cambia). Deja fila en la bitácora de ediciones. */
+export const editarProducto = (id: string, c: CambiosEdicion, nota: string | null) =>
+  rpc('inv_producto_editar', { p_id: id, p_nombre: c.nombre, p_area: c.area, p_categoria: c.categoria, p_inventariable: c.inventariable,
+                               p_nota: nota && nota.trim() ? nota.trim() : null },
+      'No se pudo guardar el artículo.', resultadoDe)
+/** Lo editable de un artículo, tal como está hoy (RLS de inv_productos). */
+export async function getEditable(id: string): Promise<Resultado<DatosEditables>> {
+  const error = 'No se pudo leer el artículo.'
+  try {
+    const { data, error: e } = await sb.from('inv_productos').select('nombre, area, categoria, inventariable').eq('id', id).maybeSingle()
+    if (e || !data) return { ok: false, error }
+    const d = data as Record<string, unknown>
+    return { ok: true, data: { nombre: String(d.nombre ?? ''), area: String(d.area ?? ''), categoria: String(d.categoria ?? ''),
+                               inventariable: d.inventariable !== false } }
+  } catch {
+    return { ok: false, error }
+  }
+}
+/** Texto cuando la base todavía no tiene la 229 (la pantalla vuelve a aceptar en fila, como antes, sin «Deshacer»). */
+export const LOTE_NO_DISPONIBLE = 'inv_lote_aceptar no está en esta base'
+/** «Aceptar las N sugeridas» en UNA transacción: o entran todas o ninguna. `op` igual en un reintento = no duplica. */
+export async function aceptarLote(local: string, items: readonly ItemLote[], op: string): Promise<Resultado<ResultadoLote>> {
+  const porDefecto = 'No se pudo aceptar: no se guardó nada. Probá de nuevo.'
+  try {
+    const { data, error } = await sb.rpc('inv_lote_aceptar', { p_local: local, p_items: items, p_op: op })
+    if (error) {
+      if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, error: LOTE_NO_DISPONIBLE }
+      return { ok: false, error: textoError(error, porDefecto) }
+    }
+    return { ok: true, data: parsearLote(data) }
+  } catch {
+    return { ok: false, error: porDefecto }
+  }
+}
+/** Un solo «Deshacer» del lote: vuelve exacto lo que no se cambió después; lo cambiado después no se pisa (la base lo dice). */
+export const deshacerLote = (id: string, nota: string | null = null): Promise<Resultado<ResultadoDeshacer>> =>
+  rpc('inv_lote_deshacer', { p_id: id, p_nota: nota && nota.trim() ? nota.trim() : null }, 'No se pudo deshacer el lote.', parsearDeshacer)
+
 // ── Mig 222 (contenido por unidad, pieza 4): «Completar contenido». La base valida rol, local y D6-bis (42501 / 22023). ──
 /** Artículos de conteo ACTIVOS sin contenido, con sus líneas de FE de 90 días (owner, contador; manager su local). */
 export const getContenidoPendientes = (local: string | null = null): Promise<Resultado<Pendientes>> =>
@@ -118,26 +158,42 @@ export function confirmarFoto(f: FotoAConfirmar, destino: 'producto' | 'cuenta',
  * Contenido por unidad, pieza 2 (D10): «Asociar igual» deja una fila en la bitácora de la migración que la crea (222;
  * la spec la llamaba 219) con `inv_asociar_igual_registrar`. Mientras no esté aplicada la función no existe: se detecta
  * por el error (PGRST202 / 42883) y no se vuelve a llamar por `REPROBAR_ASOCIAR_IGUAL_MS` (o hasta
- * `reintentarAsociarIgual()`, que la pantalla llama al recargar sus datos). Cualquier otro error (42501, 22023, red) va
- * al diagnóstico de la consola y tampoco frena. NUNCA frena la asociación: devuelve si dejó fila.
+ * `reintentarAsociarIgual()`, que la pantalla llama al recargar sus datos).
+ * Grok 326 (mig 228): la base verifica que la línea esté asociada a ese artículo y es idempotente (misma línea, artículo
+ * y aviso → «ya_estaba»), así que un error pasajero (red, 40001, 5xx) se reintenta UNA vez, corto. 42501 y 22023 no se
+ * reintentan (no cambian). Si al final no quedó, devuelve `fallo: true` para que la pantalla lo diga; NUNCA frena la
+ * asociación, que ya entró.
  */
 /** No está en la 208 (la crea una migración con firma, todavía no escrita): por constante, fuera del contrato de la 208. */
 export const FN_ASOCIAR_IGUAL = 'inv_asociar_igual_registrar'
 export const REPROBAR_ASOCIAR_IGUAL_MS = 10 * 60 * 1000
+/** Espera antes del único reintento. */
+export const REINTENTO_ASOCIAR_IGUAL_MS = 600
+const ASOCIAR_IGUAL_DEFINITIVOS = ['42501', '22023']
 let asociarIgualNoExisteHasta = 0
 export async function registrarAsociarIgual(linea: string, producto: string, aviso: 'otro_contenido' | 'nombre' | 'ambos',
-                                            ahora: () => number = Date.now): Promise<{ registrado: boolean }> {
-  if (ahora() < asociarIgualNoExisteHasta) return { registrado: false }
-  try {
-    const { error } = await sb.rpc(FN_ASOCIAR_IGUAL, { p_linea: linea, p_producto: producto, p_aviso: aviso })
-    if (!error) return { registrado: true }
-    if (error.code === 'PGRST202' || error.code === '42883') asociarIgualNoExisteHasta = ahora() + REPROBAR_ASOCIAR_IGUAL_MS
-    else console.warn(`[compras-diag] «Asociar igual» no quedó anotado (${error.code ?? 'sin código'})`)
-    return { registrado: false }
-  } catch {
-    console.warn('[compras-diag] «Asociar igual» no quedó anotado (red)')
-    return { registrado: false }
+                                            ahora: () => number = Date.now,
+                                            esperar: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms)),
+): Promise<{ registrado: boolean; fallo: boolean }> {
+  if (ahora() < asociarIgualNoExisteHasta) return { registrado: false, fallo: false }
+  let motivo = ''
+  for (let intento = 0; intento < 2; intento++) {
+    if (intento > 0) await esperar(REINTENTO_ASOCIAR_IGUAL_MS)
+    try {
+      const { error } = await sb.rpc(FN_ASOCIAR_IGUAL, { p_linea: linea, p_producto: producto, p_aviso: aviso })
+      if (!error) return { registrado: true, fallo: false }
+      if (error.code === 'PGRST202' || error.code === '42883') {
+        asociarIgualNoExisteHasta = ahora() + REPROBAR_ASOCIAR_IGUAL_MS
+        return { registrado: false, fallo: false }
+      }
+      motivo = error.code || 'sin código'
+      if (ASOCIAR_IGUAL_DEFINITIVOS.includes(error.code)) break
+    } catch {
+      motivo = 'red'
+    }
   }
+  console.warn(`[compras-diag] «Asociar igual» no quedó anotado (${motivo})`)
+  return { registrado: false, fallo: true }
 }
 /** Vuelve a probar si la función existe (al recargar los datos de la pantalla). */
 export const reintentarAsociarIgual = () => { asociarIgualNoExisteHasta = 0 }

@@ -16,21 +16,26 @@
  *  · Mig 224 (hallazgo 291): «Pasar a otro artículo y desactivar» (owner y contador): elegir un destino activo del
  *    mismo local y unidad, ver qué pasaría (asociaciones, compras, costos que se alejan ×3) y confirmar. El historial de
  *    la ficha muestra cada paso con «Deshacer» (con nota; vuelve exacto o la base frena si algo cambió después).
+ *  · Mig 229 (ítem 42): «Editar artículo…» (owner y contador; D6-bis: el manager solo completa vacíos): nombre, área,
+ *    categoría y «se cuenta en el inventario»; deja fila en la bitácora. La unidad y la cuenta del P&L no se editan acá.
+ *    «Pasar a otro artículo» se llama ahora «Fusionar con otro artículo…»: es la MISMA función de la 224 (con el gancho
+ *    de I17: si la base dice que algo frena la baja, lo muestra y no ofrece fusionar).
  *  · Contenido por unidad, pieza 4 (mig 222): filtro «Solo sin contenido» y, en la ficha, el contenido del artículo
  *    («1 botella = 750 ml»). Owner y contador lo cambian, lo quitan o marcan «No va en recetas» (D6-bis); el manager lo ve
  *    de solo lectura (completa desde «Completar contenido»). La base vuelve a validar todo.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  crearProducto, deshacerReasignacion, getDetalleProducto, getReasignaciones, reasignarProducto, resolverLinea, verReasignar,
-  type DetalleProducto,
+  crearProducto, deshacerReasignacion, editarProducto, getDetalleProducto, getEditable, getReasignaciones, reasignarProducto, resolverLinea,
+  verReasignar, type DetalleProducto,
 } from '../../shared/api/invCompras'
+import { cambiosDeEdicion, puedeEditar, type DatosEditables } from '../../shared/fe/catalogo'
 import {
   destinosPosibles, notaContenidoValida, notaDeshacerValida, puedeReasignar, textoContenido, textoReasignar, type Reasignacion,
   type VistaReasignar,
 } from '../../shared/fe/reasignar'
 import {
-  CATEGORIA_TEXTO, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
+  AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
@@ -77,7 +82,7 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 
   if (actual) {
     return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)}
-      catalogo={costos} reasignar={puedeReasignar(rol)} corrige={puedeCorregir(rol)} pendiente={contenidoSinComprobar ? null : !!sinContenido?.has(actual.id)}
+      catalogo={costos} reasignar={puedeReasignar(rol)} editar={puedeEditar(rol)} corrige={puedeCorregir(rol)} pendiente={contenidoSinComprobar ? null : !!sinContenido?.has(actual.id)}
       local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
   }
   return (
@@ -112,8 +117,9 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 }
 
 // ── Un producto abierto: asociaciones y últimas compras ───────────────────────────────────────────────────────────
-function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, corrige, pendiente, local, onVolver, onHecho }: {
+function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, editar = false, corrige, pendiente, local, onVolver, onHecho }: {
   p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; catalogo: CostoProducto[]; reasignar: boolean
+  editar?: boolean
   corrige: boolean; pendiente: boolean | null; local: (id: string) => string; onVolver: () => void; onHecho: () => void
 }) {
   const [det, setDet] = useState<DetalleProducto | null>(null)
@@ -140,6 +146,7 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasigna
         </span>
       </div>
       {aviso && <div className="tips-error" role="status" style={{ margin: '0.5rem 0' }}><span>{aviso}</span></div>}
+      {editar && <EditarArticulo key={vuelta} p={p} catalogo={catalogo} onListo={listo} />}
       <ContenidoFicha p={p} corrige={corrige} pendiente={pendiente} onListo={listo} />
       {error ? <div className="tips-error"><span>{error}</span></div> : !det ? <div style={{ opacity: 0.5 }}>Cargando…</div> : (
         <>
@@ -291,6 +298,82 @@ function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }
   )
 }
 
+// ── Mig 229: editar nombre, área, categoría e inventariable (owner y contador) ─────────────────────────────────────
+function EditarArticulo({ p, catalogo, onListo }: { p: CostoProducto; catalogo: CostoProducto[]; onListo: (texto: string) => void }) {
+  const [abierto, setAbierto] = useState(false)
+  const [actual, setActual] = useState<DatosEditables | null>(null)
+  const [form, setForm] = useState<DatosEditables | null>(null)
+  const [nota, setNota] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const otros = useMemo(() => catalogo.filter(x => x.location_id === p.location_id && x.id !== p.id).map(x => x.nombre), [catalogo, p])
+  const calc = actual && form ? cambiosDeEdicion(actual, form, otros) : null
+
+  async function abrir() {
+    setAbierto(true); setError(null); setOcupado(true)
+    const r = await getEditable(p.id)
+    setOcupado(false)
+    if (!r.ok) { setError(r.error); return }
+    setActual(r.data); setForm(r.data)
+  }
+  async function guardar() {
+    if (!calc || !calc.hay || calc.error) return
+    setOcupado(true); setError(null)
+    const r = await editarProducto(p.id, calc.cambios, nota)
+    setOcupado(false)
+    if (!r.ok) { setError(r.error); return }
+    setAbierto(false)
+    onListo(`Listo: «${calc.cambios.nombre ?? actual?.nombre ?? p.nombre}» quedó guardado (queda anotado quién lo cambió).`)
+  }
+
+  if (!abierto) {
+    return (
+      <div data-bloque="editar-articulo" style={{ margin: '0.25rem 0' }}>
+        <button className="tips-btn-ghost" onClick={() => void abrir()}>Editar artículo…</button>
+      </div>
+    )
+  }
+  return (
+    <div data-bloque="editar-articulo" className="cd-prov-card" style={{ padding: '0.5rem 0.75rem', margin: '0.25rem 0 0.5rem', fontSize: '0.85rem' }}>
+      <div className="vt-sl">Editar artículo</div>
+      {!form ? <div style={{ opacity: 0.6 }}>{ocupado ? 'Cargando…' : ''}</div> : (
+        <>
+          <label style={{ display: 'block' }}>Nombre{' '}
+            <input aria-label="Nombre del artículo" type="text" maxLength={120} value={form.nombre} disabled={ocupado}
+              onChange={e => setForm({ ...form, nombre: e.target.value })} />
+          </label>
+          <label>Área{' '}
+            <select aria-label="Área del artículo" value={form.area} disabled={ocupado} onChange={e => setForm({ ...form, area: e.target.value })}>
+              {AREAS.map(a => <option key={a} value={a}>{AREA_TEXTO[a]}</option>)}
+            </select>
+          </label>{' '}
+          <label>Categoría{' '}
+            <select aria-label="Categoría del artículo" value={form.categoria} disabled={ocupado} onChange={e => setForm({ ...form, categoria: e.target.value })}>
+              {CATEGORIAS.map(c => <option key={c} value={c}>{CATEGORIA_TEXTO[c]}</option>)}
+            </select>
+          </label>
+          <label style={{ display: 'block' }}>
+            <input type="checkbox" aria-label="Se cuenta en el inventario" checked={form.inventariable} disabled={ocupado}
+              onChange={e => setForm({ ...form, inventariable: e.target.checked })} /> Se cuenta en el inventario físico
+          </label>
+          <label style={{ display: 'block' }}>Nota (opcional){' '}
+            <input aria-label="Nota de la edición" type="text" maxLength={500} value={nota} disabled={ocupado} onChange={e => setNota(e.target.value)} />
+          </label>
+          <div style={{ color: 'var(--c-gris)', fontSize: '0.8rem' }}>
+            La unidad y la cuenta del P&amp;L no se cambian acá. Para un duplicado, usá «Fusionar con otro artículo…».
+          </div>
+          {calc?.error && <div data-bloque="error-edicion" style={{ color: 'var(--c-laca)' }}>{calc.error}</div>}
+          <button className="tips-btn" style={{ marginTop: '0.3rem' }} disabled={ocupado || !calc?.hay || !!calc?.error} onClick={() => void guardar()}>
+            {ocupado ? 'Guardando…' : 'Guardar'}
+          </button>{' '}
+        </>
+      )}
+      <button className="tips-btn-ghost" disabled={ocupado} onClick={() => { setAbierto(false); setError(null) }}>Cancelar</button>
+      {error && <div className="tips-error" style={{ marginTop: '0.3rem' }}><span>{error}</span></div>}
+    </div>
+  )
+}
+
 // ── Mig 224: pasar este artículo a otro y desactivarlo ──────────────────────────────────────────────────────────────
 function PasarAOtro({ p, catalogo, onListo }: { p: CostoProducto; catalogo: CostoProducto[]; onListo: (texto: string) => void }) {
   const [abierto, setAbierto] = useState(false)
@@ -324,7 +407,7 @@ function PasarAOtro({ p, catalogo, onListo }: { p: CostoProducto; catalogo: Cost
     if (!r.ok) { setError(r.error); return }
     const conf = Number(r.data.a_confirmar ?? 0)
     const lejos = r.data.lejos_x3 === true
-    onListo(`Listo: «${p.nombre}» pasó a «${nombreDestino}» y quedó inactivo.`
+    onListo(`Listo: «${p.nombre}» se fusionó con «${nombreDestino}» y quedó inactivo.`
       + `${lejos ? ' Los costos de los dos se alejaban más de 3 veces.' : ''}`
       + `${conf > 0 ? ` ${conf} compra(s) quedaron «a confirmar» en «${nombreDestino}».` : ''}`)
   }
@@ -332,16 +415,17 @@ function PasarAOtro({ p, catalogo, onListo }: { p: CostoProducto; catalogo: Cost
   return (
     <div data-bloque="pasar-a-otro" style={{ margin: '0.75rem 0' }}>
       {!abierto ? (
-        <button className="tips-btn-ghost" onClick={() => setAbierto(true)}>Pasar a otro artículo y desactivar…</button>
+        <button className="tips-btn-ghost" onClick={() => setAbierto(true)}>Fusionar con otro artículo…</button>
       ) : (
         <div className="cd-prov-card" style={{ padding: '0.5rem 0.75rem', fontSize: '0.85rem' }}>
-          <div className="vt-sl">Pasar a otro artículo y desactivar</div>
+          <div className="vt-sl">Fusionar con otro artículo</div>
           <p style={{ margin: '0.25rem 0', color: 'var(--c-gris)' }}>
-            Para un duplicado o un artículo mal creado: sus asociaciones pasan al otro con el mismo factor y sus compras se recalculan ahí.
+            Para un duplicado (por ejemplo, uno con el código del proveedor en el nombre) o un artículo mal creado: sus asociaciones
+            pasan al que queda con el mismo factor, sus compras se recalculan ahí y este queda inactivo (no se borra; se puede deshacer).
             Solo artículos activos del mismo local y la misma unidad ({p.unidad}).
           </p>
           {opciones.length === 0 ? <p style={{ opacity: 0.7 }}>No hay otro artículo activo de este local con la misma unidad.</p> : (
-            <label>Pasar a{' '}
+            <label>Fusionar con{' '}
               <select aria-label="Artículo de destino" value={destino} disabled={ocupado} onChange={e => void ver(e.target.value)}>
                 <option value="">Elegí el artículo que queda…</option>
                 {opciones.map(o => <option key={o.id} value={o.id}>{o.nombre}</option>)}
@@ -353,24 +437,29 @@ function PasarAOtro({ p, catalogo, onListo }: { p: CostoProducto; catalogo: Cost
               {textoReasignar(p.nombre, nombreDestino, vista)}
             </div>
           )}
-          {vista && (
+          {vista?.freno && (
+            <div data-bloque="freno-fusion" style={{ marginTop: '0.4rem', color: 'var(--c-laca)' }}>
+              No se puede fusionar «{p.nombre}»: {vista.freno}.
+            </div>
+          )}
+          {vista && !vista.freno && (
             <div style={{ marginTop: '0.4rem' }}>
               <label>{distinto ? 'Por qué se pasa igual (obligatorio)' : 'Nota (opcional)'}{' '}
                 <input aria-label="Nota de la reasignación" type="text" maxLength={500} value={nota} onChange={e => setNota(e.target.value)} />
               </label>{' '}
               {!segundo && (
-                <button className="tips-btn" disabled={ocupado} onClick={() => void aplicar(false)}>{ocupado ? 'Pasando…' : 'Pasar y desactivar'}</button>
+                <button className="tips-btn" disabled={ocupado} onClick={() => void aplicar(false)}>{ocupado ? 'Fusionando…' : 'Fusionar y desactivar'}</button>
               )}
             </div>
           )}
-          {vista && segundo && vista.contenidoOrigen && vista.contenidoDestino && (
+          {vista && !vista.freno && segundo && vista.contenidoOrigen && vista.contenidoDestino && (
             <div data-bloque="confirmar-contenido" style={{ marginTop: '0.4rem', color: 'var(--c-laca)' }}>
               <div>
                 «{p.nombre}» trae {textoContenido(vista.contenidoOrigen)} y «{nombreDestino}» trae {textoContenido(vista.contenidoDestino)}.
                 {' '}¿Seguro que es el mismo artículo? Escribí arriba por qué se pasa igual (de 3 a 500 caracteres); queda anotado.
               </div>
               <button className="tips-btn" style={{ marginTop: '0.3rem' }} disabled={ocupado || !notaContenidoValida(nota)}
-                onClick={() => void aplicar(true)}>{ocupado ? 'Pasando…' : 'Sí, pasar igual'}</button>{' '}
+                onClick={() => void aplicar(true)}>{ocupado ? 'Fusionando…' : 'Sí, fusionar igual'}</button>{' '}
               <button className="tips-btn-ghost" disabled={ocupado} onClick={() => setSegundo(false)}>No</button>
             </div>
           )}

@@ -12,6 +12,10 @@ import type { Asociacion } from '../../shared/fe/productosAsociaciones'
 
 const H = vi.hoisted(() => ({ datos: null as unknown, det: null as unknown }))
 const api = vi.hoisted(() => ({
+  // mig 229: sin la función en la base, «Aceptar las N» vuelve a ir en fila (lo que prueban estos casos)
+  aceptarLote: vi.fn(async () => ({ ok: false, error: 'inv_lote_aceptar no está en esta base' })),
+  deshacerLote: vi.fn(),
+  LOTE_NO_DISPONIBLE: 'inv_lote_aceptar no está en esta base',
   getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: H.datos })),
   getDetalleProducto: vi.fn(async () => ({ ok: true, data: H.det })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),

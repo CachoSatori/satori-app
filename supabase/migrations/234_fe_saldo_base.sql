@@ -22,15 +22,17 @@
 --         1. pago: el cruce le da UN pago (`sin_pago`), aprobado (`pago_no_aprobado`), egreso de MERCADERÍA
 --            (`no_es_pago_mercaderia`), en la moneda de la factura y en colones (`moneda`), del proveedor del emisor
 --            (`otro_proveedor`) y del local de la factura (`otro_local`);
---         2. factura no excluida ni rechazada (`excluida`), no reclasificada (`reclasificada`), con el cruce confirmado:
---            conciliada o montos distintos (`cruce_sin_confirmar`);
+--         2. factura no excluida ni rechazada (`excluida`), no reclasificada (`reclasificada`), con el cruce CONCILIADO
+--            —la foto calza con lo esperado; «montos distintos» y todo lo demás, a mano— (`cruce_sin_confirmar`); con
+--            total en la factura y en cada nota (`total_nulo`); con fecha de emisión y de pago, y el pago no en el futuro
+--            (`fecha_dudosa`);
 --         3. el pago cubre SOLO esa factura —cruce, fotos con todos sus documentos, elegidas a mano y grupos, contadas
 --            desde los hechos sin filtrar por local— (`pago_compartido`) y ninguna foto de la factura está unida a OTRO
 --            pago (`foto_en_otro_pago`);
---         4. sin crédito de Caja aplicado al pago (`pago_con_credito`), ni crédito de Caja del proveedor nacido desde el
---            pago o de ese pago, con o sin origen, vivo o aplicado (`credito_caja_previo`), ni ingreso de Caja con ese
---            proveedor y local en la ventana (`ingreso_proveedor`);
---         5. notas: todas en la moneda de la factura (`nota_otra_moneda`), decididas —ninguna por decidir, excede o
+--         4. sin crédito de Caja aplicado al pago (`pago_con_credito`), ni crédito de Caja del proveedor nacido desde lo
+--            primero entre el pago y la emisión de la factura, o de ese pago, con o sin origen, vivo o aplicado
+--            (`credito_caja_previo`), ni ingreso de Caja con ese proveedor y local desde el corte (`ingreso_proveedor`);
+--         5. notas: todas en la moneda de la factura (`nota_otra_moneda`) y del mismo emisor (`nota_otro_emisor`), decididas —ninguna por decidir, excede o
 --            sustituye— (`nota_por_decidir`), toda nota que nombra a la factura está unida a ella (`nota_sin_unir`),
 --            ninguna cubre otra factura (`nc_repartida`), ninguna nota sin unir del emisor y local en la ventana
 --            (`nota_sin_unir_emisor`), las notas no superan la factura (`notas_superan_factura`) y ninguna NC la anula
@@ -114,7 +116,10 @@ begin
            c ->> 'estado' as estado, coalesce(c ->> 'clase', 'normal') as clase,
            (c ->> 'pago_movimiento')::uuid as mov, c ->> 'pago_estado' as pestado,
            coalesce(c -> 'notas', '[]'::jsonb) as notas,
-           regexp_replace(coalesce(c ->> 'emisor_cedula', ''), '\D', '', 'g') as ced
+           regexp_replace(coalesce(c ->> 'emisor_cedula', ''), '\D', '', 'g') as ced,
+           (c ->> 'total') is null as total_nulo,
+           -- ronda 6: el día de emisión (CR) desde su inicio: más temprano que la hora real → del lado seguro
+           ((c ->> 'fecha_emision')::date)::timestamp at time zone 'America/Costa_Rica' as fem
       from cj
   ),
   -- ronda 4 (H2) y lista blanca (ronda 5): notas de crédito o de débito del cruce (desde el corte, dentro de la ventana)
@@ -140,7 +145,10 @@ begin
   ),
   -- ronda 4 (H4): la moneda de cada nota unida (el cruce no la trae en el JSON de la factura)
   ntm as (
-    select nt.fid, bool_or(n.moneda is distinct from fc.moneda) as otra_moneda
+    select nt.fid, bool_or(n.moneda is distinct from fc.moneda) as otra_moneda,
+           -- ronda 6: nota de OTRO emisor unida (a mano) · nota sin total
+           bool_or(regexp_replace(coalesce(n.emisor_cedula, ''), '\D', '', 'g') is distinct from fc.ced) as otro_emisor,
+           bool_or(n.total_comprobante is null) as total_nulo
       from nt join public.fe_comprobantes n on n.id = nt.nid join fc on fc.fid = nt.fid
      group by nt.fid
   ),
@@ -272,7 +280,13 @@ begin
            coalesce(fo.movs > 1 or (fo.movs = 1 and fo.uno is distinct from fc.mov), false) as otra_foto,
            -- ronda 5: cualquier crédito de Caja del proveedor nacido desde el pago (con o sin origen, vivo, aplicado o
            -- revertido): no se sabe si es este sobrepago → a mano. supplier_credits no tiene local: se mira el proveedor
-           coalesce(crd.ultimo >= m.created_at, false) as credito_desde_pago,
+           -- ronda 6: desde lo PRIMERO entre el pago y la emisión de la factura («cambiar pago» deja un pago más nuevo; el
+           -- reloj del teléfono puede adelantar el pago)
+           coalesce(crd.ultimo >= least(m.created_at, fc.fem), false) as credito_desde_pago,
+           -- ronda 6: duda de fecha (sin fecha de emisión o de pago, o pago con fecha futura) → a mano
+           (fc.fem is null or m.created_at is null or m.created_at > now()) as fecha_dudosa,
+           coalesce(ntm.otro_emisor, false) as nota_otro_emisor,
+           fc.total_nulo or coalesce(ntm.total_nulo, false) as total_nulo_x,
            -- ronda 5: un ingreso de Caja con ese proveedor y local en la ventana (devolución de plata, cambio mal cargado…)
            ing.sup is not null as ingreso_proveedor,
            coalesce(ap.aplicado, 0) as aplicado,
@@ -307,7 +321,11 @@ begin
                 when pg.ptipo is distinct from 'egreso_mercaderia' then 'no_es_pago_mercaderia'
                 when pg.estado in ('excluida', 'rechazada_hacienda') then 'excluida'
                 when pg.clase <> 'normal' then 'reclasificada'
-                when pg.estado not in ('conciliada', 'montos_distintos', 'anulada_nc') then 'cruce_sin_confirmar'
+                -- ronda 6: solo «conciliada» (la foto calza con lo esperado); «montos distintos» y todo lo demás, a mano. La
+                -- «anulada por NC» sigue a su motivo propio más abajo
+                when pg.estado not in ('conciliada', 'anulada_nc') then 'cruce_sin_confirmar'
+                when pg.total_nulo_x then 'total_nulo'
+                when pg.fecha_dudosa then 'fecha_dudosa'
                 when pg.moneda is distinct from 'CRC' or pg.pmoneda is distinct from pg.moneda then 'moneda'
                 when pg.sup is null or pg.psup is distinct from pg.sup then 'otro_proveedor'
                 when pg.ploc is distinct from pg.el then 'otro_local'
@@ -317,6 +335,7 @@ begin
                 when pg.ingreso_proveedor then 'ingreso_proveedor'
                 when pg.otra_foto then 'foto_en_otro_pago'
                 when pg.nota_otra_moneda then 'nota_otra_moneda'
+                when pg.nota_otro_emisor then 'nota_otro_emisor'
                 when pg.sin_decidir then 'nota_por_decidir'
                 when pg.suelta then 'nota_sin_unir'
                 when pg.repartida then 'nc_repartida'

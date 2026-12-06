@@ -22,15 +22,20 @@ resta del proveedor y local (PR 2) · D-3 (a) ampliar lo hace una persona (PR 2)
   1. **Pago:** el cruce le da UN pago (`sin_pago`), aprobado (`pago_no_aprobado`), **egreso de mercadería**
      (`no_es_pago_mercaderia`), en colones y en la moneda de la factura (`moneda`), del proveedor del emisor
      (`otro_proveedor`) y del local de la factura (`otro_local`).
-  2. **Factura:** no excluida ni rechazada (`excluida`), no reclasificada (`reclasificada`), cruce confirmado —conciliada
-     o montos distintos— (`cruce_sin_confirmar`).
+  2. **Factura:** no excluida ni rechazada (`excluida`), no reclasificada (`reclasificada`), cruce **conciliado** —la foto
+     calza con lo esperado; «montos distintos» y todo lo demás, a mano— (`cruce_sin_confirmar`); con total en la factura y
+     en cada nota (`total_nulo`); con fecha de emisión y de pago, y el pago no en el futuro (`fecha_dudosa`).
+     ⚠ **Consecuencia (ronda 6):** con el margen por defecto (1 %, mín. ₡100), una NC o ND posterior a la foto deja la
+     factura en «montos distintos» → a mano (caso 43). Con «solo conciliada», el saldo que mide sola la base es el pago de
+     más sin notas (o con notas dentro del margen del proveedor); las facturas con NC quedan para tratar a mano.
   3. **Foto y pago:** el pago cubre solo esa factura (cruce, fotos con todos sus documentos, elegidas a mano y grupos,
      contadas desde los hechos sin filtrar por local) (`pago_compartido`) y ninguna foto de la factura está unida a otro
      pago (`foto_en_otro_pago`).
   4. **Caja:** sin crédito aplicado al pago (`pago_con_credito`, D-4); ningún crédito de Caja del proveedor nacido desde
-     el pago —con o sin origen, vivo, aplicado o revertido— ni nacido de ese pago (`credito_caja_previo`; prod: 4 con
-     origen); ningún ingreso de Caja con ese proveedor y local en la ventana (`ingreso_proveedor`).
-  5. **Notas:** todas en la moneda de la factura (`nota_otra_moneda`) y decididas (`nota_por_decidir`); toda nota que
+     lo primero entre el pago y la emisión de la factura («cambiar pago», reloj adelantado) —con o sin origen, vivo,
+     aplicado o revertido— ni nacido de ese pago (`credito_caja_previo`; prod: 4 con origen); ningún ingreso de Caja con
+     ese proveedor y local desde el corte (`ingreso_proveedor`).
+  5. **Notas:** todas en la moneda de la factura (`nota_otra_moneda`), del mismo emisor (`nota_otro_emisor`) y decididas (`nota_por_decidir`); toda nota que
      nombra a la factura está unida a ella (`nota_sin_unir`); ninguna cubre otra factura (`nc_repartida`); ninguna nota
      del emisor y local sin unir en la ventana (`nota_sin_unir_emisor`); no superan la factura (`notas_superan_factura`);
      **ninguna NC la anula** (`nc_anula`: Hacienda anula y re-emite —Y01—. Antes daba base = el pago; era decisión del
@@ -55,7 +60,7 @@ todavía**: el control al aplicar, los créditos por factura y la bitácora son 
 |---|---|
 | Cabeza del PR | `<SHA del PR>` |
 | md5 vivos que exige la guarda (sin espacios) | `fe_conciliacion` `1d361f8a4ca16ba4135749c265276678` (216) · `fe_corte_historico` `bd52bfbba0ab3fdd72dbfe9be337ae98` (209) · `_fe_rol_compras` `88a1994ee678b4e3640426fb3e88260e` (207) · `_fe211_puede_local` `687c670838af5a67b5b77c014c4058fa` (211) |
-| md5 de las funciones nuevas (sin espacios) | `_fe_saldo_base` `e69e44b500a64a6d31c489f873e8d880` · `fe_saldos` `1f7f64fe221eda7cbb32ae4290dfcbcb` |
+| md5 de las funciones nuevas (sin espacios) | `_fe_saldo_base` `2058a8cfb40b67c99edbd3728f5a5482` · `fe_saldos` `1f7f64fe221eda7cbb32ae4290dfcbcb` |
 | Sagrados | `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44` |
 
 ## 3. Lecturas previas en PROD (ref `yiczgdti…`; SOLO SELECT)
@@ -91,7 +96,7 @@ clave) no la ve: si `fe_saldos` trae una factura más, se explica con su motivo 
 
 ## 4. Pruebas (local, Postgres 16, base con las migraciones de `main` + la 230; ROLLBACK)
 
-`python3 scripts/sql/234_pruebas.py --psql "<base local>" --local` → **94/94**, ~60 s.
+`python3 scripts/sql/234_pruebas.py --psql "<base local>" --local` → **125/125**, ~60 s.
 
 - **Casos fijos, uno por fila de la tabla §6 del diseño** (y V01–V04, V07 del verificador de la 225): 01 NC+ND (0) ·
   02 el pago baja (3000 → 0) · 03 neto antes de la NC (0, no se lista) · 04 dif + NC + ND (500) · 05 USD: factura y pago
@@ -128,6 +133,16 @@ clave) no la ve: si `fe_saldos` trae una factura más, se explica con su motivo 
   no bloquea · **37** nota de otro emisor con el mismo consecutivo · **38** motivos de Y01–Y06 · **39** ingreso del
   proveedor (mismo local sí, otro no) · **40** crédito del proveedor anterior al pago no bloquea · **41** NC del emisor
   sin unir bloquea. Los créditos de Caja de los casos se borran después de probarlos (aislamiento).
+- **Ronda 6 (Z01–Z21):** «cambiar pago» y reloj adelantado con sobrepago (Z01, Z02, Z15, Z16) · totales nulos (Z03,
+  Z04) · pagos no aprobados (Z05) · USD (Z06, Z09) · ingreso y crédito en el límite exacto (Z07, Z08) · crédito viejo
+  medible (Z10) · aplicación revertida (Z11) · clave con espacios en una foto de varias (Z12) · NC descontada (Z13) ·
+  foto en un pago pendiente (Z14) · montos distintos por regla 2 (Z17) · NC de otro emisor (Z18) · foto elegida en un pago
+  y nombrada en otro (Z19, Z20) · efecto «anula» a mano (Z21) · **42** crédito nacido del pago con fecha vieja (lo ve el
+  origen) · **43** consecuencia de «solo conciliada» · **44** pago con fecha futura · **45** motivos · **46** crédito entre
+  la emisión y el pago nuevo (least) · **47** nota de otro emisor dentro del margen · **48** factura sin total · **49**
+  crédito en el mismo instante (>=) · **50** egreso operativo · **51** foto que calza elegida en otro pago. Los
+  proveedores s1/s2 de los casos tienen margen 20 % (para probar la cuenta con notas); V18 y W19 usan proveedores con
+  el margen por defecto.
 - **Oráculo (O1):** 12 secuencias × 120 pasos (semilla **234**), 10 080 controles (base > 0 en 789, no medible en 8 566):
   después de CADA paso la base y si es medible de cada factura = la cuenta a mano en Python (sin SQL compartido), y un
   controles globales: **ninguna base supera el pagado neto**, **por nota** lo que suman las bases de las facturas que
@@ -140,13 +155,13 @@ clave) no la ve: si `fe_saldos` trae una factura más, se explica con su motivo 
 - **Guardas y vuelta atrás:** 90 dos veces se para · 91 `fe_conciliacion` con otro cuerpo se para · 92 la vuelta atrás deja
   el catálogo de `public` exacto (firma, md5 y permisos de cada función) · 93 los bloques se deshicieron.
 
-**Mutaciones** (`--mutar todas`): **75/75 como corresponde**: 68 muerden (una por cada condición de la lista blanca, las del verificador —también `r4_rep_sin_numero` → 34, `cp_solo_sobrepago` → Y11, `r4_ventana_30` → 35, `r4_ndsu_sin_local` → 36, `r4_apunta_sin_emisor` → 37— y las de las rondas anteriores) y 7 son **equivalentes**, a propósito y con su porqué en `234_pruebas.py`: `sin_techo`, `sin_credito_previo` (un crédito nacido del pago es posterior al pago: lo ve la otra rama), `ploc_null_pasa`, `pmoneda_null_pasa` (NOT NULL en prod), `repartida_sin_unida_varias`, `nmov_ignora`, `n_fact_mayor_1`. Tabla en el PR. Las de «tope», «tope por proveedor», «llave»,
+**Mutaciones** (`--mutar todas`): **92/92 como corresponde**: 84 muerden (una por condición de la lista blanca, incluidas las 5 nuevas de la ronda 6, las 17 del verificador de la ronda 6 —`sin_credito_previo` ya no es equivalente: cae por 42— y las de las rondas anteriores) y 8 son **equivalentes**, a propósito y con su porqué en `234_pruebas.py`: `sin_techo`, `ploc_null_pasa`, `pmoneda_null_pasa`, `repartida_sin_unida_varias`, `nmov_ignora`, `n_fact_mayor_1`, `z_anula_solo_estado` (una «anula» siempre deja la factura «anulada_nc»), `z_hf_sin_grupos` (los grupos ya los cuentan dc + gr). Tabla en el PR. Las de «tope», «tope por proveedor», «llave»,
 «FOR SHARE», «calcular antes del candado» y «des-revertir» son del PR 2 (no hay nada que aplicar en el PR 1).
 
 **I5:** `supabase/i5_cash_movements.test.ts` (gate) — ninguna migración ≥ 225 escribe `cash_movements`; la 234 tampoco.
 
 **P2** (×3 de prod: 723 FE desde el corte con foto y pago, 27 notas, + 3 600 históricas de relleno), local ×3:
-`_fe_saldo_base` 111 / 110 / 113 ms y `fe_saldos` 110 / 118 / 112 ms contra `fe_conciliacion` sola 83 / 85 / 84 ms (×1,29–1,39). (La primera versión de la lista blanca daba ~800 ms: las fotos por factura y los créditos e ingresos por proveedor pasaron a agregados.)
+`_fe_saldo_base` 132 / 135 / 132 ms y `fe_saldos` 129 / 134 / 133 ms contra `fe_conciliacion` sola 96 / 92 / 92 ms (×1,34–1,47; meta ≤ ×1,5: **cerca del límite**, con ruido de la máquina). (La primera versión de la lista blanca daba ~800 ms: las fotos por factura y los créditos e ingresos por proveedor pasaron a agregados; la fecha de emisión sale del JSON del cruce, sin otro join.)
 Meta < 1 s y ≤ ×1,5 de `fe_conciliacion` sola ✔. En staging: §8 (sembrar · medir · limpiar).
 
 ## 5. Humo antes y después (prod, solo lectura; la MISMA consulta)
@@ -184,9 +199,9 @@ ERROR a propósito con el resultado en JSON (nunca llega a commit). De a UNA lla
 1. Casos fijos, del verificador y permisos (1 bloque):  python3 scripts/sql/234_pruebas.py --bloque-staging --parte casos
    → ERROR «234-RESULTADO {"ok": 69, "total": 69, "fallan": []…}»
    Ronda 5, lista blanca (1 bloque):  python3 scripts/sql/234_pruebas.py --bloque-staging --parte casos5
-   → ERROR «234-RESULTADO {"ok": 20, "total": 20, "fallan": []…}»
-   Guardas y vuelta atrás (1 bloque):  python3 scripts/sql/234_pruebas.py --bloque-staging --parte guardas
-   → ERROR «234-RESULTADO {"ok": 4, "total": 4, "fallan": []…}»
+   → ERROR «234-RESULTADO {"ok": 51, "total": 51, "fallan": []…}»   (rondas 5 y 6: Y, Z y 34–51)
+   Guardas (2 bloques):  python3 scripts/sql/234_pruebas.py --bloque-staging --parte guardas   → «"ok": 3, "total": 3»
+                         python3 scripts/sql/234_pruebas.py --bloque-staging --parte guardas2  → «"ok": 2, "total": 2»
 2. Oráculo (3 bloques, 2 secuencias × 100 pasos cada uno):
    python3 scripts/sql/234_pruebas.py --bloque-staging --parte oraculo --semilla 234
    … --semilla 236 · … --semilla 238      → cada uno «"ok": 1, "total": 1», con la cobertura en «oraculo»
@@ -219,3 +234,4 @@ Entrega: las salidas, hora CR y SHA.
 | 2026-12-05 | Agente constructor | Ronda 2 del verificador (cambios): «nc_repartida» (una nota que cubre más de una factura → a mano, sin prorratear); V17, V18, 29 y 30; oráculo con NC repartidas y control por nota (Σ bases ≤ monto); `sin_decidir_sin_excede` deja de ser equivalente (V18); batería 52/52, mutaciones 43/43, P2 ×3 ✔; staging partido en casos · guardas · oráculo |
 | 2026-12-05 | Agente constructor | Ronda 4 (verificador nuevo, cambios): H1 facturas por pago desde los hechos (sin filtro de local; V13 cada 10 pasos en el oráculo) · H2 `nd_sin_unir` · H3 `credito_caja_previo` · H4 `nota_otra_moneda` · H5 `nc_cuenta_excede` ya no es equivalente (31); W01–W19, 31–33; oráculo con fotos compartidas, ND sin unir, créditos previos y monedas mezcladas; batería 73/73, mutaciones 62/62 (56 + 6 equivalentes), P2 ×3 ✔ |
 | 2026-12-06 | Agente constructor | Ronda 5: cambio de enfoque a LISTA BLANCA (D-4): base > 0 solo en un caso limpio (pago de mercadería único, foto de una sola factura y en ese pago, sin créditos de Caja del proveedor desde el pago ni ingresos, notas todas unidas, en la moneda, sin anular ni repartir, sin notas sueltas del emisor). Caso 17 pasa a «nc_anula» (decisión del dueño resuelta del lado seguro). Y01–Y13, casos 34–41; oráculo con tipo de pago e ingresos; batería 94/94, mutaciones 75/75 (68 + 7 equivalentes), P2 ×3 ✔ |
+| 2026-12-06 | Agente constructor | Ronda 6 (cambios): créditos desde least(pago, emisión), solo «conciliada», `nota_otro_emisor`, `total_nulo`, `fecha_dudosa`; Z01–Z21 y casos 42–51; oráculo con fechas cruzadas, totales nulos y notas de otro emisor; batería 125/125, mutaciones 92/92 (84 + 8 equivalentes), P2 ×3 ✔ (×1,34–1,47) |

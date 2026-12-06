@@ -45,9 +45,9 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # no restar los créditos del pagado y dejar medir un pago con crédito (D-4)
     'credito_no_resta': ([("                when pg.aplicado <> 0 then 'pago_con_credito'\n", ""),
                           ("then least(mo.pmonto - mo.aplicado, greatest(0, (mo.pmonto - mo.aplicado)",
-                           "then least(mo.pmonto - 0, greatest(0, (mo.pmonto - 0)")], {'16', 'O1'}),
+                           "then least(mo.pmonto - 0, greatest(0, (mo.pmonto - 0)")], {'16', 'W11'}),
     # D-4: un pago hecho en parte con crédito se mide (restando lo aplicado)
-    'credito_se_mide': ([("                when pg.aplicado <> 0 then 'pago_con_credito'\n", "")], {'16', 'O1'}),
+    'credito_se_mide': ([("                when pg.aplicado <> 0 then 'pago_con_credito'\n", "")], {'16', 'W11'}),
     # ignorar la moneda
     'sin_moneda': ([("                when pg.moneda is distinct from 'CRC' or pg.pmoneda is distinct from pg.moneda then 'moneda'\n", "")],
                    {'05', 'O1'}),
@@ -100,11 +100,11 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'sin_regla_ni_techo': ([("                when pg.total - pg.nc + pg.nd < 0 then 'notas_superan_factura'\n", ""),
                             ("then least(mo.pmonto - mo.aplicado, greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd))) else 0 end",
                              "then greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd)) else 0 end")],
-                           {'V01', 'V02', 'V03', 'V04', 'V05', 'V12', '28', 'O1'}),
+                           {'28', 'O1', 'V03', 'V04', 'V12', 'W09', 'Y12'}),
     # las del verificador (mut_ver.py)
     'nd_descontada_no_cuenta': ([("coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_debito'), 0) as nd",
                                   "coalesce(sum(nt.nmonto) filter (where nt.ntipo = 'nota_debito' and not nt.descontado), 0) as nd")], {'V14'}),
-    'ap_cuenta_revertidas': ([("in (select movs.mov from movs) and not a.reversed", "in (select movs.mov from movs)")], {'16', 'O1'}),
+    'ap_cuenta_revertidas': ([("in (select movs.mov from movs) and not a.reversed", "in (select movs.mov from movs)")], {'16', 'W11'}),
     'dc_sin_array': ([("sum(greatest(1, case when jsonb_typeof(d.raw_json -> 'documentos') = 'array'\n                                then jsonb_array_length(d.raw_json -> 'documentos') else 1 end)) as n",
                        "count(*) as n")], {'12', '25'}),
     'gr_sin_vigente': ([("select g.cash_movement_id as mov, count(*) as n\n      from public.fe_pago_grupos g where g.vigente and",
@@ -127,14 +127,15 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'sin_decidir_sin_excede': ([("bool_or(nt.efecto in ('por_decidir', 'excede', 'sustituye'))", "bool_or(nt.efecto in ('por_decidir', 'sustituye'))")],
                                {'V18'}),
     # ── ronda 2 del verificador: NC repartida ──
-    'sin_repartida': ([("                when pg.repartida then 'nc_repartida'\n", "")], {'29', 'V17', 'O1'}),
+    'sin_repartida': ([("                when pg.repartida then 'nc_repartida'\n", "")], {'29', '30', '34', 'O1'}),
     'repartida_solo_unida': ([("    select r.comprobante_id as nid\n      from public.fe_referencias r where r.comprobante_id in (select nt.nid from nt)\n     group by 1 having count(distinct coalesce(r.clave_ref, r.consecutivo_ref, btrim(r.numero))) > 1\n    union\n", "")],
                              {'30'}),
     # ── ronda 4 del verificador (#470): H1–H4 y las suyas (mut_r3.py) ──
     'sin_hechos': ([(", coalesce(hf.n, 0)) as n_fact", ") as n_fact")], {'32', 'W01', 'O1'}),
-    'sin_nd_sin_unir': ([("                when pg.nd_sin_unir then 'nd_sin_unir'\n", "")], {'32', 'W02', 'W03', 'O1'}),
+    'sin_nd_sin_unir': ([("                when pg.nota_emisor_sin_unir then 'nota_sin_unir_emisor'\n", "")], {'32', 'W02', 'W03', 'O1'}),
     'nd_historica_bloquea': ([("       and coalesce(c ->> 'nc_vinculo', '') <> 'historica'   -- unida a una factura anterior al corte: es de esa\n", "")], {'33'}),
-    'sin_credito_previo': ([("                when pg.credito_previo then 'credito_caja_previo'\n", "")], {'32', 'W04', 'O1'}),
+    # (ronda 5: equivalente; un crédito nacido de un pago se crea después del pago y lo ve credito_desde_pago)
+    'sin_credito_previo': ([("when pg.credito_previo or pg.credito_desde_pago then", "when pg.credito_desde_pago then")], set()),
     'sin_nota_otra_moneda': ([("                when pg.nota_otra_moneda then 'nota_otra_moneda'\n", "")], {'32', 'W10', 'O1'}),
     # EQUIVALENTES (set(): tienen que NO caer), con su porqué:
     #   sin_techo: red de seguridad; con «notas_superan_factura» la cuenta ya no puede pasar lo pagado.
@@ -158,6 +159,25 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'ventana_7': ([("  v_conc := public.fe_conciliacion(p_local, v_dias);", "  v_conc := public.fe_conciliacion(p_local, 7);")], {'O1'}),
     'solo_owner': ([("v_rol not in ('owner', 'contador')", "v_rol not in ('owner')")], {'20', '26'}),
     'n_fact_mayor_1': ([("when pg.n_fact <> 1 then 'pago_compartido'", "when pg.n_fact > 1 then 'pago_compartido'")], set()),
+    # ── ronda 5: lista blanca (una por condición nueva) y las vivas del verificador ──
+    'sin_tipo_pago': ([("                when pg.ptipo is distinct from 'egreso_mercaderia' then 'no_es_pago_mercaderia'\n", "")], {'38', 'O1'}),
+    'sin_credito_desde_pago': ([("when pg.credito_previo or pg.credito_desde_pago then", "when pg.credito_previo then")], {'Y02', '16', 'W11', '38'}),
+    'credito_antes_cuenta': ([("coalesce(crd.ultimo >= m.created_at, false) as credito_desde_pago",
+                              "crd.sup is not null as credito_desde_pago")], {'40'}),
+    'cp_solo_sobrepago': ([("from public.supplier_credits s where s.source_movement_id in", "from public.supplier_credits s where s.origin = 'sobrepago' and s.source_movement_id in"),
+                           ("when pg.credito_previo or pg.credito_desde_pago then", "when pg.credito_previo then")], {'Y11'}),
+    'sin_ingreso': ([("                when pg.ingreso_proveedor then 'ingreso_proveedor'\n", "")], {'39'}),
+    'ingreso_sin_local': ([("left join ing on ing.sup = fc.sup and ing.el = fc.el", "left join ing on ing.sup = fc.sup and ing.el is not null")], {'39'}),
+    'sin_otra_foto': ([("                when pg.otra_foto then 'foto_en_otro_pago'\n", "")], {'38'}),
+    'sin_nc_anula': ([("                when pg.estado = 'anulada_nc' or pg.anula then 'nc_anula'\n", "")], {'17', 'Y01', '38'}),
+    'nota_emisor_solo_nd': ([("     where c ->> 'tipo' in ('nota_credito', 'nota_debito') and c ->> 'factura_id' is null",
+                              "     where c ->> 'tipo' = 'nota_debito' and c ->> 'factura_id' is null")], {'41'}),
+    'r4_rep_sin_numero': ([("count(distinct coalesce(r.clave_ref, r.consecutivo_ref, btrim(r.numero))) > 1",
+                            "count(distinct coalesce(r.clave_ref, r.consecutivo_ref)) > 1")], {'34'}),
+    'r4_ventana_30': ([("  v_dias := least(400, greatest(7, v_hoy - (v_corte at time zone 'America/Costa_Rica')::date + 1));",
+                        "  v_dias := 30;")], {'35'}),
+    'r4_ndsu_sin_local': ([("ndsu.ced = fc.ced and ndsu.el is not distinct from fc.el", "ndsu.ced = fc.ced")], {'36'}),
+    'r4_apunta_sin_emisor': ([("     where regexp_replace(coalesce(n.emisor_cedula, ''), '\\D', '', 'g') = fx.ced\n", "     where true\n")], {'37'}),
 }
 # NO aplican al PR 1 (van en el PR 2, con el control al aplicar): «comparar solo con el tope», «sin tope por proveedor»,
 # «sin llave», «sin FOR SHARE», «calcular antes del candado», «permitir des-revertir».
@@ -198,7 +218,8 @@ class Oraculo:
         self.foto: dict[str, dict] = {}    # foto → factura, mov (None = desvinculada o pago borrado)
         self.nota: dict[str, dict] = {}    # nota → tipo, ref, monto, codigo, excluida, dec (None | 'desc' | ('unir', f) | ('efecto', e))
         self.margen: dict[str, int] = {}   # proveedor → % de margen configurado en el local a (proveedor_compras_config)
-        self.cprev: dict[str, str] = {}    # pago → crédito de Caja nacido de él (source_movement_id), ronda 4 (H3)
+        self.cprev: dict[str, dict] = {}   # crédito de Caja nacido de un pago (source_movement_id) → mov, sup (H3)
+        self.ingresos: dict[str, dict] = {}  # ingreso de Caja con proveedor → sup, loc (ronda 5)
         self.cred: dict[str, dict] = {}    # crédito → mov, revertido
         self.n = 0
         self.eventos: dict[str, int] = {}
@@ -223,7 +244,8 @@ class Oraculo:
     def _pagar(self, f: str, monto) -> str:
         m = self._nuevo('om')
         fa = self.f[f]
-        self.mov[m] = dict(vivo=True, monto=monto, estado='aprobado', moneda=fa['moneda'], sup=fa['sup'], loc=LOC_A)
+        self.mov[m] = dict(vivo=True, monto=monto, estado='aprobado', moneda=fa['moneda'], sup=fa['sup'], loc=LOC_A,
+                           tipo='egreso_mercaderia')
         self.sql.append(f"select pg_temp.pago('{m}', '{fa['sup']}', '{LOC_A}', {monto}, pg_temp.tt(3));")
         if fa['moneda'] != 'CRC':
             self.sql.append(f"update public.cash_movements set currency = '{fa['moneda']}' where id = pg_temp.id('{m}');")
@@ -237,20 +259,32 @@ class Oraculo:
     def _el(self, f: str) -> str:
         return LOC_B if self.f[f]['clase'] == 'otro_local' else LOC_A
 
-    def _unida(self, n: str) -> str | None:
+    def _unidas(self, n: str) -> set[str]:
+        """Facturas a las que _fe_notas une la nota (vacío = sin unir)."""
         x = self.nota[n]
         if x['excluida']:
-            return None
+            return set()
         if isinstance(x['dec'], tuple) and x['dec'][0] == 'unir':
-            return x['dec'][1]
-        if x['ref'] is None:   # sin referencia: no se une sola
-            return None
+            return {x['dec'][1]}
+        refs = [r for r in (x['ref'], x.get('ref2')) if r is not None]
         # automática por la clave: mismo emisor y moneda (siempre), mismo local efectivo (la nota es del local a)
-        return x['ref'] if self._el(x['ref']) == LOC_A else None
+        ok = [r for r in refs if self._el(r) == LOC_A]
+        if len(ok) == 1:
+            return {ok[0]}
+        if len(ok) == 2:
+            # «anula» repartida (_fe_notas): todas las referencias «anula» y la nota suma lo que ellas (±1 %, mín. 100)
+            suma = sum(self.f[r]['total'] for r in ok)
+            if x['codigo'] == '01' and x['tipo'] == 'nc' and abs(suma - x['monto']) <= max(abs(x['monto']) / 100, 100):
+                return set(ok)
+        return set()
+
+    def _unida(self, n: str) -> str | None:
+        u = self._unidas(n)
+        return next(iter(sorted(u))) if u else None
 
     def _notas_de(self, f: str) -> list[dict]:
         fa = self.f[f]
-        ls = [dict(self.nota[n], id=n) for n in self.nota if self._unida(n) == f]
+        ls = [dict(self.nota[n], id=n) for n in self.nota if f in self._unidas(n)]
         pct = self.margen.get(fa['sup'], 1) if self._el(f) == LOC_A else 1
         m = max(abs(fa['total']) * pct / 100, 100 if fa['moneda'] == 'CRC' else 1)
         for x in ls:
@@ -326,21 +360,23 @@ class Oraculo:
         for n, x in self.nota.items():
             if x.get('ref2'):
                 out |= {x['ref'], x['ref2']}
-                u = self._unida(n)
-                if u:
-                    out.add(u)
+                out |= self._unidas(n)
         return out
 
     def esperado(self) -> dict[str, str]:
         pagos = {f: self._pago(f) for f in self.f}
         rep = self._repartidas()
         # ronda 4 (H2): ND sin unir (no excluida) bloquea las facturas de su emisor en su local (el a)
-        nd_su = {x['emisor'] for n, x in self.nota.items() if x['tipo'] == 'nd' and not x['excluida'] and self._unida(n) is None}
+        # ronda 5: también las NC (toda nota del emisor sin unir)
+        nd_su = {x['emisor'] for n, x in self.nota.items() if not x['excluida'] and not self._unidas(n)}
+        # ronda 5: créditos de Caja del proveedor (todos nacen después de los pagos de la secuencia) e ingresos
+        con_credito = {c['sup'] for c in self.cred.values()} | {c['sup'] for c in self.cprev.values()}
+        con_ingreso = {(y['sup'], y['loc']) for y in self.ingresos.values()}
         out = {}
         for f, fa in self.f.items():
             mov, pest, estado = pagos[f]
             ls = self._notas_de(f)
-            medible = (mov is not None and pest == 'aprobado' and estado in ('conciliada', 'anulada_nc') and fa['clase'] == 'normal'
+            medible = (mov is not None and pest == 'aprobado' and estado == 'conciliada' and fa['clase'] == 'normal'
                        and f not in rep)
             if medible:
                 p = self.mov[mov]
@@ -352,12 +388,18 @@ class Oraculo:
                                | {g for g, y in self.f.items() if y.get('elegida') and self.foto[y['elegida']]['mov'] == mov}
                                | {g for g, y in self.f.items() if y['grupo'] == mov})
                 aplicado = sum(1 for c in self.cred.values() if c['mov'] == mov and not c['revertido'])
-                suelta = any(x['ref'] == f and self._unida(n) != f for n, x in self.nota.items()) or \
-                    any(isinstance(x['dec'], tuple) and x['dec'][0] == 'unir' and x['dec'][1] == f and self._unida(n) != f
+                suelta = any(f in (x['ref'], x.get('ref2')) and f not in self._unidas(n) for n, x in self.nota.items()) or \
+                    any(isinstance(x['dec'], tuple) and x['dec'][0] == 'unir' and x['dec'][1] == f and f not in self._unidas(n)
                         for n, x in self.nota.items())
                 medible = (fa['moneda'] == 'CRC' and p['moneda'] == 'CRC' and p['sup'] == fa['sup'] and p['loc'] == self._el(f)
                            and max(n_cruce, n_fotos + n_grupos, n_hechos) == 1 and aplicado == 0
-                           and mov not in self.cprev                                              # H3
+                           and p['tipo'] == 'egreso_mercaderia'                                   # ronda 5
+                           and fa['sup'] not in con_credito                                       # ronda 5 (H3 ampliado)
+                           and mov not in {c['mov'] for c in self.cprev.values()}                 # H3: nacido de ESTE pago
+                           and (fa['sup'], self._el(f)) not in con_ingreso                        # ronda 5
+                           and not any(x['mov'] not in (None, mov) for x in self.foto.values() if x['fact'] == f)   # ronda 5
+                           and not (fa.get('elegida') and self.foto[fa['elegida']]['mov'] not in (None, mov))
+                           and not any(x['efecto'] == 'anula' for x in ls)                        # ronda 5: nc_anula
                            and not any(x.get('moneda', fa['moneda']) != fa['moneda'] for x in ls)  # H4
                            and not (fa['emisor'] in nd_su and self._el(f) == LOC_A)               # H2
                            and not any(x['efecto'] in ('por_decidir', 'excede', 'sustituye') for x in ls) and not suelta)
@@ -386,8 +428,8 @@ class Oraculo:
         vivos = self._movs_vivos()
         ev = r.choice(['monto', 'monto', 'monto', 'borrar', 'pagar', 'pagar', 'estado', 'moneda', 'local', 'proveedor', 'nc', 'nc',
                        'nd', 'descontar', 'mover', 'excluir_nota', 'excluir_nota', 'reclasificar', 'desvincular', 'descartar',
-                       'agrupar', 'credito', 'credito', 'limpiar', 'limpiar', 'margen', 'nc2', 'elegir', 'elegir', 'nd_suelta',
-                       'nd_usd', 'credito_previo'])
+                       'agrupar', 'credito', 'credito', 'limpiar', 'limpiar', 'limpiar', 'margen', 'nc2', 'elegir', 'elegir', 'nd_suelta',
+                       'nd_usd', 'credito_previo', 'tipo', 'ingreso'])
         f = r.choice(list(self.f))
         fa = self.f[f]
         q = self.sql
@@ -410,7 +452,9 @@ class Oraculo:
             for c in self.cred.values():
                 if c['mov'] == m:
                     c['mov'] = None
-            self.cprev.pop(m, None)   # source_movement_id → null (FK on delete set null)
+            for c in self.cprev.values():   # source_movement_id → null (FK on delete set null); el crédito sigue
+                if c['mov'] == m:
+                    c['mov'] = None
             q.append(f"delete from public.cash_movements where id = pg_temp.id('{m}');")
         elif ev == 'pagar':
             m = self._pagar(f, max(1, fa['total'] + (r.randrange(-20, 30) * 100 if fa['moneda'] == 'CRC' else r.randrange(-3, 6))))
@@ -462,14 +506,22 @@ class Oraculo:
             if not (m and self.mov[m]['vivo']) or any(y['mov'] == m and y['fact'] != f for y in self.foto.values()):
                 m = self._pagar(f, max(1, fa['total'] + (r.randrange(-5, 30) * 100 if fa['moneda'] == 'CRC' else r.randrange(-1, 6))))
             p = self.mov[m]
-            if m in self.cprev:
-                q.append(f"delete from public.supplier_credits where id = pg_temp.id('{self.cprev.pop(m)}');")
+            # ronda 5: fuera los créditos de Caja y los ingresos del proveedor (lista blanca)
+            for c in [c for c, y in self.cred.items() if y['sup'] == fa['sup']]:
+                del self.cred[c]
+                q.append(f"select pg_temp.borrar_credito('{c}');")
+            for c in [c for c, y in self.cprev.items() if y['sup'] == fa['sup'] or y['mov'] == m]:
+                del self.cprev[c]
+                q.append(f"select pg_temp.borrar_credito('{c}');")
+            for c in [c for c, y in self.ingresos.items() if y['sup'] == fa['sup']]:
+                del self.ingresos[c]
+                q.append(f"delete from public.cash_movements where id = pg_temp.id('{c}');")
             for c, y in self.cred.items():
                 if y['mov'] == m and not y['revertido']:
                     y['revertido'] = True
                     q.append(f"update public.credit_applications set reversed = true where id = pg_temp.id('{c}');")
-            p.update(estado='aprobado', moneda=fa['moneda'], loc=LOC_A, sup=fa['sup'])
-            q.append(f"update public.cash_movements set status = 'aprobado', currency = '{fa['moneda']}', location_id = '{LOC_A}', "
+            p.update(estado='aprobado', moneda=fa['moneda'], loc=LOC_A, sup=fa['sup'], tipo='egreso_mercaderia')
+            q.append(f"update public.cash_movements set status = 'aprobado', movement_type = 'egreso_mercaderia', currency = '{fa['moneda']}', location_id = '{LOC_A}', "
                      f"supplier_id = pg_temp.id('{fa['sup']}') where id = pg_temp.id('{m}');")
             for d, y in self.foto.items():
                 if y['fact'] == f and y['mov'] != m:
@@ -477,7 +529,7 @@ class Oraculo:
                     q.append(f"update public.documents set linked_movement_id = pg_temp.id('{m}') where id = pg_temp.id('{d}');")
             # al final: lo de arriba puede dejar una ND sin unir (p. ej. una en USD que estaba unida a f)
             for n, x in self.nota.items():   # ND del emisor que no quedaron unidas: se excluyen
-                if x['tipo'] == 'nd' and x['emisor'] == fa['emisor'] and not x['excluida'] and self._unida(n) is None:
+                if x['emisor'] == fa['emisor'] and not x['excluida'] and not self._unidas(n):
                     x['excluida'] = True
                     q.append(f"select pg_temp.clasif('{n}', 'personal');")
         elif ev == 'estado':
@@ -586,12 +638,32 @@ class Oraculo:
             m = fa.get('mov')
             if not (m and self.mov[m]['vivo']):
                 return self.paso()
-            if m in self.cprev:
-                q.append(f"delete from public.supplier_credits where id = pg_temp.id('{self.cprev.pop(m)}');")
+            ya = [c for c, y in self.cprev.items() if y['mov'] == m]
+            if ya:
+                del self.cprev[ya[0]]
+                q.append(f"select pg_temp.borrar_credito('{ya[0]}');")
             else:
                 c = self._nuevo('op')
-                self.cprev[m] = c
+                self.cprev[c] = dict(mov=m, sup=self.mov[m]['sup'])
                 q.append(f"select pg_temp.credito_previo('{c}', '{self.mov[m]['sup']}', '{m}', {r.randrange(1, 20) * 100});")
+        elif ev == 'tipo':
+            # ronda 5: el movimiento deja de ser un egreso de mercadería (o vuelve)
+            m = r.choice(vivos)
+            v = 'egreso_operativo' if self.mov[m]['tipo'] == 'egreso_mercaderia' else 'egreso_mercaderia'
+            self.mov[m]['tipo'] = v
+            q.append(f"update public.cash_movements set movement_type = '{v}' where id = pg_temp.id('{m}');")
+        elif ev == 'ingreso':
+            # ronda 5: un ingreso de Caja con el proveedor (local a o b); deshacer = borrarlo
+            ya = [c for c, y in self.ingresos.items() if y['sup'] == fa['sup']]
+            if ya and r.random() < 0.5:
+                del self.ingresos[ya[0]]
+                q.append(f"delete from public.cash_movements where id = pg_temp.id('{ya[0]}');")
+            else:
+                c = self._nuevo('oi')
+                loc = r.choice([LOC_A, LOC_B])
+                self.ingresos[c] = dict(sup=fa['sup'], loc=loc)
+                q.append(f"select pg_temp.pago('{c}', '{fa['sup']}', '{loc}', {r.randrange(1, 20) * 100}, pg_temp.tt(6));")
+                q.append(f"update public.cash_movements set movement_type = 'ingreso' where id = pg_temp.id('{c}');")
         elif ev == 'margen':
             sp = r.choice(['s1', 's2'])
             v = r.choice([1, 5, 10, 20])
@@ -638,7 +710,7 @@ class Oraculo:
             else:
                 m = r.choice(vivos)
                 c = self._nuevo('oc')
-                self.cred[c] = dict(mov=m, revertido=False)
+                self.cred[c] = dict(mov=m, revertido=False, sup=self.mov[m]['sup'])
                 q.append(f"select pg_temp.credito('{c}', '{self.mov[m]['sup']}', '{m}', {r.randrange(1, 20) * 100});")
         self.eventos[ev] = self.eventos.get(ev, 0) + 1
         return ev
@@ -713,11 +785,14 @@ def oraculo_sql(semilla: int, pasos: int, secuencias: int = SECUENCIAS) -> str:
         o = Oraculo(semilla + s, pre=pre, base_n=2000 + 1000 * ((semilla + s) % 40))
         # el margen de los proveedores es de toda la base: cada secuencia arranca sin configuración
         sql.append("delete from public.proveedor_compras_config where supplier_id in (pg_temp.id('s1'), pg_temp.id('s2'));")
-        # ronda 4 (H2): una ND sin unir deja a mano todas las facturas de su emisor y local: las ND de las secuencias (y casos)
-        # anteriores se excluyen para que cada secuencia arranque limpia
+        # ronda 5 (lista blanca): un crédito de Caja o un ingreso del proveedor deja a mano sus facturas: cada secuencia arranca sin
+        sql.append("delete from public.supplier_credits where supplier_id in (pg_temp.id('s1'), pg_temp.id('s2'));")
+        sql.append("delete from public.cash_movements where movement_type = 'ingreso' and supplier_id in (pg_temp.id('s1'), pg_temp.id('s2'));")
+        # ronda 4–5: una nota sin unir deja a mano todas las facturas de su emisor y local: las notas de las secuencias (y
+        # casos) anteriores se excluyen para que cada secuencia arranque limpia
         sql.append("insert into public.fe_clasificaciones (comprobante_id, clase, location_origen, nota, por, rol) "
                    "select n.id, 'personal', n.location_id, 'aislamiento de la secuencia', c.owner_id, 'owner' "
-                   "from public.fe_comprobantes n, _c234 c where n.tipo = 'nota_debito' and n.fuente = 'prueba-234' "
+                   "from public.fe_comprobantes n, _c234 c where n.tipo in ('nota_debito', 'nota_credito') and n.fuente = 'prueba-234' "
                    "and not exists (select 1 from public.fe_clasificaciones k where k.comprobante_id = n.id and k.vigente);")
         o.sql.append(f"select pg_temp.chk({paso}, 'inicio', '{pre}', '{_compacto(o.esperado())}');")
         for _ in range(por):
@@ -744,14 +819,17 @@ def oraculo_sql(semilla: int, pasos: int, secuencias: int = SECUENCIAS) -> str:
 
 def armar(local: bool, mutar: str | None = None, semilla: int = SEMILLA, pasos: int = PASOS, parte: str = 'todo',
           secuencias: int = SECUENCIAS) -> str:
-    """parte: «todo» · «casos» (fijos, verificador y permisos) · «guardas» (90–93) · «oraculo»: para partir en staging."""
+    """parte: «todo» · «casos» (fijos, verificador y permisos) · «casos5» (ronda 5) · «guardas» (90–93) · «oraculo»."""
     s = BATERIA.read_text()
     i, j = s.index('-- ══════════════════════════════ CASOS FIJOS'), s.index('-- @@oraculo@@')
     k, f = s.index('-- ══════════════════════════════ Guardas y vuelta atrás'), s.index('\nselect n, case when ok')
     if parte == 'oraculo':
         s = s[:i] + s[j:k] + s[f:]
-    elif parte == 'casos':     # sin las guardas (van en su propio bloque: < 95 KB cada uno)
-        s = s[:k] + s[f:]
+    elif parte in ('casos', 'casos5'):   # sin las guardas (van en su propio bloque: < 95 KB cada uno)
+        y, z = s.index('-- ══════════ CASOS DEL VERIFICADOR, ronda 5'), s.index('-- 28 · (ronda 1)')
+        p0 = s.index('-- ══════════════════════════════ Permisos, forma y solo lectura')
+        # «casos»: todo menos la ronda 5 (Y01–Y13 y 34–41, con datos propios) · «casos5»: solo la ronda 5
+        s = s[:y] + s[z:k] + s[f:] if parte == 'casos' else s[:i] + s[y:z] + s[f:]
     elif parte == 'guardas':
         s = s[:i] + s[k:]
     mig = migracion(mutar)
@@ -952,9 +1030,9 @@ if __name__ == '__main__':
         print('METAS (P2): ' + json.dumps(METAS, ensure_ascii=False))
         sys.exit(0)
     if '--bloque-staging' in a:
-        # staging (§8 del PASE): «casos» en un bloque; el oráculo en bloques de 2 secuencias × 120 pasos (< 95 KB cada uno)
+        # staging (§8 del PASE): casos · guardas · oráculo en bloques de 2 secuencias × 100 pasos (< 95 KB cada uno)
         parte = a[a.index('--parte') + 1] if '--parte' in a else 'casos'
-        b = para_staging(armar(False, None, semilla, 240 if parte == 'oraculo' else 0, parte, 2))
+        b = para_staging(armar(False, None, semilla, 200 if parte == 'oraculo' else 0, parte, 2))
         if len(b.encode()) >= 95_000:
             sys.exit(f'bloque de {len(b.encode())} bytes: ≥ 95 KB')
         print(b)

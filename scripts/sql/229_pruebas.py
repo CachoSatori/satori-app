@@ -139,6 +139,8 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'v_reusa_otra_unidad': ([("        if v_p.unidad is distinct from v_nu ->> 'unidad' then\n", '        if false then\n')], {'l5c'}),
     'v_vista_sin_freno': ([("'contenido_distinto', v_cdis, 'freno', v_freno);", "'contenido_distinto', v_cdis, 'freno', null);")], {'f5'}),
     'v_lote_otro_local': ([('where c.location_id = p_local and c.emisor_cedula = v_k);', 'where c.emisor_cedula = v_k);')], {'l6b'}),
+    # ronda 9 (verificador): el paso 1 sin el filtro por proveedor
+    'v_hay_sin_proveedor': ([('where c.location_id = p_local and c.emisor_cedula = v_k);', 'where c.location_id = p_local);')], {'l6c'}),
     # ronda 8: el segundo paso tiene que mirar solo las líneas de esos comprobantes
     'v_hay_todas_las_lineas': ([('                              from public.fe_lineas x where x.comprobante_id = any (v_cids));',
                                  '                              from public.fe_lineas x);')], {'l6b'}),

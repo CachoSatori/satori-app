@@ -315,6 +315,10 @@ select pg_temp.ok('l5b factor 0 o mayor que 100 000: no (22023)',
   and not exists (select 1 from public.inv_productos where nombre = 'Nuevo factor 229'));
 select pg_temp.ok('l6b una línea que solo está en una factura de OTRO local: no (22023), aunque el proveedor sea el mismo',
   pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'LB', 'producto', 'K', 1)), gen_random_uuid()) like 'ERR 22023%No hay líneas%');
+-- la llave CAJA existe en el local, pero solo en facturas del proveedor 1: con el proveedor 2 no (el paso 1 de v_hay filtra por proveedor)
+select pg_temp.ok('l6c una línea del proveedor 2 con una llave que solo tiene el proveedor 1 en el local: no (22023)',
+  pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'CAJA', 'producto', 'K', 1)), gen_random_uuid()) like 'ERR 22023%No hay líneas%',
+  pg_temp.lote('owner', jsonb_build_array(pg_temp.it(2, 'CAJA', 'producto', 'K', 1)), gen_random_uuid()));
 select pg_temp.ok('l5c el mismo artículo nuevo dos veces en un lote con otra unidad: no (22023) y no queda nada',
   pg_temp.lote('owner', jsonb_build_array(
     pg_temp.it(2, 'L3', 'nuevo', null, 1, null, '{"nombre":"Doble de prueba 229","unidad":"ud","area":"cocina","categoria":"alimentos","cuenta":"alimentos"}'),

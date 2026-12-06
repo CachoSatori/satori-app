@@ -826,3 +826,28 @@ Docs: [ROADMAP.md](ROADMAP.md) · backlog [PROMPT-CONTINUACION.md](PROMPT-CONTIN
 - **Datos en prod con firma (3-dic ~07:10):** cuentas nuevas `menaje` y `oficina` en `pl_cuentas` (sin cuenta contable: la define el contador); papelería → Oficina y soporte de computación → Servicios (pases de la 217, se deshacen exacto); 15 artículos de un proveedor de utensilios reasignados a Menaje o Limpieza.
 - **Humo pendiente:** la próxima FE que llegue entra bien y un `MensajeReceptor` no crea comprobante (#434).
 - **Decisiones (2-dic):** «piezas ocultas, una validación por entrega» A PRUEBA hasta el 16-dic · orden del módulo de compras: llegada, costo y pantalla al 100 %; después conteo; después recetas y food cost; nada de pestañas nuevas · plan runner primero, repo privado después.
+
+
+## ARRANQUE del 4-dic-2026 (cierre ~11:00 CR), podado el 5-dic tal cual
+## ⚡ ARRANQUE — foto real (se REEMPLAZA en cada entrega)
+**Al día: 2026-12-04 (cierre, ~11:00 CR).** `main` = `556dfc36` (#455, 4-dic 10:47 CR). **Ledger prod 224 · staging 224** (224 en staging a las 10:26). **223 no se usa** (R16: la 224 ya estaba en prod; el cruce «exacta», cola #39, va como **226**, PR en borrador) · 225 ítem 40 (PR #457) · **próximo libre: 227** · 219 no se usa · 213 reservada (PR 2 de la 211) · la 189 se OMITE a propósito. **Punto de entrada:**
+[docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md) (los handoffs del 21-nov en adelante viven en los documentos del proyecto de Claude, no en el repo).
+- **Entró el 4-dic:** **#453 mig 224** reasignar artículos, hallazgo 291 (merge `77d4c3b0`, 08:57; firmada por el dueño; guardas 322/323/324 y S4; staging 88/88, 36/36, P2 ×0,98; verificador independiente listo; humo de prod idéntico antes y después) · **#455 pieza 4** «Completar contenido» (10:47, sin migración, visible; cierra el 286; quedan 162 artículos activos sin contenido). Bitácora: [PASE-224](docs/pases/PASE-224-reasignar-articulos.md).
+- **Datos en prod con firma (4-dic):** SOP 1.1 y 1.2 actualizados (texto y `pdf_path` a `sops/2026-12/`).
+- **Corte FE histórico:** 2026-11-01 00:00 CR (firma del dueño, 30-nov), nunca hacia adelante ([PASE-209](docs/pases/PASE-209-fe-historico-costos.md) §6).
+- **Decisiones (4-dic):** D-291-3 (a) · D-291-4 frena y confirma con nota · 323/324 en el mismo PR · S4 con trigger dentro de la 224 · ítem 40: D-40-1/2/3 (backlog).
+- **Abierto:** viejos #324, #287, #262, #252. «Checks protegidos» da `startup_failure` desde el 3-dic (no es requerido): diagnosticar.
+- **Pendiente del dueño (validación física):** pieza 4 · ficha de la 224 · «Marcadores» (221) · pregunta al contador sobre impuestos no IVA · tipo de los otros proveedores no alimentarios · Malibu.
+- **Humo pendiente:** la próxima FE que llegue entra bien y un `MensajeReceptor` no crea comprobante (#434).
+- **Próximo:** ítem 40 (saldos a favor) con D-40-1/2/3.
+- **Lecciones:** (a) Branching reempaqueta todas las Edge en cada push a `main`: comparar contenido, no `ezbr` · (b) baterías que comparan texto ordenado usan `collate "C"` · (c) el OK de merge dice «o el SHA de traer main»; si el traer main choca, la resolución cambia el SHA y hay que re-firmar · (d) al resolver un choque de `ESTADO.md`, resolver solo el bloque en conflicto (tomar el archivo entero de `main` borró la fila de números y el Gate cayó) · (e) cada agente usa su propio directorio de datos y no borra fuera de él · sin Gate no se mergea.
+- **Protección de `main`:** «Gate» requerido · rama al día (`strict`, regla 15) · sin excepción para admins.
+- **Archivos sagrados, sin cambios:** `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44` (tabla de abajo).
+- **Decisiones vigentes:** base de profundidad obligatoria (`docs/BASE-PROFUNDIDAD.md`) · (P1) máx. 3 rondas por PR · (P2) toda función de compras, ventas o inventario se mide en staging con volumen de prod antes de pedir la firma · Club en PAUSA hasta que Apple apruebe la Wallet · D1: 23:30–15:00 libre · 15:00–19:00 con OK · 19:00–23:30 solo urgente con OK · PRs solo `.md` sin OK únicamente de 23:30 a 15:00 · NO auto-merge de código.
+- **Staging:** la clave del owner en staging no es la de prod. **La rama `staging` sigue congelada desde el 13-nov: no usar para pruebas** (van a la base de staging).
+- **Spec vigente de compras y stock:** `claude/SPEC-flujo-compras-stock-2026-12-05.md` en el proyecto de Claude (no está en el repo). Orden de PRs en curso: **225 (#457) → 226 (#459) → 228 (#462) → 227 (#461)**; PR 1 de la spec = docs + prueba estática del invariante I5 (`supabase/i5_cash_movements.test.ts`: ninguna migración ≥ 225 escribe `cash_movements`).
+- **#462 (mig 228, firmada por el dueño):** menores de la 224 y Grok 325/326; main traído a la rama el 5-dic. Numeración actual: ledger prod 226; **225 descartada**; 228 = #462, 229 = #461, 230 = #465, 231 = #466, 232 = #467, 233 = #468, 234 = saldos v2 (`supabase/migraciones-reservadas.json`).
+- **Cola:** ver [PROMPT-CONTINUACION](PROMPT-CONTINUACION.md).
+- **Cron:** job 4 (quincena) **NO volver a aplicar**. Job 8 (Club): repetir la verificación. Job 10 (`ventas-dia-contador`): días 1 y 16.
+- **Deploy:** `version.json` y `/api/salud` dan 403 por el proxy de la sesión: verificar por los runs «Deploy to GitHub Pages», «Cloudflare Pages: satori-club» y «Supabase Preview».
+

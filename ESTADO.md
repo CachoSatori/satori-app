@@ -1,16 +1,10 @@
-# Satori App — Estado del proyecto
-
-> Solo lo que no sale del código ni de git. Lo viejo va tal cual a [docs/historico/ESTADO-HISTORICO.md](docs/historico/ESTADO-HISTORICO.md)
-> (incluye el ESTADO íntegro previo a la poda del 20-nov).
-
 ## ⚡ ARRANQUE — foto real (se REEMPLAZA en cada entrega)
-**Al día: 2026-12-05 (noche).** `main` = `a7d85074` (5-dic 14:10 CR). **Ledger prod 228 · staging 228.** Próximo libre: **235** (225 descartada; 223 y 219 no se usan; 213 reservada; la 189 se OMITE a propósito). **Punto de entrada:** [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md) (los handoffs del 21-nov en adelante viven en los documentos del proyecto de Claude, no en el repo).
-- **Entró el 5-dic:** #464 · #458 (validado por la encargada) · #460 (la Bandeja no se usa: no aplica) · #459 **mig 226** cruce «exacta» (detrás del interruptor solo-owner) · #462 **mig 228** menores de la 224 y Grok 325/326 (firmas del dueño). Cerrados sin mergear: #457 (225; saldos v2 con D-1..D-4 aprobadas) y #469.
-- **Cola de migraciones (en orden, cada una pide firma del dueño sobre su SHA):** **229** #461 (`af306302`, editar/fusionar/aceptar en lote con deshacer) → **230** #465 → **231** #466 → **232** #467 → **233** #468 → **234** #470 (saldos v2 PR 1, solo lectura, en ronda 3 de revisión). Detalle en [PROMPT-CONTINUACION](PROMPT-CONTINUACION.md); numeración en `supabase/migraciones-reservadas.json`.
+**Al día: 2026-12-06 (madrugada).** `main` = `612632b8` (6-dic 01:12 CR). **Ledger prod 233.** Próximo libre: **235** (234 reservada para #470; 225 descartada; 223 y 219 no se usan; 213 reservada; la 189 se OMITE a propósito). **Punto de entrada:** [docs/handoffs/HANDOFF-2026-11-20.md](docs/handoffs/HANDOFF-2026-11-20.md) (los handoffs del 21-nov en adelante viven en los documentos del proyecto de Claude, no en el repo).
+- **Entró el 5 y 6-dic:** #464 (I5) · #458 (Caja: lectura de facturas, validado por la encargada) · #460 · #459 **mig 226** (pantalla detrás del interruptor solo-owner) · #462 **mig 228** · #461 **mig 229** (catálogo: editar, fusionar y aceptar en lote; **falta la validación física del dueño**) · #465 **230** (apagar Revisión en la fuente) · #466 **231** (proveedor único) · #467 **232** (libro viejo de stock cerrado) · #468 **233** (TRUNCATE revocado en `public`).
+- **Cerrados sin mergear:** #457 (225) y #469.
+- **En curso:** #470 (saldos v2 PR 1, **mig 234**, solo lectura, lista blanca; en verificación). Detalle en [PROMPT-CONTINUACION](PROMPT-CONTINUACION.md); numeración en `supabase/migraciones-reservadas.json`.
 - **Spec vigente de compras y stock:** `claude/SPEC-flujo-compras-stock-2026-12-05.md` en el proyecto de Claude (no está en el repo). Invariante I5: ninguna migración ≥ 225 escribe `cash_movements` (`supabase/i5_cash_movements.test.ts`).
-- **Próximos pasos:** (1) revisar #470 (ronda 3) y seguir la cola 229→234 con firma · (2) backlog 55: optimizar `inv_compras_sincronizar` · (3) unificar la carga de la foto de factura (hoy hay tres caminos distintos) · (4) diagnosticar «Checks protegidos» (`startup_failure` desde el 3-dic, no es requerido) · (5) abiertos viejos #324, #287, #262, #252.
-- **Pendiente del dueño (validación física):** pieza 4 · ficha de la 224 · «Marcadores» (221) · pregunta al contador sobre impuestos no IVA · tipo de los otros proveedores no alimentarios.
-- **Humo pendiente:** la próxima FE que llegue entra bien y un `MensajeReceptor` no crea comprobante (#434).
+- **Próximo:** (1) validación física de la 229 · (2) saldos v2 PR 1 (#470) → staging → firma · (3) ítem 55: optimizar `inv_compras_sincronizar` · (4) unificar la carga de la foto de factura · (5) PR 7.
 - **Corte FE histórico:** 2026-11-01 00:00 CR (firma del dueño, 30-nov), nunca hacia adelante ([PASE-209](docs/pases/PASE-209-fe-historico-costos.md) §6).
 - **Lecciones:** (a) Branching reempaqueta todas las Edge en cada push a `main`: comparar contenido, no `ezbr` · (b) baterías que comparan texto ordenado usan `collate "C"` · (c) el OK de merge dice «o el SHA de traer main»; si el traer main choca, la resolución cambia el SHA y hay que re-firmar · (d) al resolver un choque de `ESTADO.md`, resolver solo el bloque en conflicto (tomar el archivo entero de `main` borró la fila de números y el Gate cayó) · (e) cada agente usa su propio directorio de datos y no borra fuera de él · sin Gate no se mergea.
 - **Protección de `main`:** «Gate» requerido · rama al día (`strict`, regla 15) · sin excepción para admins.
@@ -23,7 +17,7 @@
 
 | Puntero | Valor |
 |---|---|
-| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `a7d85074` |
+| `main` (PROD, Pages `/satori-app/`; «Gate» requerido) | `612632b8` |
 | `staging` (rama) | congelada desde el 13/11 (`5158698`, #167); no usar para pruebas |
 | `feat/pos-desglose` | `14bd278`: rama del **agente** del PoS (`pos-bridge/`), no se mergea a `main` |
 | Refs Supabase | **PROD `yiczgdtirrkdvohdquzf`** (`satori-app`) · **STAGING `hwiatgicyyqyezqwldia`** (`satori-staging`) |

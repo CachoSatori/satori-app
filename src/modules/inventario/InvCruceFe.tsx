@@ -8,14 +8,19 @@
  *    se borra) o «De este local» (vuelve).
  *  · Ficha de proveedor (automática): el owner vincula el emisor con el proveedor de la Bandeja y corrige «no emite FE»,
  *    ventana y margen (listas fijas: sin cuadros numéricos, R35).
- *  · Avisos («FE sin recepción», «falta FE» vencida, NC después de pagar): al manager solo si el owner los encendió
- *    para su local (§12.1: arrancan apagados).
+ *  · Avisos («FE sin recepción», «falta FE» vencida): al manager solo si el owner los encendió para su local (§12.1:
+ *    arrancan apagados). «Pagada con NC posterior» se retiró (hallazgo 372, 6-dic): ver «Saldos a favor» abajo.
  *  · Mig 211 (SPEC-servicios-clasificador-211 §5): «Proveedores de servicios por confirmar» (owner y contador confirman
  *    con un toque: cómo se paga y la cuenta; el manager ve la lista sin botones). Sus facturas (todas las líneas de
  *    servicio) quedan «Servicio · sin recepción», sin aviso. Las fotos viejas dicen «Con FE histórica» o «Anterior al corte».
  *  · Mig 212 (SPEC-212-nc-por-referencia §5): en cada factura «Tiene N nota(s) de crédito: … · Total a pagar …»; en cada
- *    nota «Corrige la factura …0001 de …»; «Notas por resolver» y «Saldos a favor» (InvNotasFe; deciden owner y contador)
- *    y el filtro «Notas por resolver».
+ *    nota «Corrige la factura …0001 de …»; «Notas por resolver» (InvNotasFe; deciden owner y contador) y el filtro
+ *    «Notas por resolver».
+ *  · «Saldos a favor» RETIRADOS de la pantalla (hallazgo 372 de Grok, G-026; decisión del dueño 6-dic): el saldo de la 216
+ *    (`saldo_a_favor` / `pagada_con_nc_posterior` de `fe_conciliacion`) cuenta mal —`approved_at` no lo escribe nadie y
+ *    el coalesce a -infinity hace «posterior al pago» a cualquier NC no descontada— y podía llevar a reclamarle al
+ *    proveedor un crédito ya usado. Se rehacen como cuenta corriente por proveedor (spec aparte). Ni se piden a la base:
+ *    owner y contador ven solo la línea «Los saldos a favor se están rehaciendo…»; el manager, nada. La base no cambia.
  *  · Mig 231 (SPEC-flujo-compras-stock C-5): «Emisores sin proveedor» (solo el dueño): vincular, crear el proveedor con
  *    los datos de la factura o «No es proveedor…». La cédula vive en el proveedor (una sola vez entre activos).
  *  · Mig 226 (cola #39): el toque sobre la «exacta» queda guardado como «exacta» (lo decide la base). «Pedido repetido»:
@@ -29,12 +34,12 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  cruzarGemelas, deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getGemelas, getSaldosAFavor, getVinculosEmisor,
+  cruzarGemelas, deshacerCruce, getAvisosLocales, getConciliacion, getConfigCompras, getGemelas, getVinculosEmisor,
   guardarConfigCompras, reclasificar,
-  resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type SaldoAFavor, type VinculoEmisor,
+  resolverCruce, setAvisosManager, vincularEmisor, type AvisosLocal, type ConfigCompras, type VinculoEmisor,
 } from '../../shared/api/feCruce'
 import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
-import { BotonDeshacer, NotasPorResolver, SaldosAFavor } from './InvNotasFe'
+import { BotonDeshacer, NotasPorResolver } from './InvNotasFe'
 import InvEmisoresSinProveedor from './InvEmisoresSinProveedor'
 import { getSuppliers } from '../../shared/api/cash'
 import {
@@ -83,28 +88,26 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   const [candidatos, setCandidatos] = useState<PagoCandidatos | null>(null)
   const [candError, setCandError] = useState<string | null>(null)
   const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([])
-  const [saldos, setSaldos] = useState<SaldoAFavor[]>([])   // 212
   const [gemelas, setGemelas] = useState<ParGemelas[]>([])   // 226
   const esOwner = rol === 'owner'
   // PASE-226 §9 (b): solo el owner con el interruptor prendido ve lo nuevo de pantalla (aunque alguien pase el prop)
   const nuevo226 = esOwner && verNuevo226
   const reclasifica = RECLASIFICAN.includes(rol)
-  const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor (ni los pide)
+  const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor; hallazgo 372: nadie los pide
 
   const leerTodo = useCallback(async () => {
-    const [c, s, l, k, v, a, sv, ct, pc, sf, gm] = await Promise.all([
+    const [c, s, l, k, v, a, sv, ct, pc, gm] = await Promise.all([
       getConciliacion(null, 120), getSuppliers().catch(() => [] as Supplier[]), getLocalesCorreo().catch(() => []),
       getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
       getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
-      // 212: si no se puede leer, el cruce se muestra igual (sin la tarjeta); el manager no los pide (ronda 2)
-      veSaldos ? getSaldosAFavor(null) : Promise.resolve({ ok: true as const, data: [] as SaldoAFavor[] }),
+      // hallazgo 372 (6-dic): «Saldos a favor» ya no se pide a la base (el saldo de la 216 cuenta mal; se rehace)
       // 226: si no se pueden leer, el cruce se muestra igual, sin «Cruzar las dos» (la base igual no deja elegirlas solas)
       // PASE-226 §9 (b): con el interruptor apagado ni se piden
       nuevo226 ? getGemelas(null).catch(() => ({ ok: false as const, error: '' }))
                : Promise.resolve({ ok: true as const, data: [] as ParGemelas[] }),
     ])
-    return { c, s, l, k, v, a, sv, ct, pc, sf, gm }
-  }, [veSaldos, nuevo226])
+    return { c, s, l, k, v, a, sv, ct, pc, gm }
+  }, [nuevo226])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
     setError(null); setConc(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
@@ -117,7 +120,6 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
     // ronda 3: si no se pueden leer los egresos parecidos se dice (no se calla)
     setCandError(r.pc.ok ? null : r.pc.error)
     if (r.ct.ok) setCuentas(r.ct.data)
-    setSaldos(r.sf.ok ? r.sf.data : [])
     setGemelas(r.gm.ok ? r.gm.data : [])
   }, [])
   const cargar = useCallback(() => { void leerTodo().then(aplicar) }, [leerTodo, aplicar])
@@ -224,13 +226,17 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           multilocal={locales.length > 1} ocupado={!!ocupado} correr={correr} />
       )}
 
-      {/* ── 212: notas por resolver y saldos a favor ── */}
+      {/* ── 212: notas por resolver. «Saldos a favor» retirados (hallazgo 372, dueño 6-dic): solo la línea ── */}
       <NotasPorResolver conc={conc} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
-      <SaldosAFavor saldos={saldos} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
+      {veSaldos && (
+        <p data-bloque="saldos-rehaciendo" style={{ fontSize: '0.8rem', color: 'var(--c-gris)', margin: '0 0 1rem' }}>
+          Los saldos a favor se están rehaciendo: por ahora no se muestran.
+        </p>
+      )}
 
       {/* ── Avisos ── */}
       {avisos.activos ? (
-        (avisos.feSinRecepcion.length + avisos.faltaFeVencida.length + avisos.ncPosterior.length) > 0 && (
+        (avisos.feSinRecepcion.length + avisos.faltaFeVencida.length) > 0 && (
           <div data-bloque="avisos" style={{ border: '1px solid var(--c-laca-borde)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
             <div className="vt-sl" style={{ marginTop: 0 }}>Avisos</div>
             {avisos.feSinRecepcion.map(c => (
@@ -238,9 +244,6 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
             ))}
             {avisos.faltaFeVencida.map(r => (
               <div key={`f${r.document_id}|${r.indice}`} style={ENVUELVE}>⚠ <strong>Falta la FE</strong>: {r.proveedor ?? 'Proveedor sin nombre'} · {monto(r.total, r.moneda)} · recibida {r.fecha} (día {r.dias} de {r.dias_limite}) — pedírsela al proveedor</div>
-            ))}
-            {avisos.ncPosterior.map(c => (
-              <div key={`n${c.id}`} style={ENVUELVE}>ⓘ <strong>Pagada con NC posterior</strong>: {nombreFe(c)} · se pagó y después llegó una nota de crédito (total ahora {monto(c.esperado, c.moneda)}) — para el contador</div>
             ))}
           </div>
         )

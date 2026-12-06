@@ -1,16 +1,17 @@
 /**
  * Mig 212 (SPEC-212-nc-por-referencia §5) — dentro de «🔗 Cruce de compras»: las notas de crédito y débito que piden una
- * decisión y los saldos a favor. La base decide sola casi todo (`_fe_notas`); acá solo lo dudoso:
+ * decisión. La base decide sola casi todo (`_fe_notas`); acá solo lo dudoso:
  *  · «Notas por resolver»: nota sin su factura, de otro emisor/moneda/local, con varias facturas, «¿qué corrige?» o que
  *    devuelve más de lo comprado. Owner y contador: «¿De qué factura es esta nota?» (facturas del mismo emisor y moneda),
  *    «No tenemos esa factura», «¿Qué corrige?» y «Deshacer». Nota obligatoria. El manager ve la lista: «Lo resuelve el
  *    dueño o el contador».
- *  · «Saldos a favor»: «Proveedor A te debe ₡… por la nota …0002 (factura ya pagada)» · «Ya lo descontaron».
+ *  · «Saldos a favor» (la tarjeta «te debe ₡…» · «Ya lo descontaron») se RETIRÓ (hallazgo 372 de Grok, dueño 6-dic): el
+ *    saldo de la 216 cuenta mal y se rehace como cuenta corriente por proveedor. Queda la línea en InvCruceFe.
  * Nada de esto paga, cobra ni cambia la Caja: el efecto en el cruce y en los costos se ve al «Actualizar».
  */
-import { decidirNota, deshacerNota, type EfectoAMano, type SaldoAFavor } from '../../shared/api/feCruce'
+import { decidirNota, deshacerNota, type EfectoAMano } from '../../shared/api/feCruce'
 import { monto, type ComprobanteCruce, type Conciliacion } from '../../shared/fe/cruce'
-import { DECIDEN_NOTAS, EFECTOS_A_MANO, VEN_SALDOS, facturasParaNota, notaPorResolver, textoNota } from '../../shared/fe/notas'
+import { DECIDEN_NOTAS, EFECTOS_A_MANO, facturasParaNota, notaPorResolver, textoNota } from '../../shared/fe/notas'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 type Correr = (clave: string, accion: () => Promise<{ ok: boolean; error?: string; mensaje?: string }>, listo: string) => Promise<void>
@@ -106,34 +107,4 @@ export function BotonDeshacer({ nota, ocupado, correr, setAviso }: { nota: Compr
     }, 'Listo: la nota volvió a lo automático.')
   }
   return <button className="tips-btn-ghost" disabled={ocupado} onClick={deshacer}>Deshacer</button>
-}
-
-export function SaldosAFavor({ saldos, rol, ocupado, correr, setAviso }: {
-  saldos: SaldoAFavor[]; rol: string; ocupado: boolean; correr: Correr; setAviso: (t: string) => void
-}) {
-  // ronda 2 (decisión del dueño): solo owner y contador ven los saldos a favor
-  if (!saldos.length || !VEN_SALDOS.includes(rol)) return null
-  const decide = DECIDEN_NOTAS.includes(rol)
-  const descontado = (s: SaldoAFavor) => {
-    if (!s.nota_id) return
-    const texto = pedirTexto(`¿${s.emisor_nombre ?? 'El proveedor'} ya descontó ${monto(s.saldo, s.moneda)}? Escribí cómo (obligatorio; p. ej. «lo rebajó en la factura siguiente»).`)
-    if (texto === null) return
-    if (!texto) { setAviso('Hace falta una nota de al menos 3 letras.'); return }
-    void correr(`saldo${s.factura_id}`, () => decidirNota(s.nota_id as string, 'efecto', { descontado: true, texto }), 'Listo: el saldo a favor queda como descontado.')
-  }
-  return (
-    <div data-bloque="saldos-a-favor" style={{ border: '1px solid var(--c-azul)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
-      <div className="vt-sl" style={{ marginTop: 0 }}>Saldos a favor</div>
-      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0 0 0.4rem' }}>
-        Facturas que ya se pagaron y después recibieron una nota de crédito. Es para cobrar o descontar: la app no cambia la Caja.
-      </p>
-      {saldos.map(s => (
-        <div key={s.factura_id} data-saldo={s.factura_id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', ...ENVUELVE }}>
-          <span>{s.emisor_nombre ?? 'El proveedor'} te debe <strong>{monto(s.saldo, s.moneda)}</strong>
-            {s.nota_clave_fin ? ` por la nota …${s.nota_clave_fin.slice(-4)}` : ''} (factura ya pagada)</span>
-          {decide && s.nota_id && <button className="tips-btn-ghost" disabled={ocupado} onClick={() => descontado(s)}>Ya lo descontaron</button>}
-        </div>
-      ))}
-    </div>
-  )
 }

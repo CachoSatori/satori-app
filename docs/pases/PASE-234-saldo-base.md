@@ -31,10 +31,11 @@ resta del proveedor y local (PR 2) · D-3 (a) ampliar lo hace una persona (PR 2)
   3. **Foto y pago:** el pago cubre solo esa factura (cruce, fotos con todos sus documentos, elegidas a mano y grupos,
      contadas desde los hechos sin filtrar por local) (`pago_compartido`) y ninguna foto de la factura está unida a otro
      pago (`foto_en_otro_pago`).
-  4. **Caja:** sin crédito aplicado al pago (`pago_con_credito`, D-4); ningún crédito de Caja del proveedor nacido desde
-     lo primero entre el pago y la emisión de la factura («cambiar pago», reloj adelantado) —con o sin origen, vivo,
-     aplicado o revertido— ni nacido de ese pago (`credito_caja_previo`; prod: 4 con origen); ningún ingreso de Caja con
-     ese proveedor y local desde el corte (`ingreso_proveedor`).
+  4. **Caja:** sin crédito aplicado al pago (`pago_con_credito`, D-4); ningún crédito de Caja del proveedor **creado desde
+     el corte** —con o sin origen, vivo, aplicado o revertido; no desde el pago: la FE puede emitirse después del pago,
+     «cambiar pago» deja un pago nuevo, el reloj del teléfono adelanta— ni nacido de ese pago (`credito_caja_previo`);
+     ningún ingreso de Caja con ese proveedor y local desde el corte (`ingreso_proveedor`); y el pago no supera en más
+     del 20 % lo esperado de la factura, factura − NC + ND (`pago_desproporcionado`: pago mal tecleado o de otra cosa).
   5. **Notas:** todas en la moneda de la factura (`nota_otra_moneda`), del mismo emisor (`nota_otro_emisor`) y decididas (`nota_por_decidir`); toda nota que
      nombra a la factura está unida a ella (`nota_sin_unir`); ninguna cubre otra factura (`nc_repartida`); ninguna nota
      del emisor y local sin unir en la ventana (`nota_sin_unir_emisor`); no superan la factura (`notas_superan_factura`);
@@ -60,43 +61,52 @@ todavía**: el control al aplicar, los créditos por factura y la bitácora son 
 |---|---|
 | Cabeza del PR | `<SHA del PR>` |
 | md5 vivos que exige la guarda (sin espacios) | `fe_conciliacion` `1d361f8a4ca16ba4135749c265276678` (216) · `fe_corte_historico` `bd52bfbba0ab3fdd72dbfe9be337ae98` (209) · `_fe_rol_compras` `88a1994ee678b4e3640426fb3e88260e` (207) · `_fe211_puede_local` `687c670838af5a67b5b77c014c4058fa` (211) |
-| md5 de las funciones nuevas (sin espacios) | `_fe_saldo_base` `2058a8cfb40b67c99edbd3728f5a5482` · `fe_saldos` `1f7f64fe221eda7cbb32ae4290dfcbcb` |
+| md5 de las funciones nuevas (sin espacios) | `_fe_saldo_base` `260e957b288a1d4a27c284c1d0b55ca4` · `fe_saldos` `1f7f64fe221eda7cbb32ae4290dfcbcb` |
 | Sagrados | `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44` |
 
 ## 3. Lecturas previas en PROD (ref `yiczgdti…`; SOLO SELECT)
 
-Corridas por el **agente constructor** con el conector, 2026-12-05 (tarde, -06:00), solo SELECT. Sin montos ni nombres acá.
+Corridas por el **agente constructor** con el conector, **2026-12-06** (madrugada, -06:00), solo SELECT. Sin montos ni
+nombres acá. (La primera lectura, del 5-dic con ledger 228, quedó en la bitácora de §10.)
 
 ```sql
--- 3.1 ledger y que la 234 no exista
-select max(version) from supabase_migrations.schema_migrations;                                   -- 228
+-- 3.1 ledger, que la 234 no exista, md5 de fe_conciliacion (los otros tres md5 de la guarda: igual que el 5-dic)
+select max(version) from supabase_migrations.schema_migrations;                                   -- 233
 select count(*) from pg_proc where proname in ('_fe_saldo_base', 'fe_saldos');                     -- 0
--- 3.2 md5 de los cuerpos que lee la 234 (tienen que ser los de la guarda)
-select p.oid::regprocedure, md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p join pg_namespace s on s.oid = p.pronamespace
- where s.nspname = 'public' and p.proname in ('fe_conciliacion', 'fe_corte_historico', '_fe_rol_compras', '_fe211_puede_local');
--- 3.3 columnas que lee (cash_movements.currency, credit_applications.reversed, …) y moneda de los pagos desde el corte
-select coalesce(currency::text, '(null)'), status, count(*) from public.cash_movements
- where movement_type = 'egreso_mercaderia' and created_at >= public.fe_corte_historico() group by 1, 2;
--- 3.4 facturas desde el corte con alguna nota que las nombra por clave: pago por la foto, estado, crédito (cuenta a mano)
---     (la consulta completa está en la bitácora de la sesión; devuelve solo banderas por factura, sin montos)
+select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.fe_conciliacion(text,integer)'::regprocedure;
+-- 3.2 lo que mira la condición 4 desde el corte
+select count(*) from public.supplier_credits where created_at >= public.fe_corte_historico();
+select count(*) from public.cash_movements where movement_type = 'ingreso' and supplier_id is not null and created_at >= public.fe_corte_historico();
+-- 3.3 la cuenta entera por motivo: scripts/sql/234_prod_lectura.sql (la misma lógica que _fe_saldo_base, como consulta)
 ```
 
-| Qué | Valor |
+| Qué | Valor (6-dic) |
 |---|---|
-| Ledger | **228** ✔ (la 234 entra después de la 229–233 que estén antes) |
+| Ledger | **233** ✔ (la 234 entra después) |
 | `_fe_saldo_base` / `fe_saldos` | no existen ✔ |
-| md5 vivos | los cuatro = la guarda ✔ (también `apply_supplier_credit` `f3117871…`, `_fe_notas` `327633cb…`: no se tocan) |
-| Pagos de mercadería desde el corte | todos en `CRC` (aprobados y pendientes); **ninguno en otra moneda ni sin moneda** |
-| Facturas con nota (por clave) desde el corte | **8**: 7 sin pago unido por la foto (→ `sin_pago`, base 0) y 1 con pago **pendiente** y un crédito de Caja aplicado (→ `pago_no_aprobado`, base 0, «a mano» porque el pago supera lo esperado) |
+| md5 `fe_conciliacion` | `1d361f8a…` = la guarda ✔ |
+| Créditos de Caja desde el corte / ingresos con proveedor desde el corte | **3** / **0** |
+| Facturas del cruce | **260** |
 
-**Cuenta a mano (lo que tiene que dar `fe_saldos(null)` el día del merge):** **ninguna factura con base > 0**; a lo sumo
-**una** fila «a mano» (la del pago pendiente con crédito). Si el pago se aprobó entre tanto, sigue «a mano» por
-`pago_con_credito` (D-4). Límite de la cuenta a mano: mira la foto por `clave_fe`; una foto unida por la regla 2 (sin
-clave) no la ve: si `fe_saldos` trae una factura más, se explica con su motivo antes de seguir.
+**Conteo por motivo (`234_prod_lectura.sql`, 6-dic):**
 
-## 4. Pruebas (local, Postgres 16, base con las migraciones de `main` + la 230; ROLLBACK)
+| Motivo | Facturas | Base > 0 | «A mano» en la lista |
+|---|---|---|---|
+| `sin_pago` | 182 | 0 | 0 |
+| medible (sin motivo) | 24 | **5** | — |
+| `pago_no_aprobado` | 20 | 0 | 6 |
+| `otro_proveedor` | 17 | 0 | 8 |
+| `cruce_sin_confirmar` | 12 | 0 | 2 |
+| `credito_caja_previo` | 4 | 0 | 3 |
+| `pago_con_credito` | 1 | 0 | 0 |
 
-`python3 scripts/sql/234_pruebas.py --psql "<base local>" --local` → **125/125**, ~60 s.
+**Lo que tiene que dar `fe_saldos(null)` el día del merge:** lo mismo que `234_prod_lectura.sql` corrida **ese mismo día**
+(los datos cambian: no se compara contra la tabla de arriba). Hoy serían **5** facturas con base > 0 y **19** «a mano».
+Que haya base > 0 no es un problema: es lo que la 234 tiene que mostrar.
+
+## 4. Pruebas (local, Postgres 16, base con las migraciones de `main` hasta la 233; ROLLBACK)
+
+`python3 scripts/sql/234_pruebas.py --psql "<base local>" --local` → **143/143**, ~60 s.
 
 - **Casos fijos, uno por fila de la tabla §6 del diseño** (y V01–V04, V07 del verificador de la 225): 01 NC+ND (0) ·
   02 el pago baja (3000 → 0) · 03 neto antes de la NC (0, no se lista) · 04 dif + NC + ND (500) · 05 USD: factura y pago
@@ -143,6 +153,13 @@ clave) no la ve: si `fe_saldos` trae una factura más, se explica con su motivo 
   crédito en el mismo instante (>=) · **50** egreso operativo · **51** foto que calza elegida en otro pago. Los
   proveedores s1/s2 de los casos tienen margen 20 % (para probar la cuenta con notas); V18 y W19 usan proveedores con
   el margen por defecto.
+- **Ronda 7 (R01–R18):** FE emitida después del pago con sobrepago ya en Caja, con y sin origen, minutos antes, reloj
+  adelantado (R01–R04: ahora **cualquier crédito de Caja del proveedor desde el corte** manda a mano; Z10 pasa a 0) ·
+  pago mal tecleado (R05) · vueltos como ingreso sin proveedor u otro local (R06, R07, informativos) · pagada dos veces
+  (R08) · foto + grupo al mismo pago (R09) · NC dentro y fuera del margen (R10, R12) · foto que no calza (R14) · regla 2
+  con FE posterior (R16, control: mide) · ND en otro local (R17) · pago futuro (R18) · **52** crédito exactamente en el
+  corte · **53** `pago_desproporcionado` (R05) · **54** el límite del 120 %. Emisores 41–44 del verificador → 21–24 (los
+  usa Y).
 - **Oráculo (O1):** 12 secuencias × 120 pasos (semilla **234**), 10 080 controles (base > 0 en 789, no medible en 8 566):
   después de CADA paso la base y si es medible de cada factura = la cuenta a mano en Python (sin SQL compartido), y un
   controles globales: **ninguna base supera el pagado neto**, **por nota** lo que suman las bases de las facturas que
@@ -155,13 +172,13 @@ clave) no la ve: si `fe_saldos` trae una factura más, se explica con su motivo 
 - **Guardas y vuelta atrás:** 90 dos veces se para · 91 `fe_conciliacion` con otro cuerpo se para · 92 la vuelta atrás deja
   el catálogo de `public` exacto (firma, md5 y permisos de cada función) · 93 los bloques se deshicieron.
 
-**Mutaciones** (`--mutar todas`): **92/92 como corresponde**: 84 muerden (una por condición de la lista blanca, incluidas las 5 nuevas de la ronda 6, las 17 del verificador de la ronda 6 —`sin_credito_previo` ya no es equivalente: cae por 42— y las de las rondas anteriores) y 8 son **equivalentes**, a propósito y con su porqué en `234_pruebas.py`: `sin_techo`, `ploc_null_pasa`, `pmoneda_null_pasa`, `repartida_sin_unida_varias`, `nmov_ignora`, `n_fact_mayor_1`, `z_anula_solo_estado` (una «anula» siempre deja la factura «anulada_nc»), `z_hf_sin_grupos` (los grupos ya los cuentan dc + gr). Tabla en el PR. Las de «tope», «tope por proveedor», «llave»,
+**Mutaciones** (`--mutar todas`): **95/95 como corresponde**: 87 muerden (una por condición de la lista blanca —ronda 7: `credito_desde_least` → R01–R04 y Z10, `z_cred_estricto` → 52, `sin_desproporcionado` → 53, 54, O1, `desproporcion_estricta` → 54—, las de los verificadores y las de las rondas anteriores) y 8 son **equivalentes**, a propósito y con su porqué en `234_pruebas.py`: `sin_techo`, `ploc_null_pasa` y `pmoneda_null_pasa` (columnas NOT NULL en prod; y una FE sin local nunca queda «ok»: siempre es «receptor distinto», Y13), `repartida_sin_unida_varias`, `nmov_ignora`, `n_fact_mayor_1`, `z_anula_solo_estado`, `z_hf_sin_grupos`. Tabla en el PR. Las de «tope», «tope por proveedor», «llave»,
 «FOR SHARE», «calcular antes del candado» y «des-revertir» son del PR 2 (no hay nada que aplicar en el PR 1).
 
 **I5:** `supabase/i5_cash_movements.test.ts` (gate) — ninguna migración ≥ 225 escribe `cash_movements`; la 234 tampoco.
 
 **P2** (×3 de prod: 723 FE desde el corte con foto y pago, 27 notas, + 3 600 históricas de relleno), local ×3:
-`_fe_saldo_base` 132 / 135 / 132 ms y `fe_saldos` 129 / 134 / 133 ms contra `fe_conciliacion` sola 96 / 92 / 92 ms (×1,34–1,47; meta ≤ ×1,5: **cerca del límite**, con ruido de la máquina). (La primera versión de la lista blanca daba ~800 ms: las fotos por factura y los créditos e ingresos por proveedor pasaron a agregados; la fecha de emisión sale del JSON del cruce, sin otro join.)
+`_fe_saldo_base` 122 / 132 / 127 ms y `fe_saldos` 120 / 131 / 132 ms contra `fe_conciliacion` sola 91 / 90 / 89 ms (×1,33–1,48; meta ≤ ×1,5: **cerca del límite**, con ruido de la máquina). (La primera versión de la lista blanca daba ~800 ms: las fotos por factura y los créditos e ingresos por proveedor pasaron a agregados; la fecha de emisión sale del JSON del cruce, sin otro join.)
 Meta < 1 s y ≤ ×1,5 de `fe_conciliacion` sola ✔. En staging: §8 (sembrar · medir · limpiar).
 
 ## 5. Humo antes y después (prod, solo lectura; la MISMA consulta)
@@ -175,12 +192,14 @@ select (select max(version) from supabase_migrations.schema_migrations) as ledge
        (select md5(string_agg(c::text, '|' order by c.id)) from public.supplier_credits c) as huella_creditos;
 ```
 Esperado después = antes salvo `ledger` y `funciones_234` (0 → 2). Después, con un owner en la app (o el dueño por SQL
-con su JWT, solo lectura): `fe_saldos(null)` = la cuenta a mano de §3.
+con su JWT, solo lectura): `fe_saldos(null)` = `scripts/sql/234_prod_lectura.sql` corrida en el mismo momento.
 
 ## 6. Criterios de parada
 - Un md5 de §3.2 no coincide: se para (la guarda también lo haría) y se rehace el paquete.
 - Branching falla: no se repara a mano; se avisa.
-- `fe_saldos(null)` trae una factura con base > 0 que la cuenta a mano no explica: se para antes del PR 2.
+- `fe_saldos(null)` no coincide con `234_prod_lectura.sql` corrida en el mismo momento (mismas facturas con base > 0, misma
+  base y mismos «a mano»): se para antes del PR 2 y se busca la diferencia. (Antes decía «se para si hay base > 0»: con 5
+  medibles en prod hoy, eso frenaba el pase sin motivo; se corrigió en la ronda 7.)
 
 ## 7. Vuelta atrás
 `scripts/sql/234_rollback.sql` (saca las dos funciones; caso 92: el catálogo queda exacto). Se para si otra función
@@ -199,9 +218,9 @@ ERROR a propósito con el resultado en JSON (nunca llega a commit). De a UNA lla
 1. Casos fijos, del verificador y permisos (1 bloque):  python3 scripts/sql/234_pruebas.py --bloque-staging --parte casos
    → ERROR «234-RESULTADO {"ok": 69, "total": 69, "fallan": []…}»
    Ronda 5, lista blanca (1 bloque):  python3 scripts/sql/234_pruebas.py --bloque-staging --parte casos5
-   → ERROR «234-RESULTADO {"ok": 51, "total": 51, "fallan": []…}»   (rondas 5 y 6: Y, Z y 34–51)
-   Guardas (2 bloques):  python3 scripts/sql/234_pruebas.py --bloque-staging --parte guardas   → «"ok": 3, "total": 3»
-                         python3 scripts/sql/234_pruebas.py --bloque-staging --parte guardas2  → «"ok": 2, "total": 2»
+   → ERROR «234-RESULTADO {"ok": 69, "total": 69, "fallan": []…}»   (rondas 5–7: Y, Z, R y 34–54)
+   Guardas (3 bloques):  … --parte guardas → 90 y 93 · … --parte guardas2 → 92 y 93 · … --parte guardas3 → 91 y 93
+                         (cada uno «"ok": 2, "total": 2»)
 2. Oráculo (3 bloques, 2 secuencias × 100 pasos cada uno):
    python3 scripts/sql/234_pruebas.py --bloque-staging --parte oraculo --semilla 234
    … --semilla 236 · … --semilla 238      → cada uno «"ok": 1, "total": 1», con la cobertura en «oraculo»
@@ -235,3 +254,4 @@ Entrega: las salidas, hora CR y SHA.
 | 2026-12-05 | Agente constructor | Ronda 4 (verificador nuevo, cambios): H1 facturas por pago desde los hechos (sin filtro de local; V13 cada 10 pasos en el oráculo) · H2 `nd_sin_unir` · H3 `credito_caja_previo` · H4 `nota_otra_moneda` · H5 `nc_cuenta_excede` ya no es equivalente (31); W01–W19, 31–33; oráculo con fotos compartidas, ND sin unir, créditos previos y monedas mezcladas; batería 73/73, mutaciones 62/62 (56 + 6 equivalentes), P2 ×3 ✔ |
 | 2026-12-06 | Agente constructor | Ronda 5: cambio de enfoque a LISTA BLANCA (D-4): base > 0 solo en un caso limpio (pago de mercadería único, foto de una sola factura y en ese pago, sin créditos de Caja del proveedor desde el pago ni ingresos, notas todas unidas, en la moneda, sin anular ni repartir, sin notas sueltas del emisor). Caso 17 pasa a «nc_anula» (decisión del dueño resuelta del lado seguro). Y01–Y13, casos 34–41; oráculo con tipo de pago e ingresos; batería 94/94, mutaciones 75/75 (68 + 7 equivalentes), P2 ×3 ✔ |
 | 2026-12-06 | Agente constructor | Ronda 6 (cambios): créditos desde least(pago, emisión), solo «conciliada», `nota_otro_emisor`, `total_nulo`, `fecha_dudosa`; Z01–Z21 y casos 42–51; oráculo con fechas cruzadas, totales nulos y notas de otro emisor; batería 125/125, mutaciones 92/92 (84 + 8 equivalentes), P2 ×3 ✔ (×1,34–1,47) |
+| 2026-12-06 | Agente constructor | Ronda 7 (cambios): créditos de Caja del proveedor desde el corte; `pago_desproporcionado` (>20 %); R01–R18 y casos 52–54; §3 con prod del 6-dic (ledger 233; 5 con base > 0, 19 a mano) y `scripts/sql/234_prod_lectura.sql`; criterio de parada corregido (comparar con la lectura del mismo día); main traído con merge; batería 143/143, mutaciones 95/95 (87 + 8), P2 ×3 ✔ |

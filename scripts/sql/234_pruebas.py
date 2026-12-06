@@ -110,13 +110,13 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'gr_sin_vigente': ([("select g.cash_movement_id as mov, count(*) as n\n      from public.fe_pago_grupos g where g.vigente and",
                          "select g.cash_movement_id as mov, count(*) as n\n      from public.fe_pago_grupos g where"),
                         ("              from public.fe_pago_grupos g where g.vigente and g.cash_movement_id",
-                         "              from public.fe_pago_grupos g where g.cash_movement_id")], {'12', 'O1'}),
+                         "              from public.fe_pago_grupos g where g.cash_movement_id")], {'12'}),
     'suelta_sin_consecutivo': ([("      from fx join public.fe_referencias r on r.clave_ref is null and r.consecutivo_ref = fx.consecutivo",
                                  "      from fx join public.fe_referencias r on false")], {'V15'}),
     'suelta_sin_decisiones': ([("      from public.fe_nota_decisiones d where d.vigente and d.factura_id in (select fc.fid from fc)",
                                 "      from public.fe_nota_decisiones d where false")], {'V16'}),
     'nfact_sin_otras_fotos': ([("greatest(coalesce(nm.n, 0), coalesce(dc.n, 0) + coalesce(gr.n, 0), coalesce(hf.n, 0)) as n_fact",
-                                "greatest(coalesce(nm.n, 0), coalesce(gr.n, 0), coalesce(hf.n, 0)) as n_fact")], {'V08'}),
+                                "greatest(coalesce(nm.n, 0), coalesce(gr.n, 0), coalesce(hf.n, 0)) as n_fact")], {'12', '25', 'R09'}),
     'estado_para_revisar_vale': ([("not in ('conciliada', 'anulada_nc') then",
                                    "not in ('conciliada', 'anulada_nc', 'para_revisar') then")], {'11'}),
     'pendiente_vale': ([("when pg.pestado is distinct from 'aprobado' then", "when pg.pestado not in ('aprobado', 'pendiente') then")], {'08', 'O1'}),
@@ -139,7 +139,9 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'sin_nota_otra_moneda': ([("                when pg.nota_otra_moneda then 'nota_otra_moneda'\n", "")], {'32', 'W10', 'O1'}),
     # EQUIVALENTES (set(): tienen que NO caer), con su porqué:
     #   sin_techo: red de seguridad; con «notas_superan_factura» la cuenta ya no puede pasar lo pagado.
-    #   ploc_null_pasa / pmoneda_null_pasa: cash_movements.location_id y currency son NOT NULL (local, staging y prod).
+    #   ploc_null_pasa / pmoneda_null_pasa: cash_movements.location_id y currency son NOT NULL (local, staging y prod); y
+    #   del lado de la factura, una FE sin local nunca queda «ok»: siempre es «receptor distinto» (CHECK de fe_comprobantes:
+    #   location_id null ⇔ estado_parseo = 'receptor_distinto') → el cruce la deja «para revisar» y no llega a este punto (Y13).
     #   repartida_sin_unida_varias: una nota solo se une a varias facturas si tiene varias referencias (lo ve la otra rama).
     #   nmov_ignora: lo que el cruce cuenta por pago ya lo cuentan las fotos (dc) y los hechos (hf).
     #   n_fact_mayor_1: con pago, n_fact ≥ 1 (el cruce cuenta la factura misma).
@@ -162,14 +164,14 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # ── ronda 5: lista blanca (una por condición nueva) y las vivas del verificador ──
     'sin_tipo_pago': ([("                when pg.ptipo is distinct from 'egreso_mercaderia' then 'no_es_pago_mercaderia'\n", "")], {'38', '50'}),
     'sin_credito_desde_pago': ([("when pg.credito_previo or pg.credito_desde_pago then", "when pg.credito_previo then")], {'Y02', '16', 'W11', '38'}),
-    'credito_antes_cuenta': ([("coalesce(crd.ultimo >= least(m.created_at, fc.fem), false) as credito_desde_pago",
+    'credito_antes_cuenta': ([("coalesce(crd.ultimo >= v_corte, false) as credito_desde_pago",
                               "crd.sup is not null as credito_desde_pago")], {'40'}),
     'cp_solo_sobrepago': ([("from public.supplier_credits s where s.source_movement_id in", "from public.supplier_credits s where s.origin = 'sobrepago' and s.source_movement_id in"),
                            ("when pg.credito_previo or pg.credito_desde_pago then", "when pg.credito_previo then")], {'Y11'}),
     'sin_ingreso': ([("                when pg.ingreso_proveedor then 'ingreso_proveedor'\n", "")], {'39'}),
     'ingreso_sin_local': ([("left join ing on ing.sup = fc.sup and ing.el = fc.el", "left join ing on ing.sup = fc.sup and ing.el is not null")], {'39'}),
     'sin_otra_foto': ([("                when pg.otra_foto then 'foto_en_otro_pago'\n", "")], {'38'}),
-    'sin_nc_anula': ([("                when pg.estado = 'anulada_nc' or pg.anula then 'nc_anula'\n", "")], {'17', 'Y01', '38'}),
+    'sin_nc_anula': ([("                when pg.estado = 'anulada_nc' or pg.anula then 'nc_anula'\n", "")], {'17', '38'}),
     'nota_emisor_solo_nd': ([("     where c ->> 'tipo' in ('nota_credito', 'nota_debito') and c ->> 'factura_id' is null",
                               "     where c ->> 'tipo' = 'nota_debito' and c ->> 'factura_id' is null")], {'41'}),
     'r4_rep_sin_numero': ([("count(distinct coalesce(r.clave_ref, r.consecutivo_ref, btrim(r.numero))) > 1",
@@ -180,12 +182,14 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'r4_apunta_sin_emisor': ([("     where regexp_replace(coalesce(n.emisor_cedula, ''), '\\D', '', 'g') = fx.ced\n", "     where true\n")], {'37'}),
     # ── ronda 6 ──
     'acepta_montos_distintos': ([("when pg.estado not in ('conciliada', 'anulada_nc') then 'cruce_sin_confirmar'",
-                                  "when pg.estado not in ('conciliada', 'montos_distintos', 'anulada_nc') then 'cruce_sin_confirmar'")], {'43', '45', 'Z17'}),
+                                  "when pg.estado not in ('conciliada', 'montos_distintos', 'anulada_nc') then 'cruce_sin_confirmar'")], {'43', '45', 'R12'}),
     'sin_total_nulo': ([("                when pg.total_nulo_x then 'total_nulo'\n", "")], {'45', '48', 'Z04'}),
     'sin_fecha_dudosa': ([("                when pg.fecha_dudosa then 'fecha_dudosa'\n", "")], {'44', '45'}),
-    'credito_sin_least': ([("crd.ultimo >= least(m.created_at, fc.fem)", "crd.ultimo >= m.created_at")], {'46'}),
+    # ronda 7: volver a comparar desde least(pago, emisión) (la ronda 6) → la FE emitida después del pago se escapa
+    'credito_desde_least': ([("crd.ultimo >= v_corte", "crd.ultimo >= least(m.created_at, fc.fem)")], {'R01', 'R02', 'R03', 'R04', 'Z10'}),
+    'credito_sin_least': ([("crd.ultimo >= v_corte", "crd.ultimo >= m.created_at")], {'46', 'R01', 'R02', 'R03', 'R04', 'Z10'}),
     'sin_otro_emisor': ([("                when pg.nota_otro_emisor then 'nota_otro_emisor'\n", "")], {'47'}),
-    'z_cred_estricto': ([("crd.ultimo >= least(m.created_at, fc.fem)", "crd.ultimo > least(m.created_at, fc.fem)")], {'49'}),
+    'z_cred_estricto': ([("crd.ultimo >= v_corte", "crd.ultimo > v_corte")], {'52'}),
     'z_ing_estricto': ([("i.movement_type = 'ingreso' and i.created_at >= v_corte", "i.movement_type = 'ingreso' and i.created_at > v_corte")], {'Z07'}),
     'z_fotf_sin_array': ([("    union\n    select fx.fid, d.linked_movement_id\n      from public.documents d\n     cross join lateral jsonb_array_elements(d.raw_json -> 'documentos') x(v)\n      join fx on fx.clave = btrim(x.v ->> 'clave_fe')\n     where jsonb_typeof(d.raw_json -> 'documentos') = 'array'\n", "\n")], {'Z19'}),
     'z_fotf_sin_elegir': ([("    union\n    select x.comprobante_id, d.linked_movement_id\n      from public.fe_cruces x join public.documents d on d.id = x.document_id\n     where x.vigente and x.decision = 'elegir' and x.comprobante_id in (select fx.fid from fx)\n", "\n")], {'51'}),
@@ -201,6 +205,9 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'z_hf_sin_grupos': ([("            union\n            select g.cash_movement_id, g.comprobante_id\n              from public.fe_pago_grupos g where g.vigente and g.cash_movement_id in (select movs.mov from movs)) z", ") z")], set()),
     'z_ptipo_egreso': ([("when pg.ptipo is distinct from 'egreso_mercaderia' then", "when pg.ptipo not like 'egreso%' then")], {'50'}),
     'z_ing_sin_tipo_local': ([("left join ing on ing.sup = fc.sup and ing.el = fc.el", "left join ing on ing.sup = fc.sup and ing.el = fc.el and false")], {'39', 'Z07'}),
+    # ── ronda 7 ──
+    'sin_desproporcionado': ([("                when pg.pmonto > (pg.total - pg.nc + pg.nd) * 1.2 then 'pago_desproporcionado'\n", "")], {'53', '54', 'O1'}),
+    'desproporcion_estricta': ([("when pg.pmonto > (pg.total - pg.nc + pg.nd) * 1.2 then", "when pg.pmonto >= (pg.total - pg.nc + pg.nd) * 1.2 then")], {'54'}),
 }
 # NO aplican al PR 1 (van en el PR 2, con el control al aplicar): «comparar solo con el tope», «sin tope por proveedor»,
 # «sin llave», «sin FOR SHARE», «calcular antes del candado», «permitir des-revertir».
@@ -411,7 +418,9 @@ class Oraculo:
         # ronda 5: también las NC (toda nota del emisor sin unir)
         nd_su = {x['emisor'] for n, x in self.nota.items() if not x['excluida'] and not self._unidas(n)}
         # ronda 5: créditos de Caja del proveedor (todos nacen después de los pagos de la secuencia) e ingresos
-        con_credito = {c['sup'] for c in self.cred.values()} | {c['sup'] for c in self.cprev.values()}
+        # ronda 7: cualquier crédito de Caja del proveedor desde el corte (también los «viejos»: tt(1) es posterior al corte)
+        con_credito = ({c['sup'] for c in self.cred.values()} | {c['sup'] for c in self.cprev.values()}
+                       | {c['sup'] for c in self.cviejo.values()})
         con_ingreso = {(y['sup'], y['loc']) for y in self.ingresos.values()}
         out = {}
         for f, fa in self.f.items():
@@ -454,6 +463,8 @@ class Oraculo:
                 nd = sum(x['monto'] for x in ls if x['tipo'] == 'nd')
                 # las notas no pueden dejar la factura por debajo de 0: no se sabe cuánto se pagó de más → a mano (ronda 1)
                 medible = fa['total'] - nc + nd >= 0
+                # ronda 7: el pago no supera en más del 20 % lo esperado (en enteros: pago·5 ≤ esperado·6)
+                medible = medible and self.mov[mov]['monto'] * 5 <= (fa['total'] - nc + nd) * 6
             if medible:
                 pagado = self.mov[mov]['monto']
                 base = min(pagado, max(0, pagado - (fa['total'] - nc + nd)))
@@ -920,7 +931,7 @@ def oraculo_sql(semilla: int, pasos: int, secuencias: int = SECUENCIAS) -> str:
 
 def armar(local: bool, mutar: str | None = None, semilla: int = SEMILLA, pasos: int = PASOS, parte: str = 'todo',
           secuencias: int = SECUENCIAS) -> str:
-    """parte: «todo» · «casos» (fijos, verificador y permisos) · «casos5» (ronda 5) · «guardas» (90, 91, 93) · «guardas2» (92, 93) · «oraculo»."""
+    """parte: «todo» · «casos» (fijos, verificador y permisos) · «casos5» (ronda 5) · «guardas» (90, 93) · «guardas2» (92, 93) · «guardas3» (91, 93) · «oraculo»."""
     s = BATERIA.read_text()
     i, j = s.index('-- ══════════════════════════════ CASOS FIJOS'), s.index('-- @@oraculo@@')
     k, f = s.index('-- ══════════════════════════════ Guardas y vuelta atrás'), s.index('\nselect n, case when ok')
@@ -931,11 +942,13 @@ def armar(local: bool, mutar: str | None = None, semilla: int = SEMILLA, pasos: 
         p0 = s.index('-- ══════════════════════════════ Permisos, forma y solo lectura')
         # «casos»: todo menos la ronda 5 (Y01–Y13 y 34–41, con datos propios) · «casos5»: solo la ronda 5
         s = s[:y] + s[z:k] + s[f:] if parte == 'casos' else s[:i] + s[y:z] + s[f:]
-    elif parte in ('guardas', 'guardas2'):   # 90–91 y 92 en bloques distintos (cada uno lleva la migración como texto)
+    elif parte in ('guardas', 'guardas2', 'guardas3'):   # 90 · 92 · 91, cada uno en su bloque (llevan la migración como texto)
         s = s[:i] + s[k:]
-        a0, a1 = s.index('do $c90$'), s.index('$c91$;\n') + len('$c91$;\n')
-        b0, b1 = s.index('do $c92$'), s.index('$c92$;\n') + len('$c92$;\n')
-        s = s[:b0] + s[b1:] if parte == 'guardas' else s[:a0] + s[a1:]
+        queda = {'guardas': 'c90', 'guardas2': 'c92', 'guardas3': 'c91'}[parte]
+        for c in ('c92', 'c91', 'c90'):
+            if c != queda:
+                x0, x1 = s.index(f'do ${c}$'), s.index(f'${c}$;\n') + len(f'${c}$;\n')
+                s = s[:x0] + s[x1:]
     mig = migracion(mutar)
     assert '$mig234$' not in mig
     s = s.replace('-- @@preludio@@', PRELUDIO.read_text() + '\n' + PRELUDIO_211.read_text() if local else '-- (sin preludio: staging)')

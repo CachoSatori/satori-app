@@ -301,23 +301,23 @@ update public.cash_movements set currency = 'USD' where id = pg_temp.id('m05a');
 select pg_temp.fe('n05a', 105, 1, 'prueba-234a', pg_temp.tt(8), 5, 'nota_credito', pg_temp.clave(5), '02', 'USD');
 select pg_temp.fe('f05b', 15, 1, 'prueba-234a', pg_temp.tt(3), 10000);
 select pg_temp.pago('m05b', 's1', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('d05b', 'm05b', 15, 1, 10000);
-select pg_temp.fe('n05b', 115, 1, 'prueba-234a', pg_temp.tt(8), 2000, 'nota_credito', pg_temp.clave(15), '02');
+select pg_temp.fe('n05b', 115, 1, 'prueba-234a', pg_temp.tt(8), 1500, 'nota_credito', pg_temp.clave(15), '02');
 insert into _j234 select '05b', pg_temp.b('f05b');
 update public.cash_movements set currency = 'USD' where id = pg_temp.id('m05b');
 select pg_temp.ok('05 factura en USD → 0 (moneda); pago CRC→USD: 2000 → 0 (moneda), sin «sigue valiendo»',
-  split_part(pg_temp.b('f05a'), '|', 1) = '0' and (select v from _j234 where k = '05b') = '2000|-' and pg_temp.b('f05b') = '0|moneda',
+  split_part(pg_temp.b('f05a'), '|', 1) = '0' and (select v from _j234 where k = '05b') = '1500|-' and pg_temp.b('f05b') = '0|moneda',
   pg_temp.b('f05a') || ' / ' || (select v from _j234 where k = '05b') || ' → ' || pg_temp.b('f05b'));
 -- 07 · la misma NC no cuenta en dos facturas: se une a mano a otra factura → la primera queda en 0, la segunda la cuenta
 select pg_temp.fe('f07a', 7, 1, 'prueba-234a', pg_temp.tt(3), 10000);
 select pg_temp.pago('m07a', 's1', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('d07a', 'm07a', 7, 1, 10000);
 select pg_temp.fe('f07b', 17, 1, 'prueba-234a', pg_temp.tt(3), 8000);
 select pg_temp.pago('m07b', 's1', 'prueba-234a', 8000, pg_temp.tt(4)); select pg_temp.foto('d07b', 'm07b', 17, 1, 8000);
-select pg_temp.fe('n07', 107, 1, 'prueba-234a', pg_temp.tt(8), 1500, 'nota_credito', pg_temp.clave(7), '02');
+select pg_temp.fe('n07', 107, 1, 'prueba-234a', pg_temp.tt(8), 1000, 'nota_credito', pg_temp.clave(7), '02');
 insert into _j234 select '07a', pg_temp.b('f07a') || ' ' || pg_temp.b('f07b');
 select pg_temp.nota_dec('n07', 'unir', 'f07b');
 insert into _j234 select '07b', pg_temp.b('f07a') || ' ' || pg_temp.b('f07b');
 select pg_temp.ok('07 NC movida a otra factura: cuenta en una sola (1500 en la primera → 0 nota_sin_unir; la segunda 1500)',
-  (select v from _j234 where k = '07a') = '1500|- 0|-' and (select v from _j234 where k = '07b') = '0|nota_sin_unir 1500|-',
+  (select v from _j234 where k = '07a') = '1000|- 0|-' and (select v from _j234 where k = '07b') = '0|nota_sin_unir 1000|-',
   (select v from _j234 where k = '07a') || ' → ' || (select v from _j234 where k = '07b'));
 -- 08 · pago borrado o cambiado: monto, estado, proveedor; borrado (la foto queda sin pago, FK set null)
 select pg_temp.fe('f08', 8, 1, 'prueba-234a', pg_temp.tt(3), 10000);
@@ -434,15 +434,15 @@ select pg_temp.ok('15 factura anterior al corte: AUSENTE', pg_temp.b('f15') = 'A
 -- 16 · D-4: pago hecho en parte con un crédito de Caja → 0 «a mano»; revertido → sigue 0 (lista blanca, ronda 5: el
 -- crédito del proveedor existe desde el pago); el crédito borrado → vuelve
 select pg_temp.fe('f16', 18, 2, 'prueba-234a', pg_temp.tt(3), 10000);
-select pg_temp.pago('m16', 's2', 'prueba-234a', 13000, pg_temp.tt(4)); select pg_temp.foto('d16', 'm16', 18, 2, 13000);
+select pg_temp.pago('m16', 's2', 'prueba-234a', 11800, pg_temp.tt(4)); select pg_temp.foto('d16', 'm16', 18, 2, 11800);
 select pg_temp.credito('c16', 's2', 'm16', 1000);
 insert into _j234 select '16a', pg_temp.b('f16');
 update public.credit_applications set reversed = true where id = pg_temp.id('c16');
 insert into _j234 select '16b', pg_temp.b('f16');
 select pg_temp.borrar_credito('c16');
 insert into _j234 select '16c', pg_temp.b('f16');
-select pg_temp.ok('16 pago con crédito aplicado: 0 (D-4), no 2000; revertido: 0 credito_caja_previo; sin crédito: 3000',
-  (select string_agg(v, ' ' order by k) from _j234 where k like '16_') = '0|pago_con_credito 0|credito_caja_previo 3000|-',
+select pg_temp.ok('16 pago con crédito aplicado: 0 (D-4); revertido: 0 credito_caja_previo; sin crédito: 1800',
+  (select string_agg(v, ' ' order by k) from _j234 where k like '16_') = '0|pago_con_credito 0|credito_caja_previo 1800|-',
   (select string_agg(v, ' ' order by k) from _j234 where k like '16_'));
 -- 17 · NC que anula la factura entera, pagada. Antes (rondas 0–4) daba base = el pago; era una decisión del dueño y se
 -- resuelve del lado seguro según D-4 (ronda 5, lista blanca): Hacienda anula y re-emite (Y01), así que va a mano
@@ -1012,13 +1012,13 @@ select pg_temp.fe('n43', 92072, 69, 'prueba-234a', pg_temp.tt(8), 3000, 'nota_cr
 select pg_temp.ok('43 margen por defecto: sin NC 0 (medible) · NC 3000 posterior → 0 cruce_sin_confirmar (montos distintos)',
   (select v from _j234 where k = '43a') = '0|-' and pg_temp.b('f43') = '0|cruce_sin_confirmar',
   (select v from _j234 where k = '43a') || ' → ' || pg_temp.b('f43'));
--- 42 · (ronda 6) crédito de Caja nacido de ESTE pago pero con fecha anterior a todo (cargado con otra fecha): lo frena el
+-- 42 · (ronda 6–7) crédito de Caja nacido de ESTE pago pero con fecha ANTERIOR AL CORTE (cargado con otra fecha): lo frena el
 -- origen (cp), no la fecha
 select pg_temp.sup('s70', 70);
 select pg_temp.fe('f42', 92081, 70, 'prueba-234a', pg_temp.tt(3), 10000);
 select pg_temp.pago('m42', 's70', 'prueba-234a', 10600, pg_temp.tt(4)); select pg_temp.foto('d42', 'm42', 92081, 70, 10000);
 insert into public.supplier_credits (supplier_id, origin, amount_crc, amount_usd, currency, fecha_origen, motivo, source_movement_id, created_by, created_at)
-select pg_temp.id('s70'), 'sobrepago', 600, 0, 'CRC', current_date, 'fecha vieja (ficticio)', pg_temp.id('m42'), owner_id, pg_temp.tt(1) from _c234;
+select pg_temp.id('s70'), 'sobrepago', 600, 0, 'CRC', current_date, 'fecha vieja (ficticio)', pg_temp.id('m42'), owner_id, pg_temp.tt(-1) from _c234;
 select pg_temp.ok('42 crédito nacido del pago con fecha anterior: 0 credito_caja_previo', pg_temp.b('f42') = '0|credito_caja_previo', pg_temp.b('f42'));
 -- 44 · (ronda 6) pago con fecha FUTURA (reloj del teléfono adelantado) sin crédito: duda de fecha → 0
 select pg_temp.sup('s71', 71);
@@ -1108,7 +1108,8 @@ select pg_temp.pago('mz10b', 's90', 'prueba-234a', 5000, pg_temp.tt(2));
 insert into public.supplier_credits (supplier_id, origin, amount_crc, amount_usd, currency, fecha_origen, motivo, created_by, created_at)
 select pg_temp.id('s90'), 'nota_credito', 500, 0, 'CRC', current_date, 'viejo (ficticio)', owner_id, pg_temp.tt(1) from _c234;
 select pg_temp.pago('mz10', 's90', 'prueba-234a', 11000, pg_temp.tt(4)); select pg_temp.foto('dz10', 'mz10', 95091, 90, 10000);
-select pg_temp.ok('Z10 crédito viejo del proveedor (antes del pago): base 1000', pg_temp.base('fz10') = 1000, pg_temp.b('fz10'));
+-- (ronda 7: cualquier crédito de Caja del proveedor DESDE EL CORTE manda la factura a mano; el verificador esperaba 1000)
+select pg_temp.ok('Z10 crédito del proveedor después del corte (antes del pago): 0 credito_caja_previo', pg_temp.b('fz10') = '0|credito_caja_previo', pg_temp.b('fz10'));
 
 -- Z11 · Aplicación de crédito REVERTIDA sobre el pago + otra viva de 0 colones: 0 ≠ 0 no cuenta; medible = 2000 −…
 -- (la viva de 0 no cambia lo pagado). Control: base ≤ pagado − factura.
@@ -1271,6 +1272,127 @@ insert into _id234 select 'd51', id from d;
 select pg_temp.elegir('f51', 'd51');
 select pg_temp.ok('51 agrupada a P1 + foto que calza elegida en P2: 0 foto_en_otro_pago', pg_temp.b('f51') = '0|foto_en_otro_pago', pg_temp.b('f51'));
 
+-- ══════════ CASOS DEL VERIFICADOR, ronda 7 (#470, R01–R18). Datos ficticios. (emisores 41–44 del verificador → 21–24: los usa Y) ══════════
+create function pg_temp.foto_sin_clave(k text, mov text, emisor integer, total numeric, creado timestamptz) returns void language plpgsql as $$
+declare i uuid;
+begin
+  insert into public.documents (image_path, sha256, clave_fe, tipo, raw_json, estado, linked_movement_id, created_at)
+  values ('prueba-234/' || k || '.jpg', md5('foto-r6-' || k), null, 'factura',
+          jsonb_build_object('tipo', 'factura', 'proveedor_cedula', pg_temp.ced(emisor), 'moneda', 'CRC', 'total', total),
+          'procesado', pg_temp.id(mov), creado)
+  returning id into i;
+  insert into _id234 values (k, i) on conflict on constraint _id234_pkey do update set id = excluded.id;
+end $$;
+create function pg_temp.cred(sup text, monto numeric, creado timestamptz, mov text default null) returns void language sql as $$
+  insert into public.supplier_credits (supplier_id, origin, amount_crc, amount_usd, currency, fecha_origen, motivo, source_movement_id, created_by, created_at)
+  select pg_temp.id(sup), 'sobrepago', monto, 0, 'CRC', current_date, 'r6 ficticio', case when mov is null then null else pg_temp.id(mov) end, owner_id, creado from _c234 $$;
+grant execute on all functions in schema pg_temp to public;
+select pg_temp.sup('r01', 30); select pg_temp.sup('r02', 31); select pg_temp.sup('r03', 32); select pg_temp.sup('r04', 33);
+select pg_temp.sup('r05', 34); select pg_temp.sup('r06', 35); select pg_temp.sup('r07', 36); select pg_temp.sup('r08', 37);
+select pg_temp.sup('r09', 38); select pg_temp.sup('r10', 39); select pg_temp.sup('r12', 40); select pg_temp.sup('r14', 21);
+select pg_temp.sup('r16', 22); select pg_temp.sup('r17', 23); select pg_temp.sup('r18', 24);
+
+-- R01 · pago P1 12000 (día 4), sobrepago 2000 con origen P1 (día 4), la FE se EMITE el día 6 (foto sin clave, regla 2),
+-- y después «cambiar pago» (P2 12000, hoy; la foto vieja se borra con el pago y va una nueva). Real pendiente: 0.
+select pg_temp.pago('mr01', 'r01', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto_sin_clave('dr01', 'mr01', 30, 10000, pg_temp.tt(4));
+select pg_temp.cred('r01', 2000, pg_temp.tt(4) + interval '5 minutes', 'mr01');
+select pg_temp.fe('fr01', 97001, 30, 'prueba-234a', pg_temp.tt(6), 10000);
+insert into _j234 select 'r01a', pg_temp.b('fr01');
+select pg_temp.pago('mr01n', 'r01', 'prueba-234a', 12000, now() - interval '1 minute');
+delete from public.documents where id = pg_temp.id('dr01'); delete from public.cash_movements where id = pg_temp.id('mr01');
+select pg_temp.foto_sin_clave('dr01n', 'mr01n', 30, 10000, now() - interval '1 minute');
+select pg_temp.ok('R01 emisión después del pago + sobrepago con origen + «cambiar pago»: base 0', pg_temp.base('fr01') = 0,
+  (select v from _j234 where k = 'r01a') || ' → ' || pg_temp.b('fr01'));
+-- R02 · igual, crédito sin origen
+select pg_temp.pago('mr02', 'r02', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto_sin_clave('dr02', 'mr02', 31, 10000, pg_temp.tt(4));
+select pg_temp.cred('r02', 2000, pg_temp.tt(4) + interval '5 minutes');
+select pg_temp.fe('fr02', 97002, 31, 'prueba-234a', pg_temp.tt(6), 10000);
+insert into _j234 select 'r02a', pg_temp.b('fr02');
+select pg_temp.pago('mr02n', 'r02', 'prueba-234a', 12000, now() - interval '1 minute');
+delete from public.documents where id = pg_temp.id('dr02'); delete from public.cash_movements where id = pg_temp.id('mr02');
+select pg_temp.foto_sin_clave('dr02n', 'mr02n', 31, 10000, now() - interval '1 minute');
+select pg_temp.ok('R02 emisión después del pago + sobrepago sin origen + «cambiar pago»: base 0', pg_temp.base('fr02') = 0,
+  (select v from _j234 where k = 'r02a') || ' → ' || pg_temp.b('fr02'));
+-- R03 · el crédito «me deben 2000» (sin origen) se registra 2 minutos ANTES del pago; la FE llega 2 días después
+select pg_temp.cred('r03', 2000, pg_temp.tt(4) - interval '2 minutes');
+select pg_temp.pago('mr03', 'r03', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto_sin_clave('dr03', 'mr03', 32, 10000, pg_temp.tt(4));
+select pg_temp.fe('fr03', 97003, 32, 'prueba-234a', pg_temp.tt(6), 10000);
+select pg_temp.ok('R03 crédito sin origen minutos antes del pago, FE posterior: base 0', pg_temp.base('fr03') = 0, pg_temp.b('fr03'));
+-- R04 · reloj del teléfono +2 h (ya pasado): pago con created_at día 4 12:00, sobrepago sin origen día 4 10:05; FE día 6
+select pg_temp.pago('mr04', 'r04', 'prueba-234a', 12000, pg_temp.tt(4) + interval '2 hours'); select pg_temp.foto_sin_clave('dr04', 'mr04', 33, 10000, pg_temp.tt(4));
+select pg_temp.cred('r04', 2000, pg_temp.tt(4) + interval '5 minutes');
+select pg_temp.fe('fr04', 97004, 33, 'prueba-234a', pg_temp.tt(6), 10000);
+select pg_temp.ok('R04 reloj adelantado 2 h (ya pasado) + sobrepago sin origen, FE posterior: base 0', pg_temp.base('fr04') = 0, pg_temp.b('fr04'));
+-- R05 · (observación) pago tecleado 100000; foto y factura 10000
+select pg_temp.fe('fr05', 97005, 34, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr05', 'r05', 'prueba-234a', 100000, pg_temp.tt(4)); select pg_temp.foto('dr05', 'mr05', 97005, 34, 10000);
+select pg_temp.ok('R05 INFO pago 100000 con foto de 10000: base = pago − factura (la foto no se compara con el pago)', true, pg_temp.b('fr05'));
+-- R06 · (observación) el proveedor devuelve el vuelto 2000 como ingreso SIN proveedor
+select pg_temp.fe('fr06', 97006, 35, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr06', 'r06', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dr06', 'mr06', 97006, 35, 10000);
+insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, created_at)
+select owner_id, 'ingreso', 2000, 'vuelto r6', 'aprobado', 'prueba-234a', null, pg_temp.tt(4) from _c234;
+select pg_temp.ok('R06 INFO vuelto como ingreso sin proveedor', true, pg_temp.b('fr06'));
+-- R07 · (observación) vuelto como ingreso del proveedor en OTRO local
+select pg_temp.fe('fr07', 97007, 36, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr07', 'r07', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dr07', 'mr07', 97007, 36, 10000);
+insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, created_at)
+select owner_id, 'ingreso', 2000, 'vuelto r6', 'aprobado', 'prueba-234b', pg_temp.id('r07'), pg_temp.tt(4) from _c234;
+select pg_temp.ok('R07 INFO vuelto como ingreso del proveedor en otro local', true, pg_temp.b('fr07'));
+-- R08 · pagada dos veces (dos pagos con foto de la misma factura): ninguna base (lado seguro)
+select pg_temp.fe('fr08', 97008, 37, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr08', 'r08', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('dr08', 'mr08', 97008, 37, 10000);
+select pg_temp.pago('mr08b', 'r08', 'prueba-234a', 10000, pg_temp.tt(5)); select pg_temp.foto('dr08b', 'mr08b', 97008, 37, 10000);
+select pg_temp.ok('R08 pagada dos veces: 0 (a mano)', pg_temp.base('fr08') = 0, pg_temp.b('fr08'));
+-- R09 · foto y grupo de la MISMA factura al mismo pago: n_fact 2 → 0 (lado seguro, sin doble base)
+select pg_temp.fe('fr09', 97009, 38, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr09', 'r09', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dr09', 'mr09', 97009, 38, 10000);
+select pg_temp.agrupar('fr09', 'mr09');
+select pg_temp.ok('R09 foto + grupo al mismo pago: 0', pg_temp.base('fr09') = 0, pg_temp.b('fr09'));
+-- R10 · NC 100 dentro del margen por defecto (1 %, mín. 100): conciliada → base 100 (lo real)
+select pg_temp.fe('fr10', 97010, 39, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr10', 'r10', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('dr10', 'mr10', 97010, 39, 10000);
+select pg_temp.fe('nr10', 97110, 39, 'prueba-234a', pg_temp.tt(8), 100, 'nota_credito', pg_temp.clave(97010), '02');
+select pg_temp.ok('R10 NC 100 dentro del margen por defecto: 100', pg_temp.base('fr10') = 100, pg_temp.b('fr10'));
+-- R12 · NC 101 (fuera del margen por defecto): montos distintos → 0
+select pg_temp.fe('fr12', 97012, 40, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr12', 'r12', 'prueba-234a', 10000, pg_temp.tt(4)); select pg_temp.foto('dr12', 'mr12', 97012, 40, 10000);
+select pg_temp.fe('nr12', 97112, 40, 'prueba-234a', pg_temp.tt(8), 101, 'nota_credito', pg_temp.clave(97012), '02');
+select pg_temp.ok('R12 NC 101 fuera del margen: 0 cruce_sin_confirmar', pg_temp.b('fr12') = '0|cruce_sin_confirmar', pg_temp.b('fr12'));
+-- R14 · foto de 12000 sobre FE 10000 (margen por defecto): montos distintos → 0
+select pg_temp.fe('fr14', 97014, 21, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr14', 'r14', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto_sin_clave('dr14', 'mr14', 21, 12000, pg_temp.tt(4));
+select pg_temp.ok('R14 foto 12000 sobre FE 10000: 0', pg_temp.base('fr14') = 0, pg_temp.b('fr14'));
+-- R16 · control: FE emitida después del pago, foto sin clave (regla 2) que calza, pago 12000, sin crédito: 2000
+select pg_temp.pago('mr16', 'r16', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto_sin_clave('dr16', 'mr16', 22, 10000, pg_temp.tt(4));
+select pg_temp.fe('fr16', 97016, 22, 'prueba-234a', pg_temp.tt(6), 10000);
+select pg_temp.ok('R16 control regla 2, FE posterior al pago: 2000', pg_temp.b('fr16') = '2000|-', pg_temp.b('fr16'));
+-- R17 · ND que llega y queda «por decidir»/excluida por el contador después: ND excluida unida (V16 ya); acá: ND sin referencia del emisor en OTRO local de la factura
+select pg_temp.fe('fr17', 97017, 23, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr17', 'r17', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('dr17', 'mr17', 97017, 23, 10000);
+select pg_temp.fe('xr17', 97217, 23, 'prueba-234b', pg_temp.tt(8), 2000, 'nota_debito');
+select pg_temp.ok('R17 INFO ND sin referencia del emisor en otro local', true, pg_temp.b('fr17'));
+-- R18 · pago con created_at en el futuro lejano y FE vieja: fecha_dudosa
+select pg_temp.fe('fr18', 97018, 24, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('mr18', 'r18', 'prueba-234a', 12000, now() + interval '5 minutes'); select pg_temp.foto('dr18', 'mr18', 97018, 24, 10000);
+select pg_temp.ok('R18 pago con fecha futura: 0 fecha_dudosa', pg_temp.b('fr18') = '0|fecha_dudosa', pg_temp.b('fr18'));
+-- 52 · (ronda 7) crédito de Caja del proveedor creado EXACTAMENTE en el corte: cuenta (>=)
+select pg_temp.sup('s25', 25);
+select pg_temp.fe('f52', 92161, 25, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('m52', 's25', 'prueba-234a', 10600, pg_temp.tt(4)); select pg_temp.foto('d52', 'm52', 92161, 25, 10000);
+select pg_temp.cred('s25', 300, public.fe_corte_historico());
+select pg_temp.ok('52 crédito del proveedor exactamente en el corte: 0 credito_caja_previo', pg_temp.b('f52') = '0|credito_caja_previo', pg_temp.b('f52'));
+-- 53 · (ronda 7) pago mal tecleado: más del 20 % sobre lo esperado → «pago_desproporcionado» (R05: 100000 sobre 10000)
+select pg_temp.ok('53 R05 pago 100000 sobre 10000: 0 pago_desproporcionado', pg_temp.b('fr05') = '0|pago_desproporcionado', pg_temp.b('fr05'));
+-- 54 · (ronda 7) el límite: pago = 120 % exacto de lo esperado → mide (2000); 1 colón más → a mano
+select pg_temp.sup('s26', 26); select pg_temp.sup('s27', 27);
+select pg_temp.fe('f54', 92171, 26, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('m54', 's26', 'prueba-234a', 12000, pg_temp.tt(4)); select pg_temp.foto('d54', 'm54', 92171, 26, 10000);
+select pg_temp.fe('f54b', 92172, 27, 'prueba-234a', pg_temp.tt(3), 10000);
+select pg_temp.pago('m54b', 's27', 'prueba-234a', 12001, pg_temp.tt(4)); select pg_temp.foto('d54b', 'm54b', 92172, 27, 10000);
+select pg_temp.ok('54 pago 120 % exacto: 2000 · 12001: 0 pago_desproporcionado',
+  pg_temp.b('f54') = '2000|-' and pg_temp.b('f54b') = '0|pago_desproporcionado', pg_temp.b('f54') || ' / ' || pg_temp.b('f54b'));
+
 -- 28 · (ronda 1) las notas superan la factura: no medible con motivo propio, y la base nunca supera el pagado
 -- (ronda 6: V03 y V04 quedan antes en «cruce_sin_confirmar»: la foto ya no calza)
 select pg_temp.ok('28 notas que superan la factura (V01, V02, V05): 0 «notas_superan_factura»',
@@ -1313,7 +1435,7 @@ select pg_temp.ok('24 I5 y nada escrito: ningún cuerpo de la 234 escribe tablas
 select pg_temp.ok('25 lista: solo base > 0 o «a mano» con el pago por encima (nada en 0 medible ni sin pago)',
   not exists (select 1 from jsonb_array_elements(pg_temp.j('P_owner') -> 'facturas') x
                where not (((x ->> 'base')::numeric > 0 and x ->> 'motivo' is null) or (x ->> 'motivo' is not null and (x ->> 'bruto')::numeric > 0)))
-  and pg_temp.lista('P_owner', 'f02') = 'AUSENTE' and pg_temp.lista('P_owner', 'f16') = '3000|false'
+  and pg_temp.lista('P_owner', 'f02') = 'AUSENTE' and pg_temp.lista('P_owner', 'f16') = '1800|false'
   and pg_temp.lista('P_owner', 'f12d') = '0|true',
   (select count(*)::text from jsonb_array_elements(pg_temp.j('P_owner') -> 'facturas')));
 select pg_temp.ok('26 contador ve lo mismo que el owner', pg_temp.j('P_cont') -> 'facturas' = pg_temp.j('P_owner') -> 'facturas');

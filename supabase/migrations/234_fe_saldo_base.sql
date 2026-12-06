@@ -29,9 +29,10 @@
 --         3. el pago cubre SOLO esa factura —cruce, fotos con todos sus documentos, elegidas a mano y grupos, contadas
 --            desde los hechos sin filtrar por local— (`pago_compartido`) y ninguna foto de la factura está unida a OTRO
 --            pago (`foto_en_otro_pago`);
---         4. sin crédito de Caja aplicado al pago (`pago_con_credito`), ni crédito de Caja del proveedor nacido desde lo
---            primero entre el pago y la emisión de la factura, o de ese pago, con o sin origen, vivo o aplicado
+--         4. sin crédito de Caja aplicado al pago (`pago_con_credito`), ni crédito de Caja del proveedor creado desde el
+--            corte (no desde el pago: la FE puede llegar después), o de ese pago, con o sin origen, vivo o aplicado
 --            (`credito_caja_previo`), ni ingreso de Caja con ese proveedor y local desde el corte (`ingreso_proveedor`);
+--            el pago no supera en más del 20 % lo esperado de la factura (`pago_desproporcionado`);
 --         5. notas: todas en la moneda de la factura (`nota_otra_moneda`) y del mismo emisor (`nota_otro_emisor`), decididas —ninguna por decidir, excede o
 --            sustituye— (`nota_por_decidir`), toda nota que nombra a la factura está unida a ella (`nota_sin_unir`),
 --            ninguna cubre otra factura (`nc_repartida`), ninguna nota sin unir del emisor y local en la ventana
@@ -280,9 +281,10 @@ begin
            coalesce(fo.movs > 1 or (fo.movs = 1 and fo.uno is distinct from fc.mov), false) as otra_foto,
            -- ronda 5: cualquier crédito de Caja del proveedor nacido desde el pago (con o sin origen, vivo, aplicado o
            -- revertido): no se sabe si es este sobrepago → a mano. supplier_credits no tiene local: se mira el proveedor
-           -- ronda 6: desde lo PRIMERO entre el pago y la emisión de la factura («cambiar pago» deja un pago más nuevo; el
-           -- reloj del teléfono puede adelantar el pago)
-           coalesce(crd.ultimo >= least(m.created_at, fc.fem), false) as credito_desde_pago,
+           -- ronda 7: cualquier crédito de Caja del proveedor DESDE EL CORTE (no desde el pago: la FE puede emitirse después
+           -- del pago, «cambiar pago» deja un pago más nuevo, el reloj del teléfono adelanta el pago, el crédito se carga
+           -- minutos antes): no se sabe si es este sobrepago → a mano
+           coalesce(crd.ultimo >= v_corte, false) as credito_desde_pago,
            -- ronda 6: duda de fecha (sin fecha de emisión o de pago, o pago con fecha futura) → a mano
            (fc.fem is null or m.created_at is null or m.created_at > now()) as fecha_dudosa,
            coalesce(ntm.otro_emisor, false) as nota_otro_emisor,
@@ -347,6 +349,9 @@ begin
                 -- ronda 5: una NC que anula la factura (el flujo de Hacienda es anular y re-emitir; la re-emitida puede no
                 -- tener foto) → a mano. Era una decisión del dueño; se resuelve del lado seguro según D-4
                 when pg.estado = 'anulada_nc' or pg.anula then 'nc_anula'
+                -- ronda 7: el pago supera en más del 20 % lo esperado de la factura (factura − NC + ND): pago mal tecleado,
+                -- pago de otra cosa… → a mano
+                when pg.pmonto > (pg.total - pg.nc + pg.nd) * 1.2 then 'pago_desproporcionado'
            end as motivo
       from pg
   )

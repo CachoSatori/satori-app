@@ -25,10 +25,11 @@
 --         2. factura no excluida ni rechazada (`excluida`), no reclasificada (`reclasificada`), con el cruce CONCILIADO
 --            —la foto calza con lo esperado; «montos distintos» y todo lo demás, a mano— (`cruce_sin_confirmar`); con
 --            total en la factura y en cada nota (`total_nulo`); con fecha de emisión y de pago, y el pago no en el futuro
---            (`fecha_dudosa`);
+--            (`fecha_dudosa`); el pago no es anterior al corte —desde ahí se miran créditos e ingresos— (`pago_antes_del_corte`);
 --         3. el pago cubre SOLO esa factura —cruce, fotos con todos sus documentos, elegidas a mano y grupos, contadas
 --            desde los hechos sin filtrar por local— (`pago_compartido`) y ninguna foto de la factura está unida a OTRO
---            pago (`foto_en_otro_pago`);
+--            pago (`foto_en_otro_pago`); ninguna otra factura del mismo emisor y local, emitida a ±7 días, queda sin pago
+--            propio —el pago pudo cubrirla y la foto nombrar solo una— (`factura_hermana_sin_pago`);
 --         4. sin crédito de Caja aplicado al pago (`pago_con_credito`), ni crédito de Caja del proveedor creado desde el
 --            corte (no desde el pago: la FE puede llegar después), o de ese pago, con o sin origen, vivo o aplicado
 --            (`credito_caja_previo`), ni ingreso de Caja con ese proveedor y local desde el corte (`ingreso_proveedor`);
@@ -120,8 +121,23 @@ begin
            regexp_replace(coalesce(c ->> 'emisor_cedula', ''), '\D', '', 'g') as ced,
            (c ->> 'total') is null as total_nulo,
            -- ronda 6: el día de emisión (CR) desde su inicio: más temprano que la hora real → del lado seguro
-           ((c ->> 'fecha_emision')::date)::timestamp at time zone 'America/Costa_Rica' as fem
+           ((c ->> 'fecha_emision')::date)::timestamp at time zone 'America/Costa_Rica' as fem,
+           (c ->> 'fecha_emision')::date as fed
       from cj
+  ),
+  -- ronda 8 (hallazgo 1): facturas del cruce SIN pago propio (el cruce no les da pago, o el pago ya no existe). Si una
+  -- factura con pago tiene una «hermana» así —mismo emisor y local, emitida a ±7 días—, el pago pudo cubrir las dos (la
+  -- foto nombra solo una): no se sabe cuánto se pagó de más → a mano (D-4). Cuentan todas, también excluidas o
+  -- reclasificadas (del lado seguro); una sin fecha de emisión cuenta siempre
+  sinp as materialized (
+    select fc.fid, fc.ced, fc.el, fc.fed
+      from fc left join public.cash_movements m on m.id = fc.mov
+     where fc.mov is null or m.amount_crc is null
+  ),
+  herm as (
+    select distinct a.fid
+      from fc a join sinp h on h.ced = a.ced and h.el is not distinct from a.el and h.fid <> a.fid
+     where h.fed is null or a.fed is null or abs(h.fed - a.fed) <= 7
   ),
   -- ronda 4 (H2) y lista blanca (ronda 5): notas de crédito o de débito del cruce (desde el corte, dentro de la ventana)
   -- que no quedaron unidas a ninguna factura (sin referencia, ilegible, de otro local, a varias, «no tenemos esa
@@ -287,6 +303,10 @@ begin
            coalesce(crd.ultimo >= v_corte, false) as credito_desde_pago,
            -- ronda 6: duda de fecha (sin fecha de emisión o de pago, o pago con fecha futura) → a mano
            (fc.fem is null or m.created_at is null or m.created_at > now()) as fecha_dudosa,
+           -- ronda 8 (hallazgo 2): un pago ANTERIOR al corte: los créditos de Caja y los ingresos del proveedor se miran
+           -- desde el corte, así que el crédito o el vuelto de ese día no se verían → a mano
+           m.created_at < v_corte as pago_antes_corte,
+           hm.fid is not null as hermana_sin_pago,
            coalesce(ntm.otro_emisor, false) as nota_otro_emisor,
            fc.total_nulo or coalesce(ntm.total_nulo, false) as total_nulo_x,
            -- ronda 5: un ingreso de Caja con ese proveedor y local en la ventana (devolución de plata, cambio mal cargado…)
@@ -315,6 +335,7 @@ begin
       left join ntm on ntm.fid = fc.fid
       left join ns on ns.fid = fc.fid
       left join sueltas su on su.fid = fc.fid
+      left join herm hm on hm.fid = fc.fid
   ),
   mo as (
     select pg.*,
@@ -328,6 +349,7 @@ begin
                 when pg.estado not in ('conciliada', 'anulada_nc') then 'cruce_sin_confirmar'
                 when pg.total_nulo_x then 'total_nulo'
                 when pg.fecha_dudosa then 'fecha_dudosa'
+                when pg.pago_antes_corte then 'pago_antes_del_corte'
                 when pg.moneda is distinct from 'CRC' or pg.pmoneda is distinct from pg.moneda then 'moneda'
                 when pg.sup is null or pg.psup is distinct from pg.sup then 'otro_proveedor'
                 when pg.ploc is distinct from pg.el then 'otro_local'
@@ -352,6 +374,9 @@ begin
                 -- ronda 7: el pago supera en más del 20 % lo esperado de la factura (factura − NC + ND): pago mal tecleado,
                 -- pago de otra cosa… → a mano
                 when pg.pmonto > (pg.total - pg.nc + pg.nd) * 1.2 then 'pago_desproporcionado'
+                -- ronda 8: otra factura del mismo emisor y local, a ±7 días, sin pago propio: el pago pudo cubrirla (la
+                -- foto nombra solo una) → a mano
+                when pg.hermana_sin_pago then 'factura_hermana_sin_pago'
            end as motivo
       from pg
   )

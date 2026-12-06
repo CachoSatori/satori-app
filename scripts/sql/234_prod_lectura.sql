@@ -21,8 +21,19 @@ select set_config('request.jwt.claims', json_build_object('sub', (select id from
            coalesce(c -> 'notas', '[]'::jsonb) as notas,
            regexp_replace(coalesce(c ->> 'emisor_cedula', ''), '\D', '', 'g') as ced,
            (c ->> 'total') is null as total_nulo,
-           ((c ->> 'fecha_emision')::date)::timestamp at time zone 'America/Costa_Rica' as fem
+           ((c ->> 'fecha_emision')::date)::timestamp at time zone 'America/Costa_Rica' as fem,
+           (c ->> 'fecha_emision')::date as fed
       from cj
+  ),
+  sinp as materialized (
+    select fc.fid, fc.ced, fc.el, fc.fed
+      from fc left join public.cash_movements m on m.id = fc.mov
+     where fc.mov is null or m.amount_crc is null
+  ),
+  herm as (
+    select distinct a.fid
+      from fc a join sinp h on h.ced = a.ced and h.el is not distinct from a.el and h.fid <> a.fid
+     where h.fed is null or a.fed is null or abs(h.fed - a.fed) <= 7
   ),
   ndsu as materialized (
     select distinct regexp_replace(coalesce(c ->> 'emisor_cedula', ''), '\D', '', 'g') as ced, c ->> 'location_id' as el
@@ -160,6 +171,8 @@ select set_config('request.jwt.claims', json_build_object('sub', (select id from
            coalesce(fo.movs > 1 or (fo.movs = 1 and fo.uno is distinct from fc.mov), false) as otra_foto,
            coalesce(crd.ultimo >= (select fe_corte_historico()), false) as credito_desde_pago,
            (fc.fem is null or m.created_at is null or m.created_at > now()) as fecha_dudosa,
+           m.created_at < (select fe_corte_historico()) as pago_antes_corte,
+           hm.fid is not null as hermana_sin_pago,
            coalesce(ntm.otro_emisor, false) as nota_otro_emisor,
            fc.total_nulo or coalesce(ntm.total_nulo, false) as total_nulo_x,
            ing.sup is not null as ingreso_proveedor,
@@ -186,6 +199,7 @@ select set_config('request.jwt.claims', json_build_object('sub', (select id from
       left join ntm on ntm.fid = fc.fid
       left join ns on ns.fid = fc.fid
       left join sueltas su on su.fid = fc.fid
+      left join herm hm on hm.fid = fc.fid
   ),
   mo as (
     select pg.*,
@@ -197,6 +211,7 @@ select set_config('request.jwt.claims', json_build_object('sub', (select id from
                 when pg.estado not in ('conciliada', 'anulada_nc') then 'cruce_sin_confirmar'
                 when pg.total_nulo_x then 'total_nulo'
                 when pg.fecha_dudosa then 'fecha_dudosa'
+                when pg.pago_antes_corte then 'pago_antes_del_corte'
                 when pg.moneda is distinct from 'CRC' or pg.pmoneda is distinct from pg.moneda then 'moneda'
                 when pg.sup is null or pg.psup is distinct from pg.sup then 'otro_proveedor'
                 when pg.ploc is distinct from pg.el then 'otro_local'
@@ -214,6 +229,7 @@ select set_config('request.jwt.claims', json_build_object('sub', (select id from
                 when pg.total - pg.nc + pg.nd < 0 then 'notas_superan_factura'
                 when pg.estado = 'anulada_nc' or pg.anula then 'nc_anula'
                 when pg.pmonto > (pg.total - pg.nc + pg.nd) * 1.2 then 'pago_desproporcionado'
+                when pg.hermana_sin_pago then 'factura_hermana_sin_pago'
            end as motivo
       from pg
   )

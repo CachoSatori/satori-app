@@ -208,6 +208,17 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # ── ronda 7 ──
     'sin_desproporcionado': ([("                when pg.pmonto > (pg.total - pg.nc + pg.nd) * 1.2 then 'pago_desproporcionado'\n", "")], {'53', '54', 'O1'}),
     'desproporcion_estricta': ([("when pg.pmonto > (pg.total - pg.nc + pg.nd) * 1.2 then", "when pg.pmonto >= (pg.total - pg.nc + pg.nd) * 1.2 then")], {'54'}),
+    # ── ronda 8 (verificador ronda 7: hallazgos 1, 2 y 6) ──
+    'r8_sin_hermana': ([("                when pg.hermana_sin_pago then 'factura_hermana_sin_pago'\n", "")], {'V7-06', 'P01', 'P04', 'P07'}),
+    'r8_hermana_menos_dias': ([("abs(h.fed - a.fed) <= 7", "abs(h.fed - a.fed) < 7")], {'P01'}),
+    'r8_hermana_mas_dias': ([("abs(h.fed - a.fed) <= 7", "abs(h.fed - a.fed) <= 8")], {'P02'}),
+    'r8_hermana_sin_local': ([("h.ced = a.ced and h.el is not distinct from a.el and", "h.ced = a.ced and")], {'P03'}),
+    'r8_hermana_sin_emisor': ([("h.ced = a.ced and h.el is not distinct from a.el and", "h.el is not distinct from a.el and")], {'P03'}),
+    'r8_hermana_con_pago': ([("     where fc.mov is null or m.amount_crc is null\n", "     where true\n")], {'P04'}),
+    'r8_sin_antes_corte': ([("                when pg.pago_antes_corte then 'pago_antes_del_corte'\n", "")], {'V7-01', 'V7-02', 'V7-03', 'P06'}),
+    'r8_corte_inclusivo': ([("m.created_at < v_corte as pago_antes_corte", "m.created_at <= v_corte as pago_antes_corte")], {'P05'}),
+    'r8_base_redondea': ([("then least(mo.pmonto - mo.aplicado, greatest(0, (mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd))) else 0 end",
+                          "then least(mo.pmonto - mo.aplicado, greatest(0, ceil((mo.pmonto - mo.aplicado) - (mo.total - mo.nc + mo.nd)))) else 0 end")], {'V7-18'}),
 }
 # NO aplican al PR 1 (van en el PR 2, con el control al aplicar): «comparar solo con el tope», «sin tope por proveedor»,
 # «sin llave», «sin FOR SHARE», «calcular antes del candado», «permitir des-revertir».
@@ -260,9 +271,11 @@ class Oraculo:
             moneda = 'USD' if i == 7 else 'CRC'
             total = self.r.randrange(50, 200) * 100 if moneda == 'CRC' else self.r.randrange(20, 80)
             k, n, d = f'{pre}f{i}', base_n + i, f'{pre}d{i}'
+            # ronda 8: emitidas en días 1, 9 y 17 desde el corte (a 8 días: no son hermanas entre sí; f1 y f4 sí, el mismo día)
+            dia = (1, 9, 17)[(i - 1) % 3]
             self.f[k] = dict(n=n, total=total, emisor=emisor, sup=f's{emisor}', moneda=moneda, clase='normal',
-                             descartada=False, grupo=None)
-            self.sql.append(f"select pg_temp.fe('{k}', {n}, {emisor}, '{LOC_A}', pg_temp.tt(2), {total}, moneda => '{moneda}');")
+                             descartada=False, grupo=None, dia=dia)
+            self.sql.append(f"select pg_temp.fe('{k}', {n}, {emisor}, '{LOC_A}', pg_temp.tt({dia}), {total}, moneda => '{moneda}');")
             self._pagar(k, total + self.r.randrange(-20, 30) * 100 if moneda == 'CRC' else total + self.r.randrange(-3, 6))
             self.sql.append(f"select pg_temp.foto('{d}', '{self.f[k]['mov']}', {n}, {emisor}, {total});")
             self.foto[d] = dict(fact=k, mov=self.f[k]['mov'], total=total)
@@ -422,6 +435,12 @@ class Oraculo:
         con_credito = ({c['sup'] for c in self.cred.values()} | {c['sup'] for c in self.cprev.values()}
                        | {c['sup'] for c in self.cviejo.values()})
         con_ingreso = {(y['sup'], y['loc']) for y in self.ingresos.values()}
+        # ronda 8 (hallazgo 1): facturas SIN pago propio por emisor, local y día de emisión (los días están a 0 u 8 de
+        # distancia: hermana = mismo día)
+        sin_pago = {}
+        for g in self.f:
+            if pagos[g][0] is None:
+                sin_pago.setdefault((self.f[g]['emisor'], self._el(g), self.f[g]['dia']), set()).add(g)
         out = {}
         for f, fa in self.f.items():
             mov, pest, estado = pagos[f]
@@ -465,6 +484,8 @@ class Oraculo:
                 medible = fa['total'] - nc + nd >= 0
                 # ronda 7: el pago no supera en más del 20 % lo esperado (en enteros: pago·5 ≤ esperado·6)
                 medible = medible and self.mov[mov]['monto'] * 5 <= (fa['total'] - nc + nd) * 6
+                # ronda 8: una hermana (mismo emisor y local, ±7 días) sin pago propio
+                medible = medible and not (sin_pago.get((fa['emisor'], self._el(f), fa['dia']), set()) - {f})
             if medible:
                 pagado = self.mov[mov]['monto']
                 base = min(pagado, max(0, pagado - (fa['total'] - nc + nd)))
@@ -848,7 +869,7 @@ begin
   for i in 1 .. array_length(e, 1) loop
     x := b -> pg_temp.id(pre || 'f' || i)::text;
     r := case when x is null then 'AUSENTE'
-              else trim(to_char((x ->> 'b')::numeric, 'FM99999990.##')) || ':' || case when x ->> 'm' is null then '1' else '0' end end;
+              else trim_scale((x ->> 'b')::numeric)::text || ':' || case when x ->> 'm' is null then '1' else '0' end end;
     if r is distinct from e[i] then
       insert into _o234 values (p, ev, pre || 'f' || i, e[i], r);
     end if;
@@ -902,6 +923,10 @@ def oraculo_sql(semilla: int, pasos: int, secuencias: int = SECUENCIAS) -> str:
         sql.append("delete from public.cash_movements where movement_type = 'ingreso' and supplier_id in (pg_temp.id('s1'), pg_temp.id('s2'));")
         # ronda 4–5: una nota sin unir deja a mano todas las facturas de su emisor y local: las notas de las secuencias (y
         # casos) anteriores se excluyen para que cada secuencia arranque limpia
+        # ronda 8: una factura sin pago deja a mano las de su emisor y local a ±7 días: las facturas de las secuencias (y
+        # casos) anteriores se corren antes del corte (salen del cruce) para que cada secuencia arranque limpia
+        sql.append("update public.fe_comprobantes set fecha_emision = pg_temp.t() - interval '60 days', recibido_en = pg_temp.t() - interval '60 days' "
+                   "where fuente = 'prueba-234' and fecha_emision >= pg_temp.t() - interval '59 days';")
         sql.append("insert into public.fe_clasificaciones (comprobante_id, clase, location_origen, nota, por, rol) "
                    "select n.id, 'personal', n.location_id, 'aislamiento de la secuencia', c.owner_id, 'owner' "
                    "from public.fe_comprobantes n, _c234 c where n.tipo in ('nota_debito', 'nota_credito') and n.fuente = 'prueba-234' "

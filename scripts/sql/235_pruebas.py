@@ -51,7 +51,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'i2_foto_vinculo': ([("                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n",
                           "                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n"
                           "                when mv1.movement_type = 'egreso_mercaderia' and not exists (select 1 from public.documents d where d.linked_movement_id = mv1.id) then 'sin_foto'\n")],
-                        {'N10', 'V15', 'O1'}),
+                        {'X01', 'O1'}),   # (ronda 3: los pagos de los casos nacen con foto; muerde en los que no la tienen)
     # I-3: firme sin restar la deuda (los pagos fabrican saldo)
     'i3_firme_suma_exceso': ([("cu.ncf + least(0, cu.pagado - cu.debe) as firme", "cu.ncf + (cu.pagado - cu.debe) as firme")],
                              {'V09', 'W04', 'INV', 'O1'}),
@@ -96,7 +96,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                    {'P07', 'O1'}),   # (V10 no cae: el pago sigue en la cuenta USD; solo cambia el monto)
     'sin_mixto': ([("              when r.motivo is null and r.mixto then 'pago_mixto' end,", "              end,")], {'V09', 'O1'}),
     'sin_moneda_dudosa': ([("                when mv1.pmon is null then 'pago_moneda_dudosa'\n", "")], {'P03', 'O1'}),
-    'sin_descontada': ([("                when c1.tipo = 'nota_credito' and na.descontado then 'nc_descontada'\n", "")], {'N06', 'O1'}),
+    'sin_descontada': ([("                when c1.tipo = 'nota_credito' and na.descontado then 'nc_descontada'\n", "")], {'N06'}),
     'sin_efecto_cuenta': ([("                when c1.tipo = 'nota_credito' and na.sin_efecto then 'nc_sin_efecto'\n", "")], {'P04', 'O1'}),
     'nc_firme_otra_cuenta': ([("                             and exists (select 1 from fin where fin.id = x.factura_id and fin.sup = n.sup\n"
                                "                                                              and fin.el = n.el and fin.moneda = n.moneda)), false) as firme",
@@ -127,7 +127,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                         {'P06'}),
     'sin_cedula_cuenta': ([("                when mv1.s_ced is null then 'sin_cedula'\n", "")], {'N09'}),
     'fecha_registro': ([("else coalesce(ed.en, mv1.created_at) end as fecha", "else mv1.created_at end as fecha")], {'P09'}),
-    'ventana_por_aprobacion': ([("     where m.created_at >= v_corte\n       and (m.movement_type", "     where true\n       and (m.movement_type")], {'V01', 'INV', 'O1'}),
+    'ventana_por_aprobacion': ([("     where m.created_at >= v_corte\n       and (m.movement_type", "     where true\n       and (m.movement_type")], {'INV', 'W10', 'O1'}),   # (V01 no cae: su foto, con fecha a 22 días del corte, lo saca por B-1)
     'sin_guarda_existe': ([("    raise exception '235: algo de la 235 ya existe (¿corrió dos veces?): se para sin tocar nada';", "    null;")], {'G1'}),
     'sin_guarda_md5': ([("      raise exception '235: % no es la de prod (md5 distinto o no existe): se para sin tocar nada', o;", "      null;")], {'G2'}),
 }

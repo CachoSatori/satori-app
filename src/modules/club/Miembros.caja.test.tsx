@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Mig 237 (decisión del dueño, 7-dic) · pestaña «Miembros» de la Caja: la lista del Club en SOLO LECTURA. La base manda
+// Mig 237 (decisión del dueño, 7-dic) · Miembros en modo caja (hoy en Club → Miembros del cajero): SOLO LECTURA. La base manda
 // (club_caja_miembros y club_caja_solicitudes_socio filtran por local y nunca mandan el WhatsApp completo ni el token;
 // su batería es scripts/sql/237_pruebas.sql). Acá: la pantalla en modo caja lee SOLO por esas funciones con el local de
 // la caja, no muestra ningún botón que cambie algo, enmascara el WhatsApp y deja «Sumar como socio» en las solicitudes.
@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import type { MiembroCaja } from '../../shared/api/club'
-import { filaDeCaja, veMiembrosEnCaja, waEnmascarado } from './miembrosCaja'
+import { filaDeCaja, usaMiembrosModoCaja, waEnmascarado } from './miembrosCaja'
 
 const rol = vi.hoisted(() => ({ v: 'cajero' }))
 const api = vi.hoisted(() => ({
@@ -44,9 +44,9 @@ beforeEach(() => {
 })
 
 describe('reglas puras', () => {
-  it('quién ve la pestaña: owner, manager y cajero; contador, salonero y el resto no', () => {
-    for (const r of ['owner', 'manager', 'cajero']) expect(veMiembrosEnCaja(r)).toBe(true)
-    for (const r of ['contador', 'salonero', 'bartender', 'cocina', null, undefined]) expect(veMiembrosEnCaja(r)).toBe(false)
+  it('quién usa el modo caja en Club → Miembros: solo el cajero (owner y manager tienen el completo; el resto, nada)', () => {
+    expect(usaMiembrosModoCaja('cajero')).toBe(true)
+    for (const r of ['owner', 'manager', 'contador', 'salonero', 'bartender', 'cocina', null, undefined]) expect(usaMiembrosModoCaja(r)).toBe(false)
   })
   it('WhatsApp enmascarado: solo los últimos 4, aunque llegue más', () => {
     expect(waEnmascarado('3001')).toBe('···· 3001')

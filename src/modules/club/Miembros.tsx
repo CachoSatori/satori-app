@@ -3,8 +3,8 @@
  * (+ crear uno nuevo), regenerar el QR, historial y link del portal. El equipo va en
  * una pestaña aparte. Los contactos solo los ven owner y manager (RLS).
  *
- * Modo `caja` (mig 237, decisión del dueño 7-dic): la misma lista dentro de la Caja, en SOLO LECTURA, para cajero, manager
- * y owner. Lee por club_caja_miembros (solo el local de la caja, filtrado en la base; WhatsApp: solo los últimos 4; sin
+ * Modo `caja` (mig 237, decisiones del dueño 7-dic): la misma lista en SOLO LECTURA para el cajero, en Club → Miembros
+ * (primero estuvo en Caja → Miembros; ClubModule decide quién la usa: usaMiembrosModoCaja). Lee por club_caja_miembros (solo el local de la caja, filtrado en la base; WhatsApp: solo los últimos 4; sin
  * token ni código). Sin alta, edición, baja, QR, link del portal ni ajustes. Arriba, «Solicitudes para atender en caja»
  * con «Sumar como socio» (236).
  */

@@ -7,6 +7,8 @@
  * Fase 1C (mig 161): pestañas Cohortes y Ranking (owner, manager). El ranking tiene nombres: abrirlo queda auditado.
  * Fase 1D (mig 162): pestaña Embudo (owner, manager): embudo del anfitrión. Tiene nombres: abrirla queda auditado.
  * 166: Campañas (solo owner) — grupo de control: reservar un % sin la oferta y comparar los dos grupos.
+ * 237 (decisión del dueño, 7-dic): el cajero ve «Escanear» y «Miembros»; su Miembros es el modo caja (solo lectura, solo
+ * el local de la caja, WhatsApp enmascarado, «Solicitudes para atender en caja»). Antes estaba en Caja → Miembros.
  */
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -16,6 +18,8 @@ import { getLocalesClubParaRol, localActual, elegirLocal, setClubActivo, crearLo
   type LocalClub, type UmbralesAlerta } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { configurarClubUrl } from './qrFormato'
+import { usaMiembrosModoCaja } from './miembrosCaja'
+import { LOCAL_CAJA } from '../cash/fechaPendiente'
 
 const Escanear = lazy(() => import('./Escanear'))
 const Miembros = lazy(() => import('./Miembros'))
@@ -35,6 +39,8 @@ const Campanas = lazy(() => import('./Campanas'))
 type Vista = 'escanear' | 'miembros' | 'negocios' | 'excepciones' | 'reportes' | 'tablero' | 'cohortes' | 'ranking' | 'embudo' | 'promociones' | 'descuentos' | 'campanas' | 'locales'
 
 const VISTAS_GESTION: Vista[] = ['miembros', 'negocios', 'excepciones', 'reportes', 'promociones', 'descuentos']
+/** 237: lo que ve el cajero en el Club. Su «Miembros» es el modo caja (solo lectura). */
+const VISTAS_CAJERO: Vista[] = ['escanear', 'miembros']
 
 export default function ClubModule() {
   const { profile } = useAuth()
@@ -45,9 +51,12 @@ export default function ClubModule() {
   const rol = profile?.role
   // El contador solo ve el Tablero (totales del Club): ni Escanear, ni miembros, ni nombres.
   const esContador = profile?.role === 'contador'
+  // 237: el cajero ve «Escanear» y «Miembros» en modo caja (solo lectura, local de la caja). Nadie más usa ese modo.
+  const modoCaja = usaMiembrosModoCaja(rol)
   // 164: los avisos del Inicio llegan con ?vista=…(&miembro=… | &tipo=…). Solo owner y manager entran a otra pestaña.
   const pedida = params.get('vista') as Vista | null
-  const [vista, setVista] = useState<Vista>(() => (esContador ? 'tablero' : gestiona && pedida && VISTAS_GESTION.includes(pedida) ? pedida : 'escanear'))
+  const [vista, setVista] = useState<Vista>(() => (esContador ? 'tablero'
+    : pedida && ((gestiona && VISTAS_GESTION.includes(pedida)) || (modoCaja && VISTAS_CAJERO.includes(pedida))) ? pedida : 'escanear'))
   const abrirMiembro = params.get('miembro')
   const tipoExcepcion = params.get('tipo')
   const [locales, setLocales] = useState<LocalClub[] | null>(null)
@@ -121,12 +130,19 @@ export default function ClubModule() {
           {esOwner && <div className={`vt-nav-tab ${vista === 'locales' ? 'active' : ''}`} onClick={() => setVista('locales')}>Locales</div>}
         </div>
       )}
+      {modoCaja && (
+        <div className="vt-nav-tabs">
+          <div className={`vt-nav-tab ${vista === 'escanear' ? 'active' : ''}`} onClick={() => setVista('escanear')}>Escanear</div>
+          <div className={`vt-nav-tab ${vista === 'miembros' ? 'active' : ''}`} onClick={() => setVista('miembros')}>Miembros</div>
+        </div>
+      )}
 
       <Suspense key={local ?? 'sin-local'} fallback={<div className="module-loading"><span className="loading-mark">縁</span></div>}>
         {vista === 'locales' && esOwner && <Locales locales={locales ?? []} onCambio={cargarLocales} />}
         {vista === 'escanear' && !esContador && <Escanear />}
         {vista === 'tablero' && (gestiona || esContador) && <Tablero />}
         {vista === 'miembros' && gestiona && <Miembros abrirId={abrirMiembro} />}
+        {vista === 'miembros' && modoCaja && <Miembros caja={{ local: LOCAL_CAJA }} />}
         {vista === 'negocios' && gestiona && <Negocios />}
         {vista === 'excepciones' && gestiona && <Excepciones tipoInicial={tipoExcepcion} />}
         {vista === 'reportes' && gestiona && <Reportes />}

@@ -55,11 +55,18 @@ export function textosGuarda(g: Pick<ResultadoGuarda, 'contenido' | 'nombre'>): 
   return [g.contenido, g.nombre].filter((s): s is string => !!s).map(frase)
 }
 
-export type MotivoLote = 'solo_uno' | 'factor' | 'descripcion' | 'alternativa' | 'guarda'
+export type MotivoLote = 'solo_uno' | 'factor' | 'descripcion' | 'alternativa' | 'guarda' | 'codigo'
+/**
+ * Ronda 2 del #482: el artículo se propuso SOLO por el nombre limpio y al limpiarlo se quitó un código de modelo («Filtro
+ * 88B3» → «Filtro», «Pila CR2032» → «Pila»): puede ser otro producto. El porqué, o null si no aplica.
+ */
+export function aConfirmarPorCodigo(p: Propuesta): string | null {
+  return p.tipo === 'producto' && p.origen === 'nombre' && p.codigoQuitado ? `se quitó un código del nombre («${p.codigoQuitado}»): ¿es el mismo producto?` : null
+}
 /**
  * Por qué una propuesta COMPLETA no entra en el lote (el primero que aplica), o null si entra. Lo de antes de la pieza 2
  * (solo uno por uno, factor contra la descripción, factor leído con confianza media o baja, «¿o es X?» sin resolver) más
- * la guarda de presentación. La guarda reemplaza a la «otra presentación» de AUD-286 en las pantallas: su parte de
+ * la guarda de presentación y (ronda 2 del #482) el código de modelo quitado del nombre. La guarda reemplaza a la «otra presentación» de AUD-286 en las pantallas: su parte de
  * contenido compara lo mismo contra el nombre cuando el artículo no tiene contenido (medido en
  * `scripts/contenido/medirIngesta.ts`).
  */
@@ -69,6 +76,7 @@ export function motivoFueraDeLote(l: LineaFe, p: Propuesta, unidadDe: (productoI
   if (aConfirmarPorDescripcion(p)) return 'descripcion'
   if (alternativaPendiente(p)) return 'alternativa'
   if (g?.fueraDeLote) return 'guarda'
+  if (aConfirmarPorCodigo(p)) return 'codigo'
   return null
 }
 

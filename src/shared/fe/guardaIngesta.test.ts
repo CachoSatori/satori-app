@@ -1,8 +1,8 @@
 // Contenido por unidad, pieza 2: el adaptador de la guarda en la ingesta (`guardaIngesta.ts`). Datos FICTICIOS.
 import { describe, expect, it } from 'vitest'
 import type { ProductoCat } from './costos'
-import { guardaDeLinea, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda } from './guardaIngesta'
-import type { LineaFe, Origen, Propuesta } from './sugerencias'
+import { aConfirmarPorCodigo, guardaDeLinea, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda } from './guardaIngesta'
+import { propuestaCompleta, sugerirLinea, type Contexto, type LineaFe, type Origen, type Propuesta } from './sugerencias'
 
 const prod = (id: string, nombre: string, unidad: string, extra: object = {}) =>
   ({ id, location_id: 'L', nombre, unidad, area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos', ...extra }) as ProductoCat
@@ -68,5 +68,50 @@ describe('motivoFueraDeLote', () => {
     const l = { ...linea('LAVAPLATOS 18.9 L') }
     const P2 = new Map([['pL', prod('pL', 'Lavaplatos', 'litro')]])
     expect(motivoFueraDeLote(l, { tipo: 'producto', producto_id: 'pL', factor: 1000, origen: 'manual' }, id => P2.get(id)?.unidad, null)).toBe('factor')
+  })
+})
+
+// ── Ronda 2 del #482: un código de modelo quitado del nombre no entra en el lote ────────────────────────────────────────
+describe('ronda 2 #482 · código de modelo quitado del nombre: fuera del lote', () => {
+  const art = (id: string, nombre: string) => prod(id, nombre, 'ud')
+  const CAT = [art('pFi', 'Filtro'), art('pPi', 'Pila'), art('pVi', 'Vitamina'), art('pCu', 'Cuchilla'), art('pSe', 'Servilletas')]
+  const M = new Map(CAT.map(p => [p.id, p]))
+  const ctx: Contexto = { productos: CAT, reglas: [], reglasCuenta: [] }
+  const L = (detalle: string, unidad_comercial: string | null = null): LineaFe => ({ ...linea(detalle), cabys: null, unidad_comercial })
+  const motivo = (l: LineaFe) => {
+    const p = sugerirLinea(l, ctx)
+    return { p, m: motivoFueraDeLote(l, p, id => M.get(id)?.unidad, guardaDePropuesta(l, p, id => M.get(id))) }
+  }
+  it.each([
+    ['Filtro 88B3', 'pFi', '88B3'], ['Pila CR2032', 'pPi', 'CR2032'], ['Vitamina B12', 'pVi', 'B12'], ['Cuchilla 5512X', 'pCu', '5512X'],
+    ['Filtro REF 77A2', 'pFi', 'REF 77A2'],
+  ])('«%s» → «%s» por nombre, completa, pero fuera del lote con su porqué', (detalle, id, cod) => {
+    const { p, m } = motivo(L(detalle))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: id, origen: 'nombre', codigoQuitado: cod })
+    expect(propuestaCompleta(p)).toBe(true)
+    expect(m).toBe('codigo')
+    expect(aConfirmarPorCodigo(p)).toBe(`se quitó un código del nombre («${cod}»): ¿es el mismo producto?`)
+  })
+  it('control: «Servilletas paq 100» contra «Servilletas» (se quitó el empaque, no un código) sigue entrando', () => {
+    const { p, m } = motivo(L('Servilletas paq 100', 'CJ'))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pSe', origen: 'nombre', factor: 100 })
+    expect(p.tipo === 'producto' && p.codigoQuitado).toBeFalsy()
+    expect(propuestaCompleta(p)).toBe(true)
+    expect(m).toBeNull()
+  })
+  it('el código del proveedor (codigo_comercial) no cuenta como código de modelo', () => {
+    const l = { ...L('Filtro ZQ-77'), codigo: 'ZQ-77' }
+    const { p, m } = motivo(l)
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pFi', origen: 'nombre' })
+    expect(m).toBeNull()
+  })
+  it('elegido a mano o igual sin limpiar: sin el motivo', () => {
+    expect(aConfirmarPorCodigo({ tipo: 'producto', producto_id: 'pFi', factor: 1, origen: 'manual', codigoQuitado: '88B3' })).toBeNull()
+    const { p } = motivo(L('Filtro'))
+    expect(aConfirmarPorCodigo(p)).toBeNull()    // el artículo ya se llama con el código: coincide sin limpiar, no se quitó nada para encontrarlo
+    const conCod = [art('pF8', 'Filtro 88B3')]
+    const q = sugerirLinea(L('FILTRO 88B3'), { productos: conCod, reglas: [], reglasCuenta: [] })
+    expect(q).toMatchObject({ tipo: 'producto', producto_id: 'pF8', origen: 'nombre' })
+    expect(q.tipo === 'producto' && q.codigoQuitado).toBeFalsy()
   })
 })

@@ -204,7 +204,8 @@ export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: stri
 export type Propuesta =
   /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
   /** presentacion (AUD-286): el detalle y el nombre del producto dicen contenidos distintos («375 ml» vs «750 ml»): el porqué */
-  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string; presentacion?: string }
+  /** codigoQuitado (ronda 2 del #482): el artículo coincide solo por el nombre limpio y se quitó este código de modelo */
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string; presentacion?: string; codigoQuitado?: string }
   /** alternativa: el único producto del mismo CABYS cuyo nombre NO se parece; no es la propuesta, se ofrece «¿o es X?» */
   | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion; alternativa?: string }
   /** 211: motivo = el porqué del clasificador («por CABYS (servicio)», …) · soloUnoPorUno = división 63 (D5) */
@@ -383,8 +384,9 @@ const SACAR_DEL_NOMBRE: readonly RegExp[] = [
   // sueltas: «cj», «und», «unid», «uds», «c/u»
   new RegExp(String.raw`${ANTES}(?:cj|cja|unds?|unid|uds?|c\s*\/\s*u)${DESPUES}`, 'giu'),
 ]
-/** Prefijo de código del proveedor seguido del código («REF 77A2», «COD: 5512X», «SKU 0042»). */
-const PREFIJO_CODIGO = /(?<![\p{L}\d])(?:ref|cod|c[oó]d(?:igo)?|sku|art|item)\.?\s*[:#.-]?\s*[\p{L}\d][\p{L}\d./-]*\d[\p{L}\d./-]*(?![\p{L}\d])/giu
+/** Prefijo de código del proveedor seguido del código («REF 77A2», «COD: 5512X», «SKU 0042»). El prefijo es una palabra
+ * entera (ronda 2: «Refresco-2L» no es «ref» + «resco-2L»). */
+const PREFIJO_CODIGO = /(?<![\p{L}\d])(?:ref|cod|c[oó]d(?:igo)?|sku|art|item)(?!\p{L})\.?\s*[:#.-]?\s*[\p{L}\d][\p{L}\d./-]*\d[\p{L}\d./-]*(?![\p{L}\d])/giu
 /**
  * Código alfanumérico suelto: letras y al menos 2 dígitos («77A2», «5512X», «LM077»); «7up» o «V8» (un dígito) quedan, y
  * una dimensión «N x M» («4x6», «14X4», «20x30cm») también: dice qué es la pieza.
@@ -427,20 +429,32 @@ export function tamanoCanonico(texto: string | null): string {
  * Una dimensión («14X4"», «4x6») o un porcentaje quedan: dicen qué es. Tope 120 (el de `inv_productos`), tamaño incluido.
  */
 export function nombreNuevo(detalle: string | null, codigo: string | null = null): string {
+  return nombreYCodigos(detalle, codigo).nombre
+}
+/**
+ * `nombreNuevo` y los códigos de MODELO que sacó (ronda 2 del #482): los de «REF/COD/SKU …» y los alfanuméricos sueltos
+ * («88B3», «CR2032», «B12»). No cuentan el código del proveedor (corchetes o `codigo_comercial`), el empaque ni el tamaño.
+ */
+export function nombreYCodigos(detalle: string | null, codigo: string | null = null): { nombre: string; codigos: string[] } {
+  const codigos: string[] = []
   let t = sinCodigo(detalle, codigo) ?? ''
   const c = recortar(codigo)
   if (c) t = t.replace(new RegExp(`(?<![\\p{L}\\d])${escaparRe(c)}(?![\\p{L}\\d])`, 'giu'), ' ')
-  t = t.replace(PREFIJO_CODIGO, ' ').replace(/×/g, 'x')
+  t = t.replace(PREFIJO_CODIGO, m => { codigos.push(m.trim()); return ' ' }).replace(/×/g, 'x')
   const tamano = tamanoCanonico(t)
   for (const re of SACAR_DEL_NOMBRE) t = t.replace(re, ' ')
-  const ws = t.split(/\s+/).filter(w => w !== '' && !ES_CODIGO.test(w) && /[\p{L}\d%"″]/u.test(w))
+  const ws = t.split(/\s+/).filter(w => {
+    if (w === '' || !/[\p{L}\d%"″]/u.test(w)) return false
+    if (ES_CODIGO.test(w)) { codigos.push(w); return false }
+    return true
+  })
   // conectores que quedaron colgando al sacar el tamaño («Pack 350 ml y 473 ml» → «Pack», no «Pack y»)
   while (ws.length > 1 && COLGANTES.has(ws[ws.length - 1].toLowerCase())) ws.pop()
   while (ws.length > 1 && COLGANTES.has(ws[0].toLowerCase())) ws.shift()
   const resto = ws.join(' ')
   const que = limpiarNombre(resto).slice(0, tamano ? 120 - tamano.length - 1 : 120).trim()
   const s = [que, tamano].filter(Boolean).join(' ')
-  return s ? s[0].toUpperCase() + s.slice(1) : ''
+  return { nombre: s ? s[0].toUpperCase() + s.slice(1) : '', codigos }
 }
 
 /**
@@ -534,9 +548,16 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
   // 5 · nombre: igual (normalizado) o un único candidato que coincide (todas sus palabras, cubriendo 2/3 del detalle)
   // PR 4 ola 1: también el nombre que se propondría para el artículo nuevo («RON X ANEJO 0.75L» → «Ron x añejo 750 ml»)
   const nombre = normalizar(limpiarNombre(l.detalle))
-  const limpio = normalizar(nombreNuevo(l.detalle, l.codigo))
+  const nn = nombreYCodigos(l.detalle, l.codigo)
+  const limpio = normalizar(nn.nombre)
   const igual = propios.filter(p => { const n = normalizar(p.nombre); return n !== null && (n === nombre || n === limpio) })
-  if (igual.length === 1) return conAlt(aProducto(l, igual[0], 'nombre', ctx))
+  if (igual.length === 1) {
+    const prop = aProducto(l, igual[0], 'nombre', ctx)
+    // ronda 2 del #482: coincide SOLO por el nombre limpio y se quitó un código de modelo («Filtro 88B3» → «Filtro»):
+    // se propone, pero fuera del lote (`motivoFueraDeLote` → «codigo»)
+    const soloLimpio = normalizar(igual[0].nombre) !== nombre && nn.codigos.length > 0
+    return conAlt(soloLimpio && prop.tipo === 'producto' ? { ...prop, codigoQuitado: nn.codigos.join(' ') } : prop)
+  }
   const sobre = propios.filter(p => coincideNombre(l.detalle, p.nombre))
   if (sobre.length === 1) return conAlt(aProducto(l, sobre[0], 'nombre', ctx))
   // 6 · producto nuevo ya llenado

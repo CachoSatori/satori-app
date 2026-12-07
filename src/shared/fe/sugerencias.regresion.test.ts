@@ -9,11 +9,14 @@
 // igual): 144 son solo el nombre del artículo nuevo («Cebolla 2 kg 3 kg» → «Cebolla», «Cerveza lata 473 ml caja x 24» →
 // «Cerveza lata 473 ml», «Pack 350 ml y 473 ml» → «Pack», «Azúcar g» → «Azúcar») y 36 pasan de «nuevo» a origen «nombre»
 // («Servilletas paq 100» → el artículo «Servilletas», que antes se duplicaba). Las otras 2 520, idénticas.
+// Ronda 2 del #482: 54 casos nuevos al final («Huevos 77A2»); las 2 700 huellas de antes no cambian. Por nombre y por
+// CABYS proponen «Huevos» con el código de modelo quitado: fuera del lote (motivo «codigo»).
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { G_POR_OZ } from './conversiones'
 import { CATALOGO, casos, huella } from './sugerencias.corpus.testutil'
+import { aConfirmarPorCodigo, guardaDePropuesta, motivoFueraDeLote } from './guardaIngesta'
 import { aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, otraPresentacion, propuestaCompleta, sugerirLinea, type Propuesta } from './sugerencias'
 
 const base = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'sugerencias.regresion.base.json'), 'utf8')) as { casos: number; huellas: string }
@@ -61,7 +64,20 @@ describe('regresión de la cascada contra main (AUD-286/296)', () => {
     expect(cuenta.iguales + cuenta.presentacion + cuenta.onza + cuenta.medida).toBe(todos.length)
     // PR 4 ola 1: 6 casos pasan de «onza» a «iguales»: «Servilletas paq 100» por «Oz» ahora propone el artículo
     // «Servilletas» (en ud: sin factor de la tabla, ni el de la onza vieja ni el nuevo)
-    expect(cuenta).toEqual({ iguales: 1854, presentacion: 666, onza: 162, medida: 18 })    // fijo: si cambia, que se explique
+    // ronda 2 del #482: +51 iguales y +3 onza (los 54 de «Huevos 77A2»; los 3 por «Oz» y por código llevan la onza nueva)
+    expect(cuenta).toEqual({ iguales: 1905, presentacion: 666, onza: 165, medida: 18 })    // fijo: si cambia, que se explique
+  })
+  it('ronda 2 #482 · un código de modelo quitado del nombre nunca entra en el lote', () => {
+    const unidad = (id: string) => CATALOGO.find(x => x.id === id)?.unidad
+    const con = todos.map(c => ({ c, p: sugerirLinea(c.linea, c.ctx) })).filter(({ p }) => p.tipo === 'producto' && p.codigoQuitado)
+    for (const { c, p } of con) {
+      expect(c.linea.detalle, c.id).toBe('Huevos 77A2')
+      expect(aConfirmarPorCodigo(p), c.id).toBe('se quitó un código del nombre («77A2»): ¿es el mismo producto?')
+      expect(motivoFueraDeLote(c.linea, p, unidad, guardaDePropuesta(c.linea, p, id => CATALOGO.find(x => x.id === id))), c.id).not.toBeNull()
+      // el primero que aplica: por CABYS va antes «¿o es X?» (alternativa); sin otro motivo, «codigo»
+      if (!(p.tipo === 'producto' && p.alternativa)) expect(motivoFueraDeLote(c.linea, p, unidad, null), c.id).toBe('codigo')
+    }
+    expect(con.length).toBe(36)
   })
   it('ningún caso de otra presentación entra en el lote', () => {
     for (const c of todos) {

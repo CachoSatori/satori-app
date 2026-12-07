@@ -460,6 +460,9 @@ describe('PR 4 ola 1 · nombreNuevo: qué es + tamaño de UNA pieza', () => {
     ['Cerveza ficticia 5,2% 355ml', null, 'Cerveza ficticia 5,2% 355 ml'],
     ['Refresco 7up ficticio 355 ml', null, 'Refresco 7up ficticio 355 ml'],
     ['Aceite ficticio 3785 ML', null, 'Aceite ficticio 3785 ml'],
+    // ronda 2 del #482: el prefijo es una palabra entera («Refresco-2L» no es «ref» + código)
+    ['Refresco-2L', null, 'Refresco-2l'],
+    ['Refresco ficticio REF-77A2', null, 'Refresco ficticio'],
   ])('«%s» (código %s) → «%s»', (detalle, codigo, esperado) => {
     expect(nombreNuevo(detalle, codigo)).toBe(esperado)
   })

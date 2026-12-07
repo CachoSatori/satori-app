@@ -73,8 +73,13 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'i6_volatil': ([("returns jsonb\nlanguage plpgsql\nstable\nsecurity definer", "returns jsonb\nlanguage plpgsql\nvolatile\nsecurity definer")],
                    {'I-6'}),
     # ── reglas de la cuenta ──
-    'sin_b1': ([("                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n", "")], {'N11', 'N11b', 'O1'}),
+    'sin_b1': ([("                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n", "")], {'N11', 'N11b', 'N11c', 'O1'}),
     'b1_inclusivo': ([("and left(btrim(x.v ->> 'fecha'), 10) < v_corte_t", "and left(btrim(x.v ->> 'fecha'), 10) <= v_corte_t")], {'N11b'}),
+    # B-1 con límite de 60 días (decisión del dueño 6-dic): sin el límite · con el borde de 60 afuera
+    'b1_sin_limite': ([("\n       and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')", "")],
+                      {'N11c', 'O1'}),
+    'b1_limite_estricto': ([("and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60", "and left(btrim(x.v ->> 'fecha'), 10) > to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60")],
+                           {'N11c'}),
     'sin_futuro': ([("                when mv1.created_at > now() then 'pago_fecha_futura'\n", "")], {'V17', 'O1'}),
     'sin_aplicaciones': ([("             - case when mv1.movement_type = 'egreso_mercaderia' then coalesce(apl.monto, 0) else 0 end as monto_real",
                            "             - 0 as monto_real")], {'N08b', 'P08', 'O1'}),
@@ -376,12 +381,12 @@ class Oraculo:
         ev = r.choice(['fe', 'fe', 'total', 'fe_nulo', 'reclas', 'reclas', 'rech', 'nc', 'nc', 'nc', 'nc_hist', 'nd', 'nd_suelta',
                        'nota_excl', 'nota_nulo', 'desc', 'efecto', 'pagar', 'pagar', 'pagar', 'monto', 'monto', 'estado', 'sup',
                        'loc', 'mixto', 'usd', 'dudosa', 'futuro', 'antes', 'borrar', 'ingreso', 'cred_post', 'cred_post',
-                       'cred_pre', 'revertir', 'foto', 'foto', 'foto_mover', 'descartar', 'elegir', 'agrupar', 'agrupar', 'b1'])
+                       'cred_pre', 'revertir', 'foto', 'foto', 'foto_mover', 'descartar', 'elegir', 'agrupar', 'agrupar', 'b1', 'b1_viejo'])
         fs = [f for f in self.f if not self.f[f]['hist']]
         vivos = [k for k, m in self.mov.items() if m['vivo']]
         egresos = [k for k in vivos if not self.mov[k]['ing']]
         if ev in ('monto', 'estado', 'sup', 'loc', 'mixto', 'usd', 'dudosa', 'futuro', 'antes', 'borrar', 'cred_post', 'cred_pre',
-                  'foto', 'foto_mover', 'agrupar', 'b1') and not egresos:
+                  'foto', 'foto_mover', 'agrupar', 'b1', 'b1_viejo') and not egresos:
             ev = 'pagar'
         f = r.choice(fs)
         fa = self.f[f]
@@ -583,6 +588,11 @@ class Oraculo:
                 k, d = r.choice(egresos), self._k('d')
                 self.fotos[d] = dict(mov=k, vieja=True, fact=None)
                 q.append(f"select pg_temp.foto('{d}', '{k}', null, to_char(pg_temp.d(23), 'YYYY-MM-DD'));")
+        elif ev == 'b1_viejo':
+            # fecha de la foto ~100 días antes del corte: más de 60 antes de cualquier registro posible → mal leída, el pago queda
+            k, d = r.choice(egresos), self._k('d')
+            self.fotos[d] = dict(mov=k, vieja=False, fact=None)
+            q.append(f"select pg_temp.foto('{d}', '{k}', null, to_char(pg_temp.d(120), 'YYYY-MM-DD'));")
         self.eventos[ev] = self.eventos.get(ev, 0) + 1
         return ev
 

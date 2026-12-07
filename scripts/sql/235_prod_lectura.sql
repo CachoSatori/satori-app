@@ -118,15 +118,18 @@ _mo (hecho, hecho_id, clase, lado, supplier_id, location_id, moneda, monto, mont
      where e.movement_id in (select mv.id from mv) and e.changed -> 'status' ->> 'new' = 'aprobado'
      group by 1
   ),
-  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte (texto ISO; lo que no se lee, no cuenta)
+  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte (texto ISO; lo que no se lee, no cuenta) Y a
+  -- 60 días o menos antes del registro del pago (decisión del dueño 6-dic: una fecha más vieja es una lectura mala de la
+  -- foto y el pago queda en la cuenta)
   b1 as (
     select distinct d.linked_movement_id as mov
       from public.documents d
+      join mv on mv.id = d.linked_movement_id and mv.movement_type = 'egreso_mercaderia'
      cross join lateral jsonb_array_elements(case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
                                                   else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) x(v)
-     where d.linked_movement_id in (select mv.id from mv where mv.movement_type = 'egreso_mercaderia')
-       and btrim(coalesce(x.v ->> 'fecha', '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     where btrim(coalesce(x.v ->> 'fecha', '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
        and left(btrim(x.v ->> 'fecha'), 10) < to_char((public.fe_corte_historico() at time zone 'America/Costa_Rica')::date, 'YYYY-MM-DD')
+       and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')
   ),
   mv1 as (
     select mv.*,

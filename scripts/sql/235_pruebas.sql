@@ -562,6 +562,24 @@ select pg_temp.es('N11b foto con varias facturas, una del día antes del corte: 
 update public.documents set raw_json = jsonb_set(raw_json, '{documentos,1,fecha}', to_jsonb(to_char(pg_temp.d(20), 'YYYY-MM-DD')))
  where id = pg_temp.id('n11bd');
 select pg_temp.es('N11b la del día del corte: el pago entra', pg_temp.cta('n11b'), 'a_revisar:pago_de_mas');
+-- N11c · B-1 con límite de 60 días (decisión del dueño 6-dic): la fecha de la foto tiene que ser anterior al corte Y a 60
+-- días o menos antes del REGISTRO del pago (tt(3) = d(17)). Más vieja = mal leída: el pago queda. Sin fecha o con fecha
+-- futura: el pago queda.
+select pg_temp.sup('n11c', 219);
+select pg_temp.fe('n11cf', 3053, 219, 'prueba-235a', pg_temp.tt(2), 10000);
+select pg_temp.pago('n11c59', 'n11c', 'prueba-235a', 1000, pg_temp.tt(3)); select pg_temp.foto('n11cd59', 'n11c59', null, to_char(pg_temp.d(17 + 59), 'YYYY-MM-DD'));
+select pg_temp.pago('n11c60', 'n11c', 'prueba-235a', 1000, pg_temp.tt(3)); select pg_temp.foto('n11cd60', 'n11c60', null, to_char(pg_temp.d(17 + 60), 'YYYY-MM-DD'));
+select pg_temp.pago('n11c61', 'n11c', 'prueba-235a', 1000, pg_temp.tt(3)); select pg_temp.foto('n11cd61', 'n11c61', null, to_char(pg_temp.d(17 + 61), 'YYYY-MM-DD'));
+select pg_temp.pago('n11cnu', 'n11c', 'prueba-235a', 1000, pg_temp.tt(3)); select pg_temp.foto('n11cdnu', 'n11cnu');
+update public.documents set raw_json = raw_json - 'fecha' where id = pg_temp.id('n11cdnu');
+select pg_temp.pago('n11cfu', 'n11c', 'prueba-235a', 1000, pg_temp.tt(3)); select pg_temp.foto('n11cdfu', 'n11cfu', null, to_char(pg_temp.d(0) + 5, 'YYYY-MM-DD'));
+select pg_temp.pago('n11cm', 'n11c', 'prueba-235a', 7000, pg_temp.tt(3));
+select pg_temp.es('N11c 59 días antes del registro: el pago sale', pg_temp.mov('n11c59'), 'false|factura_anterior_corte|-');
+select pg_temp.es('N11c 60 días exactos: el pago sale', pg_temp.mov('n11c60'), 'false|factura_anterior_corte|-');
+select pg_temp.es('N11c 61 días (fecha mal leída): el pago queda', pg_temp.mov('n11c61'), 'true|-|-');
+select pg_temp.es('N11c foto sin fecha: el pago queda', pg_temp.mov('n11cnu'), 'true|-|-');
+select pg_temp.es('N11c fecha futura: el pago queda', pg_temp.mov('n11cfu'), 'true|-|-');
+select pg_temp.es('N11c la cuenta: 7 000 + 3 × 1 000 = la FE → al día', pg_temp.cta('n11c') || ' ' || pg_temp.num('n11c'), 'al_dia: 0|0|0');
 -- N12 · mismo proveedor, dos locales: exceso en uno y deuda en el otro → a revisar · otro_local
 select pg_temp.sup('n12', 214);
 select pg_temp.fe('n12f', 3061, 214, 'prueba-235a', pg_temp.tt(2), 10000);

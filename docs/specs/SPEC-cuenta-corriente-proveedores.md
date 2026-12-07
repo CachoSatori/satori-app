@@ -126,8 +126,11 @@ persona) · vínculo `unida` a una FE **de esta misma cuenta** (mismo grupo, loc
 - **Período:** el detalle se muestra **por mes** (facturado · notas · pagado · devoluciones · saldo del mes · acumulado).
   La foto de un mes cerrado se calcula con lo emitido y lo pagado hasta el fin de ese mes; es informativa.
 - **Borde B-1 (pago de una factura anterior al corte registrada después):** si la foto unida al movimiento dice una
-  fecha de factura anterior al corte, el pago **sale** de la cuenta, con aviso. Prod: 6 pagos; 204 de 213 traen la
-  fecha. Sin foto no se sabe: el pago entra y, si sobra, la cuenta cae en `pago_de_mas` («a revisar»), nunca en confiable.
+  fecha de factura anterior al corte **y a 60 días o menos antes del registro del pago** (`created_at`), el pago
+  **sale** de la cuenta, con aviso (**decisión del dueño 6-dic: límite 60 días**). Una fecha más vieja se toma como mal
+  leída y el pago queda (prod 6-dic: 20 de 21 fotos con fecha anterior al corte estaban a 148–5 113 días del registro;
+  con el límite sale 1 pago). Sin foto, sin fecha o con fecha futura no se sabe: el pago entra y, si sobra, la cuenta cae
+  en `pago_de_mas` («a revisar»), nunca en confiable.
 - **Borde inverso (FE posterior al corte con pago registrado antes):** la FE queda en el debe sin su pago → «le
   debemos». Lado seguro (nunca inventa saldo). Aviso en el detalle. Prod: 0.
 - **Sin saldo inicial.** Lo que el proveedor debía o le debíamos antes del corte no está en la cuenta. Queda escrito

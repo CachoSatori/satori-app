@@ -22,7 +22,8 @@
 --          última fila de `movement_edits` con `changed.status.new = 'aprobado'`, o `created_at` (como `pago-notificar`).
 --          Moneda derivada (1.7): currency USD → cuenta USD por `amount_usd`; ₡ + $ que calza con el TC → cuenta USD;
 --          ₡ + $ que no calza → CRC por `amount_crc` con duda `pago_mixto`; no se puede saber → fuera `pago_moneda_dudosa`.
---          B-1: si una foto unida al pago dice una fecha de factura anterior al corte, el pago sale (aviso).
+--          B-1: si una foto unida al pago dice una fecha de factura anterior al corte y a 60 días o menos antes del
+--          registro del pago, el pago sale (aviso). Más vieja = fecha mal leída: el pago queda (decisión del dueño 6-dic).
 --          Fecha futura: fuera hasta su fecha, con duda `pago_fecha_futura`.
 --        · Devolución de plata: `ingreso` aprobado con proveedor: debe. Un ingreso «Devolución de proveedor» sin proveedor
 --          queda fuera y deja la duda `devolucion_sin_asignar` en las cuentas de su local con neto a favor.
@@ -215,15 +216,18 @@ begin
      where e.movement_id in (select mv.id from mv) and e.changed -> 'status' ->> 'new' = 'aprobado'
      group by 1
   ),
-  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte (texto ISO; lo que no se lee, no cuenta)
+  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte (texto ISO; lo que no se lee, no cuenta) Y a
+  -- 60 días o menos antes del registro del pago (decisión del dueño 6-dic: una fecha más vieja es una lectura mala de la
+  -- foto y el pago queda en la cuenta)
   b1 as (
     select distinct d.linked_movement_id as mov
       from public.documents d
+      join mv on mv.id = d.linked_movement_id and mv.movement_type = 'egreso_mercaderia'
      cross join lateral jsonb_array_elements(case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
                                                   else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) x(v)
-     where d.linked_movement_id in (select mv.id from mv where mv.movement_type = 'egreso_mercaderia')
-       and btrim(coalesce(x.v ->> 'fecha', '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     where btrim(coalesce(x.v ->> 'fecha', '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
        and left(btrim(x.v ->> 'fecha'), 10) < v_corte_t
+       and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')
   ),
   mv1 as (
     select mv.*,

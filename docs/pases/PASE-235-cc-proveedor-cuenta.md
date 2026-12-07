@@ -37,24 +37,29 @@ pantallas ni sagrados. La tarjeta vieja (212/216) queda como está (D-9).
 La consulta está **generada desde el texto de la migración** (`235_pruebas.py --prod-lectura`) y la batería exige que dé
 lo mismo que `_cc_cuentas` en los casos (L1). Solo conteos.
 
-| Qué | Prod 6-dic | Spec §8 «Hoy con B-1» |
-|---|---|---|
-| Cuentas CRC con cédula | 20 | 20 |
-| Neto ≥ ₡500 | 2 | 2 |
-| Confiable | 0 | 0 |
-| A revisar (las 2 por `pago_de_mas`) | 2 | 2 |
-| Le debemos / al día | 14 / 4 | — |
-| Cuentas con NC firme | 4 | 4 |
-| Sin cuenta (sin cédula, proveedor × local) | 21 | 21 |
-| Cuentas USD | 1 (le debemos) | — |
-| Fuera: FE de emisor sin proveedor | 77 | 77 |
+**B-1 con límite de 60 días (decisión del dueño 6-dic, ronda 2):** el pago sale solo si la fecha de factura de la foto es
+anterior al corte **y** está a 60 días o menos antes del `created_at` del pago. Una fecha más vieja se toma como mal leída
+y el pago queda en la cuenta (sin aviso ni duda: no se agregó un motivo nuevo). Sin fecha o con fecha futura: el pago queda.
 
-**Hallazgo B-1 (para el coordinador):** la regla de la spec («la foto dice una fecha de factura anterior al corte → el pago
-sale») saca hoy **21** pagos de cuentas con cédula, no 6. 20 de esos 21 traen en la foto una fecha de **148 a 5 113 días**
-antes del registro: son lecturas malas de la fecha (año mal leído), no facturas viejas. Lado seguro (sale plata pagada,
-nunca se fabrica saldo) y el resultado de hoy es el mismo con o sin ese límite (medido: con «solo fechas de hasta 60 días
-antes del corte» saldría 1 pago y los estados quedan 2 / 14 / 4 igual). No se agregó la condición (P1: se vuelve a la
-spec). Decisión a la cola: ¿B-1 con ventana de 60 días (la `VENTANA_DIAS` de `fechaFactura.ts`)?
+| Qué | Ronda 1 (B-1 sin límite) | Ronda 2 (B-1 con 60 días) | Spec §8 «Hoy» (sin B-1) |
+|---|---|---|---|
+| Pagos que salen por B-1 | 21 | **1** | — |
+| Pagos en cuentas con cédula | 91 | **111** | 111 |
+| Cuentas CRC con cédula | 20 | 20 | 20 |
+| Neto ≥ ₡500 | 2 | **3** | 3 |
+| Confiable | 0 | 0 | 0 |
+| A revisar (todas por `pago_de_mas`) | 2 | **3** | 3 |
+| Le debemos / al día | 14 / 4 | **12 / 5** | 14 / 3 |
+| Cuentas con NC firme | 4 | 4 | 4 |
+| Sin cuenta (sin cédula, proveedor × local) | 21 | 21 | 21 |
+| Cuentas USD | 1 (le debemos) | 1 (le debemos) | — |
+| Fuera: FE de emisor sin proveedor | 77 | 77 | 77 |
+
+Los 20 pagos que vuelven a la cuenta tenían en la foto una fecha de 148 a 5 113 días antes del registro (año mal leído).
+Con ellos adentro hay más pagado: dos cuentas pasan de «le debemos» a «al día» o «a revisar». La diferencia con «Hoy»
+de §8 en le debemos / al día (12 / 5 contra 14 / 3) no se investigó: §8 se midió de mañana y prod cambió en el día.
+**Corrección de la ronda 1:** ahí se dijo que con un límite de 60 días «los estados quedan igual». Estaba mal: esa
+cuenta aparte volvía a meter los pagos con monto 0. La medición buena es la de esta tabla.
 
 ## 4. Pruebas (local Postgres 16 con 207–233 aplicadas; staging no tiene la 231)
 

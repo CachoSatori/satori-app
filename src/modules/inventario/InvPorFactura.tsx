@@ -38,7 +38,7 @@ import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type R
 import {
   aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
-import { guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda, type GuardaLinea } from '../../shared/fe/guardaIngesta'
+import { aConfirmarPorCodigo, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda, type GuardaLinea } from '../../shared/fe/guardaIngesta'
 import AvisoGuarda from './AvisoGuarda'
 import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
@@ -464,6 +464,11 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
         <AvisoGuarda guarda={guarda} ocupado={ocupado} onAsociarIgual={onAsociarIgual}
           onEsOtro={() => { if (!editando) onCambiar(); setEnfocar(n => n + 1) }} />
       ))}
+      {(() => {
+        // ronda 2 del #482: coincide solo por el nombre limpio y se quitó un código de modelo: a confirmar, fuera del lote
+        const porque = aConfirmarPorCodigo(p)
+        return porque ? <div data-bloque="codigo-quitado">A confirmar: {porque} Aceptala en esta línea si es el mismo (no entra en «Aceptar las N sugeridas»).</div> : null
+      })()}
       {otraLineaAvisa && <div data-bloque="grupo-con-aviso">Otra línea igual de esta factura tiene un aviso: se decide en esa (no entra en «Aceptar las N sugeridas»).</div>}
       {(() => {
         const porque = aConfirmarPorDescripcion(p)

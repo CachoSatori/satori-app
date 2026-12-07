@@ -132,26 +132,32 @@ _mo (hecho, hecho_id, clase, lado, supplier_id, location_id, moneda, monto, mont
                                                   else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) x(v)
      where coalesce(nullif(btrim(x.v ->> 'tipo'), ''), d.tipo) in ('factura', 'tiquete', 'factura_compra')
   ),
+  -- ronda 5 (decisión del dueño 7-dic): la fecha se valida SIN lanzar errores (una lectura mala no puede romper la
+  -- consulta de nadie): año 2000–2099, mes 01–12, día que existe en ese mes; recién ahí make_date. Lo demás, null.
   fotf as materialized (
-    select z.mov, z.fecha, z.creado
+    select z.mov, z.fecha, z.creado, (z.fecha is not null and z.fecha <= z.creado) as valida
       from (select f.mov, f.creado,
-                   case when f.ftxt ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
-                         and substr(f.ftxt, 9, 2)::integer
-                             <= extract(day from (left(f.ftxt, 7) || '-01')::date + interval '1 month' - interval '1 day')
-                        then f.ftxt::date end as fecha
+                   case when f.ftxt ~ '^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+                        then case when substr(f.ftxt, 9, 2)::integer
+                                       <= extract(day from make_date(substr(f.ftxt, 1, 4)::integer, substr(f.ftxt, 6, 2)::integer, 1)
+                                                           + interval '1 month' - interval '1 day')
+                                  then make_date(substr(f.ftxt, 1, 4)::integer, substr(f.ftxt, 6, 2)::integer, substr(f.ftxt, 9, 2)::integer)
+                             end
+                   end as fecha
               from fotf0 f) z
-     where z.fecha is not null and z.fecha <= z.creado
   ),
   -- por pago: B-1 y «con fecha de factura» (ronda 4, decisión del dueño 6-dic sobre Q03: con varias fechas de factura,
-  -- B-1 saca el pago solo si TODAS caen en su ventana, y el pago tiene fecha solo si TODAS son desde el corte)
+  -- B-1 saca el pago solo si TODAS caen en su ventana, y el pago tiene fecha solo si TODAS son desde el corte). Ronda 5
+  -- (decisión del dueño 7-dic): TODAS las facturas del pago tienen que tener fecha válida (real y no posterior al
+  -- registro); con una sola sin fecha válida, el pago no tiene fecha y no sale por B-1.
   fpp as (
     select f.mov,
            -- B-1: fecha de factura anterior al corte Y a 60 días o menos antes del registro del pago (decisión del dueño 6-dic:
            -- una fecha más vieja es una lectura mala y el pago queda en la cuenta)
-           bool_and(f.fecha < (public.fe_corte_historico() at time zone 'America/Costa_Rica')::date and f.fecha >= f.creado - 60) as b1,
+           bool_and(f.valida and f.fecha < (public.fe_corte_historico() at time zone 'America/Costa_Rica')::date and f.fecha >= f.creado - 60) as b1,
            -- ronda 3 (X01): un pago sin fecha de factura desde el corte puede ser de una factura vieja y tapar una FE nueva:
            -- la cuenta no puede ser confiable (`pago_sin_fecha_factura`). No cambia el saldo.
-           bool_and(f.fecha >= (public.fe_corte_historico() at time zone 'America/Costa_Rica')::date) as con_fecha
+           bool_and(f.valida and f.fecha >= (public.fe_corte_historico() at time zone 'America/Costa_Rica')::date) as con_fecha
       from fotf f group by f.mov
   ),
   b1 as (select fpp.mov from fpp where fpp.b1),

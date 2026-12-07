@@ -87,6 +87,16 @@ todas caigan en su ventana y el pago tiene fecha solo si todas son desde el cort
 | Pagos que salen por B-1 | 1 | **0** |
 | Pagos en cuenta | 111 | 112 (vuelve el de B-1; prod también cambia en el día: sin cédula pasó de 102 a 104) |
 
+**Ronda 5 (decisión del dueño 7-dic, mínima):** todas las facturas del pago tienen que tener fecha válida para «con
+fecha» y para B-1; la fecha se valida sin errores (años 2000–2099, día que existe, `make_date` solo después de validar).
+
+| Prod 7-dic (solo lectura) | Ronda 4 | Ronda 5 |
+|---|---|---|
+| Confiable / a revisar / le debemos / al día | 0 / 3 / 12 / 5 | **0 / 3 / 12 / 5** (sin cambios) |
+| Pagos con la duda `pago_sin_fecha_factura` / cuentas | 72 / 12 | **72 / 12** |
+| Pagos que salen por B-1 | 0 | 0 |
+| Cuentas que serían confiables sin esa duda | 0 | 0 |
+
 ## 4. Pruebas (local Postgres 16 con 207–233 aplicadas; staging no tiene la 231)
 
 `python3 scripts/sql/235_pruebas.py --psql "<local>"`: casos de la spec §3.1, §3.2 y §3.3 con el esperado de sus tablas,

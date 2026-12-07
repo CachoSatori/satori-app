@@ -137,6 +137,10 @@ persona) · vínculo `unida` a una FE **de esta misma cuenta** (mismo grupo, loc
   (AAAA-MM-DD que existe) **no posterior al día del registro** del pago (hora CR); si no, el documento no tiene fecha.
   Con **varias** fechas de factura en un pago, B-1 lo saca solo si **todas** caen en su ventana; si las fechas no
   coinciden (una desde el corte y otra más vieja), el pago queda en la cuenta con la duda `pago_sin_fecha_factura`.
+  **Ronda 5 (decisión del dueño 7-dic):** **todas** las facturas del pago (factura, tiquete, factura de compra) tienen que
+  tener fecha válida; con una sola sin fecha válida (falta, es imposible o es futura), el pago no tiene fecha (duda) y
+  **no sale por B-1**. La fecha se valida sin lanzar errores: solo años 2000–2099 y un día que exista; una lectura mala
+  nunca rompe la cuenta de nadie.
 - **Borde inverso (FE posterior al corte con pago registrado antes):** la FE queda en el debe sin su pago → «le
   debemos». Lado seguro (nunca inventa saldo). Aviso en el detalle. Prod: 0.
 - **Sin saldo inicial.** Lo que el proveedor debía o le debíamos antes del corte no está en la cuenta. Queda escrito

@@ -74,7 +74,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                    {'I-6'}),
     # ── reglas de la cuenta ──
     'sin_b1': ([("                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n", "")], {'N11', 'N11c', 'O1'}),
-    'b1_inclusivo': ([("bool_and(f.fecha < v_corte_d and", "bool_and(f.fecha <= v_corte_d and")], {'X03e'}),
+    'b1_inclusivo': ([("bool_and(f.valida and f.fecha < v_corte_d and", "bool_and(f.valida and f.fecha <= v_corte_d and")], {'X03e'}),
     # B-1 con límite de 60 días (decisión del dueño 6-dic): sin el límite · con el borde de 60 afuera
     'b1_sin_limite': ([(" and f.fecha >= f.creado - 60) as b1", ") as b1")],
                       {'N11c', 'O1'}),
@@ -83,22 +83,34 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # ronda 3 (X01): sin la duda «pago sin fecha de factura» · la fecha anterior al corte también vale como fecha
     'r3_sin_pago_sin_fecha': ([("     where mo.dentro and mo.clase = 'pago' and not mo.con_fecha", "     where false and mo.dentro and mo.clase = 'pago' and not mo.con_fecha")],
                               {'X01', 'X01b', 'N01b', 'O1'}),
-    'r3_fecha_vieja_vale': ([("           bool_and(f.fecha >= v_corte_d) as con_fecha", "           true as con_fecha")], {'X01b', 'N01b', 'O1'}),
+    'r3_fecha_vieja_vale': ([("           bool_and(f.valida and f.fecha >= v_corte_d) as con_fecha", "           bool_and(f.valida) as con_fecha")], {'X01b', 'N01b', 'O1'}),
     # ronda 3 (X02): una devolución que excede vuelve a ser firme
     'r3_devolucion_excede_firme': ([(" and not x.devolucion_excede\n", "\n")], {'X02'}),
     # ronda 4: cualquier documento da fecha · una fecha posterior al registro vale · con fechas mezcladas basta una ·
     # B-1 con que una caiga en su ventana · la lista sin con_fecha · una aplicación en otra moneda baja el pago
     'q_cualquier_documento': ([("     where coalesce(nullif(btrim(x.v ->> 'tipo'), ''), d.tipo) in ('factura', 'tiquete', 'factura_compra')\n", "")],
                               {'Q01', 'Q04'}),
-    'q_fecha_futura_vale': ([("     where z.fecha is not null and z.fecha <= z.creado", "     where z.fecha is not null")], {'Q02'}),
-    'q_fechas_mezcladas': ([("           bool_and(f.fecha >= v_corte_d) as con_fecha", "           bool_or(f.fecha >= v_corte_d) as con_fecha")],
+    'q_fecha_futura_vale': ([("(z.fecha is not null and z.fecha <= z.creado) as valida", "(z.fecha is not null) as valida")], {'Q02'}),
+    'q_fechas_mezcladas': ([("           bool_and(f.valida and f.fecha >= v_corte_d) as con_fecha", "           bool_or(f.valida and f.fecha >= v_corte_d) as con_fecha")],
                            {'Q03', 'Q03b', 'N11b'}),
-    'q_b1_alguna': ([("           bool_and(f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1", "           bool_or(f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1")],
+    'q_b1_alguna': ([("           bool_and(f.valida and f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1", "           bool_or(f.valida and f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1")],
                     {'Q03b', 'N11b'}),
     'q_lista_sin_confecha': ([("'con_fecha', coalesce((m.extra ->> 'con_fecha_factura')::boolean, true))) from mo m)", "'sin_fecha', true)) from mo m)")],
                              {'Q14'}),
     'q_apl_cualquier_moneda': ([("      left join apl on apl.mov = mv1.id and apl.cur = coalesce(mv1.pmon, 'CRC')", "      left join apl on apl.mov = mv1.id")],
                                {'Q15'}),
+    # ronda 5 (decisión del dueño 7-dic): las facturas sin fecha válida se ignoran (en vez de quitar la fecha al pago) ·
+    # cualquier año (una fecha «0000-…» rompe la consulta) · las dos del verificador sobre el tipo del documento
+    'r5_ignora_sin_fecha': ([("           bool_and(f.valida and f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1",
+                              "           bool_and(f.fecha < v_corte_d and f.fecha >= f.creado - 60) filter (where f.valida) as b1"),
+                             ("           bool_and(f.valida and f.fecha >= v_corte_d) as con_fecha",
+                              "           bool_and(f.fecha >= v_corte_d) filter (where f.valida) as con_fecha")],
+                            {'R01', 'R01b', 'R01c', 'R14b'}),
+    'r5_anio_libre': ([("case when f.ftxt ~ '^20[0-9]{2}-", "case when f.ftxt ~ '^[0-9]{4}-")], {'R13'}),
+    'v03_sin_respaldo_tipo_columna': ([("     where coalesce(nullif(btrim(x.v ->> 'tipo'), ''), d.tipo) in ('factura', 'tiquete', 'factura_compra')",
+                                        "     where nullif(btrim(x.v ->> 'tipo'), '') in ('factura', 'tiquete', 'factura_compra')")], {'R15'}),
+    'v04_solo_tipo_columna': ([("     where coalesce(nullif(btrim(x.v ->> 'tipo'), ''), d.tipo) in ('factura', 'tiquete', 'factura_compra')",
+                                "     where d.tipo in ('factura', 'tiquete', 'factura_compra')")], {'R16'}),
     'sin_futuro': ([("                when mv1.created_at > now() then 'pago_fecha_futura'\n", "")], {'V17', 'O1'}),
     'sin_aplicaciones': ([("             - case when mv1.movement_type = 'egreso_mercaderia' then coalesce(apl.monto, 0) else 0 end as monto_real",
                            "             - 0 as monto_real")], {'N08b', 'P08', 'O1'}),
@@ -354,8 +366,9 @@ class Oraculo:
             # ronda 4: fechas de factura válidas del pago (no posteriores al día del registro). B-1 si TODAS caen en su ventana
             # (antes del corte y a 60 días o menos del registro); «con fecha» si TODAS son desde el corte
             c = self._dia(k)
-            fechas = [y['dia'] for y in self.fotos.values() if y['mov'] == k and y['dia'] <= c]
-            if fechas and all(c - 60 <= d < 0 for d in fechas):
+            # ronda 5: TODAS las facturas del pago con fecha válida (no posterior al registro); si no, ni B-1 ni «con fecha»
+            fechas = [y['dia'] for y in self.fotos.values() if y['mov'] == k]
+            if fechas and all(c - 60 <= d < 0 and d <= c for d in fechas):
                 continue
             usd, tc, crc = m['usd'], m['tc'], m['crc']
             mixto = False
@@ -377,7 +390,7 @@ class Oraculo:
                 filas.append((m['sup'], m['loc'], 'CRC', 'fuera', 0, None, 'pago_moneda_dudosa'))
                 continue
             # ronda 3 (X01): sin foto con fecha de factura legible desde el corte → duda (no cambia el saldo)
-            if not (fechas and all(d >= 0 for d in fechas)):
+            if not (fechas and all(0 <= d <= c for d in fechas)):
                 filas.append((m['sup'], m['loc'], pmon, 'fuera', 0, None, 'pago_sin_fecha_factura'))
             real = (usd if pmon == 'USD' else crc)
             if pmon == 'CRC':

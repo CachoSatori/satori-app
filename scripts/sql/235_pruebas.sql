@@ -1031,6 +1031,182 @@ select pg_temp.cred('q15c', 'q15', 1000, pg_temp.tt(1));
 select pg_temp.aplicar('q15a', 'q15c', 'q15m', 1000);
 select pg_temp.es('Q15 USD con aplicación en colones: exceso 5 $', pg_temp.num('q15', 'prueba-235a', 'USD'), '5|5|0');
 
+-- ══════════ CASOS DEL VERIFICADOR del #474, ronda 5 (R00–R13), portados. Ficticios. ══════════
+-- base(k, n): FE 10 000 pagada exacta (foto automática), NC firme 1 000 → confiable 1 000. Encima, cada caso agrega lo suyo.
+create function pg_temp.base(k text, n integer) returns void language plpgsql as $$
+begin
+  perform pg_temp.sup(k, n);
+  perform pg_temp.fe(k || 'a', n * 10 + 1, n, 'prueba-235a', pg_temp.tt(2), 10000);
+  perform pg_temp.pago(k || 'p', k, 'prueba-235a', 10000, pg_temp.tt(3));
+  perform pg_temp.fe(k || 'n', n * 10 + 2, n, 'prueba-235a', pg_temp.tt(5), 1000, 'nota_credito', pg_temp.clave(n * 10 + 1), '02');
+end $$;
+-- documento con raw_json libre unido a un movimiento
+create function pg_temp.docj(k text, mov text, tipo text, j jsonb) returns uuid language plpgsql as $$
+declare i uuid;
+begin
+  insert into public.documents (image_path, sha256, tipo, raw_json, estado, linked_movement_id, created_at)
+  values ('prueba-235/r-' || k || '.jpg', md5('r235-' || k), tipo, j, 'procesado', pg_temp.id(mov), now()) returning id into i;
+  return pg_temp.reg(k, i);
+end $$;
+grant execute on all functions in schema pg_temp to public;
+
+-- R00 control: la base es confiable
+select pg_temp.base('r00', 1700);
+select pg_temp.es('R00 control base confiable', pg_temp.cta('r00') || ' ' || pg_temp.num('r00'), 'confiable: 0|1000|1000');
+
+-- R01 · X01 escondido: pago de 15 000 con DOS facturas en la foto: una con fecha nueva (la FE del sistema) y otra SIN fecha
+--       legible (la factura vieja). FE nueva C 5 000 sin pagar. Realidad: le debemos 4 000. No puede ser confiable.
+select pg_temp.sup('r01', 1701);
+select pg_temp.fe('r01a', 17011, 1701, 'prueba-235a', pg_temp.tt(2), 10000);
+select pg_temp.fe('r01n', 17012, 1701, 'prueba-235a', pg_temp.tt(5), 1000, 'nota_credito', pg_temp.clave(17011), '02');
+select pg_temp.fe('r01c', 17013, 1701, 'prueba-235a', pg_temp.tt(6), 5000);
+select pg_temp.pago('r01p', 'r01', 'prueba-235a', 15000, pg_temp.tt(3), foto => false);
+select pg_temp.docj('r01d', 'r01p', 'factura', jsonb_build_object('documentos', jsonb_build_array(
+  jsonb_build_object('tipo', 'factura', 'fecha', to_char(pg_temp.d(17), 'YYYY-MM-DD')),
+  jsonb_build_object('tipo', 'factura'))));
+select pg_temp.es('R01 factura con fecha + factura SIN fecha en el mismo pago: NO confiable', pg_temp.est('r01'), 'a_revisar');
+-- R01b · igual, la segunda factura con fecha imposible (mes 13)
+select pg_temp.sup('r01b', 1702);
+select pg_temp.fe('r01ba', 17021, 1702, 'prueba-235a', pg_temp.tt(2), 10000);
+select pg_temp.fe('r01bn', 17022, 1702, 'prueba-235a', pg_temp.tt(5), 1000, 'nota_credito', pg_temp.clave(17021), '02');
+select pg_temp.fe('r01bc', 17023, 1702, 'prueba-235a', pg_temp.tt(6), 5000);
+select pg_temp.pago('r01bp', 'r01b', 'prueba-235a', 15000, pg_temp.tt(3), foto => false);
+select pg_temp.docj('r01bd', 'r01bp', 'factura', jsonb_build_object('documentos', jsonb_build_array(
+  jsonb_build_object('tipo', 'factura', 'fecha', to_char(pg_temp.d(17), 'YYYY-MM-DD')),
+  jsonb_build_object('tipo', 'factura', 'fecha', '2026-13-01'))));
+select pg_temp.es('R01b factura con fecha + factura con fecha imposible: NO confiable', pg_temp.est('r01b'), 'a_revisar');
+-- R01c · igual, dos fotos separadas (una con fecha nueva, otra de factura sin fecha)
+select pg_temp.sup('r01c', 1703);
+select pg_temp.fe('r01ca', 17031, 1703, 'prueba-235a', pg_temp.tt(2), 10000);
+select pg_temp.fe('r01cn', 17032, 1703, 'prueba-235a', pg_temp.tt(5), 1000, 'nota_credito', pg_temp.clave(17031), '02');
+select pg_temp.fe('r01cc', 17033, 1703, 'prueba-235a', pg_temp.tt(6), 5000);
+select pg_temp.pago('r01cp', 'r01c', 'prueba-235a', 15000, pg_temp.tt(3));
+select pg_temp.doc('r01cd', 'r01cp', 'factura', null);
+select pg_temp.es('R01c foto con fecha + otra foto de factura sin fecha: NO confiable', pg_temp.est('r01c'), 'a_revisar');
+
+-- R02 · tipo de documento con MAYÚSCULAS («Factura») y fecha nueva: lado seguro (sin fecha → a revisar), nunca error
+select pg_temp.base('r02', 1704);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r02p');
+select pg_temp.doc('r02d', 'r02p', 'Factura', to_char(pg_temp.d(17), 'YYYY-MM-DD'));
+select pg_temp.es('R02 tipo «Factura» (mayúscula): no da fecha, cifras iguales', pg_temp.cta('r02') || ' ' || pg_temp.num('r02'), 'a_revisar:pago_sin_fecha_factura 0|1000|1000');
+-- R03 · tipo NULO en la columna y en el JSON
+select pg_temp.base('r03', 1705);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r03p');
+select pg_temp.docj('r03d', 'r03p', null, jsonb_build_object('fecha', to_char(pg_temp.d(17), 'YYYY-MM-DD')));
+select pg_temp.es('R03 tipo nulo: sin fecha', pg_temp.cta('r03'), 'a_revisar:pago_sin_fecha_factura');
+
+-- R04 · una foto de factura (fecha nueva) + una PROFORMA vieja anterior al corte en el mismo pago: la proforma no cuenta
+select pg_temp.base('r04', 1706);
+select pg_temp.doc('r04d', 'r04p', 'proforma', to_char(pg_temp.d(25), 'YYYY-MM-DD'));
+select pg_temp.es('R04 factura + proforma vieja: confiable y el pago dentro', pg_temp.cta('r04') || ' ' || pg_temp.mov('r04p'), 'confiable: true|-|-');
+-- R04b · factura en la ventana de B-1 + proforma de fecha nueva: B-1 saca el pago (la proforma no da fecha)
+select pg_temp.sup('r04b', 1707);
+select pg_temp.fe('r04ba', 17071, 1707, 'prueba-235a', pg_temp.tt(2), 10000);
+select pg_temp.pago('r04bp', 'r04b', 'prueba-235a', 10000, pg_temp.tt(3), foto => false);
+select pg_temp.doc('r04bd', 'r04bp', 'factura', to_char(pg_temp.d(25), 'YYYY-MM-DD'));
+select pg_temp.doc('r04be', 'r04bp', 'proforma', to_char(pg_temp.d(17), 'YYYY-MM-DD'));
+select pg_temp.es('R04b factura B-1 + proforma nueva: el pago sale', pg_temp.mov('r04bp'), 'false|factura_anterior_corte|-');
+
+-- R05 · borde del día del registro en hora CR: pago registrado a las 23:30 CR del día D (ya es D+1 en UTC)
+select pg_temp.base('r05', 1708);
+update public.cash_movements set created_at = (pg_temp.d(17) + time '23:30') at time zone 'America/Costa_Rica' where id = pg_temp.id('r05p');
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r05p');
+select pg_temp.doc('r05d', 'r05p', 'factura', to_char(pg_temp.d(17), 'YYYY-MM-DD'));
+select pg_temp.es('R05 fecha = día CR del registro (23:30 CR): vale', pg_temp.cta('r05'), 'confiable:');
+update public.documents set raw_json = jsonb_build_object('tipo', 'factura', 'fecha', to_char(pg_temp.d(16), 'YYYY-MM-DD')) where id = pg_temp.id('r05d');
+select pg_temp.es('R05b fecha = D+1 (día UTC, futuro en CR): no vale', pg_temp.cta('r05'), 'a_revisar:pago_sin_fecha_factura');
+-- R05c · 00:10 CR del día D (todavía D−1 nada; en UTC es D 06:10): fecha D vale, D+1 no
+select pg_temp.base('r05c', 1709);
+update public.cash_movements set created_at = (pg_temp.d(17) + time '00:10') at time zone 'America/Costa_Rica' where id = pg_temp.id('r05cp');
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r05cp');
+select pg_temp.doc('r05cd', 'r05cp', 'factura', to_char(pg_temp.d(17), 'YYYY-MM-DD'));
+select pg_temp.es('R05c 00:10 CR, fecha mismo día: vale', pg_temp.cta('r05c'), 'confiable:');
+
+-- R06 · la zona horaria de la SESIÓN no cambia nada
+create temp table _r06 on commit drop as select pg_temp.foto_cuentas() as f;
+set local timezone = 'Asia/Tokyo';
+select pg_temp.ok('R06 sesión en otra zona: mismas cuentas', pg_temp.foto_cuentas() = (select f from _r06));
+set local timezone = 'UTC';
+
+-- R07 · raw_json raro: escalar, documentos no-array, array de escalares, nulo: nunca error y sin fecha
+select pg_temp.base('r07', 1710);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r07p');
+select pg_temp.docj('r07a', 'r07p', 'factura', '"texto suelto"'::jsonb);
+select pg_temp.docj('r07b', 'r07p', 'factura', '{"documentos": [1, "x", null, [2]]}'::jsonb);
+select pg_temp.docj('r07c', 'r07p', 'factura', '{"documentos": "no es lista", "fecha": 20261120}'::jsonb);
+select pg_temp.docj('r07d', 'r07p', 'factura', null);
+select pg_temp.es('R07 raw_json raro: sin error, sin fecha', pg_temp.cta('r07'), 'a_revisar:pago_sin_fecha_factura');
+
+-- R08 · 29 de febrero de un año no bisiesto y 31 de abril: no son fechas, sin error
+select pg_temp.base('r08', 1711);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r08p');
+select pg_temp.doc('r08a', 'r08p', 'factura', '2026-02-29');
+select pg_temp.doc('r08b', 'r08p', 'factura', '2026-04-31');
+select pg_temp.es('R08 fechas imposibles: sin fecha', pg_temp.cta('r08'), 'a_revisar:pago_sin_fecha_factura');
+
+-- R09 · el pago sin fecha está en el local B: la cuenta del local A del mismo proveedor no se entera (multi-local)
+select pg_temp.base('r09', 1712);
+select pg_temp.fe('r09ba', 17125, 1712, 'prueba-235b', pg_temp.tt(2), 3000);
+select pg_temp.pago('r09bp', 'r09', 'prueba-235b', 3000, pg_temp.tt(3), foto => false);
+select pg_temp.es('R09 A confiable, B al día con la duda', pg_temp.cta('r09') || ' ' || pg_temp.cta('r09', 'prueba-235b'), 'confiable: al_dia:pago_sin_fecha_factura');
+select pg_temp.ok('R09 I-5 local a = sin filtro',
+  not exists ((select * from public._cc_cuentas('prueba-235a')) except (select * from public._cc_cuentas(null) where location_id = 'prueba-235a')));
+
+-- R10 · la duda no cambia cifras: proforma → factura con fecha en el mismo pago
+select pg_temp.base('r10', 1713);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r10p');
+select pg_temp.doc('r10d', 'r10p', 'proforma', to_char(pg_temp.d(17), 'YYYY-MM-DD'));
+create temp table _r10 on commit drop as select pg_temp.num('r10') as n, pg_temp.cta('r10') as c;
+update public.documents set tipo = 'factura', raw_json = raw_json || '{"tipo":"factura"}' where id = pg_temp.id('r10d');
+select pg_temp.es('R10 con proforma: a revisar; con factura: confiable; cifras iguales',
+  (select c from _r10) || ' ' || pg_temp.cta('r10') || ' ' || ((select n from _r10) = pg_temp.num('r10'))::text,
+  'a_revisar:pago_sin_fecha_factura confiable: true');
+
+-- R11 · tipo «tiquete» y «factura_compra» dan fecha; «comprobante_pago» y «otro» no
+select pg_temp.base('r11', 1714);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r11p');
+select pg_temp.doc('r11d', 'r11p', 'tiquete', to_char(pg_temp.d(17), 'YYYY-MM-DD'));
+select pg_temp.es('R11 tiquete da fecha', pg_temp.cta('r11'), 'confiable:');
+update public.documents set tipo = 'comprobante_pago', raw_json = '{"tipo":"comprobante_pago"}'::jsonb || jsonb_build_object('fecha', to_char(pg_temp.d(17), 'YYYY-MM-DD')) where id = pg_temp.id('r11d');
+select pg_temp.es('R11 comprobante de pago no da fecha', pg_temp.cta('r11'), 'a_revisar:pago_sin_fecha_factura');
+
+-- R12 · fecha con espacios alrededor: vale (btrim)
+select pg_temp.base('r12', 1715);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r12p');
+select pg_temp.doc('r12d', 'r12p', 'factura', '  ' || to_char(pg_temp.d(17), 'YYYY-MM-DD') || ' ');
+select pg_temp.es('R12 fecha con espacios: vale', pg_temp.cta('r12'), 'confiable:');
+
+-- R13 · año 0000 con forma ISO: una lectura mala no puede tumbar la cuenta de NADIE
+select pg_temp.base('r13', 1716);
+create temp table _r13 on commit drop as select pg_temp.foto_cuentas() as f;
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r13p');
+select pg_temp.doc('r13d', 'r13p', 'factura', '0000-05-10');
+create function pg_temp.r13() returns text language plpgsql as $$
+begin return pg_temp.cta('r00'); exception when others then return 'ERR ' || sqlerrm; end $$;
+select pg_temp.es('R13 año 0000 en UNA foto: la cuenta de otro proveedor se sigue leyendo', pg_temp.r13(), 'confiable:');
+update public.documents set linked_movement_id = null where id = pg_temp.id('r13d');
+
+-- ── ronda 5, propios ──
+-- R14 · fecha que no existe (30 de febrero): sin fecha y sin error; R14b · texto basura en OTRA factura del mismo pago (que sí
+-- tiene su factura con fecha válida): el pago queda sin fecha (TODAS las facturas tienen que tener fecha válida)
+select pg_temp.base('r14', 1717);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r14p');
+select pg_temp.doc('r14d', 'r14p', 'factura', '2026-02-30');
+select pg_temp.es('R14 «2026-02-30»: sin fecha, sin error, cifras iguales', pg_temp.cta('r14') || ' ' || pg_temp.num('r14'), 'a_revisar:pago_sin_fecha_factura 0|1000|1000');
+select pg_temp.base('r14b', 1718);
+select pg_temp.doc('r14bd', 'r14bp', 'factura', 'fecha: el 3 de algún mes ##');
+select pg_temp.es('R14b una factura con texto basura junto a otra con fecha: sin fecha', pg_temp.cta('r14b'), 'a_revisar:pago_sin_fecha_factura');
+-- R15 · (mutación v03) el tipo está SOLO en la columna del documento; el JSON no trae «tipo»: da fecha
+select pg_temp.base('r15', 1719);
+update public.documents set linked_movement_id = null where linked_movement_id = pg_temp.id('r15p');
+select pg_temp.docj('r15d', 'r15p', 'factura', jsonb_build_object('fecha', to_char(pg_temp.d(17), 'YYYY-MM-DD')));
+select pg_temp.es('R15 tipo solo en la columna: da fecha', pg_temp.cta('r15'), 'confiable:');
+-- R16 · (mutación v04) documento de tipo «factura» que adentro trae una PROFORMA vieja (anterior al corte): la proforma no cuenta
+select pg_temp.base('r16', 1720);
+select pg_temp.docj('r16d', 'r16p', 'factura', jsonb_build_object('documentos', jsonb_build_array(
+  jsonb_build_object('tipo', 'proforma', 'fecha', to_char(pg_temp.d(25), 'YYYY-MM-DD')))));
+select pg_temp.es('R16 proforma adentro de un documento «factura»: no cuenta', pg_temp.cta('r16') || ' ' || pg_temp.mov('r16p'), 'confiable: true|-|-');
+
 -- ══════════════════════════════ Invariantes I-1 a I-6 (sobre todo lo cargado) ══════════════════════════════
 -- universo de hechos de la ventana, armado aparte (no con la consulta de la migración)
 create function pg_temp.universo() returns table (id uuid, monto numeric) language sql as $$

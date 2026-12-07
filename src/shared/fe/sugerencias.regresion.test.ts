@@ -17,7 +17,7 @@ import path from 'node:path'
 import { G_POR_OZ } from './conversiones'
 import { CATALOGO, casos, huella } from './sugerencias.corpus.testutil'
 import { aConfirmarPorCodigo, guardaDePropuesta, motivoFueraDeLote } from './guardaIngesta'
-import { aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, otraPresentacion, propuestaCompleta, sugerirLinea, type Propuesta } from './sugerencias'
+import { aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, aConfirmarPorPresentacion, otraPresentacion, propuestaCompleta, sugerirLinea, type Propuesta } from './sugerencias'
 
 const base = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'sugerencias.regresion.base.json'), 'utf8')) as { casos: number; huellas: string }
 const huellas = base.huellas.split(' ')
@@ -74,10 +74,14 @@ describe('regresión de la cascada contra main (AUD-286/296)', () => {
       expect(c.linea.detalle, c.id).toBe('Huevos 77A2')
       expect(aConfirmarPorCodigo(p), c.id).toBe('se quitó un código del nombre («77A2»): ¿es el mismo producto?')
       expect(motivoFueraDeLote(c.linea, p, unidad, guardaDePropuesta(c.linea, p, id => CATALOGO.find(x => x.id === id))), c.id).not.toBeNull()
-      // el primero que aplica: por CABYS va antes «¿o es X?» (alternativa); sin otro motivo, «codigo»
-      if (!(p.tipo === 'producto' && p.alternativa)) expect(motivoFueraDeLote(c.linea, p, unidad, null), c.id).toBe('codigo')
+      // el primero que aplica: por CABYS va antes «¿o es X?» (alternativa); #481: una caja con factor 1 («Unid|CJ») sale
+      // antes por «empaque»; sin otro motivo, «codigo». En los tres casos queda fuera del lote.
+      if (!(p.tipo === 'producto' && p.alternativa)) {
+        expect(motivoFueraDeLote(c.linea, p, unidad, null), c.id).toBe(aConfirmarPorEmpaque(c.linea, p, unidad) ? 'empaque' : 'codigo')
+      }
     }
     expect(con.length).toBe(36)
+    expect(con.filter(({ c, p }) => aConfirmarPorEmpaque(c.linea, p, unidad)).length).toBe(2)   // #481: «Huevos 77A2» Unid|CJ
   })
   it('ningún caso de otra presentación entra en el lote', () => {
     for (const c of todos) {

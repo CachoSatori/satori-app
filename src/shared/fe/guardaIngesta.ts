@@ -14,7 +14,7 @@
 import { guardaPresentacion, type LineaGuarda, type PuntoDeEntrada, type ResultadoGuarda } from './contenidoArticulo'
 import type { ProductoCat } from './costos'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorFactor, alternativaPendiente, type LineaFe, type Propuesta,
+  aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, alternativaPendiente, type LineaFe, type Propuesta,
 } from './sugerencias'
 
 /** El aviso que se pasó por alto con «Asociar igual» (columna `aviso` de la bitácora de la 222, D10). */
@@ -55,7 +55,7 @@ export function textosGuarda(g: Pick<ResultadoGuarda, 'contenido' | 'nombre'>): 
   return [g.contenido, g.nombre].filter((s): s is string => !!s).map(frase)
 }
 
-export type MotivoLote = 'solo_uno' | 'factor' | 'descripcion' | 'alternativa' | 'guarda' | 'codigo'
+export type MotivoLote = 'solo_uno' | 'factor' | 'descripcion' | 'empaque' | 'alternativa' | 'guarda' | 'codigo'
 /**
  * Ronda 2 del #482: el artículo se propuso SOLO por el nombre limpio y al limpiarlo se quitó un código de modelo («Filtro
  * 88B3» → «Filtro», «Pila CR2032» → «Pila»): puede ser otro producto. El porqué, o null si no aplica.
@@ -66,14 +66,17 @@ export function aConfirmarPorCodigo(p: Propuesta): string | null {
 /**
  * Por qué una propuesta COMPLETA no entra en el lote (el primero que aplica), o null si entra. Lo de antes de la pieza 2
  * (solo uno por uno, factor contra la descripción, factor leído con confianza media o baja, «¿o es X?» sin resolver) más
- * la guarda de presentación y (ronda 2 del #482) el código de modelo quitado del nombre. La guarda reemplaza a la «otra presentación» de AUD-286 en las pantallas: su parte de
- * contenido compara lo mismo contra el nombre cuando el artículo no tiene contenido (medido en
+ * el empaque con factor 1 (hallazgos 403 y 286), la guarda de presentación y (ronda 2 del #482) el código de modelo
+ * quitado del nombre. La guarda reemplaza a la «otra presentación» de AUD-286 en las pantallas: su parte de contenido
+ * compara lo mismo contra el nombre cuando el artículo no tiene contenido (medido en
  * `scripts/contenido/medirIngesta.ts`).
  */
 export function motivoFueraDeLote(l: LineaFe, p: Propuesta, unidadDe: (productoId: string) => string | null | undefined, g: GuardaLinea | null): MotivoLote | null {
   if ((p.tipo === 'producto' || p.tipo === 'cuenta') && p.soloUnoPorUno) return 'solo_uno'
   if (aConfirmarPorFactor(l, p, unidadDe)) return 'factor'
   if (aConfirmarPorDescripcion(p)) return 'descripcion'
+  // hallazgos 403 y 286: «Unid» con unidad comercial de empaque (CJ…), artículo de conteo, factor 1, sin multipack
+  if (aConfirmarPorEmpaque(l, p, unidadDe)) return 'empaque'
   if (alternativaPendiente(p)) return 'alternativa'
   if (g?.fueraDeLote) return 'guarda'
   if (aConfirmarPorCodigo(p)) return 'codigo'

@@ -36,7 +36,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
+  aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
 import { aConfirmarPorCodigo, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda, type GuardaLinea } from '../../shared/fe/guardaIngesta'
 import AvisoGuarda from './AvisoGuarda'
@@ -448,6 +448,12 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
         const duda = aConfirmarPorFactor(r, p, id => prodPorId.get(id)?.unidad)
         if (!duda) return null
         return <div data-bloque="factor-descripcion">A confirmar: {duda}. Revisá el factor y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
+      })()}
+      {(() => {
+        // hallazgos 403 y 286: «Unid» con unidad comercial de empaque y factor 1 (puede ser 1 de verdad: se acepta en su línea)
+        const empaque = aConfirmarPorEmpaque(r, p, id => prodPorId.get(id)?.unidad)
+        if (!empaque) return null
+        return <div data-bloque="empaque-factor-1">A confirmar: {empaque}. Revisá cuántas unidades trae y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
       })()}
       {/* pieza 2 (reemplaza la «otra presentación» de AUD-286): otro contenido o un nombre que no se parece; nunca en lote */}
       {guarda?.fueraDeLote && (nombreConfirmado ? (

@@ -20,6 +20,8 @@ import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
 import { contenidoDelDetalle, factorDesdeContenido, textoLeido, UC_BOTELLA, UNIDADES_CONTENIDO, type Confianza } from './contenidoDelDetalle'
 import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversiones'
+// Línea aparte a propósito (PR 3 ola 1): la de arriba la toca el PR #479; así no chocan.
+import { UC_EMPAQUE } from './contenidoDelDetalle'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
 const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
@@ -667,4 +669,33 @@ export function aConfirmarPorPresentacion(p: Propuesta): string | null {
 export function aConfirmarPorDescripcion(p: Propuesta): string | null {
   if ((p.tipo === 'producto' || p.tipo === 'nuevo') && p.leido && p.leido.confianza !== 'alta') return p.leido.porque
   return null
+}
+
+// ── Empaque con factor 1 (hallazgos 403 y 286, SPEC-contenido-por-unidad pieza 2, decisión del dueño 7-dic) ─────────
+/** Artículos que se cuentan por pieza: con «Unid», D3 les propone factor 1 (`UNIDAD_FE.unid`). */
+const UNIDADES_CONTEO = new Set(['ud', 'botella', 'paquete', 'cubeta', 'orden'])
+/** Cómo se nombra el empaque en el aviso («CJ» → caja). Lo que no está acá se nombra «empaque». */
+const NOMBRE_EMPAQUE: Record<string, string> = {
+  cj: 'caja', cja: 'caja', caja: 'caja', cajas: 'caja', pq: 'paquete', paq: 'paquete', pqt: 'paquete', paquete: 'paquete', paquetes: 'paquete',
+  bolsa: 'bolsa', bolsas: 'bolsa', saco: 'saco', sacos: 'saco', bulto: 'bulto', bultos: 'bulto', fardo: 'fardo', fardos: 'fardo',
+}
+const claveEmpaque = (uc: string | null | undefined) => (normalizar(uc) ?? '').replace(/[.\s]/g, '')
+/**
+ * Línea por «Unid» cuya unidad comercial es un EMPAQUE (`UC_EMPAQUE`: CJ, PAQ, bulto, fardo…), a un artículo que se
+ * cuenta (ud, botella, paquete, cubeta, orden) con factor 1 y SIN multipack legible en el detalle («1X24»): D3 propone 1,
+ * pero una caja casi nunca es una unidad. Queda «a confirmar» con este porqué y NUNCA entra en «Aceptar las N sugeridas»;
+ * se acepta en su línea con un toque (puede ser 1 de verdad). Vale para lo propuesto y para lo elegido a mano. No cambia
+ * el factor ni mira reglas guardadas. null si no aplica. Ejemplo (ficticio): «Refresco X» Unid/CJ → «la factura dice caja
+ * («CJ») y el factor es 1».
+ */
+export function aConfirmarPorEmpaque(l: LineaFe, p: Propuesta, unidadDe: (productoId: string) => string | null | undefined): string | null {
+  if (p.tipo !== 'producto' && p.tipo !== 'nuevo') return null
+  if (p.factor !== 1 || claveUnidad(l.unidad) !== 'unid') return null
+  const uc = claveEmpaque(l.unidad_comercial)
+  if (!UC_EMPAQUE.has(uc)) return null
+  const unidad = p.tipo === 'producto' ? unidadDe(p.producto_id) : p.nuevo.unidad
+  if (!unidad || !UNIDADES_CONTEO.has(unidad)) return null
+  // con multipack legible («1X24») el factor ya sale de la descripción: esa línea sigue como hoy
+  if (contenidoDelDetalle(sinCodigo(l.detalle, l.codigo), l.unidad, l.unidad_comercial, null).multipack > 1) return null
+  return `la factura dice ${NOMBRE_EMPAQUE[uc] ?? 'empaque'} («${(l.unidad_comercial ?? '').trim()}») y el factor es 1`
 }

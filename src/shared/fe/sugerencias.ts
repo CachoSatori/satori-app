@@ -18,7 +18,7 @@
  */
 import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
-import { contenidoDelDetalle, factorDesdeContenido, textoLeido, UC_BOTELLA, type Confianza } from './contenidoDelDetalle'
+import { contenidoDelDetalle, factorDesdeContenido, textoLeido, UC_BOTELLA, UNIDADES_CONTENIDO, type Confianza } from './contenidoDelDetalle'
 import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversiones'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -356,12 +356,90 @@ function diceDe(A: Set<string>, B: Set<string>): number {
   return (2 * comunes) / (A.size + B.size)
 }
 
-/** Nombre del producto nuevo: el detalle limpio, con la medida separada («Edamame 1 lb») y sin «cj»/«und» sueltos. */
-export function nombreNuevo(detalle: string | null): string {
-  const s = limpiarNombre(detalle)
-    .replace(/(\d)(kgs?|grs?|gl[sn]?|g|lbs?|oz|mls?|lts?|l|cc|gal)(?![a-z])/gi, '$1 $2')
-    .replace(/(^|\s)(cj|cja|und|unds|unid|uds?)(?=\s|$)/gi, ' ')
-    .replace(/\s+/g, ' ').trim()
+// ── Nombre propuesto limpio (PR 4 ola 1: hallazgo 404(a); SPEC-lineas-y-costos-v2 §2.3; D-XML-2 «intermedia», 7-dic) ─────
+/** Palabras de contenido (las de `contenidoDelDetalle`) más «galón» con tilde; más largas primero («kgs» antes que «kg»). */
+const U_NOMBRE = [...UNIDADES_CONTENIDO, 'galón'].sort((a, b) => b.length - a.length).join('|')
+const ANTES = String.raw`(?<![\p{L}\d.,/-])`
+const DESPUES = String.raw`(?![\p{L}\d])`
+const N = String.raw`\d+(?:[.,]\d+)?`
+const U_PIEZAS = String.raw`(?:u|uds?|unds?|unid|unidad|unidades)`
+/** Lo que se saca del detalle: tamaño (se vuelve a poner canónico al final), empaque y unidades sueltas. Orden fijo. */
+const SACAR_DEL_NOMBRE: readonly RegExp[] = [
+  // «1 1/2 kg», «1/2 galón»
+  new RegExp(String.raw`${ANTES}(?:\d+[\s-]+)?\d+\s*\/\s*\d+\s*(?:${U_NOMBRE})${DESPUES}`, 'giu'),
+  // «12 x 355 ml», «4X1GL» · «750ML», «0,75 L» («330ml x 24»: el contenido acá y el «x 24» más abajo)
+  new RegExp(String.raw`${ANTES}\d+\s*x\s*${N}\s*(?:${U_NOMBRE})${DESPUES}`, 'giu'),
+  new RegExp(String.raw`${ANTES}${N}\s*(?:${U_NOMBRE})${DESPUES}`, 'giu'),
+  // «24X12U», «4 x 6 und»
+  new RegExp(String.raw`${ANTES}\d+\s*x\s*\d+\s*${U_PIEZAS}${DESPUES}`, 'giu'),
+  // «1X12», «24x1» (un lado en 1: empaque). «4x6» o «14X4» no: puede ser medida de la pieza, queda
+  new RegExp(String.raw`${ANTES}(?:1\s*x\s*\d+|\d+\s*x\s*1)(?![\p{L}\d.,/])`, 'giu'),
+  // «CJ 12», «caja x 24», «paq 100», «pack de 6»
+  new RegExp(String.raw`${ANTES}(?:cajas?|cja|cj|bultos?|fardos?|paquetes?|paq|pqt|pq|pack|six)\s*(?:de|x|\/)?\s*\d+(?![\p{L}\d.,/])`, 'giu'),
+  // «X6», «x 24»
+  new RegExp(String.raw`${ANTES}x\s*\d+(?![\p{L}\d.,/])`, 'giu'),
+  // «24 UND», «12 unidades»
+  new RegExp(String.raw`${ANTES}\d+\s*${U_PIEZAS}${DESPUES}`, 'giu'),
+  // sueltas: «cj», «und», «unid», «uds», «c/u»
+  new RegExp(String.raw`${ANTES}(?:cj|cja|unds?|unid|uds?|c\s*\/\s*u)${DESPUES}`, 'giu'),
+]
+/** Prefijo de código del proveedor seguido del código («REF 77A2», «COD: 5512X», «SKU 0042»). */
+const PREFIJO_CODIGO = /(?<![\p{L}\d])(?:ref|cod|c[oó]d(?:igo)?|sku|art|item)\.?\s*[:#.-]?\s*[\p{L}\d][\p{L}\d./-]*\d[\p{L}\d./-]*(?![\p{L}\d])/giu
+/**
+ * Código alfanumérico suelto: letras y al menos 2 dígitos («77A2», «5512X», «LM077»); «7up» o «V8» (un dígito) quedan, y
+ * una dimensión «N x M» («4x6», «14X4», «20x30cm») también: dice qué es la pieza.
+ */
+const ES_CODIGO = /^(?!\d+(?:[.,]\d+)?x\d)(?=.*\p{L})(?=(?:.*\d){2})[\p{L}\d./-]+$/iu
+const COLGANTES: ReadonlySet<string> = new Set(['y', 'e', 'o', 'de', 'del', 'con', 'en', 'para', 'por', 'al', 'x'])
+const escaparRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** Número para el nombre: punto decimal (una sola forma para «0,75» y «0.75»); hasta 3 decimales. */
+const numNombre = (n: number) => String(Math.round(n * 1000) / 1000)
+/** ¿«N» se relee sin ambigüedad? «1.125» (1 a 3 dígitos, punto, 3 dígitos) es «¿mil o uno?» para `contenidoDelDetalle`. */
+const releible = (t: string) => !/^[1-9]\d{0,2}[.,]\d{3}$/.test(t)
+/**
+ * El tamaño de UNA pieza, canónico, desde `contenidoDelDetalle` (sin unidad de la factura ni CABYS: solo el texto). En g o
+ * ml: «750 ml», «1.5 L», «1 kg», «125 g» (L o kg si queda con hasta 2 decimales; si no, ml o g). Libra, onza y galón se
+ * quedan en su unidad («50 lb», «32 oz», «1 gal», «1/2 gal»), que es como se compran. Sin un único tamaño legible: ''.
+ * El texto siempre se relee igual (la guarda de presentación compara contra el nombre del artículo).
+ */
+export function tamanoCanonico(texto: string | null): string {
+  const c = contenidoDelDetalle(texto, null, null)
+  if (c.factorPropuesto === null || c.base === 'ud') return ''
+  const pieza = c.lectura.split(' × ').pop() ?? ''
+  const m = /^(.+) (lb|oz|gal)$/.exec(pieza)
+  if (m) {
+    const n = m[1].replace(',', '.')
+    if (releible(n)) return `${n} ${m[2]}`
+  }
+  const q = c.porUnidad
+  const [grande, chica] = c.base === 'ml' ? ['L', 'ml'] : ['kg', 'g']
+  // 1750 → «1.75 L» (hasta 2 decimales); 3785 → «3785 ml» (con 3 decimales «3.785» se leería «¿mil o uno?»)
+  if (q >= 1000 && Number.isInteger(Math.round(q / 10 * 1e6) / 1e6)) return `${numNombre(q / 1000)} ${grande}`
+  const n = numNombre(q)
+  return releible(n) ? `${n} ${chica}` : ''
+}
+
+/**
+ * Nombre del artículo nuevo: «qué es + tamaño de una pieza» (PR 4 ola 1). Del detalle se saca: el código entre corchetes o
+ * al inicio (`sinCodigo`), el `codigo_comercial` literal en cualquier lugar, «REF/COD/SKU …», los códigos alfanuméricos
+ * («77A2», «5512X»), el empaque («1X12», «X6», «CJ 12», «24 UND») y las unidades sueltas. El tamaño de UNA pieza se
+ * conserva, canónico y al final (`tamanoCanonico`: «750ML», «0.75L» y «75CL» → «750 ml»); sin uno solo legible, sin tamaño.
+ * Una dimensión («14X4"», «4x6») o un porcentaje quedan: dicen qué es. Tope 120 (el de `inv_productos`), tamaño incluido.
+ */
+export function nombreNuevo(detalle: string | null, codigo: string | null = null): string {
+  let t = sinCodigo(detalle, codigo) ?? ''
+  const c = recortar(codigo)
+  if (c) t = t.replace(new RegExp(`(?<![\\p{L}\\d])${escaparRe(c)}(?![\\p{L}\\d])`, 'giu'), ' ')
+  t = t.replace(PREFIJO_CODIGO, ' ').replace(/×/g, 'x')
+  const tamano = tamanoCanonico(t)
+  for (const re of SACAR_DEL_NOMBRE) t = t.replace(re, ' ')
+  const ws = t.split(/\s+/).filter(w => w !== '' && !ES_CODIGO.test(w) && /[\p{L}\d%"″]/u.test(w))
+  // conectores que quedaron colgando al sacar el tamaño («Pack 350 ml y 473 ml» → «Pack», no «Pack y»)
+  while (ws.length > 1 && COLGANTES.has(ws[ws.length - 1].toLowerCase())) ws.pop()
+  while (ws.length > 1 && COLGANTES.has(ws[0].toLowerCase())) ws.shift()
+  const resto = ws.join(' ')
+  const que = limpiarNombre(resto).slice(0, tamano ? 120 - tamano.length - 1 : 120).trim()
+  const s = [que, tamano].filter(Boolean).join(' ')
   return s ? s[0].toUpperCase() + s.slice(1) : ''
 }
 
@@ -397,7 +475,7 @@ export function nuevoDesdeLinea(l0: LineaFe, ctx: Contexto): NuevoProducto {
   // (d) la tarifa
   if (!cat && l.impuesto_tarifa === 1) cat = { categoria: 'alimentos', cuenta: 'alimentos' }
   return {
-    nombre: nombreNuevo(l.detalle),
+    nombre: nombreNuevo(l.detalle, l.codigo),
     unidad: unidadPropuesta(l.unidad) ?? '',
     area: masUsado(delProv.map(p => p.area)) ?? 'general',
     categoria: cat?.categoria ?? '',
@@ -454,8 +532,10 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
   const conAlt = (prop: Propuesta): Propuesta =>
     alternativa && (prop.tipo === 'nuevo' || (prop.tipo === 'producto' && prop.producto_id !== alternativa)) ? { ...prop, alternativa } : prop
   // 5 · nombre: igual (normalizado) o un único candidato que coincide (todas sus palabras, cubriendo 2/3 del detalle)
-  const nombre = limpiarNombre(l.detalle)
-  const igual = propios.filter(p => normalizar(p.nombre) === normalizar(nombre))
+  // PR 4 ola 1: también el nombre que se propondría para el artículo nuevo («RON X ANEJO 0.75L» → «Ron x añejo 750 ml»)
+  const nombre = normalizar(limpiarNombre(l.detalle))
+  const limpio = normalizar(nombreNuevo(l.detalle, l.codigo))
+  const igual = propios.filter(p => { const n = normalizar(p.nombre); return n !== null && (n === nombre || n === limpio) })
   if (igual.length === 1) return conAlt(aProducto(l, igual[0], 'nombre', ctx))
   const sobre = propios.filter(p => coincideNombre(l.detalle, p.nombre))
   if (sobre.length === 1) return conAlt(aProducto(l, sobre[0], 'nombre', ctx))

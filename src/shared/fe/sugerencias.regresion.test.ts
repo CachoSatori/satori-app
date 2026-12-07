@@ -5,6 +5,10 @@
 //  · onza (AUD-296): una línea por «Oz» con factor 28,3495 donde antes era 28,35;
 //  · medida física (cola P0 ítem 6): el detalle trae una dimensión («14X4"») y no queda otro dato: sin factor, «a confirmar»,
 //    fuera del lote (antes D3 ponía × 1). Son solo los 18 casos de «Tornillo 14X4"» con «Unid» o sin unidad.
+// PR 4 ola 1 (nombre limpio) regeneró 180 huellas de la base, comparando la cascada con y sin el cambio (todo lo demás
+// igual): 144 son solo el nombre del artículo nuevo («Cebolla 2 kg 3 kg» → «Cebolla», «Cerveza lata 473 ml caja x 24» →
+// «Cerveza lata 473 ml», «Pack 350 ml y 473 ml» → «Pack», «Azúcar g» → «Azúcar») y 36 pasan de «nuevo» a origen «nombre»
+// («Servilletas paq 100» → el artículo «Servilletas», que antes se duplicaba). Las otras 2 520, idénticas.
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -55,7 +59,9 @@ describe('regresión de la cascada contra main (AUD-286/296)', () => {
     expect(otras).toEqual([])
     // números a la vista (van al PR): la mayoría no cambia; las dos clases de cambio existen
     expect(cuenta.iguales + cuenta.presentacion + cuenta.onza + cuenta.medida).toBe(todos.length)
-    expect(cuenta).toEqual({ iguales: 1848, presentacion: 666, onza: 168, medida: 18 })    // fijo: si cambia, que se explique
+    // PR 4 ola 1: 6 casos pasan de «onza» a «iguales»: «Servilletas paq 100» por «Oz» ahora propone el artículo
+    // «Servilletas» (en ud: sin factor de la tabla, ni el de la onza vieja ni el nuevo)
+    expect(cuenta).toEqual({ iguales: 1854, presentacion: 666, onza: 162, medida: 18 })    // fijo: si cambia, que se explique
   })
   it('ningún caso de otra presentación entra en el lote', () => {
     for (const c of todos) {

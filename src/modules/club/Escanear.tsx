@@ -33,6 +33,7 @@ import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'
 import { esCuentaSinCreditos, MSG_EQUIPO_SIN_CANJE } from './equipo'
 import { pideEdadAlValidar } from './edadSocio'
 import { Aviso, Btn, Card, Chip } from './ui'
+import { SumarSocio } from './SumarSocio'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -756,9 +757,32 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
               </>
             ) : null}
           </div>
+          {/* Mig 236: el anfitrión también quiere ser socio. Solo owner o manager; la base lo vuelve a chequear. */}
+          {gestiona && !conCodigo && <SumarSocioEnCaja miembro={d.id} nombre={d.nombre} />}
         </>
       )}
     </Card>
+  )
+}
+
+/**
+ * Mig 236: «Sumar como socio» desde el QR del anfitrión. Lee su rol de socio (club_socio_edad, con control de local):
+ * se ofrece si no tiene rol de socio o lo tiene de baja. Si la lectura falla (p. ej. ficha de otro local) no se muestra.
+ */
+function SumarSocioEnCaja({ miembro, nombre }: { miembro: string; nombre: string }) {
+  const [socio, setSocio] = useState<EdadSocio | null | undefined>(undefined)   // undefined = cargando o no se pudo leer
+  const [hecho, setHecho] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    getEdadSocio(miembro).then(r => { if (vivo) setSocio(r) }).catch(() => { if (vivo) setSocio(undefined) })
+    return () => { vivo = false }
+  }, [miembro])
+  if (hecho) return <div style={{ marginTop: 12 }}><Aviso tono="ok" onClose={() => setHecho(null)}>{hecho}</Aviso></div>
+  if (socio === undefined || (socio !== null && socio.estado !== 'baja')) return null
+  return (
+    <div style={{ marginTop: 12, borderTop: `1px solid ${C.panel}`, paddingTop: 12 }}>
+      <SumarSocio miembro={miembro} nombre={nombre} enLinea onHecho={t => setHecho(t)} />
+    </div>
   )
 }
 

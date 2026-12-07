@@ -848,6 +848,12 @@
       "bloque": "operacion2",
       "rama": "claude/saldos-v2-pr1",
       "destino": "Descartada (6-dic): no se usa con este número (decisión del dueño D-10, spec de cuenta corriente). El PR #470 se cerró sin mergear. Sin .sql en main."
+    },
+    "236": {
+      "nombre": "club_socio_sumar_rol",
+      "bloque": "operacion2",
+      "rama": "claude/club-sumar-socio",
+      "destino": "Club (7-dic): «Sumar como socio» a un miembro con otro rol (referente, concierge o equipo): club_socio_sumar_rol, activo provisional que confirma otra persona, casillas de local y edad, sin tocar los otros roles, sus créditos ni el portal; atiende las solicitudes «sin rol de socio». owner; manager solo de su local. 235 es del #474: por eso 236 (se mergea DESPUÉS del #474, R16). PR en borrador, SIN FIRMA."
     }
   }
 }

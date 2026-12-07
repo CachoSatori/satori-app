@@ -648,6 +648,17 @@ export interface EdadSocio {
  *  vez de un «no es socio» silencioso. Quien la llama, ante un error, muestra la casilla de mayor de 18 (`undefined`). */
 export const getEdadSocio = async (miembro: string): Promise<EdadSocio | null> =>
   (await llamar<EdadSocio | null>('club_socio_edad', { p_miembro: miembro })) ?? null
+/** Mig 236: respuesta de «Sumar como socio». `link_portal_cambia` = false siempre hoy (el mismo portal muestra las dos
+ *  partes); si algún día cambia, la pantalla avisa que hay que mandarle el link nuevo. */
+export interface SumarSocio {
+  miembro_id: string; estado: 'activo'; provisional_hasta: string; solicitudes_atendidas: number; link_portal_cambia: boolean
+}
+/** Mig 236: suma el rol de socio a una persona que ya es anfitrión (referente, concierge o equipo). Solo owner, o el
+ *  manager de la ficha y de la caja. Queda ACTIVO PROVISIONAL y lo confirma otra persona en «Altas por confirmar».
+ *  No toca el otro rol, sus créditos ni el portal. Atiende sus solicitudes abiertas. */
+export const socioSumarRol = (miembro: string, verificoResidencia: boolean, mayorEdad: boolean) =>
+  llamar<SumarSocio>('club_socio_sumar_rol', {
+    p_miembro: miembro, p_verifico_residencia: verificoResidencia, p_mayor_edad: mayorEdad, p_location: localClub })
 /** Confirmar un alta provisional (owner o manager distinto de quien la cargó). */
 export const socioConfirmar = (miembro: string, nota: string) =>
   llamar<boolean>('club_socio_confirmar', { p_miembro: miembro, p_nota: nota })

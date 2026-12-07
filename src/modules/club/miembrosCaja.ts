@@ -1,12 +1,13 @@
 /**
- * Mig 237 (decisión del dueño, 7-dic): reglas puras de la pestaña «Miembros» de la Caja. La pantalla es la misma de
- * Miembros del Club en modo `caja` (solo lectura); la base (club_caja_miembros) filtra por local y nunca manda el
- * WhatsApp completo ni el token del portal.
+ * Mig 237 (decisión del dueño, 7-dic): reglas puras de Miembros en modo `caja` (solo lectura). La pantalla es la misma
+ * de Miembros del Club; la base (club_caja_miembros) filtra por local y nunca manda el WhatsApp completo ni el token
+ * del portal. Segunda decisión del 7-dic: el cajero la ve en Club → Miembros (no en la Caja), para tenerlo ordenado.
  */
 import type { ClubMiembro, ClubSaldo, MiembroCaja, RolMiembro } from '../../shared/api/club'
 
-/** Quién ve la pestaña «Miembros» en la Caja: owner, manager y cajero. La base lo exige igual (42501). */
-export const veMiembrosEnCaja = (rol: string | null | undefined): boolean => rol === 'owner' || rol === 'manager' || rol === 'cajero'
+/** Quién ve Club → Miembros en modo caja (solo lectura, local de la caja): SOLO el cajero. Owner y manager tienen su
+ *  Miembros completo; el contador y el resto no ven Miembros. La base (237) acepta owner, manager y cajero (42501 al resto). */
+export const usaMiembrosModoCaja = (rol: string | null | undefined): boolean => rol === 'cajero'
 
 /** El WhatsApp como lo ve la Caja: solo los últimos 4 («···· 1234»); sin dato, «—». Nunca más de 4 dígitos. */
 export function waEnmascarado(ultimos4: string | null | undefined): string {

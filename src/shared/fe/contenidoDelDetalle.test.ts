@@ -2,7 +2,7 @@
 // realistas, y la cascada de `sugerencias.ts` con el producto destino (unidad compatible, confianza, guarda ×3, bloque).
 import { describe, expect, it } from 'vitest'
 import { cabysNoAlimento, contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
-import { aConfirmarPorDescripcion, propuestaCompleta, sugerirLinea, type Contexto, type LineaFe } from './sugerencias'
+import { aConfirmarPorDescripcion, coincideNombre, factorUnidad, nombreNuevo, propuestaCompleta, sugerirLinea, unidadPropuesta, type Contexto, type LineaFe } from './sugerencias'
 import type { ProductoCat } from './costos'
 
 type Fila = [detalle: string, um: string | null, uc: string | null, base: 'g' | 'ml' | 'ud', porUnidad: number, multipack: number, factor: number | null, confianza: Confianza, cabys?: string]
@@ -258,7 +258,7 @@ describe('paso 4 y producto nuevo: CABYS genérico, categoría y nombre', () => 
   it.each([
     ['EDAMAME 1LB', 'Edamame 1 lb', 'g', 453.6],
     ['EDAMAME SHELLED 1 LB', 'Edamame shelled 1 lb', 'g', 453.6],
-    ['GYOZA DE CERDO 24X12U CJ', 'Gyoza de cerdo 24x12u', 'ud', 288],
+    ['GYOZA DE CERDO 24X12U CJ', 'Gyoza de cerdo', 'ud', 288],   // PR 4 ola 1: el empaque no va en el nombre
   ])('«%s»: NO propone «Dulce de leche…» por CABYS; nuevo «%s» en %s × %s, con la alternativa visible', (detalle, nombre, unidad, factor) => {
     const p = sugerirLinea(L(detalle), c4())
     expect(p).toMatchObject({ tipo: 'nuevo', factor, alternativa: 'pDL', nuevo: { nombre, unidad, categoria: 'alimentos', cuenta: 'alimentos' } })
@@ -281,5 +281,81 @@ describe('paso 4 y producto nuevo: CABYS genérico, categoría y nombre', () => 
     const p = sugerirLinea(L('Agua embotellada sabor limón', { cabys: '2122222222222' }), c4())
     // «Agua embotellada» cubre 2 de 4 palabras: no es el mismo producto (nombre), pero es el más parecido → su categoría
     expect(p).toMatchObject({ tipo: 'nuevo', nuevo: { categoria: 'bebidas_sin_alcohol', cuenta: 'bebidas_sin_alcohol' } })
+  })
+})
+
+// ── Hallazgos 402 («GL» = galón) y 401 (onza líquida en un artículo nuevo de bebida) · PR 2 ola 1 ─────────────────────
+describe('402 · «GL», «GLS» y «GLN» son galón (3785 ml), solo con número delante o como unidad', () => {
+  const ALIM = '2122222222222'
+  it('«Salsa 1GL» y «Salsa 4X1GL» con CABYS de alimento → 3 785 y 15 140 ml', () => {
+    expect(contenidoDelDetalle('Salsa 1GL', 'Unid', null, ALIM)).toMatchObject({ base: 'ml', porUnidad: 3785, multipack: 1, factorPropuesto: 3785, lectura: '1 gal' })
+    expect(contenidoDelDetalle('Salsa 4X1GL', 'Unid', null, ALIM)).toMatchObject({ base: 'ml', porUnidad: 3785, multipack: 4, factorPropuesto: 15140 })
+    expect(contenidoDelDetalle('Salsa 1 gls', 'Unid', null, ALIM)).toMatchObject({ factorPropuesto: 3785 })
+    expect(contenidoDelDetalle('Salsa 2gln', 'Unid', null, ALIM)).toMatchObject({ factorPropuesto: 7570 })
+  })
+  it('«GL» como unidad comercial: 1 galón (media, solo la unidad lo dice)', () => {
+    expect(contenidoDelDetalle('Salsa de la casa', 'Unid', 'GL', ALIM)).toMatchObject({ base: 'ml', factorPropuesto: 3785, confianza: 'media' })
+  })
+  it('«Limpiador 1GL» con CABYS 353 (limpieza): el contenido no se lee', () => {
+    expect(contenidoDelDetalle('Limpiador 1GL', 'Unid', null, '3531111111111')).toMatchObject({ sinContenido: true, factorPropuesto: null })
+  })
+  it('«Angel» y «gl» suelto no se leen', () => {
+    expect(contenidoDelDetalle('Salsa Angel', 'Unid', null, ALIM)).toMatchObject({ sinContenido: true, factorPropuesto: null })
+    expect(contenidoDelDetalle('Salsa gl', 'Unid', null, ALIM)).toMatchObject({ sinContenido: true, factorPropuesto: null })
+    expect(contenidoDelDetalle('Salsa GL picante', 'Unid', null, ALIM)).toMatchObject({ sinContenido: true, factorPropuesto: null })
+  })
+  it('la foto con unidad «GL» es galón (tabla de §2.2 vía el alias), y «1GL» no queda pegado en el nombre nuevo', () => {
+    expect(unidadPropuesta('GL')).toBe('galon')
+    expect(factorUnidad('gls', 'litro')).toBe(3.785)
+    expect(unidadPropuesta('Angel')).toBeNull()
+    // PR 4 ola 1: el tamaño de una pieza, canónico (el galón queda en galón); el empaque «4X» no va en el nombre
+    expect(nombreNuevo('SALSA 4X1GL')).toBe('Salsa 1 gal')
+    expect(nombreNuevo('Salsa 1GL')).toBe('Salsa 1 gal')
+    // el producto creado con ese nombre sigue coincidiendo con su detalle (paso 5)
+    expect(coincideNombre('Salsa 1GL', 'Salsa 1 gal')).toBe(true)
+  })
+})
+
+describe('401 · artículo nuevo con contenido en onzas: líquida si es bebida', () => {
+  it('«Jarabe 32OZ» CABYS 24: nace en litro, × 0,9464, media, fuera del lote, «onza leída como líquida»', () => {
+    const p = sugerirLinea(linea({ detalle: 'Jarabe 32OZ', cabys: '2441111111111' }), ctx())
+    expect(p).toMatchObject({ tipo: 'nuevo', factor: 0.9464, nuevo: { unidad: 'litro', categoria: 'bebidas_sin_alcohol' },
+      leido: { texto: '32 oz = 0,9464 L', confianza: 'media', porque: 'onza leída como líquida' } })
+    expect(aConfirmarPorDescripcion(p)).toBe('onza leída como líquida')
+  })
+  it('también con botella (BOT): una bebida en oz nunca entra en el lote', () => {
+    const p = sugerirLinea(linea({ detalle: 'Jarabe 32OZ', cabys: '2441111111111', unidad_comercial: 'BOT' }), ctx())
+    expect(p).toMatchObject({ factor: 0.9464, nuevo: { unidad: 'litro' }, leido: { confianza: 'media' } })
+    expect(aConfirmarPorDescripcion(p)).toBe('onza leída como líquida')
+  })
+  it('CABYS sin categoría pero categoría de bebida por el nombre parecido: también líquida', () => {
+    const vinos = [prod({ id: 'pV', nombre: 'Vermut rojo', unidad: 'botella', categoria: 'vinos', cuenta_pl: 'vinos' })]
+    // el CABYS 21 no es bebida y no hay regla que lo asocie: la categoría sale del nombre parecido (a)
+    const p = sugerirLinea(linea({ detalle: 'Vermut rojo dulce reserva 25.4 oz', cabys: '2122222222222' }), { productos: vinos, reglas: [], reglasCuenta: [] })
+    expect(p).toMatchObject({ tipo: 'nuevo', nuevo: { unidad: 'litro', categoria: 'vinos' }, factor: 0.7512, leido: { porque: 'onza leída como líquida' } })
+  })
+  it('«Queso 8OZ» CABYS 22: en g como hoy (onza de peso)', () => {
+    const p = sugerirLinea(linea({ detalle: 'Queso 8OZ', cabys: '2211111111111' }), ctx())
+    expect(p).toMatchObject({ tipo: 'nuevo', factor: 226.8, nuevo: { unidad: 'g' }, leido: { texto: '8 oz = 226,8 g', confianza: 'media' } })
+    expect(aConfirmarPorDescripcion(p)).not.toBe('onza leída como líquida')
+  })
+  it('«Queso 8OZ» con BOLSA: en g y alta, como hoy', () => {
+    const p = sugerirLinea(linea({ detalle: 'Queso 8OZ', cabys: '2211111111111', unidad_comercial: 'BOLSA' }), ctx())
+    expect(p).toMatchObject({ factor: 226.8, nuevo: { unidad: 'g' }, leido: { confianza: 'alta' } })
+    expect(aConfirmarPorDescripcion(p)).toBeNull()
+  })
+  it('botella en oz que no es bebida: sigue en g, pero baja a media con «¿onza de peso o líquida?»', () => {
+    const p = sugerirLinea(linea({ detalle: 'Salsa picante 5OZ', cabys: '2399999999999', unidad_comercial: 'BOT' }), ctx())
+    expect(p).toMatchObject({ tipo: 'nuevo', nuevo: { unidad: 'g' }, factor: 141.7, leido: { confianza: 'media', porque: '¿onza de peso o líquida?' } })
+    expect(aConfirmarPorDescripcion(p)).toBe('¿onza de peso o líquida?')
+  })
+  it('botella en ml que no es bebida: sin cambio (alta)', () => {
+    const p = sugerirLinea(linea({ detalle: 'Salsa picante 150 ml', cabys: '2399999999999', unidad_comercial: 'BOT' }), ctx())
+    expect(p).toMatchObject({ nuevo: { unidad: 'litro' }, leido: { confianza: 'alta' } })
+  })
+  it('un producto EXISTENTE no cambia (la onza líquida es solo para el artículo nuevo)', () => {
+    const jarabe = [prod({ id: 'pJ', nombre: 'Jarabe', unidad: 'g', categoria: 'bebidas_sin_alcohol', cuenta_pl: 'bebidas_sin_alcohol' })]
+    const p = sugerirLinea(linea({ detalle: 'Jarabe 32OZ', cabys: CAB }), ctx({ productos: jarabe }))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pJ', factor: 907.2 })
   })
 })

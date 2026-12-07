@@ -36,9 +36,9 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
+  aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
-import { guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda, type GuardaLinea } from '../../shared/fe/guardaIngesta'
+import { aConfirmarPorCodigo, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda, type GuardaLinea } from '../../shared/fe/guardaIngesta'
 import AvisoGuarda from './AvisoGuarda'
 import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
@@ -449,6 +449,12 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
         if (!duda) return null
         return <div data-bloque="factor-descripcion">A confirmar: {duda}. Revisá el factor y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
       })()}
+      {(() => {
+        // hallazgos 403 y 286: «Unid» con unidad comercial de empaque y factor 1 (puede ser 1 de verdad: se acepta en su línea)
+        const empaque = aConfirmarPorEmpaque(r, p, id => prodPorId.get(id)?.unidad)
+        if (!empaque) return null
+        return <div data-bloque="empaque-factor-1">A confirmar: {empaque}. Revisá cuántas unidades trae y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>
+      })()}
       {/* pieza 2 (reemplaza la «otra presentación» de AUD-286): otro contenido o un nombre que no se parece; nunca en lote */}
       {guarda?.fueraDeLote && (nombreConfirmado ? (
         <div data-bloque="guarda-presentacion" data-aviso="nombre" data-confirmado="es-ese">
@@ -458,6 +464,11 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
         <AvisoGuarda guarda={guarda} ocupado={ocupado} onAsociarIgual={onAsociarIgual}
           onEsOtro={() => { if (!editando) onCambiar(); setEnfocar(n => n + 1) }} />
       ))}
+      {(() => {
+        // ronda 2 del #482: coincide solo por el nombre limpio y se quitó un código de modelo: a confirmar, fuera del lote
+        const porque = aConfirmarPorCodigo(p)
+        return porque ? <div data-bloque="codigo-quitado">A confirmar: {porque} Aceptala en esta línea si es el mismo (no entra en «Aceptar las N sugeridas»).</div> : null
+      })()}
       {otraLineaAvisa && <div data-bloque="grupo-con-aviso">Otra línea igual de esta factura tiene un aviso: se decide en esa (no entra en «Aceptar las N sugeridas»).</div>}
       {(() => {
         const porque = aConfirmarPorDescripcion(p)

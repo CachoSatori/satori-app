@@ -21,6 +21,8 @@ export const DETALLES: readonly string[] = [
   'Pimienta negra 8 oz', 'Pimienta negra 1/4 lb x 12', 'Pimienta negra',
   'Servilletas paq 100', 'Huevos 30 und', 'Huevos', 'Tornillo 14X4"', 'Tornillo 14X4', 'Arroz p/sushi 50lb', 'Arroz para sushi',
   'Cajas 4x6', 'Azúcar 1.000 g', 'Pack 350 ml y 473 ml', 'Cebolla 2kg 3kg', 'Producto sin contenido', 'Nori 50 hojas',
+  // ronda 2 del #482 (al final, para no mover los casos de antes): un código de modelo que el nombre limpio quita
+  'Huevos 77A2',
 ]
 export const UNIDADES_FE: readonly (string | null)[] = ['Unid', 'Kg', 'L', 'Oz', 'Gal', null]
 export const UNIDADES_COMERCIALES: readonly (string | null)[] = [null, 'BOT', 'CJ']

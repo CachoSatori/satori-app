@@ -848,6 +848,12 @@
       "bloque": "operacion2",
       "rama": "claude/saldos-v2-pr1",
       "destino": "Descartada (6-dic): no se usa con este número (decisión del dueño D-10, spec de cuenta corriente). El PR #470 se cerró sin mergear. Sin .sql en main."
+    },
+    "235": {
+      "nombre": "cc_proveedor_cuenta",
+      "bloque": "operacion2",
+      "rama": "claude/cc-cuenta-corriente-pr1",
+      "destino": "SPEC-cuenta-corriente-proveedores PR 1 (6-dic): cuenta corriente por proveedor con cédula, local y moneda, SOLO LECTURA (_cc_movimientos, _cc_cuentas, cc_proveedores_saldos, cc_proveedor_cuenta). Sin tablas; no llama a fe_conciliacion ni usa el cruce. Reemplaza a la 234 (#470, cerrado). PR #474 en borrador, SIN FIRMA."
     }
   }
 }

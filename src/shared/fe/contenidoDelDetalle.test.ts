@@ -258,7 +258,7 @@ describe('paso 4 y producto nuevo: CABYS genérico, categoría y nombre', () => 
   it.each([
     ['EDAMAME 1LB', 'Edamame 1 lb', 'g', 453.6],
     ['EDAMAME SHELLED 1 LB', 'Edamame shelled 1 lb', 'g', 453.6],
-    ['GYOZA DE CERDO 24X12U CJ', 'Gyoza de cerdo 24x12u', 'ud', 288],
+    ['GYOZA DE CERDO 24X12U CJ', 'Gyoza de cerdo', 'ud', 288],   // PR 4 ola 1: el empaque no va en el nombre
   ])('«%s»: NO propone «Dulce de leche…» por CABYS; nuevo «%s» en %s × %s, con la alternativa visible', (detalle, nombre, unidad, factor) => {
     const p = sugerirLinea(L(detalle), c4())
     expect(p).toMatchObject({ tipo: 'nuevo', factor, alternativa: 'pDL', nuevo: { nombre, unidad, categoria: 'alimentos', cuenta: 'alimentos' } })
@@ -308,10 +308,11 @@ describe('402 · «GL», «GLS» y «GLN» son galón (3785 ml), solo con númer
     expect(unidadPropuesta('GL')).toBe('galon')
     expect(factorUnidad('gls', 'litro')).toBe(3.785)
     expect(unidadPropuesta('Angel')).toBeNull()
-    expect(nombreNuevo('SALSA 4X1GL')).toBe('Salsa 4x1 gl')
-    expect(nombreNuevo('Salsa 1GL')).toBe('Salsa 1 gl')
+    // PR 4 ola 1: el tamaño de una pieza, canónico (el galón queda en galón); el empaque «4X» no va en el nombre
+    expect(nombreNuevo('SALSA 4X1GL')).toBe('Salsa 1 gal')
+    expect(nombreNuevo('Salsa 1GL')).toBe('Salsa 1 gal')
     // el producto creado con ese nombre sigue coincidiendo con su detalle (paso 5)
-    expect(coincideNombre('Salsa 1GL', 'Salsa 1 gl')).toBe(true)
+    expect(coincideNombre('Salsa 1GL', 'Salsa 1 gal')).toBe(true)
   })
 })
 

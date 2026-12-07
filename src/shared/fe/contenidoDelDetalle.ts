@@ -71,6 +71,8 @@ const MEDIDAS: Record<string, UnidadMedida> = {
   cl: CL, cls: CL, centilitro: CL, centilitros: CL,
   ml: ML, mls: ML, cc: ML, mililitro: ML, mililitros: ML,
 }
+/** PR 4 ola 1: las palabras de contenido que se leen («kg», «ml», «gl»…), para que el nombre nuevo las saque del detalle. */
+export const UNIDADES_CONTENIDO: readonly string[] = Object.keys(MEDIDAS)
 // más largas primero: «kgs» antes que «kg», «lts» antes que «l»
 const UNIDAD_RE = Object.keys(MEDIDAS).sort((a, b) => b.length - a.length).join('|')
 const NUM = String.raw`\d+(?:[.,]\d+)?`

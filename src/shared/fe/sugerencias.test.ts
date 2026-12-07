@@ -367,11 +367,11 @@ describe('ronda 2 · código del proveedor dentro de la descripción', () => {
     expect(sinCodigo(null)).toBeNull()
   })
   it('el nombre del producto nuevo sale sin el código; palabras() no lo usa', () => {
-    expect(nombreNuevo('[ZZ001] LAVAPLATOS FICTICIO 18.9 L')).toBe('Lavaplatos ficticio 18.9 l')
+    expect(nombreNuevo('[ZZ001] LAVAPLATOS FICTICIO 18.9 L')).toBe('Lavaplatos ficticio 18.9 L')
     expect(limpiarNombre('[ZZ001] LAVAPLATOS FICTICIO')).toBe('Lavaplatos ficticio')
     expect([...palabras('[ZZ001] LAVAPLATOS FICTICIO')]).toEqual(['lavaplato', 'ficticio'])
     const p = sugerirLinea(linea({ detalle: 'ZZ001 - LAVAPLATOS FICTICIO 18.9 L', codigo: 'ZZ001', cabys: null, unidad: 'Unid' }), ctx())
-    expect(p.tipo === 'nuevo' && p.nuevo.nombre).toBe('Lavaplatos ficticio 18.9 l')
+    expect(p.tipo === 'nuevo' && p.nuevo.nombre).toBe('Lavaplatos ficticio 18.9 L')
   })
   it('con el código adelante, la coincidencia por nombre encuentra el producto (antes el código restaba cobertura)', () => {
     const productos = [prod({ id: 'pLv', nombre: 'Lavaplatos ficticio', unidad: 'litro' })]
@@ -411,5 +411,94 @@ describe('ronda 2 · factor que contradice la medida de la descripción', () => 
     expect(aConfirmarPorFactor(lv(), { tipo: 'nuevo', nuevo: { nombre: 'X', unidad: 'litro', area: 'a', categoria: 'c', cuenta: 'c' }, factor: 1000, origen: 'manual' }, unidad))
       .toContain('dice 18,9 L')
     expect(aConfirmarPorFactor(lv(), { tipo: 'cuenta', cuenta: 'x', origen: 'manual' }, unidad)).toBeNull()
+  })
+})
+
+// ── PR 4 ola 1 · nombre propuesto limpio (hallazgo 404(a); SPEC-lineas-y-costos-v2 §2.3; D-XML-2 «intermedia») ─────────
+describe('PR 4 ola 1 · nombreNuevo: qué es + tamaño de UNA pieza', () => {
+  it.each([
+    // códigos: al inicio, en el medio y al final; con prefijo, sueltos y el codigo_comercial literal
+    ['REF 77A2 Aceite ficticio 1L', null, 'Aceite ficticio 1 L'],
+    ['Aceite ficticio COD 5512X oliva 500 ml', null, 'Aceite ficticio oliva 500 ml'],
+    ['Aceite ficticio oliva 500 ml REF 77A2', null, 'Aceite ficticio oliva 500 ml'],
+    ['Queso ficticio ZZ-123 crema 1kg', 'ZZ-123', 'Queso ficticio crema 1 kg'],
+    ['ZZ-123 Queso ficticio crema 1kg', 'ZZ-123', 'Queso ficticio crema 1 kg'],
+    ['Salsa ficticia 77A2 picante', null, 'Salsa ficticia picante'],
+    ['[ZZ001] LAVAPLATOS FICTICIO 18.9 L', null, 'Lavaplatos ficticio 18.9 L'],
+    // tamaño pegado, canónico y al final
+    ['RON X ANEJO 750ML', null, 'Ron x anejo 750 ml'],
+    ['RON X ANEJO 0.75L', null, 'Ron x anejo 750 ml'],
+    ['Ron x añejo 75CL', null, 'Ron x añejo 750 ml'],
+    ['HARINA FICTICIA 1KG', null, 'Harina ficticia 1 kg'],
+    ['750ML Vino ficticio tinto', null, 'Vino ficticio tinto 750 ml'],
+    ['Salsa ficticia 4X1GL', null, 'Salsa ficticia 1 gal'],
+    ['Arroz ficticio 50lb', null, 'Arroz ficticio 50 lb'],
+    ['Leche ficticia 1/2 galón', null, 'Leche ficticia 1/2 gal'],
+    ['Jarabe ficticio 32OZ', null, 'Jarabe ficticio 32 oz'],
+    // coma decimal: la misma forma que el punto
+    ['Salsa ficticia 1,5L', null, 'Salsa ficticia 1.5 L'],
+    ['Salsa ficticia 1.5L', null, 'Salsa ficticia 1.5 L'],
+    // multipack y empaque: fuera; el tamaño de la pieza queda
+    ['Cerveza ficticia 355ML 1X24', null, 'Cerveza ficticia 355 ml'],
+    ['Cerveza ficticia 12 x 355 ml', null, 'Cerveza ficticia 355 ml'],
+    ['Cerveza ficticia 330ml x 24', null, 'Cerveza ficticia 330 ml'],
+    ['Agua ficticia 600 ml X6', null, 'Agua ficticia 600 ml'],
+    ['Agua ficticia X6', null, 'Agua ficticia'],
+    ['Arroz ficticio 1,5 lb', null, 'Arroz ficticio 1.5 lb'],
+    ['Te ficticio CJ 12', null, 'Te ficticio'],
+    ['Te ficticio caja x 24 500 ml', null, 'Te ficticio 500 ml'],
+    ['Servilletas ficticias paq 100', null, 'Servilletas ficticias'],
+    ['Huevos ficticios 24 UND', null, 'Huevos ficticios'],
+    ['Gyoza ficticia 24X12U CJ', null, 'Gyoza ficticia'],
+    // dos tamaños o ilegible: sin tamaño (y sin conector colgando)
+    ['Cebolla ficticia 2kg 3kg', null, 'Cebolla ficticia'],
+    ['Pack ficticio 350 ml y 473 ml', null, 'Pack ficticio'],
+    ['Azúcar ficticia 1.000 g', null, 'Azúcar ficticia'],
+    // lo que dice QUÉ es se queda: dimensión, porcentaje, un dígito pegado a letras
+    ['Tornillo ficticio 14X4"', null, 'Tornillo ficticio 14x4"'],
+    ['Cajas ficticias 4x6', null, 'Cajas ficticias 4x6'],
+    ['Cerveza ficticia 5,2% 355ml', null, 'Cerveza ficticia 5,2% 355 ml'],
+    ['Refresco 7up ficticio 355 ml', null, 'Refresco 7up ficticio 355 ml'],
+    ['Aceite ficticio 3785 ML', null, 'Aceite ficticio 3785 ml'],
+    // ronda 2 del #482: el prefijo es una palabra entera («Refresco-2L» no es «ref» + código)
+    ['Refresco-2L', null, 'Refresco-2l'],
+    ['Refresco ficticio REF-77A2', null, 'Refresco ficticio'],
+  ])('«%s» (código %s) → «%s»', (detalle, codigo, esperado) => {
+    expect(nombreNuevo(detalle, codigo)).toBe(esperado)
+  })
+  it('el artículo nuevo de la cascada sale sin el codigo_comercial aunque esté en el medio', () => {
+    const p = sugerirLinea(linea({ codigo: 'ZQ-9', cabys: null, unidad: 'Unid', detalle: 'Vinagre ficticio ZQ-9 blanco 1L' }), ctx())
+    expect(p.tipo === 'nuevo' && p.nuevo.nombre).toBe('Vinagre ficticio blanco 1 L')
+  })
+  it('tope de 120 con el tamaño incluido: el tamaño no se corta', () => {
+    const n = nombreNuevo(`${'palabra '.repeat(30)}750ML`)
+    expect(n.length).toBeLessThanOrEqual(120)
+    expect(n.endsWith(' 750 ml')).toBe(true)
+  })
+  it('proveedor A «750ML 1X12» y proveedor B «0.75L» dan el mismo nombre', () => {
+    const a = sugerirLinea(linea({ proveedor: '999000000001', codigo: 'A-1', cabys: null, unidad: 'Unid', detalle: 'RON X ANEJO 750ML 1X12' }), ctx())
+    const b = sugerirLinea(linea({ proveedor: '999000000002', codigo: 'B-7', cabys: null, unidad: 'Unid', detalle: 'RON X ANEJO 0.75L' }), ctx())
+    expect(a.tipo === 'nuevo' && a.nuevo.nombre).toBe('Ron x anejo 750 ml')
+    expect(b.tipo === 'nuevo' && b.nuevo.nombre).toBe('Ron x anejo 750 ml')
+  })
+  // los dos artículos de ron: con los dos, «coincideNombre» no decide (dos candidatos) y antes salía un artículo nuevo duplicado
+  const rones = [prod({ id: 'pR750', nombre: 'Ron x añejo 750 ml', unidad: 'botella' }), prod({ id: 'pR375', nombre: 'Ron x añejo 375 ml', unidad: 'botella' })]
+  it('paso 5: B «RON X ANEJO 0.75L» propone el «Ron x añejo 750 ml» ya creado (origen «nombre»), no un nuevo', () => {
+    const p = sugerirLinea(linea({ proveedor: '999000000002', codigo: 'B-7', cabys: null, unidad: 'Unid', unidad_comercial: 'BOT', detalle: 'RON X ANEJO 0.75L' }), ctx({ productos: rones }))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pR750', origen: 'nombre' })
+    expect(aConfirmarPorPresentacion(p)).toBeNull()
+  })
+  it('paso 5 con el código del proveedor en el medio: también encuentra el artículo', () => {
+    const p = sugerirLinea(linea({ codigo: 'B-7', cabys: null, unidad: 'Unid', detalle: 'RON B-7 X ANEJO 375ML' }), ctx({ productos: rones }))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pR375', origen: 'nombre' })
+  })
+  it('«375 ml» contra el artículo «750 ml» (único candidato) sigue siendo «otra presentación»', () => {
+    const p = sugerirLinea(linea({ codigo: null, cabys: null, unidad: 'Unid', detalle: 'RON X ANEJO 375ML' }), ctx({ productos: [rones[0]] }))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: 'pR750', origen: 'nombre' })
+    expect(aConfirmarPorPresentacion(p)).toContain('la factura dice 375 ml')
+  })
+  it('el nombre propuesto se relee con la misma presentación (la guarda compara contra el nombre del artículo)', () => {
+    for (const d of ['RON X ANEJO 0.75L', 'Salsa ficticia 4X1GL', 'Arroz ficticio 50lb', 'Salsa ficticia 1,5L', 'Aceite ficticio 3785 ML', 'Jarabe ficticio 32OZ'])
+      expect(otraPresentacion(d, nombreNuevo(d)), d).toBeNull()
   })
 })

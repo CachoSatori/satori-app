@@ -485,7 +485,7 @@ function BotonesReenvio({ whatsapp, puedeCompartir, data, etiqueta }: {
 // Indicador de FOTO por pago. Con factura → FacturaVerify (📷 ampliable + verificado,
 // reusa signedUrl). Sin factura → "⚠ falta factura" + "➕ Agregar foto": sube al bucket
 // `documents`, enlaza el doc al movimiento (estado 'procesado') y corre la lectura —
-// si la IA detecta productos, la factura cae sola en "Inventario pendiente" (Bandeja).
+// (7-dic) la Bandeja ya no muestra «Inventario pendiente»: el ingreso a stock vive en Compras e inventario.
 // (13-nov, el dueño) Igual que la Bandeja: normaliza la foto; misma foto o misma clave FE → BLOQUEA (no se enlaza);
 // (5-dic) si la lectura falla o no ve una factura, NO se crea el documento: se muestra el error y se ofrece «Reintentar»
 // (misma foto, sin volver a subirla) o «Cargar a mano» (se enlaza sin lectura y avisa que no pasa sola a Inventario);

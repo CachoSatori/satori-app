@@ -11,7 +11,6 @@ import { revisarDocumentos, politicaBandeja, mensajeBloqueo } from '../../shared
 import { getFinanceAccounts, type FinanceAccount } from '../../shared/api/finance'
 import { getSuppliers, getAllCashMovements, updateMovementStatus, getOpenCashSession, createCashMovement, upsertSupplier } from '../../shared/api/cash'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
-import { listDocsNeedingInventory } from '../../shared/api/inventoryIngest'
 import type { Supplier, CashMovement, UserRole } from '../../shared/types/database'
 import { fi, fd } from '../cash/cashUtils'
 import { tipShiftToCaja, todayCR, dateCR } from '../../shared/utils'
@@ -46,7 +45,6 @@ export default function InboxModule() {
   const [pendientes, setPendientes] = useState<CashMovement[]>([])
   const [tc, setTc] = useState(640)
   useEffect(() => { getCurrentRate().then(r => { if (r > 0) setTc(r) }).catch(() => {}) }, [])
-  const [invDocs, setInvDocs] = useState<DocumentRow[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy]       = useState<string | null>(null)
   const [error, setError]     = useState<string | null>(null)
@@ -60,15 +58,15 @@ export default function InboxModule() {
   const loadAll = useCallback(async () => {
     setLoading(true)
     try {
-      const [d, accs, sups, movs, invd] = await Promise.all([
+      // (7-dic, hallazgo 366) La Bandeja ya no carga ni muestra «Inventario pendiente»: el ingreso a stock vive en
+      // Compras e inventario. listDocsNeedingInventory queda sin llamadores (retiro en K-R1).
+      const [d, accs, sups, movs] = await Promise.all([
         listInbox('nuevo'), getFinanceAccounts(), getSuppliers(), getAllCashMovements(),
-        listDocsNeedingInventory().catch(() => []),
       ])
       setDocs(d)
       setAccounts(accs.filter(a => a.is_leaf))
       setSuppliers(sups)
       setPendientes(movs.filter(m => m.status === 'pendiente'))
-      setInvDocs(invd)
       // miniaturas firmadas
       const t: Record<string, string> = {}
       await Promise.all(d.map(async doc => { const u = await signedUrl(doc.image_path); if (u) t[doc.id] = u }))
@@ -259,7 +257,7 @@ export default function InboxModule() {
           </label>
         </div>
 
-        {docs.length === 0 && invDocs.length === 0 ? (
+        {docs.length === 0 ? (
           <div className="tips-empty-state">
             <div style={{ fontSize: '2rem', marginBottom: '0.75rem' }}>📥</div>
             <p className="tips-empty-text">Bandeja vacía — sacá una foto de la factura, compartila desde WhatsApp o elegila de la galería.</p>
@@ -294,30 +292,6 @@ export default function InboxModule() {
           </div>
         )}
 
-        {/* Facturas con gasto ya creado, pendientes de ingresar a inventario */}
-        {invDocs.length > 0 && (
-          <div style={{ marginTop: '2rem' }}>
-            <div style={{ fontSize: '0.72rem', letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--t-muted)', marginBottom: '0.6rem' }}>
-              📦 Inventario pendiente ({invDocs.length}) — el gasto ya está registrado · se procesa en Inventario → Revisión
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              {invDocs.map(d => {
-                const e = d.raw_json
-                return (
-                  <div key={d.id}
-                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 0.9rem', background: '#fff', border: '1px solid var(--t-border)', borderRadius: 4 }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{e?.proveedor || 'Factura'}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--t-muted)' }}>{e?.fecha || d.created_at.slice(0, 10)} · {e?.items?.length ?? 0} ítem(s)</div>
-                    </div>
-                    {/* F4: el ingreso a inventario ya no se hace acá — la tarea vive en Inventario → Revisión (solo lectura). */}
-                    <span style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--t-muted)', whiteSpace: 'nowrap' }}>Inventario: pendiente de revisión</span>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
       </div>
 
       {active && (

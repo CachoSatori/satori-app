@@ -92,6 +92,12 @@ describe('Inventario · pestañas en pausa', () => {
     expect(screen.queryByTestId('aviso-pausa')).toBeNull()
   })
 
+  it('(7-dic) el encabezado dice «Compras e inventario», ya no «Ingredientes & Recetas»', async () => {
+    abrir()
+    expect(await screen.findByText('Satori · Compras e inventario')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('Ingredientes & Recetas')
+  })
+
   it('una pestaña activa abre directo por URL', async () => {
     H.profile = { id: 'u-ficticio', role: 'contador' }
     abrir('/inventario?vista=costos')

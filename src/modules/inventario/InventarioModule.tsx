@@ -132,7 +132,7 @@ export default function InventarioModule() {
               Inventario
             </div>
             <div style={{ fontSize:'0.6rem', color:'var(--c-gris-claro)' }}>
-              Satori · Ingredientes &amp; Recetas
+              Satori · Compras e inventario
             </div>
           </div>
           {role && <span className="role-badge">{role}</span>}

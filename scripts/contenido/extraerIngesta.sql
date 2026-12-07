@@ -8,7 +8,8 @@
 -- `ultimo`: el costo de la última compra vigente de cada producto (la guarda ×3 del factor leído de la descripción).
 begin read only;
 with pr as (
-  select p.id, row_number() over (order by p.id) as n, p.location_id, p.nombre, p.unidad, p.area, p.categoria, p.cuenta_pl, p.activo
+  select p.id, row_number() over (order by p.id) as n, p.location_id, p.nombre, p.unidad, p.area, p.categoria, p.cuenta_pl, p.activo,
+         p.unidad_base, p.contenido_base, p.contenido_origen
     from public.inv_productos p
 ), lin as (
   select c.location_id, left(md5(c.emisor_cedula), 8) prov, l.codigo_comercial cod, l.cabys, l.detalle, l.unidad, l.unidad_comercial uc,
@@ -29,13 +30,14 @@ with pr as (
 )
 select json_build_object(
   'campos', json_build_object(
-    'productos', '[n, location_id, nombre, unidad, area, categoria, cuenta_pl]',
+    'productos', '[n, location_id, nombre, unidad, area, categoria, cuenta_pl, unidad_base, contenido_base, contenido_origen]',
     'reglas', '[location_id, prov, llave, codigo, cabys, unidad, producto, factor]',
     'reglasCuenta', '[location_id, prov, llave, cuenta_pl, creado_en]',
     'emisores', '[location_id, prov, es_servicio, cuenta_pl]',
     'lineas', '[location_id, prov, codigo, cabys, detalle, unidad, uc, tarifa, llave, veces, tc, cantidad, subtotal]'),
   'servicios', exists (select 1 from public.pl_cuentas where id = 'servicios'),
-  'productos', (select json_agg(json_build_array(n, location_id, nombre, unidad, area, categoria, cuenta_pl) order by n) from pr where activo),
+  'productos', (select json_agg(json_build_array(n, location_id, nombre, unidad, area, categoria, cuenta_pl, unidad_base, contenido_base, contenido_origen) order by n)
+                  from pr where activo),
   'reglas', (select json_agg(json_build_array(r.location_id, left(md5(r.proveedor), 8), left(md5(r.llave), 8), r.codigo_comercial, r.cabys, r.unidad, p.n, r.factor))
                from public.inv_linea_producto r join pr p on p.id = r.producto_id where r.vigente),
   'reglasCuenta', (select json_agg(json_build_array(location_id, left(md5(proveedor), 8), left(md5(llave), 8), cuenta_pl, creado_en))

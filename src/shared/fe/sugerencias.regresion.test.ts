@@ -5,12 +5,19 @@
 //  · onza (AUD-296): una línea por «Oz» con factor 28,3495 donde antes era 28,35;
 //  · medida física (cola P0 ítem 6): el detalle trae una dimensión («14X4"») y no queda otro dato: sin factor, «a confirmar»,
 //    fuera del lote (antes D3 ponía × 1). Son solo los 18 casos de «Tornillo 14X4"» con «Unid» o sin unidad.
+// PR 4 ola 1 (nombre limpio) regeneró 180 huellas de la base, comparando la cascada con y sin el cambio (todo lo demás
+// igual): 144 son solo el nombre del artículo nuevo («Cebolla 2 kg 3 kg» → «Cebolla», «Cerveza lata 473 ml caja x 24» →
+// «Cerveza lata 473 ml», «Pack 350 ml y 473 ml» → «Pack», «Azúcar g» → «Azúcar») y 36 pasan de «nuevo» a origen «nombre»
+// («Servilletas paq 100» → el artículo «Servilletas», que antes se duplicaba). Las otras 2 520, idénticas.
+// Ronda 2 del #482: 54 casos nuevos al final («Huevos 77A2»); las 2 700 huellas de antes no cambian. Por nombre y por
+// CABYS proponen «Huevos» con el código de modelo quitado: fuera del lote (motivo «codigo»).
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import { G_POR_OZ } from './conversiones'
 import { CATALOGO, casos, huella } from './sugerencias.corpus.testutil'
-import { aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, otraPresentacion, propuestaCompleta, sugerirLinea, type Propuesta } from './sugerencias'
+import { aConfirmarPorCodigo, guardaDePropuesta, motivoFueraDeLote } from './guardaIngesta'
+import { aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, aConfirmarPorPresentacion, otraPresentacion, propuestaCompleta, sugerirLinea, type Propuesta } from './sugerencias'
 
 const base = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'sugerencias.regresion.base.json'), 'utf8')) as { casos: number; huellas: string }
 const huellas = base.huellas.split(' ')
@@ -55,7 +62,26 @@ describe('regresión de la cascada contra main (AUD-286/296)', () => {
     expect(otras).toEqual([])
     // números a la vista (van al PR): la mayoría no cambia; las dos clases de cambio existen
     expect(cuenta.iguales + cuenta.presentacion + cuenta.onza + cuenta.medida).toBe(todos.length)
-    expect(cuenta).toEqual({ iguales: 1848, presentacion: 666, onza: 168, medida: 18 })    // fijo: si cambia, que se explique
+    // PR 4 ola 1: 6 casos pasan de «onza» a «iguales»: «Servilletas paq 100» por «Oz» ahora propone el artículo
+    // «Servilletas» (en ud: sin factor de la tabla, ni el de la onza vieja ni el nuevo)
+    // ronda 2 del #482: +51 iguales y +3 onza (los 54 de «Huevos 77A2»; los 3 por «Oz» y por código llevan la onza nueva)
+    expect(cuenta).toEqual({ iguales: 1905, presentacion: 666, onza: 165, medida: 18 })    // fijo: si cambia, que se explique
+  })
+  it('ronda 2 #482 · un código de modelo quitado del nombre nunca entra en el lote', () => {
+    const unidad = (id: string) => CATALOGO.find(x => x.id === id)?.unidad
+    const con = todos.map(c => ({ c, p: sugerirLinea(c.linea, c.ctx) })).filter(({ p }) => p.tipo === 'producto' && p.codigoQuitado)
+    for (const { c, p } of con) {
+      expect(c.linea.detalle, c.id).toBe('Huevos 77A2')
+      expect(aConfirmarPorCodigo(p), c.id).toBe('se quitó un código del nombre («77A2»): ¿es el mismo producto?')
+      expect(motivoFueraDeLote(c.linea, p, unidad, guardaDePropuesta(c.linea, p, id => CATALOGO.find(x => x.id === id))), c.id).not.toBeNull()
+      // el primero que aplica: por CABYS va antes «¿o es X?» (alternativa); #481: una caja con factor 1 («Unid|CJ») sale
+      // antes por «empaque»; sin otro motivo, «codigo». En los tres casos queda fuera del lote.
+      if (!(p.tipo === 'producto' && p.alternativa)) {
+        expect(motivoFueraDeLote(c.linea, p, unidad, null), c.id).toBe(aConfirmarPorEmpaque(c.linea, p, unidad) ? 'empaque' : 'codigo')
+      }
+    }
+    expect(con.length).toBe(36)
+    expect(con.filter(({ c, p }) => aConfirmarPorEmpaque(c.linea, p, unidad)).length).toBe(2)   // #481: «Huevos 77A2» Unid|CJ
   })
   it('ningún caso de otra presentación entra en el lote', () => {
     for (const c of todos) {

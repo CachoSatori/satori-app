@@ -18,8 +18,10 @@
  */
 import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
-import { contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
+import { contenidoDelDetalle, factorDesdeContenido, textoLeido, UC_BOTELLA, UNIDADES_CONTENIDO, type Confianza } from './contenidoDelDetalle'
 import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversiones'
+// Línea aparte a propósito (PR 3 ola 1): la de arriba la toca el PR #479; así no chocan.
+import { UC_EMPAQUE } from './contenidoDelDetalle'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
 const ACENTOS = 'áéíóúüñàèìòùâêîôûäëïö'
@@ -61,6 +63,8 @@ const ALIAS_UNIDAD: Record<string, string> = {
   ud: 'unid', uds: 'unid', und: 'unid', unds: 'unid', unidad: 'unid', unidades: 'unid', u: 'unid',
   kgs: 'kg', kilo: 'kg', kilos: 'kg', gr: 'g', grs: 'g', gramo: 'g', gramos: 'g',
   lt: 'l', lts: 'l', litro: 'l', litros: 'l', mls: 'ml', galon: 'gal', galones: 'gal',
+  // hallazgo 402: «GL» como unidad de la foto es el galón (EE. UU., 3785 ml)
+  gl: 'gal', gls: 'gal', gln: 'gal',
 }
 const claveUnidad = (u: string | null | undefined) => {
   const k = normalizar(u) ?? ''
@@ -130,8 +134,9 @@ export function limpiarNombre(detalle: string | null): string {
   return s ? s[0].toUpperCase() + s.slice(1) : ''
 }
 const VACIAS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'en', 'y', 'x', 'para', 'por', 'sin', 'al'])
-/** Palabras de medida o presentación («kg», «750ml», «und»): no dicen QUÉ es el producto. */
-const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|lbs?|mls?|lts?|l|cc|oz|gal|unid|unds?|uds?|und)$/
+/** Palabras de medida o presentación («kg», «750ml», «und»): no dicen QUÉ es el producto. Hallazgo 402: «gl», «gls» y
+ * «gln» también (el nombre nuevo separa «1GL» en «1 gl», y el producto tiene que seguir coincidiendo con su detalle). */
+const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|lbs?|mls?|lts?|l|cc|oz|gal|gl[sn]?|unid|unds?|uds?|und)$/
 /** Empaques («1x24», «24x12u»): tampoco dicen qué es (si no, «Cerveza 330ML 1X24» no coincide con «Cerveza»). */
 const EMPAQUE = /^\d+x\d+[a-z]*$/
 const raiz = (w: string) => (w.length > 4 && w.endsWith('es') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
@@ -201,7 +206,8 @@ export interface NuevoProducto { nombre: string; unidad: Unidad | ''; area: stri
 export type Propuesta =
   /** soloUnoPorUno: se ve como 💡 pero NO entra en «Aceptar las N sugeridas» (se acepta en su línea) */
   /** presentacion (AUD-286): el detalle y el nombre del producto dicen contenidos distintos («375 ml» vs «750 ml»): el porqué */
-  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string; presentacion?: string }
+  /** codigoQuitado (ronda 2 del #482): el artículo coincide solo por el nombre limpio y se quitó este código de modelo */
+  | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string; presentacion?: string; codigoQuitado?: string }
   /** alternativa: el único producto del mismo CABYS cuyo nombre NO se parece; no es la propuesta, se ofrece «¿o es X?» */
   | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion; alternativa?: string }
   /** 211: motivo = el porqué del clasificador («por CABYS (servicio)», …) · soloUnoPorUno = división 63 (D5) */
@@ -353,13 +359,104 @@ function diceDe(A: Set<string>, B: Set<string>): number {
   return (2 * comunes) / (A.size + B.size)
 }
 
-/** Nombre del producto nuevo: el detalle limpio, con la medida separada («Edamame 1 lb») y sin «cj»/«und» sueltos. */
-export function nombreNuevo(detalle: string | null): string {
-  const s = limpiarNombre(detalle)
-    .replace(/(\d)(kgs?|grs?|g|lbs?|oz|mls?|lts?|l|cc|gal)(?![a-z])/gi, '$1 $2')
-    .replace(/(^|\s)(cj|cja|und|unds|unid|uds?)(?=\s|$)/gi, ' ')
-    .replace(/\s+/g, ' ').trim()
-  return s ? s[0].toUpperCase() + s.slice(1) : ''
+// ── Nombre propuesto limpio (PR 4 ola 1: hallazgo 404(a); SPEC-lineas-y-costos-v2 §2.3; D-XML-2 «intermedia», 7-dic) ─────
+/** Palabras de contenido (las de `contenidoDelDetalle`) más «galón» con tilde; más largas primero («kgs» antes que «kg»). */
+const U_NOMBRE = [...UNIDADES_CONTENIDO, 'galón'].sort((a, b) => b.length - a.length).join('|')
+const ANTES = String.raw`(?<![\p{L}\d.,/-])`
+const DESPUES = String.raw`(?![\p{L}\d])`
+const N = String.raw`\d+(?:[.,]\d+)?`
+const U_PIEZAS = String.raw`(?:u|uds?|unds?|unid|unidad|unidades)`
+/** Lo que se saca del detalle: tamaño (se vuelve a poner canónico al final), empaque y unidades sueltas. Orden fijo. */
+const SACAR_DEL_NOMBRE: readonly RegExp[] = [
+  // «1 1/2 kg», «1/2 galón»
+  new RegExp(String.raw`${ANTES}(?:\d+[\s-]+)?\d+\s*\/\s*\d+\s*(?:${U_NOMBRE})${DESPUES}`, 'giu'),
+  // «12 x 355 ml», «4X1GL» · «750ML», «0,75 L» («330ml x 24»: el contenido acá y el «x 24» más abajo)
+  new RegExp(String.raw`${ANTES}\d+\s*x\s*${N}\s*(?:${U_NOMBRE})${DESPUES}`, 'giu'),
+  new RegExp(String.raw`${ANTES}${N}\s*(?:${U_NOMBRE})${DESPUES}`, 'giu'),
+  // «24X12U», «4 x 6 und»
+  new RegExp(String.raw`${ANTES}\d+\s*x\s*\d+\s*${U_PIEZAS}${DESPUES}`, 'giu'),
+  // «1X12», «24x1» (un lado en 1: empaque). «4x6» o «14X4» no: puede ser medida de la pieza, queda
+  new RegExp(String.raw`${ANTES}(?:1\s*x\s*\d+|\d+\s*x\s*1)(?![\p{L}\d.,/])`, 'giu'),
+  // «CJ 12», «caja x 24», «paq 100», «pack de 6»
+  new RegExp(String.raw`${ANTES}(?:cajas?|cja|cj|bultos?|fardos?|paquetes?|paq|pqt|pq|pack|six)\s*(?:de|x|\/)?\s*\d+(?![\p{L}\d.,/])`, 'giu'),
+  // «X6», «x 24»
+  new RegExp(String.raw`${ANTES}x\s*\d+(?![\p{L}\d.,/])`, 'giu'),
+  // «24 UND», «12 unidades»
+  new RegExp(String.raw`${ANTES}\d+\s*${U_PIEZAS}${DESPUES}`, 'giu'),
+  // sueltas: «cj», «und», «unid», «uds», «c/u»
+  new RegExp(String.raw`${ANTES}(?:cj|cja|unds?|unid|uds?|c\s*\/\s*u)${DESPUES}`, 'giu'),
+]
+/** Prefijo de código del proveedor seguido del código («REF 77A2», «COD: 5512X», «SKU 0042»). El prefijo es una palabra
+ * entera (ronda 2: «Refresco-2L» no es «ref» + «resco-2L»). */
+const PREFIJO_CODIGO = /(?<![\p{L}\d])(?:ref|cod|c[oó]d(?:igo)?|sku|art|item)(?!\p{L})\.?\s*[:#.-]?\s*[\p{L}\d][\p{L}\d./-]*\d[\p{L}\d./-]*(?![\p{L}\d])/giu
+/**
+ * Código alfanumérico suelto: letras y al menos 2 dígitos («77A2», «5512X», «LM077»); «7up» o «V8» (un dígito) quedan, y
+ * una dimensión «N x M» («4x6», «14X4», «20x30cm») también: dice qué es la pieza.
+ */
+const ES_CODIGO = /^(?!\d+(?:[.,]\d+)?x\d)(?=.*\p{L})(?=(?:.*\d){2})[\p{L}\d./-]+$/iu
+const COLGANTES: ReadonlySet<string> = new Set(['y', 'e', 'o', 'de', 'del', 'con', 'en', 'para', 'por', 'al', 'x'])
+const escaparRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** Número para el nombre: punto decimal (una sola forma para «0,75» y «0.75»); hasta 3 decimales. */
+const numNombre = (n: number) => String(Math.round(n * 1000) / 1000)
+/** ¿«N» se relee sin ambigüedad? «1.125» (1 a 3 dígitos, punto, 3 dígitos) es «¿mil o uno?» para `contenidoDelDetalle`. */
+const releible = (t: string) => !/^[1-9]\d{0,2}[.,]\d{3}$/.test(t)
+/**
+ * El tamaño de UNA pieza, canónico, desde `contenidoDelDetalle` (sin unidad de la factura ni CABYS: solo el texto). En g o
+ * ml: «750 ml», «1.5 L», «1 kg», «125 g» (L o kg si queda con hasta 2 decimales; si no, ml o g). Libra, onza y galón se
+ * quedan en su unidad («50 lb», «32 oz», «1 gal», «1/2 gal»), que es como se compran. Sin un único tamaño legible: ''.
+ * El texto siempre se relee igual (la guarda de presentación compara contra el nombre del artículo).
+ */
+export function tamanoCanonico(texto: string | null): string {
+  const c = contenidoDelDetalle(texto, null, null)
+  if (c.factorPropuesto === null || c.base === 'ud') return ''
+  const pieza = c.lectura.split(' × ').pop() ?? ''
+  const m = /^(.+) (lb|oz|gal)$/.exec(pieza)
+  if (m) {
+    const n = m[1].replace(',', '.')
+    if (releible(n)) return `${n} ${m[2]}`
+  }
+  const q = c.porUnidad
+  const [grande, chica] = c.base === 'ml' ? ['L', 'ml'] : ['kg', 'g']
+  // 1750 → «1.75 L» (hasta 2 decimales); 3785 → «3785 ml» (con 3 decimales «3.785» se leería «¿mil o uno?»)
+  if (q >= 1000 && Number.isInteger(Math.round(q / 10 * 1e6) / 1e6)) return `${numNombre(q / 1000)} ${grande}`
+  const n = numNombre(q)
+  return releible(n) ? `${n} ${chica}` : ''
+}
+
+/**
+ * Nombre del artículo nuevo: «qué es + tamaño de una pieza» (PR 4 ola 1). Del detalle se saca: el código entre corchetes o
+ * al inicio (`sinCodigo`), el `codigo_comercial` literal en cualquier lugar, «REF/COD/SKU …», los códigos alfanuméricos
+ * («77A2», «5512X»), el empaque («1X12», «X6», «CJ 12», «24 UND») y las unidades sueltas. El tamaño de UNA pieza se
+ * conserva, canónico y al final (`tamanoCanonico`: «750ML», «0.75L» y «75CL» → «750 ml»); sin uno solo legible, sin tamaño.
+ * Una dimensión («14X4"», «4x6») o un porcentaje quedan: dicen qué es. Tope 120 (el de `inv_productos`), tamaño incluido.
+ */
+export function nombreNuevo(detalle: string | null, codigo: string | null = null): string {
+  return nombreYCodigos(detalle, codigo).nombre
+}
+/**
+ * `nombreNuevo` y los códigos de MODELO que sacó (ronda 2 del #482): los de «REF/COD/SKU …» y los alfanuméricos sueltos
+ * («88B3», «CR2032», «B12»). No cuentan el código del proveedor (corchetes o `codigo_comercial`), el empaque ni el tamaño.
+ */
+export function nombreYCodigos(detalle: string | null, codigo: string | null = null): { nombre: string; codigos: string[] } {
+  const codigos: string[] = []
+  let t = sinCodigo(detalle, codigo) ?? ''
+  const c = recortar(codigo)
+  if (c) t = t.replace(new RegExp(`(?<![\\p{L}\\d])${escaparRe(c)}(?![\\p{L}\\d])`, 'giu'), ' ')
+  t = t.replace(PREFIJO_CODIGO, m => { codigos.push(m.trim()); return ' ' }).replace(/×/g, 'x')
+  const tamano = tamanoCanonico(t)
+  for (const re of SACAR_DEL_NOMBRE) t = t.replace(re, ' ')
+  const ws = t.split(/\s+/).filter(w => {
+    if (w === '' || !/[\p{L}\d%"″]/u.test(w)) return false
+    if (ES_CODIGO.test(w)) { codigos.push(w); return false }
+    return true
+  })
+  // conectores que quedaron colgando al sacar el tamaño («Pack 350 ml y 473 ml» → «Pack», no «Pack y»)
+  while (ws.length > 1 && COLGANTES.has(ws[ws.length - 1].toLowerCase())) ws.pop()
+  while (ws.length > 1 && COLGANTES.has(ws[0].toLowerCase())) ws.shift()
+  const resto = ws.join(' ')
+  const que = limpiarNombre(resto).slice(0, tamano ? 120 - tamano.length - 1 : 120).trim()
+  const s = [que, tamano].filter(Boolean).join(' ')
+  return { nombre: s ? s[0].toUpperCase() + s.slice(1) : '', codigos }
 }
 
 /**
@@ -394,7 +491,7 @@ export function nuevoDesdeLinea(l0: LineaFe, ctx: Contexto): NuevoProducto {
   // (d) la tarifa
   if (!cat && l.impuesto_tarifa === 1) cat = { categoria: 'alimentos', cuenta: 'alimentos' }
   return {
-    nombre: nombreNuevo(l.detalle),
+    nombre: nombreNuevo(l.detalle, l.codigo),
     unidad: unidadPropuesta(l.unidad) ?? '',
     area: masUsado(delProv.map(p => p.area)) ?? 'general',
     categoria: cat?.categoria ?? '',
@@ -451,21 +548,58 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
   const conAlt = (prop: Propuesta): Propuesta =>
     alternativa && (prop.tipo === 'nuevo' || (prop.tipo === 'producto' && prop.producto_id !== alternativa)) ? { ...prop, alternativa } : prop
   // 5 · nombre: igual (normalizado) o un único candidato que coincide (todas sus palabras, cubriendo 2/3 del detalle)
-  const nombre = limpiarNombre(l.detalle)
-  const igual = propios.filter(p => normalizar(p.nombre) === normalizar(nombre))
-  if (igual.length === 1) return conAlt(aProducto(l, igual[0], 'nombre', ctx))
+  // PR 4 ola 1: también el nombre que se propondría para el artículo nuevo («RON X ANEJO 0.75L» → «Ron x añejo 750 ml»)
+  const nombre = normalizar(limpiarNombre(l.detalle))
+  const nn = nombreYCodigos(l.detalle, l.codigo)
+  const limpio = normalizar(nn.nombre)
+  const igual = propios.filter(p => { const n = normalizar(p.nombre); return n !== null && (n === nombre || n === limpio) })
+  if (igual.length === 1) {
+    const prop = aProducto(l, igual[0], 'nombre', ctx)
+    // ronda 2 del #482: coincide SOLO por el nombre limpio y se quitó un código de modelo («Filtro 88B3» → «Filtro»):
+    // se propone, pero fuera del lote (`motivoFueraDeLote` → «codigo»)
+    const soloLimpio = normalizar(igual[0].nombre) !== nombre && nn.codigos.length > 0
+    return conAlt(soloLimpio && prop.tipo === 'producto' ? { ...prop, codigoQuitado: nn.codigos.join(' ') } : prop)
+  }
   const sobre = propios.filter(p => coincideNombre(l.detalle, p.nombre))
   if (sobre.length === 1) return conAlt(aProducto(l, sobre[0], 'nombre', ctx))
   // 6 · producto nuevo ya llenado
   const nuevo = nuevoDesdeLinea(l, ctx)
   // «Arroz 50lb» por Unid: el producto nuevo va en g (o litro), no en ud; con multipack («1X24») sigue en ud
+  let onzaDudosa = false
   if (nuevo.unidad === 'ud') {
     const c = contenidoDelDetalle(l.detalle, l.unidad, l.unidad_comercial, l.cabys)
-    if (c.factorPropuesto !== null && c.multipack === 1 && c.base !== 'ud') nuevo.unidad = c.base === 'g' ? 'g' : 'litro'
+    if (c.factorPropuesto !== null && c.multipack === 1 && c.base !== 'ud') {
+      nuevo.unidad = c.base === 'g' ? 'g' : 'litro'
+      // hallazgo 401: la onza de una BEBIDA es líquida («Jarabe 32OZ» = 0,9464 L, no 907 g); siempre «a confirmar»
+      if (c.onzas !== undefined && esBebida(l.cabys, nuevo.categoria)) {
+        nuevo.unidad = 'litro'
+        const factor = litrosDeOnzas(c.onzas)
+        return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', leidoDelNombre: true,
+          leido: { texto: textoLeido(c, factor, 'litro'), confianza: 'media', porque: ONZA_LIQUIDA } })
+      }
+      // en una botella que no es bebida la onza puede ser de peso o líquida: sigue en g, pero no entra en el lote
+      onzaDudosa = c.onzas !== undefined && UC_BOTELLA.has(normalizar(l.unidad_comercial)?.replace(/[.\s]/g, '') ?? '')
+    }
   }
-  const { factor, leidoDelNombre, leido } = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false, leido: undefined }
+  const fp = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false, leido: undefined }
+  const { factor, leidoDelNombre } = fp
+  const leido = onzaDudosa && fp.leido?.confianza === 'alta' ? { ...fp.leido, confianza: 'media' as const, porque: ONZA_DUDOSA } : fp.leido
   return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) })
 }
+
+// ── Onza líquida en un artículo nuevo (hallazgo 401; decisión del dueño 7-dic: en compras, 29,5735 ml) ─────────────
+/** El porqué de la onza leída como líquida (artículo nuevo de bebida): siempre «a confirmar», fuera del lote. */
+export const ONZA_LIQUIDA = 'onza leída como líquida'
+/** El porqué de una botella en onzas que no es bebida: sigue en g, «a confirmar». */
+export const ONZA_DUDOSA = '¿onza de peso o líquida?'
+/** Categorías de bebida (las del CABYS 24 de `CABYS_CATEGORIA`). */
+const CATEGORIAS_BEBIDA: ReadonlySet<string> = new Set(['licores', 'vinos', 'cervezas', 'bebidas_sin_alcohol'])
+/** ¿Bebida? CABYS de la división 24 (bebidas) o categoría propuesta de bebida. */
+function esBebida(cabys: string | null, categoria: string): boolean {
+  return /^24/.test(recortar(cabys)) || CATEGORIAS_BEBIDA.has(categoria)
+}
+/** Onzas líquidas → litros, a 4 decimales (como el galón de `factorDesdeContenido`): 32 oz = 0,9464 L. */
+const litrosDeOnzas = (oz: number) => Math.round((oz * ML_POR_OZ_LIQUIDA / ML_POR_L) * 1e4) / 1e4
 
 /** ¿Se puede aceptar tal como está? (producto + factor; nuevo con todo; cuenta elegida). */
 export function propuestaCompleta(p: Propuesta): boolean {
@@ -535,4 +669,33 @@ export function aConfirmarPorPresentacion(p: Propuesta): string | null {
 export function aConfirmarPorDescripcion(p: Propuesta): string | null {
   if ((p.tipo === 'producto' || p.tipo === 'nuevo') && p.leido && p.leido.confianza !== 'alta') return p.leido.porque
   return null
+}
+
+// ── Empaque con factor 1 (hallazgos 403 y 286, SPEC-contenido-por-unidad pieza 2, decisión del dueño 7-dic) ─────────
+/** Artículos que se cuentan por pieza: con «Unid», D3 les propone factor 1 (`UNIDAD_FE.unid`). */
+const UNIDADES_CONTEO = new Set(['ud', 'botella', 'paquete', 'cubeta', 'orden'])
+/** Cómo se nombra el empaque en el aviso («CJ» → caja). Lo que no está acá se nombra «empaque». */
+const NOMBRE_EMPAQUE: Record<string, string> = {
+  cj: 'caja', cja: 'caja', caja: 'caja', cajas: 'caja', pq: 'paquete', paq: 'paquete', pqt: 'paquete', paquete: 'paquete', paquetes: 'paquete',
+  bolsa: 'bolsa', bolsas: 'bolsa', saco: 'saco', sacos: 'saco', bulto: 'bulto', bultos: 'bulto', fardo: 'fardo', fardos: 'fardo',
+}
+const claveEmpaque = (uc: string | null | undefined) => (normalizar(uc) ?? '').replace(/[.\s]/g, '')
+/**
+ * Línea por «Unid» cuya unidad comercial es un EMPAQUE (`UC_EMPAQUE`: CJ, PAQ, bulto, fardo…), a un artículo que se
+ * cuenta (ud, botella, paquete, cubeta, orden) con factor 1 y SIN multipack legible en el detalle («1X24»): D3 propone 1,
+ * pero una caja casi nunca es una unidad. Queda «a confirmar» con este porqué y NUNCA entra en «Aceptar las N sugeridas»;
+ * se acepta en su línea con un toque (puede ser 1 de verdad). Vale para lo propuesto y para lo elegido a mano. No cambia
+ * el factor ni mira reglas guardadas. null si no aplica. Ejemplo (ficticio): «Refresco X» Unid/CJ → «la factura dice caja
+ * («CJ») y el factor es 1».
+ */
+export function aConfirmarPorEmpaque(l: LineaFe, p: Propuesta, unidadDe: (productoId: string) => string | null | undefined): string | null {
+  if (p.tipo !== 'producto' && p.tipo !== 'nuevo') return null
+  if (p.factor !== 1 || claveUnidad(l.unidad) !== 'unid') return null
+  const uc = claveEmpaque(l.unidad_comercial)
+  if (!UC_EMPAQUE.has(uc)) return null
+  const unidad = p.tipo === 'producto' ? unidadDe(p.producto_id) : p.nuevo.unidad
+  if (!unidad || !UNIDADES_CONTEO.has(unidad)) return null
+  // con multipack legible («1X24») el factor ya sale de la descripción: esa línea sigue como hoy
+  if (contenidoDelDetalle(sinCodigo(l.detalle, l.codigo), l.unidad, l.unidad_comercial, null).multipack > 1) return null
+  return `la factura dice ${NOMBRE_EMPAQUE[uc] ?? 'empaque'} («${(l.unidad_comercial ?? '').trim()}») y el factor es 1`
 }

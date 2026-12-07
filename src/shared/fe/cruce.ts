@@ -8,7 +8,7 @@
  *  · `sugerirPagoAgrupado`: «este pago cubre N facturas» (spec §5.3). Solo sugiere: confirma quien paga y la base
  *    vuelve a validar la suma (`fe_pago_grupo_confirmar`);
  *  · `fichasProveedor`: la ficha automática (spec §5.4) que el owner corrige;
- *  · `avisosCompras`: lo que va a «Avisos» (FE sin recepción, para revisar, falta FE vencida, NC posterior), filtrado por
+ *  · `avisosCompras`: lo que va a «Avisos» (FE sin recepción, para revisar, falta FE vencida), filtrado por
  *    el interruptor del manager (§12.1: arranca apagado). Los estados de la 211 (servicio, FE histórica, anterior al
  *    corte) NO son aviso.
  *  · Mig 211 (SPEC-servicios-clasificador-211 §5): `servicio_por_confirmar` / `servicio_sin_recepcion` (factura con todas
@@ -475,12 +475,13 @@ export interface AvisosCompras {
   feSinRecepcion: ComprobanteCruce[]
   paraRevisar: ComprobanteCruce[]
   faltaFeVencida: RecepcionCruce[]
-  ncPosterior: ComprobanteCruce[]
+  // «Pagada con NC posterior» se retiró (hallazgo 372, dueño 6-dic): `pagada_con_nc_posterior` de la 216 cuenta mal
+  // (approved_at nulo → -infinity). Se lee para el contrato, pero no va a «Avisos» hasta la cuenta corriente.
 }
 
 /** Lo que va a «Avisos», solo de los locales con avisos encendidos para este usuario (owner y contador: todos). */
 export function avisosCompras(c: Conciliacion | null): AvisosCompras {
-  const vacio: AvisosCompras = { activos: false, feSinRecepcion: [], paraRevisar: [], faltaFeVencida: [], ncPosterior: [] }
+  const vacio: AvisosCompras = { activos: false, feSinRecepcion: [], paraRevisar: [], faltaFeVencida: [] }
   if (!c) return vacio
   const todos = c.avisos_locales.includes('*')
   const ve = (loc: string | null) => todos || (loc !== null && c.avisos_locales.includes(loc))
@@ -490,7 +491,6 @@ export function avisosCompras(c: Conciliacion | null): AvisosCompras {
     feSinRecepcion: c.comprobantes.filter(x => x.estado === 'fe_sin_recepcion' && ve(x.location_id)),
     paraRevisar: c.comprobantes.filter(x => x.estado === 'para_revisar' && ve(x.location_id)),
     faltaFeVencida: c.recepciones.filter(r => r.estado === 'falta_fe_vencida' && ve(r.location_id)),
-    ncPosterior: c.comprobantes.filter(x => x.pagada_con_nc_posterior && ve(x.location_id)),
   }
 }
 

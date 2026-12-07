@@ -646,8 +646,8 @@ export interface SumarSocio {
  *  concierge o equipo). Owner, manager (su local) y cajero. Mismas garantías que el alta en caja: «verifiqué
  *  residencia» y «mayor de 18» obligatorios, activo provisional que confirma otro manager u owner, solicitud atendida,
  *  auditoría. No toca los otros roles ni sus créditos ni el link del portal. */
-export const socioSumarRol = (miembro: string, verificoResidencia: boolean, mayorEdad: boolean) =>
-  llamar<SumarSocio>('club_socio_sumar_rol', { p_miembro: miembro, p_verifico_residencia: verificoResidencia, p_mayor_edad: mayorEdad, p_location: localClub })
+export const socioSumarRol = (miembro: string, verificoResidencia: boolean, mayorEdad: boolean, local: string | null = localClub) =>
+  llamar<SumarSocio>('club_socio_sumar_rol', { p_miembro: miembro, p_verifico_residencia: verificoResidencia, p_mayor_edad: mayorEdad, p_location: local })
 
 /** D6 A (163): lo que hace falta del rol de socio para saber si hay que preguntar la edad. */
 export interface EdadSocio {
@@ -672,6 +672,19 @@ export const paseToken = (miembro: string, accion: 'regenerar' | 'revocar') =>
 /** CLAUDE-HALL-02: autoaltas con un WhatsApp que ya existía: no cambiaron nada; la caja las atiende en persona. */
 export interface SolicitudSocio { miembro_id: string; nombre: string; estado_socio: string; creada_en: string }
 export const getSolicitudesSocio = () => llamar<SolicitudSocio[]>('club_socio_solicitudes_abiertas', {})
+
+// ── Mig 237: el Club en la pestaña «Miembros» de la Caja (solo lectura, por local) ─────────────────────────────
+/** Una ficha como la ve la Caja: sin contacto (solo los últimos 4 del WhatsApp), sin código, sin token del portal. */
+export interface MiembroCaja {
+  id: string; nombre: string; tipo: TipoMiembro; estado: 'activo' | 'baja'; negocio_id: string | null; negocio: string | null
+  roles: Array<{ rol: RolMiembro; estado: 'pendiente' | 'activo' | 'baja' }>
+  personas: number; creditos: number; personas_proximo_credito: number | null; ultima_actividad: string | null
+  wa_ultimos4: string | null
+}
+/** Owner, manager y cajero; solo las fichas de `local`, que tiene que ser del usuario (si no, 42501). Deja rastro. */
+export const getMiembrosCaja = (local: string) => llamar<MiembroCaja[]>('club_caja_miembros', { p_location: local })
+/** «Solicitudes para atender en caja» de `local` (mismas reglas que getMiembrosCaja; sin contacto). */
+export const getSolicitudesSocioCaja = (local: string) => llamar<SolicitudSocio[]>('club_caja_solicitudes_socio', { p_location: local })
 
 // ── LC-A3: promociones mínimas y cortesías del sorteo ────────────────────────
 export type ParaPromo = 'socio' | 'referente' | 'turista_cupon' | 'todos'

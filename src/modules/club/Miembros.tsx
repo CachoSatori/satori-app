@@ -2,6 +2,11 @@
  * Miembros (owner, manager): lista con filtros, alta y edición, negocio con selector
  * (+ crear uno nuevo), regenerar el QR, historial y link del portal. El equipo va en
  * una pestaña aparte. Los contactos solo los ven owner y manager (RLS).
+ *
+ * Modo `caja` (mig 237, decisión del dueño 7-dic): la misma lista dentro de la Caja, en SOLO LECTURA, para cajero, manager
+ * y owner. Lee por club_caja_miembros (solo el local de la caja, filtrado en la base; WhatsApp: solo los últimos 4; sin
+ * token ni código). Sin alta, edición, baja, QR, link del portal ni ajustes. Arriba, «Solicitudes para atender en caja»
+ * con «Sumar como socio» (236).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import QRCode from 'qrcode'
@@ -11,6 +16,7 @@ import {
   getSociosPorConfirmar, socioConfirmar, paseToken, getSolicitudesSocio, type SocioPorConfirmar, type SolicitudSocio,
   getEdadSocio, type EdadSocio,
   getPendientesAprobacion, resolverPendiente, type PendienteAprobacion, getLocalesClub, getMisLocales,
+  getMiembrosCaja, getSolicitudesSocioCaja,
   type ClubRol,
   type ClubMiembro, type ClubSaldo, type ClubNegocio, type ClubMovimiento, type TipoMiembro, type TipoNegocio,
 } from '../../shared/api/club'
@@ -23,18 +29,22 @@ import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { C, inputStyle, labelStyle, fmtFecha, fmtFechaHora, TIPO_MIEMBRO_LABEL, TIPO_NEGOCIO_LABEL, TIPO_MOV_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
+import { filaDeCaja, waEnmascarado, type FilaCaja } from './miembrosCaja'
 
 type Pestana = 'referentes' | 'equipo' | 'socios'
-type Fila = ClubMiembro & { saldo: ClubSaldo | null; negocio: string | null; roles: ClubRol[] }
+type Fila = ClubMiembro & { saldo: ClubSaldo | null; negocio: string | null; roles: Array<Pick<ClubRol, 'rol' | 'estado'>>; wa4?: string | null }
 const SEIS_MESES_MS = 182 * 24 * 3600 * 1000
 
-/** `abrirId` (164): llega desde un aviso del Inicio y abre esa ficha (si el miembro está en la lista). */
-export default function Miembros({ abrirId = null }: { abrirId?: string | null } = {}) {
+/** `abrirId` (164): llega desde un aviso del Inicio y abre esa ficha (si el miembro está en la lista).
+ *  `caja` (237): modo de solo lectura de la Caja, con el local de la caja. */
+export default function Miembros({ abrirId = null, caja = null }: { abrirId?: string | null; caja?: { local: string } | null } = {}) {
+  const localCaja = caja?.local ?? null
   const [pestana, setPestana] = useState<Pestana>('referentes')
   const [miembros, setMiembros] = useState<ClubMiembro[]>([])
   const [saldos, setSaldos] = useState<ClubSaldo[]>([])
   const [negocios, setNegocios] = useState<ClubNegocio[]>([])
   const [roles, setRoles] = useState<ClubRol[]>([])
+  const [filasCaja, setFilasCaja] = useState<FilaCaja[]>([])
   const [cargando, setCargando] = useState(true)
   const [ahora, setAhora] = useState(0)   // momento de la última carga (filtro «sin actividad»)
   const [error, setError] = useState<string | null>(null)
@@ -52,11 +62,21 @@ export default function Miembros({ abrirId = null }: { abrirId?: string | null }
   const cargar = useCallback(async () => {
     setCargando(true); setError(null)
     try {
+      if (localCaja) {
+        // 237: la Caja lee SOLO por la función de la base (su local; sin contacto). Nunca las tablas del Club.
+        const f = (await getMiembrosCaja(localCaja)).map(filaDeCaja)
+        setFilasCaja(f)
+        setNegocios([...new Map(f.filter(x => x.negocio_id && x.negocio).map(x => [x.negocio_id as string, x.negocio as string])).entries()]
+          .map(([id, nombre]) => ({ id, nombre, tipo: 'otro', activo: true, created_at: '' } as ClubNegocio))
+          .sort((a, b) => a.nombre.localeCompare(b.nombre)))
+        setAhora(Date.now())
+        return
+      }
       const [m, s, n, r] = await Promise.all([getMiembros(), getSaldos(), getNegocios(), getRoles()])
       setMiembros(m); setSaldos(s); setNegocios(n); setRoles(r); setAhora(Date.now())
     } catch (e) { setError(aClubError(e).message) }
     finally { setCargando(false) }
-  }, [])
+  }, [localCaja])
   // Carga inicial (patrón del repo: efecto que dispara la carga asíncrona).
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { cargar() }, [cargar])
@@ -64,13 +84,14 @@ export default function Miembros({ abrirId = null }: { abrirId?: string | null }
   // Todas las filas con saldo y negocio (el detalle busca acá: un miembro recién dado de baja
   // no desaparece aunque el filtro de la lista sea «Activos»).
   const todas: Fila[] = useMemo(() => {
+    if (localCaja) return filasCaja
     const sMap = new Map(saldos.map(s => [s.miembro_id, s]))
     const nMap = new Map(negocios.map(n => [n.id, n.nombre]))
     const rMap = new Map<string, ClubRol[]>()
     for (const r of roles) rMap.set(r.miembro_id, [...(rMap.get(r.miembro_id) ?? []), r])
     return miembros.map(m => ({ ...m, saldo: sMap.get(m.id) ?? null, negocio: m.negocio_id ? nMap.get(m.negocio_id) ?? null : null,
                                 roles: rMap.get(m.id) ?? [] }))
-  }, [miembros, saldos, negocios, roles])
+  }, [localCaja, filasCaja, miembros, saldos, negocios, roles])
 
   const filas: Fila[] = useMemo(() => {
     const txt = fTexto.trim().toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '')
@@ -87,7 +108,7 @@ export default function Miembros({ abrirId = null }: { abrirId?: string | null }
 
   const seleccionado = todas.find(f => f.id === sel) ?? null
 
-  if (editando) {
+  if (editando && !localCaja) {
     return (
       <div className="tips-body" style={{ maxWidth: 640 }}>
         <FormMiembro inicial={editando === 'nuevo' ? null : editando} tipoPorDefecto={pestana === 'equipo' ? 'equipo' : 'referente'}
@@ -96,6 +117,14 @@ export default function Miembros({ abrirId = null }: { abrirId?: string | null }
           onNegocioCreado={n => setNegocios(prev => [...prev, n].sort((a, b) => a.nombre.localeCompare(b.nombre)))}
           onCancelar={() => setEditando(null)}
           onGuardado={async id => { setEditando(null); await cargar(); setSel(id) }} />
+      </div>
+    )
+  }
+
+  if (seleccionado && localCaja) {
+    return (
+      <div className="tips-body" style={{ maxWidth: 640 }}>
+        <FichaLectura f={seleccionado} onVolver={() => setSel(null)} />
       </div>
     )
   }
@@ -117,14 +146,15 @@ export default function Miembros({ abrirId = null }: { abrirId?: string | null }
       </div>
       {error && <Aviso tono="error" onClose={() => setError(null)}>{error}</Aviso>}
 
-      {pestana === 'referentes' && <PendientesAprobacion onCambio={cargar} />}
-      {pestana === 'socios' && <PorConfirmar onCambio={cargar} />}
-      {pestana === 'socios' && <Solicitudes />}
+      {localCaja && <Solicitudes local={localCaja} onCambio={cargar} />}
+      {!localCaja && pestana === 'referentes' && <PendientesAprobacion onCambio={cargar} />}
+      {!localCaja && pestana === 'socios' && <PorConfirmar onCambio={cargar} />}
+      {!localCaja && pestana === 'socios' && <Solicitudes />}
 
       <Card style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', gap: 8 }}>
           <input value={fTexto} onChange={e => setFTexto(e.target.value)} placeholder="Filtrar por nombre o negocio" aria-label="Filtrar miembros por nombre o negocio" style={{ ...inputStyle, flex: 1 }} />
-          <Btn onClick={() => setEditando('nuevo')}>+ Nuevo</Btn>
+          {!localCaja && <Btn onClick={() => setEditando('nuevo')}>+ Nuevo</Btn>}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
           {pestana === 'referentes' && (
@@ -178,6 +208,58 @@ export default function Miembros({ abrirId = null }: { abrirId?: string | null }
 }
 
 // ── Detalle ──────────────────────────────────────────────────────────────────
+
+/** Tipo, negocio, nombre, estado y saldo: la misma cabecera en la ficha del Club y en la de la Caja. */
+function CabeceraFicha({ f, children }: { f: Fila; children?: React.ReactNode }) {
+  return (
+    <Card>
+      <div style={{ fontSize: '0.7rem', color: C.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+        {TIPO_MIEMBRO_LABEL[f.tipo]}{f.negocio ? ` · ${f.negocio}` : ''}
+      </div>
+      <div style={{ fontSize: '1.3rem', fontWeight: 800, display: 'flex', gap: 8, alignItems: 'center' }}>
+        {f.nombre} {f.estado !== 'activo' && <Chip color={C.red}>baja</Chip>}
+      </div>
+      <div style={{ display: 'flex', gap: 16, margin: '0.6rem 0', flexWrap: 'wrap' }}>
+        <div><strong style={{ fontSize: '1.4rem' }}>{fmtCreditos(f.saldo?.creditos ?? 0)}</strong> créditos</div>
+        <div><strong style={{ fontSize: '1.4rem' }}>{f.saldo?.personas ?? 0}</strong> personas</div>
+        <div style={{ color: C.muted }}>faltan {f.saldo?.personas_proximo_credito ?? '—'} para el próximo medio crédito</div>
+      </div>
+      {children}
+    </Card>
+  )
+}
+
+const ROL_LABEL: Record<string, string> = { ...TIPO_MIEMBRO_LABEL, socio: 'Socio' }
+const ESTADO_ROL: Record<string, string> = { activo: 'activo', pendiente: 'pendiente', baja: 'de baja' }
+
+/** 237: la ficha en la Caja, SOLO LECTURA: roles, estado, saldo y el WhatsApp enmascarado. Ningún botón que cambie algo. */
+function FichaLectura({ f, onVolver }: { f: Fila; onVolver: () => void }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+      <div><Btn variant="secondary" onClick={onVolver}>← Volver</Btn></div>
+      <CabeceraFicha f={f}>
+        <div style={{ fontSize: '0.88rem', color: C.muted }}>
+          WhatsApp: {waEnmascarado(f.wa4)} · últ. actividad {fmtFecha(f.saldo?.ultima_actividad)}
+        </div>
+      </CabeceraFicha>
+      <Card>
+        <div style={{ fontWeight: 700, marginBottom: 6 }}>Roles en el Club</div>
+        {f.roles.length === 0 ? <div style={{ color: C.muted }}>Sin roles.</div> : (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {f.roles.map(r => (
+              <Chip key={r.rol} color={r.estado === 'activo' ? undefined : r.estado === 'pendiente' ? C.gold : C.red}>
+                {ROL_LABEL[r.rol] ?? r.rol} · {ESTADO_ROL[r.estado] ?? r.estado}
+              </Chip>
+            ))}
+          </div>
+        )}
+        <div style={{ fontSize: '0.8rem', color: C.muted, marginTop: 8 }}>
+          Solo lectura. Para editar, dar de baja o mandar el link del portal, pedíselo a un manager (Club → Miembros).
+        </div>
+      </Card>
+    </div>
+  )
+}
 
 function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () => void; onEditar: () => void; onCambio: () => Promise<void> }) {
   const { profile } = useAuth()
@@ -247,18 +329,7 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
         <Btn variant="secondary" onClick={onEditar} style={{ marginLeft: 'auto' }}>Editar</Btn>
       </div>
       {aviso && <Aviso tono={aviso.tono} onClose={() => setAviso(null)}>{aviso.t}</Aviso>}
-      <Card>
-        <div style={{ fontSize: '0.7rem', color: C.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-          {TIPO_MIEMBRO_LABEL[f.tipo]}{f.negocio ? ` · ${f.negocio}` : ''}
-        </div>
-        <div style={{ fontSize: '1.3rem', fontWeight: 800, display: 'flex', gap: 8, alignItems: 'center' }}>
-          {f.nombre} {f.estado !== 'activo' && <Chip color={C.red}>baja</Chip>}
-        </div>
-        <div style={{ display: 'flex', gap: 16, margin: '0.6rem 0', flexWrap: 'wrap' }}>
-          <div><strong style={{ fontSize: '1.4rem' }}>{fmtCreditos(f.saldo?.creditos ?? 0)}</strong> créditos</div>
-          <div><strong style={{ fontSize: '1.4rem' }}>{f.saldo?.personas ?? 0}</strong> personas</div>
-          <div style={{ color: C.muted }}>faltan {f.saldo?.personas_proximo_credito ?? '—'} para el próximo medio crédito</div>
-        </div>
+      <CabeceraFicha f={f}>
         <div style={{ fontSize: '0.88rem', color: C.muted }}>
           Tel.: {contacto?.telefono ?? '—'} · Email: {contacto?.email ?? '—'}
         </div>
@@ -267,7 +338,7 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
             Alta en {localAlta}{f.tipo === 'socio' || (f.roles ?? []).some(r => r.rol === 'socio') ? ' · como socio vale en todos los locales encendidos' : ''}
           </div>
         )}
-      </Card>
+      </CabeceraFicha>
 
       {/* LC-A1: el QR de cupones es del anfitrión; un socio que no es anfitrión no lo comparte. */}
       {f.tipo !== 'socio' && (
@@ -704,7 +775,7 @@ function TokenPase({ f, onHecho }: { f: Fila; onHecho: (texto: string) => void }
  * Mig 236: si ya está en el Club con otro rol (referente, concierge o equipo) y no es socio (o lo tiene de baja),
  * «Sumar como socio» lo atiende desde acá mismo, sin crear otra ficha.
  */
-function Solicitudes() {
+function Solicitudes({ local = null, onCambio }: { local?: string | null; onCambio?: () => Promise<void> } = {}) {
   const [filas, setFilas] = useState<SolicitudSocio[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
@@ -712,9 +783,11 @@ function Solicitudes() {
   const [recarga, setRecarga] = useState(0)
   useEffect(() => {
     let vivo = true
-    getSolicitudesSocio().then(f => { if (vivo) setFilas(f) }).catch(e => { if (vivo) setError(aClubError(e).message) })
+    // 237: en la Caja, solo las del local de la caja (filtro en la base)
+    const pedido = local ? getSolicitudesSocioCaja(local) : getSolicitudesSocio()
+    pedido.then(f => { if (vivo) setFilas(f) }).catch(e => { if (vivo) setError(aClubError(e).message) })
     return () => { vivo = false }
-  }, [recarga])
+  }, [recarga, local])
   if (!error && !ok && (filas === null || filas.length === 0)) return null
   return (
     <Card>
@@ -737,8 +810,8 @@ function Solicitudes() {
           </div>
           {abierta === f.miembro_id && (
             <div style={{ marginTop: 6 }}>
-              <FormSumarSocio miembro={f.miembro_id} nombre={f.nombre} onCancelar={() => setAbierta(null)}
-                onHecho={t => { setAbierta(null); setOk(t); setRecarga(n => n + 1) }} />
+              <FormSumarSocio miembro={f.miembro_id} nombre={f.nombre} local={local} onCancelar={() => setAbierta(null)}
+                onHecho={async t => { setAbierta(null); setOk(t); setRecarga(n => n + 1); await onCambio?.() }} />
             </div>
           )}
         </div>

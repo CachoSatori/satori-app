@@ -860,6 +860,12 @@
       "bloque": "operacion2",
       "rama": "claude/club-sumar-socio",
       "destino": "Club (decisión del dueño, 7-dic): «Sumar como socio» a un miembro activo con otro rol (referente, concierge o equipo), con las garantías del alta en caja (residencia y mayor de 18, provisional que confirma otra persona, solicitud atendida, auditoría «socio_sumar_rol»); owner, manager de su local y cajero; no toca otros roles, créditos ni token del portal. Función nueva club_socio_sumar_rol, sin reemplazar ninguna (guarda md5 de club_socio_provisional y club_socio_mayor_edad_registrar). 235 reservada por el #474: por eso 236. PR en borrador, SIN FIRMA."
+    },
+    "237": {
+      "nombre": "club_caja_miembros_lectura",
+      "bloque": "operacion2",
+      "rama": "claude/caja-miembros",
+      "destino": "Caja (decisión del dueño, 7-dic): pestaña «Miembros» de solo lectura para cajero, manager y owner. Dos funciones nuevas SECURITY DEFINER, search_path fijo: club_caja_miembros(local) (lista con roles, estado, saldo y solo los últimos 4 del WhatsApp; sin token ni código; rastro «caja_miembros_listar», una fila por persona y local cada 12 h) y club_caja_solicitudes_socio(local); las dos exigen que el local sea del usuario y filtran por local en la base. Ninguna tabla, política ni función existente. 235 en main y 236 en PR abierto: por eso 237; mergea después de la 236. PR en borrador (base #475), SIN FIRMA."
     }
   }
 }

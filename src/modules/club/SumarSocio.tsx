@@ -16,8 +16,9 @@ import { C } from './estilos'
 import { MSG_SUMAR_AYUDA, ofreceSumarSocio, puedeSumarSocio, textoSumado } from './sumarSocioReglas'
 
 /** El formulario: dos casillas y el botón. `onHecho` recibe el texto para el aviso verde. */
-export function FormSumarSocio({ miembro, nombre, onHecho, onCancelar }: {
-  miembro: string; nombre: string; onHecho: (texto: string) => void | Promise<void>; onCancelar?: () => void
+/** `local` (237): la Caja manda el suyo; sin él, el local elegido en el Club (como siempre). */
+export function FormSumarSocio({ miembro, nombre, onHecho, onCancelar, local }: {
+  miembro: string; nombre: string; onHecho: (texto: string) => void | Promise<void>; onCancelar?: () => void; local?: string | null
 }) {
   const [verifico, setVerifico] = useState(false)
   const [mayor, setMayor] = useState(false)
@@ -26,7 +27,7 @@ export function FormSumarSocio({ miembro, nombre, onHecho, onCancelar }: {
   async function sumar() {
     setEnviando(true); setErr(null)
     try {
-      const r = await socioSumarRol(miembro, verifico, mayor)
+      const r = local ? await socioSumarRol(miembro, verifico, mayor, local) : await socioSumarRol(miembro, verifico, mayor)
       await onHecho(textoSumado(nombre, r.provisional_hasta))
     } catch (e) { setErr(aClubError(e).message) }
     finally { setEnviando(false) }

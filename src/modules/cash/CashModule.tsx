@@ -25,10 +25,13 @@ const CashProveedores = lazy(() => import('./CashProveedores'))
 const CashPendientes  = lazy(() => import('./CashPendientes'))
 const CashResumen     = lazy(() => import('./CashResumen'))
 const CashCierre      = lazy(() => import('./CashCierre'))
+// 237 (decisión del dueño, 7-dic): la lista del Club en solo lectura, la misma pantalla de Club → Miembros en modo caja.
+const ClubMiembros    = lazy(() => import('../club/Miembros'))
 
-type Tab = 'turno' | 'cierre' | 'movimientos' | 'proveedores' | 'pendientes' | 'resumen'
+type Tab = 'turno' | 'cierre' | 'movimientos' | 'proveedores' | 'pendientes' | 'resumen' | 'miembros'
 
 import { ROLE_LABELS } from '../../shared/constants'
+import { veMiembrosEnCaja } from '../club/miembrosCaja'
 
 function getTabs(role: string): { id: Tab; label: string }[] {
   if (role === 'contador') return [
@@ -37,7 +40,7 @@ function getTabs(role: string): { id: Tab; label: string }[] {
     { id: 'pendientes',  label: 'Pendientes' },
     { id: 'resumen',     label: 'Resumen' },
   ]
-  // owner / manager
+  // owner / manager / cajero
   return [
     { id: 'turno',       label: 'Caja Diaria' },
     { id: 'cierre',      label: '🔒 Cierre del día' },
@@ -45,6 +48,8 @@ function getTabs(role: string): { id: Tab; label: string }[] {
     { id: 'proveedores', label: 'Proveedores' },
     { id: 'pendientes',  label: 'Pendientes' },
     { id: 'resumen',     label: 'Resumen' },
+    // 237: el Club en solo lectura (owner, manager y cajero; nadie más, aunque entre a Caja)
+    ...(veMiembrosEnCaja(role) ? [{ id: 'miembros' as const, label: 'Miembros' }] : []),
   ]
 }
 
@@ -360,6 +365,9 @@ export default function CashModule() {
             refrescando={refrescando}
             rol={profile?.role}
           />
+        )}
+        {tab === 'miembros' && (   // la pestaña solo existe para owner/manager/cajero (getTabs); la base exige lo mismo (237)
+          <ClubMiembros caja={{ local: LOCAL_CAJA }} />
         )}
         {tab === 'resumen' && (
           <CashResumen

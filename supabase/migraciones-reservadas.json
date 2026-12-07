@@ -854,6 +854,12 @@
       "bloque": "operacion2",
       "rama": "claude/cc-cuenta-corriente-pr1",
       "destino": "SPEC-cuenta-corriente-proveedores PR 1 (6-dic): cuenta corriente por proveedor con cédula, local y moneda, SOLO LECTURA (_cc_movimientos, _cc_cuentas, cc_proveedores_saldos, cc_proveedor_cuenta). Sin tablas; no llama a fe_conciliacion ni usa el cruce. Reemplaza a la 234 (#470, cerrado). PR #474 en borrador, SIN FIRMA."
+    },
+    "236": {
+      "nombre": "club_socio_sumar_rol",
+      "bloque": "operacion2",
+      "rama": "claude/club-sumar-socio",
+      "destino": "Club (decisión del dueño, 7-dic): «Sumar como socio» a un miembro activo con otro rol (referente, concierge o equipo), con las garantías del alta en caja (residencia y mayor de 18, provisional que confirma otra persona, solicitud atendida, auditoría «socio_sumar_rol»); owner, manager de su local y cajero; no toca otros roles, créditos ni token del portal. Función nueva club_socio_sumar_rol, sin reemplazar ninguna (guarda md5 de club_socio_provisional y club_socio_mayor_edad_registrar). 235 reservada por el #474: por eso 236. PR en borrador, SIN FIRMA."
     }
   }
 }

@@ -6092,6 +6092,15 @@ export type Database = {
           nombre: string
         }[]
       }
+      club_socio_sumar_rol: {
+        Args: {
+          p_location?: string
+          p_mayor_edad: boolean
+          p_miembro: string
+          p_verifico_residencia: boolean
+        }
+        Returns: Json
+      }
       club_socio_validar: {
         Args: {
           p_location?: string

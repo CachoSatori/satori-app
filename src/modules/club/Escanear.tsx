@@ -14,6 +14,7 @@
  *    en «Tarjeta vieja» → personas + pedido. Es el MISMO camino de servidor de siempre (`club_tarjeta_manual`: interruptor
  *    del local, topes y excepción para revisión): la pantalla no agrega reglas. Solo anfitriones ya inscriptos; el botón
  *    solo aparece con `tarjeta_manual_activa` en el local. La caja no muestra ningún QR.
+ *  · Mig 236: en la ficha de un anfitrión que no es socio, «Sumar como socio del Local Club» (owner, manager, cajero).
  * Idempotencia: un `p_op` por intento; si falla la red, el reintento usa el mismo.
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -32,6 +33,7 @@ import { linkAltaWhatsApp, puedeMandarLinkPortal, tokenDelAlta } from './altaWha
 import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'
 import { esCuentaSinCreditos, MSG_EQUIPO_SIN_CANJE } from './equipo'
 import { pideEdadAlValidar } from './edadSocio'
+import { SumarSocioFicha } from './SumarSocio'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
@@ -329,6 +331,12 @@ export default function Escanear() {
           pos={pos} setPos={setPos} personasOk={personasOk} facturaOk={facturaOk}
           confirmando={confirmando} setConfirmando={setConfirmando} enviando={enviando} err={errAccion}
           onConfirmar={confirmar} onCerrar={cerrarCuenta} />
+      )}
+
+      {/* Mig 236: un anfitrión (referente, concierge o equipo) que no es socio suma el rol acá, sin otra ficha. */}
+      {actual?.kind === 'referente' && actual.r.datos.estado === 'activo' && (
+        <SumarSocioFicha key={actual.r.datos.id} miembro={actual.r.datos.id} nombre={actual.r.datos.nombre} rol={profile?.role}
+          onHecho={t => setMsg({ tono: 'ok', texto: t })} />
       )}
     </div>
   )

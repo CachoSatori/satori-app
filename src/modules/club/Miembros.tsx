@@ -15,6 +15,7 @@ import {
   type ClubMiembro, type ClubSaldo, type ClubNegocio, type ClubMovimiento, type TipoMiembro, type TipoNegocio,
 } from '../../shared/api/club'
 import { pideEdadAlReactivar } from './edadSocio'
+import { FormSumarSocio, SumarSocioFicha, ofreceSumarDesdeSolicitud } from './SumarSocio'
 import { urlPortal, urlReferente } from './qrFormato'
 import { linkPortalWhatsApp, puedeLinkPortalDe } from './altaWhatsApp'
 import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'
@@ -288,6 +289,12 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
       {(profile?.role === 'owner' || profile?.role === 'manager') && f.estado === 'activo'
         && f.roles.some(r => r.rol === 'socio') && !f.roles.some(r => r.rol !== 'socio') && (
         <ActivarAnfitrion f={f} onHecho={async t => { await onCambio(); setRecarga(n => n + 1); setAviso({ tono: 'ok', t }) }} />
+      )}
+
+      {/* Mig 236: anfitrión que no es socio (o lo tiene de baja): suma el rol sin otra ficha. La tarjeta lee el rol por la base. */}
+      {f.estado === 'activo' && f.roles.some(r => r.rol !== 'socio' && r.estado === 'activo') && (
+        <SumarSocioFicha key={`${f.id}-${recarga}`} miembro={f.id} nombre={f.nombre} rol={rol}
+          onHecho={async t => { await onCambio(); setRecarga(n => n + 1); setAviso({ tono: 'ok', t }) }} />
       )}
 
       {(profile?.role === 'owner' || profile?.role === 'manager') && f.estado === 'activo' && f.roles.some(r => r.rol !== 'socio') && (
@@ -693,28 +700,46 @@ function TokenPase({ f, onHecho }: { f: Fila; onHecho: (texto: string) => void }
 /**
  * CLAUDE-HALL-02: alguien llenó la autoalta con un WhatsApp que ya estaba registrado. No se cambió nada: la caja lo
  * atiende en persona («Validar socio» si está pendiente; «Nuevo socio» si estaba de baja). Al hacerlo, sale de acá.
+ * Mig 236: si ya está en el Club con otro rol (referente, concierge o equipo) y no es socio (o lo tiene de baja),
+ * «Sumar como socio» lo atiende desde acá mismo, sin crear otra ficha.
  */
 function Solicitudes() {
   const [filas, setFilas] = useState<SolicitudSocio[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
+  const [abierta, setAbierta] = useState<string | null>(null)
+  const [recarga, setRecarga] = useState(0)
   useEffect(() => {
     let vivo = true
     getSolicitudesSocio().then(f => { if (vivo) setFilas(f) }).catch(e => { if (vivo) setError(aClubError(e).message) })
     return () => { vivo = false }
-  }, [])
-  if (!error && (filas === null || filas.length === 0)) return null
+  }, [recarga])
+  if (!error && !ok && (filas === null || filas.length === 0)) return null
   return (
     <Card>
       <div style={{ fontWeight: 700, marginBottom: 4 }}>Solicitudes para atender en caja</div>
       <div style={{ fontSize: '0.82rem', color: C.muted, marginBottom: 8 }}>
         Llenaron la autoalta con un WhatsApp que ya estaba registrado. No se cambió nada: cuando venga, validalo en persona
-        («Validar socio» si está pendiente; «Nuevo socio» si estaba de baja).
+        («Validar socio» si está pendiente; «Sumar como socio» si ya está en el Club con otro rol; «Nuevo socio» si era solo
+        socio y estaba de baja).
       </div>
       {error && <Aviso tono="error" onClose={() => setError(null)}>{error}</Aviso>}
+      {ok && <Aviso tono="ok" onClose={() => setOk(null)}>{ok}</Aviso>}
       {filas?.map(f => (
-        <div key={f.miembro_id} style={{ display: 'flex', gap: 8, borderBottom: `1px solid ${C.panel}`, padding: '4px 0', fontSize: '0.88rem' }}>
-          <strong style={{ flex: 1 }}>{f.nombre}</strong>
-          <span style={{ color: C.muted }}>socio: {f.estado_socio} · {fmtFechaHora(f.creada_en)}</span>
+        <div key={f.miembro_id} style={{ borderBottom: `1px solid ${C.panel}`, padding: '4px 0', fontSize: '0.88rem' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <strong style={{ flex: 1 }}>{f.nombre}</strong>
+            <span style={{ color: C.muted }}>socio: {f.estado_socio} · {fmtFechaHora(f.creada_en)}</span>
+            {ofreceSumarDesdeSolicitud(f.estado_socio) && abierta !== f.miembro_id && (
+              <Btn variant="secondary" onClick={() => { setAbierta(f.miembro_id); setOk(null) }}>Sumar como socio</Btn>
+            )}
+          </div>
+          {abierta === f.miembro_id && (
+            <div style={{ marginTop: 6 }}>
+              <FormSumarSocio miembro={f.miembro_id} nombre={f.nombre} onCancelar={() => setAbierta(null)}
+                onHecho={t => { setAbierta(null); setOk(t); setRecarga(n => n + 1) }} />
+            </div>
+          )}
         </div>
       ))}
     </Card>

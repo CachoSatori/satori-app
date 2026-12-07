@@ -638,6 +638,17 @@ export const socioAltaCaja = (nombre: string, whatsapp: string, email: string | 
 export const socioValidar = (miembro: string, verificoResidencia: boolean, mayorEdad: boolean | null) =>
   llamar<AltaSocio>('club_socio_validar_v2', { p_miembro: miembro, p_verifico_residencia: verificoResidencia, p_mayor_edad: mayorEdad, p_location: localClub })
 
+/** Mig 236: lo que devuelve «Sumar como socio». `portal_cambia` siempre false: es la misma persona y el mismo link. */
+export interface SumarSocio {
+  miembro_id: string; estado: 'activo'; provisional_hasta: string; solicitud_atendida: boolean; portal_cambia: boolean
+}
+/** Mig 236 (decisión del dueño, 7-dic): suma el rol de socio a alguien que ya está en el Club con otro rol (referente,
+ *  concierge o equipo). Owner, manager (su local) y cajero. Mismas garantías que el alta en caja: «verifiqué
+ *  residencia» y «mayor de 18» obligatorios, activo provisional que confirma otro manager u owner, solicitud atendida,
+ *  auditoría. No toca los otros roles ni sus créditos ni el link del portal. */
+export const socioSumarRol = (miembro: string, verificoResidencia: boolean, mayorEdad: boolean) =>
+  llamar<SumarSocio>('club_socio_sumar_rol', { p_miembro: miembro, p_verifico_residencia: verificoResidencia, p_mayor_edad: mayorEdad, p_location: localClub })
+
 /** D6 A (163): lo que hace falta del rol de socio para saber si hay que preguntar la edad. */
 export interface EdadSocio {
   estado: 'pendiente' | 'activo' | 'baja'; baja_por: 'socio' | 'gerencia' | null; alta_por: string

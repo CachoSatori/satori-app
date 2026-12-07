@@ -28,13 +28,14 @@
 --        · Devolución de plata: `ingreso` aprobado con proveedor: debe. Un ingreso «Devolución de proveedor» sin proveedor
 --          queda fuera y deja la duda `devolucion_sin_asignar` en las cuentas de su local con neto a favor.
 --      Los créditos 053 NO son movimientos (se muestran al lado: «Caja ya tiene anotado»).
---   2. `_cc_cuentas(local)` (interna): agrega por cuenta (§2.1 de la spec, la ÚNICA cuenta):
+--   2. `_cc_cuentas(local, movimientos)` (interna; los movimientos los pasa quien ya los calculó): agrega por cuenta (§2.1 de la spec, la ÚNICA cuenta):
 --        debe = FE + ND + devoluciones · pagado = Σ pago real · exceso = pagado − debe
 --        neto = exceso + NC firmes + NC en duda · firme = NC firmes + min(0, exceso)
 --      Estado (umbral U = ₡500; $1 en otra moneda): confiable (firme ≥ U, exceso ≤ U, ninguna duda de cuenta) ·
 --      a_revisar (neto ≥ U y no confiable) · le_debemos (neto ≤ −U) · al_dia (el resto). Valor crudo, sin redondear.
 --      Dudas de cuenta (bloquean confiable): posible_duplicado · otro_local · fe_sin_local · devolucion_sin_asignar ·
---      pago_mixto · pago_moneda_dudosa · moneda_usd · pago_fecha_futura · total_nulo. Motivos de «a revisar»: esas más
+--      pago_mixto · pago_moneda_dudosa · moneda_usd · pago_fecha_futura · total_nulo · pago_sin_fecha_factura (ronda 3:
+--      un pago sin foto con fecha de factura legible desde el corte; no cambia el saldo). Motivos de «a revisar»: esas más
 --      pago_de_mas (exceso > U) y nc_en_duda. Lista cerrada (§2.3).
 --      Se calcula SIEMPRE sobre todos los locales y se filtra al final (I-5: la cuenta de un local = la misma sin filtro).
 --   3. `cc_proveedores_saldos(local)` (owner y contador; el resto 42501): contadores, cuentas confiables y a revisar,
@@ -63,7 +64,7 @@ begin
                   and column_name = 'cedula') then
     raise exception '235: suppliers no tiene cédula (falta la 231): se para sin tocar nada';
   end if;
-  if to_regprocedure('public._cc_movimientos()') is not null or to_regprocedure('public._cc_cuentas(text)') is not null
+  if to_regprocedure('public._cc_movimientos()') is not null or to_regprocedure('public._cc_cuentas(text,jsonb)') is not null
      or to_regprocedure('public.cc_proveedores_saldos(text)') is not null
      or to_regprocedure('public.cc_proveedor_cuenta(uuid,text,text)') is not null then
     raise exception '235: algo de la 235 ya existe (¿corrió dos veces?): se para sin tocar nada';
@@ -152,7 +153,7 @@ begin
   ),
   -- ── notas de crédito: efecto y vínculo de _fe_notas (212, una sola verdad) ──
   nx as materialized (
-    select x.nota_id, x.factura_id, x.vinculo, x.efecto, x.descontado
+    select x.nota_id, x.factura_id, x.vinculo, x.efecto, x.descontado, x.devolucion_excede
       from public._fe_notas(null, v_corte_d) x
      where x.nota_tipo = 'nota_credito'
   ),
@@ -160,7 +161,8 @@ begin
     select n.id, n.sup, n.el, n.moneda,
            coalesce(bool_or(x.descontado), false) as descontado,
            coalesce(bool_and(x.efecto in ('sin_efecto', 'sustituye')), false) as sin_efecto,
-           coalesce(bool_and(x.vinculo = 'unida' and x.efecto in ('anula', 'devolucion', 'ajuste_precio')
+           -- ronda 3 (X02): una devolución que devuelve más de lo comprado (`devolucion_excede`, 212/216) queda en duda
+           coalesce(bool_and(x.vinculo = 'unida' and x.efecto in ('anula', 'devolucion', 'ajuste_precio') and not x.devolucion_excede
                              and exists (select 1 from fin where fin.id = x.factura_id and fin.sup = n.sup
                                                               and fin.el = n.el and fin.moneda = n.moneda)), false) as firme
       from c1 n left join nx x on x.nota_id = n.id
@@ -216,18 +218,27 @@ begin
      where e.movement_id in (select mv.id from mv) and e.changed -> 'status' ->> 'new' = 'aprobado'
      group by 1
   ),
-  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte (texto ISO; lo que no se lee, no cuenta) Y a
-  -- 60 días o menos antes del registro del pago (decisión del dueño 6-dic: una fecha más vieja es una lectura mala de la
-  -- foto y el pago queda en la cuenta)
-  b1 as (
-    select distinct d.linked_movement_id as mov
+  -- Fotos de los pagos, UNA pasada (P2): cada fecha de factura legible (texto ISO; lo que no se lee, no cuenta)
+  fotf as materialized (
+    select d.linked_movement_id as mov, left(btrim(x.v ->> 'fecha'), 10) as fecha, mv.created_at
       from public.documents d
       join mv on mv.id = d.linked_movement_id and mv.movement_type = 'egreso_mercaderia'
      cross join lateral jsonb_array_elements(case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
                                                   else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) x(v)
      where btrim(coalesce(x.v ->> 'fecha', '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-       and left(btrim(x.v ->> 'fecha'), 10) < v_corte_t
-       and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')
+  ),
+  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte Y a 60 días o menos antes del registro del
+  -- pago (decisión del dueño 6-dic: una fecha más vieja es una lectura mala de la foto y el pago queda en la cuenta)
+  b1 as (
+    select distinct f.mov from fotf f
+     where f.fecha < v_corte_t
+       and f.fecha >= to_char((f.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')
+  ),
+  -- ronda 3 (X01, decisión del dueño 6-dic): pagos con una foto que trae una fecha de factura legible DESDE el corte. Un
+  -- pago sin eso (sin foto, sin fecha legible o con una fecha anterior al corte que no lo saca por B-1) puede ser de una
+  -- factura vieja y tapar una FE nueva: la cuenta no puede ser confiable (`pago_sin_fecha_factura`). No cambia el saldo.
+  cfec as (
+    select distinct f.mov from fotf f where f.fecha >= v_corte_t
   ),
   mv1 as (
     select mv.*,
@@ -261,7 +272,8 @@ begin
                 when mv1.created_at > now() then 'pago_fecha_futura'
                 when mv1.pmon is null then 'pago_moneda_dudosa'
            end as motivo,
-           mv1.mixto, mv1.usd, apl.monto as aplicado, ed.en as aprobado_en, mv1.description
+           mv1.mixto, mv1.usd, apl.monto as aplicado, ed.en as aprobado_en, mv1.description,
+           (mv1.movement_type <> 'egreso_mercaderia' or mv1.id in (select cfec.mov from cfec)) as con_fecha
       from mv1
       left join apl on apl.mov = mv1.id and apl.cur = coalesce(mv1.pmon, 'CRC')
       left join ed on ed.mov = mv1.id
@@ -278,7 +290,8 @@ begin
               when r.motivo is null and r.mixto then 'pago_mixto' end,
          null::text,
          jsonb_build_object('usd_aparte', case when r.mixto then r.usd end, 'aplicado', r.aplicado,
-                            'aprobado_en', r.aprobado_en, 'descripcion', left(r.description, 120))
+                            'aprobado_en', r.aprobado_en, 'descripcion', left(r.description, 120),
+                            'con_fecha_factura', r.con_fecha)
     from caja_rows r;
 end;
 $function$;
@@ -286,7 +299,7 @@ comment on function public._cc_movimientos() is
   'Mig 235. Cuenta corriente por proveedor: una fila por hecho de la ventana (FE, ND, NC, pago, devolución) con su cuenta (proveedor con cédula, local, moneda), lado, monto y fecha; si no entra, el motivo (fuera de cuenta). Interna: la llaman _cc_cuentas y las dos públicas. No usa fe_cruces ni fe_pago_grupos.';
 
 -- ── 2. _cc_cuentas: la única cuenta ─────────────────────────────────────────────────────────────────────────────────
-create function public._cc_cuentas(p_local text default null)
+create function public._cc_cuentas(p_local text default null, p_mo jsonb default null)
 returns table (supplier_id uuid, location_id text, moneda text, debe numeric, pagado numeric, exceso numeric, nc_firme numeric,
                nc_duda numeric, neto numeric, firme numeric, n_nc_firme integer, estado text, motivos text[], dudas text[])
 language plpgsql
@@ -298,7 +311,15 @@ as $function$
 begin
   return query
   with
-  mo as materialized (select * from public._cc_movimientos()),
+  -- p_mo: los movimientos ya calculados por quien llama (jsonb_agg de _cc_movimientos()); si no vienen, se calculan
+  mo as materialized (
+    select m.clase, m.lado, m.supplier_id, m.location_id, m.moneda, m.monto, m.nc, m.dentro, m.motivo, m.duda,
+           coalesce((m.extra ->> 'con_fecha_factura')::boolean, true) as con_fecha
+      from public._cc_movimientos() m where p_mo is null
+    union all
+    select * from jsonb_to_recordset(p_mo) as x(clase text, lado text, supplier_id uuid, location_id text, moneda text, monto numeric,
+                                                nc text, dentro boolean, motivo text, duda text, con_fecha boolean)
+  ),
   cu as (
     select mo.supplier_id as sup, mo.location_id as loc, mo.moneda as mon,
            coalesce(sum(mo.monto) filter (where mo.dentro and mo.lado = 'debe'), 0) as debe,
@@ -330,6 +351,10 @@ begin
       from mo where mo.duda in ('pago_mixto', 'pago_moneda_dudosa', 'pago_fecha_futura', 'total_nulo')
        and mo.supplier_id is not null and mo.location_id is not null
     union
+    -- ronda 3 (X01): un pago de la cuenta sin fecha de factura legible desde el corte
+    select mo.supplier_id, mo.location_id, mo.moneda, 'pago_sin_fecha_factura' from mo
+     where mo.dentro and mo.clase = 'pago' and not mo.con_fecha
+    union
     -- FE del emisor sin local (receptor distinto): todas sus cuentas
     select c2.sup, c2.loc, c2.mon, 'fe_sin_local' from c2
      where exists (select 1 from mo where mo.motivo = 'fe_sin_local' and mo.supplier_id = c2.sup)
@@ -350,7 +375,7 @@ begin
     select du.sup, du.loc, du.mon,
            array_agg(du.d order by array_position(array['posible_duplicado', 'otro_local', 'fe_sin_local', 'devolucion_sin_asignar',
                                                          'pago_mixto', 'pago_moneda_dudosa', 'moneda_usd', 'pago_fecha_futura',
-                                                         'total_nulo'], du.d)) as dudas
+                                                         'total_nulo', 'pago_sin_fecha_factura'], du.d)) as dudas
       from du group by 1, 2, 3
   ),
   fin as (
@@ -370,7 +395,7 @@ begin
    where p_local is null or fin.loc = p_local;
 end;
 $function$;
-comment on function public._cc_cuentas(text) is
+comment on function public._cc_cuentas(text, jsonb) is
   'Mig 235. La cuenta (spec §2.1): debe, pagado, exceso, neto, firme, estado (confiable · a_revisar · le_debemos · al_dia), motivos y dudas por (proveedor, local, moneda). Calcula sobre todos los locales y filtra al final (I-5). Interna.';
 
 -- ── 3. Lista de saldos (owner y contador) ───────────────────────────────────────────────────────────────────────────
@@ -390,7 +415,9 @@ begin
   end if;
   with
   mo as materialized (select * from public._cc_movimientos()),
-  cu as materialized (select * from public._cc_cuentas(p_local)),
+  cu as materialized (select * from public._cc_cuentas(p_local, (select jsonb_agg(jsonb_build_object('clase', m.clase, 'lado', m.lado, 'supplier_id', m.supplier_id, 'location_id', m.location_id,
+                                                'moneda', m.moneda, 'monto', m.monto, 'nc', m.nc, 'dentro', m.dentro, 'motivo', m.motivo, 'duda', m.duda,
+                                                'con_fecha', coalesce((m.extra ->> 'con_fecha_factura')::boolean, true))) from mo m))),
   cred as (
     select s.supplier_id as sup,
            sum(greatest(0, s.amount_crc - coalesce((select sum(a.amount_applied) from public.credit_applications a
@@ -463,11 +490,15 @@ begin
     raise exception 'Falta el proveedor o el local' using errcode = '22023';
   end if;
   with
+  todo as materialized (select * from public._cc_movimientos()),
   mo as materialized (
-    select * from public._cc_movimientos() m
+    select * from todo m
      where m.supplier_id = p_proveedor and m.location_id = p_local and m.moneda = coalesce(p_moneda, 'CRC')
   ),
-  cu as (select * from public._cc_cuentas(p_local) c where c.supplier_id = p_proveedor and c.moneda = coalesce(p_moneda, 'CRC')),
+  cu as (select * from public._cc_cuentas(p_local, (select jsonb_agg(jsonb_build_object('clase', m.clase, 'lado', m.lado, 'supplier_id', m.supplier_id, 'location_id', m.location_id,
+                                                'moneda', m.moneda, 'monto', m.monto, 'nc', m.nc, 'dentro', m.dentro, 'motivo', m.motivo, 'duda', m.duda,
+                                                'con_fecha', coalesce((m.extra ->> 'con_fecha_factura')::boolean, true))) from todo m)) c
+          where c.supplier_id = p_proveedor and c.moneda = coalesce(p_moneda, 'CRC')),
   me as (
     select date_trunc('month', mo.fecha at time zone 'America/Costa_Rica')::date as mes,
            coalesce(sum(mo.monto) filter (where mo.clase in ('FE', 'ND')), 0) as facturado,
@@ -513,7 +544,7 @@ comment on function public.cc_proveedor_cuenta(uuid, text, text) is
 
 -- ── 5. Permisos ────────────────────────────────────────────────────────────────────────────────────────────────────
 revoke all on function public._cc_movimientos() from public, anon, authenticated;
-revoke all on function public._cc_cuentas(text) from public, anon, authenticated;
+revoke all on function public._cc_cuentas(text, jsonb) from public, anon, authenticated;
 revoke all on function public.cc_proveedores_saldos(text) from public, anon;
 revoke all on function public.cc_proveedor_cuenta(uuid, text, text) from public, anon;
 grant execute on function public.cc_proveedores_saldos(text) to authenticated;

@@ -4,6 +4,6 @@
 begin;
 drop function if exists public.cc_proveedor_cuenta(uuid, text, text);
 drop function if exists public.cc_proveedores_saldos(text);
-drop function if exists public._cc_cuentas(text);
+drop function if exists public._cc_cuentas(text, jsonb);
 drop function if exists public._cc_movimientos();
 commit;

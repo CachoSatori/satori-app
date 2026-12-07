@@ -54,7 +54,7 @@ _mo (hecho, hecho_id, clase, lado, supplier_id, location_id, moneda, monto, mont
   ),
   -- ── notas de crédito: efecto y vínculo de _fe_notas (212, una sola verdad) ──
   nx as materialized (
-    select x.nota_id, x.factura_id, x.vinculo, x.efecto, x.descontado
+    select x.nota_id, x.factura_id, x.vinculo, x.efecto, x.descontado, x.devolucion_excede
       from public._fe_notas(null, (public.fe_corte_historico() at time zone 'America/Costa_Rica')::date) x
      where x.nota_tipo = 'nota_credito'
   ),
@@ -62,7 +62,8 @@ _mo (hecho, hecho_id, clase, lado, supplier_id, location_id, moneda, monto, mont
     select n.id, n.sup, n.el, n.moneda,
            coalesce(bool_or(x.descontado), false) as descontado,
            coalesce(bool_and(x.efecto in ('sin_efecto', 'sustituye')), false) as sin_efecto,
-           coalesce(bool_and(x.vinculo = 'unida' and x.efecto in ('anula', 'devolucion', 'ajuste_precio')
+           -- ronda 3 (X02): una devolución que devuelve más de lo comprado (`devolucion_excede`, 212/216) queda en duda
+           coalesce(bool_and(x.vinculo = 'unida' and x.efecto in ('anula', 'devolucion', 'ajuste_precio') and not x.devolucion_excede
                              and exists (select 1 from fin where fin.id = x.factura_id and fin.sup = n.sup
                                                               and fin.el = n.el and fin.moneda = n.moneda)), false) as firme
       from c1 n left join nx x on x.nota_id = n.id
@@ -118,18 +119,27 @@ _mo (hecho, hecho_id, clase, lado, supplier_id, location_id, moneda, monto, mont
      where e.movement_id in (select mv.id from mv) and e.changed -> 'status' ->> 'new' = 'aprobado'
      group by 1
   ),
-  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte (texto ISO; lo que no se lee, no cuenta) Y a
-  -- 60 días o menos antes del registro del pago (decisión del dueño 6-dic: una fecha más vieja es una lectura mala de la
-  -- foto y el pago queda en la cuenta)
-  b1 as (
-    select distinct d.linked_movement_id as mov
+  -- Fotos de los pagos, UNA pasada (P2): cada fecha de factura legible (texto ISO; lo que no se lee, no cuenta)
+  fotf as materialized (
+    select d.linked_movement_id as mov, left(btrim(x.v ->> 'fecha'), 10) as fecha, mv.created_at
       from public.documents d
       join mv on mv.id = d.linked_movement_id and mv.movement_type = 'egreso_mercaderia'
      cross join lateral jsonb_array_elements(case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
                                                   else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) x(v)
      where btrim(coalesce(x.v ->> 'fecha', '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-       and left(btrim(x.v ->> 'fecha'), 10) < to_char((public.fe_corte_historico() at time zone 'America/Costa_Rica')::date, 'YYYY-MM-DD')
-       and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')
+  ),
+  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte Y a 60 días o menos antes del registro del
+  -- pago (decisión del dueño 6-dic: una fecha más vieja es una lectura mala de la foto y el pago queda en la cuenta)
+  b1 as (
+    select distinct f.mov from fotf f
+     where f.fecha < to_char((public.fe_corte_historico() at time zone 'America/Costa_Rica')::date, 'YYYY-MM-DD')
+       and f.fecha >= to_char((f.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')
+  ),
+  -- ronda 3 (X01, decisión del dueño 6-dic): pagos con una foto que trae una fecha de factura legible DESDE el corte. Un
+  -- pago sin eso (sin foto, sin fecha legible o con una fecha anterior al corte que no lo saca por B-1) puede ser de una
+  -- factura vieja y tapar una FE nueva: la cuenta no puede ser confiable (`pago_sin_fecha_factura`). No cambia el saldo.
+  cfec as (
+    select distinct f.mov from fotf f where f.fecha >= to_char((public.fe_corte_historico() at time zone 'America/Costa_Rica')::date, 'YYYY-MM-DD')
   ),
   mv1 as (
     select mv.*,
@@ -163,7 +173,8 @@ _mo (hecho, hecho_id, clase, lado, supplier_id, location_id, moneda, monto, mont
                 when mv1.created_at > now() then 'pago_fecha_futura'
                 when mv1.pmon is null then 'pago_moneda_dudosa'
            end as motivo,
-           mv1.mixto, mv1.usd, apl.monto as aplicado, ed.en as aprobado_en, mv1.description
+           mv1.mixto, mv1.usd, apl.monto as aplicado, ed.en as aprobado_en, mv1.description,
+           (mv1.movement_type <> 'egreso_mercaderia' or mv1.id in (select cfec.mov from cfec)) as con_fecha
       from mv1
       left join apl on apl.mov = mv1.id and apl.cur = coalesce(mv1.pmon, 'CRC')
       left join ed on ed.mov = mv1.id
@@ -180,12 +191,13 @@ _mo (hecho, hecho_id, clase, lado, supplier_id, location_id, moneda, monto, mont
               when r.motivo is null and r.mixto then 'pago_mixto' end,
          null::text,
          jsonb_build_object('usd_aparte', case when r.mixto then r.usd end, 'aplicado', r.aplicado,
-                            'aprobado_en', r.aprobado_en, 'descripcion', left(r.description, 120))
+                            'aprobado_en', r.aprobado_en, 'descripcion', left(r.description, 120),
+                            'con_fecha_factura', r.con_fecha)
     from caja_rows r
 ),
 _cu (supplier_id, location_id, moneda, debe, pagado, exceso, nc_firme, nc_duda, neto, firme, n_nc_firme, estado, motivos, dudas) as materialized (
   with
-  mo as materialized (select * from _mo),
+  mo as materialized (select _mo.*, coalesce((_mo.extra ->> 'con_fecha_factura')::boolean, true) as con_fecha from _mo),
   cu as (
     select mo.supplier_id as sup, mo.location_id as loc, mo.moneda as mon,
            coalesce(sum(mo.monto) filter (where mo.dentro and mo.lado = 'debe'), 0) as debe,
@@ -217,6 +229,10 @@ _cu (supplier_id, location_id, moneda, debe, pagado, exceso, nc_firme, nc_duda, 
       from mo where mo.duda in ('pago_mixto', 'pago_moneda_dudosa', 'pago_fecha_futura', 'total_nulo')
        and mo.supplier_id is not null and mo.location_id is not null
     union
+    -- ronda 3 (X01): un pago de la cuenta sin fecha de factura legible desde el corte
+    select mo.supplier_id, mo.location_id, mo.moneda, 'pago_sin_fecha_factura' from mo
+     where mo.dentro and mo.clase = 'pago' and not mo.con_fecha
+    union
     -- FE del emisor sin local (receptor distinto): todas sus cuentas
     select c2.sup, c2.loc, c2.mon, 'fe_sin_local' from c2
      where exists (select 1 from mo where mo.motivo = 'fe_sin_local' and mo.supplier_id = c2.sup)
@@ -237,7 +253,7 @@ _cu (supplier_id, location_id, moneda, debe, pagado, exceso, nc_firme, nc_duda, 
     select du.sup, du.loc, du.mon,
            array_agg(du.d order by array_position(array['posible_duplicado', 'otro_local', 'fe_sin_local', 'devolucion_sin_asignar',
                                                          'pago_mixto', 'pago_moneda_dudosa', 'moneda_usd', 'pago_fecha_futura',
-                                                         'total_nulo'], du.d)) as dudas
+                                                         'total_nulo', 'pago_sin_fecha_factura'], du.d)) as dudas
       from du group by 1, 2, 3
   ),
   fin as (

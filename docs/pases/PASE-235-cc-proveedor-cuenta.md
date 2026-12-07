@@ -61,6 +61,19 @@ de §8 en le debemos / al día (12 / 5 contra 14 / 3) no se investigó: §8 se m
 **Corrección de la ronda 1:** ahí se dijo que con un límite de 60 días «los estados quedan igual». Estaba mal: esa
 cuenta aparte volvía a meter los pagos con monto 0. La medición buena es la de esta tabla.
 
+**Ronda 3 (decisión del dueño 6-dic, verificador del #474):** (1) un pago de la cuenta sin foto con fecha de factura
+legible desde el corte deja la duda `pago_sin_fecha_factura`: bloquea «confiable», no cambia ningún saldo; (2) una NC de
+devolución con `devolucion_excede` queda en duda (no firme), como 212/216; (3) la lista y el estado de cuenta calculan los
+movimientos una sola vez.
+
+| Prod 6-dic (solo lectura) | Ronda 2 | Ronda 3 |
+|---|---|---|
+| Confiable / a revisar / le debemos / al día | 0 / 3 / 12 / 5 | **0 / 3 / 12 / 5** (ninguna cuenta cambia de estado) |
+| Cuentas con la duda `pago_sin_fecha_factura` | — | **11** (31 pagos sin fecha de factura); 2 de las 3 «a revisar» suman ese motivo |
+| Cuentas que serían confiables si no fuera por esa duda | — | 0 |
+| NC con `devolucion_excede` | — | 0 |
+| Pagos que salen por B-1 / pagos en cuenta | 1 / 111 | 1 / 111 |
+
 ## 4. Pruebas (local Postgres 16 con 207–233 aplicadas; staging no tiene la 231)
 
 `python3 scripts/sql/235_pruebas.py --psql "<local>"`: casos de la spec §3.1, §3.2 y §3.3 con el esperado de sus tablas,

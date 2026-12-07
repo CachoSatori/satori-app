@@ -68,18 +68,24 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
                       {'I-6'}),
     'i6_manager_ve': ([("  if v_rol is null or v_rol not in ('owner', 'contador') then", "  if v_rol is null or v_rol not in ('owner', 'contador', 'manager') then")],
                       {'I-6'}),
-    'i6_internas_abiertas': ([("revoke all on function public._cc_cuentas(text) from public, anon, authenticated;",
-                               "revoke all on function public._cc_cuentas(text) from public, anon;")], {'I-6'}),
+    'i6_internas_abiertas': ([("revoke all on function public._cc_cuentas(text, jsonb) from public, anon, authenticated;",
+                               "revoke all on function public._cc_cuentas(text, jsonb) from public, anon;")], {'I-6'}),
     'i6_volatil': ([("returns jsonb\nlanguage plpgsql\nstable\nsecurity definer", "returns jsonb\nlanguage plpgsql\nvolatile\nsecurity definer")],
                    {'I-6'}),
     # ── reglas de la cuenta ──
     'sin_b1': ([("                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n", "")], {'N11', 'N11b', 'N11c', 'O1'}),
-    'b1_inclusivo': ([("and left(btrim(x.v ->> 'fecha'), 10) < v_corte_t", "and left(btrim(x.v ->> 'fecha'), 10) <= v_corte_t")], {'N11b'}),
+    'b1_inclusivo': ([("     where f.fecha < v_corte_t", "     where f.fecha <= v_corte_t")], {'N11b'}),
     # B-1 con límite de 60 días (decisión del dueño 6-dic): sin el límite · con el borde de 60 afuera
-    'b1_sin_limite': ([("\n       and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')", "")],
+    'b1_sin_limite': ([("\n       and f.fecha >= to_char((f.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')", "")],
                       {'N11c', 'O1'}),
-    'b1_limite_estricto': ([("and left(btrim(x.v ->> 'fecha'), 10) >= to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60", "and left(btrim(x.v ->> 'fecha'), 10) > to_char((mv.created_at at time zone 'America/Costa_Rica')::date - 60")],
+    'b1_limite_estricto': ([("and f.fecha >= to_char((f.created_at", "and f.fecha > to_char((f.created_at")],
                            {'N11c'}),
+    # ronda 3 (X01): sin la duda «pago sin fecha de factura» · la fecha anterior al corte también vale como fecha
+    'r3_sin_pago_sin_fecha': ([("     where mo.dentro and mo.clase = 'pago' and not mo.con_fecha", "     where false and mo.dentro and mo.clase = 'pago' and not mo.con_fecha")],
+                              {'X01', 'X01b', 'N01b', 'O1'}),
+    'r3_fecha_vieja_vale': ([("    select distinct f.mov from fotf f where f.fecha >= v_corte_t", "    select distinct f.mov from fotf f")], {'X01b', 'N01b', 'O1'}),
+    # ronda 3 (X02): una devolución que excede vuelve a ser firme
+    'r3_devolucion_excede_firme': ([(" and not x.devolucion_excede\n", "\n")], {'X02'}),
     'sin_futuro': ([("                when mv1.created_at > now() then 'pago_fecha_futura'\n", "")], {'V17', 'O1'}),
     'sin_aplicaciones': ([("             - case when mv1.movement_type = 'egreso_mercaderia' then coalesce(apl.monto, 0) else 0 end as monto_real",
                            "             - 0 as monto_real")], {'N08b', 'P08', 'O1'}),
@@ -95,7 +101,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'nc_firme_otra_cuenta': ([("                             and exists (select 1 from fin where fin.id = x.factura_id and fin.sup = n.sup\n"
                                "                                                              and fin.el = n.el and fin.moneda = n.moneda)), false) as firme",
                                "                             ), false) as firme")], {'O1'}),   # (N07 no cae: una NC histórica nunca está «unida»; la ve el oráculo)
-    'nc_por_decidir_firme': ([("and x.efecto in ('anula', 'devolucion', 'ajuste_precio')\n", "and x.efecto in ('anula', 'devolucion', 'ajuste_precio', 'por_decidir', 'excede')\n")],
+    'nc_por_decidir_firme': ([("and x.efecto in ('anula', 'devolucion', 'ajuste_precio') and not", "and x.efecto in ('anula', 'devolucion', 'ajuste_precio', 'por_decidir', 'excede') and not")],
                              {'P04', 'O1'}),
     'sin_reclasificada': ([("           case when c0.kclase in ('otra_empresa', 'personal') then 'reclasificada'\n                when c0.rechazada",
                             "           case when c0.rechazada")], {'W08', 'O1'}),
@@ -151,7 +157,7 @@ LOC_A, LOC_B = 'prueba-235a', 'prueba-235b'
 CLASE = {'01': 'anula', '02': 'ajuste_precio', '04': 'por_decidir', '06': 'devolucion', '08': 'sin_efecto'}
 FIRMES = ('anula', 'devolucion', 'ajuste_precio')
 DUDAS = ['posible_duplicado', 'otro_local', 'fe_sin_local', 'devolucion_sin_asignar', 'pago_mixto', 'pago_moneda_dudosa',
-         'moneda_usd', 'pago_fecha_futura', 'total_nulo']
+         'moneda_usd', 'pago_fecha_futura', 'total_nulo', 'pago_sin_fecha_factura']
 
 
 def fmt(v) -> str:
@@ -206,7 +212,7 @@ class Oraculo:
         k = self._k('m')
         sup = self.sup.get(e)
         self.mov[k] = dict(vivo=True, ing=False, sup=sup, loc=loc, crc=max(1, monto), usd=0, cur='CRC', tc=None,
-                           estado='aprobado', futuro=False, antes=False)
+                           estado='aprobado', futuro=False, antes=False, auto=True)   # auto: la foto que nace con el pago
         s = f"'{sup}'" if sup else 'null'
         self.sql.append(f"select pg_temp.pago('{k}', {s}, '{loc}', {max(1, monto)}, pg_temp.tt({self.r.randrange(1, 15)}));")
         return k
@@ -280,8 +286,14 @@ class Oraculo:
     def esperado(self) -> dict[str, str]:
         filas = []   # (sup, loc, mon, lado|clase, monto, nc, duda)
         efectos = {}
+        excede = set()
         for f in self.f:
-            efectos.update(self._efectos(f))
+            ef = self._efectos(f)
+            efectos.update(ef)
+            # ronda 3 (X02): _fe_notas topa la devolución por línea; cada nota devuelve 1 de la única línea (cantidad 1) de la
+            # factura: la primera devolución (por fecha de emisión y clave) entra y las siguientes «devolucion_excede»
+            dev = sorted((n for n, e in ef.items() if e == 'devolucion'), key=lambda n: (self.nota[n]['dia'], self.nota[n]['num']))
+            excede |= set(dev[1:])
         for f, x in self.f.items():
             if x['hist']:
                 continue
@@ -307,7 +319,7 @@ class Oraculo:
             e = efectos.get(n)
             if f is not None and e in ('sin_efecto', 'sustituye'):
                 continue
-            firme = (f is not None and e in FIRMES and not self.f[f]['hist'] and self._fe_fuera(f) is None
+            firme = (f is not None and e in FIRMES and n not in excede and not self.f[f]['hist'] and self._fe_fuera(f) is None
                      and self.sup.get(self.f[f]['e']) == key[0] and self._el(f) == key[1] and self.f[f]['mon'] == key[2])
             filas.append((*key, 'nc', x['monto'], 'firme' if firme else 'en_duda', None))
         for k, m in self.mov.items():
@@ -339,6 +351,9 @@ class Oraculo:
             if pmon is None:
                 filas.append((m['sup'], m['loc'], 'CRC', 'fuera', 0, None, 'pago_moneda_dudosa'))
                 continue
+            # ronda 3 (X01): sin foto con fecha de factura legible desde el corte → duda (no cambia el saldo)
+            if not (m['auto'] or any(y['mov'] == k and y.get('ok') for y in self.fotos.values())):
+                filas.append((m['sup'], m['loc'], pmon, 'fuera', 0, None, 'pago_sin_fecha_factura'))
             real = (usd if pmon == 'USD' else crc)
             if pmon == 'CRC':
                 real -= sum(a['monto'] for a in self.apl.values() if a['mov'] == k and a['post'] and not a['rev'])
@@ -381,12 +396,12 @@ class Oraculo:
         ev = r.choice(['fe', 'fe', 'total', 'fe_nulo', 'reclas', 'reclas', 'rech', 'nc', 'nc', 'nc', 'nc_hist', 'nd', 'nd_suelta',
                        'nota_excl', 'nota_nulo', 'desc', 'efecto', 'pagar', 'pagar', 'pagar', 'monto', 'monto', 'estado', 'sup',
                        'loc', 'mixto', 'usd', 'dudosa', 'futuro', 'antes', 'borrar', 'ingreso', 'cred_post', 'cred_post',
-                       'cred_pre', 'revertir', 'foto', 'foto', 'foto_mover', 'descartar', 'elegir', 'agrupar', 'agrupar', 'b1', 'b1_viejo'])
+                       'cred_pre', 'revertir', 'foto', 'foto', 'foto_mover', 'descartar', 'elegir', 'agrupar', 'agrupar', 'b1', 'b1_viejo', 'sin_foto', 'sin_foto'])
         fs = [f for f in self.f if not self.f[f]['hist']]
         vivos = [k for k, m in self.mov.items() if m['vivo']]
         egresos = [k for k in vivos if not self.mov[k]['ing']]
         if ev in ('monto', 'estado', 'sup', 'loc', 'mixto', 'usd', 'dudosa', 'futuro', 'antes', 'borrar', 'cred_post', 'cred_pre',
-                  'foto', 'foto_mover', 'agrupar', 'b1', 'b1_viejo') and not egresos:
+                  'foto', 'foto_mover', 'agrupar', 'b1', 'b1_viejo', 'sin_foto') and not egresos:
             ev = 'pagar'
         f = r.choice(fs)
         fa = self.f[f]
@@ -427,11 +442,12 @@ class Oraculo:
             if tipo == 'nc' and (codigo == '01' or r.random() < 0.15):
                 monto = fa['total']
             ref = None if ev == 'nd_suelta' else f
+            dia = r.randrange(2, 16)
             self.nota[k] = dict(tipo=tipo, ref=ref, monto=monto, codigo=codigo, excl=False, dec=None, nulo=False, e=fa['e'],
-                                loc=fa['loc'], mon=fa['mon'])
+                                loc=fa['loc'], mon=fa['mon'], num=self.nbase + self.n, dia=dia)
             t = 'nota_credito' if tipo == 'nc' else 'nota_debito'
             refsql = f"pg_temp.clave({fa['n']})" if ref else 'null'
-            q.append(f"select pg_temp.fe('{k}', {self.nbase + self.n}, {self.e[fa['e']]}, '{fa['loc']}', pg_temp.tt({r.randrange(2, 16)}), {monto}, "
+            q.append(f"select pg_temp.fe('{k}', {self.nbase + self.n}, {self.e[fa['e']]}, '{fa['loc']}', pg_temp.tt({dia}), {monto}, "
                      f"'{t}', {refsql}, '{codigo}', '{fa['mon']}');")
         elif ev in ('nota_excl', 'nota_nulo', 'desc', 'efecto'):
             if not self.nota:
@@ -545,7 +561,7 @@ class Oraculo:
         # ── I-2: foto, cruce y grupo (no pueden mover ninguna cifra) ──
         elif ev == 'foto':
             k, d = r.choice(egresos), self._k('d')
-            self.fotos[d] = dict(mov=k, vieja=False, fact=f)
+            self.fotos[d] = dict(mov=k, vieja=False, fact=f, ok=True)
             q.append(f"select pg_temp.foto('{d}', '{k}', {fa['n']});")
         elif ev == 'foto_mover':
             nuevas = [d for d, y in self.fotos.items() if not y['vieja']]
@@ -588,6 +604,12 @@ class Oraculo:
                 k, d = r.choice(egresos), self._k('d')
                 self.fotos[d] = dict(mov=k, vieja=True, fact=None)
                 q.append(f"select pg_temp.foto('{d}', '{k}', null, to_char(pg_temp.d(23), 'YYYY-MM-DD'));")
+        elif ev == 'sin_foto':
+            # ronda 3: la foto con la que nació el pago se desvincula (o vuelve)
+            k = r.choice(egresos)
+            self.mov[k]['auto'] = not self.mov[k]['auto']
+            q.append(f"update public.documents set linked_movement_id = {('pg_temp.id(' + repr(k) + ')') if self.mov[k]['auto'] else 'null'} "
+                     f"where image_path = 'prueba-235/auto-{k}.jpg';")
         elif ev == 'b1_viejo':
             # fecha de la foto ~100 días antes del corte: más de 60 antes de cualquier registro posible → mal leída, el pago queda
             k, d = r.choice(egresos), self._k('d')
@@ -685,7 +707,8 @@ def lectura_sql() -> str:
            .replace('v_corte_d', "(public.fe_corte_historico() at time zone 'America/Costa_Rica')::date")
            .replace('v_corte_t', "to_char((public.fe_corte_historico() at time zone 'America/Costa_Rica')::date, 'YYYY-MM-DD')")
            .replace('v_corte', 'public.fe_corte_historico()'))
-    cta = _cuerpo('_cc_cuentas').replace('mo as materialized (select * from public._cc_movimientos()),', 'mo as materialized (select * from _mo),')
+    cta = re.sub(r'  -- p_mo:[^\n]*\n  mo as materialized \(\n.*?\n  \),\n', '  mo as materialized (select _mo.*, coalesce((_mo.extra ->> \'con_fecha_factura\')::boolean, true) as con_fecha from _mo),\n', _cuerpo('_cc_cuentas'), count=1, flags=re.S)
+    assert 'p_mo' not in cta
     cta = cta.replace('p_local is null or fin.loc = p_local', 'true')
     assert 'v_' not in re.sub(r"'[^']*'", '', mov) and 'p_local' not in cta
     return f"""-- 235_prod_lectura · SOLO LECTURA (PASE-235 §3 y §5). GENERADA por `235_pruebas.py --prod-lectura` desde el texto de la

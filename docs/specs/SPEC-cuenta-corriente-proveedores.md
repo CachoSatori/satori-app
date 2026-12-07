@@ -82,12 +82,13 @@ dos, nunca perdido).
 
 Una NC es **firme** si cumple todo: efecto `anula`, `devolución` o `ajuste_precio` (automático o decidido por una
 persona) · vínculo `unida` a una FE **de esta misma cuenta** (mismo grupo, local, moneda, desde el corte) · total no nulo
-· no marcada «ya lo descontaron».
+· no marcada «ya lo descontaron» · si es devolución, no devuelve más de lo comprado (`devolucion_excede` de `_fe_notas`;
+**decisión del dueño 6-dic**, ronda 3 del #474).
 
 | Situación de la NC | Trato |
 |---|---|
 | Firme | suma en `neto` y en `firme` |
-| `por_decidir`, `excede`, sin unir, espera factura, sin factura, de varias facturas con alguna fuera de la cuenta, **histórica** (corrige una factura anterior al corte), otra moneda u otro local que su factura | **en duda**: suma en `neto`, no en `firme` → motivo `nc_en_duda` |
+| `por_decidir`, `excede`, devolución que devuelve más de lo comprado (`devolucion_excede`, como 212/216), sin unir, espera factura, sin factura, de varias facturas con alguna fuera de la cuenta, **histórica** (corrige una factura anterior al corte), otra moneda u otro local que su factura | **en duda**: suma en `neto`, no en `firme` → motivo `nc_en_duda` |
 | `sin_efecto`, `sustituye` | no suma (no mueve plata) |
 | «Ya lo descontaron» (decisión 212 vigente) | no suma en ningún lado. Se respeta lo que ya decidió una persona. Lado seguro: si lo descontaron pagando menos, el pago ya es menor. |
 | NC repartida entre facturas de la **misma** cuenta | firme, **una sola vez** por su total (a nivel cuenta no hace falta prorratear) |
@@ -215,6 +216,7 @@ Uno por cada dato de entrada de la cuenta, no uno por camino:
 | `pago_mixto` / `pago_moneda_dudosa` / `moneda_usd` | 1.7 | revisa el pago |
 | `pago_fecha_futura` | 1.5 | corrige la fecha |
 | `total_nulo` | una FE o nota del emisor sin total | relee el comprobante |
+| `pago_sin_fecha_factura` | un pago de la cuenta no tiene foto con una fecha de factura legible desde el corte (sin foto, sin fecha legible, o una fecha anterior al corte que B-1 no saca por tener más de 60 días). Puede ser el pago de una factura vieja que tapa una FE nueva. **No cambia ningún saldo**: el pago sigue en la cuenta; solo bloquea «confiable». **Decisión del dueño 6-dic** (ronda 3 del #474) | sube la foto de la factura o confirma de qué factura es el pago |
 
 Las «dudas de cuenta» que **bloquean confiable aunque `firme ≥ ₡500`** son todas menos `pago_de_mas` y `nc_en_duda`
 (esas dos ya están dentro de la fórmula).
@@ -372,7 +374,7 @@ número. Un solo PR de plata abierto por vez. P1: máximo 3 rondas por PR.
 | # | Invariante |
 |---|---|
 | I-1 | **Partición:** cada FE, nota, pago e ingreso de la ventana está en exactamente una cuenta o en «fuera de cuenta» con un motivo. Σ de las cuentas + Σ de afuera = Σ de los hechos. |
-| I-2 | **Independencia del cruce:** crear, cambiar o deshacer `fe_cruces`, `fe_pago_grupos` o el vínculo de una foto no cambia ningún `exceso`, `neto` ni `firme`. (Única lectura de la foto: su fecha, para B-1.) |
+| I-2 | **Independencia del cruce:** crear, cambiar o deshacer `fe_cruces`, `fe_pago_grupos` o el vínculo de una foto no cambia ningún `exceso`, `neto` ni `firme`. (Única lectura de la foto: su fecha, para B-1 y para `pago_sin_fecha_factura`.) **Excepción aceptada (dueño, 6-dic):** como B-1 lee la fecha de la foto vinculada, mover una foto con fecha vieja de un pago a otro sí puede cambiar el saldo; y vincular o desvincular una foto puede poner o sacar la duda `pago_sin_fecha_factura` (eso no cambia cifras, solo el estado). |
 | I-3 | `firme ≤ NC firmes` y `firme ≤ neto`. Confiable ⇒ `exceso ≤ 500` y ninguna duda de cuenta. |
 | I-4 | Sin NC firme no hay confiable, pase lo que pase con pagos, créditos, ingresos, fechas o vínculos. |
 | I-5 | La cuenta de un local = la misma cuenta leyendo sin filtro de local. |

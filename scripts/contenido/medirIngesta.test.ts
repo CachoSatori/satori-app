@@ -79,7 +79,7 @@ describe('medición base por local (PR 1 ola 1, datos ficticios)', () => {
   it('(a) líneas con regla vigente: de producto, de cuenta y el %', () =>
     expect(a.reglas).toEqual({ lineas: 16, conReglaProducto: 2, conReglaCuenta: 3, conRegla: 5, pct: 31.25 }))
   it('(b) sin regla: completas y las que entran en el lote', () => {
-    expect(a.lote).toEqual({ sinRegla: 11, completas: 10, entran: 5 })
+    expect(a.lote).toEqual({ sinRegla: 11, completas: 10, entran: 4 }) // #479: el lector nuevo deja una propuesta más «a confirmar»
     expect(b.lote).toEqual({ sinRegla: 4, completas: 4, entran: 4 })
     expect(b.reglas).toEqual({ lineas: 4, conReglaProducto: 0, conReglaCuenta: 0, conRegla: 0, pct: 0 })
   })
@@ -89,7 +89,7 @@ describe('medición base por local (PR 1 ola 1, datos ficticios)', () => {
   })
   it('(d) líquida en g y alimento en ml', () => expect(a.baseRara).toEqual({ liquidaEnG: 1, alimentoEnMl: 1 }))
   it('(e) «oz» y «N gl» en el detalle, y cuántas dan contenido', () =>
-    expect(a.detalle).toEqual({ oz: 4, ozConContenido: 3, gl: 3, glConContenido: 2 }))
+    expect(a.detalle).toEqual({ oz: 4, ozConContenido: 3, gl: 3, glConContenido: 3 }))
   it('(f) empaque con factor 1: en propuestas y en reglas', () => expect(a.empaqueFactor1).toEqual({ propuestas: 4, reglas: 1 }))
   it('(g) pares con el mismo nombreNuevo()', () => {
     expect(a.mismoNombre).toEqual({ pares: 3, grupos: 1 })

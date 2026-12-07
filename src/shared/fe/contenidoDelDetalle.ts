@@ -4,7 +4,9 @@
  * unidad que la tabla de §2.2 no conoce) y decide con el producto destino.
  *
  * Qué lee del detalle («Arroz p/sushi 50lb», «Cerveza 330ML 1X24», «Salsa 6x1L»…):
- *  · contenido: kg, g, lb (453,592 g), oz (28,3495 g), gal (3785 ml), L, cl (10 ml), ml y cc, con coma o punto decimal;
+ *  · contenido: kg, g, lb (453,592 g), oz (28,3495 g), gal (3785 ml; también «gl», «gls», «gln», hallazgo 402: siempre con
+ *    número delante, «1GL», «4X1GL», o como unidad comercial; la palabra suelta no se lee), L, cl (10 ml), ml y cc, con coma
+ *    o punto decimal;
  *  · empaque (multipack): «NxM» con uno de los dos en 1 («1X24»), «x12», «6x1L», «caja/cj N», «paq N», «N ud/und/unid».
  * MEDIDA FÍSICA (cola P0 ítem 6, 3-dic): «85X120», «20X30 CM», «26,8X27,3CM», «26 8X27 3CM», «40 X 1 MT», «14X4"»: un
  * «N x M» (o «N x M x P») con unidad de longitud (cm, mm, m, mt, metro, pulgada) o con decimales es una DIMENSIÓN, no un
@@ -46,6 +48,11 @@ export interface Contenido {
   lectura: string
   /** el detalle no trae contenido ni empaque legible (la cascada sigue como antes) */
   sinContenido: boolean
+  /**
+   * Hallazgo 401: onzas de UNA pieza cuando el contenido se leyó en oz (la base sigue en g, onza de peso); solo viene en ese
+   * caso. La usa la cascada para un artículo nuevo de bebida (onza líquida, `ML_POR_OZ_LIQUIDA`).
+   */
+  onzas?: number
 }
 
 // ── Tablas ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -58,7 +65,8 @@ const MEDIDAS: Record<string, UnidadMedida> = {
   g: G, gr: G, grs: G, gramo: G, gramos: G,
   lb: LB, lbs: LB, libra: LB, libras: LB,
   oz: OZ, onz: OZ, onza: OZ, onzas: OZ,
-  gal: GAL, galon: GAL, galones: GAL,
+  // hallazgo 402: «GL» es como escriben el galón muchas facturas («Salsa 4X1GL»); solo con número delante (regex de abajo)
+  gal: GAL, galon: GAL, galones: GAL, gl: GAL, gls: GAL, gln: GAL,
   l: L, lt: L, lts: L, ltr: L, litro: L, litros: L,
   cl: CL, cls: CL, centilitro: CL, centilitros: CL,
   ml: ML, mls: ML, cc: ML, mililitro: ML, mililitros: ML,
@@ -129,7 +137,8 @@ export function redondearBase(n: number): number {
 }
 const numTexto = (n: number) => String(r6(n)).replace('.', ',')
 
-interface Leido { base: 'g' | 'ml'; cantidad: number; texto: string }
+/** oz: onzas leídas (solo si la unidad fue onza) */
+interface Leido { base: 'g' | 'ml'; cantidad: number; texto: string; oz?: number }
 
 const resultado = (o: Partial<Contenido> & Pick<Contenido, 'confianza' | 'porque'>): Contenido => ({
   base: 'ud', porUnidad: 1, multipack: 1, paquetes: null, factorPropuesto: null, lectura: '', sinContenido: false, ...o,
@@ -175,7 +184,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
     if (!u) return null
     if (!Number.isFinite(n)) { ambiguo = `«${nTxt} ${uTxt}»: ¿mil o uno?`; ambiguoOtro = true; return null }
     if (!(n > 0)) return null
-    return { base: u.base, cantidad: n * u.mult, texto: `${numTexto(n)} ${u.texto}` }
+    return { base: u.base, cantidad: n * u.mult, texto: `${numTexto(n)} ${u.texto}`, ...(u === OZ ? { oz: n } : {}) }
   }
   const empaque = (nTxt: string) => {
     const n = Number(nTxt)
@@ -189,7 +198,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
     const um = MEDIDAS[u]
     if (!um || ![2, 3, 4, 8].includes(nb) || !(na > 0 && na < nb)) { ambiguo = `«${ent ? `${ent} ` : ''}${a}/${b} ${u}»: fracción no reconocida`; ambiguoOtro = true; return ' ; ' }
     const n = n0 + na / nb
-    contenidos.push({ base: um.base, cantidad: n * um.mult, texto: `${ent ? `${ent} ` : ''}${a}/${b} ${um.texto}` })
+    contenidos.push({ base: um.base, cantidad: n * um.mult, texto: `${ent ? `${ent} ` : ''}${a}/${b} ${um.texto}`, ...(um === OZ ? { oz: n } : {}) })
     return ' ; '
   })
   // A · «6x1L», «12 x 355 ml»: N piezas de M
@@ -281,7 +290,7 @@ export function contenidoDelDetalle(detalle: string | null, unidadMedida: string
   const porUnidad = c ? redondearBase(c.cantidad) : 1
   const factor = c ? redondearBase(c.cantidad * m) : m
   const lectura = c ? (m > 1 ? `${m} × ${c.texto}` : c.texto) : paquetes ? `${paquetes} × ${m / paquetes} unidades` : `${m} unidades`
-  const leido = { base, porUnidad, multipack: m, lectura, paquetes: base === 'ud' ? paquetes : null }
+  const leido = { base, porUnidad, multipack: m, lectura, paquetes: base === 'ud' ? paquetes : null, ...(c?.oz ? { onzas: c.oz } : {}) }
 
   if (ucMedida) {
     // «Arroz 50lb» con unidad comercial LB: ¿se factura por libra o por saco? Solo si coincide con 1 LB, alta.

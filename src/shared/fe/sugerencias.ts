@@ -18,7 +18,7 @@
  */
 import { claseLinea, esDivision63, motivoClase } from './clasificador'
 import { convertirLinea, guardaFactor, UNIDADES, type ProductoCat, type Unidad } from './costos'
-import { contenidoDelDetalle, factorDesdeContenido, textoLeido, type Confianza } from './contenidoDelDetalle'
+import { contenidoDelDetalle, factorDesdeContenido, textoLeido, UC_BOTELLA, type Confianza } from './contenidoDelDetalle'
 import { G_POR_KG, G_POR_OZ, ML_POR_GALON, ML_POR_L, ML_POR_OZ_LIQUIDA } from './conversiones'
 
 // ── Gemelas de la 208 ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -61,6 +61,8 @@ const ALIAS_UNIDAD: Record<string, string> = {
   ud: 'unid', uds: 'unid', und: 'unid', unds: 'unid', unidad: 'unid', unidades: 'unid', u: 'unid',
   kgs: 'kg', kilo: 'kg', kilos: 'kg', gr: 'g', grs: 'g', gramo: 'g', gramos: 'g',
   lt: 'l', lts: 'l', litro: 'l', litros: 'l', mls: 'ml', galon: 'gal', galones: 'gal',
+  // hallazgo 402: «GL» como unidad de la foto es el galón (EE. UU., 3785 ml)
+  gl: 'gal', gls: 'gal', gln: 'gal',
 }
 const claveUnidad = (u: string | null | undefined) => {
   const k = normalizar(u) ?? ''
@@ -130,8 +132,9 @@ export function limpiarNombre(detalle: string | null): string {
   return s ? s[0].toUpperCase() + s.slice(1) : ''
 }
 const VACIAS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'en', 'y', 'x', 'para', 'por', 'sin', 'al'])
-/** Palabras de medida o presentación («kg», «750ml», «und»): no dicen QUÉ es el producto. */
-const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|lbs?|mls?|lts?|l|cc|oz|gal|unid|unds?|uds?|und)$/
+/** Palabras de medida o presentación («kg», «750ml», «und»): no dicen QUÉ es el producto. Hallazgo 402: «gl», «gls» y
+ * «gln» también (el nombre nuevo separa «1GL» en «1 gl», y el producto tiene que seguir coincidiendo con su detalle). */
+const MEDIDA = /^(\d+(?:[.,]\d+)?)?(kgs?|grs?|g|lbs?|mls?|lts?|l|cc|oz|gal|gl[sn]?|unid|unds?|uds?|und)$/
 /** Empaques («1x24», «24x12u»): tampoco dicen qué es (si no, «Cerveza 330ML 1X24» no coincide con «Cerveza»). */
 const EMPAQUE = /^\d+x\d+[a-z]*$/
 const raiz = (w: string) => (w.length > 4 && w.endsWith('es') ? w.slice(0, -2) : w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
@@ -356,7 +359,7 @@ function diceDe(A: Set<string>, B: Set<string>): number {
 /** Nombre del producto nuevo: el detalle limpio, con la medida separada («Edamame 1 lb») y sin «cj»/«und» sueltos. */
 export function nombreNuevo(detalle: string | null): string {
   const s = limpiarNombre(detalle)
-    .replace(/(\d)(kgs?|grs?|g|lbs?|oz|mls?|lts?|l|cc|gal)(?![a-z])/gi, '$1 $2')
+    .replace(/(\d)(kgs?|grs?|gl[sn]?|g|lbs?|oz|mls?|lts?|l|cc|gal)(?![a-z])/gi, '$1 $2')
     .replace(/(^|\s)(cj|cja|und|unds|unid|uds?)(?=\s|$)/gi, ' ')
     .replace(/\s+/g, ' ').trim()
   return s ? s[0].toUpperCase() + s.slice(1) : ''
@@ -459,13 +462,41 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
   // 6 · producto nuevo ya llenado
   const nuevo = nuevoDesdeLinea(l, ctx)
   // «Arroz 50lb» por Unid: el producto nuevo va en g (o litro), no en ud; con multipack («1X24») sigue en ud
+  let onzaDudosa = false
   if (nuevo.unidad === 'ud') {
     const c = contenidoDelDetalle(l.detalle, l.unidad, l.unidad_comercial, l.cabys)
-    if (c.factorPropuesto !== null && c.multipack === 1 && c.base !== 'ud') nuevo.unidad = c.base === 'g' ? 'g' : 'litro'
+    if (c.factorPropuesto !== null && c.multipack === 1 && c.base !== 'ud') {
+      nuevo.unidad = c.base === 'g' ? 'g' : 'litro'
+      // hallazgo 401: la onza de una BEBIDA es líquida («Jarabe 32OZ» = 0,9464 L, no 907 g); siempre «a confirmar»
+      if (c.onzas !== undefined && esBebida(l.cabys, nuevo.categoria)) {
+        nuevo.unidad = 'litro'
+        const factor = litrosDeOnzas(c.onzas)
+        return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', leidoDelNombre: true,
+          leido: { texto: textoLeido(c, factor, 'litro'), confianza: 'media', porque: ONZA_LIQUIDA } })
+      }
+      // en una botella que no es bebida la onza puede ser de peso o líquida: sigue en g, pero no entra en el lote
+      onzaDudosa = c.onzas !== undefined && UC_BOTELLA.has(normalizar(l.unidad_comercial)?.replace(/[.\s]/g, '') ?? '')
+    }
   }
-  const { factor, leidoDelNombre, leido } = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false, leido: undefined }
+  const fp = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false, leido: undefined }
+  const { factor, leidoDelNombre } = fp
+  const leido = onzaDudosa && fp.leido?.confianza === 'alta' ? { ...fp.leido, confianza: 'media' as const, porque: ONZA_DUDOSA } : fp.leido
   return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) })
 }
+
+// ── Onza líquida en un artículo nuevo (hallazgo 401; decisión del dueño 7-dic: en compras, 29,5735 ml) ─────────────
+/** El porqué de la onza leída como líquida (artículo nuevo de bebida): siempre «a confirmar», fuera del lote. */
+export const ONZA_LIQUIDA = 'onza leída como líquida'
+/** El porqué de una botella en onzas que no es bebida: sigue en g, «a confirmar». */
+export const ONZA_DUDOSA = '¿onza de peso o líquida?'
+/** Categorías de bebida (las del CABYS 24 de `CABYS_CATEGORIA`). */
+const CATEGORIAS_BEBIDA: ReadonlySet<string> = new Set(['licores', 'vinos', 'cervezas', 'bebidas_sin_alcohol'])
+/** ¿Bebida? CABYS de la división 24 (bebidas) o categoría propuesta de bebida. */
+function esBebida(cabys: string | null, categoria: string): boolean {
+  return /^24/.test(recortar(cabys)) || CATEGORIAS_BEBIDA.has(categoria)
+}
+/** Onzas líquidas → litros, a 4 decimales (como el galón de `factorDesdeContenido`): 32 oz = 0,9464 L. */
+const litrosDeOnzas = (oz: number) => Math.round((oz * ML_POR_OZ_LIQUIDA / ML_POR_L) * 1e4) / 1e4
 
 /** ¿Se puede aceptar tal como está? (producto + factor; nuevo con todo; cuenta elegida). */
 export function propuestaCompleta(p: Propuesta): boolean {

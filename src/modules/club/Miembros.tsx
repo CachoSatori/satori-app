@@ -15,7 +15,8 @@ import {
   type ClubMiembro, type ClubSaldo, type ClubNegocio, type ClubMovimiento, type TipoMiembro, type TipoNegocio,
 } from '../../shared/api/club'
 import { pideEdadAlReactivar } from './edadSocio'
-import { FormSumarSocio, SumarSocioFicha, ofreceSumarDesdeSolicitud } from './SumarSocio'
+import { FormSumarSocio, SumarSocioFicha } from './SumarSocio'
+import { ofreceSumarDesdeSolicitud } from './sumarSocioReglas'
 import { urlPortal, urlReferente } from './qrFormato'
 import { linkPortalWhatsApp, puedeLinkPortalDe } from './altaWhatsApp'
 import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'

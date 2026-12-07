@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { ClubMiembro, ClubRol, EdadSocio, ResolverReferente } from '../../shared/api/club'
-import { ofreceSumarSocio, ofreceSumarDesdeSolicitud, puedeSumarSocio, textoSumado } from './SumarSocio'
+import { ofreceSumarSocio, ofreceSumarDesdeSolicitud, puedeSumarSocio, textoSumado } from './sumarSocioReglas'
 
 const rol = vi.hoisted(() => ({ v: 'cajero' }))
 const api = vi.hoisted(() => ({

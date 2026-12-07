@@ -42,6 +42,17 @@ MUTACIONES: dict[str, tuple] = {
     'wa_completo': ([("then right(d, 4) end", "then d end", 1)], {'04'}),
     # sin rastro
     'sin_auditoria': ([("  perform public.club_auditar('caja_miembros_listar',", "  perform public.club_auditar('otra_cosa',", 1)], {'07'}),
+    # rastro sin tope: una fila por cada apertura (lo que marcó el verificador del #478)
+    'sin_tope': ([("and a.en > now() - interval '12 hours') then", "and false) then", 1)], {'11', '12'}),
+    # tope por persona, sin el local: el owner que abre A y después B deja una sola fila
+    'tope_sin_local': ([("                    and a.despues->>'location' = p_location and a.en", "                    and a.en", 1)], {'13'}),
+    # ventana más corta que 12 h: la fila de hace 11 h ya no frena
+    'ventana_corta': ([("interval '12 hours') then", "interval '10 hours') then", 1)], {'12'}),
+    # ventana más larga que 12 h: la fila de hace 13 h todavía frena
+    'ventana_larga': ([("interval '12 hours') then", "interval '14 hours') then", 1)], {'12'}),
+    # la lista devuelve error: la batería tiene que MARCAR caso por caso (no abortar)
+    'lista_error': ([("  return query\n    select m.id", "  raise exception 'roto a propósito' using errcode = 'P0001';\n  return query\n    select m.id", 1)],
+                    {'01', '04', '07', '08', '11', '12', '13'}),
 }
 
 

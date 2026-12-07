@@ -22,6 +22,12 @@
 --     NUNCA el WhatsApp completo, el correo, el código del QR, el token del portal ni el del pase.
 --   · Rastro: como toda lectura de datos personales del Club (LC-PRIV), deja una fila «caja_miembros_listar» en
 --     club_auditoria (quién, local y cuántas filas; sin nombres ni dígitos). Por eso es VOLATILE.
+--     UNA fila por persona y local cada 12 h (patrón de club_auditar_lectura, 161): si el mismo usuario ya dejó la fila
+--     de ese local en las últimas 12 h, no deja otra (la pestaña se abre muchas veces por turno). 12 h = un turno de
+--     caja largo y la misma ventana que la 161/162: el rastro sigue diciendo quién miró la lista de qué local en cada
+--     turno, y crece a lo sumo 2 filas por persona, local y día. Un candado por (usuario, local) en la transacción
+--     evita dos filas por dos aperturas simultáneas. No llama a club_auditar_lectura: esa marca por id de apertura
+--     (objeto_id uuid) y acá la clave es el local (texto, en despues->>'location'); no se reemplaza nada.
 --   club_caja_solicitudes_socio(p_location) (NUEVA, SECURITY DEFINER, STABLE, search_path fijo):
 --   · Las mismas columnas que club_socio_solicitudes_abiertas() (miembro_id, nombre, estado_socio, creada_en), mismos
 --     roles y mismo control de local que la de arriba; solo solicitudes abiertas de fichas de ese local. Sin contacto.
@@ -77,14 +83,20 @@ begin
      where m.location_id = p_location
      order by m.nombre;
   get diagnostics v_n = row_count;
-  perform public.club_auditar('caja_miembros_listar', 'club_miembros', null, null,
-                              jsonb_build_object('location', p_location, 'filas', v_n));
+  -- rastro: una fila por persona y local cada 12 h (patrón 161; índice club_auditoria_actor_accion_idx)
+  perform pg_advisory_xact_lock(hashtextextended('club_caja_miembros:' || auth.uid()::text || ':' || p_location, 0));
+  if not exists (select 1 from public.club_auditoria a
+                  where a.actor = auth.uid() and a.accion = 'caja_miembros_listar'
+                    and a.despues->>'location' = p_location and a.en > now() - interval '12 hours') then
+    perform public.club_auditar('caja_miembros_listar', 'club_miembros', null, null,
+                                jsonb_build_object('location', p_location, 'filas', v_n));
+  end if;
 end;
 $$;
 revoke all on function public.club_caja_miembros(text) from public, anon, authenticated;
 grant execute on function public.club_caja_miembros(text) to authenticated;
 comment on function public.club_caja_miembros(text) is
-  '237: lista del Club para la pestaña Miembros de la Caja (solo lectura). Owner, manager y cajero; solo fichas del local pedido, que tiene que ser suyo. WhatsApp: solo los últimos 4; sin token ni código. Deja rastro «caja_miembros_listar».';
+  '237: lista del Club para la pestaña Miembros de la Caja (solo lectura). Owner, manager y cajero; solo fichas del local pedido, que tiene que ser suyo. WhatsApp: solo los últimos 4; sin token ni código. Deja rastro «caja_miembros_listar» (una fila por persona y local cada 12 h).';
 
 create function public.club_caja_solicitudes_socio(p_location text)
 returns table (miembro_id uuid, nombre text, estado_socio text, creada_en timestamptz)

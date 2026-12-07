@@ -84,6 +84,10 @@ begin
 exception when others then
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
+-- un error de la función vuelve como objeto {"error": …}: arr() lo vuelve lista vacía para que el caso CAIGA y la
+-- batería siga (nunca jsonb_array_elements / jsonb_array_length sobre el objeto: eso abortaba todo).
+create function pg_temp.arr(j jsonb) returns jsonb language sql immutable as $f$
+  select case when jsonb_typeof(j) = 'array' then j else '[]'::jsonb end $f$;
 create function pg_temp.ids(j jsonb) returns uuid[] language sql immutable as $f$
   select coalesce(array_agg((e->>'id')::uuid order by e->>'id'), '{}') from jsonb_array_elements(case when jsonb_typeof(j) = 'array' then j else '[]' end) e $f$;
 create function pg_temp.nueva(n int, p_loc text, p_tipo text, p_nombre text) returns uuid language plpgsql as $f$
@@ -115,6 +119,13 @@ select pg_temp.como((select owner_id from _c237),
 set constraints all immediate;
 set constraints all deferred;
 
+-- Rastro previo para la ventana de 12 h (filas ficticias, insertadas como dueño de la tabla):
+--   cajero de B en B hace 11 h (dentro: no tiene que dejar otra) · manager de A en A hace 13 h (fuera: deja otra)
+insert into public.club_auditoria (en, actor, rol, accion, tabla, despues)
+select now() - interval '11 hours', c.cajero_b, 'cajero', 'caja_miembros_listar', 'club_miembros', '{"location":"prueba237b","filas":99}'::jsonb from _c237 c
+union all
+select now() - interval '13 hours', c.manager_a, 'manager', 'caja_miembros_listar', 'club_miembros', '{"location":"prueba237a","filas":98}'::jsonb from _c237 c;
+
 create temp table _l237 on commit drop as
 select pg_temp.lista(c.cajero, 'prueba237a') caj_a, pg_temp.lista(c.owner_id, 'prueba237a') own_a,
        pg_temp.lista(c.manager_a, 'prueba237a') man_a, pg_temp.lista(c.cajero_b, 'prueba237b') caj_b
@@ -144,7 +155,7 @@ select '01 cajero/manager/owner con A → R1, S3, R4 (no R2 de B); cajero de B c
 insert into _r237 (caso, ok, detalle)
 select '02 contador y salonero → 42501 «Sin permiso» en la lista; anon sin EXECUTE',
        a like '42501:Sin permiso%' and b like '42501:Sin permiso%'
-       and not has_function_privilege('anon', 'public.club_caja_miembros(text)', 'execute'),
+       and not has_function_privilege('anon', to_regprocedure('public.club_caja_miembros(text)'), 'execute'),
        concat_ws(' | ', a, b)
   from (select pg_temp.err_como(c.contador, 'array(select x from public.club_caja_miembros(''prueba237a'') x)') a,
                pg_temp.err_como(c.salonero, 'array(select x from public.club_caja_miembros(''prueba237a'') x)') b
@@ -163,11 +174,12 @@ select '03 cajero de A pide B, manager de A pide B, cajero sin local → 42501 �
 -- 04. WhatsApp enmascarado; ni token, ni código, ni correo
 insert into _r237 (caso, ok, detalle)
 select '04 wa_ultimos4 = los últimos 4; la respuesta no trae el WhatsApp completo, el token del portal ni el código',
-       (select e->>'wa_ultimos4' from jsonb_array_elements(l.caj_a) e where (e->>'id')::uuid = pg_temp.mid(1)) = right(pg_temp.tel(1), 4)
+       (select e->>'wa_ultimos4' from jsonb_array_elements(pg_temp.arr(l.caj_a)) e where (e->>'id')::uuid = pg_temp.mid(1)) = right(pg_temp.tel(1), 4)
        and position('5550230' in l.caj_a::text) = 0
        and not exists (select 1 from public.club_miembros m where m.location_id = 'prueba237a'
                          and (position(m.token_portal in l.caj_a::text) > 0 or position(m.codigo in l.caj_a::text) > 0))
-       and not exists (select 1 from jsonb_array_elements(l.caj_a) e
+       and jsonb_typeof(l.caj_a) = 'array'
+       and not exists (select 1 from jsonb_array_elements(pg_temp.arr(l.caj_a)) e
                         where e ?| array['telefono','email','token_portal','codigo','token_pase','codigo_socio']),
        l.caj_a::text
   from _l237 l;
@@ -175,8 +187,8 @@ select '04 wa_ultimos4 = los últimos 4; la respuesta no trae el WhatsApp comple
 -- 05. solicitudes: solo las del local
 insert into _r237 (caso, ok, detalle)
 select '05 solicitudes: cajero de A → solo R1 («sin rol de socio»); cajero de B → solo R2',
-       jsonb_array_length(a) = 1 and (a->0->>'miembro_id')::uuid = pg_temp.mid(1) and a->0->>'estado_socio' = 'sin rol de socio'
-       and jsonb_array_length(b) = 1 and (b->0->>'miembro_id')::uuid = pg_temp.mid(2),
+       jsonb_array_length(pg_temp.arr(a)) = 1 and (a->0->>'miembro_id')::uuid = pg_temp.mid(1) and a->0->>'estado_socio' = 'sin rol de socio'
+       and jsonb_array_length(pg_temp.arr(b)) = 1 and (b->0->>'miembro_id')::uuid = pg_temp.mid(2),
        concat_ws(' | ', a, b)
   from (select pg_temp.solic(c.cajero, 'prueba237a') a, pg_temp.solic(c.cajero_b, 'prueba237b') b from _c237 c) x;
 
@@ -184,7 +196,7 @@ select '05 solicitudes: cajero de A → solo R1 («sin rol de socio»); cajero d
 insert into _r237 (caso, ok, detalle)
 select '06 solicitudes: salonero y contador → 42501; cajero de A pide B → 42501 «Sin permiso en ese local»; anon sin EXECUTE',
        a like '42501:Sin permiso%' and b like '42501:Sin permiso%' and d = '42501:Sin permiso en ese local'
-       and not has_function_privilege('anon', 'public.club_caja_solicitudes_socio(text)', 'execute'),
+       and not has_function_privilege('anon', to_regprocedure('public.club_caja_solicitudes_socio(text)'), 'execute'),
        concat_ws(' | ', a, b, d)
   from (select pg_temp.err_como(c.salonero, 'array(select x from public.club_caja_solicitudes_socio(''prueba237a'') x)') a,
                pg_temp.err_como(c.contador, 'array(select x from public.club_caja_solicitudes_socio(''prueba237a'') x)') b,
@@ -205,9 +217,9 @@ select '08 R1: 7 personas, rol referente activo, negocio null; S3: rol socio act
        (r1->>'personas')::int = 7 and r1->'roles' @> '[{"rol":"referente","estado":"activo"}]'::jsonb
        and s3->'roles' @> '[{"rol":"socio","estado":"activo"}]'::jsonb and r4->>'estado' = 'baja',
        concat_ws(' | ', r1, s3, r4)
-  from (select (select e from jsonb_array_elements(l.caj_a) e where (e->>'id')::uuid = pg_temp.mid(1)) r1,
-               (select e from jsonb_array_elements(l.caj_a) e where (e->>'id')::uuid = pg_temp.mid(3)) s3,
-               (select e from jsonb_array_elements(l.caj_a) e where (e->>'id')::uuid = pg_temp.mid(4)) r4 from _l237 l) x;
+  from (select (select e from jsonb_array_elements(pg_temp.arr(l.caj_a)) e where (e->>'id')::uuid = pg_temp.mid(1)) r1,
+               (select e from jsonb_array_elements(pg_temp.arr(l.caj_a)) e where (e->>'id')::uuid = pg_temp.mid(3)) s3,
+               (select e from jsonb_array_elements(pg_temp.arr(l.caj_a)) e where (e->>'id')::uuid = pg_temp.mid(4)) r4 from _l237 l) x;
 
 -- 09. forma
 insert into _r237 (caso, ok, detalle)
@@ -217,7 +229,37 @@ select '09 las dos: SECURITY DEFINER, search_path fijo; lista VOLATILE (rastro),
                 and not has_function_privilege('public', p.oid, 'execute'))
        and bool_and(p.provolatile = case when p.proname = 'club_caja_miembros' then 'v' else 's' end) and count(*) = 2,
        null
-  from pg_proc p where p.oid in ('public.club_caja_miembros(text)'::regprocedure, 'public.club_caja_solicitudes_socio(text)'::regprocedure);
+  from pg_proc p where p.oid in (to_regprocedure('public.club_caja_miembros(text)'), to_regprocedure('public.club_caja_solicitudes_socio(text)'));
+
+-- 11-13. rastro con tope: una fila por persona y local cada 12 h (patrón 161)
+do $$ begin
+  perform pg_temp.lista(c.cajero, 'prueba237a'), pg_temp.lista(c.cajero, 'prueba237a'), pg_temp.lista(c.cajero_b, 'prueba237b'),
+          pg_temp.lista(c.owner_id, 'prueba237b')
+     from _c237 c;
+end $$;
+create temp table _a237 on commit drop as
+select a.actor, a.despues->>'location' loc, count(*) n, array_agg((a.despues->>'filas')::int order by a.en) filas
+  from public.club_auditoria a where a.accion = 'caja_miembros_listar' group by 1, 2;
+
+insert into _r237 (caso, ok, detalle)
+select '11 tope: el cajero abre la lista de A 3 veces → UNA fila (la primera, 3 filas)',
+       coalesce((select n = 1 and filas = array[3] from _a237 a where a.actor = c.cajero and a.loc = 'prueba237a'), false),
+       (select string_agg(concat_ws(':', a.loc, a.n, a.filas), ' | ') from _a237 a where a.actor = c.cajero)
+  from _c237 c;
+
+insert into _r237 (caso, ok, detalle)
+select '12 ventana de 12 h: cajero de B con fila de hace 11 h abre 2 veces → no deja otra; manager de A con fila de hace 13 h → deja una nueva',
+       coalesce((select n = 1 and filas = array[99] from _a237 a where a.actor = c.cajero_b and a.loc = 'prueba237b'), false)
+       and coalesce((select n = 2 and filas = array[98, 3] from _a237 a where a.actor = c.manager_a and a.loc = 'prueba237a'), false),
+       (select string_agg(concat_ws(':', a.loc, a.n, a.filas), ' | ') from _a237 a where a.actor in (c.cajero_b, c.manager_a))
+  from _c237 c;
+
+insert into _r237 (caso, ok, detalle)
+select '13 por local: el owner abre A y después B → una fila de cada local',
+       coalesce((select n = 1 from _a237 a where a.actor = c.owner_id and a.loc = 'prueba237a'), false)
+       and coalesce((select n = 1 from _a237 a where a.actor = c.owner_id and a.loc = 'prueba237b'), false),
+       (select string_agg(concat_ws(':', a.loc, a.n, a.filas), ' | ') from _a237 a where a.actor = c.owner_id)
+  from _c237 c;
 
 -- 10. rollback
 -- @@237R@@   (aquí va el cuerpo de scripts/sql/237_rollback.sql sin begin/commit)
@@ -230,12 +272,12 @@ select '10 rollback: sin las dos funciones; la auditoría queda',
 select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', detalle) order by n) from _r237;
 
 -- ASSERT: cada caso que falla sale como WARNING («237 FALLA <caso> — <detalle>»), después el resumen
--- («237 RESUMEN: pasaron X / fallaron Y de 11») y, si Y > 0 o faltan casos, la transacción ABORTA con
+-- («237 RESUMEN: pasaron X / fallaron Y de 14») y, si Y > 0 o faltan casos, la transacción ABORTA con
 -- «237-FALLAN: <casos> · pasaron X / fallaron Y». Este bloque NO lleva «exception when others».
 do $$
 declare
   r record;
-  v_esp constant int := 11;
+  v_esp constant int := 14;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r237 where ok is not true order by n loop   -- null = falla

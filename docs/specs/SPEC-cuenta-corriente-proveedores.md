@@ -132,6 +132,11 @@ persona) · vínculo `unida` a una FE **de esta misma cuenta** (mismo grupo, loc
   leída y el pago queda (prod 6-dic: 20 de 21 fotos con fecha anterior al corte estaban a 148–5 113 días del registro;
   con el límite sale 1 pago). Sin foto, sin fecha o con fecha futura no se sabe: el pago entra y, si sobra, la cuenta cae
   en `pago_de_mas` («a revisar»), nunca en confiable.
+  **Ronda 4 del #474 (decisión del dueño 6-dic):** la fecha de factura sale **solo** de documentos de tipo `factura`,
+  `tiquete` o `factura_compra` (una proforma, un comprobante de pago u «otro» no la dan) y tiene que ser una fecha real
+  (AAAA-MM-DD que existe) **no posterior al día del registro** del pago (hora CR); si no, el documento no tiene fecha.
+  Con **varias** fechas de factura en un pago, B-1 lo saca solo si **todas** caen en su ventana; si las fechas no
+  coinciden (una desde el corte y otra más vieja), el pago queda en la cuenta con la duda `pago_sin_fecha_factura`.
 - **Borde inverso (FE posterior al corte con pago registrado antes):** la FE queda en el debe sin su pago → «le
   debemos». Lado seguro (nunca inventa saldo). Aviso en el detalle. Prod: 0.
 - **Sin saldo inicial.** Lo que el proveedor debía o le debíamos antes del corte no está en la cuenta. Queda escrito
@@ -216,7 +221,7 @@ Uno por cada dato de entrada de la cuenta, no uno por camino:
 | `pago_mixto` / `pago_moneda_dudosa` / `moneda_usd` | 1.7 | revisa el pago |
 | `pago_fecha_futura` | 1.5 | corrige la fecha |
 | `total_nulo` | una FE o nota del emisor sin total | relee el comprobante |
-| `pago_sin_fecha_factura` | un pago de la cuenta no tiene foto con una fecha de factura legible desde el corte (sin foto, sin fecha legible, o una fecha anterior al corte que B-1 no saca por tener más de 60 días). Puede ser el pago de una factura vieja que tapa una FE nueva. **No cambia ningún saldo**: el pago sigue en la cuenta; solo bloquea «confiable». **Decisión del dueño 6-dic** (ronda 3 del #474) | sube la foto de la factura o confirma de qué factura es el pago |
+| `pago_sin_fecha_factura` | un pago de la cuenta no tiene foto con una fecha de factura legible desde el corte (sin foto, sin fecha legible, o una fecha anterior al corte que B-1 no saca por tener más de 60 días). Ronda 4: cuenta solo un documento de tipo factura, tiquete o factura de compra, con fecha real y no posterior al día del registro; y si el pago tiene varias fechas de factura, **todas** tienen que ser desde el corte (fechas que no coinciden → la duda). Puede ser el pago de una factura vieja que tapa una FE nueva. **No cambia ningún saldo**: el pago sigue en la cuenta; solo bloquea «confiable». **Decisión del dueño 6-dic** (ronda 3 del #474) | sube la foto de la factura o confirma de qué factura es el pago |
 
 Las «dudas de cuenta» que **bloquean confiable aunque `firme ≥ ₡500`** son todas menos `pago_de_mas` y `nc_en_duda`
 (esas dos ya están dentro de la fórmula).

@@ -73,19 +73,32 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'i6_volatil': ([("returns jsonb\nlanguage plpgsql\nstable\nsecurity definer", "returns jsonb\nlanguage plpgsql\nvolatile\nsecurity definer")],
                    {'I-6'}),
     # ── reglas de la cuenta ──
-    'sin_b1': ([("                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n", "")], {'N11', 'N11b', 'N11c', 'O1'}),
-    'b1_inclusivo': ([("     where f.fecha < v_corte_t", "     where f.fecha <= v_corte_t")], {'N11b'}),
+    'sin_b1': ([("                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'\n", "")], {'N11', 'N11c', 'O1'}),
+    'b1_inclusivo': ([("bool_and(f.fecha < v_corte_d and", "bool_and(f.fecha <= v_corte_d and")], {'X03e'}),
     # B-1 con límite de 60 días (decisión del dueño 6-dic): sin el límite · con el borde de 60 afuera
-    'b1_sin_limite': ([("\n       and f.fecha >= to_char((f.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')", "")],
+    'b1_sin_limite': ([(" and f.fecha >= f.creado - 60) as b1", ") as b1")],
                       {'N11c', 'O1'}),
-    'b1_limite_estricto': ([("and f.fecha >= to_char((f.created_at", "and f.fecha > to_char((f.created_at")],
+    'b1_limite_estricto': ([("and f.fecha >= f.creado - 60", "and f.fecha > f.creado - 60")],
                            {'N11c'}),
     # ronda 3 (X01): sin la duda «pago sin fecha de factura» · la fecha anterior al corte también vale como fecha
     'r3_sin_pago_sin_fecha': ([("     where mo.dentro and mo.clase = 'pago' and not mo.con_fecha", "     where false and mo.dentro and mo.clase = 'pago' and not mo.con_fecha")],
                               {'X01', 'X01b', 'N01b', 'O1'}),
-    'r3_fecha_vieja_vale': ([("    select distinct f.mov from fotf f where f.fecha >= v_corte_t", "    select distinct f.mov from fotf f")], {'X01b', 'N01b', 'O1'}),
+    'r3_fecha_vieja_vale': ([("           bool_and(f.fecha >= v_corte_d) as con_fecha", "           true as con_fecha")], {'X01b', 'N01b', 'O1'}),
     # ronda 3 (X02): una devolución que excede vuelve a ser firme
     'r3_devolucion_excede_firme': ([(" and not x.devolucion_excede\n", "\n")], {'X02'}),
+    # ronda 4: cualquier documento da fecha · una fecha posterior al registro vale · con fechas mezcladas basta una ·
+    # B-1 con que una caiga en su ventana · la lista sin con_fecha · una aplicación en otra moneda baja el pago
+    'q_cualquier_documento': ([("     where coalesce(nullif(btrim(x.v ->> 'tipo'), ''), d.tipo) in ('factura', 'tiquete', 'factura_compra')\n", "")],
+                              {'Q01', 'Q04'}),
+    'q_fecha_futura_vale': ([("     where z.fecha is not null and z.fecha <= z.creado", "     where z.fecha is not null")], {'Q02'}),
+    'q_fechas_mezcladas': ([("           bool_and(f.fecha >= v_corte_d) as con_fecha", "           bool_or(f.fecha >= v_corte_d) as con_fecha")],
+                           {'Q03', 'Q03b', 'N11b'}),
+    'q_b1_alguna': ([("           bool_and(f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1", "           bool_or(f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1")],
+                    {'Q03b', 'N11b'}),
+    'q_lista_sin_confecha': ([("'con_fecha', coalesce((m.extra ->> 'con_fecha_factura')::boolean, true))) from mo m)", "'sin_fecha', true)) from mo m)")],
+                             {'Q14'}),
+    'q_apl_cualquier_moneda': ([("      left join apl on apl.mov = mv1.id and apl.cur = coalesce(mv1.pmon, 'CRC')", "      left join apl on apl.mov = mv1.id")],
+                               {'Q15'}),
     'sin_futuro': ([("                when mv1.created_at > now() then 'pago_fecha_futura'\n", "")], {'V17', 'O1'}),
     'sin_aplicaciones': ([("             - case when mv1.movement_type = 'egreso_mercaderia' then coalesce(apl.monto, 0) else 0 end as monto_real",
                            "             - 0 as monto_real")], {'N08b', 'P08', 'O1'}),
@@ -179,7 +192,7 @@ class Oraculo:
         self.nota: dict[str, dict] = {}
         self.mov: dict[str, dict] = {}
         self.apl: dict[str, dict] = {}
-        self.fotos: dict[str, dict] = {}   # foto → mov (None = suelta), fecha vieja (B-1)
+        self.fotos: dict[str, dict] = {}   # foto → mov (None = suelta), dia (fecha de factura, en días desde el corte), auto
         self.cruce: dict[str, str] = {}    # factura → 'descartar' | ('elegir', foto)
         self.grupo: dict[str, str] = {}    # factura → mov
         self.eventos: dict[str, int] = {}
@@ -211,11 +224,19 @@ class Oraculo:
     def _pagar(self, e: int, loc: str, monto: int):
         k = self._k('m')
         sup = self.sup.get(e)
+        dia = self.r.randrange(1, 15)
         self.mov[k] = dict(vivo=True, ing=False, sup=sup, loc=loc, crc=max(1, monto), usd=0, cur='CRC', tc=None,
-                           estado='aprobado', futuro=False, antes=False, auto=True)   # auto: la foto que nace con el pago
+                           estado='aprobado', futuro=False, antes=False, dia=dia)
+        # ronda 4: la foto con la que nace el pago (fecha de factura = día del registro). Días contados desde el corte (día 0)
+        self.fotos['auto-' + k] = dict(mov=k, dia=dia, auto=True)
         s = f"'{sup}'" if sup else 'null'
-        self.sql.append(f"select pg_temp.pago('{k}', {s}, '{loc}', {max(1, monto)}, pg_temp.tt({self.r.randrange(1, 15)}));")
+        self.sql.append(f"select pg_temp.pago('{k}', {s}, '{loc}', {max(1, monto)}, pg_temp.tt({dia}));")
         return k
+
+    def _dia(self, k: str) -> int:
+        """Día del registro del pago contado desde el corte (futuro = mañana = día 21; antes del corte = día −3)."""
+        m = self.mov[k]
+        return 21 if m['futuro'] else -3 if m['antes'] else m['dia']
 
     def _el(self, f: str) -> str:
         return LOC_B if self.f[f]['clase'] == 'otro_local' else self.f[f]['loc']
@@ -330,7 +351,11 @@ class Oraculo:
             if m['ing']:
                 filas.append((m['sup'], m['loc'], 'CRC', 'debe', m['crc'], None, None))
                 continue
-            if any(y['mov'] == k and y['vieja'] for y in self.fotos.values()):
+            # ronda 4: fechas de factura válidas del pago (no posteriores al día del registro). B-1 si TODAS caen en su ventana
+            # (antes del corte y a 60 días o menos del registro); «con fecha» si TODAS son desde el corte
+            c = self._dia(k)
+            fechas = [y['dia'] for y in self.fotos.values() if y['mov'] == k and y['dia'] <= c]
+            if fechas and all(c - 60 <= d < 0 for d in fechas):
                 continue
             usd, tc, crc = m['usd'], m['tc'], m['crc']
             mixto = False
@@ -352,7 +377,7 @@ class Oraculo:
                 filas.append((m['sup'], m['loc'], 'CRC', 'fuera', 0, None, 'pago_moneda_dudosa'))
                 continue
             # ronda 3 (X01): sin foto con fecha de factura legible desde el corte → duda (no cambia el saldo)
-            if not (m['auto'] or any(y['mov'] == k and y.get('ok') for y in self.fotos.values())):
+            if not (fechas and all(d >= 0 for d in fechas)):
                 filas.append((m['sup'], m['loc'], pmon, 'fuera', 0, None, 'pago_sin_fecha_factura'))
             real = (usd if pmon == 'USD' else crc)
             if pmon == 'CRC':
@@ -515,7 +540,7 @@ class Oraculo:
             m[ev] = not m[ev]
             if m[ev]:
                 m['futuro' if ev == 'antes' else 'antes'] = False
-            cuando = "now() + interval '1 day'" if m['futuro'] else "pg_temp.t() - interval '3 days'" if m['antes'] else 'pg_temp.tt(4)'
+            cuando = "now() + interval '1 day'" if m['futuro'] else "pg_temp.t() - interval '3 days'" if m['antes'] else f"pg_temp.tt({m['dia']})"
             q.append(f"update public.cash_movements set created_at = {cuando} where id = pg_temp.id('{k}');")
         elif ev == 'borrar':
             k = r.choice(vivos)
@@ -561,10 +586,10 @@ class Oraculo:
         # ── I-2: foto, cruce y grupo (no pueden mover ninguna cifra) ──
         elif ev == 'foto':
             k, d = r.choice(egresos), self._k('d')
-            self.fotos[d] = dict(mov=k, vieja=False, fact=f, ok=True)
+            self.fotos[d] = dict(mov=k, dia=self._dia(k), auto=False)   # fecha por defecto: el día del registro del pago
             q.append(f"select pg_temp.foto('{d}', '{k}', {fa['n']});")
         elif ev == 'foto_mover':
-            nuevas = [d for d, y in self.fotos.items() if not y['vieja']]
+            nuevas = [d for d, y in self.fotos.items() if not y['auto']]
             if not nuevas:
                 return self.paso()
             d = r.choice(nuevas)
@@ -580,7 +605,7 @@ class Oraculo:
                 q.append(f"select pg_temp.descartar('{f}');")
         elif ev == 'elegir':
             tomadas = {v[1] for v in self.cruce.values() if isinstance(v, tuple)}
-            libres = [d for d, y in self.fotos.items() if not y['vieja'] and d not in tomadas]
+            libres = [d for d, y in self.fotos.items() if not y['auto'] and d not in tomadas]
             if f in self.cruce or not libres:
                 return self.paso()
             d = r.choice(libres)
@@ -595,25 +620,28 @@ class Oraculo:
                 self.grupo[f] = k
                 q.append(f"select pg_temp.agrupar('{f}', '{k}');")
         elif ev == 'b1':
-            viejas = [d for d, y in self.fotos.items() if y['vieja'] and y['mov']]
+            viejas = [d for d, y in self.fotos.items() if not y['auto'] and y['dia'] == -3 and y['mov']]
             if viejas and r.random() < 0.5:
                 d = r.choice(viejas)
                 self.fotos[d]['mov'] = None
                 q.append(f"update public.documents set linked_movement_id = null where id = pg_temp.id('{d}');")
             else:
                 k, d = r.choice(egresos), self._k('d')
-                self.fotos[d] = dict(mov=k, vieja=True, fact=None)
+                self.fotos[d] = dict(mov=k, dia=-3, auto=False)
+                self.fotos['auto-' + k]['mov'] = None   # una foto con fecha explícita reemplaza a la automática (pg_temp.foto)
                 q.append(f"select pg_temp.foto('{d}', '{k}', null, to_char(pg_temp.d(23), 'YYYY-MM-DD'));")
         elif ev == 'sin_foto':
             # ronda 3: la foto con la que nació el pago se desvincula (o vuelve)
             k = r.choice(egresos)
-            self.mov[k]['auto'] = not self.mov[k]['auto']
-            q.append(f"update public.documents set linked_movement_id = {('pg_temp.id(' + repr(k) + ')') if self.mov[k]['auto'] else 'null'} "
+            y = self.fotos['auto-' + k]
+            y['mov'] = None if y['mov'] else k
+            q.append(f"update public.documents set linked_movement_id = {('pg_temp.id(' + repr(k) + ')') if y['mov'] else 'null'} "
                      f"where image_path = 'prueba-235/auto-{k}.jpg';")
         elif ev == 'b1_viejo':
             # fecha de la foto ~100 días antes del corte: más de 60 antes de cualquier registro posible → mal leída, el pago queda
             k, d = r.choice(egresos), self._k('d')
-            self.fotos[d] = dict(mov=k, vieja=False, fact=None)
+            self.fotos[d] = dict(mov=k, dia=-100, auto=False)
+            self.fotos['auto-' + k]['mov'] = None
             q.append(f"select pg_temp.foto('{d}', '{k}', null, to_char(pg_temp.d(120), 'YYYY-MM-DD'));")
         self.eventos[ev] = self.eventos.get(ev, 0) + 1
         return ev

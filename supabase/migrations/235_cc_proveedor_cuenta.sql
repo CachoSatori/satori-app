@@ -100,10 +100,8 @@ as $function$
 declare
   v_corte   timestamptz := public.fe_corte_historico();
   v_corte_d date;
-  v_corte_t text;
 begin
   v_corte_d := (v_corte at time zone 'America/Costa_Rica')::date;
-  v_corte_t := to_char(v_corte_d, 'YYYY-MM-DD');
   return query
   with
   -- proveedor con cédula ACTIVO: la cuenta (231: 1 proveedor = 1 cédula, única entre activos)
@@ -218,28 +216,43 @@ begin
      where e.movement_id in (select mv.id from mv) and e.changed -> 'status' ->> 'new' = 'aprobado'
      group by 1
   ),
-  -- Fotos de los pagos, UNA pasada (P2): cada fecha de factura legible (texto ISO; lo que no se lee, no cuenta)
-  fotf as materialized (
-    select d.linked_movement_id as mov, left(btrim(x.v ->> 'fecha'), 10) as fecha, mv.created_at
+  -- Fotos de los pagos, UNA pasada (P2): cada FECHA DE FACTURA de un documento de tipo factura, tiquete o factura de
+  -- compra (ronda 4: una proforma, un comprobante de pago u «otro» no dicen la fecha de una factura). La fecha tiene que
+  -- ser una fecha real (AAAA-MM-DD, mes 01–12, día que existe en ese mes) y no posterior al día del registro del pago (hora
+  -- CR): una fecha futura o imposible es una lectura mala y no cuenta (ronda 4, Q02).
+  fotf0 as (
+    select d.linked_movement_id as mov, btrim(coalesce(x.v ->> 'fecha', '')) as ftxt,
+           (mv.created_at at time zone 'America/Costa_Rica')::date as creado
       from public.documents d
       join mv on mv.id = d.linked_movement_id and mv.movement_type = 'egreso_mercaderia'
      cross join lateral jsonb_array_elements(case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
                                                   else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) x(v)
-     where btrim(coalesce(x.v ->> 'fecha', '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     where coalesce(nullif(btrim(x.v ->> 'tipo'), ''), d.tipo) in ('factura', 'tiquete', 'factura_compra')
   ),
-  -- B-1: una foto unida al pago dice una fecha de factura anterior al corte Y a 60 días o menos antes del registro del
-  -- pago (decisión del dueño 6-dic: una fecha más vieja es una lectura mala de la foto y el pago queda en la cuenta)
-  b1 as (
-    select distinct f.mov from fotf f
-     where f.fecha < v_corte_t
-       and f.fecha >= to_char((f.created_at at time zone 'America/Costa_Rica')::date - 60, 'YYYY-MM-DD')
+  fotf as materialized (
+    select z.mov, z.fecha, z.creado
+      from (select f.mov, f.creado,
+                   case when f.ftxt ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+                         and substr(f.ftxt, 9, 2)::integer
+                             <= extract(day from (left(f.ftxt, 7) || '-01')::date + interval '1 month' - interval '1 day')
+                        then f.ftxt::date end as fecha
+              from fotf0 f) z
+     where z.fecha is not null and z.fecha <= z.creado
   ),
-  -- ronda 3 (X01, decisión del dueño 6-dic): pagos con una foto que trae una fecha de factura legible DESDE el corte. Un
-  -- pago sin eso (sin foto, sin fecha legible o con una fecha anterior al corte que no lo saca por B-1) puede ser de una
-  -- factura vieja y tapar una FE nueva: la cuenta no puede ser confiable (`pago_sin_fecha_factura`). No cambia el saldo.
-  cfec as (
-    select distinct f.mov from fotf f where f.fecha >= v_corte_t
+  -- por pago: B-1 y «con fecha de factura» (ronda 4, decisión del dueño 6-dic sobre Q03: con varias fechas de factura,
+  -- B-1 saca el pago solo si TODAS caen en su ventana, y el pago tiene fecha solo si TODAS son desde el corte)
+  fpp as (
+    select f.mov,
+           -- B-1: fecha de factura anterior al corte Y a 60 días o menos antes del registro del pago (decisión del dueño 6-dic:
+           -- una fecha más vieja es una lectura mala y el pago queda en la cuenta)
+           bool_and(f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1,
+           -- ronda 3 (X01): un pago sin fecha de factura desde el corte puede ser de una factura vieja y tapar una FE nueva:
+           -- la cuenta no puede ser confiable (`pago_sin_fecha_factura`). No cambia el saldo.
+           bool_and(f.fecha >= v_corte_d) as con_fecha
+      from fotf f group by f.mov
   ),
+  b1 as (select fpp.mov from fpp where fpp.b1),
+  cfec as (select fpp.mov from fpp where fpp.con_fecha),
   mv1 as (
     select mv.*,
            -- moneda y monto (1.7): «dudosa» = no se puede saber

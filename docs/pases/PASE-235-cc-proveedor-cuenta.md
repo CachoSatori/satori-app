@@ -74,6 +74,19 @@ movimientos una sola vez.
 | NC con `devolucion_excede` | — | 0 |
 | Pagos que salen por B-1 / pagos en cuenta | 1 / 111 | 1 / 111 |
 
+**Ronda 4 (excepción a P1 firmada por el dueño 6-dic, acotada):** la fecha de factura sale solo de documentos `factura` /
+`tiquete` / `factura_compra`, tiene que ser real y no posterior al día del registro (CR); con varias fechas, B-1 exige que
+todas caigan en su ventana y el pago tiene fecha solo si todas son desde el corte.
+
+| Prod 6-dic (solo lectura) | Ronda 3 | Ronda 4 |
+|---|---|---|
+| Confiable / a revisar / le debemos / al día | 0 / 3 / 12 / 5 | **0 / 3 / 12 / 5** (ningún cambio de estado) |
+| Pagos con la duda `pago_sin_fecha_factura` | 31 | **72** (42 pagos traen solo proforma; 8 sin foto; 3 factura sin fecha válida; 2 «otro»; 1 comprobante de pago; 1 con fecha posterior al registro; el resto, fechas que no coinciden o viejas) |
+| Cuentas con esa duda / «a revisar» que la suman | 11 / 2 | **12 / 2** |
+| Cuentas que serían confiables sin esa duda | 0 | 0 |
+| Pagos que salen por B-1 | 1 | **0** |
+| Pagos en cuenta | 111 | 112 (vuelve el de B-1; prod también cambia en el día: sin cédula pasó de 102 a 104) |
+
 ## 4. Pruebas (local Postgres 16 con 207–233 aplicadas; staging no tiene la 231)
 
 `python3 scripts/sql/235_pruebas.py --psql "<local>"`: casos de la spec §3.1, §3.2 y §3.3 con el esperado de sus tablas,

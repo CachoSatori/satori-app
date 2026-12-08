@@ -19,8 +19,8 @@
  *  · «Saldos a favor» RETIRADOS de la pantalla (hallazgo 372 de Grok, G-026; decisión del dueño 6-dic): el saldo de la 216
  *    (`saldo_a_favor` / `pagada_con_nc_posterior` de `fe_conciliacion`) cuenta mal —`approved_at` no lo escribe nadie y
  *    el coalesce a -infinity hace «posterior al pago» a cualquier NC no descontada— y podía llevar a reclamarle al
- *    proveedor un crédito ya usado. Se rehacen como cuenta corriente por proveedor (spec aparte). Ni se piden a la base:
- *    owner y contador ven solo la línea «Los saldos a favor se están rehaciendo…»; el manager, nada. La base no cambia.
+ *    proveedor un crédito ya usado. Ni se piden a la base. En su lugar (PR 2 de SPEC-cuenta-corriente-proveedores, mig
+ *    235): «Proveedores que nos deben» (InvCuentaCorriente), solo owner y contador; el manager no ve ni la entrada.
  *  · Mig 231 (SPEC-flujo-compras-stock C-5): «Emisores sin proveedor» (solo el dueño): vincular, crear el proveedor con
  *    los datos de la factura o «No es proveedor…». La cédula vive en el proveedor (una sola vez entre activos).
  *  · Mig 226 (cola #39): el toque sobre la «exacta» queda guardado como «exacta» (lo decide la base). «Pedido repetido»:
@@ -41,6 +41,7 @@ import {
 import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
 import { BotonDeshacer, NotasPorResolver } from './InvNotasFe'
 import InvEmisoresSinProveedor from './InvEmisoresSinProveedor'
+import InvCuentaCorriente from './InvCuentaCorriente'
 import { getSuppliers } from '../../shared/api/cash'
 import {
   confirmarServicio, decidirPagoCandidato, deshacerPagoCandidato, deshacerServicio, getCuentasActivas, getPagoCandidatos, getServicios,
@@ -93,7 +94,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   // PASE-226 §9 (b): solo el owner con el interruptor prendido ve lo nuevo de pantalla (aunque alguien pase el prop)
   const nuevo226 = esOwner && verNuevo226
   const reclasifica = RECLASIFICAN.includes(rol)
-  const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2: el manager no ve saldos a favor; hallazgo 372: nadie los pide
+  const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2 y cuenta corriente §2.4: el manager no ve saldos a favor
 
   const leerTodo = useCallback(async () => {
     const [c, s, l, k, v, a, sv, ct, pc, gm] = await Promise.all([
@@ -226,13 +227,10 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           multilocal={locales.length > 1} ocupado={!!ocupado} correr={correr} />
       )}
 
-      {/* ── 212: notas por resolver. «Saldos a favor» retirados (hallazgo 372, dueño 6-dic): solo la línea ── */}
+      {/* ── 212: notas por resolver. «Saldos a favor» (216) retirados (hallazgo 372); en su lugar, la cuenta corriente ── */}
       <NotasPorResolver conc={conc} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
-      {veSaldos && (
-        <p data-bloque="saldos-rehaciendo" style={{ fontSize: '0.8rem', color: 'var(--c-gris)', margin: '0 0 1rem' }}>
-          Los saldos a favor se están rehaciendo: por ahora no se muestran.
-        </p>
-      )}
+      {/* Cuenta corriente (PR 2, mig 235): «Proveedores que nos deben», en el lugar de la tarjeta vieja. Owner y contador. */}
+      {veSaldos && <InvCuentaCorriente rol={rol} />}
 
       {/* ── Avisos ── */}
       {avisos.activos ? (

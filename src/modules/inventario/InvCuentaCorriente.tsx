@@ -1,0 +1,333 @@
+/**
+ * InvCuentaCorriente — «Proveedores que nos deben» (PR 2 de SPEC-cuenta-corriente-proveedores; base: mig 235, solo lectura).
+ *
+ * Va en «🔗 Cruce de compras», en el lugar de la tarjeta vieja «Saldos a favor» (retirada en #472, hallazgo 372).
+ *  · Owner y contador (spec §2.4, I-6). Manager, cajero y el resto NO ven ni la entrada: el componente no dibuja nada
+ *    (y la base además responde 42501).
+ *  · La entrada se abre con un toque y recién ahí lee la base (el cruce no paga la cuenta en cada carga).
+ *  · Arriba, tres contadores: Confiables · A revisar · Sin cuenta. Debajo, una fila por proveedor (solo confiables y a
+ *    revisar: «al día» y «le debemos» no se listan, spec §2.2). Tocar una fila abre el estado de cuenta por mes con cada
+ *    movimiento y su fecha.
+ *  · Motivos en palabras con qué hacer (nunca la clave cruda). «Caja ya tiene anotado» con su rótulo: es lo que Caja
+ *    cargó a mano y no se suma ni se resta (hallazgo 376).
+ *  · B-1 (spec §1.6, D-11): un pago que sale porque la foto dice que paga una factura de antes del corte se avisa en el
+ *    estado de cuenta y en su fila de movimiento.
+ *  · Multi-local: selector con la regla única de `ordenLocales.ts` (Santa Teresa por defecto, nada fijo).
+ *  · Sin botones que muevan plata. «Créditos pedidos» (G-029, PR 5) tiene su lugar previsto, vacío hasta que exista.
+ */
+import { useCallback, useEffect, useState } from 'react'
+import { getEstadoDeCuenta, getSaldosProveedores } from '../../shared/api/cuentaCorriente'
+import { getLocalesCorreo } from '../../shared/api/locales'
+import { localPorDefecto } from '../../shared/utils/ordenLocales'
+import { monto } from '../../shared/fe/cruce'
+import { fmtDate, dateCR } from '../../shared/utils'
+import {
+  avisosEstadoDeCuenta, diaCR, nombreMes, textoCajaAnotado, textoClase, textoFuera, textoMotivo, textoSinCuenta, titularCuenta,
+  veCuentaCorriente, type CuentaFila, type EstadoDeCuenta, type MovimientoCuenta, type Saldos,
+} from '../../shared/fe/cuentaCorriente'
+
+const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
+const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
+
+export default function InvCuentaCorriente({ rol }: { rol: string }) {
+  // §2.4: manager, cajero y el resto no ven ni la entrada
+  if (!veCuentaCorriente(rol)) return null
+  return <CuentaCorriente />
+}
+
+/** PR 5 (G-029, propuesta para firma): «créditos pedidos» al lado del saldo. Hoy no hay datos: un lugar vacío y oculto,
+ *  sin texto (nada que parezca un dato). */
+function LugarCreditosPedidos({ supplierId, local }: { supplierId: string; local: string }) {
+  return <span data-lugar="creditos-pedidos" data-proveedor={supplierId} data-local={local} hidden />
+}
+
+function MotivosEnPalabras({ claves }: { claves: string[] }) {
+  if (!claves.length) return null
+  return (
+    <ul data-bloque="motivos" style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.8rem' }}>
+      {claves.map(k => {
+        const t = textoMotivo(k)
+        return (
+          <li key={k} data-motivo={k} style={{ ...ENVUELVE, marginBottom: '0.25rem' }}>
+            <strong>{t.texto}.</strong> <span style={{ color: 'var(--c-gris)' }}>{t.queHacer}</span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function CajaAnotado({ v, moneda }: { v: number | null; moneda: string }) {
+  const t = textoCajaAnotado(v, moneda)
+  if (!t) return null
+  return <p data-bloque="caja-anotado" style={{ ...GRIS, ...ENVUELVE, margin: '0.4rem 0 0' }}>💳 {t}</p>
+}
+
+function CuentaCorriente() {
+  const [abierto, setAbierto] = useState(false)
+  const [locales, setLocales] = useState<{ id: string; name: string }[] | null>(null)
+  const [local, setLocal] = useState<string | null>(null)
+  const [saldos, setSaldos] = useState<Saldos | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [cargando, setCargando] = useState(false)
+  const [elegida, setElegida] = useState<CuentaFila | null>(null)
+
+  // Todo se lee desde los toques (abrir, cambiar de local, «Reintentar»): nada se pide hasta abrir la entrada.
+  const leer = useCallback(async (loc: string) => {
+    setCargando(true); setError(null)
+    const r = await getSaldosProveedores(loc)
+    setCargando(false)
+    if (r.ok) setSaldos(r.data)
+    else { setSaldos(null); setError(r.error) }
+  }, [])
+  // Locales: owner y contador ven todos; activos, en el orden único de la app (D16: Santa Teresa por defecto)
+  const leerLocales = useCallback(async () => {
+    setCargando(true); setError(null)
+    let ls: Awaited<ReturnType<typeof getLocalesCorreo>>
+    try { ls = await getLocalesCorreo() } catch {
+      setCargando(false); setError('No se pudieron leer los locales. Revisá la conexión y tocá «Reintentar».'); return
+    }
+    const activos = ls.filter(l => l.is_active !== false)
+    const id = localPorDefecto(activos, null, l => ({ id: l.id, nombre: l.name, activo: l.is_active }))
+    setLocales(activos.map(l => ({ id: l.id, name: l.name }))); setLocal(id)
+    if (id) await leer(id)
+    else setCargando(false)
+  }, [leer])
+
+  const alternar = () => {
+    const abre = !abierto
+    setAbierto(abre); setElegida(null)
+    if (abre && !locales) void leerLocales()
+  }
+  const cambiarLocal = (id: string) => { setLocal(id); setElegida(null); void leer(id) }
+  const reintentar = () => {
+    if (!locales) void leerLocales()
+    else if (local) void leer(local)
+  }
+
+  return (
+    <div data-bloque="cuenta-corriente" className="cd-prov-card" style={{ padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
+      <button type="button" data-entrada="cuenta-corriente" className="vt-range-btn" aria-expanded={abierto}
+        onClick={alternar}
+        style={{ width: '100%', textAlign: 'left', display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <span>💰 Proveedores que nos deben</span><span aria-hidden>{abierto ? '▲' : '▼'}</span>
+      </button>
+      {!abierto && (
+        <p style={{ ...GRIS, margin: '0.4rem 0 0' }}>
+          Por proveedor y local: lo facturado contra lo pagado, con sus notas de crédito. Solo lectura.
+        </p>
+      )}
+
+      {abierto && (
+        <div style={{ marginTop: '0.75rem' }}>
+          {locales && locales.length > 1 && (
+            <label style={{ ...GRIS, display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+              Local
+              <select data-selector="local" value={local ?? ''} onChange={e => cambiarLocal(e.target.value)}>
+                {locales.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </label>
+          )}
+
+          {error && (
+            <div className="tips-error" role="alert" data-bloque="error-cuenta" style={{ margin: '0.5rem 0' }}>
+              <span>{error}</span>
+              <button type="button" onClick={reintentar}>Reintentar</button>
+            </div>
+          )}
+          {locales && locales.length === 0 && !error && (
+            <p style={GRIS}>No hay locales activos para mostrar.</p>
+          )}
+          {cargando && <p style={{ ...GRIS, opacity: 0.7 }}>Cargando…</p>}
+
+          {!cargando && !error && saldos && local && (
+            elegida
+              ? <EstadoCuentaVista key={`${elegida.supplier_id}|${elegida.location_id}|${elegida.moneda}`} cuenta={elegida} local={local} volver={() => setElegida(null)} />
+              : <ListaSaldos saldos={saldos} local={local} abrir={setElegida} />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ListaSaldos({ saldos, local, abrir }: { saldos: Saldos; local: string; abrir: (c: CuentaFila) => void }) {
+  const c = saldos.contadores
+  const corte = saldos.corte && dateCR(saldos.corte) ? fmtDate(dateCR(saldos.corte)) : null
+  const noListadas = c.al_dia + c.le_debemos
+  return (
+    <div data-vista="lista">
+      <div className="vt-kpi-grid" style={{ margin: '0 0 0.75rem' }}>
+        <div className={`vt-kpi${c.confiables ? ' green' : ''}`} data-contador="confiables">
+          <div className="vt-kpi-label">Confiables</div><div className="vt-kpi-val">{c.confiables}</div>
+        </div>
+        <div className={`vt-kpi${c.a_revisar ? ' red' : ''}`} data-contador="a_revisar">
+          <div className="vt-kpi-label">A revisar</div><div className="vt-kpi-val">{c.a_revisar}</div>
+        </div>
+        <div className="vt-kpi" data-contador="sin_cuenta">
+          <div className="vt-kpi-label">Sin cuenta</div><div className="vt-kpi-val">{c.sin_cuenta}</div>
+        </div>
+      </div>
+      <p style={{ ...GRIS, margin: '0 0 0.75rem' }}>
+        <strong>Confiable</strong>: todo lo facturado está pagado y además hay notas de crédito del proveedor. <strong>A revisar</strong>: puede
+        que nos deba, pero hay algo que mirar antes de reclamar.
+        {noListadas > 0 && ` Al día o le debemos: ${noListadas} (no se listan).`}
+        {corte && ` Cuenta desde el ${corte}.`}
+      </p>
+
+      {saldos.cuentas.length === 0 ? (
+        <p data-bloque="vacio" style={{ fontSize: '0.85rem', margin: '0 0 0.75rem' }}>
+          Ningún proveedor nos debe en este local: todas las cuentas están al día o les debemos nosotros.
+        </p>
+      ) : (
+        <div data-bloque="cuentas">
+          {saldos.cuentas.map(cu => (
+            <div role="button" tabIndex={0} key={`${cu.supplier_id}|${cu.location_id}|${cu.moneda}`} data-cuenta={cu.supplier_id} data-estado={cu.estado}
+              onClick={() => abrir(cu)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrir(cu) } }}
+              style={{ border: '1px solid var(--c-linea)', borderRadius: 8, padding: '0.6rem 0.75rem', marginBottom: '0.5rem', cursor: 'pointer' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <span style={{ ...ENVUELVE, fontWeight: 600 }}>{titularCuenta(cu)}</span>
+                <span style={{ fontSize: '0.75rem', color: cu.estado === 'confiable' ? 'var(--c-teal)' : 'var(--c-laca)', fontWeight: 600 }}>
+                  {cu.estado === 'confiable' ? '✓ Confiable' : '⚠ A revisar'}
+                </span>
+              </div>
+              {cu.estado === 'confiable' && (
+                <div style={GRIS}>Por {cu.n_nc_firme === 1 ? '1 nota de crédito' : `${cu.n_nc_firme} notas de crédito`}.</div>
+              )}
+              <MotivosEnPalabras claves={cu.motivos} />
+              <CajaAnotado v={cu.caja_anotado} moneda={cu.moneda} />
+              <LugarCreditosPedidos supplierId={cu.supplier_id} local={local} />
+              <div style={{ ...GRIS, marginTop: '0.3rem' }}>Ver estado de cuenta →</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {saldos.sin_cuenta.length > 0 && (
+        <div data-bloque="sin-cuenta" style={{ marginTop: '0.75rem' }}>
+          <div className="vt-sl" style={{ marginTop: 0 }}>Sin cuenta</div>
+          {saldos.sin_cuenta.map(s => {
+            const t = textoSinCuenta(s.motivo)
+            return (
+              <div key={s.motivo} data-sin-cuenta={s.motivo} style={{ ...ENVUELVE, fontSize: '0.8rem', marginBottom: '0.35rem' }}>
+                <strong>{t.texto}</strong>: {s.cuentas} · {s.pagos === 1 ? '1 pago' : `${s.pagos} pagos`}. <span style={{ color: 'var(--c-gris)' }}>{t.queHacer}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {saldos.avisos.credito_desde_corte_sin_cedula > 0 && (
+        <p data-aviso="credito_desde_corte_sin_cedula" style={{ ...GRIS, ...ENVUELVE }}>
+          ⚠ {saldos.avisos.credito_desde_corte_sin_cedula === 1 ? 'Se usó 1 saldo a favor de Caja' : `Se usaron ${saldos.avisos.credito_desde_corte_sin_cedula} saldos a favor de Caja`} desde
+          el corte en proveedores sin cédula: no entran en ninguna cuenta.
+        </p>
+      )}
+      <p style={{ ...GRIS, marginTop: '0.75rem' }}>Nada de esta pantalla mueve plata: sirve para saber a quién reclamar.</p>
+    </div>
+  )
+}
+
+function MovimientoFila({ m, moneda }: { m: MovimientoCuenta; moneda: string }) {
+  const signo = m.lado === 'haber' ? '−' : '+'
+  const descripcion = typeof m.extra.descripcion === 'string' ? m.extra.descripcion : null
+  return (
+    <tr data-movimiento={m.id} data-dentro={m.dentro ? 'si' : 'no'} data-motivo-fuera={m.dentro ? undefined : (m.motivo ?? '')}
+      style={m.dentro ? undefined : { color: 'var(--c-gris)' }}>
+      <td style={{ whiteSpace: 'nowrap' }}>{diaCR(m.fecha)}</td>
+      <td style={ENVUELVE}>
+        {textoClase(m)}{m.ref ? ` ${m.ref}` : ''}{descripcion ? ` · ${descripcion}` : ''}
+        {!m.dentro && m.motivo && <div style={{ fontSize: '0.72rem' }}>{textoFuera(m.motivo)}</div>}
+        {m.dentro && m.duda && <div style={{ fontSize: '0.72rem', color: 'var(--c-laca)' }}>{textoMotivo(m.duda).texto}</div>}
+      </td>
+      <td style={{ textAlign: 'right', whiteSpace: 'nowrap', textDecoration: m.dentro ? undefined : 'line-through' }}>
+        {monto(m.dentro ? m.monto : m.monto_hecho, moneda)}
+      </td>
+      <td aria-label={m.lado === 'haber' ? 'baja lo que le debemos' : 'sube lo que le debemos'} style={{ width: 16 }}>{m.dentro ? signo : ''}</td>
+    </tr>
+  )
+}
+
+function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFila; local: string; volver: () => void }) {
+  const [ec, setEc] = useState<EstadoDeCuenta | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [vuelta, setVuelta] = useState(0)
+  useEffect(() => {
+    let vivo = true
+    void getEstadoDeCuenta(cuenta.supplier_id, cuenta.location_id || local, cuenta.moneda).then(r => {
+      if (!vivo) return
+      if (r.ok) setEc(r.data)
+      else setError(r.error)
+    })
+    return () => { vivo = false }
+  }, [cuenta, local, vuelta])
+
+  const moneda = cuenta.moneda
+  return (
+    <div data-vista="estado-de-cuenta">
+      <button type="button" className="vt-range-btn" onClick={volver} style={{ marginBottom: '0.5rem' }}>← Proveedores</button>
+      <div style={{ ...ENVUELVE, fontWeight: 600 }}>{titularCuenta(cuenta)}</div>
+      {error && (
+        <div className="tips-error" role="alert" data-bloque="error-estado" style={{ margin: '0.5rem 0' }}>
+          <span>{error}</span><button type="button" onClick={() => { setError(null); setVuelta(n => n + 1) }}>Reintentar</button>
+        </div>
+      )}
+      {!ec && !error && <p style={{ ...GRIS, opacity: 0.7 }}>Cargando…</p>}
+      {ec && (
+        <>
+          {ec.cuenta && (
+            <div className="vt-kpi-grid" style={{ margin: '0.75rem 0' }}>
+              <div className="vt-kpi"><div className="vt-kpi-label">Facturado</div><div className="vt-kpi-val">{monto(ec.cuenta.debe, moneda)}</div></div>
+              <div className="vt-kpi"><div className="vt-kpi-label">Pagado</div><div className="vt-kpi-val">{monto(ec.cuenta.pagado, moneda)}</div></div>
+              <div className="vt-kpi"><div className="vt-kpi-label">Notas de crédito</div><div className="vt-kpi-val">{monto(ec.cuenta.nc_firme + ec.cuenta.nc_duda, moneda)}</div></div>
+            </div>
+          )}
+          <MotivosEnPalabras claves={ec.cuenta?.motivos ?? []} />
+
+          {avisosEstadoDeCuenta(ec.avisos, ec.corte).map(a => (
+            <p key={a.clave} data-aviso={a.clave} style={{ ...ENVUELVE, fontSize: '0.8rem', color: 'var(--c-laca)', margin: '0.4rem 0' }}>⚠ {a.texto}</p>
+          ))}
+          <CajaAnotado v={moneda === 'CRC' ? ec.caja_anotado : null} moneda={moneda} />
+          <LugarCreditosPedidos supplierId={cuenta.supplier_id} local={local} />
+
+          <div className="vt-sl">Por mes</div>
+          {ec.meses.length === 0 ? <p style={GRIS}>Sin movimientos desde el corte.</p> : (
+            <div style={{ overflowX: 'auto' }}>
+              <table data-bloque="meses" style={{ width: '100%', fontSize: '0.78rem', borderCollapse: 'collapse' }}>
+                <thead><tr style={{ textAlign: 'right' }}>
+                  <th style={{ textAlign: 'left' }}>Mes</th><th>Facturado</th><th>Notas de crédito</th><th>Pagado</th><th>Devoluciones</th>
+                  <th>Saldo del mes</th><th>Acumulado</th>
+                </tr></thead>
+                <tbody>
+                  {ec.meses.map(m => (
+                    <tr key={m.mes} data-mes={m.mes} style={{ textAlign: 'right' }}>
+                      <td style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>{nombreMes(m.mes)}</td>
+                      <td>{monto(m.facturado, moneda)}</td><td>{monto(m.nc_firme + m.nc_duda, moneda)}</td><td>{monto(m.pagado, moneda)}</td>
+                      <td>{monto(m.devoluciones, moneda)}</td><td>{monto(m.saldo_mes, moneda)}</td><td>{monto(m.neto, moneda)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p style={{ ...GRIS, margin: '0.3rem 0 0' }}>
+                Saldo del mes = pagado − facturado − devoluciones. Acumulado = desde el corte, con las notas de crédito. Positivo: el proveedor nos debe.
+              </p>
+            </div>
+          )}
+
+          <div className="vt-sl">Movimientos</div>
+          {ec.movimientos.length === 0 ? <p style={GRIS}>Sin movimientos.</p> : (
+            <div style={{ overflowX: 'auto' }}>
+              <table data-bloque="movimientos" style={{ width: '100%', fontSize: '0.78rem', borderCollapse: 'collapse' }}>
+                <thead><tr><th style={{ textAlign: 'left' }}>Fecha</th><th style={{ textAlign: 'left' }}>Qué</th><th style={{ textAlign: 'right' }}>Monto</th><th /></tr></thead>
+                <tbody>{ec.movimientos.map(m => <MovimientoFila key={`${m.hecho}|${m.id}`} m={m} moneda={moneda} />)}</tbody>
+              </table>
+              <p style={{ ...GRIS, margin: '0.3rem 0 0' }}>
+                + sube lo que le debemos (facturas) · − lo baja (pagos y notas de crédito). Lo tachado no cuenta y dice por qué.
+              </p>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

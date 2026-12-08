@@ -76,9 +76,12 @@ export const AVISO_PAUSA_TEXTO =
 
 /** `cruce226`: lo nuevo de PANTALLA del cruce «exacta» (mig 226, PASE-226 §9 opción b): el aviso «exacta, con tu
  *  toque» y el bloque «Pedido repetido» con «Cruzar las dos». */
-export type Novedad = 'cruce226'
+/** `cobertura239`: el bloque «📷 Cobertura de fotos» arriba de «🔗 Cruce de compras» (mig 239, fotos sin confirmar
+ *  pieza 1): medidor solo owner y solo lectura. Apagado, no se muestra (y la base igual responde 42501 a otro rol). */
+export type Novedad = 'cruce226' | 'cobertura239'
 export const NOVEDADES: Readonly<Record<Novedad, string>> = Object.freeze({
   cruce226: 'Cruce: «exacta» y «Pedido repetido»',
+  cobertura239: 'Cobertura de fotos',
 })
 const claveNovedad = (n: Novedad, usuario: string, local: string) => `inv.novedad.${n}:${usuario}:${local}`
 

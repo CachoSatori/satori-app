@@ -28,9 +28,11 @@
 //      verificador del #339). Con ventas, la misma cifra.
 //
 // Reloj fijo DE NOCHE en CR (23:30 del 18-nov = 05:30 UTC del 19): hoy = 18-nov, ayer = 17-nov.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { screen, cleanup, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { LineaNdfRow, TicketVentaRow } from '../../../shared/api/posNdf'
 import type { HistMap } from '../../../shared/types/ventas'
@@ -95,14 +97,44 @@ const ANTES = JSON.parse(readFileSync('src/modules/ventas/__paridad__/antes-tiem
   dow: string[][]
 }
 
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date('2026-11-19T05:30:00Z'))
-})
-afterEach(() => { cleanup(); vi.useRealTimers() })
+// El reloj fijo, liviano: solo «ahora» (`new Date()` sin argumentos y `Date.now()`) cambia; el resto es el `Date` real
+// heredado. `vi.useFakeTimers` / `vi.setSystemTime` envuelven CADA `new Date(x)` y `Date.parse` (la lectura hace decenas de
+// miles por render) y llevaban esta prueba a pasar los 5 s en contenedores de 2 CPU, sin verificar nada más.
+const AHORA = Date.parse('2026-11-19T05:30:00Z')
+const DateReal = Date
+class DateFijo extends DateReal {
+  constructor(...a: unknown[]) {
+    if (a.length === 0) super(AHORA)
+    else super(...(a as [string | number | Date]))
+  }
+  static now() { return AHORA }
+}
+beforeEach(() => { vi.stubGlobal('Date', DateFijo) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+// «Tiempos» pintada con la misma URL se pinta UNA vez y la leen las pruebas que la piden seguidas (ninguna toca la
+// pantalla: solo leen el DOM). Cada render recalcula toda la lectura (≈1 s de CPU): pintarla 10 veces era la mayor parte
+// del tiempo. Se monta fuera de Testing Library (su limpieza automática la desmontaría después de cada prueba); con otra
+// URL se desmonta la anterior, así nunca hay dos pantallas en el documento.
+let montada: { q: string; root: Root; div: HTMLElement } | null = null
+const desmontar = () => {
+  if (!montada) return
+  const { root, div } = montada
+  act(() => root.unmount())
+  div.remove()
+  montada = null
+}
+afterAll(desmontar)
 const abrirTiempos = async (q: string) => {
-  render(<MemoryRouter initialEntries={[`/ventas?tab=tiempos&${q}`]}><VentasTiempos hist={HIST} /></MemoryRouter>)
+  if (montada?.q !== q) {
+    desmontar()
+    const div = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(div)
+    await act(async () => {
+      root.render(<MemoryRouter initialEntries={[`/ventas?tab=tiempos&${q}`]}><VentasTiempos hist={HIST} /></MemoryRouter>)
+    })
+    montada = { q, root, div }
+  }
   await screen.findByRole('table', { name: 'Día de semana' })
 }
 const abrirMeses = async () => {

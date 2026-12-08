@@ -61,7 +61,10 @@ export type MotivoLote = 'solo_uno' | 'factor' | 'descripcion' | 'empaque' | 'al
  * 88B3» → «Filtro», «Pila CR2032» → «Pila»): puede ser otro producto. El porqué, o null si no aplica.
  */
 export function aConfirmarPorCodigo(p: Propuesta): string | null {
-  return p.tipo === 'producto' && p.origen === 'nombre' && p.codigoQuitado ? `se quitó un código del nombre («${p.codigoQuitado}»): ¿es el mismo producto?` : null
+  if (p.tipo === 'producto' && p.origen === 'nombre' && p.codigoQuitado) return `se quitó un código del nombre («${p.codigoQuitado}»): ¿es el mismo producto?`
+  // menores del #482: el detalle era solo un código («88B3»): el nombre propuesto es ese código; hay que ponerle nombre
+  if (p.tipo === 'nuevo' && p.origen === 'nuevo' && p.soloCodigo) return `el detalle es solo un código («${p.soloCodigo}»): ¿cómo se llama el producto?`
+  return null
 }
 /**
  * Por qué una propuesta COMPLETA no entra en el lote (el primero que aplica), o null si entra. Lo de antes de la pieza 2

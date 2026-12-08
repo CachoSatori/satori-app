@@ -209,7 +209,8 @@ export type Propuesta =
   /** codigoQuitado (ronda 2 del #482): el artículo coincide solo por el nombre limpio y se quitó este código de modelo */
   | { tipo: 'producto'; producto_id: string; factor: number | null; origen: Origen; leidoDelNombre?: boolean; soloUnoPorUno?: boolean; leido?: LeidoDescripcion; alternativa?: string; presentacion?: string; codigoQuitado?: string }
   /** alternativa: el único producto del mismo CABYS cuyo nombre NO se parece; no es la propuesta, se ofrece «¿o es X?» */
-  | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion; alternativa?: string }
+  /** soloCodigo (menores del #482): el detalle era solo un código de modelo y el nombre propuesto quedó ese código */
+  | { tipo: 'nuevo'; nuevo: NuevoProducto; factor: number | null; origen: Origen; leidoDelNombre?: boolean; leido?: LeidoDescripcion; alternativa?: string; soloCodigo?: string }
   /** 211: motivo = el porqué del clasificador («por CABYS (servicio)», …) · soloUnoPorUno = división 63 (D5) */
   | { tipo: 'cuenta'; cuenta: string; origen: Origen; motivo?: string; soloUnoPorUno?: boolean }
   | { tipo: 'nada' }
@@ -437,7 +438,7 @@ export function nombreNuevo(detalle: string | null, codigo: string | null = null
  * `nombreNuevo` y los códigos de MODELO que sacó (ronda 2 del #482): los de «REF/COD/SKU …» y los alfanuméricos sueltos
  * («88B3», «CR2032», «B12»). No cuentan el código del proveedor (corchetes o `codigo_comercial`), el empaque ni el tamaño.
  */
-export function nombreYCodigos(detalle: string | null, codigo: string | null = null): { nombre: string; codigos: string[] } {
+export function nombreYCodigos(detalle: string | null, codigo: string | null = null): { nombre: string; codigos: string[]; soloCodigo?: boolean } {
   const codigos: string[] = []
   let t = sinCodigo(detalle, codigo) ?? ''
   const c = recortar(codigo)
@@ -445,18 +446,36 @@ export function nombreYCodigos(detalle: string | null, codigo: string | null = n
   t = t.replace(PREFIJO_CODIGO, m => { codigos.push(m.trim()); return ' ' }).replace(/×/g, 'x')
   const tamano = tamanoCanonico(t)
   for (const re of SACAR_DEL_NOMBRE) t = t.replace(re, ' ')
-  const ws = t.split(/\s+/).filter(w => {
-    if (w === '' || !/[\p{L}\d%"″]/u.test(w)) return false
-    if (ES_CODIGO.test(w)) { codigos.push(w); return false }
-    return true
+  const quitados: string[] = []
+  const ws = t.split(/\s+/).flatMap((w): string[] => {
+    if (w === '' || !/[\p{L}\d%"″]/u.test(w)) return []
+    if (!ES_CODIGO.test(w)) return [w]
+    quitados.push(w)
+    // menores del #482: el código pegado con guion o barra («Filtro-88B3», «Pila/CR2032»): se saca solo el pedazo que es
+    // código y queda el resto («Filtro»); si ningún pedazo es código por sí solo («ZQ-77»), se va la palabra entera
+    const piezas = w.split(/[-/]+/).filter(x => x !== '')
+    const cods = piezas.filter(x => ES_CODIGO.test(x))
+    const quedan = piezas.filter(x => !ES_CODIGO.test(x) && /\p{L}/u.test(x))
+    if (piezas.length > 1 && cods.length && quedan.length) { codigos.push(...cods); return [quedan.join('-')] }
+    codigos.push(w)
+    return []
   })
   // conectores que quedaron colgando al sacar el tamaño («Pack 350 ml y 473 ml» → «Pack», no «Pack y»)
   while (ws.length > 1 && COLGANTES.has(ws[ws.length - 1].toLowerCase())) ws.pop()
   while (ws.length > 1 && COLGANTES.has(ws[0].toLowerCase())) ws.shift()
   const resto = ws.join(' ')
   const que = limpiarNombre(resto).slice(0, tamano ? 120 - tamano.length - 1 : 120).trim()
-  const s = [que, tamano].filter(Boolean).join(' ')
-  return { nombre: s ? s[0].toUpperCase() + s.slice(1) : '', codigos }
+  // menores del #482: nunca un nombre vacío por sacar códigos («88B3», «ZQ-77»): queda el código como nombre y la línea
+  // va «a confirmar» (`soloCodigo` → `aConfirmarPorCodigo`), fuera del lote
+  const soloCodigo = !que && quitados.length > 0
+  // validación del dueño (8-dic): el código queda tal cual vino en el detalle («ZQ-77», no «Zq-77»): sin `limpiarNombre`
+  // (pasa a minúsculas) ni la mayúscula inicial; solo se sacan los símbolos de relleno y se respeta el tope
+  const base = soloCodigo
+    ? quitados.join(' ').replace(/[*_#|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, tamano ? 120 - tamano.length - 1 : 120).trim()
+    : que
+  const s = [base, tamano].filter(Boolean).join(' ')
+  const nombre = !s ? '' : soloCodigo ? s : s[0].toUpperCase() + s.slice(1)
+  return { nombre, codigos, ...(soloCodigo ? { soloCodigo } : {}) }
 }
 
 /**
@@ -562,7 +581,8 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
   }
   const sobre = propios.filter(p => coincideNombre(l.detalle, p.nombre))
   if (sobre.length === 1) return conAlt(aProducto(l, sobre[0], 'nombre', ctx))
-  // 6 · producto nuevo ya llenado
+  // 6 · producto nuevo ya llenado (menores del #482: si el nombre quedó solo un código, va marcado y fuera del lote)
+  const marcaCodigo = nn.soloCodigo ? { soloCodigo: nn.codigos.join(' ') } : {}
   const nuevo = nuevoDesdeLinea(l, ctx)
   // «Arroz 50lb» por Unid: el producto nuevo va en g (o litro), no en ud; con multipack («1X24») sigue en ud
   let onzaDudosa = false
@@ -574,7 +594,7 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
       if (c.onzas !== undefined && esBebida(l.cabys, nuevo.categoria)) {
         nuevo.unidad = 'litro'
         const factor = litrosDeOnzas(c.onzas)
-        return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', leidoDelNombre: true,
+        return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', leidoDelNombre: true, ...marcaCodigo,
           leido: { texto: textoLeido(c, factor, 'litro'), confianza: 'media', porque: ONZA_LIQUIDA } })
       }
       // en una botella que no es bebida la onza puede ser de peso o líquida: sigue en g, pero no entra en el lote
@@ -584,7 +604,7 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
   const fp = nuevo.unidad ? factorPara(l, nuevo.unidad) : { factor: null, leidoDelNombre: false, leido: undefined }
   const { factor, leidoDelNombre } = fp
   const leido = onzaDudosa && fp.leido?.confianza === 'alta' ? { ...fp.leido, confianza: 'media' as const, porque: ONZA_DUDOSA } : fp.leido
-  return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}) })
+  return conAlt({ tipo: 'nuevo', nuevo, factor, origen: 'nuevo', ...(leidoDelNombre ? { leidoDelNombre } : {}), ...(leido ? { leido } : {}), ...marcaCodigo })
 }
 
 // ── Onza líquida en un artículo nuevo (hallazgo 401; decisión del dueño 7-dic: en compras, 29,5735 ml) ─────────────

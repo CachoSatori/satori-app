@@ -52,7 +52,7 @@ export type ResultadoReemplazo =
   /** Nuevo en la base y viejo borrado. `nuevo` es null si el alta rebotó por duplicado (ya estaba): recargar. */
   | { estado: 'listo'; nuevo: CashMovement | null }
   /** El alta falló: no se tocó nada. El viejo sigue y cuenta. Reintentar con el MISMO id. */
-  | { estado: 'sin_cambios'; error: string; sinViejo?: boolean; idOcupado?: boolean }
+  | { estado: 'sin_cambios'; error: string; sinViejo?: boolean; idOcupado?: boolean; saldoFavor?: boolean }
   /** El nuevo existe (en la base o en la cola) y el viejo todavía no se borró. `error` null = en cola sin señal. */
   | { estado: 'falta_borrar'; nuevo: CashMovement | null; reemplazo: ReemplazoPendiente; error: string | null }
   /**
@@ -102,6 +102,13 @@ const esSinViejo = (e: unknown): boolean => !!e && typeof e === 'object' && (e a
 export const esIdDeOtroLocal = (e: unknown): boolean =>
   !!e && typeof e === 'object' && (e as { code?: unknown }).code === '42501' && /id ya lo usa un movimiento de otro local/i.test(mensaje(e))
 
+/**
+ * Mig 238 · hallazgo 379: el pago viejo originó un saldo a favor del proveedor que sigue vivo (SA379). La base no deja
+ * borrarlo ni cambiarlo hasta que el dueño anule ese saldo: reintentar no sirve. El mensaje de la base se muestra TAL CUAL.
+ */
+export const esSaldoFavorVivo = (e: unknown): boolean =>
+  !!e && typeof e === 'object' && (e as { code?: unknown }).code === 'SA379'
+
 export async function reemplazarPago(viejoId: string, nuevoId: string, deps: DepsReemplazo): Promise<ResultadoReemplazo> {
   let nuevo: CashMovement | null
   const reemplazo = (): ReemplazoPendiente => ({ viejo: viejoId, nuevo: nuevoId, at: (deps.ahora ?? Date.now)() })
@@ -112,7 +119,8 @@ export async function reemplazarPago(viejoId: string, nuevoId: string, deps: Dep
       return { estado: 'listo', nuevo: r.repetido ? null : (r.nuevo ?? null) }
     } catch (e) {
       if (!caeAlCaminoViejo(e)) {
-        return { estado: 'sin_cambios', error: mensaje(e), ...(esSinViejo(e) ? { sinViejo: true } : {}), ...(esIdDeOtroLocal(e) ? { idOcupado: true } : {}) }
+        return { estado: 'sin_cambios', error: mensaje(e), ...(esSinViejo(e) ? { sinViejo: true } : {}), ...(esIdDeOtroLocal(e) ? { idOcupado: true } : {}),
+                 ...(esSaldoFavorVivo(e) ? { saldoFavor: true } : {}) }
       }
       // sigue abajo, por el camino de siempre, con el MISMO id
     }

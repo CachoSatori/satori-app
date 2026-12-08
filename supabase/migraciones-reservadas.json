@@ -872,6 +872,12 @@
       "bloque": "operacion2",
       "rama": "claude/g027-reemplazo-credito",
       "destino": "G-027 (decisión del dueño, 7-dic): hallazgos 377 y 379. reemplazar_pago_caja pasa TODAS las fotos (documents) del pago viejo al nuevo antes de la cascada; delete_movement_cascade no borra (ni deja cambiar) un pago que originó un saldo a favor por sobrepago (SA379) y su fase 8 nunca borra una foto enlazada a otro pago vivo; salida solo owner anular_saldo_favor_de_pago (sin aplicaciones activas, con nota) con rastro en la tabla nueva supplier_credit_anulaciones (solo inserción). Guarda md5 sobre los cuerpos de la 206. PR en borrador, SIN FIRMA."
+    },
+    "240": {
+      "nombre": "club_socio_visitas",
+      "bloque": "operacion2",
+      "rama": "claude/club-ficha-visitas",
+      "destino": "Club (decisión del dueño, 8-dic): sección «Visitas» en la ficha del socio. Función nueva club_socio_visitas(miembro, límite, antes) SECURITY DEFINER, STABLE, search_path fijo, solo lectura y sin rastro: owner y manager (manager: ficha y visitas de sus locales, club_ve_ficha); fecha, local y facturas cruzadas (club_cruce_facturas, como el Ranking); sin montos ni contacto; la más nueva arriba, paginada. Ninguna tabla, política ni función existente. 239 reservada por el PR del medidor de fotos: por eso 240. PR en borrador, SIN FIRMA."
     }
   }
 }

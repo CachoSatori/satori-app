@@ -11,8 +11,14 @@ const MIGRACIONES = join(__dirname, 'migrations')
 const FIXTURE = join(__dirname, 'fixtures', 'i5', 'escribe_cash_movements.sql')
 const DESDE = 225
 
-/** Excepciones para migraciones ≥ 225. Vacía a propósito: toda entrada necesita firma del dueño. */
-const LISTA_BLANCA: Record<string, string> = {}
+/** Excepciones para migraciones ≥ 225. Toda entrada necesita firma del dueño (fecha y PR en el motivo). */
+const LISTA_BLANCA: Record<string, string> = {
+  '238_caja_pago_foto_y_saldo_favor.sql':
+    'Firma del dueño 8-dic-2026 (PR #486): solo redefine reemplazar_pago_caja y delete_movement_cascade de la 206 ' +
+    'con las mismas dos escrituras a cash_movements, sin escrituras nuevas; delete_supplier_credit no escribe cash_movements.',
+}
+/** Lo que está firmado hoy. Sumar una excepción exige tocar esta lista también (y la firma en el PR). */
+const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql']
 
 /**
  * Migraciones anteriores a la 225 que ya escriben en cash_movements (inventario al 5-dic-2026).
@@ -52,8 +58,17 @@ describe('I5 · el flujo de compras y stock no escribe cash_movements', () => {
     expect(infractoras).toEqual([])
   })
 
-  it('la lista blanca está vacía (toda excepción pide firma del dueño)', () => {
-    expect(Object.keys(LISTA_BLANCA)).toEqual([])
+  it('la lista blanca solo tiene las excepciones firmadas por el dueño', () => {
+    expect(Object.keys(LISTA_BLANCA).sort()).toEqual([...FIRMADAS].sort())
+    for (const [archivo, motivo] of Object.entries(LISTA_BLANCA)) expect(motivo, archivo).toMatch(/Firma del dueño .*\(PR #\d+\)/)
+  })
+
+  it('la excepción cubre solo lo firmado: cada migración de la lista blanca existe y escribe cash_movements', () => {
+    for (const archivo of Object.keys(LISTA_BLANCA)) {
+      const m = migs.find(x => x.archivo === archivo)
+      expect(m, archivo).toBeDefined()
+      expect(escribeCashMovements(m!.texto), archivo).toBe(true)
+    }
   })
 
   it('el inventario de legadas (< 225) es exacto', () => {

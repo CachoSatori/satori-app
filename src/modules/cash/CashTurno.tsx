@@ -628,6 +628,14 @@ export default function CashTurno({
       onError(MSG_ID_DE_OTRO_LOCAL)
       return
     }
+    if (r.estado === 'sin_cambios' && r.saldoFavor) {
+      // (mig 238 · hallazgo 379) Este pago originó un saldo a favor vivo: la base no lo deja cambiar hasta que el dueño anule
+      // ese saldo. Nada cambió (el viejo sigue). Reintentar no sirve: el mensaje de la base va TAL CUAL y se cierra el modal.
+      altaCambioRef.current = null
+      onError(r.error)
+      setPagoModal(false)
+      return
+    }
     if (r.estado === 'sin_cambios') {
       // Nada cambió: el pago anterior sigue guardado y contando. El modal queda abierto con lo tecleado.
       onError(`No se pudo guardar el cambio (${r.error}). El pago anterior sigue igual. Reintentá con «Guardar cambios».`)

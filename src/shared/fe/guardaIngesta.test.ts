@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProductoCat } from './costos'
 import { aConfirmarPorCodigo, guardaDeLinea, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda } from './guardaIngesta'
-import { aConfirmarPorEmpaque, nombreNuevo, propuestaCompleta, sugerirLinea, type Contexto, type LineaFe, type Origen, type Propuesta } from './sugerencias'
+import { aConfirmarPorEmpaque, nombreNuevo, nombreYCodigos, propuestaCompleta, sugerirLinea, type Contexto, type LineaFe, type Origen, type Propuesta } from './sugerencias'
 
 const prod = (id: string, nombre: string, unidad: string, extra: object = {}) =>
   ({ id, location_id: 'L', nombre, unidad, area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos', ...extra }) as ProductoCat
@@ -185,10 +185,16 @@ describe('ronda 2 #482 · código de modelo quitado del nombre: fuera del lote',
     expect(nombreNuevo('Refresco-2L')).not.toBe('')    // sin código: igual que antes
     for (const d of ['88B3', 'ZQ-77', 'CR2032-88B3']) expect(nombreNuevo(d), d).not.toBe('')
   })
+  it('validación del dueño 8-dic · detalle que es SOLO un código: el nombre respeta mayúsculas, guiones y barras', () => {
+    for (const d of ['ZQ-77', '88B3', 'CR2032/88B3', 'zq77b']) expect(nombreNuevo(d), d).toBe(d)
+    expect(nombreYCodigos('ZQ-77')).toMatchObject({ nombre: 'ZQ-77', soloCodigo: true })
+    // texto + código: igual que antes (el texto se limpia; el código se saca)
+    expect(nombreNuevo('Filtro-88B3')).toBe('Filtro')
+  })
   it('menores del #482 · detalle que es SOLO un código: nombre = el código, «a confirmar» con el aviso (no al lote)', () => {
     const l = { ...L('ZQ-77'), impuesto_tarifa: 1 }
     const { p, m } = motivo(l)
-    expect(p).toMatchObject({ tipo: 'nuevo', origen: 'nuevo', soloCodigo: 'ZQ-77', nuevo: { nombre: 'Zq-77' } })
+    expect(p).toMatchObject({ tipo: 'nuevo', origen: 'nuevo', soloCodigo: 'ZQ-77', nuevo: { nombre: 'ZQ-77' } })
     expect(propuestaCompleta(p)).toBe(true)
     expect(m).toBe('codigo')
     expect(aConfirmarPorCodigo(p)).toBe('el detalle es solo un código («ZQ-77»): ¿cómo se llama el producto?')

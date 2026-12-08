@@ -468,9 +468,14 @@ export function nombreYCodigos(detalle: string | null, codigo: string | null = n
   // menores del #482: nunca un nombre vacío por sacar códigos («88B3», «ZQ-77»): queda el código como nombre y la línea
   // va «a confirmar» (`soloCodigo` → `aConfirmarPorCodigo`), fuera del lote
   const soloCodigo = !que && quitados.length > 0
-  const base = soloCodigo ? limpiarNombre(quitados.join(' ')).slice(0, tamano ? 120 - tamano.length - 1 : 120).trim() : que
+  // validación del dueño (8-dic): el código queda tal cual vino en el detalle («ZQ-77», no «Zq-77»): sin `limpiarNombre`
+  // (pasa a minúsculas) ni la mayúscula inicial; solo se sacan los símbolos de relleno y se respeta el tope
+  const base = soloCodigo
+    ? quitados.join(' ').replace(/[*_#|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, tamano ? 120 - tamano.length - 1 : 120).trim()
+    : que
   const s = [base, tamano].filter(Boolean).join(' ')
-  return { nombre: s ? s[0].toUpperCase() + s.slice(1) : '', codigos, ...(soloCodigo ? { soloCodigo } : {}) }
+  const nombre = !s ? '' : soloCodigo ? s : s[0].toUpperCase() + s.slice(1)
+  return { nombre, codigos, ...(soloCodigo ? { soloCodigo } : {}) }
 }
 
 /**

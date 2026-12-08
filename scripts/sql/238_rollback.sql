@@ -1,24 +1,30 @@
 -- 238 · vuelta atrás: deja reemplazar_pago_caja y delete_movement_cascade EXACTAMENTE como la 206 (mismos cuerpos,
--- byte a byte, que supabase/migrations/206_caja_reemplazo_freno_clave.sql; mismos atributos, grants y comentario), saca
+-- byte a byte, que supabase/migrations/206_caja_reemplazo_freno_clave.sql; mismos atributos, grants y comentario),
+-- delete_supplier_credit EXACTAMENTE como la 069 (cuerpo byte a byte de supabase/migrations/069_get_my_role_is_active.sql,
+-- md5 crudo de prosrc = el de prod y staging al 7-dic; sin comentario, como antes), saca
 -- anular_saldo_favor_de_pago y, si está VACÍA, la tabla supplier_credit_anulaciones (con filas se CONSERVA con su
 -- trigger de inmutabilidad: es el rastro de quién anuló qué; borrarla es una decisión aparte del dueño). No toca datos.
 -- Se corre en UNA transacción. Si la 238 ya está en el ledger de prod, su .sql NO se borra de main (regla 10): esta vuelta
 -- atrás se aplica como migración nueva con este mismo cuerpo (con su número del bloque operacion2).
 -- OJO: con la 206 vuelve el hallazgo 377 (la foto queda huérfana al editar) y el 379 (se puede borrar el origen de un
--- saldo a favor vivo).
+-- saldo a favor vivo) y el 380 (un manager borra ese saldo sin rastro con delete_supplier_credit).
 -- GUARDA: solo corre si los cuerpos en la base son los de la 238; si no, se para sin tocar nada.
 do $vuelta238$
 declare
   v_r text;
   v_d text;
+  v_s text;
 begin
   select md5(regexp_replace(prosrc, '\s', '', 'g')) into v_r
     from pg_proc where oid = to_regprocedure('public.reemplazar_pago_caja(uuid,jsonb,text,text)');
   select md5(regexp_replace(prosrc, '\s', '', 'g')) into v_d
     from pg_proc where oid = to_regprocedure('public.delete_movement_cascade(uuid,text,text,text)');
-  if v_r is distinct from '94a2133de8c3fb79fd2ef7e6a5dc077b' or v_d is distinct from '4a5d9a924962c09a75d71fbed117aea7' then
-    raise exception '238_rollback: los cuerpos en la base no son los de la 238 (% / %): se para sin tocar nada',
-      coalesce(left(v_r, 8), 'no está'), coalesce(left(v_d, 8), 'no está');
+  select md5(regexp_replace(prosrc, '\s', '', 'g')) into v_s
+    from pg_proc where oid = to_regprocedure('public.delete_supplier_credit(uuid,text)');
+  if v_r is distinct from '94a2133de8c3fb79fd2ef7e6a5dc077b' or v_d is distinct from '4a5d9a924962c09a75d71fbed117aea7'
+     or v_s is distinct from '8f951a445f131284cff7a56c6fd13d36' then
+    raise exception '238_rollback: los cuerpos en la base no son los de la 238 (% / % / %): se para sin tocar nada',
+      coalesce(left(v_r, 8), 'no está'), coalesce(left(v_d, 8), 'no está'), coalesce(left(v_s, 8), 'no está');
   end if;
 end
 $vuelta238$;
@@ -330,3 +336,27 @@ end $$;
 
 revoke all on function public.delete_movement_cascade(uuid, text, text, text) from public, anon;
 grant  execute on function public.delete_movement_cascade(uuid, text, text, text) to authenticated;
+
+-- ── 3. delete_supplier_credit (= 069, tal cual; el CREATE OR REPLACE conserva los grants de la 053) ──────────────
+CREATE OR REPLACE FUNCTION public.delete_supplier_credit(p_credit_id uuid, p_note text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare v_activas int;
+begin
+  if get_my_role() is null or get_my_role() not in ('owner','manager') then
+    raise exception 'No autorizado para borrar créditos';
+  end if;
+  if coalesce(btrim(p_note), '') = '' then
+    raise exception 'La nota de motivo es obligatoria';
+  end if;
+  -- Política firmada: NO se borra un crédito con aplicaciones activas (no-reversed). Reabrir facturas = fase posterior.
+  select count(*) into v_activas from public.credit_applications
+   where credit_id = p_credit_id and not reversed;
+  if v_activas > 0 then
+    raise exception 'El crédito tiene % aplicación(es) activa(s); no se puede borrar', v_activas;
+  end if;
+  delete from public.supplier_credits where id = p_credit_id;  -- arrastra aplicaciones reversadas (ON DELETE CASCADE)
+end $function$;

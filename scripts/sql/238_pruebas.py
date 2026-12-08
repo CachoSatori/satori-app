@@ -2,7 +2,8 @@
 """
 Arma y corre scripts/sql/238_pruebas.sql (mig 238, G-027: la foto pasa al pago nuevo al editar un pago, hallazgo 377;
 no se borra ni se cambia un pago que originó un saldo a favor vivo y la salida del dueño anular_saldo_favor_de_pago,
-hallazgo 379). Todo termina en ROLLBACK.
+hallazgo 379; delete_supplier_credit no borra un saldo por sobrepago con origen vivo, hallazgo 380). Todo termina en
+ROLLBACK.
 
   python3 scripts/sql/238_pruebas.py --armar [--local] [--mutar X]                 # imprime la batería armada
   python3 scripts/sql/238_pruebas.py --psql "<conexión>" [--local] [--mutar todas | X]   # corre con psql y dice si muerde
@@ -31,31 +32,41 @@ MIG = RAIZ / 'supabase/migrations/238_caja_pago_foto_y_saldo_favor.sql'
 M200 = RAIZ / 'supabase/migrations/200_caja_reemplazo_pago_atomico.sql'
 M202 = RAIZ / 'supabase/migrations/202_caja_reemplazo_pago_endurecer.sql'
 M206 = RAIZ / 'supabase/migrations/206_caja_reemplazo_freno_clave.sql'
+M069 = RAIZ / 'supabase/migrations/069_get_my_role_is_active.sql'
 ROLLBACK = RAIZ / 'scripts/sql/238_rollback.sql'
 BATERIA = RAIZ / 'scripts/sql/238_pruebas.sql'
 PRELUDIO200 = RAIZ / 'scripts/sql/200_preludio_local.sql'
 
 H206 = {'reemplazar': '8545' '6458e90e0f14c1fe3025a5ea8d1b',   # partida: 8 dígitos seguidos parecen un teléfono
         'cascada': 'bf0b1edac1b16784df9a30ccb752384d'}
-H238 = {'reemplazar': '94a2133de8c3fb79fd2ef7e6a5dc077b', 'cascada': '4a5d9a924962c09a75d71fbed117aea7'}
+H238 = {'reemplazar': '94a2133de8c3fb79fd2ef7e6a5dc077b', 'cascada': '4a5d9a924962c09a75d71fbed117aea7',
+        'credito': '8f951a445f131284cff7a56c6fd13d36'}
+# delete_supplier_credit vivo (069; prod y staging al 7-dic): md5 sin espacios (guarda) y md5 crudo de prosrc (byte a byte).
+H069 = {'credito': 'b779d12b668250c12a1ea2ff3cd808a7', 'crudo': '768fcc1b9f7f0501b7df8d55788c8f00'}
 
 REENLACE = "  update public.documents set linked_movement_id = v_ya.id where linked_movement_id = p_viejo;\n"
 GUARDA_F8 = ("       -- 238 · hallazgo 377: nunca se borra una foto enlazada a otro pago vivo (la que el reemplazo pasó al nuevo)\n"
              "       and not exists (select 1 from public.documents d2 where d2.id = v_doc and d2.linked_movement_id is not null) then")
 FRENO_SALDO_INI = "  if v_sf_n > 0 then\n    if v_sf_apps > 0 then"
+FRENO_380 = ("  if exists (select 1 from public.supplier_credits sc\n"
+             "              where sc.id = p_credit_id and sc.origin = 'sobrepago'\n"
+             "                and exists (select 1 from public.cash_movements m where m.id = sc.source_movement_id)) then")
+# La sección 5 entera de la 238 (delete_supplier_credit): sin ella queda la de la 069 (mutación «credito_viejo»).
+SECCION5_INI = '-- ── 5. delete_supplier_credit (069 + '
 
 # nombre → ([(archivo 'mig' | 'rb', texto, reemplazo)], casos que tienen que caer)
-MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
+# (texto None = la sección entera de delete_supplier_credit de ese archivo)
+MUTACIONES: dict[str, tuple[list[tuple[str, str | None, str]], set[str]]] = {
     # ── sin la 238: las funciones viejas (206) ──
-    'viejas': ([], {'10a', '10b', '11a', '11b', '20', '21', '22', '25'}),
+    'viejas': ([], {'10a', '10b', '11a', '11b', '20', '21', '22', '25', 'X1', 'X2', 'X4', 'X5', 'X6', 'X7'}),
     # ── 377 ──
     'sin_reenlace': ([('mig', REENLACE, '')], {'10a', '10b', '11a', '11b'}),
     'reenlace_solo_uno': ([('mig', REENLACE, "  update public.documents set linked_movement_id = v_ya.id\n"
                                              "   where id = (select min(id::text)::uuid from public.documents where linked_movement_id = p_viejo);\n")],
                           {'10b'}),
-    'fase8_sin_guarda': ([('mig', GUARDA_F8, "       then")], {'11a', '11b'}),
+    'fase8_sin_guarda': ([('mig', GUARDA_F8, "       then")], {'11a', '11b', 'X4'}),
     # ── 379 ──
-    'sin_freno_saldo': ([('mig', FRENO_SALDO_INI, "  if false then\n    if v_sf_apps > 0 then")], {'20', '21', '21b', '22'}),
+    'sin_freno_saldo': ([('mig', FRENO_SALDO_INI, "  if false then\n    if v_sf_apps > 0 then")], {'20', '21', '21b', '22', 'X1', 'X5'}),
     'freno_saldo_cuenta_nc': ([('mig', "   where sc.source_movement_id = p_movement_id and sc.origin = 'sobrepago';",
                                 "   where sc.source_movement_id = p_movement_id;")], {'12d'}),
     'freno_sin_aplicadas': ([('mig', "    if v_sf_apps > 0 then\n      raise exception 'Este pago generó un saldo a favor del proveedor que ya se usó",
@@ -69,6 +80,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
     'salida_con_aplicadas': ([('mig', "  if v_act > 0 then\n    raise exception 'Este saldo a favor ya se usó",
                                "  if false then\n    raise exception 'Este saldo a favor ya se usó")], {'22a'}),
     'salida_sin_nota': ([('mig', "  if v_nota = '' or length(v_nota) > 500 then", "  if length(v_nota) > 500 then")], {'24'}),
+    'salida_nota_sin_tope': ([('mig', "  if v_nota = '' or length(v_nota) > 500 then", "  if v_nota = '' then")], {'X6'}),
     'salida_sin_rastro': ([('mig', "  insert into public.supplier_credit_anulaciones (credit_id, supplier_id, source_movement_id, credit_snapshot, applications_snapshot,\n"
                                    "                                                  nota, anulado_por, anulado_rol)\n"
                                    "    values (v_c.id, v_c.supplier_id, v_c.source_movement_id, to_jsonb(v_c), v_apps, v_nota, v_uid, v_rol::text);\n", "")],
@@ -79,13 +91,27 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
                                  "  for each row execute function public._supplier_credit_anulaciones_inmutable();\n", "")], {'27', '27a'}),
     'rastro_lectura_abierta': ([('mig', "  using ((select public.get_my_role())::text in ('owner', 'manager', 'contador'));",
                                  "  using (true);")], {'28'}),
+    'rastro_insert_abierto': ([('mig', "grant select on table public.supplier_credit_anulaciones to authenticated;",
+                                "grant select, insert, delete on table public.supplier_credit_anulaciones to authenticated;")], {'X7'}),
+    # ── 380: delete_supplier_credit ──
+    'credito_viejo': ([('mig', None, '')], {'X1'}),   # la sección 5 entera fuera: queda la delete_supplier_credit de la 069
+    'credito_sin_freno': ([('mig', FRENO_380, "  if false then")], {'X1'}),
+    'credito_frena_sin_origen': ([('mig', "                and exists (select 1 from public.cash_movements m where m.id = sc.source_movement_id)) then",
+                                   "                ) then")], {'X1c'}),
+    'credito_frena_nc': ([('mig', "              where sc.id = p_credit_id and sc.origin = 'sobrepago'\n",
+                           "              where sc.id = p_credit_id\n")], {'X1d'}),
+    'credito_otro_codigo': ([('mig', "      using errcode = 'SA380';", "      using errcode = 'P0001';")], {'X1'}),
+    'guarda_sin_069': ([('mig', "  if v_s <> 'b779d12b668250c12a1ea2ff3cd808a7' then", "  if false then")], {'01b'}),
+    'rollback_deja_credito': ([('rb', None, '')], {'95', '95a'}),   # la vuelta atrás sin su sección 3: queda la de la 238
     'anon_ejecuta': ([('mig', "revoke all on function public.anular_saldo_favor_de_pago(uuid, text) from public, anon;",
                        "grant execute on function public.anular_saldo_favor_de_pago(uuid, text) to anon;")], {'03'}),
     # ── guarda y vuelta atrás ──
     'guarda_sin_206': ([('mig', "  if v_r <> '8545' || '6458e90e0f14c1fe3025a5ea8d1b' or v_c <> 'ec56e5b77dad0552543a037e0ccf34c3' or v_d <> 'bf0b1edac1b16784df9a30ccb752384d' then",
                          "  if false then")], {'01'}),
-    'guarda_sin_ya_aplicada': ([('mig', f"  if v_r = '{H238['reemplazar']}' and v_d = '{H238['cascada']}' then", "  if false then")], {'02'}),
-    'rollback_sin_guarda': ([('rb', f"  if v_r is distinct from '{H238['reemplazar']}' or v_d is distinct from '{H238['cascada']}' then",
+    'guarda_sin_ya_aplicada': ([('mig', f"  if v_r = '{H238['reemplazar']}' and v_d = '{H238['cascada']}' and v_s = '{H238['credito']}' then",
+                                 "  if false then")], {'02'}),
+    'rollback_sin_guarda': ([('rb', f"  if v_r is distinct from '{H238['reemplazar']}' or v_d is distinct from '{H238['cascada']}'\n"
+                                    f"     or v_s is distinct from '{H238['credito']}' then",
                               "  if false then")], {'93'}),
     'rollback_cuerpo_distinto': ([('rb', "-- = NOTA_REEMPLAZO del aparato", "-- = la nota del aparato")], {'90'}),
     'rollback_cascada_distinta': ([('rb', "  -- ── FASE 1 · AUTORIZACIÓN (CAMBIO 1 vs 043)", "  -- ── FASE 1 · AUTORIZACIÓN")], {'90'}),
@@ -100,17 +126,39 @@ def huellas(texto: str) -> list[str]:
     return [hashlib.md5(re.sub(r'\s', '', b).encode()).hexdigest() for b in re.findall(r'\$\$(.*?)\$\$', texto, re.S)]
 
 
+def def_069(texto: str) -> str:
+    """La definición de delete_supplier_credit de la 069, del CREATE al $function$; final."""
+    i = texto.index('CREATE OR REPLACE FUNCTION public.delete_supplier_credit(')
+    return texto[i:texto.index('$function$;', i) + len('$function$;')]
+
+
+def seccion(archivo: str, texto: str) -> str:
+    """El bloque de delete_supplier_credit: sección 5 de la 238 o sección 3 de la vuelta atrás (hasta el final)."""
+    ini = SECCION5_INI if archivo == 'mig' else '-- ── 3. delete_supplier_credit (= 069'
+    if texto.count(ini) != 1:
+        sys.exit(f'no está (o está repetida) la sección de delete_supplier_credit en {archivo}')
+    return texto[texto.index(ini):]
+
+
 def verificar_huellas() -> None:
     if huellas(M206.read_text()) != [H206['reemplazar'], H206['cascada']]:
         sys.exit('la 206 del árbol no tiene las huellas de prod')
-    if huellas(MIG.read_text()) != [H238['reemplazar'], H238['cascada']]:
+    if huellas(MIG.read_text()) != [H238['reemplazar'], H238['cascada'], H238['credito']]:
         sys.exit(f'los cuerpos de la 238 cambiaron: huellas {huellas(MIG.read_text())}; actualizá la guarda, el rollback y H238')
     if huellas(ROLLBACK.read_text()) != [H206['reemplazar'], H206['cascada']]:
         sys.exit('238_rollback.sql no tiene los cuerpos EXACTOS de la 206')
+    d069 = def_069(M069.read_text())
+    cuerpo = re.search(r'\$function\$(.*?)\$function\$', d069, re.S).group(1)
+    if hashlib.md5(re.sub(r'\s', '', cuerpo).encode()).hexdigest() != H069['credito'] \
+       or hashlib.md5(cuerpo.encode()).hexdigest() != H069['crudo']:
+        sys.exit('la delete_supplier_credit de la 069 del árbol no tiene las huellas de prod')
     m, rb = MIG.read_text(), ROLLBACK.read_text()
-    for t, donde in ((REENLACE, m), (GUARDA_F8, m), (FRENO_SALDO_INI, m),
-                     (f"  if v_r = '{H238['reemplazar']}' and v_d = '{H238['cascada']}' then", m),
-                     (f"  if v_r is distinct from '{H238['reemplazar']}' or v_d is distinct from '{H238['cascada']}' then", rb)):
+    if rb.count(d069) != 1:
+        sys.exit('238_rollback.sql no trae la delete_supplier_credit de la 069 byte a byte')
+    for t, donde in ((REENLACE, m), (GUARDA_F8, m), (FRENO_SALDO_INI, m), (FRENO_380, m),
+                     (f"  if v_r = '{H238['reemplazar']}' and v_d = '{H238['cascada']}' and v_s = '{H238['credito']}' then", m),
+                     (f"  if v_s <> '{H069['credito']}' then", m),
+                     (f"     or v_s is distinct from '{H238['credito']}' then", rb)):
         if donde.count(t) != 1:
             sys.exit(f'guarda: no está (o está repetida) la línea {t.strip()[:60]}…')
 
@@ -120,6 +168,8 @@ def textos(mutar: str | None) -> tuple[str, str]:
     if mutar:
         for archivo, viejo, nuevo in MUTACIONES[mutar][0]:
             s = m if archivo == 'mig' else rb
+            if viejo is None:
+                viejo = seccion(archivo, s)
             if s.count(viejo) != 1:
                 sys.exit(f'mutación {mutar}: el ancla aparece {s.count(viejo)} veces en {archivo} (tiene que ser 1)')
             s = s.replace(viejo, nuevo)
@@ -173,7 +223,7 @@ def main(a: list[str]) -> int:
         return 0
     if '--huellas' in a:
         verificar_huellas()
-        print('206 =', H206, '\n238 =', H238, '\nrollback = 206: ok')
+        print('206 =', H206, '\n069 =', H069, '\n238 =', H238, '\nrollback = 206 + 069: ok')
         return 0
     mutar = a[a.index('--mutar') + 1] if '--mutar' in a else None
     if mutar and mutar != 'todas' and mutar not in MUTACIONES:

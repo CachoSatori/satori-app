@@ -1,5 +1,6 @@
 -- 238_pruebas · G-027: editar un pago no deja huérfana su foto (377) y no se borra ni se cambia el pago que originó un
--- saldo a favor vivo (379); salida del dueño anular_saldo_favor_de_pago (mig 238).
+-- saldo a favor vivo (379); salida del dueño anular_saldo_favor_de_pago; delete_supplier_credit no borra un saldo por
+-- sobrepago con origen vivo (380) (mig 238). Casos X1–X7: los del verificador independiente del PR #486.
 -- Transacción que termina en ROLLBACK: no deja nada. LOCAL FICTICIO ('prueba-238'), usuarios, proveedor, fotos, saldos a
 -- favor y montos inventados (correo sin dominio real, clave ficticia). Corre en STAGING (ref hwiatgic…) o en un Postgres
 -- local descartable (con --local). Nunca contra PROD.
@@ -40,6 +41,26 @@ begin
   perform pg_temp.ok('01 guarda: cuerpos que no son los de la 206 → se para', v_err like '238: los cuerpos en la base no son los de la 206%', v_err);
 end
 $c01$;
+
+-- ── 01b · la guarda frena si delete_supplier_credit no es el de la 069 (subtransacción que se deshace) ───────────────
+do $c01b$
+declare v_err text;
+begin
+  begin
+    execute $x$create or replace function public.delete_supplier_credit(p_credit_id uuid, p_note text) returns void
+      language plpgsql security definer set search_path = public as $c$ begin null; end $c$$x$;
+    begin
+      execute (select v from _t238 where k = 'm238');
+      v_err := 'corrió';
+    exception when others then v_err := sqlerrm;
+    end;
+    raise exception 'deshacer-01b';
+  exception when others then
+    if sqlerrm <> 'deshacer-01b' then v_err := 'inesperado: ' || sqlerrm; end if;
+  end;
+  perform pg_temp.ok('01b guarda: delete_supplier_credit que no es el de la 069 → se para', v_err like '238: delete_supplier_credit en la base no es el de la 069%', v_err);
+end
+$c01b$;
 
 -- ══════════════════════════════════════ la 238 ══════════════════════════════════════
 -- @@238@@
@@ -177,6 +198,27 @@ select pg_temp.u(k), c.prov, o, 5000, date '2026-12-01', 'prueba 238', 'REF-238'
                         ('3000000000c8', 'nota_credito', '1000000000a8'), ('3000000000c9', 'sobrepago', '1000000000a9')) x(k, o, m);
 insert into public.credit_applications (credit_id, applied_to_movement_id, amount_applied, applied_by, client_op_id)
 select pg_temp.u('3000000000c7'), pg_temp.u('1000000000f7'), 3000, owner_id, gen_random_uuid() from _c238;
+-- Casos X (verificador): pagos E1–E5. E1 origen de KE1 (con 1 aplicación REVERSADA, X2) · E2 con foto DE2 sin libro (X3)
+-- · E3 con libro que cita DE4, y DE4 enlazada al pago vivo E4 (X4) · E5 con 2 fotos y el saldo a favor vivo KE5 (X5).
+-- KD0 sobrepago sin origen (su pago ya no está, X1c) · KE6 nota de crédito con origen vivo A7 (X1d).
+insert into public.cash_movements (id, client_op_id, session_id, created_by, movement_type, amount_crc, amount_usd, currency,
+                                   description, supplier_id, supplier_name, method, caja_origen, subcategory, status, location_id, created_at)
+select v.id, v.id, c.ses, c.owner_id, 'egreso_mercaderia', 10000, 0, 'CRC', 'pago ficticio viejo', c.prov, 'Proveedor A',
+       'Efectivo', 'Caja Proveedores', 'Proveedor mercadería', 'aprobado', c.loc, '2026-12-01 10:00-06'
+  from _c238 c, lateral (select ('00000000-0000-4000-8238-1000000000e' || g)::uuid id from generate_series(1, 5) g) v;
+insert into public.documents (id, image_path, tipo, estado, linked_movement_id, created_by)
+select pg_temp.u(d), 'prueba-238/' || d || '.jpg', 'factura', 'procesado', pg_temp.u(m), pg_temp.u('owner')
+  from (values ('2000000000e2', '1000000000e2'), ('2000000000e4', '1000000000e4'),
+               ('2000000000e5', '1000000000e5'), ('2000000000e6', '1000000000e5')) x(d, m);
+insert into public.inventory_movements (ingredient_id, movement_type, qty_delta, unit, unit_cost, notes, cash_movement_id, document_id)
+select ing, 'purchase', 1, 'kg', 100, 'prueba 238', pg_temp.u('1000000000e3'), pg_temp.u('2000000000e4') from _c238;
+insert into public.supplier_credits (id, supplier_id, origin, amount_crc, fecha_origen, motivo, referencia, source_movement_id, created_by)
+select pg_temp.u(k), c.prov, o, 5000, date '2026-12-01', 'prueba 238', 'REF-238', case when m = '' then null else pg_temp.u(m) end, c.owner_id
+  from _c238 c, (values ('3000000000e1', 'sobrepago', '1000000000e1'), ('3000000000e5', 'sobrepago', '1000000000e5'),
+                        ('3000000000d0', 'sobrepago', ''), ('3000000000e6', 'nota_credito', '1000000000a7')) x(k, o, m);
+insert into public.credit_applications (credit_id, applied_to_movement_id, amount_applied, applied_by, client_op_id)
+select pg_temp.u('3000000000e1'), pg_temp.u('1000000000f7'), 1000, owner_id, gen_random_uuid() from _c238;
+update public.credit_applications set reversed = true where credit_id = pg_temp.u('3000000000e1');
 
 -- ── 02 · la guarda frena si ya está aplicada (re-correr la 238 no toca nada) ─────────────────────────────────────────
 do $c02$
@@ -195,6 +237,18 @@ begin
   perform pg_temp.ok('02 guarda: re-correr la 238 → «ya aplicada», sin tocar nada', v_err like '238: ya aplicada%', v_err);
 end
 $c02$;
+
+-- ── 04 · delete_supplier_credit sigue con los mismos atributos y grants (069 / 053) ─────────────────────────────────
+do $c04$
+declare v text;
+begin
+  select format('secdef=%s config=%s anon=%s auth=%s', p.prosecdef, p.proconfig,
+                has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'))
+    into v from pg_proc p where p.oid = to_regprocedure('public.delete_supplier_credit(uuid,text)');
+  perform pg_temp.ok('04 delete_supplier_credit: SECURITY DEFINER, search_path=public, anon no ejecuta, authenticated sí',
+    v = 'secdef=t config={search_path=public} anon=f auth=t', v);
+end
+$c04$;
 
 -- ── 03 · permisos de ejecución ───────────────────────────────────────────────────────────────────────────────────
 do $c03$
@@ -366,14 +420,83 @@ begin
 end
 $c27$;
 
+-- ── X1 · 380: delete_supplier_credit no borra un saldo por sobrepago con origen vivo (y lo demás, igual que la 069) ────
+do $cx1$
+declare r text;
+begin
+  r := pg_temp.llama('mgr', format('select public.delete_supplier_credit(%L::uuid, %L)', pg_temp.u('3000000000c9'), 'prueba 238'));
+  perform pg_temp.ok('X1 el manager borra el saldo por sobrepago de A9 (origen vivo) → se niega con SA380 y manda a la salida del dueño',
+    r like 'error:SA380 Este saldo a favor nació de un pago que sigue registrado%anular_saldo_favor_de_pago%'
+    and exists (select 1 from public.supplier_credits where id = pg_temp.u('3000000000c9')), r);
+  r := pg_temp.borrar('mgr', '1000000000a9');
+  perform pg_temp.ok('X1 … y después el borrado del pago A9 sigue frenado por SA379', r like 'error:SA379 %' and pg_temp.existe('1000000000a9'), r);
+  r := pg_temp.llama('owner', format('select public.delete_supplier_credit(%L::uuid, %L)', pg_temp.u('3000000000c9'), 'prueba 238'));
+  perform pg_temp.ok('X1a el dueño tampoco lo borra por acá (SA380: usa la salida con rastro)',
+    r like 'error:SA380 %' and exists (select 1 from public.supplier_credits where id = pg_temp.u('3000000000c9')), r);
+  r := pg_temp.llama('mgr', format('select public.delete_supplier_credit(%L::uuid, %L)', pg_temp.u('3000000000c7'), 'prueba 238'));
+  perform pg_temp.ok('X1b con aplicaciones activas: el mensaje de siempre (069), antes que el freno nuevo',
+    r like 'error:P0001 El crédito tiene 1 aplicación(es) activa(s); no se puede borrar%', r);
+  r := pg_temp.llama('mgr', format('select public.delete_supplier_credit(%L::uuid, %L)', pg_temp.u('3000000000d0'), 'prueba 238'));
+  perform pg_temp.ok('X1c sobrepago SIN origen vivo: el manager lo borra como hoy',
+    r = 'ok' and not exists (select 1 from public.supplier_credits where id = pg_temp.u('3000000000d0')), r);
+  r := pg_temp.llama('mgr', format('select public.delete_supplier_credit(%L::uuid, %L)', pg_temp.u('3000000000e6'), 'prueba 238'));
+  perform pg_temp.ok('X1d nota de crédito con origen vivo: el manager la borra como hoy',
+    r = 'ok' and not exists (select 1 from public.supplier_credits where id = pg_temp.u('3000000000e6')), r);
+  r := pg_temp.llama('mgr', format('select public.delete_supplier_credit(%L::uuid, %L)', pg_temp.u('3000000000c9'), '  '));
+  perform pg_temp.ok('X1e sin nota: el mensaje de siempre (antes que el freno nuevo)', r like 'error:P0001 La nota de motivo es obligatoria%', r);
+  r := pg_temp.llama('caj', format('select public.delete_supplier_credit(%L::uuid, %L)', pg_temp.u('3000000000c9'), 'prueba 238'));
+  perform pg_temp.ok('X1f el cajero sigue sin poder', r like 'error:P0001 No autorizado para borrar créditos%', r);
+end
+$cx1$;
+
+-- ── X2–X7 · casos del verificador ─────────────────────────────────────────────────────────────────────────────────
+do $cx2$
+declare r text;
+begin
+  r := pg_temp.llama('owner', format('select public.anular_saldo_favor_de_pago(%L::uuid, %L)', pg_temp.u('3000000000e1'), 'prueba 238 · X2'));
+  perform pg_temp.ok('X2 el dueño anula un saldo con 1 aplicación REVERSADA → ok, y el rastro guarda esa aplicación',
+    r = 'ok' and not exists (select 1 from public.supplier_credits where id = pg_temp.u('3000000000e1'))
+    and pg_temp.rastro(format($q$a.credit_id = %L and jsonb_array_length(a.applications_snapshot) = 1
+                                 and (a.applications_snapshot->0->>'reversed')::boolean$q$, pg_temp.u('3000000000e1'))) = 1, r);
+  r := pg_temp.borrar('owner', '1000000000e2');
+  perform pg_temp.ok('X3 borrado común de un pago con foto → la foto sobrevive sin vínculo (= 206)',
+    r = 'ok' and not pg_temp.existe('1000000000e2')
+    and exists (select 1 from public.documents where id = pg_temp.u('2000000000e2') and linked_movement_id is null), r);
+  r := pg_temp.borrar('owner', '1000000000e3');
+  perform pg_temp.ok('X4 borrado común cuyo libro cita una foto enlazada a OTRO pago vivo → la foto sobrevive con su vínculo',
+    r = 'ok' and not pg_temp.existe('1000000000e3')
+    and (select linked_movement_id from public.documents where id = pg_temp.u('2000000000e4')) is not distinct from pg_temp.u('1000000000e4'),
+    coalesce(r || ' · ' || (select coalesce(linked_movement_id::text, 'sin vínculo') from public.documents where id = pg_temp.u('2000000000e4')), r || ' · borrada'));
+  r := pg_temp.reemplazar('owner', '1000000000e5', '1000000000e7', 10000);
+  perform pg_temp.ok('X5 reemplazo de un pago con 2 fotos y saldo vivo → SA379, nada cambia, las 2 fotos siguen con el viejo',
+    r like 'error:SA379 %' and pg_temp.existe('1000000000e5') and not pg_temp.existe('1000000000e7')
+    and (select count(*) from public.documents where id in (pg_temp.u('2000000000e5'), pg_temp.u('2000000000e6'))
+                                                and linked_movement_id = pg_temp.u('1000000000e5')) = 2, r);
+  r := pg_temp.llama('owner', format('select public.anular_saldo_favor_de_pago(%L::uuid, %L)', pg_temp.u('3000000000c9'), repeat('n', 501)));
+  perform pg_temp.ok('X6 nota de 501 letras → 22023 y el saldo sigue',
+    r like 'error:22023 La nota es obligatoria%' and exists (select 1 from public.supplier_credits where id = pg_temp.u('3000000000c9')), r);
+  perform pg_temp.ok('X7 anon sin SELECT en el rastro; authenticated sin INSERT, UPDATE ni DELETE',
+    case when to_regclass('public.supplier_credit_anulaciones') is null then false
+         else not has_table_privilege('anon', 'public.supplier_credit_anulaciones', 'select')
+              and not has_table_privilege('authenticated', 'public.supplier_credit_anulaciones', 'insert')
+              and not has_table_privilege('authenticated', 'public.supplier_credit_anulaciones', 'update')
+              and not has_table_privilege('authenticated', 'public.supplier_credit_anulaciones', 'delete') end,
+    coalesce(to_regclass('public.supplier_credit_anulaciones')::text, 'no existe'));
+end
+$cx2$;
+
 -- ── 90–93 · vuelta atrás (subtransacción que se deshace) ──────────────────────────────────────────────────────────
 do $c90$
-declare v_err text := null; v_r text; v_d text; v_f boolean; v_t boolean;
+declare v_err text := null; v_r text; v_d text; v_f boolean; v_t boolean; v_s text; v_sc text;
 begin
   begin
     execute (select v from _t238 where k = 'rb238');
     v_r := pg_temp.md5f('public.reemplazar_pago_caja(uuid,jsonb,text,text)');
     v_d := pg_temp.md5f('public.delete_movement_cascade(uuid,text,text,text)');
+    v_s := pg_temp.md5f('public.delete_supplier_credit(uuid,text)');
+    select md5(prosrc) || format(' secdef=%s config=%s anon=%s auth=%s', prosecdef, proconfig,
+                                 has_function_privilege('anon', oid, 'execute'), has_function_privilege('authenticated', oid, 'execute'))
+      into v_sc from pg_proc where oid = to_regprocedure('public.delete_supplier_credit(uuid,text)');
     v_f := to_regprocedure('public.anular_saldo_favor_de_pago(uuid,text)') is null;
     v_t := to_regclass('public.supplier_credit_anulaciones') is not null;
     raise exception 'deshacer-90';
@@ -384,6 +507,11 @@ begin
     v_err is null and v_r = '8545' || '6458e90e0f14c1fe3025a5ea8d1b' and v_d = 'bf0b1edac1b16784df9a30ccb752384d',
     coalesce(v_err, left(v_r, 8) || ' / ' || left(v_d, 8)));
   perform pg_temp.ok('91 la vuelta atrás saca anular_saldo_favor_de_pago', v_f, null);
+  perform pg_temp.ok('95 la vuelta atrás deja delete_supplier_credit como la 069 (huella de la guarda)',
+    v_err is null and v_s = 'b779d12b668250c12a1ea2ff3cd808a7', coalesce(v_err, left(v_s, 8)));
+  perform pg_temp.ok('95a … byte a byte (md5 crudo de prosrc = prod y staging) y con los mismos atributos y grants',
+    v_err is null and v_sc = '768fcc1b9f7f0501b7df8d55788c8f00 secdef=t config={search_path=public} anon=f auth=t',
+    coalesce(v_err, v_sc));
   perform pg_temp.ok('92 con filas, la vuelta atrás CONSERVA el rastro', v_t, null);
   -- y otra vez la vuelta atrás encima de la vuelta atrás: la guarda la frena
   begin

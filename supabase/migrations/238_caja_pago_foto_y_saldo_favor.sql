@@ -14,11 +14,18 @@
 -- sobrepago con origen en un pago y SIN aplicaciones activas (con aplicaciones se niega igual). Deja el rastro en la
 -- tabla nueva supplier_credit_anulaciones (solo inserción: saldo y aplicaciones tal cual, nota, quién, rol y cuándo) y
 -- recién ahí saca el saldo a favor: lo que lo lee (Caja, 235, apply_supplier_credit) queda bien sin tocarlo.
--- NO toca _reemplazo_pago_coincide, apply_supplier_credit, delete_supplier_credit, fe_pago_grupos (378), políticas de
--- documents ni de cash_movements (383, 385), ni datos existentes.
--- GUARDA: corre SOLO si los cuerpos vivos son los de la 206 (md5 de prosrc sin espacios; = prod y staging al 7-dic) y no
--- existen todavía la tabla ni la función nuevas. Si ya son los de la 238, o cualquier otra cosa, se para sin tocar nada.
--- Vuelta atrás: scripts/sql/238_rollback.sql (deja las dos funciones EXACTAMENTE como la 206 y saca lo nuevo).
+-- Cierra el hallazgo 380 (decisión del dueño, 8-dic): delete_supplier_credit (069) rechaza, con errcode SA380, un saldo
+-- a favor por sobrepago cuyo pago de origen sigue vivo y manda a la salida del dueño (anular_saldo_favor_de_pago, con
+-- rastro). Sin eso, un manager lo borraba sin traza y después borraba el pago (la salida solo-owner se salteaba). Lo
+-- demás de delete_supplier_credit (rol, nota, aplicaciones activas, saldos sin origen vivo, notas de crédito, borrado
+-- físico) queda byte a byte el de la 069; no escribe cash_movements.
+-- NO toca _reemplazo_pago_coincide, apply_supplier_credit, fe_pago_grupos (378), políticas de documents ni de
+-- cash_movements (383, 385), ni datos existentes.
+-- GUARDA: corre SOLO si los cuerpos vivos son los de la 206 y delete_supplier_credit el de la 069 (md5 de prosrc sin
+-- espacios; = prod y staging al 7-dic) y no existen todavía la tabla ni la función nuevas. Si ya son los de la 238, o
+-- cualquier otra cosa, se para sin tocar nada.
+-- Vuelta atrás: scripts/sql/238_rollback.sql (deja las dos funciones EXACTAMENTE como la 206, delete_supplier_credit
+-- EXACTAMENTE como la 069 y saca lo nuevo).
 -- Pruebas: scripts/sql/238_pruebas.py (+ 238_pruebas.sql). PASE: docs/pases/PASE-238-g027-reemplazo-credito.md.
 
 -- ── 0. Guarda por huella ──────────────────────────────────────────────────────────────────────
@@ -27,11 +34,15 @@ declare
   v_r text;
   v_c text;
   v_d text;
+  v_s text;
 begin
   if to_regprocedure('public.reemplazar_pago_caja(uuid,jsonb,text,text)') is null
      or to_regprocedure('public._reemplazo_pago_coincide(public.cash_movements,jsonb)') is null
      or to_regprocedure('public.delete_movement_cascade(uuid,text,text,text)') is null then
     raise exception '238: falta la 206 (reemplazar_pago_caja / _reemplazo_pago_coincide / delete_movement_cascade): se para sin tocar nada';
+  end if;
+  if to_regprocedure('public.delete_supplier_credit(uuid,text)') is null then
+    raise exception '238: falta delete_supplier_credit (053/069): se para sin tocar nada';
   end if;
   select md5(regexp_replace(prosrc, '\s', '', 'g')) into v_r
     from pg_proc where oid = 'public.reemplazar_pago_caja(uuid,jsonb,text,text)'::regprocedure;
@@ -39,12 +50,17 @@ begin
     from pg_proc where oid = 'public._reemplazo_pago_coincide(public.cash_movements,jsonb)'::regprocedure;
   select md5(regexp_replace(prosrc, '\s', '', 'g')) into v_d
     from pg_proc where oid = 'public.delete_movement_cascade(uuid,text,text,text)'::regprocedure;
-  if v_r = '94a2133de8c3fb79fd2ef7e6a5dc077b' and v_d = '4a5d9a924962c09a75d71fbed117aea7' then
+  select md5(regexp_replace(prosrc, '\s', '', 'g')) into v_s
+    from pg_proc where oid = 'public.delete_supplier_credit(uuid,text)'::regprocedure;
+  if v_r = '94a2133de8c3fb79fd2ef7e6a5dc077b' and v_d = '4a5d9a924962c09a75d71fbed117aea7' and v_s = '8f951a445f131284cff7a56c6fd13d36' then
     raise exception '238: ya aplicada (los cuerpos ya son los de la 238): se para sin tocar nada';
   end if;
   if v_r <> '8545' || '6458e90e0f14c1fe3025a5ea8d1b' or v_c <> 'ec56e5b77dad0552543a037e0ccf34c3' or v_d <> 'bf0b1edac1b16784df9a30ccb752384d' then
     raise exception '238: los cuerpos en la base no son los de la 206 (reemplazar_pago_caja %, _reemplazo_pago_coincide %, delete_movement_cascade %): se para sin tocar nada',
       left(v_r, 8), left(v_c, 8), left(v_d, 8);
+  end if;
+  if v_s <> 'b779d12b668250c12a1ea2ff3cd808a7' then   -- = la 069 (prod y staging al 7-dic)
+    raise exception '238: delete_supplier_credit en la base no es el de la 069 (%): se para sin tocar nada', left(v_s, 8);
   end if;
   if to_regclass('public.supplier_credit_anulaciones') is not null
      or to_regprocedure('public.anular_saldo_favor_de_pago(uuid,text)') is not null then
@@ -471,3 +487,41 @@ revoke all on function public.anular_saldo_favor_de_pago(uuid, text) from public
 grant execute on function public.anular_saldo_favor_de_pago(uuid, text) to authenticated;
 comment on function public.anular_saldo_favor_de_pago(uuid, text) is
   'Mig 238 (hallazgo 379). SOLO owner. Anula un saldo a favor por sobrepago con origen en un pago y sin aplicaciones activas (con aplicaciones se niega), con nota: deja el rastro en supplier_credit_anulaciones y saca el saldo a favor. Recién ahí delete_movement_cascade / reemplazar_pago_caja dejan borrar o cambiar ese pago.';
+
+-- ── 5. delete_supplier_credit (069 + no se borra un saldo por sobrepago con origen vivo, 380) ───────────────────────────
+-- Lo demás, byte a byte el de la 069 (mismos chequeos y en el mismo orden, mismo borrado físico, mismo search_path,
+-- SECURITY DEFINER y grants). El freno va después del de aplicaciones activas: un saldo con aplicaciones sigue dando
+-- el mensaje de siempre.
+create or replace function public.delete_supplier_credit(p_credit_id uuid, p_note text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_activas int;
+begin
+  if get_my_role() is null or get_my_role() not in ('owner','manager') then
+    raise exception 'No autorizado para borrar créditos';
+  end if;
+  if coalesce(btrim(p_note), '') = '' then
+    raise exception 'La nota de motivo es obligatoria';
+  end if;
+  -- Política firmada: NO se borra un crédito con aplicaciones activas (no-reversed). Reabrir facturas = fase posterior.
+  select count(*) into v_activas from public.credit_applications
+   where credit_id = p_credit_id and not reversed;
+  if v_activas > 0 then
+    raise exception 'El crédito tiene % aplicación(es) activa(s); no se puede borrar', v_activas;
+  end if;
+  -- 238 · hallazgo 380: un saldo a favor por sobrepago cuyo pago de origen sigue vivo no se borra por acá (sin rastro):
+  -- lo anula el dueño con anular_saldo_favor_de_pago (nota, quién y cuándo). Sin origen vivo, o nota de crédito: igual.
+  if exists (select 1 from public.supplier_credits sc
+              where sc.id = p_credit_id and sc.origin = 'sobrepago'
+                and exists (select 1 from public.cash_movements m where m.id = sc.source_movement_id)) then
+    raise exception 'Este saldo a favor nació de un pago que sigue registrado: no se borra por acá. Qué hacer: pedile al dueño que lo anule con su nota (salida anular_saldo_favor_de_pago, deja el rastro).'
+      using errcode = 'SA380';
+  end if;
+  delete from public.supplier_credits where id = p_credit_id;  -- arrastra aplicaciones reversadas (ON DELETE CASCADE)
+end $$;
+
+revoke all on function public.delete_supplier_credit(uuid, text) from public, anon;
+grant  execute on function public.delete_supplier_credit(uuid, text) to authenticated;

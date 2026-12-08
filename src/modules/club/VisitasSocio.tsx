@@ -36,7 +36,8 @@ export function VisitasSocio({ miembro, onCantidad }: { miembro: string; onCanti
     if (!filas || filas.length === 0) return
     setCargando(true); setError(null)
     try {
-      const v = await getVisitasSocio(miembro, filas[filas.length - 1].registrada_en)
+      const ultima = filas[filas.length - 1]
+      const v = await getVisitasSocio(miembro, ultima.registrada_en, ultima.id)   // cursor compuesto (240)
       setFilas([...filas, ...v]); setHayMas(v.length === VISITAS_POR_PAGINA)
     } catch (e) { setError(aClubError(e).message) }
     finally { setCargando(false) }

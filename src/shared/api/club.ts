@@ -315,9 +315,12 @@ export interface VisitaSocio {
 }
 export const VISITAS_POR_PAGINA = 20
 /** Mig 240: visitas del socio, la más nueva arriba (owner y manager; manager: solo su local, en la base). Página
- *  siguiente: `antes` = `registrada_en` de la última fila. Solo lectura, sin rastro. */
-export const getVisitasSocio = async (miembro: string, antes: string | null = null, limite = VISITAS_POR_PAGINA) =>
-  (await llamar<VisitaSocio[] | null>('club_socio_visitas', { p_miembro: miembro, p_limite: limite, p_antes: antes })) ?? []
+ *  siguiente: el cursor de la última fila, `antes` = su `registrada_en` TAL CUAL vino (µs; nunca por `new Date()`) y
+ *  `antesId` = su `id` (dos visitas a la misma hora no se saltan). Solo lectura, sin rastro. */
+export const getVisitasSocio = async (miembro: string, antes: string | null = null, antesId: string | null = null,
+  limite = VISITAS_POR_PAGINA) =>
+  (await llamar<VisitaSocio[] | null>('club_socio_visitas',
+    { p_miembro: miembro, p_limite: limite, p_antes: antes, p_antes_id: antes ? antesId : null })) ?? []
 /** Contacto del miembro (owner, manager). LC-PRIV (Grok 41): solo por la función, que deja rastro en club_auditoria
  *  (quién y cuándo, sin el dato); la tabla ya no se lee directo. */
 export const getContacto = async (miembro: string) =>

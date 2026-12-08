@@ -117,7 +117,7 @@ describe('Miembros → ficha → «Visitas»', () => {
     await waitFor(() => expect(filas()).toHaveLength(20))
     fireEvent.click(screen.getByText('Ver más'))
     await waitFor(() => expect(filas()).toHaveLength(21))
-    expect(api.getVisitasSocio).toHaveBeenLastCalledWith('m1', p1[19].registrada_en)
+    expect(api.getVisitasSocio).toHaveBeenLastCalledWith('m1', p1[19].registrada_en, p1[19].id)   // cursor compuesto, string tal cual
     expect(filas()[20]).toContain('F-VIEJA')
     expect(screen.queryByText('Ver más')).toBeNull()       // la segunda página vino corta
   })
@@ -147,9 +147,10 @@ describe('Miembros → ficha → «Visitas»', () => {
     rol.v = 'manager'
     preparar()
     api.getVisitasSocio.mockReset()
-    api.getVisitasSocio.mockRejectedValue({ code: '42501', message: 'Esta ficha es de otro local' })
+    api.getVisitasSocio.mockRejectedValue({ code: '42501', message: 'Ficha de otro local' })   // el texto de la base (176)
     render(<Miembros abrirId="m1" />)
     expect(await screen.findByText(/No se pudieron cargar las visitas/)).toBeTruthy()
+    expect(screen.getByText(/la atiende el manager de ese local o el owner/)).toBeTruthy()   // traducido, no crudo
     expect(filas()).toHaveLength(0)
   })
 })

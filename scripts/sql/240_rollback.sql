@@ -4,12 +4,12 @@
 -- en el ledger de prod, el .sql se queda y la vuelta atrás es una migración nueva).
 begin;
 
-drop function if exists public.club_socio_visitas(uuid, int, timestamptz);
+drop function if exists public.club_socio_visitas(uuid, int, timestamptz, uuid);
 delete from supabase_migrations.schema_migrations where version = '240';
 
 do $$
 begin
-  if to_regprocedure('public.club_socio_visitas(uuid,int,timestamptz)') is not null then
+  if to_regprocedure('public.club_socio_visitas(uuid,int,timestamptz,uuid)') is not null then
     raise exception '240 rollback: quedó la función';
   end if;
 end $$;

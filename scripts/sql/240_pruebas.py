@@ -28,22 +28,31 @@ update public.profiles set role = 'owner', is_active = true where id = '00000000
 # nombre → ([(texto de la 240, reemplazo, veces)], casos que tienen que caer)
 MUTACIONES: dict[str, tuple] = {
     # el manager ve también las visitas de otros locales (sin el filtro de local sobre la visita)
-    'sin_filtro_visitas': ([("       and public.club_ve_ficha(v.location_id)\n", "", 1)], {'02'}),
-    # el manager abre la ficha de otro local (sin el filtro de local sobre la ficha)
-    'sin_filtro_ficha': ([("  if not public.club_ve_ficha(v_loc) then\n", "  if false then\n", 1)], {'03'}),
+    'sin_filtro_visitas': ([("       and public.club_ve_ficha(v.location_id)\n", "", 1)], {'02', '18'}),
+    # el manager abre la ficha de otro local (sin club_exigir_local_de)
+    'sin_filtro_ficha': ([("  perform public.club_exigir_local_de(v_loc);", "  -- sin control de la ficha", 1)], {'03'}),
+    # M2: control propio con texto crudo que la app no traduce (lo que tenía la ronda 1)
+    'texto_crudo': ([("  perform public.club_exigir_local_de(v_loc);",
+                      "  if not public.club_ve_ficha(v_loc) then raise exception 'Esta ficha es de otro local' using errcode = '42501'; end if;", 1)], {'03'}),
     # orden ascendente: la más vieja arriba
-    'orden_asc': ([("order by v.registrada_en desc, v.id desc", "order by v.registrada_en asc, v.id asc", 1)], {'01', '02', '06'}),
+    'orden_asc': ([("order by v.registrada_en desc, v.id desc", "order by v.registrada_en asc, v.id asc", 1)], {'01', '02', '06', '18'}),
     # cualquier rol con sesión
     'sin_rol': ([("v_rol not in ('owner','manager')", "v_rol not in ('owner','manager','cajero','contador')", 1)], {'04'}),
+    # X3: sin la guarda del rol nulo (usuario inactivo)
+    'sin_rol_null': ([("if v_rol is null or v_rol not in", "if v_rol not in", 1)], {'17'}),
     # la página siguiente repite la última fila (<= en vez de <)
-    'pagina_repite': ([("v.registrada_en < p_antes", "v.registrada_en <= p_antes", 1)], {'06'}),
+    'pagina_repite': ([("(v.registrada_en, v.id) < (p_antes, p_antes_id)", "(v.registrada_en, v.id) <= (p_antes, p_antes_id)", 1)], {'06', '15', '16'}),
+    # X1: el cursor ignora el id (salta los empates en el corte)
+    'sin_id_cursor': ([("(v.registrada_en, v.id) < (p_antes, p_antes_id)", "v.registrada_en < p_antes", 1)], {'15'}),
     # sin el cruce con el PoS (solo el número del pos_ref): una visita por pedido cruzada no mostraría su factura
     'sin_cruce': ([("from unnest(public.club_cruce_facturas(v.location_id, v.pos_ref, null))", "from unnest('{}'::uuid[])", 1)], {'08'}),
     # sin el tope de página
-    'sin_tope': ([("limit least(greatest(coalesce(p_limite, 20), 1), 100)", "limit p_limite", 1)], {'12'}),
+    'sin_tope': ([("limit least(greatest(coalesce(p_limite, 20), 1), 100)", "limit p_limite", 1)], {'12', '16'}),
+    # X2: tope de 1000 en vez de 100
+    'tope_1000': ([("limit least(greatest(coalesce(p_limite, 20), 1), 100)", "limit least(greatest(coalesce(p_limite, 20), 1), 1000)", 1)], {'16'}),
     # la función devuelve error: la batería tiene que MARCAR caso por caso (no abortar)
     'todo_error': ([("  return query\n    select v.id", "  raise exception 'roto a propósito' using errcode = 'P0001';\n  return query\n    select v.id", 1)],
-                   {'01', '02', '06', '07', '08', '09', '10', '12'}),
+                   {'01', '02', '06', '07', '08', '09', '10', '12', '15', '16', '18'}),
 }
 
 

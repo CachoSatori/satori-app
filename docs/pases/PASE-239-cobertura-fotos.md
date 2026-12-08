@@ -30,7 +30,7 @@ prende «Cobertura de fotos» en Admin → Locales (guía 6.6 Tarea 5e; `INVENTA
 ## 2. SHA y huellas
 
 - Cabeza del PR: la del PR al firmar.
-- Blob de `supabase/migrations/239_fe_cobertura_fotos.sql`: **`72003311`** (ronda 2; ronda 1: `32a3ec01`).
+- Blob de `supabase/migrations/239_fe_cobertura_fotos.sql`: **`72003311499d`** (ronda 2, 12 caracteres: 8 dígitos seguidos parecen un teléfono; ronda 1: `32a3ec01`).
 - Guarda: `fe_conciliacion(text,integer)` md5 sin espacios **`1d361f8a4ca16ba4135749c265276678`** (la de la 216), leído
   en PROD y en staging (solo lectura, 8-dic ~09:10 CR, ledger 238): igual en los dos y en el repo. Y que las tres nuevas
   no existan.

@@ -50,7 +50,7 @@ describe('mig 239 — solo lectura y permisos', () => {
     expect(codigo).toContain("using errcode = '42501'")
     expect(codigo).toContain('revoke all on function public.fe_cobertura_fotos(date, date, text) from public, anon;')
     expect(codigo).toContain('revoke all on function public._fe_fotos_ventana(date, date) from public, anon, authenticated;')
-    expect(codigo).toContain('revoke all on function public._fe_foto_candidatas(date, date) from public, anon, authenticated;')
+    expect(codigo).toContain('revoke all on function public._fe_foto_candidatas(date, date, jsonb) from public, anon, authenticated;')
   })
   it('guarda el cuerpo vivo de fe_conciliacion (216) y solo la LLAMA', () => {
     expect(codigo).toContain("'1d361f8a4ca16ba4135749c265276678'")
@@ -59,10 +59,13 @@ describe('mig 239 — solo lectura y permisos', () => {
   it('la regla de candidata está en UNA función y exige la misma moneda en las dos reglas', () => {
     expect(codigo.match(/abs\(fo\.total - fe\.total\)/g)?.length).toBe(2)
     expect(codigo).toContain('from fo join fe on fe.moneda = fo.moneda and')
-    expect(codigo.split('create function public.fe_cobertura_fotos(')[1]).toContain('public._fe_foto_candidatas(p_desde, p_hasta)')
+    // I1 (ronda 2 del #491): el medidor le pasa las recepciones del cruce: una FE ya tomada por OTRA foto no es candidata
+    expect(codigo.split('create function public.fe_cobertura_fotos(')[1]).toContain("public._fe_foto_candidatas(p_desde, p_hasta, v_conc -> 'recepciones')")
+    expect(codigo).toContain('and not exists (select 1 from tom where tom.cid = par.comprobante_id and tom.document_id is distinct from par.document_id)')
+    expect(codigo).toContain("(values (r ->> 'comprobante_id'), (r ->> 'exacta_de'), (r -> 'historica' ->> 'id'))")
   })
   it('la vuelta atrás borra las tres y su fila del ledger', () => {
-    for (const f of ['fe_cobertura_fotos(date, date, text)', '_fe_foto_candidatas(date, date)', '_fe_fotos_ventana(date, date)']) {
+    for (const f of ['fe_cobertura_fotos(date, date, text)', '_fe_foto_candidatas(date, date, jsonb)', '_fe_fotos_ventana(date, date)']) {
       expect(rollback).toContain(`drop function if exists public.${f};`)
     }
     expect(rollback).toContain("delete from supabase_migrations.schema_migrations where version = '239';")

@@ -6,14 +6,14 @@
 begin;
 
 drop function if exists public.fe_cobertura_fotos(date, date, text);
-drop function if exists public._fe_foto_candidatas(date, date);
+drop function if exists public._fe_foto_candidatas(date, date, jsonb);
 drop function if exists public._fe_fotos_ventana(date, date);
 delete from supabase_migrations.schema_migrations where version = '239';
 
 do $$
 begin
   if to_regprocedure('public.fe_cobertura_fotos(date,date,text)') is not null
-     or to_regprocedure('public._fe_foto_candidatas(date,date)') is not null
+     or to_regprocedure('public._fe_foto_candidatas(date,date,jsonb)') is not null
      or to_regprocedure('public._fe_fotos_ventana(date,date)') is not null then
     raise exception '239 rollback: quedó alguna función';
   end if;

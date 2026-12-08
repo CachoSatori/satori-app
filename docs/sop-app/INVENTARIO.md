@@ -103,7 +103,8 @@ cruce ni el inventario.
   (la factura que calza es de otra cédula: la de la foto está mal o falta) · C sin pago · C emite FE (el proveedor manda
   facturas electrónicas, pero ninguna calza) · C nunca FE (nunca mandó, o la foto no trae cédula).
 - **Cuándo una factura electrónica «podría ser la suya» (B):** misma moneda y (mismo proveedor, total a ±1 % y a ±30
-  días) o (cualquier proveedor, total igual a ±₡1 y a ±7 días).
+  días) o (cualquier proveedor, total igual a ±₡1 y a ±7 días). No cuentan las notas de crédito o débito, las
+  reclasificadas a «otra empresa» o «personal», las rechazadas por Hacienda ni las que ya están unidas a OTRA foto.
 - **Filtros:** «Desde», «Hasta (incluido)» (hasta 92 días) y «Local». Las fotos sin pago no tienen local: se ven solo con
   «Todos los locales». Botón «Ver».
 - **Mensajes:** «Solo el dueño ve la cobertura de fotos.» · «Ventana inválida…» · «No hay fotos de factura o proforma en

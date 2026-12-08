@@ -817,31 +817,31 @@
       "nombre": "inv_catalogo_editar_lote",
       "bloque": "operacion2",
       "rama": "claude/42-catalogo-editar-fusionar",
-      "destino": "Ítem 42 (B1 de G-019; SPEC-flujo-compras-stock §2.7 I14/I17, §4.1): editar artículo (nombre, área, categoría, inventariable) con bitácora; fusionar = inv_producto_reasignar con el gancho de I17 (_inv_freno_baja_articulo, hoy null); aceptar en lote las sugerencias de Por factura en una transacción con un deshacer exacto que no pisa lo cambiado después. Era la 227: renumerada a 229 (ronda 3 del #461) porque se mergea DESPUÉS de la 228 (#462) y Branching rechaza una versión menor que la última aplicada; aplicada de cero en orden de archivo tiene que correr después de la 228 (su guarda la exige). Orden de merge previsto 225 → 226 → 228 → 229. En prod el entre el 5 y el 6-dic (#461), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
+      "destino": "Ítem 42 (B1 de G-019; SPEC-flujo-compras-stock §2.7 I14/I17, §4.1): editar artículo (nombre, área, categoría, inventariable) con bitácora; fusionar = inv_producto_reasignar con el gancho de I17 (_inv_freno_baja_articulo, hoy null); aceptar en lote las sugerencias de Por factura en una transacción con un deshacer exacto que no pisa lo cambiado después. Era la 227: renumerada a 229 (ronda 3 del #461) porque se mergea DESPUÉS de la 228 (#462) y Branching rechaza una versión menor que la última aplicada; aplicada de cero en orden de archivo tiene que correr después de la 228 (su guarda la exige). Orden de merge previsto 225 → 226 → 228 → 229. En prod entre el 5 y el 6-dic (#461), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
     },
     "230": {
       "nombre": "revision_apagar_fuente",
       "bloque": "operacion2",
       "rama": "claude/pr9-apagar-revision",
-      "destino": "SPEC-flujo-compras-stock PR 9 (costura D; D7 de la spec de bandeja): unif_on_cash_movement deja de crear tareas en inventory_review_task (la rama del asiento operativo queda igual); guarda md5 del cuerpo de la 042 y de «otra fuente». 225–229 en PRs abiertos (#457, #459, #462, #461): por eso 230. D-A4 (a) PENDIENTE de firma del dueño. En prod el entre el 5 y el 6-dic (#465), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
+      "destino": "SPEC-flujo-compras-stock PR 9 (costura D; D7 de la spec de bandeja): unif_on_cash_movement deja de crear tareas en inventory_review_task (la rama del asiento operativo queda igual); guarda md5 del cuerpo de la 042 y de «otra fuente». 225–229 en PRs abiertos (#457, #459, #462, #461): por eso 230. D-A4 (a) PENDIENTE de firma del dueño. En prod entre el 5 y el 6-dic (#465), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
     },
     "231": {
       "nombre": "proveedor_unico",
       "bloque": "operacion2",
       "rama": "claude/pr11-proveedor-unico",
-      "destino": "PR 11 de SPEC-flujo-compras-stock (contrato C-5): suppliers + cédula, tipo, razón social y origen; índice único parcial de cédula entre activos; fe_emisor_proveedor derivado de suppliers.cedula (con la pantalla de hoy llevada al proveedor); fe_emisor_destino («no es proveedor»); alta desde la factura; lista de emisores sin destino; interruptor fe_ajustes.proveedor_alta_auto (apagado). 226 en prod, 228 #462, 229 #461, 230 #465: por eso 231 (#466). En prod el entre el 5 y el 6-dic (#466), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
+      "destino": "PR 11 de SPEC-flujo-compras-stock (contrato C-5): suppliers + cédula, tipo, razón social y origen; índice único parcial de cédula entre activos; fe_emisor_proveedor derivado de suppliers.cedula (con la pantalla de hoy llevada al proveedor); fe_emisor_destino («no es proveedor»); alta desde la factura; lista de emisores sin destino; interruptor fe_ajustes.proveedor_alta_auto (apagado). 226 en prod, 228 #462, 229 #461, 230 #465: por eso 231 (#466). En prod entre el 5 y el 6-dic (#466), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
     },
     "232": {
       "nombre": "cerrar_libro_viejo_stock",
       "bloque": "operacion2",
       "rama": "claude/pr13-cerrar-libro-viejo",
-      "destino": "SPEC-flujo-compras-stock PR 13 (contrato C-6, hallazgo 328): escritura de ingredients, inventory_movements, supplier_item_map e ingredient_prices solo owner; lectura acotada (inventory_movements: gerencia + cajero por la Bandeja; las otras tres: owner, manager, contador); sin TRUNCATE para anon/authenticated. Solo policies y grants, ninguna fila ni función. 225–231 tomadas por PRs abiertos: por eso 232. En prod el entre el 5 y el 6-dic (#467), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
+      "destino": "SPEC-flujo-compras-stock PR 13 (contrato C-6, hallazgo 328): escritura de ingredients, inventory_movements, supplier_item_map e ingredient_prices solo owner; lectura acotada (inventory_movements: gerencia + cajero por la Bandeja; las otras tres: owner, manager, contador); sin TRUNCATE para anon/authenticated. Solo policies y grants, ninguna fila ni función. 225–231 tomadas por PRs abiertos: por eso 232. En prod entre el 5 y el 6-dic (#467), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
     },
     "233": {
       "nombre": "revocar_truncate_public",
       "bloque": "operacion2",
       "rama": "claude/seg-revocar-truncate",
-      "destino": "Seguridad (defensa en profundidad, 5-dic): TRUNCATE fuera para anon y authenticated en todo public (prod: 20 y 44 tablas) y en los privilegios por defecto de postgres en public; guarda si una función invocadora alcanzable vive de TRUNCATE; vuelta atrás con la lista explícita de prod. 225–232 tomadas por PRs abiertos: por eso 233. En prod el entre el 5 y el 6-dic (#468), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
+      "destino": "Seguridad (defensa en profundidad, 5-dic): TRUNCATE fuera para anon y authenticated en todo public (prod: 20 y 44 tablas) y en los privilegios por defecto de postgres en public; guarda si una función invocadora alcanzable vive de TRUNCATE; vuelta atrás con la lista explícita de prod. 225–232 tomadas por PRs abiertos: por eso 233. En prod entre el 5 y el 6-dic (#468), con firma del dueño (registro corregido el 8-dic, hallazgo 327)."
     },
     "234": {
       "nombre": "saldos_v2_rediseno",
@@ -877,7 +877,7 @@
       "nombre": "fe_cobertura_fotos",
       "bloque": "operacion2",
       "rama": "claude/fotos-medidor-cobertura",
-      "destino": "Fotos sin confirmar, pieza 1 (decisiones del dueño D1–D4, 8-dic): medidor «Cobertura de fotos», SOLO LECTURA. Tres funciones nuevas: _fe_fotos_ventana y _fe_foto_candidatas (internas; la segunda es LA regla «hay FE candidata» que reutiliza la pieza 2) y fe_cobertura_fotos (security definer, solo owner): por semana CR, fotos factura/proforma en A (cruzada según fe_conciliacion), B (FE candidata sin unir) y C (solo foto), con sub-baldes y lectura de la IA. Ninguna tabla ni escritura (I5); guarda md5 de fe_conciliacion (216). PR en borrador, SIN FIRMA."
+      "destino": "Fotos sin confirmar, pieza 1 (decisiones del dueño D1–D4, 8-dic): medidor «Cobertura de fotos», SOLO LECTURA. Tres funciones nuevas: _fe_fotos_ventana y _fe_foto_candidatas(desde, hasta, recepciones) (internas; la segunda es LA regla «hay FE candidata» que reutiliza la pieza 2; con las recepciones de fe_conciliacion saca las FE ya tomadas por otra foto) y fe_cobertura_fotos (security definer, solo owner): por semana CR, fotos factura/proforma en A (cruzada según fe_conciliacion), B (FE candidata sin unir) y C (solo foto), con sub-baldes y lectura de la IA. Ninguna tabla ni escritura (I5); guarda md5 de fe_conciliacion (216). PR #491 en borrador, SIN FIRMA."
     }
   }
 }

@@ -48,6 +48,31 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # umbral de confianza distinto del de la app (0,5)
     'umbral_03': ([("then btrim(d0.raw ->> 'confianza')::numeric end, 0) < 0.5", "then btrim(d0.raw ->> 'confianza')::numeric end, 0) < 0.3")],
                   {'03'}),
+    # ── ronda 2 del #491 ──
+    # I1: la FE ya unida a otra foto vuelve a ser candidata (la foto X2 cae en B)
+    'candidata_con_tomadas': ([("     and not exists (select 1 from tom where tom.cid = par.comprobante_id and tom.document_id is distinct from par.document_id)\n", "\n")],
+                              {'12', '13'}),
+    # I1: el medidor no le pasa las recepciones a la regla
+    'medidor_sin_recepciones': ([("public._fe_foto_candidatas(p_desde, p_hasta, v_conc -> 'recepciones') c", "public._fe_foto_candidatas(p_desde, p_hasta) c")], {'12'}),
+    # I2: una foto con FE histórica no cuenta como A
+    'sin_historica': ([("bool_or(r ->> 'comprobante_id' is not null or r ->> 'estado' = 'fe_historica')",
+                        "bool_or(r ->> 'comprobante_id' is not null)")], {'15'}),
+    # M1: «exacta por confirmar» cuenta como A
+    'exacta_como_a': ([("bool_or(r ->> 'comprobante_id' is not null or r ->> 'estado' = 'fe_historica')",
+                        "bool_or(r ->> 'comprobante_id' is not null or r ->> 'exacta_de' is not null or r ->> 'estado' = 'fe_historica')")], {'12'}),
+    # M1: «exacta por confirmar» no va a «por revisar»
+    'sin_exacta_de': ([("bool_or(r ->> 'exacta_de' is not null or r ->> 'estado' = 'para_revisar')", "bool_or(r ->> 'estado' = 'para_revisar')")], {'12'}),
+    # M2: una nota de crédito es candidata
+    'nc_candidata': ([("     where c.tipo in ('factura', 'tiquete', 'factura_compra') and c.total_comprobante is not null\n",
+                       "     where c.total_comprobante is not null\n")], {'12'}),
+    # M2: una FE reclasificada «personal» / «otra empresa» es candidata
+    'excluida_candidata': ([("       and coalesce(k.clase, 'normal') not in ('otra_empresa', 'personal')\n       and not exists (select 1 from public.fe_respuestas",
+                             "       and not exists (select 1 from public.fe_respuestas")], {'12'}),
+    # M2: una FE rechazada por Hacienda es candidata
+    'rechazada_candidata': ([("       and not exists (select 1 from public.fe_respuestas x where x.clave = c.clave and x.mensaje = 'rechazado')\n       -- solo",
+                              "       -- solo")], {'12'}),
+    # M2: sin el tope de 365 días
+    'sin_tope_365': ([(" or p_desde < v_hoy - 365 then", " then")], {'P9'}),
     # «por revisar» no se separa: va a «mismo emisor»
     'sin_por_revisar': ([("                       when coalesce(r.por_revisar, false) then 'b_por_revisar'\n", "")], {'02'}),
 }

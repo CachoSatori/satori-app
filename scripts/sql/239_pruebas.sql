@@ -6,9 +6,10 @@
 -- vuelta atrás (sin begin/commit).
 -- La ventana de prueba está en el FUTURO (lunes D = hoy + ~400 días): ninguna foto ni FE real de la base cae adentro,
 -- así el oráculo es exacto aunque la base tenga datos.
--- Casos: 01–04 oráculo por semana (baldes, sub-baldes, ítems, lectura IA) · 05–06 por local · 07–08 excluidas (otro
--- tipo, descartada) · 09 moneda · P permisos y validación · S catálogo (stable, definer, search_path, grants) · 90–92
--- guarda y vuelta atrás.
+-- Casos: 01–04 oráculo por semana (baldes, sub-baldes, ítems, lectura IA) · 05–07 por local y hasta exclusivo · 08–11
+-- regla de candidata y ventana (moneda, otro tipo, descartada, proformas) · 12–14 semana 3 (ronda 2: FE ya unida a otra
+-- foto, exacta por confirmar, NC, FE excluida y rechazada) · 15 FE histórica = A (el corte se mueve) · P permisos y
+-- validación (P9 tope de 365 días) · S catálogo (stable, definer, search_path, grants) · 90–92 guarda y vuelta atrás.
 begin;
 set local check_function_bodies = off;
 do $esquema239$
@@ -49,14 +50,15 @@ $$ select (pg_temp.dd(n) + time '10:00') at time zone 'America/Costa_Rica' $$;
 create function pg_temp.clave(n integer) returns text language sql immutable as
 $$ select '506' || '011239' || '310100023900' || lpad(n::text, 20, '0') || '1' || lpad(((n * 7919 + 13) % 100000000)::text, 8, '0') $$;
 create function pg_temp.ced(n integer) returns text language sql immutable as $$ select '3101000239' || lpad(n::text, 2, '0') $$;
-create function pg_temp.fe(n integer, emisor integer, dia integer, total numeric, moneda text default 'CRC') returns uuid
+create function pg_temp.fe(n integer, emisor integer, dia integer, total numeric, moneda text default 'CRC',
+                           tipo text default 'factura') returns uuid
 language plpgsql as $$
 declare i uuid;
 begin
   insert into public.fe_comprobantes (location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, emisor_nombre,
                                       moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante, xml_path, xml_sha256,
                                       estado_parseo, fuente, recibido_en)
-  values ('prueba-239a', pg_temp.clave(n), 'factura', '4.4', lpad(n::text, 20, '0'), pg_temp.tt(dia), pg_temp.ced(emisor),
+  values ('prueba-239a', pg_temp.clave(n), tipo, '4.4', lpad(n::text, 20, '0'), pg_temp.tt(dia), pg_temp.ced(emisor),
           'Proveedor de prueba 239-' || emisor, moneda, case when moneda = 'CRC' then 1 else 500 end, total, 0, total,
           'prueba-239/' || n || '.xml', md5('239-' || n) || md5('239b-' || n), 'ok', 'prueba-239', pg_temp.tt(dia))
   returning id into i;
@@ -149,6 +151,28 @@ select pg_temp.foto('Xotro', 13, 13000, 2, tipo => 'otro');
 select pg_temp.foto('Xdesc', 13, 13000, 2, estado => 'descartado');
 -- proforma SIN candidata (cae en C, no en B): emisor 14, nunca mandó FE
 select pg_temp.foto('Cprof', 14, 14141, 9, tipo => 'proforma');
+-- semana 3 (ronda 2 del #491) ──────────────────────────────────────────────────────────────────────────────────
+-- X2 (I1): la FE 21 ya está unida a OTRA foto (regla 2, día 31). Esta foto del mismo emisor a +0,5 % y 17 días antes
+-- (fuera de la ventana del cruce, dentro de ±30) NO tiene FE propia → C emite FE, no B mismo emisor
+select pg_temp.fe(21, 21, 31, 21000);
+select pg_temp.foto('X2dueña', 21, 21000, 31);
+select pg_temp.foto('X2', 21, 21105, 14);
+-- X3 (M1): foto con una clave que no es de ninguna FE, exacta con la FE 22 → «exacta por confirmar» → B por revisar (no A)
+select pg_temp.fe(22, 22, 15, 22000);
+select pg_temp.foto('X3', 22, 22000, 16, clave => 999);
+-- X4 (M2): solo hay una NOTA DE CRÉDITO del emisor 23 con el mismo total → no es candidata → C nunca FE
+select pg_temp.fe(23, 23, 15, 23000, tipo => 'nota_credito');
+select pg_temp.foto('X4', 23, 23000, 16);
+-- X5 (M2): FE del emisor 24 reclasificada «personal» y FE del emisor 25 rechazada por Hacienda → no son candidatas → C emite FE
+insert into public.fe_clasificaciones (comprobante_id, clase, por, rol)
+select pg_temp.fe(24, 24, 15, 24000), 'personal', c.owner_id, 'owner' from _c239 c;
+select pg_temp.foto('X5a', 24, 24000, 16);
+select pg_temp.fe(25, 25, 15, 25000);
+insert into public.fe_respuestas (clave, mensaje, fuente, huella) values (pg_temp.clave(25), 'rechazado', 'prueba-239', md5('r239') || md5('r239b'));
+select pg_temp.foto('X5b', 25, 25000, 16);
+-- X1 (I2, semana 4): FE del emisor 40 que va a quedar HISTÓRICA (el corte se mueve al día 30 más abajo) y su foto
+select pg_temp.fe(40, 40, 22, 40400);
+select pg_temp.foto('X1', 40, 40400, 23);
 
 -- ── Casos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 do $casos$
@@ -210,14 +234,48 @@ begin
   -- catálogo: nada puede escribir (stable), definer solo la pública, search_path fijo en las tres
   perform pg_temp.ok('S1 las tres stable con search_path fijo',
     (select count(*) from pg_proc p where p.oid in ('public.fe_cobertura_fotos(date,date,text)'::regprocedure,
-        'public._fe_foto_candidatas(date,date)'::regprocedure, 'public._fe_fotos_ventana(date,date)'::regprocedure)
+        'public._fe_foto_candidatas(date,date,jsonb)'::regprocedure, 'public._fe_fotos_ventana(date,date)'::regprocedure)
         and p.provolatile = 's' and exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%')) = 3);
   perform pg_temp.ok('S2 definer solo fe_cobertura_fotos',
     (select prosecdef from pg_proc where oid = 'public.fe_cobertura_fotos(date,date,text)'::regprocedure)
-    and not (select prosecdef from pg_proc where oid = 'public._fe_foto_candidatas(date,date)'::regprocedure)
+    and not (select prosecdef from pg_proc where oid = 'public._fe_foto_candidatas(date,date,jsonb)'::regprocedure)
     and not (select prosecdef from pg_proc where oid = 'public._fe_fotos_ventana(date,date)'::regprocedure));
 end
 $casos$;
+
+-- ── Ronda 2: semana 3 (I1, M1, M2), tope de 365 días y FE histórica (I2) ────────────────────────────────────────────
+do $casos2$
+declare
+  o uuid := (select owner_id from _c239);
+  j jsonb := pg_temp.med(o, 14, 21);
+  x text;
+  h date := (now() at time zone 'America/Costa_Rica')::date;
+begin
+  x := pg_temp.dif(pg_temp.sem(j, 0), '{"docs":5,"a_docs":0,"b_docs":1,"c_docs":4,"b_por_revisar":1,"b_mismo_emisor":0,"c_emite_fe":3,"c_nunca_fe":1}');
+  perform pg_temp.ok('12 semana 3: FE ya unida, exacta por confirmar, NC, excluida y rechazada', x is null, coalesce(x, '') || ' ' || left(j::text, 300));
+  -- fe_conciliacion necesita la sesión de alguien de compras: la del owner, solo para esta lectura
+  perform set_config('request.jwt.claims', json_build_object('sub', o, 'role', 'authenticated')::text, true);
+  perform pg_temp.ok('13 X2: la FE ya unida a otra foto no es candidata (con las recepciones)',
+    not exists (select 1 from public._fe_foto_candidatas(pg_temp.dd(14), pg_temp.dd(15),
+                  (public.fe_conciliacion(null, 30) -> 'recepciones')) c
+                 join public.documents d on d.id = c.document_id where d.image_path = 'prueba-239/X2.jpg'));
+  perform pg_temp.ok('14 X2: sin recepciones la regla es pura (la FE sí calza)',
+    exists (select 1 from public._fe_foto_candidatas(pg_temp.dd(14), pg_temp.dd(15)) c
+             join public.documents d on d.id = c.document_id where d.image_path = 'prueba-239/X2.jpg'));
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.ok('P9 desde más de 365 días atrás 22023',
+    pg_temp.ver(o, format('select count(*)::text from public.fe_cobertura_fotos(%L, %L)', h - 400, h - 380)) like 'ERR 22023%');
+end
+$casos2$;
+-- X1: el corte pasa al día 30 → la FE 40 (día 22) es histórica y su foto (día 23) queda «fe_historica» → A
+update public.fe_ajustes set corte_historico = pg_temp.tt(30);
+do $casos3$
+declare j jsonb := pg_temp.med((select owner_id from _c239), 21, 28); x text;
+begin
+  x := pg_temp.dif(pg_temp.sem(j, 0), jsonb_build_object('semana', pg_temp.dd(21), 'docs', 1, 'a_docs', 1, 'b_docs', 0));
+  perform pg_temp.ok('15 X1: foto que calza con una FE histórica cuenta como A', x is null, coalesce(x, '') || ' ' || left(j::text, 300));
+end
+$casos3$;
 
 -- ── Guarda y vuelta atrás ──────────────────────────────────────────────────────────────────────────────────────────
 do $g$
@@ -232,7 +290,7 @@ end
 $g$;
 -- @@239R@@   (aquí va scripts/sql/239_rollback.sql sin begin/commit)
 select pg_temp.ok('91 vuelta atrás: no queda ninguna función',
-  to_regprocedure('public.fe_cobertura_fotos(date,date,text)') is null and to_regprocedure('public._fe_foto_candidatas(date,date)') is null
+  to_regprocedure('public.fe_cobertura_fotos(date,date,text)') is null and to_regprocedure('public._fe_foto_candidatas(date,date,jsonb)') is null
   and to_regprocedure('public._fe_fotos_ventana(date,date)') is null);
 select pg_temp.ok('92 fe_conciliacion intacta', (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
   where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) = '1d361f8a4ca16ba4135749c265276678');

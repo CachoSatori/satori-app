@@ -7,8 +7,11 @@
 -- su factura electrónica (FE) y cuántas no, para decidir con datos cuándo salen de «esconder» (D1: tras las piezas 1–3 +
 -- 2 semanas de medidor). Baldes (cada foto cae en UNO):
 --   A · cruzada: la foto ya está unida a una FE según fe_conciliacion (comprobante_id en su recepción: clave, regla 2,
---       elegida a mano o exacta confirmada) o es la única foto de una FE histórica (estado «fe_historica», 211).
---   B · hay FE candidata en la base pero no está unida (regla de _fe_foto_candidatas, abajo). Subdivisión, en este
+--       elegida a mano o exacta confirmada) o su recepción tiene estado «fe_historica» (211: calza con al menos una FE
+--       anterior al corte; con más de una, la Bandeja muestra «historicas_posibles» > 1 y aun así cuenta como A).
+--       Ojo al leer D1: con el corte FE en el 1-nov, toda A de antes del corte sale de un calce automático.
+--   B · hay FE candidata en la base, no unida a ESTA foto ni ya tomada por OTRA (regla de _fe_foto_candidatas, abajo,
+--       con las recepciones de fe_conciliacion: una FE ya unida a otra foto no cuenta). Subdivisión, en este
 --       orden: proforma · factura sin pago enlazado · factura con pago que el cruce tiene «para revisar» o «exacta por
 --       confirmar» · factura con pago y FE del MISMO emisor sin unir («vencida»: fuera de la ventana o del margen del
 --       cruce) · factura con pago y FE candidata solo de OTRA cédula (la cédula de la foto no es la del emisor).
@@ -19,8 +22,9 @@
 --
 -- Funciones (todas nuevas; ninguna reemplaza otra):
 --   · _fe_fotos_ventana(desde, hasta)   interna: fotos de la ventana, normalizadas como las lee fe_conciliacion.
---   · _fe_foto_candidatas(desde, hasta) interna: LA regla «hay FE candidata» (la reutiliza la pieza 2). Una fila por
---     par foto ↔ FE candidata.
+--   · _fe_foto_candidatas(desde, hasta, recepciones) interna: LA regla «hay FE candidata» (la reutiliza la pieza 2). Una
+--     fila por par foto ↔ FE candidata. Con `recepciones` (la lista homónima de fe_conciliacion) saca las FE que ya
+--     tomó OTRA foto (comprobante_id, exacta_de o historica.id de otra recepción).
 --   · fe_cobertura_fotos(desde, hasta, local) la que llama la pantalla: security definer, SOLO owner (resto 42501).
 -- NO escribe ninguna tabla (I5 intacto: nada en cash_movements, documents, inv_*, fe_*). No toca fe_conciliacion (la
 -- LLAMA; guarda md5 de su cuerpo vivo = 216), sagrados, Caja ni el corte FE.
@@ -38,7 +42,7 @@ begin
     raise exception '239: public.fe_conciliacion no es la de la 216 (md5 distinto): se para sin tocar nada';
   end if;
   if to_regprocedure('public._fe_fotos_ventana(date,date)') is not null
-     or to_regprocedure('public._fe_foto_candidatas(date,date)') is not null
+     or to_regprocedure('public._fe_foto_candidatas(date,date,jsonb)') is not null
      or to_regprocedure('public.fe_cobertura_fotos(date,date,text)') is not null then
     raise exception '239: algo de la 239 ya existe (¿corrió dos veces?): se para sin tocar nada';
   end if;
@@ -99,9 +103,12 @@ comment on function public._fe_fotos_ventana(date, date) is
 -- Hacienda; con o sin corte: también las históricas) es CANDIDATA de una foto si tienen la MISMA moneda y:
 --   regla «mismo emisor»:   misma cédula, total a ±1 % del de la FE y fecha de la foto a ±30 días de la emisión; o
 --   regla «total idéntico»: cualquier emisor, total a ±₡1 (±0,01 en otra moneda) y fecha a ±7 días.
--- Sin total numérico en la foto no hay candidata. NO mira si la FE ya está unida a otra foto ni el local (eso lo decide
--- quien la usa). Una fila por par (foto, FE), con qué regla calzó.
-create function public._fe_foto_candidatas(p_desde date, p_hasta date)
+-- Sin total numérico en la foto no hay candidata. NO es candidata una nota de crédito o débito (solo facturas).
+-- p_recepciones (opcional, la lista «recepciones» que devuelve fe_conciliacion): si viene, una FE que ya tomó OTRA foto
+-- (su comprobante_id, exacta_de o historica.id en la recepción de otro documento) deja de ser candidata; la de la MISMA
+-- foto sigue. Sin p_recepciones (null) la regla es pura. NO mira el local: la pieza 2 tiene que sumarlo antes de cruzar
+-- (con Nosara, una FE de un local no puede ser de una foto del otro). Una fila por par (foto, FE), con qué regla calzó.
+create function public._fe_foto_candidatas(p_desde date, p_hasta date, p_recepciones jsonb default null)
 returns table (document_id uuid, comprobante_id uuid, mismo_emisor boolean, total_identico boolean)
 language sql
 stable
@@ -126,17 +133,26 @@ as $function$
        and coalesce((c.fecha_emision at time zone 'America/Costa_Rica')::date,
                     (c.recibido_en at time zone 'America/Costa_Rica')::date) between p_desde - 31 and p_hasta + 30
   ),
+  -- FE ya tomadas por una foto, según el cruce: (foto, FE)
+  tom as (
+    select distinct (r ->> 'document_id')::uuid as document_id, x.v::uuid as cid
+      from jsonb_array_elements(case when jsonb_typeof(p_recepciones) = 'array' then p_recepciones else '[]'::jsonb end) r
+     cross join lateral (values (r ->> 'comprobante_id'), (r ->> 'exacta_de'), (r -> 'historica' ->> 'id')) x(v)
+     where x.v is not null
+  ),
   par as (
     select fo.document_id, fe.id as comprobante_id,
            (fe.ced = fo.cedula and abs(fo.total - fe.total) <= abs(fe.total) * 0.01 and abs(fo.f_rec - fe.f_em) <= 30) as mismo,
            (abs(fo.total - fe.total) <= case when fo.moneda = 'CRC' then 1 else 0.01 end and abs(fo.f_rec - fe.f_em) <= 7) as identico
       from fo join fe on fe.moneda = fo.moneda and abs(fo.f_rec - fe.f_em) <= 30
   )
-  select par.document_id, par.comprobante_id, par.mismo, par.identico from par where par.mismo or par.identico
+  select par.document_id, par.comprobante_id, par.mismo, par.identico from par
+   where (par.mismo or par.identico)
+     and not exists (select 1 from tom where tom.cid = par.comprobante_id and tom.document_id is distinct from par.document_id)
 $function$;
-revoke all on function public._fe_foto_candidatas(date, date) from public, anon, authenticated;
-comment on function public._fe_foto_candidatas(date, date) is
-  'Mig 239. LA regla «hay FE candidata» de una foto (reutilizable, pieza 2): FE factura/tiquete/factura de compra no excluida ni rechazada, MISMA moneda y (misma cédula, total ±1 %, ±30 días) o (cualquier emisor, total ±₡1 / ±0,01, ±7 días). No mira si la FE ya está unida ni el local. Interna, solo lectura.';
+revoke all on function public._fe_foto_candidatas(date, date, jsonb) from public, anon, authenticated;
+comment on function public._fe_foto_candidatas(date, date, jsonb) is
+  'Mig 239. LA regla «hay FE candidata» de una foto (reutilizable, pieza 2): FE factura/tiquete/factura de compra no excluida ni rechazada, MISMA moneda y (misma cédula, total ±1 %, ±30 días) o (cualquier emisor, total ±₡1 / ±0,01, ±7 días). Con p_recepciones (las de fe_conciliacion) saca las FE ya tomadas por OTRA foto. No mira el local. Interna, solo lectura.';
 
 -- ── 3. El medidor (lo que llama la pantalla) ──────────────────────────────────────────────────────────────────────
 -- Solo owner (resto 42501). p_local null = todos los locales que ve el rol (owner: todos, también las fotos sin pago,
@@ -186,7 +202,7 @@ begin
   ),
   ca as (
     select c.document_id, bool_or(c.mismo_emisor) as mismo
-      from public._fe_foto_candidatas(p_desde, p_hasta) c
+      from public._fe_foto_candidatas(p_desde, p_hasta, v_conc -> 'recepciones') c   -- sin las FE ya tomadas por otra foto
      where c.document_id in (select fo.document_id from fo)
      group by c.document_id
   ),

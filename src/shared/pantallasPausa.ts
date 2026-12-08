@@ -12,7 +12,7 @@
 /** Pestañas de Inventario (`InventarioModule`). `dashboard` es «📊 Stock». */
 export type PestanaInventario =
   | 'dashboard' | 'revision' | 'ingredientes' | 'recetas' | 'consumo' | 'foodcost' | 'movimientos'
-  | 'fe' | 'cruce' | 'costos'
+  | 'fe' | 'cruce' | 'costos' | 'cobertura'
 
 /** Las que la spec pone en pausa (§6 fila 1): Stock, Revisión, Ingredientes, Recetas, Consumo, Food cost, Movimientos. */
 export const PANTALLAS_EN_PAUSA: readonly PestanaInventario[] = Object.freeze([
@@ -76,9 +76,12 @@ export const AVISO_PAUSA_TEXTO =
 
 /** `cruce226`: lo nuevo de PANTALLA del cruce «exacta» (mig 226, PASE-226 §9 opción b): el aviso «exacta, con tu
  *  toque» y el bloque «Pedido repetido» con «Cruzar las dos». */
-export type Novedad = 'cruce226'
+/** `cobertura239`: la pestaña «📷 Cobertura de fotos» (mig 239, fotos sin confirmar pieza 1): medidor solo owner y
+ *  solo lectura. Apagado, la pestaña no existe para nadie (tampoco por `?vista=cobertura`). */
+export type Novedad = 'cruce226' | 'cobertura239'
 export const NOVEDADES: Readonly<Record<Novedad, string>> = Object.freeze({
   cruce226: 'Cruce: «exacta» y «Pedido repetido»',
+  cobertura239: 'Cobertura de fotos',
 })
 const claveNovedad = (n: Novedad, usuario: string, local: string) => `inv.novedad.${n}:${usuario}:${local}`
 

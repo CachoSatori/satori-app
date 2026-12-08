@@ -27,6 +27,7 @@ vi.mock('./InvFacturasFe', () => stub('fe'))
 // el cruce muestra el valor de su interruptor (PASE-226 §9) para probar el cableado
 vi.mock('./InvCruceFe', () => ({ default: (p: { verNuevo226?: boolean }) => <div data-testid="pantalla-cruce">cruce nuevo226={String(!!p.verNuevo226)}</div> }))
 vi.mock('./InvLineasCostos', () => stub('costos'))
+vi.mock('./InvCoberturaFotos', () => stub('cobertura'))
 
 import InventarioModule from './InventarioModule'
 import { guardarVerNovedad, guardarVerPausa, AVISO_PAUSA_TITULO } from '../../shared/pantallasPausa'
@@ -155,6 +156,31 @@ describe('Inventario · interruptor «lo nuevo del cruce» (226)', () => {
     }
     abrir('/inventario?vista=cruce')
     await waitFor(() => expect(screen.getByTestId('pantalla-cruce').textContent).toBe(`cruce nuevo226=${esperado}`))
+    H.profile = { id: 'u-ficticio', role: 'owner' }
+  })
+})
+
+// Mig 239: «📷 Cobertura de fotos» existe solo para el owner que prendió el interruptor en su local; ni por `?vista=`.
+describe('Inventario · «Cobertura de fotos» (239)', () => {
+  it.each([
+    ['owner', true, true], ['owner', false, false], ['manager', true, false], ['contador', true, false],
+  ] as const)('%s con la clave %s → la pestaña se ve: %s', async (rol, prendido, seVe) => {
+    H.profile = { id: 'u-ficticio', role: rol }
+    if (prendido) {
+      guardarVerNovedad('cobertura239', 'owner', 'u-ficticio', 'santa-teresa', true)
+      localStorage.setItem('inv.novedad.cobertura239:u-ficticio:santa-teresa', '1')
+    }
+    abrir('/inventario?vista=cobertura')
+    if (seVe) {
+      await screen.findByTestId('pantalla-cobertura')
+      expect(pestanas()).toContain('📷 Cobertura de fotos')
+    } else {
+      await waitFor(() => expect(document.querySelectorAll('.vt-nav-tab').length).toBeGreaterThan(0))
+      // da tiempo a que el owner lea su local y vuelva a pintar
+      await new Promise(r => setTimeout(r, 20))
+      expect(pestanas()).not.toContain('📷 Cobertura de fotos')
+      expect(screen.queryByTestId('pantalla-cobertura')).toBeNull()
+    }
     H.profile = { id: 'u-ficticio', role: 'owner' }
   })
 })

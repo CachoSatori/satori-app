@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Menores del #482 en pantalla: el aviso de motivo «codigo» en «Por factura». Una línea que coincide con un artículo
 // solo porque se le quitó un código de modelo («Filtro 88B3», «Filtro-88B3» → «Filtro») y una cuyo detalle es solo un
-// código (artículo nuevo «Zq-77») muestran «A confirmar: …» y quedan fuera de «Aceptar las N sugeridas». Datos ficticios.
+// código (artículo nuevo «ZQ-77», tal cual) muestran «A confirmar: …» y quedan fuera de «Aceptar las N sugeridas». Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { Factura } from '../../shared/fe/porFactura'

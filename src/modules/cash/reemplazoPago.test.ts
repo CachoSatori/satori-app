@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { CashMovement } from '../../shared/types/database'
 import {
-  esIdDeOtroLocal,
+  esIdDeOtroLocal, esSaldoFavorVivo,
   reemplazarPago, aplicarReemplazos, reemplazosAbiertos, podarReemplazos, leerReemplazos, guardarReemplazos,
   esDuplicado, claveReemplazos, coincidePago, leerTodosLosReemplazos, anotarEnAparato, enCambioAbierto,
   revisarCambioEnBase, reemplazosDelDia, soltarReemplazo, type ReemplazoPendiente, type DatosPago,
@@ -312,5 +312,17 @@ describe('reemplazarPago — atómico en la base (mig 200)', () => {
     expect(esIdDeOtroLocal(err('42501', false, msg))).toBe(true)
     expect(esIdDeOtroLocal(new Error(msg))).toBe(false)
     expect(crear).not.toHaveBeenCalled(); expect(borrarViejo).not.toHaveBeenCalled()
+  })
+
+  it('mig 238 · 379: saldo a favor vivo (SA379) → sin_cambios con saldoFavor y el mensaje de la base TAL CUAL; no cae al camino viejo', async () => {
+    const crear = nunca(), borrarViejo = nunca()
+    const msg = 'Este pago generó un saldo a favor del proveedor (₡5.000) que sigue vivo. No se puede borrar ni cambiar este pago mientras ese saldo exista. Qué hacer: pedile al dueño que anule el saldo a favor (con una nota) y después volvé a intentar.'
+    const r = await reemplazarPago('viejo', 'n', { ...sinRelectura, crear, borrarViejo, atomico: async () => { throw err('SA379', false, msg) } })
+    expect(r).toEqual({ estado: 'sin_cambios', error: msg, saldoFavor: true })
+    expect(crear).not.toHaveBeenCalled(); expect(borrarViejo).not.toHaveBeenCalled()
+    expect(esSaldoFavorVivo(err('SA379', false, msg))).toBe(true)
+    // Solo el código manda: el mismo texto con otro código, o un Error suelto, no se marca.
+    expect(esSaldoFavorVivo(err('P0001', false, msg))).toBe(false)
+    expect(esSaldoFavorVivo(new Error(msg))).toBe(false)
   })
 })

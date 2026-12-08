@@ -34,6 +34,7 @@ import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'
 import { esCuentaSinCreditos, MSG_EQUIPO_SIN_CANJE } from './equipo'
 import { pideEdadAlValidar } from './edadSocio'
 import { SumarSocioFicha } from './SumarSocio'
+import { AvisoAltaProvisional } from './ConfirmarAltaEscaneo'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
@@ -320,7 +321,7 @@ export default function Escanear() {
       )}
 
       {actual?.kind === 'socio' && (
-        <PanelSocio d={actual.r.datos} onCerrar={cerrarCuenta}
+        <PanelSocio d={actual.r.datos} rol={profile?.role} onCerrar={cerrarCuenta}
           onValidado={async t => { await resolver(actual.codigo, true); setMsg({ tono: 'ok', texto: t }) }} />
       )}
 
@@ -776,8 +777,8 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
  * D6 A (163): si no tiene la edad registrada (autoaltas de antes de la 159), también «Es mayor de 18 años».
  * «Qué aplicar» (10 % + cortesía, visita por factura con el 856) llega en la etapa A4.
  */
-function PanelSocio({ d, onCerrar, onValidado }: {
-  d: ResolverSocio['datos']; onCerrar: () => void; onValidado: (texto: string) => Promise<void>
+function PanelSocio({ d, rol, onCerrar, onValidado }: {
+  d: ResolverSocio['datos']; rol: string | null | undefined; onCerrar: () => void; onValidado: (texto: string) => Promise<void>
 }) {
   const [verifico, setVerifico] = useState(false)
   const [mayor, setMayor] = useState(false)
@@ -836,8 +837,9 @@ function PanelSocio({ d, onCerrar, onValidado }: {
       )}
       {!baja && !pendiente && (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {/* Decisión del dueño (7-dic): manager u owner distinto de quien la cargó la confirma acá; si no, el aviso. */}
           {d.provisional_hasta && (
-            <Aviso tono="info">Alta provisional hasta el {fmtFechaHora(d.provisional_hasta)}: tiene el beneficio; falta que la confirme un manager.</Aviso>
+            <AvisoAltaProvisional key={d.id} miembro={d.id} nombre={d.nombre} provisionalHasta={d.provisional_hasta} rol={rol} />
           )}
           <AvisoCumple c={cumple} />
           <VisitaSocio miembro={d.id} cumple={cumple} onCumpleUsado={recargarCumple} />

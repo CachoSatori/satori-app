@@ -85,4 +85,14 @@ describe('reemplazarPagoEnBase (mig 200)', () => {
     expect(rpcReemplazoCae('42883', 'function public.reemplazar_pago_caja does not exist')).toBe(true)
     expect(rpcReemplazoCae('42501', 'No autorizado para cambiar pagos')).toBe(false)
   })
+
+  it('mig 238 · 379: saldo a favor vivo (SA379) es un «no» de la base: NO cae al camino viejo y el mensaje llega tal cual', async () => {
+    const msg = 'Este pago generó un saldo a favor del proveedor (₡5.000) que sigue vivo. No se puede borrar ni cambiar este pago mientras ese saldo exista. Qué hacer: pedile al dueño que anule el saldo a favor (con una nota) y después volvé a intentar.'
+    h.rpcSpy.mockReturnValueOnce(builder({ data: null, error: { message: msg, code: 'SA379' } }))
+    const e = await falla()
+    expect(e?.caer).toBe(false)
+    expect(e?.code).toBe('SA379')
+    expect(e?.message).toBe(msg)
+    expect(rpcReemplazoCae('SA379', msg)).toBe(false)
+  })
 })

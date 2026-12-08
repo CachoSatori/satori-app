@@ -1,6 +1,6 @@
 /**
  * Miembros (owner, manager): lista con filtros, alta y edición, negocio con selector
- * (+ crear uno nuevo), regenerar el QR, historial y link del portal. El equipo va en
+ * (+ crear uno nuevo), regenerar el QR, historial de créditos, visitas (240) y link del portal. El equipo va en
  * una pestaña aparte. Los contactos solo los ven owner y manager (RLS).
  *
  * Modo `caja` (mig 237, decisiones del dueño 7-dic): la misma lista en SOLO LECTURA para el cajero, en Club → Miembros
@@ -30,6 +30,8 @@ import { Aviso, Btn, Card, Chip } from './ui'
 import { C, inputStyle, labelStyle, fmtFecha, fmtFechaHora, TIPO_MIEMBRO_LABEL, TIPO_NEGOCIO_LABEL, TIPO_MOV_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { filaDeCaja, waEnmascarado, type FilaCaja } from './miembrosCaja'
+import { VisitasSocio } from './VisitasSocio'
+import { textoSinMovimientos } from './visitasSocioTexto'
 
 type Pestana = 'referentes' | 'equipo' | 'socios'
 type Fila = ClubMiembro & { saldo: ClubSaldo | null; negocio: string | null; roles: Array<Pick<ClubRol, 'rol' | 'estado'>>; wa4?: string | null }
@@ -266,6 +268,7 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
   const [recarga, setRecarga] = useState(0)
   const [codigo, setCodigo] = useState('')
   const [movs, setMovs] = useState<ClubMovimiento[] | null>(null)
+  const [nVisitas, setNVisitas] = useState<number | null>(null)   // 240: cuántas visitas trajo la primera página
   const [contacto, setContacto] = useState<{ telefono: string | null; email: string | null } | null>(null)
   const [qr, setQr] = useState('')
   const [aviso, setAviso] = useState<{ tono: 'ok' | 'error'; t: string } | null>(null)
@@ -378,9 +381,9 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
       )}
 
       <Card>
-        <div style={{ fontWeight: 700, marginBottom: 8 }}>Historial</div>
+        <div style={{ fontWeight: 700, marginBottom: 8 }}>Historial de créditos</div>
         {movs === null ? <div style={{ color: C.muted }}>Cargando…</div> : movs.length === 0 ? (
-          <div style={{ color: C.muted }}>Sin movimientos.</div>
+          <div style={{ color: C.muted }}>{textoSinMovimientos(nVisitas)}</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {movs.map(m => (
@@ -397,6 +400,9 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
           </div>
         )}
       </Card>
+
+      {/* 240: las visitas del socio (no son movimientos de créditos); owner y manager, filtrado por local en la base */}
+      <VisitasSocio key={f.id} miembro={f.id} onCantidad={setNVisitas} />
     </div>
   )
 }

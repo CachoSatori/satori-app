@@ -877,7 +877,13 @@
       "nombre": "fe_cobertura_fotos",
       "bloque": "operacion2",
       "rama": "claude/fotos-medidor-cobertura",
-      "destino": "Fotos sin confirmar, pieza 1 (decisiones del dueño D1–D4, 8-dic): medidor «Cobertura de fotos», SOLO LECTURA. Tres funciones nuevas: _fe_fotos_ventana y _fe_foto_candidatas(desde, hasta, recepciones) (internas; la segunda es LA regla «hay FE candidata» que reutiliza la pieza 2; con las recepciones de fe_conciliacion saca las FE ya tomadas por otra foto) y fe_cobertura_fotos (security definer, solo owner): por semana CR, fotos factura/proforma en A (cruzada según fe_conciliacion), B (FE candidata sin unir) y C (solo foto), con sub-baldes y lectura de la IA. Ninguna tabla ni escritura (I5); guarda md5 de fe_conciliacion (216). PR #491 en borrador, SIN FIRMA."
+      "destino": "Fotos sin confirmar, pieza 1 (decisiones del dueño D1–D4, 8-dic): medidor «Cobertura de fotos», SOLO LECTURA. Tres funciones nuevas: _fe_fotos_ventana y _fe_foto_candidatas(desde, hasta, recepciones) (internas; la segunda es LA regla «hay FE candidata» que reutiliza la pieza 2; con las recepciones de fe_conciliacion saca las FE ya tomadas por otra foto) y fe_cobertura_fotos (security definer, solo owner): por semana CR, fotos factura/proforma en A (cruzada según fe_conciliacion), B (FE candidata sin unir) y C (solo foto), con sub-baldes y lectura de la IA. Ninguna tabla ni escritura (I5); guarda md5 de fe_conciliacion (216). En prod el 8-dic (#491), con firma del dueño."
+    },
+    "240": {
+      "nombre": "club_socio_visitas",
+      "bloque": "operacion2",
+      "rama": "claude/club-ficha-visitas",
+      "destino": "Club (decisión del dueño, 8-dic): sección «Visitas» en la ficha del socio. Función nueva club_socio_visitas(miembro, límite, antes) SECURITY DEFINER, STABLE, search_path fijo, solo lectura y sin rastro: owner y manager (manager: ficha y visitas de sus locales, club_ve_ficha); fecha, local y facturas cruzadas (club_cruce_facturas, como el Ranking); sin montos ni contacto; la más nueva arriba, paginada. Ninguna tabla, política ni función existente. 239 reservada por el PR del medidor de fotos: por eso 240. Firma del dueño 8-dic (#492)."
     }
   }
 }

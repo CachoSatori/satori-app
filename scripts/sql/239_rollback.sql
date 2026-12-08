@@ -1,5 +1,5 @@
 -- Vuelta atrás de la 239 (medidor «Cobertura de fotos», solo lectura). Borra las tres funciones y la fila 239 del
--- ledger. No hay datos que deshacer: la 239 no crea tablas ni escribe filas. La pestaña «📷 Cobertura de fotos» (solo
+-- ledger. No hay datos que deshacer: la 239 no crea tablas ni escribe filas. El bloque «📷 Cobertura de fotos» (solo
 -- owner, detrás del interruptor) sin la función muestra el error en la tarjeta y no cambia nada: conviene revertir el
 -- código en el mismo momento (regla 10: si ya está en el ledger de prod, el .sql se queda y la vuelta atrás es una
 -- migración nueva).

@@ -52,8 +52,6 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'cruce',        label: '🔗 Cruce de compras', roles: ['owner','contador','manager'] },
   // Compras F3-mín (mig 208): línea de factura → producto o cuenta, y costos. El manager ve su local (spec §12.1).
   { id: 'costos',       label: '🧮 Líneas y costos', roles: ['owner','contador','manager'] },
-  // Mig 239 (fotos sin confirmar, pieza 1): medidor solo owner y solo lectura; existe solo con el interruptor prendido.
-  { id: 'cobertura',    label: '📷 Cobertura de fotos', roles: ['owner'] },
 ]
 
 /** `?vista=` acepta el id de la pestaña; «stock» es un alias legible de `dashboard`. */
@@ -82,18 +80,18 @@ export default function InventarioModule() {
   const verPausa = leerVerPausa(role, profile?.id, localPausa?.id)
   // Mig 226 (PASE-226 §9, opción b): lo nuevo de pantalla del cruce, solo para el owner que lo prendió en este local.
   const verCruce226 = leerVerNovedad('cruce226', role, profile?.id, localPausa?.id)
-  // Mig 239: «📷 Cobertura de fotos» solo existe si el owner la prendió en este local (si no, ni por `?vista=`).
+  // Mig 239: el bloque «📷 Cobertura de fotos» (medidor solo owner, solo lectura) va ARRIBA de «🔗 Cruce de compras»
+  // solo si el owner lo prendió en este local. Sin pestaña nueva (decisión del 2-dic: Inventario sigue con sus 10).
   const verCobertura = leerVerNovedad('cobertura239', role, profile?.id, localPausa?.id)
-  const tabs = TABS.filter(t => t.id !== 'cobertura' || verCobertura)
 
-  const visibleTabs = tabs.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible')
-  const enPausaOcultas = tabs.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'en_pausa')
+  const visibleTabs = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible')
+  const enPausaOcultas = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'en_pausa')
 
   // Ruta directa (`/inventario?vista=…`): una pestaña visible abre; una en pausa muestra el aviso (nunca la pantalla
   // rota); una que el rol no ve se ignora (el parámetro nunca da permisos).
   const [params, setParams] = useSearchParams()
   const pedida = vistaDeURL(params.get('vista'))
-  const pedidaDef = tabs.find(t => t.id === pedida)
+  const pedidaDef = TABS.find(t => t.id === pedida)
   const estadoPedida = pedidaDef ? estadoPestana(pedidaDef.id, pedidaDef.roles, role, verPausa) : 'sin_permiso'
   const elegida: Tab | undefined = estadoPedida === 'visible' ? pedidaDef?.id : undefined
   const [tabEstado, setTabEstado] = useState<Tab | null>(null)
@@ -199,9 +197,9 @@ export default function InventarioModule() {
             {tab === 'foodcost'     && <InvFoodCost     ingredients={ingredients} />}
             {tab === 'movimientos'  && <InvMovimientos  ingredients={ingredients} movements={movements} onRefresh={reload} profile={profile} />}
             {tab === 'fe'           && <InvFacturasFe rol={role} />}
+            {tab === 'cruce'        && verCobertura && <InvCoberturaFotos />}
             {tab === 'cruce'        && <InvCruceFe rol={role} verNuevo226={verCruce226} />}
             {tab === 'costos'       && <InvLineasCostos rol={role} />}
-            {tab === 'cobertura'    && verCobertura && <InvCoberturaFotos />}
           </div>
         </Suspense>
       )}

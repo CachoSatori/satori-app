@@ -32,7 +32,7 @@
 > Fila de Inventario, «🧮 Líneas y costos» **editar, fusionar y aceptar en lote con deshacer** (mig 229, ítem 42): verificada contra la rama `claude/42-catalogo-editar-fusionar` sobre `main` en `712ac20` (05/12/2026); `verificado_en_commit` = `712ac20` + ese PR (en borrador, SIN FIRMA). El texto está debajo de la tabla («Inventario · editar, fusionar y lote»); manda sobre lo que la fila dice de «Aceptar las N sugeridas» (en fila) y de «Pasar a otro artículo y desactivar». Ronda 4 (Grok 350 y 351, reactivar un artículo bajado a mano o fusionado): verificada en la misma rama, pruebas SQL y carrera; pantalla sin cambios de código (el mensaje lo da la base).
 > Fila de Inventario, permisos del **libro viejo de stock** (mig 232, PR 13 de SPEC-flujo-compras-stock, C-6): verificada contra la rama `claude/pr13-cerrar-libro-viejo` sobre `main` en `712ac20` (05/12/2026); `verificado_en_commit` = `712ac20` + ese PR (en borrador). Sin cambio de pantallas: Stock, Revisión, Ingredientes, Recetas, Consumo, Food Cost y Movimientos siguen en pausa; en ellas solo el owner puede guardar (antes también manager y cajero). El cajero no escribe en el inventario viejo y sigue viendo igual la lista «📦 Inventario pendiente» de la Bandeja. (Esa lista se retiró de la Bandeja el 7-dic: ver la fila siguiente.)
 > Fila de Bandeja, **sin «📦 Inventario pendiente»** y fila de Inventario, **encabezado «Compras e inventario»** (hallazgo 366 de Grok, D-G24-8 (a), decisión del dueño 7-dic; sin migración): verificadas contra la rama `claude/bandeja-sin-inventario-pendiente` sobre `main` en `de70086` (07/12/2026); `verificado_en_commit` = `de70086` + ese PR (en borrador).
-> Fila de Inventario, **«📷 Cobertura de fotos»** (mig 239, fotos sin confirmar pieza 1, solo owner y solo lectura): verificada contra la rama `claude/fotos-medidor-cobertura` sobre `main` en `645f2d4` (08/12/2026); `verificado_en_commit` = `645f2d4` + ese PR (en borrador, SIN FIRMA). Lógica pura, contrato con la migración y prueba de render del interruptor (sin recorrer la pantalla en staging). El texto está debajo de la tabla («Inventario · Cobertura de fotos»).
+> Fila de Inventario, **«📷 Cobertura de fotos»** (mig 239, fotos sin confirmar pieza 1, solo owner y solo lectura): verificada contra la rama `claude/fotos-medidor-cobertura` sobre `main` en `645f2d4` (08/12/2026); `verificado_en_commit` = `645f2d4` + ese PR (en borrador, SIN FIRMA). Bloque arriba del cruce, sin pestaña nueva. Lógica pura, contrato con la migración y prueba de render del interruptor (sin recorrer la pantalla en staging). El texto está debajo de la tabla («Inventario · Cobertura de fotos»).
 > **Borrador, validar en el local.** Describe el comportamiento esperado: qué ve y qué puede hacer cada rol
 > en la pantalla.
 
@@ -89,8 +89,8 @@ quedan para ellos.
 
 ### Inventario · Cobertura de fotos (mig 239)
 
-Solo el **owner**, y solo si prendió «Cobertura de fotos» en Admin → Locales (guía 6.6, Tarea 5e); para el resto del
-equipo la pestaña no existe (tampoco con `?vista=cobertura`). **Solo lectura:** no cambia nada en Caja, la Bandeja, el
+Un bloque **arriba de «🔗 Cruce de compras»** (no es una pestaña nueva). Solo el **owner**, y solo si prendió
+«Cobertura de fotos» en Admin → Locales (guía 6.6, Tarea 5e); el resto del equipo no lo ve. **Solo lectura:** no cambia nada en Caja, la Bandeja, el
 cruce ni el inventario.
 
 - **Qué muestra:** por semana (lunes a domingo, hora CR), las fotos de la Bandeja de tipo factura o proforma, con o sin

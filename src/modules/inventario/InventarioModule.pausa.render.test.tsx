@@ -160,27 +160,24 @@ describe('Inventario · interruptor «lo nuevo del cruce» (226)', () => {
   })
 })
 
-// Mig 239: «📷 Cobertura de fotos» existe solo para el owner que prendió el interruptor en su local; ni por `?vista=`.
+// Mig 239: el bloque «📷 Cobertura de fotos» va arriba del cruce solo para el owner que prendió el interruptor en su local.
 describe('Inventario · «Cobertura de fotos» (239)', () => {
   it.each([
     ['owner', true, true], ['owner', false, false], ['manager', true, false], ['contador', true, false],
-  ] as const)('%s con la clave %s → la pestaña se ve: %s', async (rol, prendido, seVe) => {
+  ] as const)('%s con la clave %s → el bloque se ve: %s', async (rol, prendido, seVe) => {
     H.profile = { id: 'u-ficticio', role: rol }
     if (prendido) {
       guardarVerNovedad('cobertura239', 'owner', 'u-ficticio', 'santa-teresa', true)
       localStorage.setItem('inv.novedad.cobertura239:u-ficticio:santa-teresa', '1')
     }
-    abrir('/inventario?vista=cobertura')
-    if (seVe) {
-      await screen.findByTestId('pantalla-cobertura')
-      expect(pestanas()).toContain('📷 Cobertura de fotos')
-    } else {
-      await waitFor(() => expect(document.querySelectorAll('.vt-nav-tab').length).toBeGreaterThan(0))
-      // da tiempo a que el owner lea su local y vuelva a pintar
-      await new Promise(r => setTimeout(r, 20))
-      expect(pestanas()).not.toContain('📷 Cobertura de fotos')
+    abrir('/inventario?vista=cruce')
+    await screen.findByTestId('pantalla-cruce')
+    if (seVe) await screen.findByTestId('pantalla-cobertura')
+    else {
+      await new Promise(r => setTimeout(r, 20))   // da tiempo a que el owner lea su local y vuelva a pintar
       expect(screen.queryByTestId('pantalla-cobertura')).toBeNull()
     }
+    expect(pestanas()).not.toContain('📷 Cobertura de fotos')   // sin pestaña nueva
     H.profile = { id: 'u-ficticio', role: 'owner' }
   })
 })

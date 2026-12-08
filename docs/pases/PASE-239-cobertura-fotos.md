@@ -22,8 +22,8 @@ esquema y permisos). Validación física: la ve solo el dueño, detrás de su in
 **No pasa:** ninguna tabla, política, grant de tabla ni función existente; **no escribe nada** (I5: ni `cash_movements`,
 `documents`, `inv_*` ni `fe_*`); `fe_conciliacion` intacta (guarda md5); sagrados sin cambios.
 
-**Qué ve el personal:** nada. El dueño ve «📷 Cobertura de fotos» en Inventario solo si prende «Cobertura de fotos» en
-Admin → Locales (guía 6.6 Tarea 5e; `INVENTARIO.md`).
+**Qué ve el personal:** nada. El dueño ve el bloque «📷 Cobertura de fotos» arriba de «🔗 Cruce de compras» solo si
+prende «Cobertura de fotos» en Admin → Locales (guía 6.6 Tarea 5e; `INVENTARIO.md`). Sin pestaña nueva.
 
 ## 2. SHA y huellas
 
@@ -82,7 +82,7 @@ select (select max(version) from supabase_migrations.schema_migrations) as ledge
 rollback;
 ```
 
-Después, el dueño (con su sesión): Admin → Locales → «Cobertura de fotos» prendido → Inventario → «📷 Cobertura de fotos»
+Después, el dueño (con su sesión): Admin → Locales → «Cobertura de fotos» prendido → Inventario → «🔗 Cruce de compras»
 → la ventana 1–22 nov tiene que dar ≈ 30 / 70 / 33 (puede moverse si se cruzaron fotos desde el 8-dic).
 
 ## 6. Criterios de parada
@@ -94,7 +94,7 @@ Después, el dueño (con su sesión): Admin → Locales → «Cobertura de fotos
 ## 7. Vuelta atrás
 
 `scripts/sql/239_rollback.sql` (borra las tres funciones y la fila 239; no hay datos que deshacer) **y en el mismo
-momento** un PR que saca la pestaña (revert del código). Regla 10: si la 239 ya está en el ledger de prod, su `.sql` NO se
+momento** un PR que saca el bloque (revert del código). Regla 10: si la 239 ya está en el ledger de prod, su `.sql` NO se
 borra de `main`; la vuelta atrás es una migración nueva que hace el `drop`.
 
 ## 8. Orden

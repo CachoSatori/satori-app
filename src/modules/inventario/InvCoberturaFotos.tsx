@@ -1,7 +1,7 @@
 /**
  * InvCoberturaFotos — medidor «Cobertura de fotos» (mig 239, fotos sin confirmar, pieza 1). SOLO owner y SOLO lectura:
- * no cambia nada en Caja, la Bandeja, el cruce ni el inventario. Aparece en Inventario solo si el owner prendió
- * «Cobertura de fotos» en Admin → Locales (shared/pantallasPausa.ts, novedad `cobertura239`).
+ * no cambia nada en Caja, la Bandeja, el cruce ni el inventario. Va arriba de «🔗 Cruce de compras» solo si el owner
+ * prendió «Cobertura de fotos» en Admin → Locales (shared/pantallasPausa.ts, novedad `cobertura239`); sin pestaña nueva.
  *
  * Por semana CR: cuántas fotos (factura o proforma) ya tienen su factura electrónica (A), cuántas tienen una FE
  * candidata sin unir (B) y cuántas son solo foto (C), con sus ítems y la lectura de la IA.
@@ -61,7 +61,7 @@ export default function InvCoberturaFotos() {
   const tot = totalCobertura(filas)
 
   return (
-    <div data-testid="cobertura-fotos" style={{ padding: '1rem 0', maxWidth: 1100 }}>
+    <div data-testid="cobertura-fotos" style={{ padding: '1rem 0', maxWidth: 1100, borderBottom: '1px solid var(--c-linea)', marginBottom: '1rem' }}>
       <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.05rem', color: 'var(--c-oro-texto)', marginBottom: '0.35rem' }}>
         📷 Cobertura de fotos
       </div>

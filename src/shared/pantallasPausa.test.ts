@@ -61,3 +61,22 @@ describe('novedad cruce226 (interruptor solo-owner)', () => {
     expect(leerVerNovedad('cruce226', 'owner', 'u1', null)).toBe(false)
   })
 })
+
+// Mig 239: «Cobertura de fotos» (medidor solo owner), mismo mecanismo, clave aparte de las otras dos.
+describe('novedad cobertura239 (interruptor solo-owner)', () => {
+  it('por usuario y por local; solo el owner; no prende ni el cruce ni las pantallas en pausa', () => {
+    expect(leerVerNovedad('cobertura239', 'owner', 'u9', 'local-a')).toBe(false)
+    expect(guardarVerNovedad('cobertura239', 'owner', 'u9', 'local-a', true)).toBe(true)
+    expect(leerVerNovedad('cobertura239', 'owner', 'u9', 'local-a')).toBe(true)
+    expect(leerVerNovedad('cobertura239', 'owner', 'u9', 'local-b')).toBe(false)
+    expect(leerVerNovedad('cruce226', 'owner', 'u9', 'local-a')).toBe(false)
+    expect(leerVerPausa('owner', 'u9', 'local-a')).toBe(false)
+    for (const rol of ['contador', 'manager', 'cajero', '', null]) {
+      expect(guardarVerNovedad('cobertura239', rol, 'u8', 'local-a', true)).toBe(false)
+    }
+    localStorage.setItem('inv.novedad.cobertura239:u8:local-a', '1')
+    expect(leerVerNovedad('cobertura239', 'manager', 'u8', 'local-a')).toBe(false)
+    expect(guardarVerNovedad('cobertura239', 'owner', 'u9', 'local-a', false)).toBe(true)
+    expect(leerVerNovedad('cobertura239', 'owner', 'u9', 'local-a')).toBe(false)
+  })
+})

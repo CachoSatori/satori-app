@@ -34,6 +34,7 @@ const InvRevision     = lazy(() => import('./InvRevision'))
 const InvFacturasFe   = lazy(() => import('./InvFacturasFe'))
 const InvCruceFe      = lazy(() => import('./InvCruceFe'))
 const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
+const InvCoberturaFotos = lazy(() => import('./InvCoberturaFotos'))
 
 type Tab = PestanaInventario
 
@@ -79,6 +80,9 @@ export default function InventarioModule() {
   const verPausa = leerVerPausa(role, profile?.id, localPausa?.id)
   // Mig 226 (PASE-226 §9, opción b): lo nuevo de pantalla del cruce, solo para el owner que lo prendió en este local.
   const verCruce226 = leerVerNovedad('cruce226', role, profile?.id, localPausa?.id)
+  // Mig 239: el bloque «📷 Cobertura de fotos» (medidor solo owner, solo lectura) va ARRIBA de «🔗 Cruce de compras»
+  // solo si el owner lo prendió en este local. Sin pestaña nueva (decisión del 2-dic: Inventario sigue con sus 10).
+  const verCobertura = leerVerNovedad('cobertura239', role, profile?.id, localPausa?.id)
 
   const visibleTabs = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible')
   const enPausaOcultas = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'en_pausa')
@@ -193,6 +197,7 @@ export default function InventarioModule() {
             {tab === 'foodcost'     && <InvFoodCost     ingredients={ingredients} />}
             {tab === 'movimientos'  && <InvMovimientos  ingredients={ingredients} movements={movements} onRefresh={reload} profile={profile} />}
             {tab === 'fe'           && <InvFacturasFe rol={role} />}
+            {tab === 'cruce'        && verCobertura && <InvCoberturaFotos />}
             {tab === 'cruce'        && <InvCruceFe rol={role} verNuevo226={verCruce226} />}
             {tab === 'costos'       && <InvLineasCostos rol={role} />}
           </div>

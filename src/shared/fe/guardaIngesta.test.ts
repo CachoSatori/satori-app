@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProductoCat } from './costos'
 import { aConfirmarPorCodigo, guardaDeLinea, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda } from './guardaIngesta'
-import { aConfirmarPorEmpaque, propuestaCompleta, sugerirLinea, type Contexto, type LineaFe, type Origen, type Propuesta } from './sugerencias'
+import { aConfirmarPorEmpaque, nombreNuevo, propuestaCompleta, sugerirLinea, type Contexto, type LineaFe, type Origen, type Propuesta } from './sugerencias'
 
 const prod = (id: string, nombre: string, unidad: string, extra: object = {}) =>
   ({ id, location_id: 'L', nombre, unidad, area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos', ...extra }) as ProductoCat
@@ -169,6 +169,36 @@ describe('ronda 2 #482 · código de modelo quitado del nombre: fuera del lote',
     expect(aConfirmarPorCodigo(p)).not.toBeNull()
     expect(m).toBe('empaque')
     expect(motivo(L('Filtro 88B3')).m).toBe('codigo')
+  })
+  // menores del #482: el código pegado con guion o barra dejaba el nombre propuesto VACÍO («Filtro-88B3» → «»)
+  it.each([
+    ['Filtro-88B3', 'pFi', '88B3'], ['88B3-Filtro', 'pFi', '88B3'], ['Pila/CR2032', 'pPi', 'CR2032'],
+  ])('«%s» (código pegado) → «%s» por nombre, fuera del lote con el aviso de código', (detalle, id, cod) => {
+    expect(nombreNuevo(detalle)).not.toBe('')
+    const { p, m } = motivo(L(detalle))
+    expect(p).toMatchObject({ tipo: 'producto', producto_id: id, origen: 'nombre', codigoQuitado: cod })
+    expect(m).toBe('codigo')
+  })
+  it('menores del #482 · nombre nuevo con código pegado: queda el texto sin el código, nunca vacío', () => {
+    expect(nombreNuevo('Filtro-88B3')).toBe('Filtro')
+    expect(nombreNuevo('Aceite-5W30 Motor')).toBe('Aceite motor')
+    expect(nombreNuevo('Refresco-2L')).not.toBe('')    // sin código: igual que antes
+    for (const d of ['88B3', 'ZQ-77', 'CR2032-88B3']) expect(nombreNuevo(d), d).not.toBe('')
+  })
+  it('menores del #482 · detalle que es SOLO un código: nombre = el código, «a confirmar» con el aviso (no al lote)', () => {
+    const l = { ...L('ZQ-77'), impuesto_tarifa: 1 }
+    const { p, m } = motivo(l)
+    expect(p).toMatchObject({ tipo: 'nuevo', origen: 'nuevo', soloCodigo: 'ZQ-77', nuevo: { nombre: 'Zq-77' } })
+    expect(propuestaCompleta(p)).toBe(true)
+    expect(m).toBe('codigo')
+    expect(aConfirmarPorCodigo(p)).toBe('el detalle es solo un código («ZQ-77»): ¿cómo se llama el producto?')
+    // control: un artículo nuevo con nombre de verdad no lleva la marca y entra al lote
+    const { p: q, m: mq } = motivo({ ...L('Escoba plástica'), impuesto_tarifa: 1 })
+    expect(q).toMatchObject({ tipo: 'nuevo', nuevo: { nombre: 'Escoba plástica' } })
+    expect(q.tipo === 'nuevo' && q.soloCodigo).toBeFalsy()
+    expect(mq).toBeNull()
+    // con el nombre corregido a mano (origen manual), sin el aviso
+    expect(aConfirmarPorCodigo({ ...(p as Extract<Propuesta, { tipo: 'nuevo' }>), origen: 'manual' })).toBeNull()
   })
   it('elegido a mano o igual sin limpiar: sin el motivo', () => {
     expect(aConfirmarPorCodigo({ tipo: 'producto', producto_id: 'pFi', factor: 1, origen: 'manual', codigoQuitado: '88B3' })).toBeNull()

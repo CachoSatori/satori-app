@@ -467,7 +467,9 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
       {(() => {
         // ronda 2 del #482: coincide solo por el nombre limpio y se quitó un código de modelo: a confirmar, fuera del lote
         const porque = aConfirmarPorCodigo(p)
-        return porque ? <div data-bloque="codigo-quitado">A confirmar: {porque} Aceptala en esta línea si es el mismo (no entra en «Aceptar las N sugeridas»).</div> : null
+        // menores del #482: un artículo nuevo cuyo nombre quedó solo el código: se le pone nombre con «Cambiar»
+        const sigue = p.tipo === 'nuevo' ? 'Ponele nombre con «Cambiar» y aceptala en esta línea' : 'Aceptala en esta línea si es el mismo'
+        return porque ? <div data-bloque="codigo-quitado">A confirmar: {porque} {sigue} (no entra en «Aceptar las N sugeridas»).</div> : null
       })()}
       {otraLineaAvisa && <div data-bloque="grupo-con-aviso">Otra línea igual de esta factura tiene un aviso: se decide en esa (no entra en «Aceptar las N sugeridas»).</div>}
       {(() => {

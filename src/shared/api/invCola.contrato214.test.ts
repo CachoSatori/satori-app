@@ -87,9 +87,8 @@ describe('mig 214 — la app y la base', () => {
     expect(h).toHaveLength(1)
     expect(h[0]).toMatchObject({ location_id: 'l', proveedor: 'p', llave: 'k', lineas: 3, ultima_fecha: '2026-10-01', antecedentes: [] })
   })
-  it('número registrado: 214 en migraciones-reservadas.json y en la tabla de ESTADO', () => {
+  it('número registrado: 214 en migraciones-reservadas.json (fuente única desde el 9-dic: ESTADO ya no lleva tabla de números)', () => {
     const j = JSON.parse(leer('supabase/migraciones-reservadas.json'))
     expect(j.asignadas['214']).toMatchObject({ nombre: 'inv_cola_desde_corte', bloque: 'operacion2' })
-    expect(leer('ESTADO.md')).toMatch(/\| 214 \|/)
   })
 })

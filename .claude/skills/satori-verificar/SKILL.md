@@ -39,6 +39,6 @@ Con el SHA verificado y fecha CR; un push nuevo la invalida.
 
 - [ ] Cada «no» lleva detalle y qué falta; el PR no queda listo con un «no» abierto ni con NO PROBADO sin dueño. Cierre en una línea: qué se verificó, en qué entorno, qué quedó sin probar y qué debe mirar el dueño en persona.
 
-## 7. Rondas y volumen (obligatorio desde el 1-dic-2026)
-- [ ] **P1:** máximo 3 rondas por PR. Desde la 2.ª, el verificador independiente recorre solo lo que cambió desde la cabeza de la ronda anterior (diff entre cabezas), salvo que el cambio toque algo ya aprobado. Sin «LISTO» en la 3.ª no hay 4.ª: se para y se replantea con el coordinador (y el dueño si es plata o esquema).
-- [ ] **P2:** si el cambio toca compras, ventas o inventario (RPC, consulta pesada o pantalla que recorre historial), confirmá que el PR trae la medición en staging con volumen parecido al de prod (filas, tiempo, meta) y, si podés, repetí una medición propia de solo lectura. Sin medición: NO PROBADO, no «OK».
+## 7. Rondas y volumen
+- [ ] Rondas: **P1** (`satori-estandar-pr` §9); desde la 2.ª recorrés solo lo que cambió entre cabezas, salvo que toque algo ya aprobado.
+- [ ] Compras, ventas o inventario: el PR trae la medición **P2** (`satori-migraciones-y-prod` §2); si podés, repetí una de solo lectura. Sin medición: NO PROBADO, no «OK».

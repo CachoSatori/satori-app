@@ -1,5 +1,6 @@
-// Numeración de migraciones (decisión del dueño, 08/11): bloque por rama, sin repetidos y con la
-// tabla de ESTADO.md al día. Corre en el gate (vitest). Ver supabase/migraciones-reservadas.json.
+// Numeración de migraciones (decisión del dueño, 08/11): bloque por rama y sin repetidos. Corre en el gate (vitest).
+// Fuente única: supabase/migraciones-reservadas.json. (9-dic, auditoría del harness aprobada por el dueño) ESTADO.md ya no
+// lleva la tabla número a número: la prueba lee solo el JSON (la tabla chocaba en cada PR con migración; R44, lección d).
 //
 // Falla si:
 //   · dos archivos de supabase/migrations/ tienen la misma versión;
@@ -9,7 +10,6 @@
 //     o el archivo de origen sigue en el repo (se renombra, no se copia);
 //   · el registro se contradice (bloques que se pisan, un número en dos lugares, una asignada fuera
 //     de su bloque);
-//   · ESTADO.md no lista los bloques o algún número registrado;
 //   · (R16) un .sql NUEVO (su ruta no existe en la base del PR: GATE_BASE, o el merge-base con origin/main; incluye los
 //     renombrados) no tiene un número mayor que «ultimo_ledger_prod»: Branching rechaza una versión menor que la última aplicada en prod.
 // La regla del pase a prod («ningún número ≤ al último del ledger de prod») depende de la base y se
@@ -44,6 +44,23 @@ function migraciones(): { version: string; nombre: string; archivo: string }[] {
     })
 }
 
+/** Migraciones ≥ PRIMER_BLOQUE que no están en «asignadas», con otro nombre o fuera del bloque de su rama. */
+function fueraDelRegistro(migs: { version: string; nombre: string; archivo: string }[], reg: Registro): string[] {
+  const malas: string[] = []
+  for (const m of migs) {
+    if (!/^\d{3}$/.test(m.version) || Number(m.version) < PRIMER_BLOQUE) continue
+    const a = reg.asignadas[m.version]
+    if (!a) { malas.push(`${m.archivo}: no está en «asignadas» de migraciones-reservadas.json`); continue }
+    if (a.nombre !== m.nombre) malas.push(`${m.archivo}: el registro dice «${a.nombre}»`)
+    const b = reg.bloques[a.bloque]
+    if (!b) malas.push(`${m.archivo}: bloque «${a.bloque}» inexistente`)
+    else if (Number(m.version) < b.desde || Number(m.version) > b.hasta) {
+      malas.push(`${m.archivo}: fuera del bloque «${a.bloque}» (${b.desde}–${b.hasta})`)
+    }
+  }
+  return malas
+}
+
 describe('numeración de migraciones', () => {
   const migs = migraciones()
 
@@ -59,19 +76,18 @@ describe('numeración de migraciones', () => {
   })
 
   it(`toda migración ≥ ${PRIMER_BLOQUE} está registrada, con su nombre, dentro del bloque de su rama`, () => {
-    const malas: string[] = []
-    for (const m of migs) {
-      if (!/^\d{3}$/.test(m.version) || Number(m.version) < PRIMER_BLOQUE) continue
-      const a = REG.asignadas[m.version]
-      if (!a) { malas.push(`${m.archivo}: no está en «asignadas» de migraciones-reservadas.json`); continue }
-      if (a.nombre !== m.nombre) malas.push(`${m.archivo}: el registro dice «${a.nombre}»`)
-      const b = REG.bloques[a.bloque]
-      if (!b) malas.push(`${m.archivo}: bloque «${a.bloque}» inexistente`)
-      else if (Number(m.version) < b.desde || Number(m.version) > b.hasta) {
-        malas.push(`${m.archivo}: fuera del bloque «${a.bloque}» (${b.desde}–${b.hasta})`)
-      }
-    }
-    expect(malas).toEqual([])
+    expect(fueraDelRegistro(migs, REG)).toEqual([])
+  })
+
+  it('control: una migración sin reservar, con otro nombre o fuera de su bloque cae (la guarda muerde)', () => {
+    const ultima = Math.max(...Object.keys(REG.asignadas).map(Number))
+    const libre = String(ultima + 1).padStart(3, '0')
+    const [v, a] = Object.entries(REG.asignadas).find(([, x]) => REG.bloques[x.bloque]?.tipo === 'creacion')!
+    expect(fueraDelRegistro([{ version: libre, nombre: 'sin_reservar', archivo: `${libre}_sin_reservar.sql` }], REG)).toHaveLength(1)
+    expect(fueraDelRegistro([{ version: v, nombre: `${a.nombre}_otro`, archivo: `${v}_${a.nombre}_otro.sql` }], REG)).toHaveLength(1)
+    const fuera: Registro = { ...REG, asignadas: { ...REG.asignadas, [v]: { ...a, bloque: 'pase' } } }
+    expect(fueraDelRegistro([{ version: v, nombre: a.nombre, archivo: `${v}_${a.nombre}.sql` }], fuera).length).toBeGreaterThan(0)
+    expect(fueraDelRegistro([{ version: '085', nombre: 'antes_de_los_bloques', archivo: '085_antes_de_los_bloques.sql' }], REG)).toEqual([])
   })
 
   it('las migraciones 081–085 son las registradas como usadas antes de los bloques', () => {
@@ -132,19 +148,6 @@ describe('numeración de migraciones', () => {
     expect(malas).toEqual([])
   })
 
-  it('ESTADO.md lista los bloques y cada número registrado', () => {
-    const estado = readFileSync(join(RAIZ, 'ESTADO.md'), 'utf8')
-    const i = estado.indexOf('### Numeración de migraciones')
-    expect(i, 'falta la sección «### Numeración de migraciones» en ESTADO.md').toBeGreaterThan(-1)
-    const seccion = estado.slice(i, estado.indexOf('\n## ', i) === -1 ? undefined : estado.indexOf('\n## ', i))
-    for (const [nombre, b] of Object.entries(REG.bloques)) {
-      expect(seccion, `bloque ${nombre}`).toContain(`${String(b.desde).padStart(3, '0')}–${b.hasta}`)
-    }
-    for (const v of [...Object.keys(REG.usadas_antes_de_los_bloques), ...Object.keys(REG.asignadas)]) {
-      expect(seccion, `número ${v}`).toMatch(new RegExp(`\\| ${v} \\|`))
-    }
-  })
-
   it('el registro declara el último número del ledger de prod', () => {
     expect(Number.isInteger(REG.ultimo_ledger_prod), 'falta «ultimo_ledger_prod» en migraciones-reservadas.json').toBe(true)
     expect(migs.some(m => Number(m.version) === REG.ultimo_ledger_prod), 'ningún .sql tiene el número de «ultimo_ledger_prod»').toBe(true)
@@ -164,7 +167,7 @@ describe('numeración de migraciones', () => {
       .map(f => {
         const reg = REG.asignadas[f.split('_')[0]]
         const pista = reg?.rama ? ` · está registrada para la rama «${reg.rama}»: si ya está en main, tu base ${corta} está vieja → \`git fetch origin main\` y volvé a correr` : ''
-        return `${f}: número ≤ ${REG.ultimo_ledger_prod} (último del ledger de prod), nueva respecto de la base ${corta}. Renumerala al siguiente libre mayor que ${REG.ultimo_ledger_prod} (bloque de pase 150–199 si cabe), en el mismo PR y registrada en migraciones-reservadas.json y ESTADO (R16)${pista}`
+        return `${f}: número ≤ ${REG.ultimo_ledger_prod} (último del ledger de prod), nueva respecto de la base ${corta}. Renumerala al siguiente libre mayor que ${REG.ultimo_ledger_prod} (bloque de pase 150–199 si cabe), en el mismo PR y registrada en migraciones-reservadas.json (R16)${pista}`
       })
     expect(malas).toEqual([])
   })

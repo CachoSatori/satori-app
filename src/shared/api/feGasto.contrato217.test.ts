@@ -146,10 +146,9 @@ describe('mig 217 — la app y la base', () => {
       for (const p of [...args.matchAll(/(p_\w+):/g)].map(m => m[1])) expect(firma, `${fn}.${p}`).toContain(p)
     }
   })
-  it('número registrado: 217 (y la 216 de la pieza 3) en migraciones-reservadas.json y en la tabla de ESTADO', () => {
+  it('número registrado: 217 (y la 216 de la pieza 3) en migraciones-reservadas.json (fuente única desde el 9-dic: ESTADO ya no lleva tabla de números)', () => {
     const j = JSON.parse(leer('supabase/migraciones-reservadas.json'))
     expect(j.asignadas['217']).toMatchObject({ nombre: 'fe_emisor_gasto', bloque: 'operacion2' })
     expect(j.asignadas['216']).toBeTruthy()
-    expect(leer('ESTADO.md')).toMatch(/\| 217 \|/)
   })
 })

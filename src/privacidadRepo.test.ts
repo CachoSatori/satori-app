@@ -1,5 +1,6 @@
 // (16-nov, regla «Repo público» de CLAUDE.md) El repo es público: ni el nombre de pila del dueño ni correos reales.
-// Esta prueba recorre TODOS los archivos de texto (docs/, .md, scripts, .claude/, club-web/) y falla si aparece:
+// Esta prueba recorre TODOS los archivos de texto (docs/ entero, .md, scripts, .claude/, club-web/) y falla si aparece
+// (que `.claude/` y `docs/` sigan cubiertos lo controla su propia prueba de cobertura, 9-dic):
 //   1. El nombre de pila del dueño (también pegado a otra palabra, como en una ruta de usuario). Se compara por hash
 //      SHA-256 de cada palabra normalizada (minúsculas, sin tildes) y de sus prefijos: el nombre no está en el archivo.
 //      Ojo: un hash de un nombre común se puede adivinar con un diccionario; esto evita el texto plano, no es un secreto.
@@ -15,7 +16,8 @@
 // dueño. Están por hash y por archivo: un lugar nuevo hace caer la prueba. Sacarlos de la lista cuando se arreglen.
 import { test, expect } from 'vitest'
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
 const RAIZ = new URL('..', import.meta.url).pathname
@@ -229,13 +231,32 @@ test('la guarda de teléfonos: cae con uno plausible (con o sin +506, guiones o 
   expect(cae(plausible)[0]).not.toContain(plausible)          // y no repite el número
 })
 
+/** Los archivos que recorre el escaneo (ruta relativa con `/`). Una sola lista para el escaneo y para el control de cobertura. */
+export function archivosEscaneados(): string[] {
+  return archivos(RAIZ)
+    .map(p => ({ p, rel: relative(RAIZ, p).split(sep).join('/') }))
+    .filter(({ rel }) => !FUERA_RUTAS.some(r => rel.startsWith(r)) && !FUERA_ARCHIVOS.has(rel))
+    .filter(({ p }) => !BINARIOS.test(p) && statSync(p).size <= 5_000_000)
+    .map(({ rel }) => rel)
+}
+
+// (9-dic, auditoría del harness aprobada por el dueño) La regla «Repo público» vale también para las skills y TODA la
+// documentación. El escaneo ya las recorría, pero las skills decían «.claude/ y docs/ a mano»: este control lo vuelve
+// guarda. Si alguien saca `.claude` o una carpeta de `docs/` del escaneo (FUERA, FUERA_RUTAS), cae.
+test('el escaneo cubre todo `.claude/` y todo `docs/` (todo archivo de texto versionado ahí)', () => {
+  const vistos = new Set(archivosEscaneados())
+  const versionados = execFileSync('git', ['ls-files', '-z', '--', '.claude', 'docs'], { cwd: RAIZ, encoding: 'utf8' })
+    .split('\0').filter(Boolean)
+    .filter(rel => !BINARIOS.test(rel) && existsSync(join(RAIZ, rel)) && statSync(join(RAIZ, rel)).size <= 5_000_000)
+  expect(versionados.some(r => r.startsWith('.claude/skills/')), 'git ls-files no trajo .claude/skills (¿clon sin git?)').toBe(true)
+  expect(versionados.some(r => r.startsWith('docs/historico/')), 'git ls-files no trajo docs/historico').toBe(true)
+  expect(versionados.filter(r => !vistos.has(r))).toEqual([])
+})
+
 test('ningún archivo del repo tiene el nombre de pila del dueño, correos reales ni teléfonos que parezcan reales fuera de lo permitido', () => {
   const malos: string[] = []
-  for (const p of archivos(RAIZ)) {
-    const rel = relative(RAIZ, p).split(sep).join('/')
-    if (FUERA_RUTAS.some(r => rel.startsWith(r)) || FUERA_ARCHIVOS.has(rel)) continue
-    if (BINARIOS.test(p) || statSync(p).size > 5_000_000) continue
-    const t = readFileSync(p, 'utf8')
+  for (const rel of archivosEscaneados()) {
+    const t = readFileSync(join(RAIZ, rel), 'utf8')
     if (tieneNombre(t)) malos.push(`${rel}: nombre de pila del dueño`)
     malos.push(...correosMalos(rel, t))
     malos.push(...telefonosMalos(rel, t))

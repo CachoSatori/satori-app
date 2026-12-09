@@ -12,7 +12,8 @@ const RAIZ = new URL('..', import.meta.url).pathname
 const ISSUER = new RegExp('\\b' + '33' + '88' + '\\d{15}\\b', 'g')
 const ISSUER_DE_PRUEBA = '3388000000012345678'
 const CUENTA = new RegExp('[a-z0-9._-]+@([a-z0-9-]+)\\.' + ['iam', 'gserviceaccount', 'com'].join('\\.'), 'gi')
-const FUERA = new Set(['.git', 'node_modules', 'dist', 'coverage', '.claude', '.wrangler'])
+// (9-dic, auditoría del harness) `.claude/` (skills) también se recorre: antes quedaba afuera.
+const FUERA = new Set(['.git', 'node_modules', 'dist', 'coverage', '.wrangler'])
 const BINARIOS = /\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|zip|gz|pkpass)$/i
 
 function archivos(dir: string): string[] {

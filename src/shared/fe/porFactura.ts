@@ -128,6 +128,56 @@ export function conflictosNuevos(propuestas: readonly { grupo: string; local: st
 }
 
 /**
+ * Cola (7), 9-dic: dos o más grupos de la misma factura que proponen un producto NUEVO con el mismo nombre (normalizado,
+ * por local) y LA MISMA unidad. Al aceptar se crea UN solo artículo y se asocian todos (lote 229 y en fila): acá solo se
+ * dice, en cada tarjeta, con qué otras líneas se une. Devuelve grupo → { otras: números de las OTRAS líneas (en orden),
+ * nombre: el de la primera línea de la factura (el que se manda para todas: `unificarNombresNuevos`) }. Los de distinta
+ * unidad son `conflictosNuevos`, no esto.
+ */
+export function nuevosCompartidos(propuestas: readonly { grupo: string; local: string; nombre: string; unidad: string; numero_linea: number }[]):
+  Map<string, { otras: number[]; nombre: string }> {
+  const porNombre = new Map<string, { grupos: Set<string>; unidades: Set<string>; lineas: { grupo: string; n: number; nombre: string }[] }>()
+  for (const p of propuestas) {
+    const k = JSON.stringify([p.local, normalizar(p.nombre)])
+    const e = porNombre.get(k) ?? { grupos: new Set(), unidades: new Set(), lineas: [] }
+    e.grupos.add(p.grupo); e.unidades.add(p.unidad); e.lineas.push({ grupo: p.grupo, n: p.numero_linea, nombre: p.nombre })
+    porNombre.set(k, e)
+  }
+  const out = new Map<string, { otras: number[]; nombre: string }>()
+  for (const e of porNombre.values()) {
+    if (e.grupos.size < 2 || e.unidades.size !== 1) continue
+    const orden = [...e.lineas].sort((a, b) => a.n - b.n)
+    for (const g of e.grupos) out.set(g, { otras: orden.filter(l => l.grupo !== g).map(l => l.n), nombre: orden[0].nombre.trim() })
+  }
+  return out
+}
+
+/** Cola (7): lo que dice la tarjeta de una línea que se une con otras (`otras` = sus números, en orden). */
+export function textoSeUne(nombre: string, otras: readonly number[]): string {
+  const n = nombre.trim()
+  if (otras.length === 1) return `La línea ${otras[0]} también propone el producto nuevo «${n}»: al aceptar se crea uno solo y las dos quedan asociadas a él.`
+  const lista = `${otras.slice(0, -1).join(', ')} y ${otras[otras.length - 1]}`
+  return `Las líneas ${lista} también proponen el producto nuevo «${n}»: al aceptar se crea uno solo y todas quedan asociadas a él.`
+}
+
+/**
+ * Cola (7): el nombre de los productos nuevos que se unen (mismo local, nombre normalizado y unidad) se deja IGUAL al del
+ * primero antes de mandarlos. La base (`inv_lote_aceptar`) reusa el artículo creado en el mismo lote comparando
+ * `lower(btrim(nombre))`, sin sacar tildes: «Limón» y «Limon» crearían dos artículos aunque la pantalla diga que se unen.
+ */
+export function unificarNombresNuevos(items: readonly ItemAceptar[]): ItemAceptar[] {
+  const primero = new Map<string, string>()
+  return items.map(it => {
+    const d = it.decision
+    if (d.tipo !== 'nuevo') return it
+    const k = JSON.stringify([it.linea.local, normalizar(d.nuevo.nombre), d.nuevo.unidad])
+    const ya = primero.get(k)
+    if (ya === undefined) { primero.set(k, d.nuevo.nombre); return it }
+    return ya === d.nuevo.nombre ? it : { ...it, decision: { ...d, nuevo: { ...d.nuevo, nombre: ya } } }
+  })
+}
+
+/**
  * Una llamada por grupo (los renglones iguales comparten la decisión: la base los resuelve todos juntos). Un producto
  * nuevo con el mismo nombre (normalizado, por local) Y LA MISMA UNIDAD se crea una sola vez y se reusa; con otra unidad
  * se frena (nunca asocia una línea a un producto de otra unidad con su propio factor). Se frena en el primer error.

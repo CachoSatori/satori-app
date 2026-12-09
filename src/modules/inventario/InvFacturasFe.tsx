@@ -3,6 +3,7 @@
  * Solo lectura (mig 199, `fe_ingesta_resumen`). Responde tres preguntas: ¿el script del correo está corriendo?,
  * ¿cuántas facturas entraron por día?, ¿qué quedó para revisar o con error?
  * Mig 203: «Emisores por confirmar» (InvFeEmisores) con «Es un proveedor real · recordar» (owner y contador).
+ * Mig 242: «Comprobantes sin receptor» (InvFeSinReceptor): el owner los acepta al P&L de un local y una cuenta.
  * No toca la Bandeja ni la Caja. Spec: docs/inventario/SPEC-compras-stock-costos.md §4.5 y §9.
  */
 import { useCallback, useEffect, useState } from 'react'
@@ -10,6 +11,7 @@ import { getResumenIngesta } from '../../shared/api/feIngesta'
 import { haceCuanto, type ResumenIngesta } from '../../shared/fe/resumenIngesta'
 import { dateCR, horaCR, todayCR } from '../../shared/utils'
 import InvFeEmisores from './InvFeEmisores'
+import InvFeSinReceptor from './InvFeSinReceptor'
 
 const MOTIVO_ESTADO: Record<string, string> = {
   receptor_distinto: 'Receptor distinto',
@@ -111,6 +113,8 @@ export default function InvFacturasFe({ rol = '' }: { rol?: string }) {
       )}
 
       <InvFeEmisores rol={rol} onCambio={cargar} />
+
+      <InvFeSinReceptor rol={rol} />
 
       <div className="vt-sl">Por día</div>
       {resumen.dias.length === 0

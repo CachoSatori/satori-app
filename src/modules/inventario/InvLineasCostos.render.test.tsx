@@ -25,6 +25,8 @@ const api = vi.hoisted(() => ({
   costoManual: vi.fn(async () => ({ ok: true, data: {} })),
   confirmarFoto: vi.fn(async () => ({ ok: true, data: {} })),
   confirmarMovimiento: vi.fn(async () => ({ ok: true, data: {} })),
+  factorSoloCompra: vi.fn(async () => ({ ok: true, data: { resultado: 'corregido' } })),   // 242
+  servicioProductoRevisado: vi.fn(async () => ({ ok: true, data: { resultado: 'revisado' } })),   // 242
   avisoVisto: vi.fn(async () => ({ ok: true, data: {} })),
   getFacturasPorAsociar: vi.fn(async () => ({ ok: true, data: { facturas: [], reglas: [], reglasCuenta: [], sinFactura: 0 } })),
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
@@ -280,5 +282,56 @@ describe('InvLineasCostos', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cambiar a cuenta' }))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(
       { local: 'local-a', proveedor: '310100000905', codigo: 'FLETE', cabys: '8700000000000', detalle: null, unidad: 'unid' }, 'cuenta', null, null, 'servicios'))
+  })
+
+  // ── mig 242 ──
+  const aConfirmarFe = { id: 'mv7', estado: 'a_confirmar' as const, location_id: 'local-a', producto_id: 'pA', producto: 'Producto A', unidad: 'ud',
+    fecha: '2026-12-01', proveedor_nombre: 'Proveedor de prueba 7', origen: 'fe', cantidad: 50, cantidad_original: 1, unidad_original: 'caja', factor: 50,
+    costo_crc: 8000, ultimo_crc: 1000, motivo: 'factor', regla: { proveedor: '310100000907', codigo: 'CJ', cabys: null, detalle: null, unidad: 'caja' } }
+  it('242: «Factor solo para esta compra» confirma ESA compra con otro factor (no toca la regla), con confirmación', async () => {
+    H.cola = cola({ a_confirmar: [aConfirmarFe] })
+    render(<InvLineasCostos rol="manager" />)
+    fireEvent.change(await screen.findByLabelText('Factor correcto de Producto A'), { target: { value: '400' } })
+    expect(screen.getByText(/deja la regla como está/)).toBeTruthy()
+    window.confirm = vi.fn(() => false)
+    fireEvent.click(screen.getByRole('button', { name: 'Factor solo para esta compra' }))
+    expect(api.factorSoloCompra).not.toHaveBeenCalled()
+    window.confirm = vi.fn(() => true)
+    fireEvent.click(screen.getByRole('button', { name: 'Factor solo para esta compra' }))
+    await waitFor(() => expect(api.factorSoloCompra).toHaveBeenCalledWith('mv7', 400))
+    expect((window.confirm as unknown as { mock: { calls: string[][] } }).mock.calls[0][0]).toMatch(/1 «caja» = 400 unidad[\s\S]*La regla sigue en 50/)
+    expect(api.resolverLinea).not.toHaveBeenCalled()
+    expect(await screen.findByText('Listo: esta compra cuenta con su factor; la regla no cambió.')).toBeTruthy()
+  })
+  it('242: «1.000» pregunta miles o decimal y sigue con la acción que se tocó (solo esta compra)', async () => {
+    H.cola = cola({ a_confirmar: [aConfirmarFe] })
+    render(<InvLineasCostos rol="owner" />)
+    fireEvent.change(await screen.findByLabelText('Factor correcto de Producto A'), { target: { value: '1.000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Factor solo para esta compra' }))
+    expect(api.factorSoloCompra).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: /^1000/ }))
+    await waitFor(() => expect(api.factorSoloCompra).toHaveBeenCalledWith('mv7', 1000))
+    expect(api.resolverLinea).not.toHaveBeenCalled()
+  })
+  it('242: una compra de foto (sin regla) no ofrece «Factor solo para esta compra»', async () => {
+    H.cola = cola({ a_confirmar: [{ ...aConfirmarFe, origen: 'foto', regla: null }] })
+    render(<InvLineasCostos rol="owner" />)
+    expect(await screen.findByText('El factor está bien')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Factor solo para esta compra' })).toBeNull()
+  })
+  it('242: «Es producto, está bien» saca la regla de la lista sin pasarla a cuenta; sin regla_id (base vieja) no aparece', async () => {
+    const sp = { location_id: 'local-a', proveedor: '310100000906', emisor_nombre: 'Proveedor de prueba 6', producto_id: 'pA', producto: 'Cerveza ficticia',
+                 clase: 'servicio_cabys', lineas: 4, regla: { proveedor: '310100000906', codigo: 'CERV', cabys: '7130000000000', detalle: null, unidad: 'unid' } }
+    H.cola = cola({ servicios_producto: [{ ...sp, regla_id: 'rg6' }] })
+    const { unmount } = render(<InvLineasCostos rol="owner" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Es producto, está bien' }))
+    await waitFor(() => expect(api.servicioProductoRevisado).toHaveBeenCalledWith('rg6'))
+    expect(api.resolverLinea).not.toHaveBeenCalled()
+    expect(await screen.findByText('Listo: quedó como producto; salió de la lista.')).toBeTruthy()
+    unmount()
+    H.cola = cola({ servicios_producto: [sp] })
+    render(<InvLineasCostos rol="owner" />)
+    expect(await screen.findByRole('button', { name: 'Cambiar a cuenta' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Es producto, está bien' })).toBeNull()
   })
 })

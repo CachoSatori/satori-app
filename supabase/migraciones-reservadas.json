@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
-  "ultimo_ledger_prod": 240,
+  "ultimo_ledger_prod": 241,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -890,6 +890,12 @@
       "bloque": "operacion2",
       "rama": "claude/reemplazo-offline-foto-delete-cascada",
       "destino": "Resto de los hallazgos 377 y 385 (auditoría de Grok 9-dic, rec. 1; cola (9) del #486). Función nueva terminar_reemplazo_pago(viejo, nuevo, …) SECURITY DEFINER: en el camino sin reemplazar_pago_caja (y «Terminar el cambio») comprueba que el par es legítimo (mismo local, proveedor y turno; el nuevo no reemplazó ya a otro pago, tabla nueva cash_reemplazo_pares; sin depender del reloj del aparato), pasa sus fotos y borra el viejo con delete_movement_cascade (escribe cash_movements por delegación; fuera de la lista blanca de I5 hasta que lo firme el dueño), en una transacción. Trigger BEFORE DELETE trg_cash_movements_borrado_directo (+ _cash_movements_borrado_directo y _cash_movement_ligado): un borrado por la API de un movimiento con saldo a favor por sobrepago (SA379) o con foto, libro, tarea o crédito aplicado activo (SA385) se frena; la cascada y los borrados del cierre (071) siguen igual. No toca funciones, políticas ni datos existentes. PR en borrador SIN FIRMA."
+    },
+    "242": {
+      "nombre": "inv_factor_compra_servicio_revisado_fe_sin_receptor",
+      "bloque": "operacion2",
+      "rama": "claude/inventario-factor-compra-servicio-revisado-fe-sin-receptor",
+      "destino": "Pedido del dueño (9-dic), tres casos de Inventario. (1) «Factor solo para esta compra» en Compras a confirmar: tabla nueva inv_factor_compra (rastro: quién, rol, cuándo, factor de la regla y nuevo, movimiento viejo y nuevo) y inv_movimiento_factor_compra (owner, contador y manager de su local); inv_compras_sincronizar (226) usa ese factor para esa línea con esa regla y la deja vigente. (2) «Es producto, está bien» en Servicios asociados a un producto: tabla inv_servicio_producto_revisado e inv_servicio_producto_revisar (owner y contador); inv_cola (217) manda regla_id y saca las revisadas. (3) FE SIN receptor de un emisor que el owner acepta: tabla fe_emisor_sin_receptor, fe_sin_receptor / _aceptar / _quitar (aceptar y quitar solo owner), la vista fe_comprobantes_pl (207) los cuenta con el local de la decisión (receptor null, sin local, motivo exacto) y la cuenta va por fe_emisor_gasto (217). Guarda md5 de 226/217/207. No escribe cash_movements (I5). PR en borrador SIN FIRMA."
     }
   }
 }

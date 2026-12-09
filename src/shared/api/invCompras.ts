@@ -200,6 +200,15 @@ export const reintentarAsociarIgual = () => { asociarIgualNoExisteHasta = 0 }
 
 export const confirmarMovimiento = (id: string) =>
   rpc('inv_movimiento_confirmar', { p_id: id }, 'No se pudo confirmar.', resultadoDe)
+/** Mig 242: «Factor solo para esta compra» (owner, contador y el manager de su local). La compra «a confirmar» se rearma
+ *  con ese factor y cuenta; la regla sigue igual para las demás. La base guarda quién, cuándo y los dos factores. */
+export const factorSoloCompra = (id: string, factor: number, nota: string | null = null) =>
+  rpc('inv_movimiento_factor_compra', { p_id: id, p_factor: factor, p_nota: nota && nota.trim() ? nota.trim() : null },
+      'No se pudo corregir esta compra.', resultadoDe)
+/** Mig 242: «Es producto, está bien» (owner y contador): la regla sale de «Servicios asociados a un producto», con rastro. */
+export const servicioProductoRevisado = (regla: string, nota: string | null = null) =>
+  rpc('inv_servicio_producto_revisar', { p_regla: regla, p_nota: nota && nota.trim() ? nota.trim() : null },
+      'No se pudo guardar.', resultadoDe)
 /** Owner y contador: descartar una compra cuya foto se borró en Caja (queda «reemplazado», no se borra). */
 export const descartarMovimiento = (id: string) =>
   rpc('inv_movimiento_descartar', { p_id: id }, 'No se pudo descartar.', resultadoDe)

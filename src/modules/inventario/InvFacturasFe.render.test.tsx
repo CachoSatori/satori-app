@@ -13,6 +13,11 @@ vi.mock('../../shared/api/feEmisores', () => ({
   getEmisoresPendientes: vi.fn(async () => ({ ok: true, data: [] })), getEmisoresConocidos: vi.fn(async () => ({ ok: true, data: [] })),
   recordarEmisor: vi.fn(), desactivarEmisor: vi.fn(),
 }))
+// mig 242: «Comprobantes sin receptor» tiene su propia prueba (InvFeSinReceptor.render.test.tsx)
+vi.mock('../../shared/api/feSinReceptor', () => ({
+  getSinReceptor: vi.fn(async () => ({ ok: true, data: { rol: 'owner', emisores: [], cuentas: [], locales: [] } })),
+  aceptarSinReceptor: vi.fn(), quitarSinReceptor: vi.fn(),
+}))
 
 import InvFacturasFe from './InvFacturasFe'
 

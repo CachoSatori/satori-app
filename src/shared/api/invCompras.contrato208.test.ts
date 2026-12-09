@@ -29,7 +29,10 @@ describe('mig 208 — la app lee solo campos que la base manda', () => {
     // la 211 reemplaza inv_cola y SUMA campos y listas (clase, unidad_fe, sin_fecha, costo_cero, servicios_producto)
     const c211 = fs.readFileSync(path.join(raiz, 'supabase/migrations/211_fe_servicios_clasificador.sql'), 'utf8').replace(/--.*$/gm, '')
     const i211 = c211.indexOf('create or replace function public.inv_cola(')
-    const body = cuerpo('inv_cola') + c211.slice(i211, c211.indexOf('$function$;', i211))
+    // la 242 suma regla_id a servicios_producto (contrato en invCompras.contrato242.test.ts)
+    const c242 = fs.readFileSync(path.join(raiz, 'supabase/migrations/242_inv_factor_compra_servicio_revisado_fe_sin_receptor.sql'), 'utf8').replace(/--.*$/gm, '')
+    const i242 = c242.indexOf('create or replace function public.inv_cola(')
+    const body = cuerpo('inv_cola') + c211.slice(i211, c211.indexOf('$function$;', i211)) + c242.slice(i242, c242.indexOf('$function$;', i242))
     const p = parser('parsearCola') + parser('parsearSinCantidad')
     for (const pref of ['g', 'f', 'm', 'p', 'c', 's', 'a']) {
       const campos = leidos(p, pref)
@@ -43,10 +46,11 @@ describe('mig 208 — la app lee solo campos que la base manda', () => {
     for (const k of leidos(parser('parsearCostos'), 'p').filter(k => !de222.has(k))) expect(cuerpo('inv_costos'), k).toContain(`'${k}'`)
     for (const k of leidos(parser('parsearAvisos'), 'a')) expect(cuerpo('inv_avisos_precio'), k).toContain(`'${k}'`)
   })
-  it('cada rpc y cada parámetro que llama la app existen en la 208 (o en la 222: contenido, invCompras.contrato222.test.ts; o en la 224: reasignar, invCompras.contrato224.test.ts; o en la 229)', () => {
+  it('cada rpc y cada parámetro que llama la app existen en la 208 (o en la 222: contenido, invCompras.contrato222.test.ts; o en la 224: reasignar, invCompras.contrato224.test.ts; o en la 229; o en la 242)', () => {
     const de222 = new Set(['inv_contenido_pendientes', 'inv_producto_contenido'])
     const de229 = new Set(['inv_producto_editar', 'inv_lote_aceptar', 'inv_lote_deshacer'])   // invCompras.contrato229.test.ts
-    const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)].filter(([, fn]) => !fn.startsWith('inv_producto_reasign') && !de222.has(fn) && !de229.has(fn))
+    const de242 = new Set(['inv_movimiento_factor_compra', 'inv_servicio_producto_revisar'])   // invCompras.contrato242.test.ts
+    const llamadas = [...api.matchAll(/rpc\('(\w+)', \{([^}]*)\}/g)].filter(([, fn]) => !fn.startsWith('inv_producto_reasign') && !de222.has(fn) && !de229.has(fn) && !de242.has(fn))
     expect(llamadas.length).toBeGreaterThanOrEqual(10)
     for (const [, fn, args] of llamadas) {
       const firma = codigo.slice(codigo.indexOf(`create function public.${fn}(`), codigo.indexOf(')\nreturns', codigo.indexOf(`create function public.${fn}(`)))

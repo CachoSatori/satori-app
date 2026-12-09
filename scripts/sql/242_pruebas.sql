@@ -168,8 +168,6 @@ select md5(string_agg(row(c.*)::text, '|' order by c.id)) as h from public.fe_co
 
 -- ══ La 242 ════════════════════════════════════════════════════════════════════════════════════════════════════════
 -- @@242@@
--- (solo --staging: la medición P2 corre ANTES de los casos, con los planes de la base grande)
--- @@medir@@
 
 -- ══ A · «Factor solo para esta compra» ════════════════════════════════════════════════════════════════════════════
 select pg_temp.guardar('a_caj', pg_temp.ver(pg_temp.u('cajero'), format('select public.inv_movimiento_factor_compra(%L, 400, null)::text', pg_temp.id('m1'))));

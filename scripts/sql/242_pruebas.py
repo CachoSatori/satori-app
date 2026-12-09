@@ -5,9 +5,10 @@ medición con volumen de prod ×3 (P2, R39). Todo termina en ROLLBACK: no queda 
 
   python3 scripts/sql/242_pruebas.py --armar [--local] [--extra] [--mutar X]     # imprime la batería armada
   python3 scripts/sql/242_pruebas.py --psql "<conexión>" [--local] [--mutar todas | X]   # corre (con --extra) y dice si muerde
-  python3 scripts/sql/242_pruebas.py --staging                                    # batería + medición, compactas, para el conector de STAGING
-  python3 scripts/sql/242_pruebas.py --medir [--local] [--antes]                 # P2: UN bloque (sirve para el conector de STAGING);
-                                                                                  # --antes: sin la 242, para comparar
+  python3 scripts/sql/242_pruebas.py --staging                                    # batería compacta para el conector de STAGING (corta a 2 min:
+                                                                                  # la medición va aparte, con --medir)
+  MEDIR_X=1 python3 scripts/sql/242_pruebas.py --medir [--local] [--antes]       # P2: UN bloque (sirve para el conector de STAGING);
+                                                                                  # --antes: sin la 242, para comparar; MEDIR_X=3: prod ×3
   python3 scripts/sql/242_pruebas.py --lista                                      # mutaciones y casos que tienen que caer
 
 --local: suma 207_preludio_local.sql y 211_preludio_local.sql (esquema REAL de staging/prod, R38) para un Postgres 16
@@ -162,7 +163,9 @@ def correr(conn: str, sql: str) -> tuple[list[tuple[str, str, str]], str]:
     return [(f[0], f[1], f[2]) for f in filas if len(f) >= 3], res
 
 
-# ── P2: medición con volumen ×3 de prod (9-dic: 1267 comprobantes, 6067 líneas, 5584 movimientos, 457 reglas, 56 emisores) ──
+# ── P2: medición con el volumen de prod (9-dic: 1267 comprobantes, 6067 líneas, 5584 movimientos, 457 reglas, 56 emisores) ──
+# ×1 y no ×3: el conector de STAGING corta a los 2 min y la primera sincronización de ×3 (18 000 compras de una vez, algo que en
+# prod no pasa: las compras ya están) no entraba. Local (Postgres 16) se mide también ×3 con MEDIR_X=3.
 METAS = {'inv_cola': 3000, 'sincronizar': 8000, 'factor_compra': 8000, 'gastos_por_cuenta_400d': 3000, 'fe_sin_receptor': 1000,
          'servicio_revisar': 500, 'aceptar': 1000}
 MEDIR = r"""
@@ -184,7 +187,7 @@ begin
   insert into public.pl_cuentas (id, nombre, tipo, activo, orden) values ('prueba242_gasto', 'Gasto ficticio 242', 'gasto_operativo', true, 999)
     on conflict (id) do nothing;
   update public.fe_ajustes set corte_historico = ((v_hoy - 200)::timestamp at time zone 'America/Costa_Rica');
-  -- 3800 FE en 360 días de 168 emisores, 18 000 líneas (≈ 4,7 por FE), 1400 reglas a 1400 artículos
+  -- @@N_FE@@ FE en 360 días de @@N_EM@@ emisores, ≈ 4,75 líneas por FE; cada emisor trae siempre los mismos 5 códigos
   insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol)
   select 'prueba-242m', 'Articulo ficticio 242-' || g, 'ud', 'cocina', 'alimentos',
          (select c.id from public.pl_cuentas c where c.tipo = 'costo_ventas' and c.activo order by c.orden limit 1), v_owner, 'owner'
@@ -193,17 +196,17 @@ begin
   insert into public.fe_comprobantes (location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, emisor_nombre, receptor_cedula,
                                       moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante, xml_path, xml_sha256, estado_parseo, fuente, recibido_en)
   select 'prueba-242m', 'M242' || lpad(n::text, 46, '0'), 'factura', '4.4', lpad(n::text, 20, '0'),
-         ((v_hoy - 360 + n * 360 / 3800)::timestamp at time zone 'America/Costa_Rica') + interval '10 hours',
-         '31012420' || lpad((1 + n % 168)::text, 4, '0'), 'Proveedor ficticio 242-' || (1 + n % 168), '3101999242', 'CRC', 1, 10000, 0, 10000,
+         ((v_hoy - 360 + n * 360 / @@N_FE@@)::timestamp at time zone 'America/Costa_Rica') + interval '10 hours',
+         '31012420' || lpad((1 + n % @@N_EM@@)::text, 4, '0'), 'Proveedor ficticio 242-' || (1 + n % @@N_EM@@), '3101999242', 'CRC', 1, 10000, 0, 10000,
          'prueba-242m/' || n || '.xml', md5('m242-' || n) || md5('m242b-' || n), 'ok', 'prueba-242m',
-         ((v_hoy - 360 + n * 360 / 3800)::timestamp at time zone 'America/Costa_Rica') + interval '10 hours'
-    from generate_series(1, 3800) n;
+         ((v_hoy - 360 + n * 360 / @@N_FE@@)::timestamp at time zone 'America/Costa_Rica') + interval '10 hours'
+    from generate_series(1, @@N_FE@@) n;
   insert into public.fe_lineas (comprobante_id, numero_linea, cabys, codigo_comercial, detalle, cantidad, unidad, precio_unitario, monto_total, subtotal, impuesto_neto, total_linea)
-  select c.id, k, case when k = 5 then '7130000000000' else '2300000000000' end, 'C' || (((c.consecutivo::int % 168) * 5 + k) % 1400 + 1), 'Renglon ficticio',
+  select c.id, k, case when k = 5 then '7130000000000' else '2300000000000' end, 'C' || (((c.consecutivo::int % @@N_EM@@) * 5 + k) % 1400 + 1), 'Renglon ficticio',
          2, 'Unid', 1000 + k, 2000 + 2 * k, 2000 + 2 * k, 0, 2000 + 2 * k
     from public.fe_comprobantes c cross join generate_series(1, 5) k
    where c.fuente = 'prueba-242m' and (k < 5 or c.consecutivo::int % 4 <> 0);
-  -- reglas: cada emisor trae siempre los mismos 5 códigos; código Cn → artículo n, factor 6 (840 reglas, ~17 800 compras ≈ prod ×3)
+  -- reglas: código Cn → artículo n, factor 6 (×1: 280 reglas y ≈ 6000 compras, como prod; ×3: 840 y ≈ 18 000)
   insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, unidad, producto_id, factor, creado_por, creado_rol)
   select distinct on (c.emisor_cedula, l.codigo_comercial) 'prueba-242m', c.emisor_cedula,
          public._inv_llave(l.codigo_comercial, l.cabys, l.detalle, public._inv_unidad(l.unidad, l.unidad_comercial)), l.codigo_comercial, l.cabys,
@@ -270,9 +273,14 @@ $med242$;
 """
 
 
+def medir_sql(x: int) -> str:
+    return MEDIR.replace('@@N_FE@@', str(1300 * x)).replace('@@N_EM@@', str(56 * x))
+
+
 def medir(local: bool, antes: bool = False) -> str:
+    import os
     pre = 'begin;\n' + ('\n'.join(p.read_text() for p in PRELUDIOS) + '\n' if local else '') + ('' if antes else MIG.read_text() + '\n')
-    return pre + compactar(MEDIR) + '\nrollback;\n'
+    return pre + compactar(medir_sql(int(os.environ.get('MEDIR_X', '1')))) + '\nrollback;\n'
 
 
 if __name__ == '__main__':
@@ -292,9 +300,7 @@ if __name__ == '__main__':
         sys.exit(0)
     if '--staging' in a:
         # batería + medición (P2) en UNA transacción descartada: la medición deja su JSON en x.med242 en vez de cortar
-        med = MEDIR.replace("  raise exception '%', v_res::text;\nend\n$med242$;", "  perform set_config('x.med242', v_res::text, true);\nend\n$med242$;")
-        assert med != MEDIR
-        print(compactar(armar(False, False, None).replace('-- @@medir@@', med)))
+        print(compactar(armar(False, False, None)))
         sys.exit(0)
     if '--armar' in a or not conn:
         print(armar(local, '--extra' in a, mutar if mutar != 'todas' else None))

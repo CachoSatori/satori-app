@@ -41,6 +41,7 @@ import InvPorFactura from './InvPorFactura'
 import InvProductos from './InvProductos'
 import PreguntaMiles from './PreguntaMiles'
 import AvisoGuarda from './AvisoGuarda'
+import { useAngosto } from './useAngosto'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import { fi, todayCR } from '../../shared/utils'
@@ -521,6 +522,9 @@ function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
 }) {
   const [manual, setManual] = useState<Record<string, string>>({})
   const [duda, setDuda] = useState<{ id: string; d: DudaMiles } | null>(null)
+  // 9-dic (celular): los inactivos no se mezclan con los activos; van al final, detrás de «Ver inactivos (N)»
+  const [verInactivos, setVerInactivos] = useState(false)
+  const angosto = useAngosto()
   const errDe = (p: CostoProducto, v: string) => (v ? errorDeNumeros([{ nombre: `Costo de ${p.nombre}`, valor: v, mayorQue: 0, max: TOPE_COSTO_CRC }]) : null)
   const guardar = (p: CostoProducto, v: string) => {
     const d = dudaDeMiles(v)
@@ -531,6 +535,44 @@ function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
   }
   if (!costos.length) return <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo: se crean al aceptar las líneas de una factura.</p>
   const sin = costos.filter(p => p.activo && p.sin_precio)
+  const activos = costos.filter(p => p.activo)
+  const inactivos = costos.filter(p => !p.activo)
+  const visibles = verInactivos ? [...activos, ...inactivos] : activos
+
+  // lo mismo en la tabla (compu) y en la tarjeta (celular): un solo lugar para cada cuadro y botón
+  const referencia = (p: CostoProducto) => (p.sin_precio
+    ? <span data-sin-precio style={{ color: 'var(--c-laca)', fontWeight: 600 }}>sin precio</span>
+    : <>{costoTexto(p.referencia)}</>)
+  const costoAManoDe = (p: CostoProducto) => {
+    const v = manual[p.id] ?? ''
+    const err = errDe(p, v)
+    const dudaFila = duda?.id === p.id ? duda.d : null
+    return (
+      <>
+        <span style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <input aria-label={`Costo a mano de ${p.nombre}`} type="text" inputMode="decimal" size={7}
+            placeholder={p.costo_manual !== null ? String(p.costo_manual) : '₡ sin IVA'} value={v}
+            onChange={e => { setManual({ ...manual, [p.id]: e.target.value }); setDuda(null) }} />
+          <button className="tips-btn-ghost" disabled={ocupado || !v || !!err || !!dudaFila} onClick={() => guardar(p, v)}>Guardar</button>
+          {p.costo_manual !== null && <button className="tips-btn-ghost" disabled={ocupado}
+            onClick={() => void correr(`m${p.id}`, () => costoManual(p.id, null), `Listo: se quitó el costo a mano de ${p.nombre}.`)}>Quitar</button>}
+        </span>
+        {dudaFila && <PreguntaMiles nombre={`Costo de ${p.nombre}`} d={dudaFila} ocupado={ocupado} onElegir={t => {
+          setManual({ ...manual, [p.id]: t })
+          guardar(p, t)
+        }} />}
+        {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.75rem' }}>{err}</div>}
+      </>
+    )
+  }
+  const activar = (p: CostoProducto) => (
+    <button className="tips-btn-ghost" disabled={ocupado}
+      onClick={() => void correr(`a${p.id}`, () => activarProducto(p.id, !p.activo), p.activo ? `${p.nombre} quedó inactivo (no se borra).` : `${p.nombre} volvió a estar activo.`)}>
+      {p.activo ? 'Desactivar' : 'Activar'}</button>
+  )
+  const categoria = (p: CostoProducto) => CATEGORIA_TEXTO[p.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.categoria
+  const GRIS = { fontSize: '0.75rem', color: 'var(--c-gris)' }
+
   return (
     <>
       <div className="vt-sl">Catálogo con costo de referencia</div>
@@ -539,45 +581,51 @@ function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
           Sin precio ({sin.length}): {sin.map(p => p.nombre).join(', ')}. No se valorizan en cero: se cargan al llegar la primera compra{costoAMano ? ' o a mano' : ''}.
         </p>
       )}
-      <div className="vt-tbl-wrap"><table className="vt-tbl">
-        <thead><tr><th>Producto</th><th>Unidad</th><th>Categoría</th><th className="r">Referencia</th><th className="r">Último</th><th>Proveedor</th>
-          {costoAMano && <th>Costo a mano</th>}<th></th></tr></thead>
-        <tbody>{costos.map(p => {
-          const v = manual[p.id] ?? ''
-          const err = errDe(p, v)
-          const dudaFila = duda?.id === p.id ? duda.d : null
-          return (
+      {angosto ? (
+        // celular: una tarjeta por artículo (mismo criterio que Caja → Movimientos); nada se corta fuera de la pantalla
+        <div data-bloque="catalogo-tarjetas" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+          {visibles.map(p => (
+            <div key={p.id} data-producto={p.id} className="cd-prov-card"
+              style={{ padding: '0.7rem 0.9rem', fontSize: '0.85rem', ...(p.activo ? {} : { opacity: 0.6 }) }}>
+              <div style={{ ...ENVUELVE, fontWeight: 600, color: 'var(--c-tinta)' }}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</div>
+              <div style={GRIS}>{nUnidad(p.unidad)} · {categoria(p)}</div>
+              <div data-renglon="costos" style={{ display: 'flex', gap: '0.25rem 0.9rem', flexWrap: 'wrap', marginTop: '0.35rem', fontVariantNumeric: 'tabular-nums' }}>
+                <span><span style={GRIS}>Ref. </span>{referencia(p)}{!p.sin_precio && p.fuente ? <span style={GRIS}> · {FUENTE[p.fuente]}</span> : null}</span>
+                <span><span style={GRIS}>Último </span>{p.ultimo === null ? '—' : costoTexto(p.ultimo)}{p.ultimo_fecha ? <span style={GRIS}> · {p.ultimo_fecha}</span> : null}</span>
+              </div>
+              <div style={{ ...ENVUELVE, ...GRIS, marginTop: '0.15rem' }}>Proveedor: {p.ultimo_proveedor ?? '—'}</div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between',
+                marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid var(--c-linea)' }}>
+                {costoAMano && <div data-celda="costo-a-mano" style={{ minWidth: 0 }}>{costoAManoDe(p)}</div>}
+                <div style={{ marginLeft: 'auto' }}>{activar(p)}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="vt-tbl-wrap"><table className="vt-tbl" data-bloque="catalogo-tabla">
+          <thead><tr><th>Producto</th><th>Unidad</th><th>Categoría</th><th className="r">Referencia</th><th className="r">Último</th><th>Proveedor</th>
+            {costoAMano && <th>Costo a mano</th>}<th></th></tr></thead>
+          <tbody>{visibles.map(p => (
             <tr key={p.id} data-producto={p.id} style={p.activo ? undefined : { opacity: 0.5 }}>
               <td style={ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</td>
               <td>{nUnidad(p.unidad)}</td>
-              <td>{CATEGORIA_TEXTO[p.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.categoria}</td>
-              <td className="r">{p.sin_precio
-                ? <span data-sin-precio style={{ color: 'var(--c-laca)', fontWeight: 600 }}>sin precio</span>
-                : <>{costoTexto(p.referencia)}<div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>{p.fuente ? FUENTE[p.fuente] : ''}</div></>}</td>
+              <td>{categoria(p)}</td>
+              <td className="r">{referencia(p)}{!p.sin_precio && <div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>{p.fuente ? FUENTE[p.fuente] : ''}</div>}</td>
               <td className="r">{p.ultimo === null ? '—' : costoTexto(p.ultimo)}<div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>{p.ultimo_fecha ?? ''}</div></td>
               <td style={ENVUELVE}>{p.ultimo_proveedor ?? '—'}</td>
-              {costoAMano && (
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  <input aria-label={`Costo a mano de ${p.nombre}`} type="text" inputMode="decimal" size={7}
-                    placeholder={p.costo_manual !== null ? String(p.costo_manual) : '₡ sin IVA'} value={v}
-                    onChange={e => { setManual({ ...manual, [p.id]: e.target.value }); setDuda(null) }} />{' '}
-                  <button className="tips-btn-ghost" disabled={ocupado || !v || !!err || !!dudaFila} onClick={() => guardar(p, v)}>Guardar</button>
-                  {p.costo_manual !== null && <button className="tips-btn-ghost" disabled={ocupado}
-                    onClick={() => void correr(`m${p.id}`, () => costoManual(p.id, null), `Listo: se quitó el costo a mano de ${p.nombre}.`)}>Quitar</button>}
-                  {dudaFila && <PreguntaMiles nombre={`Costo de ${p.nombre}`} d={dudaFila} ocupado={ocupado} onElegir={t => {
-                    setManual({ ...manual, [p.id]: t })
-                    guardar(p, t)
-                  }} />}
-                  {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.75rem' }}>{err}</div>}
-                </td>
-              )}
-              <td><button className="tips-btn-ghost" disabled={ocupado}
-                onClick={() => void correr(`a${p.id}`, () => activarProducto(p.id, !p.activo), p.activo ? `${p.nombre} quedó inactivo (no se borra).` : `${p.nombre} volvió a estar activo.`)}>
-                {p.activo ? 'Desactivar' : 'Activar'}</button></td>
+              {costoAMano && <td style={{ whiteSpace: 'nowrap' }}>{costoAManoDe(p)}</td>}
+              <td>{activar(p)}</td>
             </tr>
-          )
-        })}</tbody>
-      </table></div>
+          ))}</tbody>
+        </table></div>
+      )}
+      {inactivos.length > 0 && (
+        <button type="button" role="switch" aria-checked={verInactivos} data-interruptor="ver-inactivos" className="tips-btn-ghost"
+          style={{ marginTop: '0.6rem' }} onClick={() => setVerInactivos(v => !v)}>
+          {verInactivos ? `Ocultar inactivos (${inactivos.length})` : `Ver inactivos (${inactivos.length})`}
+        </button>
+      )}
     </>
   )
 }

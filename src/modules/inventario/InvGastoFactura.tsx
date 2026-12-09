@@ -80,6 +80,12 @@ interface PropsRecordados {
   puedeOlvidar: boolean
   onOlvidar: (decisionId: string, nota: string) => Promise<string | null>
 }
+// «Olvidar» como enlace chico (no el botón de 44 px a todo el ancho que en celular caía debajo del nombre); el toque
+// sigue siendo cómodo: alto mínimo de 32 px y el texto subrayado en oro, como los enlaces de los SOP
+const ENLACE = {
+  background: 'none', border: 'none', padding: '0.4rem 0.1rem', minHeight: 32, flexShrink: 0, cursor: 'pointer',
+  color: 'var(--c-oro-texto, var(--c-oro))', textDecoration: 'underline', textUnderlineOffset: 3, fontSize: '0.8rem', fontWeight: 600,
+} as const
 /** Proveedores recordados como gasto (217), con «Olvidar» (motivo obligatorio, lo pide la base). */
 export function RecordadosGasto({ gastos, cuentas, local, puedeOlvidar, onOlvidar }: PropsRecordados) {
   const [olvidando, setOlvidando] = useState<string | null>(null)
@@ -91,22 +97,27 @@ export function RecordadosGasto({ gastos, cuentas, local, puedeOlvidar, onOlvida
   return (
     <details data-bloque="recordados-gasto" style={{ margin: '0.75rem 0', fontSize: '0.85rem' }}>
       <summary>Proveedores que van solos a una cuenta de gasto ({gastos.length})</summary>
-      <ul style={{ margin: '0.4rem 0', paddingLeft: '1.2rem' }}>
+      {/* 9-dic (celular): una fila prolija por proveedor — «nombre → cuenta» a la izquierda (se parte si es largo) y
+          «Olvidar» como enlace chico a la derecha; el motivo se abre debajo, a todo el ancho */}
+      <ul style={{ margin: '0.4rem 0', padding: 0, listStyle: 'none' }}>
         {gastos.map(g => (
-          <li key={g.decision_id} data-decision={g.decision_id} style={{ marginBottom: '0.3rem' }}>
-            {g.emisor_nombre ?? g.proveedor}{local(g.location_id)} → {cuentaTxt(g.cuenta)}{' '}
-            {puedeOlvidar && olvidando !== g.decision_id && (
-              <button className="tips-btn-ghost" onClick={() => { setOlvidando(g.decision_id); setNota(''); setError(null) }}>Olvidar</button>
-            )}
+          <li key={g.decision_id} data-decision={g.decision_id} style={{ padding: '0.35rem 0', borderBottom: '1px solid var(--c-linea)' }}>
+            <div data-fila="recordado" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+              <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{g.emisor_nombre ?? g.proveedor}{local(g.location_id)} → {cuentaTxt(g.cuenta)}</span>
+              {puedeOlvidar && olvidando !== g.decision_id && (
+                <button type="button" data-enlace="olvidar" style={ENLACE} onClick={() => { setOlvidando(g.decision_id); setNota(''); setError(null) }}>Olvidar</button>
+              )}
+            </div>
             {olvidando === g.decision_id && (
-              <span style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                <input aria-label="Motivo para olvidar" placeholder="Motivo" value={nota} maxLength={500} onChange={e => setNota(e.target.value)} />
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.3rem' }}>
+                <input aria-label="Motivo para olvidar" placeholder="Motivo" value={nota} maxLength={500} onChange={e => setNota(e.target.value)}
+                  style={{ flex: '1 1 12rem', minWidth: 0 }} />
                 <button className="tips-btn" disabled={ocupado || !nota.trim()} onClick={() => {
                   setOcupado(true)
                   void onOlvidar(g.decision_id, nota.trim()).then(e => { setOcupado(false); setError(e); if (!e) setOlvidando(null) })
                 }}>Olvidar el proveedor</button>
                 <button className="tips-btn-ghost" disabled={ocupado} onClick={() => setOlvidando(null)}>Cancelar</button>
-              </span>
+              </div>
             )}
             {olvidando === g.decision_id && error && <div className="tips-error" role="status"><span>{error}</span></div>}
           </li>

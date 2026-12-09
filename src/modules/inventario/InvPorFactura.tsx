@@ -46,6 +46,7 @@ import AvisoGuarda from './AvisoGuarda'
 import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import PreguntaMiles from './PreguntaMiles'
+import { useAngosto } from './useAngosto'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : (u ?? ''))
@@ -59,19 +60,6 @@ function num(v: number | null, dec = 2): string {
   return `${v < 0 ? '-' : ''}${ent.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}${f ? `,${f}` : ''}`
 }
 const plata = (v: number | null, moneda: string) => (v === null ? '—' : costoTexto(v, moneda))
-
-function useAngosto() {
-  const q = '(max-width: 760px)'
-  const [angosto, setAngosto] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches)
-  useEffect(() => {
-    const m = window.matchMedia?.(q)
-    if (!m?.addEventListener) return
-    const f = () => setAngosto(m.matches)
-    m.addEventListener('change', f)
-    return () => m.removeEventListener('change', f)
-  }, [])
-  return angosto
-}
 
 interface Props {
   grupos: GrupoCola[]

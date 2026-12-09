@@ -52,14 +52,15 @@ begin
      or to_regprocedure('public.fe_sin_receptor()') is not null
      or to_regprocedure('public.fe_sin_receptor_aceptar(text,text,text,text)') is not null
      or to_regprocedure('public.fe_sin_receptor_quitar(uuid,text)') is not null
-     or to_regprocedure('public._fe_sin_receptor_motivo_ok(text)') is not null then
+     or to_regprocedure('public._fe_sin_receptor_motivo_ok(text)') is not null
+     or to_regprocedure('public._inv_factor_compra_regla_baja()') is not null then
     raise exception '242: las funciones de la 242 ya existen: se para sin tocar nada';
   end if;
   -- las TABLAS pueden existir (la vuelta atrás las conserva: decisiones de personas) y se reusan; con otra forma, no
   if to_regclass('public.inv_factor_compra') is not null
      and (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'inv_factor_compra'
            and column_name in ('id', 'location_id', 'movimiento_id', 'movimiento_nuevo', 'origen_linea', 'regla_id',
-                               'factor_regla', 'factor', 'nota', 'por', 'rol', 'en', 'vigente')) <> 13 then
+                               'factor_regla', 'factor', 'nota', 'por', 'rol', 'en', 'vigente', 'baja_en', 'motivo_baja')) <> 15 then
     raise exception '242: public.inv_factor_compra existe con otra forma: se para sin tocar nada';
   end if;
   if to_regclass('public.inv_servicio_producto_revisado') is not null
@@ -103,7 +104,10 @@ create table if not exists public.inv_factor_compra (   -- «if not exists»: la
   rol              text        not null,
   en               timestamptz not null default now(),
   vigente          boolean     not null default true,
-  constraint inv_factor_compra_distinto_chk check (factor <> factor_regla)
+  baja_en          timestamptz,                                                   -- ronda 2: cuándo dejó de aplicarse
+  motivo_baja      text,                                                          -- ronda 2: «la regla cambió», otra corrección…
+  constraint inv_factor_compra_distinto_chk check (factor <> factor_regla),
+  constraint inv_factor_compra_baja_chk check (vigente = (baja_en is null))
 );
 create unique index if not exists inv_factor_compra_vigente_uq on public.inv_factor_compra (origen_linea, regla_id) where vigente;
 comment on table public.inv_factor_compra is
@@ -116,6 +120,27 @@ create policy inv_factor_compra_leer on public.inv_factor_compra
          or ((select public.get_my_role()) = 'manager' and public._fe211_puede_local(location_id)));   -- como fe_emisor_gasto (217)
 revoke all on table public.inv_factor_compra from public, anon, authenticated;
 grant select on table public.inv_factor_compra to authenticated;
+
+-- Ronda 2 (verificador): cuando la regla deja de estar vigente (la cambian o la pasan a cuenta), el factor de una compra
+-- atado a ella deja de aplicarse en el mismo momento (la sincronización ya no lo usaba: queda el rastro coherente).
+create function public._inv_factor_compra_regla_baja()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+begin
+  update public.inv_factor_compra f set vigente = false, baja_en = now(), motivo_baja = 'la regla cambió'
+   where f.vigente and f.regla_id = new.id;
+  return null;
+end;
+$function$;
+revoke all on function public._inv_factor_compra_regla_baja() from public, anon, authenticated;
+drop trigger if exists trg_inv_factor_compra_regla_baja on public.inv_linea_producto;
+create trigger trg_inv_factor_compra_regla_baja
+  after update of vigente on public.inv_linea_producto
+  for each row when (old.vigente and not new.vigente)
+  execute function public._inv_factor_compra_regla_baja();
 
 -- ── 2. inv_compras_sincronizar: cuerpo de la 226 + los cambios marcados «242» ─────────────────────────────────
 create or replace function public.inv_compras_sincronizar(p_local text default null)
@@ -373,7 +398,7 @@ begin
   end if;
   -- el mismo candado que la sincronización del local (dos toques a la vez: el segundo espera y ve lo que dejó el primero)
   perform pg_advisory_xact_lock(hashtextextended('inv-sync:' || v_m.location_id, 208));
-  update public.inv_factor_compra f set vigente = false
+  update public.inv_factor_compra f set vigente = false, baja_en = now(), motivo_baja = 'otra corrección de la misma línea'
    where f.vigente and f.origen_linea = v_m.origen_linea;
   insert into public.inv_factor_compra (location_id, movimiento_id, origen_linea, regla_id, factor_regla, factor, nota, por, rol)
   values (v_m.location_id, v_m.id, v_m.origen_linea, v_rg.id, v_rg.factor, p_factor, v_nota, v_uid, v_rol)
@@ -747,8 +772,12 @@ begin
     raise exception 'Solo el owner y el contador' using errcode = '42501';
   end if;
   with c as (
+    -- ok = entraría al P&L: motivo aceptable, no rechazado por Hacienda, no clasificado «personal» u «otra empresa» (ronda 2)
     select c.id, c.emisor_cedula as ced, c.fecha_emision, c.moneda, c.motivo,
-           public._fe_sin_receptor_motivo_ok(c.motivo) as ok
+           public._fe_sin_receptor_motivo_ok(c.motivo)
+           and not exists (select 1 from public.fe_respuestas r where r.clave = c.clave and r.mensaje = 'rechazado')
+           and coalesce((select k.clase from public.fe_clasificaciones k where k.comprobante_id = c.id and k.vigente), 'normal')
+               in ('normal', 'otro_local') as ok
       from public.fe_comprobantes c
      where c.estado_parseo = 'receptor_distinto' and c.receptor_cedula is null and c.location_id is null
        and c.emisor_cedula is not null and c.emisor_cedula ~ '^[0-9A-Za-z]{9,20}$'
@@ -852,6 +881,12 @@ begin
   end if;
   -- la cuenta: decisión de gasto por proveedor (217) en ese local; si ya está con esa cuenta, se reusa
   select * into v_g from public.fe_emisor_gasto g where g.vigente and g.location_id = p_local and g.cedula = v_ced;
+  -- ronda 2: una decisión de gasto con OTRA cuenta que no creó esta pantalla no se pisa (y «Quitar» no tendría a qué
+  -- volver): se niega; se acepta con esa cuenta o se cambia primero en «gasto por proveedor»
+  if found and v_g.cuenta_pl <> v_cta and v_g.id is distinct from v_prev.gasto_id then
+    raise exception 'Este emisor ya tiene gasto por proveedor en este local a otra cuenta (%): aceptá con esa cuenta o cambiala primero', v_g.cuenta_pl
+      using errcode = '22023';
+  end if;
   if found and v_g.cuenta_pl = v_cta then
     v_gasto := v_g.id;
   else
@@ -867,9 +902,11 @@ begin
   insert into public.fe_emisor_sin_receptor (location_id, cedula, cuenta_pl, gasto_id, nota, por, rol)
   values (p_local, v_ced, v_cta, v_creo, v_nota, v_uid, v_rol)
   returning id into v_id;
-  select count(*) filter (where public._fe_sin_receptor_motivo_ok(c.motivo)), count(*) filter (where not public._fe_sin_receptor_motivo_ok(c.motivo))
+  -- ronda 2: cuenta lo que de verdad entra (la vista: sin rechazados por Hacienda ni clasificados fuera del P&L)
+  select count(v.id), count(*) - count(v.id)
     into v_ok, v_fuera
     from public.fe_comprobantes c
+    left join public.fe_comprobantes_pl v on v.id = c.id
    where c.emisor_cedula = v_ced and c.estado_parseo = 'receptor_distinto' and c.receptor_cedula is null and c.location_id is null;
   return jsonb_build_object('resultado', 'aceptado', 'id', v_id, 'gasto_id', v_gasto, 'gasto_nuevo', v_creo is not null,
                             'comprobantes', v_ok, 'quedan_afuera', v_fuera);

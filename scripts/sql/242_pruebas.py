@@ -38,9 +38,8 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # 1 · la compra con factor propio no entra vigente (sigue la guarda de 3×)
     'sync_sin_vigente': ([("      v_est := case when r.fc_id is not null then 'vigente'\n                    when v_ult",
                            "      v_est := case when v_ult")], {'A9'}),
-    # 1 · el factor de esa compra sin mirar la regla (sobrevive a una regla nueva)
-    'sync_sin_regla': ([("          on fc.vigente and fc.regla_id = rg.id and fc.origen_linea",
-                         "          on fc.vigente and fc.origen_linea")], {'A12'}),
+    # (ronda 2: «sync_sin_regla» salió: con el trigger que da de baja el factor al cambiar la regla, sacar «regla_id = rg.id»
+    #  del join ya no cambia nada; la protección la prueba «regla_sin_baja». El join queda como segunda defensa.)
     # 1 · sin la guarda de local (el manager de otro local corrige)
     'factor_sin_local': ([("  if not public._fe_puede_local(v_m.location_id) then\n    raise exception 'Esa compra es de otro local' using errcode = '42501';\n  end if;\n  if v_m.estado",
                            "  if v_m.estado")], {'A1'}),
@@ -66,10 +65,31 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # 3 · quitar no baja la decisión de gasto que creó
     'quitar_sin_gasto': ([("   where g.id = v_d.gasto_id and g.vigente and g.cuenta_pl = v_d.cuenta_pl;",
                            "   where false;")], {'C13'}),
+    # ronda 2 · la regla deja de estar vigente y el factor de esa compra queda vigente (huérfano)
+    'regla_sin_baja': ([("  update public.inv_factor_compra f set vigente = false, baja_en = now(), motivo_baja = 'la regla cambió'\n   where f.vigente and f.regla_id = new.id;",
+                         "  null;")], {'A12'}),
+    # ronda 2 · aceptar pisa una decisión de gasto ajena con otra cuenta
+    'aceptar_pisa_ajena': ([("  if found and v_g.cuenta_pl <> v_cta and v_g.id is distinct from v_prev.gasto_id then",
+                             "  if false then")], {'C15'}),
+    # ronda 2 · el conteo de aceptar mira solo el motivo (cuenta rechazados)
+    'conteo_con_rechazados': ([("  select count(v.id), count(*) - count(v.id)\n    into v_ok, v_fuera\n    from public.fe_comprobantes c\n    left join public.fe_comprobantes_pl v on v.id = c.id",
+                                "  select count(*) filter (where public._fe_sin_receptor_motivo_ok(c.motivo)), count(*) filter (where not public._fe_sin_receptor_motivo_ok(c.motivo))\n    into v_ok, v_fuera\n    from public.fe_comprobantes c")], {'C4'}),
     # 3 · quitar baja también la decisión de gasto que ya estaba
     'quitar_ajeno': ([("  values (p_local, v_ced, v_cta, v_creo, v_nota, v_uid, v_rol)", "  values (p_local, v_ced, v_cta, v_gasto, v_nota, v_uid, v_rol)")],
                      {'C14'}),
 }
+
+VUELTA_COMPRA = r'''
+-- ronda 2: factor puntual vigente (fb, local b, A13) → vuelta atrás → sincronizar con la 226 → la compra vuelve con la regla
+select pg_temp.guardar('vb_sync', pg_temp.sync('prueba-242b'));
+select pg_temp.ok('92b vuelta atrás + sincronizar: la compra con factor propio vuelve «a confirmar» con el factor de la regla (50), una sola',
+  (pg_temp.mov('fb')).estado = 'a_confirmar' and (pg_temp.mov('fb')).factor_usado = 50 and (pg_temp.mov('fb')).id = pg_temp.id('mb')
+  and (select count(*) from public.inv_movimientos m where m.fe_comprobante_id = pg_temp.id('fb') and m.estado <> 'reemplazado') = 1
+  and not exists (select 1 from public.inv_factor_compra f where f.vigente)
+  and (select m.estado = 'reemplazado' and m.motivo_estado = 'vuelta_atras_242' from public.inv_movimientos m
+        where m.fe_comprobante_id = pg_temp.id('fb') and m.idem_key like '%:p%'),
+  coalesce((pg_temp.mov('fb')).estado || ' f=' || (pg_temp.mov('fb')).factor_usado, 'sin movimiento') || ' · ' || coalesce(pg_temp.r('vb_sync'), ''));
+'''
 
 EXTRA = r"""
 -- ══ 90–93: guarda (R13) y vuelta atrás ════════════════════════════════════════════════════════════════════════════
@@ -97,6 +117,7 @@ exception when others then
   insert into _r242 (caso, ok, detalle) values ('92 la vuelta atrás deja los cuerpos y la vista de antes (md5) y conserva las tablas', false, sqlerrm);
 end
 $g92$;
+@@vuelta_compra@@
 do $g91$
 begin
   begin
@@ -115,7 +136,7 @@ begin
   insert into _r242 (caso, ok, detalle) values ('93 reaplicar después de la vuelta atrás corre (reusa las tablas) y deja los cuerpos de la 242',
     (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_compras_sincronizar(text)'::regprocedure) = '@@md5_sync@@'
     and (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_cola(text)'::regprocedure) = '@@md5_cola@@'
-    and (select count(*) from public.inv_factor_compra f where f.location_id in ('prueba-242a', 'prueba-242b')) = 2, null);
+    and (select count(*) from public.inv_factor_compra f where f.location_id in ('prueba-242a', 'prueba-242b')) = 3, null);
 exception when others then
   insert into _r242 (caso, ok, detalle) values ('93 reaplicar después de la vuelta atrás corre (reusa las tablas) y deja los cuerpos de la 242', false, sqlerrm);
 end
@@ -143,17 +164,40 @@ def mutada(nombre: str | None) -> str:
     return sql
 
 
-def armar(local: bool, extra: bool, mutar: str | None) -> str:
+def armar(local: bool, extra: bool | str, mutar: str | None) -> str:
     b = BATERIA.read_text()
     pre = '\n'.join(p.read_text() for p in PRELUDIOS) if local else ''
     b = b.replace('-- @@preludio@@', pre).replace('-- @@242@@', mutada(mutar))
-    if extra:
+    if extra == 'staging':
+        e = (EXTRA_STAGING.replace('@@242_rollback_texto@@',
+             dolar(ROLLBACK.read_text().replace('begin;\n', '', 1).replace('\ncommit;\n', '\n'), 'r242'))
+             .replace('@@vuelta_compra@@', VUELTA_COMPRA))
+        b = b.replace('-- @@extra@@', e)
+    elif extra:
         mig = MIG.read_text()
         e = (EXTRA.replace('@@242_texto@@', dolar(mig, 'm242')).replace('@@242_rollback_texto@@',
              dolar(ROLLBACK.read_text().replace('begin;\n', '', 1).replace('\ncommit;\n', '\n'), 'r242'))
-             .replace('@@md5_sync@@', md5_cuerpo(mig, 'inv_compras_sincronizar')).replace('@@md5_cola@@', md5_cuerpo(mig, 'inv_cola')))
+             .replace('@@md5_sync@@', md5_cuerpo(mig, 'inv_compras_sincronizar')).replace('@@md5_cola@@', md5_cuerpo(mig, 'inv_cola'))
+             .replace('@@vuelta_compra@@', VUELTA_COMPRA))
         b = b.replace('-- @@extra@@', e)
     return b
+
+
+EXTRA_STAGING = r"""
+-- ══ 92: vuelta atrás (solo la ronda 2 en staging: sin los casos de reaplicar, por tamaño) ══════════════════════════
+do $g92$
+begin
+  execute @@242_rollback_texto@@;
+  insert into _r242 (caso, ok, detalle) values ('92 la vuelta atrás corre y deja los cuerpos de 226/217 y la vista de 207 (md5)',
+    (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_compras_sincronizar(text)'::regprocedure) = '11af9493ba403fb82827ecf2b8d15c76'
+    and (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_cola(text)'::regprocedure) = '38e6c4317d9a7d788547e7d9f9b48262'
+    and md5(pg_get_viewdef('public.fe_comprobantes_pl'::regclass)) = '73661de5ca35c8d79c9a98eeaeb07f7b', null);
+exception when others then
+  insert into _r242 (caso, ok, detalle) values ('92 la vuelta atrás corre y deja los cuerpos de 226/217 y la vista de 207 (md5)', false, sqlerrm);
+end
+$g92$;
+@@vuelta_compra@@
+"""
 
 
 def correr(conn: str, sql: str) -> tuple[list[tuple[str, str, str]], str]:
@@ -300,7 +344,7 @@ if __name__ == '__main__':
         sys.exit(0)
     if '--staging' in a:
         # batería + medición (P2) en UNA transacción descartada: la medición deja su JSON en x.med242 en vez de cortar
-        print(compactar(armar(False, False, None)))
+        print(compactar(armar(False, 'staging', None)))
         sys.exit(0)
     if '--armar' in a or not conn:
         print(armar(local, '--extra' in a, mutar if mutar != 'todas' else None))

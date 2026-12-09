@@ -161,6 +161,11 @@ select pg_temp.fe('c4', 23, 9, pg_temp.d(30), 60, 'POL', 1, tipo => 'tiquete', m
                   motivo => 'sin cédula del receptor', receptor => '3101888242');
 select pg_temp.fe('c5', 24, 9, pg_temp.d(30), 50, 'POL', 1, tipo => 'tiquete', moneda => 'USD', cabys => '7130000000000', estado => 'receptor_distinto',
                   motivo => 'cédula del receptor no configurada', receptor => '3101888242');
+-- c6 (ronda 2): motivo aceptable pero RECHAZADO por Hacienda: no entra ni cuenta como aceptado
+select pg_temp.fe('c6', 25, 9, pg_temp.d(30), 45, 'POL', 1, tipo => 'tiquete', moneda => 'USD', cabys => '7130000000000', estado => 'receptor_distinto',
+                  motivo => 'sin cédula del receptor', receptor => null);
+insert into public.fe_respuestas (clave, mensaje, fuente, recibido_en, huella, estado)
+values (pg_temp.clave(25), 'rechazado', 'prueba-242', now(), md5('r242-25') || md5('r242b-25'), 'ok');
 select pg_temp.fe('c8', 28, 8, pg_temp.d(30), 40, 'POL', 1, tipo => 'tiquete', moneda => 'USD', cabys => '7130000000000', estado => 'receptor_distinto',
                   motivo => 'sin cédula del receptor', receptor => null);
 create temp table _fe0 on commit drop as
@@ -235,7 +240,10 @@ select 'prueba-242a', pg_temp.ced(1), public._inv_llave('CAJ', '2300000000000', 
 select pg_temp.sync();
 select pg_temp.ok('A12 regla nueva: esa compra se rearma con la regla nueva (sin «:p»), una sola no reemplazada',
   (pg_temp.mov('f1')).regla_id <> pg_temp.id('ra') and (pg_temp.mov('f1')).idem_key not like '%:p%' and (pg_temp.mov('f1')).factor_usado = 400
-  and (select count(*) from public.inv_movimientos m where m.fe_comprobante_id = pg_temp.id('f1') and m.estado <> 'reemplazado') = 1, null);
+  and (select count(*) from public.inv_movimientos m where m.fe_comprobante_id = pg_temp.id('f1') and m.estado <> 'reemplazado') = 1
+  -- ronda 2: el rastro no queda huérfano: al dejar de estar vigente la regla, el factor de esa compra tampoco
+  and (select not f.vigente and f.motivo_baja = 'la regla cambió' and f.baja_en is not null
+         from public.inv_factor_compra f where f.movimiento_id = pg_temp.id('m1')), null);
 
 -- ══ B · «Es producto, está bien» ═══════════════════════════════════════════════════════════════════════════════════
 select pg_temp.ok('B0 la regla a producto sobre líneas de servicio está en la lista, con su regla_id',
@@ -273,11 +281,11 @@ select pg_temp.ok('C0 antes de aceptar: ninguno de los sin receptor está en fe_
   not exists (select 1 from public.fe_comprobantes_pl v where v.id in (select id from _id242 where k like 'c%')), null);
 select pg_temp.guardar('c_lista_mgr', pg_temp.ver(pg_temp.u('mgr'), 'select public.fe_sin_receptor()::text'));
 select pg_temp.guardar('c_lista', pg_temp.ver(pg_temp.u('contador'), 'select public.fe_sin_receptor()::text'));
-select pg_temp.ok('C1 la lista: manager no (42501); contador ve el emisor con 3 sin receptor (2 aceptables, 1 con otro motivo) y sin decisión',
+select pg_temp.ok('C1 la lista: manager no (42501); contador ve el emisor con 4 sin receptor (2 aceptables; 1 otro motivo y 1 rechazado, afuera) y sin decisión',
   pg_temp.r('c_lista_mgr') like 'ERR 42501%'
   and exists (select 1 from jsonb_array_elements(pg_temp.rj('c_lista') -> 'emisores') x
-               where x ->> 'cedula' = pg_temp.ced(9) and (x ->> 'comprobantes')::int = 3 and (x ->> 'aceptables')::int = 2
-                 and (x ->> 'otros_motivos')::int = 1 and x -> 'decision' = 'null'::jsonb and (x ->> 'lineas')::int = 3)
+               where x ->> 'cedula' = pg_temp.ced(9) and (x ->> 'comprobantes')::int = 4 and (x ->> 'aceptables')::int = 2
+                 and (x ->> 'otros_motivos')::int = 2 and x -> 'decision' = 'null'::jsonb and (x ->> 'lineas')::int = 4)
   and exists (select 1 from jsonb_array_elements(pg_temp.rj('c_lista') -> 'cuentas') x where x ->> 'id' = 'prueba242_gasto')
   and not exists (select 1 from jsonb_array_elements(pg_temp.rj('c_lista') -> 'cuentas') x
                    where x ->> 'id' in (select id from public.pl_cuentas where tipo = 'costo_ventas')),
@@ -295,14 +303,14 @@ create temp table _g0 on commit drop as
 select pg_temp.ver(pg_temp.u('owner'), format('select public.fe_gastos_por_cuenta(%L, %L, %L)::text', 'prueba-242a',
                    (now() at time zone 'America/Costa_Rica')::date - 200, (now() at time zone 'America/Costa_Rica')::date))::jsonb as g;
 select pg_temp.guardar('c1', pg_temp.ver(pg_temp.u('owner'), format('select public.fe_sin_receptor_aceptar(%L, %L, %L, %L)::text', 'prueba-242a', pg_temp.ced(9), 'prueba242_gasto', 'pólizas')));
-select pg_temp.ok('C4 owner acepta: 2 comprobantes entran, 1 queda afuera por otro motivo; decisión de gasto nueva a la cuenta',
-  pg_temp.rj('c1') ->> 'resultado' = 'aceptado' and (pg_temp.rj('c1') ->> 'comprobantes')::int = 2 and (pg_temp.rj('c1') ->> 'quedan_afuera')::int = 1
+select pg_temp.ok('C4 owner acepta: 2 comprobantes entran, 2 quedan afuera (otro motivo y rechazado); decisión de gasto nueva a la cuenta',
+  pg_temp.rj('c1') ->> 'resultado' = 'aceptado' and (pg_temp.rj('c1') ->> 'comprobantes')::int = 2 and (pg_temp.rj('c1') ->> 'quedan_afuera')::int = 2
   and (select count(*) = 1 and bool_and(g.cuenta_pl = 'prueba242_gasto' and g.location_id = 'prueba-242a' and g.rol = 'owner')
          from public.fe_emisor_gasto g where g.vigente and g.cedula = pg_temp.ced(9))
   and (select count(*) = 1 and bool_and(d.por = pg_temp.u('owner') and d.rol = 'owner' and d.nota = 'pólizas' and d.gasto_id is not null)
          from public.fe_emisor_sin_receptor d where d.vigente and d.cedula = pg_temp.ced(9)),
   pg_temp.r('c1'));
-select pg_temp.ok('C5 fe_comprobantes_pl: entran c1 y c2 con el local; NO c3 (otro motivo), c4 (receptor distinto), c5 ni el otro emisor',
+select pg_temp.ok('C5 fe_comprobantes_pl: entran c1 y c2 con el local; NO c3 (otro motivo), c4 (receptor distinto), c5, c6 (rechazado) ni el otro emisor',
   (select array_agg(i.k order by i.k) from public.fe_comprobantes_pl v join _id242 i on i.id = v.id where i.k like 'c%') = array['c1', 'c2']
   and (select bool_and(v.location_id = 'prueba-242a') from public.fe_comprobantes_pl v where v.id in (pg_temp.id('c1'), pg_temp.id('c2'))),
   (select string_agg(i.k, ',' order by i.k) from public.fe_comprobantes_pl v join _id242 i on i.id = v.id where i.k like 'c%'));
@@ -357,10 +365,28 @@ select pg_temp.ok('C14 con la decisión de gasto que ya estaba: se reusa (no cre
   and exists (select 1 from public.fe_emisor_gasto g where g.vigente and g.cedula = pg_temp.ced(9) and g.nota = 'ya estaba'),
   pg_temp.r('c2') || ' / ' || pg_temp.r('c_q2'));
 
+-- ronda 2: una decisión de gasto con OTRA cuenta que no creó esta pantalla no se pisa: aceptar se niega
+insert into public.pl_cuentas (id, nombre, tipo, activo, orden) values ('prueba242_gasto2', 'Gasto ficticio 242 bis', 'gasto_operativo', true, 999)
+  on conflict (id) do nothing;
+insert into public.fe_emisor_gasto (location_id, cedula, cuenta_pl, nota, por, rol)
+select 'prueba-242a', pg_temp.ced(9), 'prueba242_gasto2', 'otra cuenta', conta, 'contador' from _c242
+on conflict (location_id, cedula) where vigente do nothing;   -- con la mutación quitar_sin_gasto la de C4 sigue vigente
+select pg_temp.guardar('c3', pg_temp.ver(pg_temp.u('owner'), format('select public.fe_sin_receptor_aceptar(%L, %L, %L, null)::text', 'prueba-242a', pg_temp.ced(9), 'prueba242_gasto')));
+select pg_temp.ok('C15 con gasto por proveedor a OTRA cuenta (de otra decisión): aceptar se niega (22023) y esa decisión queda igual',
+  pg_temp.r('c3') like 'ERR 22023%otra cuenta%'
+  and exists (select 1 from public.fe_emisor_gasto g where g.vigente and g.location_id = 'prueba-242a' and g.cedula = pg_temp.ced(9)
+                and g.cuenta_pl = 'prueba242_gasto2' and g.nota = 'otra cuenta')
+  and not exists (select 1 from public.fe_emisor_sin_receptor d where d.vigente and d.cedula = pg_temp.ced(9)), pg_temp.r('c3'));
+
 -- ══ I5: nada de esto escribe cash_movements ══════════════════════════════════════════════════════════════════════
 select pg_temp.ok('I5 cash_movements igual que al empezar',
   (select count(*) from public.cash_movements) = (select n from _cash0)
   and (select md5(string_agg(id::text, ',' order by id)) from public.cash_movements) is not distinct from (select h from _cash0), null);
+
+-- A13 (ronda 2): un factor puntual que queda VIGENTE al final (local b), para la vuelta atrás de los casos 92
+select pg_temp.guardar('a13', pg_temp.ver(pg_temp.u('owner'), format('select public.inv_movimiento_factor_compra(%L, 400, null)::text', pg_temp.id('mb'))));
+select pg_temp.ok('A13 local b: factor solo para esta compra (queda vigente)',
+  pg_temp.rj('a13') ->> 'resultado' = 'corregido' and (pg_temp.mov('fb')).factor_usado = 400 and (pg_temp.mov('fb')).estado = 'vigente', pg_temp.r('a13'));
 
 -- @@extra@@
 

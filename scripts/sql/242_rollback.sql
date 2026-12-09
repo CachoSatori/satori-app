@@ -2,10 +2,12 @@
 -- NO borra el .sql de la 242 del repo (regla 10). Restaura, LETRA POR LETRA, `inv_compras_sincronizar` de la 226,
 -- `inv_cola` de la 217 y la vista `fe_comprobantes_pl` de la 207, y saca las funciones nuevas. CONSERVA las tablas
 -- `inv_factor_compra`, `inv_servicio_producto_revisado` y `fe_emisor_sin_receptor` (decisiones de personas; reaplicar
--- la 242 las reusa). Efecto: (1) la próxima sincronización rearma con el factor de la regla las compras que tenían
--- «factor solo para esta compra» (pueden volver a «a confirmar»); (2) las reglas revisadas vuelven a «Servicios asociados
+-- la 242 las reusa). Efecto: (1) las compras que tenían «factor solo para esta compra» vuelven a «a confirmar» con el
+-- factor de la regla; (2) las reglas revisadas vuelven a «Servicios asociados
 -- a un producto»; (3) los comprobantes sin receptor salen del P&L (las decisiones de gasto por proveedor que creó la 242
 -- quedan, sin efecto: esos comprobantes ya no están en fe_comprobantes_pl). Nada de Caja.
+-- Ronda 2: antes de restaurar, las compras con «factor solo para esta compra» vigente vuelven a «a confirmar» con el factor
+-- de la regla (la sincronización de la 226 no las revive sola) y ese factor deja de aplicarse.
 -- Ritual (regla 7): leer el ref antes de correrlo. Con firma del dueño.
 begin;
 do $guarda242rb$
@@ -27,6 +29,22 @@ begin
   end if;
 end
 $guarda242rb$;
+-- ── ronda 2: compras con «factor solo para esta compra» → vuelven a «a confirmar» con el factor de la regla ──
+-- Sin esto, la sincronización de la 226 deja la línea SIN ningún movimiento vigente: la compra corregida queda «fuera»
+-- (su llave lleva «:p») y la original quedó «reemplazado» con un motivo que no se revive. Acá: la corregida sale
+-- («vuelta_atras_242»), la original vuelve a «a confirmar» (con el factor de su regla, como estaba antes de corregirla)
+-- y el factor de esa compra deja de aplicarse. Solo estados (lo único que deja cambiar _inv_movimientos_solo_estado).
+update public.inv_movimientos m set estado = 'reemplazado', motivo_estado = 'vuelta_atras_242', estado_en = now()
+  from public.inv_factor_compra f
+ where f.vigente and m.idem_key like '%:p' || f.id::text and m.estado <> 'reemplazado';
+update public.inv_movimientos m
+   set estado = 'a_confirmar', motivo_estado = 'factor: vuelta atrás de la 242 (vuelve con el factor de la regla)', estado_en = now()
+  from public.inv_factor_compra f
+ where f.vigente and m.id = f.movimiento_id and m.estado = 'reemplazado' and m.motivo_estado = 'factor_compra:' || f.id::text
+   and not exists (select 1 from public.inv_movimientos o where o.origen_linea = m.origen_linea and o.estado <> 'reemplazado');
+update public.inv_factor_compra f set vigente = false, baja_en = now(), motivo_baja = 'vuelta atrás de la 242' where f.vigente;
+drop trigger if exists trg_inv_factor_compra_regla_baja on public.inv_linea_producto;
+drop function public._inv_factor_compra_regla_baja();
 -- ── la vista (207): primero, porque usa _fe_sin_receptor_motivo_ok ──
 create or replace view public.fe_comprobantes_pl with (security_invoker = true) as
 select c.id, coalesce(k.location_destino, c.location_id) as location_id, c.clave, c.tipo, c.fecha_emision, c.emisor_cedula,

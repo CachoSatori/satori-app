@@ -58,7 +58,7 @@ describe('mig 242 — guarda (R13) y vuelta atrás', () => {
   })
   it('reemplaza SOLO inv_compras_sincronizar, inv_cola y la vista; no toca Caja, fe_comprobantes, conciliación, gastos ni el resolver', () => {
     expect(Object.keys(nuevos).sort()).toEqual([
-      '_fe_sin_receptor_motivo_ok', 'fe_sin_receptor', 'fe_sin_receptor_aceptar', 'fe_sin_receptor_quitar', 'inv_cola',
+      '_fe_sin_receptor_motivo_ok', '_inv_factor_compra_regla_baja', 'fe_sin_receptor', 'fe_sin_receptor_aceptar', 'fe_sin_receptor_quitar', 'inv_cola',
       'inv_compras_sincronizar', 'inv_movimiento_factor_compra', 'inv_servicio_producto_revisar'])
     const codigo = sql.replace(/--.*$/gm, '')
     expect(codigo).not.toMatch(/function public\.(fe_conciliacion|fe_gastos_por_cuenta|inv_linea_resolver|fe_ingestar)\(/)
@@ -80,6 +80,11 @@ describe('mig 242 — guarda (R13) y vuelta atrás', () => {
       expect(rollback).toContain(`drop function public.${f}(`)
     }
     expect(rollback).not.toMatch(/drop table/i)   // conserva las decisiones de personas
+    // ronda 2: antes de restaurar, la compra con factor propio vuelve «a confirmar» con la regla (la 226 no la revive sola)
+    expect(rollback).toContain("set estado = 'a_confirmar', motivo_estado = 'factor: vuelta atrás de la 242 (vuelve con el factor de la regla)'")
+    expect(rollback).toContain("update public.inv_factor_compra f set vigente = false, baja_en = now(), motivo_baja = 'vuelta atrás de la 242' where f.vigente;")
+    expect(rollback.indexOf("set estado = 'a_confirmar'")).toBeLessThan(rollback.indexOf('-- ── inv_compras_sincronizar (226) ──'))
+    expect(rollback).toContain('drop trigger if exists trg_inv_factor_compra_regla_baja on public.inv_linea_producto;')
     // la vista se restaura ANTES de sacar la función que usa
     expect(rollback.indexOf('create or replace view public.fe_comprobantes_pl')).toBeLessThan(rollback.indexOf('drop function public._fe_sin_receptor_motivo_ok('))
   })
@@ -133,6 +138,17 @@ describe('mig 242 — permisos', () => {
     for (const f of ['inv_movimiento_factor_compra', 'inv_servicio_producto_revisar', 'fe_sin_receptor', 'fe_sin_receptor_aceptar', 'fe_sin_receptor_quitar']) {
       expect(sql).toMatch(new RegExp(`create function public\\.${f}\\([^)]*\\)\\s*returns jsonb\\s*language plpgsql\\s*(volatile|stable)\\s*security definer\\s*set search_path = public, pg_temp`))
     }
+  })
+  it('ronda 2: la regla que deja de estar vigente da de baja su factor de una compra (trigger), sin execute para nadie', () => {
+    expect(sql).toContain('after update of vigente on public.inv_linea_producto')
+    expect(sql).toContain('for each row when (old.vigente and not new.vigente)')
+    expect(sql).toContain('revoke all on function public._inv_factor_compra_regla_baja() from public, anon, authenticated;')
+    expect(sql).not.toContain('grant execute on function public._inv_factor_compra_regla_baja')
+  })
+  it('ronda 2: aceptar no pisa un gasto por proveedor ajeno y cuenta solo lo que entra a la vista', () => {
+    expect(nuevos.fe_sin_receptor_aceptar).toContain('if found and v_g.cuenta_pl <> v_cta and v_g.id is distinct from v_prev.gasto_id then')
+    expect(nuevos.fe_sin_receptor_aceptar).toContain('left join public.fe_comprobantes_pl v on v.id = c.id')
+    expect(nuevos.fe_sin_receptor).toContain("r.mensaje = 'rechazado'")
   })
   it('roles: factor de una compra como «El factor está bien»; servicio revisado owner/contador; sin receptor SOLO owner', () => {
     expect(nuevos.inv_movimiento_factor_compra).toContain('public._fe_puede_local(v_m.location_id)')

@@ -55,7 +55,8 @@ describe('terminarReemplazoPago (mig 241)', () => {
       h.rpcSpy.mockReset()
       h.rpcSpy.mockReturnValue(builder({ data: null, error: { message: `mensaje de la base ${code}`, code } }))
       await expect(terminarReemplazoPago('v-1', 'n-1', NOTA), code).rejects.toThrow(`mensaje de la base ${code}`)
-      expect(llamadas(), code).toEqual(['terminar_reemplazo_pago'])
+      await expect(terminarReemplazoPago('v-1', 'n-1', NOTA), code).rejects.toMatchObject({ code })   // la pantalla decide la salida por el código
+      expect(llamadas(), code).toEqual(['terminar_reemplazo_pago', 'terminar_reemplazo_pago'])
     }
   })
 

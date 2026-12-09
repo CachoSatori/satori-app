@@ -31,10 +31,13 @@ BATERIA = RAIZ / 'scripts/sql/241_pruebas.sql'
 
 PASA_FOTOS = ("  update public.documents set linked_movement_id = v_nuevo.id where linked_movement_id = p_viejo;\n"
               "  get diagnostics v_fotos = row_count;\n")
-ES_REEMPLAZO = ("  if v_viejo.movement_type <> 'egreso_mercaderia' or v_nuevo.movement_type <> 'egreso_mercaderia'\n"
-                "     or v_nuevo.location_id is distinct from v_viejo.location_id\n"
-                "     or v_nuevo.client_op_id is distinct from v_nuevo.id\n"
-                "     or v_nuevo.created_at <= v_viejo.created_at then")
+ES_REEMPLAZO = "     or v_nuevo.client_op_id is distinct from v_nuevo.id\n"
+MISMO_PROV = "     or v_nuevo.supplier_id is distinct from v_viejo.supplier_id\n"
+MISMO_TURNO = "     or (v_viejo.session_id is not null and v_nuevo.session_id is distinct from v_viejo.session_id)\n"
+YA_PAR = "  if exists (select 1 from public.cash_reemplazo_pares rp where rp.nuevo_id = p_nuevo)\n     or exists"
+YA_ATOMICO = ("     or exists (select 1 from public.movement_deletions d\n"
+              "                 where d.note = c_nota and d.deleted_at = v_nuevo.created_at\n"
+              "                   and d.movement_snapshot->>'location_id' = v_nuevo.location_id) then")
 TRIGGER = ("create trigger trg_cash_movements_borrado_directo before delete on public.cash_movements\n"
            "  for each row execute function public._cash_movements_borrado_directo();\n")
 SOLO_API = "  if current_user in ('authenticated', 'anon') then"
@@ -43,9 +46,14 @@ APLICADAS = " and not ca.reversed) then 'SA385'"
 
 # nombre → ([(archivo 'mig' | 'rb', texto, reemplazo)], casos que tienen que caer)
 MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
-    'viejas': ([], {'01', '10a', '10c', '11c', '15d', '15e', '20a', '20b', '20c', '20d', '20e', '30b', '90a'}),
+    'viejas': ([], {'01', '10a', '10c', '11c', '15d', '15e', '16', '17', '18', '19', '20a', '20b', '20c', '20d', '20e', '30b', '90a'}),
     'sin_pasar_fotos': ([('mig', PASA_FOTOS, "  v_fotos := 0;\n")], {'10c', '11c'}),
-    'sin_validar_reemplazo': ([('mig', ES_REEMPLAZO, "  if false then")], {'13'}),
+    'sin_validar_cop': ([('mig', ES_REEMPLAZO, '')], {'13'}),
+    'sin_mismo_proveedor': ([('mig', MISMO_PROV, '')], {'16'}),
+    'sin_mismo_turno': ([('mig', MISMO_TURNO, '')], {'13'}),
+    'sin_pares': ([('mig', YA_PAR, "  if false\n     or exists")], {'17'}),
+    'sin_atomico_emparejado': ([('mig', YA_ATOMICO, "     or false then")], {'18'}),
+    'con_reloj': ([('mig', MISMO_PROV, MISMO_PROV + "     or v_nuevo.created_at <= v_viejo.created_at\n")], {'19'}),
     'nuevo_que_falta_borra': ([('mig', "    raise exception 'El pago nuevo no está en la base. No se borró el anterior.' using errcode = 'P0002';",
                                 "    null;")], {'12a'}),   # 12b lo sostiene igual la validación del reemplazo (22023)
     'sin_trigger': ([('mig', TRIGGER, '')], {'20a', '20b', '20c', '20d', '20e', '30b', '90a'}),
@@ -59,6 +67,7 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str, str]], set[str]]] = {
     'anon_ejecuta': ([('mig', "revoke all on function public.terminar_reemplazo_pago(uuid, uuid, text, text) from public, anon;",
                        "grant execute on function public.terminar_reemplazo_pago(uuid, uuid, text, text) to anon;")], {'15e'}),
     'rollback_deja_trigger': ([('rb', "drop trigger trg_cash_movements_borrado_directo on public.cash_movements;\n", '')], {'90a'}),
+    'rollback_borra_pares': ([('rb', "  if not exists (select 1 from public.cash_reemplazo_pares) then", "  if true then")], {'90a'}),
 }
 
 

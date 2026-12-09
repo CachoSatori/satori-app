@@ -664,7 +664,8 @@ export async function terminarReemplazoPago(
   if (code === 'PGRST202' || code === '42883' || /could not find the function.*terminar_reemplazo_pago/i.test(res.error.message)) {
     return deleteCashMovement(viejoId, nota, managerEmail, managerPassword)   // la 241 todavía no está: el borrado de siempre
   }
-  throw new Error(res.error.message)
+  // Con el código de la base: 22023 = el par no es legítimo (esParInvalido) y la pantalla suelta el cambio.
+  throw Object.assign(new Error(res.error.message), { code })
 }
 
 // ── Cambio de pago en UNA transacción (mig 200, `reemplazar_pago_caja`; hallazgo 252, R36) ──

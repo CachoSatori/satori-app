@@ -8,10 +8,16 @@
 -- (A) terminar_reemplazo_pago(viejo, nuevo, …): el «crear nuevo + borrar viejo» de Caja (cuando reemplazar_pago_caja no
 --     corre: sin señal, cola pendiente, respuesta perdida; y «Terminar el cambio» de Caja Diaria y del Cierre del día)
 --     borraba el viejo con la cascada sola, sin el F0 de la 238: la foto de la Bandeja quedaba sin pago (FK on delete set
---     null de la 016). Ahora, en UNA transacción: comprueba que el nuevo es el reemplazo de ese viejo (mismo local, pago a
---     proveedor, id = client_op_id, creado después), pasa TODAS las fotos del viejo al nuevo (= F0 de la 238) y borra el
---     viejo con delete_movement_cascade (misma nota, misma autorización, misma FASE 2b: un saldo a favor vivo lo frena y
---     se deshace todo, la foto incluida). No crea pagos ni cambia montos: el nuevo ya está en la base.
+--     null de la 016). Ahora, en UNA transacción: comprueba que el par es legítimo (abajo), lo anota en
+--     cash_reemplazo_pares (un nuevo reemplaza a UN solo viejo), pasa TODAS las fotos del viejo al nuevo (= F0 de la 238)
+--     y borra el viejo con delete_movement_cascade (misma nota, misma autorización, misma FASE 2b: un saldo a favor vivo
+--     lo frena y se deshace todo, la foto y el par incluidos). No crea pagos ni cambia montos: el nuevo ya está en la base.
+--     Par legítimo (ronda 2 del #495): los dos son pagos a proveedor del mismo local y del MISMO proveedor; el nuevo en el
+--     turno del viejo (regla 11, = reemplazar_pago_caja de la 238: mismo session_id; si el viejo no tiene turno, un turno
+--     del local del día CR del viejo); id del nuevo = client_op_id; el nuevo no reemplazó ya a otro pago (ni por esta
+--     función, ni por reemplazar_pago_caja en la misma transacción en que nació). El monto puede ser otro (corrección de
+--     monto, como en la 238). NO se mira la hora de created_at: la pone el reloj del aparato (cola sin señal) y con el
+--     reloj atrasado el par quedaba trabado para siempre.
 -- (B) Borrado directo (DELETE por la API con la política cash_movements_op_write, o desde una función SECURITY INVOKER):
 --     un trigger BEFORE DELETE frena, para los roles de la API (authenticated / anon), el borrado de un movimiento que
 --     tiene algo que solo la cascada arrastra: saldo a favor por sobrepago con origen en él (SA379, el mismo freno de la
@@ -44,11 +50,26 @@ begin
   if to_regprocedure('public.terminar_reemplazo_pago(uuid,uuid,text,text)') is not null
      or to_regprocedure('public._cash_movement_ligado(uuid)') is not null
      or to_regprocedure('public._cash_movements_borrado_directo()') is not null
+     or to_regclass('public.cash_reemplazo_pares') is not null
      or exists (select 1 from pg_trigger where tgname = 'trg_cash_movements_borrado_directo') then
     raise exception '241: ya aplicada (o a medias): se para sin tocar nada';
   end if;
 end
 $guarda241$;
+
+-- ── 0b. Pares viejo → nuevo terminados por terminar_reemplazo_pago (un nuevo, un solo viejo) ─────────
+-- Sin FK a cash_movements: el viejo se borra en la misma transacción. Nadie de la API lee ni escribe: solo la función.
+create table public.cash_reemplazo_pares (
+  nuevo_id    uuid        primary key,
+  viejo_id    uuid        not null unique,
+  location_id text        not null,
+  por         uuid        not null,
+  en          timestamptz not null default now()
+);
+comment on table public.cash_reemplazo_pares is
+  'Mig 241 (ronda 2 del #495). Par viejo → nuevo de un cambio de pago terminado por terminar_reemplazo_pago: un pago nuevo reemplaza a UN solo pago viejo. Solo la escribe esa función.';
+alter table public.cash_reemplazo_pares enable row level security;
+revoke all on table public.cash_reemplazo_pares from public, anon, authenticated;
 
 -- ── 1. ¿Qué tiene ligado un movimiento que solo la cascada arrastra? ─────────────────────────────
 -- SECURITY DEFINER para ver todo (las políticas de quien borra no esconden nada). Solo dice un código, nunca datos:
@@ -143,12 +164,28 @@ begin
   if not found then
     raise exception 'El pago nuevo no está en la base. No se borró el anterior.' using errcode = 'P0002';
   end if;
+  -- Par legítimo (ver arriba). Sin hora de created_at: es del reloj del aparato.
   if v_viejo.movement_type <> 'egreso_mercaderia' or v_nuevo.movement_type <> 'egreso_mercaderia'
      or v_nuevo.location_id is distinct from v_viejo.location_id
+     or v_nuevo.supplier_id is distinct from v_viejo.supplier_id
      or v_nuevo.client_op_id is distinct from v_nuevo.id
-     or v_nuevo.created_at <= v_viejo.created_at then
-    raise exception 'Ese pago nuevo no es el reemplazo de este pago. No se borró nada.' using errcode = '22023';
+     or (v_viejo.session_id is not null and v_nuevo.session_id is distinct from v_viejo.session_id)
+     or (v_viejo.session_id is null and not exists (
+           select 1 from public.cash_sessions s
+            where s.id = v_nuevo.session_id and s.location_id = v_viejo.location_id
+              and s.session_date = (v_viejo.created_at at time zone 'America/Costa_Rica')::date)) then
+    raise exception 'Ese pago nuevo no es el reemplazo de este pago (otro proveedor, otro local u otro turno). No se borró nada.'
+      using errcode = '22023';
   end if;
+  -- El nuevo ya reemplazó a otro pago: por esta función (par anotado) o por reemplazar_pago_caja en la transacción en que
+  -- nació (el rastro del borrado por reemplazo lleva la misma hora de transacción que su alta).
+  if exists (select 1 from public.cash_reemplazo_pares rp where rp.nuevo_id = p_nuevo)
+     or exists (select 1 from public.movement_deletions d
+                 where d.note = c_nota and d.deleted_at = v_nuevo.created_at
+                   and d.movement_snapshot->>'location_id' = v_nuevo.location_id) then
+    raise exception 'Ese pago nuevo ya reemplazó a otro pago. No se borró nada.' using errcode = '22023';
+  end if;
+  insert into public.cash_reemplazo_pares (nuevo_id, viejo_id, location_id, por) values (p_nuevo, p_viejo, v_viejo.location_id, auth.uid());
 
   -- = F0 de la 238: todas las fotos del viejo pasan al nuevo ANTES de borrar (si la cascada falla, se deshace junto).
   update public.documents set linked_movement_id = v_nuevo.id where linked_movement_id = p_viejo;

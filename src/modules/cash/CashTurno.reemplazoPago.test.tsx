@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import type { CashSession, Supplier, CashMovement } from '../../shared/types/database'
 import { fi } from './cashUtils'
-import { claveReemplazos, mensajeNoTerminable, MSG_CIERRE_CON_REEMPLAZO, MSG_ID_DE_OTRO_LOCAL, MSG_PAGO_EN_CAMBIO, NOTA_REEMPLAZO } from './reemplazoPago'
+import { claveReemplazos, mensajeNoTerminable, MSG_CIERRE_CON_REEMPLAZO, MSG_ID_DE_OTRO_LOCAL, MSG_PAGO_EN_CAMBIO, MSG_PAR_INVALIDO, NOTA_REEMPLAZO } from './reemplazoPago'
 
 // Hallazgo 252: editar un pago YA guardado borraba el viejo y DESPUÉS creaba el nuevo; si el alta fallaba, el pago
 // quedaba solo en memoria y al recargar desaparecía (Caja Proveedores corrida). Ahora: crear primero (id fijo,
@@ -194,6 +194,18 @@ describe('CashTurno · editar un pago guardado no lo pierde si falla la red (hal
     expect(screen.queryByText('Cambio de pago sin terminar.')).toBeNull()
     expect(tarjeta('Gastado efectivo')).toBe(fi(20000))
     expect(localStorage.getItem(claveReemplazos('s-252'))).toBeNull()
+  })
+
+  it('(mig 241 · ronda 2) «Terminar el cambio» con un par que la base no acepta (22023) suelta el cambio con aviso', async () => {
+    h.deleteCashMovementSpy.mockRejectedValueOnce(new Error('Failed to fetch'))
+    const { onError } = montar()
+    await editarA('20000')
+    expect(localStorage.getItem(claveReemplazos('s-252'))).toContain('mov-viejo')
+    h.terminarSpy.mockRejectedValueOnce(Object.assign(new Error('Ese pago nuevo no es el reemplazo de este pago'), { code: '22023' }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminar el cambio' })) })
+    expect(onError).toHaveBeenLastCalledWith(MSG_PAR_INVALIDO)
+    expect(localStorage.getItem(claveReemplazos('s-252'))).toBeNull()   // salida: ya no queda trabado
+    expect(h.db).toHaveLength(2)                                         // nada se borró: los dos a la vista
   })
 
   it('(3) reintento tras falla del alta: MISMO id (client_op_id) y una sola alta en la base', async () => {

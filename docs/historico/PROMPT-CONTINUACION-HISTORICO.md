@@ -1056,3 +1056,13 @@ riesgo sin ganancia funcional). Dos grupos:
 31. **🖊️ Tope de costo en la base** (AUD-262: hoy vive solo en la pantalla).
 41. **Impuestos por código en `fe_lineas`** (C1; mide 287).
 49. **Spec de recepción física (G-022):** D-G21-2/4 diferidas; marcar «No emite FE» recién con 312 y 318 cerrados.
+
+
+## P0 del 4-dic: encabezado e ítems «En PR abierto» ya cerrados (#459, #461 y #462 mergeados; #457 cerrado sin merge), movidos tal cual en la poda del 9-dic
+**Abierto:** viejos #324, #287, #262, #252. En prod: ver ESTADO. **Ledger prod 224 · staging 224.** Validaciones del dueño pendientes: pieza 4, ficha de la 224 y «Marcadores» (221).
+39. **En PR abierto #459 (mig 226, ex-223).** **🖊️ Mig 223:** cruce «exacta» con guarda de emisor y moneda + 318 (foto con líneas → reemplazada cuando llega su FE; gemelas con un toque, nunca solas).
+40. **En PR abierto #457 (mig 225).** **Registro de saldos a favor** (B4 con B5 adentro; D-B1 sí, D-B2 pide confirmación, D-B4 no entre locales). **Próximo.** Decisiones del 4-dic: **D-40-1** nada antes del corte FE 2026-11-01 · **D-40-2** el saldo a favor se ve en los pendientes de cada proveedor, sin pantalla aparte para el personal (owner y contador lo ven en el cruce) · **D-40-3** NC física al entregar: el cajero la carga en la Bandeja, descuento provisorio, se paga el neto, cruce automático con la NC electrónica y aviso a owner/contador si a los 7 días no llegó. **C0 (medición):** `fe_conciliacion` lee toda la historia (debe cortar en el corte FE) y el saldo depende de la fecha de pago, que `_fe_notas` no trae. Medir antes de tocar `_fe_notas` (D-C1 ratificada).
+42. **En PR abierto #461 (mig 227).** **Editar, fusionar y aceptar en lote con deshacer** (B1 de G-019), después de la 222.
+51. **En PR abierto #462 (mig 228).** **Menores de la 224 (verificador, 4-dic):** (1) un caso por API que cruza con el deshacer de la 217 deja una regla vigente en un artículo inactivo: frenar origen inactivo sin reglas · (2) posible deadlock entre la 217 y la 224 por el orden de los candados · (3) prueba que muerda «el manager no ve la vista previa».
+52. **En PR abierto #462.** **Grok 325:** «Visto» con más de 50 oculta los no vistos: acotar `p_hasta`.
+53. **En PR abierto #462.** **Grok 326:** «Asociar igual»: verificar la asociación y su idempotencia.

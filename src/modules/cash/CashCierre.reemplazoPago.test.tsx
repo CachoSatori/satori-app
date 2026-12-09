@@ -47,7 +47,7 @@ vi.mock('./cierrePozo', async (orig) => {
 
 import CashCierre from './CashCierre'
 import { fi, todayStr } from './cashUtils'
-import { claveReemplazos, guardarReemplazos, leerTodosLosReemplazos, mensajeNoTerminable, MSG_FASE2_CON_REEMPLAZO, NOTA_REEMPLAZO } from './reemplazoPago'
+import { claveReemplazos, guardarReemplazos, leerTodosLosReemplazos, mensajeNoTerminable, MSG_FASE2_CON_REEMPLAZO, MSG_PAR_INVALIDO, NOTA_REEMPLAZO } from './reemplazoPago'
 
 const HOY = todayStr()
 const mov = (id: string, p: Partial<CashMovement>): CashMovement => ({
@@ -207,6 +207,16 @@ describe('CashCierre · cambio a medias con el turno ya cerrado (ronda 3, I1)', 
     expect(leerTodosLosReemplazos()).toHaveLength(1)
     llenarNoche()
     expect(screen.getByTestId('resumen-pozo').textContent).toBe(fi(80000))
+  })
+
+  it('mig 241 · ronda 2: la base dice que no es el reemplazo (22023) → se suelta el cambio con aviso (no queda trabado)', async () => {
+    anotar(); enBase(fondo, viejo, nuevo)
+    api.terminarReemplazoPago.mockRejectedValue(Object.assign(new Error('Ese pago nuevo no es el reemplazo de este pago'), { code: '22023' }))
+    render(<CashCierre onRefresh={vi.fn()} openSession={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminar el cambio' }))
+    expect(await screen.findByText(MSG_PAR_INVALIDO)).toBeTruthy()
+    expect(leerTodosLosReemplazos()).toEqual([])          // la salida: el aviso rojo se va y la Noche no queda frenada
+    expect(api.deleteCashMovement).not.toHaveBeenCalled()  // nada se borró
   })
 
   it('se resuelve sola: en la base el viejo ya no existe → se suelta la anotación y se recarga', async () => {

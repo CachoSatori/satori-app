@@ -361,6 +361,17 @@ export function mensajeNoTerminable(e: Exclude<EstadoCambio, 'terminable'>): str
   }
 }
 
+/**
+ * Mig 241 (ronda 2 del #495): la base dice que ese pago nuevo NO es el reemplazo del anterior (otro proveedor, otro
+ * local u otro turno, o ya reemplazó a otro pago): 22023 de terminar_reemplazo_pago. Reintentar no sirve: la pantalla
+ * suelta el cambio (los dos pagos quedan a la vista y cuentan) y el encargado borra el que sobra con «Borrar».
+ */
+export const esParInvalido = (e: unknown): boolean =>
+  !!e && typeof e === 'object' && (e as { code?: unknown }).code === '22023'
+
+export const MSG_PAR_INVALIDO =
+  'No se terminó el cambio: el pago nuevo no corresponde al anterior (otro proveedor u otro turno). No se borró nada. Ahora se ven los dos pagos: revisalos y borrá con «Borrar» el que sobra.'
+
 /** Mn2 #373: el id chocó con un pago de otro local. Nada cambió y el próximo «Guardar cambios» va con otro id. */
 export const MSG_ID_DE_OTRO_LOCAL =
   'No se guardó el cambio: el número interno del pago nuevo coincidió con uno de otro local. El pago anterior sigue igual. Ya se preparó otro número: tocá «Guardar cambios» de nuevo.'

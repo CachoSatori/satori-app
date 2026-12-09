@@ -25,13 +25,15 @@ select '00000000-0000-4000-8241-0000000000b1'::uuid as owner_id,
        '00000000-0000-4000-8241-0000000000c1'::uuid as caj,
        '00000000-0000-4000-8241-0000000000d1'::uuid as mgr_otro,
        '00000000-0000-4000-8241-0000000000f1'::uuid as prov,
+       '00000000-0000-4000-8241-0000000000f2'::uuid as prov2,
        '00000000-0000-4000-8241-000000000051'::uuid as ses,
+       '00000000-0000-4000-8241-000000000052'::uuid as ses2,
        '00000000-0000-4000-8241-000000000061'::uuid as ing,
        'prueba-241'::text as loc;
 grant select on _c241 to public;
 create function pg_temp.u(k text) returns uuid language sql stable as $$
   select case k when 'owner' then owner_id when 'mgr' then mgr when 'caj' then caj when 'mgr_otro' then mgr_otro
-                when 'prov' then prov when 'ses' then ses when 'ing' then ing
+                when 'prov' then prov when 'prov2' then prov2 when 'ses' then ses when 'ses2' then ses2 when 'ing' then ing
                 else ('00000000-0000-4000-8241-' || k)::uuid end from _c241 $$;
 create function pg_temp.como(k text) returns void language plpgsql as $$
 begin
@@ -70,13 +72,22 @@ create function pg_temp.foto_en(doc text) returns uuid language sql stable as $$
   select linked_movement_id from public.documents where id = pg_temp.u(doc) $$;
 -- Un pago a proveedor (viejo o nuevo de un cambio). id = client_op_id, como los del aparato.
 create function pg_temp.pago(k text, cuando timestamptz, loc text default 'prueba-241', tipo text default 'egreso_mercaderia',
-                              cop text default null) returns void language sql as $$
+                              cop text default null, prv text default 'prov', ses_k text default 'ses', monto numeric default 10000)
+  returns void language sql as $$
   insert into public.cash_movements (id, client_op_id, session_id, created_by, movement_type, amount_crc, amount_usd, currency,
                                      description, supplier_id, supplier_name, method, caja_origen, subcategory, status, location_id, created_at)
   -- ($3 y no «loc»: en una función SQL la columna _c241.loc le gana al parámetro del mismo nombre)
-  select pg_temp.u($1), coalesce(pg_temp.u($5), pg_temp.u($1)), c.ses, c.owner_id, $4, 10000, 0, 'CRC', 'pago ficticio 241', c.prov, 'Proveedor ficticio',
+  select pg_temp.u($1), coalesce(pg_temp.u($5), pg_temp.u($1)), pg_temp.u($7), c.owner_id, $4, $8, 0, 'CRC', 'pago ficticio 241', pg_temp.u($6), 'Proveedor ficticio',
          'Efectivo', 'Caja Proveedores', 'Proveedor mercadería', 'aprobado', $3, $2
     from _c241 c $$;
+-- El viejo anotado para ese nuevo en cash_reemplazo_pares (SQL dinámico: sin la 241 la tabla no está y da null).
+create function pg_temp.par(nuevo text) returns uuid language plpgsql as $$
+declare v uuid;
+begin
+  execute 'select viejo_id from public.cash_reemplazo_pares where nuevo_id = $1' into v using pg_temp.u(nuevo);
+  return v;
+exception when others then return null;
+end $$;
 create function pg_temp.foto(doc text, mov text) returns void language sql as $$
   insert into public.documents (id, image_path, tipo, estado, linked_movement_id, created_by)
   values (pg_temp.u(doc), 'prueba-241/' || doc || '.jpg', 'factura', 'procesado', pg_temp.u(mov), pg_temp.u('owner')) $$;
@@ -97,8 +108,11 @@ insert into public.profile_locations (profile_id, location_id) select mgr, loc f
 insert into public.profile_locations (profile_id, location_id) select caj, loc from _c241;
 insert into public.profile_locations (profile_id, location_id) select mgr_otro, 'prueba-241b' from _c241;
 insert into public.suppliers (id, name) select prov, 'Proveedor ficticio 241' from _c241;
+insert into public.suppliers (id, name) select prov2, 'Otro proveedor ficticio 241' from _c241;
 insert into public.cash_sessions (id, session_date, opened_by, status, initial_service_crc, initial_suppliers_crc, location_id)
 select ses, date '2026-12-01', owner_id, 'open', 0, 0, loc from _c241;
+insert into public.cash_sessions (id, session_date, opened_by, status, initial_service_crc, initial_suppliers_crc, location_id)
+select ses2, date '2026-12-02', owner_id, 'open', 0, 0, loc from _c241;
 insert into public.ingredients (id, name, unit, current_stock, min_stock, cost_per_unit)
 select ing, 'Ingrediente de prueba 241', 'kg', 10, 1, 100 from _c241;
 
@@ -110,11 +124,15 @@ select pg_temp.foto('2000000000a3', '1000000000a3');   -- A3: cajero sin clave
 select pg_temp.foto('2000000000a4', '1000000000a4');   -- A4: el nuevo no está
 select pg_temp.foto('2000000000a5', '1000000000a5');   -- A5: saldo a favor vivo
 select pg_temp.foto('2000000000a7', '1000000000a7');   -- A7: cajero con clave de gerencia
--- «Nuevos» que NO son el reemplazo de A6: de otro local, anterior al viejo, id ≠ client_op_id, no es pago a proveedor.
+-- «Nuevos» que NO son el reemplazo de A6: de otro local, id ≠ client_op_id, no es pago a proveedor, de otro turno.
 select pg_temp.pago('1000000000c1', '2026-12-01 10:05-06', 'prueba-241b');
-select pg_temp.pago('1000000000c2', '2026-12-01 09:00-06');
 select pg_temp.pago('1000000000c3', '2026-12-01 10:05-06', cop => '1000000000c9');
 select pg_temp.pago('1000000000c4', '2026-12-01 10:05-06', tipo => 'egreso_operativo');
+select pg_temp.pago('1000000000c6', '2026-12-02 10:05-06', ses_k => 'ses2');
+-- C5: pago AJENO (otro proveedor y otro monto, mismo turno y local). C7: el nuevo de A2 con el reloj del aparato atrasado.
+select pg_temp.pago('1000000000c5', '2026-12-01 10:05-06', prv => 'prov2', monto => 77000);
+select pg_temp.pago('1000000000c7', '2026-12-01 09:00-06', monto => 12000);
+select pg_temp.foto('2000000000b2', '1000000000a2');
 select pg_temp.foto('2000000000a6', '1000000000a6');
 insert into public.supplier_credits (id, supplier_id, origin, amount_crc, fecha_origen, motivo, referencia, source_movement_id, created_by)
 select pg_temp.u('3000000000a5'), prov, 'sobrepago', 5000, date '2026-12-01', 'prueba 241', 'REF-241', pg_temp.u('1000000000a5'), owner_id from _c241;
@@ -210,12 +228,38 @@ end $c12$;
 do $c13$
 declare r text; k text;
 begin
-  foreach k in array array['1000000000c1', '1000000000c2', '1000000000c3', '1000000000c4'] loop
+  foreach k in array array['1000000000c1', '1000000000c3', '1000000000c4', '1000000000c6'] loop
     r := pg_temp.terminar('owner', '1000000000a6', k);
     perform pg_temp.ok('13 no es el reemplazo (' || k || ') → 22023 y nada cambió',
       r like 'error:22023%' and pg_temp.existe('1000000000a6') and pg_temp.foto_en('2000000000a6') = pg_temp.u('1000000000a6'), r);
   end loop;
 end $c13$;
+
+-- ── 16 · pago AJENO (otro proveedor, otro monto): no le pasa la foto ni borra el viejo ────────────────────────────
+do $c16$
+declare r text := pg_temp.terminar('owner', '1000000000a6', '1000000000c5');
+begin
+  perform pg_temp.ok('16 pago ajeno (otro proveedor y monto) → 22023, viejo vivo, foto en el viejo, nada anotado',
+    r like 'error:22023%' and pg_temp.existe('1000000000a6') and pg_temp.foto_en('2000000000a6') = pg_temp.u('1000000000a6')
+    and pg_temp.par('1000000000c5') is null, r);
+end $c16$;
+
+-- ── 17 · un nuevo ya usado para terminar otro cambio no reemplaza a un segundo pago ──────────────────────────────
+do $c17$
+declare r text := pg_temp.terminar('owner', '1000000000a8', '1000000000b1');
+begin
+  perform pg_temp.ok('17 nuevo ya emparejado (por esta función) → 22023 y el segundo viejo sigue',
+    r like 'error:22023%ya reemplazó%' and pg_temp.existe('1000000000a8')
+    and pg_temp.par('1000000000b1') = pg_temp.u('1000000000a1'), r);
+end $c17$;
+
+-- ── 19 · reloj del aparato atrasado (el nuevo «nació» antes que el viejo) y otro monto: se termina igual ─────────
+do $c19$
+declare r text := pg_temp.terminar('owner', '1000000000a2', '1000000000c7');
+begin
+  perform pg_temp.ok('19 reloj atrasado + corrección de monto → listo y la foto en el nuevo',
+    r = 'ok' and not pg_temp.existe('1000000000a2') and pg_temp.foto_en('2000000000b2') = pg_temp.u('1000000000c7'), r);
+end $c19$;
 
 -- ── 14 · saldo a favor vivo con origen en el viejo → SA379 (FASE 2b) y la foto NO se movió (se deshizo junto) ───────
 do $c14$
@@ -278,6 +322,9 @@ begin
                        'description', 'pago ficticio cambiado', 'attachments', '[]'::jsonb, 'subcategory', 'Proveedor mercadería')));
   perform pg_temp.ok('21b reemplazar_pago_caja (238) cambia un pago con libro (no pasa por el freno)',
     r = 'ok' and not pg_temp.existe('1000000000e3') and pg_temp.existe('1000000000f3'), r);
+  r := pg_temp.terminar('owner', '1000000000a9', '1000000000f3');
+  perform pg_temp.ok('18 nuevo ya emparejado por reemplazar_pago_caja → 22023 y el viejo sigue',
+    r like 'error:22023%ya reemplazó%' and pg_temp.existe('1000000000a9'), r);
   r := pg_temp.llama('caj', $q$delete from public.cash_movements where location_id = 'prueba-241' and subcategory = 'Ventas cierre' and description like '%2026-12-02'$q$)
     || pg_temp.llama('caj', $q$delete from public.cash_movements where location_id = 'prueba-241' and description = 'Retiro dueños a banco 2026-12-02'$q$)
     || pg_temp.llama('caj', $q$delete from public.cash_movements where location_id = 'prueba-241' and subcategory = 'Ajuste de cierre' and description like 'Ajuste de cierre 2026-12-02%'$q$);
@@ -325,13 +372,14 @@ begin
     v_ok := to_regprocedure('public.terminar_reemplazo_pago(uuid,uuid,text,text)') is null
         and to_regprocedure('public._cash_movement_ligado(uuid)') is null
         and to_regprocedure('public._cash_movements_borrado_directo()') is null
-        and not exists (select 1 from pg_trigger where tgname = 'trg_cash_movements_borrado_directo');
+        and not exists (select 1 from pg_trigger where tgname = 'trg_cash_movements_borrado_directo')
+        and to_regclass('public.cash_reemplazo_pares') is not null;   -- con pares anotados (10, 11c, 19) el rastro se conserva
     begin execute (select v from _t241 where k = 'rb241'); v_err := 'corrió';
     exception when others then v_err := sqlerrm; end;
     raise exception 'deshacer-90';
   exception when others then if sqlerrm <> 'deshacer-90' then v_err := 'inesperado: ' || sqlerrm; v_ok := false; end if;
   end;
-  perform pg_temp.ok('90a la vuelta atrás saca trigger y funciones', v_ok, null);
+  perform pg_temp.ok('90a la vuelta atrás saca trigger y funciones y conserva el rastro de pares con filas', v_ok, null);
   perform pg_temp.ok('90b re-correr la vuelta atrás se para', v_err like '241_rollback: la 241 no está entera%', v_err);
 end $c90$;
 

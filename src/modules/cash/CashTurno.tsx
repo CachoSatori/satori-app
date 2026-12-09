@@ -8,6 +8,7 @@ import {
   closeCashSession,
   createCashMovement,
   deleteCashMovement,
+  terminarReemplazoPago,
   getCashMovementById,
   reemplazarPagoEnBase,
   getPreviousCierre,
@@ -31,7 +32,7 @@ import { leerMonto, validarMovimiento, valorDelCuadro, MSG_MONTO_NEGATIVO } from
 import { errorDeCuadros, marcaIlegible } from './cuadrosMonto'
 import {
   reemplazarPago, aplicarReemplazos, reemplazosAbiertos, anotarEnAparato, leerReemplazos, guardarReemplazos,
-  coincidePago, enCambioAbierto, revisarCambioEnBase, mensajeNoTerminable, MSG_PAGO_EN_CAMBIO, MSG_ID_DE_OTRO_LOCAL, NOTA_REEMPLAZO, MSG_CIERRE_CON_REEMPLAZO, type ReemplazoPendiente, type DatosPago,
+  coincidePago, enCambioAbierto, revisarCambioEnBase, mensajeNoTerminable, MSG_PAGO_EN_CAMBIO, MSG_PAR_INVALIDO, esParInvalido, MSG_ID_DE_OTRO_LOCAL, NOTA_REEMPLAZO, MSG_CIERRE_CON_REEMPLAZO, type ReemplazoPendiente, type DatosPago,
 } from './reemplazoPago'
 import type { Employee } from '../../shared/types/database'
 
@@ -609,7 +610,8 @@ export default function CashTurno({
       // Mig 200: todo en UNA transacción de la base. Si la función no está o no hay red, sigue por `crear` + `borrarViejo`.
       atomico: id => reemplazarPagoEnBase(viejoId, { ...alta, id }, auth.managerEmail, auth.managerPassword),
       crear: id => createCashMovement(alta, { id }),
-      borrarViejo: () => deleteCashMovement(viejoId, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword),
+      // (mig 241) Pasa la foto del viejo al nuevo y borra el viejo en UNA transacción (antes, la cascada sola: foto huérfana).
+      borrarViejo: () => terminarReemplazoPago(viejoId, nuevoId, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword),
       releer:      id => getCashMovementById(id),
       coincide:    m => coincidePago(m, datos),
     })
@@ -687,10 +689,14 @@ export default function CashTurno({
         onRefresh()
         return
       }
-      await deleteCashMovement(r.viejo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)
+      await terminarReemplazoPago(r.viejo, r.nuevo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)   // (mig 241) con la foto
       anotarReemplazos(prev => prev.filter(x => x.viejo !== r.viejo))
       onRefresh()
-    } catch (e) { onError(`No se pudo borrar el pago anterior: ${e instanceof Error ? e.message : 'reintentá'}. Sigue sin contarse dos veces.`) }
+    } catch (e) {
+      // (mig 241 · ronda 2) La base dice que no es un par legítimo: reintentar no sirve. Se suelta el cambio (salida).
+      if (esParInvalido(e)) { anotarReemplazos(prev => prev.filter(x => x.viejo !== r.viejo)); onError(MSG_PAR_INVALIDO); onRefresh() }
+      else onError(`No se pudo borrar el pago anterior: ${e instanceof Error ? e.message : 'reintentá'}. Sigue sin contarse dos veces.`)
+    }
     finally { setTerminando(false) }
   }
 

@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   getMiembros: vi.fn(), getSaldos: vi.fn(), getNegocios: vi.fn(), getRoles: vi.fn(), getMovimientos: vi.fn(),
   getContacto: vi.fn(), codigoMiembro: vi.fn(), tokenPortal: vi.fn(), getLocalesClub: vi.fn(), getMisLocales: vi.fn(),
   getSociosPorConfirmar: vi.fn(), getSolicitudesSocio: vi.fn(), getPendientesAprobacion: vi.fn(), getEdadSocio: vi.fn(),
+  getVisitasSocio: vi.fn(),   // 240: la ficha de la caja no trae visitas (club_socio_visitas es owner/manager)
 }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: rol.v, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
@@ -30,7 +31,7 @@ const fila = (x: Partial<MiembroCaja> = {}): MiembroCaja => ({
   personas: 7, creditos: 1, personas_proximo_credito: 2, ultima_actividad: null, wa_ultimos4: '3001', ...x,
 })
 const NO_TOCA = ['getMiembros', 'getSaldos', 'getNegocios', 'getRoles', 'getMovimientos', 'getContacto', 'codigoMiembro',
-  'tokenPortal', 'getSociosPorConfirmar', 'getSolicitudesSocio', 'getPendientesAprobacion', 'getEdadSocio'] as const
+  'tokenPortal', 'getSociosPorConfirmar', 'getSolicitudesSocio', 'getPendientesAprobacion', 'getEdadSocio', 'getVisitasSocio'] as const
 const casilla = (l: RegExp) => screen.getByText(l).parentElement!.querySelector('input') as HTMLInputElement
 
 beforeEach(() => {
@@ -83,7 +84,7 @@ describe('Miembros en modo caja (solo lectura)', () => {
     expect(screen.getByText(/Socio · pendiente/)).toBeTruthy()
     expect(screen.getByText('créditos')).toBeTruthy()
     for (const t of ['Editar', '⎘ Link del portal', 'Regenerar QR', 'Mandar por WhatsApp', '⬇ QR', 'Activar como anfitrión',
-      '＋ Sumar como socio del Local Club', 'Guardar', 'Historial']) expect(screen.queryByText(t), t).toBeNull()
+      '＋ Sumar como socio del Local Club', 'Guardar', 'Historial', 'Historial de créditos', 'Visitas']) expect(screen.queryByText(t), t).toBeNull()
     expect(document.body.textContent).not.toMatch(/Tel\.:|Email:/)
     for (const k of NO_TOCA) expect(api[k], k).not.toHaveBeenCalled()
   })

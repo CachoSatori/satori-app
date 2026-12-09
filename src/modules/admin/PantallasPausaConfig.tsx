@@ -28,6 +28,7 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
 
   const cambiar = (local: string, ver: boolean) => avisar(guardarVerPausa(rol, usuario, local, ver))
   const cambiarCruce = (local: string, ver: boolean) => avisar(guardarVerNovedad('cruce226', rol, usuario, local, ver))
+  const cambiarCobertura = (local: string, ver: boolean) => avisar(guardarVerNovedad('cobertura239', rol, usuario, local, ver))
   const avisar = (ok: boolean) => {
     if (!ok) setError('No se pudo guardar en este navegador (¿modo privado?).')
     else setError(null)
@@ -48,13 +49,18 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
         «{NOVEDADES.cruce226}»: lo nuevo de «🔗 Cruce de compras» para validarlo antes de mostrarlo al equipo (el aviso
         «quedó cruzada (exacta…)» y el bloque «Pedido repetido» con «Cruzar las dos»). Prendido lo ves solo vos en ese local.
       </p>
+      <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
+        «{NOVEDADES.cobertura239}»: un medidor de solo lectura arriba de «🔗 Cruce de compras» (cuántas fotos de la Bandeja
+        ya tienen su factura electrónica, por semana). Solo el dueño; prendido lo ves vos en ese local.
+      </p>
       {error && <p className="field-error" role="alert" style={{ marginBottom: '0.75rem' }}>{error}</p>}
       <table className="admin-table">
-        <thead><tr><th>Local</th><th>Ver pantallas en pausa</th><th>{NOVEDADES.cruce226}</th></tr></thead>
+        <thead><tr><th>Local</th><th>Ver pantallas en pausa</th><th>{NOVEDADES.cruce226}</th><th>{NOVEDADES.cobertura239}</th></tr></thead>
         <tbody>
           {locales.map(l => {
             const on = leerVerPausa(rol, usuario, l.id)
             const onCruce = leerVerNovedad('cruce226', rol, usuario, l.id)
+            const onCobertura = leerVerNovedad('cobertura239', rol, usuario, l.id)
             return (
               <tr key={l.id}>
                 <td>{l.name}{!l.is_active && <span style={{ marginLeft: '0.4rem', fontSize: '0.65rem', color: 'var(--c-gris)' }}>(apagado)</span>}</td>
@@ -70,6 +76,13 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
                     <input type="checkbox" aria-label={`Ver lo nuevo del cruce en ${l.name}`} checked={onCruce}
                       onChange={e => cambiarCruce(l.id, e.target.checked)} />
                     {onCruce ? 'Prendido' : 'Apagado'}
+                  </label>
+                </td>
+                <td>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minHeight: 44, cursor: 'pointer' }}>
+                    <input type="checkbox" aria-label={`Ver la cobertura de fotos en ${l.name}`} checked={onCobertura}
+                      onChange={e => cambiarCobertura(l.id, e.target.checked)} />
+                    {onCobertura ? 'Prendido' : 'Apagado'}
                   </label>
                 </td>
               </tr>

@@ -1,0 +1,33 @@
+# Migraciones y Edge — se lee solo al tocar migraciones, Edge, Cloudflare o agentes
+
+Parte viva de [ESTADO.md](../ESTADO.md), separada el 9-dic-2026 (auditoría del harness). Si choca con ESTADO, gana ESTADO. El texto
+anterior, tal cual, y el detalle número a número: [histórico](historico/ESTADO-HISTORICO.md).
+
+## 🗃️ Numeración de migraciones
+
+**Fuente de verdad:** `supabase/migraciones-reservadas.json` (bloques, número → nombre, origen de cada renumeración y
+`ultimo_ledger_prod`). Lo lee `supabase/migraciones.test.ts`; ESTADO ya no lleva la tabla de números.
+
+1. **Bloques por rama:** CAJA / operación 087–99 (**lleno**; un número nuevo se pide al dueño) · CLUB + puente 100–149 · PASE A
+   PROD 150–199 (solo renumeraciones; la 196 no se usa) · CAJA / operación, segundo bloque 200–249 (ratificado el 25-nov).
+   Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Descartadas 225 y 234; no se usan 219 y 223; 213
+   reservada; la 189 se omite a propósito.
+2. Cada PR que agrega una migración la registra en el JSON. El gate falla si no está registrada, queda fuera del bloque de su
+   rama o repite número.
+3. **Pase a prod:** ninguna migración entra con número ≤ al último del ledger de prod; se renombra al siguiente libre del bloque
+   150–199 en el mismo PR (archivo, rollback, pruebas, scripts), con `origen` en el registro (R16). Branching rechaza una versión
+   menor que la última aplicada.
+4. Un número usado no se reutiliza. Las versiones son **texto**: `0090` y `0095` son históricas y distintas de `090` / `095`.
+
+**Ledger:** no se anota a mano. Prod y staging: `select max(version) from supabase_migrations.schema_migrations` (solo lectura,
+con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube en el PR que lleva la migración a prod.
+
+## ☁️ Edge, Cloudflare y agentes
+
+- **Funciones:** las declara `supabase/config.toml` (fuente única: qué funciones hay y el `verify_jwt` de cada una). `verify_jwt`
+  **off** solo donde se llama sin JWT de usuario (`ingest-ndf` con `x-ingest-secret`, `club-pase` con portón `x-club-web`,
+  `fe-ingesta` con `x-fe-secret`); el resto **on**. `ingest-punches` no existe en prod.
+- Branching despliega desde `main` (regla 2) y reempaqueta todas en cada push: `ezbr_sha256` y versión cambian solos. Código:
+  por contenido (`get_edge_function` contra `main`). Secretos: por su lista (nombre + huella).
+- **Cloudflare:** Pages `satori-club` y Worker `satori-club-api` (Workers Builds desde `main`; secretos a mano).
+- **Agentes del PoS:** staging @ `14bd278`; prod `agente-fe` @ `07782e49`. `biotime-bridge` publica solo a staging.

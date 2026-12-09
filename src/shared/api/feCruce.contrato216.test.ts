@@ -125,9 +125,8 @@ describe('mig 216 — la app y la base', () => {
   it('los campos nuevos salen de la base: cruce_exacta_auto, clave_ignorada, clave_parecida, exacta', () => {
     for (const k of ['cruce_exacta_auto', 'clave_ignorada', 'clave_parecida', 'exacta', 'exacta_de']) expect(nuevo).toContain(`'${k}', `)
   })
-  it('la 216 está registrada (operacion2) y en la tabla de ESTADO', () => {
+  it('la 216 está registrada (operacion2) (fuente única desde el 9-dic: ESTADO ya no lleva tabla de números)', () => {
     const reg = JSON.parse(leer('supabase/migraciones-reservadas.json'))
     expect(reg.asignadas['216']).toMatchObject({ nombre: 'fe_cruce_reglas_exacta', bloque: 'operacion2', rama: 'claude/compras-p3-reglas-cruce' })
-    expect(leer('ESTADO.md')).toMatch(/\| 216 \|/)
   })
 })

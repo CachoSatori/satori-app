@@ -94,6 +94,35 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
     expect(onHecho).toHaveBeenCalledTimes(2)
   })
 
+  it('cola (7): dos líneas con el mismo producto nuevo y la misma unidad: cada tarjeta lo dice y van al lote con el MISMO nombre', async () => {
+    const r4 = renglon(4, { detalle: 'Producto cuatro' })
+    const r5 = renglon(5, { detalle: 'PRODUCTO CUÁTRO' })   // tilde: la base no la sacaría (lower(btrim)): se manda el nombre de la 4
+    const r6 = renglon(6, { detalle: 'Producto seis' })
+    H.datos = { ...(H.datos as object), facturas: [factura({ id: 'f1', renglones: [r4, r5, r6] })] }
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const notas = [...document.querySelectorAll('[data-bloque="se-une"]')].map(n => n.textContent)
+    expect(notas).toEqual([
+      'La línea 5 también propone el producto nuevo «Producto cuatro»: al aceptar se crea uno solo y las dos quedan asociadas a él.',
+      'La línea 4 también propone el producto nuevo «Producto cuatro»: al aceptar se crea uno solo y las dos quedan asociadas a él.',
+    ])
+    expect(document.querySelector('[data-bloque="conflicto"]')).toBeNull()
+    fireEvent.click(screen.getByText('Aceptar las 3 sugeridas'))
+    await waitFor(() => expect(api.aceptarLote).toHaveBeenCalledTimes(1))
+    const items = (api.aceptarLote.mock.calls[0] as unknown as [string, { linea: number; nuevo: { nombre: string; unidad: string } }[]])[1]
+    expect(items.map(x => [x.linea, x.nuevo.nombre, x.nuevo.unidad])).toEqual([[4, 'Producto cuatro', 'g'], [5, 'Producto cuatro', 'g'], [6, 'Producto seis', 'g']])
+  })
+
+  it('cola (7): con otra unidad no dice «se crea uno solo»: queda el aviso de conflicto de siempre', async () => {
+    const r4 = renglon(4, { detalle: 'Producto cuatro' })
+    const r5 = renglon(5, { detalle: 'PRODUCTO CUATRO', unidad: 'Unid', unidad_llave: 'unid', llave: 'c|C-5|unid', grupo: claveGrupo('local-a', PROV, 'c|C-5|unid') })
+    H.datos = { ...(H.datos as object), facturas: [factura({ id: 'f1', renglones: [r4, r5] })] }
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    expect(document.querySelectorAll('[data-bloque="conflicto"]').length).toBe(2)
+    expect(document.querySelector('[data-bloque="se-une"]')).toBeNull()
+  })
+
   it('si la base rechaza el lote no queda nada a medias: lo dice, no hay «Deshacer» ni llamadas en fila', async () => {
     api.aceptarLote.mockResolvedValueOnce({ ok: false, error: 'Elegí un producto activo de este local' })
     montar()

@@ -34,7 +34,7 @@ import {
   AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, guardaFactor, UNIDAD_TEXTO, UNIDADES,
   type CuentaPl, type GrupoCola, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
-import { aceptarEnFila, conflictosNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
+import { aceptarEnFila, conflictosNuevos, nuevosCompartidos, textoSeUne, unificarNombresNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import {
   aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
@@ -229,6 +229,9 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   // ronda 2: dos productos NUEVOS con el mismo nombre y distinta unidad no se aceptan: quedan ✏️ hasta decidir
   const conflictos = conflictosNuevos(f.renglones.filter(r => r.pendiente).map(r => ({ r, p: propuestaDe(r.grupo) }))
     .flatMap(({ r, p }) => (p.tipo === 'nuevo' && p.nuevo.unidad ? [{ grupo: r.grupo, local: r.location_id, nombre: p.nuevo.nombre, unidad: p.nuevo.unidad }] : [])))
+  // cola (7): mismo nombre y MISMA unidad en otra línea → al aceptar se crea un solo artículo; la tarjeta lo dice
+  const compartidos = nuevosCompartidos(f.renglones.filter(r => r.pendiente).map(r => ({ r, p: propuestaDe(r.grupo) }))
+    .flatMap(({ r, p }) => (p.tipo === 'nuevo' && p.nuevo.unidad ? [{ grupo: r.grupo, local: r.location_id, nombre: p.nuevo.nombre, unidad: p.nuevo.unidad, numero_linea: r.numero_linea }] : [])))
   const itemDe = (r: RenglonFe): ItemAceptar | null => {
     const p = propuestaDe(r.grupo)
     if (!r.pendiente || conflictos.has(r.grupo) || !propuestaCompleta(p)) return null
@@ -261,7 +264,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   // mig 229: el mismo op en un reintento sin señal (la base no duplica); se renueva después de una respuesta de la base
   const opRef = useRef<string | null>(null)
   async function aceptarTodas(items: ItemAceptar[]) {
-    const armado = armarLote(items)
+    const armado = armarLote(unificarNombresNuevos(items))
     if ('error' in armado) { setAviso(armado.error); return }
     setOcupado(true); setAviso(null)
     const op = opRef.current ?? nuevoOp()
@@ -329,7 +332,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
               <LineaCard key={r.numero_linea} r={r} f={f} p={r.pendiente ? propuestaDe(r.grupo) : null} datos={datos} prodPorId={prodPorId}
                 productos={productos.filter(p => p.location_id === r.location_id)} cuentas={cuentas} ultimoDe={ultimoDe}
                 resaltada={resaltada === r.numero_linea} editando={editando === r.grupo && r.pendiente}
-                conflicto={conflictos.has(r.grupo)} soloUno={r.pendiente && soloUno(r.grupo)} guarda={guardaDe(r)} ocupado={ocupado}
+                conflicto={conflictos.has(r.grupo)} seUneCon={conflictos.has(r.grupo) ? null : (compartidos.get(r.grupo) ?? null)} soloUno={r.pendiente && soloUno(r.grupo)} guarda={guardaDe(r)} ocupado={ocupado}
                 nombreConfirmado={nombreConfirmado(r)} otraLineaAvisa={grupoConAviso.has(r.grupo) && !guardaDe(r)?.fueraDeLote}
                 onEsEse={id => setEsEse(m => ({ ...m, [r.grupo]: id }))}
                 onAceptarEsta={(() => { const it = itemDe(r); return it && !ocupado ? () => void aceptar([it]) : null })()}
@@ -401,6 +404,8 @@ interface PropsLinea {
   editando: boolean
   /** otra línea propone un producto nuevo con el mismo nombre y otra unidad */
   conflicto: boolean
+  /** cola (7): otras líneas de esta factura que proponen el mismo producto nuevo con la misma unidad, y el nombre que queda */
+  seUneCon: { otras: number[]; nombre: string } | null
   /** 💡 que no entra en bloque (CABYS con nombre muy distinto): se acepta acá */
   soloUno: boolean
   /** pieza 2: la guarda de presentación de la propuesta (null si no propone un artículo existente) */
@@ -418,7 +423,7 @@ interface PropsLinea {
   onCambiar: () => void
   onPropuesta: (p: Propuesta) => void
 }
-function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, conflicto, soloUno, guarda, ocupado, onAceptarEsta, onAsociarIgual,
+function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, conflicto, seUneCon, soloUno, guarda, ocupado, onAceptarEsta, onAsociarIgual,
                     nombreConfirmado, otraLineaAvisa, onEsEse, onTocar, onCambiar, onPropuesta }: PropsLinea) {
   // ronda 2: «Es otro artículo» abre el editor y le pone el foco (también si ya estaba abierto)
   const editorRef = useRef<HTMLDivElement>(null)
@@ -443,6 +448,7 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
     texto = <>
       <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
       {conflicto && <div data-bloque="conflicto">Otra línea de esta factura propone un producto nuevo con el mismo nombre y otra unidad: elegí con «Cambiar» (otro nombre o el producto).</div>}
+      {p.tipo === 'nuevo' && seUneCon && <div data-bloque="se-une">{textoSeUne(seUneCon.nombre, seUneCon.otras)}</div>}
       {(() => {
         // ronda 2: el factor (propuesto o escrito a mano) contradice la medida de la descripción: a confirmar, sin bloquear
         const duda = aConfirmarPorFactor(r, p, id => prodPorId.get(id)?.unidad)

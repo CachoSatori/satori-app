@@ -1,7 +1,8 @@
 // «🧮 Líneas y costos» v2, Fase 0 — armar las facturas con algo pendiente y «Aceptar las N sugeridas» en fila
 // (SPEC-lineas-y-costos-v2 §3.1, §2.4 y §8). Datos ficticios.
 import { describe, expect, it, vi } from 'vitest'
-import { aceptarEnFila, armarFacturas, claveGrupo, conflictosNuevos, fotosDeCostos, type CabeceraFe, type FilaLinea, type ItemAceptar } from './porFactura'
+import { aceptarEnFila, armarFacturas, claveGrupo, conflictosNuevos, fotosDeCostos, nuevosCompartidos, textoSeUne, unificarNombresNuevos, type CabeceraFe, type FilaLinea, type ItemAceptar } from './porFactura'
+import type { NuevoProducto } from './sugerencias'
 
 const cab = (o: Partial<CabeceraFe> & { id: string }): CabeceraFe => ({
   location_id: 'local-a', clave: `clave-${o.id}`, tipo: 'factura', fecha: '2026-11-30', proveedor: '999000000001', emisor_nombre: 'Proveedor de prueba 1',
@@ -119,6 +120,33 @@ describe('ronda 2 · mismo nombre nuevo con otra unidad («Tomate» por Kg y por
                              { grupo: 'g3', local: 'local-a', nombre: 'Cebolla', unidad: 'g' }])).toEqual(new Set(['g1', 'g2']))
     expect(conflictosNuevos([{ grupo: 'g1', local: 'local-a', nombre: 'Tomate', unidad: 'g' },
                              { grupo: 'g2', local: 'local-a', nombre: 'tomate', unidad: 'g' }]).size).toBe(0)
+  })
+  it('cola (7) nuevosCompartidos: mismo nombre normalizado y MISMA unidad → cada grupo con las otras líneas; otra unidad u otro local, nada', () => {
+    const m = nuevosCompartidos([{ grupo: 'g1', local: 'local-a', nombre: 'Limón', unidad: 'g', numero_linea: 7 },
+                                 { grupo: 'g2', local: 'local-a', nombre: ' LIMON ', unidad: 'g', numero_linea: 2 },
+                                 { grupo: 'g3', local: 'local-a', nombre: 'limon', unidad: 'g', numero_linea: 4 },
+                                 { grupo: 'g4', local: 'local-a', nombre: 'Tomate', unidad: 'g', numero_linea: 5 },
+                                 { grupo: 'g5', local: 'local-a', nombre: 'Tomate', unidad: 'ud', numero_linea: 6 },
+                                 { grupo: 'g6', local: 'local-b', nombre: 'Cebolla', unidad: 'g', numero_linea: 8 },
+                                 { grupo: 'g7', local: 'local-a', nombre: 'Cebolla', unidad: 'g', numero_linea: 9 }])
+    expect([...m.entries()].sort()).toEqual([['g1', { otras: [2, 4], nombre: 'LIMON' }], ['g2', { otras: [4, 7], nombre: 'LIMON' }],
+                                            ['g3', { otras: [2, 7], nombre: 'LIMON' }]])
+    // el mismo grupo en dos renglones (renglones iguales) no es «otra línea que se une»
+    expect(nuevosCompartidos([{ grupo: 'g1', local: 'local-a', nombre: 'Limón', unidad: 'g', numero_linea: 1 },
+                              { grupo: 'g1', local: 'local-a', nombre: 'Limón', unidad: 'g', numero_linea: 3 }]).size).toBe(0)
+  })
+  it('cola (7) textoSeUne: una o varias líneas', () => {
+    expect(textoSeUne(' Limón ', [3])).toBe('La línea 3 también propone el producto nuevo «Limón»: al aceptar se crea uno solo y las dos quedan asociadas a él.')
+    expect(textoSeUne('Limón', [2, 4, 7])).toBe('Las líneas 2, 4 y 7 también proponen el producto nuevo «Limón»: al aceptar se crea uno solo y todas quedan asociadas a él.')
+  })
+  it('cola (7) unificarNombresNuevos: «Limon» toma el nombre de «Limón» (misma unidad y local); otra unidad, otro local o producto, igual', () => {
+    const nu = (nombre: string, unidad: NuevoProducto['unidad'] = 'g') => ({ tipo: 'nuevo' as const, factor: 1000, nuevo: { nombre, unidad, area: 'cocina', categoria: 'alimentos', cuenta: 'alimentos' } })
+    const it2 = (n: number, decision: ItemAceptar['decision'], local = 'local-a'): ItemAceptar =>
+      ({ grupo: `g${n}`, numero_linea: n, linea: { local, proveedor: 'p', codigo: `C-${n}`, cabys: null, detalle: null, unidad: 'kg' }, decision })
+    const out = unificarNombresNuevos([it2(1, nu('Limón')), it2(2, nu('LIMON ')), it2(3, nu('limon', 'ud')), it2(4, nu('Limon'), 'local-b'),
+                                       it2(5, { tipo: 'producto', producto_id: 'pX', factor: 1 })])
+    expect(out.map(x => (x.decision.tipo === 'nuevo' ? x.decision.nuevo.nombre : x.decision.tipo))).toEqual(['Limón', 'Limón', 'limon', 'Limon', 'producto'])
+    expect(out[1].decision).toMatchObject({ factor: 1000, nuevo: { unidad: 'g', area: 'cocina' } })
   })
   it('aceptarEnFila: el segundo «Tomate» con otra unidad NO reusa el producto (nunca 1 Unid = 1 g): se frena', async () => {
     const d = {

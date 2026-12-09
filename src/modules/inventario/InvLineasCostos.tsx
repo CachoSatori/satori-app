@@ -225,7 +225,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         <>
           <div className="vt-sl">Facturas con líneas por asociar</div>
           <InvPorFactura grupos={cola.grupos} historico={cola.historico} productos={productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
-            onHecho={() => cargar(false)} />
+            onHecho={() => cargar(false)} rol={cola.rol || rol} gastosEmisor={cola.gastos_emisor} />
           {cola.historico.length > 0 && (
             <Historico grupos={cola.historico} abierto={verHistorico} onAlternar={() => setVerHistorico(v => !v)} local={local} />
           )}

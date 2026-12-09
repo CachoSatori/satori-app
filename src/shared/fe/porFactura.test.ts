@@ -1,7 +1,7 @@
 // «🧮 Líneas y costos» v2, Fase 0 — armar las facturas con algo pendiente y «Aceptar las N sugeridas» en fila
 // (SPEC-lineas-y-costos-v2 §3.1, §2.4 y §8). Datos ficticios.
 import { describe, expect, it, vi } from 'vitest'
-import { aceptarEnFila, armarFacturas, claveGrupo, conflictosNuevos, fotosDeCostos, nuevosCompartidos, textoSeUne, unificarNombresNuevos, type CabeceraFe, type FilaLinea, type ItemAceptar } from './porFactura'
+import { aceptarEnFila, armarFacturas, claveGrupo, conflictosNuevos, cuentasDeGasto, fotosDeCostos, itemsGastoFactura, puedeRecordarGasto, nuevosCompartidos, textoSeUne, unificarNombresNuevos, type CabeceraFe, type Factura, type FilaLinea, type ItemAceptar } from './porFactura'
 import type { NuevoProducto } from './sugerencias'
 
 const cab = (o: Partial<CabeceraFe> & { id: string }): CabeceraFe => ({
@@ -175,5 +175,24 @@ describe('ronda 2 · fotos en costos (D4/D5): solo «recibo sin FE», últimos 4
   })
   it('sin «hoy» de la base, nada pasa como reciente (no se adivina la fecha)', () => {
     expect(fotosDeCostos([foto('recibo_sin_fe', '2026-11-30')], null).recientes).toEqual([])
+  })
+})
+
+describe('9-dic · «Es gasto o equipo → a una cuenta» (D3: el documento entero)', () => {
+  const r = (n: number, grupo: string, pendiente = true) => ({ numero_linea: n, grupo, pendiente, location_id: 'local-a', proveedor: '999000000009',
+    codigo: `E-${n}`, cabys: '4481600000000', detalle: `Equipo ficticio ${n}`, unidad_llave: 'unid' }) as unknown as Factura['renglones'][number]
+  it('un ítem «cuenta» por grupo pendiente, en orden; lo ya asociado no se toca y se cuenta', () => {
+    const f = { renglones: [r(1, 'g1'), r(2, 'g2', false), r(3, 'g1'), r(4, 'g3')] }
+    const { items, yaAsociadas } = itemsGastoFactura(f, 'mantenimiento')
+    expect(items.map(i => [i.numero_linea, i.grupo, i.decision])).toEqual([
+      [1, 'g1', { tipo: 'cuenta', cuenta: 'mantenimiento' }], [4, 'g3', { tipo: 'cuenta', cuenta: 'mantenimiento' }]])
+    expect(items[0].linea).toEqual({ local: 'local-a', proveedor: '999000000009', codigo: 'E-1', cabys: '4481600000000', detalle: 'Equipo ficticio 1', unidad: 'unid' })
+    expect(yaAsociadas).toBe(1)
+    expect(itemsGastoFactura(f, '').items).toEqual([])
+  })
+  it('solo cuentas que no son costo de ventas; recordar el proveedor: owner y contador', () => {
+    const cs = [{ id: 'alimentos', tipo: 'costo_ventas' }, { id: 'menaje', tipo: 'gasto_operativo' }, { id: 'oficina', tipo: 'gasto_operativo' }]
+    expect(cuentasDeGasto(cs).map(c => c.id)).toEqual(['menaje', 'oficina'])
+    expect(['owner', 'contador', 'manager', 'staff', '', null].map(puedeRecordarGasto)).toEqual([true, true, false, false, false, false])
   })
 })

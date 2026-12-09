@@ -6,8 +6,10 @@ import path from 'node:path'
 import type { ProductoCat } from './costos'
 import {
   aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, coincideNombre, esServicio, factorContraDescripcion, nombreNuevo, otraPresentacion, palabras, sinCodigo, factorPara, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
-  unidadLlave, unidadPropuesta, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
+  unidadLlave, unidadPropuesta, UMBRAL_CABYS_PROPONE, unidadSueltaConContenido, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
 } from './sugerencias'
+import { motivoFueraDeLote } from './guardaIngesta'
+import { contenidoDelDetalle } from './contenidoDelDetalle'
 
 const sql208 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/208_compras_f3_lineas_costos.sql'), 'utf8')
 const fuente = fs.readFileSync(path.resolve(__dirname, 'sugerencias.ts'), 'utf8')
@@ -132,9 +134,26 @@ describe('sugerirLinea — §2.1', () => {
   it('4 · mismo CABYS en el local con UN producto (otro proveedor) → ese; con dos, no', () => {
     const productos = [prod({ id: 'p1', nombre: 'Uno' }), prod({ id: 'p2', nombre: 'Dos' })]
     const r1 = regla({ producto_id: 'p1', proveedor: '999000000002', cabys: '1111111111111' })
-    expect(sugerirLinea(linea({ codigo: null }), ctx({ productos, reglas: [r1] }))).toMatchObject({ tipo: 'producto', producto_id: 'p1', origen: 'cabys' })
+    expect(sugerirLinea(linea({ codigo: null, detalle: 'UNO' }), ctx({ productos, reglas: [r1] }))).toMatchObject({ tipo: 'producto', producto_id: 'p1', origen: 'cabys' })
     const r2 = regla({ producto_id: 'p2', proveedor: '999000000003', cabys: '1111111111111' })
     expect(sugerirLinea(linea({ codigo: null, detalle: 'Zzz' }), ctx({ productos, reglas: [r1, r2] })).tipo).toBe('nuevo')
+  })
+  it('4 · 9-dic: el CABYS es una categoría: comparte material pero no es el mismo producto (0,67) → nuevo con «¿o es X?»; ≥ 0,8 sí', () => {
+    // ficticio, la forma del caso real: «Vaso de 2oz almidón de maíz» no es «Plato 8x8 s/d almidón maíz» (mismo CABYS)
+    const productos = [prod({ id: 'pPl', nombre: 'Plato 8x8 s/d almidon maiz', unidad: 'ud' })]
+    const reglas = [regla({ producto_id: 'pPl', proveedor: '999000000002', cabys: '3649000000000', unidad: 'unid', factor: 1 })]
+    const vaso = linea({ codigo: null, cabys: '3649000000000', detalle: 'Vaso de 2oz almidon de maiz', unidad: 'Unid' })
+    expect(similitud(vaso.detalle, 'Plato 8x8 s/d almidon maiz')).toBeCloseTo(2 / 3, 5)
+    expect(sugerirLinea(vaso, ctx({ productos, reglas }))).toMatchObject({ tipo: 'nuevo', alternativa: 'pPl', nuevo: { nombre: 'Vaso de almidon de maiz 2 oz' } })
+    // otra variedad de la misma marca (0,57): tampoco
+    const vermut = [prod({ id: 'pVr', nombre: 'Vermut marca x rosso 750ml', unidad: 'litro' })]
+    const rv = [regla({ producto_id: 'pVr', proveedor: '999000000002', cabys: '2422000000000', unidad: 'unid', factor: 0.75 })]
+    expect(sugerirLinea(linea({ codigo: null, cabys: '2422000000000', detalle: 'Vermut Marca X Extra Dry 750ml', unidad: 'Unid' }), ctx({ productos: vermut, reglas: rv })))
+      .toMatchObject({ tipo: 'nuevo', alternativa: 'pVr' })
+    // el mismo producto con el tamaño escrito distinto (1,0) sí se propone por CABYS
+    expect(sugerirLinea(linea({ codigo: null, cabys: '3649000000000', detalle: 'PLATO 8X8 S/D ALMIDON MAIZ', unidad: 'Unid' }), ctx({ productos, reglas })))
+      .toMatchObject({ tipo: 'producto', producto_id: 'pPl', origen: 'cabys' })
+    expect(UMBRAL_CABYS_PROPONE).toBe(0.8)
   })
   it('4 · el CABYS de OTRO local no cuenta (multi-local)', () => {
     const productos = [prod({ id: 'pB', nombre: 'Uno', location_id: 'local-b' })]
@@ -500,5 +519,45 @@ describe('PR 4 ola 1 · nombreNuevo: qué es + tamaño de UNA pieza', () => {
   it('el nombre propuesto se relee con la misma presentación (la guarda compara contra el nombre del artículo)', () => {
     for (const d of ['RON X ANEJO 0.75L', 'Salsa ficticia 4X1GL', 'Arroz ficticio 50lb', 'Salsa ficticia 1,5L', 'Aceite ficticio 3785 ML', 'Jarabe ficticio 32OZ'])
       expect(otraPresentacion(d, nombreNuevo(d)), d).toBeNull()
+  })
+})
+
+describe('9-dic · «Unid» con el contenido de una pieza en la descripción entra en el lote', () => {
+  // ficticio, la forma del caso real: «Crema dulce marca x 1L», 12 Unid → 12 L
+  const crema = linea({ codigo: null, cabys: '2222900000100', detalle: 'CREMA DULCE MARCA X 1L', unidad: 'Unid', unidad_comercial: 'Unid', cantidad: 12, impuesto_tarifa: 1 })
+  it('producto nuevo en litro, factor 1, confianza alta: completo y sin motivo para quedar fuera del lote', () => {
+    const p = sugerirLinea(crema, ctx())
+    expect(p).toMatchObject({ tipo: 'nuevo', factor: 1, nuevo: { unidad: 'litro' }, leido: { confianza: 'alta', porque: 'cada unidad de la factura es 1 L (lo dice la descripción)' } })
+    expect(propuestaCompleta(p)).toBe(true)
+    expect(aConfirmarPorDescripcion(p)).toBeNull()
+    expect(motivoFueraDeLote(crema, p, () => null, null)).toBeNull()
+  })
+  it('sin unidad comercial también («Te verde 50g» → 50 g); a un artículo existente pasa por la guarda ×3', () => {
+    const te = linea({ codigo: null, cabys: '2391300000000', detalle: 'TE VERDE 50g', unidad: 'Unid', unidad_comercial: null, subtotal: 2000, cantidad: 1 })
+    expect(sugerirLinea(te, ctx())).toMatchObject({ tipo: 'nuevo', factor: 50, leido: { confianza: 'alta' } })
+    const productos = [prod({ id: 'pT', nombre: 'Te verde', unidad: 'g' })]
+    // 2000 / 50 g = 40 ₡/g: con el último a 40, alta; con el último a 4, más de ×3: media (a confirmar)
+    expect(factorPara(te, 'g', { ultimo: 40, tipoCambio: 1 }).leido?.confianza).toBe('alta')
+    expect(factorPara(te, 'g', { ultimo: 4, tipoCambio: 1 }).leido).toMatchObject({ confianza: 'media', porque: 'con este factor el costo se aleja más de 3 veces del último del producto' })
+    expect(sugerirLinea(te, ctx({ productos, ultimoDe: new Map([['pT', 4]]), tipoCambio: 1 }))).toMatchObject({ tipo: 'producto', leido: { confianza: 'media' } })
+  })
+  it.each([
+    ['multipack: ¿la caja o la lata?', { detalle: 'CERVEZA 330ML 1X24' }],
+    ['onzas: ¿peso o líquida?', { detalle: 'SALSA 32OZ' }],
+    ['unidad comercial de empaque (CJ)', { unidad_comercial: 'CJ' }],
+    ['unidad comercial de medida (LB)', { detalle: 'ARROZ 50LB', unidad_comercial: 'LB' }],
+    ['dos contenidos', { detalle: 'SALSA 350ML 473ML' }],
+    ['factura en Kg (manda la tabla)', { unidad: 'Kg' }],
+  ])('no aplica: %s', (_t, o) => {
+    const l = { ...crema, ...o }
+    const c = contenidoDelDetalle(l.detalle, l.unidad, l.unidad_comercial, l.cabys)
+    expect(unidadSueltaConContenido(l, c, 'litro') || unidadSueltaConContenido(l, c, 'g')).toBe(false)
+    const p = sugerirLinea(l, ctx())
+    if ((p.tipo === 'nuevo' || p.tipo === 'producto') && p.leido) expect(p.leido.porque).not.toMatch(/^cada unidad de la factura es/)
+  })
+  it('a un artículo por unidad (ud) no aplica: el contenido no es el factor', () => {
+    const c = contenidoDelDetalle(crema.detalle, crema.unidad, crema.unidad_comercial, crema.cabys)
+    expect(unidadSueltaConContenido(crema, c, 'ud')).toBe(false)
+    expect(unidadSueltaConContenido(crema, c, 'litro')).toBe(true)
   })
 })

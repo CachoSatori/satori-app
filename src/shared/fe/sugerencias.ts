@@ -166,8 +166,16 @@ export function coincideNombre(detalle: string | null, nombreProducto: string | 
   for (const w of P) if (!D.has(w)) return false
   return P.size / D.size >= COBERTURA_DETALLE
 }
-/** Por CABYS con un nombre muy distinto («Costilla de cerdo» → «Lomo de res»): se sugiere, pero no entra en bloque. */
+/** «Se parece» para tomar la categoría de un artículo parecido (producto nuevo, §2.3) y para el aviso de nombre. */
 export const UMBRAL_CABYS_BLOQUE = 0.5
+/**
+ * Paso 4 (mismo CABYS): el CABYS es una CATEGORÍA, no un producto («Souffle 2oz almidón de maíz» y «Bandeja 8x8 almidón de
+ * maíz» comparten CABYS y dos palabras: similitud 0,67). Solo propone el artículo existente con similitud ≥ 0,8; si no,
+ * producto nuevo con el artículo como «¿o es X?». Medido el 9-dic en prod (solo lectura) repitiendo las reglas vigentes
+ * con candidato único por CABYS (72 líneas, dejando afuera la regla de cada una): con 0,5 acertaba 31 de 39 (79 %); con
+ * 0,8, 26 de 28 (93 %; los 2 errores los frena la guarda de presentación). 0,67 daba 28 de 32 (88 %).
+ */
+export const UMBRAL_CABYS_PROPONE = 0.8
 
 // ── La cascada (§2.1) ──────────────────────────────────────────────────────────────────────────────────────────────
 /** Una regla vigente de `inv_linea_producto` (la lee la pantalla por RLS). */
@@ -256,6 +264,9 @@ export function factorPara(l: LineaFe, unidadProducto: string, historial?: Histo
     const fd = factorDesdeContenido(c, unidadProducto)
     if (fd !== null) {
       let { confianza, porque } = c
+      // 9-dic: «Crema dulce 1L» × 12 Unid → 12 L. La factura en unidades sueltas y UN contenido de una pieza sin empaque:
+      // alta (entra en el lote). Sigue pasando por la guarda ×3 de abajo si el artículo tiene historial.
+      if (unidadSueltaConContenido(l, c, unidadProducto)) { confianza = 'alta'; porque = `cada unidad de la factura es ${c.lectura} (lo dice la descripción)` }
       if (confianza === 'alta' && historial && historial.ultimo !== null && historial.ultimo > 0) {
         const prev = vistaPrevia(l, fd, historial.tipoCambio)
         if (prev?.costoCrc == null) { confianza = 'media'; porque = 'no se pudo comparar con el último costo del producto' }
@@ -268,6 +279,21 @@ export function factorPara(l: LineaFe, unidadProducto: string, historial?: Histo
     if (c.confianza === 'baja' && !c.sinContenido) return { factor: null, leidoDelNombre: false, leido: { texto: '', confianza: 'baja', porque: c.porque } }
   }
   return { factor: f, leidoDelNombre: false }
+}
+/** Unidades comerciales que solo dicen «una unidad» (no un empaque ni una medida). Vacía también cuenta. */
+export const UC_SUELTA: ReadonlySet<string> = new Set(['', 'unid', 'un', 'und', 'unds', 'ud', 'uds', 'u', 'unidad', 'unidades'])
+/**
+ * 9-dic (decisión del dueño): una línea por «Unid» cuya unidad comercial no dice nada más (vacía o «Unid») y cuya
+ * descripción trae UN solo contenido de una pieza en g o ml, SIN empaque («Crema dulce 1L», «Te matcha 50g»), a un artículo
+ * en g o litro: la unidad de la factura es esa pieza. Medido en prod antes de activarlo (PR del 9-dic: muestra a mano).
+ * No aplica a: multipack («330ML 1X24»: ¿la caja o la lata?), onzas (¿peso o líquida?), lo que `contenidoDelDetalle` ya
+ * dejó en baja (ambiguo, dos contenidos, medida física, CABYS no alimentario) ni a otra unidad comercial (CJ, BOT, LB…).
+ */
+export function unidadSueltaConContenido(l: LineaFe, c: ReturnType<typeof contenidoDelDetalle>, unidadProducto: string | null | undefined): boolean {
+  if (claveUnidad(l.unidad) !== 'unid') return false
+  if (!UC_SUELTA.has((normalizar(l.unidad_comercial) ?? '').replace(/[.\s]/g, ''))) return false
+  if (unidadProducto !== 'g' && unidadProducto !== 'litro') return false
+  return c.confianza === 'media' && c.factorPropuesto !== null && c.multipack === 1 && c.base !== 'ud' && c.onzas === undefined
 }
 function aProducto(l: LineaFe, p: ProductoCat, origen: Origen, ctx?: Contexto): Propuesta {
   const historial = ctx?.ultimoDe ? { ultimo: ctx.ultimoDe.get(p.id) ?? null, tipoCambio: ctx.tipoCambio ?? null } : undefined
@@ -552,15 +578,15 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
     const p = unico(reglasLocal.filter(r => r.proveedor === l.proveedor && recortar(r.codigo_comercial) === cod).map(r => r.producto_id))
     if (p) return aProducto(l, p, 'codigo', ctx)
   }
-  // 4 · mismo CABYS ya asociado en el local a un único producto, SOLO si el nombre se parece (los CABYS de alimentos son
-  // genéricos: «Edamame» y «Gyoza» comparten CABYS con «Dulce de leche»). Si no se parece, sigue la cascada y ese
+  // 4 · mismo CABYS ya asociado en el local a un único producto, SOLO si el nombre se parece MUCHO (≥ 0,8, 9-dic: el
+  // CABYS es una categoría; «Edamame» y «Gyoza» comparten CABYS con «Dulce de leche»). Si no, sigue la cascada y ese
   // producto queda como alternativa visible («¿o es X?»), nunca como propuesta.
   const cab = recortar(l.cabys)
   let alternativa: string | undefined
   if (cab) {
     const p = unico(reglasLocal.filter(r => recortar(r.cabys) === cab).map(r => r.producto_id))
     if (p) {
-      if (similitud(l.detalle, p.nombre) >= UMBRAL_CABYS_BLOQUE) return aProducto(l, p, 'cabys', ctx)
+      if (similitud(l.detalle, p.nombre) >= UMBRAL_CABYS_PROPONE) return aProducto(l, p, 'cabys', ctx)
       alternativa = p.id
     }
   }

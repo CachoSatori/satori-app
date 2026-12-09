@@ -244,3 +244,29 @@ export function fotosDeCostos<T extends { estado: string; fecha: string | null }
   }
   return { recientes, anteriores, esperanFe }
 }
+
+// ── «Es gasto o equipo → a una cuenta» (9-dic; D3 del dueño: gasto = el documento ENTERO a una cuenta) ───────────────
+/** Las cuentas a las que puede ir un documento de gasto: activas y que no son costo de ventas (comida y bebida se inventarían). */
+export function cuentasDeGasto<T extends { id: string; tipo: string }>(cuentas: readonly T[]): T[] {
+  return cuentas.filter(c => c.tipo !== 'costo_ventas')
+}
+/** Quién puede «recordar para este proveedor» (fe_emisor_gasto_confirmar, 217): owner y contador; el manager, no (42501). */
+export const puedeRecordarGasto = (rol: string | null | undefined) => rol === 'owner' || rol === 'contador'
+/**
+ * Toda la factura a UNA cuenta: un ítem «cuenta» por cada grupo PENDIENTE (los renglones iguales comparten decisión), en
+ * el orden de la factura. Lo ya asociado (✓) no se toca: `yaAsociadas` lo cuenta para decirlo. Va por el mismo lote que
+ * «Aceptar las N sugeridas» (229: una transacción, con «Deshacer»). Sin cuenta, nada.
+ */
+export function itemsGastoFactura(f: Pick<Factura, 'renglones'>, cuenta: string): { items: ItemAceptar[]; yaAsociadas: number } {
+  const items: ItemAceptar[] = []
+  const vistos = new Set<string>()
+  let yaAsociadas = 0
+  for (const r of f.renglones) {
+    if (!r.pendiente) { yaAsociadas += 1; continue }
+    if (!cuenta || vistos.has(r.grupo)) continue
+    vistos.add(r.grupo)
+    items.push({ grupo: r.grupo, numero_linea: r.numero_linea, decision: { tipo: 'cuenta', cuenta },
+      linea: { local: r.location_id, proveedor: r.proveedor, codigo: r.codigo, cabys: r.cabys, detalle: r.detalle, unidad: r.unidad_llave } })
+  }
+  return { items, yaAsociadas }
+}

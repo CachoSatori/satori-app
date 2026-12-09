@@ -48,6 +48,8 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../../shared/api/feCruce', () => api)
 vi.mock('../../shared/api/feServicios', () => srv)
+const cc = vi.hoisted(() => ({ getSaldosProveedores: vi.fn(), getEstadoDeCuenta: vi.fn() }))
+vi.mock('../../shared/api/cuentaCorriente', () => cc)
 vi.mock('../../shared/api/cash', () => ({ getSuppliers: vi.fn(async () => [{ id: 'sup-1', name: 'Proveedor de prueba 1', is_active: true }]) }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }, { id: 'local-b', name: 'Local B' }]) }))
 
@@ -531,19 +533,23 @@ describe('InvCruceFe', () => {
     expect(container.querySelector('[data-bloque="avisos"]')).toBeNull()
     expect(screen.queryByText(/NC posterior/)).toBeNull()
   })
-  it('hallazgo 372 · la línea «se están rehaciendo»: owner y contador sí; manager y cajero no', async () => {
-    const LINEA = 'Los saldos a favor se están rehaciendo: por ahora no se muestran.'
+  it('cuenta corriente PR 2 · en el lugar de la tarjeta vieja: owner y contador ven la entrada; manager y cajero no', async () => {
     for (const [rol, ve] of [['owner', true], ['contador', true], ['manager', false], ['cajero', false]] as const) {
       H.conc = conNcPosterior({ rol, avisos_locales: rol === 'owner' || rol === 'contador' ? ['*'] : ['local-a'] })
       const { unmount, container } = render(<InvCruceFe rol={rol} />)
       await within(container).findByText('Conciliadas')
-      const linea = container.querySelector('[data-bloque="saldos-rehaciendo"]')
-      if (ve) expect(linea?.textContent, rol).toBe(LINEA)
+      // la línea vieja «se están rehaciendo» ya no está para nadie
+      expect(container.querySelector('[data-bloque="saldos-rehaciendo"]'), rol).toBeNull()
+      const entrada = container.querySelector('[data-entrada="cuenta-corriente"]')
+      if (ve) expect(entrada?.textContent, rol).toContain('Proveedores que nos deben')
       else {
-        expect(linea, rol).toBeNull()
-        expect(within(container).queryByText(/saldos a favor/i), rol).toBeNull()
+        expect(entrada, rol).toBeNull()
+        expect(within(container).queryByText(/nos deben|saldos a favor/i), rol).toBeNull()
       }
       unmount()
     }
+    // cerrada no lee la base (el cruce no paga la cuenta en cada carga)
+    expect(cc.getSaldosProveedores).not.toHaveBeenCalled()
   })
+
 })

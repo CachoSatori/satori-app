@@ -430,6 +430,8 @@ número. Un solo PR de plata abierto por vez. P1: máximo 3 rondas por PR.
   palabras con qué hacer. Sin acciones de plata. Guía SOP de Inventario / Compras en el mismo PR.
 - **Aceptación:** pruebas de render por rol (manager y cajero no ven ni la entrada); textos sin jerga (`pago_de_mas` →
   «Se pagó más de lo facturado»); `satori-verificar` en staging con capturas por rol; **validación física del dueño**.
+- **Estado (8-dic):** PR en borrador, rama `claude/cuenta-corriente-pr2-pantalla`. La prueba de B-1 que quedaba pendiente
+  (D-11: el aviso cuando un pago sale por la fecha de la foto) está en `InvCuentaCorriente.render.test.tsx`.
 
 ### PR 3 · Mig 236 `cc_decisiones` — lo que decide una persona
 
@@ -447,6 +449,25 @@ número. Un solo PR de plata abierto por vez. P1: máximo 3 rondas por PR.
   guardan sin proveedor; el ingreso «Devolución de proveedor» pide el proveedor. No toca sagrados.
 - **Aceptación:** pruebas de los tres caminos; offline sigue andando; guía 6.2 Caja al día; **validación física** (lo usa
   el cajero). Va **después** del PR 2 (D-7).
+
+### PR 5 · Créditos pedidos (G-029) — propuesta para firma, con migración
+
+**Estado:** propuesta. Decisión del dueño del 8-dic (G-029); **no se construyó** en el PR 2: la pantalla deja un lugar
+vacío y oculto al lado del saldo (`data-lugar="creditos-pedidos"`, sin texto ni datos) para no mostrar nada falso.
+
+- **Qué es:** un «crédito pedido» es lo que alguien le reclamó al proveedor (nota de crédito, devolución o descuento que
+  prometió y todavía no llegó). Se anota por cuenta (proveedor + local + moneda) con monto, fecha, quién lo pidió y nota.
+- **Se ve al lado del saldo, sin bajar la deuda:** «Crédito pedido ₡X (desde el DD-MM)». No entra en `debe`, `pagado`,
+  `exceso`, `neto` ni `firme` (§2.1 queda igual) ni cambia el estado; I-1 a I-6 siguen valiendo tal cual.
+- **Se cierra solo o a mano:** cuando llega la NC firme que lo cubre (misma cuenta, monto dentro de ₡500) o cuando una
+  persona lo da por cobrado / perdido con nota. Nunca se borra: registro de solo inserción con `vigente` (patrón 207/212).
+- **Avisos a 7 y 15 días** sin que llegue la nota: a manager / compras, contador y dueño. El manager recibe el aviso de su
+  local aunque no vea la cuenta corriente (§2.4 no cambia: ve el aviso, no el saldo).
+- **Quién:** pedir — owner, contador y manager / compras de su local; cerrar a mano — owner y contador.
+- **Lleva esquema** (tabla de decisiones + función de lista y de avisos), firma del dueño, batería con mutaciones, P2 y
+  validación física. Número: el próximo libre del bloque al abrir el PR.
+- **Para firmar:** (a) los tres roles que piden · (b) el cierre automático por NC dentro de ₡500 · (c) por dónde llegan
+  los avisos (Inicio «Para hacer hoy» primero; correo después).
 
 ### Cola (no bloquea)
 

@@ -16,6 +16,9 @@ const h = vi.hoisted(() => ({
   db: [] as Record<string, unknown>[],
   createCashMovementSpy: vi.fn(),
   deleteCashMovementSpy: vi.fn(),
+  // Mig 241: el reemplazo termina por terminarReemplazoPago (pasa la foto y borra el viejo). Acá delega en el borrado
+  // falso para que `db` cambie igual; las pruebas de abajo miran los dos.
+  terminarSpy: vi.fn(),
   // Mig 200: por defecto la función NO está en la base (prod antes del pase) y el aparato sigue por el camino de #361.
   rpcSpy: vi.fn(),
   closeCashSessionSpy: vi.fn(async () => undefined),
@@ -27,6 +30,7 @@ vi.mock('../../shared/api/cash', () => ({
   createCashSession: vi.fn(),
   closeCashSession: h.closeCashSessionSpy,
   deleteCashMovement: h.deleteCashMovementSpy,
+  terminarReemplazoPago: h.terminarSpy,
   reemplazarPagoEnBase: h.rpcSpy,
   getCashMovementById: vi.fn(async (id: string) => h.db.find(r => r.id === id) ?? null),
   getPreviousCierre: vi.fn(async () => null),
@@ -116,6 +120,8 @@ beforeEach(() => {
   h.db = [{ ...pagoViejo }]
   h.createCashMovementSpy.mockReset(); h.createCashMovementSpy.mockImplementation(altaOk)
   h.deleteCashMovementSpy.mockReset(); h.deleteCashMovementSpy.mockImplementation(borradoOk)
+  h.terminarSpy.mockReset()
+  h.terminarSpy.mockImplementation((viejo: string, _nuevo: string, nota: string, e?: string, pw?: string) => h.deleteCashMovementSpy(viejo, nota, e, pw))
   h.rpcSpy.mockReset(); h.rpcSpy.mockImplementation(sinFuncion)
   h.closeCashSessionSpy.mockClear()
   h.requireManagerSpy.mockClear()
@@ -128,6 +134,8 @@ describe('CashTurno · editar un pago guardado no lo pierde si falla la red (hal
     await editarA('20000')
     expect(h.createCashMovementSpy).toHaveBeenCalledTimes(1)
     expect(h.deleteCashMovementSpy).toHaveBeenCalledWith('mov-viejo', NOTA_REEMPLAZO, 'gerencia@ejemplo.test', 'clave-ficticia')
+    // Mig 241: el viejo se borra por terminarReemplazoPago con el id del NUEVO (para pasarle la foto), no por la cascada sola.
+    expect(h.terminarSpy).toHaveBeenCalledWith('mov-viejo', h.createCashMovementSpy.mock.calls[0][1].id, NOTA_REEMPLAZO, 'gerencia@ejemplo.test', 'clave-ficticia')
     // El alta va ANTES que el borrado.
     expect(h.createCashMovementSpy.mock.invocationCallOrder[0]).toBeLessThan(h.deleteCashMovementSpy.mock.invocationCallOrder[0])
     expect(tarjeta('Gastado efectivo')).toBe(fi(20000))
@@ -180,6 +188,8 @@ describe('CashTurno · editar un pago guardado no lo pierde si falla la red (hal
     // «Terminar el cambio» borra el viejo; el aviso se va y el total sigue en el nuevo.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminar el cambio' })) })
     expect(h.deleteCashMovementSpy).toHaveBeenLastCalledWith('mov-viejo', NOTA_REEMPLAZO, 'gerencia@ejemplo.test', 'clave-ficticia')
+    // Mig 241: «Terminar el cambio» de la Caja Diaria también va con el id del nuevo (la foto pasa al nuevo).
+    expect(h.terminarSpy).toHaveBeenLastCalledWith('mov-viejo', h.createCashMovementSpy.mock.calls[0][1].id, NOTA_REEMPLAZO, 'gerencia@ejemplo.test', 'clave-ficticia')
     expect(h.db).toHaveLength(1)
     expect(screen.queryByText('Cambio de pago sin terminar.')).toBeNull()
     expect(tarjeta('Gastado efectivo')).toBe(fi(20000))

@@ -24,6 +24,8 @@ vi.mock('../../shared/api/cash', () => ({
   createCashSession: vi.fn(),
   closeCashSession: vi.fn(),
   deleteCashMovement: deleteCashMovementSpy,
+  // Mig 241: el reemplazo termina por terminarReemplazoPago; delega en el borrado falso.
+  terminarReemplazoPago: (v: string, _n: string, nota: string, e?: string, pw?: string) => (deleteCashMovementSpy as unknown as (...a: unknown[]) => Promise<void>)(v, nota, e, pw),
   getPreviousCierre: vi.fn(async () => null),
   discardCashSession: vi.fn(),
   upsertSupplier: vi.fn(),

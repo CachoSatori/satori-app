@@ -17,7 +17,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import type { CashCierreDia, CashSession, CashMovement } from '../../shared/types/database'
-import { getCierresDia, getAllCashMovements, getCashSessions, getCashMovementById, deleteCashMovement, saveCierreParcial, cerrarDiaCompleto, deshacerCierreDia, discardDiaCompleto, previewDiaCompleto, createDayMovement, sendCierreEmail } from '../../shared/api/cash'
+import { getCierresDia, getAllCashMovements, getCashSessions, getCashMovementById, terminarReemplazoPago, saveCierreParcial, cerrarDiaCompleto, deshacerCierreDia, discardDiaCompleto, previewDiaCompleto, createDayMovement, sendCierreEmail } from '../../shared/api/cash'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
 import { getTipPayoutsSince, type TipPayoutSummary } from '../../shared/api/tips'
 import { fi, fd, todayStr, formatDate, saldoCajaFuerte } from './cashUtils'
@@ -614,7 +614,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
         await loadCierres(); onRefresh()
         return
       }
-      await deleteCashMovement(r.viejo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)
+      await terminarReemplazoPago(r.viejo, r.nuevo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)   // (mig 241) con la foto
       soltarReemplazo(r.viejo)
       setMsg('✓ Cambio de pago terminado: quedó solo el pago nuevo.')
       await loadCierres(); onRefresh()

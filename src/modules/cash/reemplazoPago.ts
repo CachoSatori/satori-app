@@ -35,6 +35,11 @@
 //      NUEVO para el próximo intento. No duplica: la fila con ese id es de otro local, así que ningún intento nuestro
 //      entró con él (el id es único en la base).
 //
+//   8. Mig 241 (resto del hallazgo 377): en el camino de 1–5, `borrarViejo` (y «Terminar el cambio») ya no es la cascada
+//      sola: es `terminarReemplazoPago` (viejo, NUEVO), que en UNA transacción comprueba que el nuevo es el reemplazo,
+//      pasa las fotos de la Bandeja del viejo al nuevo (como el F0 de la 238) y borra el viejo con la cascada. Si la
+//      función no está en la base, el borrado de siempre.
+//
 // Sin React ni Supabase: se prueba con dependencias falsas (reemplazoPago.test.ts).
 
 import type { CashMovement } from '../../shared/types/database'

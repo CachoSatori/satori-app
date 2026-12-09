@@ -884,6 +884,12 @@
       "bloque": "operacion2",
       "rama": "claude/club-ficha-visitas",
       "destino": "Club (decisión del dueño, 8-dic): sección «Visitas» en la ficha del socio. Función nueva club_socio_visitas(miembro, límite, antes) SECURITY DEFINER, STABLE, search_path fijo, solo lectura y sin rastro: owner y manager (manager: ficha y visitas de sus locales, club_ve_ficha); fecha, local y facturas cruzadas (club_cruce_facturas, como el Ranking); sin montos ni contacto; la más nueva arriba, paginada. Ninguna tabla, política ni función existente. 239 reservada por el PR del medidor de fotos: por eso 240. Firma del dueño 8-dic (#492)."
+    },
+    "241": {
+      "nombre": "caja_reemplazo_foto_y_borrado_directo",
+      "bloque": "operacion2",
+      "rama": "claude/reemplazo-offline-foto-delete-cascada",
+      "destino": "Resto de los hallazgos 377 y 385 (auditoría de Grok 9-dic, rec. 1; cola (9) del #486). Función nueva terminar_reemplazo_pago(viejo, nuevo, …) SECURITY DEFINER: en el camino sin reemplazar_pago_caja (y «Terminar el cambio») comprueba que el nuevo es el reemplazo del viejo, pasa sus fotos y borra el viejo con delete_movement_cascade, en una transacción. Trigger BEFORE DELETE trg_cash_movements_borrado_directo (+ _cash_movements_borrado_directo y _cash_movement_ligado): un borrado por la API de un movimiento con saldo a favor por sobrepago (SA379) o con foto, libro, tarea o crédito aplicado activo (SA385) se frena; la cascada y los borrados del cierre (071) siguen igual. No toca funciones, políticas ni datos existentes. PR en borrador SIN FIRMA."
     }
   }
 }

@@ -8,6 +8,7 @@ import {
   closeCashSession,
   createCashMovement,
   deleteCashMovement,
+  terminarReemplazoPago,
   getCashMovementById,
   reemplazarPagoEnBase,
   getPreviousCierre,
@@ -609,7 +610,8 @@ export default function CashTurno({
       // Mig 200: todo en UNA transacción de la base. Si la función no está o no hay red, sigue por `crear` + `borrarViejo`.
       atomico: id => reemplazarPagoEnBase(viejoId, { ...alta, id }, auth.managerEmail, auth.managerPassword),
       crear: id => createCashMovement(alta, { id }),
-      borrarViejo: () => deleteCashMovement(viejoId, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword),
+      // (mig 241) Pasa la foto del viejo al nuevo y borra el viejo en UNA transacción (antes, la cascada sola: foto huérfana).
+      borrarViejo: () => terminarReemplazoPago(viejoId, nuevoId, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword),
       releer:      id => getCashMovementById(id),
       coincide:    m => coincidePago(m, datos),
     })
@@ -687,7 +689,7 @@ export default function CashTurno({
         onRefresh()
         return
       }
-      await deleteCashMovement(r.viejo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)
+      await terminarReemplazoPago(r.viejo, r.nuevo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)   // (mig 241) con la foto
       anotarReemplazos(prev => prev.filter(x => x.viejo !== r.viejo))
       onRefresh()
     } catch (e) { onError(`No se pudo borrar el pago anterior: ${e instanceof Error ? e.message : 'reintentá'}. Sigue sin contarse dos veces.`) }

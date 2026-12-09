@@ -35,6 +35,11 @@
 //      NUEVO para el próximo intento. No duplica: la fila con ese id es de otro local, así que ningún intento nuestro
 //      entró con él (el id es único en la base).
 //
+//   8. Mig 241 (resto del hallazgo 377): en el camino de 1–5, `borrarViejo` (y «Terminar el cambio») ya no es la cascada
+//      sola: es `terminarReemplazoPago` (viejo, NUEVO), que en UNA transacción comprueba que el nuevo es el reemplazo,
+//      pasa las fotos de la Bandeja del viejo al nuevo (como el F0 de la 238) y borra el viejo con la cascada. Si la
+//      función no está en la base, el borrado de siempre.
+//
 // Sin React ni Supabase: se prueba con dependencias falsas (reemplazoPago.test.ts).
 
 import type { CashMovement } from '../../shared/types/database'
@@ -355,6 +360,17 @@ export function mensajeNoTerminable(e: Exclude<EstadoCambio, 'terminable'>): str
     default:          return 'No se pudo revisar el cambio en la base (sin señal o con la sesión vencida). No se borró nada: reintentá con internet.'
   }
 }
+
+/**
+ * Mig 241 (ronda 2 del #495): la base dice que ese pago nuevo NO es el reemplazo del anterior (otro proveedor, otro
+ * local u otro turno, o ya reemplazó a otro pago): 22023 de terminar_reemplazo_pago. Reintentar no sirve: la pantalla
+ * suelta el cambio (los dos pagos quedan a la vista y cuentan) y el encargado borra el que sobra con «Borrar».
+ */
+export const esParInvalido = (e: unknown): boolean =>
+  !!e && typeof e === 'object' && (e as { code?: unknown }).code === '22023'
+
+export const MSG_PAR_INVALIDO =
+  'No se terminó el cambio: el pago nuevo no corresponde al anterior (otro proveedor u otro turno). No se borró nada. Ahora se ven los dos pagos: revisalos y borrá con «Borrar» el que sobra.'
 
 /** Mn2 #373: el id chocó con un pago de otro local. Nada cambió y el próximo «Guardar cambios» va con otro id. */
 export const MSG_ID_DE_OTRO_LOCAL =

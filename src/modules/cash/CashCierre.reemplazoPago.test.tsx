@@ -18,6 +18,8 @@ const api = vi.hoisted(() => ({
   // Ronda 3: la base «real» de la prueba (lo que devuelve releer por id) y el borrado del viejo.
   getCashMovementById: vi.fn<(id: string) => Promise<unknown>>(async () => null),
   deleteCashMovement:  vi.fn<(id: string, nota: string, e?: string, p?: string) => Promise<void>>(async () => {}),
+  // Mig 241: «Terminar el cambio» va por terminarReemplazoPago (viejo, NUEVO, nota, credenciales); delega en el borrado falso.
+  terminarReemplazoPago: vi.fn<(v: string, n: string, nota: string, e?: string, p?: string) => Promise<void>>(),
 }))
 vi.mock('../../shared/api/cash', () => ({
   ...api,
@@ -45,7 +47,7 @@ vi.mock('./cierrePozo', async (orig) => {
 
 import CashCierre from './CashCierre'
 import { fi, todayStr } from './cashUtils'
-import { claveReemplazos, guardarReemplazos, leerTodosLosReemplazos, mensajeNoTerminable, MSG_FASE2_CON_REEMPLAZO, NOTA_REEMPLAZO } from './reemplazoPago'
+import { claveReemplazos, guardarReemplazos, leerTodosLosReemplazos, mensajeNoTerminable, MSG_FASE2_CON_REEMPLAZO, MSG_PAR_INVALIDO, NOTA_REEMPLAZO } from './reemplazoPago'
 
 const HOY = todayStr()
 const mov = (id: string, p: Partial<CashMovement>): CashMovement => ({
@@ -92,6 +94,8 @@ beforeEach(() => {
   // La base de la prueba tiene los tres (el cambio a medias es real): ninguna anotación se suelta sola.
   api.getCashMovementById.mockImplementation(async (id: string) => [fondo, viejo, nuevo].find(m => m.id === id) ?? null)
   api.deleteCashMovement.mockImplementation(async () => {})
+  api.terminarReemplazoPago.mockReset()
+  api.terminarReemplazoPago.mockImplementation((v, _n, nota, e, pw) => api.deleteCashMovement(v, nota, e, pw))
   auth.requireManager.mockImplementation(async () => AUTH_OK)
 })
 
@@ -203,6 +207,16 @@ describe('CashCierre · cambio a medias con el turno ya cerrado (ronda 3, I1)', 
     expect(leerTodosLosReemplazos()).toHaveLength(1)
     llenarNoche()
     expect(screen.getByTestId('resumen-pozo').textContent).toBe(fi(80000))
+  })
+
+  it('mig 241 · ronda 2: la base dice que no es el reemplazo (22023) → se suelta el cambio con aviso (no queda trabado)', async () => {
+    anotar(); enBase(fondo, viejo, nuevo)
+    api.terminarReemplazoPago.mockRejectedValue(Object.assign(new Error('Ese pago nuevo no es el reemplazo de este pago'), { code: '22023' }))
+    render(<CashCierre onRefresh={vi.fn()} openSession={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminar el cambio' }))
+    expect(await screen.findByText(MSG_PAR_INVALIDO)).toBeTruthy()
+    expect(leerTodosLosReemplazos()).toEqual([])          // la salida: el aviso rojo se va y la Noche no queda frenada
+    expect(api.deleteCashMovement).not.toHaveBeenCalled()  // nada se borró
   })
 
   it('se resuelve sola: en la base el viejo ya no existe → se suelta la anotación y se recarga', async () => {
@@ -347,5 +361,7 @@ describe('CashCierre · cambio a medias con el turno ya cerrado (ronda 3, I1)', 
     await waitFor(() => expect(api.deleteCashMovement).toHaveBeenCalledTimes(1))
     expect(auth.requireManager).toHaveBeenCalledTimes(1)
     expect(api.deleteCashMovement).toHaveBeenCalledWith('mov-viejo', NOTA_REEMPLAZO, 'gerencia@ejemplo.test', 'clave-ficticia')
+    // Mig 241: con el id del pago NUEVO, para que la foto del viejo pase al nuevo en la misma transacción.
+    expect(api.terminarReemplazoPago).toHaveBeenCalledWith('mov-viejo', 'mov-nuevo', NOTA_REEMPLAZO, 'gerencia@ejemplo.test', 'clave-ficticia')
   })
 })

@@ -631,6 +631,43 @@ export async function deleteCashMovement(id: string, note: string, managerEmail?
   }
 }
 
+// ── Terminar un cambio de pago por el camino sin la RPC atómica (mig 241, resto del hallazgo 377) ──
+// Cuando el cambio no pudo ir por `reemplazar_pago_caja` (sin señal, cola pendiente, respuesta perdida) o queda a
+// medias («Terminar el cambio»), el viejo se borraba con la cascada sola y su foto de la Bandeja quedaba sin pago. La
+// RPC `terminar_reemplazo_pago` comprueba que el nuevo es el reemplazo del viejo, pasa las fotos del viejo al nuevo y
+// borra el viejo con la cascada (misma nota, misma autorización), en UNA transacción. Si la función todavía no está en
+// la base (PGRST202 / 42883), se borra como siempre (deleteCashMovement). Mismas trabas que el borrado: sin red no
+// corre (no se encola) y el viejo no puede estar en la cola del aparato.
+export async function terminarReemplazoPago(
+  viejoId: string, nuevoId: string, nota: string, managerEmail?: string, managerPassword?: string,
+): Promise<void> {
+  if (isOffline()) {
+    throw new Error('El borrado requiere conexión: arrastra el inventario ligado y no puede encolarse a medias. Reintentá con internet.')
+  }
+  const enAparato = await estadoFilaAhora(cashKey(viejoId))
+  if (enAparato === 'pendiente') throw new Error(BORRAR_PENDIENTE)
+  if (enAparato === 'rechazada') throw new Error(BORRAR_RECHAZADA)
+  if (enAparato === 'desconocido') throw new Error(BORRAR_SIN_ORDEN)
+  const args: Record<string, unknown> = { p_viejo: viejoId, p_nuevo: nuevoId }
+  if (managerEmail && managerPassword) { args.p_manager_email = managerEmail; args.p_manager_password = managerPassword }
+  const run = (signal: AbortSignal) => rpcConSignal()('terminar_reemplazo_pago', args).abortSignal(signal)
+  let res: { error: { message: string; code?: string } | null }
+  try {
+    res = await withWriteTimeout(run)
+  } catch (e) {
+    const timedOut = (e as { isTimeout?: boolean })?.isTimeout === true || (e as { name?: string })?.name === 'AbortError'
+    if (!timedOut) throw e
+    res = await withWriteTimeout(run)   // reintento único: si el primero entró, el viejo ya no está → «sin_viejo»
+  }
+  if (!res.error) return
+  const code = res.error.code ?? null
+  if (code === 'PGRST202' || code === '42883' || /could not find the function.*terminar_reemplazo_pago/i.test(res.error.message)) {
+    return deleteCashMovement(viejoId, nota, managerEmail, managerPassword)   // la 241 todavía no está: el borrado de siempre
+  }
+  // Con el código de la base: 22023 = el par no es legítimo (esParInvalido) y la pantalla suelta el cambio.
+  throw Object.assign(new Error(res.error.message), { code })
+}
+
 // ── Cambio de pago en UNA transacción (mig 200, `reemplazar_pago_caja`; hallazgo 252, R36) ──
 // La base crea el nuevo (id fijado por el cliente) y borra el viejo por la cascada en la misma transacción.
 // Sin red, con la cola pendiente (A01: lo nuevo no se adelanta), o si la función no está (prod antes del pase),

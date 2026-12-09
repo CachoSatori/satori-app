@@ -17,7 +17,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import type { CashCierreDia, CashSession, CashMovement } from '../../shared/types/database'
-import { getCierresDia, getAllCashMovements, getCashSessions, getCashMovementById, deleteCashMovement, saveCierreParcial, cerrarDiaCompleto, deshacerCierreDia, discardDiaCompleto, previewDiaCompleto, createDayMovement, sendCierreEmail } from '../../shared/api/cash'
+import { getCierresDia, getAllCashMovements, getCashSessions, getCashMovementById, terminarReemplazoPago, saveCierreParcial, cerrarDiaCompleto, deshacerCierreDia, discardDiaCompleto, previewDiaCompleto, createDayMovement, sendCierreEmail } from '../../shared/api/cash'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
 import { getTipPayoutsSince, type TipPayoutSummary } from '../../shared/api/tips'
 import { fi, fd, todayStr, formatDate, saldoCajaFuerte } from './cashUtils'
@@ -38,7 +38,7 @@ import {
   ETIQUETA_MOTIVO, PLACEHOLDER_MOTIVO, MOTIVO_MAX, PLACEHOLDER_RESUMEN, AVISO_RESUMEN_IGUAL_MOTIVO, resumenIgualMotivo,
 } from './resumenDia'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
-import { MSG_FASE2_CON_REEMPLAZO, NOTA_REEMPLAZO, mensajeNoTerminable, reemplazosDelDia, revisarCambioEnBase, soltarReemplazo, type ReemplazoPendiente } from './reemplazoPago'
+import { MSG_FASE2_CON_REEMPLAZO, MSG_PAR_INVALIDO, esParInvalido, NOTA_REEMPLAZO, mensajeNoTerminable, reemplazosDelDia, revisarCambioEnBase, soltarReemplazo, type ReemplazoPendiente } from './reemplazoPago'
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
@@ -614,12 +614,14 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
         await loadCierres(); onRefresh()
         return
       }
-      await deleteCashMovement(r.viejo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)
+      await terminarReemplazoPago(r.viejo, r.nuevo, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword)   // (mig 241) con la foto
       soltarReemplazo(r.viejo)
       setMsg('✓ Cambio de pago terminado: quedó solo el pago nuevo.')
       await loadCierres(); onRefresh()
     } catch (e) {
-      setError(`No se pudo borrar el pago anterior: ${e instanceof Error ? e.message : 'reintentá'}. Sigue sin contarse dos veces.`)
+      // (mig 241 · ronda 2) La base dice que no es un par legítimo: reintentar no sirve. Se suelta el cambio (salida).
+      if (esParInvalido(e)) { soltarReemplazo(r.viejo); setError(MSG_PAR_INVALIDO); await loadCierres(); onRefresh() }
+      else setError(`No se pudo borrar el pago anterior: ${e instanceof Error ? e.message : 'reintentá'}. Sigue sin contarse dos veces.`)
     } finally { setCambioEnCurso(false) }
   }
   const descartarCambio = (r: ReemplazoPendiente) => {

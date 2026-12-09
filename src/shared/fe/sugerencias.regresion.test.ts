@@ -11,6 +11,9 @@
 // («Servilletas paq 100» → el artículo «Servilletas», que antes se duplicaba). Las otras 2 520, idénticas.
 // Ronda 2 del #482: 54 casos nuevos al final («Huevos 77A2»); las 2 700 huellas de antes no cambian. Por nombre y por
 // CABYS proponen «Huevos» con el código de modelo quitado: fuera del lote (motivo «codigo»).
+// 9-dic (Unid con contenido de una pieza, `unidadSueltaConContenido`): 27 huellas regeneradas comparando la cascada con y
+// sin el cambio (todo lo demás igual): en las 27 solo cambia la confianza del factor leído (media → alta) y su porqué; el
+// factor es el mismo. El umbral nuevo del paso CABYS (0,8) no cambia ningún caso del corpus.
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'

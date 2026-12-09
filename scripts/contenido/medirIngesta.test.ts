@@ -79,7 +79,7 @@ describe('medición base por local (PR 1 ola 1, datos ficticios)', () => {
   it('(a) líneas con regla vigente: de producto, de cuenta y el %', () =>
     expect(a.reglas).toEqual({ lineas: 16, conReglaProducto: 2, conReglaCuenta: 3, conRegla: 5, pct: 31.25 }))
   it('(b) sin regla: completas y las que entran en el lote', () => {
-    expect(a.lote).toEqual({ sinRegla: 11, completas: 10, entran: 2 }) // #479: el lector nuevo deja una propuesta más «a confirmar»; #481: dos cajas con factor 1 («empaque») salen del lote
+    expect(a.lote).toEqual({ sinRegla: 11, completas: 10, entran: 4 }) // #479: el lector nuevo deja una propuesta más «a confirmar»; #481: dos cajas con factor 1 («empaque») salen del lote; 9-dic: «ACEITE 1GL 3785 ML» por Unid (× 2) entra: un solo contenido de una pieza
     expect(b.lote).toEqual({ sinRegla: 4, completas: 4, entran: 4 })
     expect(b.reglas).toEqual({ lineas: 4, conReglaProducto: 0, conReglaCuenta: 0, conRegla: 0, pct: 0 })
   })

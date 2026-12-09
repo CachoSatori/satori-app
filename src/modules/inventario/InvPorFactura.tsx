@@ -32,9 +32,12 @@ import {
 import { armarLote, nuevoOp, textoDeshacer, textoLote } from '../../shared/fe/catalogo'
 import {
   AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, guardaFactor, UNIDAD_TEXTO, UNIDADES,
-  type CuentaPl, type GrupoCola, type ProductoCat, type Unidad,
+  type CuentaPl, type GastoEmisor, type GrupoCola, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
-import { aceptarEnFila, conflictosNuevos, nuevosCompartidos, textoSeUne, unificarNombresNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
+import { aceptarEnFila, conflictosNuevos, itemsGastoFactura, nuevosCompartidos, puedeRecordarGasto, textoSeUne, unificarNombresNuevos, type Factura, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
+// 9-dic: la API de la 217 se carga al usarla (no al montar): así las pantallas y pruebas que no la usan no arman su cliente
+const apiGasto = () => import('../../shared/api/feGasto')
+import { GastoFactura, RecordadosGasto } from './InvGastoFactura'
 import {
   aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
@@ -80,9 +83,13 @@ interface Props {
   local: (id: string) => string
   /** después de guardar: releer la cola (y con ella, esta lista) */
   onHecho: () => void
+  /** 9-dic: rol (de `inv_cola`): owner y contador recuerdan/olvidan un proveedor de gasto (217) */
+  rol?: string | null
+  /** 217: proveedores recordados como gasto (vigentes) */
+  gastosEmisor?: GastoEmisor[]
 }
 
-export default function InvPorFactura({ grupos, historico = [], productos, cuentas, ultimoDe, local, onHecho }: Props) {
+export default function InvPorFactura({ grupos, historico = [], productos, cuentas, ultimoDe, local, onHecho, rol = null, gastosEmisor = [] }: Props) {
   const [datos, setDatos] = useState<DatosFacturas | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [abierta, setAbierta] = useState<string | null>(null)
@@ -152,7 +159,10 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
             setAbierta(sig ? sig.id : null)
           }}
           onHecho={onHecho}
-          onLote={(id, hechas, texto) => { setLote(id ? { id, hechas } : null); setAvisoLote(texto) }} />
+          onLote={(id, hechas, texto) => { setLote(id ? { id, hechas } : null); setAvisoLote(texto) }}
+          onNota={t => setAvisoLote(a => (a ? `${a} ${t}` : t))}
+          puedeRecordar={puedeRecordarGasto(rol)}
+          recordada={gastosEmisor.find(g => g.location_id === actual.location_id && g.proveedor === actual.proveedor)?.cuenta ?? null} />
       ) : (
         <>
           {provs.length > 1 && (
@@ -180,6 +190,16 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
           )}
         </>
       )}
+      {!actual && (
+        <RecordadosGasto gastos={gastosEmisor} cuentas={cuentas} local={local} puedeOlvidar={puedeRecordarGasto(rol)}
+          onOlvidar={async (id, nota) => {
+            const r = await apiGasto().then(m => m.deshacerGastoEmisor(id, nota), () => ({ ok: false as const, error: 'No se pudo olvidar: sin conexión.' }))
+            if (!r.ok) return r.error
+            setAvisoLote('Proveedor olvidado: sus líneas sin asociar vuelven a «Por factura».')
+            onHecho()
+            return null
+          }} />
+      )}
       {datos.sinFactura > 0 && (
         <p style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
           {datos.sinFactura} grupo(s) de líneas pendientes están en facturas más viejas que no se cargaron: aparecen al ir resolviendo estas.
@@ -202,8 +222,14 @@ interface PropsVista {
   onHecho: () => void
   /** mig 229: se aceptó un lote (id null: sin deshacer, p. ej. «sin cambios») */
   onLote?: (id: string | null, hechas: number, texto: string) => void
+  /** 9-dic: un texto más para el aviso de arriba de la lista (p. ej. «quedó recordado el proveedor») */
+  onNota?: (texto: string) => void
+  /** 9-dic: owner o contador (recordar el proveedor como gasto, 217) */
+  puedeRecordar?: boolean
+  /** 9-dic: la cuenta ya recordada para este proveedor en este local */
+  recordada?: string | null
 }
-function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver, onSiguiente, onHecho, onLote }: PropsVista) {
+function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver, onSiguiente, onHecho, onLote, onNota, puedeRecordar = false, recordada = null }: PropsVista) {
   const angosto = useAngosto()
   const [pestana, setPestana] = useState<'factura' | 'lineas'>('lineas')
   const [resaltada, setResaltada] = useState<number | null>(null)
@@ -263,9 +289,9 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
 
   // mig 229: el mismo op en un reintento sin señal (la base no duplica); se renueva después de una respuesta de la base
   const opRef = useRef<string | null>(null)
-  async function aceptarTodas(items: ItemAceptar[]) {
+  async function aceptarTodas(items: ItemAceptar[]): Promise<boolean> {
     const armado = armarLote(unificarNombresNuevos(items))
-    if ('error' in armado) { setAviso(armado.error); return }
+    if ('error' in armado) { setAviso(armado.error); return false }
     setOcupado(true); setAviso(null)
     const op = opRef.current ?? nuevoOp()
     opRef.current = op
@@ -274,24 +300,42 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
       // la base todavía no tiene la 229: como antes (en fila, sin deshacer)
       opRef.current = null
       setOcupado(false)
-      await aceptar(items)
-      return
+      return aceptar(items)
     }
     setOcupado(false)
     if (!r.ok) {
       // un error de la base (permiso, dato) no se reintenta con el mismo op; uno de red sí
       if (!r.error.startsWith('No se pudo aceptar')) opRef.current = null
       setAviso(r.error)
-      return
+      return false
     }
     opRef.current = null
     const texto = textoLote(r.data)
     if (onLote) onLote(r.data.resultado === 'sin_cambios' ? null : r.data.id, r.data.hechas, texto)
     else setAviso(texto)
     if (r.data.hechas > 0) onHecho()
+    return true
   }
 
-  async function aceptar(items: ItemAceptar[], igual?: { linea: string; producto: string; aviso: NonNullable<GuardaLinea['aviso']> }) {
+  // 9-dic (D3): «Es gasto o equipo → a una cuenta»: toda la factura (lo pendiente) a UNA cuenta por el mismo lote; si se
+  // pidió, además el proveedor queda recordado (217). El lote va primero: si falla, no se recuerda nada.
+  async function mandarAGasto(cuenta: string, recordar: boolean) {
+    const { items } = itemsGastoFactura(f, cuenta)
+    if (!items.length) return
+    const ok = await aceptarTodas(items)
+    if (!ok || !recordar) return
+    setOcupado(true)
+    const r = await apiGasto().then(m => m.confirmarGastoEmisor(f.location_id, f.proveedor, cuenta), () => ({ ok: false as const, error: 'sin conexión' }))
+    setOcupado(false)
+    const nombre = cuentas.find(c => c.id === cuenta)?.nombre ?? cuenta
+    const texto = r.ok
+      ? `Quedó recordado: lo que llegue de este proveedor va a ${nombre}. «Deshacer el lote» no lo olvida: eso, en «Proveedores que van solos a una cuenta de gasto».`
+      : `Las líneas quedaron en ${nombre}, pero no se pudo recordar el proveedor: ${r.error}`
+    if (onNota) onNota(texto); else setAviso(texto)
+    if (r.ok) onHecho()
+  }
+
+  async function aceptar(items: ItemAceptar[], igual?: { linea: string; producto: string; aviso: NonNullable<GuardaLinea['aviso']> }): Promise<boolean> {
     setOcupado(true); setAviso(null)
     const r = await aceptarEnFila(items, { crearProducto, resolverLinea })
     // «Asociar igual» (D10): la fila de la bitácora, solo si la asociación entró. Sin la 222 no deja fila y no frena nada.
@@ -304,6 +348,7 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     // si se creó un producto y después se frenó, el reintento tiene que ver el catálogo nuevo (si no, choca con el nombre)
     if (r.creados > 0 && r.frenoEn) setCambios(c => Object.fromEntries(Object.entries(c).filter(([, p]) => p.tipo !== 'nuevo')))
     if (r.hechas > 0 || r.creados > 0) onHecho()
+    return !r.frenoEn
   }
 
   const verFactura = !angosto || pestana === 'factura'
@@ -313,6 +358,8 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
         <button className="tips-btn-ghost" onClick={onVolver}>← Facturas</button>
         <strong style={ENVUELVE}>{f.emisor_nombre ?? f.proveedor}{local(f.location_id)} · {f.fecha ?? '—'}</strong>
+        <GastoFactura f={f} cuentas={cuentas} puedeRecordar={puedeRecordar} recordada={recordada} ocupado={ocupado}
+          onMandar={(cuenta, recordar) => void mandarAGasto(cuenta, recordar)} />
       </div>
       {angosto && (
         <div className="vt-nav-tabs" role="tablist">

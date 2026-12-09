@@ -50,7 +50,7 @@ Migraciones y Edge en detalle: [docs/ESTADO-migraciones-edge.md](docs/ESTADO-mig
 11. **La fecha del movimiento de caja es el día en que se registró (el turno), nunca la de la factura** (14/11). La de factura va a la descripción («· fact AAAA-MM-DD»; `fechaFactura.ts`).
 12. **Bitácora de permisos (165) caída = no se cambian roles ni activaciones** (fail closed). Cortar un acceso igual es un procedimiento de emergencia: paso a paso (con el SQL) en la guía 6.6 de `docs/sop-app/` y en el [histórico](docs/historico/ESTADO-HISTORICO.md).
 13. **Turno de prod (18/11):** una sola sesión toca prod o `main` a la vez. Un prompt de CC que toca prod empieza con «TURNO DE PROD: esta sesión de CC».
-14. **Staging, conector (18/11):** si el conector cancela una confirmación (`drop`, `delete`), NO se reescribe el SQL para esquivarla. La batería la corre la sesión de CC del dueño (Management API, ref de staging fijo, ROLLBACK).
+14. **Staging, conector (18/11; 9-dic):** el conector «Supabase STAGING» (solo `hwiatgic…`) corre SQL sin confirmación: los agentes corren las baterías solos (ROLLBACK salvo limpieza de sus propios datos de prueba). Si algún conector cancela una confirmación (`drop`, `delete`), NO se reescribe el SQL para esquivarla. Prod sigue solo lectura.
 15. **Protección `strict` de `main` (30/11):** cada merge deja atrás a los otros PR → `update-branch` → cambia el SHA → OK del dueño sobre el SHA final (el dueño acepta «OK condicionado: SHA que resulte de traer main, solo ese cambio y Gate verde»; si el traer main choca, re-firma, R44). `ready_for_review` dispara un Gate nuevo: esperar a que termine antes del merge.
 
 ## 🔒 Abierto que sigue vigente

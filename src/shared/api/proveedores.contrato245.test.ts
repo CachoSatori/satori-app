@@ -89,6 +89,9 @@ describe('contrato 245 — identidad del proveedor', () => {
     expect(b.match(/not in \(select rec\.cedula from rec where rec\.cedula is not null\)/g)?.length).toBe(3)
     const a = cuerpo(sql, 'proveedor_alta(')
     expect(a).toContain("raise exception 'CEDULA_RECEPTOR:")
+    // decisión del dueño 10-dic: desactivado no unido → se devuelve, no se duplica ni se reactiva
+    expect(a).toMatch(/not s\.is_active and s\.fusionado_en is null[\s\S]*?'accion', 'ya_existe_desactivado'/)
+    expect(a).not.toMatch(/set is_active = true/)
     expect(a).toMatch(/if v_ced_fe is not null and v_ced_fe is distinct from v_ced then[\s\S]*?v_ced := v_ced_fe;/)
   })
 

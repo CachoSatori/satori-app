@@ -221,6 +221,17 @@ select '12 contador corrige cédula y razón social de un proveedor (D-3) y desa
   from (select (select j from _x245 where k = 'CO_CED') a, (select j from _x245 where k = 'CO_OFF') b,
                (select j from _x245 where k = 'CO_DEL') c) t;
 
+insert into _x245 values ('DESACT', pg_temp.alta('CA', '''3109245014'', ''si'', ''Zzp245 Hielo Otra Vez'''));
+insert into _r245 (caso, ok, detalle)
+select '27 alta con la cédula de un proveedor DESACTIVADO (no unido): «ya_existe_desactivado» con su id; no crea otro ni lo reactiva',
+       x.j ->> 'accion' = 'ya_existe_desactivado'
+       and x.j ->> 'supplier_id' = (select j ->> 'supplier_id' from _x245 where k = 'MA1')
+       and (select count(*) from public.suppliers where cedula = '3109245014') = 1
+       and not (select is_active from public.suppliers where id = (select (j ->> 'supplier_id')::uuid from _x245 where k = 'MA1'))
+       and not exists (select 1 from public.suppliers where name = 'Zzp245 Hielo Otra Vez'),
+       x.j::text
+  from _x245 x where x.k = 'DESACT';
+
 -- ── 5. «No emite FE» ─────────────────────────────────────────────────────────────────────────────────────────
 insert into _x245 values ('NO_CA', pg_temp.alta('CA', 'null, ''no'', ''Zzp245 Pescador Sin FE'', p_sin_fe_motivo => ''Pescador artesanal ficticio'''));
 insert into _x245 values ('NO_CA2', pg_temp.alta('CA', 'null, ''no'', ''zzp245 pescador sin fe'', p_sin_fe_motivo => ''Otra vez'''));
@@ -371,7 +382,7 @@ select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', detalle) or
 do $$
 declare
   r record;
-  v_esp constant int := 27;
+  v_esp constant int := 28;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r245 where ok is not true order by n loop

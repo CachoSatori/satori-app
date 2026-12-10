@@ -19,6 +19,9 @@ solo trae `main` (sin tocar la 245).
   Relleno: `si` los que tienen cédula, `sin_definir` el resto; `razon_social_origen = 'fe'` donde ya hay razón social.
   Sin tocar nombre, cédula, estado ni `updated_at`; sin filas de bitácora.
 - `hacienda_contribuyentes` (caché por cédula; vacía; la escribe la Edge del PR 2 con service_role; leen owner y contador).
+- `proveedor_alta` con la cédula de un proveedor **desactivado y no unido** no crea otro ni lo reactiva: devuelve
+  `accion = 'ya_existe_desactivado'` con su id (decisión del dueño 10-dic; la pantalla dirá «Ya existe desactivado: lo
+  reactiva el dueño»). Un proveedor unido lleva al que quedó.
 - `proveedor_buscar(texto, limite)` y `proveedor_alta(…)` (owner, contador, manager, cajero; SECURITY DEFINER, rol
   adentro, `search_path` fijo, anon nada). Ninguna pantalla las llama todavía (PR 3).
 - D-3: `_suppliers_guarda_pago` (215) y `_suppliers_cedula` (231) dejan pasar también al **contador** (datos de pago,
@@ -26,7 +29,9 @@ solo trae `main` (sin tocar la 245).
 - `_suppliers_cedula` además: `emite_fe` sigue a la cédula (desvincular desde el Cruce la deja en `sin_definir`, no frena)
   y la identidad nueva solo la cambian owner y contador; cajero y manager ponen cédula solo al crear, por `proveedor_alta`.
 - Vista `proveedores_aviso_cuenta_pago`: cuenta IBAN puesta o cambiada por alguien que **no** es el dueño (lee la
-  bitácora inmutable; la RLS la deja a owner y contador).
+  bitácora inmutable; la RLS la deja a owner y contador). Solo IBAN (decisión del dueño 10-dic: no se amplía a correo,
+  WhatsApp ni método). **Un cambio de IBAN hecho con service_role** (o postgres, sin usuario en el JWT) queda en la
+  bitácora con rol `sistema` y **no avisa**: el aviso es para cambios de personas desde la app.
 - «No emite FE» confirmado → `proveedor_compras_config.emite_fe = false` en cada local activo (solo donde no había
   decisión). Hoy no hay ninguno: no cambia ninguna fila al aplicar.
 
@@ -67,12 +72,13 @@ con los datos de prod (CTE de `proveedor_buscar`, `explain analyze`, solo lectur
 ## 4. Pruebas
 
 - **Staging** (`hwiatgic…`, conector, ledger 237, una transacción que aborta siempre, datos ficticios): batería
-  `scripts/sql/245_pruebas.sql` completa con migración y vuelta atrás (`--armar --informe`) → **27/27**. P2 en la misma
+  `scripts/sql/245_pruebas.sql` completa con migración y vuelta atrás (`--armar --informe`) → **27/27** (cabeza `46a67e6`);
+  ronda 2: migración con el cambio de «ya_existe_desactivado» + caso 27 y relleno (00) en staging → verdes. P2 en la misma
   transacción, volumen llevado a 1 300 FE y 100 proveedores: buscar por nombre 11 ms · por cédula 5 ms · por alias 8 ms ·
   alta nueva 3 ms · alta existente 1 ms. Después: staging intacto (ledger 237, sin `proveedor_alta`).
 - **Local** (Postgres 16 armado con `local_armar_base.sh` HASTA=244 + preludios 215 y 231):
-  `python3 scripts/sql/245_pruebas.py --local "<local>" --semilla-local` → 27/27; `--mutar todas` → las 12 mutaciones
-  muerden (sin identidad, duplica por cédula, cajero con pago, contador sin pago, sin aviso, receptor en la búsqueda,
+  `python3 scripts/sql/245_pruebas.py --local "<local>" --semilla-local` → 28/28; `--mutar todas` → las 13 mutaciones
+  muerden (desactivado duplica, sin identidad, duplica por cédula, cajero con pago, contador sin pago, sin aviso, receptor en la búsqueda,
   la foto manda, cédula después, receptor en el alta, emite_fe del cajero, «no» del cajero confirmado, relleno con
   updated_at).
 - **Contrato estático** `src/shared/api/proveedores.contrato245.test.ts` (Gate): vuelta atrás letra por letra contra 215

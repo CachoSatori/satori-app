@@ -62,6 +62,9 @@ MUTACIONES: dict[str, tuple] = {
     'sin_fe_confirmado': ([("          case when v_emite = 'no' and v_ger then auth.uid() end,\n          case when v_emite = 'no' and v_ger then now() end)",
                             "          case when v_emite = 'no' then auth.uid() end,\n          case when v_emite = 'no' then now() end)", 1)], {'13'}),
     # el relleno marca «si» a todos
+    # un proveedor desactivado (no unido) con esa cédula: se crea otro en vez de devolverlo
+    'desactivado_duplica': ([("        if found then\n          return jsonb_build_object('accion', 'ya_existe_desactivado'",
+                              "        if false then\n          return jsonb_build_object('accion', 'ya_existe_desactivado'", 1)], {'27'}),
     # el relleno toca updated_at (sin apagar el trigger de la 001): los proveedores de antes cambian
     'relleno_updated_at': ([("alter table public.suppliers disable trigger trg_suppliers_updated_at;\nupdate public.suppliers s set emite_fe",
                              "update public.suppliers s set emite_fe", 1)], {'00'}),

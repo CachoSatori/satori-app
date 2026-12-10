@@ -19,7 +19,8 @@
 --      por cédula, nombre, alias o razón social, con el conteo de facturas (nunca montos). Owner, contador, manager,
 --      cajero. NUNCA devuelve la cédula de un receptor (`fe_receptores`: nuestra sociedad).
 --   4. `proveedor_alta(...)`: el único camino de alta nuevo. Exige identidad (cédula con `si`, o `no` con motivo). Con una
---      cédula que ya tiene un proveedor activo DEVUELVE ese (no crea otro; un proveedor unido lleva al que quedó). Con
+--      cédula que ya tiene un proveedor activo DEVUELVE ese (no crea otro; un proveedor unido lleva al que quedó); si el
+--      que la tiene está DESACTIVADO (no unido), no crea otro ni lo reactiva: «ya_existe_desactivado» (reactiva el dueño). Con
 --      `p_documento_id` (la foto), si la foto tiene una FE enlazada (`documents.clave_fe`) y su emisor no es la cédula
 --      que llegó, MANDA LA FE. La cédula de un receptor se rechaza. Cajero y manager ponen la cédula SOLO al crear; los
 --      datos de pago (IBAN, correo, WhatsApp, aviso) solo owner y contador. `no` de cajero o manager queda por confirmar.
@@ -550,6 +551,17 @@ begin
         select * into v_sup from public.suppliers s where s.id = v_sup.fusionado_en;
       end loop;
       if found and not v_sup.is_active then v_sup := null; end if;
+      -- decisión del dueño (10-dic): un proveedor DESACTIVADO (no unido) con esa cédula no se duplica ni se reactiva acá;
+      -- se devuelve para que la pantalla diga «Ya existe desactivado: lo reactiva el dueño».
+      if v_sup.id is null then
+        select * into v_sup from public.suppliers s
+         where s.cedula = v_ced and not s.is_active and s.fusionado_en is null
+         order by s.updated_at desc, s.id limit 1;
+        if found then
+          return jsonb_build_object('accion', 'ya_existe_desactivado', 'supplier_id', v_sup.id, 'nombre', v_sup.name,
+                                    'cedula', v_sup.cedula, 'emite_fe', v_sup.emite_fe, 'cedula_corregida_por_fe', v_corr);
+        end if;
+      end if;
     end if;
   else
     v_nombre := coalesce(v_nombre, '');

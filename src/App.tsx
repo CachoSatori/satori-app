@@ -7,6 +7,7 @@ import { ManagerOverrideProvider } from './shared/ManagerOverride'
 import { DeletionNoteProvider } from './modules/cash/deletionNote'
 import ErrorBoundary from './shared/ErrorBoundary'
 import OfflineBanner from './shared/offline/OfflineBanner'
+import AvisoVersionNueva from './shared/pwa/AvisoVersionNueva'
 import type { UserRole } from './shared/types/database'
 import LoginPage from './pages/auth/LoginPage'
 import CambiarPasswordInicial from './pages/auth/CambiarPasswordInicial'
@@ -242,6 +243,7 @@ export default function App() {
             </ErrorBoundary>
             <FloatingHomeBtn />
             <OfflineBannerSobreMenu />
+            <AvisoVersionNueva />
           </BrowserRouter>
         </DeletionNoteProvider>
       </ManagerOverrideProvider>

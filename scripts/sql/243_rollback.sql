@@ -236,6 +236,10 @@ begin
       raise exception '243 rollback: la política % de % no volvió a la de antes', r.fn, r.t;
     end if;
   end loop;
+  if not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = 'club_miembros_contacto'
+                   and p.policyname = 'club_contacto_gerencia' and md5(p.with_check) = '2d1e117b0c8e07a574427f9ba4556379') then
+    raise exception '243 rollback: el with_check de club_contacto_gerencia no volvió al de antes';
+  end if;
   if exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename like 'club%'
                and (coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '')) ~ 'club_mis_locales') then
     raise exception '243 rollback: quedó una política con club_mis_locales';

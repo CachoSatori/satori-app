@@ -206,8 +206,9 @@ select '16 club_caja_miembros: OW en B ok; CAB en B ok',
   from (select pg_temp.como(pg_temp.u('OW'), 'select count(*) from public.club_caja_miembros(''p243b'')') ow,
                pg_temp.como(pg_temp.u('CAB'), 'select count(*) from public.club_caja_miembros(''p243b'')') cab) x;
 insert into _r243 (caso, ok, detalle)
-select '17 club_pedidos_abiertos (envoltorio 170, club_exigir_local): CA en B 42501 «Sin permiso en ese local»; en A pasa el control (sin 42501)',
-       (x.b->>'error') = '42501:Sin permiso en ese local' and coalesce(x.a->>'error', '') not like '42501:%', x::text
+select '17 club_pedidos_abiertos (envoltorio 170, club_exigir_local): CA en B 42501 «Sin permiso en ese local»; en A pasa el control (resultado o «Puente sin datos», el error del núcleo)',
+       (x.b->>'error') = '42501:Sin permiso en ese local'
+       and (jsonb_typeof(x.a) = 'number' or (x.a->>'error') = 'P0001:Puente sin datos: elegí la factura'), x::text
   from (select pg_temp.como(pg_temp.u('CA'), 'select count(*) from public.club_pedidos_abiertos(''p243b'')') b,
                pg_temp.como(pg_temp.u('CA'), 'select count(*) from public.club_pedidos_abiertos(''p243a'')') a) x;
 insert into _r243 (caso, ok, detalle)
@@ -225,7 +226,9 @@ select '19 club_buscar (lista 176, club_ve_ficha): CA encuentra las de A (las mi
                (pg_temp.como(pg_temp.u('C0'), 'select count(*) from public.club_buscar(''Ficticio 243'') b where b.id in (select id from _m243)'))::int c0) x;
 insert into _r243 (caso, ok, detalle)
 select '20 manager (sin cambios): MA en B sigue cortado; MA en A pasa el control; M0 en A cortado',
-       (x.mab->>'error') like '42501:%' and coalesce(x.maa->>'error', '') not like '42501:%' and (x.m0->>'error') like '42501:%', x::text
+       (x.mab->>'error') = '42501:Sin permiso en ese local'
+       and (jsonb_typeof(x.maa) = 'number' or (x.maa->>'error') = 'P0001:Puente sin datos: elegí la factura')
+       and (x.m0->>'error') = '42501:Sin permiso en ese local', x::text
   from (select pg_temp.como(pg_temp.u('MA'), 'select count(*) from public.club_pedidos_abiertos(''p243b'')') mab,
                pg_temp.como(pg_temp.u('MA'), 'select count(*) from public.club_pedidos_abiertos(''p243a'')') maa,
                pg_temp.como(pg_temp.u('M0'), 'select count(*) from public.club_pedidos_abiertos(''p243a'')') m0) x;

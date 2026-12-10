@@ -420,6 +420,14 @@ begin
   return jsonb_build_object('n', coalesce(jsonb_array_length(r->'productos'), jsonb_array_length(r->'lugares'->0->'productos'), -1),
                             'err', r->>'error', 'ms', round(extract(epoch from clock_timestamp() - t0) * 1000));
 end $f$;
+-- estadísticas al día (en prod las mantiene el autovacuum; sin esto, justo después de la siembra masiva, el plan es el peor
+-- caso: medido 10-dic en staging, stock de cocina 1 005 ms sin ANALYZE y 29 ms con)
+analyze public.inv_movimientos;
+analyze public.inv_productos;
+analyze public.inv_conteo_envios;
+analyze public.inv_conteo_lineas;
+analyze public.inv_producto_lugar;
+analyze public.inv_lugares;
 select pg_temp.hoy(null);
 select pg_temp.r('30 P2 (santa-teresa, ledger con volumen): stock de barra y cocina y catálogo, cada uno < 2000 ms y sin error',
   not exists (select 1 from public.locations where id = 'santa-teresa')

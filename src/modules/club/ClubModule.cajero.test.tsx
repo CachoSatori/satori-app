@@ -5,15 +5,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { LOCAL_CAJA } from '../cash/fechaPendiente'
 
-const s = vi.hoisted(() => ({ role: 'cajero', props: [] as unknown[] }))
+const s = vi.hoisted(() => ({ role: 'cajero', props: [] as unknown[], falla: false, locales: [{ id: 'local-a', nombre: 'Local A', activo: true }] as { id: string; nombre: string; activo: boolean }[] }))
+const LOCAL_CAJA = 'local-a'
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: s.role, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('../../shared/api/club', async orig => ({
   ...(await orig<typeof import('../../shared/api/club')>()),
   getLocalesClub: async () => [{ id: 'local-a', nombre: 'Local A', activo: true }],
-  getLocalesClubParaRol: async () => [{ id: 'local-a', nombre: 'Local A', activo: true }],
+  getLocalesClubParaRol: async () => { if (s.falla) throw new Error('sin red'); return s.locales },
   getClubUrl: async () => null,
 }))
 vi.mock('./Escanear', () => ({ default: () => <p>pantalla escanear</p> }))
@@ -28,7 +28,7 @@ import ClubModule from './ClubModule'
 const montar = (url = '/club') => render(<MemoryRouter initialEntries={[url]}><ClubModule /></MemoryRouter>)
 const pestana = (t: string) => screen.queryByText(t, { selector: '.vt-nav-tab' })
 
-beforeEach(() => { cleanup(); s.role = 'cajero'; s.props = []; localStorage.clear() })
+beforeEach(() => { cleanup(); s.role = 'cajero'; s.props = []; s.locales = [{ id: 'local-a', nombre: 'Local A', activo: true }]; s.falla = false; localStorage.clear() })
 
 describe('Club · Miembros del cajero (modo caja)', () => {
   it('cajero: ve «Escanear» y «Miembros» (y nada más); Miembros abre el modo caja con el local de la caja', async () => {
@@ -68,4 +68,41 @@ describe('Club · Miembros del cajero (modo caja)', () => {
       expect(s.props).toEqual([])
     })
   }
+
+  // 243: Club por local
+  it('243 cajero con UN local: sin selector; su Miembros usa ese local', async () => {
+    montar('/club?vista=miembros')
+    expect(await screen.findByText('miembros modo caja local-a')).toBeTruthy()
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+  it('243 cajero con DOS locales: aparece el selector y su Miembros sigue al local elegido', async () => {
+    s.locales = [{ id: 'local-a', nombre: 'Local A', activo: true }, { id: 'local-b', nombre: 'Local B', activo: true }]
+    montar('/club?vista=miembros')
+    const sel = await screen.findByRole('combobox') as HTMLSelectElement
+    expect([...sel.options].map(o => o.value)).toEqual(['local-a', 'local-b'])
+    fireEvent.change(sel, { target: { value: 'local-b' } })
+    expect(await screen.findByText('miembros modo caja local-b')).toBeTruthy()
+    expect(s.props.at(-1)).toEqual({ caja: { local: 'local-b' } })
+  })
+  it('243 cajero SIN local asignado: aviso, sin pestañas ni pantallas', async () => {
+    s.locales = []
+    montar('/club?vista=miembros')
+    expect(await screen.findByText(/no tiene un local asignado/)).toBeTruthy()
+    expect(pestana('Escanear')).toBeNull()
+    expect(pestana('Miembros')).toBeNull()
+    expect(screen.queryByText('pantalla escanear')).toBeNull()
+    expect(s.props).toEqual([])
+  })
+  it('243 owner sin locales en la lista: el aviso de siempre (no el de «sin local asignado»)', async () => {
+    s.role = 'owner'; s.locales = []
+    montar()
+    expect(await screen.findByText(/no está activo en ningún local/)).toBeTruthy()
+    expect(screen.queryByText(/no tiene un local asignado/)).toBeNull()
+  })
+  it('243 si la lista de locales no se pudo leer, NO dice «sin local asignado»', async () => {
+    s.falla = true
+    montar()
+    expect(await screen.findByText(/no está activo en ningún local/)).toBeTruthy()
+    expect(screen.queryByText(/no tiene un local asignado/)).toBeNull()
+  })
 })

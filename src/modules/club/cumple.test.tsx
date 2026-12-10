@@ -221,12 +221,12 @@ describe('Inicio: deshacer «enviado» (mig 186, solo owner)', () => {
     await screen.findByText(/Escribí una nota/)
   })
   it('el manager no ve «Ya saludados» ni llama a club_cumple_enviados', async () => {
-    // el manager pasa por asegurarLocalParaRol: lista de locales (club_config) + mis_locales
+    // el manager pasa por asegurarLocalParaRol: lista de locales (club_config) + club_mis_locales (243)
     const datosLocales = { data: [{ location_id: 'local-prueba', nombre: 'Local Prueba', club_activo: true }], error: null }
     H.from.mockReturnValue({ select: () => ({ order: () => Promise.resolve(datosLocales) }) })
     const base = H.rpc.getMockImplementation()!
     H.rpc.mockImplementation(async (fn: string, args: Record<string, unknown>) =>
-      fn === 'mis_locales' ? { data: ['local-prueba'], error: null } : base(fn, args))
+      fn === 'club_mis_locales' ? { data: ['local-prueba'], error: null } : base(fn, args))
     render(<CumplesInicio rol="manager" />)
     await screen.findByText('Beto Prueba')
     expect(screen.queryByText(/Ya saludados/)).toBeNull()

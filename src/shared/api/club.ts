@@ -466,24 +466,26 @@ export const getLocalesClub = async (): Promise<LocalClub[]> =>
     .map(r => ({ id: r.location_id, nombre: r.nombre ?? r.location_id, activo: r.club_activo === true }))
     // D16: encendidos primero, Santa Teresa primero, después alfabético (regla única en ordenLocales).
     .sort(compararLocales)
-/** 170: el manager solo ve y opera sus locales (`mis_locales()`, 091); el resto de los roles, igual que antes. */
+/** 243: owner y contador ven todos los locales; cualquier otro rol, solo los suyos (`club_mis_locales()`; sin local
+ *  asignado, ninguno: D-G28-3). Es comodidad de pantalla: la base filtra igual (RLS y funciones del Club). */
+export const veTodosLosLocales = (rol: string | null | undefined): boolean => rol === 'owner' || rol === 'contador'
 export function localesParaRol(locales: LocalClub[], rol: string | null | undefined, mios: string[] | null): LocalClub[] {
-  if (rol !== 'manager') return locales
+  if (veTodosLosLocales(rol)) return locales
   const set = new Set(mios ?? [])
   return locales.filter(l => set.has(l.id))
 }
-/** Los ids de los locales del usuario (`mis_locales()`, 091). */
-export const getMisLocales = () => llamar<string[] | null>('mis_locales', {})
-/** Los locales del Club que la pantalla le ofrece al usuario: para el manager, solo los suyos. */
+/** Los ids de los locales del usuario en el Club (`club_mis_locales()`, 243: sin asignación, ninguno). */
+export const getMisLocales = () => llamar<string[] | null>('club_mis_locales', {})
+/** Los locales del Club que la pantalla le ofrece al usuario: owner y contador, todos; el resto, solo los suyos. */
 export async function getLocalesClubParaRol(rol: string | null | undefined): Promise<LocalClub[]> {
   const locales = await getLocalesClub()
-  if (rol !== 'manager') return locales
-  return localesParaRol(locales, rol, await llamar<string[] | null>('mis_locales', {}))
+  if (veTodosLosLocales(rol)) return locales
+  return localesParaRol(locales, rol, await getMisLocales())
 }
-/** 170: si el local recordado en el navegador no es uno de los que el usuario puede usar (p. ej. una tablet compartida
- *  donde el owner dejó otro), elige uno suyo (el primero encendido) antes de leer. Para los demás roles no cambia nada. */
+/** 170/243: si el local recordado en el navegador no es uno de los que el usuario puede usar (p. ej. una tablet compartida
+ *  donde el owner dejó otro), elige uno suyo (el primero encendido) antes de leer. Owner y contador: no cambia nada. */
 export async function asegurarLocalParaRol(rol: string | null | undefined): Promise<void> {
-  if (rol !== 'manager') return
+  if (veTodosLosLocales(rol)) return
   const l = await getLocalesClubParaRol(rol)
   if (localClub && l.some(x => x.id === localClub)) return
   elegirLocal(localPorDefecto(l))

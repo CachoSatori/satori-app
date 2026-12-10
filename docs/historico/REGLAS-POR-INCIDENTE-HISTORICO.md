@@ -70,3 +70,5 @@ dice cuál. Una fila no se borra: si ya no aplica, se tacha y se dice por qué.
 ---
 
 ## Relato de las filas nuevas (R47 en adelante)
+
+- **R47 (9-dic, después del merge #497):** horas después del deploy, la app instalada en la PC (PWA) seguía mostrando la versión anterior. Se tocaron dos botones que el #497 había cambiado («Cambiar a cuenta» y «El factor está bien») y quedaron dos productos como cuenta y un factor mal; se arreglaron en prod con firma del dueño (carga 4). Regla: antes de pedir una validación o un toque después de un deploy, pedir «cerrá y abrí la app» y confirmar la versión. Pendiente en la cola: aviso «hay versión nueva, recargá» del service worker, que la volvería guarda.

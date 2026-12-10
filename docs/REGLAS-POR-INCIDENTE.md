@@ -58,3 +58,4 @@ columna «Guarda» la nombra. Una fila no se borra: si ya no aplica, se tacha y 
 | R44 | PR firmado que choca al traer `main` | Re-firmar el SHA nuevo ANTES del merge |
 | R45 | P2 en staging sobre un dato que staging no tiene | Medir en prod en solo lectura y decirlo |
 | R46 | Cuenta de plata que depende de un vínculo hecho por personas | Saldo por grupo con los hechos; el vínculo solo se muestra; lo no medible va «a revisar» |
+| R47 | Pedir una validación o un toque en la app instalada después de un deploy | Antes, «cerrá y abrí la app» y confirmar que se ve la versión nueva; la PWA vieja en caché puede mostrar botones que ya no existen |

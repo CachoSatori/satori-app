@@ -18,6 +18,9 @@
  *  · AUD-262: «1.250» escrito a mano (Cantidad, Costo, Factor, TC, Costo a mano) no se guarda sin elegir miles o decimal
  *    (`dudaDeMiles`, R40); topes de costo y cantidad en `errorDeNumeros`.
  *  · Contenido por unidad, pieza 2: la línea de foto elegida a un artículo pasa por la guarda única (punto «foto»).
+ *  · Mig 242: «Factor solo para esta compra» en «Compras a confirmar» (un bulto distinto al habitual: esa compra cuenta con
+ *    otro factor y la regla sigue igual) y «Es producto, está bien» en «Servicios asociados a un producto» (sale de la lista,
+ *    sin pasar a cuenta). Las dos dejan rastro en la base (quién, cuándo).
  *  · Pieza 4 (mig 222): franja «Completar contenido · faltan N» (owner, contador; manager su local) que abre la lista en el
  *    mismo lugar (InvCompletarContenido, sin pestaña nueva). El catálogo que usan las guardas lleva la base y el contenido
  *    de `inv_costos` (`conContenido`): la guarda compara contra el contenido real, no contra el nombre.
@@ -25,8 +28,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, getAvisosPrecio, getCola,
-  getContenidoPendientes, getCostos, resolverLinea, sincronizarCompras,
+  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, factorSoloCompra, getAvisosPrecio, getCola,
+  getContenidoPendientes, getCostos, resolverLinea, servicioProductoRevisado, sincronizarCompras,
 } from '../../shared/api/invCompras'
 import { aplicarCambio, puedeCompletar, puedeCorregir, type CambioContenido, type Pendientes } from '../../shared/fe/completarContenido'
 import InvCompletarContenido from './InvCompletarContenido'
@@ -257,7 +260,8 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         <>
           <div className="vt-sl">Servicios asociados a un producto ({cola.servicios_producto.length})</div>
           <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0 0 0.4rem' }}>
-            Hacienda clasifica estas líneas como servicio pero están asociadas a un producto del inventario. Si es un gasto, pasala a una cuenta.
+            Hacienda clasifica estas líneas como servicio pero están asociadas a un producto del inventario. Si es un gasto, pasala a una
+            cuenta; si de verdad es producto (por ejemplo, una cerveza), tocá «Es producto, está bien» y sale de esta lista.
           </p>
           {cola.servicios_producto.map(x => (
             <ServicioAProductoCard key={JSON.stringify([x.location_id, x.proveedor, x.regla])} x={x} local={local(x.location_id)}
@@ -345,6 +349,12 @@ function ServicioAProductoCard({ x, local, cuentas, ocupado, correr }: { x: Serv
           void correr(`sp${x.producto_id}${x.regla.codigo ?? ''}`, () => resolverLinea({ local: x.location_id, ...x.regla }, 'cuenta', null, null, cuenta),
                       'Listo: pasó a cuenta.')
         }}>Cambiar a cuenta</button>
+        {x.regla_id && (
+          <button className="tips-btn-ghost" disabled={ocupado} onClick={() => {
+            if (!window.confirm(`¿«${x.producto ?? 'Este producto'}» es de verdad un producto del inventario, aunque Hacienda lo marque como servicio?\n\nSale de esta lista y sigue asociado como está. Queda registrado quién y cuándo.`)) return
+            void correr(`spr${x.regla_id}`, () => servicioProductoRevisado(x.regla_id as string), 'Listo: quedó como producto; salió de la lista.')
+          }}>Es producto, está bien</button>
+        )}
       </div>
     </div>
   )
@@ -354,6 +364,8 @@ function ServicioAProductoCard({ x, local, cuentas, ocupado, correr }: { x: Serv
 function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; local: string; decide: boolean; ocupado: boolean; correr: Correr }) {
   const [factor, setFactor] = useState('')
   const [duda, setDuda] = useState<DudaMiles | null>(null)
+  // 242: qué toque quedó esperando la respuesta de «¿miles o decimal?»: cambiar la regla o solo esta compra
+  const [pendiente, setPendiente] = useState<'regla' | 'compra'>('regla')
   if (m.estado === 'sin_documento') {
     return (
       <div data-a-confirmar={m.id} data-estado="sin_documento" className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
@@ -379,11 +391,23 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
   const corregir = (v: string) => {
     const r = m.regla
     const d = dudaDeMiles(v)
-    if (d) { setDuda(d); return }
+    if (d) { setDuda(d); setPendiente('regla'); return }
     setDuda(null)
     if (!r || !v || errDe(v)) return
     void correr(m.id, () => resolverLinea({ local: m.location_id, ...r }, 'producto', m.producto_id, numeroDe(v), null),
       'Listo: factor corregido; el movimiento viejo quedó reemplazado.')
+  }
+  // 242: solo ESTA compra (un bulto distinto al habitual); la regla sigue con su factor para las demás
+  const soloEsta = m.origen === 'fe' && !!m.regla
+  const corregirCompra = (v: string) => {
+    const d = dudaDeMiles(v)
+    if (d) { setDuda(d); setPendiente('compra'); return }
+    setDuda(null)
+    const n = v && !errDe(v) ? numeroDe(v) : null
+    if (n === null) return
+    if (!window.confirm(`¿Confirmar ESTA compra con 1 «${m.regla?.unidad ?? m.unidad_original ?? ''}» = ${v} ${nUnidad(m.unidad)}?\n\n`
+      + `La regla sigue en ${m.factor ?? '—'} para las demás compras. Queda registrado quién y cuándo.`)) return
+    void correr(m.id, () => factorSoloCompra(m.id, n), 'Listo: esta compra cuenta con su factor; la regla no cambió.')
   }
   return (
     <div data-a-confirmar={m.id} className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
@@ -400,10 +424,19 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
               <input aria-label={`Factor correcto de ${m.producto ?? ''}`} type="text" inputMode="decimal" size={5} value={factor}
                 onChange={e => { setFactor(e.target.value); setDuda(null) }} /> {nUnidad(m.unidad)}</label>
             <button className="tips-btn-ghost" disabled={ocupado || !factor || !!err || !!duda} onClick={() => corregir(factor)}>Corregir factor</button>
+            {soloEsta && (
+              <button className="tips-btn-ghost" disabled={ocupado || !factor || !!err || !!duda} onClick={() => corregirCompra(factor)}>Factor solo para esta compra</button>
+            )}
           </>
         )}
       </div>
-      {duda && <PreguntaMiles nombre="Factor correcto" d={duda} ocupado={ocupado} onElegir={t => { setFactor(t); corregir(t) }} />}
+      {soloEsta && (
+        <div style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginTop: '0.2rem' }}>
+          «Corregir factor» cambia la regla para todas las compras de esta línea; «Factor solo para esta compra» deja la regla como está.
+        </div>
+      )}
+      {duda && <PreguntaMiles nombre="Factor correcto" d={duda} ocupado={ocupado}
+        onElegir={t => { setFactor(t); if (pendiente === 'compra') corregirCompra(t); else corregir(t) }} />}
       {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>{err}</div>}
     </div>
   )

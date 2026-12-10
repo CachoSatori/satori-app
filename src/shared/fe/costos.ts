@@ -213,6 +213,8 @@ export interface ServicioAProducto {
   clase: string | null
   lineas: number
   regla: { proveedor: string; codigo: string | null; cabys: string | null; detalle: string | null; unidad: string }
+  /** 242: id de la regla, para «Es producto, está bien». Base vieja: null (sin el botón) */
+  regla_id?: string | null
 }
 /** 217: decisión vigente de gasto por proveedor; reglas_producto = lo que D5 tocaría; pase_id = pase de lo anterior vigente. */
 export interface GastoEmisor {
@@ -307,6 +309,7 @@ export function parsearCola(d: unknown): Cola {
         producto_id: txt(m.producto_id) ?? '', producto: txt(m.producto), clase: txt(m.clase), lineas: num(m.lineas) ?? 0,
         regla: { proveedor: txt(m.proveedor) ?? '', codigo: txt(m.regla_codigo), cabys: txt(m.regla_cabys), detalle: txt(m.regla_detalle),
                  unidad: txt(m.regla_unidad) ?? '' },
+        regla_id: txt(m.regla_id),   // 242
       }
     }).filter(x => x.proveedor && x.regla.unidad),
     // 217 (§3.4): base vieja (sin la lista) → []

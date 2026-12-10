@@ -919,6 +919,12 @@
       "bloque": "operacion2",
       "rama": "claude/proveedores-pr1-identidad",
       "destino": "Proveedores PR 1 (SPEC-modulo-proveedores §6.2 a–c; decisiones del dueño 10-dic D-1 y D-3): identidad del proveedor, sin pantallas. suppliers + emite_fe (si · no · sin_definir; relleno si con cédula, sin_definir sin cédula), sin_fe_* (no emite FE: motivo, quién, confirmación), razon_social_origen, fusionado_en; caché hacienda_contribuyentes (solo la tabla: escribe service_role, leen owner y contador); proveedor_buscar(texto) (proveedores, emisores de FE y caché; nunca la cédula del receptor) y proveedor_alta(...) (único camino de alta nuevo: exige identidad, devuelve el existente por cédula, la FE de la foto manda, cajero y manager ponen cédula solo al crear, datos de pago solo owner y contador). D-3: _suppliers_guarda_pago (215) y _suppliers_cedula (231) suman al contador (guarda md5) y suppliers_op_update también; vista proveedores_aviso_cuenta_pago (cuenta IBAN puesta o cambiada por alguien que no es el dueño). «No emite FE» confirmado deriva proveedor_compras_config.emite_fe = false. No escribe cash_movements (I5). 244 reservada por el PR #502 (conteo): por eso 245. PR en borrador SIN FIRMA."
+    },
+    "246": {
+      "nombre": "recetario_esquema",
+      "bloque": "operacion2",
+      "rama": "claude/recetas-r2-esquema",
+      "destino": "Recetas R2 (SPEC-recetas-inventario-2026-12-10 fila R2; SPEC-recetario-interactivo §2–§3, D1–D11): seis tablas nuevas inv_recetas (tipo plato · preparacion · reventa), inv_receta_categorias, inv_receta_versiones, inv_receta_lineas (insumo O sub-receta, sin merma), inv_receta_insumos (glosario común, D-XML-1) e inv_receta_local, SIN columnas de plata; versión publicada inmutable (disparador), huella (mismo contenido = una versión), vigente_desde; base (owner) y variante por local (owner o su manager); escritura solo por funciones SECURITY DEFINER; RLS por rol, área y local estricto (D-G28-3, ayudante propio, sin depender de la 244/245); bucket privado recetario-fotos. Unidades de R1 (oz de receta = 30 ml, D-G23-7). No escribe cash_movements (I5) ni toca recipes/recipe_ingredients/ingredients. Número asignado por el coordinador (10-dic). Ronda 2 (verificador, 10-dic): unidad de la línea compatible con la base del insumo (dash, pizca y a gusto pasan); insumo usado por una ficha publicada no cambia de unidad base; tabla inv_receta_insumo_cambios (solo inserta) registra cambios del glosario, alérgenos incluidos. PR en borrador SIN FIRMA."
     }
   },
   "omitidas": {

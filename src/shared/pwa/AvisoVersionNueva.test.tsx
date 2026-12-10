@@ -89,3 +89,32 @@ describe('iniciarAvisoVersion: cuándo revisa (R47)', () => {
     }
   })
 })
+
+describe('iniciarAvisoVersion: madrugada CR y toques (decisión del 10-dic)', () => {
+  it('a las 03:30 CR no se actualiza sola si alguien tocó hace poco; 16 min sin toques → sí', async () => {
+    const { iniciarAvisoVersion, QUIETO_MS } = await import('./versionNueva')
+    const w = { state: 'installed', postMessage: vi.fn(), addEventListener: () => {} }
+    const reg = { waiting: null as null | typeof w, installing: null, update: vi.fn(async () => undefined), addEventListener: () => {} }
+    vi.stubGlobal('navigator', { onLine: true, serviceWorker: { register: vi.fn(async () => reg), getRegistration: async () => reg, controller: {}, addEventListener: () => {} } })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ commit: 'igual00' }) })))
+    let t = Date.parse('2026-12-11T03:30:00-06:00')
+    const ahora = vi.spyOn(Date, 'now').mockImplementation(() => t)
+    try {
+      iniciarAvisoVersion('/', 'igual00')
+      await vi.waitFor(() => expect(reg.update).toHaveBeenCalledTimes(1))
+      window.dispatchEvent(new Event('pointerdown'))       // la persona está usando el equipo
+      reg.waiting = w
+      t += 60_000
+      window.dispatchEvent(new Event('online'))
+      await vi.waitFor(() => expect(reg.update).toHaveBeenCalledTimes(2))
+      await new Promise(r => setTimeout(r, 0))
+      expect(w.postMessage).not.toHaveBeenCalled()
+      t += QUIETO_MS + 60_000                               // 03:47 CR, nadie tocó
+      window.dispatchEvent(new Event('online'))
+      await vi.waitFor(() => expect(w.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' }))
+    } finally {
+      ahora.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+})

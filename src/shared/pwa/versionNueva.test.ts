@@ -1,8 +1,9 @@
 // R47: lógica del aviso «Hay una versión nueva de la app». Sin SW real: el navegador entra por DepsDetector.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
+import { fijarRelojCR, soltarRelojCR } from '../../test/relojCR.testutil'
 import { readFileSync } from 'node:fs'
 import {
-  crearDetectorVersion, ESPACIO_MIN_MS, ESPERA_ACTIVACION_MS, MAX_REINTENTOS, MSG_SKIP_WAITING,
+  crearDetectorVersion, esMadrugadaCR, QUIETO_MS, ESPACIO_MIN_MS, ESPERA_ACTIVACION_MS, MAX_REINTENTOS, MSG_SKIP_WAITING,
   type DepsDetector, type RegistroLike, type SwLike,
 } from './versionNueva'
 
@@ -36,6 +37,7 @@ function armar(over: Partial<DepsDetector> = {}) {
     recargar: vi.fn(),
     ahora: () => t.now,
     programar: (fn, ms) => { tareas.push({ fn, ms }) },
+    ultimoToque: () => -Infinity,
     ...over,
   }
   const det = crearDetectorVersion(deps)
@@ -165,6 +167,61 @@ describe('detector de versión nueva (R47)', () => {
     controllerChange()
     expect(deps.recargar).not.toHaveBeenCalled()
     expect(det.getSnapshot().hayNueva).toBe(false)
+  })
+})
+
+// Decisión del dueño (10-dic): de 03:00 a 05:00 hora CR, un equipo que nadie toca se actualiza solo.
+// 03:00 CR = 09:00 UTC. La máquina de la prueba corre en UTC: la franja tiene que salir de la hora CR, no de la del equipo.
+const CR = (hhmm: string) => Date.parse(`2026-12-11T${hhmm}:00-06:00`)
+describe.each([
+  { hora: '02:59', sola: false },
+  { hora: '03:00', sola: true },
+  { hora: '04:59', sola: true },
+  { hora: '05:00', sola: false },
+])('madrugada CR · $hora (máquina en UTC)', ({ hora, sola }) => {
+  const tzAntes = process.env.TZ
+  beforeAll(() => { process.env.TZ = 'UTC'; fijarRelojCR(new Date(CR(hora)).toISOString()) })
+  afterAll(() => { soltarRelojCR(); process.env.TZ = tzAntes })
+
+  it(`esMadrugadaCR → ${sola}`, () => {
+    expect(new Date().getUTCHours()).toBe(Number(hora.slice(0, 2)) + 6)   // el reloj de la máquina dice otra hora
+    expect(esMadrugadaCR(Date.now())).toBe(sola)
+  })
+
+  it(`versión esperando y nadie tocó → ${sola ? 'se activa y recarga sola' : 'solo el aviso'}`, async () => {
+    const { det, reg, deps, controllerChange } = armar({ ahora: () => Date.now() })
+    const w = sw(); reg.waiting = w
+    await det.revisar(true)
+    expect(det.getSnapshot().hayNueva).toBe(true)
+    expect(w.msgs).toEqual(sola ? [MSG_SKIP_WAITING] : [])
+    controllerChange()
+    expect(deps.recargar).toHaveBeenCalledTimes(sola ? 1 : 0)
+  })
+
+  it('alguien tocó el equipo hace menos de QUIETO_MS → nunca recarga sola', async () => {
+    const { det, reg, deps } = armar({ ahora: () => Date.now(), ultimoToque: () => Date.now() - QUIETO_MS + 1 })
+    const w = sw(); reg.waiting = w
+    await det.revisar(true)
+    expect(w.msgs).toEqual([])
+    expect(deps.recargar).not.toHaveBeenCalled()
+  })
+})
+
+describe('madrugada: la versión llega de día y el equipo queda abierto', () => {
+  it('la revisión periódica de las 03:10 CR la activa sin toque (y sin red)', async () => {
+    const t = { now: CR('22:00') }
+    let red = true
+    const { det, reg, deps, controllerChange } = armar({ ahora: () => t.now, enLinea: () => red })
+    const w = sw(); reg.waiting = w
+    await det.revisar(true)
+    expect(det.getSnapshot().hayNueva).toBe(true)
+    expect(w.msgs).toEqual([])
+    t.now = Date.parse('2026-12-12T03:10:00-06:00')   // la madrugada siguiente
+    red = false
+    await det.revisar()
+    await vi.waitFor(() => expect(w.msgs).toEqual([MSG_SKIP_WAITING]))
+    controllerChange()
+    expect(deps.recargar).toHaveBeenCalledTimes(1)
   })
 })
 

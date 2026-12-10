@@ -6,10 +6,15 @@
 // puesto lo que la persona tuviera a medio llenar.
 //
 // Ahora: el SW nuevo se instala y ESPERA (skipWaiting: false en vite.config.ts). Este detector lo ve (al abrir, al volver
-// a primer plano, al volver la red y cada INTERVALO_MS) y prende el aviso; la recarga ocurre SOLO cuando la persona toca
-// «Actualizar». Sin conexión no revisa ni muestra nada nuevo.
+// a primer plano, al volver la red y cada INTERVALO_MS) y prende el aviso; de día la recarga ocurre SOLO cuando la persona
+// toca «Actualizar». Sin conexión no revisa ni muestra nada nuevo.
+//
+// Excepción (decisión del dueño, 10-dic): los equipos que nadie toca (tablet, PC de caja abierta días) se actualizan SOLOS
+// de madrugada, de 03:00 a 05:00 hora de Costa Rica, si hay una versión esperando y nadie tocó el equipo en QUIETO_MS.
 //
 // Todo lo del navegador entra por `DepsDetector` para que la lógica se pruebe sin un SW real (versionNueva.test.ts).
+
+import { horaCR } from '../utils'
 
 export interface SwLike {
   state: string
@@ -35,6 +40,8 @@ export interface DepsDetector {
   recargar: () => void
   ahora: () => number
   programar: (fn: () => void, ms: number) => void
+  /** Momento (ms) del último toque o tecla de la persona en este equipo; -Infinity si nunca. */
+  ultimoToque: () => number
 }
 
 export interface EstadoVersion {
@@ -53,6 +60,18 @@ export const REINTENTO_MS = 60_000
 export const MAX_REINTENTOS = 15
 /** Si tras pedir la activación no llega el `controllerchange`, se recarga igual. */
 export const ESPERA_ACTIVACION_MS = 4_000
+
+/** Franja de actualización sola, hora de Costa Rica: [03:00, 05:00). */
+export const MADRUGADA_DESDE_H = 3
+export const MADRUGADA_HASTA_H = 5
+/** «Nadie lo toca»: sin toques ni teclas en este tiempo. */
+export const QUIETO_MS = 15 * 60_000
+
+/** ¿El instante `t` cae entre las 03:00 y las 05:00 de Costa Rica? Independiente de la zona horaria del equipo (R10). */
+export function esMadrugadaCR(t: number): boolean {
+  const h = Number(horaCR(t).slice(0, 2))
+  return h >= MADRUGADA_DESDE_H && h < MADRUGADA_HASTA_H
+}
 
 export const MSG_SKIP_WAITING = { type: 'SKIP_WAITING' } as const
 
@@ -78,6 +97,13 @@ export function crearDetectorVersion(d: DepsDetector): DetectorVersion {
     if (nuevo.hayNueva === estado.hayNueva && nuevo.actualizando === estado.actualizando) return
     estado = nuevo
     oyentes.forEach(f => f())
+    if (estado.hayNueva) quizasMadrugada()
+  }
+  // De madrugada y sin nadie usando el equipo, se actualiza sin esperar el toque.
+  const quizasMadrugada = () => {
+    if (!estado.hayNueva || estado.actualizando) return
+    const t = d.ahora()
+    if (esMadrugadaCR(t) && t - d.ultimoToque() >= QUIETO_MS) void actualizar()
   }
   const recargarUnaVez = () => {
     if (recargado) return
@@ -127,7 +153,8 @@ export function crearDetectorVersion(d: DepsDetector): DetectorVersion {
   }
 
   const revisar = async (forzar = false) => {
-    if (!d.enLinea()) return
+    quizasMadrugada()   // el SW que espera ya está instalado: activarlo no necesita red
+    if (estado.actualizando || !d.enLinea()) return
     const t = d.ahora()
     if (!forzar && t - ultima < ESPACIO_MIN_MS) return
     ultima = t
@@ -137,7 +164,7 @@ export function crearDetectorVersion(d: DepsDetector): DetectorVersion {
     if (commit && commit !== d.commitActual) { reintentos = 0; reintentar() }
   }
 
-  const actualizar = async () => {
+  async function actualizar() {
     if (estado.actualizando) return
     set({ actualizando: true })
     pedido = true
@@ -168,6 +195,10 @@ export function _ponerDetector(d: DetectorVersion | null) { actual = d }
 export function iniciarAvisoVersion(base: string, commitActual: string): void {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
   const sw = navigator.serviceWorker
+  let ultimoToque = -Infinity
+  const toque = () => { ultimoToque = Date.now() }
+  window.addEventListener('pointerdown', toque, { capture: true, passive: true })
+  window.addEventListener('keydown', toque, { capture: true, passive: true })
   // updateViaCache:'none': el navegador revalida sw.js sin su caché HTTP en cada chequeo (Pages da max-age=600;
   // _handoff/PROD-SW-RCA.md). El plugin no expone esa opción: por eso el registro es manual (injectRegister: null).
   sw.register(`${base}sw.js`, { updateViaCache: 'none', scope: base })
@@ -186,6 +217,7 @@ export function iniciarAvisoVersion(base: string, commitActual: string): void {
     recargar: () => window.location.reload(),
     ahora: () => Date.now(),
     programar: (fn, ms) => { window.setTimeout(fn, ms) },
+    ultimoToque: () => ultimoToque,
   })
   actual = det
 

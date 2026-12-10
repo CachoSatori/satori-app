@@ -37,7 +37,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',   // R47: el SW nuevo espera al «Actualizar» del aviso (ver workbox.skipWaiting)
       includeAssets: ['favicon-32.png', 'favicon-64.png', 'apple-touch-icon.png'],
       manifest: {
         name:             'Satori App',
@@ -74,7 +74,6 @@ export default defineConfig({
           params: { files: [{ name: 'image', accept: ['image/*'] }] },
         },
       },
-      // Force immediate SW activation — skip waiting when new version is detected
       // injectRegister:null → NO inyectamos el registerSW.js del plugin (registra sin
       // `updateViaCache`). Registramos a mano en main.tsx con updateViaCache:'none' para
       // que en GitHub Pages (max-age=600, sin _headers posibles) el SW nuevo se detecte
@@ -93,9 +92,12 @@ export default defineConfig({
         navigateFallback: `${BASE}index.html`,
         navigateFallbackAllowlist: [new RegExp('^' + BASE)],
         navigateFallbackDenylist: [/\/inbox\/share$/],   // el POST de compartir lo maneja sw-share.js
-        // Claim clients immediately so new SW takes over all tabs right away
+        // R47 (9-dic): el SW nuevo se instala y ESPERA. La app muestra «Hay una versión nueva de la app» y lo activa
+        // (mensaje SKIP_WAITING, que workbox atiende cuando skipWaiting es false) solo cuando la persona toca
+        // «Actualizar». Antes (skipWaiting: true) se activaba y recargaba solo, a veces horas tarde y con un formulario
+        // a medio llenar. clientsClaim sigue: la primera instalación toma control sin recargar.
         clientsClaim: true,
-        skipWaiting: true,
+        skipWaiting: false,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com/,

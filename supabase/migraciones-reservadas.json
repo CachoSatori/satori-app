@@ -902,6 +902,12 @@
       "bloque": "operacion2",
       "rama": "claude/club-por-local",
       "destino": "Cola (3) «Club por local antes de Nosara» (hallazgo 7-dic). Función nueva club_mis_locales() (owner/contador: todos; otro rol: solo profile_locations, sin el santa-teresa por defecto de la 091: D-G28-3). club_puede_ver_local, club_exigir_local, club_exigir_local_de y club_ve_ficha (170/172/176) pasan de «solo el manager» a todo rol que no sea owner ni contador. Seis funciones (club_caja_miembros, club_caja_solicitudes_socio, club_alertas_inicio, club_tablero_mes, club_embudo_anfitrion, club_locales_de_reporte) cambian puede_ver_local/mis_locales por los del Club, mismo cuerpo (guarda md5). 17 políticas del Club (176): owner/contador todo, el resto solo club_mis_locales(). No toca mis_locales/puede_ver_local de la 091, ni tablas, ni datos. No escribe cash_movements (I5). PR en borrador SIN FIRMA: el cajero activo de prod hoy no tiene local asignado."
+    },
+    "245": {
+      "nombre": "proveedor_identidad",
+      "bloque": "operacion2",
+      "rama": "claude/proveedores-pr1-identidad",
+      "destino": "Proveedores PR 1 (SPEC-modulo-proveedores §6.2 a–c; decisiones del dueño 10-dic D-1 y D-3): identidad del proveedor, sin pantallas. suppliers + emite_fe (si · no · sin_definir; relleno si con cédula, sin_definir sin cédula), sin_fe_* (no emite FE: motivo, quién, confirmación), razon_social_origen, fusionado_en; caché hacienda_contribuyentes (solo la tabla: escribe service_role, leen owner y contador); proveedor_buscar(texto) (proveedores, emisores de FE y caché; nunca la cédula del receptor) y proveedor_alta(...) (único camino de alta nuevo: exige identidad, devuelve el existente por cédula, la FE de la foto manda, cajero y manager ponen cédula solo al crear, datos de pago solo owner y contador). D-3: _suppliers_guarda_pago (215) y _suppliers_cedula (231) suman al contador (guarda md5) y suppliers_op_update también; vista proveedores_aviso_cuenta_pago (cuenta IBAN puesta o cambiada por alguien que no es el dueño). «No emite FE» confirmado deriva proveedor_compras_config.emite_fe = false. No escribe cash_movements (I5). 244 reservada por el PR #502 (conteo): por eso 245. PR en borrador SIN FIRMA."
     }
   }
 }

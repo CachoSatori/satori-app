@@ -1,6 +1,8 @@
 # Base de profundidad — encontrar los problemas antes de construir
 
-Decisión del dueño (1-dic-2026): todo prompt de **spec** y todo prompt de **modificación** arranca con esta base. Idea: profundidad (causa raíz, dato crudo), altitud (una métrica de resultado por módulo) y juez externo (algo que no sea quien construye). Se pega en el prompt y se responde por escrito **antes** de diseñar o de cambiar código.
+**Este archivo largo es solo para specs** (decisión del dueño 10-dic). Todo PR de código usa la versión corta, el bloque B, que vive en `satori-estandar-pr` §8 (unas 5 líneas; en un PR menor alcanza una línea).
+
+Decisión del dueño (1-dic-2026): toda **spec** arranca con esta base. Idea: profundidad (causa raíz, dato crudo), altitud (una métrica de resultado por módulo) y juez externo (algo que no sea quien construye). Se responde por escrito **antes** de diseñar.
 
 ## A · Spec nueva (completo) — la spec lo responde ANTES de diseñar
 1. **Objetivo final** (no la tarea) y la **métrica** que dice si se logró.
@@ -10,13 +12,8 @@ Decisión del dueño (1-dic-2026): todo prompt de **spec** y todo prompt de **mo
 5. **Qué demuestra que está bien**, aparte de quien construye y del coordinador: prueba que falla, datos de prod, verificador independiente, validación física.
 6. **Causa raíz, otros caminos con el mismo problema** y qué más podría romperse.
 
-## B · Modificación (corto) — se responde en el primer commit o en el PR, antes de cambiar código
-1. **Causa raíz, no síntoma:** ¿qué otros caminos tienen el mismo problema?
-2. **Dato real:** con qué volumen o casos de prod se prueba (práctica P2).
-3. **Qué lo demuestra:** la prueba o mutación que tiene que fallar si se rompe.
-4. **Qué más toca:** pantallas, funciones, reglas y guías vecinas.
-
-En el PR va como sección «Base de profundidad» (`satori-estandar-pr` §8). Falta en un PR de plata o esquema: Importante (`satori-revision-pr`, fila C26).
+## B · Modificación (corto) — vive en `satori-estandar-pr` §8
+Causa raíz y otros caminos · dato real · qué lo demuestra · qué más toca. Va como sección «Base de profundidad» del cuerpo del PR (falta en plata o esquema: Importante, `satori-revision-pr` fila C26). Una sola copia, en la skill.
 
 ## Tres ejemplos del 1-dic (sin datos reales)
 - **El «1.000» de «Por factura» (#412):** apareció recién en la revisión. B1 lo adelantaba: al arreglar el síntoma, preguntar qué otros caminos muestran o calculan lo mismo.

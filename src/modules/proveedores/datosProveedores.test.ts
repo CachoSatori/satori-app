@@ -3,10 +3,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
 import {
-  cargarDatosModulo, DESTINO_PAGO, esDeMisLocales, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles,
-  recortarParaRol, type DatosModulo, type FuenteDatos,
+  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, totalPorPagar,
+  type DatosModulo, type FuenteDatos,
 } from './datosProveedores'
-import { COLUMNAS_PROVEEDOR_CAJERO } from '../../shared/api/proveedoresModulo'
 
 const sup = (id: string, o: Partial<Supplier> = {}): Supplier => ({
   id, name: `Proveedor ficticio ${id}`, category: 'Otros', contact: null, moneda: 'CRC', ciclo_pago: 'Semanal', metodo_pago: 'Transferencia',
@@ -27,103 +26,80 @@ const aplic = (id: string, mov: string): CreditApplication => ({ id, credit_id: 
 // Una base que devuelve TODO (como si la RLS no filtrara): el recorte del módulo tiene que alcanzar solo.
 function fuenteCompleta(misLocales: string[] | null = ['local-a']) {
   const f = {
-    proveedores: vi.fn(async (cols: readonly string[] | '*') => {
-      const filas = [sup('A1', { cedula: '3101000001', emite_fe: 'si' }), sup('B1'), sup('N1', { emite_fe: 'no', sin_fe_motivo: 'Feria' })]
-      if (cols === '*') return filas
-      return filas.map(s => Object.fromEntries(Object.entries(s).filter(([k]) => cols.includes(k))) as unknown as Supplier)
-    }),
-    pagos: vi.fn(async (soloAprobados: boolean) => {
-      const todos = [pago('p1', 'A1', 'local-a'), pago('p2', 'A1', 'local-a', 'pendiente'), pago('p3', 'B1', 'local-b'), pago('p4', 'N1', 'local-a')]
-      return soloAprobados ? todos.filter(m => m.status === 'aprobado') : todos
-    }),
+    proveedores: vi.fn(async () => [sup('A1', { cedula: '3101000001', emite_fe: 'si' }), sup('B1'), sup('N1', { emite_fe: 'no', sin_fe_motivo: 'Feria' })]),
+    pagos: vi.fn(async () => [pago('p1', 'A1', 'local-a'), pago('p2', 'A1', 'local-a', 'pendiente'), pago('p3', 'B1', 'local-b'),
+      pago('p5', 'B1', 'local-b', 'pendiente'), pago('p4', 'N1', 'local-a')]),
     creditos: vi.fn(async () => [credito]),
     aplicaciones: vi.fn(async () => [aplic('a1', 'p1'), aplic('a2', 'p2'), aplic('a3', 'p3')]),
-    config: vi.fn(async () => [{ supplier_id: 'B1', location_id: 'local-b' }, { supplier_id: 'N1', location_id: 'local-a' }]),
     misLocales: vi.fn(async () => misLocales),
-    columnasCajero: COLUMNAS_PROVEEDOR_CAJERO,
   } satisfies FuenteDatos
   return f
 }
+const TODOS = { texto: '', soloActivos: true, noEmiteFe: false, sinCedula: false }
 
-describe('cajero (D-7 a): no recibe saldos, facturas ni destino del pago', () => {
-  it('lo que se le pide a la base: proveedores sin cuenta ni correo, solo pagos aprobados, sin créditos ni configuración', async () => {
+describe('cajero: por pagar, comprobantes, saldo a favor (lee) y datos de pago en gris; sin facturas, cruce ni cuenta', () => {
+  it('permisos según la spec §3', () => {
+    expect(permisosProveedores('cajero')).toEqual({
+      entra: true, todosLosLocales: false, listaPorPagar: true, listaIdentidad: false, editar: true, editarIdentidad: false,
+      editarPago: false, desactivar: false, alta: true, porPagar: true, saldoAFavor: true, saldoAFavorEscribe: false,
+      cuentaCorriente: false, facturas: false, cruce: false, emiteFe: false, historialPagos: true, bitacora: false,
+    })
+  })
+
+  it('recibe la fila entera del proveedor (datos de pago para mostrarlos en gris), lo pendiente de su local y el saldo a favor', async () => {
     const f = fuenteCompleta()
-    await cargarDatosModulo('cajero', f)
-    const cols = f.proveedores.mock.calls[0][0]
-    expect(cols).not.toBe('*')
-    for (const c of DESTINO_PAGO) expect(cols).not.toContain(c)
-    expect(f.pagos).toHaveBeenCalledWith(true)
-    expect(f.creditos).not.toHaveBeenCalled()
-    expect(f.config).not.toHaveBeenCalled()
-  })
-
-  it('la respuesta: ningún proveedor con cuenta o correo, ningún pago pendiente, sin créditos, sin config; aplicaciones solo de sus pagos', async () => {
-    const d = await cargarDatosModulo('cajero', fuenteCompleta())
-    for (const s of d.proveedores) for (const c of DESTINO_PAGO) expect(s, `${s.id}.${c}`).not.toHaveProperty(c)
-    expect(d.pagos.every(m => m.status === 'aprobado')).toBe(true)
-    expect(d).not.toHaveProperty('creditos')
-    expect(d).not.toHaveProperty('config')
-    expect(porPagarDe(d, 'A1')).toEqual([])
-    expect(d.aplicaciones.map(a => a.id)).toEqual(['a1'])   // p3 es de otro local; p2 está pendiente
-  })
-
-  it('aunque la base devolviera todo, el recorte saca el destino y lo pendiente', () => {
-    const d = recortarParaRol({ rol: 'cajero', locales: ['local-a'], proveedores: [sup('A1')], pagos: [pago('p1', 'A1', 'local-a'), pago('p2', 'A1', 'local-a', 'pendiente')],
-      aplicaciones: [aplic('a1', 'p1'), aplic('a2', 'p2')], creditos: [credito], config: [{ supplier_id: 'A1', location_id: 'local-a' }] })
-    expect(d.proveedores[0]).not.toHaveProperty('cuenta_iban')
-    expect(d.proveedores[0]).not.toHaveProperty('email')
-    expect(d.pagos.map(m => m.id)).toEqual(['p1'])
-    expect(d).not.toHaveProperty('creditos')
-    expect(d).not.toHaveProperty('config')
-  })
-
-  it('permisos: sin por pagar, cuenta corriente, facturas, cruce, datos de pago ni bitácora; sí historial de pagos y alta', () => {
-    const p = permisosProveedores('cajero')
-    expect(p).toMatchObject({ entra: true, historialPagos: true, alta: true, porPagar: false, saldoAFavor: false, cuentaCorriente: false,
-      facturas: false, cruce: false, datosPago: false, editarPago: false, bitacora: false, desactivar: false })
+    const d = await cargarDatosModulo('cajero', f)
+    expect(f.creditos).toHaveBeenCalled()
+    expect(d.proveedores.find(s => s.id === 'A1')?.cuenta_iban).toBeTruthy()
+    expect(porPagarDe(d, 'A1').map(m => m.id)).toEqual(['p2'])
+    expect(totalPorPagar(d, 'A1')).toBe(1000)
+    expect(d.creditos).toHaveLength(1)
+    expect(d.pagos.map(m => m.id).sort()).toEqual(['p1', 'p2', 'p4'])   // p3 y p5 son de otro local
   })
 })
 
-describe('manager: solo sus locales («fichas ajenas»)', () => {
-  it('un proveedor que solo tiene movimientos en otro local no se lista ni se abre; los pagos de otro local no quedan', async () => {
+describe('manager: lista de todos, plata de sus locales', () => {
+  it('la lista trae TODOS los proveedores; pagos y por pagar solo de su local', async () => {
     const d = await cargarDatosModulo('manager', fuenteCompleta(['local-a']))
     expect(d.locales).toEqual(['local-a'])
+    expect(proveedoresVisibles(d, TODOS).map(s => s.id)).toEqual(['A1', 'B1', 'N1'])
     expect(d.pagos.map(m => m.id).sort()).toEqual(['p1', 'p2', 'p4'])
-    expect(d.config).toEqual([{ supplier_id: 'N1', location_id: 'local-a' }])
-    expect(esDeMisLocales(d, 'B1')).toBe(false)
-    expect(esDeMisLocales(d, 'A1')).toBe(true)
-    const ids = proveedoresVisibles(d, { texto: '', soloActivos: true, noEmiteFe: false, sinCedula: false }).map(s => s.id)
-    expect(ids).toEqual(['A1', 'N1'])
+    expect(porPagarDe(d, 'B1')).toEqual([])   // p5 es de local-b
     expect(localDeLectura(d, 'local-b')).toBe('local-a')
   })
 
-  it('manager sin local asignado: no ve ninguno (D-G28-3)', async () => {
+  it('manager sin local asignado: ve la lista, pero ningún pago (D-G28-3)', async () => {
     const d = await cargarDatosModulo('manager', fuenteCompleta(null))
     expect(d.locales).toEqual([])
     expect(d.pagos).toEqual([])
-    expect(proveedoresVisibles(d, { texto: '', soloActivos: false, noEmiteFe: false, sinCedula: false })).toEqual([])
+    expect(proveedoresVisibles(d, { ...TODOS, soloActivos: false })).toHaveLength(3)
   })
 
-  it('manager: por pagar y datos de pago de solo lectura, sin cuenta corriente ni bitácora', () => {
-    expect(permisosProveedores('manager')).toMatchObject({ porPagar: true, datosPago: true, editarPago: false, cuentaCorriente: false,
-      bitacora: false, facturas: true, cruce: true, todosLosLocales: false })
+  it('permisos: sin saldos en la lista, sin cuenta corriente, bitácora ni desactivar; registra y aplica saldo a favor', () => {
+    expect(permisosProveedores('manager')).toMatchObject({ listaPorPagar: false, porPagar: true, editarPago: false, editarIdentidad: false,
+      cuentaCorriente: false, bitacora: false, desactivar: false, facturas: true, cruce: true, emiteFe: true, saldoAFavor: true,
+      saldoAFavorEscribe: true, todosLosLocales: false })
   })
 })
 
 describe('owner y contador (D-3): todo, todos los locales', () => {
   for (const rol of ['owner', 'contador']) {
-    it(`${rol}: recibe todo y edita datos de pago`, async () => {
+    it(`${rol}: recibe todo y edita datos de pago, cédula y desactiva`, async () => {
       const f = fuenteCompleta()
       const d = await cargarDatosModulo(rol, f)
       expect(f.misLocales).not.toHaveBeenCalled()
       expect(d.locales).toBe('*')
-      expect(f.proveedores).toHaveBeenCalledWith('*')
-      expect(d.proveedores.find(s => s.id === 'A1')?.cuenta_iban).toBeTruthy()
+      expect(d.pagos).toHaveLength(5)
       expect(d.creditos).toHaveLength(1)
       expect(porPagarDe(d, 'A1').map(m => m.id)).toEqual(['p2'])
-      expect(permisosProveedores(rol)).toMatchObject({ editarPago: true, cuentaCorriente: true, bitacora: true, desactivar: true })
+      expect(permisosProveedores(rol)).toMatchObject({ editarPago: true, editarIdentidad: true, cuentaCorriente: true, bitacora: true,
+        desactivar: true, listaPorPagar: true })
     })
   }
+  it('saldo a favor: owner registra y aplica; el contador solo lee (053)', () => {
+    expect(permisosProveedores('owner').saldoAFavorEscribe).toBe(true)
+    expect(permisosProveedores('contador')).toMatchObject({ saldoAFavor: true, saldoAFavorEscribe: false })
+  })
   it('otros roles: nada, y no se lee la base', async () => {
     for (const rol of ['salonero', 'proveedor', '']) {
       const f = fuenteCompleta()
@@ -136,7 +112,7 @@ describe('owner y contador (D-3): todo, todos los locales', () => {
 })
 
 describe('lista: búsqueda y filtros', () => {
-  const d = recortarParaRol({ rol: 'owner', locales: '*', aplicaciones: [], pagos: [], proveedores: [
+  const d = recortarParaRol({ rol: 'owner', locales: '*', aplicaciones: [], pagos: [], creditos: [], proveedores: [
     sup('A1', { name: 'Pescadería Ejemplo', cedula: '3101000001', emite_fe: 'si' }),
     sup('B1', { name: 'Verdulería Ficticia', is_active: false }),
     sup('N1', { name: 'Feria Inventada', emite_fe: 'no', sin_fe_motivo: 'Feria', aliases: ['la feria'] }),

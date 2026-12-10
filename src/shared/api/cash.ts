@@ -994,7 +994,7 @@ export async function updateSupplier(params: ParamsProveedor & { id: string }): 
   return data as Supplier
 }
 
-/** Mig 215: solo el dueño (la base frena al resto con SOLO_DUENO). */
+/** Mig 215/245: owner y contador (la base frena al resto con SOLO_DUENO). */
 export async function deactivateSupplier(id: string): Promise<void> {
   const { error } = await supabase
     .from('suppliers')

@@ -9,11 +9,9 @@ import { METODOS_PAGO_PROVEEDOR, CATEGORIAS_PROV } from '../cash/cashUtils'
 import { formDe, type FormProveedor } from './formProveedor'
 import { AVISO_SOLO_DUENO, campoProveedorEditable, paramsSegunRol, puedeCambiarDatosPago } from '../../shared/utils/proveedorDatosPago'
 
-export default function EditarProveedor({ proveedor, rol, onCerrar, onGuardado, sinDatosPago = false }: {
+export default function EditarProveedor({ proveedor, rol, onCerrar, onGuardado }: {
   proveedor: Supplier
   rol: string | null | undefined
-  /** D-7 (a): al cajero el módulo no le trae la cuenta ni el correo: los campos de destino no se dibujan (tampoco se mandan). */
-  sinDatosPago?: boolean
   onCerrar: () => void
   onGuardado: () => void
 }) {
@@ -82,16 +80,15 @@ export default function EditarProveedor({ proveedor, rol, onCerrar, onGuardado, 
               {[...METODOS_PAGO_PROVEEDOR, 'Ambos', ...(form.metodo_pago && !['Efectivo','Transferencia','Ambos'].includes(form.metodo_pago) ? [form.metodo_pago] : [])].map(m => <option key={m}>{m}</option>)}
             </select>
           </div>
-          {!sinDatosPago && <div className="tips-field">
+          <div className="tips-field">
             <div className="tips-field-label">IBAN / Cuenta (opcional)</div>
             <input className="tips-input-dark" disabled={!editable('cuenta_iban')} value={form.cuenta_iban} onChange={e => up('cuenta_iban', e.target.value)} placeholder="CR00..." />
-          </div>}
+          </div>
           <div className="tips-field cash-form-desc">
             <div className="tips-field-label">Contacto / Notas (opcional)</div>
             <input className="tips-input-dark" value={form.contact} onChange={e => up('contact', e.target.value)} placeholder="Teléfono, observaciones..." />
           </div>
           {/* mig 047 — notificación de pago al proveedor */}
-          {!sinDatosPago && <>
           <div className="tips-field">
             <div className="tips-field-label">Email (para comprobante)</div>
             <input className="tips-input-dark" disabled={!editable('email')} type="email" value={form.email} onChange={e => up('email', e.target.value)} placeholder="proveedor@correo.com" />
@@ -112,7 +109,6 @@ export default function EditarProveedor({ proveedor, rol, onCerrar, onGuardado, 
               </div>
             )}
           </div>
-          </>}
         </div>
         <div className="cd-modal-actions">
           <button className="tips-btn-ghost" onClick={onCerrar}>Cancelar</button>

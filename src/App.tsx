@@ -196,7 +196,7 @@ function AppRoutes() {
             La ruta vieja redirige a esa pestaña para no romper enlaces/cards del Home. */}
         <Route path="/mis-propinas"  element={<Navigate to="/mi-rendimiento?tab=propinas" replace />} />
         <Route path="/inventario"    element={<PrivateRoute roles={['owner','manager','contador']}><InventarioModule /></PrivateRoute>} />
-        {/* Proveedores PR 5: el cajero entra por Caja → «Proveedores» (D-7 a), sin saldos, facturas ni destino del pago */}
+        {/* Proveedores PR 5: el cajero entra por Caja → «Proveedores» (D-7 a); ve por pagar y comprobantes, sin facturas, cruce ni cuenta corriente */}
         <Route path="/proveedores"   element={<PrivateRoute roles={['owner','manager','contador','cajero']}><ProveedoresModule /></PrivateRoute>} />
         <Route path="/clientes"      element={<PrivateRoute roles={['owner','manager','cajero']}><ClientesModule /></PrivateRoute>} />
         <Route path="/club"          element={<PrivateRoute roles={['owner','manager','cajero','contador']}><ClubModule /></PrivateRoute>} />

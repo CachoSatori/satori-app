@@ -7,12 +7,13 @@
  * `fe_conciliacion` (207), el alta es <AltaProveedor> (245), la edición es la de Caja, la foto y el reenvío del comprobante
  * son los de Caja. Nada de esta pantalla mueve plata: pagar sigue siendo Caja → «Pendientes».
  *
- * Quién ve qué: `datosProveedores.ts` (permisos por rol, recorte de datos y «ficha ajena»).
+ * Quién ve qué: `datosProveedores.ts` (permisos por rol y recorte de lo de plata a los locales del usuario). El saldo a
+ * favor se registra y se aplica con los mismos modales de Caja → «Pendientes» (053: owner y manager).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
-import type { Supplier } from '../../shared/types/database'
+import type { CashMovement, Supplier } from '../../shared/types/database'
 import AltaProveedor from '../../shared/AltaProveedor'
 import EditarProveedor from './EditarProveedor'
 import BotonesReenvio from './BotonesReenvio'
@@ -20,8 +21,8 @@ import { PagoFoto } from '../cash/CashProveedores'
 import { deactivateSupplier, sendPagoProveedorEmail } from '../../shared/api/cash'
 import { listLinkedDocs, type DocumentRow } from '../../shared/api/documents'
 import {
-  COLUMNAS_PROVEEDOR_CAJERO, leerAplicaciones, leerBitacoraProveedor, leerConfigLocales, leerCreditos, leerFechasTurnos,
-  leerMisLocales, leerPagosProveedores, leerProveedores, type FilaBitacora,
+  leerAplicaciones, leerBitacoraProveedor, leerCreditos, leerFechasTurnos, leerMisLocales, leerPagosProveedores, leerProveedores,
+  type FilaBitacora,
 } from '../../shared/api/proveedoresModulo'
 import { getSaldosProveedores } from '../../shared/api/cuentaCorriente'
 import { getConciliacion } from '../../shared/api/feCruce'
@@ -30,14 +31,15 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { titularCuenta, type CuentaFila, type Saldos } from '../../shared/fe/cuentaCorriente'
 import { ESTADOS, monto, type Conciliacion } from '../../shared/fe/cruce'
 import { CajaAnotado, EstadoCuentaVista, MotivosEnPalabras } from '../inventario/InvCuentaCorriente'
-import { saldoCredito } from '../cash/supplierCredits'
+import { diaDelMovimiento, saldoCredito } from '../cash/supplierCredits'
+import { AplicarCreditoModal, RegistrarCreditoModal } from '../cash/CreditoModals'
 import { comprobanteFacturaPagada } from '../cash/comprobanteProveedor'
 import { puedeCompartirArchivos } from '../cash/comprobante'
 import { fi } from '../cash/cashUtils'
 import { dateCR } from '../../shared/utils'
 import {
-  cargarDatosModulo, esDeMisLocales, localDeLectura, pagosDe, permisosProveedores, porPagarDe, proveedoresVisibles,
-  textoEmiteFe, MSG_FICHA_AJENA, type DatosModulo, type FiltrosLista, type PermisosProveedores,
+  cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, proveedoresVisibles, textoEmiteFe,
+  totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
@@ -45,7 +47,7 @@ const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 
 const fuente = {
   proveedores: leerProveedores, pagos: leerPagosProveedores, creditos: leerCreditos, aplicaciones: leerAplicaciones,
-  config: leerConfigLocales, misLocales: leerMisLocales, columnasCajero: COLUMNAS_PROVEEDOR_CAJERO,
+  misLocales: leerMisLocales,
 }
 
 export default function ProveedoresModule() {
@@ -126,8 +128,8 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
           placeholder="Buscar por nombre o cédula…" aria-label="Buscar proveedor"
           onChange={e => setF(p => ({ ...p, texto: e.target.value }))} />
         {chk('soloActivos', 'Solo activos')}
-        {chk('noEmiteFe', '«No emite FE»')}
-        {chk('sinCedula', 'Sin cédula')}
+        {permisos.listaIdentidad && chk('noEmiteFe', '«No emite FE»')}
+        {permisos.listaIdentidad && chk('sinCedula', 'Sin cédula')}
         {permisos.alta && (
           <button type="button" className="tips-btn-teal" onClick={() => { setAviso(null); setAlta(true) }}>+ Nuevo Proveedor</button>
         )}
@@ -144,7 +146,7 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
         </div>
       )}
       {datos.locales !== '*' && datos.locales.length === 0 && (
-        <p style={GRIS}>Tu usuario no tiene local asignado: pedile al dueño que te lo asigne.</p>
+        <p style={GRIS}>Tu usuario no tiene local asignado: vas a ver los proveedores, pero no sus pagos ni lo pendiente. Pedile al dueño que te lo asigne.</p>
       )}
       <p style={{ ...GRIS, margin: '0 0 0.5rem' }}>{lista.length === 1 ? '1 proveedor' : `${lista.length} proveedores`}</p>
       {lista.length === 0 ? <p className="tips-empty-text">Sin coincidencias</p> : (
@@ -157,9 +159,17 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
                 <span style={{ ...ENVUELVE, fontWeight: 600 }}>{s.name}{!s.is_active && <span style={GRIS}> · desactivado</span>}</span>
                 <span style={GRIS}>{s.category ?? '—'}</span>
               </div>
-              <div style={GRIS}>
-                {s.cedula ? `Cédula ${s.cedula}` : 'Sin cédula'} · {textoEmiteFe(s)}
-              </div>
+              {permisos.listaIdentidad && (
+                <div style={GRIS}>
+                  {s.cedula ? `Cédula ${s.cedula}` : 'Sin cédula'} · {textoEmiteFe(s)}
+                </div>
+              )}
+              {permisos.listaPorPagar && (() => {
+                const t = totalPorPagar(datos, s.id)
+                return <div data-por-pagar={t} style={{ ...GRIS, color: t > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
+                  {t > 0 ? `Por pagar ${fi(t)}` : 'Nada por pagar'}
+                </div>
+              })()}
             </div>
           ))}
         </div>
@@ -173,7 +183,6 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
   datos: DatosModulo; id: string; permisos: PermisosProveedores; rol: string; usuario: string; volver: () => void; recargar: () => void
 }) {
   const s = datos.proveedores.find(x => x.id === id) ?? null
-  const ajena = !s || !esDeMisLocales(datos, id)
   const [editar, setEditar] = useState(false)
 
   // Local de lectura de saldos, facturas y cruce: owner y contador eligen (Santa Teresa por defecto); manager, el suyo.
@@ -192,10 +201,10 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
     return () => { vivo = false }
   }, [necesitaLocal, datos])
 
-  if (ajena || !s) return (
-    <div data-vista="ficha-ajena">
+  if (!s) return (
+    <div data-vista="ficha-no-encontrada">
       <button type="button" className="vt-range-btn" onClick={volver} style={{ marginBottom: '0.5rem' }}>← Proveedores</button>
-      <p role="alert" style={{ fontSize: '0.85rem' }}>{MSG_FICHA_AJENA}</p>
+      <p role="alert" style={{ fontSize: '0.85rem' }}>No se encontró ese proveedor.</p>
     </div>
   )
 
@@ -218,15 +227,15 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
       )}
 
       <Seccion titulo="Datos" id="datos">
-        <Dato k="Cédula" v={s.cedula ?? 'Sin cédula'} />
-        {s.razon_social && <Dato k="Razón social" v={s.razon_social} />}
-        <Dato k="Factura electrónica" v={textoEmiteFe(s)} />
-        {s.emite_fe === 'no' && s.sin_fe_motivo && <Dato k="Motivo" v={s.sin_fe_motivo} />}
+        {(s.aliases ?? []).length > 0 && <Dato k="Alias" v={(s.aliases ?? []).join(', ')} />}
         <Dato k="Categoría" v={s.category ?? '—'} />
         <Dato k="Contacto / notas" v={s.contact || '—'} />
-        <Dato k="Ciclo de compra" v={s.ciclo_pago ?? '—'} />
-        <Dato k="Método de pago" v={s.metodo_pago ?? '—'} />
-        <Dato k="Moneda" v={s.moneda ?? '—'} />
+        <div data-bloque="identidad" style={permisos.editarIdentidad ? undefined : { color: 'var(--c-gris)' }}>
+          <Dato k="Cédula" v={s.cedula ?? 'Sin cédula'} />
+          {s.razon_social && <Dato k="Razón social" v={s.razon_social} />}
+        </div>
+        {permisos.emiteFe && <Dato k="Factura electrónica" v={textoEmiteFe(s)} />}
+        {permisos.emiteFe && s.emite_fe === 'no' && s.sin_fe_motivo && <Dato k="Motivo" v={s.sin_fe_motivo} />}
         <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
           {permisos.editar && <button type="button" className="tips-btn-ghost" onClick={() => setEditar(true)}>✏ Editar</button>}
           {permisos.desactivar && s.is_active && (
@@ -235,21 +244,24 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
         </div>
       </Seccion>
       {editar && (
-        <EditarProveedor proveedor={s} rol={rol} sinDatosPago={!permisos.datosPago}
+        <EditarProveedor proveedor={s} rol={rol}
           onCerrar={() => setEditar(false)} onGuardado={() => { setEditar(false); recargar() }} />
       )}
 
-      {permisos.datosPago && (
-        <Seccion titulo="Datos de pago" id="datos-pago">
+      <Seccion titulo="Datos de pago" id="datos-pago">
+        <div data-solo-lectura={!permisos.editarPago} style={permisos.editarPago ? undefined : { color: 'var(--c-gris)' }}>
+          <Dato k="Método de pago" v={s.metodo_pago ?? '—'} />
+          <Dato k="Moneda" v={s.moneda ?? '—'} />
+          <Dato k="Ciclo de compra" v={s.ciclo_pago ?? '—'} />
           <Dato k="Cuenta IBAN" v={s.cuenta_iban || '—'} />
           <Dato k="Correo (comprobante)" v={s.email || '—'} />
           <Dato k="WhatsApp" v={s.whatsapp || '—'} />
           <Dato k="Avisar pagos" v={s.notificar_pago === 'email' ? 'Por correo' : 'No'} />
-          {!permisos.editarPago && <p style={GRIS}>🔒 Los datos de pago los cambian el dueño o el contador.</p>}
-        </Seccion>
-      )}
+        </div>
+        {!permisos.editarPago && <p style={GRIS}>🔒 Los datos de pago, la cédula y la razón social los cambian el dueño o el contador.</p>}
+      </Seccion>
 
-      {permisos.porPagar && <PorPagar datos={datos} s={s} />}
+      {permisos.porPagar && <PorPagar datos={datos} s={s} permisos={permisos} recargar={recargar} />}
       {permisos.cuentaCorriente && local && <CuentaCorrienteFicha key={`cc-${local}`} s={s} local={local} />}
       {(permisos.facturas || permisos.cruce) && local && <FacturasYCruce key={`fe-${local}`} s={s} local={local} permisos={permisos} />}
       {permisos.historialPagos && <HistorialPagos datos={datos} s={s} usuario={usuario} recargar={recargar} />}
@@ -270,12 +282,24 @@ function Dato({ k, v }: { k: string; v: string }) {
   return <div className="cd-prov-stat"><span>{k}</span><span style={ENVUELVE}>{v}</span></div>
 }
 
-// ── Por pagar (owner, contador, manager) ──────────────────────────────────────────────────────────────────────────────
-function PorPagar({ datos, s }: { datos: DatosModulo; s: Supplier }) {
+// ── Por pagar y saldo a favor (todos los que entran; manager y cajero, de sus locales) ─────────────────────────────────
+function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Supplier; permisos: PermisosProveedores; recargar: () => void }) {
   const pend = porPagarDe(datos, s.id)
   const total = pend.reduce((a, m) => a + (Number(m.amount_crc) || 0), 0)
-  const favor = (datos.creditos ?? []).filter(c => c.supplier_id === s.id)
-    .reduce((a, c) => a + saldoCredito(c, datos.aplicaciones), 0)
+  const favor = permisos.saldoAFavor
+    ? datos.creditos.filter(c => c.supplier_id === s.id).reduce((a, c) => a + saldoCredito(c, datos.aplicaciones), 0)
+    : 0
+  const [modal, setModal] = useState<'registrar' | 'aplicar' | null>(null)
+  const [turnos, setTurnos] = useState<Map<string, { session_date: string }>>(new Map())
+  useEffect(() => {
+    if (!permisos.saldoAFavorEscribe) return
+    let vivo = true
+    void leerFechasTurnos().then(t => { if (vivo) setTurnos(new Map(t.map(x => [x.id, { session_date: x.session_date }]))) })
+    return () => { vivo = false }
+  }, [permisos.saldoAFavorEscribe])
+  const fechaMov = useCallback((m: CashMovement) => diaDelMovimiento(m, turnos), [turnos])
+  const cerrar = () => setModal(null)
+  const listo = () => { setModal(null); recargar() }
   return (
     <Seccion titulo="Por pagar" id="por-pagar">
       {pend.length === 0 ? <p style={GRIS}>Nada pendiente de pago.</p> : (
@@ -288,7 +312,26 @@ function PorPagar({ datos, s }: { datos: DatosModulo; s: Supplier }) {
           <div className="cd-prov-deuda"><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{fi(total)}</div></div>
         </>
       )}
-      {favor > 0 && <p style={{ ...GRIS, color: 'var(--c-teal)' }}>💳 Saldo a favor anotado en Caja: {fi(favor)}</p>}
+      {permisos.saldoAFavor && (
+        <div data-bloque="saldo-a-favor" style={{ marginTop: '0.5rem' }}>
+          <p data-saldo-favor={favor} style={{ ...GRIS, color: favor > 0 ? 'var(--c-teal)' : 'var(--c-gris)', margin: 0 }}>
+            💳 Saldo a favor anotado en Caja: {fi(favor)}
+          </p>
+          {permisos.saldoAFavorEscribe && (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.4rem' }}>
+              <button type="button" className="tips-btn-ghost" onClick={() => setModal('registrar')}>+ Registrar saldo a favor</button>
+              {favor > 0 && pend.length > 0 && (
+                <button type="button" className="tips-btn-ghost" onClick={() => setModal('aplicar')}>Aplicar saldo a favor</button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {modal === 'registrar' && <RegistrarCreditoModal supplier={s} movements={datos.pagos} onDone={listo} onClose={cerrar} />}
+      {modal === 'aplicar' && (
+        <AplicarCreditoModal supplier={s} credits={datos.creditos} applications={datos.aplicaciones} pendientes={pend}
+          fechaMovimiento={fechaMov} onDone={listo} onClose={cerrar} />
+      )}
       <p style={GRIS}>Se paga desde Caja → «Pendientes», como siempre.</p>
     </Seccion>
   )
@@ -371,7 +414,7 @@ function FacturasYCruce({ s, local, permisos }: { s: Supplier; local: string; pe
   )
 }
 
-// ── Historial de pagos (todos los roles que entran): foto y reenvío del comprobante, igual que en Caja ────────────────
+// ── Historial de pagos (todos los roles que entran; manager y cajero, de sus locales): foto y reenvío, igual que en Caja ─
 function HistorialPagos({ datos, s, usuario, recargar }: { datos: DatosModulo; s: Supplier; usuario: string; recargar: () => void }) {
   const pagos = useMemo(() => pagosDe(datos, s.id).slice(0, 30), [datos, s.id])
   const [docMap, setDocMap] = useState<Record<string, DocumentRow>>({})

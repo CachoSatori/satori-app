@@ -23,6 +23,11 @@
 --   FE tardía: compra P1 +50 con fecha D1+1 cargada después    → P1 al 12-nov sigue 38; al 7-nov pasa a 74.
 --   Heladera D3 completa (P1 = 1) y aprobada                     → D3 ancla: P1 al 17-nov = 8 + 1 + 3 = 12.
 begin;
+-- un empleado activo SIN local (ni columna ni perfil) para ver la carga; y el conteo exacto que exige la guarda en ESTA base
+insert into public.employees (id, full_name, role, profile_id, is_active)
+values ('00000000-0000-4000-8244-0000000000e9', 'Sinlocal Ficticio', 'barback', null, true);
+select set_config('satori.m244_sin_local', (select count(*) from public.employees e
+  where e.is_active and not exists (select 1 from public.profile_locations pl where pl.profile_id = e.profile_id))::text, true);
 -- @@244@@   (aquí va el cuerpo de la 244 sin begin/commit)
 create temp table _r244 (n serial, caso text, ok boolean, detalle text) on commit drop;
 grant all on _r244 to anon, authenticated;
@@ -38,7 +43,8 @@ insert into _k244 (k, id) values
   ('OW', (select p.id from public.profiles p where p.is_active and p.role::text = 'owner' order by p.id limit 1)),
   ('CO', '00000000-0000-4000-8244-0000000000c0'), ('MA', '00000000-0000-4000-8244-0000000000a1'),
   ('MB', '00000000-0000-4000-8244-0000000000b1'), ('JB', '00000000-0000-4000-8244-0000000000b2'),
-  ('JC', '00000000-0000-4000-8244-0000000000c2'), ('BA', '00000000-0000-4000-8244-0000000000ba');
+  ('JC', '00000000-0000-4000-8244-0000000000c2'), ('BA', '00000000-0000-4000-8244-0000000000ba'),
+  ('M0', '00000000-0000-4000-8244-0000000000a0'), ('B0', '00000000-0000-4000-8244-0000000000b0');
 
 -- «hoy» de la prueba (la 244 lo lee por _inv_hoy_cr)
 create or replace function public._inv_hoy_cr() returns date language sql stable set search_path = public, pg_temp
@@ -52,21 +58,25 @@ insert into public.locations (id, name) values ('p244a', 'Local Ficticio A'), ('
 insert into auth.users (id, raw_user_meta_data)
 select id, json_build_object('full_name', 'Ficticio ' || k)::jsonb from _k244 where k <> 'OW';
 update public.profiles p set role = x.rol::public.user_role, is_active = true
-  from (values ('CO', 'contador'), ('MA', 'manager'), ('MB', 'manager'), ('JB', 'barman'), ('JC', 'cocina'), ('BA', 'barman')) x(k, rol)
+  from (values ('CO', 'contador'), ('MA', 'manager'), ('MB', 'manager'), ('JB', 'barman'), ('JC', 'cocina'), ('BA', 'barman'),
+               ('M0', 'manager'), ('B0', 'barman')) x(k, rol)
  where p.id = pg_temp.k(x.k);
 delete from public.profile_locations where profile_id in (select id from _k244 where k <> 'OW');
 insert into public.profile_locations (profile_id, location_id, principal) values
   (pg_temp.k('MA'), 'p244a', true), (pg_temp.k('MB'), 'p244b', true), (pg_temp.k('JB'), 'p244a', true),
   (pg_temp.k('JC'), 'p244a', true), (pg_temp.k('BA'), 'p244a', true);
-insert into public.employees (id, full_name, role, profile_id, is_active) values
-  ('00000000-0000-4000-8244-0000000000e1', 'Mana Ficticia', 'manager', pg_temp.k('MA'), true),
-  ('00000000-0000-4000-8244-0000000000e2', 'Mabe Ficticia', 'manager', pg_temp.k('MB'), true),
-  ('00000000-0000-4000-8244-0000000000e3', 'Jota Barra', 'barman', pg_temp.k('JB'), true),
-  ('00000000-0000-4000-8244-0000000000e4', 'Jota Cocina', 'cocina', pg_temp.k('JC'), true),
-  ('00000000-0000-4000-8244-0000000000e5', 'Equis Sinperfil', 'barback', null, true);
+-- empleados POR LOCAL: los de perfil, por profile_locations; los sin perfil, por employees.location_id
+insert into public.employees (id, full_name, role, profile_id, is_active, location_id) values
+  ('00000000-0000-4000-8244-0000000000e1', 'Mana Ficticia', 'manager', pg_temp.k('MA'), true, null),
+  ('00000000-0000-4000-8244-0000000000e2', 'Mabe Ficticia', 'manager', pg_temp.k('MB'), true, null),
+  ('00000000-0000-4000-8244-0000000000e3', 'Jota Barra', 'barman', pg_temp.k('JB'), true, null),
+  ('00000000-0000-4000-8244-0000000000e4', 'Jota Cocina', 'cocina', pg_temp.k('JC'), true, null),
+  ('00000000-0000-4000-8244-0000000000e5', 'Equis Sinperfil', 'barback', null, true, 'p244a'),
+  ('00000000-0000-4000-8244-0000000000e6', 'Equisbe Sinperfil', 'barback', null, true, 'p244b');
 insert into _k244 (k, id) values ('EM', '00000000-0000-4000-8244-0000000000e1'), ('EMB', '00000000-0000-4000-8244-0000000000e2'),
   ('EJB', '00000000-0000-4000-8244-0000000000e3'), ('EJC', '00000000-0000-4000-8244-0000000000e4'),
-  ('EX', '00000000-0000-4000-8244-0000000000e5');
+  ('EX', '00000000-0000-4000-8244-0000000000e5'), ('EXB', '00000000-0000-4000-8244-0000000000e6'),
+  ('ESL', '00000000-0000-4000-8244-0000000000e9');
 
 insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol,
                                   unidad_base, contenido_base, contenido_origen)
@@ -173,7 +183,7 @@ insert into _k244 (k, txt) values
   ('credB', pg_temp.como(null, format('public.inv_aparato_activar(%L)', pg_temp.t('codB')))->>'credencial');
 select pg_temp.r('08 habilitar aparato: código de 8 de un solo uso (anon lo canjea una vez); el manager de A no habilita en B',
   length(pg_temp.t('credA')) = 64 and length(pg_temp.t('credB')) = 64
-  and pg_temp.err(pg_temp.como(null, format('public.inv_aparato_activar(%L)', pg_temp.t('codA')))) = '42501'
+  and pg_temp.como(null, format('public.inv_aparato_activar(%L)', pg_temp.t('codA')))->>'ok' = 'false'
   and pg_temp.err(pg_temp.como(pg_temp.k('MA'), 'public.inv_aparato_codigo(''p244b'', array[''barra''], ''X'')')) = '42501'
   and (select count(*) from public.inv_dispositivos where location_id in ('p244a', 'p244b')) = 2
   and not exists (select 1 from public.inv_dispositivos where huella = pg_temp.t('credA')),
@@ -294,12 +304,12 @@ select pg_temp.r('19 el aparato recibe SOLO nombre, unidad, orden y banda: ningu
              'lugares', 'nombre', 'orden', 'productos', 'tipo', 'unidad']
   and pg_temp.t('cat') not like '%000000244%',
   (select string_agg(x, ',' order by x) from pg_temp.llaves(pg_temp.t('cat')::jsonb) x));
-select pg_temp.r('20 banda de P1 en el estante: ⅓ y ×3 del último aprobado (8) = 2,667 / 24; lista de nombres: EX y EM, no el de B',
+select pg_temp.r('20 banda de P1 en el estante: ⅓ y ×3 del último aprobado (8) = 2,667 / 24; nombres: EX y EM, ni los de B (con o sin perfil)',
   (select (x->>'banda_min')::numeric = 2.667 and (x->>'banda_max')::numeric = 24
      from jsonb_array_elements(pg_temp.t('cat')::jsonb->'lugares') l, jsonb_array_elements(l->'productos') x
     where (l->>'id')::uuid = pg_temp.k('L1') and (x->>'id')::uuid = pg_temp.k('P1'))
   and (select count(*) from jsonb_array_elements(pg_temp.t('cat')::jsonb->'empleados') e where (e->>'id')::uuid in (pg_temp.k('EX'), pg_temp.k('EM'))) = 2
-  and not exists (select 1 from jsonb_array_elements(pg_temp.t('cat')::jsonb->'empleados') e where (e->>'id')::uuid = pg_temp.k('EMB'))
+  and not exists (select 1 from jsonb_array_elements(pg_temp.t('cat')::jsonb->'empleados') e where (e->>'id')::uuid in (pg_temp.k('EMB'), pg_temp.k('EXB')))
   and exists (select 1 from jsonb_array_elements(pg_temp.t('cat')::jsonb->'empleados') e where e->>'nombre' = 'Equis S.'));
 select pg_temp.r('21 «la vez pasada» solo fuera de banda: 10 → nada; 30 → 8 del 16-nov',
   pg_temp.como(null, format('public.inv_aparato_vez_pasada(%L, %L, %L, 10)', pg_temp.t('credA'), pg_temp.k('L1'), pg_temp.k('P1'))) = '{"fuera": false}'
@@ -340,7 +350,7 @@ select pg_temp.r('24 reemplazo: el parcial queda «reemplazado»; D3 ancla y P1 
 select pg_temp.r('25 anon no lee ninguna tabla nueva ni llama funciones de sesión',
   (select bool_and(coalesce(pg_temp.err(pg_temp.como(null, format('select count(*) from public.%I', t))) = '42501', false))
      from unnest(array['inv_conteo_areas', 'inv_jefes_area', 'inv_lugares', 'inv_producto_lugar', 'inv_dispositivos',
-                       'inv_dispositivo_codigos', 'inv_conteo_envios', 'inv_conteo_lineas']) t)
+                       'inv_dispositivo_codigos', 'inv_conteo_envios', 'inv_conteo_lineas', 'inv_aparato_intentos']) t)
   and pg_temp.err(pg_temp.como(null, 'public.inv_stock(''p244a'', ''barra'', null)')) = '42501'
   and pg_temp.err(pg_temp.como(null, 'public.inv_lugares(''p244a'', ''barra'')')) = '42501');
 select pg_temp.r('26 stock y conteos: barman no; manager de B no ve A; contador y manager de A sí; huellas de aparatos: nadie',
@@ -357,6 +367,62 @@ select pg_temp.r('27 jefe de barra lee la configuración de su área; contador l
   and pg_temp.err(pg_temp.como(pg_temp.k('BA'), 'public.inv_lugares(''p244a'', ''barra'')')) = '42501'
   and pg_temp.err(pg_temp.como(pg_temp.k('JB'), 'public.inv_lugares(''p244a'', ''cocina'')')) = '42501');
 
+-- ── 8b. Ronda 2: locales estrictos, producto del lugar, empleados por local, vencimiento, tope, revisión ──────────
+select pg_temp.g('s1', pg_temp.como(pg_temp.k('M0'), 'public.inv_stock(''santa-teresa'', ''barra'', null)'));
+select pg_temp.g('s2', pg_temp.como(pg_temp.k('M0'), 'public.inv_conteo_area_configurar(''santa-teresa'', ''barra'', ''2026-11-01'')'));
+select pg_temp.g('s3', pg_temp.como(pg_temp.k('M0'), 'public.inv_aparato_codigo(''santa-teresa'', array[''barra''], ''X'')'));
+select pg_temp.g('s4', pg_temp.como(pg_temp.k('B0'), 'public.inv_conteo_catalogo(''santa-teresa'', ''barra'')'));
+select pg_temp.g('s5', pg_temp.como(pg_temp.k('M0'), 'public.mis_locales_estricto()'));
+select pg_temp.g('s6', pg_temp.como(pg_temp.k('MA'), 'public.mis_locales_estricto()'));
+select pg_temp.r('32 sin local = ningún local (D-G28-3): manager sin local no lee stock, no configura área ni saca código; barman sin local no lee catálogo',
+  pg_temp.err(pg_temp.j('s1')) = '42501' and pg_temp.err(pg_temp.j('s2')) = '42501' and pg_temp.err(pg_temp.j('s3')) = '42501'
+  and pg_temp.err(pg_temp.j('s4')) = '42501' and pg_temp.j('s5') = '[]'::jsonb and pg_temp.j('s6') = '["p244a"]'::jsonb,
+  concat_ws(' ', pg_temp.j('s1')::text, pg_temp.j('s2')::text, pg_temp.j('s3')::text, pg_temp.j('s4')::text, pg_temp.j('s5')::text));
+
+select pg_temp.g('f1', pg_temp.ap('A', pg_temp.t('credA'), pg_temp.envio(gen_random_uuid(), pg_temp.k('L1'), pg_temp.k('EX'), 'completo', '2026-11-17 10:00-06',
+        jsonb_build_array(jsonb_build_array(pg_temp.k('P1'), 8), jsonb_build_array(pg_temp.k('P2'), 50), jsonb_build_array(pg_temp.k('P3'), 2)))));
+select pg_temp.g('f2', pg_temp.ap('A', pg_temp.t('credA'), pg_temp.envio(gen_random_uuid(), pg_temp.k('L2'), pg_temp.k('EX'), 'completo', '2026-11-17 10:05-06',
+        jsonb_build_array(jsonb_build_array(pg_temp.k('P1'), 1), jsonb_build_array(pg_temp.k('P2'), 5)))));
+select pg_temp.r('33 el envío acepta solo productos activos de ESE lugar: tablet de Barra con un producto de Cocina → rechazo; de Barra fuera del lugar → rechazo; nada cambia',
+  pg_temp.err(pg_temp.j('f1')) = '22023' and pg_temp.err(pg_temp.j('f2')) = '22023'
+  and (select estado from public.inv_conteo_envios where id = pg_temp.k('E3a')) = 'vigente'
+  and (select estado from public.inv_conteo_envios where id = pg_temp.k('E3d')) = 'vigente',
+  pg_temp.j('f1')::text || ' ' || pg_temp.j('f2')::text);
+
+select pg_temp.r('34 empleados por local: la 244 cargó santa-teresa al activo sin local; ningún activo quedó sin local',
+  (select location_id from public.employees where id = pg_temp.k('ESL')) = 'santa-teresa'
+  and not exists (select 1 from public.employees e where e.is_active and e.location_id is null
+                   and not exists (select 1 from public.profile_locations pl where pl.profile_id = e.profile_id))
+  and (select location_id from public.employees where id = pg_temp.k('EX')) = 'p244a');
+
+update public.inv_dispositivos set ultimo_uso = now() - interval '40 days' where location_id = 'p244a';
+select pg_temp.g('v1', pg_temp.como(null, format('public.inv_aparato_catalogo(%L, ''barra'')', pg_temp.t('credA'))));
+update public.inv_dispositivos set ultimo_uso = now(), vence_en = now() - interval '1 minute' where location_id = 'p244a';
+select pg_temp.g('v2', pg_temp.como(null, format('public.inv_aparato_catalogo(%L, ''barra'')', pg_temp.t('credA'))));
+update public.inv_dispositivos set vence_en = now() + interval '180 days' where location_id = 'p244a';
+select pg_temp.g('v3', pg_temp.como(null, format('public.inv_aparato_catalogo(%L, ''barra'')', pg_temp.t('credA'))));
+select pg_temp.r('35 credencial: 40 días sin uso → no anda; vencida → no anda; al día → anda',
+  pg_temp.err(pg_temp.j('v1')) = '42501' and pg_temp.err(pg_temp.j('v2')) = '42501' and pg_temp.j('v3') ? 'lugares');
+
+insert into _k244 (k, txt) values ('codC', pg_temp.como(pg_temp.k('OW'), 'public.inv_aparato_codigo(''p244a'', array[''barra''], ''Tablet ficticia C'')')->>'codigo');
+select pg_temp.g('t1', (select jsonb_agg(pg_temp.como(null, format('public.inv_aparato_activar(%L)', 'ZZZZZZ' || g)) order by g) from generate_series(1, 20) g));
+select pg_temp.g('t2', pg_temp.como(null, format('public.inv_aparato_activar(%L)', pg_temp.t('codC'))));
+select pg_temp.r('36 tope de activación: 20 fallos en 15 minutos frenan hasta el código correcto (no se crea aparato)',
+  (select bool_and(x->>'ok' = 'false') from jsonb_array_elements(pg_temp.j('t1')) x)
+  and pg_temp.j('t2')->>'ok' = 'false' and pg_temp.j('t2')->>'motivo' like 'demasiados intentos%'
+  and (select count(*) from public.inv_dispositivos where nombre = 'Tablet ficticia C') = 0,
+  pg_temp.j('t2')::text);
+
+select pg_temp.g('rv1', pg_temp.como(pg_temp.k('MA'), 'public.inv_conteo_revision(''p244a'', ''barra'', ''2026-11-02'')'));
+select pg_temp.g('rv2', pg_temp.como(pg_temp.k('BA'), 'public.inv_conteo_revision(''p244a'', ''barra'', ''2026-11-02'')'));
+select pg_temp.r('37 revisión (I16 desde el aparato): se ve quién habilitó la tablet y cuándo, y la sesión si contó con sesión; también al aprobar; barman no lee',
+  (select (x->'aparato'->>'habilitado_por')::uuid = pg_temp.k('OW') and x->>'origen' = 'aparato' and x->'aparato' ? 'habilitado_en'
+     from jsonb_array_elements(pg_temp.j('rv1')) x where (x->>'id')::uuid = pg_temp.k('E1a'))
+  and (select (x->'sesion'->>'id')::uuid = pg_temp.k('MA') and x->>'origen' = 'sesion'
+     from jsonb_array_elements(pg_temp.j('rv1')) x where (x->>'id')::uuid = pg_temp.k('E1b'))
+  and (pg_temp.j('ap3')->'aparato'->>'habilitado_por')::uuid = pg_temp.k('OW')
+  and pg_temp.err(pg_temp.j('rv2')) = '42501');
+
 select pg_temp.r('28 ACL: toda función nueva SECURITY DEFINER (menos los dos cálculos puros) con search_path fijo; anon ejecuta solo las 4 del aparato',
   (select bool_and((p.prosecdef or p.proname in ('_inv_conteo_fecha', '_inv_hoy_cr'))
                    and p.proconfig = array['search_path=public, pg_temp']
@@ -365,7 +431,10 @@ select pg_temp.r('28 ACL: toda función nueva SECURITY DEFINER (menos los dos c�
      from pg_proc p where p.pronamespace = 'public'::regnamespace
       and (p.proname ~ '^_?inv_(conteo|lugar|aparato|jefe|stock|banda|anclas|puede_c|hoy_cr)' or p.proname = 'inv_lugares' or p.proname = 'inv_aparatos'))
   and (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace
-        and (p.proname ~ '^_?inv_(conteo|lugar|aparato|jefe|stock|banda|anclas|puede_c|hoy_cr)' or p.proname = 'inv_lugares' or p.proname = 'inv_aparatos')) = 28,
+        and (p.proname ~ '^_?inv_(conteo|lugar|aparato|jefe|stock|banda|anclas|puede_c|hoy_cr)' or p.proname = 'inv_lugares' or p.proname = 'inv_aparatos')) = 29
+  and (select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp'] and has_function_privilege('authenticated', p.oid, 'execute')
+                       and not has_function_privilege('anon', p.oid, 'execute'))
+         from pg_proc p where p.oid in (to_regprocedure('public.mis_locales_estricto()'), to_regprocedure('public.puede_ver_local_estricto(text)'))),
   (select string_agg(p.proname, ',' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace
       and (p.proname ~ '^_?inv_(conteo|lugar|aparato|jefe|stock|banda|anclas|puede_c|hoy_cr)' or p.proname = 'inv_lugares' or p.proname = 'inv_aparatos')));
 select pg_temp.r('29 I5 y ledger: cash_movements igual; inv_movimientos ajeno a la prueba igual (la 244 solo lee el ledger)',
@@ -440,10 +509,12 @@ select pg_temp.r('30 P2 (santa-teresa, ledger con volumen): stock de barra y coc
 
 -- ── 9. Rollback: sin funciones; las tablas con datos de personas se quedan ──────────────────────────────────────────
 -- @@244R@@   (aquí va el cuerpo de scripts/sql/244_rollback.sql sin begin/commit)
-select pg_temp.r('31 rollback: no queda ninguna función de la 244; las tablas con filas se conservan',
+select pg_temp.r('31 rollback: no queda ninguna función de la 244; las tablas con filas se conservan; employees.location_id se queda',
   not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace
                and (p.proname ~ '^_?inv_(conteo|lugar|aparato|jefe|stock|banda|anclas|puede_c|hoy_cr)' or p.proname in ('inv_lugares', 'inv_aparatos')))
-  and to_regclass('public.inv_conteo_envios') is not null);
+  and to_regclass('public.inv_conteo_envios') is not null and to_regprocedure('public.mis_locales_estricto()') is null
+  and to_regclass('public.inv_aparato_intentos') is null
+  and (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'employees' and column_name = 'location_id') = 1);
 
 -- Resultado
 -- Resultado (corto: el detalle solo si falla o es la medición P2; así la salida de staging no trae datos de la base)
@@ -452,7 +523,7 @@ select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', case when o
 do $$
 declare
   r record;
-  v_esp constant int := 32;
+  v_esp constant int := 38;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r244 where ok is not true order by n loop

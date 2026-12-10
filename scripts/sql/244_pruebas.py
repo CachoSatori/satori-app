@@ -22,6 +22,7 @@ BATERIA = RAIZ / 'scripts/sql/244_pruebas.sql'
 SEMILLA = """
 insert into auth.users (id, raw_user_meta_data) values ('00000000-0000-4000-8244-0000000000aa', '{"full_name":"Owner Ficticio"}');
 update public.profiles set role = 'owner', is_active = true where id = '00000000-0000-4000-8244-0000000000aa';
+insert into public.locations (id, name) values ('santa-teresa', 'Local Ficticio ST') on conflict (id) do nothing;
 """
 
 # nombre → ([(texto de la 244, reemplazo, veces)], casos que tienen que caer)
@@ -61,6 +62,14 @@ MUTACIONES: dict[str, tuple] = {
     'b9_apagado': ([("  if public._inv_hoy_cr() > v_fecha + 1 then", "  if false then", 1)], {'23'}),
     # aparato de otro local lee el lugar
     'aparato_otro_local': ([("  if not found or lg.location_id <> d.location_id or not (lg.area = any (d.areas)) then", "  if not found then", 1)], {'22'}),
+    # ── ronda 2 (verificador independiente y decisiones del dueño, 10-dic)
+    'local_091': ([('    else coalesce((select array_agg(pl.location_id order by pl.location_id) from public.profile_locations pl\n                    where pl.profile_id = auth.uid()), array[]::text[])', '    else public.mis_locales()', 1)], {'32'}),
+    'producto_fuera_del_lugar': ([('where pl.lugar_id = v_lugar.id and pl.producto_id = v_prod and pl.activo and p.activo', 'where pl.producto_id = v_prod', 1)], {'33'}),
+    'empleados_sin_local': ([('     and (e.location_id = p_local\n          or', '     and (true\n          or', 1)], {'20'}),
+    'sin_carga': ([("  update public.employees e set location_id = 'santa-teresa'\n", '  update public.employees e set location_id = e.location_id\n', 1)], {'34'}),
+    'sin_tope': ([("where not ok and en > now() - interval '15 minutes') >= 20 then", "where not ok and en > now() - interval '15 minutes') >= 100000 then", 1)], {'36'}),
+    'sin_vencimiento': ([("\n     and vence_en > now() and coalesce(ultimo_uso, habilitado_en) > now() - interval '35 days';", ';', 1)], {'35'}),
+    'revision_sin_aparato': ([("'habilitado_por', d.habilitado_por,\n                                                   'habilitado_por_nombre', ph.full_name", "\n                                                   'habilitado_por_nombre', ph.full_name", 1)], {'37'}),
 }
 
 

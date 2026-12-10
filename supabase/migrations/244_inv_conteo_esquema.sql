@@ -23,11 +23,17 @@
 --     inv_productos (D-RI-4); la marca «prep» llega con R5. inv_productos no se toca.
 --   · Un producto se cuenta en UN área por local (la de sus lugares): `inv_lugar_productos` rechaza ponerlo en un lugar
 --     de otra área. Así el stock es por producto y la compra no hay que repartirla entre áreas.
---   · La lista de nombres del aparato: empleados activos; si el empleado tiene perfil, solo si su perfil tiene ese
---     local en profile_locations; si no tiene perfil (la mayoría hoy) se lista en todo local. `employees` no tiene
---     local: al entrar Nosara (D-G28-4) se agrega el local del empleado (módulo Empleados), no acá.
+--   · La lista de nombres del aparato: empleados activos DE ESE LOCAL (ver «empleados por local»); nombre + inicial.
 --   · Envío «completo» al que le faltan productos del lugar (catálogo viejo en un aparato sin señal): se guarda como
---     «parcial» y la respuesta lo dice (nada tecleado se pierde, y un parcial no ancla).
+--     «parcial» y la respuesta lo dice. Un producto que ya no está en el lugar, en cambio, se rechaza con su motivo
+--     (el aparato no pierde lo tecleado: actualiza la lista y reenvía).
+--   · Credencial del aparato: vence a los 180 días (se re-habilita dos veces al año, un código de 10 minutos) y a los
+--     35 días sin uso (el conteo es semanal: un aparato que no contó en un mes está perdido o guardado). No rota sola:
+--     rotar obliga a un gerente a re-habilitar cada vez, y la tablet está fija en el local; la pérdida se cubre con
+--     «Revocar» (al instante) y con la inactividad.
+--   · Tope de activación: el código no identifica a quien adivina, así que el tope es por ventana y global: 20 fallos
+--     en 15 minutos frenan TODA activación hasta que pasen (32⁸ códigos: adivinar es inviable). Riesgo aceptado: alguien
+--     sin código puede demorar 15 minutos una habilitación legítima.
 --   · Fecha del conteo: la pone la base, calendario lunes y día 1 (la última fecha que ya llegó, según la hora CR del
 --     envío). Después del cierre del día siguiente a esa fecha no se acepta (B9). Antes del «arranque» del área, tampoco.
 --   · Área anclada en una fecha = TODOS los lugares vigentes del área esa fecha tienen un envío completo, vigente y
@@ -40,9 +46,24 @@
 --   · Contador: lee stock y conteos (gerencia, decisión del 25-nov) pero no configura lugares ni aprueba (el dueño
 --     nombró owner, manager y jefes).
 --
--- No toca: Caja (cash_movements, I5), sagrados, Bandeja, fe_*, inv_productos, inv_movimientos (solo lectura),
--- employees, profiles ni ninguna función o política existente. anon: ninguna tabla; solo las cuatro funciones del
--- aparato, que sin credencial válida no devuelven nada.
+-- Ronda 2 (verificador independiente + decisiones del dueño, 10-dic):
+--   · Locales ESTRICTOS (D-G28-3): sin local asignado = ningún local. Funciones nuevas y genéricas
+--     `mis_locales_estricto()` / `puede_ver_local_estricto(local)` (owner y contador activos: todos; otro rol activo:
+--     solo sus filas de profile_locations; inactivo o sin sesión: ninguno). Misma regla que club_mis_locales (243),
+--     pero sin depender del Club ni de la 243; mis_locales/puede_ver_local de la 091 NO se tocan.
+--   · Empleados POR LOCAL (decisión del dueño): columna nueva `employees.location_id`. Local de un empleado = esa
+--     columna; si está vacía, los locales de su perfil. La migración carga «santa-teresa» a los activos sin ninguno de
+--     los dos (prod 10-dic: 8 de 12), con guarda de conteo EXACTO (si no da, se para sin tocar nada).
+--   · El envío acepta SOLO productos activos asignados a ese lugar (antes: cualquier producto del local).
+--   · I16 desde el aparato: aceptado por el dueño; la lectura de revisión (`inv_conteo_revision`) y la respuesta de
+--     aprobar muestran quién habilitó el aparato y cuándo.
+--   · Activar aparato: tope de 20 intentos fallidos cada 15 minutos (todos los locales). Credencial: vence a los 180
+--     días y por 35 días sin uso (ver «decisiones propias»).
+--
+-- No toca: Caja (cash_movements, I5), sagrados, Bandeja, fe_*, inv_productos, inv_movimientos (solo lectura), profiles,
+-- mis_locales/puede_ver_local (091) ni ninguna función o política existente. De employees: SOLO agrega location_id y lo
+-- carga como se dice arriba. anon: ninguna tabla; solo las cuatro funciones del aparato, que sin credencial válida no
+-- devuelven nada.
 -- Vuelta atrás: scripts/sql/244_rollback.sql. Pruebas, mutaciones y P2: scripts/sql/244_pruebas.sql (+ .py).
 
 -- ── 0. Guarda: lo que se lee existe con la forma esperada; lo nuevo no existe ───────────────────────────────────────
@@ -65,6 +86,14 @@ begin
      or to_regclass('public.profile_locations') is null or to_regclass('public.locations') is null then
     raise exception '244: employees / profile_locations / locations sin la forma esperada: se para sin tocar nada';
   end if;
+  if to_regprocedure('public.mis_locales_estricto()') is not null
+     or to_regprocedure('public.puede_ver_local_estricto(text)') is not null then
+    raise exception '244: mis_locales_estricto / puede_ver_local_estricto ya existen: se para sin tocar nada';
+  end if;
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'employees'
+               and column_name = 'location_id' and data_type <> 'text') then
+    raise exception '244: employees.location_id existe con otro tipo: se para sin tocar nada';
+  end if;
   if to_regprocedure('public.inv_stock(text,text,date)') is not null
      or to_regprocedure('public.inv_aparato_catalogo(text,text)') is not null
      or to_regprocedure('public.inv_conteo_aprobar(uuid)') is not null then
@@ -80,6 +109,48 @@ begin
     raise exception '244: public.inv_lugares existe con otra forma: se para sin tocar nada';
   end if;
 end $guarda244$;
+
+-- ── 0b. Locales estrictos (D-G28-3): sin local asignado, ninguno ──────────────────────────────────────────────────
+create function public.mis_locales_estricto()
+returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  select case
+    when (select public.get_my_role()) is null then array[]::text[]
+    when (select public.get_my_role())::text in ('owner', 'contador')
+      then coalesce((select array_agg(l.id order by l.id) from public.locations l), array[]::text[])
+    else coalesce((select array_agg(pl.location_id order by pl.location_id) from public.profile_locations pl
+                    where pl.profile_id = auth.uid()), array[]::text[])
+  end
+$$;
+create function public.puede_ver_local_estricto(p_local text)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select p_local is not null and p_local = any (public.mis_locales_estricto())
+$$;
+revoke all on function public.mis_locales_estricto() from public, anon;
+revoke all on function public.puede_ver_local_estricto(text) from public, anon;
+grant execute on function public.mis_locales_estricto() to authenticated;
+grant execute on function public.puede_ver_local_estricto(text) to authenticated;
+
+-- ── 0c. Empleados por local (decisión del dueño, 10-dic) ─────────────────────────────────────────────────────────────
+alter table public.employees add column if not exists location_id text references public.locations (id);
+create index if not exists employees_location_idx on public.employees (location_id) where location_id is not null;
+-- Carga: activos sin local (ni columna ni local por perfil) → santa-teresa. Conteo EXACTO medido en prod (10-dic): 8.
+-- Una prueba en otra base fija su propio conteo con «satori.m244_sin_local» antes de aplicar; en prod no se fija.
+do $carga244$
+declare v_n int; v_esp int := coalesce(nullif(current_setting('satori.m244_sin_local', true), '')::int, 8);
+begin
+  select count(*) into v_n from public.employees e
+   where e.is_active and e.location_id is null
+     and not exists (select 1 from public.profile_locations pl where pl.profile_id = e.profile_id);
+  if v_n <> v_esp then
+    raise exception '244: hay % empleados activos sin local y se esperaban %: se para sin tocar nada (re-medir y re-firmar)', v_n, v_esp;
+  end if;
+  if v_n > 0 and not exists (select 1 from public.locations where id = 'santa-teresa') then
+    raise exception '244: no existe el local santa-teresa: se para sin tocar nada';
+  end if;
+  update public.employees e set location_id = 'santa-teresa'
+   where e.is_active and e.location_id is null
+     and not exists (select 1 from public.profile_locations pl where pl.profile_id = e.profile_id);
+end $carga244$;
 
 -- ── 1. Tablas ─────────────────────────────────────────────────────────────────────────────────────────────────────
 -- Área habilitada para contar en un local, con su fecha de arranque (antes no entra ningún conteo real).
@@ -151,9 +222,18 @@ create table if not exists public.inv_dispositivos (
   habilitado_por  uuid        not null,
   habilitado_en   timestamptz not null default now(),
   ultimo_uso      timestamptz,
+  vence_en        timestamptz not null default now() + interval '180 days',
   revocado_por    uuid,
   revocado_en     timestamptz
 );
+
+-- Intentos de activación (para el tope). Solo lo escribe inv_aparato_activar; nadie lo lee.
+create table if not exists public.inv_aparato_intentos (
+  id   bigserial   primary key,
+  en   timestamptz not null default now(),
+  ok   boolean     not null
+);
+create index if not exists inv_aparato_intentos_en_idx on public.inv_aparato_intentos (en) where not ok;
 
 -- Código de un solo uso para habilitar un aparato (vence a los 10 minutos; se guarda solo su huella).
 create table if not exists public.inv_dispositivo_codigos (
@@ -214,7 +294,8 @@ do $rls244$
 declare t text;
 begin
   foreach t in array array['inv_conteo_areas', 'inv_jefes_area', 'inv_lugares', 'inv_producto_lugar',
-                           'inv_dispositivos', 'inv_dispositivo_codigos', 'inv_conteo_envios', 'inv_conteo_lineas'] loop
+                           'inv_dispositivos', 'inv_dispositivo_codigos', 'inv_conteo_envios', 'inv_conteo_lineas',
+                           'inv_aparato_intentos'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on table public.%I from public, anon, authenticated', t);
   end loop;
@@ -223,7 +304,7 @@ begin
     execute format(
       'create policy %I on public.%I for select to authenticated using ('
       '(select public.get_my_role()) in (''owner'', ''contador'') '
-      'or ((select public.get_my_role()) = ''manager'' and public.puede_ver_local(location_id)))', t || '_leer', t);
+      'or ((select public.get_my_role()) = ''manager'' and public.puede_ver_local_estricto(location_id)))', t || '_leer', t);
     execute format('grant select on table public.%I to authenticated', t);
   end loop;
 end $rls244$;
@@ -231,9 +312,9 @@ drop policy if exists inv_conteo_lineas_leer on public.inv_conteo_lineas;
 create policy inv_conteo_lineas_leer on public.inv_conteo_lineas for select to authenticated using (
   exists (select 1 from public.inv_conteo_envios e where e.id = envio_id
            and ((select public.get_my_role()) in ('owner', 'contador')
-                or ((select public.get_my_role()) = 'manager' and public.puede_ver_local(e.location_id)))));
+                or ((select public.get_my_role()) = 'manager' and public.puede_ver_local_estricto(e.location_id)))));
 grant select on table public.inv_conteo_lineas to authenticated;
--- inv_dispositivos e inv_dispositivo_codigos: sin grant (la huella no se lee nunca); lista por inv_aparatos().
+-- inv_dispositivos, inv_dispositivo_codigos e inv_aparato_intentos: sin grant (la huella no se lee nunca); lista por inv_aparatos().
 
 -- ── 3. Ayudantes internos (sin EXECUTE para nadie) ─────────────────────────────────────────────────────────────────
 -- Calendario del conteo: la última fecha (lunes o día 1) que ya llegó.
@@ -252,7 +333,7 @@ create function public._inv_conteo_gerencia(p_local text)
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select case (select public.get_my_role())::text
            when 'owner' then true when 'contador' then true
-           when 'manager' then p_local is not null and public.puede_ver_local(p_local)
+           when 'manager' then p_local is not null and public.puede_ver_local_estricto(p_local)
            else false end
 $$;
 
@@ -263,8 +344,8 @@ returns boolean language sql stable security definer set search_path = public, p
   select case
     when (select public.get_my_role()) is null or p_local is null or p_area is null then false
     when (select public.get_my_role())::text = 'owner' then true
-    when (select public.get_my_role())::text = 'manager' then public.puede_ver_local(p_local)
-    else public.puede_ver_local(p_local) and exists (
+    when (select public.get_my_role())::text = 'manager' then public.puede_ver_local_estricto(p_local)
+    else public.puede_ver_local_estricto(p_local) and exists (
       select 1 from public.inv_jefes_area j join public.employees e on e.id = j.employee_id
        where j.vigente and j.location_id = p_local and j.area = p_area
          and e.is_active and e.profile_id = auth.uid())
@@ -275,7 +356,7 @@ $$;
 create function public._inv_puede_contar(p_local text)
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select (select public.get_my_role()) is not null and (select public.get_my_role())::text <> 'proveedor'
-     and p_local is not null and public.puede_ver_local(p_local)
+     and p_local is not null and public.puede_ver_local_estricto(p_local)
 $$;
 
 -- Aparato por credencial (no revocado). Sin credencial válida: 42501. Marca el último uso.
@@ -287,7 +368,8 @@ begin
     raise exception 'este aparato no está habilitado: avisá al gerente' using errcode = '42501';
   end if;
   select * into d from public.inv_dispositivos
-   where huella = encode(sha256(convert_to(p_credencial, 'UTF8')), 'hex') and revocado_en is null;
+   where huella = encode(sha256(convert_to(p_credencial, 'UTF8')), 'hex') and revocado_en is null
+     and vence_en > now() and coalesce(ultimo_uso, habilitado_en) > now() - interval '35 days';
   if not found then
     raise exception 'este aparato no está habilitado: avisá al gerente' using errcode = '42501';
   end if;
@@ -302,9 +384,10 @@ returns table (id uuid, nombre text) language sql stable security definer set se
          split_part(btrim(e.full_name), ' ', 1)
            || coalesce(' ' || nullif(left(split_part(btrim(e.full_name), ' ', 2), 1), '') || '.', '')
     from public.employees e
-   where e.is_active
-     and (e.profile_id is null
-          or exists (select 1 from public.profile_locations pl where pl.profile_id = e.profile_id and pl.location_id = p_local))
+   where e.is_active and p_local is not null
+     and (e.location_id = p_local
+          or (e.location_id is null
+              and exists (select 1 from public.profile_locations pl where pl.profile_id = e.profile_id and pl.location_id = p_local)))
    order by 2, 1
 $$;
 
@@ -425,7 +508,7 @@ begin
     raise exception 'antes del arranque del área (%) no entra ningún conteo', v_area.arranque using errcode = 'P0001';
   end if;
 
-  -- líneas: producto de este local, número legible; vacío no se manda (no es cero)
+  -- líneas: producto activo asignado a ESTE lugar, número legible; vacío no se manda (no es cero)
   for v_lin in select * from jsonb_array_elements(p_envio->'lineas') loop
     begin
       v_prod := (v_lin->>'producto_id')::uuid;
@@ -436,8 +519,10 @@ begin
     if v_prod is null or v_cant is null then
       raise exception 'una línea viene vacía: vacío no es cero, no se manda' using errcode = '22023';
     end if;
-    if not exists (select 1 from public.inv_productos p where p.id = v_prod and p.location_id = p_local) then
-      raise exception 'un producto no es de este local' using errcode = '42501';
+    if not exists (select 1 from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
+                    where pl.lugar_id = v_lugar.id and pl.producto_id = v_prod and pl.activo and p.activo
+                      and p.location_id = p_local) then
+      raise exception 'un producto no está en este lugar: actualizá la lista y volvé a enviar' using errcode = '22023';
     end if;
   end loop;
 
@@ -535,7 +620,7 @@ create function public.inv_conteo_area_configurar(p_local text, p_area text, p_a
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
   if not ((select public.get_my_role())::text = 'owner'
-          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local(p_local))) then
+          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local_estricto(p_local))) then
     raise exception 'solo owner o manager del local' using errcode = '42501';
   end if;
   if p_area not in ('barra', 'cocina') or p_arranque is null then
@@ -642,7 +727,7 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare v_codigo text := ''; v_alfa constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; v_b bytea; i int;
 begin
   if not ((select public.get_my_role())::text = 'owner'
-          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local(p_local))) then
+          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local_estricto(p_local))) then
     raise exception 'solo owner o manager del local habilitan aparatos' using errcode = '42501';
   end if;
   if p_areas is null or cardinality(p_areas) = 0 or not (p_areas <@ array['barra', 'cocina'])
@@ -664,7 +749,7 @@ create function public.inv_aparatos(p_local text)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   if not ((select public.get_my_role())::text = 'owner'
-          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local(p_local))) then
+          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local_estricto(p_local))) then
     raise exception 'solo owner o manager del local' using errcode = '42501';
   end if;
   return coalesce((select jsonb_agg(jsonb_build_object('id', d.id, 'nombre', d.nombre, 'areas', d.areas,
@@ -680,7 +765,7 @@ begin
   select * into d from public.inv_dispositivos where id = p_id for update;
   if not found then raise exception 'aparato desconocido' using errcode = '22023'; end if;
   if not ((select public.get_my_role())::text = 'owner'
-          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local(d.location_id))) then
+          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local_estricto(d.location_id))) then
     raise exception 'solo owner o manager del local' using errcode = '42501';
   end if;
   update public.inv_dispositivos set revocado_por = auth.uid(), revocado_en = now() where id = p_id and revocado_en is null;
@@ -691,19 +776,27 @@ create function public.inv_aparato_activar(p_codigo text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare c public.inv_dispositivo_codigos; v_cred text; v_id uuid;
 begin
+  -- tope: 20 fallos en 15 minutos frenan toda activación (no se lanza error: el intento fallido tiene que quedar)
+  if (select count(*) from public.inv_aparato_intentos where not ok and en > now() - interval '15 minutes') >= 20 then
+    insert into public.inv_aparato_intentos (ok) values (false);
+    return jsonb_build_object('ok', false, 'motivo', 'demasiados intentos: esperá 15 minutos y pedile un código nuevo al gerente');
+  end if;
   select * into c from public.inv_dispositivo_codigos
    where huella = encode(sha256(convert_to(upper(btrim(coalesce(p_codigo, ''))), 'UTF8')), 'hex')
      and usado_en is null and vence_en > now()
    for update;
   if not found then
-    raise exception 'código inválido o vencido: pedile uno nuevo al gerente' using errcode = '42501';
+    insert into public.inv_aparato_intentos (ok) values (false);
+    return jsonb_build_object('ok', false, 'motivo', 'código inválido o vencido: pedile uno nuevo al gerente');
   end if;
+  insert into public.inv_aparato_intentos (ok) values (true);
   v_cred := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
   insert into public.inv_dispositivos (location_id, nombre, areas, huella, habilitado_por)
   values (c.location_id, c.nombre, c.areas, encode(sha256(convert_to(v_cred, 'UTF8')), 'hex'), c.creado_por)
   returning id into v_id;
   update public.inv_dispositivo_codigos set usado_en = now(), dispositivo_id = v_id where id = c.id;
-  return jsonb_build_object('credencial', v_cred, 'local', c.location_id, 'areas', c.areas, 'nombre', c.nombre);
+  return jsonb_build_object('ok', true, 'credencial', v_cred, 'local', c.location_id, 'areas', c.areas, 'nombre', c.nombre,
+                            'vence_en', now() + interval '180 days');
 end $$;
 
 create function public.inv_aparato_catalogo(p_credencial text, p_area text)
@@ -766,7 +859,7 @@ begin
   select * into e from public.inv_conteo_envios where id = p_envio for update;
   if not found then raise exception 'envío desconocido' using errcode = '22023'; end if;
   if not ((select public.get_my_role())::text = 'owner'
-          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local(e.location_id))) then
+          or ((select public.get_my_role())::text = 'manager' and public.puede_ver_local_estricto(e.location_id))) then
     raise exception 'aprueba owner o manager del local' using errcode = '42501';
   end if;
   if e.perfil_id = auth.uid()
@@ -779,8 +872,42 @@ begin
     update public.inv_conteo_envios set aprobado_por = auth.uid(), aprobado_en = now() where id = p_envio;
   end if;
   return jsonb_build_object('id', p_envio, 'aprobado', true,
+                            'aparato', (select jsonb_build_object('nombre', d.nombre, 'habilitado_por', d.habilitado_por,
+                                                                  'habilitado_por_nombre', pr.full_name, 'habilitado_en', d.habilitado_en)
+                                          from public.inv_dispositivos d left join public.profiles pr on pr.id = d.habilitado_por
+                                         where d.id = e.dispositivo_id),
                             'area_anclada', exists (select 1 from public._inv_anclas(e.location_id, e.area, e.fecha_conteo) a
                                                      where a.fecha = e.fecha_conteo));
+end $$;
+
+-- ── 8b. Revisión (gerencia): cada envío de un área y fecha, con quién contó, desde dónde y quién habilitó el aparato.
+-- I16 desde el aparato (decisión del dueño): se acepta que en el aparato se elija un nombre; el encargado ve quién
+-- habilitó ese aparato y cuándo, y la sesión que contó si fue con sesión.
+create function public.inv_conteo_revision(p_local text, p_area text, p_fecha date)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not public._inv_conteo_gerencia(p_local) then
+    raise exception 'sin acceso a los conteos de este local' using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'id', e.id, 'lugar_id', e.lugar_id, 'lugar', lg.nombre, 'tipo', e.tipo, 'estado', e.estado,
+             'enviado_en', e.enviado_en, 'recibido_en', e.recibido_en,
+             'conto', (select x.nombre from public._inv_conteo_empleados(p_local) x where x.id = e.empleado_id),
+             'empleado_id', e.empleado_id,
+             'origen', case when e.dispositivo_id is not null then 'aparato' else 'sesion' end,
+             'sesion', (select jsonb_build_object('id', pr.id, 'nombre', pr.full_name) from public.profiles pr where pr.id = e.perfil_id),
+             'aparato', (select jsonb_build_object('nombre', d.nombre, 'habilitado_por', d.habilitado_por,
+                                                   'habilitado_por_nombre', ph.full_name, 'habilitado_en', d.habilitado_en)
+                           from public.inv_dispositivos d left join public.profiles ph on ph.id = d.habilitado_por
+                          where d.id = e.dispositivo_id),
+             'aprobado_por', (select jsonb_build_object('id', pa.id, 'nombre', pa.full_name) from public.profiles pa where pa.id = e.aprobado_por),
+             'aprobado_en', e.aprobado_en,
+             'lineas', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id),
+             'fuera_banda', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id and l.fuera_banda))
+           order by lg.orden, lg.nombre, e.recibido_en)
+      from public.inv_conteo_envios e join public.inv_lugares lg on lg.id = e.lugar_id
+     where e.location_id = p_local and e.area = p_area and e.fecha_conteo = p_fecha), '[]'::jsonb);
 end $$;
 
 -- ── 9. Stock (gerencia): último conteo completo aprobado + flujos posteriores, al CIERRE del día p_fecha ─────────────
@@ -849,7 +976,7 @@ begin
       'public.inv_lugar_productos(uuid,uuid[])', 'public.inv_lugares(text,text)',
       'public.inv_aparato_codigo(text,text[],text)', 'public.inv_aparatos(text)', 'public.inv_aparato_revocar(uuid)',
       'public.inv_conteo_catalogo(text,text)', 'public.inv_conteo_enviar(text,jsonb)', 'public.inv_conteo_aprobar(uuid)',
-      'public.inv_stock(text,text,date)'] loop
+      'public.inv_conteo_revision(text,text,date)', 'public.inv_stock(text,text,date)'] loop
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;

@@ -73,6 +73,12 @@ MUTACIONES: dict[str, tuple] = {
     # sin local asignado igual lee el glosario y las categorías
     'sin_local_lee': ([("  select case when cardinality(public._recetario_mis_locales()) = 0 then array[]::text[] else case",
                         "  select case when false then array[]::text[] else case", 1)], {'15'}),
+    # ronda 2: una línea en ml de un insumo en g pasa
+    'unidad_incompatible': ([("  if v_ins is not null and v_ins <> v_base then", "  if false then", 1)], {'24'}),
+    # ronda 2: el owner cambia la unidad base de un insumo que usa una ficha publicada
+    'insumo_cambia_base': ([("  if new.unidad_base is distinct from old.unidad_base and v_uso then", "  if false then", 1)], {'25'}),
+    # ronda 2: el cambio de alérgenos no queda registrado
+    'sin_registro': ([("   where c.antes is distinct from c.despues;", "   where false;", 1)], {'25'}),
     'salonero_lee': ([("    else array[]::text[]\n  end end\n$$;", "    else array['cocina', 'sushi', 'barra']\n  end end\n$$;", 1)], {'15'}),
 }
 

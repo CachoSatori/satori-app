@@ -48,7 +48,8 @@ describe('migración 246 ↔ unidades de R1', () => {
   it('ninguna columna de plata ni merma en las tablas del recetario', () => {
     const tablas = [...SQL.matchAll(/create table if not exists public\.(inv_receta\w*) \(([\s\S]*?)\n\);/g)]
     expect(tablas.map(t => t[1]).sort()).toEqual(
-      ['inv_receta_categorias', 'inv_receta_insumos', 'inv_receta_lineas', 'inv_receta_local', 'inv_receta_versiones', 'inv_recetas'].sort())
+      ['inv_receta_categorias', 'inv_receta_insumo_cambios', 'inv_receta_insumos', 'inv_receta_lineas', 'inv_receta_local',
+       'inv_receta_versiones', 'inv_recetas'].sort())
     for (const [, , cuerpo] of tablas) {
       const columnas = cuerpo.split('\n').map(l => /^\s{2}([a-z_]+)\s/.exec(l)?.[1]).filter(Boolean)
       expect(columnas.filter(c => /precio|costo|monto|crc|usd|importe|total|merma|margen/.test(c!))).toEqual([])

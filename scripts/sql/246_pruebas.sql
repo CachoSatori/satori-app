@@ -97,7 +97,7 @@ select pg_temp.r('01 anon: sin privilegio de select en las seis tablas y cada le
   bool_and(not has_table_privilege('anon', 'public.' || t, 'select') and pg_temp.err(pg_temp.n(null, 'public.' || t)) = '42501'),
   string_agg(t || '=' || pg_temp.n(null, 'public.' || t)::text, ' ; '))
   from unnest(array['inv_receta_categorias', 'inv_recetas', 'inv_receta_insumos', 'inv_receta_versiones',
-                    'inv_receta_lineas', 'inv_receta_local']) t;
+                    'inv_receta_lineas', 'inv_receta_local', 'inv_receta_insumo_cambios']) t;
 select pg_temp.r('02 anon: no ejecuta ninguna función del recetario',
   pg_temp.err(pg_temp.c(null, 'public.recetario_version_guardar(null, null, null, null, null)')) = '42501'
   and pg_temp.err(pg_temp.c(null, 'public.recetario_version_publicar(gen_random_uuid(), null)')) = '42501'
@@ -108,7 +108,7 @@ select pg_temp.r('03 authenticated: ningún privilegio de insert, update, delete
            and not has_table_privilege('authenticated', 'public.' || t, 'delete')
            and not has_table_privilege('authenticated', 'public.' || t, 'truncate')), string_agg(t, ','))
   from unnest(array['inv_receta_categorias', 'inv_recetas', 'inv_receta_insumos', 'inv_receta_versiones',
-                    'inv_receta_lineas', 'inv_receta_local']) t;
+                    'inv_receta_lineas', 'inv_receta_local', 'inv_receta_insumo_cambios']) t;
 select pg_temp.r('04 personal y owner que escriben directo en la tabla: 42501 (solo por función)',
   pg_temp.err(pg_temp.c('CK', $q$pg_temp.exec($s$insert into public.inv_receta_insumos (nombre, unidad_base) values ('Ficticio 246 directo', 'g')$s$)$q$)) = '42501'
   and pg_temp.err(pg_temp.c('BA', $q$pg_temp.exec($s$insert into public.inv_recetas (nombre, area, tipo) values ('Ficticio 246 directo', 'barra', 'plato')$s$)$q$)) = '42501'
@@ -120,6 +120,7 @@ select pg_temp.g('I1', pg_temp.insumo('OW', 'Ficticio 246 pescado', 'g', array['
 select pg_temp.g('I2', pg_temp.insumo('MA', 'Ficticio 246 arroz', 'g', array[]::text[]));
 select pg_temp.g('I3', pg_temp.insumo('OW', 'Ficticio 246 semilla', 'g', array['sesamo']));
 select pg_temp.g('I4', pg_temp.insumo('OW', 'Ficticio 246 licor', 'ml', array[]::text[]));
+select pg_temp.g('I5', pg_temp.insumo('OW', 'Ficticia 246 botella', 'ud', array[]::text[]));
 select pg_temp.g('P', pg_temp.receta('OW', 'Ficticia 246 salsa', 'cocina', 'preparacion'));
 select pg_temp.g('R1', pg_temp.receta('OW', 'Ficticio 246 plato', 'cocina', 'plato'));
 select pg_temp.g('R2', pg_temp.receta('OW', 'Ficticio 246 coctel', 'barra', 'plato'));
@@ -227,7 +228,8 @@ select pg_temp.r('14 contador: lee todo (borradores incluidos) y no escribe; man
 select pg_temp.r('15 salonero, cocina SIN local y proveedor: no ven nada en ninguna tabla',
   bool_and((pg_temp.n(u, 'public.' || t) #>> '{}') = '0'), string_agg(u || '.' || t || '=' || pg_temp.n(u, 'public.' || t)::text, ' ; '))
   from unnest(array['SA', 'K0', 'PV']) u,
-       unnest(array['inv_receta_categorias', 'inv_recetas', 'inv_receta_insumos', 'inv_receta_versiones', 'inv_receta_lineas', 'inv_receta_local']) t;
+       unnest(array['inv_receta_categorias', 'inv_recetas', 'inv_receta_insumos', 'inv_receta_versiones', 'inv_receta_lineas', 'inv_receta_local',
+                    'inv_receta_insumo_cambios']) t;
 select pg_temp.r('15b personal no escribe por las funciones (cocina, barman)',
   pg_temp.err(pg_temp.guardar('CK', 'R1', 'p246a', '{}', '[["I1", null, 1, "g"]]')) = '42501'
   and pg_temp.err(pg_temp.publicar('BA', pg_temp.k('VBOR'))) = '42501'
@@ -236,11 +238,11 @@ select pg_temp.r('15b personal no escribe por las funciones (cocina, barman)',
   and pg_temp.err(pg_temp.c('MA', format('public.recetario_receta_guardar(%L::uuid, ''x'', ''cocina'', ''plato'')', pg_temp.k('R1')))) = '42501');
 
 -- ── 7. Unidades (R1: oz de receta = 30 ml) ───────────────────────────────────────────────────────────────────────
-select pg_temp.r('16 unidades: oz = 30 ml; «taza» se rechaza; «a gusto» sin cantidad sí; g sin cantidad no',
+select pg_temp.r('16 unidades: oz = 30 ml; «taza» se rechaza; «a gusto» sin cantidad sí; ml sin cantidad no',
   (select mult from public._recetario_unidad('oz')) = 30 and (select base from public._recetario_unidad('oz')) = 'ml'
   and (select mult from public._recetario_unidad('dash')) is null
   and pg_temp.err(pg_temp.guardar('OW', 'R2', 'p246a', '{}', '[["I4", null, 1, "taza"]]')) = '23514'
-  and pg_temp.err(pg_temp.guardar('OW', 'R2', 'p246a', '{}', '[["I4", null, null, "g"]]')) = '23514'
+  and pg_temp.err(pg_temp.guardar('OW', 'R2', 'p246a', '{}', '[["I4", null, null, "ml"]]')) = '23514'
   and not (pg_temp.guardar('OW', 'R2', 'p246a', '{}', '[["I4", null, null, "a_gusto"], ["I4", null, 2, "dash"]]') ? 'error'));
 
 -- ── 8. Sub-recetas: ciclo, profundidad y tipo ─────────────────────────────────────────────────────────────────────
@@ -269,10 +271,10 @@ select pg_temp.r('17 sub-recetas: ciclo (P → P2 → P) y a sí misma se rechaz
 
 -- ── 9. Reventa ───────────────────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.r('18 reventa: dos líneas o una sub-receta se rechazan; sin líneas no se publica; una línea de insumo sí',
-  pg_temp.err(pg_temp.guardar('OW', 'RV', null, '{}', '[["I4", null, 1, "ud"], ["I4", null, 1, "ud"]]')) = '22023'
+  pg_temp.err(pg_temp.guardar('OW', 'RV', null, '{}', '[["I5", null, 1, "ud"], ["I5", null, 1, "ud"]]')) = '22023'
   and pg_temp.err(pg_temp.guardar('OW', 'RV', null, '{}', '[[null, "P", 1, "g"]]')) = '22023'
   and pg_temp.err(pg_temp.publicar('OW', (pg_temp.guardar('OW', 'RV', null, '{}', '[]') #>> '{}')::uuid)) = '22023'
-  and pg_temp.publicar('OW', (pg_temp.guardar('OW', 'RV', null, '{"alergenos": []}', '[["I4", null, 1, "ud"]]') #>> '{}')::uuid)->>'resultado' = 'publicada');
+  and pg_temp.publicar('OW', (pg_temp.guardar('OW', 'RV', null, '{"alergenos": []}', '[["I5", null, 1, "ud"]]') #>> '{}')::uuid)->>'resultado' = 'publicada');
 
 -- ── 10. Alérgenos derivados (R11) ────────────────────────────────────────────────────────────────────────────────
 select pg_temp.r('19 alérgeno de un insumo (o de la sub-receta) sin declarar: no se publica; «por confirmar» (null) sí',
@@ -325,6 +327,29 @@ select pg_temp.r('21 fotos: bucket privado; cocina de A lee la foto de una versi
     'anon', pg_temp.n(null, 'storage.objects where bucket_id = ''recetario-fotos'''),
     'bucket', (select jsonb_build_object('public', public, 'limite', file_size_limit) from storage.buckets where id = 'recetario-fotos'))::text);
 
+-- ── 12b. Ronda 2: unidad de la línea compatible con el insumo; insumo usado por una ficha publicada ─────────────────
+select pg_temp.r('24 unidad de la línea: ml sobre un insumo en g se rechaza con su mensaje; kg sobre g, oz sobre ml y pizca sobre g pasan',
+  pg_temp.guardar('OW', 'R2', 'p246b', '{}', '[["I1", null, 5, "ml"]]')->>'error' like '22023:la unidad de la línea no es compatible con el insumo%'
+  and pg_temp.err(pg_temp.guardar('OW', 'R2', 'p246b', '{}', '[["I5", null, 5, "g"]]')) = '22023'
+  and not (pg_temp.guardar('OW', 'R2', 'p246b', '{}', '[["I1", null, 1, "kg"], ["I4", null, 2, "oz"], ["I1", null, 1, "pizca"], ["I4", null, null, "a_gusto"]]') ? 'error')
+  and pg_temp.directo(format('update public.inv_receta_lineas set unidad = ''ml'' where version_id = %L and insumo_id = %L', pg_temp.k('V1'), pg_temp.k('I1'))) = '42501',
+  pg_temp.guardar('OW', 'R2', 'p246b', '{}', '[["I1", null, 5, "ml"]]')::text);
+select pg_temp.g('I6', pg_temp.insumo('OW', 'Ficticio 246 sin uso', 'g', array[]::text[]));
+select pg_temp.g('CAMBIA_BASE', pg_temp.c('OW', format('public.recetario_insumo_guardar(%L::uuid, ''Ficticio 246 pescado'', ''ml'', array[''pescado''])', pg_temp.k('I1'))));
+select pg_temp.g('CAMBIA_ALE', pg_temp.c('OW', format('public.recetario_insumo_guardar(%L::uuid, ''Ficticio 246 pescado'', ''g'', array[''pescado'', ''soja''])', pg_temp.k('I1'))));
+select pg_temp.g('CAMBIA_LIBRE', pg_temp.c('OW', format('public.recetario_insumo_guardar(%L::uuid, ''Ficticio 246 sin uso'', ''ml'', array[]::text[])', pg_temp.k('I6'))));
+select pg_temp.r('25 insumo en una ficha publicada: no cambia de unidad base (42501); sus alérgenos sí y queda registrado (en uso); uno sin uso cambia; el registro solo inserta y lo lee gerencia, no el personal',
+  pg_temp.err(pg_temp.j('CAMBIA_BASE')) = '42501' and not (pg_temp.j('CAMBIA_ALE') ? 'error') and not (pg_temp.j('CAMBIA_LIBRE') ? 'error')
+  and (select unidad_base from public.inv_receta_insumos where id = pg_temp.k('I1')) = 'g'
+  and exists (select 1 from public.inv_receta_insumo_cambios where insumo_id = pg_temp.k('I1') and campo = 'alergenos'
+                and antes = 'pescado' and despues = 'pescado,soja' and en_uso and hecho_por = pg_temp.k('OW'))
+  and exists (select 1 from public.inv_receta_insumo_cambios where insumo_id = pg_temp.k('I6') and campo = 'unidad_base' and not en_uso)
+  and not exists (select 1 from public.inv_receta_insumo_cambios where insumo_id = pg_temp.k('I1') and campo = 'unidad_base')
+  and pg_temp.directo(format('delete from public.inv_receta_insumo_cambios where insumo_id = %L', pg_temp.k('I1'))) = '42501'
+  and (pg_temp.n('MA', 'public.inv_receta_insumo_cambios') #>> '{}')::int >= 2
+  and (pg_temp.n('CK', 'public.inv_receta_insumo_cambios') #>> '{}') = '0',
+  concat_ws(' ', pg_temp.j('CAMBIA_BASE'), pg_temp.j('CAMBIA_ALE'), pg_temp.j('CAMBIA_LIBRE'), pg_temp.n('MA', 'public.inv_receta_insumo_cambios')));
+
 -- ── 13. P2: volumen ficticio (300 recetas, 3000 líneas) ──────────────────────────────────────────────────────────
 -- Siembra DIRECTA (dueño de la tabla, dentro de la transacción descartada): 200 insumos, 300 recetas de cocina activas
 -- en A con su base publicada de 10 líneas. Después se mide la lectura completa del personal y un guardar + publicar.
@@ -375,7 +400,7 @@ select pg_temp.r('22 P2 (300 recetas, 3000 líneas): lectura completa del person
 -- @@246R@@   (aquí va el cuerpo de scripts/sql/246_rollback.sql sin begin/commit)
 select pg_temp.r('23 rollback: no queda ninguna función ni política de la 246; las tablas con filas de personas y el bucket con archivos se conservan',
   not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace
-               and p.proname ~ '^_?recetario_' and p.proname <> '_recetario_alergenos_ok')
+               and p.proname ~ '^_?recetario_' and p.proname not in ('_recetario_alergenos_ok', '_recetario_solo_inserta'))
   and not exists (select 1 from pg_policies where policyname like 'recetario_fotos_%' or policyname like 'inv_receta%')
   and to_regclass('public.inv_receta_versiones') is not null
   and exists (select 1 from storage.buckets where id = 'recetario-fotos'));
@@ -386,7 +411,7 @@ select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', case when o
 do $$
 declare
   r record;
-  v_esp constant int := 26;
+  v_esp constant int := 28;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r246 where ok is not true order by n loop

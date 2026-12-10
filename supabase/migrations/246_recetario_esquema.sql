@@ -8,7 +8,8 @@
 -- (R1, #506).
 --
 -- Lo que esta migración fija:
---   · Seis tablas `inv_receta*` SIN NINGUNA COLUMNA DE PLATA (el costo es una lectura aparte, Fase 2). Glosario de
+--   · Seis tablas `inv_receta*` (más el registro de cambios del glosario, ronda 2) SIN NINGUNA COLUMNA DE PLATA (el costo
+--     es una lectura aparte, Fase 2). Glosario de
 --     insumos común a la marca (D-XML-1): nombre, unidad base y alérgenos.
 --   · `inv_recetas.tipo` ∈ plato · preparacion · reventa (cambio del 10-dic: «reventa» = receta de UNA línea de insumo,
 --     se vende tal cual).
@@ -38,6 +39,11 @@
 --   · `vigente_desde`: por defecto ahora; puede ser futura; no puede ser pasada (no se reescribe lo que ya rigió).
 --   · Ciclos y profundidad (≤ 4 niveles de sub-receta, como R1): se miran al guardar contra la última versión publicada
 --     de cada ámbito y al publicar.
+--   · (ronda 2) Una línea de insumo en una unidad que costea tiene que ser de la familia de la base del insumo; dash,
+--     pizca y a gusto pasan. La línea de SUB-RECETA no se compara con el rinde (el rinde es por versión y puede cambiar).
+--   · (ronda 2) Un insumo usado por una versión publicada no cambia de unidad base. Sus alérgenos SÍ pueden cambiar
+--     (corregir una omisión es seguridad alimentaria) y todo cambio del glosario queda en `inv_receta_insumo_cambios`
+--     (solo inserta, lo lee gerencia), con la marca de si estaba en uso.
 --   · Un borrador abierto por persona, receta y ámbito. Al publicar con contenido idéntico a la última publicada del
 --     mismo ámbito, el borrador se descarta y se devuelve la existente («sin_cambios»).
 --
@@ -233,6 +239,81 @@ drop trigger if exists trg_inv_receta_lineas_sin_truncate on public.inv_receta_l
 create trigger trg_inv_receta_lineas_sin_truncate before truncate on public.inv_receta_lineas
   for each statement execute function public._recetario_sin_truncate();
 
+-- ── 3b. Unidad de la línea compatible con el insumo; insumo usado en una ficha publicada (ronda 2) ─────────────────
+-- Una línea de insumo en una unidad que costea tiene que ser de la MISMA familia que la base del insumo (g/kg con g;
+-- ml/l/gal/oz/cdta/cda con ml; ud/hoja/porcion con ud). dash, pizca y a gusto no costean: pasan. El glosario no guarda
+-- conversiones entre familias (R1 las pide explícitas): sin conversión, una línea en ml de un insumo en g no se acepta.
+create or replace function public._recetario_linea_unidad()
+returns trigger language plpgsql set search_path = public, pg_temp as $$
+declare v_base text; v_ins text;
+begin
+  if new.insumo_id is null then return new; end if;
+  select u.base into v_base from public._recetario_unidad(new.unidad) u;
+  if v_base is null then return new; end if;                       -- no costea (dash, pizca, a gusto)
+  select i.unidad_base into v_ins from public.inv_receta_insumos i where i.id = new.insumo_id;
+  if v_ins is not null and v_ins <> v_base then
+    raise exception 'la unidad de la línea no es compatible con el insumo (línea en %, insumo en %)', new.unidad, v_ins
+      using errcode = '22023';
+  end if;
+  return new;
+end $$;
+revoke all on function public._recetario_linea_unidad() from public, anon, authenticated;
+drop trigger if exists trg_inv_receta_lineas_unidad on public.inv_receta_lineas;
+create trigger trg_inv_receta_lineas_unidad before insert or update on public.inv_receta_lineas
+  for each row execute function public._recetario_linea_unidad();
+
+-- Un insumo que usa alguna versión PUBLICADA no cambia de unidad base (la ficha publicada cambiaría de sentido). Los
+-- alérgenos sí pueden cambiar (corregir una omisión es seguridad alimentaria: bloquearlo sería peor), pero cada cambio de
+-- alérgenos, unidad, nombre o estado queda en `inv_receta_insumo_cambios` (solo inserta), que lee gerencia.
+create table if not exists public.inv_receta_insumo_cambios (
+  id          bigint      generated always as identity primary key,
+  insumo_id   uuid        not null references public.inv_receta_insumos (id),
+  campo       text        not null check (campo in ('nombre', 'unidad_base', 'alergenos', 'activo')),
+  antes       text,
+  despues     text,
+  en_uso      boolean     not null,          -- alguna versión publicada lo usaba al cambiar
+  hecho_por   uuid,
+  hecho_en    timestamptz not null default now()
+);
+create index if not exists inv_receta_insumo_cambios_insumo_idx on public.inv_receta_insumo_cambios (insumo_id, hecho_en desc);
+
+create or replace function public._recetario_insumo_cambio()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_uso boolean;
+begin
+  select exists (select 1 from public.inv_receta_lineas l join public.inv_receta_versiones v on v.id = l.version_id
+                  where l.insumo_id = old.id and v.estado = 'publicada') into v_uso;
+  if new.unidad_base is distinct from old.unidad_base and v_uso then
+    raise exception 'El insumo lo usa una ficha publicada: no cambia de unidad base (crear otro insumo y publicar versiones nuevas)'
+      using errcode = '42501';
+  end if;
+  insert into public.inv_receta_insumo_cambios (insumo_id, campo, antes, despues, en_uso, hecho_por)
+  select old.id, c.campo, c.antes, c.despues, v_uso, auth.uid()
+    from (values ('nombre', old.nombre, new.nombre),
+                 ('unidad_base', old.unidad_base, new.unidad_base),
+                 ('alergenos', array_to_string(old.alergenos, ','), array_to_string(new.alergenos, ',')),
+                 ('activo', old.activo::text, new.activo::text)) c(campo, antes, despues)
+   where c.antes is distinct from c.despues;
+  return new;
+end $$;
+revoke all on function public._recetario_insumo_cambio() from public, anon, authenticated;
+drop trigger if exists trg_inv_receta_insumos_cambio on public.inv_receta_insumos;
+create trigger trg_inv_receta_insumos_cambio before update on public.inv_receta_insumos
+  for each row execute function public._recetario_insumo_cambio();
+
+create or replace function public._recetario_solo_inserta()
+returns trigger language plpgsql set search_path = public, pg_temp as $$
+begin
+  raise exception '%: solo inserta (es el registro de cambios)', tg_table_name using errcode = '42501';
+end $$;
+revoke all on function public._recetario_solo_inserta() from public, anon, authenticated;
+drop trigger if exists trg_inv_receta_insumo_cambios_solo_inserta on public.inv_receta_insumo_cambios;
+create trigger trg_inv_receta_insumo_cambios_solo_inserta before update or delete on public.inv_receta_insumo_cambios
+  for each row execute function public._recetario_solo_inserta();
+drop trigger if exists trg_inv_receta_insumo_cambios_sin_truncate on public.inv_receta_insumo_cambios;
+create trigger trg_inv_receta_insumo_cambios_sin_truncate before truncate on public.inv_receta_insumo_cambios
+  for each statement execute function public._recetario_solo_inserta();
+
 -- ── 4. Permisos: rol, locales estrictos, áreas ──────────────────────────────────────────────────────────────────────
 create or replace function public._recetario_rol()
 returns text language sql stable security definer set search_path = public, pg_temp as $$
@@ -301,7 +382,7 @@ do $rls246$
 declare t text;
 begin
   foreach t in array array['inv_receta_categorias', 'inv_recetas', 'inv_receta_insumos', 'inv_receta_versiones',
-                           'inv_receta_lineas', 'inv_receta_local'] loop
+                           'inv_receta_lineas', 'inv_receta_local', 'inv_receta_insumo_cambios'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on table public.%I from public, anon, authenticated', t);
     execute format('grant select on table public.%I to authenticated', t);
@@ -342,6 +423,11 @@ create policy inv_receta_lineas_leer on public.inv_receta_lineas for select to a
 create policy inv_receta_local_leer on public.inv_receta_local for select to authenticated
   using (array[location_id] <@ (select public._recetario_mis_locales())
          and exists (select 1 from public.inv_recetas r where r.id = receta_id));
+
+-- Registro de cambios del glosario: solo gerencia (owner, contador, manager con algún local).
+create policy inv_receta_insumo_cambios_leer on public.inv_receta_insumo_cambios for select to authenticated
+  using ((select public._recetario_rol()) in ('owner', 'contador', 'manager')
+         and cardinality((select public._recetario_mis_locales())) > 0);
 
 -- ── 6. Bucket de fotos (privado) ────────────────────────────────────────────────────────────────────────────────────
 -- Ruta: <base|local>/<receta_id>/<archivo>. Leer: si la ruta es la foto de una versión que veo (misma regla), o si

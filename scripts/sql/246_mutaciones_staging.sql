@@ -1,4 +1,4 @@
--- 246_mutaciones_staging · Las cuatro mutaciones pedidas para la 246, en una base que YA la tiene (staging después de
+-- 246_mutaciones_staging · Las cuatro mutaciones pedidas (y dos de la ronda 2: unidad e insumo en uso) para la 246, en una base que YA la tiene (staging después de
 -- aplicarla). Cada una corre la prueba SIN la mutación (tiene que fallar) y CON ella (tiene que pasar = la prueba muerde),
 -- dentro de una subtransacción que se deshace; todo termina en error con el resumen (el conector muestra solo eso) y el
 -- ROLLBACK descarta los datos ficticios. Las 17 mutaciones completas sobre la batería: scripts/sql/246_pruebas.py --mutar todas.
@@ -46,7 +46,16 @@ insert into _m values
 ('personal_escribe', '03/04 cocina que escribe directo',
   pg_temp.probar(null, pg_temp.como_ck($s$insert into public.inv_receta_insumos (nombre, unidad_base) values ('Ficticio 246 directo', 'g')$s$)),
   pg_temp.probar('grant insert on public.inv_receta_insumos to authenticated; create policy mut on public.inv_receta_insumos for insert to authenticated with check (true)',
-                 pg_temp.como_ck($s$insert into public.inv_receta_insumos (nombre, unidad_base) values ('Ficticio 246 directo', 'g')$s$)));
+                 pg_temp.como_ck($s$insert into public.inv_receta_insumos (nombre, unidad_base) values ('Ficticio 246 directo', 'g')$s$))),
+-- ronda 2
+('unidad_incompatible', '24 línea en ml de un insumo en g',
+  pg_temp.probar(null, $s$insert into public.inv_receta_lineas (version_id, orden, insumo_id, cantidad, unidad) values ('00000000-0000-4000-8246-00000000c002', 0, '00000000-0000-4000-8246-00000000a001', 5, 'ml')$s$),
+  pg_temp.probar('drop trigger trg_inv_receta_lineas_unidad on public.inv_receta_lineas',
+                 $s$insert into public.inv_receta_lineas (version_id, orden, insumo_id, cantidad, unidad) values ('00000000-0000-4000-8246-00000000c002', 0, '00000000-0000-4000-8246-00000000a001', 5, 'ml')$s$)),
+('insumo_cambia_base', '25 insumo de una ficha publicada cambia de unidad base',
+  pg_temp.probar(null, $s$update public.inv_receta_insumos set unidad_base = 'ml' where id = '00000000-0000-4000-8246-00000000a001'$s$),
+  pg_temp.probar('drop trigger trg_inv_receta_insumos_cambio on public.inv_receta_insumos',
+                 $s$update public.inv_receta_insumos set unidad_base = 'ml' where id = '00000000-0000-4000-8246-00000000a001'$s$));
 do $con$ begin
   raise exception '246-MUTACIONES: %', (select json_agg(json_build_object('mutacion', mutacion, 'caso', caso, 'sin', sin_mutacion, 'con', con_mutacion,
     'muerde', sin_mutacion like 'error%' and con_mutacion = 'pasa')) from _m)::text;

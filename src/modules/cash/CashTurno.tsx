@@ -13,10 +13,9 @@ import {
   reemplazarPagoEnBase,
   getPreviousCierre,
   discardCashSession,
-  upsertSupplier,
   updateMiddayCheck,
 } from '../../shared/api/cash'
-import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR, CATEGORIAS_PROV } from './cashUtils'
+import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
 import { useDeletionNote } from './deletionNote'
 import { tipShiftToCaja, shiftLabel, dateCR } from '../../shared/utils'
@@ -26,6 +25,7 @@ import { uploadFacturaPhoto, movementAttachments } from '../../shared/api/factur
 import { listLinkedDocs } from '../../shared/api/documents'
 import FacturaThumbs from '../../shared/FacturaThumbs'
 import AgregarAsistente from './AgregarAsistente'
+import AltaProveedor from '../../shared/AltaProveedor'
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import { leerMonto, validarMovimiento, valorDelCuadro, MSG_MONTO_NEGATIVO } from './validarMovimiento'
@@ -518,23 +518,10 @@ export default function CashTurno({
   const fotoPreviews = useMemo(() => draftFotos.map(f => URL.createObjectURL(f)), [draftFotos])
   useEffect(() => () => { fotoPreviews.forEach(u => URL.revokeObjectURL(u)) }, [fotoPreviews])
 
-  // Alta rápida de proveedor desde la caja (cuando llega uno no registrado)
+  // Alta rápida de proveedor desde la caja (cuando llega uno no registrado). (Proveedores PR 3) Abre el alta compartida
+  // (cédula o «no emite FE», proveedor_alta de la 245): ya no se crea un proveedor con solo el nombre.
   const [addSupOpen,   setAddSupOpen]   = useState(false)
-  const [newSupName,   setNewSupName]   = useState('')
-  const [newSupCat,    setNewSupCat]    = useState('Otros')
-  const [newSupMethod, setNewSupMethod] = useState('Transferencia')
-  const [addSupSaving, setAddSupSaving] = useState(false)
-  const crearProveedor = async () => {
-    if (!newSupName.trim() || addSupSaving) return
-    setAddSupSaving(true)
-    try {
-      const s = await upsertSupplier({ name: newSupName.trim(), category: newSupCat, metodo_pago: newSupMethod, moneda: 'CRC' })
-      setDraftSup(s.id); setSupSearch(s.name); setSupOpen(false)
-      setAddSupOpen(false); setNewSupName('')
-      onRefresh()  // recargar la lista de proveedores en el padre
-    } catch (e) { onError(e instanceof Error ? e.message : 'Error creando proveedor') }
-    finally { setAddSupSaving(false) }
-  }
+  const [avisoAltaSup, setAvisoAltaSup] = useState<string | null>(null)
 
   // El ALTA de pagos nuevos ahora es por el asistente "➕ Agregar" (F4.3c). El modal de pago sobrevive
   // SOLO para EDITAR un pago existente (openEditPago) y para el guardado en el cierre (persistPago).
@@ -1532,36 +1519,24 @@ export default function CashTurno({
               })()}
             </div>
 
-            {/* Alta rápida de proveedor (sin salir de la caja) */}
+            {/* Alta rápida de proveedor (sin salir de la caja): el alta compartida de Proveedores PR 3 */}
             <div style={{ marginTop: '0.5rem' }}>
               {!addSupOpen ? (
-                <button type="button" onClick={() => { setAddSupOpen(true); setNewSupName(supSearch) }}
+                <button type="button" onClick={() => { setAvisoAltaSup(null); setAddSupOpen(true) }}
                   style={{ background: 'none', border: '1px dashed var(--c-linea)', color: 'var(--c-tinta)', borderRadius: 3, padding: '5px 10px', fontSize: '0.74rem', cursor: 'pointer' }}>
                   + Proveedor nuevo
                 </button>
               ) : (
-                <div style={{ border: '1px solid var(--c-linea)', borderRadius: 4, padding: '0.625rem' }}>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--c-tinta)', marginBottom: 6, fontWeight: 700 }}>Nuevo proveedor</div>
-                  <input type="text" className="tips-input-dark" style={{ width: '100%', marginBottom: 6 }} placeholder="Nombre del proveedor"
-                    value={newSupName} onChange={e => setNewSupName(e.target.value)} />
-                  <div style={{ display: 'flex', gap: '0.5rem', marginBottom: 6 }}>
-                    <select className="tips-input-dark" style={{ flex: 1 }} value={newSupCat} onChange={e => setNewSupCat(e.target.value)}>
-                      {CATEGORIAS_PROV.map(c => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                    <select className="tips-input-dark" style={{ flex: 1 }} value={newSupMethod} onChange={e => setNewSupMethod(e.target.value)}>
-                      {METODOS_PAGO_PROVEEDOR.map(m => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-                    <button type="button" onClick={() => setAddSupOpen(false)}
-                      style={{ background: 'none', border: '1px solid var(--c-linea)', color: 'var(--c-tinta)', borderRadius: 3, padding: '5px 10px', fontSize: '0.74rem', cursor: 'pointer' }}>Cancelar</button>
-                    <button type="button" onClick={crearProveedor} disabled={addSupSaving || !newSupName.trim()}
-                      style={{ background: 'var(--c-tinta)', border: 'none', color: 'var(--c-fondo)', borderRadius: 3, padding: '5px 12px', fontSize: '0.74rem', cursor: 'pointer', opacity: addSupSaving || !newSupName.trim() ? 0.5 : 1 }}>
-                      {addSupSaving ? 'Creando…' : 'Crear y usar'}
-                    </button>
-                  </div>
-                </div>
+                <AltaProveedor rol={profile?.role} textoInicial={supSearch.trim()} nombreSugerido={supSearch.trim()}
+                  valoresIniciales={{ categoria: 'Otros', metodoPago: 'Transferencia', moneda: 'CRC' }}
+                  onCancelar={() => setAddSupOpen(false)}
+                  onListo={p => {
+                    setDraftSup(p.supplierId); setSupSearch(p.nombre); setSupOpen(false)
+                    setAddSupOpen(false); setAvisoAltaSup(p.aviso)
+                    onRefresh()  // recargar la lista de proveedores en el padre
+                  }} />
               )}
+              {avisoAltaSup && <div role="status" style={{ fontSize: '0.7rem', color: 'var(--c-musgo)', marginTop: 4 }}>✓ {avisoAltaSup}</div>}
             </div>
 
             <div className="cd-grid2" style={{ marginTop: '0.75rem' }}>

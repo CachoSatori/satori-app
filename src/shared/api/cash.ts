@@ -981,15 +981,15 @@ export async function getSuppliers(): Promise<Supplier[]> {
   })
 }
 
-export async function upsertSupplier(params: ParamsProveedor): Promise<Supplier> {
-  // Mig 215: la edición manda solo lo que vino (payloadProveedor); el trigger de la base frena a cajero y manager si
-  // tocan datos de pago, y el error se traduce a «Solo el dueño puede cambiar los datos de pago».
+/** Edición de un proveedor que ya existe. (Proveedores PR 3) Esta función ya NO crea: el alta va siempre por
+ *  `altaProveedor` (shared/api/proveedores.ts → `proveedor_alta`, mig 245), con cédula o «no emite FE».
+ *  Mig 215: la edición manda solo lo que vino (payloadProveedor); el trigger de la base frena a cajero y manager si
+ *  tocan datos de pago, y el error se traduce a «Solo el dueño puede cambiar los datos de pago». */
+export async function updateSupplier(params: ParamsProveedor & { id: string }): Promise<Supplier> {
   const payload = payloadProveedor(params)
-  if (params.id) payload.id = params.id
-
-  const { data, error } = params.id
-    ? await supabase.from('suppliers').update(payload as unknown as Tables['suppliers']['Update']).eq('id', params.id).select().single()
-    : await supabase.from('suppliers').insert(payload as unknown as Tables['suppliers']['Insert']).select().single()
+  payload.id = params.id
+  const { data, error } = await supabase.from('suppliers')
+    .update(payload as unknown as Tables['suppliers']['Update']).eq('id', params.id).select().single()
   if (error) throw new Error(mensajeErrorProveedor(error))
   return data as Supplier
 }

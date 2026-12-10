@@ -1,0 +1,134 @@
+// Inventario C2 · lógica pura del conteo. Datos e ids ficticios.
+import { describe, expect, it } from 'vitest'
+import {
+  NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, fueraDeBanda, leerTecleado, mover,
+  parsearCatalogo, eranKilos, pendienteDe, pideGramos, subsDeRol, valorDesde,
+  type LugarConteo, type ProductoConteo, type ValorLinea,
+} from './conteoLogica'
+
+const P = (id: string, extra: Partial<ProductoConteo> = {}): ProductoConteo =>
+  ({ id, nombre: `Producto ${id}`, unidad: 'ud', orden: 1, banda_min: null, banda_max: null, ...extra })
+const LUGAR: LugarConteo = { id: 'L1', nombre: 'Estante A', orden: 1, envio: null,
+  productos: [P('a', { banda_min: 2, banda_max: 18 }), P('b'), P('c', { unidad: 'g' })] }
+const v = (cantidad: number | null, extra: Partial<ValorLinea> = {}): ValorLinea => ({ ...VACIO, cantidad, ...extra })
+
+describe('catálogo: lista blanca (nunca stock, costo ni proveedor)', () => {
+  it('copia solo nombre, unidad, orden y banda aunque el servidor mande más', () => {
+    const c = parsearCatalogo({
+      local: 'local-ficticio', area: 'barra', hoy: '2026-12-08', fecha_conteo: '2026-12-07', abierta: true,
+      stock: 999, costo: 123,
+      empleados: [{ id: 'e1', nombre: 'Ana P.', salario: 1 }],
+      lugares: [{ id: 'L1', nombre: 'Estante', orden: 1, envio: null, costo_total: 5,
+        productos: [{ id: 'p1', nombre: 'Ron', unidad: 'botella', orden: 1, banda_min: 1, banda_max: 9,
+          stock: 77, costo: 4500, costo_manual: 4500, proveedor: 'Distribuidora Ficticia', cuenta_pl: 'x' }] }],
+    })!
+    const texto = JSON.stringify(c)
+    for (const prohibido of ['stock', 'costo', 'proveedor', 'cuenta_pl', 'salario', '4500', 'Distribuidora']) {
+      expect(texto).not.toContain(prohibido)
+    }
+    expect(Object.keys(c.lugares[0].productos[0]).sort()).toEqual(['banda_max', 'banda_min', 'id', 'nombre', 'orden', 'unidad'])
+  })
+  it('ilegible → null', () => {
+    expect(parsearCatalogo(null)).toBeNull()
+    expect(parsearCatalogo({ local: 'x', area: 'bodega', fecha_conteo: '2026-12-07' })).toBeNull()
+  })
+})
+
+describe('teclado', () => {
+  it('vacío o ilegible es null (vacío no es cero); coma decimal', () => {
+    expect(leerTecleado('')).toBeNull()
+    expect(leerTecleado(',')).toBeNull()
+    expect(leerTecleado('abc')).toBeNull()
+    expect(leerTecleado('0')).toBe(0)
+    expect(leerTecleado('2,5')).toBe(2.5)
+  })
+  it('botella abierta: cerradas + fracción', () => {
+    expect(valorDesde('3', 0.5)).toMatchObject({ cantidad: 3.5, cerradas: 3, fraccion: 0.5 })
+    expect(valorDesde('', 0.25)).toMatchObject({ cantidad: 0.25, cerradas: 0, fraccion: 0.25 })
+    expect(valorDesde('', null)).toEqual(VACIO)
+  })
+})
+
+describe('banda y «¿Son gramos?»', () => {
+  it('fuera de banda solo con banda', () => {
+    expect(fueraDeBanda(1, { banda_min: 2, banda_max: 18 })).toBe(true)
+    expect(fueraDeBanda(19, { banda_min: 2, banda_max: 18 })).toBe(true)
+    expect(fueraDeBanda(2, { banda_min: 2, banda_max: 18 })).toBe(false)
+    expect(fueraDeBanda(500, { banda_min: null, banda_max: null })).toBe(false)
+  })
+  it('gramos: solo unidad g con un número chico (¿contó en kilos?)', () => {
+    expect(pideGramos(v(2), 'g')).toBe(true)
+    expect(pideGramos(v(2), 'ud')).toBe(false)
+    expect(pideGramos(v(850), 'g')).toBe(false)
+    expect(pideGramos(v(0), 'g')).toBe(false)
+    expect(eranKilos(v(2.5))).toMatchObject({ cantidad: 2500, gramos_confirmado: true })
+    expect(pideGramos(v(2, { gramos_confirmado: true }), 'g')).toBe(false)
+  })
+  it('cambiar el número borra el «Sí, son N»', () => {
+    expect(conNuevoValor(v(30, { fuera_confirmado: true }), v(31)).fuera_confirmado).toBe(false)
+    expect(conNuevoValor(v(30, { fuera_confirmado: true }), v(30)).fuera_confirmado).toBe(true)
+  })
+  it('pendiente: gramos antes que banda', () => {
+    expect(pendienteDe(v(5), P('x', { unidad: 'g', banda_min: 100, banda_max: 900 }))).toBe('gramos')
+    expect(pendienteDe(v(50), P('x', { banda_min: 1, banda_max: 9 }))).toBe('fuera')
+    expect(pendienteDe(v(50, { fuera_confirmado: true }), P('x', { banda_min: 1, banda_max: 9 }))).toBeNull()
+  })
+})
+
+describe('armarEnvio', () => {
+  const base = { id: 'id-1', lugar: LUGAR, empleado_id: 'e1', enviado_en: '2026-12-07T14:00:00.000Z' }
+  it('VACÍO NO ES CERO: lo vacío no viaja; «No hay (0)» sí', () => {
+    const r = armarEnvio({ ...base, tipo: 'parcial', valores: { a: v(5), b: VACIO, c: NO_HAY } })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.envio.lineas.map(l => [l.producto_id, l.cantidad])).toEqual([['a', 5], ['c', 0]])
+    expect(r.envio.lineas.some(l => l.producto_id === 'b')).toBe(false)
+  })
+  it('completo con vacíos no sale (pide «No hay (0)»)', () => {
+    const r = armarEnvio({ ...base, tipo: 'completo', valores: { a: v(5) } })
+    expect(r).toMatchObject({ ok: false, motivo: 'faltan', productos: ['b', 'c'] })
+  })
+  it('fuera de banda sin confirmar no sale, ni parcial ni completo', () => {
+    for (const tipo of ['parcial', 'completo'] as const) {
+      const r = armarEnvio({ ...base, tipo, valores: { a: v(40), b: v(1), c: v(100) } })
+      expect(r).toMatchObject({ ok: false, motivo: 'pendientes', productos: ['a'] })
+    }
+    const ok = armarEnvio({ ...base, tipo: 'completo', valores: { a: v(40, { fuera_confirmado: true }), b: v(1), c: v(100) } })
+    expect(ok.ok && ok.envio.lineas[0]).toMatchObject({ producto_id: 'a', cantidad: 40, fuera_confirmado: true })
+  })
+  it('«¿Son gramos?» sin responder no sale', () => {
+    expect(armarEnvio({ ...base, tipo: 'parcial', valores: { c: v(3) } })).toMatchObject({ ok: false, motivo: 'pendientes' })
+  })
+  it('sin nombre o sin ninguna línea no sale; no lleva fecha de conteo (la pone la base)', () => {
+    expect(armarEnvio({ ...base, empleado_id: null, tipo: 'parcial', valores: { a: v(5) } })).toMatchObject({ ok: false, motivo: 'sin_nombre' })
+    expect(armarEnvio({ ...base, tipo: 'parcial', valores: {} })).toMatchObject({ ok: false, motivo: 'sin_lineas' })
+    const r = armarEnvio({ ...base, tipo: 'parcial', valores: { a: v(5) } })
+    expect(r.ok && Object.keys(r.envio).sort()).toEqual(['empleado_id', 'enviado_en', 'id', 'lineas', 'lugar_id', 'tipo'])
+  })
+})
+
+describe('lista vieja, estado, orden, fecha, subpestañas', () => {
+  it('ajustarALista deja solo los productos que siguen en el lugar, mismo id', () => {
+    const r = armarEnvio({ id: 'id-9', lugar: LUGAR, empleado_id: 'e1', tipo: 'parcial', enviado_en: 'x', valores: { a: v(5), b: v(2) } })
+    if (!r.ok) throw new Error('no armó')
+    const n = ajustarALista(r.envio, { ...LUGAR, productos: [LUGAR.productos[1]] })!
+    expect(n.id).toBe('id-9')
+    expect(n.lineas.map(l => l.producto_id)).toEqual(['b'])
+    expect(ajustarALista(r.envio, undefined)).toBeNull()
+  })
+  it('estado del lugar', () => {
+    expect(estadoLugar(LUGAR, { enCola: false, rechazado: false, borrador: false })).toBe('sin_contar')
+    expect(estadoLugar({ ...LUGAR, envio: { tipo: 'completo', aprobado: false } }, { enCola: false, rechazado: false, borrador: false })).toBe('enviado')
+    expect(estadoLugar(LUGAR, { enCola: true, rechazado: false, borrador: true })).toBe('en_cola')
+  })
+  it('mover', () => {
+    expect(mover(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a'])
+    expect(mover(['a', 'b'], 0, 5)).toEqual(['a', 'b'])
+  })
+  it('fecha larga sin zona', () => { expect(fechaLarga('2026-12-07')).toBe('Lunes 7 de diciembre') })
+  it('Aparatos y Áreas solo owner y manager', () => {
+    expect(subsDeRol('owner')).toEqual(['contar', 'lugares', 'aparatos', 'areas'])
+    expect(subsDeRol('barman')).toEqual(['contar', 'lugares'])
+    expect(subsDeRol('contador')).toEqual(['contar', 'lugares'])
+  })
+})

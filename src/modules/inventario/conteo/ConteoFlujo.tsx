@@ -1,0 +1,406 @@
+// Inventario C2 · las pantallas del conteo, iguales en el aparato sin sesión y en la app con sesión:
+//   área (Barra / Cocina) → quién cuenta → lugares con su estado → un lugar con sus productos en el orden de la
+//   estantería y el teclado propio. «Seguir después» manda un parcial y guarda lo tecleado; «Enviar» manda el completo.
+// Lo que cambia entre aparato y sesión entra por `FuenteConteo` (catálogo, «la vez pasada», enviar, cola).
+// Nunca stock, costo ni proveedor: el catálogo no los trae y esta pantalla no los pide.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Aviso } from '../../../shared/ui/estandar'
+import {
+  NOMBRE_AREA, NO_HAY, TEXTO_ESTADO, VACIO, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, numeroTexto,
+  eranKilos, pendienteDe, valorDesde, valorTexto,
+  type Area, type CatalogoConteo, type Fraccion, type LugarConteo, type ProductoConteo, type TipoEnvio, type ValorLinea,
+} from './conteoLogica'
+import { descartar, encolar, vaciar, type AlmacenCola, type ItemCola, type ModoConteo, type ResultadoEnvio } from './colaConteo'
+import { borrarBorrador, guardarBorrador, guardarCatalogo, hayStorage, leerBorrador, leerCatalogo } from './almacenAparato'
+import { Teclado } from './Teclado'
+import './conteo.css'
+
+type R<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean }
+
+export interface FuenteConteo {
+  modo: ModoConteo
+  local: string
+  areas: Area[]
+  catalogo: (area: Area) => Promise<R<CatalogoConteo>>
+  /** Solo el aparato: «la vez pasada» cuando el valor cae fuera de la banda. */
+  vezPasada?: (lugar: string, producto: string, valor: number) => Promise<R<{ fuera: boolean; fecha: string | null; cantidad: number | null }>>
+  enviar: (item: ItemCola) => Promise<ResultadoEnvio>
+  almacen: AlmacenCola
+  nuevoId?: () => string
+  ahora?: () => Date
+  /** Cada cuánto reintenta la cola (ms). 0 = solo al volver la señal y al entrar. */
+  cadaMs?: number
+}
+
+const uuid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID()
+  : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16) }))
+
+interface Leido { catalogo: CatalogoConteo | null; deGuardado: boolean; error: string | null }
+/** Respuesta del catálogo → qué mostrar. Sin señal: la última lista guardada en el aparato, si hay. */
+function leido(fuente: FuenteConteo, a: Area, r: R<CatalogoConteo>): Leido {
+  if (r.ok) { guardarCatalogo(fuente.modo, r.data); return { catalogo: r.data, deGuardado: false, error: null } }
+  if (r.red) {
+    const g = leerCatalogo(fuente.modo, fuente.local, a)
+    return g ? { catalogo: g, deGuardado: true, error: null }
+      : { catalogo: null, deGuardado: false, error: 'Sin señal y sin una lista guardada en este aparato: conectate una vez para bajar la lista.' }
+  }
+  return { catalogo: null, deGuardado: false, error: r.error }
+}
+
+export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
+  const [area, setArea] = useState<Area | null>(fuente.areas.length === 1 ? fuente.areas[0] : null)
+  const [catalogo, setCatalogo] = useState<CatalogoConteo | null>(null)
+  const [deGuardado, setDeGuardado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [empleado, setEmpleado] = useState<string | null>(null)
+  const [lugarId, setLugarId] = useState<string | null>(null)
+  const [cola, setCola] = useState<ItemCola[]>(() => fuente.almacen.leer())
+  const [mensaje, setMensaje] = useState<{ tipo: 'hecho' | 'atencion' | 'error'; texto: string } | null>(null)
+
+  const leerCola = useCallback(() => setCola(fuente.almacen.leer()), [fuente.almacen])
+
+  const aplicar = useCallback((r: Leido) => {
+    if (r.catalogo) { setCatalogo(r.catalogo); setDeGuardado(r.deGuardado); setError(null) } else if (r.error) setError(r.error)
+  }, [])
+  const cargar = useCallback(async (a: Area, silencioso = false) => {
+    const r = leido(fuente, a, await fuente.catalogo(a))
+    aplicar(silencioso ? { ...r, error: null } : r)
+  }, [fuente, aplicar])
+
+  useEffect(() => {
+    if (!area) return
+    let vivo = true
+    void fuente.catalogo(area).then(r => { if (vivo) aplicar(leido(fuente, area, r)) })
+    return () => { vivo = false }
+  }, [area, fuente, aplicar])
+
+  const mandarCola = useCallback(async () => {
+    const res = await vaciar(fuente.almacen, fuente.enviar, async item => {
+      const r = await fuente.catalogo(item.area)
+      if (!r.ok) return r.red ? 'red' : undefined
+      guardarCatalogo(fuente.modo, r.data)
+      return r.data.lugares.find(l => l.id === item.envio.lugar_id)
+    })
+    leerCola()
+    if (res.enviados > 0) {
+      if (area) void cargar(area, true)
+      if (res.quedan === 0) setMensaje(m => (m?.tipo === 'atencion' ? { tipo: 'hecho', texto: 'Volvió la señal: se envió lo que estaba guardado.' } : m))
+    }
+    return res
+  }, [fuente, leerCola, area, cargar])
+
+  // la cola sale sola: al entrar, al volver la señal y cada tanto
+  const mandarRef = useRef(mandarCola)
+  useEffect(() => { mandarRef.current = mandarCola }, [mandarCola])
+  useEffect(() => {
+    const ir = () => { void mandarRef.current() }
+    ir()
+    window.addEventListener('online', ir)
+    const cada = fuente.cadaMs ?? 30_000
+    const t = cada > 0 ? window.setInterval(ir, cada) : undefined
+    return () => { window.removeEventListener('online', ir); if (t) window.clearInterval(t) }
+  }, [fuente.cadaMs])
+
+  const pendientes = cola.filter(i => i.estado === 'pendiente')
+  const rechazados = cola.filter(i => i.estado === 'rechazado')
+  const lugar = catalogo?.lugares.find(l => l.id === lugarId) ?? null
+  const nombreEmpleado = catalogo?.empleados.find(e => e.id === empleado)?.nombre ?? null
+
+  async function alEnviar(item: ItemCola) {
+    encolar(fuente.almacen, item)
+    if (item.envio.tipo === 'completo') borrarBorrador(fuente.modo, fuente.local, item.envio.lugar_id, item.fecha_catalogo)
+    leerCola()
+    setLugarId(null)
+    await mandarCola()
+    const queda = fuente.almacen.leer().find(i => i.id === item.id)
+    if (!queda) setMensaje({ tipo: 'hecho', texto: item.envio.tipo === 'completo' ? 'Enviado. ¡Gracias!' : 'Guardado a medias y enviado. Seguí cuando puedas.' })
+    else if (queda.estado === 'pendiente') setMensaje({ tipo: 'atencion', texto: 'Sin señal: quedó guardado en este aparato y sale solo cuando vuelva la señal.' })
+    else setMensaje({ tipo: 'error', texto: queda.motivo ?? 'No se pudo enviar.' })
+  }
+
+  return (
+    <div className="cnt est">
+      {(pendientes.length > 0 || rechazados.length > 0) && (
+        <div className="cnt-cola" data-testid="cola">
+          {pendientes.length > 0 && (
+            <Aviso tipo="atencion" titulo={`${pendientes.length === 1 ? 'Un envío espera' : `${pendientes.length} envíos esperan`} señal.`}>
+              Salen solos cuando vuelva. <button type="button" className="cnt-link" onClick={() => void mandarCola()}>Probar ahora</button>
+            </Aviso>
+          )}
+          {rechazados.map(r => (
+            <Rechazado key={r.id} item={r} lugar={catalogo?.lugares.find(l => l.id === r.envio.lugar_id)?.nombre}
+              onDescartar={() => { descartar(fuente.almacen, r.id); leerCola() }} />
+          ))}
+        </div>
+      )}
+      {mensaje && !lugar && (
+        <div className="cnt-mensaje"><Aviso tipo={mensaje.tipo} titulo={mensaje.texto} /></div>
+      )}
+
+      {!area ? (
+        <section className="cnt-paso">
+          <h2 className="cnt-titulo">¿Qué vas a contar?</h2>
+          <div className="cnt-opciones">
+            {fuente.areas.map(a => (
+              <button key={a} type="button" className="cnt-opcion grande" onClick={() => { setCatalogo(null); setError(null); setArea(a); setMensaje(null) }}>{NOMBRE_AREA[a]}</button>
+            ))}
+          </div>
+        </section>
+      ) : !catalogo && !error ? (
+        <p className="cnt-nota" role="status">Cargando la lista…</p>
+      ) : error ? (
+        <section className="cnt-paso">
+          <Aviso tipo="error" titulo={error} />
+          <div className="cnt-pie">
+            <button type="button" className="cnt-accion" onClick={() => { setError(null); void cargar(area) }}>Probar de nuevo</button>
+            {fuente.areas.length > 1 && <button type="button" className="cnt-accion texto" onClick={() => { setArea(null); setError(null) }}>‹ Otra área</button>}
+          </div>
+        </section>
+      ) : !catalogo ? null : !empleado ? (
+        <section className="cnt-paso">
+          <Encabezado catalogo={catalogo} deGuardado={deGuardado} onArea={fuente.areas.length > 1 ? () => { setArea(null); setCatalogo(null) } : undefined} />
+          <h2 className="cnt-titulo">¿Quién cuenta?</h2>
+          {catalogo.empleados.length === 0 ? (
+            <Aviso tipo="atencion" titulo="No hay nombres para este local.">Avisá al gerente.</Aviso>
+          ) : (
+            <div className="cnt-opciones nombres">
+              {catalogo.empleados.map(e => (
+                <button key={e.id} type="button" className="cnt-opcion" onClick={() => { setEmpleado(e.id); setMensaje(null) }}>{e.nombre}</button>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : !lugar ? (
+        <section className="cnt-paso">
+          <Encabezado catalogo={catalogo} deGuardado={deGuardado} onArea={fuente.areas.length > 1 ? () => { setArea(null); setCatalogo(null); setLugarId(null) } : undefined} />
+          <p className="cnt-quien">Cuenta: <strong>{nombreEmpleado}</strong>{' '}
+            <button type="button" className="cnt-link" onClick={() => { setEmpleado(null); setMensaje(null) }}>Cambiar</button></p>
+          {!catalogo.abierta && (
+            <Aviso tipo="atencion" titulo="Este conteo no está abierto.">
+              {`Se cuenta a la apertura, los lunes y el día 1, y se puede enviar hasta el día siguiente. Si el área todavía no arrancó, avisá al gerente.`}
+            </Aviso>
+          )}
+          {catalogo.lugares.length === 0 ? (
+            <Aviso tipo="atencion" titulo="Todavía no hay lugares cargados para esta área.">El jefe del área o el gerente los arma en «Lugares».</Aviso>
+          ) : (
+            <ul className="cnt-lugares">
+              {catalogo.lugares.map(l => {
+                const enCola = pendientes.some(i => i.envio.lugar_id === l.id && i.fecha_catalogo === catalogo.fecha_conteo)
+                const rech = rechazados.some(i => i.envio.lugar_id === l.id && i.fecha_catalogo === catalogo.fecha_conteo)
+                const borr = !!leerBorrador(fuente.modo, fuente.local, l.id, catalogo.fecha_conteo)
+                const est = estadoLugar(l, { enCola, rechazado: rech, borrador: borr })
+                return (
+                  <li key={l.id}>
+                    <button type="button" className="cnt-lugar" disabled={!catalogo.abierta || l.productos.length === 0}
+                      onClick={() => { setLugarId(l.id); setMensaje(null) }}>
+                      <span className="cnt-lugar-nombre">{l.nombre}</span>
+                      <span className="cnt-lugar-detalle">{l.productos.length} productos</span>
+                      <span className={`cnt-estado ${est}`} data-testid={`estado-${l.id}`}>{TEXTO_ESTADO[est]}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      ) : (
+        <PantallaLugar key={lugar.id} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
+          nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
+          onVolver={() => setLugarId(null)} onEnviar={alEnviar} />
+      )}
+    </div>
+  )
+}
+
+function Encabezado({ catalogo, deGuardado, onArea }: { catalogo: CatalogoConteo; deGuardado: boolean; onArea?: () => void }) {
+  return (
+    <header className="cnt-encabezado">
+      <div>
+        <div className="cnt-area">{NOMBRE_AREA[catalogo.area]}</div>
+        <div className="cnt-fecha">Conteo de apertura · {fechaLarga(catalogo.fecha_conteo)}</div>
+      </div>
+      {onArea && <button type="button" className="cnt-link" onClick={onArea}>Otra área</button>}
+      {deGuardado && <p className="cnt-nota">Sin señal: estás usando la última lista guardada en este aparato.</p>}
+    </header>
+  )
+}
+
+function Rechazado({ item, lugar, onDescartar }: { item: ItemCola; lugar?: string; onDescartar: () => void }) {
+  const [seguro, setSeguro] = useState(false)
+  return (
+    <div className="cnt-rechazado" role="alert">
+      <Aviso tipo="error" titulo={`No se pudo enviar ${lugar ?? 'un lugar'}.`}>{item.motivo ?? ''}</Aviso>
+      {seguro ? (
+        <span className="cnt-pie">
+          ¿Seguro? Se borra lo que se tecleó en este envío.{' '}
+          <button type="button" className="cnt-link peligro" onClick={onDescartar}>Sí, descartar</button>{' '}
+          <button type="button" className="cnt-link" onClick={() => setSeguro(false)}>No</button>
+        </span>
+      ) : (
+        <button type="button" className="cnt-link" onClick={() => setSeguro(true)}>Descartar este envío</button>
+      )}
+    </div>
+  )
+}
+
+type Pregunta =
+  | { tipo: 'gramos'; producto: ProductoConteo; valor: ValorLinea }
+  | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'cargando' | 'sin' }
+
+function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVolver, onEnviar }: {
+  fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
+  nuevoId: () => string; ahora: () => Date; onVolver: () => void; onEnviar: (item: ItemCola) => Promise<void>
+}) {
+  const fecha = catalogo.fecha_conteo
+  const [valores, setValores] = useState<Record<string, ValorLinea>>(() => {
+    const b = leerBorrador(fuente.modo, fuente.local, lugar.id, fecha)
+    const ids = new Set(lugar.productos.map(p => p.id))
+    return Object.fromEntries(Object.entries(b?.valores ?? {}).filter(([k]) => ids.has(k)))
+  })
+  const [activo, setActivo] = useState<string | null>(lugar.productos[0]?.id ?? null)
+  const [texto, setTexto] = useState('')
+  const [fraccion, setFraccion] = useState<Fraccion | null>(null)
+  const [pregunta, setPregunta] = useState<Pregunta | null>(null)
+  const [aviso, setAviso] = useState<{ texto: string; productos: string[] } | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [sinGuardar] = useState(() => !hayStorage())
+
+  useEffect(() => {
+    guardarBorrador(fuente.modo, fuente.local, lugar.id, fecha, { empleado_id: empleado, valores, actualizado: new Date().toISOString() })
+  }, [valores, fuente.modo, fuente.local, lugar.id, fecha, empleado])
+
+  const producto = useMemo(() => lugar.productos.find(p => p.id === activo) ?? null, [lugar, activo])
+
+  const abrir = (p: ProductoConteo) => {
+    const v = valores[p.id] ?? VACIO
+    setActivo(p.id); setPregunta(null)
+    setFraccion(v.fraccion)
+    setTexto(v.cantidad === null ? '' : v.fraccion !== null ? (v.cerradas ? String(v.cerradas) : '') : numeroTexto(v.cantidad))
+  }
+  const siguiente = (desde: string) => {
+    const i = lugar.productos.findIndex(p => p.id === desde)
+    const prox = lugar.productos.slice(i + 1).find(p => (valores[p.id] ?? VACIO).cantidad === null) ?? lugar.productos[i + 1]
+    if (prox) abrir(prox); else { setActivo(null); setTexto(''); setFraccion(null) }
+  }
+
+  const fijar = (p: ProductoConteo, v: ValorLinea) => setValores(prev => ({ ...prev, [p.id]: v }))
+
+  /** Revisa una línea recién tecleada: «¿Son gramos?» y después la banda. Sin nada que preguntar, sigue. */
+  const revisar = (p: ProductoConteo, v: ValorLinea) => {
+    fijar(p, v)
+    const pend = pendienteDe(v, p)
+    if (pend === 'gramos') { setPregunta({ tipo: 'gramos', producto: p, valor: v }); return }
+    if (pend === 'fuera') {
+      if (fuente.vezPasada && v.cantidad !== null) {
+        setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'cargando' })
+        void fuente.vezPasada(lugar.id, p.id, v.cantidad).then(r => {
+          setPregunta(q => (q && q.tipo === 'fuera' && q.producto.id === p.id && q.valor.cantidad === v.cantidad
+            ? { ...q, vez: r.ok && r.data.fuera ? { fecha: r.data.fecha, cantidad: r.data.cantidad } : 'sin' } : q))
+        })
+      } else {
+        setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' })
+      }
+      return
+    }
+    setPregunta(null)
+    siguiente(p.id)
+  }
+
+  const listo = () => {
+    if (!producto) return
+    const v = conNuevoValor(valores[producto.id] ?? VACIO, valorDesde(texto, fraccion))
+    if (v.cantidad === null) { fijar(producto, VACIO); setPregunta(null); siguiente(producto.id); return }
+    revisar(producto, v)
+  }
+
+  async function enviar(tipo: TipoEnvio) {
+    const r = armarEnvio({ id: nuevoId(), lugar, empleado_id: empleado, tipo, valores, enviado_en: ahora().toISOString() })
+    if (!r.ok) {
+      setAviso({ texto: r.texto, productos: r.productos })
+      const primero = lugar.productos.find(p => r.productos.includes(p.id))
+      if (primero) abrir(primero)
+      return
+    }
+    setEnviando(true)
+    await onEnviar({ id: r.envio.id, modo: fuente.modo, local: fuente.local, area: catalogo.area, fecha_catalogo: fecha,
+      envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' })
+  }
+
+  const marcados = new Set(aviso?.productos ?? [])
+  return (
+    <section className="cnt-paso cnt-lugar-pantalla">
+      <header className="cnt-encabezado">
+        <button type="button" className="cnt-link" onClick={onVolver}>‹ Lugares</button>
+        <div>
+          <div className="cnt-area">{lugar.nombre}</div>
+          <div className="cnt-fecha">{NOMBRE_AREA[catalogo.area]} · {fechaLarga(fecha)}</div>
+        </div>
+      </header>
+      {sinGuardar && <Aviso tipo="atencion" titulo="Este navegador no guarda lo tecleado.">Si se cierra, se pierde: enviá apenas termines.</Aviso>}
+      <ol className="cnt-productos">
+        {lugar.productos.map(p => {
+          const v = valores[p.id] ?? VACIO
+          const pend = pendienteDe(v, p)
+          return (
+            <li key={p.id}>
+              <button type="button" data-testid={`prod-${p.id}`}
+                className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
+                onClick={() => abrir(p)}>
+                <span className="cnt-producto-nombre">{p.nombre}</span>
+                <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{p.unidad}</small></span>
+                {pend && <span className="cnt-revisar">Revisar</span>}
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+
+      {pregunta?.tipo === 'gramos' && (
+        <div className="cnt-pregunta" role="dialog" aria-label="¿Son gramos?">
+          <p><strong>¿Son gramos?</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} g de {pregunta.producto.nombre}. Este producto se cuenta en gramos.</p>
+          <div className="cnt-pie">
+            <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
+              Sí, son {numeroTexto(pregunta.valor.cantidad)} g
+            </button>
+            <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, eranKilos(pregunta.valor))}>
+              No, eran kilos ({numeroTexto(eranKilos(pregunta.valor).cantidad)} g)
+            </button>
+          </div>
+        </div>
+      )}
+      {pregunta?.tipo === 'fuera' && (
+        <div className="cnt-pregunta" role="dialog" aria-label="Muy distinto">
+          <p><strong>Muy distinto a la vez pasada.</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} {pregunta.producto.unidad} de {pregunta.producto.nombre}.</p>
+          {pregunta.vez === 'cargando' ? <p className="cnt-nota">Buscando la vez pasada…</p>
+            : pregunta.vez !== 'sin' && pregunta.vez.cantidad !== null
+              ? <p data-testid="vez-pasada">La vez pasada{pregunta.vez.fecha ? ` (${fechaLarga(pregunta.vez.fecha)})` : ''}: <strong>{numeroTexto(pregunta.vez.cantidad)} {pregunta.producto.unidad}</strong></p>
+              : null}
+          <div className="cnt-pie">
+            <button type="button" className="cnt-accion" onClick={() => { setPregunta(null); abrir(pregunta.producto); setTexto('') ; setFraccion(null) }}>Corregir</button>
+            <button type="button" className="cnt-accion primaria" onClick={() => {
+              fijar(pregunta.producto, { ...pregunta.valor, fuera_confirmado: true }); setPregunta(null); siguiente(pregunta.producto.id)
+            }}>Sí, son {numeroTexto(pregunta.valor.cantidad)}</button>
+          </div>
+        </div>
+      )}
+
+      {producto && !pregunta && (
+        <div className="cnt-teclado-caja">
+          <div className="cnt-teclado-producto">{producto.nombre}</div>
+          <Teclado texto={texto} fraccion={fraccion} unidad={producto.unidad}
+            onTexto={setTexto} onFraccion={setFraccion}
+            onNoHay={() => { setTexto('0'); setFraccion(null); revisar(producto, conNuevoValor(valores[producto.id] ?? VACIO, NO_HAY)) }}
+            onVaciar={() => { setTexto(''); setFraccion(null); fijar(producto, VACIO) }}
+            onListo={listo} />
+        </div>
+      )}
+
+      {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
+      <div className="cnt-pie fijo">
+        <button type="button" className="cnt-accion" disabled={enviando} onClick={() => void enviar('parcial')}>Seguir después</button>
+        <button type="button" className="cnt-accion primaria" disabled={enviando} onClick={() => void enviar('completo')}>Enviar</button>
+      </div>
+    </section>
+  )
+}

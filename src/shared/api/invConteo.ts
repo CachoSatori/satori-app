@@ -1,0 +1,179 @@
+// ── Inventario C2 (mig 244): conteo físico de Barra y Cocina — configuración, aparatos y envíos ──────────────────────
+//
+// La base valida rol, local y área en cada función (42501 si no corresponde); acá no se decide ningún permiso.
+// Contrato de nombres y argumentos: invConteo.contrato244.test.ts (lee la migración).
+// Nada de acá lee stock, costo ni proveedor: el catálogo del conteo pasa por `parsearCatalogo` (lista blanca) y la
+// lectura de productos para armar un lugar pide SOLO id, nombre, unidad y área.
+
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { supabase } from './supabase'
+import {
+  esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo,
+} from '../../modules/inventario/conteo/conteoLogica'
+import { clasificarError, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
+
+const sb = supabase as unknown as SupabaseClient
+
+export type Resultado<T> = { ok: true; data: T } | { ok: false; error: string; code?: string; red?: boolean }
+
+interface ErrorPg { code?: string; message?: string }
+function textoError(e: ErrorPg, porDefecto: string): string {
+  // Los motivos de la 244 están escritos en español para la pantalla (42501, 22023, P0001, 23505).
+  if (e.message && ['42501', '22023', 'P0001', '23505'].includes(e.code ?? '')) {
+    return e.message.charAt(0).toUpperCase() + e.message.slice(1) + (/[.:!?]$/.test(e.message) ? '' : '.')
+  }
+  if (e.code === '42501') return 'No tenés permiso para esto.'
+  return porDefecto
+}
+
+async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T): Promise<Resultado<T>> {
+  try {
+    const { data, error } = await sb.rpc(fn, args)
+    if (error) {
+      const red = clasificarError(error).tipo === 'red'
+      return { ok: false, error: red ? 'Sin señal: probá de nuevo en un rato.' : textoError(error, porDefecto), code: error.code, red }
+    }
+    return { ok: true, data: leer(data) }
+  } catch {
+    return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true }
+  }
+}
+
+const o = (d: unknown): Record<string, unknown> => (d && typeof d === 'object' && !Array.isArray(d) ? d as Record<string, unknown> : {})
+const a = (d: unknown): unknown[] => (Array.isArray(d) ? d : [])
+const s = (x: unknown): string => (typeof x === 'string' ? x : '')
+const sn = (x: unknown): string | null => (typeof x === 'string' ? x : null)
+
+function catalogoO(d: unknown): CatalogoConteo {
+  const c = parsearCatalogo(d)
+  if (!c) throw new Error('catálogo ilegible')
+  return c
+}
+async function catalogoRpc(fn: string, args: Record<string, unknown>): Promise<Resultado<CatalogoConteo>> {
+  const r = await rpc(fn, args, 'No se pudo leer la lista para contar.', d => d)
+  if (!r.ok) return r
+  try { return { ok: true, data: catalogoO(r.data) } } catch { return { ok: false, error: 'La lista para contar vino ilegible.' } }
+}
+
+async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<ResultadoEnvio> {
+  try {
+    const { data, error } = await sb.rpc(fn, args)
+    if (error) {
+      const c = clasificarError(error)
+      return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: textoError(error, c.motivo) } : c
+    }
+    const r = o(data)
+    return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo) }
+  } catch {
+    return { tipo: 'red' }
+  }
+}
+
+// ── Contar con sesión ───────────────────────────────────────────────────────────────────────────────────────────────
+export const conteoCatalogo = (local: string, area: Area) => catalogoRpc('inv_conteo_catalogo', { p_local: local, p_area: area })
+export const conteoEnviar = (local: string, envio: EnvioConteo) => enviarRpc('inv_conteo_enviar', { p_local: local, p_envio: envio })
+
+// ── Aparato sin sesión ──────────────────────────────────────────────────────────────────────────────────────────────
+export interface Activacion { credencial: string; local: string; areas: Area[]; nombre: string; vence_en: string }
+export async function aparatoActivar(codigo: string): Promise<Resultado<Activacion>> {
+  const r = await rpc('inv_aparato_activar', { p_codigo: codigo }, 'No se pudo habilitar el aparato.', d => o(d))
+  if (!r.ok) return r
+  if (r.data.ok !== true) return { ok: false, error: s(r.data.motivo) || 'Código inválido o vencido: pedile uno nuevo al gerente.' }
+  const cred = s(r.data.credencial)
+  const local = s(r.data.local)
+  const areas = a(r.data.areas).filter(esArea)
+  if (cred.length < 32 || !local || areas.length === 0) return { ok: false, error: 'La habilitación vino incompleta: pedí otro código.' }
+  return { ok: true, data: { credencial: cred, local, areas, nombre: s(r.data.nombre), vence_en: s(r.data.vence_en) } }
+}
+export const aparatoCatalogo = (credencial: string, area: Area) =>
+  catalogoRpc('inv_aparato_catalogo', { p_credencial: credencial, p_area: area })
+export interface VezPasada { fuera: boolean; fecha: string | null; cantidad: number | null }
+export const aparatoVezPasada = (credencial: string, lugar: string, producto: string, valor: number) =>
+  rpc('inv_aparato_vez_pasada', { p_credencial: credencial, p_lugar: lugar, p_producto: producto, p_valor: valor },
+    'No se pudo ver la vez pasada.', (d): VezPasada => {
+      const x = o(d)
+      const n = typeof x.cantidad === 'number' ? x.cantidad : x.cantidad == null ? null : Number(x.cantidad)
+      return { fuera: x.fuera === true, fecha: sn(x.fecha), cantidad: n !== null && Number.isFinite(n) ? n : null }
+    })
+export const aparatoEnviar = (credencial: string, envio: EnvioConteo) =>
+  enviarRpc('inv_aparato_enviar', { p_credencial: credencial, p_envio: envio })
+
+// ── Configuración: lugares y productos ──────────────────────────────────────────────────────────────────────────────
+export interface ProductoLugar { id: string; nombre: string; unidad: string; orden: number }
+export interface LugarConfig { id: string; nombre: string; orden: number; productos: ProductoLugar[] }
+export const lugaresLeer = (local: string, area: Area) =>
+  rpc('inv_lugares', { p_local: local, p_area: area }, 'No se pudieron leer los lugares.', (d): LugarConfig[] =>
+    a(d).map(x => {
+      const l = o(x)
+      return {
+        id: s(l.id), nombre: s(l.nombre), orden: Number(l.orden) || 0,
+        productos: a(l.productos).map(y => { const p = o(y); return { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad), orden: Number(p.orden) || 0 } }),
+      }
+    }))
+export const lugarGuardar = (p: { local: string; area: Area; id: string | null; nombre: string | null; orden: number | null }) =>
+  rpc('inv_lugar_guardar', { p_local: p.local, p_area: p.area, p_id: p.id, p_nombre: p.nombre, p_orden: p.orden },
+    'No se pudo guardar el lugar.', d => s(d))
+export const lugarBaja = (id: string) => rpc('inv_lugar_baja', { p_id: id }, 'No se pudo dar de baja el lugar.', () => true)
+export const lugarProductos = (lugar: string, productos: string[]) =>
+  rpc('inv_lugar_productos', { p_lugar: lugar, p_productos: productos }, 'No se pudieron guardar los productos del lugar.', d => Number(d) || 0)
+
+/** Productos activos del local para elegir (gerencia; RLS de la 208). Solo id, nombre, unidad y área: nada de costo. */
+export interface ProductoElegible { id: string; nombre: string; unidad: string }
+export async function productosDelLocal(local: string): Promise<Resultado<ProductoElegible[]>> {
+  try {
+    const { data, error } = await sb.from('inv_productos').select('id, nombre, unidad').eq('location_id', local)
+      .eq('activo', true).order('nombre').limit(2000)
+    if (error) return { ok: false, error: textoError(error, 'No se pudieron leer los productos.'), code: error.code }
+    return { ok: true, data: a(data).map(x => { const p = o(x); return { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad) } }) }
+  } catch { return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true } }
+}
+
+// ── Áreas habilitadas y jefes ───────────────────────────────────────────────────────────────────────────────────────
+export interface AreaConfig { area: Area; arranque: string; activo: boolean }
+export async function areasLeer(local: string): Promise<Resultado<AreaConfig[]>> {
+  try {
+    const { data, error } = await sb.from('inv_conteo_areas').select('area, arranque, activo').eq('location_id', local)
+    if (error) return { ok: false, error: textoError(error, 'No se pudieron leer las áreas.'), code: error.code }
+    return { ok: true, data: a(data).map(x => { const r = o(x); return { area: r.area as Area, arranque: s(r.arranque), activo: r.activo === true } }).filter(r => esArea(r.area)) }
+  } catch { return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true } }
+}
+export const areaConfigurar = (local: string, area: Area, arranque: string, activo: boolean) =>
+  rpc('inv_conteo_area_configurar', { p_local: local, p_area: area, p_arranque: arranque, p_activo: activo },
+    'No se pudo guardar el área.', () => true)
+
+export interface JefeArea { local: string; area: Area }
+export async function jefesDeEmpleado(empleado: string): Promise<Resultado<JefeArea[]>> {
+  try {
+    const { data, error } = await sb.from('inv_jefes_area').select('location_id, area').eq('employee_id', empleado).eq('vigente', true)
+    if (error) return { ok: false, error: textoError(error, 'No se pudieron leer las marcas de jefe.'), code: error.code }
+    return { ok: true, data: a(data).map(x => { const r = o(x); return { local: s(r.location_id), area: r.area as Area } }).filter(r => esArea(r.area)) }
+  } catch { return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true } }
+}
+export const jefeMarcar = (empleado: string, local: string, area: Area, jefe: boolean) =>
+  rpc('inv_jefe_area_marcar', { p_empleado: empleado, p_local: local, p_area: area, p_jefe: jefe }, 'No se pudo guardar la marca.', () => true)
+
+// ── Aparatos ────────────────────────────────────────────────────────────────────────────────────────────────────────
+export interface Aparato { id: string; nombre: string; areas: Area[]; habilitado_en: string; ultimo_uso: string | null; revocado_en: string | null }
+export const aparatosLeer = (local: string) =>
+  rpc('inv_aparatos', { p_local: local }, 'No se pudieron leer los aparatos.', (d): Aparato[] =>
+    a(d).map(x => { const r = o(x); return { id: s(r.id), nombre: s(r.nombre), areas: a(r.areas).filter(esArea),
+      habilitado_en: s(r.habilitado_en), ultimo_uso: sn(r.ultimo_uso), revocado_en: sn(r.revocado_en) } }))
+export const aparatoCodigo = (local: string, areas: Area[], nombre: string) =>
+  rpc('inv_aparato_codigo', { p_local: local, p_areas: areas, p_nombre: nombre }, 'No se pudo generar el código.',
+    d => ({ codigo: s(o(d).codigo), vence_en: s(o(d).vence_en) }))
+export const aparatoRevocar = (id: string) => rpc('inv_aparato_revocar', { p_id: id }, 'No se pudo revocar el aparato.', () => true)
+
+// ── Locales visibles (estrictos, D-G28-3: sin local asignado, ninguno) ───────────────────────────────────────────────
+export interface LocalVisible { id: string; nombre: string }
+export async function misLocales(): Promise<Resultado<LocalVisible[]>> {
+  const ids = await rpc('mis_locales_estricto', {}, 'No se pudieron leer tus locales.', d => a(d).map(s).filter(Boolean))
+  if (!ids.ok) return ids
+  try {
+    const { data } = await sb.from('locations').select('id, name, is_active')
+    const nombres = new Map(a(data).map(x => [s(o(x).id), { nombre: s(o(x).name), activo: o(x).is_active !== false }]))
+    return { ok: true, data: ids.data.filter(id => nombres.get(id)?.activo !== false)
+      .map(id => ({ id, nombre: nombres.get(id)?.nombre || id })) }
+  } catch {
+    return { ok: true, data: ids.data.map(id => ({ id, nombre: id })) }
+  }
+}

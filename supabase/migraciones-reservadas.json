@@ -896,6 +896,12 @@
       "bloque": "operacion2",
       "rama": "claude/inventario-factor-compra-servicio-revisado-fe-sin-receptor",
       "destino": "Pedido del dueño (9-dic), tres casos de Inventario. (1) «Factor solo para esta compra» en Compras a confirmar: tabla nueva inv_factor_compra (rastro: quién, rol, cuándo, factor de la regla y nuevo, movimiento viejo y nuevo) y inv_movimiento_factor_compra (owner, contador y manager de su local); inv_compras_sincronizar (226) usa ese factor para esa línea con esa regla y la deja vigente. (2) «Es producto, está bien» en Servicios asociados a un producto: tabla inv_servicio_producto_revisado e inv_servicio_producto_revisar (owner y contador); inv_cola (217) manda regla_id y saca las revisadas. (3) FE SIN receptor de un emisor que el owner acepta: tabla fe_emisor_sin_receptor, fe_sin_receptor / _aceptar / _quitar (aceptar y quitar solo owner), la vista fe_comprobantes_pl (207) los cuenta con el local de la decisión (receptor null, sin local, motivo exacto) y la cuenta va por fe_emisor_gasto (217). Guarda md5 de 226/217/207. No escribe cash_movements (I5). PR en borrador SIN FIRMA."
+    },
+    "243": {
+      "nombre": "club_por_local",
+      "bloque": "operacion2",
+      "rama": "claude/club-por-local",
+      "destino": "Cola (3) «Club por local antes de Nosara» (hallazgo 7-dic). Función nueva club_mis_locales() (owner/contador: todos; otro rol: solo profile_locations, sin el santa-teresa por defecto de la 091: D-G28-3). club_puede_ver_local, club_exigir_local, club_exigir_local_de y club_ve_ficha (170/172/176) pasan de «solo el manager» a todo rol que no sea owner ni contador. Seis funciones (club_caja_miembros, club_caja_solicitudes_socio, club_alertas_inicio, club_tablero_mes, club_embudo_anfitrion, club_locales_de_reporte) cambian puede_ver_local/mis_locales por los del Club, mismo cuerpo (guarda md5). 17 políticas del Club (176): owner/contador todo, el resto solo club_mis_locales(). No toca mis_locales/puede_ver_local de la 091, ni tablas, ni datos. No escribe cash_movements (I5). PR en borrador SIN FIRMA: el cajero activo de prod hoy no tiene local asignado."
     }
   }
 }

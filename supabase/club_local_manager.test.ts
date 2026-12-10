@@ -206,7 +206,7 @@ export function sinChequeoDeLocal(archivos: { archivo: string; sql: string }[], 
 /**
  * 176: un envoltorio de lista redefinido después tiene que repetir su cuerpo de la 176 (llama al núcleo y filtra); no se
  * renombra ni se borra sin rehacerlo. Y toda política nueva o cambiada de una tabla club_* que deje entrar al manager
- * tiene que mirar el local (mis_locales / club_puede_ver_local / club_ve_ficha).
+ * tiene que mirar el local (mis_locales / club_mis_locales (243) / club_puede_ver_local / club_ve_ficha).
  */
 export function violaciones176(archivos: { archivo: string; sql: string }[], cuerpos: Map<string, string>): string[] {
   const malas: string[] = []
@@ -226,7 +226,7 @@ export function violaciones176(archivos: { archivo: string; sql: string }[], cue
       if (cuerpos.has(n) && !rehechas.has(n)) malas.push(`${archivo}: borra el envoltorio ${n} sin rehacerlo`)
     }
     for (const m of sql.matchAll(/(?:create|alter)\s+policy\s+"?(\w+)"?\s+on\s+(?:"?public"?\s*\.\s*)?"?(club_\w+)"?([^;]*);/gi)) {
-      if (/'manager'/i.test(m[3]) && !/\b(mis_locales|club_puede_ver_local|club_ve_ficha)\s*\(/i.test(m[3])) {
+      if (/'manager'/i.test(m[3]) && !/\b(mis_locales|club_mis_locales|club_puede_ver_local|club_ve_ficha)\s*\(/i.test(m[3])) {
         malas.push(`${archivo}: la política ${m[1]} de ${m[2]} deja entrar al manager sin mirar el local`)
       }
     }

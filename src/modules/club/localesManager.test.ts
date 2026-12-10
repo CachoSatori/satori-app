@@ -1,4 +1,5 @@
-// 170: el selector de local del Club le ofrece al manager solo sus locales (mis_locales, 091); los demás roles, igual.
+// 170/243: el selector de local del Club le ofrece a cada rol solo sus locales (club_mis_locales, 243; sin local,
+// ninguno); owner y contador, todos.
 import { describe, expect, it, vi } from 'vitest'
 
 const rpc = vi.fn()
@@ -25,19 +26,37 @@ describe('localesParaRol', () => {
     expect(localesParaRol([A, B], 'manager', [])).toEqual([])
     expect(localesParaRol([A, B], 'manager', null)).toEqual([])
   })
-  it('owner, contador, cajero y sin rol: igual que antes (todos)', () => {
-    for (const rol of ['owner', 'contador', 'cajero', 'salonero', null, undefined]) {
-      expect(localesParaRol([A, B, C], rol, ['local-a'])).toEqual([A, B, C])
+  it('owner y contador: todos', () => {
+    for (const rol of ['owner', 'contador']) expect(localesParaRol([A, B, C], rol, [])).toEqual([A, B, C])
+  })
+  it('243: cajero, salonero y sin rol: solo los suyos; sin local, ninguno (D-G28-3)', () => {
+    for (const rol of ['cajero', 'salonero', null, undefined]) {
+      expect(localesParaRol([A, B, C], rol, ['local-a'])).toEqual([A])
+      expect(localesParaRol([A, B, C], rol, [])).toEqual([])
+      expect(localesParaRol([A, B, C], rol, null)).toEqual([])
     }
+    expect(localesParaRol([A, B, C], 'cajero', ['local-a', 'local-b'])).toEqual([A, B])
   })
 })
 
 describe('getLocalesClubParaRol', () => {
   const filas = { data: [A, B].map(l => ({ location_id: l.id, nombre: l.nombre, club_activo: l.activo })), error: null }
-  it('manager: pide mis_locales y filtra', async () => {
+  it('manager: pide club_mis_locales y filtra', async () => {
     rpc.mockReset(); select.mockResolvedValue(filas); rpc.mockResolvedValue({ data: ['local-a'], error: null })
     expect(await getLocalesClubParaRol('manager')).toEqual([A])
-    expect(rpc).toHaveBeenCalledWith('mis_locales', {})
+    expect(rpc).toHaveBeenCalledWith('club_mis_locales', {})
+  })
+  it('243: cajero también: pide club_mis_locales y filtra (sin local → ninguno)', async () => {
+    rpc.mockReset(); select.mockResolvedValue(filas); rpc.mockResolvedValue({ data: ['local-b'], error: null })
+    expect(await getLocalesClubParaRol('cajero')).toEqual([B])
+    expect(rpc).toHaveBeenCalledWith('club_mis_locales', {})
+    rpc.mockResolvedValue({ data: [], error: null })
+    expect(await getLocalesClubParaRol('cajero')).toEqual([])
+  })
+  it('contador: no pide club_mis_locales y ve todos', async () => {
+    rpc.mockReset(); select.mockResolvedValue(filas)
+    expect(await getLocalesClubParaRol('contador')).toEqual([A, B])
+    expect(rpc).not.toHaveBeenCalled()
   })
   it('owner: no pide mis_locales y ve todos', async () => {
     rpc.mockReset(); select.mockResolvedValue(filas)
@@ -59,6 +78,12 @@ describe('asegurarLocalParaRol (Inicio)', () => {
     elegirLocal('local-a')
     await asegurarLocalParaRol('manager')
     expect(localActual()).toBe('local-a')
+  })
+  it('243: cajero con un local ajeno recordado (tablet compartida): pasa al suyo', async () => {
+    rpc.mockReset(); select.mockResolvedValue(filas); rpc.mockResolvedValue({ data: ['local-b'], error: null })
+    elegirLocal('local-a')
+    await asegurarLocalParaRol('cajero')
+    expect(localActual()).toBe('local-b')
   })
   it('owner: no consulta ni cambia nada', async () => {
     rpc.mockReset(); select.mockReset()

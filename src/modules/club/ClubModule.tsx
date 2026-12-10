@@ -9,17 +9,19 @@
  * 166: Campañas (solo owner) — grupo de control: reservar un % sin la oferta y comparar los dos grupos.
  * 237 (decisión del dueño, 7-dic): el cajero ve «Escanear» y «Miembros»; su Miembros es el modo caja (solo lectura, solo
  * el local de la caja, WhatsApp enmascarado, «Solicitudes para atender en caja»). Antes estaba en Caja → Miembros.
+ * 243 (Club por local): cada usuario ve en el selector solo SUS locales (club_mis_locales); owner y contador, todos. El
+ * selector aparece con más de un local visible; el «Miembros» del cajero usa el local elegido (antes, uno fijo). Sin
+ * local asignado (y no siendo owner ni contador): aviso y nada más.
  */
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { C, inputStyle } from './estilos'
 import { getLocalesClubParaRol, localActual, elegirLocal, setClubActivo, crearLocal, aClubError, getClubUrl, getUmbrales, guardarUmbrales,
-  type LocalClub, type UmbralesAlerta } from '../../shared/api/club'
+  veTodosLosLocales, type LocalClub, type UmbralesAlerta } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { configurarClubUrl } from './qrFormato'
 import { usaMiembrosModoCaja } from './miembrosCaja'
-import { LOCAL_CAJA } from '../cash/fechaPendiente'
 
 const Escanear = lazy(() => import('./Escanear'))
 const Miembros = lazy(() => import('./Miembros'))
@@ -69,16 +71,20 @@ export default function ClubModule() {
 
   // El owner ve también los locales apagados (para preparar su configuración); el resto, solo los encendidos.
   const visibles = (locales ?? []).filter(l => l.activo || esOwner)
+  // 243: sin local asignado (ni owner ni contador), la lista para su rol viene vacía aunque el Club esté encendido
+  // (si la lista no se pudo leer, no se dice «sin local»: es otro problema y las pantallas muestran su error)
+  const [errorLocales, setErrorLocales] = useState(false)
+  const sinLocal = locales !== null && locales.length === 0 && !errorLocales && !veTodosLosLocales(rol)
   const cargarLocales = useCallback(async () => {
     try {
-      // 170: el manager solo ve sus locales (mis_locales); el owner, todos (también los apagados)
+      // 170/243: cada rol solo ve sus locales (club_mis_locales); owner y contador, todos (el owner, también los apagados)
       const l = await getLocalesClubParaRol(rol)
-      setLocales(l)
+      setLocales(l); setErrorLocales(false)
       const vis = l.filter(x => x.activo || esOwner)
       // D16: el recordado si lo ve; si no, Santa Teresa (encendida); si no, el primero (encendidos primero).
       const elegido = localPorDefecto(vis, localActual())
       elegirLocal(elegido); setLocal(elegido)
-    } catch { setLocales([]) }
+    } catch { setLocales([]); setErrorLocales(true) }
   }, [esOwner, rol])
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void cargarLocales() }, [cargarLocales])
@@ -109,11 +115,12 @@ export default function ClubModule() {
           </select>
         </label>
       )}
-      {locales !== null && visibles.length === 0 && (
-        <p style={{ color: C.red, margin: '12px' }}>El Club no está activo en ningún local. Lo enciende el owner.</p>
+      {locales !== null && visibles.length === 0 && (sinLocal
+        ? <p style={{ color: C.red, margin: '12px' }}>Tu usuario no tiene un local asignado: el Club no te muestra fichas. Pedile al owner que te asigne tu local.</p>
+        : <p style={{ color: C.red, margin: '12px' }}>El Club no está activo en ningún local. Lo enciende el owner.</p>
       )}
 
-      {gestiona && (
+      {gestiona && !sinLocal && (
         <div className="vt-nav-tabs">
           <div className={`vt-nav-tab ${vista === 'escanear' ? 'active' : ''}`} onClick={() => setVista('escanear')}>Escanear</div>
           <div className={`vt-nav-tab ${vista === 'miembros' ? 'active' : ''}`} onClick={() => setVista('miembros')}>Miembros</div>
@@ -130,19 +137,19 @@ export default function ClubModule() {
           {esOwner && <div className={`vt-nav-tab ${vista === 'locales' ? 'active' : ''}`} onClick={() => setVista('locales')}>Locales</div>}
         </div>
       )}
-      {modoCaja && (
+      {modoCaja && !sinLocal && (
         <div className="vt-nav-tabs">
           <div className={`vt-nav-tab ${vista === 'escanear' ? 'active' : ''}`} onClick={() => setVista('escanear')}>Escanear</div>
           <div className={`vt-nav-tab ${vista === 'miembros' ? 'active' : ''}`} onClick={() => setVista('miembros')}>Miembros</div>
         </div>
       )}
 
-      <Suspense key={local ?? 'sin-local'} fallback={<div className="module-loading"><span className="loading-mark">縁</span></div>}>
+      {!sinLocal && <Suspense key={local ?? 'sin-local'} fallback={<div className="module-loading"><span className="loading-mark">縁</span></div>}>
         {vista === 'locales' && esOwner && <Locales locales={locales ?? []} onCambio={cargarLocales} />}
         {vista === 'escanear' && !esContador && <Escanear />}
         {vista === 'tablero' && (gestiona || esContador) && <Tablero />}
         {vista === 'miembros' && gestiona && <Miembros abrirId={abrirMiembro} />}
-        {vista === 'miembros' && modoCaja && <Miembros caja={{ local: LOCAL_CAJA }} />}
+        {vista === 'miembros' && modoCaja && local && visibles.some(l => l.id === local) && <Miembros caja={{ local }} />}
         {vista === 'negocios' && gestiona && <Negocios />}
         {vista === 'excepciones' && gestiona && <Excepciones tipoInicial={tipoExcepcion} />}
         {vista === 'reportes' && gestiona && <Reportes />}
@@ -152,7 +159,7 @@ export default function ClubModule() {
         {vista === 'promociones' && gestiona && <Promociones />}
         {vista === 'descuentos' && gestiona && <Marcadores />}
         {vista === 'campanas' && esOwner && <Campanas />}
-      </Suspense>
+      </Suspense>}
     </div>
   )
 }

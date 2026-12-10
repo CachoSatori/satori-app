@@ -903,6 +903,12 @@
       "rama": "claude/club-por-local",
       "destino": "Cola (3) «Club por local antes de Nosara» (hallazgo 7-dic). Función nueva club_mis_locales() (owner/contador: todos; otro rol: solo profile_locations, sin el santa-teresa por defecto de la 091: D-G28-3). club_puede_ver_local, club_exigir_local, club_exigir_local_de y club_ve_ficha (170/172/176) pasan de «solo el manager» a todo rol que no sea owner ni contador. Seis funciones (club_caja_miembros, club_caja_solicitudes_socio, club_alertas_inicio, club_tablero_mes, club_embudo_anfitrion, club_locales_de_reporte) cambian puede_ver_local/mis_locales por los del Club, mismo cuerpo (guarda md5). 17 políticas del Club (176): owner/contador todo, el resto solo club_mis_locales(). No toca mis_locales/puede_ver_local de la 091, ni tablas, ni datos. No escribe cash_movements (I5). PR en borrador SIN FIRMA: el cajero activo de prod hoy no tiene local asignado."
     },
+    "244": {
+      "nombre": "inv_conteo_esquema",
+      "bloque": "operacion2",
+      "rama": "claude/conteo-c1-esquema",
+      "destino": "Conteo físico C1 (SPEC-recetas-inventario-2026-12-10 §3, §7.1 C1; contrato C-7; decisiones del dueño 10-dic: apertura D-G22-2, aprueba owner/manager que no contó D-G22-3/I16, negativo a Pendientes D-A6, banda del aparato D-RI-2, jefes de Barra/Cocina). Ocho tablas nuevas (inv_conteo_areas, inv_jefes_area, inv_lugares, inv_producto_lugar, inv_dispositivos, inv_dispositivo_codigos, inv_conteo_envios, inv_conteo_lineas) con RLS de gerencia por local y sin grant a anon; funciones SECURITY DEFINER con search_path fijo: configuración (jefe del área, owner, manager), aparatos (código de un solo uso, credencial con huella), contar (aparato o sesión), aprobar (I16) e inv_stock (último conteo completo aprobado + flujos de inv_movimientos, solo lectura). anon ejecuta solo las cuatro del aparato. No toca inv_productos, inv_movimientos (solo lee), employees ni funciones existentes; no escribe cash_movements (I5). PR en borrador SIN FIRMA. Ronda 2 (verificador + dueño, 10-dic): mis_locales_estricto/puede_ver_local_estricto (sin local = ninguno, D-G28-3) en todas sus funciones y políticas; employees.location_id nueva con carga de santa-teresa a los activos sin local (guarda de conteo exacto 8); envío solo con productos del lugar; inv_conteo_revision (quién habilitó el aparato); tope de activación y vencimiento de la credencial."
+    },
     "245": {
       "nombre": "proveedor_identidad",
       "bloque": "operacion2",

@@ -4,6 +4,8 @@
 //
 // Falla si:
 //   · dos archivos de supabase/migrations/ tienen la misma versión;
+//   · un archivo usa un número vedado: reservado (213), descartado (225, 234), no usado (219, 223) u omitido (196); se marcan en el
+//     JSON con «estado» o en «omitidas» (10-dic, decisión del dueño: antes esto vivía como texto en ESTADO);
 //   · una migración ≥ 086 no está registrada en «asignadas» (con el mismo nombre) o queda fuera del
 //     bloque de su rama;
 //   · un número del bloque de PASE (150–199) no está registrado como «pase» con su número de origen,
@@ -26,7 +28,8 @@ interface Registro {
   bloques: Record<string, Bloque>
   usadas_antes_de_los_bloques: Record<string, { nombre: string; de: string }>
   libres_fuera_de_bloque: string[]
-  asignadas: Record<string, { nombre: string; bloque: string; rama?: string; origen?: string }>
+  asignadas: Record<string, { nombre: string; bloque: string; rama?: string; origen?: string; estado?: 'reservada' | 'descartada' | 'no_usar' }>
+  omitidas?: Record<string, string>
 }
 
 const RAIZ = join(__dirname, '..')
@@ -61,6 +64,17 @@ function fueraDelRegistro(migs: { version: string; nombre: string; archivo: stri
   return malas
 }
 
+/** Archivos que usan un número reservado, descartado, no usado u omitido (el JSON es la única fuente). */
+function usanNumeroVedado(migs: { version: string; archivo: string }[], reg: Registro): string[] {
+  const malas: string[] = []
+  for (const m of migs) {
+    const estado = reg.asignadas[m.version]?.estado
+    if (estado) malas.push(`${m.archivo}: el número ${m.version} está «${estado}» en migraciones-reservadas.json (si el PR lo usa de verdad, quitale el «estado» ahí)`)
+    if (reg.omitidas?.[m.version] !== undefined) malas.push(`${m.archivo}: el número ${m.version} está en «omitidas» de migraciones-reservadas.json`)
+  }
+  return malas
+}
+
 describe('numeración de migraciones', () => {
   const migs = migraciones()
 
@@ -73,6 +87,21 @@ describe('numeración de migraciones', () => {
       vistas.set(m.version, m.archivo)
     }
     expect(repetidas).toEqual([])
+  })
+
+  it('ningún archivo usa un número reservado, descartado, no usado u omitido', () => {
+    expect(usanNumeroVedado(migs, REG)).toEqual([])
+  })
+
+  it('control: un archivo con número reservado, descartado, no usado u omitido cae (la guarda muerde)', () => {
+    const vedados = Object.entries(REG.asignadas).filter(([, a]) => a.estado)
+    expect(vedados.length, 'el JSON no marca ningún número vedado').toBeGreaterThan(0)
+    for (const [v, a] of vedados) {
+      expect(usanNumeroVedado([{ version: v, archivo: `${v}_${a.nombre}.sql` }], REG), v).toHaveLength(1)
+    }
+    const omitidas = Object.keys(REG.omitidas ?? {})
+    expect(omitidas.length, 'el JSON no marca ninguna omitida').toBeGreaterThan(0)
+    for (const v of omitidas) expect(usanNumeroVedado([{ version: v, archivo: `${v}_x.sql` }], REG), v).toHaveLength(1)
   })
 
   it(`toda migración ≥ ${PRIMER_BLOQUE} está registrada, con su nombre, dentro del bloque de su rama`, () => {
@@ -104,7 +133,7 @@ describe('numeración de migraciones', () => {
     }
     for (const [, b] of bloques) expect(b.desde).toBeGreaterThanOrEqual(PRIMER_BLOQUE)
     const todos = [
-      ...Object.keys(REG.usadas_antes_de_los_bloques), ...Object.keys(REG.asignadas), ...REG.libres_fuera_de_bloque,
+      ...Object.keys(REG.usadas_antes_de_los_bloques), ...Object.keys(REG.asignadas), ...REG.libres_fuera_de_bloque, ...Object.keys(REG.omitidas ?? {}),
     ]
     expect(todos.length, 'un número aparece en dos lugares del registro').toBe(new Set(todos).size)
     for (const [v, a] of Object.entries(REG.asignadas)) {

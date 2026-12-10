@@ -2,7 +2,7 @@
 // `_suppliers_guarda_pago` (supabase/migrations/215_suppliers_datos_pago_owner.sql); esta lista y estas reglas son las
 // mismas, y suppliers.contrato215.test.ts frena si se separan.
 
-/** Columnas de pago de `suppliers` (más `is_active`): solo el owner las cambia. Mismo orden que `v_cols` de la 215. */
+/** Columnas de pago de `suppliers` (más `is_active`): solo owner y contador las cambian (245, D-3). Mismo orden que `v_cols` de la 215. */
 export const CAMPOS_PAGO_PROVEEDOR = [
   'cuenta_iban', 'metodo_pago', 'moneda', 'ciclo_pago', 'email', 'whatsapp', 'notificar_pago', 'is_active',
 ] as const
@@ -10,9 +10,11 @@ export const CAMPOS_PAGO_PROVEEDOR = [
 /** En el ALTA, cajero y manager pueden elegir estas (el alta de Caja las manda); el resto de pago va vacío (D1 = B). */
 export const PAGO_LIBRE_EN_ALTA = ['metodo_pago', 'moneda', 'ciclo_pago'] as const
 
-export const AVISO_SOLO_DUENO = 'Solo el dueño puede cambiar los datos de pago'
+export const AVISO_SOLO_DUENO = 'Solo el dueño o el contador pueden cambiar los datos de pago'
 
-export const puedeCambiarDatosPago = (rol: string | null | undefined): boolean => rol === 'owner'
+/** D-3 (dueño, 10-dic; mig 245): el contador puede lo mismo que el dueño sobre el proveedor, datos de pago incluidos. Borrar,
+ *  solo el dueño (eso no pasa por acá). */
+export const puedeCambiarDatosPago = (rol: string | null | undefined): boolean => rol === 'owner' || rol === 'contador'
 
 /** ¿El campo del formulario de proveedor se puede tocar con este rol? `alta` = proveedor nuevo. */
 export function campoProveedorEditable(campo: string, rol: string | null | undefined, alta: boolean): boolean {

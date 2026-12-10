@@ -41,7 +41,7 @@ function LugarCreditosPedidos({ supplierId, local }: { supplierId: string; local
   return <span data-lugar="creditos-pedidos" data-proveedor={supplierId} data-local={local} hidden />
 }
 
-function MotivosEnPalabras({ claves }: { claves: string[] }) {
+export function MotivosEnPalabras({ claves }: { claves: string[] }) {
   if (!claves.length) return null
   return (
     <ul data-bloque="motivos" style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.8rem' }}>
@@ -57,7 +57,7 @@ function MotivosEnPalabras({ claves }: { claves: string[] }) {
   )
 }
 
-function CajaAnotado({ v, moneda }: { v: number | null; moneda: string }) {
+export function CajaAnotado({ v, moneda }: { v: number | null; moneda: string }) {
   const t = textoCajaAnotado(v, moneda)
   if (!t) return null
   return <p data-bloque="caja-anotado" style={{ ...GRIS, ...ENVUELVE, margin: '0.4rem 0 0' }}>💳 {t}</p>
@@ -248,7 +248,8 @@ function MovimientoFila({ m, moneda }: { m: MovimientoCuenta; moneda: string }) 
   )
 }
 
-function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFila; local: string; volver: () => void }) {
+/** (Proveedores PR 5) La usa también la ficha de /proveedores: mismo estado de cuenta, misma lectura. */
+export function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFila; local: string; volver: () => void }) {
   const [ec, setEc] = useState<EstadoDeCuenta | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [vuelta, setVuelta] = useState(0)

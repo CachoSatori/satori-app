@@ -36,7 +36,7 @@ describe('Proveedores — datos de pago solo el dueño (mig 215)', () => {
       pintar(rol)
       expect(screen.queryByRole('button', { name: 'Desactivar proveedor' })).toBeNull()
       abrirEdicion()
-      expect(screen.getByRole('note').textContent).toContain('Solo el dueño puede cambiar los datos de pago')
+      expect(screen.getByRole('note').textContent).toContain('Solo el dueño o el contador pueden cambiar los datos de pago')
       expect(iban().disabled).toBe(true)
       expect((screen.getByPlaceholderText('proveedor@correo.com') as HTMLInputElement).disabled).toBe(true)
       expect((screen.getByPlaceholderText('8 dígitos (sin 506)') as HTMLInputElement).disabled).toBe(true)

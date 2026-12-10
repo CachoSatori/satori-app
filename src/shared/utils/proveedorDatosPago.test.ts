@@ -6,9 +6,10 @@ const form = { id: 'S', name: 'Proveedor de prueba', category: 'Otros', contact:
   metodo_pago: 'Transferencia', cuenta_iban: 'CR00 0000 0000 0000 0000 1234', email: 'p@ejemplo.test', whatsapp: '80000001', notificar_pago: 'email' }
 
 describe('proveedorDatosPago', () => {
-  it('solo el owner cambia datos de pago', () => {
+  it('owner y contador (D-3, mig 245) cambian datos de pago; nadie más', () => {
     expect(puedeCambiarDatosPago('owner')).toBe(true)
-    for (const r of ['manager', 'cajero', 'contador', null, undefined]) expect(puedeCambiarDatosPago(r)).toBe(false)
+    expect(puedeCambiarDatosPago('contador')).toBe(true)
+    for (const r of ['manager', 'cajero', 'salonero', null, undefined]) expect(puedeCambiarDatosPago(r)).toBe(false)
   })
   it('campos: nombre libre; en el alta método/moneda/ciclo libres; cuenta, correo, WhatsApp y aviso nunca para cajero', () => {
     expect(campoProveedorEditable('name', 'cajero', false)).toBe(true)
@@ -36,7 +37,7 @@ describe('proveedorDatosPago', () => {
   })
   it('el error SOLO_DUENO de la base se traduce', () => {
     expect(mensajeErrorProveedor({ message: 'SOLO_DUENO: solo el dueño puede cambiar los datos de pago del proveedor (cuenta_iban)', code: '42501' }))
-      .toBe('Solo el dueño puede cambiar los datos de pago.')
+      .toBe('Solo el dueño o el contador pueden cambiar los datos de pago.')
     expect(mensajeErrorProveedor({ message: 'otro' })).toBe('otro')
   })
 })

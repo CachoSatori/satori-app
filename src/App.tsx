@@ -29,6 +29,7 @@ const ResumenSemanal = lazy(() => import('./modules/resumen/ResumenSemanal'))
 const ReporteMensual = lazy(() => import('./modules/resumen/ReporteMensual'))
 const SOPsModule       = lazy(() => import('./modules/sops/SOPsModule'))
 const InventarioModule  = lazy(() => import('./modules/inventario/InventarioModule'))
+const ProveedoresModule = lazy(() => import('./modules/proveedores/ProveedoresModule'))
 const MiRendimientoWrap = lazy(() => import('./modules/ventas/MiRendimientoWrap'))
 const ClientesModule    = lazy(() => import('./modules/crm/ClientesModule'))
 const ClubModule        = lazy(() => import('./modules/club/ClubModule'))
@@ -195,6 +196,8 @@ function AppRoutes() {
             La ruta vieja redirige a esa pestaña para no romper enlaces/cards del Home. */}
         <Route path="/mis-propinas"  element={<Navigate to="/mi-rendimiento?tab=propinas" replace />} />
         <Route path="/inventario"    element={<PrivateRoute roles={['owner','manager','contador']}><InventarioModule /></PrivateRoute>} />
+        {/* Proveedores PR 5: el cajero entra por Caja → «Proveedores» (D-7 a), sin saldos, facturas ni destino del pago */}
+        <Route path="/proveedores"   element={<PrivateRoute roles={['owner','manager','contador','cajero']}><ProveedoresModule /></PrivateRoute>} />
         <Route path="/clientes"      element={<PrivateRoute roles={['owner','manager','cajero']}><ClientesModule /></PrivateRoute>} />
         <Route path="/club"          element={<PrivateRoute roles={['owner','manager','cajero','contador']}><ClubModule /></PrivateRoute>} />
         <Route path="/finanzas"      element={<PrivateRoute roles={['owner','manager','contador']}><FinanzasModule /></PrivateRoute>} />

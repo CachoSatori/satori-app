@@ -39,6 +39,7 @@ const CAMINOS = [
   'src/modules/cash/CashTurno.tsx',
   'src/modules/cash/AgregarAsistente.tsx',
   'src/modules/inbox/InboxModule.tsx',
+  'src/modules/proveedores/ProveedoresModule.tsx',   // Proveedores PR 5: «+ Nuevo Proveedor» del módulo
 ]
 
 describe('Proveedores PR 3 — nadie crea proveedores por fuera de proveedor_alta', () => {

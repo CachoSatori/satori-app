@@ -5,8 +5,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { aparatoActivar, aparatoCatalogo, aparatoEnviar, aparatoVezPasada } from '../../../shared/api/invConteo'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
-import { almacenLocal, CLAVE_COLA } from './colaConteo'
-import { guardarCredencial, hayStorage, leerCredencial, olvidarCredencial, type CredencialAparato } from './almacenAparato'
+import { almacenLocal, CLAVE_COLA, reactivarPorCredencial } from './colaConteo'
+import { guardarCredencial, hayStorage, leerCredencial, type CredencialAparato } from './almacenAparato'
 import { NOMBRE_AREA } from './conteoLogica'
 import './conteo.css'
 
@@ -39,7 +39,7 @@ export default function ConteoAparato() {
       {!cred || habilitarOtra ? (
         <Activar onListo={c => { setCred(c); setHabilitarOtra(false) }} onCancelar={cred ? () => setHabilitarOtra(false) : undefined} />
       ) : (
-        <ConAparato cred={cred} onRehabilitar={() => setHabilitarOtra(true)} />
+        <ConAparato key={cred.credencial} cred={cred} onRehabilitar={() => setHabilitarOtra(true)} />
       )}
     </div>
   )
@@ -62,7 +62,7 @@ function ConAparato({ cred, onRehabilitar }: { cred: CredencialAparato; onRehabi
       {noHabilitado && (
         <div className="cnt-mensaje">
           <Aviso tipo="error" titulo="Este aparato ya no está habilitado.">
-            Pedile al gerente un código nuevo. Lo que quedó sin enviar no se borra: sale cuando el aparato vuelva a estar habilitado.
+            Pedile al gerente un código nuevo. Lo que quedó sin enviar no se borra: cuando el aparato vuelva a estar habilitado, sale solo.
           </Aviso>
           <button type="button" className="cnt-accion" onClick={onRehabilitar}>Tengo un código nuevo</button>
         </div>
@@ -86,9 +86,13 @@ function Activar({ onListo, onCancelar }: { onListo: (c: CredencialAparato) => v
     const r = await aparatoActivar(c)
     setEnviando(false)
     if (!r.ok) { setError(r.error); return }
-    olvidarCredencial()
     const cred: CredencialAparato = { credencial: r.data.credencial, local: r.data.local, areas: r.data.areas, nombre: r.data.nombre, vence_en: r.data.vence_en }
-    if (!guardarCredencial(cred)) { setError('Este navegador no deja guardar la habilitación (¿modo privado?). Abrí el link en el navegador normal.'); return }
+    // la nueva PISA a la vieja solo si se pudo guardar: si falla, la vieja queda como estaba
+    if (!guardarCredencial(cred) || leerCredencial()?.credencial !== cred.credencial) {
+      setError('Este navegador no deja guardar la habilitación (¿modo privado?). Abrí el link en el navegador normal.'); return
+    }
+    // lo que quedó trabado porque el aparato no estaba habilitado vuelve a la cola y sale solo (mismo id)
+    reactivarPorCredencial(almacenLocal(CLAVE_COLA))
     onListo(cred)
   }
 

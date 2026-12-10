@@ -1,7 +1,7 @@
 // Inventario C2 · cola sin señal del conteo. Servidor simulado que, como la base (mig 244), trata dos envíos con el
 // mismo id como uno solo. Datos e ids ficticios.
 import { describe, expect, it, vi } from 'vitest'
-import { almacenMemoria, clasificarError, encolar, vaciar, type ItemCola, type ResultadoEnvio } from './colaConteo'
+import { TEXTO_POR_CREDENCIAL, almacenMemoria, clasificarError, encolar, reactivarPorCredencial, vaciar, type ItemCola, type ResultadoEnvio } from './colaConteo'
 import type { LugarConteo } from './conteoLogica'
 
 const item = (id: string, extra: Partial<ItemCola> = {}, lineas = ['p1', 'p2']): ItemCola => ({
@@ -96,7 +96,64 @@ describe('cola del conteo', () => {
     expect(alm.leer()).toEqual([expect.objectContaining({ id: 'malo', estado: 'rechazado', motivo: 'La fecha de conteo ya cerró.' })])
   })
 
+  it('APARATO REVOCADO: queda guardado; al habilitarlo de nuevo vuelve a pendiente y sale con el MISMO id', async () => {
+    const alm = almacenMemoria()
+    encolar(alm, item('id-c'))
+    let habilitado = false
+    const vistos: string[] = []
+    const enviar = async (i: ItemCola): Promise<ResultadoEnvio> => {
+      vistos.push(i.id)
+      return habilitado ? { tipo: 'ok', repetido: false, tipo_guardado: 'completo' }
+        : { tipo: 'rechazo', motivo: 'Este aparato no está habilitado: avisá al gerente.', credencial: true }
+    }
+    await vaciar(alm, enviar)
+    expect(alm.leer()).toEqual([expect.objectContaining({ id: 'id-c', estado: 'rechazado', por_credencial: true, motivo: TEXTO_POR_CREDENCIAL })])
+    await vaciar(alm, enviar)                       // sin habilitar, no se reintenta solo
+    expect(vistos).toEqual(['id-c'])
+    habilitado = true
+    expect(reactivarPorCredencial(alm)).toBe(1)
+    expect(alm.leer()[0]).toMatchObject({ estado: 'pendiente' })
+    await vaciar(alm, enviar)
+    expect(vistos).toEqual(['id-c', 'id-c'])
+    expect(alm.leer()).toHaveLength(0)
+  })
+
+  it('reactivado pero el lugar o la fecha ya no sirven: queda como rechazo común (con su motivo, se descarta)', async () => {
+    const alm = almacenMemoria([{ ...item('id-d'), estado: 'rechazado', por_credencial: true, motivo: TEXTO_POR_CREDENCIAL }])
+    // un rechazo que no es por credencial NO se reactiva
+    const otro = { ...item('id-e'), estado: 'rechazado' as const, motivo: 'La fecha ya cerró.' }
+    alm.guardar([...alm.leer(), { ...otro, envio: { ...otro.envio, lugar_id: 'L5' } }])
+    expect(reactivarPorCredencial(alm)).toBe(1)
+    await vaciar(alm, async () => ({ tipo: 'rechazo', motivo: 'La fecha de conteo 2026-11-30 ya cerró.' }))
+    expect(alm.leer()).toEqual([
+      expect.objectContaining({ id: 'id-d', estado: 'rechazado', motivo: 'La fecha de conteo 2026-11-30 ya cerró.' }),
+      expect.objectContaining({ id: 'id-e', estado: 'rechazado', motivo: 'La fecha ya cerró.' }),
+    ])
+    expect(alm.leer()[0].por_credencial).toBeUndefined()
+  })
+
+  it('un envío guardado DURANTE un vaciado en curso sale en la corrida siguiente (no queda «sin señal»)', async () => {
+    const alm = almacenMemoria()
+    encolar(alm, item('id-1'))
+    let soltar!: () => void
+    const freno = new Promise<void>(r => { soltar = r })
+    const s = servidor()
+    const enviar = async (i: ItemCola) => { if (i.id === 'id-1') await freno; return s.enviar(i) }
+    const primera = vaciar(alm, enviar)
+    encolar(alm, item('id-2', { envio: { ...item('id-2').envio, lugar_id: 'L2' } }))
+    const segunda = vaciar(alm, enviar)
+    soltar()
+    await primera
+    const r = await segunda
+    expect(s.llamadas).toEqual(['id-1', 'id-2'])
+    expect(r.quedan).toBe(0)
+    expect(alm.leer()).toHaveLength(0)
+  })
+
   it('clasificarError', () => {
+    expect(clasificarError({ code: '42501', message: 'este aparato no está habilitado: avisá al gerente' })).toMatchObject({ credencial: true })
+    expect(clasificarError({ code: '42501', message: 'este aparato no está habilitado para el área cocina' })).toMatchObject({ credencial: false })
+    expect(clasificarError({ code: '42501', message: 'sin acceso al conteo de este local' })).toMatchObject({ credencial: false })
     expect(clasificarError({ message: 'TypeError: Failed to fetch', code: '' })).toEqual({ tipo: 'red' })
     expect(clasificarError({ code: '22023', message: 'un producto no está en este lugar: actualizá la lista y volvé a enviar' })).toEqual({ tipo: 'lista_vieja' })
     expect(clasificarError({ code: 'P0001', message: 'la fecha de conteo 2026-11-30 ya cerró' })).toMatchObject({ tipo: 'rechazo' })

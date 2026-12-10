@@ -41,7 +41,7 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
 
   const fuente = useMemo<FuenteConteo | null>(() => local ? ({
     modo: 'sesion', local, areas: [...AREAS], almacen: almacenLocal(claveColaSesion(usuario)),
-    catalogo: area => conteoCatalogo(local, area),
+    catalogo: (area, l) => conteoCatalogo(l ?? local, area),
     enviar: item => conteoEnviar(item.local, item.envio),
   }) : null, [local, usuario])
 

@@ -22,7 +22,8 @@ export interface FuenteConteo {
   modo: ModoConteo
   local: string
   areas: Area[]
-  catalogo: (area: Area) => Promise<R<CatalogoConteo>>
+  /** Lista para contar. `local`: el de un envío de la cola (con sesión puede ser otro local); sin él, el de la fuente. */
+  catalogo: (area: Area, local?: string) => Promise<R<CatalogoConteo>>
   /** Solo el aparato: «la vez pasada» cuando el valor cae fuera de la banda. */
   vezPasada?: (lugar: string, producto: string, valor: number) => Promise<R<{ fuera: boolean; fecha: string | null; cantidad: number | null }>>
   enviar: (item: ItemCola) => Promise<ResultadoEnvio>
@@ -77,8 +78,9 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
 
   const mandarCola = useCallback(async () => {
     const res = await vaciar(fuente.almacen, fuente.enviar, async item => {
-      const r = await fuente.catalogo(item.area)
+      const r = await fuente.catalogo(item.area, item.local)       // la lista del local DEL ENVÍO
       if (!r.ok) return r.red ? 'red' : undefined
+      if (r.data.local !== item.local) return undefined
       guardarCatalogo(fuente.modo, r.data)
       return r.data.lugares.find(l => l.id === item.envio.lugar_id)
     })
@@ -230,7 +232,10 @@ function Rechazado({ item, lugar, onDescartar }: { item: ItemCola; lugar?: strin
   const [seguro, setSeguro] = useState(false)
   return (
     <div className="cnt-rechazado" role="alert">
-      <Aviso tipo="error" titulo={`No se pudo enviar ${lugar ?? 'un lugar'}.`}>{item.motivo ?? ''}</Aviso>
+      <Aviso tipo={item.por_credencial ? 'atencion' : 'error'}
+        titulo={item.por_credencial ? `${lugar ?? 'Un lugar'} espera que se habilite el aparato.` : `No se pudo enviar ${lugar ?? 'un lugar'}.`}>
+        {item.motivo ?? ''}{!item.por_credencial && ' Si el lugar o la fecha ya no sirven, descartalo.'}
+      </Aviso>
       {seguro ? (
         <span className="cnt-pie">
           ¿Seguro? Se borra lo que se tecleó en este envío.{' '}

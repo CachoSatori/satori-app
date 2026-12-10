@@ -146,6 +146,26 @@ describe('ConteoFlujo', () => {
     expect(screen.getByTestId('valor-p1').textContent).toContain('7')
   })
 
+  it('lista vieja: pide la lista al local DEL ENVÍO (con sesión puede ser otro local)', async () => {
+    const otro: ItemCola = { id: '00000000-0000-4000-8000-0000000000b1', modo: 'sesion', local: 'local-otro', area: 'barra',
+      fecha_catalogo: '2026-12-07', creado_en: 'x', intentos: 0, estado: 'pendiente',
+      envio: { id: '00000000-0000-4000-8000-0000000000b1', lugar_id: 'L9', empleado_id: 'e1', tipo: 'parcial', enviado_en: 'x',
+        lineas: [{ producto_id: 'p9', cantidad: 1, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: false }] } }
+    const pedidos: [string, string | undefined][] = []
+    let primera = true
+    render(<ConteoFlujo fuente={fuente({ modo: 'sesion', almacen: almacenMemoria([otro]),
+      catalogo: async (area, local) => {
+        pedidos.push([area, local])
+        const c = parsearCatalogo(CRUDO)!
+        return { ok: true, data: local === 'local-otro' ? { ...c, local: 'local-otro', lugares: [{ ...c.lugares[0], id: 'L9',
+          productos: [{ ...c.lugares[0].productos[0], id: 'p9' }] }] } : c }
+      },
+      enviar: async i => { enviados.push(i); if (primera) { primera = false; return { tipo: 'lista_vieja' } } return respuesta } })} />)
+    await waitFor(() => expect(enviados).toHaveLength(2))
+    expect(pedidos).toContainEqual(['barra', 'local-otro'])
+    expect(enviados.map(e => e.id)).toEqual([otro.id, otro.id])
+  })
+
   it('sin señal y con lista guardada: cuenta con la última lista', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={fuente()} />)

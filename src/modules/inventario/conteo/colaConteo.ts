@@ -10,8 +10,12 @@
 //   · red           → se frena (sin señal) y queda todo como estaba; sale solo al volver la señal.
 //   · lista_vieja   → «un producto no está en este lugar»: se pide la lista nueva, se dejan las líneas de los
 //                     productos que siguen en el lugar y se reenvía con el MISMO id (el rechazo no guardó nada).
-//   · rechazo       → la base dijo que no (fecha cerrada, aparato revocado…): queda VISIBLE con el motivo hasta que
+//   · rechazo       → la base dijo que no (fecha cerrada, lugar dado de baja…): queda VISIBLE con el motivo hasta que
 //                     alguien lo descarte. Nunca se borra solo.
+//   · credencial    → rechazo porque el APARATO no está habilitado (revocado o vencido). Queda guardado con la marca
+//                     `por_credencial`; al habilitar el aparato con un código nuevo vuelve a pendiente y sale solo, con
+//                     el mismo id (`reactivarPorCredencial`). Si entonces la base lo rechaza por otra cosa, queda como
+//                     cualquier rechazo, con su motivo y «Descartar».
 // El núcleo no sabe de red ni de storage: recibe un almacén y un «enviar» (pruebas sin navegador).
 
 import { ajustarALista, type Area, type EnvioConteo, type LugarConteo } from './conteoLogica'
@@ -30,6 +34,8 @@ export interface ItemCola {
   intentos: number
   estado: 'pendiente' | 'rechazado'
   motivo?: string
+  /** Rechazado porque el aparato no estaba habilitado: vuelve a pendiente al habilitarlo de nuevo. */
+  por_credencial?: boolean
 }
 
 export interface AlmacenCola {
@@ -41,7 +47,7 @@ export type ResultadoEnvio =
   | { tipo: 'ok'; repetido: boolean; tipo_guardado: string }
   | { tipo: 'red' }
   | { tipo: 'lista_vieja' }
-  | { tipo: 'rechazo'; motivo: string }
+  | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
 
 export type Enviar = (item: ItemCola) => Promise<ResultadoEnvio>
 /** Pide la lista actual del lugar (para «lista vieja»). `undefined` = el lugar ya no está; `'red'` = sin señal. */
@@ -64,15 +70,39 @@ export function descartar(alm: AlmacenCola, id: string): void {
 export interface ResultadoVaciado { enviados: number; rechazados: number; quedan: number; sinSenal: boolean }
 
 const enCurso = new WeakMap<AlmacenCola, Promise<ResultadoVaciado>>()
+const otraCorrida = new WeakMap<AlmacenCola, Promise<ResultadoVaciado>>()
 
-/** Manda la cola en orden. Si ya hay un vaciado en curso sobre este almacén, devuelve ese (no manda dos veces). */
+/**
+ * Manda la cola en orden. Nunca hay dos corridas a la vez sobre el mismo almacén (no se manda dos veces lo mismo):
+ * si ya hay una, se encola UNA corrida más que arranca al terminar (así sale lo que se guardó mientras tanto).
+ */
 export function vaciar(alm: AlmacenCola, enviar: Enviar, lista?: ListaActual): Promise<ResultadoVaciado> {
   const ya = enCurso.get(alm)
-  if (ya) return ya
+  if (ya) {
+    const sig = otraCorrida.get(alm)
+    if (sig) return sig
+    const p = ya.catch(() => undefined).then(() => { otraCorrida.delete(alm); return vaciar(alm, enviar, lista) })
+    otraCorrida.set(alm, p)
+    return p
+  }
   const p = vaciarUnaVez(alm, enviar, lista).finally(() => enCurso.delete(alm))
   enCurso.set(alm, p)
   return p
 }
+
+/** El aparato se volvió a habilitar: lo rechazado por credencial vuelve a pendiente (mismo id). Devuelve cuántos. */
+export function reactivarPorCredencial(alm: AlmacenCola): number {
+  let n = 0
+  alm.guardar(alm.leer().map(i => {
+    if (i.estado !== 'rechazado' || !i.por_credencial) return i
+    n++
+    return { ...i, estado: 'pendiente' as const, motivo: undefined, por_credencial: undefined }
+  }))
+  return n
+}
+
+export const TEXTO_POR_CREDENCIAL =
+  'Este aparato no está habilitado. Quedó guardado: cuando el gerente lo vuelva a habilitar con un código nuevo, sale solo, sin perder lo tecleado.'
 
 function actualizar(alm: AlmacenCola, id: string, cambio: (i: ItemCola) => ItemCola | null): void {
   const items: ItemCola[] = []
@@ -115,8 +145,9 @@ async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista?: ListaActua
       sinSenal = true
       break                                     // en orden: lo que sigue espera
     }
-    const motivo = r.motivo
-    actualizar(alm, id, i => ({ ...i, estado: 'rechazado', motivo, intentos: i.intentos + 1 }))
+    const motivo = r.credencial ? TEXTO_POR_CREDENCIAL : r.motivo
+    const porCredencial = r.credencial === true
+    actualizar(alm, id, i => ({ ...i, estado: 'rechazado', motivo, por_credencial: porCredencial || undefined, intentos: i.intentos + 1 }))
     rechazados++
   }
   return { enviados, rechazados, quedan: alm.leer().filter(i => i.estado === 'pendiente').length, sinSenal }
@@ -127,7 +158,9 @@ export function clasificarError(e: { code?: string; message?: string; status?: n
   const msg = e?.message ?? ''
   if (!e || (!e.code && (/fetch|network|red|timeout|abort/i.test(msg) || !msg))) return { tipo: 'red' }
   if (e.code === '22023' && /no está en este lugar/i.test(msg)) return { tipo: 'lista_vieja' }
-  if (e.code === '42501') return { tipo: 'rechazo', motivo: msg || 'Este aparato no está habilitado: avisá al gerente.' }
+  if (e.code === '42501') {
+    return { tipo: 'rechazo', motivo: msg || 'Este aparato no está habilitado: avisá al gerente.', credencial: /aparato no está habilitado:/i.test(msg) }
+  }
   if (/^(08|57|53|PGRST0)/.test(e.code ?? '')) return { tipo: 'red' }
   return { tipo: 'rechazo', motivo: msg || 'La base no aceptó el envío.' }
 }

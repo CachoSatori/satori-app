@@ -60,7 +60,7 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
     const { data, error } = await sb.rpc(fn, args)
     if (error) {
       const c = clasificarError(error)
-      return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: textoError(error, c.motivo) } : c
+      return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: textoError(error, c.motivo), credencial: c.credencial } : c
     }
     const r = o(data)
     return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo) }

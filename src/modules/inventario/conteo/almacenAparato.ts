@@ -22,7 +22,6 @@ export function leerCredencial(): CredencialAparato | null {
   return { ...c, areas: c.areas.filter(esArea) }
 }
 export const guardarCredencial = (c: CredencialAparato): boolean => escribir(CLAVE_CRED, c)
-export const olvidarCredencial = () => borrar(CLAVE_CRED)
 
 // ── Lista guardada para contar sin señal ────────────────────────────────────────────────────────────────────────────
 const claveCatalogo = (modo: ModoConteo, local: string, area: Area) => `inv.conteo.catalogo:${modo}:${local}:${area}`

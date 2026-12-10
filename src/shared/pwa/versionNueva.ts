@@ -58,8 +58,10 @@ export const ESPACIO_MIN_MS = 30_000
 /** version.json ya cambió pero el sw.js todavía no (CDN de Pages, max-age=600): reintentos cortos. */
 export const REINTENTO_MS = 60_000
 export const MAX_REINTENTOS = 15
-/** Si tras pedir la activación no llega el `controllerchange`, se recarga igual. */
-export const ESPERA_ACTIVACION_MS = 4_000
+/** Respaldo: si tras pedir la activación no llega ni `activated` ni `controllerchange`, se recarga igual. Largo a propósito:
+ *  el SW viejo no se suelta mientras tenga pedidos en curso, y recargar antes deja la página vieja bajo el SW nuevo
+ *  (visto en el E2E con 4 s). */
+export const ESPERA_ACTIVACION_MS = 30_000
 
 /** Franja de actualización sola, hora de Costa Rica: [03:00, 05:00). */
 export const MADRUGADA_DESDE_H = 3
@@ -169,8 +171,11 @@ export function crearDetectorVersion(d: DepsDetector): DetectorVersion {
     set({ actualizando: true })
     pedido = true
     const reg = await d.registro().catch(() => undefined)
-    if (reg?.waiting) {
-      reg.waiting.postMessage(MSG_SKIP_WAITING)
+    const nuevo = reg?.waiting
+    if (nuevo) {
+      // Se recarga cuando ESTE SW quedó activo (la navegación ya la atiende él), o en `controllerchange`, lo que llegue primero.
+      nuevo.addEventListener('statechange', () => { if (nuevo.state === 'activated') recargarUnaVez() })
+      nuevo.postMessage(MSG_SKIP_WAITING)
       d.programar(recargarUnaVez, ESPERA_ACTIVACION_MS)
     } else {
       recargarUnaVez()

@@ -27,7 +27,7 @@ columna «Guarda» la nombra. Una fila no se borra: si ya no aplica, se tacha y 
 | R34 | Prueba con fixtures desde la fecha real | Reloj fijo de noche CR y `describe.each` de fechas (`conRelojCR()`) | `src/test/relojCR.testutil.ts` y las pruebas que lo usan |
 | R36 | Reemplazar un movimiento de plata sin RPC atómica | Crear el nuevo (id = `client_op_id`) antes de borrar el viejo; par abierto frena el cierre | `reemplazoPago.test.ts`, `cash.reemplazoAtomico.test.ts` y render de Caja |
 | R37 | Armador `*_pruebas.py` que achica SQL o compara md5 de cuerpos | Compacto solo por `sql_compacto.py` | `scripts/sql/compacto.test.ts` |
-| R47 | Service worker, `vite.config.ts` (VitePWA) o registro del SW en `main.tsx` | El SW nuevo espera (`skipWaiting: false`, `registerType: 'prompt'`); la app muestra «Hay una versión nueva de la app» y recarga solo al tocar «Actualizar» (revisa al abrir, al volver a primer plano y cada 10 min). Antes de pedir una validación, confirmar que no está el aviso o «cerrá y abrí la app» | `src/shared/pwa/versionNueva.test.ts`, `AvisoVersionNueva.test.tsx` |
+| R47 | Service worker, `vite.config.ts` (VitePWA) o registro del SW en `main.tsx` | El SW nuevo espera (`skipWaiting: false`, `registerType: 'prompt'`); la app muestra «Hay una versión nueva de la app» y recarga solo al tocar «Actualizar» (revisa al abrir, al volver a primer plano y cada 10 min); única excepción, de 03:00 a 05:00 CR sin toques en 15 min se actualiza sola. Antes de pedir una validación, confirmar que no está el aviso o «cerrá y abrí la app» | `src/shared/pwa/versionNueva.test.ts`, `AvisoVersionNueva.test.tsx` |
 
 ## A criterio (sin guarda automática)
 

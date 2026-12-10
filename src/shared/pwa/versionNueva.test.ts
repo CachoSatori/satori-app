@@ -146,6 +146,20 @@ describe('detector de versión nueva (R47)', () => {
     expect(deps.recargar).toHaveBeenCalledTimes(1)
   })
 
+  it('«Actualizar»: recarga cuando el SW nuevo queda «activated» aunque no llegue controllerchange', async () => {
+    const { det, reg, deps } = armar()
+    const w = sw(); reg.waiting = w
+    await det.actualizar()
+    w.fire('activating')
+    expect(deps.recargar).not.toHaveBeenCalled()
+    w.fire('activated')
+    expect(deps.recargar).toHaveBeenCalledTimes(1)
+  })
+
+  it('el respaldo espera lo suficiente (no recarga antes de que el SW viejo se suelte)', () => {
+    expect(ESPERA_ACTIVACION_MS).toBeGreaterThanOrEqual(20_000)
+  })
+
   it('«Actualizar» sin controllerchange → recarga por el respaldo', async () => {
     const { det, reg, deps, tareas } = armar()
     reg.waiting = sw()

@@ -28,11 +28,13 @@ vi.mock('./InvFacturasFe', () => stub('fe'))
 vi.mock('./InvCruceFe', () => ({ default: (p: { verNuevo226?: boolean }) => <div data-testid="pantalla-cruce">cruce nuevo226={String(!!p.verNuevo226)}</div> }))
 vi.mock('./InvLineasCostos', () => stub('costos'))
 vi.mock('./InvCoberturaFotos', () => stub('cobertura'))
+// Inventario C2: «📊 Stock y conteos» monta InvConteos, que muestra la pantalla de stock vieja como «Stock anterior».
+vi.mock('./conteo/InvConteos', () => ({ default: (p: { stockAnterior?: () => React.ReactNode }) => <div data-testid="pantalla-dashboard">dashboard{p.stockAnterior?.()}</div> }))
 
 import InventarioModule from './InventarioModule'
 import { guardarVerNovedad, guardarVerPausa, AVISO_PAUSA_TITULO } from '../../shared/pantallasPausa'
 
-const PAUSA = ['📊 Stock', '🧾 Revisión', '🧂 Ingredientes', '📋 Recetas', '🍽 Consumo', '💰 Food Cost', '📦 Movimientos']
+const PAUSA = ['📊 Stock y conteos', '🧾 Revisión', '🧂 Ingredientes', '📋 Recetas', '🍽 Consumo', '💰 Food Cost', '📦 Movimientos']
 
 function Donde() { const l = useLocation(); return <span data-testid="donde">{l.pathname}{l.search}</span> }
 function abrir(url = '/inventario') {

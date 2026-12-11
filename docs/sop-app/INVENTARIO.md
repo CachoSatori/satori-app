@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> Fila de Inventario, **«📊 Stock» pasa a «📊 Stock y conteos»** (Inventario C2, mig 244, sin migración nueva; en pausa): verificada contra la rama `claude/inventario-c2-conteo` sobre `main` en `17ea172` (10/12/2026); `verificado_en_commit` = `17ea172` + ese PR (en borrador). Guía nueva: 6.16. Rutas nuevas: `/conteo` (con sesión, en pausa) y `/aparato/conteo` (aparato del local sin sesión).
 > Fila de Inventario: etiqueta «provisorio» (P4) verificada contra la rama `claude/inventario-provisorio-p4` sobre `main` en `ed0d089` (27/11/2026); `verificado_en_commit` = `ed0d089` + este PR.
 > Fila de Inventario, «🔗 Cruce de compras» (compras F2, mig 207): verificada contra la rama `feat/compras-f2-cruce` sobre `main` en `023307d` (28/11/2026); `verificado_en_commit` = `023307d` + ese PR (en borrador).
 > Fila de Inventario, «🧮 Líneas y costos» (compras F3-mín, mig 208): verificada contra la rama `claude/compras-f3-min` sobre `main` en `562e165` (30/11/2026); `verificado_en_commit` = `562e165` + este PR (en borrador).
@@ -54,6 +55,7 @@
 | 6.7 | [SoP](6.7%20SoP.md) | `/sops` | Sí |
 | 6.13 | [Club Satori](6.13%20Club%20Satori.md) (**solo staging**, PR #59; incluye multilocal, descuentos y las páginas públicas) | `/club` | Sí |
 | 6.14 | [Pulso](6.14%20Pulso.md) (fase 1 v2, gerencia: posts estilo Instagram, hasta 12 por día y 30 días atrás; **PR en borrador**, rama `claude/pulso-fase1` en `402e4dba`) | `/pulso` | No |
+| 6.16 | [Conteo de Barra y Cocina](6.16%20Conteo%20de%20Barra%20y%20Cocina.md) (Inventario C2, mig 244; **en pausa**: solo el owner con «Ver pantallas en pausa»; PR en borrador, rama `claude/inventario-c2-conteo`) | `/inventario?vista=dashboard`, `/conteo`, `/aparato/conteo` | Sí |
 
 Todavía **sin guía**: Inventario, Clientes, Finanzas, Bandeja y Prueba (ver abajo). Los códigos 6.8 en adelante
 quedan para ellos.

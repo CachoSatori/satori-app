@@ -925,6 +925,12 @@
       "bloque": "operacion2",
       "rama": "claude/recetas-r2-esquema",
       "destino": "Recetas R2 (SPEC-recetas-inventario-2026-12-10 fila R2; SPEC-recetario-interactivo §2–§3, D1–D11): seis tablas nuevas inv_recetas (tipo plato · preparacion · reventa), inv_receta_categorias, inv_receta_versiones, inv_receta_lineas (insumo O sub-receta, sin merma), inv_receta_insumos (glosario común, D-XML-1) e inv_receta_local, SIN columnas de plata; versión publicada inmutable (disparador), huella (mismo contenido = una versión), vigente_desde; base (owner) y variante por local (owner o su manager); escritura solo por funciones SECURITY DEFINER; RLS por rol, área y local estricto (D-G28-3, ayudante propio, sin depender de la 244/245); bucket privado recetario-fotos. Unidades de R1 (oz de receta = 30 ml, D-G23-7). No escribe cash_movements (I5) ni toca recipes/recipe_ingredients/ingredients. Número asignado por el coordinador (10-dic). Ronda 2 (verificador, 10-dic): unidad de la línea compatible con la base del insumo (dash, pizca y a gusto pasan); insumo usado por una ficha publicada no cambia de unidad base; tabla inv_receta_insumo_cambios (solo inserta) registra cambios del glosario, alérgenos incluidos. PR en borrador SIN FIRMA."
+    },
+    "248": {
+      "nombre": "recetario_importador",
+      "bloque": "operacion2",
+      "rama": "claude/recetas-r3-importador",
+      "destino": "Recetas R3 (SPEC-recetario-interactivo §8; SPEC-recetas-inventario-2026-12-10 fila R3; decisiones del dueño 6-dic y 10-dic): importador repetible de las fichas técnicas de Drive a la base de la marca. Función nueva recetario_importar_lote(jsonb) SECURITY DEFINER, solo owner, que llama a las funciones de la 246 sin cambiarlas: misma ficha = misma receta por id_origen; huella de la ficha (sin cambios = no escribe); publica SOLO lo completo y sin dudas (la base revalida unidad de R1, cantidad, insumo del glosario, sub-receta, familia de unidad, rinde, ciclos del lote y sub-recetas completas); lo demás, borrador «por completar»; sub-receta referida sin ficha = preparación vacía (D10) que se adopta cuando llega su ficha; nunca pisa lo publicado ni el borrador editado a mano (conflicto, se avisa). Tablas nuevas inv_receta_importacion e inv_receta_import_corridas (RLS: leen owner y contador; nadie escribe directo). No escribe cash_movements (I5), no toca la 246 ni sagrados, sin pg_net. Número asignado por el coordinador (10-dic). PR en borrador SIN FIRMA."
     }
   },
   "omitidas": {

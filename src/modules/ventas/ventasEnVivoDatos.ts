@@ -1478,8 +1478,9 @@ function comparablesDe(local: LocalId, jornada: string): Promise<FilaComparable[
   })
 }
 
-function nombresDeJornada(jornada: string) {
-  return unaVez(cacheNombres, jornada, () => getSaloneroNombres())
+function nombresDeJornada(local: LocalId, jornada: string) {
+  // por local: el mismo login puede ser de dos personas en dos locales (mig 252)
+  return unaVez(cacheNombres, `${local}|${jornada}`, () => getSaloneroNombres(local))
 }
 
 /** Solo para tests: vacía lo guardado en memoria. */
@@ -1512,7 +1513,7 @@ export async function getSnapshotEnVivo(local: LocalId, fecha?: string): Promise
   // neta que la venta oficial.
   const lineas  = await getLineasDeTickets(tickets.map(t => t.id))
   const lineasR = provisionales.length > 0 ? await getLineasDeTickets(provisionales.map(t => t.id)) : []
-  const nombres = await nombresDeJornada(jornada)
+  const nombres = await nombresDeJornada(local, jornada)
   // La comparativa en la MISMA neta que el día: facturas de las 4 jornadas + sus líneas.
   // Son jornadas cerradas: se piden UNA vez por jornada mirada (A5), no en cada refresco.
   const filasComp = await comparablesDe(local, jornada)

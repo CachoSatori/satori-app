@@ -176,7 +176,7 @@ export async function cargarLecturaRango(local: string, r: Rango): Promise<Lectu
 async function cargarLecturaDeTramos(local: string, tramos: Rango[], opciones: OpcionesLectura = {}): Promise<Lectura> {
   const nombres = opciones.nombres === false
     ? Promise.resolve({} as Record<string, string>)
-    : getSaloneroNombres().catch(() => ({} as Record<string, string>))
+    : getSaloneroNombres(local).catch(() => ({} as Record<string, string>))
   // Las mesas internas se piden en paralelo. Su resultado (o su error) se atiende SIEMPRE: si el resumen falla
   // primero, la falla de esta promesa no puede quedar sin atender (verificador de #294).
   const internas: Promise<{ ok: true; v: InternaRpc[] | null } | { ok: false; e: unknown }> =

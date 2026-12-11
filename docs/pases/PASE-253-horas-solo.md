@@ -41,7 +41,7 @@ Cuando H3 termine se puede apagar con un PR que la saque de `config.toml` (con f
 
 ## 2. Orden
 
-1. **La 252 (PR #521) entra antes que la 253** (Branching rechaza una versión menor que la última aplicada).
+1. **La 252 (#521) va antes que la 253** (Branching rechaza una versión menor): ya está en `main` (merge del 11-dic); confirmar su fila en el ledger de prod antes de mergear este PR.
 2. Merge de este PR → Branching aplica la 253 y despliega `ingest-ndf-horas`.
 3. Recién después, en la PC: H1 → H2 → H3 (`PASE-horas-solo.md`, otro PR).
 
@@ -56,7 +56,7 @@ Cuando H3 termine se puede apagar con un PR que la saque de `config.toml` (con f
 
 | Dato | Valor |
 |---|---|
-| Ledger | 251 (la 252 por entrar) |
+| Ledger | 251 (la 252 por entrar con el merge del #521) |
 | `pos_ndf_ticket_lines` | 236.952 filas; 3 índices (pkey, `ticket_id`, `familia`); 1 disparador `AFTER INSERT` (catálogo) |
 | Columnas `pedido_*_en` y `_pos_ndf_instante` | presentes (250); `service_role` tiene `UPDATE` en la tabla y `execute` en el ayudante |
 | Líneas con alguna hora | 20 (todas de 2026-12); **0** antes del 1-dic |

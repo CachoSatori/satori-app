@@ -3808,6 +3808,11 @@ export type Database = {
           id: string
           monto: number | null
           nombre: string | null
+          pedido_envia_en: string | null
+          pedido_prepara_en: string | null
+          pedido_preparando_en: string | null
+          pedido_registra_en: string | null
+          pedido_sirve_en: string | null
           precio: number | null
           ticket_id: string
           usuario_registra: string | null
@@ -3822,6 +3827,11 @@ export type Database = {
           id?: string
           monto?: number | null
           nombre?: string | null
+          pedido_envia_en?: string | null
+          pedido_prepara_en?: string | null
+          pedido_preparando_en?: string | null
+          pedido_registra_en?: string | null
+          pedido_sirve_en?: string | null
           precio?: number | null
           ticket_id: string
           usuario_registra?: string | null
@@ -3836,6 +3846,11 @@ export type Database = {
           id?: string
           monto?: number | null
           nombre?: string | null
+          pedido_envia_en?: string | null
+          pedido_prepara_en?: string | null
+          pedido_preparando_en?: string | null
+          pedido_registra_en?: string | null
+          pedido_sirve_en?: string | null
           precio?: number | null
           ticket_id?: string
           usuario_registra?: string | null

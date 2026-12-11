@@ -646,7 +646,8 @@ if ((@($d) -join ',') -cne $ESPERADOS_C) { throw "entre 884a775 y el SHA firmado
 $REL = 'pos-bridge/diagnosticoHoras.ts'; $DST = Bajo $N $REL
 if (Test-Path -LiteralPath $DST) { throw "$DST ya existe (¿D0 a medias?): revisarlo antes" }
 try {
-  git -C $N restore "--source=$SHA" --worktree '--' $REL   # '--' entre comillas: PowerShell se come el -- suelto; Ok 'traer el diagnóstico'
+  # '--' entre comillas: PowerShell se come el -- suelto.
+  git -C $N restore "--source=$SHA" --worktree '--' $REL; Ok 'traer el diagnóstico'
   $bD = git -C $N hash-object "--path=$REL" (Archivo $DST); Ok 'hash-object'
   $bR = git -C $N rev-parse "$($SHA):$REL"; Ok 'rev-parse del diagnóstico'
   if ("$bD".Trim() -cne "$bR".Trim()) { throw 'el diagnóstico no es el blob firmado' }

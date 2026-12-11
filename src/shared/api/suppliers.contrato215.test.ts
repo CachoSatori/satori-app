@@ -62,7 +62,7 @@ describe('contrato 215 — datos de pago de proveedores', () => {
       expect(s, t).not.toContain(t)
   })
 
-  it('la app: una edición no manda is_active ni valores de pago por defecto; upsertSupplier usa payloadProveedor', () => {
+  it('la app: una edición no manda is_active ni valores de pago por defecto; updateSupplier (PR 3: ex upsertSupplier) usa payloadProveedor', () => {
     expect(payloadProveedor({ id: 'S', name: 'Proveedor de prueba' })).toEqual({ name: 'Proveedor de prueba' })
     expect(cash).toMatch(/const payload = payloadProveedor\(params\)/)
     expect(cash).not.toMatch(/cuenta_iban: params\.cuenta_iban \?\? ''/)

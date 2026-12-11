@@ -25,6 +25,12 @@
       "desde": 200,
       "hasta": 249,
       "que": "Caja / operación, segundo bloque (el 087–99 está lleno). Abierto el 25-nov para la 200; ratificado por el dueño el 25-nov 23:50 CR"
+    },
+    "operacion3": {
+      "tipo": "creacion",
+      "desde": 250,
+      "hasta": 299,
+      "que": "Caja / operación y puente del PoS, tercer bloque (el 200–249 quedó lleno con las reservas de los PR abiertos 247–249). Abierto el 11-dic por el coordinador para la 250; lo ratifica el dueño con la firma del PR de la 250"
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -931,6 +937,42 @@
       "bloque": "operacion2",
       "rama": "claude/inventario-247-conteo-v2",
       "destino": "Conteo v2 sobre la 244 (número asignado por el coordinador, 10-dic). (1) Decisión del dueño 10-dic: el jefe de área suma productos nuevos a sus lugares: inv_lugar_catalogo(local, área) con el permiso de _inv_puede_configurar; solo productos activos que admite el área, con id, nombre, unidad, área y lugares de hoy (nada de costo, proveedor ni stock). (2) inv_lugar_productos rechaza un producto cuya área choca con la del lugar (barra ← barra; cocina ← cocina y sushi; general → cualquiera). (3) _inv_conteo_catalogo deja de mandar la banda al aparato; «muy distinto» lo decide el servidor: inv_conteo_vez_pasada (sesión), _inv_conteo_guardar responde a_confirmar y el reintento del mismo origen confirma; inv_conteo_aprobar no aprueba líneas fuera de banda sin confirmar; inv_conteo_confirmar_fuera (owner o manager que no contó) y inv_conteo_revision cuenta a_confirmar. Columnas nuevas vacías inv_conteo_lineas.fuera_confirmado_por/_en. Guarda md5 (R13) de las cinco funciones reemplazadas. No toca datos ni escribe cash_movements (I5). PR en borrador SIN FIRMA."
+    },
+    "248": {
+      "nombre": "recetario_importador",
+      "bloque": "operacion2",
+      "rama": "claude/recetas-r3-importador",
+      "destino": "Recetas R3 (SPEC-recetario-interactivo §8; SPEC-recetas-inventario-2026-12-10 fila R3; decisiones del dueño 6-dic y 10-dic): importador repetible de las fichas técnicas de Drive a la base de la marca. Función nueva recetario_importar_lote(jsonb) SECURITY DEFINER, solo owner, que llama a las funciones de la 246 sin cambiarlas: misma ficha = misma receta por id_origen; huella de la ficha (sin cambios = no escribe); publica SOLO lo completo y sin dudas (la base revalida unidad de R1, cantidad, insumo del glosario, sub-receta, familia de unidad, rinde, ciclos del lote y sub-recetas completas); lo demás, borrador «por completar»; sub-receta referida sin ficha = preparación vacía (D10) que se adopta cuando llega su ficha; nunca pisa lo publicado ni el borrador editado a mano (conflicto, se avisa). Tablas nuevas inv_receta_importacion e inv_receta_import_corridas (RLS: leen owner y contador; nadie escribe directo). No escribe cash_movements (I5), no toca la 246 ni sagrados, sin pg_net. Número asignado por el coordinador (10-dic). PR en borrador SIN FIRMA."
+    },
+    "249": {
+      "nombre": "inv_conteo_importado",
+      "bloque": "operacion2",
+      "rama": "claude/inventario-c4-arranque",
+      "destino": "Inventario C4 (número asignado por el coordinador, 11-dic): arranque del conteo desde las planillas de Drive. Función nueva inv_conteo_importar(local, área, owner, plan) SECURITY DEFINER sin EXECUTE para anon, authenticated ni service_role (la corre el dueño de la base, con firma): lugares, orden y productos por lugar (propuesta que los jefes ajustan) y conteos COMPLETOS de la planilla como historia, repetible por origen_id (archivo|hoja|fila|fecha) y todo o nada. Esquema: inv_conteo_envios.origen ('app'·'importado') y origen_id; empleado_id pasa a opcional SOLO para importados (check nuevo: importado = sin persona, sin aparato, sin sesión, sin aprobación, completo); disparador: un importado nunca se aprueba (I16) y su origen no cambia; disparador en inv_conteo_areas: el arranque va después del último importado; inv_lugares.origen_id y vigente_desde; inv_producto_lugar.origen_id; inv_conteo_lineas.origen_id. Reemplaza _inv_anclas, inv_stock y _inv_banda (244, guarda md5) para anclar con «aprobado O importado» (inv_stock suma ultima_ancla_importada). Regla de área propia (_inv_importado_admite). Ronda 2 (verificador, 11-dic): EXIGE la 247 (orden 247 → 248 → 249) y reemplaza su inv_conteo_revision (guarda md5) para dejar afuera los importados (no se revisan ni se aprueban); mapeo por nombre exacto de los dos lados. No toca datos existentes ni escribe cash_movements (I5). PR en borrador SIN FIRMA; en prod no se carga nada."
+    },
+    "250": {
+      "nombre": "pos_lineas_hora_por_plato",
+      "bloque": "operacion3",
+      "rama": "claude/mig250-hora-por-plato",
+      "destino": "Hora por plato (pedido del coordinador, 11-dic): cinco columnas timestamptz nulas y sin default en pos_ndf_ticket_lines (pedido_registra_en, pedido_envia_en, pedido_preparando_en, pedido_prepara_en, pedido_sirve_en = FAC_PedidosDet.FechaRegistra/FechaEnvia/FechaPreparando/FechaPrepara/FechaSirve), ayudante interno _pos_ndf_instante(text) (ISO en UTC o null, nunca error) y pos_ndf_ingestar (082) con el INSERT de líneas ampliado; lo demás letra por letra la 082. Compatible hacia atrás (agente o Edge viejos → null). No escribe cash_movements (I5). Sin reportes. PR en borrador con firma."
+    },
+    "251": {
+      "nombre": "inv_ubicar_productos",
+      "bloque": "operacion3",
+      "rama": "claude/inventario-ubicar-productos-251",
+      "destino": "«Ubicar productos» del conteo (pedido del dueño, 11-dic; número asignado por el coordinador): tablas inv_ubicar_propuestas (planilla de la 249 · sugerencia de un «sin mapear» · marca «no se guarda en esta área», con estado pendiente/confirmada/movida/descartada/anulada) e inv_ubicar_acciones (cada toque con lo que cambió, para deshacer exacto); funciones inv_ubicar_pendientes, inv_ubicar (aca · otro · sacar · fuera) e inv_ubicar_deshacer con el permiso de _inv_puede_configurar (owner, manager del local, jefe de ESA área), la regla del área del producto de la 247 y la de un área por local de la 244; inv_ubicar_propuestas_cargar sin EXECUTE para la API (la corre el dueño de la base). Ronda 2 (11-dic, lo bueno del #520): «Deshacer» reactiva LA MISMA fila de inv_producto_lugar (conserva id y origen_id; no inserta); la gerencia (contador incluido) lee inv_ubicar_pendientes («puede» = false, sin botones) y la nueva inv_ubicar_buscar; «por confirmar» trae ya_en («también está en»). Requiere 247 y 249. Sin costo, proveedor ni stock; no escribe cash_movements (I5). PR en borrador SIN FIRMA."
+    },
+    "252": {
+      "nombre": "empleados_logins_pos_multiples",
+      "bloque": "operacion3",
+      "rama": "claude/empleados-logins-multiples",
+      "destino": "Empleados: varios logins del PoS por empleado, únicos POR LOCAL (decisiones del dueño 11-dic). Tabla employee_pos_logins (local, login, empleado; índice único local + login vigente; la fila principal es espejo de employees.pos_login) + bitácora inmutable con local; vista pos_login_empleado; disparador espejo del principal (sin local no hay login; no se cambia de local con logins de otro); RPC employee_pos_login_agregar / _quitar (owner, o manager solo de empleados de su local con puede_ver_local_estricto; nunca los suyos; el principal, solo owner). Borra el índice único global de la 062 (con guarda). Carga en el local del empleado o el único local donde facturó su login; si no hay, se para. Nuevas pos_mis_logins_locales, pos_persona_clave(código, día, local) y pos_nombres_por_login(local); reemplaza con guarda md5 (R13) pos_rend_base/_productos/_yo y pos_mi_competencia (194), pos_ventas_tickets_rango/_lineas (191), club_pedidos_abiertos__nucleo, club_excepcion_actor y club_excepcion_segregacion (150): todo filtra por local; borra pos_mis_logins() y pos_nombres_por_login() (191). Con un login por empleado, números idénticos (staging 90 días). No toca propinas, sagrados ni cash_movements (I5). Sin Edge (las de nombres por local van en un PR aparte, después). Número asignado por el coordinador (11-dic). PR en borrador SIN FIRMA."
+    },
+    "253": {
+      "nombre": "pos_ndf_horas_completar",
+      "bloque": "operacion3",
+      "rama": "claude/horas-solo-253",
+      "destino": "Horas por plato del histórico, modo «solo horas» (decisión del dueño 11-dic; reemplaza al B2 del #523, que reenviaba la factura entera y pisaba montos): función nueva pos_ndf_horas_completar(local, lote, seco) SECURITY INVOKER, solo service_role (Edge nueva ingest-ndf-horas con el mismo x-ingest-secret). SOLO hace UPDATE de las cinco pedido_*_en de pos_ndf_ticket_lines, por la clave estable (local, numero_factura, codigo_producto) = la granularidad del cruce del agente, SOLO donde están en null (coalesce: nunca pisa); nunca inserta ni borra, ninguna otra columna cambia (batería con huella md5 de la tabla entera); seco por defecto; conteos por día (claves, sin ticket, sin línea, otro día, encontradas, a completar, actualizadas, ya completas, conflictos, ilegibles). Mismo candado por local que pos_ndf_ingestar. Exige la 250. No escribe cash_movements (I5), sin pg_net. La 252 (#521) entró antes. PR en borrador con firma."
     }
   },
   "omitidas": {

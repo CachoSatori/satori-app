@@ -126,3 +126,29 @@ describe('sin vínculo', () => {
     expect(claveDeEmpleado(null, {}, ['TITO'])).toBeNull()
   })
 })
+
+// Mig 252 (dueño, 11-dic): el login es único POR LOCAL. En la lista de empleados de los dos locales, el mismo «034»
+// puede ser de dos personas: el vínculo de cada una es SU nombre, no el del otro local.
+describe('vínculo con el mismo login en dos locales (252)', () => {
+  const ST = { full_name: 'PERSONA SANTA TERESA', pos_login: '034', pos_name: null }
+  const NO = { full_name: 'PERSONA NOSARA', pos_login: '034', pos_name: null }
+  const mapa = nombresDeEmpleados([ST, NO])   // el último pisa: el mapa global no sirve para el vínculo
+
+  it('cada empleado se vincula con su propio nombre', () => {
+    const claves = ['PERSONA SANTA TERESA', 'PERSONA NOSARA']
+    expect(claveDeEmpleado(ST, mapa, claves)).toBe('PERSONA SANTA TERESA')
+    expect(claveDeEmpleado(NO, mapa, claves)).toBe('PERSONA NOSARA')
+    expect(clavesPropinaDeEmpleado(ST, mapa, claves, s => s)).toEqual(['PERSONA SANTA TERESA'])
+  })
+
+  it('con logins únicos, el resultado es el de siempre (oráculo)', () => {
+    for (const e of EMPLEADOS) {
+      const claves = allSalonerosFicticios(e)
+      expect(claveDeEmpleado(e, NOMBRES, claves)).toBe(claveDeEmpleado(e, nombresDeEmpleados([e]), claves))
+    }
+  })
+})
+
+function allSalonerosFicticios(e: { full_name?: string | null }): string[] {
+  return [e.full_name ?? '', 'OTRO']
+}

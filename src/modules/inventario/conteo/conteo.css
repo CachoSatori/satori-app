@@ -110,3 +110,34 @@
 .rev-marca { display: inline-block; font-size: 0.7rem; margin: 0 0.25rem 0.15rem 0; padding: 0.05rem 0.4rem; border: 1px solid var(--c-linea); border-radius: 99px; }
 .rev-negativo td, .rev-rojo, .rev-st-negativo { color: var(--c-laca); border-color: var(--c-laca); font-weight: 700; }
 .rev-st-anclado { color: var(--c-musgo); border-color: var(--c-musgo); }
+
+/* «Ubicar productos» (mig 251): una fila por producto y tres botones grandes; 390 px primero. */
+.ubi { display: flex; flex-direction: column; gap: 0.6rem; }
+.ubi-faltan { font-family: var(--font-serif); font-size: 1.15rem; color: var(--c-oro-texto); margin: 0; }
+.ubi-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.ubi-grupo { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-gris); margin-top: 0.4rem; }
+.ubi-fila { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.7rem; border: 1px solid var(--c-linea); border-radius: 8px; background: var(--c-fondo); }
+.ubi-nombre { font-size: 1.02rem; font-weight: 600; overflow-wrap: anywhere; }
+.ubi-detalle { font-size: 0.75rem; color: var(--c-gris); overflow-wrap: anywhere; }
+.ubi-pregunta { font-size: 0.92rem; }
+.ubi-botones { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.ubi-boton { min-height: 52px; padding: 0.5rem 0.6rem; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo);
+  color: var(--c-tinta); font-size: 0.95rem; cursor: pointer; touch-action: manipulation; }
+.ubi-boton.si { background: var(--c-oro); border-color: var(--c-oro); color: #0a0a0a; font-weight: 700; font-size: 1.05rem; }
+.ubi-boton.no { border-color: var(--c-laca); color: var(--c-laca); grid-column: 1 / -1; }
+.ubi-boton.chico { min-height: 44px; font-size: 0.85rem; padding: 0.3rem 0.7rem; }
+.ubi-boton.chico.no { grid-column: auto; }
+.ubi-boton:disabled { opacity: 0.45; cursor: not-allowed; }
+.ubi-otro { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.ubi-otro select, .ubi-estoy select { min-height: 48px; flex: 1 1 12rem; font-size: 1rem; background: var(--c-fondo); color: var(--c-tinta);
+  border: 1px solid var(--c-oro); border-radius: 6px; }
+.ubi-estoy { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
+.ubi-deshacer { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.7rem;
+  border: 1px solid var(--c-oro); border-radius: 8px; background: var(--c-fondo); font-size: 0.85rem; }
+.ubi-deshacer span { flex: 1; overflow-wrap: anywhere; }
+.ubi-deshacer .cnt-accion { flex: 0 0 auto; }
+.ubi-donde { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.ubi-donde li { display: flex; align-items: center; gap: 0.4rem; }
+.ubi-donde li span { flex: 1; font-size: 0.9rem; }
+.ubi-buscar { display: flex; flex-direction: column; gap: 0.5rem; }
+.ubi-modo { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }

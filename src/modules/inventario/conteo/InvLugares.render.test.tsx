@@ -7,6 +7,8 @@ import userEvent from '@testing-library/user-event'
 
 const H = vi.hoisted(() => ({
   lugaresLeer: vi.fn(), lugarGuardar: vi.fn(), lugarBaja: vi.fn(), lugarProductos: vi.fn(), lugarCatalogo: vi.fn(),
+  ubicarPendientes: vi.fn(async () => ({ ok: true, data: { puede: true, lugares: [], porConfirmar: [], sinUbicar: [] } })),
+  ubicar: vi.fn(), ubicarDeshacer: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
 import { InvLugares } from './InvLugares'
@@ -23,6 +25,7 @@ describe('InvLugares', () => {
       : { ok: false, code: '42501', error: 'No podés configurar los lugares de cocina en este local.' })
     const u = userEvent.setup()
     render(<InvLugares local="local-ficticio" rol="barman" />)
+    await u.click(screen.getByRole('tab', { name: 'Lugares y orden' }))
     expect(await screen.findByRole('button', { name: 'Estante A' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Crear' })).toBeTruthy()
     await u.click(screen.getByRole('tab', { name: 'Cocina' }))
@@ -43,6 +46,7 @@ describe('InvLugares', () => {
     ] })
     const u = userEvent.setup()
     render(<InvLugares local="local-ficticio" rol="barman" />)
+    await u.click(screen.getByRole('tab', { name: 'Lugares y orden' }))
     await u.click(await screen.findByRole('button', { name: 'Estante A' }))
     expect(H.lugarCatalogo).toHaveBeenCalledWith('local-ficticio', 'barra')
     expect(await screen.findByRole('button', { name: /\+ Vermut ficticio/ })).toBeTruthy()
@@ -60,6 +64,7 @@ describe('InvLugares', () => {
     H.lugarCatalogo.mockResolvedValue({ ok: true, data: [] })
     const u = userEvent.setup()
     render(<InvLugares local="local-ficticio" rol="manager" />)
+    await u.click(screen.getByRole('tab', { name: 'Lugares y orden' }))
     await u.click(await screen.findByRole('button', { name: 'Estante A' }))
     await u.click(screen.getByRole('button', { name: 'Bajar Ron ficticio' }))
     await u.click(screen.getByRole('button', { name: 'Guardar lista y orden' }))
@@ -73,5 +78,17 @@ describe('InvLugares', () => {
     expect(screen.queryByRole('button', { name: 'Crear' })).toBeNull()
     expect(screen.queryByText('Renombrar')).toBeNull()
     expect(H.lugarCatalogo).not.toHaveBeenCalled()
+    // arranca en «Lugares y orden»; «Ubicar productos» se ve (sin botones: lo decide la base con «puede»)
+    expect(screen.getByRole('tab', { name: 'Lugares y orden' }).getAttribute('aria-selected')).toBe('true')
+    expect(H.ubicarPendientes).not.toHaveBeenCalled()
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Ubicar productos' }))
+    await waitFor(() => expect(H.ubicarPendientes).toHaveBeenCalledWith('local-ficticio', 'barra'))
+  })
+
+  it('arranca en «Ubicar productos» para el jefe (lo que más usa)', async () => {
+    H.lugaresLeer.mockResolvedValue({ ok: true, data: BARRA })
+    render(<InvLugares local="local-ficticio" rol="barman" />)
+    expect(screen.getByRole('tab', { name: 'Ubicar productos' }).getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(H.ubicarPendientes).toHaveBeenCalledWith('local-ficticio', 'barra'))
   })
 })

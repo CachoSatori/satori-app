@@ -149,6 +149,49 @@ export const lugarCatalogo = (local: string, area: Area) =>
         lugares: a(p.lugares).map(y => { const l = o(y); return { id: s(l.id), nombre: s(l.nombre), area: l.area as Area } }).filter(l => l.id && esArea(l.area)) }
     }).filter(p => p.id))
 
+// ── Ubicar productos (mig 251): «por confirmar», «sin ubicar», buscar y mover ───────────────────────────────────────
+// Tocan: owner, manager del local y jefe de ESA área. Leen además owner, contador y manager del local (`puede` = false:
+// sin botones). Al resto, 42501 (la base decide). Lista blanca: solo id, nombre, unidad, lugar, fuente, el nombre de la
+// planilla y en qué otros lugares está («también está en»). Ni costo, ni proveedor, ni stock.
+export interface LugarUbicar { id: string; nombre: string; orden: number }
+export interface PorConfirmar { productoId: string; nombre: string; unidad: string; lugarId: string; fuente: 'planilla' | 'sugerencia'; nombreOrigen: string | null; yaEn: LugarDeProducto[] }
+export interface SinUbicar { productoId: string; nombre: string; unidad: string }
+export interface Pendientes { puede: boolean; lugares: LugarUbicar[]; porConfirmar: PorConfirmar[]; sinUbicar: SinUbicar[] }
+export type AccionUbicar = 'aca' | 'otro' | 'sacar' | 'fuera'
+export interface ResultadoUbicar { accion: string; productoId: string; lugares: LugarDeProducto[] }
+const lugaresDe = (v: unknown): LugarDeProducto[] =>
+  a(v).map(y => { const l = o(y); return { id: s(l.id), nombre: s(l.nombre), area: l.area as Area } }).filter(l => l.id && esArea(l.area))
+export function parsearPendientes(d: unknown): Pendientes {
+  const r = o(d)
+  return {
+    puede: r.puede === true,
+    lugares: a(r.lugares).map(x => { const l = o(x); return { id: s(l.id), nombre: s(l.nombre), orden: Number(l.orden) || 0 } }).filter(l => l.id),
+    porConfirmar: a(r.por_confirmar).map(x => {
+      const p = o(x)
+      return { productoId: s(p.producto_id), nombre: s(p.nombre), unidad: s(p.unidad), lugarId: s(p.lugar_id),
+        fuente: (p.fuente === 'sugerencia' ? 'sugerencia' : 'planilla') as PorConfirmar['fuente'], nombreOrigen: sn(p.nombre_origen),
+        yaEn: lugaresDe(p.ya_en) }
+    }).filter(p => p.productoId && p.lugarId),
+    sinUbicar: a(r.sin_ubicar).map(x => { const p = o(x); return { productoId: s(p.producto_id), nombre: s(p.nombre), unidad: s(p.unidad) } }).filter(p => p.productoId),
+  }
+}
+const resultadoUbicar = (d: unknown): ResultadoUbicar => {
+  const r = o(d)
+  return { accion: s(r.accion), productoId: s(r.producto_id), lugares: lugaresDe(r.lugares) }
+}
+export const ubicarPendientes = (local: string, area: Area) =>
+  rpc('inv_ubicar_pendientes', { p_local: local, p_area: area }, 'No se pudo leer qué falta ubicar.', parsearPendientes)
+/** «Buscar producto» (`inv_ubicar_buscar`): los productos que admite el área con todos sus lugares; la gerencia también lee. */
+export const ubicarBuscar = (local: string, area: Area) =>
+  rpc('inv_ubicar_buscar', { p_local: local, p_area: area }, 'No se pudieron leer los productos.', (d): ProductoElegible[] =>
+    a(d).map(x => { const p = o(x); return { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad), area: s(p.area), lugares: lugaresDe(p.lugares) } })
+      .filter(p => p.id))
+export const ubicar = (p: { local: string; area: Area; producto: string; accion: AccionUbicar; de: string | null; a: string | null }) =>
+  rpc('inv_ubicar', { p_local: p.local, p_area: p.area, p_producto: p.producto, p_accion: p.accion, p_de: p.de, p_a: p.a },
+    'No se pudo guardar dónde va.', resultadoUbicar)
+export const ubicarDeshacer = (accion: string) =>
+  rpc('inv_ubicar_deshacer', { p_accion: accion }, 'No se pudo deshacer.', resultadoUbicar)
+
 // ── Áreas habilitadas y jefes ───────────────────────────────────────────────────────────────────────────────────────
 export interface AreaConfig { area: Area; arranque: string; activo: boolean }
 export async function areasLeer(local: string): Promise<Resultado<AreaConfig[]>> {

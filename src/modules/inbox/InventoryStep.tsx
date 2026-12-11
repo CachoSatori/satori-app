@@ -3,7 +3,7 @@ import type { Supplier } from '../../shared/types/database'
 import type { Ingredient } from '../../shared/types/inventario'
 import type { DocumentRow, DocItem } from '../../shared/api/documents'
 import {
-  getSupplierItemMap, findOrCreateSupplier, commitInventoryForDocument,
+  getSupplierItemMap, findSupplierByName, commitInventoryForDocument,
   resolveLine, resolveEditLines, norm, NONE, type EditLine,
 } from '../../shared/api/inventoryIngest'
 import InvLineTable from '../../shared/InvLineTable'
@@ -56,7 +56,7 @@ export default function InventoryStep({ doc, ingredients, suppliers, createdBy, 
     if (ilegible) { setErr(ilegible); return }
     setSaving(true); setErr(null)
     try {
-      const sid = supplierId ?? await findOrCreateSupplier(ex?.proveedor || '', suppliers)
+      const sid = supplierId ?? await findSupplierByName(ex?.proveedor || '', suppliers)
       // Crear ingredientes nuevos y resolver a InvLine[] (mapeo compartido)
       const resolved = await resolveEditLines(lines, ingredients, ex?.proveedor || '')
       const res = await commitInventoryForDocument({
@@ -79,7 +79,7 @@ export default function InventoryStep({ doc, ingredients, suppliers, createdBy, 
         </p>
         {/* Fase 0 (P4, 27-nov): solo el aviso; el paso, sus botones y lo que se guarda no cambian. */}
         <AvisoProvisorio compacto />
-        {!supplierId && <div className="tips-error" style={{ marginBottom: '0.6rem' }}><span>No encontré el proveedor "{ex?.proveedor}" en el directorio — se creará al confirmar para aprender el mapeo.</span></div>}
+        {!supplierId && <div className="tips-error" style={{ marginBottom: '0.6rem' }}><span>No encontré el proveedor "{ex?.proveedor}" en el directorio: el stock entra igual; el mapeo se aprende cuando el proveedor exista (alta con cédula en Caja → Proveedores).</span></div>}
         {err && <div className="tips-error" style={{ marginBottom: '0.6rem' }}><span>{err}</span><button onClick={() => setErr(null)}>✕</button></div>}
 
         {!loaded ? <div style={{ padding: '1rem', color: '#888' }}>Cargando…</div> : (

@@ -7,7 +7,7 @@ vi.mock('../../shared/api/supabase', () => ({ supabase: { rpc: (...a: unknown[])
 const getSaloneroNombres = vi.fn()
 vi.mock('../../shared/api/posNdf', async (orig) => ({
   ...(await orig<typeof import('../../shared/api/posNdf')>()),
-  getSaloneroNombres: () => getSaloneroNombres(),
+  getSaloneroNombres: (local: string) => getSaloneroNombres(local),
 }))
 
 import { cargarLecturaDeRangos, limpiarCacheResumen } from './resumenV2Datos'

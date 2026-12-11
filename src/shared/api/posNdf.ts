@@ -374,32 +374,41 @@ export async function getMesasAbiertas(local: string): Promise<MesaAbiertaRow[]>
 // ── Saloneros: el login del PoS → la persona ───────────────────────────────────────────────
 
 /**
- * `employees.pos_login` → `full_name`. Es el puente que convierte un «026» en «MAXO», el mismo
- * rol que cumple `biotime_emp_code` para el reloj.
+ * Login del PoS de UN local → `full_name` (mig 252: principal y adicionales, por local). Es el puente que
+ * convierte un «026» en «MAXO», el mismo rol que cumple `biotime_emp_code` para el reloj.
  *
- * `pos_login` la agregó la mig 062 y todavía no está en `supabase.gen.ts`, así que va por el
- * mismo cliente destipado que las tablas `pos_ndf_*`.
+ * La vista `pos_login_empleado` todavía no está en `supabase.gen.ts`, así que va por el mismo cliente
+ * destipado que las tablas `pos_ndf_*`.
  *
  * Esta es la **primera capa** de la resolución, no la única: es el mapeo que mantiene el
  * negocio y por eso manda. Lo que esta consulta no encuentre lo resuelve `nombreSalonero`
  * contra el roster `SALONEROS_CONOCIDOS`, y recién si tampoco está ahí el login sale marcado
  * «sin asignar». Un nombre NUNCA se inventa.
  */
-export async function getSaloneroNombres(): Promise<Record<string, string>> {
-  // Dos fuentes, juntas:
-  //   · la tabla `employees` (lo que el RLS deja: owner/manager todo; el resto, solo los ACTIVOS), como siempre;
-  //   · `pos_nombres_por_login` (mig 191): SOLO el par login → nombre, incluidos los inactivos, para owner, manager
-  //     y contador (decisión del dueño 18-nov 11:50). Sin eso el contador veía el login de un salonero que ya no
-  //     está. A los demás roles les devuelve 0 filas; si la función todavía no existe (antes de la 191), se ignora.
-  const [tabla, rpc] = await Promise.all([
-    sb.from('employees').select('pos_login, full_name').not('pos_login', 'is', null),
-    sb.rpc('pos_nombres_por_login'),
+export async function getSaloneroNombres(local: string): Promise<Record<string, string>> {
+  // Mig 252 (decisión del dueño, 11-dic): el login del PoS es único POR LOCAL. El mismo «041» puede ser una persona en
+  // un local y otra en el otro, así que el mapa es SIEMPRE el del local de las facturas que se miran. Dos fuentes:
+  //   · `pos_login_empleado` (vista, mig 252) filtrada por local: principal y adicionales vigentes de los empleados que
+  //     la RLS deja ver (owner/manager todos; el resto, los activos), con el nombre de su empleado. Un adicional
+  //     («perdió su usuario y le dieron otro») sale con el nombre de su empleado: sus ventas suman en una sola fila.
+  //   · `pos_nombres_por_login(local)` (191 + 252): el par login → nombre del local, incluidos los inactivos, para
+  //     owner, manager y contador (decisión del dueño 18-nov 11:50). A los demás roles les devuelve 0 filas.
+  const [vista, empleados, rpc] = await Promise.all([
+    sb.from('pos_login_empleado').select('login, employee_id').eq('location_id', local),
+    sb.from('employees').select('id, full_name'),
+    sb.rpc('pos_nombres_por_login', { p_local: local }),
   ])
-  if (tabla.error) throw new Error(tabla.error.message)
+  if (vista.error) throw new Error(vista.error.message)
+  if (empleados.error) throw new Error(empleados.error.message)
   const out: Record<string, string> = {}
-  for (const e of (tabla.data ?? []) as unknown as { pos_login: string | null; full_name: string | null }[]) {
-    const login = (e.pos_login ?? '').trim()
+  const porId = new Map<string, string>()
+  for (const e of (empleados.data ?? []) as unknown as { id: string; full_name: string | null }[]) {
     const nombre = (e.full_name ?? '').trim()
+    if (e.id && nombre) porId.set(e.id, nombre)
+  }
+  for (const l of (vista.data ?? []) as unknown as { login: string | null; employee_id: string }[]) {
+    const login = (l.login ?? '').trim()
+    const nombre = porId.get(l.employee_id)
     if (login && nombre) out[login] = nombre
   }
   if (!rpc.error) {

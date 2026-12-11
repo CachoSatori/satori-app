@@ -18,6 +18,8 @@ export async function createEmployee(payload: {
   role: UserRole
   /** Solo owner (lo exige el trigger club_employees_pos_login_guardia de la base). */
   pos_login?: string | null
+  /** Local del empleado (244). Para cargarle un login del PoS hace falta (el login es único por local, mig 252). */
+  location_id?: string | null
 }): Promise<Employee> {
   const { data, error } = await supabase
     .from('employees')
@@ -30,7 +32,7 @@ export async function createEmployee(payload: {
 
 export async function updateEmployee(
   id: string,
-  payload: Partial<Pick<Employee, 'full_name' | 'role' | 'is_active' | 'pos_name' | 'pos_login'>>
+  payload: Partial<Pick<Employee, 'full_name' | 'role' | 'is_active' | 'pos_name' | 'pos_login' | 'location_id'>>
 ): Promise<void> {
   const { error } = await supabase
     .from('employees')
@@ -41,6 +43,56 @@ export async function updateEmployee(
 
 export async function toggleEmployeeActive(id: string, is_active: boolean): Promise<void> {
   await updateEmployee(id, { is_active })
+}
+
+// ── Logins del PoS por empleado (mig 252) ───────────────────
+// Un empleado puede tener varios logins del PoS (perdió su usuario y le dieron otro). El principal sigue siendo
+// `employees.pos_login` (lo cambia solo el owner); los adicionales los agregan y quitan el owner, o un manager SOLO a
+// empleados de su local (decisión del dueño 11-dic; lo exige la base), por las RPC `employee_pos_login_agregar` /
+// `_quitar`, con bitácora. El login es único POR LOCAL: cada fila trae su local. La lectura es la vista
+// `pos_login_empleado` (vigentes).
+
+export interface LoginPos {
+  login: string
+  employee_id: string
+  /** El local del PoS de ese login (el del empleado al cargarlo). */
+  location_id: string
+  /** true = es `employees.pos_login` (el principal). */
+  principal: boolean
+}
+
+/** Los logins vigentes, con su local. Un error se propaga (la pantalla dice «no se pudo revisar»). */
+export async function getLoginsPos(): Promise<LoginPos[]> {
+  const { data, error } = await (supabase as unknown as {
+    from: (t: string) => { select: (c: string) => Promise<{ data: unknown; error: { message: string } | null }> }
+  }).from('pos_login_empleado').select('login, employee_id, location_id, principal')
+  if (error) throw new Error(error.message)
+  return (data ?? []) as LoginPos[]
+}
+
+/** Mis locales estrictos (244): owner y contador, todos; el resto, solo los asignados. Si falla, ninguno. */
+export async function getMisLocalesEstrictos(): Promise<string[]> {
+  const { data, error } = await (supabase as unknown as {
+    rpc: (f: string) => Promise<{ data: unknown; error: { message: string } | null }>
+  }).rpc('mis_locales_estricto')
+  if (error || !Array.isArray(data)) return []
+  return (data as unknown[]).map(String)
+}
+
+type RpcSinTipo = { rpc: (f: string, a: Record<string, unknown>) => Promise<{ error: { message: string } | null }> }
+
+/** Agrega un login a un empleado, en su local (owner; manager solo de su local). Sin principal, entra como principal (solo owner). */
+export async function agregarLoginPos(employeeId: string, login: string, motivo?: string): Promise<void> {
+  const { error } = await (supabase as unknown as RpcSinTipo).rpc('employee_pos_login_agregar',
+    { p_employee_id: employeeId, p_login: login.trim(), p_motivo: motivo ?? null })
+  if (error) throw new Error(error.message)
+}
+
+/** Quita (cierra) un login adicional de un empleado (owner; manager solo de su local). El principal se cambia en Editar. */
+export async function quitarLoginPos(employeeId: string, login: string, motivo?: string): Promise<void> {
+  const { error } = await (supabase as unknown as RpcSinTipo).rpc('employee_pos_login_quitar',
+    { p_employee_id: employeeId, p_login: login.trim(), p_motivo: motivo ?? null })
+  if (error) throw new Error(error.message)
 }
 
 // ── Puntos por rol ──────────────────────────────────────────

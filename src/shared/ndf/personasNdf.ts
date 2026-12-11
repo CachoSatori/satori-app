@@ -325,7 +325,10 @@ export function claveDeEmpleadoPorLogin(
   nombres: Readonly<Record<string, string>>,
   claves: readonly string[],
 ): string | null {
-  const clave = nombreDeCodigo(empleado?.pos_login, nombres)
+  // Mig 252: el login es único POR LOCAL, así que en un mapa de varios locales el mismo «034» puede ser de otra
+  // persona. El login propio del empleado siempre da SU nombre (con logins únicos, es el mismo mapa de siempre).
+  const conPropio = { ...nombres, ...nombresDeEmpleados(empleado ? [empleado] : []) }
+  const clave = nombreDeCodigo(empleado?.pos_login, conPropio)
   return clave !== null && claves.includes(clave) ? clave : null
 }
 

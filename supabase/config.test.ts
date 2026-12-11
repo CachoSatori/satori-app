@@ -28,6 +28,9 @@ const PROD: Record<string, boolean> = {
   // Proveedores PR 2 (borrador, con firma): la llama la app con el JWT del usuario. Todavía NO está en prod: entra con el
   // merge (Branching la despliega) y desde ahí este valor es el de prod.
   'proveedor-consulta-cedula': true,
+  // Mig 253 (modo «solo horas», PR con firma): la llama pos-bridge/horas.ts con el x-ingest-secret, sin JWT. Todavía NO está
+  // en prod: entra con el merge (Branching la despliega) y desde ahí este valor es el de prod.
+  'ingest-ndf-horas': false,
 }
 
 describe('supabase/config.toml', () => {
@@ -46,6 +49,7 @@ describe('supabase/config.toml', () => {
     expect(mal(texto.replace(/(\[functions\.ingest-ndf\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/ingest-ndf/)
     expect(mal(texto.replace(/(\[functions\.club-pase\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/club-pase/)
     expect(mal(texto.replace(/(\[functions\.fe-ingesta\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/fe-ingesta/)
+    expect(mal(texto.replace(/(\[functions\.ingest-ndf-horas\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/ingest-ndf-horas/)
     expect(mal(texto.replace(/\[functions\.alta-empleado\]\nverify_jwt = true\n/, '')).join()).toMatch(/alta-empleado/)
     expect(mal(texto.replace(/\[functions\.proveedor-consulta-cedula\]\nverify_jwt = true\n?/, '')).join()).toMatch(/proveedor-consulta-cedula/)
     expect(mal(texto + '\n[remotes.x]\nproject_id = "ficticio"\n').join()).toMatch(/remotes/)

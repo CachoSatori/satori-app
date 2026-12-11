@@ -1,0 +1,196 @@
+// @vitest-environment happy-dom
+// Inventario C3 · «Ver conteos»: quien contó no ve «Aprobar» habilitado (I16), un parcial no se aprueba, el manager de
+// otro local ve el 42501 de la base, el stock negativo sale en rojo y «esperado» nunca es 0. Datos e ids ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+const H = vi.hoisted(() => ({
+  conteoAprobar: vi.fn(), conteoConfirmarFuera: vi.fn(), conteoRevision: vi.fn(), envioAprobadoPrevio: vi.fn(), fechasConEnvios: vi.fn(),
+  lineasDeEnvio: vi.fn(), lugaresLeer: vi.fn(), misEmpleados: vi.fn(), movimientosFlujo: vi.fn(), productosPorId: vi.fn(),
+  stockLeer: vi.fn(),
+}))
+vi.mock('../../../shared/api/invConteo', () => H)
+import { InvRevisionConteos } from './InvRevisionConteos'
+import { MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, motivoAConfirmar } from './revisionLogica'
+
+const CFG = [{ id: 'L1', nombre: 'Estante A', orden: 1, productos: [
+  { id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', orden: 1 }, { id: 'p2', nombre: 'Gin ficticio', unidad: 'botella', orden: 2 }] }]
+const ENVIO = {
+  id: 'e1', lugar_id: 'L1', lugar: 'Estante A', tipo: 'completo', estado: 'vigente', enviado_en: '2026-12-07T14:00:00Z',
+  recibido_en: '2026-12-07T14:00:01Z', conto: 'Ana F.', empleado_id: 'emp-ana', origen: 'sesion',
+  sesion: { id: 'u-ana', nombre: 'Ana Ficticia' }, aparato: null, aprobado_por: null, aprobado_en: null, lineas: 2, fuera_banda: 1, a_confirmar: 0,
+}
+const ok = <T,>(data: T) => ({ ok: true, data })
+
+beforeEach(() => {
+  H.lugaresLeer.mockResolvedValue(ok(CFG))
+  H.fechasConEnvios.mockResolvedValue(ok([]))
+  H.misEmpleados.mockResolvedValue(ok([]))
+  H.lineasDeEnvio.mockImplementation(async (id: string) => ok(id === 'e1'
+    ? [{ producto_id: 'p1', cantidad: 4, gramos_confirmado: false, fuera_banda: true, fuera_confirmado: true },
+       { producto_id: 'p2', cantidad: 0, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]
+    : [{ producto_id: 'p1', cantidad: 6, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]))
+  H.envioAprobadoPrevio.mockResolvedValue(ok({ id: 'e0', fecha: '2026-12-01' }))
+  H.movimientosFlujo.mockResolvedValue(ok([{ producto_id: 'p1', cantidad: 2, tipo: 'compra', estado: 'vigente', fecha: '2026-12-02', recibido_en: null }]))
+  H.productosPorId.mockResolvedValue(ok([]))
+})
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+async function abrirLugar(rol: string, usuario: string, envio = ENVIO) {
+  H.conteoRevision.mockResolvedValue(ok([envio]))
+  const u = userEvent.setup()
+  render(<InvRevisionConteos local="local-ficticio" rol={rol} usuario={usuario} />)
+  await u.click(await screen.findByRole('button', { name: 'Estante A' }))
+  await screen.findByTestId('fila-p1')
+  return u
+}
+
+describe('InvRevisionConteos', () => {
+  it('QUIEN CONTÓ NO VE «APROBAR» HABILITADO (I16) y lo dice en claro', async () => {
+    await abrirLugar('manager', 'u-ana')
+    expect((screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('motivo-no-aprobar').textContent).toBe(MOTIVO_I16)
+  })
+
+  it('I16 también si contó con su nombre en el aparato (su ficha de empleado)', async () => {
+    H.misEmpleados.mockResolvedValue(ok(['emp-ana']))
+    await abrirLugar('owner', 'u-owner', { ...ENVIO, origen: 'aparato', sesion: null,
+      aparato: { nombre: 'Tablet', habilitado_por: 'u-x', habilitado_por_nombre: 'Jefe Ficticio', habilitado_en: '2026-12-01T12:00:00Z' } } as never)
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement).disabled).toBe(true))
+    expect(screen.getAllByText(/lo habilitó Jefe Ficticio/).length).toBeGreaterThan(0)
+  })
+
+  it('otro encargado aprueba; si la base igual dice I16, se ve el mensaje claro, no el error crudo', async () => {
+    H.conteoAprobar.mockResolvedValue({ ok: false, code: '42501', error: MOTIVO_I16 })
+    const u = await abrirLugar('manager', 'u-otro')
+    const b = screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement
+    expect(b.disabled).toBe(false)
+    await u.click(b)
+    expect(H.conteoAprobar).toHaveBeenCalledWith('e1')
+    expect(await screen.findByText(MOTIVO_I16)).toBeTruthy()
+    expect(screen.queryByText(/\(I16\)$/)).toBeNull()
+  })
+
+  it('UN PARCIAL NO SE APRUEBA', async () => {
+    const u = await abrirLugar('owner', 'u-owner', { ...ENVIO, tipo: 'parcial' })
+    const b = screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement
+    expect(b.disabled).toBe(true)
+    await u.click(b)
+    expect(H.conteoAprobar).not.toHaveBeenCalled()
+    expect(screen.getByTestId('motivo-no-aprobar').textContent).toBe(MOTIVO_PARCIAL)
+  })
+
+  it('contador: lee el detalle y no tiene «Aprobar»', async () => {
+    await abrirLugar('contador', 'u-cont')
+    expect(screen.queryByRole('button', { name: 'Aprobar' })).toBeNull()
+  })
+
+  it('«ESPERADO» NUNCA ES 0; consumo y marcas se ven; «Pedir reconteo» es próximamente', async () => {
+    await abrirLugar('owner', 'u-owner')
+    for (const id of ['p1', 'p2']) {
+      const fila = screen.getByTestId(`fila-${id}`)
+      expect(within(fila).getByTestId('esperado').textContent).toBe('—')
+    }
+    // p1: 6 la vez pasada + 2 compras − 4 contado = 4; p2 sin vez pasada → «—», no 0
+    expect(within(screen.getByTestId('fila-p1')).getByTestId('consumo').textContent).toBe('4')
+    expect(within(screen.getByTestId('fila-p2')).getByTestId('consumo').textContent).toBe('—')
+    expect(screen.getByText('⚑ confirmó un valor fuera de banda')).toBeTruthy()
+    const rec = screen.getAllByRole('button', { name: /Pedir reconteo \(próximamente\)/ })
+    expect(rec.every(b => (b as HTMLButtonElement).disabled)).toBe(true)
+  })
+
+  describe('247 · «a confirmar»', () => {
+    const SIN_CONF = { ...ENVIO, fuera_banda: 1, a_confirmar: 1 }
+    beforeEach(() => {
+      H.lineasDeEnvio.mockImplementation(async (id: string) => ok(id === 'e1'
+        ? [{ producto_id: 'p1', cantidad: 40, gramos_confirmado: false, fuera_banda: true, fuera_confirmado: false },
+           { producto_id: 'p2', cantidad: 0, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]
+        : [{ producto_id: 'p1', cantidad: 6, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]))
+    })
+
+    it('CON LÍNEAS A CONFIRMAR, «APROBAR» QUEDA APAGADO y dice por qué; la lista avisa cuántas', async () => {
+      const u = await abrirLugar('manager', 'u-otro', SIN_CONF)
+      const b = screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement
+      expect(b.disabled).toBe(true)
+      await u.click(b)
+      expect(H.conteoAprobar).not.toHaveBeenCalled()
+      expect(screen.getByTestId('motivo-no-aprobar').textContent).toBe(motivoAConfirmar(1))
+      await u.click(screen.getByRole('button', { name: '← Lugares' }))
+      expect((await screen.findByTestId('a-confirmar-L1')).textContent).toMatch(/1 a confirmar/)
+    })
+
+    it('cada línea a confirmar trae «Confirmar»: llama a inv_conteo_confirmar_fuera con ESE producto y recarga', async () => {
+      H.conteoConfirmarFuera.mockResolvedValue(ok({ confirmadas: 1, pendientes: 0 }))
+      const u = await abrirLugar('manager', 'u-otro', SIN_CONF)
+      expect(within(screen.getByTestId('fila-p2')).queryByRole('button', { name: 'Confirmar' })).toBeNull()
+      const c = within(screen.getByTestId('fila-p1')).getByRole('button', { name: 'Confirmar' }) as HTMLButtonElement
+      expect(c.disabled).toBe(false)
+      H.conteoRevision.mockResolvedValue(ok([{ ...SIN_CONF, a_confirmar: 0 }]))
+      await u.click(c)
+      expect(H.conteoConfirmarFuera).toHaveBeenCalledWith('e1', ['p1'])
+      expect(await screen.findByText('Confirmado: Ron ficticio. Ya se puede aprobar.')).toBeTruthy()
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement).disabled).toBe(false))
+    })
+
+    it('QUIEN CONTÓ NO CONFIRMA (I16): «Confirmar» apagado con el motivo; el contador ni lo ve', async () => {
+      await abrirLugar('manager', 'u-ana', SIN_CONF)
+      const c = within(screen.getByTestId('fila-p1')).getByRole('button', { name: 'Confirmar' }) as HTMLButtonElement
+      expect(c.disabled).toBe(true)
+      expect(screen.getByTestId('motivo-no-confirmar').textContent).toBe(MOTIVO_I16_CONFIRMAR)
+      cleanup()
+      await abrirLugar('contador', 'u-cont', SIN_CONF)
+      expect(screen.queryByRole('button', { name: 'Confirmar' })).toBeNull()
+    })
+
+    it('un error de la base al confirmar se muestra en texto claro (el que trae la API), nunca crudo', async () => {
+      H.conteoConfirmarFuera.mockResolvedValue({ ok: false, code: '42501', error: MOTIVO_I16_CONFIRMAR })
+      const u = await abrirLugar('owner', 'u-owner', SIN_CONF)
+      await u.click(within(screen.getByTestId('fila-p1')).getByRole('button', { name: 'Confirmar' }))
+      expect(await screen.findByText(MOTIVO_I16_CONFIRMAR)).toBeTruthy()
+      expect(screen.queryByText(/\(I16\)$/)).toBeNull()
+    })
+  })
+
+  it('estados del lugar: aprobado / sin aprobar / parcial / sin contar', async () => {
+    H.lugaresLeer.mockResolvedValue(ok([...CFG, { id: 'L2', nombre: 'Heladera', orden: 2, productos: [] }]))
+    H.conteoRevision.mockResolvedValue(ok([{ ...ENVIO, aprobado_en: '2026-12-07T20:00:00Z', aprobado_por: { id: 'u', nombre: 'Owner F.' } }]))
+    render(<InvRevisionConteos local="local-ficticio" rol="owner" usuario="u-owner" />)
+    expect((await screen.findByTestId('estado-L1')).textContent).toBe('✓ Contado y aprobado')
+    expect(screen.getByTestId('estado-L2').textContent).toBe('Sin contar')
+  })
+
+  it('EL MANAGER DE OTRO LOCAL recibe 42501 y la pantalla lo muestra (conteos y stock)', async () => {
+    H.conteoRevision.mockResolvedValue({ ok: false, code: '42501', error: 'Sin acceso a los conteos de este local.' })
+    H.stockLeer.mockResolvedValue({ ok: false, code: '42501', error: 'Sin acceso al stock de este local.' })
+    const u = userEvent.setup()
+    render(<InvRevisionConteos local="otro-local" rol="manager" usuario="u-m" />)
+    expect(await screen.findByText('Sin acceso a los conteos de este local.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Estante A' })).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'Stock' }))
+    expect(await screen.findByText('Sin acceso al stock de este local.')).toBeTruthy()
+  })
+
+  it('STOCK NEGATIVO EN ROJO; sin total y compras a confirmar se ven', async () => {
+    H.conteoRevision.mockResolvedValue(ok([]))
+    H.stockLeer.mockResolvedValue(ok({ local: 'x', area: 'barra', fecha: '2026-12-10', ultima_ancla: '2026-12-07', productos: [
+      { producto_id: 'a', nombre: 'Ron ficticio', unidad: 'botella', ancla: '2026-12-07', conteo: 1, flujos: -3, stock: -2, negativo: true, sin_total: false, sin_regla: 0, compras_a_confirmar: 0 },
+      { producto_id: 'b', nombre: 'Gin ficticio', unidad: 'botella', ancla: null, conteo: null, flujos: 0, stock: null, negativo: false, sin_total: true, sin_regla: 0, compras_a_confirmar: 2 },
+      { producto_id: 'c', nombre: 'Vodka ficticio', unidad: 'botella', ancla: '2026-12-07', conteo: 3, flujos: 1, stock: 4, negativo: false, sin_total: false, sin_regla: 0, compras_a_confirmar: 0 },
+    ] }))
+    const u = userEvent.setup()
+    render(<InvRevisionConteos local="local-ficticio" rol="contador" usuario="u-c" />)
+    await u.click(screen.getByRole('button', { name: 'Stock' }))
+    const neg = await screen.findByTestId('stock-a')
+    expect(neg.className).toContain('rev-negativo')
+    expect(within(neg).getByTestId('stock-valor').className).toContain('rev-rojo')
+    expect(within(neg).getByTestId('stock-valor').textContent).toBe('-2')
+    const pos = screen.getByTestId('stock-c')
+    expect(pos.className).not.toContain('rev-negativo')
+    expect(within(pos).getByTestId('stock-valor').className).not.toContain('rev-rojo')
+    const sin = screen.getByTestId('stock-b')
+    expect(within(sin).getByTestId('stock-valor').textContent).toBe('—')
+    expect(within(sin).getByText('sin total')).toBeTruthy()
+    expect(within(sin).getByText('2 compras a confirmar')).toBeTruthy()
+  })
+})

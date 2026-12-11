@@ -29,6 +29,8 @@ const ResumenSemanal = lazy(() => import('./modules/resumen/ResumenSemanal'))
 const ReporteMensual = lazy(() => import('./modules/resumen/ReporteMensual'))
 const SOPsModule       = lazy(() => import('./modules/sops/SOPsModule'))
 const InventarioModule  = lazy(() => import('./modules/inventario/InventarioModule'))
+const ConteoSesion      = lazy(() => import('./modules/inventario/conteo/ConteoSesionPagina'))
+const ConteoAparato     = lazy(() => import('./modules/inventario/conteo/ConteoAparato'))
 const MiRendimientoWrap = lazy(() => import('./modules/ventas/MiRendimientoWrap'))
 const ClientesModule    = lazy(() => import('./modules/crm/ClientesModule'))
 const ClubModule        = lazy(() => import('./modules/club/ClubModule'))
@@ -179,6 +181,8 @@ function AppRoutes() {
       <Routes>
         <Route path="/login"    element={<PublicRoute><LoginPage /></PublicRoute>} />
         <Route path="/registro" element={<RegistroCliente />} />
+        {/* Inventario C2: conteo en el aparato del local, SIN sesión (credencial del aparato; la base valida todo). */}
+        <Route path="/aparato/conteo" element={<ConteoAparato />} />
         <Route path="/"         element={<PrivateRoute><HomePage /></PrivateRoute>} />
         <Route path="/resumen"  element={<PrivateRoute roles={['owner','manager','contador']}><ResumenDiario /></PrivateRoute>} />
         <Route path="/semana"   element={<PrivateRoute roles={['owner','manager','contador']}><ResumenSemanal /></PrivateRoute>} />
@@ -195,6 +199,8 @@ function AppRoutes() {
             La ruta vieja redirige a esa pestaña para no romper enlaces/cards del Home. */}
         <Route path="/mis-propinas"  element={<Navigate to="/mi-rendimiento?tab=propinas" replace />} />
         <Route path="/inventario"    element={<PrivateRoute roles={['owner','manager','contador']}><InventarioModule /></PrivateRoute>} />
+        {/* Inventario C2: contar con sesión y «Lugares» (jefes de área y personal). En pausa: ConteoSesionPagina. */}
+        <Route path="/conteo"        element={<PrivateRoute roles={['owner','manager','contador','cajero','salonero','barman','barback','runner','cocina']}><ConteoSesion /></PrivateRoute>} />
         <Route path="/clientes"      element={<PrivateRoute roles={['owner','manager','cajero']}><ClientesModule /></PrivateRoute>} />
         <Route path="/club"          element={<PrivateRoute roles={['owner','manager','cajero','contador']}><ClubModule /></PrivateRoute>} />
         <Route path="/finanzas"      element={<PrivateRoute roles={['owner','manager','contador']}><FinanzasModule /></PrivateRoute>} />

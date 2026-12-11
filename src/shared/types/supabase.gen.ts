@@ -2728,6 +2728,7 @@ export type Database = {
           hourly_rate_crc: number
           id: string
           is_active: boolean
+          location_id: string | null
           nombre_homebanking: string | null
           participa_servicio: boolean
           pos_login: string | null
@@ -2749,6 +2750,7 @@ export type Database = {
           hourly_rate_crc?: number
           id?: string
           is_active?: boolean
+          location_id?: string | null
           nombre_homebanking?: string | null
           participa_servicio?: boolean
           pos_login?: string | null
@@ -2770,6 +2772,7 @@ export type Database = {
           hourly_rate_crc?: number
           id?: string
           is_active?: boolean
+          location_id?: string | null
           nombre_homebanking?: string | null
           participa_servicio?: boolean
           pos_login?: string | null
@@ -3808,6 +3811,11 @@ export type Database = {
           id: string
           monto: number | null
           nombre: string | null
+          pedido_envia_en: string | null
+          pedido_prepara_en: string | null
+          pedido_preparando_en: string | null
+          pedido_registra_en: string | null
+          pedido_sirve_en: string | null
           precio: number | null
           ticket_id: string
           usuario_registra: string | null
@@ -3822,6 +3830,11 @@ export type Database = {
           id?: string
           monto?: number | null
           nombre?: string | null
+          pedido_envia_en?: string | null
+          pedido_prepara_en?: string | null
+          pedido_preparando_en?: string | null
+          pedido_registra_en?: string | null
+          pedido_sirve_en?: string | null
           precio?: number | null
           ticket_id: string
           usuario_registra?: string | null
@@ -3836,6 +3849,11 @@ export type Database = {
           id?: string
           monto?: number | null
           nombre?: string | null
+          pedido_envia_en?: string | null
+          pedido_prepara_en?: string | null
+          pedido_preparando_en?: string | null
+          pedido_registra_en?: string | null
+          pedido_sirve_en?: string | null
           precio?: number | null
           ticket_id?: string
           usuario_registra?: string | null

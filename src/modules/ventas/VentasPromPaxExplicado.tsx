@@ -89,7 +89,8 @@ export default function VentasPromPaxExplicado() {
   }, [tipo, mes, diaSemana, tramo, anioTramo, desde, hasta, modo, corte])
 
   useEffect(() => {
-    getSaloneroNombres().then(setNombres).catch(() => { /* sin nombres: se usa el roster del código */ })
+    // mismo local que `cargar` (el de siempre de esta vista); los logins son únicos por local (mig 252)
+    getSaloneroNombres(LOCAL_POR_DEFECTO).then(setNombres).catch(() => { /* sin nombres: se usa el roster del código */ })
   }, [])
 
   const claveCarga = 'error' in periodos ? null : `${periodos.actual.desde}|${periodos.actual.hasta}|${periodos.comp.desde}|${periodos.comp.hasta}`
@@ -212,8 +213,8 @@ export function QueExplicaElCambio({ local, actual, base, nombreBase }: QueExpli
   const [nombres, setNombres] = useState<Record<string, string>>({})
 
   useEffect(() => {
-    getSaloneroNombres().then(setNombres).catch(() => { /* sin nombres: se usa el roster del código */ })
-  }, [])
+    getSaloneroNombres(local).then(setNombres).catch(() => { /* sin nombres: se usa el roster del código */ })
+  }, [local])
 
   const clave = base ? `${local}|${actual.desde}|${actual.hasta}|${base.desde}|${base.hasta}` : null
   useEffect(() => {

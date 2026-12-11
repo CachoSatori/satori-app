@@ -66,17 +66,33 @@ export interface ResultadoAlta {
 }
 
 /**
- * Paso «En Hacienda»: apagado hasta que exista la Edge de consulta (Proveedores PR 2). Con esto en false, las filas
- * `hacienda` de la búsqueda no se muestran.
+ * Paso «En Hacienda» (Proveedores PR 2): la Edge `proveedor-consulta-cedula` y las filas `hacienda` de la caché.
+ * Queda en false hasta que la Edge esté en prod (entra por merge con firma). Cómo se prende: un PR de una línea que lo
+ * pasa a true, DESPUÉS de verificar en prod que la función responde (versión, verify_jwt = true y una consulta real
+ * desde la app con una cédula de prueba), con la validación física del dueño. Con false, la pantalla es la del PR 3.
  */
 export const HACIENDA_ACTIVO = false
 
+/** Cédula que se le puede pedir a Hacienda: solo dígitos, de 9 a 12 (la Edge rechaza lo demás sin consultar). */
+export const cedulaParaHacienda = (s: string): boolean => /^[0-9]{9,12}$/.test(cedulaNorm(s)) && pareceCedula(s)
+
+/** Respuesta de la Edge `proveedor-consulta-cedula`. `regimen` e `inscripcion` llegan solo a owner y contador. */
+export interface ConsultaCedula {
+  estado: 'ok' | 'no_existe' | 'sin_dato' | 'limite' | 'propia'
+  fuente?: 'proveedor' | 'fe' | 'cache' | 'hacienda' | null
+  cedula?: string
+  nombre?: string | null
+  tipo?: string | null
+  regimen?: string | null
+  inscripcion?: 'inscrito' | 'no_inscrito' | null
+}
+
 /** Agrupa la búsqueda en el orden de la spec: ya es proveedor · facturas recibidas · Hacienda · desactivados. */
-export function agruparBusqueda(filas: ResultadoBusqueda[]) {
+export function agruparBusqueda(filas: ResultadoBusqueda[], haciendaActivo: boolean = HACIENDA_ACTIVO) {
   return {
     proveedores: filas.filter(f => f.tipo === 'proveedor' && f.activo !== false),
     emisores: filas.filter(f => f.tipo === 'emisor'),
-    hacienda: HACIENDA_ACTIVO ? filas.filter(f => f.tipo === 'hacienda') : [],
+    hacienda: haciendaActivo ? filas.filter(f => f.tipo === 'hacienda') : [],
     // un proveedor unido (fusionado_en) no se ofrece: el alta por cédula lleva al que quedó
     desactivados: filas.filter(f => f.tipo === 'proveedor' && f.activo === false && !f.fusionado_en),
   }

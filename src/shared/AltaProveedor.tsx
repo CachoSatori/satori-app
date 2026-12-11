@@ -5,15 +5,16 @@
 //
 // Paso 1 «¿Quién es?»: un cuadro «Cédula o nombre» → «Ya es proveedor · Usar este» · «De las facturas que ya recibimos ·
 // Elegir» · (desactivado: «lo reactiva el dueño») · con una cédula completa, «Seguir con esta cédula». Abajo, «No emite
-// factura electrónica». Paso 2 «Confirmá los datos». El paso «En Hacienda» queda apagado hasta la Edge del PR 2.
+// factura electrónica». Paso 2 «Confirmá los datos». Paso «En Hacienda» (PR 2): con una cédula completa de 9 a 12 dígitos que
+// nadie tiene, consulta la Edge `proveedor-consulta-cedula`; detrás de HACIENDA_ACTIVO (apagado hasta que la Edge esté en prod).
 // Pagar a un proveedor que ya existe nunca pasa por acá: el selector de cada pantalla no cambia.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Supplier } from './types/database'
-import { altaProveedor, buscarProveedor, getProveedor } from './api/proveedores'
+import { altaProveedor, buscarProveedor, consultarCedula, getProveedor } from './api/proveedores'
 import {
-  MOTIVOS_SIN_FE, agruparBusqueda, cedulaCompleta, cedulaNorm, motivoSinFe, pareceCedula, sinFeQuedaPorConfirmar,
-  textoCedula, textoFacturas, type MotivoSinFe, type ResultadoBusqueda,
+  HACIENDA_ACTIVO, MOTIVOS_SIN_FE, agruparBusqueda, cedulaCompleta, cedulaNorm, cedulaParaHacienda, motivoSinFe, pareceCedula,
+  sinFeQuedaPorConfirmar, textoCedula, textoFacturas, type ConsultaCedula, type MotivoSinFe, type ResultadoBusqueda,
 } from './utils/altaProveedor'
 import { CATEGORIAS_PROV, METODOS_PAGO_PROVEEDOR } from '../modules/cash/cashUtils'
 import { puedeCambiarDatosPago } from './utils/proveedorDatosPago'
@@ -40,6 +41,8 @@ interface Props {
   conDatosPago?: boolean
   onListo: (p: ProveedorListo) => void
   onCancelar: () => void
+  /** Paso «En Hacienda». Por defecto, HACIENDA_ACTIVO (las pruebas lo prenden acá). */
+  haciendaActivo?: boolean
 }
 
 type Paso = 'buscar' | 'confirmar' | 'sinfe'
@@ -54,12 +57,15 @@ const fila: React.CSSProperties = {
 
 export default function AltaProveedor({
   rol, textoInicial = '', nombreSugerido = '', documentoId = null, valoresIniciales, conDatosPago = false, onListo, onCancelar,
+  haciendaActivo = HACIENDA_ACTIVO,
 }: Props) {
   const [paso, setPaso] = useState<Paso>('buscar')
   const [texto, setTexto] = useState(textoInicial)
   const [filas, setFilas] = useState<ResultadoBusqueda[]>([])
   const [buscando, setBuscando] = useState(false)
   const [errBusqueda, setErrBusqueda] = useState<string | null>(null)
+  // Texto cuya búsqueda ya volvió: «En Hacienda» espera a que la base diga que nadie tiene la cédula.
+  const [buscadoPara, setBuscadoPara] = useState<string | null>(null)
   const [elegido, setElegido] = useState<Elegido | null>(null)
   const [desactivado, setDesactivado] = useState<string | null>(null)
 
@@ -92,20 +98,36 @@ export default function AltaProveedor({
     const h = setTimeout(() => {
       setBuscando(true)
       buscarProveedor(tBusqueda)
-        .then(r => { if (n === pedido.current) { setFilas(r); setErrBusqueda(null) } })
+        .then(r => { if (n === pedido.current) { setFilas(r); setErrBusqueda(null); setBuscadoPara(tBusqueda) } })
         .catch(e => { if (n === pedido.current) { setFilas([]); setErrBusqueda(e instanceof Error ? e.message : 'No se pudo buscar.') } })
         .finally(() => { if (n === pedido.current) setBuscando(false) })
     }, textoInicial && tBusqueda === textoInicial.trim() ? 0 : 300)
     return () => clearTimeout(h)
   }, [tBusqueda, corto, paso, textoInicial])
 
-  const g = useMemo(() => agruparBusqueda(corto ? [] : filas), [filas, corto])
+  const g = useMemo(() => agruparBusqueda(corto ? [] : filas, haciendaActivo), [filas, corto, haciendaActivo])
   const esCedula = pareceCedula(texto)
   const cedTexto = cedulaNorm(texto)
   // Con una cédula completa que nadie tiene (ni proveedor activo ni emisor), se puede seguir con ella.
   const cedulaLibre = esCedula && cedulaCompleta(texto)
     && !g.proveedores.some(f => cedulaNorm(f.cedula) === cedTexto) && !g.emisores.some(f => cedulaNorm(f.cedula) === cedTexto)
     && !g.desactivados.some(f => cedulaNorm(f.cedula) === cedTexto)
+
+  // «En Hacienda»: solo con la búsqueda terminada, cédula de 9 a 12 dígitos que nadie tiene y sin fila de la caché.
+  // Una consulta por cédula (la Edge tiene su tope y su caché); la última cédula gana.
+  const [hacRes, setHacRes] = useState<Record<string, ConsultaCedula>>({})
+  const hacPedidas = useRef(new Set<string>())
+  const consultar = haciendaActivo && paso === 'buscar' && cedulaLibre && !buscando && !errBusqueda && buscadoPara === tBusqueda
+    && cedulaParaHacienda(texto) && !g.hacienda.some(f => cedulaNorm(f.cedula) === cedTexto)
+  useEffect(() => {
+    if (!consultar || hacPedidas.current.has(cedTexto)) return
+    const ced = cedTexto
+    hacPedidas.current.add(ced)
+    void consultarCedula(ced).then(r => setHacRes(m => ({ ...m, [ced]: r })))
+  }, [consultar, cedTexto])
+  const hacAhora = consultar ? { cedula: cedTexto, r: hacRes[cedTexto] ?? null } : null
+  const hacOk = hacAhora?.r?.estado === 'ok' && hacAhora.r.nombre ? hacAhora.r : null
+  const esPropia = hacAhora?.r?.estado === 'propia'
 
   const terminar = async (supplierId: string, nombreFinal: string, accion: 'creado' | 'existente', aviso: string | null) => {
     const supplier = await getProveedor(supplierId).catch(() => null)
@@ -280,7 +302,32 @@ export default function AltaProveedor({
             </div>
           ))}
 
-          {cedulaLibre && !buscando && (
+          {hacAhora && !hacAhora.r && <div style={chico}>Consultando Hacienda…</div>}
+          {hacOk && (
+            <>
+              <div style={titulo}>En Hacienda</div>
+              <div style={fila}>
+                <span>
+                  <strong>{hacOk.nombre}</strong> <span style={chico}>· {cedTexto}</span>
+                  {hacOk.regimen && <div style={chico}>{hacOk.regimen}</div>}
+                  {hacOk.inscripcion === 'no_inscrito' && <div style={{ ...chico, color: 'var(--c-laca)' }}>No inscrito en Hacienda</div>}
+                </span>
+                <button type="button" className="tips-btn-ghost" style={{ padding: '2px 10px', fontSize: '0.72rem' }}
+                  onClick={() => irAConfirmar({ cedula: cedTexto, razonSocial: hacOk.nombre ?? null, nombre: '' })}>Elegir</button>
+              </div>
+            </>
+          )}
+          {hacAhora?.r?.estado === 'no_existe' && (
+            <div role="status" style={{ ...chico, marginTop: 4 }}>Hacienda no tiene esa cédula. Revisala con la factura.</div>
+          )}
+          {(hacAhora?.r?.estado === 'sin_dato' || hacAhora?.r?.estado === 'limite') && (
+            <div role="status" style={{ ...chico, marginTop: 4 }}>Hacienda no respondió. Podés seguir y escribir la razón social.</div>
+          )}
+          {esPropia && (
+            <div role="status" style={{ ...chico, marginTop: 4, color: 'var(--c-laca)' }}>Esa es la cédula de nuestra sociedad: no es un proveedor.</div>
+          )}
+
+          {cedulaLibre && !buscando && !hacOk && !esPropia && (
             <div style={fila}>
               <span>Cédula {cedTexto}: no la tenemos todavía. <span style={chico}>Podés seguir y escribir la razón social.</span></span>
               <button type="button" className="tips-btn-ghost" style={{ padding: '2px 10px', fontSize: '0.72rem' }}

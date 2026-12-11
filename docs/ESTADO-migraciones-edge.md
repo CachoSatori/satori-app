@@ -27,7 +27,8 @@ con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube e
 
 - **Funciones:** las declara `supabase/config.toml` (fuente única: qué funciones hay y el `verify_jwt` de cada una). `verify_jwt`
   **off** solo donde se llama sin JWT de usuario (`ingest-ndf` con `x-ingest-secret`, `club-pase` con portón `x-club-web`,
-  `fe-ingesta` con `x-fe-secret`); el resto **on**. `ingest-punches` no existe en prod.
+  `fe-ingesta` con `x-fe-secret`; `ingest-ndf-horas` —mig 253, modo «solo horas», entra con su firma— con el mismo
+  `x-ingest-secret`); el resto **on**. `ingest-punches` no existe en prod.
 - Branching despliega desde `main` (regla 2) y reempaqueta todas en cada push: `ezbr_sha256` y versión cambian solos. Código:
   por contenido (`get_edge_function` contra `main`). Secretos: por su lista (nombre + huella).
 - **Cloudflare:** Pages `satori-club` y Worker `satori-club-api` (Workers Builds desde `main`; secretos a mano).

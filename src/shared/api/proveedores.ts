@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import type { Supplier } from '../types/database'
-import type { ResultadoAlta, ResultadoBusqueda } from '../utils/altaProveedor'
+import type { ConsultaCedula, ResultadoAlta, ResultadoBusqueda } from '../utils/altaProveedor'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -76,4 +76,19 @@ export async function getProveedor(id: string): Promise<Supplier | null> {
   const { data, error } = await supabase.from('suppliers').select('*').eq('id', id).maybeSingle()
   if (error) return null
   return (data as Supplier | null) ?? null
+}
+
+/**
+ * Proveedores PR 2: razón social y tipo de una cédula (proveedor → FE recibidas → caché → Hacienda), por la Edge
+ * `proveedor-consulta-cedula` (functions.invoke reenvía el JWT; la Edge valida el rol). Nunca frena el alta: cualquier
+ * falla (red, tope, Edge caída) vuelve como «sin dato» y la persona sigue escribiendo la razón social a mano.
+ */
+export async function consultarCedula(cedula: string): Promise<ConsultaCedula> {
+  try {
+    const { data, error } = await supabase.functions.invoke('proveedor-consulta-cedula', { body: { cedula } })
+    if (error || !data || typeof data !== 'object' || typeof (data as ConsultaCedula).estado !== 'string') return { estado: 'sin_dato' }
+    return data as ConsultaCedula
+  } catch {
+    return { estado: 'sin_dato' }
+  }
 }

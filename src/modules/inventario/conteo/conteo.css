@@ -99,3 +99,30 @@
 .cnt-check { font-size: 0.9rem; display: flex; gap: 0.4rem; align-items: center; }
 .cnt-aparatos li { padding: 0.6rem; border: 1px solid var(--c-linea); border-radius: 6px; display: flex; flex-direction: column; gap: 0.2rem; }
 .cnt-aparatos li.revocado { opacity: 0.55; }
+
+/* Ubicar productos (mig 251): celular a 390 px, botones grandes */
+.cnt-ubicar { display: flex; flex-direction: column; gap: 0.75rem; }
+.cnt-ubicar-abrir { width: 100%; }
+.cnt-faltan { font-family: var(--font-serif); font-size: 1.1rem; color: var(--c-oro-texto); margin: 0; }
+.cnt-listo { font-size: 0.95rem; padding: 1rem 0; }
+.cnt-ficha { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.9rem; border: 1px solid var(--c-oro); border-radius: 8px; }
+.cnt-ficha-nombre { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+.cnt-ficha-lugar { font-size: 1rem; }
+.cnt-botones { display: flex; flex-direction: column; gap: 0.5rem; }
+.cnt-boton { min-height: 56px; width: 100%; padding: 0.6rem 0.75rem; font-size: 1.05rem; border: 1px solid var(--c-linea); border-radius: 8px;
+  background: var(--c-fondo); color: var(--c-tinta); cursor: pointer; }
+.cnt-boton.si { background: var(--c-oro); border-color: var(--c-oro); color: #0a0a0a; font-weight: 700; }
+.cnt-boton.no { border-color: var(--c-laca); color: var(--c-laca); }
+.cnt-boton.chico { min-height: 44px; width: auto; font-size: 0.9rem; }
+.cnt-boton:disabled { opacity: 0.5; cursor: default; }
+.cnt-select { min-height: 52px; width: 100%; font-size: 1rem; padding: 0.4rem; border: 1px solid var(--c-linea); border-radius: 6px;
+  background: var(--c-fondo); color: var(--c-tinta); }
+.cnt-deshacer { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.75rem;
+  border: 1px solid var(--c-musgo); border-radius: 6px; font-size: 0.9rem; }
+.cnt-cola { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.cnt-cola li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--c-linea); font-size: 0.9rem; }
+.cnt-resultados { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.cnt-resultado { border: 1px solid var(--c-linea); border-radius: 6px; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.cnt-resultado-cab { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; min-height: 48px; background: none; border: none;
+  color: var(--c-tinta); text-align: left; cursor: pointer; padding: 0; font-size: 1rem; }
+.cnt-fila-mover { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

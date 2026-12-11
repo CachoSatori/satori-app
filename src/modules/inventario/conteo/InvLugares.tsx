@@ -11,6 +11,7 @@ import {
 } from '../../../shared/api/invConteo'
 import { AREAS, NOMBRE_AREA, type Area } from './conteoLogica'
 import { ListaOrdenable } from './ListaOrdenable'
+import { InvUbicar } from './InvUbicar'
 
 export function InvLugares({ local, rol }: { local: string; rol: string }) {
   const [area, setArea] = useState<Area>('barra')
@@ -20,6 +21,7 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
   const [abierto, setAbierto] = useState<string | null>(null)
   const [nuevo, setNuevo] = useState('')
   const [ocupado, setOcupado] = useState(false)
+  const [ubicar, setUbicar] = useState(false)
   const soloLectura = rol === 'contador'
 
   const [vuelta, setVuelta] = useState(0)
@@ -69,12 +71,16 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
       </div>
       {error && <Aviso tipo="error" titulo={error} />}
       {msg && <Aviso tipo="hecho" titulo={msg} />}
-      {lugares === null ? (!error && <p className="cnt-nota">Cargando…</p>) : lugarAbierto ? (
+      {ubicar ? (
+        <InvUbicar key={area} local={local} area={area} onVolver={() => { setUbicar(false); cargar() }} />
+      ) : lugares === null ? (!error && <p className="cnt-nota">Cargando…</p>) : lugarAbierto ? (
         <EditorProductos key={lugarAbierto.id} lugar={lugarAbierto} local={local} area={area} soloLectura={soloLectura}
           onVolver={() => setAbierto(null)}
           onGuardar={ids => hacer(() => lugarProductos(lugarAbierto.id, ids), `Guardado: ${lugarAbierto.nombre} con ${ids.length} productos.`)} />
       ) : (
         <>
+          <button type="button" className="cnt-accion primaria cnt-ubicar-abrir" onClick={() => { setUbicar(true); setMsg(null) }}>
+            Ubicar productos</button>
           <p className="cnt-nota">
             Cada lugar es una estantería, heladera o bodega de {NOMBRE_AREA[area]}. El orden de esta lista es el del recorrido
             al contar. Arrastrá desde ⠿ o usá ▲ ▼.

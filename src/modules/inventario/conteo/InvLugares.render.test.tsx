@@ -9,6 +9,8 @@ const H = vi.hoisted(() => ({
   lugaresLeer: vi.fn(), lugarGuardar: vi.fn(), lugarBaja: vi.fn(), lugarProductos: vi.fn(), lugarCatalogo: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
+const U = vi.hoisted(() => ({ ubicarEstado: vi.fn(), ubicarDecidir: vi.fn(), ubicarProducto: vi.fn(), ubicarDeshacer: vi.fn() }))
+vi.mock('../../../shared/api/invUbicar', () => U)
 import { InvLugares } from './InvLugares'
 
 const BARRA = [{ id: 'L1', nombre: 'Estante A', orden: 1, productos: [
@@ -73,5 +75,17 @@ describe('InvLugares', () => {
     expect(screen.queryByRole('button', { name: 'Crear' })).toBeNull()
     expect(screen.queryByText('Renombrar')).toBeNull()
     expect(H.lugarCatalogo).not.toHaveBeenCalled()
+  })
+
+  it('«Ubicar productos» abre la pantalla de ubicar del área elegida, sin pestaña nueva, y vuelve a Lugares', async () => {
+    H.lugaresLeer.mockResolvedValue({ ok: true, data: BARRA })
+    U.ubicarEstado.mockResolvedValue({ ok: true, data: { puede: true, lugares: [], por_confirmar: [], sin_ubicar: [] } })
+    const u = userEvent.setup()
+    render(<InvLugares local="local-ficticio" rol="barman" />)
+    await u.click(await screen.findByRole('button', { name: 'Ubicar productos' }))
+    expect(await screen.findByTestId('inv-ubicar')).toBeTruthy()
+    expect(U.ubicarEstado).toHaveBeenCalledWith('local-ficticio', 'barra')
+    await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
+    expect(await screen.findByRole('button', { name: 'Estante A' })).toBeTruthy()
   })
 })

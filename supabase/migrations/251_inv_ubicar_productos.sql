@@ -17,15 +17,21 @@
 --   · inv_ubicar_acciones: cada toque, con lo que cambió (filas de inv_producto_lugar dadas de baja y creadas, estado
 --     anterior de las propuestas), para «Deshacer» exacto. Solo inserción; deshacer marca deshecha_por/_en.
 -- Funciones (authenticated; el permiso lo decide la base con _inv_puede_configurar de la 244: owner, manager del local
--- y jefe vigente de ESA área y ESE local):
---   · inv_ubicar_pendientes(local, área): lugares, «por confirmar» y «sin ubicar». Solo id, nombre, unidad y lugar:
+-- y jefe vigente de ESA área y ESE local; la gerencia de _inv_conteo_gerencia, contador incluido, LEE como en
+-- inv_lugares de la 244):
+--   · inv_ubicar_pendientes(local, área): lugares, «por confirmar» (con «también está en»: los otros lugares del
+--     producto en el local) y «sin ubicar», más «puede» (si quien mira puede tocar). Solo id, nombre, unidad y lugar:
 --     ni costo, ni proveedor, ni stock.
+--   · inv_ubicar_buscar(local, área): los productos que admite el área con todos sus lugares del local (lo que muestra
+--     «Buscar producto»); mismas columnas que inv_lugar_catalogo de la 247, pero la gerencia también lee.
 --   · inv_ubicar(local, área, producto, acción, de, a): aca · otro · sacar · fuera. Reglas de la 247 (área del
 --     producto: barra ← barra · cocina ← cocina, sushi · general → cualquiera) y de la 244 (un producto, un área por
 --     local). Agregar a un lugar nunca saca de los otros lugares (un producto puede estar en dos estantes).
---   · inv_ubicar_deshacer(acción): solo quien la hizo, solo si nada cambió después en ese producto.
+--   · inv_ubicar_deshacer(acción): solo quien la hizo, solo si nada cambió después en ese producto. Reactiva LA MISMA
+--     fila de inv_producto_lugar que se dio de baja (conserva su id y su origen_id de la 249) y da de baja las que
+--     creó el toque; no inserta filas nuevas.
 -- No toca: funciones de la 244/247/249, inv_productos, inv_movimientos, conteos, Caja (cash_movements, I5), sagrados ni
--- datos existentes. anon: nada. Requiere la 247 y la 249 (guarda).
+-- datos existentes. anon: nada. Requiere la 247 y la 249 (guarda); usa _inv_conteo_gerencia de la 244.
 -- Vuelta atrás: scripts/sql/251_rollback.sql. Pruebas y mutaciones: scripts/sql/251_pruebas.sql (+ .py).
 
 -- ── 0. Guarda ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -34,8 +40,8 @@ begin
   if to_regprocedure('public._inv_area_admite(text,text)') is null or to_regprocedure('public.inv_lugar_catalogo(text,text)') is null then
     raise exception '251: falta la 247 (_inv_area_admite, inv_lugar_catalogo): se para sin tocar nada';
   end if;
-  if to_regprocedure('public._inv_puede_configurar(text,text)') is null then
-    raise exception '251: falta la 244 (_inv_puede_configurar): se para sin tocar nada';
+  if to_regprocedure('public._inv_puede_configurar(text,text)') is null or to_regprocedure('public._inv_conteo_gerencia(text)') is null then
+    raise exception '251: falta la 244 (_inv_puede_configurar, _inv_conteo_gerencia): se para sin tocar nada';
   end if;
   if (select count(*) from information_schema.columns where table_schema = 'public'
         and ((table_name = 'inv_producto_lugar' and column_name = 'origen_id')
@@ -43,7 +49,8 @@ begin
     raise exception '251: falta la 249 (origen_id en inv_producto_lugar e inv_lugares): se para sin tocar nada';
   end if;
   if to_regclass('public.inv_ubicar_propuestas') is not null or to_regclass('public.inv_ubicar_acciones') is not null
-     or to_regprocedure('public.inv_ubicar(text,text,uuid,text,uuid,uuid)') is not null then
+     or to_regprocedure('public.inv_ubicar(text,text,uuid,text,uuid,uuid)') is not null
+     or to_regprocedure('public.inv_ubicar_buscar(text,text)') is not null then
     raise exception '251: las tablas o funciones de la 251 ya existen: se para sin tocar nada';
   end if;
 end $guarda251$;
@@ -144,17 +151,24 @@ create function public.inv_ubicar_pendientes(p_local text, p_area text)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   if p_area is null or p_area not in ('barra', 'cocina') then raise exception 'área desconocida' using errcode = '22023'; end if;
-  if not public._inv_puede_configurar(p_local, p_area) then
-    raise exception 'no podés ubicar los productos de % en este local', p_area using errcode = '42501';
+  if not (public._inv_puede_configurar(p_local, p_area) or public._inv_conteo_gerencia(p_local)) then
+    raise exception 'no podés ver los productos de % en este local', p_area using errcode = '42501';
   end if;
   return jsonb_build_object(
+    'puede', public._inv_puede_configurar(p_local, p_area),
     'lugares', coalesce((select jsonb_agg(jsonb_build_object('id', lg.id, 'nombre', lg.nombre, 'orden', lg.orden)
                                           order by lg.orden, lg.nombre, lg.id)
                            from public.inv_lugares lg
                           where lg.location_id = p_local and lg.area = p_area and lg.baja_en is null), '[]'::jsonb),
     'por_confirmar', coalesce((
       select jsonb_agg(jsonb_build_object('producto_id', x.producto_id, 'nombre', p.nombre, 'unidad', p.unidad,
-                                          'lugar_id', x.lugar_id, 'fuente', x.fuente, 'nombre_origen', x.nombre_origen)
+                                          'lugar_id', x.lugar_id, 'fuente', x.fuente, 'nombre_origen', x.nombre_origen,
+                                          'ya_en', coalesce((
+                                            select jsonb_agg(jsonb_build_object('id', o.id, 'nombre', o.nombre, 'area', o.area)
+                                                             order by o.area, o.orden, o.nombre, o.id)
+                                              from public.inv_producto_lugar pl join public.inv_lugares o on o.id = pl.lugar_id
+                                             where pl.producto_id = x.producto_id and pl.activo and o.baja_en is null
+                                               and o.location_id = p_local and o.id <> x.lugar_id), '[]'::jsonb))
                        order by lg.orden, lg.nombre, x.fuente, p.nombre, p.id)
         from (select q.lugar_id, q.producto_id, 'planilla'::text as fuente, null::text as nombre_origen
                 from public._inv_ubicar_planilla_pendientes(p_local, p_area) q
@@ -177,6 +191,22 @@ begin
                           where r.location_id = p_local and r.area = p_area and r.producto_id = p.id
                             and ((r.fuente = 'fuera_area' and r.estado = 'descartada')
                                  or (r.fuente = 'sugerencia' and r.estado = 'pendiente')))), '[]'::jsonb));
+end $$;
+
+-- «Buscar producto»: los productos que admite el área, con todos sus lugares del local (los de la otra área también,
+-- para avisar «se cuenta en …»). Lee quien configura el área y la gerencia (contador incluido, solo lectura).
+create function public.inv_ubicar_buscar(p_local text, p_area text)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if p_area is null or p_area not in ('barra', 'cocina') then raise exception 'área desconocida' using errcode = '22023'; end if;
+  if not (public._inv_puede_configurar(p_local, p_area) or public._inv_conteo_gerencia(p_local)) then
+    raise exception 'no podés ver los productos de % en este local', p_area using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', p.id, 'nombre', p.nombre, 'unidad', p.unidad, 'area', p.area,
+                                        'lugares', public._inv_ubicar_lugares_de(p_local, p.id)) order by p.nombre, p.id)
+      from public.inv_productos p
+     where p.location_id = p_local and p.activo and public._inv_area_admite(p_area, p.area)), '[]'::jsonb);
 end $$;
 
 -- ── 4. Un toque ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -302,7 +332,7 @@ end $$;
 -- ── 5. Deshacer (solo quien lo hizo, solo si nada cambió después en ese producto) ──────────────────────────────────
 create function public.inv_ubicar_deshacer(p_accion uuid)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare a public.inv_ubicar_acciones; b public.inv_producto_lugar; x jsonb;
+declare a public.inv_ubicar_acciones; x jsonb;
 begin
   select * into a from public.inv_ubicar_acciones where id = p_accion for update;
   if not found or a.deshecha_en is not null then raise exception 'no hay nada para deshacer' using errcode = '22023'; end if;
@@ -312,24 +342,20 @@ begin
   perform pg_advisory_xact_lock(hashtext('inv-ubicar|' || a.location_id || '|' || a.producto_id::text));
   if exists (select 1 from public.inv_ubicar_acciones o where o.location_id = a.location_id and o.producto_id = a.producto_id
                and o.deshecha_en is null and o.n > a.n)
-     or exists (select 1 from unnest(a.pl_altas) n join public.inv_producto_lugar x on x.id = n
-                 where not exists (select 1 from public.inv_producto_lugar pl
-                                    where pl.lugar_id = x.lugar_id and pl.producto_id = x.producto_id and pl.activo))
+     or exists (select 1 from unnest(a.pl_altas) n join public.inv_producto_lugar x on x.id = n where not x.activo)
      or exists (select 1 from unnest(a.pl_bajas) n join public.inv_producto_lugar pl on pl.id = n
                   join public.inv_lugares lg on lg.id = pl.lugar_id
-                 where lg.baja_en is not null
+                 where pl.activo or lg.baja_en is not null
                     or exists (select 1 from public.inv_producto_lugar o where o.lugar_id = pl.lugar_id
                                  and o.producto_id = pl.producto_id and o.activo)) then
     raise exception 'ese producto cambió después: arreglalo desde «Buscar producto»' using errcode = '40001';
   end if;
-  -- por par (lugar, producto): un deshacer posterior pudo haber vuelto a crear la fila con otro id
-  update public.inv_producto_lugar pl set activo = false, baja_por = auth.uid(), baja_en = now()
-   where pl.activo and exists (select 1 from public.inv_producto_lugar x
-                                where x.id = any (a.pl_altas) and x.lugar_id = pl.lugar_id and x.producto_id = pl.producto_id);
-  for b in select * from public.inv_producto_lugar where id = any (a.pl_bajas) loop
-    insert into public.inv_producto_lugar (location_id, lugar_id, producto_id, orden, por)
-    values (b.location_id, b.lugar_id, b.producto_id, b.orden, auth.uid());
-  end loop;
+  -- Las filas que creó el toque se dan de baja; las que dio de baja vuelven a estar activas, LA MISMA fila (mismo id,
+  -- orden y origen_id de la 249): deshacer no inserta nada en inv_producto_lugar.
+  update public.inv_producto_lugar set activo = false, baja_por = auth.uid(), baja_en = now()
+   where id = any (a.pl_altas) and activo;
+  update public.inv_producto_lugar set activo = true, baja_por = null, baja_en = null
+   where id = any (a.pl_bajas) and not activo;
   for x in select * from jsonb_array_elements(a.propuestas) loop
     update public.inv_ubicar_propuestas
        set estado = x ->> 'estado', lugar_final = (x ->> 'lugar_final')::uuid,
@@ -381,7 +407,8 @@ revoke all on function public.inv_ubicar_propuestas_cargar(text,text,uuid,jsonb)
 do $permisos251$
 declare f text;
 begin
-  foreach f in array array['public.inv_ubicar_pendientes(text,text)', 'public.inv_ubicar(text,text,uuid,text,uuid,uuid)',
+  foreach f in array array['public.inv_ubicar_pendientes(text,text)', 'public.inv_ubicar_buscar(text,text)',
+                           'public.inv_ubicar(text,text,uuid,text,uuid,uuid)',
                            'public.inv_ubicar_deshacer(uuid)'] loop
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);

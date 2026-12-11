@@ -22,7 +22,8 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
   const [nuevo, setNuevo] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const soloLectura = rol === 'contador'
-  // «Ubicar productos» (mig 251) primero: es lo que usa el jefe. El contador solo mira «Lugares y orden».
+  // «Ubicar productos» (mig 251) primero: es lo que usa el jefe. El contador también lo ve, sin botones (la base manda
+  // «puede» = false); arranca en «Lugares y orden».
   const [modo, setModo] = useState<'ubicar' | 'lugares'>(soloLectura ? 'lugares' : 'ubicar')
 
   const [vuelta, setVuelta] = useState(0)
@@ -70,15 +71,13 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
             onClick={() => { if (a !== area) { setLugares(null); setAbierto(null); setError(null); setMsg(null); setArea(a) } }}>{NOMBRE_AREA[a]}</button>
         ))}
       </div>
-      {!soloLectura && (
-        <div className="ubi-modo" role="tablist" aria-label="Qué hacer">
-          <button type="button" role="tab" aria-selected={modo === 'ubicar'} className={`cnt-opcion${modo === 'ubicar' ? ' activa' : ''}`}
-            onClick={() => { setModo('ubicar'); setAbierto(null); setMsg(null) }}>Ubicar productos</button>
-          <button type="button" role="tab" aria-selected={modo === 'lugares'} className={`cnt-opcion${modo === 'lugares' ? ' activa' : ''}`}
-            onClick={() => { setModo('lugares'); setMsg(null) }}>Lugares y orden</button>
-        </div>
-      )}
-      {modo === 'ubicar' && !soloLectura ? <InvUbicar key={`${local}|${area}`} local={local} area={area} /> : <>
+      <div className="ubi-modo" role="tablist" aria-label="Qué hacer">
+        <button type="button" role="tab" aria-selected={modo === 'ubicar'} className={`cnt-opcion${modo === 'ubicar' ? ' activa' : ''}`}
+          onClick={() => { setModo('ubicar'); setAbierto(null); setMsg(null) }}>Ubicar productos</button>
+        <button type="button" role="tab" aria-selected={modo === 'lugares'} className={`cnt-opcion${modo === 'lugares' ? ' activa' : ''}`}
+          onClick={() => { setModo('lugares'); setMsg(null) }}>Lugares y orden</button>
+      </div>
+      {modo === 'ubicar' ? <InvUbicar key={`${local}|${area}`} local={local} area={area} /> : <>
       {error && <Aviso tipo="error" titulo={error} />}
       {msg && <Aviso tipo="hecho" titulo={msg} />}
       {lugares === null ? (!error && <p className="cnt-nota">Cargando…</p>) : lugarAbierto ? (

@@ -4,18 +4,24 @@
 //   · Por confirmar: lo que la planilla puso en un lugar y las sugerencias de los «sin mapear», ordenado por lugar.
 //   · Sin ubicar: los productos activos del área que no están en ningún lugar (sin sugerencia: se elige «Estoy en…»).
 //   · Buscar producto: en qué lugar o lugares está, y moverlo, sumarlo a otro lugar o sacarlo.
-// La base decide los permisos (owner, manager del local, jefe de ESA área) y las reglas del área del producto (247).
-// Solo nombre, unidad y lugar: ni costo, ni proveedor, ni stock.
+// La base decide los permisos (tocan owner, manager del local y jefe de ESA área; la gerencia, contador incluido, solo
+// mira: «puede» = false → sin botones) y las reglas del área del producto (247). Cada fila dice «También está en: …»
+// con los otros lugares del producto. Solo nombre, unidad y lugar: ni costo, ni proveedor, ni stock.
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
-  lugarCatalogo, ubicar, ubicarDeshacer, ubicarPendientes,
-  type AccionUbicar, type LugarUbicar, type Pendientes, type ProductoElegible,
+  ubicar, ubicarBuscar, ubicarDeshacer, ubicarPendientes,
+  type AccionUbicar, type LugarDeProducto, type LugarUbicar, type Pendientes, type ProductoElegible,
 } from '../../../shared/api/invConteo'
 import { NOMBRE_AREA, type Area } from './conteoLogica'
 
 type Vista = 'confirmar' | 'sin' | 'buscar'
 interface Ultimo { accion: string; texto: string }
+
+/** «Estante, Heladera, Cámara (Cocina)»: los de otra área llevan el nombre del área. */
+export function nombresLugares(ls: LugarDeProducto[], area: Area): string {
+  return ls.map(l => l.area === area ? l.nombre : `${l.nombre} (${NOMBRE_AREA[l.area]})`).join(', ')
+}
 
 export function InvUbicar({ local, area }: { local: string; area: Area }) {
   const [vista, setVista] = useState<Vista>('confirmar')
@@ -44,9 +50,10 @@ export function InvUbicar({ local, area }: { local: string; area: Area }) {
     const r = await ubicar({ local, area, producto, accion, de, a })
     setOcupado(false)
     if (!r.ok) { setError(r.error); return false }
-    const texto = accion === 'fuera' ? `«${nombre}» no se guarda en ${NOMBRE_AREA[area]}.`
+    const otros = r.data.lugares.filter(l => l.id !== a)
+    const texto = (accion === 'fuera' ? `«${nombre}» no se guarda en ${NOMBRE_AREA[area]}.`
       : accion === 'sacar' ? `«${nombre}» salió de ${nombreLugar(de)}.`
-      : `«${nombre}» va en ${nombreLugar(a)}.`
+      : `«${nombre}» va en ${nombreLugar(a)}.`) + (otros.length ? ` También está en: ${nombresLugares(otros, area)}.` : '')
     setUltimo({ accion: r.data.accion, texto })
     setP(x => x && {
       ...x,
@@ -69,6 +76,7 @@ export function InvUbicar({ local, area }: { local: string; area: Area }) {
 
   if (!p) return error ? <Aviso tipo="error" titulo={error} /> : <p className="cnt-nota">Cargando…</p>
   const faltan = p.porConfirmar.length
+  const puede = p.puede
 
   return (
     <section className="ubi" data-testid="inv-ubicar">
@@ -80,8 +88,9 @@ export function InvUbicar({ local, area }: { local: string; area: Area }) {
         <button type="button" role="tab" aria-selected={vista === 'buscar'} className={`cnt-subtab${vista === 'buscar' ? ' activa' : ''}`}
           onClick={() => setVista('buscar')}>Buscar producto</button>
       </div>
+      {!puede && <p className="cnt-nota" data-testid="ubi-solo-lectura">Solo lectura: lo ubican el jefe del área, el manager o el owner.</p>}
       {error && <Aviso tipo="error" titulo={error} />}
-      {ultimo && (
+      {puede && ultimo && (
         <div className="ubi-deshacer" role="status">
           <span>{ultimo.texto}</span>
           <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => void deshacer()}>Deshacer</button>
@@ -90,11 +99,11 @@ export function InvUbicar({ local, area }: { local: string; area: Area }) {
       {p.lugares.length === 0 ? (
         <p className="cnt-nota">Todavía no hay lugares en {NOMBRE_AREA[area]}: crealos en «Lugares y orden».</p>
       ) : vista === 'confirmar' ? (
-        <PorConfirmarLista p={p} area={area} ocupado={ocupado} onTocar={tocar} />
+        <PorConfirmarLista p={p} area={area} puede={puede} ocupado={ocupado} onTocar={tocar} />
       ) : vista === 'sin' ? (
-        <SinUbicarLista p={p} area={area} ocupado={ocupado} onTocar={tocar} />
+        <SinUbicarLista p={p} area={area} puede={puede} ocupado={ocupado} onTocar={tocar} />
       ) : (
-        <Buscar key={vueltaBuscar} local={local} area={area} lugares={p.lugares} ocupado={ocupado}
+        <Buscar key={vueltaBuscar} local={local} area={area} lugares={p.lugares} puede={puede} ocupado={ocupado}
           onTocar={async (...x) => { const ok = await tocar(...x); if (ok) { setVueltaBuscar(n => n + 1); recargar() } return ok }} />
       )}
     </section>
@@ -103,7 +112,7 @@ export function InvUbicar({ local, area }: { local: string; area: Area }) {
 
 type Tocar = (producto: string, nombre: string, accion: AccionUbicar, de: string | null, a: string | null) => Promise<boolean>
 
-function PorConfirmarLista({ p, area, ocupado, onTocar }: { p: Pendientes; area: Area; ocupado: boolean; onTocar: Tocar }) {
+function PorConfirmarLista({ p, area, puede, ocupado, onTocar }: { p: Pendientes; area: Area; puede: boolean; ocupado: boolean; onTocar: Tocar }) {
   if (p.porConfirmar.length === 0) return <Aviso tipo="hecho" titulo="No falta nada por confirmar." />
   return (
     <>
@@ -115,8 +124,9 @@ function PorConfirmarLista({ p, area, ocupado, onTocar }: { p: Pendientes; area:
           return (
             <FilaUbicar key={`${f.productoId}|${f.lugarId}`} cabecera={cabecera} nombre={f.nombre} unidad={f.unidad}
               detalle={f.fuente === 'sugerencia' ? `Sugerido · en la planilla: «${f.nombreOrigen ?? ''}»` : 'De la planilla'}
+              tambien={f.yaEn}
               pregunta={<>¿Se guarda en <strong>{lugar?.nombre}</strong>?</>}
-              lugares={p.lugares} area={area} ocupado={ocupado} sugerido={f.lugarId}
+              lugares={p.lugares} area={area} puede={puede} ocupado={ocupado} sugerido={f.lugarId}
               onAca={() => onTocar(f.productoId, f.nombre, 'aca', f.lugarId, f.lugarId)}
               onOtro={dest => onTocar(f.productoId, f.nombre, 'otro', f.lugarId, dest)}
               onFuera={() => onTocar(f.productoId, f.nombre, 'fuera', f.lugarId, null)} />
@@ -127,24 +137,26 @@ function PorConfirmarLista({ p, area, ocupado, onTocar }: { p: Pendientes; area:
   )
 }
 
-function SinUbicarLista({ p, area, ocupado, onTocar }: { p: Pendientes; area: Area; ocupado: boolean; onTocar: Tocar }) {
+function SinUbicarLista({ p, area, puede, ocupado, onTocar }: { p: Pendientes; area: Area; puede: boolean; ocupado: boolean; onTocar: Tocar }) {
   const [aca, setAca] = useState('')
   if (p.sinUbicar.length === 0) return <Aviso tipo="hecho" titulo={`Todos los productos de ${NOMBRE_AREA[area]} tienen lugar.`} />
   const lugarAca = p.lugares.find(l => l.id === aca)
   return (
     <>
-      <label className="ubi-estoy">Estoy en{' '}
-        <select value={aca} onChange={e => setAca(e.target.value)}>
-          <option value="">Elegí el lugar</option>
-          {p.lugares.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
-        </select>
-      </label>
+      {puede && (
+        <label className="ubi-estoy">Estoy en{' '}
+          <select value={aca} onChange={e => setAca(e.target.value)}>
+            <option value="">Elegí el lugar</option>
+            {p.lugares.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
+          </select>
+        </label>
+      )}
       <p className="ubi-faltan">Faltan {p.sinUbicar.length}</p>
       <ul className="ubi-lista">
         {p.sinUbicar.map(f => (
           <FilaUbicar key={f.productoId} nombre={f.nombre} unidad={f.unidad} detalle="Sin lugar"
-            pregunta={lugarAca ? <>¿Se guarda en <strong>{lugarAca.nombre}</strong>?</> : <>Elegí arriba en qué lugar estás.</>}
-            lugares={p.lugares} area={area} ocupado={ocupado} sugerido={aca || null} sinSugerencia={!lugarAca}
+            pregunta={!puede ? null : lugarAca ? <>¿Se guarda en <strong>{lugarAca.nombre}</strong>?</> : <>Elegí arriba en qué lugar estás.</>}
+            lugares={p.lugares} area={area} puede={puede} ocupado={ocupado} sugerido={aca || null} sinSugerencia={!lugarAca}
             onAca={() => onTocar(f.productoId, f.nombre, 'aca', null, aca)}
             onOtro={dest => onTocar(f.productoId, f.nombre, 'aca', null, dest)}
             onFuera={() => onTocar(f.productoId, f.nombre, 'fuera', null, null)} />
@@ -154,9 +166,9 @@ function SinUbicarLista({ p, area, ocupado, onTocar }: { p: Pendientes; area: Ar
   )
 }
 
-function FilaUbicar({ cabecera, nombre, unidad, detalle, pregunta, lugares, area, ocupado, sugerido, sinSugerencia, onAca, onOtro, onFuera }: {
-  cabecera?: ReactNode; nombre: string; unidad: string; detalle: string; pregunta: ReactNode
-  lugares: LugarUbicar[]; area: Area; ocupado: boolean; sugerido: string | null; sinSugerencia?: boolean
+function FilaUbicar({ cabecera, nombre, unidad, detalle, tambien, pregunta, lugares, area, puede, ocupado, sugerido, sinSugerencia, onAca, onOtro, onFuera }: {
+  cabecera?: ReactNode; nombre: string; unidad: string; detalle: string; tambien?: LugarDeProducto[]; pregunta: ReactNode
+  lugares: LugarUbicar[]; area: Area; puede: boolean; ocupado: boolean; sugerido: string | null; sinSugerencia?: boolean
   onAca: () => Promise<boolean>; onOtro: (lugar: string) => Promise<boolean>; onFuera: () => Promise<boolean>
 }) {
   const [eligiendo, setEligiendo] = useState(false)
@@ -167,8 +179,9 @@ function FilaUbicar({ cabecera, nombre, unidad, detalle, pregunta, lugares, area
       <li className="ubi-fila">
         <div className="ubi-nombre">{nombre} <small className="cnt-nota">{unidad}</small></div>
         <div className="ubi-detalle">{detalle}</div>
-        <div className="ubi-pregunta">{pregunta}</div>
-        {eligiendo ? (
+        {tambien && tambien.length > 0 && <div className="ubi-detalle">También está en: {nombresLugares(tambien, area)}</div>}
+        {puede && <div className="ubi-pregunta">{pregunta}</div>}
+        {!puede ? null : eligiendo ? (
           <div className="ubi-otro">
             <label className="cnt-etq" htmlFor={idOtro}>¿Dónde se guarda?</label>
             <select id={idOtro} aria-label={`Otro lugar para ${nombre}`} defaultValue="" disabled={ocupado}
@@ -193,15 +206,15 @@ function FilaUbicar({ cabecera, nombre, unidad, detalle, pregunta, lugares, area
   )
 }
 
-function Buscar({ local, area, lugares, ocupado, onTocar }: {
-  local: string; area: Area; lugares: LugarUbicar[]; ocupado: boolean; onTocar: Tocar
+function Buscar({ local, area, lugares, puede, ocupado, onTocar }: {
+  local: string; area: Area; lugares: LugarUbicar[]; puede: boolean; ocupado: boolean; onTocar: Tocar
 }) {
   const [cat, setCat] = useState<ProductoElegible[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState('')
   useEffect(() => {
     let vivo = true
-    void lugarCatalogo(local, area).then(r => {
+    void ubicarBuscar(local, area).then(r => {
       if (!vivo) return
       if (r.ok) { setCat(r.data); setError(null) } else { setCat([]); setError(r.error) }
     })
@@ -222,15 +235,15 @@ function Buscar({ local, area, lugares, ocupado, onTocar }: {
         <p className="cnt-nota">Escribí al menos 2 letras.</p>
       ) : lista.length === 0 ? <p className="cnt-nota">Nada con ese nombre en {NOMBRE_AREA[area]}.</p> : (
         <ul className="ubi-lista">
-          {lista.map(p => <ResultadoBuscar key={p.id} p={p} area={area} lugares={lugares} ocupado={ocupado} onTocar={onTocar} />)}
+          {lista.map(p => <ResultadoBuscar key={p.id} p={p} area={area} lugares={lugares} puede={puede} ocupado={ocupado} onTocar={onTocar} />)}
         </ul>
       )}
     </div>
   )
 }
 
-function ResultadoBuscar({ p, area, lugares, ocupado, onTocar }: {
-  p: ProductoElegible; area: Area; lugares: LugarUbicar[]; ocupado: boolean; onTocar: Tocar
+function ResultadoBuscar({ p, area, lugares, puede, ocupado, onTocar }: {
+  p: ProductoElegible; area: Area; lugares: LugarUbicar[]; puede: boolean; ocupado: boolean; onTocar: Tocar
 }) {
   const [mover, setMover] = useState<string | null>(null)   // id del lugar de origen, o '' para sumar
   const deAca = p.lugares.filter(l => l.area === area)
@@ -240,7 +253,9 @@ function ResultadoBuscar({ p, area, lugares, ocupado, onTocar }: {
     <li className="ubi-fila">
       <div className="ubi-nombre">{p.nombre} <small className="cnt-nota">{p.unidad}</small></div>
       {deOtra.length > 0 ? (
-        <div className="ubi-detalle">Se cuenta en {NOMBRE_AREA[deOtra[0].area]} ({deOtra.map(l => l.nombre).join(', ')}): se cambia desde esa área.</div>
+        <div className="ubi-detalle">También está en: {nombresLugares(deOtra, area)}. Se cuenta en {NOMBRE_AREA[deOtra[0].area]}: se cambia desde esa área.</div>
+      ) : !puede ? (
+        <div className="ubi-detalle">{deAca.length ? `Está en: ${deAca.map(l => l.nombre).join(', ')}` : 'No está en ningún lugar.'}</div>
       ) : (
         <>
           <div className="ubi-detalle">{deAca.length ? `Está en: ${deAca.map(l => l.nombre).join(', ')}` : 'No está en ningún lugar.'}</div>

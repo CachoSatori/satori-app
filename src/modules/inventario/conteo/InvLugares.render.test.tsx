@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event'
 
 const H = vi.hoisted(() => ({
   lugaresLeer: vi.fn(), lugarGuardar: vi.fn(), lugarBaja: vi.fn(), lugarProductos: vi.fn(), lugarCatalogo: vi.fn(),
-  ubicarPendientes: vi.fn(async () => ({ ok: true, data: { lugares: [], porConfirmar: [], sinUbicar: [] } })),
+  ubicarPendientes: vi.fn(async () => ({ ok: true, data: { puede: true, lugares: [], porConfirmar: [], sinUbicar: [] } })),
   ubicar: vi.fn(), ubicarDeshacer: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
@@ -78,8 +78,11 @@ describe('InvLugares', () => {
     expect(screen.queryByRole('button', { name: 'Crear' })).toBeNull()
     expect(screen.queryByText('Renombrar')).toBeNull()
     expect(H.lugarCatalogo).not.toHaveBeenCalled()
-    expect(screen.queryByRole('tab', { name: 'Ubicar productos' })).toBeNull()
+    // arranca en «Lugares y orden»; «Ubicar productos» se ve (sin botones: lo decide la base con «puede»)
+    expect(screen.getByRole('tab', { name: 'Lugares y orden' }).getAttribute('aria-selected')).toBe('true')
     expect(H.ubicarPendientes).not.toHaveBeenCalled()
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Ubicar productos' }))
+    await waitFor(() => expect(H.ubicarPendientes).toHaveBeenCalledWith('local-ficticio', 'barra'))
   })
 
   it('arranca en «Ubicar productos» para el jefe (lo que más usa)', async () => {

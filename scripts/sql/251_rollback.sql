@@ -5,6 +5,7 @@ begin;
 drop function if exists public.inv_ubicar_propuestas_cargar(text,text,uuid,jsonb);
 drop function if exists public.inv_ubicar_deshacer(uuid);
 drop function if exists public.inv_ubicar(text,text,uuid,text,uuid,uuid);
+drop function if exists public.inv_ubicar_buscar(text,text);
 drop function if exists public.inv_ubicar_pendientes(text,text);
 drop function if exists public._inv_ubicar_lugares_de(text,uuid);
 drop function if exists public._inv_ubicar_lugar(text,text,uuid);

@@ -86,6 +86,21 @@ create function pg_temp.des(p_uid text, p_res jsonb) returns jsonb language sql 
   select pg_temp.como(pg_temp.k(p_uid), format('public.inv_ubicar_deshacer(%L::uuid)', p_res->>'accion')) $f$;
 create function pg_temp.pend(p_uid text, p_area text) returns jsonb language sql as $f$
   select pg_temp.como(pg_temp.k(p_uid), format('public.inv_ubicar_pendientes(''p251a'', %L)', p_area)) $f$;
+create function pg_temp.bus(p_uid text, p_area text) returns jsonb language sql as $f$
+  select pg_temp.como(pg_temp.k(p_uid), format('public.inv_ubicar_buscar(''p251a'', %L)', p_area)) $f$;
+-- «también está en» de una fila de por confirmar (producto@lugar): claves de lugar
+create function pg_temp.ya(p jsonb, p_prod text, p_lugar text) returns text language sql as $f$
+  select coalesce(string_agg(kl.k, ',' order by kl.k), '')
+    from jsonb_array_elements(p->'por_confirmar') x, jsonb_array_elements(x->'ya_en') y join _k251 kl on kl.id = (y->>'id')::uuid
+   where (x->>'producto_id')::uuid = pg_temp.k(p_prod) and (x->>'lugar_id')::uuid = pg_temp.k(p_lugar) $f$;
+-- lugares de un producto en la respuesta de «Buscar»
+create function pg_temp.bl(p jsonb, p_prod text) returns text language sql as $f$
+  select coalesce(string_agg(kl.k, ',' order by kl.k), '')
+    from jsonb_array_elements(p) x, jsonb_array_elements(x->'lugares') y join _k251 kl on kl.id = (y->>'id')::uuid
+   where (x->>'id')::uuid = pg_temp.k(p_prod) $f$;
+-- filas (activas o no) de inv_producto_lugar de un producto: deshacer no inserta filas nuevas
+create function pg_temp.filas(p_prod text) returns int language sql as $f$
+  select count(*)::int from public.inv_producto_lugar where producto_id = pg_temp.k(p_prod) $f$;
 -- claves (B1@L1, …) de «por confirmar» y de «sin ubicar»
 create function pg_temp.pc(p jsonb) returns text language sql as $f$
   select coalesce(string_agg(kp.k || '@' || kl.k || ':' || left(x->>'fuente', 1), ',' order by kp.k, kl.k), '')
@@ -140,16 +155,19 @@ declare a jsonb; b jsonb; f0 text;
 begin
 -- 01 lo que ve el jefe de Barra
 a := pg_temp.pend('JB', 'barra');
-perform pg_temp.r('01 jefe de Barra: por confirmar B1@L1 (planilla), B2@L2 (sugerencia), G1@L2 (planilla); sin ubicar B3; ni cocina ni sushi',
-  pg_temp.pc(a) = 'B1@L1:p,B2@L2:s,G1@L2:p' and pg_temp.su(a) = 'B3' and jsonb_array_length(a->'lugares') = 2, a::text);
+perform pg_temp.r('01 jefe de Barra: por confirmar B1@L1 (planilla), B2@L2 (sugerencia), G1@L2 (planilla); sin ubicar B3; ni cocina ni sushi; puede tocar',
+  pg_temp.pc(a) = 'B1@L1:p,B2@L2:s,G1@L2:p' and pg_temp.su(a) = 'B3' and jsonb_array_length(a->'lugares') = 2
+  and (a->>'puede')::boolean is true and pg_temp.ya(a, 'B1', 'L1') = '', a::text);
 
 -- 02 el jefe de Barra no ve ni toca Cocina; sin marca, contador, manager de otro local y anon tampoco
 f0 := pg_temp.foto();
-perform pg_temp.r('02 jefe de Barra NO ve ni toca Cocina (42501); BA sin marca, CO, MB y anon tampoco; nada cambia',
-  pg_temp.err(pg_temp.pend('JB', 'cocina')) = '42501'
+perform pg_temp.r('02 jefe de Barra NO ve ni toca Cocina (42501); BA sin marca, MB y anon no ven ni buscan; CO no toca; nada cambia',
+  pg_temp.err(pg_temp.pend('JB', 'cocina')) = '42501' and pg_temp.err(pg_temp.bus('JB', 'cocina')) = '42501'
   and pg_temp.err(pg_temp.u('JB', 'cocina', 'C1', 'aca', null, 'LC')) = '42501'
-  and pg_temp.err(pg_temp.pend('BA', 'barra')) = '42501' and pg_temp.err(pg_temp.pend('CO', 'barra')) = '42501'
-  and pg_temp.err(pg_temp.pend('MB', 'barra')) = '42501'
+  and pg_temp.err(pg_temp.pend('BA', 'barra')) = '42501' and pg_temp.err(pg_temp.bus('BA', 'barra')) = '42501'
+  and pg_temp.err(pg_temp.u('CO', 'barra', 'B3', 'aca', null, 'L1')) = '42501'
+  and pg_temp.err(pg_temp.pend('MB', 'barra')) = '42501' and pg_temp.err(pg_temp.bus('MB', 'barra')) = '42501'
+  and pg_temp.como(null, 'public.inv_ubicar_buscar(''p251a'', ''barra'')') ? 'error'
   and pg_temp.err(pg_temp.u('MB', 'barra', 'B3', 'aca', null, 'L1')) = '42501'
   and pg_temp.como(null, 'public.inv_ubicar_pendientes(''p251a'', ''barra'')') ? 'error'
   and pg_temp.err(pg_temp.u('BA', 'barra', 'B3', 'aca', null, 'L1')) = '42501'
@@ -158,9 +176,14 @@ perform pg_temp.r('02 jefe de Barra NO ve ni toca Cocina (42501); BA sin marca, 
 -- 03 nada de costo ni stock en las respuestas
 b := pg_temp.u('JB', 'barra', 'B3', 'aca', null, 'L2');
 perform pg_temp.r('03 respuestas SOLO con id, nombre, unidad, lugar, fuente y nombre de la planilla (ni costo, ni proveedor, ni stock)',
-  not exists (select 1 from jsonb_object_keys(a) k where k not in ('lugares', 'por_confirmar', 'sin_ubicar'))
+  not exists (select 1 from jsonb_object_keys(a) k where k not in ('puede', 'lugares', 'por_confirmar', 'sin_ubicar'))
   and not exists (select 1 from jsonb_array_elements(a->'por_confirmar') x, jsonb_object_keys(x) k
-                   where k not in ('producto_id', 'nombre', 'unidad', 'lugar_id', 'fuente', 'nombre_origen'))
+                   where k not in ('producto_id', 'nombre', 'unidad', 'lugar_id', 'fuente', 'nombre_origen', 'ya_en'))
+  and not exists (select 1 from jsonb_array_elements(a->'por_confirmar') x, jsonb_array_elements(x->'ya_en') y, jsonb_object_keys(y) k
+                   where k not in ('id', 'nombre', 'area'))
+  and not exists (select 1 from jsonb_array_elements(pg_temp.bus('JB', 'barra')) x, jsonb_object_keys(x) k
+                   where k not in ('id', 'nombre', 'unidad', 'area', 'lugares'))
+  and pg_temp.bus('JB', 'barra')::text !~* '(costo|precio|stock|proveedor|4321)'
   and not exists (select 1 from jsonb_array_elements(a->'sin_ubicar') x, jsonb_object_keys(x) k where k not in ('producto_id', 'nombre', 'unidad'))
   and not exists (select 1 from jsonb_array_elements(a->'lugares') x, jsonb_object_keys(x) k where k not in ('id', 'nombre', 'orden'))
   and not exists (select 1 from jsonb_object_keys(b) k where k not in ('accion', 'producto_id', 'lugares'))
@@ -203,9 +226,13 @@ perform pg_temp.r('08 «Otro lugar»: G1 queda SOLO en L1, propuesta de L2 «mov
   pg_temp.donde('G1') = 'L1'
   and exists (select 1 from public.inv_ubicar_propuestas where producto_id = pg_temp.k('G1') and lugar_id = pg_temp.k('L2')
                 and estado = 'movida' and lugar_final = pg_temp.k('L1')), b::text);
-perform pg_temp.r('09 «Deshacer» de «Otro lugar»: G1 vuelve SOLO a L2 y a por confirmar; foto igual',
+perform pg_temp.r('09 «Deshacer» de «Otro lugar»: G1 vuelve SOLO a L2 y a por confirmar con LA MISMA fila (origen de la 249), sin filas nuevas; foto igual',
   pg_temp.des('JB', b) ? 'accion' and pg_temp.donde('G1') = 'L2' and pg_temp.foto() = f0
-  and pg_temp.pc(pg_temp.pend('JB', 'barra')) like '%G1@L2:p%');
+  and pg_temp.pc(pg_temp.pend('JB', 'barra')) like '%G1@L2:p%'
+  and (select activo and baja_en is null and baja_por is null from public.inv_producto_lugar where origen_id = 't251|R2|Heladera')
+  and (select count(*) from public.inv_producto_lugar where producto_id = pg_temp.k('G1') and activo and origen_id is null) = 0
+  and pg_temp.filas('G1') = 2,
+  pg_temp.donde('G1') || ' · filas ' || pg_temp.filas('G1'));
 
 -- 10 área del producto (247): cocina o sushi no van en Barra; tampoco un producto que ya está en la otra área
 f0 := pg_temp.foto();
@@ -229,7 +256,8 @@ perform pg_temp.r('12 «✗ No se guarda en esta área» saca B3 de sin ubicar; 
 b := pg_temp.u('JB', 'barra', 'G1', 'fuera', 'L2', null);
 perform pg_temp.r('13 «✗» de un producto de la planilla: sale de todos los lugares de Barra y de por confirmar; deshacer = como estaba',
   pg_temp.donde('G1') = '' and pg_temp.pc(pg_temp.pend('JB', 'barra')) = 'B1@L1:p,B2@L2:s'
-  and pg_temp.des('JB', b) ? 'accion' and pg_temp.donde('G1') = 'L2' and pg_temp.foto() = f0);
+  and pg_temp.des('JB', b) ? 'accion' and pg_temp.donde('G1') = 'L2' and pg_temp.foto() = f0
+  and (select activo from public.inv_producto_lugar where origen_id = 't251|R2|Heladera') and pg_temp.filas('G1') = 2);
 
 -- 14 Deshacer: solo quien lo hizo y solo si nada cambió después
 b := pg_temp.u('JB', 'barra', 'B3', 'aca', null, 'L1');
@@ -242,6 +270,11 @@ perform pg_temp.r('14 Deshacer: otro usuario NO (42501); el toque viejo con uno 
 
 -- 15 Buscar y mover: sacar, sumar a otro lugar; manager del local y owner en todas las áreas
 b := pg_temp.u('MA', 'barra', 'B1', 'aca', null, 'L2');
+perform pg_temp.r('15b «también está en»: B1@L1 (por confirmar) dice L2 y no L1; «Buscar» (jefe y contador) da L1 y L2',
+  pg_temp.ya(pg_temp.pend('JB', 'barra'), 'B1', 'L1') = 'L2' and pg_temp.ya(pg_temp.pend('CO', 'barra'), 'B1', 'L1') = 'L2'
+  and pg_temp.bl(pg_temp.bus('JB', 'barra'), 'B1') = 'L1,L2' and pg_temp.bl(pg_temp.bus('CO', 'barra'), 'B1') = 'L1,L2'
+  and pg_temp.ya(pg_temp.pend('JB', 'barra'), 'B2', 'L2') = '',
+  pg_temp.pend('JB', 'barra')::text);
 a := pg_temp.u('MA', 'barra', 'B1', 'sacar', 'L1', null);
 perform pg_temp.r('15 buscar: el manager suma B1 a L2 (sigue en L1) y después lo saca de L1 → solo L2; el owner ubica C1 en Cocina',
   pg_temp.donde('B1') = 'L2'
@@ -261,6 +294,20 @@ perform pg_temp.r('16 carga: 1.ª vez 1 cargada, cocina en barra y lugar descono
   and not has_table_privilege('authenticated', 'public.inv_ubicar_propuestas', 'select')
   and pg_temp.err(pg_temp.como(pg_temp.k('OW'), 'public.inv_ubicar_propuestas_cargar(''p251a'', ''barra'', null, ''{}''::jsonb)')) = '42501',
   pg_temp.j('carga1')::text || ' · ' || a::text);
+
+-- 18 el contador lee todo (sin botones: «puede» = false) y no toca ni deshace
+b := pg_temp.u('JB', 'barra', 'B3', 'aca', null, 'L1');
+a := pg_temp.pend('CO', 'barra');
+perform pg_temp.r('18 contador: lee por confirmar, sin ubicar y Buscar de las dos áreas con «puede» = false; tocar y deshacer dan 42501',
+  not (a ? 'error') and (a->>'puede')::boolean is false and pg_temp.pc(a) = pg_temp.pc(pg_temp.pend('JB', 'barra'))
+  and pg_temp.su(a) = pg_temp.su(pg_temp.pend('JB', 'barra'))
+  and not (pg_temp.pend('CO', 'cocina') ? 'error') and (pg_temp.pend('CO', 'cocina')->>'puede')::boolean is false
+  and jsonb_typeof(pg_temp.bus('CO', 'barra')) = 'array' and jsonb_typeof(pg_temp.bus('CO', 'cocina')) = 'array'
+  and (pg_temp.pend('MA', 'barra')->>'puede')::boolean is true
+  and pg_temp.err(pg_temp.u('CO', 'barra', 'B3', 'sacar', 'L1', null)) = '42501'
+  and pg_temp.err(pg_temp.des('CO', b)) = '42501' and pg_temp.donde('B3') = 'L1',
+  a::text);
+perform pg_temp.des('JB', b);
 
 -- 17 ni Caja ni movimientos de stock
 perform pg_temp.r('17 nada en cash_movements (I5) ni en inv_movimientos',
@@ -285,8 +332,19 @@ end $$;
 create temp table _m251 (n serial, nombre text, fn text, viejo text, nuevo text, esperado text) on commit drop;
 insert into _m251 (nombre, fn, viejo, nuevo, esperado) values
   ('jefe_barra_ve_cocina', 'public.inv_ubicar_pendientes(text,text)',
+   'if not (public._inv_puede_configurar(p_local, p_area) or public._inv_conteo_gerencia(p_local)) then',
+   'if not (public._inv_puede_configurar(p_local, ''barra'') or public._inv_puede_configurar(p_local, ''cocina'') or public._inv_conteo_gerencia(p_local)) then', '02'),
+  ('buscar_sin_permiso', 'public.inv_ubicar_buscar(text,text)',
+   'if not (public._inv_puede_configurar(p_local, p_area) or public._inv_conteo_gerencia(p_local)) then', 'if false then', '02'),
+  ('contador_no_lee', 'public.inv_ubicar_pendientes(text,text)',
+   'or public._inv_conteo_gerencia(p_local)) then', ') then', '18'),
+  ('contador_toca', 'public.inv_ubicar(text,text,uuid,text,uuid,uuid)',
    'if not public._inv_puede_configurar(p_local, p_area) then',
-   'if not (public._inv_puede_configurar(p_local, ''barra'') or public._inv_puede_configurar(p_local, ''cocina'')) then', '02'),
+   'if not (public._inv_puede_configurar(p_local, p_area) or public._inv_conteo_gerencia(p_local)) then', '18'),
+  ('puede_siempre', 'public.inv_ubicar_pendientes(text,text)',
+   '''puede'', public._inv_puede_configurar(p_local, p_area),', '''puede'', true,', '18'),
+  ('ya_en_incluye_el_mismo_lugar', 'public.inv_ubicar_pendientes(text,text)',
+   'and o.location_id = p_local and o.id <> x.lugar_id)', 'and o.location_id = p_local)', '15b'),
   ('jefe_barra_toca_cocina', 'public.inv_ubicar(text,text,uuid,text,uuid,uuid)',
    'if not public._inv_puede_configurar(p_local, p_area) then',
    'if not (public._inv_puede_configurar(p_local, ''barra'') or public._inv_puede_configurar(p_local, ''cocina'')) then', '02'),
@@ -301,9 +359,14 @@ insert into _m251 (nombre, fn, viejo, nuevo, esperado) values
   ('deshacer_no_restaura_propuestas', 'public.inv_ubicar_deshacer(uuid)',
    'set estado = x ->> ''estado'',', 'set estado = estado,', '05'),
   ('deshacer_no_restaura_bajas', 'public.inv_ubicar_deshacer(uuid)',
-   'values (b.location_id, b.lugar_id, b.producto_id, b.orden, auth.uid());', 'select 1 where false;', '09'),
+   'where id = any (a.pl_bajas) and not activo;', 'where false;', '09'),
+  ('deshacer_inserta_fila_nueva', 'public.inv_ubicar_deshacer(uuid)',
+   'update public.inv_producto_lugar set activo = true, baja_por = null, baja_en = null
+   where id = any (a.pl_bajas) and not activo;',
+   'insert into public.inv_producto_lugar (location_id, lugar_id, producto_id, orden, por)
+   select location_id, lugar_id, producto_id, orden, auth.uid() from public.inv_producto_lugar where id = any (a.pl_bajas);', '09'),
   ('deshacer_no_saca_altas', 'public.inv_ubicar_deshacer(uuid)',
-   'where pl.activo and exists (select 1 from public.inv_producto_lugar x', 'where false and exists (select 1 from public.inv_producto_lugar x', '07'),
+   'where id = any (a.pl_altas) and activo;', 'where false;', '07'),
   ('area_del_producto_no_se_controla', 'public.inv_ubicar(text,text,uuid,text,uuid,uuid)',
    'if not public._inv_area_admite(p_area, v_prod.area) then
       raise exception ''el producto', 'if false then
@@ -361,6 +424,7 @@ end $$;
 select pg_temp.g('rollback', to_jsonb(to_regclass('public.inv_ubicar_propuestas') is null and to_regclass('public.inv_ubicar_acciones') is null
   and to_regprocedure('public.inv_ubicar(text,text,uuid,text,uuid,uuid)') is null
   and to_regprocedure('public.inv_ubicar_pendientes(text,text)') is null
+  and to_regprocedure('public.inv_ubicar_buscar(text,text)') is null
   and to_regprocedure('public.inv_ubicar_deshacer(uuid)') is null
   and to_regprocedure('public.inv_ubicar_propuestas_cargar(text,text,uuid,jsonb)') is null
   and to_regprocedure('public._inv_ubicar_planilla_pendientes(text,text)') is null
@@ -368,7 +432,7 @@ select pg_temp.g('rollback', to_jsonb(to_regclass('public.inv_ubicar_propuestas'
 
 do $$
 declare
-  v_esp constant int := 17; v_n jsonb := pg_temp.j('normal'); v_tot int; v_ok int; v_mal text; v_mut text := current_setting('t251.mut', true);
+  v_esp constant int := 19; v_n jsonb := pg_temp.j('normal'); v_tot int; v_ok int; v_mal text; v_mut text := current_setting('t251.mut', true);
 begin
   select count(*), count(*) filter (where (x->>'ok')::boolean),
          string_agg(x->>'caso' || coalesce(' — ' || (x->>'detalle'), ''), ' | ') filter (where not (x->>'ok')::boolean)

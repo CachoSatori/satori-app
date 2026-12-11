@@ -19,7 +19,7 @@ type Vista = 'confirmar' | 'sin' | 'buscar'
 interface Ultimo { accion: string; texto: string }
 
 /** «Estante, Heladera, Cámara (Cocina)»: los de otra área llevan el nombre del área. */
-export function nombresLugares(ls: LugarDeProducto[], area: Area): string {
+function nombresLugares(ls: LugarDeProducto[], area: Area): string {
   return ls.map(l => l.area === area ? l.nombre : `${l.nombre} (${NOMBRE_AREA[l.area]})`).join(', ')
 }
 

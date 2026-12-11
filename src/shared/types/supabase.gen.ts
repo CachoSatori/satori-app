@@ -2728,6 +2728,7 @@ export type Database = {
           hourly_rate_crc: number
           id: string
           is_active: boolean
+          location_id: string | null
           nombre_homebanking: string | null
           participa_servicio: boolean
           pos_login: string | null
@@ -2749,6 +2750,7 @@ export type Database = {
           hourly_rate_crc?: number
           id?: string
           is_active?: boolean
+          location_id?: string | null
           nombre_homebanking?: string | null
           participa_servicio?: boolean
           pos_login?: string | null
@@ -2770,6 +2772,7 @@ export type Database = {
           hourly_rate_crc?: number
           id?: string
           is_active?: boolean
+          location_id?: string | null
           nombre_homebanking?: string | null
           participa_servicio?: boolean
           pos_login?: string | null

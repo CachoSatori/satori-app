@@ -1,7 +1,10 @@
 // Inventario C2 · cola sin señal del conteo. Servidor simulado que, como la base (mig 244), trata dos envíos con el
 // mismo id como uno solo. Datos e ids ficticios.
 import { describe, expect, it, vi } from 'vitest'
-import { TEXTO_POR_CREDENCIAL, almacenMemoria, clasificarError, encolar, reactivarPorCredencial, vaciar, type ItemCola, type ResultadoEnvio } from './colaConteo'
+import {
+  TEXTO_POR_CREDENCIAL, almacenMemoria, clasificarError, confirmarEnCola, dejarParaEncargado, encolar, reactivarPorCredencial, vaciar,
+  type ItemCola, type ResultadoEnvio,
+} from './colaConteo'
 import type { LugarConteo } from './conteoLogica'
 
 const item = (id: string, extra: Partial<ItemCola> = {}, lineas = ['p1', 'p2']): ItemCola => ({
@@ -79,7 +82,7 @@ describe('cola del conteo', () => {
       return i.envio.lineas.some(l => l.producto_id === 'p2') ? { tipo: 'lista_vieja' } : { tipo: 'ok', repetido: false, tipo_guardado: 'parcial' }
     }
     const lugar: LugarConteo = { id: 'L1', nombre: 'Estante', orden: 1, envio: null,
-      productos: [{ id: 'p1', nombre: 'Uno', unidad: 'ud', orden: 1, banda_min: null, banda_max: null }] }
+      productos: [{ id: 'p1', nombre: 'Uno', unidad: 'ud', orden: 1 }] }
     const r = await vaciar(alm, enviar, async () => lugar)
     expect(r.enviados).toBe(1)
     expect(vistos.map(v => v.id)).toEqual(['id-7', 'id-7'])
@@ -148,6 +151,43 @@ describe('cola del conteo', () => {
     expect(s.llamadas).toEqual(['id-1', 'id-2'])
     expect(r.quedan).toBe(0)
     expect(alm.leer()).toHaveLength(0)
+  })
+
+  it('A CONFIRMAR (mig 247, sin señal): el envío quedó guardado, el aviso NO se pierde y «Sí, son N» reenvía con el MISMO id', async () => {
+    const alm = almacenMemoria()
+    encolar(alm, item('id-c', {}, ['p1', 'p2']))
+    // servidor: B1 fuera de banda sin confirmar → lo pide; con el «Sí» del mismo aparato y la misma cantidad → nada
+    const vistos: ItemCola[] = []
+    const enviar = async (i: ItemCola): Promise<ResultadoEnvio> => {
+      vistos.push(i)
+      const p1 = i.envio.lineas.find(l => l.producto_id === 'p1')!
+      return { tipo: 'ok', repetido: vistos.length > 1, tipo_guardado: 'completo',
+        a_confirmar: p1.fuera_confirmado ? [] : [{ producto_id: 'p1', cantidad: 1, fecha: '2026-11-30', vez_pasada: 9 }] }
+    }
+    const r1 = await vaciar(alm, enviar)
+    expect(r1).toMatchObject({ enviados: 1, quedan: 0 })
+    expect(alm.leer()).toEqual([expect.objectContaining({ id: 'id-c', estado: 'confirmar', a_confirmar: [expect.objectContaining({ producto_id: 'p1', vez_pasada: 9 })] })])
+    // otra corrida no lo manda solo (espera la respuesta de la persona)
+    await vaciar(alm, enviar)
+    expect(vistos).toHaveLength(1)
+    confirmarEnCola(alm, 'id-c')
+    expect(alm.leer()[0]).toMatchObject({ estado: 'pendiente' })
+    expect(alm.leer()[0].envio.lineas).toEqual([
+      expect.objectContaining({ producto_id: 'p1', fuera_confirmado: true }), expect.objectContaining({ producto_id: 'p2', fuera_confirmado: false }),
+    ])
+    await vaciar(alm, enviar)
+    expect(vistos.map(v => v.id)).toEqual(['id-c', 'id-c'])
+    expect(alm.leer()).toEqual([])
+  })
+
+  it('a confirmar: solo se confirma la MISMA cantidad; «Que lo vea el encargado» lo saca del aparato', () => {
+    const alm = almacenMemoria([item('id-d', { estado: 'confirmar', a_confirmar: [{ producto_id: 'p1', cantidad: 7, fecha: null, vez_pasada: 1 }] })])
+    confirmarEnCola(alm, 'id-d')
+    expect(alm.leer()[0].envio.lineas[0].fuera_confirmado).toBe(false)   // la línea dice 1, el servidor pidió 7
+    const alm2 = almacenMemoria([item('id-e', { estado: 'confirmar', a_confirmar: [] }), item('id-f')])
+    dejarParaEncargado(alm2, 'id-e')
+    dejarParaEncargado(alm2, 'id-f')                                     // uno pendiente no se toca
+    expect(alm2.leer().map(i => i.id)).toEqual(['id-f'])
   })
 
   it('clasificarError', () => {

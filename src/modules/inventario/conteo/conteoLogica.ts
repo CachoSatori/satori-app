@@ -2,7 +2,9 @@
 //
 // Lógica pura, sin red ni DOM. Reglas que manda la spec y que esta capa hace cumplir antes de mandar nada:
 //   · VACÍO NO ES CERO: un producto sin número no viaja (no se manda como 0). «No hay (0)» es un cero explícito.
-//   · Un valor fuera de la banda (⅓ y ×3 del último conteo aprobado, D-RI-2) no se manda sin «Sí, son N».
+//   · «Muy distinto a la vez pasada» lo decide el SERVIDOR (mig 247: el aparato no recibe la banda). Con señal se le
+//     pregunta al confirmar cada valor; si dijo «fuera», la línea no sale sin «Sí, son N». Sin señal, la línea sale y el
+//     servidor responde «a_confirmar» (ver colaConteo).
 //   · «¿Son gramos?» (unidad g con un número chico: ¿contó en kilos?) tampoco se manda sin respuesta.
 //   · El aparato NUNCA ve stock, costo ni proveedor: el parser del catálogo copia solo los campos permitidos, aunque
 //     el servidor mandara otros (la 244 no los manda; esto es la segunda llave).
@@ -23,8 +25,6 @@ export interface ProductoConteo {
   nombre: string
   unidad: string
   orden: number
-  banda_min: number | null
-  banda_max: number | null
 }
 export interface EnvioServidor { tipo: string; aprobado: boolean }
 export interface LugarConteo {
@@ -51,10 +51,12 @@ export interface ValorLinea {
   cerradas: number | null
   fraccion: Fraccion | null
   gramos_confirmado: boolean
+  /** El servidor dijo que ESTE número cae fuera de la banda de la vez pasada (con señal). */
+  fuera: boolean
   fuera_confirmado: boolean
 }
 export const VACIO: ValorLinea = Object.freeze({
-  cantidad: null, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: false,
+  cantidad: null, cerradas: null, fraccion: null, gramos_confirmado: false, fuera: false, fuera_confirmado: false,
 }) as ValorLinea
 
 export interface LineaEnvio {
@@ -90,7 +92,6 @@ export function parsearProducto(x: unknown): ProductoConteo | null {
   if (!txt(o.id)) return null
   return {
     id: txt(o.id), nombre: txt(o.nombre), unidad: txt(o.unidad), orden: num(o.orden) ?? 0,
-    banda_min: num(o.banda_min), banda_max: num(o.banda_max),
   }
 }
 
@@ -137,12 +138,6 @@ export function valorDesde(tecleado: string, fraccion: Fraccion | null): ValorLi
 export const NO_HAY: ValorLinea = Object.freeze({ ...VACIO, cantidad: 0 }) as ValorLinea
 
 // ── Avisos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** ¿Cae fuera de la banda? Sin banda (sin historia o 0 la vez pasada): nunca. */
-export function fueraDeBanda(cantidad: number | null, p: Pick<ProductoConteo, 'banda_min' | 'banda_max'>): boolean {
-  if (cantidad === null || p.banda_min === null || p.banda_max === null) return false
-  return cantidad < p.banda_min || cantidad > p.banda_max
-}
-
 /**
  * «¿Son gramos?»: un producto que se cuenta en gramos (unidad `g` de la 208) con un número chico es, casi siempre,
  * alguien que contó en kilos («2» de harina = 2 kg). Por debajo de este número se pregunta.
@@ -164,15 +159,15 @@ export type Pendiente = 'gramos' | 'fuera'
 export function pendienteDe(v: ValorLinea, p: ProductoConteo): Pendiente | null {
   if (v.cantidad === null) return null
   if (pideGramos(v, p.unidad)) return 'gramos'
-  if (fueraDeBanda(v.cantidad, p) && !v.fuera_confirmado) return 'fuera'
+  if (v.fuera && !v.fuera_confirmado) return 'fuera'
   return null
 }
 
-/** Al cambiar el número, la confirmación «Sí, son N» deja de valer (era para otro N). */
+/** Al cambiar el número, el «fuera» del servidor y la confirmación «Sí, son N» dejan de valer (eran para otro N). */
 export function conNuevoValor(anterior: ValorLinea, nuevo: ValorLinea): ValorLinea {
-  if (anterior.cantidad === nuevo.cantidad) return { ...nuevo, fuera_confirmado: anterior.fuera_confirmado,
+  if (anterior.cantidad === nuevo.cantidad) return { ...nuevo, fuera: anterior.fuera === true, fuera_confirmado: anterior.fuera_confirmado,
     gramos_confirmado: nuevo.gramos_confirmado || anterior.gramos_confirmado }
-  return nuevo
+  return { ...nuevo, fuera: false, fuera_confirmado: false }
 }
 
 // ── Envío ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -229,18 +224,20 @@ export function ajustarALista(envio: EnvioConteo, lugar: LugarConteo | undefined
 }
 
 // ── Estado de un lugar en la lista ──────────────────────────────────────────────────────────────────────────────────
-export type EstadoLugar = 'sin_contar' | 'a_medias' | 'en_cola' | 'parcial' | 'enviado' | 'aprobado' | 'rechazado'
+export type EstadoLugar = 'sin_contar' | 'a_medias' | 'en_cola' | 'a_confirmar' | 'parcial' | 'enviado' | 'aprobado' | 'rechazado'
 export const TEXTO_ESTADO: Readonly<Record<EstadoLugar, string>> = {
   sin_contar: 'Sin contar',
   a_medias: 'A medias en este aparato',
   en_cola: 'Esperando señal para salir',
+  a_confirmar: 'Hay números para confirmar',
   parcial: 'Enviado a medias',
   enviado: 'Enviado',
   aprobado: 'Aprobado',
   rechazado: 'No se pudo enviar: mirá el aviso',
 }
-export function estadoLugar(l: LugarConteo, o: { enCola: boolean; rechazado: boolean; borrador: boolean }): EstadoLugar {
+export function estadoLugar(l: LugarConteo, o: { enCola: boolean; rechazado: boolean; borrador: boolean; aConfirmar?: boolean }): EstadoLugar {
   if (o.rechazado) return 'rechazado'
+  if (o.aConfirmar) return 'a_confirmar'
   if (o.enCola) return 'en_cola'
   if (o.borrador) return 'a_medias'
   if (l.envio?.aprobado) return 'aprobado'

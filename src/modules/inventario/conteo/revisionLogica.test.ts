@@ -4,13 +4,14 @@ import {
   MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_ROL, MOTIVO_ROL_CONFIRMAR, armarDetalle, motivoAConfirmar, puedeConfirmar,
   textoErrorConfirmar, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario,
   parsearRevision, parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision,
+  MOTIVO_RECONTEO_PEDIDO, motivoValido, puedePedirReconteo, textoErrorReconteo,
 } from './revisionLogica'
 
 const envio = (x: Partial<EnvioRevision> = {}): EnvioRevision => ({
   id: 'e1', lugar_id: 'L1', lugar: 'Estante A', tipo: 'completo', estado: 'vigente', enviado_en: '2026-12-07T14:00:00Z',
   recibido_en: '2026-12-07T14:00:01Z', conto: 'Ana F.', empleado_id: 'emp-ana', origen: 'aparato', sesion: null,
   aparato: { nombre: 'Tablet', habilitado_por: 'u-jefe', habilitado_por_nombre: 'Jefe Ficticio', habilitado_en: '2026-12-01T12:00:00Z' },
-  aprobado_por: null, aprobado_en: null, lineas: 3, fuera_banda: 0, a_confirmar: 0, ...x,
+  aprobado_por: null, aprobado_en: null, lineas: 3, fuera_banda: 0, a_confirmar: 0, reconteo: null, ...x,
 })
 
 describe('puedeAprobar', () => {
@@ -63,6 +64,44 @@ describe('247 · «a confirmar»', () => {
       expect(t).not.toContain(raro)
       expect(t).toMatch(/Probá de nuevo/)
     }
+  })
+})
+
+describe('254 · «Pedir reconteo»', () => {
+  const rc = { motivo: 'faltó un estante', en: '2026-12-14T15:00:00Z', por: { id: 'u-m', nombre: 'Mana F.' } }
+  it('parsearRevision lee el reconteo (motivo, cuándo, quién); sin motivo no hay reconteo', () => {
+    const [e] = parsearRevision([{ id: 'e', lugar_id: 'L', reconteo: rc }])
+    expect(e.reconteo).toEqual(rc)
+    expect(parsearRevision([{ id: 'e', lugar_id: 'L', reconteo: { motivo: '' } }])[0].reconteo).toBeNull()
+    expect(parsearRevision([{ id: 'e', lugar_id: 'L' }])[0].reconteo).toBeNull()
+  })
+  it('un envío sin aprobar con reconteo pedido no se aprueba (se aprueba el nuevo)', () => {
+    expect(puedeAprobar('manager', 'u-otro', [], envio({ reconteo: rc }))).toEqual({ ok: false, motivo: MOTIVO_RECONTEO_PEDIDO })
+    expect(puedeAprobar('manager', 'u-otro', [], envio()).ok).toBe(true)
+  })
+  it('pide reconteo owner o manager, del envío vigente, una sola vez; el contador y el barman no', () => {
+    expect(puedePedirReconteo('owner', envio()).ok).toBe(true)
+    expect(puedePedirReconteo('manager', envio({ aprobado_en: '2026-12-14T15:00:00Z' })).ok).toBe(true)
+    expect(puedePedirReconteo('contador', envio()).ok).toBe(false)
+    expect(puedePedirReconteo('barman', envio()).ok).toBe(false)
+    expect(puedePedirReconteo('manager', envio({ estado: 'reemplazado' })).ok).toBe(false)
+    expect(puedePedirReconteo('manager', envio({ tipo: 'prueba' })).ok).toBe(false)
+    expect(puedePedirReconteo('manager', envio({ reconteo: rc })).ok).toBe(false)
+    expect(puedePedirReconteo('manager', null).ok).toBe(false)
+  })
+  it('motivo: sin espacios de más, de 3 a 200 letras', () => {
+    expect(motivoValido('  faltó  ')).toBe('faltó')
+    expect(motivoValido('ab')).toBeNull()
+    expect(motivoValido('   ')).toBeNull()
+    expect(motivoValido('x'.repeat(201))).toBeNull()
+    expect(motivoValido('x'.repeat(200))).toHaveLength(200)
+  })
+  it('errores de la base → texto claro, nunca crudo', () => {
+    expect(textoErrorReconteo('P0001', 'la fecha de conteo 2026-12-14 ya cerró: el reconteo no podría entrar')).toMatch(/ya cerró/)
+    expect(textoErrorReconteo('42501', 'pide reconteo el owner o el manager del local')).toBe('Solo el owner y el manager del local piden reconteo.')
+    expect(textoErrorReconteo('22023', 'escribí el motivo del reconteo (de 3 a 200 letras)')).toMatch(/^Escribí el motivo/)
+    expect(textoErrorReconteo('XX000', 'algo raro')).not.toMatch(/algo raro/)
+    expect(textoErrorAprobar('P0001', 'se pidió reconteo de ese lugar: se aprueba el conteo nuevo')).toBe(MOTIVO_RECONTEO_PEDIDO)
   })
 })
 

@@ -207,13 +207,18 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
                 const borr = !!leerBorrador(fuente.modo, fuente.local, l.id, catalogo.fecha_conteo)
                 const conf = aConfirmar.some(i => i.envio.lugar_id === l.id && i.fecha_catalogo === catalogo.fecha_conteo)
                 const est = estadoLugar(l, { enCola, rechazado: rech, borrador: borr, aConfirmar: conf })
+                // 254: aprobado y sin reconteo pedido = cerrado (la base rechazaría un envío nuevo)
+                const cerrado = !!l.envio?.aprobado && !l.envio.reconteo
                 return (
                   <li key={l.id}>
-                    <button type="button" className="cnt-lugar" disabled={!catalogo.abierta || l.productos.length === 0}
+                    <button type="button" className="cnt-lugar" disabled={!catalogo.abierta || l.productos.length === 0 || cerrado}
                       onClick={() => { setLugarId(l.id); setMensaje(null) }}>
                       <span className="cnt-lugar-nombre">{l.nombre}</span>
                       <span className="cnt-lugar-detalle">{l.productos.length} productos</span>
                       <span className={`cnt-estado ${est}`} data-testid={`estado-${l.id}`}>{TEXTO_ESTADO[est]}</span>
+                      {l.envio?.reconteo && l.envio.reconteo_motivo && (
+                        <span className="cnt-lugar-detalle cnt-motivo-reconteo" data-testid={`motivo-reconteo-${l.id}`}>El encargado pidió volver a contar: {l.envio.reconteo_motivo}</span>
+                      )}
                     </button>
                   </li>
                 )

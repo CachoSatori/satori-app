@@ -52,7 +52,7 @@ describe('cajero: por pagar, comprobantes, saldo a favor (lee) y datos de pago e
     expect(f.creditos).toHaveBeenCalled()
     expect(d.proveedores.find(s => s.id === 'A1')?.cuenta_iban).toBeTruthy()
     expect(porPagarDe(d, 'A1').map(m => m.id)).toEqual(['p2'])
-    expect(totalPorPagar(d, 'A1')).toBe(1000)
+    expect(totalPorPagar(d, 'A1')).toBe(900)   // ₡1000 − ₡100 de saldo a favor aplicado a p2 (residual, como Caja → Pendientes)
     expect(d.creditos).toHaveLength(1)
     expect(d.pagos.map(m => m.id).sort()).toEqual(['p1', 'p2', 'p4'])   // p3 y p5 son de otro local
   })

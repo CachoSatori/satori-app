@@ -35,11 +35,11 @@ import { diaDelMovimiento, saldoCredito } from '../cash/supplierCredits'
 import { AplicarCreditoModal, RegistrarCreditoModal } from '../cash/CreditoModals'
 import { comprobanteFacturaPagada } from '../cash/comprobanteProveedor'
 import { puedeCompartirArchivos } from '../cash/comprobante'
-import { fi } from '../cash/cashUtils'
+import { fi, todayStr } from '../cash/cashUtils'
 import { dateCR } from '../../shared/utils'
 import {
-  cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, proveedoresVisibles, textoEmiteFe,
-  totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
+  agendaDe, cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, porPagarFactura, proveedoresVisibles,
+  textoEmiteFe, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
@@ -116,6 +116,7 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
   const [alta, setAlta] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
   const lista = useMemo(() => proveedoresVisibles(datos, f), [datos, f])
+  const hoy = todayStr()
   const chk = (k: 'soloActivos' | 'noEmiteFe' | 'sinCedula', texto: string) => (
     <label style={{ ...GRIS, display: 'inline-flex', gap: 4, alignItems: 'center' }}>
       <input type="checkbox" checked={f[k]} onChange={e => setF(p => ({ ...p, [k]: e.target.checked }))} /> {texto}
@@ -169,6 +170,10 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
                 return <div data-por-pagar={t} style={{ ...GRIS, color: t > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
                   {t > 0 ? `Por pagar ${fi(t)}` : 'Nada por pagar'}
                 </div>
+              })()}
+              {(() => {
+                const a = agendaDe(datos, s, hoy)
+                return a?.nextDue ? <div><ProximoPago a={a} /></div> : null
               })()}
             </div>
           ))}
@@ -261,12 +266,39 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
         {!permisos.editarPago && <p style={GRIS}>🔒 Los datos de pago, la cédula y la razón social los cambian el dueño o el contador.</p>}
       </Seccion>
 
+      {permisos.historialPagos && <Agenda datos={datos} s={s} />}
       {permisos.porPagar && <PorPagar datos={datos} s={s} permisos={permisos} recargar={recargar} />}
       {permisos.cuentaCorriente && local && <CuentaCorrienteFicha key={`cc-${local}`} s={s} local={local} />}
       {(permisos.facturas || permisos.cruce) && local && <FacturasYCruce key={`fe-${local}`} s={s} local={local} permisos={permisos} />}
       {permisos.historialPagos && <HistorialPagos datos={datos} s={s} usuario={usuario} recargar={recargar} />}
       {permisos.bitacora && <Bitacora s={s} />}
     </div>
+  )
+}
+
+// ── Agenda (la de la lista vieja de Caja → Proveedores): último pago, próximo pago según el ciclo, total pagado ─────────
+function ProximoPago({ a, titulo = true }: { a: NonNullable<ReturnType<typeof agendaDe>>; titulo?: boolean }) {
+  const avisa = a.isOverdue || a.isDueSoon
+  return (
+    <span data-proximo-pago={a.nextDue} style={{ ...GRIS, fontWeight: 600, color: avisa ? 'var(--c-oro-texto)' : 'var(--c-teal)' }}>
+      {titulo ? `Próximo pago ${a.nextDue}` : a.nextDue}
+      {a.isOverdue && ` (hace ${Math.abs(a.daysUntil!)}d)`}
+      {a.isDueSoon && !a.isOverdue && a.daysUntil === 0 && ' (hoy)'}
+      {a.isDueSoon && !a.isOverdue && a.daysUntil! > 0 && ` (en ${a.daysUntil}d)`}
+    </span>
+  )
+}
+function Agenda({ datos, s }: { datos: DatosModulo; s: Supplier }) {
+  const a = agendaDe(datos, s, todayStr())
+  if (!a) return null
+  return (
+    <Seccion titulo="Agenda de pagos" id="agenda">
+      <Dato k="Último pago" v={a.lastPay ?? 'Sin registros'} />
+      {a.nextDue
+        ? <div className="cd-prov-stat"><span>Próximo pago</span><ProximoPago a={a} titulo={false} /></div>
+        : <Dato k="Próximo pago" v={a.esPuntual ? 'Compra puntual, sin ciclo' : '—'} />}
+      {a.totalPaid > 0 && <Dato k="Total pagado" v={fi(a.totalPaid)} />}
+    </Seccion>
   )
 }
 
@@ -285,7 +317,7 @@ function Dato({ k, v }: { k: string; v: string }) {
 // ── Por pagar y saldo a favor (todos los que entran; manager y cajero, de sus locales) ─────────────────────────────────
 function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Supplier; permisos: PermisosProveedores; recargar: () => void }) {
   const pend = porPagarDe(datos, s.id)
-  const total = pend.reduce((a, m) => a + (Number(m.amount_crc) || 0), 0)
+  const total = totalPorPagar(datos, s.id)   // residuales, igual que Caja → «Pendientes»
   const favor = permisos.saldoAFavor
     ? datos.creditos.filter(c => c.supplier_id === s.id).reduce((a, c) => a + saldoCredito(c, datos.aplicaciones), 0)
     : 0
@@ -304,12 +336,20 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
     <Seccion titulo="Por pagar" id="por-pagar">
       {pend.length === 0 ? <p style={GRIS}>Nada pendiente de pago.</p> : (
         <>
-          {pend.map(m => (
-            <div key={m.id} className="cd-prov-stat" data-pendiente={m.id}>
-              <span>{dateCR(m.created_at)} · {m.description || 'Factura'}</span><span>{fi(m.amount_crc)}</span>
-            </div>
-          ))}
-          <div className="cd-prov-deuda"><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{fi(total)}</div></div>
+          {pend.map(m => {
+            const falta = porPagarFactura(datos, m)
+            const aplicado = (Number(m.amount_crc) || 0) - falta
+            return (
+              <div key={m.id} className="cd-prov-stat" data-pendiente={m.id} data-residual={falta}>
+                <span>
+                  {dateCR(m.created_at)} · {m.description || 'Factura'}
+                  {aplicado > 0 && <span style={GRIS}> · factura {fi(m.amount_crc)}, saldo a favor aplicado {fi(aplicado)}</span>}
+                </span>
+                <span>{fi(falta)}</span>
+              </div>
+            )
+          })}
+          <div className="cd-prov-deuda" data-total-por-pagar={total}><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{fi(total)}</div></div>
         </>
       )}
       {permisos.saldoAFavor && (

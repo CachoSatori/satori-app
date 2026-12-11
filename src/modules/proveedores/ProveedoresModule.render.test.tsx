@@ -83,6 +83,9 @@ describe('/proveedores — cajero', () => {
     for (const sec of ['cuenta-corriente', 'facturas', 'cruce', 'historial-cambios'])
       expect(container.querySelector(`[data-seccion="${sec}"]`), sec).toBeNull()
     expect(container.querySelector('[data-pendiente="p2"]')).not.toBeNull()
+    // Agenda de la lista vieja de Caja (ronda 2, hallazgo 3): último pago y próximo pago según el ciclo (Semanal: +7 días).
+    expect(container.querySelector('[data-seccion="agenda"]')!.textContent).toContain('2026-11-10')
+    expect(container.querySelector('[data-seccion="agenda"] [data-proximo-pago]')!.getAttribute('data-proximo-pago')).toBe('2026-11-17')
     expect(container.querySelector('[data-saldo-favor]')!.getAttribute('data-saldo-favor')).toBe('700')
     expect(screen.queryByText('+ Registrar saldo a favor')).toBeNull()
     expect(container.querySelector('[data-seccion="datos-pago"] [data-solo-lectura="true"]')!.textContent).toContain('CR99')
@@ -190,5 +193,25 @@ describe('/proveedores — owner: el saldo de la ficha = «Proveedores que nos d
     expect(saldoFicha).toBe(String(saldos.cuentas[0].saldo))
     expect(enLista.textContent).toContain(textoFicha!)
     expect(textoFicha).toContain('₡2')
+  })
+})
+
+describe('/proveedores — por pagar con saldo a favor parcial (ronda 2, hallazgo 1)', () => {
+  // Mutación: la ficha o la lista sumando `amount_crc` crudo → cae (darían 1234 en vez de 1234 − 400).
+  it('cajero: la lista y la ficha muestran el residual, como Caja → «Pendientes»', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p2', 'A1', 'local-a', 'pendiente')])
+    api.leerAplicaciones.mockResolvedValue([{ id: 'x1', credit_id: 'c1', applied_to_movement_id: 'p2', amount_applied: 400, currency: 'CRC',
+      applied_at: '', applied_by: null, client_op_id: null, reversed: false }] as never)
+    const lista = pintar('/proveedores')
+    await waitFor(() => expect(lista.container.querySelector('[data-proveedor="A1"] [data-por-pagar]')).not.toBeNull())
+    expect(lista.container.querySelector('[data-proveedor="A1"] [data-por-pagar]')!.getAttribute('data-por-pagar')).toBe('834')
+    cleanup()
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-pendiente="p2"]')!.getAttribute('data-residual')).toBe('834')
+    expect(container.querySelector('[data-total-por-pagar]')!.getAttribute('data-total-por-pagar')).toBe('834')
+    api.leerAplicaciones.mockResolvedValue([])
   })
 })

@@ -20,6 +20,8 @@
 // (pendiente de esquema): la pantalla no lo dibuja.
 
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
+import { saldoResidual } from '../cash/supplierCredits'
+import { computeSupplierStatus, type SupplierStatus } from '../cash/proveedoresStatus'
 
 export interface PermisosProveedores {
   entra: boolean
@@ -105,7 +107,8 @@ export function recortarParaRol(d: DatosModulo): DatosModulo {
     locales: d.locales,
     proveedores: d.proveedores,
     pagos: p.porPagar || p.historialPagos ? d.pagos.filter(enMisLocales) : [],
-    aplicaciones: p.saldoAFavor || p.historialPagos ? d.aplicaciones : [],
+    // Las aplicaciones van también con «por pagar»: sin ellas el residual de cada factura no se puede calcular.
+    aplicaciones: p.porPagar || p.saldoAFavor || p.historialPagos ? d.aplicaciones : [],
     creditos: p.saldoAFavor ? d.creditos : [],
   }
 }
@@ -150,9 +153,21 @@ export function porPagarDe(d: DatosModulo, supplierId: string): CashMovement[] {
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
 
-/** Total por pagar de un proveedor en mis locales (la fila de la lista). */
+/** Lo que falta pagar de UNA factura: la misma función con que Caja → «Pendientes» arma cada fila (`saldoResidual`:
+ *  monto menos el saldo a favor ya aplicado y no reversado, 053). */
+export const porPagarFactura = (d: DatosModulo, m: CashMovement): number => saldoResidual(m, d.aplicaciones)
+
+/** Total por pagar de un proveedor en mis locales (la fila de la lista y la ficha). Suma RESIDUALES, igual que el total
+ *  del grupo en Caja → «Pendientes» (`g.totalCRC += saldoResidual(...)`), nunca `amount_crc` crudo. */
 export const totalPorPagar = (d: DatosModulo, supplierId: string): number =>
-  porPagarDe(d, supplierId).reduce((a, m) => a + (Number(m.amount_crc) || 0), 0)
+  porPagarDe(d, supplierId).reduce((a, m) => a + porPagarFactura(d, m), 0)
+
+/** Agenda del proveedor (último pago, próximo pago según su ciclo, total pagado): la MISMA cuenta de la lista vieja de
+ *  Caja → Proveedores (`computeSupplierStatus`), con los pagos de mis locales. */
+export function agendaDe(d: DatosModulo, s: Supplier, today: string): SupplierStatus | null {
+  if (!permisosProveedores(d.rol).historialPagos) return null
+  return computeSupplierStatus(s, d.pagos, today, d.aplicaciones)
+}
 
 /** Pagos aprobados de un proveedor, del más nuevo al más viejo. */
 export function pagosDe(d: DatosModulo, supplierId: string): CashMovement[] {

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx'
 import {
-  armarPlan, claseUnidad, contiene, fechaCelda, leerCatalogo, leerConteosGerencia, leerPlanillaVieja, mapearProductos, mesDeHoja,
+  armarPlan, claseUnidad, coincideExacto, fechaCelda, leerCatalogo, leerConteosGerencia, leerPlanillaVieja, mapearProductos, mesDeHoja,
   unirFuentes, type ProductoApp,
 } from './planillas'
 
@@ -22,13 +22,13 @@ const PRODUCTOS = [['Productos (copia)'], [], [], CAB,
   fila('FIC-005', 'Sí', 'Jugo', 'Unidad', 'Sí', ''),
   fila('FIC-006', 'Sí', 'Harina Seis', 'g', 'Sí', '')]
 const APP: ProductoApp[] = [
-  { id: 'a1', nombre: 'Ron Uno añejo 750 ml', unidad: 'botella', area: 'barra', activo: true },
-  { id: 'a2', nombre: 'Gaseosa Cola Dos 350 ml', unidad: 'ud', area: 'general', activo: true },
-  { id: 'a3', nombre: 'Ron Tres 12 años', unidad: 'botella', area: 'barra', activo: true },   // 7 ≠ 12: no es
-  { id: 'a5', nombre: 'Jugo de naranja', unidad: 'ud', area: 'barra', activo: true },
-  { id: 'a5b', nombre: 'Jugo de piña', unidad: 'ud', area: 'barra', activo: true },          // «Jugo»: ambiguo
+  { id: 'a1', nombre: 'Ron Uno 750 ml', unidad: 'botella', area: 'barra', activo: true },
+  { id: 'a2', nombre: 'Cola Dos 350 ml', unidad: 'ud', area: 'general', activo: true },
+  { id: 'a3', nombre: 'Ron Tres 12', unidad: 'botella', area: 'barra', activo: true },   // 7 ≠ 12: no es
+  { id: 'a5', nombre: 'Jugo 1 L', unidad: 'ud', area: 'barra', activo: true },
+  { id: 'a5b', nombre: 'Jugo 2 L', unidad: 'ud', area: 'barra', activo: true },             // «Jugo»: ambiguo (solo cambia la medida)
   { id: 'a6', nombre: 'Harina Seis 1 kg', unidad: 'ud', area: 'barra', activo: true },        // g ≠ ud: no
-  { id: 'ac', nombre: 'Ron Uno cocina', unidad: 'botella', area: 'cocina', activo: true },   // otra área
+  { id: 'ac', nombre: 'Ron Uno', unidad: 'botella', area: 'cocina', activo: true },   // otra área
 ]
 const cat = () => leerCatalogo(libro({ Productos: PRODUCTOS }), 'barra', 'arch-g')
 
@@ -44,7 +44,7 @@ describe('catálogo de la gerencia', () => {
 
 describe('mapeo: no se adivina', () => {
   const m = mapearProductos(cat().productos, APP)
-  it('solo el único candidato con todas las palabras y números, de un área admitida y la misma clase de unidad', () => {
+  it('solo el único candidato con las mismas palabras y números de los dos lados, de un área admitida y la misma clase de unidad', () => {
     expect([...m.mapa.entries()]).toEqual([['barra|FIC-001', 'a1'], ['barra|FIC-002', 'a2']])
   })
   it('lo demás va a «sin mapear» con su motivo; el inactivo ni se mira', () => {
@@ -58,11 +58,42 @@ describe('mapeo: no se adivina', () => {
     expect(mm.mapa.has('barra|FIC-002')).toBe(false)
     expect(mm.sinMapear.filter(s => s.motivo === 'compartido').map(s => s.id).sort()).toEqual(['COC-001', 'FIC-002'])
   })
-  it('contiene y claseUnidad', () => {
-    expect(contiene('Marca 0', 'Cerveza Marca 0.0 330 ml')).toBe(true)
-    expect(contiene('Flor 7', 'Ron Flor 12 años')).toBe(false)
-    expect(contiene('', 'x')).toBe(false)
+  it('coincideExacto y claseUnidad', () => {
+    expect(coincideExacto('Marca 0', 'Marca 0.0 330 ml')).toBe(true)
+    expect(coincideExacto('Flor 7', 'Flor 12')).toBe(false)
+    expect(coincideExacto('', 'x')).toBe(false)
     expect([claseUnidad('Botella'), claseUnidad('ud'), claseUnidad('g'), claseUnidad('Lt'), claseUnidad('raro')]).toEqual(['pieza', 'pieza', 'g', 'litro', null])
+  })
+})
+
+// Ronda 2 (verificador independiente, 11-dic): el mapeo de un solo lado asignaba a una variante más específica. Lo dudoso
+// va a «sin mapear», nunca a un producto parecido. Datos ficticios.
+describe('mapeo de los dos lados: lo dudoso no se asigna', () => {
+  const prod = (id: string, nombre: string, unidad = 'Unidad') =>
+    ({ area: 'barra' as const, id, fila: 1, nombre, unidad, activo: true, lugares: ['Estante'] })
+  const app = (id: string, nombre: string, unidad = 'ud', area = 'barra'): ProductoApp => ({ id, nombre, unidad, area, activo: true })
+  const caso = (planilla: string, apps: ProductoApp[], unidad = 'Unidad') => {
+    const m = mapearProductos([prod('FIC-1', planilla, unidad)], apps)
+    return m.mapa.get('barra|FIC-1') ?? m.sinMapear[0]?.motivo
+  }
+  it.each([
+    // los seis del verificador
+    ['Vodka Smirnoff 750', 'sin_candidato', [app('x', 'Vodka Smirnoff 1000 ml')]],
+    ['Limón', 'sin_candidato', [app('x', 'Limón', 'ud', 'cocina')]],
+    ['Naranja', 'n', [app('j', 'Jugo de naranja', 'L'), app('n', 'Naranja')]],
+    ['Leche', 'sin_candidato', [app('x', 'Leche de coco')]],
+    ['Salsa soya', 'sin_candidato', [app('x', 'Salsa soya baja en sodio')]],
+    ['Ron', 'sin_candidato', [app('x', 'Ron Flor de Caña 7 años')]],
+    // tres propios: al revés (la planilla es la más específica), número que no es medida, y la variante de más
+    ['Leche de coco', 'sin_candidato', [app('x', 'Leche')]],
+    ['Ron Flor 7', 'sin_candidato', [app('x', 'Ron Flor 7 12')]],
+    ['Cerveza Marca', 'a', [app('a', 'Cerveza Marca'), app('b', 'Cerveza Marca Light')]],
+  ] as [string, string, ProductoApp[]][])('«%s» → %s', (planilla, esperado, apps) => {
+    expect(caso(planilla, apps)).toBe(esperado)
+  })
+  it('la medida de la app no estorba; acentos y plurales tampoco', () => {
+    expect(caso('Vodka Smirnoff 750', [app('x', 'Vodka Smirnoff 750 ml')])).toBe('x')
+    expect(caso('Limones', [app('x', 'Limón 1 kg')])).toBe('x')
   })
 })
 

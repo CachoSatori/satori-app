@@ -1,6 +1,7 @@
 /**
  * Corre el lector C4 sobre las planillas REALES, que viven FUERA del repo (repo público). Escribe en ese directorio el
- * plan de cada área (para `inv_conteo_importar`, mig 249) y «sin-mapear.json» (con nombres: no sale de ahí); por
+ * plan de cada área (para `inv_conteo_importar`, mig 249), «sin-mapear.json» y «mapeados.json» (todos los pares, para
+ * que los jefes los firmen antes de la carga; con nombres: no salen de ahí); por
  * pantalla, SOLO conteos.
  *
  *   C4_DATOS=/ruta/fuera/del/repo npx vitest run scripts/inventario-c4/correr.test.ts
@@ -52,6 +53,10 @@ describe.runIf(!!process.env.C4_DATOS)('C4 sobre las planillas reales (fuera del
       }
     }
     writeFileSync(join(dir, 'sin-mapear.json'), JSON.stringify(mapeo.sinMapear, null, 1))
+    // TODOS los pares mapeados, con los dos nombres, para que los jefes los firmen antes de la carga (ronda 2).
+    const nombreApp = new Map(app.map(x => [x.id, x.nombre]))
+    writeFileSync(join(dir, 'mapeados.json'), JSON.stringify(cats.flatMap(cat => cat.productos.filter(p => mapeo.mapa.has(`${cat.area}|${p.id}`))
+      .map(p => ({ area: cat.area, id: p.id, planilla: p.nombre, producto_app: mapeo.mapa.get(`${cat.area}|${p.id}`), app: nombreApp.get(mapeo.mapa.get(`${cat.area}|${p.id}`)!) }))), null, 1))
     writeFileSync(join(dir, 'reporte.json'), JSON.stringify(reporte, null, 1))
     console.log(JSON.stringify(reporte, null, 1))
     expect(cats.length).toBeGreaterThan(0)

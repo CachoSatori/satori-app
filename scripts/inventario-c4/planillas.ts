@@ -11,12 +11,13 @@
  *  · «Vieja» (barra): una hoja por mes con bloques «… FECHA d/m»; en cada bloque una columna por lugar hasta «TOTALES».
  *
  * Reglas (no se adivina nada):
- *  · Mapeo con certeza: TODAS las palabras del nombre de la planilla (las de `palabras()` de sugerencias.ts: sin acentos,
- *    plurales ni medidas) y todos sus NÚMEROS están en el nombre del producto de la app, ese producto es el ÚNICO que
- *    cumple entre los activos que admite el área (barra ← barra · cocina ← cocina, sushi · general → cualquiera, igual
- *    que la 247) y ningún otro producto de las planillas cae en el mismo. Lo demás va a «sin mapear» con su motivo y
- *    hasta tres parecidos (por `similitud`) para que lo resuelva una persona. Además la unidad tiene que ser de la misma
- *    clase (`claseUnidad`): 3 botellas no son 3 litros.
+ *  · Mapeo con certeza: las palabras significativas (las de `palabras()` de sugerencias.ts: sin acentos, plurales ni
+ *    medidas) son las MISMAS en la planilla y en la app, de los dos lados, y los números también (salvo los de medida de
+ *    la app: «750 ml»), ver `coincideExacto`; ese producto es el ÚNICO que cumple entre los activos que admite el área
+ *    (barra ← barra · cocina ← cocina, sushi · general → cualquiera, igual que la 247) y ningún otro producto de las
+ *    planillas cae en el mismo. Lo demás va a «sin mapear» con su motivo y hasta tres parecidos (por `similitud`) para
+ *    que lo resuelva una persona. Además la unidad tiene que ser de la misma clase (`claseUnidad`): 3 botellas no son
+ *    3 litros. Todos los pares mapeados salen en «mapeados.json» para que los jefes los firmen antes de la carga.
  *  · Vacío no es cero: un lugar se importa en una fecha solo si TODOS sus productos mapeados tienen número; si no, es
  *    parcial y no entra (no ancla). Un producto contado dos veces en el mismo lugar y fecha: ese lugar no entra.
  *  · Una fecha en la que un producto mapeado tiene número > 0 en un lugar que no es el suyo (según «Productos») no
@@ -186,13 +187,23 @@ export function unirFuentes(fuentes: Fuente[]): Fuente {
 export const areaAdmite = (lugar: Area, producto: string) =>
   producto === 'general' || (lugar === 'barra' && producto === 'barra') || (lugar === 'cocina' && (producto === 'cocina' || producto === 'sushi'))
 const numeros = (s: string) => new Set((normalizar(s) ?? '').match(/\d+/g) ?? [])
-/** Todas las palabras y números del nombre de la planilla están en el del producto. */
-export function contiene(nombrePlanilla: string, nombreApp: string): boolean {
+/** Números que son medida o empaque («750 ml», «1L», «1x24»): no dicen QUÉ producto es (sí cuál presentación). */
+const MEDIDA_NUM = /\d+(?:[.,]\d+)?\s*(?:kgs?|grs?|gramos?|g|lbs?|mls?|lts?|litros?|l|cc|oz|gal|gl[sn]?)(?![a-z])|\d+x\d+[a-z]*/g
+const numerosQueDicenQue = (s: string) => numeros((normalizar(s) ?? '').replace(MEDIDA_NUM, ' '))
+/**
+ * Coincidencia EXACTA de los dos lados (ronda 2, verificador 11-dic: el mapeo de un solo lado asignaba «Leche» a «Leche de
+ * coco»). Las palabras significativas (`palabras()`: sin acentos, plurales, medidas ni empaques) son las MISMAS en la
+ * planilla y en la app; los números de la planilla están en la app, y los números de la app que no son medida («7» de
+ * «Ron 7 años», «0» de «Marca 0.0») están en la planilla. Una palabra o un número de más en cualquiera de los dos lados =
+ * dudoso = no coincide (va a «sin mapear» con sus parecidos para que lo resuelva una persona).
+ */
+export function coincideExacto(nombrePlanilla: string, nombreApp: string): boolean {
   const P = palabras(nombrePlanilla)
-  if (!P.size) return false
   const A = palabras(nombreApp)
+  if (!P.size || P.size !== A.size || ![...P].every(w => A.has(w))) return false
+  const NP = numeros(nombrePlanilla)
   const NA = numeros(nombreApp)
-  return [...P].every(w => A.has(w)) && [...numeros(nombrePlanilla)].every(n => NA.has(n))
+  return [...NP].every(n => NA.has(n)) && [...numerosQueDicenQue(nombreApp)].every(n => NP.has(n))
 }
 
 /**
@@ -220,7 +231,7 @@ export function mapearProductos(planilla: ProductoPlanilla[], app: ProductoApp[]
     .filter(x => x.similitud > 0).sort((x, y) => y.similitud - x.similitud || x.nombre.localeCompare(y.nombre)).slice(0, 3)
   const vivos = planilla.filter(p => p.activo)
   for (const p of vivos) {
-    const c = activos.filter(a => areaAdmite(p.area, a.area) && contiene(p.nombre, a.nombre))
+    const c = activos.filter(a => areaAdmite(p.area, a.area) && coincideExacto(p.nombre, a.nombre))
     const cu = claseUnidad(p.unidad)
     if (c.length === 1 && cu !== null && cu === claseUnidad(c[0].unidad)) tent.set(`${p.area}|${p.id}`, c[0].id)
     else if (c.length === 1) sinMapear.push({ area: p.area, id: p.id, fila: p.fila, nombre: p.nombre, motivo: 'unidad_distinta', candidatos: 1, parecidos: parecidos(p) })

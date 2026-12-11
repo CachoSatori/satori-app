@@ -1,6 +1,6 @@
 # Pase a PROD de la mig 251 (Inventario: ubicar productos) — SIN FIRMA
 
-⛔ **DECISIÓN DEL DUEÑO:** esquema (dos tablas nuevas y cinco funciones). No se mergea ni se aplica sin su firma por
+⛔ **DECISIÓN DEL DUEÑO:** esquema (dos tablas nuevas y seis funciones). No se mergea ni se aplica sin su firma por
 chat sobre el SHA de cabeza del PR. **La carga de sugerencias es un paso aparte, con su propia firma:** este pase NO
 carga nada en prod.
 
@@ -13,8 +13,9 @@ barra recorre «Ubicar productos» en su celular).
 
 **Pasa:** `inv_ubicar_propuestas` (qué se propuso y qué decidió el jefe: planilla · sugerencia · «no se guarda en esta
 área») e `inv_ubicar_acciones` (cada toque con lo que cambió, para «Deshacer»), las dos con RLS y SIN grants (se usan
-solo por funciones). `inv_ubicar_pendientes`, `inv_ubicar` e `inv_ubicar_deshacer` para `authenticated` (permiso de
-`_inv_puede_configurar`: owner, manager del local, jefe de ESA área); `inv_ubicar_propuestas_cargar` sin EXECUTE para
+solo por funciones). `inv_ubicar_pendientes`, `inv_ubicar_buscar`, `inv_ubicar` e `inv_ubicar_deshacer` para `authenticated` (tocan quienes
+pasan `_inv_puede_configurar`: owner, manager del local, jefe de ESA área; leen además los de `_inv_conteo_gerencia`,
+contador incluido, con «puede» = false). «Deshacer» reactiva la misma fila de `inv_producto_lugar` (conserva `origen_id`); `inv_ubicar_propuestas_cargar` sin EXECUTE para
 la API; tres ayudantes internos sin EXECUTE.
 
 **No pasa:** ningún dato cambia al aplicar (tablas nuevas vacías). No reemplaza ninguna función de la 244/247/249. Ningún
@@ -34,9 +35,15 @@ pago, cierre, propina ni sagrado; I5: no escribe `cash_movements`; no toca `inv_
   volumen real de sugerencias (47 y 87, productos ficticios en los lugares reales): Barra 134 · 13 ms; Cocina 130 · 7 ms.
 - La 251 NO quedó aplicada en staging (sin firma).
 
+**Ronda 2 (11-dic, base del PR = `claude/inventario-c4-arranque`):** batería ampliada a **19 casos y 19 mutaciones**
+(deshacer con la misma fila, contador en solo lectura, «también está en», buscar). **NO PROBADA en staging en esta
+ronda:** el permiso automático canceló el rollback de la 251 vieja en staging; la 251 nueva solo se aplicó en un
+Postgres local con tablas mínimas (sintaxis y un humo de deshacer, contador y ya_en). Pendiente: rollback de la vieja,
+aplicar la nueva y correr `251_pruebas.sql` en staging.
+
 ## 4. Humo después
 
-- `to_regclass('public.inv_ubicar_propuestas')` y `('public.inv_ubicar_acciones')` existen; las cuatro funciones existen.
+- `to_regclass('public.inv_ubicar_propuestas')` y `('public.inv_ubicar_acciones')` existen; las cinco funciones existen.
 - `has_function_privilege('authenticated', 'public.inv_ubicar_propuestas_cargar(text,text,uuid,jsonb)', 'execute')` = false.
 - `count(*)` de `inv_producto_lugar where activo` = el de antes.
 

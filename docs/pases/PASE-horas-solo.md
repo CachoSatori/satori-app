@@ -129,7 +129,8 @@ function Correr-Horas([string]$N, [string]$desde, [string]$hasta, [bool]$seco, [
   if ($ACEPTAR_NO_ENCONTRADAS) { $a += '--aceptar-no-encontradas' }
   $nc = $env:NO_COLOR; $fc = $env:FORCE_COLOR; $env:NO_COLOR = '1'; $env:FORCE_COLOR = '0'
   Push-Location $N; try {
-    node @a | Tee-Object -Variable SAL
+    # Out-Host: se ve en pantalla pero NO sale de la función (si saliera, el resultado sería un arreglo; lo encontró el ensayo)
+    node @a | Tee-Object -Variable SAL | Out-Host
     $cod = $LASTEXITCODE
   } finally { Pop-Location; $env:NO_COLOR = $nc; $env:FORCE_COLOR = $fc }
   $L = @($SAL | ForEach-Object { Sin-Ansi ([string]$_) })

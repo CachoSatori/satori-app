@@ -50,6 +50,18 @@ MUTACIONES: dict[str, tuple] = {
     # pisa el borrador editado a mano
     'pisa_borrador': ([("      elsif v_borr.id is not null and public._recetario_huella(v_borr.id) is distinct from v_prev.version_huella then",
                         "      elsif false then", 1)], {'11'}),
+    # ronda 2 (verificador): pisa la identidad editada a mano en la app (nombre de Drive encima del de la app)
+    'pisa_identidad': ([("        if v_prev.receta_id is not null and v_prev.identidad is not null\n",
+                         "        if false and v_prev.receta_id is not null and v_prev.identidad is not null\n", 1)], {'16'}),
+    # ronda 2: no detecta el borrador abierto a mano sobre una publicada por el importador
+    'sin_borrador_a_mano': ([("      elsif v_borr.id is not null and v_borr.id is distinct from v_prev.version_id then",
+                              "      elsif false then", 1)], {'17'}),
+    # ronda 2: sin el punto fijo de sub-recetas (una completa publica con una sub-receta de la cadena incompleta)
+    'sin_punto_fijo': ([("    update _imp248 i set ok = false\n     where i.ok and exists (",
+                         "    update _imp248 i set ok = false\n     where false and i.ok and exists (", 1)], {'18'}),
+    # ronda 2: una sola pasada del punto fijo (la cadena de 2 niveles no se propaga)
+    'una_pasada': ([("    get diagnostics v_cambio = row_count;\n    exit when v_cambio = 0;",
+                     "    exit;", 1)], {'18'}),
     # (el manager que importa NO está: la 246 lo frena igual al crear la categoría y el borrador de la base; defensa doble)
     # el insumo con otra base se acepta igual
     'glosario_pisa': ([("        if v_ins.id is null or v_ins.conflicto then", "        if v_ins.id is null then", 1)], {'08'}),

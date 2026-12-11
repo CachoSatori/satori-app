@@ -216,6 +216,44 @@ select pg_temp.r('13 seguimiento: owner lo lee; manager y cocina no ven filas; n
   and not has_table_privilege('authenticated', 'public.inv_receta_importacion', 'UPDATE')
   and pg_temp.c(null, 'select count(*) from public.inv_receta_importacion') ? 'error');
 
+-- ── 16–18. No pisa lo hecho a mano (identidad y borrador propio) y cadena de sub-recetas (ronda 2, verificador) ──
+-- fx: cambia un campo de la ficha de ese id_origen dentro del lote.
+create function pg_temp.fx(p_lote jsonb, p_id text, p_ruta text[], p_val jsonb) returns jsonb language sql immutable as $f$
+  select jsonb_set(p_lote, '{fichas}', (select jsonb_agg(case when x->>'id_origen' = p_id then jsonb_set(x, p_ruta, p_val) else x end order by o)
+                                          from jsonb_array_elements(p_lote->'fichas') with ordinality e(x, o))) $f$;
+-- 16: el owner renombra P1 en la app; en Drive también cambia el nombre.
+select pg_temp.g('RN', pg_temp.c('OW', format($q$public.recetario_receta_guardar(%L, 'Ficticia renombrada en la app', 'cocina', 'preparacion', %L, true, null)$q$,
+  (select id from public.inv_recetas where id_origen = 't248-P1'), (select categoria_id from public.inv_recetas where id_origen = 't248-P1'))));
+-- 17: el owner abre a mano un borrador sobre S1 (publicada por el importador); en Drive S1 cambia.
+select pg_temp.g('BS', pg_temp.c('OW', format($q$public.recetario_version_guardar(%L, null, null, '{"pasos":[{"texto":"Borrador a mano"}],"pcc":[],"rinde_cantidad":1000,"rinde_unidad":"g"}'::jsonb, %L::jsonb)$q$,
+  (select id from public.inv_recetas where id_origen = 't248-S1'),
+  jsonb_build_array(jsonb_build_object('insumo_id', (select id from public.inv_receta_insumos where nombre = 'Harina ficticia'), 'cantidad', 7, 'unidad', 'g')))));
+-- 18: cadena Q (plato, completa) → S2a (preparación, completa) → S2b (preparación, incompleta). Una sola pasada no alcanza.
+select pg_temp.g('L6', pg_temp.fx(pg_temp.fx(pg_temp.j('L5'), 't248-P1', '{nombre}', '"Ficticia renombrada en Drive"'),
+                                   't248-S1', '{lineas,0,cantidad}', '6'));
+select pg_temp.g('L6', jsonb_set(pg_temp.j('L6'), '{fichas}', (pg_temp.j('L6')->'fichas') || jsonb_build_array(
+  pg_temp.f('t248-Q', 'plato', 'completa', 'completas', jsonb_build_array(pg_temp.l(0, null, 't248-S2a', 10, 'g'), pg_temp.l(1, 'Huevo ficticio', null, 1, 'ud'))),
+  pg_temp.f('t248-S2a', 'preparacion', 'completa', 'completas', jsonb_build_array(pg_temp.l(0, null, 't248-S2b', 10, 'g'), pg_temp.l(1, 'Harina ficticia', null, 5, 'g'))),
+  pg_temp.f('t248-S2b', 'preparacion', 'por_completar', 'incompletas', jsonb_build_array(pg_temp.l(0, 'Harina ficticia', null, 5, 'g'))))));
+select pg_temp.g('R6', pg_temp.imp('OW', 'L6'));
+select pg_temp.r('16 identidad editada a mano: el nombre de la app se conserva aunque Drive lo cambie; duda identidad_editada_a_mano',
+  jsonb_typeof(pg_temp.j('RN')) = 'string'
+  and (select nombre from public.inv_recetas where id_origen = 't248-P1') = 'Ficticia renombrada en la app'
+  and (select dudas from public.inv_receta_importacion where id_origen = 't248-P1') @> '[{"tipo":"identidad_editada_a_mano"}]',
+  concat_ws(' | ', pg_temp.j('RN')::text, (select nombre from public.inv_recetas where id_origen = 't248-P1'),
+            (select dudas::text from public.inv_receta_importacion where id_origen = 't248-P1')));
+select pg_temp.r('17 borrador a mano sobre una publicada por el importador: conflicto_borrador_a_mano; no se republica ni se toca el borrador',
+  jsonb_typeof(pg_temp.j('BS')) = 'string' and pg_temp.res('t248-S1') = 'conflicto_borrador_a_mano' and pg_temp.pub('t248-S1') = 1
+  and (select l.cantidad from public.inv_receta_lineas l where l.version_id = (case when jsonb_typeof(pg_temp.j('BS')) = 'string' then (pg_temp.j('BS') #>> '{}')::uuid end)) = 7
+  and (select estado from public.inv_receta_versiones where id = (case when jsonb_typeof(pg_temp.j('BS')) = 'string' then (pg_temp.j('BS') #>> '{}')::uuid end)) = 'borrador',
+  concat_ws(' | ', pg_temp.j('BS')::text, pg_temp.res('t248-S1'), pg_temp.pub('t248-S1')::text));
+select pg_temp.r('18 cadena Q → S2a (completa) → S2b (incompleta): ninguna se publica, Q y S2a «por completar», sin error',
+  pg_temp.pub('t248-Q') = 0 and pg_temp.pub('t248-S2a') = 0 and pg_temp.pub('t248-S2b') = 0
+  and (select estado from public.inv_receta_importacion where id_origen = 't248-Q') = 'por_completar'
+  and (select estado from public.inv_receta_importacion where id_origen = 't248-S2a') = 'por_completar'
+  and pg_temp.res('t248-Q') <> 'error' and pg_temp.res('t248-S2a') <> 'error',
+  (select json_agg(json_build_object(id_origen, resultado, 'e', estado)) from public.inv_receta_importacion where id_origen in ('t248-Q', 't248-S2a', 't248-S2b'))::text);
+
 -- ── 14. P2: 300 fichas × 10 líneas (≈ el doble de las 101 reales) ─────────────
 select pg_temp.g('LP', jsonb_build_object('formato', 'satori-fichas-2027/v1',
   'glosario', (select jsonb_agg(jsonb_build_object('nombre', 'Insumo ficticio ' || i, 'unidad_base', 'g')) from generate_series(1, 60) i),
@@ -252,7 +290,7 @@ select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', case when o
 do $$
 declare
   r record;
-  v_esp constant int := 15;
+  v_esp constant int := 18;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r248 where ok is not true order by n loop

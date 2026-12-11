@@ -1,13 +1,16 @@
 // Mig 231 (proveedor único, SPEC-flujo-compras-stock C-5) — contrato de pendientes de Caja: la salida es IDÉNTICA con
 // los proveedores como vienen hoy y con las columnas nuevas (cedula, cedula_tipo, razon_social, cedula_origen) que
-// `getSuppliers` (select '*') va a traer después de la 231. Caja no las lee ni las manda: el alta y la edición de un
-// proveedor desde Caja no incluyen la cédula (la carga el dueño desde Inventario). Fixture ficticio.
+// `getSuppliers` (select '*') va a traer después de la 231. La EDICIÓN de un proveedor desde Caja no manda la cédula.
+// CAMBIO A PROPÓSITO (Proveedores PR 3, SPEC-modulo-proveedores §4.3 y §9): el ALTA desde Caja ahora SÍ lleva la cédula
+// (o «no emite FE»), y va por el alta compartida (`shared/AltaProveedor` → `proveedor_alta`, mig 245); los archivos de
+// Caja siguen sin leer ni escribir esas columnas por su cuenta. Fixture ficticio.
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { computeSupplierStatus } from './proveedoresStatus'
 import { maxAplicable, saldoCredito, saldoResidual } from './supplierCredits'
 import { payloadProveedor } from '../../shared/utils/proveedorDatosPago'
+import { argsAlta } from '../../shared/api/proveedores'
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
 
 const HOY = '2026-12-05'
@@ -55,13 +58,20 @@ describe('231 · contrato de pendientes de Caja', () => {
     expect(saldoCredito(CREDITOS[0], APLIC)).toBe(300)
     expect(maxAplicable(CREDITOS[0], MOVS[0], APLIC)).toBe(300)
   })
-  it('alta y edición de un proveedor desde Caja no mandan la cédula aunque el objeto la traiga', () => {
+  it('la edición de un proveedor desde Caja no manda la cédula aunque el objeto la traiga', () => {
     const conCedula = { ...DESPUES_SUPS[0], email: '', whatsapp: '' } as unknown as Parameters<typeof payloadProveedor>[0]
-    for (const p of [payloadProveedor({ ...conCedula, id: undefined }), payloadProveedor({ ...conCedula, id: 's1' })]) {
-      for (const k of ['cedula', 'cedula_tipo', 'razon_social', 'cedula_origen']) expect(p).not.toHaveProperty(k)
-    }
+    const p = payloadProveedor({ ...conCedula, id: 's1' })
+    for (const k of ['cedula', 'cedula_tipo', 'razon_social', 'cedula_origen']) expect(p).not.toHaveProperty(k)
   })
-  it('ningún archivo de Caja lee ni escribe las columnas nuevas', () => {
+  it('(PR 3, a propósito) el alta desde Caja SÍ lleva la cédula, por proveedor_alta', () => {
+    expect(argsAlta({ cedula: '310100023101', emiteFe: 'si', nombre: 'Proveedor ficticio' }))
+      .toMatchObject({ p_cedula: '310100023101', p_emite_fe: 'si', p_nombre: 'Proveedor ficticio', p_sin_fe_motivo: null })
+    expect(argsAlta({ cedula: null, emiteFe: 'no', nombre: 'Feria ficticia', sinFeMotivo: 'Recibo a mano' }))
+      .toMatchObject({ p_cedula: null, p_emite_fe: 'no', p_sin_fe_motivo: 'Recibo a mano' })
+    for (const f of ['CashProveedores.tsx', 'CashTurno.tsx', 'AgregarAsistente.tsx'])
+      expect(fs.readFileSync(path.join(__dirname, f), 'utf8'), f).toMatch(/<AltaProveedor\b/)
+  })
+  it('ningún archivo de Caja lee ni escribe las columnas nuevas por su cuenta (el alta es el componente compartido)', () => {
     const dir = path.resolve(__dirname)
     const fuentes = fs.readdirSync(dir).filter(f => /\.(ts|tsx)$/.test(f) && !/\.test\./.test(f))
     const usan = fuentes.filter(f => /\b(cedula_tipo|razon_social|cedula_origen)\b|\.cedula\b/.test(fs.readFileSync(path.join(dir, f), 'utf8')))

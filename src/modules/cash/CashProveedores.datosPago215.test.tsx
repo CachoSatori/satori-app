@@ -7,7 +7,9 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import type { Supplier } from '../../shared/types/database'
 
 const m = vi.hoisted(() => ({ rol: 'cajero', escribir: vi.fn(async (p: unknown) => p) }))
-vi.mock('../../shared/api/cash', () => ({ upsertSupplier: m.escribir, deactivateSupplier: m.escribir, sendPagoProveedorEmail: vi.fn() }))
+vi.mock('../../shared/api/cash', () => ({ updateSupplier: m.escribir, deactivateSupplier: m.escribir, sendPagoProveedorEmail: vi.fn() }))
+// (Proveedores PR 3) «+ Nuevo» abre el alta compartida: su API no toca la red en estas pruebas.
+vi.mock('../../shared/api/proveedores', () => ({ buscarProveedor: vi.fn(async () => []), altaProveedor: vi.fn(), getProveedor: vi.fn() }))
 vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: vi.fn(async () => []) }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: m.rol, full_name: 'X' } }) }))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
@@ -49,14 +51,25 @@ describe('Proveedores — datos de pago solo el dueño (mig 215)', () => {
     })
   }
 
-  it('cajero: en el alta puede elegir moneda, ciclo y método, pero no cuenta, correo ni WhatsApp', () => {
-    pintar('cajero')
+  // (Proveedores PR 3) El alta es el componente compartido (proveedor_alta, mig 245): cajero y manager eligen moneda,
+  // ciclo y método; cuenta, correo, WhatsApp y aviso no aparecen (solo el dueño, 215). El dueño los ve.
+  for (const rol of ['cajero', 'manager']) {
+    it(`${rol}: en el alta puede elegir moneda, ciclo y método, pero no cuenta, correo ni WhatsApp`, async () => {
+      pintar(rol)
+      fireEvent.click(screen.getAllByRole('button', { name: /Nuevo Proveedor/ })[0])
+      fireEvent.click(await screen.findByRole('button', { name: 'No emite factura electrónica' }))
+      expect((screen.getByLabelText('Moneda') as HTMLSelectElement).disabled).toBe(false)
+      expect((screen.getByLabelText('Ciclo de compra') as HTMLSelectElement).disabled).toBe(false)
+      expect((screen.getByLabelText('Método de pago') as HTMLSelectElement).disabled).toBe(false)
+      for (const l of ['IBAN', 'Email', 'WhatsApp', 'Notificar pagos']) expect(screen.queryByLabelText(l), l).toBeNull()
+    })
+  }
+
+  it('dueño: en el alta ve cuenta, correo, WhatsApp y aviso', async () => {
+    pintar('owner')
     fireEvent.click(screen.getAllByRole('button', { name: /Nuevo Proveedor/ })[0])
-    expect(iban().disabled).toBe(true)
-    expect(screen.getByRole('note').textContent).toContain('El resto lo podés cargar vos')
-    const selects = screen.getAllByRole('combobox') as HTMLSelectElement[]
-    const moneda = selects.find(s => [...s.options].some(o => o.value === 'USD'))!
-    expect(moneda.disabled).toBe(false)
+    fireEvent.click(await screen.findByRole('button', { name: 'No emite factura electrónica' }))
+    for (const l of ['IBAN', 'Email', 'WhatsApp', 'Notificar pagos']) expect(screen.getByLabelText(l), l).toBeTruthy()
   })
 
   it('dueño: todo editable, sin aviso, y ve el botón de desactivar', () => {

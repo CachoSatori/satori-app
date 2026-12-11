@@ -14,7 +14,7 @@ vi.mock('../../shared/api/documents', async (orig) => {
   return { ...actual, signedUrl: async () => null, setDocEstado: vi.fn(async () => undefined), insertInboxMovement: vi.fn() }
 })
 vi.mock('../../shared/api/cash', () => ({
-  getSuppliers: vi.fn(), getAllCashMovements: vi.fn(), updateMovementStatus: vi.fn(), upsertSupplier: async () => ({ id: 'p1' }),
+  getSuppliers: vi.fn(), getAllCashMovements: vi.fn(), updateMovementStatus: vi.fn(),
   getOpenCashSession: async () => ({ id: 's1', shift_type: 'PM' }), createCashMovement: m.createCash,
 }))
 vi.mock('../../shared/api/finance', () => ({ getFinanceAccounts: async () => [] }))
@@ -23,8 +23,11 @@ vi.mock('../../shared/api/inventoryIngest', () => ({ listDocsNeedingInventory: a
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: 'cajero' } }) }))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => async () => ({ ok: true }) }))
 
+import type { Supplier } from '../../shared/types/database'
 import { ConfirmCard } from './InboxModule'
 import { conFechaCR } from '../../shared/api/documents'
+// (Proveedores PR 3) La Bandeja ya no crea proveedores con el nombre leído: el de la lectura existe.
+const SUPS = [{ id: 'p1', name: 'Proveedor Ficticio', is_active: true }] as unknown as Supplier[]
 
 // Clave ficticia de 50 dígitos: emisión 13-nov-2026, cédula 000000000001, consecutivo …0000000042.
 const CLAVE_OK = `506131126${'0'.repeat(11)}1${'0'.repeat(18)}42` + `1${'2'.repeat(8)}`
@@ -36,7 +39,7 @@ const doc = (raw: DocExtract): DocumentRow => ({ id: 'd1', image_path: 'docs/f.j
   raw_json: raw, estado: 'nuevo', linked_movement_id: null, created_by: 'u1', created_at: '2026-11-13T20:00:00Z' })
 function abrir(raw: DocExtract) {
   const onDone = vi.fn()
-  render(<ConfirmCard doc={doc(raw)} accounts={[]} suppliers={[]} pendientes={[]} tc={600} createdBy="u1" role="cajero"
+  render(<ConfirmCard doc={doc(raw)} accounts={[]} suppliers={SUPS} pendientes={[]} tc={600} createdBy="u1" role="cajero"
     onClose={vi.fn()} onDone={onDone} onDiscard={vi.fn()} />)
   return { onDone, boton: () => screen.getByRole('button', { name: /^✓ Confirmar/ }) as HTMLButtonElement }
 }

@@ -2,6 +2,8 @@
 //   área (Barra / Cocina) → quién cuenta → lugares con su estado → un lugar con sus productos en el orden de la
 //   estantería y el teclado propio. «Seguir después» manda un parcial y guarda lo tecleado; «Enviar» manda el completo.
 // Lo que cambia entre aparato y sesión entra por `FuenteConteo` (catálogo, «la vez pasada», enviar, cola).
+// «Muy distinto a la vez pasada» lo decide el servidor (mig 247): con señal se pregunta al confirmar cada valor; sin
+// señal, el envío sale y lo que el servidor devuelva «a confirmar» se pregunta acá arriba, sin perderse.
 // Nunca stock, costo ni proveedor: el catálogo no los trae y esta pantalla no los pide.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -11,7 +13,10 @@ import {
   eranKilos, pendienteDe, valorDesde, valorTexto,
   type Area, type CatalogoConteo, type Fraccion, type LugarConteo, type ProductoConteo, type TipoEnvio, type ValorLinea,
 } from './conteoLogica'
-import { descartar, encolar, vaciar, type AlmacenCola, type ItemCola, type ModoConteo, type ResultadoEnvio } from './colaConteo'
+import {
+  confirmarEnCola, dejarParaEncargado, descartar, encolar, vaciar,
+  type AlmacenCola, type ItemCola, type ModoConteo, type ResultadoEnvio,
+} from './colaConteo'
 import { borrarBorrador, guardarBorrador, guardarCatalogo, hayStorage, leerBorrador, leerCatalogo } from './almacenAparato'
 import { Teclado } from './Teclado'
 import './conteo.css'
@@ -24,8 +29,10 @@ export interface FuenteConteo {
   areas: Area[]
   /** Lista para contar. `local`: el de un envío de la cola (con sesión puede ser otro local); sin él, el de la fuente. */
   catalogo: (area: Area, local?: string) => Promise<R<CatalogoConteo>>
-  /** Solo el aparato: «la vez pasada» cuando el valor cae fuera de la banda. */
-  vezPasada?: (lugar: string, producto: string, valor: number) => Promise<R<{ fuera: boolean; fecha: string | null; cantidad: number | null }>>
+  /** «La vez pasada» SOLO si el valor cae fuera de la banda (la decide el servidor; el aparato no la recibe). */
+  vezPasada: (lugar: string, producto: string, valor: number) => Promise<R<{ fuera: boolean; fecha: string | null; cantidad: number | null }>>
+  /** Cuánto se espera la respuesta de «la vez pasada» antes de seguir sin ella (ms). Sin respuesta, lo revisa el envío. */
+  esperaVezMs?: number
   enviar: (item: ItemCola) => Promise<ResultadoEnvio>
   almacen: AlmacenCola
   nuevoId?: () => string
@@ -106,6 +113,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
 
   const pendientes = cola.filter(i => i.estado === 'pendiente')
   const rechazados = cola.filter(i => i.estado === 'rechazado')
+  const aConfirmar = cola.filter(i => i.estado === 'confirmar')
   const lugar = catalogo?.lugares.find(l => l.id === lugarId) ?? null
   const nombreEmpleado = catalogo?.empleados.find(e => e.id === empleado)?.nombre ?? null
 
@@ -117,19 +125,25 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     await mandarCola()
     const queda = fuente.almacen.leer().find(i => i.id === item.id)
     if (!queda) setMensaje({ tipo: 'hecho', texto: item.envio.tipo === 'completo' ? 'Enviado. ¡Gracias!' : 'Guardado a medias y enviado. Seguí cuando puedas.' })
+    else if (queda.estado === 'confirmar') setMensaje({ tipo: 'atencion', texto: 'Enviado, pero hay números muy distintos a la vez pasada: confirmalos arriba.' })
     else if (queda.estado === 'pendiente') setMensaje({ tipo: 'atencion', texto: 'Sin señal: quedó guardado en este aparato y sale solo cuando vuelva la señal.' })
     else setMensaje({ tipo: 'error', texto: queda.motivo ?? 'No se pudo enviar.' })
   }
 
   return (
     <div className="cnt est">
-      {(pendientes.length > 0 || rechazados.length > 0) && (
+      {(pendientes.length > 0 || rechazados.length > 0 || aConfirmar.length > 0) && (
         <div className="cnt-cola" data-testid="cola">
           {pendientes.length > 0 && (
             <Aviso tipo="atencion" titulo={`${pendientes.length === 1 ? 'Un envío espera' : `${pendientes.length} envíos esperan`} señal.`}>
               Salen solos cuando vuelva. <button type="button" className="cnt-link" onClick={() => void mandarCola()}>Probar ahora</button>
             </Aviso>
           )}
+          {aConfirmar.map(c => (
+            <ConfirmarFuera key={c.id} item={c} lugar={catalogo?.lugares.find(l => l.id === c.envio.lugar_id)}
+              onConfirmar={() => { confirmarEnCola(fuente.almacen, c.id); leerCola(); void mandarCola() }}
+              onDejar={() => { dejarParaEncargado(fuente.almacen, c.id); leerCola() }} />
+          ))}
           {rechazados.map(r => (
             <Rechazado key={r.id} item={r} lugar={catalogo?.lugares.find(l => l.id === r.envio.lugar_id)?.nombre}
               onDescartar={() => { descartar(fuente.almacen, r.id); leerCola() }} />
@@ -191,7 +205,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
                 const enCola = pendientes.some(i => i.envio.lugar_id === l.id && i.fecha_catalogo === catalogo.fecha_conteo)
                 const rech = rechazados.some(i => i.envio.lugar_id === l.id && i.fecha_catalogo === catalogo.fecha_conteo)
                 const borr = !!leerBorrador(fuente.modo, fuente.local, l.id, catalogo.fecha_conteo)
-                const est = estadoLugar(l, { enCola, rechazado: rech, borrador: borr })
+                const conf = aConfirmar.some(i => i.envio.lugar_id === l.id && i.fecha_catalogo === catalogo.fecha_conteo)
+                const est = estadoLugar(l, { enCola, rechazado: rech, borrador: borr, aConfirmar: conf })
                 return (
                   <li key={l.id}>
                     <button type="button" className="cnt-lugar" disabled={!catalogo.abierta || l.productos.length === 0}
@@ -249,9 +264,40 @@ function Rechazado({ item, lugar, onDescartar }: { item: ItemCola; lugar?: strin
   )
 }
 
+/** Lo que el servidor devolvió «a confirmar» (salió sin señal): «Sí, están bien» reenvía con el mismo id. */
+function ConfirmarFuera({ item, lugar, onConfirmar, onDejar }: {
+  item: ItemCola; lugar?: LugarConteo; onConfirmar: () => void; onDejar: () => void
+}) {
+  const lista = item.a_confirmar ?? []
+  const prod = (id: string) => lugar?.productos.find(p => p.id === id)
+  return (
+    <div className="cnt-rechazado" role="alert" data-testid={`confirmar-${item.id}`}>
+      <Aviso tipo="atencion" titulo={`${lugar?.nombre ?? 'Un lugar'}: ${lista.length === 1 ? 'un número muy distinto' : `${lista.length} números muy distintos`} a la vez pasada.`}>
+        Quedó enviado, pero no cuenta hasta que alguien lo confirme. Si alguno está mal, volvé a contar el lugar: el envío nuevo reemplaza a este.
+      </Aviso>
+      <ul className="cnt-candidatos">
+        {lista.map(a => {
+          const p = prod(a.producto_id)
+          return (
+            <li key={a.producto_id}>
+              {p?.nombre ?? 'Un producto'}: <strong>{numeroTexto(a.cantidad)} {p?.unidad ?? ''}</strong>
+              {a.vez_pasada !== null && <> · la vez pasada{a.fecha ? ` (${fechaLarga(a.fecha)})` : ''}: {numeroTexto(a.vez_pasada)} {p?.unidad ?? ''}</>}
+            </li>
+          )
+        })}
+      </ul>
+      <div className="cnt-pie">
+        <button type="button" className="cnt-accion primaria" onClick={onConfirmar}>Sí, están bien</button>
+        <button type="button" className="cnt-accion texto" onClick={onDejar}>Que lo vea el encargado</button>
+      </div>
+    </div>
+  )
+}
+
 type Pregunta =
+  | { tipo: 'revisando'; producto: ProductoConteo; valor: ValorLinea }
   | { tipo: 'gramos'; producto: ProductoConteo; valor: ValorLinea }
-  | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'cargando' | 'sin' }
+  | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'sin' }
 
 function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVolver, onEnviar }: {
   fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
@@ -270,6 +316,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   const [aviso, setAviso] = useState<{ texto: string; productos: string[] } | null>(null)
   const [enviando, setEnviando] = useState(false)
   const [sinGuardar] = useState(() => !hayStorage())
+  /** Turno de la consulta de «la vez pasada»: una respuesta vieja (o tardía) no mueve la pantalla. */
+  const revision = useRef(0)
 
   useEffect(() => {
     guardarBorrador(fuente.modo, fuente.local, lugar.id, fecha, { empleado_id: empleado, valores, actualizado: new Date().toISOString() })
@@ -279,6 +327,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
 
   const abrir = (p: ProductoConteo) => {
     const v = valores[p.id] ?? VACIO
+    revision.current++
     setActivo(p.id); setPregunta(null)
     setFraccion(v.fraccion)
     setTexto(v.cantidad === null ? '' : v.fraccion !== null ? (v.cerradas ? String(v.cerradas) : '') : numeroTexto(v.cantidad))
@@ -291,25 +340,35 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
 
   const fijar = (p: ProductoConteo, v: ValorLinea) => setValores(prev => ({ ...prev, [p.id]: v }))
 
-  /** Revisa una línea recién tecleada: «¿Son gramos?» y después la banda. Sin nada que preguntar, sigue. */
+  /**
+   * Revisa una línea recién tecleada: «¿Son gramos?» y después le pregunta al servidor si es muy distinta a la vez
+   * pasada. Sin respuesta a tiempo (sin señal), sigue: el envío sale igual y el servidor la devuelve «a confirmar».
+   */
   const revisar = (p: ProductoConteo, v: ValorLinea) => {
     fijar(p, v)
     const pend = pendienteDe(v, p)
     if (pend === 'gramos') { setPregunta({ tipo: 'gramos', producto: p, valor: v }); return }
-    if (pend === 'fuera') {
-      if (fuente.vezPasada && v.cantidad !== null) {
-        setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'cargando' })
-        void fuente.vezPasada(lugar.id, p.id, v.cantidad).then(r => {
-          setPregunta(q => (q && q.tipo === 'fuera' && q.producto.id === p.id && q.valor.cantidad === v.cantidad
-            ? { ...q, vez: r.ok && r.data.fuera ? { fecha: r.data.fecha, cantidad: r.data.cantidad } : 'sin' } : q))
-        })
+    if (pend === 'fuera') { setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' }); return }
+    if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); siguiente(p.id); return }
+    const cantidad = v.cantidad
+    setPregunta({ tipo: 'revisando', producto: p, valor: v })
+    const turno = ++revision.current
+    const seguir = (fuera: { fecha: string | null; cantidad: number | null } | null) => {
+      if (revision.current !== turno) return          // ya respondió, o la persona se fue a otro producto
+      revision.current++
+      if (fuera) {
+        fijar(p, { ...v, fuera: true })
+        setPregunta({ tipo: 'fuera', producto: p, valor: { ...v, fuera: true }, vez: fuera })
       } else {
-        setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' })
+        setPregunta(null)
+        siguiente(p.id)
       }
-      return
     }
-    setPregunta(null)
-    siguiente(p.id)
+    const espera = window.setTimeout(() => seguir(null), fuente.esperaVezMs ?? 2500)
+    void fuente.vezPasada(lugar.id, p.id, cantidad)
+      .then(r => seguir(r.ok && r.data.fuera ? { fecha: r.data.fecha, cantidad: r.data.cantidad } : null))
+      .catch(() => seguir(null))
+      .finally(() => window.clearTimeout(espera))
   }
 
   const listo = () => {
@@ -361,6 +420,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
         })}
       </ol>
 
+      {pregunta?.tipo === 'revisando' && <p className="cnt-nota" role="status">Revisando…</p>}
       {pregunta?.tipo === 'gramos' && (
         <div className="cnt-pregunta" role="dialog" aria-label="¿Son gramos?">
           <p><strong>¿Son gramos?</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} g de {pregunta.producto.nombre}. Este producto se cuenta en gramos.</p>
@@ -377,8 +437,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
       {pregunta?.tipo === 'fuera' && (
         <div className="cnt-pregunta" role="dialog" aria-label="Muy distinto">
           <p><strong>Muy distinto a la vez pasada.</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} {pregunta.producto.unidad} de {pregunta.producto.nombre}.</p>
-          {pregunta.vez === 'cargando' ? <p className="cnt-nota">Buscando la vez pasada…</p>
-            : pregunta.vez !== 'sin' && pregunta.vez.cantidad !== null
+          {pregunta.vez !== 'sin' && pregunta.vez.cantidad !== null
               ? <p data-testid="vez-pasada">La vez pasada{pregunta.vez.fecha ? ` (${fechaLarga(pregunta.vez.fecha)})` : ''}: <strong>{numeroTexto(pregunta.vez.cantidad)} {pregunta.producto.unidad}</strong></p>
               : null}
           <div className="cnt-pie">

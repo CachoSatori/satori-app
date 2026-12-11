@@ -6,7 +6,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const H = vi.hoisted(() => ({
-  lugaresLeer: vi.fn(), lugarGuardar: vi.fn(), lugarBaja: vi.fn(), lugarProductos: vi.fn(), productosDelLocal: vi.fn(),
+  lugaresLeer: vi.fn(), lugarGuardar: vi.fn(), lugarBaja: vi.fn(), lugarProductos: vi.fn(), lugarCatalogo: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
 import { InvLugares } from './InvLugares'
@@ -30,14 +30,34 @@ describe('InvLugares', () => {
     expect(screen.queryByRole('button', { name: 'Crear' })).toBeNull()
     expect(screen.queryByText('Estante A')).toBeNull()
     expect(H.lugarGuardar).not.toHaveBeenCalled()
-    // el jefe no lee el catálogo de productos del local (eso es de gerencia)
-    expect(H.productosDelLocal).not.toHaveBeenCalled()
+  })
+
+  it('EL JEFE DE BARRA SUMA UN PRODUCTO NUEVO (mig 247): ve los de su área que no están en ningún lugar, no los de la otra área', async () => {
+    H.lugaresLeer.mockResolvedValue({ ok: true, data: BARRA })
+    H.lugarProductos.mockResolvedValue({ ok: true, data: 3 })
+    H.lugarCatalogo.mockResolvedValue({ ok: true, data: [
+      { id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', area: 'barra', lugares: [{ id: 'L1', nombre: 'Estante A', area: 'barra' }] },
+      { id: 'p3', nombre: 'Vermut ficticio', unidad: 'botella', area: 'barra', lugares: [] },
+      { id: 'p4', nombre: 'Limón ficticio', unidad: 'ud', area: 'general', lugares: [{ id: 'LC', nombre: 'Cámara', area: 'cocina' }] },
+      { id: 'p5', nombre: 'Hielo ficticio', unidad: 'ud', area: 'general', lugares: [{ id: 'L2', nombre: 'Heladera', area: 'barra' }] },
+    ] })
+    const u = userEvent.setup()
+    render(<InvLugares local="local-ficticio" rol="barman" />)
+    await u.click(await screen.findByRole('button', { name: 'Estante A' }))
+    expect(H.lugarCatalogo).toHaveBeenCalledWith('local-ficticio', 'barra')
+    expect(await screen.findByRole('button', { name: /\+ Vermut ficticio/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /\+ Hielo ficticio.*ya en Heladera/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Limón ficticio/ })).toBeNull()       // se cuenta en Cocina
+    expect(screen.queryByRole('button', { name: /\+ Ron ficticio/ })).toBeNull()      // ya está en este lugar
+    await u.click(screen.getByRole('button', { name: /\+ Vermut ficticio/ }))
+    await u.click(screen.getByRole('button', { name: 'Guardar lista y orden' }))
+    await waitFor(() => expect(H.lugarProductos).toHaveBeenCalledWith('L1', ['p1', 'p2', 'p3']))
   })
 
   it('el orden de la estantería se guarda tal cual la lista (▲ ▼)', async () => {
     H.lugaresLeer.mockResolvedValue({ ok: true, data: BARRA })
     H.lugarProductos.mockResolvedValue({ ok: true, data: 2 })
-    H.productosDelLocal.mockResolvedValue({ ok: true, data: [] })
+    H.lugarCatalogo.mockResolvedValue({ ok: true, data: [] })
     const u = userEvent.setup()
     render(<InvLugares local="local-ficticio" rol="manager" />)
     await u.click(await screen.findByRole('button', { name: 'Estante A' }))
@@ -52,5 +72,6 @@ describe('InvLugares', () => {
     expect(await screen.findByRole('button', { name: 'Estante A' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Crear' })).toBeNull()
     expect(screen.queryByText('Renombrar')).toBeNull()
+    expect(H.lugarCatalogo).not.toHaveBeenCalled()
   })
 })

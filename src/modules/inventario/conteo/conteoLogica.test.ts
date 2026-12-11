@@ -1,19 +1,19 @@
 // Inventario C2 · lógica pura del conteo. Datos e ids ficticios.
 import { describe, expect, it } from 'vitest'
 import {
-  NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, fueraDeBanda, leerTecleado, mover,
+  NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, leerTecleado, mover,
   parsearCatalogo, eranKilos, pendienteDe, pideGramos, subsDeRol, valorDesde,
   type LugarConteo, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 
 const P = (id: string, extra: Partial<ProductoConteo> = {}): ProductoConteo =>
-  ({ id, nombre: `Producto ${id}`, unidad: 'ud', orden: 1, banda_min: null, banda_max: null, ...extra })
+  ({ id, nombre: `Producto ${id}`, unidad: 'ud', orden: 1, ...extra })
 const LUGAR: LugarConteo = { id: 'L1', nombre: 'Estante A', orden: 1, envio: null,
-  productos: [P('a', { banda_min: 2, banda_max: 18 }), P('b'), P('c', { unidad: 'g' })] }
+  productos: [P('a'), P('b'), P('c', { unidad: 'g' })] }
 const v = (cantidad: number | null, extra: Partial<ValorLinea> = {}): ValorLinea => ({ ...VACIO, cantidad, ...extra })
 
 describe('catálogo: lista blanca (nunca stock, costo ni proveedor)', () => {
-  it('copia solo nombre, unidad, orden y banda aunque el servidor mande más', () => {
+  it('copia solo nombre, unidad y orden aunque el servidor mande más (ni la banda: mig 247)', () => {
     const c = parsearCatalogo({
       local: 'local-ficticio', area: 'barra', hoy: '2026-12-08', fecha_conteo: '2026-12-07', abierta: true,
       stock: 999, costo: 123,
@@ -23,10 +23,10 @@ describe('catálogo: lista blanca (nunca stock, costo ni proveedor)', () => {
           stock: 77, costo: 4500, costo_manual: 4500, proveedor: 'Distribuidora Ficticia', cuenta_pl: 'x' }] }],
     })!
     const texto = JSON.stringify(c)
-    for (const prohibido of ['stock', 'costo', 'proveedor', 'cuenta_pl', 'salario', '4500', 'Distribuidora']) {
+    for (const prohibido of ['stock', 'costo', 'proveedor', 'cuenta_pl', 'salario', '4500', 'Distribuidora', 'banda']) {
       expect(texto).not.toContain(prohibido)
     }
-    expect(Object.keys(c.lugares[0].productos[0]).sort()).toEqual(['banda_max', 'banda_min', 'id', 'nombre', 'orden', 'unidad'])
+    expect(Object.keys(c.lugares[0].productos[0]).sort()).toEqual(['id', 'nombre', 'orden', 'unidad'])
   })
   it('ilegible → null', () => {
     expect(parsearCatalogo(null)).toBeNull()
@@ -49,12 +49,10 @@ describe('teclado', () => {
   })
 })
 
-describe('banda y «¿Son gramos?»', () => {
-  it('fuera de banda solo con banda', () => {
-    expect(fueraDeBanda(1, { banda_min: 2, banda_max: 18 })).toBe(true)
-    expect(fueraDeBanda(19, { banda_min: 2, banda_max: 18 })).toBe(true)
-    expect(fueraDeBanda(2, { banda_min: 2, banda_max: 18 })).toBe(false)
-    expect(fueraDeBanda(500, { banda_min: null, banda_max: null })).toBe(false)
+describe('«muy distinto» (lo dice el servidor) y «¿Son gramos?»', () => {
+  it('sin el «fuera» del servidor no hay nada que confirmar, por grande que sea el número', () => {
+    expect(pendienteDe(v(5000), P('x'))).toBeNull()
+    expect(pendienteDe(v(5000, { fuera: true }), P('x'))).toBe('fuera')
   })
   it('gramos: solo unidad g con un número chico (¿contó en kilos?)', () => {
     expect(pideGramos(v(2), 'g')).toBe(true)
@@ -64,14 +62,15 @@ describe('banda y «¿Son gramos?»', () => {
     expect(eranKilos(v(2.5))).toMatchObject({ cantidad: 2500, gramos_confirmado: true })
     expect(pideGramos(v(2, { gramos_confirmado: true }), 'g')).toBe(false)
   })
-  it('cambiar el número borra el «Sí, son N»', () => {
-    expect(conNuevoValor(v(30, { fuera_confirmado: true }), v(31)).fuera_confirmado).toBe(false)
-    expect(conNuevoValor(v(30, { fuera_confirmado: true }), v(30)).fuera_confirmado).toBe(true)
+  it('cambiar el número borra el «fuera» del servidor y el «Sí, son N»', () => {
+    expect(conNuevoValor(v(30, { fuera: true, fuera_confirmado: true }), v(31))).toMatchObject({ fuera: false, fuera_confirmado: false })
+    expect(conNuevoValor(v(30, { fuera: true, fuera_confirmado: true }), v(30))).toMatchObject({ fuera: true, fuera_confirmado: true })
+    expect(conNuevoValor(v(30, { fuera: true }), v(30))).toMatchObject({ fuera: true, fuera_confirmado: false })
   })
   it('pendiente: gramos antes que banda', () => {
-    expect(pendienteDe(v(5), P('x', { unidad: 'g', banda_min: 100, banda_max: 900 }))).toBe('gramos')
-    expect(pendienteDe(v(50), P('x', { banda_min: 1, banda_max: 9 }))).toBe('fuera')
-    expect(pendienteDe(v(50, { fuera_confirmado: true }), P('x', { banda_min: 1, banda_max: 9 }))).toBeNull()
+    expect(pendienteDe(v(5, { fuera: true }), P('x', { unidad: 'g' }))).toBe('gramos')
+    expect(pendienteDe(v(50, { fuera: true }), P('x'))).toBe('fuera')
+    expect(pendienteDe(v(50, { fuera: true, fuera_confirmado: true }), P('x'))).toBeNull()
   })
 })
 
@@ -90,11 +89,13 @@ describe('armarEnvio', () => {
   })
   it('fuera de banda sin confirmar no sale, ni parcial ni completo', () => {
     for (const tipo of ['parcial', 'completo'] as const) {
-      const r = armarEnvio({ ...base, tipo, valores: { a: v(40), b: v(1), c: v(100) } })
+      const r = armarEnvio({ ...base, tipo, valores: { a: v(40, { fuera: true }), b: v(1), c: v(100) } })
       expect(r).toMatchObject({ ok: false, motivo: 'pendientes', productos: ['a'] })
     }
-    const ok = armarEnvio({ ...base, tipo: 'completo', valores: { a: v(40, { fuera_confirmado: true }), b: v(1), c: v(100) } })
+    const ok = armarEnvio({ ...base, tipo: 'completo', valores: { a: v(40, { fuera: true, fuera_confirmado: true }), b: v(1), c: v(100) } })
     expect(ok.ok && ok.envio.lineas[0]).toMatchObject({ producto_id: 'a', cantidad: 40, fuera_confirmado: true })
+    // lo que viaja no lleva el «fuera» (lo recalcula el servidor)
+    expect(ok.ok && Object.keys(ok.envio.lineas[0])).not.toContain('fuera')
   })
   it('«¿Son gramos?» sin responder no sale', () => {
     expect(armarEnvio({ ...base, tipo: 'parcial', valores: { c: v(3) } })).toMatchObject({ ok: false, motivo: 'pendientes' })

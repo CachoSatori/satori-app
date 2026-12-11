@@ -31,7 +31,7 @@ demás funciones de la 247 (solo `inv_conteo_revision`, con su cuerpo + una lín
 
 - `select max(version) from supabase_migrations.schema_migrations` = 248 (la 247 tiene que estar: si no, se para).
 - md5 sin espacios de `_inv_anclas` = `66e42bb3…`, `inv_stock` = `0a3ce1c5…`, `_inv_banda` = `7e63dd08…` (11-dic: iguales
-  en prod) e `inv_conteo_revision` = `c34ac34d…` (el de la 247; en prod hoy es el de la 244 porque la 247 no entró). Si no,
+  en prod) e `inv_conteo_revision` = `c34ac34d…` (el de la 247; la 247 entró el 11-dic, merge #514, 08:06 CR, y la 248 también, merge #515, 09:12 CR; ledger prod 248). Si no,
   la guarda para sin tocar nada.
 - `select count(*) from inv_conteo_envios` y `from inv_lugares` (para el humo de después: no cambian).
 

@@ -938,6 +938,12 @@
       "rama": "claude/inventario-247-conteo-v2",
       "destino": "Conteo v2 sobre la 244 (número asignado por el coordinador, 10-dic). (1) Decisión del dueño 10-dic: el jefe de área suma productos nuevos a sus lugares: inv_lugar_catalogo(local, área) con el permiso de _inv_puede_configurar; solo productos activos que admite el área, con id, nombre, unidad, área y lugares de hoy (nada de costo, proveedor ni stock). (2) inv_lugar_productos rechaza un producto cuya área choca con la del lugar (barra ← barra; cocina ← cocina y sushi; general → cualquiera). (3) _inv_conteo_catalogo deja de mandar la banda al aparato; «muy distinto» lo decide el servidor: inv_conteo_vez_pasada (sesión), _inv_conteo_guardar responde a_confirmar y el reintento del mismo origen confirma; inv_conteo_aprobar no aprueba líneas fuera de banda sin confirmar; inv_conteo_confirmar_fuera (owner o manager que no contó) y inv_conteo_revision cuenta a_confirmar. Columnas nuevas vacías inv_conteo_lineas.fuera_confirmado_por/_en. Guarda md5 (R13) de las cinco funciones reemplazadas. No toca datos ni escribe cash_movements (I5). PR en borrador SIN FIRMA."
     },
+    "248": {
+      "nombre": "recetario_importador",
+      "bloque": "operacion2",
+      "rama": "claude/recetas-r3-importador",
+      "destino": "Recetas R3 (SPEC-recetario-interactivo §8; SPEC-recetas-inventario-2026-12-10 fila R3; decisiones del dueño 6-dic y 10-dic): importador repetible de las fichas técnicas de Drive a la base de la marca. Función nueva recetario_importar_lote(jsonb) SECURITY DEFINER, solo owner, que llama a las funciones de la 246 sin cambiarlas: misma ficha = misma receta por id_origen; huella de la ficha (sin cambios = no escribe); publica SOLO lo completo y sin dudas (la base revalida unidad de R1, cantidad, insumo del glosario, sub-receta, familia de unidad, rinde, ciclos del lote y sub-recetas completas); lo demás, borrador «por completar»; sub-receta referida sin ficha = preparación vacía (D10) que se adopta cuando llega su ficha; nunca pisa lo publicado ni el borrador editado a mano (conflicto, se avisa). Tablas nuevas inv_receta_importacion e inv_receta_import_corridas (RLS: leen owner y contador; nadie escribe directo). No escribe cash_movements (I5), no toca la 246 ni sagrados, sin pg_net. Número asignado por el coordinador (10-dic). PR en borrador SIN FIRMA."
+    },
     "249": {
       "nombre": "inv_conteo_importado",
       "bloque": "operacion2",

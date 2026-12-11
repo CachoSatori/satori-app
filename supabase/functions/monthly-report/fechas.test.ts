@@ -137,9 +137,7 @@ describe('guarda estática: index.ts usa fechas.ts y no ignora errores de lectur
   })
   it('ventasPos.ts revisa el error de cada lectura (tickets, líneas, nombres)', () => {
     const vp = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'ventasPos.ts'), 'utf8')
-    expect(vp).toMatch(/exigir\(etapa, error\)/)          // leerTodo: tickets, líneas y nombres
-    // mig 252: los nombres también van por leerTodo (por local: pos_login_empleado + employees)
-    expect(vp).toMatch(/leerTodo\('nombres_logins'/)
-    expect(vp).toMatch(/leerTodo\('nombres'/)
+    expect(vp).toMatch(/exigir\(etapa, error\)/)          // leerTodo: tickets y líneas
+    expect(vp).toMatch(/exigir\('nombres', error\)/)
   })
 })

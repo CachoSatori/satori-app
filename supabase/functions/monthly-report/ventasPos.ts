@@ -84,25 +84,16 @@ export async function leerLineas(sb: Cliente, ids: string[]): Promise<Fila[]> {
 }
 
 /**
- * `login → nombre` del PoS de UN local: la primera capa de nombres, igual que la app. Mig 252 (dueño, 11-dic): el
- * login es único POR LOCAL, así que se lee `pos_login_empleado` (principal y adicionales vigentes, con su local) solo
- * del local del reporte, con el nombre de su empleado. El paquete NO trae el roster de nombres (privacidad D3): un
- * login que no esté acá sale «<código> · sin asignar» y el reporte sigue.
+ * `pos_login → nombre` de `employees`: la primera capa de nombres, igual que la app. El paquete NO trae
+ * el roster de nombres (privacidad D3): un login que no esté acá sale «<código> · sin asignar» y el
+ * reporte sigue (16-nov: 1 login de oct–nov sin cargar, 4 facturas; el dueño lo carga en Admin).
  */
-export async function leerNombres(sb: Cliente, local: string): Promise<Record<string, string>> {
-  const logins = await leerTodo('nombres_logins', (a, b) => tabla(sb, 'pos_login_empleado')
-    .select('location_id,login,employee_id').eq('location_id', local)
-    .order('login', { ascending: true }).order('employee_id', { ascending: true })
-    .range(a, b))
-  if (logins.length === 0) return {}
-  const empleados = await leerTodo('nombres', (a, b) => tabla(sb, 'employees')
-    .select('id,full_name').order('id', { ascending: true })
-    .range(a, b))
-  const porId = new Map(empleados.map(e => [String(e.id ?? ''), String(e.full_name ?? '').trim()]))
+export async function leerNombres(sb: Cliente): Promise<Record<string, string>> {
+  const { data, error } = await tabla(sb, 'employees').select('pos_login, full_name').not('pos_login', 'is', null)
+  exigir('nombres', error)
   const out: Record<string, string> = {}
-  for (const f of logins) {
-    if (String(f.location_id ?? '') !== local) continue   // solo ESTE local (el mismo login puede ser otra persona en otro)
-    const login = String(f.login ?? '').trim(), nombre = porId.get(String(f.employee_id ?? '')) ?? ''
+  for (const e of (data ?? []) as Array<{ pos_login: string | null; full_name: string | null }>) {
+    const login = (e.pos_login ?? '').trim(), nombre = (e.full_name ?? '').trim()
     if (login && nombre) out[login] = nombre
   }
   return out
@@ -120,7 +111,7 @@ export async function diasDelPos(sb: Cliente, rango: RangoDias, local = LOCAL): 
   const tickets = await leerTickets(sb, rango, local)
   if (tickets.length === 0) return { dias: {}, pm: {} }
   const lineas = await leerLineas(sb, tickets.map(t => String(t.id)))
-  const nombres = await leerNombres(sb, local)
+  const nombres = await leerNombres(sb)
   return V.armarDiasMap(tickets, lineas, rango, {
     uploadedAt: rango.hasta, nombres, avisar: (m: string) => console.warn(m.replace(/\d{4,}/g, '#')),
   }) as DiasDelPos

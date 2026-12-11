@@ -56,8 +56,7 @@ export interface LogicaResumen {
 export interface DepsResumen {
   logica: LogicaResumen
   leerVentana: (dia: string, local: string) => Promise<{ tickets: Fila[]; lineas: Fila[] }>
-  /** Mig 252: los nombres son del local del cierre (el login es único por local). */
-  leerNombres: (logins: string[], local: string) => Promise<Record<string, string>>
+  leerNombres: (logins: string[]) => Promise<Record<string, string>>
   ahora: Date
 }
 
@@ -108,7 +107,7 @@ export async function resumenParaCierre(
     } catch { anterior = null }   // sin comparación, pero con el día
     const logins = [...new Set([actual.masVendio?.login, actual.mejorPromPax?.login].filter((x): x is string => !!x))]
     let nombres: Record<string, string> = {}
-    try { nombres = await d.leerNombres(logins, local) } catch { nombres = {} }
+    try { nombres = await d.leerNombres(logins) } catch { nombres = {} }
     for (const s of [actual.masVendio, actual.mejorPromPax]) if (s) s.nombre = nombres[s.login] ?? null
     return { resumen: { actual, anterior, minMesas: d.logica.MIN_MESAS, minPersonas: d.logica.MIN_PERSONAS }, motivo: null }
   } catch {

@@ -1,11 +1,11 @@
 # Pase a PROD de la mig 252 (Empleados: varios logins del PoS por empleado, únicos por local) — SIN FIRMA
 
 ⛔ **DECISIÓN DEL DUEÑO:** esquema, permisos y lecturas de ventas (dos tablas, una vista, un disparador en `employees`,
-se borra un índice único de la 062, tres funciones nuevas, nueve reemplazadas, dos borradas) **y dos Edge**
-(`cierre-email`, `monthly-report`). No se mergea ni se aplica sin su firma por chat sobre el SHA de cabeza del PR.
+se borra un índice único de la 062, tres funciones nuevas, nueve reemplazadas, dos borradas). **Sin Edge** (ronda 3:
+las Edge por local van en un PR aparte, ver §1). No se mergea ni se aplica sin su firma por chat sobre el SHA de cabeza del PR.
 
-Formato de `PASE-245`. Vía: **merge → Branching** (regla 1: nada a mano en prod; las Edge entran por el mismo merge,
-regla 2; sin secretos, sin cron). Rama `claude/empleados-logins-multiples` (ronda 2 sobre `main` con la 247).
+Formato de `PASE-245`. Vía: **merge → Branching** (regla 1: nada a mano en prod; nada bajo `supabase/functions/`; sin
+secretos, sin cron). Rama `claude/empleados-logins-multiples` (ronda 2 sobre `main` con la 247).
 Responsables: ejecución = sesión coordinadora del día · control = el dueño (firma por chat sobre el SHA, Gate verde;
 verificador independiente de esquema, permisos y ventas). **Validación física: sí** (Admin → Empleados; paso 9).
 Número: 252, bloque `operacion3` (250–299) **ratificado por el dueño el 11-dic** (250 puente, 251 ubicar, 252 logins).
@@ -43,10 +43,19 @@ Orden: si la 252 entra antes que la 248–251, por R16 esas se renumeran (no est
   `club_excepcion_actor`, `club_excepcion_segregacion` (la segregación sigue con el **principal**, ahora del local de la
   excepción). Borradas (globales, sin llamadas): `pos_mis_logins()`, `pos_nombres_por_login()`.
 
-**Pasa (app y Edge):** `getSaloneroNombres(local)` (Ventas, Equipo, ICP, En vivo, Lentes, días del PoS); el vínculo
+**Pasa (app):** `getSaloneroNombres(local)` (Ventas, Equipo, ICP, En vivo, Lentes, días del PoS); el vínculo
 empleado → ventas usa siempre el nombre propio del empleado; Admin → Empleados: «Logins del PoS (Santa Teresa): 946, 945
 (+ agregar)», aviso «Login del PoS 041 de Santa Teresa sin empleado: asignar» por local (el manager, solo sus locales),
-«Local» al cargar un login. Edge `cierre-email` y `monthly-report`: nombres del local del cierre / del reporte.
+«Local» al cargar un login.
+
+**Siguiente PR, con firma propia, después de la 252:** Edge `cierre-email` y `monthly-report` con nombres del local
+(rama `claude/edge-nombres-por-local`, sin PR todavía; `monthly-report` cae al mapa de antes si la vista no está). No
+hacen falta hasta que Nosara entre: las Edge de hoy leen `employees.pos_login`, que sigue existiendo, y dan lo mismo
+para Santa Teresa (verificador, 13/13).
+
+**Aviso (verificador, ronda 2):** 15 empleados de prod no tienen local en la ficha (`location_id`). La carga los resuelve
+(por perfil o por facturas), pero a los que no tienen perfil con un solo local no se les puede cambiar el login hasta
+elegirles el local en «Editar» (la pantalla lo pide).
 
 **No pasa:** propinas, pagos, cierres, sagrados; I5: no escribe `cash_movements`. `mis_locales` (091),
 `club_employees_pos_login_guardia` (150), `employees_borrado_guardia` (092) y `pos_persona_clave(text,date)` (194) no se
@@ -66,7 +75,7 @@ Rendimiento» las cuentas de los dos. Con un login por empleado (hoy), ninguna c
   sin tocar: `pos_persona_clave(text,date)` 57d08a6d · `club_employees_pos_login_guardia` 2c5179be ·
   `employees_borrado_guardia` a67524d8 · `puede_ver_local_estricto` 0fe18cdc · `mis_locales_estricto` 991346f6
   (completos en la guarda del `.sql`).
-- Edge: anotar antes y después versión, `verify_jwt` y `ezbr_sha256` de `cierre-email` y `monthly-report`.
+- Edge: ninguna en este pase (Branching reempaqueta igual: comparar contenido, lección (a) de ESTADO).
 - Sagrados: sin cambios.
 
 ## 3. Lecturas previas en prod (solo lectura, 11-dic)
@@ -103,8 +112,8 @@ Rendimiento» las cuentas de los dos. Con un login por empleado (hoy), ninguna c
   `pos_rend_productos` 2,0 s (antes 2,3 s), `pos_rend_base` 0,9 s.
 - **Vuelta atrás** probada en staging dentro de una transacción descartada: «252-ROLLBACK-OK» (los 12 md5 y el índice
   de la 062 de vuelta).
-- **App y Edge** (Gate): `posNdf.logins252.test.ts`, `EmployeeList.posLogin.test.tsx`, `vinculoEmpleado.test.ts`,
-  `ventasEnVivoDatos.cache.test.ts`, `monthly-report/ventasPos.test.ts`, `cierre-email/resumen.test.ts`.
+- **App** (Gate): `posNdf.logins252.test.ts`, `EmployeeList.posLogin.test.tsx`, `vinculoEmpleado.test.ts`,
+  `ventasEnVivoDatos.cache.test.ts`.
 
 ## 5. Humo antes y después (prod, solo lectura)
 
@@ -140,7 +149,7 @@ todas principales.
 borra lo nuevo y lo comprueba por md5. Se para si hay adicionales vigentes (salvo `satori.rollback_252 = 'forzar'`,
 exportando antes la bitácora al PASE) o si el mismo login ya está en dos empleados de locales distintos (no se fuerza).
 Regla 10: con la 252 en el ledger, su `.sql` se queda en `main` y la vuelta atrás va como migración nueva; en el mismo
-momento se revierte la app y las dos Edge (hash anterior).
+momento se revierte la app.
 
 ## 8. Carga de datos (DESPUÉS del merge, con firma; no va en la migración)
 
@@ -188,8 +197,8 @@ Después (solo lectura): el login viejo ya no sale en el aviso y `pos_persona_cl
 |---|---|---|---|
 | Bloque 250–299 | dueño | 11-dic | ratificado |
 | Firma sobre el SHA | dueño | | |
-| Humo antes (base y Edge) | coordinador | | |
+| Humo antes | coordinador | | |
 | Merge → Branching | coordinador | | |
-| Humo después (base y Edge) | coordinador | | |
+| Humo después | coordinador | | |
 | Carga 252 (A o B) | dueño / coordinador | | |
 | Validación física | dueño | | |

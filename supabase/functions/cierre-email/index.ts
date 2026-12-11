@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
         return resumenParaCierre(c, {
           logica: logica as unknown as LogicaResumen,
           leerVentana: (dia, local) => leerVentanaJornada(admin, dia, local),
-          leerNombres: (logins, local) => leerNombres(admin, logins, local),
+          leerNombres: (logins) => leerNombres(admin, logins),
           ahora: new Date(),
         })
       },

@@ -25,6 +25,14 @@ export interface LoginSinEmpleado { local: string; login: string; facturas: numb
 /** Un login vigente con su local (lo que trae `pos_login_empleado`). */
 export interface LoginDeLocal { location_id: string; login: string }
 
+/** El local de un empleado para la pantalla: su columna, o el de su login principal (la base decide con su perfil). */
+export function localDeEmpleado(
+  e: { id: string; location_id?: string | null },
+  logins: ReadonlyArray<LoginDeLocal & { employee_id: string; principal: boolean }>,
+): string | null {
+  return e.location_id ?? logins.find(l => l.employee_id === e.id && l.principal)?.location_id ?? null
+}
+
 /**
  * Los logins con facturas en `local` que ningún empleado tiene vigente EN ESE LOCAL (principal o adicional).
  * Más facturas primero.

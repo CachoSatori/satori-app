@@ -12,7 +12,7 @@ import {
 
 import { ROLE_LABELS } from '../../shared/constants'
 import { useAuth } from '../../shared/hooks/useAuth'
-import { leerLoginsSinEmpleado, POS_LOGIN_RE, DIAS_LOGINS, type LoginSinEmpleado } from './loginsPosSinEmpleado'
+import { leerLoginsSinEmpleado, localDeEmpleado, POS_LOGIN_RE, DIAS_LOGINS, type LoginSinEmpleado } from './loginsPosSinEmpleado'
 import { LOCALES } from '../ventas/ventasEnVivoTypes'
 import { JefeAreaCasillas } from '../inventario/conteo/JefeAreaCasillas'
 
@@ -24,11 +24,6 @@ const ROLES: UserRole[] = ['salonero', 'barman', 'barback', 'runner', 'cocina', 
 /** Mig 252: el login del PoS es único POR LOCAL. Para cargarle uno a alguien sin local, primero se elige el local. */
 const MSG_SIN_LOCAL = 'Elegí el local del empleado: el login del PoS es de un local.'
 const nombreLocal = (id: string | null | undefined) => LOCALES.find(l => l.id === id)?.label ?? id ?? ''
-
-/** El local de un empleado para la pantalla: su columna, o el de su login principal (la base decide con su perfil). */
-export function localDeEmpleado(e: Employee, logins: readonly LoginPos[]): string | null {
-  return e.location_id ?? logins.find(l => l.employee_id === e.id && l.principal)?.location_id ?? null
-}
 
 interface Props {
   employees: Employee[]
@@ -72,7 +67,7 @@ export default function EmployeeList({ employees, onRefresh }: Props) {
   const [editPosLogin, setEditPosLogin] = useState('')
   const [editLocal, setEditLocal] = useState('')
   // D2: logins del PoS de los últimos 14 días sin empleado (null = cargando; 'fallo' = no se pudo revisar).
-  const [sinEmpleado, setSinEmpleado] = useState<LoginSinEmpleado[] | 'fallo' | null>(null)
+  const [sinEmpleadoLeido, setSinEmpleado] = useState<LoginSinEmpleado[] | 'fallo' | null>(null)
   const clavesLogin = employees.map(e => e.pos_login ?? '').join('|')
   useEffect(() => {
     if (!puedeLogins) return
@@ -89,8 +84,7 @@ export default function EmployeeList({ employees, onRefresh }: Props) {
   const adicionales = logins.filter(l => !l.principal)
   const clavesLogins = logins.map(l => `${l.location_id}|${l.login}`).sort().join(',')
   useEffect(() => {
-    if (!puedeLogins || loginsLeidos === null) return
-    if (loginsLeidos === 'fallo') { setSinEmpleado('fallo'); return }
+    if (!puedeLogins || loginsLeidos === null || loginsLeidos === 'fallo') return
     let vivo = true
     leerLoginsSinEmpleado(loginsLeidos)
       .then(l => { if (vivo) setSinEmpleado(l) })
@@ -98,6 +92,8 @@ export default function EmployeeList({ employees, onRefresh }: Props) {
     return () => { vivo = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- se relee solo si cambian los logins cargados
   }, [puedeLogins, loginsLeidos === null, loginsLeidos === 'fallo', clavesLogins])
+  // sin los logins no se puede saber quién está «sin empleado»: se dice que no se pudo revisar
+  const sinEmpleado = loginsLeidos === 'fallo' ? 'fallo' : sinEmpleadoLeido
   // el owner, en todos los locales; el manager, solo en los suyos (D1)
   const esMiLocal = (local: string | null) => esOwner || (local != null && misLocales.includes(local))
   const puedeEditarLogins = (e: Employee) => esOwner || (e.profile_id !== profile?.id && esMiLocal(localDeEmpleado(e, logins)))

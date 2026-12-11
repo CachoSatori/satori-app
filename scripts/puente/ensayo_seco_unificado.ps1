@@ -250,7 +250,7 @@ Espera-Frena 'A5' 'el agente nuevo no arranca' 'correr A7' | Out-Null
 $global:KIT.no_arranca = $false; [void](Espera-Ok 'A7' 'A7 ok')
 # B1: sin A5, mes con fe_sin_clave, mes con error (y retomar), corte de las 15:45 (y retomar otro día)
 Nuevo-Kit; Hasta @('A0', 'A1', 'A2', 'A3', 'A4')
-Espera-Frena 'B1' 'el agente en vivo no es el nuevo' 'no es el nuevo' | Out-Null
+Espera-Frena 'B1' 'sin A5 (no hay carpeta de vuelta ni agente nuevo)' 'no es el nuevo|uni-vuelta' | Out-Null
 Nuevo-Kit; Hasta @('A0', 'A1', 'A2', 'A3', 'A4', 'A5'); $global:KIT.fe_mes = '2025-01'
 Espera-Frena 'B1' 'mes con fe_sin_clave > 0' 'PARADA en 2025-01: fe_sin_clave = 4' | Out-Null
 Nuevo-Kit; Hasta @('A0', 'A1', 'A2', 'A3', 'A4', 'A5'); $global:KIT.falla_mes = '2024-12'

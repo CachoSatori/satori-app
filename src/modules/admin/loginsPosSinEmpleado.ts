@@ -19,12 +19,16 @@ export const DIAS_LOGINS = 14
 
 export interface LoginSinEmpleado { login: string; facturas: number; ultimoDia: string }
 
-/** Los logins con facturas que ningún empleado (activo o no) tiene como `pos_login`. Más facturas primero. */
+/**
+ * Los logins con facturas que ningún empleado (activo o no) tiene como `pos_login` ni como login adicional (`otros`,
+ * mig 252: «945 y 946 son la misma persona»). Más facturas primero.
+ */
 export function loginsSinEmpleado(
   filas: Array<Pick<FilaPromPaxRpc, 'salonero_login' | 'tickets' | 'dia'>>,
   employees: Array<{ pos_login?: string | null }>,
+  otros: readonly string[] = [],
 ): LoginSinEmpleado[] {
-  const asignados = new Set(employees.map(e => (e.pos_login ?? '').trim()).filter(Boolean))
+  const asignados = new Set([...employees.map(e => (e.pos_login ?? '').trim()), ...otros.map(l => l.trim())].filter(Boolean))
   const por = new Map<string, LoginSinEmpleado>()
   for (const f of filas) {
     const login = (f.salonero_login ?? '').trim()
@@ -50,11 +54,12 @@ export function rangoLogins(hoy: string = todayCR()): { desde: string; hasta: st
  */
 export async function leerLoginsSinEmpleado(
   employees: Array<{ pos_login?: string | null }>,
+  otros: readonly string[] = [],
   hoy: string = todayCR(),
 ): Promise<LoginSinEmpleado[]> {
   const { desde, hasta } = rangoLogins(hoy)
   const r = await Promise.allSettled(LOCALES.map(l => getPromPaxAgregado(l.id, desde, hasta)))
   const ok = r.filter((x): x is PromiseFulfilledResult<FilaPromPaxRpc[]> => x.status === 'fulfilled')
   if (ok.length === 0) throw (r[0] as PromiseRejectedResult).reason
-  return loginsSinEmpleado(ok.flatMap(x => x.value), employees)
+  return loginsSinEmpleado(ok.flatMap(x => x.value), employees, otros)
 }

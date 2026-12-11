@@ -43,6 +43,43 @@ export async function toggleEmployeeActive(id: string, is_active: boolean): Prom
   await updateEmployee(id, { is_active })
 }
 
+// ── Logins del PoS por empleado (mig 252) ───────────────────
+// Un empleado puede tener varios logins del PoS (perdió su usuario y le dieron otro). El principal sigue siendo
+// `employees.pos_login` (lo cambia solo el owner); los adicionales los agregan y quitan owner o manager por las RPC
+// `employee_pos_login_agregar` / `_quitar`, con bitácora. La lectura es la vista `pos_login_empleado` (vigentes).
+
+export interface LoginPos {
+  login: string
+  employee_id: string
+  /** true = es `employees.pos_login` (el principal). */
+  principal: boolean
+}
+
+/** Los logins vigentes. Si la vista todavía no existe (antes de la 252) o falla, devuelve [] (sin adicionales). */
+export async function getLoginsPos(): Promise<LoginPos[]> {
+  const { data, error } = await (supabase as unknown as {
+    from: (t: string) => { select: (c: string) => Promise<{ data: unknown; error: { message: string } | null }> }
+  }).from('pos_login_empleado').select('login, employee_id, principal')
+  if (error) return []
+  return (data ?? []) as LoginPos[]
+}
+
+type RpcSinTipo = { rpc: (f: string, a: Record<string, unknown>) => Promise<{ error: { message: string } | null }> }
+
+/** Agrega un login a un empleado (owner o manager). Sin principal, entra como principal (solo owner). */
+export async function agregarLoginPos(employeeId: string, login: string, motivo?: string): Promise<void> {
+  const { error } = await (supabase as unknown as RpcSinTipo).rpc('employee_pos_login_agregar',
+    { p_employee_id: employeeId, p_login: login.trim(), p_motivo: motivo ?? null })
+  if (error) throw new Error(error.message)
+}
+
+/** Quita (cierra) un login adicional de un empleado (owner o manager). El principal se cambia en Editar. */
+export async function quitarLoginPos(employeeId: string, login: string, motivo?: string): Promise<void> {
+  const { error } = await (supabase as unknown as RpcSinTipo).rpc('employee_pos_login_quitar',
+    { p_employee_id: employeeId, p_login: login.trim(), p_motivo: motivo ?? null })
+  if (error) throw new Error(error.message)
+}
+
 // ── Puntos por rol ──────────────────────────────────────────
 
 export async function updateRoleTipPoints(role: UserRole, points: number): Promise<void> {

@@ -10,6 +10,7 @@ const rol = vi.hoisted(() => ({ v: 'owner' }))
 const api = vi.hoisted(() => ({
   updateEmployee: vi.fn(), createEmployee: vi.fn(), toggleEmployeeActive: vi.fn(), linkProfileToEmployee: vi.fn(),
   getAllProfiles: vi.fn(async () => []),
+  getLoginsPos: vi.fn(async (): Promise<Array<{ login: string; employee_id: string; principal: boolean }>> => []), agregarLoginPos: vi.fn(), quitarLoginPos: vi.fn(),
 }))
 const pos = vi.hoisted(() => ({ getPromPaxAgregado: vi.fn() }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: rol.v, full_name: 'Prueba' } }) }))
@@ -102,13 +103,25 @@ describe('EmployeeList · Login del PoS', () => {
     expect(await screen.findByText(msg)).toBeTruthy()
   })
 
-  it('no owner: ni el campo, ni el aviso, ni la lectura del PoS', async () => {
-    rol.v = 'manager'
+  it('cajero (ni owner ni manager): ni el campo, ni el aviso, ni la lectura del PoS ni de los logins', async () => {
+    rol.v = 'cajero'
     render(<EmployeeList employees={EMPS} onRefresh={async () => {}} />)
     fireEvent.click(screen.getAllByText('Editar')[0])
     expect(screen.queryByLabelText('Login del PoS')).toBeNull()
     expect(screen.queryByText(/sin empleado: asignar/)).toBeNull()
+    expect(screen.queryByText(/Logins del PoS/)).toBeNull()
     expect(pos.getPromPaxAgregado).not.toHaveBeenCalled()
+    expect(api.getLoginsPos).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Guardar'))
+    await waitFor(() => expect(api.updateEmployee).toHaveBeenCalled())
+    expect(api.updateEmployee.mock.calls[0][1]).not.toHaveProperty('pos_login')
+  })
+
+  it('manager: el login PRINCIPAL sigue siendo solo del owner (sin el campo en Editar)', async () => {
+    rol.v = 'manager'
+    render(<EmployeeList employees={EMPS} onRefresh={async () => {}} />)
+    fireEvent.click(screen.getAllByText('Editar')[0])
+    expect(screen.queryByLabelText('Login del PoS')).toBeNull()
     fireEvent.click(screen.getByText('Guardar'))
     await waitFor(() => expect(api.updateEmployee).toHaveBeenCalled())
     expect(api.updateEmployee.mock.calls[0][1]).not.toHaveProperty('pos_login')
@@ -120,3 +133,77 @@ describe('EmployeeList · Login del PoS', () => {
     expect(await screen.findByText(/No se pudieron revisar los logins del PoS/)).toBeTruthy()
   })
 })
+
+// ── Mig 252 · varios logins del PoS por empleado ─────────────────────────────────────────────────────────────────
+describe('EmployeeList · varios logins del PoS (252)', () => {
+  beforeEach(() => {
+    cleanup()
+    rol.v = 'owner'
+    for (const f of Object.values(api)) f.mockClear()
+    api.getLoginsPos.mockReset().mockResolvedValue([])
+    api.agregarLoginPos.mockReset().mockResolvedValue(undefined)
+    api.quitarLoginPos.mockReset().mockResolvedValue(undefined)
+    api.updateEmployee.mockReset().mockResolvedValue(undefined)
+    pos.getPromPaxAgregado.mockReset().mockImplementation(async (local: string) => local === 'santa-teresa' ? [fila('041', 6), fila('034', 3)] : [])
+  })
+
+  it('owner: «asignar» a un empleado que YA tiene login le agrega el login como otro suyo (no toca el principal)', async () => {
+    render(<EmployeeList employees={EMPS} onRefresh={async () => {}} />)
+    await screen.findByText('Login del PoS 041 sin empleado: asignar')
+    fireEvent.click(screen.getByText('Asignar'))
+    fireEvent.change(screen.getByLabelText('Asignar 041 a un empleado'), { target: { value: 'e1' } })
+    await waitFor(() => expect(api.agregarLoginPos).toHaveBeenCalledWith('e1', '041'))
+    expect(api.updateEmployee).not.toHaveBeenCalled()
+    await waitFor(() => expect(api.getLoginsPos).toHaveBeenCalledTimes(2))   // relee los logins
+  })
+
+  it('un login que ya es ADICIONAL de alguien no sale en el aviso', async () => {
+    api.getLoginsPos.mockResolvedValue([{ login: '034', employee_id: 'e1', principal: true }, { login: '041', employee_id: 'e1', principal: false }])
+    pos.getPromPaxAgregado.mockImplementation(async (local: string) => local === 'santa-teresa' ? [fila('041', 6), fila('050', 2)] : [])
+    render(<EmployeeList employees={EMPS} onRefresh={async () => {}} />)
+    expect(await screen.findByText('Login del PoS 050 sin empleado: asignar')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText('Login del PoS 041 sin empleado: asignar')).toBeNull())
+  })
+
+  it('ficha: «Logins del PoS: 034, 041»; quitar el adicional llama a la base; el principal no se quita acá', async () => {
+    api.getLoginsPos.mockResolvedValue([{ login: '034', employee_id: 'e1', principal: true }, { login: '041', employee_id: 'e1', principal: false }])
+    render(<EmployeeList employees={EMPS} onRefresh={async () => {}} />)
+    expect(await screen.findByText(/, 041/)).toBeTruthy()
+    expect(screen.getByText(/Logins del PoS: 034/)).toBeTruthy()
+    expect(screen.queryByLabelText('Quitar login 034')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Quitar login 041'))
+    await waitFor(() => expect(api.quitarLoginPos).toHaveBeenCalledWith('e1', '041'))
+  })
+
+  it('ficha: «+ agregar» valida 3 dígitos antes de llamar y después agrega; el error de la base se muestra tal cual', async () => {
+    render(<EmployeeList employees={EMPS} onRefresh={async () => {}} />)
+    fireEvent.click(await screen.findByText('(+ agregar)'))
+    fireEvent.change(screen.getByLabelText('Otro login del PoS'), { target: { value: '45' } })
+    fireEvent.click(screen.getByText('Agregar'))
+    expect(await screen.findByText('El login del PoS son 3 dígitos (ej. 041).')).toBeTruthy()
+    expect(api.agregarLoginPos).not.toHaveBeenCalled()
+    const msg = 'El login 945 ya es de otro empleado: quitáselo primero'
+    api.agregarLoginPos.mockRejectedValueOnce(new Error(msg))
+    fireEvent.change(screen.getByLabelText('Otro login del PoS'), { target: { value: '945' } })
+    fireEvent.click(screen.getByText('Agregar'))
+    expect(await screen.findByText(msg)).toBeTruthy()
+    expect(api.agregarLoginPos).toHaveBeenCalledWith('e1', '945')
+  })
+
+  it('manager: ve el aviso; solo ofrece empleados que ya tienen login y no a sí mismo; sin «+ Empleado nuevo»', async () => {
+    rol.v = 'manager'
+    const conMio = [...EMPS, { ...emp('e4', 'YO MANAGER', '077'), profile_id: 'u1' } as Employee]
+    render(<EmployeeList employees={conMio} onRefresh={async () => {}} />)
+    await screen.findByText('Login del PoS 041 sin empleado: asignar')
+    fireEvent.click(screen.getByText('Asignar'))
+    const sel = screen.getByLabelText('Asignar 041 a un empleado') as HTMLSelectElement
+    const ids = [...sel.options].map(o => o.value).filter(Boolean)
+    expect(ids).toEqual(['e1'])
+    expect(screen.queryByText('+ Empleado nuevo')).toBeNull()
+    // en su propia ficha no puede agregar (la base también lo rechaza)
+    expect(screen.getAllByText('(+ agregar)')).toHaveLength(1)
+    fireEvent.change(sel, { target: { value: 'e1' } })
+    await waitFor(() => expect(api.agregarLoginPos).toHaveBeenCalledWith('e1', '041'))
+  })
+})
+

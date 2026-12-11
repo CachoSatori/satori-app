@@ -391,16 +391,30 @@ export async function getSaloneroNombres(): Promise<Record<string, string>> {
   //   · `pos_nombres_por_login` (mig 191): SOLO el par login → nombre, incluidos los inactivos, para owner, manager
   //     y contador (decisión del dueño 18-nov 11:50). Sin eso el contador veía el login de un salonero que ya no
   //     está. A los demás roles les devuelve 0 filas; si la función todavía no existe (antes de la 191), se ignora.
-  const [tabla, rpc] = await Promise.all([
-    sb.from('employees').select('pos_login, full_name').not('pos_login', 'is', null),
+  //   · (mig 252) `pos_login_empleado`: los logins ADICIONALES de cada empleado (perdió su usuario y le dieron otro)
+  //     salen con el nombre de su empleado, así sus ventas suman en una sola fila. La RLS deja ver los de los
+  //     empleados que el rol ve. Antes de la 252 (o si falla) se ignora: sin adicionales, todo queda como antes.
+  const [tabla, rpc, extra] = await Promise.all([
+    sb.from('employees').select('id, pos_login, full_name').not('pos_login', 'is', null),
     sb.rpc('pos_nombres_por_login'),
+    sb.from('pos_login_empleado').select('login, employee_id, principal'),
   ])
   if (tabla.error) throw new Error(tabla.error.message)
   const out: Record<string, string> = {}
-  for (const e of (tabla.data ?? []) as unknown as { pos_login: string | null; full_name: string | null }[]) {
+  const porId = new Map<string, string>()
+  for (const e of (tabla.data ?? []) as unknown as { id?: string; pos_login: string | null; full_name: string | null }[]) {
     const login = (e.pos_login ?? '').trim()
     const nombre = (e.full_name ?? '').trim()
     if (login && nombre) out[login] = nombre
+    if (e.id && nombre) porId.set(e.id, nombre)
+  }
+  if (!extra.error) {
+    for (const l of (extra.data ?? []) as unknown as { login: string | null; employee_id: string; principal: boolean }[]) {
+      const login = (l.login ?? '').trim()
+      const nombre = porId.get(l.employee_id)
+      // el principal ya está; un adicional nunca pisa un login que ya tiene nombre
+      if (!l.principal && login && nombre && !(login in out)) out[login] = nombre
+    }
   }
   if (!rpc.error) {
     for (const e of (rpc.data ?? []) as unknown as { pos_login: string | null; nombre: string | null }[]) {

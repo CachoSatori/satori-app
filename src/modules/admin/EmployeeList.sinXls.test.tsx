@@ -9,6 +9,7 @@ const rol = vi.hoisted(() => ({ v: 'owner' }))
 const api = vi.hoisted(() => ({
   updateEmployee: vi.fn(), createEmployee: vi.fn(), toggleEmployeeActive: vi.fn(), linkProfileToEmployee: vi.fn(),
   getAllProfiles: vi.fn(async () => []),
+  getLoginsPos: vi.fn(async (): Promise<Array<{ login: string; employee_id: string; principal: boolean }>> => []), agregarLoginPos: vi.fn(), quitarLoginPos: vi.fn(),
 }))
 // Si la pantalla volviera a leer el Excel, encontraría un nombre sin vincular («NOMBRE SUELTO») y armaría la lista.
 const ventas = vi.hoisted(() => ({

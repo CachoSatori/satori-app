@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react'
 import type { Employee, UserRole, Profile } from '../../shared/types/database'
-import { createEmployee, updateEmployee, toggleEmployeeActive, getAllProfiles, linkProfileToEmployee } from '../../shared/api/admin'
+import {
+  createEmployee, updateEmployee, toggleEmployeeActive, getAllProfiles, linkProfileToEmployee,
+  getLoginsPos, agregarLoginPos, quitarLoginPos, type LoginPos,
+} from '../../shared/api/admin'
 // pos_name (columna viva en employees) = nombre exacto del empleado en el PoS (antes, en el Excel de ventas).
 // D8 A (14-nov): el Excel quedó de respaldo (las ventas vienen del PoS y el vínculo es `pos_login`), así que
 // pos_name es un DATO FIJO: se muestra y nunca se manda al guardar (no se puede perder ni cambiar desde acá).
@@ -23,9 +26,14 @@ interface Props {
 }
 
 export default function EmployeeList({ employees, onRefresh }: Props) {
-  // D2: el login del PoS lo ve y lo cambia SOLO el owner (la base lo exige con club_employees_pos_login_guardia).
+  // D2: el login PRINCIPAL del PoS lo cambia SOLO el owner (la base lo exige con club_employees_pos_login_guardia).
+  // Mig 252: los logins ADICIONALES («945 y 946 son la misma persona») los ven y los agregan owner o manager (la base lo
+  // exige en employee_pos_login_agregar / _quitar, con bitácora); un manager no se los cambia a sí mismo.
   const { profile } = useAuth()
   const esOwner = profile?.role === 'owner'
+  const puedeLogins = esOwner || profile?.role === 'manager'
+  const [logins, setLogins] = useState<LoginPos[]>([])
+  const [vLogins, setVLogins] = useState(0)
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [linkingId, setLinkingId] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
@@ -51,14 +59,30 @@ export default function EmployeeList({ employees, onRefresh }: Props) {
   const [sinEmpleado, setSinEmpleado] = useState<LoginSinEmpleado[] | 'fallo' | null>(null)
   const clavesLogin = employees.map(e => e.pos_login ?? '').join('|')
   useEffect(() => {
-    if (!esOwner) return
+    if (!puedeLogins) return
     let vivo = true
-    leerLoginsSinEmpleado(employees)
+    getLoginsPos().then(l => { if (vivo) setLogins(l) }).catch(() => { if (vivo) setLogins([]) })
+    return () => { vivo = false }
+  }, [puedeLogins, clavesLogin, vLogins])
+  const adicionales = logins.filter(l => !l.principal)
+  const clavesAdicionales = adicionales.map(l => l.login).sort().join('|')
+  useEffect(() => {
+    if (!puedeLogins) return
+    let vivo = true
+    leerLoginsSinEmpleado(employees, adicionales.map(l => l.login))
       .then(l => { if (vivo) setSinEmpleado(l) })
       .catch(() => { if (vivo) setSinEmpleado('fallo') })
     return () => { vivo = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- se relee solo si cambian los logins cargados
-  }, [esOwner, clavesLogin])
+  }, [puedeLogins, clavesLogin, clavesAdicionales])
+  const agregarLogin = async (empId: string, login: string) => {
+    await agregarLoginPos(empId, login)
+    setVLogins(v => v + 1)
+  }
+  const quitarLogin = async (empId: string, login: string) => {
+    await quitarLoginPos(empId, login)
+    setVLogins(v => v + 1)
+  }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editId, setEditId] = useState<string | null>(null)
@@ -202,17 +226,20 @@ export default function EmployeeList({ employees, onRefresh }: Props) {
         </form>
       )}
 
-      {esOwner && sinEmpleado === 'fallo' && (
+      {puedeLogins && sinEmpleado === 'fallo' && (
         <p style={{ fontSize: '0.72rem', color: 'var(--c-gris)', margin: '0 0 0.75rem' }}>
           No se pudieron revisar los logins del PoS de los últimos {DIAS_LOGINS} días.
         </p>
       )}
-      {esOwner && Array.isArray(sinEmpleado) && sinEmpleado.length > 0 && (
+      {puedeLogins && Array.isArray(sinEmpleado) && sinEmpleado.length > 0 && (
         <LoginsSinEmpleadoPanel
           logins={sinEmpleado}
           employees={employees}
+          esOwner={esOwner}
+          yo={profile?.id}
           onAsignarEmpleado={asignarAEmpleado}
           onAsignarNuevo={asignarANuevo}
+          onAgregarLogin={agregarLogin}
         />
       )}
 
@@ -293,10 +320,14 @@ export default function EmployeeList({ employees, onRefresh }: Props) {
                         Nombre en Excel: {emp.pos_name}
                       </div>
                     )}
-                    {esOwner && emp.pos_login && (
-                      <div style={{ fontSize: '0.65rem', color: 'var(--c-gris)', marginTop: '1px' }}>
-                        Login del PoS: {emp.pos_login}
-                      </div>
+                    {puedeLogins && emp.pos_login && (
+                      <LoginsPosFicha
+                        principal={emp.pos_login}
+                        adicionales={adicionales.filter(l => l.employee_id === emp.id).map(l => l.login)}
+                        puedeEditar={esOwner || emp.profile_id !== profile?.id}
+                        onAgregar={login => agregarLogin(emp.id, login)}
+                        onQuitar={login => quitarLogin(emp.id, login)}
+                      />
                     )}
                   </td>
                   <td><span className="role-tag">{ROLE_LABELS[emp.role] ?? emp.role}</span></td>
@@ -442,17 +473,37 @@ function BulkImport({ employees, onRefresh }: { employees: Employee[]; onRefresh
   )
 }
 
-// ── D2 · Panel «Login del PoS sin empleado» (solo owner) ──
-// Logins que facturaron en el PoS en los últimos 14 días y no son el pos_login de ningún empleado. «Asignar» abre
-// Editar del empleado elegido, o Agregar, con el login precargado; guardar sigue siendo del owner (la base lo exige).
-function LoginsSinEmpleadoPanel({ logins, employees, onAsignarEmpleado, onAsignarNuevo }: {
+// ── D2 · Panel «Login del PoS sin empleado» (owner y manager) ──
+// Logins que facturaron en el PoS en los últimos 14 días y no son un login (principal o adicional) de ningún empleado.
+// Elegir un empleado SIN login (solo owner) abre Editar con el login precargado: queda como su principal. Elegir uno que
+// YA tiene login (mig 252: perdió su usuario y le dieron otro) le agrega este como login adicional, con bitácora.
+// Un manager solo puede lo segundo, y nunca para sí mismo (la base lo exige).
+function LoginsSinEmpleadoPanel({ logins, employees, esOwner, yo, onAsignarEmpleado, onAsignarNuevo, onAgregarLogin }: {
   logins: LoginSinEmpleado[]
   employees: Employee[]
+  esOwner: boolean
+  yo?: string
   onAsignarEmpleado: (login: string, empId: string) => void
   onAsignarNuevo: (login: string) => void
+  onAgregarLogin: (empId: string, login: string) => Promise<void>
 }) {
   const [abierto, setAbierto] = useState<string | null>(null)
-  const candidatos = employees.filter(e => e.is_active && !e.pos_login)
+  const [error, setError] = useState<string | null>(null)
+  const activos = employees.filter(e => e.is_active)
+  const sinLogin = esOwner ? activos.filter(e => !e.pos_login) : []
+  const conLogin = activos.filter(e => e.pos_login && (esOwner || e.profile_id !== yo))
+  const elegir = async (login: string, empId: string) => {
+    const emp = employees.find(e => e.id === empId)
+    if (!emp) return
+    if (!emp.pos_login) { onAsignarEmpleado(login, empId); return }
+    setError(null)
+    try {
+      await onAgregarLogin(empId, login)
+      setAbierto(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error')
+    }
+  }
   return (
     <div role="alert" style={{ margin: '0 0 1rem', background: 'var(--c-panel)', border: '1px solid var(--c-oro)', borderRadius: 2, padding: '0.75rem 1rem' }}>
       <div style={{ fontSize: '0.72rem', color: 'var(--c-oro-texto)', marginBottom: '0.5rem' }}>
@@ -473,13 +524,20 @@ function LoginsSinEmpleadoPanel({ logins, employees, onAsignarEmpleado, onAsigna
                 <select
                   aria-label={`Asignar ${l.login} a un empleado`}
                   value=""
-                  onChange={e => { if (e.target.value) onAsignarEmpleado(l.login, e.target.value) }}
+                  onChange={e => { if (e.target.value) void elegir(l.login, e.target.value) }}
                   style={{ fontSize: '0.78rem', padding: '4px 8px', border: '1px solid var(--c-linea)', borderRadius: 2, background: 'var(--c-fondo)' }}
                 >
-                  <option value="">— empleado sin login —</option>
-                  {candidatos.map(e => <option key={e.id} value={e.id}>{e.full_name}</option>)}
+                  <option value="">— elegir empleado —</option>
+                  {sinLogin.length > 0 && (
+                    <optgroup label="Sin login (queda como su login principal)">
+                      {sinLogin.map(e => <option key={e.id} value={e.id}>{e.full_name}</option>)}
+                    </optgroup>
+                  )}
+                  <optgroup label="Ya tiene login (se agrega como otro login suyo)">
+                    {conLogin.map(e => <option key={e.id} value={e.id}>{`${e.full_name} (${e.pos_login})`}</option>)}
+                  </optgroup>
                 </select>
-                <button className="btn-secondary" onClick={() => onAsignarNuevo(l.login)}>+ Empleado nuevo</button>
+                {esOwner && <button className="btn-secondary" onClick={() => onAsignarNuevo(l.login)}>+ Empleado nuevo</button>}
               </>
             ) : (
               <button className="btn-secondary" onClick={() => setAbierto(l.login)}>Asignar</button>
@@ -487,6 +545,65 @@ function LoginsSinEmpleadoPanel({ logins, employees, onAsignarEmpleado, onAsigna
           </div>
         ))}
       </div>
+      {error && <p className="field-error" style={{ fontSize: '0.72rem', margin: '0.4rem 0 0' }}>{error}</p>}
+    </div>
+  )
+}
+
+// ── Mig 252 · «Logins del PoS: 946, 945 (+ agregar)» en la ficha (owner y manager) ──
+// El principal no se quita acá (se cambia en Editar, solo el owner). Los adicionales se agregan y se quitan con bitácora.
+function LoginsPosFicha({ principal, adicionales, puedeEditar, onAgregar, onQuitar }: {
+  principal: string
+  adicionales: string[]
+  puedeEditar: boolean
+  onAgregar: (login: string) => Promise<void>
+  onQuitar: (login: string) => Promise<void>
+}) {
+  const [abierto, setAbierto] = useState(false)
+  const [nuevo, setNuevo] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const correr = async (f: () => Promise<void>) => {
+    setOcupado(true); setError(null)
+    try { await f() } catch (err) { setError(err instanceof Error ? err.message : 'Error') } finally { setOcupado(false) }
+  }
+  const guardar = () => {
+    const v = nuevo.trim()
+    if (!POS_LOGIN_RE.test(v)) { setError('El login del PoS son 3 dígitos (ej. 041).'); return }
+    void correr(async () => { await onAgregar(v); setNuevo(''); setAbierto(false) })
+  }
+  const chico = { fontSize: '0.65rem', color: 'var(--c-gris)', marginTop: '1px' } as const
+  return (
+    <div style={chico}>
+      Logins del PoS: {principal}
+      {adicionales.map(l => (
+        <span key={l}>
+          , {l}
+          {puedeEditar && (
+            <button type="button" aria-label={`Quitar login ${l}`} title="Quitar este login (queda en la bitácora)"
+              disabled={ocupado} onClick={() => void correr(() => onQuitar(l))}
+              style={{ border: 'none', background: 'transparent', color: 'var(--c-gris)', cursor: 'pointer', fontSize: '0.65rem', padding: '0 2px' }}>
+              ✕
+            </button>
+          )}
+        </span>
+      ))}
+      {puedeEditar && !abierto && (
+        <button type="button" onClick={() => setAbierto(true)}
+          style={{ border: 'none', background: 'transparent', color: 'var(--c-teal)', cursor: 'pointer', fontSize: '0.65rem', padding: '0 4px' }}>
+          (+ agregar)
+        </button>
+      )}
+      {abierto && (
+        <span style={{ display: 'inline-flex', gap: 4, marginLeft: 4 }}>
+          <input aria-label="Otro login del PoS" inputMode="numeric" maxLength={3} value={nuevo} disabled={ocupado}
+            onChange={e => setNuevo(e.target.value.replace(/\D/g, ''))} placeholder="Ej: 945"
+            style={{ width: 60, fontSize: '0.7rem' }} />
+          <button type="button" className="btn-save-inline" disabled={ocupado} onClick={guardar}>Agregar</button>
+          <button type="button" className="btn-delete-inline" disabled={ocupado} onClick={() => { setAbierto(false); setNuevo(''); setError(null) }}>✕</button>
+        </span>
+      )}
+      {error && <div className="field-error" style={{ fontSize: '0.7rem' }}>{error}</div>}
     </div>
   )
 }

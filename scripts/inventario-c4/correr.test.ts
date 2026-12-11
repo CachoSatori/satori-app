@@ -11,9 +11,11 @@
  *   "areas": { "barra": { "catalogo": { "archivo": "<id>", "ruta": "x.xlsx" },
  *                         "fuentes": [{ "tipo": "gerencia" | "vieja", "archivo": "<id>", "ruta": "y.xlsx" }] }, "cocina": {…} } }
  * catalogo_app: [{ id, nombre, area, activo }] de inv_productos del local (lectura).
+ * <C4_DATOS>/mapeo-manual.json (opcional): lo que firmó el jefe en la planilla de revisión,
+ *   [{ "area": "barra", "id": "<ID de la planilla>", "producto_app": "<uuid>" | null }] (null = «No» / no está en la app).
  */
 import { describe, expect, it } from 'vitest'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as XLSX from 'xlsx'
 import {
@@ -41,7 +43,10 @@ describe.runIf(!!process.env.C4_DATOS)('C4 sobre las planillas reales (fuera del
         ? leerConteosGerencia(libro(f.ruta), cat, f.archivo)
         : leerPlanillaVieja(libro(f.ruta), cat, f.archivo, cfg.anio))))
     }
-    const mapeo = mapearProductos(cats.flatMap(c => c.productos), app)
+    const rutaManual = join(dir, 'mapeo-manual.json')
+    const manual = new Map((existsSync(rutaManual) ? JSON.parse(readFileSync(rutaManual, 'utf8')) as { area: Area; id: string; producto_app: string | null }[] : [])
+      .map(m => [`${m.area}|${m.id}`, m.producto_app] as const))
+    const mapeo = mapearProductos(cats.flatMap(c => c.productos), app, manual)
     const reporte: Record<string, unknown> = {}
     for (const cat of cats) {
       const { plan, resumen } = armarPlan(cfg.local, cat, fuentes.get(cat.area)!, mapeo)
@@ -52,7 +57,7 @@ describe.runIf(!!process.env.C4_DATOS)('C4 sobre las planillas reales (fuera del
       const sm = mapeo.sinMapear.filter(s => s.area === cat.area)
       reporte[cat.area] = {
         ...resumen, sugerencias_251: armarPropuestas(cfg.local, cat, mapeo).propuestas.length, productos_planilla_activos: cat.productos.filter(p => p.activo).length,
-        sin_mapear: sm.length, sin_mapear_por_motivo: sm.reduce<Record<string, number>>((r, s) => ({ ...r, [s.motivo]: (r[s.motivo] ?? 0) + 1 }), {}),
+        mapeados_por_jefe: [...mapeo.manuales].filter(k => k.startsWith(`${cat.area}|`)).length, sin_mapear: sm.length, sin_mapear_por_motivo: sm.reduce<Record<string, number>>((r, s) => ({ ...r, [s.motivo]: (r[s.motivo] ?? 0) + 1 }), {}),
         omitidos: fuentes.get(cat.area)!.omitidos,
       }
     }
@@ -60,7 +65,8 @@ describe.runIf(!!process.env.C4_DATOS)('C4 sobre las planillas reales (fuera del
     // TODOS los pares mapeados, con los dos nombres, para que los jefes los firmen antes de la carga (ronda 2).
     const nombreApp = new Map(app.map(x => [x.id, x.nombre]))
     writeFileSync(join(dir, 'mapeados.json'), JSON.stringify(cats.flatMap(cat => cat.productos.filter(p => mapeo.mapa.has(`${cat.area}|${p.id}`))
-      .map(p => ({ area: cat.area, id: p.id, planilla: p.nombre, producto_app: mapeo.mapa.get(`${cat.area}|${p.id}`), app: nombreApp.get(mapeo.mapa.get(`${cat.area}|${p.id}`)!) }))), null, 1))
+      .map(p => ({ area: cat.area, id: p.id, planilla: p.nombre, producto_app: mapeo.mapa.get(`${cat.area}|${p.id}`), app: nombreApp.get(mapeo.mapa.get(`${cat.area}|${p.id}`)!),
+        origen: mapeo.manuales.has(`${cat.area}|${p.id}`) ? 'jefe' : 'automatico', lugares: p.lugares }))), null, 1))
     writeFileSync(join(dir, 'reporte.json'), JSON.stringify(reporte, null, 1))
     console.log(JSON.stringify(reporte, null, 1))
     expect(cats.length).toBeGreaterThan(0)

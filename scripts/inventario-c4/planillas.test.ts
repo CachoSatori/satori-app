@@ -66,6 +66,38 @@ describe('mapeo: no se adivina', () => {
   })
 })
 
+// Mapeo firmado por el jefe (planilla de revisión, 11-dic): manda sobre el automático pero con las mismas guardas.
+describe('mapeo manual (lo que firmó el jefe)', () => {
+  const man = (pares: [string, string | null][]) => mapearProductos(cat().productos, APP, new Map(pares))
+  it('asigna lo que el exacto no podía y lo marca como del jefe', () => {
+    const m = man([['barra|FIC-003', 'a3'], ['barra|FIC-005', 'a5']])
+    expect(m.mapa.get('barra|FIC-003')).toBe('a3')
+    expect(m.mapa.get('barra|FIC-005')).toBe('a5')
+    expect([...m.manuales].sort()).toEqual(['barra|FIC-003', 'barra|FIC-005'])
+    expect(m.mapa.get('barra|FIC-001')).toBe('a1')
+  })
+  it('null rechaza un par automático', () => {
+    const m = man([['barra|FIC-001', null]])
+    expect(m.mapa.has('barra|FIC-001')).toBe(false)
+    expect(m.sinMapear.find(s => s.id === 'FIC-001')?.motivo).toBe('rechazado_por_jefe')
+  })
+  it.each([
+    ['otra clase de unidad (g → ud)', 'barra|FIC-006', 'a6'],
+    ['área que no lo admite (barra → cocina)', 'barra|FIC-001', 'ac'],
+    ['id que no está entre los activos', 'barra|FIC-003', 'no-existe'],
+  ])('manual inválido: %s', (_t, k, v) => {
+    const m = man([[k, v]])
+    expect(m.mapa.has(k)).toBe(false)
+    expect(m.sinMapear.find(s => `barra|${s.id}` === k)?.motivo).toBe('manual_invalido')
+  })
+  it('manual al mismo producto que otro: compartido, ninguno entra', () => {
+    const m = man([['barra|FIC-005', 'a1']])
+    expect(m.mapa.has('barra|FIC-001')).toBe(false)
+    expect(m.mapa.has('barra|FIC-005')).toBe(false)
+    expect(m.manuales.size).toBe(0)
+  })
+})
+
 // Ronda 2 (verificador independiente, 11-dic): el mapeo de un solo lado asignaba a una variante más específica. Lo dudoso
 // va a «sin mapear», nunca a un producto parecido. Datos ficticios.
 describe('mapeo de los dos lados: lo dudoso no se asigna', () => {

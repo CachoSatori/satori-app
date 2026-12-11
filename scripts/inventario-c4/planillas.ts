@@ -330,3 +330,30 @@ export function armarPlan(local: string, cat: CatalogoPlanilla, fuente: Fuente, 
     },
   }
 }
+
+// ── Sugerencias para «Ubicar productos» (mig 251, `inv_ubicar_propuestas_cargar`) ────────────────────────────────────
+export interface PlanPropuestas {
+  version: 1; local: string; area: Area
+  propuestas: { origen: string; producto_id: string; lugar_origen: string; nombre: string }[]
+}
+/**
+ * Un producto «sin mapear» de la planilla se propone en sus lugares con su parecido más alto (el primero de
+ * `parecidos`, ya ordenado por similitud) para que el jefe lo confirme con un toque. No se propone: lo que no tiene
+ * parecido, un parecido que ya quedó mapeado (ya está ubicado por la 249) ni un producto de la planilla sin lugares.
+ * El lugar va por su origen de la 249 (`archivo|hoja|lugar|nombre`); si ese lugar no se creó, la 251 lo saltea.
+ */
+export function armarPropuestas(local: string, cat: CatalogoPlanilla, mapeo: Mapeo): PlanPropuestas {
+  const mapeados = new Set(mapeo.mapa.values())
+  const propuestas: PlanPropuestas['propuestas'] = []
+  for (const s of mapeo.sinMapear) {
+    if (s.area !== cat.area || !s.parecidos.length || mapeados.has(s.parecidos[0].id)) continue
+    const p = cat.productos.find(x => x.id === s.id && x.fila === s.fila)
+    for (const lugar of p?.lugares ?? []) {
+      propuestas.push({
+        origen: `${cat.archivo}|${cat.hoja}|R${s.fila}|${lugar}|sugerencia`, producto_id: s.parecidos[0].id,
+        lugar_origen: `${cat.archivo}|${cat.hoja}|lugar|${lugar}`, nombre: s.nombre,
+      })
+    }
+  }
+  return { version: 1, local, area: cat.area, propuestas }
+}

@@ -955,6 +955,12 @@
       "bloque": "operacion3",
       "rama": "claude/mig250-hora-por-plato",
       "destino": "Hora por plato (pedido del coordinador, 11-dic): cinco columnas timestamptz nulas y sin default en pos_ndf_ticket_lines (pedido_registra_en, pedido_envia_en, pedido_preparando_en, pedido_prepara_en, pedido_sirve_en = FAC_PedidosDet.FechaRegistra/FechaEnvia/FechaPreparando/FechaPrepara/FechaSirve), ayudante interno _pos_ndf_instante(text) (ISO en UTC o null, nunca error) y pos_ndf_ingestar (082) con el INSERT de líneas ampliado; lo demás letra por letra la 082. Compatible hacia atrás (agente o Edge viejos → null). No escribe cash_movements (I5). Sin reportes. PR en borrador con firma."
+    },
+    "251": {
+      "nombre": "inv_ubicar_productos",
+      "bloque": "operacion3",
+      "rama": "claude/inventario-ubicar-productos-251",
+      "destino": "«Ubicar productos» del conteo (pedido del dueño, 11-dic; número asignado por el coordinador): tablas inv_ubicar_propuestas (planilla de la 249 · sugerencia de un «sin mapear» · marca «no se guarda en esta área», con estado pendiente/confirmada/movida/descartada/anulada) e inv_ubicar_acciones (cada toque con lo que cambió, para deshacer exacto); funciones inv_ubicar_pendientes, inv_ubicar (aca · otro · sacar · fuera) e inv_ubicar_deshacer con el permiso de _inv_puede_configurar (owner, manager del local, jefe de ESA área), la regla del área del producto de la 247 y la de un área por local de la 244; inv_ubicar_propuestas_cargar sin EXECUTE para la API (la corre el dueño de la base). Ronda 2 (11-dic, lo bueno del #520): «Deshacer» reactiva LA MISMA fila de inv_producto_lugar (conserva id y origen_id; no inserta); la gerencia (contador incluido) lee inv_ubicar_pendientes («puede» = false, sin botones) y la nueva inv_ubicar_buscar; «por confirmar» trae ya_en («también está en»). Requiere 247 y 249. Sin costo, proveedor ni stock; no escribe cash_movements (I5). PR en borrador SIN FIRMA."
     }
   },
   "omitidas": {

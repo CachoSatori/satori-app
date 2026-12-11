@@ -191,13 +191,27 @@ perform pg_temp.r('07 el catálogo para contar (aparato y sesión) NO trae banda
                   jsonb_array_elements(l->'productos') p, jsonb_object_keys(p) k where k not in ('id', 'nombre', 'unidad', 'orden'))
   and pg_temp.j('cat_ap')::text !~ '(banda|stock|costo|proveedor)',
   pg_temp.j('cat_ap')::text);
-perform pg_temp.r('08 «la vez pasada» con sesión: solo fuera de banda (50 → 10; 12 → nada); otro local y anon no',
+-- ronda 2: BA (barman sin marca) manda un envío de prueba a la cámara de COCINA con C1 = 0 (fuera: la vez pasada fue 4)
+insert into _k247 (k, id) values ('EBA', gen_random_uuid());
+perform pg_temp.g('rba', pg_temp.como(pg_temp.k('BA'), format('public.inv_conteo_enviar(''p247a'', %s)', pg_temp.envio(pg_temp.k('EBA'), pg_temp.k('LC'), pg_temp.k('EX'), 'prueba', '2026-11-09 08:00-06',
+  jsonb_build_array(pg_temp.lin('C1', 0))))));
+perform pg_temp.r('08 «la vez pasada» con sesión: solo fuera de banda (50 → 10; 12 → nada); otro local y anon no; solo de un área que cuenta o configura (BA no lee cocina, ni por vez_pasada ni por a_confirmar)',
+  pg_temp.err(pg_temp.como(pg_temp.k('BA'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 0)', pg_temp.k('LC'), pg_temp.k('C1')))) = '42501'
+  and pg_temp.err(pg_temp.como(pg_temp.k('JB'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 0)', pg_temp.k('LC'), pg_temp.k('C1')))) = '42501'
+  and pg_temp.err(pg_temp.como(pg_temp.k('CO'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 50)', pg_temp.k('L1'), pg_temp.k('B1')))) = '42501'
+  and pg_temp.como(pg_temp.k('JC'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 0)', pg_temp.k('LC'), pg_temp.k('C1')))->>'cantidad' = '4'
+  and pg_temp.como(pg_temp.k('MA'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 0)', pg_temp.k('LC'), pg_temp.k('C1')))->>'cantidad' = '4'
+  and jsonb_array_length(pg_temp.j('rba')->'a_confirmar') = 1
+  and (pg_temp.j('rba')->'a_confirmar'->0->>'cantidad')::numeric = 0
+  and pg_temp.j('rba')->'a_confirmar'->0->'vez_pasada' = 'null'::jsonb and pg_temp.j('rba')->'a_confirmar'->0->'fecha' = 'null'::jsonb
+  and
   pg_temp.como(pg_temp.k('BA'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 50)', pg_temp.k('L1'), pg_temp.k('B1'))) = '{"fuera": true, "fecha": "2026-11-02", "cantidad": 10}'::jsonb
   and pg_temp.como(pg_temp.k('BA'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 12)', pg_temp.k('L1'), pg_temp.k('B1'))) = '{"fuera": false}'::jsonb
   and pg_temp.err(pg_temp.como(pg_temp.k('MB'), format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 50)', pg_temp.k('L1'), pg_temp.k('B1')))) = '42501'
   and pg_temp.err(pg_temp.como(pg_temp.k('MB'), format('public.inv_conteo_vez_pasada(''p247b'', %L, %L, 50)', pg_temp.k('L1'), pg_temp.k('B1')))) = '42501'
   and pg_temp.err(pg_temp.como(null, format('public.inv_conteo_vez_pasada(''p247a'', %L, %L, 50)', pg_temp.k('L1'), pg_temp.k('B1')))) = '42501'
-  and pg_temp.como(null, format('public.inv_aparato_vez_pasada(%L, %L, %L, 50)', pg_temp.t('cred1'), pg_temp.k('L1'), pg_temp.k('B1')))->>'cantidad' = '10');
+  and pg_temp.como(null, format('public.inv_aparato_vez_pasada(%L, %L, %L, 50)', pg_temp.t('cred1'), pg_temp.k('L1'), pg_temp.k('B1')))->>'cantidad' = '10',
+  pg_temp.j('rba')::text);
 
 -- D2 sin señal: el aparato manda B1 = 50 (fuera) sin confirmar → se guarda y la respuesta lo pide
 perform pg_temp.g('r2', pg_temp.ap(pg_temp.t('cred1'), pg_temp.envio(pg_temp.k('E2'), pg_temp.k('L1'), pg_temp.k('EX'), 'completo', '2026-11-09 08:00-06',
@@ -248,7 +262,8 @@ perform pg_temp.r('13 encargado: quien contó (I16) y un no-gerente no confirman
 perform pg_temp.r('14 anon no ejecuta lo nuevo con sesión; nadie ejecuta los ayudantes internos',
   pg_temp.err(pg_temp.como(null, format('public.inv_conteo_confirmar_fuera(%L, array[]::uuid[])', pg_temp.k('E2c')))) = '42501'
   and pg_temp.err(pg_temp.como(pg_temp.k('OW'), 'public._inv_area_admite(''barra'', ''barra'')')) = '42501'
-  and pg_temp.err(pg_temp.como(pg_temp.k('OW'), format('public._inv_conteo_a_confirmar(%L)', pg_temp.k('E2')))) = '42501');
+  and pg_temp.err(pg_temp.como(pg_temp.k('OW'), format('public._inv_conteo_a_confirmar(%L, true)', pg_temp.k('E2')))) = '42501'
+  and pg_temp.err(pg_temp.como(pg_temp.k('OW'), 'public._inv_ve_vez_pasada(''p247a'', ''barra'')')) = '42501');
 perform pg_temp.r('15 I5 y ajeno: cash_movements e inv_movimientos sin cambios',
   (select count(*)::text from public.cash_movements) = pg_temp.t('cash0')
   and (select md5(coalesce(string_agg(m.id::text || m.estado || m.cantidad::text, ',' order by m.id), '')) from public.inv_movimientos m) = pg_temp.t('mov0'));
@@ -324,7 +339,8 @@ select pg_temp.r('17 rollback: las cinco funciones con el md5 de la 244, sin las
   and to_regprocedure('public.inv_lugar_catalogo(text,text)') is null and to_regprocedure('public._inv_area_admite(text,text)') is null
   and to_regprocedure('public.inv_conteo_vez_pasada(text,uuid,uuid,numeric)') is null
   and to_regprocedure('public.inv_conteo_confirmar_fuera(uuid,uuid[])') is null
-  and to_regprocedure('public._inv_conteo_a_confirmar(uuid)') is null
+  and to_regprocedure('public._inv_conteo_a_confirmar(uuid)') is null and to_regprocedure('public._inv_conteo_a_confirmar(uuid,boolean)') is null
+  and to_regprocedure('public._inv_ve_vez_pasada(text,text)') is null
   and (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'inv_conteo_lineas'
         and column_name in ('fuera_confirmado_por', 'fuera_confirmado_en')) = 2);
 

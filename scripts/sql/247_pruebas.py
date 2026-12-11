@@ -41,12 +41,16 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     'confirma_otro_origen': ([("    if v_previo.dispositivo_id is not distinct from p_dispositivo and v_previo.perfil_id is not distinct from p_perfil then",
                                "    if true then")], {'11'}),
     'confirma_otra_cantidad': ([("\n           and l.cantidad = (x->>'cantidad')::numeric;", ";")], {'11'}),
-    'sin_a_confirmar': ([("'reemplazo_a', v_prev, 'a_confirmar', public._inv_conteo_a_confirmar(v_id));",
+    'sin_a_confirmar': ([("'reemplazo_a', v_prev, 'a_confirmar', public._inv_conteo_a_confirmar(v_id, v_revela));",
                           "'reemplazo_a', v_prev, 'a_confirmar', '[]'::jsonb);")], {'09'}),
     'confirmar_sin_i16': ([("  if e.perfil_id = auth.uid()\n     or exists (select 1 from public.employees x where x.id = e.empleado_id and x.profile_id = auth.uid()) then\n"
                             "    raise exception 'quien contó no confirma",
                             "  if false then\n    raise exception 'quien contó no confirma")], {'13'}),
     'vez_pasada_otro_local': ([("  if not found or lg.location_id <> p_local then", "  if not found then")], {'08'}),
+    # ronda 2 del verificador: la vez pasada solo de un área que la sesión cuenta o configura
+    'vez_pasada_cualquier_area': ([("  if not public._inv_ve_vez_pasada(p_local, lg.area) then", "  if false then")], {'08'}),
+    'a_confirmar_revela_a_todos': ([("  v_revela := p_dispositivo is not null or public._inv_ve_vez_pasada(p_local, v_lugar.area);",
+                                     "  v_revela := true;")], {'08'}),
 }
 
 

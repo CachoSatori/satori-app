@@ -71,7 +71,21 @@ líneas (100 fuera de banda) 112 ms · revisión 2 ms (meta < 2000 ms cada uno).
   fuera sin confirmar ancla → 10; confirma otro origen → 11; confirma otra cantidad → 11; sin `a_confirmar` → 09;
   confirmar sin I16 → 13; vez pasada de otro local → 08). Después: staging sin rastros (0 locales ficticios, sin
   funciones ni columnas de la 247, ledger 246).
-- **Local** (Postgres 16, `local_armar_base.sh` HASTA=246 + la 244): mismo resultado.
+- **Ronda 2 (verificador, 11-dic):** `inv_conteo_vez_pasada` quedaba abierta a cualquier rol que cuenta: un barman sin
+  marca de jefe leía la vez pasada de Cocina tecleando 0. Ahora solo de un área que la sesión configura (owner, manager
+  del local, jefe vigente) o cuenta por su rol (barra ← barman, barback · cocina ← cocina): ayudante
+  `_inv_ve_vez_pasada`. El mismo dato salía también por `a_confirmar` de un envío con sesión a otra área: ahí la fecha y
+  la vez pasada viajan vacías (`_inv_conteo_a_confirmar(envío, revela)`). Staging (ledger 246 tras la vuelta atrás):
+  **17/17 y 12/12 mutaciones muerden** (nuevas: vez pasada de cualquier área → cae 08; `a_confirmar` revela a todos →
+  cae 08). P2 igual: jefe Barra 197 prod 10 ms · Cocina 274 prod 11 ms · contar 5 ms · envío 211 líneas 121 ms ·
+  revisión 3 ms.
+- **Staging aplicado leyendo el archivo (11-dic):** en la 1.ª ronda la 247 se había aplicado transcribiendo el archivo y
+  se perdieron comentarios en tres funciones. Se corrió `scripts/sql/247_rollback.sql` (md5 de la 244 de vuelta en las
+  cinco, fila 247 fuera del ledger), la batería y después la 247 nueva con su fila (`247 · inv_conteo_v2`). Las 248 y
+  249 de staging no dependen de la 247 (ninguna función suya nombra objetos de la 247; la 249 reemplaza
+  `_inv_banda / _inv_anclas / inv_stock`, que la 247 no toca). Verificación: `md5(prosrc)` CRUDO (con espacios y
+  comentarios) de las once funciones de la 247 = el del archivo.
+- **Local** (Postgres 16, `local_armar_base.sh` HASTA=246 + la 244): mismo resultado (1.ª ronda; la 2.ª solo en staging).
 - **Gate:** contrato `src/shared/api/invConteo.contrato244.test.ts` (rpc del cliente contra la 244 + 247; el catálogo
   sin banda; el del jefe sin costo) y pruebas de pantalla (`ConteoFlujo`, `InvLugares`, `colaConteo`, `conteoLogica`).
 
@@ -116,6 +130,8 @@ firma. Probada en staging y local dentro de la batería (caso 17).
 - Pantallas en staging con navegador (`satori-verificar`): solo render en happy-dom. La validación física va con #511.
 - Pantalla de la gerencia para «a confirmar» / `inv_conteo_confirmar_fuera`: no existe todavía (revisión y aprobación
   son C3); hoy solo por la función.
+- Con sesión, cajero, salonero, runner y contador cuentan pero no ven «la vez pasada» (decisión propia de la ronda 2:
+  el rol define el área; pantalla: sin respuesta sigue y lo revisa el envío, sin número).
 - «La vez pasada» sigue revelándose cuando el valor cae fuera de la banda (D-RI-2): quien teclea a propósito un número
   extremo (0 o 9999) la ve. Es la regla vigente; cambiarla es decisión del dueño.
 

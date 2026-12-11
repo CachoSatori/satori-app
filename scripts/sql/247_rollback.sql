@@ -1,5 +1,5 @@
 -- 247_rollback · Conteo v2: vuelve las cinco funciones reemplazadas al cuerpo de la 244 (copiado tal cual) y saca las
--- cinco nuevas. Las columnas fuera_confirmado_por / fuera_confirmado_en se borran SOLO si están vacías: si la gerencia ya
+-- seis nuevas (y la `_inv_conteo_a_confirmar(uuid)` de la 1.ª ronda, si quedó). Las columnas fuera_confirmado_por / fuera_confirmado_en se borran SOLO si están vacías: si la gerencia ya
 -- confirmó algo, se quedan (es el rastro de una decisión de una persona) y se avisa. No toca filas.
 -- Ojo: un envío guardado con líneas «a confirmar» se puede aprobar otra vez con la 244 (que no lo frenaba).
 -- En el mismo momento va el PR que saca el .sql de main (si no, Branching la reaplica).
@@ -252,7 +252,9 @@ begin
      where e.location_id = p_local and e.area = p_area and e.fecha_conteo = p_fecha), '[]'::jsonb);
 end $$;
 
-drop function if exists public._inv_conteo_a_confirmar(uuid);
+drop function if exists public._inv_conteo_a_confirmar(uuid,boolean);
+drop function if exists public._inv_conteo_a_confirmar(uuid);   -- la de la 1.ª ronda (staging la tuvo)
+drop function if exists public._inv_ve_vez_pasada(text,text);
 drop function if exists public._inv_area_admite(text,text);
 
 do $rb247b$
@@ -266,7 +268,9 @@ begin
     end if;
   end if;
   if to_regprocedure('public.inv_lugar_catalogo(text,text)') is not null or to_regprocedure('public._inv_area_admite(text,text)') is not null
-     or to_regprocedure('public.inv_conteo_vez_pasada(text,uuid,uuid,numeric)') is not null then
+     or to_regprocedure('public.inv_conteo_vez_pasada(text,uuid,uuid,numeric)') is not null
+     or to_regprocedure('public._inv_ve_vez_pasada(text,text)') is not null
+     or to_regprocedure('public._inv_conteo_a_confirmar(uuid,boolean)') is not null then
     raise exception '247 rollback: quedó alguna función de la 247';
   end if;
 end $rb247b$;

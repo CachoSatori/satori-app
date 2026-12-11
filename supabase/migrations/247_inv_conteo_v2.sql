@@ -15,9 +15,11 @@
 --   3. El aparato ya no recibe la banda (preexistente de la 244: con ÷3 y ×3 se deducía «la vez pasada").
 --      `_inv_conteo_catalogo` deja de mandar banda_min / banda_max. «Muy distinto» lo decide el servidor:
 --        · con señal: el aparato consulta `inv_aparato_vez_pasada` (sin cambios) al confirmar cada valor; con sesión,
---          la nueva `inv_conteo_vez_pasada` (mismo contrato, permiso de contar del local);
+--          la nueva `inv_conteo_vez_pasada` (mismo contrato; solo de un área que la sesión puede contar o configurar:
+--          `_inv_ve_vez_pasada`, ronda 2 del verificador);
 --        · sin señal: el envío se guarda igual (nada se pierde) y la respuesta trae `a_confirmar` (las líneas fuera de
---          banda sin confirmar, con la vez pasada de cada una). El aparato pide la confirmación y reenvía con el MISMO
+--          banda sin confirmar, con la vez pasada de cada una; con sesión, la vez pasada solo si `_inv_ve_vez_pasada`
+--          lo deja: si no, viaja vacía). El aparato pide la confirmación y reenvía con el MISMO
 --          id: el reintento del mismo origen (mismo aparato o misma sesión) marca confirmadas esas líneas si la
 --          cantidad es la misma. Una corrección es un conteo nuevo (id nuevo; «vale el último»).
 --        · Un fuera de banda sin confirmar NO ancla: `inv_conteo_aprobar` no aprueba un envío con líneas a confirmar.
@@ -56,7 +58,8 @@ begin
   if to_regprocedure('public.inv_lugar_catalogo(text,text)') is not null
      or to_regprocedure('public.inv_conteo_vez_pasada(text,uuid,uuid,numeric)') is not null
      or to_regprocedure('public.inv_conteo_confirmar_fuera(uuid,uuid[])') is not null
-     or to_regprocedure('public._inv_area_admite(text,text)') is not null then
+     or to_regprocedure('public._inv_area_admite(text,text)') is not null
+     or to_regprocedure('public._inv_ve_vez_pasada(text,text)') is not null then
     raise exception '247: las funciones de la 247 ya existen: se para sin tocar nada';
   end if;
   if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'inv_conteo_lineas'
@@ -77,19 +80,33 @@ returns boolean language sql immutable set search_path = public, pg_temp as $$
                   or (p_area_lugar = 'cocina' and p_area_producto in ('cocina', 'sushi')), false)
 $$;
 
+-- ¿Quien tiene la sesión ve «la vez pasada» de esta área? Quien la configura (owner, manager del local, jefe vigente
+-- del área: _inv_puede_configurar) o quien la cuenta por su rol en un local suyo: barra ← barman, barback; cocina ←
+-- cocina. El resto (cajero, salonero, runner, contador) puede contar igual, pero sin ver el número de la vez pasada.
+create function public._inv_ve_vez_pasada(p_local text, p_area text)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(public._inv_puede_configurar(p_local, p_area)
+                  or (public._inv_puede_contar(p_local)
+                      and ((p_area = 'barra' and (select public.get_my_role())::text in ('barman', 'barback'))
+                           or (p_area = 'cocina' and (select public.get_my_role())::text = 'cocina'))), false)
+$$;
+
 -- Líneas de un envío fuera de banda y sin confirmar, con «la vez pasada» de cada una (solo de esas: igual que
--- inv_aparato_vez_pasada, que revela la vez pasada únicamente cuando el valor cae fuera).
-create function public._inv_conteo_a_confirmar(p_envio uuid)
+-- inv_aparato_vez_pasada, que revela la vez pasada únicamente cuando el valor cae fuera). p_revela = false: la fecha y
+-- la vez pasada viajan vacías (sesión que no ve esa área).
+create function public._inv_conteo_a_confirmar(p_envio uuid, p_revela boolean)
 returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
   select coalesce(jsonb_agg(jsonb_build_object('producto_id', l.producto_id, 'cantidad', l.cantidad,
-                                               'fecha', b.fecha, 'vez_pasada', b.cantidad) order by l.producto_id), '[]'::jsonb)
+                                               'fecha', case when p_revela then b.fecha end,
+                                               'vez_pasada', case when p_revela then b.cantidad end) order by l.producto_id), '[]'::jsonb)
     from public.inv_conteo_lineas l join public.inv_conteo_envios e on e.id = l.envio_id
     left join lateral public._inv_banda(e.lugar_id, l.producto_id) b on true
    where l.envio_id = p_envio and l.fuera_banda and not l.fuera_confirmado
 $$;
 
 revoke all on function public._inv_area_admite(text,text) from public, anon, authenticated;
-revoke all on function public._inv_conteo_a_confirmar(uuid) from public, anon, authenticated;
+revoke all on function public._inv_conteo_a_confirmar(uuid,boolean) from public, anon, authenticated;
+revoke all on function public._inv_ve_vez_pasada(text,text) from public, anon, authenticated;
 
 -- ── 3. Cambio 1: catálogo para armar los lugares (jefe del área, owner, manager del local) ─────────────────────────
 -- SOLO id, nombre, unidad, área y en qué lugares activos está hoy. Ni costo, ni proveedor, ni stock.
@@ -206,6 +223,7 @@ declare
   v_cant numeric;
   v_prod uuid;
   b record;
+  v_revela boolean;
 begin
   begin
     v_id := (p_envio->>'id')::uuid;
@@ -230,6 +248,7 @@ begin
     -- 247: el mismo origen (mismo aparato o misma sesión) confirma «Sí, son N» de las líneas fuera de banda, si N es el
     -- mismo que quedó guardado. Otro origen solo ve «repetido».
     if v_previo.dispositivo_id is not distinct from p_dispositivo and v_previo.perfil_id is not distinct from p_perfil then
+      v_revela := p_dispositivo is not null or public._inv_ve_vez_pasada(p_local, v_previo.area);
       begin
         update public.inv_conteo_lineas l set fuera_confirmado = true
           from jsonb_array_elements(p_envio->'lineas') x
@@ -241,7 +260,7 @@ begin
         raise exception 'una línea no se puede leer (producto o cantidad)' using errcode = '22023';
       end;
       return jsonb_build_object('id', v_previo.id, 'repetido', true, 'tipo', v_previo.tipo, 'estado', v_previo.estado,
-                                'fecha_conteo', v_previo.fecha_conteo, 'a_confirmar', public._inv_conteo_a_confirmar(v_id));
+                                'fecha_conteo', v_previo.fecha_conteo, 'a_confirmar', public._inv_conteo_a_confirmar(v_id, v_revela));
     end if;
     return jsonb_build_object('id', v_previo.id, 'repetido', true, 'tipo', v_previo.tipo, 'estado', v_previo.estado,
                               'fecha_conteo', v_previo.fecha_conteo, 'a_confirmar', '[]'::jsonb);
@@ -258,6 +277,8 @@ begin
   if not found then
     raise exception 'el área % no está habilitada para contar en este local', v_lugar.area using errcode = 'P0001';
   end if;
+  -- 247: el aparato ya está limitado a sus áreas; con sesión, la vez pasada solo de un área que ve (_inv_ve_vez_pasada)
+  v_revela := p_dispositivo is not null or public._inv_ve_vez_pasada(p_local, v_lugar.area);
   if not exists (select 1 from public._inv_conteo_empleados(p_local) x where x.id = v_emp) then
     raise exception 'el nombre elegido no es un empleado activo de este local' using errcode = '42501';
   end if;
@@ -319,10 +340,11 @@ begin
   end loop;
 
   return jsonb_build_object('id', v_id, 'repetido', false, 'tipo', v_tipo, 'estado', 'vigente', 'fecha_conteo', v_fecha,
-                            'faltan', v_faltan, 'reemplazo_a', v_prev, 'a_confirmar', public._inv_conteo_a_confirmar(v_id));
+                            'faltan', v_faltan, 'reemplazo_a', v_prev, 'a_confirmar', public._inv_conteo_a_confirmar(v_id, v_revela));
 end $$;
 
--- ── 7. Cambio 3c: «la vez pasada» con sesión (mismo contrato que inv_aparato_vez_pasada) ────────────────────────────
+-- ── 7. Cambio 3c: «la vez pasada» con sesión (mismo contrato que inv_aparato_vez_pasada), solo de un área que la ─────
+--       sesión cuenta o configura (_inv_ve_vez_pasada): un barman sin marca no lee la cámara de cocina
 create function public.inv_conteo_vez_pasada(p_local text, p_lugar uuid, p_producto uuid, p_valor numeric)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare lg public.inv_lugares; b record;
@@ -333,6 +355,9 @@ begin
   select * into lg from public.inv_lugares where id = p_lugar;
   if not found or lg.location_id <> p_local then
     raise exception 'el lugar no es de este local' using errcode = '42501';
+  end if;
+  if not public._inv_ve_vez_pasada(p_local, lg.area) then
+    raise exception 'no ves la vez pasada de % en este local', lg.area using errcode = '42501';
   end if;
   select * into b from public._inv_banda(p_lugar, p_producto);
   if b.minimo is null or p_valor is null or (p_valor >= b.minimo and p_valor <= b.maximo) then
@@ -395,7 +420,7 @@ begin
   update public.inv_conteo_lineas set fuera_confirmado = true, fuera_confirmado_por = auth.uid(), fuera_confirmado_en = now()
    where envio_id = p_envio and fuera_banda and not fuera_confirmado and producto_id = any (coalesce(p_productos, array[]::uuid[]));
   get diagnostics v_n = row_count;
-  return jsonb_build_object('id', p_envio, 'confirmadas', v_n, 'a_confirmar', public._inv_conteo_a_confirmar(p_envio));
+  return jsonb_build_object('id', p_envio, 'confirmadas', v_n, 'a_confirmar', public._inv_conteo_a_confirmar(p_envio, true));
 end $$;
 
 -- ── 10. Revisión (gerencia): suma «a_confirmar» (cuerpo de la 244 + la línea «247») ─────────────────────────────────

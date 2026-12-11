@@ -5,8 +5,9 @@
 > diagnóstico). Si algo no coincide con lo que dice este archivo, **se para y se avisa**.
 
 ## 0. Qué pasa y qué no
-- **Pasa (A):** el agente del PoS pasa de `89c5aa4` (`C:\satori\agente-sal`, el del pase salonero v1 del 18-nov) a la
-  cabeza firmada de `claude/puente-unificado`, en una carpeta nueva `C:\satori\agente-uni`. Trae junto:
+- **Pasa (A):** el agente del PoS pasa de **`07782e4`** (la cabeza de #287, que ya incluye `89c5aa4`; dato del dueño,
+  11-dic) a la cabeza firmada de `claude/puente-unificado`, en una carpeta nueva `C:\satori\agente-uni`. Si la PC
+  estuviera en `89c5aa4`, A0 sigue con un AVISO (cambia solo la lista de archivos de A1). Trae junto:
   1. **#262 v2** — salonero por las líneas **solo en salón** (decisión del dueño 25-nov).
   2. **#287** — `clave_fe` solo si es la de su consecutivo (tipo incluido); si no, null.
   3. **Hora por plato** — las cinco horas de `FAC_PedidosDet` (`FechaRegistra`, `FechaEnvia`, `FechaPreparando`,
@@ -42,7 +43,7 @@ imprime `lineas_con_hora=N/M` por día: es la cobertura real, se anota en la bit
   `2024-02` (13), `2024-03` (22), `2024-04` (13), `2024-12` (1), `2025-01` (18), `2025-02` (16), `2025-03` (6); **0** en
   los otros 27 meses. Coincide factura por factura en total con la medición del PASE v2 en staging (90, mismos meses):
   son las que el v1 movió. **M = 90.** Esto reemplaza el bloque P1 del PASE v2 (35 meses en seco, más de 1 h).
-- **#287 (clave FE):** **no se re-backfillea nada.** Prod ya tiene `colisiones = 0` en todo el histórico y las 675
+- **#287 (clave FE):** **no se re-backfillea nada.** Con la PC en `07782e4`, #287 ya corre ahí. Además, prod ya tiene `colisiones = 0` en todo el histórico y las 675
   claves ajenas de `2026-03` (44) y `2026-04` (631) ya están en null (las facturas con consecutivo y sin clave son
   exactamente esas). Re-enviar meses limpios **es un riesgo**: si el PoS pisó claves de mayo en adelante después del
   18-nov, el código nuevo las mandaría en null y se perdería una clave **buena** que prod tiene hoy. B0 (opcional, en
@@ -73,21 +74,21 @@ imprime `lineas_con_hora=N/M` por día: es la cobertura real, se anota en la bit
 - Rama `claude/puente-unificado`, base `claude/puente-item11-prod-v2`. La firma va sobre la **cabeza del PR** (§10).
 - Árboles: `pos-bridge` `ba37e168c15fd6632f44dc908e4c938cf139a0df` · `src/shared/ndf` `1a1ba4078c0667d91ae9c9272539d0e4320884f5`.
   `src/shared/ndf/ingestNdf.ts` es **idéntico** al del PR #517 (la Edge).
-- Contra `89c5aa4` cambian solo 12 archivos de código (lista en `$ESPERADOS`). Pruebas del puente: **521**.
+- Contra `07782e4` cambian 11 archivos de código; contra `89c5aa4`, 12 (listas en el preámbulo). Pruebas: **521**.
 
 ## 6. Responsables y prerrequisitos
 - **Ejecución:** el dueño en la PC del PoS, por AnyDesk, **un bloque por vez**, guiado por Claude.
   **Control:** Claude (prod `yiczgdti…`, solo lectura) con `scripts/sql/salonero_lineas_humo.sql`,
   `scripts/sql/clave_fe_tipo_humo.sql` y la consulta por mes de §8. No la misma persona.
-- [ ] PR revisado; firma del dueño con el SHA. [ ] La tarea corre `C:\satori\agente-sal` en `89c5aa4` (A0 lo controla).
+- [ ] PR revisado; firma del dueño con el SHA. [ ] La tarea corre `07782e4` (o `89c5aa4`, con aviso): A0 lo controla.
 - [ ] Latido al día y sin error (bloque 1 de `salonero_lineas_humo.sql`).
 
 ## 7. Criterios de parada y vuelta atrás
-- **Parar** si: A0 no da `89c5aa4`; cualquier bloque termina en rojo; en A4 o B1 `salonero_por_lineas_no_salon` ≠ 0 o
+- **Parar** si: A0 no da `07782e4` ni `89c5aa4`; cualquier bloque termina en rojo; en A4 o B1 `salonero_por_lineas_no_salon` ≠ 0 o
   `fe_sin_clave` ≠ 0 (en B1, mandar ese mes **borraría una clave buena**); `errores` > 0; `guardados` < `tickets`;
   el agente deja de latir; el humo después no da lo esperado (§8).
-- **Vuelta atrás del agente:** A7 (la tarea vuelve a `C:\satori\agente-sal`, `89c5aa4`; esa carpeta no se toca).
-- **Vuelta atrás de los datos:** re-backfill de los mismos meses desde `C:\satori\agente-sal`. Sin SQL a mano.
+- **Vuelta atrás del agente:** A7 (la tarea vuelve a la carpeta y el `.cmd` de antes, guardados en A5; no se tocan).
+- **Vuelta atrás de los datos:** re-backfill de los mismos meses desde la carpeta de antes. Sin SQL a mano.
 
 ## 8. Humo antes y después (Claude, prod, solo lectura)
 `CORTE_HUMO` = **hoy − 2 días, 00:00 −06:00** (B1 lo fija y lo imprime). Bloques 3 y 5 de `salonero_lineas_humo.sql`,
@@ -112,10 +113,11 @@ rollback;
 | `h_facturas_sin_salonero` | cambia **solo** en los 8 meses de §3 |
 
 ## 9. Ensayo en seco de los bloques
-`scripts/puente/ensayo_seco_unificado.ps1` **no se escribió en este PR**: el entorno del agente no tiene PowerShell y la
-instalación fue denegada por el permiso automático (NO PROBADO). Los bloques son los del PASE salonero v1 (ensayados en
-5.1 y 7 con `ensayo_seco_d9.ps1`) con los cambios marcados `‹nuevo›`. **Antes del pase, otro agente con PowerShell
-tiene que correr el ensayo** (adaptar `ensayo_seco_d9.ps1` a este archivo) o se para.
+`scripts/puente/ensayo_seco_unificado.ps1` (adaptado de `ensayo_seco_d9.ps1`) lee los bloques de este archivo tal cual y
+los corre con dobles de git, node, npm, tareas y procesos, sin red: camino feliz desde `07782e4` y desde `89c5aa4`,
+A7, y las paradas (SHA de hoy, 14:15 y 15:45, tarea detenida, árboles, `.env`, `no_salon` y `fe_sin_clave` en A4 y B1,
+backfill corriendo, agente que no arranca, mes con error y retomar, corte de las 15:45 y retomar). Corre en el workflow
+`ensayo-seco-puente` (Windows, PowerShell 5.1 y 7) en cada push que cambia este archivo. Resultado: en el PR.
 
 ---
 
@@ -133,12 +135,16 @@ AnyDesk:** para cortar, cerrar la ventana con la X (reenviar un mes no duplica).
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 $TAREA = 'Satori PoS Bridge PROD'
-$SHA = 'PEGAR-ACA-EL-SHA-FIRMADO'; $SHA_PROD = '89c5aa42ba7692d3bca421cdc352333946b9e017'
+$SHA = 'PEGAR-ACA-EL-SHA-FIRMADO'
 if ($SHA -notmatch '^[0-9a-f]{40}$') { throw 'falta pegar el SHA firmado (40 caracteres) en $SHA' }
+# ‹nuevo› Lo que corre hoy la PC: 07782e4 (cabeza de #287). 89c5aa4 también se acepta, con aviso. Otro: PARAR.
+$SHA_PROD = '07782e497db28d0f0209e4d9fb0c5b8c82a7d575'; $SHA_PROD_ALT = '89c5aa42ba7692d3bca421cdc352333946b9e017'
 $ARBOL = 'ba37e168c15fd6632f44dc908e4c938cf139a0df'; $ARBOL_NDF = '1a1ba4078c0667d91ae9c9272539d0e4320884f5'
 $RAMA = 'claude/puente-unificado'; $PRUEBAS = 521
 $NUEVA = 'C:\satori\agente-uni'; $CMD_NUEVO = 'C:\satori\pos-agente-prod-uni.cmd'; $VUELTA = 'C:\satori\uni-vuelta'
-$ESPERADOS = 'pos-bridge/README.md,pos-bridge/backfill.test.ts,pos-bridge/backfill.ts,pos-bridge/consultaAgente.test.ts,pos-bridge/consultaAgente.ts,pos-bridge/esquema.ts,pos-bridge/tiempos.test.ts,pos-bridge/tiempos.ts,src/shared/ndf/ingestNdf.test.ts,src/shared/ndf/ingestNdf.ts,src/shared/ndf/mapTicket.test.ts,src/shared/ndf/mapTicket.ts'
+$ESPERADOS = @{
+  '07782e497db28d0f0209e4d9fb0c5b8c82a7d575' = 'pos-bridge/README.md,pos-bridge/backfill.test.ts,pos-bridge/backfill.ts,pos-bridge/consultaAgente.ts,pos-bridge/esquema.ts,pos-bridge/tiempos.test.ts,pos-bridge/tiempos.ts,src/shared/ndf/ingestNdf.test.ts,src/shared/ndf/ingestNdf.ts,src/shared/ndf/mapTicket.test.ts,src/shared/ndf/mapTicket.ts'
+  '89c5aa42ba7692d3bca421cdc352333946b9e017' = 'pos-bridge/README.md,pos-bridge/backfill.test.ts,pos-bridge/backfill.ts,pos-bridge/consultaAgente.test.ts,pos-bridge/consultaAgente.ts,pos-bridge/esquema.ts,pos-bridge/tiempos.test.ts,pos-bridge/tiempos.ts,src/shared/ndf/ingestNdf.test.ts,src/shared/ndf/ingestNdf.ts,src/shared/ndf/mapTicket.test.ts,src/shared/ndf/mapTicket.ts' }
 # ‹nuevo› los 8 meses de §3, del más nuevo al más viejo.
 $MESES_B1 = @('2025-03', '2025-02', '2025-01', '2024-12', '2024-04', '2024-03', '2024-02', '2024-01')
 $INV = [Globalization.CultureInfo]::InvariantCulture
@@ -150,6 +156,14 @@ function Md5Bytes([string]$p) { (Get-FileHash -Algorithm MD5 -LiteralPath (Archi
 function Bajo([string]$base, [string]$rel) { foreach ($x in ($rel -split '[\\/]')) { if ($x) { $base = Join-Path $base $x } }; $base }
 function Hoy-CR { [DateTime]::UtcNow.AddHours(-6) }
 function Es-Admin { ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+# ‹nuevo› El SHA que corre la tarea: el esperado, el alternativo (con aviso) o PARAR.
+function Sha-DeHoy([string]$Carpeta) {
+  $hh = git -C $Carpeta rev-parse HEAD; Ok 'rev-parse agente de hoy'
+  if ($hh -ceq $SHA_PROD -or $hh -ceq $SHA_PROD_ALT) { return $hh }
+  if ($hh -like '578f38c*') { throw "PARAR: la tarea corre 578f38c… (D9), no 07782e4…: el pase salonero v1 se volvió atrás. Avisar a Claude." }
+  if ($hh -like '5da233a*') { throw "PARAR: la tarea corre 5da233a… (pase del 9-nov): faltan D9, salonero y clave FE. Avisar a Claude." }
+  throw "PARAR: la tarea corre $hh y no 07782e4…. Avisar a Claude."
+}
 # ‹nuevo› Ventana de HOY: todo termina antes de las 15:45 CR (decisión del dueño). A0 no arranca después de las 14:15.
 function Corte-Ventana {
   $a = Hoy-CR; $c = $a.Date.AddHours(15).AddMinutes(45)
@@ -235,20 +249,21 @@ function Detener-Agente([string]$Carpeta, [string]$Cmd) {
   "agente de $Carpeta detenido $(Get-Date -Format 'HH:mm:ss') (node $($pids -join ', '))"
 }
 function Backfill-Corriendo { @(Get-CimInstance Win32_Process -Filter "name='node.exe'" | Where-Object { [string]$_.CommandLine -match 'backfill' }).Count }
-"preámbulo ok · PowerShell $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition) · SHA $($SHA.Substring(0, 8))… · agente de hoy 89c5aa4…"
+"preámbulo ok · PowerShell $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition) · SHA $($SHA.Substring(0, 8))… · esperado hoy 07782e4…"
 ```
-**Ve:** `preámbulo ok · PowerShell 5.1… · SHA xxxxxxxx… · agente de hoy 89c5aa4…`.
+**Ve:** `preámbulo ok · PowerShell 5.1… · SHA xxxxxxxx… · esperado hoy 07782e4…`.
 
 ---
 
 # Parte A · de 00:00 a 14:15 CR para arrancar · 25–35 min, la tarea queda detenida ~30 s
 
 ## A0 · ¿Qué corre hoy? (solo lectura · 2 min)
-‹nuevo› Lee el SHA de la carpeta de la tarea con `git -C <carpeta> rev-parse HEAD`. **Si no es `89c5aa4`, PARAR:**
-- `578f38c…` (pase D9 del 17-nov): el pase salonero v1 del 18-nov **se volvió atrás** (A7) o no quedó; prod tiene los
-  datos del v1 pero el agente no. **No seguir:** avisar a Claude; hay que revisar con el humo antes de cambiar nada.
-- `5da233a…` (pase del 9-nov): faltan D9 y salonero v1. **No seguir:** este PASE no sirve; Claude rehace el paquete.
-- otro: **no seguir** y avisar.
+‹nuevo› Lee el SHA de la carpeta de la tarea con `git -C <carpeta> rev-parse HEAD`:
+- `07782e4…` (cabeza de #287, lo que dijo el dueño): **sigue**.
+- `89c5aa4…` (salonero v1, sin #287): **sigue con AVISO** (A1 usa la lista de 12 archivos). Claude revisa el humo de
+  clave FE antes de B, aunque B no la toca.
+- `578f38c…` (D9): el salonero v1 se volvió atrás → **PARAR** y avisar. `5da233a…` (9-nov) → **PARAR**: este PASE no
+  sirve. Cualquier otro → **PARAR** y avisar.
 ```powershell
 & {
 if (-not (Es-Admin)) { throw 'la consola no es de administrador' }
@@ -261,22 +276,18 @@ git --version | Out-Null; Ok 'git'
 $T = Leer-Tarea
 if ($T.Estado -ne 'Running') { throw "la tarea no está corriendo ($($T.Estado)): se para y se avisa" }
 if ($T.Carpeta -ieq $NUEVA) { throw 'la tarea YA corre la carpeta nueva: A5 ya se hizo' }
-$hh = git -C $T.Carpeta rev-parse HEAD; Ok 'rev-parse agente de hoy'
-if ($hh -cne $SHA_PROD) {
-  if ($hh -like '578f38c*') { throw "PARAR: la tarea corre 578f38c… (D9), no 89c5aa4…: el pase salonero v1 se volvió atrás. Avisar a Claude." }
-  if ($hh -like '5da233a*') { throw "PARAR: la tarea corre 5da233a… (pase del 9-nov): faltan D9 y salonero v1. Avisar a Claude." }
-  throw "PARAR: la tarea corre $hh y no 89c5aa4…. Avisar a Claude."
-}
+$hh = Sha-DeHoy $T.Carpeta
+$avisoSha = if ($hh -ceq $SHA_PROD_ALT) { ' · AVISO: la PC está en 89c5aa4 (sin #287): se sigue; Claude mira el humo de clave FE' } else { '' }
 $s = git -C $T.Carpeta status --porcelain --untracked-files=no; Ok 'status agente de hoy'; if ($s) { throw 'el agente de hoy tiene cambios' }
 $n = @(Get-NodeDe $T.Carpeta $T.Cmd); if (-not $n.Count) { throw 'no se encuentra el node del agente de hoy' }
 if (Backfill-Corriendo) { throw 'hay un backfill corriendo' }
 if (Test-Path -LiteralPath $NUEVA) { throw "$NUEVA ya existe: revisarlo antes (no se pisa nada)" }
 if (Test-Path -LiteralPath $VUELTA) { throw "$VUELTA ya existe: hay un cambio anterior sin cerrar" }
 $i = Get-ScheduledTaskInfo -TaskName $TAREA
-"A0 ok · $h CR (corte $($c.ToString('HH:mm', $INV))) · node $v · agente de hoy 89c5aa4… limpio ($($T.Carpeta)) · tarea Running (cuenta $($T.Cuenta), node $(@($n | ForEach-Object { $_.ProcessId }) -join ', ')) · resultado $($i.LastTaskResult)"
+"A0 ok · $h CR (corte $($c.ToString('HH:mm', $INV))) · node $v · agente de hoy $($hh.Substring(0, 7))… limpio ($($T.Carpeta)) · tarea Running (cuenta $($T.Cuenta), node $(@($n | ForEach-Object { $_.ProcessId }) -join ', ')) · resultado $($i.LastTaskResult)$avisoSha"
 }
 ```
-**Ve:** `A0 ok · … agente de hoy 89c5aa4… limpio …`. **Control (Claude):** bloque 1 de `salonero_lineas_humo.sql`
+**Ve:** `A0 ok · … agente de hoy 07782e4… limpio …` (o `89c5aa4…` con AVISO). **Control (Claude):** bloque 1 de `salonero_lineas_humo.sql`
 (late, sin error). Si no, se para.
 
 ## A1 · Carpeta nueva en el SHA firmado (con la tarea andando · 3–5 min)
@@ -284,16 +295,16 @@ $i = Get-ScheduledTaskInfo -TaskName $TAREA
 & {
 if (Test-Path -LiteralPath $NUEVA) { throw "$NUEVA ya existe" }
 git clone --no-checkout https://github.com/CachoSatori/satori-app.git $NUEVA; Ok 'clone'
-$N = Carpeta $NUEVA
+$N = Carpeta $NUEVA; $hh = Sha-DeHoy (Leer-Tarea).Carpeta
 git -C $N fetch origin $RAMA claude/puente-item11-prod-v2; Ok 'fetch'
 git -C $N checkout --detach $SHA; Ok 'checkout'
 $h = git -C $N rev-parse HEAD; Ok 'rev-parse'; if ($h -cne $SHA) { throw 'la carpeta nueva no está en el SHA firmado' }
 $a = git -C $N rev-parse 'HEAD:pos-bridge'; Ok 'árbol pos-bridge'; if ($a -cne $ARBOL) { throw 'pos-bridge no es el revisado' }
 $b = git -C $N rev-parse 'HEAD:src/shared/ndf'; Ok 'árbol ndf'; if ($b -cne $ARBOL_NDF) { throw 'src/shared/ndf no es el revisado' }
-$d = git -C $N diff --name-only $SHA_PROD $SHA -- pos-bridge src supabase package.json package-lock.json; Ok 'diff contra el agente de hoy'
-if ((@($d) -join ',') -cne $ESPERADOS) { throw "contra 89c5aa4 cambió otra cosa: $(@($d) -join ', ')" }
+$d = git -C $N diff --name-only $hh $SHA -- pos-bridge src supabase package.json package-lock.json; Ok 'diff contra el agente de hoy'
+if ((@($d) -join ',') -cne $ESPERADOS[$hh]) { throw "contra $($hh.Substring(0, 7)) cambió otra cosa: $(@($d) -join ', ')" }
 $s = git -C $N status --porcelain; Ok 'status'; if ($s) { throw 'el clon no está limpio' }
-"A1 ok · $N en $($SHA.Substring(0, 8))… · árboles = los revisados · contra 89c5aa4 solo cambian los 12 archivos"
+"A1 ok · $N en $($SHA.Substring(0, 8))… · árboles = los revisados · contra $($hh.Substring(0, 7)) solo cambian los $(@($d).Count) archivos"
 }
 ```
 
@@ -458,7 +469,7 @@ Esperado: `last_poll_at` **avanza** entre las dos lecturas, `hace` < 2 min y `la
 además: las líneas de las facturas nuevas desde `HORA_CAMBIO` traen `pedido_*_en` (conteo, sin montos).
 **Parada → A7:** no late en 3 min, late con error, o la primera factura cobrada no coincide con su tiquete.
 
-## A7 · Vuelta atrás (2 min; `C:\satori\agente-sal` está intacta)
+## A7 · Vuelta atrás (2 min; la carpeta de antes está intacta)
 ```powershell
 & {
 $V = Carpeta $VUELTA
@@ -476,7 +487,7 @@ Start-ScheduledTask -TaskName $TAREA; Start-Sleep -Seconds 20
 if ((Get-ScheduledTask -TaskName $TAREA).State -ne 'Running') { throw 'el agente viejo no arrancó: se avisa' }
 if (-not @(Get-NodeDe $T2.Carpeta $T2.Cmd).Count) { throw 'no se ve el node de la carpeta vieja: se avisa' }
 Rename-Item -LiteralPath $V -NewName ('uni-vuelta-usada-' + (Hoy-CR).ToString('yyyyMMdd-HHmm', $INV))
-"A7 ok · tarea → $($J.Execute) (89c5aa4…) · $(Get-Date -Format 'HH:mm:ss')"
+"A7 ok · tarea → $($J.Execute) (carpeta de antes) · $(Get-Date -Format 'HH:mm:ss')"
 }
 ```
 Después, el control de `pos_ndf_cursor`: late sin error.
@@ -524,7 +535,7 @@ foreach ($mes in $MESES_B1) {
   if ($R.Errores -ne 0) { throw "PARADA en $mes`: $($R.Errores) día(s) con error" }
   if ($R.Invalidos -ne 0 -or $R.Cortos -ne 0) { throw "PARADA en $mes`: inválidos $($R.Invalidos) · días con guardados < tickets $($R.Cortos)" }
   if ($R.NoSalon -ne 0) { throw "PARADA en $mes`: no_salon = $($R.NoSalon) con el código nuevo (tiene que ser 0)" }
-  if ($R.FeSinClave -ne 0) { throw "PARADA en $mes`: fe_sin_clave = $($R.FeSinClave): este mes ya se mandó; avisar a Claude (A7 de datos: re-backfill de $mes desde agente-sal)" }
+  if ($R.FeSinClave -ne 0) { throw "PARADA en $mes`: fe_sin_clave = $($R.FeSinClave): este mes ya se mandó; avisar a Claude (A7 de datos: re-backfill de $mes desde la carpeta de antes)" }
   $HECHOS[$mes] = (Hoy-CR).ToString('yyyy-MM-dd HH:mm', $INV); $dur = (Hoy-CR) - $t0
   $js = (New-Object PSObject -Property ([ordered]@{ corte_humo = $CORTE_HUMO; hechos = $HECHOS })) | ConvertTo-Json
   [IO.File]::WriteAllText("$PROG.tmp", $js, (New-Object Text.UTF8Encoding($false))); Move-Item -LiteralPath "$PROG.tmp" -Destination $PROG -Force
@@ -562,8 +573,8 @@ while ($hasta -ge $d) {
 
 | Paso | Esperado | Obtenido |
 |---|---|---|
-| A0 | `89c5aa4…` limpio · Running · antes de 14:15 | |
-| A1 · A2 · A3 | SHA y árboles · 12 archivos · `.env` idéntico · 521 en verde | |
+| A0 | `07782e4…` (o `89c5aa4…` con aviso) limpio · Running · antes de 14:15 | |
+| A1 · A2 · A3 | SHA y árboles · 11 archivos (12 desde `89c5aa4`) · `.env` idéntico · 521 en verde | |
 | A4 · en seco | no_salon 0 · fe_sin_clave 0 · por_lineas ≤ 30 % · `con_hora` (se anota) · s/día | |
 | A5 · A6 | `HORA_CAMBIO` −06:00 · ~30 s · `last_poll_at` avanza · `last_error` null | |
 | Humo antes | §8 (se anotan) | |

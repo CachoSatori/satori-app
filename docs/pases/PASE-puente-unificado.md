@@ -37,6 +37,7 @@ NumeroPedido)`. **Por cada hora:** si todas las líneas vivas (no `X`) del pedid
 misma, esa es la hora; si no (dos rondas del mismo plato, alguna vacía, cuenta dividida sin pedido), **null**. Mismo
 contrato que #517/#518. `FAC_PedidosDetApp` **no** se lee todavía (no se sabe si duplica a `FAC_PedidosDet`). El dry-run
 imprime `lineas_con_hora=N/M` por día: es la cobertura real, se anota en la bitácora.
+‹nuevo C› Diagnóstico del 11-dic (preparando y sirve siempre en null) y carga del histórico: **Parte C** (D0 y B2).
 
 ## 3. Qué meses van en B y por qué (prod, solo lectura, 11-dic ~08:00 CR)
 - **#262 v2 (salonero solo salón):** facturas **no** de salón con salonero en prod = **90**, solo en `2024-01` (1),
@@ -148,6 +149,11 @@ $ESPERADOS = @{
 # ‹nuevo› los 8 meses de §3, del más nuevo al más viejo.
 $MESES_B1 = @('2025-03', '2025-02', '2025-01', '2024-12', '2024-04', '2024-03', '2024-02', '2024-01')
 $INV = [Globalization.CultureInfo]::InvariantCulture
+# ‹nuevo C› Parte C (horas del histórico): lo que corre agente-uni desde el 11-dic 08:44 y lo único que puede cambiar
+# entre ese SHA y el firmado (ningún archivo que use el agente).
+$SHA_PC = '884a775658d0d54b45d5d1c50086f5799d736481'; $RAMA_C = 'claude/puente-horas-historico'
+$ESPERADOS_C = 'pos-bridge/diagnosticoHoras.test.ts,pos-bridge/diagnosticoHoras.ts,pos-bridge/tiempos.test.ts'
+$DIR_C = 'C:\satori\c-horas'
 function Ok([string]$que) { if ($LASTEXITCODE -ne 0) { throw "falló «$que» (código $LASTEXITCODE): NO SE SIGUE" } }
 function Carpeta([string]$p) { if (-not [IO.Path]::IsPathRooted($p) -or -not (Test-Path -LiteralPath $p -PathType Container)) { throw "no es una carpeta absoluta existente: $p" }; (Resolve-Path -LiteralPath $p).Path }
 function Archivo([string]$p) { if (-not [IO.Path]::IsPathRooted($p) -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "no es un archivo absoluto existente: $p" }; (Resolve-Path -LiteralPath $p).Path }
@@ -568,6 +574,182 @@ while ($hasta -ge $d) {
 }
 ```
 
+---
+
+# Parte C · horas del histórico (D0 y B2) · otro día, con la firma de este bloque
+
+‹nuevo C› Desde el 11-dic la PC corre `agente-uni` en **`884a775`** y prod tiene la mig 250 + Edge `ingest-ndf` v47. Las
+horas llegan, pero **`pedido_preparando_en` y `pedido_sirve_en` vienen siempre vacías**. Esta parte (1) mide si es el
+PoS (D0) y (2) carga las horas de todo el histórico (B2), sin duplicar nada. **El agente NO cambia:** la carpeta sigue en
+`884a775`; D0 trae un solo archivo de diagnóstico y lo borra al terminar; B2 usa el `backfill.ts` de `884a775`.
+
+## C.1 Diagnóstico: ¿código o dato?
+- **Código: no se encontró error.** Las cinco horas siguen el mismo camino (catálogo `esquema.ts` → `CONVERT(…, 120)`
+  → `cierreConZona` → regla «todas iguales o null» → `normalizarLinea` → `_pos_ndf_instante` de la 250, leída en prod).
+  `tiempos.test.ts` («diagnóstico») simula el SQL Server desde el texto del SELECT y lo prueba columna por columna;
+  muerde si se cambia un nombre o se cruzan dos campos.
+- **La muestra de prod no alcanza para decidir:** las 20 líneas con hora son de **4 facturas anuladas (`X`)** re-leídas
+  a las 12:07 CR; las cerradas de ayer entraron a las 22:12 del 10-dic, antes de la Edge v47 (11:49 CR del 11-dic), y B1
+  corrió 08:54–09:04 CR, también antes. Que una factura anulada no tenga «preparando» ni «sirve» es lo esperable.
+- **Decide D0** (los conteos del PoS): columna ausente o vacía → **dato**; llena en el PoS y null en prod → **código**.
+
+## C.2 B2: qué hace y por qué no duplica
+- Meses **del más nuevo al más viejo**: el mes pasado → `2024-01` (los meses que el PoS no tiene salen «vacío» y se
+  saltan). Prod hoy: **35 meses, 1.065 días (1.060 con ventas), 41.726 facturas, 234.896 líneas** (2024-01 → 2026-11).
+- **Por cada mes: primero en seco**, con las mismas paradas; si el seco da algo raro, **ese mes no se manda** (queda
+  «saltado» con el motivo y se sigue con el siguiente, porque no se envió nada). Después el envío real del mes.
+- Paradas: `salonero_por_lineas_no_salon` ≠ 0 · `fe_sin_clave` ≠ 0 · `inválidos` · `guardados` < `tickets` · errores.
+  En el seco → mes saltado. En el real → **PARADA** del bloque (el mes ya se mandó: Claude mira el humo).
+- **Piloto:** con el progreso vacío, B2 manda **un solo mes** (el más nuevo) y para. Claude corre el humo; si da igual
+  (salvo las horas), se vuelve a correr el bloque y sigue solo.
+- Pausa de 1 s entre días; progreso en `C:\satori\c-horas\b2-progreso.json` (retoma); **no empieza un mes que no
+  termine antes del corte** (`$CORTE_TXT`, la hora que diga Claude ese día).
+- **Reenviar no duplica (leído en prod y medido en staging):** `pos_ndf_ingestar` hace upsert de tickets por
+  `(local, numero_factura)` y **reemplaza** las líneas de esas facturas (borra + inserta) en una sola transacción.
+  Staging (11-dic, transacción con ROLLBACK, mig 250 aplicada adentro): 2 facturas / 3 líneas ficticias mandadas dos
+  veces → **mismas filas, misma huella**.
+- **Ojo — la Edge NO protege contra null:** un tercer envío con `clave_fe` y una hora en null **las pisó** (medido). Lo
+  que cuida que no se pierda un dato bueno es: la parada `fe_sin_clave` en el seco (la clave FE es lo único que el
+  código nuevo manda en null a propósito), el piloto y las **huellas** del humo (cambian si cambia cualquier otro campo
+  del ticket o de la línea).
+- **Meses que se van a saltar (esperado):** `2026-03` (44) y `2026-04` (631): `fe_sin_clave` ≠ 0 por las claves ajenas
+  que prod ya tiene en null (§3). Mandarlos no perdería nada, pero la regla es no mandarlos sin decisión del dueño.
+
+## C.3 Tiempos (volúmenes de prod, solo lectura)
+| Parte | Estimado | Base |
+|---|---|---|
+| Humo antes y después (Claude) | 2 × 1 min | la consulta corre en segundos en prod |
+| D0 | **3–5 min** | `fetch` + 2 `SELECT` agrupados sobre `FAC_PedidosDet` (~235 mil líneas de factura desde 2024 en prod; las del pedido, del mismo orden) y `…App` |
+| B2 piloto (2026-11, 30 días) | **4–6 min** + humo | seco ~2,5 s/día + real ~3 s/día (B1: 243 días en ~10 min) |
+| B2 resto (34 meses, ~1.035 días) | **≈ 95–110 min** | 1.035 × ~5,5 s + ~10 s por mes de arranque de node |
+| **Total** | **≈ 1 h 50 – 2 h 10** | se puede partir en dos ventanas: el corte para y retoma |
+
+## C.4 Humo (Claude, prod, solo lectura)
+`scripts/sql/horas_historico_humo.sql` con `CORTE_HUMO` = el que imprime B2 (el 1.º del mes en curso), **antes de B2,
+después del piloto y al final**. Esperado en cada mes «ok»: `tickets`, `lineas`, `huella_tickets`, `huella_lineas`
+**iguales**; `h_*` y `lineas_con_hora` **iguales o mayores**. Meses saltados: todo igual. Una huella distinta en un mes
+«ok» → **PARAR** (vuelta atrás: re-backfill de ese mes desde la carpeta de antes de A5, si todavía existe; si no, avisar).
+
+## D0 · ¿El PoS tiene y llena las cinco horas? (solo lectura · 3–5 min · no envía nada)
+Trae `pos-bridge/diagnosticoHoras.ts` del SHA firmado **al lado** del agente (sin tocar el índice de git ni los archivos
+que usa el agente), controla que sea el blob firmado, lo corre (solo `SELECT`, solo conteos) y lo **borra**.
+```powershell
+& {
+$N = Carpeta $NUEVA; $T = Leer-Tarea
+if ($T.Carpeta -ine $N) { throw 'la tarea no corre agente-uni: esta parte es para después del pase del 11-dic' }
+if (Backfill-Corriendo) { throw 'hay un backfill corriendo' }
+$h = git -C $N rev-parse HEAD; Ok 'rev-parse'; if ($h -cne $SHA_PC) { throw "agente-uni está en $h y no en 884a775…: PARAR y avisar" }
+$s = git -C $N status --porcelain --untracked-files=no; Ok 'status'; if ($s) { throw 'agente-uni tiene cambios' }
+git -C $N fetch origin $RAMA_C; Ok 'fetch'
+$d = git -C $N diff --name-only $SHA_PC $SHA -- pos-bridge src supabase package.json package-lock.json; Ok 'diff'
+if ((@($d) -join ',') -cne $ESPERADOS_C) { throw "entre 884a775 y el SHA firmado cambió otra cosa: $(@($d) -join ', ')" }
+$REL = 'pos-bridge/diagnosticoHoras.ts'; $DST = Bajo $N $REL
+if (Test-Path -LiteralPath $DST) { throw "$DST ya existe (¿D0 a medias?): revisarlo antes" }
+try {
+  git -C $N restore "--source=$SHA" --worktree -- $REL; Ok 'traer el diagnóstico'
+  $bD = git -C $N hash-object "--path=$REL" (Archivo $DST); Ok 'hash-object'
+  $bR = git -C $N rev-parse "$($SHA):$REL"; Ok 'rev-parse del diagnóstico'
+  if ("$bD".Trim() -cne "$bR".Trim()) { throw 'el diagnóstico no es el blob firmado' }
+  $nc = $env:NO_COLOR; $fc = $env:FORCE_COLOR; $env:NO_COLOR = '1'; $env:FORCE_COLOR = '0'
+  $t0 = Get-Date
+  Push-Location $N; try { node --import ./pos-bridge/register.mjs $REL | Tee-Object -Variable SAL; Ok 'D0' } finally { Pop-Location; $env:NO_COLOR = $nc; $env:FORCE_COLOR = $fc }
+} finally { if (Test-Path -LiteralPath $DST) { Remove-Item -LiteralPath $DST } }
+if (Test-Path -LiteralPath $DST) { throw 'no se pudo borrar el diagnóstico' }
+$L = @($SAL | ForEach-Object { Sin-Ansi ([string]$_) })
+if (-not @($L | Where-Object { $_ -match '^D0 FIN\b' }).Count) { throw 'D0 no terminó (falta D0 FIN)' }
+$s = git -C $N status --porcelain; Ok 'status final'; if ($s) { throw "agente-uni no quedó limpio: $s" }
+@($L | Where-Object { $_ -like 'D0 VEREDICTO*' })
+"D0 ok · $(@($L | Where-Object { $_ -match '^D0 FAC_' }).Count) meses-tabla · $([math]::Round(((Get-Date) - $t0).TotalMinutes, 1)) min · agente-uni limpio · nada enviado (pasarle TODA la salida a Claude)"
+}
+```
+**Ve:** una línea `D0 FAC_PedidosDet AAAA-MM lineas=… preparando=… sirve=…` por mes, dos `D0 VEREDICTO` y `D0 ok`.
+**Se le pasa a Claude** (son solo números). Si D0 dice «llena» y prod sigue en null, **no se hace B2**: es código.
+
+## B2 · Re-backfill de horas de todo el histórico (seco + real por mes · piloto · corte · retoma)
+Antes: **humo antes** (Claude, §C.4). Pegar en `$CORTE_TXT` la hora de corte que diga Claude ese día.
+```powershell
+& {
+$CORTE_TXT = 'PEGAR-HH:MM'   # ← la hora de corte de HOY (CR), la que diga Claude
+if ($CORTE_TXT -notmatch '^([01]\d|2[0-3]):([0-5]\d)$') { throw 'falta pegar la hora de corte (HH:MM) en $CORTE_TXT' }
+$CORTE = (Hoy-CR).Date.AddHours([int]$Matches[1]).AddMinutes([int]$Matches[2])
+if ((Hoy-CR) -ge $CORTE) { throw "ya pasó el corte ($CORTE_TXT)" }
+$N = Carpeta $NUEVA; $T = Leer-Tarea
+if ($T.Carpeta -ine $N -or $T.Estado -ne 'Running') { throw 'el agente en vivo no es agente-uni o no está corriendo' }
+if (Backfill-Corriendo) { throw 'ya hay un backfill corriendo' }
+$h = git -C $N rev-parse HEAD; Ok 'rev-parse'; if ($h -cne $SHA_PC) { throw "agente-uni está en $h y no en 884a775…: PARAR y avisar" }
+$s = git -C $N status --porcelain --untracked-files=no; Ok 'status'; if ($s) { throw 'agente-uni tiene cambios' }
+if (-not (Test-Path -LiteralPath $DIR_C)) { New-Item -ItemType Directory -Path $DIR_C | Out-Null }
+$V = Carpeta $DIR_C; $PROG = Join-Path $V 'b2-progreso.json'
+$HECHOS = @{}; $SALTADOS = @{}; $piloto = $false
+$ini0 = (Hoy-CR).Date.AddDays(1 - (Hoy-CR).Day); $CORTE_HUMO = $ini0.ToString('yyyy-MM-dd', $INV)
+if (Test-Path -LiteralPath $PROG) {
+  $pg = [IO.File]::ReadAllText($PROG) | ConvertFrom-Json; $CORTE_HUMO = [string]$pg.corte_humo; $piloto = [bool]$pg.piloto
+  foreach ($pr in @($pg.hechos.PSObject.Properties)) { $HECHOS[$pr.Name] = [string]$pr.Value }
+  foreach ($pr in @($pg.saltados.PSObject.Properties)) { $SALTADOS[$pr.Name] = [string]$pr.Value }
+  "retoma: hechos $($HECHOS.Count) · saltados $($SALTADOS.Count) · CORTE_HUMO $CORTE_HUMO"
+}
+$fin0 = [datetime]::ParseExact($CORTE_HUMO, 'yyyy-MM-dd', $INV)
+$MESES = @(); $m = $fin0.AddMonths(-1); while ($m -ge [datetime]'2024-01-01') { $MESES += $m.ToString('yyyy-MM', $INV); $m = $m.AddMonths(-1) }
+function Guardar-B2 {
+  $js = (New-Object PSObject -Property ([ordered]@{ corte_humo = $CORTE_HUMO; piloto = $piloto; hechos = $HECHOS; saltados = $SALTADOS })) | ConvertTo-Json
+  [IO.File]::WriteAllText("$PROG.tmp", $js, (New-Object Text.UTF8Encoding($false))); Move-Item -LiteralPath "$PROG.tmp" -Destination $PROG -Force
+}
+function Correr-Mes([string]$mes, [bool]$seco) {
+  $i = [datetime]::ParseExact("$mes-01", 'yyyy-MM-dd', $INV); $f = $i.AddMonths(1).AddDays(-1)
+  $a = @('--import', './pos-bridge/register.mjs', 'pos-bridge/backfill.ts', '--desde', $i.ToString('yyyy-MM-dd', $INV), '--hasta', $f.ToString('yyyy-MM-dd', $INV), '--pausa-ms', '1000')
+  if ($seco) { $a += '--dry-run' }
+  $nc = $env:NO_COLOR; $fc = $env:FORCE_COLOR; $env:NO_COLOR = '1'; $env:FORCE_COLOR = '0'
+  Push-Location $N; try {
+    $S = @(node @a | ForEach-Object { Write-Host $_; [string]$_ }); $cod = $LASTEXITCODE
+    [IO.File]::AppendAllLines($LOG, [string[]]@($S | ForEach-Object { Sin-Ansi $_ }), (New-Object Text.UTF8Encoding($false)))
+  } finally { Pop-Location; $env:NO_COLOR = $nc; $env:FORCE_COLOR = $fc }
+  New-Object PSObject -Property @{ Cod = $cod; S = $S }
+}
+$LOG = Join-Path $V ('b2-' + (Hoy-CR).ToString('yyyy-MM-dd_HHmm', $INV) + '.log')
+$dur = [TimeSpan]::FromMinutes(6)
+foreach ($mes in $MESES) {
+  if ($HECHOS.ContainsKey($mes) -or $SALTADOS.ContainsKey($mes)) { continue }
+  if ((Hoy-CR) + $dur + [TimeSpan]::FromMinutes(1) -gt $CORTE) { "CORTE $($CORTE_TXT): no se empieza $mes. Se retoma con este mismo bloque."; break }
+  if ((Get-ScheduledTask -TaskName $TAREA).State -ne 'Running' -or -not @(Get-NodeDe $N $T.Cmd).Count) { throw "PARADA: el agente en vivo dejó de correr (antes de $mes)" }
+  $t0 = Hoy-CR
+  # 1. En seco: si algo es raro, este mes NO se manda (no se envió nada: se sigue con el siguiente).
+  $x = Correr-Mes $mes $true
+  if ($x.Cod -ne 0) { throw "PARADA en $mes (en seco, código $($x.Cod)): nada enviado; re-correr este bloque" }
+  $R = Conteos-Dia $x.S
+  if (-not $R.EsDry -or $R.Guardados -ne 0) { throw "PARADA en $mes`: el seco no fue en seco" }
+  if (-not $R.Prod) { throw 'PARADA: el .env no apunta al ingest de prod (yiczgdti…)' }
+  $raro = @()
+  if ($R.Tickets -eq 0) { $raro += 'vacío en el PoS' }
+  else {
+    if (@($R.Dias).Count -eq 0) { $raro += 'sin conteos por día (¿código viejo?)' }
+    if ($R.Errores -ne 0) { $raro += "errores $($R.Errores)" }
+    if ($R.Invalidos -ne 0) { $raro += "inválidos $($R.Invalidos)" }
+    if ($R.NoSalon -ne 0) { $raro += "no_salon $($R.NoSalon)" }
+    if ($R.FeSinClave -ne 0) { $raro += "fe_sin_clave $($R.FeSinClave)" }
+  }
+  if ($raro.Count) { $SALTADOS[$mes] = 'seco: ' + ($raro -join ' · '); Guardar-B2; "── $mes SALTADO (no se mandó) · $($SALTADOS[$mes])"; continue }
+  $tkSeco = $R.Tickets
+  # 2. Real.
+  $x = Correr-Mes $mes $false
+  if ($x.Cod -ne 0) { throw "PARADA en $mes (código $($x.Cod)): re-correr este bloque (reenviar no duplica)" }
+  $R = Conteos-Dia $x.S
+  if (@($R.Dias).Count -eq 0) { throw "PARADA en $mes`: la salida no trae conteos por día" }
+  if ($R.Errores -ne 0) { throw "PARADA en $mes`: $($R.Errores) día(s) con error" }
+  if ($R.Invalidos -ne 0 -or $R.Cortos -ne 0 -or $R.Guardados -lt $R.Tickets) { throw "PARADA en $mes`: inválidos $($R.Invalidos) · guardados $($R.Guardados) de $($R.Tickets)" }
+  if ($R.NoSalon -ne 0 -or $R.FeSinClave -ne 0) { throw "PARADA en $mes`: no_salon $($R.NoSalon) · fe_sin_clave $($R.FeSinClave) en el envío real (el seco dio 0): avisar a Claude" }
+  if ($R.Tickets -ne $tkSeco) { throw "PARADA en $mes`: el seco leyó $tkSeco facturas y el real $($R.Tickets): avisar a Claude" }
+  $HECHOS[$mes] = (Hoy-CR).ToString('yyyy-MM-dd HH:mm', $INV); $dur = (Hoy-CR) - $t0
+  "── $mes ok · tickets $($R.Tickets) · guardados $($R.Guardados) · con_hora $($R.ConHora)/$($R.Lineas) · $([math]::Round($dur.TotalMinutes, 1)) min"
+  if (-not $piloto) { $piloto = $true; Guardar-B2; "PILOTO: se mandó solo $mes. Pasarle a Claude el humo (§C.4); si da bien, volver a correr este bloque."; break }
+  Guardar-B2
+}
+$faltan = @($MESES | Where-Object { -not ($HECHOS.ContainsKey($_) -or $SALTADOS.ContainsKey($_)) })
+"B2 · hechos $($HECHOS.Count) · saltados $($SALTADOS.Count)$(if ($SALTADOS.Count) { ' (' + (@($SALTADOS.Keys | Sort-Object | ForEach-Object { "$_ = $($SALTADOS[$_])" }) -join '; ') + ')' }) · de $($MESES.Count) · $(if ($faltan.Count) { 'faltan ' + $faltan.Count } else { 'COMPLETO' }) · CORTE_HUMO $CORTE_HUMO · log $LOG"
+}
+```
+**Ve:** el piloto (`── 2026-11 ok` y `PILOTO: …`); después de correrlo otra vez, `── AAAA-MM ok` / `SALTADO` por mes y
+`B2 · … COMPLETO`. **Se le pasa a Claude** → humo después (§C.4). Los meses saltados se deciden aparte (no se reintentan solos).
+
 ## 10. Firma y bitácora
 - **Firma del dueño:** _(fecha, hora −06:00 y SHA)_. **Firma de #517 (250 + Edge):** _(aparte)_. **Control:** _(quién)_.
 
@@ -581,3 +763,8 @@ while ($hasta -ge $d) {
 | B1 | 8 de 8 · no_salon 0 · fe_sin_clave 0 · min por mes | |
 | Humo después | §8: `no_salon_con_salonero` de los 8 meses → 0 (−90) · el resto = | |
 | B0 (opcional) | fe_sin_clave solo en 2026-03/04 | |
+| C · humo antes | `horas_historico_humo.sql` (se guarda la salida) | |
+| D0 | `D0 FIN` · veredicto de preparando y sirve en las dos tablas · minutos | |
+| B2 · piloto | 2026-11 ok · humo: tickets, líneas y huellas **=**, horas **↑** | |
+| B2 | hechos N · saltados (motivo; esperado 2026-03 y 2026-04 por `fe_sin_clave`) · min | |
+| C · humo después | §C.4: huellas **=** en los meses hechos · horas **↑** · saltados **=** | |

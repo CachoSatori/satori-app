@@ -1,22 +1,20 @@
 // Inventario C2 · «Lugares»: los lugares de guardado de Barra y Cocina de un local, y qué productos hay en cada uno
 // y en qué orden (el de la estantería: así aparecen en el conteo). Configuran el owner, el manager del local y el
 // jefe de esa área (marca en la ficha del empleado); la base decide y responde «no podés…» al resto.
-// Solo se ve nombre y unidad del producto: ni costo, ni stock, ni proveedor.
+// Solo se ve nombre y unidad del producto: ni costo, ni stock, ni proveedor. Los productos para sumar vienen de
+// `inv_lugar_catalogo` (mig 247): el jefe del área también puede sumar uno que no estaba en ningún lugar.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
-  lugarBaja, lugarGuardar, lugarProductos, lugaresLeer, productosDelLocal,
+  lugarBaja, lugarCatalogo, lugarGuardar, lugarProductos, lugaresLeer,
   type LugarConfig, type ProductoElegible, type ProductoLugar,
 } from '../../../shared/api/invConteo'
 import { AREAS, NOMBRE_AREA, type Area } from './conteoLogica'
 import { ListaOrdenable } from './ListaOrdenable'
 
-const GERENCIA = new Set(['owner', 'manager'])
-
 export function InvLugares({ local, rol }: { local: string; rol: string }) {
   const [area, setArea] = useState<Area>('barra')
   const [lugares, setLugares] = useState<LugarConfig[] | null>(null)
-  const [otraArea, setOtraArea] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [abierto, setAbierto] = useState<string | null>(null)
@@ -34,14 +32,9 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
       if (!r.ok) { setLugares(null); setError(r.error); return }
       setError(null)
       setLugares(r.data)
-      // productos que ya se cuentan en la otra área (la base los rechaza: un producto, un área por local)
-      if (GERENCIA.has(rol)) {
-        const o = await lugaresLeer(local, area === 'barra' ? 'cocina' : 'barra')
-        if (vivo) setOtraArea(new Set(o.ok ? o.data.flatMap(l => l.productos.map(p => p.id)) : []))
-      }
     })()
     return () => { vivo = false }
-  }, [local, area, rol, vuelta])
+  }, [local, area, vuelta])
 
   async function hacer<T>(f: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, hecho: string) {
     setOcupado(true); setMsg(null); setError(null)
@@ -77,8 +70,7 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
       {error && <Aviso tipo="error" titulo={error} />}
       {msg && <Aviso tipo="hecho" titulo={msg} />}
       {lugares === null ? (!error && <p className="cnt-nota">Cargando…</p>) : lugarAbierto ? (
-        <EditorProductos key={lugarAbierto.id} lugar={lugarAbierto} local={local} rol={rol} hermanos={lugares}
-          otraArea={otraArea} soloLectura={soloLectura}
+        <EditorProductos key={lugarAbierto.id} lugar={lugarAbierto} local={local} area={area} soloLectura={soloLectura}
           onVolver={() => setAbierto(null)}
           onGuardar={ids => hacer(() => lugarProductos(lugarAbierto.id, ids), `Guardado: ${lugarAbierto.nombre} con ${ids.length} productos.`)} />
       ) : (
@@ -149,33 +141,34 @@ function FilaLugar({ lugar, soloLectura, ocupado, onAbrir, onRenombrar, onBaja }
   )
 }
 
-function EditorProductos({ lugar, local, rol, hermanos, otraArea, soloLectura, onVolver, onGuardar }: {
-  lugar: LugarConfig; local: string; rol: string; hermanos: LugarConfig[]; otraArea: Set<string>; soloLectura: boolean
+function EditorProductos({ lugar, local, area, soloLectura, onVolver, onGuardar }: {
+  lugar: LugarConfig; local: string; area: Area; soloLectura: boolean
   onVolver: () => void; onGuardar: (ids: string[]) => Promise<boolean>
 }) {
   const [lista, setLista] = useState<ProductoLugar[]>(lugar.productos)
   const [cambios, setCambios] = useState(false)
   const [busca, setBusca] = useState('')
   const [delLocal, setDelLocal] = useState<ProductoElegible[] | null>(null)
-  const gerencia = GERENCIA.has(rol)
+  const [errorCat, setErrorCat] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!gerencia || soloLectura) return
+    if (soloLectura) return
     let vivo = true
-    void productosDelLocal(local).then(r => { if (vivo) setDelLocal(r.ok ? r.data : []) })
+    void lugarCatalogo(local, area).then(r => {
+      if (!vivo) return
+      if (r.ok) { setDelLocal(r.data); setErrorCat(null) } else { setDelLocal([]); setErrorCat(r.error) }
+    })
     return () => { vivo = false }
-  }, [local, gerencia, soloLectura])
+  }, [local, area, soloLectura])
 
-  // Candidatos: gerencia, los productos activos del local que no se cuentan en la otra área; el jefe del área, los
-  // que ya están en otro lugar de su área (para leer el catálogo entero hace falta la gerencia).
+  // Candidatos: los productos activos del local que admite esta área (lo filtra la base), menos los que ya se cuentan
+  // en un lugar de la OTRA área (la base los rechaza: un producto, un área por local) y los que ya están acá.
   const candidatos = useMemo<ProductoElegible[]>(() => {
     const ya = new Set(lista.map(p => p.id))
-    const base: ProductoElegible[] = gerencia
-      ? (delLocal ?? []).filter(p => !otraArea.has(p.id))
-      : Array.from(new Map(hermanos.filter(h => h.id !== lugar.id).flatMap(h => h.productos).map(p => [p.id, p])).values())
     const q = busca.trim().toLowerCase()
-    return base.filter(p => !ya.has(p.id) && (!q || p.nombre.toLowerCase().includes(q))).slice(0, 30)
-  }, [lista, gerencia, delLocal, otraArea, hermanos, lugar.id, busca])
+    return (delLocal ?? []).filter(p => !ya.has(p.id) && !p.lugares.some(l => l.area !== area)
+      && (!q || p.nombre.toLowerCase().includes(q))).slice(0, 30)
+  }, [lista, delLocal, area, busca])
 
   const cambiar = (n: ProductoLugar[]) => { setLista(n); setCambios(true) }
 
@@ -199,12 +192,12 @@ function EditorProductos({ lugar, local, rol, hermanos, otraArea, soloLectura, o
         <div className="cnt-agregar">
           <label className="cnt-etq" htmlFor="cnt-buscar">Agregar producto</label>
           <input id="cnt-buscar" className="tip-input" value={busca} placeholder="Buscar por nombre" onChange={e => setBusca(e.target.value)} />
-          {!gerencia && <p className="cnt-nota">Podés traer productos que ya están en otro lugar de tu área. Un producto nuevo lo suma el gerente.</p>}
-          {gerencia && delLocal === null ? <p className="cnt-nota">Cargando productos…</p> : (
+          {errorCat && <Aviso tipo="error" titulo={errorCat} />}
+          {delLocal === null ? <p className="cnt-nota">Cargando productos…</p> : (
             <ul className="cnt-candidatos">
               {candidatos.map(p => (
                 <li key={p.id}><button type="button" className="cnt-link" onClick={() => cambiar([...lista, { id: p.id, nombre: p.nombre, unidad: p.unidad, orden: lista.length + 1 }])}>
-                  + {p.nombre} <small className="cnt-nota">{p.unidad}</small></button></li>
+                  + {p.nombre} <small className="cnt-nota">{p.unidad}{p.lugares.length > 0 ? ` · ya en ${p.lugares.map(l => l.nombre).join(', ')}` : ''}</small></button></li>
               ))}
               {candidatos.length === 0 && <li className="cnt-nota">Nada para agregar{busca ? ' con esa búsqueda' : ''}.</li>}
             </ul>

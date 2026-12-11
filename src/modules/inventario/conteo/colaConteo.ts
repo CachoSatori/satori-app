@@ -6,7 +6,10 @@
 // parcial viejo no puede pisar un completo nuevo del mismo aparato.
 //
 // Resultado de cada intento:
-//   · ok            → sale de la cola.
+//   · ok            → sale de la cola. Si el servidor responde «a_confirmar» (mig 247: líneas muy distintas a la vez
+//                     pasada que salieron sin confirmar, típico sin señal), el envío YA quedó guardado pero queda en la
+//                     cola como «confirmar»: la persona dice «Sí, son N» (`confirmarEnCola`, reenvía con el MISMO id) o
+//                     lo deja para el encargado (`dejarParaEncargado`). El aviso nunca se pierde: sin confirmar no ancla.
 //   · red           → se frena (sin señal) y queda todo como estaba; sale solo al volver la señal.
 //   · lista_vieja   → «un producto no está en este lugar»: se pide la lista nueva, se dejan las líneas de los
 //                     productos que siguen en el lugar y se reenvía con el MISMO id (el rechazo no guardó nada).
@@ -32,8 +35,10 @@ export interface ItemCola {
   envio: EnvioConteo
   creado_en: string
   intentos: number
-  estado: 'pendiente' | 'rechazado'
+  estado: 'pendiente' | 'rechazado' | 'confirmar'
   motivo?: string
+  /** Lo que el servidor pide confirmar (estado «confirmar»). */
+  a_confirmar?: AConfirmar[]
   /** Rechazado porque el aparato no estaba habilitado: vuelve a pendiente al habilitarlo de nuevo. */
   por_credencial?: boolean
 }
@@ -43,8 +48,11 @@ export interface AlmacenCola {
   guardar(items: ItemCola[]): void
 }
 
+/** Línea guardada fuera de banda y sin confirmar, con «la vez pasada» (solo de esas líneas). */
+export interface AConfirmar { producto_id: string; cantidad: number; fecha: string | null; vez_pasada: number | null }
+
 export type ResultadoEnvio =
-  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string }
+  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string; a_confirmar?: AConfirmar[] }
   | { tipo: 'red' }
   | { tipo: 'lista_vieja' }
   | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
@@ -65,6 +73,24 @@ export function encolar(alm: AlmacenCola, item: ItemCola): void {
 
 export function descartar(alm: AlmacenCola, id: string): void {
   alm.guardar(alm.leer().filter(i => i.id !== id))
+}
+
+/**
+ * «Sí, son N» de lo que pidió el servidor: marca confirmadas esas líneas (misma cantidad) y vuelve a pendiente para
+ * reenviarse con el MISMO id (la base confirma en el envío ya guardado; no duplica).
+ */
+export function confirmarEnCola(alm: AlmacenCola, id: string): void {
+  actualizar(alm, id, i => {
+    if (i.estado !== 'confirmar') return i
+    const pedir = new Map((i.a_confirmar ?? []).map(a => [a.producto_id, a.cantidad]))
+    const lineas = i.envio.lineas.map(l => (pedir.get(l.producto_id) === l.cantidad ? { ...l, fuera_confirmado: true } : l))
+    return { ...i, envio: { ...i.envio, lineas }, estado: 'pendiente', a_confirmar: undefined }
+  })
+}
+
+/** «Que lo vea el encargado»: sale del aparato. El envío ya está guardado «a confirmar» en la base (no ancla). */
+export function dejarParaEncargado(alm: AlmacenCola, id: string): void {
+  actualizar(alm, id, i => (i.estado === 'confirmar' ? null : i))
 }
 
 export interface ResultadoVaciado { enviados: number; rechazados: number; quedan: number; sinSenal: boolean }
@@ -139,7 +165,12 @@ async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista?: ListaActua
     } else if (r.tipo === 'lista_vieja') {
       r = { tipo: 'rechazo', motivo: 'Un producto no está en este lugar: actualizá la lista y volvé a enviar.' }
     }
-    if (r.tipo === 'ok') { actualizar(alm, id, () => null); enviados++; continue }
+    if (r.tipo === 'ok') {
+      const pide = r.a_confirmar ?? []
+      actualizar(alm, id, i => (pide.length > 0 ? { ...i, estado: 'confirmar', a_confirmar: pide, intentos: i.intentos + 1 } : null))
+      enviados++
+      continue
+    }
     if (r.tipo === 'red') {
       actualizar(alm, id, i => ({ ...i, intentos: i.intentos + 1 }))
       sinSenal = true

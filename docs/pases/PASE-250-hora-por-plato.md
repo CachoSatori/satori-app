@@ -8,7 +8,7 @@ sobre el SHA de cabeza del PR.
 Vía: **merge → Branching** (regla 1: nada a mano en prod; sin secretos, sin cron, sin `pg_net`). Responsables: ejecución
 = sesión coordinadora del día · control = el dueño (firma por chat sobre el SHA, Gate verde; verificador independiente de
 esquema). Validación física: no (sin pantallas). El agente de la PC del PoS va en **otro PR** (rama del agente, no se
-mergea a `main`) y se instala **después** de este pase (README del puente, «Actualizar el puente»).
+mergea a `main`); ya está instalado en la PC del PoS (ver «Compatible hacia atrás»).
 
 ## 1. Qué pasa y qué no
 
@@ -26,7 +26,9 @@ mergea a `main`) y se instala **después** de este pase (README del puente, «Ac
 disparador del catálogo (198/205), RLS ni las funciones de lectura (067, 190–193). Sin reportes: solo se guarda el dato.
 
 **Compatible hacia atrás:** agente viejo o Edge viejo → las horas quedan null y la venta entra igual (casos 04 y 06 de
-la batería). Orden recomendado igual: este pase primero, el agente nuevo después.
+la batería). Orden actualizado (11-dic): el agente de la PC del PoS ya corre `claude/puente-unificado` @ 884a775 desde el
+11-dic a las 08:44 CR (#522) y manda las horas que la Edge vieja descarta. Después del merge de este pase las horas
+empiezan a guardarse solas; las de antes se recuperan con un backfill (**paso aparte**, no es parte de este pase).
 
 **Qué ve el personal:** nada.
 
@@ -41,7 +43,7 @@ la batería). Orden recomendado igual: este pase primero, el agente nuevo despu�
 
 | Dato | Valor |
 |---|---|
-| Ledger | 246 |
+| Ledger | 249 (la 247, la 248 y la 249 entraron a prod el 11-dic) |
 | `pos_ndf_ticket_lines`: filas · columnas `pedido_*_en` | ~237 mil · 0 |
 | Huella de `pos_ndf_ingestar` | `6f1b15b8…` (= 082) |
 | Versión de Postgres (`pg_input_is_valid` necesita 16+) | 17.6 |
@@ -63,7 +65,7 @@ decenas de líneas). La primera versión del ayudante (plpgsql con bloque de exc
 
 ```sql
 begin read only;
-select (select max(version) from supabase_migrations.schema_migrations) as ledger,                      -- antes 246+ · después incluye 250
+select (select max(version) from supabase_migrations.schema_migrations) as ledger,                      -- antes 249 · después incluye 250
        (select count(*) from supabase_migrations.schema_migrations where version = '250') as fila_250,     -- antes 0 · después 1
        (select count(*) from information_schema.columns where table_schema = 'public'
           and table_name = 'pos_ndf_ticket_lines' and column_name like 'pedido\_%\_en') as columnas,      -- antes 0 · después 5

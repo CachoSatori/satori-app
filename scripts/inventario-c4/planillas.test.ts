@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx'
 import {
-  armarPlan, claseUnidad, coincideExacto, fechaCelda, leerCatalogo, leerConteosGerencia, leerPlanillaVieja, mapearProductos, mesDeHoja,
+  armarPlan, armarPropuestas, claseUnidad, coincideExacto, fechaCelda, leerCatalogo, leerConteosGerencia, leerPlanillaVieja, mapearProductos, mesDeHoja,
   unirFuentes, type ProductoApp,
 } from './planillas'
 
@@ -157,5 +157,33 @@ describe('planilla vieja', () => {
     const u = unirFuentes([g, v])
     expect(u.obs.every(o => o.archivo === 'arch-g')).toBe(true)
     expect(u.omitidos.fechas_ya_en_otra_fuente).toBe(1)
+  })
+})
+
+describe('sugerencias para «Ubicar productos» (251)', () => {
+  const m = mapearProductos(cat().productos, APP)
+  const p = armarPropuestas('loc', cat(), m)
+  it('cada «sin mapear» con parecido va en sus lugares de la planilla, con su parecido más alto y el origen del lugar de la 249', () => {
+    expect(p).toMatchObject({ version: 1, local: 'loc', area: 'barra' })
+    for (const x of p.propuestas) {
+      const s = m.sinMapear.find(y => x.origen.startsWith(`arch-g|Productos|R${y.fila}|`))!
+      expect(x.producto_id).toBe(s.parecidos[0].id)
+      expect(x.lugar_origen).toBe(`arch-g|Productos|lugar|${x.origen.split('|')[3]}`)
+      expect(x.nombre).toBe(s.nombre)
+    }
+    expect(p.propuestas.map(x => x.origen.split('|').slice(2, 4).join(' '))).toEqual(
+      m.sinMapear.filter(s => s.parecidos.length && !['a1', 'a2'].includes(s.parecidos[0].id))
+        .flatMap(s => cat().productos.find(c => c.id === s.id)!.lugares.map(l => `R${s.fila} ${l}`)))
+    expect(p.propuestas.length).toBeGreaterThan(0)
+  })
+  it('no propone un parecido que ya quedó mapeado (ya lo ubicó la 249) ni otra área; repetible', () => {
+    expect(p.propuestas.some(x => x.producto_id === 'a1' || x.producto_id === 'a2' || x.producto_id === 'ac')).toBe(false)
+    expect(armarPropuestas('loc', cat(), m)).toEqual(p)
+    expect(armarPropuestas('loc', { ...cat(), area: 'cocina' }, m).propuestas).toEqual([])
+    // un «sin mapear» cuyo mejor parecido (a1) ya quedó mapeado a otra fila: no se propone; con otro parecido, sí
+    const s3 = m.sinMapear.find(x => x.id === 'FIC-003')!
+    const con = (id: string) => armarPropuestas('loc', cat(), { ...m, sinMapear: [{ ...s3, parecidos: [{ id, nombre: 'x', similitud: 0.9 }] }] }).propuestas
+    expect(con('a1')).toEqual([])
+    expect(con('a3').map(x => x.producto_id)).toEqual(['a3'])
   })
 })

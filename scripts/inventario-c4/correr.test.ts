@@ -1,7 +1,8 @@
 /**
  * Corre el lector C4 sobre las planillas REALES, que viven FUERA del repo (repo público). Escribe en ese directorio el
- * plan de cada área (para `inv_conteo_importar`, mig 249), «sin-mapear.json» y «mapeados.json» (todos los pares, para
- * que los jefes los firmen antes de la carga; con nombres: no salen de ahí); por
+ * plan de cada área (para `inv_conteo_importar`, mig 249), las sugerencias de los «sin mapear» (propuestas-<área>.json, para
+ * `inv_ubicar_propuestas_cargar`, mig 251), «sin-mapear.json» y «mapeados.json» (todos los pares, para que los jefes los
+ * firmen antes de la carga; con nombres: no salen de ahí); por
  * pantalla, SOLO conteos.
  *
  *   C4_DATOS=/ruta/fuera/del/repo npx vitest run scripts/inventario-c4/correr.test.ts
@@ -16,7 +17,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as XLSX from 'xlsx'
 import {
-  armarPlan, leerCatalogo, leerConteosGerencia, leerPlanillaVieja, mapearProductos, unirFuentes,
+  armarPlan, armarPropuestas, leerCatalogo, leerConteosGerencia, leerPlanillaVieja, mapearProductos, unirFuentes,
   type Area, type CatalogoPlanilla, type Fuente, type ProductoApp,
 } from './planillas'
 
@@ -45,9 +46,12 @@ describe.runIf(!!process.env.C4_DATOS)('C4 sobre las planillas reales (fuera del
     for (const cat of cats) {
       const { plan, resumen } = armarPlan(cfg.local, cat, fuentes.get(cat.area)!, mapeo)
       writeFileSync(join(dir, `plan-${cat.area}.json`), JSON.stringify(plan))
+      // sugerencias de los «sin mapear» para «Ubicar productos» (mig 251, inv_ubicar_propuestas_cargar)
+      const prop = armarPropuestas(cfg.local, cat, mapeo)
+      writeFileSync(join(dir, `propuestas-${cat.area}.json`), JSON.stringify(prop))
       const sm = mapeo.sinMapear.filter(s => s.area === cat.area)
       reporte[cat.area] = {
-        ...resumen, productos_planilla_activos: cat.productos.filter(p => p.activo).length,
+        ...resumen, sugerencias_251: armarPropuestas(cfg.local, cat, mapeo).propuestas.length, productos_planilla_activos: cat.productos.filter(p => p.activo).length,
         sin_mapear: sm.length, sin_mapear_por_motivo: sm.reduce<Record<string, number>>((r, s) => ({ ...r, [s.motivo]: (r[s.motivo] ?? 0) + 1 }), {}),
         omitidos: fuentes.get(cat.area)!.omitidos,
       }

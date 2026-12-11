@@ -1,4 +1,4 @@
-// Inventario C2 · «Lugares»: los lugares de guardado de Barra y Cocina de un local, y qué productos hay en cada uno
+// Inventario C2 · «Lugares»: arriba, «Ubicar productos» (mig 251, InvUbicar.tsx) y «Lugares y orden»: los lugares de guardado de Barra y Cocina de un local, y qué productos hay en cada uno
 // y en qué orden (el de la estantería: así aparecen en el conteo). Configuran el owner, el manager del local y el
 // jefe de esa área (marca en la ficha del empleado); la base decide y responde «no podés…» al resto.
 // Solo se ve nombre y unidad del producto: ni costo, ni stock, ni proveedor. Los productos para sumar vienen de
@@ -11,6 +11,7 @@ import {
 } from '../../../shared/api/invConteo'
 import { AREAS, NOMBRE_AREA, type Area } from './conteoLogica'
 import { ListaOrdenable } from './ListaOrdenable'
+import { InvUbicar } from './InvUbicar'
 
 export function InvLugares({ local, rol }: { local: string; rol: string }) {
   const [area, setArea] = useState<Area>('barra')
@@ -21,6 +22,8 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
   const [nuevo, setNuevo] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const soloLectura = rol === 'contador'
+  // «Ubicar productos» (mig 251) primero: es lo que usa el jefe. El contador solo mira «Lugares y orden».
+  const [modo, setModo] = useState<'ubicar' | 'lugares'>(soloLectura ? 'lugares' : 'ubicar')
 
   const [vuelta, setVuelta] = useState(0)
   const cargar = useCallback(() => setVuelta(n => n + 1), [])
@@ -67,6 +70,15 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
             onClick={() => { if (a !== area) { setLugares(null); setAbierto(null); setError(null); setMsg(null); setArea(a) } }}>{NOMBRE_AREA[a]}</button>
         ))}
       </div>
+      {!soloLectura && (
+        <div className="ubi-modo" role="tablist" aria-label="Qué hacer">
+          <button type="button" role="tab" aria-selected={modo === 'ubicar'} className={`cnt-opcion${modo === 'ubicar' ? ' activa' : ''}`}
+            onClick={() => { setModo('ubicar'); setAbierto(null); setMsg(null) }}>Ubicar productos</button>
+          <button type="button" role="tab" aria-selected={modo === 'lugares'} className={`cnt-opcion${modo === 'lugares' ? ' activa' : ''}`}
+            onClick={() => { setModo('lugares'); setMsg(null) }}>Lugares y orden</button>
+        </div>
+      )}
+      {modo === 'ubicar' && !soloLectura ? <InvUbicar key={`${local}|${area}`} local={local} area={area} /> : <>
       {error && <Aviso tipo="error" titulo={error} />}
       {msg && <Aviso tipo="hecho" titulo={msg} />}
       {lugares === null ? (!error && <p className="cnt-nota">Cargando…</p>) : lugarAbierto ? (
@@ -103,6 +115,7 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
           )}
         </>
       )}
+      </>}
     </div>
   )
 }

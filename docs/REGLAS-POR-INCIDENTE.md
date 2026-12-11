@@ -59,3 +59,4 @@ columna «Guarda» la nombra. Una fila no se borra: si ya no aplica, se tacha y 
 | R44 | PR firmado que choca al traer `main` | Re-firmar el SHA nuevo ANTES del merge |
 | R45 | P2 en staging sobre un dato que staging no tiene | Medir en prod en solo lectura y decirlo |
 | R46 | Cuenta de plata que depende de un vínculo hecho por personas | Saldo por grupo con los hechos; el vínculo solo se muestra; lo no medible va «a revisar» |
+| R48 | Tabla o RPC nueva que vincula algo con un local (login del PoS, empleado) | Unicidad por local + `puede_ver_local_estricto` para el manager en la base; toda búsqueda filtra por el local del dato |

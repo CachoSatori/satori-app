@@ -1,125 +1,153 @@
-# Pase a PROD de la mig 252 (Empleados: varios logins del PoS por empleado) — SIN FIRMA
+# Pase a PROD de la mig 252 (Empleados: varios logins del PoS por empleado, únicos por local) — SIN FIRMA
 
-⛔ **DECISIÓN DEL DUEÑO:** esquema y permisos (dos tablas, una vista, un disparador en `employees`, dos funciones nuevas y
-cuatro funciones reemplazadas que leen ventas). No se mergea ni se aplica sin su firma por chat sobre el SHA de cabeza
-del PR.
+⛔ **DECISIÓN DEL DUEÑO:** esquema, permisos y lecturas de ventas (dos tablas, una vista, un disparador en `employees`,
+se borra un índice único de la 062, tres funciones nuevas, nueve reemplazadas, dos borradas) **y dos Edge**
+(`cierre-email`, `monthly-report`). No se mergea ni se aplica sin su firma por chat sobre el SHA de cabeza del PR.
 
-Formato de `PASE-245`. Vía: **merge → Branching** (regla 1: nada a mano en prod; sin Edge, sin secretos, sin cron; nada
-bajo `supabase/functions/`). Rama `claude/empleados-logins-multiples` sobre `main` `db67a72`. Responsables: ejecución =
-sesión coordinadora del día · control = el dueño (firma por chat sobre el SHA, Gate verde; verificador independiente de
-esquema, permisos y ventas recomendado). **Validación física: sí** (pantalla Admin → Empleados; paso 9).
-Número: 252, bloque nuevo `operacion3` (250–299) **pendiente de ratificar por el dueño** (el 200–249 se llenó con la 249).
-Orden con otros PR: independiente de la 247–251; si alguna entra antes, `ultimo_ledger_prod` sube y esta rama solo trae
-`main` (sin tocar la 252).
+Formato de `PASE-245`. Vía: **merge → Branching** (regla 1: nada a mano en prod; las Edge entran por el mismo merge,
+regla 2; sin secretos, sin cron). Rama `claude/empleados-logins-multiples` (ronda 2 sobre `main` con la 247).
+Responsables: ejecución = sesión coordinadora del día · control = el dueño (firma por chat sobre el SHA, Gate verde;
+verificador independiente de esquema, permisos y ventas). **Validación física: sí** (Admin → Empleados; paso 9).
+Número: 252, bloque `operacion3` (250–299) **ratificado por el dueño el 11-dic** (250 puente, 251 ubicar, 252 logins).
+Orden: si la 252 entra antes que la 248–251, por R16 esas se renumeran (no esta).
+
+## 0. Decisiones del dueño (11-dic) que fija esta ronda
+
+- **D1 · Quién asigna logins adicionales:** el owner; el manager **solo a empleados de SU local** (el del empleado), en
+  la base (`puede_ver_local_estricto`, 244), no solo en la pantalla. El manager sigue sin tocar sus propios logins. El
+  principal (`employees.pos_login`) sigue siendo solo del owner (guardia de la 150).
+- **D2 · Unicidad:** el login es único **por local** (local + login), no global. Ningún lado usa un local por defecto:
+  todo lo que busca un empleado por login filtra también por el local de la factura.
 
 ## 1. Qué pasa y qué no
 
-**Pasa:**
-- `employee_pos_logins`: un login vigente (`hasta` null) es de **un solo** empleado (índice único). La fila `principal`
-  es espejo de `employees.pos_login`, que sigue siendo el principal (lo leen la app, las Edge, el Club y el historial de
-  la 150). Carga: el principal de cada empleado que lo tiene (hoy 21 filas en prod), sin bitácora.
-- `employee_pos_logins_bitacora` (inmutable; sin FK: la historia queda aunque se borre el empleado). La leen owner y manager.
-- Vista `pos_login_empleado` (security_invoker): la lectura única «login vigente → empleado».
-- Disparador `trg_employee_pos_logins_sincroniza` (after insert/update of `pos_login` en `employees`): cierra el principal
-  viejo y abre el nuevo; rechaza un principal que ya es adicional de otro empleado; no deja sin principal a quien tiene
-  adicionales (así `employees_borrado_guardia` de la 092 sigue cubriendo a todo empleado con login).
-- `employee_pos_login_agregar(empleado, login, motivo)` y `employee_pos_login_quitar(...)`: owner o manager activos; 3
-  dígitos; un login de otro empleado se rechaza; a un empleado sin principal, el login entra como principal y solo lo hace
-  el owner; un manager no se cambia sus propios logins; el principal no se quita por acá. SECURITY DEFINER, `search_path`
-  fijo, anon nada.
-- Reemplazadas (lo de antes primero; el adicional solo completa: **con un solo login, idéntico**):
-  `pos_mis_logins` (191) · `pos_nombres_por_login` (191) · `pos_persona_clave` (194; pasa de immutable a stable porque
-  ahora lee la vista) · `club_pedidos_abiertos__nucleo` (150).
-- App: Admin → Empleados muestra «Logins del PoS: 946, 945 (+ agregar)» y el aviso «Login … sin empleado: asignar» también
-  al manager, con la opción de agregarlo a un empleado que ya tiene login. Ventas, Equipo, ICP y Mi Rendimiento suman las
-  cuentas de los dos logins en una sola persona (por `getSaloneroNombres` y por `pos_persona_clave`).
+**Pasa (base):**
+- `_empleado_local(empleado)`: `employees.location_id`; si está vacío, el ÚNICO local de su perfil; si no, ninguno.
+- `employee_pos_logins` (local, login, empleado; vigente = `hasta` null): índice único **(location_id, login)** vigente
+  y un principal vigente por empleado. Carga: el principal de cada empleado con login, en su local; si el empleado no
+  tiene local (prod: 11 inactivos), el **único** local donde ese login facturó. Si a alguno no se le encuentra local,
+  **se para sin tocar nada**. Prod 11-dic (solo lectura): 21 con login → 10 por su local, 11 por sus facturas, 0 sin local.
+- Se borra `employees_pos_login_key` (único GLOBAL, 062), con guarda de su definición exacta.
+- `employee_pos_logins_bitacora` (inmutable, con local). La leen owner y manager.
+- Vista `pos_login_empleado` (security_invoker): local, login, empleado, principal.
+- Disparador en `employees` (`pos_login` y `location_id`): el principal abre su fila en el local del empleado (sin
+  local: «elegilo en la ficha»); rechaza un login vigente de otro empleado **en ese local**; no deja sin principal a
+  quien tiene adicionales; no deja cambiar de local a quien tiene logins vigentes de otro local.
+- `employee_pos_login_agregar` / `_quitar`: owner, o manager con el local del empleado entre los suyos (D1); 3 dígitos;
+  nunca los suyos; el principal no se quita por acá; sin local, no hay login.
+- Lecturas por local (D2): nuevas `pos_mis_logins_locales()`, `pos_persona_clave(código, día, local)` (un adicional
+  vigente en ESE local cuenta como el principal de su empleado; después el alias histórico de la 194, que no se toca) y
+  `pos_nombres_por_login(local)`. Reemplazadas (guarda md5 R13; el resto del cuerpo, letra por letra igual):
+  `pos_rend_base`, `pos_rend_productos` (además, la clave se calcula una vez por factura), `pos_rend_yo`,
+  `pos_mi_competencia`, `pos_ventas_tickets_rango`, `pos_ventas_lineas`, `club_pedidos_abiertos__nucleo`,
+  `club_excepcion_actor`, `club_excepcion_segregacion` (la segregación sigue con el **principal**, ahora del local de la
+  excepción). Borradas (globales, sin llamadas): `pos_mis_logins()`, `pos_nombres_por_login()`.
 
-**No pasa:** ninguna propina, pago, cierre ni sagrado; I5: no escribe `cash_movements`. **La segregación del Club no
-cambia** (`club_excepcion_segregacion` y `club_excepcion_actor` siguen con el principal, que cambia solo el owner: una
-factura de un adicional queda «sin mapa» → la resuelve el owner, como hoy). `pos_mi_competencia` no cambia (toma el
-principal y `pos_persona_clave` ya junta). Las Edge `cierre-email` y `monthly-report` siguen nombrando solo por el
-principal (pendiente aparte: tocarlas es otro pase, regla 2). Nada sale a internet desde la base.
+**Pasa (app y Edge):** `getSaloneroNombres(local)` (Ventas, Equipo, ICP, En vivo, Lentes, días del PoS); el vínculo
+empleado → ventas usa siempre el nombre propio del empleado; Admin → Empleados: «Logins del PoS (Santa Teresa): 946, 945
+(+ agregar)», aviso «Login del PoS 041 de Santa Teresa sin empleado: asignar» por local (el manager, solo sus locales),
+«Local» al cargar un login. Edge `cierre-email` y `monthly-report`: nombres del local del cierre / del reporte.
 
-**Qué ve el personal:** owner y manager, en Admin → Empleados, la línea «Logins del PoS: …» en cada empleado con login y
-el aviso de logins sin empleado (antes, solo el owner). El salonero con dos logins ve en «Mi Rendimiento» las cuentas de
-los dos.
+**No pasa:** propinas, pagos, cierres, sagrados; I5: no escribe `cash_movements`. `mis_locales` (091),
+`club_employees_pos_login_guardia` (150), `employees_borrado_guardia` (092) y `pos_persona_clave(text,date)` (194) no se
+tocan. Nada sale a internet desde la base.
+
+**Qué ve el personal:** owner y manager en Admin → Empleados (arriba). El salonero con dos logins ve en «Mi
+Rendimiento» las cuentas de los dos. Con un login por empleado (hoy), ninguna cifra cambia.
 
 ## 2. SHA y huellas
 
-- Cabeza del PR: la del PR al firmar. Blob de `supabase/migrations/252_empleados_logins_pos_multiples.sql`: anotar al firmar
-  (`git hash-object`, 12 caracteres).
-- Guarda R13 (md5 de `prosrc`, leída en PROD y staging en solo lectura el 11-dic, ledger prod 246 / staging 249, iguales):
-  `pos_mis_logins` `29ee56b1aa46834b47615af9d815fa8f` · `pos_nombres_por_login` `aadf9245e6e015242061b58257c1a9d2` ·
-  `pos_persona_clave` `57d08a6d3e560b86443a3c72ca8171d7` · `club_pedidos_abiertos__nucleo` `02e46cd2d9f30bf9ffbb2cd80c657b59`
-  · de las que depende sin tocarlas: `club_employees_pos_login_guardia` `2c5179be930a3f541cd4c2f386456989` ·
-  `employees_borrado_guardia` `a67524d8cb5491eb0c4a190c7165f87e`.
-- Sagrados: `tipCalculations.ts` `7603ba5a` · `cashUtils.ts` `b597c697` · `cierrePozo.ts` `bf22ee44` (sin cambios).
+- Cabeza del PR: la del PR al firmar. Blob de `supabase/migrations/252_empleados_logins_pos_multiples.sql`: anotar al
+  firmar (`git hash-object`, 12 caracteres).
+- Guarda R13 (md5 de `prosrc`, leídos en PROD y staging el 11-dic, iguales): `pos_mis_logins` 29ee56b1 ·
+  `pos_nombres_por_login` aadf9245 · `pos_rend_base` 74dbd497 · `pos_rend_productos` 661de21e · `pos_rend_yo` bd81b95d ·
+  `pos_mi_competencia` a184e832 · `pos_ventas_tickets_rango` c05063fa · `pos_ventas_lineas` 45c9b378 ·
+  `club_pedidos_abiertos__nucleo` 02e46cd2 · `club_excepcion_actor` 02b16fe8 · `club_excepcion_segregacion` 13a79c37 ·
+  sin tocar: `pos_persona_clave(text,date)` 57d08a6d · `club_employees_pos_login_guardia` 2c5179be ·
+  `employees_borrado_guardia` a67524d8 · `puede_ver_local_estricto` 0fe18cdc · `mis_locales_estricto` 991346f6
+  (completos en la guarda del `.sql`).
+- Edge: anotar antes y después versión, `verify_jwt` y `ezbr_sha256` de `cierre-email` y `monthly-report`.
+- Sagrados: sin cambios.
 
 ## 3. Lecturas previas en prod (solo lectura, 11-dic)
 
 | Dato | Valor |
 |---|---|
-| Ledger | 246 |
-| Empleados · con login principal | 52 · 21 (todos de 3 dígitos, sin espacios) |
-| El login viejo (el del caso) | sin empleado; 6 facturas como salonero (7 y 8-dic) |
-| El login nuevo | 1 empleado, activo, sin perfil vinculado; 0 facturas todavía |
-| `employee_pos_logins` | no existe |
-
-**P2** (staging, ~42 000 facturas, 12 empleados con login y 3 adicionales ficticios, transacción descartada):
-`pos_rend_base` de 401 días (2 634 filas) 1,8 s antes → 1,0 s después (caché caliente: sin regresión medible);
-`pos_rend_productos` 401 días 3,3 s; `pos_rend_base` de la ventana del año anterior 2,2 s.
+| Ledger | 247 |
+| Empleados con login principal | 21 (todos de 3 dígitos, sin espacios); 10 activos con local, 11 inactivos sin local (todos facturaron en un solo local) |
+| Managers activos con local asignado | 1 de 1 (los inactivos no cuentan) |
+| `employees_pos_login_key` | `UNIQUE (pos_login) WHERE pos_login IS NOT NULL` (la de la 062) |
+| Facturas cerradas de Santa Teresa, 90 días | ~2 300 (≈ staging) |
 
 ## 4. Pruebas
 
-- **Staging** (`hwiatgic…`, conector, ledger 249, una transacción que aborta siempre, datos ficticios):
-  `scripts/sql/252_pruebas.sql` con migración y vuelta atrás → **38/38**. Incluye el **oráculo**: antes de aplicar se
-  cargan logins principales a 12 empleados (los 12 códigos de salonero con más facturas de 400 días, leídos de los datos)
-  y se compara la huella de `pos_rend_base` (400 días), `pos_rend_productos` (120 días), `pos_persona_clave` de cada código
-  × 4 días, `pos_nombres_por_login` (owner) y `pos_mis_logins` + `pos_ventas_tickets_rango` de un salonero: **idénticas**.
-- **Mutaciones** (`scripts/sql/252_mutaciones_staging.sql`, una corrida, sin y con cada una en subtransacción) → **9/9
-  muerden**: login repetido (función + índice; e insert directo), no suma, cajero asigna, manager a sí mismo, oráculo de
-  `pos_mis_logins`, oráculo de `pos_nombres_por_login`, quitar el principal, dejar sin principal con adicionales.
-- **App** (Gate): `posNdf.logins252.test.ts` y `EmployeeList.posLogin.test.tsx` (6 mutaciones anotadas en el PR).
+- **Staging** (`hwiatgic…`): se corrió la vuelta atrás de la 252 vieja (md5 de vuelta = prod) y se sacó su fila; se
+  aplicó la 252 nueva desde el archivo con su fila (`252 empleados_logins_pos_multiples`). md5 de los 17 cuerpos de la
+  base = archivo (17/17).
+- **Batería** `scripts/sql/252_pruebas.sql` (sobre la 252 aplicada, una transacción que siempre aborta, datos
+  ficticios) → **34/34 casos** y **9/9 mutaciones muerden** (manager de otro local en agregar y en quitar · unicidad
+  global · nombres sin local · tickets sin local · clave sin local · líneas sin local · cambio de local con logins ·
+  dos logins que no suman).
+- **Números idénticos (90 días, Santa Teresa, 12 empleados ficticios con los 12 logins de más facturas):**
+
+| Medición | Resultado |
+|---|---|
+| Clave de persona por factura: por local (nueva) vs. de antes | 2 243 facturas, 0 diferencias |
+| Ventas por persona: por local vs. `employees.pos_login` | 13 personas, 0 diferencias (facturas y monto) |
+| Nombres: `pos_nombres_por_login(local)` vs. de antes | iguales |
+| Facturas del salonero (`tickets_rango`) y Mi Rendimiento (`pos_rend_yo`) | iguales |
+| Con un 2.º login (caso C): la persona = suma de los dos | sí (redondeo por día: 1 colón; pax exactos) |
+| Mismo login en otro local para otra persona | `pos_rend_base` de Santa Teresa sin ningún cambio; nombres separados; el salonero de Nosara ve 0 facturas y 0 líneas de Santa Teresa |
+
+- **P2** (staging ≈ prod en volumen): `pos_rend_base` 90 días 117 ms; `pos_rend_productos` 90 días 98 ms. 400 días:
+  `pos_rend_productos` 2,0 s (antes 2,3 s), `pos_rend_base` 0,9 s.
+- **Vuelta atrás** probada en staging dentro de una transacción descartada: «252-ROLLBACK-OK» (los 12 md5 y el índice
+  de la 062 de vuelta).
+- **App y Edge** (Gate): `posNdf.logins252.test.ts`, `EmployeeList.posLogin.test.tsx`, `vinculoEmpleado.test.ts`,
+  `ventasEnVivoDatos.cache.test.ts`, `monthly-report/ventasPos.test.ts`, `cierre-email/resumen.test.ts`.
 
 ## 5. Humo antes y después (prod, solo lectura)
 
 ```sql
 begin read only;
-select (select max(version) from supabase_migrations.schema_migrations) as ledger,                  -- antes 246 (o más) · después 252
-       (select count(*) from supabase_migrations.schema_migrations where version = '252') as fila_252, -- antes 0 · después 1 (con su name)
-       to_regclass('public.employee_pos_logins') is not null as tabla,                               -- antes false · después true
-       to_regprocedure('public.employee_pos_login_agregar(uuid,text,text)') is not null as agregar,  -- antes false · después true
-       (select left(md5(prosrc), 8) from pg_proc where oid = 'public.pos_mis_logins()'::regprocedure) as mis,          -- antes 29ee56b1 · después el del repo
-       (select left(md5(prosrc), 8) from pg_proc where oid = 'public.pos_persona_clave(text,date)'::regprocedure) as pc, -- antes 57d08a6d · después el del repo
-       (select count(*) from public.employees where pos_login is not null) as con_login,              -- 21 = 21
+select (select max(version) from supabase_migrations.schema_migrations) as ledger,                   -- antes 247 (o más) · después 252
+       (select count(*) from supabase_migrations.schema_migrations where version = '252') as fila_252,  -- antes 0 · después 1 (con su name)
+       to_regclass('public.employee_pos_logins') is not null as tabla,                                -- antes false · después true
+       to_regclass('public.employees_pos_login_key') is null as sin_indice_global,                    -- antes false · después true
+       to_regprocedure('public.pos_mis_logins()') is null as sin_global_191,                          -- antes false · después true
+       (select left(md5(prosrc), 8) from pg_proc where oid = 'public.pos_persona_clave(text,date)'::regprocedure) as pc2, -- 57d08a6d = 57d08a6d
+       (select count(*) from public.employees where pos_login is not null) as con_login,               -- 21 = 21
        (select md5(coalesce(string_agg(b::text, '|' order by b::text collate "C"), ''))
           from public.pos_rend_base('santa-teresa', date '2026-11-01', date '2026-11-30') b) as base_nov; -- antes = después
 rollback;
 ```
 
-Después, además: `select count(*) from public.employee_pos_logins` = `con_login` y ninguna fila con `principal = false`.
+Después, además: `select location_id, count(*) from public.employee_pos_logins group by 1` = solo `santa-teresa` 21,
+todas principales.
 
 ## 6. Criterios de parada
 
-- La guarda frena (md5 distinto o algo de la 252 ya existe): no se toca nada; se rehace el paquete.
+- La guarda frena (md5 distinto, índice distinto, algo de la 252 ya existe) o la carga no encuentra el local de algún
+  empleado con login: no se toca nada; se rehace el paquete.
 - Supabase Preview no queda en success, o el ledger no tiene exactamente 1 fila 252 con su `name`.
-- `con_login` o `base_nov` cambian; `employee_pos_logins` no tiene exactamente una fila principal por empleado con login.
+- `con_login` o `base_nov` cambian; `employee_pos_logins` no tiene exactamente un principal por empleado con login.
 
 ## 7. Vuelta atrás
 
-`scripts/sql/252_rollback.sql` (una transacción): devuelve `pos_mis_logins`, `pos_nombres_por_login`, `pos_persona_clave`
-(immutable) y `club_pedidos_abiertos__nucleo` letra por letra (los comprueba por md5) y borra RPC, disparador, vista,
-bitácora y tabla. Se para si hay logins adicionales vigentes (sus cuentas volverían a quedar «sin empleado») salvo
-`set local satori.rollback_252 = 'forzar'`; antes de forzar, exportar la bitácora al PASE. No toca `employees.pos_login`.
-Regla 10: con la 252 en el ledger, su `.sql` se queda en `main` y la vuelta atrás va como migración nueva con este cuerpo;
-en el mismo momento se revierte el código de la app. Probada en staging dentro de la batería (caso 12).
+`scripts/sql/252_rollback.sql` (una transacción): devuelve las nueve funciones reemplazadas letra por letra (una,
+`club_excepcion_segregacion`, sobre su cuerpo vivo: un comentario de la 150 tiene un nombre de persona y no se copia a
+`scripts/`), recrea `pos_mis_logins()` y `pos_nombres_por_login()` con sus permisos y el índice único global de la 062,
+borra lo nuevo y lo comprueba por md5. Se para si hay adicionales vigentes (salvo `satori.rollback_252 = 'forzar'`,
+exportando antes la bitácora al PASE) o si el mismo login ya está en dos empleados de locales distintos (no se fuerza).
+Regla 10: con la 252 en el ledger, su `.sql` se queda en `main` y la vuelta atrás va como migración nueva; en el mismo
+momento se revierte la app y las dos Edge (hash anterior).
 
 ## 8. Carga de datos (DESPUÉS del merge, con firma; no va en la migración)
 
-El caso real: al empleado activo cuyo login principal es el **nuevo** se le agrega el **viejo** como login adicional. Los
-dos números los pasa el coordinador por el chat (handoff del proyecto), no van al repo.
+El caso real: al empleado activo cuyo login principal es el **nuevo** se le agrega el **viejo** como adicional (los dos
+números los pasa el coordinador por el chat, no van al repo).
 
-- **Opción A (recomendada, sin SQL en prod):** el dueño, en la app (Admin → Empleados), en la fila de ese empleado toca
+- **Opción A (recomendada, sin SQL en prod):** el dueño, en Admin → Empleados, en la fila de ese empleado toca
   «(+ agregar)», escribe el login viejo y toca «Agregar». Queda en la bitácora con su usuario. Es además la validación
   física del paso 9.
 - **Opción B (coordinador, con firma «Carga 252»):** una transacción en prod con los dos valores reemplazados:
@@ -127,38 +155,41 @@ dos números los pasa el coordinador por el chat (handoff del proyecto), no van 
 ```sql
 begin;
 do $c$
-declare v_emp uuid; v_n int;
+declare v_emp uuid; v_loc text; v_n int;
 begin
-  select count(*), min(id::text)::uuid into v_n, v_emp from public.employees where pos_login = '<NUEVO>' and is_active;
+  select count(*), min(e.id::text)::uuid into v_n, v_emp from public.employees e where e.pos_login = '<NUEVO>' and e.is_active;
   if v_n <> 1 then raise exception 'carga 252: el login nuevo no es de exactamente un empleado activo (%)', v_n; end if;
-  if exists (select 1 from public.employee_pos_logins where login = '<VIEJO>' and hasta is null) then
-    raise exception 'carga 252: el login viejo ya es de alguien';
+  select location_id into v_loc from public.employee_pos_logins where employee_id = v_emp and principal and hasta is null;
+  if v_loc is distinct from 'santa-teresa' then raise exception 'carga 252: el principal no está en santa-teresa (%)', v_loc; end if;
+  if exists (select 1 from public.employee_pos_logins where location_id = v_loc and login = '<VIEJO>' and hasta is null) then
+    raise exception 'carga 252: el login viejo ya es de alguien en ese local';
   end if;
-  insert into public.employee_pos_logins (employee_id, login, principal) values (v_emp, '<VIEJO>', false);
-  insert into public.employee_pos_logins_bitacora (accion, employee_id, login, actor, rol, motivo)
-  values ('alta', v_emp, '<VIEJO>', null, 'sistema', 'Carga PASE-252 con firma del dueño');
+  insert into public.employee_pos_logins (employee_id, location_id, login, principal) values (v_emp, v_loc, '<VIEJO>', false);
+  insert into public.employee_pos_logins_bitacora (accion, employee_id, location_id, login, actor, rol, motivo)
+  values ('alta', v_emp, v_loc, '<VIEJO>', null, 'sistema', 'Carga PASE-252 con firma del dueño');
 end $c$;
 commit;
 ```
 
-Después (solo lectura): el login viejo ya no sale en el aviso «sin empleado» y `pos_persona_clave('<VIEJO>', null)` =
-`'<NUEVO>'` (como service_role, o mirando Ventas → Equipo: una sola fila con las 6 facturas del 7 y 8-dic sumadas).
+Después (solo lectura): el login viejo ya no sale en el aviso y `pos_persona_clave('<VIEJO>', null, 'santa-teresa')` =
+`pos_persona_clave('<NUEVO>', null)` (como service_role, o en Ventas → Equipo: una sola fila con las facturas de los dos).
 
 ## 9. Validación física (dueño)
 
-1. Admin → Empleados, como owner: el empleado del caso muestra «Logins del PoS: <NUEVO>, <VIEJO>».
-2. El aviso «Login del PoS <VIEJO> sin empleado: asignar» ya no aparece.
+1. Admin → Empleados, como owner: el empleado del caso muestra «Logins del PoS (Santa Teresa): <NUEVO>, <VIEJO>».
+2. El aviso «Login del PoS <VIEJO> de Santa Teresa sin empleado: asignar» ya no aparece.
 3. Ventas → Equipo del 7 y 8-dic: las cuentas del login viejo salen con el nombre del empleado.
-4. Como manager (si hay uno a mano): ve la línea «Logins del PoS» y el aviso; en su propia fila no aparece «(+ agregar)».
+4. Como manager de Santa Teresa: ve «(+ agregar)» en los empleados de Santa Teresa y no en su propia fila.
+5. «+ Agregar» con un login y sin local: dice «Elegí el local del empleado…» y no guarda.
 
 ## 10. Firma y bitácora
 
 | Paso | Quién | Cuándo (-06:00) | Resultado |
 |---|---|---|---|
-| Ratificar el bloque 250–299 | dueño | | |
+| Bloque 250–299 | dueño | 11-dic | ratificado |
 | Firma sobre el SHA | dueño | | |
-| Humo antes | coordinador | | |
+| Humo antes (base y Edge) | coordinador | | |
 | Merge → Branching | coordinador | | |
-| Humo después | coordinador | | |
+| Humo después (base y Edge) | coordinador | | |
 | Carga 252 (A o B) | dueño / coordinador | | |
 | Validación física | dueño | | |

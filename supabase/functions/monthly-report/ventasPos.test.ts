@@ -146,6 +146,14 @@ describe('diasDelPos: de las filas al día, igual que la app', () => {
     expect(sb.llamadas[0].ops).toContainEqual(['eq', ['location_id', 'santa-teresa']])
   })
 
+  it('sin la vista de la 252 (o si falla), cae al mapa de antes y el reporte no se cae', async () => {
+    const sb = clienteFalso({ employees: [{ pos_login: '901', full_name: 'NOMBRE FICTICIO' }] })
+    const falla = { ...sb, from: (t: string) => t === 'pos_login_empleado'
+      ? { select: () => ({ eq: () => ({ order: () => ({ order: () => ({ range: async () => ({ data: null, error: { message: 'relation does not exist' } }) }) }) }) }) }
+      : sb.from(t) }
+    expect(await leerNombres(falla, 'santa-teresa')).toEqual({ '901': 'NOMBRE FICTICIO' })
+  })
+
   it('sin tickets → sin días (el correo sale «sin datos», no con ceros)', async () => {
     expect(await diasDelPos(clienteFalso({}), { desde: '2026-11-01', hasta: '2026-11-14' })).toEqual({ dias: {}, pm: {} })
   })

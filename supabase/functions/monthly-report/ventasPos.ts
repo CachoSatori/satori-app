@@ -90,10 +90,17 @@ export async function leerLineas(sb: Cliente, ids: string[]): Promise<Fila[]> {
  * login que no esté acá sale «<código> · sin asignar» y el reporte sigue.
  */
 export async function leerNombres(sb: Cliente, local: string): Promise<Record<string, string>> {
-  const logins = await leerTodo('nombres_logins', (a, b) => tabla(sb, 'pos_login_empleado')
-    .select('location_id,login,employee_id').eq('location_id', local)
-    .order('login', { ascending: true }).order('employee_id', { ascending: true })
-    .range(a, b))
+  let logins: Fila[]
+  try {
+    logins = await leerTodo('nombres_logins', (a, b) => tabla(sb, 'pos_login_empleado')
+      .select('location_id,login,employee_id').eq('location_id', local)
+      .order('login', { ascending: true }).order('employee_id', { ascending: true })
+      .range(a, b))
+  } catch {
+    // Sin la vista (antes de la 252, o si falla): el mapa de antes (employees.pos_login). Con un solo local en la app
+    // da lo mismo; el reporte no se cae por los nombres.
+    return leerNombresPrincipal(sb)
+  }
   if (logins.length === 0) return {}
   const empleados = await leerTodo('nombres', (a, b) => tabla(sb, 'employees')
     .select('id,full_name').order('id', { ascending: true })
@@ -103,6 +110,18 @@ export async function leerNombres(sb: Cliente, local: string): Promise<Record<st
   for (const f of logins) {
     if (String(f.location_id ?? '') !== local) continue   // solo ESTE local (el mismo login puede ser otra persona en otro)
     const login = String(f.login ?? '').trim(), nombre = porId.get(String(f.employee_id ?? '')) ?? ''
+    if (login && nombre) out[login] = nombre
+  }
+  return out
+}
+
+/** El mapa de antes de la 252: `employees.pos_login → full_name` (solo el principal, sin local). Respaldo. */
+export async function leerNombresPrincipal(sb: Cliente): Promise<Record<string, string>> {
+  const { data, error } = await tabla(sb, 'employees').select('pos_login, full_name').not('pos_login', 'is', null)
+  exigir('nombres', error)
+  const out: Record<string, string> = {}
+  for (const e of (data ?? []) as Array<{ pos_login: string | null; full_name: string | null }>) {
+    const login = (e.pos_login ?? '').trim(), nombre = (e.full_name ?? '').trim()
     if (login && nombre) out[login] = nombre
   }
   return out

@@ -141,5 +141,6 @@ describe('guarda estática: index.ts usa fechas.ts y no ignora errores de lectur
     // mig 252: los nombres también van por leerTodo (por local: pos_login_empleado + employees)
     expect(vp).toMatch(/leerTodo\('nombres_logins'/)
     expect(vp).toMatch(/leerTodo\('nombres'/)
+    expect(vp).toMatch(/exigir\('nombres', error\)/)   // el respaldo (mapa de antes) también revisa su error
   })
 })

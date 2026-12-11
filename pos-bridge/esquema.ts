@@ -110,6 +110,13 @@ export const CATALOGO: Record<TablaKey, DefTabla> = {
       estado:        opt('estado de la línea (X = anulada, fuera)', 'Estado'),
       descuento:     opt('descuento de la línea (% o monto según TipoDescuento)', 'Descuento'),
       tipodescuento: opt("'P' = porcentaje · 'M' = monto", 'TipoDescuento'),
+      // Hora por plato (mig 250): datetime sin zona = hora de pared de CR. Opcionales: sin ellas la
+      // línea viaja sin horas, nunca con una inventada. Ver `tiempos.ts`.
+      fecharegistra:   opt('hora en que se comandó la línea', 'FechaRegistra'),
+      fechaenvia:      opt('hora de envío a cocina', 'FechaEnvia'),
+      fechapreparando: opt('hora en que cocina empezó a preparar', 'FechaPreparando'),
+      fechaprepara:    opt('hora en que el plato quedó listo', 'FechaPrepara'),
+      fechasirve:      opt('hora en que se sirvió', 'FechaSirve'),
     },
   },
   facturasdet: {

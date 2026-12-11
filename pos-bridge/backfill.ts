@@ -35,9 +35,11 @@ import {
 } from './backfillPlan.ts'
 import { describirAgente, loadAgenteConfig, type AgenteConfig } from './configAgente.ts'
 import { loadEnv } from './config.ts'
+import { rangoDia } from './consulta.ts'
 import { aTicketIngest, extrasPorFactura, primerDiaConVentas } from './consultaAgente.ts'
 import { abrirSesion, extraerDiaEnSesion, type SesionPos } from './extraerDia.ts'
 import { pushIngest, type IngestNdfResult } from './pushIngest.ts'
+import { HORAS_LINEA, pegarTiempos, puedeLeerTiempos, sqlTiemposLineas, type FilaTiempo } from './tiempos.ts'
 
 // ── Puertos ────────────────────────────────────────────────────────────────────
 // Las tres cosas que tocan el mundo. Inyectadas → el barrido se prueba con mocks,
@@ -70,10 +72,22 @@ export async function leerDiaBackfill(
 ): Promise<{ tickets: TicketIngest[]; avisos: string[] }> {
   const ext = await extraerDiaEnSesion(sesion, fecha, uploadedAt)
   const extras = extrasPorFactura(ext.facturas)
-  return {
-    tickets: ext.tickets.map((t) => aTicketIngest(t, extras.get(t.numero_factura) ?? {})),
-    avisos:  ext.avisos,
+  const tickets = ext.tickets.map((t) => aTicketIngest(t, extras.get(t.numero_factura) ?? {}))
+  // Hora por plato (mig 250): el MISMO armado que el agente. Sin esto un re-backfill mandaría las
+  // líneas sin horas y, como el Edge las reemplaza enteras, borraría las que guardó el agente.
+  if (tickets.length === 0 || !puedeLeerTiempos(sesion.esquema)) return { tickets, avisos: ext.avisos }
+  const filas = await sesion.conn.query<FilaTiempo>(sqlTiemposLineas(sesion.esquema), rangoDia(fecha))
+  return { tickets: pegarTiempos(tickets, filas.rows).tickets, avisos: ext.avisos }
+}
+
+/** Cuántas líneas llevan al menos una hora por plato (humo del pase: solo números). */
+export function conteoLineasConHora(tickets: readonly Pick<TicketIngest, 'items'>[]): { conHora: number; lineas: number } {
+  let conHora = 0, lineas = 0
+  for (const t of tickets) for (const it of t.items) {
+    lineas++
+    if (HORAS_LINEA.some(([, c]) => it[c] != null)) conHora++
   }
+  return { conHora, lineas }
 }
 
 /**
@@ -146,11 +160,12 @@ export async function correrDia(
     // quedan sin salonero. Solo conteos: es el humo del pase en la PC del PoS.
     const { porLineas, sinSalonero, porLineasFueraSalon } = conteoSalonero(tickets)
     const feSinClave = conteoFeSinClave(tickets)
+    const hora = conteoLineasConHora(tickets)
     if (dryRun) {
       puertos.log(
         `    ${fecha}  tickets=${tickets.length} líneas=${lineas} con_descuento=${conDescuento} ` +
         `salonero_por_lineas=${porLineas} salonero_por_lineas_no_salon=${porLineasFueraSalon} ` +
-        `salonero_null=${sinSalonero} fe_sin_clave=${feSinClave}  (dry-run: NO se envía)`,
+        `salonero_null=${sinSalonero} fe_sin_clave=${feSinClave} lineas_con_hora=${hora.conHora}/${hora.lineas}  (dry-run: NO se envía)`,
       )
       return { fecha, tickets: tickets.length, guardados: 0, lineas, error: null }
     }
@@ -160,7 +175,8 @@ export async function correrDia(
     puertos.log(
       `    ${fecha}  tickets=${tickets.length} guardados=${res.tickets_guardados} ` +
       `líneas=${res.lineas_guardadas}${res.invalid ? ` inválidos=${res.invalid}` : ''} ` +
-      `salonero_por_lineas=${porLineas} salonero_por_lineas_no_salon=${porLineasFueraSalon} fe_sin_clave=${feSinClave}`,
+      `salonero_por_lineas=${porLineas} salonero_por_lineas_no_salon=${porLineasFueraSalon} fe_sin_clave=${feSinClave} ` +
+      `lineas_con_hora=${hora.conHora}/${hora.lineas}`,
     )
     return {
       fecha,

@@ -71,17 +71,30 @@ export async function leerVentanaJornada(sb: Cliente, dia: string, local: string
   return { tickets, lineas }
 }
 
-/** Nombre (employees.full_name) de los logins pedidos. Lo que no esté, no viene. */
-export async function leerNombres(sb: Cliente, logins: string[]): Promise<Record<string, string>> {
+/**
+ * Nombre (employees.full_name) de los logins pedidos, EN ESE LOCAL. Mig 252 (dueño, 11-dic): el login es único por
+ * local; se lee `pos_login_empleado` (principal y adicionales vigentes) del local del cierre. Lo que no esté, no viene.
+ */
+export async function leerNombres(sb: Cliente, logins: string[], local: string): Promise<Record<string, string>> {
   if (logins.length === 0) return {}
-  const filas = await leerTodo('nombres', (a, b) => tabla(sb, 'employees')
-    .select('pos_login,full_name')
-    .in('pos_login', logins)
-    .order('pos_login', { ascending: true })
+  const filas = await leerTodo('nombres_logins', (a, b) => tabla(sb, 'pos_login_empleado')
+    .select('location_id,login,employee_id')
+    .eq('location_id', local)
+    .in('login', logins)
+    .order('login', { ascending: true }).order('employee_id', { ascending: true })
     .range(a, b))
+  const delLocal = filas.filter(f => String(f.location_id ?? '') === local)
+  const ids = [...new Set(delLocal.map(f => String(f.employee_id ?? '')).filter(Boolean))]
+  if (ids.length === 0) return {}
+  const empleados = await leerTodo('nombres', (a, b) => tabla(sb, 'employees')
+    .select('id,full_name')
+    .in('id', ids)
+    .order('id', { ascending: true })
+    .range(a, b))
+  const porId = new Map(empleados.map(e => [String(e.id ?? ''), String(e.full_name ?? '').trim()]))
   const out: Record<string, string> = {}
-  for (const f of filas) {
-    const login = String(f.pos_login ?? '').trim(), nombre = String(f.full_name ?? '').trim()
+  for (const f of delLocal) {
+    const login = String(f.login ?? '').trim(), nombre = porId.get(String(f.employee_id ?? '')) ?? ''
     if (login && nombre && !out[login]) out[login] = nombre
   }
   return out

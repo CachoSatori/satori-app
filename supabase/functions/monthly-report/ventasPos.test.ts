@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import * as V from './ventasPos.gen.js'
-import { diasDelPos, leerLineas, leerTickets, netaDelPeriodo, totalesDelPeriodo, type DiaData } from './ventasPos'
+import { diasDelPos, leerLineas, leerNombres, leerTickets, netaDelPeriodo, totalesDelPeriodo, type DiaData } from './ventasPos'
 import { compararConXls } from './controlXls'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
@@ -117,7 +117,9 @@ describe('diasDelPos: de las filas al día, igual que la app', () => {
   it('con las filas del caso da los mismos días que esperado.json (y el 7, fuera de rango, no)', async () => {
     const sb = clienteFalso({
       pos_ndf_tickets: caso.tickets, pos_ndf_ticket_lines: caso.lineas,
-      employees: Object.entries(caso.nombres).map(([pos_login, full_name]) => ({ pos_login, full_name })),
+      // mig 252: los nombres salen de pos_login_empleado (por local) + employees
+      pos_login_empleado: Object.keys(caso.nombres).map((login, i) => ({ location_id: 'santa-teresa', login, employee_id: `e${i}` })),
+      employees: Object.values(caso.nombres).map((full_name, i) => ({ id: `e${i}`, full_name })),
     })
     const { dias } = await diasDelPos(sb, caso.rango)
     expect(JSON.parse(JSON.stringify(dias))).toEqual(
@@ -131,6 +133,17 @@ describe('diasDelPos: de las filas al día, igual que la app', () => {
     const sb = clienteFalso({ pos_ndf_tickets: tickets, pos_ndf_ticket_lines: lineas, employees: [] })
     const { dias } = await diasDelPos(sb, caso.rango)
     expect(Object.keys(dias['2026-10-05'].saloneros)).toContain('023 · sin asignar')
+  })
+
+  it('252: el mismo login en otro local es otra persona: solo cuenta el del local del reporte', async () => {
+    const sb = clienteFalso({
+      pos_login_empleado: [{ location_id: 'nosara', login: '901', employee_id: 'n1' }, { location_id: 'santa-teresa', login: '901', employee_id: 's1' },
+                           { location_id: 'santa-teresa', login: '902', employee_id: 's1' }],
+      employees: [{ id: 'n1', full_name: 'NOMBRE NOSARA' }, { id: 's1', full_name: 'NOMBRE SANTA TERESA' }],
+    })
+    expect(await leerNombres(sb, 'santa-teresa')).toEqual({ '901': 'NOMBRE SANTA TERESA', '902': 'NOMBRE SANTA TERESA' })
+    expect(await leerNombres(sb, 'nosara')).toEqual({ '901': 'NOMBRE NOSARA' })
+    expect(sb.llamadas[0].ops).toContainEqual(['eq', ['location_id', 'santa-teresa']])
   })
 
   it('sin tickets → sin días (el correo sale «sin datos», no con ceros)', async () => {

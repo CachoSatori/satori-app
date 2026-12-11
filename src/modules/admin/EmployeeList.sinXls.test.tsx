@@ -9,7 +9,8 @@ const rol = vi.hoisted(() => ({ v: 'owner' }))
 const api = vi.hoisted(() => ({
   updateEmployee: vi.fn(), createEmployee: vi.fn(), toggleEmployeeActive: vi.fn(), linkProfileToEmployee: vi.fn(),
   getAllProfiles: vi.fn(async () => []),
-  getLoginsPos: vi.fn(async (): Promise<Array<{ login: string; employee_id: string; principal: boolean }>> => []), agregarLoginPos: vi.fn(), quitarLoginPos: vi.fn(),
+  getLoginsPos: vi.fn(async (): Promise<Array<{ login: string; employee_id: string; location_id: string; principal: boolean }>> => []), agregarLoginPos: vi.fn(), quitarLoginPos: vi.fn(),
+  getMisLocalesEstrictos: vi.fn(async (): Promise<string[]> => []),
 }))
 // Si la pantalla volviera a leer el Excel, encontraría un nombre sin vincular («NOMBRE SUELTO») y armaría la lista.
 const ventas = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ vi.mock('../../shared/api/ventas', () => ventas)
 import EmployeeList from './EmployeeList'
 
 const emp = (id: string, full_name: string, pos_name: string | null, pos_login: string | null) =>
-  ({ id, full_name, role: 'salonero', profile_id: null, is_active: true, pos_name, pos_login, created_at: '', updated_at: '' }) as Employee
+  ({ id, full_name, role: 'salonero', profile_id: null, is_active: true, pos_name, pos_login, location_id: 'santa-teresa', created_at: '', updated_at: '' }) as Employee
 const EMPS = [emp('e1', 'ANA PRUEBA', 'ANA EXCEL', '034'), emp('e2', 'BETO PRUEBA', null, null)]
 
 describe.each(['owner', 'manager'])('EmployeeList sin Excel (%s)', (r) => {

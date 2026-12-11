@@ -15,7 +15,7 @@ function deps(over: Partial<DepsResumen> = {}) {
   const d: DepsResumen = {
     logica: L,
     leerVentana: async (dia, local) => { lecturas.push(`${local}:${dia}`); return diaFicticio(dia, dia === '2026-11-10' ? 1.2 : 1) },
-    leerNombres: async (logins) => { pedidos.push(logins); return { '901': 'NOMBRE FICTICIO UNO' } },
+    leerNombres: async (logins, local) => { pedidos.push([local, ...logins]); return { '901': 'NOMBRE FICTICIO UNO' } },
     ahora: AHORA,
     ...over,
   }
@@ -48,7 +48,7 @@ describe('resumenParaCierre', () => {
     const r = await resumenParaCierre(CIERRE, d)
     expect(r.motivo).toBeNull()
     expect(lecturas).toEqual(['santa-teresa:2026-11-10', 'santa-teresa:2026-11-03'])
-    expect(pedidos).toEqual([['901', '902']])   // más vendió y mejor promedio, nadie más
+    expect(pedidos).toEqual([['santa-teresa', '901', '902']])   // más vendió y mejor promedio, nadie más; del local del cierre (252)
     expect(r.resumen?.actual.dia).toBe('2026-11-10')
     expect(r.resumen?.anterior?.dia).toBe('2026-11-03')
     expect(r.resumen?.actual.masVendio?.nombre).toBe('NOMBRE FICTICIO UNO')

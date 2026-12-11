@@ -48,6 +48,7 @@ export interface Employee {
   is_active: boolean
   pos_name: string | null   // nombre exacto en el XLS de ventas/POS (clave de dias.saloneros); null = sin vincular
   pos_login?: string | null // login del PoS (mig 062, 3 dígitos); solo el owner lo cambia (trigger club_employees_pos_login_guardia)
+  location_id?: string | null // local del empleado (mig 244); el login del PoS es único POR local (mig 252)
   created_at: string
   updated_at: string
 }

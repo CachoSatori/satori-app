@@ -75,7 +75,7 @@ export async function getLentesDesdePos(
   }
   const [lineas, nombres] = await Promise.all([
     getLineasDeTickets(tickets.map(t => t.id)),
-    getSaloneroNombres(),
+    getSaloneroNombres(local),
   ])
   return { ...armarLentes(tickets, lineas, rango), nombres }
 }

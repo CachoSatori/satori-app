@@ -12,7 +12,6 @@ import {
   fechaCortaCR, revisarDocumentos, mensajeBloqueo, MSG_PARECIDA, MSG_FOTO_VARIAS_PAGO, elegirParaPago,
 } from '../../shared/utils/facturaDuplicada'
 import { fi, todayStr } from './cashUtils'
-import { useManagerOverride } from '../../shared/ManagerOverride'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { puedeCambiarDatosPago } from '../../shared/utils/proveedorDatosPago'
 import EditarProveedor from '../proveedores/EditarProveedor'
@@ -38,7 +37,6 @@ interface Props {
 const empty = FORM_VACIO
 
 export default function CashProveedores({ suppliers, movements, credits, applications, sessions = [], onRefresh }: Props) {
-  const requireManager = useManagerOverride()
   const { profile } = useAuth()
   // Mig 215 + 245 (D-3): datos de pago y desactivar, owner y contador. La base lo hace cumplir; para el resto, solo lectura.
   const esDueno = puedeCambiarDatosPago(profile?.role)
@@ -93,11 +91,13 @@ export default function CashProveedores({ suppliers, movements, credits, applica
   const toggleCred = useCallback((id: string) =>
     setExpandedCred(prev => prev === id ? null : id), [])
 
+  // (PR 5, ronda 2) La «×» solo la ven owner y contador (D-3, 245), los mismos que la base deja desactivar: no se pide
+  // la contraseña de gerencia (al contador se la pedía; en /proveedores desactiva sin pedirla). La base sigue mandando.
   const handleDelete = async (id: string) => {
+    if (!esDueno) return
     if (!window.confirm('¿Desactivar este proveedor?')) return
-    if (!(await requireManager()).ok) return
     try { await deactivateSupplier(id); onRefresh() }
-    catch { /* noop */ }
+    catch (e) { window.alert(e instanceof Error ? e.message : 'No se pudo desactivar') }
   }
 
 

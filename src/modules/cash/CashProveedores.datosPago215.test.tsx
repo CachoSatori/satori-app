@@ -6,13 +6,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import type { Supplier } from '../../shared/types/database'
 
-const m = vi.hoisted(() => ({ rol: 'cajero', escribir: vi.fn(async (p: unknown) => p) }))
+const m = vi.hoisted(() => ({ rol: 'cajero', escribir: vi.fn(async (p: unknown) => p),
+  // Como el de verdad: owner y manager pasan sin pedir; al resto le pide la contraseña de gerencia (acá: la cancela).
+  override: vi.fn(async () => ({ ok: false })) }))
 vi.mock('../../shared/api/cash', () => ({ updateSupplier: m.escribir, deactivateSupplier: m.escribir, sendPagoProveedorEmail: vi.fn() }))
 // (Proveedores PR 3) «+ Nuevo» abre el alta compartida: su API no toca la red en estas pruebas.
 vi.mock('../../shared/api/proveedores', () => ({ buscarProveedor: vi.fn(async () => []), altaProveedor: vi.fn(), getProveedor: vi.fn() }))
 vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: vi.fn(async () => []) }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: m.rol, full_name: 'X' } }) }))
-vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
+vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => async () => {
+  await m.override(); return { ok: m.rol === 'owner' || m.rol === 'manager' }
+} }))
 vi.mock('../../shared/FacturaVerify', () => ({ default: () => null }))
 
 import CashProveedores from './CashProveedores'
@@ -24,7 +28,7 @@ const sup = { id: 'S', name: 'Proveedor de prueba', category: 'Otros', contact: 
 const abrirEdicion = () => { fireEvent.click(screen.getByRole('button', { name: '✏' })) }
 const iban = () => screen.getByPlaceholderText('CR00...') as HTMLInputElement
 
-beforeEach(() => { cleanup(); m.escribir.mockClear() })
+beforeEach(() => { cleanup(); m.escribir.mockClear(); m.override.mockClear() })
 const pintar = (rol: string) => {
   m.rol = rol
   render(<CashProveedores suppliers={[sup]} movements={[]} credits={[]} applications={[]} onRefresh={vi.fn()} />)
@@ -78,5 +82,16 @@ describe('Proveedores — datos de pago solo el dueño (mig 215)', () => {
     abrirEdicion()
     expect(screen.queryByRole('note')).toBeNull()
     expect(iban().disabled).toBe(false)
+  })
+
+  // (PR 5, ronda 2) D-3: el contador desactiva desde la lista vieja igual que en /proveedores, sin contraseña de gerencia.
+  // Mutación: volver a poner `requireManager()` en handleDelete → cae (al contador se la pide y no desactiva).
+  it('contador: la «×» desactiva sin pedir la contraseña de gerencia', async () => {
+    pintar('contador')
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    fireEvent.click(screen.getByRole('button', { name: 'Desactivar proveedor' }))
+    await waitFor(() => expect(m.escribir).toHaveBeenCalledWith('S'))
+    expect(m.override).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 })

@@ -16,7 +16,7 @@ const CRUDO = {
     id: 'L1', nombre: 'Estante del fondo', orden: 1, envio: null,
     productos: [
       { id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', orden: 1, banda_min: 2, banda_max: 18, stock: 9191, costo: 7373, proveedor: 'Distribuidora Ficticia' },
-      { id: 'p2', nombre: 'Harina', unidad: 'g', orden: 2, banda_min: null, banda_max: null, costo_manual: 6262 },
+      { id: 'p2', nombre: 'Harina', unidad: 'g', orden: 2, costo_manual: 6262 },
     ],
   }],
 }
@@ -28,7 +28,9 @@ function fuente(extra: Partial<FuenteConteo> = {}): FuenteConteo {
   return {
     modo: 'aparato', local: 'local-ficticio', areas: ['barra'], almacen: almacenMemoria(), cadaMs: 0,
     catalogo: async () => ({ ok: true, data: parsearCatalogo(CRUDO)! }),
-    vezPasada: async () => ({ ok: true, data: { fuera: true, fecha: '2026-11-30', cantidad: 6 } }),
+    // el servidor (mig 247) decide: Ron fuera de 2–18, Harina sin historia
+    vezPasada: async (_l, p, valor) => ({ ok: true, data: p === 'p1' && (valor < 2 || valor > 18)
+      ? { fuera: true, fecha: '2026-11-30', cantidad: 6 } : { fuera: false, fecha: null, cantidad: null } }),
     enviar: async i => { enviados.push(i); return respuesta },
     nuevoId: () => `00000000-0000-4000-8000-00000000000${++n}`,
     ahora: () => new Date('2026-12-07T13:00:00Z'),
@@ -54,12 +56,12 @@ describe('ConteoFlujo', () => {
     await entrarAlLugar(u)
     expect((await screen.findAllByText('Ron ficticio')).length).toBeGreaterThan(0)
     const html = container.innerHTML + JSON.stringify(localStorage)
-    for (const prohibido of ['8765', '4321', '9191', '7373', '6262', 'Distribuidora', 'stock', 'costo', 'proveedor']) {
+    for (const prohibido of ['8765', '4321', '9191', '7373', '6262', 'Distribuidora', 'stock', 'costo', 'proveedor', 'banda']) {
       expect(html).not.toContain(prohibido)
     }
   })
 
-  it('valor FUERA DE BANDA sin confirmar no se envía; con «Sí, son N» sí', async () => {
+  it('valor que el SERVIDOR dice fuera de banda: sin confirmar no se envía; con «Sí, son N» sí', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={fuente()} />)
     await entrarAlLugar(u)
@@ -120,6 +122,47 @@ describe('ConteoFlujo', () => {
     await u.click(screen.getByRole('button', { name: 'Probar ahora' }))
     await waitFor(() => expect(f.almacen.leer()).toHaveLength(0))
     expect(enviados.map(e => e.id)).toEqual(['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001'])
+  })
+
+  it('«la vez pasada» sin señal: no frena el conteo; el servidor devuelve «a confirmar» y «Sí, están bien» reenvía con el MISMO id', async () => {
+    const u = userEvent.setup()
+    const f = fuente({ vezPasada: async () => ({ ok: false, error: 'Sin señal', red: true }) })
+    respuesta = { tipo: 'ok', repetido: false, tipo_guardado: 'completo',
+      a_confirmar: [{ producto_id: 'p1', cantidad: 40, fecha: '2026-11-30', vez_pasada: 6 }] }
+    render(<ConteoFlujo fuente={f} />)
+    await entrarAlLugar(u)
+    await teclear(u, '40')
+    await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+    await u.click(await screen.findByRole('button', { name: 'No hay (0)' }))     // siguió a Harina sin preguntar
+    await u.click(screen.getByRole('button', { name: 'Enviar' }))
+    await waitFor(() => expect(enviados).toHaveLength(1))
+    expect(enviados[0].envio.lineas[0]).toMatchObject({ producto_id: 'p1', cantidad: 40, fuera_confirmado: false })
+    expect(await screen.findByText(/confirmalos arriba/)).toBeTruthy()
+    const caja = screen.getByTestId('confirmar-00000000-0000-4000-8000-000000000001')
+    expect(caja.textContent).toContain('Ron ficticio')
+    expect(caja.textContent).toContain('40 botella')
+    expect(caja.textContent).toContain('6 botella')
+    expect(screen.getByTestId('estado-L1').textContent).toBe('Hay números para confirmar')
+    respuesta = { tipo: 'ok', repetido: true, tipo_guardado: 'completo', a_confirmar: [] }
+    await u.click(screen.getByRole('button', { name: 'Sí, están bien' }))
+    await waitFor(() => expect(enviados).toHaveLength(2))
+    expect(enviados[1].id).toBe(enviados[0].id)
+    expect(enviados[1].envio.lineas[0]).toMatchObject({ producto_id: 'p1', cantidad: 40, fuera_confirmado: true })
+    await waitFor(() => expect(f.almacen.leer()).toEqual([]))
+  })
+
+  it('«Que lo vea el encargado»: sale del aparato (el envío ya está guardado «a confirmar» en la base)', async () => {
+    const u = userEvent.setup()
+    const pend: ItemCola = { id: '00000000-0000-4000-8000-0000000000c1', modo: 'aparato', local: 'local-ficticio', area: 'barra',
+      fecha_catalogo: '2026-12-07', creado_en: 'x', intentos: 1, estado: 'confirmar',
+      a_confirmar: [{ producto_id: 'p1', cantidad: 40, fecha: null, vez_pasada: 6 }],
+      envio: { id: '00000000-0000-4000-8000-0000000000c1', lugar_id: 'L1', empleado_id: 'e1', tipo: 'completo', enviado_en: 'x',
+        lineas: [{ producto_id: 'p1', cantidad: 40, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: false }] } }
+    const f = fuente({ almacen: almacenMemoria([pend]) })
+    render(<ConteoFlujo fuente={f} />)
+    await u.click(await screen.findByRole('button', { name: 'Que lo vea el encargado' }))
+    expect(f.almacen.leer()).toEqual([])
+    expect(enviados).toHaveLength(0)
   })
 
   it('«¿Son gramos?» en un producto en gramos con un número chico', async () => {

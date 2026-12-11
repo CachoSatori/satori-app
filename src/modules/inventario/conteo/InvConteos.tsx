@@ -3,7 +3,7 @@
 // defecto: si tenés uno solo, es ese; si tenés más, lo elegís. La revisión y aprobación de conteos es C3.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
-import { conteoCatalogo, conteoEnviar, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
+import { conteoCatalogo, conteoEnviar, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal } from './colaConteo'
 import { AREAS, SUBS_CONTEO, subsDeRol, type SubConteo } from './conteoLogica'
@@ -42,6 +42,7 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
   const fuente = useMemo<FuenteConteo | null>(() => local ? ({
     modo: 'sesion', local, areas: [...AREAS], almacen: almacenLocal(claveColaSesion(usuario)),
     catalogo: (area, l) => conteoCatalogo(l ?? local, area),
+    vezPasada: (lugar, producto, valor) => conteoVezPasada(local, lugar, producto, valor),
     enviar: item => conteoEnviar(item.local, item.envio),
   }) : null, [local, usuario])
 

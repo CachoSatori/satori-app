@@ -128,11 +128,22 @@ export interface TicketIngest extends TicketMapeado {
   clave_fe?:          string | null
   /** `FAC_Pedidos.FechaRegistra` del pedido de la factura, con zona explícita. */
   pedido_abierto_en?: string | null
+  /** Las líneas pueden llevar las horas por plato (mig 250). */
+  items:              LineaIngest[]
 }
 
-/** Una línea = el `ItemMapeado` de la Fase 1a más el precio unitario. */
+/**
+ * Una línea = el `ItemMapeado` de la Fase 1a más el precio unitario y, desde la mig 250, las
+ * horas por plato de `FAC_PedidosDet` con zona explícita. Opcionales: un puente viejo no las manda
+ * y la línea se guarda con las cinco en null.
+ */
 export interface LineaIngest extends ItemMapeado {
   precio?: number | null
+  comandada_en?:      string | null
+  enviada_cocina_en?: string | null
+  preparando_en?:     string | null
+  lista_en?:          string | null
+  servida_en?:        string | null
 }
 
 /**
@@ -249,6 +260,12 @@ export interface LineaRow {
   es_cortesia:     boolean
   /** El mesero que comandó la línea. Aditivo: `null` en el histórico ya ingestado. */
   usuario_registra: string | null
+  /** Hora por plato (mig 250). `null` si el puente no la mandó, vino vacía o sin zona. */
+  comandada_en:      string | null
+  enviada_cocina_en: string | null
+  preparando_en:     string | null
+  lista_en:          string | null
+  servida_en:        string | null
 }
 
 export interface OpenRow {
@@ -349,6 +366,12 @@ export function normalizarLinea(l: unknown): LineaRow | null {
     es_extra:        x.es_extra === true,
     es_cortesia:     x.es_cortesia === true,
     usuario_registra: texto(x.usuario_registra),
+    // Mig 250: una hora sin zona o ilegible se descarta (null), nunca tumba la línea ni el ticket.
+    comandada_en:      instanteOpcionalONull(x.comandada_en),
+    enviada_cocina_en: instanteOpcionalONull(x.enviada_cocina_en),
+    preparando_en:     instanteOpcionalONull(x.preparando_en),
+    lista_en:          instanteOpcionalONull(x.lista_en),
+    servida_en:        instanteOpcionalONull(x.servida_en),
   }
 }
 

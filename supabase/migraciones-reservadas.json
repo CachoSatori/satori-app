@@ -25,6 +25,12 @@
       "desde": 200,
       "hasta": 249,
       "que": "Caja / operación, segundo bloque (el 087–99 está lleno). Abierto el 25-nov para la 200; ratificado por el dueño el 25-nov 23:50 CR"
+    },
+    "operacion3": {
+      "tipo": "creacion",
+      "desde": 250,
+      "hasta": 299,
+      "que": "Caja / operación, tercer bloque (el 200–249 está lleno). Abierto el 11-dic con la 250 (puente unificado)."
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -925,6 +931,12 @@
       "bloque": "operacion2",
       "rama": "claude/recetas-r2-esquema",
       "destino": "Recetas R2 (SPEC-recetas-inventario-2026-12-10 fila R2; SPEC-recetario-interactivo §2–§3, D1–D11): seis tablas nuevas inv_recetas (tipo plato · preparacion · reventa), inv_receta_categorias, inv_receta_versiones, inv_receta_lineas (insumo O sub-receta, sin merma), inv_receta_insumos (glosario común, D-XML-1) e inv_receta_local, SIN columnas de plata; versión publicada inmutable (disparador), huella (mismo contenido = una versión), vigente_desde; base (owner) y variante por local (owner o su manager); escritura solo por funciones SECURITY DEFINER; RLS por rol, área y local estricto (D-G28-3, ayudante propio, sin depender de la 244/245); bucket privado recetario-fotos. Unidades de R1 (oz de receta = 30 ml, D-G23-7). No escribe cash_movements (I5) ni toca recipes/recipe_ingredients/ingredients. Número asignado por el coordinador (10-dic). Ronda 2 (verificador, 10-dic): unidad de la línea compatible con la base del insumo (dash, pizca y a gusto pasan); insumo usado por una ficha publicada no cambia de unidad base; tabla inv_receta_insumo_cambios (solo inserta) registra cambios del glosario, alérgenos incluidos. PR en borrador SIN FIRMA."
+    },
+    "250": {
+      "nombre": "pos_ndf_hora_por_plato",
+      "bloque": "operacion3",
+      "rama": "claude/puente-hora-plato-prod",
+      "destino": "Hora por plato del PoS: 5 columnas nulas sin default en pos_ndf_ticket_lines (comandada_en, enviada_cocina_en, preparando_en, lista_en, servida_en) + pos_ndf_ingestar las guarda (cuerpo de la 082 de prod con un único cambio en el insert de líneas; firma y permisos iguales) + helper pos_ndf_hora_linea (solo con zona, si no null). Sin plata. Va con la Edge ingest-ndf (normalizarLinea) y el puente unificado (claude/puente-unificado). PR en borrador CON FIRMA."
     }
   },
   "omitidas": {

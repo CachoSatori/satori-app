@@ -275,8 +275,30 @@ describe('normalizarLinea', () => {
         codigo_producto: null, nombre: null, cantidad: 0, precio: null, monto: 0,
         familia: null, es_pax: false, es_extra: false, es_cortesia: false,
         usuario_registra: null,
+        comandada_en: null, enviada_cocina_en: null, preparando_en: null, lista_en: null, servida_en: null,
       })
     expect(normalizarLinea('no soy objeto')).toBeNull()
+  })
+
+  it('mig 250: horas por plato con zona pasan a UTC; sin zona, vacías o basura → null (nunca tumban la línea)', () => {
+    const l = normalizarLinea({
+      codigo: '100', cantidad: 1, monto: 1000,
+      comandada_en: '2026-12-10 19:05:00-06:00',
+      enviada_cocina_en: '2026-12-10 19:05:30',   // sin zona: se descarta
+      preparando_en: '',
+      lista_en: 'basura',
+      servida_en: '2026-12-10 19:30:00-06:00',
+    })
+    expect(l).not.toBeNull()
+    expect(l?.comandada_en).toBe('2026-12-11T01:05:00.000Z')
+    expect(l?.enviada_cocina_en).toBeNull()
+    expect(l?.preparando_en).toBeNull()
+    expect(l?.lista_en).toBeNull()
+    expect(l?.servida_en).toBe('2026-12-11T01:30:00.000Z')
+    expect(l?.monto).toBe(1000)
+    // Puente viejo: no manda las claves → las cinco en null.
+    const v = normalizarLinea({ codigo: '100', cantidad: 1, monto: 1000 })
+    expect([v?.comandada_en, v?.enviada_cocina_en, v?.preparando_en, v?.lista_en, v?.servida_en]).toEqual([null, null, null, null, null])
   })
 
   it('lleva el mesero que comandó la línea, y lo limpia', () => {

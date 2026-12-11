@@ -35,11 +35,13 @@ pago, cierre, propina ni sagrado; I5: no escribe `cash_movements`; no toca `inv_
   volumen real de sugerencias (47 y 87, productos ficticios en los lugares reales): Barra 134 · 13 ms; Cocina 130 · 7 ms.
 - La 251 NO quedó aplicada en staging (sin firma).
 
-**Ronda 2 (11-dic, base del PR = `claude/inventario-c4-arranque`):** batería ampliada a **19 casos y 19 mutaciones**
-(deshacer con la misma fila, contador en solo lectura, «también está en», buscar). **NO PROBADA en staging en esta
-ronda:** el permiso automático canceló el rollback de la 251 vieja en staging; la 251 nueva solo se aplicó en un
-Postgres local con tablas mínimas (sintaxis y un humo de deshacer, contador y ya_en). Pendiente: rollback de la vieja,
-aplicar la nueva y correr `251_pruebas.sql` en staging.
+**Ronda 3 (11-dic):** staging tiene la 251 de `ee40ad5a` aplicada por el dueño (md5 8/8 = archivo; el `.sql` no
+cambió en la ronda 3). Batería con `python3 scripts/sql/251_pruebas.py --sobre-251-aplicada` (prueba la 251 aplicada tal
+cual, en UNA transacción con ROLLBACK): **19/19 casos, 19/19 mutaciones muerden sobre casos que pasan sin mutar**,
+rollback probado; staging quedó igual (8 funciones, 130 asignaciones activas, ningún local ficticio). Para una base con la
+251 aplicada y reaplicar el archivo dentro de la transacción: `--con-251-aplicada` (antepone el rollback).
+Causa de 09 y 13 en rojo (ronda 2): la batería, no la función — subconsultas en el mismo `perform` que llamaba a
+`des()` veían el estado de antes del deshacer (snapshot de la sentencia); ahora deshacer va en su propia sentencia.
 
 ## 4. Humo después
 

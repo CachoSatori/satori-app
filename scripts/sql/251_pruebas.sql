@@ -98,6 +98,13 @@ create function pg_temp.bl(p jsonb, p_prod text) returns text language sql as $f
   select coalesce(string_agg(kl.k, ',' order by kl.k), '')
     from jsonb_array_elements(p) x, jsonb_array_elements(x->'lugares') y join _k251 kl on kl.id = (y->>'id')::uuid
    where (x->>'id')::uuid = pg_temp.k(p_prod) $f$;
+-- la fila de la planilla (origen de la 249) activa y sin baja; y cuántas filas activas SIN origen tiene el producto.
+-- Funciones (volátiles) y no subconsultas sueltas: una subconsulta en el mismo «perform» que llama a des() ve la foto
+-- de ANTES del deshacer (snapshot de la sentencia) — eso hacía fallar 09 y 13 en la ronda 2.
+create function pg_temp.origen_ok(p_origen text) returns boolean language sql as $f$
+  select coalesce((select activo and baja_en is null and baja_por is null from public.inv_producto_lugar where origen_id = p_origen), false) $f$;
+create function pg_temp.sin_origen(p_prod text) returns int language sql as $f$
+  select count(*)::int from public.inv_producto_lugar where producto_id = pg_temp.k(p_prod) and activo and origen_id is null $f$;
 -- filas (activas o no) de inv_producto_lugar de un producto: deshacer no inserta filas nuevas
 create function pg_temp.filas(p_prod text) returns int language sql as $f$
   select count(*)::int from public.inv_producto_lugar where producto_id = pg_temp.k(p_prod) $f$;
@@ -226,13 +233,13 @@ perform pg_temp.r('08 «Otro lugar»: G1 queda SOLO en L1, propuesta de L2 «mov
   pg_temp.donde('G1') = 'L1'
   and exists (select 1 from public.inv_ubicar_propuestas where producto_id = pg_temp.k('G1') and lugar_id = pg_temp.k('L2')
                 and estado = 'movida' and lugar_final = pg_temp.k('L1')), b::text);
+a := pg_temp.des('JB', b);   -- primero el deshacer; después, en otra sentencia, lo que quedó
 perform pg_temp.r('09 «Deshacer» de «Otro lugar»: G1 vuelve SOLO a L2 y a por confirmar con LA MISMA fila (origen de la 249), sin filas nuevas; foto igual',
-  pg_temp.des('JB', b) ? 'accion' and pg_temp.donde('G1') = 'L2' and pg_temp.foto() = f0
+  a ? 'accion' and pg_temp.donde('G1') = 'L2' and pg_temp.foto() = f0
   and pg_temp.pc(pg_temp.pend('JB', 'barra')) like '%G1@L2:p%'
-  and (select activo and baja_en is null and baja_por is null from public.inv_producto_lugar where origen_id = 't251|R2|Heladera')
-  and (select count(*) from public.inv_producto_lugar where producto_id = pg_temp.k('G1') and activo and origen_id is null) = 0
-  and pg_temp.filas('G1') = 2,
-  pg_temp.donde('G1') || ' · filas ' || pg_temp.filas('G1'));
+  and pg_temp.origen_ok('t251|R2|Heladera') and pg_temp.sin_origen('G1') = 0 and pg_temp.filas('G1') = 2,
+  coalesce(a::text, '') || ' · ' || pg_temp.donde('G1') || ' · filas ' || pg_temp.filas('G1') || ' · foto ' || (pg_temp.foto() = f0)::text
+  || ' · origen ' || pg_temp.origen_ok('t251|R2|Heladera')::text || ' · sin origen ' || pg_temp.sin_origen('G1'));
 
 -- 10 área del producto (247): cocina o sushi no van en Barra; tampoco un producto que ya está en la otra área
 f0 := pg_temp.foto();
@@ -254,10 +261,15 @@ a := pg_temp.pend('JB', 'barra');
 perform pg_temp.r('12 «✗ No se guarda en esta área» saca B3 de sin ubicar; deshacer lo devuelve (foto igual)',
   pg_temp.su(a) = '' and pg_temp.des('JB', b) ? 'accion' and pg_temp.su(pg_temp.pend('JB', 'barra')) = 'B3' and pg_temp.foto() = f0);
 b := pg_temp.u('JB', 'barra', 'G1', 'fuera', 'L2', null);
-perform pg_temp.r('13 «✗» de un producto de la planilla: sale de todos los lugares de Barra y de por confirmar; deshacer = como estaba',
-  pg_temp.donde('G1') = '' and pg_temp.pc(pg_temp.pend('JB', 'barra')) = 'B1@L1:p,B2@L2:s'
-  and pg_temp.des('JB', b) ? 'accion' and pg_temp.donde('G1') = 'L2' and pg_temp.foto() = f0
-  and (select activo from public.inv_producto_lugar where origen_id = 't251|R2|Heladera') and pg_temp.filas('G1') = 2);
+perform pg_temp.g('13antes', to_jsonb(pg_temp.donde('G1') = '' and pg_temp.pc(pg_temp.pend('JB', 'barra')) = 'B1@L1:p,B2@L2:s'
+                                       and not pg_temp.origen_ok('t251|R2|Heladera')));
+a := pg_temp.des('JB', b);
+perform pg_temp.r('13 «✗» de un producto de la planilla: sale de todos los lugares de Barra y de por confirmar; deshacer = como estaba (misma fila)',
+  pg_temp.j('13antes') = 'true'::jsonb
+  and a ? 'accion' and pg_temp.donde('G1') = 'L2' and pg_temp.foto() = f0
+  and pg_temp.origen_ok('t251|R2|Heladera') and pg_temp.sin_origen('G1') = 0 and pg_temp.filas('G1') = 2,
+  pg_temp.j('13antes')::text || ' · ' || coalesce(a::text, '') || ' · ' || pg_temp.donde('G1') || ' · filas ' || pg_temp.filas('G1')
+  || ' · foto ' || (pg_temp.foto() = f0)::text || ' · origen ' || pg_temp.origen_ok('t251|R2|Heladera')::text);
 
 -- 14 Deshacer: solo quien lo hizo y solo si nada cambió después
 b := pg_temp.u('JB', 'barra', 'B3', 'aca', null, 'L1');

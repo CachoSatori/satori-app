@@ -9,7 +9,9 @@ import {
 } from '../../shared/api/documents'
 import { revisarDocumentos, politicaBandeja, mensajeBloqueo } from '../../shared/utils/facturaDuplicada'
 import { getFinanceAccounts, type FinanceAccount } from '../../shared/api/finance'
-import { getSuppliers, getAllCashMovements, updateMovementStatus, getOpenCashSession, createCashMovement, upsertSupplier } from '../../shared/api/cash'
+import { getSuppliers, getAllCashMovements, updateMovementStatus, getOpenCashSession, createCashMovement } from '../../shared/api/cash'
+import AltaProveedor from '../../shared/AltaProveedor'
+import { cedulaDeFoto } from '../../shared/utils/altaProveedor'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
 import type { Supplier, CashMovement, UserRole } from '../../shared/types/database'
 import { fi, fd } from '../cash/cashUtils'
@@ -315,13 +317,6 @@ export default function InboxModule() {
 // Revisión de inventario (inventory_review_task PENDIENTE). No afecta montos/forma de pago.
 const MERCADERIA_CLASS = { classification: 'mercaderia', suggested_classification: 'mercaderia', suggested_confidence: 1 } as const
 
-// Defaults para dar de alta un proveedor al vuelo desde la Bandeja — espejo del
-// `empty` de CashProveedores para que el alta sea idéntica a la del modal manual.
-const NEW_SUPPLIER_DEFAULTS = {
-  category: 'Pescados y Mariscos', moneda: 'CRC',
-  ciclo_pago: 'Semanal', metodo_pago: 'Efectivo', cuenta_iban: '',
-} as const
-
 // Match de proveedor por nombre (trim + case-insensitive) contra los existentes.
 function matchSupplierByName(name: string, suppliers: Supplier[]): Supplier | null {
   const key = name.trim().toLowerCase()
@@ -382,17 +377,19 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
 
   // Proveedor: ¿matchea uno existente o se creará nuevo? (la IA puede equivocarse,
   // el cajero confirma el nombre a mano). El indicador de abajo refleja esto en vivo.
-  const matchedSupplier = useMemo(() => matchSupplierByName(prov, suppliers), [prov, suppliers])
+  // (Proveedores PR 3) Un proveedor nuevo ya NO se crea solo al confirmar con el nombre leído: se da de alta con
+  // «+ Nuevo proveedor» (cédula de la foto precargada; la base la corrige con la FE enlazada a este documento).
+  const [creado, setCreado] = useState<{ id: string; name: string } | null>(null)
+  const [altaAbierta, setAltaAbierta] = useState(false)
+  const [avisoAlta, setAvisoAlta] = useState<string | null>(null)
+  const matchedSupplier = useMemo(() => {
+    if (creado && creado.name.trim().toLowerCase() === prov.trim().toLowerCase()) return creado
+    return matchSupplierByName(prov, suppliers)
+  }, [prov, suppliers, creado])
+  const faltaProveedor = !!prov.trim() && !matchedSupplier
 
-  // Resuelve el supplier_id real al confirmar: usa el match o da de alta el proveedor
-  // nuevo con los defaults del modal manual. Sin nombre → null (no se fuerza alta).
-  const resolveSupplierId = async (): Promise<string | null> => {
-    const name = prov.trim()
-    if (!name) return null
-    if (matchedSupplier) return matchedSupplier.id
-    const created = await withTimeout(upsertSupplier({ name, ...NEW_SUPPLIER_DEFAULTS }))
-    return created.id
-  }
+  // supplier_id al confirmar: el que coincide (o el recién dado de alta). Sin nombre → null.
+  const resolveSupplierId = (): string | null => matchedSupplier?.id ?? null
 
   const amountCRC = moneda === 'USD' ? Math.round(N2(total) * (tc || 1)) : N2(total)
   const amountUSD = moneda === 'USD' ? N2(total) : 0
@@ -435,7 +432,11 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
       // Salvo: propinas (no es proveedor) y la conciliación de un pendiente existente
       // (ese movimiento ya tiene su supplier_id).
       const needsSupplier = tipo !== 'propinas' && !(tipo === 'comprobante_pago' && candidato)
-      const supplierId = needsSupplier ? await resolveSupplierId() : null
+      if (needsSupplier && faltaProveedor) {
+        setErr('Ese proveedor no existe todavía: elegí uno de la lista o dalo de alta con «+ Nuevo proveedor».')
+        setSaving(false); return
+      }
+      const supplierId = needsSupplier ? resolveSupplierId() : null
 
       if (tipo === 'comprobante_pago' && candidato) {
         // El comprobante concilia un pendiente → se marca pagado.
@@ -537,8 +538,30 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
                 {prov.trim() && tipo !== 'propinas' && (
                   matchedSupplier
                     ? <div style={{ fontSize: '0.7rem', color: 'var(--t-teal)', marginTop: 3, fontWeight: 600 }}>✓ Proveedor existente: {matchedSupplier.name}</div>
-                    : <div style={{ fontSize: '0.7rem', color: '#a07030', marginTop: 3, fontWeight: 600 }}>➕ Se creará proveedor nuevo: {prov.trim()}</div>
+                    : (
+                      <div style={{ marginTop: 3 }}>
+                        <div style={{ fontSize: '0.7rem', color: '#a07030', fontWeight: 600 }}>
+                          ⚠ «{prov.trim()}» no es proveedor todavía. Elegí uno de la lista o dalo de alta.
+                        </div>
+                        {!altaAbierta && (
+                          <button type="button" className="tips-btn-ghost" style={{ padding: '2px 10px', fontSize: '0.72rem', marginTop: 4 }}
+                            onClick={() => { setAvisoAlta(null); setAltaAbierta(true) }}>+ Nuevo proveedor</button>
+                        )}
+                      </div>
+                    )
                 )}
+                {altaAbierta && tipo !== 'propinas' && (
+                  <div style={{ marginTop: 6 }}>
+                    <AltaProveedor rol={role} documentoId={doc.id} textoInicial={cedulaDeFoto(ex) || prov.trim()} nombreSugerido={prov.trim()}
+                      valoresIniciales={{ categoria: 'Pescados y Mariscos', metodoPago: 'Efectivo', moneda: 'CRC', cicloPago: 'Semanal' }}
+                      onCancelar={() => setAltaAbierta(false)}
+                      onListo={p => {
+                        setAltaAbierta(false); setAvisoAlta(p.aviso)
+                        setCreado({ id: p.supplierId, name: p.nombre }); setProv(p.nombre)
+                      }} />
+                  </div>
+                )}
+                {avisoAlta && <div role="status" style={{ fontSize: '0.7rem', color: 'var(--t-teal)', marginTop: 3 }}>{avisoAlta}</div>}
               </Field>
               <Field label="Fecha">
                 <input type="date" className="tips-input-dark" style={{ width: '100%' }} aria-label="Fecha" value={fecha} onChange={e => setFecha(e.target.value)} />

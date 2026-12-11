@@ -14,7 +14,9 @@ vi.mock('./comprobante', async orig => ({
   compartirComprobanteWhatsApp: spy.compartir,
   descargarComprobantePNG: spy.descargar,
 }))
-vi.mock('../../shared/api/cash', () => ({ upsertSupplier: spy.escribir, deactivateSupplier: spy.escribir, sendPagoProveedorEmail: spy.escribir }))
+vi.mock('../../shared/api/cash', () => ({ updateSupplier: spy.escribir, deactivateSupplier: spy.escribir, sendPagoProveedorEmail: spy.escribir }))
+// (Proveedores PR 3) «+ Nuevo» abre el alta compartida: su API no toca la red en estas pruebas.
+vi.mock('../../shared/api/proveedores', () => ({ buscarProveedor: vi.fn(async () => []), altaProveedor: vi.fn(), getProveedor: vi.fn() }))
 vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: vi.fn(async () => []) }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: 'manager', full_name: 'M' } }) }))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))

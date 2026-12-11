@@ -4,15 +4,13 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { CashSession, Supplier } from '../../shared/types/database'
 import type { DocExtract } from '../../shared/api/documents'
 
-// F4.3 (preview + resolución de proveedor). Test light: createCashMovement / upsertSupplier / pipeline
+// F4.3 (preview + resolución de proveedor). Test light: createCashMovement / alta de proveedor (PR 3) / pipeline
 // mockeados; cuadra REAL (importActual); classifyMovement + matchSupplier REALES.
 
 const { createSpy, upsertSpy, uploadSpy, extractSpy, createDocSpy, normalizeSpy } = vi.hoisted(() => ({
   createSpy: vi.fn(async (m: Record<string, unknown>) => ({ ...m, id: 'mov-1' })),
-  upsertSpy: vi.fn(async (p: { name: string }) => ({
-    id: 'sup-new', name: p.name, category: null, contact: null, moneda: 'CRC', ciclo_pago: 'Semanal',
-    metodo_pago: 'Efectivo', cuenta_iban: '', aliases: null, is_active: true, created_at: '', updated_at: '',
-  })),
+  // (Proveedores PR 3) el alta va por proveedor_alta (shared/api/proveedores), nunca por un insert directo
+  upsertSpy: vi.fn(async (p: { nombre: string }) => ({ accion: 'creado', supplier_id: 'sup-new', nombre: p.nombre })),
   uploadSpy: vi.fn(async () => ({ path: 'docs/f.jpg', sha: 'sha1' })),
   extractSpy: vi.fn(async (): Promise<Partial<DocExtract>[]> => [{
     tipo: 'factura', proveedor: 'Proveedor de prueba 2', moneda: 'CRC', total: 50000, confianza: 0.9,
@@ -22,7 +20,14 @@ const { createSpy, upsertSpy, uploadSpy, extractSpy, createDocSpy, normalizeSpy 
   normalizeSpy: vi.fn(async () => ({ blob: new Blob(['x']), filename: 'f.jpg' })),
 }))
 
-vi.mock('../../shared/api/cash', () => ({ createCashMovement: createSpy, upsertSupplier: upsertSpy }))
+vi.mock('../../shared/api/cash', () => ({ createCashMovement: createSpy }))
+vi.mock('../../shared/api/proveedores', () => ({
+  buscarProveedor: async () => [], altaProveedor: upsertSpy,
+  getProveedor: async (id: string) => ({
+    id, name: 'Proveedor de prueba 5', category: null, contact: null, moneda: 'CRC', ciclo_pago: 'Semanal',
+    metodo_pago: 'Efectivo', cuenta_iban: '', aliases: null, is_active: true, created_at: '', updated_at: '',
+  }),
+}))
 vi.mock('../../shared/api/documents', async (orig) => {
   const actual = await orig<typeof import('../../shared/api/documents')>()
   // (13-nov) el asistente lee con extractImageDetalle y revisa duplicados: sin duplicados ni fallas en estas pruebas
@@ -85,8 +90,13 @@ describe('AgregarAsistente — resolución de proveedor', () => {
     setProveedor('Proveedor de prueba 5')
     setMonto('30000')
     await waitFor(() => expect(screen.getByText(/«Proveedor de prueba 5» no existe en el sistema/)).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: /Crear «Proveedor de prueba 5»/ }))
-    await waitFor(() => expect(upsertSpy).toHaveBeenCalledWith({ name: 'Proveedor de prueba 5' }))
+    fireEvent.click(screen.getByRole('button', { name: /\+ Nuevo proveedor/ }))
+    // sin cédula a mano: «No emite factura electrónica» con motivo (no se crea con solo el nombre)
+    fireEvent.click(await screen.findByRole('button', { name: 'No emite factura electrónica' }))
+    fireEvent.change(screen.getByLabelText('Motivo'), { target: { value: 'Recibo a mano' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Crear proveedor' }))
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledWith(expect.objectContaining({
+      nombre: 'Proveedor de prueba 5', emiteFe: 'no', sinFeMotivo: 'Recibo a mano', cedula: null })))
     await waitFor(() => expect(screen.getByText(/Proveedor reconocido: Proveedor de prueba 5/)).toBeTruthy())
     confirmar()
     await waitFor(() => expect(createSpy).toHaveBeenCalled())

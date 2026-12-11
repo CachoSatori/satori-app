@@ -39,7 +39,7 @@ vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 
 vi.mock('../../shared/api/inventoryIngest', async orig => {
   const real = await orig<typeof import('../../shared/api/inventoryIngest')>()
   return { ...real, getSupplierItemMap: vi.fn(async () => []), learnSupplierMappings: vi.fn(async () => {}),
-    getIngredientPrices: vi.fn(async () => []), findOrCreateSupplier: vi.fn(async () => 'sup-1'),
+    getIngredientPrices: vi.fn(async () => []), findSupplierByName: vi.fn(async () => 'sup-1'),
     commitInventoryForDocument: vi.fn(async () => ({})) }
 })
 vi.mock('../../shared/api/inventario', () => ({

@@ -20,7 +20,7 @@ vi.mock('../../shared/api/inventoryIngest', async orig => {
   return {
     ...real,
     getSupplierItemMap: vi.fn(async () => []),
-    findOrCreateSupplier: vi.fn(async () => 'sup-1'),
+    findSupplierByName: vi.fn(async () => 'sup-1'),
     commitInventoryForDocument: H.commit,
     // Sin crear ingredientes: mismo mapeo que el real para ingredientes existentes.
     resolveEditLines: vi.fn(async (lines: import('../../shared/api/inventoryIngest').EditLine[]) => lines.map(l => ({

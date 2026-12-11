@@ -92,16 +92,14 @@ export async function learnSupplierMappings(supplierId: string, lines: InvLine[]
 }
 
 // ── Proveedor / ingrediente al vuelo ─────────────────────────
-export async function findOrCreateSupplier(name: string, suppliers: Supplier[]): Promise<string | null> {
+/** Proveedor por nombre o alias. (Proveedores PR 3) Ya no crea: un proveedor nuevo se da de alta con cédula o
+ *  «no emite FE» por `proveedor_alta` (mig 245). Sin coincidencia → null (el mapeo se aprende cuando exista). */
+export async function findSupplierByName(name: string, suppliers: Supplier[]): Promise<string | null> {
   const n = name.trim().toLowerCase()
   if (!n) return null
   const found = suppliers.find(s => s.name.toLowerCase() === n
     || (s.aliases ?? []).some(a => a.toLowerCase() === n))
-  if (found) return found.id
-  const { data, error } = await supabase.from('suppliers')
-    .insert({ name: name.trim(), is_active: true }).select('id').single()
-  if (error) return null
-  return (data as { id: string }).id
+  return found?.id ?? null
 }
 
 export async function createIngredient(name: string, unit: string, supplier?: string): Promise<string> {

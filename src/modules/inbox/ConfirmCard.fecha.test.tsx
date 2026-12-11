@@ -21,7 +21,7 @@ vi.mock('../../shared/api/documents', async (orig) => {
   return { ...actual, signedUrl: async () => null, setDocEstado: m.setDocEstado, insertInboxMovement: m.insertInbox }
 })
 vi.mock('../../shared/api/cash', () => ({
-  getSuppliers: vi.fn(), getAllCashMovements: vi.fn(), updateMovementStatus: vi.fn(), upsertSupplier: async () => ({ id: 'p1' }),
+  getSuppliers: vi.fn(), getAllCashMovements: vi.fn(), updateMovementStatus: vi.fn(),
   getOpenCashSession: async () => ({ id: 's1', shift_type: 'PM' }), createCashMovement: m.createCash,
 }))
 vi.mock('../../shared/api/finance', () => ({ getFinanceAccounts: async () => [] }))
@@ -30,8 +30,11 @@ vi.mock('../../shared/api/inventoryIngest', () => ({ listDocsNeedingInventory: a
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: 'cajero' } }) }))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => async () => ({ ok: true }) }))
 
+import type { Supplier } from '../../shared/types/database'
 import { ConfirmCard } from './InboxModule'
 import { conFechaCR } from '../../shared/api/documents'
+// (Proveedores PR 3) La Bandeja ya no crea proveedores con el nombre leído: el de la lectura existe.
+const SUPS = [{ id: 'p1', name: 'Proveedor Ficticio', is_active: true }] as unknown as Supplier[]
 
 // Datos ficticios. Documento leído por la IA y normalizado el día en que se subió (13-nov).
 const leido = (fecha: string, tipo: DocExtract['tipo'] = 'factura'): DocExtract => conFechaCR({
@@ -43,7 +46,7 @@ const doc = (raw: DocExtract): DocumentRow => ({ id: 'd1', image_path: 'docs/f.j
 
 function abrir(raw: DocExtract) {
   const onDone = vi.fn()
-  render(<ConfirmCard doc={doc(raw)} accounts={[]} suppliers={[]} pendientes={[]} tc={600} createdBy="u1" role="cajero"
+  render(<ConfirmCard doc={doc(raw)} accounts={[]} suppliers={SUPS} pendientes={[]} tc={600} createdBy="u1" role="cajero"
     onClose={vi.fn()} onDone={onDone} onDiscard={vi.fn()} />)
   return { onDone, input: screen.getByLabelText('Fecha') as HTMLInputElement,
     boton: () => screen.getByRole('button', { name: /^✓ Confirmar/ }) as HTMLButtonElement }

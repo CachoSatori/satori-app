@@ -1,5 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
-import { createCashMovement, upsertSupplier } from '../../shared/api/cash'
+import { createCashMovement } from '../../shared/api/cash'
+import AltaProveedor, { type ProveedorListo } from '../../shared/AltaProveedor'
+import { cedulaDeFoto } from '../../shared/utils/altaProveedor'
 import { getFinanceAccounts, type FinanceAccount } from '../../shared/api/finance'
 import {
   uploadImage, extractImageDetalle, createDocumentRow, getDocByMovement, cuadra, sha256File, findDuplicate, findDuplicateClave, findFacturaParecida, findDocsPorSha,
@@ -95,7 +97,9 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
   // createdSuppliers = altas al vuelo en este flujo (aún no en el prop suppliers).
   const [pickedSupplierId, setPickedSupplierId] = useState<string | null>(null)
   const [createdSuppliers, setCreatedSuppliers] = useState<Supplier[]>([])
-  const [creatingSup, setCreatingSup] = useState(false)
+  // (Proveedores PR 3) El alta abre el componente compartido (cédula o «no emite FE»); con foto, la cédula ya viene.
+  const [altaSupAbierta, setAltaSupAbierta] = useState(false)
+  const [avisoAltaSup, setAvisoAltaSup] = useState<string | null>(null)
   // (D12 = A) Nombre que leyó la IA y NO se reconoció, cuando la cajera eligió a mano un proveedor EXISTENTE para él.
   // Al confirmar (después de crear el movimiento) se guarda como alias de ese proveedor. Se borra si cambia el nombre,
   // si crea un proveedor nuevo o al pasar a otra factura.
@@ -492,19 +496,23 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
       }
     } catch { /* best-effort: el pago ya está; el alias se puede aprender la próxima vez */ }
   }
-  const crearProveedor = async () => {
-    if (!nameTrimmed || creatingSup) return
-    setCreatingSup(true)
-    try {
-      const s = await upsertSupplier({ name: nameTrimmed })   // reusa el alta existente (defaults: CRC/Efectivo/activo)
-      setAliasLeido(null)   // proveedor nuevo con ese nombre: no hay alias que aprender
-      setCreatedSuppliers(prev => [...prev, s])
-      setPickedSupplierId(s.id)
-      setSupplierName(s.name)
-    } catch (e) {
-      setAviso(e instanceof Error ? e.message : 'No se pudo crear el proveedor — reintentá.')
-    } finally { setCreatingSup(false) }
+  const proveedorCreado = (p: ProveedorListo) => {
+    setAltaSupAbierta(false)
+    setAvisoAltaSup(p.aviso)
+    if (p.supplier && !allSuppliers.some(x => x.id === p.supplierId)) {
+      const sup = p.supplier
+      setCreatedSuppliers(prev => [...prev, sup])
+    }
+    // un proveedor que ya existía con otro nombre (encontrado por cédula): el nombre leído se puede aprender como alias
+    if (p.accion === 'creado') setAliasLeido(null)
+    else {
+      const leidoIA = photo?.extracted?.proveedor?.trim() ?? ''
+      setAliasLeido(leidoIA && claveProveedor(leidoIA) === claveProveedor(nameTrimmed) ? leidoIA : null)
+    }
+    setPickedSupplierId(p.supplierId)
+    setSupplierName(p.nombre)
   }
+  const cedulaFoto = cedulaDeFoto(photo?.extracted)
 
   const confirmar = async () => {
     if (!montoOk || saving || guardandoRef.current || verificando || pendiente) return
@@ -868,11 +876,20 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
                   <option value="">— elegir proveedor existente —</option>
                   {allSuppliers.filter(s => s.is_active).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
-                <button type="button" className="cd-btn-green" onClick={crearProveedor} disabled={creatingSup}>
-                  {creatingSup ? 'Creando…' : `+ Crear «${nameTrimmed}»`}
+                <button type="button" className="cd-btn-green" onClick={() => { setAvisoAltaSup(null); setAltaSupAbierta(true) }} disabled={altaSupAbierta}>
+                  + Nuevo proveedor
                 </button>
               </div>
+              {altaSupAbierta && (
+                <div style={{ marginTop: 6 }}>
+                  <AltaProveedor rol={role} textoInicial={cedulaFoto || nameTrimmed} nombreSugerido={nameTrimmed}
+                    onCancelar={() => setAltaSupAbierta(false)} onListo={proveedorCreado} />
+                </div>
+              )}
             </div>
+          )}
+          {avisoAltaSup && resolvedSupplier && (
+            <div role="status" style={{ fontSize: '0.66rem', color: 'var(--c-musgo)', marginTop: 3 }}>{avisoAltaSup}</div>
           )}
         </div>
 

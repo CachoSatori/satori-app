@@ -84,7 +84,10 @@ describe('getSnapshotEnVivo · memoria por jornada (A5)', () => {
     await getSnapshotEnVivo('santa-teresa', '2026-09-02')
     await getSnapshotEnVivo('nosara', '2026-09-02')
     expect(vi.mocked(posNdf.getTicketsDeJornadas)).toHaveBeenCalledTimes(3)
-    expect(vi.mocked(posNdf.getSaloneroNombres)).toHaveBeenCalledTimes(2)
+    // mig 252: los nombres son por local (el mismo login puede ser de dos personas): la misma jornada en otro local
+    // vuelve a pedir, y con SU local
+    expect(vi.mocked(posNdf.getSaloneroNombres)).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(posNdf.getSaloneroNombres).mock.calls.map(c => c[0])).toEqual(['santa-teresa', 'santa-teresa', 'nosara'])
   })
 
   it('un error no queda guardado: el próximo refresco lo vuelve a pedir', async () => {

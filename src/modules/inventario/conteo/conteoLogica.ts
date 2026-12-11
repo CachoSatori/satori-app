@@ -1,0 +1,296 @@
+// Inventario C2 · conteo físico de Barra y Cocina por lugar (mig 244, SPEC-recetas-inventario-2026-12-10 carril C).
+//
+// Lógica pura, sin red ni DOM. Reglas que manda la spec y que esta capa hace cumplir antes de mandar nada:
+//   · VACÍO NO ES CERO: un producto sin número no viaja (no se manda como 0). «No hay (0)» es un cero explícito.
+//   · «Muy distinto a la vez pasada» lo decide el SERVIDOR (mig 247: el aparato no recibe la banda). Con señal se le
+//     pregunta al confirmar cada valor; si dijo «fuera», la línea no sale sin «Sí, son N». Sin señal, la línea sale y el
+//     servidor responde «a_confirmar» (ver colaConteo).
+//   · «¿Son gramos?» (unidad g con un número chico: ¿contó en kilos?) tampoco se manda sin respuesta.
+//   · El aparato NUNCA ve stock, costo ni proveedor: el parser del catálogo copia solo los campos permitidos, aunque
+//     el servidor mandara otros (la 244 no los manda; esto es la segunda llave).
+//   · La fecha del conteo la pone la base (conteo a la APERTURA, D-G22-2): acá solo viaja la hora del envío.
+
+export type Area = 'barra' | 'cocina'
+export const AREAS: readonly Area[] = ['barra', 'cocina']
+export const NOMBRE_AREA: Readonly<Record<Area, string>> = { barra: 'Barra', cocina: 'Cocina' }
+export const esArea = (x: unknown): x is Area => x === 'barra' || x === 'cocina'
+
+export type Fraccion = 0.25 | 0.5 | 0.75
+export const FRACCIONES: readonly { valor: Fraccion; texto: string }[] = [
+  { valor: 0.25, texto: '¼' }, { valor: 0.5, texto: '½' }, { valor: 0.75, texto: '¾' },
+]
+
+export interface ProductoConteo {
+  id: string
+  nombre: string
+  unidad: string
+  orden: number
+}
+export interface EnvioServidor { tipo: string; aprobado: boolean }
+export interface LugarConteo {
+  id: string
+  nombre: string
+  orden: number
+  envio: EnvioServidor | null
+  productos: ProductoConteo[]
+}
+export interface EmpleadoConteo { id: string; nombre: string }
+export interface CatalogoConteo {
+  local: string
+  area: Area
+  hoy: string
+  fecha_conteo: string
+  abierta: boolean
+  empleados: EmpleadoConteo[]
+  lugares: LugarConteo[]
+}
+
+/** Lo que la persona tecleó para un producto. `cantidad: null` = vacío (no se manda). */
+export interface ValorLinea {
+  cantidad: number | null
+  cerradas: number | null
+  fraccion: Fraccion | null
+  gramos_confirmado: boolean
+  /** El servidor dijo que ESTE número cae fuera de la banda de la vez pasada (con señal). */
+  fuera: boolean
+  fuera_confirmado: boolean
+}
+export const VACIO: ValorLinea = Object.freeze({
+  cantidad: null, cerradas: null, fraccion: null, gramos_confirmado: false, fuera: false, fuera_confirmado: false,
+}) as ValorLinea
+
+export interface LineaEnvio {
+  producto_id: string
+  cantidad: number
+  cerradas: number | null
+  fraccion: Fraccion | null
+  gramos_confirmado: boolean
+  fuera_confirmado: boolean
+}
+export type TipoEnvio = 'completo' | 'parcial'
+export interface EnvioConteo {
+  id: string
+  lugar_id: string
+  empleado_id: string
+  tipo: TipoEnvio
+  enviado_en: string
+  lineas: LineaEnvio[]
+}
+
+// ── Parser del catálogo: lista blanca de campos ─────────────────────────────────────────────────────────────────────
+const txt = (x: unknown): string => (typeof x === 'string' ? x : '')
+const num = (x: unknown): number | null => {
+  if (x === null || x === undefined || x === '') return null
+  const n = typeof x === 'number' ? x : Number(x)
+  return Number.isFinite(n) ? n : null
+}
+const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {})
+const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
+
+export function parsearProducto(x: unknown): ProductoConteo | null {
+  const o = obj(x)
+  if (!txt(o.id)) return null
+  return {
+    id: txt(o.id), nombre: txt(o.nombre), unidad: txt(o.unidad), orden: num(o.orden) ?? 0,
+  }
+}
+
+export function parsearCatalogo(x: unknown): CatalogoConteo | null {
+  const o = obj(x)
+  if (!txt(o.local) || !esArea(o.area) || !txt(o.fecha_conteo)) return null
+  return {
+    local: txt(o.local), area: o.area, hoy: txt(o.hoy), fecha_conteo: txt(o.fecha_conteo), abierta: o.abierta === true,
+    empleados: arr(o.empleados).map(e => ({ id: txt(obj(e).id), nombre: txt(obj(e).nombre) })).filter(e => e.id),
+    lugares: arr(o.lugares).map(l => {
+      const lo = obj(l)
+      const env = lo.envio ? obj(lo.envio) : null
+      return {
+        id: txt(lo.id), nombre: txt(lo.nombre), orden: num(lo.orden) ?? 0,
+        envio: env && txt(env.tipo) ? { tipo: txt(env.tipo), aprobado: env.aprobado === true } : null,
+        productos: arr(lo.productos).map(parsearProducto).filter((p): p is ProductoConteo => p !== null),
+      }
+    }).filter(l => l.id),
+  }
+}
+
+// ── Teclado ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** Texto del teclado → número. Coma o punto decimal. Vacío o ilegible → null (vacío no es cero). */
+export function leerTecleado(t: string): number | null {
+  const s = t.trim().replace(',', '.')
+  if (!s || s === '.') return null
+  if (!/^\d{0,6}(\.\d{0,3})?$/.test(s)) return null
+  const n = Number(s)
+  return Number.isFinite(n) && n >= 0 && n < 1_000_000 ? n : null
+}
+
+/** Arma el valor de una línea desde lo tecleado y la fracción de botella abierta. Sin número ni fracción: vacío. */
+export function valorDesde(tecleado: string, fraccion: Fraccion | null): ValorLinea {
+  const n = leerTecleado(tecleado)
+  if (fraccion !== null) {
+    // botella abierta: lo tecleado son las cerradas (enteras); la fracción se suma
+    const cerradas = n === null ? 0 : Math.trunc(n)
+    return { ...VACIO, cerradas, fraccion, cantidad: cerradas + fraccion }
+  }
+  if (n === null) return VACIO
+  return { ...VACIO, cantidad: n }
+}
+
+export const NO_HAY: ValorLinea = Object.freeze({ ...VACIO, cantidad: 0 }) as ValorLinea
+
+// ── Avisos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * «¿Son gramos?»: un producto que se cuenta en gramos (unidad `g` de la 208) con un número chico es, casi siempre,
+ * alguien que contó en kilos («2» de harina = 2 kg). Por debajo de este número se pregunta.
+ */
+export const UMBRAL_GRAMOS = 50
+export const enGramos = (unidad: string): boolean => unidad.trim().toLowerCase() === 'g'
+/** ¿Hay que preguntar «¿Son gramos?»? Solo unidad g, número mayor que 0 y menor que el umbral, sin respuesta todavía. */
+export function pideGramos(v: ValorLinea, unidad: string): boolean {
+  return v.cantidad !== null && !v.gramos_confirmado && enGramos(unidad) && v.cantidad > 0 && v.cantidad < UMBRAL_GRAMOS
+}
+/** «No, son kilos»: pasa a gramos (× 1000) y queda respondido. */
+export function eranKilos(v: ValorLinea): ValorLinea {
+  if (v.cantidad === null) return v
+  return { ...VACIO, cantidad: Math.round(v.cantidad * 1000 * 1000) / 1000, gramos_confirmado: true }
+}
+
+export type Pendiente = 'gramos' | 'fuera'
+/** Qué le falta responder a una línea antes de poder viajar. */
+export function pendienteDe(v: ValorLinea, p: ProductoConteo): Pendiente | null {
+  if (v.cantidad === null) return null
+  if (pideGramos(v, p.unidad)) return 'gramos'
+  if (v.fuera && !v.fuera_confirmado) return 'fuera'
+  return null
+}
+
+/** Al cambiar el número, el «fuera» del servidor y la confirmación «Sí, son N» dejan de valer (eran para otro N). */
+export function conNuevoValor(anterior: ValorLinea, nuevo: ValorLinea): ValorLinea {
+  if (anterior.cantidad === nuevo.cantidad) return { ...nuevo, fuera: anterior.fuera === true, fuera_confirmado: anterior.fuera_confirmado,
+    gramos_confirmado: nuevo.gramos_confirmado || anterior.gramos_confirmado }
+  return { ...nuevo, fuera: false, fuera_confirmado: false }
+}
+
+// ── Envío ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+export type ArmadoEnvio =
+  | { ok: true; envio: EnvioConteo }
+  | { ok: false; motivo: 'sin_lineas' | 'faltan' | 'pendientes' | 'sin_nombre'; productos: string[]; texto: string }
+
+/**
+ * Arma lo que viaja. `completo` exige un número en cada producto del lugar (si no hay, «No hay (0)»); `parcial`
+ * («Seguir después») manda lo que haya. En los dos, lo vacío no viaja y nada pendiente de responder sale.
+ */
+export function armarEnvio(a: {
+  id: string; lugar: LugarConteo; empleado_id: string | null; tipo: TipoEnvio
+  valores: Readonly<Record<string, ValorLinea>>; enviado_en: string
+}): ArmadoEnvio {
+  if (!a.empleado_id) return { ok: false, motivo: 'sin_nombre', productos: [], texto: 'Elegí quién cuenta.' }
+  const pendientes = a.lugar.productos.filter(p => pendienteDe(a.valores[p.id] ?? VACIO, p) !== null)
+  if (pendientes.length > 0) {
+    return { ok: false, motivo: 'pendientes', productos: pendientes.map(p => p.id),
+      texto: `Hay ${pendientes.length === 1 ? 'un número' : `${pendientes.length} números`} para revisar: corregilo o confirmalo.` }
+  }
+  const lineas: LineaEnvio[] = []
+  const faltan: string[] = []
+  for (const p of a.lugar.productos) {
+    const v = a.valores[p.id] ?? VACIO
+    if (v.cantidad === null) { faltan.push(p.id); continue }     // vacío no es cero: no viaja
+    lineas.push({
+      producto_id: p.id, cantidad: v.cantidad, cerradas: v.fraccion !== null ? v.cerradas : null,
+      fraccion: v.fraccion, gramos_confirmado: v.gramos_confirmado, fuera_confirmado: v.fuera_confirmado,
+    })
+  }
+  if (a.tipo === 'completo' && faltan.length > 0) {
+    return { ok: false, motivo: 'faltan', productos: faltan,
+      texto: `${faltan.length === 1 ? 'Falta un producto' : `Faltan ${faltan.length} productos`} sin número. Si no hay, tocá «No hay (0)».` }
+  }
+  if (lineas.length === 0) {
+    return { ok: false, motivo: 'sin_lineas', productos: [], texto: 'Todavía no anotaste ningún número.' }
+  }
+  return { ok: true, envio: { id: a.id, lugar_id: a.lugar.id, empleado_id: a.empleado_id, tipo: a.tipo,
+    enviado_en: a.enviado_en, lineas } }
+}
+
+/**
+ * La lista del lugar cambió (el servidor dijo «un producto no está en este lugar»): se queda con las líneas de los
+ * productos que siguen en el lugar. Lo tecleado de los que siguen no se pierde; el id del envío es el mismo (el
+ * rechazo no guardó nada, así que reenviarlo con ese id sigue siendo un reintento seguro).
+ */
+export function ajustarALista(envio: EnvioConteo, lugar: LugarConteo | undefined): EnvioConteo | null {
+  if (!lugar) return null
+  const ids = new Set(lugar.productos.map(p => p.id))
+  const lineas = envio.lineas.filter(l => ids.has(l.producto_id))
+  if (lineas.length === 0) return null
+  return { ...envio, lineas }
+}
+
+// ── Estado de un lugar en la lista ──────────────────────────────────────────────────────────────────────────────────
+export type EstadoLugar = 'sin_contar' | 'a_medias' | 'en_cola' | 'a_confirmar' | 'parcial' | 'enviado' | 'aprobado' | 'rechazado'
+export const TEXTO_ESTADO: Readonly<Record<EstadoLugar, string>> = {
+  sin_contar: 'Sin contar',
+  a_medias: 'A medias en este aparato',
+  en_cola: 'Esperando señal para salir',
+  a_confirmar: 'Hay números para confirmar',
+  parcial: 'Enviado a medias',
+  enviado: 'Enviado',
+  aprobado: 'Aprobado',
+  rechazado: 'No se pudo enviar: mirá el aviso',
+}
+export function estadoLugar(l: LugarConteo, o: { enCola: boolean; rechazado: boolean; borrador: boolean; aConfirmar?: boolean }): EstadoLugar {
+  if (o.rechazado) return 'rechazado'
+  if (o.aConfirmar) return 'a_confirmar'
+  if (o.enCola) return 'en_cola'
+  if (o.borrador) return 'a_medias'
+  if (l.envio?.aprobado) return 'aprobado'
+  if (l.envio?.tipo === 'completo') return 'enviado'
+  if (l.envio?.tipo === 'parcial') return 'parcial'
+  return 'sin_contar'
+}
+
+/** «Lunes 7 de diciembre» desde AAAA-MM-DD (sin zona: es una fecha de calendario). */
+export function fechaLarga(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (!m) return iso
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+  const dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado']
+  const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre']
+  const dia = dias[d.getUTCDay()]
+  return `${dia[0].toUpperCase()}${dia.slice(1)} ${d.getUTCDate()} de ${meses[d.getUTCMonth()]}`
+}
+
+/** Número para mostrar: coma decimal, sin ceros de más. */
+export function numeroTexto(n: number | null): string {
+  if (n === null) return '—'
+  return String(Math.round(n * 1000) / 1000).replace('.', ',')
+}
+export function valorTexto(v: ValorLinea): string {
+  if (v.cantidad === null) return '—'
+  if (v.fraccion !== null) {
+    const f = FRACCIONES.find(x => x.valor === v.fraccion)?.texto ?? ''
+    return v.cerradas ? `${v.cerradas} ${f}` : f
+  }
+  return numeroTexto(v.cantidad)
+}
+
+/** Mueve un elemento de una posición a otra (el orden de la estantería). Índices fuera de rango: sin cambio. */
+export function mover<T>(lista: readonly T[], desde: number, hasta: number): T[] {
+  if (desde === hasta || desde < 0 || hasta < 0 || desde >= lista.length || hasta >= lista.length) return [...lista]
+  const n = [...lista]
+  const [x] = n.splice(desde, 1)
+  n.splice(hasta, 0, x)
+  return n
+}
+
+/** Ruta del conteo en el aparato sin sesión. */
+export const RUTA_APARATO = '/aparato/conteo'
+
+/** Subpestañas de «Stock y conteos» por rol: Aparatos y Áreas solo owner y manager (la base igual valida). */
+export type SubConteo = 'contar' | 'lugares' | 'aparatos' | 'areas' | 'revision'
+export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readonly string[] | null }[] = [
+  { id: 'contar', label: 'Contar', roles: null },
+  { id: 'lugares', label: 'Lugares', roles: null },
+  { id: 'aparatos', label: 'Aparatos', roles: ['owner', 'manager'] },
+  { id: 'areas', label: 'Áreas', roles: ['owner', 'manager'] },
+  // C3: revisión del encargado y aprobación. Owner y manager aprueban; el contador lee.
+  { id: 'revision', label: 'Ver conteos', roles: ['owner', 'manager', 'contador'] },
+]
+export const subsDeRol = (rol: string): SubConteo[] => SUBS_CONTEO.filter(x => !x.roles || x.roles.includes(rol)).map(x => x.id)

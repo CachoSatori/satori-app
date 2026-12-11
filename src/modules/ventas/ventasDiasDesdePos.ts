@@ -124,7 +124,7 @@ export async function getDiasMapDesdePos(
   if (tickets.length === 0) return { dias: {}, pm: {} }
 
   const lineas  = await getLineasDeTickets(tickets.map(t => t.id))
-  const nombres = await getSaloneroNombres()
+  const nombres = await getSaloneroNombres(local)
 
   // `uploadedAt` es la marca de "cuándo se armó esta vista", como el `uploadedAt` del .xls.
   // La jornada más nueva del rango sirve de sello estable: dos llamadas iguales dan lo mismo.

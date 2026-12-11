@@ -10,10 +10,11 @@ anterior, tal cual, y el detalle número a número: [histórico](historico/ESTAD
 
 1. **Bloques por rama:** CAJA / operación 087–99 (**lleno**; un número nuevo se pide al dueño) · CLUB + puente 100–149 · PASE A
    PROD 150–199 (solo renumeraciones; la 196 no se usa) · CAJA / operación, segundo bloque 200–249 (ratificado el 25-nov).
-   Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Descartadas 225 y 234; no se usan 219 y 223; 213
-   reservada; la 189 se omite a propósito.
+   Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Reservadas, descartadas, no usadas y omitidas
+   (hoy 213, 219, 223, 225, 234, 196) llevan `estado` en el JSON y la prueba falla si un `.sql` usa su número; cuando el PR
+   que la reservó la usa de verdad, quita el `estado` en el mismo PR. La 189 se omite solo en staging (cron con URL de prod).
 2. Cada PR que agrega una migración la registra en el JSON. El gate falla si no está registrada, queda fuera del bloque de su
-   rama o repite número.
+   rama, repite número o usa uno con `estado` (reservada, descartada, no usada u omitida).
 3. **Pase a prod:** ninguna migración entra con número ≤ al último del ledger de prod; se renombra al siguiente libre del bloque
    150–199 en el mismo PR (archivo, rollback, pruebas, scripts), con `origen` en el registro (R16). Branching rechaza una versión
    menor que la última aplicada.
@@ -26,7 +27,8 @@ con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube e
 
 - **Funciones:** las declara `supabase/config.toml` (fuente única: qué funciones hay y el `verify_jwt` de cada una). `verify_jwt`
   **off** solo donde se llama sin JWT de usuario (`ingest-ndf` con `x-ingest-secret`, `club-pase` con portón `x-club-web`,
-  `fe-ingesta` con `x-fe-secret`); el resto **on**. `ingest-punches` no existe en prod.
+  `fe-ingesta` con `x-fe-secret`; `ingest-ndf-horas` —mig 253, modo «solo horas», entra con su firma— con el mismo
+  `x-ingest-secret`); el resto **on**. `ingest-punches` no existe en prod.
 - Branching despliega desde `main` (regla 2) y reempaqueta todas en cada push: `ezbr_sha256` y versión cambian solos. Código:
   por contenido (`get_edge_function` contra `main`). Secretos: por su lista (nombre + huella).
 - **Cloudflare:** Pages `satori-club` y Worker `satori-club-api` (Workers Builds desde `main`; secretos a mano).

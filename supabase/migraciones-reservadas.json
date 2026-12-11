@@ -30,7 +30,7 @@
       "tipo": "creacion",
       "desde": 250,
       "hasta": 299,
-      "que": "Caja / operación y puente del PoS, tercer bloque (el 200–249 está lleno). Abierto el 11-dic por el coordinador; ratificado por el dueño el 11-dic (250 puente del PoS, 251 ubicar productos, 252 logins del PoS)"
+      "que": "Caja / operación y puente del PoS, tercer bloque (el 200–249 quedó lleno con las reservas de los PR abiertos 247–249). Abierto el 11-dic por el coordinador para la 250; lo ratifica el dueño con la firma del PR de la 250"
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -949,6 +949,12 @@
       "bloque": "operacion2",
       "rama": "claude/inventario-c4-arranque",
       "destino": "Inventario C4 (número asignado por el coordinador, 11-dic): arranque del conteo desde las planillas de Drive. Función nueva inv_conteo_importar(local, área, owner, plan) SECURITY DEFINER sin EXECUTE para anon, authenticated ni service_role (la corre el dueño de la base, con firma): lugares, orden y productos por lugar (propuesta que los jefes ajustan) y conteos COMPLETOS de la planilla como historia, repetible por origen_id (archivo|hoja|fila|fecha) y todo o nada. Esquema: inv_conteo_envios.origen ('app'·'importado') y origen_id; empleado_id pasa a opcional SOLO para importados (check nuevo: importado = sin persona, sin aparato, sin sesión, sin aprobación, completo); disparador: un importado nunca se aprueba (I16) y su origen no cambia; disparador en inv_conteo_areas: el arranque va después del último importado; inv_lugares.origen_id y vigente_desde; inv_producto_lugar.origen_id; inv_conteo_lineas.origen_id. Reemplaza _inv_anclas, inv_stock y _inv_banda (244, guarda md5) para anclar con «aprobado O importado» (inv_stock suma ultima_ancla_importada). Regla de área propia (_inv_importado_admite). Ronda 2 (verificador, 11-dic): EXIGE la 247 (orden 247 → 248 → 249) y reemplaza su inv_conteo_revision (guarda md5) para dejar afuera los importados (no se revisan ni se aprueban); mapeo por nombre exacto de los dos lados. No toca datos existentes ni escribe cash_movements (I5). PR en borrador SIN FIRMA; en prod no se carga nada."
+    },
+    "250": {
+      "nombre": "pos_lineas_hora_por_plato",
+      "bloque": "operacion3",
+      "rama": "claude/mig250-hora-por-plato",
+      "destino": "Hora por plato (pedido del coordinador, 11-dic): cinco columnas timestamptz nulas y sin default en pos_ndf_ticket_lines (pedido_registra_en, pedido_envia_en, pedido_preparando_en, pedido_prepara_en, pedido_sirve_en = FAC_PedidosDet.FechaRegistra/FechaEnvia/FechaPreparando/FechaPrepara/FechaSirve), ayudante interno _pos_ndf_instante(text) (ISO en UTC o null, nunca error) y pos_ndf_ingestar (082) con el INSERT de líneas ampliado; lo demás letra por letra la 082. Compatible hacia atrás (agente o Edge viejos → null). No escribe cash_movements (I5). Sin reportes. PR en borrador con firma."
     },
     "251": {
       "nombre": "inv_ubicar_productos",

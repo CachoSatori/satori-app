@@ -4,7 +4,7 @@
 chat sobre el SHA de cabeza del PR. **La carga de sugerencias es un paso aparte, con su propia firma:** este pase NO
 carga nada en prod.
 
-Vía: **merge → Branching** (regla 1; sin Edge, sin secretos, sin cron). Orden: **después de la 247 y la 249** (la guarda
+Vía: **merge → Branching** (regla 1; sin Edge, sin secretos, sin cron). Orden: **después de la 247 y la 249** (ya en prod: ledger prod 250; la 250 entró el 11-dic a las 11:49 CR, merge #517) (la guarda
 las exige; si faltan, para sin tocar nada). Responsables: ejecución = sesión coordinadora del día · control = el dueño
 (firma sobre el SHA, Gate verde; verificador independiente de esquema y permisos). Validación física: sí (el jefe de
 barra recorre «Ubicar productos» en su celular).
@@ -24,7 +24,7 @@ pago, cierre, propina ni sagrado; I5: no escribe `cash_movements`; no toca `inv_
 
 ## 2. Lecturas previas en prod (solo lectura)
 
-- `select max(version) from supabase_migrations.schema_migrations` ≥ 249 (247 y 249 aplicadas).
+- `select max(version) from supabase_migrations.schema_migrations` ≥ 249 (247 y 249 aplicadas; hoy prod está en 250).
 - `select count(*) from inv_producto_lugar where activo` (para el humo: no cambia al aplicar).
 
 ## 3. Prueba en staging (11-dic)

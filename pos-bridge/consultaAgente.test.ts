@@ -4,6 +4,7 @@ import {
   agruparProductos,
   extrasPorFactura,
   soloDigitos,
+  claveDelConsecutivo,
   aTicketIngest,
   leerAbiertas,
   leerCerradas,
@@ -502,6 +503,39 @@ describe('leerProvisionales', () => {
     expect(tickets[0].numero_factura).toBe('7001')
     expect(tickets[0].valor_servido).toBe(9000)
   })
+
+  it('agente en vivo: cuenta dividida (sin pedido) con un mesero en las líneas → salonero por líneas', async () => {
+    const factura = {
+      numero_factura: '7002', fecha_hora: '2026-09-09 21:10:00', estado: 'C', login_cajero: '222',
+      tipo_factura: 'M', area_factura: 'SALON 1', usuario_registra: null, usuario_max: null,
+      personas: null, pedidos: 0, tipo_pedido: null, area_pedido: null, salonero_nombre: null,
+      efectivo: 10000, tarjeta: 0, monto_electronico: 0, deposito: 0, cheque: 0, cuenta_cobrar: 0,
+      dolares_efectivo: 0, dolares_tarjeta: 0, vuelto: 0,
+    } as FilaFactura
+    const detalle = {
+      numero_factura: '7002', codigo: '25', nombre: 'ROLL', cantidad: 1, monto: 9000,
+      imp_servicio: 900, imp_venta: 0, familia: 2, familia_nombre: 'SUSHI',
+      usuario_registra: '032', es_extra: null, compuesto: null,
+    } as FilaDetalle
+    const qy: Queryable = {
+      async query<T>(sql: string): Promise<{ rows: T[] }> {
+        if (sql.includes('FROM [dbo].[FAC_FacturasDet] d')) return { rows: [detalle] as T[] }
+        return { rows: [factura] as T[] }
+      },
+    }
+    const { tickets } = await leerCerradas(qy, ESQUEMA, { desde: 'a', hasta: 'b', ultima: null })
+    expect(tickets[0].salonero_login).toBe('032')
+    expect(tickets[0].salonero_origen).toBe('lineas')
+    expect(tickets[0].registrado_por).toBe('salonero')
+    // El Edge lo acepta tal cual y NO necesita columna nueva: `salonero_origen` no llega a la fila.
+    const n = normalizarTicket('santa-teresa', tickets[0])
+    expect(n.ok).toBe(true)
+    if (n.ok) {
+      expect(n.valor.fila.salonero_login).toBe('032')
+      expect(n.valor.fila.registrado_por).toBe('salonero')
+      expect(Object.keys(n.valor.fila)).not.toContain('salonero_origen')
+    }
+  })
 })
 
 // ── Frente C v1 · monto estimado + pax de la mesa abierta ─────────────────────────────────
@@ -811,15 +845,44 @@ describe('ítem 11 · campos nuevos de la factura', () => {
     personas: 0, imp_servicio: 1200, medios: { efectivo: 15000, vuelto: 3000 }, items: [],
   })
 
+  // Clave ficticia con la forma de Hacienda CR: país (3) · fecha DDMMAA (6) · cédula (12, en ceros)
+  // · consecutivo (20) · situación (1) · código de seguridad (8).
+  const claveDe = (consecutivo: string, fecha = '051126', seguridad = '12345678') =>
+    `506${fecha}${'0'.repeat(12)}${consecutivo}1${seguridad}`
+
   it('pega la mesa de la factura, el consecutivo, la clave y la apertura (con zona)', () => {
+    const clave = claveDe('00200001040000016012')
     const i = aTicketIngest(t, {
-      area_factura: ' 3 ', mesa_factura: ' 19 ', consecutivo_fe: '00200001040000016012', clave_fe: '5'.repeat(50),
+      area_factura: ' 3 ', mesa_factura: ' 19 ', consecutivo_fe: '00200001040000016012', clave_fe: clave,
       pedido_abierto_en: '2026-11-05 18:39:48',
     })
     expect(i).toMatchObject({
-      area_factura: '3', mesa_factura: '19', consecutivo_fe: '00200001040000016012', clave_fe: '5'.repeat(50),
+      area_factura: '3', mesa_factura: '19', consecutivo_fe: '00200001040000016012', clave_fe: clave,
       pedido_abierto_en: '2026-11-05T18:39:48-06:00',
     })
+  })
+
+  // 18-nov: el PoS dejó en tiquetes 04 la clave de la factura 01 con el mismo número (las series se
+  // solapan en la misma terminal). Cada uno se queda con SU clave; la ajena viaja en null.
+  it('un 04 y un 01 con el mismo número: cada uno su clave, la clave del 01 no se le pega al 04', () => {
+    const cons04 = '00200001040000011300'
+    const cons01 = '00200001010000011300'
+    const clave04 = claveDe(cons04, '150426', '11111111')
+    const clave01 = claveDe(cons01, '200426', '22222222')
+    expect(aTicketIngest(t, { consecutivo_fe: cons04, clave_fe: clave04 }).clave_fe).toBe(clave04)
+    expect(aTicketIngest(t, { consecutivo_fe: cons01, clave_fe: clave01 }).clave_fe).toBe(clave01)
+    // El caso de prod: el 04 trae la clave del 01. El consecutivo se queda (es el bueno), la clave no.
+    const cruzado = aTicketIngest(t, { consecutivo_fe: cons04, clave_fe: clave01 })
+    expect(cruzado).toMatchObject({ consecutivo_fe: cons04, clave_fe: null, total: 12000 })
+    expect(aTicketIngest(t, { consecutivo_fe: cons01, clave_fe: clave04 }).clave_fe).toBeNull()
+  })
+
+  it('claveDelConsecutivo: mismo número y tipo pero otra terminal tampoco es la suya', () => {
+    expect(claveDelConsecutivo(claveDe('99900001010000011300'), '00200001010000011300')).toBeNull()
+    expect(claveDelConsecutivo(claveDe('00200001010000011301'), '00200001010000011300')).toBeNull()
+    // Sin consecutivo no hay contra qué comparar: pasa la clave si tiene la forma (como antes).
+    expect(claveDelConsecutivo(claveDe('00200001010000011300'), null)).toBe(claveDe('00200001010000011300'))
+    expect(claveDelConsecutivo('abc', '00200001010000011300')).toBeNull()
   })
 
   it('un consecutivo o una clave con otra forma viajan en null; la venta entra igual', () => {

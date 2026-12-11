@@ -10,10 +10,11 @@ anterior, tal cual, y el detalle número a número: [histórico](historico/ESTAD
 
 1. **Bloques por rama:** CAJA / operación 087–99 (**lleno**; un número nuevo se pide al dueño) · CLUB + puente 100–149 · PASE A
    PROD 150–199 (solo renumeraciones; la 196 no se usa) · CAJA / operación, segundo bloque 200–249 (ratificado el 25-nov).
-   Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Descartadas 225 y 234; no se usan 219 y 223; 213
-   reservada; la 189 se omite a propósito.
+   Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Reservadas, descartadas, no usadas y omitidas
+   (hoy 213, 219, 223, 225, 234, 196) llevan `estado` en el JSON y la prueba falla si un `.sql` usa su número; cuando el PR
+   que la reservó la usa de verdad, quita el `estado` en el mismo PR. La 189 se omite solo en staging (cron con URL de prod).
 2. Cada PR que agrega una migración la registra en el JSON. El gate falla si no está registrada, queda fuera del bloque de su
-   rama o repite número.
+   rama, repite número o usa uno con `estado` (reservada, descartada, no usada u omitida).
 3. **Pase a prod:** ninguna migración entra con número ≤ al último del ledger de prod; se renombra al siguiente libre del bloque
    150–199 en el mismo PR (archivo, rollback, pruebas, scripts), con `origen` en el registro (R16). Branching rechaza una versión
    menor que la última aplicada.

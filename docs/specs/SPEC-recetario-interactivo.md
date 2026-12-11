@@ -204,7 +204,7 @@ borrador → propuesta → publicada → (reemplazada por la siguiente publicada
 
 - **De receta:** `g`, `ml`, `ud`, `hoja`, `oz`, `dash`, `cdta`, `cda`, `pizca` y «a gusto» (sin cantidad).
 - **Base del insumo** (para costo): `g`, `ml`, `ud`. Tabla fija de conversión en un solo lugar (función pura en TS y su
-  gemela en SQL, con prueba de contrato): `oz` → 29,57 ml · `cdta` → 5 ml · `cda` → 15 ml · `dash`, `pizca` y «a gusto»
+  gemela en SQL, con prueba de contrato): `oz` → **30 ml** en recetas (D-G23-7, 7-dic; la onza de compras sigue en 29,5735 ml en `conversiones.ts`) · `cdta` → 5 ml · `cda` → 15 ml · `dash`, `pizca` y «a gusto»
   **no costean** (se muestran, valen cero en el costo y la ficha de gerencia lo dice). Par sin fila: se pide, nunca «1».
 - Mostrar: 1 000 g o más se escribe en kg; 1 000 ml o más, en litros. Guardar: siempre en la unidad cargada.
 

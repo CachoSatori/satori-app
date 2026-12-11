@@ -1,5 +1,5 @@
 {
-  "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'.",
+  "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
   "ultimo_ledger_prod": 241,
   "bloques": {
     "caja": {
@@ -726,6 +726,7 @@
     "213": {
       "nombre": "fe_releer",
       "bloque": "operacion2",
+      "estado": "reservada",
       "rama": "claude/mig213-fe-releer",
       "destino": "Reservada (1-dic, firma del dueño en SPEC-212 §11 bis): PR 2 de la SPEC-servicios-clasificador-211 (lector de FechaEmision, fe_releer, modo «releer» de la Edge). El nombre y la rama los confirma ese PR."
     },
@@ -762,6 +763,7 @@
     "219": {
       "nombre": "inv_contenido_por_unidad",
       "bloque": "operacion2",
+      "estado": "no_usar",
       "rama": "claude/mig219-contenido",
       "destino": "No se usa con este número (3-dic): la reservó SPEC-contenido-por-unidad (pieza 3), pero la 220 entró a prod antes (ledger 220) y Branching rechaza una versión menor que la última aplicada (R16). La pieza 3 va como 222 (mismo nombre, misma rama). Sin .sql."
     },
@@ -786,6 +788,7 @@
     "223": {
       "nombre": "fe_cruce_exacta",
       "bloque": "operacion2",
+      "estado": "no_usar",
       "rama": "claude/223-cruce-exacta",
       "destino": "No se usa con este número (5-dic): estaba reservada para el cruce «exacta» (cola #39), pero la 224 entró a prod el 4-dic y Branching rechaza una versión menor que la última aplicada (R16). Va como 226 (misma rama). Sin .sql."
     },
@@ -810,6 +813,7 @@
     "225": {
       "nombre": "fe_ingesta_item40",
       "bloque": "operacion2",
+      "estado": "descartada",
       "rama": "claude/item40-pr-a",
       "destino": "Descartada (5-dic): no se usa con este número (decisión del dueño). Sin .sql."
     },
@@ -846,6 +850,7 @@
     "234": {
       "nombre": "saldos_v2_rediseno",
       "bloque": "operacion2",
+      "estado": "descartada",
       "rama": "claude/saldos-v2-pr1",
       "destino": "Descartada (6-dic): no se usa con este número (decisión del dueño D-10, spec de cuenta corriente). El PR #470 se cerró sin mergear. Sin .sql en main."
     },
@@ -914,6 +919,15 @@
       "bloque": "operacion2",
       "rama": "claude/proveedores-pr1-identidad",
       "destino": "Proveedores PR 1 (SPEC-modulo-proveedores §6.2 a–c; decisiones del dueño 10-dic D-1 y D-3): identidad del proveedor, sin pantallas. suppliers + emite_fe (si · no · sin_definir; relleno si con cédula, sin_definir sin cédula), sin_fe_* (no emite FE: motivo, quién, confirmación), razon_social_origen, fusionado_en; caché hacienda_contribuyentes (solo la tabla: escribe service_role, leen owner y contador); proveedor_buscar(texto) (proveedores, emisores de FE y caché; nunca la cédula del receptor) y proveedor_alta(...) (único camino de alta nuevo: exige identidad, devuelve el existente por cédula, la FE de la foto manda, cajero y manager ponen cédula solo al crear, datos de pago solo owner y contador). D-3: _suppliers_guarda_pago (215) y _suppliers_cedula (231) suman al contador (guarda md5) y suppliers_op_update también; vista proveedores_aviso_cuenta_pago (cuenta IBAN puesta o cambiada por alguien que no es el dueño). «No emite FE» confirmado deriva proveedor_compras_config.emite_fe = false. No escribe cash_movements (I5). 244 reservada por el PR #502 (conteo): por eso 245. PR en borrador SIN FIRMA."
+    },
+    "246": {
+      "nombre": "recetario_esquema",
+      "bloque": "operacion2",
+      "rama": "claude/recetas-r2-esquema",
+      "destino": "Recetas R2 (SPEC-recetas-inventario-2026-12-10 fila R2; SPEC-recetario-interactivo §2–§3, D1–D11): seis tablas nuevas inv_recetas (tipo plato · preparacion · reventa), inv_receta_categorias, inv_receta_versiones, inv_receta_lineas (insumo O sub-receta, sin merma), inv_receta_insumos (glosario común, D-XML-1) e inv_receta_local, SIN columnas de plata; versión publicada inmutable (disparador), huella (mismo contenido = una versión), vigente_desde; base (owner) y variante por local (owner o su manager); escritura solo por funciones SECURITY DEFINER; RLS por rol, área y local estricto (D-G28-3, ayudante propio, sin depender de la 244/245); bucket privado recetario-fotos. Unidades de R1 (oz de receta = 30 ml, D-G23-7). No escribe cash_movements (I5) ni toca recipes/recipe_ingredients/ingredients. Número asignado por el coordinador (10-dic). Ronda 2 (verificador, 10-dic): unidad de la línea compatible con la base del insumo (dash, pizca y a gusto pasan); insumo usado por una ficha publicada no cambia de unidad base; tabla inv_receta_insumo_cambios (solo inserta) registra cambios del glosario, alérgenos incluidos. PR en borrador SIN FIRMA."
     }
+  },
+  "omitidas": {
+    "196": "No se usa (bloque de pase 150–199; no hay origen para ella). Sin .sql."
   }
 }

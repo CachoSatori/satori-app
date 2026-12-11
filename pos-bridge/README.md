@@ -460,3 +460,97 @@ Firma de Ismael para **staging** (07-nov); prod va aparte y con firma. Hallazgos
 081, el upsert del lote falla y no entra ninguna venta. Un agente viejo contra el Edge nuevo
 funciona (los campos quedan en `null`). Plan paso a paso para la PC del PoS:
 `docs/puente/PLAN-agente-item11.md` (rama del Club).
+
+---
+
+# Hora por plato (mig 250)
+
+Desde esta versión el puente trae, por cada plato de la factura, las cinco horas que el PoS guarda en la línea del
+pedido (`FAC_PedidosDet`): **registra**, **envía a cocina** (`FechaEnvia`), **preparando**, **listo** (`FechaPrepara`) y
+**sirve**. Se guardan en `pos_ndf_ticket_lines.pedido_*_en`. No hay reportes todavía: solo se trae y se guarda el dato.
+
+- **Solo lectura:** un `SELECT` más dentro del detalle (pasa por `sqlGuard`), con el usuario de consulta de siempre.
+- **Cómo se ata la hora al plato:** las líneas que se guardan son las de la factura y las horas están en las del pedido,
+  sin un id común. Se atan por (factura, producto): si **todas** las líneas vivas del pedido con ese producto tienen la
+  misma hora, esa es; si no (el mismo plato en dos rondas, una cuenta dividida sin pedido, una hora vacía), va **null**.
+  Nunca se adivina una hora.
+- **Hora CR:** igual que `FechaRegistra` de la factura: se lee como texto y se le pone `-06:00`. Una fecha que no existe
+  (31 de febrero, `0000-00-00`) va null.
+- **Si la base todavía no tiene la 250, o el puente viejo sigue corriendo:** la venta entra igual; las horas quedan null.
+- **Orden:** primero la mig 250 en prod (merge con firma), después este puente en la PC.
+
+## Actualizar el puente en la PC del PoS (paso a paso)
+
+Es el mismo método del pase del 09/10-nov (`docs/puente/PASE-AGENTE-PROD.md` en `main`, que tiene la versión con
+controles en PowerShell para el técnico). La idea: **la versión nueva va a una carpeta nueva**, la tarea programada pasa a
+apuntar a ella, y **la carpeta de hoy no se toca**: volver atrás es apuntar la tarea de nuevo a la vieja.
+
+> En esa PC corren **dos** agentes: el de PROD (tarea **«Satori PoS Bridge PROD»**) y el de staging (tarea «Satori PoS
+> Bridge», carpeta `C:\satori\satori-app`). **Todo lo de abajo es solo sobre la de PROD.** No cerrar `node.exe` a mano
+> desde el Administrador de tareas: los dos agentes se llaman igual ahí.
+
+**Cuándo:** fuera de servicio, **nunca entre 17:00 y 23:00**. El puente queda parado unos 2 minutos.
+**Quiénes:** uno lo hace y otro lee en voz alta lo que tiene que salir en cada paso (como en el pase de noviembre).
+**Qué hace falta:** el SHA firmado (40 caracteres; lo da el coordinador) y la PC con internet.
+
+**1. Mirar qué corre hoy (no cambia nada).**
+Abrir el **Programador de tareas** → buscar **«Satori PoS Bridge PROD»** → pestaña **Acciones**. Anotar el archivo
+`.cmd` que ejecuta (por ejemplo `C:\satori\pos-agente-prod-XXXXXXX.cmd`). Abrir ese `.cmd` con el **Bloc de notas** y
+anotar la carpeta que usa (por ejemplo `C:\satori\agente-prod-XXXXXXX`). Esa es la **carpeta de hoy**. Cerrar sin guardar.
+
+**2. Bajar la versión nueva a una carpeta nueva (con el puente de hoy andando).**
+Abrir **PowerShell como administrador** y pegar, cambiando `<SHA>` por el SHA firmado (los 40 caracteres) y `<CORTO>` por
+sus primeros 7:
+
+```powershell
+$NUEVA = 'C:\satori\agente-prod-<CORTO>'
+git clone https://github.com/CachoSatori/satori-app.git $NUEVA
+git -C $NUEVA fetch origin claude/puente-hora-por-plato
+git -C $NUEVA checkout --detach <SHA>
+git -C $NUEVA rev-parse HEAD
+cd $NUEVA; npm.cmd ci
+cd pos-bridge; npm.cmd ci
+node -e "import('mssql').then(() => console.log('mssql ok'))"
+```
+
+Tiene que salir: el `rev-parse` igual al SHA firmado y al final **`mssql ok`**. Si algo dice `error` o no sale `mssql ok`:
+**parar acá** (no se cambió nada; el puente de hoy sigue andando) y avisar.
+
+**3. Copiar las claves sin abrirlas.** Los `.env` tienen contraseñas: no se abren, no se muestran, no se mandan por
+WhatsApp. Con `<CARPETA DE HOY>` la del paso 1:
+
+```powershell
+$VIEJA = '<CARPETA DE HOY>'; $NUEVA = 'C:\satori\agente-prod-<CORTO>'
+foreach ($e in '.env', '.env.local', 'pos-bridge\.env') {
+  if (Test-Path (Join-Path $VIEJA $e)) { Copy-Item (Join-Path $VIEJA $e) (Join-Path $NUEVA $e); "copiado $e" }
+}
+```
+
+Tiene que decir al menos `copiado pos-bridge\.env`.
+
+**4. El `.cmd` nuevo.** En el Explorador, copiar el `.cmd` de hoy (paso 1) y pegarlo en `C:\satori` con el nombre
+`pos-agente-prod-<CORTO>.cmd`. Abrirlo con el **Bloc de notas**, cambiar **solo** la carpeta de hoy por la nueva
+(`C:\satori\agente-prod-<CORTO>`) y guardar. Nada más cambia.
+
+**5. Parar, cambiar y arrancar (los 2 minutos sin puente).**
+1. Programador de tareas → clic derecho en **«Satori PoS Bridge PROD»** → **Finalizar**. Esperar hasta que **Estado**
+   diga **Listo** (F5 para refrescar). Si a los 3 minutos sigue «En ejecución»: parar y avisar.
+2. Clic derecho → **Propiedades** → **Acciones** → **Editar** → en *Programa o script* poner el `.cmd` nuevo
+   (`C:\satori\pos-agente-prod-<CORTO>.cmd`) → Aceptar → Aceptar.
+3. Clic derecho → **Ejecutar**. A los 20 segundos, **Estado** tiene que decir **En ejecución**. Anotar la hora.
+
+**6. Comprobar que anda (el latido).**
+- En la app: **Ventas → «En vivo»**, local Santa Teresa. **No** tiene que decir «Sin lecturas recientes del PoS» ni que
+  el último lote no entró.
+- La **próxima cuenta que se cobre** tiene que aparecer en «En vivo» a los ~2 minutos, con el mismo total del tiquete.
+- Si en 5 minutos aparece «Sin lecturas recientes del PoS», o la tarea dice «Listo» o un error: **volver atrás (paso 7)**.
+- Para el técnico (editor SQL de Supabase, solo lectura): `pos_ndf_cursor` con `last_poll_at` de hace menos de 2 minutos
+  y `last_error` vacío. Cuántas líneas traen cada hora se mide después, con unos días de dato real.
+
+**7. Volver atrás (~2 minutos).** Igual que el paso 5, pero en *Programa o script* va **el `.cmd` de hoy** (el del
+paso 1): Finalizar → esperar «Listo» → Propiedades → Acciones → Editar → el `.cmd` viejo → Ejecutar → «En ejecución».
+La carpeta vieja está intacta. Lo que ya se guardó con horas no se borra ni molesta: el puente viejo manda las líneas sin
+horas y la venta entra igual.
+
+**8. Después.** La carpeta nueva queda como la de PROD; la vieja se deja unos días por si hay que volver. Anotar en el
+handoff: SHA, hora del cambio y resultado del paso 6.

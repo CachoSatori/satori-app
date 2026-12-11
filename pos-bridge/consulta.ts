@@ -18,6 +18,8 @@ import {
   type EstadoFactura,
 } from '../src/shared/ndf/mapTicket'
 import { col, colOpt, q, type Esquema } from './esquema.ts'
+import type { HorasLinea } from '../src/shared/ndf/ingestNdf.ts'
+import { naiveConZonaCR } from './horaCR.ts'
 
 /**
  * Los parámetros de fecha se convierten con estilo 120 (ODBC canónico,
@@ -222,6 +224,37 @@ WHERE ${filtroEstado(`f.${cf('estado')}`, estados)}
 ORDER BY f.${cf('fecha')}, f.${cf('numero')}`
 }
 
+// ── Mig 250 · hora por plato ──────────────────────────────────────────────────
+//
+// Las líneas que se guardan son las de la FACTURA (`FAC_FacturasDet`); las horas viven en las del PEDIDO
+// (`FAC_PedidosDet`). No hay un id que ate una con otra, así que se atan por (factura, producto):
+//   · el pedido se ata a la factura por `FAC_Pedidos.NumeroFactura` (como en `sqlFacturas`), y sus líneas por la clave
+//     real del pedido `(Periodo, Mes, Dia, NumeroPedido)` (como en `sqlLineasAbiertas`);
+//   · por cada hora, si TODAS las líneas vivas del pedido con ese producto tienen la MISMA hora (y ninguna vacía), esa
+//     es la hora de la línea de la factura; si no (el mismo plato en dos rondas, o alguna sin hora), NULL.
+// Nunca se adivina: una cuenta dividida sin pedido, un pedido sin back-link o un plato repetido en rondas distintas
+// viajan sin hora. Cuántas líneas traen cada hora se mide con el dato real después de instalar.
+
+/** Campo lógico de `pedidosdet` → alias de la columna en el SELECT del detalle. */
+export const HORAS_PEDIDOSDET = {
+  fecharegistra:   'hora_registra',
+  fechaenvia:      'hora_envia',
+  fechapreparando: 'hora_preparando',
+  fechaprepara:    'hora_prepara',
+  fechasirve:      'hora_sirve',
+} as const
+
+/**
+ * Se leen horas solo si hay con qué atar la línea del pedido a la factura y al menos una de las cinco columnas existe.
+ * Si falta algo, el detalle sale igual que antes (sin JOIN y sin horas): fail-closed, la venta nunca depende de esto.
+ */
+export function puedeLeerHorasLinea(esq: Esquema): boolean {
+  if (!esq.pedidosdet?.presente) return false
+  if (['numeropedido', 'periodo', 'mes', 'dia', 'producto'].some((c) => colOpt(esq, 'pedidosdet', c) === null)) return false
+  if (['periodo', 'mes', 'dia', 'numeropedido', 'numerofactura'].some((c) => colOpt(esq, 'pedidos', c) === null)) return false
+  return Object.keys(HORAS_PEDIDOSDET).some((c) => colOpt(esq, 'pedidosdet', c) !== null)
+}
+
 /** El detalle de esas mismas facturas, ya resuelto contra el catálogo de productos. */
 export function sqlDetalle(
   esq: Esquema,
@@ -246,6 +279,43 @@ export function sqlDetalle(
     : ''
   const nombreFamilia = clas ? `c.${q(col(esq, 'clasificaciones', 'nombre'))}` : 'NULL'
 
+  // Mig 250: las horas del pedido por (factura, producto). Mismo filtro de facturas que el SELECT de afuera (estado,
+  // rango y corte), así el GROUP BY no recorre pedidos de otros días.
+  const horas = puedeLeerHorasLinea(esq)
+  let joinHoras = ''
+  if (horas) {
+    const PD = `${q('dbo')}.${q(esq.pedidosdet.tabla)}`
+    const P = `${q('dbo')}.${q(esq.pedidos.tabla)}`
+    const cpd = (campo: string) => q(col(esq, 'pedidosdet', campo))
+    const cp = (campo: string) => q(col(esq, 'pedidos', campo))
+    const estadoDet = colOpt(esq, 'pedidosdet', 'estado')
+    const unica = (campo: string, alias: string) => {
+      const real = colOpt(esq, 'pedidosdet', campo)
+      if (!real) return `    NULL AS ${alias}`
+      const c = `pd.${q(real)}`
+      return `    CASE WHEN COUNT(*) = COUNT(${c}) AND MIN(${c}) = MAX(${c}) THEN CONVERT(varchar(19), MIN(${c}), 120) END AS ${alias}`
+    }
+    const corteH = incremental ? FILTRO_INCREMENTAL(`fh.${cf('numero')}`) : ''
+    joinHoras = `
+LEFT JOIN (
+  SELECT
+    p.${cp('numerofactura')} AS numero_factura,
+    pd.${cpd('producto')} AS producto,
+${Object.entries(HORAS_PEDIDOSDET).map(([campo, alias]) => unica(campo, alias)).join(',\n')}
+  FROM ${PD} pd
+  INNER JOIN ${P} p ON p.${cp('periodo')} = pd.${cpd('periodo')} AND p.${cp('mes')} = pd.${cpd('mes')}
+    AND p.${cp('dia')} = pd.${cpd('dia')} AND p.${cp('numeropedido')} = pd.${cpd('numeropedido')}
+  INNER JOIN ${F} fh ON fh.${cf('numero')} = p.${cp('numerofactura')}
+  WHERE ${filtroEstado(`fh.${cf('estado')}`, estados)}
+    AND fh.${cf('fecha')} >= ${DESDE} AND fh.${cf('fecha')} < ${HASTA}${corteH}${estadoDet ? `
+    AND (pd.${q(estadoDet)} IS NULL OR pd.${q(estadoDet)} <> 'X')` : ''}
+  GROUP BY p.${cp('numerofactura')}, pd.${cpd('producto')}
+) hp ON hp.numero_factura = d.${cd('numerofactura')} AND hp.producto = d.${cd('producto')}`
+  }
+  const selectHoras = Object.values(HORAS_PEDIDOSDET)
+    .map((alias) => `  ${horas ? `hp.${alias}` : 'NULL'}${' '.repeat(Math.max(1, 48 - (horas ? 3 + alias.length : 4)))}AS ${alias},\n`)
+    .join('')
+
   return `SELECT
   CAST(d.${cd('numerofactura')} AS varchar(40))     AS numero_factura,
   d.${cd('producto')}                               AS codigo,
@@ -259,10 +329,10 @@ export function sqlDetalle(
   ${od('usuarioregistra')}                          AS usuario_registra,
   ${od('esextra')}                                  AS es_extra,
   ${od('compuesto')}                                AS compuesto,
-  COALESCE(${od('descuento')}, 0)                   AS descuento
+${selectHoras}  COALESCE(${od('descuento')}, 0)                   AS descuento
 FROM ${D} d
 INNER JOIN ${F} f ON f.${cf('numero')} = d.${cd('numerofactura')}
-LEFT JOIN ${PR} pr ON pr.${q(col(esq, 'productos', 'codigo'))} = d.${cd('producto')}${joinClas}
+LEFT JOIN ${PR} pr ON pr.${q(col(esq, 'productos', 'codigo'))} = d.${cd('producto')}${joinClas}${joinHoras}
 WHERE ${filtroEstado(`f.${cf('estado')}`, estados)}
   AND f.${cf('fecha')} >= ${DESDE} AND f.${cf('fecha')} < ${HASTA}${corte}
 ORDER BY d.${cd('numerofactura')}`
@@ -325,6 +395,26 @@ export interface FilaDetalle {
    * Opcional en el tipo: las filas de las pruebas viejas no lo traen y valen 0, como el SELECT sin la columna.
    */
   descuento?:     unknown
+  /**
+   * Mig 250: horas de la línea del PEDIDO atadas por (factura, producto), texto estilo 120 (hora CR sin zona) o null.
+   * Opcionales: las filas de las pruebas viejas no las traen.
+   */
+  hora_registra?:   unknown
+  hora_envia?:      unknown
+  hora_preparando?: unknown
+  hora_prepara?:    unknown
+  hora_sirve?:      unknown
+}
+
+/** Las horas crudas de una fila del detalle → las cinco del lote, con zona CR explícita o null (nunca inventadas). */
+export function horasDeLinea(l: FilaDetalle): Required<HorasLinea> {
+  return {
+    pedido_registra_en:   naiveConZonaCR(l.hora_registra),
+    pedido_envia_en:      naiveConZonaCR(l.hora_envia),
+    pedido_preparando_en: naiveConZonaCR(l.hora_preparando),
+    pedido_prepara_en:    naiveConZonaCR(l.hora_prepara),
+    pedido_sirve_en:      naiveConZonaCR(l.hora_sirve),
+  }
 }
 
 export interface FilaEstado { estado: string | null; n: unknown }
@@ -377,7 +467,7 @@ export function armarTickets(
     else porFactura.set(clave, [d])
   }
 
-  let sinDetalle = 0, sinPedido = 0, sinFamilia = 0, variosSaloneros = 0, porLineas = 0
+  let sinDetalle = 0, sinPedido = 0, sinFamilia = 0, variosSaloneros = 0, porLineas = 0, sinHoras = 0
   const tickets = facturas.map(f => {
     const clave = String(f.numero_factura)
     const lineas = porFactura.get(clave) ?? []
@@ -440,7 +530,14 @@ export function armarTickets(
     }
     const t = mapTicket(crudo)
     if (t.salonero_origen === 'lineas') porLineas++
-    return t
+    // Mig 250: las horas no son dominio del mapper (no mueven un colón); se pegan a cada ítem después. `mapTicket` arma
+    // los ítems 1 a 1 y en el mismo orden que `lineas` (lo exige la prueba «hora por plato» de consulta.test.ts).
+    // Si alguna vez no coincidiera, la factura viaja SIN horas (y se avisa): la venta nunca depende de esto.
+    if (t.items.length !== lineas.length) {
+      sinHoras++
+      return t
+    }
+    return { ...t, items: t.items.map((it, i) => ({ ...it, ...horasDeLinea(lineas[i]) })) }
   })
 
   if (sinDetalle)       avisos.push(`${sinDetalle} factura(s) sin líneas de detalle: su mix y su 10% quedan en 0.`)
@@ -448,6 +545,7 @@ export function armarTickets(
   if (porLineas)        avisos.push(`${porLineas} factura(s) con el salonero tomado de las líneas (pedido sin salonero o de cajero/sistema).`)
   if (variosSaloneros)  avisos.push(`${variosSaloneros} factura(s) consolidan pedidos de más de un usuario: se acredita el menor.`)
   if (sinFamilia)       avisos.push(`${sinFamilia} línea(s) sin familia: caen en la categoría "otro" del mix.`)
+  if (sinHoras)         avisos.push(`${sinHoras} factura(s) sin horas por plato: el mapper no devolvió un ítem por línea.`)
 
   return { tickets, avisos }
 }

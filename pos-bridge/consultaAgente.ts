@@ -19,6 +19,7 @@ import {
   texto,
   type TicketMapeado,
 } from '../src/shared/ndf/mapTicket.ts'
+import { naiveConZonaCR } from './horaCR.ts'
 import { conOffsetCR, type OpenIngest, type ProductoComandado, type TicketIngest } from '../src/shared/ndf/ingestNdf.ts'
 
 import {
@@ -42,9 +43,6 @@ export interface ParametrosLectura extends RangoLectura {
   ultima: string | null
 }
 
-/** Lo que produce `CONVERT(varchar(19), <datetime>, 120)`: el naive completo. */
-const NAIVE_120 = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/
-
 /**
  * `FechaCierra` del PoS → el MISMO instante con la zona explícita, o `null`.
  *
@@ -56,24 +54,8 @@ const NAIVE_120 = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/
  * `leerCerradas` lo avisa.
  */
 export function cierreConZona(v: unknown): string | null {
-  const s = texto(v)
-  const m = s === null ? null : NAIVE_120.exec(s)
-  if (m === null || s === null) return null
-
-  // La FORMA no alcanza, por dos motivos distintos:
-  //   · '0000-00-00 00:00:00' (centinela posible si la columna es varchar) matchea el regex
-  //     y arma un instante que NADIE puede parsear → el Edge lo rechaza por "sin zona" y se
-  //     lleva puesta LA VENTA ENTERA.
-  //   · '2026-02-31 10:00:00' sí parsea, pero JS lo RUEDA callado al 3 de marzo: se guardaría
-  //     un lote de cierre en un día que no existió.
-  // Mismo chequeo de rodaje que `assertFecha` en `consulta.ts`: se rearma la fecha y se exige
-  // que los seis campos vuelvan idénticos.
-  const [y, mes, d, hh, mm, ss] = m.slice(1).map(Number)
-  const dt = new Date(Date.UTC(y, mes - 1, d, hh, mm, ss))
-  const rueda =
-    dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mes - 1 || dt.getUTCDate() !== d ||
-    dt.getUTCHours() !== hh || dt.getUTCMinutes() !== mm || dt.getUTCSeconds() !== ss
-  return rueda ? null : conOffsetCR(s)
+  // Mismo control para toda hora del PoS (FechaCierra, apertura del pedido y, desde la 250, las horas por plato).
+  return naiveConZonaCR(v)
 }
 
 /**

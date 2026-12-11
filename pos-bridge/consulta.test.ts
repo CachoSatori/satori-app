@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import {
   ESTADOS_CERRADAS, ESTADOS_PROVISIONALES, filtroEstado,
   armarTickets,
+  puedeLeerHorasLinea,
   assertFecha,
   banderaVerdadera,
   leerDia,
@@ -651,5 +652,123 @@ describe('descuento por línea (FAC_FacturasDet.Descuento)', () => {
       expect(r.valor.fila.clase_ingreso).toBe('descuento')
       expect(r.valor.fila.total_crc).toBe(12915)
     }
+  })
+})
+
+// ── Mig 250 · hora por plato (FAC_PedidosDet.FechaRegistra/Envia/Preparando/Prepara/Sirve) ─────────────────────
+//
+// Columnas confirmadas por el dueño en la PC del PoS (11-dic). Datos ficticios. La hora se ata a la línea de la factura
+// por (factura, producto) y SOLO si es única entre las líneas vivas del pedido; si no, NULL (nunca se adivina).
+describe('mig 250 · hora por plato', () => {
+  const BASE = {
+    fac_facturas: [
+      'NumeroFactura', 'FechaRegistra', 'Estado', 'Login', 'Efectivo', 'Tarjeta',
+      'MontoElectronico', 'Deposito', 'Cheque', 'CuentaCobrar', 'Vuelto',
+    ],
+    fac_pedidos:     ['NumeroFactura', 'UsuarioRegistra', 'Personas', 'NumeroPedido', 'Periodo', 'Mes', 'Dia', 'FechaRegistra'],
+    fac_facturasdet: ['NumeroFactura', 'CodigoProducto', 'Cantidad', 'Monto', 'ImpS', 'IV', 'Descuento'],
+    fac_productos:   ['Codigo', 'Nombre', 'Clasificacion'],
+  }
+  const DET = ['NumeroPedido', 'Periodo', 'Mes', 'Dia', 'CodigoProducto', 'Cantidad', 'Estado']
+  const HORAS = ['FechaRegistra', 'FechaEnvia', 'FechaPreparando', 'FechaPrepara', 'FechaSirve']
+  const CON = resolverEsquema(new Map(Object.entries({ ...BASE, fac_pedidosdet: [...DET, ...HORAS] })))
+  const SIN_HORAS = resolverEsquema(new Map(Object.entries({ ...BASE, fac_pedidosdet: DET })))
+  const SIN_DET = resolverEsquema(new Map(Object.entries(BASE)))
+  const SIN_CLAVE = resolverEsquema(new Map(Object.entries({
+    ...BASE, fac_pedidos: ['NumeroFactura', 'UsuarioRegistra', 'Personas'], fac_pedidosdet: [...DET, ...HORAS],
+  })))
+
+  it('resuelve FechaPrepara y FechaPreparando como columnas distintas', () => {
+    expect(CON.pedidosdet.columnas.fechaprepara).toBe('FechaPrepara')
+    expect(CON.pedidosdet.columnas.fechapreparando).toBe('FechaPreparando')
+    expect(CON.pedidosdet.columnas.fecharegistra).toBe('FechaRegistra')
+  })
+
+  it('solo lee horas si hay con qué atar pedido y factura y alguna de las cinco columnas', () => {
+    expect(puedeLeerHorasLinea(CON)).toBe(true)
+    expect(puedeLeerHorasLinea(SIN_HORAS)).toBe(false)
+    expect(puedeLeerHorasLinea(SIN_DET)).toBe(false)
+    expect(puedeLeerHorasLinea(SIN_CLAVE)).toBe(false)
+  })
+
+  it('el SELECT ata por (factura, producto), exige hora ÚNICA y sin vacías, deja afuera las líneas X y pasa el candado', () => {
+    for (const inc of [false, true]) {
+      for (const estados of [ESTADOS_CERRADAS, ESTADOS_PROVISIONALES]) {
+        const sql = sqlDetalle(CON, inc, estados)
+        expect(() => assertSoloSelect(sql)).not.toThrow()
+        expect(sql).not.toMatch(/select\s+\*/i)
+        for (const c of HORAS) {
+          expect(sql).toContain(`CASE WHEN COUNT(*) = COUNT(pd.[${c}]) AND MIN(pd.[${c}]) = MAX(pd.[${c}]) THEN CONVERT(varchar(19), MIN(pd.[${c}]), 120) END`)
+        }
+        expect(sql).toContain('p.[Periodo] = pd.[Periodo] AND p.[Mes] = pd.[Mes]')
+        expect(sql).toContain('AND p.[Dia] = pd.[Dia] AND p.[NumeroPedido] = pd.[NumeroPedido]')
+        expect(sql).toContain('GROUP BY p.[NumeroFactura], pd.[CodigoProducto]')
+        expect(sql).toContain('hp.numero_factura = d.[NumeroFactura] AND hp.producto = d.[CodigoProducto]')
+        expect(sql).toContain("(pd.[Estado] IS NULL OR pd.[Estado] <> 'X')")
+        // el subquery se acota igual que el detalle: mismo rango y, en incremental, el mismo corte
+        expect(sql.match(/@ultima/g)?.length ?? 0).toBe(inc ? 4 : 0)
+        expect(sql.match(/fh\.\[FechaRegistra\] >= CONVERT\(datetime, @desde, 120\)/g)).toHaveLength(1)
+        expect(sql).toMatch(/AS descuento\s/)
+      }
+    }
+  })
+
+  it('sin las columnas (o sin la tabla) el detalle sale como antes: sin JOIN y con las horas en NULL', () => {
+    for (const esq of [SIN_HORAS, SIN_DET, SIN_CLAVE]) {
+      const sql = sqlDetalle(esq)
+      expect(sql).not.toContain('LEFT JOIN (')
+      expect(sql).not.toContain('FAC_PedidosDet')
+      for (const a of ['hora_registra', 'hora_envia', 'hora_preparando', 'hora_prepara', 'hora_sirve']) {
+        expect(sql).toMatch(new RegExp(`NULL\\s+AS ${a},`))
+      }
+      expect(() => assertSoloSelect(sql)).not.toThrow()
+    }
+  })
+
+  const FACTURA = filaFactura({ efectivo: 0, tarjeta: 12915 })
+  const conHoras = filaDetalle({
+    codigo: '100', monto: 8500, imp_servicio: 850, imp_venta: 1105, familia: 2,
+    hora_registra: '2026-12-11 19:30:00', hora_envia: '2026-12-11 19:31:00', hora_preparando: '2026-12-11 19:35:00',
+    hora_prepara: '2026-12-11 19:42:07', hora_sirve: '2026-12-11 19:45:00',
+  })
+  const sinHoras = filaDetalle({ codigo: '200', monto: 2000, imp_servicio: 200, imp_venta: 260, familia: 5 })
+
+  it('las horas llegan a cada ítem con la zona CR explícita, en el orden de las líneas', () => {
+    const t = armarTickets([FACTURA], [conHoras, sinHoras]).tickets[0]
+    const [a, b] = t.items as unknown as Record<string, unknown>[]
+    expect(a.codigo).toBe('100')
+    expect(a.pedido_registra_en).toBe('2026-12-11T19:30:00-06:00')
+    expect(a.pedido_envia_en).toBe('2026-12-11T19:31:00-06:00')
+    expect(a.pedido_preparando_en).toBe('2026-12-11T19:35:00-06:00')
+    expect(a.pedido_prepara_en).toBe('2026-12-11T19:42:07-06:00')
+    expect(a.pedido_sirve_en).toBe('2026-12-11T19:45:00-06:00')
+    expect(b.codigo).toBe('200')
+    for (const k of ['pedido_registra_en', 'pedido_envia_en', 'pedido_preparando_en', 'pedido_prepara_en', 'pedido_sirve_en']) {
+      expect(b[k]).toBeNull()
+    }
+  })
+
+  it('una hora rara (día que no existe, centinela, solo fecha, vacía) viaja null; la venta no cambia', () => {
+    for (const v of ['2026-02-31 10:00:00', '0000-00-00 00:00:00', '2026-12-11', '', null]) {
+      const t = armarTickets([FACTURA], [{ ...conHoras, hora_envia: v }]).tickets[0]
+      expect((t.items[0] as unknown as Record<string, unknown>).pedido_envia_en).toBeNull()
+    }
+    const con = armarTickets([FACTURA], [conHoras, sinHoras]).tickets[0]
+    const sin = armarTickets([FACTURA], [{ ...conHoras, hora_registra: null, hora_envia: null, hora_preparando: null,
+      hora_prepara: null, hora_sirve: null }, sinHoras]).tickets[0]
+    for (const k of ['total', 'valor_servido', 'iva', 'imp_servicio', 'regalia', 'descuento', 'comida', 'bebida'] as const) {
+      expect(con[k]).toBe(sin[k])
+    }
+  })
+
+  it('de punta a punta: agente → Edge (normalizarTicket) guarda el instante UTC de cada hora', () => {
+    const t = armarTickets([FACTURA], [conHoras, sinHoras]).tickets[0]
+    const ingest = aTicketIngest(t, {})
+    const r = normalizarTicket('santa-teresa', ingest)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.valor.lineas[0].pedido_envia_en).toBe('2026-12-12T01:31:00.000Z')
+    expect(r.valor.lineas[0].pedido_prepara_en).toBe('2026-12-12T01:42:07.000Z')
+    expect(r.valor.lineas[1].pedido_envia_en).toBeNull()
   })
 })

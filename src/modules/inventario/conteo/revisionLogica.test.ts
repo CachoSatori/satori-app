@@ -1,7 +1,8 @@
 // Inventario C3 · lógica de la revisión: I16, parcial, consumo sin ceros inventados, calendario y stock. Datos ficticios.
 import { describe, expect, it } from 'vitest'
 import {
-  MOTIVO_I16, MOTIVO_PARCIAL, MOTIVO_ROL, armarDetalle, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario,
+  MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_ROL, MOTIVO_ROL_CONFIRMAR, armarDetalle, motivoAConfirmar, puedeConfirmar,
+  textoErrorConfirmar, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario,
   parsearRevision, parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision,
 } from './revisionLogica'
 
@@ -9,7 +10,7 @@ const envio = (x: Partial<EnvioRevision> = {}): EnvioRevision => ({
   id: 'e1', lugar_id: 'L1', lugar: 'Estante A', tipo: 'completo', estado: 'vigente', enviado_en: '2026-12-07T14:00:00Z',
   recibido_en: '2026-12-07T14:00:01Z', conto: 'Ana F.', empleado_id: 'emp-ana', origen: 'aparato', sesion: null,
   aparato: { nombre: 'Tablet', habilitado_por: 'u-jefe', habilitado_por_nombre: 'Jefe Ficticio', habilitado_en: '2026-12-01T12:00:00Z' },
-  aprobado_por: null, aprobado_en: null, lineas: 3, fuera_banda: 0, ...x,
+  aprobado_por: null, aprobado_en: null, lineas: 3, fuera_banda: 0, a_confirmar: 0, ...x,
 })
 
 describe('puedeAprobar', () => {
@@ -28,6 +29,40 @@ describe('puedeAprobar', () => {
     expect(puedeAprobar('owner', 'u2', [], envio({ aprobado_en: '2026-12-07T20:00:00Z' })).ok).toBe(false)
     expect(puedeAprobar('owner', 'u2', [], envio({ estado: 'reemplazado' })).ok).toBe(false)
     expect(puedeAprobar('owner', 'u2', [], null).ok).toBe(false)
+  })
+})
+
+describe('247 · «a confirmar»', () => {
+  it('CON NÚMEROS A CONFIRMAR NO SE APRUEBA, y el motivo dice cuántos y qué hacer', () => {
+    expect(puedeAprobar('owner', 'u2', [], envio({ fuera_banda: 2, a_confirmar: 2 }))).toEqual({ ok: false, motivo: motivoAConfirmar(2) })
+    expect(motivoAConfirmar(1)).toMatch(/^Hay un número muy distinto .* «Confirmar»/)
+    expect(motivoAConfirmar(3)).toMatch(/^Hay 3 números/)
+    expect(puedeAprobar('owner', 'u2', [], envio({ fuera_banda: 2, a_confirmar: 0 }))).toEqual({ ok: true })
+  })
+  it('confirma owner o manager que NO contó (I16); el contador no; un reemplazado tampoco', () => {
+    expect(puedeConfirmar('manager', 'u2', [], envio({ a_confirmar: 1 }))).toEqual({ ok: true })
+    expect(puedeConfirmar('owner', 'u1', ['emp-ana'], envio({ a_confirmar: 1 }))).toEqual({ ok: false, motivo: MOTIVO_I16_CONFIRMAR })
+    expect(puedeConfirmar('manager', 'u1', [], envio({ origen: 'sesion', sesion: { id: 'u1', nombre: 'X' } }))).toEqual({ ok: false, motivo: MOTIVO_I16_CONFIRMAR })
+    expect(puedeConfirmar('contador', 'u2', [], envio())).toEqual({ ok: false, motivo: MOTIVO_ROL_CONFIRMAR })
+    expect(puedeConfirmar('owner', 'u2', [], envio({ estado: 'reemplazado' })).ok).toBe(false)
+  })
+  it('parsearRevision lee a_confirmar (sin el campo: 0)', () => {
+    expect(parsearRevision([{ id: 'e', lugar_id: 'L', a_confirmar: 2 }])[0].a_confirmar).toBe(2)
+    expect(parsearRevision([{ id: 'e', lugar_id: 'L' }])[0].a_confirmar).toBe(0)
+  })
+  it('errores de la base al aprobar o confirmar → texto claro, NUNCA el mensaje crudo', () => {
+    const crudoAprobar = 'hay 2 número(s) muy distintos a la vez pasada sin confirmar: confirmalos o que se vuelva a contar'
+    expect(textoErrorAprobar('P0001', crudoAprobar)).toBe(motivoAConfirmar(2))
+    expect(textoErrorConfirmar('42501', 'quien contó no confirma su propio conteo (I16)')).toBe(MOTIVO_I16_CONFIRMAR)
+    expect(textoErrorConfirmar('42501', 'confirma owner o manager del local')).toBe(MOTIVO_ROL_CONFIRMAR)
+    expect(textoErrorConfirmar('P0001', 'ese envío fue reemplazado: se revisa el último')).toMatch(/actualizá/)
+    expect(textoErrorConfirmar('22023', 'envío desconocido')).toMatch(/ya no está/)
+    expect(textoErrorConfirmar('PGRST202', 'Could not find the function public.inv_conteo_confirmar_fuera')).toMatch(/avisá al owner/)
+    const raro = 'XX000: algo interno de postgres'
+    for (const t of [textoErrorAprobar('XX000', raro), textoErrorConfirmar('XX000', raro)]) {
+      expect(t).not.toContain(raro)
+      expect(t).toMatch(/Probá de nuevo/)
+    }
   })
 })
 

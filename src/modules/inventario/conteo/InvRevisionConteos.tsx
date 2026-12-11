@@ -1,4 +1,6 @@
-// Inventario C3 · «Ver conteos»: revisión del encargado, aprobación (I16) y stock del área (funciones de la 244).
+// Inventario C3 · «Ver conteos»: revisión del encargado, aprobación (I16) y stock del área (funciones de la 244 y 247).
+// 247: con números «a confirmar», «Aprobar» queda apagado con el motivo y cada línea trae «Confirmar»
+// (inv_conteo_confirmar_fuera: owner o manager que no contó). Los errores de la base llegan traducidos, nunca crudos.
 // Gerencia: owner y manager de su local aprueban; el contador lee. El manager de otro local recibe 42501 de la base y
 // la pantalla lo muestra. «Pedir reconteo» queda «próximamente»: la 244 no tiene función para eso (pendiente de
 // esquema). «Esperado» es «—» hasta que haya recetas: nunca un cero inventado.
@@ -6,12 +8,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { dateCR, horaCR, todayCR } from '../../../shared/utils'
 import {
-  conteoAprobar, conteoRevision, envioAprobadoPrevio, fechasConEnvios, lineasDeEnvio, lugaresLeer, misEmpleados,
+  conteoAprobar, conteoConfirmarFuera, conteoRevision, envioAprobadoPrevio, fechasConEnvios, lineasDeEnvio, lugaresLeer, misEmpleados,
   movimientosFlujo, productosPorId, stockLeer, type LugarConfig,
 } from '../../../shared/api/invConteo'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
-  ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, puedeAprobar,
+  ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, puedeAprobar, puedeConfirmar,
   resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle, type LugarRevision, type Stock,
 } from './revisionLogica'
 
@@ -91,6 +93,16 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     await cargar()
   }
 
+  const confirmar = async (e: EnvioRevision, producto: string, nombre: string) => {
+    setAviso(null)
+    const r = await conteoConfirmarFuera(e.id, [producto])
+    if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
+    setAviso({ tipo: 'hecho', texto: r.data.pendientes > 0
+      ? `Confirmado: ${nombre}. Faltan ${r.data.pendientes} por confirmar antes de aprobar.`
+      : `Confirmado: ${nombre}. Ya se puede aprobar.` })
+    await cargar()
+  }
+
   if (error) return <Aviso tipo="error" titulo={error}>Si es tu local, avisá al owner.</Aviso>
   const lugar = lugares?.find(l => l.lugar_id === abierto) ?? null
   if (lugar) {
@@ -98,7 +110,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
       <>
         {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
         <DetalleLugar local={local} area={area} fecha={fecha} lugar={lugar} rol={rol} usuario={usuario} mios={mios}
-          aprobando={aprobando} onAprobar={aprobar} onVolver={() => { setAbierto(null); setAviso(null) }} />
+          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onVolver={() => { setAbierto(null); setAviso(null) }} />
       </>
     )
   }
@@ -124,7 +136,8 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
                 <button type="button" className="cnt-lugar" onClick={() => setAbierto(l.lugar_id)} aria-label={l.nombre}>
                   <span className="cnt-lugar-nombre">{l.nombre}{l.deBaja ? ' (dado de baja)' : ''}</span>
                   <span className={`cnt-estado rev-${l.estado}`} data-testid={`estado-${l.lugar_id}`}>{TEXTO_ESTADO_REVISION[l.estado]}</span>
-                  <span className="cnt-lugar-detalle">{l.envio ? quienYDesde(l.envio) : 'Nadie lo contó en esta fecha.'}</span>
+                  <span className="cnt-lugar-detalle">{l.envio ? quienYDesde(l.envio) : 'Nadie lo contó en esta fecha.'}
+                    {l.envio && l.envio.a_confirmar > 0 && <strong data-testid={`a-confirmar-${l.lugar_id}`}> · {l.envio.a_confirmar} a confirmar</strong>}</span>
                 </button>
               </li>
             ))}
@@ -148,13 +161,15 @@ const fechaCorta = (iso: string) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5,
 // ── Detalle de un lugar ───────────────────────────────────────────────────────────────────────────────────────────
 function DetalleLugar(p: {
   local: string; area: Area; fecha: string; lugar: LugarRevision; rol: string; usuario: string; mios: string[]
-  aprobando: boolean; onAprobar: (e: EnvioRevision) => void; onVolver: () => void
+  aprobando: boolean; onAprobar: (e: EnvioRevision) => void
+  onConfirmar: (e: EnvioRevision, producto: string, nombre: string) => Promise<void>; onVolver: () => void
 }) {
   const { local, area, fecha, lugar } = p
   const e = lugar.envio
   const [filas, setFilas] = useState<FilaDetalle[] | null>(null)
   const [previa, setPrevia] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [confirmando, setConfirmando] = useState<string | null>(null)
 
   useEffect(() => {
     let vivo = true
@@ -188,6 +203,12 @@ function DetalleLugar(p: {
 
   const aprobable = puedeAprobar(p.rol, p.usuario, p.mios, e)
   const lector = !ROLES_APRUEBAN.includes(p.rol)
+  const confirmable = puedeConfirmar(p.rol, p.usuario, p.mios, e)
+  const confirmarLinea = async (f: FilaDetalle) => {
+    if (!e || !confirmable.ok) return
+    setConfirmando(f.producto_id)
+    try { await p.onConfirmar(e, f.producto_id, f.nombre) } finally { setConfirmando(null) }
+  }
   return (
     <div className="cnt-paso" data-testid="detalle-lugar">
       <button type="button" className="cnt-link" onClick={p.onVolver}>← Lugares</button>
@@ -205,6 +226,7 @@ function DetalleLugar(p: {
         </div>
       )}
       {e && !aprobable.ok && !e.aprobado_en && <p className="cnt-nota" role="note" data-testid="motivo-no-aprobar">{aprobable.motivo}</p>}
+      {e && !lector && e.a_confirmar > 0 && !confirmable.ok && <p className="cnt-nota" role="note" data-testid="motivo-no-confirmar">{confirmable.motivo}</p>}
       {error ? <Aviso tipo="error" titulo={error} /> : filas === null ? <p className="cnt-nota">Cargando…</p> : (
         <div style={{ overflowX: 'auto' }}>
           <table className="rev-tabla">
@@ -223,7 +245,12 @@ function DetalleLugar(p: {
                     {f.consumo === null && f.sinRegla > 0 && <small> · movimiento sin regla</small>}</td>
                   <td data-testid="esperado" title="Llega con las recetas">{textoEsperado(f)}</td>
                   <td>
-                    {f.fueraBanda && <span className="rev-marca">{f.fueraConfirmado ? '⚑ confirmó un valor fuera de banda' : '⚑ fuera de banda'}</span>}
+                    {f.fueraBanda && <span className="rev-marca">{f.fueraConfirmado ? '⚑ confirmó un valor fuera de banda' : '⚑ a confirmar: muy distinto a la vez pasada'}</span>}
+                    {f.fueraBanda && !f.fueraConfirmado && e && !lector && (
+                      <button type="button" className="cnt-accion" data-testid={`confirmar-${f.producto_id}`}
+                        disabled={!confirmable.ok || confirmando !== null} title={confirmable.ok ? undefined : confirmable.motivo}
+                        onClick={() => void confirmarLinea(f)}>{confirmando === f.producto_id ? 'Confirmando…' : 'Confirmar'}</button>
+                    )}
                     {f.gramosConfirmado && <span className="rev-marca">¿son gramos? confirmó que sí</span>}
                     {f.pareceKilos && <span className="rev-marca">¿son gramos?</span>}
                   </td>

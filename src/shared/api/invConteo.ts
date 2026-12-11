@@ -10,14 +10,10 @@ import { supabase } from './supabase'
 import {
   esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
-<<<<<<< HEAD
 import { clasificarError, type AConfirmar, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
-=======
-import { clasificarError, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
-  parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, type MovimientoFlujo,
+  SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, type MovimientoFlujo,
 } from '../../modules/inventario/conteo/revisionLogica'
->>>>>>> 5c1780a (Inventario C3: revisión del encargado y aprobación del conteo)
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -217,12 +213,31 @@ export async function conteoAprobar(envio: string): Promise<Resultado<Aprobacion
     const { data, error } = await sb.rpc('inv_conteo_aprobar', { p_envio: envio })
     if (error) {
       const red = clasificarError(error).tipo === 'red'
-      return { ok: false, error: red ? 'Sin señal: probá de nuevo en un rato.' : textoErrorAprobar(error.code, error.message ?? ''), code: error.code, red }
+      return { ok: false, error: red ? SIN_SENAL : textoErrorAprobar(error.code, error.message ?? ''), code: error.code, red }
     }
     const r = o(data)
     return { ok: true, data: { aprobado: r.aprobado === true, area_anclada: r.area_anclada === true } }
   } catch {
     return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true }
+  }
+}
+
+export interface Confirmacion { confirmadas: number; pendientes: number }
+/**
+ * 247 · El encargado confirma líneas «a confirmar» (owner o manager del local que no contó; I16 en la base). El error
+ * vuelve traducido para la pantalla: nunca el texto crudo de Postgres.
+ */
+export async function conteoConfirmarFuera(envio: string, productos: string[]): Promise<Resultado<Confirmacion>> {
+  try {
+    const { data, error } = await sb.rpc('inv_conteo_confirmar_fuera', { p_envio: envio, p_productos: productos })
+    if (error) {
+      const red = clasificarError(error).tipo === 'red'
+      return { ok: false, error: red ? SIN_SENAL : textoErrorConfirmar(error.code, error.message ?? ''), code: error.code, red }
+    }
+    const r = o(data)
+    return { ok: true, data: { confirmadas: Number(r.confirmadas) || 0, pendientes: a(r.a_confirmar).length } }
+  } catch {
+    return { ok: false, error: SIN_SENAL, red: true }
   }
 }
 

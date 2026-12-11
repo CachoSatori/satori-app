@@ -1,10 +1,12 @@
-// Inventario C3 · revisión del encargado y aprobación del conteo (funciones de la 244; sin migración).
+// Inventario C3 · revisión del encargado y aprobación del conteo (funciones de la 244 y la 247; sin migración propia).
 //
 // Lógica pura, sin red ni DOM. Reglas que esta capa hace cumplir en la pantalla (la base las vuelve a decidir):
 //   · Estado de cada lugar en una fecha: ✓ contado y aprobado · contado sin aprobar · ◐ parcial · sin contar. Vale el
 //     envío VIGENTE que no es de prueba («vale el último»); los reemplazados solo se cuentan.
 //   · Quien contó no aprueba (I16): ni con su sesión ni con su nombre elegido en el aparato. Un parcial no se aprueba.
 //     Solo owner y manager aprueban; el contador lee.
+//   · 247: un envío con números «a confirmar» (fuera de banda sin confirmar) no se aprueba: primero el encargado los
+//     confirma uno por uno (`inv_conteo_confirmar_fuera`, owner o manager que no contó) o se vuelve a contar.
 //   · Consumo de un lugar = la vez pasada (último conteo APROBADO del lugar, de una fecha anterior) + compras y NC
 //     entre las dos fechas − lo contado. Conteo a la APERTURA (D-G22-2): un flujo del día de la vez pasada va después
 //     de ella, y uno del día del conteo nuevo, después del nuevo → ventana [vez pasada, conteo).
@@ -44,6 +46,8 @@ export interface EnvioRevision {
   aprobado_en: string | null
   lineas: number
   fuera_banda: number
+  /** 247: líneas fuera de banda sin confirmar. Con alguna, el envío no se aprueba. */
+  a_confirmar: number
 }
 
 const persona = (x: unknown): PersonaRef | null => {
@@ -63,7 +67,7 @@ export function parsearRevision(d: unknown): EnvioRevision[] {
       aparato: ap ? { nombre: txt(ap.nombre), habilitado_por: txtN(ap.habilitado_por),
         habilitado_por_nombre: txtN(ap.habilitado_por_nombre), habilitado_en: txtN(ap.habilitado_en) } : null,
       aprobado_por: persona(o.aprobado_por), aprobado_en: txtN(o.aprobado_en),
-      lineas: num(o.lineas) ?? 0, fuera_banda: num(o.fuera_banda) ?? 0,
+      lineas: num(o.lineas) ?? 0, fuera_banda: num(o.fuera_banda) ?? 0, a_confirmar: num(o.a_confirmar) ?? 0,
     }
   }).filter(e => e.id && e.lugar_id)
 }
@@ -126,6 +130,12 @@ export const ROLES_APRUEBAN: readonly string[] = ['owner', 'manager']
 export const MOTIVO_I16 = 'Este lugar lo contaste vos: lo aprueba otro encargado o el owner (quien contó no aprueba).'
 export const MOTIVO_PARCIAL = 'Un conteo parcial no se aprueba: falta contar productos del lugar. Pedí que lo terminen.'
 export const MOTIVO_ROL = 'Solo el owner y el manager del local aprueban; vos lo ves para leer.'
+export const motivoAConfirmar = (n: number): string =>
+  `${n === 1 ? 'Hay un número muy distinto' : `Hay ${n} números muy distintos`} a la vez pasada sin confirmar: confirmá ` +
+  `${n === 1 ? 'esa línea' : 'cada línea'} con «Confirmar» o pedí que se vuelva a contar el lugar.`
+export const MOTIVO_I16_CONFIRMAR = 'Este lugar lo contaste vos: lo confirma otro encargado o el owner (quien contó no confirma).'
+export const MOTIVO_ROL_CONFIRMAR = 'Solo el owner y el manager del local confirman números muy distintos.'
+export const SIN_SENAL = 'Sin señal: probá de nuevo en un rato.'
 
 export type Aprobable = { ok: true } | { ok: false; motivo: string }
 export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonly string[], e: EnvioRevision | null): Aprobable {
@@ -135,16 +145,41 @@ export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonl
   if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se aprueba el último.' }
   if (e.tipo !== 'completo') return { ok: false, motivo: MOTIVO_PARCIAL }
   if ((usuario && e.sesion?.id === usuario) || misEmpleados.includes(e.empleado_id)) return { ok: false, motivo: MOTIVO_I16 }
+  if (e.a_confirmar > 0) return { ok: false, motivo: motivoAConfirmar(e.a_confirmar) }
+  return { ok: true }
+}
+
+/** ¿Puede confirmar las líneas «a confirmar» de este envío? Owner o manager, envío vigente, y que no lo haya contado. */
+export function puedeConfirmar(rol: string, usuario: string, misEmpleados: readonly string[], e: EnvioRevision | null): Aprobable {
+  if (!e) return { ok: false, motivo: 'Sin conteo.' }
+  if (!ROLES_APRUEBAN.includes(rol)) return { ok: false, motivo: MOTIVO_ROL_CONFIRMAR }
+  if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se revisa el último.' }
+  if ((usuario && e.sesion?.id === usuario) || misEmpleados.includes(e.empleado_id)) return { ok: false, motivo: MOTIVO_I16_CONFIRMAR }
   return { ok: true }
 }
 
 /** Error de la base al aprobar → texto para la pantalla (nunca el error crudo). */
 export function textoErrorAprobar(code: string | undefined, mensaje: string): string {
   if (/I16/.test(mensaje)) return MOTIVO_I16
+  if (/sin confirmar/.test(mensaje)) {
+    const n = Number(/hay (\d+) número/.exec(mensaje)?.[1])
+    return motivoAConfirmar(Number.isFinite(n) && n > 0 ? n : 2)
+  }
   if (/no se aprueba/.test(mensaje)) return MOTIVO_PARCIAL
   if (/reemplazado/.test(mensaje)) return 'Ese envío fue reemplazado por uno más nuevo: actualizá y aprobá el último.'
+  if (/desconocido/.test(mensaje)) return 'Ese conteo ya no está: actualizá la lista.'
   if (code === '42501') return 'No podés aprobar conteos de este local.'
-  return mensaje || 'No se pudo aprobar. Probá de nuevo.'
+  return 'No se pudo aprobar. Probá de nuevo; si sigue, avisá al owner.'
+}
+
+/** Error de la base al confirmar «a confirmar» → texto para la pantalla (nunca el error crudo). */
+export function textoErrorConfirmar(code: string | undefined, mensaje: string): string {
+  if (/I16/.test(mensaje)) return MOTIVO_I16_CONFIRMAR
+  if (/reemplazado/.test(mensaje)) return 'Ese envío fue reemplazado por uno más nuevo: actualizá y revisá el último.'
+  if (/desconocido/.test(mensaje)) return 'Ese conteo ya no está: actualizá la lista.'
+  if (code === '42501') return MOTIVO_ROL_CONFIRMAR
+  if (code === 'PGRST202' || code === '42883') return 'Esta función todavía no está en la base: avisá al owner.'
+  return 'No se pudo confirmar. Probá de nuevo; si sigue, avisá al owner.'
 }
 
 // ── Calendario del conteo (mismo que _inv_conteo_fecha de la 244): último lunes o día 1 que ya llegó ─────────────────

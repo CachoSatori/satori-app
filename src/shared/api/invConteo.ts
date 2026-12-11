@@ -10,7 +10,7 @@ import { supabase } from './supabase'
 import {
   esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
-import { clasificarError, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
+import { clasificarError, type AConfirmar, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -55,6 +55,16 @@ async function catalogoRpc(fn: string, args: Record<string, unknown>): Promise<R
   try { return { ok: true, data: catalogoO(r.data) } } catch { return { ok: false, error: 'La lista para contar vino ilegible.' } }
 }
 
+const nOnull = (x: unknown): number | null => {
+  const n = typeof x === 'number' ? x : x == null ? NaN : Number(x)
+  return Number.isFinite(n) ? n : null
+}
+/** «a_confirmar» de la 247: solo producto, cantidad y la vez pasada de esas líneas. */
+function aConfirmar(d: unknown): AConfirmar[] {
+  return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), cantidad: nOnull(r.cantidad) ?? NaN,
+    fecha: sn(r.fecha), vez_pasada: nOnull(r.vez_pasada) } }).filter(x => x.producto_id && Number.isFinite(x.cantidad))
+}
+
 async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<ResultadoEnvio> {
   try {
     const { data, error } = await sb.rpc(fn, args)
@@ -63,7 +73,7 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
       return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: textoError(error, c.motivo), credencial: c.credencial } : c
     }
     const r = o(data)
-    return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo) }
+    return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo), a_confirmar: aConfirmar(r.a_confirmar) }
   } catch {
     return { tipo: 'red' }
   }
@@ -72,6 +82,10 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
 // ── Contar con sesión ───────────────────────────────────────────────────────────────────────────────────────────────
 export const conteoCatalogo = (local: string, area: Area) => catalogoRpc('inv_conteo_catalogo', { p_local: local, p_area: area })
 export const conteoEnviar = (local: string, envio: EnvioConteo) => enviarRpc('inv_conteo_enviar', { p_local: local, p_envio: envio })
+/** «La vez pasada» con sesión (mig 247): mismo contrato que la del aparato. */
+export const conteoVezPasada = (local: string, lugar: string, producto: string, valor: number) =>
+  rpc('inv_conteo_vez_pasada', { p_local: local, p_lugar: lugar, p_producto: producto, p_valor: valor },
+    'No se pudo ver la vez pasada.', leerVezPasada)
 
 // ── Aparato sin sesión ──────────────────────────────────────────────────────────────────────────────────────────────
 export interface Activacion { credencial: string; local: string; areas: Area[]; nombre: string; vence_en: string }
@@ -88,13 +102,13 @@ export async function aparatoActivar(codigo: string): Promise<Resultado<Activaci
 export const aparatoCatalogo = (credencial: string, area: Area) =>
   catalogoRpc('inv_aparato_catalogo', { p_credencial: credencial, p_area: area })
 export interface VezPasada { fuera: boolean; fecha: string | null; cantidad: number | null }
+function leerVezPasada(d: unknown): VezPasada {
+  const x = o(d)
+  return { fuera: x.fuera === true, fecha: sn(x.fecha), cantidad: nOnull(x.cantidad) }
+}
 export const aparatoVezPasada = (credencial: string, lugar: string, producto: string, valor: number) =>
   rpc('inv_aparato_vez_pasada', { p_credencial: credencial, p_lugar: lugar, p_producto: producto, p_valor: valor },
-    'No se pudo ver la vez pasada.', (d): VezPasada => {
-      const x = o(d)
-      const n = typeof x.cantidad === 'number' ? x.cantidad : x.cantidad == null ? null : Number(x.cantidad)
-      return { fuera: x.fuera === true, fecha: sn(x.fecha), cantidad: n !== null && Number.isFinite(n) ? n : null }
-    })
+    'No se pudo ver la vez pasada.', leerVezPasada)
 export const aparatoEnviar = (credencial: string, envio: EnvioConteo) =>
   enviarRpc('inv_aparato_enviar', { p_credencial: credencial, p_envio: envio })
 
@@ -117,16 +131,20 @@ export const lugarBaja = (id: string) => rpc('inv_lugar_baja', { p_id: id }, 'No
 export const lugarProductos = (lugar: string, productos: string[]) =>
   rpc('inv_lugar_productos', { p_lugar: lugar, p_productos: productos }, 'No se pudieron guardar los productos del lugar.', d => Number(d) || 0)
 
-/** Productos activos del local para elegir (gerencia; RLS de la 208). Solo id, nombre, unidad y área: nada de costo. */
-export interface ProductoElegible { id: string; nombre: string; unidad: string }
-export async function productosDelLocal(local: string): Promise<Resultado<ProductoElegible[]>> {
-  try {
-    const { data, error } = await sb.from('inv_productos').select('id, nombre, unidad').eq('location_id', local)
-      .eq('activo', true).order('nombre').limit(2000)
-    if (error) return { ok: false, error: textoError(error, 'No se pudieron leer los productos.'), code: error.code }
-    return { ok: true, data: a(data).map(x => { const p = o(x); return { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad) } }) }
-  } catch { return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true } }
-}
+/**
+ * Productos para sumar a un lugar (mig 247, `inv_lugar_catalogo`): owner, manager del local y jefe de ESA área. Solo los
+ * activos que admite el área (barra ← barra y general; cocina ← cocina, sushi y general), con id, nombre, unidad, área y
+ * en qué lugares están hoy. Nada de costo, proveedor ni stock (la función no los manda y acá no se leen).
+ */
+export interface LugarDeProducto { id: string; nombre: string; area: Area }
+export interface ProductoElegible { id: string; nombre: string; unidad: string; area: string; lugares: LugarDeProducto[] }
+export const lugarCatalogo = (local: string, area: Area) =>
+  rpc('inv_lugar_catalogo', { p_local: local, p_area: area }, 'No se pudieron leer los productos.', (d): ProductoElegible[] =>
+    a(d).map(x => {
+      const p = o(x)
+      return { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad), area: s(p.area),
+        lugares: a(p.lugares).map(y => { const l = o(y); return { id: s(l.id), nombre: s(l.nombre), area: l.area as Area } }).filter(l => l.id && esArea(l.area)) }
+    }).filter(p => p.id))
 
 // ── Áreas habilitadas y jefes ───────────────────────────────────────────────────────────────────────────────────────
 export interface AreaConfig { area: Area; arranque: string; activo: boolean }

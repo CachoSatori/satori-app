@@ -128,22 +128,25 @@ export interface TicketIngest extends TicketMapeado {
   clave_fe?:          string | null
   /** `FAC_Pedidos.FechaRegistra` del pedido de la factura, con zona explícita. */
   pedido_abierto_en?: string | null
-  /** Las líneas pueden llevar las horas por plato (mig 250). */
-  items:              LineaIngest[]
 }
 
 /**
- * Una línea = el `ItemMapeado` de la Fase 1a más el precio unitario y, desde la mig 250, las
- * horas por plato de `FAC_PedidosDet` con zona explícita. Opcionales: un puente viejo no las manda
- * y la línea se guarda con las cinco en null.
+ * Mig 250 · hora por plato: las cinco horas de la línea del PEDIDO (`FAC_PedidosDet`), con zona explícita (el agente
+ * las arma con `conOffsetCR`, igual que `fecha_registra`). Opcionales: un agente viejo no las manda y quedan en null.
  */
-export interface LineaIngest extends ItemMapeado {
+export const HORAS_LINEA = [
+  'pedido_registra_en',   // FechaRegistra
+  'pedido_envia_en',      // FechaEnvia (a cocina / barra)
+  'pedido_preparando_en', // FechaPreparando
+  'pedido_prepara_en',    // FechaPrepara (listo)
+  'pedido_sirve_en',      // FechaSirve
+] as const
+export type HoraLinea = (typeof HORAS_LINEA)[number]
+export type HorasLinea = { [K in HoraLinea]?: string | null }
+
+/** Una línea = el `ItemMapeado` de la Fase 1a más el precio unitario y (mig 250) las horas del pedido. */
+export interface LineaIngest extends ItemMapeado, HorasLinea {
   precio?: number | null
-  comandada_en?:      string | null
-  enviada_cocina_en?: string | null
-  preparando_en?:     string | null
-  lista_en?:          string | null
-  servida_en?:        string | null
 }
 
 /**
@@ -260,12 +263,12 @@ export interface LineaRow {
   es_cortesia:     boolean
   /** El mesero que comandó la línea. Aditivo: `null` en el histórico ya ingestado. */
   usuario_registra: string | null
-  /** Hora por plato (mig 250). `null` si el puente no la mandó, vino vacía o sin zona. */
-  comandada_en:      string | null
-  enviada_cocina_en: string | null
-  preparando_en:     string | null
-  lista_en:          string | null
-  servida_en:        string | null
+  /** Mig 250: las horas del pedido en ISO UTC, o null (sin dato, sin zona o ilegible: nunca se inventa). */
+  pedido_registra_en:   string | null
+  pedido_envia_en:      string | null
+  pedido_preparando_en: string | null
+  pedido_prepara_en:    string | null
+  pedido_sirve_en:      string | null
 }
 
 export interface OpenRow {
@@ -351,6 +354,26 @@ const enUnion = <T extends string>(v: unknown, ok: Record<T, true>): T | null =>
   return s !== null && Object.prototype.hasOwnProperty.call(ok, s) ? (s as T) : null
 }
 
+/**
+ * Una hora de la línea (mig 250) → ISO UTC, o null. A diferencia de `fecha_registra`, una hora sin zona o ilegible NO
+ * descarta la línea ni el ticket: la hora es informativa y la venta manda. Queda null (nunca una hora inventada).
+ */
+const HORA_LINEA_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/
+
+export function horaLinea(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  const m = HORA_LINEA_RE.exec(s)
+  if (m === null) return null
+  // `Date.parse` RUEDA en silencio un día que no existe ('2026-02-31' → 3 de marzo): se rearma la fecha de pared y se
+  // exige que vuelva idéntica, igual que `cierreConZona` en el agente.
+  const [y, mes, d, hh, mm, ss] = m.slice(1, 7).map(Number)
+  const dt = new Date(Date.UTC(y, mes - 1, d, hh, mm, ss))
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mes - 1 || dt.getUTCDate() !== d ||
+      dt.getUTCHours() !== hh || dt.getUTCMinutes() !== mm || dt.getUTCSeconds() !== ss) return null
+  return instanteConZona(s)
+}
+
 export function normalizarLinea(l: unknown): LineaRow | null {
   if (!l || typeof l !== 'object') return null
   const x = l as Partial<LineaIngest>
@@ -366,12 +389,11 @@ export function normalizarLinea(l: unknown): LineaRow | null {
     es_extra:        x.es_extra === true,
     es_cortesia:     x.es_cortesia === true,
     usuario_registra: texto(x.usuario_registra),
-    // Mig 250: una hora sin zona o ilegible se descarta (null), nunca tumba la línea ni el ticket.
-    comandada_en:      instanteOpcionalONull(x.comandada_en),
-    enviada_cocina_en: instanteOpcionalONull(x.enviada_cocina_en),
-    preparando_en:     instanteOpcionalONull(x.preparando_en),
-    lista_en:          instanteOpcionalONull(x.lista_en),
-    servida_en:        instanteOpcionalONull(x.servida_en),
+    pedido_registra_en:   horaLinea(x.pedido_registra_en),
+    pedido_envia_en:      horaLinea(x.pedido_envia_en),
+    pedido_preparando_en: horaLinea(x.pedido_preparando_en),
+    pedido_prepara_en:    horaLinea(x.pedido_prepara_en),
+    pedido_sirve_en:      horaLinea(x.pedido_sirve_en),
   }
 }
 

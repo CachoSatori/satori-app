@@ -9,15 +9,16 @@
 // `assertSoloSelect` en `db.ts`), con la MISMA conversión que `FechaRegistra` de la factura:
 // `CONVERT(varchar(19), …, 120)` → `cierreConZona` (offset de CR explícito). Vacía o ilegible → null.
 //
-// EL CRUCE (fail-closed, nunca una hora inventada):
-//   `FAC_FacturasDet` no tiene un id de la línea del pedido. Se ata por (factura, código de producto)
-//   y SOLO si es inequívoco: exactamente UNA línea de pedido no anulada con ese código entre los
-//   pedidos de la factura, exactamente UNA línea de factura con ese código, y la MISMA cantidad.
-//   Cualquier otra cosa (dos rondas del mismo plato, cuenta dividida, compuestos) → las cinco en null.
-//   Se cuenta en el log (`lineas_con_hora=N/M`) para medir la cobertura antes de usar el dato.
+// EL CRUCE (fail-closed, nunca una hora inventada; mismo contrato que la mig 250 del PR #517):
+//   `FAC_FacturasDet` no tiene un id de la línea del pedido. Se ata por (factura, código de producto): el pedido a la
+//   factura por `FAC_Pedidos.NumeroFactura` y sus líneas por la clave real `(Periodo, Mes, Dia, NumeroPedido)`.
+//   POR CADA HORA: si TODAS las líneas de pedido NO anuladas con ese producto tienen esa hora y es la MISMA, esa es la
+//   hora de la línea de la factura; si no (el plato en dos rondas, alguna vacía), null. Una cuenta dividida sin pedido
+//   o un pedido sin back-link no encuentran líneas → null. Se cuenta en el log (`lineas_con_hora=N/M`).
+//   Los nombres de los campos son los de `HORAS_LINEA` de `src/shared/ndf/ingestNdf.ts` (#517).
 //
-// `FAC_PedidosDetApp` NO se lee en esta versión: no se sabe si duplica a `FAC_PedidosDet`, y con el
-// cruce inequívoco una duplicación dejaría en null líneas que hoy cruzan. Queda para después del humo.
+// `FAC_PedidosDetApp` NO se lee en esta versión: no se sabe si duplica a `FAC_PedidosDet` (si lo hiciera, con horas
+// distintas dejaría en null líneas que hoy cruzan). Queda para después del humo con datos reales.
 
 import { texto } from '../src/shared/ndf/mapTicket.ts'
 import type { EstadoFactura } from '../src/shared/ndf/mapTicket'
@@ -27,20 +28,20 @@ import { DESDE, ESTADOS_CERRADAS, FILTRO_INCREMENTAL, HASTA, filtroEstado } from
 import { cierreConZona } from './consultaAgente.ts'
 import { col, colOpt, q, type Esquema } from './esquema.ts'
 
-/** Las cinco horas: clave del catálogo (`pedidosdet`) → campo de la línea en la base. */
-export const HORAS_LINEA = [
-  ['fecharegistra',   'comandada_en'],
-  ['fechaenvia',      'enviada_cocina_en'],
-  ['fechapreparando', 'preparando_en'],
-  ['fechaprepara',    'lista_en'],
-  ['fechasirve',      'servida_en'],
+/** Las cinco horas: clave del catálogo (`pedidosdet`) → campo de la línea (= `HORAS_LINEA` de ingestNdf, mig 250). */
+export const HORAS_PEDIDOSDET = [
+  ['fecharegistra',   'pedido_registra_en'],
+  ['fechaenvia',      'pedido_envia_en'],
+  ['fechapreparando', 'pedido_preparando_en'],
+  ['fechaprepara',    'pedido_prepara_en'],
+  ['fechasirve',      'pedido_sirve_en'],
 ] as const
 
-export type CampoHora = (typeof HORAS_LINEA)[number][1]
+export type CampoHora = (typeof HORAS_PEDIDOSDET)[number][1]
 export type HorasLinea = Record<CampoHora, string | null>
 
 export const HORAS_NULAS: HorasLinea = {
-  comandada_en: null, enviada_cocina_en: null, preparando_en: null, lista_en: null, servida_en: null,
+  pedido_registra_en: null, pedido_envia_en: null, pedido_preparando_en: null, pedido_prepara_en: null, pedido_sirve_en: null,
 }
 
 /** Estado de línea anulada (el mismo código que en facturas y pedidos). */
@@ -55,7 +56,7 @@ export function puedeLeerTiempos(esq: Esquema): boolean {
   if (!esq.pedidosdet?.presente) return false
   if (['numeropedido', 'periodo', 'mes', 'dia', 'producto', 'cantidad'].some((c) => colOpt(esq, 'pedidosdet', c) === null)) return false
   if (['periodo', 'mes', 'dia', 'numeropedido'].some((c) => colOpt(esq, 'pedidos', c) === null)) return false
-  return HORAS_LINEA.some(([k]) => colOpt(esq, 'pedidosdet', k) !== null)
+  return HORAS_PEDIDOSDET.some(([k]) => colOpt(esq, 'pedidosdet', k) !== null)
 }
 
 /**
@@ -86,7 +87,7 @@ export function sqlTiemposLineas(
   d.${cd('producto')}                               AS codigo,
   COALESCE(d.${cd('cantidad')}, 0)                  AS cantidad,
   ${estado ? `d.${q(estado)}` : 'NULL'}             AS estado,
-${HORAS_LINEA.map(([k, campo]) => `  ${hora(k)} AS ${campo}`).join(',\n')}
+${HORAS_PEDIDOSDET.map(([k, campo]) => `  ${hora(k)} AS ${campo}`).join(',\n')}
 FROM ${D} d
 INNER JOIN ${P} p
   ON p.${cp('numeropedido')} = d.${cd('numeropedido')}
@@ -105,29 +106,17 @@ export interface FilaTiempo {
   codigo:         unknown
   cantidad:       unknown
   estado?:        unknown
-  comandada_en?:      unknown
-  enviada_cocina_en?: unknown
-  preparando_en?:     unknown
-  lista_en?:          unknown
-  servida_en?:        unknown
-}
-
-const cant = (v: unknown): number | null => {
-  if (v === null || v === undefined || v === '') return null
-  const n = typeof v === 'number' ? v : Number(String(v).trim())
-  return Number.isFinite(n) ? n : null
+  pedido_registra_en?:      unknown
+  pedido_envia_en?: unknown
+  pedido_preparando_en?:     unknown
+  pedido_prepara_en?:          unknown
+  pedido_sirve_en?:        unknown
 }
 
 /** Las cinco horas de una fila, cada una con zona explícita o null (nunca una fecha armada). */
-export function horasDeFila(f: FilaTiempo): HorasLinea {
-  const out = { ...HORAS_NULAS }
-  for (const [, campo] of HORAS_LINEA) out[campo] = cierreConZona(f[campo])
-  return out
-}
-
 /**
  * Pega las horas a las líneas de los tickets. Devuelve tickets NUEVOS (no muta) y el conteo.
- * Toda línea sale con las cinco claves: con hora si el cruce es inequívoco, null si no.
+ * Toda línea sale con las cinco claves: con hora si el cruce es exacto, null si no.
  */
 export function pegarTiempos(
   tickets: readonly TicketIngest[],
@@ -150,19 +139,17 @@ export function pegarTiempos(
   let conHora = 0, lineas = 0
   const out = tickets.map((t) => {
     const porCod = idx.get(String(t.numero_factura))
-    const enFactura = new Map<string, number>()
-    for (const it of t.items) {
-      const c = texto(it.codigo)
-      if (c !== null) enFactura.set(c, (enFactura.get(c) ?? 0) + 1)
-    }
     const items: LineaIngest[] = t.items.map((it) => {
       lineas++
       const c = texto(it.codigo)
       const cands = c === null ? undefined : porCod?.get(c)
-      const unica = c !== null && cands?.length === 1 && enFactura.get(c) === 1
-      const misma = unica && cant(cands![0].cantidad) !== null && cant(cands![0].cantidad) === cant(it.cantidad)
-      if (!misma) return { ...it, ...HORAS_NULAS }
-      const h = horasDeFila(cands![0])
+      if (!cands || cands.length === 0) return { ...it, ...HORAS_NULAS }
+      const h = { ...HORAS_NULAS }
+      for (const [, campo] of HORAS_PEDIDOSDET) {
+        const vals = cands.map((f) => cierreConZona(f[campo]))
+        // TODAS con hora y la MISMA: es la hora de ese plato. Si no, null (nunca elegir una).
+        h[campo] = vals.every((v) => v !== null && v === vals[0]) ? vals[0] : null
+      }
       if (Object.values(h).some((v) => v !== null)) conHora++
       return { ...it, ...h }
     })

@@ -6,8 +6,10 @@ import type { FilaDetalle, FilaFactura, Queryable } from './consulta.ts'
 import { resolverEsquema } from './esquema.ts'
 import type { SesionPos } from './extraerDia.ts'
 import { assertSoloSelect } from './sqlGuard.ts'
-import { HORAS_NULAS, pegarTiempos, puedeLeerTiempos, sqlTiemposLineas, type FilaTiempo } from './tiempos.ts'
-import { normalizarTicket, type TicketIngest } from '../src/shared/ndf/ingestNdf.ts'
+import { HORAS_NULAS, HORAS_PEDIDOSDET, pegarTiempos, puedeLeerTiempos, sqlTiemposLineas, type FilaTiempo } from './tiempos.ts'
+import { HORAS_LINEA, normalizarTicket, type LineaIngest, type TicketIngest } from '../src/shared/ndf/ingestNdf.ts'
+
+const it0 = (t: TicketIngest, i = 0) => t.items[i] as LineaIngest
 
 const BASE = {
   fac_facturas: [
@@ -42,8 +44,8 @@ const filaDetalle = (over: Partial<FilaDetalle> = {}): FilaDetalle => ({
 })
 const filaTiempo = (over: Partial<FilaTiempo> = {}): FilaTiempo => ({
   numero_factura: '5001', codigo: '100', cantidad: 2, estado: 'S',
-  comandada_en: '2026-09-01 19:05:00', enviada_cocina_en: '2026-09-01 19:05:10',
-  preparando_en: '2026-09-01 19:08:00', lista_en: '2026-09-01 19:20:00', servida_en: '2026-09-01 19:22:30',
+  pedido_registra_en: '2026-09-01 19:05:00', pedido_envia_en: '2026-09-01 19:05:10',
+  pedido_preparando_en: '2026-09-01 19:08:00', pedido_prepara_en: '2026-09-01 19:20:00', pedido_sirve_en: '2026-09-01 19:22:30',
   ...over,
 })
 
@@ -72,8 +74,8 @@ describe('sqlTiemposLineas', () => {
 
   it('columna de hora ausente → NULL (no explota, no inventa)', () => {
     const sql = sqlTiemposLineas(esquema([...DET, 'FechaRegistra']))
-    expect(sql).toContain('NULL AS servida_en')
-    expect(sql).toContain('CONVERT(varchar(19), d.[FechaRegistra], 120) AS comandada_en')
+    expect(sql).toContain('NULL AS pedido_sirve_en')
+    expect(sql).toContain('CONVERT(varchar(19), d.[FechaRegistra], 120) AS pedido_registra_en')
   })
 
   it('puedeLeerTiempos: sin tabla, sin clave o sin ninguna hora → no se consulta', () => {
@@ -84,44 +86,50 @@ describe('sqlTiemposLineas', () => {
   })
 })
 
-describe('pegarTiempos (cruce inequívoco o null)', () => {
-  it('una línea de pedido ↔ una de factura, misma cantidad → las cinco horas con zona CR', () => {
+describe('pegarTiempos (hora exacta por producto o null)', () => {
+  it('los campos son EXACTAMENTE los de la mig 250 (HORAS_LINEA de ingestNdf, #517)', () => {
+    expect(HORAS_PEDIDOSDET.map(([, c]) => c)).toEqual([...HORAS_LINEA])
+  })
+
+  it('una línea de pedido ↔ una de factura → las cinco horas con zona CR', () => {
     const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }])], [filaTiempo()])
-    expect(r.tickets[0].items[0]).toMatchObject({
-      comandada_en: '2026-09-01T19:05:00-06:00', enviada_cocina_en: '2026-09-01T19:05:10-06:00',
-      preparando_en: '2026-09-01T19:08:00-06:00', lista_en: '2026-09-01T19:20:00-06:00',
-      servida_en: '2026-09-01T19:22:30-06:00',
+    expect(it0(r.tickets[0])).toMatchObject({
+      pedido_registra_en: '2026-09-01T19:05:00-06:00', pedido_envia_en: '2026-09-01T19:05:10-06:00',
+      pedido_preparando_en: '2026-09-01T19:08:00-06:00', pedido_prepara_en: '2026-09-01T19:20:00-06:00',
+      pedido_sirve_en: '2026-09-01T19:22:30-06:00',
     })
     expect(r.conHora).toBe(1)
   })
 
   it('vacías o ilegibles → null cada una, las demás quedan', () => {
     const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }])],
-      [filaTiempo({ preparando_en: null, lista_en: '', servida_en: '1900-02-31 00:00:00' })])
-    expect(r.tickets[0].items[0]).toMatchObject({ comandada_en: '2026-09-01T19:05:00-06:00', preparando_en: null, lista_en: null, servida_en: null })
+      [filaTiempo({ pedido_preparando_en: null, pedido_prepara_en: '', pedido_sirve_en: '1900-02-31 00:00:00' })])
+    expect(it0(r.tickets[0])).toMatchObject({ pedido_registra_en: '2026-09-01T19:05:00-06:00', pedido_preparando_en: null, pedido_prepara_en: null, pedido_sirve_en: null })
   })
 
-  it('dos rondas del mismo plato (2 líneas de pedido) → null, nunca elegir una', () => {
+  it('dos rondas del mismo plato con horas distintas → esa hora en null, nunca elegir una; las iguales sí', () => {
     const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }])],
-      [filaTiempo(), filaTiempo({ comandada_en: '2026-09-01 20:00:00' })])
-    expect(r.tickets[0].items[0]).toMatchObject(HORAS_NULAS)
-    expect(r.conHora).toBe(0)
+      [filaTiempo({ cantidad: 1 }), filaTiempo({ cantidad: 1, pedido_registra_en: '2026-09-01 20:00:00' })])
+    expect(it0(r.tickets[0]).pedido_registra_en).toBeNull()
+    expect(it0(r.tickets[0]).pedido_sirve_en).toBe('2026-09-01T19:22:30-06:00')
   })
 
-  it('dos líneas de factura con el mismo código → null', () => {
-    const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }, { codigo: '100', cantidad: 2 }])], [filaTiempo()])
-    expect(r.tickets[0].items.every((i) => i.comandada_en === null)).toBe(true)
+  it('una de las líneas del producto sin esa hora → null (no se completa con la otra)', () => {
+    const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }])],
+      [filaTiempo({ cantidad: 1 }), filaTiempo({ cantidad: 1, pedido_prepara_en: null })])
+    expect(it0(r.tickets[0]).pedido_prepara_en).toBeNull()
+    expect(it0(r.tickets[0]).pedido_envia_en).toBe('2026-09-01T19:05:10-06:00')
   })
 
-  it('cantidad distinta (cuenta dividida) → null', () => {
-    const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 1 }])], [filaTiempo({ cantidad: 2 })])
-    expect(r.tickets[0].items[0]).toMatchObject(HORAS_NULAS)
+  it('el mismo producto en dos líneas de factura con una sola hora del pedido → las dos llevan esa hora', () => {
+    const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 1 }, { codigo: '100', cantidad: 1 }])], [filaTiempo()])
+    expect(r.tickets[0].items.map((i) => (i as LineaIngest).pedido_sirve_en)).toEqual(['2026-09-01T19:22:30-06:00', '2026-09-01T19:22:30-06:00'])
   })
 
   it('la línea de pedido anulada no cuenta (la otra cruza sola)', () => {
     const r = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }])],
-      [filaTiempo({ estado: 'X', comandada_en: '2026-09-01 18:00:00' }), filaTiempo()])
-    expect(r.tickets[0].items[0].comandada_en).toBe('2026-09-01T19:05:00-06:00')
+      [filaTiempo({ estado: 'X', pedido_registra_en: '2026-09-01 18:00:00' }), filaTiempo()])
+    expect(it0(r.tickets[0]).pedido_registra_en).toBe('2026-09-01T19:05:00-06:00')
   })
 
   it('otra factura u otro código → null; sin filas → todas las líneas con las cinco claves en null', () => {
@@ -149,27 +157,27 @@ describe('los dos caminos de escritura llevan las horas hasta el Edge', () => {
   it('agente (cerradas): la línea sale con horas y el Edge las normaliza a UTC', async () => {
     const { qy } = fake([filaTiempo()])
     const r = await leerCerradas(qy, ESQ, { desde: 'a', hasta: 'b', ultima: null })
-    expect(r.tickets[0].items[0].servida_en).toBe('2026-09-01T19:22:30-06:00')
+    expect(it0(r.tickets[0]).pedido_sirve_en).toBe('2026-09-01T19:22:30-06:00')
     const n = normalizarTicket('santa-teresa', r.tickets[0])
     expect(n.ok).toBe(true)
-    if (n.ok) expect(n.valor.lineas[0].servida_en).toBe('2026-09-02T01:22:30.000Z')
+    if (n.ok) expect(n.valor.lineas[0].pedido_sirve_en).toBe('2026-09-02T01:22:30.000Z')
   })
 
   it('agente (provisionales) también, y sin las columnas NO se consulta FAC_PedidosDet', async () => {
     const a = fake([filaTiempo()])
     const r = await leerProvisionales(a.qy, ESQ, { desde: 'a', hasta: 'b' })
-    expect(r.tickets[0].items[0].comandada_en).toBe('2026-09-01T19:05:00-06:00')
+    expect(it0(r.tickets[0]).pedido_registra_en).toBe('2026-09-01T19:05:00-06:00')
     const b = fake([filaTiempo()])
     const r2 = await leerCerradas(b.qy, esquema(null), { desde: 'a', hasta: 'b', ultima: null })
     expect(b.sqls.some((s) => s.includes('FAC_PedidosDet'))).toBe(false)
-    expect(r2.tickets[0].items[0].comandada_en).toBeUndefined()
+    expect(it0(r2.tickets[0]).pedido_registra_en).toBeUndefined()
   })
 
   it('backfill: el MISMO armado (un re-backfill no borra las horas del agente)', async () => {
     const { qy } = fake([filaTiempo()])
     const sesion = { conn: qy, esquema: ESQ, origen: 'x', close: async () => {} } as unknown as SesionPos
     const r = await leerDiaBackfill(sesion, '2026-09-01', '2026-09-02T00:00:00Z')
-    expect(r.tickets[0].items[0].lista_en).toBe('2026-09-01T19:20:00-06:00')
+    expect(it0(r.tickets[0]).pedido_prepara_en).toBe('2026-09-01T19:20:00-06:00')
     expect(conteoLineasConHora(r.tickets)).toEqual({ conHora: 1, lineas: 1 })
   })
 })

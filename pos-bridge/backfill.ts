@@ -26,7 +26,7 @@
 import { pathToFileURL } from 'node:url'
 
 import { todayCR } from '../src/shared/utils'
-import type { PayloadIngest, TicketIngest } from '../src/shared/ndf/ingestNdf.ts'
+import type { LineaIngest, PayloadIngest, TicketIngest } from '../src/shared/ndf/ingestNdf.ts'
 
 import {
   acumular, agruparPorMes, conteoVacio, describirConteo, enumerarDias, parsearArgs,
@@ -39,7 +39,7 @@ import { rangoDia } from './consulta.ts'
 import { aTicketIngest, extrasPorFactura, primerDiaConVentas } from './consultaAgente.ts'
 import { abrirSesion, extraerDiaEnSesion, type SesionPos } from './extraerDia.ts'
 import { pushIngest, type IngestNdfResult } from './pushIngest.ts'
-import { HORAS_LINEA, pegarTiempos, puedeLeerTiempos, sqlTiemposLineas, type FilaTiempo } from './tiempos.ts'
+import { HORAS_PEDIDOSDET, pegarTiempos, puedeLeerTiempos, sqlTiemposLineas, type FilaTiempo } from './tiempos.ts'
 
 // ── Puertos ────────────────────────────────────────────────────────────────────
 // Las tres cosas que tocan el mundo. Inyectadas → el barrido se prueba con mocks,
@@ -85,7 +85,7 @@ export function conteoLineasConHora(tickets: readonly Pick<TicketIngest, 'items'
   let conHora = 0, lineas = 0
   for (const t of tickets) for (const it of t.items) {
     lineas++
-    if (HORAS_LINEA.some(([, c]) => it[c] != null)) conHora++
+    if (HORAS_PEDIDOSDET.some(([, c]) => (it as LineaIngest)[c] != null)) conHora++
   }
   return { conHora, lineas }
 }

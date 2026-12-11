@@ -10,6 +10,8 @@ import {
   instanteConZona,
   fusionarCursor,
   normalizarCursor,
+  horaLinea,
+  HORAS_LINEA,
   normalizarLinea,
   normalizarLote,
   normalizarOpen,
@@ -31,7 +33,7 @@ const crudo = (over: Partial<TicketCrudo> = {}): TicketCrudo => ({
   area:             'SALON 1',
   login_cajero:     '222',
   usuario_registra: '026',
-  salonero_nombre:  'MAXO',
+  salonero_nombre:  'TITO',
   personas:         0,
   imp_servicio:     1200,
   medios:           { efectivo: 15000, vuelto: 3000, dolaresEfectivo: 20 },
@@ -275,30 +277,10 @@ describe('normalizarLinea', () => {
         codigo_producto: null, nombre: null, cantidad: 0, precio: null, monto: 0,
         familia: null, es_pax: false, es_extra: false, es_cortesia: false,
         usuario_registra: null,
-        comandada_en: null, enviada_cocina_en: null, preparando_en: null, lista_en: null, servida_en: null,
+        pedido_registra_en: null, pedido_envia_en: null, pedido_preparando_en: null, pedido_prepara_en: null,
+        pedido_sirve_en: null,
       })
     expect(normalizarLinea('no soy objeto')).toBeNull()
-  })
-
-  it('mig 250: horas por plato con zona pasan a UTC; sin zona, vacías o basura → null (nunca tumban la línea)', () => {
-    const l = normalizarLinea({
-      codigo: '100', cantidad: 1, monto: 1000,
-      comandada_en: '2026-12-10 19:05:00-06:00',
-      enviada_cocina_en: '2026-12-10 19:05:30',   // sin zona: se descarta
-      preparando_en: '',
-      lista_en: 'basura',
-      servida_en: '2026-12-10 19:30:00-06:00',
-    })
-    expect(l).not.toBeNull()
-    expect(l?.comandada_en).toBe('2026-12-11T01:05:00.000Z')
-    expect(l?.enviada_cocina_en).toBeNull()
-    expect(l?.preparando_en).toBeNull()
-    expect(l?.lista_en).toBeNull()
-    expect(l?.servida_en).toBe('2026-12-11T01:30:00.000Z')
-    expect(l?.monto).toBe(1000)
-    // Puente viejo: no manda las claves → las cinco en null.
-    const v = normalizarLinea({ codigo: '100', cantidad: 1, monto: 1000 })
-    expect([v?.comandada_en, v?.enviada_cocina_en, v?.preparando_en, v?.lista_en, v?.servida_en]).toEqual([null, null, null, null, null])
   })
 
   it('lleva el mesero que comandó la línea, y lo limpia', () => {
@@ -309,6 +291,50 @@ describe('normalizarLinea', () => {
     for (const v of [null, undefined, '', '   ']) {
       expect(normalizarLinea({ codigo: '100', usuario_registra: v })?.usuario_registra).toBeNull()
     }
+  })
+})
+
+describe('mig 250 · hora por plato (las cinco horas del pedido en la línea)', () => {
+  const horas = {
+    pedido_registra_en:   conOffsetCR('2026-12-11 19:30:00'),
+    pedido_envia_en:      conOffsetCR('2026-12-11 19:31:00'),
+    pedido_preparando_en: conOffsetCR('2026-12-11 19:35:00'),
+    pedido_prepara_en:    conOffsetCR('2026-12-11 19:42:07'),
+    pedido_sirve_en:      conOffsetCR('2026-12-11 19:45:00'),
+  }
+
+  it('las cinco viajan como instante UTC (19:42 CR = 01:42 UTC del día siguiente)', () => {
+    const f = normalizarLinea({ codigo: '100', ...horas })!
+    expect(f.pedido_registra_en).toBe('2026-12-12T01:30:00.000Z')
+    expect(f.pedido_envia_en).toBe('2026-12-12T01:31:00.000Z')
+    expect(f.pedido_preparando_en).toBe('2026-12-12T01:35:00.000Z')
+    expect(f.pedido_prepara_en).toBe('2026-12-12T01:42:07.000Z')
+    expect(f.pedido_sirve_en).toBe('2026-12-12T01:45:00.000Z')
+    expect(HORAS_LINEA).toHaveLength(5)
+  })
+
+  it('agente viejo (sin las claves): null, nunca una hora inventada', () => {
+    const f = normalizarLinea({ codigo: '100' })!
+    for (const k of HORAS_LINEA) expect(f[k]).toBeNull()
+  })
+
+  it('sin zona, día que no existe, basura o número → null (no se lee en la zona del runtime ni se rueda)', () => {
+    for (const v of ['2026-12-11 19:42:07', '2026-12-11T19:42:07', '2026-02-31T10:00:00-06:00', '2026-02-31T10:00:00Z',
+                     '0000-00-00T00:00:00-06:00', 'basura', '', 12345, true, {}]) {
+      expect(horaLinea(v), JSON.stringify(v)).toBeNull()
+    }
+  })
+
+  it('una hora ilegible NO descarta la línea ni el ticket: la venta entra igual', () => {
+    const t = ticket()
+    const items = t.items.map((it, i) => (i === 0 ? { ...it, ...horas, pedido_envia_en: 'basura' } : it))
+    const r = normalizarTicket('santa-teresa', { ...t, items })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.valor.lineas).toHaveLength(t.items.length)
+    expect(r.valor.lineas[0].pedido_envia_en).toBeNull()
+    expect(r.valor.lineas[0].pedido_prepara_en).toBe('2026-12-12T01:42:07.000Z')
+    expect(r.valor.lineas[1].pedido_prepara_en).toBeNull()
   })
 })
 

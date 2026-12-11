@@ -66,7 +66,7 @@ const tokenize = (s: string): Set<string> =>
 
 type SupplierMatch = 'exact' | 'in_text' | null
 
-// Match de proveedor contra la lista — espeja el criterio de findOrCreateSupplier (nombre + aliases) pero
+// Match de proveedor contra la lista — espeja el criterio de findSupplierByName (nombre + aliases) pero
 // con `norm` (insensible a acentos/case). 'exact' = el supplierName ES un nombre/alias conocido;
 // 'in_text' = un nombre/alias conocido aparece dentro del texto libre (el OCR suele traerlo embebido).
 // No muta entradas; sólo lee.

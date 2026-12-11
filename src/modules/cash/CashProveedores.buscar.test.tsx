@@ -7,9 +7,11 @@ import type { Supplier } from '../../shared/types/database'
 // category/contact son NULLABLE en la base; el filtro no debe romper con fixture null.
 
 vi.mock('../../shared/api/cash', () => ({
-  upsertSupplier: vi.fn(),
+  updateSupplier: vi.fn(),
   deactivateSupplier: vi.fn(),
 }))
+// (Proveedores PR 3) «+ Nuevo» abre el alta compartida: su API no toca la red en estas pruebas.
+vi.mock('../../shared/api/proveedores', () => ({ buscarProveedor: vi.fn(async () => []), altaProveedor: vi.fn(), getProveedor: vi.fn() }))
 vi.mock('../../shared/api/documents', () => ({
   listLinkedDocs: vi.fn(async () => []),
   uploadImage: vi.fn(),

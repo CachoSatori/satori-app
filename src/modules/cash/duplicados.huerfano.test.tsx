@@ -38,7 +38,7 @@ vi.mock('../../shared/api/documents', async (orig) => {
 })
 vi.mock('../../shared/utils/imageNormalize', () => ({ normalizeInvoiceImage: async () => ({ blob: new Blob(['x']), filename: 'f.jpg' }) }))
 vi.mock('../../shared/api/cash', () => ({
-  createCashMovement: m.crearMov, upsertSupplier: vi.fn(), deactivateSupplier: vi.fn(), sendPagoProveedorEmail: vi.fn(),
+  createCashMovement: m.crearMov, updateSupplier: vi.fn(), deactivateSupplier: vi.fn(), sendPagoProveedorEmail: vi.fn(),
   getSuppliers: async () => [], getAllCashMovements: async () => [], updateMovementStatus: vi.fn(), getOpenCashSession: async () => null,
   createDayMovement: vi.fn(),
 }))

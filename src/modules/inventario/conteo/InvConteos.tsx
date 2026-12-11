@@ -1,6 +1,6 @@
 // Inventario C2 · «Stock y conteos»: contar con sesión, «Lugares», «Aparatos» y «Áreas».
 // Multi-local: el local se elige entre los que la base dice que son tuyos (estrictos, D-G28-3). Ningún local por
-// defecto: si tenés uno solo, es ese; si tenés más, lo elegís. La revisión y aprobación de conteos es C3.
+// defecto: si tenés uno solo, es ese; si tenés más, lo elegís. «Ver conteos» (C3): revisión, aprobación y stock.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { conteoCatalogo, conteoEnviar, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
@@ -9,6 +9,7 @@ import { almacenLocal } from './colaConteo'
 import { AREAS, SUBS_CONTEO, subsDeRol, type SubConteo } from './conteoLogica'
 import { InvLugares } from './InvLugares'
 import { InvAparatos, InvAreasConteo } from './InvAparatos'
+import { InvRevisionConteos } from './InvRevisionConteos'
 import './conteo.css'
 
 type Sub = SubConteo
@@ -73,7 +74,6 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
             <button type="button" aria-current={sub === 'anterior' ? 'page' : undefined}
               className={`cnt-subtab${sub === 'anterior' ? ' activa' : ''}`} onClick={() => setSub('anterior')}>Stock anterior</button>
           )}
-          <span className="cnt-subtab deshabilitada" aria-disabled="true" title="Llega con la revisión del encargado">Ver conteos (próximamente)</span>
         </nav>
       </div>
       {sub === 'anterior' && stockAnterior ? stockAnterior() : !local || !fuente ? <p className="cnt-nota" style={{ padding: '1rem' }}>Elegí el local para seguir.</p> : (
@@ -82,6 +82,7 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
           {sub === 'lugares' && <InvLugares local={local} rol={rol} />}
           {sub === 'aparatos' && subs.includes('aparatos') && <InvAparatos local={local} />}
           {sub === 'areas' && subs.includes('areas') && <InvAreasConteo local={local} />}
+          {sub === 'revision' && subs.includes('revision') && <InvRevisionConteos local={local} rol={rol} usuario={usuario} />}
         </div>
       )}
     </div>

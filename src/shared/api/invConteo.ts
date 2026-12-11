@@ -11,6 +11,9 @@ import {
   esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
 import { clasificarError, type AConfirmar, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
+import {
+  SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, type MovimientoFlujo,
+} from '../../modules/inventario/conteo/revisionLogica'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -238,3 +241,95 @@ export async function misLocales(): Promise<Resultado<LocalVisible[]>> {
     return { ok: true, data: ids.data.map(id => ({ id, nombre: id })) }
   }
 }
+
+// ── Inventario C3: revisión del encargado, aprobación y stock (funciones de la 244; sin migración) ──────────────────
+// Lecturas directas por RLS de gerencia de la 244/208 (owner y contador: todos; manager: su local). Ninguna pide costo
+// ni proveedor: de inv_movimientos solo producto, cantidad, tipo, estado y fechas (contrato244 lo cuida).
+export const conteoRevision = (local: string, area: Area, fecha: string) =>
+  rpc('inv_conteo_revision', { p_local: local, p_area: area, p_fecha: fecha }, 'No se pudieron leer los conteos.',
+    d => parsearRevision(d))
+
+export interface Aprobacion { aprobado: boolean; area_anclada: boolean }
+/** Aprobar (I16 en la base). El error vuelve ya traducido para la pantalla: nunca el texto crudo de Postgres. */
+export async function conteoAprobar(envio: string): Promise<Resultado<Aprobacion>> {
+  try {
+    const { data, error } = await sb.rpc('inv_conteo_aprobar', { p_envio: envio })
+    if (error) {
+      const red = clasificarError(error).tipo === 'red'
+      return { ok: false, error: red ? SIN_SENAL : textoErrorAprobar(error.code, error.message ?? ''), code: error.code, red }
+    }
+    const r = o(data)
+    return { ok: true, data: { aprobado: r.aprobado === true, area_anclada: r.area_anclada === true } }
+  } catch {
+    return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true }
+  }
+}
+
+export interface Confirmacion { confirmadas: number; pendientes: number }
+/**
+ * 247 · El encargado confirma líneas «a confirmar» (owner o manager del local que no contó; I16 en la base). El error
+ * vuelve traducido para la pantalla: nunca el texto crudo de Postgres.
+ */
+export async function conteoConfirmarFuera(envio: string, productos: string[]): Promise<Resultado<Confirmacion>> {
+  try {
+    const { data, error } = await sb.rpc('inv_conteo_confirmar_fuera', { p_envio: envio, p_productos: productos })
+    if (error) {
+      const red = clasificarError(error).tipo === 'red'
+      return { ok: false, error: red ? SIN_SENAL : textoErrorConfirmar(error.code, error.message ?? ''), code: error.code, red }
+    }
+    const r = o(data)
+    return { ok: true, data: { confirmadas: Number(r.confirmadas) || 0, pendientes: a(r.a_confirmar).length } }
+  } catch {
+    return { ok: false, error: SIN_SENAL, red: true }
+  }
+}
+
+export const stockLeer = (local: string, area: Area, fecha: string) =>
+  rpc('inv_stock', { p_local: local, p_area: area, p_fecha: fecha }, 'No se pudo leer el stock.', d => parsearStock(d))
+
+async function leerTabla<T>(q: PromiseLike<{ data: unknown; error: ErrorPg | null }>, porDefecto: string, leer: (d: unknown[]) => T): Promise<Resultado<T>> {
+  try {
+    const { data, error } = await q
+    if (error) return { ok: false, error: textoError(error, porDefecto), code: error.code }
+    return { ok: true, data: leer(a(data)) }
+  } catch { return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true } }
+}
+
+/** Fechas de conteo con algún envío del área (más nuevas primero). */
+export const fechasConEnvios = (local: string, area: Area) =>
+  leerTabla(sb.from('inv_conteo_envios').select('fecha_conteo').eq('location_id', local).eq('area', area)
+    .order('fecha_conteo', { ascending: false }).limit(500), 'No se pudieron leer las fechas.',
+  d => [...new Set(d.map(x => s(o(x).fecha_conteo)).filter(Boolean))])
+
+export const lineasDeEnvio = (envio: string) =>
+  leerTabla(sb.from('inv_conteo_lineas').select('producto_id, cantidad, gramos_confirmado, fuera_banda, fuera_confirmado')
+    .eq('envio_id', envio).limit(2000), 'No se pudieron leer las líneas del conteo.', d => parsearLineas(d))
+
+/** «La vez pasada» de un lugar: el último envío completo, vigente y APROBADO de una fecha anterior. */
+export const envioAprobadoPrevio = (lugar: string, fecha: string) =>
+  leerTabla(sb.from('inv_conteo_envios').select('id, fecha_conteo').eq('lugar_id', lugar).lt('fecha_conteo', fecha)
+    .eq('estado', 'vigente').eq('tipo', 'completo').not('aprobado_en', 'is', null)
+    .order('fecha_conteo', { ascending: false }).limit(1), 'No se pudo leer la vez pasada.',
+  d => (d.length ? { id: s(o(d[0]).id), fecha: s(o(d[0]).fecha_conteo) } : null))
+
+/** Compras y demás flujos de unos productos desde una fecha (día CR de recibido_en, o fecha de emisión). */
+export function movimientosFlujo(local: string, productos: string[], desde: string) {
+  const inicioCR = `${desde}T06:00:00Z` // 00:00 de Costa Rica (UTC−6, sin horario de verano)
+  return leerTabla(sb.from('inv_movimientos').select('producto_id, cantidad, tipo, estado, fecha, recibido_en')
+    .eq('location_id', local).in('producto_id', productos.length ? productos : ['00000000-0000-0000-0000-000000000000'])
+    .or(`recibido_en.gte.${inicioCR},and(recibido_en.is.null,fecha.gte.${desde})`).limit(5000),
+  'No se pudieron leer las compras.', d => d.map((x): MovimientoFlujo => {
+    const m = o(x)
+    return { producto_id: s(m.producto_id), cantidad: Number(m.cantidad) || 0, tipo: s(m.tipo), estado: s(m.estado),
+      fecha: sn(m.fecha), recibido_en: sn(m.recibido_en) }
+  }))
+}
+
+export const productosPorId = (ids: string[]) =>
+  leerTabla(sb.from('inv_productos').select('id, nombre, unidad').in('id', ids.length ? ids : ['00000000-0000-0000-0000-000000000000']).limit(2000),
+    'No se pudieron leer los productos.', d => d.map(x => { const p = o(x); return { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad) } }))
+
+/** Fichas de empleado de la sesión (para no ofrecer «Aprobar» a quien contó con su nombre en el aparato). */
+export const misEmpleados = (usuario: string) =>
+  leerTabla(sb.from('employees').select('id').eq('profile_id', usuario || '00000000-0000-0000-0000-000000000000').limit(20),
+    'No se pudo leer tu ficha.', d => d.map(x => s(o(x).id)).filter(Boolean))

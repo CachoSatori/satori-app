@@ -1,0 +1,321 @@
+// Inventario C3 · «Ver conteos»: revisión del encargado, aprobación (I16) y stock del área (funciones de la 244 y 247).
+// 247: con números «a confirmar», «Aprobar» queda apagado con el motivo y cada línea trae «Confirmar»
+// (inv_conteo_confirmar_fuera: owner o manager que no contó). Los errores de la base llegan traducidos, nunca crudos.
+// Gerencia: owner y manager de su local aprueban; el contador lee. El manager de otro local recibe 42501 de la base y
+// la pantalla lo muestra. «Pedir reconteo» queda «próximamente»: la 244 no tiene función para eso (pendiente de
+// esquema). «Esperado» es «—» hasta que haya recetas: nunca un cero inventado.
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Aviso } from '../../../shared/ui/estandar'
+import { dateCR, horaCR, todayCR } from '../../../shared/utils'
+import {
+  conteoAprobar, conteoConfirmarFuera, conteoRevision, envioAprobadoPrevio, fechasConEnvios, lineasDeEnvio, lugaresLeer, misEmpleados,
+  movimientosFlujo, productosPorId, stockLeer, type LugarConfig,
+} from '../../../shared/api/invConteo'
+import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
+import {
+  ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, puedeAprobar, puedeConfirmar,
+  resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle, type LugarRevision, type Stock,
+} from './revisionLogica'
+
+type Vista = 'conteos' | 'stock'
+
+export function InvRevisionConteos({ local, rol, usuario }: { local: string; rol: string; usuario: string }) {
+  const [area, setArea] = useState<Area>('barra')
+  const [vista, setVista] = useState<Vista>('conteos')
+  const [mios, setMios] = useState<string[]>([])
+  useEffect(() => {
+    if (!ROLES_APRUEBAN.includes(rol) || !usuario) return
+    let vivo = true
+    void misEmpleados(usuario).then(r => { if (vivo && r.ok) setMios(r.data) })
+    return () => { vivo = false }
+  }, [rol, usuario])
+
+  return (
+    <div className="cnt est" data-testid="inv-revision-conteos">
+      <div className="cnt-subnav" role="tablist" aria-label="Área">
+        {AREAS.map(a => (
+          <button key={a} type="button" role="tab" aria-selected={area === a}
+            className={`cnt-subtab${area === a ? ' activa' : ''}`} onClick={() => setArea(a)}>{NOMBRE_AREA[a]}</button>
+        ))}
+        <span style={{ flex: 1 }} />
+        {(['conteos', 'stock'] as const).map(v => (
+          <button key={v} type="button" aria-pressed={vista === v}
+            className={`cnt-subtab${vista === v ? ' activa' : ''}`} onClick={() => setVista(v)}>{v === 'conteos' ? 'Conteos' : 'Stock'}</button>
+        ))}
+      </div>
+      {vista === 'conteos'
+        ? <ConteosArea key={`${local}:${area}`} local={local} area={area} rol={rol} usuario={usuario} mios={mios} />
+        : <StockArea key={`${local}:${area}`} local={local} area={area} />}
+    </div>
+  )
+}
+
+// ── Conteos por fecha y área ──────────────────────────────────────────────────────────────────────────────────────
+function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area: Area; rol: string; usuario: string; mios: string[] }) {
+  const hoyCal = useMemo(() => fechaCalendario(todayCR()), [])
+  const [fechas, setFechas] = useState<string[]>([hoyCal])
+  const [fecha, setFecha] = useState(hoyCal)
+  // Resultado con su clave (local · área · fecha): si la clave no es la actual, se está cargando.
+  const clave = `${local}:${area}:${fecha}`
+  const [leido, setLeido] = useState<{ clave: string; lugares: LugarRevision[]; error: string | null } | null>(null)
+  const lugares = leido?.clave === clave ? leido.lugares : null
+  const error = leido?.clave === clave ? leido.error : null
+  const [abierto, setAbierto] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<{ tipo: 'hecho' | 'error'; texto: string } | null>(null)
+  const [aprobando, setAprobando] = useState(false)
+
+  useEffect(() => {
+    let vivo = true
+    void fechasConEnvios(local, area).then(r => {
+      if (!vivo || !r.ok) return
+      setFechas([...new Set([hoyCal, ...r.data])].sort().reverse())
+    })
+    return () => { vivo = false }
+  }, [local, area, hoyCal])
+
+  const cargar = useCallback(async () => {
+    const k = `${local}:${area}:${fecha}`
+    const [cfg, rev] = await Promise.all([lugaresLeer(local, area), conteoRevision(local, area, fecha)])
+    if (!rev.ok) { setLeido({ clave: k, lugares: [], error: rev.error }); return }
+    if (!cfg.ok) { setLeido({ clave: k, lugares: [], error: cfg.error }); return }
+    setLeido({ clave: k, lugares: armarLugares(cfg.data, rev.data), error: null })
+  }, [local, area, fecha])
+  useEffect(() => { void Promise.resolve().then(cargar) }, [cargar])
+
+  const aprobar = async (e: EnvioRevision) => {
+    setAprobando(true); setAviso(null)
+    const r = await conteoAprobar(e.id)
+    setAprobando(false)
+    if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
+    setAviso({ tipo: 'hecho', texto: r.data.area_anclada
+      ? `Aprobado. ${NOMBRE_AREA[area]} quedó anclada el ${fechaLarga(fecha)}: el stock arranca de este conteo.`
+      : 'Aprobado. El área se ancla cuando todos sus lugares de esta fecha estén aprobados.' })
+    await cargar()
+  }
+
+  const confirmar = async (e: EnvioRevision, producto: string, nombre: string) => {
+    setAviso(null)
+    const r = await conteoConfirmarFuera(e.id, [producto])
+    if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
+    setAviso({ tipo: 'hecho', texto: r.data.pendientes > 0
+      ? `Confirmado: ${nombre}. Faltan ${r.data.pendientes} por confirmar antes de aprobar.`
+      : `Confirmado: ${nombre}. Ya se puede aprobar.` })
+    await cargar()
+  }
+
+  if (error) return <Aviso tipo="error" titulo={error}>Si es tu local, avisá al owner.</Aviso>
+  const lugar = lugares?.find(l => l.lugar_id === abierto) ?? null
+  if (lugar) {
+    return (
+      <>
+        {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
+        <DetalleLugar local={local} area={area} fecha={fecha} lugar={lugar} rol={rol} usuario={usuario} mios={mios}
+          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onVolver={() => { setAbierto(null); setAviso(null) }} />
+      </>
+    )
+  }
+  const res = lugares ? resumenEstados(lugares) : null
+  return (
+    <div className="cnt-paso">
+      <label className="cnt-local">Fecha del conteo{' '}
+        <select value={fecha} onChange={e => setFecha(e.target.value)}>
+          {fechas.map(f => <option key={f} value={f}>{fechaLarga(f)}</option>)}
+        </select>
+      </label>
+      {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
+      {lugares === null ? <p className="cnt-nota">Cargando…</p> : lugares.length === 0 ? (
+        <Aviso tipo="info" titulo={`${NOMBRE_AREA[area]} no tiene lugares.`}>Se arman en «Lugares».</Aviso>
+      ) : (
+        <>
+          {res && <p className="cnt-nota" data-testid="resumen-estados">
+            {res.aprobado} aprobados · {res.sin_aprobar} sin aprobar · {res.parcial} parciales · {res.sin_contar} sin contar
+          </p>}
+          <ul className="cnt-lugares">
+            {lugares.map(l => (
+              <li key={l.lugar_id}>
+                <button type="button" className="cnt-lugar" onClick={() => setAbierto(l.lugar_id)} aria-label={l.nombre}>
+                  <span className="cnt-lugar-nombre">{l.nombre}{l.deBaja ? ' (dado de baja)' : ''}</span>
+                  <span className={`cnt-estado rev-${l.estado}`} data-testid={`estado-${l.lugar_id}`}>{TEXTO_ESTADO_REVISION[l.estado]}</span>
+                  <span className="cnt-lugar-detalle">{l.envio ? quienYDesde(l.envio) : 'Nadie lo contó en esta fecha.'}
+                    {l.envio && l.envio.a_confirmar > 0 && <strong data-testid={`a-confirmar-${l.lugar_id}`}> · {l.envio.a_confirmar} a confirmar</strong>}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
+
+function quienYDesde(e: EnvioRevision): string {
+  const hora = e.enviado_en ? `${dateCR(e.enviado_en) ? fechaCorta(dateCR(e.enviado_en)) + ' ' : ''}${horaCR(e.enviado_en)}` : ''
+  const desde = e.origen === 'aparato'
+    ? `aparato «${e.aparato?.nombre ?? '?'}»${e.aparato?.habilitado_por_nombre ? ` (lo habilitó ${e.aparato.habilitado_por_nombre}${e.aparato.habilitado_en ? ` el ${fechaCorta(dateCR(e.aparato.habilitado_en))}` : ''})` : ''}`
+    : `sesión de ${e.sesion?.nombre ?? '?'}`
+  const aprob = e.aprobado_en ? ` · aprobó ${e.aprobado_por?.nombre ?? '?'}` : ''
+  return `Contó ${e.conto ?? '?'} · ${hora} · desde ${desde}${aprob}`
+}
+const fechaCorta = (iso: string) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '')
+
+// ── Detalle de un lugar ───────────────────────────────────────────────────────────────────────────────────────────
+function DetalleLugar(p: {
+  local: string; area: Area; fecha: string; lugar: LugarRevision; rol: string; usuario: string; mios: string[]
+  aprobando: boolean; onAprobar: (e: EnvioRevision) => void
+  onConfirmar: (e: EnvioRevision, producto: string, nombre: string) => Promise<void>; onVolver: () => void
+}) {
+  const { local, area, fecha, lugar } = p
+  const e = lugar.envio
+  const [filas, setFilas] = useState<FilaDetalle[] | null>(null)
+  const [previa, setPrevia] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [confirmando, setConfirmando] = useState<string | null>(null)
+
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      const [cfg, lin, prev] = await Promise.all([
+        lugaresLeer(local, area),
+        e ? lineasDeEnvio(e.id) : Promise.resolve({ ok: true as const, data: [] }),
+        envioAprobadoPrevio(lugar.lugar_id, fecha),
+      ])
+      if (!vivo) return
+      if (!cfg.ok || !lin.ok || !prev.ok) { setError((!cfg.ok && cfg.error) || (!lin.ok && lin.error) || (!prev.ok && prev.error) || 'No se pudo leer el detalle.'); return }
+      const lugaresPorProducto = new Map<string, number>()
+      for (const l of cfg.data as LugarConfig[]) for (const x of l.productos) lugaresPorProducto.set(x.id, (lugaresPorProducto.get(x.id) ?? 0) + 1)
+      const deLugar = cfg.data.find(l => l.id === lugar.lugar_id)?.productos ?? []
+      const prevLin = prev.data ? await lineasDeEnvio(prev.data.id) : null
+      const ids = [...new Set([...deLugar.map(x => x.id), ...lin.data.map(x => x.producto_id)])]
+      const faltan = ids.filter(id => !deLugar.some(x => x.id === id))
+      const extra = faltan.length ? await productosPorId(faltan) : { ok: true as const, data: [] }
+      const movs = prev.data ? await movimientosFlujo(local, ids, prev.data.fecha) : { ok: true as const, data: [] }
+      if (!vivo) return
+      if ((prevLin && !prevLin.ok) || !movs.ok) { setError('No se pudieron leer la vez pasada o las compras.'); return }
+      setPrevia(prev.data?.fecha ?? null)
+      setFilas(armarDetalle({
+        productos: [...deLugar, ...(extra.ok ? extra.data : [])], lineas: lin.data,
+        lineasPrevias: prevLin && prevLin.ok ? prevLin.data : null, fechaPrevia: prev.data?.fecha ?? null, fecha,
+        movimientos: movs.data, lugaresPorProducto,
+      }))
+    })()
+    return () => { vivo = false }
+  }, [local, area, fecha, lugar.lugar_id, e])
+
+  const aprobable = puedeAprobar(p.rol, p.usuario, p.mios, e)
+  const lector = !ROLES_APRUEBAN.includes(p.rol)
+  const confirmable = puedeConfirmar(p.rol, p.usuario, p.mios, e)
+  const confirmarLinea = async (f: FilaDetalle) => {
+    if (!e || !confirmable.ok) return
+    setConfirmando(f.producto_id)
+    try { await p.onConfirmar(e, f.producto_id, f.nombre) } finally { setConfirmando(null) }
+  }
+  return (
+    <div className="cnt-paso" data-testid="detalle-lugar">
+      <button type="button" className="cnt-link" onClick={p.onVolver}>← Lugares</button>
+      <div className="cnt-encabezado">
+        <span className="cnt-area">{lugar.nombre}</span>
+        <span className={`cnt-estado rev-${lugar.estado}`}>{TEXTO_ESTADO_REVISION[lugar.estado]}</span>
+      </div>
+      <p className="cnt-nota">{fechaLarga(fecha)} · {e ? quienYDesde(e) : 'Nadie lo contó en esta fecha.'}</p>
+      {lugar.reemplazados > 0 && <p className="cnt-nota">Se envió {lugar.reemplazados + 1} veces: vale el último.</p>}
+      <p className="cnt-nota">Vez pasada (último conteo aprobado): {previa ? fechaLarga(previa) : 'no hay'} · Compras: entre las dos fechas.</p>
+      {e && !lector && (
+        <div className="cnt-pie">
+          <button type="button" className="cnt-accion primaria" disabled={!aprobable.ok || p.aprobando}
+            onClick={() => aprobable.ok && p.onAprobar(e)}>{p.aprobando ? 'Aprobando…' : 'Aprobar'}</button>
+        </div>
+      )}
+      {e && !aprobable.ok && !e.aprobado_en && <p className="cnt-nota" role="note" data-testid="motivo-no-aprobar">{aprobable.motivo}</p>}
+      {e && !lector && e.a_confirmar > 0 && !confirmable.ok && <p className="cnt-nota" role="note" data-testid="motivo-no-confirmar">{confirmable.motivo}</p>}
+      {error ? <Aviso tipo="error" titulo={error} /> : filas === null ? <p className="cnt-nota">Cargando…</p> : (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="rev-tabla">
+            <thead><tr>
+              <th>Producto</th><th>Contado</th><th>Vez pasada</th><th>Compras</th><th>Consumo</th><th>Esperado</th><th>Marcas</th><th />
+            </tr></thead>
+            <tbody>
+              {filas.map(f => (
+                <tr key={f.producto_id} data-testid={`fila-${f.producto_id}`}>
+                  <td>{f.nombre} <small>{f.unidad}</small></td>
+                  <td>{celda(f.contado)}</td>
+                  <td>{celda(f.vezPasada)}</td>
+                  <td>{celda(f.compras)}{f.aConfirmar > 0 && <small> · {f.aConfirmar} a confirmar</small>}</td>
+                  <td data-testid="consumo">{celda(f.consumo)}
+                    {f.consumo === null && f.lugares > 1 && <small> · en {f.lugares} lugares</small>}
+                    {f.consumo === null && f.sinRegla > 0 && <small> · movimiento sin regla</small>}</td>
+                  <td data-testid="esperado" title="Llega con las recetas">{textoEsperado(f)}</td>
+                  <td>
+                    {f.fueraBanda && <span className="rev-marca">{f.fueraConfirmado ? '⚑ confirmó un valor fuera de banda' : '⚑ a confirmar: muy distinto a la vez pasada'}</span>}
+                    {f.fueraBanda && !f.fueraConfirmado && e && !lector && (
+                      <button type="button" className="cnt-accion" data-testid={`confirmar-${f.producto_id}`}
+                        disabled={!confirmable.ok || confirmando !== null} title={confirmable.ok ? undefined : confirmable.motivo}
+                        onClick={() => void confirmarLinea(f)}>{confirmando === f.producto_id ? 'Confirmando…' : 'Confirmar'}</button>
+                    )}
+                    {f.gramosConfirmado && <span className="rev-marca">¿son gramos? confirmó que sí</span>}
+                    {f.pareceKilos && <span className="rev-marca">¿son gramos?</span>}
+                  </td>
+                  <td><button type="button" className="cnt-link" disabled aria-disabled="true" title="Falta la función en la base">Pedir reconteo (próximamente)</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Stock del área a una fecha (inv_stock) ─────────────────────────────────────────────────────────────────────────
+const TEXTO_STOCK = { anclado: 'anclado', sin_total: 'sin total', negativo: 'negativo', sin_regla: 'sin regla' } as const
+
+function StockArea({ local, area }: { local: string; area: Area }) {
+  const [fecha, setFecha] = useState(todayCR())
+  const clave = `${local}:${area}:${fecha}`
+  const [leido, setLeido] = useState<{ clave: string; stock: Stock | null; error: string | null } | null>(null)
+  const stock = leido?.clave === clave ? leido.stock : null
+  const error = leido?.clave === clave ? leido.error : null
+  useEffect(() => {
+    let vivo = true
+    void stockLeer(local, area, fecha).then(r => {
+      if (!vivo) return
+      setLeido(r.ok ? { clave, stock: r.data, error: null } : { clave, stock: null, error: r.error })
+    })
+    return () => { vivo = false }
+  }, [local, area, fecha, clave])
+  return (
+    <div className="cnt-paso" data-testid="stock-area">
+      <label className="cnt-local">Al cierre del{' '}
+        <input type="date" value={fecha} max={todayCR()} onChange={e => e.target.value && setFecha(e.target.value)} />
+      </label>
+      {error ? <Aviso tipo="error" titulo={error}>Si es tu local, avisá al owner.</Aviso> : stock === null ? <p className="cnt-nota">Cargando…</p> : (
+        <>
+          {stock.ultima_ancla
+            ? <p className="cnt-nota">Anclado el {fechaLarga(stock.ultima_ancla)} (último conteo completo aprobado de todos los lugares).</p>
+            : <Aviso tipo="atencion" titulo={`${NOMBRE_AREA[area]} todavía no está anclada.`}>Hasta que se aprueben todos los lugares de una fecha, no hay stock total.</Aviso>}
+          <div style={{ overflowX: 'auto' }}>
+            <table className="rev-tabla">
+              <thead><tr><th>Producto</th><th>Conteo (fecha)</th><th>Compras desde</th><th>Stock</th><th>Estado</th></tr></thead>
+              <tbody>
+                {stock.productos.map(f => {
+                  const est = estadoStock(f)
+                  return (
+                    <tr key={f.producto_id} data-testid={`stock-${f.producto_id}`} className={est === 'negativo' ? 'rev-negativo' : undefined}>
+                      <td>{f.nombre} <small>{f.unidad}</small></td>
+                      <td>{celda(f.conteo)}{f.ancla && <small> ({fechaCorta(f.ancla)})</small>}</td>
+                      <td>{f.sin_total ? '—' : celda(f.flujos)}</td>
+                      <td data-testid="stock-valor" className={est === 'negativo' ? 'rev-rojo' : undefined}>{celda(f.stock)}</td>
+                      <td>
+                        <span className={`rev-marca rev-st-${est}`}>{TEXTO_STOCK[est]}</span>
+                        {f.compras_a_confirmar > 0 && <span className="rev-marca">{f.compras_a_confirmar} compras a confirmar</span>}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

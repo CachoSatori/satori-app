@@ -11,8 +11,8 @@ física: no (sin pantallas).
 
 **Orden con otros PR: 247 → 248 → 249.** La 248 no depende de la 247 ni de la 249 (verificador, 11-dic: batería 248
 verde sobre main + 247, y la 249 verde sobre main + 247 + 248), pero el ledger de prod tiene que subir en orden: la 248
-entra **después** de que la 247 (PR #514) esté en prod, y antes de la 249 (PR #516). Si la 247 no entra, la 248 no se
-mergea hasta que el coordinador renumere o el dueño decida.
+entra **después** de la 247, y antes de la 249 (PR #516). La 247 ya entró a prod el 11-dic (merge #514, 08:06 CR): ledger
+de prod 247.
 
 **Este pase es solo la migración.** La carga de las fichas reales (correr `recetario_importar_lote` con el lote armado
 desde Drive) es otro paso con su propia firma: después del merge, prod queda con la función y las tablas vacías.
@@ -48,7 +48,7 @@ datos de la 246; no toca `recipes`, `recipe_ingredients`, `ingredients`. Sin `pg
 
 | Dato | Valor |
 |---|---|
-| Ledger · filas 247–249 | 246 · 0 |
+| Ledger · filas 248–249 | 247 · 0 |
 | Funciones de la 246 que pide la guarda | 8 de 8 |
 | `recetario_importar_lote` · tablas de seguimiento | no existe · no existen |
 | `inv_recetas` · `inv_receta_versiones` · `inv_receta_insumos` | 0 · 0 · 0 |
@@ -85,7 +85,7 @@ Después del merge, además: `has_function_privilege('anon', 'public.recetario_i
 
 ## 6. Criterios de parada
 
-- La 247 no está en el ledger de prod: no se mergea la 248 (orden 247 → 248 → 249).
+- El ledger de prod no está en 247 (la 247 entró el 11-dic): no se mergea la 248 (orden 247 → 248 → 249).
 - La guarda de la 248 frena (falta la 246 o la función ya existe): no se toca nada; se rehace el paquete.
 - Supabase Preview no queda en success, o el ledger no tiene exactamente 1 fila 248 con su `name`.
 - `huella` distinta de `79c26ee4…`, cambia `huella_246`, cambia `recetas`, o `anon` puede ejecutar.
@@ -112,7 +112,7 @@ fila a mano. Probada local y en staging dentro de la batería (caso 15).
 | Paso | Quién | Cuándo (-06:00) | Resultado |
 |---|---|---|---|
 | Firma sobre el SHA | dueño | | |
-| 247 en prod (prerrequisito) | coordinador | | |
+| 247 en prod (prerrequisito, cumplido 11-dic) | coordinador | | |
 | Humo antes | coordinador | | |
 | Merge → Branching | coordinador | | |
 | Humo después | coordinador | | |

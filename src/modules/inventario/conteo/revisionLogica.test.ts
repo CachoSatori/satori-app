@@ -1,0 +1,138 @@
+// Inventario C3 · lógica de la revisión: I16, parcial, consumo sin ceros inventados, calendario y stock. Datos ficticios.
+import { describe, expect, it } from 'vitest'
+import {
+  MOTIVO_I16, MOTIVO_PARCIAL, MOTIVO_ROL, armarDetalle, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario,
+  parsearRevision, parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision,
+} from './revisionLogica'
+
+const envio = (x: Partial<EnvioRevision> = {}): EnvioRevision => ({
+  id: 'e1', lugar_id: 'L1', lugar: 'Estante A', tipo: 'completo', estado: 'vigente', enviado_en: '2026-12-07T14:00:00Z',
+  recibido_en: '2026-12-07T14:00:01Z', conto: 'Ana F.', empleado_id: 'emp-ana', origen: 'aparato', sesion: null,
+  aparato: { nombre: 'Tablet', habilitado_por: 'u-jefe', habilitado_por_nombre: 'Jefe Ficticio', habilitado_en: '2026-12-01T12:00:00Z' },
+  aprobado_por: null, aprobado_en: null, lineas: 3, fuera_banda: 0, ...x,
+})
+
+describe('puedeAprobar', () => {
+  it('QUIEN CONTÓ NO APRUEBA (I16): ni con su sesión ni con su nombre elegido en el aparato', () => {
+    expect(puedeAprobar('manager', 'u1', [], envio({ origen: 'sesion', sesion: { id: 'u1', nombre: 'X' } })))
+      .toEqual({ ok: false, motivo: MOTIVO_I16 })
+    expect(puedeAprobar('owner', 'u1', ['emp-ana'], envio())).toEqual({ ok: false, motivo: MOTIVO_I16 })
+    expect(puedeAprobar('manager', 'u2', ['emp-otro'], envio())).toEqual({ ok: true })
+  })
+  it('UN PARCIAL NO SE APRUEBA', () => {
+    expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'parcial' }))).toEqual({ ok: false, motivo: MOTIVO_PARCIAL })
+  })
+  it('el contador y los demás roles no aprueban; aprobado o reemplazado, tampoco', () => {
+    expect(puedeAprobar('contador', 'u2', [], envio())).toEqual({ ok: false, motivo: MOTIVO_ROL })
+    expect(puedeAprobar('barman', 'u2', [], envio()).ok).toBe(false)
+    expect(puedeAprobar('owner', 'u2', [], envio({ aprobado_en: '2026-12-07T20:00:00Z' })).ok).toBe(false)
+    expect(puedeAprobar('owner', 'u2', [], envio({ estado: 'reemplazado' })).ok).toBe(false)
+    expect(puedeAprobar('owner', 'u2', [], null).ok).toBe(false)
+  })
+})
+
+describe('textoErrorAprobar: nunca el error crudo', () => {
+  it('I16, parcial, reemplazado y 42501 de otro local', () => {
+    expect(textoErrorAprobar('42501', 'quien contó no aprueba su propio conteo (I16)')).toBe(MOTIVO_I16)
+    expect(textoErrorAprobar('P0001', 'un conteo parcial no se aprueba (no ancla)')).toBe(MOTIVO_PARCIAL)
+    expect(textoErrorAprobar('P0001', 'ese envío fue reemplazado: se aprueba el último')).toMatch(/actualizá/)
+    expect(textoErrorAprobar('42501', 'aprueba owner o manager del local')).toBe('No podés aprobar conteos de este local.')
+  })
+})
+
+describe('armarLugares', () => {
+  it('vale el vigente no de prueba; sin envío = sin contar; un lugar de baja con envío aparece', () => {
+    const cfg = [{ id: 'L1', nombre: 'A', orden: 1 }, { id: 'L2', nombre: 'B', orden: 2 }, { id: 'L3', nombre: 'C', orden: 3 }, { id: 'L4', nombre: 'D', orden: 4 }]
+    const es = [
+      envio({ id: 'v', lugar_id: 'L1', aprobado_en: 'x' }), envio({ id: 'r', lugar_id: 'L1', estado: 'reemplazado' }),
+      envio({ id: 'p', lugar_id: 'L2', tipo: 'parcial' }), envio({ id: 's', lugar_id: 'L3' }),
+      envio({ id: 'pr', lugar_id: 'L4', tipo: 'prueba' }), envio({ id: 'b', lugar_id: 'L9', lugar: 'Viejo' }),
+    ]
+    const r = armarLugares(cfg, es)
+    expect(r.map(l => [l.lugar_id, l.estado])).toEqual([
+      ['L1', 'aprobado'], ['L2', 'parcial'], ['L3', 'sin_aprobar'], ['L4', 'sin_contar'], ['L9', 'sin_aprobar']])
+    expect(r[0].reemplazados).toBe(1)
+    expect(r[4].deBaja).toBe(true)
+  })
+})
+
+describe('armarDetalle: consumo = vez pasada + compras − contado; nunca un cero inventado', () => {
+  const productos = [{ id: 'p1', nombre: 'Ron', unidad: 'botella' }, { id: 'p2', nombre: 'Harina', unidad: 'g' }, { id: 'p3', nombre: 'Gin', unidad: 'botella' }]
+  const lin = (producto_id: string, cantidad: number, x = {}) => ({ producto_id, cantidad, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, ...x })
+  const base = {
+    productos, fecha: '2026-12-07', fechaPrevia: '2026-12-01',
+    lineas: [lin('p1', 4), lin('p2', 2), lin('p3', 1, { fuera_banda: true, fuera_confirmado: true })],
+    lineasPrevias: [lin('p1', 6), lin('p3', 5)],
+    lugaresPorProducto: new Map([['p1', 1], ['p2', 1], ['p3', 1]]),
+    movimientos: [
+      // del día de la vez pasada: cuenta (va después de ella)
+      { producto_id: 'p1', cantidad: 2, tipo: 'compra', estado: 'vigente', fecha: '2026-12-01', recibido_en: null },
+      // del día del conteo nuevo: NO cuenta (va después del nuevo)
+      { producto_id: 'p1', cantidad: 10, tipo: 'compra', estado: 'vigente', fecha: '2026-12-07', recibido_en: null },
+      // NC: resta
+      { producto_id: 'p1', cantidad: -1, tipo: 'nc', estado: 'vigente', fecha: '2026-12-03', recibido_en: null },
+      // emitida antes, recibida dentro (día CR de recibido_en: 23:30 CR del 2-dic = 05:30 UTC del 3)
+      { producto_id: 'p1', cantidad: 3, tipo: 'compra', estado: 'vigente', fecha: '2026-11-20', recibido_en: '2026-12-03T05:30:00Z' },
+      { producto_id: 'p1', cantidad: 9, tipo: 'compra', estado: 'a_confirmar', fecha: '2026-12-02', recibido_en: null },
+      { producto_id: 'p3', cantidad: 1, tipo: 'merma', estado: 'vigente', fecha: '2026-12-02', recibido_en: null },
+    ],
+  }
+  it('ventana [vez pasada, conteo), NC resta, recibido_en en día CR, a confirmar aparte', () => {
+    const f = armarDetalle(base).find(x => x.producto_id === 'p1')!
+    expect(f.compras).toBe(4)
+    expect(f.aConfirmar).toBe(1)
+    expect(f.consumo).toBe(6 + 4 - 4)
+  })
+  it('sin vez pasada del producto, con un tipo sin regla o en varios lugares: consumo null (—), nunca 0', () => {
+    const fs = armarDetalle(base)
+    expect(fs.find(x => x.producto_id === 'p2')!.consumo).toBeNull()
+    expect(fs.find(x => x.producto_id === 'p3')!.consumo).toBeNull()
+    expect(fs.find(x => x.producto_id === 'p3')!.sinRegla).toBe(1)
+    const multi = armarDetalle({ ...base, lugaresPorProducto: new Map([['p1', 2]]) }).find(x => x.producto_id === 'p1')!
+    expect(multi.consumo).toBeNull()
+    const sinPrev = armarDetalle({ ...base, fechaPrevia: null, lineasPrevias: null })
+    for (const f of sinPrev) { expect(f.compras).toBeNull(); expect(f.vezPasada).toBeNull(); expect(f.consumo).toBeNull() }
+  })
+  it('«ESPERADO» NUNCA ES 0: es «—» hasta que haya recetas', () => {
+    for (const f of armarDetalle(base)) { expect(f.esperado).toBeNull(); expect(textoEsperado(f)).toBe('—') }
+    expect(celda(null)).toBe('—')
+    expect(celda(0)).toBe('0')
+  })
+  it('marcas: fuera de banda confirmado y «¿son gramos?» (g con número chico sin confirmar)', () => {
+    const fs = armarDetalle(base)
+    const p3 = fs.find(x => x.producto_id === 'p3')!
+    expect([p3.fueraBanda, p3.fueraConfirmado]).toEqual([true, true])
+    expect(fs.find(x => x.producto_id === 'p2')!.pareceKilos).toBe(true)
+    expect(fs.find(x => x.producto_id === 'p1')!.pareceKilos).toBe(false)
+  })
+  it('vacío no es cero: un producto del lugar sin línea queda sin contado', () => {
+    const f = armarDetalle({ ...base, lineas: [] }).find(x => x.producto_id === 'p1')!
+    expect(f.contado).toBeNull()
+    expect(f.consumo).toBeNull()
+  })
+})
+
+describe('calendario y stock', () => {
+  it('fechaCalendario = último lunes o día 1 (como _inv_conteo_fecha)', () => {
+    expect(fechaCalendario('2026-12-10')).toBe('2026-12-07') // jueves → lunes 7
+    expect(fechaCalendario('2026-12-07')).toBe('2026-12-07')
+    expect(fechaCalendario('2026-12-03')).toBe('2026-12-01') // el lunes 30-nov es del mes anterior
+    expect(fechaCalendario('2027-01-02')).toBe('2027-01-01')
+  })
+  it('diaMovimiento usa el día CR de recibido_en', () => {
+    expect(diaMovimiento({ fecha: '2026-11-01', recibido_en: '2026-12-03T05:30:00Z' })).toBe('2026-12-02')
+    expect(diaMovimiento({ fecha: '2026-11-01', recibido_en: null })).toBe('2026-11-01')
+  })
+  it('estadoStock: negativo, sin total, sin regla, anclado', () => {
+    const s = parsearStock({ local: 'x', area: 'barra', fecha: '2026-12-10', ultima_ancla: '2026-12-07', productos: [
+      { producto_id: 'a', nombre: 'A', unidad: 'u', ancla: '2026-12-07', conteo: 1, flujos: -3, stock: -2, negativo: true, sin_total: false, sin_regla: 0, compras_a_confirmar: 0 },
+      { producto_id: 'b', nombre: 'B', unidad: 'u', ancla: null, conteo: null, flujos: 0, stock: null, negativo: false, sin_total: true, sin_regla: 0, compras_a_confirmar: 2 },
+      { producto_id: 'c', nombre: 'C', unidad: 'u', ancla: '2026-12-07', conteo: 1, flujos: 0, stock: null, negativo: false, sin_total: false, sin_regla: 1, compras_a_confirmar: 0 },
+      { producto_id: 'd', nombre: 'D', unidad: 'u', ancla: '2026-12-07', conteo: 1, flujos: 0, stock: 1, negativo: false, sin_total: false, sin_regla: 0, compras_a_confirmar: 0 },
+    ] })
+    expect(s.productos.map(estadoStock)).toEqual(['negativo', 'sin_total', 'sin_regla', 'anclado'])
+  })
+  it('parsearRevision descarta filas sin id', () => {
+    expect(parsearRevision([{ id: 'e', lugar_id: 'L' }, { lugar_id: 'L' }, null])).toHaveLength(1)
+  })
+})

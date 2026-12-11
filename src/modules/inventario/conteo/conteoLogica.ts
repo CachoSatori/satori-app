@@ -284,11 +284,13 @@ export function mover<T>(lista: readonly T[], desde: number, hasta: number): T[]
 export const RUTA_APARATO = '/aparato/conteo'
 
 /** Subpestañas de «Stock y conteos» por rol: Aparatos y Áreas solo owner y manager (la base igual valida). */
-export type SubConteo = 'contar' | 'lugares' | 'aparatos' | 'areas'
+export type SubConteo = 'contar' | 'lugares' | 'aparatos' | 'areas' | 'revision'
 export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readonly string[] | null }[] = [
   { id: 'contar', label: 'Contar', roles: null },
   { id: 'lugares', label: 'Lugares', roles: null },
   { id: 'aparatos', label: 'Aparatos', roles: ['owner', 'manager'] },
   { id: 'areas', label: 'Áreas', roles: ['owner', 'manager'] },
+  // C3: revisión del encargado y aprobación. Owner y manager aprueban; el contador lee.
+  { id: 'revision', label: 'Ver conteos', roles: ['owner', 'manager', 'contador'] },
 ]
 export const subsDeRol = (rol: string): SubConteo[] => SUBS_CONTEO.filter(x => !x.roles || x.roles.includes(rol)).map(x => x.id)

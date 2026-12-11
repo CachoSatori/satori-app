@@ -1,0 +1,296 @@
+// Inventario C3 · revisión del encargado y aprobación del conteo (funciones de la 244; sin migración).
+//
+// Lógica pura, sin red ni DOM. Reglas que esta capa hace cumplir en la pantalla (la base las vuelve a decidir):
+//   · Estado de cada lugar en una fecha: ✓ contado y aprobado · contado sin aprobar · ◐ parcial · sin contar. Vale el
+//     envío VIGENTE que no es de prueba («vale el último»); los reemplazados solo se cuentan.
+//   · Quien contó no aprueba (I16): ni con su sesión ni con su nombre elegido en el aparato. Un parcial no se aprueba.
+//     Solo owner y manager aprueban; el contador lee.
+//   · Consumo de un lugar = la vez pasada (último conteo APROBADO del lugar, de una fecha anterior) + compras y NC
+//     entre las dos fechas − lo contado. Conteo a la APERTURA (D-G22-2): un flujo del día de la vez pasada va después
+//     de ella, y uno del día del conteo nuevo, después del nuevo → ventana [vez pasada, conteo).
+//   · Nunca un cero inventado: sin vez pasada, sin número, con un movimiento de un tipo que no se sabe sumar, o con el
+//     producto en más de un lugar del área (la compra no se reparte entre lugares), el consumo es «—». «Esperado»
+//     es «—» hasta que haya recetas.
+import { dateCR } from '../../../shared/utils'
+import type { Area } from './conteoLogica'
+
+const txt = (x: unknown): string => (typeof x === 'string' ? x : '')
+const txtN = (x: unknown): string | null => (typeof x === 'string' && x ? x : null)
+const num = (x: unknown): number | null => {
+  if (x === null || x === undefined || x === '') return null
+  const n = typeof x === 'number' ? x : Number(x)
+  return Number.isFinite(n) ? n : null
+}
+const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {})
+const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
+
+// ── Revisión (inv_conteo_revision) ──────────────────────────────────────────────────────────────────────────────────
+export interface PersonaRef { id: string; nombre: string }
+export interface AparatoRef { nombre: string; habilitado_por: string | null; habilitado_por_nombre: string | null; habilitado_en: string | null }
+export interface EnvioRevision {
+  id: string
+  lugar_id: string
+  lugar: string
+  tipo: string
+  estado: string
+  enviado_en: string
+  recibido_en: string
+  conto: string | null
+  empleado_id: string
+  origen: 'aparato' | 'sesion'
+  sesion: PersonaRef | null
+  aparato: AparatoRef | null
+  aprobado_por: PersonaRef | null
+  aprobado_en: string | null
+  lineas: number
+  fuera_banda: number
+}
+
+const persona = (x: unknown): PersonaRef | null => {
+  const o = obj(x)
+  return txt(o.id) ? { id: txt(o.id), nombre: txt(o.nombre) } : null
+}
+
+export function parsearRevision(d: unknown): EnvioRevision[] {
+  return arr(d).map(x => {
+    const o = obj(x)
+    const ap = o.aparato ? obj(o.aparato) : null
+    return {
+      id: txt(o.id), lugar_id: txt(o.lugar_id), lugar: txt(o.lugar), tipo: txt(o.tipo), estado: txt(o.estado),
+      enviado_en: txt(o.enviado_en), recibido_en: txt(o.recibido_en), conto: txtN(o.conto), empleado_id: txt(o.empleado_id),
+      origen: o.origen === 'aparato' ? 'aparato' as const : 'sesion' as const,
+      sesion: persona(o.sesion),
+      aparato: ap ? { nombre: txt(ap.nombre), habilitado_por: txtN(ap.habilitado_por),
+        habilitado_por_nombre: txtN(ap.habilitado_por_nombre), habilitado_en: txtN(ap.habilitado_en) } : null,
+      aprobado_por: persona(o.aprobado_por), aprobado_en: txtN(o.aprobado_en),
+      lineas: num(o.lineas) ?? 0, fuera_banda: num(o.fuera_banda) ?? 0,
+    }
+  }).filter(e => e.id && e.lugar_id)
+}
+
+export type EstadoRevision = 'aprobado' | 'sin_aprobar' | 'parcial' | 'sin_contar'
+export const TEXTO_ESTADO_REVISION: Readonly<Record<EstadoRevision, string>> = {
+  aprobado: '✓ Contado y aprobado', sin_aprobar: 'Contado sin aprobar', parcial: '◐ Parcial', sin_contar: 'Sin contar',
+}
+
+export interface LugarRevision {
+  lugar_id: string
+  nombre: string
+  orden: number
+  estado: EstadoRevision
+  envio: EnvioRevision | null
+  reemplazados: number
+  /** El lugar ya no está en la configuración (dado de baja), pero tiene envíos esa fecha. */
+  deBaja: boolean
+}
+
+/** El envío que vale de un lugar: el vigente que no es de prueba. */
+export const envioQueVale = (envios: readonly EnvioRevision[]): EnvioRevision | null =>
+  envios.find(e => e.estado === 'vigente' && e.tipo !== 'prueba') ?? null
+
+export function estadoDeEnvio(e: EnvioRevision | null): EstadoRevision {
+  if (!e) return 'sin_contar'
+  if (e.tipo === 'parcial') return 'parcial'
+  if (e.tipo === 'completo') return e.aprobado_en ? 'aprobado' : 'sin_aprobar'
+  return 'sin_contar'
+}
+
+/** Lugares del área (configuración vigente) + los que tienen envíos esa fecha aunque ya estén de baja. */
+export function armarLugares(config: readonly { id: string; nombre: string; orden: number }[], envios: readonly EnvioRevision[]): LugarRevision[] {
+  const porLugar = new Map<string, EnvioRevision[]>()
+  for (const e of envios) porLugar.set(e.lugar_id, [...(porLugar.get(e.lugar_id) ?? []), e])
+  const out: LugarRevision[] = config.map(l => {
+    const es = porLugar.get(l.id) ?? []
+    const v = envioQueVale(es)
+    return { lugar_id: l.id, nombre: l.nombre, orden: l.orden, estado: estadoDeEnvio(v), envio: v,
+      reemplazados: es.filter(e => e.estado === 'reemplazado').length, deBaja: false }
+  })
+  const vistos = new Set(config.map(l => l.id))
+  for (const [id, es] of porLugar) {
+    if (vistos.has(id)) continue
+    const v = envioQueVale(es)
+    out.push({ lugar_id: id, nombre: es[0].lugar, orden: Number.MAX_SAFE_INTEGER, estado: estadoDeEnvio(v), envio: v,
+      reemplazados: es.filter(e => e.estado === 'reemplazado').length, deBaja: true })
+  }
+  return out
+}
+
+export function resumenEstados(ls: readonly LugarRevision[]): Record<EstadoRevision, number> {
+  const r: Record<EstadoRevision, number> = { aprobado: 0, sin_aprobar: 0, parcial: 0, sin_contar: 0 }
+  for (const l of ls) r[l.estado]++
+  return r
+}
+
+// ── ¿Puede aprobar? (la base decide igual; esto es para no ofrecer un botón que va a fallar) ──────────────────────────
+export const ROLES_APRUEBAN: readonly string[] = ['owner', 'manager']
+export const MOTIVO_I16 = 'Este lugar lo contaste vos: lo aprueba otro encargado o el owner (quien contó no aprueba).'
+export const MOTIVO_PARCIAL = 'Un conteo parcial no se aprueba: falta contar productos del lugar. Pedí que lo terminen.'
+export const MOTIVO_ROL = 'Solo el owner y el manager del local aprueban; vos lo ves para leer.'
+
+export type Aprobable = { ok: true } | { ok: false; motivo: string }
+export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonly string[], e: EnvioRevision | null): Aprobable {
+  if (!e) return { ok: false, motivo: 'Sin conteo para aprobar.' }
+  if (!ROLES_APRUEBAN.includes(rol)) return { ok: false, motivo: MOTIVO_ROL }
+  if (e.aprobado_en) return { ok: false, motivo: 'Ya está aprobado.' }
+  if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se aprueba el último.' }
+  if (e.tipo !== 'completo') return { ok: false, motivo: MOTIVO_PARCIAL }
+  if ((usuario && e.sesion?.id === usuario) || misEmpleados.includes(e.empleado_id)) return { ok: false, motivo: MOTIVO_I16 }
+  return { ok: true }
+}
+
+/** Error de la base al aprobar → texto para la pantalla (nunca el error crudo). */
+export function textoErrorAprobar(code: string | undefined, mensaje: string): string {
+  if (/I16/.test(mensaje)) return MOTIVO_I16
+  if (/no se aprueba/.test(mensaje)) return MOTIVO_PARCIAL
+  if (/reemplazado/.test(mensaje)) return 'Ese envío fue reemplazado por uno más nuevo: actualizá y aprobá el último.'
+  if (code === '42501') return 'No podés aprobar conteos de este local.'
+  return mensaje || 'No se pudo aprobar. Probá de nuevo.'
+}
+
+// ── Calendario del conteo (mismo que _inv_conteo_fecha de la 244): último lunes o día 1 que ya llegó ─────────────────
+export function fechaCalendario(dia: string): string {
+  const [y, m, d] = dia.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d))
+  const isodow = ((t.getUTCDay() + 6) % 7) + 1
+  const lunes = new Date(t.getTime() - (isodow - 1) * 86400000)
+  const primero = new Date(Date.UTC(y, m - 1, 1))
+  return (lunes > primero ? lunes : primero).toISOString().slice(0, 10)
+}
+
+// ── Detalle de un lugar ─────────────────────────────────────────────────────────────────────────────────────────────
+export interface LineaConteo {
+  producto_id: string
+  cantidad: number
+  gramos_confirmado: boolean
+  fuera_banda: boolean
+  fuera_confirmado: boolean
+}
+export function parsearLineas(d: unknown): LineaConteo[] {
+  return arr(d).map(x => {
+    const o = obj(x)
+    return { producto_id: txt(o.producto_id), cantidad: num(o.cantidad) ?? NaN, gramos_confirmado: o.gramos_confirmado === true,
+      fuera_banda: o.fuera_banda === true, fuera_confirmado: o.fuera_confirmado === true }
+  }).filter(l => l.producto_id && Number.isFinite(l.cantidad))
+}
+
+export interface MovimientoFlujo { producto_id: string; cantidad: number; tipo: string; estado: string; fecha: string | null; recibido_en: string | null }
+/** Día CR del movimiento, como inv_stock: el de `recibido_en` si existe; si no, `fecha` de emisión. */
+export const diaMovimiento = (m: Pick<MovimientoFlujo, 'fecha' | 'recibido_en'>): string => (m.recibido_en ? dateCR(m.recibido_en) : (m.fecha ?? ''))
+const TIPOS_SUMAN = new Set(['compra', 'nc'])
+
+export interface ProductoRef { id: string; nombre: string; unidad: string }
+export interface FilaDetalle {
+  producto_id: string
+  nombre: string
+  unidad: string
+  contado: number | null
+  vezPasada: number | null
+  compras: number | null
+  aConfirmar: number
+  sinRegla: number
+  /** Lugares activos del área en que está el producto (más de uno: el consumo del lugar no se puede saber). */
+  lugares: number
+  consumo: number | null
+  /** «Esperado» (por recetas): no existe todavía. Siempre null → «—». */
+  esperado: null
+  fueraBanda: boolean
+  fueraConfirmado: boolean
+  gramosConfirmado: boolean
+  /** Unidad g con un número chico que nadie confirmó (¿contó en kilos?). */
+  pareceKilos: boolean
+}
+
+const redondear = (n: number) => Math.round(n * 1000) / 1000
+
+export function armarDetalle(a: {
+  productos: readonly ProductoRef[]
+  lineas: readonly LineaConteo[]
+  lineasPrevias: readonly LineaConteo[] | null
+  fechaPrevia: string | null
+  fecha: string
+  movimientos: readonly MovimientoFlujo[]
+  lugaresPorProducto: ReadonlyMap<string, number>
+}): FilaDetalle[] {
+  const porId = new Map(a.productos.map(p => [p.id, p]))
+  const lin = new Map(a.lineas.map(l => [l.producto_id, l]))
+  const prev = new Map((a.lineasPrevias ?? []).map(l => [l.producto_id, l]))
+  const ids = [...new Set([...a.productos.map(p => p.id), ...a.lineas.map(l => l.producto_id)])]
+  return ids.map(id => {
+    const p = porId.get(id)
+    const l = lin.get(id) ?? null
+    const unidad = p?.unidad ?? ''
+    const vp = a.fechaPrevia ? prev.get(id)?.cantidad ?? null : null
+    let compras: number | null = null
+    let aConfirmar = 0
+    let sinRegla = 0
+    if (a.fechaPrevia) {
+      compras = 0
+      for (const m of a.movimientos) {
+        if (m.producto_id !== id) continue
+        const dia = diaMovimiento(m)
+        if (!dia || dia < a.fechaPrevia || dia >= a.fecha) continue
+        if (m.estado === 'a_confirmar') { aConfirmar++; continue }
+        if (m.estado !== 'vigente') continue
+        if (TIPOS_SUMAN.has(m.tipo)) compras += m.cantidad
+        else sinRegla++
+      }
+      compras = redondear(compras)
+    }
+    const lugares = a.lugaresPorProducto.get(id) ?? 1
+    const consumo = l && vp !== null && compras !== null && sinRegla === 0 && lugares <= 1
+      ? redondear(vp + compras - l.cantidad) : null
+    return {
+      producto_id: id, nombre: p?.nombre ?? '(producto sin nombre)', unidad,
+      contado: l ? l.cantidad : null, vezPasada: vp, compras, aConfirmar, sinRegla, lugares, consumo, esperado: null,
+      fueraBanda: l?.fuera_banda ?? false, fueraConfirmado: l?.fuera_confirmado ?? false, gramosConfirmado: l?.gramos_confirmado ?? false,
+      pareceKilos: !!l && unidad.trim().toLowerCase() === 'g' && !l.gramos_confirmado && l.cantidad > 0 && l.cantidad < 50,
+    }
+  })
+}
+
+/** Número para una celda: null es «—» (vacío no es cero; nunca un cero inventado). */
+export function celda(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return '—'
+  return n.toLocaleString('es-CR', { maximumFractionDigits: 3 })
+}
+/** «Esperado»: sin recetas no hay. Siempre «—», nunca 0. */
+export const textoEsperado = (f: Pick<FilaDetalle, 'esperado'>): string => (f.esperado === null ? '—' : celda(f.esperado))
+
+// ── Stock (inv_stock) ───────────────────────────────────────────────────────────────────────────────────────────────
+export interface FilaStock {
+  producto_id: string
+  nombre: string
+  unidad: string
+  ancla: string | null
+  conteo: number | null
+  flujos: number
+  stock: number | null
+  negativo: boolean
+  sin_total: boolean
+  sin_regla: number
+  compras_a_confirmar: number
+}
+export interface Stock { local: string; area: Area | string; fecha: string; ultima_ancla: string | null; productos: FilaStock[] }
+
+export function parsearStock(d: unknown): Stock {
+  const o = obj(d)
+  return {
+    local: txt(o.local), area: txt(o.area), fecha: txt(o.fecha), ultima_ancla: txtN(o.ultima_ancla),
+    productos: arr(o.productos).map(x => {
+      const p = obj(x)
+      return {
+        producto_id: txt(p.producto_id), nombre: txt(p.nombre), unidad: txt(p.unidad), ancla: txtN(p.ancla),
+        conteo: num(p.conteo), flujos: num(p.flujos) ?? 0, stock: num(p.stock), negativo: p.negativo === true,
+        sin_total: p.sin_total === true, sin_regla: num(p.sin_regla) ?? 0, compras_a_confirmar: num(p.compras_a_confirmar) ?? 0,
+      }
+    }).filter(p => p.producto_id),
+  }
+}
+
+export type EstadoStock = 'negativo' | 'anclado' | 'sin_total' | 'sin_regla'
+export function estadoStock(f: FilaStock): EstadoStock {
+  if (f.sin_total) return 'sin_total'
+  if (f.sin_regla > 0 || f.stock === null) return 'sin_regla'
+  if (f.negativo) return 'negativo'
+  return 'anclado'
+}

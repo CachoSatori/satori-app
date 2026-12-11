@@ -25,6 +25,12 @@
       "desde": 200,
       "hasta": 249,
       "que": "Caja / operación, segundo bloque (el 087–99 está lleno). Abierto el 25-nov para la 200; ratificado por el dueño el 25-nov 23:50 CR"
+    },
+    "operacion3": {
+      "tipo": "creacion",
+      "desde": 250,
+      "hasta": 299,
+      "que": "Caja / operación, segundo bloque (el 087–99 está lleno). Abierto el 25-nov para la 200; ratificado por el dueño el 25-nov 23:50 CR."
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -937,6 +943,26 @@
       "bloque": "operacion2",
       "rama": "claude/inventario-c4-arranque",
       "destino": "Inventario C4 (número asignado por el coordinador, 11-dic): arranque del conteo desde las planillas de Drive. Función nueva inv_conteo_importar(local, área, owner, plan) SECURITY DEFINER sin EXECUTE para ningún rol de la API (la corre el dueño de la base, con firma): lugares, orden y productos por lugar (propuesta que los jefes ajustan) y conteos COMPLETOS de la planilla como historia, repetible por origen_id (archivo|hoja|fila|fecha) y todo o nada. Esquema: inv_conteo_envios.origen ('app'·'importado') y origen_id; empleado_id pasa a opcional SOLO para importados (check nuevo: importado = sin persona, sin aparato, sin sesión, sin aprobación, completo); disparador: un importado nunca se aprueba (I16) y su origen no cambia; disparador en inv_conteo_areas: el arranque va después del último importado; inv_lugares.origen_id y vigente_desde; inv_producto_lugar.origen_id; inv_conteo_lineas.origen_id. Reemplaza _inv_anclas, inv_stock y _inv_banda (244, guarda md5) para anclar con «aprobado O importado» (inv_stock suma ultima_ancla_importada). Compatible con la 247 sin exigirla (regla de área propia, _inv_importado_admite). No toca datos existentes ni escribe cash_movements (I5). PR en borrador SIN FIRMA; en prod no se carga nada."
+    },
+    "250": {
+      "nombre": "puente_hora_por_plato",
+      "bloque": "operacion3",
+      "estado": "reservada",
+      "rama": "claude/puente-hora-por-plato",
+      "destino": "Reservada por el coordinador (11-dic): puente del PoS, hora por plato. El nombre y la rama los confirma el PR que la use."
+    },
+    "251": {
+      "nombre": "inv_ubicar_productos",
+      "bloque": "operacion3",
+      "rama": "claude/inventario-ubicar-productos",
+      "destino": "Inventario «Ubicar productos» (número asignado por el coordinador, 11-dic; sobre la 247 y la 249). Tablas nuevas inv_ubicar_propuestas (producto → lugar sugerido; estado pendiente · confirmada · movida · descartada; origen importado (cada asignación de la 249) o parecido (un «sin mapear» con candidato, plan del dueño de la base); repetible por origen_id), inv_area_fuera («no se guarda en esta área», solo inserción con activo) e inv_ubicar_acciones (qué cambió cada toque, para Deshacer exacto). Funciones SECURITY DEFINER: inv_ubicar_estado (lugares, por confirmar, sin ubicar; solo id, nombre, unidad y lugares), inv_ubicar_decidir (aca · otro · fuera), inv_ubicar_producto (sumar · mover · sacar · fuera), inv_ubicar_deshacer (solo quien lo hizo y solo lo último del producto) e inv_ubicar_proponer (sin EXECUTE para la API). Permisos de la 244/247 (_inv_puede_configurar); área del producto (_inv_area_admite) y un área por local. RLS: lectura directa solo gerencia. No toca cash_movements (I5), sagrados, inv_productos, inv_movimientos ni funciones existentes. PR en borrador CON FIRMA pendiente."
+    },
+    "252": {
+      "nombre": "pos_logins_por_empleado",
+      "bloque": "operacion3",
+      "estado": "reservada",
+      "rama": "claude/pos-logins-por-empleado",
+      "destino": "Reservada por el coordinador (11-dic): varios logins del PoS por empleado. El nombre y la rama los confirma el PR que la use."
     }
   },
   "omitidas": {

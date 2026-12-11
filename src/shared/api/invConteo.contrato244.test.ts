@@ -1,4 +1,4 @@
-// Inventario C2 · contrato con las mig 244, 247 y 251 (estático: lee las migraciones y el cliente).
+// Inventario C2 · contrato con las mig 244, 247, 251 y 254 (estático: lee las migraciones y el cliente).
 //   · cada rpc del cliente existe en la 244 o la 247 con exactamente esos argumentos (nombre y cantidad);
 //   · el aparato sin sesión usa SOLO las cuatro funciones abiertas a anon;
 //   · ninguna lectura directa pide costo, stock ni proveedor;
@@ -12,13 +12,14 @@ const leer = (r: string) => fs.readFileSync(path.join(raiz, r), 'utf8')
 const sql = leer('supabase/migrations/244_inv_conteo_esquema.sql')
 const sql247 = leer('supabase/migrations/247_inv_conteo_v2.sql')
 const sql251 = leer('supabase/migrations/251_inv_ubicar_productos.sql')
+const sql254 = leer('supabase/migrations/254_inv_conteo_permisos_reconteo.sql')
 const cliente = leer('src/shared/api/invConteo.ts')
 const aparato = leer('src/modules/inventario/conteo/ConteoAparato.tsx')
 
 /** Argumentos de cada función pública de la 244 y la 247 (create [or replace] function public.<nombre>(p_a tipo, …)). */
 function firmas(): Map<string, string[]> {
   const m = new Map<string, string[]>()
-  for (const x of (sql + '\n' + sql247 + '\n' + sql251).matchAll(/create (?:or replace )?function public\.(\w+)\(([^)]*)\)/g)) {
+  for (const x of (sql + '\n' + sql247 + '\n' + sql251 + '\n' + sql254).matchAll(/create (?:or replace )?function public\.(\w+)\(([^)]*)\)/g)) {
     m.set(x[1], x[2].split(',').map(a => a.trim().split(/\s+/)[0]).filter(Boolean))
   }
   return m
@@ -33,7 +34,7 @@ function llamadas(): { fn: string; args: string[] }[] {
 }
 
 describe('contrato 244 — cliente del conteo', () => {
-  it('cada rpc del cliente existe en la 244, la 247 o la 251 con esos argumentos', () => {
+  it('cada rpc del cliente existe en la 244, 247, 251 o 254 con esos argumentos', () => {
     const f = firmas()
     const ll = llamadas()
     expect(ll.length).toBeGreaterThanOrEqual(18)

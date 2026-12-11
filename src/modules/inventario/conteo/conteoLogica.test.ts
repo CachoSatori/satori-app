@@ -119,7 +119,12 @@ describe('lista vieja, estado, orden, fecha, subpestañas', () => {
   })
   it('estado del lugar', () => {
     expect(estadoLugar(LUGAR, { enCola: false, rechazado: false, borrador: false })).toBe('sin_contar')
-    expect(estadoLugar({ ...LUGAR, envio: { tipo: 'completo', aprobado: false } }, { enCola: false, rechazado: false, borrador: false })).toBe('enviado')
+    const env = { tipo: 'completo', aprobado: false, reconteo: false, reconteo_motivo: null }
+    expect(estadoLugar({ ...LUGAR, envio: env }, { enCola: false, rechazado: false, borrador: false })).toBe('enviado')
+    // 254: aprobado = no se vuelve a contar; con reconteo pedido, «volver a contar» (aunque esté aprobado)
+    expect(estadoLugar({ ...LUGAR, envio: { ...env, aprobado: true } }, { enCola: false, rechazado: false, borrador: false })).toBe('aprobado')
+    expect(estadoLugar({ ...LUGAR, envio: { ...env, aprobado: true, reconteo: true, reconteo_motivo: 'faltó un estante' } },
+      { enCola: false, rechazado: false, borrador: false })).toBe('reconteo')
     expect(estadoLugar(LUGAR, { enCola: true, rechazado: false, borrador: true })).toBe('en_cola')
   })
   it('mover', () => {
@@ -130,7 +135,9 @@ describe('lista vieja, estado, orden, fecha, subpestañas', () => {
   it('Aparatos y Áreas solo owner y manager', () => {
     expect(subsDeRol('owner')).toEqual(['contar', 'lugares', 'aparatos', 'areas', 'revision'])
     expect(subsDeRol('barman')).toEqual(['contar', 'lugares'])
-    expect(subsDeRol('contador')).toEqual(['contar', 'lugares', 'revision'])
+    // 254: el contador lee, no cuenta
+    expect(subsDeRol('contador')).toEqual(['lugares', 'revision'])
+    expect(subsDeRol('barback')).toEqual(['contar', 'lugares'])
     expect(subsDeRol('manager')).toContain('revision')
   })
 })

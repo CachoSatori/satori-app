@@ -181,3 +181,73 @@ describe('los dos caminos de escritura llevan las horas hasta el Edge', () => {
     expect(conteoLineasConHora(r.tickets)).toEqual({ conHora: 1, lineas: 1 })
   })
 })
+
+// ── Diagnóstico 11-dic: «preparando y sirve vienen siempre vacíos» ─────────────────────────────────────────────────
+// Esta prueba simula al SQL Server: arma cada fila DESDE el texto del SELECT (`CONVERT(…, d.[Columna], 120) AS campo`),
+// con un valor DISTINTO por columna real del PoS. Si una columna estuviera mal mapeada (otro nombre, dos campos
+// cruzados, un campo que quedó en NULL), el campo de la línea —ya normalizado por la Edge— no daría el valor de SU
+// columna. Muerde: cambiar 'FechaSirve' por 'FechaServida' en esquema.ts, o cruzar dos entradas de HORAS_PEDIDOSDET,
+// la pone en rojo.
+describe('diagnóstico: las cinco horas son simétricas de punta a punta (columna del PoS → campo de la Edge)', () => {
+  const VALOR: Record<string, string> = {
+    FechaRegistra: '2026-09-01 19:01:00', FechaEnvia: '2026-09-01 19:02:00', FechaPreparando: '2026-09-01 19:03:00',
+    FechaPrepara: '2026-09-01 19:04:00', FechaSirve: '2026-09-01 19:05:00',
+  }
+  const UTC: Record<string, string> = {
+    FechaRegistra: '2026-09-02T01:01:00.000Z', FechaEnvia: '2026-09-02T01:02:00.000Z',
+    FechaPreparando: '2026-09-02T01:03:00.000Z', FechaPrepara: '2026-09-02T01:04:00.000Z',
+    FechaSirve: '2026-09-02T01:05:00.000Z',
+  }
+  const CAMPO: Record<string, string> = {
+    FechaRegistra: 'pedido_registra_en', FechaEnvia: 'pedido_envia_en', FechaPreparando: 'pedido_preparando_en',
+    FechaPrepara: 'pedido_prepara_en', FechaSirve: 'pedido_sirve_en',
+  }
+  // Un «SQL Server» de mentira: lee del SELECT qué columna real va a qué alias.
+  const pos = (cols: string[]): Queryable => ({
+    async query<T>(sql: string): Promise<{ rows: T[] }> {
+      if (sql.includes('FROM [dbo].[FAC_PedidosDet] d')) {
+        const fila: Record<string, unknown> = { numero_factura: '5001', codigo: '100', cantidad: 2, estado: 'S' }
+        for (const m of sql.matchAll(/CONVERT\(varchar\(19\), d\.\[(\w+)\], 120\) AS (\w+)/g)) fila[m[2]] = VALOR[m[1]] ?? null
+        for (const m of sql.matchAll(/NULL AS (pedido_\w+)/g)) fila[m[1]] = null
+        return { rows: [fila] as T[] }
+      }
+      if (sql.includes('FROM [dbo].[FAC_FacturasDet] d')) return { rows: [filaDetalle()] as T[] }
+      if (sql.includes('COUNT(*) AS n')) return { rows: [{ estado: 'C', n: 1 }] as T[] }
+      void cols
+      return { rows: [filaFactura()] as T[] }
+    },
+  })
+
+  it('con las cinco columnas, cada campo trae el valor de SU columna (preparando y sirve incluidos)', async () => {
+    const r = await leerCerradas(pos(HORAS), ESQ, { desde: 'a', hasta: 'b', ultima: null })
+    const n = normalizarTicket('santa-teresa', r.tickets[0])
+    expect(n.ok).toBe(true)
+    if (!n.ok) return
+    const l = n.valor.lineas[0] as unknown as Record<string, unknown>
+    for (const c of HORAS) expect([c, l[CAMPO[c]]]).toEqual([c, UTC[c]])
+  })
+
+  for (const sola of HORAS) {
+    it(`con SOLO ${sola} en el PoS, solo ${CAMPO[sola]} sale con hora (ningún cruce entre campos)`, async () => {
+      const esq = esquema([...DET, sola])
+      const r = await leerCerradas(pos([sola]), esq, { desde: 'a', hasta: 'b', ultima: null })
+      const n = normalizarTicket('santa-teresa', r.tickets[0])
+      expect(n.ok).toBe(true)
+      if (!n.ok) return
+      const l = n.valor.lineas[0] as unknown as Record<string, unknown>
+      for (const c of HORAS) expect([c, l[CAMPO[c]]]).toEqual([c, c === sola ? UTC[c] : null])
+    })
+  }
+
+  it('la regla «todas iguales o null» es la MISMA para las cinco (preparando/sirve no tienen una regla aparte)', () => {
+    // Dos rondas del plato: igual en preparando, distinta en sirve → preparando sale, sirve null; y al revés.
+    const a = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }])], [
+      filaTiempo({ pedido_sirve_en: '2026-09-01 19:22:30' }), filaTiempo({ pedido_sirve_en: '2026-09-01 19:40:00' })])
+    expect(it0(a.tickets[0]).pedido_preparando_en).toBe('2026-09-01T19:08:00-06:00')
+    expect(it0(a.tickets[0]).pedido_sirve_en).toBeNull()
+    const b = pegarTiempos([ticket([{ codigo: '100', cantidad: 2 }])], [
+      filaTiempo({ pedido_preparando_en: '2026-09-01 19:08:00' }), filaTiempo({ pedido_preparando_en: '2026-09-01 19:09:00' })])
+    expect(it0(b.tickets[0]).pedido_preparando_en).toBeNull()
+    expect(it0(b.tickets[0]).pedido_sirve_en).toBe('2026-09-01T19:22:30-06:00')
+  })
+})

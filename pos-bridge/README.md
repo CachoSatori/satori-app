@@ -7,7 +7,7 @@ la planilla**. Nada más: no escribe en el PoS, no habla con Supabase, no toca l
 > **Dónde se corre:** en la **PC del PoS (`DESKTOP-25PRDR1`)** o desde otra máquina con un
 > **túnel abierto** hasta `SQLNUBE`. El clon del repositorio en la nube **no tiene red a esa
 > máquina**, así que el `SELECT` nunca se probó desde ahí: la primera corrida real es la de
-> Ismael. Por eso el extractor primero le pregunta a la base qué columnas tiene y, si algo no
+> el dueño. Por eso el extractor primero le pregunta a la base qué columnas tiene y, si algo no
 > calza, lo dice con nombre y apellido en vez de morir con un "Invalid column name".
 
 ## Qué produce
@@ -22,6 +22,20 @@ diario — más un dry-run que imprime:
 - mix por categoría (comida / bebida / lo que no es ingreso)
 - pax con sus **tres** valores: nativo, artículo y alerta
 - detalle factura por factura
+
+## Actualizar el puente (guía para alguien no técnico)
+
+El puente corre solo en la PC del PoS como la tarea programada **«Satori PoS Bridge»**. Actualizarlo es
+cambiar la carpeta a la que apunta esa tarea por una carpeta nueva con el código firmado. Nunca se borra
+la carpeta vieja: es la vuelta atrás.
+
+1. **Nunca a ciegas.** Se sigue el PASE vigente de `docs/pases/` (hoy: `PASE-puente-unificado.md`), un bloque
+   por vez, copiando y pegando en PowerShell. Cada bloque termina en `OK …` o en `PARAR …`.
+2. **Si un bloque dice PARAR, se para.** No se improvisa ni se «arregla» nada: se copia el texto en rojo y se
+   le manda al coordinador. La tarea vieja sigue andando, así que el local no pierde nada.
+3. **El `.env` no se abre ni se muestra** (tiene la clave del agente). Los bloques lo copian tal cual.
+4. **Cómo sé que quedó bien:** el último control dice `OK` con `last_poll_at` avanzando y `last_error` vacío.
+5. **Cómo vuelvo atrás:** el bloque A7 del PASE devuelve la tarea a la carpeta vieja en un minuto.
 
 ## Instalación (una sola vez, en la PC del PoS)
 
@@ -84,7 +98,7 @@ quien corre el comando).
 | `FechaCierra` | El **lote de cierre** de la caja, CRUDO: se lee, se le pone el offset de CR y se manda a `pos_ndf_tickets.fecha_cierra`. Acá **no se interpreta** — agrupar por (`Login`, `FechaCierra`) para deducir la jornada es P1. La columna es **opcional**: si la instalación no la tiene, o el valor no es un `YYYY-MM-DD HH:MM:SS` completo (o es una fecha que no existe, tipo `2026-02-31`), el campo va en `null` (con aviso) y **la venta se ingesta igual**. Se guarda como `timestamptz` = instante: al leerlo, el día se saca SIEMPRE con `(fecha_cierra at time zone 'America/Costa_Rica')::date`, nunca con `::date` pelado. |
 | Total | `Efectivo + Tarjeta + MontoElectronico + Deposito + Cheque + CuentaCobrar − Vuelto`, con `COALESCE(...,0)`. El **vuelto se resta**: el cuadre contra el reporte oficial del PoS (*Ventas Netas por Día*, 1-sep-2026) mostró que `Efectivo` viene con el vuelto adentro. Los dólares **no** se suman (el PoS ya los convirtió) pero se imprimen igual. |
 | Servicio 10% | `con_servicio` = `SUM(ImpS del detalle) > 0`. Con 10% = consumo en salón · sin 10% = delivery/llevar. Es lo que parte el día como en el Excel. |
-| Salonero | `FAC_Pedidos.UsuarioRegistra` (login: `023` Esteban, `024` Juancho, `025` Dolores, `026` MAXO, `027` GUILLE, `028` FRANCISCO). El join es por `NumeroFactura` — **nunca** por `Facturas.NumeroPedido`, que viene vacío en mesa. `Facturas.Login` (el cajero que cobró) es informativo y **no pisa** al salonero. |
+| Salonero | `FAC_Pedidos.UsuarioRegistra` (login de tres dígitos; ejemplos ficticios: `023` «Salonero A», `024` «Salonero B», `025` «Salonero C». Los nombres reales viven solo en el maestro de saloneros de la base, nunca en el repo). El join es por `NumeroFactura` — **nunca** por `Facturas.NumeroPedido`, que viene vacío en mesa. `Facturas.Login` (el cajero que cobró) es informativo y **no pisa** al salonero. |
 | Cajeros `111` / `222` | No son saloneros. Sus facturas **cuentan en el total** pero van a su línea aparte: `111` = turno mañana, `222` = turno noche. Con `ImpS > 0` es "favor a salón"; con `ImpS = 0`, delivery/cajero. **No se adivina el mesero por la mesa.** |
 | Salonero por las líneas (17-nov; **solo salón** desde el 25-nov) | Solo con canal `salon`. Si el pedido **no trae salonero** (cuenta dividida: la factura no tiene pedido) o lo registró un **cajero/sistema** (`111`, `222`, `388`, `002`, `01`, `02`), se mira `FAC_FacturasDet.UsuarioRegistra` de las líneas: si entre las líneas con mesero hay **exactamente uno**, ese es el salonero (`registrado_por = salonero`). Dos o más, o ninguno → sigue sin salonero (**no se adivina**). Delivery, llevar, barra y `otro` registrados por cajero siguen en «Cajeros» aunque las líneas sean de un solo mesero (decisión del dueño, 25-nov). Si el pedido ya trae un salonero válido, **manda el pedido** aunque las líneas digan otro. El nombre sale del maestro de saloneros, nunca del JOIN de empleados por el login del pedido (sería el del cajero). Una sola función (`resolverSalonero` en `src/shared/ndf/mapTicket.ts`) para el agente en vivo y el backfill. El ticket lleva `salonero_origen` (`pedido` / `lineas` / `null`): viaja en el lote, pero el Edge **no lo guarda** todavía (pide una columna nueva, migración aparte). |
 | `022` | Figura como "cajero turno tarde" en el maestro, pero puede ser un usuario viejo: hasta confirmarlo se trata como salonero y sale **marcado** en el reporte. |

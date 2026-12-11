@@ -5,11 +5,11 @@ se borra un índice único de la 062, tres funciones nuevas, nueve reemplazadas,
 las Edge por local van en un PR aparte, ver §1). No se mergea ni se aplica sin su firma por chat sobre el SHA de cabeza del PR.
 
 Formato de `PASE-245`. Vía: **merge → Branching** (regla 1: nada a mano en prod; nada bajo `supabase/functions/`; sin
-secretos, sin cron). Rama `claude/empleados-logins-multiples` (ronda 2 sobre `main` con la 247).
+secretos, sin cron). Rama `claude/empleados-logins-multiples` (al día con `main`, que ya trae la 247–251).
 Responsables: ejecución = sesión coordinadora del día · control = el dueño (firma por chat sobre el SHA, Gate verde;
 verificador independiente de esquema, permisos y ventas). **Validación física: sí** (Admin → Empleados; paso 9).
 Número: 252, bloque `operacion3` (250–299) **ratificado por el dueño el 11-dic** (250 puente, 251 ubicar, 252 logins).
-Orden: si la 252 entra antes que la 248–251, por R16 esas se renumeran (no esta).
+Orden: la 247–251 ya están en prod (ledger prod 251); la 252 es la siguiente, sin renumerar nada.
 
 ## 0. Decisiones del dueño (11-dic) que fija esta ronda
 
@@ -82,7 +82,8 @@ Rendimiento» las cuentas de los dos. Con un login por empleado (hoy), ninguna c
 
 | Dato | Valor |
 |---|---|
-| Ledger | 247 |
+| Ledger | 251 (prod, 11-dic; la 247–251 ya aplicadas) |
+| Contexto 11-dic (carga 14) | Se cargó `location_id = 'santa-teresa'` en los 43 empleados que lo tenían vacío: hoy los 52 empleados tienen local. La carga de la 252 resuelve todos por la ficha (21 con login, ninguno por facturas) y la guarda «sin local» no se activa; el resultado no cambia |
 | Empleados con login principal | 21 (todos de 3 dígitos, sin espacios); 10 activos con local, 11 inactivos sin local (todos facturaron en un solo local) |
 | Managers activos con local asignado | 1 de 1 (los inactivos no cuentan) |
 | `employees_pos_login_key` | `UNIQUE (pos_login) WHERE pos_login IS NOT NULL` (la de la 062) |
@@ -119,7 +120,7 @@ Rendimiento» las cuentas de los dos. Con un login por empleado (hoy), ninguna c
 
 ```sql
 begin read only;
-select (select max(version) from supabase_migrations.schema_migrations) as ledger,                   -- antes 247 (o más) · después 252
+select (select max(version) from supabase_migrations.schema_migrations) as ledger,                   -- antes 251 (o más) · después 252
        (select count(*) from supabase_migrations.schema_migrations where version = '252') as fila_252,  -- antes 0 · después 1 (con su name)
        to_regclass('public.employee_pos_logins') is not null as tabla,                                -- antes false · después true
        to_regclass('public.employees_pos_login_key') is null as sin_indice_global,                    -- antes false · después true

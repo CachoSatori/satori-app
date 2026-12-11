@@ -26,16 +26,18 @@
 --     por su origen se saltea aunque después lo hayan cambiado o dado de baja los jefes: una segunda corrida no deshace
 --     lo que ajustaron en la app. El id del envío es md5 de su origen (el mismo en cada corrida).
 --
--- Compatible con la 247 (no la exige ni la toca): la regla del área del producto (barra ← barra · cocina ← cocina,
--- sushi · general → cualquiera) se aplica acá con su propio ayudante, igual a `_inv_area_admite`, y la de la 244 (un
--- producto en una sola área por local) también. No reemplaza ninguna función que reemplace la 247.
+-- Va DESPUÉS de la 247 (ronda 2: la exige, no cambia su archivo): la regla del área del producto (barra ← barra ·
+-- cocina ← cocina, sushi · general → cualquiera) se aplica acá con su propio ayudante, igual a `_inv_area_admite`, y
+-- la de la 244 (un producto en una sola área por local) también.
 --
--- Reemplaza (guarda md5 sobre el cuerpo VIVO, sin espacios; prod y staging iguales al 11-dic): _inv_anclas, inv_stock
--- y _inv_banda (244). Misma firma: los permisos quedan como estaban.
--- No toca: Caja (cash_movements, I5), sagrados, inv_productos, inv_movimientos, employees, las funciones de la 247 ni
--- los datos existentes (todas las columnas nuevas arrancan vacías o con su valor por defecto). anon: nada.
--- `inv_conteo_importar` no tiene EXECUTE para ningún rol de la API: la corre el dueño de la base (conector o Management
--- API), con la firma del dueño. En prod NO se carga nada con este PR.
+-- Reemplaza (guarda md5 sobre el cuerpo VIVO, sin espacios): _inv_anclas, inv_stock y _inv_banda (244; prod y staging
+-- iguales al 11-dic) e inv_conteo_revision (247, `c34ac34d…`: sin los importados, que no se revisan ni se aprueban).
+-- Misma firma: los permisos quedan como estaban.
+-- No toca: Caja (cash_movements, I5), sagrados, inv_productos, inv_movimientos, employees, las demás funciones de la 247
+-- ni los datos existentes (todas las columnas nuevas arrancan vacías o con su valor por defecto). anon: nada.
+-- `inv_conteo_importar` no tiene EXECUTE para ningún rol de la API (anon, authenticated) ni para service_role: la corre
+-- el dueño de la base (conector o Management API), con la firma del dueño. `p_por` es un dato que pone el que la corre
+-- (la función exige que sea un owner activo); no es una autenticación. En prod NO se carga nada con este PR.
 -- Vuelta atrás: scripts/sql/249_rollback.sql. Pruebas y mutaciones: scripts/sql/249_pruebas.sql (+ .py).
 
 -- ── 0. Guarda ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -52,6 +54,12 @@ begin
       raise exception '249: public.% no es la de la 244 (md5 distinto): se para sin tocar nada', o;
     end if;
   end loop;
+  -- ronda 2: la 249 va DESPUÉS de la 247 (orden 247 → 248 → 249) y reemplaza su inv_conteo_revision
+  if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'inv_conteo_revision') is distinct from 'c34ac34de82f16b2a229941637fe428d' then
+    raise exception '249: public.inv_conteo_revision no es la de la 247 (md5 distinto o falta la 247): se para sin tocar nada';
+  end if;
   if to_regprocedure('public.inv_conteo_importar(text,text,uuid,jsonb)') is not null
      or to_regprocedure('public._inv_importado_admite(text,text)') is not null then
     raise exception '249: las funciones de la 249 ya existen: se para sin tocar nada';
@@ -233,6 +241,39 @@ begin
   return v_res;
 end $$;
 
+-- ── 3b. Revisión de gerencia sin los importados (ronda 2, verificador 11-dic) ─────────────────────────────────────
+-- Cuerpo de la 247 + una línea: un importado no tiene a nadie que lo contó ni se puede aprobar (I16, disparador de
+-- arriba). Si la revisión lo listara, la pantalla lo mostraría «pendiente de aprobar» y «Aprobar» daría P0001. Es
+-- historia de la planilla: se ve en el stock (ancla importada), no en la revisión. Misma firma: permisos como estaban.
+create or replace function public.inv_conteo_revision(p_local text, p_area text, p_fecha date)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not public._inv_conteo_gerencia(p_local) then
+    raise exception 'sin acceso a los conteos de este local' using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'id', e.id, 'lugar_id', e.lugar_id, 'lugar', lg.nombre, 'tipo', e.tipo, 'estado', e.estado,
+             'enviado_en', e.enviado_en, 'recibido_en', e.recibido_en,
+             'conto', (select x.nombre from public._inv_conteo_empleados(p_local) x where x.id = e.empleado_id),
+             'empleado_id', e.empleado_id,
+             'origen', case when e.dispositivo_id is not null then 'aparato' else 'sesion' end,
+             'sesion', (select jsonb_build_object('id', pr.id, 'nombre', pr.full_name) from public.profiles pr where pr.id = e.perfil_id),
+             'aparato', (select jsonb_build_object('nombre', d.nombre, 'habilitado_por', d.habilitado_por,
+                                                   'habilitado_por_nombre', ph.full_name, 'habilitado_en', d.habilitado_en)
+                           from public.inv_dispositivos d left join public.profiles ph on ph.id = d.habilitado_por
+                          where d.id = e.dispositivo_id),
+             'aprobado_por', (select jsonb_build_object('id', pa.id, 'nombre', pa.full_name) from public.profiles pa where pa.id = e.aprobado_por),
+             'aprobado_en', e.aprobado_en,
+             'lineas', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id),
+             'fuera_banda', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id and l.fuera_banda),
+             'a_confirmar', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id and l.fuera_banda and not l.fuera_confirmado))
+           order by lg.orden, lg.nombre, e.recibido_en)
+      from public.inv_conteo_envios e join public.inv_lugares lg on lg.id = e.lugar_id
+     where e.location_id = p_local and e.area = p_area and e.fecha_conteo = p_fecha
+       and e.origen = 'app'), '[]'::jsonb);                     -- 249: los importados no se revisan ni se aprueban
+end $$;
+
 -- ── 4. La carga: plan → lugares, asignaciones y conteos importados (todo o nada, repetible) ───────────────────────
 -- Plan (versión 1), lo arma scripts/inventario-c4/planillas.ts:
 --   { "version": 1, "local": "...", "area": "barra|cocina", "archivos": ["<id de archivo>", ...],
@@ -375,4 +416,5 @@ begin
     'conteos_nuevos', n_env_nuevos, 'conteos_ya', n_env_ya, 'conteos_omitidos_por_app', n_env_app, 'lineas_nuevas', n_lin,
     'desde', v_desde, 'hasta', v_hasta);
 end $$;
-revoke all on function public.inv_conteo_importar(text,text,uuid,jsonb) from public, anon, authenticated;
+-- Ronda 2: también service_role (lo tenía por los privilegios por defecto del esquema). Solo el dueño de la base.
+revoke all on function public.inv_conteo_importar(text,text,uuid,jsonb) from public, anon, authenticated, service_role;

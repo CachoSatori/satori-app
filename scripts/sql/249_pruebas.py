@@ -3,7 +3,7 @@
 Corre scripts/sql/249_pruebas.sql (Inventario C4: carga de lugares y conteos importados): llena los marcadores con el
 cuerpo de la 249 y el de su rollback, todo dentro de una transacción que termina en ROLLBACK, y sale 1 si algún caso
 falla o no hay resultado. Corre ANTES de aplicar (R15): Postgres 16 local armado con local_armar_base.sh hasta la 246
-(+ la 244 con su perilla y, si se quiere, la 247), o staging con --armar (el conector corre el SQL armado).
+(+ la 244 con su perilla y la 247, que la 249 exige desde la ronda 2), o staging con --armar (el conector corre el SQL armado).
 
   python3 scripts/sql/249_pruebas.py --local "host=<socket> port=5499 user=pgv dbname=X"
   python3 scripts/sql/249_pruebas.py --local ... --mutar todas   # cada mutación tiene que hacer caer sus casos (R41)
@@ -37,6 +37,13 @@ MUTACIONES: dict[str, tuple] = {
     'parcial_entra': ([('    if cardinality(v_esperados) = 0 or v_esperados is distinct from v_vinieron then', '    if false then', 1)], {'12'}),
     # el «completo» compara las listas en el orden en que vienen (ronda 1 en staging: así se rechazaba un completo real)
     'completo_por_orden': ([('array_agg(u order by u)', 'array_agg(u)', 2)], {'01'}),
+    # ronda 2: la revisión vuelve a listar los importados (la pantalla ofrecería «Aprobar» y daría P0001)
+    'revision_con_importados': ([("\n       and e.origen = 'app'), '[]'::jsonb);", "), '[]'::jsonb);", 1)], {'23'}),
+    # ronda 2: se aceptan cantidades negativas / de un millón o más
+    'acepta_negativos': ([("or (x ->> 1)::numeric < 0 or", "or", 1)], {'24'}),
+    'acepta_millon': ([(" or (x ->> 1)::numeric >= 1000000)", ")", 1)], {'25'}),
+    # ronda 2: service_role conserva EXECUTE sobre la carga
+    'service_role_ejecuta': ([("from public, anon, authenticated, service_role;", "from public, anon, authenticated;", 1)], {'26'}),
     # el importado no ancla (se queda con «aprobado» solamente)
     'importado_no_ancla': ([(ANCLA, 'e.aprobado_en is not null', 4)], {'04', '05'}),
     # el lugar importado se mide por creado_en (hoy): las fechas viejas no anclan

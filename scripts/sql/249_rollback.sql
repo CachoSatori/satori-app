@@ -1,5 +1,5 @@
 -- 249_rollback · Inventario C4: saca la carga desde las planillas. Vuelve _inv_anclas, inv_stock y _inv_banda al cuerpo
--- de la 244 (copiado tal cual), borra los conteos IMPORTADOS (son copia de la planilla, sin persona detrás: la planilla
+-- de la 244 e inv_conteo_revision al de la 247 (copiados tal cual), borra los conteos IMPORTADOS (son copia de la planilla, sin persona detrás: la planilla
 -- sigue en Drive) y lo nuevo de la 249. Los lugares y asignaciones cargados SE QUEDAN (son configuración que los jefes
 -- pueden haber ajustado y quizás ya tienen conteos de la app); solo pierden sus columnas origen_id / vigente_desde.
 -- No toca conteos de la app. En el mismo momento va el PR que saca el .sql de main (si no, Branching la reaplica).
@@ -112,4 +112,34 @@ begin
     left join flujos f on f.producto_id = b.producto_id;
   return v_res;
 end $$;
+
+-- inv_conteo_revision: cuerpo de la 247, tal cual (la 249 le sumó «and e.origen = 'app'»)
+create or replace function public.inv_conteo_revision(p_local text, p_area text, p_fecha date)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not public._inv_conteo_gerencia(p_local) then
+    raise exception 'sin acceso a los conteos de este local' using errcode = '42501';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'id', e.id, 'lugar_id', e.lugar_id, 'lugar', lg.nombre, 'tipo', e.tipo, 'estado', e.estado,
+             'enviado_en', e.enviado_en, 'recibido_en', e.recibido_en,
+             'conto', (select x.nombre from public._inv_conteo_empleados(p_local) x where x.id = e.empleado_id),
+             'empleado_id', e.empleado_id,
+             'origen', case when e.dispositivo_id is not null then 'aparato' else 'sesion' end,
+             'sesion', (select jsonb_build_object('id', pr.id, 'nombre', pr.full_name) from public.profiles pr where pr.id = e.perfil_id),
+             'aparato', (select jsonb_build_object('nombre', d.nombre, 'habilitado_por', d.habilitado_por,
+                                                   'habilitado_por_nombre', ph.full_name, 'habilitado_en', d.habilitado_en)
+                           from public.inv_dispositivos d left join public.profiles ph on ph.id = d.habilitado_por
+                          where d.id = e.dispositivo_id),
+             'aprobado_por', (select jsonb_build_object('id', pa.id, 'nombre', pa.full_name) from public.profiles pa where pa.id = e.aprobado_por),
+             'aprobado_en', e.aprobado_en,
+             'lineas', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id),
+             'fuera_banda', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id and l.fuera_banda),
+             'a_confirmar', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id and l.fuera_banda and not l.fuera_confirmado))
+           order by lg.orden, lg.nombre, e.recibido_en)
+      from public.inv_conteo_envios e join public.inv_lugares lg on lg.id = e.lugar_id
+     where e.location_id = p_local and e.area = p_area and e.fecha_conteo = p_fecha), '[]'::jsonb);
+end $$;
+
 commit;

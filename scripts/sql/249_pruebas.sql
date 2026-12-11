@@ -10,6 +10,9 @@
 -- y 9-nov (Estante P1 3, P2 8 · Heladera P1 1, P3 6; esta, con las líneas en otro orden que el del lugar).
 -- Cálculo a mano (sin flujos): ancla 9-nov, importada → P1 = 3 + 1 = 4 · P2 = 8 · P3 = 6. Banda Estante/P1 = 3 → 1 a 9.
 begin;
+-- Como en Supabase (privilegios por defecto del esquema): las funciones nuevas nacen con EXECUTE para service_role. Sin
+-- esto, en Postgres local el caso 26 pasaría solo (ronda 2). Se descarta con el ROLLBACK.
+alter default privileges in schema public grant execute on functions to service_role;
 -- @@249@@   (aquí va el cuerpo de la 249 sin begin/commit)
 create temp table _r249 (n serial, caso text, ok boolean, detalle text) on commit drop;
 grant all on _r249 to anon, authenticated;
@@ -209,22 +212,49 @@ exception when others then return sqlstate || ':' || sqlerrm;
 end $f$;
 select pg_temp.r('21 p_por tiene que ser un owner activo (un manager no firma la carga)', pg_temp.imp_por(pg_temp.k('MA')) like '42501:%');
 
+-- ── 6b. Ronda 2 (verificador, 11-dic) ──────────────────────────────────────────────────────────────────────────────
+-- La revisión de gerencia no lista importados (no se aprueban: la pantalla mostraría «Aprobar» y daría P0001). El 19-oct
+-- hay un conteo de la app (Estante) y uno importado (Heladera): solo sale el de la app. El 9-nov solo hay importados.
+select pg_temp.g('RV19', pg_temp.como(pg_temp.k('MA'), 'public.inv_conteo_revision(''p249a'', ''barra'', ''2026-10-19'')'));
+select pg_temp.g('RV09', pg_temp.como(pg_temp.k('OW'), 'public.inv_conteo_revision(''p249a'', ''barra'', ''2026-11-09'')'));
+select pg_temp.r('23 revisión: los importados no aparecen como pendientes (19-oct solo el de la app; 9-nov nada)',
+  jsonb_typeof(pg_temp.j('RV19')) = 'array' and jsonb_array_length(pg_temp.j('RV19')) = 1
+  and pg_temp.j('RV19') -> 0 ->> 'lugar' = 'Estante' and pg_temp.j('RV19') -> 0 ->> 'origen' = 'sesion'
+  and pg_temp.j('RV09') = '[]'::jsonb
+  and (select count(*) from public.inv_conteo_envios where location_id = 'p249a' and origen = 'importado'
+         and fecha_conteo in ('2026-10-19', '2026-11-09')) = 3,
+  concat_ws(' | ', pg_temp.j('RV19')::text, pg_temp.j('RV09')::text));
+select pg_temp.r('24 una cantidad negativa no entra (nada se carga)',
+  pg_temp.imp('barra', jsonb_set(pg_temp.j('PLAN'), '{envios}', '[{"l":0,"f":"2026-10-12","a":0,"h":"Conteos","b":"conteos","x":[[0,-1,5,7],[1,1,6,7]]}]'::jsonb))
+    ->> 'error' like '22023:%fuera de rango%'
+  and not exists (select 1 from public.inv_conteo_envios where location_id = 'p249a' and fecha_conteo = '2026-10-12'));
+select pg_temp.r('25 una cantidad de un millón o más no entra (nada se carga)',
+  pg_temp.imp('barra', jsonb_set(pg_temp.j('PLAN'), '{envios}', '[{"l":0,"f":"2026-10-12","a":0,"h":"Conteos","b":"conteos","x":[[0,1000000,5,7],[1,1,6,7]]}]'::jsonb))
+    ->> 'error' like '22023:%fuera de rango%'
+  and not exists (select 1 from public.inv_conteo_envios where location_id = 'p249a' and fecha_conteo = '2026-10-12'));
+select pg_temp.r('26 la carga no tiene EXECUTE para anon, authenticated ni service_role',
+  not has_function_privilege('anon', 'public.inv_conteo_importar(text,text,uuid,jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'public.inv_conteo_importar(text,text,uuid,jsonb)', 'execute')
+  and not has_function_privilege('service_role', 'public.inv_conteo_importar(text,text,uuid,jsonb)', 'execute'));
+
 -- ── 7. Rollback ─────────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@249R@@   (aquí va el cuerpo de scripts/sql/249_rollback.sql sin begin/commit)
-select pg_temp.r('22 rollback: sin funciones ni columnas de la 249, las tres funciones vuelven a la 244, sin importados, los lugares quedan',
+select pg_temp.r('22 rollback: sin funciones ni columnas de la 249, las tres funciones vuelven a la 244 y la revisión a la 247, sin importados, los lugares quedan',
   to_regprocedure('public.inv_conteo_importar(text,text,uuid,jsonb)') is null
   and not exists (select 1 from information_schema.columns where table_schema = 'public' and column_name in ('origen', 'origen_id', 'vigente_desde')
                    and table_name in ('inv_conteo_envios', 'inv_lugares', 'inv_producto_lugar', 'inv_conteo_lineas'))
   and (select string_agg(md5(regexp_replace(p.prosrc, '\s', '', 'g')), ',' order by p.proname) from pg_proc p
         where p.pronamespace = 'public'::regnamespace and p.proname in ('_inv_anclas', '_inv_banda', 'inv_stock'))
       = '66e42bb3530697ad8ae9e33d11793314,7e63dd08f6137969a08860abd1a19b34,0a3ce1c518bc7ff0894daeb3935d89af'
+  and (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
+        where p.pronamespace = 'public'::regnamespace and p.proname = 'inv_conteo_revision') = 'c34ac34de82f16b2a229941637fe428d'
   and (select count(*) from public.inv_conteo_envios where location_id = 'p249a') = 1
   and (select count(*) from public.inv_lugares where location_id = 'p249a' and area = 'barra') = 2);
 
 -- Resultado (corto: el detalle solo si falla)
 select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', case when ok is not true then detalle end) order by n) from _r249;
 do $$
-declare r record; v_esp constant int := 22; v_tot int; v_ok int; v_mal int; v_lista text;
+declare r record; v_esp constant int := 26; v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r249 where ok is not true order by n loop
     raise warning '249 FALLA % — %', r.caso, left(coalesce(r.detalle, '(sin detalle)'), 600);

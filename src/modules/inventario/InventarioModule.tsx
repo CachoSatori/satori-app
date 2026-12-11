@@ -35,11 +35,14 @@ const InvFacturasFe   = lazy(() => import('./InvFacturasFe'))
 const InvCruceFe      = lazy(() => import('./InvCruceFe'))
 const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
 const InvCoberturaFotos = lazy(() => import('./InvCoberturaFotos'))
+const InvConteos      = lazy(() => import('./conteo/InvConteos'))
 
 type Tab = PestanaInventario
 
 const TABS: { id: Tab; label: string; roles: string[] }[] = [
-  { id: 'dashboard',    label: '📊 Stock',       roles: ['owner','manager','contador'] },
+  // Inventario C2 (mig 244): «Stock» pasa a «Stock y conteos» (sin pestaña nueva, decisión del 2-dic): contar, lugares,
+  // aparatos y áreas; el stock viejo queda como «Stock anterior». Sigue en pausa hasta la validación física.
+  { id: 'dashboard',    label: '📊 Stock y conteos', roles: ['owner','manager','contador'] },
   { id: 'revision',     label: '🧾 Revisión',     roles: ['owner','manager','contador'] },
   { id: 'ingredientes', label: '🧂 Ingredientes', roles: ['owner','manager'] },
   { id: 'recetas',      label: '📋 Recetas',      roles: ['owner','manager'] },
@@ -189,7 +192,8 @@ export default function InventarioModule() {
       ) : (
         <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
           <div className="vt-content">
-            {tab === 'dashboard'    && <InvDashboard    ingredients={ingredients} movements={movements} onRefresh={reload} />}
+            {tab === 'dashboard'    && <InvConteos rol={role} usuario={profile?.id ?? ''}
+              stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />}
             {tab === 'revision'     && <InvRevision     ingredients={ingredients} onRefresh={reload} />}
             {tab === 'ingredientes' && <InvIngredientes ingredients={ingredients} onRefresh={reload} profile={profile} />}
             {tab === 'recetas'      && <InvRecetas      ingredients={ingredients} onRefresh={reload} />}

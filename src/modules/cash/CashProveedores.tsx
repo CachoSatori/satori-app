@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import type { Supplier, CashMovement, CashSession, SupplierCredit, CreditApplication } from '../../shared/types/database'
-import { upsertSupplier, deactivateSupplier, sendPagoProveedorEmail } from '../../shared/api/cash'
+import { updateSupplier, deactivateSupplier, sendPagoProveedorEmail } from '../../shared/api/cash'
+import AltaProveedor from '../../shared/AltaProveedor'
 import {
   listLinkedDocs, uploadImage, createDocumentRow, extractImageDetalle, sha256File, findDuplicate, findDuplicateClave, findFacturaParecida,
   type DocumentRow, type DocExtract,
@@ -61,6 +62,9 @@ export default function CashProveedores({ suppliers, movements, credits, applica
   useEffect(() => { reloadDocs() }, [reloadDocs])
 
   const [showModal, setShowModal] = useState(false)
+  // (Proveedores PR 3) «+ Nuevo Proveedor» abre el alta compartida (cédula o «no emite FE»), no el formulario suelto.
+  const [altaAbierta, setAltaAbierta] = useState(false)
+  const [avisoAlta, setAvisoAlta] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(empty)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -113,7 +117,9 @@ export default function CashProveedores({ suppliers, movements, credits, applica
     setSaving(true); setError(null)
     // Notificar=Email SOLO si hay email cargado (null-safe; nunca 'email' sin destinatario).
     const notificar_pago = form.email.trim() && form.notificar_pago === 'email' ? 'email' : 'no'
-    try { await upsertSupplier(paramsSegunRol({ ...form, notificar_pago }, profile?.role)); setShowModal(false); onRefresh() }
+    // (Proveedores PR 3) Este formulario es solo de EDICIÓN: el alta va por <AltaProveedor> (proveedor_alta, mig 245).
+    if (!form.id) return
+    try { await updateSupplier({ ...paramsSegunRol({ ...form, notificar_pago }, profile?.role), id: form.id }); setShowModal(false); onRefresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Error') }
     finally { setSaving(false) }
   }
@@ -146,17 +152,30 @@ export default function CashProveedores({ suppliers, movements, credits, applica
       <div className="cd-prov-header">
         <div className="sl-cash">Proveedores ({activos.length})</div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <button className="tips-btn-teal" onClick={() => { setForm(empty); setShowModal(true) }}>
+          <button className="tips-btn-teal" onClick={() => { setAvisoAlta(null); setAltaAbierta(true) }}>
             + Nuevo Proveedor
           </button>
         </div>
       </div>
 
+      {avisoAlta && <div role="status" style={{ fontSize: '0.75rem', color: 'var(--c-musgo)', marginBottom: '0.75rem' }}>✓ {avisoAlta}</div>}
+
+      {altaAbierta && (
+        <div className="cd-modal-overlay" onClick={() => setAltaAbierta(false)}>
+          <div className="cd-modal" onClick={e => e.stopPropagation()}>
+            <AltaProveedor rol={profile?.role} conDatosPago
+              valoresIniciales={{ categoria: empty.category, metodoPago: empty.metodo_pago, moneda: empty.moneda, cicloPago: empty.ciclo_pago }}
+              onCancelar={() => setAltaAbierta(false)}
+              onListo={p => { setAltaAbierta(false); setAvisoAlta(p.aviso ?? `Proveedor listo: ${p.nombre}.`); onRefresh() }} />
+          </div>
+        </div>
+      )}
+
       {activos.length === 0 && (
         <div className="tips-empty-state">
           <div style={{ fontSize: '2rem', marginBottom: '0.75rem' }}>🏪</div>
           <p className="tips-empty-text">Sin proveedores configurados</p>
-          <button className="tips-btn-primary" onClick={() => { setForm(empty); setShowModal(true) }}>
+          <button className="tips-btn-primary" onClick={() => { setAvisoAlta(null); setAltaAbierta(true) }}>
             Agregar primer proveedor
           </button>
         </div>
@@ -372,14 +391,14 @@ export default function CashProveedores({ suppliers, movements, credits, applica
       </div>
 
       {/* Modal */}
-      {showModal && (
+      {showModal && form.id && (
         <div className="cd-modal-overlay" onClick={() => setShowModal(false)}>
           <div className="cd-modal" onClick={e => e.stopPropagation()}>
-            <div className="cd-modal-title">{form.id ? 'Editar Proveedor' : 'Nuevo Proveedor'}</div>
+            <div className="cd-modal-title">Editar Proveedor</div>
             {error && <div className="tips-error" style={{ marginBottom: '1rem' }}><span>{error}</span><button onClick={() => setError(null)}>✕</button></div>}
             {!esDueno && (
               <div role="note" style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '0.75rem' }}>
-                🔒 {AVISO_SOLO_DUENO}{form.id ? '' : ' (cuenta, correo, WhatsApp y aviso). El resto lo podés cargar vos'}.
+                🔒 {AVISO_SOLO_DUENO}.
               </div>
             )}
             <div className="cash-form-grid">

@@ -22,7 +22,7 @@ vi.mock('../../shared/api/documents', async (orig) => {
 })
 vi.mock('../../shared/utils/imageNormalize', () => ({ normalizeInvoiceImage: m.normalize }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
-vi.mock('../../shared/api/cash', () => ({ upsertSupplier: vi.fn(), deactivateSupplier: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
+vi.mock('../../shared/api/cash', () => ({ updateSupplier: vi.fn(), deactivateSupplier: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
 vi.mock('../../shared/FacturaVerify', () => ({ default: () => <span>📷 factura</span> }))
 
 import { PagoFoto } from './CashProveedores'

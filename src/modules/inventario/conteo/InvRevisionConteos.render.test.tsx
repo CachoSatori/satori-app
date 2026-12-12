@@ -6,7 +6,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 
 const H = vi.hoisted(() => ({
-  conteoAprobar: vi.fn(), conteoConfirmarFuera: vi.fn(), conteoRevision: vi.fn(), envioAprobadoPrevio: vi.fn(), fechasConEnvios: vi.fn(),
+  conteoAprobar: vi.fn(), conteoConfirmarFuera: vi.fn(), conteoPedirReconteo: vi.fn(), conteoRevision: vi.fn(), envioAprobadoPrevio: vi.fn(), fechasConEnvios: vi.fn(),
   lineasDeEnvio: vi.fn(), lugaresLeer: vi.fn(), misEmpleados: vi.fn(), movimientosFlujo: vi.fn(), productosPorId: vi.fn(),
   stockLeer: vi.fn(),
 }))
@@ -20,6 +20,7 @@ const ENVIO = {
   id: 'e1', lugar_id: 'L1', lugar: 'Estante A', tipo: 'completo', estado: 'vigente', enviado_en: '2026-12-07T14:00:00Z',
   recibido_en: '2026-12-07T14:00:01Z', conto: 'Ana F.', empleado_id: 'emp-ana', origen: 'sesion',
   sesion: { id: 'u-ana', nombre: 'Ana Ficticia' }, aparato: null, aprobado_por: null, aprobado_en: null, lineas: 2, fuera_banda: 1, a_confirmar: 0,
+  reconteo: null,
 }
 const ok = <T,>(data: T) => ({ ok: true, data })
 
@@ -86,7 +87,7 @@ describe('InvRevisionConteos', () => {
     expect(screen.queryByRole('button', { name: 'Aprobar' })).toBeNull()
   })
 
-  it('«ESPERADO» NUNCA ES 0; consumo y marcas se ven; «Pedir reconteo» es próximamente', async () => {
+  it('«ESPERADO» NUNCA ES 0; consumo y marcas se ven; ya no queda el «Pedir reconteo (próximamente)» por fila', async () => {
     await abrirLugar('owner', 'u-owner')
     for (const id of ['p1', 'p2']) {
       const fila = screen.getByTestId(`fila-${id}`)
@@ -96,8 +97,57 @@ describe('InvRevisionConteos', () => {
     expect(within(screen.getByTestId('fila-p1')).getByTestId('consumo').textContent).toBe('4')
     expect(within(screen.getByTestId('fila-p2')).getByTestId('consumo').textContent).toBe('—')
     expect(screen.getByText('⚑ confirmó un valor fuera de banda')).toBeTruthy()
-    const rec = screen.getAllByRole('button', { name: /Pedir reconteo \(próximamente\)/ })
-    expect(rec.every(b => (b as HTMLButtonElement).disabled)).toBe(true)
+    expect(screen.queryByRole('button', { name: /próximamente/ })).toBeNull()
+  })
+
+  describe('254 · «Pedir reconteo»', () => {
+    const APROBADO = { ...ENVIO, aprobado_en: '2026-12-07T15:00:00Z', aprobado_por: { id: 'u-m', nombre: 'Mana F.' } } as never
+    it('el manager pide reconteo de un lugar APROBADO con motivo: sin motivo no deja; llama con el motivo limpio y recarga', async () => {
+      H.conteoPedirReconteo.mockResolvedValue(ok({ repetido: false, motivo: 'faltó la heladera', aprobado: true }))
+      const u = await abrirLugar('manager', 'u-otro', APROBADO)
+      await u.click(screen.getByRole('button', { name: 'Pedir reconteo' }))
+      const confirmar = screen.getByRole('button', { name: 'Confirmar reconteo' }) as HTMLButtonElement
+      expect(confirmar.disabled).toBe(true)
+      await u.type(screen.getByLabelText(/Motivo del reconteo/), 'ab')
+      expect(confirmar.disabled).toBe(true)
+      await u.clear(screen.getByLabelText(/Motivo del reconteo/))
+      await u.type(screen.getByLabelText(/Motivo del reconteo/), '  faltó la heladera  ')
+      expect(confirmar.disabled).toBe(false)
+      const llamadasAntes = H.conteoRevision.mock.calls.length
+      await u.click(confirmar)
+      expect(H.conteoPedirReconteo).toHaveBeenCalledWith('e1', 'faltó la heladera')
+      expect(await screen.findByText(/Reconteo pedido: Estante A/)).toBeTruthy()
+      await waitFor(() => expect(H.conteoRevision.mock.calls.length).toBeGreaterThan(llamadasAntes))
+    })
+
+    it('el contador y quien no es gerencia no ven «Pedir reconteo»', async () => {
+      await abrirLugar('contador', 'u-c', APROBADO)
+      expect(screen.queryByRole('button', { name: 'Pedir reconteo' })).toBeNull()
+    })
+
+    it('con reconteo pedido: la lista lo marca, el detalle dice quién y por qué, no se ofrece otra vez y «Aprobar» queda apagado', async () => {
+      const rc = { motivo: 'faltó la heladera', en: '2026-12-07T16:00:00Z', por: { id: 'u-m', nombre: 'Mana F.' } }
+      H.conteoRevision.mockResolvedValue(ok([{ ...ENVIO, reconteo: rc }]))
+      const u = userEvent.setup()
+      render(<InvRevisionConteos local="local-ficticio" rol="owner" usuario="u-owner" />)
+      expect(await screen.findByTestId('reconteo-L1')).toBeTruthy()
+      await u.click(screen.getByRole('button', { name: 'Estante A' }))
+      await screen.findByTestId('fila-p1')
+      expect(screen.getByTestId('reconteo-pedido').textContent).toMatch(/faltó la heladera[\s\S]*Lo pidió Mana F\./)
+      expect(screen.queryByRole('button', { name: 'Pedir reconteo' })).toBeNull()
+      expect((screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(screen.getByTestId('motivo-no-aprobar').textContent).toMatch(/reconteo/)
+    })
+
+    it('un error de la base al pedir reconteo se muestra en texto claro (el de la API) y el formulario queda abierto', async () => {
+      H.conteoPedirReconteo.mockResolvedValue({ ok: false, code: 'P0001', error: 'Esa fecha de conteo ya cerró (se puede contar hasta el día siguiente): el reconteo no podría entrar.' })
+      const u = await abrirLugar('owner', 'u-owner', APROBADO)
+      await u.click(screen.getByRole('button', { name: 'Pedir reconteo' }))
+      await u.type(screen.getByLabelText(/Motivo del reconteo/), 'faltó la heladera')
+      await u.click(screen.getByRole('button', { name: 'Confirmar reconteo' }))
+      expect(await screen.findByText(/ya cerró/)).toBeTruthy()
+      expect(screen.getByTestId('form-reconteo')).toBeTruthy()
+    })
   })
 
   describe('247 · «a confirmar»', () => {

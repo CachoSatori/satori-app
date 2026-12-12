@@ -601,6 +601,8 @@ export interface FamiliaPosRpc {
   /** Categoría POR DEFECTO de los productos de la familia. */
   categoria: string
   orden:     number
+  /** Mig 255: clase de mix POR DEFECTO de sus productos (null = sin clase). Solo en `pos_catalogo_productos`. */
+  claseMix?: string | null
 }
 
 export interface VentasProductosRpc {
@@ -623,6 +625,10 @@ export interface CatalogoAjusteRpc {
   rinde:           number
   vistoDesde:      string
   vistoHasta:      string
+  /** Mig 255: clase de mix que vale hoy (la del código o la de su familia; `sin_clase` si ninguna). */
+  claseMix?:       string
+  /** Mig 255: la que cargó una persona (null = la de su familia). */
+  claseMixPropia?: string | null
 }
 
 export interface CatalogoProductosRpc {
@@ -632,6 +638,8 @@ export interface CatalogoProductosRpc {
   categoriasEditables: string[]
   /** Las que fija la familia: esos productos se muestran con la categoría bloqueada. */
   categoriasFijas:     string[]
+  /** Mig 255: las clases de mix que se pueden elegir. Vacía = la base todavía no tiene la 255 (la pantalla no las ofrece). */
+  clasesMix:           string[]
 }
 
 const numero = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v ?? 0) || 0)
@@ -642,8 +650,9 @@ const tuplas = (v: unknown, clave: string, fn: string): unknown[][] => {
   return v as unknown[][]
 }
 const familiasDe = (v: unknown, fn: string): FamiliaPosRpc[] =>
-  tuplas(v, 'familias', fn).map(([familia, nombre, categoria, orden]) => ({
+  tuplas(v, 'familias', fn).map(([familia, nombre, categoria, orden, claseMix]) => ({
     familia: numero(familia), nombre: String(nombre ?? ''), categoria: String(categoria ?? 'otros'), orden: numero(orden),
+    ...(claseMix === undefined ? {} : { claseMix: textoONull(claseMix) }),
   }))
 
 /** Lo que devuelve `pos_ventas_productos`, por posición. Puro: lo usan el lector y las pruebas. */
@@ -682,13 +691,16 @@ export function parsearCatalogoProductos(json: unknown): CatalogoProductosRpc {
     return v.map(String)
   }
   return {
-    productos: tuplas(o.productos, 'productos', fn).map(([codigo, nombre, familia, categoria, propia, rinde, desde, hasta]) => ({
+    productos: tuplas(o.productos, 'productos', fn).map(([codigo, nombre, familia, categoria, propia, rinde, desde, hasta, clase, claseProp]) => ({
       codigo: String(codigo), nombre: String(nombre ?? codigo), familia: numeroONull(familia), categoria: String(categoria ?? 'otros'),
       categoriaPropia: textoONull(propia), rinde: numero(rinde) || 1, vistoDesde: String(desde), vistoHasta: String(hasta),
+      // 255: al final de la tupla; sin la 255 no vienen.
+      ...(clase === undefined ? {} : { claseMix: String(clase ?? 'sin_clase'), claseMixPropia: textoONull(claseProp) }),
     })),
     familias: familiasDe(o.familias, fn),
     categoriasEditables: lista(o.categorias_editables, 'categorias_editables'),
     categoriasFijas: lista(o.categorias_fijas, 'categorias_fijas'),
+    clasesMix: o.clases_mix === undefined ? [] : lista(o.clases_mix, 'clases_mix'),
   }
 }
 
@@ -714,9 +726,14 @@ export async function getCatalogoProductos(local: string): Promise<CatalogoProdu
  * `categoria` null = la de su familia. Todo por defecto borra el ajuste. Owner y manager de su local; el resto 42501.
  * La categoría nunca cambia qué es venta neta.
  */
-export async function guardarAjusteProducto(local: string, codigo: string, rinde: number, categoria: string | null): Promise<void> {
+export async function guardarAjusteProducto(
+  local: string, codigo: string, rinde: number, categoria: string | null, claseMix?: string | null,
+): Promise<void> {
   if (!Number.isInteger(rinde) || rinde < 1 || rinde > 20) throw new Error('«Rinde» tiene que ser un entero de 1 a 20')
-  const { error } = await sb.rpc('pos_producto_ajuste_guardar', { p_local: local, p_codigo: codigo, p_rinde: rinde, p_categoria: categoria })
+  // Mig 255: con `claseMix` (aunque sea null = la de su familia) va la puerta de 5 argumentos; sin él, la de 4, que
+  // conserva la clase guardada.
+  const args = { p_local: local, p_codigo: codigo, p_rinde: rinde, p_categoria: categoria }
+  const { error } = await sb.rpc('pos_producto_ajuste_guardar', claseMix === undefined ? args : { ...args, p_clase_mix: claseMix })
   if (error) throw new Error(error.message)
 }
 

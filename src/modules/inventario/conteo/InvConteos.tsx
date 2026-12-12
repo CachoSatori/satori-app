@@ -27,7 +27,7 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
   const [error, setError] = useState<string | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   const subs = subsDeRol(rol)
-  const [sub, setSub] = useState<Sub | 'anterior'>('contar')
+  const [sub, setSub] = useState<Sub | 'anterior'>(() => subs[0] ?? 'lugares')   // 254: el contador no tiene «Contar»
 
   useEffect(() => {
     let vivo = true
@@ -78,7 +78,7 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
       </div>
       {sub === 'anterior' && stockAnterior ? stockAnterior() : !local || !fuente ? <p className="cnt-nota" style={{ padding: '1rem' }}>Elegí el local para seguir.</p> : (
         <div key={local}>
-          {sub === 'contar' && <ConteoFlujo fuente={fuente} />}
+          {sub === 'contar' && subs.includes('contar') && <ConteoFlujo fuente={fuente} />}
           {sub === 'lugares' && <InvLugares local={local} rol={rol} />}
           {sub === 'aparatos' && subs.includes('aparatos') && <InvAparatos local={local} />}
           {sub === 'areas' && subs.includes('areas') && <InvAreasConteo local={local} />}

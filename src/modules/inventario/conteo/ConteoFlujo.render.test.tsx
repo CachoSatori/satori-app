@@ -176,6 +176,32 @@ describe('ConteoFlujo', () => {
     expect(screen.getByTestId('valor-p2').textContent).toContain('2500')
   })
 
+  describe('254 · lo aprobado no se vuelve a contar sin «Pedir reconteo»', () => {
+    const con = (envio: unknown) => fuente({ catalogo: async () => ({ ok: true, data: parsearCatalogo({ ...CRUDO,
+      lugares: [{ ...CRUDO.lugares[0], envio }] })! }) })
+    it('un lugar APROBADO sin pedido queda cerrado: no se abre y lo dice', async () => {
+      const u = userEvent.setup()
+      render(<ConteoFlujo fuente={con({ tipo: 'completo', aprobado: true, reconteo: false, reconteo_motivo: null })} />)
+      await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
+      const b = screen.getByRole('button', { name: /Estante del fondo/ }) as HTMLButtonElement
+      expect(b.disabled).toBe(true)
+      expect(screen.getByTestId('estado-L1').textContent).toBe('Aprobado: no se vuelve a contar')
+      await u.click(b)
+      expect(screen.queryByRole('button', { name: 'Listo ›' })).toBeNull()
+    })
+    it('con reconteo pedido se abre, dice «Volver a contar» y muestra el motivo del encargado', async () => {
+      const u = userEvent.setup()
+      render(<ConteoFlujo fuente={con({ tipo: 'completo', aprobado: true, reconteo: true, reconteo_motivo: 'faltó la heladera de abajo' })} />)
+      await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
+      const b = screen.getByRole('button', { name: /Estante del fondo/ }) as HTMLButtonElement
+      expect(b.disabled).toBe(false)
+      expect(screen.getByTestId('estado-L1').textContent).toBe('↺ Volver a contar')
+      expect(screen.getByTestId('motivo-reconteo-L1').textContent).toMatch(/faltó la heladera de abajo/)
+      await u.click(b)
+      expect(await screen.findByRole('button', { name: 'Listo ›' })).toBeTruthy()
+    })
+  })
+
   it('borrador: lo tecleado vuelve al reabrir el lugar', async () => {
     const u = userEvent.setup()
     const f = fuente()

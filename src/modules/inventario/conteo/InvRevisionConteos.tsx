@@ -2,19 +2,21 @@
 // 247: con números «a confirmar», «Aprobar» queda apagado con el motivo y cada línea trae «Confirmar»
 // (inv_conteo_confirmar_fuera: owner o manager que no contó). Los errores de la base llegan traducidos, nunca crudos.
 // Gerencia: owner y manager de su local aprueban; el contador lee. El manager de otro local recibe 42501 de la base y
-// la pantalla lo muestra. «Pedir reconteo» queda «próximamente»: la 244 no tiene función para eso (pendiente de
-// esquema). «Esperado» es «—» hasta que haya recetas: nunca un cero inventado.
+// la pantalla lo muestra. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
+// mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. «Esperado» es «—» hasta que haya
+// recetas: nunca un cero inventado.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { dateCR, horaCR, todayCR } from '../../../shared/utils'
 import {
-  conteoAprobar, conteoConfirmarFuera, conteoRevision, envioAprobadoPrevio, fechasConEnvios, lineasDeEnvio, lugaresLeer, misEmpleados,
-  movimientosFlujo, productosPorId, stockLeer, type LugarConfig,
+  conteoAprobar, conteoConfirmarFuera, conteoPedirReconteo, conteoRevision, envioAprobadoPrevio, fechasConEnvios, lineasDeEnvio,
+  lugaresLeer, misEmpleados, movimientosFlujo, productosPorId, stockLeer, type LugarConfig,
 } from '../../../shared/api/invConteo'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
-  ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, puedeAprobar, puedeConfirmar,
-  resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle, type LugarRevision, type Stock,
+  MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, motivoValido,
+  puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle,
+  type LugarRevision, type Stock,
 } from './revisionLogica'
 
 type Vista = 'conteos' | 'stock'
@@ -103,6 +105,15 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     await cargar()
   }
 
+  const pedirReconteo = async (e: EnvioRevision, motivo: string): Promise<boolean> => {
+    setAviso(null)
+    const r = await conteoPedirReconteo(e.id, motivo)
+    if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return false }
+    setAviso({ tipo: 'hecho', texto: `Reconteo pedido: ${e.lugar}. Quien cuenta ya puede mandarlo de nuevo; el nuevo reemplaza a este.` })
+    await cargar()
+    return true
+  }
+
   if (error) return <Aviso tipo="error" titulo={error}>Si es tu local, avisá al owner.</Aviso>
   const lugar = lugares?.find(l => l.lugar_id === abierto) ?? null
   if (lugar) {
@@ -110,7 +121,8 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
       <>
         {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
         <DetalleLugar local={local} area={area} fecha={fecha} lugar={lugar} rol={rol} usuario={usuario} mios={mios}
-          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onVolver={() => { setAbierto(null); setAviso(null) }} />
+          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onPedirReconteo={pedirReconteo}
+          onVolver={() => { setAbierto(null); setAviso(null) }} />
       </>
     )
   }
@@ -137,7 +149,8 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
                   <span className="cnt-lugar-nombre">{l.nombre}{l.deBaja ? ' (dado de baja)' : ''}</span>
                   <span className={`cnt-estado rev-${l.estado}`} data-testid={`estado-${l.lugar_id}`}>{TEXTO_ESTADO_REVISION[l.estado]}</span>
                   <span className="cnt-lugar-detalle">{l.envio ? quienYDesde(l.envio) : 'Nadie lo contó en esta fecha.'}
-                    {l.envio && l.envio.a_confirmar > 0 && <strong data-testid={`a-confirmar-${l.lugar_id}`}> · {l.envio.a_confirmar} a confirmar</strong>}</span>
+                    {l.envio && l.envio.a_confirmar > 0 && <strong data-testid={`a-confirmar-${l.lugar_id}`}> · {l.envio.a_confirmar} a confirmar</strong>}
+                    {l.envio?.reconteo && <strong data-testid={`reconteo-${l.lugar_id}`}> · ↺ reconteo pedido</strong>}</span>
                 </button>
               </li>
             ))}
@@ -162,7 +175,8 @@ const fechaCorta = (iso: string) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5,
 function DetalleLugar(p: {
   local: string; area: Area; fecha: string; lugar: LugarRevision; rol: string; usuario: string; mios: string[]
   aprobando: boolean; onAprobar: (e: EnvioRevision) => void
-  onConfirmar: (e: EnvioRevision, producto: string, nombre: string) => Promise<void>; onVolver: () => void
+  onConfirmar: (e: EnvioRevision, producto: string, nombre: string) => Promise<void>
+  onPedirReconteo: (e: EnvioRevision, motivo: string) => Promise<boolean>; onVolver: () => void
 }) {
   const { local, area, fecha, lugar } = p
   const e = lugar.envio
@@ -227,11 +241,20 @@ function DetalleLugar(p: {
       )}
       {e && !aprobable.ok && !e.aprobado_en && <p className="cnt-nota" role="note" data-testid="motivo-no-aprobar">{aprobable.motivo}</p>}
       {e && !lector && e.a_confirmar > 0 && !confirmable.ok && <p className="cnt-nota" role="note" data-testid="motivo-no-confirmar">{confirmable.motivo}</p>}
+      {e?.reconteo && (
+        <div data-testid="reconteo-pedido">
+          <Aviso tipo="atencion" titulo={`↺ Reconteo pedido: ${e.reconteo.motivo}`}>
+            {`Lo pidió ${e.reconteo.por?.nombre ?? '?'}${e.reconteo.en ? ` el ${fechaCorta(dateCR(e.reconteo.en))} a las ${horaCR(e.reconteo.en)}` : ''}. `}
+            {e.aprobado_en ? 'Hasta que llegue el conteo nuevo, sigue valiendo este (aprobado).' : 'El conteo nuevo reemplaza a este y se aprueba ese.'}
+          </Aviso>
+        </div>
+      )}
+      {e && !lector && <PedirReconteo rol={p.rol} envio={e} onPedir={p.onPedirReconteo} />}
       {error ? <Aviso tipo="error" titulo={error} /> : filas === null ? <p className="cnt-nota">Cargando…</p> : (
         <div style={{ overflowX: 'auto' }}>
           <table className="rev-tabla">
             <thead><tr>
-              <th>Producto</th><th>Contado</th><th>Vez pasada</th><th>Compras</th><th>Consumo</th><th>Esperado</th><th>Marcas</th><th />
+              <th>Producto</th><th>Contado</th><th>Vez pasada</th><th>Compras</th><th>Consumo</th><th>Esperado</th><th>Marcas</th>
             </tr></thead>
             <tbody>
               {filas.map(f => (
@@ -254,7 +277,6 @@ function DetalleLugar(p: {
                     {f.gramosConfirmado && <span className="rev-marca">¿son gramos? confirmó que sí</span>}
                     {f.pareceKilos && <span className="rev-marca">¿son gramos?</span>}
                   </td>
-                  <td><button type="button" className="cnt-link" disabled aria-disabled="true" title="Falta la función en la base">Pedir reconteo (próximamente)</button></td>
                 </tr>
               ))}
             </tbody>
@@ -262,6 +284,43 @@ function DetalleLugar(p: {
         </div>
       )}
     </div>
+  )
+}
+
+// ── 254 · «Pedir reconteo» de un lugar, con motivo ───────────────────────────────────────────────────────────────
+function PedirReconteo({ rol, envio, onPedir }: { rol: string; envio: EnvioRevision; onPedir: (e: EnvioRevision, motivo: string) => Promise<boolean> }) {
+  const [abierto, setAbierto] = useState(false)
+  const [motivo, setMotivo] = useState('')
+  const [pidiendo, setPidiendo] = useState(false)
+  const puede = puedePedirReconteo(rol, envio)
+  if (!puede.ok) return null
+  const valido = motivoValido(motivo)
+  if (!abierto) {
+    return (
+      <div className="cnt-pie">
+        <button type="button" className="cnt-accion" onClick={() => setAbierto(true)}>Pedir reconteo</button>
+        <span className="cnt-nota">{envio.aprobado_en ? 'Este lugar ya está aprobado: sin pedido, no se vuelve a contar.' : 'Si el conteo no te cierra, pedí que lo vuelvan a contar.'}</span>
+      </div>
+    )
+  }
+  return (
+    <form className="cnt-bloque cnt-config" data-testid="form-reconteo" onSubmit={async ev => {
+      ev.preventDefault()
+      if (!valido || pidiendo) return
+      setPidiendo(true)
+      const hecho = await onPedir(envio, valido)
+      setPidiendo(false)
+      if (hecho) { setAbierto(false); setMotivo('') }
+    }}>
+      <label className="cnt-etq" htmlFor="cnt-reconteo-motivo">Motivo del reconteo (lo ve quien cuenta)</label>
+      <input id="cnt-reconteo-motivo" className="tip-input" maxLength={MOTIVO_MAX} value={motivo} placeholder="Ej.: faltó la heladera de abajo"
+        onChange={ev => setMotivo(ev.target.value)} />
+      <div className="cnt-pie">
+        <button type="submit" className="cnt-accion primaria" disabled={!valido || pidiendo}>{pidiendo ? 'Pidiendo…' : 'Confirmar reconteo'}</button>
+        <button type="button" className="cnt-accion texto" onClick={() => { setAbierto(false); setMotivo('') }}>Cancelar</button>
+      </div>
+      {!valido && <p className="cnt-nota" role="note">Escribí el motivo (al menos 3 letras).</p>}
+    </form>
   )
 }
 

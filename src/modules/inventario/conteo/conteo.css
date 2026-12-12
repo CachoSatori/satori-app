@@ -33,6 +33,10 @@
 .cnt-estado.enviado, .cnt-estado.aprobado { color: var(--c-musgo); border-color: var(--c-musgo); }
 .cnt-estado.a_medias, .cnt-estado.parcial, .cnt-estado.en_cola { color: var(--c-oro-texto); border-color: var(--c-oro); }
 .cnt-estado.rechazado { color: var(--c-laca); border-color: var(--c-laca); }
+/* 254: reconteo pedido (se puede volver a contar) y su motivo a todo el ancho, debajo del nombre (390 px). */
+.cnt-estado.reconteo { color: var(--c-oro-texto); border-color: var(--c-oro); font-weight: 600; }
+.cnt-lugar .cnt-motivo-reconteo { grid-column: 1 / -1; color: var(--c-tinta); overflow-wrap: anywhere; }
+.cnt-codigo-para { font-size: 0.8rem; color: var(--c-gris); overflow-wrap: anywhere; }
 .cnt-producto { width: 100%; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.1rem 0.5rem; padding: 0.65rem 0.75rem;
   min-height: 52px; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo); color: var(--c-tinta); text-align: left; cursor: pointer; }
 .cnt-producto.activo { border-color: var(--c-oro); box-shadow: 0 0 0 1px var(--c-oro) inset; }

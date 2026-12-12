@@ -12,7 +12,8 @@ import {
 } from '../../modules/inventario/conteo/conteoLogica'
 import { clasificarError, type AConfirmar, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
-  SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, type MovimientoFlujo,
+  SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, textoErrorReconteo,
+  type MovimientoFlujo,
 } from '../../modules/inventario/conteo/revisionLogica'
 
 const sb = supabase as unknown as SupabaseClient
@@ -242,7 +243,7 @@ export async function misLocales(): Promise<Resultado<LocalVisible[]>> {
   }
 }
 
-// ── Inventario C3: revisión del encargado, aprobación y stock (funciones de la 244; sin migración) ──────────────────
+// ── Inventario C3: revisión del encargado, aprobación, reconteo (254) y stock ─────────────────────────────────────
 // Lecturas directas por RLS de gerencia de la 244/208 (owner y contador: todos; manager: su local). Ninguna pide costo
 // ni proveedor: de inv_movimientos solo producto, cantidad, tipo, estado y fechas (contrato244 lo cuida).
 export const conteoRevision = (local: string, area: Area, fecha: string) =>
@@ -279,6 +280,25 @@ export async function conteoConfirmarFuera(envio: string, productos: string[]): 
     }
     const r = o(data)
     return { ok: true, data: { confirmadas: Number(r.confirmadas) || 0, pendientes: a(r.a_confirmar).length } }
+  } catch {
+    return { ok: false, error: SIN_SENAL, red: true }
+  }
+}
+
+export interface PedidoReconteo { repetido: boolean; motivo: string; aprobado: boolean }
+/**
+ * 254 · «Pedir reconteo» de un lugar (owner o manager del local, con motivo). El envío queda marcado y el aparato o la
+ * sesión pueden mandar uno nuevo para ese lugar y fecha. El error vuelve traducido para la pantalla, nunca crudo.
+ */
+export async function conteoPedirReconteo(envio: string, motivo: string): Promise<Resultado<PedidoReconteo>> {
+  try {
+    const { data, error } = await sb.rpc('inv_conteo_pedir_reconteo', { p_envio: envio, p_motivo: motivo })
+    if (error) {
+      const red = clasificarError(error).tipo === 'red'
+      return { ok: false, error: red ? SIN_SENAL : textoErrorReconteo(error.code, error.message ?? ''), code: error.code, red }
+    }
+    const r = o(data)
+    return { ok: true, data: { repetido: r.repetido === true, motivo: s(r.motivo), aprobado: r.aprobado === true } }
   } catch {
     return { ok: false, error: SIN_SENAL, red: true }
   }

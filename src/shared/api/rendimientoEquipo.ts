@@ -59,6 +59,25 @@ export interface EquipoAgregado {
   } | null
   por_dow?:    { dow: number; prom_pax: number | null }[]
   icp_equipo?: number | null
+  /** Mig 255 (A-001): N5–N7. Falta antes de la 255 y en la respuesta «sin_ventas». */
+  tapas?:      TapasEquipo | null
+}
+
+/** N5 tapas cada 10 productos · N6 % de la neta de comida que es tapa · N7 % de mesas con tapa. */
+export interface IndicadoresTapas { n5: number | null; n6: number | null; n7: number | null }
+
+/**
+ * Lo de tapas de la 255: lo mío (con mis mesas, para la muestra chica), el local SIEMPRE, y promedio y mediana del equipo
+ * SOLO con 4 o más personas (con menos, `equipo` null y `motivo = 'grupo_chico'`, sin cuántas son).
+ */
+export interface TapasEquipo {
+  k_min:  number
+  yo:     (IndicadoresTapas & { mesas: number }) | null
+  /** Lo mío en el período anterior del mismo largo (misma lectura). null: sin mesas, o período de 200 días o más. */
+  antes?: (IndicadoresTapas & { mesas: number }) | null
+  local:  IndicadoresTapas | null
+  equipo: { de: number; promedio: IndicadoresTapas; mediana: IndicadoresTapas } | null
+  motivo: 'grupo_chico' | null
 }
 
 /** Lo que devuelve `pos_mi_competencia`. */

@@ -1,7 +1,7 @@
 // Proveedores PR 3: lógica pura del alta compartida (precarga de la cédula de la foto, motivo de «No emite FE»,
 // agrupado de la búsqueda). Datos ficticios.
 import { describe, expect, it } from 'vitest'
-import { agruparBusqueda, cedulaCompleta, cedulaDeFoto, motivoSinFe, pareceCedula, type ResultadoBusqueda } from './altaProveedor'
+import { agruparBusqueda, cedulaCompleta, cedulaParaHacienda, cedulaDeFoto, motivoSinFe, pareceCedula, type ResultadoBusqueda } from './altaProveedor'
 
 const CLAVE = (emisor12: string) => `506131126${emisor12}${'0'.repeat(18)}42` + `1${'2'.repeat(8)}`
 
@@ -44,5 +44,16 @@ describe('agruparBusqueda', () => {
     expect(g.desactivados.map(x => x.supplier_id)).toEqual(['b'])
     expect(g.emisores).toHaveLength(1)
     expect(g.hacienda).toHaveLength(0)
+    expect(agruparBusqueda([f({ tipo: 'hacienda', cedula: '3101000002' })], true).hacienda).toHaveLength(1)
+  })
+})
+
+describe('cedulaParaHacienda (Proveedores PR 2)', () => {
+  it('solo dígitos, de 9 a 12', () => {
+    expect(cedulaParaHacienda('3-101-000009')).toBe(true)
+    expect(cedulaParaHacienda('100000001')).toBe(true)
+    expect(cedulaParaHacienda('10000000')).toBe(false)
+    expect(cedulaParaHacienda('3101000000001')).toBe(false)
+    expect(cedulaParaHacienda('A10000000')).toBe(false)
   })
 })

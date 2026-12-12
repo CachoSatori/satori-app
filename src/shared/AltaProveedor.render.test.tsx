@@ -11,8 +11,9 @@ const m = vi.hoisted(() => ({
   buscar: vi.fn(async (): Promise<unknown[]> => []),
   alta: vi.fn(async (p: { nombre: string }): Promise<unknown> => ({ accion: 'creado', supplier_id: 'nuevo-1', nombre: p.nombre })),
   get: vi.fn(async (id: string) => ({ id, name: 'Proveedor ficticio', is_active: true })),
+  consultar: vi.fn(async (): Promise<unknown> => ({ estado: 'sin_dato' })),
 }))
-vi.mock('./api/proveedores', () => ({ buscarProveedor: m.buscar, altaProveedor: m.alta, getProveedor: m.get }))
+vi.mock('./api/proveedores', () => ({ buscarProveedor: m.buscar, altaProveedor: m.alta, getProveedor: m.get, consultarCedula: m.consultar }))
 
 import AltaProveedor from './AltaProveedor'
 
@@ -29,7 +30,10 @@ function pintar(props: Partial<Parameters<typeof AltaProveedor>[0]> = {}) {
 }
 const escribir = (t: string) => fireEvent.change(screen.getByLabelText('Cédula o nombre'), { target: { value: t } })
 
-beforeEach(() => { m.buscar.mockReset(); m.buscar.mockResolvedValue([]); m.alta.mockClear(); m.get.mockClear() })
+beforeEach(() => {
+  m.buscar.mockReset(); m.buscar.mockResolvedValue([]); m.alta.mockClear(); m.get.mockClear()
+  m.consultar.mockReset(); m.consultar.mockResolvedValue({ estado: 'sin_dato' })
+})
 afterEach(cleanup)
 
 describe('AltaProveedor — paso 1 «¿Quién es?»', () => {
@@ -94,6 +98,82 @@ describe('AltaProveedor — paso 1 «¿Quién es?»', () => {
     await waitFor(() => expect(m.buscar).toHaveBeenCalled())
     expect(screen.queryByText('En Hacienda')).toBeNull()
     expect(screen.queryByText('Contribuyente Ficticio')).toBeNull()
+  })
+
+  it('apagado (HACIENDA_ACTIVO = false): con una cédula libre no llama a la Edge', async () => {
+    pintar({ textoInicial: '3101000004' })
+    expect(await screen.findByRole('button', { name: 'Seguir con esta cédula' })).toBeTruthy()
+    await new Promise(r => setTimeout(r, 30))   // que corran los efectos de después de la búsqueda
+    expect(m.consultar).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Hacienda/)).toBeNull()
+  })
+})
+
+describe('AltaProveedor — «En Hacienda» prendido (Proveedores PR 2)', () => {
+  const CED_H = '3101000005'
+  it('cédula libre → consulta la Edge → «En Hacienda · Elegir» → Confirmá con la razón social de Hacienda', async () => {
+    m.consultar.mockResolvedValue({ estado: 'ok', fuente: 'hacienda', cedula: CED_H, nombre: 'CONTRIBUYENTE FICTICIO S.A.', tipo: '02' })
+    pintar({ textoInicial: CED_H, haciendaActivo: true })
+    expect(await screen.findByText('En Hacienda')).toBeTruthy()
+    expect(m.consultar).toHaveBeenCalledTimes(1)
+    expect(m.consultar).toHaveBeenCalledWith(CED_H)
+    expect(screen.queryByRole('button', { name: 'Seguir con esta cédula' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Elegir' }))
+    expect(screen.getByText('CONTRIBUYENTE FICTICIO S.A.')).toBeTruthy()
+    expect(screen.queryByLabelText('Razón social')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Nombre del proveedor'), { target: { value: 'Contribuyente' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Crear proveedor' }))
+    // La razón social la pone la base desde la caché (proveedor_alta, 245): el front no la manda.
+    await waitFor(() => expect(m.alta).toHaveBeenCalledWith(expect.objectContaining({ cedula: CED_H, emiteFe: 'si', razonSocial: null })))
+  })
+
+  it('owner: régimen y «No inscrito» a la vista', async () => {
+    m.consultar.mockResolvedValue({ estado: 'ok', fuente: 'cache', cedula: CED_H, nombre: 'CONTRIBUYENTE FICTICIO S.A.', tipo: '02',
+      regimen: 'Régimen General', inscripcion: 'no_inscrito' })
+    pintar({ rol: 'owner', textoInicial: CED_H, haciendaActivo: true })
+    expect(await screen.findByText('No inscrito en Hacienda')).toBeTruthy()
+    expect(screen.getByText('Régimen General')).toBeTruthy()
+  })
+
+  it('Hacienda sin dato: avisa y deja seguir con la cédula a mano', async () => {
+    pintar({ textoInicial: CED_H, haciendaActivo: true })
+    expect(await screen.findByText(/Hacienda no respondió/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Seguir con esta cédula' })).toBeTruthy()
+    expect(screen.queryByText('En Hacienda')).toBeNull()
+  })
+
+  it('no existe: avisa y deja seguir; cédula propia: no deja seguir', async () => {
+    m.consultar.mockResolvedValue({ estado: 'no_existe', cedula: CED_H })
+    pintar({ textoInicial: CED_H, haciendaActivo: true })
+    expect(await screen.findByText(/Hacienda no tiene esa cédula/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Seguir con esta cédula' })).toBeTruthy()
+    cleanup()
+    m.consultar.mockResolvedValue({ estado: 'propia', cedula: CED_H })
+    pintar({ textoInicial: CED_H, haciendaActivo: true })
+    expect(await screen.findByText(/cédula de nuestra sociedad/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Seguir con esta cédula' })).toBeNull()
+  })
+
+  it('no consulta con cédula de 13 a 20 o con letras, ni si ya es proveedor o emisor', async () => {
+    pintar({ textoInicial: '3101000000001', haciendaActivo: true })
+    expect(await screen.findByRole('button', { name: 'Seguir con esta cédula' })).toBeTruthy()
+    cleanup()
+    m.buscar.mockResolvedValue([prov()])
+    pintar({ textoInicial: CED, haciendaActivo: true })
+    expect(await screen.findByText('Ya es proveedor')).toBeTruthy()
+    cleanup()
+    m.buscar.mockResolvedValue([emisor()])
+    pintar({ textoInicial: CED, haciendaActivo: true })
+    expect(await screen.findByText('De las facturas que ya recibimos')).toBeTruthy()
+    expect(m.consultar).not.toHaveBeenCalled()
+  })
+
+  it('con la fila de la caché que ya trae la búsqueda, la muestra sin llamar a la Edge', async () => {
+    m.buscar.mockResolvedValue([{ tipo: 'hacienda', nombre: 'Contribuyente Ficticio', razon_social: 'Contribuyente Ficticio', cedula: '3101000003' }])
+    pintar({ textoInicial: '3101000003', haciendaActivo: true })
+    expect(await screen.findByText('En Hacienda')).toBeTruthy()
+    expect(screen.getByText('Contribuyente Ficticio')).toBeTruthy()
+    expect(m.consultar).not.toHaveBeenCalled()
   })
 })
 

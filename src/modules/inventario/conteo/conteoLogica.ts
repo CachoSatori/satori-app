@@ -26,7 +26,8 @@ export interface ProductoConteo {
   unidad: string
   orden: number
 }
-export interface EnvioServidor { tipo: string; aprobado: boolean }
+/** Lo que la base dice del envío vigente del lugar. 254: `reconteo` = el encargado pidió volver a contarlo (con motivo). */
+export interface EnvioServidor { tipo: string; aprobado: boolean; reconteo: boolean; reconteo_motivo: string | null }
 export interface LugarConteo {
   id: string
   nombre: string
@@ -106,7 +107,8 @@ export function parsearCatalogo(x: unknown): CatalogoConteo | null {
       const env = lo.envio ? obj(lo.envio) : null
       return {
         id: txt(lo.id), nombre: txt(lo.nombre), orden: num(lo.orden) ?? 0,
-        envio: env && txt(env.tipo) ? { tipo: txt(env.tipo), aprobado: env.aprobado === true } : null,
+        envio: env && txt(env.tipo) ? { tipo: txt(env.tipo), aprobado: env.aprobado === true, reconteo: env.reconteo === true,
+          reconteo_motivo: txt(env.reconteo_motivo) || null } : null,
         productos: arr(lo.productos).map(parsearProducto).filter((p): p is ProductoConteo => p !== null),
       }
     }).filter(l => l.id),
@@ -224,7 +226,7 @@ export function ajustarALista(envio: EnvioConteo, lugar: LugarConteo | undefined
 }
 
 // ── Estado de un lugar en la lista ──────────────────────────────────────────────────────────────────────────────────
-export type EstadoLugar = 'sin_contar' | 'a_medias' | 'en_cola' | 'a_confirmar' | 'parcial' | 'enviado' | 'aprobado' | 'rechazado'
+export type EstadoLugar = 'sin_contar' | 'a_medias' | 'en_cola' | 'a_confirmar' | 'parcial' | 'enviado' | 'aprobado' | 'reconteo' | 'rechazado'
 export const TEXTO_ESTADO: Readonly<Record<EstadoLugar, string>> = {
   sin_contar: 'Sin contar',
   a_medias: 'A medias en este aparato',
@@ -232,7 +234,8 @@ export const TEXTO_ESTADO: Readonly<Record<EstadoLugar, string>> = {
   a_confirmar: 'Hay números para confirmar',
   parcial: 'Enviado a medias',
   enviado: 'Enviado',
-  aprobado: 'Aprobado',
+  aprobado: 'Aprobado: no se vuelve a contar',
+  reconteo: '↺ Volver a contar',
   rechazado: 'No se pudo enviar: mirá el aviso',
 }
 export function estadoLugar(l: LugarConteo, o: { enCola: boolean; rechazado: boolean; borrador: boolean; aConfirmar?: boolean }): EstadoLugar {
@@ -240,6 +243,7 @@ export function estadoLugar(l: LugarConteo, o: { enCola: boolean; rechazado: boo
   if (o.aConfirmar) return 'a_confirmar'
   if (o.enCola) return 'en_cola'
   if (o.borrador) return 'a_medias'
+  if (l.envio?.reconteo) return 'reconteo'
   if (l.envio?.aprobado) return 'aprobado'
   if (l.envio?.tipo === 'completo') return 'enviado'
   if (l.envio?.tipo === 'parcial') return 'parcial'
@@ -285,12 +289,14 @@ export const RUTA_APARATO = '/aparato/conteo'
 
 /** Subpestañas de «Stock y conteos» por rol: Aparatos y Áreas solo owner y manager (la base igual valida). */
 export type SubConteo = 'contar' | 'lugares' | 'aparatos' | 'areas' | 'revision'
-export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readonly string[] | null }[] = [
-  { id: 'contar', label: 'Contar', roles: null },
+export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readonly string[] | null; sin?: readonly string[] }[] = [
+  // 254: el contador lee (Lugares y Ver conteos) pero no cuenta; la base lo rechaza igual.
+  { id: 'contar', label: 'Contar', roles: null, sin: ['contador', 'proveedor'] },
   { id: 'lugares', label: 'Lugares', roles: null },
   { id: 'aparatos', label: 'Aparatos', roles: ['owner', 'manager'] },
   { id: 'areas', label: 'Áreas', roles: ['owner', 'manager'] },
   // C3: revisión del encargado y aprobación. Owner y manager aprueban; el contador lee.
   { id: 'revision', label: 'Ver conteos', roles: ['owner', 'manager', 'contador'] },
 ]
-export const subsDeRol = (rol: string): SubConteo[] => SUBS_CONTEO.filter(x => !x.roles || x.roles.includes(rol)).map(x => x.id)
+export const subsDeRol = (rol: string): SubConteo[] =>
+  SUBS_CONTEO.filter(x => (!x.roles || x.roles.includes(rol)) && !x.sin?.includes(rol)).map(x => x.id)

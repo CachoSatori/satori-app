@@ -1,4 +1,4 @@
-// Inventario C3 · revisión del encargado y aprobación del conteo (funciones de la 244 y la 247; sin migración propia).
+// Inventario C3 · revisión del encargado y aprobación del conteo (funciones de la 244, 247 y 254).
 //
 // Lógica pura, sin red ni DOM. Reglas que esta capa hace cumplir en la pantalla (la base las vuelve a decidir):
 //   · Estado de cada lugar en una fecha: ✓ contado y aprobado · contado sin aprobar · ◐ parcial · sin contar. Vale el
@@ -7,6 +7,8 @@
 //     Solo owner y manager aprueban; el contador lee.
 //   · 247: un envío con números «a confirmar» (fuera de banda sin confirmar) no se aprueba: primero el encargado los
 //     confirma uno por uno (`inv_conteo_confirmar_fuera`, owner o manager que no contó) o se vuelve a contar.
+//   · 254: lo aprobado no se pisa. «Pedir reconteo» (owner o manager del local, con motivo) deja mandar uno nuevo para
+//     ese lugar y fecha; un envío sin aprobar con reconteo pedido no se aprueba (se aprueba el nuevo).
 //   · Consumo de un lugar = la vez pasada (último conteo APROBADO del lugar, de una fecha anterior) + compras y NC
 //     entre las dos fechas − lo contado. Conteo a la APERTURA (D-G22-2): un flujo del día de la vez pasada va después
 //     de ella, y uno del día del conteo nuevo, después del nuevo → ventana [vez pasada, conteo).
@@ -48,7 +50,10 @@ export interface EnvioRevision {
   fuera_banda: number
   /** 247: líneas fuera de banda sin confirmar. Con alguna, el envío no se aprueba. */
   a_confirmar: number
+  /** 254: reconteo pedido por el encargado (con motivo). */
+  reconteo: ReconteoRef | null
 }
+export interface ReconteoRef { motivo: string; en: string | null; por: PersonaRef | null }
 
 const persona = (x: unknown): PersonaRef | null => {
   const o = obj(x)
@@ -68,6 +73,8 @@ export function parsearRevision(d: unknown): EnvioRevision[] {
         habilitado_por_nombre: txtN(ap.habilitado_por_nombre), habilitado_en: txtN(ap.habilitado_en) } : null,
       aprobado_por: persona(o.aprobado_por), aprobado_en: txtN(o.aprobado_en),
       lineas: num(o.lineas) ?? 0, fuera_banda: num(o.fuera_banda) ?? 0, a_confirmar: num(o.a_confirmar) ?? 0,
+      reconteo: o.reconteo && txt(obj(o.reconteo).motivo)
+        ? { motivo: txt(obj(o.reconteo).motivo), en: txtN(obj(o.reconteo).en), por: persona(obj(o.reconteo).por) } : null,
     }
   }).filter(e => e.id && e.lugar_id)
 }
@@ -145,8 +152,38 @@ export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonl
   if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se aprueba el último.' }
   if (e.tipo !== 'completo') return { ok: false, motivo: MOTIVO_PARCIAL }
   if ((usuario && e.sesion?.id === usuario) || misEmpleados.includes(e.empleado_id)) return { ok: false, motivo: MOTIVO_I16 }
+  if (e.reconteo) return { ok: false, motivo: MOTIVO_RECONTEO_PEDIDO }
   if (e.a_confirmar > 0) return { ok: false, motivo: motivoAConfirmar(e.a_confirmar) }
   return { ok: true }
+}
+
+// ── 254 · «Pedir reconteo» (owner o manager del local; la base decide igual) ──────────────────────────────────────────
+export const MOTIVO_RECONTEO_PEDIDO = 'Se pidió reconteo de este lugar: se aprueba el conteo nuevo cuando llegue.'
+export const MOTIVO_MIN = 3
+export const MOTIVO_MAX = 200
+/** ¿Ofrecer «Pedir reconteo»? Owner o manager, sobre el envío vigente (no de prueba) que todavía no tiene pedido. */
+export function puedePedirReconteo(rol: string, e: EnvioRevision | null): Aprobable {
+  if (!e) return { ok: false, motivo: 'Nadie contó este lugar en esta fecha.' }
+  if (!ROLES_APRUEBAN.includes(rol)) return { ok: false, motivo: 'Solo el owner y el manager del local piden reconteo.' }
+  if (e.estado !== 'vigente' || e.tipo === 'prueba') return { ok: false, motivo: 'Se pide reconteo del último envío.' }
+  if (e.reconteo) return { ok: false, motivo: 'Ya se pidió reconteo de este lugar.' }
+  return { ok: true }
+}
+/** Motivo tecleado → válido (sin espacios de más, de 3 a 200 letras) o null. */
+export function motivoValido(t: string): string | null {
+  const m = t.trim()
+  return m.length >= MOTIVO_MIN && m.length <= MOTIVO_MAX ? m : null
+}
+/** Error de la base al pedir reconteo → texto para la pantalla (nunca el error crudo). */
+export function textoErrorReconteo(code: string | undefined, mensaje: string): string {
+  if (/ya cerró/.test(mensaje)) return 'Esa fecha de conteo ya cerró (se puede contar hasta el día siguiente): el reconteo no podría entrar.'
+  if (/reemplazado/.test(mensaje)) return 'Ese envío fue reemplazado por uno más nuevo: actualizá y pedí el reconteo del último.'
+  if (/motivo/.test(mensaje)) return `Escribí el motivo del reconteo (de ${MOTIVO_MIN} a ${MOTIVO_MAX} letras).`
+  if (/planilla|prueba/.test(mensaje)) return 'Ese conteo no se recuenta (es de la planilla o de prueba).'
+  if (/desconocido/.test(mensaje)) return 'Ese conteo ya no está: actualizá la lista.'
+  if (code === '42501') return 'Solo el owner y el manager del local piden reconteo.'
+  if (code === 'PGRST202' || code === '42883') return 'Esta función todavía no está en la base: avisá al owner.'
+  return 'No se pudo pedir el reconteo. Probá de nuevo; si sigue, avisá al owner.'
 }
 
 /** ¿Puede confirmar las líneas «a confirmar» de este envío? Owner o manager, envío vigente, y que no lo haya contado. */
@@ -161,6 +198,7 @@ export function puedeConfirmar(rol: string, usuario: string, misEmpleados: reado
 /** Error de la base al aprobar → texto para la pantalla (nunca el error crudo). */
 export function textoErrorAprobar(code: string | undefined, mensaje: string): string {
   if (/I16/.test(mensaje)) return MOTIVO_I16
+  if (/reconteo/.test(mensaje)) return MOTIVO_RECONTEO_PEDIDO
   if (/sin confirmar/.test(mensaje)) {
     const n = Number(/hay (\d+) número/.exec(mensaje)?.[1])
     return motivoAConfirmar(Number.isFinite(n) && n > 0 ? n : 2)

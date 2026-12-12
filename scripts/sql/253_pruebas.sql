@@ -49,6 +49,61 @@ create function pg_temp.n_horas() returns bigint language sql as $f$
 $f$;
 create function pg_temp.tot(r jsonb, k text) returns int language sql as $f$ select (r -> 'totales' ->> k)::int $f$;
 
+-- caso 15 (no pisa ninguna de las cinco): factura ficticia 99253005 del 10-dic con seis líneas. ZZ253-D1 … D5 tienen
+-- cuatro horas YA guardadas y una sola en null (D1 sin registra, D2 sin envia, …, D5 sin sirve); ZZ253-D6 tiene las cinco.
+-- El lote trae las cinco horas DISTINTAS para las seis. Tiene que: llenar solo la que estaba en null en D1…D5, dejar las
+-- otras cuatro como estaban (5 conflictos contados) y no tocar D6 (ya completa). Como en D1…D5 la fila SÍ se actualiza
+-- (tiene una en null), invertir el coalesce de cualquiera de las cinco columnas la pisa: muerde por columna.
+-- Todo corre en un sub-bloque que se deshace (excepción propia): no cambia los datos ni las huellas de los otros casos.
+create function pg_temp.caso15() returns text language plpgsql as $f$
+declare r jsonb; v_det text; v_ok boolean; v_lote jsonb;
+begin
+  begin
+    insert into public.pos_ndf_tickets (local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio,
+                                        pax_alerta, total_crc, efectivo_crc)
+    values ('zz-prueba-253', '99253005', '2026-12-10T21:00:00-06:00', 'C', 'salon', 'salonero', true, 'ok', 6000, 6000);
+    insert into public.pos_ndf_ticket_lines (ticket_id, codigo_producto, nombre, cantidad, precio, monto, familia,
+      pedido_registra_en, pedido_envia_en, pedido_preparando_en, pedido_prepara_en, pedido_sirve_en)
+    select t.id, 'ZZ253-D' || i, 'Plato D', 1, 1000, 1000, 2,
+           case when i = 1 then null else timestamptz '2026-12-10 20:10:00-06' end,
+           case when i = 2 then null else timestamptz '2026-12-10 20:11:00-06' end,
+           case when i = 3 then null else timestamptz '2026-12-10 20:12:00-06' end,
+           case when i = 4 then null else timestamptz '2026-12-10 20:13:00-06' end,
+           case when i = 5 then null else timestamptz '2026-12-10 20:14:00-06' end
+      from public.pos_ndf_tickets t, generate_series(1, 6) i
+     where t.local = 'zz-prueba-253' and t.numero_factura = '99253005';
+    select jsonb_agg(jsonb_build_object('numero_factura', '99253005', 'codigo_producto', 'ZZ253-D' || i, 'dia', '2026-12-10',
+             'pedido_registra_en', '2026-12-11T02:50:00.000Z', 'pedido_envia_en', '2026-12-11T02:51:00.000Z',
+             'pedido_preparando_en', '2026-12-11T02:52:00.000Z', 'pedido_prepara_en', '2026-12-11T02:53:00.000Z',
+             'pedido_sirve_en', '2026-12-11T02:54:00.000Z') order by i)
+      into v_lote from generate_series(1, 6) i;
+    r := public.pos_ndf_horas_completar('zz-prueba-253', v_lote, false);
+    select bool_and(
+             l.pedido_registra_en = case when d = 1 then timestamptz '2026-12-10 20:50:00-06' else timestamptz '2026-12-10 20:10:00-06' end
+         and l.pedido_envia_en = case when d = 2 then timestamptz '2026-12-10 20:51:00-06' else timestamptz '2026-12-10 20:11:00-06' end
+         and l.pedido_preparando_en = case when d = 3 then timestamptz '2026-12-10 20:52:00-06' else timestamptz '2026-12-10 20:12:00-06' end
+         and l.pedido_prepara_en = case when d = 4 then timestamptz '2026-12-10 20:53:00-06' else timestamptz '2026-12-10 20:13:00-06' end
+         and l.pedido_sirve_en = case when d = 5 then timestamptz '2026-12-10 20:54:00-06' else timestamptz '2026-12-10 20:14:00-06' end)
+           and count(*) = 6,
+           string_agg(d || ':' || concat_ws('|', to_char(l.pedido_registra_en at time zone 'America/Costa_Rica', 'HH24:MI'),
+             to_char(l.pedido_envia_en at time zone 'America/Costa_Rica', 'HH24:MI'),
+             to_char(l.pedido_preparando_en at time zone 'America/Costa_Rica', 'HH24:MI'),
+             to_char(l.pedido_prepara_en at time zone 'America/Costa_Rica', 'HH24:MI'),
+             to_char(l.pedido_sirve_en at time zone 'America/Costa_Rica', 'HH24:MI')), ' ' order by d)
+      into v_ok, v_det
+      from public.pos_ndf_ticket_lines l join public.pos_ndf_tickets t on t.id = l.ticket_id,
+           lateral (select substr(l.codigo_producto, 8)::int as d) x
+     where t.local = 'zz-prueba-253' and t.numero_factura = '99253005';
+    v_ok := v_ok and pg_temp.tot(r, 'lineas_actualizadas') = 5 and pg_temp.tot(r, 'lineas_con_conflicto') = 6
+            and pg_temp.tot(r, 'lineas_ya_completas') = 1 and pg_temp.tot(r, 'columnas_a_llenar') = 5;
+    raise exception using errcode = 'P0003', message = case when v_ok then 'ok' else 'mal' end || ' · ' || v_det
+      || ' · ' || (r -> 'totales')::text;
+  exception when sqlstate 'P0003' then
+    return sqlerrm;
+  end;
+end
+$f$;
+
 -- ── Datos ficticios, con INSERT directo (como los deja la ingesta): 3 facturas del 10-dic CR, una del 11-dic ────────
 -- 99253001: ZZ253-A ×2 líneas sin hora · ZZ253-B 1 línea sin hora
 -- 99253002: ZZ253-A 1 línea con registra y envia YA guardadas (las demás null)
@@ -320,6 +375,18 @@ select '13 caja intacta (cash_movements, huella entera)',
                                                from public.cash_movements m),
        null;
 
+-- 15 NUNCA pisa ninguna de las cinco horas (ver pg_temp.caso15): cada columna guardada queda, solo se llena la null
+do $c15$
+declare v text;
+begin
+  v := pg_temp.caso15();
+  insert into _r253 (caso, ok, detalle)
+  values ('15 no pisa ninguna de las cinco horas guardadas; llena solo la null; la completa ni se toca', v like 'ok %', v);
+exception when others then
+  insert into _r253 (caso, ok, detalle) values ('15 no pisa ninguna de las cinco horas guardadas; llena solo la null; la completa ni se toca', false, sqlerrm);
+end
+$c15$;
+
 -- 14 rollback: saca la función y nada más
 do $c14$
 begin
@@ -339,9 +406,9 @@ exception when others then
 end
 $c14$;
 
--- casos esperados: 14
+-- casos esperados: 15
 do $$
-declare r record; v_tot int; v_ok int; v_lista text; v_esp constant int := 14; v_info text;
+declare r record; v_tot int; v_ok int; v_lista text; v_esp constant int := 15; v_info text;
 begin
   for r in select caso, detalle from _r253 where ok is not true order by n loop
     raise warning '253 FALLA % — %', r.caso, left(coalesce(r.detalle, '(sin detalle)'), 600);

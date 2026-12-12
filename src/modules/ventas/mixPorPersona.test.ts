@@ -135,3 +135,56 @@ describe('N5–N7', () => {
     expect(promedioEquipo(tres)).toBeNull()
   })
 })
+
+// Mig 263: la clase «postre» y N8/N9. Datos ficticios (los de la batería 263_pruebas.sql, día 14-ene-2030).
+describe('postres (mig 263)', () => {
+  const CON_POSTRES = parsearVentasMix({
+    turnos: [
+      { turno: 'mañana', mesas: 2, mesas_con_pax: 2, personas: 4, mesas_con_tapa: 1, mesas_con_postre: 1, sin_pax: 0, sin_pax_sin_pedido: 0,
+        fuera_duenos: 0, fuera_regalia: 0, fuera_menu: 0, inferidas: 0, u_tapa: 1, u_comida: 5, neta_tapa_cts: 1, neta_comida_cts: 2, u_postre: 2 },
+      { turno: 'noche', mesas: 1, mesas_con_pax: 1, personas: 4, mesas_con_tapa: 0, mesas_con_postre: 1, sin_pax: 0, sin_pax_sin_pedido: 0,
+        fuera_duenos: 1, fuera_regalia: 0, fuera_menu: 0, inferidas: 0, u_tapa: 0, u_comida: 2, neta_tapa_cts: 0, neta_comida_cts: 1, u_postre: 1 },
+    ],
+    grupos: [
+      { turno: 'mañana', tamano: '2', principal: false, mesas: 2, personas: 4, tapa: 1, roll: 2, nigiri_sashimi: 0, combo: 0, plato: 0, mediodia: 0,
+        postre: 2, i_tapa: 0, i_roll: 0, i_nigiri_sashimi: 0, i_combo: 0, i_plato: 0, i_mediodia: 0, i_postre: 1 },
+      { turno: 'noche', tamano: '3-4', principal: true, mesas: 1, personas: 4, tapa: 0, roll: 0, nigiri_sashimi: 0, combo: 0, plato: 1, mediodia: 0,
+        postre: 1, i_tapa: 0, i_roll: 0, i_nigiri_sashimi: 0, i_combo: 0, i_plato: 0, i_mediodia: 0, i_postre: 0 },
+    ],
+    saloneros: [
+      ['971', '2030-01-14', 2, 1, 1, 5, 1, 2, 1, 2],
+      ['972', '2030-01-14', 1, 0, 0, 2, 0, 1, 1, 1],
+    ],
+    cuadre: { postre: 4, tapa: 1 },
+  })
+  it('«Postres» es una clase del mix, con su rótulo, al final', () => {
+    const m = mixPorPersona(CON_POSTRES)
+    expect(m.clases.map(c => c.clase)).toEqual(['tapa', 'roll', 'nigiri_sashimi', 'combo', 'plato', 'mediodia', 'postre'])
+    const p = m.clases.find(c => c.clase === 'postre')!
+    expect(p.unidades).toBe(3)
+    expect(p.porPersona).toBeCloseTo(3 / 8)
+    expect(p.incluidas).toBe(1)
+    expect(mixPorPersona(CON_POSTRES, 'noche').clases.find(c => c.clase === 'postre')!.porPersona).toBeCloseTo(1 / 4)
+  })
+  it('N8 (postres cada 10 productos) y N9 (mesas con postre) por salonero y del local', () => {
+    const t = tapasPorSalonero(CON_POSTRES, { '971': 'Ana Ficticia' })
+    const a = t.get('Ana Ficticia')!
+    expect(a.n8).toBeCloseTo((2 / 5) * 10)
+    expect(a.n9).toBe(50)
+    const l = tapasDelLocal(CON_POSTRES)
+    expect(l.n8).toBeCloseTo((3 / 7) * 10)
+    expect(l.n9).toBeCloseTo((2 / 3) * 100)
+  })
+  it('una base sin la 263 (arreglo de 8 valores, sin claves de postre): postres en 0, nada se rompe', () => {
+    const viejo = tapasPorSalonero(rpc, {}).get('971 · sin asignar')!
+    expect(viejo.uPostre).toBe(0)
+    expect(viejo.n8).toBe(0)
+    expect(mixPorPersona(rpc).clases.find(c => c.clase === 'postre')!.unidades).toBe(0)
+  })
+  it('el promedio del equipo suma N8 y N9, con la misma regla de 4', () => {
+    const base = tapasPorSalonero(CON_POSTRES, {}).get('971 · sin asignar')!
+    const de = (n: number) => new Map<string, typeof base>([...Array(n)].map((_, i) => [`P${i}`, { ...base, n8: i, n9: 10 * i }]))
+    expect(promedioEquipo(de(3))).toBeNull()
+    expect(promedioEquipo(de(4))!.promedio).toMatchObject({ n8: 1.5, n9: 15 })
+  })
+})

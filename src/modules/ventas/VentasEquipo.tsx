@@ -35,7 +35,7 @@ import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { fi, getMeta, metaColor, ratioCBClass } from './ventasUtils'
 import { getVentasMix, rangoMixValido } from '../../shared/api/ventasMix'
-import { conIndicadores, tapasPorSalonero, type Tapas } from './mixPorPersona'
+import { conIndicadores, sumar, tapasPorSalonero, VACIO, type Tapas } from './mixPorPersona'
 
 const pct1 = (x: number) => `${x.toFixed(1).replace('.', ',')} %`
 const fmtCambio = (x: number | null) => x === null ? 'sin comparación'
@@ -103,7 +103,7 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
     return () => { vivo = false }
   }, [clave, local, periodo, detalle])
 
-  // A-001 (mig 255): tapas por salonero (N5–N7). Lectura aparte: si falla, las tres columnas dicen «—».
+  // A-001 (mig 255 + 263): tapas y postres por salonero (N5–N9). Lectura aparte: si falla, esas columnas dicen «—».
   const [mix, setMix] = useState<{ clave: string; rpc: Awaited<ReturnType<typeof getVentasMix>> | null } | null>(null)
   useEffect(() => {
     if (periodo.tipo === 'hoy') return
@@ -177,12 +177,9 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
       (emp, s) => clavesPropinaDeEmpleado(emp, nombresEmp, s, normNombreIcp), electronicTipCrc)
   }, [detalle, d.propinas, d.empleados, equipo, periodo])
 
-  // N5–N7 por salonero, con el mismo nombre que el resto de la fila (`nombreSalonero`, login + día).
+  // N5–N9 (tapas y postres) por salonero, con el mismo nombre que el resto de la fila (`nombreSalonero`, login + día).
   const tapas = useMemo(() => (mix ? tapasPorSalonero(mix, lectura.nombres) : null), [mix, lectura])
-  const tapasEquipo = useMemo(() => tapas ? conIndicadores([...tapas.values()].reduce((a, t) => ({
-    mesas: a.mesas + t.mesas, mesasConTapa: a.mesasConTapa + t.mesasConTapa, uTapa: a.uTapa + t.uTapa, uComida: a.uComida + t.uComida,
-    netaTapaCts: a.netaTapaCts + t.netaTapaCts, netaComidaCts: a.netaComidaCts + t.netaComidaCts,
-  }), { mesas: 0, mesasConTapa: 0, uTapa: 0, uComida: 0, netaTapaCts: 0, netaComidaCts: 0 })) : null, [tapas])
+  const tapasEquipo = useMemo(() => tapas ? conIndicadores([...tapas.values()].reduce(sumar, VACIO)) : null, [tapas])
 
   const [orden, setOrden] = useState<OrdenEquipo>('vpp')
   const [ficha, setFicha] = useState<string | null>(null)
@@ -249,6 +246,8 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
               <th className="r" title="Unidades de tapa cada 10 productos de comida de sus mesas">Tapas c/10</th>
               <th className="r" title="Neta de tapas ÷ neta de comida de sus mesas">Tapas en su venta</th>
               <th className="r" title="Mesas con al menos una tapa vendida">Mesas con tapa</th>
+              <th className="r" title="De cada 10 productos de comida de sus mesas, cuántos fueron postres">Postres cada 10 productos</th>
+              <th className="r" title="Mesas con al menos un postre vendido">Mesas con postre</th>
               {detalle && <>
                 <th className="r">ICP</th>
                 <th className="r">% meta</th>
@@ -273,7 +272,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
                 <td>—</td>
                 <td>Salón sin mesero<span className="vt2-sub">la factura no se la acredita a nadie · no compite en el ranking · quién comandó se ve en «Por línea»</span></td>
                 <td className="r">{fi(equipo.sinMesero.total)}</td>
-                <td className="r" colSpan={detalle ? 17 : 11} style={{ textAlign: 'right' }}>{equipo.sinMesero.ordenes} órdenes</td>
+                <td className="r" colSpan={detalle ? 19 : 13} style={{ textAlign: 'right' }}>{equipo.sinMesero.ordenes} órdenes</td>
               </tr>
             )}
             <tr className="vt-tbl-footer" data-fila="general">
@@ -290,6 +289,8 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
               <td className="r" data-col="n5">{fmtN5(tapasEquipo?.n5)}</td>
               <td className="r" data-col="n6">{fmtPctTapa(tapasEquipo?.n6)}</td>
               <td className="r" data-col="n7">{fmtPctTapa(tapasEquipo?.n7)}</td>
+              <td className="r" data-col="n8">{fmtN5(tapasEquipo?.n8)}</td>
+              <td className="r" data-col="n9">{fmtPctTapa(tapasEquipo?.n9)}</td>
               {detalle && <td colSpan={6} />}
             </tr>
           </tfoot>
@@ -302,7 +303,9 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
         persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
         período (muestra chica; 10 por día, hasta 30). Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «c/10» =
         unidades de tapa cada 10 productos de comida de sus mesas; «en su venta» = neta de tapas ÷ neta de comida; «mesas con
-        tapa» = % de sus mesas con al menos una tapa. No usan personas; en gris con menos de {umbralMuestraChica(periodo.dias)} mesas.
+        tapa» = % de sus mesas con al menos una tapa. Postres, igual: «cada 10 productos» = unidades de postre cada 10 productos de
+        comida de sus mesas; «mesas con postre» = % de sus mesas con al menos un postre. No usan personas; en gris con menos de
+        {umbralMuestraChica(periodo.dias)} mesas.
         {detalle && ` ICP = propina electrónica declarada ÷ neta de sus mesas (sin el 10 % de servicio; barra: no aplica).
         Consistencia = % de sus días sobre el Prom/PAX del restaurante ese día. Tendencia = últimos 7 días trabajados contra
         los 7 anteriores (hace falta ${DIAS_PARA_TENDENCIA} días trabajados en el período). Racha = días seguidos sobre su meta de Prom/PAX.`}
@@ -385,6 +388,8 @@ function FilaTabla({ f, i, metas, detalle, ev, icp, abierta, onAbrir, tapas, umb
           <td className="r" data-col="n5" style={st}>{fmtN5(tapas?.n5)}</td>
           <td className="r" data-col="n6" style={st}>{fmtPctTapa(tapas?.n6)}</td>
           <td className="r" data-col="n7" style={st}>{fmtPctTapa(tapas?.n7)}</td>
+          <td className="r" data-col="n8" style={st}>{fmtN5(tapas?.n8)}</td>
+          <td className="r" data-col="n9" style={st}>{fmtPctTapa(tapas?.n9)}</td>
         </>
       })()}
       {detalle && <>

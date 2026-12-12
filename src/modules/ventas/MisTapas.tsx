@@ -1,9 +1,10 @@
-// ── Mi Rendimiento · «Mis tapas» (A-001, SPEC-A001 §4) ──────────────────────────────────────────────────────────
+// ── Mi Rendimiento · «Mis tapas y postres» (A-001, SPEC-A001 §4; postres: mig 263) ───────────────────────────────
 //
-// N5 (tapas cada 10 productos de comida), N6 (tapas en mi venta de comida) y N7 (mesas con tapa), de MIS mesas, contra
+// N5 (tapas cada 10 productos de comida), N6 (tapas en mi venta de comida), N7 (mesas con tapa), N8 (postres cada 10
+// productos de comida) y N9 (mesas con postre), de MIS mesas, contra
 // el período anterior del mismo largo (mi evolución). Con 4 o más personas en el período, también el promedio del
 // equipo; con menos, solo el número del local (regla de la 194). Nunca nombres, filas ni montos de otras personas.
-//   · Personal: todo sale de `pos_mi_rendimiento_equipo` (194 + 255), ya agregado en la base y en UNA lectura: la
+//   · Personal: todo sale de `pos_mi_rendimiento_equipo` (194 + 255; N8/N9 desde la 263), ya agregado en la base y en UNA lectura: la
 //     misma que Mi Rendimiento ya hizo (`tapas`, con `antes` adentro). Este bloque no pide nada.
 //   · Gerencia y «Ver como»: de `pos_ventas_mix` (255) del local de la persona elegida (`local`). Sin local, no lee:
 //     nada usa un local por defecto (multi-local).
@@ -42,18 +43,21 @@ function vistaDeMix(nombre: string, act: VentasMixRpc, ant: VentasMixRpc | null,
   const eq = promedioEquipo(porNombre)
   const local = tapasDelLocal(act)
   return {
-    yo: mio && mio.mesas > 0 ? { mesas: mio.mesas, n5: mio.n5, n6: mio.n6, n7: mio.n7 } : null,
+    yo: mio && mio.mesas > 0 ? { mesas: mio.mesas, n5: mio.n5, n6: mio.n6, n7: mio.n7, n8: mio.n8, n9: mio.n9 } : null,
     antes: antes && antes.mesas > 0 ? antes : null,
     ref: eq ? { tipo: 'equipo', de: eq.de, v: eq.promedio } : local.mesas > 0 ? { tipo: 'local', v: local } : null,
   }
 }
 
-const AVISO_TAPAS_ERROR = 'No se pudieron leer las tapas de este período. Probá de nuevo en un rato.'
-const AVISO_TAPAS_RANGO = `El período pasa de ${DIAS_MAX_MIX} días: elegí uno más corto para ver las tapas.`
+/** Título de la tarjeta (mig 263: tapas y postres). */
+export const TITULO_MIS_TAPAS = 'Mis tapas y postres'
+
+const AVISO_TAPAS_ERROR = 'No se pudieron leer las tapas y postres de este período. Probá de nuevo en un rato.'
+const AVISO_TAPAS_RANGO = `El período pasa de ${DIAS_MAX_MIX} días: elegí uno más corto para ver las tapas y postres.`
 const AVISO_TAPAS_SIN_VENTAS = 'En este período no tenés ventas registradas.'
 
 function Tarjeta({ children }: { children: ReactNode }) {
-  return <div className="mr-card" data-bloque="mis-tapas"><div className="mr-card-title">Mis tapas</div>{children}</div>
+  return <div className="mr-card" data-bloque="mis-tapas"><div className="mr-card-title">{TITULO_MIS_TAPAS}</div>{children}</div>
 }
 
 export default function MisTapas({ nombre, local, desde, hasta, delServidor, tapasPeriodo, cargando = false, sinVentas = false }: {
@@ -100,7 +104,7 @@ export default function MisTapas({ nombre, local, desde, hasta, delServidor, tap
   if (!desde || !hasta) return null
   if (!rangoOk) return <Tarjeta><p className="vt2-nota" data-aviso="rango">{AVISO_TAPAS_RANGO}</p></Tarjeta>
   if (!delServidor && !local) {
-    return <Tarjeta><p className="vt2-nota" data-sin-local>Esta persona no tiene local asignado: no se pueden leer sus tapas.</p></Tarjeta>
+    return <Tarjeta><p className="vt2-nota" data-sin-local>Esta persona no tiene local asignado: no se pueden leer sus tapas y postres.</p></Tarjeta>
   }
   const cargandoYa = delServidor ? cargando : fallo !== clave
   if (!vista && cargandoYa) return <Tarjeta><div className="vt2-cargando" role="status">Cargando…</div></Tarjeta>
@@ -111,14 +115,16 @@ export default function MisTapas({ nombre, local, desde, hasta, delServidor, tap
   }
 
   const chica = !vista.yo || vista.yo.mesas < MESAS_MUESTRA_CHICA
-  const filas: { id: 'n5' | 'n6' | 'n7'; label: string; fmt: (x: number | null | undefined) => string; ayuda: string }[] = [
+  const filas: { id: 'n5' | 'n6' | 'n7' | 'n8' | 'n9'; label: string; fmt: (x: number | null | undefined) => string; ayuda: string }[] = [
     { id: 'n5', label: 'Tapas cada 10 productos', fmt: n5, ayuda: 'De cada 10 productos de comida de tus mesas, cuántos fueron tapas.' },
     { id: 'n6', label: 'Tapas en tu venta', fmt: pc, ayuda: 'Qué parte de tu venta de comida fueron tapas.' },
     { id: 'n7', label: 'Mesas con tapa', fmt: pc, ayuda: 'De tus mesas, cuántas pidieron al menos una tapa.' },
+    { id: 'n8', label: 'Postres cada 10 productos', fmt: n5, ayuda: 'De cada 10 productos de comida de tus mesas, cuántos fueron postres.' },
+    { id: 'n9', label: 'Mesas con postre', fmt: pc, ayuda: 'De tus mesas, cuántas pidieron al menos un postre.' },
   ]
   return (
     <div className="mr-card" data-bloque="mis-tapas">
-      <div className="mr-card-title">Mis tapas</div>
+      <div className="mr-card-title">{TITULO_MIS_TAPAS}</div>
       {!vista.yo ? (
         <p className="vt2-nota">En este período no tenés mesas de salón con productos de comida.</p>
       ) : (

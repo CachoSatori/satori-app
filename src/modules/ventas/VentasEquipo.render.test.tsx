@@ -42,7 +42,8 @@ vi.mock('./lineasPeriodo', async orig => ({
 }))
 
 // A-001 (mig 255): las tapas por salonero salen de pos_ventas_mix. Ficticio: cada login de la fixture con 40 mesas,
-// 20 con tapa, 30 tapas y 100 productos de comida → «Tapas c/10» 3,0 y «Mesas con tapa» 50,0 %.
+// 20 con tapa, 30 tapas y 100 productos de comida → «Tapas c/10» 3,0 y «Mesas con tapa» 50,0 %; 10 con postre y 5
+// postres (mig 263) → «Postres cada 10 productos» 0,5 y «Mesas con postre» 25,0 %.
 const mixFalla = { si: false }
 vi.mock('../../shared/api/ventasMix', async orig => ({
   ...(await orig<typeof import('../../shared/api/ventasMix')>()),
@@ -50,7 +51,8 @@ vi.mock('../../shared/api/ventasMix', async orig => ({
     if (mixFalla.si) throw new Error('caída de prueba')
     const logins = [...new Set(base.tickets.map(t => t.salonero_login).filter((l): l is string => !!l))]
     return { turnos: [], grupos: [], cuadre: {}, saloneros: logins.map(l => ({
-      login: l, diaCR: '2026-11-10', mesas: 40, mesasConTapa: 20, uTapa: 30, uComida: 100, netaTapaCts: 2_000_000, netaComidaCts: 10_000_000 })) }
+      login: l, diaCR: '2026-11-10', mesas: 40, mesasConTapa: 20, uTapa: 30, uComida: 100, netaTapaCts: 2_000_000, netaComidaCts: 10_000_000,
+      mesasConPostre: 10, uPostre: 5 })) }
   }),
 }))
 
@@ -76,7 +78,8 @@ const abrir = async (q = '') => {
 }
 const encabezados = () => [...document.querySelectorAll('table[aria-label="Equipo"] thead th')].map(th => th.textContent)
 const RANKING = ['#', 'Salonero', 'Venta', 'Personas (PAX)', 'Venta por persona', 'vs equipo de su turno', 'Prom/PAX cargado',
-  'Beb/PAX', 'Comida/bebida', 'Prom/plato', 'Ticket/ítem', 'Tapas c/10', 'Tapas en su venta', 'Mesas con tapa']
+  'Beb/PAX', 'Comida/bebida', 'Prom/plato', 'Ticket/ítem', 'Tapas c/10', 'Tapas en su venta', 'Mesas con tapa',
+  'Postres cada 10 productos', 'Mesas con postre']
 const DETALLE = ['ICP', '% meta', 'Días', 'Consistencia', 'Tendencia', 'Racha']
 
 describe('«Equipo» · qué ve cada rol', () => {
@@ -177,7 +180,7 @@ describe('«Equipo» · la ficha no deja a la vista un error viejo (menor 2 del 
   })
 })
 
-describe('«Equipo» · tapas por salonero (A-001, N5–N7)', () => {
+describe('«Equipo» · tapas y postres por salonero (A-001, N5–N9)', () => {
   afterEach(() => { mixFalla.si = false })
   it('cada fila trae sus tres columnas de tapas, con el mismo nombre que el resto de la fila', async () => {
     await abrir('p=mes&d=2026-11-17')
@@ -185,6 +188,20 @@ describe('«Equipo» · tapas por salonero (A-001, N5–N7)', () => {
     await waitFor(() => expect(fila.querySelector('[data-col="n5"]')!.textContent).toBe('3,0'))
     expect(fila.querySelector('[data-col="n6"]')!.textContent).toBe('20,0 %')
     expect(fila.querySelector('[data-col="n7"]')!.textContent).toBe('50,0 %')
+  })
+  it('postres (mig 263): «Postres cada 10 productos» y «Mesas con postre» por fila y en EQUIPO', async () => {
+    await abrir('p=mes&d=2026-11-17')
+    const fila = document.querySelector('table[aria-label="Equipo"] tbody tr')!
+    await waitFor(() => expect(fila.querySelector('[data-col="n8"]')!.textContent).toBe('0,5'))
+    expect(fila.querySelector('[data-col="n9"]')!.textContent).toBe('25,0 %')
+    const eq = document.querySelector('tr[data-fila="general"]')!
+    expect(eq.querySelector('[data-col="n8"]')!.textContent).toBe('0,5')
+    expect(eq.querySelector('[data-col="n9"]')!.textContent).toBe('25,0 %')
+    // 390 px: la tabla sigue dentro de su caja con scroll horizontal (no estira la página)
+    expect((document.querySelector('table[aria-label="Equipo"]')!.parentElement as HTMLElement).style.overflowX).toBe('auto')
+    // misma cantidad de celdas en el pie que en el encabezado
+    const n = (tr: Element) => [...tr.children].reduce((s, td) => s + Number(td.getAttribute('colspan') ?? 1), 0)
+    expect(n(eq)).toBe(encabezados().length)
   })
   it('si la lectura de tapas falla, las columnas dicen «—» y el resto de «Equipo» sigue', async () => {
     mixFalla.si = true

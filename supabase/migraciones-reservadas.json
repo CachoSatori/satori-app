@@ -1003,6 +1003,12 @@
       "bloque": "operacion3",
       "rama": "claude/fe-cruce-cedula-del-pago",
       "destino": "Cruce foto ↔ FE (decisión del dueño 12-dic, pop-up; sigue al #535 que arregló solo la pantalla; número asignado por el coordinador, la 258 y la 259 son de otros agentes). La cédula de una recepción pasa a ser la del PROVEEDOR DEL PAGO: (1) suppliers.cedula, (2) su único emisor vinculado activo (lo de antes), (3) la leída en la foto (foto sin proveedor o proveedor sin cédula). Reemplaza con guarda md5 (R13, prod = staging = repo el 12-dic, ledger 257) fe_conciliacion (216; suma recepciones[].cedula_foto), _fe_cruce_aplicar (226, I10 con la cédula nueva) y _fe_fotos_ventana (239). La cédula de la FE sigue mandando; I10 sigue frenando proveedores distintos; 209 sin cambio. No toca montos, pagos, esquema ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "263": {
+      "nombre": "ventas_mix_postres",
+      "bloque": "operacion3",
+      "rama": "claude/ventas-mix-postres",
+      "destino": "Ventas v2, clase «postre» en el mix por persona (A-001) y postres por salonero (decisión del dueño 12-dic, pop-up; número asignado por el coordinador: prod en 260, la 261 y la 262 son de otros agentes). Checks de clase_mix con 'postre'; la familia de postres del PoS de santa-teresa pasa a 'postre' por defecto; pos_producto_ajuste_guardar (5 arg), pos_catalogo_productos, _pos_mix_facturas, pos_ventas_mix y _pos_mix_tapas_equipo reemplazadas con guarda md5 (N8 postres cada 10 productos, N9 mesas con postre). No toca pos_mi_rendimiento_equipo (la cambia la 258, #536)."
     }
   },
   "omitidas": {

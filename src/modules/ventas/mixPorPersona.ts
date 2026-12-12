@@ -8,7 +8,9 @@
 //   N5 tapas cada 10 productos (por salonero) = unidades de tapa ÷ unidades de comida × 10
 //   N6 tapas en su venta  = neta de tapas ÷ neta de comida, en %
 //   N7 mesas con tapa (por salonero)
-// N5–N7 no usan personas (el PoS no obliga a cargarlas). Nada de esto cambia la venta neta ni la venta por persona D4.
+//   N8 postres cada 10 productos (por salonero, mig 263) = unidades de postre ÷ unidades de comida × 10
+//   N9 mesas con postre (por salonero, mig 263)
+// N5–N9 no usan personas (el PoS no obliga a cargarlas). Nada de esto cambia la venta neta ni la venta por persona D4.
 
 import { CLASES_MIX, type ClaseMix, type SaloneroMixRpc, type TamanoMesa, type TurnoCaja, type TurnoMixRpc, type VentasMixRpc } from '../../shared/api/ventasMix'
 import { nombreSalonero } from './ventasEnVivoDatos'
@@ -28,6 +30,7 @@ export const ROTULO_CLASE: Readonly<Record<string, string>> = {
   combo: 'Combos',
   plato: 'Platos',
   mediodia: 'Menú mediodía',
+  postre: 'Postres',
   sin_clase: 'Sin clase (no entra al mix)',
 }
 export const rotuloClase = (c: string): string => ROTULO_CLASE[c] ?? c
@@ -128,47 +131,59 @@ export function cambioPorPersona(actual: number | null, base: number | null): nu
   return ((actual - base) / base) * 100
 }
 
-// ── N5–N7 ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── N5–N9 (tapas y postres por salonero) ──────────────────────────────────────────────────────────────────────
 
 export interface Tapas {
-  mesas:         number
-  mesasConTapa:  number
-  uTapa:         number
-  uComida:       number
-  netaTapaCts:   number
-  netaComidaCts: number
+  mesas:          number
+  mesasConTapa:   number
+  uTapa:          number
+  uComida:        number
+  netaTapaCts:    number
+  netaComidaCts:  number
+  mesasConPostre: number
+  uPostre:        number
   /** N5: tapas cada 10 productos de comida. */
   n5:            number | null
   /** N6: % de la neta de comida que es tapa. */
   n6:            number | null
   /** N7: % de mesas con al menos una tapa. */
   n7:            number | null
+  /** N8 (mig 263): postres cada 10 productos de comida. */
+  n8:            number | null
+  /** N9 (mig 263): % de mesas con al menos un postre. */
+  n9:            number | null
 }
 
-const VACIO = { mesas: 0, mesasConTapa: 0, uTapa: 0, uComida: 0, netaTapaCts: 0, netaComidaCts: 0 }
+export type BaseTapas = Omit<Tapas, 'n5' | 'n6' | 'n7' | 'n8' | 'n9'>
 
-export function conIndicadores(b: Omit<Tapas, 'n5' | 'n6' | 'n7'>): Tapas {
+export const VACIO: Readonly<BaseTapas> = { mesas: 0, mesasConTapa: 0, uTapa: 0, uComida: 0, netaTapaCts: 0, netaComidaCts: 0, mesasConPostre: 0, uPostre: 0 }
+
+export function conIndicadores(b: BaseTapas): Tapas {
   return {
     ...b,
     n5: b.uComida > 0 ? (b.uTapa / b.uComida) * 10 : null,
     n6: b.netaComidaCts > 0 ? (b.netaTapaCts / b.netaComidaCts) * 100 : null,
     n7: b.mesas > 0 ? (b.mesasConTapa / b.mesas) * 100 : null,
+    n8: b.uComida > 0 ? (b.uPostre / b.uComida) * 10 : null,
+    n9: b.mesas > 0 ? (b.mesasConPostre / b.mesas) * 100 : null,
   }
 }
 
-function sumar(a: Omit<Tapas, 'n5' | 'n6' | 'n7'>, s: SaloneroMixRpc | Omit<Tapas, 'n5' | 'n6' | 'n7'>) {
+/** Suma dos bases (de un salonero-día o de una persona ya armada). */
+export function sumar(a: BaseTapas, s: SaloneroMixRpc | BaseTapas): BaseTapas {
   return {
     mesas: a.mesas + s.mesas, mesasConTapa: a.mesasConTapa + s.mesasConTapa, uTapa: a.uTapa + s.uTapa,
     uComida: a.uComida + s.uComida, netaTapaCts: a.netaTapaCts + s.netaTapaCts, netaComidaCts: a.netaComidaCts + s.netaComidaCts,
+    mesasConPostre: a.mesasConPostre + s.mesasConPostre, uPostre: a.uPostre + s.uPostre,
   }
 }
 
 /**
- * N5–N7 por salonero, con el MISMO nombre que usa «Equipo» (`nombreSalonero`: login + día → persona). Una persona con
+ * N5–N9 por salonero, con el MISMO nombre que usa «Equipo» (`nombreSalonero`: login + día → persona). Una persona con
  * dos logins es una fila. `nombres` = login → nombre (`getSaloneroNombres`).
  */
 export function tapasPorSalonero(rpc: VentasMixRpc, nombres: Record<string, string>): Map<string, Tapas> {
-  const acc = new Map<string, Omit<Tapas, 'n5' | 'n6' | 'n7'>>()
+  const acc = new Map<string, BaseTapas>()
   for (const s of rpc.saloneros) {
     const n = nombreSalonero(s.login, nombres, s.diaCR)
     acc.set(n, sumar(acc.get(n) ?? VACIO, s))
@@ -176,11 +191,11 @@ export function tapasPorSalonero(rpc: VentasMixRpc, nombres: Record<string, stri
   return new Map([...acc].map(([n, b]) => [n, conIndicadores(b)]))
 }
 
-/** N5–N7 del local entero (todas las mesas de salón de la base, también las de caja), por turno o todo. */
+/** N5–N9 del local entero (todas las mesas de salón de la base, también las de caja), por turno o todo. */
 export function tapasDelLocal(rpc: VentasMixRpc, turno: FiltroTurno = 'todo'): Tapas {
   const b = rpc.turnos.filter(t => turno === 'todo' || t.turno === turno).reduce((a, t) => sumar(a, {
     mesas: t.mesas, mesasConTapa: t.mesasConTapa, uTapa: t.uTapa, uComida: t.uComida,
-    netaTapaCts: t.netaTapaCts, netaComidaCts: t.netaComidaCts,
+    netaTapaCts: t.netaTapaCts, netaComidaCts: t.netaComidaCts, mesasConPostre: t.mesasConPostre, uPostre: t.uPostre,
   }), VACIO)
   return conIndicadores(b)
 }
@@ -188,17 +203,18 @@ export function tapasDelLocal(rpc: VentasMixRpc, turno: FiltroTurno = 'todo'): T
 /** Personas mínimas para mostrar promedio o mediana del equipo en Mi Rendimiento (regla de la 194). */
 export const K_EQUIPO = 4
 
-export interface ResumenEquipoTapas { de: number; promedio: { n5: number | null; n6: number | null; n7: number | null } }
+type Indicador = 'n5' | 'n6' | 'n7' | 'n8' | 'n9'
+export interface ResumenEquipoTapas { de: number; promedio: Record<Indicador, number | null> }
 
 /** Promedio por persona del equipo (personas con mesas). `null` con menos de 4: ni siquiera cuántas son. */
 export function promedioEquipo(porNombre: Map<string, Tapas>): ResumenEquipoTapas | null {
   const filas = [...porNombre.values()].filter(t => t.mesas > 0)
   if (filas.length < K_EQUIPO) return null
-  const prom = (k: 'n5' | 'n6' | 'n7') => {
+  const prom = (k: Indicador) => {
     const v = filas.map(f => f[k]).filter((x): x is number => x !== null)
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
   }
-  return { de: filas.length, promedio: { n5: prom('n5'), n6: prom('n6'), n7: prom('n7') } }
+  return { de: filas.length, promedio: { n5: prom('n5'), n6: prom('n6'), n7: prom('n7'), n8: prom('n8'), n9: prom('n9') } }
 }
 
 /** «Antes» solo con períodos de menos de estos días: la 255 hace lo mismo en la base (P2, una sola lectura). */

@@ -15,6 +15,9 @@ const api = vi.hoisted(() => ({
   deshacerLote: vi.fn(),
   LOTE_NO_DISPONIBLE: 'inv_lote_aceptar no está en esta base',
   sincronizarCompras: vi.fn(async () => ({ ok: true, data: { resultado: 'ok' } })),
+  aplicarReglasFoto: vi.fn(async () => ({ ok: true, data: { lineas: 0 } })),   // 262
+  crearReglaFoto: vi.fn(async () => ({ ok: true, data: { resultado: 'creada', lineas: 3 } })),   // 262
+  quitarReglaFoto: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecha', lineas: 3 } })),   // 262
   getCola: vi.fn(async () => ({ ok: true, data: H.cola })),
   getCostos: vi.fn(async () => ({ ok: true, data: { hoy: '2026-11-30', productos: H.costos } })),
   getAvisosPrecio: vi.fn(async () => ({ ok: true, data: H.avisos })),
@@ -333,5 +336,76 @@ describe('InvLineasCostos', () => {
     render(<InvLineasCostos rol="owner" />)
     expect(await screen.findByRole('button', { name: 'Cambiar a cuenta' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Es producto, está bien' })).toBeNull()
+  })
+
+  it('262 · fotos JUNTAS por proveedor y «Todo lo de este proveedor va a…»: confirma con cuántas líneas y crea la regla', async () => {
+    const f = (doc: string, item: number, sup: string, prov: string, fecha = '2026-11-24', estado = 'recibo_sin_fe') => ({
+      location_id: 'local-a', document_id: doc, indice: 0, item, estado, proveedor: `Lectura ${prov}`, fecha, moneda: 'CRC',
+      descripcion: `Servicio ${doc}-${item}`, codigo: null, unidad: 'Sp', cantidad: 1, precio_unitario: 1000, total: 1000,
+      supplier_id: sup, proveedor_ficha: prov })
+    H.cola = cola({
+      // llegan mezclados: la pantalla los junta por proveedor
+      fotos: [f('d1', 0, 'sup-m', 'Músicos ficticios'), f('d2', 0, 'sup-e', 'Envíos ficticios'), f('d1', 1, 'sup-m', 'Músicos ficticios'),
+              f('d3', 0, 'sup-m', 'Músicos ficticios', '2026-09-01')],
+      cuentas: [...cola().cuentas, { id: 'entretenimiento', nombre: 'Entretenimiento', tipo: 'gasto_operativo', finance_account_id: null }],
+    })
+    render(<InvLineasCostos rol="manager" />)
+    await screen.findByText(/Compras sin factura electrónica/)
+    expect(api.aplicarReglasFoto).toHaveBeenCalledTimes(1)
+    const grupos = [...document.querySelectorAll('[data-grupo-proveedor]')]
+    expect(grupos.map(g => g.getAttribute('data-grupo-proveedor'))).toEqual(['sup-m', 'sup-e'])
+    expect(grupos[0].querySelectorAll('[data-foto]').length).toBe(2)   // la de septiembre, detrás de «Ver anteriores»
+    const sel = screen.getByLabelText('Todo lo de Músicos ficticios va a') as HTMLSelectElement
+    // solo cuentas de gasto (comida y bebida se inventarían) y «no es compra»
+    expect([...sel.options].map(o => o.value)).toEqual(['', 'servicios', 'entretenimiento', 'no_compra'])
+    expect(grupos[0].textContent).toContain('3 líneas')   // cuenta también la de más de 45 días: es lo que resuelve la base
+    fireEvent.change(sel, { target: { value: 'entretenimiento' } })
+    fireEvent.click(within(grupos[0] as HTMLElement).getByText('Aplicar a todo'))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Se resuelven ya 3 líneas de foto y las que lleguen después/)
+    await waitFor(() => expect(api.crearReglaFoto).toHaveBeenCalledWith('local-a', 'sup-m', 'entretenimiento'))
+    expect(await screen.findByText(/ya no se confirma línea por línea/)).toBeTruthy()
+  })
+
+  it('262 · si no se confirma, no se crea nada; «no es compra» va sin cuenta', async () => {
+    H.cola = cola({ fotos: [{ location_id: 'local-a', document_id: 'dp', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'x',
+      fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Pago ficticio', codigo: null, unidad: 'Sp', cantidad: 1, precio_unitario: 1000, total: 1000,
+      supplier_id: 'sup-p', proveedor_ficha: 'Planilla ficticia' }] })
+    render(<InvLineasCostos rol="contador" />)
+    fireEvent.change(await screen.findByLabelText('Todo lo de Planilla ficticia va a'), { target: { value: 'no_compra' } })
+    vi.mocked(window.confirm).mockReturnValueOnce(false)
+    fireEvent.click(screen.getByText('Aplicar a todo'))
+    expect(api.crearReglaFoto).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Aplicar a todo'))
+    expect(vi.mocked(window.confirm).mock.calls[1][0]).toMatch(/no es compra/)
+    await waitFor(() => expect(api.crearReglaFoto).toHaveBeenCalledWith('local-a', 'sup-p', 'no_compra'))
+  })
+
+  it('262 · «Proveedores que no son inventario»: la regla con sus líneas y «Deshacer»; el aviso de la unión de proveedores', async () => {
+    H.cola = cola({
+      reglas_foto: [{ id: 'r1', location_id: 'local-a', supplier_id: 'sup-m', proveedor: 'Músicos ficticios', destino: 'cuenta', cuenta: 'servicios',
+                      en: '2026-12-12T10:00:00Z', rol: 'owner', lineas: 17 },
+                    { id: 'r2', location_id: 'local-a', supplier_id: 'sup-p', proveedor: 'Planilla ficticia', destino: 'no_compra', cuenta: null,
+                      en: '2026-12-12T10:00:00Z', rol: 'owner', lineas: 6 }],
+      reglas_foto_avisos: [{ id: 'r0', location_id: 'local-a', supplier_id: 'sup-x', proveedor: 'Unido ficticio',
+                             nota_baja: 'proveedor unido a uno con otra regla: manda la del que queda', baja_en: '2026-12-12T10:00:00Z' }],
+    })
+    render(<InvLineasCostos rol="owner" />)
+    await screen.findByText(/Proveedores que no son inventario/)
+    const bloque = document.querySelector('[data-bloque="reglas-foto"]') as HTMLElement
+    expect(bloque.textContent).toContain('Proveedores que no son inventario (2)')
+    expect(bloque.querySelector('[data-regla="r1"]')?.textContent).toContain('Músicos ficticios → Servicios · 17 líneas')
+    expect(bloque.querySelector('[data-regla="r2"]')?.textContent).toContain('Planilla ficticia → No es compra')
+    expect(bloque.querySelector('[data-aviso-regla="r0"]')?.textContent).toContain('manda la del que queda')
+    fireEvent.click(within(bloque.querySelector('[data-regla="r1"]') as HTMLElement).getByText('Deshacer'))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Sus 17 línea\(s\) vuelven/)
+    await waitFor(() => expect(api.quitarReglaFoto).toHaveBeenCalledWith('r1'))
+  })
+
+  it('262 · una foto sin proveedor del pago no trae el botón (no hay a quién aplicar la regla)', async () => {
+    H.cola = cola({ fotos: [{ location_id: 'local-a', document_id: 'ds', indice: 0, item: 0, estado: 'recibo_sin_fe', proveedor: 'Sin ficha',
+      fecha: '2026-11-24', moneda: 'CRC', descripcion: 'Algo suelto', codigo: null, unidad: 'Ud', cantidad: 1, precio_unitario: 1000, total: 1000 }] })
+    render(<InvLineasCostos rol="owner" />)
+    expect(await screen.findByLabelText('Destino de la foto Algo suelto')).toBeTruthy()
+    expect(document.querySelector('[data-regla-proveedor]')).toBeNull()
   })
 })

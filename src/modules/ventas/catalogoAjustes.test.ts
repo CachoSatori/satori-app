@@ -34,6 +34,7 @@ const RPC: CatalogoProductosRpc = {
   ],
   categoriasEditables: ['comida', 'bebida', 'menu_especial', 'extras', 'merch', 'otros'],
   categoriasFijas: ['giftcard', 'pax', 'duenos', 'cortesia', 'personal', 'ingredientes'],
+  clasesMix: [],
 }
 
 describe('armarCatalogo', () => {

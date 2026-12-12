@@ -5,7 +5,7 @@
  *
  * Hub personal donde el empleado ve su rendimiento y sus propinas:
  *   Mi evolución — él contra sí mismo: semana y mes a la fecha vs el período anterior, 12 semanas (MiEvolucion)
- *   Resumen      — KPIs ricos del período (vs general y vs meta)
+ *   Resumen      — KPIs ricos del período (vs general y vs meta) y «Mis tapas» (A-001: N5–N7, mig 255)
  *   Por día      — promedios por día de la semana + gráfico + yo-vs-resto
  *   Productos    — top General / Comidas / Bebidas (toggle ₡ / uds)
  *   Semana       — semanas calendario (actual + 4 previas)
@@ -36,6 +36,7 @@ import {
   type PeriodKind,
 } from './miRendimientoUtils'
 import MiEvolucion from './MiEvolucion'
+import MisTapas from './MisTapas'
 import { useEquipoAgregado, useMisCompetencias } from './useEquipoAgregado'
 import { textoMotivoEquipo } from './equipoTextos'
 import type { MiCompetencia } from '../../shared/api/rendimientoEquipo'
@@ -385,8 +386,13 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
 
         {/* ══════════════ RESUMEN ══════════════ */}
         {tab === 'resumen' && activeName && (
-          <ResumenTab myAgg={myAgg} genAgg={genAgg} metas={metas} activeName={activeName} pm={pm} dayRank={dayRank} period={period}
-                      refGeneral={refGeneral} aviso={avisoPeriodo} />
+          <>
+            <ResumenTab myAgg={myAgg} genAgg={genAgg} metas={metas} activeName={activeName} pm={pm} dayRank={dayRank} period={period}
+                        refGeneral={refGeneral} aviso={avisoPeriodo} />
+            {/* A-001 (mig 255): mis tapas (N5–N7) y su evolución; el equipo solo con 4 o más personas. */}
+            <MisTapas nombre={activeName} desde={desdeP} hasta={hastaP} delServidor={delServidor}
+                      tapasPeriodo={equipoPeriodo.datos?.tapas} />
+          </>
         )}
 
         {/* ══════════════ POR DÍA ══════════════ */}

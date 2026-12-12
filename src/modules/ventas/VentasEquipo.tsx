@@ -34,6 +34,8 @@ import { cargarLecturaRango, cargarLecturaResumen, getLocalesVentas, type LocalV
 import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { fi, getMeta, metaColor, ratioCBClass } from './ventasUtils'
+import { getVentasMix } from '../../shared/api/ventasMix'
+import { conIndicadores, tapasPorSalonero, type Tapas } from './mixPorPersona'
 
 const pct1 = (x: number) => `${x.toFixed(1).replace('.', ',')} %`
 const fmtCambio = (x: number | null) => x === null ? 'sin comparación'
@@ -41,6 +43,8 @@ const fmtCambio = (x: number | null) => x === null ? 'sin comparación'
 const claseCambio = (x: number | null, chica = false) => x === null || chica || Math.abs(x) < 0.05 ? 'gris' : x > 0 ? 'sube' : 'baja'
 const fmtVpp = (v: number | null | undefined) => v === null || v === undefined ? '—' : fi(Math.round(v))
 const personasD4 = (v: VentaPorPersona) => v.personasCargadas + v.personasEstimadas
+const fmtN5 = (x: number | null | undefined) => x === null || x === undefined ? '—' : x.toFixed(1).replace('.', ',')
+const fmtPctTapa = (x: number | null | undefined) => x === null || x === undefined ? '—' : pct1(x)
 
 const ORDENES: { id: OrdenEquipo; label: string }[] = [
   { id: 'vpp', label: 'Venta por persona' },
@@ -99,6 +103,16 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
     return () => { vivo = false }
   }, [clave, local, periodo, detalle])
 
+  // A-001 (mig 255): tapas por salonero (N5–N7). Lectura aparte: si falla, las tres columnas dicen «—».
+  const [mix, setMix] = useState<{ clave: string; rpc: Awaited<ReturnType<typeof getVentasMix>> | null } | null>(null)
+  useEffect(() => {
+    if (periodo.tipo === 'hoy') return
+    let vivo = true
+    getVentasMix(local, periodo.desde, periodo.hasta)
+      .then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
+    return () => { vivo = false }
+  }, [clave, local, periodo])
+
   const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso}
     onCambio={e => setSp(escribirBarra(sp, e))} />
 
@@ -124,7 +138,8 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
           Leyendo las ventas del equipo en el PoS{periodo.dias > 62 ? ' (período largo: puede tardar unos segundos)' : ''}…
         </div>
       )}
-      {d && <Contenido d={d} periodo={periodo} bases={bases} metas={metas} detalle={detalle} local={local} />}
+      {d && <Contenido d={d} periodo={periodo} bases={bases} metas={metas} detalle={detalle} local={local}
+        mix={mix && mix.clave === clave ? mix.rpc : undefined} />}
     </div>
   )
 }
@@ -136,9 +151,11 @@ interface ContenidoProps {
   metas:   Meta
   detalle: boolean
   local:   string
+  /** Lectura de la 255: `undefined` = todavía no llegó; `null` = falló (las columnas de tapas dicen «—»). */
+  mix?:    Awaited<ReturnType<typeof getVentasMix>> | null
 }
 
-function Contenido({ d, periodo, bases, metas, detalle, local }: ContenidoProps) {
+function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoProps) {
   const { lectura, lineas } = d
   const fechas = useMemo(() => fechasDe(lineas.dias, periodo), [lineas, periodo])
   const vpp = useMemo(() => vppPorSalonero(lectura.facturas, lectura.nombres, periodo), [lectura, periodo])
@@ -155,6 +172,13 @@ function Contenido({ d, periodo, bases, metas, detalle, local }: ContenidoProps)
     return icpPorNombre(d.propinas, d.empleados, periodo, sals, n => venta.get(n) ?? 0,
       (emp, s) => clavesPropinaDeEmpleado(emp, nombresEmp, s, normNombreIcp), electronicTipCrc)
   }, [detalle, d.propinas, d.empleados, equipo, periodo])
+
+  // N5–N7 por salonero, con el mismo nombre que el resto de la fila (`nombreSalonero`, login + día).
+  const tapas = useMemo(() => (mix ? tapasPorSalonero(mix, lectura.nombres) : null), [mix, lectura])
+  const tapasEquipo = useMemo(() => tapas ? conIndicadores([...tapas.values()].reduce((a, t) => ({
+    mesas: a.mesas + t.mesas, mesasConTapa: a.mesasConTapa + t.mesasConTapa, uTapa: a.uTapa + t.uTapa, uComida: a.uComida + t.uComida,
+    netaTapaCts: a.netaTapaCts + t.netaTapaCts, netaComidaCts: a.netaComidaCts + t.netaComidaCts,
+  }), { mesas: 0, mesasConTapa: 0, uTapa: 0, uComida: 0, netaTapaCts: 0, netaComidaCts: 0 })) : null, [tapas])
 
   const [orden, setOrden] = useState<OrdenEquipo>('vpp')
   const [ficha, setFicha] = useState<string | null>(null)
@@ -218,6 +242,9 @@ function Contenido({ d, periodo, bases, metas, detalle, local }: ContenidoProps)
               <th className="r">Comida/bebida</th>
               <th className="r">Prom/plato</th>
               <th className="r">Ticket/ítem</th>
+              <th className="r" title="Unidades de tapa cada 10 productos de comida de sus mesas">Tapas c/10</th>
+              <th className="r" title="Neta de tapas ÷ neta de comida de sus mesas">Tapas en su venta</th>
+              <th className="r" title="Mesas con al menos una tapa vendida">Mesas con tapa</th>
               {detalle && <>
                 <th className="r">ICP</th>
                 <th className="r">% meta</th>
@@ -232,6 +259,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local }: ContenidoProps)
             {filas.map((f, i) => (
               <FilaTabla key={f.nombre} f={f} i={i} metas={metas} detalle={detalle}
                 ev={evaluacion?.get(f.nombre) ?? null} icp={icp ? icp.get(f.nombre) ?? null : undefined}
+                tapas={tapas ? tapas.get(f.nombre) ?? null : undefined} umbralMesas={umbralMuestraChica(periodo.dias)}
                 abierta={ficha === f.nombre} onAbrir={() => setFicha(ficha === f.nombre ? null : f.nombre)} />
             ))}
           </tbody>
@@ -241,7 +269,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local }: ContenidoProps)
                 <td>—</td>
                 <td>Salón sin mesero<span className="vt2-sub">la factura no se la acredita a nadie · no compite en el ranking · quién comandó se ve en «Por línea»</span></td>
                 <td className="r">{fi(equipo.sinMesero.total)}</td>
-                <td className="r" colSpan={detalle ? 14 : 8} style={{ textAlign: 'right' }}>{equipo.sinMesero.ordenes} órdenes</td>
+                <td className="r" colSpan={detalle ? 17 : 11} style={{ textAlign: 'right' }}>{equipo.sinMesero.ordenes} órdenes</td>
               </tr>
             )}
             <tr className="vt-tbl-footer" data-fila="general">
@@ -255,6 +283,9 @@ function Contenido({ d, periodo, bases, metas, detalle, local }: ContenidoProps)
               <td className={`r ${ratioCBClass(equipo.general.ratioCB)}`}>{equipo.general.ratioCB.toFixed(2)}:1</td>
               <td />
               <td className="r">{fi(equipo.general.ticketItem)}</td>
+              <td className="r" data-col="n5">{fmtN5(tapasEquipo?.n5)}</td>
+              <td className="r" data-col="n6">{fmtPctTapa(tapasEquipo?.n6)}</td>
+              <td className="r" data-col="n7">{fmtPctTapa(tapasEquipo?.n7)}</td>
               {detalle && <td colSpan={6} />}
             </tr>
           </tfoot>
@@ -265,7 +296,9 @@ function Contenido({ d, periodo, bases, metas, detalle, local }: ContenidoProps)
         Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (D4, como «Resumen»).
         «Prom/PAX cargado» es la cifra de antes, solo con personas cargadas. «vs equipo de su turno»: contra la venta por
         persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
-        período (muestra chica; 10 por día, hasta 30).
+        período (muestra chica; 10 por día, hasta 30). Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «c/10» =
+        unidades de tapa cada 10 productos de comida de sus mesas; «en su venta» = neta de tapas ÷ neta de comida; «mesas con
+        tapa» = % de sus mesas con al menos una tapa. No usan personas; en gris con menos de {umbralMuestraChica(periodo.dias)} mesas.
         {detalle && ` ICP = propina electrónica declarada ÷ neta de sus mesas (sin el 10 % de servicio; barra: no aplica).
         Consistencia = % de sus días sobre el Prom/PAX del restaurante ese día. Tendencia = últimos 7 días trabajados contra
         los 7 anteriores (hace falta ${DIAS_PARA_TENDENCIA} días trabajados en el período). Racha = días seguidos sobre su meta de Prom/PAX.`}
@@ -303,9 +336,12 @@ function Cifra({ id, label, valor, periodo, cmps, sub }: {
   )
 }
 
-function FilaTabla({ f, i, metas, detalle, ev, icp, abierta, onAbrir }: {
+function FilaTabla({ f, i, metas, detalle, ev, icp, abierta, onAbrir, tapas, umbralMesas }: {
   f: FilaEquipo; i: number; metas: Meta; detalle: boolean
   ev: Evaluacion | null
+  /** `undefined` = no hay lectura de la 255; `null` = sin mesas de salón en el período. */
+  tapas: Tapas | null | undefined
+  umbralMesas: number
   /** `undefined` = no se pudieron leer las propinas. */
   icp: IcpFila | undefined
   abierta: boolean; onAbrir: () => void
@@ -338,6 +374,15 @@ function FilaTabla({ f, i, metas, detalle, ev, icp, abierta, onAbrir }: {
       <td className={`r ${f.muestraChica ? '' : ratioCBClass(f.ratioCB)}`} data-col="ratioCB">{f.ratioCB.toFixed(2)}:1</td>
       <td className="r" data-col="promPlato">{f.promPlato > 0 ? fi(f.promPlato) : '—'}</td>
       <td className="r" data-col="ticketItem">{fi(f.ticketItem)}</td>
+      {(() => {
+        const chica = !tapas || tapas.mesas < umbralMesas
+        const st = chica && !f.muestraChica ? { color: 'var(--c-gris)' } : undefined
+        return <>
+          <td className="r" data-col="n5" style={st}>{fmtN5(tapas?.n5)}</td>
+          <td className="r" data-col="n6" style={st}>{fmtPctTapa(tapas?.n6)}</td>
+          <td className="r" data-col="n7" style={st}>{fmtPctTapa(tapas?.n7)}</td>
+        </>
+      })()}
       {detalle && <>
         <td className="r" data-col="icp">{icp === undefined || icp === null ? '—' : icp === 'barra' ? 'no aplica' : pct1(icp.icp)}</td>
         <td className="r" data-col="pctMeta">{ev?.pctMeta == null ? '—' : `${ev.pctMeta.toFixed(0)} %`}</td>

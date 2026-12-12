@@ -425,7 +425,12 @@ begin
            count(*) filter (where f.fuera = 'duenos')                                as fuera_duenos,
            count(*) filter (where f.fuera = 'regalia')                               as fuera_regalia,
            count(*) filter (where f.fuera = 'menu')                                  as fuera_menu,
-           count(*) filter (where f.inferido)                                        as inferidas
+           count(*) filter (where f.inferido)                                        as inferidas,
+           -- N5–N7 del local (todas las mesas de la base, no solo las de meseros): para Mi Rendimiento de gerencia
+           coalesce(sum(f.u_tapa) filter (where f.fuera is null), 0)                 as u_tapa,
+           coalesce(sum(f.u_comida) filter (where f.fuera is null), 0)               as u_comida,
+           coalesce(sum(floor(f.neta_tapa * 100 + 0.5)) filter (where f.fuera is null), 0)   as neta_tapa_cts,
+           coalesce(sum(floor(f.neta_comida * 100 + 0.5)) filter (where f.fuera is null), 0) as neta_comida_cts
     from f group by f.turno
   ),
   gr as (

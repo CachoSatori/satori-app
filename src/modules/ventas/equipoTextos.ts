@@ -14,3 +14,11 @@ export function textoMotivoEquipo(d: EquipoAgregado | null): string | null {
   if (d.motivo === 'sin_ventas') return AVISO_SIN_VENTAS
   return null
 }
+
+/**
+ * Mig 261: «#N de M en venta por persona» solo entre quienes atendieron la muestra mínima de personas del período
+ * (la de «Equipo» de Ventas). Si no llegaste, en vez de la posición va este aviso.
+ */
+export function textoMuestraChica(min: number): string {
+  return `Tu posición en venta por persona aparece cuando atendés al menos ${min} personas en el período (con menos, el promedio se mueve mucho).`
+}

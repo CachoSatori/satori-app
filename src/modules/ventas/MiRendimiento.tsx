@@ -32,13 +32,14 @@ import {
 import {
   resolvePeriod, datesInPeriod, dowBreakdown, bestDowIndex,
   icpVsTeam, icpEquipoDelMes, sumElectronicTips, shiftMonth, monthLabelLong, lastWorkedDate,
-  dailyPromPaxSeries, movingAverage, ROLES_CON_EQUIPO,
-  type PeriodKind,
+  dailyPromPaxSeries, movingAverage, ROLES_CON_EQUIPO, rankingVentaPorPersona, diasEntre,
+  type PeriodKind, type RankingPeriodo,
 } from './miRendimientoUtils'
+import { umbralMuestraChica } from './equipoV2'
 import MiEvolucion from './MiEvolucion'
 import MisTapas from './MisTapas'
 import { useEquipoAgregado, useMisCompetencias } from './useEquipoAgregado'
-import { textoMotivoEquipo } from './equipoTextos'
+import { textoMotivoEquipo, textoMuestraChica } from './equipoTextos'
 import type { MiCompetencia } from '../../shared/api/rendimientoEquipo'
 import { todayCR } from '../../shared/utils'
 import { ROLE_LABELS } from '../../shared/constants'
@@ -94,8 +95,14 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   // Mig 191: el personal (no gerencia) recibe del PoS SOLO sus propias facturas. Lo que compara contra el equipo
   // (general, ranking, «resto», ICP del equipo, competencias) no se puede sacar de ahí: le llega ya agregado de la
   // base (mig 194). Gerencia y el owner en «Ver como» comparan con los datos que leen (todo el equipo).
-  const conEquipo = verComo || ROLES_CON_EQUIPO.includes(perfilLogueado?.role ?? '')
+  // Mig 261 (decisión del dueño 12-dic): la vista del PERSONAL no muestra ningún monto total de venta, solo promedios.
+  // Es la de quien se mira: el perfil logueado, o el empleado elegido en «Ver como» (el owner ve lo mismo que esa persona).
+  const vistaPersonal = !ROLES_CON_EQUIPO.includes((verComo ? employee?.role : perfilLogueado?.role) ?? '')
+  // H3 (261): «Ver como» a alguien del personal = EXACTAMENTE su vista: las comparaciones salen de la base con SU id
+  // (`p_empleado`), no de los datos del owner. «Ver como» a gerencia sigue comparando con los datos que lee el owner.
+  const conEquipo = verComo ? !vistaPersonal : ROLES_CON_EQUIPO.includes(perfilLogueado?.role ?? '')
   const delServidor = !conEquipo
+  const empleadoVerComo = verComo && vistaPersonal ? employee?.id ?? null : null
   const today       = todayCR()
 
   const allSals = useMemo(() => allSaloneros(dias), [dias])
@@ -155,7 +162,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   // ── El equipo agregado (mig 194), solo para el personal ──────
   const desdeP = periodDates.length ? periodDates.reduce((a, b) => (a < b ? a : b)) : ''
   const hastaP = periodDates.length ? periodDates.reduce((a, b) => (a > b ? a : b)) : ''
-  const equipoPeriodo = useEquipoAgregado(delServidor && !!activeName, desdeP, hastaP)
+  const equipoPeriodo = useEquipoAgregado(delServidor && !!activeName, desdeP, hastaP, empleadoVerComo)
 
   // ── Agregados de ventas del período ──────────────────────────
   const myAgg  = useMemo(
@@ -164,22 +171,20 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   )
   const genAgg = useMemo(() => aggGeneral(periodDates, dias, pm), [periodDates, dias, pm])
 
-  // Ranking del período — posición del empleado por ventas totales del período
-  // (Hoy/Semana/Mes/Rango). Es una POSICIÓN, no expone el monto.
-  const dayRank = useMemo(() => {
+  // Ranking del período por VENTA POR PERSONA (mig 261, decisión del dueño 12-dic; antes, por venta total). Entran solo
+  // quienes llegan a la muestra mínima de personas de «Equipo» (`umbralMuestraChica`: 30, no más de 10 por día del
+  // período). Si yo no llego, sin posición y con el aviso. Es una POSICIÓN: no expone montos.
+  const muestraMin = umbralMuestraChica(desdeP && hastaP ? diasEntre(desdeP, hastaP) : 1)
+  const dayRank = useMemo<RankingPeriodo | null>(() => {
     if (delServidor) {
-      const r = equipoPeriodo.datos?.ranking
-      return r ? { pos: r.posicion, of: r.de } : null
+      const d = equipoPeriodo.datos
+      const r = d?.ranking
+      if (r) return { pos: r.posicion, of: r.de, muestraMin: r.muestra_min ?? muestraMin }
+      return d?.ranking_motivo === 'muestra_chica' ? { pos: null, of: null, muestraMin: d.muestra_min ?? muestraMin } : null
     }
     if (!activeName || periodDates.length === 0) return null
-    const ranked = allSals
-      .map(n => ({ n, total: aggSalonero(n, periodDates, dias, pm).total }))
-      .filter(r => r.total > 0)
-      .sort((a, b) => b.total - a.total)
-    const idx = ranked.findIndex(r => r.n === activeName)
-    if (idx < 0) return null
-    return { pos: idx + 1, of: ranked.length }
-  }, [delServidor, equipoPeriodo.datos, activeName, periodDates, allSals, dias, pm])
+    return rankingVentaPorPersona(activeName, allSals.map(n => aggSalonero(n, periodDates, dias, pm)), muestraMin)
+  }, [delServidor, equipoPeriodo.datos, activeName, periodDates, allSals, dias, pm, muestraMin])
 
   // La referencia de «vs general»: la del restaurante, calculada acá (gerencia) o la que devuelve la 194 (personal).
   const refGeneral = useMemo<RefGeneral | null>(() => {
@@ -245,7 +250,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   )
   const [selMonth, setSelMonth] = useState<string>(today.slice(0, 7))
   const finMes = (() => { const [y, m] = selMonth.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) })()
-  const equipoICP = useEquipoAgregado(delServidor && !!activeName, `${selMonth}-01`, finMes < today ? finMes : today)
+  const equipoICP = useEquipoAgregado(delServidor && !!activeName, `${selMonth}-01`, finMes < today ? finMes : today, empleadoVerComo)
 
   // Agrupar mis propinas por mes (Q1/Q2) — misma lógica que Mis Propinas
   const byMonth = useMemo(() => {
@@ -288,7 +293,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
 
   // Competencias: el personal recibe su lugar de la base (194), con el nombre y los puntos del líder (decisiones A y B, 18-nov); del resto, nada.
   const idsComps = useMemo(() => comps.filter(c => c.parts?.includes(activeName)).map(c => c.id), [comps, activeName])
-  const misComps = useMisCompetencias(delServidor && !!activeName, idsComps)
+  const misComps = useMisCompetencias(delServidor && !!activeName, idsComps, empleadoVerComo)
 
   // Totales de propinas (12m)
   const totalEarned = myAttendance.reduce((s, r) => s + (r.payout_crc ?? 0), 0)
@@ -380,7 +385,8 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
         {tab === 'evolucion' && (
           activeName
             ? <MiEvolucion nombre={activeName} fechas={dates} dias={dias} pm={pm} hoy={today}
-                           propinas={myAttendance} consultarEquipo={!verComo} />
+                           propinas={myAttendance} consultarEquipo={!verComo || vistaPersonal} vistaPersonal={vistaPersonal}
+                           empleadoId={empleadoVerComo} />
             : <div className="mr-empty"><div className="mr-empty-icon">📈</div><div className="mr-empty-title">Sin ventas individuales</div><div className="mr-empty-sub">Tu evolución se arma con tus ventas. Mirá tus propinas en <strong>¥ Propinas</strong>.</div></div>
         )}
 
@@ -421,7 +427,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
             noLink={noLink} employee={employee}
             byMonth={byMonth} monthsWithData={monthsWithData}
             selMonth={selMonth} setSelMonth={setSelMonth} today={today}
-            icp={icp} activeName={activeName} avisoEquipo={avisoICP}
+            icp={icp} activeName={activeName} avisoEquipo={avisoICP} vistaPersonal={vistaPersonal}
             totals={{ curEarn, totalShifts, totalHours, totalEarned }}
           />
         )}
@@ -500,7 +506,7 @@ function ResumenTab({ myAgg, metas, activeName, pm, dayRank, period, refGeneral,
   myAgg: ReturnType<typeof aggSalonero> | null
   genAgg: ReturnType<typeof aggGeneral>
   metas?: Meta; activeName: string; pm: ProductMap
-  dayRank: { pos: number; of: number } | null
+  dayRank: RankingPeriodo | null
   period: ReturnType<typeof resolvePeriod>
 }) {
   if (!myAgg || myAgg.days === 0) {
@@ -528,15 +534,18 @@ function ResumenTab({ myAgg, metas, activeName, pm, dayRank, period, refGeneral,
     <>
       <div className="vt-sl">{period.label} · {activeName} · {myAgg.days} día{myAgg.days !== 1 ? 's' : ''}</div>
 
-      {dayRank && (
-        <div className="mr-card accent" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+      {dayRank && dayRank.pos !== null && (
+        <div className="mr-card accent" data-testid="mr-ranking" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <span style={{ fontSize: '1.5rem' }}>{dayRank.pos === 1 ? '🥇' : dayRank.pos === 2 ? '🥈' : dayRank.pos === 3 ? '🥉' : '🏅'}</span>
           <div>
             <div style={{ fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontSize: '1.05rem', color: 'var(--c-tinta)' }}>
-              #{dayRank.pos} <span style={{ color: 'var(--c-gris)', fontWeight: 400 }}>de {dayRank.of} en ventas · {period.label}</span>
+              #{dayRank.pos} <span style={{ color: 'var(--c-gris)', fontWeight: 400 }}>de {dayRank.of} en venta por persona · {period.label}</span>
             </div>
           </div>
         </div>
+      )}
+      {dayRank && dayRank.pos === null && (
+        <div className="mr-icp-sub" role="note" data-testid="mr-ranking-muestra">{textoMuestraChica(dayRank.muestraMin)}</div>
       )}
 
       <div className="cd-saldos-bar">
@@ -861,8 +870,10 @@ function SemanaTab({ weekData, series, today }: {
 }
 
 // ── PROPINAS ──────────────────────────────────────────────────
-function PropinasTab({ noLink, employee, byMonth, monthsWithData, selMonth, setSelMonth, today, icp, activeName, totals, avisoEquipo }: {
+function PropinasTab({ noLink, employee, byMonth, monthsWithData, selMonth, setSelMonth, today, icp, activeName, totals, avisoEquipo, vistaPersonal }: {
   avisoEquipo: string | null
+  /** Mig 261: la vista del personal no muestra su venta (sí su propina generada). */
+  vistaPersonal: boolean
   noLink: boolean; employee: Employee | null
   byMonth: Record<string, { q1Days: number; q1Hours: number; q1Earn: number; q2Days: number; q2Hours: number; q2Earn: number }>
   monthsWithData: string[]
@@ -917,12 +928,14 @@ function PropinasTab({ noLink, employee, byMonth, monthsWithData, selMonth, setS
       {/* ICP electrónico + benchmark del equipo */}
       {showIcp ? (
         <>
-          <div className="vt-sl">ICP electrónico · propina electrónica generada / ventas</div>
+          <div className="vt-sl">ICP electrónico · propina electrónica generada / {vistaPersonal ? 'tu venta' : 'ventas'}</div>
           <div className="mr-icp">
             <div className="mr-icp-card">
               <div className="mr-icp-label">Mi ICP electrónico · {monthLabelLong(selMonth)}</div>
               <div className="mr-icp-val">{icp.mine.toFixed(1)}%</div>
-              <div className="mr-icp-sub">{fi(icp.myGen)} generado / {fi(icp.myVentas)} ventas</div>
+              <div className="mr-icp-sub" data-testid="mr-icp-sub">
+                {vistaPersonal ? `${fi(icp.myGen)} de propina electrónica generada` : `${fi(icp.myGen)} generado / ${fi(icp.myVentas)} ventas`}
+              </div>
             </div>
             {icp.teamDisponible && (
             <div className="mr-icp-card team">

@@ -7,7 +7,7 @@ corre el SQL armado). Nunca prod.
 
   python3 scripts/sql/253_pruebas.py --armar [--con-250] [--mutar X] [--compacto]   # imprime el SQL armado (no conecta)
       --compacto: sin líneas de comentario ni vacías (el conector tiene tope de tamaño). Mismos casos.
-      --sin-volumen: sin el caso 12 (P2); para las mutaciones (13 casos).
+      --sin-volumen: sin el caso 12 (P2); para las mutaciones (14 casos).
       --con-250: agrega las partes 1 y 2 de la 250 antes (staging al 11-dic no la tiene; prod sí).
   python3 scripts/sql/253_pruebas.py --mutaciones-juntas [--compacto]   # TODAS las mutaciones en una transacción
       (staging ya con la 250 en la base, o sumar a mano --con-250: este modo la incluye siempre)
@@ -29,7 +29,16 @@ BATERIA = RAIZ / 'scripts/sql/253_pruebas.sql'
 MUTACIONES: dict[str, tuple] = {
     # pisa una hora guardada (lo nuevo manda sobre lo guardado)
     'pisa_hora': ([('pedido_registra_en   = coalesce(l.pedido_registra_en,   et.h1)',
-                    'pedido_registra_en   = coalesce(et.h1, l.pedido_registra_en)', 1)], {'06'}),
+                    'pedido_registra_en   = coalesce(et.h1, l.pedido_registra_en)', 1)], {'06', '15'}),
+    # pisa cada una de las otras cuatro horas (el 06 solo mira registra; el 15 mira las cinco)
+    'pisa_envia': ([('pedido_envia_en      = coalesce(l.pedido_envia_en,      et.h2)',
+                     'pedido_envia_en      = coalesce(et.h2, l.pedido_envia_en)', 1)], {'15'}),
+    'pisa_preparando': ([('pedido_preparando_en = coalesce(l.pedido_preparando_en, et.h3)',
+                          'pedido_preparando_en = coalesce(et.h3, l.pedido_preparando_en)', 1)], {'15'}),
+    'pisa_prepara': ([('pedido_prepara_en    = coalesce(l.pedido_prepara_en,    et.h4)',
+                       'pedido_prepara_en    = coalesce(et.h4, l.pedido_prepara_en)', 1)], {'15'}),
+    'pisa_sirve': ([('pedido_sirve_en      = coalesce(l.pedido_sirve_en,      et.h5)',
+                     'pedido_sirve_en      = coalesce(et.h5, l.pedido_sirve_en)', 1)], {'15'}),
     # toca otra columna además de las horas
     'toca_monto': ([('       set pedido_registra_en   = coalesce(',
                      '       set monto = l.monto + 1, pedido_registra_en   = coalesce(', 1)], {'04'}),
@@ -79,7 +88,7 @@ def partes_250() -> str:
 def sin_volumen(sql: str) -> str:
     """Sin el caso 12 (volumen): para las mutaciones, que no lo necesitan (el 04 ya mide la huella de toda la tabla)."""
     i, j = sql.index('-- 12 VOLUMEN'), sql.index('-- 13 caja intacta')
-    return (sql[:i] + sql[j:]).replace('v_esp constant int := 14;', 'v_esp constant int := 13;').replace(
+    return (sql[:i] + sql[j:]).replace('v_esp constant int := 15;', 'v_esp constant int := 14;').replace(
         "select detalle into v_info from _r253 where caso like '12 %';", "v_info := '(sin el caso 12)';")
 
 
@@ -149,6 +158,8 @@ begin
   if not (select l.pedido_registra_en = timestamptz '2026-12-10 20:00:00-06'
             from public.pos_ndf_ticket_lines l join public.pos_ndf_tickets t on t.id = l.ticket_id
            where t.local = 'zz-prueba-253' and t.numero_factura = '99253002') then v_mal := v_mal || '06,'; end if;
+  -- 15 no pisa ninguna de las cinco (sub-bloque que se deshace solo)
+  if pg_temp.caso15() not like 'ok %' then v_mal := v_mal || '15,'; end if;
   -- 07 no inserta
   if exists (select 1 from public.pos_ndf_ticket_lines l join public.pos_ndf_tickets t on t.id = l.ticket_id
               where t.local = 'zz-prueba-253' and l.codigo_producto = 'ZZ253-Z') then v_mal := v_mal || '07,'; end if;
@@ -176,7 +187,7 @@ def mutaciones_juntas() -> str:
     """Todas las mutaciones en UNA transacción descartada (el conector tiene tope de tamaño): el cuerpo de la 253 va UNA vez
     (compactado) y cada mutación es un `replace()` de SU ancla (la misma de MUTACIONES, compactada igual; se exige que
     aparezca exactamente las veces dichas). Por cada una, la 253 rota se crea en un sub-bloque, se corren los casos que
-    pueden morder (01 02 03 04 06 07 10 11, los mismos de la batería en forma corta) y el sub-bloque se deshace.
+    pueden morder (01 02 03 04 06 07 10 11 15, los mismos de la batería en forma corta) y el sub-bloque se deshace.
     Termina con «253-MUT-OK» si cada mutación hizo caer al menos sus casos esperados; si no, «253-MUT-FALLAN»."""
     bat = BATERIA.read_text()
     i, j = bat.index('create temp table _r253'), bat.index('-- 01 catálogo')

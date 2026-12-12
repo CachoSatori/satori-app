@@ -95,10 +95,10 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   // Mig 191: el personal (no gerencia) recibe del PoS SOLO sus propias facturas. Lo que compara contra el equipo
   // (general, ranking, «resto», ICP del equipo, competencias) no se puede sacar de ahí: le llega ya agregado de la
   // base (mig 194). Gerencia y el owner en «Ver como» comparan con los datos que leen (todo el equipo).
-  // Mig 258 (decisión del dueño 12-dic): la vista del PERSONAL no muestra ningún monto total de venta, solo promedios.
+  // Mig 261 (decisión del dueño 12-dic): la vista del PERSONAL no muestra ningún monto total de venta, solo promedios.
   // Es la de quien se mira: el perfil logueado, o el empleado elegido en «Ver como» (el owner ve lo mismo que esa persona).
   const vistaPersonal = !ROLES_CON_EQUIPO.includes((verComo ? employee?.role : perfilLogueado?.role) ?? '')
-  // H3 (258): «Ver como» a alguien del personal = EXACTAMENTE su vista: las comparaciones salen de la base con SU id
+  // H3 (261): «Ver como» a alguien del personal = EXACTAMENTE su vista: las comparaciones salen de la base con SU id
   // (`p_empleado`), no de los datos del owner. «Ver como» a gerencia sigue comparando con los datos que lee el owner.
   const conEquipo = verComo ? !vistaPersonal : ROLES_CON_EQUIPO.includes(perfilLogueado?.role ?? '')
   const delServidor = !conEquipo
@@ -171,7 +171,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   )
   const genAgg = useMemo(() => aggGeneral(periodDates, dias, pm), [periodDates, dias, pm])
 
-  // Ranking del período por VENTA POR PERSONA (mig 258, decisión del dueño 12-dic; antes, por venta total). Entran solo
+  // Ranking del período por VENTA POR PERSONA (mig 261, decisión del dueño 12-dic; antes, por venta total). Entran solo
   // quienes llegan a la muestra mínima de personas de «Equipo» (`umbralMuestraChica`: 30, no más de 10 por día del
   // período). Si yo no llego, sin posición y con el aviso. Es una POSICIÓN: no expone montos.
   const muestraMin = umbralMuestraChica(desdeP && hastaP ? diasEntre(desdeP, hastaP) : 1)
@@ -872,7 +872,7 @@ function SemanaTab({ weekData, series, today }: {
 // ── PROPINAS ──────────────────────────────────────────────────
 function PropinasTab({ noLink, employee, byMonth, monthsWithData, selMonth, setSelMonth, today, icp, activeName, totals, avisoEquipo, vistaPersonal }: {
   avisoEquipo: string | null
-  /** Mig 258: la vista del personal no muestra su venta (sí su propina generada). */
+  /** Mig 261: la vista del personal no muestra su venta (sí su propina generada). */
   vistaPersonal: boolean
   noLink: boolean; employee: Employee | null
   byMonth: Record<string, { q1Days: number; q1Hours: number; q1Earn: number; q2Days: number; q2Hours: number; q2Earn: number }>

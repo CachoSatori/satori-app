@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 //
 // Mi Rendimiento muestra la franja «no se pudo leer el PoS» cuando la carga no salió 'ok', y
-// lo dice (desde el 16-nov no hay Excel de respaldo). Desde la 258 es el camino de GERENCIA (el personal lee
+// lo dice (desde el 16-nov no hay Excel de respaldo). Desde la 261 es el camino de GERENCIA (el personal lee
 // `pos_mi_dias`: ver MiRendimientoWrap.fuente.test.tsx).
 import { describe, it, expect, vi } from 'vitest'
 import { render, waitFor } from '@testing-library/react'

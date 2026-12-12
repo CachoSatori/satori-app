@@ -5,7 +5,7 @@
  *   - Propinas (empleado vinculado + historial de asistencia 12m) para la pestaña Propinas
  * Mantiene el bundle separado del VentasModule completo.
  *
- * Mig 258 (decisión del dueño 12-dic): el personal (salonero, barman, barback, runner, cocina) NO recibe su venta total:
+ * Mig 261 (decisión del dueño 12-dic): el personal (salonero, barman, barback, runner, cocina) NO recibe su venta total:
  * sus días salen de `pos_mi_dias` en promedios. Ver el efecto de abajo.
  *
  * «Ver como» (firmado por el dueño, 2026-10-29): SOLO el OWNER puede elegir a otro empleado
@@ -55,7 +55,7 @@ export default function MiRendimientoWrap() {
 
   useEffect(() => {
     let alive = true
-    // Mig 258 (decisión del dueño 12-dic, «pantalla + base»): el PERSONAL no recibe su venta total. Sus días salen de
+    // Mig 261 (decisión del dueño 12-dic, «pantalla + base»): el PERSONAL no recibe su venta total. Sus días salen de
     // `pos_mi_dias` (promedios redondeados, personas y unidades), armados en el mismo `DiasMap` a su nombre
     // (`armarDiasPersonales`). Gerencia sigue leyendo las facturas del local (`cargarDias`), y el owner en «Ver como» a
     // alguien del personal ve el balde de esa persona armado con SUS promedios: exactamente lo que ve ella.

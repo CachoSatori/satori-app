@@ -335,13 +335,13 @@ export function diasEntre(desde: string, hasta: string): number {
 }
 
 /**
- * El lugar en el ranking del período (mig 258). `pos`/`of` null = no llegó a la muestra mínima (`muestraMin` personas):
+ * El lugar en el ranking del período (mig 261). `pos`/`of` null = no llegó a la muestra mínima (`muestraMin` personas):
  * la pantalla muestra el aviso en vez de la posición.
  */
 export interface RankingPeriodo { pos: number | null; of: number | null; muestraMin: number }
 
 /**
- * Ranking por VENTA POR PERSONA (decisión del dueño 12-dic; antes, por venta total), la misma regla que la 258 en la
+ * Ranking por VENTA POR PERSONA (decisión del dueño 12-dic; antes, por venta total), la misma regla que la 261 en la
  * base: entran quienes tienen venta y llegan a `muestraMin` personas en el período; a igual venta por persona, el
  * empate favorece (1 + cuántos tienen MÁS). `null` si la persona no vendió en el período.
  */

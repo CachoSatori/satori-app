@@ -1,18 +1,18 @@
--- 258_rollback · Vuelta atrás de la 258 (Mi Rendimiento sin la venta total del personal). Deja las cuatro funciones
+-- 261_rollback · Vuelta atrás de la 261 (Mi Rendimiento sin la venta total del personal). Deja las cuatro funciones
 -- reemplazadas como estaban (252 y 255, letra por letra: md5 de prod del 12-dic, con sus firmas, permisos y comentarios),
 -- la política de lectura de ventas_dias como estaba, y borra pos_mi_dias y _pos_rend_yo_de. Antes de correrlo en
 -- prod: firma del dueño y, en el mismo momento, el revert del CÓDIGO de la app (la pantalla del personal lee pos_mi_dias;
--- sin ella ve «sin ventas» hasta el revert). El .sql de la 258 se queda en main y su fila del ledger también (regla 10).
+-- sin ella ve «sin ventas» hasta el revert). El .sql de la 261 se queda en main y su fila del ledger también (regla 10).
 -- No toca ventas, propinas ni caja.
 begin;
 
-do $guarda258r$
+do $guarda261r$
 begin
   if to_regprocedure('public.pos_mi_dias(text,date,date,uuid)') is null then
-    raise exception '258 rollback: la 258 no está aplicada: se para sin tocar nada';
+    raise exception '261 rollback: la 261 no está aplicada: se para sin tocar nada';
   end if;
 end
-$guarda258r$;
+$guarda261r$;
 
 create or replace function public.pos_ventas_tickets_rango(
   p_local  text,
@@ -370,7 +370,7 @@ comment on function public.pos_ventas_lineas(uuid[], integer, integer) is
 comment on function public.pos_mi_rendimiento_equipo(text, date, date) is
   'Mig 194 (+255). Agregados del equipo para Mi Rendimiento (posición, general, mediana/promedio por persona, Prom/PAX por día de semana, ICP del equipo, tapas N5–N7). Sin filas ni montos de otras personas. Siempre: proporciones del local, año pasado, Prom/PAX por día, ICP y tapas del local; con menos de 4 personas, sin posición, sin cuántas son y sin promedio/mediana.';
 
-do $huella258r$
+do $huella261r$
 declare r record;
 begin
   for r in select * from (values
@@ -380,20 +380,20 @@ begin
     ('public.pos_mi_competencia(text,text)',                                           'b355eb2c65659445e1950ce1ed18b6eb')
   ) as x(fn, esperado) loop
     if (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure(r.fn)) is distinct from r.esperado then
-      raise exception '258 rollback: % no volvió a la 252/255: se deshace todo', r.fn;
+      raise exception '261 rollback: % no volvió a la 252/255: se deshace todo', r.fn;
     end if;
   end loop;
   if to_regprocedure('public.pos_mi_rendimiento_equipo(text,date,date,uuid)') is not null
      or to_regprocedure('public.pos_mi_competencia(text,text,uuid)') is not null
      or to_regprocedure('public._pos_rend_yo_de(text,uuid)') is not null then
-    raise exception '258 rollback: quedó una firma de la 258: se deshace todo';
+    raise exception '261 rollback: quedó una firma de la 261: se deshace todo';
   end if;
   if (select string_agg(p.policyname || '=' || md5(coalesce(p.qual, '') || '|' || coalesce(p.with_check, '')), ',' order by p.policyname)
         from pg_policies p where p.schemaname = 'public' and p.tablename = 'ventas_dias')
      is distinct from 'ventas_dias_read=13d7073f682231d8594175d5c46a4d72,ventas_dias_write=dfbdcd7219728284177622f87dbbc526' then
-    raise exception '258 rollback: las políticas de ventas_dias no volvieron: se deshace todo';
+    raise exception '261 rollback: las políticas de ventas_dias no volvieron: se deshace todo';
   end if;
 end
-$huella258r$;
+$huella261r$;
 
 commit;

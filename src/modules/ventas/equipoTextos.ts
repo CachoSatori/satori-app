@@ -16,7 +16,7 @@ export function textoMotivoEquipo(d: EquipoAgregado | null): string | null {
 }
 
 /**
- * Mig 258: «#N de M en venta por persona» solo entre quienes atendieron la muestra mínima de personas del período
+ * Mig 261: «#N de M en venta por persona» solo entre quienes atendieron la muestra mínima de personas del período
  * (la de «Equipo» de Ventas). Si no llegaste, en vez de la posición va este aviso.
  */
 export function textoMuestraChica(min: number): string {

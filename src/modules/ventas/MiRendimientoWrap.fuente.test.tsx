@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 //
-// Mig 258 (decisión del dueño 12-dic, «pantalla + base»): de dónde salen las ventas de Mi Rendimiento, por rol.
+// Mig 261 (decisión del dueño 12-dic, «pantalla + base»): de dónde salen las ventas de Mi Rendimiento, por rol.
 //   · Personal (salonero, barman…): SOLO `pos_mi_dias` (promedios); nunca las facturas (`cargarDias`).
 //   · Gerencia: las facturas del local, como antes; nunca `pos_mi_dias`.
 //   · Owner en «Ver como» a alguien del personal: las facturas del local y, para esa persona, `pos_mi_dias` con su id.
@@ -46,7 +46,7 @@ beforeEach(() => {
   H.getEmployeeByProfileId.mockReset()
 })
 
-describe('Mi Rendimiento · fuente de ventas por rol (mig 258)', () => {
+describe('Mi Rendimiento · fuente de ventas por rol (mig 261)', () => {
   it('salonero: lee pos_mi_dias de su local y NUNCA las facturas; ve promedios, no la venta', async () => {
     H.profile = { id: 'p-sal', full_name: 'Persona Ficticia', role: 'salonero' }
     H.getEmployeeByProfileId.mockResolvedValue(SAL)

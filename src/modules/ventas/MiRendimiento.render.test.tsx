@@ -32,7 +32,7 @@ const EQUIPO_OK = {
   equipo: { de: 5,
     mediana:  { prom_pax: 9500, beb_pax: 0.8, comida_pax: 2.4, prom_ticket: 3000, pax_dia: 12.0 },
     promedio: { prom_pax: 9800, beb_pax: 0.85, comida_pax: 2.5, prom_ticket: 3050, pax_dia: 11.5 },
-    // Mig 258: al personal no le llega la posición por ventas.
+    // Mig 261: al personal no le llega la posición por ventas.
     mi_posicion: { prom_pax: 1, beb_pax: 3, comida_pax: 2, prom_ticket: 4, pax_dia: 2 } },
   por_dow: [0, 1, 2, 3, 4, 5, 6].map(dow => ({ dow, prom_pax: 8800 })),
   icp_equipo: 3.4,
@@ -159,7 +159,7 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
     it('Mi evolución: «Tu lugar en el equipo» con posiciones y mediana, sin nombres de otros', async () => {
       const { findByTestId, getByTestId, queryByText } = renderHub()
       expect((await findByTestId('evo-ranking')).textContent).toContain('2.º de 5 en venta por persona')
-      // Mig 258: «Venta por persona» = la posición del ranking (con muestra mínima); sin fila «Ventas» para el personal.
+      // Mig 261: «Venta por persona» = la posición del ranking (con muestra mínima); sin fila «Ventas» para el personal.
       expect(getByTestId('evo-equipo').textContent).toContain('Venta por persona2.º de 5')
       expect(getByTestId('evo-equipo').textContent).not.toContain('Ventas')
       expect(getByTestId('evo-equipo').textContent).toContain('₡9.500')     // mediana
@@ -209,7 +209,7 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
       const { container, getByText, getAllByText, findByText, getByTestId } = renderHub()
       fireEvent.click(tabsOf(container)[TAB.propinas])
       expect(getAllByText(/ICP electrónico/).length).toBeGreaterThan(0)  // no "propinas cobradas"
-      // numerador = generado; mig 258: sin «₡… ventas» al lado (solo su propina generada)
+      // numerador = generado; mig 261: sin «₡… ventas» al lado (solo su propina generada)
       expect(getByTestId('mr-icp-sub').textContent).toMatch(/de propina electrónica generada$/)
       expect(getByTestId('mr-icp-sub').textContent).not.toMatch(/ventas/)
       expect(getByText(/Total cobrado/)).toBeTruthy()                     // take-home (payout) intacto
@@ -272,8 +272,8 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
     })
   })
 
-  // Mig 258 (decisión del dueño 12-dic): el personal no ve su venta total en ningún lado; gerencia, igual que antes.
-  describe('MiRendimiento · la venta total, por rol (mig 258)', () => {
+  // Mig 261 (decisión del dueño 12-dic): el personal no ve su venta total en ningún lado; gerencia, igual que antes.
+  describe('MiRendimiento · la venta total, por rol (mig 261)', () => {
     const filaVentas = (c: HTMLElement) => Array.from(c.querySelectorAll('[data-testid="evo-comparacion"] tr'))
       .find(tr => tr.querySelector('td')?.textContent === 'Ventas') ?? null
 
@@ -335,7 +335,7 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
     it('Por día, Resumen, Propinas y Competencias comparan con sus propios datos (sin pedir el período a la 194)', () => {
       const { container, getByText, getAllByText } = renderHub()
       fireEvent.click(tabsOf(container)[TAB.resumen])
-      expect(getByText(/de 1 en venta por persona ·/)).toBeTruthy()   // mig 258: BETO no llega a la muestra mínima
+      expect(getByText(/de 1 en venta por persona ·/)).toBeTruthy()   // mig 261: BETO no llega a la muestra mínima
       expect(getAllByText(/vs general/).length).toBeGreaterThan(0)
       fireEvent.click(tabsOf(container)[TAB.dia])
       expect(getByText(/Yo vs restaurante/)).toBeTruthy()
@@ -358,7 +358,7 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
       expect(H.llamadas).toHaveLength(0)
     })
 
-    // Mig 258, H3: a alguien del personal, EXACTAMENTE lo que ve esa persona (ranking, local, «Tu lugar en el equipo»,
+    // Mig 261, H3: a alguien del personal, EXACTAMENTE lo que ve esa persona (ranking, local, «Tu lugar en el equipo»,
     // competencias), pedido a la base con SU id.
     it('a un SALONERO: cada pestaña se ve igual que la ve el salonero, y la base se consulta con su id', async () => {
       const EMP_S = { ...EMP, pos_name: 'ANA' } as Employee

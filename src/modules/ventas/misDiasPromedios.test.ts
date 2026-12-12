@@ -1,4 +1,4 @@
-// Mig 258: los días del personal armados desde promedios, el ranking por venta por persona y el contrato con la base.
+// Mig 261: los días del personal armados desde promedios, el ranking por venta por persona y el contrato con la base.
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { armarDiasPersonales, baldeDesdePromedios, reemplazarBalde } from './misDiasPromedios'
@@ -63,7 +63,7 @@ describe('armarDiasPersonales', () => {
   })
 })
 
-describe('rankingVentaPorPersona (misma regla que la 258)', () => {
+describe('rankingVentaPorPersona (misma regla que la 261)', () => {
   // Los mismos números que la batería SQL (caso 06): por venta sería 4.º de 5; por venta por persona, 2.º de 4.
   const aggs = [
     { nombre: 'E1', total: 240000, pax: 12, promPax: 20000 },
@@ -88,8 +88,8 @@ describe('rankingVentaPorPersona (misma regla que la 258)', () => {
   })
 })
 
-describe('contrato con pos_mi_dias (mig 258)', () => {
-  const sql = readFileSync(new URL('../../../supabase/migrations/258_mi_rendimiento_sin_total.sql', import.meta.url), 'utf8')
+describe('contrato con pos_mi_dias (mig 261)', () => {
+  const sql = readFileSync(new URL('../../../supabase/migrations/261_mi_rendimiento_sin_total.sql', import.meta.url), 'utf8')
   const def = sql.slice(sql.indexOf('create function public.pos_mi_dias'), sql.indexOf('language plpgsql', sql.indexOf('create function public.pos_mi_dias')))
   const cols = [...def.slice(def.indexOf('returns table (')).matchAll(/^\s+(\w+)\s+(?:date|numeric|jsonb)/gm)].map(m => m[1])
 

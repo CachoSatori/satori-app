@@ -30,11 +30,11 @@ interface Props {
   /** Consultar la 194 (proporciones del local y lugar en el equipo). `false` en «Ver como» a gerencia. */
   consultarEquipo: boolean
   /**
-   * Mig 258 (decisión del dueño 12-dic): vista del personal, sin ningún monto total de venta (ni la fila «Ventas» ni la
+   * Mig 261 (decisión del dueño 12-dic): vista del personal, sin ningún monto total de venta (ni la fila «Ventas» ni la
    * posición por ventas). Por defecto `true`: lo seguro es no mostrarla.
    */
   vistaPersonal?: boolean
-  /** Mig 258 (H3): «Ver como» del owner a alguien del personal: la 194 se pide con SU id. */
+  /** Mig 261 (H3): «Ver como» del owner a alguien del personal: la 194 se pide con SU id. */
   empleadoId?: string | null
 }
 
@@ -205,7 +205,7 @@ function MiLugarEnElEquipo({ estado, vistaPersonal }: { estado: EstadoEquipo; vi
   if (estado.cargando) return <div className="mr-icp-sub">Cargando la comparación con el equipo…</div>
   const aviso = textoMotivoEquipo(d)
   const eq = d?.equipo
-  // Mig 258: «Venta por persona» lleva la posición del ranking (con la muestra mínima, «N.º de M»); la posición por
+  // Mig 261: «Venta por persona» lleva la posición del ranking (con la muestra mínima, «N.º de M»); la posición por
   // ventas totales solo en la vista de gerencia (al personal la base ni la manda).
   const rk = d?.ranking
   const filas: { label: string; pos: number | null | undefined; de?: number; med: string | null }[] = eq ? [

@@ -1,4 +1,4 @@
-# Pase a PROD de la mig 258 (Mi Rendimiento: el personal ve promedios, no su venta total) — SIN FIRMA
+# Pase a PROD de la mig 261 (antes 258) (Mi Rendimiento: el personal ve promedios, no su venta total) — SIN FIRMA
 
 ⛔ **DECISIÓN DEL DUEÑO:** permisos de lectura de ventas (el personal deja de leer facturas) y una función nueva. No se
 mergea ni se aplica sin su firma por chat sobre el SHA de cabeza del PR. Sin dinero: no toca venta neta, caja, propinas
@@ -8,12 +8,12 @@ Decisión de origen: dueño, 12-dic (pop-up), alcance **«pantalla + base»**: e
 ningún lado de Mi Rendimiento y la base no se la manda; owner, manager (su local) y contador, igual que hoy; el «Ver
 como» del owner muestra exactamente lo que ve el salonero; el ranking pasa a «venta por persona».
 
-Vía: **merge → Branching** (regla 1; sin Edge, sin secretos, sin cron). Orden: después de la 257 (prod al 12-dic: ledger
-257). La guarda compara el md5 vivo de las tres funciones que reemplaza; si alguna cambió, para sin tocar nada.
+Vía: **merge → Branching** (regla 1; sin Edge, sin secretos, sin cron). Orden: después de la 260 (renumerada desde la 258 el 12-dic porque la 260 entró antes a main; R16). Antes del pase,
+re-leer el ledger de prod y los md5 de la §2: si la 260 o cualquier otra tocó estas funciones o políticas, la guarda para. La guarda compara el md5 vivo de las tres funciones que reemplaza; si alguna cambió, para sin tocar nada.
 Responsables: ejecución = sesión coordinadora del día · control = el dueño (firma sobre el SHA, Gate verde; verificador
 independiente de permisos y esquema). Validación física: **sí** (lo ve el personal: Mi Rendimiento con un salonero y el
-«Ver como» del owner). **El código de la app y la migración van juntos en el mismo merge** (ver §6: sin la 258 el
-personal ve «No se pudieron leer las ventas del PoS»; con la 258 y sin el código nuevo, el personal ve «sin ventas»).
+«Ver como» del owner). **El código de la app y la migración van juntos en el mismo merge** (ver §6: sin la 261 el
+personal ve «No se pudieron leer las ventas del PoS»; con la 261 y sin el código nuevo, el personal ve «sin ventas»).
 
 ## 1. Qué pasa y qué no
 
@@ -69,17 +69,17 @@ supabase_migrations.schema_migrations` (= 257), los cuatro md5 y las huellas de 
 contador todas) y 12 («Ver como»: `pos_mi_rendimiento_equipo` y `pos_mi_competencia` del owner con el id del salonero =
 jsonb idéntico al del salonero; salonero y manager con `p_empleado` → 42501): **los casos de la batería pasan** y **13/13
 mutaciones muerden** (suma `ver_como_equipo_cualquiera`, `ver_como_equipo_gerencia`, `ver_como_comp_cualquiera`,
-`ventas_dias_abierta`). Rollback probado aparte desde el estado de la 258: las cuatro funciones vuelven al md5 de la
+`ventas_dias_abierta`). Rollback probado aparte desde el estado de la 261: las cuatro funciones vuelven al md5 de la
 252/255 con sus firmas, permisos (ACL) y comentarios; la política vuelve a su huella; sin `pos_mi_dias` ni
 `_pos_rend_yo_de`. Nada quedó en staging.
 
 **Ronda 1:**
 
-`scripts/sql/258_pruebas.sql` (armado con `258_pruebas.py --armar --min`) en UNA transacción descartada, con JWT simulado
+`scripts/sql/261_pruebas.sql` (armado con `261_pruebas.py --armar --min`) en UNA transacción descartada, con JWT simulado
 por rol: **11/11 casos**, **9/9 mutaciones muerden** (personal_lee_facturas, personal_lee_lineas, dias_manda_venta,
 dias_sin_redondeo, salon_item_siempre, ver_como_cualquiera, dias_de_todos, ranking_sin_muestra, ventas_al_personal),
 rollback probado (las tres funciones vuelven al md5 de la 252/255, sin `pos_mi_dias`, el salonero vuelve a leer sus 3
-facturas). La 258 NO quedó aplicada en staging.
+facturas). La 261 NO quedó aplicada en staging.
 
 Casos: 01 personal 0 facturas y 0 líneas; owner, contador y manager 7 · 02 columnas fijas de `pos_mi_dias`, sin la venta
 (240 000 no aparece) · 03 día sin personas (salón por ítem; 19 050 / 10 000 / 9 050 no aparecen; prom/plato 4 525 →
@@ -90,7 +90,7 @@ sin posición; `mi_posicion.ventas` solo gerencia · 08 paridad de gerencia y ca
 **P2** (staging = volumen de prod; 13 622 facturas del local en 400 días): `pos_mi_dias` 400 días del salonero con más
 facturas (207 días con venta) **1,1–1,3 s** (lo que pide la pantalla al abrir; antes el personal bajaba sus facturas y
 líneas en páginas de 1000). `pos_mi_rendimiento_equipo` 401 días 5,7–6,1 s (la pantalla la pide por semana, mes o el
-período elegido; el cambio de la 258 suma solo el CTE del ranking sobre las filas por persona ya calculadas).
+período elegido; el cambio de la 261 suma solo el CTE del ranking sobre las filas por persona ya calculadas).
 
 ## 4. Humo después
 
@@ -115,10 +115,10 @@ de un salonero abre con sus promedios (sin franja de error).
 ## 6. Criterios de parada y vuelta atrás
 
 Si la guarda para (md5 distinto), si el humo no cuadra o si gerencia ve otra cosa en Ventas: se para y se avisa.
-Vuelta atrás: `scripts/sql/258_rollback.sql` (firma; deja las cuatro funciones con el md5 y las firmas de la 252/255,
+Vuelta atrás: `scripts/sql/261_rollback.sql` (firma; deja las cuatro funciones con el md5 y las firmas de la 252/255,
 la política de `ventas_dias` como estaba, y borra `pos_mi_dias` y `_pos_rend_yo_de`; se verifica solo con su huella) **y**, en el mismo momento, un PR que revierte el **código** de la app
 (la pantalla del personal lee `pos_mi_dias`: sin ella, el personal ve la franja «No se pudieron leer las ventas del
-PoS» hasta el revert). El `.sql` de la 258 **se queda** en `main` (regla 10 / R14). No hay datos que perder.
+PoS» hasta el revert). El `.sql` de la 261 **se queda** en `main` (regla 10 / R14). No hay datos que perder.
 
 ## 7. Firma y bitácora
 

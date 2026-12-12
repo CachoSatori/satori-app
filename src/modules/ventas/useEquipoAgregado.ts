@@ -1,6 +1,6 @@
 // Los agregados del equipo (mig 194) para un rango, con un caché chico por rango: cambiar de pestaña no vuelve a
 // pedir lo mismo. `activo = false` (gerencia o «Ver como» a gerencia, que comparan con sus propios datos) → no pide nada.
-// «Ver como» a alguien del personal pide lo de esa persona (`empleadoId`, mig 258).
+// «Ver como» a alguien del personal pide lo de esa persona (`empleadoId`, mig 261).
 import { useEffect, useState } from 'react'
 import { getEquipoAgregado, getMiCompetencia, type EquipoAgregado, type MiCompetencia } from '../../shared/api/rendimientoEquipo'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
@@ -11,7 +11,7 @@ export type EstadoEquipo = { cargando: boolean; datos: EquipoAgregado | null }
 const cache = new Map<string, Promise<EquipoAgregado | null>>()
 
 export function useEquipoAgregado(activo: boolean, desde: string, hasta: string, empleadoId?: string | null): EstadoEquipo {
-  // `empleadoId` (mig 258): «Ver como» del owner a alguien del personal; va en la clave del caché.
+  // `empleadoId` (mig 261): «Ver como» del owner a alguien del personal; va en la clave del caché.
   const clave = activo && desde && hasta ? `${desde}|${hasta}|${empleadoId ?? ''}` : ''
   const [estado, setEstado] = useState<EstadoEquipo & { clave: string }>({ cargando: !!clave, datos: null, clave })
   useEffect(() => {

@@ -1,4 +1,4 @@
-// ── Mi Rendimiento del personal: los días armados desde PROMEDIOS (mig 258) ─────────────────────────────────────
+// ── Mi Rendimiento del personal: los días armados desde PROMEDIOS (mig 261) ─────────────────────────────────────
 //
 // Decisión del dueño (12-dic): el salonero no ve ni recibe su venta total. La base (`pos_mi_dias`) le manda por día
 // solo promedios redondeados a ₡100, personas y unidades. Acá se arma con eso el MISMO `DiasMap` que usa la pantalla

@@ -1,4 +1,4 @@
-// ── Mi Rendimiento: MIS días en promedios (mig 258) — SOLO LECTURA ───────────────────────────────────────────────
+// ── Mi Rendimiento: MIS días en promedios (mig 261) — SOLO LECTURA ───────────────────────────────────────────────
 //
 // Decisión del dueño (12-dic, «pantalla + base»): el personal no recibe su venta total. `pos_mi_dias` le devuelve, por
 // día, personas, unidades y PROMEDIOS redondeados a ₡100 (venta de salón por persona; por ítem solo los días sin
@@ -10,7 +10,7 @@ import { supabase } from './supabase'
 
 const sb = supabase as unknown as SupabaseClient
 
-/** Una fila de `pos_mi_dias`. Los nombres son los de la 258. */
+/** Una fila de `pos_mi_dias`. Los nombres son los de la 261. */
 export interface MiDiaFila {
   dia:        string
   pax:        number

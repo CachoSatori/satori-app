@@ -1,8 +1,10 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 258 · Mi Rendimiento: el personal ve promedios, no su venta total                              ║
+-- ║ 261 · Mi Rendimiento: el personal ve promedios, no su venta total                              ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════════════╝
 --
--- ⛔ SIN FIRMA. No se mergea ni se aplica en prod sin la firma del dueño sobre el SHA (PASE-258). Vía: merge → Branching.
+-- Numeración: era la 258; renumerada a la 261 el 12-dic (la 260 entró antes a main; R16).
+--
+-- ⛔ SIN FIRMA. No se mergea ni se aplica en prod sin la firma del dueño sobre el SHA (PASE-261). Vía: merge → Branching.
 --
 -- Decisión del dueño (12-dic, pop-up, alcance «pantalla + base»): el salonero (y barman, barback, runner, cocina) NO ve
 -- su venta total en colones en ningún lado de Mi Rendimiento, y la base NO se la manda: lo confunde (cree que es lo que
@@ -30,12 +32,12 @@
 -- Lo que se puede despejar: venta por persona × personas da la venta de salón APROXIMADA (±₡50 por persona y por día,
 -- por el redondeo), lo aceptado por el dueño («venta por persona redondeada está bien»). Nunca exacta.
 -- NO toca: propinas, sagrados, `cash_movements` (I5), Ventas v2 de gerencia, `pos_rend_*`, la 191/192 de propinas.
--- Vuelta atrás: scripts/sql/258_rollback.sql. Pruebas: scripts/sql/258_pruebas.sql (+ 258_pruebas.py; ROLLBACK).
+-- Vuelta atrás: scripts/sql/261_rollback.sql. Pruebas: scripts/sql/261_pruebas.sql (+ 261_pruebas.py; ROLLBACK).
 
 begin;
 
 -- ── 0. Guarda (R13): md5 del cuerpo (prosrc) en prod = staging = repo el 12-dic (ledger 257) ─────────────────────
-do $guarda258$
+do $guarda261$
 declare
   r record;
 begin
@@ -46,35 +48,35 @@ begin
     ('public.pos_mi_competencia(text,text)',                                           'b355eb2c65659445e1950ce1ed18b6eb')
   ) as x(fn, esperado) loop
     if to_regprocedure(r.fn) is null then
-      raise exception '258: falta %: se para sin tocar nada', r.fn;
+      raise exception '261: falta %: se para sin tocar nada', r.fn;
     end if;
     if (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure(r.fn)) is distinct from r.esperado then
-      raise exception '258: % no es la esperada (md5 %, se esperaba %): se para sin tocar nada',
+      raise exception '261: % no es la esperada (md5 %, se esperaba %): se para sin tocar nada',
         r.fn, (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure(r.fn)), r.esperado;
     end if;
   end loop;
   if to_regprocedure('public.pos_mis_logins_locales()') is null or to_regclass('public.pos_login_empleado') is null then
-    raise exception '258: falta la 252: se para sin tocar nada';
+    raise exception '261: falta la 252: se para sin tocar nada';
   end if;
   if to_regprocedure('public.pos_mi_dias(text,date,date,uuid)') is not null
      or to_regprocedure('public._pos_rend_yo_de(text,uuid)') is not null then
-    raise exception '258: algo de la 258 ya existe: se para sin tocar nada';
+    raise exception '261: algo de la 261 ya existe: se para sin tocar nada';
   end if;
   -- H1: las políticas vivas de ventas_dias (md5 de qual|with_check, prod = staging el 12-dic).
   if (select string_agg(p.policyname || '=' || md5(coalesce(p.qual, '') || '|' || coalesce(p.with_check, '')), ',' order by p.policyname)
         from pg_policies p where p.schemaname = 'public' and p.tablename = 'ventas_dias')
      is distinct from 'ventas_dias_read=13d7073f682231d8594175d5c46a4d72,ventas_dias_write=dfbdcd7219728284177622f87dbbc526' then
-    raise exception '258: las políticas de ventas_dias no son las esperadas: se para sin tocar nada';
+    raise exception '261: las políticas de ventas_dias no son las esperadas: se para sin tocar nada';
   end if;
 end
-$guarda258$;
+$guarda261$;
 
 -- ── 0. ventas_dias (H1): solo gerencia ────────────────────────────────────────────────────────────────────────
 drop policy ventas_dias_read on public.ventas_dias;
 create policy ventas_dias_read on public.ventas_dias for select to authenticated
   using ((select public.get_my_role()) = any (array['owner', 'manager', 'contador']::public.user_role[]));
 comment on policy ventas_dias_read on public.ventas_dias is
-  'Mig 258 (decisión del dueño 12-dic): la venta por día de cada salonero (xls, ene–oct 2026) solo la lee la gerencia. Antes: cualquier rol activo.';
+  'Mig 261 (decisión del dueño 12-dic): la venta por día de cada salonero (xls, ene–oct 2026) solo la lee la gerencia. Antes: cualquier rol activo.';
 
 -- ── 1. Facturas y líneas: el personal deja de leerlas ─────────────────────────────────────────────────────────
 create or replace function public.pos_ventas_tickets_rango(
@@ -124,7 +126,7 @@ as $$
     and (
           yo.rol in ('owner', 'contador')
        or (yo.rol = 'manager' and t.local = any (yo.locs))
-       -- 258: el personal ya no lee facturas (traían la venta de cada una: sumadas, su venta total).
+       -- 261: el personal ya no lee facturas (traían la venta de cada una: sumadas, su venta total).
        -- Mi Rendimiento lo lee por pos_mi_dias, en promedios redondeados.
     )
   order by t.fecha_registra, t.id
@@ -163,7 +165,7 @@ as $$
     and (
           yo.rol in ('owner', 'contador')
        or (yo.rol = 'manager' and t.local = any (yo.locs))
-       -- 258: el personal ya no lee líneas con monto (ver pos_ventas_tickets_rango).
+       -- 261: el personal ya no lee líneas con monto (ver pos_ventas_tickets_rango).
     )
   order by l.ticket_id, l.id
   limit  least(greatest(coalesce(p_limit, 1000), 0), 1000)
@@ -281,7 +283,7 @@ $$;
 revoke all on function public.pos_mi_dias(text, date, date, uuid) from public, anon;
 grant execute on function public.pos_mi_dias(text, date, date, uuid) to authenticated;
 comment on function public.pos_mi_dias(text, date, date, uuid) is
-  'Mig 258. Mi Rendimiento: MIS días de venta (facturas de salonero de mis logins del local) en PROMEDIOS redondeados a ₡100 (venta de salón por persona y por ítem, ticket por ítem, prom/plato, prom/bebida), personas, unidades y productos en unidades. NUNCA la venta total ni un monto sin dividir (decisión del dueño, 12-dic). p_empleado: solo owner («Ver como»), mismo resultado que vería ese empleado.';
+  'Mig 261. Mi Rendimiento: MIS días de venta (facturas de salonero de mis logins del local) en PROMEDIOS redondeados a ₡100 (venta de salón por persona y por ítem, ticket por ítem, prom/plato, prom/bebida), personas, unidades y productos en unidades. NUNCA la venta total ni un monto sin dividir (decisión del dueño, 12-dic). p_empleado: solo owner («Ver como»), mismo resultado que vería ese empleado.';
 
 
 -- ── 3. El equipo: ranking por venta por persona ──────────────────────────────────────────────────────────
@@ -310,7 +312,7 @@ set search_path = public, pg_temp
 as $$
 declare
   k_min constant integer := 4;
-  -- 258: muestra mínima de personas (PAX) para entrar al ranking por venta por persona = la de «Equipo» de Ventas
+  -- 261: muestra mínima de personas (PAX) para entrar al ranking por venta por persona = la de «Equipo» de Ventas
   -- (umbralMuestraChica: 30, pero no más de 10 por día del período).
   k_mues integer := least(30, 10 * greatest(1, p_hasta - p_desde + 1));
   v_yo text[];
@@ -321,7 +323,7 @@ begin
     raise exception 'rango inválido (máximo 401 días)' using errcode = '22023';
   end if;
   if p_empleado is not null then
-    -- 258 (H3): «Ver como», solo owner: EXACTAMENTE lo que recibe ese empleado (sus claves y la vista del personal).
+    -- 261 (H3): «Ver como», solo owner: EXACTAMENTE lo que recibe ese empleado (sus claves y la vista del personal).
     if public.get_my_role() is distinct from 'owner' then
       raise exception 'solo el owner puede ver como otro empleado' using errcode = '42501';
     end if;
@@ -410,7 +412,7 @@ begin
       case when y.total       is not null then 1 + (select count(*) from pers p where not p.soy and p.total       > y.total)       end as ventas
     from yo y
   ),
-  -- 258: el ranking es por VENTA POR PERSONA, solo entre quienes llegan a la muestra mínima de PAX del período.
+  -- 261: el ranking es por VENTA POR PERSONA, solo entre quienes llegan a la muestra mínima de PAX del período.
   elig as materialized (select p.soy, p.prom_pax from pers p where p.pax >= k_mues and p.prom_pax is not null),
   rk as (
     select (select count(*) from elig)::int as n,
@@ -428,7 +430,7 @@ begin
       'personas', case when c.n >= k_min then c.n end,
       'motivo', case when c.n < k_min then 'grupo_chico' end,
       -- Posición y equipo (mediana/promedio): SOLO con K o más personas (decisión del dueño 18-nov 13:58, opción C).
-      -- 258: «#N de M en venta por persona»: M = quienes llegan a la muestra mínima; sale solo si yo llego y somos K o más.
+      -- 261: «#N de M en venta por persona»: M = quienes llegan a la muestra mínima; sale solo si yo llego y somos K o más.
       'ranking', (select case when coalesce(c.soy, false) and coalesce(rk.yo_elig, false) and rk.n >= k_min then
           jsonb_build_object('posicion', rk.posicion, 'de', rk.n, 'por', 'venta_por_persona', 'muestra_min', k_mues) end from rk),
       'ranking_motivo', (select case when not coalesce(c.soy, false) then null
@@ -468,7 +470,7 @@ begin
                'comida_pax',  round(avg(p.comida_pax), 2),
                'prom_ticket', round(avg(p.prom_ticket), -2),
                'pax_dia',     round(avg(p.pax_dia), 1)),
-            -- 258: la posición por VENTAS (monto total) solo para gerencia; el personal no la recibe.
+            -- 261: la posición por VENTAS (monto total) solo para gerencia; el personal no la recibe.
             'mi_posicion', case when coalesce(c.soy, false) then
                 (select case when v_gerencia then to_jsonb(pos) else to_jsonb(pos) - 'ventas' end from pos) end)
           from pers p) end,
@@ -509,7 +511,7 @@ declare
   v_out jsonb;
 begin
   if p_empleado is not null then
-    -- 258 (H3): «Ver como», solo owner: lo mismo que recibe ese empleado.
+    -- 261 (H3): «Ver como», solo owner: lo mismo que recibe ese empleado.
     if public.get_my_role() is distinct from 'owner' then
       raise exception 'solo el owner puede ver como otro empleado' using errcode = '42501';
     end if;
@@ -577,13 +579,13 @@ $$;
 revoke all on function public.pos_mi_competencia(text, text, uuid) from public, anon;
 grant execute on function public.pos_mi_competencia(text, text, uuid) to authenticated;
 comment on function public.pos_mi_competencia(text, text, uuid) is
-  'Mig 194 (+252, +258). Mi posición y mis puntos en una competencia; nombre y puntos del líder siempre (decisiones A y B, 18-nov); mediana de puntos solo con 4+ participantes. p_empleado: «Ver como», solo owner.';
+  'Mig 194 (+252, +261). Mi posición y mis puntos en una competencia; nombre y puntos del líder siempre (decisiones A y B, 18-nov); mediana de puntos solo con 4+ participantes. p_empleado: «Ver como», solo owner.';
 
 comment on function public.pos_mi_rendimiento_equipo(text, date, date, uuid) is
-  'Mig 194 (+255, +258). Agregados del equipo para Mi Rendimiento (posición por venta por persona con muestra mínima de PAX, general, mediana/promedio por persona, Prom/PAX por día de semana, ICP del equipo, tapas N5–N7). Sin filas ni montos de otras personas. Siempre: proporciones del local, año pasado, Prom/PAX por día, ICP y tapas del local; con menos de 4 personas, sin posición, sin cuántas son y sin promedio/mediana. La posición por ventas, solo gerencia. p_empleado: «Ver como», solo owner, igual que ese empleado.';
+  'Mig 194 (+255, +261). Agregados del equipo para Mi Rendimiento (posición por venta por persona con muestra mínima de PAX, general, mediana/promedio por persona, Prom/PAX por día de semana, ICP del equipo, tapas N5–N7). Sin filas ni montos de otras personas. Siempre: proporciones del local, año pasado, Prom/PAX por día, ICP y tapas del local; con menos de 4 personas, sin posición, sin cuántas son y sin promedio/mediana. La posición por ventas, solo gerencia. p_empleado: «Ver como», solo owner, igual que ese empleado.';
 comment on function public.pos_ventas_tickets_rango(text, timestamptz, timestamptz, integer, integer) is
-  'Mig 067 (+191, +252, +258). Facturas cerradas del PoS de un local: owner y contador todas; manager las de sus locales; el personal, ninguna (258: Mi Rendimiento lee pos_mi_dias).';
+  'Mig 067 (+191, +252, +261). Facturas cerradas del PoS de un local: owner y contador todas; manager las de sus locales; el personal, ninguna (261: Mi Rendimiento lee pos_mi_dias).';
 comment on function public.pos_ventas_lineas(uuid[], integer, integer) is
-  'Mig 067 (+191, +252, +258). Líneas de facturas: owner y contador; manager de sus locales; el personal, ninguna (258).';
+  'Mig 067 (+191, +252, +261). Líneas de facturas: owner y contador; manager de sus locales; el personal, ninguna (261).';
 
 commit;

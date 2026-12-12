@@ -1,26 +1,26 @@
--- 258_pruebas · Mi Rendimiento sin la venta total del personal: facturas y ventas_dias cerradas al personal, pos_mi_dias
+-- 261_pruebas · Mi Rendimiento sin la venta total del personal: facturas y ventas_dias cerradas al personal, pos_mi_dias
 -- en promedios, «Ver como» = lo mismo que el empleado (días, equipo, competencia), ranking por venta por persona.
--- STAGING (ledger ≥ 257) en UNA transacción descartada: aplica la 258, corre la batería (y las mutaciones, cada una en un
+-- STAGING (ledger ≥ 257) en UNA transacción descartada: aplica la 261, corre la batería (y las mutaciones, cada una en un
 -- SAVEPOINT), mide P2, aplica el rollback y termina en ROLLBACK. Nunca prod.
--- Se corre con scripts/sql/258_pruebas.py --armar (imprime el SQL para el conector).
+-- Se corre con scripts/sql/261_pruebas.py --armar (imprime el SQL para el conector).
 --
--- MARCADORES: «-- @@258@@» → cuerpo de la 258 sin begin/commit · «-- @@258MUT@@» → las mutaciones · «-- @@258R@@» →
+-- MARCADORES: «-- @@261@@» → cuerpo de la 261 sin begin/commit · «-- @@261MUT@@» → las mutaciones · «-- @@261R@@» →
 -- cuerpo del rollback sin begin/commit.
 --
 -- Todo ficticio. Local santa-teresa, días de 2030 (no hay facturas reales). Usuarios (JWT simulado): OW owner (el primero
 -- activo) · CO contador · MS manager de santa-teresa (empleado E3) · SA salonero (E1, login 981) · SB salonero (E2) ·
 -- SC salonero (E5, debajo de la muestra). Empleados E1..E5 con logins 981..985.
 begin;
-create temp table _r258 (n serial, caso text, ok boolean, detalle text) on commit drop;
-grant all on _r258 to anon, authenticated;
-grant usage on sequence _r258_n_seq to anon, authenticated;
+create temp table _r261 (n serial, caso text, ok boolean, detalle text) on commit drop;
+grant all on _r261 to anon, authenticated;
+grant usage on sequence _r261_n_seq to anon, authenticated;
 create function pg_temp.r(p_caso text, p_ok boolean, p_det text default null) returns void language sql as $f$
-  insert into _r258 (caso, ok, detalle) values (p_caso, coalesce(p_ok, false), p_det) $f$;
-create temp table _k258 (k text primary key, id uuid, txt text) on commit drop;
-grant select on _k258 to anon, authenticated;
-create function pg_temp.k(p_k text) returns uuid language sql stable as $f$ select id from _k258 where k = p_k $f$;
-create function pg_temp.t(p_k text) returns text language sql stable as $f$ select txt from _k258 where k = p_k $f$;
-insert into _k258 (k, id) values
+  insert into _r261 (caso, ok, detalle) values (p_caso, coalesce(p_ok, false), p_det) $f$;
+create temp table _k261 (k text primary key, id uuid, txt text) on commit drop;
+grant select on _k261 to anon, authenticated;
+create function pg_temp.k(p_k text) returns uuid language sql stable as $f$ select id from _k261 where k = p_k $f$;
+create function pg_temp.t(p_k text) returns text language sql stable as $f$ select txt from _k261 where k = p_k $f$;
+insert into _k261 (k, id) values
   ('OW', (select p.id from public.profiles p where p.is_active and p.role::text = 'owner' order by p.id limit 1)),
   ('CO', '00000000-0000-4000-8258-0000000000c0'), ('MS', '00000000-0000-4000-8258-0000000000a1'),
   ('SA', '00000000-0000-4000-8258-00000000005a'), ('SB', '00000000-0000-4000-8258-00000000005b'),
@@ -48,47 +48,47 @@ end $f$;
 create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
 
 -- Huellas de ANTES (vuelta atrás) y P2 de antes.
-insert into _k258 (k, txt) values
+insert into _k261 (k, txt) values
   ('cash0', (select count(*)::text from public.cash_movements)),
   ('md5tk', (select md5(prosrc) from pg_proc where oid = 'public.pos_ventas_tickets_rango(text,timestamptz,timestamptz,integer,integer)'::regprocedure)),
   ('md5ln', (select md5(prosrc) from pg_proc where oid = 'public.pos_ventas_lineas(uuid[],integer,integer)'::regprocedure)),
   ('md5mre', (select md5(prosrc) from pg_proc where oid = 'public.pos_mi_rendimiento_equipo(text,date,date)'::regprocedure)),
-  ('owtk0', md5(pg_temp.como((select id from _k258 where k = 'OW'), $q$(select jsonb_agg(x order by x.id) from public.pos_ventas_tickets_rango('santa-teresa', '2026-11-01', '2026-11-08') x)$q$)::text)),
-  ('mre0', (pg_temp.como((select id from _k258 where k = 'OW'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2026-11-01', '2026-11-30')$q$) - 'ranking' - 'ranking_motivo' - 'muestra_min')::text);
+  ('owtk0', md5(pg_temp.como((select id from _k261 where k = 'OW'), $q$(select jsonb_agg(x order by x.id) from public.pos_ventas_tickets_rango('santa-teresa', '2026-11-01', '2026-11-08') x)$q$)::text)),
+  ('mre0', (pg_temp.como((select id from _k261 where k = 'OW'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2026-11-01', '2026-11-30')$q$) - 'ranking' - 'ranking_motivo' - 'muestra_min')::text);
 
--- @@258@@   (aquí va el cuerpo de la 258 sin begin/commit)
+-- @@261@@   (aquí va el cuerpo de la 261 sin begin/commit)
 
 -- ── 1. Usuarios y empleados ficticios ────────────────────────────────────────────────────────────────────────
 insert into auth.users (id, raw_user_meta_data)
-select id, json_build_object('full_name', 'Ficticio ' || k)::jsonb from _k258 where k in ('CO', 'MS', 'SA', 'SB', 'SC');
+select id, json_build_object('full_name', 'Ficticio ' || k)::jsonb from _k261 where k in ('CO', 'MS', 'SA', 'SB', 'SC');
 update public.profiles p set role = x.rol::public.user_role, is_active = true
   from (values ('CO', 'contador'), ('MS', 'manager'), ('SA', 'salonero'), ('SB', 'salonero'), ('SC', 'salonero')) x(k, rol)
  where p.id = pg_temp.k(x.k);
-delete from public.profile_locations where profile_id in (select id from _k258 where k in ('CO', 'MS', 'SA', 'SB', 'SC'));
+delete from public.profile_locations where profile_id in (select id from _k261 where k in ('CO', 'MS', 'SA', 'SB', 'SC'));
 insert into public.profile_locations (profile_id, location_id) values
   (pg_temp.k('MS'), 'santa-teresa'), (pg_temp.k('SA'), 'santa-teresa'), (pg_temp.k('SB'), 'santa-teresa'), (pg_temp.k('SC'), 'santa-teresa');
-insert into _k258 (k, txt) values ('logins_libres', (select (count(*) = 0)::text from public.pos_login_empleado
+insert into _k261 (k, txt) values ('logins_libres', (select (count(*) = 0)::text from public.pos_login_empleado
   where location_id = 'santa-teresa' and login in ('981', '982', '983', '984', '985')));
 do $emp$ begin
   perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.k('OW'), 'role', 'authenticated')::text, true);
   insert into public.employees (id, full_name, role, location_id, pos_login, profile_id, is_active)
-  select ('00000000-0000-4000-8258-00000000000' || i)::uuid, 'Zzm258 E' || i, 'salonero', 'santa-teresa', '98' || i,
+  select ('00000000-0000-4000-8258-00000000000' || i)::uuid, 'Zzm261 E' || i, 'salonero', 'santa-teresa', '98' || i,
          case i when 1 then pg_temp.k('SA') when 2 then pg_temp.k('SB') when 3 then pg_temp.k('MS') when 5 then pg_temp.k('SC') end, true
     from generate_series(1, 5) i;
   perform set_config('request.jwt.claims', '', true);
 end $emp$;
-insert into _k258 (k, id) values ('E1', '00000000-0000-4000-8258-000000000001');
+insert into _k261 (k, id) values ('E1', '00000000-0000-4000-8258-000000000001');
 
 -- ── 2. Facturas ficticias. f(nro, instante CR, salonero, canal, pax) y l(nro, código, familia, cantidad, monto) ─
 create function pg_temp.f(p_nro text, p_en text, p_sal text, p_canal text, p_pax int) returns void language sql as $f$
   insert into public.pos_ndf_tickets (local, numero_factura, fecha_registra, fecha_cierra, estado, canal, salonero_login,
     registrado_por, cajero_login, numero_pedido, con_servicio, pax_articulo, pax, pax_alerta, total_crc)
-  values ('santa-teresa', 'Z258-' || p_nro, (p_en || '-06')::timestamptz, (p_en || '-06')::timestamptz + interval '2 hours', 'C',
+  values ('santa-teresa', 'Z261-' || p_nro, (p_en || '-06')::timestamptz, (p_en || '-06')::timestamptz + interval '2 hours', 'C',
     p_canal, p_sal, 'salonero', '222', p_nro, true, p_pax, p_pax, 'ok', 1) $f$;
 create function pg_temp.l(p_nro text, p_cod text, p_fam int, p_cant numeric, p_monto numeric) returns void language sql as $f$
   insert into public.pos_ndf_ticket_lines (ticket_id, codigo_producto, nombre, cantidad, precio, monto, familia)
   select t.id, p_cod, 'Ficticio ' || p_cod, p_cant, case when p_cant = 0 then 0 else p_monto / p_cant end, p_monto, p_fam
-    from public.pos_ndf_tickets t where t.local = 'santa-teresa' and t.numero_factura = 'Z258-' || p_nro $f$;
+    from public.pos_ndf_tickets t where t.local = 'santa-teresa' and t.numero_factura = 'Z261-' || p_nro $f$;
 -- 2030-02-04 (un día: muestra mínima = 10 personas). Por VENTA el orden es E5 > E2 = E3 > E1 > E4; por VENTA POR PERSONA
 -- (solo los que llegan a 10 personas) es E2 (30.000) > E1 (20.000) > E3 (15.000) > E4 (10.000); E5 (5 personas) no entra.
 select pg_temp.f('A1', '2030-02-04 19:00', '981', 'salon', 12); select pg_temp.l('A1', '121', 2, 12, 240000);
@@ -100,15 +100,15 @@ select pg_temp.f('A5', '2030-02-04 19:00', '985', 'salon', 5);  select pg_temp.l
 select pg_temp.f('B1', '2030-02-05 13:00', '981', 'delivery', 0); select pg_temp.l('B1', '49', 5, 4, 10000);
 select pg_temp.f('B2', '2030-02-05 14:00', '981', 'salon', 0);    select pg_temp.l('B2', '121', 2, 2, 9050);
 -- Competencia ficticia (en el pasado, para que tenga días): E1 3 uds, E2 5 uds del producto; E3 y E4 0.
-select pg_temp.f('C1', '2026-12-01 19:00', '981', 'salon', 2); select pg_temp.l('C1', 'Z258P', 2, 3, 3000);
-select pg_temp.f('C2', '2026-12-01 19:00', '982', 'salon', 2); select pg_temp.l('C2', 'Z258P', 2, 5, 5000);
-insert into public.ventas_comps (data) values (jsonb_build_object('id', 'z258', 'nombre', 'Ficticia 258', 'inicio', '2026-12-01',
-  'fin', '2026-12-02', 'parts', jsonb_build_array('Zzm258 E1', 'Zzm258 E2', 'Zzm258 E3', 'Zzm258 E4'),
-  'prods', jsonb_build_array(jsonb_build_object('name', 'FICTICIO Z258P', 'pts', 1))));
+select pg_temp.f('C1', '2026-12-01 19:00', '981', 'salon', 2); select pg_temp.l('C1', 'Z261P', 2, 3, 3000);
+select pg_temp.f('C2', '2026-12-01 19:00', '982', 'salon', 2); select pg_temp.l('C2', 'Z261P', 2, 5, 5000);
+insert into public.ventas_comps (data) values (jsonb_build_object('id', 'z261', 'nombre', 'Ficticia 261', 'inicio', '2026-12-01',
+  'fin', '2026-12-02', 'parts', jsonb_build_array('Zzm261 E1', 'Zzm261 E2', 'Zzm261 E3', 'Zzm261 E4'),
+  'prods', jsonb_build_array(jsonb_build_object('name', 'FICTICIO Z261P', 'pts', 1))));
 -- H1: una fila ficticia de ventas_dias (la tabla vieja del xls) con la venta de cada salonero.
-insert into public.ventas_dias (session_date, file_name, data) values ('2030-02-04', 'ficticio-258.xls',
+insert into public.ventas_dias (session_date, file_name, data) values ('2030-02-04', 'ficticio-261.xls',
   '{"saloneros": {"ANA": {"total": 100000, "salon": 90000}}}'::jsonb);
-insert into _k258 (k, txt) values ('vd_total', (select count(*)::text from public.ventas_dias));
+insert into _k261 (k, txt) values ('vd_total', (select count(*)::text from public.ventas_dias));
 
 -- ── 3. Casos (una función: las mutaciones la repiten con una función rota) ─────────────────────────────────────
 create function pg_temp.n(p jsonb) returns int language sql as $f$
@@ -124,14 +124,14 @@ create function pg_temp.tk(p_uid uuid) returns int language sql as $f$
 create function pg_temp.lns(p_uid uuid) returns int language sql as $f$
   select coalesce(pg_temp.n(pg_temp.como(p_uid, format($q$(select coalesce(jsonb_agg(x.ticket_id), '[]'::jsonb)
     from public.pos_ventas_lineas(%L::uuid[]) x)$q$,
-    (select array_agg(t.id) from public.pos_ndf_tickets t where t.numero_factura like 'Z258-%')))), -1) $f$;
+    (select array_agg(t.id) from public.pos_ndf_tickets t where t.numero_factura like 'Z261-%')))), -1) $f$;
 
 create function pg_temp.vd(p_uid uuid) returns int language sql as $f$
   select coalesce((pg_temp.como(p_uid, $q$(select count(*) from public.ventas_dias)$q$))::text::int, -1) $f$;
 create function pg_temp.casos() returns void language plpgsql as $casos$
 declare j jsonb; d1 jsonb; d2 jsonb; e jsonb; v text;
 begin
-  delete from _r258;
+  delete from _r261;
 
   -- 01 el personal ya no lee facturas ni líneas (cada una traía su venta); owner, contador y manager sí
   perform pg_temp.r('01 facturas y líneas: personal 0 filas; owner, contador y manager las leen',
@@ -203,20 +203,20 @@ begin
   -- 12 H3: «Ver como» del owner = EXACTAMENTE lo del salonero en el equipo y en la competencia; nadie más puede pedirlo
   j := pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-02-04', '2030-02-04')$q$);
   e := pg_temp.como(pg_temp.k('OW'), format($q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-02-04', '2030-02-04', %L::uuid)$q$, pg_temp.k('E1')));
-  d1 := pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_competencia('santa-teresa', 'z258')$q$);
-  d2 := pg_temp.como(pg_temp.k('OW'), format($q$public.pos_mi_competencia('santa-teresa', 'z258', %L::uuid)$q$, pg_temp.k('E1')));
+  d1 := pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_competencia('santa-teresa', 'z261')$q$);
+  d2 := pg_temp.como(pg_temp.k('OW'), format($q$public.pos_mi_competencia('santa-teresa', 'z261', %L::uuid)$q$, pg_temp.k('E1')));
   perform pg_temp.r('12 ver como: equipo y competencia idénticos a los del salonero; salonero y manager no',
     j ? 'ranking' and e = j and d1->>'participa' = 'true' and (d1->>'posicion')::int = 2 and d2 = d1
     and pg_temp.err(pg_temp.como(pg_temp.k('SB'), format($q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-02-04', '2030-02-04', %L::uuid)$q$, pg_temp.k('E1')))) = '42501'
-    and pg_temp.err(pg_temp.como(pg_temp.k('MS'), format($q$public.pos_mi_competencia('santa-teresa', 'z258', %L::uuid)$q$, pg_temp.k('E1')))) = '42501',
+    and pg_temp.err(pg_temp.como(pg_temp.k('MS'), format($q$public.pos_mi_competencia('santa-teresa', 'z261', %L::uuid)$q$, pg_temp.k('E1')))) = '42501',
     left(e::text, 200) || ' ## ' || left(d2::text, 200));
 end $casos$;
 
 select pg_temp.casos();
-insert into _k258 (k, txt) select 'base', string_agg(caso || ' ' || ok, ' | ' order by n) from _r258;
+insert into _k261 (k, txt) select 'base', string_agg(caso || ' ' || ok, ' | ' order by n) from _r261;
 select pg_temp.r('00 preparación: logins ficticios libres', pg_temp.t('logins_libres') = 'true');
 
--- @@258MUT@@   (las mutaciones: cada una en un SAVEPOINT, tiene que hacer caer sus casos)
+-- @@261MUT@@   (las mutaciones: cada una en un SAVEPOINT, tiene que hacer caer sus casos)
 
 -- ── 4. Lo que no cambia para gerencia (paridad) y P2 ───────────────────────────────────────────────────────────
 select pg_temp.r('08 owner: facturas idénticas; equipo idéntico salvo el ranking; caja sin tocar',
@@ -242,7 +242,7 @@ do $p2$ declare t0 timestamptz; v text; n int; m int; emp uuid; begin
 end $p2$;
 
 -- ── 5. Vuelta atrás ────────────────────────────────────────────────────────────────────────────────────────────
--- @@258R@@   (aquí va el cuerpo de scripts/sql/258_rollback.sql sin begin/commit)
+-- @@261R@@   (aquí va el cuerpo de scripts/sql/261_rollback.sql sin begin/commit)
 select pg_temp.r('10 rollback: las tres funciones con el md5 de antes; sin pos_mi_dias; el personal vuelve a leer sus facturas',
   (select md5(prosrc) from pg_proc where oid = 'public.pos_ventas_tickets_rango(text,timestamptz,timestamptz,integer,integer)'::regprocedure) = pg_temp.t('md5tk')
   and (select md5(prosrc) from pg_proc where oid = 'public.pos_ventas_lineas(uuid[],integer,integer)'::regprocedure) = pg_temp.t('md5ln')
@@ -255,13 +255,13 @@ do $$
 declare v_esp constant int := 13; v_tot int; v_ok int; v_lista text;
 begin
   select count(*), count(*) filter (where ok), string_agg(split_part(caso, ' ', 1), ',' order by n) filter (where not ok)
-    into v_tot, v_ok, v_lista from _r258;
-  if v_tot <> v_esp or v_ok <> v_tot or coalesce(current_setting('t258.mut', true), '') ~ '(NO MUERDE|MAL)' then
-    raise exception '258-FALLAN: % · pasaron % de % (esperados %) · % · fallas: %', coalesce(v_lista, '-'), v_ok, v_tot, v_esp,
-      coalesce(current_setting('t258.mut', true), 'sin mutaciones'),
-      (select string_agg(left(caso, 3) || ': ' || left(coalesce(detalle, '-'), 400), ' ## ') from _r258 where not ok);
+    into v_tot, v_ok, v_lista from _r261;
+  if v_tot <> v_esp or v_ok <> v_tot or coalesce(current_setting('t261.mut', true), '') ~ '(NO MUERDE|MAL)' then
+    raise exception '261-FALLAN: % · pasaron % de % (esperados %) · % · fallas: %', coalesce(v_lista, '-'), v_ok, v_tot, v_esp,
+      coalesce(current_setting('t261.mut', true), 'sin mutaciones'),
+      (select string_agg(left(caso, 3) || ': ' || left(coalesce(detalle, '-'), 400), ' ## ') from _r261 where not ok);
   end if;
-  raise exception '258-OK: pasaron % de % · P2 % · %', v_ok, v_esp, (select detalle from _r258 where caso like '09 %'),
-    coalesce(current_setting('t258.mut', true), 'sin mutaciones');
+  raise exception '261-OK: pasaron % de % · P2 % · %', v_ok, v_esp, (select detalle from _r261 where caso like '09 %'),
+    coalesce(current_setting('t261.mut', true), 'sin mutaciones');
 end $$;
 rollback;

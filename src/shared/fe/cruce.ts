@@ -103,8 +103,20 @@ export interface RecepcionCruce {
   movimiento: string | null
   location_id: string | null
   supplier_id: string | null
+  /** Nombre a mostrar. Con proveedor del pago, el de ese proveedor (`proveedorDelPagoManda`); si no, lo que leyó la IA. */
   proveedor: string | null
+  /** Cédula para la pantalla. Con proveedor del pago que tiene cédula, la de ese proveedor; si no, la que mandó la base. */
   cedula: string | null
+  /** Lo que mandó la base tal cual (texto y cédula leídos de la foto; la cédula, o la del emisor vinculado si la foto no
+   *  traía; desde la 260, la del proveedor del pago). La base cruza con ESTA cédula: la guarda I10 de la pantalla (`recepcionCompatible`) la usa para no
+   *  ofrecer lo que la base va a rechazar. */
+  proveedor_leido: string | null
+  cedula_base: string | null
+  /** Mig 260 (#537): la cédula que leyó la IA, aparte (`recepciones[].cedula_foto`; desde la 260 `cedula` ya es la del
+   *  proveedor del pago). `undefined` = base sin la 260 (la leída viene en `cedula`); `null` = la foto no traía cédula. */
+  cedula_foto?: string | null
+  /** La cédula leída en la foto no es la del proveedor del pago: se ignora en la pantalla y se marca para revisar. */
+  cedula_leida_distinta: boolean
   numero: string | null
   clave_fin: string | null
   fecha: string | null
@@ -153,6 +165,12 @@ const num = (v: unknown): number | null => {
 }
 const txt = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
+const soloDigitos = (v: string | null) => (v ?? '').replace(/\D/g, '')
+/** Dos cédulas conocidas (no vacías) que no son la misma en dígitos. */
+const distintas = (a: string | null, b: string | null) => {
+  const x = soloDigitos(a), y = soloDigitos(b)
+  return x !== '' && y !== '' && x !== y
+}
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const efecto = (v: unknown): EfectoNota | null => (typeof v === 'string' && EFECTOS.includes(v) ? v as EfectoNota : null)
 const origen = (v: unknown): 'auto' | 'manual' | null => (v === 'auto' || v === 'manual' ? v : null)
@@ -216,7 +234,12 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
     if (!id) return null
     return {
       document_id: id, indice: num(d.indice) ?? 0, movimiento: txt(d.movimiento), location_id: txt(d.location_id),
-      supplier_id: txt(d.supplier_id), proveedor: txt(d.proveedor), cedula: txt(d.cedula), numero: txt(d.numero),
+      supplier_id: txt(d.supplier_id), proveedor: txt(d.proveedor), cedula: txt(d.cedula),
+      proveedor_leido: txt(d.proveedor), cedula_base: txt(d.cedula), numero: txt(d.numero),
+      // 260: con `cedula_foto` la base ya trae la del proveedor en `cedula`: la marca sale de comparar las dos
+      ...('cedula_foto' in d
+        ? { cedula_foto: txt(d.cedula_foto), cedula_leida_distinta: !!txt(d.supplier_id) && distintas(txt(d.cedula_foto), txt(d.cedula)) }
+        : { cedula_leida_distinta: false }),
       clave_fin: txt(d.clave_fin), fecha: txt(d.fecha), total: num(d.total), moneda: txt(d.moneda) ?? 'CRC',
       pago_estado: txt(d.pago_estado), comprobante_id: txt(d.comprobante_id), estado: estadoRec(d.estado),
       dias: num(d.dias), dias_limite: num(d.dias_limite),
@@ -241,6 +264,33 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
     avisos_locales: arr(r.avisos_locales).filter((x): x is string => typeof x === 'string'),
     comprobantes, recepciones,
   }
+}
+
+/** Lo mínimo del proveedor del pago (`suppliers`) que hace falta para corregir la recepción. */
+export interface ProveedorDelPago { id: string; name: string; cedula?: string | null }
+
+/**
+ * El proveedor del pago manda sobre lo que leyó la IA en la foto (dueño, 12-dic). Regla vigente: la cédula de la factura
+ * electrónica manda sobre la de la foto; y además, si la recepción tiene proveedor vinculado (el del pago,
+ * `cash_movements.supplier_id`), se muestra SU nombre y SU cédula: el texto y la cédula leídos por la IA quedan solo para
+ * las fotos sin proveedor. Si la cédula leída difiere de la del proveedor, se ignora y se marca (`cedula_leida_distinta`).
+ * Un proveedor que no viene en la lista (inactivo, fusionado o sin permiso de lectura) deja la recepción como vino.
+ * No toca estados, montos ni vínculos: el cruce lo sigue calculando la base.
+ */
+export function proveedorDelPagoManda(c: Conciliacion, proveedores: readonly ProveedorDelPago[]): Conciliacion {
+  if (!proveedores.length) return c
+  const porId = new Map(proveedores.map(p => [p.id, p]))
+  const recepciones = c.recepciones.map(r => {
+    const p = r.supplier_id ? porId.get(r.supplier_id) : undefined
+    if (!p) return r
+    const nombre = p.name.trim() || r.proveedor
+    const cedProv = soloDigitos(p.cedula ?? null)
+    if (!cedProv) return { ...r, proveedor: nombre }
+    // sin la 260 la leída viene en `cedula` (cedula_base); con la 260, aparte en `cedula_foto`
+    const leida = r.cedula_foto !== undefined ? r.cedula_foto : r.cedula_base
+    return { ...r, proveedor: nombre, cedula: cedProv, cedula_leida_distinta: distintas(leida, cedProv) }
+  })
+  return { ...c, recepciones }
 }
 
 export type Tono = 'ok' | 'alerta' | 'info' | 'neutro'
@@ -524,11 +574,14 @@ export function gemelaDe(pares: ParGemelas[], id: string): GemelaDe | null {
   return null
 }
 
-const soloDigitos = (v: string | null) => (v ?? '').replace(/\D/g, '')
 /** I10 en la pantalla: una recepción se puede ofrecer para una factura si está en la misma moneda y su cédula (si la
  *  sabe) es la del emisor. La que no sabe la cédula se ofrece igual (la base tampoco la frena). */
-export function recepcionCompatible(c: Pick<ComprobanteCruce, 'moneda' | 'emisor_cedula'>, r: Pick<RecepcionCruce, 'moneda' | 'cedula'>): boolean {
+export function recepcionCompatible(c: Pick<ComprobanteCruce, 'moneda' | 'emisor_cedula'>,
+                                    r: Pick<RecepcionCruce, 'moneda' | 'cedula'> & Partial<Pick<RecepcionCruce, 'cedula_base'>>): boolean {
   if ((r.moneda || 'CRC').toUpperCase() !== (c.moneda || 'CRC').toUpperCase()) return false
-  const rc = soloDigitos(r.cedula), cc = soloDigitos(c.emisor_cedula)
+  // La guarda de la base (_fe_cruce_aplicar) compara con la cédula que la base manda en `cedula` (cedula_base): sin la 260,
+  // la LEÍDA en la foto; con la 260 (#537), la del proveedor del pago. La pantalla usa la misma para no ofrecer lo que se
+  // va a rechazar (I10), en los dos estados de la base.
+  const rc = soloDigitos(r.cedula_base !== undefined ? r.cedula_base : r.cedula), cc = soloDigitos(c.emisor_cedula)
   return rc === '' || cc === '' || rc === cc
 }

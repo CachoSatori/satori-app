@@ -160,6 +160,23 @@ describe('/proveedores — contador (D-3)', () => {
   })
 })
 
+describe('/proveedores — cruce: la recepción es del proveedor del pago (dueño 12-dic)', () => {
+  it('una foto pagada a otro proveedor no aparece aunque la cédula leída sea la de este; una sin proveedor, por cédula', async () => {
+    H.rol = 'contador'
+    cc.getSaldosProveedores.mockResolvedValue({ ok: false, error: 'x' })
+    const r = (document_id: string, supplier_id: string | null, cedula: string) => ({ document_id, indice: 0, supplier_id, cedula, numero: document_id,
+      fecha: '2026-12-10', total: 1000, moneda: 'CRC', estado: 'falta_fe', proveedor: 'x' })
+    cruce.getConciliacion.mockResolvedValue({ ok: true, data: { hoy: null, rol: null, avisos_locales: [], cruce_exacta_auto: false, comprobantes: [],
+      recepciones: [r('R-PROPIA', 'A1', '3101000777'), r('R-AJENA', 'B1', '3101000009'), r('R-SINPROV', null, '3101000009'),
+                    r('R-OTRA', null, '3101000777')] } } as never)
+    api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1', { cedula: '3101000777' })])
+    api.leerPagosProveedores.mockResolvedValue([])
+    const { container } = pintar('/proveedores?p=A1')
+    await waitFor(() => expect(container.querySelector('[data-recepcion]')).not.toBeNull())
+    expect([...container.querySelectorAll('[data-recepcion]')].map(x => x.getAttribute('data-recepcion'))).toEqual(['R-PROPIA', 'R-SINPROV'])
+  })
+})
+
 describe('/proveedores — owner: el saldo de la ficha = «Proveedores que nos deben»', () => {
   it('mismo fixture, mismo saldo y mismo texto', async () => {
     H.rol = 'owner'

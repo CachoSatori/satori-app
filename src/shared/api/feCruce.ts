@@ -6,7 +6,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { parsearConciliacion, parsearGemelas, type ClaseComprobante, type Conciliacion, type ParGemelas } from '../fe/cruce'
+import { parsearConciliacion, parsearGemelas, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion, type ParGemelas,
+         type ProveedorDelPago } from '../fe/cruce'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -33,9 +34,28 @@ async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: str
 
 const resultadoDe = (d: unknown) => (d && typeof d === 'object' ? (d as Record<string, unknown>) : {})
 
-/** El cruce de los últimos `dias` días (todos los locales que el usuario ve, o uno). */
-export function getConciliacion(local: string | null = null, dias = 120): Promise<Resultado<Conciliacion>> {
-  return rpc('fe_conciliacion', { p_location_id: local, p_dias: dias }, 'No se pudo leer el cruce de facturas.', parsearConciliacion)
+/** Nombre y cédula de los proveedores de los pagos (activos o no). Si no se pueden leer, lista vacía: la recepción se
+ *  muestra como vino de la base (nunca se inventa un proveedor). */
+async function proveedoresDePagos(ids: string[]): Promise<ProveedorDelPago[]> {
+  if (!ids.length) return []
+  try {
+    const { data, error } = await sb.from('suppliers').select('id, name, cedula').in('id', ids)
+    if (error || !Array.isArray(data)) return []
+    return (data as Record<string, unknown>[])
+      .filter(x => typeof x.id === 'string' && typeof x.name === 'string')
+      .map(x => ({ id: x.id as string, name: x.name as string, cedula: typeof x.cedula === 'string' ? x.cedula : null }))
+  } catch {
+    return []
+  }
+}
+
+/** El cruce de los últimos `dias` días (todos los locales que el usuario ve, o uno). Dueño 12-dic: en cada recepción con
+ *  proveedor del pago, manda el nombre y la cédula de ese proveedor sobre lo que leyó la IA (`proveedorDelPagoManda`). */
+export async function getConciliacion(local: string | null = null, dias = 120): Promise<Resultado<Conciliacion>> {
+  const r = await rpc('fe_conciliacion', { p_location_id: local, p_dias: dias }, 'No se pudo leer el cruce de facturas.', parsearConciliacion)
+  if (!r.ok) return r
+  const ids = [...new Set(r.data.recepciones.map(x => x.supplier_id).filter((x): x is string => !!x))].sort()
+  return { ok: true, data: proveedorDelPagoManda(r.data, await proveedoresDePagos(ids)) }
 }
 
 /** «Es esta recepción» (elegir) o «Descartar» (con nota). La decisión queda con quién y cuándo. */

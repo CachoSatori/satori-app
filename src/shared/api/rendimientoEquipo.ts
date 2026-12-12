@@ -69,8 +69,11 @@ export interface EquipoAgregado {
   tapas?:      TapasEquipo | null
 }
 
-/** N5 tapas cada 10 productos · N6 % de la neta de comida que es tapa · N7 % de mesas con tapa. */
-export interface IndicadoresTapas { n5: number | null; n6: number | null; n7: number | null }
+/**
+ * N5 tapas cada 10 productos · N6 % de la neta de comida que es tapa · N7 % de mesas con tapa.
+ * Mig 263: N8 postres cada 10 productos · N9 % de mesas con postre (faltan antes de la 263: la pantalla dice «—»).
+ */
+export interface IndicadoresTapas { n5: number | null; n6: number | null; n7: number | null; n8?: number | null; n9?: number | null }
 
 /**
  * Lo de tapas de la 255: lo mío (con mis mesas, para la muestra chica), el local SIEMPRE, y promedio y mediana del equipo

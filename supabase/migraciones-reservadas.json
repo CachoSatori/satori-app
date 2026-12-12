@@ -1015,6 +1015,12 @@
       "bloque": "operacion3",
       "rama": "claude/inv-regla-por-proveedor",
       "destino": "Compras: regla por proveedor para las líneas de foto (decisiones del dueño 12-dic por pop-up; número asignado por el coordinador, renumerada de 259 a 262 por R16: la 260 entró a main con el #537 y la 261 es de otro agente). Tres cuentas nuevas de pl_cuentas, gasto_operativo: entretenimiento (finance_account_id de música y entretenimiento si existe), delivery y envios (on conflict do nothing). Tabla nueva inv_foto_regla_proveedor (una vigente por local y proveedor del pago; destino cuenta de gasto o no_compra; rastro quién, rol, cuándo, nota, baja, desde_regla). inv_foto_lineas + regla_id y destino no_compra (solo con regla). RPC inv_foto_regla_crear (resuelve YA las líneas pendientes del proveedor), inv_foto_regla_quitar (vuelven a la cola) e inv_foto_reglas_aplicar (fotos nuevas, idempotente); permisos de inv_foto_confirmar (owner, contador, manager de su local). Trigger en suppliers al poner fusionado_en: la regla pasa al que queda, o se da de baja con aviso si el que queda tiene otra. inv_cola (242, guarda md5): sin las fotos de un proveedor con regla, con supplier_id, reglas_foto y reglas_foto_avisos. No escribe cash_movements (I5), documents ni inv_movimientos; sin pg_net. PR en borrador con firma."
+    },
+    "263": {
+      "nombre": "ventas_mix_postres",
+      "bloque": "operacion3",
+      "rama": "claude/ventas-mix-postres",
+      "destino": "Ventas v2, clase «postre» en el mix por persona (A-001) y postres por salonero (decisión del dueño 12-dic, pop-up; número asignado por el coordinador: prod en 260, la 261 y la 262 son de otros agentes). Checks de clase_mix con 'postre'; la familia de postres del PoS de santa-teresa pasa a 'postre' por defecto; pos_producto_ajuste_guardar (5 arg), pos_catalogo_productos, _pos_mix_facturas, pos_ventas_mix y _pos_mix_tapas_equipo reemplazadas con guarda md5 (N8 postres cada 10 productos, N9 mesas con postre). No toca pos_mi_rendimiento_equipo (la cambió la 261, #536)."
     }
   },
   "omitidas": {

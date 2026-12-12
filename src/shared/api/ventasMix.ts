@@ -1,4 +1,4 @@
-// ── Ventas v2 · A-001: «Mix por persona» (mig 255) — SOLO LECTURA ───────────────────────────────────────────────
+// ── Ventas v2 · A-001: «Mix por persona» (mig 255, + postres en la 263) — SOLO LECTURA ─────────────────────────
 //
 // `pos_ventas_mix(local, desde, hasta)` devuelve AGREGADOS (sin facturas, mesas ni medios de pago), con el día y el
 // turno de la CAJA (como «Resumen»):
@@ -7,7 +7,8 @@
 //   · `grupos`   — por turno × tamaño de mesa × con/sin principal, SOLO mesas con personas (A1): unidades vendidas
 //                  por clase (× «rinde») e incluidas por clase.
 //   · `saloneros`— por login del PoS y día CR de la factura: mesas, mesas con tapa, unidades de tapa y de comida y la
-//                  neta de tapas y de comida en céntimos. La pantalla resuelve el login a nombre como «Equipo».
+//                  neta de tapas y de comida en céntimos; con la 263, al final, mesas con postre y unidades de postre.
+//                  La pantalla resuelve el login a nombre como «Equipo».
 //   · `cuadre`   — unidades de salón (base de `pos_ventas_productos`) por clase + incluidas: tiene que dar sus unidades.
 // Owner, contador y el manager de sus locales; el resto 42501. Rango ≤ 401 días (DIAS_MAX_MIX; la base corta con 22023).
 
@@ -17,7 +18,7 @@ import { supabase } from './supabase'
 const sb = supabase as unknown as SupabaseClient
 
 /** Las clases que entran al bloque (en este orden). `sin_clase` no entra. */
-export const CLASES_MIX = ['tapa', 'roll', 'nigiri_sashimi', 'combo', 'plato', 'mediodia'] as const
+export const CLASES_MIX = ['tapa', 'roll', 'nigiri_sashimi', 'combo', 'plato', 'mediodia', 'postre'] as const
 export type ClaseMix = typeof CLASES_MIX[number]
 export type TurnoCaja = 'mañana' | 'noche'
 export type TamanoMesa = '1' | '2' | '3-4' | '5+'
@@ -28,6 +29,8 @@ export interface TurnoMixRpc {
   mesasConPax:      number
   personas:         number
   mesasConTapa:     number
+  /** Mig 263. 0 si la base todavía no la tiene. */
+  mesasConPostre:   number
   sinPax:           number
   sinPaxSinPedido:  number
   fueraDuenos:      number
@@ -38,6 +41,8 @@ export interface TurnoMixRpc {
   uComida:          number
   netaTapaCts:      number
   netaComidaCts:    number
+  /** Mig 263: unidades de postre vendidas (× «rinde»). */
+  uPostre:          number
 }
 
 export interface GrupoMixRpc {
@@ -61,6 +66,9 @@ export interface SaloneroMixRpc {
   uComida:        number
   netaTapaCts:    number
   netaComidaCts:  number
+  /** Mig 263 (al final del arreglo; 0 si la base todavía no la tiene). */
+  mesasConPostre: number
+  uPostre:        number
 }
 
 export interface VentasMixRpc {
@@ -84,6 +92,7 @@ export function parsearVentasMix(json: unknown): VentasMixRpc {
   const turnos = (o.turnos as Record<string, unknown>[]).map(t => ({
     turno: (t.turno === 'mañana' ? 'mañana' : 'noche') as TurnoCaja,
     mesas: num(t.mesas), mesasConPax: num(t.mesas_con_pax), personas: num(t.personas), mesasConTapa: num(t.mesas_con_tapa),
+    mesasConPostre: num(t.mesas_con_postre), uPostre: num(t.u_postre),
     sinPax: num(t.sin_pax), sinPaxSinPedido: num(t.sin_pax_sin_pedido), fueraDuenos: num(t.fuera_duenos),
     fueraRegalia: num(t.fuera_regalia), fueraMenu: num(t.fuera_menu), inferidas: num(t.inferidas),
     uTapa: num(t.u_tapa), uComida: num(t.u_comida), netaTapaCts: num(t.neta_tapa_cts), netaComidaCts: num(t.neta_comida_cts),
@@ -98,10 +107,11 @@ export function parsearVentasMix(json: unknown): VentasMixRpc {
   }))
   const saloneros = (o.saloneros as unknown[]).map(s => {
     if (!Array.isArray(s)) throw new Error(`${fn}: «saloneros» con forma inesperada`)
-    const [login, dia, mesas, conTapa, uTapa, uComida, nt, nc] = s
+    const [login, dia, mesas, conTapa, uTapa, uComida, nt, nc, conPostre, uPostre] = s
     return {
       login: String(login ?? ''), diaCR: String(dia ?? ''), mesas: num(mesas), mesasConTapa: num(conTapa),
       uTapa: num(uTapa), uComida: num(uComida), netaTapaCts: num(nt), netaComidaCts: num(nc),
+      mesasConPostre: num(conPostre), uPostre: num(uPostre),
     }
   })
   const cuadre = Object.fromEntries(Object.entries((o.cuadre ?? {}) as Record<string, unknown>).map(([k, v]) => [k, num(v)]))

@@ -318,6 +318,16 @@ describe('clase del mix (A-001, mig 255)', () => {
     fireEvent.change(screen.getByLabelText('Categoría · CERVEZA FICTICIA'), { target: { value: 'otros' } })
     await waitFor(() => expect(H.guardar).toHaveBeenCalledWith('santa-teresa', '20', 4, 'otros', 'sin_clase'))
   })
+  it('mig 263: «Postres» es una opción de la clase del mix y se guarda como postre', async () => {
+    const c = conClases()
+    catalogo = { 'santa-teresa': { ...c, clasesMix: ['tapa', 'roll', 'nigiri_sashimi', 'combo', 'plato', 'mediodia', 'postre', 'sin_clase'] } }
+    await abrir()
+    const sel = screen.getByLabelText('Clase del mix · ROLLO FICTICIO') as HTMLSelectElement
+    const op = [...sel.options].find(o => o.value === 'postre')!
+    expect(op.textContent).toBe('Postres')
+    fireEvent.change(sel, { target: { value: 'postre' } })
+    await waitFor(() => expect(H.guardar).toHaveBeenCalledWith('santa-teresa', '10', 1, null, 'postre'))
+  })
   it('lo que no es venta (regalías) no lleva clase: se muestra fija', async () => {
     catalogo = { 'santa-teresa': conClases() }
     await abrir()

@@ -77,6 +77,46 @@ describe('«Mis tapas» · personal', () => {
   })
 })
 
+// Mig 263: postres (N8 postres cada 10 productos, N9 mesas con postre), con la MISMA regla que las tapas.
+describe('«Mis tapas y postres» · postres (mig 263)', () => {
+  it('título nuevo; N8 y N9 míos, con «antes» y el promedio del equipo (4 o más)', async () => {
+    const eq = { de: 5, promedio: { n5: 3.4, n6: 16, n7: 55, n8: 0.6, n9: 12.5 }, mediana: { n5: 3, n6: 15, n7: 50, n8: 0.5, n9: 10 } }
+    render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2026-11-01" hasta="2026-11-10" delServidor
+      tapasPeriodo={tapas({ yo: { mesas: 40, n5: 2.5, n6: 12.3, n7: 45, n8: 0.25, n9: 7.5 }, antes: { mesas: 35, n5: 2, n6: 10, n7: 40, n8: 0.5, n9: 10 },
+        equipo: eq, motivo: null })} />)
+    expect(document.querySelector('.mr-card-title')!.textContent).toBe('Mis tapas y postres')
+    const n8 = (await screen.findByText('Postres cada 10 productos')).closest('[data-tapa="n8"]')!
+    expect(n8.textContent).toContain('0,3')                 // 0,25 con un decimal (como N5)
+    expect(n8.textContent).toContain('Antes: 0,5')
+    expect(n8.querySelector('[data-ref]')!.textContent).toBe('Promedio del equipo: 0,6')
+    const n9 = screen.getByText('Mesas con postre').closest('[data-tapa="n9"]')!
+    expect(n9.textContent).toContain('7,5 %')
+    expect(n9.textContent).toContain('Antes: 10,0 %')
+    expect(n9.querySelector('[data-ref]')!.textContent).toBe('Promedio del equipo: 12,5 %')
+  })
+  it('con menos de 4: el local, nunca el equipo', async () => {
+    render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2026-11-01" hasta="2026-11-10" delServidor
+      tapasPeriodo={tapas({ yo: { mesas: 40, n5: 2.5, n6: 12.3, n7: 45, n8: 0.25, n9: 7.5 }, local: { n5: 3, n6: 15, n7: 50, n8: 0.4, n9: 9 } })} />)
+    const n8 = (await screen.findByText('Postres cada 10 productos')).closest('[data-tapa="n8"]')!
+    expect(n8.querySelector('[data-ref]')!.textContent).toBe('El local: 0,4')
+    expect(document.body.textContent).not.toContain('Promedio del equipo')
+  })
+  it('base sin la 263 (sin N8/N9): «—», no un cero inventado', async () => {
+    render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2026-11-01" hasta="2026-11-10" delServidor tapasPeriodo={tapas({})} />)
+    const n8 = (await screen.findByText('Postres cada 10 productos')).closest('[data-tapa="n8"]')!
+    expect(n8.querySelector('.vt-kpi-val')!.textContent).toBe('—')
+  })
+  it('gerencia: N8/N9 de la persona elegida desde pos_ventas_mix', async () => {
+    H.nombres.mockResolvedValue({ '971': 'Ana Ficticia' })
+    H.mix.mockResolvedValue({ grupos: [], cuadre: {}, turnos: [], saloneros: [{ login: '971', diaCR: '2026-11-05', mesas: 40, mesasConTapa: 20,
+      uTapa: 30, uComida: 100, netaTapaCts: 1, netaComidaCts: 10, mesasConPostre: 10, uPostre: 5 }] })
+    render(<MisTapas nombre="Ana Ficticia" local="nosara" desde="2026-11-01" hasta="2026-11-10" delServidor={false} />)
+    const n8 = (await screen.findByText('Postres cada 10 productos')).closest('[data-tapa="n8"]')!
+    expect(n8.querySelector('.vt-kpi-val')!.textContent).toBe('0,5')
+    expect(screen.getByText('Mesas con postre').closest('[data-tapa="n9"]')!.querySelector('.vt-kpi-val')!.textContent).toBe('25,0 %')
+  })
+})
+
 describe('«Mis tapas» · gerencia y «Ver como»', () => {
   it('lee pos_ventas_mix y elige a la persona por su nombre de ventas; con menos de 4, el local', async () => {
     H.nombres.mockResolvedValue({ '971': 'Ana Ficticia', '972': 'Beto Ficticio' })
@@ -109,7 +149,7 @@ describe('«Mis tapas» · gerencia y «Ver como»', () => {
   })
   it('período de más de 401 días: lo dice y no lee (M3)', () => {
     render(<MisTapas nombre="Ana Ficticia" local="nosara" desde="2025-01-01" hasta="2026-02-06" delServidor={false} />)
-    expect(document.querySelector('[data-aviso="rango"]')!.textContent).toBe('El período pasa de 401 días: elegí uno más corto para ver las tapas.')
+    expect(document.querySelector('[data-aviso="rango"]')!.textContent).toBe('El período pasa de 401 días: elegí uno más corto para ver las tapas y postres.')
     expect(H.mix).not.toHaveBeenCalled()
     expect(H.nombres).not.toHaveBeenCalled()
   })

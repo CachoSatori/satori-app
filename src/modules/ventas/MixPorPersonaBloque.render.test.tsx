@@ -19,13 +19,14 @@ import { parsearVentasMix } from '../../shared/api/ventasMix'
 afterEach(() => { cleanup(); H.mix.mockReset() })
 
 const grupo = (turno: string, tamano: string, principal: boolean, mesas: number, personas: number, u: Record<string, number>, i: Record<string, number> = {}) => ({
-  turno, tamano, principal, mesas, personas, tapa: 0, roll: 0, nigiri_sashimi: 0, combo: 0, plato: 0, mediodia: 0,
-  i_tapa: 0, i_roll: 0, i_nigiri_sashimi: 0, i_combo: 0, i_plato: 0, i_mediodia: 0, ...u, ...i,
+  turno, tamano, principal, mesas, personas, tapa: 0, roll: 0, nigiri_sashimi: 0, combo: 0, plato: 0, mediodia: 0, postre: 0,
+  i_tapa: 0, i_roll: 0, i_nigiri_sashimi: 0, i_combo: 0, i_plato: 0, i_mediodia: 0, i_postre: 0, ...u, ...i,
 })
 const turno = (t: string, mesas: number, conPax: number, personas: number, conTapa: number) => ({
   turno: t, mesas, mesas_con_pax: conPax, personas, mesas_con_tapa: conTapa, sin_pax: mesas - conPax, sin_pax_sin_pedido: 1,
   fuera_duenos: 1, fuera_regalia: 0, fuera_menu: 0, inferidas: 0, u_tapa: 0, u_comida: 0, neta_tapa_cts: 0, neta_comida_cts: 0,
 })
+const RPC_CRUDO = { turnos: [turno('mañana', 20, 18, 40, 5), turno('noche', 60, 56, 120, 30)], saloneros: [], cuadre: {} }
 const RPC = parsearVentasMix({
   turnos: [turno('mañana', 20, 18, 40, 5), turno('noche', 60, 56, 120, 30)],
   grupos: [
@@ -54,6 +55,19 @@ describe('«Mix por persona»', () => {
     expect(tapa.textContent).toContain('▲ +60,0 %')            // base: 40 ÷ 160 = 0,25
     expect(document.body.textContent).toContain('Sobre el 92,5 % de las mesas de salón')
     expect(H.mix).toHaveBeenCalledTimes(2)
+  })
+  it('mig 263: fila «Postres» con por persona, comparación y unidades', async () => {
+    const conPostre = parsearVentasMix({ ...RPC_CRUDO, grupos: [grupo('noche', '3-4', true, 56, 120, { tapa: 60, postre: 12 }, { i_postre: 2 })] })
+    const basePostre = parsearVentasMix({ ...RPC_CRUDO, grupos: [grupo('noche', '3-4', true, 56, 120, { postre: 6 })] })
+    H.mix.mockImplementation(async (_l: string, d: string) => (d === periodo.desde ? conPostre : basePostre))
+    render(<MixPorPersonaBloque local="santa-teresa" periodo={periodo} bases={['anteriorEquivalente']} />)
+    await screen.findByTestId('mix-bajada')
+    const fila = document.querySelector('tr[data-clase="postre"]')!
+    expect(fila.children[0].textContent).toBe('Postres')
+    expect(fila.textContent).toContain('0,10')               // 12 ÷ 120
+    expect(fila.textContent).toContain('▲ +100,0 %')         // base 6 ÷ 120 = 0,05
+    expect(fila.textContent).toContain('+ 2 incluidas')
+    expect([...document.querySelectorAll('table[aria-label="Mix por tamaño de mesa"] thead th')].map(th => th.textContent)).toContain('Postres')
   })
   it('Mañana: mediodía primero, solo las mesas de la caja de la mañana', async () => {
     H.mix.mockResolvedValue(RPC)

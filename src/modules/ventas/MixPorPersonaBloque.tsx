@@ -9,7 +9,7 @@ import { getVentasMix, rangoMixValido, DIAS_MAX_MIX, type VentasMixRpc } from '.
 import { baseConFechas } from './barraVentasV2'
 import { fechasCortas, type BaseId, type PeriodoV2 } from './periodos'
 import {
-  cambioPorPersona, mixPorPersona, rotuloClase, COBERTURA_MINIMA, MESAS_MUESTRA_CHICA, type FiltroTurno, type MixPorPersona,
+  cambioPorPersona, clasesVisibles, mixPorPersona, rotuloClase, sinComparar, COBERTURA_MINIMA, MESAS_MUESTRA_CHICA, type FiltroTurno, type MixPorPersona,
 } from './mixPorPersona'
 
 const pct = (x: number | null) => (x === null ? '—' : `${(x * 100).toFixed(1).replace('.', ',')} %`)
@@ -77,6 +77,8 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
   }
   const gris = m.muestraChica || m.coberturaBaja
   const tapa = m.clases.find(c => c.clase === 'tapa')
+  const clases = clasesVisibles(m.clases, turno)
+  const visible = new Set(clases.map(c => c.clase))
   return (
     <>
       <p className="vt2-bajada" data-testid="mix-bajada">
@@ -112,11 +114,12 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
             </tr>
           </thead>
           <tbody>
-            {m.clases.map(c => (
+            {clases.map(c => (
               <tr key={c.clase} data-clase={c.clase} className={gris ? 'vt2-gris' : undefined}>
                 <td>{rotuloClase(c.clase)}</td>
                 <td className="r" style={gris ? { color: 'var(--c-gris)' } : undefined}>{dec(c.porPersona)}</td>
                 {bases.map(id => {
+                  if (sinComparar(c.clase, turno)) return <td key={id} className="r" data-sin-comparar><span className="vt2-delta gris">—</span></td>
                   const b = mb[id]?.clases.find(x => x.clase === c.clase)?.porPersona ?? null
                   const x = cambioPorPersona(c.porPersona, b)
                   return <td key={id} className="r"><span className={`vt2-delta ${claseCambio(x, gris)}`}>{cambio(x)}</span><span className="vt2-sub">antes {dec(b)}</span></td>
@@ -141,7 +144,7 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
         <div style={{ overflowX: 'auto' }}>
           <table className="vt-tbl" aria-label="Mix por tamaño de mesa">
             <thead>
-              <tr><th>Mesa</th><th className="r">Mesas</th>{m.clases.map(c => <th key={c.clase} className="r">{rotuloClase(c.clase)}</th>)}</tr>
+              <tr><th>Mesa</th><th className="r">Mesas</th>{clases.map(c => <th key={c.clase} className="r">{rotuloClase(c.clase)}</th>)}</tr>
             </thead>
             <tbody>
               {[...m.porTamano.map(t => ({ k: `t${t.tamano}`, rot: `${t.tamano} ${t.tamano === '1' ? 'persona' : 'personas'}`, c: t })),
@@ -151,7 +154,7 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
                     <tr data-corte={k}>
                       <td>{rot}</td>
                       <td className="r">{num(c.mesas)}</td>
-                      {c.clases.map(x => <td key={x.clase} className="r" style={c.mesas < 10 ? { color: 'var(--c-gris)' } : undefined}>{dec(x.porPersona)}</td>)}
+                      {c.clases.filter(x => visible.has(x.clase)).map(x => <td key={x.clase} className="r" style={c.mesas < 10 ? { color: 'var(--c-gris)' } : undefined}>{dec(x.porPersona)}</td>)}
                     </tr>
                   </Fragment>
                 ))}

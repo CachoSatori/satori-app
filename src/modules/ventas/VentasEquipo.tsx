@@ -246,7 +246,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
               <th className="r">Comida/bebida</th>
               <th className="r">Prom/plato</th>
               <th className="r">Ticket/ítem</th>
-              <th className="r" title="Unidades de tapa cada 10 productos de comida de sus mesas">Tapas c/10</th>
+              <th className="r" title="De cada 10 productos de comida de sus mesas, cuántos fueron tapas">Tapas cada 10 productos</th>
               <th className="r" title="Neta de tapas ÷ neta de comida de sus mesas">Tapas en su venta</th>
               <th className="r" title="Mesas con al menos una tapa vendida">Mesas con tapa</th>
               {detalle && <>
@@ -300,8 +300,8 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
         Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (D4, como «Resumen»).
         «Prom/PAX cargado» es la cifra de antes, solo con personas cargadas. «vs equipo de su turno»: contra la venta por
         persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
-        período (muestra chica; 10 por día, hasta 30). Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «c/10» =
-        unidades de tapa cada 10 productos de comida de sus mesas; «en su venta» = neta de tapas ÷ neta de comida; «mesas con
+        período (muestra chica; 10 por día, hasta 30). Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «cada 10
+        productos» = de cada 10 productos de comida de sus mesas, cuántos fueron tapas; «en su venta» = neta de tapas ÷ neta de comida; «mesas con
         tapa» = % de sus mesas con al menos una tapa. No usan personas; en gris con menos de {umbralMuestraChica(periodo.dias)} mesas.
         {detalle && ` ICP = propina electrónica declarada ÷ neta de sus mesas (sin el 10 % de servicio; barra: no aplica).
         Consistencia = % de sus días sobre el Prom/PAX del restaurante ese día. Tendencia = últimos 7 días trabajados contra

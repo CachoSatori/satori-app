@@ -998,6 +998,12 @@
       "rama": "claude/proveedores-pr4-permisos",
       "destino": "Proveedores PR 4 (cola: «manager/cajero aún pueden crear proveedor directo en la base»; la 245 lo dejó para el PR 4; número asignado por el coordinador, 12-dic, la 256 es de otro agente). (1) La política suppliers_op_insert (215: owner, manager, cajero) pasa a suppliers_owner_insert (solo owner): el alta del personal y del contador va por proveedor_alta (245). (2) Trigger nuevo trg_suppliers_via_prevista BEFORE INSERT OR UPDATE con función SECURITY INVOKER _suppliers_via_prevista: solo mira lo escrito como authenticated/anon (las funciones SECURITY DEFINER, service_role y postgres pasan); INSERT solo owner (segunda llave); UPDATE owner y contador todo (D-3), manager y cajero SOLO name, category, contact, aliases (lista blanca = CAMPOS_PROVEEDOR_PERSONAL de la app). Guarda md5 (R13) de la política reemplazada (prod = staging el 12-dic). No toca datos ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
     },
+    "260": {
+      "nombre": "fe_cruce_cedula_del_pago",
+      "bloque": "operacion3",
+      "rama": "claude/fe-cruce-cedula-del-pago",
+      "destino": "Cruce foto ↔ FE (decisión del dueño 12-dic, pop-up; sigue al #535 que arregló solo la pantalla; número asignado por el coordinador, la 258 y la 259 son de otros agentes). La cédula de una recepción pasa a ser la del PROVEEDOR DEL PAGO: (1) suppliers.cedula, (2) su único emisor vinculado activo (lo de antes), (3) la leída en la foto (foto sin proveedor o proveedor sin cédula). Reemplaza con guarda md5 (R13, prod = staging = repo el 12-dic, ledger 257) fe_conciliacion (216; suma recepciones[].cedula_foto), _fe_cruce_aplicar (226, I10 con la cédula nueva) y _fe_fotos_ventana (239). La cédula de la FE sigue mandando; I10 sigue frenando proveedores distintos; 209 sin cambio. No toca montos, pagos, esquema ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
     "262": {
       "nombre": "inv_foto_regla_proveedor",
       "bloque": "operacion3",

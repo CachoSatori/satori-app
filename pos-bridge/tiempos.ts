@@ -24,6 +24,7 @@ import { texto } from '../src/shared/ndf/mapTicket.ts'
 import type { EstadoFactura } from '../src/shared/ndf/mapTicket'
 import type { LineaIngest, TicketIngest } from '../src/shared/ndf/ingestNdf.ts'
 
+import { sumarDias } from './backfillPlan.ts'
 import { DESDE, ESTADOS_CERRADAS, FILTRO_INCREMENTAL, HASTA, filtroEstado } from './consulta.ts'
 import { cierreConZona } from './consultaAgente.ts'
 import { col, colOpt, q, type Esquema } from './esquema.ts'
@@ -113,7 +114,6 @@ export interface FilaTiempo {
   pedido_sirve_en?:        unknown
 }
 
-/** Las cinco horas de una fila, cada una con zona explícita o null (nunca una fecha armada). */
 /**
  * Pega las horas a las líneas de los tickets. Devuelve tickets NUEVOS (no muta) y el conteo.
  * Toda línea sale con las cinco claves: con hora si el cruce es exacto, null si no.
@@ -156,4 +156,91 @@ export function pegarTiempos(
     return { ...t, items }
   })
   return { tickets: out, conHora, lineas }
+}
+
+// ── Agente en vivo: horas robustas (12-dic) ─────────────────────────────────────────────────────────────────────────
+//
+// Dos reglas que valen SOLO para el agente en vivo (`consultaAgente.ts`). `pegarTiempos` no cambia: lo usan tal cual
+// `backfill.ts` y el modo «solo horas» (`horas.ts`, #525), que ya aplica su propio rango.
+//
+//   1. Una hora nunca tira una factura ni el ciclo. Si la consulta de horas o el cruce fallan, las facturas viajan igual
+//      (montos intactos) con las cinco horas en null, y el log lo dice. Si falla el cruce de UNA factura, solo esa va sin
+//      horas.
+//   2. Rango (el mismo de `fuera_de_rango` del modo «solo horas», mig 253): una hora cuya FECHA DE PARED (CR) no cae entre
+//      el día anterior y el siguiente de la factura (`fecha_registra`) es basura (centinela 1900/1970, año raro, futura):
+//      va null y se cuenta. Sin un día de factura legible no se puede validar → las cinco en null (fail-closed).
+//      No se descartan horas «fuera de orden» dentro del rango (p. ej. enviada antes de comandada): son datos del PoS,
+//      se miden aparte, no se borran en la ingesta.
+
+/** Fecha de pared AAAA-MM-DD de un instante armado por `conOffsetCR` (o null si no tiene esa forma). */
+function fechaDePared(v: string | null | undefined): string | null {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? v.slice(0, 10) : null
+}
+
+/**
+ * Deja en null (y cuenta) las horas fuera de día−1 … día+1 de su factura. No muta; no toca nada que no sea una hora.
+ * Las líneas sin las claves de hora (instalación sin `FAC_PedidosDet`) quedan como estaban.
+ */
+export function horasEnRango(tickets: readonly TicketIngest[]): { tickets: TicketIngest[]; fueraDeRango: number } {
+  let fueraDeRango = 0
+  const out = tickets.map((t) => {
+    let min: string | null = null, max: string | null = null
+    const dia = fechaDePared(t.fecha_registra)
+    if (dia !== null) {
+      try { min = sumarDias(dia, -1); max = sumarDias(dia, 1) } catch { min = max = null }
+    }
+    const items = t.items.map((it) => {
+      const l = it as LineaIngest
+      if (!HORAS_PEDIDOSDET.some(([, c]) => l[c] != null)) return it
+      const h: Partial<HorasLinea> = {}
+      for (const [, c] of HORAS_PEDIDOSDET) {
+        const v = l[c]
+        if (v == null) continue
+        const f = fechaDePared(v)
+        if (min === null || max === null || f === null || f < min || f > max) { fueraDeRango++; h[c] = null }
+      }
+      return Object.keys(h).length ? { ...it, ...h } : it
+    })
+    return { ...t, items }
+  })
+  return { tickets: out, fueraDeRango }
+}
+
+const sinHoras = (t: TicketIngest): TicketIngest => ({ ...t, items: t.items.map((it) => ({ ...it, ...HORAS_NULAS })) })
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 200)
+
+/**
+ * Lee y pega las horas del agente en vivo sin poder tirar nunca una factura ni el ciclo (ver arriba). `leer` es la
+ * consulta de `FAC_PedidosDet`; los avisos van al log del ciclo (solo números y el error del motor, nunca datos).
+ */
+export async function pegarTiemposVivo(
+  tickets: readonly TicketIngest[],
+  leer: () => Promise<readonly FilaTiempo[]>,
+): Promise<{ tickets: TicketIngest[]; avisos: string[] }> {
+  const avisos: string[] = []
+  let filas: readonly FilaTiempo[]
+  try {
+    filas = await leer()
+  } catch (e) {
+    avisos.push(`hora por plato: no se pudieron leer las horas (${msg(e)}): ${tickets.length} factura(s) van sin horas, montos intactos.`)
+    return { tickets: tickets.map(sinHoras), avisos }
+  }
+
+  let pegados: TicketIngest[]
+  try {
+    pegados = pegarTiempos(tickets, filas).tickets
+  } catch {
+    // De a una: la factura cuyo cruce falla va sin horas; las demás, con las suyas.
+    let fallidas = 0
+    pegados = tickets.map((t) => {
+      try { return pegarTiempos([t], filas).tickets[0] } catch { fallidas++; return sinHoras(t) }
+    })
+    avisos.push(`hora por plato: el cruce falló en ${fallidas} factura(s): van sin horas, montos intactos.`)
+  }
+
+  const r = horasEnRango(pegados)
+  if (r.fueraDeRango) {
+    avisos.push(`hora por plato: ${r.fueraDeRango} hora(s) fuera de rango (fuera del día de la factura ±1): van null.`)
+  }
+  return { tickets: r.tickets, avisos }
 }

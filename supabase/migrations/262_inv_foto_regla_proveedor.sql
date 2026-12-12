@@ -13,7 +13,7 @@
 --      «Delivery» (pago en efectivo al repartidor) y «Envíos» (encomiendas), sin cuenta de finanzas (como las cargadas el
 --      10-dic). «on conflict do nothing»: si ya existen, no se tocan.
 --   2. Tabla nueva `inv_foto_regla_proveedor`: UNA regla vigente por (local, proveedor). destino «cuenta» (todas sus líneas
---      de foto van a esa cuenta de gasto) o «no_compra» (planilla: salen de compras sin cuenta de costo, no entran a
+--      de foto «recibo sin FE» van a esa cuenta de gasto; lo que espera una FE nunca, regla de la 209) o «no_compra» (planilla: salen de compras sin cuenta de costo, no entran a
 --      costos ni a inventario). Rastro: quién, rol, cuándo, nota; baja (quién, cuándo, motivo); desde_regla (unión).
 --      El proveedor es el del pago: documents.linked_movement_id → cash_movements.supplier_id (el supplier_id de la
 --      recepción en fe_conciliacion), siguiendo suppliers.fusionado_en hasta el que queda (`_inv_proveedor_final`).
@@ -27,14 +27,15 @@
 --        inv_foto_lineas, que no tienen movimiento) y la regla queda en baja con su rastro;
 --        `inv_foto_reglas_aplicar(local)` aplica las reglas vigentes a las fotos que llegaron después (idempotente; la
 --        pantalla la llama al cargar, junto con inv_compras_sincronizar).
---   5. `inv_cola` (242): cuerpo letra por letra + lo marcado «262»: las fotos de un proveedor con regla vigente no salen
+--   5. `inv_cola` (242): cuerpo letra por letra + lo marcado «262»: las fotos «recibo sin FE» de un proveedor con regla no salen
 --      en la cola; cada foto trae supplier_id y proveedor_ficha (para agrupar y para el botón); listas nuevas reglas_foto
 --      y reglas_foto_avisos.
 --   6. Unión de proveedores (suppliers.fusionado_en, 245; herramienta de duplicados de la 231): trigger AFTER UPDATE en
 --      suppliers. Al unir A en B, por local: B sin regla → la de A pasa a B (regla nueva con desde_regla, mismas líneas);
 --      B con la MISMA regla → la de A se da de baja y sus líneas pasan a la de B; B con OTRA regla → la de A se da de baja
 --      con motivo «conflicto_union» (aviso en inv_cola.reglas_foto_avisos 30 días) y sus líneas vuelven a la cola, donde
---      las resuelve la regla de B (manda el proveedor que queda).
+--      las resuelve la regla de B (manda el proveedor que queda). Límite (escrito en el PASE): solo la PRIMERA unión
+--      (fusionado_en de null a algo); cambiar de destino o deshacer la unión no mueve reglas (ver PASE §1).
 --
 -- No toca: Caja (cash_movements, I5: solo se LEE supplier_id), pagos, documents, Bandeja, fe_conciliacion, sagrados,
 -- montos, inv_movimientos, inv_foto_confirmar, inv_compras_sincronizar, fe_emisor_gasto. La regla solo decide a qué cuenta
@@ -175,8 +176,8 @@ $function$;
 revoke all on function public._inv_proveedor_final(uuid) from public, anon, authenticated;
 
 -- ── 5. Aplicar reglas a las líneas pendientes (interna) ───────────────────────────────────────────────────────
--- Pendiente = lo que inv_cola ofrece como foto: recepción «recibo sin FE» o «falta FE vencida» de la conciliación
--- (posterior al corte si esperaba FE, 209), con su ítem, sin decisión en inv_foto_lineas. Con p_regla, solo esa regla.
+-- Pendiente = línea de una recepción «recibo sin FE» de la conciliación (proveedor que no emite FE), con su ítem, sin
+-- decisión en inv_foto_lineas. Nunca una «falta FE» (209: su costo sale de la FE). Con p_regla, solo esa regla.
 -- Idempotente (índice único de inv_foto_lineas: «on conflict do nothing»). Devuelve cuántas líneas resolvió.
 create function public._inv_foto_regla_aplicar(p_local text, p_regla uuid default null)
 returns integer
@@ -187,14 +188,15 @@ set search_path = public, pg_temp
 as $function$
 declare
   v_conc  jsonb := public.fe_conciliacion(p_local, 400);
-  v_corte timestamptz := public.fe_corte_historico();
   v_n     integer;
 begin
   with rec as (
     select r ->> 'location_id' as loc, (r ->> 'document_id')::uuid as doc, (r ->> 'indice')::int as idx, r ->> 'estado' as est,
            public._inv_proveedor_final((r ->> 'supplier_id')::uuid) as sup
       from jsonb_array_elements(coalesce(v_conc -> 'recepciones', '[]'::jsonb)) r
-     where r ->> 'estado' in ('recibo_sin_fe', 'falta_fe_vencida') and r ->> 'location_id' is not null
+     -- verificador (ronda 2): SOLO «recibo sin FE». Lo que espera una FE («falta FE», vencida o no) no se resuelve por
+     -- foto (regla de la 209: su costo sale de la FE); sigue en la cola avisando que espera su factura
+     where r ->> 'estado' = 'recibo_sin_fe' and r ->> 'location_id' is not null
        and (p_local is null or r ->> 'location_id' = p_local)
        and r ->> 'supplier_id' is not null
   ), lin as (
@@ -208,7 +210,6 @@ begin
       cross join lateral jsonb_array_elements(case when jsonb_typeof(e.el -> 'items') = 'array' then e.el -> 'items' else '[]'::jsonb end)
            with ordinality it(v, i)
      where rec.idx between 0 and 20 and it.i - 1 <= 500   -- los checks de inv_foto_lineas
-       and (rec.est = 'recibo_sin_fe' or d.created_at >= v_corte)   -- 209: la «falta FE» anterior al corte no se ofrece (como inv_cola)
   ), ins as (
     insert into public.inv_foto_lineas (location_id, document_id, indice, item, destino, cuenta_pl, regla_id, por, rol)
     select lin.loc, lin.doc, lin.idx, lin.item, lin.destino, lin.cuenta_pl, lin.regla, lin.por, lin.rol from lin
@@ -511,9 +512,10 @@ begin
                          and f.indice = (r ->> 'indice')::int and f.item = it.i - 1)
        -- 262: un proveedor con regla vigente en el local («no es inventario» / «no es compra») no deja líneas en la cola: las
        -- resuelve inv_foto_reglas_aplicar con su rastro (la pantalla la llama al cargar)
-       and not exists (select 1 from public.inv_foto_regla_proveedor rp
-                        where rp.vigente and rp.location_id = r ->> 'location_id'
-                          and rp.supplier_id = public._inv_proveedor_final((r ->> 'supplier_id')::uuid))
+       and not (r ->> 'estado' = 'recibo_sin_fe'   -- 262: lo que espera FE sigue en la cola (avisa que espera su factura)
+                and exists (select 1 from public.inv_foto_regla_proveedor rp
+                             where rp.vigente and rp.location_id = r ->> 'location_id'
+                               and rp.supplier_id = public._inv_proveedor_final((r ->> 'supplier_id')::uuid)))
   )
   select jsonb_build_object(
     'hoy', v_hoy, 'rol', v_rol,

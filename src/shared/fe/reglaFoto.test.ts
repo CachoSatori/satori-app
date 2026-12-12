@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { agruparFotos, lineasDelProveedor, NO_COMPRA, textoConfirmar, textoRegla } from './reglaFoto'
 
-const f = (doc: string, item: number, sup: string | null, loc = 'local-a') => ({
-  location_id: loc, document_id: doc, indice: 0, item, supplier_id: sup, proveedor_ficha: sup ? `Ficha ${sup}` : null, proveedor: `Lectura ${doc}`,
+const f = (doc: string, item: number, sup: string | null, loc = 'local-a', estado = 'recibo_sin_fe') => ({
+  location_id: loc, document_id: doc, indice: 0, item, estado, supplier_id: sup, proveedor_ficha: sup ? `Ficha ${sup}` : null, proveedor: `Lectura ${doc}`,
 })
 const cuentas = [{ id: 'entretenimiento', nombre: 'Entretenimiento' }, { id: 'envios', nombre: 'Envíos' }]
 
@@ -22,8 +22,8 @@ describe('agruparFotos', () => {
 })
 
 describe('lineasDelProveedor', () => {
-  it('cuenta todas las del proveedor en ESE local (lo que resuelve la base)', () => {
-    const fotos = [f('d1', 0, 'A'), f('d1', 1, 'A'), f('d2', 0, 'B'), f('d3', 0, 'A', 'local-b')]
+  it('cuenta las «recibo sin FE» del proveedor en ESE local; nunca las que esperan FE (lo que resuelve la base)', () => {
+    const fotos = [f('d1', 0, 'A'), f('d1', 1, 'A'), f('d2', 0, 'B'), f('d3', 0, 'A', 'local-b'), f('d4', 0, 'A', 'local-a', 'falta_fe_vencida')]
     expect(lineasDelProveedor(fotos, 'local-a', 'A')).toBe(2)
     expect(lineasDelProveedor(fotos, 'local-b', 'A')).toBe(1)
     expect(lineasDelProveedor(fotos, 'local-a', 'C')).toBe(0)

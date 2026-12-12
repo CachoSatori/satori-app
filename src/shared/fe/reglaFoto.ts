@@ -4,8 +4,8 @@
  * La base decide y deja el rastro (`inv_foto_regla_crear` / `_quitar` / `inv_foto_reglas_aplicar`, SECURITY DEFINER,
  * permisos = los de `inv_foto_confirmar`). Acá solo:
  *  · `agruparFotos`: las líneas de foto JUNTAS por proveedor (local + proveedor del pago), en el orden en que llegan;
- *  · `lineasDelProveedor`: cuántas líneas resuelve la regla = TODAS las de ese proveedor en ese local que trae la cola
- *    (también las de más de 45 días y las que esperan FE), que es lo mismo que resuelve la base;
+ *  · `lineasDelProveedor`: cuántas líneas resuelve la regla = las «recibo sin FE» de ese proveedor en ese local que trae la
+ *    cola (también las de más de 45 días); nunca las que esperan FE (regla de la 209), igual que la base;
  *  · `textoConfirmar`: el texto de la confirmación (cuántas líneas, a dónde, que se puede deshacer);
  *  · `nombreDestino`: «Entretenimiento» o «No es compra (planilla)».
  */
@@ -36,9 +36,9 @@ export function agruparFotos<T extends FotoMin & { document_id: string; indice: 
   return out
 }
 
-/** Las líneas que la regla resolvería YA: todas las de ese proveedor en ese local que trae la cola. */
-export function lineasDelProveedor(fotos: readonly Pick<FotoCola, 'location_id' | 'supplier_id'>[], local: string, proveedor: string): number {
-  return fotos.filter(f => f.location_id === local && f.supplier_id === proveedor).length
+/** Las líneas que la regla resolvería YA: las «recibo sin FE» de ese proveedor en ese local (lo que espera FE, nunca). */
+export function lineasDelProveedor(fotos: readonly Pick<FotoCola, 'location_id' | 'supplier_id' | 'estado'>[], local: string, proveedor: string): number {
+  return fotos.filter(f => f.location_id === local && f.supplier_id === proveedor && f.estado === 'recibo_sin_fe').length
 }
 
 export function nombreDestino(destino: string, cuentas: readonly Pick<CuentaPl, 'id' | 'nombre'>[]): string {

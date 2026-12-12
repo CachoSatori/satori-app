@@ -346,7 +346,9 @@ describe('InvLineasCostos', () => {
     H.cola = cola({
       // llegan mezclados: la pantalla los junta por proveedor
       fotos: [f('d1', 0, 'sup-m', 'Músicos ficticios'), f('d2', 0, 'sup-e', 'Envíos ficticios'), f('d1', 1, 'sup-m', 'Músicos ficticios'),
-              f('d3', 0, 'sup-m', 'Músicos ficticios', '2026-09-01')],
+              f('d3', 0, 'sup-m', 'Músicos ficticios', '2026-09-01'),
+              // espera su FE: no se cuenta ni se resuelve con la regla (regla de la 209)
+              f('d4', 0, 'sup-m', 'Músicos ficticios', '2026-11-24', 'falta_fe_vencida')],
       cuentas: [...cola().cuentas, { id: 'entretenimiento', nombre: 'Entretenimiento', tipo: 'gasto_operativo', finance_account_id: null }],
     })
     render(<InvLineasCostos rol="manager" />)

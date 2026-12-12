@@ -74,7 +74,7 @@ begin
   return i;
 end $f$;
 -- un pago con su foto (n ítems), del proveedor p_sup, en el local
-create function pg_temp.foto(p_k text, p_sup text, p_loc text, p_items int) returns uuid language plpgsql as $f$
+create function pg_temp.foto(p_k text, p_sup text, p_loc text, p_items int, p_dias int default 3) returns uuid language plpgsql as $f$
 declare m uuid; d uuid;
 begin
   insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id)
@@ -85,7 +85,7 @@ begin
           jsonb_build_object('tipo', 'factura', 'proveedor', 'Zzp262 ' || p_sup, 'moneda', 'CRC', 'total', 1000 * p_items,
             'items', (select jsonb_agg(jsonb_build_object('descripcion', 'Servicio ficticio ' || g, 'cantidad', 1, 'unidad', 'Sp',
                                                           'precio_unitario', 1000, 'total', 1000)) from generate_series(1, p_items) g)),
-          'procesado', m, now() - interval '3 days')
+          'procesado', m, now() - make_interval(days => p_dias))
   returning id into d;
   insert into _id262 values (p_k, d) on conflict (k) do update set id = excluded.id;
   return d;
@@ -99,13 +99,17 @@ $f$;
 grant execute on all functions in schema pg_temp to public;
 
 -- ── Datos ficticios ───────────────────────────────────────────────────────────────────────────────────────────
-select pg_temp.sup(k) from unnest(array['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'SX', 'SP']) k;
+select pg_temp.sup(k) from unnest(array['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'SX', 'SP', 'SF']) k;
+-- SF emite FE con ventana de 2 días: su foto de hace 5 días queda «falta FE vencida» y la de ayer «falta FE» (las dos
+-- esperan su factura). 5 días y no más: el corte de staging es más nuevo que el de prod y antes del corte no se ofrecen
+update public.proveedor_compras_config set emite_fe = true, ventana_antes = 2 where supplier_id = pg_temp.id('SF');
 select pg_temp.foto('d1a', 'S1', 'prueba-262a', 2), pg_temp.foto('d1b', 'S1', 'prueba-262a', 2),   -- «músicos»: 4 líneas
        pg_temp.foto('d1z', 'S1', 'prueba-262b', 1),                                                  -- el otro local
        pg_temp.foto('d2a', 'S2', 'prueba-262a', 3),                                                  -- «planilla»: 3
        pg_temp.foto('d3a', 'S3', 'prueba-262a', 2), pg_temp.foto('d5a', 'S5', 'prueba-262a', 1),
        pg_temp.foto('d6a', 'S6', 'prueba-262a', 1), pg_temp.foto('d7a', 'S7', 'prueba-262a', 2),
        pg_temp.foto('d8a', 'S8', 'prueba-262a', 1), pg_temp.foto('dxa', 'SX', 'prueba-262a', 2);    -- SX: sin regla
+select pg_temp.foto('dfa', 'SF', 'prueba-262a', 2, 5), pg_temp.foto('dfb', 'SF', 'prueba-262a', 1, 1);   -- SF: 2 líneas vencidas + 1 en plazo
 select pg_temp.foto('dp' || g, 'SP', 'prueba-262a', 4) from generate_series(1, 50) g;                -- P2: 200 líneas
 
 -- ── ANTES (sin la 262): la cola y su tiempo ─────────────────────────────────────────────────────────────────────
@@ -283,6 +287,24 @@ begin
   return concat_ws(' / ', pg_temp.lineas_de(r7), pg_temp.lineas_de(r8), a::text);
 end $f$;
 
+-- regla de la 209 (verificador, ronda 2): una regla sobre un proveedor que emite FE no toca lo que espera su factura
+create function pg_temp.sc_falta_fe() returns text language plpgsql as $f$
+declare c0 jsonb := pg_temp.cola(); a jsonb; c1 jsonb; ap jsonb; est text;
+begin
+  est := (select string_agg(distinct x ->> 'estado', ',') from jsonb_array_elements(c0 -> 'fotos') x
+           where x ->> 'supplier_id' = pg_temp.id('SF')::text);
+  a := pg_temp.crear('OW', 'prueba-262a', 'SF', 'cuenta', 'servicios')::jsonb;
+  ap := pg_temp.ver('OW', 'select public.inv_foto_reglas_aplicar(''prueba-262a'')::text')::jsonb;
+  c1 := pg_temp.cola();
+  -- la cola ofrece la vencida (2 líneas); la «falta FE» en plazo no sale nunca en la cola (como antes)
+  if est = 'falta_fe_vencida' and (a ->> 'lineas')::int = 0 and (ap ->> 'lineas')::int = 0 and pg_temp.fotos_de(c0, 'SF') = 2
+     and pg_temp.fotos_de(c1, 'SF') = 2 and pg_temp.lineas_de(pg_temp.regla('SF')) = 0
+     and not exists (select 1 from public.inv_foto_lineas where document_id in (pg_temp.id('dfa'), pg_temp.id('dfb'))) then
+    return 'ok';
+  end if;
+  return concat_ws(' / ', est, a::text, ap::text, pg_temp.fotos_de(c0, 'SF'), pg_temp.fotos_de(c1, 'SF'));
+end $f$;
+
 -- I5 y vecinos: nada de Caja, Bandeja ni ledger de inventario cambió en ningún escenario
 create function pg_temp.sc_i5() returns text language plpgsql as $f$
 begin
@@ -333,6 +355,7 @@ insert into _r262 (caso, ok, detalle) select 'B4 deshacer: las líneas vuelven a
 insert into _r262 (caso, ok, detalle) select 'C1 unir proveedores sin regla en el que queda: la regla pasa con sus líneas (y se puede deshacer allá)', pg_temp.esc('union_mueve') = 'ok', pg_temp.esc('union_mueve');
 insert into _r262 (caso, ok, detalle) select 'C2 unir con la misma regla: una sola regla vigente con todas las líneas', pg_temp.esc('union_igual') = 'ok', pg_temp.esc('union_igual');
 insert into _r262 (caso, ok, detalle) select 'C3 unir con otra regla: manda la del que queda, aviso en la cola y las líneas se resuelven con esa', pg_temp.esc('union_conflicto') = 'ok', pg_temp.esc('union_conflicto');
+insert into _r262 (caso, ok, detalle) select 'B5 regla de la 209: un proveedor que emite FE con fotos vencidas → la regla no las toca y siguen en la cola esperando su FE', pg_temp.esc('falta_fe') = 'ok', pg_temp.esc('falta_fe');
 insert into _r262 (caso, ok, detalle) select 'C4 I5: ni Caja, ni Bandeja, ni inv_movimientos cambian', pg_temp.esc('i5') = 'ok', pg_temp.esc('i5');
 
 -- ── P2: 200 líneas de un proveedor de una vez; inv_cola antes y después ──────────────────────────────────────
@@ -391,6 +414,15 @@ insert into _r262 (caso, ok, detalle)
 select 'M6 mutación: crear acepta una cuenta de costo de ventas → cae B2', m = 'muerde', m
   from (select pg_temp.mutar('public.inv_foto_regla_crear(text,uuid,text,text,text)', 'and c.tipo = ''gasto_operativo''', '', 'crear') m) z;
 
+insert into _r262 (caso, ok, detalle)
+select 'M7 mutación: aplicar también toma las «falta FE vencida» → cae B5', m = 'muerde', m
+  from (select pg_temp.mutar('public._inv_foto_regla_aplicar(text,uuid)', 'where r ->> ''estado'' = ''recibo_sin_fe'' and',
+          'where r ->> ''estado'' in (''recibo_sin_fe'', ''falta_fe_vencida'') and', 'falta_fe') m) z;
+insert into _r262 (caso, ok, detalle)
+select 'M8 mutación: la cola saca también lo que espera FE → cae B5', m = 'muerde', m
+  from (select pg_temp.mutar('public.inv_cola(text)', 'and not (r ->> ''estado'' = ''recibo_sin_fe''',
+          'and not (r ->> ''estado'' is not null', 'falta_fe') m) z;
+
 -- ── Vuelta atrás: con una regla viva y sus líneas, todo vuelve a la 242 ─────────────────────────────────────────
 select pg_temp.crear('OW', 'prueba-262a', 'S1', 'cuenta', 'entretenimiento');
 -- @@262R@@
@@ -414,7 +446,7 @@ select json_agg(json_build_object('caso', caso, 'ok', ok, 'detalle', detalle) or
 do $$
 declare
   r record;
-  v_esp constant int := 20;
+  v_esp constant int := 23;
   v_tot int; v_ok int; v_mal int; v_lista text;
 begin
   for r in select caso, detalle from _r262 where ok is not true order by n loop

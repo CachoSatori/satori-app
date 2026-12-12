@@ -103,6 +103,11 @@ describe('mig 262 — permisos y reglas', () => {
     expect(sql).toContain("or (destino = 'no_compra' and producto_id is null and cuenta_pl is null and regla_id is not null)")
     expect(sql).toContain('on public.inv_foto_regla_proveedor (location_id, supplier_id) where vigente;')
   })
+  it('regla de la 209: la regla solo toca «recibo sin FE»; lo que espera FE sigue en la cola (verificador, ronda 2)', () => {
+    expect(nuevos._inv_foto_regla_aplicar).toContain("where r ->> 'estado' = 'recibo_sin_fe' and")
+    expect(nuevos._inv_foto_regla_aplicar).not.toContain('falta_fe')
+    expect(nuevos.inv_cola).toContain("and not (r ->> 'estado' = 'recibo_sin_fe'")
+  })
   it('unión de proveedores: trigger al poner fusionado_en; la regla sigue al que queda', () => {
     expect(sql).toMatch(/after update of fusionado_en on public\.suppliers\s+for each row when \(old\.fusionado_en is null and new\.fusionado_en is not null\)/)
     expect(nuevos._inv_foto_regla_union).toContain("motivo_baja = 'conflicto_union'")

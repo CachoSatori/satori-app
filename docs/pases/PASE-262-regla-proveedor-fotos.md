@@ -18,6 +18,8 @@ quedaba ≤ ledger 260).
   existe), `delivery` («Delivery») y `envios` («Envíos»), sin cuenta de finanzas (como las del 10-dic). Si ya existen, no se tocan.
 - Tabla nueva `inv_foto_regla_proveedor`: UNA regla vigente por local y proveedor del pago (`documents.linked_movement_id →
   cash_movements.supplier_id`), destino cuenta de gasto o `no_compra`; rastro (quién, rol, cuándo, nota, baja, origen).
+  **Solo toca líneas «recibo sin FE»** (verificador, ronda 2; regla de la 209): lo que espera una FE («falta FE», vencida o
+  no) nunca se resuelve por foto y sigue en la cola avisando que espera su factura.
 - `inv_foto_lineas` + `regla_id` y destino `no_compra` (solo con regla). Una línea resuelta por regla es una decisión más
   (por = quien creó la regla, en = cuándo se aplicó).
 - RPC `inv_foto_regla_crear` (resuelve YA las pendientes de ese proveedor en ese local), `inv_foto_regla_quitar` (vuelven a la
@@ -26,8 +28,18 @@ quedaba ≤ ledger 260).
 - Trigger `trg_inv_foto_regla_union` en `suppliers` (al poner `fusionado_en`): la regla del absorbido pasa al que queda; si
   el que queda tiene la misma, se juntan; si tiene otra, manda la del que queda, las líneas del absorbido se re-resuelven con
   ella y queda un aviso 30 días. La búsqueda de la regla sigue `fusionado_en` hasta el que queda.
+  **Límite (decidido, ronda 2):** el trigger actúa solo en la PRIMERA unión (`fusionado_en` de null a algo). Una cadena
+  (A→B y después B→C) sí está cubierta: la regla de B pasa a C en la segunda unión. **Cambiar el destino** de una unión
+  (B→D) no mueve nada porque la regla de A ya se pasó a B en la primera; **deshacer la unión** (`fusionado_en` → null) no
+  devuelve la regla a A: las fotos de A quedan en la cola (A sin regla) hasta que alguien le cree la suya, y lo ya resuelto
+  sigue con la regla de B (su «Deshacer» lo devuelve). No hay herramienta que cambie o deshaga uniones (la 231 solo lista
+  candidatos; el «PR 7» las va a escribir): cuando exista, ese PR decide si hace falta más.
 - `inv_cola` (242, guarda md5): las fotos de un proveedor con regla no salen; cada foto trae `supplier_id` y
   `proveedor_ficha`; listas nuevas `reglas_foto` y `reglas_foto_avisos`. Sin reglas, la cola es idéntica (caso A2).
+
+**Las cuentas nuevas todavía no aparecen en ningún P&L:** hoy ninguna función lee `inv_foto_lineas.cuenta_pl` para plata
+(el gasto de esos pagos sigue saliendo de la Caja como siempre). La regla **ordena la cola**; no cambia ningún número del
+P&L ni de costos hasta que un PR aparte lea estas decisiones.
 
 **No pasa:** I5 (no escribe `cash_movements`: solo lee `supplier_id`), `documents`, `inv_movimientos`, pagos, Bandeja, `fe_*`,
 `inv_foto_confirmar`, `inv_compras_sincronizar`, sagrados, montos. Ninguna función lee hoy `inv_foto_lineas.cuenta_pl` para
@@ -43,12 +55,13 @@ no son inventario» con «Deshacer». Guía: `docs/sop-app/INVENTARIO.md` (fila 
 - Cabeza del PR: la del PR al firmar. Blob de `supabase/migrations/262_inv_foto_regla_proveedor.sql`: anotar al firmar.
 - Guarda (leída en PROD y staging en solo lectura el 12-dic, ledger 257 en los dos): `inv_cola` md5(prosrc sin espacios)
   `90ba31dc3927a61cc853629a96cc6eae` (= la de la 242 en el repo); checks de destino de `inv_foto_lineas` = los de la 208.
-- `inv_cola` nueva: `08dbf5a5d7854f2a2b2dd772162965c3`.
+- `inv_cola` nueva: `7368e562fa9dc5ec260ddf68a739c021`.
 
 ## 3. Lecturas previas en prod (solo lectura, 12-dic, ledger 257; solo conteos)
 
-`inv_cola('santa-teresa')` como owner: **195 líneas de foto** = 150 «falta FE vencida» (la pantalla no las ofrece: esperan
-su FE) + **45 «recibo sin FE»** (las que se confirman una por una).
+`inv_cola('santa-teresa')` como owner, **después de la 260** (dato del verificador): **166 líneas de foto** = 121 «falta FE»
+(la pantalla no las ofrece: esperan su FE; la regla no las toca) + **45 «recibo sin FE»** (las que se confirman una por una).
+(Antes de la 260, el 12-dic temprano: 195 = 150 + 45.)
 
 | Regla pedida por el dueño | Proveedores (tipo) | Líneas que resuelve hoy |
 |---|---|---|
@@ -58,7 +71,7 @@ su FE) + **45 «recibo sin FE»** (las que se confirman una por una).
 | → No es compra | 1 (pago a empleados) | 6 |
 | **Total** | 6 | **44 de 45** (queda 1, de mantenimiento) |
 
-Ninguno de esos 6 proveedores tiene líneas «falta FE». Las 3 cuentas nuevas no existen en prod; la cuenta de finanzas de
+Ninguno de esos 6 proveedores tenía líneas «falta FE» (y aunque las tuviera, la regla no las toca). Las 3 cuentas nuevas no existen en prod; la cuenta de finanzas de
 música y entretenimiento sí.
 
 ## 4. Pruebas
@@ -66,7 +79,14 @@ música y entretenimiento sí.
 - **Staging** (`hwiatgic…`, conector, una transacción que aborta siempre, datos ficticios «Zzp262»/«prueba-262»): batería
   `scripts/sql/262_pruebas.sql` armada con `262_pruebas.py --armar --conector --compacto` (la `inv_cola` de la 262 se arma en
   la base desde la viva de la 242 y se exige md5 = el del archivo; cada función nueva se compara por md5 con el archivo).
-  Resultado final sobre la rama con la 260 de `main` (12-dic): **20/20** (A1–A4, B1–B4, C1–C4, P2, M1–M6 muerden, R1).
+  **Ronda 2 (verificador, 12-dic): la regla solo toca «recibo sin FE».** Caso nuevo **B5**: proveedor ficticio que emite FE
+  (ventana 2 días) con una foto de hace 5 días («falta FE vencida», 2 líneas) y otra de ayer: crear la regla y «aplicar»
+  resuelven 0 líneas y la cola sigue mostrando las 2 vencidas. Mutaciones nuevas: **M7** (aplicar también toma las vencidas)
+  y **M8** (la cola saca también lo que espera FE) → muerden. Corrida enfocada de la ronda 2 con los cuerpos del archivo
+  (md5 por función = el archivo): A2, B1–B5, C1–C4 y M1–M8 en verde (18/18). A1, A3, A4, P2 y R1 vienen de la corrida
+  anterior (lo que miden no cambió). **Staging está en ledger 257 (sin la 260)**: las corridas son sin la 260; la 260 solo
+  cambia la cédula del cruce, no `supplier_id` ni el estado «recibo sin FE» que usa la regla.
+  Corrida anterior (ronda 1, número 262, 12-dic): **20/20** (A1–A4, B1–B4, C1–C4, P2, M1–M6 muerden, R1).
   Una corrida anterior (número 259) probó «crear sin mirar el local» como M1 y **no mordió**: `fe_conciliacion` también frena
   al manager de otro local (doble llave); se cambió por «deshacer sin mirar el local», que sí muerde.
 - **P2** (staging, 216 líneas de foto, 200 de un mismo proveedor): `inv_cola` 71 ms antes → 66 ms después; crear la regla de
@@ -80,7 +100,7 @@ música y entretenimiento sí.
 ```sql
 begin read only;
 select (select count(*) from supabase_migrations.schema_migrations where version = '262') as fila_262,             -- 0 → 1
-       (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_cola(text)'::regprocedure) as cola, -- 90ba31dc… → 08dbf5a5…
+       (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_cola(text)'::regprocedure) as cola, -- 90ba31dc… → 7368e562…
        (select count(*) from public.pl_cuentas where id in ('entretenimiento', 'delivery', 'envios')) as cuentas,       -- 0 → 3
        to_regclass('public.inv_foto_regla_proveedor') is not null as tabla,                                           -- false → true
        (select count(*) from public.inv_foto_lineas) as lineas,                                                        -- igual

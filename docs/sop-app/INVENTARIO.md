@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> Fila de Inventario, «🔗 Cruce de compras» y guía 6.15: **el proveedor del pago manda sobre lo que leyó la IA** (sin migración): en «Recepciones de la Bandeja sin factura electrónica», «Falta la FE» y las fichas, el nombre es el del proveedor del pago; si la foto leyó otra cédula, se marca en gris «La foto leyó otra cédula: revisar». Verificada contra la rama `claude/recepcion-nombre-proveedor` sobre `main` en `8e98cdf` (12/12/2026); `verificado_en_commit` = `8e98cdf` + ese PR (en borrador). Prueba de render y lógica pura (sin recorrer la pantalla en staging).
 > Fila de Inventario, **«📊 Stock» pasa a «📊 Stock y conteos»** (Inventario C2, mig 244, sin migración nueva; en pausa): verificada contra la rama `claude/inventario-c2-conteo` sobre `main` en `17ea172` (10/12/2026); `verificado_en_commit` = `17ea172` + ese PR (en borrador). Guía nueva: 6.16. Rutas nuevas: `/conteo` (con sesión, en pausa) y `/aparato/conteo` (aparato del local sin sesión).
 > Fila de Inventario: etiqueta «provisorio» (P4) verificada contra la rama `claude/inventario-provisorio-p4` sobre `main` en `ed0d089` (27/11/2026); `verificado_en_commit` = `ed0d089` + este PR.
 > Fila de Inventario, «🔗 Cruce de compras» (compras F2, mig 207): verificada contra la rama `feat/compras-f2-cruce` sobre `main` en `023307d` (28/11/2026); `verificado_en_commit` = `023307d` + ese PR (en borrador).

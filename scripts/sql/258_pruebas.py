@@ -39,11 +39,23 @@ MUTACIONES: dict[str, tuple[str, str, str, set[str]]] = {
                             "if v_rol <> 'owner' then", "if false then", {'04'}),
     'dias_de_todos': ('public.pos_mi_dias(text,date,date,uuid)',
                       "and btrim(t.salonero_login) = any (v_logins)", "", {'02', '05'}),
-    'ranking_sin_muestra': ('public.pos_mi_rendimiento_equipo(text,date,date)',
+    'ranking_sin_muestra': ('public.pos_mi_rendimiento_equipo(text,date,date,uuid)',
                             "from pers p where p.pax >= k_mues and p.prom_pax is not null",
                             "from pers p where p.prom_pax is not null", {'06'}),
-    'ventas_al_personal': ('public.pos_mi_rendimiento_equipo(text,date,date)',
+    'ver_como_equipo_cualquiera': ('public.pos_mi_rendimiento_equipo(text,date,date,uuid)',
+                                   "if public.get_my_role() is distinct from 'owner' then", "if false then", {'12'}),
+    'ver_como_equipo_gerencia': ('public.pos_mi_rendimiento_equipo(text,date,date,uuid)',
+                                 "v_gerencia := false;", "v_gerencia := true;", {'12'}),
+    'ver_como_comp_cualquiera': ('public.pos_mi_competencia(text,text,uuid)',
+                                 "if public.get_my_role() is distinct from 'owner' then", "if false then", {'12'}),
+    'ventas_al_personal': ('public.pos_mi_rendimiento_equipo(text,date,date,uuid)',
                            "else to_jsonb(pos) - 'ventas' end", "else to_jsonb(pos) end", {'07'}),
+}
+
+# nombre → (SQL que deshace el arreglo en la base, casos que tienen que caer)
+MUTACIONES_SQL: dict[str, tuple[str, set[str]]] = {
+    'ventas_dias_abierta': ("drop policy ventas_dias_read on public.ventas_dias; create policy ventas_dias_read on public.ventas_dias "
+                            "for select to authenticated using ((select public.get_my_role()) is not null)", {'11'}),
 }
 
 
@@ -64,10 +76,10 @@ def q(t: str) -> str:
 
 def mutaciones() -> str:
     src = MIG.read_text(encoding='utf-8')
-    partes = [f"create temp sequence _m258_{i} minvalue 0 start 0;" for i in range(len(MUTACIONES))]
+    partes = [f"create temp sequence _m258_{i} minvalue 0 start 0;" for i in range(len(MUTACIONES) + len(MUTACIONES_SQL))]
     partes.append("""create function pg_temp.mascara() returns bigint language sql as $m$
   select coalesce(sum(1::bigint << split_part(caso, ' ', 1)::int) filter (where ok is not true), 0)
-       + case when count(*) <> 7 then 1 else 0 end from _r258 $m$;
+       + case when count(*) <> 9 then 1 else 0 end from _r258 $m$;
 -- Rompe la función EN la base (definición viva + reemplazo), corre los casos y guarda qué cayó en la secuencia (setval no
 -- se deshace con el savepoint). Ancla que no está o error = bit 40 (no muerde).
 create function pg_temp.mut(p_fn text, p_viejo text, p_nuevo text, p_seq text) returns void language plpgsql as $f$
@@ -81,6 +93,15 @@ begin
     perform setval(p_seq, pg_temp.mascara());
   exception when others then perform setval(p_seq, 1::bigint << 40);
   end;
+end $f$;
+create function pg_temp.mut_sql(p_sql text, p_seq text) returns void language plpgsql as $f$
+begin
+  execute p_sql;
+  begin
+    perform pg_temp.casos();
+    perform setval(p_seq, pg_temp.mascara());
+  exception when others then perform setval(p_seq, 1::bigint << 40);
+  end;
 end $f$;""")
     filas = []
     for i, (nombre, (firma, viejo, nuevo, caen)) in enumerate(MUTACIONES.items()):
@@ -89,6 +110,9 @@ end $f$;""")
         patron = r'\s+'.join(re.escape(t) for t in viejo.split())
         partes.append(f"savepoint m258; select pg_temp.mut({q(firma)}, {q(patron)}, {q(nuevo)}, '_m258_{i}'); rollback to savepoint m258;")
         filas.append(f"('{nombre}', '{','.join(sorted(caen))}', (select last_value from _m258_{i}))")
+    for k, (nombre, (sql, caen)) in enumerate(MUTACIONES_SQL.items(), start=len(MUTACIONES)):
+        partes.append(f"savepoint m258; select pg_temp.mut_sql({q(sql)}, '_m258_{k}'); rollback to savepoint m258;")
+        filas.append(f"('{nombre}', '{','.join(sorted(caen))}', (select last_value from _m258_{k}))")
     partes.append(f"""do $fin$
 declare r record; v text := ''; v_mal int := 0; caen text;
 begin

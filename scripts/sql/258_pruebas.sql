@@ -1,5 +1,5 @@
--- 258_pruebas · Mi Rendimiento sin la venta total del personal: facturas cerradas al personal, pos_mi_dias en promedios,
--- «Ver como» = lo mismo que el empleado, ranking por venta por persona con muestra mínima.
+-- 258_pruebas · Mi Rendimiento sin la venta total del personal: facturas y ventas_dias cerradas al personal, pos_mi_dias
+-- en promedios, «Ver como» = lo mismo que el empleado (días, equipo, competencia), ranking por venta por persona.
 -- STAGING (ledger ≥ 257) en UNA transacción descartada: aplica la 258, corre la batería (y las mutaciones, cada una en un
 -- SAVEPOINT), mide P2, aplica el rollback y termina en ROLLBACK. Nunca prod.
 -- Se corre con scripts/sql/258_pruebas.py --armar (imprime el SQL para el conector).
@@ -99,6 +99,16 @@ select pg_temp.f('A5', '2030-02-04 19:00', '985', 'salon', 5);  select pg_temp.l
 -- 2030-02-05, solo E1: un delivery (bebidas) y una mesa sin personas cargadas. Venta 19.050 = 10.000 delivery + 9.050 salón.
 select pg_temp.f('B1', '2030-02-05 13:00', '981', 'delivery', 0); select pg_temp.l('B1', '49', 5, 4, 10000);
 select pg_temp.f('B2', '2030-02-05 14:00', '981', 'salon', 0);    select pg_temp.l('B2', '121', 2, 2, 9050);
+-- Competencia ficticia (en el pasado, para que tenga días): E1 3 uds, E2 5 uds del producto; E3 y E4 0.
+select pg_temp.f('C1', '2026-12-01 19:00', '981', 'salon', 2); select pg_temp.l('C1', 'Z258P', 2, 3, 3000);
+select pg_temp.f('C2', '2026-12-01 19:00', '982', 'salon', 2); select pg_temp.l('C2', 'Z258P', 2, 5, 5000);
+insert into public.ventas_comps (data) values (jsonb_build_object('id', 'z258', 'nombre', 'Ficticia 258', 'inicio', '2026-12-01',
+  'fin', '2026-12-02', 'parts', jsonb_build_array('Zzm258 E1', 'Zzm258 E2', 'Zzm258 E3', 'Zzm258 E4'),
+  'prods', jsonb_build_array(jsonb_build_object('name', 'FICTICIO Z258P', 'pts', 1))));
+-- H1: una fila ficticia de ventas_dias (la tabla vieja del xls) con la venta de cada salonero.
+insert into public.ventas_dias (session_date, file_name, data) values ('2030-02-04', 'ficticio-258.xls',
+  '{"saloneros": {"ANA": {"total": 100000, "salon": 90000}}}'::jsonb);
+insert into _k258 (k, txt) values ('vd_total', (select count(*)::text from public.ventas_dias));
 
 -- ── 3. Casos (una función: las mutaciones la repiten con una función rota) ─────────────────────────────────────
 create function pg_temp.n(p jsonb) returns int language sql as $f$
@@ -116,6 +126,8 @@ create function pg_temp.lns(p_uid uuid) returns int language sql as $f$
     from public.pos_ventas_lineas(%L::uuid[]) x)$q$,
     (select array_agg(t.id) from public.pos_ndf_tickets t where t.numero_factura like 'Z258-%')))), -1) $f$;
 
+create function pg_temp.vd(p_uid uuid) returns int language sql as $f$
+  select coalesce((pg_temp.como(p_uid, $q$(select count(*) from public.ventas_dias)$q$))::text::int, -1) $f$;
 create function pg_temp.casos() returns void language plpgsql as $casos$
 declare j jsonb; d1 jsonb; d2 jsonb; e jsonb; v text;
 begin
@@ -125,7 +137,7 @@ begin
   perform pg_temp.r('01 facturas y líneas: personal 0 filas; owner, contador y manager las leen',
     pg_temp.tk(pg_temp.k('SA')) = 0 and pg_temp.lns(pg_temp.k('SA')) = 0 and pg_temp.tk(pg_temp.k('SC')) = 0
     and pg_temp.tk(pg_temp.k('OW')) = 7 and pg_temp.tk(pg_temp.k('CO')) = 7 and pg_temp.tk(pg_temp.k('MS')) = 7
-    and pg_temp.lns(pg_temp.k('OW')) = 7 and pg_temp.lns(pg_temp.k('MS')) = 7,
+    and pg_temp.lns(pg_temp.k('OW')) = 9 and pg_temp.lns(pg_temp.k('MS')) = 9,   -- 7 líneas de 2030 + las 2 de la competencia
     format('SA %s/%s SC %s OW %s/%s CO %s MS %s/%s', pg_temp.tk(pg_temp.k('SA')), pg_temp.lns(pg_temp.k('SA')),
       pg_temp.tk(pg_temp.k('SC')), pg_temp.tk(pg_temp.k('OW')), pg_temp.lns(pg_temp.k('OW')), pg_temp.tk(pg_temp.k('CO')),
       pg_temp.tk(pg_temp.k('MS')), pg_temp.lns(pg_temp.k('MS'))));
@@ -179,6 +191,25 @@ begin
     and not (j->'equipo'->'mi_posicion' ? 'ventas') and (j->'equipo'->'mi_posicion' ? 'prom_pax')
     and (pg_temp.como(pg_temp.k('MS'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-02-04', '2030-02-04')$q$)->'equipo'->'mi_posicion' ? 'ventas'),
     e::text);
+
+  -- 11 H1: ventas_dias (venta por día de cada salonero, xls) solo para gerencia; todo el personal 0 filas
+  perform pg_temp.r('11 ventas_dias: personal 0 filas; owner, manager y contador todas',
+    pg_temp.vd(pg_temp.k('SA')) = 0 and pg_temp.vd(pg_temp.k('SC')) = 0
+    and pg_temp.vd(pg_temp.k('OW'))::text = pg_temp.t('vd_total') and pg_temp.vd(pg_temp.k('MS'))::text = pg_temp.t('vd_total')
+    and pg_temp.vd(pg_temp.k('CO'))::text = pg_temp.t('vd_total'),
+    format('SA %s SC %s OW %s MS %s CO %s de %s', pg_temp.vd(pg_temp.k('SA')), pg_temp.vd(pg_temp.k('SC')), pg_temp.vd(pg_temp.k('OW')),
+      pg_temp.vd(pg_temp.k('MS')), pg_temp.vd(pg_temp.k('CO')), pg_temp.t('vd_total')));
+
+  -- 12 H3: «Ver como» del owner = EXACTAMENTE lo del salonero en el equipo y en la competencia; nadie más puede pedirlo
+  j := pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-02-04', '2030-02-04')$q$);
+  e := pg_temp.como(pg_temp.k('OW'), format($q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-02-04', '2030-02-04', %L::uuid)$q$, pg_temp.k('E1')));
+  d1 := pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_competencia('santa-teresa', 'z258')$q$);
+  d2 := pg_temp.como(pg_temp.k('OW'), format($q$public.pos_mi_competencia('santa-teresa', 'z258', %L::uuid)$q$, pg_temp.k('E1')));
+  perform pg_temp.r('12 ver como: equipo y competencia idénticos a los del salonero; salonero y manager no',
+    j ? 'ranking' and e = j and d1->>'participa' = 'true' and (d1->>'posicion')::int = 2 and d2 = d1
+    and pg_temp.err(pg_temp.como(pg_temp.k('SB'), format($q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-02-04', '2030-02-04', %L::uuid)$q$, pg_temp.k('E1')))) = '42501'
+    and pg_temp.err(pg_temp.como(pg_temp.k('MS'), format($q$public.pos_mi_competencia('santa-teresa', 'z258', %L::uuid)$q$, pg_temp.k('E1')))) = '42501',
+    left(e::text, 200) || ' ## ' || left(d2::text, 200));
 end $casos$;
 
 select pg_temp.casos();
@@ -217,10 +248,11 @@ select pg_temp.r('10 rollback: las tres funciones con el md5 de antes; sin pos_m
   and (select md5(prosrc) from pg_proc where oid = 'public.pos_ventas_lineas(uuid[],integer,integer)'::regprocedure) = pg_temp.t('md5ln')
   and (select md5(prosrc) from pg_proc where oid = 'public.pos_mi_rendimiento_equipo(text,date,date)'::regprocedure) = pg_temp.t('md5mre')
   and to_regprocedure('public.pos_mi_dias(text,date,date,uuid)') is null
-  and pg_temp.tk(pg_temp.k('SA')) = 3);
+  and pg_temp.tk(pg_temp.k('SA')) = 3
+  and pg_temp.vd(pg_temp.k('SA'))::text = pg_temp.t('vd_total'));
 
 do $$
-declare v_esp constant int := 11; v_tot int; v_ok int; v_lista text;
+declare v_esp constant int := 13; v_tot int; v_ok int; v_lista text;
 begin
   select count(*), count(*) filter (where ok), string_agg(split_part(caso, ' ', 1), ',' order by n) filter (where not ok)
     into v_tot, v_ok, v_lista from _r258;

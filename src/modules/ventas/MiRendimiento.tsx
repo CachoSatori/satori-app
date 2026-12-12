@@ -95,11 +95,14 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   // Mig 191: el personal (no gerencia) recibe del PoS SOLO sus propias facturas. Lo que compara contra el equipo
   // (general, ranking, «resto», ICP del equipo, competencias) no se puede sacar de ahí: le llega ya agregado de la
   // base (mig 194). Gerencia y el owner en «Ver como» comparan con los datos que leen (todo el equipo).
-  const conEquipo = verComo || ROLES_CON_EQUIPO.includes(perfilLogueado?.role ?? '')
-  const delServidor = !conEquipo
   // Mig 258 (decisión del dueño 12-dic): la vista del PERSONAL no muestra ningún monto total de venta, solo promedios.
   // Es la de quien se mira: el perfil logueado, o el empleado elegido en «Ver como» (el owner ve lo mismo que esa persona).
   const vistaPersonal = !ROLES_CON_EQUIPO.includes((verComo ? employee?.role : perfilLogueado?.role) ?? '')
+  // H3 (258): «Ver como» a alguien del personal = EXACTAMENTE su vista: las comparaciones salen de la base con SU id
+  // (`p_empleado`), no de los datos del owner. «Ver como» a gerencia sigue comparando con los datos que lee el owner.
+  const conEquipo = verComo ? !vistaPersonal : ROLES_CON_EQUIPO.includes(perfilLogueado?.role ?? '')
+  const delServidor = !conEquipo
+  const empleadoVerComo = verComo && vistaPersonal ? employee?.id ?? null : null
   const today       = todayCR()
 
   const allSals = useMemo(() => allSaloneros(dias), [dias])
@@ -159,7 +162,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   // ── El equipo agregado (mig 194), solo para el personal ──────
   const desdeP = periodDates.length ? periodDates.reduce((a, b) => (a < b ? a : b)) : ''
   const hastaP = periodDates.length ? periodDates.reduce((a, b) => (a > b ? a : b)) : ''
-  const equipoPeriodo = useEquipoAgregado(delServidor && !!activeName, desdeP, hastaP)
+  const equipoPeriodo = useEquipoAgregado(delServidor && !!activeName, desdeP, hastaP, empleadoVerComo)
 
   // ── Agregados de ventas del período ──────────────────────────
   const myAgg  = useMemo(
@@ -247,7 +250,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   )
   const [selMonth, setSelMonth] = useState<string>(today.slice(0, 7))
   const finMes = (() => { const [y, m] = selMonth.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) })()
-  const equipoICP = useEquipoAgregado(delServidor && !!activeName, `${selMonth}-01`, finMes < today ? finMes : today)
+  const equipoICP = useEquipoAgregado(delServidor && !!activeName, `${selMonth}-01`, finMes < today ? finMes : today, empleadoVerComo)
 
   // Agrupar mis propinas por mes (Q1/Q2) — misma lógica que Mis Propinas
   const byMonth = useMemo(() => {
@@ -290,7 +293,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
 
   // Competencias: el personal recibe su lugar de la base (194), con el nombre y los puntos del líder (decisiones A y B, 18-nov); del resto, nada.
   const idsComps = useMemo(() => comps.filter(c => c.parts?.includes(activeName)).map(c => c.id), [comps, activeName])
-  const misComps = useMisCompetencias(delServidor && !!activeName, idsComps)
+  const misComps = useMisCompetencias(delServidor && !!activeName, idsComps, empleadoVerComo)
 
   // Totales de propinas (12m)
   const totalEarned = myAttendance.reduce((s, r) => s + (r.payout_crc ?? 0), 0)
@@ -382,7 +385,8 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
         {tab === 'evolucion' && (
           activeName
             ? <MiEvolucion nombre={activeName} fechas={dates} dias={dias} pm={pm} hoy={today}
-                           propinas={myAttendance} consultarEquipo={!verComo} vistaPersonal={vistaPersonal} />
+                           propinas={myAttendance} consultarEquipo={!verComo || vistaPersonal} vistaPersonal={vistaPersonal}
+                           empleadoId={empleadoVerComo} />
             : <div className="mr-empty"><div className="mr-empty-icon">📈</div><div className="mr-empty-title">Sin ventas individuales</div><div className="mr-empty-sub">Tu evolución se arma con tus ventas. Mirá tus propinas en <strong>¥ Propinas</strong>.</div></div>
         )}
 

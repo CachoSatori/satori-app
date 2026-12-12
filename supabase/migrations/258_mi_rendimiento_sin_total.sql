@@ -17,6 +17,12 @@
 --      unidades y productos en unidades. Nunca la venta, la de comida, la de bebida ni el delivery sin dividir. Misma
 --      regla de neta que `pos_rend_base` (194/252). `empleado` = «Ver como»: solo el owner, mismo resultado que ese
 --      empleado.
+--   0. H1 del verificador (decisión del dueño 12-dic): la tabla vieja `ventas_dias` (venta por día de CADA salonero del
+--      xls, ene–oct 2026) la leía cualquier rol activo. Su política de lectura pasa a owner, manager y contador (la tabla
+--      no tiene local: el manager la sigue leyendo entera, como hoy). La app ya no la lee (ventasFuente.ts).
+--   H3: «Ver como» del owner a alguien del personal = EXACTAMENTE lo que recibe esa persona: `pos_mi_rendimiento_equipo`
+--      y `pos_mi_competencia` suman `p_empleado` (solo owner; con él, las claves de ese empleado y la vista del personal)
+--      vía `_pos_rend_yo_de` (interna). Las firmas viejas (3 y 2 argumentos) se borran: con el default, la app llama igual.
 --   3. `pos_mi_rendimiento_equipo` (255) reemplazada (guarda md5): el ranking pasa a «#N de M en VENTA POR PERSONA»,
 --      solo entre quienes llegan a la muestra mínima de PAX del período (la de «Equipo» de Ventas: 30, no más de 10 por
 --      día); si yo no llego, sin posición y `ranking_motivo = 'muestra_chica'`. La posición por ventas (`mi_posicion.
@@ -36,7 +42,8 @@ begin
   for r in select * from (values
     ('public.pos_ventas_tickets_rango(text,timestamptz,timestamptz,integer,integer)', '33113a810b8eac988b99a0b58796d347'),
     ('public.pos_ventas_lineas(uuid[],integer,integer)',                               'bf1a8f62c13d81b6f575c669789f0dfb'),
-    ('public.pos_mi_rendimiento_equipo(text,date,date)',                               '0d562b2c393d64bc335f2d5e6a5958ea')
+    ('public.pos_mi_rendimiento_equipo(text,date,date)',                               '0d562b2c393d64bc335f2d5e6a5958ea'),
+    ('public.pos_mi_competencia(text,text)',                                           'b355eb2c65659445e1950ce1ed18b6eb')
   ) as x(fn, esperado) loop
     if to_regprocedure(r.fn) is null then
       raise exception '258: falta %: se para sin tocar nada', r.fn;
@@ -49,11 +56,25 @@ begin
   if to_regprocedure('public.pos_mis_logins_locales()') is null or to_regclass('public.pos_login_empleado') is null then
     raise exception '258: falta la 252: se para sin tocar nada';
   end if;
-  if to_regprocedure('public.pos_mi_dias(text,date,date,uuid)') is not null then
-    raise exception '258: pos_mi_dias ya existe: se para sin tocar nada';
+  if to_regprocedure('public.pos_mi_dias(text,date,date,uuid)') is not null
+     or to_regprocedure('public._pos_rend_yo_de(text,uuid)') is not null then
+    raise exception '258: algo de la 258 ya existe: se para sin tocar nada';
+  end if;
+  -- H1: las políticas vivas de ventas_dias (md5 de qual|with_check, prod = staging el 12-dic).
+  if (select string_agg(p.policyname || '=' || md5(coalesce(p.qual, '') || '|' || coalesce(p.with_check, '')), ',' order by p.policyname)
+        from pg_policies p where p.schemaname = 'public' and p.tablename = 'ventas_dias')
+     is distinct from 'ventas_dias_read=13d7073f682231d8594175d5c46a4d72,ventas_dias_write=dfbdcd7219728284177622f87dbbc526' then
+    raise exception '258: las políticas de ventas_dias no son las esperadas: se para sin tocar nada';
   end if;
 end
 $guarda258$;
+
+-- ── 0. ventas_dias (H1): solo gerencia ────────────────────────────────────────────────────────────────────────
+drop policy ventas_dias_read on public.ventas_dias;
+create policy ventas_dias_read on public.ventas_dias for select to authenticated
+  using ((select public.get_my_role()) = any (array['owner', 'manager', 'contador']::public.user_role[]));
+comment on policy ventas_dias_read on public.ventas_dias is
+  'Mig 258 (decisión del dueño 12-dic): la venta por día de cada salonero (xls, ene–oct 2026) solo la lee la gerencia. Antes: cualquier rol activo.';
 
 -- ── 1. Facturas y líneas: el personal deja de leerlas ─────────────────────────────────────────────────────────
 create or replace function public.pos_ventas_tickets_rango(
@@ -264,7 +285,23 @@ comment on function public.pos_mi_dias(text, date, date, uuid) is
 
 
 -- ── 3. El equipo: ranking por venta por persona ──────────────────────────────────────────────────────────
-create or replace function public.pos_mi_rendimiento_equipo(p_local text, p_desde date, p_hasta date)
+-- Las claves de ventas de UN empleado en un local (sus logins), para «Ver como». Interna: sin EXECUTE para la API.
+create function public._pos_rend_yo_de(p_local text, p_empleado uuid)
+returns text[]
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce(array_agg(distinct public.pos_persona_clave(v.login, null, p_local)), array[]::text[])
+  from public.pos_login_empleado v
+  where v.employee_id = p_empleado and v.location_id = p_local
+$$;
+revoke all on function public._pos_rend_yo_de(text, uuid) from public, anon, authenticated;
+grant execute on function public._pos_rend_yo_de(text, uuid) to service_role;
+
+drop function public.pos_mi_rendimiento_equipo(text, date, date);
+create function public.pos_mi_rendimiento_equipo(p_local text, p_desde date, p_hasta date, p_empleado uuid default null)
 returns jsonb
 language plpgsql
 stable
@@ -283,8 +320,17 @@ begin
   if p_desde is null or p_hasta is null or p_desde > p_hasta or p_hasta - p_desde > 400 then
     raise exception 'rango inválido (máximo 401 días)' using errcode = '22023';
   end if;
-  v_yo := public.pos_rend_yo(p_local);
-  v_gerencia := public.get_my_role() in ('owner', 'contador', 'manager');
+  if p_empleado is not null then
+    -- 258 (H3): «Ver como», solo owner: EXACTAMENTE lo que recibe ese empleado (sus claves y la vista del personal).
+    if public.get_my_role() is distinct from 'owner' then
+      raise exception 'solo el owner puede ver como otro empleado' using errcode = '42501';
+    end if;
+    v_yo := public._pos_rend_yo_de(p_local, p_empleado);
+    v_gerencia := false;
+  else
+    v_yo := public.pos_rend_yo(p_local);
+    v_gerencia := public.get_my_role() in ('owner', 'contador', 'manager');
+  end if;
 
   with
   base as materialized (select * from public.pos_rend_base(p_local, p_desde, p_hasta)),
@@ -441,9 +487,100 @@ begin
   return v_out;
 end
 $$;
+revoke all on function public.pos_mi_rendimiento_equipo(text, date, date, uuid) from public, anon;
+grant execute on function public.pos_mi_rendimiento_equipo(text, date, date, uuid) to authenticated;
 
-comment on function public.pos_mi_rendimiento_equipo(text, date, date) is
-  'Mig 194 (+255, +258). Agregados del equipo para Mi Rendimiento (posición por venta por persona con muestra mínima de PAX, general, mediana/promedio por persona, Prom/PAX por día de semana, ICP del equipo, tapas N5–N7). Sin filas ni montos de otras personas. Siempre: proporciones del local, año pasado, Prom/PAX por día, ICP y tapas del local; con menos de 4 personas, sin posición, sin cuántas son y sin promedio/mediana. La posición por ventas, solo gerencia.';
+-- ── 4. Competencias: «Ver como» (H3) ────────────────────────────────────────────────────────────────────────
+drop function public.pos_mi_competencia(text, text);
+create function public.pos_mi_competencia(p_local text, p_comp text, p_empleado uuid default null)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  k_min constant integer := 4;
+  v_yo text[];
+  v_c jsonb;
+  v_desde date;
+  v_hasta date;
+  v_hoy date := (now() at time zone 'America/Costa_Rica')::date;
+  v_out jsonb;
+begin
+  if p_empleado is not null then
+    -- 258 (H3): «Ver como», solo owner: lo mismo que recibe ese empleado.
+    if public.get_my_role() is distinct from 'owner' then
+      raise exception 'solo el owner puede ver como otro empleado' using errcode = '42501';
+    end if;
+    v_yo := public._pos_rend_yo_de(p_local, p_empleado);
+  else
+    v_yo := public.pos_rend_yo(p_local);
+  end if;
+  select c.data into v_c from public.ventas_comps c where c.data->>'id' = p_comp order by c.created_at desc limit 1;
+  if v_c is null then
+    return jsonb_build_object('participa', false, 'motivo', 'no_existe');
+  end if;
+  v_desde := (v_c->>'inicio')::date;
+  v_hasta := least((v_c->>'fin')::date, v_hoy);
+  if v_hasta < v_desde or v_hasta - v_desde > 400 then
+    return jsonb_build_object('participa', false, 'motivo', 'sin_dias');
+  end if;
+
+  with
+  parts as (
+    select distinct btrim(p) as nombre from jsonb_array_elements_text(coalesce(v_c->'parts', '[]'::jsonb)) p
+    where nullif(btrim(p), '') is not null
+  ),
+  claves as (   -- participante → claves de persona (por los logins de los empleados con ese nombre)
+    select pa.nombre, public.pos_persona_clave(v.login, null, p_local) as clave
+    from parts pa
+    join public.employees e on btrim(e.full_name) = pa.nombre
+    join public.pos_login_empleado v on v.employee_id = e.id and v.principal and v.location_id = p_local   -- 252: su principal en ESTE local
+  ),
+  prods as (
+    select upper(btrim(x->>'name')) as prod, coalesce((x->>'pts')::numeric, 1) as pts
+    from jsonb_array_elements(coalesce(v_c->'prods', '[]'::jsonb)) x where jsonb_typeof(x) = 'object'
+    union all
+    select upper(btrim(x #>> '{}')), 1 from jsonb_array_elements(coalesce(v_c->'prods', '[]'::jsonb)) x where jsonb_typeof(x) = 'string'
+  ),
+  q as (select * from public.pos_rend_productos(p_local, v_desde, v_hasta)),
+  puntos as (
+    select pa.nombre,
+           coalesce((select sum(q.q * pr.pts) from q join prods pr on pr.prod = q.prod
+                     where q.clave in (select c.clave from claves c where c.nombre = pa.nombre)), 0) as pts,
+           exists (select 1 from claves c where c.nombre = pa.nombre and c.clave = any (v_yo)) as soy
+    from parts pa
+  ),
+  r as (select count(*) as n, count(*) filter (where soy) as yo_n,
+               max(pts) filter (where soy) as mis,
+               (select count(*) from parts pa where not exists (select 1 from claves c where c.nombre = pa.nombre)) as sin_res
+        from puntos)
+  select case when r.yo_n = 0 then jsonb_build_object('participa', false, 'motivo', 'no_participa')
+         else jsonb_build_object(
+           'participa', true,
+           'de', r.n,
+           'posicion', 1 + (select count(*) from puntos where not soy and pts > r.mis),
+           'mis_puntos', r.mis,
+           -- Decisiones del dueño 18-nov 13:58 («A») y 15:03 («B»): el líder con su nombre y sus puntos, SIEMPRE.
+           'lider_nombre', (select nombre from puntos order by pts desc, nombre limit 1),
+           'lider_puntos', (select max(pts) from puntos),
+           'mediana_puntos', case when r.n >= k_min then (select percentile_cont(0.5) within group (order by pts) from puntos) end,
+           'sin_resolver', r.sin_res,
+           'motivo', case when r.n < k_min then 'grupo_chico' end)
+         end
+  into v_out
+  from r;
+  return v_out;
+end
+$$;
+revoke all on function public.pos_mi_competencia(text, text, uuid) from public, anon;
+grant execute on function public.pos_mi_competencia(text, text, uuid) to authenticated;
+comment on function public.pos_mi_competencia(text, text, uuid) is
+  'Mig 194 (+252, +258). Mi posición y mis puntos en una competencia; nombre y puntos del líder siempre (decisiones A y B, 18-nov); mediana de puntos solo con 4+ participantes. p_empleado: «Ver como», solo owner.';
+
+comment on function public.pos_mi_rendimiento_equipo(text, date, date, uuid) is
+  'Mig 194 (+255, +258). Agregados del equipo para Mi Rendimiento (posición por venta por persona con muestra mínima de PAX, general, mediana/promedio por persona, Prom/PAX por día de semana, ICP del equipo, tapas N5–N7). Sin filas ni montos de otras personas. Siempre: proporciones del local, año pasado, Prom/PAX por día, ICP y tapas del local; con menos de 4 personas, sin posición, sin cuántas son y sin promedio/mediana. La posición por ventas, solo gerencia. p_empleado: «Ver como», solo owner, igual que ese empleado.';
 comment on function public.pos_ventas_tickets_rango(text, timestamptz, timestamptz, integer, integer) is
   'Mig 067 (+191, +252, +258). Facturas cerradas del PoS de un local: owner y contador todas; manager las de sus locales; el personal, ninguna (258: Mi Rendimiento lee pos_mi_dias).';
 comment on function public.pos_ventas_lineas(uuid[], integer, integer) is

@@ -1,5 +1,6 @@
--- 258_rollback · Vuelta atrás de la 258 (Mi Rendimiento sin la venta total del personal). Deja las tres funciones
--- reemplazadas como estaban (252 y 255, letra por letra: md5 de prod del 12-dic) y borra pos_mi_dias. Antes de correrlo en
+-- 258_rollback · Vuelta atrás de la 258 (Mi Rendimiento sin la venta total del personal). Deja las cuatro funciones
+-- reemplazadas como estaban (252 y 255, letra por letra: md5 de prod del 12-dic, con sus firmas, permisos y comentarios),
+-- la política de lectura de ventas_dias como estaba, y borra pos_mi_dias y _pos_rend_yo_de. Antes de correrlo en
 -- prod: firma del dueño y, en el mismo momento, el revert del CÓDIGO de la app (la pantalla del personal lee pos_mi_dias;
 -- sin ella ve «sin ventas» hasta el revert). El .sql de la 258 se queda en main y su fila del ledger también (regla 10).
 -- No toca ventas, propinas ni caja.
@@ -109,7 +110,8 @@ as $$
   offset greatest(coalesce(p_offset, 0), 0)
 $$;
 
-create or replace function public.pos_mi_rendimiento_equipo(p_local text, p_desde date, p_hasta date)
+drop function public.pos_mi_rendimiento_equipo(text, date, date, uuid);
+create function public.pos_mi_rendimiento_equipo(p_local text, p_desde date, p_hasta date)
 returns jsonb
 language plpgsql
 stable
@@ -269,6 +271,95 @@ begin
   return v_out;
 end
 $$;
+revoke all on function public.pos_mi_rendimiento_equipo(text, date, date) from public, anon;
+grant execute on function public.pos_mi_rendimiento_equipo(text, date, date) to authenticated;
+
+drop function public.pos_mi_competencia(text, text, uuid);
+create function public.pos_mi_competencia(p_local text, p_comp text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  k_min constant integer := 4;
+  v_yo text[];
+  v_c jsonb;
+  v_desde date;
+  v_hasta date;
+  v_hoy date := (now() at time zone 'America/Costa_Rica')::date;
+  v_out jsonb;
+begin
+  v_yo := public.pos_rend_yo(p_local);
+  select c.data into v_c from public.ventas_comps c where c.data->>'id' = p_comp order by c.created_at desc limit 1;
+  if v_c is null then
+    return jsonb_build_object('participa', false, 'motivo', 'no_existe');
+  end if;
+  v_desde := (v_c->>'inicio')::date;
+  v_hasta := least((v_c->>'fin')::date, v_hoy);
+  if v_hasta < v_desde or v_hasta - v_desde > 400 then
+    return jsonb_build_object('participa', false, 'motivo', 'sin_dias');
+  end if;
+
+  with
+  parts as (
+    select distinct btrim(p) as nombre from jsonb_array_elements_text(coalesce(v_c->'parts', '[]'::jsonb)) p
+    where nullif(btrim(p), '') is not null
+  ),
+  claves as (   -- participante → claves de persona (por los logins de los empleados con ese nombre)
+    select pa.nombre, public.pos_persona_clave(v.login, null, p_local) as clave
+    from parts pa
+    join public.employees e on btrim(e.full_name) = pa.nombre
+    join public.pos_login_empleado v on v.employee_id = e.id and v.principal and v.location_id = p_local   -- 252: su principal en ESTE local
+  ),
+  prods as (
+    select upper(btrim(x->>'name')) as prod, coalesce((x->>'pts')::numeric, 1) as pts
+    from jsonb_array_elements(coalesce(v_c->'prods', '[]'::jsonb)) x where jsonb_typeof(x) = 'object'
+    union all
+    select upper(btrim(x #>> '{}')), 1 from jsonb_array_elements(coalesce(v_c->'prods', '[]'::jsonb)) x where jsonb_typeof(x) = 'string'
+  ),
+  q as (select * from public.pos_rend_productos(p_local, v_desde, v_hasta)),
+  puntos as (
+    select pa.nombre,
+           coalesce((select sum(q.q * pr.pts) from q join prods pr on pr.prod = q.prod
+                     where q.clave in (select c.clave from claves c where c.nombre = pa.nombre)), 0) as pts,
+           exists (select 1 from claves c where c.nombre = pa.nombre and c.clave = any (v_yo)) as soy
+    from parts pa
+  ),
+  r as (select count(*) as n, count(*) filter (where soy) as yo_n,
+               max(pts) filter (where soy) as mis,
+               (select count(*) from parts pa where not exists (select 1 from claves c where c.nombre = pa.nombre)) as sin_res
+        from puntos)
+  select case when r.yo_n = 0 then jsonb_build_object('participa', false, 'motivo', 'no_participa')
+         else jsonb_build_object(
+           'participa', true,
+           'de', r.n,
+           'posicion', 1 + (select count(*) from puntos where not soy and pts > r.mis),
+           'mis_puntos', r.mis,
+           -- Decisiones del dueño 18-nov 13:58 («A») y 15:03 («B»): el líder con su nombre y sus puntos, SIEMPRE.
+           'lider_nombre', (select nombre from puntos order by pts desc, nombre limit 1),
+           'lider_puntos', (select max(pts) from puntos),
+           'mediana_puntos', case when r.n >= k_min then (select percentile_cont(0.5) within group (order by pts) from puntos) end,
+           'sin_resolver', r.sin_res,
+           'motivo', case when r.n < k_min then 'grupo_chico' end)
+         end
+  into v_out
+  from r;
+  return v_out;
+end
+$$;
+revoke all on function public.pos_mi_competencia(text, text) from public, anon;
+grant execute on function public.pos_mi_competencia(text, text) to authenticated;
+comment on function public.pos_mi_competencia(text, text) is
+  'Mig 194. Mi posición y mis puntos en una competencia; nombre y puntos del líder siempre (decisiones A y B, 18-nov); mediana de puntos solo con 4+ participantes.';
+
+drop function public._pos_rend_yo_de(text, uuid);
+
+drop policy ventas_dias_read on public.ventas_dias;
+create policy ventas_dias_read on public.ventas_dias for select to authenticated
+  using ((select public.get_my_role()) is not null);
+
 
 drop function public.pos_mi_dias(text, date, date, uuid);
 
@@ -285,12 +376,23 @@ begin
   for r in select * from (values
     ('public.pos_ventas_tickets_rango(text,timestamptz,timestamptz,integer,integer)', '33113a810b8eac988b99a0b58796d347'),
     ('public.pos_ventas_lineas(uuid[],integer,integer)',                               'bf1a8f62c13d81b6f575c669789f0dfb'),
-    ('public.pos_mi_rendimiento_equipo(text,date,date)',                               '0d562b2c393d64bc335f2d5e6a5958ea')
+    ('public.pos_mi_rendimiento_equipo(text,date,date)',                               '0d562b2c393d64bc335f2d5e6a5958ea'),
+    ('public.pos_mi_competencia(text,text)',                                           'b355eb2c65659445e1950ce1ed18b6eb')
   ) as x(fn, esperado) loop
     if (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure(r.fn)) is distinct from r.esperado then
       raise exception '258 rollback: % no volvió a la 252/255: se deshace todo', r.fn;
     end if;
   end loop;
+  if to_regprocedure('public.pos_mi_rendimiento_equipo(text,date,date,uuid)') is not null
+     or to_regprocedure('public.pos_mi_competencia(text,text,uuid)') is not null
+     or to_regprocedure('public._pos_rend_yo_de(text,uuid)') is not null then
+    raise exception '258 rollback: quedó una firma de la 258: se deshace todo';
+  end if;
+  if (select string_agg(p.policyname || '=' || md5(coalesce(p.qual, '') || '|' || coalesce(p.with_check, '')), ',' order by p.policyname)
+        from pg_policies p where p.schemaname = 'public' and p.tablename = 'ventas_dias')
+     is distinct from 'ventas_dias_read=13d7073f682231d8594175d5c46a4d72,ventas_dias_write=dfbdcd7219728284177622f87dbbc526' then
+    raise exception '258 rollback: las políticas de ventas_dias no volvieron: se deshace todo';
+  end if;
 end
 $huella258r$;
 

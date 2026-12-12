@@ -129,8 +129,9 @@ describe('194 · espejo de personasNdf.ts (alias y vigencias)', () => {
 describe('194 · la app llama a las funciones con los nombres y parámetros de la base', () => {
   const API_TS = readFileSync(resolve(__dirname, './rendimientoEquipo.ts'), 'utf8')
   it('pos_mi_rendimiento_equipo(p_local, p_desde, p_hasta) y pos_mi_competencia(p_local, p_comp)', () => {
-    expect(API_TS).toContain("sb.rpc('pos_mi_rendimiento_equipo', { p_local: local, p_desde: desde, p_hasta: hasta })")
-    expect(API_TS).toContain("sb.rpc('pos_mi_competencia', { p_local: local, p_comp: compId })")
+    // Mig 258/261: suman `p_empleado` («Ver como», solo owner), que la app manda solo cuando hay un empleado elegido.
+    expect(API_TS).toContain("p_local: local, p_desde: desde, p_hasta: hasta, ...(empleadoId ? { p_empleado: empleadoId } : {}),")
+    expect(API_TS).toContain("p_local: local, p_comp: compId, ...(empleadoId ? { p_empleado: empleadoId } : {}),")
     expect(CODIGO).toContain('function public.pos_mi_rendimiento_equipo(p_local text, p_desde date, p_hasta date)')
     expect(CODIGO).toContain('function public.pos_mi_competencia(p_local text, p_comp text)')
   })

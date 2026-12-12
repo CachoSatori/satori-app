@@ -27,13 +27,15 @@ interface Props {
   pm:       ProductMap
   hoy:      string
   propinas: Fila[]
-  /** Consultar la 194 (proporciones del local y lugar en el equipo). `false` en «Ver como». */
+  /** Consultar la 194 (proporciones del local y lugar en el equipo). `false` en «Ver como» a gerencia. */
   consultarEquipo: boolean
   /**
    * Mig 258 (decisión del dueño 12-dic): vista del personal, sin ningún monto total de venta (ni la fila «Ventas» ni la
    * posición por ventas). Por defecto `true`: lo seguro es no mostrarla.
    */
   vistaPersonal?: boolean
+  /** Mig 258 (H3): «Ver como» del owner a alguien del personal: la 194 se pide con SU id. */
+  empleadoId?: string | null
 }
 
 const IND: { k: keyof MisIndicadores; label: string; fmt: (v: number) => string }[] = [
@@ -60,12 +62,12 @@ const val = (m: MisIndicadores | null, k: keyof MisIndicadores): number | null =
   return typeof v === 'number' ? v : null
 }
 
-export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, consultarEquipo, vistaPersonal = true }: Props) {
+export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, consultarEquipo, vistaPersonal = true, empleadoId = null }: Props) {
   const indicadores = vistaPersonal ? IND.filter(i => i.k !== 'ventas') : IND
   const comps = useMemo(() => comparacionesPersonales(nombre, fechas, dias, pm, hoy, propinas), [nombre, fechas, dias, pm, hoy, propinas])
   // Las proporciones del local (y su año pasado) de los mismos dos períodos: semana y mes a la fecha.
-  const eqSemana = useEquipoAgregado(consultarEquipo, comps[0].rango.desde, comps[0].rango.hasta)
-  const eqMes    = useEquipoAgregado(consultarEquipo, comps[1].rango.desde, comps[1].rango.hasta)
+  const eqSemana = useEquipoAgregado(consultarEquipo, comps[0].rango.desde, comps[0].rango.hasta, empleadoId)
+  const eqMes    = useEquipoAgregado(consultarEquipo, comps[1].rango.desde, comps[1].rango.hasta, empleadoId)
   const equipos  = [eqSemana, eqMes]
   const semanas = useMemo(() => semanasPersonales(nombre, fechas, dias, pm, hoy, 12, propinas), [nombre, fechas, dias, pm, hoy, propinas])
   const tendencia = useMemo(() => tendenciaVentaPersona(semanas), [semanas])

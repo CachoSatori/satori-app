@@ -101,17 +101,22 @@ export interface MiCompetencia {
 }
 
 /** Agregados del equipo en `[desde, hasta]` (días CR, inclusivos). `null` si la función no está o falla. */
-export async function getEquipoAgregado(local: string, desde: string, hasta: string): Promise<EquipoAgregado | null> {
+export async function getEquipoAgregado(local: string, desde: string, hasta: string, empleadoId?: string | null): Promise<EquipoAgregado | null> {
   if (!desde || !hasta || desde > hasta) return null
-  const { data, error } = await sb.rpc('pos_mi_rendimiento_equipo', { p_local: local, p_desde: desde, p_hasta: hasta })
+  // Mig 258 (H3): `empleadoId` = «Ver como» del owner: la base devuelve exactamente lo que recibe ese empleado.
+  const { data, error } = await sb.rpc('pos_mi_rendimiento_equipo', {
+    p_local: local, p_desde: desde, p_hasta: hasta, ...(empleadoId ? { p_empleado: empleadoId } : {}),
+  })
   if (error || !data || typeof data !== 'object') return null
   return data as EquipoAgregado
 }
 
 /** Mi lugar en una competencia. `null` si la función no está o falla. */
-export async function getMiCompetencia(local: string, compId: string): Promise<MiCompetencia | null> {
+export async function getMiCompetencia(local: string, compId: string, empleadoId?: string | null): Promise<MiCompetencia | null> {
   if (!compId) return null
-  const { data, error } = await sb.rpc('pos_mi_competencia', { p_local: local, p_comp: compId })
+  const { data, error } = await sb.rpc('pos_mi_competencia', {
+    p_local: local, p_comp: compId, ...(empleadoId ? { p_empleado: empleadoId } : {}),
+  })
   if (error || !data || typeof data !== 'object') return null
   return data as MiCompetencia
 }

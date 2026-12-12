@@ -29,13 +29,26 @@ personal ve «No se pudieron leer las ventas del PoS»; con la 258 y sin el cód
   (la de «Equipo»: 30, no más de 10 por día); `ranking_motivo` (`muestra_chica` · `grupo_chico`) y `muestra_min`;
   `mi_posicion.ventas` solo para gerencia. Lo demás, letra por letra la 255.
 
+- **H1 del verificador (decisión del dueño 12-dic):** la política `ventas_dias_read` (tabla vieja del xls con la venta
+  por día de CADA salonero, ene–oct 2026; la leía cualquier rol activo) pasa a owner, manager y contador. La tabla no
+  tiene local: el manager la sigue leyendo entera, como hoy. La app ya no la lee (grep en `main`: solo comentarios;
+  `monthly-report` tampoco). `ventas_hist` (totales del local, sin personas) no se toca.
+- **H3 (decisión del dueño 12-dic):** «Ver como» del owner a alguien del personal = EXACTAMENTE su vista.
+  `pos_mi_rendimiento_equipo(local, desde, hasta, empleado)` y `pos_mi_competencia(local, comp, empleado)` (las firmas
+  viejas de 3 y 2 argumentos se borran; con el default la app llama igual): `empleado` solo owner, con las claves de ese
+  empleado (`_pos_rend_yo_de`, interna) y la vista del personal (sin `mi_posicion.ventas`). La pantalla, en «Ver como» a
+  alguien del personal, pide todo a la base con su id (ranking, local, «Tu lugar en el equipo», competencias).
+
 **No pasa:** ninguna venta, cierre, propina ni sagrado cambia; I5: no escribe `cash_movements`; Ventas v2 de gerencia
 igual (paridad: facturas del owner y el resto de `pos_mi_rendimiento_equipo` con el mismo md5 antes y después); sin
 `pg_net`.
 
-**Qué se puede despejar (y qué no):** venta por persona × personas da la venta de salón aproximada (±₡50 por persona y
-por día, por el redondeo) — lo aceptado por el dueño («venta por persona redondeada está bien»). Lo mismo el ICP con la
-propina generada. Nunca la venta exacta: la base ya no manda facturas, líneas con monto ni ningún monto sin dividir.
+**Qué se puede despejar (H2, ACEPTADO por el dueño el 12-dic):** medido por el verificador en staging con un salonero
+real (nov-2026, 21 días): Σ(venta por persona × personas) da **su venta de salón del mes con ~0,009 % de error**, y
+Σ(ticket por ítem × ítems) su venta total con ~0,135 %. Los redondeos de cada día se compensan (la cota teórica de ±₡50 por
+persona y día es ~30 veces el error real). Con una hoja de cálculo, el salonero puede reconstruir su total del mes. El
+dueño lo aceptó: **el objetivo es no MOSTRAR el total, no esconderlo**. Lo mismo el ICP % con la propina generada
+(±0,5 %). La base ya no manda facturas, líneas con monto, filas de `ventas_dias` ni ningún monto sin dividir.
 
 ## 2. Lecturas previas en prod (solo lectura, 12-dic, ledger 257)
 
@@ -44,11 +57,23 @@ propina generada. Nunca la venta exacta: la base ya no manda facturas, líneas c
 | `pos_ventas_tickets_rango(text,timestamptz,timestamptz,integer,integer)` (252) | `33113a810b8eac988b99a0b58796d347` |
 | `pos_ventas_lineas(uuid[],integer,integer)` (252) | `bf1a8f62c13d81b6f575c669789f0dfb` |
 | `pos_mi_rendimiento_equipo(text,date,date)` (255) | `0d562b2c393d64bc335f2d5e6a5958ea` |
+| `pos_mi_competencia(text,text)` (252) | `b355eb2c65659445e1950ce1ed18b6eb` |
+| políticas de `ventas_dias` (md5 de `qual\|with_check`) | `ventas_dias_read` `13d7073f682231d8594175d5c46a4d72` · `ventas_dias_write` `dfbdcd7219728284177622f87dbbc526` |
 
-`pos_mi_dias` no existe en prod. Antes de aplicar, repetir: `select max(version) from supabase_migrations.schema_migrations`
-(= 257) y los tres md5.
+`pos_mi_dias` y `_pos_rend_yo_de` no existen en prod. Antes de aplicar, repetir: `select max(version) from
+supabase_migrations.schema_migrations` (= 257), los cuatro md5 y las huellas de las políticas (la guarda las compara).
 
 ## 3. Prueba en staging (12-dic, `hwiatgicyyqyezqwldia`, ledger 257)
+
+**Ronda 2 (H1 y H3):** batería con los casos 11 (`ventas_dias`: salonero y barman-tipo 0 filas; owner, manager y
+contador todas) y 12 («Ver como»: `pos_mi_rendimiento_equipo` y `pos_mi_competencia` del owner con el id del salonero =
+jsonb idéntico al del salonero; salonero y manager con `p_empleado` → 42501): **los casos de la batería pasan** y **13/13
+mutaciones muerden** (suma `ver_como_equipo_cualquiera`, `ver_como_equipo_gerencia`, `ver_como_comp_cualquiera`,
+`ventas_dias_abierta`). Rollback probado aparte desde el estado de la 258: las cuatro funciones vuelven al md5 de la
+252/255 con sus firmas, permisos (ACL) y comentarios; la política vuelve a su huella; sin `pos_mi_dias` ni
+`_pos_rend_yo_de`. Nada quedó en staging.
+
+**Ronda 1:**
 
 `scripts/sql/258_pruebas.sql` (armado con `258_pruebas.py --armar --min`) en UNA transacción descartada, con JWT simulado
 por rol: **11/11 casos**, **9/9 mutaciones muerden** (personal_lee_facturas, personal_lee_lineas, dias_manda_venta,
@@ -71,7 +96,9 @@ período elegido; el cambio de la 258 suma solo el CTE del ranking sobre las fil
 
 Con JWT, `begin read only` … `rollback`: (a) salonero real: `pos_ventas_tickets_rango('santa-teresa', ayer, hoy)` → 0
 filas; `pos_mi_dias('santa-teresa', hoy − 30, hoy)` → filas sin columnas de monto total; (b) owner:
-`pos_ventas_tickets_rango` igual que antes (mismo conteo); `pos_mi_dias(…, <id de ese salonero>)` = lo de (a);
+`pos_ventas_tickets_rango` igual que antes (mismo conteo); `pos_mi_dias`, `pos_mi_rendimiento_equipo` y
+`pos_mi_competencia` con `<id de ese salonero>` = lo de (a); `select count(*) from ventas_dias` como salonero → 0, como
+owner → todas;
 (c) manager: `pos_mi_rendimiento_equipo` del mes trae `mi_posicion.ventas`; el salonero, no. En la app: Mi Rendimiento
 de un salonero abre con sus promedios (sin franja de error).
 
@@ -81,14 +108,15 @@ de un salonero abre con sus promedios (sin franja de error).
    «Bebidas / PAX», «ICP» como siempre (pueden diferir de Ventas en unas decenas de colones por el redondeo).
 2. «Resumen»: «#N de M en venta por persona» (o el aviso de la muestra mínima).
 3. «¥ Propinas»: «Mi ICP» con «₡… de propina electrónica generada», sin «₡… ventas».
-4. Owner → «Ver como» ese salonero: lo mismo que vio el salonero. Owner/manager en su propia vista: la fila «Ventas» y
+4. Owner → «Ver como» ese salonero: lo mismo que vio el salonero, pestaña por pestaña (también el ranking, «Tu lugar
+   en el equipo» y las competencias). Owner/manager en su propia vista: la fila «Ventas» y
    «generado / ventas», como antes.
 
 ## 6. Criterios de parada y vuelta atrás
 
 Si la guarda para (md5 distinto), si el humo no cuadra o si gerencia ve otra cosa en Ventas: se para y se avisa.
-Vuelta atrás: `scripts/sql/258_rollback.sql` (firma; deja las tres funciones con el md5 de la 252/255 y borra
-`pos_mi_dias`; se verifica solo con su huella) **y**, en el mismo momento, un PR que revierte el **código** de la app
+Vuelta atrás: `scripts/sql/258_rollback.sql` (firma; deja las cuatro funciones con el md5 y las firmas de la 252/255,
+la política de `ventas_dias` como estaba, y borra `pos_mi_dias` y `_pos_rend_yo_de`; se verifica solo con su huella) **y**, en el mismo momento, un PR que revierte el **código** de la app
 (la pantalla del personal lee `pos_mi_dias`: sin ella, el personal ve la franja «No se pudieron leer las ventas del
 PoS» hasta el revert). El `.sql` de la 258 **se queda** en `main` (regla 10 / R14). No hay datos que perder.
 

@@ -43,7 +43,7 @@ no son inventario» con «Deshacer». Guía: `docs/sop-app/INVENTARIO.md` (fila 
 - Cabeza del PR: la del PR al firmar. Blob de `supabase/migrations/262_inv_foto_regla_proveedor.sql`: anotar al firmar.
 - Guarda (leída en PROD y staging en solo lectura el 12-dic, ledger 257 en los dos): `inv_cola` md5(prosrc sin espacios)
   `90ba31dc3927a61cc853629a96cc6eae` (= la de la 242 en el repo); checks de destino de `inv_foto_lineas` = los de la 208.
-- `inv_cola` nueva: `bc501d13d0b529b32ed9b2e352421c9d`.
+- `inv_cola` nueva: `08dbf5a5d7854f2a2b2dd772162965c3`.
 
 ## 3. Lecturas previas en prod (solo lectura, 12-dic, ledger 257; solo conteos)
 
@@ -66,10 +66,11 @@ música y entretenimiento sí.
 - **Staging** (`hwiatgic…`, conector, una transacción que aborta siempre, datos ficticios «Zzp262»/«prueba-262»): batería
   `scripts/sql/262_pruebas.sql` armada con `262_pruebas.py --armar --conector --compacto` (la `inv_cola` de la 262 se arma en
   la base desde la viva de la 242 y se exige md5 = el del archivo; cada función nueva se compara por md5 con el archivo).
-  Resultado: A1–A4, B1–B4, C1–C4, P2, R1 y M2–M6 en verde. La M1 de la primera corrida (crear sin mirar el local) **no mordió**:
-  `fe_conciliacion` también frena al manager de otro local (doble llave); se cambió por «deshacer sin mirar el local».
-- **P2** (staging, 216 líneas de foto, 200 de un mismo proveedor): `inv_cola` 62 ms antes → 69 ms después; crear la regla de
-  200 líneas: 29 ms. Prod tiene 195.
+  Resultado final sobre la rama con la 260 de `main` (12-dic): **20/20** (A1–A4, B1–B4, C1–C4, P2, M1–M6 muerden, R1).
+  Una corrida anterior (número 259) probó «crear sin mirar el local» como M1 y **no mordió**: `fe_conciliacion` también frena
+  al manager de otro local (doble llave); se cambió por «deshacer sin mirar el local», que sí muerde.
+- **P2** (staging, 216 líneas de foto, 200 de un mismo proveedor): `inv_cola` 71 ms antes → 66 ms después; crear la regla de
+  200 líneas: 27 ms. Prod tiene 195.
 - **Contrato estático** `src/shared/api/invCompras.contrato262.test.ts` (Gate): md5 de la guarda, `inv_cola` nueva = la de la
   242 + lo marcado, rollback letra por letra, nada de Caja ni red, permisos, contrato con la app. Render:
   `InvLineasCostos.render.test.tsx` (grupos, confirmación, solo cuentas de gasto, «no es compra», «Deshacer», aviso).
@@ -79,7 +80,7 @@ música y entretenimiento sí.
 ```sql
 begin read only;
 select (select count(*) from supabase_migrations.schema_migrations where version = '262') as fila_262,             -- 0 → 1
-       (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_cola(text)'::regprocedure) as cola, -- 90ba31dc… → bc501d13…
+       (select md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where oid = 'public.inv_cola(text)'::regprocedure) as cola, -- 90ba31dc… → 08dbf5a5…
        (select count(*) from public.pl_cuentas where id in ('entretenimiento', 'delivery', 'envios')) as cuentas,       -- 0 → 3
        to_regclass('public.inv_foto_regla_proveedor') is not null as tabla,                                           -- false → true
        (select count(*) from public.inv_foto_lineas) as lineas,                                                        -- igual

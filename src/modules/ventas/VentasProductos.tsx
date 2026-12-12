@@ -7,7 +7,7 @@
 // Muestra: bajada · mix por categoría (participación, cambio en puntos contra cada base, venta, unidades, precio por
 // ítem; se abre a familia y producto) · suben y bajan · los más vendidos · sin ventas en el período · popularidad de
 // comida (ingeniería de menú, eje de popularidad; owner y manager, §6) · últimos 12 meses (a pedido) · lo que no es
-// venta, aparte. Canal: todos, salón, delivery o para llevar.
+// venta, aparte. Canal: todos, salón, delivery o para llevar. «Mix por persona» (A-001, mig 255): N1–N4 de salón.
 //
 // Convive con «Mix» e «Ing. Menú» viejos (sub-vistas de «Productos») hasta la 3.6, que los retira (SPEC §9).
 import { Fragment, useEffect, useMemo, useState } from 'react'
@@ -26,6 +26,7 @@ import {
   rangoDoceMeses, sinVentas, subenYBajan, type CanalProductos, type MixV2,
 } from './productosV2'
 import { rotuloCategoria } from './catalogoAjustes'
+import MixPorPersonaBloque from './MixPorPersonaBloque'
 
 const colones = (cts: number) => fi(Math.round(cts / 100))
 const pct = (x: number) => `${(x * 100).toFixed(1).replace('.', ',')} %`
@@ -264,6 +265,9 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
           Fuera de la venta (no suma): {mix.fueraDeVenta.map(f => `${f.rotulo} ${colones(f.montoCts)} (${num(f.unidades)} uds)`).join(' · ')}. El detalle está en «Regalías».
         </p>
       )}
+
+      {/* A-001: cuánto pide cada mesa (solo salón, cualquiera sea el canal elegido arriba). */}
+      <MixPorPersonaBloque local={local} periodo={periodo} bases={bases} />
 
       <div className="vt-sl" role="heading" aria-level={3}>Suben y bajan</div>
       {!sube || !base0 ? (

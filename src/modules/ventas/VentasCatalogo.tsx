@@ -17,10 +17,11 @@ import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { CATEGORIAS } from './catalogoPos'
 import {
-  armarCatalogo, errorNombreFamilia, fichaConCategoria, fichaConRinde, filtrarCatalogo, mensajeError, normalizarNombreFamilia,
+  armarCatalogo, claseEditable, errorNombreFamilia, fichaConCategoria, fichaConClase, fichaConRinde, filtrarCatalogo, mensajeError, normalizarNombreFamilia,
   rotuloCategoria, FILTROS_VACIOS, DIAS_NUEVO, POR_PAGINA, RINDE_MAX, RINDE_MIN, ROLES_EDITAN_CATALOGO,
   type FilaCatalogo, type Ficha, type FiltrosCatalogo,
 } from './catalogoAjustes'
+import { rotuloClase } from './mixPorPersona'
 import './ventasCatalogo.css'
 
 /** Lo leído, con el local y la vuelta a la que corresponde: lo de otro local (o de antes de «Reintentar») no se muestra. */
@@ -99,7 +100,8 @@ export default function VentasCatalogo() {
     setErrorFila(prev => { const n = { ...prev }; delete n[p.codigo]; return n })
     setPendiente(prev => ({ ...prev, [p.codigo]: ficha }))
     try {
-      await guardarAjusteProducto(local, p.codigo, ficha.rinde, ficha.categoria)
+      if (ficha.claseMix === undefined) await guardarAjusteProducto(local, p.codigo, ficha.rinde, ficha.categoria)
+      else await guardarAjusteProducto(local, p.codigo, ficha.rinde, ficha.categoria, ficha.claseMix)
       setHecho(`Guardado: ${p.nombre}.`)
       releer()
     } catch (e) {
@@ -114,6 +116,10 @@ export default function VentasCatalogo() {
 
   const elegirCategoria = (p: FilaCatalogo, valor: string) => {
     const ficha = fichaConCategoria(p, valor)
+    if (ficha) void guardar(p, ficha)
+  }
+  const elegirClase = (p: FilaCatalogo, valor: string) => {
+    const ficha = fichaConClase(p, valor)
     if (ficha) void guardar(p, ficha)
   }
 
@@ -136,8 +142,9 @@ export default function VentasCatalogo() {
       <div className="vt-sl">Catálogo</div>
       <p className="vt2-nota">
         Todos los productos que el PoS facturó en este local, por código. La categoría sale de su familia del PoS; acá
-        podés cambiar dos cosas por producto: <strong>cuántas personas rinde</strong> y la <strong>categoría</strong>.
-        Ninguna de las dos cambia la venta neta. El costo ya no se carga acá: queda el que estaba y se actualiza desde
+        podés cambiar por producto <strong>cuántas personas rinde</strong>, la <strong>categoría</strong> y la
+        <strong> clase del mix</strong> (tapa, roll, nigiri o sashimi, combo, plato, mediodía; la usa «Productos → Mix por
+        persona»). Ninguna cambia la venta neta. El costo ya no se carga acá: queda el que estaba y se actualiza desde
         Inventario → Recetas.
       </p>
       <p className="vt2-nota">
@@ -218,8 +225,8 @@ export default function VentasCatalogo() {
                     <FilaProducto key={p.codigo} p={p} edita={edita} pendiente={pendiente[p.codigo]}
                       borrador={borrador[p.codigo]} tieneBorrador={p.codigo in borrador}
                       avisoRinde={avisoRinde(p)} error={errorFila[p.codigo]}
-                      editables={rpc.categoriasEditables}
-                      onCategoria={v => elegirCategoria(p, v)}
+                      editables={rpc.categoriasEditables} clases={rpc.clasesMix}
+                      onCategoria={v => elegirCategoria(p, v)} onClase={v => elegirClase(p, v)}
                       onRinde={v => setBorrador(prev => ({ ...prev, [p.codigo]: v }))}
                       onConfirmarRinde={() => confirmarRinde(p)} />
                   ))}
@@ -249,15 +256,20 @@ interface FilaProps {
   avisoRinde: string | null
   error: string | undefined
   editables: readonly string[]
+  /** Mig 255: clases de mix elegibles (vacía = la base no las tiene: no se muestra el selector). */
+  clases: readonly string[]
   onCategoria: (v: string) => void
+  onClase: (v: string) => void
   onRinde: (v: number | '') => void
   onConfirmarRinde: () => void
 }
 
-function FilaProducto({ p, edita, pendiente, borrador, tieneBorrador, avisoRinde, error, editables, onCategoria, onRinde, onConfirmarRinde }: FilaProps) {
+function FilaProducto({ p, edita, pendiente, borrador, tieneBorrador, avisoRinde, error, editables, clases, onCategoria, onClase, onRinde, onConfirmarRinde }: FilaProps) {
   const guardando = !!pendiente
   const valorCategoria = pendiente ? (pendiente.categoria ?? '') : (p.categoriaPropia ?? '')
   const valorRinde = pendiente ? pendiente.rinde : tieneBorrador ? borrador : p.rinde
+  const valorClase = pendiente && pendiente.claseMix !== undefined ? (pendiente.claseMix ?? '') : (p.claseMixPropia ?? '')
+  const conClase = clases.length > 0 && p.claseMix !== undefined
   return (
     <li className="vc-fila" data-codigo={p.codigo}>
       <div className="vc-producto">
@@ -280,6 +292,21 @@ function FilaProducto({ p, edita, pendiente, borrador, tieneBorrador, avisoRinde
             </select>
           )}
         </label>
+        {conClase && (
+          <label className="vt2-campo"><span>Clase del mix</span>
+            {!edita || !claseEditable(p) ? (
+              <span className="vc-fija" aria-label={`Clase del mix · ${p.nombre}`}>
+                {rotuloClase(p.claseMix ?? 'sin_clase')}{!claseEditable(p) ? ' (no es venta)' : ''}
+              </span>
+            ) : (
+              <select className="date-filter" aria-label={`Clase del mix · ${p.nombre}`} value={valorClase} disabled={guardando}
+                onChange={e => onClase(e.target.value)}>
+                <option value="">De su familia ({rotuloClase(p.claseFamilia)})</option>
+                {clases.map(c => <option key={c} value={c}>{rotuloClase(c)}</option>)}
+              </select>
+            )}
+          </label>
+        )}
         <label className="vt2-campo vc-rinde"><span>Rinde</span>
           {edita ? (
             <input className="date-filter" type="number" min={RINDE_MIN} max={RINDE_MAX} step={1} inputMode="numeric"

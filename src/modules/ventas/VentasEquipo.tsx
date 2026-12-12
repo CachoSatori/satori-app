@@ -34,7 +34,7 @@ import { cargarLecturaRango, cargarLecturaResumen, getLocalesVentas, type LocalV
 import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { fi, getMeta, metaColor, ratioCBClass } from './ventasUtils'
-import { getVentasMix } from '../../shared/api/ventasMix'
+import { getVentasMix, rangoMixValido } from '../../shared/api/ventasMix'
 import { conIndicadores, tapasPorSalonero, type Tapas } from './mixPorPersona'
 
 const pct1 = (x: number) => `${x.toFixed(1).replace('.', ',')} %`
@@ -108,6 +108,10 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
   useEffect(() => {
     if (periodo.tipo === 'hoy') return
     let vivo = true
+    if (!rangoMixValido(periodo.desde, periodo.hasta)) {   // más de 401 días: sin columnas de tapas («—»)
+      Promise.resolve().then(() => { if (vivo) setMix({ clave, rpc: null }) })
+      return () => { vivo = false }
+    }
     getVentasMix(local, periodo.desde, periodo.hasta)
       .then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
     return () => { vivo = false }

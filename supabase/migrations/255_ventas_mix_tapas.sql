@@ -284,10 +284,11 @@ returns table (
   neta_tapa       numeric,  -- Σ monto de las líneas vendidas de clase tapa
   neta_comida     numeric   -- Σ monto de las líneas vendidas de categoría comida
 )
+-- Sin `security definer` ni `set` A PROPÓSITO: así Postgres la INLINEA en quien la llama (las dos funciones de abajo,
+-- security definer con search_path fijo) y planifica con las fechas reales; como función aparte planificaba con
+-- parámetros genéricos y un año tardaba ~5 s (P2). Todo va calificado con `public.`; nadie de la API la puede llamar.
 language sql
 stable
-security definer
-set search_path = public, pg_temp
 as $$
   with w as materialized (
     select tk.id, tk.fecha_registra, tk.fecha_cierra, tk.canal, tk.salonero_login, tk.registrado_por, tk.numero_pedido,
@@ -326,7 +327,7 @@ as $$
   f as materialized (select * from u where u.jornada between p_desde and p_hasta),
   l as (
     select ln.ticket_id, ln.familia, coalesce(ln.monto, 0) as monto,
-           floor(coalesce(ln.cantidad, 0) + 0.5) as uds,
+           floor(coalesce(ln.cantidad, 0) + 0.5)::int as uds,   -- enteros: 20 sumas por línea (P2)
            coalesce(a.rinde_personas, 1) as rinde,
            case when coalesce(ln.monto, 0) > 0 and (ln.familia is null or ln.familia not in (6, 17, 20)) then 'v'
                 else 'i' end as tipo,
@@ -384,7 +385,7 @@ $$;
 revoke all on function public._pos_mix_facturas(text, date, date) from public, anon, authenticated;
 grant execute on function public._pos_mix_facturas(text, date, date) to service_role;
 comment on function public._pos_mix_facturas(text, date, date) is
-  'Mig 255. Una fila por factura C de salón con jornada y turno de su caja (regla de ubicarFacturas), personas cargadas, motivo de exclusión (dueños, regalía total, menú cerrado) y unidades por clase de mix. Interna: sin EXECUTE para la API.';
+  'Mig 255. Una fila por factura C de salón con jornada y turno de su caja (regla de ubicarFacturas), personas cargadas, motivo de exclusión (dueños, regalía total, menú cerrado) y unidades por clase de mix. Interna: sin EXECUTE para la API; sin security definer para que se inline en pos_ventas_mix y _pos_mix_tapas_equipo.';
 
 -- ── 5. «Mix por persona» y columnas de «Equipo» (API, solo lectura) ───────────────────────────────────────────
 create function public.pos_ventas_mix(p_local text, p_desde date, p_hasta date)
@@ -405,8 +406,9 @@ begin
   if p_local is null or p_desde is null or p_hasta is null or p_hasta < p_desde then
     raise exception 'Parámetros inválidos' using errcode = '22023';
   end if;
-  if p_hasta - p_desde > 730 then
-    raise exception 'El rango no puede pasar de 731 días' using errcode = '22023';
+  -- 401 días como la 194 (P2: un año ≈ 3 s; dos años pasaban los 8 s del tope de la API).
+  if p_hasta - p_desde > 400 then
+    raise exception 'El rango no puede pasar de 401 días' using errcode = '22023';
   end if;
   if v_rol = 'manager' and not public.puede_ver_local(p_local) then   -- 255: el manager, solo su local
     raise exception 'No autorizado para este local' using errcode = '42501';
@@ -485,7 +487,7 @@ $function$;
 revoke all on function public.pos_ventas_mix(text, date, date) from public, anon;
 grant execute on function public.pos_ventas_mix(text, date, date) to authenticated;
 comment on function public.pos_ventas_mix(text, date, date) is
-  'Mig 255. Ventas v2, mix por persona (A-001): por turno de caja (cobertura de personas, mesas con tapa, afuera), por turno × tamaño de mesa × con/sin principal (solo mesas con personas), por salonero-día (login) y el cuadre de unidades contra pos_ventas_productos en salón. Sin facturas, mesas ni medios de pago. Owner/manager/contador; manager solo sus locales.';
+  'Mig 255. Ventas v2, mix por persona (A-001; rango hasta 401 días): por turno de caja (cobertura de personas, mesas con tapa, afuera), por turno × tamaño de mesa × con/sin principal (solo mesas con personas), por salonero-día (login) y el cuadre de unidades contra pos_ventas_productos en salón. Sin facturas, mesas ni medios de pago. Owner/manager/contador; manager solo sus locales.';
 
 -- ── 6. Tapas de Mi Rendimiento (INTERNA): lo mío, el local y el equipo solo con K o más personas ──────────────
 create function public._pos_mix_tapas_equipo(p_local text, p_desde date, p_hasta date, p_yo text[], p_k integer)

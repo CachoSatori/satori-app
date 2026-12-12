@@ -5,7 +5,7 @@
 // del período y una por cada base de «Comparar con» (D3). Turno = el de la caja (como «Resumen»). Nada de esto cambia la
 // venta neta ni la venta por persona D4: son unidades, no plata.
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { getVentasMix, type VentasMixRpc } from '../../shared/api/ventasMix'
+import { getVentasMix, rangoMixValido, DIAS_MAX_MIX, type VentasMixRpc } from '../../shared/api/ventasMix'
 import { baseConFechas } from './barraVentasV2'
 import { fechasCortas, type BaseId, type PeriodoV2 } from './periodos'
 import {
@@ -35,13 +35,15 @@ export default function MixPorPersonaBloque({ local, periodo, bases }: { local: 
   const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
   const [turno, setTurno] = useState<FiltroTurno>('todo')
 
+  const largo = !rangoMixValido(periodo.desde, periodo.hasta)
   useEffect(() => {
+    if (largo) return
     let vivo = true
     Promise.all([getVentasMix(local, periodo.desde, periodo.hasta), ...aLeer.map(b => getVentasMix(local, b.desde, b.hasta))])
       .then(([p, ...bs]) => { if (vivo) setLectura({ clave, periodo: p, bases: Object.fromEntries(aLeer.map((b, i) => [b.id, bs[i]])) }) })
       .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
     return () => { vivo = false }
-  }, [clave, local, periodo, aLeer])
+  }, [clave, local, periodo, aLeer, largo])
 
   const l = lectura && lectura.clave === clave ? lectura : null
   const error = fallo && fallo.clave === clave ? fallo.msg : null
@@ -54,9 +56,10 @@ export default function MixPorPersonaBloque({ local, periodo, bases }: { local: 
             style={{ minHeight: 44 }} onClick={() => setTurno(t.id)}>{t.label}</button>
         ))}
       </div>
+      {largo && <p className="vt2-nota" data-testid="mix-largo">El mix por persona se mira en períodos de hasta {DIAS_MAX_MIX} días: elegí uno más corto.</p>}
       {error && <div className="tips-error" role="alert"><span>No se pudo leer el mix: {error}</span></div>}
-      {!l && !error && <div className="vt2-cargando" role="status">Leyendo el mix por persona…</div>}
-      {l && <Contenido l={l} turno={turno} periodo={periodo} bases={aLeer.map(b => b.id)} />}
+      {!largo && !l && !error && <div className="vt2-cargando" role="status">Leyendo el mix por persona…</div>}
+      {!largo && l && <Contenido l={l} turno={turno} periodo={periodo} bases={aLeer.map(b => b.id)} />}
     </section>
   )
 }

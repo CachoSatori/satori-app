@@ -108,7 +108,16 @@ export function parsearVentasMix(json: unknown): VentasMixRpc {
   return { turnos, grupos, saloneros, cuadre }
 }
 
-/** `pos_ventas_mix` (mig 255). Rango de días de CAJA inclusivo. */
+/** Días máximos de un pedido (la base corta con 22023 más allá: como la 194). */
+export const DIAS_MAX_MIX = 401
+
+/** ¿El rango entra en un pedido? */
+export function rangoMixValido(desde: string, hasta: string): boolean {
+  if (!desde || !hasta || hasta < desde) return false
+  return (Date.parse(`${hasta}T00:00:00Z`) - Date.parse(`${desde}T00:00:00Z`)) / 86_400_000 < DIAS_MAX_MIX
+}
+
+/** `pos_ventas_mix` (mig 255). Rango de días de CAJA inclusivo, hasta 401 días. */
 export async function getVentasMix(local: string, desde: string, hasta: string): Promise<VentasMixRpc> {
   const { data, error } = await sb.rpc('pos_ventas_mix', { p_local: local, p_desde: desde, p_hasta: hasta })
   if (error) throw new Error(error.message)

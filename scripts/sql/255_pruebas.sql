@@ -223,7 +223,7 @@ begin
     and pg_temp.err(pg_temp.mix(null, '2030-01-14', '2030-01-14')) = '42501'
     and pg_temp.err(pg_temp.como(pg_temp.k('OW'), $q$(select count(*) from public._pos_mix_facturas('santa-teresa', '2030-01-14', '2030-01-14'))$q$)) = '42501'
     and pg_temp.err(pg_temp.como(pg_temp.k('SA'), $q$public._pos_mix_tapas_equipo('santa-teresa', '2030-01-14', '2030-01-14', array['972'], 1)$q$)) = '42501'
-    and pg_temp.err(pg_temp.mix(pg_temp.k('OW'), '2028-01-01', '2030-01-14')) = '22023',
+    and pg_temp.err(pg_temp.mix(pg_temp.k('OW'), '2028-12-01', '2030-01-14')) = '22023',
     pg_temp.mix(pg_temp.k('MN'), '2030-01-14', '2030-01-14')::text);
 
   -- 09 criterio 4: salonero con 3 personas en el período → sin promedio ni cantidad; con 5 → promedio y mediana
@@ -315,10 +315,10 @@ end $f$;
 do $p2$
 declare v text;
 begin
-  v := format('mix 90 d %s · mix 365 d %s · mix 731 d %s · Mi Rendimiento 90 d %s ms antes, %s ahora (salonero %s) · filas 365 d: %s salón',
+  v := format('mix 90 d %s · mix 365 d %s · mix 400 d %s · Mi Rendimiento 90 d %s ms antes, %s ahora (salonero %s) · filas 365 d: %s salón',
     pg_temp.ms(pg_temp.k('OW'), $q$public.pos_ventas_mix('santa-teresa', '2026-09-02', '2026-11-30')$q$),
     pg_temp.ms(pg_temp.k('OW'), $q$public.pos_ventas_mix('santa-teresa', '2025-12-01', '2026-11-30')$q$),
-    pg_temp.ms(pg_temp.k('OW'), $q$public.pos_ventas_mix('santa-teresa', '2024-12-01', '2026-11-30')$q$),
+    pg_temp.ms(pg_temp.k('OW'), $q$public.pos_ventas_mix('santa-teresa', '2025-10-27', '2026-11-30')$q$),
     pg_temp.t('p2mre0'),
     pg_temp.ms(pg_temp.k('OW'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2026-09-02', '2026-11-30')$q$),
     pg_temp.ms(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2026-09-02', '2026-11-30')$q$),

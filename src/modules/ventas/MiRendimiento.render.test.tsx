@@ -246,6 +246,24 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
       expect((await findAllByText(/no está disponible ahora/)).length).toBeGreaterThan(0)
       expect(queryAllByText(/vs general/)).toHaveLength(0)
     })
+
+    // A-001 M3-bis: «Mis tapas» no se queda en «Cargando…» cuando la lectura termina sin `tapas`.
+    it('«Mis tapas»: si la lectura falla, aviso de error (no «Cargando…» para siempre)', async () => {
+      H.equipo = null
+      const { container, findByText } = renderHub()
+      fireEvent.click(tabsOf(container)[TAB.resumen])
+      expect(await findByText(/No se pudieron leer las tapas/)).toBeTruthy()
+      expect(container.querySelector('[data-bloque="mis-tapas"] [role="status"]')).toBeNull()
+    })
+
+    it('«Mis tapas»: respuesta «sin_ventas» → estado vacío, sin error', async () => {
+      H.equipo = { ...EQUIPO_CHICO, motivo: 'sin_ventas', general: null }
+      const { container, findByText } = renderHub()
+      fireEvent.click(tabsOf(container)[TAB.resumen])
+      expect(await findByText('En este período no tenés ventas registradas.')).toBeTruthy()
+      expect(container.querySelector('[data-bloque="mis-tapas"] [role="alert"]')).toBeNull()
+      expect(container.querySelector('[data-bloque="mis-tapas"] [role="status"]')).toBeNull()
+    })
   })
 
   describe('MiRendimiento · gerencia (manager) ve las comparaciones con el equipo', () => {

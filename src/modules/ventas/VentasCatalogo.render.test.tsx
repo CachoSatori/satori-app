@@ -48,6 +48,7 @@ const base = (): CatalogoProductosRpc => ({
   familias,
   categoriasEditables: ['comida', 'bebida', 'menu_especial', 'extras', 'merch', 'otros'],
   categoriasFijas: ['giftcard', 'pax', 'duenos', 'cortesia', 'personal', 'ingredientes'],
+  clasesMix: [],
 })
 let catalogo: Record<string, CatalogoProductosRpc>
 
@@ -284,5 +285,48 @@ describe('390 px', () => {
       const px = Number(m[1]) * (m[2] === 'rem' ? 16 : 1)
       expect(px).toBeLessThanOrEqual(390)
     }
+  })
+})
+
+describe('clase del mix (A-001, mig 255)', () => {
+  const CLASES = ['tapa', 'roll', 'nigiri_sashimi', 'combo', 'plato', 'mediodia', 'sin_clase']
+  const conClases = (): CatalogoProductosRpc => {
+    const b = base()
+    return {
+      ...b, clasesMix: CLASES,
+      familias: b.familias.map(f => ({ ...f, claseMix: f.familia === 3 ? 'roll' : null })),
+      productos: b.productos.map(p => ({ ...p, claseMix: p.familia === 3 ? 'roll' : 'sin_clase', claseMixPropia: null })),
+    }
+  }
+  it('sin la 255 en la base no aparece el selector (la pantalla vieja sigue igual)', async () => {
+    await abrir()
+    expect(screen.queryByLabelText('Clase del mix · ROLLO FICTICIO')).toBeNull()
+  })
+  it('elegir la clase guarda los TRES valores (5 argumentos); «De su familia» manda null', async () => {
+    catalogo = { 'santa-teresa': conClases() }
+    await abrir()
+    const sel = screen.getByLabelText('Clase del mix · ROLLO FICTICIO') as HTMLSelectElement
+    expect(sel.options[0].textContent).toBe('De su familia (Rolls)')
+    fireEvent.change(sel, { target: { value: 'nigiri_sashimi' } })
+    await waitFor(() => expect(H.guardar).toHaveBeenCalledWith('santa-teresa', '10', 1, null, 'nigiri_sashimi'))
+  })
+  it('cambiar el «rinde» reenvía la clase propia que ya tenía (no la borra)', async () => {
+    const c = conClases()
+    c.productos = c.productos.map(p => (p.codigo === '20' ? { ...p, claseMixPropia: 'sin_clase' } : p))
+    catalogo = { 'santa-teresa': c }
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Categoría · CERVEZA FICTICIA'), { target: { value: 'otros' } })
+    await waitFor(() => expect(H.guardar).toHaveBeenCalledWith('santa-teresa', '20', 4, 'otros', 'sin_clase'))
+  })
+  it('lo que no es venta (regalías) no lleva clase: se muestra fija', async () => {
+    catalogo = { 'santa-teresa': conClases() }
+    await abrir()
+    expect(screen.getByLabelText('Clase del mix · REGALO FICTICIO').tagName).toBe('SPAN')
+  })
+  it('el contador ve la clase pero no la cambia', async () => {
+    role = 'contador'
+    catalogo = { 'santa-teresa': conClases() }
+    await abrir()
+    expect(screen.getByLabelText('Clase del mix · ROLLO FICTICIO').tagName).toBe('SPAN')
   })
 })

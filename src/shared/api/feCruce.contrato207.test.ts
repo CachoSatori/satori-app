@@ -52,7 +52,14 @@ describe('mig 207 — forma de fe_conciliacion (la app la lee por nombre de camp
   it('cada campo de la recepción que lee la app sale de la base', () => {
     const campos = leidos('d')
     expect(campos.length).toBeGreaterThan(14)
-    for (const k of campos) expect(cuerpoConciliacion + cuerpo211 + cuerpo212 + cuerpo216, `falta '${k}'`).toContain(`'${k}', `)
+    // `cedula_foto` lo suma la 260 (#537). Mientras la 260 no esté en el repo, la app lo lee como opcional (`'cedula_foto' in d`)
+    const m260 = path.join(raiz, 'supabase/migrations/260_fe_cruce_cedula_del_pago.sql')
+    const cuerpo260 = fs.existsSync(m260) ? fs.readFileSync(m260, 'utf8').replace(/--.*$/gm, '') : ''
+    expect(parser).toContain("'cedula_foto' in d")
+    for (const k of campos) {
+      if (k === 'cedula_foto' && !cuerpo260) continue
+      expect(cuerpoConciliacion + cuerpo211 + cuerpo212 + cuerpo216 + cuerpo260, `falta '${k}'`).toContain(`'${k}', `)
+    }
   })
   it('raíz: hoy, rol, avisos_locales, comprobantes, recepciones', () => {
     for (const k of ['hoy', 'rol', 'avisos_locales', 'comprobantes', 'recepciones']) expect(cuerpoConciliacion).toContain(`'${k}', `)

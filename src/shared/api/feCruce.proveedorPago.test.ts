@@ -57,3 +57,17 @@ describe('getConciliacion · el proveedor del pago manda', () => {
     expect(H.ids).toEqual([])
   })
 })
+
+describe('getConciliacion · base con la 260 (#537: cedula_foto aparte)', () => {
+  it('marca la cédula leída distinta con cedula_foto, con o sin la lista de proveedores', async () => {
+    H.rpc = { data: { ...base, recepciones: [{ document_id: 'd1', indice: 0, supplier_id: 'sup-1', proveedor: 'Proveedor de prueva 1',
+      cedula: '3101000901', cedula_foto: '3101000907', estado: 'falta_fe' }] }, error: null }
+    let r = await getConciliacion(null, 120)
+    if (!r.ok) throw new Error(r.error)
+    expect(r.data.recepciones[0]).toMatchObject({ proveedor: 'Proveedor de prueba 1', cedula: '3101000901', cedula_leida_distinta: true })
+    H.sups = { data: null, error: { code: '42501', message: 'x' } }
+    r = await getConciliacion(null, 120)
+    if (!r.ok) throw new Error(r.error)
+    expect(r.data.recepciones[0]).toMatchObject({ proveedor: 'Proveedor de prueva 1', cedula: '3101000901', cedula_leida_distinta: true })
+  })
+})

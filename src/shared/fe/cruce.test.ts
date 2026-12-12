@@ -312,3 +312,33 @@ describe('proveedorDelPagoManda (nombre y cédula del proveedor del pago)', () =
     expect(recepcionCompatible({ moneda: 'CRC', emisor_cedula: '3101000907' }, r)).toBe(true)
   })
 })
+
+// ── Mig 260 (#537): la base manda la cédula del proveedor en `cedula` y la leída aparte en `cedula_foto` ──────────────
+describe('proveedorDelPagoManda con y sin la 260', () => {
+  const sups = [{ id: 'sup-1', name: 'Proveedor de prueba 1', cedula: '3101000901' }]
+  const raw = (o: Record<string, unknown>) => ({ document_id: 'd1', supplier_id: 'sup-1', proveedor: 'Proveedor de prueva 1', ...o })
+  it('con la 260: la marca sale de cedula_foto ≠ cedula, aunque la lista de proveedores no se pueda leer', () => {
+    const c = parsearConciliacion({ recepciones: [raw({ cedula: '3101000901', cedula_foto: '3101000907' })] })
+    expect(c.recepciones[0]).toMatchObject({ cedula: '3101000901', cedula_foto: '3101000907', cedula_leida_distinta: true })
+    expect(proveedorDelPagoManda(c, []).recepciones[0].cedula_leida_distinta).toBe(true)
+    expect(proveedorDelPagoManda(c, sups).recepciones[0]).toMatchObject({ cedula: '3101000901', cedula_leida_distinta: true })
+  })
+  it('con la 260: leída igual o sin leer (null), o foto sin proveedor → sin marca', () => {
+    const c = parsearConciliacion({ recepciones: [raw({ cedula: '3101000901', cedula_foto: '3-101-000901' }), raw({ document_id: 'd2', cedula: '3101000901', cedula_foto: null }),
+                                                  raw({ document_id: 'd3', supplier_id: null, cedula: '3101000907', cedula_foto: '3101000907' })] })
+    expect(c.recepciones.map(r => [r.cedula_foto, r.cedula_leida_distinta])).toEqual([['3-101-000901', false], [null, false], ['3101000907', false]])
+    expect(proveedorDelPagoManda(c, sups).recepciones.map(r => r.cedula_leida_distinta)).toEqual([false, false, false])
+  })
+  it('sin la 260 (como prod hoy): no hay cedula_foto y la marca sale de la cédula que mandó la base', () => {
+    const c = parsearConciliacion({ recepciones: [raw({ cedula: '3101000907' })] })
+    expect('cedula_foto' in c.recepciones[0]).toBe(false)
+    expect(c.recepciones[0].cedula_leida_distinta).toBe(false)
+    expect(proveedorDelPagoManda(c, sups).recepciones[0]).toMatchObject({ cedula: '3101000901', cedula_leida_distinta: true })
+  })
+  it('I10 sigue a la base en los dos estados: con la 260 se ofrece la recepción a la FE del proveedor; sin la 260, no', () => {
+    const con = proveedorDelPagoManda(parsearConciliacion({ recepciones: [raw({ cedula: '3101000901', cedula_foto: '3101000907' })] }), sups).recepciones[0]
+    const sin = proveedorDelPagoManda(parsearConciliacion({ recepciones: [raw({ cedula: '3101000907' })] }), sups).recepciones[0]
+    expect(recepcionCompatible({ moneda: 'CRC', emisor_cedula: '3101000901' }, con)).toBe(true)
+    expect(recepcionCompatible({ moneda: 'CRC', emisor_cedula: '3101000901' }, sin)).toBe(false)
+  })
+})

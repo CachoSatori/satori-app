@@ -52,6 +52,25 @@ describe('«Mis tapas» · personal', () => {
     const caja = (await screen.findByText('Tapas cada 10 productos')).closest('[data-tapa="n5"]')!
     expect(caja.querySelector('[data-ref]')!.textContent).toBe('Promedio del equipo: 3,4')
   })
+  it('mientras Mi Rendimiento lee: «Cargando…»', () => {
+    render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2026-11-01" hasta="2026-11-10" delServidor cargando />)
+    expect(screen.getByRole('status').textContent).toBe('Cargando…')
+  })
+  it('si la lectura falló (terminó sin datos): aviso de error, no «Cargando…» para siempre (M3-bis)', () => {
+    render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2026-11-01" hasta="2026-11-10" delServidor cargando={false} tapasPeriodo={null} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toMatch(/No se pudieron leer las tapas/)
+  })
+  it('respuesta «sin_ventas»: estado vacío, ni error ni «Cargando…» (M3-bis)', () => {
+    render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2026-11-01" hasta="2026-11-10" delServidor sinVentas />)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(document.querySelector('[data-aviso="vacio"]')!.textContent).toBe('En este período no tenés ventas registradas.')
+  })
+  it('período de más de 401 días: lo dice (M3)', () => {
+    render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2025-01-01" hasta="2026-02-06" delServidor cargando={false} />)
+    expect(document.querySelector('[data-aviso="rango"]')!.textContent).toMatch(/pasa de 401 días/)
+  })
   it('sin mesas en el período lo dice, sin números inventados', async () => {
     render(<MisTapas nombre="Ana Ficticia" local="santa-teresa" desde="2026-11-01" hasta="2026-11-10" delServidor tapasPeriodo={tapas({ yo: null })} />)
     expect(await screen.findByText(/no tenés mesas de salón/)).toBeTruthy()
@@ -79,6 +98,27 @@ describe('«Mis tapas» · gerencia y «Ver como»', () => {
     expect(await screen.findByText(/no tiene local asignado/)).toBeTruthy()
     expect(H.mix).not.toHaveBeenCalled()
     expect(H.nombres).not.toHaveBeenCalled()
+  })
+  it('si la lectura falla: aviso de error, la tarjeta no desaparece (M3)', async () => {
+    H.nombres.mockResolvedValue({})
+    H.mix.mockRejectedValue(new Error('falla de red'))
+    render(<MisTapas nombre="Ana Ficticia" local="nosara" desde="2026-11-01" hasta="2026-11-10" delServidor={false} />)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/No se pudieron leer las tapas/)
+    expect(document.querySelector('[data-bloque="mis-tapas"]')).not.toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+  it('período de más de 401 días: lo dice y no lee (M3)', () => {
+    render(<MisTapas nombre="Ana Ficticia" local="nosara" desde="2025-01-01" hasta="2026-02-06" delServidor={false} />)
+    expect(document.querySelector('[data-aviso="rango"]')!.textContent).toBe('El período pasa de 401 días: elegí uno más corto para ver las tapas.')
+    expect(H.mix).not.toHaveBeenCalled()
+    expect(H.nombres).not.toHaveBeenCalled()
+  })
+  it('401 días justos todavía se leen', async () => {
+    H.nombres.mockResolvedValue({})
+    H.mix.mockResolvedValue({ grupos: [], cuadre: {}, saloneros: [], turnos: [] })
+    render(<MisTapas nombre="Ana Ficticia" local="nosara" desde="2025-01-01" hasta="2026-02-05" delServidor={false} />)
+    expect(await screen.findByText(/no tenés mesas de salón/)).toBeTruthy()
+    expect(H.mix).toHaveBeenCalledTimes(1)
   })
   it('con 200 días o más: una sola lectura del mix (sin «antes»)', async () => {
     H.nombres.mockResolvedValue({})

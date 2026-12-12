@@ -9,7 +9,7 @@
 //   · `saloneros`— por login del PoS y día CR de la factura: mesas, mesas con tapa, unidades de tapa y de comida y la
 //                  neta de tapas y de comida en céntimos. La pantalla resuelve el login a nombre como «Equipo».
 //   · `cuadre`   — unidades de salón (base de `pos_ventas_productos`) por clase + incluidas: tiene que dar sus unidades.
-// Owner, contador y el manager de sus locales; el resto 42501. Rango ≤ 731 días.
+// Owner, contador y el manager de sus locales; el resto 42501. Rango ≤ 401 días (DIAS_MAX_MIX; la base corta con 22023).
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'

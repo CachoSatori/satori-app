@@ -391,7 +391,8 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
                         refGeneral={refGeneral} aviso={avisoPeriodo} />
             {/* A-001 (mig 255): mis tapas (N5–N7) y su evolución; el equipo solo con 4 o más personas. */}
             <MisTapas nombre={activeName} local={employee?.location_id ?? null} desde={desdeP} hasta={hastaP} delServidor={delServidor}
-                      tapasPeriodo={equipoPeriodo.datos?.tapas} />
+                      tapasPeriodo={equipoPeriodo.datos?.tapas} cargando={equipoPeriodo.cargando}
+                      sinVentas={equipoPeriodo.datos?.motivo === 'sin_ventas'} />
           </>
         )}
 

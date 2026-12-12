@@ -8,9 +8,11 @@
 //   · Gerencia y «Ver como»: de `pos_ventas_mix` (255) del local de la persona elegida (`local`). Sin local, no lee:
 //     nada usa un local por defecto (multi-local).
 //   · «Antes» solo con períodos de menos de DIAS_MAX_ANTES días (igual que la base; P2).
-import { useEffect, useMemo, useState } from 'react'
+//   · Nunca desaparece ni se queda cargando: período de más de DIAS_MAX_MIX días → lo dice y no lee; lectura que
+//     falla → aviso de error; personal sin ventas en el período (`sin_ventas`) → estado vacío.
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getSaloneroNombres } from '../../shared/api/posNdf'
-import { getVentasMix, type VentasMixRpc } from '../../shared/api/ventasMix'
+import { getVentasMix, rangoMixValido, DIAS_MAX_MIX, type VentasMixRpc } from '../../shared/api/ventasMix'
 import type { IndicadoresTapas, TapasEquipo } from '../../shared/api/rendimientoEquipo'
 import { diasEntre, periodoAnterior, promedioEquipo, tapasDelLocal, tapasPorSalonero, DIAS_MAX_ANTES, MESAS_MUESTRA_CHICA } from './mixPorPersona'
 
@@ -46,7 +48,15 @@ function vistaDeMix(nombre: string, act: VentasMixRpc, ant: VentasMixRpc | null,
   }
 }
 
-export default function MisTapas({ nombre, local, desde, hasta, delServidor, tapasPeriodo }: {
+const AVISO_TAPAS_ERROR = 'No se pudieron leer las tapas de este período. Probá de nuevo en un rato.'
+const AVISO_TAPAS_RANGO = `El período pasa de ${DIAS_MAX_MIX} días: elegí uno más corto para ver las tapas.`
+const AVISO_TAPAS_SIN_VENTAS = 'En este período no tenés ventas registradas.'
+
+function Tarjeta({ children }: { children: ReactNode }) {
+  return <div className="mr-card" data-bloque="mis-tapas"><div className="mr-card-title">Mis tapas</div>{children}</div>
+}
+
+export default function MisTapas({ nombre, local, desde, hasta, delServidor, tapasPeriodo, cargando = false, sinVentas = false }: {
   nombre: string
   /** Gerencia / «Ver como»: el local de la persona elegida. `null` = no se sabe → no se lee (nunca un local fijo). */
   local: string | null
@@ -56,14 +66,19 @@ export default function MisTapas({ nombre, local, desde, hasta, delServidor, tap
   delServidor: boolean
   /** Personal: el `tapas` del período que Mi Rendimiento ya leyó (trae `antes`; no se pide nada más). */
   tapasPeriodo?: TapasEquipo | null
+  /** Personal: Mi Rendimiento todavía está leyendo (`useEquipoAgregado`). Al terminar sin `tapas` → error o vacío. */
+  cargando?: boolean
+  /** Personal: la lectura respondió `sin_ventas` (sin `tapas`). */
+  sinVentas?: boolean
 }) {
+  const rangoOk = rangoMixValido(desde, hasta)
   const ant = useMemo(
     () => (desde && hasta && diasEntre(desde, hasta) + 1 < DIAS_MAX_ANTES ? periodoAnterior(desde, hasta) : null),
     [desde, hasta],
   )
 
   // Gerencia / «Ver como»: la 255 del período (y del anterior si es corto) y los nombres del PoS, del local elegido.
-  const clave = !delServidor && local && desde && hasta ? `${local}|${desde}|${hasta}` : ''
+  const clave = !delServidor && local && rangoOk ? `${local}|${desde}|${hasta}` : ''
   const [mix, setMix] = useState<{ clave: string; act: VentasMixRpc; ant: VentasMixRpc | null; nombres: Record<string, string> } | null>(null)
   const [fallo, setFallo] = useState<string | null>(null)
   useEffect(() => {
@@ -83,12 +98,17 @@ export default function MisTapas({ nombre, local, desde, hasta, delServidor, tap
     : mix && mix.clave === clave ? vistaDeMix(nombre, mix.act, mix.ant, mix.nombres) : null
 
   if (!desde || !hasta) return null
+  if (!rangoOk) return <Tarjeta><p className="vt2-nota" data-aviso="rango">{AVISO_TAPAS_RANGO}</p></Tarjeta>
   if (!delServidor && !local) {
-    return <div className="mr-card" data-bloque="mis-tapas"><div className="mr-card-title">Mis tapas</div>
-      <p className="vt2-nota" data-sin-local>Esta persona no tiene local asignado: no se pueden leer sus tapas.</p></div>
+    return <Tarjeta><p className="vt2-nota" data-sin-local>Esta persona no tiene local asignado: no se pueden leer sus tapas.</p></Tarjeta>
   }
-  if (!delServidor && fallo === clave) return null
-  if (!vista) return <div className="mr-card" data-bloque="mis-tapas"><div className="mr-card-title">Mis tapas</div><div className="vt2-cargando" role="status">Cargando…</div></div>
+  const cargandoYa = delServidor ? cargando : fallo !== clave
+  if (!vista && cargandoYa) return <Tarjeta><div className="vt2-cargando" role="status">Cargando…</div></Tarjeta>
+  if (!vista) {
+    return delServidor && sinVentas
+      ? <Tarjeta><p className="vt2-nota" data-aviso="vacio">{AVISO_TAPAS_SIN_VENTAS}</p></Tarjeta>
+      : <Tarjeta><p className="vt2-nota" role="alert" data-aviso="error">{AVISO_TAPAS_ERROR}</p></Tarjeta>
+  }
 
   const chica = !vista.yo || vista.yo.mesas < MESAS_MUESTRA_CHICA
   const filas: { id: 'n5' | 'n6' | 'n7'; label: string; fmt: (x: number | null | undefined) => string; ayuda: string }[] = [

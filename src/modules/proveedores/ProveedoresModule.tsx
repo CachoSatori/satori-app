@@ -421,7 +421,8 @@ function FacturasYCruce({ s, local, permisos }: { s: Supplier; local: string; pe
   const esDe = (supplierId: string | null, cedula: string | null) => supplierId === s.id || (!!s.cedula && cedula === s.cedula)
   const fes = (c?.comprobantes ?? []).filter(x => esDe(x.supplier_id, x.emisor_cedula))
     .sort((a, b) => (b.fecha_emision ?? '').localeCompare(a.fecha_emision ?? ''))
-  const recs = (c?.recepciones ?? []).filter(x => esDe(x.supplier_id, x.cedula))
+  // Una recepción con proveedor del pago es de ESE proveedor (dueño 12-dic): la cédula leída en la foto no la cambia de dueño
+  const recs = (c?.recepciones ?? []).filter(x => (x.supplier_id ? x.supplier_id === s.id : esDe(null, x.cedula)))
     .sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? ''))
   const cargando = !c && !error && <p style={{ ...GRIS, opacity: 0.7 }}>Cargando…</p>
   const err = error && <div className="tips-error" role="alert"><span>{error}</span></div>

@@ -406,7 +406,9 @@ function RecepcionesSinFe({ recepciones }: { recepciones: RecepcionCruce[] }) {
         <thead><tr><th>Recibida</th><th>Proveedor</th><th className="r">Total</th><th>Estado</th></tr></thead>
         <tbody>{sin.map(r => (
           <tr key={`${r.document_id}|${r.indice}`}>
-            <td>{r.fecha ?? '—'}</td><td style={ENVUELVE}>{r.proveedor ?? '—'}</td><td className="r">{monto(r.total, r.moneda)}</td>
+            <td>{r.fecha ?? '—'}</td><td style={ENVUELVE}>{r.proveedor ?? '—'}
+              {r.cedula_leida_distinta && <div data-cedula-leida-distinta style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>La foto leyó otra cédula: revisar</div>}</td>
+            <td className="r">{monto(r.total, r.moneda)}</td>
             <td><Estado e={r.estado} />{(r.estado === 'falta_fe' || r.estado === 'falta_fe_vencida') && r.dias !== null ? ` (día ${r.dias} de ${r.dias_limite})` : ''}
               {r.estado === 'fe_historica' && (r.historica
                 ? <div data-bloque="fe-historica" style={{ fontSize: '0.75rem', color: 'var(--c-gris)', ...ENVUELVE }}>

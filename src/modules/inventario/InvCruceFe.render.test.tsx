@@ -66,7 +66,7 @@ const fe = (o: Partial<ComprobanteCruce> & { id: string }): ComprobanteCruce => 
 const rec = (o: Partial<RecepcionCruce> & { document_id: string }): RecepcionCruce => ({
   indice: 0, movimiento: null, location_id: 'local-a', supplier_id: 'sup-1', proveedor: 'Proveedor de prueba 1', cedula: null,
   numero: null, clave_fin: null, fecha: '2026-11-20', total: 1300, moneda: 'CRC', pago_estado: null, comprobante_id: null,
-  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, exacta_de: null, ...o,
+  estado: 'falta_fe_vencida', dias: 20, dias_limite: 15, historicas_posibles: 0, historica: null, clave_ignorada: false, clave_parecida: null, exacta_de: null, proveedor_leido: null, cedula_base: o.cedula ?? null, cedula_leida_distinta: false, ...o,
 })
 const conc = (o: Partial<Conciliacion> = {}): Conciliacion => ({
   hoy: '2026-11-28', rol: 'owner', avisos_locales: ['*'], cruce_exacta_auto: false,
@@ -90,6 +90,15 @@ beforeEach(() => { H.gemelas = []; H.metodo = 'manual'; H.saldos = []; H.conc = 
 afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
+  it('recepción sin FE: muestra el nombre que trae (el del proveedor del pago) y marca, sin ruido, la cédula leída distinta', async () => {
+    H.conc = conc({ recepciones: [rec({ document_id: 'dx', estado: 'falta_fe', dias: 1, proveedor: 'Proveedor de prueba 1', cedula_leida_distinta: true }),
+                                  rec({ document_id: 'dy', estado: 'falta_fe', dias: 2, proveedor: 'Proveedor de prueba 2' })] })
+    render(<InvCruceFe rol="owner" />)
+    await screen.findByText('Recepciones de la Bandeja sin factura electrónica')
+    const marcas = document.querySelectorAll('[data-cedula-leida-distinta]')
+    expect(marcas).toHaveLength(1)
+    expect(marcas[0].closest('td')?.textContent).toMatch(/^Proveedor de prueba 1La foto leyó otra cédula: revisar$/)
+  })
   it('owner: números, avisos, «Para decidir» con las recepciones posibles; elegir llama a la base con esa recepción', async () => {
     render(<InvCruceFe rol="owner" />)
     await screen.findAllByText(/Proveedor de prueba 4 · fact 8/)

@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   deshacerLote: vi.fn(),
   LOTE_NO_DISPONIBLE: 'inv_lote_aceptar no está en esta base',
   sincronizarCompras: vi.fn(async () => ({ ok: true, data: { resultado: 'ok' } })),
+  aplicarReglasFoto: vi.fn(async () => ({ ok: true, data: { lineas: 0 } })),   // 262
   getCola: vi.fn(async () => ({ ok: true, data: H.cola })),
   getCostos: vi.fn(async () => ({ ok: true, data: { hoy: '2026-11-30', productos: H.costos } })),
   getAvisosPrecio: vi.fn(async () => ({ ok: true, data: H.avisos })),

@@ -154,6 +154,31 @@ export function confirmarFoto(f: FotoAConfirmar, destino: 'producto' | 'cuenta',
     p_cantidad: cantidad, p_costo: costo, p_cuenta: cuenta, p_tipo_cambio: tipoCambio,
   }, 'No se pudo confirmar la línea de la foto.', resultadoDe)
 }
+// ── Mig 262: regla por proveedor para las fotos («Todo lo de este proveedor va a…») ──────────────────────────────
+/** destino: el id de una cuenta de gasto, o 'no_compra' (planilla). Resuelve YA las líneas pendientes del proveedor. */
+export function crearReglaFoto(local: string, proveedor: string, destino: string, nota: string | null = null) {
+  const noCompra = destino === 'no_compra'
+  return rpc('inv_foto_regla_crear', {
+    p_local: local, p_proveedor: proveedor, p_destino: noCompra ? 'no_compra' : 'cuenta', p_cuenta: noCompra ? null : destino, p_nota: nota,
+  }, 'No se pudo guardar la regla del proveedor.', resultadoDe)
+}
+/** Deshace la regla: sus líneas vuelven a la cola. */
+export const quitarReglaFoto = (id: string, nota: string | null = null) =>
+  rpc('inv_foto_regla_quitar', { p_id: id, p_nota: nota }, 'No se pudo deshacer la regla.', resultadoDe)
+/** Aplica las reglas a las fotos que llegaron después (idempotente). Base sin la 262: no hace nada (ok, 0 líneas). */
+export async function aplicarReglasFoto(local: string | null = null): Promise<Resultado<Record<string, unknown>>> {
+  try {
+    const { data, error } = await sb.rpc('inv_foto_reglas_aplicar', { p_local: local })
+    if (error) {
+      if (error.code === 'PGRST202' || error.code === '42883') return { ok: true, data: { lineas: 0 } }
+      return { ok: false, error: textoError(error, 'No se pudieron aplicar las reglas de proveedor a las fotos nuevas.') }
+    }
+    return { ok: true, data: resultadoDe(data) }
+  } catch {
+    return { ok: false, error: 'No se pudieron aplicar las reglas de proveedor a las fotos nuevas.' }
+  }
+}
+
 /**
  * Contenido por unidad, pieza 2 (D10): «Asociar igual» deja una fila en la bitácora de la migración que la crea (222;
  * la spec la llamaba 219) con `inv_asociar_igual_registrar`. Mientras no esté aplicada la función no existe: se detecta

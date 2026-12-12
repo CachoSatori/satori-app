@@ -171,7 +171,24 @@ export interface FotoCola {
   cantidad: number | null
   precio_unitario: number | null
   total: number | null
+  /** 262: el proveedor del pago (el que queda, si se unió) y su nombre en la ficha. Base vieja: null */
+  supplier_id?: string | null
+  proveedor_ficha?: string | null
 }
+/** 262: regla vigente «todo lo de este proveedor va a…» (cuenta de gasto o «no es compra»), por local. */
+export interface ReglaFoto {
+  id: string
+  location_id: string
+  supplier_id: string
+  proveedor: string | null
+  destino: 'cuenta' | 'no_compra'
+  cuenta: string | null
+  en: string | null
+  rol: string | null
+  lineas: number
+}
+/** 262: regla que se dio de baja al unir proveedores porque el que queda tenía otra (aviso 30 días). */
+export interface AvisoReglaFoto { id: string; location_id: string; supplier_id: string; proveedor: string | null; nota_baja: string | null; baja_en: string | null }
 export interface AConfirmar {
   id: string
   /** a_confirmar: la guarda del factor (3×) · sin_documento: la foto se borró en Caja (deciden owner o contador) */
@@ -236,6 +253,9 @@ export interface Cola {
   /** 214 (D6): líneas sin asociar ANTERIORES al corte (facturas, tiquetes y facturas de compra); solo para ver */
   historico: GrupoCola[]
   fotos: FotoCola[]
+  /** 262: reglas por proveedor de las fotos y avisos de la unión de proveedores. Base vieja: [] */
+  reglas_foto?: ReglaFoto[]
+  reglas_foto_avisos?: AvisoReglaFoto[]
   a_confirmar: AConfirmar[]
   sin_cantidad: SinCantidad[]
   /** 211 (M2): líneas con regla de una FE sin fecha legible */
@@ -283,8 +303,23 @@ export function parsearCola(d: unknown): Cola {
         estado: txt(f.estado) ?? '', proveedor: txt(f.proveedor), fecha: txt(f.fecha), moneda: txt(f.moneda) ?? 'CRC',
         descripcion: txt(f.descripcion), codigo: txt(f.codigo), unidad: txt(f.unidad), cantidad: num(f.cantidad),
         precio_unitario: num(f.precio_unitario), total: num(f.total),
+        supplier_id: txt(f.supplier_id), proveedor_ficha: txt(f.proveedor_ficha),   // 262
       }
     }),
+    // 262: base vieja (sin las listas) → []
+    reglas_foto: arr(r.reglas_foto).map(x => {
+      const g = obj(x)
+      return {
+        id: txt(g.id) ?? '', location_id: txt(g.location_id) ?? '', supplier_id: txt(g.supplier_id) ?? '', proveedor: txt(g.proveedor),
+        destino: g.destino === 'no_compra' ? 'no_compra' as const : 'cuenta' as const, cuenta: txt(g.cuenta), en: txt(g.en), rol: txt(g.rol),
+        lineas: num(g.lineas) ?? 0,
+      }
+    }).filter(x => x.id && x.supplier_id),
+    reglas_foto_avisos: arr(r.reglas_foto_avisos).map(x => {
+      const g = obj(x)
+      return { id: txt(g.id) ?? '', location_id: txt(g.location_id) ?? '', supplier_id: txt(g.supplier_id) ?? '', proveedor: txt(g.proveedor),
+               nota_baja: txt(g.nota_baja), baja_en: txt(g.baja_en) }
+    }).filter(x => x.id),
     a_confirmar: arr(r.a_confirmar).map(x => {
       const m = obj(x)
       return {

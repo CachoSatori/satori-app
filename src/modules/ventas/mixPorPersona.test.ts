@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parsearVentasMix, type VentasMixRpc } from '../../shared/api/ventasMix'
-import { cambioPorPersona, mixPorPersona, promedioEquipo, tapasDelLocal, tapasPorSalonero } from './mixPorPersona'
+import { cambioPorPersona, mixPorPersona, promedioEquipo, tapasDelLocal, tapasPorSalonero, K_EQUIPO } from './mixPorPersona'
 
 // La forma de la 255, con datos ficticios (los de la batería 255_pruebas.sql, caso del 14-ene-2030).
 const CRUDO = {
@@ -122,5 +122,16 @@ describe('N5–N7', () => {
     const r = promedioEquipo(cinco)!
     expect(r.de).toBe(5)
     expect(r.promedio.n5).toBe(2)
+  })
+  it('el corte es 4, no 3 (cambiar el 4 por otro número hace caer esta prueba)', () => {
+    const base = tapasPorSalonero(rpc, {}).get('971 · sin asignar')!
+    const de = (n: number) => new Map<string, typeof base>([...Array(n)].map((_, i) => [`P${i}`, { ...base, n5: i }]))
+    expect(K_EQUIPO).toBe(4)
+    expect(promedioEquipo(de(3))).toBeNull()
+    expect(promedioEquipo(de(4))?.de).toBe(4)
+    // una persona sin mesas no cuenta para llegar a 4
+    const tres = de(3)
+    tres.set('Sin mesas', { ...base, mesas: 0 })
+    expect(promedioEquipo(tres)).toBeNull()
   })
 })

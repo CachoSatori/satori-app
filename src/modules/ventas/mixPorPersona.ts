@@ -201,7 +201,10 @@ export function promedioEquipo(porNombre: Map<string, Tapas>): ResumenEquipoTapa
   return { de: filas.length, promedio: { n5: prom('n5'), n6: prom('n6'), n7: prom('n7') } }
 }
 
-const diasEntre = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000)
+/** «Antes» solo con períodos de menos de estos días: la 255 hace lo mismo en la base (P2, una sola lectura). */
+export const DIAS_MAX_ANTES = 200
+
+export const diasEntre = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000)
 
 /** El período anterior del mismo largo, pegado antes del elegido. */
 export function periodoAnterior(desde: string, hasta: string): { desde: string; hasta: string } {

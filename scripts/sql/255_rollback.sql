@@ -1,7 +1,8 @@
 -- 255_rollback · Vuelta atrás de la 255 (mix y tapas por persona). Deja las tres funciones reemplazadas como estaban
 -- (198 y 194, letra por letra: el md5 de prod del 11-dic) y saca lo nuevo. Se pierde la clase de mix cargada (es
--- configuración, no venta). Antes de correrlo en prod: firma del dueño y, en el mismo momento, el PR que saca
--- supabase/migrations/255_ventas_mix_tapas.sql de main (si queda, Branching la reaplica). No toca ventas ni caja.
+-- configuración, no venta). Antes de correrlo en prod: firma del dueño y, en el mismo momento, un revert del CÓDIGO de
+-- la app (pantallas que leen la 255). El .sql de la 255 se queda en main y su fila del ledger también: este script no
+-- toca el ledger y Branching no la vuelve a aplicar (regla 10, R14). No toca ventas ni caja.
 begin;
 
 do $guarda255r$

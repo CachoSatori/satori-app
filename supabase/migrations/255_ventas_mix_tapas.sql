@@ -28,7 +28,8 @@
 --      (cobertura, mesas con tapa, afuera), por turno × tamaño de mesa × con/sin principal (solo mesas con personas),
 --      por salonero-día (login del PoS: la app lo resuelve a nombre como el resto de «Equipo») y el cuadre contra
 --      `pos_ventas_productos` (día CR, salón). Mismos permisos que la 198: owner, contador y manager de su local.
---   6. `pos_mi_rendimiento_equipo` (194) reemplazada (guarda md5): suma `tapas` = mis N5–N7, los del local (siempre) y
+--   6. `pos_mi_rendimiento_equipo` (194) reemplazada (guarda md5): suma `tapas` = mis N5–N7 (y «antes», el período
+--      anterior del mismo largo, en la misma lectura, con períodos de menos de 200 días), los del local (siempre) y
 --      promedio y mediana del equipo SOLO con 4 o más personas (regla de la 194). Nunca filas, logins, nombres ni montos
 --      de otros. Lo demás, letra por letra la 194.
 --
@@ -492,24 +493,38 @@ comment on function public.pos_ventas_mix(text, date, date) is
 -- ── 6. Tapas de Mi Rendimiento (INTERNA): lo mío, el local y el equipo solo con K o más personas ──────────────
 create function public._pos_mix_tapas_equipo(p_local text, p_desde date, p_hasta date, p_yo text[], p_k integer)
 returns jsonb
-language sql
+-- plpgsql (no sql) a propósito: el SELECT estático se planifica con las fechas reales (planes a medida); como función
+-- sql se planificaba con parámetros genéricos (P2).
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-  with b as materialized (select * from public._pos_mix_facturas(p_local, p_desde, p_hasta) f where f.fuera is null),
+begin
+  return (
+  -- «Antes» (mi evolución) en la MISMA lectura: el período anterior del mismo largo, pegado antes, solo para lo mío y
+  -- solo con períodos de menos de 200 días (P2: una lectura de hasta 400 días; Mi Rendimiento ya no pide dos veces).
+  with ba as materialized (
+    select f.*, f.jornada >= p_desde as actual
+    from public._pos_mix_facturas(p_local,
+           p_desde - (case when p_hasta - p_desde + 1 < 200 then p_hasta - p_desde + 1 else 0 end), p_hasta) f
+    where f.fuera is null),
+  b as (select * from ba where ba.actual),
   ld as (   -- por login y día: la clave de persona se busca una vez por grupo, no por factura (P2)
-    select b.salonero_login, b.dia_cr,
-           count(*) as mesas, count(*) filter (where b.u_tapa > 0) as con_tapa,
-           sum(b.u_tapa) as ut, sum(b.u_comida) as uc, sum(b.neta_tapa) as nt, sum(b.neta_comida) as nc
-    from b where b.es_mesero group by 1, 2
+    select ba.salonero_login, ba.dia_cr, ba.actual,
+           count(*) as mesas, count(*) filter (where ba.u_tapa > 0) as con_tapa,
+           sum(ba.u_tapa) as ut, sum(ba.u_comida) as uc, sum(ba.neta_tapa) as nt, sum(ba.neta_comida) as nc
+    from ba where ba.es_mesero group by 1, 2, 3
   ),
-  pc as (   -- una fila por PERSONA (252: principal y adicionales, por local): NUNCA sale de la función como fila
-    select public.pos_persona_clave(ld.salonero_login, ld.dia_cr, p_local) as clave,
+  pca as (   -- por PERSONA y tramo (252: principal y adicionales, por local): NUNCA sale de la función como fila
+    select public.pos_persona_clave(ld.salonero_login, ld.dia_cr, p_local) as clave, ld.actual,
            sum(ld.mesas) as mesas, sum(ld.con_tapa) as con_tapa,
            sum(ld.ut) as ut, sum(ld.uc) as uc, sum(ld.nt) as nt, sum(ld.nc) as nc
-    from ld group by 1
+    from ld group by 1, 2
   ),
+  pc as (select * from pca where pca.actual),
+  an as (select sum(mesas) as mesas, sum(con_tapa) as con_tapa, sum(ut) as ut, sum(uc) as uc, sum(nt) as nt, sum(nc) as nc
+         from pca where not pca.actual and pca.clave = any (coalesce(p_yo, array[]::text[]))),
   pp as (
     select pc.clave = any (coalesce(p_yo, array[]::text[])) as soy, pc.mesas,
            case when pc.uc > 0 then pc.ut / pc.uc * 10 end          as n5,
@@ -531,6 +546,12 @@ as $$
              'n5', case when yo.uc > 0 then round(yo.ut / yo.uc * 10, 2) end,
              'n6', case when yo.nc > 0 then round(yo.nt / yo.nc * 100, 1) end,
              'n7', round(yo.con_tapa::numeric / yo.mesas * 100, 1)) end from yo),
+    -- Lo mío en el período anterior del mismo largo (null si no tuve mesas o el período tiene 200 días o más).
+    'antes', (select case when an.mesas > 0 then jsonb_build_object(
+             'mesas', an.mesas,
+             'n5', case when an.uc > 0 then round(an.ut / an.uc * 10, 2) end,
+             'n6', case when an.nc > 0 then round(an.nt / an.nc * 100, 1) end,
+             'n7', round(an.con_tapa::numeric / an.mesas * 100, 1)) end from an),
     -- El local (todas las mesas de salón de la base): siempre, es una proporción del local.
     'local', (select case when lo.mesas > 0 then jsonb_build_object(
                'n5', case when lo.uc > 0 then round(lo.ut / lo.uc * 10, 2) end,
@@ -547,11 +568,13 @@ as $$
                      'n7', round((percentile_cont(0.5) within group (order by pp.n7))::numeric, 1)))
                  from pp) end from cu),
     'motivo', (select case when cu.n < p_k then 'grupo_chico' end from cu))
+  );
+end
 $$;
 revoke all on function public._pos_mix_tapas_equipo(text, date, date, text[], integer) from public, anon, authenticated;
 grant execute on function public._pos_mix_tapas_equipo(text, date, date, text[], integer) to service_role;
 comment on function public._pos_mix_tapas_equipo(text, date, date, text[], integer) is
-  'Mig 255. Tapas para Mi Rendimiento: mis N5–N7, los del local y promedio/mediana del equipo solo con K o más personas. Interna: la llama pos_mi_rendimiento_equipo.';
+  'Mig 255. Tapas para Mi Rendimiento: mis N5–N7 (y los del período anterior del mismo largo, con menos de 200 días), los del local y promedio/mediana del equipo solo con K o más personas. Interna: la llama pos_mi_rendimiento_equipo.';
 
 -- ── 7. Mi Rendimiento: las tres columnas de tapas (reemplazo de la 194; lo demás letra por letra) ────────────
 create or replace function public.pos_mi_rendimiento_equipo(p_local text, p_desde date, p_hasta date)

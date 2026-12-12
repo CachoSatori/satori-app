@@ -73,6 +73,8 @@ export interface IndicadoresTapas { n5: number | null; n6: number | null; n7: nu
 export interface TapasEquipo {
   k_min:  number
   yo:     (IndicadoresTapas & { mesas: number }) | null
+  /** Lo mío en el período anterior del mismo largo (misma lectura). null: sin mesas, o período de 200 días o más. */
+  antes?: (IndicadoresTapas & { mesas: number }) | null
   local:  IndicadoresTapas | null
   equipo: { de: number; promedio: IndicadoresTapas; mediana: IndicadoresTapas } | null
   motivo: 'grupo_chico' | null

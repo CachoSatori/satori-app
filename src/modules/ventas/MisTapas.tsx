@@ -3,15 +3,16 @@
 // N5 (tapas cada 10 productos de comida), N6 (tapas en mi venta de comida) y N7 (mesas con tapa), de MIS mesas, contra
 // el período anterior del mismo largo (mi evolución). Con 4 o más personas en el período, también el promedio del
 // equipo; con menos, solo el número del local (regla de la 194). Nunca nombres, filas ni montos de otras personas.
-//   · Personal: todo sale de `pos_mi_rendimiento_equipo` (194 + 255), ya agregado en la base.
-//   · Gerencia y «Ver como»: de `pos_ventas_mix` (255), con la persona elegida por el nombre de ventas.
+//   · Personal: todo sale de `pos_mi_rendimiento_equipo` (194 + 255), ya agregado en la base y en UNA lectura: la
+//     misma que Mi Rendimiento ya hizo (`tapas`, con `antes` adentro). Este bloque no pide nada.
+//   · Gerencia y «Ver como»: de `pos_ventas_mix` (255) del local de la persona elegida (`local`). Sin local, no lee:
+//     nada usa un local por defecto (multi-local).
+//   · «Antes» solo con períodos de menos de DIAS_MAX_ANTES días (igual que la base; P2).
 import { useEffect, useMemo, useState } from 'react'
 import { getSaloneroNombres } from '../../shared/api/posNdf'
 import { getVentasMix, type VentasMixRpc } from '../../shared/api/ventasMix'
 import type { IndicadoresTapas, TapasEquipo } from '../../shared/api/rendimientoEquipo'
-import { periodoAnterior, promedioEquipo, tapasDelLocal, tapasPorSalonero, MESAS_MUESTRA_CHICA } from './mixPorPersona'
-import { useEquipoAgregado } from './useEquipoAgregado'
-import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
+import { diasEntre, periodoAnterior, promedioEquipo, tapasDelLocal, tapasPorSalonero, DIAS_MAX_ANTES, MESAS_MUESTRA_CHICA } from './mixPorPersona'
 
 interface Vista {
   yo:     (IndicadoresTapas & { mesas: number }) | null
@@ -23,11 +24,11 @@ interface Vista {
 const n5 = (x: number | null | undefined) => (x === null || x === undefined ? '—' : x.toFixed(1).replace('.', ','))
 const pc = (x: number | null | undefined) => (x === null || x === undefined ? '—' : `${x.toFixed(1).replace('.', ',')} %`)
 
-function vistaDelServidor(act: TapasEquipo | null | undefined, ant: TapasEquipo | null | undefined): Vista | null {
+function vistaDelServidor(act: TapasEquipo | null | undefined): Vista | null {
   if (!act) return null
   return {
     yo: act.yo,
-    antes: ant?.yo ?? null,
+    antes: act.antes ?? null,
     ref: act.equipo ? { tipo: 'equipo', de: act.equipo.de, v: act.equipo.promedio } : act.local ? { tipo: 'local', v: act.local } : null,
   }
 }
@@ -45,39 +46,47 @@ function vistaDeMix(nombre: string, act: VentasMixRpc, ant: VentasMixRpc | null,
   }
 }
 
-export default function MisTapas({ nombre, desde, hasta, delServidor, tapasPeriodo }: {
+export default function MisTapas({ nombre, local, desde, hasta, delServidor, tapasPeriodo }: {
   nombre: string
+  /** Gerencia / «Ver como»: el local de la persona elegida. `null` = no se sabe → no se lee (nunca un local fijo). */
+  local: string | null
   desde: string
   hasta: string
   /** Personal (lee agregados de la 194/255). `false` = gerencia o «Ver como». */
   delServidor: boolean
-  /** Personal: el `tapas` del período que Mi Rendimiento ya leyó (sin pedirlo dos veces). */
+  /** Personal: el `tapas` del período que Mi Rendimiento ya leyó (trae `antes`; no se pide nada más). */
   tapasPeriodo?: TapasEquipo | null
 }) {
-  const ant = useMemo(() => (desde && hasta ? periodoAnterior(desde, hasta) : { desde: '', hasta: '' }), [desde, hasta])
-  const equipoAnt = useEquipoAgregado(delServidor, ant.desde, ant.hasta)
+  const ant = useMemo(
+    () => (desde && hasta && diasEntre(desde, hasta) + 1 < DIAS_MAX_ANTES ? periodoAnterior(desde, hasta) : null),
+    [desde, hasta],
+  )
 
-  // Gerencia / «Ver como»: la 255 del período y del anterior, y los nombres del PoS (los mismos de «Equipo»).
-  const clave = !delServidor && desde && hasta ? `${desde}|${hasta}` : ''
+  // Gerencia / «Ver como»: la 255 del período (y del anterior si es corto) y los nombres del PoS, del local elegido.
+  const clave = !delServidor && local && desde && hasta ? `${local}|${desde}|${hasta}` : ''
   const [mix, setMix] = useState<{ clave: string; act: VentasMixRpc; ant: VentasMixRpc | null; nombres: Record<string, string> } | null>(null)
   const [fallo, setFallo] = useState<string | null>(null)
   useEffect(() => {
-    if (!clave) return
+    if (!clave || !local) return
     let vivo = true
     Promise.all([
-      getVentasMix(LOCAL_POR_DEFECTO, desde, hasta),
-      getVentasMix(LOCAL_POR_DEFECTO, ant.desde, ant.hasta).catch(() => null),
-      getSaloneroNombres(LOCAL_POR_DEFECTO).catch(() => ({} as Record<string, string>)),
+      getVentasMix(local, desde, hasta),
+      ant ? getVentasMix(local, ant.desde, ant.hasta).catch(() => null) : Promise.resolve(null),
+      getSaloneroNombres(local).catch(() => ({} as Record<string, string>)),
     ]).then(([a, b, n]) => { if (vivo) setMix({ clave, act: a, ant: b, nombres: n }) },
       () => { if (vivo) setFallo(clave) })
     return () => { vivo = false }
-  }, [clave, desde, hasta, ant])
+  }, [clave, local, desde, hasta, ant])
 
   const vista: Vista | null = delServidor
-    ? vistaDelServidor(tapasPeriodo, equipoAnt.datos?.tapas)
+    ? vistaDelServidor(tapasPeriodo)
     : mix && mix.clave === clave ? vistaDeMix(nombre, mix.act, mix.ant, mix.nombres) : null
 
   if (!desde || !hasta) return null
+  if (!delServidor && !local) {
+    return <div className="mr-card" data-bloque="mis-tapas"><div className="mr-card-title">Mis tapas</div>
+      <p className="vt2-nota" data-sin-local>Esta persona no tiene local asignado: no se pueden leer sus tapas.</p></div>
+  }
   if (!delServidor && fallo === clave) return null
   if (!vista) return <div className="mr-card" data-bloque="mis-tapas"><div className="mr-card-title">Mis tapas</div><div className="vt2-cargando" role="status">Cargando…</div></div>
 
@@ -109,7 +118,7 @@ export default function MisTapas({ nombre, desde, hasta, delServidor, tapasPerio
         </div>
       )}
       <p className="vt2-nota">
-        «Antes» es el período anterior del mismo largo. {vista.ref?.tipo === 'equipo'
+        {ant ? '«Antes» es el período anterior del mismo largo. ' : `«Antes» solo con períodos de menos de ${DIAS_MAX_ANTES} días. `}{vista.ref?.tipo === 'equipo'
           ? `El promedio es el de las ${vista.ref.de} personas con mesas en el período.`
           : 'Con menos de 4 personas en el período no se muestra el equipo: va el número del local.'}
         {chica && vista.yo ? ` Con menos de ${MESAS_MUESTRA_CHICA} mesas el número se mueve mucho: va en gris.` : ''}

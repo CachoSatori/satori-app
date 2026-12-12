@@ -61,6 +61,13 @@ quedó aplicada en staging.
 2,7–3,3 s · 400 d 2,3–3,2 s (tope 401 días: dos años pasaban los 8 s) · `pos_mi_rendimiento_equipo` 90 d 0,6–1,2 s
 (antes 0,6–1,0 s); salonero 0,2 s.
 
+**Ronda 2 (11-dic, verificador):** «Mis tapas» ahora sale de **una** lectura: `tapas.antes` (mi período anterior del
+mismo largo) viene en la misma llamada a `pos_mi_rendimiento_equipo`, solo con períodos de menos de 200 días; la
+pantalla ya no pide el período anterior aparte. Medido en staging (transacción descartada, misma corrida, cifras
+ruidosas): 401 d, antes 2 lecturas 5,2 s + 4,0 s, ahora 1 lectura 5,4 s (otra corrida: 4,3 s + 1,2 s → 2,2 s);
+90 d, antes 0,6 s + 0,8 s, ahora 1,2 s. La lógica de N5–N7 no cambió (caso 09 de la batería con `antes`: pasa). La
+255 de staging (aplicada por el verificador) tiene la `_pos_mix_tapas_equipo` de la ronda 1: **reaplicar**.
+
 **Período para el criterio 2 (SQL independiente, lo escribe el verificador):** santa-teresa, **2026-11-01 a
 2026-11-30**, turno «Todo»: N1 por clase sobre las facturas de salón C con personas, sin dueños, regalías totales ni
 menú cerrado, día y turno de la caja.
@@ -75,8 +82,9 @@ antes.
 ## 6. Criterios de parada y vuelta atrás
 
 Si la guarda para (md5 distinto), si el humo no cuadra o si alguna cifra de «Resumen» cambia: se para y se avisa.
-Vuelta atrás: `scripts/sql/255_rollback.sql` (firma) y, en el mismo momento, el PR que saca
-`supabase/migrations/255_ventas_mix_tapas.sql` de `main`. Se pierde la clase cargada (configuración, no venta).
+Vuelta atrás: `scripts/sql/255_rollback.sql` (firma) **y**, en el mismo momento, un PR que revierte el **código** de la
+app (las pantallas que leen la 255). El `.sql` de la 255 **se queda** en `main` (regla 10 / R14): el rollback no toca el
+ledger, así que la fila 255 sigue y Branching no la reaplica. Se pierde la clase cargada (configuración, no venta).
 
 ## 7. Firma y bitácora
 

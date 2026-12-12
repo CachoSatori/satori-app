@@ -236,7 +236,11 @@ begin
     and (x->'tapas'->'equipo'->>'de')::int = 5 and x->'tapas'->'equipo'->'promedio'->>'n5' is not null
     and x->'tapas'->'equipo'->'mediana'->>'n7' is not null
     and (x->'tapas'->'yo'->>'mesas')::int = 2
-    and x::text !~ '"97[2-5]"' and x::text !~ 'Zzm255' and j2::text !~ '"97[2-5]"',
+    and x::text !~ '"97[2-5]"' and x::text !~ 'Zzm255' and j2::text !~ '"97[2-5]"'
+    -- «antes» en la misma lectura: el 21 trae lo mío del 20; con 200 días o más, no hay «antes» (P2)
+    and x->'tapas'->'antes' = j2->'tapas'->'yo'
+    and pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-01-21', '2030-08-08')$q$)->'tapas'->'antes' = 'null'::jsonb
+    and pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-01-21', '2030-08-07')$q$)->'tapas'->'antes' = j2->'tapas'->'yo',
     format('20 %s · 21 %s', j2->'tapas', x->'tapas'));
 
   -- 10 personal sin ventas en el período: no recibe tapas (respuesta «sin_ventas» de la 194, sin cambios)
@@ -315,13 +319,15 @@ end $f$;
 do $p2$
 declare v text;
 begin
-  v := format('mix 90 d %s · mix 365 d %s · mix 400 d %s · Mi Rendimiento 90 d %s ms antes, %s ahora (salonero %s) · filas 365 d: %s salón',
+  v := format('mix 90 d %s · mix 365 d %s · mix 400 d %s · Mi Rendimiento 90 d %s ms antes, %s ahora (salonero %s; 401 d %s; 199 d %s) · filas 365 d: %s salón',
     pg_temp.ms(pg_temp.k('OW'), $q$public.pos_ventas_mix('santa-teresa', '2026-09-02', '2026-11-30')$q$),
     pg_temp.ms(pg_temp.k('OW'), $q$public.pos_ventas_mix('santa-teresa', '2025-12-01', '2026-11-30')$q$),
     pg_temp.ms(pg_temp.k('OW'), $q$public.pos_ventas_mix('santa-teresa', '2025-10-27', '2026-11-30')$q$),
     pg_temp.t('p2mre0'),
     pg_temp.ms(pg_temp.k('OW'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2026-09-02', '2026-11-30')$q$),
     pg_temp.ms(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2026-09-02', '2026-11-30')$q$),
+    pg_temp.ms(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2025-10-26', '2026-11-30')$q$),
+    pg_temp.ms(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2026-05-16', '2026-11-30')$q$),
     (select count(*) from public.pos_ndf_tickets where local = 'santa-teresa' and estado = 'C' and canal = 'salon'
       and fecha_registra >= '2025-12-01' and fecha_registra < '2026-12-01'));
   perform pg_temp.r('14 P2 (medición)', v !~ 'ERROR', v);

@@ -1,7 +1,7 @@
 -- 263_pruebas · Clase «postre» en el mix y postres por salonero (sigue a la 255).
--- STAGING (ledger ≥ 255) en UNA transacción descartada: lee «antes» (paridad), aplica la 263, corre la batería, mide P2,
+-- STAGING (ledger ≥ 261) en UNA transacción descartada: lee «antes» (paridad), aplica la 263, corre la batería, mide P2,
 -- aplica el rollback y termina en ROLLBACK. Nunca prod.
--- Se arma con scripts/sql/263_pruebas.py (--armar imprime el SQL para el conector; --mutacion X rompe la 263 a propósito).
+-- Se arma con scripts/sql/263_pruebas.py --armar (imprime el SQL para el conector). Las mutaciones (R41) van adentro (§3 bis).
 --
 -- MARCADORES: «-- @@263@@» → cuerpo de la 263 sin begin/commit; «-- @@263R@@» → cuerpo del rollback sin begin/commit.
 --
@@ -55,7 +55,7 @@ insert into _k263 (k, txt) values
   ('md5s',  (select string_agg(pg_temp.md5f(x), ',' order by x) from unnest(array[
               'public.pos_producto_ajuste_guardar(text,text,integer,text,text)', 'public.pos_catalogo_productos(text)',
               'public._pos_mix_facturas(text,date,date)', 'public.pos_ventas_mix(text,date,date)',
-              'public._pos_mix_tapas_equipo(text,date,date,text[],integer)', 'public.pos_mi_rendimiento_equipo(text,date,date)',
+              'public._pos_mix_tapas_equipo(text,date,date,text[],integer)', 'public.pos_mi_rendimiento_equipo(text,date,date,uuid)',
               'public.pos_producto_ajuste_guardar(text,text,integer,text)']) x)),
   ('fam0',  (select string_agg(familia || ':' || coalesce(clase_mix, '-'), ',' order by familia) from public.pos_familias where local = 'santa-teresa')),
   ('aj0',   (select md5(string_agg(local || codigo || rinde_personas || coalesce(categoria, '-') || coalesce(clase_mix, '-'), ',' order by local, codigo)) from public.pos_producto_ajustes));
@@ -209,6 +209,10 @@ begin
     and (x->'equipo'->>'de')::int = 5 and (x->'equipo'->'promedio'->>'n8')::numeric = 4.69
     and (x->'equipo'->'mediana'->>'n8')::numeric = 5 and (x->'equipo'->'promedio'->>'n9')::numeric = 50
     and (x->'local'->>'n8') is not null and x->'yo' ? 'n5', x::text);
+  -- 07b «Ver como» (261): el owner mirando al salonero recibe EXACTAMENTE las mismas tapas y postres
+  b := pg_temp.como(pg_temp.k('OW'), format('public.pos_mi_rendimiento_equipo(%L, %L, %L, %L::uuid)', 'santa-teresa', '2030-01-21', '2030-01-21',
+         '00000000-0000-4000-8263-000000000001'));
+  perform pg_temp.r('07b «Ver como» del owner = lo que recibe el salonero (tapas y postres)', b->'tapas' = a->'tapas', coalesce((b->'tapas')::text, b::text));
   -- 08 regla de 4: el 20 venden 3 → sin equipo (ni cuántas son), con lo mío y el local
   b := pg_temp.como(pg_temp.k('SA'), $q$public.pos_mi_rendimiento_equipo('santa-teresa', '2030-01-20', '2030-01-20')$q$);
   perform pg_temp.r('08 con 3 personas: sin promedio del equipo, motivo grupo_chico; lo mío N8 5',
@@ -307,7 +311,7 @@ do $rb$ begin
     (select string_agg(pg_temp.md5f(x), ',' order by x) from unnest(array[
               'public.pos_producto_ajuste_guardar(text,text,integer,text,text)', 'public.pos_catalogo_productos(text)',
               'public._pos_mix_facturas(text,date,date)', 'public.pos_ventas_mix(text,date,date)',
-              'public._pos_mix_tapas_equipo(text,date,date,text[],integer)', 'public.pos_mi_rendimiento_equipo(text,date,date)',
+              'public._pos_mix_tapas_equipo(text,date,date,text[],integer)', 'public.pos_mi_rendimiento_equipo(text,date,date,uuid)',
               'public.pos_producto_ajuste_guardar(text,text,integer,text)']) x) = pg_temp.t('md5s')
     and (select string_agg(familia || ':' || coalesce(clase_mix, '-'), ',' order by familia) from public.pos_familias
           where local = 'santa-teresa') = pg_temp.t('fam0')
@@ -321,7 +325,7 @@ select coalesce(string_agg(case when ok then 'OK   ' else 'FALLA' end || ' ' || 
        || E'\nP2 Mi Rendimiento 90 días: ' || pg_temp.t('p2mre0') || ' ms → ' || pg_temp.t('p2mre1') || ' ms'
        || E'\nMutaciones:\n' || (select string_agg(case when (select bool_and(e = any (string_to_array(cayeron, ','))) from unnest(string_to_array(esperan, ',')) e)
                                               then 'muerde ' else 'NO MUERDE ' end || nombre || ' (esperan ' || esperan || '; cayeron ' || cayeron || ')', E'\n') from _m263)
-       || E'\n' || case when bool_and(ok) and count(*) = 14
+       || E'\n' || case when bool_and(ok) and count(*) = 15
                           and (select bool_and((select bool_and(e = any (string_to_array(cayeron, ','))) from unnest(string_to_array(esperan, ',')) e)) from _m263)
                      then '263-OK' else '263-FALLAN' end as resultado
   from _r263;

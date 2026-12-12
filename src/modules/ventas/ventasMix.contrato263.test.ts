@@ -2,7 +2,7 @@
 //   · la lista de clases es UNA sola: la de la app (CLASES_MIX + sin_clase) = checks = puerta = catálogo = pos_ventas_mix;
 //   · el arreglo de saloneros crece solo por el final y la app lo lee en ese orden;
 //   · la vuelta atrás restaura EXACTAMENTE lo que la guarda espera (md5 de los cuerpos = los de la guarda: prod 12-dic);
-//   · la 263 no toca pos_mi_rendimiento_equipo (la cambia la 258, PR #536) ni plata, y no lleva nombres ni códigos.
+//   · la 263 no toca pos_mi_rendimiento_equipo (la cambió la 261, PR #536) ni plata, y no lleva nombres ni códigos.
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -60,9 +60,11 @@ describe('263 · forma de la respuesta', () => {
 })
 
 describe('263 · alcance', () => {
-  it('no reemplaza pos_mi_rendimiento_equipo (la cambia la 258): solo exige que siga llamando a la interna', () => {
+  it('no reemplaza pos_mi_rendimiento_equipo (la cambió la 261): solo exige que todas sus versiones sigan llamando a la interna', () => {
     expect(CODIGO).not.toMatch(/function public\.pos_mi_rendimiento_equipo/)
-    expect(CODIGO).toContain("'%public._pos_mix_tapas_equipo(p_local, p_desde, p_hasta, v_yo, k_min)%'")
+    expect(CODIGO).toContain("p.proname = 'pos_mi_rendimiento_equipo'")
+    expect(CODIGO).toContain("p.prosrc not like '%public._pos_mix_tapas_equipo(p_local, p_desde, p_hasta, v_yo, k_min)%'")
+    expect(CODIGO).not.toContain("to_regprocedure('public.pos_mi_rendimiento_equipo(text,date,date)')")
     expect(CODIGO).toContain('create or replace function public._pos_mix_tapas_equipo(p_local text, p_desde date, p_hasta date, p_yo text[], p_k integer)')
   })
   it('la carga es por local y número de familia, solo si no tenía clase; sin códigos ni nombres de productos', () => {

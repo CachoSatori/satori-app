@@ -18,10 +18,10 @@
 --   6. `pos_ventas_mix` (255): 'postre' en `clases`; por turno `mesas_con_postre` y `u_postre`; por grupo `postre` e
 --      `i_postre`; por salonero-día dos valores más AL FINAL del arreglo (mesas con postre, unidades de postre). El cuadre
 --      ya agrupaba por clase: suma el balde 'postre' (lo que antes caía en 'sin_clase').
---   7. `_pos_mix_tapas_equipo` (255, interna; la llama `pos_mi_rendimiento_equipo` de la 255 o de la 258 con la MISMA
+--   7. `_pos_mix_tapas_equipo` (255, interna; la llama `pos_mi_rendimiento_equipo` de la 261 —4 argumentos— con la MISMA
 --      firma): suma N8 = postres cada 10 productos de comida y N9 = % de mesas con postre, en lo mío, «antes», el local y
 --      promedio/mediana del equipo, con la MISMA regla de 4 o más personas. `pos_mi_rendimiento_equipo` NO se toca (la
---      cambia la 258, PR #536): las dos migraciones se pueden aplicar en cualquier orden.
+--      cambió la 261, PR #536, ya en prod).
 --
 -- Postres son categoría «comida» (familia 4): siguen sumando en `u_comida`, igual que las tapas. «Principal» (plato,
 -- mediodía o combo) no cambia.
@@ -30,7 +30,7 @@
 
 begin;
 
--- ── 0. Guarda (R13): md5 del cuerpo (prosrc) en prod = staging = repo el 12-dic (ledger prod 260) ────────────────
+-- ── 0. Guarda (R13): md5 del cuerpo (prosrc) en prod = staging = repo el 12-dic (ledger prod 261; la 261 no las tocó) ────────────────
 do $guarda263$
 declare
   r record;
@@ -50,10 +50,12 @@ begin
         r.fn, (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure(r.fn)), r.esperado;
     end if;
   end loop;
-  -- Mi Rendimiento (255 o 258) tiene que seguir llamando a la interna con la misma firma.
-  if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.pos_mi_rendimiento_equipo(text,date,date)'))
-       not like '%public._pos_mix_tapas_equipo(p_local, p_desde, p_hasta, v_yo, k_min)%' then
-    raise exception '263: pos_mi_rendimiento_equipo ya no llama a _pos_mix_tapas_equipo como en la 255: se para sin tocar nada';
+  -- Mi Rendimiento (la 261 la dejó con 4 argumentos: p_empleado para «Ver como») tiene que existir y seguir llamando a
+  -- la interna con la misma firma, en TODAS sus versiones.
+  if not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'pos_mi_rendimiento_equipo')
+     or exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'pos_mi_rendimiento_equipo'
+                  and p.prosrc not like '%public._pos_mix_tapas_equipo(p_local, p_desde, p_hasta, v_yo, k_min)%') then
+    raise exception '263: pos_mi_rendimiento_equipo falta o ya no llama a _pos_mix_tapas_equipo como en la 255/261: se para sin tocar nada';
   end if;
   if (select pg_get_constraintdef(c.oid) from pg_constraint c
        where c.conrelid = 'public.pos_familias'::regclass and c.conname = 'pos_familias_clase_mix_chk')

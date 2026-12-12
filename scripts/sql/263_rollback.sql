@@ -3,7 +3,7 @@
 -- configuración, no venta: las filas de ajustes que existían SOLO por esa clase se borran; las demás quedan con la clase
 -- de su familia). Antes de correrlo en prod: firma del dueño y, en el mismo momento, un revert del CÓDIGO de la app. El
 -- .sql de la 263 se queda en main y su fila del ledger también (regla 10, R14). No toca ventas, caja ni
--- `pos_mi_rendimiento_equipo` (la 255 o la 258 siguen llamando a la interna con la misma firma).
+-- `pos_mi_rendimiento_equipo` (la de la 261 sigue llamando a la interna con la misma firma).
 begin;
 
 do $guarda263r$

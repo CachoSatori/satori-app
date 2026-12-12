@@ -6,7 +6,8 @@
 // equipo; con menos, solo el número del local (regla de la 194). Nunca nombres, filas ni montos de otras personas.
 //   · Personal: todo sale de `pos_mi_rendimiento_equipo` (194 + 255; N8/N9 desde la 263), ya agregado en la base y en UNA lectura: la
 //     misma que Mi Rendimiento ya hizo (`tapas`, con `antes` adentro). Este bloque no pide nada.
-//   · Gerencia y «Ver como»: de `pos_ventas_mix` (255) del local de la persona elegida (`local`). Sin local, no lee:
+//   · «Ver como» a alguien del personal (261): lo mismo que el personal, de la base con `p_empleado` (vista idéntica).
+//   · Gerencia y «Ver como» a gerencia: de `pos_ventas_mix` (255) del local de la persona elegida (`local`). Sin local, no lee:
 //     nada usa un local por defecto (multi-local).
 //   · «Antes» solo con períodos de menos de DIAS_MAX_ANTES días (igual que la base; P2).
 //   · Nunca desaparece ni se queda cargando: período de más de DIAS_MAX_MIX días → lo dice y no lee; lectura que

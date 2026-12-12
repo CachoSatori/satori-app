@@ -5,8 +5,8 @@
 lectura: no se mergea ni se aplica sin su firma por chat sobre el SHA de cabeza del PR. Sin dinero: la clase solo
 agrupa unidades; no toca venta neta, caja, propinas ni sagrados.
 
-Vía: **merge → Branching** (regla 1; sin Edge, sin secretos, sin cron). Prod al 12-dic: ledger 260 (la 261 y la 262 son
-de otros agentes; la 263 entra después de ellas o sola, mientras sea mayor que la última aplicada). La guarda compara el
+Vía: **merge → Branching** (regla 1; sin Edge, sin secretos, sin cron). Prod al 12-dic: ledger 261 (la 261 es el #536; la 262 es
+de otro agente; la 263 entra mientras sea mayor que la última aplicada). La guarda compara el
 md5 vivo de las cinco funciones que reemplaza y los dos checks; si algo cambió, para sin tocar nada.
 Responsables: ejecución = sesión coordinadora del día · control = el dueño (firma sobre el SHA, Gate verde; verificador
 independiente de esquema y privacidad). Validación física: sí («Productos → Mix por persona», «Equipo de Ventas»,
@@ -30,12 +30,13 @@ independiente de esquema y privacidad). Validación física: sí («Productos �
 - `_pos_mix_tapas_equipo` (interna, misma firma): N8 = postres cada 10 productos de comida, N9 = % de mesas con postre;
   en lo mío, «antes», el local y promedio/mediana del equipo **solo con 4 o más personas** (la regla de la 194).
 
-**No pasa:** `pos_mi_rendimiento_equipo` **no se toca** (la cambia la 258, PR #536): la 263 solo exige que siga llamando
-a `_pos_mix_tapas_equipo(p_local, p_desde, p_hasta, v_yo, k_min)`, así que las dos se pueden aplicar en cualquier orden.
+**No pasa:** `pos_mi_rendimiento_equipo` **no se toca** (la 261, #536, la dejó con 4 argumentos para «Ver como»): la 263
+solo exige que exista y que todas sus versiones sigan llamando a `_pos_mix_tapas_equipo(p_local, p_desde, p_hasta, v_yo,
+k_min)`.
 Ninguna venta, cierre, propina ni sagrado cambia; no escribe `cash_movements`; `pos_ndf_*`, la 190, la 193 y
 `pos_ventas_productos` igual; `anon`: nada nuevo; sin `pg_net`. «Principal» (plato, mediodía o combo) no cambia.
 
-## 2. Lecturas previas en prod (solo lectura, 12-dic, ledger 260)
+## 2. Lecturas previas en prod (solo lectura, 12-dic, ledger 261; la 261 no cambió ninguna de las cinco)
 
 | Función | md5 de `prosrc` (= repo = staging) |
 |---|---|
@@ -46,12 +47,14 @@ Ninguna venta, cierre, propina ni sagrado cambia; no escribe `cash_movements`; `
 | `_pos_mix_tapas_equipo(text,date,date,text[],integer)` (255) | `01e021037505548935f5313098281016` |
 
 Checks de `clase_mix`: los de la 255 (sin `postre`). `_pos_mix_facturas` sin dependencias en `pg_depend`. Familia 4 de
-santa-teresa: categoría comida, sin clase. Antes de aplicar, repetir: `select max(version) …` (≥ 260) y los cinco md5.
+santa-teresa: categoría comida, sin clase. Antes de aplicar, repetir: `select max(version) …` (≥ 261) y los cinco md5.
 
-## 3. Prueba en staging (12-dic, `hwiatgicyyqyezqwldia`, ledger 257)
+## 3. Prueba en staging (12-dic, `hwiatgicyyqyezqwldia`)
 
-Staging está en 257 (le falta la 260, de otro tema, que no toca estas funciones; no se aplicó). Los cinco md5 de staging
-= prod. `scripts/sql/263_pruebas.sql` en UNA transacción descartada: **13/13 casos** de la batería y **6/6 mutaciones
+Primera corrida con staging en 257; **segunda con staging en 261** (con la 260 y la 261, como prod), resultado abajo.
+Los cinco md5 de staging = prod. **Segunda corrida (ledger 261):** 14/14 casos, con el nuevo **07b** («Ver como» del owner con `p_empleado` = exactamente las tapas y postres que recibe el salonero), mismas 6 mutaciones que muerden; P2 `pos_ventas_mix` 365 d 8,6 → 4,1 s, Mi Rendimiento 90 d 1,9 → 1,2 s. La guarda de Mi Rendimiento ahora mira todas sus versiones (la 261 la dejó con 4 argumentos). La vuelta atrás no se repitió: la 261 no cambió ninguna de las cinco funciones ni los checks.
+
+Primera corrida: `scripts/sql/263_pruebas.sql` en UNA transacción descartada: **13/13 casos** de la batería y **6/6 mutaciones
 muerden** (sin carga → caen 01–08; N8 con tapas → 07; postres incluidas como vendidas → 03–05; orden del arreglo de
 saloneros → 05; sin la regla de 4 → 08; catálogo sin postre → 02). Paridad con noviembre real de staging:
 `pos_ventas_resumen` y `pos_ventas_productos` igual md5; cuadre total igual y `sin_clase` de antes = `sin_clase` +

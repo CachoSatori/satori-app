@@ -35,7 +35,7 @@ import {
 } from './consulta.ts'
 import type { EstadoFactura } from '../src/shared/ndf/mapTicket'
 import { col, colOpt, q, type Esquema } from './esquema.ts'
-import { pegarTiempos, puedeLeerTiempos, sqlTiemposLineas, type FilaTiempo } from './tiempos.ts'
+import { pegarTiemposVivo, puedeLeerTiempos, sqlTiemposLineas, type FilaTiempo } from './tiempos.ts'
 import type { RangoLectura } from './ventana.ts'
 
 export interface ParametrosLectura extends RangoLectura {
@@ -203,10 +203,12 @@ async function leerFacturas(
   }
 
   // Hora por plato (mig 250): misma ventana, estados y corte. Sin las columnas, ni se consulta.
+  // Una hora nunca tira la factura ni el ciclo, y una hora fuera de rango no se guarda (`pegarTiemposVivo`).
   const listos = tickets.map((t) => aTicketIngest(t, extras.get(t.numero_factura) ?? {}))
   if (listos.length === 0 || !puedeLeerTiempos(esq)) return { tickets: listos, avisos }
-  const tiempos = await qy.query<FilaTiempo>(sqlTiemposLineas(esq, opciones.incremental, opciones.estados), params)
-  return { tickets: pegarTiempos(listos, tiempos.rows).tickets, avisos }
+  const h = await pegarTiemposVivo(listos, async () =>
+    (await qy.query<FilaTiempo>(sqlTiemposLineas(esq, opciones.incremental, opciones.estados), params)).rows)
+  return { tickets: h.tickets, avisos: [...avisos, ...h.avisos] }
 }
 
 /** Las facturas CERRADAS nuevas (`NumeroFactura > ultima`) de la ventana. Mueven el cursor. */

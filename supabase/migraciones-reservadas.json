@@ -991,6 +991,12 @@
       "bloque": "operacion3",
       "rama": "claude/inventario-menores-254",
       "destino": "Inventario: los tres menores del verificador del #527 (254), pedido del coordinador 12-dic, antes del primer conteo real de Barra (lunes 14-dic). (M3) _inv_conteo_guardar rechaza (P0001, con el motivo) un envío PARCIAL (o completo incompleto) que reemplazaría un conteo APROBADO con reconteo pedido: el aprobado sigue vigente y anclando hasta que llega el completo; un parcial sobre uno sin aprobar sigue reemplazándolo como en la 244/247. (M1) inv_conteo_mis_areas(local) nueva (authenticated; anon nada): las áreas que la sesión cuenta según _inv_puede_contar_area de la 254, para que la pantalla no muestre «Cocina» al barman. (M2) scripts/sql/254_rollback.sql gana guarda md5 antes (los 9 cuerpos de la 254; se para si la 256 está aplicada) y huella después (las 7 vuelven al md5 de la 244/247/249). Guarda md5 (R13) de _inv_conteo_guardar y _inv_puede_contar_area de la 254 (prod = staging el 12-dic, ledger 255). No toca esquema ni datos; no escribe cash_movements (I5); sin pg_net. Número asignado por el coordinador (12-dic; la 257 queda para otro agente). PR en borrador con firma."
+    },
+    "257": {
+      "nombre": "proveedor_via_prevista",
+      "bloque": "operacion3",
+      "rama": "claude/proveedores-pr4-permisos",
+      "destino": "Proveedores PR 4 (cola: «manager/cajero aún pueden crear proveedor directo en la base»; la 245 lo dejó para el PR 4; número asignado por el coordinador, 12-dic, la 256 es de otro agente). (1) La política suppliers_op_insert (215: owner, manager, cajero) pasa a suppliers_owner_insert (solo owner): el alta del personal y del contador va por proveedor_alta (245). (2) Trigger nuevo trg_suppliers_via_prevista BEFORE INSERT OR UPDATE con función SECURITY INVOKER _suppliers_via_prevista: solo mira lo escrito como authenticated/anon (las funciones SECURITY DEFINER, service_role y postgres pasan); INSERT solo owner (segunda llave); UPDATE owner y contador todo (D-3), manager y cajero SOLO name, category, contact, aliases (lista blanca = CAMPOS_PROVEEDOR_PERSONAL de la app). Guarda md5 (R13) de la política reemplazada (prod = staging el 12-dic). No toca datos ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

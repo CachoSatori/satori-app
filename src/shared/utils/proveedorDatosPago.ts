@@ -7,6 +7,11 @@ export const CAMPOS_PAGO_PROVEEDOR = [
   'cuenta_iban', 'metodo_pago', 'moneda', 'ciclo_pago', 'email', 'whatsapp', 'notificar_pago', 'is_active',
 ] as const
 
+/** Mig 257 (Proveedores PR 4): lo ÚNICO que manager y cajero cambian de un proveedor que ya existe, directo en la tabla
+ *  («✏ Editar» y los alias aprendidos). Es la lista blanca `v_libre` de `_suppliers_via_prevista` (sin `updated_at`, que lo
+ *  pone la base); suppliers.contrato257.test.ts frena si se separan. Todo lo demás va por las funciones de la base. */
+export const CAMPOS_PROVEEDOR_PERSONAL = ['name', 'category', 'contact', 'aliases'] as const
+
 /** En el ALTA, cajero y manager pueden elegir estas (el alta de Caja las manda); el resto de pago va vacío (D1 = B). */
 export const PAGO_LIBRE_EN_ALTA = ['metodo_pago', 'moneda', 'ciclo_pago'] as const
 

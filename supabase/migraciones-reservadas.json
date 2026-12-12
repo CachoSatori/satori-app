@@ -985,6 +985,12 @@
       "bloque": "operacion3",
       "rama": "claude/ventas-a001-mix",
       "destino": "Ventas v2, IDEA A-001 «tapas y mix por persona» (spec SPEC-A001-tapas-mix-2026-12-11, decisiones del dueño 11-dic A1–A5 en (a); número asignado por el coordinador). Columnas nuevas pos_familias.clase_mix y pos_producto_ajustes.clase_mix (tapa, roll, nigiri_sashimi, combo, plato, mediodia, sin_clase; null = la de la familia) con la carga inicial por familia y código (sin nombres); check «algo cargado» de los ajustes suma la clase. pos_producto_ajuste_guardar de 5 argumentos (nueva) y la de 4 pasa a conservar la clase; pos_catalogo_productos suma la clase al final de sus arreglos (guarda md5, R13). Interna _pos_mix_facturas (día y turno de la caja como ubicarFacturas; afuera dueños, regalía total y menú cerrado). pos_ventas_mix(local, desde, hasta) jsonb agregado (permisos de la 198). pos_mi_rendimiento_equipo (194) suma «tapas» (N5–N7 propios, del local y del equipo solo con 4 o más personas; guarda md5) vía _pos_mix_tapas_equipo interna. No toca venta neta, sagrados ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "256": {
+      "nombre": "inv_conteo_menores_254",
+      "bloque": "operacion3",
+      "rama": "claude/inventario-menores-254",
+      "destino": "Inventario: los tres menores del verificador del #527 (254), pedido del coordinador 12-dic, antes del primer conteo real de Barra (lunes 14-dic). (M3) _inv_conteo_guardar rechaza (P0001, con el motivo) un envío PARCIAL (o completo incompleto) que reemplazaría un conteo APROBADO con reconteo pedido: el aprobado sigue vigente y anclando hasta que llega el completo; un parcial sobre uno sin aprobar sigue reemplazándolo como en la 244/247. (M1) inv_conteo_mis_areas(local) nueva (authenticated; anon nada): las áreas que la sesión cuenta según _inv_puede_contar_area de la 254, para que la pantalla no muestre «Cocina» al barman. (M2) scripts/sql/254_rollback.sql gana guarda md5 antes (los 9 cuerpos de la 254; se para si la 256 está aplicada) y huella después (las 7 vuelven al md5 de la 244/247/249). Guarda md5 (R13) de _inv_conteo_guardar y _inv_puede_contar_area de la 254 (prod = staging el 12-dic, ledger 255). No toca esquema ni datos; no escribe cash_movements (I5); sin pg_net. Número asignado por el coordinador (12-dic; la 257 queda para otro agente). PR en borrador con firma."
     }
   },
   "omitidas": {

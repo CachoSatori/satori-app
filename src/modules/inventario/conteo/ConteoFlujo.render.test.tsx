@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
+import { ConteoFlujo, RECONTEO_A_MEDIAS, type FuenteConteo } from './ConteoFlujo'
 import { almacenMemoria, type ItemCola, type ResultadoEnvio } from './colaConteo'
 import { parsearCatalogo } from './conteoLogica'
 
@@ -199,6 +199,41 @@ describe('ConteoFlujo', () => {
       expect(screen.getByTestId('motivo-reconteo-L1').textContent).toMatch(/faltó la heladera de abajo/)
       await u.click(b)
       expect(await screen.findByRole('button', { name: 'Listo ›' })).toBeTruthy()
+    })
+  })
+
+  describe('256 · el reconteo de un lugar APROBADO entra solo completo (M3 del #527)', () => {
+    const con = (envio: unknown) => fuente({ catalogo: async () => ({ ok: true, data: parsearCatalogo({ ...CRUDO,
+      lugares: [{ ...CRUDO.lugares[0], envio }] })! }) })
+    it('«Seguir después» NO manda nada: lo tecleado queda en el aparato y dice que sigue valiendo el aprobado', async () => {
+      const u = userEvent.setup()
+      render(<ConteoFlujo fuente={con({ tipo: 'completo', aprobado: true, reconteo: true, reconteo_motivo: 'faltó la heladera' })} />)
+      await entrarAlLugar(u)
+      expect(screen.getByText('Reconteo: se manda completo.')).toBeTruthy()
+      await teclear(u, '5')
+      await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+      await u.click(screen.getByRole('button', { name: 'Seguir después' }))
+      expect(await screen.findByText(RECONTEO_A_MEDIAS)).toBeTruthy()
+      expect(enviados).toHaveLength(0)
+      // vuelve al lugar: lo tecleado sigue ahí (borrador) y «Enviar» completo sí sale
+      await u.click(screen.getByRole('button', { name: /Estante del fondo/ }))
+      expect(screen.getByTestId('valor-p1').textContent).toContain('5')
+      await u.click(screen.getByTestId('prod-p2'))
+      await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
+      await u.click(screen.getByRole('button', { name: 'Enviar' }))
+      await waitFor(() => expect(enviados).toHaveLength(1))
+      expect(enviados[0].envio.tipo).toBe('completo')
+    })
+    it('reconteo pedido SIN aprobar: «Seguir después» sigue mandando el parcial (nada que proteger)', async () => {
+      const u = userEvent.setup()
+      render(<ConteoFlujo fuente={con({ tipo: 'completo', aprobado: false, reconteo: true, reconteo_motivo: 'número raro' })} />)
+      await entrarAlLugar(u)
+      expect(screen.queryByText('Reconteo: se manda completo.')).toBeNull()
+      await teclear(u, '5')
+      await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+      await u.click(screen.getByRole('button', { name: 'Seguir después' }))
+      await waitFor(() => expect(enviados).toHaveLength(1))
+      expect(enviados[0].envio.tipo).toBe('parcial')
     })
   })
 

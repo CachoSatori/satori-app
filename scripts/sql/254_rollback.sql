@@ -7,6 +7,33 @@
 -- En el mismo momento va el PR que saca el .sql de main (si no, Branching la reaplica).
 begin;
 
+-- Guarda (M2 del verificador del #527, agregada el 12-dic con la 256): antes de pisar, cada función de la 254 tiene que
+-- tener el md5 (cuerpo vivo sin espacios) de la 254 aplicada (prod = staging, leído el 12-dic). Si alguna cambió (otra
+-- migración, p. ej. la 256: primero va SU vuelta atrás), se para sin tocar nada.
+do $guarda254rb$
+declare o text; h text;
+begin
+  if to_regprocedure('public.inv_conteo_mis_areas(text)') is not null then
+    raise exception '254_rollback: la 256 está aplicada: primero scripts/sql/256_rollback.sql; se para sin tocar nada';
+  end if;
+  for o, h in select x.f, x.h from (values
+      ('_inv_puede_contar',         '25eadafaba242c9de2aae3d655be6e23'),
+      ('inv_conteo_catalogo',       'e4dee4f8669fad4aa82d2f0b59db8050'),
+      ('inv_conteo_enviar',         '0a494711c97e5b1ef70721583e979a0c'),
+      ('_inv_conteo_guardar',       '2649a7feb4e68311d56d76d921cd2de6'),
+      ('_inv_conteo_catalogo',      '80c0e4ce152aa020e72f036498df91ee'),
+      ('inv_conteo_aprobar',        '48e06d55ec747def38341fa4f90e3ecf'),
+      ('inv_conteo_revision',       '0b650949308faec3c6d8a74ede16571a'),
+      ('_inv_puede_contar_area',    'b72b7a0ce2d5f89ffedd01454a777df3'),
+      ('inv_conteo_pedir_reconteo', 'b961d18e54aa738a02707a0a7c78364e')) x(f, h) loop
+    if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname = o) is distinct from h then
+      raise exception '254_rollback: public.% no es la de la 254 (md5 distinto): se para sin tocar nada', o;
+    end if;
+  end loop;
+end $guarda254rb$;
+
 create or replace function public._inv_puede_contar(p_local text)
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select (select public.get_my_role()) is not null and (select public.get_my_role())::text <> 'proveedor'
@@ -276,4 +303,24 @@ begin
       drop column if exists reconteo_motivo, drop column if exists reconteo_por, drop column if exists reconteo_en;
   end if;
 end $rb254$;
+
+-- Huella después: las siete vuelven con el md5 de la 244/247/249 (prod al 11-dic, antes de la 254); si no, se aborta.
+do $despues254rb$
+declare o text; h text;
+begin
+  for o, h in select x.f, x.h from (values
+      ('_inv_puede_contar',    'eaf34a360458762fcd2b8227231fa15a'),
+      ('inv_conteo_catalogo',  '0403a87b836bb7bb547c0ae69af05c7b'),
+      ('inv_conteo_enviar',    '7111e7a94bdad1f84b2b8d5e383b3712'),
+      ('_inv_conteo_guardar',  'ab6f49c86004211b3a7991a25c7ab039'),
+      ('_inv_conteo_catalogo', '97b73a2092acbbc2f7142eea1bec52b8'),
+      ('inv_conteo_aprobar',   '6bdffdd0786c8028a294454ea6aee6ee'),
+      ('inv_conteo_revision',  '0971c392e15275b0b666ac7567cf2a77')) x(f, h) loop
+    if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname = o) is distinct from h then
+      raise exception '254_rollback: public.% no quedó como la de la 244/247/249 (md5 distinto): se aborta', o;
+    end if;
+  end loop;
+end $despues254rb$;
 commit;

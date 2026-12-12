@@ -326,3 +326,33 @@ export function monthLabelLong(ym: string): string {
 
 /** Roles que leen las ventas del PoS de todo el equipo (mig 191). El resto ve solo lo suyo y el equipo agregado (192). */
 export const ROLES_CON_EQUIPO: readonly string[] = ['owner', 'manager', 'contador']
+
+/** Días de calendario de `desde` a `hasta` (YYYY-MM-DD), los dos incluidos. 1 si vienen al revés o vacíos. */
+export function diasEntre(desde: string, hasta: string): number {
+  const a = Date.parse(`${desde}T12:00:00Z`), b = Date.parse(`${hasta}T12:00:00Z`)
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return 1
+  return Math.round((b - a) / 86_400_000) + 1
+}
+
+/**
+ * El lugar en el ranking del período (mig 258). `pos`/`of` null = no llegó a la muestra mínima (`muestraMin` personas):
+ * la pantalla muestra el aviso en vez de la posición.
+ */
+export interface RankingPeriodo { pos: number | null; of: number | null; muestraMin: number }
+
+/**
+ * Ranking por VENTA POR PERSONA (decisión del dueño 12-dic; antes, por venta total), la misma regla que la 258 en la
+ * base: entran quienes tienen venta y llegan a `muestraMin` personas en el período; a igual venta por persona, el
+ * empate favorece (1 + cuántos tienen MÁS). `null` si la persona no vendió en el período.
+ */
+export function rankingVentaPorPersona(
+  nombre: string,
+  aggs: readonly { nombre: string; total: number; pax: number; promPax: number }[],
+  muestraMin: number,
+): RankingPeriodo | null {
+  const yo = aggs.find(a => a.nombre === nombre && a.total > 0)
+  if (!yo) return null
+  if (yo.pax < muestraMin || yo.pax <= 0) return { pos: null, of: null, muestraMin }
+  const elegibles = aggs.filter(a => a.total > 0 && a.pax >= muestraMin && a.pax > 0)
+  return { pos: 1 + elegibles.filter(a => a.nombre !== nombre && a.promPax > yo.promPax).length, of: elegibles.length, muestraMin }
+}

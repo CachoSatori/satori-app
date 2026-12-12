@@ -29,7 +29,8 @@ export interface PosicionesEquipo {
   comida_pax:  number | null
   prom_ticket: number | null
   pax_dia:     number | null
-  ventas:      number | null
+  /** Posición por venta total: SOLO gerencia (mig 258); al personal no le llega. */
+  ventas?:     number | null
 }
 
 export type MotivoEquipo = 'grupo_chico' | 'sin_ventas' | null
@@ -46,7 +47,12 @@ export interface EquipoAgregado {
   yo:       boolean
   personas: number | null
   motivo:   MotivoEquipo
-  ranking?: { posicion: number; de: number } | null
+  /** Mig 258: por VENTA POR PERSONA, entre quienes llegan a `muestra_min` personas (antes, por venta total). */
+  ranking?: { posicion: number; de: number; por?: 'venta_por_persona'; muestra_min?: number } | null
+  /** Mig 258: por qué no hay ranking siendo yo del equipo: no llego a la muestra mínima, o somos menos de 4. */
+  ranking_motivo?: 'muestra_chica' | 'grupo_chico' | null
+  /** Mig 258: personas mínimas del período para entrar al ranking (la de «Equipo»: 30, no más de 10 por día). */
+  muestra_min?: number
   /** Proporciones del local: siempre (sin plata total ni posición). */
   general?: ProporcionesLocal | null
   /** Las mismas proporciones en la ventana corrida 364 días. `general` null = sin datos del año pasado. */

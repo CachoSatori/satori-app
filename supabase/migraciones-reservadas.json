@@ -997,6 +997,12 @@
       "bloque": "operacion3",
       "rama": "claude/proveedores-pr4-permisos",
       "destino": "Proveedores PR 4 (cola: «manager/cajero aún pueden crear proveedor directo en la base»; la 245 lo dejó para el PR 4; número asignado por el coordinador, 12-dic, la 256 es de otro agente). (1) La política suppliers_op_insert (215: owner, manager, cajero) pasa a suppliers_owner_insert (solo owner): el alta del personal y del contador va por proveedor_alta (245). (2) Trigger nuevo trg_suppliers_via_prevista BEFORE INSERT OR UPDATE con función SECURITY INVOKER _suppliers_via_prevista: solo mira lo escrito como authenticated/anon (las funciones SECURITY DEFINER, service_role y postgres pasan); INSERT solo owner (segunda llave); UPDATE owner y contador todo (D-3), manager y cajero SOLO name, category, contact, aliases (lista blanca = CAMPOS_PROVEEDOR_PERSONAL de la app). Guarda md5 (R13) de la política reemplazada (prod = staging el 12-dic). No toca datos ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "258": {
+      "nombre": "mi_rendimiento_sin_total",
+      "bloque": "operacion3",
+      "rama": "claude/mi-rendimiento-sin-total",
+      "destino": "Mi Rendimiento sin la venta total del personal (decisión del dueño 12-dic, pop-up, alcance «pantalla + base»; número asignado por el coordinador). (1) pos_ventas_tickets_rango y pos_ventas_lineas (252) pierden la rama del personal de la 191: salonero, barman, barback, runner y cocina reciben 0 filas (cada factura traía su venta; sumadas, la venta total); owner, contador y manager igual. (2) pos_mi_dias(local, desde, hasta, empleado) nueva: mis días en PROMEDIOS redondeados a ₡100 (salón por persona; salón por ítem solo sin personas; ticket por ítem; prom/plato; prom/bebida), personas, unidades y productos en unidades; nunca un monto sin dividir; misma regla de neta que pos_rend_base; empleado = «Ver como», solo owner. (3) pos_mi_rendimiento_equipo (255): ranking por venta por persona entre quienes llegan a la muestra mínima de PAX de «Equipo» (30, no más de 10 por día); sin posición si no llego (ranking_motivo muestra_chica); mi_posicion.ventas solo gerencia. Guarda md5 (R13) de las tres reemplazadas (prod = staging = repo el 12-dic, ledger 257). No toca propinas, sagrados ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

@@ -15,7 +15,7 @@ import {
   type MisIndicadores,
 } from './evolucionPersonal'
 import { useEquipoAgregado, type EstadoEquipo } from './useEquipoAgregado'
-import { SIN_DATOS_ANIO_PASADO, textoMotivoEquipo } from './equipoTextos'
+import { SIN_DATOS_ANIO_PASADO, textoMotivoEquipo, textoMuestraChica } from './equipoTextos'
 import type { ProporcionesLocal } from '../../shared/api/rendimientoEquipo'
 
 type Fila = { session_date: string; tip_amount_crc?: number | null; tip_amount_usd?: number | null; exchange_rate?: number | null }
@@ -29,6 +29,11 @@ interface Props {
   propinas: Fila[]
   /** Consultar la 194 (proporciones del local y lugar en el equipo). `false` en «Ver como». */
   consultarEquipo: boolean
+  /**
+   * Mig 258 (decisión del dueño 12-dic): vista del personal, sin ningún monto total de venta (ni la fila «Ventas» ni la
+   * posición por ventas). Por defecto `true`: lo seguro es no mostrarla.
+   */
+  vistaPersonal?: boolean
 }
 
 const IND: { k: keyof MisIndicadores; label: string; fmt: (v: number) => string }[] = [
@@ -55,7 +60,8 @@ const val = (m: MisIndicadores | null, k: keyof MisIndicadores): number | null =
   return typeof v === 'number' ? v : null
 }
 
-export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, consultarEquipo }: Props) {
+export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, consultarEquipo, vistaPersonal = true }: Props) {
+  const indicadores = vistaPersonal ? IND.filter(i => i.k !== 'ventas') : IND
   const comps = useMemo(() => comparacionesPersonales(nombre, fechas, dias, pm, hoy, propinas), [nombre, fechas, dias, pm, hoy, propinas])
   // Las proporciones del local (y su año pasado) de los mismos dos períodos: semana y mes a la fecha.
   const eqSemana = useEquipoAgregado(consultarEquipo, comps[0].rango.desde, comps[0].rango.hasta)
@@ -91,7 +97,7 @@ export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, c
                 <tbody>
                   <tr><td>Días trabajados</td><td className="r">{c.ahora.dias}</td><td className="r muted">{c.antes?.dias ?? '—'}</td><td className="r" />
                       <td className="r muted">{c.anioPasado?.dias ?? '—'}</td><td className="r" /></tr>
-                  {IND.map(i => {
+                  {indicadores.map(i => {
                     const a = val(c.ahora, i.k), b = val(c.antes, i.k), y = val(c.anioPasado, i.k)
                     return (
                       <tr key={i.k}>
@@ -153,7 +159,7 @@ export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, c
         </div>
       )}
 
-      {consultarEquipo && <MiLugarEnElEquipo estado={eqMes} />}
+      {consultarEquipo && <MiLugarEnElEquipo estado={eqMes} vistaPersonal={vistaPersonal} />}
     </>
   )
 }
@@ -192,14 +198,17 @@ function ProporcionesDelLocal({ estado, titulo }: { estado: EstadoEquipo; titulo
 }
 
 /** Mi lugar en el equipo este mes a la fecha: posiciones y mediana, sin ventas de nadie. Solo con 4+ personas. */
-function MiLugarEnElEquipo({ estado }: { estado: EstadoEquipo }) {
+function MiLugarEnElEquipo({ estado, vistaPersonal }: { estado: EstadoEquipo; vistaPersonal: boolean }) {
   const d = estado.datos
   if (estado.cargando) return <div className="mr-icp-sub">Cargando la comparación con el equipo…</div>
   const aviso = textoMotivoEquipo(d)
   const eq = d?.equipo
-  const filas: { label: string; pos: number | null | undefined; med: string | null }[] = eq ? [
-    { label: 'Ventas',            pos: eq.mi_posicion?.ventas,      med: null },
-    { label: 'Venta por persona', pos: eq.mi_posicion?.prom_pax,    med: eq.mediana.prom_pax === null ? null : fi(eq.mediana.prom_pax) },
+  // Mig 258: «Venta por persona» lleva la posición del ranking (con la muestra mínima, «N.º de M»); la posición por
+  // ventas totales solo en la vista de gerencia (al personal la base ni la manda).
+  const rk = d?.ranking
+  const filas: { label: string; pos: number | null | undefined; de?: number; med: string | null }[] = eq ? [
+    ...(vistaPersonal ? [] : [{ label: 'Ventas', pos: eq.mi_posicion?.ventas, med: null }]),
+    { label: 'Venta por persona', pos: rk?.posicion ?? null, de: rk?.de, med: eq.mediana.prom_pax === null ? null : fi(eq.mediana.prom_pax) },
     { label: 'Ticket / ítem',     pos: eq.mi_posicion?.prom_ticket, med: eq.mediana.prom_ticket === null ? null : fi(eq.mediana.prom_ticket) },
     { label: 'Bebidas / PAX',     pos: eq.mi_posicion?.beb_pax,     med: eq.mediana.beb_pax === null ? null : eq.mediana.beb_pax.toFixed(2) },
     { label: 'PAX por día',       pos: eq.mi_posicion?.pax_dia,     med: eq.mediana.pax_dia === null ? null : eq.mediana.pax_dia.toFixed(1) },
@@ -210,7 +219,7 @@ function MiLugarEnElEquipo({ estado }: { estado: EstadoEquipo }) {
       {!d?.ranking && !eq && !aviso && <div className="mr-icp-sub">Sin datos del equipo para este mes.</div>}
       {d?.ranking && (
         <div className="mr-card accent" data-testid="evo-ranking">
-          <strong>{d.ranking.posicion}.º de {d.ranking.de}</strong> en ventas
+          <strong>{d.ranking.posicion}.º de {d.ranking.de}</strong> en venta por persona
         </div>
       )}
       {eq && (
@@ -221,7 +230,7 @@ function MiLugarEnElEquipo({ estado }: { estado: EstadoEquipo }) {
               {filas.map(f => (
                 <tr key={f.label}>
                   <td>{f.label}</td>
-                  <td className="r" style={{ fontWeight: 700 }}>{f.pos ? `${f.pos}.º de ${eq.de}` : '—'}</td>
+                  <td className="r" style={{ fontWeight: 700 }}>{f.pos ? `${f.pos}.º de ${f.de ?? eq.de}` : '—'}</td>
                   <td className="r muted">{f.med ?? '—'}</td>
                 </tr>
               ))}
@@ -230,6 +239,9 @@ function MiLugarEnElEquipo({ estado }: { estado: EstadoEquipo }) {
         </div>
       )}
       {aviso && <div className="mr-icp-sub" role="note">{aviso}</div>}
+      {!aviso && d?.ranking_motivo === 'muestra_chica' && (
+        <div className="mr-icp-sub" role="note" data-testid="evo-ranking-muestra">{textoMuestraChica(d.muestra_min ?? 30)}</div>
+      )}
       <div className="mr-icp-sub" style={{ marginTop: '0.25rem' }}>
         Solo posiciones y medianas del equipo, y solo con 4 o más personas: nadie ve las ventas de otra persona.
       </div>

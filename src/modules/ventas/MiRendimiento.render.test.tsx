@@ -25,13 +25,14 @@ import { _vaciarCacheEquipo } from './useEquipoAgregado'
 /** Lo que devuelve la 194 con 5 personas (ficticio). Solo agregados: ni nombres ni ventas de otros. */
 const EQUIPO_OK = {
   desde: '2026-01-01', hasta: '2026-01-31', k_min: 4, yo: true, personas: 5, motivo: null,
-  ranking: { posicion: 2, de: 5 },
+  ranking: { posicion: 2, de: 5, por: 'venta_por_persona', muestra_min: 30 }, ranking_motivo: null, muestra_min: 30,
   general: { prom_pax: 9000, comida_pax: 2.5, beb_pax: 0.9, prom_ticket: 3100 },
   anio_pasado: { desde: '2025-01-01', hasta: '2025-01-31', general: { prom_pax: 8000, comida_pax: 2.2, beb_pax: 0.7, prom_ticket: 2900 } },
   equipo: { de: 5,
     mediana:  { prom_pax: 9500, beb_pax: 0.8, comida_pax: 2.4, prom_ticket: 3000, pax_dia: 12.0 },
     promedio: { prom_pax: 9800, beb_pax: 0.85, comida_pax: 2.5, prom_ticket: 3050, pax_dia: 11.5 },
-    mi_posicion: { prom_pax: 1, beb_pax: 3, comida_pax: 2, prom_ticket: 4, pax_dia: 2, ventas: 2 } },
+    // Mig 258: al personal no le llega la posición por ventas.
+    mi_posicion: { prom_pax: 1, beb_pax: 3, comida_pax: 2, prom_ticket: 4, pax_dia: 2 } },
   por_dow: [0, 1, 2, 3, 4, 5, 6].map(dow => ({ dow, prom_pax: 8800 })),
   icp_equipo: 3.4,
 }
@@ -156,8 +157,10 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
 
     it('Mi evolución: «Tu lugar en el equipo» con posiciones y mediana, sin nombres de otros', async () => {
       const { findByTestId, getByTestId, queryByText } = renderHub()
-      expect((await findByTestId('evo-ranking')).textContent).toContain('2.º de 5')
-      expect(getByTestId('evo-equipo').textContent).toContain('1.º de 5')   // venta por persona
+      expect((await findByTestId('evo-ranking')).textContent).toContain('2.º de 5 en venta por persona')
+      // Mig 258: «Venta por persona» = la posición del ranking (con muestra mínima); sin fila «Ventas» para el personal.
+      expect(getByTestId('evo-equipo').textContent).toContain('Venta por persona2.º de 5')
+      expect(getByTestId('evo-equipo').textContent).not.toContain('Ventas')
       expect(getByTestId('evo-equipo').textContent).toContain('₡9.500')     // mediana
       expect(queryByText('BETO')).toBeNull()
     })
@@ -180,7 +183,7 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
     it('Resumen: ranking y «vs general» salen de la 194', async () => {
       const { container, findByText, findAllByText } = renderHub()
       fireEvent.click(tabsOf(container)[TAB.resumen])
-      expect(await findByText(/de 5 en ventas ·/)).toBeTruthy()
+      expect(await findByText(/de 5 en venta por persona ·/)).toBeTruthy()
       expect((await findAllByText(/vs general/)).length).toBeGreaterThan(0)
     })
 
@@ -202,10 +205,12 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
     })
 
     it('Propinas: ICP electrónico propio + benchmark del equipo de la 194', async () => {
-      const { container, getByText, getAllByText, findByText } = renderHub()
+      const { container, getByText, getAllByText, findByText, getByTestId } = renderHub()
       fireEvent.click(tabsOf(container)[TAB.propinas])
       expect(getAllByText(/ICP electrónico/).length).toBeGreaterThan(0)  // no "propinas cobradas"
-      expect(getByText(/generado/)).toBeTruthy()                          // numerador = generado
+      // numerador = generado; mig 258: sin «₡… ventas» al lado (solo su propina generada)
+      expect(getByTestId('mr-icp-sub').textContent).toMatch(/de propina electrónica generada$/)
+      expect(getByTestId('mr-icp-sub').textContent).not.toMatch(/ventas/)
       expect(getByText(/Total cobrado/)).toBeTruthy()                     // take-home (payout) intacto
       expect(await findByText(/Equipo \(benchmark\)/)).toBeTruthy()
       expect(getByText('3.4%')).toBeTruthy()
@@ -230,7 +235,7 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
       expect(queryByTestId('evo-equipo')).toBeNull()
       fireEvent.click(tabsOf(container)[TAB.resumen])
       expect((await findAllByText(/vs general/)).length).toBeGreaterThan(0)
-      expect(queryByText(/en ventas ·/)).toBeNull()
+      expect(queryByText(/en venta por persona ·/)).toBeNull()
       expect((await findAllByText(/al menos 4 personas/)).length).toBeGreaterThan(0)
       fireEvent.click(tabsOf(container)[TAB.dia])
       expect(await findByText(/Yo vs restaurante/)).toBeTruthy()
@@ -266,13 +271,70 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
     })
   })
 
+  // Mig 258 (decisión del dueño 12-dic): el personal no ve su venta total en ningún lado; gerencia, igual que antes.
+  describe('MiRendimiento · la venta total, por rol (mig 258)', () => {
+    const filaVentas = (c: HTMLElement) => Array.from(c.querySelectorAll('[data-testid="evo-comparacion"] tr'))
+      .find(tr => tr.querySelector('td')?.textContent === 'Ventas') ?? null
+
+    it('salonero: sin fila «Ventas» en Mi evolución, sin «ventas» en el ICP, ranking por venta por persona', async () => {
+      H.profile = { id:'u1', role:'salonero', full_name:'ANA' }
+      const { container, findAllByTestId, getByTestId, queryByText, findByText } = renderHub()
+      await findAllByTestId('evo-comparacion')
+      expect(filaVentas(container)).toBeNull()
+      expect(queryByText('₡200.000')).toBeNull()   // su venta de ayer (la de la fixture) no aparece en ningún lado
+      fireEvent.click(tabsOf(container)[TAB.resumen])
+      expect(await findByText(/en venta por persona ·/)).toBeTruthy()
+      expect(queryByText(/en ventas ·/)).toBeNull()
+      fireEvent.click(tabsOf(container)[TAB.propinas])
+      expect(getByTestId('mr-icp-sub').textContent).not.toMatch(/ventas/)
+      for (const t of tabsOf(container)) {
+        fireEvent.click(t)
+        expect(container.textContent).not.toMatch(/₡200\.000|₡350\.000|₡300\.000/)   // ni el día ni la suma del período
+      }
+    })
+
+    it('manager (gerencia): sigue viendo la fila «Ventas» con su monto y el «generado / ventas» del ICP', async () => {
+      H.profile = { id:'u2', role:'manager', full_name:'ANA' }
+      const { container, findAllByTestId, getByTestId } = renderHub()
+      await findAllByTestId('evo-comparacion')
+      expect(filaVentas(container)?.textContent).toContain('₡200.000')
+      fireEvent.click(tabsOf(container)[TAB.propinas])
+      expect(getByTestId('mr-icp-sub').textContent).toMatch(/generado \/ .* ventas/)
+    })
+
+    it('«Ver como» (owner) a un salonero: lo mismo que el salonero, sin la venta', async () => {
+      H.profile = { id:'u3', role:'owner', full_name:'Dueño' }
+      const { container, findAllByTestId, getByTestId } = renderHub({ verComo: true, employee: { ...EMP, pos_name: 'ANA' } as Employee })
+      await findAllByTestId('evo-comparacion')
+      expect(filaVentas(container)).toBeNull()
+      fireEvent.click(tabsOf(container)[TAB.propinas])
+      expect(getByTestId('mr-icp-sub').textContent).not.toMatch(/ventas/)
+    })
+
+    it('«Ver como» (owner) a un manager: ve lo que ve el manager (con la venta)', async () => {
+      H.profile = { id:'u3', role:'owner', full_name:'Dueño' }
+      const { container, findAllByTestId } = renderHub({ verComo: true, employee: { ...EMP, role: 'manager', pos_name: 'ANA' } as Employee })
+      await findAllByTestId('evo-comparacion')
+      expect(filaVentas(container)?.textContent).toContain('₡200.000')
+    })
+
+    it('salonero debajo de la muestra mínima: sin posición, con el aviso', async () => {
+      H.profile = { id:'u1', role:'salonero', full_name:'ANA' }
+      H.equipo = { ...EQUIPO_OK, ranking: null, ranking_motivo: 'muestra_chica', muestra_min: 30 }
+      const { container, findByTestId, queryByTestId } = renderHub()
+      fireEvent.click(tabsOf(container)[TAB.resumen])
+      expect((await findByTestId('mr-ranking-muestra')).textContent).toContain('al menos 30 personas')
+      expect(queryByTestId('mr-ranking')).toBeNull()
+    })
+  })
+
   describe('MiRendimiento · gerencia (manager) ve las comparaciones con el equipo', () => {
     beforeEach(() => { H.profile = { id:'u2', role:'manager', full_name:'ANA' } })
 
     it('Por día, Resumen, Propinas y Competencias comparan con sus propios datos (sin pedir el período a la 194)', () => {
       const { container, getByText, getAllByText } = renderHub()
       fireEvent.click(tabsOf(container)[TAB.resumen])
-      expect(getByText(/en ventas ·/)).toBeTruthy()
+      expect(getByText(/de 1 en venta por persona ·/)).toBeTruthy()   // mig 258: BETO no llega a la muestra mínima
       expect(getAllByText(/vs general/).length).toBeGreaterThan(0)
       fireEvent.click(tabsOf(container)[TAB.dia])
       expect(getByText(/Yo vs restaurante/)).toBeTruthy()

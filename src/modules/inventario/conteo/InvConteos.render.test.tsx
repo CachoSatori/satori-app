@@ -1,0 +1,67 @@
+// @vitest-environment happy-dom
+// Inventario · «Contar» con sesión (mig 256, M1 del verificador del #527): la pantalla ofrece SOLO las áreas que la base
+// dice que la sesión cuenta en ese local (barman → Barra; cocina → Cocina; gerencia → las dos). Sin ninguna, lo avisa.
+// Si no se puede leer (sin señal o base sin la 256), muestra las dos como antes: la base sigue frenando. Datos ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+
+const H = vi.hoisted(() => ({
+  misLocales: vi.fn(), conteoMisAreas: vi.fn(), conteoCatalogo: vi.fn(), conteoEnviar: vi.fn(), conteoVezPasada: vi.fn(),
+  lugaresLeer: vi.fn(), ubicarPendientes: vi.fn(),
+}))
+vi.mock('../../../shared/api/invConteo', () => H)
+import InvConteos from './InvConteos'
+
+const ok = <T,>(data: T) => ({ ok: true, data })
+
+beforeEach(() => {
+  localStorage.clear()
+  H.misLocales.mockResolvedValue(ok([{ id: 'local-ficticio', nombre: 'Local Ficticio' }]))
+  H.conteoCatalogo.mockResolvedValue({ ok: false, error: 'no se usa en esta prueba' })
+  H.lugaresLeer.mockResolvedValue(ok([]))
+  H.ubicarPendientes.mockResolvedValue({ ok: false, error: 'no se usa' })
+})
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+describe('InvConteos · Contar (256)', () => {
+  it('BARMAN: solo «Barra»; nunca el botón «Cocina» (la pide por local)', async () => {
+    H.conteoMisAreas.mockResolvedValue(ok(['barra']))
+    render(<InvConteos rol="barman" usuario="u-ficticio" />)
+    // con una sola área entra directo: no hay que elegir
+    expect(await screen.findByText(/no se usa en esta prueba/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Cocina' })).toBeNull()
+    expect(screen.queryByText('¿Qué vas a contar?')).toBeNull()
+    expect(H.conteoMisAreas).toHaveBeenCalledWith('local-ficticio')
+    expect(H.conteoCatalogo).toHaveBeenCalledWith('local-ficticio', 'barra')
+    expect(H.conteoCatalogo).not.toHaveBeenCalledWith('local-ficticio', 'cocina')
+  })
+
+  it('GERENCIA: las dos áreas para elegir', async () => {
+    H.conteoMisAreas.mockResolvedValue(ok(['barra', 'cocina']))
+    render(<InvConteos rol="manager" usuario="u-ficticio" />)
+    expect(await screen.findByText('¿Qué vas a contar?')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Barra' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cocina' })).toBeTruthy()
+  })
+
+  it('SIN ÁREAS (p. ej. salonero sin marca de jefe): lo avisa y no ofrece ninguna', async () => {
+    H.conteoMisAreas.mockResolvedValue(ok([]))
+    render(<InvConteos rol="salonero" usuario="u-ficticio" />)
+    expect(await screen.findByText('No contás ninguna área en este local.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Barra' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cocina' })).toBeNull()
+  })
+
+  it('si no se puede leer (sin señal o base vieja), las dos como antes (la base sigue frenando)', async () => {
+    H.conteoMisAreas.mockResolvedValue({ ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true })
+    render(<InvConteos rol="barman" usuario="u-ficticio" />)
+    expect(await screen.findByText('¿Qué vas a contar?')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cocina' })).toBeTruthy()
+  })
+
+  it('el CONTADOR no tiene «Contar»: ni siquiera pregunta las áreas', async () => {
+    render(<InvConteos rol="contador" usuario="u-ficticio" />)
+    expect(await screen.findByText('Local Ficticio')).toBeTruthy()
+    expect(H.conteoMisAreas).not.toHaveBeenCalled()
+  })
+})

@@ -229,7 +229,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       ) : (
         <PantallaLugar key={lugar.id} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
           nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
-          onVolver={() => setLugarId(null)} onEnviar={alEnviar} />
+          onVolver={() => setLugarId(null)} onEnviar={alEnviar}
+          onGuardadoReconteo={() => { setLugarId(null); setMensaje({ tipo: 'atencion', texto: RECONTEO_A_MEDIAS }) }} />
       )}
     </div>
   )
@@ -304,11 +305,17 @@ type Pregunta =
   | { tipo: 'gramos'; producto: ProductoConteo; valor: ValorLinea }
   | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'sin' }
 
-function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVolver, onEnviar }: {
+/** 256: el reconteo de un lugar ya aprobado entra solo completo; a medias queda en el aparato (el aprobado sigue valiendo). */
+export const RECONTEO_A_MEDIAS = 'Guardado en este aparato, sin enviar: un reconteo se manda completo. Hasta entonces sigue valiendo el conteo aprobado.'
+
+function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVolver, onEnviar, onGuardadoReconteo }: {
   fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
   nuevoId: () => string; ahora: () => Date; onVolver: () => void; onEnviar: (item: ItemCola) => Promise<void>
+  onGuardadoReconteo: () => void
 }) {
   const fecha = catalogo.fecha_conteo
+  // 256: recontar un lugar APROBADO (el encargado pidió reconteo): la base solo acepta el completo
+  const reconteoDeAprobado = !!lugar.envio?.aprobado && !!lugar.envio.reconteo
   const [valores, setValores] = useState<Record<string, ValorLinea>>(() => {
     const b = leerBorrador(fuente.modo, fuente.local, lugar.id, fecha)
     const ids = new Set(lugar.productos.map(p => p.id))
@@ -384,6 +391,12 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   }
 
   async function enviar(tipo: TipoEnvio) {
+    // lo tecleado ya está en el borrador del aparato: «Seguir después» no manda nada (la base rechazaría el parcial)
+    if (tipo === 'parcial' && reconteoDeAprobado) {
+      if (sinGuardar) setAviso({ texto: 'Un reconteo se manda completo y este navegador no guarda lo tecleado: terminá y tocá «Enviar».', productos: [] })
+      else onGuardadoReconteo()
+      return
+    }
     const r = armarEnvio({ id: nuevoId(), lugar, empleado_id: empleado, tipo, valores, enviado_en: ahora().toISOString() })
     if (!r.ok) {
       setAviso({ texto: r.texto, productos: r.productos })
@@ -407,6 +420,11 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
         </div>
       </header>
       {sinGuardar && <Aviso tipo="atencion" titulo="Este navegador no guarda lo tecleado.">Si se cierra, se pierde: enviá apenas termines.</Aviso>}
+      {reconteoDeAprobado && (
+        <Aviso tipo="atencion" titulo="Reconteo: se manda completo.">
+          Contá todos los productos y tocá «Enviar». Hasta entonces sigue valiendo el conteo aprobado.
+        </Aviso>
+      )}
       <ol className="cnt-productos">
         {lugar.productos.map(p => {
           const v = valores[p.id] ?? VACIO

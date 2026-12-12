@@ -3,10 +3,10 @@
 // defecto: si tenés uno solo, es ese; si tenés más, lo elegís. «Ver conteos» (C3): revisión, aprobación y stock.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
-import { conteoCatalogo, conteoEnviar, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
+import { conteoCatalogo, conteoEnviar, conteoMisAreas, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal } from './colaConteo'
-import { AREAS, SUBS_CONTEO, subsDeRol, type SubConteo } from './conteoLogica'
+import { AREAS, SUBS_CONTEO, subsDeRol, type Area, type SubConteo } from './conteoLogica'
 import { InvLugares } from './InvLugares'
 import { InvAparatos, InvAreasConteo } from './InvAparatos'
 import { InvRevisionConteos } from './InvRevisionConteos'
@@ -29,6 +29,18 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
   const subs = subsDeRol(rol)
   const [sub, setSub] = useState<Sub | 'anterior'>(() => subs[0] ?? 'lugares')   // 254: el contador no tiene «Contar»
 
+  // 256: solo las áreas que la sesión cuenta en ese local (la base igual frena las otras). Si no se puede leer (sin
+  // señal, o la base todavía sin la 256), se muestran las dos como antes: el servidor sigue siendo la llave.
+  const [areas, setAreas] = useState<{ local: string; areas: Area[] } | null>(null)
+  const cuenta = subs.includes('contar')
+  useEffect(() => {
+    if (!local || !cuenta) return
+    let vivo = true
+    void conteoMisAreas(local).then(r => { if (vivo) setAreas({ local, areas: r.ok ? r.data : [...AREAS] }) })
+    return () => { vivo = false }
+  }, [local, cuenta])
+  const misAreas = areas && areas.local === local ? areas.areas : null
+
   useEffect(() => {
     let vivo = true
     void misLocales().then(r => {
@@ -41,11 +53,11 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
   }, [])
 
   const fuente = useMemo<FuenteConteo | null>(() => local ? ({
-    modo: 'sesion', local, areas: [...AREAS], almacen: almacenLocal(claveColaSesion(usuario)),
+    modo: 'sesion', local, areas: misAreas ?? [...AREAS], almacen: almacenLocal(claveColaSesion(usuario)),
     catalogo: (area, l) => conteoCatalogo(l ?? local, area),
     vezPasada: (lugar, producto, valor) => conteoVezPasada(local, lugar, producto, valor),
     enviar: item => conteoEnviar(item.local, item.envio),
-  }) : null, [local, usuario])
+  }) : null, [local, usuario, misAreas])
 
   if (locales === null) return <p className="cnt-nota" style={{ padding: '1rem' }}>Cargando…</p>
   if (locales.length === 0) {
@@ -78,7 +90,11 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
       </div>
       {sub === 'anterior' && stockAnterior ? stockAnterior() : !local || !fuente ? <p className="cnt-nota" style={{ padding: '1rem' }}>Elegí el local para seguir.</p> : (
         <div key={local}>
-          {sub === 'contar' && subs.includes('contar') && <ConteoFlujo fuente={fuente} />}
+          {sub === 'contar' && cuenta && (misAreas === null
+            ? <p className="cnt-nota" style={{ padding: '1rem' }}>Cargando…</p>
+            : misAreas.length === 0
+              ? <div className="cnt est" style={{ padding: '1rem' }}><Aviso tipo="atencion" titulo="No contás ninguna área en este local.">Cuentan los de Barra o Cocina, su jefe y la gerencia. Si te toca contar, avisá al gerente.</Aviso></div>
+              : <ConteoFlujo key={misAreas.join(',')} fuente={fuente} />)}
           {sub === 'lugares' && <InvLugares local={local} rol={rol} />}
           {sub === 'aparatos' && subs.includes('aparatos') && <InvAparatos local={local} />}
           {sub === 'areas' && subs.includes('areas') && <InvAreasConteo local={local} />}

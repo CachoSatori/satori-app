@@ -8,7 +8,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import {
-  esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo,
+  AREAS, esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
 import { clasificarError, type AConfirmar, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
@@ -86,6 +86,14 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
 // ── Contar con sesión ───────────────────────────────────────────────────────────────────────────────────────────────
 export const conteoCatalogo = (local: string, area: Area) => catalogoRpc('inv_conteo_catalogo', { p_local: local, p_area: area })
 export const conteoEnviar = (local: string, envio: EnvioConteo) => enviarRpc('inv_conteo_enviar', { p_local: local, p_envio: envio })
+/**
+ * Áreas que la sesión cuenta en ese local (mig 256, `inv_conteo_mis_areas`: la misma regla de la 254 que frena el envío;
+ * barra ← barman, barback; cocina ← cocina; jefe vigente del área; owner y manager del local, las dos). Solo lo que la
+ * base reconoce: lo desconocido no pasa.
+ */
+export const conteoMisAreas = (local: string) =>
+  rpc('inv_conteo_mis_areas', { p_local: local }, 'No se pudo leer qué áreas contás.',
+    (d): Area[] => AREAS.filter(x => a(d).includes(x)))
 /** «La vez pasada» con sesión (mig 247): mismo contrato que la del aparato. */
 export const conteoVezPasada = (local: string, lugar: string, producto: string, valor: number) =>
   rpc('inv_conteo_vez_pasada', { p_local: local, p_lugar: lugar, p_producto: producto, p_valor: valor },

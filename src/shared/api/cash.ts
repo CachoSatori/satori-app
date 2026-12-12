@@ -984,7 +984,7 @@ export async function getSuppliers(): Promise<Supplier[]> {
 /** Edición de un proveedor que ya existe. (Proveedores PR 3) Esta función ya NO crea: el alta va siempre por
  *  `altaProveedor` (shared/api/proveedores.ts → `proveedor_alta`, mig 245), con cédula o «no emite FE».
  *  Mig 215: la edición manda solo lo que vino (payloadProveedor); el trigger de la base frena a cajero y manager si
- *  tocan datos de pago, y el error se traduce a «Solo el dueño puede cambiar los datos de pago». */
+ *  tocan datos de pago, y el error se traduce a «Solo el dueño o el contador pueden cambiar los datos de pago». */
 export async function updateSupplier(params: ParamsProveedor & { id: string }): Promise<Supplier> {
   const payload = payloadProveedor(params)
   payload.id = params.id
@@ -994,7 +994,7 @@ export async function updateSupplier(params: ParamsProveedor & { id: string }): 
   return data as Supplier
 }
 
-/** Mig 215: solo el dueño (la base frena al resto con SOLO_DUENO). */
+/** Mig 215/245: owner y contador (la base frena al resto con SOLO_DUENO). */
 export async function deactivateSupplier(id: string): Promise<void> {
   const { error } = await supabase
     .from('suppliers')

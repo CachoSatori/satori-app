@@ -1,0 +1,217 @@
+// @vitest-environment happy-dom
+// Proveedores PR 5: /proveedores por rol (SPEC-modulo-proveedores §3). Cajero: por pagar, comprobantes, foto, reenvío y
+// saldo a favor (lee), datos de pago en gris; sin cuenta corriente, facturas, cruce ni «emite FE», y NO se llaman las
+// funciones de saldos ni de cruce. Manager: lista de todos; la ficha de un proveedor de otro local se abre sin plata ajena.
+// Contador: edita datos de pago y desactiva. Owner: el saldo de la ficha es el mismo de «Proveedores que nos deben» con el
+// mismo fixture. Datos ficticios.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import type { CashMovement, Supplier } from '../../shared/types/database'
+import { parsearSaldos } from '../../shared/fe/cuentaCorriente'
+
+const H = vi.hoisted(() => ({ rol: 'cajero', misLocales: ['local-a'] as string[] | null }))
+const sup = (id: string, o: Partial<Supplier> = {}): Supplier => ({
+  id, name: `Proveedor ficticio ${id}`, category: 'Otros', contact: null, moneda: 'CRC', ciclo_pago: 'Semanal', metodo_pago: 'Transferencia',
+  cuenta_iban: 'CR99 9999 9999 9999 9999 9999', aliases: null, is_active: true, email: 'prov@ejemplo.test', whatsapp: '80000000',
+  notificar_pago: 'no', created_at: '', updated_at: '', cedula: '3101000009', emite_fe: 'si', ...o,
+})
+const pago = (id: string, s: string, loc: string, status = 'aprobado'): CashMovement => ({
+  id, session_id: null, created_by: 'u', movement_type: 'egreso_mercaderia', amount_crc: 1234, amount_usd: 0, currency: 'CRC', exchange_rate: null,
+  description: 'Factura ficticia', subcategory: '', supplier_id: s, supplier_name: null, employee_name: null, method: 'Efectivo', shift: '',
+  caja_origen: 'Caja Proveedores', status, approved_by: null, approved_at: null, account_id: null, created_at: '2026-11-10T15:00:00Z',
+  updated_at: '', location_id: loc,
+} as CashMovement)
+
+const api = vi.hoisted(() => ({
+  leerProveedores: vi.fn(),
+  leerPagosProveedores: vi.fn(),
+  leerCreditos: vi.fn(async () => []),
+  leerAplicaciones: vi.fn(async () => []),
+  leerMisLocales: vi.fn(async () => H.misLocales),
+  leerBitacoraProveedor: vi.fn(async () => []),
+  leerFechasTurnos: vi.fn(async () => []),
+}))
+const cc = vi.hoisted(() => ({ getSaldosProveedores: vi.fn(), getEstadoDeCuenta: vi.fn(async () => ({ ok: false, error: 'x' })) }))
+const cruce = vi.hoisted(() => ({ getConciliacion: vi.fn(async () => ({ ok: true, data: { hoy: null, rol: null, avisos_locales: [], cruce_exacta_auto: false, comprobantes: [], recepciones: [] } })) }))
+
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('../../shared/api/proveedoresModulo', () => api)
+vi.mock('../../shared/api/cuentaCorriente', () => cc)
+vi.mock('../../shared/api/feCruce', () => cruce)
+vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A', is_active: true }]) }))
+vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: vi.fn(async () => []) }))
+const cash = vi.hoisted(() => ({ updateSupplier: vi.fn(), deactivateSupplier: vi.fn(async () => {}), sendPagoProveedorEmail: vi.fn(),
+  createSupplierCredit: vi.fn(), applySupplierCredit: vi.fn() }))
+vi.mock('../../shared/api/cash', () => cash)
+vi.mock('../../shared/api/proveedores', () => ({ buscarProveedor: vi.fn(async () => []), altaProveedor: vi.fn(), getProveedor: vi.fn() }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: H.rol, full_name: 'X' } }) }))
+vi.mock('../../shared/FacturaVerify', () => ({ default: () => null }))
+
+import ProveedoresModule from './ProveedoresModule'
+import InvCuentaCorriente from '../inventario/InvCuentaCorriente'
+
+const pintar = (url: string) => render(<MemoryRouter initialEntries={[url]}><ProveedoresModule /></MemoryRouter>)
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+const credito = { id: 'c1', supplier_id: 'A1', origin: 'sobrepago', amount_crc: 700, amount_usd: 0, currency: 'CRC', fecha_origen: null,
+  motivo: null, referencia: null, source_movement_id: null, document_id: null, created_by: null, created_at: '', client_op_id: null }
+
+describe('/proveedores — cajero', () => {
+  it('lista: nombre, categoría y por pagar; sin cédula, «emite FE» ni sus filtros', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p2', 'A1', 'local-a', 'pendiente')])
+    const { container } = pintar('/proveedores')
+    await waitFor(() => expect(container.querySelector('[data-proveedor="A1"] [data-por-pagar]')).not.toBeNull())
+    expect(container.querySelector('[data-proveedor="A1"] [data-por-pagar]')!.getAttribute('data-por-pagar')).toBe('1234')
+    expect(container.querySelector('[data-proveedor="B1"] [data-por-pagar]')!.textContent).toBe('Nada por pagar')
+    expect(container.textContent).not.toContain('Cédula')
+    expect(container.textContent).not.toContain('factura electrónica')
+    expect(screen.queryByText('Sin cédula')).toBeNull()
+  })
+
+  it('ficha: por pagar, saldo a favor (lee), datos de pago en gris, comprobante, foto y reenvío; sin cuenta, facturas, cruce, FE ni bitácora', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p1', 'A1', 'local-a'), pago('p2', 'A1', 'local-a', 'pendiente')])
+    api.leerCreditos.mockResolvedValueOnce([credito] as never)
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    for (const sec of ['datos', 'datos-pago', 'por-pagar', 'historial-pagos'])
+      expect(container.querySelector(`[data-seccion="${sec}"]`), sec).not.toBeNull()
+    for (const sec of ['cuenta-corriente', 'facturas', 'cruce', 'historial-cambios'])
+      expect(container.querySelector(`[data-seccion="${sec}"]`), sec).toBeNull()
+    expect(container.querySelector('[data-pendiente="p2"]')).not.toBeNull()
+    // Agenda de la lista vieja de Caja (ronda 2, hallazgo 3): último pago y próximo pago según el ciclo (Semanal: +7 días).
+    expect(container.querySelector('[data-seccion="agenda"]')!.textContent).toContain('2026-11-10')
+    expect(container.querySelector('[data-seccion="agenda"] [data-proximo-pago]')!.getAttribute('data-proximo-pago')).toBe('2026-11-17')
+    expect(container.querySelector('[data-saldo-favor]')!.getAttribute('data-saldo-favor')).toBe('700')
+    expect(screen.queryByText('+ Registrar saldo a favor')).toBeNull()
+    expect(container.querySelector('[data-seccion="datos-pago"] [data-solo-lectura="true"]')!.textContent).toContain('CR99')
+    expect(container.textContent).not.toContain('Emite factura electrónica')
+    expect(container.querySelector('[data-pago="p1"]')).not.toBeNull()
+    expect(screen.getByText(/Agregar foto/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Descargar el comprobante del pago/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Desactivar' })).toBeNull()
+    expect(cc.getSaldosProveedores).not.toHaveBeenCalled()
+    expect(cruce.getConciliacion).not.toHaveBeenCalled()
+    expect(api.leerBitacoraProveedor).not.toHaveBeenCalled()
+  })
+
+  it('editar: los datos de pago se ven en el formulario pero deshabilitados', async () => {
+    H.rol = 'cajero'
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p1', 'A1', 'local-a')])
+    pintar('/proveedores?p=A1')
+    fireEvent.click(await screen.findByRole('button', { name: '✏ Editar' }))
+    for (const ph of ['CR00...', 'proveedor@correo.com', '8 dígitos (sin 506)'])
+      expect((screen.getByPlaceholderText(ph) as HTMLInputElement).disabled, ph).toBe(true)
+  })
+})
+
+describe('/proveedores — manager', () => {
+  it('la lista muestra a todos (también los de otro local), sin saldos', async () => {
+    H.rol = 'manager'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p1', 'A1', 'local-a'), pago('p3', 'B1', 'local-b', 'pendiente')])
+    const { container } = pintar('/proveedores')
+    await waitFor(() => expect(container.querySelector('[data-proveedor="B1"]')).not.toBeNull())
+    expect(container.querySelector('[data-proveedor="A1"]')).not.toBeNull()
+    expect(container.querySelector('[data-por-pagar]')).toBeNull()
+  })
+
+  it('ficha de un proveedor de otro local: se abre, sin plata ajena ni cuenta corriente; puede registrar saldo a favor', async () => {
+    H.rol = 'manager'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p1', 'A1', 'local-a'), pago('p3', 'B1', 'local-b'), pago('p5', 'B1', 'local-b', 'pendiente')])
+    const { container } = pintar('/proveedores?p=B1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-vista="ficha"][data-proveedor="B1"]')).not.toBeNull()
+    expect(container.querySelector('[data-pendiente="p5"]')).toBeNull()
+    expect(container.querySelector('[data-pago="p3"]')).toBeNull()
+    expect(container.querySelector('[data-seccion="cuenta-corriente"]')).toBeNull()
+    expect(container.querySelector('[data-seccion="historial-cambios"]')).toBeNull()
+    expect(container.querySelector('[data-seccion="datos-pago"] [data-solo-lectura="true"]')).not.toBeNull()
+    expect(screen.getByText('+ Registrar saldo a favor')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Desactivar' })).toBeNull()
+    await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalledWith('local-a', 120))
+  })
+})
+
+describe('/proveedores — contador (D-3)', () => {
+  it('datos de pago editables, desactiva; lee el saldo a favor sin registrarlo', async () => {
+    H.rol = 'contador'
+    cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: parsearSaldos({ corte: '2026-11-01T06:00:00+00:00', hoy: '2026-12-08',
+      contadores: { confiables: 0, a_revisar: 0, al_dia: 0, le_debemos: 0, sin_cuenta: 0, cuentas: 0 }, cuentas: [], sin_cuenta: [], fuera: {},
+      avisos: { credito_desde_corte_sin_cedula: 0 } }) })
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p1', 'A1', 'local-a')])
+    window.confirm = vi.fn(() => true)
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-seccion="datos-pago"] [data-solo-lectura="false"]')).not.toBeNull()
+    expect(screen.queryByText('+ Registrar saldo a favor')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Desactivar' }))
+    await waitFor(() => expect(cash.deactivateSupplier).toHaveBeenCalledWith('A1'))
+    fireEvent.click(screen.getByRole('button', { name: '✏ Editar' }))
+    for (const ph of ['CR00...', 'proveedor@correo.com', '8 dígitos (sin 506)'])
+      expect((screen.getByPlaceholderText(ph) as HTMLInputElement).disabled, ph).toBe(false)
+  })
+})
+
+describe('/proveedores — owner: el saldo de la ficha = «Proveedores que nos deben»', () => {
+  it('mismo fixture, mismo saldo y mismo texto', async () => {
+    H.rol = 'owner'
+    const saldos = parsearSaldos({
+      corte: '2026-11-01T06:00:00+00:00', hoy: '2026-12-08',
+      contadores: { confiables: 1, a_revisar: 1, al_dia: 0, le_debemos: 0, sin_cuenta: 0, cuentas: 2 },
+      cuentas: [
+        { supplier_id: 'A1', proveedor: 'Proveedor ficticio A1', location_id: 'local-a', moneda: 'CRC', estado: 'a_revisar', saldo: 2600,
+          debe: 10000, pagado: 12600, exceso: 2600, nc_firme: 0, nc_duda: 0, neto: 2600, firme: 0, n_nc_firme: 0, motivos: ['pago_de_mas'], caja_anotado: 0 },
+        { supplier_id: 'Z9', proveedor: 'Proveedor ficticio Z9', location_id: 'local-a', moneda: 'CRC', estado: 'confiable', saldo: 1500,
+          debe: 1, pagado: 1, exceso: 0, nc_firme: 1500, nc_duda: 0, neto: 1500, firme: 1500, n_nc_firme: 1, motivos: [], caja_anotado: 0 },
+      ],
+      sin_cuenta: [], fuera: {}, avisos: { credito_desde_corte_sin_cedula: 0 },
+    })
+    cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: saldos })
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p1', 'A1', 'local-a')])
+
+    const ficha = pintar('/proveedores?p=A1')
+    await waitFor(() => expect(ficha.container.querySelector('[data-seccion="cuenta-corriente"] [data-cuenta="A1"]')).not.toBeNull())
+    const enFicha = ficha.container.querySelector('[data-seccion="cuenta-corriente"] [data-saldo]')!
+    expect(cc.getSaldosProveedores).toHaveBeenCalledWith('local-a')
+    const saldoFicha = enFicha.getAttribute('data-saldo')
+    const textoFicha = enFicha.textContent
+    cleanup()
+
+    const lista = render(<InvCuentaCorriente rol="owner" />)
+    fireEvent.click(lista.container.querySelector('[data-entrada="cuenta-corriente"]')!)
+    await waitFor(() => expect(lista.container.querySelector('[data-cuenta="A1"]')).not.toBeNull())
+    const enLista = lista.container.querySelector('[data-cuenta="A1"]')!
+    expect(saldoFicha).toBe(String(saldos.cuentas[0].saldo))
+    expect(enLista.textContent).toContain(textoFicha!)
+    expect(textoFicha).toContain('₡2')
+  })
+})
+
+describe('/proveedores — por pagar con saldo a favor parcial (ronda 2, hallazgo 1)', () => {
+  // Mutación: la ficha o la lista sumando `amount_crc` crudo → cae (darían 1234 en vez de 1234 − 400).
+  it('cajero: la lista y la ficha muestran el residual, como Caja → «Pendientes»', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([pago('p2', 'A1', 'local-a', 'pendiente')])
+    api.leerAplicaciones.mockResolvedValue([{ id: 'x1', credit_id: 'c1', applied_to_movement_id: 'p2', amount_applied: 400, currency: 'CRC',
+      applied_at: '', applied_by: null, client_op_id: null, reversed: false }] as never)
+    const lista = pintar('/proveedores')
+    await waitFor(() => expect(lista.container.querySelector('[data-proveedor="A1"] [data-por-pagar]')).not.toBeNull())
+    expect(lista.container.querySelector('[data-proveedor="A1"] [data-por-pagar]')!.getAttribute('data-por-pagar')).toBe('834')
+    cleanup()
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-pendiente="p2"]')!.getAttribute('data-residual')).toBe('834')
+    expect(container.querySelector('[data-total-por-pagar]')!.getAttribute('data-total-por-pagar')).toBe('834')
+    api.leerAplicaciones.mockResolvedValue([])
+  })
+})

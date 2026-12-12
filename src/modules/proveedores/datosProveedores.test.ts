@@ -1,0 +1,132 @@
+// Proveedores PR 5: quién recibe qué en /proveedores. Las pruebas miran la RESPUESTA (lo que queda en memoria del módulo
+// y lo que se le pide a la base), no solo lo que se dibuja. Datos ficticios.
+import { describe, expect, it, vi } from 'vitest'
+import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
+import {
+  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, totalPorPagar,
+  type DatosModulo, type FuenteDatos,
+} from './datosProveedores'
+
+const sup = (id: string, o: Partial<Supplier> = {}): Supplier => ({
+  id, name: `Proveedor ficticio ${id}`, category: 'Otros', contact: null, moneda: 'CRC', ciclo_pago: 'Semanal', metodo_pago: 'Transferencia',
+  cuenta_iban: 'CR00 0000 0000 0000 0000 0000', aliases: null, is_active: true, email: 'prov@ejemplo.test', whatsapp: '80000000',
+  notificar_pago: 'email', created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', cedula: null, emite_fe: 'sin_definir', ...o,
+})
+const pago = (id: string, supplier: string, location: string, status: 'aprobado' | 'pendiente' = 'aprobado'): CashMovement => ({
+  id, session_id: null, created_by: 'u', movement_type: 'egreso_mercaderia', amount_crc: 1000, amount_usd: 0, currency: 'CRC',
+  exchange_rate: null, description: 'Factura', subcategory: '', supplier_id: supplier, supplier_name: null, employee_name: null,
+  method: 'Efectivo', shift: '', caja_origen: 'Caja Proveedores', status, approved_by: null, approved_at: null, account_id: null,
+  created_at: '2026-11-10T15:00:00Z', updated_at: '2026-11-10T15:00:00Z', location_id: location,
+} as CashMovement)
+const credito: SupplierCredit = { id: 'c1', supplier_id: 'A1', origin: 'sobrepago', amount_crc: 500, amount_usd: 0, currency: 'CRC',
+  fecha_origen: null, motivo: null, referencia: null, source_movement_id: null, document_id: null, created_by: null, created_at: '', client_op_id: null }
+const aplic = (id: string, mov: string): CreditApplication => ({ id, credit_id: 'c1', applied_to_movement_id: mov, amount_applied: 100,
+  currency: 'CRC', applied_at: '', applied_by: null, client_op_id: null, reversed: false })
+
+// Una base que devuelve TODO (como si la RLS no filtrara): el recorte del módulo tiene que alcanzar solo.
+function fuenteCompleta(misLocales: string[] | null = ['local-a']) {
+  const f = {
+    proveedores: vi.fn(async () => [sup('A1', { cedula: '3101000001', emite_fe: 'si' }), sup('B1'), sup('N1', { emite_fe: 'no', sin_fe_motivo: 'Feria' })]),
+    pagos: vi.fn(async () => [pago('p1', 'A1', 'local-a'), pago('p2', 'A1', 'local-a', 'pendiente'), pago('p3', 'B1', 'local-b'),
+      pago('p5', 'B1', 'local-b', 'pendiente'), pago('p4', 'N1', 'local-a')]),
+    creditos: vi.fn(async () => [credito]),
+    aplicaciones: vi.fn(async () => [aplic('a1', 'p1'), aplic('a2', 'p2'), aplic('a3', 'p3')]),
+    misLocales: vi.fn(async () => misLocales),
+  } satisfies FuenteDatos
+  return f
+}
+const TODOS = { texto: '', soloActivos: true, noEmiteFe: false, sinCedula: false }
+
+describe('cajero: por pagar, comprobantes, saldo a favor (lee) y datos de pago en gris; sin facturas, cruce ni cuenta', () => {
+  it('permisos según la spec §3', () => {
+    expect(permisosProveedores('cajero')).toEqual({
+      entra: true, todosLosLocales: false, listaPorPagar: true, listaIdentidad: false, editar: true, editarIdentidad: false,
+      editarPago: false, desactivar: false, alta: true, porPagar: true, saldoAFavor: true, saldoAFavorEscribe: false,
+      cuentaCorriente: false, facturas: false, cruce: false, emiteFe: false, historialPagos: true, bitacora: false,
+    })
+  })
+
+  it('recibe la fila entera del proveedor (datos de pago para mostrarlos en gris), lo pendiente de su local y el saldo a favor', async () => {
+    const f = fuenteCompleta()
+    const d = await cargarDatosModulo('cajero', f)
+    expect(f.creditos).toHaveBeenCalled()
+    expect(d.proveedores.find(s => s.id === 'A1')?.cuenta_iban).toBeTruthy()
+    expect(porPagarDe(d, 'A1').map(m => m.id)).toEqual(['p2'])
+    expect(totalPorPagar(d, 'A1')).toBe(900)   // ₡1000 − ₡100 de saldo a favor aplicado a p2 (residual, como Caja → Pendientes)
+    expect(d.creditos).toHaveLength(1)
+    expect(d.pagos.map(m => m.id).sort()).toEqual(['p1', 'p2', 'p4'])   // p3 y p5 son de otro local
+  })
+})
+
+describe('manager: lista de todos, plata de sus locales', () => {
+  it('la lista trae TODOS los proveedores; pagos y por pagar solo de su local', async () => {
+    const d = await cargarDatosModulo('manager', fuenteCompleta(['local-a']))
+    expect(d.locales).toEqual(['local-a'])
+    expect(proveedoresVisibles(d, TODOS).map(s => s.id)).toEqual(['A1', 'B1', 'N1'])
+    expect(d.pagos.map(m => m.id).sort()).toEqual(['p1', 'p2', 'p4'])
+    expect(porPagarDe(d, 'B1')).toEqual([])   // p5 es de local-b
+    expect(localDeLectura(d, 'local-b')).toBe('local-a')
+  })
+
+  it('manager sin local asignado: ve la lista, pero ningún pago (D-G28-3)', async () => {
+    const d = await cargarDatosModulo('manager', fuenteCompleta(null))
+    expect(d.locales).toEqual([])
+    expect(d.pagos).toEqual([])
+    expect(proveedoresVisibles(d, { ...TODOS, soloActivos: false })).toHaveLength(3)
+  })
+
+  it('permisos: sin saldos en la lista, sin cuenta corriente, bitácora ni desactivar; registra y aplica saldo a favor', () => {
+    expect(permisosProveedores('manager')).toMatchObject({ listaPorPagar: false, porPagar: true, editarPago: false, editarIdentidad: false,
+      cuentaCorriente: false, bitacora: false, desactivar: false, facturas: true, cruce: true, emiteFe: true, saldoAFavor: true,
+      saldoAFavorEscribe: true, todosLosLocales: false })
+  })
+})
+
+describe('owner y contador (D-3): todo, todos los locales', () => {
+  for (const rol of ['owner', 'contador']) {
+    it(`${rol}: recibe todo y edita datos de pago, cédula y desactiva`, async () => {
+      const f = fuenteCompleta()
+      const d = await cargarDatosModulo(rol, f)
+      expect(f.misLocales).not.toHaveBeenCalled()
+      expect(d.locales).toBe('*')
+      expect(d.pagos).toHaveLength(5)
+      expect(d.creditos).toHaveLength(1)
+      expect(porPagarDe(d, 'A1').map(m => m.id)).toEqual(['p2'])
+      expect(permisosProveedores(rol)).toMatchObject({ editarPago: true, editarIdentidad: true, cuentaCorriente: true, bitacora: true,
+        desactivar: true, listaPorPagar: true })
+    })
+  }
+  it('saldo a favor: owner registra y aplica; el contador solo lee (053)', () => {
+    expect(permisosProveedores('owner').saldoAFavorEscribe).toBe(true)
+    expect(permisosProveedores('contador')).toMatchObject({ saldoAFavor: true, saldoAFavorEscribe: false })
+  })
+  it('otros roles: nada, y no se lee la base', async () => {
+    for (const rol of ['salonero', 'proveedor', '']) {
+      const f = fuenteCompleta()
+      const d: DatosModulo = await cargarDatosModulo(rol, f)
+      expect(permisosProveedores(rol).entra).toBe(false)
+      expect(d.proveedores).toEqual([])
+      expect(f.proveedores).not.toHaveBeenCalled()
+    }
+  })
+})
+
+describe('lista: búsqueda y filtros', () => {
+  const d = recortarParaRol({ rol: 'owner', locales: '*', aplicaciones: [], pagos: [], creditos: [], proveedores: [
+    sup('A1', { name: 'Pescadería Ejemplo', cedula: '3101000001', emite_fe: 'si' }),
+    sup('B1', { name: 'Verdulería Ficticia', is_active: false }),
+    sup('N1', { name: 'Feria Inventada', emite_fe: 'no', sin_fe_motivo: 'Feria', aliases: ['la feria'] }),
+  ] })
+  const ver = (o: Partial<{ texto: string; soloActivos: boolean; noEmiteFe: boolean; sinCedula: boolean }>) =>
+    proveedoresVisibles(d, { texto: '', soloActivos: false, noEmiteFe: false, sinCedula: false, ...o }).map(s => s.id)
+  it('por nombre (sin tildes), alias y cédula con guiones', () => {
+    expect(ver({ texto: 'pescaderia' })).toEqual(['A1'])
+    expect(ver({ texto: 'LA FERIA' })).toEqual(['N1'])
+    expect(ver({ texto: '3-101-000001' })).toEqual(['A1'])
+  })
+  it('filtros: activos, «no emite FE», sin cédula; activos primero', () => {
+    expect(ver({ soloActivos: true })).toEqual(['N1', 'A1'])
+    expect(ver({ noEmiteFe: true })).toEqual(['N1'])
+    expect(ver({ sinCedula: true })).toEqual(['N1', 'B1'])
+  })
+})

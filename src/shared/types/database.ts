@@ -149,6 +149,7 @@ export interface CashMovement {
   factura_verified_by?: string | null  // quién verificó la factura contra el movimiento (mig 038)
   factura_verified_at?: string | null  // cuándo se verificó (mig 038)
   proveedor_notificado_at?: string | null  // mig 047 — cuándo la Edge Function envió el comprobante al proveedor (NULL = no enviado)
+  location_id?: string              // mig 091 — local del movimiento (la RLS ya filtra por mis_locales); opcional: Caja no lo lee
   _pending?: boolean                // SOLO cliente: encolado en la outbox, sin sincronizar
 }
 
@@ -208,6 +209,11 @@ export interface Supplier {
   cedula_tipo?: string | null
   razon_social?: string | null
   cedula_origen?: 'vinculo' | 'fe_nombre' | 'fe_alta' | 'manual' | null
+  // mig 245 — identidad (Proveedores PR 1). Opcionales: Caja no las lee.
+  emite_fe?: 'si' | 'no' | 'sin_definir' | null
+  sin_fe_motivo?: string | null
+  sin_fe_confirmado_en?: string | null
+  fusionado_en?: string | null
 }
 
 // ── Saldo a favor de proveedores (mig 053/054) ──

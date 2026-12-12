@@ -31,6 +31,7 @@ const CashCierre      = lazy(() => import('./CashCierre'))
 type Tab = 'turno' | 'cierre' | 'movimientos' | 'proveedores' | 'pendientes' | 'resumen'
 
 import { ROLE_LABELS } from '../../shared/constants'
+import PuertaProveedores from './PuertaProveedores'
 
 function getTabs(role: string): { id: Tab; label: string }[] {
   if (role === 'contador') return [
@@ -342,14 +343,16 @@ export default function CashModule() {
           />
         )}
         {tab === 'proveedores' && (
-          <CashProveedores
-            suppliers={suppliers}
-            movements={movsCuenta}
-            credits={credits}
-            applications={creditApps}
-            sessions={sessions}
-            onRefresh={refrescarSilencioso}
-          />
+          <PuertaProveedores rol={profile?.role} irAlModulo={() => navigate('/proveedores')}>
+            <CashProveedores
+              suppliers={suppliers}
+              movements={movsCuenta}
+              credits={credits}
+              applications={creditApps}
+              sessions={sessions}
+              onRefresh={refrescarSilencioso}
+            />
+          </PuertaProveedores>
         )}
         {tab === 'pendientes' && (
           <CashPendientes

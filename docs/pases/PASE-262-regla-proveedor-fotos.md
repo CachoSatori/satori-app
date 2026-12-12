@@ -84,8 +84,8 @@ música y entretenimiento sí.
   resuelven 0 líneas y la cola sigue mostrando las 2 vencidas. Mutaciones nuevas: **M7** (aplicar también toma las vencidas)
   y **M8** (la cola saca también lo que espera FE) → muerden. Corrida enfocada de la ronda 2 con los cuerpos del archivo
   (md5 por función = el archivo): A2, B1–B5, C1–C4 y M1–M8 en verde (18/18). A1, A3, A4, P2 y R1 vienen de la corrida
-  anterior (lo que miden no cambió). **Staging está en ledger 257 (sin la 260)**: las corridas son sin la 260; la 260 solo
-  cambia la cédula del cruce, no `supplier_id` ni el estado «recibo sin FE» que usa la regla.
+  anterior (lo que miden no cambió). Esa corrida fue con staging en 257; el verificador independiente (ronda 2) corrió la batería **completa** con
+  staging en **260** (= prod): 23/23, M1–M8 muerden, R1 OK.
   Corrida anterior (ronda 1, número 262, 12-dic): **20/20** (A1–A4, B1–B4, C1–C4, P2, M1–M6 muerden, R1).
   Una corrida anterior (número 259) probó «crear sin mirar el local» como M1 y **no mordió**: `fe_conciliacion` también frena
   al manager de otro local (doble llave); se cambió por «deshacer sin mirar el local», que sí muerde.

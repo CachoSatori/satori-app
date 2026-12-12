@@ -35,6 +35,19 @@ export const ROTULO_CLASE: Readonly<Record<string, string>> = {
 }
 export const rotuloClase = (c: string): string => ROTULO_CLASE[c] ?? c
 
+/**
+ * Qué clases se muestran. En «Noche» el menú mediodía no se vende: con 0 unidades (ni incluidas) la fila no aparece
+ * (antes salía «0,00» y «−100 %» contra una base que sí tenía alguno, y confundía). Si una caja de noche sí registró
+ * alguno, la fila queda con sus unidades reales pero sin comparación (ver `sinComparar`). Solo pantalla: no cambia
+ * ningún cálculo. «Todo» y «Mañana», igual que antes.
+ */
+export function clasesVisibles<T extends { clase: string; unidades: number; incluidas: number }>(clases: T[], turno: FiltroTurno): T[] {
+  if (turno !== 'noche') return clases
+  return clases.filter(c => c.clase !== 'mediodia' || c.unidades + c.incluidas > 0)
+}
+/** En «Noche» el menú mediodía es una excepción suelta: compararlo contra otro período es ruido, va «—». */
+export const sinComparar = (clase: string, turno: FiltroTurno): boolean => turno === 'noche' && clase === 'mediodia'
+
 export const TAMANOS: readonly TamanoMesa[] = ['1', '2', '3-4', '5+']
 
 export interface ClasePorPersona {

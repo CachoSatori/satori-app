@@ -21,6 +21,10 @@
  *  · Mig 242: «Factor solo para esta compra» en «Compras a confirmar» (un bulto distinto al habitual: esa compra cuenta con
  *    otro factor y la regla sigue igual) y «Es producto, está bien» en «Servicios asociados a un producto» (sale de la lista,
  *    sin pasar a cuenta). Las dos dejan rastro en la base (quién, cuándo).
+ *  · Mig 262: las líneas de foto van JUNTAS por proveedor, con «Todo lo de este proveedor va a…» (una cuenta de gasto o
+ *    «No es compra» para planilla): con una confirmación que dice cuántas líneas, resuelve todas las pendientes de ese
+ *    proveedor y las que lleguen después (la pantalla aplica las reglas al cargar). «Proveedores que no son inventario»
+ *    lista las reglas con «Deshacer» (las líneas vuelven a la lista). Rastro en la base (quién, cuándo, regla).
  *  · Pieza 4 (mig 222): franja «Completar contenido · faltan N» (owner, contador; manager su local) que abre la lista en el
  *    mismo lugar (InvCompletarContenido, sin pestaña nueva). El catálogo que usan las guardas lleva la base y el contenido
  *    de `inv_costos` (`conContenido`): la guarda compara contra el contenido real, no contra el nombre.
@@ -28,7 +32,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activarProducto, avisoVisto, confirmarFoto, confirmarMovimiento, costoManual, descartarMovimiento, factorSoloCompra, getAvisosPrecio, getCola,
+  activarProducto, aplicarReglasFoto, avisoVisto, confirmarFoto, crearReglaFoto, quitarReglaFoto, confirmarMovimiento, costoManual, descartarMovimiento, factorSoloCompra, getAvisosPrecio, getCola,
   getContenidoPendientes, getCostos, resolverLinea, servicioProductoRevisado, sincronizarCompras,
 } from '../../shared/api/invCompras'
 import { aplicarCambio, puedeCompletar, puedeCorregir, type CambioContenido, type Pendientes } from '../../shared/fe/completarContenido'
@@ -36,9 +40,11 @@ import InvCompletarContenido from './InvCompletarContenido'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
   CATEGORIA_TEXTO, conContenido, costoTexto, textoAvisoProveedor, UNIDAD_TEXTO,
-  type AConfirmar, type AvisoPrecio, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat, type ServicioAProducto,
+  type AConfirmar, type AvisoPrecio, type AvisoReglaFoto, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat,
+  type ReglaFoto, type ServicioAProducto,
 } from '../../shared/fe/costos'
-import { DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
+import { cuentasDeGasto, DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
+import { agruparFotos, lineasDelProveedor, NO_COMPRA, TEXTO_NO_COMPRA, textoConfirmar, textoRegla } from '../../shared/fe/reglaFoto'
 import { factorUnidad } from '../../shared/fe/sugerencias'
 import InvPorFactura from './InvPorFactura'
 import InvProductos from './InvProductos'
@@ -96,9 +102,11 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const leer = useCallback(async (sincronizar: boolean) => {
     // aplicar lo aprendido a las facturas que llegaron (idempotente); si falla, igual se lee lo que hay
     const s = sincronizar ? await sincronizarCompras(null) : null
+    // 262: las reglas por proveedor resuelven las fotos que llegaron (idempotente); si falla, igual se lee lo que hay
+    const rf = sincronizar ? await aplicarReglasFoto(null) : null
     const [c, k, a, l, pc] = await Promise.all([getCola(null), getCostos(null), getAvisosPrecio(null, 8), getLocalesCorreo().catch(() => []),
       completa ? leerPendientes() : Promise.resolve(null)])
-    return { s, c, k, a, l, pc }
+    return { s, rf, c, k, a, l, pc }
   }, [completa])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leer>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
@@ -110,6 +118,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     setPendientes(r.pc && r.pc.ok ? r.pc.data : null)
     setPendientesFallo(r.pc === null ? false : !r.pc.ok)
     if (r.s && !r.s.ok) setAviso(r.s.error)
+    else if (r.rf && !r.rf.ok) setAviso(r.rf.error)
   }, [])
   const cargar = useCallback((sincronizar = false) => { void leer(sincronizar).then(aplicar) }, [leer, aplicar])
   useEffect(() => {
@@ -280,9 +289,17 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       {(fotos.recientes.length > 0 || fotos.anteriores.length > 0) && (
         <>
           <div className="vt-sl">Compras sin factura electrónica (proveedores que no emiten FE): confirmá cada línea</div>
-          {[...fotos.recientes, ...(verAnteriores ? fotos.anteriores : [])].map(f => (
-            <FotoCard key={JSON.stringify([f.document_id, f.indice, f.item])} f={f} local={local(f.location_id)}
-              productos={productos.filter(p => p.location_id === f.location_id)} cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
+          {agruparFotos([...fotos.recientes, ...(verAnteriores ? fotos.anteriores : [])]).map(g => (
+            <div key={g.clave} data-grupo-proveedor={g.supplier_id ?? ''} style={{ margin: '0 0 0.75rem' }}>
+              {g.supplier_id && (
+                <ReglaProveedor proveedor={g.proveedor} local={g.location_id} localTexto={local(g.location_id)} supplierId={g.supplier_id}
+                  lineas={lineasDelProveedor(cola.fotos, g.location_id, g.supplier_id)} cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
+              )}
+              {g.fotos.map(f => (
+                <FotoCard key={JSON.stringify([f.document_id, f.indice, f.item])} f={f} local={local(f.location_id)}
+                  productos={productos.filter(p => p.location_id === f.location_id)} cuentas={cola.cuentas} ocupado={!!ocupado} correr={correr} />
+              ))}
+            </div>
           ))}
           {fotos.anteriores.length > 0 && (
             <button className="tips-btn-ghost" onClick={() => setVerAnteriores(v => !v)}>
@@ -290,6 +307,10 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
             </button>
           )}
         </>
+      )}
+      {/* 262: reglas vigentes por proveedor, con «Deshacer»; avisos de la unión de proveedores */}
+      {((cola.reglas_foto ?? []).length > 0 || (cola.reglas_foto_avisos ?? []).length > 0) && (
+        <ReglasFoto reglas={cola.reglas_foto ?? []} avisos={cola.reglas_foto_avisos ?? []} cuentas={cola.cuentas} local={local} ocupado={!!ocupado} correr={correr} />
       )}
       {fotos.esperanFe > 0 && (
         <p data-bloque="fotos-esperan-fe" style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
@@ -438,6 +459,63 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
       {duda && <PreguntaMiles nombre="Factor correcto" d={duda} ocupado={ocupado}
         onElegir={t => { setFactor(t); if (pendiente === 'compra') corregirCompra(t); else corregir(t) }} />}
       {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>{err}</div>}
+    </div>
+  )
+}
+
+// ── 262: «Todo lo de este proveedor va a…» (cabecera de cada grupo de fotos) ─────────────────────────────────────────
+function ReglaProveedor({ proveedor, local, localTexto, supplierId, lineas, cuentas, ocupado, correr }: {
+  proveedor: string; local: string; localTexto: string; supplierId: string; lineas: number; cuentas: CuentaPl[]; ocupado: boolean; correr: Correr
+}) {
+  const [destino, setDestino] = useState('')
+  const gasto = cuentasDeGasto(cuentas)
+  return (
+    <div data-regla-proveedor={supplierId} style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.85rem', margin: '0 0 0.35rem' }}>
+      <strong style={ENVUELVE}>{proveedor}{localTexto}</strong>
+      <span style={{ color: 'var(--c-gris)' }}>· {lineas} línea{lineas === 1 ? '' : 's'}</span>
+      <select aria-label={`Todo lo de ${proveedor} va a`} value={destino} disabled={ocupado} onChange={e => setDestino(e.target.value)}>
+        <option value="">Todo lo de este proveedor va a…</option>
+        {gasto.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+        <option value={NO_COMPRA}>{TEXTO_NO_COMPRA}</option>
+      </select>
+      {destino && (
+        <button className="tips-btn" disabled={ocupado} onClick={() => {
+          if (!window.confirm(textoConfirmar(proveedor, lineas, destino, cuentas))) return
+          void correr(`r${supplierId}`, async () => {
+            const r = await crearReglaFoto(local, supplierId, destino)
+            if (r.ok) setDestino('')
+            return r
+          }, `Listo: lo de ${proveedor} ya no se confirma línea por línea.`)
+        }}>Aplicar a todo</button>
+      )}
+    </div>
+  )
+}
+
+function ReglasFoto({ reglas, avisos, cuentas, local, ocupado, correr }: {
+  reglas: ReglaFoto[]; avisos: AvisoReglaFoto[]; cuentas: CuentaPl[]; local: (id: string) => string; ocupado: boolean; correr: Correr
+}) {
+  return (
+    <div data-bloque="reglas-foto" style={{ margin: '0.5rem 0 1rem' }}>
+      <div className="vt-sl">Proveedores que no son inventario ({reglas.length})</div>
+      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0 0 0.4rem' }}>
+        Sus fotos no se confirman línea por línea: van solas a la cuenta (o salen como «no es compra»), también las que lleguen después.
+        «Deshacer» las devuelve a la lista de arriba.
+      </p>
+      {avisos.map(a => (
+        <p key={a.id} data-aviso-regla={a.id} style={{ fontSize: '0.8rem', color: 'var(--c-laca)', margin: '0 0 0.3rem' }}>
+          ⚠ {a.proveedor ?? '—'}{local(a.location_id)}: {a.nota_baja ?? 'la regla se dio de baja al unir proveedores'}. Revisá que la regla que quedó sea la correcta.
+        </p>
+      ))}
+      {reglas.map(r => (
+        <div key={r.id} data-regla={r.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', marginBottom: '0.3rem' }}>
+          <span style={ENVUELVE}>{textoRegla(r, cuentas)}{local(r.location_id)}</span>
+          <button className="tips-btn-ghost" disabled={ocupado} onClick={() => {
+            if (!window.confirm(`¿Deshacer la regla de ${r.proveedor ?? 'este proveedor'}?\n\nSus ${r.lineas} línea(s) vuelven a «Compras sin factura electrónica» para confirmarlas una por una. Queda con tu nombre y la hora.`)) return
+            void correr(`q${r.id}`, () => quitarReglaFoto(r.id), 'Listo: la regla se deshizo y sus líneas volvieron a la lista.')
+          }}>Deshacer</button>
+        </div>
+      ))}
     </div>
   )
 }

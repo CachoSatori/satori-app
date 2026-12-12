@@ -4,6 +4,7 @@
 //   · N1 por clase con su base de comparación, N2 y N3 a la vista, y la base rotulada («sobre el X % de las mesas»).
 //   · Mañana pone mediodía primero; las incluidas salen como «+ N incluidas».
 //   · Cobertura baja (< 80 %): aviso y gris. Sin mesas: el bloque lo dice (local sin PoS).
+//   · Noche: sin menú mediodía vendido la fila no sale (antes «0,00» y «−100 %»); con alguno real, sus unidades y «—».
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 
@@ -85,5 +86,47 @@ describe('«Mix por persona»', () => {
     H.mix.mockResolvedValue(parsearVentasMix({ turnos: [], grupos: [], saloneros: [], cuadre: {} }))
     render(<MixPorPersonaBloque local="nosara" periodo={periodo} bases={[]} />)
     expect(await screen.findByTestId('mix-vacio')).toBeTruthy()
+  })
+})
+
+// Base con algún menú mediodía cobrado en una caja de noche: con eso salía «−100 %» en «Noche».
+const BASE_CON_MEDIODIA = parsearVentasMix({
+  turnos: [turno('mañana', 20, 18, 40, 5), turno('noche', 60, 56, 120, 30)],
+  grupos: [grupo('mañana', '2', true, 18, 40, { mediodia: 30 }), grupo('noche', '3-4', true, 56, 120, { tapa: 40, mediodia: 4 })],
+  saloneros: [], cuadre: {},
+})
+const filasMix = () => [...document.querySelectorAll('table[aria-label="Mix por persona"] tbody tr')].map(tr => tr.getAttribute('data-clase'))
+const encabezadosTamano = () => [...document.querySelectorAll('table[aria-label="Mix por tamaño de mesa"] thead th')].map(th => th.textContent)
+
+describe('«Mix por persona» · Noche sin «Menú mediodía» fantasma', () => {
+  it('Noche sin mediodía vendido: la fila no sale (ni en el detalle por mesa) y no hay «−100 %»; Todo la sigue mostrando', async () => {
+    H.mix.mockImplementation(async (_l: string, d: string) => (d === periodo.desde ? RPC : BASE_CON_MEDIODIA))
+    render(<MixPorPersonaBloque local="santa-teresa" periodo={periodo} bases={['anteriorEquivalente']} />)
+    await screen.findByTestId('mix-bajada')
+    expect(filasMix()).toContain('mediodia')                                    // Todo: igual que antes
+    fireEvent.click(screen.getByRole('button', { name: 'Noche' }))
+    await waitFor(() => expect(filasMix()).not.toContain('mediodia'))
+    expect(encabezadosTamano()).not.toContain('Menú mediodía')
+    expect(document.querySelector('table[aria-label="Mix por persona"]')!.textContent).not.toContain('−100')
+    expect(document.querySelectorAll('table[aria-label="Mix por tamaño de mesa"] tbody tr')[0].children).toHaveLength(encabezadosTamano().length)
+    fireEvent.click(screen.getByRole('button', { name: 'Mañana' }))
+    await waitFor(() => expect(filasMix()[0]).toBe('mediodia'))                // Mañana: igual que antes
+  })
+  it('Noche con algún mediodía real: la fila queda con sus unidades y «—», sin comparación', async () => {
+    const conNoche = parsearVentasMix({
+      turnos: [turno('noche', 60, 56, 120, 30)],
+      grupos: [grupo('noche', '3-4', true, 56, 120, { tapa: 60, mediodia: 2 })],
+      saloneros: [], cuadre: {},
+    })
+    H.mix.mockImplementation(async (_l: string, d: string) => (d === periodo.desde ? conNoche : BASE_CON_MEDIODIA))
+    render(<MixPorPersonaBloque local="santa-teresa" periodo={periodo} bases={['anteriorEquivalente']} />)
+    await screen.findByTestId('mix-bajada')
+    fireEvent.click(screen.getByRole('button', { name: 'Noche' }))
+    await waitFor(() => expect(filasMix()).toContain('mediodia'))
+    const fila = document.querySelector('tr[data-clase="mediodia"]')!
+    expect(fila.textContent).toContain('0,02')                                  // 2 ÷ 120
+    expect(fila.querySelector('[data-sin-comparar]')!.textContent).toBe('—')
+    expect(fila.textContent).not.toMatch(/[▲▼]/)
+    expect(document.querySelector('tr[data-clase="tapa"]')!.textContent).toMatch(/▲/) // las demás siguen comparando
   })
 })

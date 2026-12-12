@@ -42,7 +42,7 @@ vi.mock('./lineasPeriodo', async orig => ({
 }))
 
 // A-001 (mig 255): las tapas por salonero salen de pos_ventas_mix. Ficticio: cada login de la fixture con 40 mesas,
-// 20 con tapa, 30 tapas y 100 productos de comida → «Tapas c/10» 3,0 y «Mesas con tapa» 50,0 %; 10 con postre y 5
+// 20 con tapa, 30 tapas y 100 productos de comida → «Tapas cada 10 productos» 3,0 y «Mesas con tapa» 50,0 %.; 10 con postre y 5
 // postres (mig 263) → «Postres cada 10 productos» 0,5 y «Mesas con postre» 25,0 %.
 const mixFalla = { si: false }
 vi.mock('../../shared/api/ventasMix', async orig => ({
@@ -78,7 +78,7 @@ const abrir = async (q = '') => {
 }
 const encabezados = () => [...document.querySelectorAll('table[aria-label="Equipo"] thead th')].map(th => th.textContent)
 const RANKING = ['#', 'Salonero', 'Venta', 'Personas (PAX)', 'Venta por persona', 'vs equipo de su turno', 'Prom/PAX cargado',
-  'Beb/PAX', 'Comida/bebida', 'Prom/plato', 'Ticket/ítem', 'Tapas c/10', 'Tapas en su venta', 'Mesas con tapa',
+  'Beb/PAX', 'Comida/bebida', 'Prom/plato', 'Ticket/ítem', 'Tapas cada 10 productos', 'Tapas en su venta', 'Mesas con tapa',
   'Postres cada 10 productos', 'Mesas con postre']
 const DETALLE = ['ICP', '% meta', 'Días', 'Consistencia', 'Tendencia', 'Racha']
 

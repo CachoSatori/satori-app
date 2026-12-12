@@ -70,7 +70,7 @@ export const FAMILIA_BEBIDA = 5
  * Agregar acá una familia que no esté en el valor servido rompería esa igualdad — hay un test
  * que lo fija.
  */
-const CATEGORIA_FAMILIA: Record<number, string> = {
+export const CATEGORIA_FAMILIA: Record<number, string> = {
   3:  'Rolls',
   5:  'Bebidas',
   2:  'Entradas',

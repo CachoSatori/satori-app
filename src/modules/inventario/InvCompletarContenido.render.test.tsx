@@ -13,6 +13,7 @@ const HOY = '2026-12-04'
 const H = vi.hoisted(() => ({ pendientes: [] as unknown[], costos: [] as unknown[], cola: null as unknown }))
 const api = vi.hoisted(() => ({
   sincronizarCompras: vi.fn(async () => ({ ok: true, data: {} })),
+  aplicarReglasFoto: vi.fn(async () => ({ ok: true, data: { lineas: 0 } })),   // 262
   getCola: vi.fn(async () => ({ ok: true, data: H.cola })),
   getCostos: vi.fn(async () => ({ ok: true, data: { hoy: '2026-12-04', productos: H.costos } })),
   getAvisosPrecio: vi.fn(async () => ({ ok: true, data: [] })),

@@ -29,6 +29,7 @@ import AltaProveedor from '../../shared/AltaProveedor'
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import { leerMonto, validarMovimiento, valorDelCuadro, MSG_MONTO_NEGATIVO } from './validarMovimiento'
+import { pagosIguales, horaCR, confirmarPagoRepetido, mismoMonto } from './pagoRepetido'
 import { errorDeCuadros, marcaIlegible } from './cuadrosMonto'
 import {
   reemplazarPago, aplicarReemplazos, reemplazosAbiertos, anotarEnAparato, leerReemplazos, guardarReemplazos,
@@ -458,10 +459,10 @@ export default function CashTurno({
   // ── Crash-safe pago persistence ──────────────────────────
   // Pagos are persisted to DB as soon as supplier + amount are set.
   // This means they survive browser crashes / phone dying.
-  const persistPago = useCallback(async (pago: PagoRow) => {
-    if (!openSession || !profile) return
-    if (!pago.supplier_id || !Number(pago.amount_crc)) return
-    if (pago.persistedId) return  // already in DB
+  const persistPago = useCallback(async (pago: PagoRow): Promise<string | null> => {
+    if (!openSession || !profile) return null
+    if (!pago.supplier_id || !Number(pago.amount_crc)) return null
+    if (pago.persistedId) return null  // already in DB
 
     try {
       const mov = await createCashMovement({
@@ -488,9 +489,11 @@ export default function CashTurno({
       // Ya está en la base → se mostrará vía dbPagos; quitamos el borrador en memoria.
       setPagos(prev => prev.filter(p => p.id !== pago.id))
       onMovAdded(mov)
+      return mov.id
     } catch (e) {
       // Queda como borrador (badge "sin guardar") y se reintenta al cierre — pero avisamos.
       onError(`El pago quedó SIN GUARDAR (${e instanceof Error ? e.message : 'sin conexión'}). Queda como borrador y se reintenta al cerrar — no lo borres.`)
+      return null
     }
   }, [openSession, profile, tc, onMovAdded, onError])
 
@@ -568,6 +571,7 @@ export default function CashTurno({
   const guardarCambioDePago = async (
     viejoId: string, auth: ManagerAuth,
     d: { amount_crc: number; amount_usd: number; supplier_id: string; supplier_name: string; method: string; reference: string; attachments: string[] },
+    okIds?: string[],   // (14-dic) «Sí, es otro pago»: marca con el id del pago nuevo
   ) => {
     if (!openSession || !profile) return
     if (altaCambioRef.current?.viejo !== viejoId) altaCambioRef.current = { viejo: viejoId, id: crypto.randomUUID() }
@@ -643,6 +647,7 @@ export default function CashTurno({
       return
     }
     if (r.nuevo) onMovAdded(r.nuevo)
+    if (r.nuevo && okIds && okIds.length > 0) void confirmarPagoRepetido(r.nuevo.id, okIds, 'Confirmado al cambiar el pago')
     if (r.estado === 'falta_borrar') {
       anotarReemplazos(prev => [...prev.filter(x => x.viejo !== r.reemplazo.viejo), r.reemplazo])
       onError(r.error
@@ -687,7 +692,13 @@ export default function CashTurno({
     finally { setTerminando(false) }
   }
 
-  const confirmPago = async () => {
+  // (14-dic) Posible pago repetido: mismo proveedor, monto y día CR que uno ya cargado. Avisa, no bloquea.
+  // Al cerrar el modal se olvida el aviso (ajuste de estado en el render, sin efecto).
+  const [avisoRepetido, setAvisoRepetido] = useState<CashMovement[] | null>(null)
+  const [modalAntes, setModalAntes] = useState(pagoModal)
+  if (modalAntes !== pagoModal) { setModalAntes(pagoModal); if (!pagoModal) setAvisoRepetido(null) }
+  // okIds: «Sí, es otro pago» → ids de los pagos iguales que el cajero confirmó como distintos.
+  const confirmPago = async (okIds?: string[]) => {
     // Montos PRIMERO (hallazgo 251): antes de pedir autorización y antes de borrar el movimiento viejo. Un $ ilegible
     // («12abc», «-») llegaba como '' y se guardaba $0 sin aviso; al editar, además, el pago viejo ya estaba borrado.
     // Se leen los cuadros con valorDelCuadro (badInput → NaN) y se valida el pago completo como quedaría. Si no vale:
@@ -711,6 +722,15 @@ export default function CashTurno({
     }
     if (old?.persistedId && old.pending) {
       onError('Este pago todavía no se sincronizó. Esperá a que se sincronice (o tocá «⟳ Sincronizar ahora») y después cambialo.'); return
+    }
+    // (14-dic) ¿Ya hay un pago igual hoy (mismo proveedor, monto y día)? En un borrador siempre; al editar un pago
+    // guardado, solo si cambia el proveedor o el monto. Se pregunta ANTES de la autorización; «Sí, es otro pago» sigue.
+    if (openSession && !okIds) {
+      const cambia = !old?.persistedId || old.supplier_id !== draftSup || !mismoMonto(old.amount_crc, old.amount_usd, vMonto.crc, vMonto.usd)
+      const propios = new Set([old?.id, old?.persistedId].filter((x): x is string => !!x))
+      const iguales = cambia ? pagosIguales({ supplier_id: draftSup, crc: vMonto.crc, usd: vMonto.usd, dia: openSession.session_date },
+        [...sessionMovements, ...allMovements], sessions, propios) : []
+      if (iguales.length > 0) { setAvisoRepetido(iguales); return }
     }
     let auth: ManagerAuth = { ok: true }
     if (old?.persistedId) {
@@ -736,7 +756,7 @@ export default function CashTurno({
       await guardarCambioDePago(old.persistedId, auth, {
         amount_crc: vMonto.crc, amount_usd: vMonto.usd, supplier_id: draftSup, supplier_name: prov?.name ?? '',
         method: draftMethod, reference: draftRef, attachments: fotoPaths,
-      })
+      }, okIds)
       setMovSaving(false)
       return
     }
@@ -756,8 +776,16 @@ export default function CashTurno({
     // más reciente arriba
     setPagos(prev => [pago, ...prev.filter(p => p.id !== pago.id)])
     setPagoModal(false)
-    await persistPago(pago)
+    const nuevoId = await persistPago(pago)
+    setAvisoRepetido(null)
+    // Marca persistente (mig 266): sin la 266 o sin red no se guarda; el par sigue en Pendientes hasta confirmarlo ahí.
+    if (nuevoId && okIds && okIds.length > 0) void confirmarPagoRepetido(nuevoId, okIds, 'Confirmado al cargar el pago')
     setMovSaving(false)
+  }
+  const esOtroPago = () => {
+    const ids = (avisoRepetido ?? []).map(m => m.id)
+    setAvisoRepetido(null)
+    void confirmPago(ids)
   }
 
   // Cerrar modal con Escape
@@ -1468,6 +1496,8 @@ export default function CashTurno({
         <AgregarAsistente
           openSession={openSession}
           suppliers={suppliers}
+          movimientos={[...sessionMovements, ...allMovements]}
+          sessions={sessions}
           role={profile.role}
           createdBy={profile.id}
           tc={tc}
@@ -1619,9 +1649,31 @@ export default function CashTurno({
               </div>
             </div>
 
-            <div className="cd-modal-actions" style={{ marginTop: '1rem' }}>
+            {avisoRepetido && avisoRepetido.length > 0 && (
+              <div role="alertdialog" aria-label="¿Es repetido?" className="pago-repetido-aviso"
+                style={{ marginTop: '1rem', padding: '0.75rem', borderRadius: 8, border: '1px solid var(--c-laca)', background: 'rgba(200, 60, 40, 0.08)' }}>
+                <div style={{ fontWeight: 700, marginBottom: 4 }}>⚠ ¿Es repetido?</div>
+                <div style={{ fontSize: '0.8rem', marginBottom: 6 }}>
+                  {avisoRepetido.length === 1 ? 'Ya hay un pago igual hoy' : `Ya hay ${avisoRepetido.length} pagos iguales hoy`} (mismo proveedor y monto):
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem' }}>
+                  {avisoRepetido.map(m => (
+                    <li key={m.id} data-testid="pago-igual">
+                      {horaCR(m.created_at)} · ref. «{m.description || 'sin referencia'}» · {m.created_by === profile?.id ? 'cargado por vos' : 'cargado por otra persona'}
+                      {m.status === 'pendiente' ? ' · pendiente' : ''}
+                    </li>
+                  ))}
+                </ul>
+                <div className="cd-modal-actions" style={{ marginTop: '0.6rem' }}>
+                  <button className="tips-btn-ghost" onClick={() => setAvisoRepetido(null)}>Cancelar</button>
+                  <button className="cd-btn-green" onClick={esOtroPago} disabled={movSaving}>Sí, es otro pago</button>
+                </div>
+              </div>
+            )}
+
+            <div className="cd-modal-actions" style={{ marginTop: '1rem' }} hidden={!!avisoRepetido}>
               <button className="tips-btn-ghost" onClick={() => setPagoModal(false)}>Cancelar</button>
-              <button className="cd-btn-green" onClick={confirmPago} disabled={!draftSup || !Number(draftCRC) || movSaving}>
+              <button className="cd-btn-green" onClick={() => void confirmPago()} disabled={!draftSup || !Number(draftCRC) || movSaving}>
                 {movSaving ? 'Guardando…' : editId ? '✓ Guardar cambios' : '✓ Confirmar pago'}
               </button>
             </div>

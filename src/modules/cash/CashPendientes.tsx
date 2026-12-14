@@ -12,6 +12,7 @@ import { comprobantePago } from './comprobanteProveedor'
 import { agruparEnvios, type ReceptorPago } from './envioPagoProveedor'
 import { SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
 import { useCruceFe } from './useCruceFe'
+import PagosRepetidos from './PagosRepetidos'
 
 interface Props {
   movements: CashMovement[]
@@ -278,6 +279,8 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
   // el modal de crédito y se perdería su comprobante (lo prueba CashModule.comprobante.test.tsx).
   return (
     <div>
+      {/* (14-dic) Posible pago repetido (mig 266): también los aprobados, que no son pendientes. */}
+      <PagosRepetidos rol={rol} recarga={movements} />
       {!totalCount ? (
         <div className="tips-empty-state">
           <div style={{ fontSize: '2rem', marginBottom: '0.75rem' }}>✓</div>

@@ -66,6 +66,15 @@ describe('InvUbicar · por confirmar', () => {
     expect(await screen.findByText('No falta nada por confirmar.')).toBeTruthy()
   })
 
+  it('265: lo agregado desde la tablet dice «Agregado desde el aparato» con quién y qué aparato (no «De la planilla»)', async () => {
+    H.ubicarPendientes.mockResolvedValue(ok({ ...PEND(), porConfirmar: [
+      { productoId: 'p9', nombre: 'Gin ficticio', unidad: 'botella', lugarId: 'L1', fuente: 'aparato', nombreOrigen: null, yaEn: [],
+        agregado: { por: 'Ana F.', aparato: 'Tablet ficticia', en: '2026-12-14T12:00:00Z' } }] }))
+    render(<InvUbicar local="loc" area="barra" />)
+    expect(await screen.findByText('Agregado desde el aparato · Ana F. · Tablet ficticia')).toBeTruthy()
+    expect(screen.queryByText('De la planilla')).toBeNull()
+  })
+
   it('«Deshacer» llama a la base con el último toque y vuelve a leer la lista (queda como estaba)', async () => {
     H.ubicarPendientes.mockResolvedValue(ok(PEND()))
     H.ubicar.mockResolvedValue(ok({ accion: 'A9', productoId: 'p1', lugares: [] }))

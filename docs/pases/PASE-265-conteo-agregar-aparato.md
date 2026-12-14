@@ -73,6 +73,5 @@ aparece solo porque lee `inv_producto_lugar`), `cash_movements` (I5), sagrados.
   «+ Agregar a <lugar>» → tocarlo → aparece al final de la lista con el teclado abierto y el aviso «… agregado a <lugar>.
   Queda por confirmar para el jefe del área». Contarlo y enviar.
 - En la app grande (owner o jefe del área): Lugares → Ubicar productos → **Por confirmar**: aparece en ese lugar.
-  «✓ Va acá» lo confirma; «✗» lo saca. **Hasta que se cambie la etiqueta en `InvUbicar.tsx` (después del #545), la fila
-  dice «De la planilla»** (ver el PR).
+  La fila dice «Agregado desde el aparato · <quién> · <aparato>». «✓ Va acá» lo confirma; «✗» lo saca.
 - Primer día: cuántas propuestas `aparato` y cuántas se confirmaron o sacaron; ningún aparato cerca del tope.

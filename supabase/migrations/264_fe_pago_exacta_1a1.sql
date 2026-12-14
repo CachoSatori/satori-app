@@ -29,8 +29,8 @@
 -- (I5: nada de acá los escribe), documents, fe_cruces, sagrados ni el corte. Sin pg_net. No hay cruce automático: el
 -- interruptor cruce_exacta_auto (216) está apagado y «solas» queda a firma del dueño.
 -- Guarda (R13): md5 sin espacios de fe_conciliacion (de su salida dependen los pares), fe_pago_grupo_deshacer y la guarda
--- del trigger de la 211, leídos en PROD y en staging (solo lectura, 14-dic, ledger 263): iguales. Ninguna función
--- existente se reemplaza. Vuelta atrás: scripts/sql/264_rollback.sql. Pruebas: scripts/sql/264_pruebas.py --armar.
+-- del trigger de la 211, leídos en PROD y en staging (solo lectura, 14-dic, ledger 263): iguales; y que la 264 no esté en
+-- el ledger. Ninguna función existente se reemplaza. Vuelta atrás: scripts/sql/264_rollback.sql. Pruebas: scripts/sql/264_pruebas.py --armar.
 -- PASE: docs/pases/PASE-264-pago-exacta-1a1.md.
 
 begin;
@@ -59,6 +59,10 @@ begin
      or to_regprocedure('public._fe_pago_exactas(text,jsonb)') is not null
      or to_regprocedure('public.fe_pago_exacta_confirmar(uuid)') is not null then
     raise exception '264: ya existen funciones de la 264: se para sin tocar nada';
+  end if;
+  -- ledger: la 264 no puede estar ya aplicada (Branching la anota DESPUÉS de correrla)
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '264') then
+    raise exception '264: la 264 ya está en el ledger: se para sin tocar nada';
   end if;
 end
 $guarda264$;

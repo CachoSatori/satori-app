@@ -37,6 +37,11 @@ MUTACIONES: dict[str, tuple[str | None, str, str, set[str]]] = {
     'confirma_cualquiera': (_CF, 'x where x.movimiento = p_movimiento', 'x where true', {'K3', 'L3', 'L2'}),
     # confirmar también un empate
     'confirma_empate': (_CF, " and x.tipo = 'exacta'", '', {'L'}),
+    # el día del pago en UTC (no CR)
+    'fecha_utc': (_EX, "(m.created_at at time zone 'America/Costa_Rica')::date as fp", "(m.created_at at time zone 'UTC')::date as fp", {'W1'}),
+    # la ventana de 130 días con la fecha UTC del servidor
+    'ventana_utc': (_EX, "(((now() at time zone 'America/Costa_Rica')::date - 130)::timestamp) at time zone 'America/Costa_Rica'",
+                    "(current_date - 130)::timestamptz", {'W130'}),
     # la interna abierta
     'interna_abierta': (None, 'grant execute on function public._fe_pago_exactas(text, jsonb) to authenticated', '', {'P2'}),
 }
@@ -98,9 +103,11 @@ def texto(s: str, tag: str) -> str:
 
 def armar() -> str:
     b = BATERIA.read_text(encoding='utf-8')
-    for m in ('\n-- @@264@@\n', '\n-- @@mutaciones@@\n', 'execute @@264G_texto@@', 'execute @@264R_texto@@'):
+    for m in ('\n-- @@264@@\n', '\n-- @@mutaciones@@\n', 'execute @@264G_texto@@', 'execute @@264R_texto@@', "values ('mig', @@264M_texto@@)"):
         assert b.count(m) == 1, m
-    b = b.replace('\n-- @@264@@\n', '\n' + cuerpo_mig() + '\n')
+    # la 264 se aplica desde el mismo texto que usan las guardas (G1–G3), una sola copia
+    b = b.replace('\n-- @@264@@\n', "\ndo $a264$ begin execute (select t.v from _txt264 t where t.k = 'mig'); end $a264$;\n")
+    b = b.replace("values ('mig', @@264M_texto@@)", "values ('mig', " + texto(cuerpo_mig(), 'm264') + ')')
     b = b.replace('\n-- @@mutaciones@@\n', '\n' + '\n'.join(bloque_mutacion(n) for n in MUTACIONES) + '\n')
     b = b.replace('execute @@264G_texto@@', 'execute ' + texto(guarda(), 'g264'))
     return b.replace('execute @@264R_texto@@', 'execute ' + texto(cuerpo(ROLLBACK.read_text(encoding='utf-8')), 'r264'))

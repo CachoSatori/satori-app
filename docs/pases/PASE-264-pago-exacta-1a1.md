@@ -32,7 +32,8 @@ Cruce de compras, sagrados. **Sin cruce automático** y **sin backfill** de los 
 - Guarda (md5 sin espacios de `prosrc`, prod = staging, ledger 263, 14-dic): `fe_conciliacion`
   `5f3756776e1fb7224cb1a120dc608e17` · `fe_pago_grupo_deshacer` `29cb4a739aff1bbb27e4a7da16591da8` ·
   `_fe_pago_grupo_candidato_guarda` `2ecf2d92654c1d007e39e5e9b8d516cb` · check de origen = el de la 211 · las tres
-  funciones nuevas no existen.
+  funciones nuevas no existen · la 264 no está en el ledger. Si algo no calza, para sin tocar nada (probado en staging:
+  G1–G3; rota a propósito, la prueba lo detecta: Gm1, Gm3).
 - Blob de `supabase/migrations/264_fe_pago_exacta_1a1.sql`: anotar al firmar (`git rev-parse <sha>:supabase/migrations/264_fe_pago_exacta_1a1.sql`).
 
 ## 3. P2 (prod Santa Teresa, solo lectura)

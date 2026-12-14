@@ -10,7 +10,9 @@
 -- tiene pareja) · Q dos pagos iguales a distinta distancia: gana el más cercano · R con p_con_cruce trae el cruce · D a 10 días: no · E diferencia de ₡1,50: no · F pago con foto FACTURA (recepción): no entra (manda
 -- el cruce por la foto, aunque la foto no calce con la FE) · G FE de OTRO proveedor con el mismo total: no · H rechazado: no · J muchas FE libres (> 14):
 -- la exacta igual aparece · K confirmar une (origen exacta_264, pago_via grupo), segunda vez se frena, deshacer la
--- devuelve · L un empate no se confirma · L3 el pago sin pareja tampoco · P permisos · I5 · 90 guarda · 91 vuelta atrás.
+-- devuelve · L un empate no se confirma · L3 el pago sin pareja tampoco · W1/W2 borde 23:30/00:30 CR de los 7 días ·
+-- W130 borde CR de la ventana de 130 días · G1–G3 guarda md5 y ledger (para sin tocar nada; Gm las rompe y muerde) ·
+-- P permisos · I5 · 90 guarda · 91 vuelta atrás.
 begin;
 create temp table _r264 (n serial, caso text, ok boolean, detalle text) on commit drop;
 grant all on _r264 to public;
@@ -143,6 +145,30 @@ select pg_temp.fe('fj' || n, 100 + n, 1, 3 + (n % 20), 11110 + n) from generate_
 select pg_temp.pago('pj', 's1', 2, 4444, 'proforma'), pg_temp.fe('fjx', 99, 1, 3, 4444.4);
 -- Q · una FE, dos pagos iguales a DISTINTA distancia (0 y 2 días): gana el más cercano; el otro queda sin pareja
 select pg_temp.fe('fq', 11, 1, 35, 12000), pg_temp.pago('pq1', 's1', 35, 12000), pg_temp.pago('pq2', 's1', 37, 12000);
+-- W · bordes de fecha CR. W1: pago 23:30 CR del día −28 y FE 00:30 CR del día −20 = 8 días CR (en UTC serían 7): sin
+-- pareja. W2: pago 23:30 CR del −40 y FE 00:30 CR del −33 = 7 días CR: pareja (borde incluido).
+select pg_temp.pago('pw', 's1', 28, 13000), pg_temp.fe('fw', 12, 1, 20, 13000);
+select pg_temp.pago('pv', 's1', 40, 13500), pg_temp.fe('fv', 13, 1, 33, 13500);
+update public.cash_movements set created_at = (pg_temp.d(28) + time '23:30') at time zone 'America/Costa_Rica' where id = pg_temp.id('pw');
+update public.cash_movements set created_at = (pg_temp.d(40) + time '23:30') at time zone 'America/Costa_Rica' where id = pg_temp.id('pv');
+update public.fe_comprobantes set fecha_emision = (pg_temp.d(20) + time '00:30') at time zone 'America/Costa_Rica',
+       recibido_en = (pg_temp.d(20) + time '00:30') at time zone 'America/Costa_Rica' where id = pg_temp.id('fw');
+update public.fe_comprobantes set fecha_emision = (pg_temp.d(33) + time '00:30') at time zone 'America/Costa_Rica',
+       recibido_en = (pg_temp.d(33) + time '00:30') at time zone 'America/Costa_Rica' where id = pg_temp.id('fv');
+-- W130 · la ventana de 130 días en fecha CR (el cruce real solo trae FE de 120 días: se le pasa un cruce armado a la
+-- interna). Pago a las 00:30 CR del día −130 (entra) y a las 23:30 CR del día −131 (no entra), cada uno con su FE.
+select pg_temp.pago('p130', 's1', 130, 14100), pg_temp.pago('p131', 's1', 131, 14200);
+update public.cash_movements set created_at = (pg_temp.d(130) + time '00:30') at time zone 'America/Costa_Rica' where id = pg_temp.id('p130');
+update public.cash_movements set created_at = (pg_temp.d(131) + time '23:30') at time zone 'America/Costa_Rica' where id = pg_temp.id('p131');
+insert into _id264 values ('f130', '00000000-0000-4000-8264-0000000f0130'), ('f131', '00000000-0000-4000-8264-0000000f0131');
+create function pg_temp.syn() returns text language plpgsql as $$ begin return (
+  select coalesce(string_agg(pg_temp.k(x.movimiento) || '→' || pg_temp.k(x.comprobante), ' ' order by pg_temp.k(x.movimiento)), '')
+    from public._fe_pago_exactas('prueba-264a', jsonb_build_object('recepciones', '[]'::jsonb, 'comprobantes', jsonb_build_array(
+      jsonb_build_object('id', pg_temp.id('f130'), 'tipo', 'factura', 'pago_via', null, 'estado', 'espera_recepcion', 'supplier_id', pg_temp.id('s1'),
+                         'location_id', 'prueba-264a', 'moneda', 'CRC', 'esperado', 14100, 'fecha_emision', pg_temp.d(124)),
+      jsonb_build_object('id', pg_temp.id('f131'), 'tipo', 'factura', 'pago_via', null, 'estado', 'espera_recepcion', 'supplier_id', pg_temp.id('s1'),
+                         'location_id', 'prueba-264a', 'moneda', 'CRC', 'esperado', 14200, 'fecha_emision', pg_temp.d(125))))) x);
+end $$;
 create temp table _m264 on commit drop as
 select count(*) as n, md5(string_agg(m::text, '|' order by m.id)) as h from public.cash_movements m where m.location_id = 'prueba-264a';
 grant select on _m264 to public;
@@ -166,6 +192,10 @@ begin
   caso := 'J2'; ok := (select count(*) = count(distinct split_part(p, '→', 1)) and count(*) = count(distinct split_part(p, '→', 2))
                          from regexp_split_to_table(pg_temp.pares(), ' ') p where p not like '%~');
   detalle := 'en las exactas, cada FE y cada pago una sola vez'; return next;
+  caso := 'W1'; ok := pg_temp.par('pw') = 'pw→-'; detalle := 'pago 23:30 CR y FE 00:30 CR a 8 días CR (7 en UTC): sin pareja'; return next;
+  caso := 'W2'; ok := pg_temp.par('pv') = 'pv→fv'; detalle := 'pago 23:30 CR y FE 00:30 CR a 7 días CR: pareja (borde incluido)'; return next;
+  v := pg_temp.syn();
+  caso := 'W130'; ok := v = 'p130→f130'; detalle := 'ventana CR: 00:30 del día −130 entra, 23:30 del −131 no · ' || v; return next;
   v := pg_temp.ver(pg_temp.ow(), 'select public.fe_pago_exactas(''prueba-264a'', true)::text');
   caso := 'R'; ok := (v::jsonb -> 'cruce') = (pg_temp.ver(pg_temp.ow(), 'select public.fe_conciliacion(''prueba-264a'', 120)::text'))::jsonb
          and jsonb_array_length(v::jsonb -> 'pares') > 0
@@ -203,6 +233,55 @@ grant execute on all functions in schema pg_temp to public;
 
 -- antes de la 264 (P2 del cambio): ninguna función nueva
 select pg_temp.ok('0 antes: no existe fe_pago_exactas', to_regprocedure('public.fe_pago_exactas(text,boolean)') is null);
+
+-- ═══ G · guarda md5 y ledger, ANTES de aplicar la 264: cada una rompe algo en un subbloque, corre la 264 entera y tiene
+-- que parar con su mensaje SIN tocar nada (check de la 211 igual, ninguna función nueva). Gm: la guarda rota a propósito
+-- (sin esa comprobación) → la 264 corre y la prueba lo detecta (muerde).
+create temp table _txt264 (k text primary key, v text) on commit drop;
+insert into _txt264 values ('mig', @@264M_texto@@);
+insert into _txt264 select 'sin_md5', replace(v, 'raise exception ''264: public._fe_pago_grupo_candidato_guarda no es la esperada', 'raise notice ''264: x') from _txt264 where k = 'mig';
+insert into _txt264 select 'sin_ledger', replace(v, 'raise exception ''264: la 264 ya está en el ledger', 'raise notice ''264: x') from _txt264 where k = 'mig';
+create function pg_temp.guarda(p_romper text, p_mig text, p_espera text) returns text language plpgsql as $$
+declare v text; w text; d text;
+begin
+  begin
+    if p_romper = 'ledger' then
+      insert into supabase_migrations.schema_migrations (version, name) values ('264', 'prueba 264');
+    else
+      d := pg_get_functiondef(p_romper::regprocedure);
+      if p_romper like '%candidato_guarda%' then
+        execute replace(d, 'return new;', 'return new; -- cambiada');
+      else
+        execute replace(d, '''Solo owner, contador y manager ven el cruce de compras''', '''Solo owner, contador y manager ven el cruce de compras.''');
+      end if;
+    end if;
+    begin
+      execute (select t.v from _txt264 t where t.k = p_mig);
+      v := 'corrió';
+    exception when others then v := sqlerrm;
+    end;
+    raise exception 'G:%|%', case when v like p_espera
+                                   and (select pg_get_constraintdef(c.oid) from pg_constraint c where c.conname = 'fe_pago_grupos_origen_chk')
+                                       = 'CHECK (((origen IS NULL) OR (origen = ''candidato_211''::text)))'
+                                   and to_regprocedure('public.fe_pago_exactas(text,boolean)') is null
+                                   and to_regprocedure('public._fe_pago_exactas(text,jsonb)') is null then 1 else 0 end, v;
+  exception when others then w := sqlerrm;
+  end;
+  return w;
+end $$;
+select pg_temp.ok('G1 guarda md5: la guarda del trigger de la 211 cambiada → para sin tocar nada', g like 'G:1|%', g)
+  from (select pg_temp.guarda('public._fe_pago_grupo_candidato_guarda()', 'mig', '264: public._fe_pago_grupo_candidato_guarda no es la esperada%') g) x;
+select pg_temp.ok('G2 guarda md5: fe_conciliacion cambiada → para sin tocar nada', g like 'G:1|%', g)
+  from (select pg_temp.guarda('public.fe_conciliacion(text,integer)', 'mig', '264: public.fe_conciliacion no es la esperada%') g) x;
+select pg_temp.ok('G3 guarda ledger: la 264 ya en el ledger → para sin tocar nada', g like 'G:1|%', g)
+  from (select pg_temp.guarda('ledger', 'mig', '264: la 264 ya está en el ledger%') g) x;
+select pg_temp.ok('Gm1 sin la comprobación md5 la 264 corre y G1 lo detecta (muerde)', g like 'G:0|%', g)
+  from (select pg_temp.guarda('public._fe_pago_grupo_candidato_guarda()', 'sin_md5', '264: public._fe_pago_grupo_candidato_guarda no es la esperada%') g) x;
+select pg_temp.ok('Gm3 sin la comprobación del ledger la 264 corre y G3 lo detecta (muerde)', g like 'G:0|%', g)
+  from (select pg_temp.guarda('ledger', 'sin_ledger', '264: la 264 ya está en el ledger%') g) x;
+select pg_temp.ok('G0 después de las guardas todo sigue como antes (nada quedó a medias)',
+  to_regprocedure('public.fe_pago_exactas(text,boolean)') is null
+  and not exists (select 1 from supabase_migrations.schema_migrations where version = '264'));
 
 -- ── La 264 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@264@@

@@ -10,6 +10,7 @@ const H = vi.hoisted(() => ({
   lugaresLeer: vi.fn(), ubicarPendientes: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
+vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
 import InvConteos from './InvConteos'
 
 const ok = <T,>(data: T) => ({ ok: true, data })

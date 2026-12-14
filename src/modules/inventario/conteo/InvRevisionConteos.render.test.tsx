@@ -11,6 +11,7 @@ const H = vi.hoisted(() => ({
   stockLeer: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
+vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
 import { InvRevisionConteos } from './InvRevisionConteos'
 import { MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, motivoAConfirmar } from './revisionLogica'
 

@@ -29,7 +29,7 @@ import AltaProveedor from '../../shared/AltaProveedor'
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import { leerMonto, validarMovimiento, valorDelCuadro, MSG_MONTO_NEGATIVO } from './validarMovimiento'
-import { pagosIguales, horaCR, confirmarPagoRepetido } from './pagoRepetido'
+import { pagosIguales, horaCR, confirmarPagoRepetido, mismoMonto } from './pagoRepetido'
 import { errorDeCuadros, marcaIlegible } from './cuadrosMonto'
 import {
   reemplazarPago, aplicarReemplazos, reemplazosAbiertos, anotarEnAparato, leerReemplazos, guardarReemplazos,
@@ -571,6 +571,7 @@ export default function CashTurno({
   const guardarCambioDePago = async (
     viejoId: string, auth: ManagerAuth,
     d: { amount_crc: number; amount_usd: number; supplier_id: string; supplier_name: string; method: string; reference: string; attachments: string[] },
+    okIds?: string[],   // (14-dic) «Sí, es otro pago»: marca con el id del pago nuevo
   ) => {
     if (!openSession || !profile) return
     if (altaCambioRef.current?.viejo !== viejoId) altaCambioRef.current = { viejo: viejoId, id: crypto.randomUUID() }
@@ -646,6 +647,7 @@ export default function CashTurno({
       return
     }
     if (r.nuevo) onMovAdded(r.nuevo)
+    if (r.nuevo && okIds && okIds.length > 0) void confirmarPagoRepetido(r.nuevo.id, okIds, 'Confirmado al cambiar el pago')
     if (r.estado === 'falta_borrar') {
       anotarReemplazos(prev => [...prev.filter(x => x.viejo !== r.reemplazo.viejo), r.reemplazo])
       onError(r.error
@@ -708,12 +710,6 @@ export default function CashTurno({
     const vMonto = validarMovimiento({ tipo: 'egreso_mercaderia', crc: crcCuadro, usd: usdCuadro }, editId ? 'edicion' : 'alta')
     if (!vMonto.ok) { onError(vMonto.error); return }
     if (!draftSup || !vMonto.crc || movSaving) return  // proveedor + ₡ requeridos · anti doble-submit
-    // (14-dic) Alta nueva: ¿ya hay un pago igual hoy? Se pregunta una vez; «Sí, es otro pago» sigue y deja la marca.
-    if (!editId && openSession && !okIds) {
-      const iguales = pagosIguales({ supplier_id: draftSup, crc: vMonto.crc, usd: vMonto.usd, dia: openSession.session_date },
-        [...sessionMovements, ...allMovements], sessions)
-      if (iguales.length > 0) { setAvisoRepetido(iguales); return }
-    }
     // Editar un pago YA guardado = reemplazo (borra el movimiento viejo + re-crea) → requiere la
     // MISMA autorización de gerencia que el borrado. Antes este camino llamaba la cascada SIN
     // credenciales y la RPC (mig 044) rechazaba al cajero con "No autorizado" sin pedirle nada.
@@ -726,6 +722,15 @@ export default function CashTurno({
     }
     if (old?.persistedId && old.pending) {
       onError('Este pago todavía no se sincronizó. Esperá a que se sincronice (o tocá «⟳ Sincronizar ahora») y después cambialo.'); return
+    }
+    // (14-dic) ¿Ya hay un pago igual hoy (mismo proveedor, monto y día)? En un borrador siempre; al editar un pago
+    // guardado, solo si cambia el proveedor o el monto. Se pregunta ANTES de la autorización; «Sí, es otro pago» sigue.
+    if (openSession && !okIds) {
+      const cambia = !old?.persistedId || old.supplier_id !== draftSup || !mismoMonto(old.amount_crc, old.amount_usd, vMonto.crc, vMonto.usd)
+      const propios = new Set([old?.id, old?.persistedId].filter((x): x is string => !!x))
+      const iguales = cambia ? pagosIguales({ supplier_id: draftSup, crc: vMonto.crc, usd: vMonto.usd, dia: openSession.session_date },
+        [...sessionMovements, ...allMovements], sessions, propios) : []
+      if (iguales.length > 0) { setAvisoRepetido(iguales); return }
     }
     let auth: ManagerAuth = { ok: true }
     if (old?.persistedId) {
@@ -751,7 +756,7 @@ export default function CashTurno({
       await guardarCambioDePago(old.persistedId, auth, {
         amount_crc: vMonto.crc, amount_usd: vMonto.usd, supplier_id: draftSup, supplier_name: prov?.name ?? '',
         method: draftMethod, reference: draftRef, attachments: fotoPaths,
-      })
+      }, okIds)
       setMovSaving(false)
       return
     }

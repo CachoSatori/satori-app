@@ -524,6 +524,10 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
 
   // (14-dic) Posible pago repetido: el aviso pide «Sí, es otro pago» o «Cancelar». No bloquea.
   const [repetidos, setRepetidos] = useState<CashMovement[] | null>(null)
+  // Si cambia el proveedor o el monto con el aviso abierto, el aviso se cierra: «Confirmar» vuelve a evaluar con lo nuevo.
+  const claveRepetido = `${resolvedSupplierId ?? ''}|${amountCRC}|${amountUSD}`
+  const [claveAviso, setClaveAviso] = useState(claveRepetido)
+  if (claveAviso !== claveRepetido) { setClaveAviso(claveRepetido); if (repetidos) setRepetidos(null) }
   // okIds: los pagos iguales que el cajero confirmó como distintos («Sí, es otro pago»).
   const confirmar = async (okIds?: string[]) => {
     if (!montoOk || saving || guardandoRef.current || verificando || pendiente) return

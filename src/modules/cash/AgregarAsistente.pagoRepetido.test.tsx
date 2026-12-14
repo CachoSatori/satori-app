@@ -71,6 +71,17 @@ describe('AgregarAsistente · posible pago repetido', () => {
     expect(m.confirmarSpy).not.toHaveBeenCalled()
   })
 
+  it('cambiar el monto con el aviso abierto lo cierra y «Confirmar» vuelve a evaluar', async () => {
+    abrir(); monto('30000'); confirmar()
+    await screen.findByRole('alertdialog')
+    monto('30002')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    confirmar()
+    await waitFor(() => expect(m.createSpy).toHaveBeenCalledTimes(1))
+    expect(m.createSpy.mock.calls[0][0]).toMatchObject({ amount_crc: 30002 })
+    expect(m.confirmarSpy).not.toHaveBeenCalled()
+  })
+
   it('₡2 de diferencia: sin aviso, crea directo y sin marca', async () => {
     abrir(); monto('30002'); confirmar()
     await waitFor(() => expect(m.createSpy).toHaveBeenCalledTimes(1))

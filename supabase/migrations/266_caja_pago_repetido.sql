@@ -11,7 +11,7 @@
 --         CR (el del turno; sin turno, el día CR del registro: regla 11) y MISMO monto (₡ a ±1 y $ exacto), que nadie
 --         confirmó como «es otro pago». Owner, contador, manager y cajero, solo de sus locales (mis_locales()).
 --       caja_pago_repetido_confirmar(pago, otros, nota): «Sí, es otro pago» → una fila por par en
---         caja_pago_repetido_ok con quién, rol y cuándo. Solo pares que de verdad son iguales y visibles.
+--         caja_pago_repetido_ok con quién, rol y cuándo. Solo pares que de verdad son iguales, visibles y sin rechazados.
 --   · Si se borra (o se rechaza) uno de los dos pagos, el par deja de salir solo. La FK borra la confirmación con el pago.
 -- NO cambia: cash_movements (I5: nada de acá los escribe), montos, estados, sagrados ni ninguna función existente.
 -- Sin pg_net. Guarda: que nada de la 266 exista y que la 266 no esté en el ledger.
@@ -155,10 +155,13 @@ begin
   if not found or not (v_m.location_id = any (v_locs)) then
     raise exception 'Ese pago no existe o no es de tu local' using errcode = '42501';
   end if;
+  if v_m.status::text = 'rechazado' then
+    raise exception 'Ese pago está rechazado: no cuenta como pago, no hay nada que confirmar' using errcode = '22023';
+  end if;
   foreach v_otro in array p_otros loop
     continue when v_otro = p_mov;
     select * into v_o from public.cash_movements where id = v_otro;
-    if not found or v_o.location_id is distinct from v_m.location_id
+    if not found or v_o.status::text = 'rechazado' or v_o.location_id is distinct from v_m.location_id
        or v_o.supplier_id is distinct from v_m.supplier_id or v_m.supplier_id is null
        or abs(coalesce(v_o.amount_crc, 0) - coalesce(v_m.amount_crc, 0)) > 1
        or coalesce(v_o.amount_usd, 0) <> coalesce(v_m.amount_usd, 0)
@@ -176,6 +179,6 @@ $function$;
 revoke all on function public.caja_pago_repetido_confirmar(uuid, uuid[], text) from public, anon, authenticated;
 grant execute on function public.caja_pago_repetido_confirmar(uuid, uuid[], text) to authenticated;
 comment on function public.caja_pago_repetido_confirmar(uuid, uuid[], text) is
-  'Mig 266. «Sí, es otro pago»: guarda el par (pago, cada otro) en caja_pago_repetido_ok con quién, rol y cuándo, si de verdad son iguales (proveedor, local, día CR, monto) y del local del usuario. Devuelve cuántos pares nuevos. No toca cash_movements.';
+  'Mig 266. «Sí, es otro pago»: guarda el par (pago, cada otro) en caja_pago_repetido_ok con quién, rol y cuándo, si de verdad son iguales (proveedor, local, día CR, monto), ninguno rechazado y del local del usuario. Devuelve cuántos pares nuevos. No toca cash_movements.';
 
 commit;

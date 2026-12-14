@@ -122,6 +122,8 @@ select pg_temp.r('C18 confirmar otra vez → 0', pg_temp.como(pg_temp.k('CA'), f
 select pg_temp.r('C19 pagos distintos no se confirman', pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.caja_pago_repetido_confirmar(%L, array[%L]::uuid[])', pg_temp.k('M8'), pg_temp.k('M9')))) = '22023');
 select pg_temp.r('C20 cajero A no confirma un pago de B', pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.caja_pago_repetido_confirmar(%L, array[%L]::uuid[])', pg_temp.k('MB'), pg_temp.k('M1')))) = '42501');
 select pg_temp.r('C21 salonero no confirma', pg_temp.err(pg_temp.como(pg_temp.k('SA'), format('public.caja_pago_repetido_confirmar(%L, array[%L]::uuid[])', pg_temp.k('M6'), pg_temp.k('M7')))) = '42501');
+select pg_temp.r('C28 no se confirma contra un pago rechazado', pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.caja_pago_repetido_confirmar(%L, array[%L]::uuid[])', pg_temp.k('MD'), pg_temp.k('ME')))) = '22023'
+  and pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.caja_pago_repetido_confirmar(%L, array[%L]::uuid[])', pg_temp.k('ME'), pg_temp.k('MD')))) = '22023');
 select pg_temp.r('C22 insert directo en la tabla: no', pg_temp.como(pg_temp.k('CA'), format($q$(with x as (insert into public.caja_pago_repetido_ok (mov_a, mov_b, location_id, confirmado_rol) values (%L, %L, 'p266a', 'cajero') returning 1) select count(*) from x)$q$, least(pg_temp.k('M6'), pg_temp.k('M7')), greatest(pg_temp.k('M6'), pg_temp.k('M7')))) ? 'error');
 select pg_temp.r('C23 cajero B no lee la confirmación de A', pg_temp.como(pg_temp.k('CB'), 'select count(*) from public.caja_pago_repetido_ok where location_id = ''p266a''') = '0'::jsonb);
 select pg_temp.r('C24 cajero A sí la lee', pg_temp.como(pg_temp.k('CA'), 'select count(*) from public.caja_pago_repetido_ok where location_id = ''p266a''') = '1'::jsonb);
@@ -164,6 +166,10 @@ select pg_temp.mutar('m5 confirmar sin chequear monto', 'public.caja_pago_repeti
 select pg_temp.mutar('m6 sin rol', 'public.caja_pagos_repetidos(text,date)', 'v_rol not in (''owner'', ''manager'', ''contador'', ''cajero'')', 'false',
   $$pg_temp.err(pg_temp.como(pg_temp.k('SA'), 'public.caja_pagos_repetidos(null, null)')) = '42501'$$);
 
+select pg_temp.mutar('m7 confirmar contra un rechazado', 'public.caja_pago_repetido_confirmar(uuid,uuid[],text)',
+  'or v_o.status::text = ''rechazado''', '',
+  $$pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.caja_pago_repetido_confirmar(%L, array[%L]::uuid[])', pg_temp.k('MD'), pg_temp.k('ME')))) = '22023'$$);
+
 -- ── vuelta atrás ───────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@266R@@   (aquí va el cuerpo del rollback sin begin/commit)
 select pg_temp.r('R1 rollback: nada de la 266 queda', to_regclass('public.caja_pago_repetido_ok') is null
@@ -177,8 +183,8 @@ begin
     into v_ok, v_esp, v_mal from _r266;
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m266;
-  if v_ok < v_esp or v_esp <> 28 or v_mut_mal > 0 then
-    raise exception '266-FALLAN: pasaron % de % (esperados 28) · fallan: % · mutaciones: %', v_ok, v_esp, v_mal, v_mut;
+  if v_ok < v_esp or v_esp <> 29 or v_mut_mal > 0 then
+    raise exception '266-FALLAN: pasaron % de % (esperados 29) · fallan: % · mutaciones: %', v_ok, v_esp, v_mal, v_mut;
   end if;
   raise exception '266-OK: pasaron % de % · mutaciones: % · rollback ok', v_ok, v_esp, v_mut;
 end

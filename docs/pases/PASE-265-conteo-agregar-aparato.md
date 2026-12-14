@@ -34,8 +34,8 @@ aparece solo porque lee `inv_producto_lugar`), `cash_movements` (I5), sagrados.
 - Guarda (`md5(pg_get_functiondef(...))`, staging 14-dic, ledger 264): `inv_ubicar_pendientes(text,text)`
   `6abcb0d574973731ed74ab9e9673ac42` · `inv_ubicar(text,text,uuid,text,uuid,uuid)` `f5f137c3ae0a1d5e5867d8a6bf2f350c` ·
   las dos funciones nuevas y las columnas no existen. Si algo no calza, para sin tocar nada.
-- **Prod no se leyó** (este agente no tiene acceso a prod): la sesión coordinadora re-lee las dos huellas en prod
-  antes de firmar (`begin read only … rollback`). Si difieren, la guarda para el Branching sin tocar nada.
+- **Prod (ledger 264, 14-dic, verificador, solo lectura):** las dos huellas **coinciden** con staging
+  (`6abcb0d5…` / `f5f137c3…`). Re-leerlas igual el día del pase: si cambian, la guarda para el Branching sin tocar nada.
 - Blob de `supabase/migrations/265_inv_conteo_agregar_aparato.sql`: anotar al firmar.
 
 ## 3. P2 (medición)
@@ -44,7 +44,10 @@ aparece solo porque lee `inv_producto_lugar`), `cash_movements` (I5), sagrados.
 |---|---|
 | Batería en staging (14-dic, ROLLBACK) | **265-OK**: 14/14 casos, 13/13 mutaciones muerden, rollback ok |
 | `inv_ubicar_pendientes` con la 265, datos reales de staging | santa-teresa/barra 86 por confirmar · 10 ms; cocina 43 · 5 ms |
-| Prod | pendiente de medir por la sesión coordinadora (mismo SQL, solo lectura) |
+| **Prod** (verificador, solo lectura, 5 corridas) · catálogo del conteo | Barra 3,5 ms (210 ubicaciones) · Cocina 2,1 ms (151) |
+| Prod · «Por confirmar» (`inv_ubicar_pendientes`) | Barra 21 ms · Cocina 19 ms |
+| Prod · lista de productos para agregar (consulta de `inv_aparato_productos`) | Barra 7,7 ms (20 KB) · Cocina 16 ms (313 productos, 38 KB) |
+| Prod · costo de la 265 sobre «Por confirmar» | < 1 ms extra |
 
 ## 4. Humo
 
@@ -64,7 +67,10 @@ aparece solo porque lee `inv_producto_lugar`), `cash_movements` (I5), sagrados.
 - Un producto agregado por error: Lugares → Ubicar productos → Por confirmar → «Sacar» o «✗» (o desde «Lugares»).
 - Toda la 265: `scripts/sql/265_rollback.sql` como migración NUEVA (regla 10). Saca las dos funciones, vuelve
   `inv_ubicar_pendientes` e `inv_ubicar` al texto EXACTO de la 251 (el md5 vuelve igual; lo prueba
-  `invConteo.contrato265.test.ts` y la batería), borra solo las propuestas `aparato` y las columnas. Lo agregado queda
+  `invConteo.contrato265.test.ts` y la batería), borra solo las propuestas `aparato` y las columnas.
+  **Se pierde ese rastro:** quién agregó cada producto desde el aparato, en qué aparato y cuándo (y si estaba por
+  confirmar, confirmado, movido o sacado). Si hace falta conservarlo, copiar antes
+  `select * from inv_ubicar_propuestas where fuente = 'aparato'`. Lo agregado queda
   en su lugar como asignación común. La pantalla sin la 265: «+ Agregar» da error al tocarlo; el conteo sigue igual.
 
 ## 6. Validación física (corta) y primer día

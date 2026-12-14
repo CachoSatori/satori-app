@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""
+Arma scripts/sql/264_pruebas.sql (mig 264, pago ↔ FE exacta 1 a 1) para correrlo en STAGING con el conector (ledger 263,
+sin la 264; todo termina en ROLLBACK). No conecta a nada: imprime el SQL. Nunca contra PROD.
+
+  python3 scripts/sql/264_pruebas.py --armar [--conector]   # batería entera con las mutaciones adentro (R41); la salida es
+                                                          # la tabla de casos (ok / FALLA). --conector: sin comentarios
+  python3 scripts/sql/264_pruebas.py --lista              # mutaciones y casos que tienen que caer
+"""
+from __future__ import annotations
+import re, sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[2]
+MIG = RAIZ / 'supabase/migrations/264_fe_pago_exacta_1a1.sql'
+ROLLBACK = RAIZ / 'scripts/sql/264_rollback.sql'
+BATERIA = RAIZ / 'scripts/sql/264_pruebas.sql'
+
+# nombre → (función de la 264 (o None: sentencia suelta), texto, reemplazo, casos que tienen que caer). La mutación se
+# hace EN LA BASE sobre el cuerpo vivo (pg_get_functiondef + replace), dentro de un subbloque que se deshace.
+_EX = 'public._fe_pago_exactas(text)'
+_CF = 'public.fe_pago_exacta_confirmar(uuid)'
+MUTACIONES: dict[str, tuple[str | None, str, str, set[str]]] = {
+    # reutilizar: sin el «cada pago y cada FE una vez»
+    'reutiliza': (_EX, 'r.mov = any (v_movs) or r.cid = any (v_fes)', 'r.mov = any (v_movs)', {'C', 'J2'}),
+    # sin la ventana de 7 días
+    'sin_ventana': (_EX, 'where abs(p.fp - f.fem) <= 7', 'where abs(p.fp - f.fem) <= 70', {'D'}),
+    # desempate al revés: el más LEJANO en días primero
+    'sin_cercania': (_EX, 'order by abs(p.fp - f.fem),', 'order by abs(p.fp - f.fem) desc,', {'B'}),
+    # el margen general (₡100) en vez de ±₡1
+    'margen_ancho': (_EX, "then 1 else 0.01 end", "then 100 else 1 end", {'E'}),
+    # sin excluir los pagos con recepción (foto factura)
+    'con_recepcion': (_EX, 'and not exists (select 1 from rm where rm.mov = m.id)', '', {'F'}),
+    # confirmar une la primera pareja que haya, sea de ese pago o no
+    'confirma_cualquiera': (_CF, 'x where x.movimiento = p_movimiento', 'x where true', {'K3', 'L', 'L2'}),
+    # la interna abierta
+    'interna_abierta': (None, 'grant execute on function public._fe_pago_exactas(text) to authenticated', '', {'P2'}),
+}
+
+
+def cuerpo(s: str) -> str:
+    return '\n'.join(l for l in s.splitlines() if l.strip() not in ('begin;', 'commit;'))
+
+
+def cuerpo_mig() -> str:
+    return cuerpo(MIG.read_text(encoding='utf-8'))
+
+
+def lit(x: str) -> str:
+    return "'" + x.replace("'", "''") + "'"
+
+
+def bloque_mutacion(nombre: str) -> str:
+    fn, viejo, nuevo, casos = MUTACIONES[nombre]
+    mig = cuerpo_mig()
+    if fn is None:
+        romper = f"execute {lit(viejo)};"
+    else:
+        # el texto tiene que estar UNA vez en la función (en el archivo y en la base)
+        ini = mig.index('create function ' + fn.split('(')[0] + '(')
+        cuerpo_fn = mig[ini:mig.index('$function$;', ini)]
+        if cuerpo_fn.count(viejo) != 1:
+            sys.exit(f'mutación {nombre}: el texto calza {cuerpo_fn.count(viejo)} veces en {fn}')
+        romper = (f"d := pg_get_functiondef({lit(fn)}::regprocedure);\n"
+                  f"    if (length(d) - length(replace(d, {lit(viejo)}, ''))) / length({lit(viejo)}) <> 1 then raise exception 'NOCALZA'; end if;\n"
+                  f"    execute replace(d, {lit(viejo)}, {lit(nuevo)});")
+    esperados = ', '.join(lit(c) for c in sorted(casos))
+    return f"""do $mut$
+declare v text; d text;
+begin
+  begin
+    {romper}
+    select string_agg(c.caso, ',' order by c.caso) into v from pg_temp.casos() c where not c.ok;
+    raise exception 'MUT:%', coalesce(v, '');
+  exception when others then v := sqlerrm;
+  end;
+  perform pg_temp.ok({lit('M ' + nombre + ' muerde (tienen que caer ' + ', '.join(sorted(casos)) + ')')},
+                     v like 'MUT:%' and string_to_array(substr(v, 5), ',') @> array[{esperados}], v);
+end
+$mut$;
+"""
+
+
+def guarda() -> str:
+    mig = cuerpo_mig()
+    i = mig.index('do $guarda264$')
+    return mig[i:mig.index('$guarda264$;', i) + len('$guarda264$;')]
+
+
+def texto(s: str, tag: str) -> str:
+    assert f'${tag}$' not in s
+    return f'${tag}$' + s + f'${tag}$'
+
+
+def armar() -> str:
+    b = BATERIA.read_text(encoding='utf-8')
+    for m in ('\n-- @@264@@\n', '\n-- @@mutaciones@@\n', 'execute @@264G_texto@@', 'execute @@264R_texto@@'):
+        assert b.count(m) == 1, m
+    b = b.replace('\n-- @@264@@\n', '\n' + cuerpo_mig() + '\n')
+    b = b.replace('\n-- @@mutaciones@@\n', '\n' + '\n'.join(bloque_mutacion(n) for n in MUTACIONES) + '\n')
+    b = b.replace('execute @@264G_texto@@', 'execute ' + texto(guarda(), 'g264'))
+    return b.replace('execute @@264R_texto@@', 'execute ' + texto(cuerpo(ROLLBACK.read_text(encoding='utf-8')), 'r264'))
+
+
+def compacto(s: str) -> str:
+    """Para el conector: sin las líneas que son solo comentario (el SQL no cambia)."""
+    return '\n'.join(l for l in s.splitlines() if not l.strip().startswith('--'))
+
+
+def main() -> None:
+    a = sys.argv[1:]
+    if a == ['--lista']:
+        for k, (_, _, _, casos) in MUTACIONES.items():
+            print(k, '→', ', '.join(sorted(casos)))
+        return
+    if a not in (['--armar'], ['--armar', '--conector']):
+        sys.exit(__doc__)
+    s = armar()
+    print(compacto(s) if '--conector' in a else s)
+
+
+if __name__ == '__main__':
+    main()

@@ -375,7 +375,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                             {r.ref || '—'}
                             {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} />}
                             {!g.esPropinas && movById.get(r.id) && (
-                              <SugerenciaGrupo pago={movById.get(r.id)!} conc={cruce.conc} onConfirmado={cruce.recargar} />
+                              <SugerenciaGrupo pago={movById.get(r.id)!} conc={cruce.conc} exactas={cruce.exactas} onConfirmado={cruce.recargar} />
                             )}
                           </td>
                           <td style={{ textAlign: 'center' }}>

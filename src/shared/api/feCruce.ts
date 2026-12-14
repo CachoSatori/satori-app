@@ -6,8 +6,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { parsearConciliacion, parsearGemelas, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion, type ParGemelas,
-         type ProveedorDelPago } from '../fe/cruce'
+import { parsearConciliacion, parsearGemelas, parsearPagoExactas, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion,
+         type ParExacto, type ParGemelas, type ProveedorDelPago } from '../fe/cruce'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -92,6 +92,16 @@ export function reclasificar(comprobanteId: string, clase: ClaseComprobante, des
 export function confirmarPagoGrupo(movimientoId: string, comprobantes: string[]) {
   return rpc('fe_pago_grupo_confirmar', { p_movimiento: movimientoId, p_comprobantes: comprobantes },
              'No se pudo confirmar el pago agrupado.', resultadoDe)
+}
+
+/** Mig 264: la pareja exacta 1 a 1 de cada pago sin cruce (mismo proveedor, local y moneda, total ±₡1, ≤ 7 días). */
+export function getPagoExactas(local: string | null = null): Promise<Resultado<Map<string, ParExacto>>> {
+  return rpc('fe_pago_exactas', { p_local: local }, 'No se pudo leer las facturas exactas de los pagos.', parsearPagoExactas)
+}
+
+/** Mig 264: une el pago con SU pareja exacta (la base la recalcula). NO cambia el pago. Se deshace como un grupo. */
+export function confirmarPagoExacto(movimientoId: string) {
+  return rpc('fe_pago_exacta_confirmar', { p_movimiento: movimientoId }, 'No se pudo confirmar la factura del pago.', resultadoDe)
 }
 
 export function deshacerPagoGrupo(movimientoId: string, nota: string | null = null) {

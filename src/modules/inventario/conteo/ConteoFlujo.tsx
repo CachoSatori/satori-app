@@ -6,7 +6,7 @@
 // señal, el envío sale y lo que el servidor devuelva «a confirmar» se pregunta acá arriba, sin perderse.
 // Nunca stock, costo ni proveedor: el catálogo no los trae y esta pantalla no los pide.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_HAY, TEXTO_ESTADO, VACIO, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, numeroTexto,
@@ -337,6 +337,30 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
 
   const producto = useMemo(() => lugar.productos.find(p => p.id === activo) ?? null, [lugar, activo])
 
+  // Hoja fija: cuánto tapa desde el borde de abajo de la pantalla (incluye la barra del menú si está debajo).
+  const hojaRef = useRef<HTMLDivElement>(null)
+  const filas = useRef(new Map<string, HTMLButtonElement>())
+  const [altoHoja, setAltoHoja] = useState(0)
+  useEffect(() => {
+    const hoja = hojaRef.current
+    if (!hoja) return
+    const medir = () => {
+      const r = hoja.getBoundingClientRect()
+      const tapa = Math.max(r.height, window.innerHeight - r.top)
+      setAltoHoja(Math.ceil(Number.isFinite(tapa) ? tapa : r.height))
+    }
+    medir()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(medir) : null
+    ro?.observe(hoja)
+    window.addEventListener('resize', medir)
+    return () => { ro?.disconnect(); window.removeEventListener('resize', medir) }
+  }, [])
+  // el producto activo queda a la vista, arriba de la hoja (scroll-margin-bottom = --cnt-hoja-alto)
+  useEffect(() => {
+    if (!activo) return
+    filas.current.get(activo)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [activo, altoHoja])
+
   const abrir = (p: ProductoConteo) => {
     const v = valores[p.id] ?? VACIO
     revision.current++
@@ -411,7 +435,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
 
   const marcados = new Set(aviso?.productos ?? [])
   return (
-    <section className="cnt-paso cnt-lugar-pantalla">
+    <section className="cnt-paso cnt-lugar-pantalla" data-testid="pantalla-lugar"
+      style={{ paddingBottom: altoHoja, ['--cnt-hoja-alto' as string]: `${altoHoja}px` } as CSSProperties}>
       <header className="cnt-encabezado">
         <button type="button" className="cnt-link" onClick={onVolver}>‹ Lugares</button>
         <div>
@@ -431,7 +456,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
           const pend = pendienteDe(v, p)
           return (
             <li key={p.id}>
-              <button type="button" data-testid={`prod-${p.id}`}
+              <button type="button" data-testid={`prod-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
                 onClick={() => abrir(p)}>
                 <span className="cnt-producto-nombre">{p.nombre}</span>
@@ -443,50 +468,56 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
         })}
       </ol>
 
-      {pregunta?.tipo === 'revisando' && <p className="cnt-nota" role="status">Revisando…</p>}
-      {pregunta?.tipo === 'gramos' && (
-        <div className="cnt-pregunta" role="dialog" aria-label="¿Son gramos?">
-          <p><strong>¿Son gramos?</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} g de {pregunta.producto.nombre}. Este producto se cuenta en gramos.</p>
+      {/* Hoja fija abajo (fix celular): teclado, preguntas y «Seguir después» / «Enviar» siempre a la vista. La lista
+          lleva abajo el espacio que tapa la hoja y el producto activo se desplaza a la vista. */}
+      <div className="cnt-hoja" ref={hojaRef} data-testid="hoja-conteo">
+        <div className="cnt-hoja-cuerpo">
+          {pregunta?.tipo === 'revisando' && <p className="cnt-nota" role="status">Revisando…</p>}
+          {pregunta?.tipo === 'gramos' && (
+            <div className="cnt-pregunta" role="dialog" aria-label="¿Son gramos?">
+              <p><strong>¿Son gramos?</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} g de {pregunta.producto.nombre}. Este producto se cuenta en gramos.</p>
+              <div className="cnt-pie">
+                <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
+                  Sí, son {numeroTexto(pregunta.valor.cantidad)} g
+                </button>
+                <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, eranKilos(pregunta.valor))}>
+                  No, eran kilos ({numeroTexto(eranKilos(pregunta.valor).cantidad)} g)
+                </button>
+              </div>
+            </div>
+          )}
+          {pregunta?.tipo === 'fuera' && (
+            <div className="cnt-pregunta" role="dialog" aria-label="Muy distinto">
+              <p><strong>Muy distinto a la vez pasada.</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} {pregunta.producto.unidad} de {pregunta.producto.nombre}.</p>
+              {pregunta.vez !== 'sin' && pregunta.vez.cantidad !== null
+                  ? <p data-testid="vez-pasada">La vez pasada{pregunta.vez.fecha ? ` (${fechaLarga(pregunta.vez.fecha)})` : ''}: <strong>{numeroTexto(pregunta.vez.cantidad)} {pregunta.producto.unidad}</strong></p>
+                  : null}
+              <div className="cnt-pie">
+                <button type="button" className="cnt-accion" onClick={() => { setPregunta(null); abrir(pregunta.producto); setTexto('') ; setFraccion(null) }}>Corregir</button>
+                <button type="button" className="cnt-accion primaria" onClick={() => {
+                  fijar(pregunta.producto, { ...pregunta.valor, fuera_confirmado: true }); setPregunta(null); siguiente(pregunta.producto.id)
+                }}>Sí, son {numeroTexto(pregunta.valor.cantidad)}</button>
+              </div>
+            </div>
+          )}
+
+          {producto && !pregunta && (
+            <div className="cnt-teclado-caja">
+              <div className="cnt-teclado-producto">{producto.nombre}</div>
+              <Teclado texto={texto} fraccion={fraccion} unidad={producto.unidad}
+                onTexto={setTexto} onFraccion={setFraccion}
+                onNoHay={() => { setTexto('0'); setFraccion(null); revisar(producto, conNuevoValor(valores[producto.id] ?? VACIO, NO_HAY)) }}
+                onVaciar={() => { setTexto(''); setFraccion(null); fijar(producto, VACIO) }}
+                onListo={listo} />
+            </div>
+          )}
+
+          {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
           <div className="cnt-pie">
-            <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
-              Sí, son {numeroTexto(pregunta.valor.cantidad)} g
-            </button>
-            <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, eranKilos(pregunta.valor))}>
-              No, eran kilos ({numeroTexto(eranKilos(pregunta.valor).cantidad)} g)
-            </button>
+            <button type="button" className="cnt-accion" disabled={enviando} onClick={() => void enviar('parcial')}>Seguir después</button>
+            <button type="button" className="cnt-accion primaria" disabled={enviando} onClick={() => void enviar('completo')}>Enviar</button>
           </div>
         </div>
-      )}
-      {pregunta?.tipo === 'fuera' && (
-        <div className="cnt-pregunta" role="dialog" aria-label="Muy distinto">
-          <p><strong>Muy distinto a la vez pasada.</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} {pregunta.producto.unidad} de {pregunta.producto.nombre}.</p>
-          {pregunta.vez !== 'sin' && pregunta.vez.cantidad !== null
-              ? <p data-testid="vez-pasada">La vez pasada{pregunta.vez.fecha ? ` (${fechaLarga(pregunta.vez.fecha)})` : ''}: <strong>{numeroTexto(pregunta.vez.cantidad)} {pregunta.producto.unidad}</strong></p>
-              : null}
-          <div className="cnt-pie">
-            <button type="button" className="cnt-accion" onClick={() => { setPregunta(null); abrir(pregunta.producto); setTexto('') ; setFraccion(null) }}>Corregir</button>
-            <button type="button" className="cnt-accion primaria" onClick={() => {
-              fijar(pregunta.producto, { ...pregunta.valor, fuera_confirmado: true }); setPregunta(null); siguiente(pregunta.producto.id)
-            }}>Sí, son {numeroTexto(pregunta.valor.cantidad)}</button>
-          </div>
-        </div>
-      )}
-
-      {producto && !pregunta && (
-        <div className="cnt-teclado-caja">
-          <div className="cnt-teclado-producto">{producto.nombre}</div>
-          <Teclado texto={texto} fraccion={fraccion} unidad={producto.unidad}
-            onTexto={setTexto} onFraccion={setFraccion}
-            onNoHay={() => { setTexto('0'); setFraccion(null); revisar(producto, conNuevoValor(valores[producto.id] ?? VACIO, NO_HAY)) }}
-            onVaciar={() => { setTexto(''); setFraccion(null); fijar(producto, VACIO) }}
-            onListo={listo} />
-        </div>
-      )}
-
-      {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
-      <div className="cnt-pie fijo">
-        <button type="button" className="cnt-accion" disabled={enviando} onClick={() => void enviar('parcial')}>Seguir después</button>
-        <button type="button" className="cnt-accion primaria" disabled={enviando} onClick={() => void enviar('completo')}>Enviar</button>
       </div>
     </section>
   )

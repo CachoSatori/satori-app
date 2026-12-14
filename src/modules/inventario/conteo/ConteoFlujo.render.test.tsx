@@ -281,4 +281,57 @@ describe('ConteoFlujo', () => {
   })
 })
 
+// Fix celular (14-dic): el teclado iba sticky al final de la lista y en el iPhone aparecía recién después del último
+// producto. Ahora va en una hoja fija abajo con «Seguir después» / «Enviar», y el producto activo se desplaza a la vista.
+describe('ConteoFlujo · hoja fija del teclado (fix celular)', () => {
+  const CON_MUCHOS = {
+    ...CRUDO,
+    lugares: [{ ...CRUDO.lugares[0], productos: Array.from({ length: 46 }, (_, k) => (
+      { id: `q${k + 1}`, nombre: `Producto ficticio ${k + 1}`, unidad: 'botella', orden: k + 1 })) }],
+  }
+  const conMuchos = () => fuente({ catalogo: async () => ({ ok: true, data: parsearCatalogo(CON_MUCHOS)! }) })
+  let desplazados: string[]
+  let original: typeof Element.prototype.scrollIntoView
+  beforeEach(() => {
+    desplazados = []
+    original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) { desplazados.push(this.getAttribute('data-testid') ?? '') }
+  })
+  afterEach(() => { Element.prototype.scrollIntoView = original })
+
+  it('teclado, nombre del producto y «Seguir después» / «Enviar» viven en la hoja fija, aparte de la lista', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={conMuchos()} />)
+    await entrarAlLugar(u)
+    const hoja = await screen.findByTestId('hoja-conteo')
+    expect(hoja.className).toBe('cnt-hoja')
+    expect(hoja.contains(screen.getByTestId('teclado'))).toBe(true)
+    expect(hoja.textContent).toContain('Producto ficticio 1')
+    expect(hoja.contains(screen.getByRole('button', { name: 'Seguir después' }))).toBe(true)
+    expect(hoja.contains(screen.getByRole('button', { name: 'Enviar' }))).toBe(true)
+    expect(hoja.querySelector('[data-testid^="prod-"]')).toBeNull()
+    expect(document.querySelector('.cnt-pie.fijo')).toBeNull()
+    expect(screen.getByTestId('pantalla-lugar').style.getPropertyValue('--cnt-hoja-alto')).toMatch(/^\d+px$/)
+  })
+
+  it('tocar el 1.º, el 20.º y el último lo desplaza a la vista; «Listo» pasa al siguiente y también', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={conMuchos()} />)
+    await entrarAlLugar(u)
+    await screen.findByTestId('hoja-conteo')
+    for (const n of [20, 46, 1]) {
+      desplazados = []
+      await u.click(screen.getByTestId(`prod-q${n}`))
+      expect(desplazados).toContain(`prod-q${n}`)
+      expect(screen.getByTestId('hoja-conteo').textContent).toContain(`Producto ficticio ${n}`)
+    }
+    await u.click(screen.getByTestId('prod-q20'))
+    desplazados = []
+    await teclear(u, '3')
+    await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+    await waitFor(() => expect(desplazados).toContain('prod-q21'))
+    expect(screen.getByTestId('hoja-conteo').textContent).toContain('Producto ficticio 21')
+  })
+})
+
 vi.setConfig({ testTimeout: 15_000 })

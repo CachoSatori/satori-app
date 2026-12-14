@@ -29,7 +29,7 @@ const diaMes = (f: string | null) => {
   return m ? `${Number(m[2])}/${Number(m[1])}` : null
 }
 
-/** «Calza con su factura electrónica · Confirmar» (mig 264), «Este pago cubre N facturas · Confirmar» o «varias
+/** «Calza con su factura electrónica · Confirmar» o «Hay dos pagos iguales…» (mig 264), «Este pago cubre N facturas · Confirmar» o «varias
  *  combinaciones: revisalo». Solo sugiere. */
 export function SugerenciaGrupo({ pago, conc, exactas = null, onConfirmado }: {
   pago: PagoParaAgrupar; conc: Conciliacion | null; exactas?: Map<string, ParExacto> | null; onConfirmado: () => void
@@ -37,6 +37,13 @@ export function SugerenciaGrupo({ pago, conc, exactas = null, onConfirmado }: {
   const [estado, setEstado] = useState<'libre' | 'ocupado' | string>('libre')
   const s = sugerirPagoAgrupado(pago, conc, exactas)
   if (s.tipo === 'ninguna') return null
+  if (s.tipo === 'empate') {
+    return (
+      <div data-sugerencia-grupo="empate" style={{ fontSize: '0.68rem', color: 'var(--c-laca)', marginTop: 2 }}>
+        Hay {s.n === 2 ? 'dos' : s.n} pagos iguales para esta factura: revisá si uno está repetido.
+      </div>
+    )
+  }
   if (s.tipo === 'exacta') {
     const dia = diaMes(s.fecha_fe)
     const confirmarExacta = async () => {

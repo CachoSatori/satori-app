@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), upd
 const cruce = vi.hoisted(() => ({
   getConciliacion: vi.fn(async () => (H.conc ? { ok: true, data: H.conc } : { ok: false, error: 'x' })),
   confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
-  getPagoExactas: vi.fn(async () => (H.exactas ? { ok: true, data: H.exactas } : { ok: false, error: 'x' })),
+  getCruceConExactas: vi.fn(async () => (H.exactas && H.conc ? { ok: true, data: { conc: H.conc, exactas: H.exactas } } : { ok: false, error: 'x' })),
   confirmarPagoExacto: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
 }))
 vi.mock('../../shared/api/cash', () => api)
@@ -110,7 +110,8 @@ describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
   // m3 (₡25.000) tiene su FE exacta c31 (₡24.999,62, del 8/12); con 15 FE libres más del proveedor, antes decía «varias»
   const muchas = Array.from({ length: 15 }, (_, i) => fe({ id: `x${i}`, esperado: 1000 + i, fecha_emision: '2026-12-01' }))
   const conExacta = (): Conciliacion => ({ ...C, comprobantes: [...C.comprobantes, ...muchas, fe({ id: 'c31', esperado: 24999.62, fecha_emision: '2026-12-08' })] })
-  const par = { movimiento: 'm3', comprobante: 'c31', moneda: 'CRC', monto: 25000, esperado: 24999.62, dias: 1, fecha_pago: '2026-12-07', fecha_fe: '2026-12-08' }
+  const par = { movimiento: 'm3', comprobante: 'c31', moneda: 'CRC', monto: 25000, esperado: 24999.62, dias: 1, fecha_pago: '2026-12-07', fecha_fe: '2026-12-08',
+                tipo: 'exacta' as const, n_pagos: 1 }
   it('la pareja exacta gana sobre «varias combinaciones» y se confirma con un toque (no paga)', async () => {
     H.conc = conExacta()
     H.exactas = new Map([['m3', par]])
@@ -121,7 +122,17 @@ describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
     await waitFor(() => expect(cruce.confirmarPagoExacto).toHaveBeenCalledWith('m3'))
     expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
     expect(api.updateMovementStatus).not.toHaveBeenCalled()
-    await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalledTimes(2))
+    // P2: con la 264 el cruce se lee UNA vez por carga (fe_pago_exactas lo trae), no aparte
+    await waitFor(() => expect(cruce.getCruceConExactas).toHaveBeenCalledTimes(2))
+    expect(cruce.getConciliacion).not.toHaveBeenCalled()
+  })
+  it('empate: «Hay dos pagos iguales para esta factura» y sin botón Confirmar', async () => {
+    H.conc = conExacta()
+    H.exactas = new Map([['m3', { ...par, tipo: 'empate' as const, n_pagos: 2 }]])
+    pintar('manager')
+    expect(await screen.findByText('Hay dos pagos iguales para esta factura: revisá si uno está repetido.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Confirmar' })).toBeNull()
+    expect(screen.queryByText(/Calza con su factura/)).toBeNull()
   })
   it('sin la 264 (fe_pago_exactas falla): la pantalla queda como antes', async () => {
     H.conc = conExacta()

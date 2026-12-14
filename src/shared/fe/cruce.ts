@@ -393,14 +393,16 @@ export interface PagoParaAgrupar {
 export type SugerenciaGrupo =
   | { tipo: 'ninguna' }
   | { tipo: 'exacta'; id: string; esperado: number; moneda: string; fecha_fe: string | null; diferencia: number }
+  | { tipo: 'empate'; id: string; n: number }
   | { tipo: 'una'; ids: string[]; suma: number; moneda: string; diferencia: number }
   | { tipo: 'varias'; combinaciones: number }
 
 /** Mig 264: la pareja exacta 1 a 1 de un pago (fe_pago_exactas: mismo proveedor, local y moneda, total ±₡1, ≤ 7 días;
- *  asignada en la base sin reutilizar pago ni FE). */
+ *  asignada en la base sin reutilizar pago ni FE). «empate»: la FE tiene `n_pagos` pagos iguales a la misma distancia en
+ *  días; no se ofrece pareja (revisar si uno está repetido). */
 export interface ParExacto {
   movimiento: string; comprobante: string; moneda: string; monto: number; esperado: number; dias: number
-  fecha_pago: string | null; fecha_fe: string | null
+  fecha_pago: string | null; fecha_fe: string | null; tipo: 'exacta' | 'empate'; n_pagos: number
 }
 /** { pares: [...] } de fe_pago_exactas → por id del pago. Fila sin pago, FE o montos: se descarta (nunca se inventa). */
 export function parsearPagoExactas(raw: unknown): Map<string, ParExacto> {
@@ -409,8 +411,10 @@ export function parsearPagoExactas(raw: unknown): Map<string, ParExacto> {
     const o = obj(x)
     const movimiento = txt(o.movimiento), comprobante = txt(o.comprobante), monto = num(o.monto), esperado = num(o.esperado)
     if (!movimiento || !comprobante || monto === null || esperado === null || m.has(movimiento)) continue
+    // tipo desconocido o ausente: se trata como empate (no se ofrece pareja: nunca se inventa una «exacta»)
+    const tipo = o.tipo === 'exacta' ? 'exacta' : 'empate'
     m.set(movimiento, { movimiento, comprobante, moneda: txt(o.moneda) ?? 'CRC', monto, esperado, dias: num(o.dias) ?? 0,
-                        fecha_pago: txt(o.fecha_pago), fecha_fe: txt(o.fecha_fe) })
+                        fecha_pago: txt(o.fecha_pago), fecha_fe: txt(o.fecha_fe), tipo, n_pagos: num(o.n_pagos) ?? 1 })
   }
   return m
 }
@@ -420,8 +424,9 @@ export const MAX_CANDIDATAS_GRUPO = 14
 
 /**
  * Mig 264: si el pago tiene su pareja EXACTA 1 a 1 (`exactas`, de fe_pago_exactas), esa gana: «Calza con su factura
- * electrónica · Confirmar», sin probar combinaciones. Las FE que son pareja exacta de OTRO pago no entran a las
- * combinaciones de este.
+ * electrónica · Confirmar», sin probar combinaciones. Si la base marcó «empate» (dos o más pagos iguales para esa FE a la
+ * misma distancia), no se ofrece nada: «Hay N pagos iguales para esta factura». Las FE que son pareja (o empate) de OTRO
+ * pago no entran a las combinaciones de este.
  * «Este pago cubre N facturas» (spec §5.3): si el pago no tiene una foto cruzada con una FE, busca las FE del mismo
  * proveedor y local, sin pago, cuya SUMA (factura − NC + ND) da el monto dentro del margen (el mayor entre 1 % y ₡100,
  * o US$1). Una sola combinación → se sugiere; varias → revisión; ninguna → nada. Orden fijo (R06): por fecha y id.
@@ -433,6 +438,7 @@ export function sugerirPagoAgrupado(p: PagoParaAgrupar, c: Conciliacion | null,
   if (c.comprobantes.some(x => x.pago_via === 'grupo' && x.pago_movimiento === p.id)) return { tipo: 'ninguna' }
   const ex = exactas?.get(p.id)
   // la FE tiene que seguir libre en el cruce que se ve (si otro la tomó entre las dos lecturas, no se ofrece)
+  if (ex && ex.tipo === 'empate') return { tipo: 'empate', id: ex.comprobante, n: Math.max(2, ex.n_pagos) }
   if (ex && c.comprobantes.some(x => x.id === ex.comprobante && x.pago_via === null)) {
     return { tipo: 'exacta', id: ex.comprobante, esperado: ex.esperado, moneda: ex.moneda, fecha_fe: ex.fecha_fe,
              diferencia: ex.monto - ex.esperado }

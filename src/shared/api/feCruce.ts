@@ -54,8 +54,22 @@ async function proveedoresDePagos(ids: string[]): Promise<ProveedorDelPago[]> {
 export async function getConciliacion(local: string | null = null, dias = 120): Promise<Resultado<Conciliacion>> {
   const r = await rpc('fe_conciliacion', { p_location_id: local, p_dias: dias }, 'No se pudo leer el cruce de facturas.', parsearConciliacion)
   if (!r.ok) return r
-  const ids = [...new Set(r.data.recepciones.map(x => x.supplier_id).filter((x): x is string => !!x))].sort()
-  return { ok: true, data: proveedorDelPagoManda(r.data, await proveedoresDePagos(ids)) }
+  return { ok: true, data: await conProveedorDelPago(r.data) }
+}
+
+async function conProveedorDelPago(c: Conciliacion): Promise<Conciliacion> {
+  const ids = [...new Set(c.recepciones.map(x => x.supplier_id).filter((x): x is string => !!x))].sort()
+  return proveedorDelPagoManda(c, await proveedoresDePagos(ids))
+}
+
+/** Mig 264 (P2): el cruce de 120 días Y las parejas exactas en UNA lectura (fe_pago_exactas con p_con_cruce: la base
+ *  corre fe_conciliacion una sola vez, ~305 ms en prod). Si la base no tiene la 264, falla: quien llama usa getConciliacion. */
+export async function getCruceConExactas(local: string | null = null): Promise<Resultado<{ conc: Conciliacion; exactas: Map<string, ParExacto> }>> {
+  const r = await rpc('fe_pago_exactas', { p_local: local, p_con_cruce: true }, 'No se pudo leer el cruce de facturas.',
+                      d => ({ cruce: (d && typeof d === 'object' ? (d as Record<string, unknown>).cruce : null), exactas: parsearPagoExactas(d) }))
+  if (!r.ok) return r
+  if (!r.data.cruce || typeof r.data.cruce !== 'object') return { ok: false, error: 'No se pudo leer el cruce de facturas.' }
+  return { ok: true, data: { conc: await conProveedorDelPago(parsearConciliacion(r.data.cruce)), exactas: r.data.exactas } }
 }
 
 /** «Es esta recepción» (elegir) o «Descartar» (con nota). La decisión queda con quién y cuándo. */
@@ -96,7 +110,7 @@ export function confirmarPagoGrupo(movimientoId: string, comprobantes: string[])
 
 /** Mig 264: la pareja exacta 1 a 1 de cada pago sin cruce (mismo proveedor, local y moneda, total ±₡1, ≤ 7 días). */
 export function getPagoExactas(local: string | null = null): Promise<Resultado<Map<string, ParExacto>>> {
-  return rpc('fe_pago_exactas', { p_local: local }, 'No se pudo leer las facturas exactas de los pagos.', parsearPagoExactas)
+  return rpc('fe_pago_exactas', { p_local: local, p_con_cruce: false }, 'No se pudo leer las facturas exactas de los pagos.', parsearPagoExactas)
 }
 
 /** Mig 264: une el pago con SU pareja exacta (la base la recalcula). NO cambia el pago. Se deshace como un grupo. */

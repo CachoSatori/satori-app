@@ -6,11 +6,11 @@
 -- Todo ficticio: local 'prueba-264a', cédulas 3101000264NN, «Proveedor de prueba 264-N», montos inventados, usuarios
 -- ficticios (owner y salonero). Corte RELATIVO a hoy (hace 60 días), moviendo fe_ajustes (como la 260).
 -- Casos: A el caso del dueño (foto PROFORMA + FE exacta a 1 día, diferencia < ₡1) · B una FE calza con dos pagos y hay
--- otra FE: cada pago con la MÁS CERCANA, sin reutilizar · C empate de días y diferencia: gana el pago más viejo, el otro
--- queda sin pareja · D a 10 días: no · E diferencia de ₡1,50: no · F pago con foto FACTURA (recepción): no entra (manda
+-- otra FE: cada pago con la MÁS CERCANA, sin reutilizar · C dos pagos iguales a la misma distancia: EMPATE (ninguno
+-- tiene pareja) · Q dos pagos iguales a distinta distancia: gana el más cercano · R con p_con_cruce trae el cruce · D a 10 días: no · E diferencia de ₡1,50: no · F pago con foto FACTURA (recepción): no entra (manda
 -- el cruce por la foto, aunque la foto no calce con la FE) · G FE de OTRO proveedor con el mismo total: no · H rechazado: no · J muchas FE libres (> 14):
 -- la exacta igual aparece · K confirmar une (origen exacta_264, pago_via grupo), segunda vez se frena, deshacer la
--- devuelve · L el pago sin pareja no se confirma · P permisos · I5 · 90 guarda · 91 vuelta atrás.
+-- devuelve · L un empate no se confirma · L3 el pago sin pareja tampoco · P permisos · I5 · 90 guarda · 91 vuelta atrás.
 begin;
 create temp table _r264 (n serial, caso text, ok boolean, detalle text) on commit drop;
 grant all on _r264 to public;
@@ -96,7 +96,8 @@ end $$;
 create function pg_temp.ow() returns uuid language sql as $$ select owner_id from _c264 $$;
 -- «pago→FE» de los pares de la prueba, ordenado (p. ej. «pa→fa pb1→fb1»)
 create function pg_temp.pares() returns text language sql as $$
-  select coalesce(string_agg(pg_temp.k((x ->> 'movimiento')::uuid) || '→' || pg_temp.k((x ->> 'comprobante')::uuid), ' '
+  select coalesce(string_agg(pg_temp.k((x ->> 'movimiento')::uuid) || '→' || pg_temp.k((x ->> 'comprobante')::uuid)
+                             || case when x ->> 'tipo' = 'empate' then '~' else '' end, ' '
                              order by pg_temp.k((x ->> 'movimiento')::uuid)), '')
     from jsonb_array_elements(pg_temp.ver(pg_temp.ow(), 'select public.fe_pago_exactas(''prueba-264a'')::text')::jsonb -> 'pares') x
 $$;
@@ -124,7 +125,7 @@ select pg_temp.pago('pa', 's1', 10, 4381, 'proforma'), pg_temp.fe('fa', 1, 1, 9,
 -- B · fb1 calza con pb1 (0 días) y con pb2 (2 días); fb2 calza con pb2 (1 día) y con pb1 (3 días)
 select pg_temp.pago('pb1', 's1', 20, 10000, 'proforma'), pg_temp.pago('pb2', 's1', 18, 10000);
 select pg_temp.fe('fb1', 2, 1, 20, 10000), pg_temp.fe('fb2', 3, 1, 17, 10000);
--- C · una FE, dos pagos a 1 día cada uno (mismo monto): gana el pago más viejo (pc1 a las 08, pc2 a las 11 del otro día)
+-- C · una FE, dos pagos iguales a 1 día cada uno (uno antes, otro después): EMPATE, no se ofrece pareja a ninguno
 select pg_temp.fe('fc', 4, 1, 30, 15000), pg_temp.pago('pc1', 's1', 31, 15000, null, 8), pg_temp.pago('pc2', 's1', 29, 15000, null, 11);
 -- D · a 10 días · E · ₡1,50 de diferencia
 select pg_temp.pago('pd', 's1', 25, 20000), pg_temp.fe('fd', 5, 1, 15, 20000);
@@ -140,6 +141,8 @@ select pg_temp.pago('ph', 's1', 6, 9100, null, 10, 'rechazado'), pg_temp.fe('fh'
 -- J · 16 FE libres más del proveedor, ninguna exacta de nadie (montos de 11.111 a 11.126)
 select pg_temp.fe('fj' || n, 100 + n, 1, 3 + (n % 20), 11110 + n) from generate_series(1, 16) n;
 select pg_temp.pago('pj', 's1', 2, 4444, 'proforma'), pg_temp.fe('fjx', 99, 1, 3, 4444.4);
+-- Q · una FE, dos pagos iguales a DISTINTA distancia (0 y 2 días): gana el más cercano; el otro queda sin pareja
+select pg_temp.fe('fq', 11, 1, 35, 12000), pg_temp.pago('pq1', 's1', 35, 12000), pg_temp.pago('pq2', 's1', 37, 12000);
 create temp table _m264 on commit drop as
 select count(*) as n, md5(string_agg(m::text, '|' order by m.id)) as h from public.cash_movements m where m.location_id = 'prueba-264a';
 grant select on _m264 to public;
@@ -151,7 +154,8 @@ begin
   -- A–J · pares
   caso := 'A'; ok := pg_temp.par('pa') = 'pa→fa'; detalle := 'proforma + FE exacta a 1 día (dif < ₡1): pareja · ' || pg_temp.pares(); return next;
   caso := 'B'; ok := pg_temp.par('pb1') = 'pb1→fb1' and pg_temp.par('pb2') = 'pb2→fb2'; detalle := 'una FE de dos pagos: cada pago con la más cercana, sin reutilizar'; return next;
-  caso := 'C'; ok := pg_temp.par('pc1') = 'pc1→fc' and pg_temp.par('pc2') = 'pc2→-'; detalle := 'empate: gana el pago más viejo; el otro sin pareja'; return next;
+  caso := 'C'; ok := pg_temp.par('pc1') = 'pc1→fc~' and pg_temp.par('pc2') = 'pc2→fc~'; detalle := 'dos pagos iguales a la misma distancia: empate para los dos, sin pareja'; return next;
+  caso := 'Q'; ok := pg_temp.par('pq1') = 'pq1→fq' and pg_temp.par('pq2') = 'pq2→-'; detalle := 'dos pagos iguales a distinta distancia: gana el más cercano, la FE no se reutiliza'; return next;
   caso := 'D'; ok := pg_temp.par('pd') = 'pd→-'; detalle := 'a 10 días: sin pareja'; return next;
   caso := 'E'; ok := pg_temp.par('pe') = 'pe→-' and pg_temp.via('fe') = 'null/-'; detalle := 'diferencia de ₡1,50: sin pareja (y la FE sigue libre) · ' || pg_temp.via('fe'); return next;
   caso := 'F'; ok := pg_temp.par('pf') = 'pf→-' and pg_temp.via('ff') = 'recepcion/pf' and pg_temp.par('pf2') = 'pf2→-' and pg_temp.via('ff2') = 'null/-';
@@ -160,8 +164,13 @@ begin
   caso := 'H'; ok := pg_temp.par('ph') = 'ph→-'; detalle := 'pago rechazado: sin pareja'; return next;
   caso := 'J'; ok := pg_temp.par('pj') = 'pj→fjx'; detalle := 'con más de 14 FE libres la exacta igual aparece'; return next;
   caso := 'J2'; ok := (select count(*) = count(distinct split_part(p, '→', 1)) and count(*) = count(distinct split_part(p, '→', 2))
-                         from regexp_split_to_table(pg_temp.pares(), ' ') p);
-  detalle := 'cada FE y cada pago una sola vez'; return next;
+                         from regexp_split_to_table(pg_temp.pares(), ' ') p where p not like '%~');
+  detalle := 'en las exactas, cada FE y cada pago una sola vez'; return next;
+  v := pg_temp.ver(pg_temp.ow(), 'select public.fe_pago_exactas(''prueba-264a'', true)::text');
+  caso := 'R'; ok := (v::jsonb -> 'cruce') = (pg_temp.ver(pg_temp.ow(), 'select public.fe_conciliacion(''prueba-264a'', 120)::text'))::jsonb
+         and jsonb_array_length(v::jsonb -> 'pares') > 0
+         and not (pg_temp.ver(pg_temp.ow(), 'select public.fe_pago_exactas(''prueba-264a'')::text')::jsonb ? 'cruce');
+  detalle := 'con p_con_cruce devuelve el mismo cruce que fe_conciliacion (una sola lectura); sin él, no'; return next;
   -- K–L · confirmar y deshacer (dentro de la transacción de la prueba)
   v := pg_temp.conf('pa');
   caso := 'K1'; ok := v like '{%"resultado": "confirmado"%' and (select count(*) from public.fe_pago_grupos g where g.vigente
@@ -173,7 +182,9 @@ begin
   v := pg_temp.ver(pg_temp.ow(), format('select public.fe_pago_grupo_deshacer(%L, %L)::text', pg_temp.id('pa'), 'prueba 264'));
   caso := 'K4'; ok := v like '{%' and pg_temp.par('pa') = 'pa→fa' and pg_temp.via('fa') = 'null/-'; detalle := 'deshacer (207) la devuelve a los pares · ' || v || ' · ' || pg_temp.par('pa') || ' · ' || pg_temp.via('fa'); return next;
   v := pg_temp.conf('pc2');
-  caso := 'L'; ok := v like 'ERR 22023%'; detalle := 'el pago sin pareja no se confirma · ' || v; return next;
+  caso := 'L'; ok := v like 'ERR 22023%'; detalle := 'un empate no se confirma · ' || v; return next;
+  v := pg_temp.conf('pd');
+  caso := 'L3'; ok := v like 'ERR 22023%'; detalle := 'el pago sin pareja no se confirma · ' || v; return next;
   v := pg_temp.conf('pg');
   caso := 'L2'; ok := v like 'ERR 22023%'; detalle := 'el pago con FE de otro proveedor no se confirma · ' || v; return next;
   -- P · I5
@@ -181,7 +192,7 @@ begin
   w := pg_temp.conf('pb1', (select sal_id from _c264));
   caso := 'P'; ok := v like 'ERR 42501%' and w like 'ERR 42501%'; detalle := 'salonero: 42501 al leer y al confirmar'; return next;
   v := pg_temp.ver(null, 'select public.fe_pago_exactas(null)::text');
-  caso := 'P2'; ok := v like 'ERR 42501%' and not has_function_privilege('authenticated', 'public._fe_pago_exactas(text)', 'execute')
+  caso := 'P2'; ok := v like 'ERR 42501%' and not has_function_privilege('authenticated', 'public._fe_pago_exactas(text,jsonb)', 'execute')
          and not has_function_privilege('anon', 'public.fe_pago_exacta_confirmar(uuid)', 'execute');
   detalle := 'anon no ejecuta; la interna cerrada a authenticated · ' || v; return next;
   caso := 'I5'; ok := (select count(*) from public.cash_movements m where m.location_id = 'prueba-264a') = (select n from _m264)
@@ -191,7 +202,7 @@ end $$;
 grant execute on all functions in schema pg_temp to public;
 
 -- antes de la 264 (P2 del cambio): ninguna función nueva
-select pg_temp.ok('0 antes: no existe fe_pago_exactas', to_regprocedure('public.fe_pago_exactas(text)') is null);
+select pg_temp.ok('0 antes: no existe fe_pago_exactas', to_regprocedure('public.fe_pago_exactas(text,boolean)') is null);
 
 -- ── La 264 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@264@@
@@ -223,7 +234,7 @@ begin
   exception when others then v := sqlerrm;
   end;
   perform pg_temp.ok('91 la vuelta atrás borra las funciones, devuelve el check de la 211 y deja la unión como común',
-    v = 'ok' and to_regprocedure('public.fe_pago_exactas(text)') is null and to_regprocedure('public._fe_pago_exactas(text)') is null
+    v = 'ok' and to_regprocedure('public.fe_pago_exactas(text,boolean)') is null and to_regprocedure('public._fe_pago_exactas(text,jsonb)') is null
     and (select pg_get_constraintdef(c.oid) from pg_constraint c where c.conname = 'fe_pago_grupos_origen_chk')
         = 'CHECK (((origen IS NULL) OR (origen = ''candidato_211''::text)))'
     and (select count(*) from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = pg_temp.id('pb1') and g.origen is null) = 1, v);

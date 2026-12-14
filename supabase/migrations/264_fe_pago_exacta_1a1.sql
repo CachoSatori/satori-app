@@ -14,12 +14,15 @@
 --       pareja 1 a 1 nunca se miraba.
 -- Arreglo mínimo (esta migración + la pantalla): una pareja EXACTA 1 a 1 pago ↔ FE (D2: mismo emisor —el proveedor del
 -- pago es el vinculado al emisor—, mismo local y moneda, total ±₡1 o ±0,01, a 7 días o menos) se ofrece ANTES que las
--- combinaciones, con un toque («Es esta factura · Confirmar»). Asignación determinista sin reutilizar FE ni pago: se
--- recorren los pares de a uno, el más cercano en días primero, después la menor diferencia, el pago más viejo y los ids;
--- cada pago y cada FE se usa una sola vez.
---   · _fe_pago_exactas(local) interna: los pares (lee fe_conciliacion(local, 120), la misma verdad que ve la pantalla).
---   · fe_pago_exactas(local): owner, contador y manager (el suyo) → { pares: [...] }.
---   · fe_pago_exacta_confirmar(movimiento): une el pago con SU pareja (fe_pago_grupos, una fila, origen 'exacta_264').
+-- combinaciones, con un toque («Calza con su factura electrónica · Confirmar»). Asignación determinista sin reutilizar FE
+-- ni pago: el más cercano en días primero, después la menor diferencia, el pago más viejo y los ids. Si una FE tiene DOS
+-- O MÁS pagos libres a la misma distancia (pagos iguales: el desempate no sería por fecha), no se ofrece pareja: «empate»
+-- («Hay N pagos iguales para esta factura: revisá si uno está repetido», verificador del #542).
+--   · _fe_pago_exactas(local, cruce) interna: los pares (lee fe_conciliacion(local, 120), la misma verdad que la pantalla).
+--   · fe_pago_exactas(local, con_cruce): owner, contador y manager (el suyo) → { pares: [...], cruce? }. Con con_cruce
+--     devuelve también el cruce, para que Pendientes lo lea una sola vez (P2: fe_conciliacion ~305 ms en prod).
+--   · fe_pago_exacta_confirmar(movimiento): une el pago con SU pareja «exacta» (fe_pago_grupos, una fila, origen
+--     'exacta_264'); un «empate» no se confirma.
 --     Se deshace con fe_pago_grupo_deshacer (207), como un grupo.
 --   · fe_pago_grupos.origen admite 'exacta_264'.
 -- NO cambia: fe_conciliacion, fe_pago_grupo_confirmar (sigue pidiendo 2 a 20), montos, estados de pago, cash_movements
@@ -28,6 +31,7 @@
 -- Guarda (R13): md5 sin espacios de fe_conciliacion (de su salida dependen los pares), fe_pago_grupo_deshacer y la guarda
 -- del trigger de la 211, leídos en PROD y en staging (solo lectura, 14-dic, ledger 263): iguales. Ninguna función
 -- existente se reemplaza. Vuelta atrás: scripts/sql/264_rollback.sql. Pruebas: scripts/sql/264_pruebas.py --armar.
+-- PASE: docs/pases/PASE-264-pago-exacta-1a1.md.
 
 begin;
 
@@ -51,8 +55,8 @@ begin
      is distinct from 'CHECK (((origen IS NULL) OR (origen = ''candidato_211''::text)))' then
     raise exception '264: fe_pago_grupos_origen_chk no es el de la 211: se para sin tocar nada';
   end if;
-  if to_regprocedure('public.fe_pago_exactas(text)') is not null
-     or to_regprocedure('public._fe_pago_exactas(text)') is not null
+  if to_regprocedure('public.fe_pago_exactas(text,boolean)') is not null
+     or to_regprocedure('public._fe_pago_exactas(text,jsonb)') is not null
      or to_regprocedure('public.fe_pago_exacta_confirmar(uuid)') is not null then
     raise exception '264: ya existen funciones de la 264: se para sin tocar nada';
   end if;
@@ -69,20 +73,29 @@ alter table public.fe_pago_grupos add constraint fe_pago_grupos_origen_chk
 -- proveedor vinculado, sin pago (pago_via null), en conciliada / espera_recepcion / fe_sin_recepcion / montos_distintos
 -- y esperado > 0. Pagos = egresos no rechazados con proveedor, sin grupo vigente y que NO son el pago de ninguna
 -- recepción del cruce (si tienen foto factura, manda el cruce por la foto). Fecha del pago = día CR del registro (la de
--- la 211). Interna: la llaman fe_pago_exactas y fe_pago_exacta_confirmar (que validan el rol).
-create function public._fe_pago_exactas(p_local text)
+-- la 211); ventana de 130 días contada en fecha CR.
+-- Se recorre por (FE, días): primero la distancia en días más chica, después la menor diferencia, el pago más viejo y los
+-- ids. Si para esa FE hay UN solo pago libre a esa distancia → «exacta». Si hay DOS O MÁS pagos libres a la MISMA
+-- distancia (pagos iguales del mismo proveedor: el desempate no sería por fecha) → «empate»: no se ofrece pareja, la FE y
+-- esos pagos quedan tomados («Hay N pagos iguales para esta factura: revisá si uno está repetido»).
+-- p_conc: el cruce ya leído (fe_pago_exactas lo pasa para no leerlo dos veces); null = se lee acá.
+-- Interna: la llaman fe_pago_exactas y fe_pago_exacta_confirmar (que validan el rol).
+create function public._fe_pago_exactas(p_local text, p_conc jsonb default null)
 returns table (movimiento uuid, comprobante uuid, location_id text, moneda text, monto numeric, esperado numeric,
-               dias integer, fecha_pago date, fecha_fe date)
+               dias integer, fecha_pago date, fecha_fe date, tipo text, n_pagos integer)
 language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $function$
 declare
-  v_conc  jsonb := public.fe_conciliacion(p_local, 120);
+  v_conc  jsonb := coalesce(p_conc, public.fe_conciliacion(p_local, 120));
+  v_desde timestamptz := (((now() at time zone 'America/Costa_Rica')::date - 130)::timestamp) at time zone 'America/Costa_Rica';
   v_movs  uuid[] := array[]::uuid[];
   v_fes   uuid[] := array[]::uuid[];
+  v_libres uuid[];
   r       record;
+  i       integer;
 begin
   for r in
     with f as (
@@ -105,39 +118,59 @@ begin
        where m.status is distinct from 'rechazado' and m.supplier_id is not null
          and m.movement_type::text in ('egreso_mercaderia', 'egreso_operativo')
          and m.location_id in (select f.loc from f)
-         and m.created_at >= (current_date - 130)::timestamp at time zone 'America/Costa_Rica'
+         and m.created_at >= v_desde
          and not exists (select 1 from rm where rm.mov = m.id)
          and not exists (select 1 from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = m.id)
+    ),
+    par as (
+      select p.id as mov, f.id as cid, f.loc, f.mon, f.esp, f.fem, p.fp, p.created_at,
+             abs(case when f.mon = 'USD' then p.amount_usd else p.amount_crc end) as monto,
+             abs(p.fp - f.fem) as d,
+             abs(abs(case when f.mon = 'USD' then p.amount_usd else p.amount_crc end) - f.esp) as dif
+        from p
+        join f on f.sup = p.sup and f.loc = p.loc
+       where abs(p.fp - f.fem) <= 7
+         and abs(abs(case when f.mon = 'USD' then p.amount_usd else p.amount_crc end) - f.esp)
+             <= case when f.mon = 'CRC' then 1 else 0.01 end
     )
-    select p.id as mov, f.id as cid, f.loc, f.mon, abs(case when f.mon = 'USD' then p.amount_usd else p.amount_crc end) as monto,
-           f.esp, abs(p.fp - f.fem) as d, p.fp, f.fem, p.created_at
-      from p
-      join f on f.sup = p.sup and f.loc = p.loc
-     where abs(p.fp - f.fem) <= 7
-       and abs(abs(case when f.mon = 'USD' then p.amount_usd else p.amount_crc end) - f.esp)
-           <= case when f.mon = 'CRC' then 1 else 0.01 end
-     order by abs(p.fp - f.fem),
-              abs(abs(case when f.mon = 'USD' then p.amount_usd else p.amount_crc end) - f.esp),
-              p.created_at, p.id, f.fem, f.id
+    select par.cid, par.d, par.loc, par.mon, par.esp, par.fem,
+           array_agg(par.mov order by par.dif, par.created_at, par.mov) as movs,
+           array_agg(par.monto order by par.dif, par.created_at, par.mov) as montos,
+           array_agg(par.fp order by par.dif, par.created_at, par.mov) as fps
+      from par
+     group by par.cid, par.d, par.loc, par.mon, par.esp, par.fem
+     order by par.d, min(par.dif), min(par.created_at), min(par.mov::text), par.fem, par.cid
   loop
-    -- sin reutilizar: cada pago y cada FE, una vez (el primero en el orden de arriba gana)
-    if r.mov = any (v_movs) or r.cid = any (v_fes) then
+    if r.cid = any (v_fes) then
       continue;
     end if;
-    v_movs := v_movs || r.mov;
-    v_fes  := v_fes || r.cid;
-    movimiento := r.mov; comprobante := r.cid; location_id := r.loc; moneda := r.mon; monto := r.monto;
-    esperado := r.esp; dias := r.d; fecha_pago := r.fp; fecha_fe := r.fem;
-    return next;
+    -- los pagos de este grupo (misma FE, misma distancia) que siguen libres
+    v_libres := array(select x from unnest(r.movs) x where not (x = any (v_movs)));
+    if coalesce(array_length(v_libres, 1), 0) = 0 then
+      continue;
+    end if;
+    v_fes := v_fes || r.cid;
+    v_movs := v_movs || v_libres;
+    for i in 1 .. array_length(r.movs, 1) loop
+      if r.movs[i] = any (v_libres) then
+        movimiento := r.movs[i]; comprobante := r.cid; location_id := r.loc; moneda := r.mon; monto := r.montos[i];
+        esperado := r.esp; dias := r.d; fecha_pago := r.fps[i]; fecha_fe := r.fem;
+        n_pagos := array_length(v_libres, 1);
+        tipo := case when n_pagos = 1 then 'exacta' else 'empate' end;
+        return next;
+      end if;
+    end loop;
   end loop;
 end;
 $function$;
-revoke all on function public._fe_pago_exactas(text) from public, anon, authenticated;
-comment on function public._fe_pago_exactas(text) is
-  'Mig 264. Pares exactos 1 a 1 pago ↔ FE (mismo proveedor vinculado al emisor, local y moneda; total ±₡1 / ±0,01; ≤ 7 días), asignados sin reutilizar pago ni FE: el más cercano en días, la menor diferencia, el pago más viejo y los ids. Lee fe_conciliacion(local, 120). Interna, solo lectura.';
+revoke all on function public._fe_pago_exactas(text, jsonb) from public, anon, authenticated;
+comment on function public._fe_pago_exactas(text, jsonb) is
+  'Mig 264. Pares exactos 1 a 1 pago ↔ FE (mismo proveedor vinculado al emisor, local y moneda; total ±₡1 / ±0,01; ≤ 7 días; pagos de los últimos 130 días CR) sin reutilizar pago ni FE: la distancia en días más chica, la menor diferencia, el pago más viejo y los ids. Dos o más pagos libres a la MISMA distancia de una FE → tipo empate (no se ofrece pareja). Lee fe_conciliacion(local, 120) o p_conc. Interna, solo lectura.';
 
 -- ── 3. fe_pago_exactas: lo que lee Caja → Pendientes ───────────────────────────────────────────────────────────────────
-create function public.fe_pago_exactas(p_local text default null)
+-- p_con_cruce = true: devuelve también el cruce leído (la misma salida de fe_conciliacion(local, 120)) para que la pantalla
+-- lea el cruce UNA vez (P2: ~305 ms en prod) en lugar de pedirlo aparte.
+create function public.fe_pago_exactas(p_local text default null, p_con_cruce boolean default false)
 returns jsonb
 language plpgsql
 stable
@@ -145,7 +178,9 @@ security definer
 set search_path = public, pg_temp
 as $function$
 declare
-  v_rol text := public._fe_rol_compras();
+  v_rol  text := public._fe_rol_compras();
+  v_conc jsonb;
+  v_res  jsonb;
 begin
   if v_rol is null then
     raise exception 'Solo owner, contador y manager ven el cruce de compras' using errcode = '42501';
@@ -153,18 +188,23 @@ begin
   if p_local is not null and not public._fe_puede_local(p_local) then
     raise exception 'Ese local no es tuyo' using errcode = '42501';
   end if;
-  return jsonb_build_object('pares', coalesce((
+  v_conc := public.fe_conciliacion(p_local, 120);
+  v_res := jsonb_build_object('pares', coalesce((
     select jsonb_agg(jsonb_build_object('movimiento', x.movimiento, 'comprobante', x.comprobante, 'location_id', x.location_id,
                                         'moneda', x.moneda, 'monto', x.monto, 'esperado', x.esperado, 'dias', x.dias,
-                                        'fecha_pago', x.fecha_pago, 'fecha_fe', x.fecha_fe)
+                                        'fecha_pago', x.fecha_pago, 'fecha_fe', x.fecha_fe, 'tipo', x.tipo, 'n_pagos', x.n_pagos)
                      order by x.fecha_pago, x.movimiento)
-      from public._fe_pago_exactas(p_local) x), '[]'::jsonb));
+      from public._fe_pago_exactas(p_local, v_conc) x), '[]'::jsonb));
+  if coalesce(p_con_cruce, false) then
+    v_res := v_res || jsonb_build_object('cruce', v_conc);
+  end if;
+  return v_res;
 end;
 $function$;
-revoke all on function public.fe_pago_exactas(text) from public, anon, authenticated;
-grant execute on function public.fe_pago_exactas(text) to authenticated;
-comment on function public.fe_pago_exactas(text) is
-  'Mig 264. { pares: [ { movimiento, comprobante, location_id, moneda, monto, esperado, dias, fecha_pago, fecha_fe } ] }: la pareja exacta 1 a 1 de cada pago sin cruce (ver _fe_pago_exactas). Owner, contador y manager de su local. Solo lectura.';
+revoke all on function public.fe_pago_exactas(text, boolean) from public, anon, authenticated;
+grant execute on function public.fe_pago_exactas(text, boolean) to authenticated;
+comment on function public.fe_pago_exactas(text, boolean) is
+  'Mig 264. { pares: [ { movimiento, comprobante, location_id, moneda, monto, esperado, dias, fecha_pago, fecha_fe, tipo (exacta | empate), n_pagos } ], cruce? }: la pareja exacta 1 a 1 de cada pago sin cruce (ver _fe_pago_exactas); con p_con_cruce, también el cruce (fe_conciliacion(local, 120)) para no leerlo dos veces. Owner, contador y manager de su local. Solo lectura.';
 
 -- ── 4. fe_pago_exacta_confirmar: un toque ─────────────────────────────────────────────────────────────────────────────
 create function public.fe_pago_exacta_confirmar(p_movimiento uuid)
@@ -195,9 +235,9 @@ begin
   if not public._fe_puede_local(v_m.location_id) then
     raise exception 'Ese pago no es de tu local' using errcode = '42501';
   end if;
-  select * into v_par from public._fe_pago_exactas(v_m.location_id) x where x.movimiento = p_movimiento;
+  select * into v_par from public._fe_pago_exactas(v_m.location_id) x where x.movimiento = p_movimiento and x.tipo = 'exacta';
   if not found then
-    raise exception 'Ese pago ya no tiene una factura electrónica exacta (ya se unió, cambió o hay que revisarlo a mano)' using errcode = '22023';
+    raise exception 'Ese pago ya no tiene una factura electrónica exacta (ya se unió, cambió, hay otro pago igual o hay que revisarlo a mano)' using errcode = '22023';
   end if;
   -- la FE no puede quedar en dos pagos (dos confirmaciones a la vez de pagos distintos)
   perform pg_advisory_xact_lock(hashtextextended('fe-comp:' || v_par.comprobante::text, 264));
@@ -220,11 +260,11 @@ do $huella264$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
        where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '5f3756776e1fb7224cb1a120dc608e17'
-     or to_regprocedure('public._fe_pago_exactas(text)') is null
-     or to_regprocedure('public.fe_pago_exactas(text)') is null
+     or to_regprocedure('public._fe_pago_exactas(text,jsonb)') is null
+     or to_regprocedure('public.fe_pago_exactas(text,boolean)') is null
      or to_regprocedure('public.fe_pago_exacta_confirmar(uuid)') is null
-     or has_function_privilege('anon', 'public.fe_pago_exactas(text)', 'execute')
-     or has_function_privilege('authenticated', 'public._fe_pago_exactas(text)', 'execute') then
+     or has_function_privilege('anon', 'public.fe_pago_exactas(text,boolean)', 'execute')
+     or has_function_privilege('authenticated', 'public._fe_pago_exactas(text,jsonb)', 'execute') then
     raise exception '264: no quedó como se esperaba';
   end if;
 end

@@ -18,23 +18,27 @@ BATERIA = RAIZ / 'scripts/sql/264_pruebas.sql'
 
 # nombre → (función de la 264 (o None: sentencia suelta), texto, reemplazo, casos que tienen que caer). La mutación se
 # hace EN LA BASE sobre el cuerpo vivo (pg_get_functiondef + replace), dentro de un subbloque que se deshace.
-_EX = 'public._fe_pago_exactas(text)'
+_EX = 'public._fe_pago_exactas(text,jsonb)'
 _CF = 'public.fe_pago_exacta_confirmar(uuid)'
 MUTACIONES: dict[str, tuple[str | None, str, str, set[str]]] = {
-    # reutilizar: sin el «cada pago y cada FE una vez»
-    'reutiliza': (_EX, 'r.mov = any (v_movs) or r.cid = any (v_fes)', 'r.mov = any (v_movs)', {'C', 'J2'}),
+    # reutilizar la FE: una FE ya tomada vuelve a ofrecerse a otro pago
+    'reutiliza': (_EX, 'if r.cid = any (v_fes) then', 'if false then', {'Q', 'J2'}),
+    # sin el empate: dos pagos iguales a la misma distancia → se ofrece igual (al primero)
+    'sin_empate': (_EX, "tipo := case when n_pagos = 1 then 'exacta' else 'empate' end;", "tipo := 'exacta';", {'C'}),
     # sin la ventana de 7 días
     'sin_ventana': (_EX, 'where abs(p.fp - f.fem) <= 7', 'where abs(p.fp - f.fem) <= 70', {'D'}),
     # desempate al revés: el más LEJANO en días primero
-    'sin_cercania': (_EX, 'order by abs(p.fp - f.fem),', 'order by abs(p.fp - f.fem) desc,', {'B'}),
+    'sin_cercania': (_EX, 'order by par.d, min(par.dif)', 'order by par.d desc, min(par.dif)', {'B'}),
     # el margen general (₡100) en vez de ±₡1
     'margen_ancho': (_EX, "then 1 else 0.01 end", "then 100 else 1 end", {'E'}),
     # sin excluir los pagos con recepción (foto factura)
     'con_recepcion': (_EX, 'and not exists (select 1 from rm where rm.mov = m.id)', '', {'F'}),
     # confirmar une la primera pareja que haya, sea de ese pago o no
-    'confirma_cualquiera': (_CF, 'x where x.movimiento = p_movimiento', 'x where true', {'K3', 'L', 'L2'}),
+    'confirma_cualquiera': (_CF, 'x where x.movimiento = p_movimiento', 'x where true', {'K3', 'L3', 'L2'}),
+    # confirmar también un empate
+    'confirma_empate': (_CF, " and x.tipo = 'exacta'", '', {'L'}),
     # la interna abierta
-    'interna_abierta': (None, 'grant execute on function public._fe_pago_exactas(text) to authenticated', '', {'P2'}),
+    'interna_abierta': (None, 'grant execute on function public._fe_pago_exactas(text, jsonb) to authenticated', '', {'P2'}),
 }
 
 

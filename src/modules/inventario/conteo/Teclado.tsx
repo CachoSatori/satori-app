@@ -1,6 +1,10 @@
 // Teclado numérico propio del conteo (no abre el teclado del sistema: en tablet tapa media pantalla y cambia de idioma).
 // Botella abierta: lo tecleado son las cerradas y ¼ ½ ¾ suman la abierta. «No hay (0)» es el único cero explícito.
+// Orden de teléfono (1-2-3 arriba, «, 0 ⌫» abajo), no de calculadora: pedido del dueño, 14-dic.
 import { FRACCIONES, type Fraccion } from './conteoLogica'
+
+/** Teclas del bloque numérico en el orden en que se ven (grilla de 3 columnas); el ⌫ cierra la última fila. */
+const TECLAS_TELEFONO = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0'] as const
 
 export function Teclado({ texto, fraccion, unidad, onTexto, onFraccion, onNoHay, onListo, onVaciar }: {
   texto: string
@@ -27,7 +31,7 @@ export function Teclado({ texto, fraccion, unidad, onTexto, onFraccion, onNoHay,
         <span data-testid="tecleado">{muestra}</span> <small>{unidad}</small>
       </div>
       <div className="cnt-teclas">
-        {['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0'].map(d => (
+        {TECLAS_TELEFONO.map(d => (
           <button key={d} type="button" className="cnt-tecla" onClick={() => tecla(d)}
             disabled={d === ',' && fraccion !== null} aria-label={d === ',' ? 'coma' : d}>{d}</button>
         ))}

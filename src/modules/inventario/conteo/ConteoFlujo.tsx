@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_HAY, TEXTO_ESTADO, VACIO, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, numeroTexto,
-  eranKilos, pendienteDe, valorDesde, valorTexto, buscarEnLugar, buscarEnOtros,
+  eranKilos, pendienteDe, valorDesde, valorTexto, buscarEnLugar, buscarEnOtros, candidatosAgregar, conProductoAgregado,
   type Area, type CatalogoConteo, type Fraccion, type LugarConteo, type ProductoConteo, type TipoEnvio, type ValorLinea,
 } from './conteoLogica'
 import {
@@ -19,6 +19,7 @@ import {
 } from './colaConteo'
 import { borrarBorrador, guardarBorrador, guardarCatalogo, hayStorage, leerBorrador, leerCatalogo } from './almacenAparato'
 import { Teclado } from './Teclado'
+import type { Agregado, ProductoAgregable } from '../../../shared/api/invConteo'
 import './conteo.css'
 
 type R<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean }
@@ -39,6 +40,9 @@ export interface FuenteConteo {
   ahora?: () => Date
   /** Cada cuánto reintenta la cola (ms). 0 = solo al volver la señal y al entrar. */
   cadaMs?: number
+  /** 265 (solo aparato): catálogo del área para «Agregar a <lugar>» y sumar el producto «por confirmar». Sin ellos, no hay botón. */
+  productosArea?: (area: Area) => Promise<R<ProductoAgregable[]>>
+  agregar?: (lugar: string, producto: string, empleado: string) => Promise<R<Agregado>>
 }
 
 const uuid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID()
@@ -237,6 +241,12 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         <PantallaLugar key={lugar.id} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
           nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
           onVolver={() => setLugarId(null)} onEnviar={alEnviar}
+          onAgregado={p => setCatalogo(c => {
+            if (!c) return c
+            const n = conProductoAgregado(c, lugar.id, p)
+            guardarCatalogo(fuente.modo, n)
+            return n
+          })}
           onGuardadoReconteo={() => { setLugarId(null); setMensaje({ tipo: 'atencion', texto: RECONTEO_A_MEDIAS }) }} />
       )}
     </div>
@@ -322,12 +332,15 @@ type Pregunta =
   | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'sin' }
 
 /** 256: el reconteo de un lugar ya aprobado entra solo completo; a medias queda en el aparato (el aprobado sigue valiendo). */
+/** 265: sin señal no se agrega (la base lo tiene que ver): se cuenta cuando vuelva. */
+export const SIN_SENAL_AGREGAR = 'Sin señal: para agregar un producto hace falta señal. Probá cuando vuelva.'
+
 export const RECONTEO_A_MEDIAS = 'Guardado en este aparato, sin enviar: un reconteo se manda completo. Hasta entonces sigue valiendo el conteo aprobado.'
 
-function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVolver, onEnviar, onGuardadoReconteo }: {
+function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVolver, onEnviar, onGuardadoReconteo, onAgregado }: {
   fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
   nuevoId: () => string; ahora: () => Date; onVolver: () => void; onEnviar: (item: ItemCola) => Promise<void>
-  onGuardadoReconteo: () => void
+  onGuardadoReconteo: () => void; onAgregado: (p: ProductoConteo) => void
 }) {
   const fecha = catalogo.fecha_conteo
   // 256: recontar un lugar APROBADO (el encargado pidió reconteo): la base solo acepta el completo
@@ -396,7 +409,21 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
     if (prox) abrir(prox); else { setActivo(null); setTexto(''); setFraccion(null) }
   }
 
-  const cerrarBusqueda = () => { setBuscando(false); setBuscado('') }
+  // 265: «Agregar a <lugar>»: el producto que falta se busca en el catálogo del área, se suma «por confirmar» y se cuenta ya.
+  const puedeAgregar = !!fuente.agregar && !!fuente.productosArea
+  const [agregarAbierto, setAgregarAbierto] = useState(false)
+  const [agregables, setAgregables] = useState<ProductoAgregable[] | null>(null)
+  const [agregando, setAgregando] = useState<string | null>(null)
+  const [errorAgregar, setErrorAgregar] = useState<string | null>(null)
+  const [agregado, setAgregado] = useState<string | null>(null)
+  const cerrarBusqueda = () => { setBuscando(false); setBuscado(''); setAgregarAbierto(false); setErrorAgregar(null) }
+  const abrirAgregar = async () => {
+    setAgregarAbierto(true); setErrorAgregar(null)
+    if (agregables || !fuente.productosArea) return
+    const r = await fuente.productosArea(catalogo.area)
+    if (r.ok) setAgregables(r.data)
+    else { setAgregarAbierto(false); setErrorAgregar(r.red ? SIN_SENAL_AGREGAR : r.error) }
+  }
   /** Tocar un resultado = tocarlo en la lista (mismo `abrir`); se cierra el buscador y la lista completa lo muestra. */
   const elegir = (p: ProductoConteo) => { abrir(p); cerrarBusqueda(); setSaltar(n => n + 1) }
   const hayBusqueda = buscando && buscado.trim() !== ''
@@ -404,6 +431,20 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   const enOtros = hayBusqueda ? buscarEnOtros(catalogo, lugar.id, buscado) : []
 
   const fijar = (p: ProductoConteo, v: ValorLinea) => setValores(prev => ({ ...prev, [p.id]: v }))
+
+  async function agregarAca(p: ProductoAgregable) {
+    if (!fuente.agregar || agregando) return
+    setAgregando(p.id); setErrorAgregar(null)
+    const r = await fuente.agregar(lugar.id, p.id, empleado)
+    setAgregando(null)
+    if (!r.ok) { setErrorAgregar(r.red ? SIN_SENAL_AGREGAR : r.error); return }
+    onAgregado(r.data.producto)
+    cerrarBusqueda()
+    setAgregado(r.data.yaEstaba ? `${p.nombre} ya estaba en ${lugar.nombre}.`
+      : `${p.nombre} agregado a ${lugar.nombre}. Queda por confirmar para el jefe del área.`)
+    abrir(r.data.producto); setSaltar(n => n + 1)
+  }
+  const candidatos = agregarAbierto && agregables ? candidatosAgregar(agregables, lugar, buscado) : []
 
   /**
    * Revisa una línea recién tecleada: «¿Son gramos?» y después le pregunta al servidor si es muy distinta a la vez
@@ -520,6 +561,34 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
           )
         })}
       </ol>
+      {hayBusqueda && puedeAgregar && (
+        <div className="cnt-agregar" data-testid="agregar">
+          {!agregarAbierto ? (
+            <button type="button" className="cnt-accion" onClick={() => void abrirAgregar()}>+ Agregar a {lugar.nombre}</button>
+          ) : agregables === null ? (
+            <p className="cnt-nota" role="status">Buscando en {NOMBRE_AREA[catalogo.area]}…</p>
+          ) : candidatos.length === 0 ? (
+            <p className="cnt-nota" data-testid="agregar-nada">Ningún producto de {NOMBRE_AREA[catalogo.area]} coincide con «{buscado.trim()}». Si no existe, avisá al gerente.</p>
+          ) : (
+            <>
+              <p className="cnt-etq">Tocá el producto para sumarlo a {lugar.nombre}. Queda por confirmar para el jefe del área.</p>
+              <ul>
+                {candidatos.map(p => (
+                  <li key={p.id}>
+                    <button type="button" className="cnt-agregar-opcion" data-testid={`agregar-${p.id}`} disabled={!!agregando}
+                      onClick={() => void agregarAca(p)}>
+                      <span>{agregando === p.id ? 'Agregando…' : p.nombre}</span>
+                      <small className="cnt-nota">{p.unidad}{p.lugares.length > 0 ? ` · también en ${p.lugares.join(', ')}` : ''}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+      {errorAgregar && <Aviso tipo="error" titulo={errorAgregar} />}
+      {agregado && !buscando && <div data-testid="agregado-msg"><Aviso tipo="hecho" titulo={agregado} /></div>}
       {enOtros.length > 0 && (
         <div className="cnt-en-otros" data-testid="buscador-otros">
           <p className="cnt-etq">En otros lugares de {NOMBRE_AREA[catalogo.area]} (se cuentan allá)</p>

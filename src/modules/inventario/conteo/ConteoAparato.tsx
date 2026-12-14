@@ -3,7 +3,7 @@
 // Después abre directo en el conteo. Instalado como app (PWA) abre acá: manifiesto propio con esta ruta de inicio.
 import { useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
-import { aparatoActivar, aparatoCatalogo, aparatoEnviar, aparatoVezPasada } from '../../../shared/api/invConteo'
+import { aparatoActivar, aparatoAgregar, aparatoCatalogo, aparatoEnviar, aparatoProductos, aparatoVezPasada } from '../../../shared/api/invConteo'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal, CLAVE_COLA, reactivarPorCredencial } from './colaConteo'
 import { guardarCredencial, hayStorage, leerCredencial, type CredencialAparato } from './almacenAparato'
@@ -59,6 +59,9 @@ function ConAparato({ cred, onRehabilitar }: { cred: CredencialAparato; onRehabi
     },
     vezPasada: (lugar, producto, valor) => aparatoVezPasada(cred.credencial, lugar, producto, valor),
     enviar: item => aparatoEnviar(cred.credencial, item.envio),
+    // 265: agregar en el momento el producto que falta en el lugar (queda por confirmar)
+    productosArea: area => aparatoProductos(cred.credencial, area),
+    agregar: (lugar, producto, empleado) => aparatoAgregar(cred.credencial, lugar, producto, empleado),
   }), [cred])
   return (
     <>

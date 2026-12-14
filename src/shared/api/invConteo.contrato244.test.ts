@@ -1,4 +1,4 @@
-// Inventario C2 · contrato con las mig 244, 247, 251, 254 y 256 (estático: lee las migraciones y el cliente).
+// Inventario C2 · contrato con las mig 244, 247, 251, 254, 256 y 265 (estático: lee las migraciones y el cliente).
 //   · cada rpc del cliente existe en la 244 o la 247 con exactamente esos argumentos (nombre y cantidad);
 //   · el aparato sin sesión usa SOLO las cuatro funciones abiertas a anon;
 //   · ninguna lectura directa pide costo, stock ni proveedor;
@@ -14,13 +14,14 @@ const sql247 = leer('supabase/migrations/247_inv_conteo_v2.sql')
 const sql251 = leer('supabase/migrations/251_inv_ubicar_productos.sql')
 const sql254 = leer('supabase/migrations/254_inv_conteo_permisos_reconteo.sql')
 const sql256 = leer('supabase/migrations/256_inv_conteo_menores_254.sql')
+const sql265 = leer('supabase/migrations/265_inv_conteo_agregar_aparato.sql')
 const cliente = leer('src/shared/api/invConteo.ts')
 const aparato = leer('src/modules/inventario/conteo/ConteoAparato.tsx')
 
 /** Argumentos de cada función pública de la 244 y la 247 (create [or replace] function public.<nombre>(p_a tipo, …)). */
 function firmas(): Map<string, string[]> {
   const m = new Map<string, string[]>()
-  for (const x of (sql + '\n' + sql247 + '\n' + sql251 + '\n' + sql254 + '\n' + sql256).matchAll(/create (?:or replace )?function public\.(\w+)\(([^)]*)\)/g)) {
+  for (const x of (sql + '\n' + sql247 + '\n' + sql251 + '\n' + sql254 + '\n' + sql256 + '\n' + sql265).matchAll(/create (?:or replace )?function public\.(\w+)\(([^)]*)\)/g)) {
     m.set(x[1], x[2].split(',').map(a => a.trim().split(/\s+/)[0]).filter(Boolean))
   }
   return m
@@ -35,7 +36,7 @@ function llamadas(): { fn: string; args: string[] }[] {
 }
 
 describe('contrato 244 — cliente del conteo', () => {
-  it('cada rpc del cliente existe en la 244, 247, 251, 254 o 256 con esos argumentos', () => {
+  it('cada rpc del cliente existe en la 244, 247, 251, 254, 256 o 265 con esos argumentos', () => {
     const f = firmas()
     const ll = llamadas()
     expect(ll.length).toBeGreaterThanOrEqual(18)
@@ -45,7 +46,7 @@ describe('contrato 244 — cliente del conteo', () => {
     }
   })
 
-  it('el aparato sin sesión llama solo a las cuatro funciones de anon', () => {
+  it('el aparato sin sesión llama solo a las funciones de anon (cuatro de la 244 + dos de la 265)', () => {
     const i = sql.indexOf('el aparato sin sesión: SOLO estas cuatro')
     const bloque = sql.slice(i, sql.indexOf('end $acl244$', i))
     expect(bloque).toContain('to anon, authenticated')
@@ -53,8 +54,13 @@ describe('contrato 244 — cliente del conteo', () => {
     expect(anon).toHaveLength(4)
     const deAnon = new Set(['inv_aparato_activar', 'inv_aparato_catalogo', 'inv_aparato_vez_pasada', 'inv_aparato_enviar'])
     for (const n of deAnon) expect(anon).toContain(n)
+    // 265: solo estas dos más, también con la credencial como llave
+    const i265 = sql265.indexOf('do $permisos265$')
+    const b265 = sql265.slice(i265, sql265.indexOf('end $permisos265$', i265))
+    const anon265 = [...b265.slice(0, b265.indexOf('to anon, authenticated') + 30).matchAll(/'public\.(\w+)\(/g)].map(x => x[1])
+    expect(anon265.sort()).toEqual(['inv_aparato_agregar', 'inv_aparato_productos'])
     const usadas = [...aparato.matchAll(/\b(aparato\w+)\(/g)].map(x => x[1])
-    expect(new Set(usadas)).toEqual(new Set(['aparatoCatalogo', 'aparatoVezPasada', 'aparatoEnviar', 'aparatoActivar']))
+    expect(new Set(usadas)).toEqual(new Set(['aparatoCatalogo', 'aparatoVezPasada', 'aparatoEnviar', 'aparatoActivar', 'aparatoProductos', 'aparatoAgregar']))
   })
 
   it('ninguna lectura directa pide costo, stock ni proveedor', () => {

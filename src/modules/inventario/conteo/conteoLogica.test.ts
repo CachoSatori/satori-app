@@ -1,6 +1,6 @@
 // Inventario C2 · lógica pura del conteo. Datos e ids ficticios.
 import { describe, expect, it } from 'vitest'
-import {
+import { candidatosAgregar, conProductoAgregado,
   NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, leerTecleado, mover,
   parsearCatalogo, eranKilos, pendienteDe, pideGramos, subsDeRol, valorDesde, coincide, buscarEnLugar, buscarEnOtros,
   type CatalogoConteo, type LugarConteo, type ProductoConteo, type ValorLinea,
@@ -167,3 +167,21 @@ describe('buscador del lugar (14-dic)', () => {
     expect(buscarEnOtros(cat, 'B', 'don')).toEqual([{ producto: cat.lugares[0].productos[1], lugar: 'Estante A' }])
   })
 })
+
+describe('265 · agregar el producto que falta', () => {
+  const lugar = { id: 'L1', nombre: 'Estante', orden: 1, envio: null, productos: [{ id: 'a', nombre: 'Ron ficticio', unidad: 'botella', orden: 1 }] }
+  it('candidatos: coinciden con lo buscado y NO están en el lugar', () => {
+    const area = [{ id: 'a', nombre: 'Ron ficticio' }, { id: 'b', nombre: 'Ron añejo ficticio' }, { id: 'c', nombre: 'Gin ficticio' }]
+    expect(candidatosAgregar(area, lugar, 'ron').map(p => p.id)).toEqual(['b'])
+    expect(candidatosAgregar(area, lugar, 'anejo').map(p => p.id)).toEqual(['b'])
+  })
+  it('conProductoAgregado: al final del lugar, una sola vez, sin tocar los otros', () => {
+    const c = { local: 'x', area: 'barra' as const, hoy: '', fecha_conteo: '2026-12-14', abierta: true, empleados: [],
+      lugares: [lugar, { ...lugar, id: 'L2', productos: [] }] }
+    const n = conProductoAgregado(c, 'L1', { id: 'b', nombre: 'Ron añejo ficticio', unidad: 'botella', orden: 0 })
+    expect(n.lugares[0].productos.map(p => [p.id, p.orden])).toEqual([['a', 1], ['b', 2]])
+    expect(n.lugares[1].productos).toEqual([])
+    expect(conProductoAgregado(n, 'L1', { id: 'b', nombre: 'Ron añejo ficticio', unidad: 'botella', orden: 9 })).toEqual(n)
+  })
+})
+

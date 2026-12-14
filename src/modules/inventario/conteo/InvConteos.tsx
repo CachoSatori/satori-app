@@ -1,6 +1,8 @@
 // Inventario C2 · «Stock y conteos»: contar con sesión, «Lugares», «Aparatos» y «Áreas».
 // Multi-local: el local se elige entre los que la base dice que son tuyos (estrictos, D-G28-3). Ningún local por
 // defecto: si tenés uno solo, es ese; si tenés más, lo elegís. «Ver conteos» (C3): revisión, aprobación y stock.
+// `soloRevision` (decisión del dueño, 14-dic): Inventario → «🗂 Ver conteos», fuera de pausa: solo esa subpestaña (para
+// los roles que ya la tenían: owner, manager y contador); Contar, Lugares, Aparatos, Áreas y Stock anterior siguen en pausa.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { conteoCatalogo, conteoEnviar, conteoMisAreas, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
@@ -18,15 +20,18 @@ const SUBS = SUBS_CONTEO
 /** Cola del conteo con sesión: aparte de la del aparato sin sesión, por usuario. */
 const claveColaSesion = (usuario: string) => `inv.conteo.cola.sesion.v1:${usuario}`
 
-export default function InvConteos({ rol, usuario, stockAnterior }: {
+export default function InvConteos({ rol, usuario, stockAnterior, soloRevision = false }: {
   rol: string; usuario: string
+  /** Solo «Ver conteos» (la pestaña fuera de pausa): sin barra de subpestañas, así no hay Contar, Lugares, Aparatos,
+   *  Áreas ni «Stock anterior». */
+  soloRevision?: boolean
   /** Inventario → «Stock y conteos»: la pantalla de stock vieja (ingredientes), como subpestaña «Stock anterior». */
   stockAnterior?: () => ReactNode
 }) {
   const [locales, setLocales] = useState<LocalVisible[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [local, setLocal] = useState<string | null>(null)
-  const subs = subsDeRol(rol)
+  const subs = soloRevision ? subsDeRol(rol).filter(x => x === 'revision') : subsDeRol(rol)
   const [sub, setSub] = useState<Sub | 'anterior'>(() => subs[0] ?? 'lugares')   // 254: el contador no tiene «Contar»
 
   // 256: solo las áreas que la sesión cuenta en ese local (la base igual frena las otras). Si no se puede leer (sin
@@ -59,6 +64,9 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
     enviar: item => conteoEnviar(item.local, item.envio),
   }) : null, [local, usuario, misAreas])
 
+  if (subs.length === 0) {
+    return <div className="cnt est" style={{ padding: '1rem' }}><Aviso tipo="info" titulo="«Ver conteos» es para owner, manager y contador." /></div>
+  }
   if (locales === null) return <p className="cnt-nota" style={{ padding: '1rem' }}>Cargando…</p>
   if (locales.length === 0) {
     return <div className="cnt est" style={{ padding: '1rem' }}><Aviso tipo="atencion" titulo={error ?? 'No tenés ningún local asignado.'}>Avisá al owner.</Aviso></div>
@@ -75,7 +83,7 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
           </label>
         )}
         {locales.length === 1 && <span className="cnt-local">{locales[0].nombre}</span>}
-        <nav className="cnt-subnav" aria-label="Stock y conteos">
+        {!soloRevision && <nav className="cnt-subnav" aria-label="Stock y conteos">
           {subs.map(id => (
             <button key={id} type="button" aria-current={sub === id ? 'page' : undefined}
               className={`cnt-subtab${sub === id ? ' activa' : ''}`} onClick={() => setSub(id)}>
@@ -86,7 +94,7 @@ export default function InvConteos({ rol, usuario, stockAnterior }: {
             <button type="button" aria-current={sub === 'anterior' ? 'page' : undefined}
               className={`cnt-subtab${sub === 'anterior' ? ' activa' : ''}`} onClick={() => setSub('anterior')}>Stock anterior</button>
           )}
-        </nav>
+        </nav>}
       </div>
       {sub === 'anterior' && stockAnterior ? stockAnterior() : !local || !fuente ? <p className="cnt-nota" style={{ padding: '1rem' }}>Elegí el local para seguir.</p> : (
         <div key={local}>

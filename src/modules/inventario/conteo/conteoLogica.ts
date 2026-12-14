@@ -26,8 +26,16 @@ export interface ProductoConteo {
   unidad: string
   orden: number
 }
-/** Lo que la base dice del envío vigente del lugar. 254: `reconteo` = el encargado pidió volver a contarlo (con motivo). */
-export interface EnvioServidor { tipo: string; aprobado: boolean; reconteo: boolean; reconteo_motivo: string | null }
+/**
+ * Lo que la base dice del envío vigente del lugar. 254: `reconteo` = el encargado pidió volver a contarlo (con motivo).
+ * 267: `lineas` = lo ya contado HOY en ese lugar (solo si no está aprobado), para mostrarlo al reabrir el lugar.
+ */
+export interface EnvioServidor { tipo: string; aprobado: boolean; reconteo: boolean; reconteo_motivo: string | null; lineas?: LineaServidor[] }
+/** 267: una línea ya enviada hoy (lista blanca: producto, número y confirmaciones; nada de stock, costo ni proveedor). */
+export interface LineaServidor {
+  producto_id: string; cantidad: number; cerradas: number | null; fraccion: Fraccion | null
+  gramos_confirmado: boolean; fuera_confirmado: boolean
+}
 export interface LugarConteo {
   id: string
   nombre: string
@@ -96,6 +104,19 @@ export function parsearProducto(x: unknown): ProductoConteo | null {
   }
 }
 
+const esFraccion = (n: number | null): n is Fraccion => n === 0.25 || n === 0.5 || n === 0.75
+/** 267: líneas ya enviadas hoy, copiando solo los campos permitidos. Sin número legible, la línea no entra. */
+export function parsearLineas(x: unknown): LineaServidor[] {
+  return arr(x).flatMap(l => {
+    const o = obj(l)
+    const cantidad = num(o.cantidad)
+    if (!txt(o.producto_id) || cantidad === null || cantidad < 0) return []
+    const fr = num(o.fraccion)
+    return [{ producto_id: txt(o.producto_id), cantidad, cerradas: num(o.cerradas), fraccion: esFraccion(fr) ? fr : null,
+      gramos_confirmado: o.gramos_confirmado === true, fuera_confirmado: o.fuera_confirmado === true }]
+  })
+}
+
 export function parsearCatalogo(x: unknown): CatalogoConteo | null {
   const o = obj(x)
   if (!txt(o.local) || !esArea(o.area) || !txt(o.fecha_conteo)) return null
@@ -108,7 +129,7 @@ export function parsearCatalogo(x: unknown): CatalogoConteo | null {
       return {
         id: txt(lo.id), nombre: txt(lo.nombre), orden: num(lo.orden) ?? 0,
         envio: env && txt(env.tipo) ? { tipo: txt(env.tipo), aprobado: env.aprobado === true, reconteo: env.reconteo === true,
-          reconteo_motivo: txt(env.reconteo_motivo) || null } : null,
+          reconteo_motivo: txt(env.reconteo_motivo) || null, lineas: parsearLineas(env.lineas) } : null,
         productos: arr(lo.productos).map(parsearProducto).filter((p): p is ProductoConteo => p !== null),
       }
     }).filter(l => l.id),
@@ -170,6 +191,39 @@ export function conNuevoValor(anterior: ValorLinea, nuevo: ValorLinea): ValorLin
   if (anterior.cantidad === nuevo.cantidad) return { ...nuevo, fuera: anterior.fuera === true, fuera_confirmado: anterior.fuera_confirmado,
     gramos_confirmado: nuevo.gramos_confirmado || anterior.gramos_confirmado }
   return { ...nuevo, fuera: false, fuera_confirmado: false }
+}
+
+// ── Lo ya contado hoy (267) ─────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * Lo que la pantalla muestra al abrir un lugar: lo ya ENVIADO hoy (la base lo manda en el catálogo, si no está
+ * aprobado) y, encima, lo tecleado en el borrador de este aparato (es más nuevo). Solo productos del lugar.
+ * Así, reabrir el lugar en otro aparato, o con el borrador perdido, muestra lo contado y no manda un parcial «vacío».
+ */
+export function valoresIniciales(lugar: LugarConteo, borrador: Readonly<Record<string, ValorLinea>> | null | undefined): Record<string, ValorLinea> {
+  const ids = new Set(lugar.productos.map(p => p.id))
+  const out: Record<string, ValorLinea> = {}
+  if (lugar.envio && !lugar.envio.aprobado) {
+    for (const l of lugar.envio.lineas ?? []) {
+      if (!ids.has(l.producto_id)) continue
+      out[l.producto_id] = { ...VACIO, cantidad: l.cantidad, fraccion: l.fraccion, cerradas: l.fraccion !== null ? (l.cerradas ?? 0) : null,
+        gramos_confirmado: l.gramos_confirmado, fuera_confirmado: l.fuera_confirmado }
+    }
+  }
+  for (const [k, v] of Object.entries(borrador ?? {})) if (ids.has(k) && v) out[k] = v
+  return out
+}
+
+/**
+ * «+ Sumar» (14-dic): lo tecleado se SUMA a lo ya contado (12 + 3 = 15; «me faltó una caja que estaba atrás»). Si el
+ * total cae en ¼ ½ ¾, queda como botellas cerradas + fracción; si no, como número. Vacío no suma nada.
+ */
+export function sumarValores(base: ValorLinea, agregado: ValorLinea): ValorLinea {
+  if (agregado.cantidad === null) return base
+  const total = Math.round(((base.cantidad ?? 0) + agregado.cantidad) * 1000) / 1000
+  const entero = Math.trunc(total)
+  const resto = Math.round((total - entero) * 1000) / 1000
+  const nuevo: ValorLinea = esFraccion(resto) ? { ...VACIO, cantidad: total, cerradas: entero, fraccion: resto } : { ...VACIO, cantidad: total }
+  return conNuevoValor(base, { ...nuevo, gramos_confirmado: base.gramos_confirmado })
 }
 
 // ── Envío ───────────────────────────────────────────────────────────────────────────────────────────────────────────

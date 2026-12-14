@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_HAY, TEXTO_ESTADO, VACIO, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, numeroTexto,
-  eranKilos, pendienteDe, valorDesde, valorTexto, buscarEnLugar, buscarEnOtros, candidatosAgregar, conProductoAgregado,
+  eranKilos, pendienteDe, valorDesde, valorTexto, valoresIniciales, sumarValores, buscarEnLugar, buscarEnOtros, candidatosAgregar, conProductoAgregado,
   type Area, type CatalogoConteo, type Fraccion, type LugarConteo, type ProductoConteo, type TipoEnvio, type ValorLinea,
 } from './conteoLogica'
 import {
@@ -345,11 +345,14 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   const fecha = catalogo.fecha_conteo
   // 256: recontar un lugar APROBADO (el encargado pidió reconteo): la base solo acepta el completo
   const reconteoDeAprobado = !!lugar.envio?.aprobado && !!lugar.envio.reconteo
-  const [valores, setValores] = useState<Record<string, ValorLinea>>(() => {
-    const b = leerBorrador(fuente.modo, fuente.local, lugar.id, fecha)
-    const ids = new Set(lugar.productos.map(p => p.id))
-    return Object.fromEntries(Object.entries(b?.valores ?? {}).filter(([k]) => ids.has(k)))
-  })
+  // 267: lo ya ENVIADO hoy (viene en el catálogo) + lo tecleado en el borrador de este aparato. Antes solo el borrador:
+  // en otro aparato (o con el borrador perdido) el lugar abría vacío y un «Seguir después» mandaba solo lo nuevo.
+  const [valores, setValores] = useState<Record<string, ValorLinea>>(() =>
+    valoresIniciales(lugar, leerBorrador(fuente.modo, fuente.local, lugar.id, fecha)?.valores))
+  /** «+ Sumar»: lo que se teclee se suma a lo ya contado de ese producto (no lo reemplaza). */
+  const [suma, setSuma] = useState<{ producto: string; base: ValorLinea } | null>(null)
+  // aprobado (sin reconteo) el lugar está cerrado; con reconteo se cuenta de cero: el «+» no aparece
+  const puedeSumar = !lugar.envio?.aprobado
   const [activo, setActivo] = useState<string | null>(lugar.productos[0]?.id ?? null)
   const [texto, setTexto] = useState('')
   const [fraccion, setFraccion] = useState<Fraccion | null>(null)
@@ -399,7 +402,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   const abrir = (p: ProductoConteo) => {
     const v = valores[p.id] ?? VACIO
     revision.current++
-    setActivo(p.id); setPregunta(null)
+    setActivo(p.id); setPregunta(null); setSuma(null)
     setFraccion(v.fraccion)
     setTexto(v.cantidad === null ? '' : v.fraccion !== null ? (v.cerradas ? String(v.cerradas) : '') : numeroTexto(v.cantidad))
   }
@@ -477,8 +480,23 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
       .finally(() => window.clearTimeout(espera))
   }
 
+  const sumar = (p: ProductoConteo) => {
+    const base = valores[p.id] ?? VACIO
+    if (base.cantidad === null) return
+    abrir(p)
+    setTexto(''); setFraccion(null); setSuma({ producto: p.id, base })
+  }
+  const sumando = suma && producto && suma.producto === producto.id ? suma : null
+
   const listo = () => {
     if (!producto) return
+    if (sumando) {
+      const agregado = valorDesde(texto, fraccion)
+      setSuma(null)
+      if (agregado.cantidad === null) { setPregunta(null); siguiente(producto.id); return }
+      revisar(producto, sumarValores(sumando.base, agregado))
+      return
+    }
     const v = conNuevoValor(valores[producto.id] ?? VACIO, valorDesde(texto, fraccion))
     if (v.cantidad === null) { fijar(producto, VACIO); setPregunta(null); siguiente(producto.id); return }
     revisar(producto, v)
@@ -549,7 +567,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
           const v = valores[p.id] ?? VACIO
           const pend = pendienteDe(v, p)
           return (
-            <li key={p.id}>
+            <li key={p.id} className="cnt-producto-fila">
               <button type="button" data-testid={`prod-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
                 onClick={() => (buscando ? elegir(p) : abrir(p))}>
@@ -557,6 +575,10 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
                 <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{p.unidad}</small></span>
                 {pend && <span className="cnt-revisar">Revisar</span>}
               </button>
+              {puedeSumar && !buscando && v.cantidad !== null && (
+                <button type="button" className="cnt-sumar" data-testid={`sumar-${p.id}`} aria-label={`Sumar a ${p.nombre}`}
+                  onClick={() => sumar(p)}>+</button>
+              )}
             </li>
           )
         })}
@@ -635,7 +657,16 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
 
           {producto && !pregunta && (
             <div className="cnt-teclado-caja">
-              <div className="cnt-teclado-producto">{producto.nombre}</div>
+              <div className="cnt-teclado-producto">{producto.nombre}{sumando && ' · sumar'}</div>
+              {sumando && (() => {
+                const agregado = valorDesde(texto, fraccion)
+                return (
+                  <p className="cnt-suma" data-testid="suma-vista" aria-live="polite">
+                    {valorTexto(sumando.base)} + {agregado.cantidad === null ? '…' : valorTexto(agregado)} = <strong>
+                      {valorTexto(agregado.cantidad === null ? sumando.base : sumarValores(sumando.base, agregado))}</strong> <small>{producto.unidad}</small>
+                  </p>
+                )
+              })()}
               <Teclado texto={texto} fraccion={fraccion} unidad={producto.unidad}
                 onTexto={setTexto} onFraccion={setFraccion}
                 onNoHay={() => { setTexto('0'); setFraccion(null); revisar(producto, conNuevoValor(valores[producto.id] ?? VACIO, NO_HAY)) }}

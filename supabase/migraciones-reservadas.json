@@ -1045,6 +1045,12 @@
       "bloque": "operacion3",
       "rama": "claude/conteo-agregar-producto",
       "destino": "Conteo: agregar en el momento el producto que falta en el lugar desde el aparato (decisión del dueño 14-dic, pop-up: cualquiera que cuenta lo agrega y queda «por confirmar» para el jefe del área, owner o manager). inv_ubicar_propuestas (251) gana la fuente 'aparato' con aparato_id y empleado_id (creado_por null solo con esa fuente; una pendiente por lugar y producto). Nuevas para el aparato (anon y authenticated, credencial como las de la 244): inv_aparato_productos(credencial, área) e inv_aparato_agregar(credencial, lugar, producto, empleado) (lugar y área del aparato, producto activo del área, no en la otra área, duplicado = ya_estaba; tope 30 por aparato en 24 h y 15 pendientes por lugar). Reemplaza con guarda md5 inv_ubicar_pendientes (suma las filas 'aparato' con quién, aparato y cuándo) e inv_ubicar (resuelve también la propuesta 'aparato'). No escribe cash_movements (I5) ni toca sagrados, conteos ni stock; sin pg_net. PR en borrador con firma."
+    },
+    "266": {
+      "nombre": "caja_pago_repetido",
+      "bloque": "operacion3",
+      "rama": "claude/caja-pago-repetido",
+      "destino": "Caja: posible pago repetido (decisión del dueño 14-dic, pop-up «Aviso al cargar el pago y en Pendientes»; número asignado por el coordinador). Tabla nueva caja_pago_repetido_ok (par mov_a < mov_b, quién, rol, cuándo, nota; FK a cash_movements on delete cascade; RLS select owner/manager/contador/cajero de sus locales; sin escritura directa). Nuevas: _caja_pago_dia (interna), caja_pagos_repetidos(local, desde) (pares de egresos no rechazados, mismo proveedor, local, día CR del turno o del registro, ₡ ±1 y $ exacto, sin confirmar; solo lectura) y caja_pago_repetido_confirmar(pago, otros, nota) («Sí, es otro pago», valida que sean iguales y del local). No reemplaza funciones; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

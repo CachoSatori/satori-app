@@ -21,6 +21,7 @@ import { tipShiftToCaja, todayCR } from '../../shared/utils'
 import { avisoFechaFactura, fechaLarga, preguntaFechaAmbigua } from '../../shared/utils/fechaFactura'
 import { fi, fd } from './cashUtils'
 import { validarMovimiento } from './validarMovimiento'
+import { pagosIguales, horaCR, confirmarPagoRepetido } from './pagoRepetido'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { claveProveedor, matchSupplier, decidirAlias, puedeAprenderAlias, msgAliasGuardado } from '../../shared/utils/proveedorAlias'
 import { guardarAliasProveedor } from '../../shared/api/proveedorAlias'
@@ -53,6 +54,9 @@ interface Props {
   onError?:    (msg: string) => void
   /** (D12) Se guardó un alias de proveedor: el padre recarga la lista de proveedores AL CERRAR el asistente. */
   onProveedoresCambiaron?: () => void
+  /** (14-dic) Movimientos ya cargados y turnos, para el aviso de posible pago repetido (mismo proveedor, monto y día). */
+  movimientos?: CashMovement[]
+  sessions?:    CashSession[]
 }
 
 // Match de proveedor por nombre (trim + acentos/case) contra los activos — para enlazar supplier_id. La clave ignora
@@ -69,7 +73,11 @@ const claseLabel: Record<Clase, string> = { mercaderia: 'Mercadería', operativa
 const INGRESO_CATEGORIAS = ['Aceite/reciclaje', 'Reintegro', 'Devolución de proveedor', 'Otro'] as const
 const INGRESO_UMBRAL_CRC = 100_000
 
-export default function AgregarAsistente({ openSession, suppliers, role, createdBy, tc, onCreated, onClose, onProveedoresCambiaron }: Props) {
+const SIN_MOVS: CashMovement[] = []
+const SIN_TURNOS: CashSession[] = []
+
+export default function AgregarAsistente({ openSession, suppliers, role, createdBy, tc, onCreated, onClose, onProveedoresCambiaron,
+                                          movimientos = SIN_MOVS, sessions = SIN_TURNOS }: Props) {
   // (13-nov, prueba física caso B) Aviso DENTRO del modal, arriba (bajo el título): bloqueo por foto/clave FE repetida,
   // «no se pudo verificar», lectura caída, error al registrar y el aviso post-pago. Antes iba a onError → el banner de
   // CashModule, que queda DETRÁS del overlay fijo del modal (index.css .cd-modal-overlay z-index 1000): la cajera no
@@ -514,7 +522,10 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
   }
   const cedulaFoto = cedulaDeFoto(photo?.extracted)
 
-  const confirmar = async () => {
+  // (14-dic) Posible pago repetido: el aviso pide «Sí, es otro pago» o «Cancelar». No bloquea.
+  const [repetidos, setRepetidos] = useState<CashMovement[] | null>(null)
+  // okIds: los pagos iguales que el cajero confirmó como distintos («Sí, es otro pago»).
+  const confirmar = async (okIds?: string[]) => {
     if (!montoOk || saving || guardandoRef.current || verificando || pendiente) return
     // (#149) Índice de la factura de la foto que se registra. Si ya tiene movimiento, nunca se registra otra vez.
     const idx = photo?.idx ?? 0
@@ -524,6 +535,12 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
     // Ingreso adicional: sin categoría o sin motivo NO se crea (se elimina el default mudo).
     if (clase === 'ingreso' && !ingresoCompleto) return
     if (faltaElegirFecha) { setAviso('Elegí la fecha de la factura antes de registrar.'); return }   // (14-nov)
+    if (clase !== 'ingreso' && resolvedSupplierId && !okIds) {
+      const iguales = pagosIguales({ supplier_id: resolvedSupplierId, crc: amountCRC, usd: amountUSD, dia: openSession.session_date },
+        movimientos, sessions)
+      if (iguales.length > 0) { setRepetidos(iguales); return }
+    }
+    setRepetidos(null)
     guardandoRef.current = true
     creandoRef.current = true
     setSaving(true)
@@ -600,6 +617,8 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
     // El movimiento YA está: este índice no se vuelve a registrar, y la factura queda en la memoria de esta pasada
     // (aunque después falle el enlace del documento).
     registradasRef.current.add(idx)
+    // (14-dic, mig 266) Marca «es otro pago» con quién y cuándo. Sin la 266 o sin red no queda: el par sale en Pendientes.
+    if (okIds && okIds.length > 0) void confirmarPagoRepetido(mov.id, okIds, 'Confirmado al cargar el pago')
     if (photo?.extracted) registradasMemRef.current.push(photo.extracted)
     hechasRef.current += 1
     setHechas(hechasRef.current)
@@ -1045,9 +1064,31 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
             Elegí la fecha de la factura.
           </div>
         )}
+        {repetidos && repetidos.length > 0 && (
+          <div role="alertdialog" aria-label="¿Es repetido?" className="pago-repetido-aviso"
+            style={{ marginTop: '1rem', padding: '0.75rem', borderRadius: 8, border: '1px solid var(--c-laca)', background: 'rgba(200, 60, 40, 0.08)' }}>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>⚠ ¿Es repetido?</div>
+            <div style={{ fontSize: '0.8rem', marginBottom: 6 }}>
+              {repetidos.length === 1 ? 'Ya hay un pago igual hoy' : `Ya hay ${repetidos.length} pagos iguales hoy`} (mismo proveedor y monto):
+            </div>
+            <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem' }}>
+              {repetidos.map(m => (
+                <li key={m.id} data-testid="pago-igual">
+                  {horaCR(m.created_at)} · ref. «{m.description || 'sin referencia'}» · {m.created_by === createdBy ? 'cargado por vos' : 'cargado por otra persona'}
+                  {m.status === 'pendiente' ? ' · pendiente' : ''}
+                </li>
+              ))}
+            </ul>
+            <div className="cd-modal-actions" style={{ marginTop: '0.6rem' }}>
+              <button className="tips-btn-ghost" onClick={() => setRepetidos(null)}>Cancelar</button>
+              <button className="cd-btn-green" disabled={saving}
+                onClick={() => { const ids = repetidos.map(m => m.id); setRepetidos(null); void confirmar(ids) }}>Sí, es otro pago</button>
+            </div>
+          </div>
+        )}
         <div className="cd-modal-actions" style={{ marginTop: '1rem' }}>
           <button className="tips-btn-ghost" onClick={intentarCerrar} disabled={saving}>Cancelar</button>
-          <button className="cd-btn-green" onClick={confirmar} disabled={!montoOk || (clase === 'ingreso' && !ingresoCompleto) || (!!parecida && !esOtra) || faltaElegirFecha || saving}>
+          <button className="cd-btn-green" onClick={() => void confirmar()} disabled={!!repetidos || !montoOk || (clase === 'ingreso' && !ingresoCompleto) || (!!parecida && !esOtra) || faltaElegirFecha || saving}>
             {saving ? 'Registrando…' : '✓ Confirmar y registrar'}
           </button>
         </div>

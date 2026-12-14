@@ -17,11 +17,12 @@ import {
   type Area, type CatalogoConteo, type EstadoLugar, type Fraccion, type LineaEnvio, type LugarConteo, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 import {
-  confirmarEnCola, dejarParaEncargado, descartar, encolar, vaciar,
-  type AlmacenCola, type ItemCola, type ModoConteo, type ResultadoEnvio,
+  confirmarEnCola, dejarParaEncargado, descartar, encolarSeguro, vaciar,
+  type AlmacenCola, type AvisoDescarte, type ItemCola, type ModoConteo, type ResultadoEnvio,
 } from './colaConteo'
 import {
-  borrarBorrador, guardarBorrador, guardarCatalogo, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo, leerTerminada,
+  borrarBorrador, guardarBorrador, guardarCatalogo, guardarDescartes, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo,
+  leerDescartes, leerTerminada,
 } from './almacenAparato'
 import { Teclado } from './Teclado'
 import type { Agregado, ProductoAgregable } from '../../../shared/api/invConteo'
@@ -80,6 +81,21 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const [, setTick] = useState(0)
 
   const leerCola = useCallback(() => setCola(fuente.almacen.leer()), [fuente.almacen])
+  // 267: lo que la base no guardó porque tenía un dato más nuevo. Se ve hasta «Entendido» (queda guardado en el aparato).
+  const [descartes, setDescartes] = useState<AvisoDescarte[]>(() => leerDescartes(fuente.modo))
+  const sumarDescartes = useCallback((nuevos: AvisoDescarte[]) => {
+    if (nuevos.length === 0) return
+    setDescartes(ds => {
+      const todos = [...ds.filter(d => !nuevos.some(x => x.id === d.id)), ...nuevos]
+      guardarDescartes(fuente.modo, todos)
+      return todos
+    })
+  }, [fuente.modo])
+  const entendido = (id: string) => setDescartes(ds => {
+    const quedan = ds.filter(d => d.id !== id)
+    guardarDescartes(fuente.modo, quedan)
+    return quedan
+  })
 
   // B1: lo que salió de la cola (ya está en la base) se sigue mostrando hasta que llegue una lista PEDIDA DESPUÉS de que
   // salió; si no, al volver a entrar al lugar antes de que se actualice la lista, se vería lo de antes.
@@ -114,10 +130,13 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       if (r.data.local !== item.local) return undefined
       guardarCatalogo(fuente.modo, r.data)
       return r.data.lugares.find(l => l.id === item.envio.lugar_id)
-    })
+    }, fuente.ahora)
+    sumarDescartes(res.descartes)
     const ahora = new Map(fuente.almacen.leer().map(i => [i.id, i.estado]))
+    // lo que la base no guardó (había algo más nuevo) no se sigue mostrando como «en camino»
+    const noGuardado = (id: string, p: string) => res.descartes.some(d => d.id === id && d.productos.some(x => x.producto_id === p))
     const salieron = antes.filter(i => !ahora.has(i.id))
-      .map(i => ({ lugar: i.envio.lugar_id, fecha: i.fecha_catalogo, lineas: i.envio.lineas, salio: ++turno.current }))
+      .map(i => ({ lugar: i.envio.lugar_id, fecha: i.fecha_catalogo, lineas: i.envio.lineas.filter(l => !noGuardado(i.id, l.producto_id)), salio: ++turno.current }))
     if (salieron.length > 0) setRecientes(rs => [...rs, ...salieron])
     leerCola()
     if (res.enviados > 0) {
@@ -125,7 +144,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       if (res.quedan === 0) setMensaje(m => (m?.tipo === 'atencion' ? { tipo: 'hecho', texto: 'Volvió la señal: se envió lo que estaba guardado.' } : m))
     }
     return res
-  }, [fuente, leerCola, area, cargar])
+  }, [fuente, leerCola, area, cargar, sumarDescartes])
 
   // la cola sale sola: al entrar, al volver la señal y cada tanto
   const mandarRef = useRef(mandarCola)
@@ -178,22 +197,27 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     return { est, contados, esperando }
   }
 
-  /** B2: «Guardar y seguir»: el parcial a la cola (la base lo fusiona), el borrador se vacía y se pasa al siguiente. */
-  async function alGuardar(item: ItemCola | null, irA: string | null, aviso?: string) {
+  /**
+   * B2: «Guardar y seguir»: el parcial a la cola (la base lo fusiona), el borrador se vacía y se pasa al siguiente.
+   * 267: el borrador se vacía SOLO si la línea quedó en la cola (leída de vuelta). Si el aparato no la pudo guardar,
+   * devuelve false: se queda en el lugar con lo tecleado y el aviso.
+   */
+  async function alGuardar(item: ItemCola | null, irA: string | null, aviso?: string): Promise<boolean> {
     if (item) {
-      encolar(fuente.almacen, item)
+      if (!encolarSeguro(fuente.almacen, item)) { leerCola(); return false }
       borrarBorrador(fuente.modo, fuente.local, item.envio.lugar_id, item.fecha_catalogo)
       leerCola()
     }
     setLugarId(irA)
     setMensaje(aviso ? { tipo: 'atencion', texto: aviso } : null)
-    if (!item) return
+    if (!item) return true
     await mandarCola()
     const queda = fuente.almacen.leer().find(i => i.id === item.id)
     if (!queda) setMensaje(m => m ?? { tipo: 'hecho', texto: 'Guardado.' })
     else if (queda.estado === 'confirmar') setMensaje({ tipo: 'atencion', texto: 'Guardado, pero hay números muy distintos a la vez pasada: confirmalos arriba.' })
     else if (queda.estado === 'pendiente') setMensaje({ tipo: 'atencion', texto: 'Sin señal: quedó guardado en este aparato y sale solo cuando vuelva la señal.' })
     else setMensaje({ tipo: 'error', texto: queda.motivo ?? 'No se pudo guardar.' })
+    return true
   }
 
   /** B3: «Sí, terminé»: cada lugar con algo va como COMPLETO (la base completa con lo ya guardado) y el área queda terminada. */
@@ -212,10 +236,13 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' })
     }
     if (frenos.length > 0) { setFrenoTerminar(frenos); return }
+    let fallo = false
     for (const i of items) {
-      encolar(fuente.almacen, i)
-      borrarBorrador(fuente.modo, catalogo.local, i.envio.lugar_id, fecha)
+      // 267: el borrador se vacía solo si el lugar quedó en la cola; si no, el área NO queda terminada (se puede reintentar)
+      if (encolarSeguro(fuente.almacen, i)) borrarBorrador(fuente.modo, catalogo.local, i.envio.lugar_id, fecha)
+      else fallo = true
     }
+    if (fallo) { leerCola(); setFrenoTerminar([NO_SE_GUARDO_EN_APARATO]); void mandarCola(); return }
     guardarTerminada(fuente.modo, catalogo.local, catalogo.area, fecha)
     setConfirmando(false); setFrenoTerminar([]); setTick(t => t + 1)
     leerCola()
@@ -227,8 +254,12 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
 
   return (
     <div className="cnt est">
-      {(pendientes.length > 0 || rechazados.length > 0 || aConfirmar.length > 0) && (
+      {(pendientes.length > 0 || rechazados.length > 0 || aConfirmar.length > 0 || descartes.length > 0) && (
         <div className="cnt-cola" data-testid="cola">
+          {descartes.map(d => (
+            <DatoMasNuevo key={d.id} aviso={d} lugar={catalogo?.local === d.local ? catalogo.lugares.find(l => l.id === d.lugar_id) : undefined}
+              onEntendido={() => entendido(d.id)} />
+          ))}
           {pendientes.length > 0 && (
             <Aviso tipo="atencion" titulo={`${pendientes.length === 1 ? 'Un envío espera' : `${pendientes.length} envíos esperan`} señal.`}>
               Salen solos cuando vuelva. <button type="button" className="cnt-link" onClick={() => void mandarCola()}>Probar ahora</button>
@@ -414,6 +445,22 @@ function ConfirmarTerminar({ area, lugares, frenos, onSi, onVolver }: {
   )
 }
 
+/** 267 · la base no guardó estas líneas porque ya tenía un dato más nuevo (otro aparato o un envío posterior). */
+function DatoMasNuevo({ aviso, lugar, onEntendido }: { aviso: AvisoDescarte; lugar?: LugarConteo; onEntendido: () => void }) {
+  const nombre = (p: { producto_id: string; nombre: string }) => p.nombre || lugar?.productos.find(x => x.id === p.producto_id)?.nombre || 'Un producto'
+  return (
+    <div className="cnt-rechazado" role="alert" data-testid={`descarte-${aviso.id}`}>
+      <Aviso tipo="atencion" titulo={`${lugar?.nombre ?? 'Un lugar'}: ${aviso.productos.length === 1 ? 'un número no se guardó' : `${aviso.productos.length} números no se guardaron`}: había un dato más nuevo.`}>
+        Otro aparato (u otro envío) los contó después. Quedó ese dato. Si el tuyo es el bueno, entrá al lugar y volvé a contarlo.
+      </Aviso>
+      <ul className="cnt-candidatos">
+        {aviso.productos.map(p => <li key={p.producto_id}><strong>{nombre(p)}</strong>: había un dato más nuevo.</li>)}
+      </ul>
+      <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={onEntendido}>Entendido</button></div>
+    </div>
+  )
+}
+
 function Rechazado({ item, lugar, onDescartar }: { item: ItemCola; lugar?: string; onDescartar: () => void }) {
   const [seguro, setSeguro] = useState(false)
   return (
@@ -474,13 +521,16 @@ type Pregunta =
 /** 265: sin señal no se agrega (la base lo tiene que ver): se cuenta cuando vuelva. */
 export const SIN_SENAL_AGREGAR = 'Sin señal: para agregar un producto hace falta señal. Probá cuando vuelva.'
 
+/** 267: el aparato no pudo guardar la línea en su cola (almacenamiento lleno o bloqueado): lo tecleado sigue en pantalla. */
+export const NO_SE_GUARDO_EN_APARATO = 'No se pudo guardar en este aparato (memoria llena o bloqueada). Lo tecleado sigue acá: no cierres la app y probá de nuevo; si sigue, avisá al encargado.'
+
 export const RECONTEO_A_MEDIAS = 'Guardado en este aparato, sin enviar: un reconteo se manda completo con «Terminar conteo». Hasta entonces sigue valiendo el conteo aprobado.'
 
 function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, onVolver, onGuardar, onAgregado }: {
   fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
   nuevoId: () => string; ahora: () => Date
   enCamino: LineaEnvio[][]; borrador: Readonly<Record<string, ValorLinea>> | null; proximo: LugarConteo | null
-  onVolver: () => void; onGuardar: (item: ItemCola | null, irA: string | null, aviso?: string) => Promise<void>
+  onVolver: () => void; onGuardar: (item: ItemCola | null, irA: string | null, aviso?: string) => Promise<boolean>
   onAgregado: (p: ProductoConteo) => void
 }) {
   const fecha = catalogo.fecha_conteo
@@ -672,8 +722,9 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     const r = armarEnvio({ id: nuevoId(), lugar, empleado_id: empleado, tipo: 'parcial', valores: soloTocados, enviado_en: ahora().toISOString() })
     if (!r.ok) { setAviso({ texto: r.texto, productos: r.productos }); return }
     setEnviando(true)
-    await onGuardar({ id: r.envio.id, modo: fuente.modo, local: fuente.local, area: catalogo.area, fecha_catalogo: fecha,
+    const quedo = await onGuardar({ id: r.envio.id, modo: fuente.modo, local: fuente.local, area: catalogo.area, fecha_catalogo: fecha,
       envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' }, irA)
+    if (!quedo) { setEnviando(false); setAviso({ texto: NO_SE_GUARDO_EN_APARATO, productos: [] }) }
   }
 
   const marcados = new Set(aviso?.productos ?? [])

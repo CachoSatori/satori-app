@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { descartadas } from '../src/shared/api/invConteo'
 
 const leer = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8')
 const M254 = leer('supabase/migrations/254_inv_conteo_permisos_reconteo.sql')
@@ -45,5 +46,20 @@ describe('267 · guardas y vuelta atrás', () => {
   })
   it('el rollback saca la columna de la 267 después de volver las funciones', () => {
     expect(RB).toMatch(/alter table public\.inv_conteo_lineas drop column if exists contado_en;\s*commit;/)
+  })
+})
+
+describe('267 · ronda 3: la hora no es la del aparato y nada se descarta en silencio', () => {
+  const g = cuerpo(M267, '_inv_conteo_guardar')
+  it('la base lee reloj_aparato, compara con la hora del servidor (v_hora) y devuelve «descartadas»', () => {
+    expect(g).toContain("v_reloj := (p_envio->>'reloj_aparato')::timestamptz;")
+    expect(g).toContain("else now() - greatest(v_reloj - v_enviado, interval '0') end;")
+    expect(g).toContain('and coalesce(l.contado_en, v_prev_rec) > v_hora) then')
+    expect(g).not.toMatch(/> v_enviado\)/)
+    expect(g).toContain("'descartadas', v_descartadas")
+  })
+  it('el cliente lee «descartadas» con lista blanca (producto y nombre, nada más)', () => {
+    expect(descartadas([{ producto_id: 'p1', nombre: 'Ron ficticio', costo: 9 }, { nombre: 'sin id' }, 'x'])).toEqual([{ producto_id: 'p1', nombre: 'Ron ficticio' }])
+    expect(descartadas(null)).toEqual([])
   })
 })

@@ -10,7 +10,7 @@ import { supabase } from './supabase'
 import {
   AREAS, esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo, type ProductoConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
-import { clasificarError, type AConfirmar, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
+import { clasificarError, type AConfirmar, type Descartada, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
   SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, textoErrorReconteo,
   type MovimientoFlujo,
@@ -63,6 +63,10 @@ const nOnull = (x: unknown): number | null => {
   const n = typeof x === 'number' ? x : x == null ? NaN : Number(x)
   return Number.isFinite(n) ? n : null
 }
+/** 267 · «descartadas»: líneas que la base no guardó porque tenía un dato más nuevo (producto y su nombre). */
+export function descartadas(d: unknown): Descartada[] {
+  return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), nombre: s(r.nombre) } }).filter(x => x.producto_id)
+}
 /** «a_confirmar» de la 247: solo producto, cantidad y la vez pasada de esas líneas. */
 function aConfirmar(d: unknown): AConfirmar[] {
   return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), cantidad: nOnull(r.cantidad) ?? NaN,
@@ -77,7 +81,8 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
       return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: textoError(error, c.motivo), credencial: c.credencial } : c
     }
     const r = o(data)
-    return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo), a_confirmar: aConfirmar(r.a_confirmar) }
+    return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo), a_confirmar: aConfirmar(r.a_confirmar),
+      descartadas: descartadas(r.descartadas) }
   } catch {
     return { tipo: 'red' }
   }

@@ -18,6 +18,11 @@ física corta, §6). El dato del incidente ya se arregló a mano el 14-dic (§7)
 - Ronda 2 (A3): cada línea guarda `contado_en` (la hora del envío que la tecleó; las copiadas conservan la suya). Por
   producto, si la línea vigente es más nueva que el `enviado_en` del envío que llega, **no se pisa** (se copia la
   vigente). Devuelve `viejas`. Un envío con el mismo id sigue siendo «repetido» (no duplica).
+- Ronda 3 (reloj): la hora de cada línea **no** es la del reloj del aparato: es la del servidor al recibir menos lo que el
+  dato esperó en el aparato (`reloj_aparato` − `enviado_en`, los dos del mismo reloj; la cola pone `reloj_aparato` en
+  cada intento). Sin `reloj_aparato` (pantalla vieja en caché): `enviado_en`, nunca más adelante que el servidor. Null en
+  líneas de antes de la 267 = `recibido_en` de su envío. La fecha del conteo sale de esa misma hora. Lo que no pisa
+  vuelve en `descartadas` ([{producto_id, nombre}]) y la pantalla lo avisa («había un dato más nuevo») hasta «Entendido».
 - Lo de la 254/256 no cambia y va ANTES de la fusión: lo aprobado no se pisa sin «Pedir reconteo»; el reconteo de un
   aprobado entra solo completo. Nunca se fusiona sobre un aprobado.
 - `_inv_conteo_catalogo`: el envío vigente **sin aprobar** de cada lugar trae `lineas` (producto, cantidad, cerradas,
@@ -36,7 +41,7 @@ física corta, §6). El dato del incidente ya se arregló a mano el 14-dic (§7)
 - Guarda (md5 del cuerpo sin espacios), **leída en PROD en solo lectura el 14-dic con ledger 266, igual a staging**:
   `_inv_conteo_guardar` `3b059344dc6e9f7627d51000dabcb64c` · `_inv_conteo_catalogo` `80c0e4ce152aa020e72f036498df91ee`.
   Si algo no calza, para sin tocar nada. Re-leerlas el día del pase.
-- Con la 267: `_inv_conteo_guardar` `95decf0e5808a4d9f99a7c1ac5c42a4b` · `_inv_conteo_catalogo`
+- Con la 267: `_inv_conteo_guardar` `5b48d4aa19c46c76ed1151eac051c09c` · `_inv_conteo_catalogo`
   `417866196c2e0d91741f0a1e8bac9b97` (las pide la guarda del rollback; lo prueba `supabase/migraciones267.test.ts`).
   La columna `inv_conteo_lineas.contado_en` existe (timestamptz, nullable).
 
@@ -44,6 +49,7 @@ física corta, §6). El dato del incidente ya se arregló a mano el 14-dic (§7)
 
 | Dato | Valor |
 |---|---|
+| Batería en staging (14-dic 15:3x, ronda 3, ROLLBACK, `scripts/sql/267_pruebas.sql`) | `267-OK · 23 casos` (16 de antes + 16–20b de reloj ±5 min y «descartadas»); M1–M9 muerden (12 · 1 · 10 · 1 · 1 · 4 · 3 · 7 · 2); vuelta atrás ok; 53 líneas 12,4 ms · 400 líneas guardar 29,0 ms (399 fusionadas) · catálogo 11,6 ms |
 | Batería en staging (14-dic 14:5x, ronda 2, ROLLBACK, `scripts/sql/267_pruebas.sql`) | 16 casos verdes (con 14 «reenvío viejo de las 13:50 no pisa la corrección de las 14:21», 14b hora por línea, 15 «53 → 1 → 53»); mutaciones M1–M7 muerden (8 · 1 · 7 · 1 · 1 · 2 · 2 casos caen); vuelta atrás ok (md5 vuelve a 3b05… / 80c0… y la columna sale) |
 | Caso EXACTO del 14-dic en staging: 53 líneas → parcial de 1 → vigente con 53 y el corregido | `_inv_conteo_guardar` 10,2 ms |
 | Staging, 400 productos en un lugar → parcial de 1 | guardar 27,7 ms (399 fusionadas) · catálogo 15,3 ms |

@@ -7,7 +7,7 @@ do $guarda267r$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.proname = '_inv_conteo_guardar') is distinct from '95decf0e5808a4d9f99a7c1ac5c42a4b' then
+       where n.nspname = 'public' and p.proname = '_inv_conteo_guardar') is distinct from '5b48d4aa19c46c76ed1151eac051c09c' then
     raise exception '267 rollback: _inv_conteo_guardar no es la de la 267: se para sin tocar nada';
   end if;
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))

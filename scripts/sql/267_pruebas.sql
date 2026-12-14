@@ -42,17 +42,18 @@ begin
 end $f$;
 select pg_temp.como_ow('public.inv_conteo_area_configurar(''p267a'', ''barra'', ''2026-12-01'')');
 insert into _k267 (k, id) select x.k, trim(both '"' from pg_temp.como_ow(format('public.inv_lugar_guardar(''p267a'', ''barra'', null, %L, %s)', x.n, x.o))::text)::uuid
-  from (values ('LH', 'Heladera ficticia', 1), ('L2', 'Estante ficticio', 2), ('L3', 'Repisa ficticia', 3)) x(k, n, o);
+  from (values ('LH', 'Heladera ficticia', 1), ('L2', 'Estante ficticio', 2), ('L3', 'Repisa ficticia', 3), ('L4', 'Freezer ficticio', 4)) x(k, n, o);
 update public.inv_lugares set creado_en = '2026-11-01 08:00-06' where location_id = 'p267a';
 insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol)
 select 'p267a', 'Ficticio 267 ' || lpad(g::text, 2, '0'), 'botella', 'barra', 'alimentos',
        (select x.id from public.pl_cuentas x where x.tipo = 'costo_ventas' and x.activo order by x.orden limit 1), pg_temp.k('OW'), 'owner'
-  from generate_series(1, 59) g;
+  from generate_series(1, 62) g;
 insert into _k267 (k, id) select 'P' || right(nombre, 2), id from public.inv_productos where location_id = 'p267a';
 select pg_temp.como_ow(format('public.inv_lugar_productos(%L, %L::uuid[])', pg_temp.k('LH'),
   (select array_agg(pg_temp.k('P' || lpad(g::text, 2, '0'))) from generate_series(1, 53) g)));
 select pg_temp.como_ow(format('public.inv_lugar_productos(%L, array[%L, %L, %L]::uuid[])', pg_temp.k('L2'), pg_temp.k('P54'), pg_temp.k('P55'), pg_temp.k('P56')));
 select pg_temp.como_ow(format('public.inv_lugar_productos(%L, array[%L, %L, %L]::uuid[])', pg_temp.k('L3'), pg_temp.k('P57'), pg_temp.k('P58'), pg_temp.k('P59')));
+select pg_temp.como_ow(format('public.inv_lugar_productos(%L, array[%L, %L, %L]::uuid[])', pg_temp.k('L4'), pg_temp.k('P60'), pg_temp.k('P61'), pg_temp.k('P62')));
 
 -- envío directo a _inv_conteo_guardar (con sesión del owner: perfil OW). p_lin = [[«Pnn», cantidad, cerradas, fraccion], …]
 create function pg_temp.env(p_lugar text, p_tipo text, p_lin jsonb, p_hora text, p_id uuid default null) returns jsonb language plpgsql as $f$
@@ -63,6 +64,18 @@ begin
     'lineas', (select jsonb_agg(jsonb_build_object('producto_id', pg_temp.k(x->>0), 'cantidad', (x->>1)::numeric,
                                                    'cerradas', (x->>2)::numeric, 'fraccion', (x->>3)::numeric))
                  from jsonb_array_elements(p_lin) x)));
+exception when others then
+  return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
+end $f$;
+-- ronda 3 · reloj del aparato: `p_corrido` = cuánto está corrido el reloj del aparato (+ adelantado, − atrasado) y
+-- `p_hace` = hace cuánto (en el reloj del servidor) se tecleó. Lo que viaja es lo que manda la pantalla: enviado_en (al
+-- guardar) y reloj_aparato (al mandar), los dos con el reloj corrido. now() es fijo en la transacción: «el servidor recibe ahora».
+create function pg_temp.env_reloj(p_lugar text, p_tipo text, p_lin jsonb, p_corrido interval, p_hace interval) returns jsonb language plpgsql as $f$
+begin
+  return public._inv_conteo_guardar('p267a', array['barra', 'cocina'], null, pg_temp.k('OW'), jsonb_build_object(
+    'id', gen_random_uuid(), 'lugar_id', pg_temp.k(p_lugar), 'empleado_id', pg_temp.k('E1'), 'tipo', p_tipo,
+    'enviado_en', now() + p_corrido - p_hace, 'reloj_aparato', now() + p_corrido,
+    'lineas', (select jsonb_agg(jsonb_build_object('producto_id', pg_temp.k(x->>0), 'cantidad', (x->>1)::numeric)) from jsonb_array_elements(p_lin) x)));
 exception when others then
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
@@ -160,6 +173,57 @@ begin
   if position('se manda completo' in coalesce(r->>'error', '')) = 0 then f := f || ('12a ' || r::text); end if;   -- el rechazo de la 256, no otro
   r := pg_temp.env('L2', 'completo', '[["P54", 5, null, null], ["P55", 6, null, null], ["P56", 7, null, null]]', '15:10:00');
   if r ? 'error' or (pg_temp.vig('L2')).tipo <> 'completo' or pg_temp.nlin((pg_temp.vig('L2')).id) <> 3 then f := f || ('12b ' || r::text); end if;
+  -- 16 · RELOJ ADELANTADO (+5 min, el caso de staging): la tablet manda P60..P62 = 5 hace 4 min; otro aparato (reloj bien)
+  --      corrige P60 = 3 hace 2 min. Gana la corrección (con la hora del aparato, la tablet «parecía» más nueva).
+  r := pg_temp.env_reloj('L4', 'completo', '[["P60", 5], ["P61", 5], ["P62", 5]]', interval '5 minutes', interval '4 minutes');
+  r := pg_temp.env_reloj('L4', 'parcial', '[["P60", 3]]', interval '0', interval '2 minutes');
+  v := pg_temp.vig('L4');
+  if r ? 'error' or pg_temp.cant(v.id, 'P60') is distinct from 3 or jsonb_array_length(r->'descartadas') <> 0 or v.tipo <> 'completo' then
+    f := f || ('16 ' || coalesce(r::text, '') || ' P60=' || coalesce(pg_temp.cant(v.id, 'P60')::text, 'null'));
+  end if;
+  -- 17 · RELOJ ATRASADO (−5 min): otro aparato corrige P61 = 7 hace 1 min: gana (con la hora del aparato quedaba vieja)
+  r := pg_temp.env_reloj('L4', 'parcial', '[["P61", 7]]', interval '-5 minutes', interval '1 minute');
+  v := pg_temp.vig('L4');
+  if r ? 'error' or pg_temp.cant(v.id, 'P61') is distinct from 7 or jsonb_array_length(r->'descartadas') <> 0 then
+    f := f || ('17 ' || coalesce(r::text, '') || ' P61=' || coalesce(pg_temp.cant(v.id, 'P61')::text, 'null'));
+  end if;
+  -- 18 · reconteo de un APROBADO desde un aparato ATRASADO (−5 min): entra entero, no vuelve con los números aprobados
+  begin
+    update public.inv_conteo_envios set aprobado_en = now(), aprobado_por = pg_temp.k('OW'),
+           reconteo_en = now(), reconteo_por = pg_temp.k('OW'), reconteo_motivo = 'ficticio' where id = v.id;
+  exception when check_violation then f := f || '18pre no se pudo aprobar'::text;
+  end;
+  r := pg_temp.env_reloj('L4', 'completo', '[["P60", 1], ["P61", 1], ["P62", 1]]', interval '-5 minutes', interval '0');
+  v := pg_temp.vig('L4');
+  if r ? 'error' or (r->>'reconteo')::boolean is not true or jsonb_array_length(r->'descartadas') <> 0
+     or pg_temp.cant(v.id, 'P60') is distinct from 1 or pg_temp.cant(v.id, 'P61') is distinct from 1 or pg_temp.cant(v.id, 'P62') is distinct from 1 then
+    f := f || ('18 ' || coalesce(r::text, ''));
+  end if;
+  -- 19 · envío VIEJO de la cola que llega tarde, aparato ADELANTADO (+5): tecleado hace 10 min, P62 = 9 → no pisa el
+  --      reconteo de recién y lo AVISA: descartadas = [P62 con su nombre]
+  r := pg_temp.env_reloj('L4', 'parcial', '[["P62", 9]]', interval '5 minutes', interval '10 minutes');
+  v := pg_temp.vig('L4');
+  if r ? 'error' or pg_temp.cant(v.id, 'P62') is distinct from 1 or jsonb_array_length(r->'descartadas') <> 1
+     or r->'descartadas'->0->>'producto_id' <> pg_temp.k('P62')::text or r->'descartadas'->0->>'nombre' <> 'Ficticio 267 62' then
+    f := f || ('19 ' || coalesce(r::text, '') || ' P62=' || coalesce(pg_temp.cant(v.id, 'P62')::text, 'null'));
+  end if;
+  -- 19b · lo mismo con el aparato ATRASADO (−5): P61 = 9 tecleado hace 10 min → no pisa y lo avisa
+  r := pg_temp.env_reloj('L4', 'parcial', '[["P61", 9], ["P60", 2]]', interval '-5 minutes', interval '10 minutes');
+  v := pg_temp.vig('L4');
+  if r ? 'error' or pg_temp.cant(v.id, 'P61') is distinct from 1 or pg_temp.cant(v.id, 'P60') is distinct from 1
+     or jsonb_array_length(r->'descartadas') <> 2 or (r->>'viejas')::int <> 2 then
+    f := f || ('19b ' || coalesce(r::text, ''));
+  end if;
+  -- 20 · aparato ADELANTADO (+5) en línea: su dato queda con la hora del SERVIDOR (no «en el futuro»), así una corrección
+  --      de otro aparato un instante después (hace 0) no queda tapada
+  r := pg_temp.env_reloj('L4', 'parcial', '[["P60", 4]]', interval '5 minutes', interval '0');
+  v := pg_temp.vig('L4');
+  if r ? 'error' or pg_temp.cant(v.id, 'P60') is distinct from 4
+     or (select contado_en from public.inv_conteo_lineas where envio_id = v.id and producto_id = pg_temp.k('P60')) > now() then
+    f := f || ('20 ' || coalesce(r::text, ''));
+  end if;
+  r := pg_temp.env_reloj('L4', 'parcial', '[["P60", 6]]', interval '0', interval '0');
+  if r ? 'error' or pg_temp.cant((pg_temp.vig('L4')).id, 'P60') is distinct from 6 then f := f || ('20b ' || coalesce(r::text, '')); end if;
   -- 13 · Caja intacta (I5)
   if (select count(*)::text from public.cash_movements) <> (select txt from _k267 where k = 'cash0') then f := f || '13'::text; end if;
   return f || ('ms=' || round(ms, 1));   -- la medida del caso 02 (no es una falla)
@@ -196,11 +260,15 @@ select pg_temp.correr('M4 catálogo con líneas del aprobado', '_inv_conteo_cata
 select pg_temp.correr('M5 sin la llave de la 256', '_inv_conteo_guardar',
   'and v_vig.reconteo_en is not null and v_tipo = ''parcial'' then', 'and false then');
 select pg_temp.correr('M6 un envío viejo pisa (sin mirar la hora de la línea)', '_inv_conteo_guardar',
-  'and coalesce(l.contado_en, v_prev_env) > v_enviado) then', 'and false) then');
+  'and coalesce(l.contado_en, v_prev_rec) > v_hora) then', 'and false) then');
 select pg_temp.correr('M7 la copia no conserva la hora de la línea', '_inv_conteo_guardar',
-  'coalesce(l.contado_en, v_prev_env)
-', 'v_enviado
+  'coalesce(l.contado_en, v_prev_rec)
+', 'v_hora
 ');
+select pg_temp.correr('M8 la hora es la del reloj del aparato (ronda 2)', '_inv_conteo_guardar',
+  'else now() - greatest(v_reloj - v_enviado, interval ''0'') end;', 'else v_enviado end;');
+select pg_temp.correr('M9 descarta en silencio (no devuelve cuáles)', '_inv_conteo_guardar',
+  '''descartadas'', v_descartadas,', '''descartadas'', ''[]''::jsonb,');
 
 -- P2: el caso del 14-dic (53 líneas) se midió en el caso 02 de la corrida normal; además, 400 líneas.
 create function pg_temp.p2() returns text language plpgsql as $f$
@@ -261,7 +329,7 @@ declare
                      (select txt from _k267 where k = 'md5c'), (select txt from _k267 where k = 'p2ms'), p2);
 begin
   if cardinality(normal) = 0 and mut_vivas is null and vta = 'ok' then
-    raise exception '267-OK · 16 casos · mutaciones: % · vuelta atrás ok · %', muts, hdr;
+    raise exception '267-OK · 23 casos (16 de antes + 7 de reloj) · mutaciones: % · vuelta atrás ok · %', muts, hdr;
   end if;
   raise exception '267-FALLAN · normal: % · mutaciones vivas: % · vuelta atrás: % · %', array_to_string(normal, ' | '), mut_vivas, vta, hdr;
 end $fin$;

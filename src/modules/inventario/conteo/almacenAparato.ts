@@ -5,7 +5,7 @@
 // Un navegador sin storage (modo privado) cuenta igual, pero sin red no guarda: la pantalla lo avisa.
 
 import { esArea, parsearCatalogo, type Area, type CatalogoConteo, type LugarConteo, type ValorLinea } from './conteoLogica'
-import type { ModoConteo } from './colaConteo'
+import type { AvisoDescarte, ModoConteo } from './colaConteo'
 
 const ls = (): Storage | null => { try { return globalThis.localStorage ?? null } catch { return null } }
 const leerJson = <T>(k: string): T | null => { try { const v = ls()?.getItem(k); return v ? JSON.parse(v) as T : null } catch { return null } }
@@ -58,6 +58,18 @@ export function leerBorradorVigente(modo: ModoConteo, local: string, lugar: Luga
   if (b.v === 2) return b
   const algoEnBase = !!lugar.envio && !lugar.envio.aprobado && (lugar.envio.lineas?.length ?? 0) > 0
   return algoEnBase ? null : b
+}
+
+// ── Avisos «había un dato más nuevo» (267) ──────────────────────────────────────────────────────────────────────────
+// Lo que la base no guardó porque ya tenía algo más nuevo. Queda guardado hasta que alguien toque «Entendido»: si el
+// envío salió solo (cola, sin nadie mirando) o se cerró la app, el aviso sigue al volver a abrir.
+const claveDescartes = (modo: ModoConteo) => `inv.conteo.descartes:${modo}`
+export function leerDescartes(modo: ModoConteo): AvisoDescarte[] {
+  const v = leerJson<unknown>(claveDescartes(modo))
+  return Array.isArray(v) ? (v as AvisoDescarte[]).filter(x => x && typeof x.id === 'string' && Array.isArray(x.productos)) : []
+}
+export function guardarDescartes(modo: ModoConteo, avisos: AvisoDescarte[]): void {
+  if (avisos.length === 0) borrar(claveDescartes(modo)); else escribir(claveDescartes(modo), avisos)
 }
 
 // ── Área terminada (B3) ─────────────────────────────────────────────────────────────────────────────────────────────

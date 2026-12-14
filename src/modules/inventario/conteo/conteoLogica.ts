@@ -82,7 +82,14 @@ export interface EnvioConteo {
   lugar_id: string
   empleado_id: string
   tipo: TipoEnvio
+  /** Reloj del aparato al GUARDAR (al tocar «Guardar y seguir» / «Terminar»). */
   enviado_en: string
+  /**
+   * 267 · reloj del aparato al MANDAR (lo pone la cola en cada intento; no se guarda en el aparato). La base usa
+   * reloj_aparato − enviado_en (lo que esperó en el aparato, con el mismo reloj) y la hora del servidor: un aparato
+   * adelantado o atrasado no decide qué dato es más nuevo.
+   */
+  reloj_aparato?: string
   lineas: LineaEnvio[]
 }
 

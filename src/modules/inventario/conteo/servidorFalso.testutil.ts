@@ -1,6 +1,8 @@
 // Solo para pruebas: una «base» en memoria que hace lo mismo que la 267 con los envíos del conteo (fusiona el parcial
-// con el vigente, una línea más nueva no la pisa un envío más viejo, el mismo id es «repetido») y devuelve el catálogo con
-// lo ya contado hoy. Datos e ids ficticios.
+// con el vigente, una línea más nueva no la pisa un envío más viejo y la devuelve en «descartadas», el mismo id es
+// «repetido») y devuelve el catálogo con lo ya contado hoy. Datos e ids ficticios.
+// Hora del dato (267, ronda 3): con `relojServidor(iso)` fijado, es la del servidor menos lo que esperó en el aparato
+// (reloj_aparato − enviado_en), como la base; sin fijarlo, el enviado_en (pruebas de antes, reloj del aparato = servidor).
 import { parsearCatalogo, type CatalogoConteo, type LineaEnvio } from './conteoLogica'
 import type { ItemCola, ResultadoEnvio } from './colaConteo'
 
@@ -12,6 +14,14 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
   const ids = new Set<string>()
   const recibidos: ItemCola[] = []
   let sinSenal = false
+  let ahoraSrv: number | null = null
+  const horaDe = (e: ItemCola['envio']): number => {
+    const env = Date.parse(e.enviado_en)
+    if (ahoraSrv === null) return env
+    if (!e.reloj_aparato) return Math.min(env, ahoraSrv)
+    return ahoraSrv - Math.max(0, Date.parse(e.reloj_aparato) - env)
+  }
+  const nombreDe = (lugar: LugarCrudo, p: string) => String((lugar.productos.find(x => x.id === p) as { nombre?: string } | undefined)?.nombre ?? '')
   return {
     recibidos,
     vigentes,
@@ -22,6 +32,8 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
       vigentes.set(lugar, v)
     },
     senal(hay: boolean) { sinSenal = !hay },
+    /** Fija el reloj del servidor (ISO). */
+    relojServidor(iso: string) { ahoraSrv = Date.parse(iso) },
     async catalogo(): Promise<{ ok: true; data: CatalogoConteo } | { ok: false; error: string; red: true }> {
       if (sinSenal) return { ok: false, error: 'sin señal', red: true }
       return { ok: true, data: parsearCatalogo({ ...crudo, lugares: crudo.lugares.map(l => {
@@ -38,15 +50,17 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
       const lugar = crudo.lugares.find(l => l.id === item.envio.lugar_id)!
       const prev = vigentes.get(lugar.id)
       const lineas = new Map(prev?.lineas ?? [])
+      const hora = horaDe(item.envio)
+      const descartadas: { producto_id: string; nombre: string }[] = []
       for (const l of item.envio.lineas) {
         const vieja = lineas.get(l.producto_id)
-        if (vieja && vieja.en > item.envio.enviado_en) continue          // 267 · A3: no pisa una línea más nueva
-        lineas.set(l.producto_id, { ...l, en: item.envio.enviado_en })
+        if (vieja && Date.parse(vieja.en) > hora) { descartadas.push({ producto_id: l.producto_id, nombre: nombreDe(lugar, l.producto_id) }); continue }   // 267: no pisa una más nueva
+        lineas.set(l.producto_id, { ...l, en: new Date(hora).toISOString() })
       }
       const todos = lugar.productos.every(p => lineas.has(p.id))
       const tipo = todos && (item.envio.tipo === 'completo' || prev?.tipo === 'completo') ? 'completo' : 'parcial'
       vigentes.set(lugar.id, { tipo, lineas })
-      return { tipo: 'ok', repetido: false, tipo_guardado: tipo }
+      return { tipo: 'ok', repetido: false, tipo_guardado: tipo, descartadas }
     },
   }
 }

@@ -51,8 +51,14 @@ export interface AlmacenCola {
 /** Línea guardada fuera de banda y sin confirmar, con «la vez pasada» (solo de esas líneas). */
 export interface AConfirmar { producto_id: string; cantidad: number; fecha: string | null; vez_pasada: number | null }
 
+/** 267 · línea que la base NO guardó porque ya tenía un dato más nuevo de ese producto (otro aparato o envío). */
+export interface Descartada { producto_id: string; nombre: string }
+
+/** 267 · aviso «había un dato más nuevo» de un envío que salió: qué lugar y qué productos no se guardaron. */
+export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[] }
+
 export type ResultadoEnvio =
-  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string; a_confirmar?: AConfirmar[] }
+  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string; a_confirmar?: AConfirmar[]; descartadas?: Descartada[] }
   | { tipo: 'red' }
   | { tipo: 'lista_vieja' }
   | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
@@ -93,7 +99,25 @@ export function dejarParaEncargado(alm: AlmacenCola, id: string): void {
   actualizar(alm, id, i => (i.estado === 'confirmar' ? null : i))
 }
 
-export interface ResultadoVaciado { enviados: number; rechazados: number; quedan: number; sinSenal: boolean }
+export interface ResultadoVaciado {
+  enviados: number; rechazados: number; quedan: number; sinSenal: boolean
+  /** 267 · lo que la base no guardó porque tenía algo más nuevo (nunca en silencio: la pantalla lo avisa). */
+  descartes: AvisoDescarte[]
+}
+
+/** 267 · el envío con el reloj del aparato en el momento de MANDAR (cada intento). No se guarda en la cola. */
+export function conReloj(item: ItemCola, ahora: Date): ItemCola {
+  return { ...item, envio: { ...item.envio, reloj_aparato: ahora.toISOString() } }
+}
+
+/**
+ * 267 · Guarda en la cola y confirma que quedó (leyendo de vuelta). Si el aparato no lo pudo guardar (almacenamiento
+ * lleno o bloqueado), devuelve false: quien llama NO vacía el borrador (lo tecleado sigue ahí).
+ */
+export function encolarSeguro(alm: AlmacenCola, item: ItemCola): boolean {
+  try { encolar(alm, item) } catch { return false }
+  try { return alm.leer().some(i => i.id === item.id) } catch { return false }
+}
 
 const enCurso = new WeakMap<AlmacenCola, Promise<ResultadoVaciado>>()
 const otraCorrida = new WeakMap<AlmacenCola, Promise<ResultadoVaciado>>()
@@ -102,16 +126,16 @@ const otraCorrida = new WeakMap<AlmacenCola, Promise<ResultadoVaciado>>()
  * Manda la cola en orden. Nunca hay dos corridas a la vez sobre el mismo almacén (no se manda dos veces lo mismo):
  * si ya hay una, se encola UNA corrida más que arranca al terminar (así sale lo que se guardó mientras tanto).
  */
-export function vaciar(alm: AlmacenCola, enviar: Enviar, lista?: ListaActual): Promise<ResultadoVaciado> {
+export function vaciar(alm: AlmacenCola, enviar: Enviar, lista?: ListaActual, reloj: () => Date = () => new Date()): Promise<ResultadoVaciado> {
   const ya = enCurso.get(alm)
   if (ya) {
     const sig = otraCorrida.get(alm)
     if (sig) return sig
-    const p = ya.catch(() => undefined).then(() => { otraCorrida.delete(alm); return vaciar(alm, enviar, lista) })
+    const p = ya.catch(() => undefined).then(() => { otraCorrida.delete(alm); return vaciar(alm, enviar, lista, reloj) })
     otraCorrida.set(alm, p)
     return p
   }
-  const p = vaciarUnaVez(alm, enviar, lista).finally(() => enCurso.delete(alm))
+  const p = vaciarUnaVez(alm, enviar, lista, reloj).finally(() => enCurso.delete(alm))
   enCurso.set(alm, p)
   return p
 }
@@ -140,14 +164,15 @@ function actualizar(alm: AlmacenCola, id: string, cambio: (i: ItemCola) => ItemC
   alm.guardar(items)
 }
 
-async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista?: ListaActual): Promise<ResultadoVaciado> {
+async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista: ListaActual | undefined, reloj: () => Date): Promise<ResultadoVaciado> {
   let enviados = 0, rechazados = 0, sinSenal = false
+  const descartes: AvisoDescarte[] = []
   const ids = alm.leer().filter(i => i.estado === 'pendiente').map(i => i.id)
   for (const id of ids) {
     const item = alm.leer().find(i => i.id === id && i.estado === 'pendiente')
     if (!item) continue
     let r: ResultadoEnvio
-    try { r = await enviar(item) } catch { r = { tipo: 'red' } }
+    try { r = await enviar(conReloj(item, reloj())) } catch { r = { tipo: 'red' } }
     if (r.tipo === 'lista_vieja' && lista) {
       let actual: LugarConteo | undefined | 'red'
       try { actual = await lista(item) } catch { actual = 'red' }
@@ -158,7 +183,7 @@ async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista?: ListaActua
         } else {
           const nuevo: ItemCola = { ...item, envio: ajustado, intentos: item.intentos + 1 }
           actualizar(alm, id, () => nuevo)
-          try { r = await enviar(nuevo) } catch { r = { tipo: 'red' } }
+          try { r = await enviar(conReloj(nuevo, reloj())) } catch { r = { tipo: 'red' } }
           if (r.tipo === 'lista_vieja') r = { tipo: 'rechazo', motivo: 'La lista del lugar cambió otra vez: abrí el lugar y volvé a enviar.' }
         }
       }
@@ -166,6 +191,9 @@ async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista?: ListaActua
       r = { tipo: 'rechazo', motivo: 'Un producto no está en este lugar: actualizá la lista y volvé a enviar.' }
     }
     if (r.tipo === 'ok') {
+      if (r.descartadas && r.descartadas.length > 0) {
+        descartes.push({ id: item.id, local: item.local, lugar_id: item.envio.lugar_id, fecha_catalogo: item.fecha_catalogo, productos: r.descartadas })
+      }
       const pide = r.a_confirmar ?? []
       actualizar(alm, id, i => (pide.length > 0 ? { ...i, estado: 'confirmar', a_confirmar: pide, intentos: i.intentos + 1 } : null))
       enviados++
@@ -181,7 +209,7 @@ async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista?: ListaActua
     actualizar(alm, id, i => ({ ...i, estado: 'rechazado', motivo, por_credencial: porCredencial || undefined, intentos: i.intentos + 1 }))
     rechazados++
   }
-  return { enviados, rechazados, quedan: alm.leer().filter(i => i.estado === 'pendiente').length, sinSenal }
+  return { enviados, rechazados, quedan: alm.leer().filter(i => i.estado === 'pendiente').length, sinSenal, descartes }
 }
 
 /** Clasifica un error de supabase-js en red / lista vieja / rechazo. */

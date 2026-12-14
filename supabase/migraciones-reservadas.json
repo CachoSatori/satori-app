@@ -1051,6 +1051,12 @@
       "bloque": "operacion3",
       "rama": "claude/caja-pago-repetido",
       "destino": "Caja: posible pago repetido (decisión del dueño 14-dic, pop-up «Aviso al cargar el pago y en Pendientes»; número asignado por el coordinador). Tabla nueva caja_pago_repetido_ok (par mov_a < mov_b, quién, rol, cuándo, nota; FK a cash_movements on delete cascade; RLS select owner/manager/contador/cajero de sus locales; sin escritura directa). Nuevas: _caja_pago_dia (interna), caja_pagos_repetidos(local, desde) (pares de egresos no rechazados, mismo proveedor, local, día CR del turno o del registro, ₡ ±1 y $ exacto, sin confirmar; solo lectura) y caja_pago_repetido_confirmar(pago, otros, nota) («Sí, es otro pago», valida que sean iguales, del local y ninguno rechazado). No reemplaza funciones; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "267": {
+      "nombre": "inv_conteo_parcial_fusiona",
+      "bloque": "operacion3",
+      "rama": "claude/conteo-parcial-fusiona",
+      "destino": "Conteo: un parcial nuevo no borra lo ya contado (incidente de prod 14-dic, Barra: parcial de 53 líneas reemplazado por uno de 1). Reemplaza con guarda md5 _inv_conteo_guardar (256): un parcial que reemplaza al vigente del mismo lugar y día fusiona (lo nuevo pisa solo esos productos; los demás se copian si siguen activos en el lugar; si no falta ninguno y se pidió completo o el anterior era completo, queda completo; devuelve 'fusionadas'); lo aprobado sigue sin pisarse (254/256, antes de la fusión). Reemplaza con guarda md5 _inv_conteo_catalogo (254): el envío vigente sin aprobar trae sus líneas (producto, cantidad, cerradas, fracción, confirmaciones) para que la pantalla muestre lo ya contado. Ronda 2: agrega inv_conteo_lineas.contado_en (timestamptz nullable, sin backfill) y un envío más viejo no pisa por producto una línea más nueva (devuelve 'viejas'). No toca datos existentes, ni cash_movements (I5), ni sagrados; sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

@@ -73,32 +73,29 @@ describe('ConteoFlujo', () => {
     // Harina: «No hay (0)»
     await u.click(screen.getByTestId('prod-p2'))
     await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
-    await u.click(screen.getByRole('button', { name: 'Enviar' }))
+    await u.click(screen.getByTestId('guardar-seguir'))
     expect(enviados).toHaveLength(0)
     expect(screen.getByText(/para revisar/)).toBeTruthy()
     // confirmar
     await u.click(screen.getByTestId('prod-p1'))
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
     await u.click(await screen.findByRole('button', { name: 'Sí, son 40' }))
-    await u.click(screen.getByRole('button', { name: 'Enviar' }))
+    await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(enviados).toHaveLength(1))
     expect(enviados[0].envio.lineas).toEqual([
       expect.objectContaining({ producto_id: 'p1', cantidad: 40, fuera_confirmado: true }),
       expect.objectContaining({ producto_id: 'p2', cantidad: 0 }),
     ])
-    expect(await screen.findByText('Enviado. ¡Gracias!')).toBeTruthy()
+    expect(await screen.findByText('Guardado.')).toBeTruthy()
   })
 
-  it('VACÍO NO SE MANDA COMO 0: «Seguir después» manda solo lo tecleado; «Enviar» pide los que faltan', async () => {
+  it('VACÍO NO SE MANDA COMO 0: «Guardar» manda solo lo tecleado (la falta se avisa al «Terminar conteo»)', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={fuente()} />)
     await entrarAlLugar(u)
     await teclear(u, '5')
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
-    await u.click(screen.getByRole('button', { name: 'Enviar' }))
-    expect(enviados).toHaveLength(0)
-    expect(screen.getByText(/Falta un producto sin número/)).toBeTruthy()
-    await u.click(screen.getByRole('button', { name: 'Seguir después' }))
+    await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(enviados).toHaveLength(1))
     expect(enviados[0].envio.tipo).toBe('parcial')
     expect(enviados[0].envio.lineas.map(l => l.producto_id)).toEqual(['p1'])
@@ -113,10 +110,11 @@ describe('ConteoFlujo', () => {
     await teclear(u, '5')
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
     await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
-    await u.click(screen.getByRole('button', { name: 'Enviar' }))
+    await u.click(screen.getByTestId('guardar-seguir'))
     expect(await screen.findByText(/Sin señal: quedó guardado/)).toBeTruthy()
     expect(f.almacen.leer()).toEqual([expect.objectContaining({ id: '00000000-0000-4000-8000-000000000001', estado: 'pendiente' })])
-    expect(screen.getByTestId('estado-L1').textContent).toBe('Esperando señal para salir')
+    expect(screen.getByTestId('estado-L1').textContent).toBe('Guardado (2 de 2)')
+    expect(screen.getByTestId('esperando-L1').textContent).toBe('Esperando señal para salir')
     // vuelve la señal: sale con el MISMO id
     respuesta = { tipo: 'ok', repetido: false, tipo_guardado: 'completo' }
     await u.click(screen.getByRole('button', { name: 'Probar ahora' }))
@@ -134,7 +132,7 @@ describe('ConteoFlujo', () => {
     await teclear(u, '40')
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
     await u.click(await screen.findByRole('button', { name: 'No hay (0)' }))     // siguió a Harina sin preguntar
-    await u.click(screen.getByRole('button', { name: 'Enviar' }))
+    await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(enviados).toHaveLength(1))
     expect(enviados[0].envio.lineas[0]).toMatchObject({ producto_id: 'p1', cantidad: 40, fuera_confirmado: false })
     expect(await screen.findByText(/confirmalos arriba/)).toBeTruthy()
@@ -205,33 +203,36 @@ describe('ConteoFlujo', () => {
   describe('256 · el reconteo de un lugar APROBADO entra solo completo (M3 del #527)', () => {
     const con = (envio: unknown) => fuente({ catalogo: async () => ({ ok: true, data: parsearCatalogo({ ...CRUDO,
       lugares: [{ ...CRUDO.lugares[0], envio }] })! }) })
-    it('«Seguir después» NO manda nada: lo tecleado queda en el aparato y dice que sigue valiendo el aprobado', async () => {
+    it('«Guardar» NO manda nada: lo tecleado queda en el aparato y dice que sigue valiendo el aprobado; sale con «Terminar»', async () => {
       const u = userEvent.setup()
       render(<ConteoFlujo fuente={con({ tipo: 'completo', aprobado: true, reconteo: true, reconteo_motivo: 'faltó la heladera' })} />)
       await entrarAlLugar(u)
       expect(screen.getByText('Reconteo: se manda completo.')).toBeTruthy()
       await teclear(u, '5')
       await u.click(screen.getByRole('button', { name: 'Listo ›' }))
-      await u.click(screen.getByRole('button', { name: 'Seguir después' }))
+      await u.click(screen.getByTestId('guardar-seguir'))
       expect(await screen.findByText(RECONTEO_A_MEDIAS)).toBeTruthy()
       expect(enviados).toHaveLength(0)
-      // vuelve al lugar: lo tecleado sigue ahí (borrador) y «Enviar» completo sí sale
+      // vuelve al lugar: lo tecleado sigue ahí (borrador); el completo sale con «Terminar conteo»
       await u.click(screen.getByRole('button', { name: /Estante del fondo/ }))
       expect(screen.getByTestId('valor-p1').textContent).toContain('5')
       await u.click(screen.getByTestId('prod-p2'))
       await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
-      await u.click(screen.getByRole('button', { name: 'Enviar' }))
+      await u.click(screen.getByTestId('guardar-seguir'))
+      await u.click(await screen.findByRole('button', { name: 'Terminar conteo de Barra' }))
+      await u.click(screen.getByRole('button', { name: 'Sí, terminé' }))
       await waitFor(() => expect(enviados).toHaveLength(1))
       expect(enviados[0].envio.tipo).toBe('completo')
+      expect(enviados[0].envio.lineas.map(l => l.producto_id)).toEqual(['p1', 'p2'])
     })
-    it('reconteo pedido SIN aprobar: «Seguir después» sigue mandando el parcial (nada que proteger)', async () => {
+    it('reconteo pedido SIN aprobar: «Guardar» sigue mandando el parcial (nada que proteger)', async () => {
       const u = userEvent.setup()
       render(<ConteoFlujo fuente={con({ tipo: 'completo', aprobado: false, reconteo: true, reconteo_motivo: 'número raro' })} />)
       await entrarAlLugar(u)
       expect(screen.queryByText('Reconteo: se manda completo.')).toBeNull()
       await teclear(u, '5')
       await u.click(screen.getByRole('button', { name: 'Listo ›' }))
-      await u.click(screen.getByRole('button', { name: 'Seguir después' }))
+      await u.click(screen.getByTestId('guardar-seguir'))
       await waitFor(() => expect(enviados).toHaveLength(1))
       expect(enviados[0].envio.tipo).toBe('parcial')
     })
@@ -282,7 +283,7 @@ describe('ConteoFlujo', () => {
 })
 
 // Fix celular (14-dic): el teclado iba sticky al final de la lista y en el iPhone aparecía recién después del último
-// producto. Ahora va en una hoja fija abajo con «Seguir después» / «Enviar», y el producto activo se desplaza a la vista.
+// producto. Ahora va en una hoja fija abajo con «Guardar y seguir» (267), y el producto activo se desplaza a la vista.
 describe('ConteoFlujo · hoja fija del teclado (fix celular)', () => {
   const CON_MUCHOS = {
     ...CRUDO,
@@ -299,7 +300,7 @@ describe('ConteoFlujo · hoja fija del teclado (fix celular)', () => {
   })
   afterEach(() => { Element.prototype.scrollIntoView = original })
 
-  it('teclado, nombre del producto y «Seguir después» / «Enviar» viven en la hoja fija, aparte de la lista', async () => {
+  it('teclado, nombre del producto y «Guardar y seguir» viven en la hoja fija, aparte de la lista', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={conMuchos()} />)
     await entrarAlLugar(u)
@@ -307,8 +308,7 @@ describe('ConteoFlujo · hoja fija del teclado (fix celular)', () => {
     expect(hoja.className).toBe('cnt-hoja')
     expect(hoja.contains(screen.getByTestId('teclado'))).toBe(true)
     expect(hoja.textContent).toContain('Producto ficticio 1')
-    expect(hoja.contains(screen.getByRole('button', { name: 'Seguir después' }))).toBe(true)
-    expect(hoja.contains(screen.getByRole('button', { name: 'Enviar' }))).toBe(true)
+    expect(hoja.contains(screen.getByTestId('guardar-seguir'))).toBe(true)
     expect(hoja.querySelector('[data-testid^="prod-"]')).toBeNull()
     expect(document.querySelector('.cnt-pie.fijo')).toBeNull()
     expect(screen.getByTestId('pantalla-lugar').style.getPropertyValue('--cnt-hoja-alto')).toMatch(/^\d+px$/)

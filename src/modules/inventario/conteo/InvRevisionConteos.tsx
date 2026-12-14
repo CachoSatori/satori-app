@@ -12,6 +12,7 @@ import {
   conteoAprobar, conteoConfirmarFuera, conteoPedirReconteo, conteoRevision, envioAprobadoPrevio, fechasConEnvios, lineasDeEnvio,
   lugaresLeer, misEmpleados, movimientosFlujo, productosPorId, stockLeer, type LugarConfig,
 } from '../../../shared/api/invConteo'
+import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
   MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, motivoValido,
@@ -157,6 +158,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
           </ul>
         </>
       )}
+      <DescargarConteos local={local} area={area} fecha={fecha} rol={rol} />
     </div>
   )
 }

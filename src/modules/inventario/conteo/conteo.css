@@ -202,3 +202,11 @@
 .cnt-agregar-opcion { width: 100%; min-height: 52px; display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; padding: 0.6rem 0.75rem;
   border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-papel, #fff); color: var(--c-tinta); text-align: left; font-size: 1rem; cursor: pointer; }
 .cnt-agregar-opcion:disabled { opacity: 0.6; }
+
+/* Descargar conteos (Excel / CSV) para el contador */
+.cnt-descarga { margin-top: 1rem; }
+.cnt-descarga label { display: flex; gap: 0.4rem; align-items: flex-start; }
+.cnt-descarga label input[type=radio], .cnt-descarga label input[type=checkbox] { flex: none; margin-top: 0.2rem; }
+.cnt-desc-opciones { display: flex; flex-direction: column; gap: 0.4rem; }
+.cnt-desc-rango { flex-direction: row; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.cnt-desc-rango label { align-items: center; }

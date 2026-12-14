@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
-  "ultimo_ledger_prod": 241,
+  "ultimo_ledger_prod": 263,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -997,6 +997,18 @@
       "bloque": "operacion3",
       "rama": "claude/proveedores-pr4-permisos",
       "destino": "Proveedores PR 4 (cola: «manager/cajero aún pueden crear proveedor directo en la base»; la 245 lo dejó para el PR 4; número asignado por el coordinador, 12-dic, la 256 es de otro agente). (1) La política suppliers_op_insert (215: owner, manager, cajero) pasa a suppliers_owner_insert (solo owner): el alta del personal y del contador va por proveedor_alta (245). (2) Trigger nuevo trg_suppliers_via_prevista BEFORE INSERT OR UPDATE con función SECURITY INVOKER _suppliers_via_prevista: solo mira lo escrito como authenticated/anon (las funciones SECURITY DEFINER, service_role y postgres pasan); INSERT solo owner (segunda llave); UPDATE owner y contador todo (D-3), manager y cajero SOLO name, category, contact, aliases (lista blanca = CAMPOS_PROVEEDOR_PERSONAL de la app). Guarda md5 (R13) de la política reemplazada (prod = staging el 12-dic). No toca datos ni escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "258": {
+      "nombre": "mi_rendimiento_sin_total",
+      "bloque": "operacion3",
+      "estado": "no_usar",
+      "destino": "No se usa con este número (12-dic): se renumeró a la 261 porque la 260 entró antes a prod (R16). Sin .sql. Hallazgo 424 del auditor."
+    },
+    "259": {
+      "nombre": "inv_foto_regla_proveedor",
+      "bloque": "operacion3",
+      "estado": "no_usar",
+      "destino": "No se usa con este número (12-dic): se renumeró a la 262 porque la 260 entró antes a prod (R16). Sin .sql. Hallazgo 424 del auditor."
     },
     "260": {
       "nombre": "fe_cruce_cedula_del_pago",

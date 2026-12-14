@@ -334,4 +334,102 @@ describe('ConteoFlujo · hoja fija del teclado (fix celular)', () => {
   })
 })
 
+// Buscador del lugar (14-dic): por si un producto quedó mal ordenado. Datos ficticios.
+describe('ConteoFlujo · buscador del lugar', () => {
+  const CON_NOMBRES = {
+    ...CRUDO,
+    lugares: [
+      { ...CRUDO.lugares[0], productos: [
+        { id: 'b1', nombre: 'Ron ficticio', unidad: 'botella', orden: 1 },
+        { id: 'b2', nombre: 'Cerveza Pilsen', unidad: 'botella', orden: 2 },
+        { id: 'b3', nombre: 'Tequila Don Julio', unidad: 'botella', orden: 3 },
+        { id: 'b4', nombre: 'Jalapeño en lata', unidad: 'ud', orden: 4 },
+        { id: 'b5', nombre: 'Agua tónica', unidad: 'ud', orden: 5 },
+      ] },
+      { id: 'L2', nombre: 'Cámara fría', orden: 2, envio: null, productos: [
+        { id: 'c1', nombre: 'Limón ficticio', unidad: 'kg', orden: 1 },
+      ] },
+    ],
+  }
+  const conNombres = () => fuente({ catalogo: async () => ({ ok: true, data: parsearCatalogo(CON_NOMBRES)! }) })
+  const visibles = () => screen.getAllByTestId(/^prod-/).map(b => b.getAttribute('data-testid'))
+  let original: typeof Element.prototype.scrollIntoView
+  beforeEach(() => { original = Element.prototype.scrollIntoView; Element.prototype.scrollIntoView = () => {} })
+  afterEach(() => { Element.prototype.scrollIntoView = original })
+
+  it('filtra sin tildes ni mayúsculas y por palabras parciales; mientras busca, la hoja del teclado se oculta', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={conNombres()} />)
+    await entrarAlLugar(u)
+    expect(visibles()).toHaveLength(5)
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    const campo = screen.getByRole('searchbox', { name: 'Buscar producto en este lugar' })
+    expect(document.activeElement).toBe(campo)
+    expect(screen.getByTestId('hoja-conteo').hidden).toBe(true)
+    await u.type(campo, 'JALAPENO')
+    expect(visibles()).toEqual(['prod-b4'])
+    await u.clear(campo); await u.type(campo, 'pils')
+    expect(visibles()).toEqual(['prod-b2'])
+    await u.clear(campo); await u.type(campo, 'don jul')
+    expect(visibles()).toEqual(['prod-b3'])
+    await u.clear(campo); await u.type(campo, 'TÓNICA')
+    expect(visibles()).toEqual(['prod-b5'])
+    await u.clear(campo); await u.type(campo, 'vodka')
+    expect(screen.queryAllByTestId(/^prod-/)).toHaveLength(0)
+    expect(screen.getByTestId('buscador-resumen').textContent).toMatch(/Ningún producto de Estante del fondo/)
+  })
+
+  it('tocar un resultado lo abre en el teclado (igual que en la lista), cierra el buscador y vuelve la lista completa', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={conNombres()} />)
+    await entrarAlLugar(u)
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    await u.type(screen.getByRole('searchbox'), 'don jul')
+    await u.click(screen.getByTestId('prod-b3'))
+    const hoja = screen.getByTestId('hoja-conteo')
+    expect(hoja.hidden).toBe(false)
+    expect(hoja.querySelector('.cnt-teclado-producto')?.textContent).toBe('Tequila Don Julio')
+    expect(screen.getByTestId('prod-b3').className).toContain('activo')
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(visibles()).toHaveLength(5)
+    // y se cuenta como siempre: el valor queda en ESE producto
+    await teclear(u, '4')
+    await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+    expect(screen.getByTestId('valor-b3').textContent).toContain('4')
+  })
+
+  it('«Cerrar» devuelve la lista completa sin perder lo tecleado; Enter abre el primer resultado', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={conNombres()} />)
+    await entrarAlLugar(u)
+    await teclear(u, '7')
+    await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+    expect(screen.getByTestId('valor-b1').textContent).toContain('7')
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    await u.type(screen.getByRole('searchbox'), 'agua')
+    expect(visibles()).toEqual(['prod-b5'])
+    await u.click(screen.getByRole('button', { name: 'Cerrar' }))
+    expect(visibles()).toHaveLength(5)
+    expect(screen.getByTestId('valor-b1').textContent).toContain('7')
+    expect(screen.getByTestId('hoja-conteo').hidden).toBe(false)
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    await u.type(screen.getByRole('searchbox'), 'pilsen{Enter}')
+    expect(screen.getByTestId('hoja-conteo').querySelector('.cnt-teclado-producto')?.textContent).toBe('Cerveza Pilsen')
+    expect(screen.getByTestId('valor-b1').textContent).toContain('7')
+  })
+
+  it('lo que está en OTRO lugar del área se muestra «Está en <lugar>», sin poder contarlo acá', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={conNombres()} />)
+    await entrarAlLugar(u)
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    await u.type(screen.getByRole('searchbox'), 'limon')
+    const otros = screen.getByTestId('buscador-otros')
+    expect(otros.textContent).toContain('Limón ficticio')
+    expect(otros.textContent).toContain('Está en Cámara fría')
+    expect(otros.querySelector('button')).toBeNull()
+    expect(screen.queryByTestId('prod-c1')).toBeNull()
+  })
+})
+
 vi.setConfig({ testTimeout: 15_000 })

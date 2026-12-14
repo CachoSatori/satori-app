@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, leerTecleado, mover,
-  parsearCatalogo, eranKilos, pendienteDe, pideGramos, subsDeRol, valorDesde,
-  type LugarConteo, type ProductoConteo, type ValorLinea,
+  parsearCatalogo, eranKilos, pendienteDe, pideGramos, subsDeRol, valorDesde, coincide, buscarEnLugar, buscarEnOtros,
+  type CatalogoConteo, type LugarConteo, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 
 const P = (id: string, extra: Partial<ProductoConteo> = {}): ProductoConteo =>
@@ -139,5 +139,31 @@ describe('lista vieja, estado, orden, fecha, subpestañas', () => {
     expect(subsDeRol('contador')).toEqual(['lugares', 'revision'])
     expect(subsDeRol('barback')).toEqual(['contar', 'lugares'])
     expect(subsDeRol('manager')).toContain('revision')
+  })
+})
+
+describe('buscador del lugar (14-dic)', () => {
+  const p = (id: string, nombre: string) => ({ id, nombre, unidad: 'botella', orden: 1 })
+  const cat: CatalogoConteo = {
+    local: 'l', area: 'barra', hoy: '2026-12-14', fecha_conteo: '2026-12-14', abierta: true, empleados: [],
+    lugares: [
+      { id: 'A', nombre: 'Estante A', orden: 1, envio: null, productos: [p('1', 'Cerveza Pilsen'), p('2', 'Tequila Don Julio')] },
+      { id: 'B', nombre: 'Cámara', orden: 2, envio: null, productos: [p('3', 'Jalapeño en lata'), p('1', 'Cerveza Pilsen')] },
+    ],
+  }
+  it('sin tildes ni mayúsculas, por palabras parciales en cualquier orden', () => {
+    expect(coincide('Cerveza Pilsen', 'pils')).toBe(true)
+    expect(coincide('Tequila Don Julio', 'don jul')).toBe(true)
+    expect(coincide('Tequila Don Julio', 'JULIO  don')).toBe(true)
+    expect(coincide('Jalapeño en lata', 'jalapeno')).toBe(true)
+    expect(coincide('Café molido', 'CAFE')).toBe(true)
+    expect(coincide('Tequila Don Julio', 'don pils')).toBe(false)
+    expect(coincide('Cerveza Pilsen', '   ')).toBe(false)
+  })
+  it('en este lugar, en el orden de la estantería; en otros, sin repetir lo que ya está acá', () => {
+    expect(buscarEnLugar(cat.lugares[0], 'e').map(x => x.id)).toEqual(['1', '2'])
+    expect(buscarEnOtros(cat, 'A', 'jalap')).toEqual([{ producto: cat.lugares[1].productos[0], lugar: 'Cámara' }])
+    expect(buscarEnOtros(cat, 'A', 'pilsen')).toEqual([])
+    expect(buscarEnOtros(cat, 'B', 'don')).toEqual([{ producto: cat.lugares[0].productos[1], lugar: 'Estante A' }])
   })
 })

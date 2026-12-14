@@ -161,7 +161,7 @@
 .cnt-hoja .cnt-tecla { min-height: 44px; font-size: 1.25rem; }
 .cnt-hoja .cnt-tecla.chica { min-height: 40px; }
 .cnt-hoja .cnt-fila-acciones .cnt-accion { min-height: 44px; }
-.cnt-lugar-pantalla .cnt-producto { scroll-margin-top: 0.5rem; scroll-margin-bottom: calc(var(--cnt-hoja-alto, 0px) + 0.5rem); }
+.cnt-lugar-pantalla .cnt-producto { scroll-margin-top: 4rem; scroll-margin-bottom: calc(var(--cnt-hoja-alto, 0px) + 0.5rem); }
 @media (max-width: 1023px) {
   .shell-contenido .cnt-hoja { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); padding-bottom: 0.4rem; max-height: 64vh; }
 }
@@ -174,3 +174,17 @@
 .ubi-casilla input { width: 1.4rem; height: 1.4rem; accent-color: var(--c-oro); flex: 0 0 auto; }
 .ubi-casillas-botones { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.3rem; }
 .ubi-casillas-botones .ubi-boton { flex: 1; }
+
+/* Buscador del lugar (14-dic): pegado arriba mientras se recorre la lista. El campo va a 16 px para que el iPhone no
+   haga zoom al enfocarlo; abierto, la hoja del teclado propio se oculta (la taparía el teclado del sistema). */
+.cnt-buscador { position: sticky; top: 0; z-index: 5; display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem 0;
+  background: var(--c-fondo); }
+.cnt-buscar-abrir { flex: 1; min-height: 44px; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem;
+  border: 1px dashed var(--c-linea); border-radius: 6px; background: var(--c-fondo); color: var(--c-gris); font-size: 0.95rem;
+  cursor: pointer; text-align: left; }
+.cnt-buscar-campo { flex: 1; min-width: 0; min-height: 44px; padding: 0.5rem 0.75rem; font-size: 16px; border: 1px solid var(--c-oro);
+  border-radius: 6px; background: var(--c-fondo); color: var(--c-tinta); }
+.cnt-buscador .cnt-accion.texto { min-height: 44px; }
+.cnt-en-otros { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.6rem 0.75rem; border: 1px dashed var(--c-linea); border-radius: 6px; }
+.cnt-en-otros ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.cnt-en-otros li { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.9rem; color: var(--c-gris); }

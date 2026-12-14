@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   avisosCompras, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible,
   senalPendiente,
-  sugerirPagoAgrupado,
+  sugerirPagoAgrupado, parsearPagoExactas, type ParExacto,
   type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
 } from './cruce'
 
@@ -172,6 +172,43 @@ describe('sugerirPagoAgrupado (solo sugiere; confirma quien paga)', () => {
   it(`más de ${MAX_CANDIDATAS_GRUPO} facturas candidatas → revisión a mano (no prueba combinaciones sin fin)`, () => {
     const muchas = Array.from({ length: MAX_CANDIDATAS_GRUPO + 1 }, (_, i) => fe('f'.repeat(i + 1), 1000 + i))
     expect(sugerirPagoAgrupado(pago, conc({ comprobantes: muchas })).tipo).toBe('varias')
+  })
+  // mig 264: la pareja exacta 1 a 1 (de la base) gana sobre las combinaciones
+  const ex = (movimiento: string, comprobante: string, o: Partial<ParExacto> = {}): ParExacto =>
+    ({ movimiento, comprobante, moneda: 'CRC', monto: 25000, esperado: 24999.6, dias: 1, fecha_pago: '2026-11-11', fecha_fe: '2026-11-12',
+       tipo: 'exacta', n_pagos: 1, ...o })
+  it('264: con su pareja exacta → «exacta», aunque haya más de 14 FE libres (antes: «varias» sin probar nada)', () => {
+    const muchas = Array.from({ length: MAX_CANDIDATAS_GRUPO + 1 }, (_, i) => fe('f'.repeat(i + 1), 1000 + i))
+    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [...muchas, fe('z', 24999.6)] }), new Map([['m1', ex('m1', 'z')]]))
+    expect(s).toEqual({ tipo: 'exacta', id: 'z', esperado: 24999.6, moneda: 'CRC', fecha_fe: '2026-11-12', diferencia: 25000 - 24999.6 })
+  })
+  it('264: la pareja de la base ya no está libre en el cruce → no se ofrece (sigue la regla de siempre)', () => {
+    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('z', 24999.6, { pago_via: 'grupo', pago_movimiento: 'm9' }), fe('a', 10000), fe('bb', 15030)] }),
+                                  new Map([['m1', ex('m1', 'z')]]))
+    expect(s.tipo).toBe('una')
+  })
+  it('264: una FE que es pareja exacta de OTRO pago no entra a las combinaciones de este', () => {
+    const c = conc({ comprobantes: [fe('a', 10000), fe('bb', 15000), fe('ccc', 15000)] })
+    expect(sugerirPagoAgrupado(pago, c).tipo).toBe('varias')
+    expect(sugerirPagoAgrupado(pago, c, new Map([['m2', ex('m2', 'ccc')]]))).toMatchObject({ tipo: 'una', ids: ['a', 'bb'] })
+  })
+  it('264: empate (dos pagos iguales a la misma distancia) → no ofrece pareja ni combinaciones con esa FE', () => {
+    const c = conc({ comprobantes: [fe('z', 24999.6), fe('a', 10000), fe('bb', 15000)] })
+    const e = new Map([['m1', ex('m1', 'z', { tipo: 'empate', n_pagos: 2 })], ['m2', ex('m2', 'z', { tipo: 'empate', n_pagos: 2 })]])
+    expect(sugerirPagoAgrupado(pago, c, e)).toEqual({ tipo: 'empate', id: 'z', n: 2 })
+    expect(sugerirPagoAgrupado({ ...pago, id: 'm3' }, c, e)).toMatchObject({ tipo: 'una', ids: ['a', 'bb'] })
+  })
+  it('264: parsearPagoExactas descarta filas incompletas o repetidas y no inventa', () => {
+    const m = parsearPagoExactas({ pares: [
+      { movimiento: 'm1', comprobante: 'z', moneda: 'CRC', monto: '25000', esperado: 24999.6, dias: 1, fecha_pago: '2026-11-11', fecha_fe: '2026-11-12', tipo: 'exacta', n_pagos: 1 },
+      { movimiento: 'm4', comprobante: 'q', monto: 1, esperado: 1 },
+      { movimiento: 'm1', comprobante: 'y', monto: 1, esperado: 1 }, { movimiento: 'm2', comprobante: null, monto: 1, esperado: 1 },
+      { movimiento: 'm3', comprobante: 'w', monto: null, esperado: 1 }, 'basura',
+    ] })
+    expect([...m.keys()]).toEqual(['m1', 'm4'])
+    expect(m.get('m1')).toEqual(ex('m1', 'z'))
+    expect(m.get('m4')?.tipo).toBe('empate')   // sin tipo: nunca se toma como exacta
+    expect(parsearPagoExactas(null).size).toBe(0)
   })
   it('pago en dólares: compara con las FE en USD', () => {
     const s = sugerirPagoAgrupado({ ...pago, amount_crc: 0, amount_usd: 300 },

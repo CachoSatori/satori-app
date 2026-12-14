@@ -1033,6 +1033,12 @@
       "bloque": "operacion3",
       "rama": "claude/ventas-mix-postres",
       "destino": "Ventas v2, clase «postre» en el mix por persona (A-001) y postres por salonero (decisión del dueño 12-dic, pop-up; número asignado por el coordinador: prod en 260, la 261 y la 262 son de otros agentes). Checks de clase_mix con 'postre'; la familia de postres del PoS de santa-teresa pasa a 'postre' por defecto; pos_producto_ajuste_guardar (5 arg), pos_catalogo_productos, _pos_mix_facturas, pos_ventas_mix y _pos_mix_tapas_equipo reemplazadas con guarda md5 (N8 postres cada 10 productos, N9 mesas con postre). No toca pos_mi_rendimiento_equipo (la cambió la 261, #536)."
+    },
+    "264": {
+      "nombre": "fe_pago_exacta_1a1",
+      "bloque": "operacion3",
+      "rama": "claude/fe-pago-exacta-1a1",
+      "destino": "Pago ↔ FE exacta 1 a 1 (pedido del coordinador 14-dic; síntoma en Caja → Pendientes: pagos con foto PROFORMA decían «Varias combinaciones» con UNA FE exacta). Causa: fe_conciliacion arma recepciones solo con fotos tipo factura (D2 del 8-dic sin hacer, no se toca) y sugerirPagoAgrupado tomaba todas las FE libres del proveedor sin ventana y con más de 14 decía «varias» sin probar. Nuevas: _fe_pago_exactas(text, jsonb) (interna; pares pago ↔ FE mismo proveedor vinculado, local y moneda, ±₡1/±0,01, ≤ 7 días, pagos de 130 días en fecha CR, asignación determinista sin reutilizar: días, diferencia, pago más viejo, ids; dos o más pagos a la misma distancia de una FE = empate, sin pareja; lee fe_conciliacion(local, 120) o el cruce que le pasan), fe_pago_exactas(text, boolean) (owner, contador, manager de su local; con p_con_cruce trae también el cruce para leerlo una vez) y fe_pago_exacta_confirmar (un toque: una fila de fe_pago_grupos con origen exacta_264; se deshace con fe_pago_grupo_deshacer). Check de origen admite exacta_264. Guarda md5 de fe_conciliacion, fe_pago_grupo_deshacer y la guarda de la 211 (prod = staging, ledger 263, 14-dic); no reemplaza funciones. No escribe cash_movements (I5) ni cambia montos; sin pg_net; sin cruce automático (cruce_exacta_auto apagado). PR en borrador con firma."
     }
   },
   "omitidas": {

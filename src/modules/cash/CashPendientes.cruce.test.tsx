@@ -8,11 +8,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
-const H = vi.hoisted(() => ({ conc: null as unknown }))
+const H = vi.hoisted(() => ({ conc: null as unknown, exactas: null as unknown }))
 const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
 const cruce = vi.hoisted(() => ({
   getConciliacion: vi.fn(async () => (H.conc ? { ok: true, data: H.conc } : { ok: false, error: 'x' })),
   confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
+  getCruceConExactas: vi.fn(async () => (H.exactas && H.conc ? { ok: true, data: { conc: H.conc, exactas: H.exactas } } : { ok: false, error: 'x' })),
+  confirmarPagoExacto: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
 }))
 vi.mock('../../shared/api/cash', () => api)
 vi.mock('../../shared/api/feCruce', () => cruce)
@@ -58,7 +60,7 @@ const C: Conciliacion = {
 const pintar = (rol?: string) => render(
   <CashPendientes movements={movs} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol={rol} />)
 
-beforeEach(() => { H.conc = C; window.confirm = vi.fn(() => true) })
+beforeEach(() => { H.conc = C; H.exactas = null; window.confirm = vi.fn(() => true) })
 afterEach(() => { vi.clearAllMocks() })
 
 describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 207)', () => {
@@ -101,5 +103,41 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalled())
     expect(document.querySelector('[data-senal-cruce]')).toBeNull()
     expect(screen.getByText('Factura 1')).toBeTruthy()
+  })
+})
+
+describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
+  // m3 (₡25.000) tiene su FE exacta c31 (₡24.999,62, del 8/12); con 15 FE libres más del proveedor, antes decía «varias»
+  const muchas = Array.from({ length: 15 }, (_, i) => fe({ id: `x${i}`, esperado: 1000 + i, fecha_emision: '2026-12-01' }))
+  const conExacta = (): Conciliacion => ({ ...C, comprobantes: [...C.comprobantes, ...muchas, fe({ id: 'c31', esperado: 24999.62, fecha_emision: '2026-12-08' })] })
+  const par = { movimiento: 'm3', comprobante: 'c31', moneda: 'CRC', monto: 25000, esperado: 24999.62, dias: 1, fecha_pago: '2026-12-07', fecha_fe: '2026-12-08',
+                tipo: 'exacta' as const, n_pagos: 1 }
+  it('la pareja exacta gana sobre «varias combinaciones» y se confirma con un toque (no paga)', async () => {
+    H.conc = conExacta()
+    H.exactas = new Map([['m3', par]])
+    pintar('manager')
+    expect(await screen.findByText(/Calza con su factura electrónica \(₡25\.000, del 8\/12\)/)).toBeTruthy()
+    expect(screen.queryByText(/Varias combinaciones/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(cruce.confirmarPagoExacto).toHaveBeenCalledWith('m3'))
+    expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
+    expect(api.updateMovementStatus).not.toHaveBeenCalled()
+    // P2: con la 264 el cruce se lee UNA vez por carga (fe_pago_exactas lo trae), no aparte
+    await waitFor(() => expect(cruce.getCruceConExactas).toHaveBeenCalledTimes(2))
+    expect(cruce.getConciliacion).not.toHaveBeenCalled()
+  })
+  it('empate: «Hay dos pagos iguales para esta factura» y sin botón Confirmar', async () => {
+    H.conc = conExacta()
+    H.exactas = new Map([['m3', { ...par, tipo: 'empate' as const, n_pagos: 2 }]])
+    pintar('manager')
+    expect(await screen.findByText('Hay dos pagos iguales para esta factura: revisá si uno está repetido.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Confirmar' })).toBeNull()
+    expect(screen.queryByText(/Calza con su factura/)).toBeNull()
+  })
+  it('sin la 264 (fe_pago_exactas falla): la pantalla queda como antes', async () => {
+    H.conc = conExacta()
+    pintar('manager')
+    expect(await screen.findByText(/Varias combinaciones/)).toBeTruthy()
+    expect(document.querySelector('[data-sugerencia-grupo="exacta"]')).toBeNull()
   })
 })

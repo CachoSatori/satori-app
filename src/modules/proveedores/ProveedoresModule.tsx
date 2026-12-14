@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
+import PagosRepetidos from '../cash/PagosRepetidos'
 import type { CashMovement, Supplier } from '../../shared/types/database'
 import AltaProveedor from '../../shared/AltaProveedor'
 import EditarProveedor from './EditarProveedor'
@@ -222,6 +223,8 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
     <div data-vista="ficha" data-proveedor={s.id}>
       <button type="button" className="vt-range-btn" onClick={volver} style={{ marginBottom: '0.5rem' }}>← Proveedores</button>
       <h2 style={{ ...ENVUELVE, margin: '0.25rem 0' }}>{s.name}{!s.is_active && <span style={GRIS}> · desactivado</span>}</h2>
+      {/* (14-dic) Posible pago repetido de este proveedor (mig 266); «Es otro pago» lo saca de la lista. */}
+      <PagosRepetidos rol={rol} supplierId={s.id} />
       {locales.length > 1 && (
         <label style={{ ...GRIS, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0.5rem 0' }}>
           Local

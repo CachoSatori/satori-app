@@ -196,7 +196,9 @@ function PorConfirmarLista({ p, area, puede, ocupado, onTocar, onVarios }: { p: 
           const cabecera = f.lugarId !== p.porConfirmar[i - 1]?.lugarId ? <li className="ubi-grupo" aria-hidden="true">{lugar?.nombre}</li> : null
           return (
             <FilaUbicar key={`${f.productoId}|${f.lugarId}`} cabecera={cabecera} nombre={f.nombre} unidad={f.unidad}
-              detalle={f.fuente === 'sugerencia' ? `Sugerido · en la planilla: «${f.nombreOrigen ?? ''}»` : 'De la planilla'}
+              detalle={f.fuente === 'sugerencia' ? `Sugerido · en la planilla: «${f.nombreOrigen ?? ''}»`
+                : f.fuente === 'aparato' ? ['Agregado desde el aparato', f.agregado?.por, f.agregado?.aparato].filter(Boolean).join(' · ')   // 265
+                : 'De la planilla'}
               tambien={f.yaEn}
               pregunta={<>¿Se guarda en <strong>{lugar?.nombre}</strong>?</>}
               lugares={p.lugares} area={area} puede={puede} ocupado={ocupado} sugerido={f.lugarId}

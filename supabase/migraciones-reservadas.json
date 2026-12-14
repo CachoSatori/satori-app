@@ -1039,6 +1039,12 @@
       "bloque": "operacion3",
       "rama": "claude/fe-pago-exacta-1a1",
       "destino": "Pago ↔ FE exacta 1 a 1 (pedido del coordinador 14-dic; síntoma en Caja → Pendientes: pagos con foto PROFORMA decían «Varias combinaciones» con UNA FE exacta). Causa: fe_conciliacion arma recepciones solo con fotos tipo factura (D2 del 8-dic sin hacer, no se toca) y sugerirPagoAgrupado tomaba todas las FE libres del proveedor sin ventana y con más de 14 decía «varias» sin probar. Nuevas: _fe_pago_exactas(text, jsonb) (interna; pares pago ↔ FE mismo proveedor vinculado, local y moneda, ±₡1/±0,01, ≤ 7 días, pagos de 130 días en fecha CR, asignación determinista sin reutilizar: días, diferencia, pago más viejo, ids; dos o más pagos a la misma distancia de una FE = empate, sin pareja; lee fe_conciliacion(local, 120) o el cruce que le pasan), fe_pago_exactas(text, boolean) (owner, contador, manager de su local; con p_con_cruce trae también el cruce para leerlo una vez) y fe_pago_exacta_confirmar (un toque: una fila de fe_pago_grupos con origen exacta_264; se deshace con fe_pago_grupo_deshacer). Check de origen admite exacta_264. Guarda md5 de fe_conciliacion, fe_pago_grupo_deshacer y la guarda de la 211 (prod = staging, ledger 263, 14-dic); no reemplaza funciones. No escribe cash_movements (I5) ni cambia montos; sin pg_net; sin cruce automático (cruce_exacta_auto apagado). PR en borrador con firma."
+    },
+    "265": {
+      "nombre": "inv_conteo_agregar_aparato",
+      "bloque": "operacion3",
+      "rama": "claude/conteo-agregar-producto",
+      "destino": "Conteo: agregar en el momento el producto que falta en el lugar desde el aparato (decisión del dueño 14-dic, pop-up: cualquiera que cuenta lo agrega y queda «por confirmar» para el jefe del área, owner o manager). inv_ubicar_propuestas (251) gana la fuente 'aparato' con aparato_id y empleado_id (creado_por null solo con esa fuente; una pendiente por lugar y producto). Nuevas para el aparato (anon y authenticated, credencial como las de la 244): inv_aparato_productos(credencial, área) e inv_aparato_agregar(credencial, lugar, producto, empleado) (lugar y área del aparato, producto activo del área, no en la otra área, duplicado = ya_estaba; tope 30 por aparato en 24 h y 15 pendientes por lugar). Reemplaza con guarda md5 inv_ubicar_pendientes (suma las filas 'aparato' con quién, aparato y cuándo) e inv_ubicar (resuelve también la propuesta 'aparato'). No escribe cash_movements (I5) ni toca sagrados, conteos ni stock; sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

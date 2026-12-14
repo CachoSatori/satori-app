@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ConteoFlujo, RECONTEO_A_MEDIAS, type FuenteConteo } from './ConteoFlujo'
+import { ConteoFlujo, RECONTEO_A_MEDIAS, SIN_SENAL_AGREGAR, type FuenteConteo } from './ConteoFlujo'
 import { almacenMemoria, type ItemCola, type ResultadoEnvio } from './colaConteo'
 import { parsearCatalogo } from './conteoLogica'
 
@@ -452,6 +452,57 @@ describe('ConteoFlujo · buscador del lugar', () => {
     render(<ConteoFlujo fuente={fuente()} />)
     await screen.findByRole('button', { name: 'Ana P.' })
     expect(screen.queryByRole('tablist')).toBeNull()
+  })
+
+  // 265: «Agregar a <lugar>»: el producto que falta se suma «por confirmar» y se cuenta enseguida.
+  const AREA = [
+    { id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', lugares: ['Estante del fondo'] },
+    { id: 'pT', nombre: 'Tequila ficticio', unidad: 'botella', lugares: [] },
+    { id: 'pT2', nombre: 'Tequila reposado ficticio', unidad: 'botella', lugares: ['Heladera'] },
+  ]
+  it('«AGREGAR A <LUGAR>»: busca en el área (sin lo que ya está acá), lo suma, aparece en la lista y abre el teclado', async () => {
+    const u = userEvent.setup()
+    const agregar = vi.fn(async (_l: string, p: string) => ({ ok: true as const, data: { yaEstaba: false, producto: { id: p, nombre: 'Tequila ficticio', unidad: 'botella', orden: 3 } } }))
+    render(<ConteoFlujo fuente={fuente({ productosArea: async () => ({ ok: true, data: AREA }), agregar })} />)
+    await entrarAlLugar(u)
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    await u.type(screen.getByRole('searchbox'), 'tequila')
+    await u.click(screen.getByRole('button', { name: '+ Agregar a Estante del fondo' }))
+    expect(await screen.findByTestId('agregar-pT')).toBeTruthy()
+    expect(screen.getByTestId('agregar-pT2').textContent).toContain('también en Heladera')
+    expect(screen.queryByTestId('agregar-p1')).toBeNull()                       // Ron ya está en este lugar
+    await u.click(screen.getByTestId('agregar-pT'))
+    expect(agregar).toHaveBeenCalledWith('L1', 'pT', 'e1')
+    const fila = await screen.findByTestId('prod-pT')
+    expect(fila.className).toContain('activo')                                   // teclado abierto en el nuevo
+    expect(screen.getByTestId('agregado-msg').textContent).toContain('Queda por confirmar para el jefe del área')
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    // se cuenta enseguida y sale en el envío
+    await teclear(u, '2')
+    await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+    expect((await screen.findByTestId('valor-pT')).textContent).toContain('2')
+  })
+
+  it('sin señal no agrega: lo dice y el lugar queda igual', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={fuente({ productosArea: async () => ({ ok: true, data: AREA }),
+      agregar: async () => ({ ok: false, error: 'x', red: true }) })} />)
+    await entrarAlLugar(u)
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    await u.type(screen.getByRole('searchbox'), 'tequila')
+    await u.click(screen.getByRole('button', { name: '+ Agregar a Estante del fondo' }))
+    await u.click(await screen.findByTestId('agregar-pT'))
+    expect(await screen.findByText(SIN_SENAL_AGREGAR)).toBeTruthy()
+    expect(screen.queryByTestId('prod-pT')).toBeNull()
+  })
+
+  it('sin `agregar` en la fuente (conteo con sesión) no hay botón de agregar', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={fuente()} />)
+    await entrarAlLugar(u)
+    await u.click(screen.getByRole('button', { name: /Buscar producto/ }))
+    await u.type(screen.getByRole('searchbox'), 'tequila')
+    expect(screen.queryByTestId('agregar')).toBeNull()
   })
 })
 

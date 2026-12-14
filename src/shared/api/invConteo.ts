@@ -8,7 +8,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import {
-  AREAS, esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo,
+  AREAS, esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo, type ProductoConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
 import { clasificarError, type AConfirmar, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
@@ -23,7 +23,7 @@ export type Resultado<T> = { ok: true; data: T } | { ok: false; error: string; c
 interface ErrorPg { code?: string; message?: string }
 function textoError(e: ErrorPg, porDefecto: string): string {
   // Los motivos de la 244 están escritos en español para la pantalla (42501, 22023, P0001, 23505).
-  if (e.message && ['42501', '22023', 'P0001', '23505'].includes(e.code ?? '')) {
+  if (e.message && ['42501', '22023', 'P0001', '23505', '54000'].includes(e.code ?? '')) {   // 54000: tope de la 265
     return e.message.charAt(0).toUpperCase() + e.message.slice(1) + (/[.:!?]$/.test(e.message) ? '' : '.')
   }
   if (e.code === '42501') return 'No tenés permiso para esto.'
@@ -113,6 +113,20 @@ export async function aparatoActivar(codigo: string): Promise<Resultado<Activaci
 }
 export const aparatoCatalogo = (credencial: string, area: Area) =>
   catalogoRpc('inv_aparato_catalogo', { p_credencial: credencial, p_area: area })
+/** 265: productos del área que se pueden sumar a un lugar desde el aparato (nunca stock, costo ni proveedor). */
+export interface ProductoAgregable { id: string; nombre: string; unidad: string; lugares: string[] }
+export const aparatoProductos = (credencial: string, area: Area) =>
+  rpc('inv_aparato_productos', { p_credencial: credencial, p_area: area }, 'No se pudo leer el catálogo del área.',
+    (d): ProductoAgregable[] => a(d).map(x => { const p = o(x); return { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad), lugares: a(p.lugares).map(s).filter(Boolean) } })
+      .filter(p => p.id))
+/** 265: suma el producto al lugar «por confirmar» (lo confirma o lo saca el jefe del área en Ubicar productos). */
+export interface Agregado { yaEstaba: boolean; producto: ProductoConteo }
+export const aparatoAgregar = (credencial: string, lugar: string, producto: string, empleado: string) =>
+  rpc('inv_aparato_agregar', { p_credencial: credencial, p_lugar: lugar, p_producto: producto, p_empleado: empleado },
+    'No se pudo agregar el producto.', (d): Agregado => {
+      const r = o(d); const p = o(r.producto)
+      return { yaEstaba: r.ya_estaba === true, producto: { id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad), orden: Number(p.orden) || 0 } }
+    })
 export interface VezPasada { fuera: boolean; fecha: string | null; cantidad: number | null }
 function leerVezPasada(d: unknown): VezPasada {
   const x = o(d)
@@ -163,7 +177,12 @@ export const lugarCatalogo = (local: string, area: Area) =>
 // sin botones). Al resto, 42501 (la base decide). Lista blanca: solo id, nombre, unidad, lugar, fuente, el nombre de la
 // planilla y en qué otros lugares está («también está en»). Ni costo, ni proveedor, ni stock.
 export interface LugarUbicar { id: string; nombre: string; orden: number }
-export interface PorConfirmar { productoId: string; nombre: string; unidad: string; lugarId: string; fuente: 'planilla' | 'sugerencia'; nombreOrigen: string | null; yaEn: LugarDeProducto[] }
+export interface PorConfirmar {
+  productoId: string; nombre: string; unidad: string; lugarId: string; fuente: 'planilla' | 'sugerencia' | 'aparato'; nombreOrigen: string | null
+  yaEn: LugarDeProducto[]
+  /** 265: agregado en el conteo desde un aparato: quién eligió «Soy…», qué aparato y cuándo. */
+  agregado?: { por: string | null; aparato: string | null; en: string | null }
+}
 export interface SinUbicar { productoId: string; nombre: string; unidad: string }
 export interface Pendientes { puede: boolean; lugares: LugarUbicar[]; porConfirmar: PorConfirmar[]; sinUbicar: SinUbicar[] }
 export type AccionUbicar = 'aca' | 'otro' | 'sacar' | 'fuera'
@@ -178,8 +197,9 @@ export function parsearPendientes(d: unknown): Pendientes {
     porConfirmar: a(r.por_confirmar).map(x => {
       const p = o(x)
       return { productoId: s(p.producto_id), nombre: s(p.nombre), unidad: s(p.unidad), lugarId: s(p.lugar_id),
-        fuente: (p.fuente === 'sugerencia' ? 'sugerencia' : 'planilla') as PorConfirmar['fuente'], nombreOrigen: sn(p.nombre_origen),
-        yaEn: lugaresDe(p.ya_en) }
+        fuente: (p.fuente === 'sugerencia' || p.fuente === 'aparato' ? p.fuente : 'planilla') as PorConfirmar['fuente'], nombreOrigen: sn(p.nombre_origen),
+        yaEn: lugaresDe(p.ya_en),
+        ...(p.fuente === 'aparato' ? { agregado: { por: sn(p.agregado_por), aparato: sn(p.aparato), en: sn(p.agregado_en) } } : {}) }
     }).filter(p => p.productoId && p.lugarId),
     sinUbicar: a(r.sin_ubicar).map(x => { const p = o(x); return { productoId: s(p.producto_id), nombre: s(p.nombre), unidad: s(p.unidad) } }).filter(p => p.productoId),
   }

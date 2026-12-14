@@ -336,3 +336,22 @@ export function buscarEnOtros(catalogo: CatalogoConteo, lugarId: string, buscado
   }
   return out
 }
+
+// ── 265: agregar en el momento un producto que falta en el lugar ───────────────────────────────────────────────────
+/** Productos del área que coinciden con lo buscado y NO están en este lugar (para «Agregar a <lugar>»). */
+export function candidatosAgregar<T extends { id: string; nombre: string }>(productos: T[], lugar: LugarConteo, buscado: string, max = 8): T[] {
+  const aca = new Set(lugar.productos.map(p => p.id))
+  return productos.filter(p => !aca.has(p.id) && coincide(p.nombre, buscado)).slice(0, max)
+}
+
+/** El catálogo con el producto sumado al final del lugar (si ya estaba, igual). No toca los otros lugares. */
+export function conProductoAgregado(c: CatalogoConteo, lugarId: string, p: ProductoConteo): CatalogoConteo {
+  return {
+    ...c,
+    lugares: c.lugares.map(l => {
+      if (l.id !== lugarId || l.productos.some(x => x.id === p.id)) return l
+      const orden = p.orden || Math.max(0, ...l.productos.map(x => x.orden)) + 1
+      return { ...l, productos: [...l.productos, { ...p, orden }] }
+    }),
+  }
+}

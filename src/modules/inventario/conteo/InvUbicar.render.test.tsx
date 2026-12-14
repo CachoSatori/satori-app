@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // «Ubicar productos» (mig 251): lista simple con tres botones, «Faltan N», deshacer, sin ubicar con «Estoy en…»,
-// buscar y mover. La base decide permisos y áreas (acá se simula su respuesta). Datos e ids ficticios.
+// buscar y mover, y varios lugares por producto con casillas (14-dic). La base decide permisos y áreas (acá se simula su respuesta). Datos e ids ficticios.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -43,16 +43,24 @@ describe('InvUbicar · por confirmar', () => {
     expect(screen.getByRole('status').textContent).toMatch(/«Ron ficticio» va en Estante ficticio\. También está en: Heladera ficticia\./)
   })
 
-  it('«Otro lugar» pide el lugar y mueve de la sugerencia al elegido; «✗» lo saca del área', async () => {
+  it('«Elegir lugares»: casillas en orden con el sugerido marcado; desmarcarlo y marcar otro → «aca» al nuevo y «sacar» del sugerido; «✗» lo saca del área', async () => {
     H.ubicarPendientes.mockResolvedValue(ok(PEND()))
-    H.ubicar.mockResolvedValue(ok({ accion: 'A2', productoId: 'p2', lugares: [] }))
+    H.ubicar.mockResolvedValue(ok({ accion: 'A2', productoId: 'p2', lugares: [{ id: 'L1', nombre: 'Estante ficticio', area: 'barra' }] }))
     const u = userEvent.setup()
     render(<InvUbicar local="loc" area="barra" />)
-    await u.click(await screen.findByRole('button', { name: 'Otro lugar: Limón ficticio' }))
-    const sel = screen.getByRole('combobox', { name: 'Otro lugar para Limón ficticio' })
-    expect(within(sel).queryByRole('option', { name: 'Heladera ficticia' })).toBeNull()   // el sugerido no se ofrece
-    await u.selectOptions(sel, 'L1')
-    expect(H.ubicar).toHaveBeenLastCalledWith({ local: 'loc', area: 'barra', producto: 'p2', accion: 'otro', de: 'L2', a: 'L1' })
+    await u.click(await screen.findByRole('button', { name: 'Elegir lugares: Limón ficticio' }))
+    const casillas = within(screen.getByRole('group', { name: 'Lugares de Limón ficticio' })).getAllByRole('checkbox') as HTMLInputElement[]
+    expect(casillas.map(c => [c.getAttribute('aria-label'), c.checked])).toEqual([
+      ['Estante ficticio · Limón ficticio', false], ['Heladera ficticia · Limón ficticio', true]])
+    const guardar = screen.getByRole('button', { name: 'Guardar lugares de Limón ficticio' }) as HTMLButtonElement
+    expect(guardar.disabled).toBe(true)   // sin cambios, no guarda
+    await u.click(casillas[1]); await u.click(casillas[0])
+    await u.click(guardar)
+    expect(H.ubicar.mock.calls.map(c => c[0])).toEqual([
+      { local: 'loc', area: 'barra', producto: 'p2', accion: 'aca', de: null, a: 'L1' },
+      { local: 'loc', area: 'barra', producto: 'p2', accion: 'sacar', de: 'L2', a: null },
+    ])
+    expect(await screen.findByText('Faltan 1')).toBeTruthy()
     await u.click(await screen.findByRole('button', { name: 'No se guarda en Barra: Ron ficticio' }))
     expect(H.ubicar).toHaveBeenLastCalledWith({ local: 'loc', area: 'barra', producto: 'p1', accion: 'fuera', de: 'L1', a: null })
     expect(await screen.findByText('No falta nada por confirmar.')).toBeTruthy()
@@ -158,6 +166,78 @@ describe('InvUbicar · sin ubicar y buscar', () => {
     await u.type(screen.getByLabelText('Buscar producto'), 'hie')
     await u.click(await screen.findByRole('button', { name: 'Sacar Hielo ficticio de Estante ficticio' }))
     expect(H.ubicar).toHaveBeenLastCalledWith({ local: 'loc', area: 'barra', producto: 'p5', accion: 'sacar', de: 'L1', a: null })
+  })
+})
+
+describe('InvUbicar · varios lugares por producto (decisión del dueño, 14-dic)', () => {
+  const AMBOS = [{ id: 'L1', nombre: 'Estante ficticio', area: 'barra' }, { id: 'L2', nombre: 'Heladera ficticia', area: 'barra' }]
+  it('sin ubicar: marcar 2 lugares → 2 llamadas «aca» en el orden de los lugares → sale de la lista y dice «Está en: …»', async () => {
+    H.ubicarPendientes.mockResolvedValue(ok(PEND()))
+    H.ubicar
+      .mockResolvedValueOnce(ok({ accion: 'B1', productoId: 'p3', lugares: [AMBOS[0]] }))
+      .mockResolvedValueOnce(ok({ accion: 'B2', productoId: 'p3', lugares: AMBOS }))
+    H.ubicarDeshacer.mockResolvedValue(ok({ accion: 'x', productoId: 'p3', lugares: [] }))
+    const u = userEvent.setup()
+    render(<InvUbicar local="loc" area="barra" />)
+    await u.click(await screen.findByRole('tab', { name: 'Sin ubicar · 1' }))
+    await u.click(screen.getByRole('button', { name: 'Elegir lugares: Vermut ficticio' }))
+    await u.click(screen.getByRole('checkbox', { name: 'Heladera ficticia · Vermut ficticio' }))   // al revés del orden
+    await u.click(screen.getByRole('checkbox', { name: 'Estante ficticio · Vermut ficticio' }))
+    await u.click(screen.getByRole('button', { name: 'Guardar lugares de Vermut ficticio' }))
+    expect(H.ubicar.mock.calls.map(c => c[0])).toEqual([
+      { local: 'loc', area: 'barra', producto: 'p3', accion: 'aca', de: null, a: 'L1' },
+      { local: 'loc', area: 'barra', producto: 'p3', accion: 'aca', de: null, a: 'L2' },
+    ])
+    expect(await screen.findByText('Todos los productos de Barra tienen lugar.')).toBeTruthy()
+    expect(screen.getByText(/«Vermut ficticio»: Está en: Estante ficticio, Heladera ficticia\./)).toBeTruthy()
+    // «Deshacer» deshace TODO el guardado, de la última a la primera
+    await u.click(screen.getByRole('button', { name: 'Deshacer' }))
+    await waitFor(() => expect(H.ubicarDeshacer.mock.calls.map(c => c[0])).toEqual(['B2', 'B1']))
+  })
+
+  it('si falla la 2.ª llamada: se para, avisa en cuál falló y qué sí se guardó; la fila NO se va; «Deshacer» deshace la 1.ª', async () => {
+    H.ubicarPendientes.mockResolvedValue(ok(PEND()))
+    H.ubicar
+      .mockResolvedValueOnce(ok({ accion: 'C1', productoId: 'p3', lugares: [AMBOS[0]] }))
+      .mockResolvedValueOnce({ ok: false, code: '23505', error: 'Sin conexión ficticia' })
+    H.ubicarDeshacer.mockResolvedValue(ok({ accion: 'C1', productoId: 'p3', lugares: [] }))
+    const u = userEvent.setup()
+    render(<InvUbicar local="loc" area="barra" />)
+    await u.click(await screen.findByRole('tab', { name: 'Sin ubicar · 1' }))
+    await u.click(screen.getByRole('button', { name: 'Elegir lugares: Vermut ficticio' }))
+    await u.click(screen.getByRole('checkbox', { name: 'Estante ficticio · Vermut ficticio' }))
+    await u.click(screen.getByRole('checkbox', { name: 'Heladera ficticia · Vermut ficticio' }))
+    await u.click(screen.getByRole('button', { name: 'Guardar lugares de Vermut ficticio' }))
+    expect(H.ubicar).toHaveBeenCalledTimes(2)
+    expect(await screen.findByText(/no se pudo guardarlo en Heladera ficticia \(Sin conexión ficticia\)\. Sí se hizo: guardarlo en Estante ficticio\./)).toBeTruthy()
+    expect(screen.getByText('Faltan 1')).toBeTruthy()
+    expect(screen.getByText('Vermut ficticio')).toBeTruthy()
+    await u.click(screen.getByRole('button', { name: 'Deshacer' }))
+    expect(H.ubicarDeshacer.mock.calls.map(c => c[0])).toEqual(['C1'])
+  })
+
+  it('buscar: los lugares actuales vienen marcados; desmarcar uno y marcar otro en un guardado → «aca» y «sacar»; «Mover» sigue', async () => {
+    H.ubicarPendientes.mockResolvedValue(ok(PEND()))
+    H.ubicar.mockResolvedValue(ok({ accion: 'D1', productoId: 'p5', lugares: [AMBOS[1]] }))
+    H.ubicarBuscar.mockResolvedValue(ok([
+      { id: 'p5', nombre: 'Hielo ficticio', unidad: 'ud', area: 'general', lugares: [{ id: 'L1', nombre: 'Estante ficticio', area: 'barra' }] },
+    ]))
+    const u = userEvent.setup()
+    render(<InvUbicar local="loc" area="barra" />)
+    await u.click(await screen.findByRole('tab', { name: 'Buscar producto' }))
+    await u.type(screen.getByLabelText('Buscar producto'), 'hie')
+    expect(await screen.findByRole('button', { name: 'Mover Hielo ficticio de Estante ficticio' })).toBeTruthy()
+    await u.click(screen.getByRole('button', { name: 'Elegir lugares: Hielo ficticio' }))
+    const est = screen.getByRole('checkbox', { name: 'Estante ficticio · Hielo ficticio' }) as HTMLInputElement
+    expect(est.checked).toBe(true)
+    await u.click(est)
+    await u.click(screen.getByRole('checkbox', { name: 'Heladera ficticia · Hielo ficticio' }))
+    await u.click(screen.getByRole('button', { name: 'Guardar lugares de Hielo ficticio' }))
+    expect(H.ubicar.mock.calls.map(c => c[0])).toEqual([
+      { local: 'loc', area: 'barra', producto: 'p5', accion: 'aca', de: null, a: 'L2' },
+      { local: 'loc', area: 'barra', producto: 'p5', accion: 'sacar', de: 'L1', a: null },
+    ])
+    await waitFor(() => expect(H.ubicarBuscar).toHaveBeenCalledTimes(2))   // vuelve a leer dónde está
   })
 })
 

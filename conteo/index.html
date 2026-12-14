@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- «Satori Conteo» (14-dic): la app de conteo instalable aparte de la app grande. Manifiesto, íconos (daruma
+         amarillo) y service worker propios, todo con alcance /conteo/. Ver src/conteoApp/main.tsx. -->
+    <link rel="manifest" href="/conteo/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/conteo/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/conteo/favicon-64.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/conteo/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Conteo" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Satori Conteo</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/conteoApp/main.tsx"></script>
+  </body>
+</html>

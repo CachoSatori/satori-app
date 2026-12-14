@@ -33,6 +33,22 @@ function versionJsonPlugin(): Plugin {
   }
 }
 
+// «Satori Conteo» (conteo/index.html) lleva SU manifiesto: el plugin del PWA le inyecta también el de la app grande
+// (a todo HTML), y con dos el navegador toma el primero que encuentra o mezcla la instalación. Se saca solo de ese HTML.
+export function sinManifiestoGrande(html: string): string {
+  return html.replace(/\s*<link rel="manifest" href="[^"]*\/manifest\.webmanifest">/g, m => (m.includes('/conteo/') ? m : ''))
+}
+function conteoManifiestoPropio(): Plugin {
+  return {
+    name: 'satori-conteo-manifiesto',
+    enforce: 'post',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (html, ctx) => (/(^|\/)conteo\/index\.html$/.test(ctx.path) ? sinManifiestoGrande(html) : html),
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
     react(),
@@ -91,7 +107,9 @@ export default defineConfig({
         importScripts: [`${BASE}sw-share.js`],   // handler del Share Target
         navigateFallback: `${BASE}index.html`,
         navigateFallbackAllowlist: [new RegExp('^' + BASE)],
-        navigateFallbackDenylist: [/\/inbox\/share$/],   // el POST de compartir lo maneja sw-share.js
+        // /inbox/share: el POST de compartir lo maneja sw-share.js · /conteo/: «Satori Conteo» tiene su HTML y su SW
+        // propios (alcance /conteo/); el de la app grande nunca le sirve su index.html.
+        navigateFallbackDenylist: [/\/inbox\/share$/, new RegExp('^' + BASE + 'conteo/')],
         // R47 (9-dic): el SW nuevo se instala y ESPERA. La app muestra «Hay una versión nueva de la app» y lo activa
         // (mensaje SKIP_WAITING, que workbox atiende cuando skipWaiting es false) solo cuando la persona toca
         // «Actualizar». Antes (skipWaiting: true) se activaba y recargaba solo, a veces horas tarde y con un formulario
@@ -114,6 +132,7 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
     versionJsonPlugin(),
+    conteoManifiestoPropio(),
   ],
   define: {
     // Identidad del build embebida en el bundle, para comparar contra version.json.
@@ -122,6 +141,8 @@ export default defineConfig({
   base: BASE,
   build: {
     rollupOptions: {
+      // Dos entradas: la app grande (index.html) y «Satori Conteo» (conteo/index.html, 14-dic), instalable aparte.
+      input: { main: 'index.html', conteo: 'conteo/index.html' },
       output: {
         // xlsx (~300KB) lo importan VentasXLS y VentasHistorico — sin esto se
         // duplica dentro de ambos chunks. Como chunk propio se descarga UNA vez

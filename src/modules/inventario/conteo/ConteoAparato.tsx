@@ -13,28 +13,31 @@ import './conteo.css'
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
 
 /** Mientras se está en esta ruta, el manifiesto es el del conteo (instalar desde acá abre directo en el conteo). */
-function useManifiestoConteo() {
+function useManifiestoConteo(activo: boolean) {
   useEffect(() => {
+    if (!activo) return
     const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')
     if (!link) return
     const antes = link.getAttribute('href')
     link.setAttribute('href', `${import.meta.env.BASE_URL}${RUTA_MANIFIESTO}`)
     return () => { if (antes !== null) link.setAttribute('href', antes) }
-  }, [])
+  }, [activo])
 }
 
-export default function ConteoAparato() {
-  useManifiestoConteo()
+/** `propia`: dentro de «Satori Conteo» (/conteo/, su propio HTML y manifiesto): no se cambia el manifiesto. */
+export default function ConteoAparato({ propia = false }: { propia?: boolean } = {}) {
+  useManifiestoConteo(!propia)
   const [cred, setCred] = useState<CredencialAparato | null>(() => leerCredencial())
   const [habilitarOtra, setHabilitarOtra] = useState(false)
 
-  useEffect(() => { document.title = 'Satori · Conteo' }, [])
+  useEffect(() => { document.title = propia ? 'Satori Conteo' : 'Satori · Conteo' }, [propia])
 
   return (
     <div className="cnt-aparato">
       <header className="cnt-barra">
-        <span className="cnt-kanji">庫</span>
-        <span>Conteo{cred ? ` · ${cred.nombre}` : ''}</span>
+        {propia ? <img className="cnt-logo" src={`${import.meta.env.BASE_URL}conteo/favicon-64.png`} alt="" width={28} height={28} />
+          : <span className="cnt-kanji">庫</span>}
+        <span>{propia ? 'Satori Conteo' : 'Conteo'}{cred ? ` · ${cred.nombre}` : ''}</span>
       </header>
       {!cred || habilitarOtra ? (
         <Activar onListo={c => { setCred(c); setHabilitarOtra(false) }} onCancelar={cred ? () => setHabilitarOtra(false) : undefined} />

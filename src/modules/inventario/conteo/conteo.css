@@ -16,6 +16,13 @@
 .cnt-opcion.grande { min-height: 96px; font-size: 1.3rem; font-family: var(--font-serif); }
 .cnt-opcion.activa { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
 .cnt-encabezado { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; justify-content: space-between; }
+.cnt-areas-tabs { flex-basis: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--c-linea); border-radius: 8px; overflow: hidden; }
+.cnt-area-tab { min-height: 48px; border: none; background: var(--c-fondo); color: var(--c-tinta); font-size: 1rem; cursor: pointer; font-family: var(--font-serif); }
+.cnt-area-tab + .cnt-area-tab { border-left: 1px solid var(--c-linea); }
+.cnt-area-tab.activa { background: var(--c-oro); color: var(--c-fondo); font-weight: 700; }
+.cnt-logo { width: 28px; height: 28px; display: block; }
+.cnt-app-link { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.6rem; border: 1px solid var(--c-oro); border-radius: 6px; }
+.cnt-app-link code { word-break: break-all; font-size: 0.85rem; color: var(--c-oro-texto); }
 .cnt-area { font-family: var(--font-serif); font-size: 1.15rem; color: var(--c-oro-texto); }
 .cnt-fecha { font-size: 0.78rem; color: var(--c-gris); }
 .cnt-quien { font-size: 0.9rem; margin: 0; }

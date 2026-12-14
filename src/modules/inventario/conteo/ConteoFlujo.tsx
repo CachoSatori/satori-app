@@ -111,6 +111,13 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     return () => { window.removeEventListener('online', ir); if (t) window.clearInterval(t) }
   }, [fuente.cadaMs])
 
+  // «Barra | Cocina» arriba (14-dic): pasar de un área a la otra sin volver al inicio. Quien cuenta queda elegido (los
+  // nombres son del local, no del área) y lo tecleado de cada lugar sigue en su borrador.
+  const irArea = useCallback((a: Area) => {
+    if (a === area) return
+    setCatalogo(null); setError(null); setLugarId(null); setMensaje(null); setArea(a)
+  }, [area])
+
   const pendientes = cola.filter(i => i.estado === 'pendiente')
   const rechazados = cola.filter(i => i.estado === 'rechazado')
   const aConfirmar = cola.filter(i => i.estado === 'confirmar')
@@ -175,7 +182,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         </section>
       ) : !catalogo ? null : !empleado ? (
         <section className="cnt-paso">
-          <Encabezado catalogo={catalogo} deGuardado={deGuardado} onArea={fuente.areas.length > 1 ? () => { setArea(null); setCatalogo(null) } : undefined} />
+          <Encabezado catalogo={catalogo} deGuardado={deGuardado} areas={fuente.areas} onArea={irArea} />
           <h2 className="cnt-titulo">¿Quién cuenta?</h2>
           {catalogo.empleados.length === 0 ? (
             <Aviso tipo="atencion" titulo="No hay nombres para este local.">Avisá al gerente.</Aviso>
@@ -189,7 +196,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         </section>
       ) : !lugar ? (
         <section className="cnt-paso">
-          <Encabezado catalogo={catalogo} deGuardado={deGuardado} onArea={fuente.areas.length > 1 ? () => { setArea(null); setCatalogo(null); setLugarId(null) } : undefined} />
+          <Encabezado catalogo={catalogo} deGuardado={deGuardado} areas={fuente.areas} onArea={irArea} />
           <p className="cnt-quien">Cuenta: <strong>{nombreEmpleado}</strong>{' '}
             <button type="button" className="cnt-link" onClick={() => { setEmpleado(null); setMensaje(null) }}>Cambiar</button></p>
           {!catalogo.abierta && (
@@ -236,14 +243,23 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   )
 }
 
-function Encabezado({ catalogo, deGuardado, onArea }: { catalogo: CatalogoConteo; deGuardado: boolean; onArea?: () => void }) {
+function Encabezado({ catalogo, deGuardado, areas, onArea }: {
+  catalogo: CatalogoConteo; deGuardado: boolean; areas: Area[]; onArea: (a: Area) => void
+}) {
   return (
     <header className="cnt-encabezado">
+      {areas.length > 1 && (
+        <div className="cnt-areas-tabs" role="tablist" aria-label="Área">
+          {areas.map(a => (
+            <button key={a} type="button" role="tab" aria-selected={a === catalogo.area}
+              className={`cnt-area-tab${a === catalogo.area ? ' activa' : ''}`} onClick={() => onArea(a)}>{NOMBRE_AREA[a]}</button>
+          ))}
+        </div>
+      )}
       <div>
         <div className="cnt-area">{NOMBRE_AREA[catalogo.area]}</div>
         <div className="cnt-fecha">Conteo de apertura · {fechaLarga(catalogo.fecha_conteo)}</div>
       </div>
-      {onArea && <button type="button" className="cnt-link" onClick={onArea}>Otra área</button>}
       {deGuardado && <p className="cnt-nota">Sin señal: estás usando la última lista guardada en este aparato.</p>}
     </header>
   )

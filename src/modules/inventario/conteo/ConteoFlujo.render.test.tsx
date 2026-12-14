@@ -430,6 +430,29 @@ describe('ConteoFlujo · buscador del lugar', () => {
     expect(otros.querySelector('button')).toBeNull()
     expect(screen.queryByTestId('prod-c1')).toBeNull()
   })
+  it('«BARRA | COCINA» ARRIBA: con dos áreas se pasa a la otra sin volver al inicio y quien cuenta sigue elegido', async () => {
+    const u = userEvent.setup()
+    const pedidas: string[] = []
+    const COCINA = { ...CRUDO, area: 'cocina', lugares: [{ ...CRUDO.lugares[0], id: 'C1', nombre: 'Cámara ficticia' }] }
+    render(<ConteoFlujo fuente={fuente({ areas: ['barra', 'cocina'],
+      catalogo: async a => { pedidas.push(a); return { ok: true, data: parsearCatalogo(a === 'cocina' ? COCINA : CRUDO)! } } })} />)
+    await u.click(screen.getByRole('button', { name: 'Barra' }))
+    await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map(t => t.textContent)).toEqual(['Barra', 'Cocina'])
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    await u.click(screen.getByRole('tab', { name: 'Cocina' }))
+    expect(await screen.findByRole('button', { name: /Cámara ficticia/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Cocina' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText('Ana P.')).toBeTruthy()          // «Cuenta: Ana P.», sin volver a «¿Quién cuenta?»
+    expect(pedidas).toEqual(['barra', 'cocina'])
+  })
+
+  it('con UNA sola área no hay pestañas (entra directo)', async () => {
+    render(<ConteoFlujo fuente={fuente()} />)
+    await screen.findByRole('button', { name: 'Ana P.' })
+    expect(screen.queryByRole('tablist')).toBeNull()
+  })
 })
 
 vi.setConfig({ testTimeout: 15_000 })

@@ -95,4 +95,12 @@ describe('InvAparatos', () => {
     await waitFor(() => expect(screen.queryByTestId('codigo')).toBeNull())
     expect(screen.queryByTestId('codigo-para')).toBeNull()
   })
+
+  it('MUESTRA EL LINK DE «SATORI CONTEO» (carpeta /conteo/, no la app grande) y cómo instalarlo', async () => {
+    render(<InvAparatos local="local-ficticio" />)
+    const caja = await screen.findByTestId('app-conteo-link')
+    const link = caja.querySelector('code')?.textContent ?? ''
+    expect(link).toBe(`${location.origin}/conteo/`)
+    expect(caja.textContent).toContain('Abrilo en la tablet y tocá Compartir → Agregar a inicio.')
+  })
 })

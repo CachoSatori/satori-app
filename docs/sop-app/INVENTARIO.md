@@ -62,6 +62,7 @@
 | 6.15 | [Proveedores](6.15%20Proveedores.md) (**PR en borrador**, Proveedores PR 5) | `/proveedores` | Sí |
 | 6.14 | [Pulso](6.14%20Pulso.md) (fase 1 v2, gerencia: posts estilo Instagram, hasta 12 por día y 30 días atrás; **PR en borrador**, rama `claude/pulso-fase1` en `402e4dba`) | `/pulso` | No |
 | 6.16 | [Conteo de Barra y Cocina](6.16%20Conteo%20de%20Barra%20y%20Cocina.md) (Inventario C2, mig 244; **en pausa**: solo el owner con «Ver pantallas en pausa»; PR en borrador, rama `claude/inventario-c2-conteo`) | `/inventario?vista=dashboard`, `/conteo`, `/aparato/conteo` | Sí |
+| 6.16.1 | [Instalar Satori Conteo en la tablet](6.16.1%20Instalar%20Satori%20Conteo.md) (app de conteo instalable aparte, daruma amarillo; **PR en borrador**, rama `claude/app-conteo-pwa`) | `/conteo/` | No |
 
 Todavía **sin guía**: Inventario, Clientes, Finanzas, Bandeja y Prueba (ver abajo). Los códigos 6.8 en adelante
 quedan para ellos.

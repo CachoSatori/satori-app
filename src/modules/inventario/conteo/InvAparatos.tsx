@@ -10,9 +10,11 @@ import { dateCR, horaCR, todayCR } from '../../../shared/utils'
 import {
   aparatoCodigo, aparatoRevocar, aparatosLeer, areaConfigurar, areasLeer, type Aparato, type AreaConfig,
 } from '../../../shared/api/invConteo'
-import { AREAS, NOMBRE_AREA, RUTA_APARATO, fechaLarga, type Area } from './conteoLogica'
+import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
+import { linkAppConteo } from '../../../conteoApp/rutaConteo'
 
-const linkAparato = () => `${globalThis.location?.origin ?? ''}${import.meta.env.BASE_URL.replace(/\/$/, '')}${RUTA_APARATO}`
+// «Satori Conteo» (14-dic): la app de conteo instalable aparte. El link viejo (/aparato/conteo) sigue andando.
+const linkAparato = () => linkAppConteo(globalThis.location?.origin ?? '', import.meta.env.BASE_URL)
 
 export function InvAparatos({ local }: { local: string }) {
   const [lista, setLista] = useState<Aparato[] | null>(null)
@@ -71,9 +73,10 @@ export function InvAparatos({ local }: { local: string }) {
   return (
     <div className="cnt est cnt-config">
       {error && <Aviso tipo="error" titulo={error} />}
+      <AppConteoLink />
       <form className="cnt-bloque" onSubmit={generar}>
         <h3 className="cnt-subtitulo">Habilitar un aparato</h3>
-        <p className="cnt-nota">El código vale 10 minutos y se usa una vez. En el aparato, abrí <strong>{linkAparato()}</strong> y escribilo.</p>
+        <p className="cnt-nota">El código vale 10 minutos y se usa una vez. En el aparato, abrí la app de conteo (el link de arriba) y escribilo.</p>
         <label className="cnt-etq" htmlFor="cnt-ap-nombre">Nombre del aparato</label>
         <input id="cnt-ap-nombre" className="tip-input" maxLength={40} value={nombre} placeholder="Ej.: Tablet de barra"
           aria-describedby="cnt-ap-nombre-nota" onChange={e => setNombre(e.target.value)} />
@@ -124,6 +127,25 @@ export function InvAparatos({ local }: { local: string }) {
         </ul>
       )}
       <p className="cnt-nota">Un aparato deja de estar habilitado solo a los 180 días o si pasa 35 días sin contar.</p>
+    </div>
+  )
+}
+
+/** El link de «Satori Conteo» para instalar en la tablet o el celular (ícono propio, daruma amarillo). */
+function AppConteoLink() {
+  const link = linkAparato()
+  const [copiado, setCopiado] = useState(false)
+  return (
+    <div className="cnt-app-link" data-testid="app-conteo-link">
+      <span className="cnt-etq">App de conteo (Satori Conteo)</span>
+      <code>{link}</code>
+      <p className="cnt-nota">Abrilo en la tablet y tocá Compartir → Agregar a inicio.</p>
+      <p className="cnt-nota">En Android: menú ⋮ → Instalar app. Queda un ícono amarillo que abre directo en el conteo.</p>
+      {typeof navigator !== 'undefined' && navigator.clipboard && (
+        <button type="button" className="cnt-link" onClick={() => void navigator.clipboard.writeText(link).then(() => setCopiado(true), () => {})}>
+          {copiado ? 'Link copiado' : 'Copiar link'}
+        </button>
+      )}
     </div>
   )
 }

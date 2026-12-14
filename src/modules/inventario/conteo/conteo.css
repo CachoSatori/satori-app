@@ -168,6 +168,12 @@
 @media (min-width: 1024px) {
   .shell-contenido .cnt-hoja { left: var(--shell-lateral-ancho); }
 }
+/* Ubicar productos · casillas «Elegir lugares» (varios lugares por producto, 14-dic) */
+.ubi-casillas { display: flex; flex-direction: column; gap: 0.3rem; margin: 0; padding: 0.5rem; border: 1px solid var(--c-linea); border-radius: 6px; }
+.ubi-casilla { display: flex; align-items: center; gap: 0.6rem; min-height: 44px; font-size: 0.95rem; cursor: pointer; }
+.ubi-casilla input { width: 1.4rem; height: 1.4rem; accent-color: var(--c-oro); flex: 0 0 auto; }
+.ubi-casillas-botones { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.3rem; }
+.ubi-casillas-botones .ubi-boton { flex: 1; }
 
 /* Buscador del lugar (14-dic): pegado arriba mientras se recorre la lista. El campo va a 16 px para que el iPhone no
    haga zoom al enfocarlo; abierto, la hoja del teclado propio se oculta (la taparía el teclado del sistema). */

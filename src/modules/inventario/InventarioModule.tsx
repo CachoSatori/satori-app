@@ -4,6 +4,9 @@
  * Compras P1 (2-dic, SPEC-bandeja-compras-ia §2.2): Stock, Revisión, Ingredientes, Recetas, Consumo, Food Cost y
  * Movimientos están EN PAUSA (`shared/pantallasPausa.ts`): fuera de la barra para todos; el owner las ve con el
  * interruptor de Admin → Locales. `?vista=<id>` abre una pestaña; si está en pausa, un aviso con link a Inventario.
+ * «Ver conteos» (decisión del dueño, 14-dic) sale de la pausa SOLA: con «📊 Stock y conteos» en pausa, owner, manager y
+ * contador ven esa misma pestaña (sin pestaña nueva, decisión del 2-dic) como «🗂 Ver conteos», al final de la barra, con
+ * solo la revisión (y «Descargar para el contador»). Contar, Lugares, Aparatos, Áreas y Stock anterior siguen en pausa.
  *
  * Tabs (históricas):
  *   Dashboard   — stock cards, low-stock alerts, theoretical cost today
@@ -57,6 +60,9 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'costos',       label: '🧮 Líneas y costos', roles: ['owner','contador','manager'] },
 ]
 
+/** 14-dic: nombre de «📊 Stock y conteos» cuando está en pausa y solo muestra «Ver conteos» (fuera de pausa). */
+const LABEL_SOLO_CONTEOS = '🗂 Ver conteos'
+
 /** `?vista=` acepta el id de la pestaña; «stock» es un alias legible de `dashboard`. */
 const vistaDeURL = (v: string | null): string | null => (v === 'stock' ? 'dashboard' : v)
 
@@ -87,15 +93,23 @@ export default function InventarioModule() {
   // solo si el owner lo prendió en este local. Sin pestaña nueva (decisión del 2-dic: Inventario sigue con sus 10).
   const verCobertura = leerVerNovedad('cobertura239', role, profile?.id, localPausa?.id)
 
-  const visibleTabs = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible')
   const enPausaOcultas = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'en_pausa')
+  // 14-dic: «📊 Stock y conteos» en pausa para este rol → se ve igual, solo «Ver conteos» (los roles de la pestaña son
+  // los mismos que los de la subpestaña: owner, manager y contador). Va al final para no cambiar la pestaña de entrada.
+  const soloConteos = enPausaOcultas.some(t => t.id === 'dashboard')
+  const visibleTabs = [
+    ...TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible'),
+    ...(soloConteos ? TABS.filter(t => t.id === 'dashboard').map(t => ({ ...t, label: LABEL_SOLO_CONTEOS })) : []),
+  ]
+  const enPausaDeVerdad = (id: string) => estaEnPausa(id) && !(id === 'dashboard' && soloConteos)
 
   // Ruta directa (`/inventario?vista=…`): una pestaña visible abre; una en pausa muestra el aviso (nunca la pantalla
   // rota); una que el rol no ve se ignora (el parámetro nunca da permisos).
   const [params, setParams] = useSearchParams()
   const pedida = vistaDeURL(params.get('vista'))
   const pedidaDef = TABS.find(t => t.id === pedida)
-  const estadoPedida = pedidaDef ? estadoPestana(pedidaDef.id, pedidaDef.roles, role, verPausa) : 'sin_permiso'
+  const estadoCrudo = pedidaDef ? estadoPestana(pedidaDef.id, pedidaDef.roles, role, verPausa) : 'sin_permiso'
+  const estadoPedida = estadoCrudo === 'en_pausa' && pedidaDef?.id === 'dashboard' && soloConteos ? 'visible' : estadoCrudo
   const elegida: Tab | undefined = estadoPedida === 'visible' ? pedidaDef?.id : undefined
   const [tabEstado, setTabEstado] = useState<Tab | null>(null)
   const tab: Tab | null = elegida ?? (tabEstado && visibleTabs.some(t => t.id === tabEstado) ? tabEstado : visibleTabs[0]?.id ?? null)
@@ -106,7 +120,7 @@ export default function InventarioModule() {
   }
 
   // Ingredientes y movimientos viejos solo los usan las pestañas en pausa: sin ninguna a la vista no se leen.
-  const usaStock = visibleTabs.some(t => estaEnPausa(t.id))
+  const usaStock = visibleTabs.some(t => enPausaDeVerdad(t.id))
 
   const [ingredients, setIngredients] = useState<Ingredient[]>([])
   const [movements,   setMovements]   = useState<InventoryMovement[]>([])
@@ -154,9 +168,9 @@ export default function InventarioModule() {
           <div key={t.id}
             className={`vt-nav-tab ${tab === t.id && !mostrarAvisoPausa ? 'active' : ''}`}
             style={tab === t.id && !mostrarAvisoPausa ? { borderBottomColor:'var(--c-oro)', color:'var(--c-oro-texto)' } : {}}
-            title={estaEnPausa(t.id) ? 'En pausa: solo la ves porque prendiste «Ver pantallas en pausa»' : undefined}
+            title={enPausaDeVerdad(t.id) ? 'En pausa: solo la ves porque prendiste «Ver pantallas en pausa»' : undefined}
             onClick={() => setTab(t.id)}>
-            {t.label}{estaEnPausa(t.id) ? ' ⏸' : ''}
+            {t.label}{enPausaDeVerdad(t.id) ? ' ⏸' : ''}
           </div>
         ))}
       </div>
@@ -192,8 +206,10 @@ export default function InventarioModule() {
       ) : (
         <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
           <div className="vt-content">
-            {tab === 'dashboard'    && <InvConteos rol={role} usuario={profile?.id ?? ''}
-              stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />}
+            {tab === 'dashboard'    && (soloConteos
+              ? <InvConteos rol={role} usuario={profile?.id ?? ''} soloRevision />
+              : <InvConteos rol={role} usuario={profile?.id ?? ''}
+                  stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />)}
             {tab === 'revision'     && <InvRevision     ingredients={ingredients} onRefresh={reload} />}
             {tab === 'ingredientes' && <InvIngredientes ingredients={ingredients} onRefresh={reload} profile={profile} />}
             {tab === 'recetas'      && <InvRecetas      ingredients={ingredients} onRefresh={reload} />}

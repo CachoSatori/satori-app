@@ -1,0 +1,89 @@
+// @vitest-environment happy-dom
+// Decisión del dueño (14-dic): Inventario → «🗂 Ver conteos» fuera de pausa. InvConteos con `soloRevision` muestra SOLO
+// la revisión (con «Descargar para el contador») a owner, manager y contador; Contar, Lugares, Aparatos, Áreas y Stock
+// anterior no aparecen (siguen en pausa). El contador lee: sin «Aprobar» ni «Pedir reconteo». El personal no la ve.
+// Datos e ids ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+const H = vi.hoisted(() => ({
+  misLocales: vi.fn(), conteoMisAreas: vi.fn(), conteoCatalogo: vi.fn(), conteoEnviar: vi.fn(), conteoVezPasada: vi.fn(),
+  conteoAprobar: vi.fn(), conteoConfirmarFuera: vi.fn(), conteoPedirReconteo: vi.fn(), conteoRevision: vi.fn(),
+  envioAprobadoPrevio: vi.fn(), fechasConEnvios: vi.fn(), lineasDeEnvio: vi.fn(), lugaresLeer: vi.fn(), misEmpleados: vi.fn(),
+  movimientosFlujo: vi.fn(), productosPorId: vi.fn(), stockLeer: vi.fn(), ubicarPendientes: vi.fn(),
+}))
+vi.mock('../../../shared/api/invConteo', () => H)
+vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
+import InvConteos from './InvConteos'
+
+const ok = <T,>(data: T) => ({ ok: true, data })
+const ENVIO = {
+  id: 'e1', lugar_id: 'L1', lugar: 'Estante A', tipo: 'completo', estado: 'vigente', enviado_en: '2026-12-07T14:00:00Z',
+  recibido_en: '2026-12-07T14:00:01Z', conto: 'Ana F.', empleado_id: 'emp-ana', origen: 'sesion',
+  sesion: { id: 'u-ana', nombre: 'Ana Ficticia' }, aparato: null, aprobado_por: null, aprobado_en: null, lineas: 1, fuera_banda: 0,
+  a_confirmar: 0, reconteo: null,
+}
+const OTRAS = ['Contar', 'Lugares', 'Aparatos', 'Áreas', 'Stock anterior']
+
+beforeEach(() => {
+  H.misLocales.mockResolvedValue(ok([{ id: 'local-ficticio', nombre: 'Local Ficticio' }]))
+  H.lugaresLeer.mockResolvedValue(ok([{ id: 'L1', nombre: 'Estante A', orden: 1,
+    productos: [{ id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', orden: 1 }] }]))
+  H.fechasConEnvios.mockResolvedValue(ok([]))
+  H.conteoRevision.mockResolvedValue(ok([ENVIO]))
+  H.misEmpleados.mockResolvedValue(ok([]))
+  H.lineasDeEnvio.mockResolvedValue(ok([{ producto_id: 'p1', cantidad: 4, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]))
+  H.envioAprobadoPrevio.mockResolvedValue(ok(null))
+  H.movimientosFlujo.mockResolvedValue(ok([]))
+  H.productosPorId.mockResolvedValue(ok([]))
+})
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+const stockAnterior = () => <div data-testid="stock-anterior">viejo</div>
+
+describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () => {
+  it.each(['owner', 'manager', 'contador'])('%s: ve la revisión y «Descargar para el contador»; nada más de Stock y conteos', async rol => {
+    render(<InvConteos rol={rol} usuario="u-otro" soloRevision stockAnterior={stockAnterior} />)
+    expect(await screen.findByTestId('inv-revision-conteos')).toBeTruthy()
+    expect(await screen.findByText('Descargar para el contador')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Descargar Excel (.xlsx)' })).toBeTruthy()
+    for (const o of OTRAS) expect(screen.queryByRole('button', { name: o })).toBeNull()
+    expect(screen.queryByTestId('stock-anterior')).toBeNull()
+    expect(H.conteoMisAreas).not.toHaveBeenCalled()   // no se arma «Contar»
+  })
+
+  it('el CONTADOR solo lee: en el detalle no hay «Aprobar» ni «Pedir reconteo»', async () => {
+    const u = userEvent.setup()
+    render(<InvConteos rol="contador" usuario="u-cont" soloRevision />)
+    await u.click(await screen.findByRole('button', { name: 'Estante A' }))
+    await screen.findByTestId('fila-p1')
+    expect(screen.queryByRole('button', { name: 'Aprobar' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Pedir reconteo' })).toBeNull()
+  })
+
+  it('el manager (no contó) sí tiene «Aprobar» y «Pedir reconteo», como antes', async () => {
+    const u = userEvent.setup()
+    render(<InvConteos rol="manager" usuario="u-otro" soloRevision />)
+    await u.click(await screen.findByRole('button', { name: 'Estante A' }))
+    await screen.findByTestId('fila-p1')
+    expect(screen.getByRole('button', { name: 'Aprobar' })).toBeTruthy()
+  })
+
+  it.each(['cajero', 'salonero', 'barman', 'cocina'])('%s: no ve «Ver conteos» ni la descarga', async rol => {
+    render(<InvConteos rol={rol} usuario="u-x" soloRevision />)
+    expect(await screen.findByText('«Ver conteos» es para owner, manager y contador.')).toBeTruthy()
+    expect(screen.queryByTestId('inv-revision-conteos')).toBeNull()
+    expect(screen.queryByText('Descargar para el contador')).toBeNull()
+    expect(H.conteoRevision).not.toHaveBeenCalled()
+  })
+
+  it('sin soloRevision (la pestaña en pausa) todo sigue como antes: Contar, Lugares y Stock anterior', async () => {
+    H.conteoMisAreas.mockResolvedValue(ok(['barra', 'cocina']))
+    render(<InvConteos rol="owner" usuario="u-otro" stockAnterior={stockAnterior} />)
+    expect(await screen.findByRole('button', { name: 'Contar' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Lugares' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ver conteos' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Stock anterior' })).toBeTruthy()
+  })
+})

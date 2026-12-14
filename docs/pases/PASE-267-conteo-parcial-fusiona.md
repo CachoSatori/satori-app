@@ -5,7 +5,7 @@ Reemplaza dos funciones (`_inv_conteo_guardar` de la 256 y `_inv_conteo_catalogo
 esquema, datos existentes, plata ni `cash_movements` (I5). Sin Edge, secretos, cron ni pg_net.
 
 Vía: **merge → Branching** (regla 1). Ejecución = sesión coordinadora del día · control = el dueño (firma + validación
-física corta, §6). El arreglo del dato del incidente (§7) es un paso APARTE, con su propia firma.
+física corta, §6). El dato del incidente ya se arregló a mano el 14-dic (§7): este pase no toca datos.
 
 ## 1. Qué pasa y qué no
 
@@ -36,7 +36,7 @@ física corta, §6). El arreglo del dato del incidente (§7) es un paso APARTE, 
 
 | Dato | Valor |
 |---|---|
-| Batería en staging (14-dic, ROLLBACK, `scripts/sql/267_pruebas.sql`) | 13 casos verdes; M1–M4 muerden; vuelta atrás ok (md5 vuelve a 3b05… / 80c0…). M5 vivía (otra P0001 tapaba la de la 256): caso 12a ajustado a ese rechazo, **sin re-correr** (ver PR) |
+| Batería en staging (14-dic, ROLLBACK, `scripts/sql/267_pruebas.sql`) | 13 casos verdes; mutaciones M1–M5 muerden (6 · 1 · 7 · 1 · 1 casos caen; M5 re-corrida con el caso 12a final); vuelta atrás ok (md5 vuelve a 3b05… / 80c0…) |
 | Caso EXACTO del 14-dic en staging: 53 líneas → parcial de 1 → vigente con 53 y el corregido | `_inv_conteo_guardar` 10,3 ms |
 | Staging, 400 productos en un lugar → parcial de 1 | guardar 21,6 ms (399 fusionadas) · catálogo 12,0 ms |
 | **Prod** (solo lectura): subconsulta de líneas del catálogo, Barra (4 lugares, el de 53 líneas incluido) | ~8 ms |
@@ -64,26 +64,12 @@ En la tablet (Satori Conteo), un lugar de prueba: contar 3 productos → «Segui
 entrar desde otro aparato o con sesión → los 3 números aparecen → corregir uno → «Seguir después» →
 en «Ver conteos» el lugar tiene los 3 (uno corregido). Probar «+» en uno (12 + 3 = 15).
 
-## 7. Dato del incidente (paso aparte, con firma propia)
+## 7. Dato del incidente — YA HECHO A MANO EL 14-DIC, NO APLICAR
 
-Barra · Heladera, 14-dic: vigente `8b5cabcb-fd14-42f6-b2c3-53406ca2efdd` (13:42, 1 línea) reemplazó a
-`246d59f8-c125-4c2b-a586-34ad9b0626f8` (13:38, 53 líneas). Con la 267 aplicada, lo más simple es que el encargado
-reabra el lugar… pero el catálogo mostraría solo la línea vigente. Arreglo propuesto (prod, una transacción, después
-de la 267 y con firma): copiar al vigente las líneas del reemplazado que no tiene (misma regla que la fusión).
-
-```sql
-begin;
-insert into public.inv_conteo_lineas (envio_id, producto_id, cantidad, cerradas, fraccion, gramos_confirmado, fuera_banda, fuera_confirmado)
-select '8b5cabcb-fd14-42f6-b2c3-53406ca2efdd', l.producto_id, l.cantidad, l.cerradas, l.fraccion, l.gramos_confirmado, l.fuera_banda, l.fuera_confirmado
-  from public.inv_conteo_lineas l
- where l.envio_id = '246d59f8-c125-4c2b-a586-34ad9b0626f8'
-   and not exists (select 1 from public.inv_conteo_lineas n where n.envio_id = '8b5cabcb-fd14-42f6-b2c3-53406ca2efdd' and n.producto_id = l.producto_id);
--- esperado: 52 filas (53 − el corregido). Si no da 52, o el vigente ya no es 8b5cabcb…, o está aprobado: ROLLBACK.
-select count(*) from public.inv_conteo_lineas where envio_id = '8b5cabcb-fd14-42f6-b2c3-53406ca2efdd';   -- 53
-commit;
-```
-Antes, en solo lectura: el vigente sigue siendo `8b5cabcb…`, `aprobado_en` nulo, 1 línea; el reemplazado tiene 53.
-Si mientras tanto se volvió a contar el lugar, este paso NO va (lo nuevo ya fusionó con lo vigente).
+El coordinador lo recuperó en prod con firma del dueño el 14-dic (13:4x CR): el envío de 53 líneas de Barra · Heladera
+volvió a vigente con la corrección y un producto sumado (54 líneas); el de 1 línea quedó «reemplazado». Verificado en
+prod en solo lectura el 14-dic: vigente `246d59f8…` parcial, sin aprobar, 54 líneas · `8b5cabcb…` reemplazado por él,
+1 línea. Este pase no toca datos.
 
 ## 8. Firma y bitácora
 

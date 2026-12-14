@@ -29,7 +29,10 @@ vi.mock('./InvCruceFe', () => ({ default: (p: { verNuevo226?: boolean }) => <div
 vi.mock('./InvLineasCostos', () => stub('costos'))
 vi.mock('./InvCoberturaFotos', () => stub('cobertura'))
 // Inventario C2: «📊 Stock y conteos» monta InvConteos, que muestra la pantalla de stock vieja como «Stock anterior».
-vi.mock('./conteo/InvConteos', () => ({ default: (p: { stockAnterior?: () => React.ReactNode }) => <div data-testid="pantalla-dashboard">dashboard{p.stockAnterior?.()}</div> }))
+// 14-dic: «📊 Stock y conteos» en pausa se ve como «🗂 Ver conteos» y monta InvConteos con `soloRevision`.
+vi.mock('./conteo/InvConteos', () => ({ default: (p: { stockAnterior?: () => React.ReactNode; soloRevision?: boolean }) => p.soloRevision
+  ? <div data-testid="pantalla-conteos">conteos anterior={String(!!p.stockAnterior)}</div>
+  : <div data-testid="pantalla-dashboard">dashboard{p.stockAnterior?.()}</div> }))
 
 import InventarioModule from './InventarioModule'
 import { guardarVerNovedad, guardarVerPausa, AVISO_PAUSA_TITULO } from '../../shared/pantallasPausa'
@@ -58,9 +61,9 @@ afterEach(cleanup)
 
 describe('Inventario · pestañas en pausa', () => {
   it.each([
-    ['owner', ['📨 Facturas electrónicas', '🔗 Cruce de compras', '🧮 Líneas y costos']],
-    ['manager', ['🔗 Cruce de compras', '🧮 Líneas y costos']],
-    ['contador', ['📨 Facturas electrónicas', '🔗 Cruce de compras', '🧮 Líneas y costos']],
+    ['owner', ['📨 Facturas electrónicas', '🔗 Cruce de compras', '🧮 Líneas y costos', '🗂 Ver conteos']],
+    ['manager', ['🔗 Cruce de compras', '🧮 Líneas y costos', '🗂 Ver conteos']],
+    ['contador', ['📨 Facturas electrónicas', '🔗 Cruce de compras', '🧮 Líneas y costos', '🗂 Ver conteos']],
   ])('%s: la barra no muestra ninguna pestaña en pausa', async (rol, esperadas) => {
     H.profile = { id: 'u-ficticio', role: rol }
     abrir()
@@ -82,10 +85,11 @@ describe('Inventario · pestañas en pausa', () => {
     expect(await screen.findByTestId(`pantalla-${rol === 'manager' ? 'cruce' : 'fe'}`)).toBeTruthy()
   })
 
-  it('«?vista=stock» (alias de Stock) también da el aviso', async () => {
+  it('«?vista=stock» (alias de Stock): desde el 14-dic abre «🗂 Ver conteos» (solo la revisión), no el aviso', async () => {
     H.profile = { id: 'u-ficticio', role: 'manager' }
     abrir('/inventario?vista=stock')
-    expect(await screen.findByTestId('aviso-pausa')).toBeTruthy()
+    expect((await screen.findByTestId('pantalla-conteos')).textContent).toBe('conteos anterior=false')
+    expect(screen.queryByTestId('aviso-pausa')).toBeNull()
   })
 
   it('una pestaña que el rol nunca vio se ignora (el parámetro no da permisos ni aviso)', async () => {
@@ -141,6 +145,52 @@ describe('Inventario · pestañas en pausa', () => {
     abrir()
     await screen.findByTestId('pantalla-fe')
     for (const p of PAUSA) expect(pestanas()).not.toContain(p)
+  })
+})
+
+// Decisión del dueño (14-dic): «Ver conteos» sale de la pausa SOLA, para owner, manager y contador, sin el interruptor.
+describe('Inventario · «🗂 Ver conteos» fuera de pausa (14-dic)', () => {
+  it.each(['owner', 'manager', 'contador'])('%s sin interruptor: ve la pestaña, la abre y es solo la revisión', async rol => {
+    H.profile = { id: 'u-ficticio', role: rol }
+    abrir('/inventario?vista=dashboard')
+    expect((await screen.findByTestId('pantalla-conteos')).textContent).toBe('conteos anterior=false')
+    expect(pestanas()).toContain('🗂 Ver conteos')
+    for (const p of PAUSA) expect(pestanas()).not.toContain(p)
+    expect(screen.queryByTestId('pantalla-dashboard')).toBeNull()
+    expect(screen.queryByTestId('aviso-pausa')).toBeNull()
+    expect(H.getIngredients).not.toHaveBeenCalled()
+    H.profile = { id: 'u-ficticio', role: 'owner' }
+  })
+
+  it.each(['cajero', 'salonero', 'barman', 'cocina'])('%s: no hay pestaña «Ver conteos» y la URL no la abre', async rol => {
+    H.profile = { id: 'u-ficticio', role: rol }
+    abrir('/inventario?vista=dashboard')
+    expect(await screen.findByText('No hay pantallas de Inventario para tu rol.')).toBeTruthy()
+    expect(pestanas()).toEqual([])
+    expect(screen.queryByTestId('pantalla-conteos')).toBeNull()
+    H.profile = { id: 'u-ficticio', role: 'owner' }
+  })
+
+  it('la pestaña de entrada no cambia: «Ver conteos» va al final y se abre con un toque, sin ⏸', async () => {
+    H.profile = { id: 'u-ficticio', role: 'manager' }
+    abrir()
+    await screen.findByTestId('pantalla-cruce')
+    expect(pestanas().at(-1)).toBe('🗂 Ver conteos')
+    expect(document.body.textContent).not.toContain('Ver conteos ⏸')
+    await userEvent.click(screen.getByText('🗂 Ver conteos'))
+    expect(await screen.findByTestId('pantalla-conteos')).toBeTruthy()
+    expect(screen.getByTestId('donde').textContent).toBe('/inventario?vista=dashboard')
+    H.profile = { id: 'u-ficticio', role: 'owner' }
+  })
+
+  it('owner CON el interruptor: «📊 Stock y conteos» completa (⏸), no la versión solo revisión', async () => {
+    H.profile = { id: 'u-ficticio', role: 'owner' }
+    guardarVerPausa('owner', 'u-ficticio', 'santa-teresa', true)
+    abrir('/inventario?vista=dashboard')
+    expect((await screen.findAllByTestId('pantalla-dashboard')).length).toBeGreaterThan(0)   // con «Stock anterior» adentro
+    expect(screen.queryByTestId('pantalla-conteos')).toBeNull()
+    expect(pestanas()).toContain('📊 Stock y conteos')
+    expect(pestanas()).not.toContain('🗂 Ver conteos')
   })
 })
 

@@ -300,3 +300,39 @@ export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readon
 ]
 export const subsDeRol = (rol: string): SubConteo[] =>
   SUBS_CONTEO.filter(x => (!x.roles || x.roles.includes(rol)) && !x.sin?.includes(rol)).map(x => x.id)
+
+/** Buscador del lugar (14-dic): minúsculas y sin tildes, para comparar «Jalapeño» con «jalapeno». */
+export const textoBusqueda = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+
+/**
+ * ¿El nombre coincide con lo buscado? Cada palabra buscada tiene que estar dentro del nombre (en cualquier parte):
+ * «pils» → Pilsen, «don jul» → Don Julio, «julio don» también. Búsqueda vacía: no coincide (no hay filtro).
+ */
+export function coincide(nombre: string, buscado: string): boolean {
+  const palabras = textoBusqueda(buscado).split(/\s+/).filter(Boolean)
+  if (palabras.length === 0) return false
+  const n = textoBusqueda(nombre)
+  return palabras.every(p => n.includes(p))
+}
+
+/** Productos del lugar que coinciden, en el orden de la estantería. */
+export const buscarEnLugar = (lugar: LugarConteo, buscado: string): ProductoConteo[] =>
+  lugar.productos.filter(p => coincide(p.nombre, buscado))
+
+/**
+ * Lo buscado que NO está en este lugar pero sí en otro del área: «Está en <lugar>» (no se cuenta desde acá).
+ * Un producto que ya está en este lugar no se repite; hasta `max` filas.
+ */
+export function buscarEnOtros(catalogo: CatalogoConteo, lugarId: string, buscado: string, max = 5): { producto: ProductoConteo; lugar: string }[] {
+  const aca = new Set(catalogo.lugares.find(l => l.id === lugarId)?.productos.map(p => p.id) ?? [])
+  const out: { producto: ProductoConteo; lugar: string }[] = []
+  for (const l of catalogo.lugares) {
+    if (l.id === lugarId) continue
+    for (const p of l.productos) {
+      if (aca.has(p.id) || !coincide(p.nombre, buscado)) continue
+      out.push({ producto: p, lugar: l.nombre })
+      if (out.length >= max) return out
+    }
+  }
+  return out
+}

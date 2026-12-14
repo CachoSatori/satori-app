@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_HAY, TEXTO_ESTADO, VACIO, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, numeroTexto,
-  eranKilos, pendienteDe, valorDesde, valorTexto,
+  eranKilos, pendienteDe, valorDesde, valorTexto, buscarEnLugar, buscarEnOtros,
   type Area, type CatalogoConteo, type Fraccion, type LugarConteo, type ProductoConteo, type TipoEnvio, type ValorLinea,
 } from './conteoLogica'
 import {
@@ -330,6 +330,11 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   const [sinGuardar] = useState(() => !hayStorage())
   /** Turno de la consulta de «la vez pasada»: una respuesta vieja (o tardía) no mueve la pantalla. */
   const revision = useRef(0)
+  // Buscador (14-dic): por si un producto quedó mal ordenado en la estantería. Abierto, la hoja del teclado propio se
+  // oculta (en el celular el teclado del sistema la taparía igual); al elegir un resultado se cierra y vuelve la lista.
+  const [buscando, setBuscando] = useState(false)
+  const [buscado, setBuscado] = useState('')
+  const [saltar, setSaltar] = useState(0)
 
   useEffect(() => {
     guardarBorrador(fuente.modo, fuente.local, lugar.id, fecha, { empleado_id: empleado, valores, actualizado: new Date().toISOString() })
@@ -346,6 +351,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
     if (!hoja) return
     const medir = () => {
       const r = hoja.getBoundingClientRect()
+      if (r.height === 0) return          // oculta mientras se busca: se queda con la última medida
       const tapa = Math.max(r.height, window.innerHeight - r.top)
       setAltoHoja(Math.ceil(Number.isFinite(tapa) ? tapa : r.height))
     }
@@ -359,7 +365,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   useEffect(() => {
     if (!activo) return
     filas.current.get(activo)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
-  }, [activo, altoHoja])
+  }, [activo, altoHoja, saltar])
 
   const abrir = (p: ProductoConteo) => {
     const v = valores[p.id] ?? VACIO
@@ -373,6 +379,13 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
     const prox = lugar.productos.slice(i + 1).find(p => (valores[p.id] ?? VACIO).cantidad === null) ?? lugar.productos[i + 1]
     if (prox) abrir(prox); else { setActivo(null); setTexto(''); setFraccion(null) }
   }
+
+  const cerrarBusqueda = () => { setBuscando(false); setBuscado('') }
+  /** Tocar un resultado = tocarlo en la lista (mismo `abrir`); se cierra el buscador y la lista completa lo muestra. */
+  const elegir = (p: ProductoConteo) => { abrir(p); cerrarBusqueda(); setSaltar(n => n + 1) }
+  const hayBusqueda = buscando && buscado.trim() !== ''
+  const resultados = hayBusqueda ? buscarEnLugar(lugar, buscado) : lugar.productos
+  const enOtros = hayBusqueda ? buscarEnOtros(catalogo, lugar.id, buscado) : []
 
   const fijar = (p: ProductoConteo, v: ValorLinea) => setValores(prev => ({ ...prev, [p.id]: v }))
 
@@ -436,7 +449,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
   const marcados = new Set(aviso?.productos ?? [])
   return (
     <section className="cnt-paso cnt-lugar-pantalla" data-testid="pantalla-lugar"
-      style={{ paddingBottom: altoHoja, ['--cnt-hoja-alto' as string]: `${altoHoja}px` } as CSSProperties}>
+      style={{ paddingBottom: buscando ? '1rem' : altoHoja, ['--cnt-hoja-alto' as string]: `${altoHoja}px` } as CSSProperties}>
       <header className="cnt-encabezado">
         <button type="button" className="cnt-link" onClick={onVolver}>‹ Lugares</button>
         <div>
@@ -450,15 +463,39 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
           Contá todos los productos y tocá «Enviar». Hasta entonces sigue valiendo el conteo aprobado.
         </Aviso>
       )}
+      <div className={`cnt-buscador${buscando ? ' abierto' : ''}`} data-testid="buscador">
+        {buscando ? (
+          <>
+            <input type="search" className="cnt-buscar-campo" aria-label="Buscar producto en este lugar" placeholder="Buscá por nombre…"
+              autoFocus autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} enterKeyHint="search"
+              value={buscado} onChange={e => setBuscado(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && hayBusqueda && resultados.length > 0) { e.preventDefault(); elegir(resultados[0]) }
+                if (e.key === 'Escape') cerrarBusqueda()
+              }} />
+            <button type="button" className="cnt-accion texto" onClick={cerrarBusqueda}>Cerrar</button>
+          </>
+        ) : (
+          <button type="button" className="cnt-buscar-abrir" onClick={() => setBuscando(true)}>
+            <span aria-hidden="true">🔍</span> Buscar producto
+          </button>
+        )}
+      </div>
+      {hayBusqueda && (
+        <p className="cnt-nota" role="status" data-testid="buscador-resumen">
+          {resultados.length === 0 ? `Ningún producto de ${lugar.nombre} coincide con «${buscado.trim()}».`
+            : resultados.length === 1 ? 'Un producto coincide: tocalo para contarlo.' : `${resultados.length} productos coinciden: tocá el que buscás.`}
+        </p>
+      )}
       <ol className="cnt-productos">
-        {lugar.productos.map(p => {
+        {resultados.map(p => {
           const v = valores[p.id] ?? VACIO
           const pend = pendienteDe(v, p)
           return (
             <li key={p.id}>
               <button type="button" data-testid={`prod-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
-                onClick={() => abrir(p)}>
+                onClick={() => (buscando ? elegir(p) : abrir(p))}>
                 <span className="cnt-producto-nombre">{p.nombre}</span>
                 <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{p.unidad}</small></span>
                 {pend && <span className="cnt-revisar">Revisar</span>}
@@ -467,10 +504,20 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, onVo
           )
         })}
       </ol>
+      {enOtros.length > 0 && (
+        <div className="cnt-en-otros" data-testid="buscador-otros">
+          <p className="cnt-etq">En otros lugares de {NOMBRE_AREA[catalogo.area]} (se cuentan allá)</p>
+          <ul>
+            {enOtros.map(o => (
+              <li key={`${o.lugar}-${o.producto.id}`}><span>{o.producto.nombre}</span> <span className="cnt-nota">Está en {o.lugar}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Hoja fija abajo (fix celular): teclado, preguntas y «Seguir después» / «Enviar» siempre a la vista. La lista
           lleva abajo el espacio que tapa la hoja y el producto activo se desplaza a la vista. */}
-      <div className="cnt-hoja" ref={hojaRef} data-testid="hoja-conteo">
+      <div className="cnt-hoja" ref={hojaRef} data-testid="hoja-conteo" hidden={buscando}>
         <div className="cnt-hoja-cuerpo">
           {pregunta?.tipo === 'revisando' && <p className="cnt-nota" role="status">Revisando…</p>}
           {pregunta?.tipo === 'gramos' && (

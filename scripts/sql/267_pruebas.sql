@@ -119,6 +119,25 @@ begin
   -- 08 · un parcial (pedido parcial) que con lo conservado cubre todo, sobre un PARCIAL, sigue parcial («Seguir después»)
   r := pg_temp.env('LH', 'parcial', '[["P01", 1, null, null]]', '14:20:00');
   if r ? 'error' or (pg_temp.vig('LH')).tipo <> 'parcial' then f := f || ('08 ' || r::text); end if;
+  -- 14 · A3: un envío VIEJO que llega tarde no pisa una corrección más nueva (14-dic, 14:30: la tablet reenvió lo de las
+  --      13:42). 14:21 se corrige P10 = 99; llega uno «de las 13:50» con P10 = 3 y P11 = 4: P10 sigue 99 (más nueva),
+  --      P11 pasa a 4 (su línea era de las 13:37), el resto intacto.
+  r := pg_temp.env('LH', 'parcial', '[["P10", 99, null, null]]', '14:21:00');
+  r := pg_temp.env('LH', 'parcial', '[["P10", 3, null, null], ["P11", 4, null, null]]', '13:50:00');
+  v := pg_temp.vig('LH');
+  if r ? 'error' or pg_temp.cant(v.id, 'P10') <> 99 or pg_temp.cant(v.id, 'P11') <> 4 or pg_temp.nlin(v.id) <> 53
+     or (r->>'viejas')::int <> 1 or pg_temp.cant(v.id, 'P07') <> 0.5 then
+    f := f || ('14 ' || coalesce(r::text, '') || ' P10=' || coalesce(pg_temp.cant(v.id, 'P10')::text, 'null') || ' P11=' || coalesce(pg_temp.cant(v.id, 'P11')::text, 'null'));
+  end if;
+  -- 14b · la hora de cada línea viaja con la copia: P10 conserva 14:21 aunque el envío vigente diga 13:50
+  if (select contado_en from public.inv_conteo_lineas where envio_id = v.id and producto_id = pg_temp.k('P10')) is distinct from '2026-12-14 14:21-06'::timestamptz
+     or (select contado_en from public.inv_conteo_lineas where envio_id = v.id and producto_id = pg_temp.k('P11')) is distinct from '2026-12-14 13:50-06'::timestamptz
+  then f := f || '14b'::text; end if;
+  -- 15 · 53 → 1 → 53: después de la corrección de 1, un parcial con los 53 (más nuevo) pisa todo y no fusiona nada
+  r := pg_temp.env('LH', 'parcial', (select jsonb_agg(jsonb_build_array('P' || lpad(g::text, 2, '0'), 100 + g, null, null)) from generate_series(1, 53) g), '14:22:00');
+  v := pg_temp.vig('LH');
+  if r ? 'error' or pg_temp.nlin(v.id) <> 53 or (r->>'fusionadas')::int <> 0 or (r->>'viejas')::int <> 0
+     or pg_temp.cant(v.id, 'P10') <> 110 or pg_temp.cant(v.id, 'P07') <> 107 then f := f || ('15 ' || r::text); end if;
   -- 09 · un producto que ya no está activo en el lugar no se copia
   update public.inv_producto_lugar set activo = false where lugar_id = pg_temp.k('L3') and producto_id = pg_temp.k('P57');
   r := pg_temp.env('L3', 'parcial', '[["P59", 4, null, null]]', '14:25:00');
@@ -176,6 +195,12 @@ select pg_temp.correr('M4 catálogo con líneas del aprobado', '_inv_conteo_cata
   'case when e.aprobado_en is null then', 'case when true then');
 select pg_temp.correr('M5 sin la llave de la 256', '_inv_conteo_guardar',
   'and v_vig.reconteo_en is not null and v_tipo = ''parcial'' then', 'and false then');
+select pg_temp.correr('M6 un envío viejo pisa (sin mirar la hora de la línea)', '_inv_conteo_guardar',
+  'and coalesce(l.contado_en, v_prev_env) > v_enviado) then', 'and false) then');
+select pg_temp.correr('M7 la copia no conserva la hora de la línea', '_inv_conteo_guardar',
+  'coalesce(l.contado_en, v_prev_env)
+', 'v_enviado
+');
 
 -- P2: el caso del 14-dic (53 líneas) se midió en el caso 02 de la corrida normal; además, 400 líneas.
 create function pg_temp.p2() returns text language plpgsql as $f$
@@ -216,7 +241,9 @@ begin
   begin
 -- @@267R@@   (aquí va la guarda del rollback)
     for d in select def from _orig267 loop execute d; end loop;
+    alter table public.inv_conteo_lineas drop column if exists contado_en;
     g := pg_temp.md5f('_inv_conteo_guardar'); c := pg_temp.md5f('_inv_conteo_catalogo');
+    if exists (select 1 from information_schema.columns where table_name = 'inv_conteo_lineas' and column_name = 'contado_en') then g := 'columna'; end if;
     raise exception using errcode = 'XX267';
   exception when sqlstate 'XX267' then null;
   end;
@@ -234,7 +261,7 @@ declare
                      (select txt from _k267 where k = 'md5c'), (select txt from _k267 where k = 'p2ms'), p2);
 begin
   if cardinality(normal) = 0 and mut_vivas is null and vta = 'ok' then
-    raise exception '267-OK · 13 casos · mutaciones: % · vuelta atrás ok · %', muts, hdr;
+    raise exception '267-OK · 16 casos · mutaciones: % · vuelta atrás ok · %', muts, hdr;
   end if;
   raise exception '267-FALLAN · normal: % · mutaciones vivas: % · vuelta atrás: % · %', array_to_string(normal, ' | '), mut_vivas, vta, hdr;
 end $fin$;

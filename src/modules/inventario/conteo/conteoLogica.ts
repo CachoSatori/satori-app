@@ -194,24 +194,36 @@ export function conNuevoValor(anterior: ValorLinea, nuevo: ValorLinea): ValorLin
 }
 
 // ── Lo ya contado hoy (267) ─────────────────────────────────────────────────────────────────────────────────────────
+/** Una línea ya guardada (en la base o en camino) → el valor que muestra la pantalla. */
+export function lineaAValor(l: LineaServidor | LineaEnvio): ValorLinea {
+  return { ...VACIO, cantidad: l.cantidad, fraccion: l.fraccion, cerradas: l.fraccion !== null ? (l.cerradas ?? 0) : null,
+    gramos_confirmado: l.gramos_confirmado, fuera_confirmado: l.fuera_confirmado }
+}
+
 /**
- * Lo que la pantalla muestra al abrir un lugar: lo ya ENVIADO hoy (la base lo manda en el catálogo, si no está
- * aprobado) y, encima, lo tecleado en el borrador de este aparato (es más nuevo). Solo productos del lugar.
- * Así, reabrir el lugar en otro aparato, o con el borrador perdido, muestra lo contado y no manda un parcial «vacío».
+ * Lo que la pantalla muestra al abrir un lugar (B1: lo ya contado SIEMPRE se ve, también tras cerrar y abrir la app), en
+ * capas, cada una pisa a la anterior producto por producto:
+ *   1. lo ya GUARDADO en la base hoy (viene en el catálogo, si no está aprobado);
+ *   2. lo guardado desde ESTE aparato que todavía no está en esa lista (`enCamino`: cola sin señal y recién enviados),
+ *      en el orden en que se guardó;
+ *   3. lo tecleado en este aparato y todavía sin guardar (`borrador`: SOLO lo tocado acá, A1).
+ * Solo productos del lugar.
  */
-export function valoresIniciales(lugar: LugarConteo, borrador: Readonly<Record<string, ValorLinea>> | null | undefined): Record<string, ValorLinea> {
+export function valoresIniciales(lugar: LugarConteo, borrador: Readonly<Record<string, ValorLinea>> | null | undefined,
+  enCamino: readonly (readonly LineaEnvio[])[] = []): Record<string, ValorLinea> {
   const ids = new Set(lugar.productos.map(p => p.id))
   const out: Record<string, ValorLinea> = {}
   if (lugar.envio && !lugar.envio.aprobado) {
-    for (const l of lugar.envio.lineas ?? []) {
-      if (!ids.has(l.producto_id)) continue
-      out[l.producto_id] = { ...VACIO, cantidad: l.cantidad, fraccion: l.fraccion, cerradas: l.fraccion !== null ? (l.cerradas ?? 0) : null,
-        gramos_confirmado: l.gramos_confirmado, fuera_confirmado: l.fuera_confirmado }
-    }
+    for (const l of lugar.envio.lineas ?? []) if (ids.has(l.producto_id)) out[l.producto_id] = lineaAValor(l)
   }
-  for (const [k, v] of Object.entries(borrador ?? {})) if (ids.has(k) && v) out[k] = v
+  for (const lineas of enCamino) for (const l of lineas) if (ids.has(l.producto_id)) out[l.producto_id] = lineaAValor(l)
+  for (const [k, v] of Object.entries(borrador ?? {})) if (ids.has(k) && v && v.cantidad !== null) out[k] = v
   return out
 }
+
+/** Cuántos productos del lugar tienen número (B4: «guardado (N de M)»). «No hay (0)» cuenta; vacío no. */
+export const contadosDe = (lugar: LugarConteo, valores: Readonly<Record<string, ValorLinea>>): number =>
+  lugar.productos.filter(p => (valores[p.id]?.cantidad ?? null) !== null).length
 
 /**
  * «+ Sumar» (14-dic): lo tecleado se SUMA a lo ya contado (12 + 3 = 15; «me faltó una caja que estaba atrás»). Si el
@@ -280,28 +292,61 @@ export function ajustarALista(envio: EnvioConteo, lugar: LugarConteo | undefined
 }
 
 // ── Estado de un lugar en la lista ──────────────────────────────────────────────────────────────────────────────────
-export type EstadoLugar = 'sin_contar' | 'a_medias' | 'en_cola' | 'a_confirmar' | 'parcial' | 'enviado' | 'aprobado' | 'reconteo' | 'rechazado'
+// B4 (dueño, 14-dic): en la lista, «sin contar» / «guardado (N de M)» / «terminado». Lo que pide hacer algo (no se
+// pudo enviar, números para confirmar, aprobado, volver a contar) sigue ganando: es un aviso, no un avance.
+export type EstadoLugar = 'sin_contar' | 'guardado' | 'terminado' | 'a_confirmar' | 'aprobado' | 'reconteo' | 'rechazado'
 export const TEXTO_ESTADO: Readonly<Record<EstadoLugar, string>> = {
   sin_contar: 'Sin contar',
-  a_medias: 'A medias en este aparato',
-  en_cola: 'Esperando señal para salir',
+  guardado: 'Guardado',
+  terminado: 'Terminado',
   a_confirmar: 'Hay números para confirmar',
-  parcial: 'Enviado a medias',
-  enviado: 'Enviado',
   aprobado: 'Aprobado: no se vuelve a contar',
   reconteo: '↺ Volver a contar',
   rechazado: 'No se pudo enviar: mirá el aviso',
 }
-export function estadoLugar(l: LugarConteo, o: { enCola: boolean; rechazado: boolean; borrador: boolean; aConfirmar?: boolean }): EstadoLugar {
+export function estadoLugar(l: LugarConteo, o: {
+  rechazado: boolean; aConfirmar?: boolean; contados: number
+  /** Hay algo de este lugar sin guardar en la base todavía (borrador o cola), que no sea un «terminar». */
+  pendiente?: boolean
+  /** En la cola hay un «terminar» (completo) de este lugar esperando señal. */
+  terminadoEnCola?: boolean
+}): EstadoLugar {
   if (o.rechazado) return 'rechazado'
   if (o.aConfirmar) return 'a_confirmar'
-  if (o.enCola) return 'en_cola'
-  if (o.borrador) return 'a_medias'
-  if (l.envio?.reconteo) return 'reconteo'
-  if (l.envio?.aprobado) return 'aprobado'
-  if (l.envio?.tipo === 'completo') return 'enviado'
-  if (l.envio?.tipo === 'parcial') return 'parcial'
+  if (l.envio?.reconteo && !o.pendiente && !o.terminadoEnCola) return 'reconteo'
+  if (l.envio?.aprobado && !l.envio.reconteo) return 'aprobado'
+  if (o.terminadoEnCola || (l.envio?.tipo === 'completo' && !l.envio.aprobado && !o.pendiente)) return 'terminado'
+  if (o.contados > 0) return 'guardado'
   return 'sin_contar'
+}
+/** Texto del estado; «guardado» lleva cuántos de cuántos. */
+export const textoEstado = (e: EstadoLugar, contados: number, total: number): string =>
+  e === 'guardado' ? `Guardado (${contados} de ${total})` : TEXTO_ESTADO[e]
+
+/**
+ * B3 · «Terminar conteo»: arma el envío COMPLETO de un lugar con lo que todavía no está en la base (cola sin señal +
+ * borrador). Puede ir sin líneas: la base (267) completa con lo ya guardado y, si no falta ninguno, queda completo; si
+ * falta alguno queda a medias («sin dato», nunca 0). Lo pendiente de responder no sale. `null` = no hay nada que mandar
+ * (lugar sin nada guardado, o ya terminado y sin cambios).
+ */
+export function armarCierre(a: {
+  id: string; lugar: LugarConteo; empleado_id: string; valores: Readonly<Record<string, ValorLinea>>; enviado_en: string
+}): { ok: true; envio: EnvioConteo | null } | { ok: false; productos: string[]; texto: string } {
+  const pend = a.lugar.productos.filter(p => pendienteDe(a.valores[p.id] ?? VACIO, p) !== null)
+  if (pend.length > 0) {
+    return { ok: false, productos: pend.map(p => p.id),
+      texto: `${a.lugar.nombre}: ${pend.length === 1 ? 'un número' : `${pend.length} números`} para revisar. Entrá, corregilo o confirmalo, y volvé a terminar.` }
+  }
+  const lineas: LineaEnvio[] = []
+  for (const p of a.lugar.productos) {
+    const v = a.valores[p.id] ?? VACIO
+    if (v.cantidad === null) continue
+    lineas.push({ producto_id: p.id, cantidad: v.cantidad, cerradas: v.fraccion !== null ? v.cerradas : null,
+      fraccion: v.fraccion, gramos_confirmado: v.gramos_confirmado, fuera_confirmado: v.fuera_confirmado })
+  }
+  const enBase = !!a.lugar.envio && !a.lugar.envio.aprobado
+  if (lineas.length === 0 && (!enBase || a.lugar.envio?.tipo === 'completo')) return { ok: true, envio: null }
+  return { ok: true, envio: { id: a.id, lugar_id: a.lugar.id, empleado_id: a.empleado_id, tipo: 'completo', enviado_en: a.enviado_en, lineas } }
 }
 
 /** «Lunes 7 de diciembre» desde AAAA-MM-DD (sin zona: es una fecha de calendario). */

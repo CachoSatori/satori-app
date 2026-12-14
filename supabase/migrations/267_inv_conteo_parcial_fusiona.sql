@@ -14,14 +14,21 @@
 --      ninguno y se pidió «Enviar» o lo de antes ya era completo, queda completo. Devuelve `fusionadas`.
 --      Lo de la 254/256 no cambia: lo aprobado no se pisa sin «Pedir reconteo», y el reconteo de un aprobado entra
 --      solo completo (esos rechazos van ANTES de la fusión, así que nunca se fusiona sobre un aprobado).
+--   3. Un envío VIEJO que llega tarde (cola sin señal, otro aparato) no pisa una línea más nueva: cada línea guarda
+--      `contado_en` (columna nueva, nullable: la hora del envío que la tecleó; las copiadas la conservan) y, por
+--      producto, si la línea vigente es más nueva que el `enviado_en` del que llega, se queda la vigente. Devuelve `viejas`.
+--      (Incidente 14-dic 14:30: una tablet reenvió con id nuevo lo que le quedaba en el borrador desde las 13:42; con
+--      «vale el último» tapó el conteo de 54. El arreglo de la pantalla está en ConteoFlujo; esto es la segunda llave.)
 --   2. `_inv_conteo_catalogo`: el envío vigente sin aprobar de cada lugar trae sus `lineas` (producto, cantidad,
 --      cerradas, fracción, confirmaciones), para que la pantalla muestre lo ya contado al reabrir el lugar en
 --      cualquier aparato o sesión. Solo el conteo de HOY de ese lugar (lo que la persona está contando): nunca stock,
 --      costo, proveedor ni «la vez pasada».
 --
+-- Esquema: SOLO agrega `inv_conteo_lineas.contado_en timestamptz` (nullable, sin default, sin backfill: null = la hora
+-- del envío de la línea). Nadie más inserta sin lista de columnas (244…267 y 249 la nombran), así que nada cambia.
 -- Reemplaza (guarda md5 sobre el cuerpo VIVO, sin espacios; leído en PROD en solo lectura el 14-dic con ledger 266,
 -- igual al de staging): _inv_conteo_guardar (256) y _inv_conteo_catalogo (254). Misma firma: permisos sin cambio.
--- No toca esquema ni datos existentes (el envío del incidente NO se arregla acá: ver PASE-267, P2), ni Caja
+-- No toca datos existentes (el envío del incidente NO se arregla acá: ver PASE-267, P2), ni Caja
 -- (cash_movements, I5), ni sagrados, ni inv_productos / inv_movimientos. anon: nada nuevo. Sin pg_net.
 -- Vuelta atrás: scripts/sql/267_rollback.sql. Pruebas y mutaciones: scripts/sql/267_pruebas.sql.
 
@@ -41,6 +48,11 @@ begin
     raise exception '267: public._inv_conteo_catalogo no es la de la 254 (md5 distinto): se para sin tocar nada';
   end if;
 end $guarda267$;
+
+-- ── 0b. Cada línea con su hora (para que un envío viejo no pise una línea más nueva) ──────────────────────────────
+alter table public.inv_conteo_lineas add column if not exists contado_en timestamptz;
+comment on column public.inv_conteo_lineas.contado_en is
+  '267: hora (enviado_en) del envío que tecleó esta línea; las copiadas por la fusión conservan la suya. Null = la del envío.';
 
 -- ── 1. Guardar: un parcial fusiona con el vigente (cuerpo de la 256 + los bloques «267») ───────────────────────────
 create or replace function public._inv_conteo_guardar(p_local text, p_areas text[], p_dispositivo uuid, p_perfil uuid, p_envio jsonb)
@@ -65,6 +77,8 @@ declare
   v_pedido text;                    -- 267: el tipo que pidió la pantalla
   v_prev_tipo text;                 -- 267
   v_fusion int := 0;                -- 267: líneas que se conservaron del vigente
+  v_prev_env timestamptz;           -- 267: enviado_en del vigente que se reemplaza
+  v_viejas int := 0;                -- 267: líneas que llegaron más viejas que la vigente y no pisaron
 begin
   begin
     v_id := (p_envio->>'id')::uuid;
@@ -179,7 +193,7 @@ begin
   if v_tipo <> 'prueba' then
     update public.inv_conteo_envios set estado = 'reemplazado', reemplazado_por = v_id
      where lugar_id = v_lugar.id and fecha_conteo = v_fecha and estado = 'vigente' and tipo <> 'prueba'
-    returning id, tipo into v_prev, v_prev_tipo;
+    returning id, tipo, enviado_en into v_prev, v_prev_tipo, v_prev_env;
   end if;
 
   -- 267: un parcial NO borra lo ya contado. Si reemplaza a un vigente del mismo lugar y día, lo tecleado ahora pisa solo
@@ -202,20 +216,27 @@ begin
   for v_lin in select * from jsonb_array_elements(p_envio->'lineas') loop
     v_prod := (v_lin->>'producto_id')::uuid;
     v_cant := (v_lin->>'cantidad')::numeric;
+    -- 267: si la línea vigente de este producto es MÁS NUEVA que este envío (llegó tarde), no se pisa: se copia abajo
+    if v_prev is not null and exists (select 1 from public.inv_conteo_lineas l where l.envio_id = v_prev and l.producto_id = v_prod
+                                         and coalesce(l.contado_en, v_prev_env) > v_enviado) then
+      v_viejas := v_viejas + 1;
+      continue;
+    end if;
     select * into b from public._inv_banda(v_lugar.id, v_prod);
     insert into public.inv_conteo_lineas (envio_id, producto_id, cantidad, cerradas, fraccion, gramos_confirmado,
-                                          fuera_banda, fuera_confirmado)
+                                          fuera_banda, fuera_confirmado, contado_en)
     values (v_id, v_prod, v_cant, (v_lin->>'cerradas')::numeric, (v_lin->>'fraccion')::numeric,
             coalesce((v_lin->>'gramos_confirmado')::boolean, false),
             coalesce(b.minimo is not null and (v_cant < b.minimo or v_cant > b.maximo), false),
-            coalesce((v_lin->>'fuera_confirmado')::boolean, false));
+            coalesce((v_lin->>'fuera_confirmado')::boolean, false), v_enviado);
   end loop;
 
   -- 267: lo que el vigente ya tenía y no vino ahora, se conserva tal cual (con su banda y su confirmación)
   if v_prev is not null and v_tipo <> 'prueba' then
     insert into public.inv_conteo_lineas (envio_id, producto_id, cantidad, cerradas, fraccion, gramos_confirmado,
-                                          fuera_banda, fuera_confirmado)
-    select v_id, l.producto_id, l.cantidad, l.cerradas, l.fraccion, l.gramos_confirmado, l.fuera_banda, l.fuera_confirmado
+                                          fuera_banda, fuera_confirmado, contado_en)
+    select v_id, l.producto_id, l.cantidad, l.cerradas, l.fraccion, l.gramos_confirmado, l.fuera_banda, l.fuera_confirmado,
+           coalesce(l.contado_en, v_prev_env)
       from public.inv_conteo_lineas l
       join public.inv_producto_lugar pl on pl.lugar_id = v_lugar.id and pl.producto_id = l.producto_id and pl.activo
       join public.inv_productos p on p.id = l.producto_id and p.activo
@@ -225,7 +246,7 @@ begin
   end if;
 
   return jsonb_build_object('id', v_id, 'repetido', false, 'tipo', v_tipo, 'estado', 'vigente', 'fecha_conteo', v_fecha,
-                            'faltan', v_faltan, 'reemplazo_a', v_prev, 'fusionadas', v_fusion, 'reconteo', coalesce(v_vig.reconteo_en is not null, false), 'a_confirmar', public._inv_conteo_a_confirmar(v_id, v_revela));
+                            'faltan', v_faltan, 'reemplazo_a', v_prev, 'fusionadas', v_fusion, 'viejas', v_viejas, 'reconteo', coalesce(v_vig.reconteo_en is not null, false), 'a_confirmar', public._inv_conteo_a_confirmar(v_id, v_revela));
 end $$;
 
 -- ── 2. Catálogo: el vigente sin aprobar trae sus líneas (cuerpo de la 254 + el bloque «267») ──────────────────────

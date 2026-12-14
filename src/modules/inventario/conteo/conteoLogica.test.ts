@@ -1,7 +1,7 @@
 // Inventario C2 · lógica pura del conteo. Datos e ids ficticios.
 import { describe, expect, it } from 'vitest'
 import { candidatosAgregar, conProductoAgregado,
-  NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, leerTecleado, mover,
+  NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, leerTecleado, mover, textoEstado,
   parsearCatalogo, eranKilos, pendienteDe, pideGramos, subsDeRol, valorDesde, coincide, buscarEnLugar, buscarEnOtros,
   type CatalogoConteo, type LugarConteo, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
@@ -117,15 +117,22 @@ describe('lista vieja, estado, orden, fecha, subpestañas', () => {
     expect(n.lineas.map(l => l.producto_id)).toEqual(['b'])
     expect(ajustarALista(r.envio, undefined)).toBeNull()
   })
-  it('estado del lugar', () => {
-    expect(estadoLugar(LUGAR, { enCola: false, rechazado: false, borrador: false })).toBe('sin_contar')
+  it('estado del lugar (B4: sin contar / guardado N de M / terminado; los avisos ganan)', () => {
+    const o = { rechazado: false, contados: 0 }
+    expect(estadoLugar(LUGAR, o)).toBe('sin_contar')
+    expect(estadoLugar(LUGAR, { ...o, contados: 1, pendiente: true })).toBe('guardado')
+    expect(textoEstado('guardado', 1, 2)).toBe('Guardado (1 de 2)')
     const env = { tipo: 'completo', aprobado: false, reconteo: false, reconteo_motivo: null }
-    expect(estadoLugar({ ...LUGAR, envio: env }, { enCola: false, rechazado: false, borrador: false })).toBe('enviado')
+    expect(estadoLugar({ ...LUGAR, envio: env }, { ...o, contados: 2 })).toBe('terminado')
+    // completo en la base pero con una corrección todavía sin guardar: guardado
+    expect(estadoLugar({ ...LUGAR, envio: env }, { ...o, contados: 2, pendiente: true })).toBe('guardado')
+    expect(estadoLugar({ ...LUGAR, envio: { ...env, tipo: 'parcial' } }, { ...o, contados: 1 })).toBe('guardado')
+    expect(estadoLugar(LUGAR, { ...o, contados: 2, terminadoEnCola: true })).toBe('terminado')
     // 254: aprobado = no se vuelve a contar; con reconteo pedido, «volver a contar» (aunque esté aprobado)
-    expect(estadoLugar({ ...LUGAR, envio: { ...env, aprobado: true } }, { enCola: false, rechazado: false, borrador: false })).toBe('aprobado')
-    expect(estadoLugar({ ...LUGAR, envio: { ...env, aprobado: true, reconteo: true, reconteo_motivo: 'faltó un estante' } },
-      { enCola: false, rechazado: false, borrador: false })).toBe('reconteo')
-    expect(estadoLugar(LUGAR, { enCola: true, rechazado: false, borrador: true })).toBe('en_cola')
+    expect(estadoLugar({ ...LUGAR, envio: { ...env, aprobado: true } }, o)).toBe('aprobado')
+    expect(estadoLugar({ ...LUGAR, envio: { ...env, aprobado: true, reconteo: true, reconteo_motivo: 'faltó un estante' } }, o)).toBe('reconteo')
+    expect(estadoLugar(LUGAR, { ...o, contados: 1, rechazado: true })).toBe('rechazado')
+    expect(estadoLugar(LUGAR, { ...o, contados: 1, aConfirmar: true })).toBe('a_confirmar')
   })
   it('mover', () => {
     expect(mover(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a'])

@@ -34,10 +34,16 @@ describe('267 · guardas y vuelta atrás', () => {
     expect(cuerpo(RB, '_inv_conteo_guardar')).toBe(cuerpo(M256, '_inv_conteo_guardar'))
     expect(cuerpo(RB, '_inv_conteo_catalogo')).toBe(cuerpo(M254, '_inv_conteo_catalogo'))
   })
-  it('la 267 solo reemplaza esas dos funciones y no toca Caja ni datos', () => {
+  it('la 267 solo reemplaza esas dos funciones, agrega UNA columna nullable y no toca Caja ni datos', () => {
     expect(M267.match(/create or replace function/g)).toHaveLength(2)
-    expect(M267.replace(/--.*$/gm, '')).not.toMatch(/cash_movements|pg_net|alter table|drop /i)
+    const sinComent = M267.replace(/--.*$/gm, '')
+    // A3: la única DDL es la columna contado_en (nullable, sin default ni backfill)
+    expect(sinComent.match(/alter table[^;]*;/gi)).toEqual(['alter table public.inv_conteo_lineas add column if not exists contado_en timestamptz;'])
+    expect(sinComent).not.toMatch(/cash_movements|pg_net|drop |update public\.inv_conteo_lineas set contado_en/i)
     expect(M267).toMatch(/^begin;/m)
     expect(M267).toMatch(/^commit;/m)
+  })
+  it('el rollback saca la columna de la 267 después de volver las funciones', () => {
+    expect(RB).toMatch(/alter table public\.inv_conteo_lineas drop column if exists contado_en;\s*commit;/)
   })
 })

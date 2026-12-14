@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // 267 · Incidente del 14-dic: reabrir un lugar con un parcial ya enviado abría la lista VACÍA (solo leía el borrador del
-// aparato) y un «Seguir después» mandaba solo lo nuevo. Ahora la lista muestra lo ya enviado hoy y el envío lo lleva.
+// aparato) y un «Seguir después» mandaba solo lo nuevo (y la base, «vale el último», borraba el resto). Ahora la lista muestra lo ya enviado hoy y el envío lo lleva.
 // Y el «+ Sumar» (pedido del dueño, 14-dic): lo tecleado se suma a lo ya contado. Datos e ids ficticios.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
@@ -62,7 +62,7 @@ describe('267 · reabrir un lugar con un parcial enviado (caso del 14-dic)', () 
     expect(screen.getByTestId('valor-p3').textContent).toContain('—')
   })
 
-  it('corregir UN producto y «Seguir después» manda lo ya contado + la corrección (no solo 1 línea)', async () => {
+  it('corregir UN producto y «Guardar»: viaja SOLO la corrección (A1); la base conserva lo demás (fusiona, 267)', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={fuente(PARCIAL)} />)
     await entrar(u)
@@ -70,16 +70,15 @@ describe('267 · reabrir un lugar con un parcial enviado (caso del 14-dic)', () 
     await u.click(screen.getByRole('button', { name: 'borrar' }))
     await u.click(screen.getByRole('button', { name: '¼' }))   // era 7 ½: queda ¼ (botella abierta sola)
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
-    await u.click(screen.getByRole('button', { name: 'Seguir después' }))
+    await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(enviados).toHaveLength(1))
     const l = lineas()
-    expect(Object.keys(l).sort()).toEqual(['p1', 'p2'])
-    expect(l.p1.cantidad).toBe(12)
+    expect(Object.keys(l)).toEqual(['p2'])
     expect(l.p2.cantidad).toBe(0.25)
   })
 
-  it('el borrador del aparato (más nuevo) gana sobre lo enviado', async () => {
-    localStorage.setItem('inv.conteo.borrador:aparato:local-ficticio:L1:2026-12-14', JSON.stringify({ empleado_id: 'e1',
+  it('el borrador del aparato (formato nuevo: tecleado acá, sin guardar) gana sobre lo enviado', async () => {
+    localStorage.setItem('inv.conteo.borrador:aparato:local-ficticio:L1:2026-12-14', JSON.stringify({ empleado_id: 'e1', v: 2,
       valores: { p1: { cantidad: 20, cerradas: null, fraccion: null, gramos_confirmado: false, fuera: false, fuera_confirmado: false } },
       actualizado: '2026-12-14T19:40:00Z' }))
     const u = userEvent.setup()
@@ -101,10 +100,10 @@ describe('«+ Sumar»: lo tecleado se suma a lo ya contado', () => {
     expect(screen.getByTestId('suma-vista').textContent).toMatch(/12\s*\+\s*3 ½\s*=\s*15 ½/)
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
     expect(screen.getByTestId('valor-p1').textContent).toContain('15 ½')
-    await u.click(screen.getByRole('button', { name: 'Seguir después' }))
+    await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(enviados).toHaveLength(1))
     expect(lineas().p1).toMatchObject({ cantidad: 15.5, cerradas: 15, fraccion: 0.5 })
-    expect(lineas().p2.cantidad).toBe(7.5)
+    expect(lineas().p2).toBeUndefined()        // A1: lo que vino de la base y no se tocó no viaja
   })
 
   it('fracción + fracción: 7 ½ + ¾ = 8 ¼', async () => {

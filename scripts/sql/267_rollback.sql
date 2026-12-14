@@ -1,12 +1,13 @@
 -- 267 · Vuelta atrás: vuelve _inv_conteo_guardar a la 256 y _inv_conteo_catalogo a la 254 (mismo texto: md5
--- 3b059344… / 80c0e4ce…). No toca datos: los envíos que ya se fusionaron quedan como están (sus líneas son reales).
+-- 3b059344… / 80c0e4ce…) y saca la columna inv_conteo_lineas.contado_en (solo la usa la 267). No toca otras filas: los
+-- envíos que ya se fusionaron quedan como están (sus líneas son reales).
 -- Con la 267 en el ledger de prod, la vuelta atrás va como migración nueva (regla 10), no borrando el .sql.
 begin;
 do $guarda267r$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.proname = '_inv_conteo_guardar') is distinct from 'b97ed8401630ee689a5cca36c883a9f1' then
+       where n.nspname = 'public' and p.proname = '_inv_conteo_guardar') is distinct from '95decf0e5808a4d9f99a7c1ac5c42a4b' then
     raise exception '267 rollback: _inv_conteo_guardar no es la de la 267: se para sin tocar nada';
   end if;
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
@@ -202,5 +203,7 @@ begin
         from public.inv_lugares lg
        where lg.location_id = p_local and lg.area = p_area and lg.baja_en is null), '[]'::jsonb));
 end $$;
+
+alter table public.inv_conteo_lineas drop column if exists contado_en;
 
 commit;

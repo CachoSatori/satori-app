@@ -4,7 +4,7 @@
 //   · borradores por lugar y fecha (lo tecleado, hasta que sale el envío completo).
 // Un navegador sin storage (modo privado) cuenta igual, pero sin red no guarda: la pantalla lo avisa.
 
-import { esArea, parsearCatalogo, type Area, type CatalogoConteo, type ValorLinea } from './conteoLogica'
+import { esArea, parsearCatalogo, type Area, type CatalogoConteo, type LugarConteo, type ValorLinea } from './conteoLogica'
 import type { ModoConteo } from './colaConteo'
 
 const ls = (): Storage | null => { try { return globalThis.localStorage ?? null } catch { return null } }
@@ -34,7 +34,11 @@ export function leerCatalogo(modo: ModoConteo, local: string, area: Area): Catal
 }
 
 // ── Borradores ──────────────────────────────────────────────────────────────────────────────────────────────────────
-export interface Borrador { empleado_id: string | null; valores: Record<string, ValorLinea>; actualizado: string }
+// 267 (A1): el borrador guarda SOLO lo tecleado en este aparato que todavía no se guardó («Guardar y seguir» lo vacía:
+// pasa a la cola). Antes guardaba toda la pantalla: lo ya enviado quedaba «tecleado» y, si otro aparato lo corregía, este
+// lo volvía a mandar viejo (A1), o un borrador de las 13:42 salía de nuevo a las 14:30 (A3, prod 14-dic). `v: 2` marca el
+// formato nuevo; uno viejo (sin `v`) solo se usa si la base no tiene nada de ese lugar hoy (no puede tapar nada).
+export interface Borrador { empleado_id: string | null; valores: Record<string, ValorLinea>; actualizado: string; v?: 2 }
 const claveBorrador = (modo: ModoConteo, local: string, lugar: string, fecha: string) => `inv.conteo.borrador:${modo}:${local}:${lugar}:${fecha}`
 export function leerBorrador(modo: ModoConteo, local: string, lugar: string, fecha: string): Borrador | null {
   const b = leerJson<Borrador>(claveBorrador(modo, local, lugar, fecha))
@@ -46,3 +50,20 @@ export function guardarBorrador(modo: ModoConteo, local: string, lugar: string, 
   return escribir(claveBorrador(modo, local, lugar, fecha), b)
 }
 export const borrarBorrador = (modo: ModoConteo, local: string, lugar: string, fecha: string) => borrar(claveBorrador(modo, local, lugar, fecha))
+
+/** El borrador que vale para abrir el lugar: el del formato nuevo, o uno viejo si la base no tiene nada del lugar hoy. */
+export function leerBorradorVigente(modo: ModoConteo, local: string, lugar: LugarConteo, fecha: string): Borrador | null {
+  const b = leerBorrador(modo, local, lugar.id, fecha)
+  if (!b) return null
+  if (b.v === 2) return b
+  const algoEnBase = !!lugar.envio && !lugar.envio.aprobado && (lugar.envio.lineas?.length ?? 0) > 0
+  return algoEnBase ? null : b
+}
+
+// ── Área terminada (B3) ─────────────────────────────────────────────────────────────────────────────────────────────
+// «Terminar conteo de <área>» deja el área terminada ese día EN ESTE APARATO (se ve; corregir va por «Pedir reconteo»).
+const claveTerminada = (modo: ModoConteo, local: string, area: Area, fecha: string) => `inv.conteo.terminada:${modo}:${local}:${area}:${fecha}`
+export const leerTerminada = (modo: ModoConteo, local: string, area: Area, fecha: string): boolean =>
+  !!leerJson<{ en: string }>(claveTerminada(modo, local, area, fecha))?.en
+export const guardarTerminada = (modo: ModoConteo, local: string, area: Area, fecha: string): boolean =>
+  escribir(claveTerminada(modo, local, area, fecha), { en: new Date().toISOString() })

@@ -37,8 +37,8 @@
 .cnt-lugar-detalle { font-size: 0.75rem; color: var(--c-gris); grid-column: 1; }
 .cnt-estado { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: 0.72rem; padding: 0.2rem 0.5rem; border-radius: 99px;
   border: 1px solid var(--c-linea); color: var(--c-gris); }
-.cnt-estado.enviado, .cnt-estado.aprobado { color: var(--c-musgo); border-color: var(--c-musgo); }
-.cnt-estado.a_medias, .cnt-estado.parcial, .cnt-estado.en_cola { color: var(--c-oro-texto); border-color: var(--c-oro); }
+.cnt-estado.enviado, .cnt-estado.aprobado, .cnt-estado.terminado { color: var(--c-musgo); border-color: var(--c-musgo); }
+.cnt-estado.a_medias, .cnt-estado.parcial, .cnt-estado.en_cola, .cnt-estado.guardado, .cnt-estado.a_confirmar { color: var(--c-oro-texto); border-color: var(--c-oro); }
 .cnt-estado.rechazado { color: var(--c-laca); border-color: var(--c-laca); }
 /* 254: reconteo pedido (se puede volver a contar) y su motivo a todo el ancho, debajo del nombre (390 px). */
 .cnt-estado.reconteo { color: var(--c-oro-texto); border-color: var(--c-oro); font-weight: 600; }
@@ -218,3 +218,10 @@
   color: inherit; font-size: 1.4rem; font-weight: 700; cursor: pointer; }
 .cnt-suma { margin: 0.2rem 0 0.4rem; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .cnt-suma small { font-weight: 400; color: var(--c-gris); font-size: 0.75rem; }
+
+/* 267 · B2/B3 (dueño, 14-dic): un solo botón en el lugar y «Terminar conteo» afuera, en Lugares */
+.cnt-guardar-seguir { flex: 1; min-height: 48px; font-size: 1rem; }
+.cnt-terminar { margin-top: 1rem; }
+.cnt-terminar .cnt-accion { flex: 1; min-height: 48px; font-size: 1rem; }
+.cnt-terminar-confirmar { display: flex; flex-direction: column; gap: 0.6rem; }
+.cnt-terminar-confirmar .cnt-pie .cnt-accion { min-height: 48px; flex: 1; }

@@ -2,7 +2,7 @@
 //
 // La base valida aparato, área, empleado, lugares y producto en cada función (42501 / 22023); acá no se decide nada.
 // Las respuestas NO aplican nada: quedan como propuestas (borrador → pendiente) para que el coordinador las aplique con
-// firma. Contrato de nombres y argumentos: encuestaLogica.contrato269.test.ts (lee la migración).
+// firma. Contrato de nombres y argumentos: invEncuesta.contrato269.test.ts (lee la migración).
 // Lista blanca: del producto solo id, nombre, unidad y contenido (nunca stock, costo ni proveedor).
 
 import type { SupabaseClient } from '@supabase/supabase-js'

@@ -61,6 +61,17 @@ describe('contrato 269 — encuesta de ubicación', () => {
     expect(sinComentarios).toMatch(/elsif not \(v_pres = any \(v_opciones\)\) then/)
   })
 
+  it('ventana de compras: viene de inv_encuesta_config (por local), no de un número fijo en la función', () => {
+    expect(sinComentarios).toMatch(/create table public\.inv_encuesta_config/)
+    expect(sinComentarios).toMatch(/revoke all on table public\.inv_encuesta_config from public, anon, authenticated/)
+    const i = sql.indexOf('create function public._inv_encuesta_productos')
+    const cuerpo = sql.slice(i, sql.indexOf('$$;', i))
+    expect(cuerpo).toMatch(/k\.dias_compra/)
+    expect(cuerpo).toMatch(/m\.tipo = 'compra'/)
+    expect(cuerpo).toMatch(/m\.estado = 'vigente'/)
+    expect(cuerpo).not.toMatch(/\b90\b|interval/)
+  })
+
   it('la lista de productos solo manda id, nombre, unidad y contenido', () => {
     const i = sql.indexOf('create function public.inv_encuesta_ubicacion')
     const cuerpo = sql.slice(i, sql.indexOf('end $$;', i))

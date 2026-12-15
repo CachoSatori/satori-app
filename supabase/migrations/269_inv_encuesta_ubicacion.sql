@@ -13,6 +13,11 @@
 --     «no sé», quién (empleado elegido como en el conteo), aparato, horas del servidor, estado
 --     (borrador → pendiente → aplicada | descartada). «borrador» = respondida en el aparato, sin «Enviar»: así la
 --     encuesta se retoma donde quedó aunque se borre el navegador. RLS sin políticas y sin grants: solo por funciones.
+--   · inv_encuesta_config (nueva, configuración por local; decisión del dueño 15-dic): la encuesta muestra solo los
+--     productos sin lugar con una COMPRA VIGENTE en los últimos dias_compra días (inv_movimientos tipo compra, estado
+--     vigente, fecha >= hoy CR − dias_compra). Se carga 90 para cada local existente. dias_compra null = sin ese filtro
+--     (segunda vuelta: todos los sin lugar). Local sin fila = la encuesta no muestra nada (cerrado por defecto). Se cambia
+--     con una fila, sin PR (scripts/sql/269_presentacion_marcar.sql, paso 5). Misma RLS: sin políticas ni grants.
 --   · inv_encuesta_presentacion (nueva, configuración): productos que, después de los lugares, preguntan «¿En qué
 --     presentación lo guardan?» con opciones fijas + «Otra: ___» (pedido del dueño 15-dic). El coordinador marca un
 --     producto con UNA FILA (sin PR): ver scripts/sql/269_presentacion_marcar.sql. La respuesta queda en la propuesta
@@ -47,7 +52,8 @@ begin
   if to_regclass('public.inv_ubicacion_propuestas') is not null
      or to_regprocedure('public.inv_encuesta_ubicacion(text,text)') is not null
      or to_regprocedure('public.inv_encuesta_propuestas(text,text)') is not null
-     or to_regclass('public.inv_encuesta_presentacion') is not null then
+     or to_regclass('public.inv_encuesta_presentacion') is not null
+     or to_regclass('public.inv_encuesta_config') is not null then
     raise exception '269: lo de la 269 ya existe: se para sin tocar nada';
   end if;
   if exists (select 1 from supabase_migrations.schema_migrations where version = '269') then
@@ -115,9 +121,25 @@ revoke all on table public.inv_encuesta_presentacion from public, anon, authenti
 comment on table public.inv_encuesta_presentacion is
   'Mig 269. Productos que en la encuesta de ubicación preguntan «¿En qué presentación lo guardan?» (opciones fijas + «Otra»). Configuración: el coordinador agrega o apaga filas (activo) sin PR. No toca el catálogo.';
 
+-- Configuración por local: ventana de compras de la encuesta (días). null = sin filtro; sin fila = nada.
+create table public.inv_encuesta_config (
+  location_id    text        primary key references public.locations (id),
+  dias_compra    integer     check (dias_compra is null or dias_compra between 1 and 3650),
+  actualizado_en timestamptz not null default now(),
+  nota           text        check (nota is null or length(nota) <= 300)
+);
+alter table public.inv_encuesta_config enable row level security;
+revoke all on table public.inv_encuesta_config from public, anon, authenticated;
+comment on table public.inv_encuesta_config is
+  'Mig 269. Encuesta de ubicación: dias_compra = solo productos con una compra vigente en esos días (inv_movimientos). null = todos los sin lugar; sin fila = la encuesta no muestra nada. Se cambia con una fila, sin PR.';
+-- decisión del dueño (15-dic): 90 días para cada local que existe hoy
+insert into public.inv_encuesta_config (location_id, dias_compra, nota)
+select l.id, 90, 'mig 269: decisión del dueño 15-dic (compra vigente en los últimos 90 días)' from public.locations l;
+
 -- ── 2. Lista de la encuesta (interna) ──────────────────────────────────────────────────────────────────────────────
 -- Productos activos del local, que admite el área, sin ningún lugar activo en el local, sin la marca «no se guarda en
--- esta área» (251) y sin una respuesta ya enviada de la encuesta de esa área.
+-- esta área» (251), sin una respuesta ya enviada de la encuesta de esa área y con una compra vigente dentro de la
+-- ventana de inv_encuesta_config (hoy CR − dias_compra; null = sin ventana; sin fila = nada).
 create function public._inv_encuesta_productos(p_local text, p_area text)
 returns setof public.inv_productos language sql stable security definer set search_path = public, pg_temp as $$
   select p.* from public.inv_productos p
@@ -130,6 +152,13 @@ returns setof public.inv_productos language sql stable security definer set sear
      and not exists (select 1 from public.inv_ubicacion_propuestas e
                       where e.location_id = p_local and e.encuesta_area = p_area and e.producto_id = p.id
                         and e.estado = 'pendiente')
+     and exists (select 1 from public.inv_encuesta_config k
+                  where k.location_id = p_local
+                    and (k.dias_compra is null
+                         or exists (select 1 from public.inv_movimientos m
+                                     where m.producto_id = p.id and m.location_id = p_local and m.tipo = 'compra'
+                                       and m.estado = 'vigente'
+                                       and m.fecha >= (now() at time zone 'America/Costa_Rica')::date - k.dias_compra)))
 $$;
 
 create function public._inv_encuesta_area(d public.inv_dispositivos, p_area text)

@@ -1,4 +1,5 @@
--- 269 · Marcar un producto como «preguntar presentación» en la encuesta de ubicación (SIN PR: es una fila de configuración).
+-- 269 · Configuración de la encuesta de ubicación SIN PR (filas): «preguntar presentación» por producto (pasos 1–4) y
+-- ventana de días de compra por local (paso 5).
 -- En PROD es una escritura de datos: va con la firma del dueño (como las cargas), en una transacción, desde el SQL editor
 -- o el conector con el ref leído (regla 7). En staging, libre. Todos los valores de abajo son de EJEMPLO (repo público):
 -- el nombre real del producto se pone al correrlo, nunca acá.
@@ -26,5 +27,12 @@ values ('local-ejemplo', '00000000-0000-4000-8000-000000000000',
 select c.location_id, p.nombre, c.opciones, c.activo, c.creado_en
   from public.inv_encuesta_presentacion c join public.inv_productos p on p.id = c.producto_id
  order by c.activo desc, p.nombre;
+
+-- 5) Ventana de compras de la encuesta (por local): solo los sin lugar con una compra vigente en los últimos N días.
+--    La 269 carga 90 (decisión del dueño 15-dic). null = todos los sin lugar (segunda vuelta). Sin fila = nada.
+-- update public.inv_encuesta_config set dias_compra = 180, actualizado_en = now(), nota = 'segunda vuelta <fecha>'
+--  where location_id = 'local-ejemplo';
+-- insert into public.inv_encuesta_config (location_id, dias_compra) values ('local-ejemplo-nuevo', 90);   -- local nuevo
+select location_id, dias_compra, actualizado_en from public.inv_encuesta_config order by location_id;
 
 commit;   -- en una prueba, rollback

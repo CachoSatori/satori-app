@@ -11,6 +11,8 @@
 -- Empleados: E1 y E2 de A, EZ de B. Productos de A: B1, B2 (barra), C1, C2 (cocina), S1 (sushi), G1 (general),
 -- U1 (barra, se ubica a mitad), BF (barra, marcado «no va en barra» en la 251), BX (barra, inactivo); BB y BP de B.
 -- Preguntan presentación (inv_encuesta_presentacion): G1 de A y BP de B, con tres opciones ficticias.
+-- Compras (inv_movimientos): todos los de A con una compra vigente hace 10 días, salvo BV (hace 120), BR (reciente pero
+-- «reemplazado») y BN (solo una NC reciente). Ventana (inv_encuesta_config): A 90 días; B sin ventana (null).
 -- Lugares de A: L1, L2 (barra), LC (cocina). B2 ya está en L1. LB en B.
 begin;
 -- @@269@@   (aquí va el cuerpo de la 269 sin begin/commit)
@@ -47,7 +49,9 @@ select l, n, u, a, 'alimentos', (select x.id from public.pl_cuentas x where x.ti
                ('p269a', 'Ficticio 269 S1', 'ud', 'sushi', true), ('p269a', 'Ficticio 269 G1', 'ud', 'general', true),
                ('p269a', 'Ficticio 269 U1', 'ud', 'barra', true), ('p269a', 'Ficticio 269 BF', 'ud', 'barra', true),
                ('p269a', 'Ficticio 269 BX', 'ud', 'barra', false), ('p269b', 'Ficticio 269 BB', 'ud', 'barra', true),
-               ('p269b', 'Ficticio 269 BP', 'ud', 'barra', true)) v(l, n, u, a, act);
+               ('p269b', 'Ficticio 269 BP', 'ud', 'barra', true),
+               ('p269a', 'Ficticio 269 BV', 'ud', 'barra', true), ('p269a', 'Ficticio 269 BR', 'ud', 'barra', true),
+               ('p269a', 'Ficticio 269 BN', 'ud', 'barra', true)) v(l, n, u, a, act);
 insert into _k269 (k, id) select right(nombre, 2), id from public.inv_productos where nombre like 'Ficticio 269 __';
 insert into public.inv_lugares (location_id, area, nombre, orden, creado_por) values
   ('p269a', 'barra', 'Estante 269', 1, pg_temp.k('OW')), ('p269a', 'barra', 'Heladera 269', 2, pg_temp.k('OW')),
@@ -58,6 +62,16 @@ insert into public.inv_producto_lugar (location_id, lugar_id, producto_id, orden
   ('p269a', pg_temp.k('L1'), pg_temp.k('B2'), 1, pg_temp.k('OW'));
 insert into public.inv_ubicar_propuestas (location_id, area, producto_id, fuente, estado, creado_por, resuelto_por, resuelto_en)
 values ('p269a', 'barra', pg_temp.k('BF'), 'fuera_area', 'descartada', pg_temp.k('OW'), pg_temp.k('OW'), now());
+create function pg_temp.mov(prod text, dias integer, est text default 'vigente', tipo text default 'compra') returns void language sql as $f$
+  insert into public.inv_movimientos (location_id, tipo, producto_id, cantidad, costo_unitario, moneda, tipo_cambio, fecha, proveedor,
+                                      origen, origen_linea, idem_key, factor_usado, cantidad_original, estado)
+  select p.location_id, tipo, p.id, case when tipo = 'compra' then 1 else -1 end, 1000, 'CRC', 1,
+         (now() at time zone 'America/Costa_Rica')::date - dias, 'ficticio-269', 'foto', 'p269-' || gen_random_uuid(),
+         'p269-' || gen_random_uuid(), 1, 1, est
+    from public.inv_productos p where p.id = pg_temp.k(prod) $f$;
+select pg_temp.mov(x, 10) from unnest(array['B1', 'B2', 'C1', 'C2', 'S1', 'G1', 'U1', 'BF', 'BX', 'BB', 'BP']) x;
+select pg_temp.mov('BV', 120), pg_temp.mov('BR', 5, 'reemplazado'), pg_temp.mov('BN', 5, 'vigente', 'nc');
+insert into public.inv_encuesta_config (location_id, dias_compra) values ('p269a', 90), ('p269b', null);
 insert into public.inv_encuesta_presentacion (location_id, producto_id, opciones, creado_por)
 values ('p269a', pg_temp.k('G1'), array['Paquete 5 kg', 'Pieza 10 kg', 'Suelto, por kg'], pg_temp.k('OW')),
        ('p269b', pg_temp.k('BP'), array['Paquete 5 kg', 'Pieza 10 kg', 'Suelto, por kg'], pg_temp.k('OW'));
@@ -168,6 +182,19 @@ select pg_temp.r('C22 empleado de otro local: 22023', pg_temp.err(pg_temp.resp('
 select pg_temp.r('C23 «No sé» con lugares: 22023', pg_temp.err(pg_temp.resp('DB', 'barra', 'G1', 'E1', null, array['L1'], false, true)) = '22023');
 select pg_temp.r('C24 producto de otro local: ya_no_esta, sin guardar', (pg_temp.resp('DB', 'barra', 'BB', 'E1', null, array[]::text[], true)->>'ya_no_esta')::boolean
   and not exists (select 1 from public.inv_ubicacion_propuestas where producto_id = pg_temp.k('BB')));
+
+-- ── ventana de compras (decisión del dueño: compra vigente en los últimos N días, configurable) ──────────────────────
+select pg_temp.r('C51 sin compra vigente en 90 días no aparece (vieja, reemplazada, solo NC)',
+  pg_temp.ids(pg_temp.enc('DB', 'barra')) not similar to '%(BV|BR|BN)%' and pg_temp.ids(pg_temp.enc('DB', 'barra')) = 'B1,G1,U1');
+update public.inv_encuesta_config set dias_compra = 150 where location_id = 'p269a';
+select pg_temp.r('C52 la ventana se cambia con la fila (150 días: aparece la de hace 120)', pg_temp.ids(pg_temp.enc('DB', 'barra')) = 'B1,BV,G1,U1',
+  pg_temp.ids(pg_temp.enc('DB', 'barra')));
+update public.inv_encuesta_config set dias_compra = null where location_id = 'p269a';
+select pg_temp.r('C53 sin ventana (null): todos los sin lugar', pg_temp.ids(pg_temp.enc('DB', 'barra')) = 'B1,BN,BR,BV,G1,U1', pg_temp.ids(pg_temp.enc('DB', 'barra')));
+update public.inv_encuesta_config set dias_compra = 90 where location_id = 'p269a';
+delete from public.inv_encuesta_config where location_id = 'p269b';
+select pg_temp.r('C54 local sin fila de configuración: la encuesta no muestra nada', pg_temp.ids(pg_temp.enc('DX', 'barra')) = '');
+insert into public.inv_encuesta_config (location_id, dias_compra) values ('p269b', null);
 
 -- ── «¿En qué presentación lo guardan?» (configurable por fila) ────────────────────────────────────────────────────
 select pg_temp.r('C43 la lista trae las opciones solo del configurado (G1), no de B1',
@@ -283,6 +310,17 @@ select pg_temp.mutar('m14 la lista no manda las opciones', 'public.inv_encuesta_
   'where c.producto_id = p.id and c.activo', 'where false and c.producto_id = p.id and c.activo',
   $$(select jsonb_typeof(e->'presentaciones') = 'array' from jsonb_array_elements(pg_temp.enc('DX', 'barra')->'productos') e where (e->>'id')::uuid = pg_temp.k('BP'))$$);
 
+select pg_temp.mutar('m15 sin ventana de días', 'public._inv_encuesta_productos(text,text)',
+  'and m.fecha >= (now() at time zone ''America/Costa_Rica'')::date - k.dias_compra', '',
+  $$pg_temp.ids(pg_temp.enc('DB', 'barra')) = ''$$);
+select pg_temp.mutar('m16 cuenta compras reemplazadas', 'public._inv_encuesta_productos(text,text)',
+  'and m.estado = ''vigente''', '', $$pg_temp.ids(pg_temp.enc('DB', 'barra')) = ''$$);
+select pg_temp.mutar('m17 cuenta notas de crédito', 'public._inv_encuesta_productos(text,text)',
+  'and m.tipo = ''compra''', '', $$pg_temp.ids(pg_temp.enc('DB', 'barra')) = ''$$);
+select pg_temp.mutar('m18 sin fila de configuración = sin filtro', 'public._inv_encuesta_productos(text,text)',
+  'and exists (select 1 from public.inv_encuesta_config k', 'and (select true) or exists (select 1 from public.inv_encuesta_config k',
+  $$pg_temp.ids(pg_temp.enc('DB', 'barra')) = ''$$);
+
 -- ── P2: dato de staging (cada local real con un aparato de prueba) y volumen sintético ─────────────────────────────
 do $$
 declare t0 timestamptz; v jsonb; x record; v_res text := ''; v_max numeric := 0; v_ms numeric; c text;
@@ -313,6 +351,12 @@ select 'p269b', (select lg.id from public.inv_lugares lg where lg.location_id = 
 insert into public.inv_ubicacion_propuestas (location_id, encuesta_area, producto_id, no_se, empleado_id, aparato_id, estado, enviado_en)
 select 'p269b', case when n % 2 = 0 then 'barra' else 'cocina' end, p.id, true, pg_temp.k('EZ'), pg_temp.k('DX'), 'pendiente', now()
   from (select p.id, row_number() over (order by p.id) n from public.inv_productos p where p.nombre like 'P2 producto %') p where n <= 600;
+insert into public.inv_movimientos (location_id, tipo, producto_id, cantidad, costo_unitario, moneda, tipo_cambio, fecha, proveedor,
+                                    origen, origen_linea, idem_key, factor_usado, cantidad_original)
+select 'p269b', 'compra', p.id, 1, 1000, 'CRC', 1, (now() at time zone 'America/Costa_Rica')::date - ((n * 7 + g) % 200)::int, 'ficticio-269',
+       'foto', 'p269-' || gen_random_uuid(), 'p269-' || gen_random_uuid(), 1, 1
+  from (select p.id, row_number() over (order by p.id) n from public.inv_productos p where p.nombre like 'P2 producto %') p, generate_series(1, 4) g;
+update public.inv_encuesta_config set dias_compra = 90 where location_id = 'p269b';
 do $$
 declare t0 timestamptz; v jsonb; t1 numeric; t2 numeric;
 begin
@@ -322,7 +366,7 @@ begin
   t0 := clock_timestamp();
   v := pg_temp.prop('MB', 'p269b');
   t2 := round(extract(epoch from clock_timestamp() - t0) * 1000);
-  perform set_config('t269.p2', current_setting('t269.p2', true) || format('sintético (1500 productos, 600 propuestas): lista %s ms, gerencia %s ms (%s filas)', t1, t2, jsonb_array_length(v)), true);
+  perform set_config('t269.p2', current_setting('t269.p2', true) || format('sintético (1500 productos, 6000 compras, ventana 90, 600 propuestas): lista %s ms, gerencia %s ms (%s filas)', t1, t2, jsonb_array_length(v)), true);
   perform set_config('t269.p2max', greatest(current_setting('t269.p2max', true)::numeric, t1, t2)::text, true);
 end $$;
 select pg_temp.r('P2 cada llamada < 1500 ms', current_setting('t269.p2max', true)::numeric < 1500, current_setting('t269.p2max', true) || ' ms');
@@ -330,7 +374,7 @@ select pg_temp.r('P2 cada llamada < 1500 ms', current_setting('t269.p2max', true
 -- ── vuelta atrás ───────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@269R@@   (aquí va el cuerpo del rollback sin begin/commit)
 select pg_temp.r('R1 rollback: nada de la 269 queda', to_regclass('public.inv_ubicacion_propuestas') is null
-  and to_regclass('public.inv_encuesta_presentacion') is null
+  and to_regclass('public.inv_encuesta_presentacion') is null and to_regclass('public.inv_encuesta_config') is null
   and not exists (select 1 from pg_proc where proname like any (array['inv_encuesta_%', '_inv_encuesta_%'])));
 
 do $fin$
@@ -340,8 +384,8 @@ begin
     into v_ok, v_esp, v_mal from _r269;
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m269;
-  if v_ok < v_esp or v_esp <> 53 or v_mut_mal > 0 then
-    raise exception '269-FALLAN: pasaron % de % (esperados 53) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t269.p2', true);
+  if v_ok < v_esp or v_esp <> 57 or v_mut_mal > 0 then
+    raise exception '269-FALLAN: pasaron % de % (esperados 57) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t269.p2', true);
   end if;
   raise exception '269-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, current_setting('t269.p2', true);
 end

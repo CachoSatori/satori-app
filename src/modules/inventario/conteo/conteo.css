@@ -225,3 +225,31 @@
 .cnt-terminar .cnt-accion { flex: 1; min-height: 48px; font-size: 1rem; }
 .cnt-terminar-confirmar { display: flex; flex-direction: column; gap: 0.6rem; }
 .cnt-terminar-confirmar .cnt-pie .cnt-accion { min-height: 48px; flex: 1; }
+/* 269 · Encuesta de ubicación: un producto por pantalla, área grande y lugares como casillas (tablet y celular). */
+.enc-inicio { margin-top: 0.75rem; }
+.enc-boton { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
+.enc-avance { display: flex; flex-direction: column; gap: 0.3rem; }
+.enc-avance-texto { font-size: 0.85rem; color: var(--c-gris); font-variant-numeric: tabular-nums; }
+.enc-barra { height: 8px; border-radius: 99px; background: var(--c-linea); overflow: hidden; }
+.enc-barra-llena { height: 100%; background: var(--c-oro); transition: width 0.2s ease; }
+.enc-producto { padding: 1rem; border: 1px solid var(--c-oro); border-radius: 8px; display: flex; flex-direction: column; gap: 0.25rem; }
+.enc-producto-nombre { font-family: var(--font-serif); font-size: 1.5rem; line-height: 1.2; overflow-wrap: anywhere; }
+.enc-producto-presentacion { font-size: 0.95rem; color: var(--c-gris); }
+.enc-lugares { border: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0.5rem; }
+.enc-lugares legend { margin-bottom: 0.4rem; }
+.enc-lugar { display: flex; align-items: center; gap: 0.6rem; min-height: 52px; padding: 0.5rem 0.75rem; border: 1px solid var(--c-linea);
+  border-radius: 6px; cursor: pointer; font-size: 1rem; }
+.enc-lugar input { width: 22px; height: 22px; accent-color: var(--c-oro); }
+.enc-lugar.marcado { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 600; }
+.enc-extras .cnt-accion.activa { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
+.enc-cuentas { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.95rem; }
+.enc-faltan { color: var(--c-laca); }
+.enc-fila { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--c-linea); }
+.enc-fila-nombre { font-size: 0.95rem; overflow-wrap: anywhere; }
+.enc-fila-resp { grid-column: 1; font-size: 0.8rem; color: var(--c-gris); }
+.enc-fila-resp.falta { color: var(--c-laca); }
+.enc-fila .cnt-link { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.enc-presentaciones legend { margin-bottom: 0.4rem; }
+.enc-otra { flex-wrap: wrap; }
+.enc-otra-texto { flex: 1 1 140px; min-height: 40px; padding: 0.35rem 0.5rem; border: 1px solid var(--c-linea); border-radius: 6px;
+  background: var(--c-fondo); color: var(--c-tinta); font-size: 1rem; }

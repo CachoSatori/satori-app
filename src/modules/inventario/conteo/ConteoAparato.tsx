@@ -7,7 +7,10 @@ import { aparatoActivar, aparatoAgregar, aparatoCatalogo, aparatoEnviar, aparato
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal, CLAVE_COLA, reactivarPorCredencial } from './colaConteo'
 import { guardarCredencial, hayStorage, leerCredencial, type CredencialAparato } from './almacenAparato'
-import { NOMBRE_AREA } from './conteoLogica'
+import { NOMBRE_AREA, type Area } from './conteoLogica'
+import { encuestaAbrir, encuestaEnviar, encuestaResponder } from '../../../shared/api/invEncuesta'
+import EncuestaUbicacion, { type FuenteEncuesta } from './EncuestaUbicacion'
+import { areaDelLink, pideEncuesta } from './encuestaLogica'
 import './conteo.css'
 
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
@@ -63,8 +66,27 @@ function ConAparato({ cred, onRehabilitar }: { cred: CredencialAparato; onRehabi
     productosArea: area => aparatoProductos(cred.credencial, area),
     agregar: (lugar, producto, empleado) => aparatoAgregar(cred.credencial, lugar, producto, empleado),
   }), [cred])
+  // 269: encuesta de ubicación (botón en el inicio y link directo #encuesta)
+  const fuenteEncuesta = useMemo<FuenteEncuesta>(() => ({
+    abrir: area => encuestaAbrir(cred.credencial, area),
+    responder: (area, producto, empleado, r) => encuestaResponder(cred.credencial, area, producto, empleado, r),
+    enviar: (area, empleado) => encuestaEnviar(cred.credencial, area, empleado),
+  }), [cred])
+  const [encuesta, setEncuesta] = useState<Area | null>(() => {
+    const h = typeof window === 'undefined' ? '' : window.location.hash
+    if (!pideEncuesta(h)) return null
+    const a = areaDelLink(h)
+    return a && cred.areas.includes(a) ? a : cred.areas.length === 1 ? cred.areas[0] : null
+  })
+  const [vuelta, setVuelta] = useState(0)
+  const salirEncuesta = () => {
+    if (pideEncuesta(window.location.hash)) window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    setEncuesta(null); setVuelta(v => v + 1)
+  }
+  if (encuesta) return <EncuestaUbicacion fuente={fuenteEncuesta} area={encuesta} onSalir={salirEncuesta} />
   return (
     <>
+      <BotonesEncuesta key={vuelta} fuente={fuenteEncuesta} areas={cred.areas} onAbrir={setEncuesta} />
       {noHabilitado && (
         <div className="cnt-mensaje">
           <Aviso tipo="error" titulo="Este aparato ya no está habilitado.">
@@ -75,6 +97,29 @@ function ConAparato({ cred, onRehabilitar }: { cred: CredencialAparato; onRehabi
       )}
       <ConteoFlujo fuente={fuente} />
     </>
+  )
+}
+
+/** «Ubicar productos nuevos (N)»: uno por área del aparato, solo si hay productos sin lugar en esa área. */
+function BotonesEncuesta({ fuente, areas, onAbrir }: { fuente: FuenteEncuesta; areas: Area[]; onAbrir: (a: Area) => void }) {
+  const [cuantos, setCuantos] = useState<Partial<Record<Area, number>>>({})
+  useEffect(() => {
+    let vivo = true
+    for (const a of areas) {
+      void fuente.abrir(a).then(r => { if (vivo && r.ok) setCuantos(c => ({ ...c, [a]: r.data.productos.length })) })
+    }
+    return () => { vivo = false }
+  }, [fuente, areas])
+  const conAlgo = areas.filter(a => (cuantos[a] ?? 0) > 0)
+  if (conAlgo.length === 0) return null
+  return (
+    <div className="cnt-mensaje enc-inicio" data-testid="botones-encuesta">
+      {conAlgo.map(a => (
+        <button key={a} type="button" className="cnt-accion enc-boton" onClick={() => onAbrir(a)}>
+          Ubicar productos nuevos{areas.length > 1 ? ` de ${NOMBRE_AREA[a]}` : ''} ({cuantos[a]})
+        </button>
+      ))}
+    </div>
   )
 }
 

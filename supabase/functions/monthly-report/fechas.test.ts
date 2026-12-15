@@ -1,7 +1,7 @@
 // Fechas del reporte mensual (fechas.ts) + guarda estática sobre index.ts.
 // Bug de prod (logs del 01/10, 15/10, 01/11 y 15/11/2026): rango `${ym}-01`…`${ym}-31` para todo mes →
 // Postgres «date/time field value out of range: "2026-09-31"» → 400 → el reporte leía «sin datos».
-// Los crons corren a las 08:00 UTC = 02:00 CR (jobs 3 y 4: `0 8 1 * *` y `0 8 15 * *`).
+// Los crons corren a las 08:00 UTC = 02:00 CR (jobs 3 y 4: `0 8 1 * *` y, desde la mig 268, `0 8 1,16 * *`).
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -124,7 +124,7 @@ describe('guarda estática: index.ts usa fechas.ts y no ignora errores de lectur
   })
   it('los rangos y el mes por defecto salen de periodo.ts (que usa rangoMes / mesPorDefectoCR de fechas.ts)', () => {
     expect(codigo).toMatch(/from '\.\/periodo\.ts'/)
-    expect(codigo).toMatch(/elegirPeriodo\(body\.periodo, ym, new Date\(\)\)/)
+    expect(codigo).toMatch(/elegirPeriodo\(body\.periodo, ym, new Date\(\), body\.quincena\)/)
     // ninguna fecha armada a mano en index.ts: todo rango viene del plan
     expect(codigo).not.toMatch(/`\$\{ym\}-\d\d`/)
   })

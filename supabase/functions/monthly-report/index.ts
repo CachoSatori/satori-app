@@ -10,11 +10,13 @@
  *   2. 💰 Reporte de Propinas — distribución sector, AM/PM split, top take-home
  *
  * Triggers:
- *   - pg_cron (día 1 y día 15) con Authorization: Bearer <service_role, desde Vault>
+ *   - pg_cron con Authorization: Bearer <service_role, desde Vault>: jobid 3 (día 1, mensual) y jobid 4 (días 1 y 16,
+ *     quincena recién cerrada; mig 268)
  *   - Botón de Admin (owner activo) con su JWT
- *   - body { "month"?: "YYYY-MM", "periodo"?: "mes"|"quincena", "tipo"?: "ventas"|"propinas"|"ambos", "dry_run"?: boolean }
+ *   - body { "month"?: "YYYY-MM", "periodo"?: "mes"|"quincena", "quincena"?: "q1"|"q2", "tipo"?: "ventas"|"propinas"|"ambos", "dry_run"?: boolean }
  *     · periodo "mes" (o sin periodo): mes completo vs mes anterior (cron del día 1, botón de Admin).
- *     · periodo "quincena": días 1–14 del mes vs 1–14 del mes anterior (cron del día 15). Ver periodo.ts.
+ *     · periodo "quincena": Q1 (1–15) o Q2 (16–fin) vs la misma quincena del mes anterior; sin quincena ni month,
+ *       la última completa en CR (cron de los días 1 y 16). Ver periodo.ts (decisión del dueño, 15-dic).
  *
  * SEC-02 (06/11): exige service_role u owner activo; CORS con allowlist; parámetros validados;
  * la respuesta NO trae montos ni nombres; errores fijos. Deploy A MANO con verify_jwt = true
@@ -66,6 +68,10 @@ interface ProdData { nombre: string; qty: number; monto: number; tipo: string }
 interface VentasCalc {
   total: number; salon: number; caj: number; delivery: number; iva: number; serv: number
   pax: number; iCom: number; iBeb: number; diasVentas: number; prevNeta: number
+  /** Días con venta del período comparado (para el promedio por día de la quincena; plantilla.ts). */
+  prevDias: number
+  /** Fechas del período con venta neta > 0 («N días sin registro» de la quincena; plantilla.ts). */
+  fechasConVenta: string[]
   topSal: SaloneroData[]; topComida: ProdData[]; topBebidas: ProdData[]
   semanas: Array<{ sem: string; total: number; dias: number; avg: number }>
   diasSem: Array<{ dia: string; avg: number; count: number }>
@@ -82,7 +88,7 @@ interface PropinasCalc {
   diasSem: Array<{ dia: string; avg: number; count: number }>
 }
 
-// `r` = período reportado; `rPrev` = mismo período del mes anterior (mes completo o días 1–14): ver periodo.ts.
+// `r` = período reportado; `rPrev` = mismo período del mes anterior (mes completo o la misma quincena): ver periodo.ts.
 // 16-nov (decisión firmada del dueño): las ventas salen del PoS (`ventasPos.ts`), nunca de `ventas_dias`.
 async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes, rPrev: RangoMes): Promise<VentasCalc & { dias: Record<string, DiaData> }> {
 
@@ -107,10 +113,12 @@ async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes
   const dowTotals: Record<string, number[]> = {}
 
   const DAYS_ES: Record<number, string> = {0:'Domingo',1:'Lunes',2:'Martes',3:'Miércoles',4:'Jueves',5:'Viernes',6:'Sábado'}
+  const fechasConVenta: string[] = []
 
   for (const [fecha, dia] of Object.entries(dias).sort(([a], [b]) => a.localeCompare(b))) {
     const dayTotal = netaDelPeriodo({ [fecha]: dia })   // venta neta del día (restaurante entero)
     if (dayTotal <= 0) continue
+    fechasConVenta.push(fecha)
     const dNum = Number(fecha.slice(8,10))
     const sem = dNum<=7?'1':dNum<=14?'2':dNum<=21?'3':dNum<=28?'4':'5'
     if (!semMap[sem]) semMap[sem] = {total:0,dias:0}
@@ -139,6 +147,7 @@ async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes
 
   // Período anterior: la neta, del PoS con la misma suma.
   const prevNeta = netaDelPeriodo(prev.dias)
+  const prevDias = totalesDelPeriodo(prev.dias).diasVentas
 
   // IRS = 45% ticket/PAX + 35% constancia + 20% PAX prom/servicio
   const salArr = Object.entries(salMap).map(([nombre, d]) => {
@@ -163,7 +172,7 @@ async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes
 
   return {
     dias,
-    total, salon, caj, delivery, iva, serv, pax, iCom, iBeb, diasVentas, prevNeta,
+    total, salon, caj, delivery, iva, serv, pax, iCom, iBeb, diasVentas, prevNeta, prevDias, fechasConVenta,
     topSal:     salArr.sort((a,b)=>b.irs-a.irs).slice(0,8),
     topComida:  allProds.filter(p=>p.tipo!=='bebida').slice(0,5),
     topBebidas: allProds.filter(p=>p.tipo==='bebida').slice(0,5),
@@ -334,16 +343,16 @@ Deno.serve(async (req) => {
     }
 
     // 2) Parámetros.
-    const body = await req.json().catch(() => ({})) as { month?: unknown; periodo?: unknown; tipo?: unknown; dry_run?: unknown }
+    const body = await req.json().catch(() => ({})) as { month?: unknown; periodo?: unknown; quincena?: unknown; tipo?: unknown; dry_run?: unknown }
     if (body === null || typeof body !== 'object') return falla(400, 'entrada', 'Datos inválidos')
     let ym = ''
     if (body.month !== undefined && body.month !== null && body.month !== '') {
       if (typeof body.month !== 'string' || !mesValido(body.month)) return falla(400, 'mes', 'Mes inválido (YYYY-MM)')
       ym = body.month
     }
-    // Período: "mes" (por defecto; sin month = mes anterior en CR) o "quincena" (días 1–14; sin month = la
-    // última 1.ª quincena completa en CR, el día 15 = la del mes en curso). Ver periodo.ts.
-    const elegido = elegirPeriodo(body.periodo, ym, new Date())
+    // Período: "mes" (por defecto; sin month = mes anterior en CR) o "quincena" (Q1 1–15 o Q2 16–fin; sin
+    // quincena ni month = la última completa en CR: el 16 la Q1 del mes en curso, el 1 la Q2 del anterior). Ver periodo.ts.
+    const elegido = elegirPeriodo(body.periodo, ym, new Date(), body.quincena)
     if (!elegido.ok) return falla(400, elegido.code, elegido.error)
     const plan = elegido.plan
     const tipo = body.tipo === undefined || body.tipo === null || body.tipo === '' ? 'ambos' : body.tipo
@@ -381,8 +390,8 @@ Deno.serve(async (req) => {
       } else sinDatos.push('propinas')
     }
 
-    console.log(JSON.stringify({ ref, quien, ym: plan.ym, periodo: plan.periodo, desde: plan.rango.desde, hasta: plan.rango.hasta, tipo, dry, enviados, sinDatos, fuente: 'pos', ...(control ? { control } : {}) }))
-    return responder(200, { ok: true, month: plan.etiqueta, periodo: plan.periodo, dry_run: dry, enviados, sin_datos: sinDatos, fuente: 'pos', ...(control ? { control } : {}) })
+    console.log(JSON.stringify({ ref, quien, ym: plan.ym, periodo: plan.periodo, quincena: plan.quincena ?? null, desde: plan.rango.desde, hasta: plan.rango.hasta, tipo, dry, enviados, sinDatos, fuente: 'pos', ...(control ? { control } : {}) }))
+    return responder(200, { ok: true, month: plan.etiqueta, periodo: plan.periodo, quincena: plan.quincena ?? null, desde: plan.rango.desde, hasta: plan.rango.hasta, dry_run: dry, enviados, sin_datos: sinDatos, fuente: 'pos', ...(control ? { control } : {}) })
   } catch (err) {
     console.error(JSON.stringify({ ref, etapa: 'no_controlado', detalle: String(err) }))
     return falla(500, 'interno', 'No se pudo generar el reporte')

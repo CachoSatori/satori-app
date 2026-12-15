@@ -15,7 +15,7 @@ columna «Guarda» la nombra. Una fila no se borra: si ya no aplica, se tacha y 
 |---|---|---|---|
 | R04 | `supabase/functions/**` hacia `main` | Solo con `supabase/config.toml` en regla (cada función con su `verify_jwt`, sin `[remotes]`) y firma: el merge despliega en prod (regla 2; el ítem 11 cerró el 20-nov) | `guardas-pr.mjs` + `edgeConfig.mjs` |
 | R10 | `new Date()`, `toISOString().slice(0,10)`, `getDate/getHours`, fechas en nombres | «Hoy» es CR (`todayCR()`/`dateCR()`); pruebas con reloj de noche CR | `src/fechaHoyCR.test.ts` |
-| R14 | Cambiar, borrar o revertir un `.sql` ya en el ledger | Nunca; la vuelta atrás es una migración nueva (regla 10) | `guardas-pr.mjs` (R14) |
+| R14 | Cambiar, borrar o revertir un `.sql` ya en el ledger; un `NNN_rollback.sql` que borra su fila del ledger | Nunca; la vuelta atrás es una migración nueva (regla 10); el borrado de staging, solo en comentario | `guardas-pr.mjs` (R14) · `supabase/rollbackLedger.test.ts` (≥ 268) |
 | R15 | Baterías `scripts/sql/*_pruebas*` | Corre ANTES de aplicar; nada se traga el error; resumen pasaron/fallaron | `scripts/sql/baterias_assert.test.ts` |
 | R16 | Migración con número ≤ último del ledger de prod | Se renumera al bloque de pase 150–199, en orden con las demás | `supabase/migraciones.test.ts` (R16) |
 | R18 | Reportes, correos o pantallas de ventas | Solo del PoS (funciones de la 067), nunca `ventas_dias` | `src/ventasSoloPos.test.ts` |

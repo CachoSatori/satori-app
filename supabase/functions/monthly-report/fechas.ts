@@ -52,7 +52,7 @@ export function mesActualCR(ahora: Date): string {
   return `${cr.getUTCFullYear()}-${dos(cr.getUTCMonth() + 1)}`
 }
 
-/** Mes por defecto del reporte (cron del 1 y del 15, y botón de Admin sin mes): el mes ANTERIOR al mes en curso en CR. */
+/** Mes por defecto del reporte mensual (cron del 1 y botón de Admin sin mes): el mes ANTERIOR al mes en curso en CR. */
 export function mesPorDefectoCR(ahora: Date): string {
   return mesAnterior(mesActualCR(ahora))
 }

@@ -99,7 +99,7 @@ export default function AdminModule() {
       {/* Email report button */}
       <div style={{ padding: '0.625rem 1.5rem', borderBottom: '1px solid var(--c-linea)', background: 'var(--c-panel)', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
         <span style={{ fontSize: '0.68rem', color: 'var(--c-gris)', letterSpacing: '0.04em', marginRight: '0.25rem' }}>
-          📧 Reportes automáticos — día 1 (mes anterior) · día 15 (propinas quincenal):
+          📧 Reportes automáticos — día 1 (mes anterior y 2.ª quincena, 16–fin) · día 16 (1.ª quincena, 1–15):
         </span>
         {(['ventas','propinas','ambos'] as const).map(tipo => (
           <button

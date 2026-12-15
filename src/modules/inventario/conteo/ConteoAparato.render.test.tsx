@@ -9,6 +9,9 @@ const H = vi.hoisted(() => ({
   aparatoActivar: vi.fn(), aparatoCatalogo: vi.fn(), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
+// 269: la encuesta de ubicación (botón del inicio y link #encuesta)
+const E = vi.hoisted(() => ({ encuestaAbrir: vi.fn(), encuestaResponder: vi.fn(), encuestaEnviar: vi.fn() }))
+vi.mock('../../../shared/api/invEncuesta', () => E)
 // la escritura de la credencial nueva puede fallar (storage lleno o privado): se simula en el módulo del aparato
 const G = vi.hoisted(() => ({ fallaGuardar: false }))
 vi.mock('./almacenAparato', async orig => {
@@ -28,12 +31,17 @@ const TRABADO: ItemCola = {
 const CAT = { ok: true, data: { local: 'local-ficticio', area: 'barra', hoy: '2026-12-07', fecha_conteo: '2026-12-07', abierta: true,
   empleados: [{ id: 'e1', nombre: 'Ana P.' }], lugares: [{ id: 'L1', nombre: 'Estante', orden: 1, envio: null, productos: [] }] } }
 
+const ENC_VACIA = { local: 'local-ficticio', area: 'barra', productos: [], lugares: [], empleados: [{ id: 'e1', nombre: 'Ana P.' }], borrador: [] }
+const ENC_DOS = { ...ENC_VACIA, productos: [{ id: 'p1', nombre: 'Licor ficticio', unidad: 'botella', contenido: 750, unidadBase: 'ml', presentaciones: null },
+  { id: 'p2', nombre: 'Limón ficticio', unidad: 'ud', contenido: null, unidadBase: null, presentaciones: null }] }
+
 beforeEach(() => {
   localStorage.clear()
   localStorage.setItem(CLAVE_COLA, JSON.stringify([TRABADO]))
   H.aparatoActivar.mockResolvedValue({ ok: true, data: { credencial: 'n'.repeat(64), local: 'local-ficticio', areas: ['barra'], nombre: 'Tablet', vence_en: '2027-06-01' } })
   H.aparatoCatalogo.mockResolvedValue(CAT)
   H.aparatoEnviar.mockResolvedValue({ tipo: 'ok', repetido: false, tipo_guardado: 'completo' })
+  E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_VACIA })
 })
 afterEach(() => { cleanup(); G.fallaGuardar = false; vi.clearAllMocks() })
 
@@ -64,3 +72,33 @@ describe('ConteoAparato · habilitar de nuevo', () => {
   })
 })
 
+
+describe('ConteoAparato · encuesta de ubicación (269)', () => {
+  beforeEach(() => { localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA)); localStorage.removeItem(CLAVE_COLA) })
+  afterEach(() => history.replaceState(null, '', '/'))
+
+  it('con productos sin lugar en el área: «Ubicar productos nuevos (2)» abre la encuesta', async () => {
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Ubicar productos nuevos (2)' }))
+    expect(E.encuestaAbrir).toHaveBeenCalledWith(VIEJA.credencial, 'barra')
+    await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
+    expect(screen.getByTestId('producto-nombre').textContent).toBe('Licor ficticio')
+    expect(screen.getByTestId('avance').textContent).toBe('1 de 2')
+  })
+
+  it('sin productos sin lugar: el botón no aparece', async () => {
+    render(<ConteoAparato />)
+    await waitFor(() => expect(E.encuestaAbrir).toHaveBeenCalled())
+    await screen.findByText('¿Quién cuenta?')
+    expect(screen.queryByTestId('botones-encuesta')).toBeNull()
+  })
+
+  it('link directo /conteo/#encuesta abre la encuesta del área del aparato', async () => {
+    history.replaceState(null, '', '/conteo/#encuesta')
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    render(<ConteoAparato propia />)
+    expect(await screen.findByRole('heading', { name: 'Ubicar productos · Barra' })).toBeTruthy()
+  })
+})

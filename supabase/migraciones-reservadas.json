@@ -1063,6 +1063,12 @@
       "bloque": "operacion3",
       "rama": "claude/quincenas-reales",
       "destino": "Reporte quincenal a quincenas reales (decisión del dueño 15-dic; reemplaza la del 16-nov de «1 al 14»; prod en 267 el 15-dic). Solo cron.alter_job del jobid 4 satori-quincenal-report: «0 8 15 * *» → «0 8 1,16 * *» (02:00 CR de los días 1 y 16); el comando (Bearer del Vault por nombre, body {\"periodo\":\"quincena\"}) no cambia. La Edge monthly-report (mismo PR) manda la última quincena completa en CR: el 16 la Q1 (1–15) del mes en curso, el 1 la Q2 (16–fin) del anterior. Guarda: nombre, activo, horario viejo y md5 del comando leídos en prod el 15-dic; si ya está en el horario nuevo, no-op; sin pg_cron o sin el job (staging, preview), no-op con NOTICE. No toca jobs 3, 8 ni 10, ni tablas, funciones o permisos; sin pg_net. PR en borrador con firma."
+    },
+    "269": {
+      "nombre": "inv_encuesta_ubicacion",
+      "bloque": "operacion3",
+      "rama": "claude/encuesta-ubicacion",
+      "destino": "Conteo: «Encuesta de ubicación» en Satori Conteo (pedido del dueño 15-dic; la 268 la usa claude/quincenas-reales, #553; prod en 267). Tabla nueva inv_ubicacion_propuestas (local, área de la encuesta, producto, área elegida, lugares[], no se usa, no sé, empleado, aparato, horas del servidor, estado borrador/pendiente/aplicada/descartada; RLS sin políticas ni grants). Nuevas para el aparato (anon y authenticated, credencial como la 244): inv_encuesta_ubicacion, inv_encuesta_responder, inv_encuesta_enviar; para owner y manager del local: inv_encuesta_propuestas (marcas barra_y_cocina, no_se, no_se_usa, lugares_distintos, area_no_admite, ya_tiene_lugar). NO aplica nada: no escribe inv_producto_lugar ni inv_ubicar_propuestas; lo aplica el coordinador después con inv_ubicar y firma. No reemplaza funciones; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

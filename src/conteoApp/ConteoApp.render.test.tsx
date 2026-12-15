@@ -7,6 +7,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 vi.mock('../shared/api/invConteo', () => ({
   aparatoActivar: vi.fn(), aparatoCatalogo: vi.fn(), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(),
 }))
+vi.mock('../shared/api/invEncuesta', () => ({ encuestaAbrir: vi.fn(), encuestaResponder: vi.fn(), encuestaEnviar: vi.fn() }))
 import ConteoApp from './ConteoApp'
 import { volverAContar } from './rutaConteo'
 

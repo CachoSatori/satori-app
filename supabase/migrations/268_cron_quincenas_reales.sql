@@ -21,7 +21,8 @@
 --
 -- Qué NO hace: no toca los jobs 3, 8 ni 10, ni tablas, funciones o permisos; no ejecuta la Edge.
 -- R01: sin `select … for update` sobre cron.job; solo cron.alter_job.
--- Vuelta atrás: scripts/sql/268_rollback.sql (junto con el revert del merge de la Edge: ver PASE-268).
+-- Vuelta atrás: migración NUEVA con el cuerpo de scripts/sql/268_rollback.sql + revert de la Edge en el mismo PR; la 268
+-- y su fila del ledger se quedan (regla 10, R14). Ver PASE-268 §9.
 -- Pruebas: scripts/sql/268_pruebas.sh (Postgres local, shim de pg_cron) y la corrida en staging dentro de una
 -- transacción descartada (PASE-268 §Prueba en staging).
 begin;

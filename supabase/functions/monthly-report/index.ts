@@ -70,6 +70,8 @@ interface VentasCalc {
   pax: number; iCom: number; iBeb: number; diasVentas: number; prevNeta: number
   /** Días con venta del período comparado (para el promedio por día de la quincena; plantilla.ts). */
   prevDias: number
+  /** Fechas del período con venta neta > 0 («N días sin registro» de la quincena; plantilla.ts). */
+  fechasConVenta: string[]
   topSal: SaloneroData[]; topComida: ProdData[]; topBebidas: ProdData[]
   semanas: Array<{ sem: string; total: number; dias: number; avg: number }>
   diasSem: Array<{ dia: string; avg: number; count: number }>
@@ -111,10 +113,12 @@ async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes
   const dowTotals: Record<string, number[]> = {}
 
   const DAYS_ES: Record<number, string> = {0:'Domingo',1:'Lunes',2:'Martes',3:'Miércoles',4:'Jueves',5:'Viernes',6:'Sábado'}
+  const fechasConVenta: string[] = []
 
   for (const [fecha, dia] of Object.entries(dias).sort(([a], [b]) => a.localeCompare(b))) {
     const dayTotal = netaDelPeriodo({ [fecha]: dia })   // venta neta del día (restaurante entero)
     if (dayTotal <= 0) continue
+    fechasConVenta.push(fecha)
     const dNum = Number(fecha.slice(8,10))
     const sem = dNum<=7?'1':dNum<=14?'2':dNum<=21?'3':dNum<=28?'4':'5'
     if (!semMap[sem]) semMap[sem] = {total:0,dias:0}
@@ -168,7 +172,7 @@ async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes
 
   return {
     dias,
-    total, salon, caj, delivery, iva, serv, pax, iCom, iBeb, diasVentas, prevNeta, prevDias,
+    total, salon, caj, delivery, iva, serv, pax, iCom, iBeb, diasVentas, prevNeta, prevDias, fechasConVenta,
     topSal:     salArr.sort((a,b)=>b.irs-a.irs).slice(0,8),
     topComida:  allProds.filter(p=>p.tipo!=='bebida').slice(0,5),
     topBebidas: allProds.filter(p=>p.tipo==='bebida').slice(0,5),

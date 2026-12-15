@@ -56,7 +56,8 @@ Edge: `list_edge_functions` → `monthly-report` versión, `verify_jwt` true y c
 - Pruebas unitarias (`periodo.test.ts`, `plantilla.test.ts`, `fechas.test.ts`): feb 2026 (28) y feb 2028 (29), meses de 30
   y 31, cambio de año (Q2 de diciembre vs Q2 de noviembre), borde CR 23:59 del 15 / 00:00 del 16 y del 31 / 1, promedio
   por día, re-intento tardío, validación de `quincena`.
-- Mig 268 en Postgres local con shim de pg_cron (`scripts/sql/268_pruebas.sh`, 17 casos, 7 mutaciones caen) y en
+- Mig 268 en Postgres local con shim de pg_cron (`scripts/sql/268_pruebas.sh`, 17 casos, 7 mutaciones caen; el rollback
+  no toca el ledger, caso 14) y en
   **staging `hwiatgic…` dentro de una transacción descartada** con pg_cron real: se creó el job con el comando exacto de
   prod (md5 igual a `122fa713…`), se corrió el cuerpo de la 268 y quedó jobid igual, `0 8 1,16 * *`, activo, md5 igual;
   la transacción terminó en error forzado (nada commiteado; después, 0 jobs con ese nombre en staging). Staging no tiene
@@ -75,18 +76,22 @@ Edge: `list_edge_functions` → `monthly-report` versión, `verify_jwt` true y c
 
 ## 8. Criterios de parada
 - La 268 levanta «268 PARAR …» (job 4 distinto al leído) → Branching falla: no se toca nada a mano; se lee el job, se
-  avisa y se rehace la migración con el estado real.
+  avisa y se corrige con el estado real (si la 268 no quedó en el ledger, se cambia el `.sql` en un PR nuevo; si quedó,
+  migración nueva).
 - Después del merge el jobid 4 no quedó en `0 8 1,16 * *` con el mismo md5, o `monthly-report` no tiene el código de
   `main`, o `verify_jwt` cambió → vuelta atrás (§9).
 
 ## 9. Vuelta atrás (escrita antes)
-- **Las dos piezas juntas** (con la Edge nueva y el cron viejo, el día 15 saldría la Q2 del mes anterior repetida):
-  1. Revert del merge en `main` → Branching vuelve a desplegar la Edge anterior («1 al 14»). El `.sql` de la 268 **se queda**
-     (regla 10).
-  2. Con firma: `scripts/sql/268_rollback.sql` (guarda; `cron.alter_job` a `0 8 15 * *`, mismo comando) — o, si se quiere
-     dejar el ledger, solo su `alter_job` + migración nueva hacia adelante (R14).
-- Si no se puede revertir la Edge en el momento: **apagar** el job 4 (`cron.alter_job(4, active := false)`, con firma) y
-  avisar; el mensual (jobid 3) sigue.
+- **Nunca** se borra la fila 268 del ledger ni se saca el `.sql` de la 268 de `main` (regla 10, R14): si la fila se
+  borra y el `.sql` sigue, Branching la re-aplica en el próximo push.
+- **Las dos piezas juntas**, en UN PR nuevo con firma, por merge → Branching (con la Edge nueva y el cron viejo, el día
+  15 saldría la Q2 del mes anterior repetida):
+  1. Migración nueva (número libre del JSON) con el cuerpo de `scripts/sql/268_rollback.sql`: guarda de horario y md5, y
+     `cron.alter_job` del jobid 4 a `0 8 15 * *` (mismo comando). La 268 queda en el ledger.
+  2. En el mismo PR, `supabase/functions/monthly-report/` vuelve a la fuente anterior (revert de esos archivos); el
+     `.sql` de la 268 no se toca.
+- Si hace falta cortar antes de que entre ese PR: **apagar** el job 4 (`cron.alter_job(4, active := false)`, con firma)
+  y avisar; el mensual (jobid 3) sigue.
 
 ## 10. Firma y bitácora
 | Cuándo (-06:00) | Quién | Qué |

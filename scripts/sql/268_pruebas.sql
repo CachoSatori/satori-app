@@ -91,15 +91,15 @@ end $t$;
 select pg_temp.caso('12b job apagado: sigue en 0 8 15 y apagado',
   (select schedule = '0 8 15 * *' and not active from cron.job where jobname = 'satori-quincenal-report'));
 
--- 13 · Rollback: vuelve a 0 8 15 con el mismo comando y borra la fila del ledger.
+-- 13 · Rollback: vuelve a 0 8 15 con el mismo comando y NO borra la fila del ledger (en prod va como migración nueva).
 update cron.job set active = true where jobname = 'satori-quincenal-report';
 -- @@268@@
 insert into supabase_migrations.schema_migrations (version, name) values ('268', 'cron_quincenas_reales');
 -- @@268R@@
 select pg_temp.caso('13 rollback: job 4 vuelve a 0 8 15 con el mismo comando',
   (select schedule = '0 8 15 * *' and md5(command) = '@@MD5PRUEBA@@' and active from cron.job where jobname = 'satori-quincenal-report'));
-select pg_temp.caso('14 rollback: sin fila 268 en el ledger',
-  not exists (select 1 from supabase_migrations.schema_migrations where version = '268'));
+select pg_temp.caso('14 rollback: NO toca el ledger (la fila 268 se queda; regla 10 / R14)',
+  exists (select 1 from supabase_migrations.schema_migrations where version = '268'));
 select pg_temp.caso('15 rollback: jobs 3 y 10 intactos',
   (select count(*) from _antes a join cron.job j using (jobid)
     where a.jobname <> 'satori-quincenal-report' and j.schedule = a.schedule and md5(j.command) = a.h) = 2);

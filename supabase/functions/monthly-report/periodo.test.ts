@@ -211,7 +211,9 @@ describe('guarda estática: index.ts usa el plan para rangos, comparación y asu
   })
   it('la quincena compara por día: prevDias sale de los días con venta del período COMPARADO y llega a la plantilla', () => {
     expect(codigo).toMatch(/const prevDias = totalesDelPeriodo\(prev\.dias\)\.diasVentas/)
-    expect(codigo).toMatch(/diasVentas, prevNeta, prevDias,/)
+    expect(codigo).toMatch(/diasVentas, prevNeta, prevDias, fechasConVenta,/)
+    // «días sin registro»: una fecha entra solo si el día tuvo venta neta > 0 (igual que diasVentas).
+    expect(codigo).toMatch(/if \(dayTotal <= 0\) continue\n\s*fechasConVenta\.push\(fecha\)/)
   })
   it('un período inválido corta con 400 antes de leer la base', () => {
     expect(codigo).toMatch(/if \(!elegido\.ok\) return falla\(400, elegido\.code, elegido\.error\)/)

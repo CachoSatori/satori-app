@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { buildVentasEmail, buildPropinasEmail, tituloPeriodo, rotuloSemana } from './plantilla.ts'
+import { buildVentasEmail, buildPropinasEmail, tituloPeriodo, rotuloSemana, diasSinRegistro } from './plantilla.ts'
 import { verificarCorreo } from './correo-estandar.verificar.ts'
 import { COLOR } from './correo-estandar.ts'
 import { ventasEjemplo, propinasEjemplo, planMesEjemplo, planQuincenaEjemplo, planQ1Ejemplo } from './plantilla.ejemplo.ts'
@@ -79,6 +79,22 @@ describe('correo de ventas', () => {
     expect(rotuloSemana(planQuincenaEjemplo, '3', 0)).toBe('Días 16–21')
     expect(rotuloSemana(planQuincenaEjemplo, '5', 2)).toBe('Días 29–30')
     expect(rotuloSemana(planMesEjemplo, '5', 4)).toBe('Semana 5')
+  })
+  it('quincena: «N días sin registro: fechas» junto al promedio por día, solo si faltan días del rango', () => {
+    const pie = { pie: 'Satori, reporte de ventas, 2.ª quincena (16–30) de noviembre de 2026' }
+    const completo = verificarCorreo(buildVentasEmail(ventasEjemplo, planQuincenaEjemplo), pie)
+    expect(completo).not.toContain('sin registro')
+    const faltan = ventasEjemplo.fechasConVenta.filter((f) => f !== '2026-11-24' && f !== '2026-11-25')
+    const t = verificarCorreo(buildVentasEmail({ ...ventasEjemplo, fechasConVenta: faltan }, planQuincenaEjemplo), pie)
+    expect(t).toContain('2 días sin registro: 24 nov 26, 25 nov 26')
+    // Uno solo, en singular, y el borde del rango (el 16) cuenta.
+    const t1 = verificarCorreo(buildVentasEmail({ ...ventasEjemplo, fechasConVenta: ventasEjemplo.fechasConVenta.filter((f) => f !== '2026-11-16') }, planQuincenaEjemplo), pie)
+    expect(t1).toContain('1 día sin registro: 16 nov 26')
+    // Q2 de febrero de 2028 (29 días): llega hasta el 29 y no inventa un 30.
+    expect(diasSinRegistro({ desde: '2028-02-16', hasta: '2028-02-29' }, [])).toHaveLength(14)
+    expect(diasSinRegistro({ desde: '2028-02-16', hasta: '2028-02-29' }, []).at(-1)).toBe('2028-02-29')
+    // El mensual no la muestra (su correo no cambia).
+    expect(buildVentasEmail({ ...ventasEjemplo, fechasConVenta: [] }, planMesEjemplo)).not.toContain('sin registro')
   })
   it('quincena sin comparado (sin días) no inventa variación ni divide por cero', () => {
     const h = buildVentasEmail({ ...ventasEjemplo, prevNeta: 0, prevDias: 0 }, planQuincenaEjemplo)

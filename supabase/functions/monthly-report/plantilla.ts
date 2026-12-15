@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 import {
-  cabecera, celdaNombre, cifras, crc, documento, esc, gris, miles, nombreFrase, nombrePropio, pct,
+  cabecera, celdaNombre, cifras, crc, documento, esc, fechaCorta, gris, miles, nombreFrase, nombrePropio, pct,
   pie, seccion, tabla, titulo, variacion, barrita, type Cifra,
 } from './correo-estandar.ts'
 import { nombreQuincena, type PlanReporte } from './periodo.ts'
@@ -19,6 +19,8 @@ export interface VentasCorreo {
   pax: number; iCom: number; iBeb: number; diasVentas: number; prevNeta: number
   /** Días con venta del período comparado: en una quincena la variación va por promedio por día (15-dic). */
   prevDias: number
+  /** Fechas `YYYY-MM-DD` del período con venta neta > 0 (para «N días sin registro» de la quincena). */
+  fechasConVenta: readonly string[]
   topSal: Array<{ nombre: string; ventas: number; servicios: number; ticketProm: number; constancia: number; irs: number }>
   topComida: Array<{ nombre: string; qty: number; monto: number }>
   topBebidas: Array<{ nombre: string; qty: number; monto: number }>
@@ -54,6 +56,22 @@ export function contra(plan: Plan): string {
 }
 
 const dias = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`
+
+/**
+ * Días del rango (mismo mes) SIN registro de venta, en orden. Un día que el puente no cargó baja el total pero no el
+ * promedio por día (que divide por días con registro): por eso el correo de la quincena los nombra. No hay en la base
+ * un registro de días cerrados del local, así que acá salen todos (cerrado o sin cargar): lo decide quien lee.
+ */
+export function diasSinRegistro(rango: { desde: string; hasta: string }, conVenta: readonly string[]): string[] {
+  const hay = new Set(conVenta)
+  const ym = rango.desde.slice(0, 8)
+  const fuera: string[] = []
+  for (let d = Number(rango.desde.slice(8, 10)); d <= Number(rango.hasta.slice(8, 10)); d++) {
+    const f = `${ym}${String(d).padStart(2, '0')}`
+    if (!hay.has(f)) fuera.push(f)
+  }
+  return fuera
+}
 
 /**
  * Rótulo de un tramo «semana» (index.ts agrupa por día del mes: 1–7, 8–14, 15–21, 22–28, 29–fin). En una
@@ -110,8 +128,13 @@ export function buildVentasEmail(v: VentasCorreo, plan: Plan): string {
       { valor: crc(v.total), etiqueta: 'ventas totales', variacionHtml: variacion(v.total, v.prevNeta, `vs. ${crc(v.prevNeta)}`) },
     ]
   if (v.diasVentas > 0) {
+    // Quincena: junto al promedio por día, los días del rango sin registro (verificador #553, 15-dic).
+    const faltan = esQ ? diasSinRegistro(plan.rango, v.fechasConVenta) : []
+    const sinReg = faltan.length
+      ? gris(`${dias(faltan.length)} sin registro: ${faltan.map(fechaCorta).join(', ')}`) : ''
+    const vari = esQ ? variacion(prom, promPrev, `vs. ${crc(promPrev)} por día`) : ''
     lista.push(esQ
-      ? { valor: crc(prom), etiqueta: 'promedio por día', variacionHtml: variacion(prom, promPrev, `vs. ${crc(promPrev)} por día`) }
+      ? { valor: crc(prom), etiqueta: 'promedio por día', variacionHtml: [vari, sinReg].filter(Boolean).join('<br>') }
       : { valor: crc(prom), etiqueta: 'promedio por día' })
   }
   if (v.pax > 0) lista.push({ valor: miles(v.pax), etiqueta: 'personas en salón' })

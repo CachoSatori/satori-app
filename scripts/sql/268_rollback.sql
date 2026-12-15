@@ -1,13 +1,16 @@
--- Vuelta atrás de la 268 (cron del reporte quincenal a quincenas reales). Devuelve el jobid 4
--- `satori-quincenal-report` a `0 8 15 * *` (cron.alter_job, R01; el comando no se toca) y borra la fila 268 del ledger.
+-- 268_rollback · Cron del reporte quincenal: devuelve el jobid 4 `satori-quincenal-report` a `0 8 15 * *`
+-- (cron.alter_job, R01; el comando no se toca). Guarda: se para si el job no está en el horario de la 268 o si su
+-- comando cambió.
 --
--- OJO, va JUNTO con el revert del merge de la Edge `monthly-report` (periodo.ts de antes, «1 al 14»): con la Edge
--- nueva y el cron viejo, la corrida del día 15 mandaría la Q2 del mes ANTERIOR (repetida). Si no se puede revertir
--- la Edge en el momento, la alternativa segura es APAGAR el job (cron.alter_job(job_id, active := false)) y avisar.
--- EN EL MISMO MOMENTO: un PR que saca supabase/migrations/268_cron_quincenas_reales.sql de main (si queda,
--- Branching la vuelve a aplicar; regla 10). Si la 268 ya está en el ledger y hay que dejarla, la alternativa sin
--- tocar el ledger es solo el alter_job de abajo + una migración nueva hacia adelante (R14).
--- Guarda: se para si el job no está en el horario de la 268 o si su comando cambió.
+-- FILA 268 DEL LEDGER: en PROD nunca se borra ni se marca «reverted», y el .sql de la 268 SE QUEDA en main (regla 10,
+-- R14): la vuelta atrás entra como MIGRACIÓN NUEVA con este cuerpo, por merge → Branching y con firma. En STAGING, si
+-- se deshace una aplicación de prueba, la fila se borra a mano en la misma transacción:
+-- delete from supabase_migrations.schema_migrations where version = '268';
+--
+-- OJO, va JUNTO con el revert del código de la Edge `monthly-report` (periodo.ts de antes, «1 al 14»), en el mismo
+-- PR de la migración nueva: con la Edge nueva y el cron viejo, la corrida del día 15 mandaría la Q2 del mes ANTERIOR
+-- (repetida). Si no se puede en el momento, lo seguro es APAGAR el job (cron.alter_job(job_id, active := false)), con
+-- firma, y avisar. Detalle: docs/pases/PASE-268-quincenas-reales.md §9.
 begin;
 
 do $$
@@ -22,7 +25,5 @@ begin
     raise exception 'PARAR: el horario no volvió';
   end if;
 end $$;
-
-delete from supabase_migrations.schema_migrations where version = '268';
 
 commit;

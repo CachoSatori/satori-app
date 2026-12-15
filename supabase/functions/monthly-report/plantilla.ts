@@ -12,11 +12,13 @@ import {
   cabecera, celdaNombre, cifras, crc, documento, esc, gris, miles, nombreFrase, nombrePropio, pct,
   pie, seccion, tabla, titulo, variacion, barrita, type Cifra,
 } from './correo-estandar.ts'
-import type { PlanReporte } from './periodo.ts'
+import { nombreQuincena, type PlanReporte } from './periodo.ts'
 
 export interface VentasCorreo {
   total: number; salon: number; caj: number; delivery: number
   pax: number; iCom: number; iBeb: number; diasVentas: number; prevNeta: number
+  /** Días con venta del período comparado: en una quincena la variación va por promedio por día (15-dic). */
+  prevDias: number
   topSal: Array<{ nombre: string; ventas: number; servicios: number; ticketProm: number; constancia: number; irs: number }>
   topComida: Array<{ nombre: string; qty: number; monto: number }>
   topBebidas: Array<{ nombre: string; qty: number; monto: number }>
@@ -33,16 +35,16 @@ export interface PropinasCorreo {
   diasSem: Array<{ dia: string; avg: number; count: number }>
 }
 
-type Plan = Pick<PlanReporte, 'periodo' | 'ym' | 'etiqueta' | 'comparacion'>
+type Plan = Pick<PlanReporte, 'periodo' | 'ym' | 'etiqueta' | 'comparacion' | 'quincena' | 'rango'>
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
   'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 
-/** Título de página: «Octubre 2026» (mes) · «1.ª quincena de noviembre» (quincena). */
+/** Título de página: «Octubre 2026» (mes) · «2.ª quincena (16–30) de noviembre» (quincena). */
 export function tituloPeriodo(plan: Plan): string {
   const [y, m] = plan.ym.split('-')
   const mes = MESES[Number(m) - 1] ?? ''
-  if (plan.periodo === 'quincena') return `1.ª quincena de ${mes}`
+  if (plan.periodo === 'quincena') return `${nombreQuincena(plan.ym, plan.quincena ?? 'q1')} de ${mes}`
   return `${mes.charAt(0).toUpperCase()}${mes.slice(1)} ${y}`
 }
 
@@ -52,6 +54,19 @@ export function contra(plan: Plan): string {
 }
 
 const dias = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`
+
+/**
+ * Rótulo de un tramo «semana» (index.ts agrupa por día del mes: 1–7, 8–14, 15–21, 22–28, 29–fin). En una
+ * quincena el tramo se recorta al período y se rotula con sus días («Días 16–21»), porque con Q1 = 1–15 y
+ * Q2 = 16–fin los tramos no son semanas enteras. En el mensual sigue «Semana N».
+ */
+export function rotuloSemana(plan: Plan, sem: string, i: number): string {
+  if (plan.periodo !== 'quincena') return `Semana ${i + 1}`
+  const n = Number(sem)
+  const desde = Math.max((n - 1) * 7 + 1, Number(plan.rango.desde.slice(8, 10)))
+  const hasta = Math.min(n === 5 ? 31 : n * 7, Number(plan.rango.hasta.slice(8, 10)))
+  return desde === hasta ? `Día ${desde}` : `Días ${desde}–${hasta}`
+}
 const turnosTxt = (n: number) => `${n} ${n === 1 ? 'turno' : 'turnos'}`
 const minus = (s: string) => s.toLocaleLowerCase('es')
 
@@ -60,10 +75,21 @@ export function buildVentasEmail(v: VentasCorreo, plan: Plan): string {
   const reporte = 'Reporte de ventas'
   const vs = contra(plan)
 
+  // Quincena (15-dic): la Q2 tiene de 13 a 16 días, así que la comparación justa es por PROMEDIO POR DÍA
+  // (venta ÷ días con registro, de los dos lados), no por el total. El mensual sigue comparando totales.
+  const esQ = plan.periodo === 'quincena'
+  const prom = v.diasVentas > 0 ? v.total / v.diasVentas : 0
+  const promPrev = v.prevDias > 0 ? v.prevNeta / v.prevDias : 0
+
   // Bajada: la conclusión en una o dos oraciones.
   const partes: string[] = []
   let frase = `Se vendieron ${crc(v.total)} en ${dias(v.diasVentas)} con registro`
-  if (v.prevNeta > 0) {
+  if (esQ) {
+    if (prom > 0 && promPrev > 0) {
+      const d = (prom - promPrev) / promPrev * 100
+      frase += `; por día, ${crc(prom)}, ${d > 0 ? '+' : ''}${pct(d)} ${vs}`
+    }
+  } else if (v.prevNeta > 0) {
     const d = (v.total - v.prevNeta) / v.prevNeta * 100
     frase += `, ${d > 0 ? '+' : ''}${pct(d)} ${vs}`
   }
@@ -74,10 +100,20 @@ export function buildVentasEmail(v: VentasCorreo, plan: Plan): string {
   if (extra.length) partes.push(extra.join(' y ').replace(/^./, (c) => c.toUpperCase()) + '.')
   const bajada = esc(partes.join(' '))
 
-  const lista: Cifra[] = [
-    { valor: crc(v.total), etiqueta: 'ventas totales', variacionHtml: variacion(v.total, v.prevNeta, `vs. ${crc(v.prevNeta)}`) },
-  ]
-  if (v.diasVentas > 0) lista.push({ valor: crc(v.total / v.diasVentas), etiqueta: 'promedio por día' })
+  const lista: Cifra[] = esQ
+    ? [
+      // Total sin % (períodos de distinto largo): solo el total del comparado y sus días, en gris.
+      { valor: crc(v.total), etiqueta: 'ventas totales',
+        variacionHtml: v.prevNeta > 0 ? gris(`${contra(plan)}: ${crc(v.prevNeta)} en ${dias(v.prevDias)}`) : '' },
+    ]
+    : [
+      { valor: crc(v.total), etiqueta: 'ventas totales', variacionHtml: variacion(v.total, v.prevNeta, `vs. ${crc(v.prevNeta)}`) },
+    ]
+  if (v.diasVentas > 0) {
+    lista.push(esQ
+      ? { valor: crc(prom), etiqueta: 'promedio por día', variacionHtml: variacion(prom, promPrev, `vs. ${crc(promPrev)} por día`) }
+      : { valor: crc(prom), etiqueta: 'promedio por día' })
+  }
   if (v.pax > 0) lista.push({ valor: miles(v.pax), etiqueta: 'personas en salón' })
   // 16-nov (ventas del PoS): el pax incluye las mesas cobradas con login de caja, así que el ticket por
   // persona es (salón de meseros + salón de caja) ÷ pax — la misma definición que la app (getDayStats).
@@ -119,7 +155,7 @@ export function buildVentasEmail(v: VentasCorreo, plan: Plan): string {
     html += seccion('Semana a semana', 'Venta de salón por semana del mes y su promedio por día.')
     html += tabla(
       [{ titulo: 'semana', ancho: 30 }, { titulo: '', ancho: 26 }, { titulo: 'ventas', ancho: 22, derecha: true }, { titulo: 'por día', ancho: 22, derecha: true }],
-      v.semanas.map((s, i) => [celdaNombre(`Semana ${i + 1}`, dias(s.dias)), barrita(s.total, max, s.total === max), crc(s.total), crc(s.avg)]),
+      v.semanas.map((s, i) => [celdaNombre(rotuloSemana(plan, s.sem, i), dias(s.dias)), barrita(s.total, max, s.total === max), crc(s.total), crc(s.avg)]),
     )
   }
 
@@ -208,7 +244,7 @@ export function buildPropinasEmail(p: PropinasCorreo, plan: Plan): string {
     html += seccion('Semana a semana', 'Pozo promedio por turno en cada semana del mes.')
     html += tabla(
       [{ titulo: 'semana', ancho: 30 }, { titulo: '', ancho: 30 }, { titulo: 'turnos', ancho: 16, derecha: true }, { titulo: 'promedio', ancho: 24, derecha: true }],
-      p.semanas.map((s, i) => [celdaNombre(`Semana ${i + 1}`), barrita(s.avg, max, s.avg === max), String(s.count), crc(s.avg)]),
+      p.semanas.map((s, i) => [celdaNombre(rotuloSemana(plan, s.sem, i)), barrita(s.avg, max, s.avg === max), String(s.count), crc(s.avg)]),
     )
   }
 

@@ -4,11 +4,12 @@ import type { VentasCorreo, PropinasCorreo } from './plantilla.ts'
 import { planReporte } from './periodo.ts'
 
 export const planMesEjemplo = planReporte('mes', '2026-10')
-export const planQuincenaEjemplo = planReporte('quincena', '2026-11')
+export const planQuincenaEjemplo = planReporte('quincena', '2026-11', 'q2')
+export const planQ1Ejemplo = planReporte('quincena', '2026-12', 'q1')
 
 export const ventasEjemplo: VentasCorreo = {
   total: 48_250_000, salon: 41_300_000, caj: 4_150_000, delivery: 2_800_000,
-  pax: 3_120, iCom: 9_840, iBeb: 6_210, diasVentas: 30, prevNeta: 41_000_000,
+  pax: 3_120, iCom: 9_840, iBeb: 6_210, diasVentas: 30, prevNeta: 41_000_000, prevDias: 29,
   topSal: [
     { nombre: 'ANA PRUEBA', ventas: 7_900_000, servicios: 26, ticketProm: 14_100, constancia: 87, irs: 91 },
     { nombre: 'LUIS EJEMPLO', ventas: 7_200_000, servicios: 27, ticketProm: 13_250, constancia: 90, irs: 88 },

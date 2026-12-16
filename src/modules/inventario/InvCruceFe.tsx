@@ -278,7 +278,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
                   return (
                     <div key={`${k.document_id}|${k.indice}`} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', fontSize: '0.8rem', flexWrap: 'wrap' }}>
                       <span>Recepción del {k.fecha ?? '—'} · {monto(k.total, c.moneda)}{k.diferencia ? ` (dif. ${monto(k.diferencia, c.moneda)})` : ''}
-                        {k.exacta ? ' · exacta' : ''}{k.clave_parecida ? ' · su clave se parece a la de esta factura' : ''}</span>
+                        {k.exacta ? ' · exacta' : ''}{k.por_pago ? ' · por monto del pago' : ''}{k.clave_parecida ? ' · su clave se parece a la de esta factura' : ''}</span>
                       {deLaPareja
                         ? <span style={{ color: 'var(--c-gris)' }}>· va con «Cruzar las dos»</span>
                         : <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => elegir(c, k.document_id, k.indice)}>Es esta recepción</button>}
@@ -342,7 +342,11 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
               </td>
               {multilocal && <td>{c.location_id ? (locNombre.get(c.location_id) ?? c.location_id) : 'Sin local'}</td>}
               <td className="r">{monto(c.esperado ?? c.total, c.moneda)}</td>
-              <td><Estado e={c.estado} />{c.metodo === 'manual' ? ' · a mano' : c.metodo === 'exacta' ? ' · exacta' : ''}</td>
+              <td><Estado e={c.estado} />{c.metodo === 'manual' ? ' · a mano' : c.metodo === 'exacta' ? ' · exacta' : ''}
+                {/* 273: la foto no trae total o lo leyó mal: cruzó por el monto del pago que cargó el cajero */}
+                {c.monto_fuente === 'pago' ? ' · por monto del pago' : ''}
+                {/* 273 ronda 2: la foto SÍ trae un total legible que no calza con la factura: no es una conciliada limpia */}
+                {c.estado === 'conciliada' && c.revisar_foto ? <span style={{ color: COLOR.alerta }}> · revisar foto</span> : ''}</td>
               <td>{c.pago_via === 'grupo' ? `en grupo (${c.pago_estado ?? '—'})` : c.pago_via === 'banco' ? 'por banco (fuera de Caja)' : (c.pago_estado ?? '—')}</td>
               <td>
                 <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>

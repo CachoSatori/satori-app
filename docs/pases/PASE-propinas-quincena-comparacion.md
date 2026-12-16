@@ -13,6 +13,9 @@
 - La bajada suma «Por día con registro, ₡…, ±x % vs. …». El promedio por turno queda en la bajada (la fila de cifras
   admite 4).
 - «Por sector» suma la columna «variación» (total del sector vs el mismo sector del comparado).
+- (16-dic, menores del verificador; PR de `claude/menores-firma`) un sector del comparado que en esta quincena no tuvo
+  turnos sale al final como fila «sin turnos» con «antes ₡…» (antes desaparecía); los correos de enero dicen el año del
+  mes comparado («diciembre de 2026»), en ventas y en propinas, mensual y quincenas.
 - Comparado sin turnos o con pozo 0: «sin datos», nunca un % infinito. Sector que no estaba en el comparado: «sin datos».
 - `index.ts` lee la misma quincena del mes anterior con la MISMA función (`calcPropinas` → `resumenPropinas` de
   `propinas.ts`). La lógica se movió tal cual de `index.ts` a `propinas.ts` (pura, para poder probarla).

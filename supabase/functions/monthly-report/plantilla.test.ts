@@ -159,6 +159,22 @@ describe('correo de propinas · quincena vs la misma quincena del mes anterior',
     expect(texto).toMatch(/Barra .*₡580\.000 18 % −3 %/)
     expect(texto).toMatch(/Gerencia .*₡180\.000 6 % sin datos/)
   })
+  // (16-dic, menor de #556) un sector que estaba en la quincena comparada y en esta no tuvo turnos no desaparece.
+  it('sector del comparado sin turnos ahora: fila «sin turnos» al final con lo de antes (no desaparece)', () => {
+    const conCajeros = { ...propinasQuincenaEjemplo, prev: { ...propinasQuincenaEjemplo.prev!,
+      sectores: [...propinasQuincenaEjemplo.prev!.sectores, { rol: 'cajero', total: 90_000 }, { rol: 'barback', total: 0 }] } }
+    const t = verificarCorreo(buildPropinasEmail(conCajeros, planQuincenaEjemplo), pieQ)
+    const sector = t.split('Por sector')[1]
+    expect(sector).toMatch(/Cajeros sin turnos — antes ₡90\.000/)
+    expect(sector.indexOf('Gerencia')).toBeLessThan(sector.indexOf('Cajeros'))   // al final, después de los de ahora
+    expect(sector).not.toContain('Barback')                                         // sin propina antes tampoco: no sale
+    // Ningún sector ahora (quincena sin turnos) y alguno antes: la sección sale igual, con sus filas «sin turnos».
+    const vacia = verificarCorreo(buildPropinasEmail({ ...conCajeros, sectores: [], pool: 0, turnos: 0 }, planQuincenaEjemplo), pieQ)
+    expect(vacia).toMatch(/Por sector[\s\S]*Saloneros sin turnos — antes ₡1\.500\.000/)
+    expect(vacia).not.toMatch(/NaN|Infinity/)
+    // El mensual no cambia (no compara).
+    expect(buildPropinasEmail({ ...propinasEjemplo, prev: conCajeros.prev }, planMesEjemplo)).toBe(buildPropinasEmail(propinasEjemplo, planMesEjemplo))
+  })
   it('quincena anterior sin datos: dice «sin datos», nunca % infinito ni NaN', () => {
     const h = buildPropinasEmail({ ...propinasQuincenaEjemplo, prev: { pool: 0, dias: 0, sectores: [] } }, planQuincenaEjemplo)
     const t = verificarCorreo(h, pieQ)

@@ -50,6 +50,18 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
               {'W'}),
     # ronda 2: la de total legible que no calza queda conciliada limpia
     'sin_revisar': ([("then coalesce(j.a_rev, false)", "then false")], {'R'}),
+    # ronda 3: una foto de varias facturas respalda con el monto del pago
+    'una_factura': ([("m.status is distinct from 'rechazado' and d0.n_el = 1\n", "m.status is distinct from 'rechazado'\n")], {'N'}),
+    # ronda 3: cualquier movimiento respalda (no solo egresos de mercadería u operativos)
+    'solo_egresos': ([("                     and m.movement_type::text in ('egreso_mercaderia', 'egreso_operativo')\n", "")], {'T'}),
+    # ronda 3: revisar_foto también fuera de «conciliada»
+    'revisar_solo_conciliada': ([("coalesce(x.estado = 'conciliada' and x.revisar_foto, false) as revisar_foto", "coalesce(x.revisar_foto, false) as revisar_foto")], {'X'}),
+    # ronda 3: una factura con pago de grupo vigente toma candidata por el monto de otro pago (doble pago)
+    'grupo_factura_p': ([("       and not exists (select 1 from public.fe_pago_grupos gv where gv.vigente and gv.comprobante_id = f.id)\n", "")], {'V'}),
+    # ronda 3: ídem por la regla 2 (foto de otro pago)
+    'grupo_factura_f': ([("       and not exists (select 1 from public.fe_pago_grupos gv where gv.vigente and gv.comprobante_id = f.id\n                         and gv.cash_movement_id is distinct from d2.mov)\n", "")], {'V2'}),
+    # ronda 3: la exclusión de la regla 2 también saca la foto de SU pago
+    'grupo_f_total': ([("                         and gv.cash_movement_id is distinct from d2.mov)\n", "                         )\n")], {'V3'}),
     # un pago mixto (colones y dólares) respalda en dólares
     'mixto': ([("when coalesce(m.amount_crc, 0) = 0 and coalesce(m.amount_usd, 0) <> 0 then abs(m.amount_usd) end",
                 "when coalesce(m.amount_usd, 0) <> 0 then abs(m.amount_usd) end"),

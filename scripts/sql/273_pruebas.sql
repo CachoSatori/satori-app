@@ -11,7 +11,8 @@
 -- D dos candidatas por el pago (ambigüedad) · E pago compartido por dos fotos (sin respaldo) · G pago rechazado (sin
 -- respaldo) · H margen sin relajar · K clave + total vacío · M cruce a mano · U dólares (y pago mixto sin respaldo) ·
 -- Q pago en dólares con foto leída en colones (ronda 2) · W pago de un grupo 207/211 (ronda 2) · R total legible que no
--- calza → «conciliada por monto del pago · revisar foto» (ronda 2) ·
+-- calza → «conciliada por monto del pago · revisar foto» (ronda 2) · N foto de dos facturas · T no egreso · X revisar_foto
+-- solo en conciliada · V/V2/V3 factura con pago de grupo (pendiente de la 272): sin segundo pago (ronda 3) ·
 -- Z nada cambia donde la foto calza · P permisos · I5 · 90–92 guarda, huella y vuelta atrás.
 begin;
 set local check_function_bodies = off;
@@ -78,14 +79,15 @@ begin
   return i;
 end $$;
 -- pago en Caja (egreso del proveedor) con su monto
-create function pg_temp.pago(k text, crc numeric, cuando timestamptz, sup uuid, usd numeric default 0, estado text default 'pendiente')
+create function pg_temp.pago(k text, crc numeric, cuando timestamptz, sup uuid, usd numeric default 0, estado text default 'pendiente',
+                             tipo text default 'egreso_mercaderia')
 returns uuid language plpgsql as $$
 declare m uuid;
 begin
   -- ronda 2: status va como literal (%L): en staging y prod es text; en la base local armada desde las migraciones puede
   -- ser el enum movement_status. Un literal sin tipo entra en los dos (antes: cast a public.movement_status)
   execute format('insert into public.cash_movements (created_by, movement_type, amount_crc, amount_usd, description, status, location_id, created_at, supplier_id)
-                  select c.owner_id, ''egreso_mercaderia'', $1, $2, $3, %L, ''prueba-273a'', $4, $5 from _c273 c returning id', estado)
+                  select c.owner_id, %L, $1, $2, $3, %L, ''prueba-273a'', $4, $5 from _c273 c returning id', tipo, estado)
     into m using crc, usd, 'Prueba 273 ' || k, cuando, sup;
   insert into _id273 values (k, m);
   return m;
@@ -102,6 +104,32 @@ begin
   returning id into d;
   insert into _id273 values (k, d);
   return d;
+end $$;
+-- ronda 3: foto con DOS facturas (raw_json.documentos), las dos sin total
+create function pg_temp.foto2(k text, mov uuid, cuando timestamptz)
+returns uuid language plpgsql as $$
+declare d uuid;
+begin
+  insert into public.documents (image_path, sha256, clave_fe, tipo, raw_json, estado, linked_movement_id, created_at)
+  values ('prueba-273/' || k || '.jpg', md5('foto-273-' || k), null, 'factura',
+          jsonb_build_object('documentos', jsonb_build_array(jsonb_build_object('tipo', 'factura', 'moneda', 'CRC', 'total', null),
+                                                             jsonb_build_object('tipo', 'factura', 'moneda', 'CRC', 'total', null))),
+          'procesado', mov, cuando)
+  returning id into d;
+  insert into _id273 values (k, d);
+  return d;
+end $$;
+-- ronda 3: pago de grupo vigente para una factura (como el pendiente que genera la 272: origen fe_servicio_272; si el
+-- check de origen de esta base no lo conoce, sin origen: la regla mira cualquier grupo vigente)
+create function pg_temp.grupo(mov uuid, comp uuid) returns void language plpgsql as $$
+begin
+  begin
+    insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, origen)
+    select mov, comp, 'prueba-273a', c.owner_id, 'owner', 'fe_servicio_272' from _c273 c;
+  exception when check_violation then
+    insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol)
+    select mov, comp, 'prueba-273a', c.owner_id, 'owner' from _c273 c;
+  end;
 end $$;
 create function pg_temp.ver(u uuid, q text) returns text language plpgsql as $$
 declare r text;
@@ -207,6 +235,37 @@ select pg_temp.fe('f15g', 151, 15, pg_temp.tt(20), 9000);
 select pg_temp.foto('r15', null, pg_temp.pago('m15', 17000, pg_temp.tt(30), pg_temp.id('s15')), pg_temp.tt(30));
 insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol)
 select pg_temp.id('m15'), pg_temp.id('f15g'), 'prueba-273a', c.owner_id, 'owner' from _c273 c;
+-- N · (ronda 3) foto con DOS facturas sin total; su pago = la FE: sin respaldo (el pago no es el monto de una sola)
+select pg_temp.prov('s21', 21);
+select pg_temp.fe('f21', 21, 21, pg_temp.tt(30), 21000);
+select pg_temp.foto2('r21', pg_temp.pago('m21', 21000, pg_temp.tt(30), pg_temp.id('s21')), pg_temp.tt(30));
+-- T · (ronda 3) foto sin total ligada a un movimiento que NO es egreso de mercadería u operativo: sin respaldo
+select pg_temp.prov('s22', 22);
+select pg_temp.fe('f22', 22, 22, pg_temp.tt(30), 22000);
+select pg_temp.foto('r22', null, pg_temp.pago('m22', 22000, pg_temp.tt(30), pg_temp.id('s22'), 0, 'pendiente', 'egreso_personal'), pg_temp.tt(30));
+-- X · (ronda 3) «exacta por confirmar» por el monto del pago de una foto con un total legible que no calza (x_rev) y otra
+-- foto sin total por el monto del pago dentro del margen: revisar_foto vale SOLO en «conciliada» (acá, false)
+select pg_temp.prov('s23', 23);
+select pg_temp.fe('f23', 23, 23, pg_temp.tt(30), 23000);
+select pg_temp.foto('r23a', 99999, pg_temp.pago('m23a', 23000, pg_temp.tt(30), pg_temp.id('s23')), pg_temp.tt(30));
+select pg_temp.foto('r23b', null, pg_temp.pago('m23b', 23060, pg_temp.tt(32), pg_temp.id('s23')), pg_temp.tt(32));
+-- V · (ronda 3, doble pago) FE con un pendiente de la 272 (grupo vigente) y una foto sin total de OTRO pago por el mismo
+-- monto: no se empareja (sería pagarla dos veces)
+select pg_temp.prov('s24', 24);
+select pg_temp.fe('f24', 24, 24, pg_temp.tt(30), 24000);
+select pg_temp.grupo(pg_temp.pago('m24g', 24000, pg_temp.tt(30), pg_temp.id('s24'), 0, 'pendiente', 'egreso_operativo'), pg_temp.id('f24'));
+select pg_temp.foto('r24', null, pg_temp.pago('m24', 24000, pg_temp.tt(31), pg_temp.id('s24')), pg_temp.tt(31));
+-- V2 · lo mismo por la regla 2 de siempre: foto con el total = la FE pero de OTRO pago → no se cruza
+select pg_temp.prov('s25', 25);
+select pg_temp.fe('f25', 25, 25, pg_temp.tt(30), 25000);
+select pg_temp.grupo(pg_temp.pago('m25g', 25000, pg_temp.tt(30), pg_temp.id('s25'), 0, 'pendiente', 'egreso_operativo'), pg_temp.id('f25'));
+select pg_temp.foto('r25', 25000, pg_temp.pago('m25', 25000, pg_temp.tt(31), pg_temp.id('s25')), pg_temp.tt(31));
+-- V3 · la foto de SU pago de grupo, con el total = la FE: se cruza como siempre
+select pg_temp.prov('s26', 26);
+select pg_temp.fe('f26', 26, 26, pg_temp.tt(30), 26000);
+select pg_temp.pago('m26g', 26000, pg_temp.tt(30), pg_temp.id('s26'));
+select pg_temp.grupo(pg_temp.id('m26g'), pg_temp.id('f26'));
+select pg_temp.foto('r26', 26000, pg_temp.id('m26g'), pg_temp.tt(30));
 -- Y · FE que ya tiene su foto por el total + otra foto SIN total cuyo pago calza con ella: no le agrega una rival
 select pg_temp.prov('s13', 13);
 select pg_temp.fe('f13', 13, 13, pg_temp.tt(30), 15500);
@@ -254,6 +313,21 @@ select pg_temp.ok('Q (ronda 2) pago en dólares y foto leída en colones: la 273
   and pg_temp.elegir('q_mano', 'f14', 'r14') like '%otra moneda%'
   and pg_temp.e('o1', 'f16') like 'montos_distintos/r16/%' and pg_temp.e('o1', 'f16') not like '%/pago',
   concat_ws(' · ', pg_temp.e('o1', 'f14'), pg_temp.r('q_mano'), pg_temp.e('o1', 'f16')));
+select pg_temp.ok('N (ronda 3) foto con dos facturas: su pago no respalda a ninguna',
+  pg_temp.e('o1', 'f21') = 'espera_recepcion/-/-' and pg_temp.cj('o1', 'f21') -> 'candidatos' = '[]'::jsonb, pg_temp.e('o1', 'f21'));
+select pg_temp.ok('T (ronda 3) un movimiento que no es egreso de mercadería u operativo no respalda',
+  pg_temp.e('o1', 'f22') = 'espera_recepcion/-/-', pg_temp.e('o1', 'f22'));
+select pg_temp.ok('X (ronda 3) «exacta por confirmar» por el pago con foto de otro total: revisar_foto solo en conciliada (false)',
+  pg_temp.e('o1', 'f23') = 'exacta_por_confirmar/r23a/pago' and pg_temp.cj('o1', 'f23') ->> 'revisar_foto' = 'false',
+  pg_temp.e('o1', 'f23') || ' · ' || coalesce(pg_temp.cj('o1', 'f23') ->> 'revisar_foto', 'null'));
+select pg_temp.ok('V (ronda 3) FE con pendiente de grupo (272): una foto de otro pago no se empareja ni queda como candidata',
+  pg_temp.e('o1', 'f24') = 'espera_recepcion/-/-' and pg_temp.cj('o1', 'f24') -> 'candidatos' = '[]'::jsonb
+  and pg_temp.cj('o1', 'f24') ->> 'pago_via' = 'grupo' and pg_temp.rj('o1', 'r24') ->> 'comprobante_id' is null,
+  pg_temp.e('o1', 'f24') || ' · ' || coalesce(pg_temp.cj('o1', 'f24') ->> 'pago_via', '-'));
+select pg_temp.ok('V2 (ronda 3) por la regla 2 tampoco: foto de otro pago con el total de una FE que ya tiene grupo',
+  pg_temp.e('o1', 'f25') = 'espera_recepcion/-/-' and pg_temp.rj('o1', 'r25') ->> 'comprobante_id' is null, pg_temp.e('o1', 'f25'));
+select pg_temp.ok('V3 (ronda 3) la foto de SU pago de grupo se cruza como siempre',
+  pg_temp.e('o1', 'f26') = 'conciliada/r26/foto', pg_temp.e('o1', 'f26'));
 select pg_temp.ok('W (ronda 2) el pago de un grupo 207/211 no respalda la foto (la FE sigue esperando)',
   pg_temp.e('o1', 'f15') = 'espera_recepcion/-/-' and pg_temp.cj('o1', 'f15') -> 'candidatos' = '[]'::jsonb, pg_temp.e('o1', 'f15'));
 select pg_temp.ok('C la foto ya calza por su total: sigue con su FE por la foto; la otra FE con el monto del pago NO se la lleva ni la vuelve ambigua',
@@ -290,7 +364,8 @@ select pg_temp.ok('Z donde la foto ya calza, nada cambia: misma salida que la 26
 select pg_temp.ok('Z2 ninguna factura que tenía pareja cambia de pareja',
   not exists (select 1 from jsonb_array_elements(pg_temp.j('antes2') -> 'comprobantes') a
                join jsonb_array_elements(pg_temp.j('o1') -> 'comprobantes') n on n ->> 'id' = a ->> 'id'
-              where a ->> 'document_id' is not null and (a ->> 'document_id', a ->> 'indice') is distinct from (n ->> 'document_id', n ->> 'indice')));
+              where a ->> 'document_id' is not null and (a ->> 'document_id', a ->> 'indice') is distinct from (n ->> 'document_id', n ->> 'indice')
+                and a ->> 'id' <> pg_temp.id('f25')::text));   -- V2: el único cambio buscado (en prod, 0 casos)
 select pg_temp.ok('S las notas (no facturas) traen monto_fuente null y el resto de la salida tiene la misma forma',
   (select bool_and(x ? 'monto_fuente' and x ? 'revisar_foto') from jsonb_array_elements(pg_temp.j('o1') -> 'comprobantes') x)
   and (pg_temp.j('o1') - 'comprobantes' - 'recepciones' - 'hoy') = (pg_temp.j('antes') - 'comprobantes' - 'recepciones' - 'hoy'));

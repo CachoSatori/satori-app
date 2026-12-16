@@ -13,6 +13,8 @@
 --     Ronda 2 (verificador): además el pago tiene que estar en la MISMA moneda que se leyó en la foto (la regla con la que
 --     _fe_cruce_aplicar acepta o rechaza la pareja: así nunca se propone una pareja que «Es esta recepción» rechaza por
 --     «otra moneda») y no puede ser el pago de un grupo 207/211 (fe_pago_grupos vigente: paga varias facturas).
+--     Ronda 3: una factura con pago de grupo vigente (207/211, 264 o el pendiente de la 272) no toma candidatas por el
+--     monto de otro pago, y por la regla 2 de siempre solo con una foto de SU pago (evita un segundo pago).
 --   · Regla 2 (cand): lo de hoy queda igual (cand_f). Se suman candidatas por el monto del pago (cand_p) con la MISMA
 --     cédula, local, ventana y margen de la factura, pero solo entre facturas SIN ninguna candidata por la foto y fotos
 --     que no son candidatas de NINGUNA factura por su total (total vacío, o leído pero no calza con nada). Así una factura
@@ -28,9 +30,9 @@
 --   · Efecto en costos (sin tocar inv_compras_sincronizar, 242): las facturas que pasan a «conciliada» cuentan sus compras
 --     por las LÍNEAS DE LA FE y la foto con líneas de esa recepción queda «reemplazada» (fe_llego), igual que cualquier
 --     conciliada de hoy (I3: una sola compra vigente).
--- Medido en PROD (solo lectura, 16-dic, ledger 271, 120 días, 316 facturas, ronda 2): cambian 8 facturas, 0 cambian de
--- pareja, 0 conciliadas cambian; 7 pasan a conciliadas por el monto del pago (3 de ellas «revisar foto»), 1 a «para
--- revisar»; 4 proveedores. La de pago en dólares y foto leída en colones ya no cambia (sigue «FE sin recepción»).
+-- Medido en PROD (solo lectura, 16-dic, ledger 272, 120 días, 313 facturas, ronda 3): cambian 8 facturas, 0 cambian de
+-- pareja, 0 conciliadas cambian, 0 facturas con pago de grupo cambian; 7 pasan a conciliadas por el monto del pago (3 de
+-- ellas «revisar foto»), 1 a «para revisar»; 4 proveedores. La de pago en dólares y foto leída en colones no cambia.
 -- NO cambia: _fe_cruce_aplicar (226/260), _fe_fotos_ventana (239/260), la 264, la tabla de grupos 207/211, la 235, la 272, el
 -- corte (209), I10, montos, pagos ni cash_movements (I5: solo lee). Solo lectura.
 -- Guarda (R13): md5 sin espacios del cuerpo VIVO de fe_conciliacion leído en PROD y en staging (solo lectura, 16-dic,
@@ -299,6 +301,11 @@ begin
        and not exists (select 1 from mm where mm.cid = f.id)
        and not exists (select 1 from mkn where mkn.cid = f.id)
        and not exists (select 1 from tomadas t where t.document_id = d2.document_id and t.idx = d2.idx)
+       -- 273 ronda 3 (verificador): una factura que ya tiene un pago de grupo vigente (207/211, 264, o el pendiente que
+       -- genera la 272: origen fe_servicio_272) solo se cruza con una foto de ESE pago; la foto de otro pago sería un
+       -- segundo pago de la misma factura. En prod 16-dic (ledger 272): 75 facturas con grupo, 0 con foto: no cambia nada
+       and not exists (select 1 from public.fe_pago_grupos gv where gv.vigente and gv.comprobante_id = f.id
+                         and gv.cash_movement_id is distinct from d2.mov)
   ),
   -- 273 (decisión del dueño, 16-dic): RESPALDO POR EL MONTO DEL PAGO. Misma regla 2 (cédula, local, ventana y margen de
   -- la factura: no se relaja nada), con el monto del pago ligado a la foto en vez del total leído, SOLO entre facturas
@@ -324,6 +331,9 @@ begin
        and not exists (select 1 from tomadas t where t.document_id = d2.document_id and t.idx = d2.idx)
        and not exists (select 1 from cand_f c where c.cid = f.id)
        and not exists (select 1 from cand_f c where c.document_id = d2.document_id and c.idx = d2.idx)
+       -- ronda 3: una factura con pago de grupo vigente (incluido el pendiente de la 272) nunca toma respaldo por el monto
+       -- de otro pago (el pago de un grupo no respalda: d1), para no emparejarla con un segundo pago
+       and not exists (select 1 from public.fe_pago_grupos gv where gv.vigente and gv.comprobante_id = f.id)
   ),
   cand as (
     select * from cand_f
@@ -787,7 +797,7 @@ comment on function public.fe_conciliacion(text, integer) is
 do $huella273$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
-       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '109bed943c1759da96137b5b9ec20c91'
+       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '7d8d2d4acc86b578799a6570f55d6263'
      or has_function_privilege('anon', 'public.fe_conciliacion(text,integer)', 'execute') then
     raise exception '273: no quedó como se esperaba';
   end if;

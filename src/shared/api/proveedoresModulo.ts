@@ -21,13 +21,13 @@ export async function leerProveedores(): Promise<Supplier[]> {
   return (data ?? []) as unknown as Supplier[]
 }
 
-/** Pagos a proveedores (`egreso_mercaderia` con proveedor), paginados con desempate único. La RLS (091) ya deja solo los
+/** Pagos a proveedores (`egreso_mercaderia` o `egreso_operativo` con proveedor), paginados con desempate único. La RLS (091) ya deja solo los
  *  de mis locales (pendientes y aprobados). */
 export async function leerPagosProveedores(): Promise<CashMovement[]> {
   const filas: CashMovement[] = []
   for (let desde = 0; ; desde += PAGINA) {
     const { data, error } = await sb.from('cash_movements').select('*')
-      .eq('movement_type', 'egreso_mercaderia')
+      .in('movement_type', ['egreso_mercaderia', 'egreso_operativo'])   // (mig 272) los servicios marcados pagan como operativo
       .not('supplier_id', 'is', null)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })

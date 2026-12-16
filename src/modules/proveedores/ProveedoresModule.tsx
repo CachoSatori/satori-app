@@ -17,6 +17,7 @@ import PagosRepetidos from '../cash/PagosRepetidos'
 import type { CashMovement, Supplier } from '../../shared/types/database'
 import AltaProveedor from '../../shared/AltaProveedor'
 import EditarProveedor from './EditarProveedor'
+import MarcaFacturaElectronica from './MarcaFacturaElectronica'
 import BotonesReenvio from './BotonesReenvio'
 import { PagoFoto } from '../cash/CashProveedores'
 import { deactivateSupplier, sendPagoProveedorEmail } from '../../shared/api/cash'
@@ -267,6 +268,8 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
           <Dato k="Avisar pagos" v={s.notificar_pago === 'email' ? 'Por correo' : 'No'} />
         </div>
         {!permisos.editarPago && <p style={GRIS}>🔒 Los datos de pago, la cédula y la razón social los cambian el dueño o el contador.</p>}
+        {/* (16-dic, mig 272) servicios sin factura física: la FE genera su pendiente en Caja */}
+        <MarcaFacturaElectronica key={s.id} supplierId={s.id} rol={rol} />
       </Seccion>
 
       {permisos.historialPagos && <Agenda datos={datos} s={s} />}

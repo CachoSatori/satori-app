@@ -16,9 +16,13 @@ const LISTA_BLANCA: Record<string, string> = {
   '238_caja_pago_foto_y_saldo_favor.sql':
     'Firma del dueño 8-dic-2026 (PR #486): solo redefine reemplazar_pago_caja y delete_movement_cascade de la 206 ' +
     'con las mismas dos escrituras a cash_movements, sin escrituras nuevas; delete_supplier_credit no escribe cash_movements.',
+  '272_fe_servicio_genera_pendiente.sql':
+    'Firma del dueño PENDIENTE, decisión del dueño 16-dic-2026 (PR #561): la FE de un proveedor de servicio marcado crea UNA ' +
+    'transferencia pendiente (insert, idempotente por clave) y, si llega una NC, solo antepone «⚠ REVISAR» a la descripción de ' +
+    'ESE pendiente mientras siga pendiente; no toca montos, estados ni ningún otro movimiento.',
 }
 /** Lo que está firmado hoy. Sumar una excepción exige tocar esta lista también (y la firma en el PR). */
-const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql']
+const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql']
 
 /**
  * Migraciones anteriores a la 225 que ya escriben en cash_movements (inventario al 5-dic-2026).

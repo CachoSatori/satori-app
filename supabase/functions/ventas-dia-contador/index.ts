@@ -26,7 +26,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { destinatarioDe, FALTA_DESTINATARIO } from './destinatario.ts'
+import { copiasDe, cuerpoResend, destinatarioDe, FALTA_DESTINATARIO, logCopias, SECRETO_COPIAS } from './destinatario.ts'
 import { diasDelPos, logica } from './lecturaPos.ts'
 import { procesar } from './proceso.ts'
 import type { Correo } from './correo.ts'
@@ -39,16 +39,16 @@ const ANON_KEY       = Deno.env.get('SUPABASE_ANON_KEY')!
 // El MISMO destino que los reportes automáticos. Sin correo por defecto en el código (repo público).
 const TO_EMAIL       = destinatarioDe(Deno.env.get('REPORT_TO_EMAIL'))
 const FROM_EMAIL     = 'Satori <no-responder@satoricostarica.com>'
+// Copia opcional al contador (16-dic): secreto propio de esta función; sin él, sale solo al destino de siempre.
+const CC_CRUDO       = Deno.env.get(SECRETO_COPIAS)
+const COPIAS         = copiasDe(CC_CRUDO, TO_EMAIL)
 
 async function send(c: Correo): Promise<void> {
   if (!TO_EMAIL) throw new Error(FALTA_DESTINATARIO)   // nunca manda sin destinatario
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: FROM_EMAIL, to: [TO_EMAIL], subject: c.subject, html: c.html,
-      attachments: c.attachments.map(a => ({ filename: a.filename, content: a.content })),
-    }),
+    body: JSON.stringify(cuerpoResend(FROM_EMAIL, TO_EMAIL, COPIAS.copias, c)),
   })
   if (!res.ok) throw new Error(`Resend: HTTP ${res.status}`)
 }
@@ -122,11 +122,16 @@ Deno.serve(async (req) => {
       hayDestinatario: !!TO_EMAIL,
       ahora: new Date(),
     })
+    // Copias: log sin direcciones (sin configurar, inválidas o repetidas); el correo sale igual al principal.
+    const lc = logCopias(CC_CRUDO, COPIAS)
+    if (lc && r.status === 200 && r.body.enviado === true) {
+      (lc.estado === 'sin_configurar' ? console.log : console.warn)(JSON.stringify({ ref, ...lc }))
+    }
     if (r.status !== 200) {
       if (r.body.code === 'falta_destinatario') console.error(JSON.stringify({ ref, etapa: FALTA_DESTINATARIO, secreto: 'REPORT_TO_EMAIL' }))
       return responder(r.status, { ...r.body, ref })
     }
-    console.log(JSON.stringify({ ref, quien, ...r.body }))
+    console.log(JSON.stringify({ ref, quien, ...r.body, copias: r.body.enviado === true ? COPIAS.copias.length : 0 }))
     return responder(200, { ...r.body, ref })
   } catch (err) {
     console.error(JSON.stringify({ ref, etapa: 'no_controlado', detalle: String(err).replace(/\d{4,}/g, '#') }))

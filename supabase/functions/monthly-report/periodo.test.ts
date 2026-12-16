@@ -206,8 +206,8 @@ describe('guarda estática: index.ts usa el plan para rangos, comparación y asu
     expect(codigo).toMatch(/calcPropinas\(supabase, plan\.rango\)/)
   })
   it('asuntos y fila de comparación salen del plan (no texto fijo «vs mes anterior» ni asunto armado a mano)', () => {
-    expect(codigo).toMatch(/send\(plan\.asuntoVentas, html\)/)
-    expect(codigo).toMatch(/send\(plan\.asuntoPropinas, html\)/)
+    expect(codigo).toMatch(/send\(plan\.asuntoVentas, html, cc\)/)
+    expect(codigo).toMatch(/send\(plan\.asuntoPropinas, html, cc\)/)
     // La fila de comparación vive en la plantilla (plantilla.ts, 16-nov): sale de plan.comparacion.
     const plantilla = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'plantilla.ts'), 'utf8')
       .split('\n').filter(l => !l.trim().startsWith('//')).join('\n')

@@ -118,6 +118,24 @@ describe('CashTurno · modal del pago · posible pago repetido', () => {
     expect(confirmarSpy).not.toHaveBeenCalled()
   })
 
+  // (16-dic, menor de #548) A y B ya son un par (mismo proveedor, monto y día). Cambiar SOLO la referencia de A no cambia
+  // proveedor ni monto: no se vuelve a preguntar (el par ya está en Pendientes) y el cambio sigue con su autorización.
+  it('editar solo la referencia de un pago que ya tiene par: sin aviso, pide autorización y guarda, sin marca', async () => {
+    const bIgual = { ...pagoB, amount_crc: 15000 } as unknown as CashMovement
+    render(
+      <CashTurno openSession={session} suppliers={[supplier]} sessions={[session]} sessionMovements={[pagoA]} allMovements={[bIgual]}
+        onSessionOpen={vi.fn()} onSessionClose={vi.fn()} onMovAdded={vi.fn()} onError={vi.fn()} onRefresh={vi.fn()} />)
+    fireEvent.click(screen.getByTitle('Editar'))
+    expect((screen.getByLabelText('Monto ₡ del pago') as HTMLInputElement).value).toBe('15000')
+    fireEvent.change(screen.getByPlaceholderText('Nº factura, descripción del pago...'), { target: { value: 'Ref ficticia nueva' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '✓ Guardar cambios' })) })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(requireManagerSpy).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(createCashMovementSpy).toHaveBeenCalledTimes(1))
+    expect(createCashMovementSpy.mock.calls[0][0]).toMatchObject({ supplier_id: 'sup-1', amount_crc: 15000 })
+    expect(confirmarSpy).not.toHaveBeenCalled()
+  })
+
   it('monto distinto (₡2): sin aviso, sigue el cambio de siempre y sin marca', async () => {
     renderTurno(); await editarA('20002')
     expect(screen.queryByRole('alertdialog')).toBeNull()

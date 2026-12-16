@@ -47,6 +47,13 @@ una encuesta para el jefe de Cocina y el de Barra con los productos sin lugar; l
 lee, manager de cualquier local, retomar sin borrador, borrador de cualquier aparato, aparato fuera de su área, lo enviado
 sigue en la lista, responder no mira la lista, lugar de otra área, presentación fuera de la lista, presentación no
 obligatoria, la lista no manda las opciones) · rollback ok. Todo en una transacción descartada (staging sigue en 268).
+- **16-dic (menores del verificador, después del merge):** el caso **C49** pasa a probar las DOS tablas de configuración
+  (`inv_encuesta_presentacion` e `inv_encuesta_config`) con lectura **y** escritura (`select`, `insert`, `update`, `delete`),
+  como anon, manager del local y owner: todo 42501, y la ventana de A sigue en 90. Se probó suelto en staging (transacción
+  descartada): normal → verde; con `grant select, update … to authenticated` → cae. La batería entera ya no corre tal cual en
+  staging (la 269 está aplicada desde el 15-dic; aplicarla otra vez choca): sigue siendo la del pase. La cuenta del PR #554
+  decía «14 mutaciones»: son **18** (la lista de arriba). Contrato nuevo: la ventana usa el día CR
+  (`America/Costa_Rica`, `invEncuesta.contrato269.test.ts`).
 
 ## Después
 1. Ledger: exactamente 1 fila `269` con su `name`.

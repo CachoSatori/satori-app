@@ -72,6 +72,17 @@ describe('contrato 269 — encuesta de ubicación', () => {
     expect(cuerpo).not.toMatch(/\b90\b|interval/)
   })
 
+  // (16-dic, menor de #554) «hoy» de la ventana es el día de Costa Rica: con current_date (UTC en la base) o now()::date,
+  // de 18:00 a 24:00 CR la ventana corría un día y entraba o salía un producto comprado justo en el borde.
+  it('ventana de compras: «hoy» es el día CR (America/Costa_Rica), nunca current_date ni now()::date', () => {
+    const i = sql.indexOf('create function public._inv_encuesta_productos')
+    const cuerpo = sql.slice(i, sql.indexOf('$$;', i)).split('\n').filter(l => !l.trim().startsWith('--')).join('\n')
+    const ventana = cuerpo.match(/m\.fecha\s*>=\s*([^\n]+?)\s*-\s*k\.dias_compra/)
+    expect(ventana, 'la ventana m.fecha >= <hoy> - k.dias_compra').not.toBeNull()
+    expect(ventana![1].replace(/\s+/g, ' ')).toMatch(/^\(now\(\) at time zone 'America\/Costa_Rica'\)::date$|^public\._inv_hoy_cr\(\)$/)
+    expect(cuerpo).not.toMatch(/current_date|now\(\)::date|localtimestamp|current_timestamp::date/i)
+  })
+
   it('la lista de productos solo manda id, nombre, unidad y contenido', () => {
     const i = sql.indexOf('create function public.inv_encuesta_ubicacion')
     const cuerpo = sql.slice(i, sql.indexOf('end $$;', i))

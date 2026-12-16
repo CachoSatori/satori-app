@@ -253,3 +253,17 @@
 .enc-otra { flex-wrap: wrap; }
 .enc-otra-texto { flex: 1 1 140px; min-height: 40px; padding: 0.35rem 0.5rem; border: 1px solid var(--c-linea); border-radius: 6px;
   background: var(--c-fondo); color: var(--c-tinta); font-size: 1rem; }
+/* 270 · «Lugares y orden» en la tablet: todo se toca con el dedo (manija, flechas y botones de 44 px o más). */
+.lug .cnt-manija { min-width: 44px; min-height: 44px; padding: 0.5rem; font-size: 1.5rem; display: inline-flex; align-items: center; justify-content: center; }
+.lug .cnt-ordenable-flechas button { min-width: 44px; min-height: 44px; font-size: 1rem; }
+.lug .cnt-link { min-height: 40px; padding: 0.4rem 0.3rem; font-size: 0.95rem; }
+.lug .cnt-link:disabled { opacity: 0.4; cursor: not-allowed; }
+.lug-fila { padding: 0.2rem 0; }
+.lug-prod { flex-wrap: wrap; }
+.lug-contado { margin-left: 0.4rem; padding: 0.05rem 0.4rem; border: 1px solid var(--c-oro); border-radius: 99px; color: var(--c-oro-texto); font-size: 0.75rem; }
+.lug-confirmar { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--c-oro); border-radius: 8px; }
+.lug-confirmar .cnt-accion { flex: 0 0 auto; }
+.lug-destinos { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.lug-nuevo { margin-top: 0.5rem; }
+.cnt-accion.peligro { border-color: var(--c-laca); color: var(--c-laca); font-weight: 700; }
+.lug-boton { border-color: var(--c-linea); }

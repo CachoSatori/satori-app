@@ -11,6 +11,10 @@ import { NOMBRE_AREA, type Area } from './conteoLogica'
 import { encuestaAbrir, encuestaEnviar, encuestaResponder } from '../../../shared/api/invEncuesta'
 import EncuestaUbicacion, { type FuenteEncuesta } from './EncuestaUbicacion'
 import { areaDelLink, pideEncuesta } from './encuestaLogica'
+import { lugaresAparatoLeer, lugarAparatoBaja, lugarAparatoGuardar, lugarAparatoOrdenar, lugarAparatoSacar, lugaresAparatoOrdenar } from '../../../shared/api/invLugaresAparato'
+import LugaresAparato, { type FuenteLugares } from './LugaresAparato'
+import { areaDelLinkLugares, ayer, lecturaLocal, lugaresAMedias, pideLugares } from './lugaresLogica'
+import { todayCR } from '../../../shared/utils'
 import './conteo.css'
 
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
@@ -45,13 +49,13 @@ export default function ConteoAparato({ propia = false }: { propia?: boolean } =
       {!cred || habilitarOtra ? (
         <Activar onListo={c => { setCred(c); setHabilitarOtra(false) }} onCancelar={cred ? () => setHabilitarOtra(false) : undefined} />
       ) : (
-        <ConAparato key={cred.credencial} cred={cred} onRehabilitar={() => setHabilitarOtra(true)} />
+        <ConAparato key={cred.credencial} cred={cred} propia={propia} onRehabilitar={() => setHabilitarOtra(true)} />
       )}
     </div>
   )
 }
 
-function ConAparato({ cred, onRehabilitar }: { cred: CredencialAparato; onRehabilitar: () => void }) {
+function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; propia: boolean; onRehabilitar: () => void }) {
   const [noHabilitado, setNoHabilitado] = useState(false)
   const fuente = useMemo<FuenteConteo>(() => ({
     modo: 'aparato', local: cred.local, areas: cred.areas, almacen: almacenLocal(CLAVE_COLA),
@@ -83,10 +87,42 @@ function ConAparato({ cred, onRehabilitar }: { cred: CredencialAparato; onRehabi
     if (pideEncuesta(window.location.hash)) window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setEncuesta(null); setVuelta(v => v + 1)
   }
+  // 270: «Lugares y orden» (solo en Satori Conteo, /conteo/): botón en el inicio y link directo #lugares. Lo usa el jefe del área.
+  const fuenteLugares = useMemo<FuenteLugares>(() => ({
+    empleados: async area => {
+      const r = await aparatoCatalogo(cred.credencial, area)
+      return r.ok ? { ok: true, data: r.data.empleados } : r
+    },
+    leer: (area, empleado) => lugaresAparatoLeer(cred.credencial, area, empleado),
+    guardar: (area, empleado, lugar, nombre) => lugarAparatoGuardar(cred.credencial, area, empleado, lugar, nombre),
+    ordenarLugares: (area, empleado, ids) => lugaresAparatoOrdenar(cred.credencial, area, empleado, ids),
+    baja: (area, empleado, lugar) => lugarAparatoBaja(cred.credencial, area, empleado, lugar),
+    ordenarProductos: (area, empleado, lugar, ids) => lugarAparatoOrdenar(cred.credencial, area, empleado, lugar, ids),
+    sacar: (area, empleado, lugar, producto, destino) => lugarAparatoSacar(cred.credencial, area, empleado, lugar, producto, destino),
+    aMedias: () => lugaresAMedias(cred.local, lecturaLocal(almacenLocal(CLAVE_COLA).leer()), ayer(todayCR())),
+  }), [cred])
+  const [lugares, setLugares] = useState<{ area: Area | null } | null>(() => {
+    const h = typeof window === 'undefined' ? '' : window.location.hash
+    if (!propia || !pideLugares(h)) return null
+    const a = areaDelLinkLugares(h)
+    return { area: a && cred.areas.includes(a) ? a : null }
+  })
+  const salirLugares = () => {
+    if (pideLugares(window.location.hash)) window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    setLugares(null); setVuelta(v => v + 1)
+  }
   if (encuesta) return <EncuestaUbicacion fuente={fuenteEncuesta} area={encuesta} onSalir={salirEncuesta} />
+  if (lugares) return <LugaresAparato fuente={fuenteLugares} areas={cred.areas} areaInicial={lugares.area} onSalir={salirLugares} />
   return (
     <>
       <BotonesEncuesta key={vuelta} fuente={fuenteEncuesta} areas={cred.areas} onAbrir={setEncuesta} />
+      {propia && (
+        <div className="cnt-mensaje lug-inicio">
+          <button type="button" className="cnt-accion lug-boton" data-testid="boton-lugares" onClick={() => setLugares({ area: null })}>
+            Lugares y orden
+          </button>
+        </div>
+      )}
       {noHabilitado && (
         <div className="cnt-mensaje">
           <Aviso tipo="error" titulo="Este aparato ya no está habilitado.">

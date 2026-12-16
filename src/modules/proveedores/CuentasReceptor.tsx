@@ -5,14 +5,12 @@ import { useEffect, useState } from 'react'
 import { dateCR } from '../../shared/utils'
 import { CUENTA_VALIDA, DESTINOS, TEXTO_DESTINO, normalizarCuenta, type DestinoCuenta } from '../../shared/fe/cuentaReceptor'
 import { leerMarcaFe } from './marcaFacturaElectronica'
-import { guardarRegla, leerCuentas, puedeEditarCuentas, puedeVerCuentas, SIN_CUENTAS, type CuentasProveedor } from './cuentasReceptor'
+import {
+  efectoRegla, guardarRegla, leerCuentas, puedeEditarCuentas, puedeVerCuentas, SIN_CUENTAS, TEXTO_CONFIRMAR_CUENTA, type CuentasProveedor,
+} from './cuentasReceptor'
 
 const GRIS = { fontSize: '0.75rem', color: 'var(--c-gris)' } as const
 const SIN_REGLA = ''
-
-export const TEXTO_CONFIRMAR_CUENTA = (cuenta: string, destino: DestinoCuenta | null) =>
-  `Cuenta «${cuenta}»: ${destino ? TEXTO_DESTINO[destino].toLowerCase() : 'sin regla'}. ` +
-  'Aplica a las facturas que lleguen desde ahora (las anteriores no cambian). ¿Guardar?'
 
 export default function CuentasReceptor({ supplierId, rol }: { supplierId: string; rol: string | null | undefined }) {
   const [datos, setDatos] = useState<CuentasProveedor | null>(null)
@@ -20,6 +18,7 @@ export default function CuentasReceptor({ supplierId, rol }: { supplierId: strin
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [nueva, setNueva] = useState('')
+  const [nuevaDestino, setNuevaDestino] = useState(SIN_REGLA)
   const ver = puedeVerCuentas(rol)
   const editable = puedeEditarCuentas(rol)
 
@@ -42,9 +41,9 @@ export default function CuentasReceptor({ supplierId, rol }: { supplierId: strin
   const cambiar = async (cuenta: string, valor: string) => {
     if (!editable || guardando) return
     const destino = valor === SIN_REGLA ? null : (valor as DestinoCuenta)
-    if (!window.confirm(TEXTO_CONFIRMAR_CUENTA(cuenta, destino))) return
+    if (!window.confirm(TEXTO_CONFIRMAR_CUENTA(cuenta, destino, efectoRegla(d.reglas, cuenta, destino, marcaPendiente)))) return
     setGuardando(true); setError(null)
-    try { await guardarRegla(supplierId, cuenta, destino); setDatos(await leerCuentas(supplierId)); setNueva('') }
+    try { await guardarRegla(supplierId, cuenta, destino); setDatos(await leerCuentas(supplierId)); setNueva(''); setNuevaDestino(SIN_REGLA) }
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar la regla') }
     finally { setGuardando(false) }
   }
@@ -57,7 +56,8 @@ export default function CuentasReceptor({ supplierId, rol }: { supplierId: strin
       <p style={{ fontSize: '0.85rem', fontWeight: 600, margin: 0 }}>🧾 Cuentas del receptor (facturas electrónicas)</p>
       <p style={GRIS}>
         Si el proveedor factura a varias cuentas (el texto entre paréntesis del receptor), elegí qué hacer con cada una.
-        {' '}Sin reglas, todas sus facturas siguen igual que antes.
+        {' '}Sin reglas, todas sus facturas siguen igual que antes. Con una sola regla (aunque sea «Normal»), las cuentas
+        {' '}sin regla dejan de generar pendiente y no se clasifican solas.
       </p>
       {cuentas.length > 0 && (
         <table style={{ fontSize: '0.8rem', borderCollapse: 'collapse', width: '100%' }}>
@@ -96,8 +96,13 @@ export default function CuentasReceptor({ supplierId, rol }: { supplierId: strin
         <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.4rem' }}>
           <input aria-label="Cuenta nueva" placeholder="Cuenta (texto entre paréntesis)" value={nueva} maxLength={40}
             onChange={e => setNueva(e.target.value)} />
-          <button type="button" disabled={guardando || !CUENTA_VALIDA.test(nuevaNorm) || cuentas.includes(nuevaNorm)}
-            onClick={() => void cambiar(nuevaNorm, 'normal')}>Agregar</button>
+          <select aria-label="Qué hacer con la cuenta nueva" value={nuevaDestino} onChange={e => setNuevaDestino(e.target.value)}>
+            <option value={SIN_REGLA}>Elegí qué hacer…</option>
+            {DESTINOS.map(x => <option key={x} value={x}>{TEXTO_DESTINO[x]}</option>)}
+          </select>
+          <button type="button"
+            disabled={guardando || nuevaDestino === SIN_REGLA || !CUENTA_VALIDA.test(nuevaNorm) || cuentas.includes(nuevaNorm)}
+            onClick={() => void cambiar(nuevaNorm, nuevaDestino)}>Agregar</button>
         </div>
       )}
       {!editable && <p style={GRIS}>🔒 Las reglas por cuenta las pone o las saca el dueño.</p>}

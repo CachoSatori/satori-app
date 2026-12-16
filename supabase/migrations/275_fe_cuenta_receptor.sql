@@ -40,7 +40,7 @@
 --        (idempotente por clave) para que la factura no quede sin su pendiente. En el insert lo hace el trigger de la 272.
 --      · Anota lo aplicado en fe_cuenta_aplicada (una fila por FE). Un error NUNCA frena la ingesta (warning).
 --   8. fe_receptor_completar(clave, sha, nombre): SOLO service_role, para el script de reparseo
---      (scripts/fe/275-reparseo-receptor.mjs, se corre en prod con firma): llena receptor_nombre solo si está vacío y
+--      (scripts/fe/275-reparseo-receptor.ts, se corre en prod con firma): llena receptor_nombre solo si está vacío y
 --      solo con el XML de ese sha. No pisa nada.
 -- NO toca: _fe_pendiente_generar ni ninguna escritura a cash_movements (I5), fe_conciliacion, fe_reclasificar, la vista
 -- fe_comprobantes_pl, sagrados, cierres. Sin pg_net. Las FE viejas no generan nada (desde = la regla).

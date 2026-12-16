@@ -3,7 +3,7 @@
 // «Genera su pendiente en Caja» (necesita además la marca «genera su pendiente» de la 272), «Otra empresa (fuera del P&L)»
 // o «Normal». Solo el dueño las cambia (proveedor_fe_cuenta_regla_guardar, 42501 para el resto); el contador las ve.
 // Sin la 275 (o sin red) la sección queda vacía y sin error.
-import { DESTINOS, type DestinoCuenta } from '../../shared/fe/cuentaReceptor'
+import { DESTINOS, TEXTO_DESTINO, type DestinoCuenta } from '../../shared/fe/cuentaReceptor'
 
 export interface ReglaCuenta { cuenta: string; destino: DestinoCuenta; desde: string | null }
 export interface CuentaVista { cuenta: string; n: number; ultima: string | null }
@@ -53,3 +53,36 @@ export async function guardarRegla(supplierId: string, cuenta: string, destino: 
 
 export const puedeEditarCuentas = (rol: string | null | undefined): boolean => rol === 'owner'
 export const puedeVerCuentas = (rol: string | null | undefined): boolean => rol === 'owner' || rol === 'contador'
+
+/** Cómo quedan las reglas del proveedor DESPUÉS de guardar este cambio (para la confirmación). */
+export interface EfectoRegla { reglasDespues: number; pendienteDespues: boolean; marcaPendiente: boolean | null }
+
+/** Efecto de poner `destino` (null = quitar) en `cuenta`, dadas las reglas vigentes. */
+export function efectoRegla(reglas: readonly ReglaCuenta[], cuenta: string, destino: DestinoCuenta | null,
+  marcaPendiente: boolean | null): EfectoRegla {
+  const otras = reglas.filter(r => r.cuenta !== cuenta)
+  return {
+    reglasDespues: otras.length + (destino ? 1 : 0),
+    pendienteDespues: destino === 'pendiente' || otras.some(r => r.destino === 'pendiente'),
+    marcaPendiente,
+  }
+}
+
+// V2 (ronda 2 de #565): una sola regla —aunque sea «Normal»— cambia lo que pasa con TODAS las cuentas sin regla del
+// proveedor (dejan de generar el pendiente de la 272). La confirmación lo dice en claro.
+export const TEXTO_CONFIRMAR_CUENTA = (cuenta: string, destino: DestinoCuenta | null, ef: EfectoRegla) => {
+  const partes = [
+    `Cuenta «${cuenta}»: ${destino ? TEXTO_DESTINO[destino].toLowerCase() : 'sin regla'}.`,
+    'Aplica a las facturas que lleguen desde ahora (las anteriores no cambian).',
+  ]
+  if (ef.reglasDespues > 0) {
+    partes.push('Con reglas puestas, las cuentas SIN regla y las facturas sin cuenta no generan pendiente ni se clasifican solas.')
+    if (ef.marcaPendiente && !ef.pendienteDespues) {
+      partes.push('⚠ Este proveedor tiene la marca «genera su pendiente»: con estas reglas ninguna de sus facturas va a generar pendiente.')
+    }
+  } else {
+    partes.push('Sin reglas, todas las facturas de este proveedor vuelven a funcionar como antes.')
+  }
+  partes.push('¿Guardar?')
+  return partes.join(' ')
+}

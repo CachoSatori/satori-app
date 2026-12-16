@@ -35,6 +35,9 @@
   `f9cb617f086ed7c0ffcd83e5d62a547b`.
 - `_fe_comprobante_genera_pendiente()`: antes `b91dcefb996c020d58d5f50f10985deb` (272) → después
   `5434675660a0efedea724e6b5526814b`.
+- Archivo `supabase/migrations/275_fe_cuenta_receptor.sql`: sha256 `4e2d4ac196b59b3b72ca37424dce12880d7cfab000b84af17d61ecdc547494be`
+  (ronda 2: solo cambió un comentario de cabecera, `.mjs` → `.ts`; los md5 de los cuerpos no cambian y la batería
+  armada por `275_pruebas.py` es byte a byte la misma que se corrió en la ronda 1).
 - La migración se para sin tocar nada si alguno de los «antes» no coincide, si la 273 no está en el ledger o si algo de
   la 275 ya existe. La huella final verifica los «después», triggers y permisos.
 - Edge `fe-ingesta` en prod **antes del merge: versión 37**, `verify_jwt = false` (leído el 16-dic; el pedido decía v36:
@@ -63,17 +66,55 @@ fe_comprobantes where receptor_nombre is not null` crece con la primera FE nueva
 
 ## Puesta en uso (el dueño, en la app, después del merge)
 
-1. Ficha del proveedor X → marca «Factura solo electrónica: genera su pendiente» (si no está).
-2. «Cuentas del receptor»: «Agregar» cuenta A → «Genera su pendiente en Caja»; cuenta B y cuenta C → «Otra empresa».
-3. Opcional, con firma: reparseo (abajo) para que la ficha muestre las cuentas de las FE viejas. **No** cambia nada de
-   esas FE (son anteriores a la regla).
+0. **No cargar ninguna regla hasta ver el nombre del receptor con datos en prod**, o sea: después del deploy de
+   `fe-ingesta` nueva (humo de «Después») **y** del reparseo (abajo). Motivo: una FE sin `receptor_nombre` no tiene
+   cuenta; con reglas puestas cuenta como «sin regla» y **no genera pendiente** (ver «Límites aceptados»). Comprobación
+   (prod, solo lectura; el id del proveedor sale de la ficha, no va al repo ni al chat):
 
-## Reparseo de las FE existentes (script aparte, con firma)
+   ```sql
+   select public._fe_receptor_cuenta(c.receptor_nombre) as cuenta,
+          count(*) as fe, max(c.fecha_emision) as ultima
+     from public.fe_comprobantes c
+     join public.fe_emisor_proveedor ep on ep.cedula = c.emisor_cedula and ep.activo
+    where ep.supplier_id = '<id del proveedor>'
+      and c.fecha_emision >= '2026-11-01'
+    group by 1 order by 1;
+   ```
+
+   Sigue solo si **no** hay fila con `cuenta` nula (o las que quedan se explican) y los conteos dan lo esperado
+   (desde el 1-nov: 27 / 3 / 3), y si al menos una FE **nueva** (recibida después del deploy) trae su cuenta.
+1. Ficha del proveedor X → marca «Factura solo electrónica: genera su pendiente» (si no está).
+2. «Cuentas del receptor»: cuenta A → «Genera su pendiente en Caja»; cuenta B y cuenta C → «Otra empresa». Si una
+   cuenta no aparece en la tabla, «Agregar» pide elegir qué hacer (no trae nada preseleccionado). La confirmación dice
+   qué pasa con las cuentas **sin** regla (dejan de generar pendiente y no se clasifican solas) y avisa con ⚠ si,
+   con la marca puesta, ninguna cuenta quedaría en «Genera su pendiente».
+
+## Reparseo de las FE existentes (script aparte, con firma; antes de cargar reglas)
 
 `scripts/fe/275-reparseo-receptor.ts` (`node --experimental-strip-types …`): baja cada XML de Storage y llama a
 `fe_receptor_completar` (solo service_role), que llena `receptor_nombre` **solo si está vacío** y **solo con el XML de su
 sha**. Sin `--aplicar` solo cuenta por cuenta (sin nombres ni montos). Pide `CONFIRMO_REF` igual al ref de la URL. Lo
 corre el dueño en su terminal; el secreto nunca va al repo ni al chat. Esperado desde el 1-nov para el proveedor X: 27 / 3 / 3.
+
+## Límites aceptados y choques (ronda 2)
+
+- **V1 · FE de la cuenta «pendiente» emitida antes de la regla y recibida después:** con reglas puestas su destino es
+  `antes_de_la_regla` y el trigger de la 272 queda frenado: **no genera pendiente** (sin reglas sí lo habría generado).
+  Lo mismo para una FE sin `receptor_nombre` (Edge vieja o sin reparseo): es «sin regla». Límite aceptado: el arreglo
+  no es trivial (habría que decidir qué hace una FE «antes de la regla» de las cuentas B/C, que hoy tampoco generan, y
+  cambia la huella del trigger de la 272 y la batería). Mitigación: cargar las reglas recién con el paso 0 de «Puesta
+  en uso» y, si una FE queda sin pendiente, el pendiente se carga a mano en Caja como cualquier otro.
+- **V2 · una sola regla cambia a todas las cuentas:** con **cualquier** regla vigente (también «Normal»), el proveedor
+  pasa a «con reglas» y las cuentas sin regla dejan de generar el pendiente de la 272. La base queda así en esta ronda;
+  la ficha lo dice en la confirmación, en el texto de la sección y con ⚠ si no queda ninguna cuenta «pendiente».
+  Propuesta para otra ronda (no hecha): que «Normal» no cuente para «con reglas», o un destino por defecto del proveedor.
+- **La 275 escribe clasificaciones fuera de `fe_reclasificar`:** el trigger inserta en `fe_clasificaciones` (rol
+  `regla_275`) sin tomar el lock de `fe_reclasificar` (`pg_advisory_xact_lock('fe-clase:' || id, 207)`). Lo que impide
+  dos clasificaciones vigentes es el índice único parcial `fe_clasificaciones_vigente_uq (comprobante_id) where vigente`
+  (207). Si chocan (solo posible en el UPDATE del reparseo o de una relectura: en el INSERT la FE todavía no es
+  visible para nadie): si pierde el trigger, el 23505 lo ataja su `exception` (warning, `fe_cuenta_aplicada.resultado
+  = 'error'`) y la ingesta o el reparseo siguen; queda la clasificación de la persona. Si pierde `fe_reclasificar`, la
+  persona ve el error y al reintentar reemplaza la de la regla (la persona manda). Nunca quedan dos vigentes.
 
 ## Criterios de parada
 
@@ -93,4 +134,6 @@ La Edge vieja con la columna nueva funciona (manda `null`); la Edge nueva sin la
 - Regla por **texto de la cuenta** (no por número: el número no está en el XML).
 - Editar reglas: **solo owner** (deciden plata); el contador las ve.
 - Con reglas puestas, una cuenta **sin regla** o sin paréntesis **no hace nada automático** (ni pendiente ni clase).
+  Una regla «Normal» también cuenta como regla (V2, arriba).
+- «Agregar» cuenta **no** trae destino preseleccionado: obliga a elegir (ronda 2).
 - «Pendiente» **requiere** la marca de la 272 (no se pone sola).

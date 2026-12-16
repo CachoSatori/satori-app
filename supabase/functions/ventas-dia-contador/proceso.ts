@@ -8,12 +8,15 @@
 import { elegirQuincena, type Quincena } from './quincena.ts'
 import { armarDetalle, type LogicaApp } from './detalle.ts'
 import { armarCorreo, type Correo } from './correo.ts'
+import type { Propinas } from './propinas.ts'
 
 export const LOCAL_POR_DEFECTO = 'santa-teresa'
 
 export interface Dependencias {
   logica: LogicaApp
   leerDias(rango: { desde: string; hasta: string }, local: string): Promise<Record<string, unknown>>
+  /** Propinas repartidas por empleado de la quincena (propinas.ts). Si falla, el correo sale sin ese adjunto. */
+  leerPropinas(rango: { desde: string; hasta: string }, local: string): Promise<Propinas>
   enviar(c: Correo): Promise<void>
   /** Hay destinatario configurado (secreto REPORT_TO_EMAIL). */
   hayDestinatario: boolean
@@ -58,7 +61,13 @@ export async function procesar(body: unknown, dep: Dependencias): Promise<Result
 
   const dias = await dep.leerDias({ desde: q.desde, hasta: q.hasta }, local)
   const detalle = armarDetalle(dep.logica, dias, q)
-  const correo = armarCorreo(detalle, local, marcaCR(dep.ahora))
+  // Propinas (16-dic): un error de lectura no frena el correo de ventas; la respuesta y el log lo dicen.
+  let propinas: Propinas | null = null
+  let propinasEstado = 'ok'
+  try { propinas = await dep.leerPropinas({ desde: q.desde, hasta: q.hasta }, local) } catch (err) {
+    propinasEstado = /local/i.test(String(err)) ? 'error_local' : 'error_lectura'
+  }
+  const correo = armarCorreo(detalle, local, marcaCR(dep.ahora), propinas)
   if (!dry) await dep.enviar(correo)
 
   const adjuntos = []
@@ -70,6 +79,9 @@ export async function procesar(body: unknown, dep: Dependencias): Promise<Result
       quincena: q.clave, desde: q.desde, hasta: q.hasta,
       dias: detalle.filas.length, dias_con_ventas: detalle.diasConVentas,
       adjuntos, fuente: 'pos',
+      // Sin montos ni nombres: solo conteos.
+      propinas: propinas ? { estado: propinasEstado, turnos: propinas.turnos, personas: propinas.filas.length,
+        cuadra_con_pozo: propinas.pagado === propinas.pozo, sin_dato: propinas.sinDato } : { estado: propinasEstado },
     },
   }
 }

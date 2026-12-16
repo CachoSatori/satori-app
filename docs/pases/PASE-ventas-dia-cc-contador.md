@@ -40,3 +40,17 @@ Después del merge: versión mayor, `verify_jwt` = true en las dos y ezbr distin
 ## 3. Vuelta atrás
 - Sacar la copia sin desplegar: borrar el secreto `VENTAS_DIA_CC_EMAIL` (con firma) → vuelve a salir solo al principal.
 - Código: revert del PR en `main` (Branching vuelve a desplegar la versión anterior).
+
+## 4. PR 2 — Excel «Propinas por empleado» en el correo «Ventas por día» (ampliación del dueño, 16-dic)
+- **Pasa:** `ventas-dia-contador` suma un tercer adjunto, `satori_propinas_<local>_<quincena>.xlsx`: una fila por
+  empleado con lo REPARTIDO (Σ `tip_entries.payout_crc` redondeado, de los turnos cerrados del local en la quincena),
+  turnos, días, horas, columnas por rol del turno y TOTAL; notas con el pozo guardado y la diferencia de redondeo.
+  Lee `locations`, `tip_sessions`, `tip_entries` y `employees` (solo id, nombre, rol, activo). Solo lectura.
+- Si la lectura falla, el correo de ventas sale igual sin ese adjunto (`propinas.estado: error_*` en la respuesta y
+  el log; sin nombres ni montos). Va al destino de siempre y, con el secreto del §2, en copia al contador.
+- **No pasa:** sagrados (`tipCalculations` no se usa ni se toca), esquema, cron, otras Edge.
+- **Control en prod (solo lectura, 16-dic):** 1.ª quincena de dic, Santa Teresa: 29 turnos, 12 personas (1 de baja),
+  Σ repartido = la suma del Quincenal; el pozo guardado da ₡2 menos (redondeo por turno en 7 turnos, ±₡1–2). La
+  cifra exacta va en el PR, no en el repo.
+- **Prueba después del merge:** `dry_run: true` arma los tres adjuntos sin mandar (la respuesta trae
+  `propinas: {estado, turnos, personas, cuadra_con_pozo}`); comparar `turnos` y `personas` con la consulta del PR.

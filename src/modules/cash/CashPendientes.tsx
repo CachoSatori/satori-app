@@ -3,7 +3,8 @@ import type { CashMovement, CashSession, Supplier, SupplierCredit, CreditApplica
 import { updateMovementStatus, updateCashMovement, sendPagoProveedorEmail } from '../../shared/api/cash'
 import { aprobacionPropinaFields } from './propinaPago'
 import { fi, fd } from './cashUtils'
-import { dateCR } from '../../shared/utils'
+import { dateCR, todayCR } from '../../shared/utils'
+import { infoPendienteFe, textoVence } from './pendienteFe'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { saldoResidual, saldoCredito, facturaAplicado, diaDelMovimiento } from './supplierCredits'
 import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
@@ -58,6 +59,7 @@ const PROPINAS_KEY = '__propinas__'
 
 export default function CashPendientes({ movements, sessions, suppliers, credits, applications, onRefresh, refrescando = false, rol }: Props) {
   const requireManager = useManagerOverride()
+  const hoy = todayCR()   // (mig 272) para «Vence en N días» de los pendientes generados por la FE
   const cruce = useCruceFe(rol)   // compras F2: solo señal, no cambia el pago
   const sesionMap = useMemo(() => new Map(sessions.map(s => [s.id, s])), [sessions])
   // Día del movimiento (regla 11): el del turno; a nivel día, la fecha CR del registro. La usa el FIFO del crédito.
@@ -376,6 +378,16 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                           <td style={{ textAlign: 'right', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--c-azul)' }}>{r.usd ? fd(r.usd) : '—'}</td>
                           <td style={{ fontSize: '0.78rem', color: 'var(--c-tinta)' }}>
                             {r.ref || '—'}
+                            {/* (16-dic, mig 272) generado por la factura electrónica de un servicio: de dónde vino y cuándo vence */}
+                            {!g.esPropinas && (() => {
+                              const fe = infoPendienteFe(r.ref, hoy)
+                              return fe && (
+                                <div data-pendiente-fe={fe.dias < 0 ? 'vencida' : 'al_dia'}
+                                  style={{ fontSize: '0.68rem', fontWeight: 600, marginTop: 2, color: fe.revisar || fe.dias < 0 ? 'var(--c-laca)' : 'var(--c-teal)' }}>
+                                  🧾 Desde la factura electrónica · {textoVence(fe)}{fe.revisar ? ' · revisar antes de pagar' : ''}
+                                </div>
+                              )
+                            })()}
                             {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} />}
                             {!g.esPropinas && movById.get(r.id) && (
                               <SugerenciaGrupo pago={movById.get(r.id)!} conc={cruce.conc} exactas={cruce.exactas} onConfirmado={cruce.recargar} />

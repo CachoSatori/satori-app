@@ -1,0 +1,74 @@
+# PASE-272 · Servicios con factura solo electrónica: la FE genera su transferencia pendiente en Caja
+
+**Firma del dueño requerida** (plata y esquema; escribe `cash_movements`: excepción I5). Rama `claude/servicios-genera-pendiente`.
+Decisiones del dueño 16-dic (pop-up): transferencia pendiente en Caja · en la moneda de la factura · marca del dueño en la ficha.
+
+## Qué pasa y qué no
+- **Pasa:** tablas `proveedor_fe_pendiente_marca` (bitácora de la marca; solo la escribe `proveedor_fe_pendiente_marcar`, SOLO owner) y
+  `caja_pendiente_fe` (una fila por FE, clave única). Trigger `trg_fe_comprobante_genera_pendiente` en `fe_comprobantes` (AFTER INSERT
+  OR UPDATE OF estado_parseo, fecha_emision, tipo, ref_clave, location_id, total_comprobante) → `_fe_pendiente_generar`: factura o
+  tiquete leída, de un proveedor **marcado**, emitida **desde la marca** → UN `cash_movements` igual al de la app para una
+  transferencia pendiente de proveedor (`egreso_mercaderia` · `Transferencia` · `Banco` · `pendiente`, **sin turno**, moneda de la FE,
+  local de la FE, `created_by` = el owner que marcó) unido a su FE en `fe_pago_grupos` (origen `fe_servicio_272`). NC: no genera; pasa
+  la factura a «revisar» y antepone «⚠ REVISAR» a la descripción de SU pendiente. Pago igual ya cargado a mano (±7 días) → `ya_cargado`.
+  Dos FE iguales el mismo día → par «es otro pago» (266) para que no avise contra sí mismo. Error → `error`, la ingesta sigue.
+- **No pasa:** no toca el parser ni la Edge `fe-ingesta`, `fe_conciliacion`, 264, 235, 266 (salvo ese insert), sagrados, cierres,
+  turnos, ni ningún movimiento que no haya creado ella. Sin `pg_net`. **No crea pendientes al aplicarse**: hasta que el dueño marque
+  un proveedor (script de datos aparte) no pasa nada.
+
+## SHA y huellas
+- SHA del PR: el de la cabeza al firmar (ver el PR). Sagrados sin cambio (hashes en el PR).
+- Guarda: `fe_pago_grupos_origen_chk` = el de la 264; nada de la 272 existe; la 272 no está en el ledger.
+
+## Responsables
+- Ejecución: sesión coordinadora del día (turno de prod). Control: el dueño (no la misma persona).
+
+## Prerrequisitos
+- Firma del dueño sobre el SHA. Ledger de prod = 271 al leerlo (si entró otra, renumerar: R16).
+- Vía: **merge → Branching** (no a mano).
+
+## Lecturas previas en prod (solo lectura, 16-dic, ledger 271)
+- 1.309 FE; ~44 por día; pico de 847 en una hora (re-lecturas en lote).
+- Los 3 servicios pedidos (internet, agua, purificadores): internet 7 FE, todas en «revisar» (fecha ilegible); agua 5 facturas + 2 NC,
+  todas en «revisar»; purificadores 6 ok + 1 revisar, en USD, condición 02 con plazo de 8 a 60 días. **Ninguno existe como proveedor ni
+  tiene el emisor vinculado** (el script de datos los da de alta). El de purificadores ya es «proveedor de servicios» de la 211 (pago
+  por banco); con la 272 su pago pasa a Caja → Pendientes. Ninguna de sus FE tiene pago unido ni foto.
+
+## P2 (staging, transacción descartada)
+- 600 FE insertadas (300 de un proveedor marcado que generan 300 pendientes + 300 sin marca): **759 ms con el trigger vs 145 ms
+  sin él** → ~1 ms por FE (~2 ms la que genera). El pico real (847 en una hora) suma < 2 s repartidos. Meta: no frenar la ingesta. OK.
+
+## Prueba en staging
+`python3 scripts/sql/272_pruebas.py` → conector de STAGING, todo en ROLLBACK.
+- 16-dic: **272-OK 35 de 35 · 10 mutaciones muerden** (sin idempotencia, una marca sacada cuenta, $ como ₡, sin plazo de la FE, la NC
+  no pasa a revisar, sin fecha de corte, el manager también marca, sin unir a la FE —264 la ofrecería—, sin «es otro pago» —266—,
+  efectivo en vez de transferencia). La corrida anterior con P2 + C35 (300/300) también pasó esos casos salvo dos que se arreglaron
+  en la batería (C19 y C30, errores de la prueba, no de la migración).
+- Scripts de datos: probados en staging en transacción descartada con FE ficticias de las 3 cédulas, contra una versión reducida de
+  la 272 (misma marca y mismos inserts): 3 altas + 3 marcas sin pendientes; diciembre genera solo las FE leídas y es idempotente;
+  la vuelta atrás desmarca; el rollback completo de la migración deja el check de la 264.
+
+## Humo antes y después (prod, solo lectura)
+- Antes: `select max(version) from supabase_migrations.schema_migrations` = 271; `select count(*) from cash_movements` = N.
+- Después: ledger 272 con su `name`; las 2 tablas, 6 funciones y el trigger existen; `has_function_privilege('authenticated',
+  'public._fe_pendiente_generar(uuid,boolean)','execute')` = false; `select count(*) from cash_movements` = N (no crea nada solo);
+  `select count(*) from caja_pendiente_fe` = 0.
+
+## Criterios de parada
+- La guarda falla, el ledger no es 271, o `cash_movements` cambia de cantidad al aplicar → se para y se avisa.
+
+## Vuelta atrás
+- `scripts/sql/272_rollback.sql`: paso 1 SIEMPRE saca el trigger (apaga la generación). Si ya hubo pendientes reales, se para ahí
+  (no se borra actividad; los pendientes se pagan o rechazan en Caja). Sin actividad saca todo y vuelve el check de la 264.
+  Con la 272 en el ledger, como migración nueva (regla 10).
+
+## Orden
+1. Firma → merge (Branching aplica la 272) → humo «después».
+2. Firma aparte → `servicios-marca-prod.sql` (fuera del repo): alta de los 3 servicios + marca.
+3. Opcional, lo decide el dueño: `servicios-diciembre-prod.sql` (FE de diciembre), DESPUÉS del arreglo del parser de fechas.
+4. Validación física: Caja → Pendientes y la ficha del proveedor.
+
+## Firma y bitácora
+| Fecha y hora (-06:00) | Qué | Quién | Resultado |
+|---|---|---|---|
+| | Firma del SHA | dueño | |

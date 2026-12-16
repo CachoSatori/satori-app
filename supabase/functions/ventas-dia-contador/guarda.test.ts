@@ -36,13 +36,19 @@ describe('guardas de ventas-dia-contador', () => {
       expect(t, f).not.toMatch(/[^\s'"`<]+@(?!resend\.dev)[a-z0-9-]+\.[a-z]{2,}/i)
     }
   })
-  it('ventas solo del PoS (R18) y sin leer employees', () => {
+  it('ventas solo del PoS (R18); employees solo en la lectura de propinas y solo id, nombre, rol y activo', () => {
     for (const f of fuentes) {
       expect(leer(f), f).not.toMatch(/from\(\s*['"]ventas_(dias|hist)['"]/)
-      expect(leer(f), f).not.toMatch(/from\(\s*['"]employees['"]/)
+      if (f !== 'lecturaPropinas.ts') expect(leer(f), f).not.toMatch(/from\(\s*['"]employees['"]/)
     }
+    // Propinas por empleado (16-dic): el nombre sale de employees, sin teléfono, correo, cédula ni datos de pago.
+    expect(leer('lecturaPropinas.ts')).toMatch(/from\('employees'\)\s*\.select\('id, full_name, role, is_active'\)/)
+    expect(leer('lecturaPropinas.ts').match(/\.select\(/g)?.length).toBe(4)
     expect(leer('lecturaPos.ts')).toMatch(/'pos_ndf_tickets'/)
     expect(leer('lecturaPos.ts')).toMatch(/\.eq\('estado', 'C'\)/)
+  })
+  it('index.ts pasa la lectura de propinas (log sin datos si falla)', () => {
+    expect(idx).toMatch(/leerPropinas: \(rango, local\) => propinasDeQuincena\(supabase, rango, local\)/)
   })
   it('index.ts usa procesar + diasDelPos y manda los adjuntos a Resend', () => {
     expect(idx).toMatch(/await procesar\(body, \{/)

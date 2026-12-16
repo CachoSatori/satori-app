@@ -28,6 +28,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { copiasDe, cuerpoResend, destinatarioDe, FALTA_DESTINATARIO, logCopias, SECRETO_COPIAS } from './destinatario.ts'
 import { diasDelPos, logica } from './lecturaPos.ts'
+import { propinasDeQuincena } from './lecturaPropinas.ts'
 import { procesar } from './proceso.ts'
 import type { Correo } from './correo.ts'
 import type { LogicaApp } from './detalle.ts'
@@ -118,6 +119,11 @@ Deno.serve(async (req) => {
     const r = await procesar(body, {
       logica: logica as unknown as LogicaApp,
       leerDias: (rango, local) => diasDelPos(supabase, rango, local),
+      // Propinas por empleado (16-dic): si falla, el correo sale sin ese adjunto y queda el log (sin datos).
+      leerPropinas: (rango, local) => propinasDeQuincena(supabase, rango, local).catch((err) => {
+        console.error(JSON.stringify({ ref, etapa: 'propinas', detalle: String(err).replace(/\d{4,}/g, '#') }))
+        throw err
+      }),
       enviar: send,
       hayDestinatario: !!TO_EMAIL,
       ahora: new Date(),

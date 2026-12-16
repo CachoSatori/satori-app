@@ -13,6 +13,7 @@
 //      al despliegue. La prueba lo abre con SheetJS (lectura) para confirmar que es un .xlsx válido.
 // ─────────────────────────────────────────────────────────────────────────────────────────
 import { COLUMNAS, r2, type Detalle } from './detalle.ts'
+import { etiquetaRol, type Propinas } from './propinas.ts'
 
 // ── CSV ──────────────────────────────────────────────────────────────────────────────────────
 const BOM = '﻿'
@@ -133,16 +134,85 @@ const WB_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 const libro = (hoja: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${esc(hoja)}" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`
 
-export function aXlsx(d: Detalle, titulo: string, subtitulo: string): Uint8Array {
-  const hoja = `Ventas ${d.quincena.clave}`   // ≤ 31 caracteres, sin caracteres prohibidos
+function libroXlsx(hoja: string, hojaXml_: string): Uint8Array {
   return zipStore([
     ['[Content_Types].xml', CONTENT_TYPES],
     ['_rels/.rels', RELS],
     ['xl/workbook.xml', libro(hoja)],
     ['xl/_rels/workbook.xml.rels', WB_RELS],
     ['xl/styles.xml', ESTILOS],
-    ['xl/worksheets/sheet1.xml', hojaXml(d, titulo, subtitulo)],
+    ['xl/worksheets/sheet1.xml', hojaXml_],
   ])
+}
+
+export function aXlsx(d: Detalle, titulo: string, subtitulo: string): Uint8Array {
+  const hoja = `Ventas ${d.quincena.clave}`   // ≤ 31 caracteres, sin caracteres prohibidos
+  return libroXlsx(hoja, hojaXml(d, titulo, subtitulo))
+}
+
+// ── Propinas por empleado (pedido del dueño, 16-dic) ─────────────────────────────────────────────
+/** Columna de Excel por índice (0 → A, 26 → AA). */
+export function letra(i: number): string {
+  let s = '', k = i + 1
+  while (k > 0) { const r = (k - 1) % 26; s = String.fromCharCode(65 + r) + s; k = Math.floor((k - 1) / 26) }
+  return s
+}
+export const COLUMNAS_PROPINAS_FIJAS = ['Empleado', 'Estado', 'Turnos', 'Días', 'Horas']
+
+export function hojaPropinasXml(p: Propinas, titulo: string, subtitulo: string): string {
+  const cols = [...COLUMNAS_PROPINAS_FIJAS, ...p.roles.map(r => `${etiquetaRol(r)} (₡)`), 'Total (₡)']
+  const filas: Celda[][] = []
+  filas.push([txt(titulo, 1)])
+  filas.push([txt(subtitulo, 2)])
+  filas.push([])
+  filas.push(cols.map(c => txt(c, 3)))
+  const primera = FILA_ENCABEZADO_XLSX + 1
+  for (const f of p.filas) {
+    filas.push([
+      txt(f.nombre, 6), txt(f.baja ? 'Baja' : 'Activo', 6), num(f.turnos, 4), num(f.dias, 4), num(f.horas, 7),
+      ...p.roles.map(r => num(f.porRol[r] ?? 0, 8)), num(f.total, 8),
+    ])
+  }
+  const ultima = primera + p.filas.length - 1
+  const suma = (j: number) => p.filas.length > 0 ? `SUM(${letra(j)}${primera}:${letra(j)}${ultima})` : undefined
+  const totRol = (r: string) => p.filas.reduce((t, f) => t + (f.porRol[r] ?? 0), 0)
+  filas.push([
+    txt('TOTAL', 9), { t: 'vacia', s: 12 }, num(p.turnos, 11), { t: 'vacia', s: 12 }, { t: 'vacia', s: 12 },
+    ...p.roles.map((r, k) => num(totRol(r), 11, suma(5 + k))),
+    num(p.pagado, 11, suma(5 + p.roles.length)),
+  ])
+  filas.push([])
+  const notas = [
+    p.turnos === 0 ? 'Sin turnos cerrados en la quincena.' : `Turnos cerrados: ${p.turnos}. Pozo guardado: ₡${p.pozo.toLocaleString('en-US')}.`,
+  ]
+  const dif = p.pagado - p.pozo
+  if (p.turnos > 0 && dif !== 0) notas.push(`Diferencia repartido − pozo: ₡${dif} (redondeo a colones de cada turno al repartir).`)
+  if (p.pozoSinDato > 0) notas.push(`Turnos sin pozo guardado: ${p.pozoSinDato}.`)
+  if (p.sinDato > 0) notas.push(`Entradas sin monto guardado (suman 0): ${p.sinDato}.`)
+  notas.push('Montos: lo repartido por la app en cada turno (igual que Propinas → Quincenal). Todo en colones.')
+  for (const t of notas) filas.push([txt(t, 2)])
+  const ncols = cols.length
+  const filasXml = filas.map((cs, i) => {
+    const r = i + 1
+    return `<row r="${r}">${cs.map((c, j) => celdaXml(c, `${letra(j)}${r}`)).join('')}</row>`
+  }).join('')
+  const anchos = [28, 9, 8, 7, 9, ...p.roles.map(() => 14), 15]
+  const colsXml = anchos.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')
+  const fin = letra(ncols - 1)
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+<dimension ref="A1:${fin}${filas.length}"/>
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="${FILA_ENCABEZADO_XLSX}" topLeftCell="A${primera}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<cols>${colsXml}</cols>
+<sheetData>${filasXml}</sheetData>
+<mergeCells count="2"><mergeCell ref="A1:${fin}1"/><mergeCell ref="A2:${fin}2"/></mergeCells>
+<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>
+</worksheet>`
+}
+
+export function aXlsxPropinas(p: Propinas, clave: string, titulo: string, subtitulo: string): Uint8Array {
+  return libroXlsx(`Propinas ${clave}`, hojaPropinasXml(p, titulo, subtitulo))
 }
 
 // ── ZIP «store» (sin compresión) ───────────────────────────────────────────────────────────────

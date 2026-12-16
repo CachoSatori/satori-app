@@ -133,6 +133,23 @@ describe('InvCruceFe', () => {
     fireEvent.click(within(t).getByRole('button', { name: 'Es esta recepción' }))
     await waitFor(() => expect(api.resolverCruce).toHaveBeenCalledWith('c20', 'elegir', 'd20', 0))
   })
+  it('273: la cruzada por el monto del pago dice «por monto del pago» en la tabla; la que cruzó por la foto, no; la candidata por el pago, también', async () => {
+    H.conc = conc({ comprobantes: [
+      fe({ id: 'c30', consecutivo: '00000000000000000030', estado: 'conciliada', metodo: 'cedula_total_fecha', document_id: 'd30', indice: 0, monto_fuente: 'pago' }),
+      fe({ id: 'c31', consecutivo: '00000000000000000031', estado: 'conciliada', metodo: 'cedula_total_fecha', document_id: 'd31', indice: 0, monto_fuente: 'foto' }),
+      fe({ id: 'c8', estado: 'para_revisar', motivo: '2 recepciones posibles (o una que calza con otra factura): elegí cuál', candidatos: [
+        { document_id: 'd8a', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: false, clave_parecida: false, por_pago: true },
+        { document_id: 'd8b', indice: 0, total: 8000, fecha: '2026-11-26', diferencia: 0, exacta: false, clave_parecida: false }] }),
+    ] })
+    render(<InvCruceFe rol="owner" />)
+    await screen.findAllByText(/fact 30/)
+    const f30 = document.querySelector('tr[data-comprobante="c30"]') as HTMLElement
+    const f31 = document.querySelector('tr[data-comprobante="c31"]') as HTMLElement
+    expect(f30.textContent).toMatch(/· por monto del pago/)
+    expect(f31.textContent).not.toMatch(/por monto del pago/)
+    const t8 = document.querySelector('div[data-comprobante="c8"]') as HTMLElement
+    expect(within(t8).getAllByText(/· por monto del pago/)).toHaveLength(1)
+  })
   // PASE-226 §9 (dueño 5-dic, opción b): lo nuevo de PANTALLA solo con el interruptor solo-owner prendido.
   const exactaC20 = () => conc({ comprobantes: [
     fe({ id: 'c20', consecutivo: '00000000000000000020', estado: 'exacta_por_confirmar', metodo: 'exacta', document_id: 'd20', indice: 0,

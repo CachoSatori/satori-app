@@ -38,6 +38,8 @@ export const ETIQUETA_ROL: Record<string, string> = {
 }
 export const etiquetaRol = (r: string) => ETIQUETA_ROL[r] ?? r
 export const SIN_FICHA = '(sin ficha en la app)'
+/** Mensaje de la lectura cuando el local no tiene una única fila en `locations` (proceso.ts lo rotula). */
+export const ERROR_LOCAL = 'local sin coincidencia en locations'
 
 export interface FilaPropina {
   nombre: string
@@ -77,7 +79,7 @@ export function armarPropinas(
   const enRango = sesiones.filter(s => s.session_date >= rango.desde && s.session_date <= rango.hasta)
   const fecha = new Map(enRango.map(s => [s.id, s.session_date]))
   const emp = new Map(empleados.map(e => [e.id, e]))
-  const acc = new Map<string, FilaPropina & { _dias: Set<string>; _turnos: Set<string> }>()
+  const acc = new Map<string, FilaPropina & { _dias: Set<string>; _turnos: Set<string>; _id: string; _puesto: string }>()
   const roles = new Set<string>()
   let pagado = 0, sinDato = 0
 
@@ -92,7 +94,8 @@ export function armarPropinas(
     let fila = acc.get(e.employee_id)
     if (!fila) {
       fila = { nombre: ficha?.full_name?.trim() || SIN_FICHA, baja: ficha ? ficha.is_active === false : false,
-        turnos: 0, dias: 0, horas: 0, porRol: {}, total: 0, _dias: new Set(), _turnos: new Set() }
+        turnos: 0, dias: 0, horas: 0, porRol: {}, total: 0, _dias: new Set(), _turnos: new Set(),
+        _id: e.employee_id, _puesto: ficha?.role ?? '' }
       acc.set(e.employee_id, fila)
     }
     fila._turnos.add(e.session_id)
@@ -104,8 +107,9 @@ export function armarPropinas(
     pagado += monto
   }
 
-  const filas = [...acc.values()].map(({ _dias, _turnos, ...f }) => ({ ...f, turnos: _turnos.size, dias: _dias.size,
-    horas: Math.round(f.horas * 100) / 100 }))
+  distinguirHomonimos([...acc.values()])
+  const filas: FilaPropina[] = [...acc.values()].map(f => ({ nombre: f.nombre, baja: f.baja, turnos: f._turnos.size,
+    dias: f._dias.size, horas: Math.round(f.horas * 100) / 100, porRol: f.porRol, total: f.total }))
     .sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre, 'es'))
   const rolesOrden = [...roles].sort((a, b) => {
     const ia = ORDEN_ROLES.indexOf(a), ib = ORDEN_ROLES.indexOf(b)
@@ -114,6 +118,23 @@ export function armarPropinas(
   let pozo = 0, pozoSinDato = 0
   for (const s of enRango) { const p = n(s.pool_total_crc); if (p === null) pozoSinDato++; else pozo += Math.round(p) }
   return { filas, roles: rolesOrden, turnos: enRango.length, pagado, pozo, pozoSinDato, sinDato }
+}
+
+/**
+ * Dos personas con el mismo nombre no salen iguales: solo cuando chocan se agrega el puesto («Ana (Salonero)») y,
+ * si aún chocan, el final del id («Ana (Salonero · a1b2)»). Nada sensible (ni cédula ni contacto).
+ */
+export function distinguirHomonimos(filas: Array<{ nombre: string; _id: string; _puesto: string }>): void {
+  const chocan = (xs: typeof filas) => {
+    const c = new Map<string, number>()
+    for (const f of xs) c.set(f.nombre, (c.get(f.nombre) ?? 0) + 1)
+    return xs.filter(f => (c.get(f.nombre) ?? 0) > 1)
+  }
+  const base = new Map(filas.map(f => [f, f.nombre]))
+  const puesto = (f: { _puesto: string }) => (f._puesto ? etiquetaRol(f._puesto) : '')
+  const primera = chocan(filas)
+  for (const f of primera) f.nombre = puesto(f) ? `${base.get(f)} (${puesto(f)})` : `${base.get(f)} (${f._id.slice(-4)})`
+  for (const f of chocan(primera)) f.nombre = `${base.get(f)} (${puesto(f) ? `${puesto(f)} · ` : ''}${f._id.slice(-4)})`
 }
 
 /** «santa-teresa» ↔ «Satori Santa Teresa»: el slug del nombre es el local o termina en «-<local>». */

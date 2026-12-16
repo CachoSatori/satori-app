@@ -145,3 +145,18 @@ describe('lectura (sin red): filtros y columnas', () => {
     await expect(propinasDeQuincena(sb, Q1, 'nosara')).rejects.toThrow(/local/)
   })
 })
+
+describe('ronda 2 del verificador', () => {
+  it('homónimos: el puesto solo cuando chocan; si aún chocan, el final del id', () => {
+    const emp: EmpleadoP[] = [
+      { id: 'id-aaaa', full_name: 'Ana Ficticia', role: 'salonero', is_active: true },
+      { id: 'id-bbbb', full_name: 'Ana Ficticia', role: 'barman', is_active: true },
+      { id: 'id-cccc', full_name: 'Ana Ficticia', role: 'barman', is_active: false },
+      { id: 'id-dddd', full_name: 'Beto Ficticio', role: 'salonero', is_active: true },
+    ]
+    const p = armarPropinas([SES[0]], emp.map((e, k) => ent('s1', e.id, 100 * (k + 1))), emp, Q1)
+    const nombres = p.filas.map(f => f.nombre).sort()
+    expect(nombres).toEqual(['Ana Ficticia (Barman · bbbb)', 'Ana Ficticia (Barman · cccc)', 'Ana Ficticia (Salonero)', 'Beto Ficticio'])
+    expect(new Set(nombres).size).toBe(4)
+  })
+})

@@ -68,7 +68,11 @@ export function base64(b: Uint8Array): string {
 }
 
 export interface Adjunto { filename: string; content: string; bytes: number }
-export interface Correo { subject: string; html: string; attachments: Adjunto[] }
+export interface Correo {
+  subject: string; html: string; attachments: Adjunto[]
+  /** true = había propinas pero su Excel falló al armarse: el correo sale sin ese adjunto, con aviso. */
+  propinasNoArmado?: boolean
+}
 
 /** `p` = propinas de la quincena (null si no se pudieron leer: el correo sale igual, sin ese adjunto). */
 export function armarCorreo(d: Detalle, local: string, generadoEn: string, p: Propinas | null = null): Correo {
@@ -80,10 +84,16 @@ export function armarCorreo(d: Detalle, local: string, generadoEn: string, p: Pr
     { filename: `${base}.xlsx`, content: base64(xlsx), bytes: xlsx.length },
     { filename: `${base}.csv`, content: base64(csv), bytes: csv.length },
   ]
+  // El Excel de propinas va en su propio try: si falla al armarse, el de ventas sale igual (con aviso en el cuerpo).
+  let pOk: Propinas | null = null, noArmado = false
   if (p) {
-    const xp = aXlsxPropinas(p, d.quincena.clave, `Satori · Propinas por empleado · ${nombreLocal(local)}`,
-      `Quincena del ${d.quincena.etiqueta} · fuente: reparto guardado de cada turno (Propinas → Quincenal) · generado ${generadoEn} (hora CR)`)
-    attachments.push({ filename: nombreArchivoPropinas(d, local), content: base64(xp), bytes: xp.length })
+    try {
+      const xp = aXlsxPropinas(p, d.quincena.clave, `Satori · Propinas por empleado · ${nombreLocal(local)}`,
+        `Quincena del ${d.quincena.etiqueta} · fuente: reparto guardado de cada turno (Propinas → Quincenal) · generado ${generadoEn} (hora CR)`)
+      cuerpoHtml(d, local, p)   // el párrafo de propinas también tiene que armarse
+      attachments.push({ filename: nombreArchivoPropinas(d, local), content: base64(xp), bytes: xp.length })
+      pOk = p
+    } catch { noArmado = true }
   }
-  return { subject: asunto(d, local), html: cuerpoHtml(d, local, p), attachments }
+  return { subject: asunto(d, local), html: cuerpoHtml(d, local, pOk), attachments, ...(noArmado ? { propinasNoArmado: true } : {}) }
 }

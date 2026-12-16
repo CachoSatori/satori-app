@@ -6,7 +6,7 @@
 //  empleados de esas entradas (`employees`: id, nombre, rol, activo; sin teléfono, correo ni datos de pago).
 //  El cálculo es puro (propinas.ts). Paginado y con orden fijo (R06). El cliente entra por parámetro.
 // ─────────────────────────────────────────────────────────────────────────────────────────
-import { armarPropinas, localDeNombre, type EmpleadoP, type EntradaP, type Propinas, type SesionP } from './propinas.ts'
+import { armarPropinas, ERROR_LOCAL, localDeNombre, type EmpleadoP, type EntradaP, type Propinas, type SesionP } from './propinas.ts'
 import type { Cliente, RangoDias } from './lecturaPos.ts'
 
 const PAGINA = 1000
@@ -45,7 +45,7 @@ export async function propinasDeQuincena(sb: Cliente, rango: RangoDias, local: s
   const from = (t: string) => sb.from(t) as Q
   const locales = await todo('locations', (a, b) => from('locations').select('id, name').order('id').range(a, b))
   const locId = localDeNombre(locales as Array<{ id: string; name: string }>, local)
-  if (!locId) throw new Error('local sin coincidencia en locations')
+  if (!locId) throw new Error(ERROR_LOCAL)
   const sesiones = await todo('tip_sessions', (a, b) => from('tip_sessions')
     .select('id, session_date, pool_total_crc').eq('status', 'closed').eq('location_id', locId)
     .gte('session_date', rango.desde).lte('session_date', rango.hasta).order('id').range(a, b)) as unknown as SesionP[]

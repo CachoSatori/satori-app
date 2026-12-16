@@ -7,7 +7,7 @@ import { procesar, marcaCR, type Dependencias } from './proceso.ts'
 import type { Correo } from './correo.ts'
 import type { LogicaApp } from './detalle.ts'
 import { diasFicticios } from './pruebas.fixtures.ts'
-import { armarPropinas } from './propinas.ts'
+import { armarPropinas, ERROR_LOCAL, type Propinas } from './propinas.ts'
 
 function deps(over: Partial<Dependencias> = {}) {
   const enviados: Correo[] = []
@@ -79,6 +79,23 @@ describe('procesar', () => {
     expect(enviados[0].attachments.map(a => a.filename)).toHaveLength(2)
     expect(enviados[0].html).toContain('no se pudo armar el Excel')
     expect(r.body).toMatchObject({ propinas: { estado: 'error_lectura' } })
+  })
+
+  it('Excel de propinas que no se arma: el correo sale con los adjuntos de ventas y una línea de aviso', async () => {
+    const roto = { filas: [{ nombre: 'X', baja: false, turnos: 1, dias: 1, horas: 1, porRol: null, total: 1 }], roles: ['salonero'],
+      turnos: 1, pagado: 1, pozo: 1, pozoSinDato: 0, sinDato: 0 } as unknown as Propinas
+    const { d, enviados } = deps({ leerPropinas: async () => roto })
+    const r = await procesar({}, d)
+    expect(r.status).toBe(200)
+    expect(enviados[0].attachments.map(a => a.filename)).toEqual(['satori_ventas_dia_santa-teresa_2026-11-1.xlsx', 'satori_ventas_dia_santa-teresa_2026-11-1.csv'])
+    expect(enviados[0].html).toContain('no se pudo armar el Excel')
+    expect(r.body).toMatchObject({ propinas: { estado: 'error_armado' } })
+  })
+
+  it('rótulo del error: solo «local sin coincidencia» es error_local; una caída al leer locations es de lectura', async () => {
+    const con = (msg: string) => deps({ leerPropinas: async () => { throw new Error(msg) } }).d
+    expect((await procesar({}, con(ERROR_LOCAL))).body).toMatchObject({ propinas: { estado: 'error_local' } })
+    expect((await procesar({}, con('lectura locations: canceling statement (local timeout)'))).body).toMatchObject({ propinas: { estado: 'error_lectura' } })
   })
 
   it('sin destinatario (corrida real): 500 y no lee ni manda', async () => {

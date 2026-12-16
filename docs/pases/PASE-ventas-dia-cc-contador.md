@@ -48,6 +48,11 @@ Después del merge: versión mayor, `verify_jwt` = true en las dos y ezbr distin
   Lee `locations`, `tip_sessions`, `tip_entries` y `employees` (solo id, nombre, rol, activo). Solo lectura.
 - Si la lectura falla, el correo de ventas sale igual sin ese adjunto (`propinas.estado: error_*` en la respuesta y
   el log; sin nombres ni montos). Va al destino de siempre y, con el secreto del §2, en copia al contador.
+- Si el Excel falla al armarse, el correo sale igual sin ese adjunto y con aviso (`propinas.estado: error_armado`).
+  Homónimos: el puesto y, si hace falta, el final del id, solo cuando dos nombres chocan.
+- **Diferencia conocida:** el Excel filtra por local (`tip_sessions.location_id`); Propinas → Quincenal no filtra.
+  Hoy da igual (todos los turnos son de Santa Teresa); cuando Nosara cargue turnos, el Quincenal sumará los dos
+  locales y el Excel de cada local solo el suyo. Quincenal no se toca acá.
 - **No pasa:** sagrados (`tipCalculations` no se usa ni se toca), esquema, cron, otras Edge.
 - **Control en prod (solo lectura, 16-dic):** 1.ª quincena de dic, Santa Teresa: 29 turnos, 12 personas (1 de baja),
   Σ repartido = la suma del Quincenal; el pozo guardado da ₡2 menos (redondeo por turno en 7 turnos, ±₡1–2). La

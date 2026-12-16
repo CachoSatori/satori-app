@@ -8,7 +8,7 @@
 import { elegirQuincena, type Quincena } from './quincena.ts'
 import { armarDetalle, type LogicaApp } from './detalle.ts'
 import { armarCorreo, type Correo } from './correo.ts'
-import type { Propinas } from './propinas.ts'
+import { ERROR_LOCAL, type Propinas } from './propinas.ts'
 
 export const LOCAL_POR_DEFECTO = 'santa-teresa'
 
@@ -65,9 +65,12 @@ export async function procesar(body: unknown, dep: Dependencias): Promise<Result
   let propinas: Propinas | null = null
   let propinasEstado = 'ok'
   try { propinas = await dep.leerPropinas({ desde: q.desde, hasta: q.hasta }, local) } catch (err) {
-    propinasEstado = /local/i.test(String(err)) ? 'error_local' : 'error_lectura'
+    // Solo el mensaje propio de «local sin coincidencia»; un error al leer `locations` es de lectura.
+    propinasEstado = String(err).includes(ERROR_LOCAL) ? 'error_local' : 'error_lectura'
   }
   const correo = armarCorreo(detalle, local, marcaCR(dep.ahora), propinas)
+  // Si el Excel de propinas no se pudo armar, el correo sale igual sin ese adjunto (correo.ts) y se dice acá.
+  if (correo.propinasNoArmado) { propinasEstado = 'error_armado'; propinas = null }
   if (!dry) await dep.enviar(correo)
 
   const adjuntos = []

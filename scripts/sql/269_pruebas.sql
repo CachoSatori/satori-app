@@ -107,6 +107,24 @@ exception when others then
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
 create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+-- (16-dic, menor de #554) corre UNA sentencia (lectura o escritura) con ese rol y devuelve su sqlstate ('00000' = pasó).
+-- Lo que haya escrito se deshace siempre (subtransacción).
+create function pg_temp.estado_como(p_uid uuid, p_sql text) returns text language plpgsql as $f$
+declare v text := '00000';
+begin
+  begin
+    perform set_config('request.jwt.claims', case when p_uid is null then json_build_object('role', 'anon')
+                                                  else json_build_object('sub', p_uid, 'role', 'authenticated') end::text, true);
+    if p_uid is null then set local role anon; else set local role authenticated; end if;
+    execute p_sql;
+    raise exception using errcode = 'XX269';
+  exception when others then
+    if sqlstate <> 'XX269' then v := sqlstate; end if;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  return v;
+end $f$;
 -- lista de la encuesta (anon con la credencial del aparato)
 create function pg_temp.enc(ap text, area text) returns jsonb language sql as $f$
   select pg_temp.como(null, format('public.inv_encuesta_ubicacion(%L, %L)', pg_temp.cred(ap), area)) $f$;
@@ -208,9 +226,21 @@ select pg_temp.r('C47 «Otra: ___» con texto libre se guarda y no toca el catá
   $$(select presentacion = 'Bolsa ficticia 3 kg' and presentacion_otra from public.inv_ubicacion_propuestas where producto_id = pg_temp.k('G1') and aparato_id = pg_temp.k('DB'))
     and (select p.nombre = 'Ficticio 269 G1' and p.unidad = 'ud' and p.contenido_base is null from public.inv_productos p where p.id = pg_temp.k('G1'))$$));
 select pg_temp.r('C48 «No sé» en un configurado no lleva presentación', pg_temp.err(pg_temp.resp('DB', 'barra', 'G1', 'E1', null, array[]::text[], false, true, 'Pieza 10 kg')) = '22023');
-select pg_temp.r('C49 la configuración no la lee anon ni authenticated',
-  pg_temp.err(pg_temp.como(null, 'select count(*) from public.inv_encuesta_presentacion')) = '42501'
-  and pg_temp.err(pg_temp.como(pg_temp.k('MA'), 'select count(*) from public.inv_encuesta_presentacion')) = '42501');
+-- C49 (16-dic, menor de #554): las DOS tablas de configuración (presentación y ventana de días), lectura y escritura,
+-- con anon (el aparato), un manager del local y el owner: todo 42501 (solo se cambian con una fila, desde el SQL del dueño).
+select pg_temp.r('C49 la configuración (presentación y ventana) no la leen ni la escriben anon ni authenticated',
+  (select bool_and(pg_temp.estado_como(u.id, s.q) = '42501') from (values (null::uuid), (pg_temp.k('MA')), (pg_temp.k('OW'))) u(id),
+     (values ('select count(*) from public.inv_encuesta_presentacion'),
+             ('insert into public.inv_encuesta_presentacion (location_id, producto_id, opciones) values (''p269a'', gen_random_uuid(), array[''x''])'),
+             ('select count(*) from public.inv_encuesta_config'),
+             ('update public.inv_encuesta_config set dias_compra = 1'),
+             ('insert into public.inv_encuesta_config (location_id, dias_compra) values (''p269a'', 1)'),
+             ('delete from public.inv_encuesta_config')) s(q))
+  and (select dias_compra = 90 from public.inv_encuesta_config where location_id = 'p269a'),
+  (select string_agg(coalesce(u.id::text, 'anon') || ': ' || left(s.q, 40) || ' → ' || pg_temp.estado_como(u.id, s.q), ' · ')
+     from (values (null::uuid), (pg_temp.k('MA')), (pg_temp.k('OW'))) u(id),
+          (values ('select count(*) from public.inv_encuesta_config'), ('update public.inv_encuesta_config set dias_compra = 1')) s(q)
+    where pg_temp.estado_como(u.id, s.q) <> '42501'));
 
 -- ── un producto ubicado después ya no aparece ──────────────────────────────────────────────────────────────────────
 select pg_temp.r('C25a U1 respondido como borrador', (pg_temp.resp('DB', 'barra', 'U1', 'E1', null, array[]::text[], false, true)->>'ok')::boolean);

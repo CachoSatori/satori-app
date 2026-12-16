@@ -28,7 +28,7 @@ import { resumenPropinas, comparadoDe, PROPINAS_VACIO, type PropinasCalc, type S
 import { mesActualCR, type RangoMes } from './fechas.ts'
 import { elegirPeriodo } from './periodo.ts'
 import { buildVentasEmail, buildPropinasEmail } from './plantilla.ts'
-import { destinatarioDe, FALTA_DESTINATARIO } from './destinatario.ts'
+import { ccDelPeriodo, copiasDe, cuerpoResend, destinatarioDe, FALTA_DESTINATARIO, logCopias, SECRETO_COPIAS } from './destinatario.ts'
 import { diasDelPos, netaDelPeriodo, tipoDeProductos, totalesDelPeriodo, type DiaData } from './ventasPos.ts'
 import { controlContraXls } from './controlXls.ts'
 
@@ -38,18 +38,22 @@ const SUPABASE_KEY   = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 // Sin correo por defecto en el código (firma del dueño, 16-nov): sin REPORT_TO_EMAIL no se manda nada.
 const TO_EMAIL       = destinatarioDe(Deno.env.get('REPORT_TO_EMAIL'))
 const FROM_EMAIL     = 'Satori <no-responder@satoricostarica.com>'
+// Copia opcional al contador (16-dic), solo en la quincena (ccDelPeriodo); sin el secreto, solo al principal.
+const CC_CRUDO       = Deno.env.get(SECRETO_COPIAS)
+const COPIAS         = copiasDe(CC_CRUDO, TO_EMAIL)
 
 // Plantillas de los correos (estándar de reportes Satori adaptado a correo): ./plantilla.ts
 
-async function send(subject: string, html: string): Promise<void> {
+async function send(subject: string, html: string, cc: string[]): Promise<void> {
   if (!TO_EMAIL) throw new Error(FALTA_DESTINATARIO)   // nunca manda sin destinatario
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: FROM_EMAIL, to: [TO_EMAIL], subject, html }),
+    body: JSON.stringify(cuerpoResend(FROM_EMAIL, TO_EMAIL, cc, subject, html)),
   })
-  const d = await res.json()
-  if (!res.ok) throw new Error(`Resend: ${JSON.stringify(d)}`)
+  // Al log solo va el status y el código de Resend (`name`), nunca su cuerpo: podría traer las direcciones.
+  const d = await res.json().catch(() => ({})) as { name?: unknown }
+  if (!res.ok) throw new Error(`Resend: HTTP ${res.status} ${String(d.name ?? '').replace(/[^a-z_]/gi, '').slice(0, 40)}`.trim())
 }
 
 // ── Data fetching ─────────────────────────────────────────────
@@ -295,6 +299,7 @@ Deno.serve(async (req) => {
     // 3) Reporte. La respuesta dice qué se envió, sin montos ni nombres (van solo en el correo).
     const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
     const enviados: string[] = [], sinDatos: string[] = []
+    const cc = ccDelPeriodo(plan.periodo, COPIAS.copias)
 
     let control: Record<string, number | null> | undefined
     if (tipo === 'ventas' || tipo === 'ambos') {
@@ -304,7 +309,7 @@ Deno.serve(async (req) => {
       if (dry) control = await controlContraXls(supabase, plan.rango, v.dias)
       if (v.diasVentas > 0) {
         const html = buildVentasEmail(v, plan)
-        if (!dry) await send(plan.asuntoVentas, html)
+        if (!dry) await send(plan.asuntoVentas, html, cc)
         enviados.push('ventas')
       } else sinDatos.push('ventas')
     }
@@ -315,12 +320,16 @@ Deno.serve(async (req) => {
         // El mensual no compara (su correo no cambia).
         const prev = plan.periodo === 'quincena' ? comparadoDe(await calcPropinas(supabase, plan.rangoComparado)) : undefined
         const html = buildPropinasEmail({ ...p, ...(prev ? { prev } : {}) }, plan)
-        if (!dry) await send(plan.asuntoPropinas, html)
+        if (!dry) await send(plan.asuntoPropinas, html, cc)
         enviados.push('propinas')
       } else sinDatos.push('propinas')
     }
 
-    console.log(JSON.stringify({ ref, quien, ym: plan.ym, periodo: plan.periodo, quincena: plan.quincena ?? null, desde: plan.rango.desde, hasta: plan.rango.hasta, tipo, dry, enviados, sinDatos, fuente: 'pos', ...(control ? { control } : {}) }))
+    if (!dry && enviados.length > 0 && plan.periodo === 'quincena') {
+      const lc = logCopias(CC_CRUDO, COPIAS)
+      if (lc) (lc.estado === 'sin_configurar' ? console.log : console.warn)(JSON.stringify({ ref, ...lc }))
+    }
+    console.log(JSON.stringify({ ref, quien, copias: !dry && enviados.length > 0 ? cc.length : 0, ym: plan.ym, periodo: plan.periodo, quincena: plan.quincena ?? null, desde: plan.rango.desde, hasta: plan.rango.hasta, tipo, dry, enviados, sinDatos, fuente: 'pos', ...(control ? { control } : {}) }))
     return responder(200, { ok: true, month: plan.etiqueta, periodo: plan.periodo, quincena: plan.quincena ?? null, desde: plan.rango.desde, hasta: plan.rango.hasta, dry_run: dry, enviados, sin_datos: sinDatos, fuente: 'pos', ...(control ? { control } : {}) })
   } catch (err) {
     console.error(JSON.stringify({ ref, etapa: 'no_controlado', detalle: String(err) }))

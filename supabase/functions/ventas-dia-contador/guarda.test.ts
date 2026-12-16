@@ -20,6 +20,13 @@ describe('guardas de ventas-dia-contador', () => {
     expect(idx).toMatch(/if \(!TO_EMAIL\) throw new Error\(FALTA_DESTINATARIO\)/)
     expect(destinatarioDe(undefined)).toBe('')
   })
+  it('copia al contador: secreto propio y opcional (no cambia REPORT_TO_EMAIL), deduplicado contra el principal', () => {
+    expect(idx).toMatch(/const CC_CRUDO\s+= Deno\.env\.get\(SECRETO_COPIAS\)/)
+    expect(idx).toMatch(/const COPIAS\s+= copiasDe\(CC_CRUDO, TO_EMAIL\)/)
+    expect(idx).not.toMatch(/SECRETO_COPIAS\)\s*\?\?/)
+    // la falta de copias no corta el envío: el único throw por destinatario sigue siendo el principal
+    expect(idx.match(/throw new Error\(FALTA_DESTINATARIO\)/g)?.length).toBe(1)
+  })
   it('ningún correo escrito en el código (salvo el remitente propio, solo en index.ts — decisión del dueño 18-nov)', () => {
     // Por partes: lo cuidan src/privacidadRepo.test.ts y src/dominioRepo.test.ts (2.ª excepción de CLAUDE.md).
     const REMITENTE = 'no-responder' + '@' + ['satori', 'costarica', '.com'].join('')
@@ -40,7 +47,8 @@ describe('guardas de ventas-dia-contador', () => {
   it('index.ts usa procesar + diasDelPos y manda los adjuntos a Resend', () => {
     expect(idx).toMatch(/await procesar\(body, \{/)
     expect(idx).toMatch(/leerDias: \(rango, local\) => diasDelPos\(supabase, rango, local\)/)
-    expect(idx).toMatch(/attachments: c\.attachments\.map\(a => \(\{ filename: a\.filename, content: a\.content \}\)\)/)
+    expect(idx).toMatch(/body: JSON\.stringify\(cuerpoResend\(FROM_EMAIL, TO_EMAIL, COPIAS\.copias, c\)\)/)
+    expect(leer('destinatario.ts')).toMatch(/attachments: c\.attachments\.map\(a => \(\{ filename: a\.filename, content: a\.content \}\)\)/)
     // auth SEC-02: service_role u owner activo
     expect(idx).toMatch(/\.eq\('role', 'owner'\)\.eq\('is_active', true\)/)
     // el error de Resend no se copia a la respuesta ni al log con su cuerpo (podría traer el destinatario)

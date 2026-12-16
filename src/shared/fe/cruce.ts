@@ -78,6 +78,8 @@ export interface ComprobanteCruce {
   diferencia: number | null
   /** 273: 'pago' = cruzada por el monto del pago (la foto no trae total o lo leyó mal); null sin recepción */
   monto_fuente?: MontoFuente | null
+  /** 273 ronda 2: conciliada por el monto del pago aunque la foto trae un total legible que no calza → «revisar foto» */
+  revisar_foto?: boolean
   hacienda: string | null
   notas: NotaUnida[]
   factura_id: string | null
@@ -209,6 +211,7 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
       metodo: metodo === 'clave' || metodo === 'cedula_total_fecha' || metodo === 'manual' || metodo === 'exacta' ? metodo : null,
       document_id: txt(c.document_id), indice: num(c.indice), total_recepcion: num(c.total_recepcion), diferencia: num(c.diferencia),
       monto_fuente: fuente === 'foto' || fuente === 'pago' ? fuente : null,
+      revisar_foto: c.revisar_foto === true,
       hacienda: txt(c.hacienda),
       notas: arr(c.notas).map(n => {
         const o = obj(n)

@@ -10,6 +10,9 @@
 --   · Monto del pago de una foto = amount_crc o amount_usd del movimiento ligado, SOLO si es un egreso (mercadería u
 --     operativo) no rechazado, en UNA moneda (no colones y dólares a la vez), la foto trae UNA sola factura y ese pago no
 --     está ligado a ninguna otra foto. Si no, la foto no tiene respaldo.
+--     Ronda 2 (verificador): además el pago tiene que estar en la MISMA moneda que se leyó en la foto (la regla con la que
+--     _fe_cruce_aplicar acepta o rechaza la pareja: así nunca se propone una pareja que «Es esta recepción» rechaza por
+--     «otra moneda») y no puede ser el pago de un grupo 207/211 (fe_pago_grupos vigente: paga varias facturas).
 --   · Regla 2 (cand): lo de hoy queda igual (cand_f). Se suman candidatas por el monto del pago (cand_p) con la MISMA
 --     cédula, local, ventana y margen de la factura, pero solo entre facturas SIN ninguna candidata por la foto y fotos
 --     que no son candidatas de NINGUNA factura por su total (total vacío, o leído pero no calza con nada). Así una factura
@@ -17,11 +20,18 @@
 --     siempre (para revisar o exacta por confirmar; nadie elige solo).
 --   · Clave (regla 1) y cruce a mano (fe_cruces): la pareja no cambia; si el total leído falta o no calza y el monto del
 --     pago sí, el estado se calcula con el monto del pago (en prod 16-dic: 0 casos).
---   · Salida: comprobantes[].monto_fuente = 'foto' | 'pago' (null sin recepción) y candidatos[].por_pago. metodo no cambia
---     (los valores que conoce la app y fe_cruces.metodo siguen igual).
--- Medido en PROD (solo lectura, 16-dic, ledger 271, 120 días, 316 facturas): cambian 9 facturas, 0 cambian de pareja, 0
--- conciliadas cambian; 7 pasan a conciliadas (3 proveedores), 1 a «exacta por confirmar», 1 a «para revisar».
--- NO cambia: _fe_cruce_aplicar (226/260), _fe_fotos_ventana (239/260), la 264, los grupos 207/211, la 235, la 272, el
+--   · Ronda 2 (verificador): si la foto trae un total LEGIBLE que no calza y cruzó por el monto del pago, no es una
+--     conciliada limpia: estado «conciliada» con revisar_foto = true y motivo «… quedó por el monto del pago · revisar
+--     foto» (la pantalla dice «✓ Conciliada · por monto del pago · revisar foto»). Sin total legible: conciliada limpia.
+--   · Salida: comprobantes[].monto_fuente = 'foto' | 'pago' (null sin recepción), comprobantes[].revisar_foto y
+--     candidatos[].por_pago. metodo no cambia (los valores que conoce la app y fe_cruces.metodo siguen igual).
+--   · Efecto en costos (sin tocar inv_compras_sincronizar, 242): las facturas que pasan a «conciliada» cuentan sus compras
+--     por las LÍNEAS DE LA FE y la foto con líneas de esa recepción queda «reemplazada» (fe_llego), igual que cualquier
+--     conciliada de hoy (I3: una sola compra vigente).
+-- Medido en PROD (solo lectura, 16-dic, ledger 271, 120 días, 316 facturas, ronda 2): cambian 8 facturas, 0 cambian de
+-- pareja, 0 conciliadas cambian; 7 pasan a conciliadas por el monto del pago (3 de ellas «revisar foto»), 1 a «para
+-- revisar»; 4 proveedores. La de pago en dólares y foto leída en colones ya no cambia (sigue «FE sin recepción»).
+-- NO cambia: _fe_cruce_aplicar (226/260), _fe_fotos_ventana (239/260), la 264, la tabla de grupos 207/211, la 235, la 272, el
 -- corte (209), I10, montos, pagos ni cash_movements (I5: solo lee). Solo lectura.
 -- Guarda (R13): md5 sin espacios del cuerpo VIVO de fe_conciliacion leído en PROD y en staging (solo lectura, 16-dic,
 -- ledger 271) = el de la 260. Huella después. Vuelta atrás: scripts/sql/273_rollback.sql. Pruebas: scripts/sql/273_pruebas.py.
@@ -197,9 +207,17 @@ begin
            -- 273 (decisión del dueño, 16-dic): MONTO DEL PAGO ligado a la foto, respaldo del total leído. Solo un egreso no
            -- rechazado, con UNA moneda (colones o dólares, no los dos), de una foto de UNA factura y que no comparte el pago
            -- con otra foto. Si no, null (no hay respaldo)
+           -- ronda 2 (verificador, moneda): el pago tiene que estar en la MISMA moneda que se leyó en la foto, que es la
+           -- regla con la que _fe_cruce_aplicar acepta o rechaza la pareja («otra moneda»); así la 273 nunca propone una
+           -- pareja que el botón «Es esta recepción» rechaza. Ronda 2 (grupos): un pago de un grupo 207/211
+           -- (fe_pago_grupos vigente) paga varias facturas juntas: su monto no es el de esta foto, sin respaldo
            case when m.id is not null and m.status is distinct from 'rechazado' and d0.n_el = 1
                      and m.movement_type::text in ('egreso_mercaderia', 'egreso_operativo')
-                     and exists (select 1 from mv1 where mv1.mov = m.id) then
+                     and exists (select 1 from mv1 where mv1.mov = m.id)
+                     and not exists (select 1 from public.fe_pago_grupos pg where pg.vigente and pg.cash_movement_id = m.id)
+                     and upper(coalesce(nullif(btrim(d0.v ->> 'moneda'), ''), 'CRC'))
+                         = case when coalesce(m.amount_usd, 0) = 0 and coalesce(m.amount_crc, 0) <> 0 then 'CRC'
+                                when coalesce(m.amount_crc, 0) = 0 and coalesce(m.amount_usd, 0) <> 0 then 'USD' end then
                   case when coalesce(m.amount_usd, 0) = 0 and coalesce(m.amount_crc, 0) <> 0 then abs(m.amount_crc)
                        when coalesce(m.amount_crc, 0) = 0 and coalesce(m.amount_usd, 0) <> 0 then abs(m.amount_usd) end
            end as p_monto,
@@ -235,6 +253,8 @@ begin
                     dv.total) as d_total,
            (dv.total is null or abs(dv.total - f.esperado) > f.margen)
              and dv.p_monto is not null and dv.p_mon = f.moneda and abs(dv.p_monto - f.esperado) <= f.margen as por_pago,   -- 273
+           dv.total is not null and abs(dv.total - f.esperado) > f.margen
+             and dv.p_monto is not null and dv.p_mon = f.moneda and abs(dv.p_monto - f.esperado) <= f.margen as rev,   -- 273 ronda 2
            dv.document_id is not null as d_viva
       from public.fe_cruces x
       join f on f.id = x.comprobante_id
@@ -248,11 +268,13 @@ begin
                     case when d2.p_monto is not null and d2.p_mon = f.moneda and abs(d2.p_monto - f.esperado) <= f.margen then d2.p_monto end,
                     d2.total) as total,
            (d2.total is null or abs(d2.total - f.esperado) > f.margen)
-             and d2.p_monto is not null and d2.p_mon = f.moneda and abs(d2.p_monto - f.esperado) <= f.margen as por_pago   -- 273
+             and d2.p_monto is not null and d2.p_mon = f.moneda and abs(d2.p_monto - f.esperado) <= f.margen as por_pago,   -- 273
+           d2.total is not null and abs(d2.total - f.esperado) > f.margen
+             and d2.p_monto is not null and d2.p_mon = f.moneda and abs(d2.p_monto - f.esperado) <= f.margen as rev   -- 273 ronda 2
       from f join d2 on d2.clave_cruce = f.clave   -- 216
   ),
   mkn as (select cid, count(*) as n from mk group by cid),
-  mk1 as (select distinct on (cid) cid, document_id, idx, total, por_pago from mk order by cid, document_id, idx),
+  mk1 as (select distinct on (cid) cid, document_id, idx, total, por_pago, rev from mk order by cid, document_id, idx),
   tomadas as (
     select document_id, idx from mm where decision = 'elegir' and d_viva
     union
@@ -262,6 +284,7 @@ begin
   -- (216: o con una clave que no es de ninguna FE)
   cand_f as (
     select f.id as cid, d2.document_id, d2.idx, d2.total, d2.f_rec, d2.created_at, false as por_pago,   -- 273
+           false as rev,   -- 273 ronda 2
            abs(d2.total - f.esperado) as dif, abs(d2.f_rec - f.f_em) as dist,
            -- 216 (§3.1, D12 a): exacta = diferencia ≤ ₡1 (≤ 0,01 en otra moneda) y recepción a 3 días o menos de la emisión
            (abs(d2.total - f.esperado) <= case when f.moneda = 'CRC' then 1 else 0.01 end and abs(d2.f_rec - f.f_em) <= 3) as exacta,
@@ -284,12 +307,14 @@ begin
   -- La moneda es la del pago. Si queda más de una, es ambigüedad como siempre (nadie elige solo)
   cand_p as (
     select f.id as cid, d2.document_id, d2.idx, d2.p_monto as total, d2.f_rec, d2.created_at, true as por_pago,
+           d2.total is not null as rev,   -- 273 ronda 2: la foto tiene un total legible que no calza (si calzara, sería cand_f)
            abs(d2.p_monto - f.esperado) as dif, abs(d2.f_rec - f.f_em) as dist,
            (abs(d2.p_monto - f.esperado) <= case when f.moneda = 'CRC' then 1 else 0.01 end and abs(d2.f_rec - f.f_em) <= 3) as exacta,
            d2.clave is not null as ign
       from f
       join d2 on d2.clave_cruce is null and d2.cedula = regexp_replace(coalesce(f.emisor_cedula, ''), '\D', '', 'g')
              and d2.p_mon = f.moneda and d2.p_monto is not null
+             and d2.moneda = f.moneda   -- ronda 2: misma regla que _fe_cruce_aplicar (moneda leída en la foto)
              and abs(d2.p_monto - f.esperado) <= f.margen
              and d2.f_rec between f.f_em - f.v_antes and f.f_em + f.v_despues
              and (d2.dl is null or d2.dl = f.el)
@@ -369,7 +394,7 @@ begin
   exf as (select cid, count(*) as n from cand1 where exacta group by cid),
   exd as (select document_id, idx, count(*) as n from cand1 where exacta group by document_id, idx),
   exa as (
-    select c.cid, c.document_id, c.idx, c.total, c.por_pago from cand1 c
+    select c.cid, c.document_id, c.idx, c.total, c.por_pago, c.rev from cand1 c
       join exf on exf.cid = c.cid and exf.n = 1
       join exd on exd.document_id = c.document_id and exd.idx = c.idx and exd.n = 1
      where c.exacta
@@ -416,7 +441,8 @@ begin
            ex.cid as x_cid, ex.document_id as x_doc, ex.idx as x_idx, ex.total as x_total,   -- 216
            s.todas as s_todas, ev.es_servicio as es_servicio, ev.pago as es_pago,   -- 211
            sxx.otra as sx_otra,   -- 212
-           m.por_pago as m_por_pago, k1.por_pago as k1_por_pago, a.por_pago as a_por_pago, ex.por_pago as x_por_pago   -- 273
+           m.por_pago as m_por_pago, k1.por_pago as k1_por_pago, a.por_pago as a_por_pago, ex.por_pago as x_por_pago,   -- 273
+           m.rev as m_rev, k1.rev as k1_rev, a.rev as a_rev, ex.rev as x_rev   -- 273 ronda 2
       from f
       left join mm m on m.cid = f.id
       left join mkn kn on kn.cid = f.id
@@ -432,6 +458,7 @@ begin
   -- estado final de cada factura
   fe as (
     select f.*, x.estado, x.motivo, x.metodo, x.document_id, x.idx, x.d_total, x.monto_fuente,   -- 273
+           coalesce(x.estado = 'conciliada' and x.revisar_foto, false) as revisar_foto,   -- 273 ronda 2
            case when x.d_total is not null then x.d_total - f.esperado end as diferencia,
            coalesce(j.s_todas, false) as servicio   -- 211
       from f
@@ -461,10 +488,13 @@ begin
                when f.base is not null then null
                when j.m_cid is not null and j.m_decision = 'descartar' then j.m_nota
                when j.m_cid is not null and not j.m_d_viva then 'la recepción elegida a mano ya no está vigente (pago borrado o descartada)'
+               when j.m_cid is not null and j.m_d_viva and j.m_decision = 'elegir' and j.m_rev then 'el total leído en la foto no calza: quedó por el monto del pago · revisar foto'   -- 273 ronda 2
                when j.m_cid is not null then null
                when j.sx_otra is not null then '¿Reemplaza a ' || j.sx_otra || '? Decidí cuál vale (descartá la que se reemplaza)'   -- 212
                when j.kn_n > 1 then 'misma clave en ' || j.kn_n || ' recepciones'
+               when j.kn_n = 1 and j.k1_rev then 'el total leído en la foto no calza: quedó por el monto del pago · revisar foto'   -- 273 ronda 2
                when j.kn_n = 1 then case when j.k1_total is null then 'la foto no trae total legible' end
+               when j.a_cid is not null and j.a_rev then 'el total leído en la foto no calza: quedó por el monto del pago · revisar foto'   -- 273 ronda 2
                when j.a_cid is not null then null
                when j.x_cid is not null and v_auto then null   -- 216
                when j.x_cid is not null then 'misma plata (diferencia ≤ 1) y a 3 días o menos: confirmá con un toque'   -- 216
@@ -489,7 +519,13 @@ begin
           case when j.m_cid is not null and j.m_d_viva and j.m_decision = 'elegir' then case when j.m_por_pago then 'pago' when j.m_d_total is not null then 'foto' end
                when j.m_cid is null and j.kn_n = 1 then case when j.k1_por_pago then 'pago' when j.k1_total is not null then 'foto' end
                when j.m_cid is null and j.kn_n is null and j.a_cid is not null then case when j.a_por_pago then 'pago' else 'foto' end
-               when j.x_cid is not null then case when j.x_por_pago then 'pago' else 'foto' end end as monto_fuente
+               when j.x_cid is not null then case when j.x_por_pago then 'pago' else 'foto' end end as monto_fuente,
+          -- 273 ronda 2 (verificador, menor 5): cruzó por el monto del pago y la foto SÍ trae un total legible que no
+          -- calza: «conciliada por monto del pago · revisar foto» (no una conciliada limpia). Solo vale en «conciliada»
+          case when j.m_cid is not null and j.m_d_viva and j.m_decision = 'elegir' then coalesce(j.m_rev, false)
+               when j.m_cid is null and j.kn_n = 1 then coalesce(j.k1_rev, false)
+               when j.m_cid is null and j.kn_n is null and j.a_cid is not null then coalesce(j.a_rev, false)
+               when j.x_cid is not null then coalesce(j.x_rev, false) else false end as revisar_foto
       ) x
   ),
   -- 216: sin las recepciones tomadas por la exacta de otra factura; la de clave parecida (§3.3) primero; `exacta` a la vista
@@ -580,6 +616,7 @@ begin
              'esperado', fe2.esperado, 'margen', fe2.margen, 'estado', fe2.estado, 'motivo', fe2.motivo, 'metodo', fe2.metodo,
              'document_id', fe2.document_id, 'indice', fe2.idx, 'total_recepcion', fe2.d_total, 'diferencia', fe2.diferencia,
              'monto_fuente', fe2.monto_fuente,   -- 273: 'foto' | 'pago' (por monto del pago) | null
+             'revisar_foto', fe2.revisar_foto,   -- 273 ronda 2: conciliada por monto del pago con un total leído distinto
              'hacienda', fe2.hacienda, 'notas', coalesce(fe2.notas, '[]'::jsonb), 'factura_id', null,
              'ventana_despues', fe2.v_despues, 'vence', fe2.f_em + fe2.v_despues,
              'candidatos', coalesce(fe2.cand_json, '[]'::jsonb),
@@ -607,7 +644,7 @@ begin
              'emisor_cedula', n.emisor_cedula, 'emisor_nombre', n.emisor_nombre, 'supplier_id', n.sup,
              'fecha_emision', n.f_em, 'recibido_en', n.recibido_en, 'moneda', n.moneda, 'total', n.total,
              'esperado', null, 'margen', null, 'estado', n.estado, 'motivo', n.motivo, 'metodo', null,
-             'document_id', null, 'indice', null, 'total_recepcion', null, 'diferencia', null, 'monto_fuente', null,   -- 273
+             'document_id', null, 'indice', null, 'total_recepcion', null, 'diferencia', null, 'monto_fuente', null, 'revisar_foto', false,   -- 273
              'hacienda', n.hacienda, 'notas', '[]'::jsonb, 'factura_id', n.fact_id,
              'ventana_despues', null, 'vence', null, 'candidatos', '[]'::jsonb,
              'pago_movimiento', null, 'pago_estado', null, 'pago_via', null, 'pagada_con_nc_posterior', false,
@@ -744,13 +781,13 @@ $function$;
 revoke all on function public.fe_conciliacion(text, integer) from public, anon;
 grant execute on function public.fe_conciliacion(text, integer) to authenticated;
 comment on function public.fe_conciliacion(text, integer) is
-  'Mig 273 (sobre la 260). Cruce factura electrónica ↔ recepción de la Bandeja ↔ pago (207, 209, 211, 212, 216, 260). La cédula de la recepción es la del proveedor del pago (260). Si el total leído en la foto falta o no calza, el monto del pago ligado a esa foto sirve de respaldo (273: mismo margen y ventana, solo entre facturas y fotos sin candidata por la foto; comprobantes[].monto_fuente = foto | pago; candidatos[].por_pago). Solo lectura.';
+  'Mig 273 (sobre la 260). Cruce factura electrónica ↔ recepción de la Bandeja ↔ pago (207, 209, 211, 212, 216, 260). La cédula de la recepción es la del proveedor del pago (260). Si el total leído en la foto falta o no calza, el monto del pago ligado a esa foto sirve de respaldo (273: mismo margen y ventana, solo entre facturas y fotos sin candidata por la foto; comprobantes[].monto_fuente = foto | pago; candidatos[].por_pago). Ronda 2: el pago en la moneda leída en la foto (como _fe_cruce_aplicar), sin pagos de grupo 207/211; total legible que no calza → conciliada con revisar_foto. Solo lectura.';
 
 -- ── 2. Huella ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 do $huella273$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
-       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from 'a0e2e66b296a95c3e40bcb865250f17e'
+       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '109bed943c1759da96137b5b9ec20c91'
      or has_function_privilege('anon', 'public.fe_conciliacion(text,integer)', 'execute') then
     raise exception '273: no quedó como se esperaba';
   end if;

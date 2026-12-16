@@ -39,12 +39,25 @@ MUTACIONES: dict[str, tuple[list[tuple[str, str]], set[str]]] = {
     # un pago rechazado respalda
     'rechazado': ([("m.status is distinct from 'rechazado' and d0.n_el = 1", "d0.n_el = 1")], {'G'}),
     # un pago de varias fotos respalda a cada una
-    'pago_compartido': ([("\n                     and exists (select 1 from mv1 where mv1.mov = m.id) then", " then")], {'E'}),
+    'pago_compartido': ([("                     and exists (select 1 from mv1 where mv1.mov = m.id)\n", "")], {'E'}),
+    # ronda 2: el pago en otra moneda que la leída en la foto respalda (la pareja que _fe_cruce_aplicar rechaza)
+    'moneda_foto': ([("                         = case when coalesce(m.amount_usd, 0) = 0",
+                      "                         = case when true then upper(coalesce(nullif(btrim(d0.v ->> 'moneda'), ''), 'CRC')) when coalesce(m.amount_usd, 0) = 0"),
+                     ("             and d2.moneda = f.moneda   -- ronda 2: misma regla que _fe_cruce_aplicar (moneda leída en la foto)\n", "")],
+                    {'Q'}),
+    # ronda 2: el pago de un grupo 207/211 respalda
+    'grupo': ([("                     and not exists (select 1 from public.fe_pago_grupos pg where pg.vigente and pg.cash_movement_id = m.id)\n", "")],
+              {'W'}),
+    # ronda 2: la de total legible que no calza queda conciliada limpia
+    'sin_revisar': ([("then coalesce(j.a_rev, false)", "then false")], {'R'}),
     # un pago mixto (colones y dólares) respalda en dólares
     'mixto': ([("when coalesce(m.amount_crc, 0) = 0 and coalesce(m.amount_usd, 0) <> 0 then abs(m.amount_usd) end",
                 "when coalesce(m.amount_usd, 0) <> 0 then abs(m.amount_usd) end"),
                ("when coalesce(m.amount_crc, 0) = 0 and coalesce(m.amount_usd, 0) <> 0 then 'USD' end as p_mon",
-                "when coalesce(m.amount_usd, 0) <> 0 then 'USD' end as p_mon")], {'U'}),
+                "when coalesce(m.amount_usd, 0) <> 0 then 'USD' end as p_mon"),
+               # ronda 2: la guarda de moneda (foto = pago) también calcula la moneda del pago
+               ("when coalesce(m.amount_crc, 0) = 0 and coalesce(m.amount_usd, 0) <> 0 then 'USD' end then",
+                "when coalesce(m.amount_usd, 0) <> 0 then 'USD' end then")], {'U'}),
     # con dos candidatas elige sola
     'elige_sola': ([("      join ccn0 on ccn0.cid = cand.cid and ccn0.n = 1\n", "      join ccn0 on ccn0.cid = cand.cid and ccn0.n >= 1\n")], {'D'}),
     # la clave sin el respaldo

@@ -49,13 +49,15 @@ describe('parsearConciliacion', () => {
   it('273: monto_fuente (foto | pago; otro valor o base vieja → null) y por_pago de las candidatas', () => {
     const c = parsearConciliacion({
       comprobantes: [
-        { id: 'p1', estado: 'conciliada', monto_fuente: 'pago', candidatos: [{ document_id: 'd1', indice: 0, por_pago: true }, { document_id: 'd2', indice: 0, por_pago: 'si' }] },
-        { id: 'p2', estado: 'conciliada', monto_fuente: 'foto' },
+        { id: 'p1', estado: 'conciliada', monto_fuente: 'pago', revisar_foto: true, candidatos: [{ document_id: 'd1', indice: 0, por_pago: true }, { document_id: 'd2', indice: 0, por_pago: 'si' }] },
+        { id: 'p2', estado: 'conciliada', monto_fuente: 'foto', revisar_foto: 'si' },
         { id: 'p3', estado: 'conciliada', monto_fuente: 'otro' },
         { id: 'p4', estado: 'espera_recepcion' },
       ],
     })
     expect(c.comprobantes.map(x => x.monto_fuente)).toEqual(['pago', 'foto', null, null])
+    // ronda 2: revisar_foto solo con true (otro valor o base vieja → false)
+    expect(c.comprobantes.map(x => x.revisar_foto)).toEqual([true, false, false, false])
     expect(c.comprobantes[0].candidatos.map(k => k.por_pago)).toEqual([true, false])
   })
   it('216: estado exacta_por_confirmar, método exacta, interruptor y clave ignorada / parecida; base vieja → valores neutros', () => {

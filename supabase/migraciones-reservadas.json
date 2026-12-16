@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
-  "ultimo_ledger_prod": 270,
+  "ultimo_ledger_prod": 271,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -1092,7 +1092,7 @@
       "nombre": "fe_cruce_monto_del_pago",
       "bloque": "operacion3",
       "rama": "claude/cruce-monto-pago",
-      "destino": "Cruce foto ↔ FE: el MONTO DEL PAGO ligado a la foto como respaldo del total leído (decisión del dueño 16-dic, pop-up; número asignado por el coordinador: prod en 271, la 272 es de #561). Reemplaza con guarda md5 (R13, prod = staging = repo 260 el 16-dic, ledger 271) solo fe_conciliacion: regla 2 suma candidatas por el monto del pago (egreso no rechazado, una moneda, foto de una factura, pago sin otra foto) con la misma cédula, local, ventana y margen, solo entre facturas y fotos SIN candidata por el total leído (lo que calza por la foto no cambia ni gana rivales); clave y cruce a mano: misma pareja, estado con el monto del pago si el leído falta o no calza. Salida: comprobantes[].monto_fuente (foto | pago) y candidatos[].por_pago. No toca _fe_cruce_aplicar, _fe_fotos_ventana, 264, 207/211, 235, 272, montos, pagos ni cash_movements (I5); sin pg_net. PR en borrador con firma."
+      "destino": "Cruce foto ↔ FE: el MONTO DEL PAGO ligado a la foto como respaldo del total leído (decisión del dueño 16-dic, pop-up; número asignado por el coordinador: prod en 271, la 272 es de #561). Reemplaza con guarda md5 (R13, prod = staging = repo 260 el 16-dic, ledger 271) solo fe_conciliacion: regla 2 suma candidatas por el monto del pago (egreso no rechazado, una moneda, foto de una factura, pago sin otra foto) con la misma cédula, local, ventana y margen, solo entre facturas y fotos SIN candidata por el total leído (lo que calza por la foto no cambia ni gana rivales); clave y cruce a mano: misma pareja, estado con el monto del pago si el leído falta o no calza. Ronda 2: el pago tiene que estar en la moneda leída en la foto (la regla de _fe_cruce_aplicar), sin pagos de grupo 207/211, y si la foto trae un total legible que no calza queda «conciliada · por monto del pago · revisar foto» (revisar_foto). Salida: comprobantes[].monto_fuente (foto | pago), comprobantes[].revisar_foto y candidatos[].por_pago. No toca _fe_cruce_aplicar, _fe_fotos_ventana, 264, 207/211, 235, 272, montos, pagos ni cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

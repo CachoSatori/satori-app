@@ -10,6 +10,8 @@
 -- Casos: A foto sin total · B total mal leído · C la foto ya calza (y otra FE con el monto del pago no se la roba) ·
 -- D dos candidatas por el pago (ambigüedad) · E pago compartido por dos fotos (sin respaldo) · G pago rechazado (sin
 -- respaldo) · H margen sin relajar · K clave + total vacío · M cruce a mano · U dólares (y pago mixto sin respaldo) ·
+-- Q pago en dólares con foto leída en colones (ronda 2) · W pago de un grupo 207/211 (ronda 2) · R total legible que no
+-- calza → «conciliada por monto del pago · revisar foto» (ronda 2) ·
 -- Z nada cambia donde la foto calza · P permisos · I5 · 90–92 guarda, huella y vuelta atrás.
 begin;
 set local check_function_bodies = off;
@@ -80,8 +82,11 @@ create function pg_temp.pago(k text, crc numeric, cuando timestamptz, sup uuid, 
 returns uuid language plpgsql as $$
 declare m uuid;
 begin
-  insert into public.cash_movements (created_by, movement_type, amount_crc, amount_usd, description, status, location_id, created_at, supplier_id)
-  select c.owner_id, 'egreso_mercaderia', crc, usd, 'Prueba 273 ' || k, estado::public.movement_status, 'prueba-273a', cuando, sup from _c273 c returning id into m;
+  -- ronda 2: status va como literal (%L): en staging y prod es text; en la base local armada desde las migraciones puede
+  -- ser el enum movement_status. Un literal sin tipo entra en los dos (antes: cast a public.movement_status)
+  execute format('insert into public.cash_movements (created_by, movement_type, amount_crc, amount_usd, description, status, location_id, created_at, supplier_id)
+                  select c.owner_id, ''egreso_mercaderia'', $1, $2, $3, %L, ''prueba-273a'', $4, $5 from _c273 c returning id', estado)
+    into m using crc, usd, 'Prueba 273 ' || k, cuando, sup;
   insert into _id273 values (k, m);
   return m;
 end $$;
@@ -186,6 +191,22 @@ select pg_temp.foto('r10', null, pg_temp.pago('m10', 0, pg_temp.tt(30), pg_temp.
 select pg_temp.prov('s11', 11);
 select pg_temp.fe('f11', 11, 11, pg_temp.tt(30), 130, 'USD');
 select pg_temp.foto('r11', null, pg_temp.pago('m11', 5000, pg_temp.tt(30), pg_temp.id('s11'), 130), pg_temp.tt(30), null, 'USD');
+-- Q · (ronda 2, moneda) FE en USD 140; el pago en dólares 140; la foto SIN total y leída en COLONES (moneda por defecto).
+-- _fe_cruce_aplicar rechaza esa pareja («otra moneda»): la 273 no la puede proponer
+select pg_temp.prov('s14', 14);
+select pg_temp.fe('f14', 14, 14, pg_temp.tt(30), 140, 'USD');
+select pg_temp.foto('r14', null, pg_temp.pago('m14', 0, pg_temp.tt(30), pg_temp.id('s14'), 140), pg_temp.tt(30), null, 'CRC');
+-- Q2 · lo mismo con la CLAVE de la FE en la foto: la pareja es por clave (como siempre), pero sin respaldo del pago
+select pg_temp.prov('s16', 16);
+select pg_temp.fe('f16', 16, 16, pg_temp.tt(30), 160, 'USD');
+select pg_temp.foto('r16', null, pg_temp.pago('m16', 0, pg_temp.tt(30), pg_temp.id('s16'), 160), pg_temp.tt(30), pg_temp.clave(16), 'CRC');
+-- W · (ronda 2, grupos) la foto sin total; su pago (= la FE) es de un grupo 207/211 vigente que paga OTRA factura: sin respaldo
+select pg_temp.prov('s15', 15);
+select pg_temp.fe('f15', 15, 15, pg_temp.tt(30), 17000);
+select pg_temp.fe('f15g', 151, 15, pg_temp.tt(20), 9000);
+select pg_temp.foto('r15', null, pg_temp.pago('m15', 17000, pg_temp.tt(30), pg_temp.id('s15')), pg_temp.tt(30));
+insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol)
+select pg_temp.id('m15'), pg_temp.id('f15g'), 'prueba-273a', c.owner_id, 'owner' from _c273 c;
 -- Y · FE que ya tiene su foto por el total + otra foto SIN total cuyo pago calza con ella: no le agrega una rival
 select pg_temp.prov('s13', 13);
 select pg_temp.fe('f13', 13, 13, pg_temp.tt(30), 15500);
@@ -221,12 +242,26 @@ select pg_temp.ok('A foto sin total: cruza por el monto del pago (regla 2, cedul
   pg_temp.e('o1', 'f1'));
 select pg_temp.ok('B total mal leído: cruza por el monto del pago (dentro del margen de la FE)',
   pg_temp.e('o1', 'f2') = 'conciliada/r2/pago' and (pg_temp.cj('o1', 'f2') ->> 'diferencia')::numeric = 50, pg_temp.e('o1', 'f2'));
+select pg_temp.ok('R (ronda 2) total legible que no calza (B regla 2, M a mano): «conciliada por monto del pago · revisar foto» (revisar_foto y motivo); sin total (A) o por clave sin total (K): conciliada limpia',
+  pg_temp.cj('o1', 'f2') ->> 'revisar_foto' = 'true' and pg_temp.cj('o1', 'f2') ->> 'motivo' like '%revisar foto'
+  and pg_temp.cj('o1', 'f9') ->> 'revisar_foto' = 'true' and pg_temp.cj('o1', 'f9') ->> 'motivo' like '%revisar foto'
+  and pg_temp.cj('o1', 'f1') ->> 'revisar_foto' = 'false' and pg_temp.cj('o1', 'f1') ->> 'motivo' is null
+  and pg_temp.cj('o1', 'f8') ->> 'revisar_foto' = 'false' and pg_temp.cj('o1', 'f12') ->> 'revisar_foto' = 'false',
+  concat_ws(' · ', pg_temp.cj('o1', 'f2') ->> 'revisar_foto', pg_temp.cj('o1', 'f9') ->> 'revisar_foto', pg_temp.cj('o1', 'f1') ->> 'revisar_foto',
+            pg_temp.cj('o1', 'f2') ->> 'motivo'));
+select pg_temp.ok('Q (ronda 2) pago en dólares y foto leída en colones: la 273 NO propone la pareja (la FE sigue esperando, sin candidatas); «Es esta recepción» la rechaza por otra moneda, igual que antes; con clave, la pareja sigue y el estado NO sale del pago',
+  pg_temp.e('o1', 'f14') = 'espera_recepcion/-/-' and pg_temp.cj('o1', 'f14') -> 'candidatos' = '[]'::jsonb
+  and pg_temp.elegir('q_mano', 'f14', 'r14') like '%otra moneda%'
+  and pg_temp.e('o1', 'f16') like 'montos_distintos/r16/%' and pg_temp.e('o1', 'f16') not like '%/pago',
+  concat_ws(' · ', pg_temp.e('o1', 'f14'), pg_temp.r('q_mano'), pg_temp.e('o1', 'f16')));
+select pg_temp.ok('W (ronda 2) el pago de un grupo 207/211 no respalda la foto (la FE sigue esperando)',
+  pg_temp.e('o1', 'f15') = 'espera_recepcion/-/-' and pg_temp.cj('o1', 'f15') -> 'candidatos' = '[]'::jsonb, pg_temp.e('o1', 'f15'));
 select pg_temp.ok('C la foto ya calza por su total: sigue con su FE por la foto; la otra FE con el monto del pago NO se la lleva ni la vuelve ambigua',
   pg_temp.e('o1', 'f3') = 'conciliada/r3/foto' and pg_temp.e('o1', 'f3b') = 'espera_recepcion/-/-'
   and pg_temp.cj('o1', 'f3b') -> 'candidatos' = '[]'::jsonb,
   pg_temp.e('o1', 'f3') || ' · ' || pg_temp.e('o1', 'f3b'));
 select pg_temp.ok('Y una FE que ya calza por la foto no gana una rival por el monto del pago de otra foto',
-  pg_temp.e('o1', 'f13') = 'conciliada/r13/foto' and (pg_temp.cj('o1', 'f13') - 'monto_fuente') = pg_temp.cj('antes', 'f13')
+  pg_temp.e('o1', 'f13') = 'conciliada/r13/foto' and (pg_temp.cj('o1', 'f13') - 'monto_fuente' - 'revisar_foto') = pg_temp.cj('antes', 'f13')
   and pg_temp.rj('o1', 'r13b') ->> 'comprobante_id' is null, pg_temp.e('o1', 'f13'));
 select pg_temp.ok('D dos candidatas por el monto del pago: ambigüedad, nadie elige solo (para revisar, 2 candidatas marcadas por_pago)',
   pg_temp.e('o1', 'f4') = 'para_revisar/-/-' and jsonb_array_length(pg_temp.cj('o1', 'f4') -> 'candidatos') = 2
@@ -248,8 +283,8 @@ select pg_temp.ok('U dólares: el pago en dólares respalda una FE en dólares; 
   pg_temp.e('o1', 'f10') = 'conciliada/r10/pago' and pg_temp.e('o1', 'f11') = 'espera_recepcion/-/-',
   pg_temp.e('o1', 'f10') || ' · ' || pg_temp.e('o1', 'f11'));
 select pg_temp.ok('Z donde la foto ya calza, nada cambia: misma salida que la 260 salvo la marca monto_fuente = foto',
-  (pg_temp.cj('o1', 'f12') - 'monto_fuente') = pg_temp.cj('antes', 'f12') and pg_temp.cj('o1', 'f12') ->> 'monto_fuente' = 'foto'
-  and (pg_temp.cj('o1', 'f3') - 'monto_fuente') = pg_temp.cj('antes', 'f3')
+  (pg_temp.cj('o1', 'f12') - 'monto_fuente' - 'revisar_foto') = pg_temp.cj('antes', 'f12') and pg_temp.cj('o1', 'f12') ->> 'monto_fuente' = 'foto'
+  and (pg_temp.cj('o1', 'f3') - 'monto_fuente' - 'revisar_foto') = pg_temp.cj('antes', 'f3')
   and pg_temp.rj('o1', 'r12') = pg_temp.rj('antes', 'r12') and pg_temp.rj('o1', 'r3') = pg_temp.rj('antes', 'r3'),
   pg_temp.e('antes', 'f12') || ' → ' || pg_temp.e('o1', 'f12'));
 select pg_temp.ok('Z2 ninguna factura que tenía pareja cambia de pareja',
@@ -257,7 +292,7 @@ select pg_temp.ok('Z2 ninguna factura que tenía pareja cambia de pareja',
                join jsonb_array_elements(pg_temp.j('o1') -> 'comprobantes') n on n ->> 'id' = a ->> 'id'
               where a ->> 'document_id' is not null and (a ->> 'document_id', a ->> 'indice') is distinct from (n ->> 'document_id', n ->> 'indice')));
 select pg_temp.ok('S las notas (no facturas) traen monto_fuente null y el resto de la salida tiene la misma forma',
-  (select bool_and(x ? 'monto_fuente') from jsonb_array_elements(pg_temp.j('o1') -> 'comprobantes') x)
+  (select bool_and(x ? 'monto_fuente' and x ? 'revisar_foto') from jsonb_array_elements(pg_temp.j('o1') -> 'comprobantes') x)
   and (pg_temp.j('o1') - 'comprobantes' - 'recepciones' - 'hoy') = (pg_temp.j('antes') - 'comprobantes' - 'recepciones' - 'hoy'));
 
 -- ═══ P · I5 ════════════════════════════════════════════════════════════════════════════════════════════════════════

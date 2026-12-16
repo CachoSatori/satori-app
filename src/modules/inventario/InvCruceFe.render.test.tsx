@@ -137,6 +137,7 @@ describe('InvCruceFe', () => {
     H.conc = conc({ comprobantes: [
       fe({ id: 'c30', consecutivo: '00000000000000000030', estado: 'conciliada', metodo: 'cedula_total_fecha', document_id: 'd30', indice: 0, monto_fuente: 'pago' }),
       fe({ id: 'c31', consecutivo: '00000000000000000031', estado: 'conciliada', metodo: 'cedula_total_fecha', document_id: 'd31', indice: 0, monto_fuente: 'foto' }),
+      fe({ id: 'c32', consecutivo: '00000000000000000032', estado: 'conciliada', metodo: 'cedula_total_fecha', document_id: 'd32', indice: 0, monto_fuente: 'pago', revisar_foto: true }),
       fe({ id: 'c8', estado: 'para_revisar', motivo: '2 recepciones posibles (o una que calza con otra factura): elegí cuál', candidatos: [
         { document_id: 'd8a', indice: 0, total: 8000, fecha: '2026-11-25', diferencia: 0, exacta: false, clave_parecida: false, por_pago: true },
         { document_id: 'd8b', indice: 0, total: 8000, fecha: '2026-11-26', diferencia: 0, exacta: false, clave_parecida: false }] }),
@@ -147,6 +148,10 @@ describe('InvCruceFe', () => {
     const f31 = document.querySelector('tr[data-comprobante="c31"]') as HTMLElement
     expect(f30.textContent).toMatch(/· por monto del pago/)
     expect(f31.textContent).not.toMatch(/por monto del pago/)
+    // ronda 2: la foto trae un total legible que no calza → «por monto del pago · revisar foto»; la que no, sin «revisar foto»
+    const f32 = document.querySelector('tr[data-comprobante="c32"]') as HTMLElement
+    expect(f32.textContent).toMatch(/· por monto del pago · revisar foto/)
+    expect(f30.textContent).not.toMatch(/revisar foto/)
     const t8 = document.querySelector('div[data-comprobante="c8"]') as HTMLElement
     expect(within(t8).getAllByText(/· por monto del pago/)).toHaveLength(1)
   })

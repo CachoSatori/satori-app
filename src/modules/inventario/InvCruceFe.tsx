@@ -344,7 +344,9 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
               <td className="r">{monto(c.esperado ?? c.total, c.moneda)}</td>
               <td><Estado e={c.estado} />{c.metodo === 'manual' ? ' · a mano' : c.metodo === 'exacta' ? ' · exacta' : ''}
                 {/* 273: la foto no trae total o lo leyó mal: cruzó por el monto del pago que cargó el cajero */}
-                {c.monto_fuente === 'pago' ? ' · por monto del pago' : ''}</td>
+                {c.monto_fuente === 'pago' ? ' · por monto del pago' : ''}
+                {/* 273 ronda 2: la foto SÍ trae un total legible que no calza con la factura: no es una conciliada limpia */}
+                {c.estado === 'conciliada' && c.revisar_foto ? <span style={{ color: COLOR.alerta }}> · revisar foto</span> : ''}</td>
               <td>{c.pago_via === 'grupo' ? `en grupo (${c.pago_estado ?? '—'})` : c.pago_via === 'banco' ? 'por banco (fuera de Caja)' : (c.pago_estado ?? '—')}</td>
               <td>
                 <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>

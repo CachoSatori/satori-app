@@ -342,8 +342,13 @@ export function buildPropinasEmail(p: PropinasCorreo, plan: Plan): string {
   }
 
   // Por sector
-  if (p.sectores.length > 0) {
-    const max = p.sectores[0].total
+  // (16-dic, menor de #556) Quincena: un sector que tuvo propina en la quincena comparada y en esta no tuvo turnos sale
+  // igual, al final, como fila «sin turnos» con lo que se llevó antes (no desaparece de la tabla).
+  const soloAntes = esQ && prev
+    ? prev.sectores.filter((s) => s.total > 0 && !p.sectores.some((a) => a.rol === s.rol)).sort((a, b) => b.total - a.total)
+    : []
+  if (p.sectores.length > 0 || soloAntes.length > 0) {
+    const max = p.sectores[0]?.total ?? 0
     if (esQ && prev) {
       // Quincena: cada sector contra el mismo sector de la misma quincena del mes anterior (total vs total).
       const antes: Record<string, number> = {}
@@ -351,7 +356,10 @@ export function buildPropinasEmail(p: PropinasCorreo, plan: Plan): string {
       html += seccion('Por sector', `Cuánto se llevó cada sector, qué parte del pozo es y su variación ${vs}.`)
       html += tabla(
         [{ titulo: 'sector', ancho: 24 }, { titulo: '', ancho: 22 }, { titulo: 'total', ancho: 20, derecha: true }, { titulo: 'del pozo', ancho: 14, derecha: true }, { titulo: 'variación', ancho: 20, derecha: true }],
-        p.sectores.map((s, i) => [celdaNombre(SECTOR[s.rol] ?? s.rol), barrita(s.total, max, i === 0), crc(s.total), pct(s.pct), celdaVariacion(s.total, antes[s.rol] ?? 0)]),
+        [
+          ...p.sectores.map((s, i) => [celdaNombre(SECTOR[s.rol] ?? s.rol), barrita(s.total, max, i === 0), crc(s.total), pct(s.pct), celdaVariacion(s.total, antes[s.rol] ?? 0)]),
+          ...soloAntes.map((s) => [celdaNombre(SECTOR[s.rol] ?? s.rol), '', gris('sin turnos'), gris('—'), gris(`antes ${crc(s.total)}`)]),
+        ],
       )
     } else {
       html += seccion('Por sector', 'Cuánto se llevó cada sector y qué parte del pozo es.')

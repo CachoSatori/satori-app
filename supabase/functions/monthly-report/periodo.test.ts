@@ -27,7 +27,7 @@ const QUINCENAS: CasoQ[] = [
   { cuando: '2026-12-16T08:00:00Z', ym: '2026-12', q: 'q1', desde: '2026-12-01', hasta: '2026-12-15', cDesde: '2026-11-01', cHasta: '2026-11-15',
     dias: 15, diasC: 15, etiqueta: '1.ª quincena (1–15) de diciembre de 2026', comparacion: 'vs 1.ª quincena (1–15) de noviembre' },
   { cuando: '2027-01-16T08:00:00Z', ym: '2027-01', q: 'q1', desde: '2027-01-01', hasta: '2027-01-15', cDesde: '2026-12-01', cHasta: '2026-12-15',
-    dias: 15, diasC: 15, etiqueta: '1.ª quincena (1–15) de enero de 2027', comparacion: 'vs 1.ª quincena (1–15) de diciembre' },
+    dias: 15, diasC: 15, etiqueta: '1.ª quincena (1–15) de enero de 2027', comparacion: 'vs 1.ª quincena (1–15) de diciembre de 2026' },   // 16-dic: con el año
   { cuando: '2026-02-16T08:00:00Z', ym: '2026-02', q: 'q1', desde: '2026-02-01', hasta: '2026-02-15', cDesde: '2026-01-01', cHasta: '2026-01-15',
     dias: 15, diasC: 15, etiqueta: '1.ª quincena (1–15) de febrero de 2026', comparacion: 'vs 1.ª quincena (1–15) de enero' },
   // Día 1 → Q2 del mes anterior: 31 días (diciembre, cambio de año, vs noviembre de 30).
@@ -89,6 +89,8 @@ describe('cron de los días 1 y 16 → la última quincena completa vs la misma 
 const MENSUALES: Array<{ cuando: string; ym: string; hasta: string; cDesde: string; cHasta: string; mes: string; prev: string }> = [
   { cuando: '2026-12-01T08:00:00Z', ym: '2026-11', hasta: '2026-11-30', cDesde: '2026-10-01', cHasta: '2026-10-31', mes: 'noviembre de 2026', prev: 'octubre' },
   { cuando: '2027-03-01T08:00:00Z', ym: '2027-02', hasta: '2027-02-28', cDesde: '2027-01-01', cHasta: '2027-01-31', mes: 'febrero de 2027', prev: 'enero' },
+  // 16-dic (menor de #556): enero vs diciembre del año anterior → con el año
+  { cuando: '2027-02-01T08:00:00Z', ym: '2027-01', hasta: '2027-01-31', cDesde: '2026-12-01', cHasta: '2026-12-31', mes: 'enero de 2027', prev: 'diciembre de 2026' },
 ]
 
 describe('cron del día 1 → mes anterior completo (intacto)', () => {
@@ -187,6 +189,11 @@ describe('quincena: bordes en hora CR y validación', () => {
   it('mesLargo y planReporte del mensual de enero comparan con diciembre del año anterior', () => {
     expect(mesLargo('2027-01')).toBe('enero de 2027')
     expect(planReporte('mes', '2027-01').rangoComparado).toEqual({ desde: '2026-12-01', hasta: '2026-12-31' })
+    // (16-dic, menor de #556) la comparación de enero dice el año; la de febrero (mismo año) no
+    expect(planReporte('mes', '2027-01').comparacion).toBe('vs mes anterior (diciembre de 2026)')
+    expect(planReporte('quincena', '2027-01', 'q2').comparacion).toBe('vs 2.ª quincena (16–31) de diciembre de 2026')
+    expect(planReporte('mes', '2027-02').comparacion).toBe('vs mes anterior (enero)')
+    expect(planReporte('quincena', '2026-12', 'q1').comparacion).toBe('vs 1.ª quincena (1–15) de noviembre')
     expect(planReporte('mes', '2027-01').quincena).toBeUndefined()
   })
 })

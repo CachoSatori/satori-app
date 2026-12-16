@@ -190,6 +190,30 @@ describe('cola del conteo', () => {
     expect(alm2.leer().map(i => i.id)).toEqual(['id-f'])
   })
 
+  // (16-dic, mig 271, menor de #552) la base guardó el envío y descartó un producto (había un dato más nuevo), pero la
+  // respuesta se cortó. El reintento con el MISMO id vuelve «repetido» y, con la 271, trae las mismas «descartadas»: el
+  // aviso «había un dato más nuevo» no se pierde. Base simulada con la regla de la 271 (las guarda por id).
+  it('RESPUESTA CORTADA + REINTENTO: el «repetido» trae las descartadas y el aviso sale igual', async () => {
+    const alm = almacenMemoria()
+    const guardadas = new Map<string, { producto_id: string; nombre: string }[]>()
+    let cortar = true
+    const enviar = vi.fn(async (i: ItemCola): Promise<ResultadoEnvio> => {
+      const repetido = guardadas.has(i.id)
+      if (!repetido) guardadas.set(i.id, [{ producto_id: 'p1', nombre: 'Ron ficticio' }])   // la base lo guardó
+      if (cortar) { cortar = false; return { tipo: 'red' } }                                // … y la respuesta no llegó
+      return { tipo: 'ok', repetido, tipo_guardado: 'parcial', descartadas: guardadas.get(i.id) }
+    })
+    encolar(alm, item('id-c', {}, ['p1', 'p3']))
+    const r1 = await vaciar(alm, enviar)
+    expect(r1).toMatchObject({ enviados: 0, sinSenal: true, descartes: [] })
+    const r2 = await vaciar(alm, enviar)
+    expect(enviar.mock.calls.map(c => c[0].id)).toEqual(['id-c', 'id-c'])                    // mismo id
+    expect(r2.enviados).toBe(1)
+    expect(r2.descartes).toEqual([{ id: 'id-c', local: 'local-ficticio', lugar_id: 'L1', fecha_catalogo: '2026-12-07',
+      productos: [{ producto_id: 'p1', nombre: 'Ron ficticio' }] }])
+    expect(alm.leer()).toHaveLength(0)
+  })
+
   it('clasificarError', () => {
     expect(clasificarError({ code: '42501', message: 'este aparato no está habilitado: avisá al gerente' })).toMatchObject({ credencial: true })
     expect(clasificarError({ code: '42501', message: 'este aparato no está habilitado para el área cocina' })).toMatchObject({ credencial: false })

@@ -94,7 +94,8 @@ export interface PlanReporte {
   titulo: string
   /** Etiqueta corta para encabezado y pie: «octubre de 2026» · «1.ª quincena (1–15) de diciembre de 2026». */
   etiqueta: string
-  /** Texto de la comparación: «vs mes anterior (septiembre)» · «vs 2.ª quincena (16–31) de octubre». */
+  /** Texto de la comparación: «vs mes anterior (septiembre)» · «vs 2.ª quincena (16–31) de octubre»; en enero, con el año
+   *  («vs 1.ª quincena (1–15) de diciembre de 2026»). */
   comparacion: string
   asuntoVentas: string
   asuntoPropinas: string
@@ -104,7 +105,9 @@ export function planReporte(periodo: 'mes', ym: string): PlanReporte
 export function planReporte(periodo: 'quincena', ym: string, q: NumeroQuincena): PlanReporte
 export function planReporte(periodo: Periodo, ym: string, q?: NumeroQuincena): PlanReporte {
   const prev = mesAnterior(ym)
-  const mesPrev = MESES[Number(prev.slice(5, 7)) - 1]
+  // (16-dic, menor de #556) Enero se compara con diciembre del AÑO ANTERIOR: ahí la comparación lleva el año
+  // («vs mes anterior (diciembre de 2026)»), para que no se lea como diciembre del año del reporte.
+  const mesPrev = prev.slice(0, 4) === ym.slice(0, 4) ? MESES[Number(prev.slice(5, 7)) - 1] : mesLargo(prev)
   if (periodo === 'quincena') {
     const nq = q ?? 'q1'
     const rango = rangoQuincena(ym, nq)

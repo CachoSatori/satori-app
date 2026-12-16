@@ -44,6 +44,22 @@ las juzgan las pruebas de migraciones), `package.json` (cambia con cada dependen
 - **Permisos:** `contents: read`, `pull-requests: read`.
 - Si la API falla: en modo observar avisa y no frena; en modo bloquear falla.
 
+## `startup_failure` desde el 2-dic-2026 (diagnóstico del 16-dic)
+
+- **Qué pasa:** desde el 2-dic (primera falla 2-dic 20:53 CR; la última corrida verde, 2-dic 16:14 CR) **todas** las
+  corridas de este workflow terminan en `startup_failure` sin jobs («This run likely failed because of a workflow file
+  issue»). El YAML no cambió desde el 19-nov (`df92616d`) y «CI», con las mismas acciones, sigue verde con `pull_request`.
+- **Causa:** GitHub empezó a **bloquear por defecto `pull_request_target` en los repos públicos** el 2-dic-2026 (changelog
+  de GitHub del 2-nov-2026, «pull_request_target blocked by default December 2»). Solo corre si una política de eventos de
+  Actions lo permite explícitamente para el workflow.
+- **No es un error del YAML ni de permisos:** no se arregla con un PR. Lo destraba el **dueño en GitHub**: Settings del
+  repo → Actions → la política de eventos de Actions, permitiendo `pull_request_target` **solo** para
+  `.github/workflows/checks-protegidos.yml` (por archivo, no para todo el repo). Después, cualquier PR nuevo (o un push) lo
+  vuelve a correr.
+- **Lo que NO se hizo (a propósito):** pasar el workflow a `pull_request`. Con `pull_request` el YAML sale de la rama del
+  PR: un PR podría cambiar su propio juez, que es justo lo que esta guarda evita. Si el dueño no quiere abrir la política,
+  la alternativa es dejarla apagada (hoy está en «observar» y no es un check requerido: no bloquea nada).
+
 ## El OK del dueño: etiqueta `ok-dueno-checks`
 
 - La pone **solo el coordinador**, cuando el dueño lo pide explícitamente por el chat para ese PR. El PR lo anota

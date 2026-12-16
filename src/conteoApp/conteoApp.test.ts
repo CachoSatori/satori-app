@@ -76,7 +76,7 @@ describe('sw.js de Conteo', () => {
     const oyentes: Record<string, (e: Ev) => void> = {}
     const self = { location: new URL(swUrl), addEventListener: (t: string, f: (e: Ev) => void) => { oyentes[t] = f }, skipWaiting: vi.fn(), clients: { claim: vi.fn() } }
     const caches = { open: vi.fn(async () => ({ match: vi.fn(), put: vi.fn(), add: vi.fn() })), keys: vi.fn(async () => []), delete: vi.fn() }
-    const fetchF = vi.fn(async () => ({ ok: true, type: 'basic', clone() { return this } }))
+    const fetchF = vi.fn(async () => ({ ok: true, type: 'basic', clone() { return this }, text: async () => '' }))
     new Function('self', 'caches', 'fetch', 'Request', leer('public/conteo/sw.js'))(self, caches, fetchF, class { url: string; constructor(u: string) { this.url = u } })
     const pedir = (url: string, mode = 'cors', method = 'GET') => {
       const e: Ev = { request: { method, url, mode }, respondWith: vi.fn(), waitUntil: () => {} }
@@ -103,5 +103,95 @@ describe('sw.js de Conteo', () => {
     expect(pedir('https://ejemplo.test/conteo/', 'navigate')).toBe(true)
     expect(pedir('https://ejemplo.test/assets/a.js')).toBe(true)
     expect(pedir('https://ejemplo.test/inbox', 'navigate')).toBe(false)
+  })
+})
+
+// (16-dic, menores de #546) Poda de /assets/ viejos y primera visita sin SW.
+describe('sw.js de Conteo · poda y primera visita', () => {
+  // Caché y red de mentira, con Response mínimas (text/clone) y llaves por URL.
+  type Resp = { ok: boolean; type: string; cuerpo: string; text: () => Promise<string>; clone: () => Resp }
+  const resp = (cuerpo: string, ok = true): Resp => ({ ok, type: 'basic', cuerpo, text: async () => cuerpo, clone() { return resp(cuerpo, ok) } })
+  const ORIGEN = 'https://ejemplo.test'
+  const portadaHtml = (js: string, css: string) =>
+    `<html><head><link rel="manifest" href="/satori-app/conteo/manifest.webmanifest"><script type="module" src="/satori-app/assets/${js}"></script>` +
+    `<link rel="modulepreload" href="/satori-app/assets/comun-AAA.js"><link rel="stylesheet" href="/satori-app/assets/${css}"></head></html>`
+  function montar(red: Record<string, string>) {
+    const guardado = new Map<string, Resp>()
+    const url = (r: string | { url: string }) => new URL(typeof r === 'string' ? r : r.url, ORIGEN + '/satori-app/conteo/').href
+    const cache = {
+      match: async (r: string | { url: string }) => guardado.get(url(r)),
+      put: async (r: string | { url: string }, v: Resp) => { guardado.set(url(r), v) },
+      add: async (r: string | { url: string }) => { const v = await fetchF(r); if (!v.ok) throw new Error('404'); guardado.set(url(r), v) },
+      keys: async () => [...guardado.keys()].map(u => ({ url: u })),
+      delete: async (r: { url: string }) => guardado.delete(url(r)),
+    }
+    const fetchF = vi.fn(async (r: string | { url: string }) => { const c = red[new URL(url(r)).pathname]; return c === undefined ? resp('', false) : resp(c) })
+    const oyentes: Record<string, (e: unknown) => void> = {}
+    const self = { location: new URL(ORIGEN + '/satori-app/conteo/sw.js'), addEventListener: (t: string, f: (e: unknown) => void) => { oyentes[t] = f },
+      skipWaiting: vi.fn(), clients: { claim: vi.fn() } }
+    const caches = { open: async () => cache, keys: async () => ['satori-conteo-v1'], delete: vi.fn() }
+    new Function('self', 'caches', 'fetch', 'Request', leer('public/conteo/sw.js'))(self, caches, fetchF,
+      class { url: string; constructor(u: string) { this.url = new URL(u, ORIGEN + '/satori-app/conteo/').href } })
+    const instalar = async () => { let p: Promise<unknown> = Promise.resolve(); oyentes.install({ waitUntil: (x: Promise<unknown>) => { p = x } }); await p }
+    const navegar = async () => {
+      let p: Promise<unknown> = Promise.resolve()
+      oyentes.fetch({ request: { method: 'GET', url: ORIGEN + '/satori-app/conteo/', mode: 'navigate' }, respondWith: (x: Promise<unknown>) => { p = x }, waitUntil: () => {} })
+      await p
+    }
+    const enCache = () => [...guardado.keys()].map(u => new URL(u).pathname).sort()
+    return { red, instalar, navegar, enCache, fetchF }
+  }
+  const V1 = { '/satori-app/conteo/': portadaHtml('conteo-V1.js', 'estilo-V1.css'), '/satori-app/assets/conteo-V1.js': 'js1',
+    '/satori-app/assets/comun-AAA.js': 'comun', '/satori-app/assets/estilo-V1.css': 'css1' }
+
+  it('al instalar guarda la portada y TODOS sus /assets/ (la primera visita ya abre sin señal)', async () => {
+    const m = montar({ ...V1 })
+    await m.instalar()
+    expect(m.enCache()).toEqual(['/satori-app/assets/comun-AAA.js', '/satori-app/assets/conteo-V1.js', '/satori-app/assets/estilo-V1.css', '/satori-app/conteo/'])
+  })
+  it('deploy nuevo: la portada nueva poda los /assets/ que ya no nombra y deja los que siguen', async () => {
+    const m = montar({ ...V1 })
+    await m.instalar()
+    Object.assign(m.red, { '/satori-app/conteo/': portadaHtml('conteo-V2.js', 'estilo-V1.css'), '/satori-app/assets/conteo-V2.js': 'js2' })
+    await m.navegar()
+    expect(m.enCache()).toEqual(['/satori-app/assets/comun-AAA.js', '/satori-app/assets/estilo-V1.css', '/satori-app/conteo/'])
+  })
+  it('misma portada: no borra nada · portada sin /assets/ (HTML raro): no borra nada · sin señal: no borra nada', async () => {
+    const m = montar({ ...V1 })
+    await m.instalar()
+    await m.navegar()
+    expect(m.enCache()).toHaveLength(4)
+    m.red['/satori-app/conteo/'] = '<html>mantenimiento</html>'
+    await m.navegar()
+    expect(m.enCache()).toHaveLength(4)
+    m.fetchF.mockRejectedValue(new Error('sin red'))
+    await m.navegar()
+    expect(m.enCache()).toHaveLength(4)
+  })
+  it('una portada que no llega (404 o 500) no se guarda ni poda', async () => {
+    const m = montar({ ...V1 })
+    await m.instalar()
+    delete (m.red as Record<string, string>)['/satori-app/conteo/']
+    await m.navegar()
+    expect(m.enCache()).toHaveLength(4)
+  })
+})
+
+describe('404.html (GitHub Pages) · primera visita sin el SW de Conteo', () => {
+  const correr = (pathname: string, search = '') => {
+    const replace = vi.fn()
+    const l = { protocol: 'https:', hostname: 'ejemplo.test', port: '', pathname, search, hash: '', replace }
+    const js = leer('public/404.html').match(/<script>([\s\S]*?)<\/script>/)![1]
+    new Function('window', js)({ location: l })
+    expect(replace).toHaveBeenCalledTimes(1)
+    return replace.mock.calls[0][0] as string
+  }
+  it('/conteo/lo-que-sea abre la portada de Conteo (no la app grande)', () => {
+    expect(correr('/satori-app/conteo/caja')).toBe('https://ejemplo.test/satori-app/conteo/')
+    expect(correr('/satori-app/conteo/a/b')).toBe('https://ejemplo.test/satori-app/conteo/')
+  })
+  it('el resto sigue con el truco de siempre de la app grande', () => {
+    expect(correr('/satori-app/caja', '?x=1')).toBe('https://ejemplo.test/satori-app/?/caja&x=1')
+    expect(correr('/satori-app/conteos')).toBe('https://ejemplo.test/satori-app/?/conteos')
   })
 })

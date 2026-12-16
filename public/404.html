@@ -11,6 +11,13 @@
     // segmentsToKeep = 1 keeps the /satori-app prefix for project pages.
     var seg = 1;
     var l = window.location;
+    // (16-dic, menor de #546) «Satori Conteo» tiene su propio HTML en /conteo/. Sin su service worker todavía (primera
+    // visita, o el SW borrado), un link a /conteo/lo-que-sea caía acá y abría la app GRANDE. Toda ruta dentro de
+    // /conteo/ abre la portada de Conteo (lo mismo que hace su SW y la app al arrancar: vuelve a «Contar»).
+    var partes = l.pathname.split('/');
+    if (partes[1 + seg] === 'conteo') {
+      l.replace(l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + partes.slice(0, 1 + seg).join('/') + '/conteo/');
+    } else
     l.replace(
       l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') +
       l.pathname.split('/').slice(0, 1 + seg).join('/') + '/?/' +

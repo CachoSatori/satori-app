@@ -18,6 +18,14 @@
   y del área del aparato.
 - Frenos del conteo (267): baja solo de un lugar **vacío** y sin envío abierto sin aprobar; no se saca ni se mueve un producto
   ya contado en un envío sin aprobar de una fecha que todavía se puede enviar. Ordenar sí (lo contado va por producto).
+- **(16-dic, precisión pedida por el verificador)** Qué queda en `creado_por` (lugar nuevo), `actualizado_por`, `baja_por` y
+  `inv_producto_lugar.por` cuando el cambio viene de la tablet: `_inv_lugares_por(empleado)` = el `profile_id` del empleado
+  si tiene usuario; si no, **el id del empleado** (`employees.id`, que NO es un perfil: estas columnas no tienen FK, así que
+  un join con `profiles` da vacío para esos casos). El quién completo (empleado y aparato) está solo en
+  `inv_lugares_bitacora`. Desde la app con usuario sigue siendo `auth.uid()`.
+- **Límite conocido (16-dic):** la base no ve lo que otra tablet tiene sin enviar. Pasar o sacar un producto que otra tablet
+  tecleó y no mandó hace que ese envío se rechace («un producto no está en este lugar»); la tablet reintenta sin ese
+  producto y su número se pierde (o, si era lo único, queda rechazado). Avisado en la guía 6.16, Tarea 1 quater.
 - **No** suma productos (eso es la encuesta y «Ubicar»). **No** toca conteos, stock, catálogo ni `cash_movements` (I5). Sin
   `pg_net`. Sagrados intactos. Un lugar dado de baja nunca se borra (`baja_en`).
 

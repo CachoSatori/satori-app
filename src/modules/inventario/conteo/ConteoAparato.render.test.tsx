@@ -12,6 +12,12 @@ vi.mock('../../../shared/api/invConteo', () => H)
 // 269: la encuesta de ubicación (botón del inicio y link #encuesta)
 const E = vi.hoisted(() => ({ encuestaAbrir: vi.fn(), encuestaResponder: vi.fn(), encuestaEnviar: vi.fn() }))
 vi.mock('../../../shared/api/invEncuesta', () => E)
+// 270: «Lugares y orden» (botón del inicio y link #lugares, solo en Satori Conteo)
+const L = vi.hoisted(() => ({
+  lugaresAparatoLeer: vi.fn(), lugarAparatoGuardar: vi.fn(), lugaresAparatoOrdenar: vi.fn(), lugarAparatoBaja: vi.fn(),
+  lugarAparatoOrdenar: vi.fn(), lugarAparatoSacar: vi.fn(),
+}))
+vi.mock('../../../shared/api/invLugaresAparato', () => L)
 // la escritura de la credencial nueva puede fallar (storage lleno o privado): se simula en el módulo del aparato
 const G = vi.hoisted(() => ({ fallaGuardar: false }))
 vi.mock('./almacenAparato', async orig => {
@@ -100,5 +106,42 @@ describe('ConteoAparato · encuesta de ubicación (269)', () => {
     E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
     render(<ConteoAparato propia />)
     expect(await screen.findByRole('heading', { name: 'Ubicar productos · Barra' })).toBeTruthy()
+  })
+})
+
+describe('ConteoAparato · Lugares y orden (270)', () => {
+  beforeEach(() => {
+    localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA))
+    localStorage.removeItem(CLAVE_COLA)
+    history.replaceState(null, '', '/conteo/')
+    L.lugaresAparatoLeer.mockResolvedValue({ ok: true, data: { local: 'local-ficticio', area: 'barra', lugares: [
+      { id: 'L1', nombre: 'Estante', orden: 1, conteoAbierto: false, productos: [] }] } })
+  })
+
+  it('en Satori Conteo: «Lugares y orden» en el inicio → ¿Quién sos? → lee los lugares con el nombre elegido', async () => {
+    const u = userEvent.setup()
+    render(<ConteoAparato propia />)
+    await u.click(await screen.findByTestId('boton-lugares'))
+    await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
+    await waitFor(() => expect(L.lugaresAparatoLeer).toHaveBeenCalledWith(VIEJA.credencial, 'barra', 'e1'))
+    expect(await screen.findByRole('button', { name: 'Estante' })).toBeTruthy()
+    // «Salir» vuelve al inicio del conteo
+    await u.click(screen.getByRole('button', { name: 'Salir' }))
+    expect(await screen.findByTestId('boton-lugares')).toBeTruthy()
+  })
+
+  it('la app completa (/aparato/conteo) no muestra el botón ni abre #lugares', async () => {
+    history.replaceState(null, '', '/aparato/conteo#lugares')
+    render(<ConteoAparato />)
+    await waitFor(() => expect(H.aparatoCatalogo).toHaveBeenCalled())
+    expect(screen.queryByTestId('boton-lugares')).toBeNull()
+    expect(screen.queryByTestId('lugares-quien')).toBeNull()
+  })
+
+  it('link directo /conteo/#lugares abre «¿Quién sos?» del área del aparato', async () => {
+    history.replaceState(null, '', '/conteo/#lugares')
+    render(<ConteoAparato propia />)
+    expect(await screen.findByRole('heading', { name: 'Lugares y orden · Barra' })).toBeTruthy()
+    expect(screen.getByText('¿Quién sos?')).toBeTruthy()
   })
 })

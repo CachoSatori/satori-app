@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
-  "ultimo_ledger_prod": 263,
+  "ultimo_ledger_prod": 269,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -1069,6 +1069,12 @@
       "bloque": "operacion3",
       "rama": "claude/encuesta-ubicacion",
       "destino": "Conteo: «Encuesta de ubicación» en Satori Conteo (pedido del dueño 15-dic; prod = staging = 268, la 268 entró con #553). Tabla nueva inv_ubicacion_propuestas (local, área de la encuesta, producto, área elegida, lugares[], no se usa, no sé, presentación, empleado, aparato, horas del servidor, estado borrador/pendiente/aplicada/descartada) y dos de configuración: inv_encuesta_presentacion (productos que preguntan la presentación) e inv_encuesta_config (por local: dias_compra, se carga 90 para cada local; la lista muestra solo los sin lugar con una compra vigente en esos días de inv_movimientos; null = todos; sin fila = nada). RLS sin políticas ni grants. Nuevas para el aparato (anon y authenticated, credencial como la 244): inv_encuesta_ubicacion, inv_encuesta_responder, inv_encuesta_enviar; para owner y manager del local: inv_encuesta_propuestas (marcas barra_y_cocina, no_se, no_se_usa, lugares_distintos, area_no_admite, ya_tiene_lugar). NO aplica nada: no escribe inv_producto_lugar, inv_ubicar_propuestas ni inv_productos; lo aplica el coordinador después con inv_ubicar y firma. No reemplaza funciones; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "270": {
+      "nombre": "inv_lugares_aparato",
+      "bloque": "operacion3",
+      "rama": "claude/lugares-tablet",
+      "destino": "Conteo: «Lugares y orden» en Satori Conteo (decisión del dueño 15-dic, pop-up: dentro de Satori Conteo con el código del aparato; solo el jefe de esa área; prod = staging = 269). Saca el «hacer» de inv_lugar_guardar, inv_lugar_baja e inv_lugar_productos (244/247) a internas con quién lo hace (_inv_lugar_guardar_hacer, _inv_lugar_baja_hacer, _inv_lugar_productos_hacer) y reemplaza las tres con guarda md5 (R13): mismo permiso (_inv_puede_configurar), mismos errores, la app completa igual. Tabla nueva inv_lugares_bitacora (acción, lugar, producto, destino, antes, después, empleado, aparato; RLS sin políticas ni grants). Nuevas para el aparato (anon y authenticated, credencial como la 244): inv_aparato_lugares, inv_aparato_lugar_guardar, inv_aparato_lugares_ordenar, inv_aparato_lugar_baja, inv_aparato_lugar_ordenar, inv_aparato_lugar_sacar; todas exigen jefe vigente del área en inv_jefes_area, lugar del local y área del aparato. Baja solo vacía y sin conteo abierto; no se saca ni se mueve lo ya contado en un envío sin aprobar de una fecha que todavía se envía (fusión de la 267). No suma productos (encuesta y Ubicar). No toca conteos, stock, catálogo ni cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

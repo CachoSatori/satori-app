@@ -146,9 +146,19 @@ const DECIMAL = /^-?\d{1,18}(\.\d{1,10})?$/
 const CLAVE = /^[0-9A-Za-z]{50}$/
 // ISO con o sin zona. Muchos emisores v4.4 mandan la hora local sin zona (prueba con XML reales, 25-nov): se toma como hora
 // de Costa Rica y se guarda con `-06:00` (CR no tiene horario de verano), así la base la lee como timestamptz sin adivinar.
-const FECHA = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-](\d{2}):(\d{2}))?$/
+// Fracción de segundo: hasta 9 dígitos (H1, auditoría 16-dic). Hay emisores de servicios que mandan 7 (formato «o» de .NET,
+// con zona) o 9 (nanosegundos, sin zona); con el tope anterior de 6 quedaban a «revisar» con la fecha en null y fuera del
+// corte, el cruce, los pagos y el costo. Más de 6 se TRUNCA a 6 (microsegundos, lo que guarda timestamptz): `fechaFeNormal`.
+const FECHA = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))?$/
 const CON_ZONA = /(?:Z|[+-]\d{2}:\d{2})$/
 export const ZONA_CR = '-06:00'
+
+/** Fecha YA validada con FECHA y fechaFeExiste → texto que la base lee sin adivinar: fracción de más de 6 dígitos truncada
+ *  a 6 (truncar, no redondear: nunca pasa al segundo siguiente) y, si no trae zona, hora de CR (`-06:00`). Lo demás, tal cual. */
+export function fechaFeNormal(fecha: string): string {
+  const f = fecha.replace(/(\.\d{6})\d{1,3}(?=$|Z|[+-])/, '$1')
+  return CON_ZONA.test(f) ? f : f + ZONA_CR
+}
 
 /** Formato válido pero calendario imposible (mes 13, 31-feb, hora 25…): la base la rechazaría (22008) y el XML quedaría
  *  como «error» para siempre; mejor «revisar» con la fecha en null. */
@@ -242,7 +252,7 @@ export function parsearFe(xml: string): ResultadoFe {
     else if (!fechaFeExiste(m)) { motivos.push('FechaEmision imposible (mes, día u hora fuera de rango)'); fecha = null }
     else {
       if (m[3] !== pc.dia || m[2] !== pc.mes || m[1].slice(2) !== pc.anio2) motivos.push('la fecha de la clave no coincide con FechaEmision')
-      if (!CON_ZONA.test(fecha)) fecha = fecha + ZONA_CR   // sin zona = hora de CR; no es motivo de «revisar»
+      fecha = fechaFeNormal(fecha)   // sin zona = hora de CR; fracción larga truncada; no es motivo de «revisar»
     }
   }
   // v4.4: ResumenFactura/MedioPago/TipoMedioPago · v4.3: MedioPago en la cabecera (puede venir más de uno: el primero)

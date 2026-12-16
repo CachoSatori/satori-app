@@ -4,7 +4,7 @@ import { updateMovementStatus, updateCashMovement, sendPagoProveedorEmail } from
 import { aprobacionPropinaFields } from './propinaPago'
 import { fi, fd } from './cashUtils'
 import { dateCR, todayCR } from '../../shared/utils'
-import { infoPendienteFe, textoVence, leerPagosManoFe, diaMes, type FeCubierta } from './pendienteFe'
+import { infoPendienteFe, textoVence, leerFeServicios, diaMes, type FeServicios } from './pendienteFe'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { saldoResidual, saldoCredito, facturaAplicado, diaDelMovimiento } from './supplierCredits'
 import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
@@ -61,12 +61,13 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
   const requireManager = useManagerOverride()
   const hoy = todayCR()   // (mig 272) para «Vence en N días» de los pendientes generados por la FE
   // (mig 272) pagos cargados a mano que ya cubren la FE de un servicio marcado: se avisa en su fila
-  const [feCubiertas, setFeCubiertas] = useState<Map<string, FeCubierta>>(() => new Map())
+  const [feServ, setFeServ] = useState<FeServicios>(() => ({ cubiertas: new Map(), sinPago: [] }))
+  const feCubiertas = feServ.cubiertas
   useEffect(() => {
     let vivo = true
-    void leerPagosManoFe().then(m => { if (vivo) setFeCubiertas(m) })
+    void leerFeServicios(hoy).then(x => { if (vivo) setFeServ(x) })
     return () => { vivo = false }
-  }, [movements])
+  }, [movements, hoy])
   const cruce = useCruceFe(rol)   // compras F2: solo señal, no cambia el pago
   const sesionMap = useMemo(() => new Map(sessions.map(s => [s.id, s])), [sessions])
   // Día del movimiento (regla 11): el del turno; a nivel día, la fecha CR del registro. La usa el FIFO del crédito.
@@ -290,6 +291,19 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
     <div>
       {/* (14-dic) Posible pago repetido (mig 266): también los aprobados, que no son pendientes. */}
       <PagosRepetidos rol={rol} recarga={movements} />
+      {/* (mig 272) FE de servicios marcados que quedaron sin pago: se borró su pendiente o el pago a mano que la cubría */}
+      {feServ.sinPago.length > 0 && (
+        <div role="region" aria-label="Facturas de servicios sin pago" className="cd-prov-card"
+          style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderColor: 'var(--c-laca-borde)' }}>
+          <div style={{ fontWeight: 700, color: 'var(--c-laca)', fontSize: '0.85rem' }}>⚠ Facturas de servicios sin pago ({feServ.sinPago.length})</div>
+          {feServ.sinPago.map(f => (
+            <div key={f.comprobante_id} data-fe-sin-pago style={{ fontSize: '0.75rem', marginTop: 4 }}>
+              {(f.supplier_id && supById.get(f.supplier_id)?.name) || 'Proveedor'} · FE {f.consecutivo ?? '—'}{f.vence ? ` · vence ${f.vence}` : ''}
+              {f.motivo ? <span style={{ color: 'var(--c-gris)' }}> — {f.motivo}</span> : null}
+            </div>
+          ))}
+        </div>
+      )}
       {!totalCount ? (
         <div className="tips-empty-state">
           <div style={{ fontSize: '2rem', marginBottom: '0.75rem' }}>✓</div>

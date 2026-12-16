@@ -22,9 +22,11 @@ No cambia montos, estados ni ningún otro movimiento. Después de la firma, el t
   transferencia pendiente de un gasto operativo (`egreso_operativo` · `operativa` · `account_id` = la cuenta de la marca o la del
   «proveedor de servicios» de la 211, nunca una de costo de ventas · `Transferencia` · `Banco` · `pendiente`, **sin turno**, moneda de
   la FE, local de la FE, `created_by` = el owner que marcó) unido a su FE en `fe_pago_grupos` (origen `fe_servicio_272`). NC: no genera; pasa
-  la factura a «revisar» y antepone «⚠ REVISAR» a la descripción de SU pendiente. Pago igual ya cargado a mano (entre 3 días antes y 15 después de la
-  emisión, libre: sin otra factura por grupo, foto o cruce; UN pago tapa UNA factura) → `ya_cargado` con `pago_mano_id`, visible en la
-  fila de ese pago en Pendientes. Pendiente borrado en Caja → `borrado` (aviso; no se regenera).
+  la factura a «revisar» y antepone «⚠ REVISAR» a la descripción de SU pendiente. Pago igual ya cargado a mano (libre: sin otra factura por grupo, foto o
+  cruce; UN pago tapa UNA factura; **pendiente** cargado entre 3 días antes y 15 después de la emisión, **aprobado** solo de 0 a 15
+  días después) → `ya_cargado` con `pago_mano_id`, visible en la fila de ese pago en Pendientes. Pendiente borrado en Caja →
+  `borrado` (aviso; no se regenera). **Se borra el pago a mano que la tapaba** → `borrado` con motivo (no se regenera; ver abajo) y
+  aviso «⚠ Facturas de servicios sin pago (N)» arriba de Pendientes (45 días).
   Dos FE iguales el mismo día → par «es otro pago» (266) para que no avise contra sí mismo. Error → `error`, la ingesta sigue.
 - **No pasa:** no toca el parser ni la Edge `fe-ingesta`, `fe_conciliacion`, 264, 235, 266 (salvo ese insert), sagrados, cierres,
   turnos, ni ningún movimiento que no haya creado ella. Sin `pg_net`. **No crea pendientes al aplicarse**: hasta que el dueño marque
@@ -64,6 +66,13 @@ No cambia montos, estados ni ningún otro movimiento. Después de la firma, el t
   del de prod: **SMARCA-OK** (3 altas + 3 marcas con su cuenta, 0 pendientes; la vuelta atrás desmarca las 3). Cuentas: internet
   a7750 · agua a7760 · alquiler de purificadores y hielo a8100 (Rent Expense: **a confirmar con el dueño**).
 
+- 16-dic, ronda del dueño (staging en ledger 271, `main` be9cec6a): **272-OK 41 de 41 · 19 mutaciones muerden** (+ «un aprobado
+  anterior a la emisión tapa» y «se borra el pago a mano sin aviso»). Casos nuevos: aprobado 2 días antes → genera; pendiente 2 días
+  antes → `ya_cargado`; borrar el pago a mano → `borrado` con motivo, visible para el cajero. P2: 600 FE 878 ms con trigger vs 173 ms.
+- **Por qué «borrado» y no regenerar:** el cambio pasa adentro del borrado de un movimiento de Caja (FK `on delete set null`); crear
+  otro movimiento ahí sería una escritura en Caja escondida dentro de un borrado (y si el borrado era un «cambio de pago» de dos
+  pasos, duplicaría). «Borrado» + aviso visible no escribe nada en Caja y deja la decisión a una persona.
+
 ## Humo antes y después (prod, solo lectura)
 - Antes: `select max(version) from supabase_migrations.schema_migrations` = 271; `select count(*) from cash_movements` = N.
 - Después: ledger 272 con su `name`; las 2 tablas, 6 funciones y el trigger existen; `has_function_privilege('authenticated',
@@ -86,6 +95,10 @@ No cambia montos, estados ni ningún otro movimiento. Después de la firma, el t
   confirmar dónde viene en el XML antes de hacer la regla (ver el PR).
 - Cuenta corriente (235) y la lista vieja de Caja → Proveedores cuentan como pago solo `egreso_mercaderia`: un servicio pagado como
   operativo no resta allí (la ficha nueva de /proveedores sí lo muestra).
+
+- Asiento contable de un pendiente en dólares: `unif_on_cash_movement` asienta `amount_crc` (₡0 en USD); falta usar el tipo de cambio.
+- Volver a marcar desde la ficha (sin elegir cuenta) deja la marca sin `account_id`: se pierde la cuenta del script; falta elegir la
+  cuenta en la ficha o conservar la anterior.
 
 ## Orden
 (Sin script de diciembre: el dueño confirmó el 16-dic que esas facturas ya están pagas; la guarda de la marca impide crearlas.)

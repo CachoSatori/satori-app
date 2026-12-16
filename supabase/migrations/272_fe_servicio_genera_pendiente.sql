@@ -25,11 +25,12 @@
 --      ese momento generan pendiente (las viejas ya se pagaron: decisión del dueño 16-dic, sin script de diciembre).
 --   3. caja_pendiente_fe: una fila por FACTURA (clave única = idempotencia): el pago creado, vencimiento, mes facturado,
 --      estado (generada · revisar · ya_cargado · error · borrado). Si se borra el pendiente en Caja, la fila queda
---      «borrado» (aviso, no se vuelve a generar: borrarlo fue una decisión). Leen owner, contador, manager y cajero de su local.
+--      «borrado» (aviso, no se vuelve a generar: borrarlo fue una decisión). Igual si se borra el pago a mano que tapaba la
+--      factura («ya_cargado» → «borrado»): Pendientes avisa «Facturas de servicios sin pago». Leen owner, contador, manager y cajero de su local.
 --   4. _fe_pendiente_generar(comprobante): interna. Factura o tiquete con lectura ok, fecha, emisor
 --      vinculado a un proveedor MARCADO, emitida desde la marca (y desde el corte FE), no excluida (otra empresa,
 --      personal, rechazada por Hacienda), sin pago ya unido (grupo o foto) y sin un pago igual ya cargado a mano (mismo
---      monto, registrado entre 3 días antes y 15 después de la emisión, libre: sin otra factura unida por grupo, foto o
+--      monto, pendiente cargado entre 3 días antes y 15 después de la emisión, o aprobado cargado de la emisión a 15 días después, libre: sin otra factura unida por grupo, foto o
 --      cruce y sin tapar ya otra FE; UN pago a mano tapa UNA factura: queda «ya_cargado» con pago_mano_id, visible en
 --      Pendientes). Crea UN cash_movements con lo mismo que la app usa para una transferencia pendiente de un gasto
 --      operativo (AgregarAsistente con clase operativa + PAGO_META.pendiente): egreso_operativo, 'operativa', su cuenta,
@@ -245,6 +246,14 @@ security definer
 set search_path = public, pg_temp
 as $function$
 begin
+  -- se borró el pago cargado a mano que tapaba esta factura: queda sin pago → «borrado» con aviso en Pendientes (no se
+  -- regenera acá: este UPDATE corre dentro del borrado de un movimiento de Caja y crear otro ahí sería sorpresivo)
+  if old.pago_mano_id is not null and new.pago_mano_id is null and new.estado = 'ya_cargado' then
+    new.estado := 'borrado';
+    new.motivo := left('se borró en Caja el pago cargado a mano que cubría esta factura (' || to_char(now() at time zone
+                  'America/Costa_Rica', 'YYYY-MM-DD HH24:MI') || '): no tiene pendiente; si hay que pagarla, cargala a mano', 500);
+    new.actualizado_en := now();
+  end if;
   if old.cash_movement_id is not null and new.cash_movement_id is null and new.estado in ('generada', 'revisar') then
     new.estado := 'borrado';
     new.motivo := left('se borró en Caja el pendiente ' || old.cash_movement_id::text || ' (' || to_char(now() at time zone
@@ -256,7 +265,7 @@ begin
 end;
 $function$;
 revoke all on function public._caja_pendiente_fe_borrado() from public, anon, authenticated;
-create trigger trg_caja_pendiente_fe_borrado before update of cash_movement_id on public.caja_pendiente_fe
+create trigger trg_caja_pendiente_fe_borrado before update of cash_movement_id, pago_mano_id on public.caja_pendiente_fe
   for each row execute function public._caja_pendiente_fe_borrado();
 
 create function public._fe_pendiente_a_revisar(p_comprobante uuid, p_motivo text, p_nc uuid default null)
@@ -394,7 +403,10 @@ begin
     from public.cash_movements m
    where m.supplier_id = v_sup.id and m.location_id = v_loc and m.status is distinct from 'rechazado'
      and m.movement_type in ('egreso_mercaderia', 'egreso_operativo')
-     and (m.created_at at time zone 'America/Costa_Rica')::date between v_emi - 3 and v_emi + 15
+     -- pendiente: de 3 días antes a 15 después; APROBADO: solo cargado desde la emisión (un pago viejo ya aprobado, p. ej. el
+     -- del mes anterior pagado tarde, no tapa la factura nueva: no saldría en Pendientes y la deuda quedaría escondida)
+     and case when m.status = 'pendiente' then (m.created_at at time zone 'America/Costa_Rica')::date between v_emi - 3 and v_emi + 15
+              else (m.created_at at time zone 'America/Costa_Rica')::date between v_emi and v_emi + 15 end
      and case when c.moneda = 'USD' then abs(coalesce(m.amount_usd, 0) - v_usd) <= 0.01
               else abs(coalesce(m.amount_crc, 0) - v_crc) <= 1 and coalesce(m.amount_usd, 0) = 0 end
      and not exists (select 1 from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = m.id)

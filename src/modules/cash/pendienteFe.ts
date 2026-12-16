@@ -28,21 +28,32 @@ export function textoVence(i: InfoPendienteFe): string {
   return `Vence en ${i.dias} día${i.dias === 1 ? '' : 's'} (${i.vence})`
 }
 
-// ── «Ya cargado a mano» (mig 272): un pago cargado a mano que ya cubre la factura electrónica de un servicio marcado ──
-// La base no crea otro pendiente y deja el enlace (caja_pendiente_fe.pago_mano_id); acá se lee para avisarlo en la fila
-// de ese pago. Sin la 272, sin rol o sin red: mapa vacío (la pantalla queda como antes).
+// ── «Ya cargado a mano» y «sin pago» (mig 272) ─────────────────────────────────────────────────────────────────────────
+// cubiertas: un pago cargado a mano que ya cubre la FE de un servicio marcado (la base no creó otro pendiente).
+// sinPago: FE de un servicio marcado que quedó SIN pago porque se borró en Caja su pendiente o el pago a mano que la cubría
+// (estado «borrado»): se avisa arriba de Pendientes. Sin la 272, sin rol o sin red: vacío (la pantalla queda como antes).
 export interface FeCubierta { consecutivo: string | null; vence: string | null }
+export interface FeSinPago { comprobante_id: string; supplier_id: string | null; consecutivo: string | null; vence: string | null; motivo: string | null }
+export interface FeServicios { cubiertas: Map<string, FeCubierta>; sinPago: FeSinPago[] }
 
-type Sel = { from: (t: string) => { select: (c: string) => { eq: (k: string, v: unknown) => PromiseLike<{ data: unknown; error: unknown }> } } }
+type Sel = { from: (t: string) => { select: (c: string) => { in: (k: string, v: unknown[]) => PromiseLike<{ data: unknown; error: unknown }> } } }
 
-export async function leerPagosManoFe(): Promise<Map<string, FeCubierta>> {
-  const out = new Map<string, FeCubierta>()
+/** Días que el aviso «sin pago» queda arriba de Pendientes. */
+export const DIAS_AVISO_SIN_PAGO = 45
+
+export async function leerFeServicios(hoy: string): Promise<FeServicios> {
+  const out: FeServicios = { cubiertas: new Map(), sinPago: [] }
   try {
     const sb = (await import('../../shared/api/supabase')).supabase as unknown as Sel
-    const { data, error } = await sb.from('caja_pendiente_fe').select('pago_mano_id, consecutivo, vence').eq('estado', 'ya_cargado')
+    const { data, error } = await sb.from('caja_pendiente_fe')
+      .select('comprobante_id, supplier_id, pago_mano_id, consecutivo, vence, motivo, estado, actualizado_en').in('estado', ['ya_cargado', 'borrado'])
     if (error || !Array.isArray(data)) return out
-    for (const r of data as { pago_mano_id: string | null; consecutivo: string | null; vence: string | null }[])
-      if (r.pago_mano_id) out.set(r.pago_mano_id, { consecutivo: r.consecutivo, vence: r.vence })
+    const desde = Date.parse(`${hoy}T00:00:00Z`) - DIAS_AVISO_SIN_PAGO * 86_400_000
+    for (const r of data as (FeSinPago & { pago_mano_id: string | null; estado: string; actualizado_en: string | null })[]) {
+      if (r.estado === 'ya_cargado' && r.pago_mano_id) out.cubiertas.set(r.pago_mano_id, { consecutivo: r.consecutivo, vence: r.vence })
+      else if (r.estado === 'borrado' && Date.parse(r.actualizado_en ?? '') >= desde)
+        out.sinPago.push({ comprobante_id: r.comprobante_id, supplier_id: r.supplier_id, consecutivo: r.consecutivo, vence: r.vence, motivo: r.motivo })
+    }
   } catch { /* sin datos: la pantalla sigue igual */ }
   return out
 }

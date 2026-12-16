@@ -233,7 +233,7 @@ begin
   returning id into m1;
   -- pago igual cargado hace 20 días (fuera de la ventana)
   insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen, created_at)
-  values (pg_temp.k('CA'), 'egreso_operativo', 16600, 'Cargado a mano 272 viejo', 'aprobado', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco', now() - interval '20 days')
+  values (pg_temp.k('CA'), 'egreso_operativo', 16600, 'Cargado a mano 272 viejo', 'pendiente', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco', now() - interval '20 days')
   returning id into m2;
   -- pago igual pero ya unido (grupo) a otra factura
   insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen)
@@ -251,6 +251,30 @@ begin
      and (pg_temp.pend('YC2')).estado = 'generada' and (pg_temp.pend('YC3')).estado = 'generada' and (pg_temp.pend('YC4')).estado = 'generada'
      and pg_temp.nmov('S5') = n0 + 3
      and pg_temp.como(pg_temp.k('CA'), format('select count(*) from public.caja_pendiente_fe where pago_mano_id = %L', m1)) = '1'::jsonb;
+end $$;
+-- (dueño, ronda 2) un pago APROBADO cargado antes de la emisión no tapa la factura nueva; uno PENDIENTE sí (hasta 3 días antes)
+create function pg_temp.chk_aprob() returns boolean language plpgsql as $$
+begin
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen, created_at)
+  values (pg_temp.k('CA'), 'egreso_operativo', 18800, 'Cargado a mano 272 aprobado antes', 'aprobado', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco', now() - interval '2 days'),
+         (pg_temp.k('CA'), 'egreso_operativo', 19900, 'Cargado a mano 272 pendiente antes', 'pendiente', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco', now() - interval '2 days');
+  perform pg_temp.fe('YC5', 5, now() + interval '31 minutes', 18800);
+  perform pg_temp.fe('YC6', 5, now() + interval '32 minutes', 19900);
+  return (pg_temp.pend('YC5')).estado = 'generada' and (pg_temp.pend('YC6')).estado = 'ya_cargado';
+end $$;
+-- (dueño, ronda 2) se borra el pago a mano que tapaba la factura: queda «borrado» con aviso (no se queda «ya cargado» sin pago)
+create function pg_temp.chk_borrado_mano() returns boolean language plpgsql as $$
+declare m uuid;
+begin
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen)
+  values (pg_temp.k('CA'), 'egreso_operativo', 21000, 'Cargado a mano 272 que se borra', 'pendiente', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco')
+  returning id into m;
+  perform pg_temp.fe('YC7', 5, now() + interval '33 minutes', 21000);
+  if (pg_temp.pend('YC7')).estado is distinct from 'ya_cargado' then return false; end if;
+  delete from public.cash_movements where id = m;
+  return (pg_temp.pend('YC7')).estado = 'borrado' and (pg_temp.pend('YC7')).pago_mano_id is null
+     and (pg_temp.pend('YC7')).motivo like 'se borró en Caja el pago cargado a mano%'
+     and pg_temp.como(pg_temp.k('CA'), format('select count(*) from public.caja_pendiente_fe where estado = %L and comprobante_id = %L', 'borrado', pg_temp.k('YC7'))) = '1'::jsonb;
 end $$;
 -- borrar el pendiente en Caja: la fila queda «borrado» (aviso) y no se vuelve a generar
 create function pg_temp.chk_borrado() returns boolean language plpgsql as $$
@@ -322,6 +346,8 @@ select pg_temp.r('C21 multi-local: local de la FE, destino de «otro local», «
 select pg_temp.r('C22 pago a mano: uno tapa una, ventana corta, no si ya está unido, visible', pg_temp.chk_mano());
 select pg_temp.r('C22b cuenta de servicios (marca · 211), nunca costo de ventas', pg_temp.chk_cuenta());
 select pg_temp.r('C22c pendiente borrado en Caja: aviso y no se regenera', pg_temp.chk_borrado());
+select pg_temp.r('C22e pago aprobado anterior a la emisión no tapa; pendiente sí', pg_temp.chk_aprob());
+select pg_temp.r('C22f se borra el pago a mano: la factura queda «borrado» con aviso', pg_temp.chk_borrado_mano());
 select pg_temp.r('C22d anon no ejecuta las puras', not has_function_privilege('anon', 'public._fe_pendiente_vence(date,text,text)', 'execute')
   and not has_function_privilege('anon', 'public._fe_mes_texto(date)', 'execute'));
 -- total cambiado al releer → revisar
@@ -413,6 +439,8 @@ select pg_temp.mutar('m13 un pago unido a otra FE cuenta', 'public._fe_pendiente
 select pg_temp.mutar('m14 como mercadería (Food Cost)', 'public._fe_pendiente_generar(uuid)', 'v_marca.por, ''egreso_operativo''', 'v_marca.por, ''egreso_mercaderia''', 'pg_temp.chk_campos()');
 select pg_temp.mutar('m15 sin la cuenta de la 211', 'public._fe_pendiente_generar(uuid)', 'join public.pl_cuentas p on p.id = x.cuenta_pl', 'join public.pl_cuentas p on false', 'pg_temp.chk_cuenta()');
 select pg_temp.mutar('m16 borrado sin aviso', 'public._caja_pendiente_fe_borrado()', 'new.estado := ''borrado'';', 'null;', 'pg_temp.chk_borrado()');
+select pg_temp.mutar('m17 aprobado anterior tapa', 'public._fe_pendiente_generar(uuid)', 'date between v_emi and v_emi + 15 end', 'date between v_emi - 3 and v_emi + 15 end', 'pg_temp.chk_aprob()');
+select pg_temp.mutar('m18 pago a mano borrado sin aviso', 'public._caja_pendiente_fe_borrado()', 'if old.pago_mano_id is not null and new.pago_mano_id is null and new.estado = ''ya_cargado'' then', 'if false then', 'pg_temp.chk_borrado_mano()');
 select pg_temp.mutar('m10 con turno / efectivo', 'public._fe_pendiente_generar(uuid)', '''Transferencia'',', '''Efectivo'',', 'pg_temp.chk_campos()');
 
 -- ── P2: 600 FE (300 de un proveedor marcado, 300 sin marca) con y sin el trigger ─────────────────────────────────────
@@ -447,8 +475,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m272;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 39 or v_mut_mal > 0 then
-    raise exception '272-FALLAN: pasaron % de % (esperados 39) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 41 or v_mut_mal > 0 then
+    raise exception '272-FALLAN: pasaron % de % (esperados 41) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '272-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

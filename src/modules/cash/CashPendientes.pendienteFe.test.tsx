@@ -9,8 +9,8 @@ const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), upd
 vi.mock('../../shared/api/cash', () => api)
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 vi.mock('../../shared/utils', async (orig) => ({ ...(await orig<typeof import('../../shared/utils')>()), todayCR: () => '2026-12-20' }))
-const mano = vi.hoisted(() => ({ leer: vi.fn(async () => new Map()) }))
-vi.mock('./pendienteFe', async (orig) => ({ ...(await orig<typeof import('./pendienteFe')>()), leerPagosManoFe: mano.leer }))
+const mano = vi.hoisted(() => ({ leer: vi.fn(async () => ({ cubiertas: new Map(), sinPago: [] as unknown[] })) }))
+vi.mock('./pendienteFe', async (orig) => ({ ...(await orig<typeof import('./pendienteFe')>()), leerFeServicios: mano.leer }))
 
 import CashPendientes from './CashPendientes'
 
@@ -49,9 +49,17 @@ describe('CashPendientes — pendientes generados por la FE (mig 272)', () => {
     expect(fechas).toHaveLength(3)   // el pago a mano no lleva
   })
   it('un pago cargado a mano que ya cubre la FE de un servicio lo dice en su fila', async () => {
-    mano.leer.mockResolvedValueOnce(new Map([['mano', { consecutivo: '00100001010000000555', vence: '2026-12-31' }]]))
+    mano.leer.mockResolvedValueOnce({ cubiertas: new Map([['mano', { consecutivo: '00100001010000000555', vence: '2026-12-31' }]]), sinPago: [] })
     pintar()
     expect(await screen.findByText(/Este pago ya cubre la factura electrónica FE 00100001010000000555 \(vence 2026-12-31\): no se creó otro pendiente/)).toBeTruthy()
+  })
+  it('aviso arriba: facturas de servicios que quedaron sin pago (se borró su pago)', async () => {
+    mano.leer.mockResolvedValueOnce({ cubiertas: new Map(), sinPago: [{ comprobante_id: 'c9', supplier_id: 'sup-1', consecutivo: '00100001010000000777',
+      vence: '2027-01-10', motivo: 'se borró en Caja el pago cargado a mano que cubría esta factura' }] })
+    render(<CashPendientes movements={movs} sessions={[]} suppliers={[{ id: 'sup-1', name: 'Servicio de prueba' } as never]} credits={[]} applications={[]} onRefresh={vi.fn()} rol="cajero" />)
+    const r = await screen.findByRole('region', { name: 'Facturas de servicios sin pago' })
+    expect(r.textContent).toMatch(/⚠ Facturas de servicios sin pago \(1\)/)
+    expect(r.textContent).toMatch(/Servicio de prueba · FE 00100001010000000777 · vence 2027-01-10 — se borró en Caja el pago cargado a mano/)
   })
   it('el de dólares sale en la columna $; se paga con el mismo «✓ Pagado» (solo estado)', async () => {
     pintar()

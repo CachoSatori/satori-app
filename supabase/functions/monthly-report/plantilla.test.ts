@@ -6,10 +6,10 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { buildVentasEmail, buildPropinasEmail, tituloPeriodo, rotuloSemana, diasSinRegistro } from './plantilla.ts'
+import { buildVentasEmail, buildPropinasEmail, tituloPeriodo, rotuloSemana, diasSinRegistro, celdaVariacion } from './plantilla.ts'
 import { verificarCorreo } from './correo-estandar.verificar.ts'
 import { COLOR } from './correo-estandar.ts'
-import { ventasEjemplo, propinasEjemplo, planMesEjemplo, planQuincenaEjemplo, planQ1Ejemplo } from './plantilla.ejemplo.ts'
+import { ventasEjemplo, propinasEjemplo, propinasQuincenaEjemplo, planMesEjemplo, planQuincenaEjemplo, planQ1Ejemplo } from './plantilla.ejemplo.ts'
 
 const aqui = dirname(fileURLToPath(import.meta.url))
 const previews = join(aqui, '../../../docs/reportes/previews')
@@ -126,4 +126,71 @@ describe('correo de propinas', () => {
     expect(h).not.toMatch(/NaN|Infinity/)
   })
   it('vista previa al día', () => foto('monthly-report-propinas.html', html))
+})
+
+// Quincena con comparación (decisión del dueño, 15-dic): la misma quincena del mes anterior.
+describe('correo de propinas · quincena vs la misma quincena del mes anterior', () => {
+  const pieQ = { pie: 'Satori, reporte de propinas, 2.ª quincena (16–30) de noviembre de 2026' }
+  const html = buildPropinasEmail(propinasQuincenaEjemplo, planQuincenaEjemplo)
+  const texto = verificarCorreo(html, pieQ)
+
+  it('pozo total con su variación: 3.250.000 vs 3.000.000 = +8 %', () => {
+    expect(texto).toContain('₡3.250.000 pozo repartido +8 % vs. ₡3.000.000')
+  })
+  it('promedio por día con registro, con los días de cada lado: 250.000 (13 días) vs 200.000 (15 días) = +25 %', () => {
+    expect(texto).toContain('₡250.000 promedio por día, 13 días con registro +25 % vs. ₡200.000 por día en 15 días')
+    expect(texto).toContain('Por día con registro, ₡250.000, +25 % vs. 2.ª quincena (16–31) de octubre.')
+    // El promedio por turno pasa a la bajada (la fila de cifras admite 4).
+    expect(texto).toContain('₡125.000 por turno en promedio')
+    expect(texto).not.toContain('₡125.000 promedio por turno')
+  })
+  it('«N días sin registro» como en ventas', () => {
+    expect(texto).toContain('2 días sin registro: 24 nov 26, 25 nov 26')
+    const completo = verificarCorreo(buildPropinasEmail({ ...propinasQuincenaEjemplo,
+      fechasConRegistro: Array.from({ length: 15 }, (_, i) => `2026-11-${16 + i}`) }, planQuincenaEjemplo), pieQ)
+    expect(completo).not.toContain('sin registro')
+    expect(completo).toContain('15 días con registro')
+  })
+  it('por sector, cada uno con su variación; el que no estaba en el comparado dice «sin datos»', () => {
+    // Saloneros 1.560.000 vs 1.500.000 = +4 % (gris) · Cocina 620.000 vs 400.000 = ▲ +55 % · Runners 310.000 vs 500.000 = ▼ −38 %.
+    expect(texto).toMatch(/Saloneros .*₡1\.560\.000 48 % \+4 %/)
+    expect(html).toContain(`color:${COLOR.musgo};font-weight:600">▲ +55 %`)
+    expect(html).toContain(`color:${COLOR.laca};font-weight:600">▼ −38 %`)
+    expect(texto).toMatch(/Barra .*₡580\.000 18 % −3 %/)
+    expect(texto).toMatch(/Gerencia .*₡180\.000 6 % sin datos/)
+  })
+  it('quincena anterior sin datos: dice «sin datos», nunca % infinito ni NaN', () => {
+    const h = buildPropinasEmail({ ...propinasQuincenaEjemplo, prev: { pool: 0, dias: 0, sectores: [] } }, planQuincenaEjemplo)
+    const t = verificarCorreo(h, pieQ)
+    expect(h).not.toMatch(/NaN|Infinity|∞/)
+    expect(t).toContain('₡3.250.000 pozo repartido vs. 2.ª quincena (16–31) de octubre: sin datos')
+    expect(t).toContain('13 días con registro vs. 2.ª quincena (16–31) de octubre: sin datos')
+    expect(t).toContain('Por día con registro, ₡250.000; vs. 2.ª quincena (16–31) de octubre: sin datos.')
+    expect(t).toMatch(/Saloneros .*48 % sin datos/)
+    expect(t).not.toMatch(/[+−]\d+ % vs\./)
+    // Turnos del comparado sin pozo (todo en cero) también es «sin datos».
+    const cero = buildPropinasEmail({ ...propinasQuincenaEjemplo, prev: { pool: 0, dias: 3, sectores: [] } }, planQuincenaEjemplo)
+    expect(cero).not.toMatch(/NaN|Infinity/)
+    expect(cero).toContain('sin datos')
+    expect(celdaVariacion(100, 0)).toContain('sin datos')
+  })
+  it('no agrega nada por persona del comparado (la tabla por persona queda igual que hoy)', () => {
+    const sinPrev = buildPropinasEmail({ ...propinasQuincenaEjemplo, prev: { pool: 3_000_000, dias: 15, sectores: [] } }, planQuincenaEjemplo)
+    const tabla = (h: string) => h.split('Lo que se llevó cada uno')[1].split('Por sector')[0]
+    expect(tabla(html)).toBe(tabla(sinPrev))
+  })
+  it('el mensual no compara (el correo es el de siempre, aunque llegue un comparado)', () => {
+    const mes = buildPropinasEmail({ ...propinasEjemplo, prev: { pool: 1, dias: 1, sectores: [] } }, planMesEjemplo)
+    expect(mes).toBe(buildPropinasEmail(propinasEjemplo, planMesEjemplo))
+    expect(mes).not.toContain('sin datos')
+  })
+  it('Q1 de diciembre vs Q1 de noviembre: rótulos de la Q1', () => {
+    const t = verificarCorreo(buildPropinasEmail({ ...propinasQuincenaEjemplo,
+      fechasConRegistro: Array.from({ length: 15 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`) }, planQ1Ejemplo),
+    { pie: 'Satori, reporte de propinas, 1.ª quincena (1–15) de diciembre de 2026' })
+    expect(t).toContain('vs. 1.ª quincena (1–15) de noviembre')
+    expect(t).toContain('15 días con registro')
+    expect(t).not.toContain('sin registro')
+  })
+  it('vista previa al día', () => foto('monthly-report-propinas-quincena.html', html))
 })

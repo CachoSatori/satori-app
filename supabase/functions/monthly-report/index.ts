@@ -24,7 +24,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { poolTotalSesion, type PoolEntry } from './pool.ts'
+import { resumenPropinas, comparadoDe, PROPINAS_VACIO, type PropinasCalc, type SesionFila, type EntryFila, type EmpleadoFila } from './propinas.ts'
 import { mesActualCR, type RangoMes } from './fechas.ts'
 import { elegirPeriodo } from './periodo.ts'
 import { buildVentasEmail, buildPropinasEmail } from './plantilla.ts'
@@ -76,18 +76,6 @@ interface VentasCalc {
   semanas: Array<{ sem: string; total: number; dias: number; avg: number }>
   diasSem: Array<{ dia: string; avg: number; count: number }>
 }
-interface EmpPropina {
-  nombre: string; take: number; dias: number; rol: string; prom: number; constancia: number
-}
-interface PropinasCalc {
-  pool: number; barra: number; turnos: number
-  amCount: number; pmCount: number; amPool: number; pmPool: number
-  topProp: EmpPropina[]
-  sectores: Array<{ rol: string; total: number; pct: number }>
-  semanas: Array<{ sem: string; total: number; avg: number; count: number }>
-  diasSem: Array<{ dia: string; avg: number; count: number }>
-}
-
 // `r` = período reportado; `rPrev` = mismo período del mes anterior (mes completo o la misma quincena): ver periodo.ts.
 // 16-nov (decisión firmada del dueño): las ventas salen del PoS (`ventasPos.ts`), nunca de `ventas_dias`.
 async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes, rPrev: RangoMes): Promise<VentasCalc & { dias: Record<string, DiaData> }> {
@@ -180,6 +168,10 @@ async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes
   }
 }
 
+// Lee las sesiones CERRADAS del rango, sus entries y los empleados; el cálculo es puro (propinas.ts, el mismo
+// de siempre, movido tal cual) para poder correrlo sobre la quincena y sobre la misma quincena del mes anterior.
+// Pool por sesión = calcTurno.totalPool (sagrado, replicado en ./pool.ts; propinaSala con el rol EFECTIVO =
+// covered_role ?? rol base, igual que calcHistory). Atado por pool.test.ts y propinas.test.ts.
 async function calcPropinas(supabase: ReturnType<typeof createClient>, r: RangoMes): Promise<PropinasCalc> {
   const { data: sessions, error: eSes } = await supabase.from('tip_sessions')
     .select('id, shift_type, session_date').eq('status','closed')
@@ -187,84 +179,19 @@ async function calcPropinas(supabase: ReturnType<typeof createClient>, r: RangoM
   exigirLectura('tip_sessions', eSes)
   const sids = (sessions ?? []).map((s: {id:string}) => s.id)
 
-  if (!sids.length) return {pool:0,barra:0,turnos:0,amCount:0,pmCount:0,amPool:0,pmPool:0,topProp:[],sectores:[],semanas:[],diasSem:[]}
+  if (!sids.length) return { ...PROPINAS_VACIO, fechasConRegistro: [] }
 
-  // Pool totals from sessions
   const { data: sessData, error: eSesData } = await supabase.from('tip_sessions')
     .select('id,pool_efectivo_crc,pool_efectivo_usd,pool_barra_crc,pool_barra_electronico_crc,exchange_rate,shift_type,session_date')
     .in('id', sids)
   exigirLectura('tip_sessions_pool', eSesData)
-
-  // Entries + empleados PRIMERO: el pool de cada sesión = calcTurno.totalPool (sagrado) necesita la
-  // propinaSala — las propinas INDIVIDUALES de sala, que viven en tip_entries.tip_amount_crc/usd, NO en
-  // las columnas de la sesión. El correo viejo sumaba solo las columnas → perdía propinaSala.
   const { data: entries, error: eEnt } = await supabase.from('tip_entries')
     .select('employee_id, payout_crc, session_id, tip_amount_crc, tip_amount_usd, covered_role').in('session_id', sids)
   exigirLectura('tip_entries', eEnt)
   const { data: emps, error: eEmp } = await supabase.from('employees').select('id, full_name, role')
   exigirLectura('employees', eEmp)
-  const empInfo: Record<string,{name:string;role:string}> = {}
-  for (const e of (emps ?? []) as Array<{id:string;full_name:string;role:string}>) empInfo[e.id] = {name:e.full_name, role:e.role}
 
-  // Agrupar las entries por sesión clasificando sala vs barra por el ROL EFECTIVO = covered_role ?? rol
-  // base — CANÓNICO (decisión del dueño: el número REAL es lo que la persona CUBRIÓ ese turno). Igual que
-  // calcHistory (sagrado) y Quincenal/TipHistory. Jul-2026 = ₡2.167.131 (== payout distribuido, conserva).
-  const entriesBySesion: Record<string, PoolEntry[]> = {}
-  for (const e of (entries ?? []) as Array<{employee_id:string;session_id:string;tip_amount_crc:number|null;tip_amount_usd:number|null;covered_role:string|null}>) {
-    const effectiveRole = e.covered_role ?? empInfo[e.employee_id]?.role ?? ''
-    ;(entriesBySesion[e.session_id] ??= []).push({ role: effectiveRole, tip_amount_crc: e.tip_amount_crc, tip_amount_usd: e.tip_amount_usd })
-  }
-
-  let pool=0, barra=0, amCount=0, pmCount=0, amPool=0, pmPool=0
-  const semMap: Record<string,number[]> = {}
-  const dowMap: Record<string,number[]> = {}
-  const DAYS_ES: Record<number,string> = {0:'Domingo',1:'Lunes',2:'Martes',3:'Miércoles',4:'Jueves',5:'Viernes',6:'Sábado'}
-
-  for (const s of (sessData ?? []) as Array<{id:string;pool_efectivo_crc:number;pool_efectivo_usd:number;pool_barra_crc:number;pool_barra_electronico_crc:number;exchange_rate:number;shift_type:string;session_date:string}>) {
-    // Pool por sesión = calcTurno.totalPool (sagrado, replicado en ./pool.ts): efectivo + propinaSala(sala)
-    // + barra (efectivo + electrónica). Atado al peso por el oracle test pool.test.ts.
-    const p = poolTotalSesion(s, entriesBySesion[s.id] ?? [])
-    pool += p; barra += (s.pool_barra_crc??0) + (s.pool_barra_electronico_crc??0)
-    const isAM = s.shift_type === 'AM' || s.shift_type === 'Mediodía'
-    if (isAM) { amCount++; amPool += p } else { pmCount++; pmPool += p }
-    const dNum = Number(s.session_date.slice(8,10))
-    const sem = dNum<=7?'1':dNum<=14?'2':dNum<=21?'3':dNum<=28?'4':'5'
-    if (!semMap[sem]) semMap[sem] = []; semMap[sem].push(p)
-    const dow = DAYS_ES[new Date(s.session_date+'T12:00:00').getDay()] ?? ''
-    if (!dowMap[dow]) dowMap[dow] = []; dowMap[dow].push(p)
-  }
-
-  const empMap: Record<string,{take:number;dias:number;rol:string}> = {}
-  for (const e of (entries ?? []) as Array<{employee_id:string;payout_crc:number|null}>) {
-    const info = empInfo[e.employee_id]
-    if (!info) continue
-    const k = info.name.toUpperCase().trim()
-    if (!empMap[k]) empMap[k] = {take:0,dias:0,rol:info.role}
-    empMap[k].take += e.payout_crc ?? 0
-    empMap[k].dias++
-  }
-
-  // Sectors
-  const sectBruto: Record<string,number> = {}
-  for (const e of Object.values(empMap)) {
-    const sec = e.rol === 'barback' ? 'barman' : e.rol
-    sectBruto[sec] = (sectBruto[sec]??0) + e.take
-  }
-
-  const totalTurnos = sids.length
-  const topProp = Object.entries(empMap)
-    .map(([nombre,d]) => ({nombre,...d,prom:d.dias>0?d.take/d.dias:0,constancia:totalTurnos>0?Math.round(d.dias/totalTurnos*100):0}))
-    .sort((a,b) => b.take-a.take).slice(0,8)
-  const sectores = Object.entries(sectBruto)
-    .map(([rol,total]) => ({rol,total,pct:pool>0?total/pool*100:0}))
-    .sort((a,b) => b.total-a.total)
-  const semanas = Object.entries(semMap).sort()
-    .map(([sem,v]) => ({sem,total:v.reduce((a,b)=>a+b,0),avg:Math.round(v.reduce((a,b)=>a+b,0)/v.length),count:v.length}))
-  const diasSem = Object.entries(dowMap)
-    .map(([dia,v]) => ({dia,avg:Math.round(v.reduce((a,b)=>a+b,0)/v.length),count:v.length}))
-    .sort((a,b) => b.avg-a.avg)
-
-  return {pool,barra,turnos:totalTurnos,amCount,pmCount,amPool,pmPool,topProp,sectores,semanas,diasSem}
+  return resumenPropinas((sessData ?? []) as SesionFila[], (entries ?? []) as EntryFila[], (emps ?? []) as EmpleadoFila[])
 }
 
 // ── SEC-02 (06/11): autenticación, CORS y validación ─────────────────────────
@@ -384,7 +311,10 @@ Deno.serve(async (req) => {
     if (tipo === 'propinas' || tipo === 'ambos') {
       const p = await calcPropinas(supabase, plan.rango)
       if (p.turnos > 0) {
-        const html = buildPropinasEmail(p, plan)
+        // Quincena (decisión del dueño, 15-dic): también la misma quincena del mes anterior, con el MISMO cálculo.
+        // El mensual no compara (su correo no cambia).
+        const prev = plan.periodo === 'quincena' ? comparadoDe(await calcPropinas(supabase, plan.rangoComparado)) : undefined
+        const html = buildPropinasEmail({ ...p, ...(prev ? { prev } : {}) }, plan)
         if (!dry) await send(plan.asuntoPropinas, html)
         enviados.push('propinas')
       } else sinDatos.push('propinas')

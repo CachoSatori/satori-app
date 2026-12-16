@@ -94,3 +94,35 @@ export const propinasEjemplo: PropinasCorreo = {
     { dia: 'Lunes', avg: 84_000, count: 8 },
   ],
 }
+
+// Quincena con comparación (decisión del dueño, 15-dic): Q2 de noviembre de 2026 (16–30) vs Q2 de octubre (16–31).
+// Ficticio: 13 días con registro (faltan el 24 y el 25) y el comparado con 15 días; Gerencia no tuvo propina en el
+// comparado (su variación dice «sin datos»).
+export const propinasQuincenaEjemplo: PropinasCorreo = {
+  pool: 3_250_000, barra: 580_000, turnos: 26,
+  amCount: 12, pmCount: 14, amPool: 1_150_000, pmPool: 2_100_000,
+  topProp: propinasEjemplo.topProp.map((e) => ({ ...e, take: Math.round(e.take / 2), dias: Math.round(e.dias / 2), prom: e.prom })),
+  sectores: [
+    { rol: 'salonero', total: 1_560_000, pct: 48 },
+    { rol: 'cocina', total: 620_000, pct: 19.1 },
+    { rol: 'barman', total: 580_000, pct: 17.8 },
+    { rol: 'runner', total: 310_000, pct: 9.5 },
+    { rol: 'manager', total: 180_000, pct: 5.5 },
+  ],
+  semanas: [
+    { sem: '3', total: 1_400_000, avg: 116_667, count: 12 },
+    { sem: '4', total: 1_350_000, avg: 135_000, count: 10 },
+    { sem: '5', total: 500_000, avg: 125_000, count: 4 },
+  ],
+  diasSem: propinasEjemplo.diasSem,
+  fechasConRegistro: Array.from({ length: 15 }, (_, i) => `2026-11-${16 + i}`).filter((f) => f !== '2026-11-24' && f !== '2026-11-25'),
+  prev: {
+    pool: 3_000_000, dias: 15,
+    sectores: [
+      { rol: 'salonero', total: 1_500_000 },
+      { rol: 'cocina', total: 400_000 },
+      { rol: 'barman', total: 600_000 },
+      { rol: 'runner', total: 500_000 },
+    ],
+  },
+}

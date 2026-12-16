@@ -13,8 +13,18 @@ Pedido del dueño (16-dic-2026). **Firma pendiente.** Sin migración, sin esquem
 - **`monthly-report`** (ampliación del dueño, 16-dic): el MISMO secreto pone las copias en `cc` solo cuando el
   body trae `periodo: "quincena"` (job 4, ventas y propinas de Q1/Q2). El mensual (job 3) y los botones de Admin
   (mandan el mensual) salen solo al principal. Log igual, solo en la quincena.
+- `monthly-report` (preexistente, arreglado acá): el error de Resend iba al log con su cuerpo completo; ahora solo
+  `HTTP <status> <código>`.
 - **No pasa:** `REPORT_TO_EMAIL`, el mensual, `cierre-email`, `pago-notificar`, los crons (jobs 3, 4 y el de la
   189), esquema.
+
+## 1b. Estado de antes en prod (`list_edge_functions`, solo lectura, 16-dic)
+| Función | Versión | `verify_jwt` | ezbr (8) |
+|---|---|---|---|
+| `monthly-report` | 71 | true | `3bcbcb90` |
+| `ventas-dia-contador` | 45 | true | `d5c305d1` |
+
+Después del merge: versión mayor, `verify_jwt` = true en las dos y ezbr distinto (contenido = `main`). Si no, parar.
 
 ## 2. Orden (cada paso con firma del dueño, por el chat)
 1. **Merge del PR** (código de Edge en `main` = cambio en prod, regla 2): Branching despliega las dos Edge. Humo

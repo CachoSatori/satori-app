@@ -51,8 +51,9 @@ async function send(subject: string, html: string, cc: string[]): Promise<void> 
     headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(cuerpoResend(FROM_EMAIL, TO_EMAIL, cc, subject, html)),
   })
-  const d = await res.json()
-  if (!res.ok) throw new Error(`Resend: ${JSON.stringify(d)}`)
+  // Al log solo va el status y el código de Resend (`name`), nunca su cuerpo: podría traer las direcciones.
+  const d = await res.json().catch(() => ({})) as { name?: unknown }
+  if (!res.ok) throw new Error(`Resend: HTTP ${res.status} ${String(d.name ?? '').replace(/[^a-z_]/gi, '').slice(0, 40)}`.trim())
 }
 
 // ── Data fetching ─────────────────────────────────────────────

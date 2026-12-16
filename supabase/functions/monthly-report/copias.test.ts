@@ -55,4 +55,8 @@ describe('guarda estática de index.ts (copias)', () => {
     expect(codigo).toMatch(/await send\(plan\.asuntoPropinas, html, cc\)/)
     expect(codigo).toMatch(/JSON\.stringify\(cuerpoResend\(FROM_EMAIL, TO_EMAIL, cc, subject, html\)\)/)
   })
+  it('el error de Resend va al log solo con status y código, sin su cuerpo (podría traer direcciones)', () => {
+    expect(codigo).not.toMatch(/Resend: \$\{JSON\.stringify/)
+    expect(codigo).toMatch(/throw new Error\(`Resend: HTTP \$\{res\.status\} \$\{String\(d\.name \?\? ''\)\.replace\(\/\[\^a-z_\]\/gi, ''\)\.slice\(0, 40\)\}`\.trim\(\)\)/)
+  })
 })

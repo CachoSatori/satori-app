@@ -183,7 +183,7 @@ begin
   j := pg_temp.como(pg_temp.k('OW'), $q$public.fe_pago_exactas('p272a', true)$q$);
   return j ? 'pares' and not exists (select 1 from jsonb_array_elements(j -> 'pares') e
                                       where (e ->> 'movimiento')::uuid in (select cash_movement_id from public.caja_pendiente_fe where cash_movement_id is not null)
-                                         or (e ->> 'comprobante')::uuid in (select comprobante_id from public.caja_pendiente_fe))
+                                         or (e ->> 'comprobante')::uuid in (select comprobante_id from public.caja_pendiente_fe where cash_movement_id is not null))
      and exists (select 1 from jsonb_array_elements(j -> 'cruce' -> 'comprobantes') e
                   where (e ->> 'id')::uuid = pg_temp.k('X') and e ->> 'pago_via' = 'grupo' and (e ->> 'pago_movimiento')::uuid = (pg_temp.mov('X')).id);
 end $$;
@@ -204,30 +204,83 @@ declare m public.cash_movements;
 begin
   perform pg_temp.fe('F1', 1, now() + interval '1 minute', 45210.5, 'CRC', 1, '02', '30');
   m := pg_temp.mov('F1');
-  return m.movement_type = 'egreso_mercaderia' and m.method = 'Transferencia' and m.caja_origen = 'Banco' and m.status = 'pendiente'
+  return m.movement_type = 'egreso_operativo' and m.method = 'Transferencia' and m.caja_origen = 'Banco' and m.status = 'pendiente'
      and m.session_id is null and m.shift = '' and m.amount_crc = 45210.5 and m.amount_usd = 0 and m.currency::text = 'CRC'
      and m.location_id = 'p272a' and m.supplier_id = pg_temp.k('S1') and m.created_by = pg_temp.k('OW')
-     and m.classification is null and m.account_id is null and m.client_op_id = m.id
+     and m.classification = 'operativa' and m.account_id = 'a7760' and m.subcategory = 'Operativo' and m.client_op_id = m.id
      and m.description like 'Servicio de prueba 272-1 · FE %' || ' · ' || public._fe_mes_texto(pg_temp.emi('F1')) || ' · vence %'
      and (m.created_at at time zone 'America/Costa_Rica')::date = (now() at time zone 'America/Costa_Rica')::date
      and exists (select 1 from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = m.id and g.comprobante_id = pg_temp.k('F1')
                   and g.origen = 'fe_servicio_272');
 end $$;
 
+-- cuenta (D4): la de la marca; sin cuenta en la marca, la del «proveedor de servicios» de la 211; nunca costo de ventas
+create function pg_temp.chk_cuenta() returns boolean language plpgsql as $$
+begin
+  perform pg_temp.fe('CT1', 1, now() + interval '24 minutes', 7100);
+  perform pg_temp.fe('CT4', 4, now() + interval '24 minutes', 7400);
+  return (pg_temp.mov('CT1')).account_id = 'a7760' and (pg_temp.mov('CT4')).account_id = 'repairs_and_maintenance'
+     and (pg_temp.mov('CT4')).movement_type = 'egreso_operativo' and (pg_temp.pend('CT4')).account_id = 'repairs_and_maintenance'
+     and pg_temp.err(pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true, null, %L)', pg_temp.k('S2'), 'a5200'))) = '22023';
+end $$;
+-- pago a mano (verificador): UN pago tapa UNA factura; solo dentro de la ventana (−3 / +15 días de la emisión); no cuenta si
+-- ya está unido a otra factura; queda visible con el enlace al pago
+create function pg_temp.chk_mano() returns boolean language plpgsql as $$
+declare m1 uuid; m2 uuid; m3 uuid; n0 integer;
+begin
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen)
+  values (pg_temp.k('CA'), 'egreso_operativo', 15400, 'Cargado a mano 272', 'pendiente', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco')
+  returning id into m1;
+  -- pago igual cargado hace 20 días (fuera de la ventana)
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen, created_at)
+  values (pg_temp.k('CA'), 'egreso_operativo', 16600, 'Cargado a mano 272 viejo', 'aprobado', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco', now() - interval '20 days')
+  returning id into m2;
+  -- pago igual pero ya unido (grupo) a otra factura
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen)
+  values (pg_temp.k('CA'), 'egreso_operativo', 17700, 'Cargado a mano 272 unido', 'pendiente', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco')
+  returning id into m3;
+  perform pg_temp.fe('OTRA', 2, now() + interval '25 minutes', 17700);
+  insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, origen)
+  values (m3, pg_temp.k('OTRA'), 'p272a', pg_temp.k('OW'), 'owner', 'exacta_264');
+  n0 := pg_temp.nmov('S5');
+  perform pg_temp.fe('YC1', 5, now() + interval '26 minutes', 15400);   -- tapada por m1
+  perform pg_temp.fe('YC2', 5, now() + interval '27 minutes', 15400);   -- m1 ya tapa otra: genera
+  perform pg_temp.fe('YC3', 5, now() + interval '28 minutes', 16600);   -- m2 fuera de la ventana: genera
+  perform pg_temp.fe('YC4', 5, now() + interval '29 minutes', 17700);   -- m3 unido a otra factura: genera
+  return (pg_temp.pend('YC1')).estado = 'ya_cargado' and (pg_temp.pend('YC1')).pago_mano_id = m1 and (pg_temp.pend('YC1')).cash_movement_id is null
+     and (pg_temp.pend('YC2')).estado = 'generada' and (pg_temp.pend('YC3')).estado = 'generada' and (pg_temp.pend('YC4')).estado = 'generada'
+     and pg_temp.nmov('S5') = n0 + 3
+     and pg_temp.como(pg_temp.k('CA'), format('select count(*) from public.caja_pendiente_fe where pago_mano_id = %L', m1)) = '1'::jsonb;
+end $$;
+-- borrar el pendiente en Caja: la fila queda «borrado» (aviso) y no se vuelve a generar
+create function pg_temp.chk_borrado() returns boolean language plpgsql as $$
+declare n0 integer; m uuid;
+begin
+  perform pg_temp.fe('BO', 1, now() + interval '30 minutes', 5500);
+  m := (pg_temp.mov('BO')).id; n0 := pg_temp.nmov('S1');
+  delete from public.cash_movements where id = m;
+  update public.fe_comprobantes set fecha_emision = fecha_emision + interval '1 second' where id = pg_temp.k('BO');
+  return m is not null and (pg_temp.pend('BO')).estado = 'borrado' and (pg_temp.pend('BO')).cash_movement_id is null
+     and (pg_temp.pend('BO')).motivo like 'se borró en Caja%' and pg_temp.nmov('S1') = n0 - 1;
+end $$;
+
 -- ── datos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.prov('S1', 1, 'Mensual'), pg_temp.prov('S2', 2, 'Mensual'), pg_temp.prov('S3', 3, null),
        pg_temp.prov('S4', 4, 'Mensual'), pg_temp.prov('S5', 5, 'Mensual'), pg_temp.prov('S6', 6, 'Mensual');
+-- S4: «proveedor de servicios» de la 211 con cuenta Mantenimiento (sin cuenta en la marca)
+insert into public.fe_emisor_servicio (location_id, cedula, es_servicio, pago, cuenta_pl, por, rol, vigente)
+values ('p272a', pg_temp.ced(4), true, 'banco', 'mantenimiento', pg_temp.k('OW'), 'owner', true);
 
 -- ── marca: solo el owner ───────────────────────────────────────────────────────────────────────────────────────────
-select pg_temp.r('C01 owner marca S1', pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true, %L)', pg_temp.k('S1'), 'agua')) ->> 'resultado' = 'marcado');
+select pg_temp.r('C01 owner marca S1 (con su cuenta de agua)', pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true, %L, %L)', pg_temp.k('S1'), 'agua', 'a7760')) ->> 'resultado' = 'marcado');
 select pg_temp.r('C02 manager no marca', pg_temp.err(pg_temp.como(pg_temp.k('MA'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S2')))) = '42501');
 select pg_temp.r('C03 cajero no marca', pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S2')))) = '42501');
 select pg_temp.r('C04 contador no marca', pg_temp.err(pg_temp.como(pg_temp.k('CO'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S2')))) = '42501');
 select pg_temp.r('C05 anon no marca', pg_temp.como(null, format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S2'))) ? 'error');
 select pg_temp.r('C06 insert directo en la marca: no (ni el owner)', pg_temp.err(pg_temp.hacer(pg_temp.k('OW'), format($q$insert into public.proveedor_fe_pendiente_marca (supplier_id, activo, por, rol) values (%L, true, %L, 'owner')$q$, pg_temp.k('S2'), pg_temp.k('OW')))) = '42501');
 select pg_temp.r('C07 bitácora: suppliers_bitacora con quién y rol', exists (select 1 from public.suppliers_bitacora b where b.supplier_id = pg_temp.k('S1')
-  and b.columna = 'fe_genera_pendiente' and b.antes = 'no' and b.despues = 'si' and b.por = pg_temp.k('OW') and b.rol = 'owner'));
-select pg_temp.r('C08 marcar otra vez = sin_cambio', pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S1'))) ->> 'resultado' = 'sin_cambio');
+  and b.columna = 'fe_genera_pendiente' and b.antes = 'no' and b.despues = 'si · a7760' and b.por = pg_temp.k('OW') and b.rol = 'owner'));
+select pg_temp.r('C08 marcar otra vez = sin_cambio', pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true, null, %L)', pg_temp.k('S1'), 'a7760')) ->> 'resultado' = 'sin_cambio');
 select pg_temp.r('C09 el cajero lee la marca; el salonero no', pg_temp.como(pg_temp.k('CA'), format('select count(*) from public.proveedor_fe_pendiente_marca where supplier_id = %L', pg_temp.k('S1'))) = '1'::jsonb
   and pg_temp.como(pg_temp.k('SA'), format('select count(*) from public.proveedor_fe_pendiente_marca where supplier_id = %L', pg_temp.k('S1'))) = '0'::jsonb);
 select pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k(x))) from unnest(array['S3', 'S4', 'S5', 'S6']) x;
@@ -266,11 +319,11 @@ update public.fe_comprobantes set estado_parseo = 'ok', motivo = null, fecha_emi
 select pg_temp.r('C21 multi-local: local de la FE, destino de «otro local», «otra empresa» no', (pg_temp.mov('LB')).location_id = 'p272b'
   and (pg_temp.mov('OL')).location_id = 'p272b' and pg_temp.pend('OE') is null);
 -- ya cargado a mano: un pago igual de hoy (pendiente) → no se duplica
-insert into public.cash_movements (created_by, movement_type, amount_crc, description, status, location_id, supplier_id, method, caja_origen)
-values (pg_temp.k('CA'), 'egreso_mercaderia', 15400, 'Cargado a mano 272', 'pendiente', 'p272a', pg_temp.k('S5'), 'Transferencia', 'Banco');
-select pg_temp.fe('YC', 5, now() + interval '20 minutes', 15400);
-select pg_temp.r('C22 ya cargado a mano: no duplica (ya_cargado)', pg_temp.nmov('S5') = 1 and (pg_temp.pend('YC')).estado = 'ya_cargado'
-  and (pg_temp.pend('YC')).cash_movement_id is null);
+select pg_temp.r('C22 pago a mano: uno tapa una, ventana corta, no si ya está unido, visible', pg_temp.chk_mano());
+select pg_temp.r('C22b cuenta de servicios (marca · 211), nunca costo de ventas', pg_temp.chk_cuenta());
+select pg_temp.r('C22c pendiente borrado en Caja: aviso y no se regenera', pg_temp.chk_borrado());
+select pg_temp.r('C22d anon no ejecuta las puras', not has_function_privilege('anon', 'public._fe_pendiente_vence(date,text,text)', 'execute')
+  and not has_function_privilege('anon', 'public._fe_mes_texto(date)', 'execute'));
 -- total cambiado al releer → revisar
 update public.fe_comprobantes set total_comprobante = 46000 where id = pg_temp.k('F1');
 select pg_temp.r('C23 total cambiado al releer: a revisar, el monto no cambia', (pg_temp.pend('F1')).estado = 'revisar' and (pg_temp.mov('F1')).amount_crc = 45210.5);
@@ -317,7 +370,7 @@ end $e$;
 select pg_temp.r('C33 cash solo crece en las filas esperadas', (
   select count(*) from public.cash_movements m where not exists (select 1 from _cm0 o where o.id = m.id)
      and not exists (select 1 from public.caja_pendiente_fe p where p.cash_movement_id = m.id)
-     and m.description <> 'Cargado a mano 272') = 0
+     and m.description not like 'Cargado a mano 272%') = 0
   and not exists (select 1 from _cm0 o join public.cash_movements m on m.id = o.id where md5(to_jsonb(m)::text) <> o.h)
   and not exists (select 1 from _cm0 o where not exists (select 1 from public.cash_movements m where m.id = o.id)),
   (select count(*)::text from public.caja_pendiente_fe where cash_movement_id is not null));
@@ -342,7 +395,7 @@ begin
   end;
 end $f$;
 -- vuelvo a marcar S1 (lo desmarcó C31) para las mutaciones
-select pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S1')));
+select pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true, null, %L)', pg_temp.k('S1'), 'a7760'));
 select pg_temp.mutar('m1 sin idempotencia', 'public._fe_pendiente_generar(uuid)', 'if found and v_prev.estado <> ''error'' then', 'if false then', 'pg_temp.chk_idem()');
 select pg_temp.mutar('m2 una marca sacada cuenta', 'public._fe_pendiente_generar(uuid)', 'and m.vigente and m.activo;', 'and m.vigente;', 'pg_temp.chk_sin_marca()');
 select pg_temp.mutar('m3 $ como ₡', 'public._fe_pendiente_generar(uuid)', 'v_crc := case when c.moneda = ''USD'' then 0 else c.total_comprobante end;', 'v_crc := c.total_comprobante;', 'pg_temp.chk_usd()');
@@ -350,10 +403,16 @@ select pg_temp.mutar('m4 sin plazo de la FE', 'public._fe_pendiente_vence(date,t
 select pg_temp.mutar('m4b sin ciclo vence el día de emisión', 'public._fe_pendiente_vence(date,text,text)', 'else p_emision + 30 end', 'else p_emision end', 'pg_temp.chk_vence()');
 select pg_temp.mutar('m5 la NC no pasa a revisar', 'public._fe_pendiente_generar(uuid)', 'if c.estado_parseo = ''ok'' then', 'if false then', 'pg_temp.chk_nc()');
 select pg_temp.mutar('m6 sin fecha de corte', 'public._fe_pendiente_generar(uuid)', 'if c.fecha_emision < v_marca.desde or', 'if false or', 'pg_temp.chk_corte()');
-select pg_temp.mutar('m7 el manager también marca', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text)', 'v_rol is distinct from ''owner''', 'v_rol not in (''owner'', ''manager'')',
+select pg_temp.mutar('m7 el manager también marca', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text,text)', 'v_rol is distinct from ''owner''', 'v_rol not in (''owner'', ''manager'')',
   $$pg_temp.err(pg_temp.como(pg_temp.k('MA'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S2')))) = '42501'$$);
 select pg_temp.mutar('m8 sin unir a la FE (264 la ofrecería)', 'public._fe_pendiente_generar(uuid)', 'insert into public.fe_pago_grupos (', 'insert into pg_temp._nada (', 'pg_temp.chk_264()');
 select pg_temp.mutar('m9 sin «es otro pago» (266)', 'public._fe_pendiente_generar(uuid)', 'insert into public.caja_pago_repetido_ok (', 'insert into pg_temp._nada2 (', 'pg_temp.chk_266()');
+select pg_temp.mutar('m11 un pago a mano tapa varias', 'public._fe_pendiente_generar(uuid)', ' or p.pago_mano_id = m.id)', ')', 'pg_temp.chk_mano()');
+select pg_temp.mutar('m12 sin ventana del pago a mano', 'public._fe_pendiente_generar(uuid)', 'between v_emi - 3 and v_emi + 15', 'between v_emi - 400 and v_emi + 400', 'pg_temp.chk_mano()');
+select pg_temp.mutar('m13 un pago unido a otra FE cuenta', 'public._fe_pendiente_generar(uuid)', 'and not exists (select 1 from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = m.id)', '', 'pg_temp.chk_mano()');
+select pg_temp.mutar('m14 como mercadería (Food Cost)', 'public._fe_pendiente_generar(uuid)', 'v_marca.por, ''egreso_operativo''', 'v_marca.por, ''egreso_mercaderia''', 'pg_temp.chk_campos()');
+select pg_temp.mutar('m15 sin la cuenta de la 211', 'public._fe_pendiente_generar(uuid)', 'join public.pl_cuentas p on p.id = x.cuenta_pl', 'join public.pl_cuentas p on false', 'pg_temp.chk_cuenta()');
+select pg_temp.mutar('m16 borrado sin aviso', 'public._caja_pendiente_fe_borrado()', 'new.estado := ''borrado'';', 'null;', 'pg_temp.chk_borrado()');
 select pg_temp.mutar('m10 con turno / efectivo', 'public._fe_pendiente_generar(uuid)', '''Transferencia'',', '''Efectivo'',', 'pg_temp.chk_campos()');
 
 -- ── P2: 600 FE (300 de un proveedor marcado, 300 sin marca) con y sin el trigger ─────────────────────────────────────
@@ -388,8 +447,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m272;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 36 or v_mut_mal > 0 then
-    raise exception '272-FALLAN: pasaron % de % (esperados 36) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 39 or v_mut_mal > 0 then
+    raise exception '272-FALLAN: pasaron % de % (esperados 39) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '272-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

@@ -22,8 +22,9 @@ begin
   drop function if exists public._fe_pendiente_a_revisar(uuid, text, uuid);
   drop function if exists public._fe_mes_texto(date);
   drop function if exists public._fe_pendiente_vence(date, text, text);
-  drop function if exists public.proveedor_fe_pendiente_marcar(uuid, boolean, text);
+  drop function if exists public.proveedor_fe_pendiente_marcar(uuid, boolean, text, text);
   drop table if exists public.caja_pendiente_fe;
+  drop function if exists public._caja_pendiente_fe_borrado();
   drop table if exists public.proveedor_fe_pendiente_marca;
   alter table public.fe_pago_grupos drop constraint fe_pago_grupos_origen_chk;
   alter table public.fe_pago_grupos add constraint fe_pago_grupos_origen_chk

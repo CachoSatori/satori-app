@@ -1,10 +1,10 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import type { CashMovement, CashSession, Supplier, SupplierCredit, CreditApplication } from '../../shared/types/database'
 import { updateMovementStatus, updateCashMovement, sendPagoProveedorEmail } from '../../shared/api/cash'
 import { aprobacionPropinaFields } from './propinaPago'
 import { fi, fd } from './cashUtils'
 import { dateCR, todayCR } from '../../shared/utils'
-import { infoPendienteFe, textoVence } from './pendienteFe'
+import { infoPendienteFe, textoVence, leerPagosManoFe, diaMes, type FeCubierta } from './pendienteFe'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { saldoResidual, saldoCredito, facturaAplicado, diaDelMovimiento } from './supplierCredits'
 import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
@@ -60,6 +60,13 @@ const PROPINAS_KEY = '__propinas__'
 export default function CashPendientes({ movements, sessions, suppliers, credits, applications, onRefresh, refrescando = false, rol }: Props) {
   const requireManager = useManagerOverride()
   const hoy = todayCR()   // (mig 272) para «Vence en N días» de los pendientes generados por la FE
+  // (mig 272) pagos cargados a mano que ya cubren la FE de un servicio marcado: se avisa en su fila
+  const [feCubiertas, setFeCubiertas] = useState<Map<string, FeCubierta>>(() => new Map())
+  useEffect(() => {
+    let vivo = true
+    void leerPagosManoFe().then(m => { if (vivo) setFeCubiertas(m) })
+    return () => { vivo = false }
+  }, [movements])
   const cruce = useCruceFe(rol)   // compras F2: solo señal, no cambia el pago
   const sesionMap = useMemo(() => new Map(sessions.map(s => [s.id, s])), [sessions])
   // Día del movimiento (regla 11): el del turno; a nivel día, la fecha CR del registro. La usa el FIFO del crédito.
@@ -364,7 +371,18 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                           <td style={{ textAlign: 'center' }}>
                             <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggleSel(r.id)} />
                           </td>
-                          <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{r.fecha || '—'}</td>
+                          <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>
+                            {r.fecha || '—'}
+                            {/* (mig 272) en el celular la referencia queda a la derecha: el vencimiento y el «revisar» van junto a la fecha */}
+                            {!g.esPropinas && (() => {
+                              const fe = infoPendienteFe(r.ref, hoy)
+                              return fe && (
+                                <div data-fe-fecha style={{ fontSize: '0.62rem', fontWeight: 700, color: fe.revisar || fe.dias < 0 ? 'var(--c-laca)' : 'var(--c-teal)' }}>
+                                  {fe.revisar ? '⚠ REVISAR' : fe.dias < 0 ? `Vencida ${diaMes(fe.vence)}` : `Vence ${diaMes(fe.vence)}`}
+                                </div>
+                              )
+                            })()}
+                          </td>
                           <td style={{ color: 'var(--c-gris)' }}>{r.turno || '—'}</td>
                           <td style={{ textAlign: 'right', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
                             {r.aplicado > 0 ? (
@@ -388,6 +406,12 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                                 </div>
                               )
                             })()}
+                            {!g.esPropinas && feCubiertas.has(r.id) && (
+                              <div data-fe-cubierta style={{ fontSize: '0.68rem', fontWeight: 600, marginTop: 2, color: 'var(--c-teal)' }}>
+                                🧾 Este pago ya cubre la factura electrónica{feCubiertas.get(r.id)!.consecutivo ? ` FE ${feCubiertas.get(r.id)!.consecutivo}` : ''}
+                                {feCubiertas.get(r.id)!.vence ? ` (vence ${feCubiertas.get(r.id)!.vence})` : ''}: no se creó otro pendiente
+                              </div>
+                            )}
                             {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} />}
                             {!g.esPropinas && movById.get(r.id) && (
                               <SugerenciaGrupo pago={movById.get(r.id)!} conc={cruce.conc} exactas={cruce.exactas} onConfirmado={cruce.recargar} />

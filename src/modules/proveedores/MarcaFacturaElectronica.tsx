@@ -47,7 +47,8 @@ export default function MarcaFacturaElectronica({ supplierId, rol }: { supplierI
       </label>
       <p style={GRIS}>
         {m.activo
-          ? `Cada factura electrónica que llega crea su transferencia pendiente en Caja${m.desde ? ` (desde el ${dateCR(m.desde)})` : ''}.`
+          ? `Cada factura electrónica que llega crea su transferencia pendiente en Caja${m.desde ? ` (desde el ${dateCR(m.desde)})` : ''}` +
+            `${m.cuenta ? ` · cuenta de gasto ${m.cuenta}` : ''}.`
           : 'Para servicios sin factura física (agua, internet, alquileres): al llegar la factura electrónica se crea el pendiente en Caja.'}
         {!editable && ' 🔒 La marca la pone o la saca el dueño.'}
       </p>

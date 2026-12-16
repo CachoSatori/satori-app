@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), upd
 vi.mock('../../shared/api/cash', () => api)
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 vi.mock('../../shared/utils', async (orig) => ({ ...(await orig<typeof import('../../shared/utils')>()), todayCR: () => '2026-12-20' }))
+const mano = vi.hoisted(() => ({ leer: vi.fn(async () => new Map()) }))
+vi.mock('./pendienteFe', async (orig) => ({ ...(await orig<typeof import('./pendienteFe')>()), leerPagosManoFe: mano.leer }))
 
 import CashPendientes from './CashPendientes'
 
@@ -36,6 +38,20 @@ describe('CashPendientes — pendientes generados por la FE (mig 272)', () => {
     expect(screen.getByText(/Desde la factura electrónica · Vencida hace 5 días \(2026-12-15\)/)).toBeTruthy()
     expect(container.querySelectorAll('[data-pendiente-fe]')).toHaveLength(2)
     expect(container.querySelector('[data-pendiente-fe="vencida"]')).toBeTruthy()
+  })
+  it('en el celular: el vencimiento y el «⚠ REVISAR» van junto a la fecha', () => {
+    const extra = mov({ id: 'rv', amount_crc: 9000, supplier_id: 'sup-3', supplier_name: 'Internet de prueba',
+      description: '⚠ REVISAR: llegó una nota de crédito (1, CRC 9000): no pagar sin revisar · Internet de prueba · FE 9 · dic 2026 · vence 2026-12-31 · fact 2026-12-01' })
+    const { container } = render(
+      <CashPendientes movements={[...movs, extra]} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol="cajero" />)
+    const fechas = [...container.querySelectorAll('[data-fe-fecha]')].map(e => e.textContent)
+    expect(fechas).toEqual(expect.arrayContaining(['Vence 30/01', 'Vencida 15/12', '⚠ REVISAR']))
+    expect(fechas).toHaveLength(3)   // el pago a mano no lleva
+  })
+  it('un pago cargado a mano que ya cubre la FE de un servicio lo dice en su fila', async () => {
+    mano.leer.mockResolvedValueOnce(new Map([['mano', { consecutivo: '00100001010000000555', vence: '2026-12-31' }]]))
+    pintar()
+    expect(await screen.findByText(/Este pago ya cubre la factura electrónica FE 00100001010000000555 \(vence 2026-12-31\): no se creó otro pendiente/)).toBeTruthy()
   })
   it('el de dólares sale en la columna $; se paga con el mismo «✓ Pagado» (solo estado)', async () => {
     pintar()

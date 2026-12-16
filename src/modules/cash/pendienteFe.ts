@@ -27,3 +27,25 @@ export function textoVence(i: InfoPendienteFe): string {
   if (i.dias === 0) return `Vence hoy (${i.vence})`
   return `Vence en ${i.dias} día${i.dias === 1 ? '' : 's'} (${i.vence})`
 }
+
+// ── «Ya cargado a mano» (mig 272): un pago cargado a mano que ya cubre la factura electrónica de un servicio marcado ──
+// La base no crea otro pendiente y deja el enlace (caja_pendiente_fe.pago_mano_id); acá se lee para avisarlo en la fila
+// de ese pago. Sin la 272, sin rol o sin red: mapa vacío (la pantalla queda como antes).
+export interface FeCubierta { consecutivo: string | null; vence: string | null }
+
+type Sel = { from: (t: string) => { select: (c: string) => { eq: (k: string, v: unknown) => PromiseLike<{ data: unknown; error: unknown }> } } }
+
+export async function leerPagosManoFe(): Promise<Map<string, FeCubierta>> {
+  const out = new Map<string, FeCubierta>()
+  try {
+    const sb = (await import('../../shared/api/supabase')).supabase as unknown as Sel
+    const { data, error } = await sb.from('caja_pendiente_fe').select('pago_mano_id, consecutivo, vence').eq('estado', 'ya_cargado')
+    if (error || !Array.isArray(data)) return out
+    for (const r of data as { pago_mano_id: string | null; consecutivo: string | null; vence: string | null }[])
+      if (r.pago_mano_id) out.set(r.pago_mano_id, { consecutivo: r.consecutivo, vence: r.vence })
+  } catch { /* sin datos: la pantalla sigue igual */ }
+  return out
+}
+
+/** Fecha corta para el celular (DD/MM). */
+export const diaMes = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`

@@ -11,20 +11,28 @@
 --   D2 solo para proveedores MARCADOS por el dueño («Factura solo electrónica: genera su pendiente»). La pone o la saca
 --      solo el owner; cada cambio queda en la bitácora (esta tabla y suppliers_bitacora).
 --   D3 en la MONEDA de la factura; el vencimiento sale de la condición y el plazo de la FE; si no lo trae, del ciclo de
---      pago del proveedor.
+--      pago del proveedor; si no tiene ciclo, 30 días.
+--   D4 (ronda del verificador) va en la CUENTA DE SERVICIOS del proveedor, nunca como mercadería ni Food Cost: egreso
+--      OPERATIVO (classification 'operativa', como AgregarAsistente para un gasto operativo) con account_id = la cuenta de
+--      la marca o, si no tiene, la del «proveedor de servicios» de la 211 (pl_cuentas.finance_account_id); nunca una de
+--      costo de ventas. Finanzas (getLiveActuals) toma el account_id explícito antes que cualquier mapeo.
 --
 -- QUÉ HACE
 --   1. proveedor_fe_pendiente_marca: bitácora de la marca (una fila por cambio; la vigente manda). RLS: leen owner,
 --      manager, cajero y contador; nadie escribe directo.
---   2. proveedor_fe_pendiente_marcar(proveedor, activo, nota): SOLO owner. «desde» = ahora: solo facturas emitidas desde
+--   2. proveedor_fe_pendiente_marcar(proveedor, activo, nota, cuenta): SOLO owner; la cuenta (finance_accounts) es opcional
+--      y no puede ser de costo de ventas. «desde» = ahora: solo facturas emitidas desde
 --      ese momento generan pendiente (las viejas ya se pagaron: decisión del dueño 16-dic, sin script de diciembre).
 --   3. caja_pendiente_fe: una fila por FACTURA (clave única = idempotencia): el pago creado, vencimiento, mes facturado,
---      estado (generada · revisar · ya_cargado · error). Leen owner, contador, manager y cajero de su local.
+--      estado (generada · revisar · ya_cargado · error · borrado). Si se borra el pendiente en Caja, la fila queda
+--      «borrado» (aviso, no se vuelve a generar: borrarlo fue una decisión). Leen owner, contador, manager y cajero de su local.
 --   4. _fe_pendiente_generar(comprobante): interna. Factura o tiquete con lectura ok, fecha, emisor
 --      vinculado a un proveedor MARCADO, emitida desde la marca (y desde el corte FE), no excluida (otra empresa,
---      personal, rechazada por Hacienda), sin pago ya unido (grupo o foto) y sin un pago igual ya cargado a mano (±7 días,
---      mismo monto: queda «ya_cargado» y la pareja la ofrece la 264). Crea UN cash_movements con lo mismo que la app usa
---      para una transferencia pendiente de proveedor (AgregarAsistente + PAGO_META.pendiente): egreso_mercaderia,
+--      personal, rechazada por Hacienda), sin pago ya unido (grupo o foto) y sin un pago igual ya cargado a mano (mismo
+--      monto, registrado entre 3 días antes y 15 después de la emisión, libre: sin otra factura unida por grupo, foto o
+--      cruce y sin tapar ya otra FE; UN pago a mano tapa UNA factura: queda «ya_cargado» con pago_mano_id, visible en
+--      Pendientes). Crea UN cash_movements con lo mismo que la app usa para una transferencia pendiente de un gasto
+--      operativo (AgregarAsistente con clase operativa + PAGO_META.pendiente): egreso_operativo, 'operativa', su cuenta,
 --      method 'Transferencia', caja_origen 'Banco', status 'pendiente', currency 'CRC' con el monto en amount_crc o
 --      amount_usd según la moneda de la FE (como la app), SIN turno (session_id null: no entra en ningún turno ni cuadre
 --      de efectivo), local = el de la factura (o su destino si la clasificaron «otro local»), created_by = el owner que
@@ -68,7 +76,7 @@ begin
     raise exception '272: falta algo de la 199/207/231/266: se para sin tocar nada';
   end if;
   if to_regclass('public.proveedor_fe_pendiente_marca') is not null or to_regclass('public.caja_pendiente_fe') is not null
-     or to_regprocedure('public.proveedor_fe_pendiente_marcar(uuid,boolean,text)') is not null
+     or to_regprocedure('public.proveedor_fe_pendiente_marcar(uuid,boolean,text,text)') is not null
      or to_regprocedure('public._fe_pendiente_generar(uuid)') is not null then
     raise exception '272: ya existen tablas o funciones de la 272: se para sin tocar nada';
   end if;
@@ -89,6 +97,7 @@ create table public.proveedor_fe_pendiente_marca (
   por         uuid not null references public.profiles (id),
   rol         text not null,
   nota        text check (nota is null or length(nota) <= 500),
+  account_id  text references public.finance_accounts (id),
   vigente     boolean not null default true,
   reemplazada_en timestamptz,
   constraint proveedor_fe_pendiente_marca_vigente_chk check (vigente = (reemplazada_en is null))
@@ -114,14 +123,19 @@ create table public.caja_pendiente_fe (
   vence            date,
   vence_origen     text check (vence_origen is null or vence_origen in ('factura', 'ciclo', 'defecto_30')),
   mes_facturado    text,
-  estado           text not null check (estado in ('generada', 'revisar', 'ya_cargado', 'error')),
+  estado           text not null check (estado in ('generada', 'revisar', 'ya_cargado', 'error', 'borrado')),
   motivo           text,
   nota_credito_id  uuid references public.fe_comprobantes (id),
+  pago_mano_id     uuid references public.cash_movements (id) on delete set null,
+  consecutivo      text,
+  account_id       text references public.finance_accounts (id),
   marca_id         bigint references public.proveedor_fe_pendiente_marca (id),
   creado_en        timestamptz not null default now(),
   actualizado_en   timestamptz not null default now()
 );
 create index caja_pendiente_fe_mov_idx on public.caja_pendiente_fe (cash_movement_id);
+-- un pago cargado a mano tapa UNA sola factura
+create unique index caja_pendiente_fe_pago_mano_uq on public.caja_pendiente_fe (pago_mano_id) where pago_mano_id is not null;
 alter table public.caja_pendiente_fe enable row level security;
 revoke all on public.caja_pendiente_fe from public, anon, authenticated;
 grant select on public.caja_pendiente_fe to authenticated;
@@ -132,7 +146,8 @@ comment on table public.caja_pendiente_fe is
   'Mig 272. Una fila por factura electrónica de un proveedor marcado: el pendiente de Caja que generó (cash_movement_id), vencimiento, mes facturado y estado (generada · revisar —llegó una NC o cambió el total— · ya_cargado —ya había un pago igual a mano— · error —se reintenta al releer—). La escribe solo _fe_pendiente_generar.';
 
 -- ── 4. Marcar / desmarcar (solo owner) ─────────────────────────────────────────────────────────────────────────────
-create function public.proveedor_fe_pendiente_marcar(p_supplier uuid, p_activo boolean, p_nota text default null)
+create function public.proveedor_fe_pendiente_marcar(p_supplier uuid, p_activo boolean, p_nota text default null,
+                                                     p_account_id text default null)
 returns jsonb
 language plpgsql
 volatile
@@ -161,8 +176,13 @@ begin
   if p_activo and (not v_s.is_active or v_s.fusionado_en is not null) then
     raise exception 'PROVEEDOR_INACTIVO: ese proveedor está dado de baja o unido a otro' using errcode = '22023';
   end if;
+  -- la cuenta: de gasto, nunca de costo de ventas (agua, internet y alquileres no van a Food Cost)
+  if p_account_id is not null and not exists (select 1 from public.finance_accounts f
+                                               where f.id = p_account_id and f.is_leaf and f.section = 'expenses') then
+    raise exception 'CUENTA_INVALIDA: elegí una cuenta de gasto (no de costo de ventas)' using errcode = '22023';
+  end if;
   select * into v_ant from public.proveedor_fe_pendiente_marca m where m.supplier_id = p_supplier and m.vigente;
-  if found and v_ant.activo = p_activo then
+  if found and v_ant.activo = p_activo and v_ant.account_id is not distinct from p_account_id then
     return jsonb_build_object('resultado', 'sin_cambio', 'activo', p_activo, 'desde', v_ant.desde);
   end if;
   if not found and not p_activo then
@@ -170,20 +190,20 @@ begin
   end if;
   update public.proveedor_fe_pendiente_marca m set vigente = false, reemplazada_en = now()
    where m.supplier_id = p_supplier and m.vigente;
-  insert into public.proveedor_fe_pendiente_marca (supplier_id, activo, por, rol, nota)
-  values (p_supplier, p_activo, v_uid, v_rol, nullif(btrim(left(p_nota, 500)), ''))
+  insert into public.proveedor_fe_pendiente_marca (supplier_id, activo, por, rol, nota, account_id)
+  values (p_supplier, p_activo, v_uid, v_rol, nullif(btrim(left(p_nota, 500)), ''), case when p_activo then p_account_id end)
   returning id, desde into v_id, v_desde;
   insert into public.suppliers_bitacora (supplier_id, proveedor, accion, columna, antes, despues, por, rol)
   values (p_supplier, v_s.name, 'cambio', 'fe_genera_pendiente',
-          case when v_ant.id is not null and v_ant.activo then 'si' else 'no' end,
-          case when p_activo then 'si' else 'no' end, v_uid, v_rol);
+          case when v_ant.id is not null and v_ant.activo then 'si' || coalesce(' · ' || v_ant.account_id, '') else 'no' end,
+          case when p_activo then 'si' || coalesce(' · ' || p_account_id, '') else 'no' end, v_uid, v_rol);
   return jsonb_build_object('resultado', case when p_activo then 'marcado' else 'desmarcado' end, 'activo', p_activo,
-                            'desde', v_desde, 'id', v_id);
+                            'desde', v_desde, 'id', v_id, 'account_id', case when p_activo then p_account_id end);
 end;
 $function$;
-revoke all on function public.proveedor_fe_pendiente_marcar(uuid, boolean, text) from public, anon, authenticated;
-grant execute on function public.proveedor_fe_pendiente_marcar(uuid, boolean, text) to authenticated;
-comment on function public.proveedor_fe_pendiente_marcar(uuid, boolean, text) is
+revoke all on function public.proveedor_fe_pendiente_marcar(uuid, boolean, text, text) from public, anon, authenticated;
+grant execute on function public.proveedor_fe_pendiente_marcar(uuid, boolean, text, text) to authenticated;
+comment on function public.proveedor_fe_pendiente_marcar(uuid, boolean, text, text) is
   'Mig 272. Pone (activo true) o saca la marca «Factura solo electrónica: genera su pendiente» de un proveedor. Solo owner. Deja la fila vieja como no vigente y una línea en suppliers_bitacora (columna fe_genera_pendiente). Las FE emitidas desde ese momento generan su pendiente.';
 
 -- ── 5. Vencimiento y mes (puras) ───────────────────────────────────────────────────────────────────────────────────
@@ -213,6 +233,32 @@ as $function$
 $function$;
 
 -- ── 6. Marca a revisar (NC o total cambiado): no borra, no cambia el monto; avisa en la descripción ─────────────────
+revoke all on function public._fe_pendiente_vence(date, text, text) from public, anon, authenticated;
+revoke all on function public._fe_mes_texto(date) from public, anon, authenticated;
+
+-- ── 5b. Pendiente borrado en Caja: la fila queda «borrado» (aviso), no se vuelve a generar ─────────────────────────
+-- El FK cash_movement_id … on delete set null hace un UPDATE acá: lo convertimos en estado visible.
+create function public._caja_pendiente_fe_borrado()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+begin
+  if old.cash_movement_id is not null and new.cash_movement_id is null and new.estado in ('generada', 'revisar') then
+    new.estado := 'borrado';
+    new.motivo := left('se borró en Caja el pendiente ' || old.cash_movement_id::text || ' (' || to_char(now() at time zone
+                  'America/Costa_Rica', 'YYYY-MM-DD HH24:MI') || '): no se vuelve a generar; si hay que pagar la factura, '
+                  || 'cargala a mano', 500);
+    new.actualizado_en := now();
+  end if;
+  return new;
+end;
+$function$;
+revoke all on function public._caja_pendiente_fe_borrado() from public, anon, authenticated;
+create trigger trg_caja_pendiente_fe_borrado before update of cash_movement_id on public.caja_pendiente_fe
+  for each row execute function public._caja_pendiente_fe_borrado();
+
 create function public._fe_pendiente_a_revisar(p_comprobante uuid, p_motivo text, p_nc uuid default null)
 returns void
 language plpgsql
@@ -260,6 +306,7 @@ declare
   v_crc    numeric;
   v_usd    numeric;
   v_igual  uuid;
+  v_cta    text;
   v_nc     record;
   v_desc   text;
   v_hoy    date := (now() at time zone 'America/Costa_Rica')::date;
@@ -339,49 +386,67 @@ begin
     return jsonb_build_object('resultado', 'no_aplica', 'motivo', 'moneda ' || c.moneda);
   end if;
 
-  -- pago igual ya cargado a mano (mismo proveedor y local, mismo monto ±₡1 / $0,01, registrado a ±7 días de la emisión,
-  -- sin factura unida): no se duplica; la pareja la ofrece la 264 en Pendientes
+  -- pago igual ya cargado a mano: mismo proveedor y local, mismo monto (±₡1 / $0,01), registrado entre 3 días ANTES y 15
+  -- DESPUÉS de la emisión (ventana corta: un pago de otro mes no tapa esta factura) y LIBRE: sin otra factura unida por
+  -- grupo (207/211/264), por foto con clave FE o por cruce (fe_cruces vigente) y sin tapar ya otra FE (pago_mano_id único:
+  -- UN pago a mano tapa UNA factura). Si se tapa, queda «ya_cargado» con el enlace al pago (visible en Pendientes).
   select m.id into v_igual
     from public.cash_movements m
    where m.supplier_id = v_sup.id and m.location_id = v_loc and m.status is distinct from 'rechazado'
      and m.movement_type in ('egreso_mercaderia', 'egreso_operativo')
-     and abs((m.created_at at time zone 'America/Costa_Rica')::date - v_emi) <= 7
+     and (m.created_at at time zone 'America/Costa_Rica')::date between v_emi - 3 and v_emi + 15
      and case when c.moneda = 'USD' then abs(coalesce(m.amount_usd, 0) - v_usd) <= 0.01
               else abs(coalesce(m.amount_crc, 0) - v_crc) <= 1 and coalesce(m.amount_usd, 0) = 0 end
      and not exists (select 1 from public.fe_pago_grupos g where g.vigente and g.cash_movement_id = m.id)
-     and not exists (select 1 from public.caja_pendiente_fe p where p.cash_movement_id = m.id)
+     and not exists (select 1 from public.caja_pendiente_fe p where p.cash_movement_id = m.id or p.pago_mano_id = m.id)
+     and not exists (select 1 from public.documents d where d.linked_movement_id = m.id
+                      and (nullif(btrim(d.clave_fe), '') is not null
+                           or exists (select 1 from public.fe_cruces x where x.document_id = d.id and x.vigente)))
    order by abs((m.created_at at time zone 'America/Costa_Rica')::date - v_emi), m.created_at, m.id
-   limit 1;
+   limit 1
+   for update of m;
   select x.vence, x.origen into v_vence, v_vorig from public._fe_pendiente_vence(v_emi, c.plazo_credito, v_sup.ciclo_pago) x;
+  -- cuenta de servicios (D4): la de la marca; si no, la del «proveedor de servicios» de la 211; nunca costo de ventas
+  v_cta := coalesce(v_marca.account_id,
+                    (select p.finance_account_id from public.fe_emisor_servicio x join public.pl_cuentas p on p.id = x.cuenta_pl
+                      where x.vigente and x.es_servicio and x.cedula = c.emisor_cedula and x.location_id = v_loc
+                      order by x.en desc limit 1));
+  if v_cta is not null and not exists (select 1 from public.finance_accounts f where f.id = v_cta and f.section = 'expenses') then
+    v_cta := null;   -- sin cuenta válida: Finanzas lo manda a gastos operativos (egreso_operativo), nunca a Food Cost
+  end if;
   v_mes := public._fe_mes_texto(v_emi);
   if v_igual is not null then
     insert into public.caja_pendiente_fe (comprobante_id, clave, cash_movement_id, supplier_id, location_id, moneda, monto, vence,
-                                          vence_origen, mes_facturado, estado, motivo, marca_id)
+                                          vence_origen, mes_facturado, estado, motivo, marca_id, pago_mano_id, consecutivo, account_id)
     values (c.id, c.clave, null, v_sup.id, v_loc, c.moneda, c.total_comprobante, v_vence, v_vorig, v_mes, 'ya_cargado',
-            'ya había un pago igual cargado a mano: ' || v_igual::text, v_marca.id)
-    on conflict (clave) do update set estado = excluded.estado, motivo = excluded.motivo, actualizado_en = now();
+            'ya había un pago igual cargado a mano', v_marca.id, v_igual, c.consecutivo, v_cta)
+    on conflict (clave) do update set estado = excluded.estado, motivo = excluded.motivo, pago_mano_id = excluded.pago_mano_id,
+         consecutivo = excluded.consecutivo, actualizado_en = now();
     return jsonb_build_object('resultado', 'ya_cargado', 'movimiento', v_igual);
   end if;
 
   v_desc := left(btrim(v_sup.name), 80) || ' · FE ' || coalesce(nullif(btrim(c.consecutivo), ''), right(c.clave, 10)) || ' · '
             || v_mes || ' · vence ' || to_char(v_vence, 'YYYY-MM-DD') || ' · fact ' || to_char(v_emi, 'YYYY-MM-DD');
   v_mov := gen_random_uuid();
-  -- lo mismo que AgregarAsistente con PAGO_META.pendiente (Transferencia · Banco · pendiente), sin turno
+  -- lo mismo que AgregarAsistente para un gasto OPERATIVO con PAGO_META.pendiente (Transferencia · Banco · pendiente), sin turno
   insert into public.cash_movements (id, client_op_id, session_id, created_by, movement_type, amount_crc, amount_usd, currency,
                                      exchange_rate, description, subcategory, supplier_id, supplier_name, employee_name, method,
-                                     shift, caja_origen, account_id, status, attachments, location_id, created_at, updated_at)
-  values (v_mov, v_mov, null, v_marca.por, 'egreso_mercaderia', v_crc, v_usd, 'CRC',
-          case when c.moneda = 'USD' then c.tipo_cambio end, v_desc, 'Proveedor mercadería', v_sup.id, v_sup.name, '', 'Transferencia',
-          '', 'Banco', null, 'pendiente', '[]'::jsonb, v_loc, now(), now());
+                                     shift, caja_origen, account_id, status, attachments, location_id, created_at, updated_at,
+                                     classification)
+  values (v_mov, v_mov, null, v_marca.por, 'egreso_operativo', v_crc, v_usd, 'CRC',
+          case when c.moneda = 'USD' then c.tipo_cambio end, v_desc, 'Operativo', v_sup.id, v_sup.name, '', 'Transferencia',
+          '', 'Banco', v_cta, 'pendiente', '[]'::jsonb, v_loc, now(), now(), 'operativa');
   insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, nota, origen)
   values (v_mov, c.id, v_loc, v_marca.por, 'sistema', 'Pendiente generado por la FE de un servicio (mig 272)', 'fe_servicio_272');
   insert into public.caja_pendiente_fe (comprobante_id, clave, cash_movement_id, supplier_id, location_id, moneda, monto, vence,
-                                        vence_origen, mes_facturado, estado, motivo, marca_id)
-  values (c.id, c.clave, v_mov, v_sup.id, v_loc, c.moneda, c.total_comprobante, v_vence, v_vorig, v_mes, 'generada', null, v_marca.id)
+                                        vence_origen, mes_facturado, estado, motivo, marca_id, consecutivo, account_id)
+  values (c.id, c.clave, v_mov, v_sup.id, v_loc, c.moneda, c.total_comprobante, v_vence, v_vorig, v_mes, 'generada', null, v_marca.id,
+          c.consecutivo, v_cta)
   on conflict (clave) do update set cash_movement_id = excluded.cash_movement_id, estado = 'generada', motivo = null,
        supplier_id = excluded.supplier_id, location_id = excluded.location_id, moneda = excluded.moneda, monto = excluded.monto,
        vence = excluded.vence, vence_origen = excluded.vence_origen, mes_facturado = excluded.mes_facturado,
-       marca_id = excluded.marca_id, actualizado_en = now();
+       marca_id = excluded.marca_id, consecutivo = excluded.consecutivo, account_id = excluded.account_id, pago_mano_id = null,
+       actualizado_en = now();
 
   -- dos FE distintas del mismo proveedor, mismo monto y mismo día: no son un pago repetido (266)
   insert into public.caja_pago_repetido_ok (mov_a, mov_b, location_id, confirmado_por, confirmado_rol, nota)
@@ -449,10 +514,12 @@ begin
      or not exists (select 1 from pg_trigger t where t.tgname = 'trg_fe_comprobante_genera_pendiente'
                      and t.tgrelid = 'public.fe_comprobantes'::regclass)
      or has_function_privilege('authenticated', 'public._fe_pendiente_generar(uuid)', 'execute')
-     or has_function_privilege('anon', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text)', 'execute')
+     or has_function_privilege('anon', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text,text)', 'execute')
      or has_table_privilege('authenticated', 'public.caja_pendiente_fe', 'insert')
      or has_table_privilege('authenticated', 'public.proveedor_fe_pendiente_marca', 'update')
-     or has_table_privilege('anon', 'public.caja_pendiente_fe', 'select') then
+     or has_table_privilege('anon', 'public.caja_pendiente_fe', 'select')
+     or has_function_privilege('anon', 'public._fe_pendiente_vence(date,text,text)', 'execute')
+     or has_function_privilege('anon', 'public._fe_mes_texto(date)', 'execute') then
     raise exception '272: no quedó como se esperaba';
   end if;
 end

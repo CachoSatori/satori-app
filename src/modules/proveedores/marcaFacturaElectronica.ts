@@ -7,6 +7,7 @@
 export interface MarcaFe {
   activo: boolean
   desde: string | null   // ISO: desde cuándo sus FE generan pendiente (las anteriores no)
+  cuenta?: string | null // cuenta de gasto del P&L (finance_accounts); sin cuenta: la del «proveedor de servicios» o gastos operativos
 }
 
 type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }>
@@ -29,11 +30,13 @@ export async function leerMarcaFe(supplierId: string): Promise<MarcaFe> {
   if (!supplierId) return SIN_MARCA
   try {
     const sb = await cliente()
-    const { data, error } = await sb.from('proveedor_fe_pendiente_marca').select('activo, desde')
+    const { data, error } = await sb.from('proveedor_fe_pendiente_marca').select('activo, desde, account_id')
       .eq('supplier_id', supplierId).eq('vigente', true).maybeSingle()
     if (error || !data) return SIN_MARCA
-    const d = data as { activo?: unknown; desde?: unknown }
-    return d.activo === true ? { activo: true, desde: typeof d.desde === 'string' ? d.desde : null } : SIN_MARCA
+    const d = data as { activo?: unknown; desde?: unknown; account_id?: unknown }
+    return d.activo === true
+      ? { activo: true, desde: typeof d.desde === 'string' ? d.desde : null, cuenta: typeof d.account_id === 'string' ? d.account_id : null }
+      : SIN_MARCA
   } catch { return SIN_MARCA }
 }
 

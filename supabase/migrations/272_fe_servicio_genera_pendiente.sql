@@ -17,10 +17,10 @@
 --   1. proveedor_fe_pendiente_marca: bitácora de la marca (una fila por cambio; la vigente manda). RLS: leen owner,
 --      manager, cajero y contador; nadie escribe directo.
 --   2. proveedor_fe_pendiente_marcar(proveedor, activo, nota): SOLO owner. «desde» = ahora: solo facturas emitidas desde
---      ese momento generan pendiente (las viejas quizás ya se pagaron; diciembre va por un script aparte que decide el dueño).
+--      ese momento generan pendiente (las viejas ya se pagaron: decisión del dueño 16-dic, sin script de diciembre).
 --   3. caja_pendiente_fe: una fila por FACTURA (clave única = idempotencia): el pago creado, vencimiento, mes facturado,
 --      estado (generada · revisar · ya_cargado · error). Leen owner, contador, manager y cajero de su local.
---   4. _fe_pendiente_generar(comprobante, ignorar_corte): interna. Factura o tiquete con lectura ok, fecha, emisor
+--   4. _fe_pendiente_generar(comprobante): interna. Factura o tiquete con lectura ok, fecha, emisor
 --      vinculado a un proveedor MARCADO, emitida desde la marca (y desde el corte FE), no excluida (otra empresa,
 --      personal, rechazada por Hacienda), sin pago ya unido (grupo o foto) y sin un pago igual ya cargado a mano (±7 días,
 --      mismo monto: queda «ya_cargado» y la pareja la ofrece la 264). Crea UN cash_movements con lo mismo que la app usa
@@ -69,7 +69,7 @@ begin
   end if;
   if to_regclass('public.proveedor_fe_pendiente_marca') is not null or to_regclass('public.caja_pendiente_fe') is not null
      or to_regprocedure('public.proveedor_fe_pendiente_marcar(uuid,boolean,text)') is not null
-     or to_regprocedure('public._fe_pendiente_generar(uuid,boolean)') is not null then
+     or to_regprocedure('public._fe_pendiente_generar(uuid)') is not null then
     raise exception '272: ya existen tablas o funciones de la 272: se para sin tocar nada';
   end if;
 end
@@ -112,7 +112,7 @@ create table public.caja_pendiente_fe (
   moneda           text,
   monto            numeric,
   vence            date,
-  vence_origen     text check (vence_origen is null or vence_origen in ('factura', 'ciclo', 'sin_plazo')),
+  vence_origen     text check (vence_origen is null or vence_origen in ('factura', 'ciclo', 'defecto_30')),
   mes_facturado    text,
   estado           text not null check (estado in ('generada', 'revisar', 'ya_cargado', 'error')),
   motivo           text,
@@ -188,15 +188,15 @@ comment on function public.proveedor_fe_pendiente_marcar(uuid, boolean, text) is
 
 -- ── 5. Vencimiento y mes (puras) ───────────────────────────────────────────────────────────────────────────────────
 -- Plazo de la FE (PlazoCredito: días) si trae un número > 0; si no, el ciclo de pago del proveedor (Diario 1, Semanal 7,
--- Quincenal 15, Mensual 30); si tampoco, el día de emisión (sin plazo).
+-- Quincenal 15, Mensual 30); si tampoco (sin ciclo o «Puntual»), 30 días (decisión del dueño 16-dic).
 create function public._fe_pendiente_vence(p_emision date, p_plazo text, p_ciclo text, out vence date, out origen text)
 language sql
 immutable
 as $function$
   select case when n.d > 0 then p_emision + n.d
               when c.d is not null then p_emision + c.d
-              else p_emision end,
-         case when n.d > 0 then 'factura' when c.d is not null then 'ciclo' else 'sin_plazo' end
+              else p_emision + 30 end,
+         case when n.d > 0 then 'factura' when c.d is not null then 'ciclo' else 'defecto_30' end
     from (select case when btrim(coalesce(p_plazo, '')) ~ '^[0-9]{1,4}' then substring(btrim(p_plazo) from '^[0-9]{1,4}')::integer
                       else 0 end as d) n,
          (select case lower(btrim(coalesce(p_ciclo, ''))) when 'diario' then 1 when 'semanal' then 7 when 'quincenal' then 15
@@ -238,7 +238,7 @@ $function$;
 revoke all on function public._fe_pendiente_a_revisar(uuid, text, uuid) from public, anon, authenticated;
 
 -- ── 7. Generar (interna) ───────────────────────────────────────────────────────────────────────────────────────────
-create function public._fe_pendiente_generar(p_comprobante uuid, p_ignorar_corte boolean default false)
+create function public._fe_pendiente_generar(p_comprobante uuid)
 returns jsonb
 language plpgsql
 volatile
@@ -300,8 +300,8 @@ begin
   if not found then
     return jsonb_build_object('resultado', 'sin_marca');
   end if;
-  if not coalesce(p_ignorar_corte, false)
-     and (c.fecha_emision < v_marca.desde or c.fecha_emision < public.fe_corte_historico()) then
+  -- guarda (dueño 16-dic): nunca una factura emitida ANTES de la marca (las viejas ya se pagaron); no hay forma de saltarla
+  if c.fecha_emision < v_marca.desde or c.fecha_emision < public.fe_corte_historico() then
     return jsonb_build_object('resultado', 'antes_de_la_marca');
   end if;
 
@@ -407,9 +407,9 @@ begin
   return jsonb_build_object('resultado', 'generada', 'movimiento', v_mov, 'vence', v_vence, 'local', v_loc);
 end;
 $function$;
-revoke all on function public._fe_pendiente_generar(uuid, boolean) from public, anon, authenticated;
-comment on function public._fe_pendiente_generar(uuid, boolean) is
-  'Mig 272. Interna (trigger de fe_comprobantes y script de datos firmado). Si la FE es factura/tiquete leída, de un proveedor marcado y emitida desde la marca (p_ignorar_corte = true solo para el script de diciembre que decide el dueño), crea UNA transferencia pendiente en Caja (sin turno, en la moneda de la FE) unida a la factura (fe_pago_grupos fe_servicio_272). Idempotente por clave. NC: pasa la factura a revisar, nunca genera.';
+revoke all on function public._fe_pendiente_generar(uuid) from public, anon, authenticated;
+comment on function public._fe_pendiente_generar(uuid) is
+  'Mig 272. Interna (la llama el trigger de fe_comprobantes). Si la FE es factura/tiquete leída, de un proveedor marcado y emitida desde la marca (nunca antes: no hay forma de saltar el corte), crea UNA transferencia pendiente en Caja (sin turno, en la moneda de la FE) unida a la factura (fe_pago_grupos fe_servicio_272). Idempotente por clave. NC: pasa la factura a revisar, nunca genera.';
 
 -- ── 8. Trigger en fe_comprobantes: nunca frena la ingesta ──────────────────────────────────────────────────────────
 create function public._fe_comprobante_genera_pendiente()
@@ -420,7 +420,7 @@ set search_path = public, pg_temp
 as $function$
 begin
   begin
-    perform public._fe_pendiente_generar(new.id, false);
+    perform public._fe_pendiente_generar(new.id);
   exception when others then
     raise warning '272: la FE % no generó su pendiente (%: %): queda «error» y se reintenta al releerla', new.id, sqlstate, sqlerrm;
     begin
@@ -445,10 +445,10 @@ create trigger trg_fe_comprobante_genera_pendiente
 do $huella272$
 begin
   if to_regclass('public.proveedor_fe_pendiente_marca') is null or to_regclass('public.caja_pendiente_fe') is null
-     or to_regprocedure('public._fe_pendiente_generar(uuid,boolean)') is null
+     or to_regprocedure('public._fe_pendiente_generar(uuid)') is null
      or not exists (select 1 from pg_trigger t where t.tgname = 'trg_fe_comprobante_genera_pendiente'
                      and t.tgrelid = 'public.fe_comprobantes'::regclass)
-     or has_function_privilege('authenticated', 'public._fe_pendiente_generar(uuid,boolean)', 'execute')
+     or has_function_privilege('authenticated', 'public._fe_pendiente_generar(uuid)', 'execute')
      or has_function_privilege('anon', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text)', 'execute')
      or has_table_privilege('authenticated', 'public.caja_pendiente_fe', 'insert')
      or has_table_privilege('authenticated', 'public.proveedor_fe_pendiente_marca', 'update')

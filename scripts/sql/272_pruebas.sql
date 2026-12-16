@@ -116,7 +116,7 @@ begin
   m := pg_temp.mov('U');
   return m.amount_usd = 250.50 and m.amount_crc = 0 and m.exchange_rate = 510.25 and (pg_temp.pend('U')).moneda = 'USD';
 end $$;
--- vencimiento: plazo de la FE; sin plazo, el ciclo (Mensual = 30); sin ciclo, el día de emisión
+-- vencimiento: plazo de la FE; sin plazo, el ciclo (Mensual = 30); sin ciclo, 30 días (dueño 16-dic)
 create function pg_temp.chk_vence() returns boolean language plpgsql as $$
 begin
   perform pg_temp.fe('V1', 1, now() + interval '3 minutes', 11000, 'CRC', 1, '02', '15');
@@ -124,7 +124,7 @@ begin
   perform pg_temp.fe('V3', 3, now() + interval '5 minutes', 13, 'USD', 500, '01', '0');
   return (pg_temp.pend('V1')).vence = pg_temp.emi('V1') + 15 and (pg_temp.pend('V1')).vence_origen = 'factura'
      and (pg_temp.pend('V2')).vence = pg_temp.emi('V2') + 30 and (pg_temp.pend('V2')).vence_origen = 'ciclo'
-     and (pg_temp.pend('V3')).vence = pg_temp.emi('V3') and (pg_temp.pend('V3')).vence_origen = 'sin_plazo'
+     and (pg_temp.pend('V3')).vence = pg_temp.emi('V3') + 30 and (pg_temp.pend('V3')).vence_origen = 'defecto_30'
      and (pg_temp.mov('V1')).description like '% · vence ' || to_char(pg_temp.emi('V1') + 15, 'YYYY-MM-DD') || ' · fact ' || to_char(pg_temp.emi('V1'), 'YYYY-MM-DD');
 end $$;
 -- NC: no genera; la factura con pendiente pasa a «revisar», el pendiente sigue (mismo monto, pendiente) con el aviso
@@ -139,14 +139,15 @@ begin
      and pg_temp.pend('NC') is null and (pg_temp.mov('NF')).id = m0.id and (pg_temp.mov('NF')).amount_crc = 40000
      and (pg_temp.mov('NF')).status = 'pendiente' and (pg_temp.mov('NF')).description like '⚠ REVISAR: llegó una nota de crédito%';
 end $$;
--- corte: una FE emitida ANTES de la marca no genera; con ignorar_corte (script de diciembre) sí
+-- corte (guarda del dueño 16-dic): una FE emitida ANTES de la marca no genera, ni por el trigger ni llamando la función
 create function pg_temp.chk_corte() returns boolean language plpgsql as $$
 declare n0 integer;
 begin
   n0 := pg_temp.nmov('S1');
   perform pg_temp.fe('OLD', 1, now() - interval '1 day', 7000);
   return pg_temp.nmov('S1') = n0 and pg_temp.pend('OLD') is null
-     and public._fe_pendiente_generar(pg_temp.k('OLD'), true) ->> 'resultado' = 'generada' and pg_temp.nmov('S1') = n0 + 1;
+     and public._fe_pendiente_generar(pg_temp.k('OLD')) ->> 'resultado' = 'antes_de_la_marca' and pg_temp.nmov('S1') = n0
+     and to_regprocedure('public._fe_pendiente_generar(uuid,boolean)') is null;
 end $$;
 -- sin marca: nada
 -- sin marca: nada (S2 nunca marcado · S6 marcado y desmarcado)
@@ -237,9 +238,9 @@ select pg_temp.r('C10 campos = transferencia pendiente de proveedor, sin turno, 
 select pg_temp.r('C11 idempotencia (releer, llamar otra vez, upsert de la ingesta)', pg_temp.chk_idem());
 select pg_temp.r('C12 proveedor sin marca: nada', pg_temp.chk_sin_marca());
 select pg_temp.r('C13 moneda USD', pg_temp.chk_usd());
-select pg_temp.r('C14 vencimiento (plazo · ciclo · sin plazo) y descripción', pg_temp.chk_vence());
+select pg_temp.r('C14 vencimiento (plazo · ciclo · 30 días) y descripción', pg_temp.chk_vence());
 select pg_temp.r('C15 nota de crédito: no genera, la factura a revisar', pg_temp.chk_nc());
-select pg_temp.r('C16 fecha de corte (antes de la marca) y script de diciembre', pg_temp.chk_corte());
+select pg_temp.r('C16 fecha de corte: nunca antes de la marca', pg_temp.chk_corte());
 select pg_temp.r('C17 no duplica con el cruce exacto (264); el cruce la ve unida', pg_temp.chk_264());
 select pg_temp.r('C18 dos FE iguales el mismo día: no es pago repetido (266)', pg_temp.chk_266());
 -- NC que llegó ANTES que su factura
@@ -299,7 +300,7 @@ select pg_temp.r('C31 owner desmarca: bitácora y las nuevas no generan', (selec
   and exists (select 1 from public.suppliers_bitacora b where b.supplier_id = pg_temp.k('S1') and b.columna = 'fe_genera_pendiente' and b.despues = 'no'));
 -- error en la generación: la ingesta NO se frena; queda «error» y se reintenta al releer
 do $e$
-declare v_def text := pg_get_functiondef('public._fe_pendiente_generar(uuid,boolean)'::regprocedure); v_ok boolean;
+declare v_def text := pg_get_functiondef('public._fe_pendiente_generar(uuid)'::regprocedure); v_ok boolean;
 begin
   begin
     execute replace(v_def, 'select * into c from public.fe_comprobantes k where k.id = p_comprobante;',
@@ -342,17 +343,18 @@ begin
 end $f$;
 -- vuelvo a marcar S1 (lo desmarcó C31) para las mutaciones
 select pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S1')));
-select pg_temp.mutar('m1 sin idempotencia', 'public._fe_pendiente_generar(uuid,boolean)', 'if found and v_prev.estado <> ''error'' then', 'if false then', 'pg_temp.chk_idem()');
-select pg_temp.mutar('m2 una marca sacada cuenta', 'public._fe_pendiente_generar(uuid,boolean)', 'and m.vigente and m.activo;', 'and m.vigente;', 'pg_temp.chk_sin_marca()');
-select pg_temp.mutar('m3 $ como ₡', 'public._fe_pendiente_generar(uuid,boolean)', 'v_crc := case when c.moneda = ''USD'' then 0 else c.total_comprobante end;', 'v_crc := c.total_comprobante;', 'pg_temp.chk_usd()');
+select pg_temp.mutar('m1 sin idempotencia', 'public._fe_pendiente_generar(uuid)', 'if found and v_prev.estado <> ''error'' then', 'if false then', 'pg_temp.chk_idem()');
+select pg_temp.mutar('m2 una marca sacada cuenta', 'public._fe_pendiente_generar(uuid)', 'and m.vigente and m.activo;', 'and m.vigente;', 'pg_temp.chk_sin_marca()');
+select pg_temp.mutar('m3 $ como ₡', 'public._fe_pendiente_generar(uuid)', 'v_crc := case when c.moneda = ''USD'' then 0 else c.total_comprobante end;', 'v_crc := c.total_comprobante;', 'pg_temp.chk_usd()');
 select pg_temp.mutar('m4 sin plazo de la FE', 'public._fe_pendiente_vence(date,text,text)', 'then p_emision + n.d', 'then p_emision', 'pg_temp.chk_vence()');
-select pg_temp.mutar('m5 la NC no pasa a revisar', 'public._fe_pendiente_generar(uuid,boolean)', 'if c.estado_parseo = ''ok'' then', 'if false then', 'pg_temp.chk_nc()');
-select pg_temp.mutar('m6 sin fecha de corte', 'public._fe_pendiente_generar(uuid,boolean)', '(c.fecha_emision < v_marca.desde or', '(false or', 'pg_temp.chk_corte()');
+select pg_temp.mutar('m4b sin ciclo vence el día de emisión', 'public._fe_pendiente_vence(date,text,text)', 'else p_emision + 30 end', 'else p_emision end', 'pg_temp.chk_vence()');
+select pg_temp.mutar('m5 la NC no pasa a revisar', 'public._fe_pendiente_generar(uuid)', 'if c.estado_parseo = ''ok'' then', 'if false then', 'pg_temp.chk_nc()');
+select pg_temp.mutar('m6 sin fecha de corte', 'public._fe_pendiente_generar(uuid)', 'if c.fecha_emision < v_marca.desde or', 'if false or', 'pg_temp.chk_corte()');
 select pg_temp.mutar('m7 el manager también marca', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text)', 'v_rol is distinct from ''owner''', 'v_rol not in (''owner'', ''manager'')',
   $$pg_temp.err(pg_temp.como(pg_temp.k('MA'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S2')))) = '42501'$$);
-select pg_temp.mutar('m8 sin unir a la FE (264 la ofrecería)', 'public._fe_pendiente_generar(uuid,boolean)', 'insert into public.fe_pago_grupos (', 'insert into pg_temp._nada (', 'pg_temp.chk_264()');
-select pg_temp.mutar('m9 sin «es otro pago» (266)', 'public._fe_pendiente_generar(uuid,boolean)', 'insert into public.caja_pago_repetido_ok (', 'insert into pg_temp._nada2 (', 'pg_temp.chk_266()');
-select pg_temp.mutar('m10 con turno / efectivo', 'public._fe_pendiente_generar(uuid,boolean)', '''Transferencia'',', '''Efectivo'',', 'pg_temp.chk_campos()');
+select pg_temp.mutar('m8 sin unir a la FE (264 la ofrecería)', 'public._fe_pendiente_generar(uuid)', 'insert into public.fe_pago_grupos (', 'insert into pg_temp._nada (', 'pg_temp.chk_264()');
+select pg_temp.mutar('m9 sin «es otro pago» (266)', 'public._fe_pendiente_generar(uuid)', 'insert into public.caja_pago_repetido_ok (', 'insert into pg_temp._nada2 (', 'pg_temp.chk_266()');
+select pg_temp.mutar('m10 con turno / efectivo', 'public._fe_pendiente_generar(uuid)', '''Transferencia'',', '''Efectivo'',', 'pg_temp.chk_campos()');
 
 -- ── P2: 600 FE (300 de un proveedor marcado, 300 sin marca) con y sin el trigger ─────────────────────────────────────
 create temp table _p2 (que text, ms numeric) on commit drop;

@@ -18,7 +18,7 @@ begin
     return;
   end if;
   drop function if exists public._fe_comprobante_genera_pendiente();
-  drop function if exists public._fe_pendiente_generar(uuid, boolean);
+  drop function if exists public._fe_pendiente_generar(uuid);
   drop function if exists public._fe_pendiente_a_revisar(uuid, text, uuid);
   drop function if exists public._fe_mes_texto(date);
   drop function if exists public._fe_pendiente_vence(date, text, text);

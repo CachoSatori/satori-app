@@ -1,13 +1,23 @@
 # PASE-272 · Servicios con factura solo electrónica: la FE genera su transferencia pendiente en Caja
 
 **Firma del dueño requerida** (plata y esquema; escribe `cash_movements`: excepción I5). Rama `claude/servicios-genera-pendiente`.
-Decisiones del dueño 16-dic (pop-up): transferencia pendiente en Caja · en la moneda de la factura · marca del dueño en la ficha.
+Decisiones del dueño 16-dic (pop-up): transferencia pendiente en Caja · en la moneda de la factura · marca del dueño en la ficha ·
+vencimiento sin plazo en la FE = ciclo del proveedor y, sin ciclo, 30 días · nunca pendientes de facturas emitidas antes de la marca
+(las de diciembre ya están pagas: **no hay script de diciembre**) · el servicio de purificadores pasa a Pendientes de Caja.
+
+## ⚠ Excepción I5 — se firma junto con el SHA
+La invariante I5 prohíbe que una migración ≥ 225 escriba `cash_movements`. **La 272 la escribe a propósito** y va en la lista blanca de
+`supabase/i5_cash_movements.test.ts` («Firma del dueño PENDIENTE … (PR #561)»). Al firmar el SHA, el dueño firma también esta excepción,
+acotada a dos escrituras, solo dentro de `_fe_pendiente_generar` / `_fe_pendiente_a_revisar`:
+1. **insert** de UNA transferencia pendiente por factura (idempotente por clave);
+2. **update de la descripción** de ESE pendiente (antepone «⚠ REVISAR …») si llega una NC o cambia el total, solo mientras siga pendiente.
+No cambia montos, estados ni ningún otro movimiento. Después de la firma, el texto de la lista blanca pasa de «PENDIENTE» a la fecha y hora.
 
 ## Qué pasa y qué no
 - **Pasa:** tablas `proveedor_fe_pendiente_marca` (bitácora de la marca; solo la escribe `proveedor_fe_pendiente_marcar`, SOLO owner) y
   `caja_pendiente_fe` (una fila por FE, clave única). Trigger `trg_fe_comprobante_genera_pendiente` en `fe_comprobantes` (AFTER INSERT
   OR UPDATE OF estado_parseo, fecha_emision, tipo, ref_clave, location_id, total_comprobante) → `_fe_pendiente_generar`: factura o
-  tiquete leída, de un proveedor **marcado**, emitida **desde la marca** → UN `cash_movements` igual al de la app para una
+  tiquete leída, de un proveedor **marcado**, emitida **desde la marca** (guarda sin excepción: nada anterior a la marca) → UN `cash_movements` igual al de la app para una
   transferencia pendiente de proveedor (`egreso_mercaderia` · `Transferencia` · `Banco` · `pendiente`, **sin turno**, moneda de la FE,
   local de la FE, `created_by` = el owner que marcó) unido a su FE en `fe_pago_grupos` (origen `fe_servicio_272`). NC: no genera; pasa
   la factura a «revisar» y antepone «⚠ REVISAR» a la descripción de SU pendiente. Pago igual ya cargado a mano (±7 días) → `ya_cargado`.
@@ -18,7 +28,7 @@ Decisiones del dueño 16-dic (pop-up): transferencia pendiente en Caja · en la 
 
 ## SHA y huellas
 - SHA del PR: el de la cabeza al firmar (ver el PR). Sagrados sin cambio (hashes en el PR).
-- Guarda: `fe_pago_grupos_origen_chk` = el de la 264; nada de la 272 existe; la 272 no está en el ledger.
+- Guarda: la 271 está en el ledger y la 272 no; `fe_pago_grupos_origen_chk` = el de la 264; nada de la 272 existe.
 
 ## Responsables
 - Ejecución: sesión coordinadora del día (turno de prod). Control: el dueño (no la misma persona).
@@ -40,18 +50,18 @@ Decisiones del dueño 16-dic (pop-up): transferencia pendiente en Caja · en la 
 
 ## Prueba en staging
 `python3 scripts/sql/272_pruebas.py` → conector de STAGING, todo en ROLLBACK.
-- 16-dic: **272-OK 35 de 35 · 10 mutaciones muerden** (sin idempotencia, una marca sacada cuenta, $ como ₡, sin plazo de la FE, la NC
-  no pasa a revisar, sin fecha de corte, el manager también marca, sin unir a la FE —264 la ofrecería—, sin «es otro pago» —266—,
-  efectivo en vez de transferencia). La corrida anterior con P2 + C35 (300/300) también pasó esos casos salvo dos que se arreglaron
-  en la batería (C19 y C30, errores de la prueba, no de la migración).
+- 16-dic (sobre main con la 271, ledger de staging 271): **272-OK 34 de 34 · 11 mutaciones muerden** (sin idempotencia, una marca
+  sacada cuenta, $ como ₡, sin plazo de la FE, sin ciclo vence el día de emisión, la NC no pasa a revisar, sin fecha de corte, el
+  manager también marca, sin unir a la FE —264 la ofrecería—, sin «es otro pago» —266—, efectivo en vez de transferencia). La corrida
+  anterior (como 271) con P2 y el rollback con actividad (R1) también pasó.
 - Scripts de datos: probados en staging en transacción descartada con FE ficticias de las 3 cédulas, contra una versión reducida de
-  la 272 (misma marca y mismos inserts): 3 altas + 3 marcas sin pendientes; diciembre genera solo las FE leídas y es idempotente;
-  la vuelta atrás desmarca; el rollback completo de la migración deja el check de la 264.
+  la migración (misma marca y mismos inserts): 3 altas + 3 marcas sin pendientes; la vuelta atrás desmarca; el rollback completo de la
+  migración deja el check de la 264.
 
 ## Humo antes y después (prod, solo lectura)
 - Antes: `select max(version) from supabase_migrations.schema_migrations` = 271; `select count(*) from cash_movements` = N.
 - Después: ledger 272 con su `name`; las 2 tablas, 6 funciones y el trigger existen; `has_function_privilege('authenticated',
-  'public._fe_pendiente_generar(uuid,boolean)','execute')` = false; `select count(*) from cash_movements` = N (no crea nada solo);
+  'public._fe_pendiente_generar(uuid)','execute')` = false; `select count(*) from cash_movements` = N (no crea nada solo);
   `select count(*) from caja_pendiente_fe` = 0.
 
 ## Criterios de parada
@@ -63,10 +73,10 @@ Decisiones del dueño 16-dic (pop-up): transferencia pendiente en Caja · en la 
   Con la 272 en el ledger, como migración nueva (regla 10).
 
 ## Orden
+(Sin script de diciembre: el dueño confirmó el 16-dic que esas facturas ya están pagas; la guarda de la marca impide crearlas.)
 1. Firma → merge (Branching aplica la 272) → humo «después».
 2. Firma aparte → `servicios-marca-prod.sql` (fuera del repo): alta de los 3 servicios + marca.
-3. Opcional, lo decide el dueño: `servicios-diciembre-prod.sql` (FE de diciembre), DESPUÉS del arreglo del parser de fechas.
-4. Validación física: Caja → Pendientes y la ficha del proveedor.
+3. Validación física: Caja → Pendientes y la ficha del proveedor.
 
 ## Firma y bitácora
 | Fecha y hora (-06:00) | Qué | Quién | Resultado |

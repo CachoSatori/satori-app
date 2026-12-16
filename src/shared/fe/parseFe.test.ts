@@ -1,7 +1,7 @@
 // F1 · parser de comprobantes de Hacienda (spec docs/inventario/SPEC-compras-stock-costos.md §4.4). Muestras FICTICIAS.
 import { describe, it, expect } from 'vitest'
 import { leerXml, textoDe } from './xmlMini'
-import { margenSuma, parsearFe, partesClave, sumaDecimal } from './parseFe'
+import { fechaFeNormal, margenSuma, parsearFe, partesClave, sumaDecimal } from './parseFe'
 import { codigoHttp, decodificarB64, rutaXml, TOPE_XMLS_POR_PEDIDO, validarSobre, type ResultadoIngesta } from './sobreFe'
 import { b64, CEDULA_EMISOR, CEDULA_RECEPTOR, claveFicticia, mensajeHaciendaFicticio, mensajeReceptorFicticio, xmlFicticio } from './fixturasFe.testutil'
 
@@ -373,6 +373,52 @@ describe('parsearFe — fecha', () => {
       expect(r.comprobante.fecha_emision).toBeNull()
       expect(r.motivos).toContain('FechaEmision imposible (mes, día u hora fuera de rango)')
     })
+  // H1 (auditoría 16-dic): emisores de servicios con fracción de 7 dígitos y zona (.NET «o»; la zona puede ser -07/-08) o
+  // de 9 dígitos sin zona. Ejemplos FICTICIOS con la misma forma que los reales.
+  it.each([
+    ['2026-11-30T09:15:00.1234567-06:00', '2026-11-30T09:15:00.123456-06:00', '2026-11-30T15:15:00.123Z'],
+    ['2026-11-30T07:15:00.9999999-08:00', '2026-11-30T07:15:00.999999-08:00', '2026-11-30T15:15:00.999Z'],   // trunca, no redondea
+    ['2026-11-30T09:15:00.123456789', '2026-11-30T09:15:00.123456-06:00', '2026-11-30T15:15:00.123Z'],      // sin zona = CR
+    ['2026-11-30T15:15:00.12345678Z', '2026-11-30T15:15:00.123456Z', '2026-11-30T15:15:00.123Z'],
+    ['2026-11-30T09:15:00.1234567', '2026-11-30T09:15:00.123456-06:00', '2026-11-30T15:15:00.123Z'],
+  ])('FechaEmision con fracción de 7 a 9 dígitos (%s) → ok, truncada a 6, hora correcta', (f, esperado, utc) => {
+    const r = comp(xmlFicticio({ fecha: f }))
+    expect(r.comprobante.fecha_emision).toBe(esperado)
+    expect(r.estado).toBe('ok')
+    expect(r.motivos).toEqual([])
+    expect(new Date(r.comprobante.fecha_emision!).toISOString()).toBe(utc)
+  })
+  it.each([
+    '2026-11-30T09:15:00.1234567890',     // 10 dígitos
+    '2026-11-30T09:15:00.',               // punto sin dígitos
+    '2026-11-30T09:15.1234567',           // fracción sin segundos
+    '2026-11-30T09:15:00,1234567',        // coma decimal
+    '2026-11-30T09:15:00.1234567-0600',   // zona sin dos puntos
+    '2026-11-30T09:15:00.1234567 -06:00', // espacio antes de la zona
+    '2026-11-30T09:15:00.12a4567',        // letra en la fracción
+    '2026-11-30T09:15:00.1234567-06:00x', // cola
+    '2026-11-30T09:15:00.123456789Z+01:00',
+  ])('fracción larga mal armada (%s) → sigue en revisar y sin fecha', f => {
+    const r = comp(xmlFicticio({ fecha: f }))
+    expect(r.estado).toBe('revisar')
+    expect(r.comprobante.fecha_emision).toBeNull()
+    expect(r.motivos).toContain('FechaEmision con formato desconocido')
+  })
+  it('fracción de 9 dígitos con fecha imposible o día distinto de la clave: los controles siguen', () => {
+    const imposible = comp(xmlFicticio({ fecha: '2026-11-31T09:15:00.123456789' }))
+    expect(imposible.comprobante.fecha_emision).toBeNull()
+    expect(imposible.motivos).toContain('FechaEmision imposible (mes, día u hora fuera de rango)')
+    const otroDia = comp(xmlFicticio({ fecha: '2026-11-29T09:15:00.1234567-06:00' }))
+    expect(otroDia.comprobante.fecha_emision).toBe('2026-11-29T09:15:00.123456-06:00')
+    expect(otroDia.motivos).toContain('la fecha de la clave no coincide con FechaEmision')
+  })
+  it('fechaFeNormal: lo que ya entraba no cambia; solo trunca la fracción larga y agrega -06:00 sin zona', () => {
+    expect(fechaFeNormal('2026-11-30T09:15:00-06:00')).toBe('2026-11-30T09:15:00-06:00')
+    expect(fechaFeNormal('2026-11-30T09:15:00.123456Z')).toBe('2026-11-30T09:15:00.123456Z')
+    expect(fechaFeNormal('2026-11-30T09:15')).toBe('2026-11-30T09:15-06:00')
+    expect(fechaFeNormal('2026-11-30T09:15:00.5')).toBe('2026-11-30T09:15:00.5-06:00')
+    expect(fechaFeNormal('2026-11-30T09:15:00.123456789+01:00')).toBe('2026-11-30T09:15:00.123456+01:00')
+  })
   it('29 de febrero bisiesto y 31 de diciembre siguen siendo válidos', () => {
     for (const f of ['2028-02-29T09:15:00-06:00', '2026-12-31T23:59:59Z']) {
       const r = parsearFe(xmlFicticio({ fecha: f }))

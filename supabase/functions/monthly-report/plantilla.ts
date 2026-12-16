@@ -10,7 +10,7 @@
 
 import {
   cabecera, celdaNombre, cifras, crc, documento, esc, fechaCorta, gris, miles, nombreFrase, nombrePropio, pct,
-  pie, seccion, tabla, titulo, variacion, barrita, type Cifra,
+  pie, seccion, tabla, titulo, variacion, barrita, tonoVariacion, COLOR, type Cifra,
 } from './correo-estandar.ts'
 import { nombreQuincena, type PlanReporte } from './periodo.ts'
 
@@ -35,6 +35,13 @@ export interface PropinasCorreo {
   sectores: Array<{ rol: string; total: number; pct: number }>
   semanas: Array<{ sem: string; total: number; avg: number; count: number }>
   diasSem: Array<{ dia: string; avg: number; count: number }>
+  /** Fechas `YYYY-MM-DD` con al menos un turno cerrado («días con registro»; solo lo usa la quincena). */
+  fechasConRegistro?: readonly string[]
+  /**
+   * Quincena (decisión del dueño, 15-dic): la misma quincena del mes anterior, calculada con la misma función
+   * (propinas.ts). Pozo, días con registro y total por sector; nada por persona. Sin esto (mensual) no se compara.
+   */
+  prev?: { pool: number; dias: number; sectores: ReadonlyArray<{ rol: string; total: number }> }
 }
 
 type Plan = Pick<PlanReporte, 'periodo' | 'ym' | 'etiqueta' | 'comparacion' | 'quincena' | 'rango'>
@@ -87,6 +94,19 @@ export function rotuloSemana(plan: Plan, sem: string, i: number): string {
 }
 const turnosTxt = (n: number) => `${n} ${n === 1 ? 'turno' : 'turnos'}`
 const minus = (s: string) => s.toLocaleLowerCase('es')
+
+/**
+ * Variación para una celda de tabla: «▲ +45 %» / «▼ −40 %» / «+12 %» con el color del estándar; sin base
+ * (el comparado no tiene ese dato o es 0) dice «sin datos», nunca un % infinito.
+ */
+export function celdaVariacion(actual: number, anterior: number): string {
+  const t = tonoVariacion(actual, anterior)
+  if (!t) return gris('sin datos')
+  const d = (actual - anterior) / anterior * 100
+  const color = t === 'sube' ? COLOR.musgo : t === 'baja' ? COLOR.laca : COLOR.gris
+  const flecha = t === 'sube' ? '▲ ' : t === 'baja' ? '▼ ' : ''
+  return `<span style="color:${color};font-weight:600">${flecha}${d > 0 ? '+' : ''}${pct(d)}</span>`
+}
 
 // ── Ventas ────────────────────────────────────────────────────────────────────────────────────
 export function buildVentasEmail(v: VentasCorreo, plan: Plan): string {
@@ -234,20 +254,51 @@ const SECTOR: Record<string, string> = {
 export function buildPropinasEmail(p: PropinasCorreo, plan: Plan): string {
   const reporte = 'Reporte de propinas'
   const prom = p.turnos > 0 ? p.pool / p.turnos : 0
+  const vs = contra(plan)
+
+  // Quincena (decisión del dueño, 15-dic): se compara con la misma quincena del mes anterior. El pozo total va con
+  // su variación (pedido del dueño) y, como la Q2 tiene de 13 a 16 días, también el PROMEDIO POR DÍA CON REGISTRO
+  // (pozo ÷ días con al menos un turno cerrado), con los días de cada lado. Sin datos del comparado: «sin datos».
+  const esQ = plan.periodo === 'quincena' && p.prev !== undefined
+  const prev = p.prev
+  const diasReg = p.fechasConRegistro?.length ?? 0
+  const promDia = diasReg > 0 ? p.pool / diasReg : 0
+  const prevPool = prev?.pool ?? 0, prevDias = prev?.dias ?? 0
+  const hayPrev = prevPool > 0 && prevDias > 0
+  const promDiaPrev = hayPrev ? prevPool / prevDias : 0
 
   let bajada = `Se repartieron ${crc(p.pool)} en ${turnosTxt(p.turnos)}`
   bajada += p.turnos > 0 ? `: ${crc(prom)} por turno en promedio.` : '.'
+  if (esQ && diasReg > 0) {
+    bajada += ` Por día con registro, ${crc(promDia)}`
+    if (hayPrev) {
+      const d = (promDia - promDiaPrev) / promDiaPrev * 100
+      bajada += `, ${d > 0 ? '+' : ''}${pct(d)} ${vs}.`
+    } else bajada += `; ${vs}: sin datos.`
+  }
   if (p.diasSem.length > 0) {
     const mejor = p.diasSem[0], peor = p.diasSem[p.diasSem.length - 1]
     bajada += ` El mejor día fue el ${minus(mejor.dia)} (${crc(mejor.avg)} por turno)`
     bajada += p.diasSem.length > 1 ? ` y el más bajo, el ${minus(peor.dia)} (${crc(peor.avg)}).` : '.'
   }
 
-  const lista: Cifra[] = [
-    { valor: crc(p.pool), etiqueta: 'pozo repartido' },
-    { valor: String(p.turnos), etiqueta: `turnos: ${p.amCount} mediodía, ${p.pmCount} noche` },
-  ]
-  if (p.turnos > 0) lista.push({ valor: crc(prom), etiqueta: 'promedio por turno' })
+  const sinDatos = gris(`${vs}: sin datos`)
+  const lista: Cifra[] = esQ
+    ? [
+      { valor: crc(p.pool), etiqueta: 'pozo repartido',
+        variacionHtml: hayPrev ? variacion(p.pool, prevPool, `vs. ${crc(prevPool)}`) : sinDatos },
+    ]
+    : [{ valor: crc(p.pool), etiqueta: 'pozo repartido' }]
+  if (esQ) {
+    const faltan = diasSinRegistro(plan.rango, p.fechasConRegistro ?? [])
+    const sinReg = faltan.length ? gris(`${dias(faltan.length)} sin registro: ${faltan.map(fechaCorta).join(', ')}`) : ''
+    const vari = hayPrev ? variacion(promDia, promDiaPrev, `vs. ${crc(promDiaPrev)} por día en ${dias(prevDias)}`) : sinDatos
+    lista.push({ valor: crc(promDia), etiqueta: `promedio por día, ${dias(diasReg)} con registro`,
+      variacionHtml: [vari, sinReg].filter(Boolean).join('<br>') })
+  }
+  lista.push({ valor: String(p.turnos), etiqueta: `turnos: ${p.amCount} mediodía, ${p.pmCount} noche` })
+  // Quincena: el promedio por turno queda en la bajada (la fila de cifras admite 4).
+  if (p.turnos > 0 && !esQ) lista.push({ valor: crc(prom), etiqueta: 'promedio por turno' })
   if (p.barra > 0) lista.push({ valor: crc(p.barra), etiqueta: `pozo de barra, ${pct(p.pool > 0 ? p.barra / p.pool * 100 : 0)} del total` })
 
   let html = cabecera(reporte, plan.etiqueta) + titulo(tituloPeriodo(plan), esc(bajada)) + cifras(lista)
@@ -293,11 +344,22 @@ export function buildPropinasEmail(p: PropinasCorreo, plan: Plan): string {
   // Por sector
   if (p.sectores.length > 0) {
     const max = p.sectores[0].total
-    html += seccion('Por sector', 'Cuánto se llevó cada sector y qué parte del pozo es.')
-    html += tabla(
-      [{ titulo: 'sector', ancho: 30 }, { titulo: '', ancho: 30 }, { titulo: 'total', ancho: 24, derecha: true }, { titulo: 'del pozo', ancho: 16, derecha: true }],
-      p.sectores.map((s, i) => [celdaNombre(SECTOR[s.rol] ?? s.rol), barrita(s.total, max, i === 0), crc(s.total), pct(s.pct)]),
-    )
+    if (esQ && prev) {
+      // Quincena: cada sector contra el mismo sector de la misma quincena del mes anterior (total vs total).
+      const antes: Record<string, number> = {}
+      for (const s of prev.sectores) antes[s.rol] = s.total
+      html += seccion('Por sector', `Cuánto se llevó cada sector, qué parte del pozo es y su variación ${vs}.`)
+      html += tabla(
+        [{ titulo: 'sector', ancho: 24 }, { titulo: '', ancho: 22 }, { titulo: 'total', ancho: 20, derecha: true }, { titulo: 'del pozo', ancho: 14, derecha: true }, { titulo: 'variación', ancho: 20, derecha: true }],
+        p.sectores.map((s, i) => [celdaNombre(SECTOR[s.rol] ?? s.rol), barrita(s.total, max, i === 0), crc(s.total), pct(s.pct), celdaVariacion(s.total, antes[s.rol] ?? 0)]),
+      )
+    } else {
+      html += seccion('Por sector', 'Cuánto se llevó cada sector y qué parte del pozo es.')
+      html += tabla(
+        [{ titulo: 'sector', ancho: 30 }, { titulo: '', ancho: 30 }, { titulo: 'total', ancho: 24, derecha: true }, { titulo: 'del pozo', ancho: 16, derecha: true }],
+        p.sectores.map((s, i) => [celdaNombre(SECTOR[s.rol] ?? s.rol), barrita(s.total, max, i === 0), crc(s.total), pct(s.pct)]),
+      )
+    }
   }
 
   html += pie(minus(reporte), plan.etiqueta)

@@ -39,7 +39,11 @@ export interface CandidatoCruce {
   document_id: string; indice: number; total: number | null; fecha: string | null; diferencia: number | null
   /** 216: misma plata (≤ ₡1) y a 3 días o menos · la foto trae una clave que difiere en ≤ 6 posiciones de esta factura */
   exacta: boolean; clave_parecida: boolean
+  /** 273: la candidata calza por el monto del pago ligado a la foto (el total leído falta o no calza) */
+  por_pago?: boolean
 }
+/** 273: de dónde sale el monto de la recepción: el total leído en la foto o el monto del pago ligado a la foto. */
+export type MontoFuente = 'foto' | 'pago'
 export type MetodoCruce = 'clave' | 'cedula_total_fecha' | 'manual' | 'exacta'
 export interface NotaUnida {
   id: string; tipo: string; total: number | null
@@ -72,6 +76,10 @@ export interface ComprobanteCruce {
   indice: number | null
   total_recepcion: number | null
   diferencia: number | null
+  /** 273: 'pago' = cruzada por el monto del pago (la foto no trae total o lo leyó mal); null sin recepción */
+  monto_fuente?: MontoFuente | null
+  /** 273 ronda 2: conciliada por el monto del pago aunque la foto trae un total legible que no calza → «revisar foto» */
+  revisar_foto?: boolean
   hacienda: string | null
   notas: NotaUnida[]
   factura_id: string | null
@@ -192,6 +200,7 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
     const clase = txt(c.clase)
     const metodo = txt(c.metodo)
     const via = txt(c.pago_via)
+    const fuente = txt(c.monto_fuente)
     return {
       id, clave_fin: txt(c.clave_fin), consecutivo: txt(c.consecutivo), tipo: txt(c.tipo) ?? 'factura',
       location_id: txt(c.location_id), location_original: txt(c.location_original),
@@ -201,6 +210,8 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
       margen: num(c.margen), estado: estadoFe(c.estado), motivo: txt(c.motivo),
       metodo: metodo === 'clave' || metodo === 'cedula_total_fecha' || metodo === 'manual' || metodo === 'exacta' ? metodo : null,
       document_id: txt(c.document_id), indice: num(c.indice), total_recepcion: num(c.total_recepcion), diferencia: num(c.diferencia),
+      monto_fuente: fuente === 'foto' || fuente === 'pago' ? fuente : null,
+      revisar_foto: c.revisar_foto === true,
       hacienda: txt(c.hacienda),
       notas: arr(c.notas).map(n => {
         const o = obj(n)
@@ -211,7 +222,7 @@ export function parsearConciliacion(raw: unknown): Conciliacion {
       candidatos: arr(c.candidatos).map(k => {
         const o = obj(k)
         return { document_id: txt(o.document_id) ?? '', indice: num(o.indice) ?? 0, total: num(o.total), fecha: txt(o.fecha), diferencia: num(o.diferencia),
-                 exacta: o.exacta === true, clave_parecida: o.clave_parecida === true }
+                 exacta: o.exacta === true, clave_parecida: o.clave_parecida === true, por_pago: o.por_pago === true }
       }).filter(k => k.document_id !== ''),
       pago_movimiento: txt(c.pago_movimiento), pago_estado: txt(c.pago_estado),
       pago_via: via === 'recepcion' || via === 'grupo' || via === 'banco' ? via : null,

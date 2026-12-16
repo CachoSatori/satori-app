@@ -41,13 +41,20 @@ const cuerpo216 = (() => {
   return c.slice(i, c.indexOf('$function$;', i))
 })()
 
+// la 273 suma monto_fuente (y candidatos[].por_pago): el cuerpo vigente
+const cuerpo273 = (() => {
+  const c = fs.readFileSync(path.join(raiz, 'supabase/migrations/273_fe_cruce_monto_del_pago.sql'), 'utf8').replace(/--.*$/gm, '')
+  const i = c.indexOf('create or replace function public.fe_conciliacion(')
+  return c.slice(i, c.indexOf('$function$;', i))
+})()
+
 describe('mig 207 — forma de fe_conciliacion (la app la lee por nombre de campo)', () => {
   // los campos que lee parsearConciliacion: c.xxx (comprobante), d.xxx (recepción), r.xxx (raíz)
   const leidos = (pref: string) => [...new Set([...parser.matchAll(new RegExp(`\\b${pref}\\.([a-z_]+)`, 'g'))].map(m => m[1]))]
   it('cada campo del comprobante que lee la app sale de la base', () => {
     const campos = leidos('c')
     expect(campos.length).toBeGreaterThan(25)
-    for (const k of campos) expect(cuerpoConciliacion + cuerpo211 + cuerpo212 + cuerpo216, `falta '${k}'`).toContain(`'${k}', `)
+    for (const k of campos) expect(cuerpoConciliacion + cuerpo211 + cuerpo212 + cuerpo216 + cuerpo273, `falta '${k}'`).toContain(`'${k}', `)
   })
   it('cada campo de la recepción que lee la app sale de la base', () => {
     const campos = leidos('d')

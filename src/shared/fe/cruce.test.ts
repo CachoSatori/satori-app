@@ -41,10 +41,24 @@ describe('parsearConciliacion', () => {
     expect(c.avisos_locales).toEqual(['local-a'])
     expect(c.comprobantes).toHaveLength(2)
     expect(c.comprobantes[0]).toMatchObject({ total: 1000.5, esperado: null, clase: 'personal', metodo: 'clave', pago_via: 'grupo', pagada_con_nc_posterior: true })
-    expect(c.comprobantes[0].candidatos).toEqual([{ document_id: 'd1', indice: 1, total: 900, fecha: null, diferencia: null, exacta: false, clave_parecida: false }])
+    expect(c.comprobantes[0].candidatos).toEqual([{ document_id: 'd1', indice: 1, total: 900, fecha: null, diferencia: null, exacta: false, clave_parecida: false, por_pago: false }])
     expect(c.comprobantes[1]).toMatchObject({ estado: 'para_revisar', clase: 'normal', metodo: null, pago_via: null, pagada_con_nc_posterior: false })
     expect(c.recepciones).toHaveLength(1)
     expect(c.recepciones[0]).toMatchObject({ estado: 'falta_fe_vencida', dias: 20, dias_limite: 15 })
+  })
+  it('273: monto_fuente (foto | pago; otro valor o base vieja → null) y por_pago de las candidatas', () => {
+    const c = parsearConciliacion({
+      comprobantes: [
+        { id: 'p1', estado: 'conciliada', monto_fuente: 'pago', revisar_foto: true, candidatos: [{ document_id: 'd1', indice: 0, por_pago: true }, { document_id: 'd2', indice: 0, por_pago: 'si' }] },
+        { id: 'p2', estado: 'conciliada', monto_fuente: 'foto', revisar_foto: 'si' },
+        { id: 'p3', estado: 'conciliada', monto_fuente: 'otro' },
+        { id: 'p4', estado: 'espera_recepcion' },
+      ],
+    })
+    expect(c.comprobantes.map(x => x.monto_fuente)).toEqual(['pago', 'foto', null, null])
+    // ronda 2: revisar_foto solo con true (otro valor o base vieja → false)
+    expect(c.comprobantes.map(x => x.revisar_foto)).toEqual([true, false, false, false])
+    expect(c.comprobantes[0].candidatos.map(k => k.por_pago)).toEqual([true, false])
   })
   it('216: estado exacta_por_confirmar, método exacta, interruptor y clave ignorada / parecida; base vieja → valores neutros', () => {
     const c = parsearConciliacion({

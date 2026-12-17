@@ -62,6 +62,10 @@ export interface ComprobanteFe {
   emisor_nombre: string | null
   emisor_nombre_comercial: string | null
   receptor_cedula: string | null
+  // (mig 275) Receptor/Nombre tal cual: un proveedor puede facturar a la misma cédula con varias «cuentas» que solo se
+  // distinguen por el nombre (p. ej. «SOCIEDAD ( CUENTA A )»). La base saca la cuenta de los paréntesis y aplica la regla
+  // del proveedor. Una Edge anterior no lo manda: queda null (la regla no se aplica: nada automático).
+  receptor_nombre: string | null
   condicion_venta: string | null
   plazo_credito: string | null
   medio_pago: string | null
@@ -289,6 +293,7 @@ export function parsearFe(xml: string): ResultadoFe {
     emisor_nombre: corto(textoDe(raiz, 'Emisor/Nombre'), 200),
     emisor_nombre_comercial: corto(textoDe(raiz, 'Emisor/NombreComercial'), 200),
     receptor_cedula: soloId(textoDe(raiz, 'Receptor/Identificacion/Numero')),
+    receptor_nombre: corto(textoDe(raiz, 'Receptor/Nombre'), 200),
     condicion_venta: corto(textoDe(raiz, 'CondicionVenta'), 5),
     plazo_credito: corto(textoDe(raiz, 'PlazoCredito'), 20),
     medio_pago: corto(medio, 5),

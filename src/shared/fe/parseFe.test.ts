@@ -60,6 +60,7 @@ describe('parsearFe — factura v4.4', () => {
     expect(c.emisor_cedula).toBe(CEDULA_EMISOR)
     expect(c.emisor_nombre).toBe('Proveedor de prueba 1')
     expect(c.receptor_cedula).toBe(CEDULA_RECEPTOR)
+    expect(c.receptor_nombre).toBe('Negocio de prueba')
     expect(c.condicion_venta).toBe('02')
     expect(c.plazo_credito).toBe('30')
     expect(c.medio_pago).toBe('04')
@@ -187,7 +188,13 @@ describe('parsearFe — controles (lo dudoso va a revisar, nunca se descarta)', 
     const r = comp(xmlFicticio({ raiz: 'TiqueteElectronico', receptor: null }))
     expect(r.comprobante.tipo).toBe('tiquete')
     expect(r.comprobante.receptor_cedula).toBeNull()
+    expect(r.comprobante.receptor_nombre).toBeNull()
     expect(r.motivos).toContain('sin cédula del receptor')
+  })
+  it('(mig 275) nombre del receptor con la cuenta entre paréntesis: tal cual, espacios juntados, tope 200', () => {
+    expect(comp(xmlFicticio({ receptorNombre: 'SOCIEDAD FICTICIA  LIMITADA ( CUENTA A )' })).comprobante.receptor_nombre)
+      .toBe('SOCIEDAD FICTICIA LIMITADA ( CUENTA A )')
+    expect(comp(xmlFicticio({ receptorNombre: 'N'.repeat(250) })).comprobante.receptor_nombre).toHaveLength(200)
   })
   it('número mal escrito → revisar con el campo', () => {
     const r = comp(xmlFicticio({ lineas: [{ total: '10.000,00' }], total: '10000.00000' }))

@@ -20,6 +20,8 @@ export interface OpcionesXml {
   clave?: string | null
   fecha?: string
   receptor?: string | null
+  /** Receptor/Nombre (mig 275); por defecto «Negocio de prueba». */
+  receptorNombre?: string
   moneda?: string | null
   /** TipoCambio del XML; null = sin el elemento. Por defecto 1.00000. */
   tipoCambio?: string | null
@@ -69,7 +71,7 @@ export function xmlFicticio(o: OpcionesXml = {}): string {
       <MontoTotalLinea>${l.total}</MontoTotalLinea>
     </LineaDetalle>`).join('')
   const receptor = o.receptor === null ? '' :
-    `<Receptor><Nombre>Negocio de prueba</Nombre><Identificacion><Tipo>02</Tipo><Numero>${o.receptor ?? CEDULA_RECEPTOR}</Numero></Identificacion></Receptor>`
+    `<Receptor><Nombre>${o.receptorNombre ?? 'Negocio de prueba'}</Nombre><Identificacion><Tipo>02</Tipo><Numero>${o.receptor ?? CEDULA_RECEPTOR}</Numero></Identificacion></Receptor>`
   const moneda = o.moneda === null ? '' :
     `<CodigoTipoMoneda><CodigoMoneda>${o.moneda ?? 'CRC'}</CodigoMoneda>${o.tipoCambio === null ? '' : `<TipoCambio>${o.tipoCambio ?? '1.00000'}</TipoCambio>`}</CodigoTipoMoneda>`
   const ref = o.referencia ? `<InformacionReferencia><${v === '4.4' ? 'TipoDocIR' : 'TipoDoc'}>01</${v === '4.4' ? 'TipoDocIR' : 'TipoDoc'}><Numero>${o.referencia}</Numero><FechaEmisionIR>2026-11-30T08:00:00-06:00</FechaEmisionIR><Codigo>01</Codigo><Razon>Anula documento de prueba</Razon></InformacionReferencia>` : ''

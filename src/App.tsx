@@ -29,6 +29,7 @@ const ResumenSemanal = lazy(() => import('./modules/resumen/ResumenSemanal'))
 const ReporteMensual = lazy(() => import('./modules/resumen/ReporteMensual'))
 const SOPsModule       = lazy(() => import('./modules/sops/SOPsModule'))
 const InventarioModule  = lazy(() => import('./modules/inventario/InventarioModule'))
+const FacturasSueltas   = lazy(() => import('./modules/inventario/FacturasSueltas'))
 const ProveedoresModule = lazy(() => import('./modules/proveedores/ProveedoresModule'))
 const ConteoSesion      = lazy(() => import('./modules/inventario/conteo/ConteoSesionPagina'))
 const ConteoAparato     = lazy(() => import('./modules/inventario/conteo/ConteoAparato'))
@@ -200,6 +201,8 @@ function AppRoutes() {
             La ruta vieja redirige a esa pestaña para no romper enlaces/cards del Home. */}
         <Route path="/mis-propinas"  element={<Navigate to="/mi-rendimiento?tab=propinas" replace />} />
         <Route path="/inventario"    element={<PrivateRoute roles={['owner','manager','contador']}><InventarioModule /></PrivateRoute>} />
+        {/* Mig 274: facturas electrónicas sueltas (la base valida rol y local) */}
+        <Route path="/facturas-sueltas" element={<PrivateRoute roles={['owner','manager','contador']}><FacturasSueltas /></PrivateRoute>} />
         {/* Proveedores PR 5: el cajero entra por Caja → «Proveedores» (D-7 a); ve por pagar y comprobantes, sin facturas, cruce ni cuenta corriente */}
         <Route path="/proveedores"   element={<PrivateRoute roles={['owner','manager','contador','cajero']}><ProveedoresModule /></PrivateRoute>} />
         {/* Inventario C2: contar con sesión y «Lugares» (jefes de área y personal). En pausa: ConteoSesionPagina. */}

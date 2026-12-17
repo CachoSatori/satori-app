@@ -88,7 +88,7 @@ const estadoServicio = () => parsearEstadoDeCuenta({
   meses: [{ mes: '2026-12-01', facturado: 20000, devoluciones: 0, nc_firme: 0, nc_duda: 0, pagado: 0, saldo_mes: -20000, exceso: -20000, neto: -20000, firme: -20000 }],
   movimientos: [
     { hecho: 'fe', id: 'fe-vieja', clase: 'FE', lado: 'debe', monto: 0, monto_hecho: 9000, fecha: '2026-11-20T15:00:00+00:00', dentro: false,
-      motivo: 'anterior_a_la_marca', ref: '…0000000009', extra: {} },
+      motivo: 'anterior_a_la_marca', ref: '…0000000009', extra: { par: { estado: 'sin_pago' } } },   // así la manda la 276 (staging 17-dic)
     { hecho: 'fe', id: 'fe-venc', clase: 'FE', lado: 'debe', monto: 8000, monto_hecho: 8000, fecha: '2026-12-02T15:00:00+00:00', dentro: true,
       ref: '…0000000010', extra: { par: { estado: 'vencida', vence: '2026-12-12', dias_vencida: 5, revisar: false, aviso: null } } },
     { hecho: 'fe', id: 'fe-porp', clase: 'FE', lado: 'debe', monto: 7000, monto_hecho: 7000, fecha: '2026-12-10T15:00:00+00:00', dentro: true,
@@ -313,6 +313,7 @@ describe('InvCuentaCorriente', () => {
     expect(vieja.style.color).toBe('var(--c-gris)')
     expect(vieja.textContent).toContain('Anterior a la marca: no se cuenta')
     expect(vieja.textContent).not.toContain('No cuenta en este saldo')
+    expect(vieja.querySelector('[data-en-caja]')).toBeNull()   // no dice «Sin pago en la app»: ya dice por qué no cuenta
     expect(container.querySelector('[data-aviso="anterior_a_la_marca"]')?.textContent)
       .toMatch(/1 factura o pago es anterior a la marca «genera su pendiente» \(1 Dic 2026\): se ve en gris y no se cuenta/)
     expect(container.querySelector('[data-movimiento="fe-venc"] [data-en-caja]')?.textContent).toBe('Vencida hace 5 días')

@@ -355,7 +355,8 @@ function ServicioFilaVista({ s, abrir }: { s: ServicioFila; abrir: (c: CuentaFil
 /** Columna «En Caja» (spec §2.5): el par de Caja de una factura de servicio. Se muestra; NO suma. */
 function EnCaja({ m }: { m: MovimientoCuenta }) {
   const p = parDe(m)
-  if (!p) return null
+  // una factura que no cuenta (p. ej. anterior a la marca) sin pendiente no dice «Sin pago en la app»: ya dice por qué no cuenta
+  if (!p || (!m.dentro && p.estado === 'sin_pago')) return null
   const t = textosPar(p)
   return (
     <div data-en-caja={p.estado} style={{ color: t.alerta ? 'var(--c-laca)' : undefined }}>

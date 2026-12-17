@@ -140,4 +140,24 @@ describe('servicios en la cuenta corriente (276, fase 2)', () => {
       .toBe('Servicio ficticio: le debemos ₡12.000')
     expect(titularServicio({ proveedor: 'Servicio ficticio', exceso: 0, moneda: 'CRC', estado_servicio: 'al_dia' })).toBe('Servicio ficticio: al día')
   })
+  it('contrato con la base: lo que devuelven cc_servicios y cc_proveedor_cuenta de la 276 (staging 17-dic, datos ficticios, recortado)', () => {
+    const sv = parsearServicios({ hoy: '2026-12-17', corte: '2026-11-29T06:00:00+00:00', por_banco_sin_marca: [], marcados: [{
+      debe: 15000, neto: -8000.00, firme: -8000.00, estado: 'le_debemos', exceso: -8000.00, moneda: 'CRC', pagado: 7000.00, motivos: [],
+      arranque: '2026-12-05', proveedor: 'Servicio ficticio 277', location_id: 'santa-teresa', marcado_hoy: true,
+      supplier_id: '00000000-0000-4000-8277-00000000c001', estado_servicio: 'vencido' }] })
+    expect(sv.marcados[0]).toMatchObject({ estado_servicio: 'vencido', arranque: '2026-12-05', exceso: -8000, marcado_hoy: true })
+    const ec = parsearEstadoDeCuenta({ corte: '2026-11-29T06:00:00+00:00', moneda: 'CRC', arranque: '2026-12-05', es_servicio: true,
+      proveedor: 'Servicio ficticio 277', location_id: 'santa-teresa', caja_anotado: 0, meses: [],
+      avisos: { fe_reclasificadas: 0, anterior_a_la_marca: 1, credito_origen_no_aprobado: 0, fe_con_pago_anterior_corte: 0, pago_factura_anterior_corte: 0 },
+      cuenta: { debe: 15000, estado: 'le_debemos', es_servicio: true, estado_servicio: 'vencido', motivos: [], dudas: [] },
+      movimientos: [
+        { id: 'a', clase: 'FE', lado: 'debe', dentro: false, motivo: 'anterior_a_la_marca', monto: 0, monto_hecho: 9000, extra: { par: { estado: 'sin_pago' } } },
+        { id: 'b', clase: 'FE', lado: 'debe', dentro: true, monto: 8000, extra: { par: { aviso: null, monto: 8000, vence: '2026-12-10', estado: 'vencida', revisar: false, pagado_en: null, dias_vencida: 7 } } },
+        { id: 'c', clase: 'FE', lado: 'debe', dentro: true, monto: 7000, extra: { par: { aviso: null, monto: 7000, vence: '2027-01-11', estado: 'pagada', revisar: false, pagado_en: '2026-12-17T20:19:41.137263+00:00', dias_vencida: null } } },
+        { id: 'd', clase: 'pago', lado: 'haber', dentro: true, monto: 7000, extra: { operativo: true, con_fecha_factura: true } },
+      ] })
+    expect([ec.es_servicio, ec.arranque, ec.cuenta?.estado_servicio, ec.avisos.anterior_a_la_marca]).toEqual([true, '2026-12-05', 'vencido', 1])
+    expect(ec.movimientos.map(m => { const p = parDe(m); return p ? textosPar(p).lineas.join(' / ') : null }))
+      .toEqual(['Sin pago en la app', 'Vencida hace 7 días', 'Pagada el 17-12', null])
+  })
 })

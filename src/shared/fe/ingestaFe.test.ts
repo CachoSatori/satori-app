@@ -35,6 +35,12 @@ describe('procesarSobre — idempotencia', () => {
     expect(p.xml_sha256).toBe(shaDe(xmlFicticio()))
     expect(p.xml_path).toBe(`2026/11/${claveFicticia()}/${shaDe(xmlFicticio())}.xml`)
   })
+  it('(mig 275) manda el nombre del receptor (de él sale la cuenta que decide pendiente / otra empresa)', async () => {
+    const b = baseFalsa()
+    await procesarSobre(sobre([xmlFicticio({ receptorNombre: 'SOCIEDAD FICTICIA ( CUENTA B )' })]), b.deps)
+    const p = b.comprobantes.get(claveFicticia())!
+    expect((p.comprobante as { receptor_nombre: string }).receptor_nombre).toBe('SOCIEDAD FICTICIA ( CUENTA B )')
+  })
 })
 
 describe('procesarSobre — nota de crédito y revisar', () => {

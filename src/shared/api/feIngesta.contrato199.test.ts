@@ -91,8 +91,18 @@ describe('mig 199 ↔ parser: los campos coinciden', () => {
     const i = c.indexOf('create or replace function public.fe_ingestar(')
     return c.slice(i, c.indexOf('$function$;', i))
   })()
+  // 275: el cuerpo vigente lee además receptor_nombre (c ->> 'receptor_nombre')
+  const fn275 = (() => {
+    const c = fs.readFileSync(path.join(raiz, 'supabase/migrations/275_fe_cuenta_receptor.sql'), 'utf8')
+    const i = c.indexOf('create or replace function public.fe_ingestar(')
+    return c.slice(i, c.indexOf('$function$;', i))
+  })()
+  it('(275) el cuerpo vigente de fe_ingestar guarda receptor_nombre en su columna', () => {
+    expect(fn275).toContain("receptor_cedula, receptor_nombre, moneda")
+    expect(fn275).toMatch(/c ->> 'receptor_nombre'/)
+  })
   it('cada campo del comprobante que manda el parser lo lee fe_ingestar', () => {
-    const leidos = new Set([...(fn + fn212).matchAll(/c ->>? '(\w+)'/g)].map(m => m[1]))
+    const leidos = new Set([...(fn + fn212 + fn275).matchAll(/c ->>? '(\w+)'/g)].map(m => m[1]))
     expect(Object.keys(r.comprobante).filter(k => !leidos.has(k))).toEqual([])
   })
   it('cada campo de la línea que manda el parser lo lee fe_ingestar', () => {

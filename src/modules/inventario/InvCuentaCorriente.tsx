@@ -26,9 +26,10 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { monto } from '../../shared/fe/cruce'
 import { fmtDate, dateCR } from '../../shared/utils'
 import {
-  avisosEstadoDeCuenta, contadoresServicios, diaCR, ESTADO_SERVICIO, nombreMes, parDe, servicioComoCuenta, textoCajaAnotado,
-  textoClase, textoFuera, textoMotivo, textosPar, textoSinCuenta, titularCuenta, titularServicio, veCuentaCorriente,
-  type CuentaFila, type EstadoDeCuenta, type EstadoServicio, type MovimientoCuenta, type Saldos, type ServicioFila, type Servicios,
+  avisosEstadoDeCuenta, contadoresServicios, diaCR, diaMes, ESTADO_SERVICIO, filaPorBanco, filaServicio, nombreMes, parDe,
+  resumenServicio, servicioComoCuenta, textoCajaAnotado, textoClase, textoFuera, textoMotivo, textosPar, textoSinCuenta, titularCuenta,
+  veCuentaCorriente, type CuentaFila, type EstadoDeCuenta, type EstadoServicio, type MovimientoCuenta, type ResumenServicio, type Saldos,
+  type ServicioFila, type Servicios,
 } from '../../shared/fe/cuentaCorriente'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -68,8 +69,10 @@ export function CajaAnotado({ v, moneda }: { v: number | null; moneda: string })
   return <p data-bloque="caja-anotado" style={{ ...GRIS, ...ENVUELVE, margin: '0.4rem 0 0' }}>💳 {t}</p>
 }
 
+const pideServicios = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('cc') === 'servicios'
+
 function CuentaCorriente() {
-  const [abierto, setAbierto] = useState(false)
+  const [abierto, setAbierto] = useState(pideServicios)
   const [locales, setLocales] = useState<{ id: string; name: string }[] | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   const [saldos, setSaldos] = useState<Saldos | null>(null)
@@ -101,6 +104,17 @@ function CuentaCorriente() {
     if (id) await leer(id)
     else setCargando(false)
   }, [leer])
+
+  // (§3.2) la ficha de /proveedores enlaza acá con `?cc=servicios`: la entrada se abre sola y baja a la sección
+  useEffect(() => {
+    if (!pideServicios()) return
+    const t = setTimeout(() => { void leerLocales() }, 0)
+    return () => clearTimeout(t)
+  }, [leerLocales])
+  useEffect(() => {
+    if (!abierto || !saldos || !pideServicios()) return
+    document.querySelector('[data-bloque="servicios"]')?.scrollIntoView?.({ block: 'start' })
+  }, [abierto, saldos, servicios])
 
   const alternar = () => {
     const abre = !abierto
@@ -260,94 +274,72 @@ export function EstadoServicioTexto({ e }: { e: EstadoServicio }) {
   )
 }
 
-/** (276, fase 2) Sección «Servicios» de «Proveedores que nos deben» (owner y contador: el padre ya filtró el rol). */
+/** (276, fase 2) Sección «Servicios» de «Proveedores que nos deben» (spec §3.1; owner y contador: el padre ya filtró el rol). */
 function SeccionServicios({ sv, abrir }: { sv: Servicios; abrir: (c: CuentaFila) => void }) {
   const c = contadoresServicios(sv.marcados)
-  const arriba = c.a_revisar + c.confiable
+  const vacio = sv.marcados.length === 0 && sv.sin_cuenta.length === 0
   return (
     <div data-bloque="servicios" style={{ marginTop: '1rem' }}>
-      <div className="vt-sl" style={{ marginTop: 0 }}>Servicios</div>
-      <p style={{ ...GRIS, margin: '0 0 0.5rem' }}>
-        Proveedores con la marca «Factura solo electrónica: genera su pendiente» (agua, internet, alquileres…). Cada factura se
-        compara con su pago en Caja. La cuenta arranca el día de la primera marca: lo anterior no se cuenta.
-      </p>
+      <div className="vt-sl" style={{ marginTop: 0 }}>Servicios (agua, internet, alquileres)</div>
       <div className="vt-kpi-grid" style={{ margin: '0 0 0.5rem' }}>
-        <div className={`vt-kpi${c.vencido ? ' red' : ''}`} data-contador-servicio="vencido">
-          <div className="vt-kpi-label">Vencidos</div><div className="vt-kpi-val">{c.vencido}</div>
-        </div>
-        <div className={`vt-kpi${c.factura_sin_pago ? ' red' : ''}`} data-contador-servicio="factura_sin_pago">
-          <div className="vt-kpi-label">Factura sin pago</div><div className="vt-kpi-val">{c.factura_sin_pago}</div>
+        <div className={`vt-kpi${c.al_dia ? ' green' : ''}`} data-contador-servicio="al_dia">
+          <div className="vt-kpi-label">Al día</div><div className="vt-kpi-val">{c.al_dia}</div>
         </div>
         <div className="vt-kpi" data-contador-servicio="por_pagar">
           <div className="vt-kpi-label">Por pagar</div><div className="vt-kpi-val">{c.por_pagar}</div>
         </div>
-        <div className={`vt-kpi${c.al_dia ? ' green' : ''}`} data-contador-servicio="al_dia">
-          <div className="vt-kpi-label">Al día</div><div className="vt-kpi-val">{c.al_dia}</div>
+        <div className={`vt-kpi${c.vencido ? ' red' : ''}`} data-contador-servicio="vencido">
+          <div className="vt-kpi-label">Vencidos</div><div className="vt-kpi-val">{c.vencido}</div>
+        </div>
+        <div className={`vt-kpi${c.factura_sin_pago ? ' red' : ''}`} data-contador-servicio="factura_sin_pago">
+          <div className="vt-kpi-label">Facturas sin pago</div><div className="vt-kpi-val">{c.factura_sin_pago}</div>
         </div>
       </div>
-      {arriba > 0 && (
-        <p style={{ ...GRIS, margin: '0 0 0.5rem' }}>
-          {arriba === 1 ? '1 servicio está' : `${arriba} servicios están`} también en la lista de arriba (confiable o a revisar).
-        </p>
-      )}
 
-      {sv.marcados.length === 0 ? (
-        <p data-bloque="servicios-vacio" style={{ fontSize: '0.85rem', margin: '0 0 0.5rem' }}>
-          Ningún servicio tiene cuenta en este local todavía.
-        </p>
-      ) : sv.marcados.map(s => <ServicioFilaVista key={`${s.supplier_id}|${s.location_id}|${s.moneda}`} s={s} abrir={abrir} />)}
+      {vacio
+        ? <p data-bloque="servicios-vacio" style={{ fontSize: '0.85rem', margin: '0 0 0.5rem' }}>No hay servicios marcados.</p>
+        : sv.marcados.map(s => <ServicioFilaVista key={`${s.supplier_id}|${s.location_id}|${s.moneda}`} s={s} abrir={abrir} />)}
 
-      {sv.sin_cuenta.length > 0 && (
-        <div data-bloque="servicios-sin-cuenta" style={{ marginTop: '0.5rem' }}>
-          <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>Marcados sin cuenta en este local</div>
-          {sv.sin_cuenta.map(s => (
-            <div key={s.supplier_id} data-servicio-sin-cuenta={s.supplier_id} style={{ ...ENVUELVE, fontSize: '0.8rem', margin: '0.25rem 0' }}>
-              <strong>{s.proveedor}</strong>{s.arranque ? ` · marcado desde el ${fechaLarga(s.arranque)}` : ''}.{' '}
-              <span style={{ color: 'var(--c-gris)' }}>
-                {s.sin_cedula
-                  ? 'Sin cédula no hay cuenta: cargale la cédula en Proveedores para que sus facturas cuenten.'
-                  : 'Todavía no hay facturas desde la marca en este local (las de antes no se cuentan).'}
-                {!s.marcado_hoy && ' Ya no está marcado: sus facturas nuevas no generan pendiente.'}
-              </span>
-            </div>
-          ))}
+      {/* hallazgo 2 del verificador de la 276 (no está en §3.1): marcados que todavía no tienen cuenta en este local */}
+      {sv.sin_cuenta.map(s => (
+        <div key={s.supplier_id} data-servicio-sin-cuenta={s.supplier_id} style={{ ...ENVUELVE, fontSize: '0.8rem', margin: '0.25rem 0 0.5rem' }}>
+          {s.proveedor}{s.arranque ? ` · marcado desde el ${diaMes(s.arranque)}` : ''} ·{' '}
+          {s.sin_cedula
+            ? 'sin cédula no hay cuenta: cargale la cédula en Proveedores.'
+            : 'todavía no hay facturas desde la marca en este local.'}
+          {!s.marcado_hoy && ' Ya no está marcado.'}
         </div>
-      )}
+      ))}
 
-      {sv.por_banco_sin_marca.length > 0 && (
-        <div data-bloque="servicios-por-banco" style={{ marginTop: '0.5rem' }}>
-          <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>Servicios que se pagan por banco (sin marca)</div>
-          <p style={{ ...GRIS, margin: '0.1rem 0 0.25rem' }}>
-            Siguen sin cuenta: se pagan fuera de Caja. Si su pago pasa por Caja, el dueño puede ponerles la marca en Proveedores.
-          </p>
-          {sv.por_banco_sin_marca.map((b, i) => (
-            <div key={`${b.location_id}|${b.supplier_id ?? b.emisor ?? i}`} data-servicio-banco={b.supplier_id ?? ''}
-              style={{ ...ENVUELVE, fontSize: '0.8rem', margin: '0.2rem 0' }}>
-              <strong>{b.proveedor ?? b.emisor ?? 'Emisor sin nombre'}</strong>
-              {' · '}{b.fe_desde_corte === 1 ? '1 factura desde el corte' : `${b.fe_desde_corte} facturas desde el corte`}
-              {!b.supplier_id && <span style={{ color: 'var(--c-gris)' }}> · no es ningún proveedor</span>}
-            </div>
-          ))}
+      {sv.por_banco_sin_marca.map((b, i) => (
+        <div key={`${b.location_id}|${b.supplier_id ?? b.emisor ?? i}`} data-servicio-banco={b.supplier_id ?? ''}
+          style={{ ...ENVUELVE, fontSize: '0.8rem', margin: '0.25rem 0 0.5rem', color: 'var(--c-gris)' }}>
+          {filaPorBanco(b, sv.corte)}
         </div>
-      )}
+      ))}
     </div>
   )
 }
 
 function ServicioFilaVista({ s, abrir }: { s: ServicioFila; abrir: (c: CuentaFila) => void }) {
+  // los montos y fechas de la fila (§3.1) salen del par de Caja de cada factura: se lee el estado de cuenta del servicio
+  const [r, setR] = useState<ResumenServicio | null>(null)
+  const necesita = s.estado_servicio !== 'a_revisar' && s.estado_servicio !== 'confiable'
+  useEffect(() => {
+    if (!necesita) return
+    let vivo = true
+    void getEstadoDeCuenta(s.supplier_id, s.location_id, s.moneda).then(x => { if (vivo && x.ok) setR(resumenServicio(x.data)) })
+    return () => { vivo = false }
+  }, [s.supplier_id, s.location_id, s.moneda, necesita])
   const ir = () => abrir(servicioComoCuenta(s))
+  const rojo = s.estado_servicio === 'vencido'
   return (
     <div role="button" tabIndex={0} data-servicio={s.supplier_id} data-estado-servicio-fila={s.estado_servicio}
       onClick={ir} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir() } }}
       style={{ border: '1px solid var(--c-linea)', borderRadius: 8, padding: '0.6rem 0.75rem', marginBottom: '0.5rem', cursor: 'pointer' }}>
-      <div style={{ ...ENVUELVE, fontWeight: 600 }}>{titularServicio(s)}</div>
-      <EstadoServicioTexto e={s.estado_servicio} />
-      {(s.estado_servicio === 'a_revisar' || s.estado_servicio === 'confiable') && <MotivosEnPalabras claves={s.motivos} />}
-      <div style={{ ...GRIS, marginTop: '0.25rem' }}>
-        Facturado {monto(s.debe, s.moneda)} · Pagado {monto(s.pagado, s.moneda)}{s.arranque ? ` · cuenta desde el ${fechaLarga(s.arranque)}` : ''}
-      </div>
+      <div data-fila-texto style={{ ...ENVUELVE, fontWeight: 600, color: rojo ? 'var(--c-laca)' : undefined }}>{filaServicio(s, r)}</div>
+      {!necesita && <MotivosEnPalabras claves={s.motivos} />}
       {!s.marcado_hoy && <div style={GRIS}>Ya no está marcado: sus facturas nuevas no generan pendiente.</div>}
-      <div style={{ ...GRIS, marginTop: '0.3rem' }}>Ver estado de cuenta →</div>
     </div>
   )
 }

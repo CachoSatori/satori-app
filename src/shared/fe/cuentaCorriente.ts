@@ -515,13 +515,6 @@ export function servicioComoCuenta(s: ServicioFila): CuentaFila {
   }
 }
 
-/** Titular de un servicio: «le debemos ₡X» cuando el exceso es negativo; si no, el estado. */
-export function titularServicio(s: Pick<ServicioFila, 'proveedor' | 'exceso' | 'moneda' | 'estado_servicio'>): string {
-  if (s.estado_servicio === 'al_dia') return `${s.proveedor}: al día`
-  if (s.exceso < 0) return `${s.proveedor}: le debemos ${monto(-s.exceso, s.moneda)}`
-  return s.proveedor
-}
-
 // ── Par de Caja de cada factura (spec §2.5): columna «En Caja» del estado de cuenta ─────────────────────────────────
 export interface ParCaja {
   estado: string
@@ -565,4 +558,89 @@ export function textosPar(p: ParCaja): { lineas: string[]; alerta: boolean } {
   if (p.aviso === 'pago_sin_proveedor') { l.push('El pago no tiene proveedor'); alerta = true }
   if (p.revisar) { l.push('⚠ REVISAR · Revisar antes de pagar: llegó una nota de crédito'); alerta = true }
   return { lineas: l, alerta }
+}
+
+// ── (276, fase 2 ronda 2) Textos de §3.1 y §3.2 de la spec ────────────────────────────────────────────────────────
+/** Lo que dicen las filas de §3.1, sacado del estado de cuenta del servicio (el par de Caja de cada factura que cuenta). */
+export interface ResumenServicio {
+  porPagar: { monto: number; vence: string | null } | null
+  vencida: { monto: number; dias: number } | null
+  sinPago: { n: number; monto: number } | null
+  ultimaPagada: string | null
+}
+export function resumenServicio(ec: Pick<EstadoDeCuenta, 'movimientos'>): ResumenServicio {
+  let pp = 0, ppVence: string | null = null, ve = 0, veDias = 0, sp = 0, spN = 0, ult: string | null = null
+  let hayPp = false, hayVe = false
+  for (const m of ec.movimientos) {
+    if (!m.dentro || (m.clase !== 'FE' && m.clase !== 'ND')) continue
+    const p = parDe(m)
+    if (!p) continue
+    const montoPar = num((m.extra?.par as Record<string, unknown> | undefined)?.monto) || m.monto
+    if (p.estado === 'por_pagar') { hayPp = true; pp += montoPar; if (p.vence && (!ppVence || p.vence < ppVence)) ppVence = p.vence }
+    else if (p.estado === 'vencida') { hayVe = true; ve += montoPar; veDias = Math.max(veDias, Math.round(p.dias_vencida ?? 0)) }
+    else if (p.estado === 'sin_pago') { spN += 1; sp += m.monto }
+    else if ((p.estado === 'pagada' || p.estado === 'pagada_mano') && p.pagado_en) {
+      const d = dateCR(p.pagado_en)
+      if (d && (!ult || d > ult)) ult = d
+    }
+  }
+  return {
+    porPagar: hayPp ? { monto: pp, vence: ppVence } : null,
+    vencida: hayVe ? { monto: ve, dias: veDias } : null,
+    sinPago: spN > 0 ? { n: spN, monto: sp } : null,
+    ultimaPagada: ult,
+  }
+}
+
+const plu = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
+
+/** Fila de la sección «Servicios» (spec §3.1). Sin el resumen (todavía cargando o sin datos) dice solo el estado. */
+export function filaServicio(s: Pick<ServicioFila, 'proveedor' | 'moneda' | 'estado_servicio' | 'estado' | 'neto' | 'firme'>,
+                             r: ResumenServicio | null): string {
+  const p = s.proveedor
+  switch (s.estado_servicio) {
+    case 'al_dia':
+      return r?.ultimaPagada ? `${p} · al día · última factura pagada el ${diaMes(r.ultimaPagada)}` : `${p} · al día`
+    case 'por_pagar':
+      return r?.porPagar
+        ? `${p} · por pagar ${monto(r.porPagar.monto, s.moneda)}${r.porPagar.vence ? ` · vence el ${diaMes(r.porPagar.vence)}` : ''}`
+        : `${p} · por pagar`
+    case 'vencido':
+      return r?.vencida
+        ? `${p} · vencida hace ${plu(r.vencida.dias, 'día', 'días')} · ${monto(r.vencida.monto, s.moneda)}`
+        : `${p} · vencida`
+    case 'factura_sin_pago':
+      return r?.sinPago
+        ? `${p} · ${plu(r.sinPago.n, 'factura', 'facturas')} sin pago en la app (${monto(r.sinPago.monto, s.moneda)}). Si ya se pagó por banco, cargá el pago en Caja.`
+        : `${p} · factura sin pago en la app. Si ya se pagó por banco, cargá el pago en Caja.`
+    default:
+      // con saldo a favor: la misma de la 235
+      return titularCuenta({ estado: s.estado, proveedor: p, saldo: 0, firme: s.firme, neto: s.neto, moneda: s.moneda })
+  }
+}
+
+/** Servicio por banco sin marca (spec §3.1). `corte` da el mes («desde noviembre»). */
+export function filaPorBanco(b: PorBancoSinMarca, corte: string | null): string {
+  const nombre = b.proveedor ?? b.emisor ?? 'Emisor sin nombre'
+  const mes = corte && dateCR(corte) ? MESES[Number(dateCR(corte).slice(5, 7)) - 1] : null
+  const facturas = `${plu(b.fe_desde_corte, 'factura', 'facturas')}${mes ? ` desde ${mes}` : ' desde el corte'}`
+  return `${nombre} · se paga por banco, fuera de la app · ${facturas}. ` +
+    (b.supplier_id ? 'Para controlarlo, marcá el proveedor.' : 'Primero hay que darlo de alta como proveedor.')
+}
+
+/** Línea de la ficha de /proveedores (spec §3.2), debajo de la marca. */
+export function lineaFichaServicio(s: Pick<ServicioFila, 'moneda' | 'estado_servicio'> | null, r: ResumenServicio | null): string {
+  if (!s) return 'Cuenta del servicio: todavía sin facturas desde la marca'
+  switch (s.estado_servicio) {
+    case 'al_dia': return 'Cuenta del servicio: al día'
+    case 'por_pagar': return r?.porPagar ? `Cuenta del servicio: por pagar ${monto(r.porPagar.monto, s.moneda)}` : 'Cuenta del servicio: por pagar'
+    case 'vencido': return r?.vencida
+      ? `Cuenta del servicio: vencida hace ${plu(r.vencida.dias, 'día', 'días')} · ${monto(r.vencida.monto, s.moneda)}`
+      : 'Cuenta del servicio: vencida'
+    case 'factura_sin_pago': return r?.sinPago
+      ? `Cuenta del servicio: ${plu(r.sinPago.n, 'factura', 'facturas')} sin pago`
+      : 'Cuenta del servicio: factura sin pago'
+    case 'confiable': return 'Cuenta del servicio: nos debe (confiable)'
+    default: return 'Cuenta del servicio: a revisar'
+  }
 }

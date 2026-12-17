@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { CashMovement, Supplier } from '../../shared/types/database'
-import { parsearSaldos } from '../../shared/fe/cuentaCorriente'
+import { parsearEstadoDeCuenta, parsearSaldos } from '../../shared/fe/cuentaCorriente'
 
 const H = vi.hoisted(() => ({ rol: 'cajero', misLocales: ['local-a'] as string[] | null }))
 const sup = (id: string, o: Partial<Supplier> = {}): Supplier => ({
@@ -234,39 +234,45 @@ describe('/proveedores — por pagar con saldo a favor parcial (ronda 2, hallazg
   })
 })
 
-describe('/proveedores — servicio (276, fase 2): resumen en la ficha, solo owner y contador', () => {
+describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del servicio» debajo de la marca, solo owner y contador', () => {
   const svc = {
     corte: null, hoy: null, por_banco_sin_marca: [],
-    marcados: [{ supplier_id: 'A1', proveedor: 'Proveedor ficticio A1', location_id: 'local-a', moneda: 'CRC', estado_servicio: 'factura_sin_pago',
+    marcados: [{ supplier_id: 'A1', proveedor: 'Proveedor ficticio A1', location_id: 'local-a', moneda: 'CRC', estado_servicio: 'por_pagar',
       estado: 'le_debemos', debe: 15000, pagado: 5000, exceso: -10000, neto: -10000, firme: -10000, motivos: [], marcado_hoy: true, arranque: '2026-12-01' }],
-    sin_cuenta: [{ supplier_id: 'B1', proveedor: 'Proveedor ficticio B1', arranque: '2026-12-05', marcado_hoy: false, sin_cedula: false }],
+    sin_cuenta: [{ supplier_id: 'B1', proveedor: 'Proveedor ficticio B1', arranque: '2026-12-05', marcado_hoy: true, sin_cedula: false }],
   }
-  const saldosVacios = parsearSaldos({ contadores: {}, cuentas: [], sin_cuenta: [], fuera: {}, avisos: {} })
+  const ecA1 = parsearEstadoDeCuenta({ movimientos: [
+    { id: 'f', clase: 'FE', dentro: true, monto: 10000, extra: { par: { estado: 'por_pagar', monto: 10000, vence: '2027-01-05' } } }] })
 
-  it('owner y contador: estado del servicio en palabras, facturado / pagado y desde cuándo cuenta; marcado sin cuenta lo dice', async () => {
+  it('owner y contador: «Cuenta del servicio: por pagar ₡X» con enlace a la sección; marcado sin cuenta lo dice; uno que no es servicio, nada', async () => {
     for (const rol of ['owner', 'contador']) {
       H.rol = rol
-      cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: saldosVacios })
+      cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: parsearSaldos({ contadores: {}, cuentas: [], sin_cuenta: [], fuera: {}, avisos: {} }) })
       cc.getServicios.mockResolvedValue({ ok: true, data: svc as never })
-      api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1')])
+      cc.getEstadoDeCuenta.mockResolvedValue({ ok: true, data: ecA1 } as never)
+      api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1'), sup('C1')])
       api.leerPagosProveedores.mockResolvedValue([])
       const a = pintar('/proveedores?p=A1')
-      await waitFor(() => expect(a.container.querySelector('[data-bloque="resumen-servicio"]')).not.toBeNull())
+      await waitFor(() => expect(a.container.querySelector('[data-bloque="cuenta-del-servicio"]')).not.toBeNull())
+      const l = a.container.querySelector('[data-seccion="datos-pago"] [data-bloque="cuenta-del-servicio"]')!
+      expect(l.textContent, rol).toBe('Cuenta del servicio: por pagar ₡10.000 · Ver en «Proveedores que nos deben» →')
+      expect(l.querySelector('a')?.getAttribute('href')).toBe('/inventario?vista=cruce&cc=servicios')
       expect(cc.getServicios).toHaveBeenCalledWith('local-a')
-      const r = a.container.querySelector('[data-seccion="cuenta-corriente"] [data-servicio="A1"]')!
-      expect(r.textContent, rol).toMatch(/^Proveedor ficticio A1: le debemos ₡10\.000⚠ Factura sin pago Hay una factura sin pago en la app/)
-      expect(r.textContent).toMatch(/Facturado ₡15\.000 · Pagado ₡5\.000 · cuenta desde el 1 Dic 2026 \(primera marca\): lo anterior no se cuenta/)
-      expect(r.textContent).not.toMatch(/factura_sin_pago|le_debemos/)
       cleanup()
       const b = pintar('/proveedores?p=B1')
-      await waitFor(() => expect(b.container.querySelector('[data-servicio-sin-cuenta="B1"]')).not.toBeNull())
-      expect(b.container.querySelector('[data-servicio-sin-cuenta="B1"]')!.textContent)
-        .toBe('Servicio marcado desde el 5 Dic 2026. Todavía no hay facturas desde la marca en este local (las de antes no se cuentan). Ya no está marcado: sus facturas nuevas no generan pendiente.')
+      await waitFor(() => expect(b.container.querySelector('[data-bloque="cuenta-del-servicio"]')).not.toBeNull())
+      expect(b.container.querySelector('[data-bloque="cuenta-del-servicio"]')!.textContent)
+        .toBe('Cuenta del servicio: todavía sin facturas desde la marca · Ver en «Proveedores que nos deben» →')
+      cleanup()
+      const c = pintar('/proveedores?p=C1')
+      await screen.findByText('Historial de pagos')
+      await waitFor(() => expect(cc.getServicios).toHaveBeenCalled())
+      expect(c.container.querySelector('[data-bloque="cuenta-del-servicio"]')).toBeNull()
       cleanup()
     }
   })
 
-  it('manager y cajero: no ven el resumen ni se lee cc_servicios', async () => {
+  it('manager y cajero: nada nuevo, ni se lee cc_servicios', async () => {
     for (const rol of ['manager', 'cajero']) {
       H.rol = rol; H.misLocales = ['local-a']
       cc.getServicios.mockResolvedValue({ ok: true, data: svc as never })
@@ -274,7 +280,7 @@ describe('/proveedores — servicio (276, fase 2): resumen en la ficha, solo own
       api.leerPagosProveedores.mockResolvedValue([])
       const { container } = pintar('/proveedores?p=A1')
       await screen.findByText('Historial de pagos')
-      expect(container.querySelector('[data-bloque="resumen-servicio"]'), rol).toBeNull()
+      expect(container.querySelector('[data-bloque="cuenta-del-servicio"]'), rol).toBeNull()
       expect(container.querySelector('[data-seccion="cuenta-corriente"]'), rol).toBeNull()
       cleanup()
     }

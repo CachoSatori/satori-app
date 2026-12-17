@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import {
   MOTIVOS_A_REVISAR, MOTIVOS_FUERA, MOTIVOS_SIN_CUENTA, avisosEstadoDeCuenta, nombreMes, parsearEstadoDeCuenta, parsearSaldos,
   textoCajaAnotado, textoFuera, textoMotivo, titularCuenta, veCuentaCorriente,
-  contadoresServicios, parDe, parsearMarcas, parsearServicios, serviciosSinCuenta, textosPar, titularServicio,
+  contadoresServicios, parDe, parsearMarcas, parsearServicios, serviciosSinCuenta, textosPar, resumenServicio, filaServicio, filaPorBanco, lineaFichaServicio,
 } from './cuentaCorriente'
 
 const SQL = readFileSync(resolve(__dirname, '../../../supabase/migrations/235_cc_proveedor_cuenta.sql'), 'utf8')
@@ -136,9 +136,6 @@ describe('servicios en la cuenta corriente (276, fase 2)', () => {
       { supplier_id: '5', estado_servicio: 'a_revisar' },
     ] }).marcados
     expect(contadoresServicios(ms)).toEqual({ vencido: 2, factura_sin_pago: 1, por_pagar: 0, al_dia: 1, a_revisar: 1, confiable: 0 })
-    expect(titularServicio({ proveedor: 'Servicio ficticio', exceso: -12000, moneda: 'CRC', estado_servicio: 'factura_sin_pago' }))
-      .toBe('Servicio ficticio: le debemos ₡12.000')
-    expect(titularServicio({ proveedor: 'Servicio ficticio', exceso: 0, moneda: 'CRC', estado_servicio: 'al_dia' })).toBe('Servicio ficticio: al día')
   })
   it('contrato con la base: lo que devuelven cc_servicios y cc_proveedor_cuenta de la 276 (staging 17-dic, datos ficticios, recortado)', () => {
     const sv = parsearServicios({ hoy: '2026-12-17', corte: '2026-11-29T06:00:00+00:00', por_banco_sin_marca: [], marcados: [{
@@ -159,5 +156,34 @@ describe('servicios en la cuenta corriente (276, fase 2)', () => {
     expect([ec.es_servicio, ec.arranque, ec.cuenta?.estado_servicio, ec.avisos.anterior_a_la_marca]).toEqual([true, '2026-12-05', 'vencido', 1])
     expect(ec.movimientos.map(m => { const p = parDe(m); return p ? textosPar(p).lineas.join(' / ') : null }))
       .toEqual(['Sin pago en la app', 'Vencida hace 7 días', 'Pagada el 17-12', null])
+  })
+  it('§3.1 y §3.2: resumen desde el par de Caja y textos de fila, de banco y de la ficha', () => {
+    const ec = parsearEstadoDeCuenta({ movimientos: [
+      { id: '1', clase: 'FE', dentro: true, monto: 4000, extra: { par: { estado: 'por_pagar', monto: 4000, vence: '2027-01-08' } } },
+      { id: '2', clase: 'FE', dentro: true, monto: 6000, extra: { par: { estado: 'por_pagar', monto: 6000, vence: '2027-01-05' } } },
+      { id: '3', clase: 'FE', dentro: true, monto: 3000, extra: { par: { estado: 'vencida', monto: 3000, dias_vencida: 4 } } },
+      { id: '4', clase: 'FE', dentro: true, monto: 2000, extra: { par: { estado: 'sin_pago' } } },
+      { id: '5', clase: 'FE', dentro: false, motivo: 'anterior_a_la_marca', monto: 0, monto_hecho: 9000, extra: { par: { estado: 'sin_pago' } } },
+      { id: '6', clase: 'FE', dentro: true, monto: 1000, extra: { par: { estado: 'pagada_mano', pagado_en: '2026-12-06T05:30:00+00:00' } } },
+    ] })
+    const r = resumenServicio(ec)
+    // lo anterior a la marca no cuenta como «sin pago»; el vencimiento es el más próximo; la fecha es la de CR
+    expect(r).toEqual({ porPagar: { monto: 10000, vence: '2027-01-05' }, vencida: { monto: 3000, dias: 4 }, sinPago: { n: 1, monto: 2000 }, ultimaPagada: '2026-12-05' })
+    const s = { proveedor: 'Servicio ficticio', moneda: 'CRC', estado: 'le_debemos' as const, neto: -1, firme: -1 }
+    expect(filaServicio({ ...s, estado_servicio: 'por_pagar' }, r)).toBe('Servicio ficticio · por pagar ₡10.000 · vence el 05-01')
+    expect(filaServicio({ ...s, estado_servicio: 'vencido' }, r)).toBe('Servicio ficticio · vencida hace 4 días · ₡3.000')
+    expect(filaServicio({ ...s, estado_servicio: 'factura_sin_pago' }, r))
+      .toBe('Servicio ficticio · 1 factura sin pago en la app (₡2.000). Si ya se pagó por banco, cargá el pago en Caja.')
+    expect(filaServicio({ ...s, estado_servicio: 'al_dia' }, r)).toBe('Servicio ficticio · al día · última factura pagada el 05-12')
+    expect(filaServicio({ ...s, estado: 'a_revisar', neto: 2000, estado_servicio: 'a_revisar' }, null)).toBe('Puede que Servicio ficticio te deba hasta ₡2.000')
+    const b = { location_id: 'x', emisor: 'Emisor ficticio', supplier_id: 's1', proveedor: 'Proveedor ficticio', fe_desde_corte: 3, ultima_fe: null }
+    expect(filaPorBanco(b, '2026-11-01T06:00:00+00:00'))
+      .toBe('Proveedor ficticio · se paga por banco, fuera de la app · 3 facturas desde noviembre. Para controlarlo, marcá el proveedor.')
+    expect(filaPorBanco({ ...b, supplier_id: null, proveedor: null, fe_desde_corte: 1 }, null))
+      .toBe('Emisor ficticio · se paga por banco, fuera de la app · 1 factura desde el corte. Primero hay que darlo de alta como proveedor.')
+    expect(lineaFichaServicio({ moneda: 'CRC', estado_servicio: 'por_pagar' }, r)).toBe('Cuenta del servicio: por pagar ₡10.000')
+    expect(lineaFichaServicio({ moneda: 'CRC', estado_servicio: 'al_dia' }, r)).toBe('Cuenta del servicio: al día')
+    expect(lineaFichaServicio({ moneda: 'CRC', estado_servicio: 'factura_sin_pago' }, r)).toBe('Cuenta del servicio: 1 factura sin pago')
+    expect(lineaFichaServicio(null, null)).toBe('Cuenta del servicio: todavía sin facturas desde la marca')
   })
 })

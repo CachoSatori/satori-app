@@ -11,7 +11,7 @@
  * favor se registra y se aplica con los mismos modales de Caja → «Pendientes» (053: owner y manager).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import PagosRepetidos from '../cash/PagosRepetidos'
 import type { CashMovement, Supplier } from '../../shared/types/database'
@@ -27,21 +27,21 @@ import {
   leerAplicaciones, leerBitacoraProveedor, leerCreditos, leerFechasTurnos, leerMisLocales, leerPagosProveedores, leerProveedores,
   type FilaBitacora,
 } from '../../shared/api/proveedoresModulo'
-import { getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
+import { getEstadoDeCuenta, getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
 import { getConciliacion } from '../../shared/api/feCruce'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import {
-  servicioComoCuenta, titularCuenta, titularServicio, type CuentaFila, type Saldos, type Servicios,
+  lineaFichaServicio, resumenServicio, titularCuenta, type CuentaFila, type ResumenServicio, type Saldos,
 } from '../../shared/fe/cuentaCorriente'
 import { ESTADOS, monto, type Conciliacion } from '../../shared/fe/cruce'
-import { CajaAnotado, EstadoCuentaVista, EstadoServicioTexto, MotivosEnPalabras } from '../inventario/InvCuentaCorriente'
+import { CajaAnotado, EstadoCuentaVista, MotivosEnPalabras } from '../inventario/InvCuentaCorriente'
 import { diaDelMovimiento, saldoCredito } from '../cash/supplierCredits'
 import { AplicarCreditoModal, RegistrarCreditoModal } from '../cash/CreditoModals'
 import { comprobanteFacturaPagada } from '../cash/comprobanteProveedor'
 import { puedeCompartirArchivos } from '../cash/comprobante'
 import { fi, todayStr } from '../cash/cashUtils'
-import { dateCR, fmtDate } from '../../shared/utils'
+import { dateCR } from '../../shared/utils'
 import {
   agendaDe, cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, porPagarFactura, proveedoresVisibles,
   textoEmiteFe, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
@@ -273,6 +273,7 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
         {!permisos.editarPago && <p style={GRIS}>🔒 Los datos de pago, la cédula y la razón social los cambian el dueño o el contador.</p>}
         {/* (16-dic, mig 272) servicios sin factura física: la FE genera su pendiente en Caja */}
         <MarcaFacturaElectronica key={s.id} supplierId={s.id} rol={rol} />
+        {permisos.cuentaCorriente && local && <CuentaDelServicio key={`cs-${s.id}-${local}`} supplierId={s.id} local={local} />}
         {/* (mig 275) proveedor que factura a varias cuentas del receptor: pendiente / otra empresa / normal por cuenta */}
         <CuentasReceptor key={`cr-${s.id}`} supplierId={s.id} rol={rol} />
       </Seccion>
@@ -388,51 +389,46 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
   )
 }
 
+// ── (276, fase 2; spec §3.2) Debajo de la marca: «Cuenta del servicio: …» con enlace a la sección (owner y contador) ──
+export function CuentaDelServicio({ supplierId, local }: { supplierId: string; local: string }) {
+  const [linea, setLinea] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      const r = await getServicios(local)
+      if (!vivo || !r.ok) return
+      const fila = r.data.marcados.find(x => x.supplier_id === supplierId) ?? null
+      const sin = r.data.sin_cuenta.some(x => x.supplier_id === supplierId)
+      if (!fila && !sin) return   // no es servicio: nada
+      let res: ResumenServicio | null = null
+      if (fila && fila.estado_servicio !== 'a_revisar' && fila.estado_servicio !== 'confiable') {
+        const ec = await getEstadoDeCuenta(fila.supplier_id, fila.location_id, fila.moneda)
+        if (!vivo) return
+        if (ec.ok) res = resumenServicio(ec.data)
+      }
+      setLinea(lineaFichaServicio(fila, res))
+    })()
+    return () => { vivo = false }
+  }, [supplierId, local])
+  if (!linea) return null
+  return (
+    <p data-bloque="cuenta-del-servicio" style={{ ...ENVUELVE, fontSize: '0.85rem', margin: '0.5rem 0 0' }}>
+      {linea} · <Link to="/inventario?vista=cruce&cc=servicios">Ver en «Proveedores que nos deben» →</Link>
+    </p>
+  )
+}
+
 // ── Cuenta corriente (owner y contador): la MISMA lectura que «Proveedores que nos deben» ─────────────────────────────
 export function CuentaCorrienteFicha({ s, local }: { s: Supplier; local: string }) {
   const [saldos, setSaldos] = useState<Saldos | null>(null)
-  const [servicios, setServicios] = useState<Servicios | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [ver, setVer] = useState(false)
   useEffect(() => {
     let vivo = true
     void getSaldosProveedores(local).then(r => { if (!vivo) return; if (r.ok) setSaldos(r.data); else setError(r.error) })
-    // (276, fase 2) si es un servicio, el resumen de §3.2; si falla, la ficha sigue como antes (sin resumen)
-    void getServicios(local).then(r => { if (vivo && r.ok) setServicios(r.data) })
     return () => { vivo = false }
   }, [local])
   const filas: CuentaFila[] = (saldos?.cuentas ?? []).filter(c => c.supplier_id === s.id)
-  const srv = (servicios?.marcados ?? []).filter(x => x.supplier_id === s.id)
-  const srvSin = (servicios?.sin_cuenta ?? []).find(x => x.supplier_id === s.id) ?? null
-  if (srv.length > 0 || srvSin) return (
-    <Seccion titulo="Cuenta corriente · servicio" id="cuenta-corriente">
-      <div data-bloque="resumen-servicio">
-        {srv.map(x => (
-          <div key={`${x.location_id}|${x.moneda}`} data-servicio={x.supplier_id} data-estado-servicio-fila={x.estado_servicio} style={{ marginBottom: '0.5rem' }}>
-            <div style={{ ...ENVUELVE, fontWeight: 600 }}>{titularServicio(x)}</div>
-            <EstadoServicioTexto e={x.estado_servicio} />
-            {(x.estado_servicio === 'a_revisar' || x.estado_servicio === 'confiable') && <MotivosEnPalabras claves={x.motivos} />}
-            <div style={{ ...GRIS, marginTop: '0.25rem' }}>
-              Facturado {monto(x.debe, x.moneda)} · Pagado {monto(x.pagado, x.moneda)}
-              {x.arranque ? ` · cuenta desde el ${fmtDate(x.arranque)} (primera marca): lo anterior no se cuenta` : ''}
-            </div>
-            {!x.marcado_hoy && <div style={GRIS}>Ya no está marcado: sus facturas nuevas no generan pendiente.</div>}
-            {!ver && <button type="button" className="vt-range-btn" onClick={() => setVer(true)} style={{ marginTop: '0.4rem' }}>Ver estado de cuenta</button>}
-            {ver && <EstadoCuentaVista cuenta={servicioComoCuenta(x)} local={local} volver={() => setVer(false)} />}
-          </div>
-        ))}
-        {srvSin && (
-          <p data-servicio-sin-cuenta={srvSin.supplier_id} style={{ ...GRIS, ...ENVUELVE }}>
-            Servicio{srvSin.arranque ? ` marcado desde el ${fmtDate(srvSin.arranque)}` : ''}.{' '}
-            {srvSin.sin_cedula
-              ? 'Sin cédula no hay cuenta: cargale la cédula para que sus facturas cuenten.'
-              : 'Todavía no hay facturas desde la marca en este local (las de antes no se cuentan).'}
-            {!srvSin.marcado_hoy && ' Ya no está marcado: sus facturas nuevas no generan pendiente.'}
-          </p>
-        )}
-      </div>
-    </Seccion>
-  )
   return (
     <Seccion titulo="Cuenta corriente" id="cuenta-corriente">
       {error && <div className="tips-error" role="alert"><span>{error}</span></div>}

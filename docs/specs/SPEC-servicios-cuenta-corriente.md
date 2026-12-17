@@ -1,4 +1,4 @@
-> Copia en el repo (17-dic, PR de la mig 276) de la spec del proyecto de Claude `claude/SPEC-servicios-cuenta-corriente-2026-12-16.md`, versión condensada para la fase 1 (§4.2, §6 y §10). Fases 2–5 siguen en la spec del proyecto.
+> Copia en el repo (17-dic, PR de la mig 276) de la spec del proyecto de Claude `claude/SPEC-servicios-cuenta-corriente-2026-12-16.md`, versión condensada para la fase 1 (§4.2, §6 y §10). §3 (pantallas, texto original) y la fila de la fase 2 se sumaron el 17-dic con la fase 2 (PR #570). Fases 3–5 siguen en la spec del proyecto.
 
 # SPEC · Servicios en la cuenta corriente 235
 
@@ -53,6 +53,41 @@ Ventana: FE emisión ≥ arranque; pago `created_at` ≥ arranque · cuándo se 
 ### 2.5 Par de Caja por FE (se muestra, no suma), leído de `caja_pendiente_fe`
 pendiente vivo no vencido «Por pagar · vence DD-MM» · vivo vencido «Vencida hace N días» · aprobado «Pagada el DD-MM» · `ya_cargado` «Pagada a mano el DD-MM» (suma solo si el pago tiene proveedor; si no, aviso «El pago no tiene proveedor») · sin par «Sin pago en la app» · «⚠ REVISAR» «Revisar antes de pagar: llegó una nota de crédito».
 
+## 3. Pantallas y textos (voseo; pantalla interna)
+
+### 3.1 «Proveedores que nos deben» → sección nueva «Servicios» (owner y contador)
+
+Debajo de la lista actual. Cuatro contadores y una fila por cuenta de servicio.
+
+| Elemento | Texto |
+|---|---|
+| Título | «Servicios (agua, internet, alquileres)» |
+| Contadores | «Al día» · «Por pagar» · «Vencidos» · «Facturas sin pago» |
+| Fila al día | «{Proveedor} · al día · última factura pagada el DD-MM» |
+| Fila por pagar | «{Proveedor} · por pagar ₡10 000 · vence el 05-01» |
+| Fila vencida | «{Proveedor} · vencida hace 4 días · ₡10 000» (en rojo) |
+| Fila sin pago | «{Proveedor} · 1 factura sin pago en la app (₡10 000). Si ya se pagó por banco, cargá el pago en Caja.» |
+| Fila con saldo a favor | la misma de la 235: «Puede que {Proveedor} te deba hasta ₡2 000» + motivos |
+| Servicio por banco sin marca | «{Emisor} · se paga por banco, fuera de la app · 3 facturas desde noviembre. Para controlarlo, marcá el proveedor.» |
+| Emisor sin proveedor | «…Primero hay que darlo de alta como proveedor.» (lleva a la tarjeta de emisores) |
+| Vacío | «No hay servicios marcados.» |
+
+Tocar una fila abre el **mismo** estado de cuenta por mes de la 235, con una columna más: «En Caja» (§2.5). Lo anterior al
+arranque sale en gris: «Anterior a la marca: no se cuenta».
+
+### 3.2 Ficha de `/proveedores`
+
+| Rol | Qué se agrega |
+|---|---|
+| Owner, contador | bajo la marca «Factura solo electrónica»: «Cuenta del servicio: al día / por pagar ₡X / 1 factura sin pago» con enlace a la sección |
+| Manager, cajero | **nada nuevo**. Siguen viendo «Por pagar» y los pagos de su local, que ya incluyen el pendiente 272 |
+
+### 3.3 Caja → Pendientes
+Sin cambios en la fase 1 y 2 (los «⚠ REVISAR» nuevos son de la fase 3).
+
+### 3.4 Guía de uso
+`docs/sop-app/`: guía de Compras (cuenta corriente) y 6.2 Caja, en el mismo PR de cada fase (regla de `CLAUDE.md`).
+
 ## 4. Estados (solo para servicios; los de la 235 mandan)
 Confiable / A revisar: igual 235 · Vencido: pendiente vivo con `vence` < hoy · Por pagar: pendiente vivo y ninguno vencido · Factura sin pago: `exceso < −₡500` y alguna FE o ND sin par · Al día: lo demás. Prioridad: a revisar → vencido → factura sin pago → por pagar → al día.
 
@@ -74,3 +109,8 @@ R1 contar el operativo cambia cuentas que hoy no son de servicio → el PASE com
 
 ## 10. Aceptación de la fase 1
 S01–S21 con el esperado de §4.2 · I-1 a I-6 de la 235 con mutaciones · toda la batería de la 235 sigue verde · lectura de prod antes = después salvo las cuentas que D1 y D2 explican una por una · P2 · verificador independiente después. Firma del dueño con el SHA. Sin validación física (nadie ve nada todavía). Parada: una cuenta que hoy no es de servicio cambia de estado sin explicación, o `cash_movements` cambia de cantidad al aplicar la migración.
+
+### Fase 2 (de §10)
+| Fase | Qué | Migración | Firma | Validación física | Aceptación |
+|---|---|---|---|---|---|
+| **2** | Sección «Servicios», columna «En Caja», resumen en la ficha, guías | no | OK del dueño | **sí** (owner y contador) | render por rol (manager y cajero no ven la sección) · `satori-verificar` en staging con capturas · textos de §3 |

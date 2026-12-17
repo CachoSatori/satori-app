@@ -32,7 +32,8 @@ const api = vi.hoisted(() => ({
   leerBitacoraProveedor: vi.fn(async () => []),
   leerFechasTurnos: vi.fn(async () => []),
 }))
-const cc = vi.hoisted(() => ({ getSaldosProveedores: vi.fn(), getEstadoDeCuenta: vi.fn(async () => ({ ok: false, error: 'x' })) }))
+const cc = vi.hoisted(() => ({ getSaldosProveedores: vi.fn(), getEstadoDeCuenta: vi.fn(async () => ({ ok: false, error: 'x' })),
+  getServicios: vi.fn(async (...args: unknown[]) => { void args; return { ok: true, data: { corte: null, hoy: null, marcados: [], sin_cuenta: [], por_banco_sin_marca: [] } } }) }))
 const cruce = vi.hoisted(() => ({ getConciliacion: vi.fn(async () => ({ ok: true, data: { hoy: null, rol: null, avisos_locales: [], cruce_exacta_auto: false, comprobantes: [], recepciones: [] } })) }))
 
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
@@ -230,5 +231,53 @@ describe('/proveedores — por pagar con saldo a favor parcial (ronda 2, hallazg
     expect(container.querySelector('[data-pendiente="p2"]')!.getAttribute('data-residual')).toBe('834')
     expect(container.querySelector('[data-total-por-pagar]')!.getAttribute('data-total-por-pagar')).toBe('834')
     api.leerAplicaciones.mockResolvedValue([])
+  })
+})
+
+describe('/proveedores — servicio (276, fase 2): resumen en la ficha, solo owner y contador', () => {
+  const svc = {
+    corte: null, hoy: null, por_banco_sin_marca: [],
+    marcados: [{ supplier_id: 'A1', proveedor: 'Proveedor ficticio A1', location_id: 'local-a', moneda: 'CRC', estado_servicio: 'factura_sin_pago',
+      estado: 'le_debemos', debe: 15000, pagado: 5000, exceso: -10000, neto: -10000, firme: -10000, motivos: [], marcado_hoy: true, arranque: '2026-12-01' }],
+    sin_cuenta: [{ supplier_id: 'B1', proveedor: 'Proveedor ficticio B1', arranque: '2026-12-05', marcado_hoy: false, sin_cedula: false }],
+  }
+  const saldosVacios = parsearSaldos({ contadores: {}, cuentas: [], sin_cuenta: [], fuera: {}, avisos: {} })
+
+  it('owner y contador: estado del servicio en palabras, facturado / pagado y desde cuándo cuenta; marcado sin cuenta lo dice', async () => {
+    for (const rol of ['owner', 'contador']) {
+      H.rol = rol
+      cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: saldosVacios })
+      cc.getServicios.mockResolvedValue({ ok: true, data: svc as never })
+      api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1')])
+      api.leerPagosProveedores.mockResolvedValue([])
+      const a = pintar('/proveedores?p=A1')
+      await waitFor(() => expect(a.container.querySelector('[data-bloque="resumen-servicio"]')).not.toBeNull())
+      expect(cc.getServicios).toHaveBeenCalledWith('local-a')
+      const r = a.container.querySelector('[data-seccion="cuenta-corriente"] [data-servicio="A1"]')!
+      expect(r.textContent, rol).toMatch(/^Proveedor ficticio A1: le debemos ₡10\.000⚠ Factura sin pago Hay una factura sin pago en la app/)
+      expect(r.textContent).toMatch(/Facturado ₡15\.000 · Pagado ₡5\.000 · cuenta desde el 1 Dic 2026 \(primera marca\): lo anterior no se cuenta/)
+      expect(r.textContent).not.toMatch(/factura_sin_pago|le_debemos/)
+      cleanup()
+      const b = pintar('/proveedores?p=B1')
+      await waitFor(() => expect(b.container.querySelector('[data-servicio-sin-cuenta="B1"]')).not.toBeNull())
+      expect(b.container.querySelector('[data-servicio-sin-cuenta="B1"]')!.textContent)
+        .toBe('Servicio marcado desde el 5 Dic 2026. Todavía no hay facturas desde la marca en este local (las de antes no se cuentan). Ya no está marcado: sus facturas nuevas no generan pendiente.')
+      cleanup()
+    }
+  })
+
+  it('manager y cajero: no ven el resumen ni se lee cc_servicios', async () => {
+    for (const rol of ['manager', 'cajero']) {
+      H.rol = rol; H.misLocales = ['local-a']
+      cc.getServicios.mockResolvedValue({ ok: true, data: svc as never })
+      api.leerProveedores.mockResolvedValue([sup('A1')])
+      api.leerPagosProveedores.mockResolvedValue([])
+      const { container } = pintar('/proveedores?p=A1')
+      await screen.findByText('Historial de pagos')
+      expect(container.querySelector('[data-bloque="resumen-servicio"]'), rol).toBeNull()
+      expect(container.querySelector('[data-seccion="cuenta-corriente"]'), rol).toBeNull()
+      cleanup()
+    }
+    expect(cc.getServicios).not.toHaveBeenCalled()
   })
 })

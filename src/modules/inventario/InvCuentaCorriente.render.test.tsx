@@ -6,13 +6,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
-const H = vi.hoisted(() => ({ saldos: null as unknown, estado: null as unknown, falla: 0, fallaEstado: 0,
+const H = vi.hoisted(() => ({ saldos: null as unknown, estado: null as unknown, falla: 0, fallaEstado: 0, servicios: null as unknown, fallaServicios: 0,
   locales: [] as { id: string; name: string; is_active: boolean }[] }))
 const api = vi.hoisted(() => ({
   getSaldosProveedores: vi.fn(async (...args: unknown[]) => {
     void args
     if (H.falla > 0) { H.falla--; return { ok: false, error: 'No se pudieron leer los saldos de proveedores. Revisá la conexión y tocá «Reintentar».' } }
     return { ok: true, data: H.saldos }
+  }),
+  getServicios: vi.fn(async (...args: unknown[]) => {
+    void args
+    if (H.fallaServicios > 0) { H.fallaServicios--; return { ok: false, error: 'No se pudieron leer los servicios. Revisá la conexión y tocá «Reintentar».' } }
+    return { ok: true, data: H.servicios }
   }),
   getEstadoDeCuenta: vi.fn(async (...args: unknown[]) => {
     void args
@@ -24,7 +29,7 @@ vi.mock('../../shared/api/cuentaCorriente', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => H.locales) }))
 
 import InvCuentaCorriente from './InvCuentaCorriente'
-import { parsearEstadoDeCuenta, parsearSaldos } from '../../shared/fe/cuentaCorriente'
+import { parsearEstadoDeCuenta, parsearSaldos, parsearServicios, type Servicios } from '../../shared/fe/cuentaCorriente'
 
 const CLAVE_CRUDA = /\b(pago_de_mas|nc_en_duda|pago_sin_fecha_factura|posible_duplicado|factura_anterior_corte|sin_cedula|a_revisar|confiable_|[a-z]+_[a-z]+_[a-z]+)\b/
 
@@ -57,13 +62,50 @@ const estadoB1 = () => parsearEstadoDeCuenta({
   avisos: { fe_reclasificadas: 0, pago_factura_anterior_corte: 1, fe_con_pago_anterior_corte: 0, credito_origen_no_aprobado: 0 },
 })
 
+// (276, fase 2) servicios ficticios: uno de cada estado de §4, un marcado sin cuenta, uno por banco sin marca
+const servicios = (o: Partial<Servicios> = {}): Servicios => ({
+  ...parsearServicios({
+    corte: '2026-11-01T06:00:00+00:00', hoy: '2026-12-17',
+    marcados: [
+      { supplier_id: 'srv-v', proveedor: 'Servicio ficticio V', location_id: 'santa-teresa', moneda: 'CRC', estado_servicio: 'vencido', estado: 'le_debemos',
+        debe: 20000, pagado: 0, exceso: -20000, neto: -20000, firme: -20000, motivos: [], marcado_hoy: true, arranque: '2026-12-01' },
+      { supplier_id: 'srv-s', proveedor: 'Servicio ficticio S', location_id: 'santa-teresa', moneda: 'CRC', estado_servicio: 'factura_sin_pago', estado: 'le_debemos',
+        debe: 12000, pagado: 0, exceso: -12000, neto: -12000, firme: -12000, motivos: [], marcado_hoy: false, arranque: '2026-12-02' },
+      { supplier_id: 'srv-a', proveedor: 'Servicio ficticio A', location_id: 'santa-teresa', moneda: 'USD', estado_servicio: 'al_dia', estado: 'al_dia',
+        debe: 50, pagado: 50, exceso: 0, neto: 0, firme: 0, motivos: [], marcado_hoy: true, arranque: '2026-12-03' },
+    ],
+    por_banco_sin_marca: [{ location_id: 'santa-teresa', emisor: 'Emisor ficticio B', supplier_id: null, proveedor: null, fe_desde_corte: 2, ultima_fe: null }],
+  }),
+  sin_cuenta: [{ supplier_id: 'srv-n', proveedor: 'Servicio ficticio N', arranque: '2026-12-10', marcado_hoy: true, sin_cedula: false }],
+  ...o,
+})
+const estadoServicio = () => parsearEstadoDeCuenta({
+  supplier_id: 'srv-v', proveedor: 'Servicio ficticio V', location_id: 'santa-teresa', moneda: 'CRC', corte: '2026-11-01T06:00:00+00:00',
+  es_servicio: true, arranque: '2026-12-01',
+  cuenta: { supplier_id: 'srv-v', location_id: 'santa-teresa', moneda: 'CRC', estado: 'le_debemos', debe: 20000, pagado: 0, exceso: -20000,
+            nc_firme: 0, nc_duda: 0, neto: -20000, firme: -20000, n_nc_firme: 0, motivos: [], dudas: [], es_servicio: true, estado_servicio: 'vencido' },
+  caja_anotado: 0,
+  meses: [{ mes: '2026-12-01', facturado: 20000, devoluciones: 0, nc_firme: 0, nc_duda: 0, pagado: 0, saldo_mes: -20000, exceso: -20000, neto: -20000, firme: -20000 }],
+  movimientos: [
+    { hecho: 'fe', id: 'fe-vieja', clase: 'FE', lado: 'debe', monto: 0, monto_hecho: 9000, fecha: '2026-11-20T15:00:00+00:00', dentro: false,
+      motivo: 'anterior_a_la_marca', ref: '…0000000009', extra: {} },
+    { hecho: 'fe', id: 'fe-venc', clase: 'FE', lado: 'debe', monto: 8000, monto_hecho: 8000, fecha: '2026-12-02T15:00:00+00:00', dentro: true,
+      ref: '…0000000010', extra: { par: { estado: 'vencida', vence: '2026-12-12', dias_vencida: 5, revisar: false, aviso: null } } },
+    { hecho: 'fe', id: 'fe-porp', clase: 'FE', lado: 'debe', monto: 7000, monto_hecho: 7000, fecha: '2026-12-10T15:00:00+00:00', dentro: true,
+      ref: '…0000000011', extra: { par: { estado: 'por_pagar', vence: '2026-12-20', revisar: true, aviso: null } } },
+    { hecho: 'fe', id: 'fe-sin', clase: 'FE', lado: 'debe', monto: 5000, monto_hecho: 5000, fecha: '2026-12-11T15:00:00+00:00', dentro: true,
+      ref: '…0000000012', extra: { par: { estado: 'sin_pago' } } },
+  ],
+  avisos: { fe_reclasificadas: 0, anterior_a_la_marca: 1, pago_factura_anterior_corte: 0, fe_con_pago_anterior_corte: 0, credito_origen_no_aprobado: 0 },
+})
+
 const abrir = async (c: HTMLElement) => {
   fireEvent.click(c.querySelector('[data-entrada="cuenta-corriente"]')!)
   await waitFor(() => expect(c.querySelector('[data-vista="lista"], [data-bloque="error-cuenta"], [data-bloque="vacio"]')).toBeTruthy())
 }
 
 beforeEach(() => {
-  H.saldos = saldos(); H.estado = estadoB1(); H.falla = 0; H.fallaEstado = 0
+  H.saldos = saldos(); H.estado = estadoB1(); H.falla = 0; H.fallaEstado = 0; H.servicios = servicios(); H.fallaServicios = 0
   H.locales = [{ id: 'santa-teresa', name: 'Santa Teresa', is_active: true }]
 })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
@@ -76,6 +118,7 @@ describe('InvCuentaCorriente', () => {
       unmount()
     }
     expect(api.getSaldosProveedores).not.toHaveBeenCalled()
+    expect(api.getServicios).not.toHaveBeenCalled()
     for (const rol of ['owner', 'contador']) {
       const { container, unmount } = render(<InvCuentaCorriente rol={rol} />)
       expect(container.querySelector('[data-entrada="cuenta-corriente"]')?.textContent, rol).toContain('Proveedores que nos deben')
@@ -84,6 +127,7 @@ describe('InvCuentaCorriente', () => {
       unmount()
     }
     expect(api.getSaldosProveedores).toHaveBeenCalledTimes(2)
+    expect(api.getServicios).toHaveBeenCalledTimes(2)
   })
 
   it('tres contadores, filas con titular, motivos en palabras con qué hacer y ninguna clave cruda', async () => {
@@ -205,5 +249,85 @@ describe('InvCuentaCorriente', () => {
     await waitFor(() => expect(container.querySelector('[data-bloque="movimientos"]')).toBeTruthy())
     for (const t of botones()) expect(['💰 Proveedores que nos deben▲', '← Proveedores', 'Reintentar']).toContain(t)
     expect(container.textContent).not.toMatch(/\b(Pagar|Aplicar|Cobrar|Descontar|Marcar pagado)\b/)
+  })
+
+  // ── (276, fase 2) Servicios ───────────────────────────────────────────────────────────────────────────────────
+  it('servicios: cuatro contadores, una fila por servicio con su estado en palabras, marcados sin cuenta y por banco sin marca', async () => {
+    for (const rol of ['owner', 'contador']) {
+      const { container, unmount } = render(<InvCuentaCorriente rol={rol} />)
+      await abrir(container)
+      const sec = container.querySelector('[data-bloque="servicios"]')!
+      expect(sec, rol).toBeTruthy()
+      const n = (k: string) => sec.querySelector(`[data-contador-servicio="${k}"] .vt-kpi-val`)?.textContent
+      expect([n('vencido'), n('factura_sin_pago'), n('por_pagar'), n('al_dia')]).toEqual(['1', '1', '0', '1'])
+      expect([...sec.querySelectorAll('.vt-kpi-label')].map(e => e.textContent)).toEqual(['Vencidos', 'Factura sin pago', 'Por pagar', 'Al día'])
+      const v = sec.querySelector('[data-servicio="srv-v"]')!
+      expect(v.textContent).toMatch(/^Servicio ficticio V: le debemos ₡20\.000⏰ Vencido Tiene una factura con su pago vencido en Caja → Pendientes/)
+      expect(v.textContent).toMatch(/Facturado ₡20\.000 · Pagado ₡0 · cuenta desde el 1 Dic 2026/)
+      const sp = sec.querySelector('[data-servicio="srv-s"]')!
+      expect(sp.textContent).toMatch(/⚠ Factura sin pago Hay una factura sin pago en la app/)
+      expect(sp.textContent).toMatch(/Ya no está marcado: sus facturas nuevas no generan pendiente/)
+      expect(sec.querySelector('[data-servicio="srv-a"]')?.textContent).toMatch(/^Servicio ficticio A: al día✓ Al día Todo lo facturado desde la marca está pagado/)
+      // hallazgo 2: marcado sin cuenta
+      expect(sec.querySelector('[data-servicio-sin-cuenta="srv-n"]')?.textContent)
+        .toMatch(/^Servicio ficticio N · marcado desde el 10 Dic 2026\. Todavía no hay facturas desde la marca en este local/)
+      expect(sec.querySelector('[data-bloque="servicios-por-banco"]')?.textContent).toMatch(/Emisor ficticio B · 2 facturas desde el corte · no es ningún proveedor/)
+      expect(container.textContent).not.toMatch(CLAVE_CRUDA)
+      expect(container.textContent).not.toMatch(/\b(factura_sin_pago|por_pagar|al_dia|sin_pago|pagada_mano|anterior_a_la_marca)\b/)
+      unmount()
+    }
+  })
+
+  it('servicios: si su lectura falla, la lista de saldos se ve igual y la sección dice el error con «Reintentar»', async () => {
+    H.fallaServicios = 1
+    const { container } = render(<InvCuentaCorriente rol="owner" />)
+    await abrir(container)
+    expect(container.querySelector('[data-contador="confiables"]')).toBeTruthy()
+    const err = container.querySelector('[data-bloque="error-servicios"]')!
+    expect(err.textContent).toMatch(/No se pudieron leer los servicios/)
+    expect(container.querySelector('[data-bloque="servicios"]')).toBeNull()
+    fireEvent.click(within(err as HTMLElement).getByText('Reintentar'))
+    await waitFor(() => expect(container.querySelector('[data-bloque="servicios"]')).toBeTruthy())
+  })
+
+  it('servicios vacío: lo dice, sin contadores en rojo', async () => {
+    H.servicios = servicios({ marcados: [], sin_cuenta: [], por_banco_sin_marca: [] })
+    const { container } = render(<InvCuentaCorriente rol="owner" />)
+    await abrir(container)
+    expect(container.querySelector('[data-bloque="servicios-vacio"]')?.textContent).toBe('Ningún servicio tiene cuenta en este local todavía.')
+    expect(container.querySelector('[data-bloque="servicios"] .vt-kpi.red')).toBeNull()
+  })
+
+  it('estado de cuenta de un servicio: columna «En Caja» con los textos de §2.5, lo anterior a la marca en gris y su aviso', async () => {
+    H.estado = estadoServicio()
+    const { container } = render(<InvCuentaCorriente rol="contador" />)
+    await abrir(container)
+    fireEvent.click(container.querySelector('[data-servicio="srv-v"]')!)
+    await waitFor(() => expect(container.querySelector('[data-bloque="movimientos"]')).toBeTruthy())
+    expect(api.getEstadoDeCuenta).toHaveBeenCalledWith('srv-v', 'santa-teresa', 'CRC')
+    expect([...container.querySelectorAll('[data-bloque="movimientos"] th')].map(t => t.textContent)).toContain('En Caja')
+    expect(container.querySelector('[data-bloque="servicio-cabecera"]')?.textContent)
+      .toMatch(/^Servicio · su cuenta arranca el 1 Dic 2026 \(primera marca\)\.⏰ Vencido/)
+    const vieja = container.querySelector('[data-movimiento="fe-vieja"]') as HTMLElement
+    expect(vieja.getAttribute('data-dentro')).toBe('no')
+    expect(vieja.style.color).toBe('var(--c-gris)')
+    expect(vieja.textContent).toContain('Anterior a la marca: no se cuenta')
+    expect(vieja.textContent).not.toContain('No cuenta en este saldo')
+    expect(container.querySelector('[data-aviso="anterior_a_la_marca"]')?.textContent)
+      .toMatch(/1 factura o pago es anterior a la marca «genera su pendiente» \(1 Dic 2026\): se ve en gris y no se cuenta/)
+    expect(container.querySelector('[data-movimiento="fe-venc"] [data-en-caja]')?.textContent).toBe('Vencida hace 5 días')
+    expect(container.querySelector('[data-movimiento="fe-porp"] [data-en-caja]')?.textContent)
+      .toBe('Por pagar · vence 20-12⚠ REVISAR · Revisar antes de pagar: llegó una nota de crédito')
+    expect(container.querySelector('[data-movimiento="fe-sin"] [data-en-caja]')?.textContent).toBe('Sin pago en la app')
+    expect(container.textContent).not.toMatch(CLAVE_CRUDA)
+  })
+
+  it('estado de cuenta que no es de servicio: sin columna «En Caja» ni cabecera de servicio (igual que antes)', async () => {
+    const { container } = render(<InvCuentaCorriente rol="owner" />)
+    await abrir(container)
+    fireEvent.click(container.querySelector('[data-cuenta="sup-r"]')!)
+    await waitFor(() => expect(container.querySelector('[data-bloque="movimientos"]')).toBeTruthy())
+    expect([...container.querySelectorAll('[data-bloque="movimientos"] th')].map(t => t.textContent)).not.toContain('En Caja')
+    expect(container.querySelector('[data-bloque="servicio-cabecera"]')).toBeNull()
   })
 })

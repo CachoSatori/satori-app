@@ -34,6 +34,9 @@ export interface CuentaFila {
   motivos: string[]
   /** Saldo a favor vivo que Caja cargó a mano (053). Se muestra al lado; NO entra en la cuenta. null en otra moneda. */
   caja_anotado: number | null
+  /** (276) Proveedor de servicio (tuvo alguna vez la marca de la 272) y su estado de la spec de servicios §4. */
+  es_servicio?: boolean
+  estado_servicio?: EstadoServicio | null
 }
 export interface SinCuentaFila { motivo: string; cuentas: number; pagos: number; monto: number }
 export interface Saldos {
@@ -76,6 +79,8 @@ export interface MovimientoCuenta {
 }
 export interface AvisosCuenta {
   fe_reclasificadas: number
+  /** (276) Facturas y pagos de un servicio anteriores a su primera marca: no se cuentan. */
+  anterior_a_la_marca: number
   pago_factura_anterior_corte: number
   fe_con_pago_anterior_corte: number
   credito_origen_no_aprobado: number
@@ -86,6 +91,9 @@ export interface EstadoDeCuenta {
   location_id: string
   moneda: string
   corte: string | null
+  /** (276) Servicio y día (CR) en que arranca su cuenta (primera marca de la 272). */
+  es_servicio: boolean
+  arranque: string | null
   cuenta: (Omit<CuentaFila, 'proveedor' | 'saldo' | 'caja_anotado'> & { dudas: string[] }) | null
   caja_anotado: number
   meses: MesCuenta[]
@@ -106,6 +114,10 @@ const txtONull = (d: unknown): string | null => (typeof d === 'string' ? d : nul
 const textos = (d: unknown): string[] => arr(d).filter((x): x is string => typeof x === 'string')
 const ESTADOS: EstadoCuenta[] = ['confiable', 'a_revisar', 'al_dia', 'le_debemos']
 const estadoDe = (d: unknown): EstadoCuenta => (ESTADOS.includes(d as EstadoCuenta) ? d as EstadoCuenta : 'a_revisar')
+const ESTADOS_SERVICIO: EstadoServicio[] = ['a_revisar', 'confiable', 'vencido', 'factura_sin_pago', 'por_pagar', 'al_dia']
+/** Estado de servicio que la pantalla no conoce: «a revisar» (nunca se inventa «al día»). null = no es servicio. */
+const estadoServicioDe = (d: unknown): EstadoServicio | null =>
+  (d === null || d === undefined ? null : ESTADOS_SERVICIO.includes(d as EstadoServicio) ? d as EstadoServicio : 'a_revisar')
 
 export function parsearSaldos(d: unknown): Saldos {
   const o = obj(d)
@@ -126,6 +138,7 @@ export function parsearSaldos(d: unknown): Saldos {
         moneda: txt(f.moneda) || 'CRC', estado: estadoDe(f.estado), saldo: num(f.saldo), debe: num(f.debe), pagado: num(f.pagado),
         exceso: num(f.exceso), nc_firme: num(f.nc_firme), nc_duda: num(f.nc_duda), neto: num(f.neto), firme: num(f.firme),
         n_nc_firme: num(f.n_nc_firme), motivos: textos(f.motivos), caja_anotado: numONull(f.caja_anotado),
+        es_servicio: f.es_servicio === true, estado_servicio: estadoServicioDe(f.estado_servicio),
       }
     }),
     sin_cuenta: arr(o.sin_cuenta).map(x => {
@@ -144,10 +157,12 @@ export function parsearEstadoDeCuenta(d: unknown): EstadoDeCuenta {
   return {
     supplier_id: txt(o.supplier_id), proveedor: txt(o.proveedor) || 'Proveedor sin nombre', location_id: txt(o.location_id),
     moneda: txt(o.moneda) || 'CRC', corte: txtONull(o.corte),
+    es_servicio: o.es_servicio === true, arranque: txtONull(o.arranque),
     cuenta: cu ? {
       supplier_id: txt(cu.supplier_id), location_id: txt(cu.location_id), moneda: txt(cu.moneda) || 'CRC', estado: estadoDe(cu.estado),
       debe: num(cu.debe), pagado: num(cu.pagado), exceso: num(cu.exceso), nc_firme: num(cu.nc_firme), nc_duda: num(cu.nc_duda),
       neto: num(cu.neto), firme: num(cu.firme), n_nc_firme: num(cu.n_nc_firme), motivos: textos(cu.motivos), dudas: textos(cu.dudas),
+      es_servicio: cu.es_servicio === true, estado_servicio: estadoServicioDe(cu.estado_servicio),
     } : null,
     caja_anotado: num(o.caja_anotado),
     meses: arr(o.meses).map(x => {
@@ -166,7 +181,7 @@ export function parsearEstadoDeCuenta(d: unknown): EstadoDeCuenta {
       }
     }),
     avisos: {
-      fe_reclasificadas: num(av.fe_reclasificadas), pago_factura_anterior_corte: num(av.pago_factura_anterior_corte),
+      fe_reclasificadas: num(av.fe_reclasificadas), anterior_a_la_marca: num(av.anterior_a_la_marca), pago_factura_anterior_corte: num(av.pago_factura_anterior_corte),
       fe_con_pago_anterior_corte: num(av.fe_con_pago_anterior_corte), credito_origen_no_aprobado: num(av.credito_origen_no_aprobado),
     },
   }
@@ -251,6 +266,8 @@ export const MOTIVOS_FUERA: Record<string, string> = {
   nc_no_leida: 'Nota que no se pudo leer bien: no cuenta',
   nc_descontada: 'Nota que ya se descontó al pagar: no cuenta',
   nc_sin_efecto: 'Nota que no cambia plata: no cuenta',
+  // (276, fase 2) servicio: lo de antes de su primera marca no entra (sin saldo inicial)
+  anterior_a_la_marca: 'Anterior a la marca: no se cuenta',
 }
 export const textoFuera = (clave: string): string => MOTIVOS_FUERA[clave] ?? 'No cuenta en este saldo'
 
@@ -284,7 +301,7 @@ const plural = (n: number, uno: string, varios: string) => (n === 1 ? uno : vari
 
 /** Avisos del detalle de una cuenta, en palabras. B-1 (spec §1.6, D-11): un pago que sale porque la foto dice que paga
  *  una factura de antes del corte SIEMPRE se avisa: si la fecha de la foto está mal, el saldo está mal. */
-export function avisosEstadoDeCuenta(a: AvisosCuenta, corte: string | null = null): { clave: keyof AvisosCuenta; texto: string }[] {
+export function avisosEstadoDeCuenta(a: AvisosCuenta, corte: string | null = null, arranque: string | null = null): { clave: keyof AvisosCuenta; texto: string }[] {
   const delCorte = corte && dateCR(corte) ? `del corte (${fmtDate(dateCR(corte))})` : 'del corte'
   const r: { clave: keyof AvisosCuenta; texto: string }[] = []
   if (a.pago_factura_anterior_corte > 0) {
@@ -296,6 +313,12 @@ export function avisosEstadoDeCuenta(a: AvisosCuenta, corte: string | null = nul
     const n = a.fe_con_pago_anterior_corte
     r.push({ clave: 'fe_con_pago_anterior_corte',
       texto: `${n} ${plural(n, 'factura se pagó', 'facturas se pagaron')} antes ${delCorte}: acá ${plural(n, 'aparece', 'aparecen')} como deuda aunque ya ${plural(n, 'esté pagada', 'estén pagadas')}.` })
+  }
+  if (a.anterior_a_la_marca > 0) {
+    const n = a.anterior_a_la_marca
+    const desde = arranque ? ` (${fmtDate(arranque)})` : ''
+    r.push({ clave: 'anterior_a_la_marca',
+      texto: `${n} ${plural(n, 'factura o pago es anterior', 'facturas o pagos son anteriores')} a la marca «genera su pendiente»${desde}: se ${plural(n, 've', 'ven')} en gris y no se ${plural(n, 'cuenta', 'cuentan')}. La cuenta de un servicio arranca el día de su primera marca.` })
   }
   if (a.fe_reclasificadas > 0) {
     const n = a.fe_reclasificadas
@@ -332,3 +355,214 @@ export function nombreMes(mes: string): string {
 }
 /** Día CR de un instante («2026-11-03»), para cada movimiento. */
 export const diaCR = (t: string | null): string => (t ? dateCR(t) || '—' : '—')
+
+// ── (276, fase 2) Servicios en la cuenta corriente ─────────────────────────────────────────────────────────────────
+// Spec: docs/specs/SPEC-servicios-cuenta-corriente.md §2.5 (par de Caja por factura) y §4 (estados de un servicio). La base
+// (mig 276) calcula todo y devuelve códigos; acá se traducen a palabras. Un servicio = proveedor que tuvo alguna vez la
+// marca «Factura solo electrónica: genera su pendiente» (272); su cuenta arranca el día de la primera marca.
+
+/** Estados de una cuenta de servicio (spec §4). Prioridad de la base: a revisar → vencido → factura sin pago → por
+ *  pagar → al día; «confiable» y «a revisar» son los de la 235. */
+export type EstadoServicio = 'a_revisar' | 'confiable' | 'vencido' | 'factura_sin_pago' | 'por_pagar' | 'al_dia'
+
+export const ESTADO_SERVICIO: Record<EstadoServicio, { etiqueta: string; explicacion: string; alerta: boolean }> = {
+  vencido: {
+    etiqueta: '⏰ Vencido', alerta: true,
+    explicacion: 'Tiene una factura con su pago vencido en Caja → Pendientes. Pagala o revisá la fecha de pago.',
+  },
+  factura_sin_pago: {
+    etiqueta: '⚠ Factura sin pago', alerta: true,
+    explicacion: 'Hay una factura sin pago en la app: no tiene pendiente en Caja ni un pago cargado. Revisá si se pagó por banco o si el pendiente se borró.',
+  },
+  por_pagar: {
+    etiqueta: '🕓 Por pagar', alerta: false,
+    explicacion: 'Su pago está en Caja → Pendientes y todavía no vence.',
+  },
+  al_dia: {
+    etiqueta: '✓ Al día', alerta: false,
+    explicacion: 'Todo lo facturado desde la marca está pagado.',
+  },
+  a_revisar: {
+    etiqueta: '⚠ A revisar', alerta: true,
+    explicacion: 'Puede que nos deba: mirá los motivos antes de reclamar.',
+  },
+  confiable: {
+    etiqueta: '✓ Confiable', alerta: false,
+    explicacion: 'Todo está pagado y además hay notas de crédito: nos debe.',
+  },
+}
+
+export interface ServicioFila {
+  supplier_id: string
+  proveedor: string
+  location_id: string
+  moneda: string
+  estado_servicio: EstadoServicio
+  estado: EstadoCuenta
+  debe: number
+  pagado: number
+  exceso: number
+  neto: number
+  firme: number
+  motivos: string[]
+  /** La marca sigue puesta hoy (si no, sus facturas nuevas ya no generan pendiente). */
+  marcado_hoy: boolean
+  /** Día (CR, AAAA-MM-DD) en que arranca su cuenta: la primera marca. */
+  arranque: string | null
+}
+/** Servicio de la 211 que se paga por banco y NO tiene la marca: sigue sin cuenta (se paga fuera de Caja). */
+export interface PorBancoSinMarca {
+  location_id: string
+  emisor: string | null
+  supplier_id: string | null
+  proveedor: string | null
+  fe_desde_corte: number
+  ultima_fe: string | null
+}
+/** Servicio marcado que no tiene cuenta en este local (hallazgo 2 del verificador de la 276): todas sus facturas son
+ *  anteriores a la marca, todavía no le llegó ninguna, o no tiene cédula. */
+export interface ServicioSinCuenta {
+  supplier_id: string
+  proveedor: string
+  arranque: string | null
+  marcado_hoy: boolean
+  sin_cedula: boolean
+}
+export interface Servicios {
+  corte: string | null
+  hoy: string | null
+  marcados: ServicioFila[]
+  sin_cuenta: ServicioSinCuenta[]
+  por_banco_sin_marca: PorBancoSinMarca[]
+}
+
+export function parsearServicios(d: unknown): Omit<Servicios, 'sin_cuenta'> {
+  const o = obj(d)
+  return {
+    corte: txtONull(o.corte),
+    hoy: txtONull(o.hoy),
+    marcados: arr(o.marcados).map(x => {
+      const f = obj(x)
+      return {
+        supplier_id: txt(f.supplier_id), proveedor: txt(f.proveedor) || 'Proveedor sin nombre', location_id: txt(f.location_id),
+        moneda: txt(f.moneda) || 'CRC', estado_servicio: estadoServicioDe(f.estado_servicio) ?? 'a_revisar', estado: estadoDe(f.estado),
+        debe: num(f.debe), pagado: num(f.pagado), exceso: num(f.exceso), neto: num(f.neto), firme: num(f.firme),
+        motivos: textos(f.motivos), marcado_hoy: f.marcado_hoy === true, arranque: txtONull(f.arranque),
+      }
+    }),
+    por_banco_sin_marca: arr(o.por_banco_sin_marca).map(x => {
+      const f = obj(x)
+      return {
+        location_id: txt(f.location_id), emisor: txtONull(f.emisor), supplier_id: txtONull(f.supplier_id), proveedor: txtONull(f.proveedor),
+        fe_desde_corte: num(f.fe_desde_corte), ultima_fe: txtONull(f.ultima_fe),
+      }
+    }),
+  }
+}
+
+/** Una fila de la bitácora de marcas de la 272 (`proveedor_fe_pendiente_marca`), con su proveedor. */
+export interface FilaMarca {
+  supplier_id: string
+  activo: boolean
+  vigente: boolean
+  desde: string | null
+  proveedor: string
+  cedula: string | null
+}
+export function parsearMarcas(d: unknown): FilaMarca[] {
+  return arr(d).map(x => {
+    const f = obj(x)
+    const s = obj(f.suppliers)
+    return {
+      supplier_id: txt(f.supplier_id), activo: f.activo === true, vigente: f.vigente === true, desde: txtONull(f.desde),
+      proveedor: txt(s.name) || 'Proveedor sin nombre', cedula: txtONull(s.cedula) && txt(s.cedula).trim() ? txt(s.cedula) : null,
+    }
+  }).filter(m => m.supplier_id)
+}
+
+/** Hallazgo 2: los servicios marcados (alguna vez con la marca activa) que NO tienen cuenta en `marcados`. Arranque = día
+ *  CR de la primera marca activa (como la base: re-marcar no lo mueve). */
+export function serviciosSinCuenta(marcados: ServicioFila[], marcas: FilaMarca[]): ServicioSinCuenta[] {
+  const conCuenta = new Set(marcados.map(m => m.supplier_id))
+  const por = new Map<string, ServicioSinCuenta>()
+  for (const m of marcas) {
+    if (!m.activo || conCuenta.has(m.supplier_id)) continue
+    const dia = m.desde ? dateCR(m.desde) || null : null
+    const ya = por.get(m.supplier_id)
+    if (!ya) {
+      por.set(m.supplier_id, { supplier_id: m.supplier_id, proveedor: m.proveedor, arranque: dia, marcado_hoy: m.vigente, sin_cedula: !m.cedula })
+    } else {
+      if (dia && (!ya.arranque || dia < ya.arranque)) ya.arranque = dia
+      if (m.vigente) ya.marcado_hoy = true
+    }
+  }
+  return [...por.values()].sort((a, b) => a.proveedor.localeCompare(b.proveedor, 'es'))
+}
+
+/** Los cuatro contadores de la sección (spec §4) y los que van «a revisar» o «confiable» (están también arriba). */
+export function contadoresServicios(ms: ServicioFila[]) {
+  const n = (e: EstadoServicio) => ms.filter(m => m.estado_servicio === e).length
+  return { vencido: n('vencido'), factura_sin_pago: n('factura_sin_pago'), por_pagar: n('por_pagar'), al_dia: n('al_dia'),
+           a_revisar: n('a_revisar'), confiable: n('confiable') }
+}
+
+/** Para abrir el estado de cuenta de un servicio con la misma vista de siempre. */
+export function servicioComoCuenta(s: ServicioFila): CuentaFila {
+  return {
+    supplier_id: s.supplier_id, proveedor: s.proveedor, location_id: s.location_id, moneda: s.moneda, estado: s.estado,
+    saldo: 0, debe: s.debe, pagado: s.pagado, exceso: s.exceso, nc_firme: 0, nc_duda: 0, neto: s.neto, firme: s.firme,
+    n_nc_firme: 0, motivos: s.motivos, caja_anotado: null, es_servicio: true, estado_servicio: s.estado_servicio,
+  }
+}
+
+/** Titular de un servicio: «le debemos ₡X» cuando el exceso es negativo; si no, el estado. */
+export function titularServicio(s: Pick<ServicioFila, 'proveedor' | 'exceso' | 'moneda' | 'estado_servicio'>): string {
+  if (s.estado_servicio === 'al_dia') return `${s.proveedor}: al día`
+  if (s.exceso < 0) return `${s.proveedor}: le debemos ${monto(-s.exceso, s.moneda)}`
+  return s.proveedor
+}
+
+// ── Par de Caja de cada factura (spec §2.5): columna «En Caja» del estado de cuenta ─────────────────────────────────
+export interface ParCaja {
+  estado: string
+  vence: string | null
+  dias_vencida: number | null
+  pagado_en: string | null
+  revisar: boolean
+  aviso: string | null
+}
+/** El par de Caja de un movimiento (extra.par de la 276), o null si la factura no tiene (no es de un servicio). */
+export function parDe(m: Pick<MovimientoCuenta, 'extra'>): ParCaja | null {
+  const p = m.extra?.par
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null
+  const o = p as Record<string, unknown>
+  return {
+    estado: txt(o.estado), vence: txtONull(o.vence), dias_vencida: o.dias_vencida == null ? null : num(o.dias_vencida),
+    pagado_en: txtONull(o.pagado_en), revisar: o.revisar === true, aviso: txtONull(o.aviso),
+  }
+}
+/** «2026-12-05» (o un instante) → «05-12». */
+export function diaMes(d: string | null): string {
+  const f = d ? (/^\d{4}-\d{2}-\d{2}$/.test(d) ? d : dateCR(d)) : ''
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f)
+  return m ? `${m[3]}-${m[2]}` : '—'
+}
+/** Textos de la columna «En Caja» (spec §2.5). `alerta` = se pinta en rojo. Nunca devuelve un código crudo. */
+export function textosPar(p: ParCaja): { lineas: string[]; alerta: boolean } {
+  const l: string[] = []
+  let alerta = false
+  switch (p.estado) {
+    case 'por_pagar': l.push(p.vence ? `Por pagar · vence ${diaMes(p.vence)}` : 'Por pagar'); break
+    case 'vencida': {
+      const n = Math.max(0, Math.round(p.dias_vencida ?? 0))
+      l.push(n > 0 ? `Vencida hace ${n} ${n === 1 ? 'día' : 'días'}` : 'Vencida'); alerta = true; break
+    }
+    case 'pagada': l.push(`Pagada el ${diaMes(p.pagado_en)}`); break
+    case 'pagada_mano': l.push(`Pagada a mano el ${diaMes(p.pagado_en)}`); break
+    case 'sin_pago': l.push('Sin pago en la app'); alerta = true; break
+    default: l.push('Sin dato de Caja')
+  }
+  if (p.aviso === 'pago_sin_proveedor') { l.push('El pago no tiene proveedor'); alerta = true }
+  if (p.revisar) { l.push('⚠ REVISAR · Revisar antes de pagar: llegó una nota de crédito'); alerta = true }
+  return { lineas: l, alerta }
+}

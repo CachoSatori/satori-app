@@ -1,0 +1,351 @@
+-- 277 · Cuenta corriente: el pago OPERATIVO a un proveedor pasa por el control X01 («pago sin fecha de factura») y B-1.
+-- Hallazgo 4 del verificador de la 276 (PASE-276 «Para la fase 2»; propuesta de la fase 2, PR «Cuenta corriente: sección
+-- Servicios»). Con la 276 un egreso operativo aprobado con proveedor cuenta como pago (D1), pero el control X01 de la 235
+-- (ronda 3: un pago sin fecha de factura legible desde el corte puede ser de una factura vieja y tapar una FE nueva → la
+-- cuenta no puede ser confiable) solo miraba las fotos de la mercadería: el operativo entraba siempre «con fecha».
+--
+-- Un solo cambio de cuerpo, en _cc_movimientos (guarda md5 = la 276, prod = staging = repo el 17-dic, ledger 276):
+--   1. fotf0: también lee las fotos unidas a un egreso operativo (misma regla de fecha: factura, tiquete o factura de
+--      compra; fecha real y no posterior al registro). Con eso X01 y B-1 lo miran igual que a la mercadería.
+--   2. con_fecha del pago operativo: la foto con fecha desde el corte, O ser el pendiente de una FE de la 272
+--      (caja_pendiente_fe.cash_movement_id) o el pago a mano que la tapa (pago_mano_id): ahí la factura se conoce.
+--      La mercadería y los ingresos quedan exactamente igual.
+-- No cambia el saldo de nadie (X01 solo impide «confiable»; B-1 saca el pago con aviso, como en la mercadería). Mismo tipo
+-- de salida; no toca _cc_cuentas, las públicas, cc_servicios, tablas ni datos. No escribe cash_movements (I5). Sin pg_net.
+-- Prod el 17-dic (solo lectura): 0 egresos operativos aprobados con proveedor con cédula desde el corte → ninguna cuenta
+-- cambia hoy. Vuelta atrás: scripts/sql/277_rollback.sql (cuerpo exacto de la 276).
+
+begin;
+
+do $guarda277$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '277') then
+    raise exception '277: la 277 ya está en el ledger: se para sin tocar nada';
+  end if;
+  if not exists (select 1 from supabase_migrations.schema_migrations where version = '276') then
+    raise exception '277: falta la 276 en el ledger: se para sin tocar nada';
+  end if;
+  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('public._cc_movimientos()')) is distinct from 'f268035abbd41b01364ca4d860175412' then
+    raise exception '277: _cc_movimientos no es la esperada (md5): se para sin tocar nada';
+  end if;
+  if to_regclass('public.caja_pendiente_fe') is null or to_regprocedure('public.cc_servicios(text)') is null then
+    raise exception '277: falta la 272 o la 276: se para sin tocar nada';
+  end if;
+end
+$guarda277$;
+
+create or replace function public._cc_movimientos()
+returns table (hecho text, hecho_id uuid, clase text, lado text, supplier_id uuid, location_id text, moneda text,
+               monto numeric, monto_hecho numeric, fecha timestamptz, registrado timestamptz, nc text, dentro boolean,
+               motivo text, duda text, ref text, extra jsonb)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+#variable_conflict use_column
+declare
+  v_corte   timestamptz := public.fe_corte_historico();
+  v_corte_d date;
+  v_hoy     date := (now() at time zone 'America/Costa_Rica')::date;
+begin
+  v_corte_d := (v_corte at time zone 'America/Costa_Rica')::date;
+  return query
+  with
+  -- proveedor con cédula ACTIVO: la cuenta (231: 1 proveedor = 1 cédula, única entre activos)
+  ced as materialized (
+    select s.cedula, s.id from public.suppliers s where s.is_active and s.cedula is not null
+  ),
+  -- servicio por banco (211) por local y cédula: sin cuenta (se paga fuera de Caja)
+  srv as materialized (
+    select distinct x.location_id as loc, public._cedula_norm(x.cedula) as ced
+      from public.fe_emisor_servicio x where x.vigente and x.es_servicio and x.pago = 'banco'
+  ),
+  -- 276: proveedor de SERVICIO = tuvo alguna vez la marca de la 272 activa. Su cuenta arranca el día (CR) de la PRIMERA
+  -- marca activa (D2): re-marcar no mueve el arranque; desmarcar no cierra la cuenta. Lo de antes queda fuera.
+  mar as materialized (
+    select k.supplier_id as sup,
+           ((min(k.desde) at time zone 'America/Costa_Rica')::date::timestamp at time zone 'America/Costa_Rica') as arr
+      from public.proveedor_fe_pendiente_marca k where k.activo group by k.supplier_id
+  ),
+  -- «no emite FE» (207) por proveedor y local: sin cuenta
+  nofe as materialized (
+    select g.supplier_id as sup, g.location_id as loc from public.proveedor_compras_config g where g.emite_fe = false
+  ),
+  -- ── comprobantes de la ventana (local efectivo con la reclasificación 207, como el cruce) ──
+  c0 as materialized (
+    select c.id, c.tipo, c.clave, c.consecutivo, c.moneda, c.total_comprobante as total, c.estado_parseo,
+           coalesce(case when k.clase = 'otro_local' then k.location_destino end, c.location_id) as el,
+           coalesce(k.clase, 'normal') as kclase,
+           exists (select 1 from public.fe_respuestas r where r.clave = c.clave and r.mensaje = 'rechazado') as rechazada,
+           public._cedula_norm(c.emisor_cedula) as ced,
+           coalesce(c.fecha_emision, c.recibido_en) as fem, c.recibido_en
+      from public.fe_comprobantes c
+      left join public.fe_clasificaciones k on k.comprobante_id = c.id and k.vigente
+     where c.tipo in ('factura', 'tiquete', 'factura_compra', 'nota_credito', 'nota_debito')
+       and coalesce(c.fecha_emision, c.recibido_en) >= v_corte
+  ),
+  c1 as materialized (
+    select c0.*, ced.id as sup,
+           case when c0.kclase in ('otra_empresa', 'personal') then 'reclasificada'
+                when c0.rechazada then 'rechazada_hacienda'
+                when c0.el is null then 'fe_sin_local'
+                when ced.id is null then 'emisor_sin_proveedor'
+                -- 276 (D2): antes del arranque de la cuenta de un servicio: fuera, sin saldo inicial
+                when exists (select 1 from mar where mar.sup = ced.id and c0.fem < mar.arr) then 'anterior_a_la_marca'
+                -- 276: la marca de la 272 le gana a «servicio por banco» de la 211
+                when not exists (select 1 from mar where mar.sup = ced.id)
+                     and exists (select 1 from srv where srv.loc = c0.el and srv.ced = c0.ced) then 'servicio_banco'
+                when exists (select 1 from nofe where nofe.sup = ced.id and nofe.loc = c0.el) then 'no_emite_fe'
+                when c0.total is null then 'total_nulo'
+                -- una NC que no se pudo leer bien: _fe_notas no la cuenta (lado seguro: no suma). FE y ND sí cuentan.
+                when c0.tipo = 'nota_credito' and c0.estado_parseo <> 'ok' then 'nc_no_leida'
+           end as fuera
+      from c0 left join ced on ced.cedula = c0.ced
+  ),
+  -- FE que entran (debe de su cuenta): las NC firmes tienen que unirse a una de estas, de su misma cuenta
+  fin as materialized (
+    select c1.id, c1.sup, c1.el, c1.moneda from c1
+     where c1.fuera is null and c1.tipo in ('factura', 'tiquete', 'factura_compra')
+  ),
+  -- ── notas de crédito: efecto y vínculo de _fe_notas (212, una sola verdad) ──
+  nx as materialized (
+    select x.nota_id, x.factura_id, x.vinculo, x.efecto, x.descontado, x.devolucion_excede
+      from public._fe_notas(null, v_corte_d) x
+     where x.nota_tipo = 'nota_credito'
+  ),
+  na as (
+    select n.id, n.sup, n.el, n.moneda,
+           coalesce(bool_or(x.descontado), false) as descontado,
+           coalesce(bool_and(x.efecto in ('sin_efecto', 'sustituye')), false) as sin_efecto,
+           -- ronda 3 (X02): una devolución que devuelve más de lo comprado (`devolucion_excede`, 212/216) queda en duda
+           coalesce(bool_and(x.vinculo = 'unida' and x.efecto in ('anula', 'devolucion', 'ajuste_precio') and not x.devolucion_excede
+                             and exists (select 1 from fin where fin.id = x.factura_id and fin.sup = n.sup
+                                                              and fin.el = n.el and fin.moneda = n.moneda)), false) as firme
+      from c1 n left join nx x on x.nota_id = n.id
+     where n.tipo = 'nota_credito' and n.fuera is null
+     group by n.id, n.sup, n.el, n.moneda
+  ),
+  -- aviso «FE con pago anterior al corte» (borde inverso de 1.6): una foto con la clave de la FE unida a un pago de antes
+  pant as materialized (
+    select distinct d.clave_fe as clave
+      from public.documents d join public.cash_movements m on m.id = d.linked_movement_id
+     where m.created_at < v_corte and d.clave_fe in (select fin2.clave from c1 fin2 where fin2.fuera is null)
+  ),
+  -- 276: par de Caja de cada FE (caja_pendiente_fe de la 272): se muestra al lado, NO suma. «pagada» / «pagada_mano»
+  -- con la fecha en que se aprobó; vivo «por_pagar» o «vencida» (vence < hoy CR); borrado, rechazado o error: «sin_pago».
+  par as materialized (
+    select p.comprobante_id as fe, p.vence, p.monto as pmonto, p.estado as pest,
+           case when p.estado = 'ya_cargado' then mm.status when p.estado in ('generada', 'revisar') then m.status end as st,
+           case when p.estado = 'ya_cargado' then mm.id else m.id end as pmov,
+           (p.estado = 'ya_cargado' and mm.id is not null and mm.supplier_id is null) as mano_sin_prov
+      from public.caja_pendiente_fe p
+      left join public.cash_movements m on m.id = p.cash_movement_id
+      left join public.cash_movements mm on mm.id = p.pago_mano_id
+  ),
+  par1 as materialized (
+    select par.fe, par.pmonto, par.vence, par.pest, par.mano_sin_prov,
+           case when par.st = 'aprobado' then case when par.pest = 'ya_cargado' then 'pagada_mano' else 'pagada' end
+                when par.st = 'pendiente' then case when par.vence < v_hoy then 'vencida' else 'por_pagar' end
+                else 'sin_pago' end as pe,
+           case when par.st = 'aprobado' then
+                  coalesce((select max(e.edited_at) from public.movement_edits e
+                             where e.movement_id = par.pmov and e.changed -> 'status' ->> 'new' = 'aprobado'),
+                           (select x.created_at from public.cash_movements x where x.id = par.pmov)) end as pagado_en
+      from par
+  ),
+  fe_rows as (
+    select 'fe'::text as hecho, c1.id as hecho_id,
+           case when c1.tipo = 'nota_credito' then 'NC' when c1.tipo = 'nota_debito' then 'ND' else 'FE' end as clase,
+           case when c1.tipo = 'nota_credito' then 'haber' else 'debe' end as lado,
+           c1.sup, c1.el, c1.moneda, coalesce(c1.total, 0) as monto_hecho, c1.fem, c1.recibido_en,
+           case when c1.tipo <> 'nota_credito' or c1.fuera is not null then null
+                when na.descontado or na.sin_efecto then null
+                when na.firme then 'firme' else 'en_duda' end as nc,
+           case when c1.fuera is not null then c1.fuera
+                when c1.tipo = 'nota_credito' and na.descontado then 'nc_descontada'
+                when c1.tipo = 'nota_credito' and na.sin_efecto then 'nc_sin_efecto'
+           end as motivo,
+           case when c1.fuera in ('total_nulo', 'fe_sin_local') then c1.fuera end as duda,
+           '…' || right(c1.clave, 10) as ref,
+           jsonb_build_object('tipo', c1.tipo, 'consecutivo', c1.consecutivo, 'estado_parseo', c1.estado_parseo,
+                              'pago_anterior_corte', c1.clave in (select pant.clave from pant))
+           -- 276: el par de Caja, solo en las FE con pendiente de la 272 o de un proveedor de servicio (las demás, igual que antes)
+           || case when par1.fe is not null then
+                     jsonb_build_object('par', jsonb_build_object(
+                       'estado', par1.pe, 'vence', par1.vence, 'monto', par1.pmonto, 'revisar', par1.pest = 'revisar',
+                       'dias_vencida', case when par1.pe = 'vencida' then v_hoy - par1.vence end,
+                       'pagado_en', par1.pagado_en,
+                       'aviso', case when par1.mano_sin_prov then 'pago_sin_proveedor' end))
+                   when c1.tipo in ('factura', 'tiquete', 'factura_compra', 'nota_debito')
+                        and exists (select 1 from mar where mar.sup = c1.sup) then
+                     jsonb_build_object('par', jsonb_build_object('estado', 'sin_pago'))
+                   else '{}'::jsonb end as extra
+      from c1 left join na on na.id = c1.id left join par1 on par1.fe = c1.id
+  ),
+  -- ── Caja: pagos de mercadería e ingresos con proveedor o «Devolución de proveedor», registrados desde el corte ──
+  mv as materialized (
+    select m.id, m.movement_type, m.status, m.supplier_id as msup, m.location_id as loc, m.amount_crc,
+           coalesce(m.amount_usd, 0) as usd, m.currency::text as cur, m.exchange_rate as tc, m.created_at, m.description,
+           s.is_active as s_activo, s.cedula as s_ced
+      from public.cash_movements m
+      left join public.suppliers s on s.id = m.supplier_id
+     where m.created_at >= v_corte
+       and (m.movement_type = 'egreso_mercaderia'
+            -- 276 (D1): un egreso OPERATIVO con proveedor también es un pago (así paga la 272); y el pago a mano que tapa la
+            -- FE de un servicio (272, «ya_cargado») aunque no tenga proveedor (queda fuera «sin_proveedor», a la vista)
+            or (m.movement_type = 'egreso_operativo'
+                and (m.supplier_id is not null
+                     or m.id in (select p.pago_mano_id from public.caja_pendiente_fe p where p.pago_mano_id is not null)))
+            or (m.movement_type = 'ingreso' and (m.supplier_id is not null or m.description ilike 'Devolución de proveedor%')))
+  ),
+  -- aplicaciones vivas de créditos 053 CREADOS DESDE EL CORTE (un crédito anterior es saldo inicial: vale como plata)
+  -- 276: materializado (P2: inlinado hacía un nested loop por pago)
+  apl as materialized (
+    select a.applied_to_movement_id as mov, a.currency as cur, sum(a.amount_applied) as monto
+      from public.credit_applications a join public.supplier_credits s on s.id = a.credit_id
+     where not a.reversed and s.created_at >= v_corte and a.applied_to_movement_id in (select mv.id from mv)
+     group by 1, 2
+  ),
+  -- cuándo se pagó: último cambio a «aprobado» en la auditoría (052); si no hay, el registro
+  -- 276: materializado (P2: inlinado hacía un nested loop por pago)
+  ed as materialized (
+    select e.movement_id as mov, max(e.edited_at) as en
+      from public.movement_edits e
+     where e.movement_id in (select mv.id from mv) and e.changed -> 'status' ->> 'new' = 'aprobado'
+     group by 1
+  ),
+  -- Fotos de los pagos, UNA pasada (P2): cada FECHA DE FACTURA de un documento de tipo factura, tiquete o factura de
+  -- compra (ronda 4: una proforma, un comprobante de pago u «otro» no dicen la fecha de una factura). La fecha tiene que
+  -- ser una fecha real (AAAA-MM-DD, mes 01–12, día que existe en ese mes) y no posterior al día del registro del pago (hora
+  -- CR): una fecha futura o imposible es una lectura mala y no cuenta (ronda 4, Q02).
+  fotf0 as (
+    select d.linked_movement_id as mov, btrim(coalesce(x.v ->> 'fecha', '')) as ftxt,
+           (mv.created_at at time zone 'America/Costa_Rica')::date as creado
+      from public.documents d
+      -- 277: también las fotos de un pago OPERATIVO (un pago es un pago: X01 y B-1 lo miran igual que a la mercadería)
+      join mv on mv.id = d.linked_movement_id and mv.movement_type in ('egreso_mercaderia', 'egreso_operativo')
+     cross join lateral jsonb_array_elements(case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
+                                                  else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) x(v)
+     where coalesce(nullif(btrim(x.v ->> 'tipo'), ''), d.tipo) in ('factura', 'tiquete', 'factura_compra')
+  ),
+  -- ronda 5 (decisión del dueño 7-dic): la fecha se valida SIN lanzar errores (una lectura mala no puede romper la
+  -- consulta de nadie): año 2000–2099, mes 01–12, día que existe en ese mes; recién ahí make_date. Lo demás, null.
+  fotf as materialized (
+    select z.mov, z.fecha, z.creado, (z.fecha is not null and z.fecha <= z.creado) as valida
+      from (select f.mov, f.creado,
+                   case when f.ftxt ~ '^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+                        then case when substr(f.ftxt, 9, 2)::integer
+                                       <= extract(day from make_date(substr(f.ftxt, 1, 4)::integer, substr(f.ftxt, 6, 2)::integer, 1)
+                                                           + interval '1 month' - interval '1 day')
+                                  then make_date(substr(f.ftxt, 1, 4)::integer, substr(f.ftxt, 6, 2)::integer, substr(f.ftxt, 9, 2)::integer)
+                             end
+                   end as fecha
+              from fotf0 f) z
+  ),
+  -- por pago: B-1 y «con fecha de factura» (ronda 4, decisión del dueño 6-dic sobre Q03: con varias fechas de factura,
+  -- B-1 saca el pago solo si TODAS caen en su ventana, y el pago tiene fecha solo si TODAS son desde el corte). Ronda 5
+  -- (decisión del dueño 7-dic): TODAS las facturas del pago tienen que tener fecha válida (real y no posterior al
+  -- registro); con una sola sin fecha válida, el pago no tiene fecha y no sale por B-1.
+  fpp as (
+    select f.mov,
+           -- B-1: fecha de factura anterior al corte Y a 60 días o menos antes del registro del pago (decisión del dueño 6-dic:
+           -- una fecha más vieja es una lectura mala y el pago queda en la cuenta)
+           bool_and(f.valida and f.fecha < v_corte_d and f.fecha >= f.creado - 60) as b1,
+           -- ronda 3 (X01): un pago sin fecha de factura desde el corte puede ser de una factura vieja y tapar una FE nueva:
+           -- la cuenta no puede ser confiable (`pago_sin_fecha_factura`). No cambia el saldo.
+           bool_and(f.valida and f.fecha >= v_corte_d) as con_fecha
+      from fotf f group by f.mov
+  ),
+  b1 as (select fpp.mov from fpp where fpp.b1),
+  -- 277: pagos que son el pendiente de una FE de la 272 (o el pago a mano que la tapa): su factura y su fecha se conocen
+  pfe as materialized (
+    select p.cash_movement_id as mov from public.caja_pendiente_fe p where p.cash_movement_id is not null
+    union
+    select p.pago_mano_id from public.caja_pendiente_fe p where p.pago_mano_id is not null
+  ),
+  cfec as (select fpp.mov from fpp where fpp.con_fecha),
+  mv1 as (
+    select mv.*,
+           -- moneda y monto (1.7): «dudosa» = no se puede saber
+           case when mv.cur = 'USD' then case when mv.usd > 0 then 'USD' end
+                -- 276: dólares puros (el pendiente en $ de la 272: amount_usd > 0 y amount_crc = 0): ni mixto ni dudoso
+                when mv.usd > 0 and coalesce(mv.amount_crc, 0) = 0 then 'USD'
+                when mv.usd > 0 then case when coalesce(mv.tc, 0) <= 0 then null
+                                          when abs(mv.amount_crc - mv.usd * mv.tc) <= greatest(1, abs(mv.amount_crc) / 100) then 'USD'
+                                          else 'CRC' end
+                else 'CRC' end as pmon,
+           (mv.cur <> 'USD' and mv.usd > 0 and coalesce(mv.amount_crc, 0) <> 0 and coalesce(mv.tc, 0) > 0
+            and abs(mv.amount_crc - mv.usd * mv.tc) > greatest(1, abs(mv.amount_crc) / 100)) as mixto
+      from mv
+  ),
+  caja_rows as (
+    select case when mv1.movement_type = 'ingreso' then 'ingreso' else 'pago' end as hecho, mv1.id as hecho_id,
+           case when mv1.movement_type = 'ingreso' then 'devolucion' else 'pago' end as clase,
+           case when mv1.movement_type = 'ingreso' then 'debe' else 'haber' end as lado,
+           mv1.msup as sup, mv1.loc as el, coalesce(mv1.pmon, 'CRC') as moneda,
+           case when mv1.pmon = 'USD' then mv1.usd else mv1.amount_crc end
+             - case when mv1.movement_type in ('egreso_mercaderia', 'egreso_operativo') then coalesce(apl.monto, 0) else 0 end as monto_real,
+           mv1.amount_crc as monto_hecho,
+           case when mv1.movement_type = 'ingreso' then mv1.created_at else coalesce(ed.en, mv1.created_at) end as fecha,
+           mv1.created_at as registrado,
+           case when mv1.status is distinct from 'aprobado' then 'no_aprobado'
+                when mv1.msup is null then case when mv1.movement_type = 'ingreso' then 'devolucion_sin_asignar' else 'sin_proveedor' end
+                when not mv1.s_activo then 'proveedor_inactivo'
+                when mv1.s_ced is null then 'sin_cedula'
+                -- 276 (D2): pago registrado antes del arranque de la cuenta del servicio
+                when exists (select 1 from mar where mar.sup = mv1.msup and mv1.created_at < mar.arr) then 'anterior_a_la_marca'
+                -- 276: la marca le gana a «servicio por banco» (211)
+                when not exists (select 1 from mar where mar.sup = mv1.msup)
+                     and exists (select 1 from srv where srv.loc = mv1.loc and srv.ced = mv1.s_ced) then 'servicio_banco'
+                when exists (select 1 from nofe where nofe.sup = mv1.msup and nofe.loc = mv1.loc) then 'no_emite_fe'
+                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'
+                when mv1.created_at > now() then 'pago_fecha_futura'
+                when mv1.pmon is null then 'pago_moneda_dudosa'
+           end as motivo,
+           mv1.mixto, mv1.usd, apl.monto as aplicado, ed.en as aprobado_en, mv1.description, mv1.movement_type as mtipo,
+           -- 277 (hallazgo 4 del verificador de la 276): X01 también para el pago OPERATIVO: tiene fecha si su foto la
+           -- tiene (como la mercadería) o si es el pendiente de una FE de la 272 (o el pago a mano que la tapa)
+           case when mv1.movement_type = 'egreso_mercaderia' then mv1.id in (select cfec.mov from cfec)
+                when mv1.movement_type = 'egreso_operativo' then mv1.id in (select cfec.mov from cfec) or mv1.id in (select pfe.mov from pfe)
+                else true end as con_fecha
+      from mv1
+      left join apl on apl.mov = mv1.id and apl.cur = coalesce(mv1.pmon, 'CRC')
+      left join ed on ed.mov = mv1.id
+  )
+  select f.hecho, f.hecho_id, f.clase, f.lado, f.sup, f.el, f.moneda,
+         case when f.motivo is null then f.monto_hecho else 0 end, f.monto_hecho, f.fem, f.recibido_en, f.nc,
+         f.motivo is null, f.motivo, f.duda, f.ref, f.extra
+    from fe_rows f
+  union all
+  select r.hecho, r.hecho_id, r.clase, r.lado, r.sup, r.el, r.moneda,
+         case when r.motivo is null then r.monto_real else 0 end, r.monto_hecho, r.fecha, r.registrado, null::text,
+         r.motivo is null, r.motivo,
+         case when r.motivo in ('pago_fecha_futura', 'pago_moneda_dudosa', 'devolucion_sin_asignar') then r.motivo
+              when r.motivo is null and r.mixto then 'pago_mixto' end,
+         null::text,
+         jsonb_build_object('usd_aparte', case when r.mixto then r.usd end, 'aplicado', r.aplicado,
+                            'aprobado_en', r.aprobado_en, 'descripcion', left(r.description, 120),
+                            'con_fecha_factura', r.con_fecha)
+         -- 276: se marca el pago operativo (las demás filas, igual que antes)
+         || case when r.mtipo = 'egreso_operativo' then '{"operativo": true}'::jsonb else '{}'::jsonb end
+    from caja_rows r;
+end;
+$function$;
+comment on function public._cc_movimientos() is
+  'Mig 235 + 276 + 277 (servicios: operativo con proveedor = pago, arranque por la primera marca de la 272, la marca le gana a «servicio por banco», USD puro, par de Caja por FE en extra.par; 277: X01 y B-1 también miran las fotos del pago operativo, y el pendiente de una FE de la 272 tiene fecha). Cuenta corriente por proveedor: una fila por hecho de la ventana (FE, ND, NC, pago, devolución) con su cuenta (proveedor con cédula, local, moneda), lado, monto y fecha; si no entra, el motivo (fuera de cuenta). Interna: la llaman _cc_cuentas y las dos públicas. No usa fe_cruces ni fe_pago_grupos.';
+
+revoke all on function public._cc_movimientos() from public, anon, authenticated;
+
+do $huella277$
+begin
+  if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from '4c4b7760836b24ffb4020d465657ea9b'
+     or (select p.provolatile = 's' and p.prosecdef from pg_proc p where p.oid = 'public._cc_movimientos()'::regprocedure) is not true
+     or has_function_privilege('authenticated', 'public._cc_movimientos()', 'execute')
+     or has_function_privilege('anon', 'public._cc_movimientos()', 'execute') then
+    raise exception '277: no quedó como se esperaba';
+  end if;
+end
+$huella277$;
+
+commit;

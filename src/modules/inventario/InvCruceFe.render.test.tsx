@@ -48,7 +48,8 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../../shared/api/feCruce', () => api)
 vi.mock('../../shared/api/feServicios', () => srv)
-const cc = vi.hoisted(() => ({ getSaldosProveedores: vi.fn(), getEstadoDeCuenta: vi.fn() }))
+const cc = vi.hoisted(() => ({ getSaldosProveedores: vi.fn(), getEstadoDeCuenta: vi.fn(),
+  getServicios: vi.fn(async (...args: unknown[]) => { void args; return { ok: true, data: { corte: null, hoy: null, marcados: [], sin_cuenta: [], por_banco_sin_marca: [] } } }) }))
 vi.mock('../../shared/api/cuentaCorriente', () => cc)
 vi.mock('../../shared/api/cash', () => ({ getSuppliers: vi.fn(async () => [{ id: 'sup-1', name: 'Proveedor de prueba 1', is_active: true }]) }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }, { id: 'local-b', name: 'Local B' }]) }))

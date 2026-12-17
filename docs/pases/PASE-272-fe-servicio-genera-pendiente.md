@@ -91,7 +91,7 @@ No cambia montos, estados ni ningún otro movimiento. Después de la firma, el t
 - Factura reclasificada después («otra empresa», «personal», «otro local») o rechazada por Hacienda después de generar el pendiente:
   hoy el pendiente queda; falta pasarlo a «revisar».
 - Nota de débito de un servicio marcado: hoy no genera ni avisa.
-- FERCOSTA por código de cliente (2964 restaurante · 2963 / 3389 otra empresa): el código **no viene** en las columnas leídas de la FE;
+- proveedor X por cuenta de receptor (cuenta A = restaurante · cuentas B y C = otra empresa): el código **no viene** en las columnas leídas de la FE;
   confirmar dónde viene en el XML antes de hacer la regla (ver el PR).
 - Cuenta corriente (235) y la lista vieja de Caja → Proveedores cuentan como pago solo `egreso_mercaderia`: un servicio pagado como
   operativo no resta allí (la ficha nueva de /proveedores sí lo muestra).

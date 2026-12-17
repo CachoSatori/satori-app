@@ -6,6 +6,7 @@ nada: imprime el SQL. Todo termina en un ERROR que descarta la transacción («2
   python3 scripts/sql/276_pruebas.py > /tmp/276.sql        # casos + invariantes + R1 + mutaciones + vuelta atrás + P2
   python3 scripts/sql/276_pruebas.py --pares               # muestra los pares viejo → nuevo (diff 235 → 276)
   python3 scripts/sql/276_pruebas.py --p2                  # solo aplicar + P2 (con la línea de base de la 235)
+  python3 scripts/sql/276_pruebas.py --sobre-277           # la misma batería con la 276 ya viva y la 277 encima (#570)
 
 Para que entre en el conector, la 276 se arma con `replace` sobre los cuerpos VIVOS de la 235: los pares salen del diff entre
 los cuerpos de supabase/migrations/235_cc_proveedor_cuenta.sql y supabase/migrations/276_cc_servicios.sql, y la batería
@@ -19,6 +20,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 M235 = (RAIZ / 'supabase/migrations/235_cc_proveedor_cuenta.sql').read_text()
 M276 = (RAIZ / 'supabase/migrations/276_cc_servicios.sql').read_text()
 BATERIA = RAIZ / 'scripts/sql/276_pruebas.sql'
+M277 = RAIZ / 'supabase/migrations/277_cc_operativo_x01.sql'
 FUNCS = {'mov': ('_cc_movimientos', 'public._cc_movimientos()'), 'cue': ('_cc_cuentas', 'public._cc_cuentas(text,jsonb)'),
          'sal': ('cc_proveedores_saldos', 'public.cc_proveedores_saldos(text)'),
          'cta': ('cc_proveedor_cuenta', 'public.cc_proveedor_cuenta(uuid,text,text)')}
@@ -119,10 +121,15 @@ def _compacto(txt: str) -> str:
                      or l.strip().startswith('-- @@'))
 
 
-def armar(solo_p2: bool = False) -> str:
+def armar(solo_p2: bool = False, sobre_277: bool = False) -> str:
+    # --sobre-277 (#570): staging ya tiene la 276 viva; «antes» = la 276 y la de movimientos se arma hasta la 277. Guarda y
+    # huella, las de la 277. Lo que la 277 cambia a propósito (X01/B-1 del operativo) aparece como caso que cae: se explica.
+    m277 = M277.read_text() if sobre_277 else ''
     filas_b, filas_p = [], []
     for f, (nombre, sig) in FUNCS.items():
         v, n = cuerpo(M235, nombre), cuerpo(M276, nombre)
+        if sobre_277:
+            v, n = n, (cuerpo(m277, nombre) if nombre == '_cc_movimientos' else n)
         filas_b.append(f"('{f}', '{sig}', {q(cabecera(M276, nombre))}, null, '{hashlib.md5(v.encode()).hexdigest()}', "
                        f"'{hashlib.md5(n.encode()).hexdigest()}', null)")
         for i, (a, b) in enumerate(pares(v, n)):
@@ -134,15 +141,23 @@ def armar(solo_p2: bool = False) -> str:
         partes = re.split(r'(?m)^(?=-- ═+ )', texto)
         texto = ''.join(x for x in partes if not re.match(r'-- ═+ (CASOS|LECTURAS|MUTACIONES|VUELTA)', x))
     sql = _compacto(texto)
-    sql = sql.replace('-- @@GUARDA@@', bloque(M276, 'guarda276'))
+    sql = sql.replace('-- @@GUARDA@@', bloque(m277, 'guarda277') if sobre_277 else bloque(M276, 'guarda276'))
     sql = sql.replace('-- @@PARES@@', 'insert into _b276 values\n' + ',\n'.join(filas_b) + ';\ninsert into _p276 values\n'
                       + ',\n'.join(filas_p) + ';')
     sql = sql.replace('-- @@SERVICIOS@@', f"insert into _s276 values ({q(serv)}, '{hashlib.md5(cuerpo(serv, 'cc_servicios').encode()).hexdigest()}');")
-    sql = sql.replace('-- @@HUELLA@@', bloque(M276, 'huella276'))
+    sql = sql.replace('-- @@HUELLA@@', bloque(m277, 'huella277') if sobre_277 else bloque(M276, 'huella276'))
     muts = []
     for nombre, f, v, n, esp in MUTACIONES:
         muts.append(f"select pg_temp.mutar('{nombre}', '{f}', {q(v)}, {q(n)}, '{esp}');")
     sql = sql.replace('-- @@MUTACIONES@@', '\n'.join(muts)) if not solo_p2 else sql
+    if sobre_277:
+        # lo que la 277 cambia a propósito: un pago operativo a mano sin foto de su factura trae la duda X01 (no cambia saldos
+        # ni estados; corrida del 17-dic en staging: 72 de 75 con los esperados de la 276, las 3 que cambian son estas)
+        for viejo, nuevo in [("'a_revisar|a_revisar|10000|20000|10000|10000|0|pago_de_mas'", "'a_revisar|a_revisar|10000|20000|10000|10000|0|pago_de_mas+pago_sin_fecha_factura'"),
+                             ("'-|al_dia|10000|10000|0|0|0|')", "'-|al_dia|10000|10000|0|0|0|pago_sin_fecha_factura')"),
+                             ("'-|a_revisar|600|10000|9400|9400|0|pago_de_mas'", "'-|a_revisar|600|10000|9400|9400|0|pago_de_mas+pago_sin_fecha_factura'")]:
+            assert sql.count(viejo) == 1, viejo
+            sql = sql.replace(viejo, nuevo)
     assert not re.search(r'-- @@\w+@@', sql), 'falta un marcador'
     return sql
 
@@ -163,4 +178,4 @@ if __name__ == '__main__':
             for a, b in pares(cuerpo(M235, nombre), cuerpo(M276, nombre)):
                 print(f'── {f}\n- {a!r}\n+ {b!r}')
         sys.exit(0)
-    sys.stdout.write(armar('--p2' in sys.argv))
+    sys.stdout.write(armar('--p2' in sys.argv, '--sobre-277' in sys.argv))

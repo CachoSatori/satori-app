@@ -1111,6 +1111,12 @@
       "bloque": "operacion3",
       "rama": "claude/servicios-cc-fase1",
       "destino": "Servicios en la cuenta corriente de proveedores, FASE 1 solo lectura (docs/specs/SPEC-servicios-cuenta-corriente.md; decisiones del dueño 16-dic D1 a, D2 a, D3 a, D4–D8 recomendadas; número dado por el coordinador: prod = staging = 275). Reemplaza con guarda md5 (cuerpos de la 235, prod = staging = repo el 17-dic) _cc_movimientos (mismo tipo: D1 egreso operativo aprobado con proveedor = pago; D2 la cuenta de un servicio arranca el día CR de su primera marca 272, lo anterior fuera «anterior_a_la_marca»; la marca le gana a «servicio por banco» de la 211; USD puro con amount_crc = 0; par de Caja por FE en extra.par; apl y ed materializados por P2), _cc_cuentas (drop + create: suma es_servicio y estado_servicio de §4; el estado de la 235 no cambia), cc_proveedores_saldos y cc_proveedor_cuenta (solo agregan claves). Nueva cc_servicios(local) (owner y contador; resto 42501). Sin tablas; no escribe nada (I5); no toca fe_conciliacion, _fe_notas, _fe_pendiente_generar, 272/275, sagrados ni pantallas; sin pg_net. PR en borrador con firma."
+    },
+    "277": {
+      "nombre": "cc_operativo_x01",
+      "bloque": "operacion3",
+      "rama": "claude/servicios-cc-fase2",
+      "destino": "Cuenta corriente: el pago OPERATIVO a un proveedor pasa por el control X01 («pago sin fecha de factura») y B-1, como la mercadería (hallazgo 4 del verificador de la 276; PASE-276 «Para la fase 2»; número dado por el coordinador: prod = staging = 276). Reemplaza con guarda md5 (cuerpo de la 276, prod = staging = repo el 17-dic) solo _cc_movimientos: fotf0 también lee las fotos de un egreso operativo y con_fecha del operativo = foto con fecha desde el corte O pendiente de una FE de la 272 (cash_movement_id o pago_mano_id de caja_pendiente_fe). Mercadería e ingresos sin cambios. Mismo tipo de salida; no cambia saldos (X01 solo impide «confiable»); no toca _cc_cuentas, las públicas, cc_servicios, tablas ni datos; no escribe cash_movements (I5); sin pg_net. Va en el PR de pantalla de la fase 2 (sección Servicios), en borrador con firma."
     }
   },
   "omitidas": {

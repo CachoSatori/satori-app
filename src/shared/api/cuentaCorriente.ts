@@ -5,7 +5,10 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { parsearEstadoDeCuenta, parsearSaldos, type EstadoDeCuenta, type Saldos } from '../fe/cuentaCorriente'
+import {
+  parsearEstadoDeCuenta, parsearMarcas, parsearSaldos, parsearServicios, serviciosSinCuenta,
+  type EstadoDeCuenta, type FilaMarca, type Saldos, type Servicios,
+} from '../fe/cuentaCorriente'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -38,4 +41,29 @@ export function getSaldosProveedores(local: string | null): Promise<Resultado<Sa
 export function getEstadoDeCuenta(proveedor: string, local: string, moneda = 'CRC'): Promise<Resultado<EstadoDeCuenta>> {
   return rpc('cc_proveedor_cuenta', { p_proveedor: proveedor, p_local: local, p_moneda: moneda },
              'No se pudo leer el estado de cuenta. Revisá la conexión y tocá «Reintentar».', parsearEstadoDeCuenta)
+}
+
+/** (276, fase 2) Servicios del local: cuentas de servicio con su estado (cc_servicios, owner y contador) + los marcados
+ *  que todavía no tienen cuenta (hallazgo 2: se leen de la bitácora de marcas de la 272, que owner y contador pueden
+ *  leer) + los servicios por banco sin marca. Si la bitácora no se puede leer, la lista de «sin cuenta» queda vacía:
+ *  nunca se inventa un servicio. */
+export async function getServicios(local: string | null): Promise<Resultado<Servicios>> {
+  const porDefecto = 'No se pudieron leer los servicios. Revisá la conexión y tocá «Reintentar».'
+  const [r, marcas] = await Promise.all([
+    rpc('cc_servicios', { p_local: local }, porDefecto, parsearServicios),
+    leerMarcas(),
+  ])
+  if (!r.ok) return r
+  return { ok: true, data: { ...r.data, sin_cuenta: serviciosSinCuenta(r.data.marcados, marcas) } }
+}
+
+async function leerMarcas(): Promise<FilaMarca[]> {
+  try {
+    const { data, error } = await sb.from('proveedor_fe_pendiente_marca')
+      .select('supplier_id, activo, vigente, desde, suppliers(name, cedula)').eq('activo', true)
+    if (error) return []
+    return parsearMarcas(data)
+  } catch {
+    return []
+  }
 }

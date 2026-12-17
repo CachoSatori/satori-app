@@ -14,16 +14,22 @@
  *    estado de cuenta y en su fila de movimiento.
  *  · Multi-local: selector con la regla única de `ordenLocales.ts` (Santa Teresa por defecto, nada fijo).
  *  · Sin botones que muevan plata. «Créditos pedidos» (G-029, PR 5) tiene su lugar previsto, vacío hasta que exista.
+ *  · (276, fase 2) Sección «Servicios»: los proveedores con la marca de la 272 (cuenta desde la primera marca), con los
+ *    cuatro contadores de la spec §4, los marcados que todavía no tienen cuenta (hallazgo 2) y los servicios por banco
+ *    sin marca. En el estado de cuenta, columna «En Caja» (el par de Caja de cada factura, §2.5) y lo anterior a la marca
+ *    en gris («Anterior a la marca: no se cuenta»).
  */
 import { useCallback, useEffect, useState } from 'react'
-import { getEstadoDeCuenta, getSaldosProveedores } from '../../shared/api/cuentaCorriente'
+import { getEstadoDeCuenta, getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { monto } from '../../shared/fe/cruce'
 import { fmtDate, dateCR } from '../../shared/utils'
 import {
-  avisosEstadoDeCuenta, diaCR, nombreMes, textoCajaAnotado, textoClase, textoFuera, textoMotivo, textoSinCuenta, titularCuenta,
-  veCuentaCorriente, type CuentaFila, type EstadoDeCuenta, type MovimientoCuenta, type Saldos,
+  avisosEstadoDeCuenta, contadoresServicios, diaCR, diaMes, ESTADO_SERVICIO, filaPorBanco, filaServicio, nombreMes, parDe,
+  resumenServicio, servicioComoCuenta, textoCajaAnotado, textoClase, textoFuera, textoMotivo, textosPar, textoSinCuenta, titularCuenta,
+  veCuentaCorriente, type CuentaFila, type EstadoDeCuenta, type EstadoServicio, type MovimientoCuenta, type ResumenServicio, type Saldos,
+  type ServicioFila, type Servicios,
 } from '../../shared/fe/cuentaCorriente'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -63,20 +69,25 @@ export function CajaAnotado({ v, moneda }: { v: number | null; moneda: string })
   return <p data-bloque="caja-anotado" style={{ ...GRIS, ...ENVUELVE, margin: '0.4rem 0 0' }}>💳 {t}</p>
 }
 
+const pideServicios = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('cc') === 'servicios'
+
 function CuentaCorriente() {
-  const [abierto, setAbierto] = useState(false)
+  const [abierto, setAbierto] = useState(pideServicios)
   const [locales, setLocales] = useState<{ id: string; name: string }[] | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   const [saldos, setSaldos] = useState<Saldos | null>(null)
+  const [servicios, setServicios] = useState<{ ok: true; data: Servicios } | { ok: false; error: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(false)
   const [elegida, setElegida] = useState<CuentaFila | null>(null)
 
-  // Todo se lee desde los toques (abrir, cambiar de local, «Reintentar»): nada se pide hasta abrir la entrada.
+  // Todo se lee desde los toques (abrir, cambiar de local, «Reintentar»): nada se pide hasta abrir la entrada. Saldos y
+  // servicios en paralelo; si fallan los servicios, la lista de saldos se muestra igual (con su error en la sección).
   const leer = useCallback(async (loc: string) => {
     setCargando(true); setError(null)
-    const r = await getSaldosProveedores(loc)
+    const [r, sv] = await Promise.all([getSaldosProveedores(loc), getServicios(loc)])
     setCargando(false)
+    setServicios(sv)
     if (r.ok) setSaldos(r.data)
     else { setSaldos(null); setError(r.error) }
   }, [])
@@ -93,6 +104,17 @@ function CuentaCorriente() {
     if (id) await leer(id)
     else setCargando(false)
   }, [leer])
+
+  // (§3.2) la ficha de /proveedores enlaza acá con `?cc=servicios`: la entrada se abre sola y baja a la sección
+  useEffect(() => {
+    if (!pideServicios()) return
+    const t = setTimeout(() => { void leerLocales() }, 0)
+    return () => clearTimeout(t)
+  }, [leerLocales])
+  useEffect(() => {
+    if (!abierto || !saldos || !pideServicios()) return
+    document.querySelector('[data-bloque="servicios"]')?.scrollIntoView?.({ block: 'start' })
+  }, [abierto, saldos, servicios])
 
   const alternar = () => {
     const abre = !abierto
@@ -143,7 +165,7 @@ function CuentaCorriente() {
           {!cargando && !error && saldos && local && (
             elegida
               ? <EstadoCuentaVista key={`${elegida.supplier_id}|${elegida.location_id}|${elegida.moneda}`} cuenta={elegida} local={local} volver={() => setElegida(null)} />
-              : <ListaSaldos saldos={saldos} local={local} abrir={setElegida} />
+              : <ListaSaldos saldos={saldos} servicios={servicios} local={local} abrir={setElegida} reintentar={reintentar} />
           )}
         </div>
       )}
@@ -151,7 +173,10 @@ function CuentaCorriente() {
   )
 }
 
-function ListaSaldos({ saldos, local, abrir }: { saldos: Saldos; local: string; abrir: (c: CuentaFila) => void }) {
+function ListaSaldos({ saldos, servicios, local, abrir, reintentar }: {
+  saldos: Saldos; servicios: { ok: true; data: Servicios } | { ok: false; error: string } | null; local: string
+  abrir: (c: CuentaFila) => void; reintentar: () => void
+}) {
   const c = saldos.contadores
   const corte = saldos.corte && dateCR(saldos.corte) ? fmtDate(dateCR(saldos.corte)) : null
   const noListadas = c.al_dia + c.le_debemos
@@ -203,6 +228,14 @@ function ListaSaldos({ saldos, local, abrir }: { saldos: Saldos; local: string; 
         </div>
       )}
 
+      {servicios && (servicios.ok
+        ? <SeccionServicios sv={servicios.data} abrir={abrir} />
+        : (
+          <div className="tips-error" role="alert" data-bloque="error-servicios" style={{ margin: '0.75rem 0' }}>
+            <span>{servicios.error}</span><button type="button" onClick={reintentar}>Reintentar</button>
+          </div>
+        ))}
+
       {saldos.sin_cuenta.length > 0 && (
         <div data-bloque="sin-cuenta" style={{ marginTop: '0.75rem' }}>
           <div className="vt-sl" style={{ marginTop: 0 }}>Sin cuenta</div>
@@ -210,7 +243,7 @@ function ListaSaldos({ saldos, local, abrir }: { saldos: Saldos; local: string; 
             const t = textoSinCuenta(s.motivo)
             return (
               <div key={s.motivo} data-sin-cuenta={s.motivo} style={{ ...ENVUELVE, fontSize: '0.8rem', marginBottom: '0.35rem' }}>
-                <strong>{t.texto}</strong>: {s.cuentas} · {s.pagos === 1 ? '1 pago' : `${s.pagos} pagos`}. <span style={{ color: 'var(--c-gris)' }}>{t.queHacer}</span>
+                <strong>{t.texto}</strong>: {s.cuentas}{s.motivo === 'servicio_banco' ? '' : ` · ${s.pagos === 1 ? '1 pago' : `${s.pagos} pagos`}`}. <span style={{ color: 'var(--c-gris)' }}>{t.queHacer}</span>
               </div>
             )
           })}
@@ -228,7 +261,103 @@ function ListaSaldos({ saldos, local, abrir }: { saldos: Saldos; local: string; 
   )
 }
 
-function MovimientoFila({ m, moneda }: { m: MovimientoCuenta; moneda: string }) {
+const fechaLarga = (d: string | null): string => (d ? fmtDate(d) : '—')
+
+/** Etiqueta y explicación del estado de un servicio (spec §4), en palabras. */
+export function EstadoServicioTexto({ e }: { e: EstadoServicio }) {
+  const t = ESTADO_SERVICIO[e]
+  return (
+    <div data-estado-servicio={e} style={{ fontSize: '0.8rem', margin: '0.2rem 0 0' }}>
+      <strong style={{ color: t.alerta ? 'var(--c-laca)' : 'var(--c-teal)' }}>{t.etiqueta}</strong>{' '}
+      <span style={{ color: 'var(--c-gris)' }}>{t.explicacion}</span>
+    </div>
+  )
+}
+
+/** (276, fase 2) Sección «Servicios» de «Proveedores que nos deben» (spec §3.1; owner y contador: el padre ya filtró el rol). */
+function SeccionServicios({ sv, abrir }: { sv: Servicios; abrir: (c: CuentaFila) => void }) {
+  const c = contadoresServicios(sv.marcados)
+  const vacio = sv.marcados.length === 0 && sv.sin_cuenta.length === 0
+  return (
+    <div data-bloque="servicios" style={{ marginTop: '1rem' }}>
+      <div className="vt-sl" style={{ marginTop: 0 }}>Servicios (agua, internet, alquileres)</div>
+      <div className="vt-kpi-grid" style={{ margin: '0 0 0.5rem' }}>
+        <div className={`vt-kpi${c.al_dia ? ' green' : ''}`} data-contador-servicio="al_dia">
+          <div className="vt-kpi-label">Al día</div><div className="vt-kpi-val">{c.al_dia}</div>
+        </div>
+        <div className="vt-kpi" data-contador-servicio="por_pagar">
+          <div className="vt-kpi-label">Por pagar</div><div className="vt-kpi-val">{c.por_pagar}</div>
+        </div>
+        <div className={`vt-kpi${c.vencido ? ' red' : ''}`} data-contador-servicio="vencido">
+          <div className="vt-kpi-label">Vencidos</div><div className="vt-kpi-val">{c.vencido}</div>
+        </div>
+        <div className={`vt-kpi${c.factura_sin_pago ? ' red' : ''}`} data-contador-servicio="factura_sin_pago">
+          <div className="vt-kpi-label">Facturas sin pago</div><div className="vt-kpi-val">{c.factura_sin_pago}</div>
+        </div>
+      </div>
+
+      {vacio
+        ? <p data-bloque="servicios-vacio" style={{ fontSize: '0.85rem', margin: '0 0 0.5rem' }}>No hay servicios marcados.</p>
+        : sv.marcados.map(s => <ServicioFilaVista key={`${s.supplier_id}|${s.location_id}|${s.moneda}`} s={s} abrir={abrir} />)}
+
+      {/* hallazgo 2 del verificador de la 276 (no está en §3.1): marcados que todavía no tienen cuenta en este local */}
+      {sv.sin_cuenta.map(s => (
+        <div key={s.supplier_id} data-servicio-sin-cuenta={s.supplier_id} style={{ ...ENVUELVE, fontSize: '0.8rem', margin: '0.25rem 0 0.5rem' }}>
+          {s.proveedor}{s.arranque ? ` · marcado desde el ${diaMes(s.arranque)}` : ''} ·{' '}
+          {s.sin_cedula
+            ? 'sin cédula no hay cuenta: cargale la cédula en Proveedores.'
+            : 'todavía no hay facturas desde la marca en este local.'}
+          {!s.marcado_hoy && ' Ya no está marcado.'}
+        </div>
+      ))}
+
+      {sv.por_banco_sin_marca.map((b, i) => (
+        <div key={`${b.location_id}|${b.supplier_id ?? b.emisor ?? i}`} data-servicio-banco={b.supplier_id ?? ''}
+          style={{ ...ENVUELVE, fontSize: '0.8rem', margin: '0.25rem 0 0.5rem', color: 'var(--c-gris)' }}>
+          {filaPorBanco(b, sv.corte)}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ServicioFilaVista({ s, abrir }: { s: ServicioFila; abrir: (c: CuentaFila) => void }) {
+  // los montos y fechas de la fila (§3.1) salen del par de Caja de cada factura: se lee el estado de cuenta del servicio
+  const [r, setR] = useState<ResumenServicio | null>(null)
+  const necesita = s.estado_servicio !== 'a_revisar' && s.estado_servicio !== 'confiable'
+  useEffect(() => {
+    if (!necesita) return
+    let vivo = true
+    void getEstadoDeCuenta(s.supplier_id, s.location_id, s.moneda).then(x => { if (vivo && x.ok) setR(resumenServicio(x.data)) })
+    return () => { vivo = false }
+  }, [s.supplier_id, s.location_id, s.moneda, necesita])
+  const ir = () => abrir(servicioComoCuenta(s))
+  const rojo = s.estado_servicio === 'vencido'
+  return (
+    <div role="button" tabIndex={0} data-servicio={s.supplier_id} data-estado-servicio-fila={s.estado_servicio}
+      onClick={ir} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir() } }}
+      style={{ border: '1px solid var(--c-linea)', borderRadius: 8, padding: '0.6rem 0.75rem', marginBottom: '0.5rem', cursor: 'pointer' }}>
+      <div data-fila-texto style={{ ...ENVUELVE, fontWeight: 600, color: rojo ? 'var(--c-laca)' : undefined }}>{filaServicio(s, r)}</div>
+      {!necesita && <MotivosEnPalabras claves={s.motivos} />}
+      {!s.marcado_hoy && <div style={GRIS}>Ya no está marcado: sus facturas nuevas no generan pendiente.</div>}
+    </div>
+  )
+}
+
+/** Columna «En Caja» (spec §2.5): el par de Caja de una factura de servicio. Se muestra; NO suma. */
+function EnCaja({ m }: { m: MovimientoCuenta }) {
+  const p = parDe(m)
+  // una factura que no cuenta (p. ej. anterior a la marca) sin pendiente no dice «Sin pago en la app»: ya dice por qué no cuenta
+  if (!p || (!m.dentro && p.estado === 'sin_pago')) return null
+  const t = textosPar(p)
+  return (
+    <div data-en-caja={p.estado} style={{ color: t.alerta ? 'var(--c-laca)' : undefined }}>
+      {t.lineas.map(l => <div key={l}>{l}</div>)}
+    </div>
+  )
+}
+
+function MovimientoFila({ m, moneda, conCaja }: { m: MovimientoCuenta; moneda: string; conCaja: boolean }) {
   const signo = m.lado === 'haber' ? '−' : '+'
   const descripcion = typeof m.extra.descripcion === 'string' ? m.extra.descripcion : null
   return (
@@ -244,6 +373,7 @@ function MovimientoFila({ m, moneda }: { m: MovimientoCuenta; moneda: string }) 
         {monto(m.dentro ? m.monto : m.monto_hecho, moneda)}
       </td>
       <td aria-label={m.lado === 'haber' ? 'baja lo que le debemos' : 'sube lo que le debemos'} style={{ width: 16 }}>{m.dentro ? signo : ''}</td>
+      {conCaja && <td style={{ ...ENVUELVE, fontSize: '0.72rem' }}><EnCaja m={m} /></td>}
     </tr>
   )
 }
@@ -264,6 +394,9 @@ export function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFil
   }, [cuenta, local, vuelta])
 
   const moneda = cuenta.moneda
+  // la columna «En Caja» solo aparece si alguna factura trae su par (servicios): las demás cuentas, igual que antes
+  const conCaja = !!ec && ec.movimientos.some(m => parDe(m) !== null)
+  const estadoServicio = ec?.cuenta?.estado_servicio ?? cuenta.estado_servicio ?? null
   return (
     <div data-vista="estado-de-cuenta">
       <button type="button" className="vt-range-btn" onClick={volver} style={{ marginBottom: '0.5rem' }}>← Proveedores</button>
@@ -276,6 +409,12 @@ export function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFil
       {!ec && !error && <p style={{ ...GRIS, opacity: 0.7 }}>Cargando…</p>}
       {ec && (
         <>
+          {ec.es_servicio && (
+            <div data-bloque="servicio-cabecera" style={{ margin: '0.3rem 0 0' }}>
+              <div style={GRIS}>Servicio{ec.arranque ? ` · su cuenta arranca el ${fechaLarga(ec.arranque)} (primera marca)` : ''}.</div>
+              {estadoServicio && <EstadoServicioTexto e={estadoServicio} />}
+            </div>
+          )}
           {ec.cuenta && (
             <div className="vt-kpi-grid" style={{ margin: '0.75rem 0' }}>
               <div className="vt-kpi"><div className="vt-kpi-label">Facturado</div><div className="vt-kpi-val">{monto(ec.cuenta.debe, moneda)}</div></div>
@@ -285,7 +424,7 @@ export function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFil
           )}
           <MotivosEnPalabras claves={ec.cuenta?.motivos ?? []} />
 
-          {avisosEstadoDeCuenta(ec.avisos, ec.corte).map(a => (
+          {avisosEstadoDeCuenta(ec.avisos, ec.corte, ec.arranque).map(a => (
             <p key={a.clave} data-aviso={a.clave} style={{ ...ENVUELVE, fontSize: '0.8rem', color: 'var(--c-laca)', margin: '0.4rem 0' }}>⚠ {a.texto}</p>
           ))}
           <CajaAnotado v={moneda === 'CRC' ? ec.caja_anotado : null} moneda={moneda} />
@@ -319,11 +458,13 @@ export function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFil
           {ec.movimientos.length === 0 ? <p style={GRIS}>Sin movimientos.</p> : (
             <div style={{ overflowX: 'auto' }}>
               <table data-bloque="movimientos" style={{ width: '100%', fontSize: '0.78rem', borderCollapse: 'collapse' }}>
-                <thead><tr><th style={{ textAlign: 'left' }}>Fecha</th><th style={{ textAlign: 'left' }}>Qué</th><th style={{ textAlign: 'right' }}>Monto</th><th /></tr></thead>
-                <tbody>{ec.movimientos.map(m => <MovimientoFila key={`${m.hecho}|${m.id}`} m={m} moneda={moneda} />)}</tbody>
+                <thead><tr><th style={{ textAlign: 'left' }}>Fecha</th><th style={{ textAlign: 'left' }}>Qué</th><th style={{ textAlign: 'right' }}>Monto</th><th />
+                  {conCaja && <th style={{ textAlign: 'left' }}>En Caja</th>}</tr></thead>
+                <tbody>{ec.movimientos.map(m => <MovimientoFila key={`${m.hecho}|${m.id}`} m={m} moneda={moneda} conCaja={conCaja} />)}</tbody>
               </table>
               <p style={{ ...GRIS, margin: '0.3rem 0 0' }}>
                 + sube lo que le debemos (facturas) · − lo baja (pagos y notas de crédito). Lo tachado no cuenta y dice por qué.
+                {conCaja && ' «En Caja»: qué pasó con el pago de cada factura en Caja → Pendientes. Se muestra; no suma.'}
               </p>
             </div>
           )}

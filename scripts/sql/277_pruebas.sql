@@ -1,6 +1,6 @@
 -- 277_pruebas · X01 y B-1 también para el pago OPERATIVO (hallazgo 4 del verificador de la 276).
 -- STAGING (ref hwiatgic…) en UNA transacción descartada: arma los casos con la 276 viva (foto «antes»), aplica la 277 tal
--- cual, corre X01–X06 + «lo que no es operativo no cambia» (R1) + I5, cada MUTACIÓN (en una subtransacción que se deshace),
+-- cual, corre X01–X07 + «lo que no es operativo no cambia» (R1) + I5, cada MUTACIÓN (en una subtransacción que se deshace),
 -- la vuelta atrás y la P2; termina en un ERROR que descarta todo («277-OK …» o «277-FALLAN …»). Nunca contra PROD.
 -- Se arma con scripts/sql/277_pruebas.py. Ayudantes: los de la batería de la 276 (todo ficticio, cédulas 3101276NNNNN).
 begin;
@@ -177,6 +177,11 @@ begin
   -- X06 operativo con una PROFORMA fechada (no dice la fecha de una factura) → sin fecha
   perform pg_temp.prov(906); perform pg_temp.fe('X06f', 906, pg_temp.dd(10), 10000);
   perform pg_temp.pago('X06p', 906, 10000, pg_temp.dd(9)); perform pg_temp.foto('X06', 'X06p', (pg_temp.dd(10) at time zone 'America/Costa_Rica')::date, 'proforma');
+  -- X07 (ronda 3) servicio: el pendiente de la 272 pagado con una foto de una factura de antes del corte → sigue siendo pago
+  perform pg_temp.prov(907); perform pg_temp.marca(907, pg_temp.dd(20));
+  perform pg_temp.fe('X07f', 907, pg_temp.dd(10), 5000); perform pg_temp.pagar('X07f');
+  perform pg_temp.reg('X07p', pg_temp.pmov('X07f'));
+  perform pg_temp.foto('X07', 'X07p', (pg_temp.dd(45) at time zone 'America/Costa_Rica')::date);
 end
 $casos$;
 
@@ -209,6 +214,10 @@ create function pg_temp.chequeos() returns table (caso text, ok boolean, detalle
   union all
   select 'X04 operativo con foto de factura de antes del corte (≤ 60 d) → sale por B-1 (factura_anterior_corte)',
          pg_temp.mot('X04p') = 'factura_anterior_corte', pg_temp.mot('X04p')
+  union all
+  select 'X07 pendiente de la 272 pagado con foto de antes del corte → cuenta como pago (no sale por B-1): al día',
+         pg_temp.mot('X07p') = '-' and (select c.pagado = 5000 and c.estado = 'al_dia' from public._cc_cuentas('p276a') c where c.supplier_id = pg_temp.k('P907')),
+         pg_temp.mot('X07p') || ' ' || coalesce((select c.pagado || ' ' || c.estado from public._cc_cuentas('p276a') c where c.supplier_id = pg_temp.k('P907')), 'sin cuenta')
   union all
   select 'X05 mercadería sin foto → sin fecha (igual que con la 276)', pg_temp.cf('X05p') = false, pg_temp.cf('X05p')::text
   union all
@@ -274,6 +283,14 @@ do $ap$ begin perform pg_temp.redefinir(array[array['      from public.documents
     select p.pago_mano_id from public.caja_pendiente_fe p where p.pago_mano_id is not null
   ),
   cfec as (select fpp.mov from fpp where fpp.con_fecha),
+'], array['                when exists (select 1 from nofe where nofe.sup = mv1.msup and nofe.loc = mv1.loc) then ''no_emite_fe''
+                when mv1.id in (select b1.mov from b1) then ''factura_anterior_corte''
+                when mv1.created_at > now() then ''pago_fecha_futura''
+', '                when exists (select 1 from nofe where nofe.sup = mv1.msup and nofe.loc = mv1.loc) then ''no_emite_fe''
+                -- 277 (ronda 3 del verificador): el pendiente de una FE de la 272 (o el pago a mano que la tapa) conoce su
+                -- factura: una foto vieja no lo saca por B-1
+                when mv1.id in (select b1.mov from b1) and mv1.id not in (select pfe.mov from pfe) then ''factura_anterior_corte''
+                when mv1.created_at > now() then ''pago_fecha_futura''
 '], array['           mv1.mixto, mv1.usd, apl.monto as aplicado, ed.en as aprobado_en, mv1.description, mv1.movement_type as mtipo,
            (mv1.movement_type <> ''egreso_mercaderia'' or mv1.id in (select cfec.mov from cfec)) as con_fecha
       from mv1
@@ -292,7 +309,7 @@ revoke all on function public._cc_movimientos() from public, anon, authenticated
 
 do $huella277$
 begin
-  if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from '4c4b7760836b24ffb4020d465657ea9b'
+  if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from '6532852d057b426e154e1dd0a82d54db'
      or (select p.provolatile = 's' and p.prosecdef from pg_proc p where p.oid = 'public._cc_movimientos()'::regprocedure) is not true
      or has_function_privilege('authenticated', 'public._cc_movimientos()', 'execute')
      or has_function_privilege('anon', 'public._cc_movimientos()', 'execute') then
@@ -303,70 +320,26 @@ $huella277$;
 insert into _r277 (caso, ok, detalle) select * from pg_temp.chequeos();
 
 -- ══════════════════════════════ MUTACIONES (cada una en su subtransacción) ═════════════════════════════════════════
-do $mut$
+create function pg_temp.mutar(nombre text, viejo text, nuevo text, esperan text) returns void language plpgsql as $f$
 declare c text;
 begin
   begin
-    perform pg_temp.redefinir(array[array['mv.movement_type in (''egreso_mercaderia'', ''egreso_operativo'')', 'mv.movement_type = ''egreso_mercaderia''']]::text[]);
+    perform pg_temp.redefinir(array[array[viejo, nuevo]]::text[]);
     select string_agg(left(caso, 3), ',' order by caso) into c from pg_temp.chequeos() where not ok;
     raise exception using errcode = 'P0001', message = 'MUT:' || coalesce(c, '');
   exception when sqlstate 'P0001' then
-    insert into _m277 values ('fotos_solo_mercaderia', replace(sqlerrm, 'MUT:', ''));
+    insert into _m277 values (mutar.nombre, replace(sqlerrm, 'MUT:', ''));
   end;
   insert into _r277 (caso, ok, detalle)
-  select 'mutación fotos_solo_mercaderia → caen X02,X04',
-         (select bool_and(position(x in m.caen) > 0) from unnest(string_to_array('X02,X04', ',')) x), 'cayeron: ' || m.caen
-    from _m277 m where m.nombre = 'fotos_solo_mercaderia';
-end
-$mut$;
-do $mut$
-declare c text;
-begin
-  begin
-    perform pg_temp.redefinir(array[array[' or mv1.id in (select pfe.mov from pfe)', '']]::text[]);
-    select string_agg(left(caso, 3), ',' order by caso) into c from pg_temp.chequeos() where not ok;
-    raise exception using errcode = 'P0001', message = 'MUT:' || coalesce(c, '');
-  exception when sqlstate 'P0001' then
-    insert into _m277 values ('pendiente_272_sin_fecha', replace(sqlerrm, 'MUT:', ''));
-  end;
-  insert into _r277 (caso, ok, detalle)
-  select 'mutación pendiente_272_sin_fecha → caen X03',
-         (select bool_and(position(x in m.caen) > 0) from unnest(string_to_array('X03', ',')) x), 'cayeron: ' || m.caen
-    from _m277 m where m.nombre = 'pendiente_272_sin_fecha';
-end
-$mut$;
-do $mut$
-declare c text;
-begin
-  begin
-    perform pg_temp.redefinir(array[array['when mv1.movement_type = ''egreso_operativo'' then mv1.id in (select cfec.mov from cfec) or mv1.id in (select pfe.mov from pfe)', 'when mv1.movement_type = ''egreso_operativo'' then true']]::text[]);
-    select string_agg(left(caso, 3), ',' order by caso) into c from pg_temp.chequeos() where not ok;
-    raise exception using errcode = 'P0001', message = 'MUT:' || coalesce(c, '');
-  exception when sqlstate 'P0001' then
-    insert into _m277 values ('operativo_siempre_con_fecha', replace(sqlerrm, 'MUT:', ''));
-  end;
-  insert into _r277 (caso, ok, detalle)
-  select 'mutación operativo_siempre_con_fecha → caen X01,X06',
-         (select bool_and(position(x in m.caen) > 0) from unnest(string_to_array('X01,X06', ',')) x), 'cayeron: ' || m.caen
-    from _m277 m where m.nombre = 'operativo_siempre_con_fecha';
-end
-$mut$;
-do $mut$
-declare c text;
-begin
-  begin
-    perform pg_temp.redefinir(array[array['when mv1.movement_type = ''egreso_mercaderia'' then mv1.id in (select cfec.mov from cfec)', 'when mv1.movement_type = ''egreso_mercaderia'' then true']]::text[]);
-    select string_agg(left(caso, 3), ',' order by caso) into c from pg_temp.chequeos() where not ok;
-    raise exception using errcode = 'P0001', message = 'MUT:' || coalesce(c, '');
-  exception when sqlstate 'P0001' then
-    insert into _m277 values ('mercaderia_cambia', replace(sqlerrm, 'MUT:', ''));
-  end;
-  insert into _r277 (caso, ok, detalle)
-  select 'mutación mercaderia_cambia → caen R1 ,X05',
-         (select bool_and(position(x in m.caen) > 0) from unnest(string_to_array('R1 ,X05', ',')) x), 'cayeron: ' || m.caen
-    from _m277 m where m.nombre = 'mercaderia_cambia';
-end
-$mut$;
+  select 'mutación ' || mutar.nombre || ' → caen ' || esperan,
+         (select bool_and(position(x in m.caen) > 0) from unnest(string_to_array(esperan, ',')) x), 'cayeron: ' || m.caen
+    from _m277 m where m.nombre = mutar.nombre;
+end $f$;
+select pg_temp.mutar('fotos_solo_mercaderia', 'mv.movement_type in (''egreso_mercaderia'', ''egreso_operativo'')', 'mv.movement_type = ''egreso_mercaderia''', 'X02,X04');
+select pg_temp.mutar('pendiente_272_sin_fecha', ' or mv1.id in (select pfe.mov from pfe)', '', 'X03');
+select pg_temp.mutar('operativo_siempre_con_fecha', 'when mv1.movement_type = ''egreso_operativo'' then mv1.id in (select cfec.mov from cfec) or mv1.id in (select pfe.mov from pfe)', 'when mv1.movement_type = ''egreso_operativo'' then true', 'X01,X06');
+select pg_temp.mutar('pfe_en_b1', ' and mv1.id not in (select pfe.mov from pfe)', '', 'X07');
+select pg_temp.mutar('mercaderia_cambia', 'when mv1.movement_type = ''egreso_mercaderia'' then mv1.id in (select cfec.mov from cfec)', 'when mv1.movement_type = ''egreso_mercaderia'' then true', 'R1 ,X05');
 
 -- ══════════════════════════════ VUELTA ATRÁS (subtransacción) ═════════════════════════════════════════════════════
 -- pares 277 → 276 (los mismos del archivo de vuelta atrás: su huella exige el md5 de la 276)
@@ -387,6 +360,14 @@ create temp table _va277 on commit drop as select array[array['      from public
   cfec as (select fpp.mov from fpp where fpp.con_fecha),
 ', '  b1 as (select fpp.mov from fpp where fpp.b1),
   cfec as (select fpp.mov from fpp where fpp.con_fecha),
+'], array['                when exists (select 1 from nofe where nofe.sup = mv1.msup and nofe.loc = mv1.loc) then ''no_emite_fe''
+                -- 277 (ronda 3 del verificador): el pendiente de una FE de la 272 (o el pago a mano que la tapa) conoce su
+                -- factura: una foto vieja no lo saca por B-1
+                when mv1.id in (select b1.mov from b1) and mv1.id not in (select pfe.mov from pfe) then ''factura_anterior_corte''
+                when mv1.created_at > now() then ''pago_fecha_futura''
+', '                when exists (select 1 from nofe where nofe.sup = mv1.msup and nofe.loc = mv1.loc) then ''no_emite_fe''
+                when mv1.id in (select b1.mov from b1) then ''factura_anterior_corte''
+                when mv1.created_at > now() then ''pago_fecha_futura''
 '], array['           mv1.mixto, mv1.usd, apl.monto as aplicado, ed.en as aprobado_en, mv1.description, mv1.movement_type as mtipo,
            -- 277 (hallazgo 4 del verificador de la 276): X01 también para el pago OPERATIVO: tiene fecha si su foto la
            -- tiene (como la mercadería) o si es el pendiente de una FE de la 272 (o el pago a mano que la tapa)

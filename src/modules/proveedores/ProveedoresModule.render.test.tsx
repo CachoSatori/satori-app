@@ -255,14 +255,14 @@ describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del serv
       const a = pintar('/proveedores?p=A1')
       await waitFor(() => expect(a.container.querySelector('[data-bloque="cuenta-del-servicio"]')).not.toBeNull())
       const l = a.container.querySelector('[data-seccion="datos-pago"] [data-bloque="cuenta-del-servicio"]')!
-      expect(l.textContent, rol).toBe('Cuenta del servicio: por pagar ₡10.000 · Ver en «Proveedores que nos deben» →')
+      expect([...l.querySelectorAll('[data-linea-servicio]')].map(x => x.textContent), rol).toEqual(['Cuenta del servicio: por pagar ₡10.000'])
       expect(l.querySelector('a')?.getAttribute('href')).toBe('/inventario?vista=cruce&cc=servicios')
       expect(cc.getServicios).toHaveBeenCalledWith('local-a')
       cleanup()
       const b = pintar('/proveedores?p=B1')
       await waitFor(() => expect(b.container.querySelector('[data-bloque="cuenta-del-servicio"]')).not.toBeNull())
-      expect(b.container.querySelector('[data-bloque="cuenta-del-servicio"]')!.textContent)
-        .toBe('Cuenta del servicio: todavía sin facturas desde la marca · Ver en «Proveedores que nos deben» →')
+      expect(b.container.querySelector('[data-bloque="cuenta-del-servicio"] [data-linea-servicio]')!.textContent)
+        .toBe('Cuenta del servicio: todavía sin facturas desde la marca')
       cleanup()
       const c = pintar('/proveedores?p=C1')
       await screen.findByText('Historial de pagos')
@@ -272,18 +272,42 @@ describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del serv
     }
   })
 
-  it('manager y cajero: nada nuevo, ni se lee cc_servicios', async () => {
-    for (const rol of ['manager', 'cajero']) {
-      H.rol = rol; H.misLocales = ['local-a']
-      cc.getServicios.mockResolvedValue({ ok: true, data: svc as never })
-      api.leerProveedores.mockResolvedValue([sup('A1')])
-      api.leerPagosProveedores.mockResolvedValue([])
-      const { container } = pintar('/proveedores?p=A1')
-      await screen.findByText('Historial de pagos')
-      expect(container.querySelector('[data-bloque="cuenta-del-servicio"]'), rol).toBeNull()
-      expect(container.querySelector('[data-seccion="cuenta-corriente"]'), rol).toBeNull()
-      cleanup()
-    }
+  it('con cuenta en colones y en dólares, la ficha muestra las dos (ronda 3)', async () => {
+    H.rol = 'owner'
+    cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: parsearSaldos({ contadores: {}, cuentas: [], sin_cuenta: [], fuera: {}, avisos: {} }) })
+    const usd = { ...svc.marcados[0], moneda: 'USD', estado_servicio: 'al_dia', estado: 'al_dia' }
+    cc.getServicios.mockResolvedValue({ ok: true, data: { ...svc, marcados: [svc.marcados[0], usd] } as never })
+    cc.getEstadoDeCuenta.mockResolvedValue({ ok: true, data: ecA1 } as never)
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([])
+    const { container } = pintar('/proveedores?p=A1')
+    await waitFor(() => expect(container.querySelectorAll('[data-linea-servicio]')).toHaveLength(2))
+    expect([...container.querySelectorAll('[data-linea-servicio]')].map(x => x.textContent))
+      .toEqual(['Cuenta del servicio en colones: por pagar ₡10.000', 'Cuenta del servicio en dólares: al día'])
+  })
+
+  it('manager: nada nuevo ni se lee cc_servicios, ya con el local cargado (muerde sin el permiso)', async () => {
+    H.rol = 'manager'; H.misLocales = ['local-a']
+    cc.getServicios.mockResolvedValue({ ok: true, data: svc as never })
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([])
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    // el manager carga su local (facturas y cruce): recién ahí la ficha podría pedir servicios
+    await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalledWith('local-a', 120))
+    await new Promise(r => setTimeout(r, 20))
+    expect(container.querySelector('[data-bloque="cuenta-del-servicio"]')).toBeNull()
+    expect(container.querySelector('[data-seccion="cuenta-corriente"]')).toBeNull()
+    expect(cc.getServicios).not.toHaveBeenCalled()
+  })
+
+  it('cajero: nada nuevo ni se lee cc_servicios', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([])
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-bloque="cuenta-del-servicio"]')).toBeNull()
     expect(cc.getServicios).not.toHaveBeenCalled()
   })
 })

@@ -32,7 +32,7 @@ import { getConciliacion } from '../../shared/api/feCruce'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import {
-  lineaFichaServicio, resumenServicio, titularCuenta, type CuentaFila, type ResumenServicio, type Saldos,
+  lineaFichaServicio, resumenServicio, titularCuenta, type CuentaFila, type Saldos,
 } from '../../shared/fe/cuentaCorriente'
 import { ESTADOS, monto, type Conciliacion } from '../../shared/fe/cruce'
 import { CajaAnotado, EstadoCuentaVista, MotivosEnPalabras } from '../inventario/InvCuentaCorriente'
@@ -391,30 +391,32 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
 
 // ── (276, fase 2; spec §3.2) Debajo de la marca: «Cuenta del servicio: …» con enlace a la sección (owner y contador) ──
 export function CuentaDelServicio({ supplierId, local }: { supplierId: string; local: string }) {
-  const [linea, setLinea] = useState<string | null>(null)
+  const [lineas, setLineas] = useState<string[] | null>(null)
   useEffect(() => {
     let vivo = true
     void (async () => {
       const r = await getServicios(local)
       if (!vivo || !r.ok) return
-      const fila = r.data.marcados.find(x => x.supplier_id === supplierId) ?? null
+      // todas sus cuentas de servicio en el local (₡ y $ por separado), no solo la primera
+      const filas = r.data.marcados.filter(x => x.supplier_id === supplierId)
       const sin = r.data.sin_cuenta.some(x => x.supplier_id === supplierId)
-      if (!fila && !sin) return   // no es servicio: nada
-      let res: ResumenServicio | null = null
-      if (fila && fila.estado_servicio !== 'a_revisar' && fila.estado_servicio !== 'confiable') {
-        const ec = await getEstadoDeCuenta(fila.supplier_id, fila.location_id, fila.moneda)
-        if (!vivo) return
-        if (ec.ok) res = resumenServicio(ec.data)
-      }
-      setLinea(lineaFichaServicio(fila, res))
+      if (filas.length === 0 && !sin) return   // no es servicio: nada
+      if (filas.length === 0) { setLineas([lineaFichaServicio(null, null)]); return }
+      const res = await Promise.all(filas.map(async f => {
+        if (f.estado_servicio === 'a_revisar' || f.estado_servicio === 'confiable') return null
+        const ec = await getEstadoDeCuenta(f.supplier_id, f.location_id, f.moneda)
+        return ec.ok ? resumenServicio(ec.data) : null
+      }))
+      if (vivo) setLineas(filas.map((f, i) => lineaFichaServicio(f, res[i], filas.length > 1)))
     })()
     return () => { vivo = false }
   }, [supplierId, local])
-  if (!linea) return null
+  if (!lineas) return null
   return (
-    <p data-bloque="cuenta-del-servicio" style={{ ...ENVUELVE, fontSize: '0.85rem', margin: '0.5rem 0 0' }}>
-      {linea} · <Link to="/inventario?vista=cruce&cc=servicios">Ver en «Proveedores que nos deben» →</Link>
-    </p>
+    <div data-bloque="cuenta-del-servicio" style={{ ...ENVUELVE, fontSize: '0.85rem', margin: '0.5rem 0 0' }}>
+      {lineas.map(l => <div key={l} data-linea-servicio>{l}</div>)}
+      <Link to="/inventario?vista=cruce&cc=servicios">Ver en «Proveedores que nos deben» →</Link>
+    </div>
   )
 }
 

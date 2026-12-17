@@ -44,7 +44,7 @@ const saldos = (o: Record<string, unknown> = {}) => parsearSaldos({
       debe: 10000, pagado: 12600, exceso: 2600, nc_firme: 0, nc_duda: 0, neto: 2600, firme: 0, n_nc_firme: 0,
       motivos: ['pago_de_mas', 'pago_sin_fecha_factura'], caja_anotado: 1000 },
   ],
-  sin_cuenta: [{ motivo: 'sin_cedula', cuentas: 4, pagos: 9, monto: 99999 }],
+  sin_cuenta: [{ motivo: 'sin_cedula', cuentas: 4, pagos: 9, monto: 99999 }, { motivo: 'servicio_banco', cuentas: 2, pagos: 0, monto: 0 }],
   fuera: { sin_cedula: 9 }, avisos: { credito_desde_corte_sin_cedula: 0 }, ...o,
 })
 const estadoB1 = () => parsearEstadoDeCuenta({
@@ -153,6 +153,9 @@ describe('InvCuentaCorriente', () => {
     expect(motivo.textContent).toMatch(/^Se pagó más de lo facturado\. Mirá los pagos/)
     expect(container.querySelector('[data-motivo="pago_sin_fecha_factura"]')?.textContent).toMatch(/Un pago no tiene la foto de su factura con fecha/)
     expect(container.querySelector('[data-sin-cuenta="sin_cedula"]')?.textContent).toMatch(/^Proveedores sin cédula: 4 · 9 pagos/)
+    // ronda 3: no contradice la sección «Servicios» (ahí se los controla marcándolos)
+    expect(container.querySelector('[data-sin-cuenta="servicio_banco"]')?.textContent)
+      .toBe('Servicios que se pagan por banco: 2. Se pagan fuera de Caja: están en «Servicios», arriba. Para controlarlos, marcá el proveedor.')
     expect(container.textContent).not.toMatch(CLAVE_CRUDA)
     expect(container.textContent).toMatch(/Al día o le debemos: 8 \(no se listan\)/)
   })

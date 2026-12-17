@@ -9,7 +9,9 @@
 --      compra; fecha real y no posterior al registro). Con eso X01 y B-1 lo miran igual que a la mercadería.
 --   2. con_fecha del pago operativo: la foto con fecha desde el corte, O ser el pendiente de una FE de la 272
 --      (caja_pendiente_fe.cash_movement_id) o el pago a mano que la tapa (pago_mano_id): ahí la factura se conoce.
---      La mercadería y los ingresos quedan exactamente igual.
+--   3. (ronda 3) B-1 no saca un pago que es el pendiente de una FE de la 272 o el pago a mano que la tapa (`pfe`): su
+--      factura se conoce aunque tenga una foto vieja. Vale también para un pago a mano de mercadería que tapa una FE de
+--      servicio. El resto de la mercadería y los ingresos quedan exactamente igual.
 -- No cambia el saldo de nadie (X01 solo impide «confiable»; B-1 saca el pago con aviso, como en la mercadería). Mismo tipo
 -- de salida; no toca _cc_cuentas, las públicas, cc_servicios, tablas ni datos. No escribe cash_movements (I5). Sin pg_net.
 -- Prod el 17-dic (solo lectura): 0 egresos operativos aprobados con proveedor con cédula desde el corte → ninguna cuenta
@@ -299,7 +301,9 @@ begin
                 when not exists (select 1 from mar where mar.sup = mv1.msup)
                      and exists (select 1 from srv where srv.loc = mv1.loc and srv.ced = mv1.s_ced) then 'servicio_banco'
                 when exists (select 1 from nofe where nofe.sup = mv1.msup and nofe.loc = mv1.loc) then 'no_emite_fe'
-                when mv1.id in (select b1.mov from b1) then 'factura_anterior_corte'
+                -- 277 (ronda 3 del verificador): el pendiente de una FE de la 272 (o el pago a mano que la tapa) conoce su
+                -- factura: una foto vieja no lo saca por B-1
+                when mv1.id in (select b1.mov from b1) and mv1.id not in (select pfe.mov from pfe) then 'factura_anterior_corte'
                 when mv1.created_at > now() then 'pago_fecha_futura'
                 when mv1.pmon is null then 'pago_moneda_dudosa'
            end as motivo,
@@ -339,7 +343,7 @@ revoke all on function public._cc_movimientos() from public, anon, authenticated
 
 do $huella277$
 begin
-  if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from '4c4b7760836b24ffb4020d465657ea9b'
+  if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from '6532852d057b426e154e1dd0a82d54db'
      or (select p.provolatile = 's' and p.prosecdef from pg_proc p where p.oid = 'public._cc_movimientos()'::regprocedure) is not true
      or has_function_privilege('authenticated', 'public._cc_movimientos()', 'execute')
      or has_function_privilege('anon', 'public._cc_movimientos()', 'execute') then

@@ -243,7 +243,7 @@ function ListaSaldos({ saldos, servicios, local, abrir, reintentar }: {
             const t = textoSinCuenta(s.motivo)
             return (
               <div key={s.motivo} data-sin-cuenta={s.motivo} style={{ ...ENVUELVE, fontSize: '0.8rem', marginBottom: '0.35rem' }}>
-                <strong>{t.texto}</strong>: {s.cuentas} · {s.pagos === 1 ? '1 pago' : `${s.pagos} pagos`}. <span style={{ color: 'var(--c-gris)' }}>{t.queHacer}</span>
+                <strong>{t.texto}</strong>: {s.cuentas}{s.motivo === 'servicio_banco' ? '' : ` · ${s.pagos === 1 ? '1 pago' : `${s.pagos} pagos`}`}. <span style={{ color: 'var(--c-gris)' }}>{t.queHacer}</span>
               </div>
             )
           })}

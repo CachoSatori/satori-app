@@ -7,7 +7,7 @@ begin;
 do $guarda277r$
 begin
   null;
-  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('public._cc_movimientos()')) is distinct from '4c4b7760836b24ffb4020d465657ea9b' then
+  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('public._cc_movimientos()')) is distinct from '6532852d057b426e154e1dd0a82d54db' then
     raise exception '277r: _cc_movimientos no es la esperada (md5): se para sin tocar nada';
   end if;
   if to_regclass('public.caja_pendiente_fe') is null or to_regprocedure('public.cc_servicios(text)') is null then

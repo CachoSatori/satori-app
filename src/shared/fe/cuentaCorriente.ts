@@ -278,7 +278,7 @@ export const MOTIVOS_SIN_CUENTA: Record<string, TextoMotivo> = {
     queHacer: 'Sin cédula no se pueden unir sus facturas con sus pagos. Se resuelve en «Emisores sin proveedor» (más arriba, la ve el dueño).',
   },
   proveedor_inactivo: { texto: 'Proveedores dados de baja', queHacer: 'Si siguen vendiendo, reactivalos en Caja → Proveedores.' },
-  servicio_banco: { texto: 'Servicios que se pagan por banco', queHacer: 'Se pagan fuera de Caja: la cuenta nunca cerraría. No hace falta hacer nada.' },
+  servicio_banco: { texto: 'Servicios que se pagan por banco', queHacer: 'Se pagan fuera de Caja: están en «Servicios», arriba. Para controlarlos, marcá el proveedor.' },
   no_emite_fe: { texto: 'Proveedores que no emiten factura electrónica', queHacer: 'Sin factura electrónica no hay con qué armar la cuenta. No hace falta hacer nada.' },
 }
 export const textoSinCuenta = (clave: string): TextoMotivo =>
@@ -628,19 +628,19 @@ export function filaPorBanco(b: PorBancoSinMarca, corte: string | null): string 
     (b.supplier_id ? 'Para controlarlo, marcá el proveedor.' : 'Primero hay que darlo de alta como proveedor.')
 }
 
-/** Línea de la ficha de /proveedores (spec §3.2), debajo de la marca. */
-export function lineaFichaServicio(s: Pick<ServicioFila, 'moneda' | 'estado_servicio'> | null, r: ResumenServicio | null): string {
+/** Línea de la ficha de /proveedores (spec §3.2), debajo de la marca. Con cuentas en dos monedas, cada línea dice cuál. */
+export function lineaFichaServicio(s: Pick<ServicioFila, 'moneda' | 'estado_servicio'> | null, r: ResumenServicio | null,
+                                   conMoneda = false): string {
   if (!s) return 'Cuenta del servicio: todavía sin facturas desde la marca'
+  const t = `Cuenta del servicio${conMoneda ? (s.moneda === 'USD' ? ' en dólares' : s.moneda === 'CRC' ? ' en colones' : ` en ${s.moneda}`) : ''}:`
   switch (s.estado_servicio) {
-    case 'al_dia': return 'Cuenta del servicio: al día'
-    case 'por_pagar': return r?.porPagar ? `Cuenta del servicio: por pagar ${monto(r.porPagar.monto, s.moneda)}` : 'Cuenta del servicio: por pagar'
+    case 'al_dia': return `${t} al día`
+    case 'por_pagar': return r?.porPagar ? `${t} por pagar ${monto(r.porPagar.monto, s.moneda)}` : `${t} por pagar`
     case 'vencido': return r?.vencida
-      ? `Cuenta del servicio: vencida hace ${plu(r.vencida.dias, 'día', 'días')} · ${monto(r.vencida.monto, s.moneda)}`
-      : 'Cuenta del servicio: vencida'
-    case 'factura_sin_pago': return r?.sinPago
-      ? `Cuenta del servicio: ${plu(r.sinPago.n, 'factura', 'facturas')} sin pago`
-      : 'Cuenta del servicio: factura sin pago'
-    case 'confiable': return 'Cuenta del servicio: nos debe (confiable)'
-    default: return 'Cuenta del servicio: a revisar'
+      ? `${t} vencida hace ${plu(r.vencida.dias, 'día', 'días')} · ${monto(r.vencida.monto, s.moneda)}`
+      : `${t} vencida`
+    case 'factura_sin_pago': return r?.sinPago ? `${t} ${plu(r.sinPago.n, 'factura', 'facturas')} sin pago` : `${t} factura sin pago`
+    case 'confiable': return `${t} nos debe (confiable)`
+    default: return `${t} a revisar`
   }
 }

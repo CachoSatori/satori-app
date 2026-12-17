@@ -26,8 +26,8 @@
 --        vence, días vencida, cuándo se pagó, monto del pendiente, revisar (llegó una NC) y aviso «pago_sin_proveedor».
 --        Solo en FE con pendiente de la 272 o de un proveedor de servicio. Se muestra; NO suma.
 --   2. _cc_cuentas (drop + create: suma dos columnas al final): es_servicio y estado_servicio (spec §4; null si no es
---      servicio): confiable / a_revisar (los de la 235) → vencido → factura_sin_pago (neto < −U y alguna FE o ND sin
---      par) → por_pagar → al_dia. El «estado» de la 235 NO cambia. En un servicio, «otro_local» lo dicen las dos cuentas.
+--      servicio): confiable / a_revisar (los de la 235) → vencido → factura_sin_pago (exceso + NC firmes < −U, sin
+--      contar NC en duda, y alguna FE o ND sin par) → por_pagar → al_dia. El «estado» de la 235 NO cambia. En un servicio, «otro_local» lo dicen las dos cuentas.
 --   3. cc_proveedores_saldos y cc_proveedor_cuenta (reemplazo con guarda md5): pasan el par a _cc_cuentas; suman
 --      es_servicio / estado_servicio, la sección «servicios», el arranque y el aviso «anterior_a_la_marca». Todo lo que ya
 --      devolvían queda igual (solo se agregan claves).
@@ -465,12 +465,12 @@ begin
          fin.dudas,
          fin.sup in (select srvm.sup from srvm),
          -- 276 (spec §4, solo servicios; el estado de la 235 no cambia): confiable / a revisar → vencido → factura sin pago
-         -- (neto < −U y alguna FE o ND sin par; con neto: una NC firme que anula la factura no la deja «sin pago») →
-         -- por pagar → al día
+         -- (exceso + NC firmes < −U y alguna FE o ND sin par: una NC firme que anula la factura no la deja «sin pago»;
+         -- una NC EN DUDA no tapa una factura impaga) → por pagar → al día
          case when fin.sup not in (select srvm.sup from srvm) then null
               when fin.estado in ('confiable', 'a_revisar') then fin.estado
               when fin.venc then 'vencido'
-              when fin.neto < -fin.u and fin.sinpar then 'factura_sin_pago'
+              when fin.exceso + fin.ncf < -fin.u and fin.sinpar then 'factura_sin_pago'
               when fin.porp then 'por_pagar'
               else 'al_dia' end
     from fin
@@ -712,7 +712,7 @@ grant execute on function public.cc_servicios(text) to authenticated;
 do $huella276$
 begin
   if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from 'f268035abbd41b01364ca4d860175412'
-     or (select md5(prosrc) from pg_proc where oid = 'public._cc_cuentas(text,jsonb)'::regprocedure) is distinct from '3b1f11a6c72376c2a6181fdf3f7cbfcc'
+     or (select md5(prosrc) from pg_proc where oid = 'public._cc_cuentas(text,jsonb)'::regprocedure) is distinct from '00120307f62b82c6ea79a60e574dcb81'
      or (select md5(prosrc) from pg_proc where oid = 'public.cc_proveedores_saldos(text)'::regprocedure) is distinct from 'cef790d59a298968fd8a4209818888b0'
      or (select md5(prosrc) from pg_proc where oid = 'public.cc_proveedor_cuenta(uuid,text,text)'::regprocedure) is distinct from 'caf9d8b03f4e2bebdec5f387b4c75d62'
      or (select md5(prosrc) from pg_proc where oid = 'public.cc_servicios(text)'::regprocedure) is distinct from '0439a4c5a9fbd5762e05549804ab0f7c'

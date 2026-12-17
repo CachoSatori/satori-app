@@ -237,6 +237,11 @@ begin
   -- S26 NO servicio pagado como mercadería (la cuenta de la 235, sin cambios)
   perform pg_temp.prov(26); perform pg_temp.fe('S26', 26, pg_temp.dd(10), 10000);
   perform pg_temp.pago('S26p', 26, 10000, pg_temp.dd(9), 'egreso_mercaderia');
+  -- S28 servicio: FE impaga (pendiente borrado) + NC EN DUDA del mismo monto (sin factura unida) → sigue «factura sin pago»
+  perform pg_temp.prov(28); perform pg_temp.marca(28, pg_temp.dd(20));
+  perform pg_temp.fe('S28', 28, pg_temp.dd(10), 10000);
+  delete from public.cash_movements where id = pg_temp.pmov('S28');
+  perform pg_temp.fe('S28n', 28, pg_temp.dd(5), 10000, 'CRC', 'nota_credito');
   -- S27 NO servicio sin pagar (le debemos; la 235 sin cambios)
   perform pg_temp.prov(27); perform pg_temp.fe('S27', 27, pg_temp.dd(10), 5000);
 end
@@ -376,6 +381,8 @@ begin
   return query select * from pg_temp.es('S24 no servicio pagado con operativo (D1) → al día, sin estado de servicio', pg_temp.cta(24), '-|al_dia|10000|10000|0|0|0|');
   return query select * from pg_temp.es('S25 operativo sin factura → a revisar (R2), nunca confiable', pg_temp.cta(25), '-|a_revisar|600|10000|9400|9400|0|pago_de_mas');
   return query select * from pg_temp.es('S26 no servicio pagado como mercadería: sin cambios', pg_temp.cta(26), '-|al_dia|10000|10000|0|0|0|pago_sin_fecha_factura');
+  return query select * from pg_temp.es('S28 NC en duda no tapa una factura impaga', pg_temp.cta(28) || ' · ' || pg_temp.hecho('S28n'),
+                                        'factura_sin_pago|al_dia|10000|0|-10000|0|-10000|nc_en_duda · true|-|en_duda');
   return query select * from pg_temp.es('S27 no servicio sin pagar: sin cambios', pg_temp.cta(27), '-|le_debemos|5000|0|-5000|-5000|-5000|');
   -- R1: lo que no es servicio ni tiene pagos operativos queda IGUAL que con la 235 (mismas cuentas, mismas cifras y estado)
   return query select * from pg_temp.si('R1 cuentas que no son de servicio ni tienen operativo: igual que la 235',

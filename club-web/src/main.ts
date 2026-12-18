@@ -13,7 +13,7 @@
  *   /b/{llave32}  baja del turista (LC-PRIV + 136): borra su contacto con la llave de baja que trae cada mensaje
  *   /privacidad   aviso de privacidad completo (la versión vigente)
  *   /e/{token32}  (mig 279) inscripción del equipo de un negocio: el empleado se anota como REFERENTE de ese negocio
- *                 (nombre + WhatsApp + correo opcional + permisos + cumpleaños opcional + aviso + Turnstile) y queda activo
+ *                 (nombre + WhatsApp + correo opcional + permisos + mayor de 18 + cumpleaños opcional + aviso + Turnstile) y queda activo
  *                 enseguida; al terminar, el botón a su portal (QR, tarjeta y «Compartir por WhatsApp» de la A-008)
  * Todo pasa por /api/* (Pages Function con tope por IP). El DOM se arma sin innerHTML.
  */
@@ -770,9 +770,9 @@ async function paginaAlta() {
 
 /**
  * Mig 279 (18-dic, el dueño) · /e/{token32}: el link de inscripción del equipo de un negocio. Arriba, el negocio (lo da la
- * base por el token: `club_negocio_inscripcion_ver`). Pide lo mismo que el alta de un referente desde la app (nombre,
- * WhatsApp, correo opcional, permisos de WhatsApp y correo) + el cumpleaños opcional con permiso y el aviso de privacidad
- * vigente, como la autoalta (D2). El referente queda activo (D1) y va a su portal, donde están su QR, la tarjeta para
+ * base por el token: `club_negocio_inscripcion_ver`). Pide lo MISMO que el alta de un referente desde la app (ronda 2):
+ * nombre, WhatsApp, correo opcional, permisos de WhatsApp y correo, mayor de 18 (obligatorio), cumpleaños opcional con
+ * permiso y el aviso de privacidad vigente (D2). El referente queda activo (D1) y va a su portal, donde están su QR, la tarjeta para
  * imprimir y «Compartir por WhatsApp» (A-008). Si el WhatsApp ya estaba en el Club, la base no toca nada y no da link.
  */
 const RE_CORREO = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
@@ -796,6 +796,7 @@ async function paginaEquipo(token: string) {
     ...t.meses.map((m, i) => h('option', { value: String(i + 1) }, m))) as HTMLSelectElement
   const cPermiso = h('input', { type: 'checkbox', id: 'e-cpermiso' }) as HTMLInputElement
   const ok = h('input', { type: 'checkbox', id: 'e-ok' }) as HTMLInputElement
+  const mayor = h('input', { type: 'checkbox', id: 'e-mayor' }) as HTMLInputElement   // ronda 2: obligatorio, como el alta de socios
   const caja = h('div', { class: 'turnstile' })
   const enviar = h('button', { type: 'submit', class: 'btn' }, t.e_enviar) as HTMLButtonElement
   let tsToken = ''
@@ -805,6 +806,7 @@ async function paginaEquipo(token: string) {
     onsubmit: async (e: Event) => {
       e.preventDefault(); err.replaceChildren()
       if (nombre.value.trim().length < 2 || !wa.value.trim() || !ok.checked || !tsToken) { err.append(avisoEl('err', t.e_falta)); return }
+      if (!mayor.checked) { err.append(avisoEl('err', t.e_mayor_falta)); return }
       const mail = correo.value.trim()
       if (mail && !RE_CORREO.test(mail)) { err.append(avisoEl('err', t.e_correo_invalido)); return }
       const cumple = validarCumple(cDia.value, cMes.value, cPermiso.checked)
@@ -812,7 +814,7 @@ async function paginaEquipo(token: string) {
       enviar.disabled = true; enviar.textContent = t.alta_enviando
       const r = await api<{ ok: boolean; portal?: string }>(`equipo/${token}`, { method: 'POST', body: JSON.stringify({
         nombre: nombre.value, whatsapp: wa.value, email: mail, acepto: AVISO_PRIVACIDAD_VERSION, turnstile: tsToken,
-        optin_whatsapp: optWa.checked, optin_email: optCorreo.checked && !!mail,
+        optin_whatsapp: optWa.checked, optin_email: optCorreo.checked && !!mail, mayor_edad: true,
         ...(cumple.cumple ? { cumple_dia: cumple.cumple.dia, cumple_mes: cumple.cumple.mes, cumple_permiso: true } : {}) }) })
       if (r.ok) {
         const portal = r.data?.portal
@@ -833,6 +835,7 @@ async function paginaEquipo(token: string) {
     h('label', { for: 'e-correo' }, t.e_correo), correo,
     h('label', { class: 'check', for: 'e-optwa' }, optWa, h('span', {}, t.e_optin_wa)),
     h('label', { class: 'check', for: 'e-optcorreo' }, optCorreo, h('span', {}, t.e_optin_correo)),
+    h('label', { class: 'check', for: 'e-mayor' }, mayor, h('span', {}, t.alta_mayor)),
     h('fieldset', { class: 'cumple' }, h('legend', {}, t.alta_cumple),
       h('p', { class: 'sub' }, t.alta_cumple_ayuda),
       h('label', { for: 'e-cdia' }, t.alta_cumple_dia), cDia,

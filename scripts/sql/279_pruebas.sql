@@ -84,7 +84,13 @@ create function pg_temp.aviso(p_loc text) returns text language sql stable as $f
 create function pg_temp.alta(p_tok text, n int, p_extra jsonb default '{}'::jsonb, p_web boolean default true) returns jsonb language sql as $f$
   select pg_temp.como(null, format('public.club_referente_autoalta_negocio(%L, %L::jsonb)', p_tok,
     (jsonb_build_object('nombre', 'Empleado Ficticio ' || n, 'whatsapp', pg_temp.tel(n), 'acepto', pg_temp.aviso('p279a'),
-                        'email', 'empleado' || n || '@ejemplo.test', 'optin_whatsapp', true, 'optin_email', false) || p_extra)::text), p_web) $f$;
+                        'email', 'empleado' || n || '@ejemplo.test', 'optin_whatsapp', true, 'optin_email', false, 'mayor_edad', true) || p_extra)::text), p_web) $f$;
+-- alta desde la app (club_referente_alta) como el usuario u
+create function pg_temp.alta_app(u uuid, n int, p_extra jsonb default '{}'::jsonb, p_neg uuid default null) returns jsonb language sql as $f$
+  select pg_temp.como(u, format('public.club_referente_alta(%L::jsonb, %L::uuid, %L)',
+    (jsonb_build_object('nombre', 'Referente App ' || n, 'whatsapp', pg_temp.tel(n), 'email', 'app' || n || '@ejemplo.test',
+                        'optin_whatsapp', true, 'optin_email', true, 'mayor_edad', true, 'acepto_aviso', true) || p_extra)::text,
+    p_neg, 'p279a')) $f$;
 create function pg_temp.n_tel(n int) returns int language sql stable as $f$
   select count(*)::int from public.club_miembros_contacto where telefono = pg_temp.tel(n) $f$;
 
@@ -106,11 +112,20 @@ select pg_temp.r('A2 club_negocios_contacto: RLS encendida, sin políticas ni pr
   and not exists (select 1 from pg_policies where tablename = 'club_negocios_contacto')
   and not has_table_privilege('anon', 'public.club_negocios_contacto', 'select')
   and not has_table_privilege('authenticated', 'public.club_negocios_contacto', 'select')
-  and not has_table_privilege('authenticated', 'public.club_negocios_contacto', 'insert'));
-select pg_temp.r('A3 las 7 nuevas son SECURITY DEFINER con search_path fijo',
+  and not has_table_privilege('authenticated', 'public.club_negocios_contacto', 'insert')
+  and (select relrowsecurity from pg_class where oid = 'public.club_negocio_link_intentos'::regclass)
+  and not exists (select 1 from pg_policies where tablename = 'club_negocio_link_intentos')
+  and not has_table_privilege('authenticated', 'public.club_negocio_link_intentos', 'select'));
+select pg_temp.r('A3 las 10 nuevas con estado: SECURITY DEFINER con search_path fijo; las 3 puras, sin privilegios',
   (select count(*) from pg_proc p where p.proname in ('_club_negocio_gerencia', 'club_negocio_inscripcion_ver', 'club_referente_autoalta_negocio',
-     'club_negocio_ficha', 'club_negocio_contacto_guardar', 'club_negocio_link', 'club_ranking_negocios')
-     and p.prosecdef and array_to_string(p.proconfig, ',') like 'search_path=%') = 7);
+     'club_negocio_ficha', 'club_negocio_contacto_guardar', 'club_negocio_link', 'club_ranking_negocios', '_club_referente_crear', 'club_referente_alta',
+     'club_negocio_reasignacion_deshacer')
+     and p.prosecdef and array_to_string(p.proconfig, ',') like 'search_path=%') = 10
+  and not has_function_privilege('anon', 'public.club_negocio_reasignacion_deshacer(bigint)', 'execute')
+  and not has_function_privilege('authenticated', 'public._club_nombres_coinciden(text,text)', 'execute')
+  and not has_function_privilege('authenticated', 'public._club_referente_crear(text,uuid,jsonb,text,text)', 'execute')
+  and not has_function_privilege('anon', 'public.club_referente_alta(jsonb,uuid,text)', 'execute')
+  and not has_function_privilege('authenticated', 'public._club_referente_validar(jsonb,boolean)', 'execute'));
 select pg_temp.r('A4 el check de origen admite link_negocio',
   (select pg_get_constraintdef(oid) from pg_constraint where conname = 'club_miembros_origen_check') like '%link_negocio%');
 
@@ -164,8 +179,9 @@ select pg_temp.r('C4 alta nueva: devuelve el link del portal', (pg_temp.kt('A1')
 select pg_temp.r('C5 el referente queda ACTIVO, del negocio y del local, origen link_negocio (D1)',
   (select m.tipo = 'referente' and m.estado = 'activo' and m.negocio_id = pg_temp.k('N1') and m.location_id = 'p279a'
           and m.origen = 'link_negocio' and m.nombre = 'Empleado Ficticio 1' from public.club_miembros m where m.id = pg_temp.k('E1')));
-select pg_temp.r('C6 rol referente activo, alta autoalta, con el aviso vigente',
+select pg_temp.r('C6 rol referente activo, alta autoalta, con el aviso vigente y la edad confirmada',
   (select r.estado = 'activo' and r.alta_por = 'autoalta' and r.aviso_version = pg_temp.aviso('p279a') and r.aviso_aceptado_en is not null
+          and r.mayor_edad_en is not null
      from public.club_miembro_roles r where r.miembro_id = pg_temp.k('E1') and r.rol = 'referente')
   and (select count(*) from public.club_miembro_roles where miembro_id = pg_temp.k('E1')) = 1);
 select pg_temp.r('C7 contacto: WhatsApp normalizado, correo, permisos tal cual, cumpleaños con permiso',
@@ -174,14 +190,14 @@ select pg_temp.r('C7 contacto: WhatsApp normalizado, correo, permisos tal cual, 
      from public.club_miembros_contacto c where c.miembro_id = pg_temp.k('E1')));
 insert into _k279 (k, t) values ('C8', pg_temp.alta(pg_temp.kt('T1'), 1,
   jsonb_build_object('nombre', 'Otro Nombre', 'whatsapp', '1 555 010 0001', 'email', 'otro@ejemplo.test'))::text);
-select pg_temp.r('C8 mismo WhatsApp (otro formato): {ok:true} sin link, no crea otro y no toca al que estaba',
+select pg_temp.r('C8 mismo WhatsApp (otro formato), ya de este negocio: {ok:true} sin link, no crea otro, no lo toca y queda registrado',
   pg_temp.kt('C8')::jsonb = '{"ok": true}'::jsonb
   and pg_temp.n_tel(1) = 1
   and (select nombre = 'Empleado Ficticio 1' from public.club_miembros where id = pg_temp.k('E1'))
   and (select email = 'empleado1@ejemplo.test' from public.club_miembros_contacto where miembro_id = pg_temp.k('E1'))
-  and exists (select 1 from public.club_auditoria a where a.accion = 'autoalta_negocio_repetida' and a.objeto_id = pg_temp.k('N1')
-                and a.despues->>'miembro_id' = pg_temp.k('E1')::text));
-select pg_temp.r('C9 validaciones: aviso viejo, nombre corto, correo malo, 31-abr, cumpleaños sin permiso, permiso no booleano, WhatsApp malo',
+  and exists (select 1 from public.club_negocio_link_intentos i where i.negocio_id = pg_temp.k('N1') and i.miembro_id = pg_temp.k('E1')
+                and i.resultado = 'ya_era_de_este_negocio' and i.negocio_anterior is null));
+select pg_temp.r('C9 validaciones: aviso viejo, nombre corto, correo malo, 31-abr, cumpleaños sin permiso, permiso no booleano, WhatsApp malo, sin mayor de 18',
   pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"acepto": "v0.0"}')) = 'Datos no válidos'
   and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"nombre": "A"}')) = 'Datos no válidos'
   and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"email": "no-es-correo"}')) = 'Datos no válidos'
@@ -189,6 +205,8 @@ select pg_temp.r('C9 validaciones: aviso viejo, nombre corto, correo malo, 31-ab
   and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"cumple_dia": 3, "cumple_mes": 4}')) = 'Datos no válidos'
   and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"optin_email": "si"}')) = 'Datos no válidos'
   and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"whatsapp": "abc"}')) = 'Datos no válidos'
+  and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"mayor_edad": false}')) = 'Datos no válidos'
+  and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1'), 3, '{"mayor_edad": "true"}')) = 'Datos no válidos'
   and pg_temp.n_tel(3) = 0);
 insert into _k279 (k, t) values ('C10', pg_temp.alta(pg_temp.kt('T1'), 4, '{"email": "", "optin_email": true}')::text);
 select pg_temp.r('C10 sin correo ni cumpleaños también entra; optin_email sin correo queda en false',
@@ -210,11 +228,11 @@ select pg_temp.r('C13 regenerar: token nuevo; el viejo deja de servir y el nuevo
   and (pg_temp.kt('C13')::jsonb->>'portal') is not null and pg_temp.n_tel(8) = 1
   and exists (select 1 from public.club_auditoria where accion = 'negocio_link_regenerado' and objeto_id = pg_temp.k('N1'))
   and not exists (select 1 from public.club_auditoria where tabla = 'club_negocios' and (coalesce(antes::text, '') || coalesce(despues::text, '')) like '%' || pg_temp.kt('T1b') || '%'));
--- tope: ya hay 3 de hoy (1, 4, 8); 17 más llegan a 20
-do $t$ begin for i in 100..116 loop perform pg_temp.alta(pg_temp.kt('T1b'), i); end loop; end $t$;
-select pg_temp.r('C14 tope: 20 por negocio y día; la 21 «Demasiadas altas hoy»',
-  (select count(*) from public.club_miembros where negocio_id = pg_temp.k('N1') and origen = 'link_negocio') = 20
-  and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1b'), 117)) = 'Demasiadas altas hoy' and pg_temp.n_tel(117) = 0);
+-- tope: ya hay 3 altas de hoy (1, 4, 8) y 1 intento (C8): 46 altas más llegan a 50
+do $t$ begin for i in 100..145 loop perform pg_temp.alta(pg_temp.kt('T1b'), i); end loop; end $t$;
+select pg_temp.r('C14 tope: 50 por negocio y día (altas + intentos); el siguiente «Demasiadas altas hoy»',
+  (select count(*) from public.club_miembros where negocio_id = pg_temp.k('N1') and origen = 'link_negocio') = 49
+  and pg_temp.msg(pg_temp.alta(pg_temp.kt('T1b'), 147)) = 'Demasiadas altas hoy' and pg_temp.n_tel(147) = 0);
 select pg_temp.r('C15 sin el header, ni el owner autenticado da de alta', pg_temp.msg(pg_temp.como(pg_temp.k('OW'),
   format('public.club_referente_autoalta_negocio(%L, %L::jsonb)', pg_temp.kt('T1b'), '{}'), false)) = 'Datos no válidos');
 
@@ -229,9 +247,9 @@ select pg_temp.r('D1 ficha: el mes en curso suma 5 personas en 2 tarjetas; el eq
           and (j->'meses'->0->>'mes') = to_char(now() at time zone 'America/Costa_Rica', 'YYYY-MM')
           and exists (select 1 from jsonb_array_elements(j->'equipo') e where e->>'id' = pg_temp.k('E1')::text and e->>'origen' = 'link_negocio' and e ? 'alta')
      from (select pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_ficha(%L)', pg_temp.k('N1'))) j) x));
-select pg_temp.r('D2 ranking del mes (manager A): N1 primero con 5 personas y 20 activos; N3 (otro local) no aparece',
+select pg_temp.r('D2 ranking del mes (manager A): N1 primero con 5 personas y 49 activos; N3 (otro local) no aparece',
   (select (j->0->>'negocio_id') = pg_temp.k('N1')::text and (j->0->>'personas')::int = 5 and (j->0->>'tarjetas')::int = 2
-          and (j->0->>'equipo_activos')::int = 20 and not exists (select 1 from jsonb_array_elements(j) e where e->>'negocio_id' = pg_temp.k('N3')::text)
+          and (j->0->>'equipo_activos')::int = 49 and not exists (select 1 from jsonb_array_elements(j) e where e->>'negocio_id' = pg_temp.k('N3')::text)
      from (select pg_temp.como(pg_temp.k('MA'), format($q$(select jsonb_agg(to_jsonb(x)) from public.club_ranking_negocios(%L, 'p279a') x)$q$, current_date)) j) y));
 select pg_temp.r('D3 ranking: manager B sobre el local A, cajero y contador: 42501',
   pg_temp.err(pg_temp.como(pg_temp.k('MB'), format($q$(select count(*) from public.club_ranking_negocios(%L, 'p279a'))$q$, current_date))) = '42501'
@@ -239,6 +257,106 @@ select pg_temp.r('D3 ranking: manager B sobre el local A, cajero y contador: 425
   and pg_temp.err(pg_temp.como(pg_temp.k('CO'), format($q$(select count(*) from public.club_ranking_negocios(%L, 'p279a'))$q$, current_date))) = '42501');
 select pg_temp.r('D4 ranking: el inactivo sin personas no aparece', (pg_temp.como(pg_temp.k('OW'),
   format($q$(select count(*) from public.club_ranking_negocios(%L, 'p279a') x where x.negocio_id = %L)$q$, current_date, pg_temp.k('N2'))))::int = 0);
+
+-- ── E · alta de referente desde la app (club_referente_alta): los mismos datos y reglas que el link ───
+insert into _k279 (k, t) values ('E_ok', pg_temp.alta_app(pg_temp.k('MA'), 200, '{"cumple_dia": 5, "cumple_mes": 6, "cumple_permiso": true}', pg_temp.k('N1'))::text);
+select pg_temp.r('E1 manager A da de alta un referente: activo, del negocio, origen app, edad y aviso, cumpleaños y permisos',
+  (pg_temp.kt('E_ok')::jsonb ? 'miembro_id')
+  and (select m.tipo = 'referente' and m.estado = 'activo' and m.origen = 'app' and m.negocio_id = pg_temp.k('N1') and m.location_id = 'p279a'
+              and r.alta_por = 'app' and r.mayor_edad_en is not null and r.aviso_version = pg_temp.aviso('p279a')
+              and c.cumple_dia = 5 and c.cumple_mes = 6 and c.cumple_permiso_en is not null and c.optin_email and c.email = 'app200@ejemplo.test'
+         from public.club_miembros m join public.club_miembro_roles r on r.miembro_id = m.id and r.rol = 'referente'
+         join public.club_miembros_contacto c on c.miembro_id = m.id
+        where m.id = (pg_temp.kt('E_ok')::jsonb->>'miembro_id')::uuid), pg_temp.kt('E_ok'));
+select pg_temp.r('E2 sin mayor de 18, sin aviso, o cumpleaños sin permiso: error claro y no crea nada',
+  pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 201, '{"mayor_edad": false}')) = 'Falta confirmar que es mayor de 18 años'
+  and pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 201, '{"acepto_aviso": false}')) = 'Falta que acepte el aviso de privacidad'
+  and pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 201, '{"cumple_dia": 5, "cumple_mes": 6}')) like 'Para guardar el cumpleaños%'
+  and pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 201, '{"email": "x@"}')) = 'Correo no válido'
+  and pg_temp.n_tel(201) = 0);
+select pg_temp.r('E3 WhatsApp que ya está en el Club: error con el nombre, no crea otra ficha',
+  pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 1)) like 'Ese WhatsApp ya está en el Club (Empleado Ficticio 1)%' and pg_temp.n_tel(1) = 1);
+select pg_temp.r('E4 cajero, contador y manager de otro local: 42501',
+  pg_temp.err(pg_temp.alta_app(pg_temp.k('CA'), 202)) = '42501' and pg_temp.err(pg_temp.alta_app(pg_temp.k('CO'), 202)) = '42501'
+  and pg_temp.err(pg_temp.alta_app(pg_temp.k('MB'), 202)) = '42501' and pg_temp.n_tel(202) = 0);
+
+-- ── G · cumpleaños: el aviso del Inicio incluye a los referentes ─────────────────────────────
+insert into public.club_cumple_config (location_id, activo) values ('p279a', true)
+  on conflict (location_id) do update set activo = true;
+select pg_temp.r('G1 la lista del Inicio trae al referente con cumpleaños (29-feb, visto el 27-feb de 2028)',
+  exists (select 1 from jsonb_array_elements(public.club_cumple_lista('p279a', date '2028-02-27')->'socios') e
+           where e->>'miembro_id' = pg_temp.k('E1')::text));
+insert into _k279 (k, t) values ('G2', (select coalesce(public.club_cumple_marcar(pg_temp.k('E1'), 'p279a', date '2028-02-27')::text, 'null')));
+select pg_temp.r('G2 marcar «enviado» al referente funciona y sale de la lista',
+  (pg_temp.kt('G2')::jsonb->>'cumple') = '2028-02-29'
+  and not exists (select 1 from jsonb_array_elements(public.club_cumple_lista('p279a', date '2028-02-27')->'socios') e
+                   where e->>'miembro_id' = pg_temp.k('E1')::text));
+select pg_temp.r('G3 el referente dado de alta en la app (cumpleaños 5-jun) aparece una sola vez',
+  (select count(*) from jsonb_array_elements(public.club_cumple_lista('p279a', date '2026-06-03')->'socios') e
+    where e->>'miembro_id' = (pg_temp.kt('E_ok')::jsonb->>'miembro_id')) = 1);
+
+-- ── H · el WhatsApp ya estaba (ronda 2, el dueño): referente que coincide → reasignado y deshacer; no coincide → no se
+--        mueve; socio → solo el registro. La página responde igual en los tres.
+select pg_temp.r('H0 nombres: sin tildes ni mayúsculas, primer nombre igual y un apellido en común',
+  public._club_nombres_coinciden('María José Pérez Ficticia', 'maria perez') and public._club_nombres_coinciden('Ana', 'Ana López')
+  and public._club_nombres_coinciden('José de la Cruz', 'jose cruz') and not public._club_nombres_coinciden('Ana Gómez', 'Ana Ruiz')
+  and not public._club_nombres_coinciden('Pedro Gómez', 'Ana Gómez') and not public._club_nombres_coinciden('', 'Ana'));
+insert into public.club_negocios (id, location_id, nombre, tipo, activo) values
+  ('00000000-0000-4000-8279-00000000ee04', 'p279a', 'Negocio Mutaciones 279', 'otro', true),
+  ('00000000-0000-4000-8279-00000000ee05', 'p279a', 'Negocio Origen 279', 'tienda', true);
+insert into _k279 (k, id) values ('N4', '00000000-0000-4000-8279-00000000ee04'), ('N5', '00000000-0000-4000-8279-00000000ee05');
+insert into _k279 (k, t) values ('T3', (pg_temp.como(pg_temp.k('OW'), $q$public.club_negocio_link('00000000-0000-4000-8279-00000000ee04')$q$))#>>'{}');
+insert into _k279 (k, t) values ('RAj', pg_temp.alta_app(pg_temp.k('MA'), 300, '{"nombre": "María José Pérez Ficticia"}', pg_temp.k('N5'))::text);
+insert into _k279 (k, id) values ('RA', (pg_temp.kt('RAj')::jsonb->>'miembro_id')::uuid);
+insert into public.club_movimientos (location_id, miembro_id, tipo, personas, personas_por_credito, valor_credito_crc, fecha_visita, origen)
+values ('p279a', pg_temp.k('RA'), 'tarjeta', 2, 4, 1000, now(), 'app');
+create function pg_temp.neg(u uuid) returns uuid language sql stable as $f$ select negocio_id from public.club_miembros where id = u $f$;
+create function pg_temp.movs(u uuid) returns int language sql stable as $f$ select count(*)::int from public.club_movimientos where miembro_id = u $f$;
+create function pg_temp.alta_neg(p_tok text, n int, p_nombre text) returns uuid language plpgsql as $f$
+begin
+  perform pg_temp.alta(p_tok, n, jsonb_build_object('nombre', p_nombre));
+  return (select m.negocio_id from public.club_miembros m join public.club_miembros_contacto c on c.miembro_id = m.id
+           where c.telefono = pg_temp.tel(n) order by m.created_at limit 1);
+end $f$;
+insert into _k279 (k, t) values ('H1', pg_temp.alta(pg_temp.kt('T3'), 300, '{"nombre": "maria jose perez"}')::text);
+select pg_temp.r('H1 referente de otro negocio con el nombre que coincide: se reasigna al negocio del link, con sus créditos; la página responde igual',
+  pg_temp.kt('H1')::jsonb = '{"ok": true}'::jsonb and pg_temp.neg(pg_temp.k('RA')) = pg_temp.k('N4') and pg_temp.n_tel(300) = 1
+  and pg_temp.movs(pg_temp.k('RA')) = 1
+  and exists (select 1 from public.club_negocio_link_intentos i where i.negocio_id = pg_temp.k('N4') and i.miembro_id = pg_temp.k('RA')
+                and i.resultado = 'reasignado' and i.negocio_anterior = pg_temp.k('N5') and i.origen = 'link_negocio'));
+insert into _k279 (k, t) values ('INT', (select i.id::text from public.club_negocio_link_intentos i
+  where i.negocio_id = pg_temp.k('N4') and i.miembro_id = pg_temp.k('RA') and i.resultado = 'reasignado'));
+select pg_temp.r('H2 la ficha del negocio nuevo: «viene de Negocio Origen 279» y el intento con «deshacer»',
+  (select exists (select 1 from jsonb_array_elements(j->'equipo') e where e->>'id' = pg_temp.k('RA')::text and e->>'viene_de' = 'Negocio Origen 279')
+          and exists (select 1 from jsonb_array_elements(j->'intentos') e where e->>'resultado' = 'reasignado' and (e->>'puede_deshacer')::boolean
+                        and e->>'negocio_anterior' = 'Negocio Origen 279')
+     from (select pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_ficha(%L)', pg_temp.k('N4'))) j) x));
+insert into _k279 (k, t) values ('H3c', pg_temp.como(pg_temp.k('CA'), format('public.club_negocio_reasignacion_deshacer(%s)', pg_temp.kt('INT')))::text);
+insert into _k279 (k, t) values ('H3b', pg_temp.como(pg_temp.k('MB'), format('public.club_negocio_reasignacion_deshacer(%s)', pg_temp.kt('INT')))::text);
+insert into _k279 (k, t) values ('H3', pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_reasignacion_deshacer(%s)', pg_temp.kt('INT')))::text);
+insert into _k279 (k, t) values ('H3x', pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_reasignacion_deshacer(%s)', pg_temp.kt('INT')))::text);
+select pg_temp.r('H3 deshacer: cajero y manager de otro local 42501; el manager lo devuelve al negocio anterior; no se deshace dos veces',
+  pg_temp.err(pg_temp.kt('H3c')::jsonb) = '42501' and pg_temp.err(pg_temp.kt('H3b')::jsonb) = '42501'
+  and pg_temp.err(pg_temp.kt('H3')::jsonb) is null and pg_temp.neg(pg_temp.k('RA')) = pg_temp.k('N5') and pg_temp.movs(pg_temp.k('RA')) = 1
+  and pg_temp.msg(pg_temp.kt('H3x')::jsonb) = 'Ese cambio ya se deshizo'
+  and (select deshecho_en is not null and deshecho_por = pg_temp.k('MA') from public.club_negocio_link_intentos where id = pg_temp.kt('INT')::bigint));
+insert into _k279 (k, t) values ('H4', pg_temp.alta(pg_temp.kt('T3'), 300, '{"nombre": "Pedro Otro Ficticio"}')::text);
+select pg_temp.r('H4 referente con un nombre que NO coincide: no se mueve, queda registrado, la página responde igual',
+  pg_temp.kt('H4')::jsonb = '{"ok": true}'::jsonb and pg_temp.neg(pg_temp.k('RA')) = pg_temp.k('N5')
+  and exists (select 1 from public.club_negocio_link_intentos i where i.negocio_id = pg_temp.k('N4') and i.miembro_id = pg_temp.k('RA')
+                and i.resultado = 'nombre_no_coincide' and i.negocio_anterior is null));
+insert into _k279 (k, t) values ('S1', pg_temp.como(pg_temp.k('CA'), format('public.club_socio_alta_caja_v3(%L, %L, null, true, true, null, null, false, %L)',
+  'Socia Ficticia Uno', pg_temp.tel(310), 'p279a'))::text);
+insert into _k279 (k, t) values ('H5', pg_temp.alta(pg_temp.kt('T3'), 310, '{"nombre": "Socia Ficticia Uno"}')::text);
+select pg_temp.r('H5 socio del Local Club: no se cambia su tipo ni su negocio; queda «pendiente de doble rol»; la página responde igual',
+  pg_temp.err(pg_temp.kt('S1')::jsonb) is null and pg_temp.kt('H5')::jsonb = '{"ok": true}'::jsonb
+  and (select m.tipo = 'socio' and m.negocio_id is null from public.club_miembros m join public.club_miembros_contacto c on c.miembro_id = m.id
+        where c.telefono = pg_temp.tel(310))
+  and exists (select 1 from public.club_negocio_link_intentos i join public.club_miembros_contacto c on c.miembro_id = i.miembro_id
+               where i.negocio_id = pg_temp.k('N4') and c.telefono = pg_temp.tel(310) and i.resultado = 'socio_pendiente_doble_rol'),
+  pg_temp.kt('S1'));
+select pg_temp.r('H6 dedup entre negocios con un WhatsApp de N1 cuyo nombre no coincide: no crea otro ni lo mueve',
+  pg_temp.alta_neg(pg_temp.kt('T3'), 1, 'Otra Persona Distinta') = pg_temp.k('N1') and pg_temp.n_tel(1) = 1);
 
 -- ── Q · lo que no se toca ───────────────────────────────────────────────────────────────────
 select pg_temp.r('Q1 funciones existentes iguales (autoalta de socios, negocio_guardar, miembro_guardar, portal, resolver, roles)',
@@ -266,13 +384,6 @@ begin
   insert into _p2 values ('ficha_' || jsonb_array_length(j->'equipo'), extract(epoch from clock_timestamp() - t0) * 1000);
 end $p2$;
 select pg_temp.r('P2 ranking y ficha con 6000 tarjetas en menos de 1,5 s', (select bool_and(ms < 1500) from _p2), (select string_agg(que || '=' || round(ms), ' ') from _p2));
-
--- negocio N4 (local A, sin altas) para las mutaciones que necesitan el tope libre
-insert into public.club_negocios (id, location_id, nombre, tipo, activo) values ('00000000-0000-4000-8279-00000000ee04', 'p279a', 'Negocio Mutaciones 279', 'otro', true);
-insert into _k279 (k, t) values ('T3', (pg_temp.como(pg_temp.k('OW'), $q$public.club_negocio_link('00000000-0000-4000-8279-00000000ee04')$q$))#>>'{}');
-insert into _k279 (k, t) values ('C16', pg_temp.alta(pg_temp.kt('T3'), 1)::text);
-select pg_temp.r('C16 dedup también entre negocios: el WhatsApp de N1 en el link de N4 no crea otro',
-  pg_temp.kt('C16')::jsonb = '{"ok": true}'::jsonb and pg_temp.n_tel(1) = 1);
 
 -- ── mutaciones ──────────────────────────────────────────────────────────────────────────────
 create temp table _m279 (mut text, cae boolean) on commit drop;
@@ -302,7 +413,7 @@ select pg_temp.mutar('M4 la ficha sin chequeo de local', 'public._club_negocio_g
   'perform public.club_exigir_local(v_n.location_id);', 'null;',
   $c$(pg_temp.err(pg_temp.como(pg_temp.k('MB'), format('public.club_negocio_ficha(%L)', pg_temp.k('N1')))) = '42501')$c$);
 select pg_temp.mutar('M5 sin tope por negocio', 'public.club_referente_autoalta_negocio(text,jsonb)',
-  'if v_hoy >= 20 then', 'if v_hoy >= 2000 then',
+  'if v_hoy >= 50 then', 'if v_hoy >= 5000 then',
   $c$(pg_temp.msg(pg_temp.alta(pg_temp.kt('T1b'), 31)) = 'Demasiadas altas hoy')$c$);
 select pg_temp.mutar('M6 alta sin el header de club-web', 'public.club_referente_autoalta_negocio(text,jsonb)',
   'if not public.club_web_ok() then', 'if false then',
@@ -313,6 +424,37 @@ select pg_temp.mutar('M7 ranking cuenta la carga inicial (papel)', 'public.club_
 select pg_temp.mutar('M8 regenerar no cambia el token', 'public.club_negocio_link(uuid,boolean)',
   'v_nuevo := v_tok is null or coalesce(p_regenerar, false);', 'v_nuevo := v_tok is null;',
   $c$((pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_link(%L, true)', pg_temp.k('N1'))))#>>'{}' <> pg_temp.kt('T1b'))$c$);
+
+select pg_temp.mutar('M9 el aviso de cumpleaños vuelve a ser solo de socios', 'public.club_cumple_lista(text,date)',
+  $s$r.rol in ('socio', 'referente')$s$, $s$r.rol = 'socio'$s$,
+  $c$(exists (select 1 from jsonb_array_elements(public.club_cumple_lista('p279a', date '2026-06-03')->'socios') e
+              where e->>'miembro_id' = (pg_temp.kt('E_ok')::jsonb->>'miembro_id')))$c$);
+select pg_temp.mutar('M10 la validación común sin «mayor de 18»', 'public._club_referente_validar(jsonb,boolean)',
+  $s$if (p_datos->'mayor_edad') is distinct from 'true'::jsonb then$s$, 'if false then',
+  $c$(pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 203, '{"mayor_edad": false}')) = 'Falta confirmar que es mayor de 18 años')$c$);
+select pg_temp.mutar('M11 el alta de la app sin dedup', 'public.club_referente_alta(jsonb,uuid,text)',
+  'if v_id is not null then', 'if false then',
+  $c$(pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 1)) like 'Ese WhatsApp ya está en el Club%')$c$);
+
+select pg_temp.mutar('M12 reasigna sin mirar el nombre', 'public.club_referente_autoalta_negocio(text,jsonb)',
+  $s$when public._club_nombres_coinciden(v_d->>'nombre', v_ex.nombre) then 'reasignado'$s$, $s$when true then 'reasignado'$s$,
+  $c$(pg_temp.alta_neg(pg_temp.kt('T3'), 300, 'Pedro Otro Ficticio') = pg_temp.k('N5'))$c$);
+select pg_temp.mutar('M13 el socio también se reasigna', 'public.club_referente_autoalta_negocio(text,jsonb)',
+  $s$when v_ex.tipo = 'socio' then 'socio_pendiente_doble_rol'$s$, $s$when v_ex.tipo = 'socio' then 'reasignado'$s$,
+  $c$(pg_temp.alta_neg(pg_temp.kt('T3'), 310, 'Socia Ficticia Uno') is null)$c$);
+create function pg_temp.reasigna_y_deshace() returns boolean language plpgsql as $f$
+declare v_int bigint;
+begin
+  perform pg_temp.alta(pg_temp.kt('T3'), 300, '{"nombre": "maria jose perez"}');
+  select max(i.id) into v_int from public.club_negocio_link_intentos i where i.miembro_id = pg_temp.k('RA') and i.resultado = 'reasignado';
+  perform pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_reasignacion_deshacer(%s)', v_int));
+  return pg_temp.neg(pg_temp.k('RA')) = pg_temp.k('N5');
+end $f$;
+select pg_temp.mutar('M14 deshacer no devuelve al negocio anterior', 'public.club_negocio_reasignacion_deshacer(bigint)',
+  'set negocio_id = v_i.negocio_anterior,', 'set negocio_id = negocio_id,', 'pg_temp.reasigna_y_deshace()');
+select pg_temp.mutar('M15 el nombre se compara con tildes', 'public._club_nombre_palabras(text)',
+  $s$translate(lower(coalesce(p, '')), 'áàäâãéèëêíìïîóòöôõúùüûñç', 'aaaaaeeeeiiiiooooouuuunc')$s$, $s$lower(coalesce(p, ''))$s$,
+  $c$(public._club_nombres_coinciden('María José Pérez', 'maria jose perez'))$c$);
 
 -- ── vuelta atrás ────────────────────────────────────────────────────────────────────────────
 create function pg_temp.rb() returns text language plpgsql as $f$
@@ -330,13 +472,17 @@ select pg_temp.r('R1 con inscriptos por link, el rollback se para sin tocar nada
 update public.club_miembros set origen = 'app' where origen = 'link_negocio';
 set constraints all immediate;   -- sin eventos de trigger pendientes sobre club_miembros (si no, el ALTER TABLE no corre)
 insert into _k279 (k, t) values ('RB2', coalesce(pg_temp.rb(), 'sin error'));
-select pg_temp.r('R2 sin inscriptos: el rollback saca las 7 funciones, vuelve el check de la 150 y conserva la tabla con datos',
+select pg_temp.r('R2 sin inscriptos: el rollback saca las 13 funciones, devuelve el cumpleaños de la 173, vuelve el check de la 150 y conserva la tabla con datos',
   pg_temp.kt('RB2') = 'sin error'
   and not exists (select 1 from pg_proc where proname in ('_club_negocio_gerencia', 'club_negocio_inscripcion_ver', 'club_referente_autoalta_negocio',
-                    'club_negocio_ficha', 'club_negocio_contacto_guardar', 'club_negocio_link', 'club_ranking_negocios'))
+                    'club_negocio_ficha', 'club_negocio_contacto_guardar', 'club_negocio_link', 'club_ranking_negocios',
+                    '_club_referente_validar', '_club_referente_crear', 'club_referente_alta',
+                    'club_negocio_reasignacion_deshacer', '_club_nombres_coinciden', '_club_nombre_palabras'))
+  and pg_temp.huella('public.club_cumple_lista(text,date)') = 'e72e1c35559cc28eab6015bb55e7a62c'
+  and pg_temp.huella('public.club_cumple_marcar(uuid,text,date)') = '12306fe76e60fe7339d2904e1176ec97'
   and (select pg_get_constraintdef(oid) from pg_constraint where conname = 'club_miembros_origen_check')
       = 'CHECK ((origen = ANY (ARRAY[''app''::text, ''migracion''::text])))'
-  and to_regclass('public.club_negocios_contacto') is not null, pg_temp.kt('RB2'));
+  and to_regclass('public.club_negocios_contacto') is not null and to_regclass('public.club_negocio_link_intentos') is not null, pg_temp.kt('RB2'));
 select pg_temp.r('R3 después del rollback, lo que no se tocó sigue igual', not exists (select 1 from _h279 where pg_temp.huella(f) is distinct from h));
 
 do $fin$
@@ -347,8 +493,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m279;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 37 or v_mut_mal > 0 or (select count(*) from _m279) <> 8 then
-    raise exception '279-FALLAN: pasaron % de % (esperados 37) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 50 or v_mut_mal > 0 or (select count(*) from _m279) <> 15 then
+    raise exception '279-FALLAN: pasaron % de % (esperados 50) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '279-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

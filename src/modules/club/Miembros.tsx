@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import QRCode from 'qrcode'
 import {
-  getMiembros, getSaldos, getNegocios, getMovimientos, getContacto, guardarMiembro, guardarNegocio,
+  getMiembros, getSaldos, getNegocios, getMovimientos, getContacto, guardarMiembro, guardarNegocio, altaReferente,
   regenerarCodigo, tokenPortal, codigoMiembro, aClubError, fmtCreditos, ajustarSaldo, nuevoOp, getRoles, activarAnfitrion,
   getSociosPorConfirmar, socioConfirmar, paseToken, getSolicitudesSocio, type SocioPorConfirmar, type SolicitudSocio,
   getEdadSocio, type EdadSocio,
@@ -21,6 +21,7 @@ import {
   type ClubMiembro, type ClubSaldo, type ClubNegocio, type ClubMovimiento, type TipoMiembro, type TipoNegocio,
 } from '../../shared/api/club'
 import { pideEdadAlReactivar } from './edadSocio'
+import { cumpleDelFormulario, MESES_CORTOS } from './cumple'
 import { FormSumarSocio, SumarSocioFicha } from './SumarSocio'
 import { ofreceSumarDesdeSolicitud } from './sumarSocioReglas'
 import { urlPortal, urlReferente } from './qrFormato'
@@ -555,6 +556,9 @@ function ActivarAnfitrion({ f, onHecho }: { f: Fila; onHecho: (texto: string) =>
 
 // ── Formulario ───────────────────────────────────────────────────────────────
 
+export const MSG_CUMPLE_FALTA_REF = 'Cumpleaños: elegí día y mes y marcá el permiso, o dejalo todo vacío.'
+export const MSG_CUMPLE_INVALIDO_REF = 'Cumpleaños: esa fecha no existe (revisá día y mes).'
+
 export function FormMiembro({ inicial, tipoPorDefecto, negocios, saldoPersonas, onNegocioCreado, onCancelar, onGuardado }: {
   inicial: ClubMiembro | null; tipoPorDefecto: TipoMiembro; negocios: ClubNegocio[]; saldoPersonas: number
   onNegocioCreado: (n: ClubNegocio) => void; onCancelar: () => void; onGuardado: (id: string) => Promise<void>
@@ -575,6 +579,15 @@ export function FormMiembro({ inicial, tipoPorDefecto, negocios, saldoPersonas, 
   const [edad, setEdad] = useState<EdadSocio | null | undefined | 'cargando'>(inicial?.estado === 'baja' ? 'cargando' : null)
   const [mayor, setMayor] = useState(false)
   const pideEdad = edad !== 'cargando' && pideEdadAlReactivar(edad, inicial?.estado, estado)
+  // Mig 279 (ronda 2, el dueño): el ALTA de un referente nuevo pide lo mismo que el link del negocio: mayor de 18,
+  // cumpleaños opcional con su permiso y el aviso de privacidad. Editar (y los otros tipos) sigue igual: los referentes
+  // viejos sin estos datos siguen siendo válidos.
+  const altaRef = !inicial && tipo === 'referente'
+  const [mayorRef, setMayorRef] = useState(false)
+  const [aviso, setAviso] = useState(false)
+  const [cDia, setCDia] = useState(''); const [cMes, setCMes] = useState(''); const [cPermiso, setCPermiso] = useState(false)
+  const cumple = cumpleDelFormulario(cDia, cMes, cPermiso)
+  const faltaAltaRef = altaRef && (!tel.trim() || !mayorRef || !aviso || !cumple.ok || nombre.trim().length < 2)
 
   useEffect(() => {
     if (!inicial || inicial.estado !== 'baja') return
@@ -613,6 +626,15 @@ export function FormMiembro({ inicial, tipoPorDefecto, negocios, saldoPersonas, 
     if (inicial?.estado === 'activo' && estado === 'baja' && saldoPersonas > 0 &&
         !window.confirm(`Dar de baja a ${inicial.nombre} vence su saldo (${saldoPersonas} personas). Volver a activarlo no lo restituye: eso solo lo hace el owner con un ajuste. ¿Seguir?`)) return
     setGuardando(true); setError(null)
+    if (altaRef) {
+      if (!cumple.ok) { setError(cumple.error === 'falta' ? MSG_CUMPLE_FALTA_REF : MSG_CUMPLE_INVALIDO_REF); setGuardando(false); return }
+      try {
+        const r = await altaReferente({ nombre, negocio_id: negocioId || null, telefono: tel, email, optin_whatsapp: optWa,
+          optin_email: optEm, mayor_edad: mayorRef, acepto_aviso: aviso, cumple: cumple.cumple })
+        await onGuardado(r.miembro_id)
+      } catch (e) { setError(aClubError(e).message); setGuardando(false) }
+      return
+    }
     try {
       const id = await guardarMiembro({
         id: inicial?.id ?? null, tipo, nombre, negocio_id: negocioId || null, estado,
@@ -691,9 +713,43 @@ export function FormMiembro({ inicial, tipoPorDefecto, negocios, saldoPersonas, 
           <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={optEm} onChange={e => setOptEm(e.target.checked)} /> Acepta email</label>
         </div>
       </div>
+      {altaRef && (
+        <div style={{ borderTop: `1px solid ${C.panel}`, paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontSize: '0.78rem', color: C.muted }}>
+            Alta de referente: lo mismo que pide el link de inscripción de un negocio. WhatsApp, mayor de 18 y aviso son obligatorios.
+          </div>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
+            <input type="checkbox" checked={mayorRef} onChange={e => setMayorRef(e.target.checked)} />
+            <span>Es mayor de 18 años (preguntale)</span>
+          </label>
+          <fieldset style={{ border: `1px solid ${C.border}`, borderRadius: 8, padding: '0.5rem 0.6rem' }}>
+            <legend style={labelStyle}>Cumpleaños (opcional)</legend>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <label style={{ flex: 1 }}><span style={labelStyle}>Día</span>
+                <select value={cDia} onChange={e => setCDia(e.target.value)} style={inputStyle} aria-label="Día del cumpleaños">
+                  <option value="">—</option>
+                  {Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={String(i + 1)}>{i + 1}</option>)}
+                </select></label>
+              <label style={{ flex: 2 }}><span style={labelStyle}>Mes</span>
+                <select value={cMes} onChange={e => setCMes(e.target.value)} style={inputStyle} aria-label="Mes del cumpleaños">
+                  <option value="">—</option>
+                  {MESES_CORTOS.map((m, i) => <option key={m} value={String(i + 1)}>{m}</option>)}
+                </select></label>
+            </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
+              <input type="checkbox" checked={cPermiso} onChange={e => setCPermiso(e.target.checked)} />
+              <span>Dio permiso para usar su cumpleaños en un beneficio (si dice que no, dejalo vacío)</span>
+            </label>
+          </fieldset>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
+            <input type="checkbox" checked={aviso} onChange={e => setAviso(e.target.checked)} />
+            <span>Le conté el aviso de privacidad del Club y lo acepta (queda registrada la versión vigente)</span>
+          </label>
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 8 }}>
         <Btn variant="secondary" onClick={onCancelar} disabled={guardando} style={{ flex: 1 }}>Cancelar</Btn>
-        <Btn onClick={guardar} disabled={guardando || !nombre.trim() || (inicial?.estado === 'baja' && estado === 'activo' && edad === 'cargando') || (pideEdad && !mayor)} style={{ flex: 2 }}>{guardando ? 'Guardando…' : 'Guardar'}</Btn>
+        <Btn onClick={guardar} disabled={guardando || !nombre.trim() || faltaAltaRef || (inicial?.estado === 'baja' && estado === 'activo' && edad === 'cargando') || (pideEdad && !mayor)} style={{ flex: 2 }}>{guardando ? 'Guardando…' : 'Guardar'}</Btn>
       </div>
     </Card>
   )

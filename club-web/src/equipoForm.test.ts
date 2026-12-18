@@ -36,7 +36,7 @@ beforeAll(async () => {
 })
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-function llenar({ correo = '', dia = '', mes = '', permiso = false, ok = true } = {}) {
+function llenar({ correo = '', dia = '', mes = '', permiso = false, ok = true, mayor = true } = {}) {
   $<HTMLInputElement>('e-nombre').value = 'Empleada Prueba'
   $<HTMLInputElement>('e-wa').value = '80000020'
   $<HTMLInputElement>('e-correo').value = correo
@@ -46,17 +46,24 @@ function llenar({ correo = '', dia = '', mes = '', permiso = false, ok = true } 
   $<HTMLSelectElement>('e-cmes').value = mes
   $<HTMLInputElement>('e-cpermiso').checked = permiso
   $<HTMLInputElement>('e-ok').checked = ok
+  $<HTMLInputElement>('e-mayor').checked = mayor
 }
 const enviar = () => document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
 const altas = () => llamadas.filter(l => l.url.endsWith(`/api/equipo/${TOK}`) && l.metodo === 'POST')
 
 beforeEach(() => { llamadas.length = 0; document.querySelectorAll('.aviso.err').forEach(e => e.remove()) })
 
-test('arriba, el negocio del link; el formulario pide lo del alta de la app + cumpleaños y aviso (sin edad)', () => {
+test('arriba, el negocio del link; el formulario pide lo mismo que el alta de la app (con mayor de 18, cumpleaños y aviso)', () => {
   expect(document.body.textContent).toContain(t.e_negocio('Hotel Ficticio'))
-  for (const id of ['e-nombre', 'e-wa', 'e-correo', 'e-optwa', 'e-optcorreo', 'e-cdia', 'e-cmes', 'e-cpermiso', 'e-ok']) expect($(id), id).toBeTruthy()
-  expect(document.getElementById('a-mayor')).toBeNull()
+  for (const id of ['e-nombre', 'e-wa', 'e-correo', 'e-optwa', 'e-optcorreo', 'e-mayor', 'e-cdia', 'e-cmes', 'e-cpermiso', 'e-ok']) expect($(id), id).toBeTruthy()
+  expect(document.body.textContent).toContain(t.alta_mayor)
   expect(document.body.textContent).toContain(t.alta_aviso_titulo)
+})
+
+test('sin mayor de 18: no se envía y avisa', async () => {
+  llenar({ mayor: false }); enviar(); await Promise.resolve()
+  expect(altas()).toHaveLength(0)
+  expect(document.body.textContent).toContain(t.e_mayor_falta)
 })
 
 test('sin aceptar el aviso, o con un correo que no es correo: no se envía', async () => {
@@ -72,8 +79,7 @@ test('sin correo: manda optin_email false aunque esté marcado; con cumpleaños,
   llenar({ dia: '29', mes: '2', permiso: true }); enviar()
   await vi.waitFor(() => expect(altas()).toHaveLength(1))
   expect(altas()[0].body).toMatchObject({ nombre: 'Empleada Prueba', whatsapp: '80000020', email: '', optin_whatsapp: true,
-    optin_email: false, cumple_dia: 29, cumple_mes: 2, cumple_permiso: true, turnstile: 'token-de-prueba' })
-  expect(altas()[0].body).not.toHaveProperty('mayor_edad')
+    optin_email: false, mayor_edad: true, cumple_dia: 29, cumple_mes: 2, cumple_permiso: true, turnstile: 'token-de-prueba' })
 })
 
 test('al terminar: «Ver mi QR y mi portal» lleva a /p/{token}', async () => {

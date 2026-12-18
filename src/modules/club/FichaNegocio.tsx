@@ -9,13 +9,17 @@
  *    recién al tocar (queda en la auditoría).
  *  · Su equipo (alta y origen) y las personas traídas por todo el equipo, mes a mes (D3: solo visibilidad; la misma
  *    definición del reporte del mes: tarjetas de la app).
+ *  · «Ya estaban en el Club» (ronda 2, decisión del dueño): quien se anotó con un WhatsApp que ya estaba en el Club (la
+ *    página pública no lo dice). Un referente con el nombre que coincide pasó a este negocio («viene de …», con «Deshacer»);
+ *    uno que no coincide no se movió; un socio queda «pendiente de doble rol».
  */
 import { useCallback, useEffect, useState } from 'react'
-import { getFichaNegocio, guardarContactoNegocio, linkNegocio, aClubError, type FichaNegocio as Ficha } from '../../shared/api/club'
+import { getFichaNegocio, guardarContactoNegocio, linkNegocio, deshacerReasignacion, aClubError, type FichaNegocio as Ficha } from '../../shared/api/club'
 import { urlEquipoNegocio } from './qrFormato'
+import { CONFIRMA_DESHACER, textoIntento } from './fichaNegocioTexto'
 import { formatoWhatsApp, linkEquipoWhatsApp, ORIGEN_MIEMBRO_LABEL } from './altaWhatsApp'
 import { Aviso, Btn, Card, Chip } from './ui'
-import { C, fmtFecha, inputStyle, labelStyle, TIPO_MIEMBRO_LABEL, TIPO_NEGOCIO_LABEL } from './estilos'
+import { C, fmtFecha, fmtFechaHora, inputStyle, labelStyle, TIPO_MIEMBRO_LABEL, TIPO_NEGOCIO_LABEL } from './estilos'
 
 export const SIN_TELEFONO_NEGOCIO = 'Cargá el teléfono de contacto del negocio para mandarle el link por WhatsApp.'
 export const CONFIRMA_REGENERAR = 'Regenerar el link del equipo: el link anterior deja de servir y quien lo tenga ya no se puede inscribir. Las personas ya inscriptas siguen igual. ¿Seguir?'
@@ -29,7 +33,7 @@ export default function FichaNegocio({ id, onVolver, onEditar }: { id: string; o
   const [ok, setOk] = useState<string | null>(null)
   const [nombre, setNombre] = useState('')
   const [tel, setTel] = useState('')
-  const [ocupado, setOcupado] = useState<'contacto' | 'wa' | 'copiar' | 'regenerar' | null>(null)
+  const [ocupado, setOcupado] = useState<'contacto' | 'wa' | 'copiar' | 'regenerar' | 'deshacer' | null>(null)
   const [link, setLink] = useState<string | null>(null)
 
   const cargar = useCallback(async () => {
@@ -79,6 +83,14 @@ export default function FichaNegocio({ id, onVolver, onEditar }: { id: string; o
     try { await navigator.clipboard.writeText(url); setOk('Link copiado.') }
     catch { setOk('Copiá el link de abajo.') }
     if (!f?.tiene_link) await cargar()
+  }
+
+  async function deshacer(intento: number, nombre: string, antes: string | null) {
+    if (!window.confirm(CONFIRMA_DESHACER(nombre, antes))) return
+    setOcupado('deshacer'); setError(null); setOk(null)
+    try { await deshacerReasignacion(intento); setOk(`${nombre} volvió a ${antes ?? 'no tener negocio'}.`); await cargar() }
+    catch (e) { setError(aClubError(e).message) }
+    finally { setOcupado(null) }
   }
 
   async function regenerar() {
@@ -135,9 +147,9 @@ export default function FichaNegocio({ id, onVolver, onEditar }: { id: string; o
       <Card style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ fontWeight: 700 }}>Link para su equipo</div>
         <div style={{ fontSize: '0.82rem', color: C.muted }}>
-          Con este link, cada empleado se inscribe solo como referente de {f.nombre} (nombre, WhatsApp, correo y cumpleaños, como el
-          alta desde la app) y queda activo enseguida, con su QR y su portal. El link se puede reenviar: si llega a quien no
-          trabaja ahí, regeneralo.
+          Con este link, cada empleado se inscribe solo como referente de {f.nombre}, con los mismos datos que el alta desde la
+          app (nombre, WhatsApp, correo, permisos, mayor de 18, cumpleaños y aviso de privacidad), y queda activo enseguida,
+          con su QR y su portal. El link se puede reenviar: si llega a quien no trabaja ahí, regeneralo.
         </div>
         {!f.activo && <Aviso tono="info">El negocio está inactivo: su link no sirve. Activalo con «Editar datos» para usarlo.</Aviso>}
         <Btn onClick={enviarWhatsApp} disabled={!f.activo || !telGuardado || ocupado != null} title={telGuardado ? undefined : SIN_TELEFONO_NEGOCIO}>
@@ -170,6 +182,29 @@ export default function FichaNegocio({ id, onVolver, onEditar }: { id: string; o
         </table>
       </Card>
 
+      {(f.intentos?.length ?? 0) > 0 && (
+        <Card>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>Ya estaban en el Club</div>
+          <div style={{ fontSize: '0.8rem', color: C.muted, marginBottom: 8 }}>
+            Se anotaron con el link pero su WhatsApp ya estaba en el Club (la página no se lo dice). Un referente con el mismo nombre
+            pasa a este negocio con sus créditos; si no fue correcto, «Deshacer» lo devuelve a su negocio anterior.
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {f.intentos!.map(r => (
+              <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', borderBottom: `1px solid ${C.panel}`, padding: '4px 0' }}>
+                <div style={{ flex: 1 }}>
+                  <strong>{r.nombre}</strong>
+                  <div style={{ fontSize: '0.78rem', color: C.muted }}>{fmtFechaHora(r.en)} · {textoIntento(r)}</div>
+                </div>
+                {r.puede_deshacer && (
+                  <Btn variant="secondary" onClick={() => deshacer(r.id, r.nombre, r.negocio_anterior)} disabled={ocupado != null}>Deshacer</Btn>
+                )}
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <Card>
         <div style={{ fontWeight: 700, marginBottom: 8 }}>Su equipo</div>
         {f.equipo.length === 0 ? <div style={{ color: C.muted }}>Todavía nadie de este negocio está en el Club.</div> : (
@@ -180,6 +215,7 @@ export default function FichaNegocio({ id, onVolver, onEditar }: { id: string; o
                   <strong>{m.nombre}</strong>{m.estado !== 'activo' ? ' (baja)' : ''}
                   <div style={{ fontSize: '0.78rem', color: C.muted }}>
                     {TIPO_MIEMBRO_LABEL[m.tipo] ?? m.tipo} · alta {fmtFecha(m.alta)} · {ORIGEN_MIEMBRO_LABEL[m.origen] ?? m.origen}
+                    {m.viene_de ? ` · viene de ${m.viene_de}` : ''}
                   </div>
                 </div>
               </div>

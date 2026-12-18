@@ -8,9 +8,11 @@ import type { FichaNegocio as Ficha } from '../../shared/api/club'
 import { linkEquipoWhatsApp, textoLinkEquipoWhatsApp } from './altaWhatsApp'
 import { configurarClubUrl, urlEquipoNegocio } from './qrFormato'
 import { CONFIRMA_REGENERAR, SIN_TELEFONO_NEGOCIO } from './FichaNegocio'
+import { CONFIRMA_DESHACER, textoIntento } from './fichaNegocioTexto'
 
 const api = vi.hoisted(() => ({
   getNegocios: vi.fn(), getMiembros: vi.fn(), getFichaNegocio: vi.fn(), guardarContactoNegocio: vi.fn(), linkNegocio: vi.fn(),
+  deshacerReasignacion: vi.fn(),
 }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('../../shared/api/club', async orig => ({ ...(await orig<typeof import('../../shared/api/club')>()), ...api }))
@@ -119,6 +121,37 @@ describe('ficha del negocio', () => {
     fireEvent.change(screen.getByDisplayValue('+50680000000'), { target: { value: '8000 0011' } })
     fireEvent.click(screen.getByText('Guardar contacto'))
     await waitFor(() => expect(api.guardarContactoNegocio).toHaveBeenCalledWith('n1', 'Encargada Ficticia', '8000 0011'))
+  })
+
+  it('«Ya estaban en el Club»: reasignado (viene de, Deshacer con confirmación), nombre que no coincide y socio pendiente de doble rol', async () => {
+    api.getFichaNegocio.mockResolvedValue(ficha({
+      equipo: [{ id: 'm7', nombre: 'Referente Movido', tipo: 'referente', estado: 'activo', origen: 'app', alta: '2026-10-02T15:00:00Z', viene_de: 'Tienda Vieja' }],
+      intentos: [
+        { id: 11, en: '2026-12-18T16:00:00Z', resultado: 'reasignado', miembro_id: 'm7', nombre: 'Referente Movido', tipo: 'referente', negocio_anterior: 'Tienda Vieja', deshecho_en: null, puede_deshacer: true },
+        { id: 12, en: '2026-12-18T15:00:00Z', resultado: 'nombre_no_coincide', miembro_id: 'm8', nombre: 'Otro Referente', tipo: 'referente', negocio_anterior: null, deshecho_en: null, puede_deshacer: false },
+        { id: 13, en: '2026-12-18T14:00:00Z', resultado: 'socio_pendiente_doble_rol', miembro_id: 'm9', nombre: 'Socia Ficticia', tipo: 'socio', negocio_anterior: null, deshecho_en: null, puede_deshacer: false },
+      ],
+    }))
+    api.deshacerReasignacion.mockResolvedValue(null)
+    const conf = vi.fn(() => true); vi.stubGlobal('confirm', conf)
+    await abrirFicha()
+    expect(screen.getByText('Ya estaban en el Club')).toBeTruthy()
+    expect(screen.getAllByText(/viene de Tienda Vieja/)).toHaveLength(2)   // en el intento y en «Su equipo»
+    expect(screen.getByText(/el nombre no coincide/)).toBeTruthy()
+    expect(screen.getByText(/Ya es socio del Club: pendiente de doble rol/)).toBeTruthy()
+    expect(screen.getAllByText('Deshacer')).toHaveLength(1)
+    fireEvent.click(screen.getByText('Deshacer'))
+    expect(conf).toHaveBeenCalledWith(CONFIRMA_DESHACER('Referente Movido', 'Tienda Vieja'))
+    await waitFor(() => expect(api.deshacerReasignacion).toHaveBeenCalledWith(11))
+  })
+
+  it('sin intentos no aparece «Ya estaban en el Club»', async () => {
+    await abrirFicha()
+    expect(screen.queryByText('Ya estaban en el Club')).toBeNull()
+  })
+
+  it('textoIntento: un reasignado ya deshecho dice a dónde volvió', () => {
+    expect(textoIntento({ resultado: 'reasignado', negocio_anterior: null, deshecho_en: '2026-12-18T16:00:00Z' })).toBe('se deshizo: volvió a sin negocio')
   })
 
   it('negocio inactivo: el link no se usa (botones apagados y aviso)', async () => {

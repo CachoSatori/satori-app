@@ -115,7 +115,8 @@ test('14/24: un binding por endpoint: crear usa RL_CREAR (5/60 s) y leer usa RL_
 test('salud: dice qué está configurado, sin valores', async () => {
   const r = await manejar(pedido('salud'), conLimite(), 'salud')
   const j = await r.json()
-  assert.deepEqual(j, { rl_crear: true, rl_leer: true, club_web_key: true, turnstile: false, supabase: true })
+  // mig 279 (ronda 2): rl_equipo dice si el Worker ya tiene el tope propio del alta del equipo (sin él, usa RL_CREAR)
+  assert.deepEqual(j, { rl_crear: true, rl_leer: true, rl_equipo: false, club_web_key: true, turnstile: false, supabase: true })
   assert.ok(!JSON.stringify(j).includes('clave-de-prueba'))
 })
 
@@ -539,7 +540,7 @@ test('173: «Cumpleaños ya cargado» de la base → 409 cumple_ya_cargado (sin 
 // ── mig 279 · /api/equipo/:token (inscripción del equipo de un negocio) ──────────────────────────
 const TOK_E = '0123456789abcdef0123456789abcdef'
 const ALTA_E = { nombre: '  Empleado Prueba ', whatsapp: '80000020', email: 'empleado@ejemplo.test', acepto: 'v1.2',
-                 optin_whatsapp: true, optin_email: 'si', turnstile: 'token-de-prueba-123', extra: 'no va' }
+                 optin_whatsapp: true, optin_email: 'si', mayor_edad: true, turnstile: 'token-de-prueba-123', extra: 'no va' }
 const rpcE = fn => llamadas.find(l => String(l.url).endsWith(`/rest/v1/rpc/${fn}`))
 // las pruebas de arriba cambian globalThis.fetch: cada una de estas pone el suyo (Turnstile OK; la base responde ok)
 const fetchE = () => { globalThis.fetch = async (url, init) => {
@@ -583,14 +584,35 @@ test('279: POST /api/equipo/:token manda solo los campos del alta, recortados, y
   const b = JSON.parse(rpcE('club_referente_autoalta_negocio').init.body)
   assert.equal(b.p_token, TOK_E)
   assert.deepEqual(b.p_datos, { nombre: 'Empleado Prueba', whatsapp: '80000020', email: 'empleado@ejemplo.test', acepto: 'v1.2',
-    optin_whatsapp: true, optin_email: false, cumple_dia: 29, cumple_mes: 2, cumple_permiso: true })
+    optin_whatsapp: true, optin_email: false, mayor_edad: true, cumple_dia: 29, cumple_mes: 2, cumple_permiso: true })
 })
 
 test('279: POST /api/equipo/:token rechaza sin llamar: nombre corto, sin aviso, 31-abr, cumpleaños sin permiso', async () => {
   fetchE(); llamadas = []
-  for (const malo of [{ nombre: 'A' }, { acepto: '' }, { cumple_dia: 31, cumple_mes: 4, cumple_permiso: true }, { cumple_dia: 3, cumple_mes: 4 }]) {
+  for (const malo of [{ nombre: 'A' }, { acepto: '' }, { cumple_dia: 31, cumple_mes: 4, cumple_permiso: true }, { cumple_dia: 3, cumple_mes: 4 },
+                      { mayor_edad: false }, { mayor_edad: 'true' }]) {
     const r = await manejar(pedido(`equipo/${TOK_E}`, 'POST', JSON.stringify({ ...ALTA_E, ...malo })), conTs(), `equipo/${TOK_E}`)
     assert.equal(r.status, 400, JSON.stringify(malo))
   }
   assert.equal(llamadas.length, 0)
+})
+
+test('279 ronda 2: el alta del equipo usa su propio tope RL_EQUIPO (15/min) y, sin ese binding, cae en RL_CREAR', async () => {
+  fetchE(); llamadas = []
+  const claves = []
+  const espia = exito => ({ limit: async ({ key }) => { claves.push(key); return { success: exito } } })
+  const cuerpo = JSON.stringify(ALTA_E)
+  // RL_EQUIPO dice que no (aunque RL_CREAR deje pasar): 429 y no llama a la base
+  let r = await manejar(pedido(`equipo/${TOK_E}`, 'POST', cuerpo), { ...conTs(), RL_EQUIPO: espia(false) }, `equipo/${TOK_E}`)
+  assert.equal(r.status, 429)
+  assert.ok(claves[0].startsWith('equipo-alta:'))
+  assert.equal(llamadas.length, 0)
+  // con RL_EQUIPO que deja pasar: por IP y por red, y llega a la base
+  claves.length = 0
+  r = await manejar(pedido(`equipo/${TOK_E}`, 'POST', cuerpo), { ...conTs(), RL_CREAR: lim(false), RL_EQUIPO: espia(true) }, `equipo/${TOK_E}`)
+  assert.equal(r.status, 200)
+  assert.deepEqual(claves.map(k => k.split(':')[0]), ['equipo-alta', 'equipo-alta-red'])
+  // sin RL_EQUIPO: usa RL_CREAR (más estricto), nunca queda abierto
+  assert.equal((await manejar(pedido(`equipo/${TOK_E}`, 'POST', cuerpo), conTs(false), `equipo/${TOK_E}`)).status, 429)
+  assert.equal(await limitar({ ...base }, 'equipo', 'x', 15, 60), null)
 })

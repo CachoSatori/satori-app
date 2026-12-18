@@ -108,6 +108,8 @@ describe('Importar fichas', () => {
     expect(H.getDudasCorrida).toHaveBeenCalledWith(9)
     await waitFor(() => expect(screen.getByTestId('dudas-corrida').textContent).toContain('unidad_desconocida 1'))
     expect(H.getCorridas).toHaveBeenCalledTimes(2)   // el historial se vuelve a leer
+    // ya importado: no queda el botón para mandarlo dos veces sin querer
+    expect(screen.queryByRole('button', { name: 'Importar' })).toBeNull()
   })
 
   it('si la base rechaza (p. ej. no es owner), muestra el error y no el resultado', async () => {

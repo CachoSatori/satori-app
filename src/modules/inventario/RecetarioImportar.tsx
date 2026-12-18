@@ -145,7 +145,9 @@ export default function RecetarioImportar() {
             </div>
           )}
 
-          {!confirmar ? (
+          {resultado ? (
+            <p style={{ color: 'var(--c-gris)' }}>Importado. Para volver a importar, elegí el archivo otra vez.</p>
+          ) : !confirmar ? (
             <button className="tips-btn" disabled={enviando} onClick={() => setConfirmar(true)}>Importar</button>
           ) : (
             <div role="dialog" aria-label="Confirmar importación" data-testid="confirmar"

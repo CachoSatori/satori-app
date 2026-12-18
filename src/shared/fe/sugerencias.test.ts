@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ProductoCat } from './costos'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, coincideNombre, esServicio, factorContraDescripcion, nombreNuevo, otraPresentacion, palabras, sinCodigo, factorPara, factorUnidad, limpiarNombre, llave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
+  aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, coincideNombre, esServicio, factorContraDescripcion, nombreNuevo, otraPresentacion, palabras, sinCodigo, factorPara, factorUnidad, limpiarNombre, llave, normalizarLlave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
   unidadLlave, unidadPropuesta, UMBRAL_CABYS_PROPONE, unidadSueltaConContenido, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
 } from './sugerencias'
 import { motivoFueraDeLote } from './guardaIngesta'
@@ -13,6 +13,10 @@ import { contenidoDelDetalle } from './contenidoDelDetalle'
 
 const sql208 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/208_compras_f3_lineas_costos.sql'), 'utf8')
 const fuente = fs.readFileSync(path.resolve(__dirname, 'sugerencias.ts'), 'utf8')
+const sql282 = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/282_inv_llave_descripcion_cabys.sql'), 'utf8')
+// Generado con Postgres 16 y la 282 (scripts/sql/282_contrato.sql): la llave que da la base para cada caso ficticio
+const contrato282 = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'llave282.contrato.json'), 'utf8')) as
+  { codigo: string | null; cabys: string | null; detalle: string | null; unidad: string | null; llave: string }[]
 
 describe('§2.2 conversión desde UnidadMedida — una fila por caso (A3, A4)', () => {
   it.each([
@@ -56,10 +60,23 @@ describe('gemelas de _inv_norm / _inv_unidad / _inv_llave (contrato con la 208)'
     expect(fuente).toContain(`const ACENTOS = '${m?.[1]}'`)
     expect(fuente).toContain(`const SIN_ACENTO = '${m?.[2]}'`)
   })
-  it('la llave tiene el formato de la 208 (c|código|unidad · d|cabys|detalle|unidad)', () => {
-    expect(sql208).toContain(`then 'c|' || btrim(p_codigo) || '|' || coalesce(p_unidad, 's/u')`)
-    expect(sql208).toContain(`else 'd|' || coalesce(nullif(btrim(coalesce(p_cabys, '')), ''), '-') || '|' || coalesce(public._inv_norm(p_detalle), '-')`)
+  it('la llave tiene el formato de la 208 + 282 (c|código|unidad · d|cabys|descripción|unidad; código = CABYS va por descripción)', () => {
+    expect(sql282).toContain(`then 'c|' || btrim(p_codigo) || '|' || coalesce(p_unidad, 's/u')`)
+    expect(sql282).toContain(`and btrim(p_codigo) is distinct from nullif(btrim(coalesce(p_cabys, '')), '')`)
+    expect(sql282).toContain(`else 'd|' || coalesce(nullif(btrim(coalesce(p_cabys, '')), ''), '-') || '|' || coalesce(public._inv_norm_llave(p_detalle), '-')`)
     expect(sql208).toContain(`select coalesce(public._inv_norm(p_unidad_comercial), public._inv_norm(p_unidad), 's/u');`)
+  })
+  it('282: las expresiones de lote y fecha son las mismas, en el mismo orden, en SQL y en TS', () => {
+    const cuerpo = sql282.slice(sql282.indexOf('create function public._inv_norm_llave'), sql282.indexOf('revoke all on function public._inv_norm_llave'))
+    const sql = [...cuerpo.matchAll(/^\s+'(\(\?<!\[[^']+)', ' ', 'g'\)/gm)].map(m => m[1])
+    const bloque = fuente.slice(fuente.indexOf('const SIN_LOTE_NI_FECHA'), fuente.indexOf('export function normalizarLlave'))
+    const ts = [...bloque.matchAll(/^ {2}\/(.+)\/g,$/gm)].map(m => m[1].replace(/\\\//g, '/'))
+    expect(sql).toHaveLength(6)
+    expect(ts).toEqual(sql)
+  })
+  it('282: contrato con Postgres — la gemela da la MISMA llave en cada caso generado por la base', () => {
+    expect(contrato282.length).toBeGreaterThanOrEqual(20)
+    for (const c of contrato282) expect(llave(c.codigo, c.cabys, c.detalle, c.unidad)).toBe(c.llave)
   })
   it('normalizar, unidad y llave', () => {
     expect(normalizar('  Limón   ÑAME\tVerde ')).toBe('limon name verde')
@@ -70,6 +87,11 @@ describe('gemelas de _inv_norm / _inv_unidad / _inv_llave (contrato con la 208)'
     expect(llave(' ABC-1 ', '123', 'x', 'kg')).toBe('c|ABC-1|kg')
     expect(llave('  ', '1234567890123', 'Atún  Rojo', 'unid')).toBe('d|1234567890123|atun rojo|unid')
     expect(llave(null, null, null, null)).toBe('d|-|-|s/u')
+    // 282: código = CABYS → por descripción; otro código, igual que antes
+    expect(llave('9990000000001', '9990000000001', 'Vino ficticio tinto', 'unid')).toBe('d|9990000000001|vino ficticio tinto|unid')
+    expect(llave('9990000000001', '9990000000001', 'Vino ficticio tinto', 'unid')).not.toBe(llave('9990000000001', '9990000000001', 'Vino ficticio blanco', 'unid'))
+    expect(normalizarLlave('Queso ficticio LOTE L-2231 vence 12/2027')).toBe('queso ficticio')
+    expect(normalizarLlave('Broca ficticia 1/4 9/16 1-3/16')).toBe('broca ficticia 1/4 9/16 1-3/16')
   })
 })
 
@@ -130,6 +152,15 @@ describe('sugerirLinea — §2.1', () => {
     const productos = [prod({ id: 'pS', nombre: 'Salmón' })]
     const reglas = [regla({ producto_id: 'pS', codigo_comercial: 'P-1', unidad: 'caja', factor: 5000 })]
     expect(sugerirLinea(linea(), ctx({ productos, reglas }))).toEqual({ tipo: 'producto', producto_id: 'pS', factor: 1000, origen: 'codigo' })
+  })
+  it('282: código = CABYS no propone por «mismo código» (un vino nuevo no cae en el surtido)', () => {
+    const productos = [prod({ id: 'pV', nombre: 'Vinos ficticios (surtido)', unidad: 'litro' })]
+    const reglas = [regla({ producto_id: 'pV', codigo_comercial: '1111111111111', cabys: '1111111111111', unidad: 'caja', factor: 0.75 })]
+    const l = linea({ codigo: '1111111111111', cabys: '1111111111111', detalle: 'Vino ficticio rosado', unidad: 'Unid' })
+    expect(sugerirLinea(l, ctx({ productos, reglas }))).not.toMatchObject({ origen: 'codigo' })
+    // control: con un código propio sí propone por código
+    const r2 = [regla({ producto_id: 'pV', codigo_comercial: 'V-1', unidad: 'caja', factor: 0.75 })]
+    expect(sugerirLinea(linea({ codigo: 'V-1', detalle: 'Vino ficticio rosado', unidad: 'Unid' }), ctx({ productos, reglas: r2 }))).toMatchObject({ origen: 'codigo' })
   })
   it('4 · mismo CABYS en el local con UN producto (otro proveedor) → ese; con dos, no', () => {
     const productos = [prod({ id: 'p1', nombre: 'Uno' }), prod({ id: 'p2', nombre: 'Dos' })]

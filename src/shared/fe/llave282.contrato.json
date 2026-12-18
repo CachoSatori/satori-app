@@ -1,0 +1,142 @@
+[
+    {
+        "cabys": "9990000000001",
+        "llave": "d|9990000000001|vino ficticio tinto 750ml|unid",
+        "codigo": "9990000000001",
+        "unidad": "unid",
+        "detalle": "VINO FICTICIO TINTO 750ML"
+    },
+    {
+        "cabys": "9990000000001",
+        "llave": "d|9990000000001|vino ficticio blanco|unid",
+        "codigo": " 9990000000001 ",
+        "unidad": "unid",
+        "detalle": "Vino  Ficticio   Blanco"
+    },
+    {
+        "cabys": "9990000000002",
+        "llave": "c|9990000000001|unid",
+        "codigo": "9990000000001",
+        "unidad": "unid",
+        "detalle": "Vino ficticio"
+    },
+    {
+        "cabys": "9990000000003",
+        "llave": "c|ABC-1|kg",
+        "codigo": "ABC-1",
+        "unidad": "kg",
+        "detalle": "Producto ficticio"
+    },
+    {
+        "cabys": "9990000000004",
+        "llave": "d|9990000000004|atun ficticio name|kg",
+        "codigo": "",
+        "unidad": "kg",
+        "detalle": "Atún Ficticio ÑAME"
+    },
+    {
+        "cabys": null,
+        "llave": "d|-|-|s/u",
+        "codigo": null,
+        "unidad": null,
+        "detalle": null
+    },
+    {
+        "cabys": "",
+        "llave": "d|-|x|s/u",
+        "codigo": "   ",
+        "unidad": "s/u",
+        "detalle": "x"
+    },
+    {
+        "cabys": "9990000000005",
+        "llave": "d|9990000000005|queso ficticio|unid",
+        "codigo": "9990000000005",
+        "unidad": "unid",
+        "detalle": "Queso ficticio LOTE L-2231 vence 12/2027"
+    },
+    {
+        "cabys": "9990000000005",
+        "llave": "d|9990000000005|queso ficticio|unid",
+        "codigo": "9990000000005",
+        "unidad": "unid",
+        "detalle": "Queso ficticio lote: 88A vto. 2027-01-15"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|alquiler ficticio 1 meses hasta|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Alquiler ficticio 1 meses 01/05/2026 hasta 31/05/2026"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|atun ficticio y 1-3/16|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Atún ficticio 15.03.26 y 1-3/16"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|broca ficticia 1/4 9/16 1-3/16|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Broca ficticia 1/4 9/16 1-3/16"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|vino ficticio 75cl 2021|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Vino ficticio 75cl 2021"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|lotes ficticios 5 kg|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Lotes ficticios 5 kg lot 12"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|leche ficticia|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "fv:01-12-25 leche ficticia exp 3/27"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|cafe ficticio nº 3 lote|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Café ficticio nº 3 lote"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|producto ficticio 32/13/2026 0/1/2026 x|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Producto ficticio 32/13/2026 0/1/2026 1/1/2026x"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|producto- ficticio|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "PRODUCTO-LOTE7 ficticio"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|-|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "  31-12-2026  "
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|caduca 2027 ficticio expreso|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Caduca 2027 ficticio expreso"
+    }
+]

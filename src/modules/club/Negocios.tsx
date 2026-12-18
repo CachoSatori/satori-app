@@ -1,5 +1,10 @@
-/** Negocios (owner, manager): lista, alta y edición, y cantidad de miembros. */
+/**
+ * Negocios (owner, manager): lista, alta y edición, y cantidad de miembros.
+ * Mig 279 (18-dic): tocar un negocio abre su ficha (contacto, link para su equipo, su equipo y las personas traídas por
+ * mes); «Editar datos» abre el formulario de siempre.
+ */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import FichaNegocio from './FichaNegocio'
 import { getNegocios, getMiembros, guardarNegocio, aClubError, type ClubNegocio, type ClubMiembro, type TipoNegocio } from '../../shared/api/club'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { C, inputStyle, labelStyle, TIPO_NEGOCIO_LABEL } from './estilos'
@@ -13,6 +18,7 @@ export default function Negocios() {
   const [error, setError] = useState<string | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const [ficha, setFicha] = useState<string | null>(null)
 
   const cargar = useCallback(async () => {
     setCargando(true); setError(null)
@@ -37,6 +43,12 @@ export default function Negocios() {
     try { await guardarNegocio(edit); setEdit(null); await cargar() }
     catch (e) { setError(aClubError(e).message) }
     finally { setGuardando(false) }
+  }
+
+  if (ficha && !edit) {
+    const n = negocios.find(x => x.id === ficha)
+    return <FichaNegocio key={ficha} id={ficha} onVolver={() => { setFicha(null); cargar() }}
+      onEditar={() => n && setEdit({ id: n.id, nombre: n.nombre, tipo: n.tipo, activo: n.activo })} />
   }
 
   return (
@@ -68,7 +80,7 @@ export default function Negocios() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {negocios.length === 0 && <div style={{ color: C.muted, textAlign: 'center', padding: '1.5rem' }}>Todavía no hay negocios.</div>}
           {negocios.map(n => (
-            <button key={n.id} onClick={() => setEdit({ id: n.id, nombre: n.nombre, tipo: n.tipo, activo: n.activo })}
+            <button key={n.id} onClick={() => setFicha(n.id)}
               style={{ textAlign: 'left', background: '#fff', border: `1px solid ${C.border}`, borderRadius: 8, padding: '0.7rem 0.8rem', cursor: 'pointer', display: 'flex', gap: 8, alignItems: 'center', minHeight: 48 }}>
               <strong style={{ flex: 1 }}>{n.nombre}</strong>
               <Chip>{TIPO_NEGOCIO_LABEL[n.tipo]}</Chip>

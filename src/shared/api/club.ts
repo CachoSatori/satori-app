@@ -290,6 +290,24 @@ export const guardarMiembro = (p: {
   p_mayor_edad: p.mayor_edad ?? null, p_location: localClub,
 })
 
+/**
+ * Mig 279 (ronda 2, el dueño): el ALTA de un referente nuevo desde Miembros pide lo mismo que el link del negocio
+ * (`/e/<token>`): nombre, WhatsApp, correo, permisos, mayor de 18, cumpleaños opcional con permiso y el aviso aceptado.
+ * La base valida con la misma función que el link y, si el WhatsApp ya está en el Club, no crea otra ficha.
+ * Editar un referente (o dar de alta otro tipo) sigue con `guardarMiembro`.
+ */
+export const altaReferente = (p: {
+  nombre: string; negocio_id: string | null; telefono: string; email: string; optin_whatsapp: boolean; optin_email: boolean
+  mayor_edad: boolean; acepto_aviso: boolean; cumple: { dia: number; mes: number } | null
+}) => llamar<{ miembro_id: string }>('club_referente_alta', {
+  p_datos: {
+    nombre: p.nombre, whatsapp: p.telefono, email: p.email, optin_whatsapp: p.optin_whatsapp, optin_email: p.optin_email,
+    mayor_edad: p.mayor_edad, acepto_aviso: p.acepto_aviso,
+    ...(p.cumple ? { cumple_dia: p.cumple.dia, cumple_mes: p.cumple.mes, cumple_permiso: true } : {}),
+  },
+  p_negocio_id: p.negocio_id, p_location: localClub,
+})
+
 export const regenerarCodigo = async (id: string) =>
   primero(await llamar<Array<{ codigo: string; token_portal: string }>>('club_miembro_regenerar_codigo', { p_id: id }))
 
@@ -766,7 +784,8 @@ export interface CumpleProximo { miembro_id: string; nombre: string; faltan: num
 export type CumpleProximos = CumpleConfig & { hoy: string; socios: CumpleProximo[] }
 export const getCumpleProximos = () => llamar<CumpleProximos>('club_cumple_proximos', { p_location: localClub })
 /** Marca «enviado» (una por socio y año del cumpleaños) y devuelve lo necesario para armar el WhatsApp. Queda auditado. */
-export type CumpleEnvio = CumpleConfig & { nombre: string; whatsapp: string; cumple: string; desde: string; hasta: string }
+/** Mig 279 ronda 3: `es_socio` false = referente (su saludo no habla del Local Club ni del QR de socio). */
+export type CumpleEnvio = CumpleConfig & { nombre: string; whatsapp: string; cumple: string; desde: string; hasta: string; es_socio?: boolean }
 export const enviarCumple = (miembro: string) => llamar<CumpleEnvio>('club_cumple_enviar', { p_miembro: miembro, p_location: localClub })
 /** Mig 186: «Ya saludados» del Inicio (solo owner): socios del local con la marca «enviado» de su próximo cumpleaños. */
 export interface CumpleEnviado { miembro_id: string; nombre: string; faltan: number; enviado_en: string }
@@ -874,6 +893,42 @@ export interface FilaEquipo {
 }
 export const getReporteEquipo = (mes: string, local: string | null = localClub) =>
   llamar<FilaEquipo[]>('club_reporte_equipo', { p_mes: mes, p_location: local })
+
+// ── Club → Negocios: link de inscripción del equipo y contacto (mig 279, pedido del dueño 18-dic) ───────────────
+/** Origen de una cuenta: 'app' (alta desde la app), 'migracion' (carga inicial) o 'link_negocio' (se inscribió con el
+ *  link de su negocio). */
+export type OrigenMiembro = 'app' | 'migracion' | 'link_negocio' | string
+export interface FichaNegocio {
+  id: string; nombre: string; tipo: TipoNegocio; activo: boolean; location_id: string
+  contacto_nombre: string | null; contacto_telefono: string | null
+  /** Si ya tiene link de inscripción (el token no viene en la ficha: se pide con `linkNegocio`). */
+  tiene_link: boolean; link_creado_en: string | null
+  /** Ronda 2: intentos con el link de un WhatsApp que ya estaba en el Club (los últimos 50): un referente que coincide se
+   *  reasigna (y se puede deshacer); el resto solo queda registrado. */
+  intentos?: Array<{ id: number; en: string; resultado: ResultadoIntento; miembro_id: string; nombre: string; tipo: TipoMiembro
+                     negocio_anterior: string | null; deshecho_en: string | null; puede_deshacer: boolean }>
+  /** `viene_de`: si llegó al negocio por el link y estaba en otro (ronda 2), el nombre de ese negocio ('sin negocio' si no tenía). */
+  equipo: Array<{ id: string; nombre: string; tipo: TipoMiembro; estado: 'activo' | 'baja'; origen: OrigenMiembro; alta: string; viene_de?: string | null }>
+  /** Personas traídas por todo el equipo, los últimos 12 meses (el más nuevo primero; `mes` = 'YYYY-MM' en hora CR). */
+  meses: Array<{ mes: string; personas: number; tarjetas: number }>
+}
+/** Owner y manager del local del negocio (cajero y contador: sin permiso). Deja rastro. */
+export type ResultadoIntento = 'reasignado' | 'nombre_no_coincide' | 'ya_era_de_este_negocio' | 'socio_pendiente_doble_rol'
+  | 'otro_tipo' | 'inactivo' | 'otro_local'
+/** Ronda 2: vuelve al referente a su negocio anterior (owner y manager del local del negocio nuevo). */
+export const deshacerReasignacion = (intento: number) => llamar<null>('club_negocio_reasignacion_deshacer', { p_intento: intento })
+export const getFichaNegocio = (id: string) => llamar<FichaNegocio>('club_negocio_ficha', { p_id: id })
+export const guardarContactoNegocio = (id: string, nombre: string, telefono: string) =>
+  llamar<null>('club_negocio_contacto_guardar', { p_id: id, p_nombre: nombre, p_telefono: telefono })
+/** El token del link (lo crea si no hay). `regenerar`: uno nuevo; el anterior deja de servir. */
+export const linkNegocio = (id: string, regenerar = false) =>
+  llamar<string>('club_negocio_link', { p_id: id, p_regenerar: regenerar })
+export interface FilaRankingNegocio {
+  negocio_id: string; nombre: string; tipo: TipoNegocio; activo: boolean; equipo_activos: number; personas: number; tarjetas: number
+}
+/** Ranking por negocio del mes: personas traídas por todo su equipo (owner y manager; deja rastro). */
+export const getRankingNegocios = (mes: string, local: string | null = localClub) =>
+  llamar<FilaRankingNegocio[]>('club_ranking_negocios', { p_mes: mes, p_location: local })
 
 // ── Club → Embudo del anfitrión (mig 162, SPEC Club v2 ítem 8) ───────────────────────────────
 /** Pasos de un anfitrión (o de un grupo). `clics_resena` y `pct_resena` son null si la base no tiene la 158. */

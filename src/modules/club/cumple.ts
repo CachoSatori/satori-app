@@ -42,6 +42,9 @@ export function condicionesCumple(c: Condiciones): string {
 /** El saludo de cumpleaños (WhatsApp), en «usted». `hoy` = día CR de hoy ('YYYY-MM-DD'), para no ofrecer días pasados. */
 export function textoCumpleWhatsApp(e: CumpleEnvio, hoy: string): string {
   const pila = nombrePila(e.nombre)
+  // Mig 279 ronda 3: un REFERENTE no es socio del Local Club ni tiene QR de socio. Mientras no haya cortesía de cumpleaños
+  // en caja para referentes, el cajero la registra a mano como regalía (guía 6.13).
+  if (e.es_socio === false) return textoCumpleReferente(pila)
   const cond = condicionesCumple(e)
   const desde = e.desde < hoy ? hoy : e.desde
   const vigencia = desde === e.hasta ? `el ${diaMesTexto(e.hasta)}` : `del ${diaMesTexto(desde)} al ${diaMesTexto(e.hasta)}`
@@ -53,6 +56,11 @@ export function textoCumpleWhatsApp(e: CumpleEnvio, hoy: string): string {
   if (e.reserva_url) lineas.push(`${e.solo_reserva ? 'Reserve aquí' : 'Puede reservar aquí'}: ${conCampanaOpenTable(e.reserva_url, 'cumpleanos')}`)
   lineas.push('Muestre su QR de socio en caja.')
   return lineas.join('\n')
+}
+
+/** Saludo de cumpleaños para un referente, en «usted» (decisión del dueño, 18-dic). */
+export function textoCumpleReferente(pila: string): string {
+  return `¡Feliz cumpleaños${pila ? `, ${pila}` : ''}! En Satori queremos celebrarlo con usted: tiene una cortesía de cumpleaños. Al llegar, avísele al personal.`
 }
 
 /** `https://wa.me/<número internacional>?text=…`, o `null` si el WhatsApp no tiene dígitos. */

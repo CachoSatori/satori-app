@@ -10,6 +10,7 @@ import { useAuth } from '../../shared/hooks/useAuth'
 import Comparacion from './Comparacion'
 import Vencimiento from './Vencimiento'
 import RankingEquipo from './RankingEquipo'
+import RankingNegocios from './RankingNegocios'
 import { notaEquipoMes } from './equipo'
 import { Aviso, Btn, Card } from './ui'
 import { C, inputStyle, labelStyle, fmtFecha, mesActualCR } from './estilos'
@@ -31,7 +32,8 @@ export default function Reportes() {
   const [motivo, setMotivo] = useState('')
   const [cerrando, setCerrando] = useState(false)
   // D7 (#2, mig 157): pestaña «Equipo» con el ranking del equipo (owner y manager, como todo Reportes)
-  const [pestana, setPestana] = useState<'mes' | 'equipo'>('mes')
+  // Mig 279 (D3, 18-dic): pestaña «Negocios» con las personas traídas por el equipo de cada negocio en el mes
+  const [pestana, setPestana] = useState<'mes' | 'equipo' | 'negocios'>('mes')
   const { profile } = useAuth()
   const esOwner = profile?.role === 'owner'
 
@@ -113,8 +115,9 @@ export default function Reportes() {
       <div style={{ display: 'flex', gap: 6 }}>
         <Btn variant={pestana === 'mes' ? 'primary' : 'secondary'} onClick={() => setPestana('mes')} style={{ flex: 1 }}>Mes</Btn>
         <Btn variant={pestana === 'equipo' ? 'primary' : 'secondary'} onClick={() => setPestana('equipo')} style={{ flex: 1 }}>Equipo</Btn>
+        <Btn variant={pestana === 'negocios' ? 'primary' : 'secondary'} onClick={() => setPestana('negocios')} style={{ flex: 1 }}>Negocios</Btn>
       </div>
-      {pestana === 'equipo' ? <RankingEquipo mes={mes} local={local} /> : (<>
+      {pestana === 'negocios' ? <RankingNegocios mes={mes} local={local} /> : pestana === 'equipo' ? <RankingEquipo mes={mes} local={local} /> : (<>
       {error && <Aviso tono="error" onClose={() => setError(null)}>{error}</Aviso>}
       {esOwner && <Vencimiento />}
       <Comparacion />

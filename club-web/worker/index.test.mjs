@@ -18,10 +18,10 @@ const interno = (ruta, { metodo = 'GET', ip = '198.51.100.23', cuerpo } = {}) =>
   new Request(`https://${HOST_INTERNO}${ruta}`, { method: metodo, headers: ip ? { [ENCABEZADO_IP]: ip } : {}, body: cuerpo })
 
 test('worker: /api/salud por el binding, con los dos topes → todo en true y «x-club-api: worker»', async () => {
-  const r = await worker.fetch(interno('/api/salud'), { ...base, RL_CREAR: tope(), RL_LEER: tope() })
+  const r = await worker.fetch(interno('/api/salud'), { ...base, RL_CREAR: tope(), RL_LEER: tope(), RL_EQUIPO: tope() })
   assert.equal(r.status, 200)
   assert.equal(r.headers.get('x-club-api'), 'worker')
-  assert.deepEqual(await r.json(), { rl_crear: true, rl_leer: true, club_web_key: true, turnstile: true, supabase: true })
+  assert.deepEqual(await r.json(), { rl_crear: true, rl_leer: true, rl_equipo: true, club_web_key: true, turnstile: true, supabase: true })
 })
 
 test('worker: un pedido con otro host (no vino por el binding) → 404, aunque traiga x-club-ip', async () => {
@@ -91,7 +91,8 @@ test('wrangler.toml del Worker: los topes por IP, sin URL *.workers.dev ni rutas
   const w = readFileSync(new URL('./wrangler.toml', import.meta.url), 'utf8')
   const topes = t => [...t.matchAll(/name = "(RL_\w+)"\s*\ntype = "ratelimit"\s*\nnamespace_id = "\d+"\s*\nsimple = \{ limit = (\d+), period = (\d+) \}/g)]
     .map(m => `${m[1]} ${m[2]}/${m[3]}`)
-  assert.deepEqual(topes(w), ['RL_CREAR 5/60', 'RL_LEER 60/60'])   // (12-nov) los únicos topes: Pages no tiene los suyos
+  // (12-nov) los únicos topes: Pages no tiene los suyos · (mig 279, ronda 2) RL_EQUIPO 15/60 para el alta del equipo de un negocio
+  assert.deepEqual(topes(w), ['RL_CREAR 5/60', 'RL_LEER 60/60', 'RL_EQUIPO 15/60'])
   assert.match(w, /^name = "satori-club-api"$/m)
   assert.match(w, /^main = "index\.js"$/m)
   assert.match(w, /^workers_dev = false/m)

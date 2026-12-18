@@ -13,6 +13,6 @@ test('ninguna regla reescribe a /index.html (Pages la ignora y redirige con 308)
 })
 
 test('todas las rutas del sitio reescriben a «/» con 200', () => {
-  const rutas = ['/r/*', '/c/*', '/p/*', '/k/*', '/s/*', '/w/*', '/b/*', '/alta', '/privacidad']
+  const rutas = ['/r/*', '/c/*', '/p/*', '/k/*', '/s/*', '/w/*', '/b/*', '/e/*', '/alta', '/privacidad']
   for (const ruta of rutas) expect(REGLAS.find(r => r[0] === ruta), ruta).toEqual([ruta, '/', '200'])
 })

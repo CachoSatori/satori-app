@@ -11,6 +11,7 @@ const RE_REF = /^[A-HJ-NP-Z2-9]{8}$/
 const RE_LOCAL = /^[a-z0-9-]{2,40}$/   // LC-ML: id de local de club_config
 const RE_CUPON = /^[A-HJ-NP-Z2-9]{10}$/
 const RE_TOKEN = /^[0-9a-f]{64}$/
+const RE_TOKEN_EQUIPO = /^[0-9a-f]{32}$/   // mig 279: link de inscripción del equipo de un negocio
 /** 167: marcas de la tarjeta de reseña del socio (portal, «Mi Club») */
 const ACCIONES_RESENA = ['mostrada', 'cerrada', 'clic']
 const RE_BAJA = /^[0-9a-f]{32}$/   // 136: la llave de baja del turista (128 bits), no el código del cupón
@@ -27,11 +28,13 @@ const memoria = new Map() // SOLO para el servidor local (CLUB_DEV=1)
  *     marcas de la tarjeta de reseña del socio (`resena-socio:`), igual.
  * Si el binding no está, devuelve `null` y la API responde 503 (falla cerrada). El contador en memoria existe
  * solo en el servidor local (`CLUB_DEV=1`). `RATE_LIMITER` (un solo binding de antes) ya no se usa.
- * @param {'crear'|'leer'} tipo
+ * @param {'crear'|'leer'|'equipo'} tipo
  * @returns {Promise<boolean|null>} true = pasa · false = tope · null = sin limitador (fallar cerrado)
  */
 export async function limitar(env, tipo, clave, max, ventanaS) {
-  const b = tipo === 'crear' ? env.RL_CREAR : env.RL_LEER
+  // mig 279 (ronda 2, el dueño): el alta del equipo de un negocio usa RL_EQUIPO (15 por 60 s: una reunión de personal con
+  // el Wi-Fi del hotel). Si el Worker todavía no tiene ese binding, cae en RL_CREAR (5 por 60 s): más estricto, nunca abierto.
+  const b = tipo === 'equipo' ? (env.RL_EQUIPO || env.RL_CREAR) : tipo === 'crear' ? env.RL_CREAR : env.RL_LEER
   if (b && typeof b.limit === 'function') {
     const { success } = await b.limit({ key: clave })
     if (!success) {
@@ -227,7 +230,7 @@ export async function manejar(request, env, path) {
   if (partes.length === 1 && partes[0] === 'salud') {
     if (metodo !== 'GET') return json(405, { error: 'metodo' })
     const ok = b => !!(b && typeof b.limit === 'function')
-    return json(200, { rl_crear: ok(env.RL_CREAR), rl_leer: ok(env.RL_LEER), club_web_key: !!env.CLUB_WEB_KEY,
+    return json(200, { rl_crear: ok(env.RL_CREAR), rl_leer: ok(env.RL_LEER), rl_equipo: ok(env.RL_EQUIPO), club_web_key: !!env.CLUB_WEB_KEY,
                        turnstile: !!env.TURNSTILE_SECRET,
                        supabase: RE_SUPABASE.test(String(env.SUPABASE_URL || '').replace(/\/+$/, '')) && !!env.SUPABASE_ANON_KEY })
   }
@@ -338,6 +341,44 @@ export async function manejar(request, env, path) {
       datos.cumple_dia = cd; datos.cumple_mes = cm; datos.cumple_permiso = true
     }
     return rpc(env, 'club_socio_autoalta', { p_datos: datos })
+  }
+
+  // mig 279 · /api/equipo/:token  (link de inscripción del equipo de un negocio)
+  //   GET  → {negocio, local} para mostrar arriba (tope de lectura). Token viejo o negocio inactivo → 404 portal_invalido.
+  //   POST {nombre, whatsapp, email?, optin_whatsapp?, optin_email?, mayor_edad, acepto, cumple_dia?, cumple_mes?, cumple_permiso?, turnstile}
+  //        → el empleado queda como referente ACTIVO del negocio (D1). Tope propio de 15 por minuto por IP y por red y
+  //        Turnstile; la base suma su tope por negocio y día y el dedup por WhatsApp. Nunca se registra en logs.
+  if (partes.length === 2 && partes[0] === 'equipo') {
+    const tok = String(partes[1]).toLowerCase()
+    if (metodo === 'GET') {
+      { const ok = await limitar(env, 'leer', `equipo:${ip}`, leerMax, leerVent); if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+      if (!RE_TOKEN_EQUIPO.test(tok)) return json(404, { error: 'portal_invalido' })
+      return rpc(env, 'club_negocio_inscripcion_ver', { p_token: tok })
+    }
+    if (metodo !== 'POST') return json(405, { error: 'metodo' })
+    // ronda 2: 15 por minuto por IP y por red (RL_EQUIPO; en el servidor local, el mismo contador con tope 15)
+    { const ok = await limitar(env, 'equipo', `equipo-alta:${ip}`, 15, 60); if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+    { const ok = await limitar(env, 'equipo', `equipo-alta-red:${prefijoRed(ip)}`, 15, 60); if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+    if (!RE_TOKEN_EQUIPO.test(tok)) return json(404, { error: 'portal_invalido' })
+    const b = await leerCuerpo(request)
+    if (!b || typeof b !== 'object') return json(400, { error: 'datos_invalidos' })
+    const humano = await verificarTurnstile(env, b.turnstile, ip)
+    if (humano === null) return json(503, { error: 'servicio_no_disponible' })
+    if (!humano) return json(403, { error: 'verificacion' })
+    const s = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '')
+    const datos = { nombre: s(b.nombre, 80), whatsapp: s(b.whatsapp, 32), email: s(b.email, 254), acepto: s(b.acepto, 32),
+                    optin_whatsapp: b.optin_whatsapp === true, optin_email: b.optin_email === true }
+    if (datos.nombre.length < 2 || !datos.whatsapp || !RE_AVISO.test(datos.acepto)) return json(400, { error: 'datos_invalidos' })
+    // ronda 2 (el dueño): mayor de 18 obligatorio, igual que el alta de socios (solo `true` literal)
+    if (b.mayor_edad !== true) return json(400, { error: 'datos_invalidos' })
+    datos.mayor_edad = true
+    const cd = b.cumple_dia, cm = b.cumple_mes, cp = b.cumple_permiso
+    if (cd !== undefined || cm !== undefined || cp !== undefined) {
+      if (!Number.isInteger(cd) || !Number.isInteger(cm) || cp !== true) return json(400, { error: 'datos_invalidos' })
+      if (cm < 1 || cm > 12 || cd < 1 || cd > [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][cm - 1]) return json(400, { error: 'datos_invalidos' })
+      datos.cumple_dia = cd; datos.cumple_mes = cm; datos.cumple_permiso = true
+    }
+    return rpc(env, 'club_referente_autoalta_negocio', { p_token: tok, p_datos: datos })
   }
 
   // POST /api/pase/:token/canje  → código de canje desde el botón «Canjear» del pase (token de pase, CLUB-AUD-69)

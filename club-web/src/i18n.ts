@@ -214,6 +214,23 @@ const ES = {
   reto_franja: (de: string, a: string) => `de ${de} a ${a}`,
   reto_y: ' y ',
   reto_en: (locales: string) => `en ${locales}`,
+  // mig 279 (18-dic): /e/{token} — el equipo de un negocio se inscribe como referente (mismos datos que el alta de la app)
+  e_titulo: 'Club Satori · Equipo',
+  e_negocio: (n: string) => `Inscripción del equipo de ${n}`,
+  e_sub: 'Inscríbase como referente: recibe su propio QR y su portal para recomendar Satori a sus clientes.',
+  e_correo: 'Correo (opcional)',
+  e_optin_wa: 'Acepto recibir mensajes del Club Satori por WhatsApp.',
+  e_optin_correo: 'Acepto recibir correos del Club Satori.',
+  e_enviar: 'Inscribirme',
+  e_falta: 'Escriba su nombre y su WhatsApp, marque la casilla del aviso y complete la verificación.',
+  e_correo_invalido: 'Revise el correo: no parece válido. Si no quiere darlo, déjelo vacío.',
+  e_mayor_falta: 'Para inscribirse en el Club tiene que tener 18 años o más: confirme su edad.',
+  e_cumple_ayuda: 'Solo el día y el mes, sin el año. Si nos deja su cumpleaños, le avisamos para celebrarlo con una cortesía.',
+  e_listo: '¡Listo! Ya es referente del Club Satori. Este es su portal, con su QR: guárdelo.',
+  e_listo_sin_link: '¡Listo! Si usted ya estaba en el Club, sus datos siguen igual. Si necesita el link de su portal, pídalo en Satori.',
+  e_portal: 'Ver mi QR y mi portal',
+  e_invalido: 'Este link de inscripción ya no es válido. Pídale el link nuevo a su encargado.',
+  e_tope: 'Hoy ya se inscribieron muchas personas con este link. Pruebe de nuevo mañana.',
 }
 type Textos = typeof ES
 
@@ -406,6 +423,22 @@ const EN: Textos = {
   reto_franja: (de: string, a: string) => `from ${de} to ${a}`,
   reto_y: ' and ',
   reto_en: (locales: string) => `at ${locales}`,
+  e_titulo: 'Club Satori · Team',
+  e_negocio: (n: string) => `Team sign-up for ${n}`,
+  e_sub: 'Sign up as a referrer: you get your own QR code and portal to recommend Satori to your guests.',
+  e_correo: 'Email (optional)',
+  e_optin_wa: 'I agree to receive Club Satori messages on WhatsApp.',
+  e_optin_correo: 'I agree to receive Club Satori emails.',
+  e_enviar: 'Sign me up',
+  e_falta: 'Enter your name and WhatsApp, tick the privacy box and complete the check.',
+  e_correo_invalido: 'Check the email: it does not look valid. If you prefer not to give it, leave it empty.',
+  e_mayor_falta: 'You must be 18 or older to join the Club: confirm your age.',
+  e_cumple_ayuda: 'Only day and month, no year. If you leave us your birthday, we will let you know so we can celebrate it with a complimentary treat.',
+  e_listo: 'Done! You are now a Club Satori referrer. This is your portal, with your QR code: save it.',
+  e_listo_sin_link: 'Done! If you were already in the Club, your details stay the same. If you need your portal link, ask at Satori.',
+  e_portal: 'See my QR and portal',
+  e_invalido: 'This sign-up link is no longer valid. Ask your manager for the new link.',
+  e_tope: 'Many people already signed up with this link today. Please try again tomorrow.',
 }
 
 export const TEXTOS: Record<Idioma, Textos> = { es: ES, en: EN }

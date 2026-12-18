@@ -30,5 +30,13 @@ simple = { limit = 60, period = 60 }
 
 # (12-nov, opción c del dueño) Cada 10 minutos: el Edge club-pase vence en Google Wallet los pases de las personas dadas
 # de baja (programado.js → POST /functions/v1/club-pase/vencer). Sin el Secret CLUB_PASE_SYNC_KEY, no hace nada.
+# mig 279 (ronda 2, el dueño): alta del equipo de un negocio por su link, 15 por 60 s por IP y por red. Hasta que el
+# Worker se vuelva a desplegar con este binding, la API usa RL_CREAR (5 por 60 s) para ese alta.
+[[unsafe.bindings]]
+name = "RL_EQUIPO"
+type = "ratelimit"
+namespace_id = "2003"
+simple = { limit = 15, period = 60 }
+
 [triggers]
 crons = ["*/10 * * * *"]

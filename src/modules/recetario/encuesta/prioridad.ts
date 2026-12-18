@@ -6,7 +6,8 @@
  *  · Cada código se empareja con UNA ficha de plato o reventa por nombre, con la similitud que ya existe
  *    (`similitud` de src/shared/fe/sugerencias.ts, Dice sobre palabras). Por debajo del umbral no hay pareja.
  *  · El emparejamiento SOLO ORDENA la encuesta: no liga la ficha al código del PoS (eso es otro paso).
- *  · A la base viaja solo la fracción de la venta (0–1) por ficha: nunca montos.
+ *  · A la base viaja solo la fracción de la venta (0–1) por ficha: nunca montos. La base de las partes es la suma de los
+ *    códigos con venta positiva (no la neta del período): un código en negativo no rompe la prioridad.
  */
 import { similitud } from '../../../shared/fe/sugerencias'
 import { esLineaDeVenta } from '../../ventas/netaVenta'
@@ -52,31 +53,42 @@ export function emparejar(codigos: readonly CodigoVenta[], recetas: readonly Rec
   })
 }
 
-/** Lo que se guarda: parte de la venta por ficha (redondeada hacia abajo a 6 decimales: la suma nunca pasa de 1). */
-export function itemsPrioridad(parejas: readonly Pareja[], netaCts: number): ItemPrioridad[] {
-  if (!(netaCts > 0)) return []
+/** Base de las partes: la suma de las ventas POSITIVAS por código. Un código con venta neta negativa (devoluciones,
+ *  ajustes) no entra ni achica la base: no puede dar partes negativas ni hacer que la suma pase de 1. */
+export function baseVenta(parejas: readonly Pick<Pareja, 'cts'>[]): number {
+  return parejas.reduce((s, p) => s + (p.cts > 0 ? p.cts : 0), 0)
+}
+
+/** Lo que se guarda: parte de la venta por ficha sobre la base de positivos (redondeada hacia abajo a 6 decimales: la
+ *  suma nunca pasa de 1). Solo códigos con venta positiva. */
+export function itemsPrioridad(parejas: readonly Pareja[]): ItemPrioridad[] {
+  const base = baseVenta(parejas)
+  if (!(base > 0)) return []
   const acc = new Map<string, { cts: number; codigos: number }>()
   for (const p of parejas) {
-    if (!p.recetaId) continue
+    if (!p.recetaId || !(p.cts > 0)) continue
     const a = acc.get(p.recetaId) ?? { cts: 0, codigos: 0 }
     a.cts += p.cts; a.codigos += 1
     acc.set(p.recetaId, a)
   }
   return [...acc.entries()]
-    .map(([receta_id, a]) => ({ receta_id, venta_pct: Math.min(1, Math.floor((a.cts / netaCts) * 1e6) / 1e6), codigos: a.codigos }))
+    .map(([receta_id, a]) => ({ receta_id, venta_pct: Math.min(1, Math.floor((a.cts / base) * 1e6) / 1e6), codigos: a.codigos }))
     .filter(i => i.venta_pct > 0)
     .sort((a, b) => b.venta_pct - a.venta_pct || a.receta_id.localeCompare(b.receta_id))
 }
 
-/** Para mostrar: cuántos códigos hacen el 80 % de la venta y qué parte de la venta tiene ficha emparejada (en %). */
-export function resumenParejas(parejas: readonly Pareja[], netaCts: number): { codigos80: number; codigos: number; conFichaPct: number; sinPareja80: number } {
-  if (!(netaCts > 0)) return { codigos80: 0, codigos: parejas.length, conFichaPct: 0, sinPareja80: 0 }
+/** Para mostrar: cuántos códigos hacen el 80 % de la venta (base de positivos), qué parte tiene ficha emparejada (en %) y
+ *  cuántos de esos códigos no tienen ficha parecida. */
+export function resumenParejas(parejas: readonly Pareja[]): { codigos80: number; codigos: number; conFichaPct: number; sinPareja80: number } {
+  const pos = parejas.filter(p => p.cts > 0).slice().sort((a, b) => b.cts - a.cts)
+  const base = baseVenta(pos)
+  if (!(base > 0)) return { codigos80: 0, codigos: pos.length, conFichaPct: 0, sinPareja80: 0 }
   let acum = 0; let codigos80 = 0; let sinPareja80 = 0
-  for (const p of parejas) {
-    if (acum >= 0.8 * netaCts) break
+  for (const p of pos) {
+    if (acum >= 0.8 * base) break
     acum += p.cts; codigos80 += 1
     if (!p.recetaId) sinPareja80 += 1
   }
-  const con = parejas.reduce((s, p) => s + (p.recetaId ? p.cts : 0), 0)
-  return { codigos80, codigos: parejas.length, conFichaPct: Math.round((con / netaCts) * 1000) / 10, sinPareja80 }
+  const con = pos.reduce((s, p) => s + (p.recetaId ? p.cts : 0), 0)
+  return { codigos80, codigos: pos.length, conFichaPct: Math.round((con / base) * 1000) / 10, sinPareja80 }
 }

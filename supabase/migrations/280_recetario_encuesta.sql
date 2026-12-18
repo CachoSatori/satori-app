@@ -243,9 +243,9 @@ begin
            case when h.receta_id is null then 'linea:' || l.li || ':sin_ficha' else 'ficha' end as clave,
            'sin_ficha'::text as tipo, 'subreceta_sin_ficha'::text as duda_tipo,
            coalesce(hr.area, l.receta_area) as area_receta,
-           'Esta preparación no tiene ficha. ¿Cómo es?'::text as texto,
+           'Esta preparación no está escrita. ¿Cómo es?'::text as texto,
            left(coalesce(nullif(btrim(l.lin->>'texto'), ''), hr.nombre, ''), 300) as contexto,
-           '[{"v":"hay_ficha","t":"Tiene ficha: se la paso al encargado"},{"v":"sin_escribir","t":"Se hace acá, pero no está escrita"},{"v":"se_compra","t":"Se compra hecha (es un insumo)"}]'::jsonb as opciones,
+           '[{"v":"hay_ficha","t":"Está escrita en otro lado: se la paso al encargado"},{"v":"sin_escribir","t":"Se hace acá, pero no está escrita"},{"v":"se_compra","t":"Se compra hecha (es un insumo)"}]'::jsonb as opciones,
            array['opcion', 'no_lleva', 'no_se'] as admite, null::text as unidad_familia
       from l
       left join public.inv_receta_importacion h on h.id_origen = l.lin->>'sub'
@@ -297,7 +297,7 @@ begin
          public._recetario_area_jefe(u.area_receta) as area, u.texto, nullif(u.contexto, '') as contexto, u.opciones,
          u.admite, u.unidad_familia
     from u
-   order by u.receta_id, u.clave, u.duda_tipo;
+   order by u.receta_id, u.clave, u.duda_tipo, u.contexto nulls last, u.texto;
 
   insert into public.inv_receta_preguntas (receta_id, clave, tipo, duda_tipo, area, texto, contexto, opciones, admite, unidad_familia)
   select g.receta_id, g.clave, g.tipo, g.duda_tipo, g.area, g.texto, g.contexto, g.opciones, g.admite, g.unidad_familia
@@ -427,7 +427,8 @@ begin
 end $$;
 
 -- Responder (aparato, jefe del área). Idempotente por id_cliente (el mismo envío otra vez: reintento, doble toque); con
--- la misma respuesta vigente no escribe otra fila.
+-- la misma respuesta vigente no escribe otra fila. Dos envíos a la vez con el mismo id: el segundo espera el lock de la
+-- pregunta y vuelve a mirar el id; si igual choca la clave única, responde «repetida» (nunca un 23505 al aparato).
 create function public.recetario_encuesta_responder(p_credencial text, p_area text, p_pregunta uuid, p_empleado uuid,
                                                     p_id_cliente uuid, p_tipo text, p_cantidad numeric, p_unidad text,
                                                     p_insumo uuid, p_opcion text)
@@ -455,6 +456,13 @@ begin
   select * into q from public.inv_receta_preguntas where id = p_pregunta for update;
   if not found or q.area <> p_area then
     raise exception 'esa pregunta no es de esta área' using errcode = '22023';
+  end if;
+  select * into v_prev from public.inv_receta_respuestas r where r.id_cliente = p_id_cliente;
+  if found then
+    if v_prev.pregunta_id <> p_pregunta or v_prev.aparato_id <> d.id then
+      raise exception 'id del envío repetido' using errcode = '22023';
+    end if;
+    return jsonb_build_object('ok', true, 'id', v_prev.id, 'repetida', true);
   end if;
   if q.estado = 'anulada' then
     return jsonb_build_object('ok', false, 'ya_no_esta', true);
@@ -496,10 +504,18 @@ begin
       return jsonb_build_object('ok', true, 'id', v_prev.id, 'repetida', true);
     end if;
   end if;
-  insert into public.inv_receta_respuestas (pregunta_id, location_id, aparato_id, empleado_id, id_cliente, tipo, cantidad,
-                                            unidad, insumo_id, opcion, reemplaza)
-  values (q.id, d.location_id, d.id, p_empleado, p_id_cliente, p_tipo, v_cant, v_uni, v_ins, v_op, q.respuesta_id)
-  returning id into v_id;
+  begin
+    insert into public.inv_receta_respuestas (pregunta_id, location_id, aparato_id, empleado_id, id_cliente, tipo, cantidad,
+                                              unidad, insumo_id, opcion, reemplaza)
+    values (q.id, d.location_id, d.id, p_empleado, p_id_cliente, p_tipo, v_cant, v_uni, v_ins, v_op, q.respuesta_id)
+    returning id into v_id;
+  exception when unique_violation then
+    select * into v_prev from public.inv_receta_respuestas r where r.id_cliente = p_id_cliente;
+    if not found or v_prev.pregunta_id <> p_pregunta or v_prev.aparato_id <> d.id then
+      raise exception 'id del envío repetido' using errcode = '22023';
+    end if;
+    return jsonb_build_object('ok', true, 'id', v_prev.id, 'repetida', true);
+  end;
   update public.inv_receta_preguntas set estado = 'respondida', respuesta_id = v_id, actualizado_en = now() where id = q.id;
   return jsonb_build_object('ok', true, 'id', v_id, 'repetida', false);
 end $$;

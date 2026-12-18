@@ -15,8 +15,8 @@ const ENC: Encuesta = {
       opciones: [], admite: ['cantidad', 'no_lleva', 'no_se'], unidadFamilia: 'ud', estado: 'pendiente', ventaPct: 20 },
     { id: 'q2', receta: 'Trago ficticio', recetaTipo: 'plato', tipo: 'insumo', texto: '¿Qué insumo es?', contexto: 'Agua ficticia',
       opciones: [], admite: ['insumo', 'no_lleva', 'no_se'], unidadFamilia: null, estado: 'pendiente', ventaPct: 20 },
-    { id: 'q3', receta: 'Almíbar ficticio', recetaTipo: 'preparacion', tipo: 'sin_ficha', texto: 'Esta preparación no tiene ficha. ¿Cómo es?',
-      contexto: null, opciones: [{ v: 'se_compra', t: 'Se compra hecha (es un insumo)' }], admite: ['opcion', 'no_lleva', 'no_se'],
+    { id: 'q3', receta: 'Almíbar ficticio', recetaTipo: 'preparacion', tipo: 'sin_ficha', texto: 'Esta preparación no está escrita. ¿Cómo es?',
+      contexto: 'Almíbar', opciones: [{ v: 'se_compra', t: 'Se compra hecha (es un insumo)' }], admite: ['opcion', 'no_lleva', 'no_se'],
       unidadFamilia: null, estado: 'pendiente', ventaPct: 2.5 },
   ],
   jefes: [{ id: 'e1', nombre: 'Ana F.' }, { id: 'e2', nombre: 'Beto F.' }],
@@ -41,6 +41,7 @@ describe('EncuestaRecetas', () => {
     expect(screen.getByTestId('avance').textContent).toBe('1 de 3')
     expect(screen.getByTestId('receta-nombre').textContent).toBe('Trago ficticio')
     expect(screen.getByTestId('pregunta-contexto').textContent).toBe('En la ficha dice: Pepino · línea en oz')
+    expect(screen.getByText('Plato · 20 % de la venta')).toBeTruthy()
     // insumo en ud: solo unidades de esa familia
     expect(screen.queryByRole('button', { name: 'ml' })).toBeNull()
     const aceptar = screen.getByRole('button', { name: 'Aceptar' }) as HTMLButtonElement
@@ -55,6 +56,9 @@ describe('EncuestaRecetas', () => {
     await u.click(screen.getByRole('button', { name: 'Agua filtrada ficticia' }))
     await u.click(screen.getByRole('button', { name: 'Aceptar' }))
     expect(f.responder).toHaveBeenLastCalledWith('barra', 'q2', 'e1', expect.any(String), { tipo: 'insumo', insumo: 'i1' })
+    // preparación sin ficha: «Se llama», nunca «En la ficha dice»; y el tipo dice «Preparación»
+    expect(screen.getByTestId('pregunta-contexto').textContent).toBe('Se llama: Almíbar')
+    expect(screen.getByText('Preparación · 2,5 % de la venta')).toBeTruthy()
     // opción: responde al tocar
     await u.click(screen.getByRole('button', { name: 'Se compra hecha (es un insumo)' }))
     expect(f.responder).toHaveBeenLastCalledWith('barra', 'q3', 'e1', expect.any(String), { tipo: 'opcion', opcion: 'se_compra' })
@@ -101,5 +105,12 @@ describe('EncuestaRecetas', () => {
   it('apagada o sin preguntas: mensaje y volver', async () => {
     render(<EncuestaRecetas fuente={fuente({ ...ENC, activa: false })} area="barra" onSalir={vi.fn()} />)
     expect(await screen.findByText('Esta lista no está prendida en este local.')).toBeTruthy()
+  })
+  it('una reventa no sale como «Plato»', async () => {
+    const enc = { ...ENC, preguntas: [{ ...ENC.preguntas[1], recetaTipo: 'reventa' }] }
+    render(<EncuestaRecetas fuente={fuente(enc)} area="barra" onSalir={vi.fn()} />)
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Ana F.' }))
+    expect(screen.getByText('Reventa (se vende tal cual) · 20 % de la venta')).toBeTruthy()
+    expect(screen.queryByText(/^Plato/)).toBeNull()
   })
 })

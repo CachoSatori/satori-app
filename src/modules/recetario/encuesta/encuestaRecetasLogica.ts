@@ -60,6 +60,16 @@ export function parsearEncuestaRecetas(d: unknown): EncuestaRecetas | null {
   }
 }
 
+/** Cómo se nombra cada tipo de ficha en la pantalla (la reventa no es un plato: se vende tal cual). */
+export const NOMBRE_TIPO_RECETA: Readonly<Record<string, string>> = {
+  plato: 'Plato', preparacion: 'Preparación', reventa: 'Reventa (se vende tal cual)',
+}
+
+/** Lo que va antes del contexto: en una preparación sin ficha es su nombre, no «lo que dice la ficha» (no hay ficha). */
+export function prefijoContexto(tipo: TipoPregunta | string): string {
+  return tipo === 'sin_ficha' ? 'Se llama: ' : 'En la ficha dice: '
+}
+
 export const NOMBRE_UNIDAD: Readonly<Record<UnidadReceta, string>> = {
   g: 'g', kg: 'kg', ml: 'ml', l: 'litro', gal: 'galón', oz: 'oz', cdta: 'cdta', cda: 'cda',
   ud: 'unidad', hoja: 'hoja', porcion: 'porción', dash: 'dash', pizca: 'pizca', a_gusto: 'a gusto',

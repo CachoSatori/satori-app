@@ -49,9 +49,9 @@ export default function RecetasLoQueFalta({ local, nombreLocal }: { local: strin
       const hoy = todayCR()
       const v = ventaPorCodigo(await getVentasProductos(local, diasAtrasCR(29, hoy), hoy))
       const parejas = emparejar(v.codigos, rec.data)
-      const p = await recetasPrioridad(local, itemsPrioridad(parejas, v.netaCts))
+      const p = await recetasPrioridad(local, itemsPrioridad(parejas))
       if (!p.ok) { setError(p.error); return }
-      const res = resumenParejas(parejas, v.netaCts)
+      const res = resumenParejas(parejas)
       setAviso(`Listo: ${g.data.abiertas} preguntas abiertas (${g.data.nuevas} nuevas, ${g.data.anuladas} ya no hacen falta). `
         + `${res.codigos80} códigos del PoS hacen el 80 % de la venta de 30 días; ${p.data} fichas tienen pareja `
         + `(${textoPct(res.conFichaPct)} de la venta). ${res.sinPareja80} de esos ${res.codigos80} no tienen ficha parecida.`)
@@ -120,7 +120,7 @@ export default function RecetasLoQueFalta({ local, nombreLocal }: { local: strin
                     <tr key={p.id}>
                       <td>{p.receta}</td>
                       <td>{p.area === 'barra' ? 'Barra' : 'Cocina'}</td>
-                      <td>{p.texto}{p.contexto && <div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>Ficha: {p.contexto}</div>}</td>
+                      <td>{p.texto}{p.contexto && <div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>{p.tipo === 'sin_ficha' ? 'Se llama: ' : 'Ficha: '}{p.contexto}</div>}</td>
                       <td>{p.respuesta ? textoRespuestaGerencia(p) : p.estado === 'salteada' ? 'Salteada' : p.estado === 'anulada' ? 'Ya no hace falta' : 'Sin responder'}
                         {p.respuesta?.corregida && <div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>corregida ({p.respuesta.veces} respuestas)</div>}</td>
                       <td>{p.respuesta ? `${p.respuesta.quien ?? '—'} · ${dateCR(p.respuesta.en)} ${horaCR(p.respuesta.en)}` : '—'}</td>

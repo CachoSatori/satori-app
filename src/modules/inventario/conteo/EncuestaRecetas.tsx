@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, type Area } from './conteoLogica'
 import {
-  buscarInsumos, cantidadValida, leerNumero, NOMBRE_UNIDAD, siguienteSinRespuesta, textoPct, textoRespuesta, unidadesPara,
+  buscarInsumos, cantidadValida, leerNumero, NOMBRE_TIPO_RECETA, NOMBRE_UNIDAD, prefijoContexto, siguienteSinRespuesta, textoPct, textoRespuesta, unidadesPara,
   type EncuestaRecetas as Encuesta, type PreguntaReceta, type RespuestaReceta,
 } from '../../recetario/encuesta/encuestaRecetasLogica'
 import type { UnidadReceta } from '../../recetario/logica/unidades'
@@ -191,13 +191,13 @@ function PantallaPregunta({ p, enc, pos, titulo, quien, contador, ocupado, nota,
       <div className="enc-producto">
         <div className="enc-producto-nombre" data-testid="receta-nombre">{p.receta}</div>
         <div className="enc-producto-presentacion">
-          {p.recetaTipo === 'preparacion' ? 'Preparación' : 'Plato'}
+          {NOMBRE_TIPO_RECETA[p.recetaTipo] ?? 'Receta'}
           {p.ventaPct > 0 ? ` · ${textoPct(p.ventaPct)} de la venta` : ''}
           {p.estado === 'salteada' ? ' · la saltaste antes' : ''}
         </div>
       </div>
       <h3 className="cnt-subtitulo" data-testid="pregunta-texto">{p.texto}</h3>
-      {p.contexto && <p className="cnt-nota" data-testid="pregunta-contexto">En la ficha dice: {p.contexto}</p>}
+      {p.contexto && <p className="cnt-nota" data-testid="pregunta-contexto">{prefijoContexto(p.tipo)}{p.contexto}</p>}
 
       {p.admite.includes('cantidad') && (
         <div className="rec-cantidad" data-testid="cantidad">

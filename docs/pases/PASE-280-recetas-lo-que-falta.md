@@ -92,6 +92,24 @@ la venta que destraba, con el patrón de la encuesta de ubicación (269). Las re
 antes, guardar la salida de `recetario_encuesta_respuestas`). Con la 280 en el ledger de prod, como migración nueva
 (regla 10). La app sigue andando sin la 280 (el botón no aparece y el bloque del owner muestra el error).
 
+## Ronda 2 (menores del verificador independiente, 18-dic)
+1. `recetario_encuesta_responder`: después del `for update` vuelve a mirar `id_cliente`, y si igual choca la clave única
+   (23505) responde «repetida» (o 22023 si el id es de otra pregunta/aparato). Probado a mano en Postgres 16 local con dos
+   sesiones a la vez y el mismo id: el segundo responde «repetida», 1 sola fila. Nota: con el MISMO aparato ya se
+   serializaban por el lock de `inv_dispositivos.ultimo_uso` (la 244); el arreglo cubre el resto.
+2. Pregunta de preparación sin ficha: «Esta preparación no está escrita. ¿Cómo es?», el contexto dice «Se llama: X» y la
+   opción «Está escrita en otro lado: se la paso al encargado». En staging se actualizaron las 43 abiertas
+   (`recetario_preguntas_generar`, «cambiadas» 43); la que ya estaba respondida queda con el texto viejo (a propósito).
+3. Etiqueta por tipo: Plato · Preparación · Reventa (se vende tal cual).
+4. `distinct on` con desempate total (`contexto nulls last, texto`).
+5. `prioridad.ts`: las partes son sobre la suma de los códigos con venta positiva; un código en negativo no entra ni achica
+   la base (prueba nueva). La cuenta del aviso del owner usa la misma base.
+- Staging: `recetario_encuesta_responder` y `recetario_preguntas_generar` reemplazadas con el cuerpo del archivo (md5 de
+  `prosrc` = archivo: `7f82a364`, `a44b5db9`). Batería local: 45 de 45, 14 mutaciones muerden.
+- «Supabase Preview» sale *skipped* en todos los PR: el proyecto tiene apagado «crear una rama de preview por PR»
+  (mensaje del check). Es un ajuste del panel de Supabase (Project Integrations), no del repo; hasta prenderlo, la prueba
+  de la migración es la batería local + staging.
+
 ## Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué | Resultado |
 |---|---|---|---|

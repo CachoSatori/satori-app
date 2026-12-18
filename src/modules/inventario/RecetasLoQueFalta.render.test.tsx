@@ -64,7 +64,8 @@ describe('RecetasLoQueFalta', () => {
     render(<RecetasLoQueFalta local="local-ficticio" nombreLocal="Local Ficticio" />)
     await u.click(await screen.findByRole('button', { name: 'Actualizar preguntas y prioridad' }))
     expect(await screen.findByText(/Listo: 5 preguntas abiertas/)).toBeTruthy()
-    expect(api.recetasPrioridad).toHaveBeenCalledWith('local-ficticio', [{ receta_id: 'r1', venta_pct: 0.25, codigos: 1 }])
+    // la parte es sobre la venta con código (base de positivos), no la neta del período
+    expect(api.recetasPrioridad).toHaveBeenCalledWith('local-ficticio', [{ receta_id: 'r1', venta_pct: 1, codigos: 1 }])
     const [, desde, hasta] = api.getVentasProductos.mock.calls[0]
     expect((Date.parse(hasta) - Date.parse(desde)) / 86_400_000).toBe(29)
   })

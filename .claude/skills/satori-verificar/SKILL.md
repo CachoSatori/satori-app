@@ -14,7 +14,12 @@ Prueba técnica de los agentes antes de la validación física del dueño (no la
 - [ ] Si falta una migración o Edge en staging: fila «NO PROBADO»; no se aplica sin firma.
 
 ## 2. Entrar con usuarios de prueba
-- [ ] Uno por rol, `prueba-<rol>@staging-satori.test` (plan: [docs/seguridad/PLAN-usuarios-prueba-staging.md](../../../docs/seguridad/PLAN-usuarios-prueba-staging.md)). Sesión: `scripts/staging-usuarios-prueba/sesion.sh <rol> <archivo>` (archivo **fuera del repo**, 1 h; el JSON va a `localStorage` con la clave del encabezado del script). Borrá el archivo al terminar. Si no puede correr, lo hace el coordinador.
+- [ ] Uno por rol, `prueba-<rol>@staging-satori.test` (plan: [docs/seguridad/PLAN-usuarios-prueba-staging.md](../../../docs/seguridad/PLAN-usuarios-prueba-staging.md)). En reposo **nadie conoce su contraseña**.
+- [ ] **Desde la nube** (sin service_role ni `api.supabase.com`; la red solo deja staging y `*.satori-staging.pages.dev`), `scripts/staging-usuarios-prueba/sesion-nube.sh`, en tres pasos y por rol:
+  1. `preparar <rol>` → clave de un solo uso al azar en un archivo 0600 fuera del repo; imprime un SQL que solo lleva su **hash bcrypt**. Lo corrés con el conector `Supabase_STAGING` → `execute_sql`.
+  2. `recorrer <rol> [url] [ruta ...]` → login con la clave anon pública (la saca del bundle de esa URL y aborta si no es staging), Chrome headless (Playwright global, no toca `package.json`) y una captura por ruta en `$HOME/satori-capturas/` (nunca al repo). Imprime rol, ruta final, si entró y el menú. La 1.ª ruta carga «/» (la app recargada vuelve al inicio); las demás navegan dentro de la app. `MOVIL=1` para teléfono. El trap borra siempre la clave y la sesión.
+  3. `limpiar <rol>` → SQL que vuelve a un hash al azar (como lo deja el alta), cierra las sesiones de la corrida y verifica `hash_al_azar`, `clave_de_la_corrida_anulada` y `sesiones_de_la_corrida = 0`. **Siempre**, aunque el paso 2 falle.
+- [ ] Con `api.supabase.com` permitido sigue sirviendo `sesion.sh <rol> <archivo>` (magic link; archivo **fuera del repo**, 1 h; el JSON va a `localStorage` con la clave del encabezado del script).
 - [ ] Nunca una sesión, token o llave en chat, PR o commit. «Ver como» no prueba permisos (regla 4): entrá con el usuario de cada rol.
 - [ ] Locales: owner y contador ven todos; los demás, `santa-teresa` salvo fila en `profile_locations`.
 
@@ -27,6 +32,7 @@ Prueba técnica de los agentes antes de la validación física del dueño (no la
 - [ ] Staging tiene copias de personas reales: si aparece nombre, correo, teléfono, cédula o monto real, **no se sube**: recortá, tapá o usá otro dato. Sin URL con tokens ni consola o `localStorage` abiertos. Adjuntá solo las capturas que prueban algo.
 
 ## 5. Proxy bloqueado
+- [ ] El propio Chrome intenta hosts de Google (403 `accounts.google.com`): es ruido, no afecta la app.
 - [ ] Si `pages.dev` o el navegador no cargan (403/407, reset, TLS): no desactives TLS ni busques otro camino (`~/.ccr/README.md`). Anotá dominio, error y hora, marcá **NO PROBADO (proxy)** y dale al coordinador la tabla vacía con rol y pasos. Lo que sí podés (vitest, build, revisión de código) lo decís sin darlo por verde.
 
 ## 6. Tabla en el PR

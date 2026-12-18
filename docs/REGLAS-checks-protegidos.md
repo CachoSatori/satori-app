@@ -87,6 +87,20 @@ Esperado: el PR de la otra sesión que edita `.claude/skills` queda marcado. Es 
 
 Vuelta atrás: volver `MODO` a `observar` (o borrar el workflow). No toca la app, las bases ni el deploy.
 
+## Mientras tanto: R-SAG en el Gate (18-dic) y el hueco que queda
+
+Con este check en `startup_failure` y en `observar`, nada en CI exigía una señal del dueño para cambiar un sagrado y su hash
+a la vez. Desde el 18-dic el Gate corre **R-SAG** (`scripts/ci/sagrados-pr.mjs`, también dentro de `guardas-pr.mjs`): un PR
+que toca `cashUtils.ts`, `tipCalculations.ts`, `cierrePozo.ts`, `posFiscal.ts` o la tabla «Sagrados» de `ESTADO.md` falla sin
+la etiqueta `ok-dueno-sagrados` (la pone solo el coordinador tras la firma por chat; la guardia frena a subagentes y a
+`staging-agentes`). Como el Gate corre con `pull_request` (código del PR), `gate.sh` corre además el R-SAG **de la base**
+(`git show $GATE_BASE:scripts/ci/sagrados-pr.mjs`): editar el script no apaga el juez.
+
+**Hueco que queda:** un PR puede editar `scripts/ci/gate.sh` o `.github/workflows/ci.yml` (y con eso no correr el juez de la
+base). Eso solo lo cierra un juez que salga de `main`, o sea este check con `pull_request_target` destrabado y en `bloquear`
+(arriba: política de eventos de Actions por archivo + check requerido). Hasta entonces, quien revisa mira esos dos archivos
+en todo PR (los marca «Checks protegidos» cuando vuelva a correr).
+
 ## Más adelante (no incluido)
 
 - Que la etiqueta solo valga si la puso una cuenta del dueño o del coordinador (leer el evento `labeled` y su

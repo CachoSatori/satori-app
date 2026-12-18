@@ -7,7 +7,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    # labeled/unlabeled: la etiqueta `ok-dueno-edge` (excepción de la guarda R04) vuelve a correr el gate. edited: el Gate corre
+    # labeled/unlabeled: las etiquetas `ok-dueno-edge` (R04) y `ok-dueno-sagrados` (R-SAG) vuelven a correr el gate. edited: el Gate corre
     # COMPLETO (un PR re-apuntado a otra base cambia contra qué se comparan las guardas); editar solo el título o el cuerpo
     # también gasta una corrida, a propósito: saltarla dejaría el check requerido en «Skipped» (ver el comentario del job).
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]

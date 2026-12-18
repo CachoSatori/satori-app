@@ -8,7 +8,7 @@
 # Variables: GATE_SKIP_INSTALL=1 salta `npm ci` (dependencias ya instaladas); GATE_PASOS_EXTRA="nombre:comando" agrega
 # un paso al final; GATE_LOGS=<dir> fija dónde van los logs; GATE_ROOT=<dir> corre el gate en otra carpeta (pruebas).
 # En el CI de un PR: GATE_SHA = cabeza del PR (el commit que se revisa, no el de fusión), GATE_BASE = base de las
-# guardas R04/R14/R16 (en un PR del CI se calcula sola: HEAD^1 de la fusión) y GATE_LABELS = etiquetas del PR (excepción `ok-dueno-edge`). Sin GATE_BASE, la base es el merge-base con origin/main.
+# guardas R04/R14/R16 (en un PR del CI se calcula sola: HEAD^1 de la fusión) y GATE_LABELS = etiquetas del PR (excepciones `ok-dueno-edge` y `ok-dueno-sagrados`). Sin GATE_BASE, la base es el merge-base con origin/main.
 set -euo pipefail
 
 cd "${GATE_ROOT:-$(dirname "${BASH_SOURCE[0]}")/../..}"
@@ -51,6 +51,19 @@ paso guardas-pr node scripts/ci/guardas-pr.mjs
 # (19-nov) La línea de resultado de las guardas va a PANTALLA, no solo al log: si se saltaron por no tener base (sin origin/main)
 # se ve acá. En el CI de un PR eso ya es FAIL dentro de guardas-pr.mjs.
 grep -E '^guardas-pr:' "$LOGS/guardas-pr.log" | sed 's/^/   /' || true
+
+# (18-dic, candado de los sagrados) R-SAG con el juez de la BASE: un PR que edita scripts/ci/sagrados-pr.mjs o guardas-pr.mjs
+# no se apaga a sí mismo, porque acá corre la versión que está en la base (archivo sin imports propios, corre desde /tmp).
+# Si la base todavía no lo tiene (el PR que lo crea), se saltea con aviso. Hueco que queda: un PR puede editar ESTE gate.sh o
+# el workflow; lo cierra solo checks-protegidos con pull_request_target (docs/REGLAS-checks-protegidos.md).
+if [ -n "${GATE_BASE:-}" ] && git cat-file -e "${GATE_BASE}:scripts/ci/sagrados-pr.mjs" 2>/dev/null; then
+  JUEZ_BASE="$LOGS/sagrados-pr-base.mjs"
+  git show "${GATE_BASE}:scripts/ci/sagrados-pr.mjs" >"$JUEZ_BASE"
+  paso sagrados-base env GATE_ROOT="$PWD" SAGRADOS_ORIGEN="R-SAG (juez de la base ${GATE_BASE:0:8})" node "$JUEZ_BASE"
+  grep -E '^R-SAG' "$LOGS/sagrados-base.log" | sed 's/^/   /' || true
+elif [ -n "${GATE_BASE:-}" ]; then
+  echo "   R-SAG (juez de la base): AVISO la base ${GATE_BASE:0:8} no tiene scripts/ci/sagrados-pr.mjs; se saltea (rige desde que entra a main)."
+fi
 
 if [ "${GATE_SKIP_INSTALL:-0}" != "1" ]; then
   paso npm-ci npm ci

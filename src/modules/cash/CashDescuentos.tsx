@@ -16,15 +16,7 @@ import {
 import { aClubError } from '../../shared/api/club'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { Employee } from '../../shared/types/database'
-import { lineaDescuento } from './AvisoDescuentos'
-
-/** Primer y último día (AAAA-MM-DD) del mes de `mes` (AAAA-MM), sin pasar de la jornada de hoy. */
-export function rangoMes(mes: string, hoy: string = jornadaDe()): { desde: string; hasta: string } {
-  const [a, m] = mes.split('-').map(Number)
-  const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate()
-  const fin = `${mes}-${String(ultimo).padStart(2, '0')}`
-  return { desde: `${mes}-01`, hasta: fin < hoy ? fin : hoy }
-}
+import { lineaDescuento, rangoMes } from './descuentosFormato'
 
 const th: React.CSSProperties = { textAlign: 'left', padding: '0.4rem 0.5rem', borderBottom: '1px solid var(--t-border, #d4cfc4)', fontSize: '0.8rem' }
 const td: React.CSSProperties = { padding: '0.4rem 0.5rem', borderBottom: '1px solid var(--t-border, #d4cfc4)' }

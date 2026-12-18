@@ -26,7 +26,6 @@ const CashPendientes  = lazy(() => import('./CashPendientes'))
 const CashResumen     = lazy(() => import('./CashResumen'))
 const CashCierre      = lazy(() => import('./CashCierre'))
 // Mig 284: aviso de descuentos del PoS sin registrar y reporte (aparte del cierre: no lo lee ni lo cambia).
-const AvisoDescuentos = lazy(() => import('./AvisoDescuentos'))
 const CashDescuentos  = lazy(() => import('./CashDescuentos'))
 
 // 7-dic (decisión del dueño): la lista del Club del cajero ya no va en Caja: va en Club → Miembros (modo caja, 237).
@@ -35,6 +34,7 @@ type Tab = 'turno' | 'cierre' | 'movimientos' | 'proveedores' | 'pendientes' | '
 
 import { ROLE_LABELS } from '../../shared/constants'
 import PuertaProveedores from './PuertaProveedores'
+import AvisoDescuentosSeguro from './AvisoDescuentosSeguro'
 
 function getTabs(role: string): { id: Tab; label: string }[] {
   if (role === 'contador') return [
@@ -301,7 +301,7 @@ export default function CashModule() {
         onIrATurno={() => setTab('turno')} />
 
       {tab === 'turno' && (profile?.role === 'owner' || profile?.role === 'manager' || profile?.role === 'cajero') && (
-        <Suspense fallback={null}><AvisoDescuentos local={LOCAL_CAJA} /></Suspense>
+        <AvisoDescuentosSeguro local={LOCAL_CAJA} />
       )}
 
       {error && (

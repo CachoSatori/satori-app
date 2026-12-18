@@ -12,17 +12,14 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   getDescuentosCruce, sinRegistrar, otrosSinRegistrar, jornadaDe, registrarDescuentoEmpleado, anotarDescuentoClub, nuevoOp,
-  leerQrEmpleado, tokenQrEmpleado, colonesDesc, horaDesc, mesaDesc, textoAviso, TIPO_BANDA, type DescuentoPos,
+  leerQrEmpleado, tokenQrEmpleado, textoAviso, type DescuentoPos,
 } from '../../shared/api/descuentos'
+import { lineaDescuento, MSG_NO_CAMBIA_CIERRE, MSG_CLUB_SIN_CREDITOS } from './descuentosFormato'
 import { resolverQR, buscar, aClubError, consultaBusquedaValida, type BusquedaFila } from '../../shared/api/club'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { Employee } from '../../shared/types/database'
 
 const LectorQR = lazy(() => import('../club/LectorQR'))
-
-export const MSG_NO_CAMBIA_CIERRE = 'Esto no frena el cierre ni cambia sus números.'
-export const MSG_CLUB_SIN_CREDITOS =
-  'Queda anotado quién fue. No suma personas ni créditos: para eso, Club → Escanear (hasta 2 h después de cobrar).'
 
 type Paso = { fila: DescuentoPos; modo: 'menu' | 'qr' | 'lista' | 'club' }
 
@@ -39,11 +36,6 @@ const input: React.CSSProperties = {
   fontSize: '1rem',
 }
 
-export function lineaDescuento(f: DescuentoPos) {
-  return [horaDesc(f.hora), mesaDesc(f.area, f.mesa), f.pct == null ? null : `${Math.round(f.pct)} %`, TIPO_BANDA[f.banda],
-          colonesDesc(f.descuento_crc)].filter(Boolean).join(' · ')
-}
-
 export default function AvisoDescuentos({ local }: { local: string }) {
   const [filas, setFilas] = useState<DescuentoPos[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,7 +49,6 @@ export default function AvisoDescuentos({ local }: { local: string }) {
       .then(f => { setFilas(f); setError(null) })
       .catch(e => { setError(aClubError(e).message); setFilas([]) })
   }, [local])
-  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { cargar() }, [cargar])
 
   if (filas === null) return null

@@ -166,7 +166,7 @@ export default function MiCuenta() {
           </form>
         )}
         {/* Mig 284: el QR propio para el descuento de empleado (cualquier rol con ficha de empleado ligada). */}
-        {!obligado && !recuperacion && <MiQrDescuento />}
+        {!obligado && !recuperacion && !listo && <MiQrDescuento />}
       </div>
     </div>
   )

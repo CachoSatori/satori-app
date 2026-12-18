@@ -25,7 +25,7 @@ export default function MiQrDescuento() {
     return () => { vivo = false }
   }, [])
   useEffect(() => {
-    if (!qr?.token) { setImg(null); return }
+    if (!qr?.token) return
     QRCode.toDataURL(textoQrEmpleado(qr.token), { width: 360, margin: 2, errorCorrectionLevel: 'M' }).then(setImg).catch(() => setImg(null))
   }, [qr])
 
@@ -44,7 +44,7 @@ export default function MiQrDescuento() {
         <>
           <div style={{ fontSize: '0.9rem', opacity: 0.8 }}>Mostralo en caja cuando te den el descuento de empleado. Es solo tuyo: no lo compartas.</div>
           <div style={{ textAlign: 'center', margin: '0.6rem 0' }}>
-            {img ? <img src={img} alt="Mi QR de descuento de empleado" style={{ width: 240, height: 240 }} /> : <div>Generando…</div>}
+            {img && qr.token ? <img src={img} alt="Mi QR de descuento de empleado" style={{ width: 240, height: 240 }} /> : <div>Generando…</div>}
             <div style={{ fontWeight: 600 }}>{qr.nombre}</div>
           </div>
           <button onClick={() => void renovar()} style={{ minHeight: 44, padding: '0.5rem 0.9rem', borderRadius: 8, border: '1px solid var(--t-border, #d4cfc4)', background: '#fff' }}>
@@ -60,7 +60,7 @@ export default function MiQrDescuento() {
           )}
         </>
       )}
-      {err && <div role="alert" style={{ color: 'var(--t-red, #c23b22)', marginTop: 6 }}>{err}</div>}
+      {err && <div style={{ color: "var(--t-red, #c23b22)", marginTop: 6 }}>{err}</div>}
     </section>
   )
 }

@@ -8,6 +8,7 @@
  *   portal:    <club_url>/p/{token64}   (link del referente, solo lectura)
  *   canje:     <club_url>/k/{codigo6}   (R-01: código de canje del portal, 10 min, un uso)
  *   socio:     <club_url>/s/{codigo9}   (Local Club: QR fijo del socio; solo identifica)
+ *   equipo:    <club_url>/e/{token32}   (mig 279: inscripción del equipo de un negocio como referentes)
  *
  * (08-nov noche) `club_url` es CONFIGURACIÓN (`club_config_global.club_url`), no código: el módulo del Club la carga al
  * abrir (`configurarClubUrl`). Sin cargar, los links fallan con un aviso claro y la caja solo acepta códigos sueltos.
@@ -37,6 +38,8 @@ export const LARGO_CODIGO_SOCIO = 9
 export const urlReferente = (codigo: string) => `${clubUrl()}/r/${codigo}`
 export const urlCupon     = (codigo: string) => `${clubUrl()}/c/${codigo}`
 export const urlPortal    = (token: string)  => `${clubUrl()}/p/${token}`
+/** Mig 279: link de inscripción del equipo de un negocio (`/e/{token32}`), el que se manda a su contacto. */
+export const urlEquipoNegocio = (token: string) => `${clubUrl()}/e/${token}`
 export const urlCanje     = (codigo: string) => `${clubUrl()}/k/${codigo}`
 export const urlSocio     = (codigo: string) => `${clubUrl()}/s/${codigo}`
 

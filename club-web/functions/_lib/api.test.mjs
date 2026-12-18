@@ -535,3 +535,62 @@ test('173: «Cumpleaños ya cargado» de la base → 409 cumple_ya_cargado (sin 
     assert.deepEqual(await r.json(), { error: 'cumple_ya_cargado' })
   } finally { globalThis.fetch = antes }
 })
+
+// ── mig 279 · /api/equipo/:token (inscripción del equipo de un negocio) ──────────────────────────
+const TOK_E = '0123456789abcdef0123456789abcdef'
+const ALTA_E = { nombre: '  Empleado Prueba ', whatsapp: '80000020', email: 'empleado@ejemplo.test', acepto: 'v1.2',
+                 optin_whatsapp: true, optin_email: 'si', turnstile: 'token-de-prueba-123', extra: 'no va' }
+const rpcE = fn => llamadas.find(l => String(l.url).endsWith(`/rest/v1/rpc/${fn}`))
+// las pruebas de arriba cambian globalThis.fetch: cada una de estas pone el suyo (Turnstile OK; la base responde ok)
+const fetchE = () => { globalThis.fetch = async (url, init) => {
+  if (tsOk(url)) return tsOk(url)
+  llamadas.push({ url, init })
+  return new Response(JSON.stringify({ ok: true }), { status: 200 })
+} }
+
+test('279: GET /api/equipo/:token llama a club_negocio_inscripcion_ver; token mal formado → 404 sin llamar', async () => {
+  fetchE(); llamadas = []
+  assert.equal((await manejar(pedido(`equipo/${TOK_E}`), conLimite(), `equipo/${TOK_E}`)).status, 200)
+  assert.deepEqual(JSON.parse(rpcE('club_negocio_inscripcion_ver').init.body), { p_token: TOK_E })
+  llamadas = []
+  for (const malo of ['abc', TOK_E + '0', 'G'.repeat(32)]) {
+    const r = await manejar(pedido(`equipo/${malo}`), conLimite(), `equipo/${malo}`)
+    assert.equal(r.status, 404)
+    assert.equal((await r.json()).error, 'portal_invalido')
+  }
+  assert.equal(llamadas.length, 0)
+  assert.equal((await manejar(pedido(`equipo/${TOK_E}`), conLimite(false), `equipo/${TOK_E}`)).status, 429)
+})
+
+test('279: POST /api/equipo/:token exige Turnstile (sin secreto 503, falla 403) y el tope de alta', async () => {
+  fetchE(); llamadas = []
+  const cuerpo = JSON.stringify(ALTA_E)
+  assert.equal((await manejar(pedido(`equipo/${TOK_E}`, 'POST', cuerpo), conLimite(), `equipo/${TOK_E}`)).status, 503)
+  assert.equal((await manejar(pedido(`equipo/${TOK_E}`, 'POST', cuerpo), conTs(false), `equipo/${TOK_E}`)).status, 429)
+  const f0 = globalThis.fetch
+  globalThis.fetch = async (url, init) => String(url).includes('turnstile')
+    ? new Response(JSON.stringify({ success: false }), { status: 200 }) : f0(url, init)
+  try {
+    assert.equal((await manejar(pedido(`equipo/${TOK_E}`, 'POST', cuerpo), conTs(), `equipo/${TOK_E}`)).status, 403)
+  } finally { globalThis.fetch = f0 }
+  assert.equal(llamadas.length, 0)
+})
+
+test('279: POST /api/equipo/:token manda solo los campos del alta, recortados, y los permisos solo si son true', async () => {
+  fetchE(); llamadas = []
+  const r = await manejar(pedido(`equipo/${TOK_E}`, 'POST', JSON.stringify({ ...ALTA_E, cumple_dia: 29, cumple_mes: 2, cumple_permiso: true })), conTs(), `equipo/${TOK_E}`)
+  assert.equal(r.status, 200)
+  const b = JSON.parse(rpcE('club_referente_autoalta_negocio').init.body)
+  assert.equal(b.p_token, TOK_E)
+  assert.deepEqual(b.p_datos, { nombre: 'Empleado Prueba', whatsapp: '80000020', email: 'empleado@ejemplo.test', acepto: 'v1.2',
+    optin_whatsapp: true, optin_email: false, cumple_dia: 29, cumple_mes: 2, cumple_permiso: true })
+})
+
+test('279: POST /api/equipo/:token rechaza sin llamar: nombre corto, sin aviso, 31-abr, cumpleaños sin permiso', async () => {
+  fetchE(); llamadas = []
+  for (const malo of [{ nombre: 'A' }, { acepto: '' }, { cumple_dia: 31, cumple_mes: 4, cumple_permiso: true }, { cumple_dia: 3, cumple_mes: 4 }]) {
+    const r = await manejar(pedido(`equipo/${TOK_E}`, 'POST', JSON.stringify({ ...ALTA_E, ...malo })), conTs(), `equipo/${TOK_E}`)
+    assert.equal(r.status, 400, JSON.stringify(malo))
+  }
+  assert.equal(llamadas.length, 0)
+})

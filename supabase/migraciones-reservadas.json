@@ -1117,6 +1117,12 @@
       "bloque": "operacion3",
       "rama": "claude/servicios-cc-fase2",
       "destino": "Cuenta corriente: el pago OPERATIVO a un proveedor pasa por el control X01 («pago sin fecha de factura») y B-1, como la mercadería (hallazgo 4 del verificador de la 276; PASE-276 «Para la fase 2»; número dado por el coordinador: prod = staging = 276). Reemplaza con guarda md5 (cuerpo de la 276, prod = staging = repo el 17-dic) solo _cc_movimientos: fotf0 también lee las fotos de un egreso operativo y con_fecha del operativo = foto con fecha desde el corte O pendiente de una FE de la 272 (cash_movement_id o pago_mano_id de caja_pendiente_fe). Mercadería e ingresos sin cambios. Mismo tipo de salida; no cambia saldos (X01 solo impide «confiable»); no toca _cc_cuentas, las públicas, cc_servicios, tablas ni datos; no escribe cash_movements (I5); sin pg_net. Va en el PR de pantalla de la fase 2 (sección Servicios), en borrador con firma."
+    },
+    "279": {
+      "nombre": "club_link_equipo_negocio",
+      "bloque": "operacion3",
+      "rama": "claude/club-link-equipo-negocio",
+      "destino": "Club: link de inscripción de empleados por negocio y contacto del negocio (pedido del dueño 18-dic; D1 activo enseguida, D2 mismos datos que el alta de referente de la app + aviso y cumpleaños opcional, D3 solo visibilidad; número dado por el coordinador: la 278 es de claude/a008-portal-negocio). Tabla nueva club_negocios_contacto (token de inscripción hex 32 regenerable, nombre y teléfono de contacto; RLS sin políticas ni grants: club_negocios la lee el cajero). club_miembros.origen admite 'link_negocio'. Públicas con club_web_ok (anon): club_negocio_inscripcion_ver(token) y club_referente_autoalta_negocio(token, datos) (referente activo del negocio; dedup por WhatsApp sin tocar nada, como CLAUDE-HALL-02; tope 20 por negocio y día CR). Owner/manager del local: club_negocio_ficha, club_negocio_contacto_guardar, club_negocio_link(id, regenerar), club_ranking_negocios(mes, local) (personas traídas = tarjetas origen app del mes CR, como el reporte del mes). No reemplaza funciones; no toca club_portal (278), canje, saldos ni cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

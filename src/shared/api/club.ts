@@ -875,6 +875,33 @@ export interface FilaEquipo {
 export const getReporteEquipo = (mes: string, local: string | null = localClub) =>
   llamar<FilaEquipo[]>('club_reporte_equipo', { p_mes: mes, p_location: local })
 
+// ── Club → Negocios: link de inscripción del equipo y contacto (mig 279, pedido del dueño 18-dic) ───────────────
+/** Origen de una cuenta: 'app' (alta desde la app), 'migracion' (carga inicial) o 'link_negocio' (se inscribió con el
+ *  link de su negocio). */
+export type OrigenMiembro = 'app' | 'migracion' | 'link_negocio' | string
+export interface FichaNegocio {
+  id: string; nombre: string; tipo: TipoNegocio; activo: boolean; location_id: string
+  contacto_nombre: string | null; contacto_telefono: string | null
+  /** Si ya tiene link de inscripción (el token no viene en la ficha: se pide con `linkNegocio`). */
+  tiene_link: boolean; link_creado_en: string | null
+  equipo: Array<{ id: string; nombre: string; tipo: TipoMiembro; estado: 'activo' | 'baja'; origen: OrigenMiembro; alta: string }>
+  /** Personas traídas por todo el equipo, los últimos 12 meses (el más nuevo primero; `mes` = 'YYYY-MM' en hora CR). */
+  meses: Array<{ mes: string; personas: number; tarjetas: number }>
+}
+/** Owner y manager del local del negocio (cajero y contador: sin permiso). Deja rastro. */
+export const getFichaNegocio = (id: string) => llamar<FichaNegocio>('club_negocio_ficha', { p_id: id })
+export const guardarContactoNegocio = (id: string, nombre: string, telefono: string) =>
+  llamar<null>('club_negocio_contacto_guardar', { p_id: id, p_nombre: nombre, p_telefono: telefono })
+/** El token del link (lo crea si no hay). `regenerar`: uno nuevo; el anterior deja de servir. */
+export const linkNegocio = (id: string, regenerar = false) =>
+  llamar<string>('club_negocio_link', { p_id: id, p_regenerar: regenerar })
+export interface FilaRankingNegocio {
+  negocio_id: string; nombre: string; tipo: TipoNegocio; activo: boolean; equipo_activos: number; personas: number; tarjetas: number
+}
+/** Ranking por negocio del mes: personas traídas por todo su equipo (owner y manager; deja rastro). */
+export const getRankingNegocios = (mes: string, local: string | null = localClub) =>
+  llamar<FilaRankingNegocio[]>('club_ranking_negocios', { p_mes: mes, p_location: local })
+
 // ── Club → Embudo del anfitrión (mig 162, SPEC Club v2 ítem 8) ───────────────────────────────
 /** Pasos de un anfitrión (o de un grupo). `clics_resena` y `pct_resena` son null si la base no tiene la 158. */
 export interface PasosEmbudo {

@@ -110,3 +110,28 @@ export function linkTarjetaWhatsApp(tel: string, nombre: string, urlPortal: stri
   if (!n || telConfirmado == null || waNumber(telConfirmado) !== n) return null
   return `https://wa.me/${n}?text=${encodeURIComponent(textoTarjetaWhatsApp(nombre, urlPortal))}`
 }
+
+/**
+ * Mig 279 (18-dic, el dueño) · Ficha del negocio → «Enviar link a sus empleados por WhatsApp»: el link de inscripción
+ * del equipo del negocio (`/e/<token>`) al teléfono de contacto que gerencia cargó en la ficha (el dueño o encargado del
+ * negocio). Mismo mecanismo que la tarjeta del referente (wa.me con el texto armado; lo manda el manager a mano). Lo lee
+ * el CONTACTO del negocio (cliente): «usted».
+ */
+export function textoLinkEquipoWhatsApp(contacto: string | null, negocio: string, urlLink: string): string {
+  const pila = nombrePila(contacto ?? '')
+  return `${pila ? `Hola, ${pila}. ` : 'Hola. '}Le compartimos el link para que el equipo de ${negocio.trim()} se inscriba en el Club Satori: ${urlLink}\n` +
+    'Cada persona se anota con su nombre y su WhatsApp y recibe su propio QR para recomendar Satori a sus clientes. ' +
+    'Puede reenviárselo a su equipo.'
+}
+
+/** `https://wa.me/<número internacional>?text=…` al contacto del negocio, o `null` si el teléfono no tiene dígitos. */
+export function linkEquipoWhatsApp(tel: string | null, contacto: string | null, negocio: string, urlLink: string): string | null {
+  const n = waNumber(tel ?? '')
+  if (!n) return null
+  return `https://wa.me/${n}?text=${encodeURIComponent(textoLinkEquipoWhatsApp(contacto, negocio, urlLink))}`
+}
+
+/** Cómo llegó cada cuenta al Club (ficha del negocio). */
+export const ORIGEN_MIEMBRO_LABEL: Record<string, string> = {
+  app: 'Alta desde la app', migracion: 'Carga inicial', link_negocio: 'Se inscribió con el link',
+}

@@ -12,6 +12,9 @@
  *                 token sale de la barra apenas carga (como /p/ y /b/)
  *   /b/{llave32}  baja del turista (LC-PRIV + 136): borra su contacto con la llave de baja que trae cada mensaje
  *   /privacidad   aviso de privacidad completo (la versión vigente)
+ *   /e/{token32}  (mig 279) inscripción del equipo de un negocio: el empleado se anota como REFERENTE de ese negocio
+ *                 (nombre + WhatsApp + correo opcional + permisos + cumpleaños opcional + aviso + Turnstile) y queda activo
+ *                 enseguida; al terminar, el botón a su portal (QR, tarjeta y «Compartir por WhatsApp» de la A-008)
  * Todo pasa por /api/* (Pages Function con tope por IP). El DOM se arma sin innerHTML.
  */
 import './styles.css'
@@ -755,6 +758,88 @@ async function paginaAlta() {
     callback: (v: string) => { token = v }, 'expired-callback': () => { token = '' }, 'error-callback': () => { token = '' } })
 }
 
+/**
+ * Mig 279 (18-dic, el dueño) · /e/{token32}: el link de inscripción del equipo de un negocio. Arriba, el negocio (lo da la
+ * base por el token: `club_negocio_inscripcion_ver`). Pide lo mismo que el alta de un referente desde la app (nombre,
+ * WhatsApp, correo opcional, permisos de WhatsApp y correo) + el cumpleaños opcional con permiso y el aviso de privacidad
+ * vigente, como la autoalta (D2). El referente queda activo (D1) y va a su portal, donde están su QR, la tarjeta para
+ * imprimir y «Compartir por WhatsApp» (A-008). Si el WhatsApp ya estaba en el Club, la base no toca nada y no da link.
+ */
+const RE_CORREO = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+async function paginaEquipo(token: string) {
+  if (!/^[0-9a-f]{32}$/.test(token)) return pintar(h('h1', {}, t.e_titulo), avisoEl('err', t.e_invalido))
+  const info = await api<{ negocio: string; local: string | null }>(`equipo/${token}`)
+  if (!info.ok) {
+    return pintar(h('h1', {}, t.e_titulo),
+      avisoEl('err', info.error === 'portal_invalido' ? t.e_invalido : msgError(info.error)))
+  }
+  const negocio = info.data.negocio
+  const err = h('div')
+  const nombre = h('input', { type: 'text', id: 'e-nombre', autocomplete: 'name', maxlength: '80' }) as HTMLInputElement
+  const wa = h('input', { type: 'tel', id: 'e-wa', autocomplete: 'tel', inputmode: 'tel', maxlength: '32' }) as HTMLInputElement
+  const correo = h('input', { type: 'email', id: 'e-correo', autocomplete: 'email', inputmode: 'email', maxlength: '254' }) as HTMLInputElement
+  const optWa = h('input', { type: 'checkbox', id: 'e-optwa' }) as HTMLInputElement
+  const optCorreo = h('input', { type: 'checkbox', id: 'e-optcorreo' }) as HTMLInputElement
+  const cDia = h('select', { id: 'e-cdia' }, h('option', { value: '' }, '—'),
+    ...Array.from({ length: 31 }, (_, i) => h('option', { value: String(i + 1) }, String(i + 1)))) as HTMLSelectElement
+  const cMes = h('select', { id: 'e-cmes' }, h('option', { value: '' }, '—'),
+    ...t.meses.map((m, i) => h('option', { value: String(i + 1) }, m))) as HTMLSelectElement
+  const cPermiso = h('input', { type: 'checkbox', id: 'e-cpermiso' }) as HTMLInputElement
+  const ok = h('input', { type: 'checkbox', id: 'e-ok' }) as HTMLInputElement
+  const caja = h('div', { class: 'turnstile' })
+  const enviar = h('button', { type: 'submit', class: 'btn' }, t.e_enviar) as HTMLButtonElement
+  let tsToken = ''
+  const widget: { id?: string } = {}
+  let ts: TurnstileApi | null = null
+  const form = h('form', {
+    onsubmit: async (e: Event) => {
+      e.preventDefault(); err.replaceChildren()
+      if (nombre.value.trim().length < 2 || !wa.value.trim() || !ok.checked || !tsToken) { err.append(avisoEl('err', t.e_falta)); return }
+      const mail = correo.value.trim()
+      if (mail && !RE_CORREO.test(mail)) { err.append(avisoEl('err', t.e_correo_invalido)); return }
+      const cumple = validarCumple(cDia.value, cMes.value, cPermiso.checked)
+      if (!cumple.ok) { err.append(avisoEl('err', cumple.error === 'falta' ? t.alta_cumple_falta : t.alta_cumple_invalido)); return }
+      enviar.disabled = true; enviar.textContent = t.alta_enviando
+      const r = await api<{ ok: boolean; portal?: string }>(`equipo/${token}`, { method: 'POST', body: JSON.stringify({
+        nombre: nombre.value, whatsapp: wa.value, email: mail, acepto: AVISO_PRIVACIDAD_VERSION, turnstile: tsToken,
+        optin_whatsapp: optWa.checked, optin_email: optCorreo.checked && !!mail,
+        ...(cumple.cumple ? { cumple_dia: cumple.cumple.dia, cumple_mes: cumple.cumple.mes, cumple_permiso: true } : {}) }) })
+      if (r.ok) {
+        const portal = r.data?.portal
+        const conLink = !!portal && portal.startsWith(`${CLUB_BASE_URL}/p/`)
+        pintar(h('h1', {}, t.e_titulo), h('p', { class: 'sub' }, t.e_negocio(negocio)),
+          avisoEl('ok', conLink ? t.e_listo : t.e_listo_sin_link),
+          conLink ? h('a', { class: 'btn', href: new URL(portal as string).pathname }, t.e_portal) : null)
+        anunciar(conLink ? t.e_listo : t.e_listo_sin_link)
+        return
+      }
+      enviar.disabled = false; enviar.textContent = t.e_enviar
+      tsToken = ''; ts?.reset(widget.id)
+      err.append(avisoEl('err', r.error === 'portal_invalido' ? t.e_invalido : r.error === 'tope_altas' ? t.e_tope : msgError(r.error)))
+    },
+  },
+    h('label', { for: 'e-nombre' }, t.alta_nombre), nombre,
+    h('label', { for: 'e-wa' }, t.alta_whatsapp), wa,
+    h('label', { for: 'e-correo' }, t.e_correo), correo,
+    h('label', { class: 'check', for: 'e-optwa' }, optWa, h('span', {}, t.e_optin_wa)),
+    h('label', { class: 'check', for: 'e-optcorreo' }, optCorreo, h('span', {}, t.e_optin_correo)),
+    h('fieldset', { class: 'cumple' }, h('legend', {}, t.alta_cumple),
+      h('p', { class: 'sub' }, t.alta_cumple_ayuda),
+      h('label', { for: 'e-cdia' }, t.alta_cumple_dia), cDia,
+      h('label', { for: 'e-cmes' }, t.alta_cumple_mes), cMes,
+      h('label', { class: 'check', for: 'e-cpermiso' }, cPermiso, h('span', {}, t.alta_cumple_permiso))),
+    h('details', { class: 'aviso-priv', open: true }, h('summary', {}, t.alta_aviso_titulo), ...t.alta_aviso.split('\n').map((p) => h('p', {}, p)),
+      h('p', { class: 'sub' }, `(${AVISO_PRIVACIDAD_VERSION})`)),
+    h('label', { class: 'check', for: 'e-ok' }, ok, h('span', {}, t.alta_acepto)),
+    caja, err, enviar)
+  pintar(h('h1', {}, t.e_titulo), h('p', { class: 'negocio' }, h('strong', {}, t.e_negocio(negocio))),
+    h('p', { class: 'sub' }, t.e_sub), h('section', { class: 'tarjeta' }, form))
+  ts = await cargarTurnstile()
+  if (!ts) { err.append(avisoEl('err', t.alta_verificacion)); return }
+  widget.id = ts.render(caja, { sitekey: TURNSTILE_SITEKEY, language: idioma,
+    callback: (v: string) => { tsToken = v }, 'expired-callback': () => { tsToken = '' }, 'error-callback': () => { tsToken = '' } })
+}
+
 function paginaPase(token: string) {
   if (!/^[0-9a-f]{64}$/.test(token)) return pintar(h('h1', {}, t.w_titulo), avisoEl('err', t.portal_invalido))
   pintar(h('h1', {}, t.w_titulo), h('p', { class: 'sub' }, t.w_txt), seccionCanje(token, 'pase'))
@@ -776,6 +861,9 @@ function ruta() {
   // (16-nov) /w/{token} del pase de Wallet → /w/ en la barra, igual que el portal
   const tokW = tokenPase(location.pathname, history)
   if (tokW) return paginaPase(tokW)
+  // mig 279: /e/{token} — inscripción del equipo de un negocio (el link se comparte: queda en la barra)
+  const mE = location.pathname.match(/^\/e\/([^/]+)\/?$/)
+  if (mE) return paginaEquipo(mE[1].toLowerCase())
   const m = location.pathname.match(/^\/([rcpkswb])\/([^/]+)\/?$/)
   if (!m) return pintar(h('h1', {}, t.inicio), h('p', { class: 'sub' }, t.inicio_txt))
   const [, tipo, cod] = m

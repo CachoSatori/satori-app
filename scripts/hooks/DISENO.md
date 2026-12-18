@@ -16,6 +16,15 @@
   escribirlos por shell (restaurar desde `origin/main` sí) y el Gate corre **R-SAG** (`scripts/ci/sagrados-pr.mjs`): tocar un
   sagrado o la tabla «Sagrados» de ESTADO falla sin la etiqueta `ok-dueno-sagrados`. gate.sh corre además el R-SAG de la BASE.
 - **Etiquetas del dueño** (`ok-dueno-sagrados`, `ok-dueno-edge`, `ok-dueno-checks`): un subagente o `staging-agentes` no las pone.
+- **Menores de #572 (18-dic):** (a) si el comando nombra un sagrado en cualquier parte (crudo o sin comillas), se niega toda
+  escritura a un destino que la guardia no lee: redirección o `tee`/`sed -i`/`perl -i`/`cp`/`mv`/`dd` hacia una variable o `$(…)`,
+  `find -exec`/`-execdir`/`-ok` con un programa que escribe o `-delete`, `xargs` con un programa que escribe, `git apply`/`am`
+  (sin `--check`) y `patch`. Leer (`cat`, `grep`, `git hash-object`, `vitest`, `cp` hacia un destino literal) y restaurar desde
+  `origin/main` pasan. Sigue siendo barrera blanda: un nombre armado por partes (`a=cash; b=Utils.ts`) no se ve; la fuerte es R-SAG.
+  (b) Un subagente o `staging-agentes` no pone ninguna etiqueta por variable (`--add-label $L`, `--label`, `labels[]=$(…)` por
+  `gh api` o `curl`): no se puede saber si es `ok-dueno-*`, falla cerrado. (c) El conector cuyo nombre tiene la palabra `STAGING`
+  sin `project_id` se trata como staging (antes caía en «ref no literal» y no dejaba escribir); un `project_id` explícito manda y
+  cualquier otro conector sin `project_id` sigue siendo prod (falla cerrado).
 - **Hueco que queda:** un PR puede editar `gate.sh` o `.github/workflows/ci.yml` y saltear el juez de la base. Lo cierra solo
   «Checks protegidos» con `pull_request_target` en modo `bloquear` (docs/REGLAS-checks-protegidos.md).
 

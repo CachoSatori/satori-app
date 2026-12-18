@@ -16,6 +16,9 @@
 //     escribir, git apply/patch/mv/rm, git checkout/restore desde otra fuente que origin/main); un subagente o staging-agentes
 //     poniendo las etiquetas ok-dueno-*; apply_migration / deploy_edge_function / secretos del conector contra PROD (o sin
 //     project_id fuera del conector de staging), siempre, con o sin turno.
+//   · (18-dic, menores de #572) un sagrado nombrado en cualquier parte del comando + escritura a un destino ilegible (variable,
+//     find -exec, xargs, git apply/patch); una etiqueta por variable desde un subagente o staging-agentes. El conector cuyo
+//     nombre dice STAGING, sin project_id, cuenta como staging.
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -173,6 +176,9 @@ export function mcpNegadaEnProd(herramienta) {
   return /secret/i.test(herramienta) && !MCP_LECTURA.test(herramienta)
 }
 
+/** ¿El servidor MCP es el conector de staging? «STAGING» como palabra del nombre (`Supabase_STAGING`, `claude_ai_Supabase_STAGING`). */
+export const esConectorStaging = servidor => /(?:^|[_-])STAGING(?:$|[_-])/i.test(String(servidor ?? ''))
+
 /**
  * PreToolUse de cualquier herramienta MCP de Supabase (`mcp__<servidor con supabase>__<herramienta>`).
  * @returns {string | null}
@@ -180,10 +186,14 @@ export function mcpNegadaEnProd(herramienta) {
 export function evaluarMcpSupabase(nombre, toolInput, ctx) {
   const herramienta = nombre.split('__').pop() ?? ''
   const servidor = nombre.split('__').slice(1, -1).join('__')
-  const ref = String(toolInput?.project_id ?? '')
+  const refDado = String(toolInput?.project_id ?? '')
+  // El conector de staging (nombre con «STAGING», p. ej. `Supabase_STAGING`) no lleva project_id: va solo a staging, y se
+  // trata como staging (libre, como dice el README). Un project_id explícito manda siempre. Cualquier otro conector sin
+  // project_id sigue fallando cerrado (prod).
+  const ref = refDado || (esConectorStaging(servidor) ? REF_STAGING : '')
   const origen = `MCP ${herramienta}`
   // Falla cerrado: sin project_id no se sabe a dónde va, salvo el conector de staging (no lleva project_id: solo staging).
-  if (mcpNegadaEnProd(herramienta) && (ref === REF_PROD || (!ref && !/staging/i.test(servidor)))) {
+  if (mcpNegadaEnProd(herramienta) && (ref === REF_PROD || !ref)) {
     return `${origen} contra PROD${ref ? '' : ' (sin project_id: se trata como prod)'}: negado siempre, con o sin turno o firma (candado del 18-dic). ` +
       'Migraciones y Edge entran solo por merge → Branching (ESTADO, reglas 1 y 2); un secreto lo cambia el dueño en el panel. ' +
       `En staging (${REF_STAGING}) sigue libre. Un script de datos firmado va por execute_sql con turno de prod.`
@@ -495,6 +505,86 @@ export function evaluarEscrituraSagrado(s, ctx) {
   return null
 }
 
+// ---- Sagrados por un camino indirecto (menores de #572) ---------------------------------------------------------------
+// La guardia no expande variables: `f=src/modules/cash/cashUtils.ts; sed -i … "$f"`, `find … -name cashUtils.ts -exec sed -i …`
+// o `… | xargs sed -i` no nombran el sagrado en el destino. Regla: si el comando nombra un sagrado EN CUALQUIER PARTE (también
+// entre comillas o con escapes) y algún comando simple escribe a un destino que la guardia no puede leer (variable, `$(…)`,
+// `{}` de find, lo que agrega xargs) o es un verbo que siempre escribe (git apply/am, patch, find -delete, código de un
+// intérprete que abre para escribir), se bloquea. Lecturas (cat, grep, git hash-object, vitest, cp hacia un destino literal)
+// y la restauración desde origin/main no son verbos de escritura: pasan.
+const OPACO = /[$`]|\{\}/
+const EDITAN_CON_I = new Set(['sed', 'perl', 'ruby'])
+const tieneInPlace = args => args.some(a => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))
+
+/** ¿`prog args` escribe cuando los archivos se los pasa otro (find -exec, xargs)? */
+function escribeConArgsAjenos(prog, args) {
+  if (EDITAN_CON_I.has(prog)) return tieneInPlace(args)
+  if (ESCRIBEN_SI_NOMBRA.has(prog) || prog === 'dd' || prog === 'patch') return true
+  if (COPIAN.has(prog)) {
+    const pos = args.filter(a => !a.startsWith('-'))
+    const destino = pos[pos.length - 1] ?? ''
+    // Copiar el sagrado HACIA un destino literal que no es sagrado (`cp {} /tmp/copia`) es leerlo.
+    return args.some(a => a === '-t' || a.startsWith('--target-directory') || /^-[a-zA-Z]*t/.test(a)) || OPACO.test(destino) || nombraSagrado(destino)
+  }
+  if (prog === 'git') {
+    const { sub, resto } = subcomandoGit(args)
+    if (sub === 'apply' || sub === 'am') return !resto.some(a => a === '--check' || a === '--stat' || a === '--numstat' || a === '--summary')
+    return sub === 'mv' || sub === 'rm'
+  }
+  if (/^(ba|z|da|k)?sh$/.test(prog) || INTERPRETES.test(prog)) return true // `xargs sh -c '…'`: no se ve qué hace
+  return false
+}
+
+/** ¿Este comando simple escribe a un destino que la guardia no puede leer? @returns {string | null} qué */
+export function escrituraOpaca(s) {
+  const { prog, args } = programa(s.palabras)
+  const pos = args.filter(a => !a.startsWith('-'))
+  const red = s.redirecciones.find(r => />/.test(r.op) && OPACO.test(r.destino))
+  if (red) return `la redirección «${red.op} ${red.destino}»`
+  if (EDITAN_CON_I.has(prog) && tieneInPlace(args) && pos.some(a => OPACO.test(a))) return `${prog} -i sobre una variable`
+  if (ESCRIBEN_SI_NOMBRA.has(prog) && pos.some(a => OPACO.test(a))) return `${prog} sobre una variable`
+  if (COPIAN.has(prog) && (OPACO.test(pos[pos.length - 1] ?? '') || args.some((a, i) => (a === '-t' || a === '--target-directory') && OPACO.test(args[i + 1] ?? '')))) return `${prog} hacia una variable`
+  if (prog === 'dd' && args.some(a => a.startsWith('of=') && OPACO.test(a))) return 'dd of= una variable'
+  if (prog === 'patch') return 'patch'
+  if (prog === 'git') {
+    const { sub, resto } = subcomandoGit(args)
+    if ((sub === 'apply' || sub === 'am') && !resto.some(a => a === '--check' || a === '--stat' || a === '--numstat' || a === '--summary')) return `git ${sub}`
+    if ((sub === 'mv' || sub === 'rm') && resto.some(a => OPACO.test(a))) return `git ${sub} sobre una variable`
+  }
+  if (INTERPRETES.test(prog) && RE_CODIGO_ESCRIBE.test([...args, s.stdin ?? ''].join('\n'))) return `${prog} con código que abre para escribir`
+  if (prog === 'find') {
+    if (args.some(a => a === '-delete' || /^-fprint/.test(a) || a === '-fls')) return 'find -delete'
+    for (let i = 0; i < args.length; i++) {
+      if (!/^-(exec|execdir|ok|okdir)$/.test(args[i])) continue
+      const fin = args.findIndex((a, j) => j > i && (a === ';' || a === '+'))
+      const sub = programa(args.slice(i + 1, fin === -1 ? undefined : fin))
+      if (escribeConArgsAjenos(sub.prog, sub.args)) return `find ${args[i]} ${sub.prog}`
+    }
+  }
+  if (prog === 'xargs') {
+    // Saltea las opciones de xargs (las que llevan valor: -I/-n/-P/-L/-d/-s/-E/-a, juntas o separadas).
+    let i = 0
+    while (i < args.length && args[i].startsWith('-')) i += /^-[InPLdsEa]$/.test(args[i]) ? 2 : 1
+    const sub = programa(args.slice(i))
+    if (escribeConArgsAjenos(sub.prog, sub.args)) return `xargs ${sub.prog}`
+  }
+  return null
+}
+
+/** @returns {string | null} */
+export function evaluarSagradoIndirecto(cmd) {
+  if (![cmd, cmd.replace(/["'\\]/g, ''), textoSinComillas(cmd)].some(t => RE_SAGRADO_TEXTO.test(t))) return null
+  for (const s of comandos(cmd)) {
+    const que = escrituraOpaca(s)
+    if (que) {
+      return `Bloqueado: el comando nombra un archivo sagrado (cashUtils.ts, tipCalculations.ts, cierrePozo.ts, posFiscal.ts) y ${que} ` +
+        'escribe a un destino que la guardia no puede leer (variable, find -exec, xargs, parche). ESTADO, regla 8: no se tocan sin la firma del dueño ' +
+        `(candado del 18-dic). Escribí el destino literal, o para deshacer: git checkout ${ORIGEN_RESTAURAR} -- <ruta>.`
+    }
+  }
+  return null
+}
+
 // ---- Etiquetas del dueño (candado del 18-dic) ------------------------------------------------------------------------
 // `ok-dueno-sagrados` (R-SAG), `ok-dueno-edge` (R04) y `ok-dueno-checks` (checks protegidos) son la señal del dueño en CI. Las
 // pone SOLO la sesión coordinadora después de la firma por chat: un subagente (`agent_id` en la entrada del hook) o una sesión
@@ -512,17 +602,28 @@ export function evaluarEtiquetaDueno(s, ctx) {
   const texto = [...args, s.stdin ?? ''].join(' ')
   const quien = esSubagente(ctx) ? 'un subagente' : 'SATORI_ENTORNO=staging-agentes'
   const motivo = `Bloqueado: ${quien} no pone las etiquetas del dueño (${ETIQUETAS_DUENO.join(', ')}). La pone solo la sesión coordinadora después de la firma del dueño por chat (candado del 18-dic).`
+  // Una etiqueta por variable (`--add-label $L`, `labels[]=$(…)`) no se puede leer: falla cerrado.
+  const motivoVariable = `Bloqueado: ${quien} pone una etiqueta con una variable o un \$(…) que la guardia no puede leer; podría ser ${ETIQUETAS_DUENO.join(', ')} (candado del 18-dic). Escribí la etiqueta literal.`
+  const valorEtiqueta = v => RE_ETIQUETA_DUENO.test(v) ? motivo : OPACO.test(v) ? motivoVariable : null
   if (prog === 'gh') {
     const sub = args.filter(a => !a.startsWith('-'))
-    if ((sub[0] === 'pr' || sub[0] === 'issue') && sub[1] === 'edit') {
-      const agrega = args.some((a, i) => (a === '--add-label' && RE_ETIQUETA_DUENO.test(args[i + 1] ?? '')) || (a.startsWith('--add-label=') && RE_ETIQUETA_DUENO.test(a)))
-      return agrega ? motivo : null
+    const opciones = (sub[0] === 'pr' || sub[0] === 'issue') && sub[1] === 'edit' ? ['--add-label']
+      : (sub[0] === 'pr' || sub[0] === 'issue') && sub[1] === 'create' ? ['--label', '-l'] : null
+    if (opciones) {
+      for (let i = 0; i < args.length; i++) {
+        const igual = opciones.map(o => o + '=').find(o => args[i].startsWith(o))
+        const v = opciones.includes(args[i]) ? args[i + 1] ?? '' : igual ? args[i].slice(igual.length) : null
+        const m = v === null ? null : valorEtiqueta(v)
+        if (m) return m
+      }
+      return null
     }
     if (sub[0] === 'api') {
       const escribe = args.some(a => /^(-f|-F|--field|--raw-field|--input)$/.test(a) || /^--(field|raw-field|input)=/.test(a) || /^-[fF]./.test(a)) ||
         /^(POST|PUT|PATCH)$/i.test(valorOpcion(args, ['-X', '--method']) ?? '')
       if (!escribe) return null
       if (RE_ETIQUETA_DUENO.test(texto)) return motivo
+      if (/label/i.test(texto) && OPACO.test(texto)) return motivoVariable
       const entrada = valorOpcion(args, ['--input'])
       if (entrada !== undefined && /\/labels\b/.test(texto)) {
         const t = entrada === '-' ? s.stdin : ctx.leerArchivo(entrada)
@@ -531,7 +632,10 @@ export function evaluarEtiquetaDueno(s, ctx) {
     }
     return null
   }
-  if ((prog === 'curl' || prog === 'wget' || prog === 'http' || prog === 'xh') && /api\.github\.com|\/labels\b/.test(texto) && RE_ETIQUETA_DUENO.test(texto)) return motivo
+  if ((prog === 'curl' || prog === 'wget' || prog === 'http' || prog === 'xh') && /api\.github\.com|\/labels\b/.test(texto)) {
+    if (RE_ETIQUETA_DUENO.test(texto)) return motivo
+    if (/label/i.test(texto) && OPACO.test(texto)) return motivoVariable
+  }
   return null
 }
 
@@ -541,6 +645,8 @@ export function evaluarBash(cmd, ctx) {
   if (cwdMal) return cwdMal
   const zona = evaluarZonaProtegida(cmd)
   if (zona) return zona
+  const indirecto = evaluarSagradoIndirecto(cmd)
+  if (indirecto) return indirecto
   for (const s of comandos(cmd)) {
     const { prog, args } = programa(s.palabras)
 

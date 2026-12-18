@@ -25,10 +25,13 @@ const CashProveedores = lazy(() => import('./CashProveedores'))
 const CashPendientes  = lazy(() => import('./CashPendientes'))
 const CashResumen     = lazy(() => import('./CashResumen'))
 const CashCierre      = lazy(() => import('./CashCierre'))
+// Mig 284: aviso de descuentos del PoS sin registrar y reporte (aparte del cierre: no lo lee ni lo cambia).
+const AvisoDescuentos = lazy(() => import('./AvisoDescuentos'))
+const CashDescuentos  = lazy(() => import('./CashDescuentos'))
 
 // 7-dic (decisión del dueño): la lista del Club del cajero ya no va en Caja: va en Club → Miembros (modo caja, 237).
 // Un ?vista=miembros viejo cae a la primera pestaña del rol (vistaInicial).
-type Tab = 'turno' | 'cierre' | 'movimientos' | 'proveedores' | 'pendientes' | 'resumen'
+type Tab = 'turno' | 'cierre' | 'movimientos' | 'proveedores' | 'pendientes' | 'resumen' | 'descuentos'
 
 import { ROLE_LABELS } from '../../shared/constants'
 import PuertaProveedores from './PuertaProveedores'
@@ -40,8 +43,8 @@ function getTabs(role: string): { id: Tab; label: string }[] {
     { id: 'pendientes',  label: 'Pendientes' },
     { id: 'resumen',     label: 'Resumen' },
   ]
-  // owner / manager
-  return [
+  // owner / manager (y cajero)
+  const base: { id: Tab; label: string }[] = [
     { id: 'turno',       label: 'Caja Diaria' },
     { id: 'cierre',      label: '🔒 Cierre del día' },
     { id: 'movimientos', label: 'Movimientos' },
@@ -49,6 +52,8 @@ function getTabs(role: string): { id: Tab; label: string }[] {
     { id: 'pendientes',  label: 'Pendientes' },
     { id: 'resumen',     label: 'Resumen' },
   ]
+  // Mig 284: reporte de descuentos (sin registrar por tipo y descuento de empleado por persona), solo owner y manager.
+  return role === 'owner' || role === 'manager' ? [...base, { id: 'descuentos', label: 'Descuentos' }] : base
 }
 
 /** La pestaña con que abre Caja: la pedida por `?vista=` si el rol la ve; si no, la primera de su lista. */
@@ -295,6 +300,10 @@ export default function CashModule() {
         onIrADia={irACierre}
         onIrATurno={() => setTab('turno')} />
 
+      {tab === 'turno' && (profile?.role === 'owner' || profile?.role === 'manager' || profile?.role === 'cajero') && (
+        <Suspense fallback={null}><AvisoDescuentos local={LOCAL_CAJA} /></Suspense>
+      )}
+
       {error && (
         <div className="tips-error" style={{ margin: '0.75rem 1.5rem' }}>
           <span>{error}</span>
@@ -304,7 +313,7 @@ export default function CashModule() {
 
       {/* Tab content */}
       <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
-      <div className={`cd-content ${['movimientos', 'proveedores', 'resumen', 'pendientes'].includes(tab) ? 'cd-content-wide' : ''}`}>
+      <div className={`cd-content ${['movimientos', 'proveedores', 'resumen', 'pendientes', 'descuentos'].includes(tab) ? 'cd-content-wide' : ''}`}>
         {tab === 'turno' && (
           <CashTurno
             openSession={openSession}
@@ -372,6 +381,7 @@ export default function CashModule() {
             sessions={sessions}
           />
         )}
+        {tab === 'descuentos' && <CashDescuentos local={LOCAL_CAJA} />}
       </div>
       </Suspense>
     </div>

@@ -12,6 +12,7 @@ import {
 } from '../../shared/api/miPassword'
 import { supabase } from '../../shared/api/supabase'
 import { useModoRecuperacion, terminarRecuperacion, avisarEnlaceVencido } from '../../shared/api/recuperarClave'
+import MiQrDescuento from './MiQrDescuento'
 
 function useEnLinea(): boolean {
   const [enLinea, setEnLinea] = useState(typeof navigator === 'undefined' ? true : navigator.onLine)
@@ -164,6 +165,8 @@ export default function MiCuenta() {
             )}
           </form>
         )}
+        {/* Mig 284: el QR propio para el descuento de empleado (cualquier rol con ficha de empleado ligada). */}
+        {!obligado && !recuperacion && <MiQrDescuento />}
       </div>
     </div>
   )

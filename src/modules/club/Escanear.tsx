@@ -24,7 +24,7 @@ import {
   describirPos, describirPedido, describirFactura, marcaFactura, socioAltaCaja, socioValidar, registrarVisitaSocio, tokenPortal, getEdadSocio, type EdadSocio, type QueAplicar,
   type ResolverCupon, type ResolverReferente, type ResolverCanje, type ResolverSocio, type BusquedaFila, type ClubError, type PosRef, type PedidoAbierto,
   type FacturaReciente, conPremioDeReto, type RetoEnCaja, getCumpleEnCaja, type CumpleEnCaja, usarCumple,
-  digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida,
+  digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida, localActual,
 } from '../../shared/api/club'
 import { dateCR, todayCR } from '../../shared/utils'
 import { cumpleDelFormulario, MESES_CORTOS, textoCumpleCaja } from './cumple'
@@ -39,6 +39,8 @@ import { Aviso, Btn, Card, Chip } from './ui'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
+import { tokenQrEmpleado, leerQrEmpleado, registrarDescuentoEmpleado } from '../../shared/api/descuentos'
+import { LOCAL_PRINCIPAL } from '../../shared/utils/ordenLocales'
 
 const LectorQR = lazy(() => import('./LectorQR'))
 
@@ -79,6 +81,8 @@ export default function Escanear() {
   const [tarjetaActiva, setTarjetaActiva] = useState<boolean | null>(null)   // null = todavía no se sabe
   const [buscando, setBuscando]   = useState(false)
   const turnoBusqueda = useRef(0)
+  // Mig 284: QR del empleado (descuento de empleado 30 %): quién es, y el pedido al que se liga.
+  const [empleado, setEmpleado]   = useState<{ token: string; nombre: string } | null>(null)
 
   useEffect(() => {
     let vivo = true
@@ -114,6 +118,15 @@ export default function Escanear() {
   async function resolver(texto: string, silencioso = false) {
     // El QR de caja no es un código del Club: es el atajo a «Tarjeta vieja». No da ningún permiso.
     if (esQrCaja(texto)) { abrirTarjetaVieja(); return }
+    // Mig 284: el QR propio del empleado (SATORI-EMP:…) no es del Club: abre el descuento de empleado.
+    const tokEmp = tokenQrEmpleado(texto)
+    if (tokEmp) {
+      setActual(null); setMsg(null); setCargando(true)
+      try { const r = await leerQrEmpleado(tokEmp, localDescuento()); setEmpleado({ token: tokEmp, nombre: r.nombre }) }
+      catch (e) { setEmpleado(null); setMsg({ tono: 'error', texto: aClubError(e).message }) }
+      finally { setCargando(false) }
+      return
+    }
     const p = parsearQR(texto)
     if (p.tipo === 'desconocido' || !p.codigo) {
       setActual(null); setMsg({ tono: 'error', texto: 'Código no reconocido. Probá de nuevo o buscá por nombre.' })
@@ -256,7 +269,12 @@ export default function Escanear() {
         </Aviso>
       )}
 
-      {!actual && (
+      {empleado && !actual && (
+        <PanelDescuentoEmpleado empleado={empleado} onCerrar={() => setEmpleado(null)}
+          onHecho={t => { setEmpleado(null); setMsg({ tono: 'ok', texto: t }) }} />
+      )}
+
+      {!actual && !empleado && (
         <>
           {camara ? (
             <Suspense fallback={<div style={{ textAlign: 'center', padding: '2rem', color: C.muted }}>Abriendo cámara…</div>}>
@@ -1079,3 +1097,49 @@ function NuevoSocio({ onHecho, rol }: { onHecho: (texto: string, linkWhatsApp?: 
   )
 }
 
+
+/** Mig 284: local del descuento de empleado = el que eligió la pantalla del Club o, si no eligió, el principal. */
+function localDescuento(): string { return localActual() ?? LOCAL_PRINCIPAL }
+
+/**
+ * Mig 284 · descuento de empleado (30 %, decisión del dueño 18-dic): el cajero escaneó el QR propio del empleado. Elige el
+ * pedido (el mismo selector del Club: abiertos o, plan B, la factura de las últimas 2 h) y queda registrado quién lo
+ * recibió, quién lo dio y ese pedido. No toca créditos, saldo ni caja.
+ */
+function PanelDescuentoEmpleado({ empleado, onCerrar, onHecho }: {
+  empleado: { token: string; nombre: string }; onCerrar: () => void; onHecho: (texto: string) => void
+}) {
+  const [pos, setPos] = useState<PosRef | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const op = useRef(nuevoOp())
+  async function registrar() {
+    if (!pos) return
+    setEnviando(true); setErr(null)
+    try {
+      await registrarDescuentoEmpleado({ local: localDescuento(), pos, token: empleado.token, op: op.current })
+      onHecho(`Descuento de empleado registrado: ${empleado.nombre}`)
+    } catch (e) {
+      const ce = aClubError(e)
+      if (!ce.esRed) op.current = nuevoOp()
+      setErr(ce.message)
+    } finally { setEnviando(false) }
+  }
+  return (
+    <Card style={{ border: `2px solid ${C.ink}` }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+        <div>
+          <strong style={{ fontSize: '1.1rem' }}>Descuento de empleado (30 %)</strong>
+          <div style={{ fontSize: '1rem', marginTop: 2 }}>{empleado.nombre}</div>
+          <div style={{ fontSize: '0.85rem', color: C.muted, marginTop: 2 }}>Elegí el pedido en el que se le da el descuento.</div>
+        </div>
+        <Btn variant="ghost" onClick={onCerrar} aria-label="Volver">✕</Btn>
+      </div>
+      <div style={{ marginTop: 10 }}><SelectorPedido v={pos} set={setPos} /></div>
+      {err && <Aviso tono="error">{err}</Aviso>}
+      <Btn big disabled={!pos || enviando} onClick={() => void registrar()} style={{ marginTop: 10, width: '100%' }}>
+        {enviando ? 'Registrando…' : 'Registrar descuento de empleado'}
+      </Btn>
+    </Card>
+  )
+}

@@ -48,7 +48,8 @@ la venta que destraba, con el patrón de la encuesta de ubicación (269). Las re
   corra en prod (otra firma). 2 jefes de área vigentes, 5 aparatos, 713 códigos del PoS.
 - **STAGING, dato real (145 fichas importadas, 218 dudas):** `recetario_preguntas_generar` 140 ms la primera vez
   (170 preguntas: Barra 90, Cocina 80; las 91 líneas «sub-receta sin ficha» quedan en 44 preguntas, una por sub-receta)
-  y 24 ms la segunda (0 nuevas: no duplica). Lista del aparato y gerencia: ver «Pruebas en staging».
+  y 24 ms la segunda (0 nuevas: no duplica). Con la prioridad cargada (63 fichas): lista del aparato Barra 29 ms y Cocina
+  13 ms; gerencia 34 ms (170 preguntas).
 - **Local (Postgres 16), sintético:** 1.506 fichas y 3.007 preguntas: generar 832 ms, prioridad de 300 fichas 6 ms, lista
   del aparato 51 ms (2.001 preguntas), gerencia 132 ms. Meta: < 1.500 ms.
 
@@ -65,7 +66,13 @@ la venta que destraba, con el patrón de la encuesta de ubicación (269). Las re
 
 ## Pruebas en staging
 - 18-dic: 280 aplicada en staging (cuerpo de las funciones = repo, md5 de `prosrc` comparado) + fila `280` del ledger.
-- Preguntas generadas desde las dudas reales (arriba). Prioridad y recorrido de pantallas por rol: ver el PR.
+- Preguntas generadas desde las dudas reales (arriba). Prioridad con «Actualizar preguntas y prioridad» como owner de prueba
+  en la preview del PR: 69 códigos del PoS hacen el 80 % de la venta de 30 días; 63 fichas con pareja (72 % de la venta);
+  22 de esos 69 códigos sin ficha parecida. Las 20 primeras preguntas de cada área tocan platos que hacen el 56 % de la venta
+  (Cocina 44,5 %, Barra 11,6 %).
+- Recorrido por rol (owner, manager, aparato Barra y Cocina con jefes de prueba, aparato con la lista apagada): ver la tabla
+  del PR. Quedaron en staging 2 respuestas y 1 salteada de los jefes de prueba («Prueba280 B.» y «Prueba280 C.», ya
+  inactivos); la lista quedó **apagada** en Santa Teresa; aparato de prueba revocado; sesiones cerradas (`limpiar`).
 
 ## Después
 1. Ledger: exactamente 1 fila `280` con su `name`.

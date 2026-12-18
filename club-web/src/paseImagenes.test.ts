@@ -34,3 +34,13 @@ test('WALLET-GOOGLE-ACTIVACION.md da WALLET_DISENO con esas dos rutas y el fondo
     expect(new URL(v.logoUrl).origin).toBe(new URL(v.heroUrl).origin)
   }
 })
+
+// IDEA A-008 (18-dic): la tarjeta del anfitrión carga sus piezas de /tarjeta/ y sus letras de /fonts/; ninguna regla las tapa.
+test('ninguna regla de _redirects captura las piezas de la tarjeta ni sus letras', () => {
+  const reglas = leer('../public/_redirects').toString('utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+  const origenes = reglas.map(l => l.split(/\s+/)[0])
+  const aRegex = (o: string) => new RegExp('^' + o.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/:[a-z]+/gi, '[^/]+') + '$')
+  for (const ruta of ['/tarjeta/logo.png', '/tarjeta/koi-1.png', '/tarjeta/koi-2.png', '/tarjeta/daruma.jpg', '/fonts/dm-sans-latin-500-normal.woff2']) {
+    expect(origenes.filter(o => aRegex(o).test(ruta)), ruta).toEqual([])
+  }
+})

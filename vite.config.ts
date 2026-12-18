@@ -103,7 +103,8 @@ export default defineConfig({
         // En staging además se borra del dist post-build (Cloudflare usa su propio
         // fallback): si quedara en el manifest, el SW pediría un archivo inexistente
         // al instalar → instalación fallida → SW 'redundant' (bug encontrado 06-12).
-        globIgnores: ['404.html'],
+        // tarjeta/: las piezas de la tarjeta del referente (IDEA A-008) se bajan solo al generarla; no van al precache.
+        globIgnores: ['404.html', 'tarjeta/**'],
         importScripts: [`${BASE}sw-share.js`],   // handler del Share Target
         navigateFallback: `${BASE}index.html`,
         navigateFallbackAllowlist: [new RegExp('^' + BASE)],

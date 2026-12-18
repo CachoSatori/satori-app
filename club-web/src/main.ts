@@ -837,7 +837,7 @@ async function paginaEquipo(token: string) {
     h('label', { class: 'check', for: 'e-optcorreo' }, optCorreo, h('span', {}, t.e_optin_correo)),
     h('label', { class: 'check', for: 'e-mayor' }, mayor, h('span', {}, t.alta_mayor)),
     h('fieldset', { class: 'cumple' }, h('legend', {}, t.alta_cumple),
-      h('p', { class: 'sub' }, t.alta_cumple_ayuda),
+      h('p', { class: 'sub' }, t.e_cumple_ayuda),   // ronda 3: el portal de un referente no permite cargarlo después
       h('label', { for: 'e-cdia' }, t.alta_cumple_dia), cDia,
       h('label', { for: 'e-cmes' }, t.alta_cumple_mes), cMes,
       h('label', { class: 'check', for: 'e-cpermiso' }, cPermiso, h('span', {}, t.alta_cumple_permiso))),

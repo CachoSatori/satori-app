@@ -58,6 +58,10 @@ test('arriba, el negocio del link; el formulario pide lo mismo que el alta de la
   for (const id of ['e-nombre', 'e-wa', 'e-correo', 'e-optwa', 'e-optcorreo', 'e-mayor', 'e-cdia', 'e-cmes', 'e-cpermiso', 'e-ok']) expect($(id), id).toBeTruthy()
   expect(document.body.textContent).toContain(t.alta_mayor)
   expect(document.body.textContent).toContain(t.alta_aviso_titulo)
+  // ronda 3: el portal de un referente no permite cargar el cumpleaños después: la página no lo promete
+  expect(document.body.textContent).toContain(t.e_cumple_ayuda)
+  expect(document.body.textContent).not.toContain(t.alta_cumple_ayuda)
+  for (const l of ['es', 'en'] as const) expect(TEXTOS[l].e_cumple_ayuda, l).not.toMatch(/portal/i)
 })
 
 test('sin mayor de 18: no se envía y avisa', async () => {

@@ -401,7 +401,11 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('club_socio_tel:' || (v_d->>'telefono'), 0));
   v_id := public.club_miembro_por_telefono(v_d->>'telefono');
   if v_id is not null then
-    select public.club_nombre_limpio(m.nombre) into v_otro from public.club_miembros m where m.id = v_id;
+    -- el nombre solo si es de este local (ronda 3: de otro local no se muestra quién es)
+    select public.club_nombre_limpio(m.nombre) into v_otro from public.club_miembros m where m.id = v_id and m.location_id = v_loc;
+    if v_otro is null then
+      raise exception 'Ese WhatsApp ya está en el Club: no se creó otra ficha' using errcode = 'P0001';
+    end if;
     raise exception 'Ese WhatsApp ya está en el Club (%): buscalo en Miembros; no se creó otra ficha', v_otro using errcode = 'P0001';
   end if;
   v_id := public._club_referente_crear(v_loc, p_negocio_id, v_d, v_cfg.aviso_privacidad_version, 'app');
@@ -642,14 +646,14 @@ begin
   select * into v_c from public.club_miembros_contacto c where c.miembro_id = p_miembro;
   if v_m.id is null or v_c.cumple_dia is null or v_c.cumple_permiso_en is null
      or not exists (select 1 from public.club_miembro_roles r where r.miembro_id = p_miembro and r.rol in ('socio', 'referente') and r.estado = 'activo') then
-    raise exception 'Ese socio ya no está en la lista: recargá el Inicio' using errcode = 'P0001';
+    raise exception 'Ese miembro ya no está en la lista: recargá el Inicio' using errcode = 'P0001';
   end if;
   if v_c.telefono is null then
-    raise exception 'Ese socio no tiene WhatsApp cargado' using errcode = 'P0001';
+    raise exception 'Ese miembro no tiene WhatsApp cargado' using errcode = 'P0001';
   end if;
   v_f := public.club_cumple_proximo(v_c.cumple_dia, v_c.cumple_mes, p_hoy);
   if v_f > p_hoy + v_cfg.dias_antes then
-    raise exception 'Ese socio ya no está en la lista: recargá el Inicio' using errcode = 'P0001';
+    raise exception 'Ese miembro ya no está en la lista: recargá el Inicio' using errcode = 'P0001';
   end if;
   insert into public.club_cumple_envios (miembro_id, anio, location_id, enviado_por)
   values (p_miembro, extract(year from v_f)::int, p_location, auth.uid())
@@ -661,7 +665,9 @@ begin
                               jsonb_build_object('anio', extract(year from v_f)::int, 'local', p_location));
   return public.club_cumple_cfg_json(v_cfg) || jsonb_build_object(
     'nombre', v_m.nombre, 'whatsapp', v_c.telefono, 'cumple', v_f,
-    'desde', v_f - v_cfg.dias_antes, 'hasta', v_f + v_cfg.dias_despues);
+    'desde', v_f - v_cfg.dias_antes, 'hasta', v_f + v_cfg.dias_despues,
+    -- ronda 3: el saludo de un referente no habla del Local Club ni del QR de socio
+    'es_socio', exists (select 1 from public.club_miembro_roles r where r.miembro_id = p_miembro and r.rol = 'socio' and r.estado = 'activo'));
 end;
 $$;
 revoke all on function public.club_cumple_marcar(uuid, text, date) from public, anon, authenticated;

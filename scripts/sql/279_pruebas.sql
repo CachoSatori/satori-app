@@ -280,6 +280,12 @@ select pg_temp.r('E4 cajero, contador y manager de otro local: 42501',
   pg_temp.err(pg_temp.alta_app(pg_temp.k('CA'), 202)) = '42501' and pg_temp.err(pg_temp.alta_app(pg_temp.k('CO'), 202)) = '42501'
   and pg_temp.err(pg_temp.alta_app(pg_temp.k('MB'), 202)) = '42501' and pg_temp.n_tel(202) = 0);
 
+insert into public.club_miembros (id, location_id, tipo, nombre, estado, origen)
+  values ('00000000-0000-4000-8279-00000000bb01', 'p279b', 'referente', 'Persona Otro Local', 'activo', 'app');
+insert into public.club_miembros_contacto (miembro_id, location_id, telefono) values ('00000000-0000-4000-8279-00000000bb01', 'p279b', pg_temp.tel(320));
+select pg_temp.r('E5 WhatsApp que ya está en OTRO local: error SIN el nombre de esa persona, no crea otra ficha (ronda 3)',
+  pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 320)) = 'Ese WhatsApp ya está en el Club: no se creó otra ficha' and pg_temp.n_tel(320) = 1);
+
 -- ── G · cumpleaños: el aviso del Inicio incluye a los referentes ─────────────────────────────
 insert into public.club_cumple_config (location_id, activo) values ('p279a', true)
   on conflict (location_id) do update set activo = true;
@@ -291,6 +297,16 @@ select pg_temp.r('G2 marcar «enviado» al referente funciona y sale de la lista
   (pg_temp.kt('G2')::jsonb->>'cumple') = '2028-02-29'
   and not exists (select 1 from jsonb_array_elements(public.club_cumple_lista('p279a', date '2028-02-27')->'socios') e
                    where e->>'miembro_id' = pg_temp.k('E1')::text));
+create function pg_temp.err_marcar(u uuid, d date) returns text language plpgsql as $f$
+begin
+  perform public.club_cumple_marcar(u, 'p279a', d);
+  return null;
+exception when others then
+  return sqlerrm;
+end $f$;
+select pg_temp.r('G4 el saludo sabe si es socio (referente: es_socio false) y los errores dicen «Ese miembro…» (ronda 3)',
+  (pg_temp.kt('G2')::jsonb->'es_socio') = 'false'::jsonb
+  and pg_temp.err_marcar((pg_temp.kt('E_ok')::jsonb->>'miembro_id')::uuid, date '2028-02-27') = 'Ese miembro ya no está en la lista: recargá el Inicio');
 select pg_temp.r('G3 el referente dado de alta en la app (cumpleaños 5-jun) aparece una sola vez',
   (select count(*) from jsonb_array_elements(public.club_cumple_lista('p279a', date '2026-06-03')->'socios') e
     where e->>'miembro_id' = (pg_temp.kt('E_ok')::jsonb->>'miembro_id')) = 1);
@@ -456,6 +472,10 @@ select pg_temp.mutar('M15 el nombre se compara con tildes', 'public._club_nombre
   $s$translate(lower(coalesce(p, '')), 'áàäâãéèëêíìïîóòöôõúùüûñç', 'aaaaaeeeeiiiiooooouuuunc')$s$, $s$lower(coalesce(p, ''))$s$,
   $c$(public._club_nombres_coinciden('María José Pérez', 'maria jose perez'))$c$);
 
+select pg_temp.mutar('M16 el alta de la app muestra el nombre de otro local', 'public.club_referente_alta(jsonb,uuid,text)',
+  'where m.id = v_id and m.location_id = v_loc;', 'where m.id = v_id;',
+  $c$(pg_temp.msg(pg_temp.alta_app(pg_temp.k('MA'), 320)) = 'Ese WhatsApp ya está en el Club: no se creó otra ficha')$c$);
+
 -- ── vuelta atrás ────────────────────────────────────────────────────────────────────────────
 create function pg_temp.rb() returns text language plpgsql as $f$
 begin
@@ -493,8 +513,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m279;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 50 or v_mut_mal > 0 or (select count(*) from _m279) <> 15 then
-    raise exception '279-FALLAN: pasaron % de % (esperados 50) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 52 or v_mut_mal > 0 or (select count(*) from _m279) <> 16 then
+    raise exception '279-FALLAN: pasaron % de % (esperados 52) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '279-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

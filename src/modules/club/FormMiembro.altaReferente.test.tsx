@@ -48,6 +48,14 @@ describe('alta de referente desde la app = el link', () => {
     expect(guardar().disabled).toBe(false)
   })
 
+  it('ronda 3: con todo lo demás completo, sin «mayor de 18» no se puede guardar (y al marcarlo, sí)', () => {
+    montar(); llenarBase()
+    fireEvent.click(screen.getByText(AVISO))
+    expect(guardar().disabled).toBe(true)
+    fireEvent.click(screen.getByText(MAYOR))
+    expect(guardar().disabled).toBe(false)
+  })
+
   it('guarda por altaReferente con todos los datos (cumpleaños con permiso) y no por guardarMiembro', async () => {
     const onGuardado = montar(); llenarBase()
     fireEvent.click(screen.getByText(MAYOR)); fireEvent.click(screen.getByText(AVISO))

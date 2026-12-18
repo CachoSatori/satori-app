@@ -59,7 +59,12 @@ describe('mig 279 · contrato estático', () => {
   it('el cumpleaños: los cuerpos de la 173 con un solo cambio (socio → socio o referente)', () => {
     const M173 = leer('supabase/migrations/173_club_cumple_caja_portal_beneficio.sql')
     const cuerpo = (sql: string, f: string) => { const i = sql.indexOf(`create or replace function public.${f}(`); const a = sql.indexOf('$$', i); return sql.slice(a, sql.indexOf('$$', a + 2)) }
-    expect(cuerpo(M, 'club_cumple_marcar')).toBe(cuerpo(M173, 'club_cumple_marcar').replace("r.rol = 'socio'", "r.rol in ('socio', 'referente')"))
+    // ronda 3: además, «Ese socio…» → «Ese miembro…» y el resultado trae es_socio (para el texto del saludo)
+    expect(cuerpo(M, 'club_cumple_marcar')).toBe(cuerpo(M173, 'club_cumple_marcar').replace("r.rol = 'socio'", "r.rol in ('socio', 'referente')")
+      .replaceAll("'Ese socio ", "'Ese miembro ")
+      .replace("'hasta', v_f + v_cfg.dias_despues);",
+        "'hasta', v_f + v_cfg.dias_despues,\n    -- ronda 3: el saludo de un referente no habla del Local Club ni del QR de socio\n" +
+        "    'es_socio', exists (select 1 from public.club_miembro_roles r where r.miembro_id = p_miembro and r.rol = 'socio' and r.estado = 'activo'));"))
     expect(cuerpo(M, 'club_cumple_lista')).toContain("r.rol in ('socio', 'referente') and r.estado = 'activo'")
     expect(cuerpo(M, 'club_cumple_lista')).not.toContain("r.rol = 'socio'")
     expect(cuerpo(R, 'club_cumple_lista')).toBe(cuerpo(M173, 'club_cumple_lista'))

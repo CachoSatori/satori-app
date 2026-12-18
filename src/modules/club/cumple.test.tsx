@@ -59,6 +59,19 @@ describe('mensaje de cumpleaños (lo lee el cliente)', () => {
     expect(t).not.toContain('Reserve')
     expect(TUTEO_VOSEO.test(t)).toBe(false)
   })
+  it('mig 279 ronda 3: a un REFERENTE no le habla del Local Club ni del QR de socio; al socio, igual que antes', () => {
+    const r = textoCumpleWhatsApp({ ...ENVIO, es_socio: false }, '2026-12-28')
+    expect(r).toBe('¡Feliz cumpleaños, Ana! En Satori queremos celebrarlo con usted: tiene una cortesía de cumpleaños. Al llegar, avísele al personal.')
+    expect(r).not.toMatch(/Local Club|QR de socio/)
+    expect(TUTEO_VOSEO.test(r)).toBe(false)
+    expect(decodeURIComponent(linkCumpleWhatsApp({ ...ENVIO, es_socio: false }, '2026-12-28')!.split('text=')[1])).toBe(r)
+    for (const s of [true, undefined]) {
+      const t = textoCumpleWhatsApp({ ...ENVIO, es_socio: s }, '2026-12-28')
+      expect(t).toBe(textoCumpleWhatsApp(ENVIO, '2026-12-28'))
+      expect(t).toContain('Como socio del Local Club')
+      expect(t).toContain('Muestre su QR de socio en caja.')
+    }
+  })
   it('link wa.me con el número y el texto; sin número, null', () => {
     const l = linkCumpleWhatsApp(ENVIO, '2026-12-28')!
     expect(l.startsWith('https://wa.me/15550100001?text=')).toBe(true)

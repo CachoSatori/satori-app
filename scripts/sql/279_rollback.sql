@@ -17,7 +17,7 @@ begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p where p.oid = 'public.club_cumple_lista(text,date)'::regprocedure)
        is distinct from '6c320b9ffecfc2087c9f5d10f4b364b4'
      or (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p where p.oid = 'public.club_cumple_marcar(uuid,text,date)'::regprocedure)
-       is distinct from '782b81f73359b1ecbca10911d69f8d7a' then
+       is distinct from '1c7e98b651105c06e177112981622bc7' then
     raise exception '279 rollback: club_cumple_lista o club_cumple_marcar no son los de la 279 (md5): se para sin tocar nada';
   end if;
 end

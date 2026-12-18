@@ -5,6 +5,20 @@
 > qué puede y no puede ver la guardia de Bash, anclaje de la regla `ask`, límites conocidos y el bloque de `autoMode`. Si algo de acá
 > contradice al README, gana el README (y el código de los `.mjs`).
 
+## Candados del 18-dic (decisión del dueño) — rigen sobre lo de abajo
+
+- **Conector de prod sin escritura:** `apply_migration`, `deploy_edge_function` y las herramientas de secretos contra prod están
+  negadas en `permissions.deny` y en la guardia (por sufijo del nombre; `project_id` de prod o ausente fuera del conector de
+  staging = prod), **con o sin turno o firma**. Lo que abajo dice «`apply_migration` … pide el turno» o «aplicarlo a mano con
+  firma (regla 1)» quedó viejo: el esquema y las Edge entran solo por merge → Branching; un script de datos firmado va por
+  `execute_sql` con turno. Staging no cambia.
+- **Sagrados:** `Edit(**/X)` + `Edit(//**/X)` en `permissions.deny` (Edit cubre Write/MultiEdit/NotebookEdit), la guardia frena
+  escribirlos por shell (restaurar desde `origin/main` sí) y el Gate corre **R-SAG** (`scripts/ci/sagrados-pr.mjs`): tocar un
+  sagrado o la tabla «Sagrados» de ESTADO falla sin la etiqueta `ok-dueno-sagrados`. gate.sh corre además el R-SAG de la BASE.
+- **Etiquetas del dueño** (`ok-dueno-sagrados`, `ok-dueno-edge`, `ok-dueno-checks`): un subagente o `staging-agentes` no las pone.
+- **Hueco que queda:** un PR puede editar `gate.sh` o `.github/workflows/ci.yml` y saltear el juez de la base. Lo cierra solo
+  «Checks protegidos» con `pull_request_target` en modo `bloquear` (docs/REGLAS-checks-protegidos.md).
+
 ---
 
 # Hooks de las sesiones de agentes (`.claude/settings.json`)

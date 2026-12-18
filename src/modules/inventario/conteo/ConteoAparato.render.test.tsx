@@ -18,6 +18,9 @@ const L = vi.hoisted(() => ({
   lugarAparatoOrdenar: vi.fn(), lugarAparatoSacar: vi.fn(),
 }))
 vi.mock('../../../shared/api/invLugaresAparato', () => L)
+// 280: «Recetas · lo que falta» (botón del inicio, solo prendida y con preguntas del área)
+const RC = vi.hoisted(() => ({ recetasAbrir: vi.fn(), recetasResponder: vi.fn(), recetasSaltar: vi.fn() }))
+vi.mock('../../../shared/api/recetasEncuesta', () => RC)
 // la escritura de la credencial nueva puede fallar (storage lleno o privado): se simula en el módulo del aparato
 const G = vi.hoisted(() => ({ fallaGuardar: false }))
 vi.mock('./almacenAparato', async orig => {
@@ -41,6 +44,11 @@ const ENC_VACIA = { local: 'local-ficticio', area: 'barra', productos: [], lugar
 const ENC_DOS = { ...ENC_VACIA, productos: [{ id: 'p1', nombre: 'Licor ficticio', unidad: 'botella', contenido: 750, unidadBase: 'ml', presentaciones: null },
   { id: 'p2', nombre: 'Limón ficticio', unidad: 'ud', contenido: null, unidadBase: null, presentaciones: null }] }
 
+const REC = { local: 'local-ficticio', area: 'barra', activa: true, faltan: 1, destrabaPct: 30,
+  preguntas: [{ id: 'q1', receta: 'Trago ficticio', recetaTipo: 'plato', tipo: 'rinde', texto: '¿Cuánto rinde esta receta?', contexto: null,
+    opciones: [], admite: ['cantidad', 'no_se'], unidadFamilia: null, estado: 'pendiente', ventaPct: 30 }],
+  jefes: [{ id: 'e1', nombre: 'Ana P.' }], insumos: [] }
+
 beforeEach(() => {
   localStorage.clear()
   localStorage.setItem(CLAVE_COLA, JSON.stringify([TRABADO]))
@@ -48,6 +56,7 @@ beforeEach(() => {
   H.aparatoCatalogo.mockResolvedValue(CAT)
   H.aparatoEnviar.mockResolvedValue({ tipo: 'ok', repetido: false, tipo_guardado: 'completo' })
   E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_VACIA })
+  RC.recetasAbrir.mockResolvedValue({ ok: true, data: { ...REC, activa: false } })
 })
 afterEach(() => { cleanup(); G.fallaGuardar = false; vi.clearAllMocks() })
 
@@ -143,5 +152,27 @@ describe('ConteoAparato · Lugares y orden (270)', () => {
     render(<ConteoAparato propia />)
     expect(await screen.findByRole('heading', { name: 'Lugares y orden · Barra' })).toBeTruthy()
     expect(screen.getByText('¿Quién sos?')).toBeTruthy()
+  })
+})
+
+describe('ConteoAparato · recetas: lo que falta (280)', () => {
+  beforeEach(() => { localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA)); localStorage.removeItem(CLAVE_COLA) })
+
+  it('prendida y con preguntas: «Recetas · lo que falta (1)» abre la encuesta del área', async () => {
+    RC.recetasAbrir.mockResolvedValue({ ok: true, data: REC })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Recetas · lo que falta (1)' }))
+    expect(RC.recetasAbrir).toHaveBeenCalledWith(VIEJA.credencial, 'barra')
+    expect(await screen.findByTestId('recetas-pregunta')).toBeTruthy()
+    expect(screen.getByText('Recetas · lo que falta · Barra')).toBeTruthy()
+    expect(screen.getByTestId('contador').textContent).toBe('Faltan 1 · destraba 30 % de la venta')
+  })
+
+  it('apagada (interruptor del owner): el botón no aparece', async () => {
+    render(<ConteoAparato />)
+    await waitFor(() => expect(RC.recetasAbrir).toHaveBeenCalled())
+    await screen.findByText('¿Quién cuenta?')
+    expect(screen.queryByTestId('botones-recetas')).toBeNull()
   })
 })

@@ -267,3 +267,12 @@
 .lug-nuevo { margin-top: 0.5rem; }
 .cnt-accion.peligro { border-color: var(--c-laca); color: var(--c-laca); font-weight: 700; }
 .lug-boton { border-color: var(--c-linea); }
+/* 280 · «Recetas · lo que falta»: número grande, unidades en botones de 44 px, insumos del glosario con buscador. */
+.rec-contador { margin: 0.25rem 0 0.5rem; font-weight: 600; color: var(--c-oro-texto); }
+.rec-cantidad, .rec-insumo { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.5rem; }
+.rec-numero { max-width: 12rem; font-size: 1.4rem; text-align: center; }
+.rec-buscar { width: 100%; }
+.rec-unidades, .rec-insumos { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.rec-insumos { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.rec-opciones { grid-template-columns: 1fr; margin-top: 0.5rem; }
+.rec-boton { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }

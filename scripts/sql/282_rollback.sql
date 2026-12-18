@@ -1,10 +1,12 @@
 -- 282 · Vuelta atrás de «la llave va por descripción cuando el código comercial es el CABYS».
 -- 1. Las reglas que creó la 282 (inv_llave_282, resultado «nueva») que sigan vigentes quedan reemplazadas (registro).
--- 2. Por cada regla vieja con llave CABYS que la 282 reemplazó nace una COPIA vigente (mismo local, proveedor, llave,
+-- 2. Por cada regla vieja con llave CABYS de la bitácora nace una COPIA vigente (mismo local, proveedor, llave,
 --    artículo y factor, o cuenta; creada por quien creó la vieja), salvo que ya haya otra vigente con su llave o que el
 --    artículo esté inactivo (NOTICE). NO se reactiva la fila vieja: sus compras quedaron «reemplazado · regla_nueva» y la
 --    sincronización solo revive las «fuera»; con una regla nueva la sincronización hace lo de siempre: las compras de la
---    282 quedan «fuera» y nacen las iguales con la copia (mismo artículo, cantidad y costo). Las «se_queda» no se tocan.
+--    282 quedan «fuera» y nacen las iguales con la copia (mismo artículo, cantidad y costo). Las «se_queda» (la vieja
+--    siguió vigente para las líneas de mismo código y otro CABYS) también se reemplazan por su copia: sus líneas que
+--    pasaron a una regla nueva tienen la compra «reemplazado · regla_nueva» con el id de la vieja y no volverían.
 -- 3. _inv_llave vuelve EXACTA a la de la 208 (md5 847949438b92561cd3292e7e1f3f4151); se sacan _inv_norm_llave e inv_llave_282.
 -- Lo que alguien haya asociado DESPUÉS con una llave por descripción (p. ej. el script de vinos) queda como regla que ya
 -- no resuelve nada: se avisa con NOTICE cuántas son; esas líneas vuelven a la copia de la regla vieja.
@@ -22,7 +24,12 @@ begin
    where x.vigente and x.id in (select b.regla_nueva from public.inv_llave_282 b where b.tabla = 'inv_linea_producto' and b.resultado = 'nueva');
   update public.fe_linea_cuenta x set vigente = false, reemplazado_en = now()
    where x.vigente and x.id in (select b.regla_nueva from public.inv_llave_282 b where b.tabla = 'fe_linea_cuenta' and b.resultado = 'nueva');
-  -- 2. copia vigente de cada vieja reemplazada (si su llave está libre en las dos tablas)
+  -- 2. las «se_queda» que siguen vigentes se apagan (registro) para nacer como copia, igual que las demás
+  update public.inv_linea_producto x set vigente = false, reemplazado_en = now()
+   where x.vigente and x.id in (select b.regla_vieja from public.inv_llave_282 b where b.tabla = 'inv_linea_producto' and b.resultado = 'se_queda');
+  update public.fe_linea_cuenta x set vigente = false, reemplazado_en = now()
+   where x.vigente and x.id in (select b.regla_vieja from public.inv_llave_282 b where b.tabla = 'fe_linea_cuenta' and b.resultado = 'se_queda');
+  -- copia vigente de cada vieja (si su llave está libre en las dos tablas)
   for r in
     select 'inv_linea_producto'::text as tabla, x.location_id, x.proveedor, x.llave, x.codigo_comercial, x.cabys, x.detalle_norm, x.unidad,
            x.producto_id, x.factor, null::text as cuenta_pl, x.creado_por, x.creado_rol

@@ -18,7 +18,8 @@ asocia líneas (ver §1, «Qué ve el encargado»).
   llave es «d|cabys|descripción|unidad»; con otro código, igual que antes. Además de inv_compras_sincronizar, inv_cola,
   inv_linea_resolver, fe_conciliacion, fe_gastos_por_cuenta e inv_lote_aceptar, la siguen **`_fe_gemelas` y el cruce de
   líneas de `_fe_notas`** (comparan llaves de líneas): el verificador lo midió en prod, sin cambio en sus resultados.
-- Lote y fechas: solo un «lote» con forma de código («:»/«#», letra+número o número+1–2 letras; «lote 6 latas» queda) y
+- Lote y fechas: solo un «lote» con forma de código («:»/«#», letra+número o número+1–2 letras que no son una unidad:
+  kg, g, gr, ml, l, lt, cl, oz, lb, ud, un; «lote 6 latas» y «lote 6kg» quedan) y
   fechas con forma real (d/m/aaaa con año 19xx/20xx o dd/mm/aa con ceros, con «/», «-» o «.»; aaaa-mm-dd válida).
   «Caja 12/6/24» y «1-3/16» no son fechas. Gemela TS (`llave`, `normalizarLlave`) con prueba
   de contrato contra Postgres (`src/shared/fe/llave282.contrato.json`, generado con `scripts/sql/282_contrato.sql`).
@@ -56,7 +57,7 @@ de 3 veces).
 ## 3. Prueba en staging
 
 - Batería `scripts/sql/282_pruebas.py` (una transacción descartada, staging y Postgres 16 local): **20/20**, mutaciones
-  m1–m10 **muerden** (código = CABYS por código, sin quitar lote, sin quitar fechas, lote sin forma de código, fecha sin
+  m1–m11 y m7c **muerden** (código = CABYS por código, sin quitar lote, sin quitar fechas, lote sin forma de código, fecha sin
   forma real, llave con `_inv_norm`, sin pasar reglas ×2, sin «se_queda», «ya_habia» sin mirar el destino, rollback que
   reactiva la fila vieja). Rollback de punta a punta dentro de la misma transacción (R1–R3).
 - **P2 (volumen de prod ×3):** `_inv_llave` sobre 19 300 líneas (todas con lote y fecha, el peor caso) 0,75 s local /
@@ -64,7 +65,7 @@ de 3 veces).
   (3 000 compras NUEVAS de una vez) 10,3 s staging / 2,4–4,9 s local; en régimen (sin compras nuevas) 0,9 s local. La primera
   corrida de prod mueve 67 compras, no 3 000. `inv_cola` 6 000 líneas: 6,2 s staging / 3,0 s local (2,7 s con la 208).
 - Aplicada en staging el 18-dic (archivo tal cual + fila del ledger `282`); md5 de `_inv_llave` y `_inv_norm_llave` en
-  staging = las del archivo (`505a79fe…`, `0d49ed99…`; re-aplicada el 18-dic con la ronda 2).
+  staging = las del archivo (`505a79fe…`, `b8b45d15…`; re-aplicada el 18-dic con la ronda 3).
 
 ## 4. Humo antes y después (solo lectura)
 
@@ -80,12 +81,13 @@ sin regla.
 ## 6. Vuelta atrás
 
 `scripts/sql/282_rollback.sql` (en prod, como migración nueva: regla 10): las reglas nuevas quedan reemplazadas y por cada
-vieja nace una **copia vigente** (misma llave CABYS, mismo artículo y factor o cuenta). No se reactiva la fila vieja: sus
+vieja nace una **copia vigente** (misma llave CABYS, mismo artículo y factor o cuenta); también la «se_queda» se apaga y
+nace como copia (ronda 3: si no, la línea que pasó a regla nueva quedaba sin compra vigente, 4 → 3 en staging). No se reactiva la fila vieja: sus
 compras quedaron «reemplazado · regla_nueva» y la sincronización solo revive las «fuera» (así quedaban 0 compras vigentes:
 hallazgo del verificador, ronda 1). Con la copia, la sincronización hace lo de siempre y las compras vuelven iguales.
 `_inv_llave` vuelve exacta a la 208. **Probado de punta a punta** (sync → 282 → sync → rollback → sync) en staging y
-local: compras vigentes de antes = después, mismo artículo, cantidad, costo y estado (R3; la versión vieja del rollback,
-m10, hace caer la prueba). Lo asociado después con llave por descripción (p. ej. el script
+local, **con un caso «se_queda»**: compras vigentes de antes = después (8 = 8 en staging), mismo artículo, cantidad,
+costo y estado (R3; las versiones viejas del rollback, m10 y m11, hacen caer la prueba). Lo asociado después con llave por descripción (p. ej. el script
 de datos de vinos) deja de resolver: se avisa con NOTICE.
 
 ## 7. Después del merge (aparte, con su propia firma)

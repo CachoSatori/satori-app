@@ -75,7 +75,7 @@ describe('gemelas de _inv_norm / _inv_unidad / _inv_llave (contrato con la 208)'
     expect(ts).toEqual(sql)
   })
   it('282: contrato con Postgres — la gemela da la MISMA llave en cada caso generado por la base', () => {
-    expect(contrato282.length).toBeGreaterThanOrEqual(20)
+    expect(contrato282.length).toBeGreaterThanOrEqual(30)
     for (const c of contrato282) expect(llave(c.codigo, c.cabys, c.detalle, c.unidad)).toBe(c.llave)
   })
   it('normalizar, unidad y llave', () => {
@@ -92,6 +92,8 @@ describe('gemelas de _inv_norm / _inv_unidad / _inv_llave (contrato con la 208)'
     expect(llave('9990000000001', '9990000000001', 'Vino ficticio tinto', 'unid')).not.toBe(llave('9990000000001', '9990000000001', 'Vino ficticio blanco', 'unid'))
     expect(normalizarLlave('Queso ficticio LOTE L-2231 vence 12/2027')).toBe('queso ficticio')
     expect(normalizarLlave('Broca ficticia 1/4 9/16 1-3/16')).toBe('broca ficticia 1/4 9/16 1-3/16')
+    expect(normalizarLlave('Harina ficticia lote 6kg')).toBe('harina ficticia lote 6kg')
+    expect(normalizarLlave('Lata ficticia lote 6 latas')).not.toBe(normalizarLlave('Lata ficticia lote 12 latas'))
   })
 })
 

@@ -11,8 +11,8 @@
 --
 -- QUÉ HACE
 --   1. _inv_norm_llave(texto): la descripción para la llave = _inv_norm (minúsculas, sin acentos, espacios simples) y
---      además sin «lote <código>» (el código con forma de código: «:»/«#», letra+número o número+1–2 letras; «lote 6
---      latas» queda), «vence/vto/fv/exp … fecha» ni fechas con forma de fecha real (d/m/aaaa con año 19xx/20xx, o
+--      además sin «lote <código>» (el código con forma de código: «:»/«#», letra+número o número+1–2 letras que no son
+--      una unidad —kg, g, gr, ml, l, lt, cl, oz, lb, ud, un—; «lote 6 latas» y «lote 6kg» quedan), «vence/vto/fv/exp … fecha» ni fechas con forma de fecha real (d/m/aaaa con año 19xx/20xx, o
 --      dd/mm/aa con ceros; también con «-» y «.»; aaaa-mm-dd). «Caja 12/6/24» o «1-3/16» no son fechas. Gemela exacta en TS: `normalizarLlave` (src/shared/fe/sugerencias.ts), con prueba de contrato.
 --   2. _inv_llave (208) se reemplaza (guarda md5, R13), MISMA firma: si el código comercial está vacío O es igual al
 --      CABYS de la línea, la llave es «d|cabys|descripción|unidad» (la de siempre para «sin código», ahora con la
@@ -81,7 +81,7 @@ as $function$
   select nullif(btrim(regexp_replace(
            regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
              coalesce(public._inv_norm(p), ''),
-             '(?<![a-z0-9])lote?(?![a-z])\.?\s*(?:[:#]\s*[a-z0-9-]*[0-9][a-z0-9-]*|[a-z]+-?[0-9][a-z0-9-]*|[0-9]+-?[a-z]{1,2}[0-9]*(?![a-z0-9]))', ' ', 'g'),
+             '(?<![a-z0-9])lote?(?![a-z])\.?\s*(?:[:#]\s*[a-z0-9-]*[0-9][a-z0-9-]*|[a-z]+-?[0-9][a-z0-9-]*|[0-9]+-?(?!(?:kg|gr|g|ml|lt|l|cl|oz|lb|ud|un)(?![a-z0-9]))[a-z]{1,2}[0-9]*(?![a-z0-9]))', ' ', 'g'),
              '(?<![a-z0-9])(vence|venc|vto|vcto|fv|exp|caduca)(?![a-z0-9])\.?\s*:?\s*[0-9]{1,4}([/.-][0-9]{1,4}){1,2}(?![0-9])', ' ', 'g'),
              '(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])/(0?[1-9]|1[0-2])/(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])/(0[1-9]|1[0-2])/[0-9]{2})(?![0-9])', ' ', 'g'),
              '(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])-(0?[1-9]|1[0-2])-(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{2})(?![0-9])', ' ', 'g'),

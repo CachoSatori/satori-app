@@ -40,7 +40,7 @@ const recortar = (s: string | null | undefined) => (s ?? '').replace(/^ +| +$/g,
 /** `_inv_norm_llave` (mig 282): `normalizar` sin «lote …», «vence/vto/fv/exp … fecha» ni fechas sueltas. Mismas
  * expresiones y en el mismo orden que la 282 (bordes con clases ASCII explícitas, iguales en Postgres y JS). */
 const SIN_LOTE_NI_FECHA: RegExp[] = [
-  /(?<![a-z0-9])lote?(?![a-z])\.?\s*(?:[:#]\s*[a-z0-9-]*[0-9][a-z0-9-]*|[a-z]+-?[0-9][a-z0-9-]*|[0-9]+-?[a-z]{1,2}[0-9]*(?![a-z0-9]))/g,
+  /(?<![a-z0-9])lote?(?![a-z])\.?\s*(?:[:#]\s*[a-z0-9-]*[0-9][a-z0-9-]*|[a-z]+-?[0-9][a-z0-9-]*|[0-9]+-?(?!(?:kg|gr|g|ml|lt|l|cl|oz|lb|ud|un)(?![a-z0-9]))[a-z]{1,2}[0-9]*(?![a-z0-9]))/g,
   /(?<![a-z0-9])(vence|venc|vto|vcto|fv|exp|caduca)(?![a-z0-9])\.?\s*:?\s*[0-9]{1,4}([/.-][0-9]{1,4}){1,2}(?![0-9])/g,
   /(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])\/(0?[1-9]|1[0-2])\/(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[0-2])\/[0-9]{2})(?![0-9])/g,
   /(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])-(0?[1-9]|1[0-2])-(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{2})(?![0-9])/g,

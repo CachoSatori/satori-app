@@ -87,6 +87,10 @@ select pg_temp.regla('00000000-0000-4000-8282-00000000c002', 2, '9990000000002',
 select pg_temp.regla('00000000-0000-4000-8282-00000000c003', 3, 'ABC-1', '9990000000003', 'x', '00000000-0000-4000-8282-00000000b003', 1);
 select pg_temp.regla('00000000-0000-4000-8282-00000000c004', 4, '', '9990000000004', 'Producto ficticio sin código', '00000000-0000-4000-8282-00000000b004', 1);
 
+-- proveedor 09: mismo código para dos líneas, una con código = CABYS y otra con OTRO CABYS → «se_queda»
+select pg_temp.prod('00000000-0000-4000-8282-00000000b009', 'Artículo ficticio 09', 'ud');
+select pg_temp.fe(9, 9, current_date - 5, '[["9990000000009","9990000000009","Cosa ficticia nueve a",1,1000],["9990000000009","9990000000010","Cosa ficticia nueve b",1,1000]]');
+select pg_temp.regla('00000000-0000-4000-8282-00000000c009', 9, '9990000000009', '9990000000009', 'x', '00000000-0000-4000-8282-00000000b009', 1);
 select pg_temp.r('C0 sincronizar antes (owner)', (pg_temp.como_owner($$public.inv_compras_sincronizar('p282a')$$) ->> 'resultado') = 'ok',
   pg_temp.como_owner($$public.inv_compras_sincronizar('p282a')$$)::text);
 create temp table _antes on commit drop as
@@ -95,7 +99,8 @@ create temp table _antes on commit drop as
 create temp table _reglas_antes on commit drop as
   select id, llave, vigente from public.inv_linea_producto where location_id = 'p282a'
   union all select id, llave, vigente from public.fe_linea_cuenta where location_id = 'p282a';
-select pg_temp.r('C1 antes: el surtido tiene las 3 líneas del proveedor 01', (select count(*) from _antes where producto_id = '00000000-0000-4000-8282-00000000b001') = 3);
+select pg_temp.r('C1 antes: el surtido tiene las 3 líneas del proveedor 01 y el 09 sus 2', (select count(*) from _antes where producto_id = '00000000-0000-4000-8282-00000000b001') = 3
+and (select count(*) from _antes where producto_id = '00000000-0000-4000-8282-00000000b009') = 2);
 
 -- @@282@@   (aquí va el cuerpo de la 282 sin begin/commit)
 
@@ -121,6 +126,8 @@ create function pg_temp.chk_norm() returns boolean language sql as $$
      and public._inv_norm_llave('Lata ficticia lote 6 latas') <> public._inv_norm_llave('Lata ficticia lote 12 latas')
      and public._inv_norm_llave('Pan ficticio lote: 77 x') = 'pan ficticio x'
      and public._inv_norm_llave('Pan ficticio lote 88A x') = 'pan ficticio x'
+and public._inv_norm_llave('Harina ficticia lote 6kg') = 'harina ficticia lote 6kg'
+and public._inv_norm_llave('Harina ficticia lote 6kg') <> public._inv_norm_llave('Harina ficticia lote 12kg')
      and public._inv_norm_llave('Caja ficticia 12/6/24') = 'caja ficticia 12/6/24'
      and public._inv_norm_llave('Caja ficticia 2026-13-01') = 'caja ficticia 2026-13-01'
      and public._inv_norm_llave('   ') is null $$;
@@ -135,7 +142,8 @@ create function pg_temp.chk_pase() returns boolean language sql as $$
      and exists (select 1 from public.fe_linea_cuenta r where r.vigente and r.proveedor = pg_temp.ced(2) and r.cuenta_pl = 'alimentos'
                   and r.llave = 'd|9990000000002|servicio ficticio mensual|unid') $$;
 select pg_temp.r('C4 la regla CABYS (producto y cuenta) pasa a una por descripción, mismo destino y factor', pg_temp.chk_pase());
-select pg_temp.r('C5 bitácora: 3 nuevas, con líneas', (select count(*) from public.inv_llave_282 where resultado = 'nueva' and lineas > 0) = 3
+select pg_temp.r('C5 bitácora: 4 nuevas y 1 «se_queda», con líneas', (select count(*) from public.inv_llave_282 where resultado = 'nueva' and lineas > 0) = 4
+and (select count(*) from public.inv_llave_282 where resultado = 'se_queda' and regla_vieja = '00000000-0000-4000-8282-00000000c009') = 1
   and (select sum(lineas) from public.inv_llave_282 where regla_vieja = '00000000-0000-4000-8282-00000000c001') = 3);
 select pg_temp.r('C6 las reglas con código propio y sin código siguen iguales (misma fila, vigente, misma llave)',
   (select bool_and(r.vigente and r.llave = a.llave) from _reglas_antes a
@@ -208,9 +216,6 @@ select pg_temp.r('G2 otra regla vigente con la llave nueva y otro destino: frena
 -- mismo destino: se deja («ya_habia») y la vieja se reemplaza
 update public.inv_linea_producto set producto_id = '00000000-0000-4000-8282-00000000b008' where vigente and llave = 'd|9990000000008|cosa ficticia ocho|unid';
 -- ── G3: mismo código con OTRO CABYS → esas líneas siguen con la llave vieja: la regla vieja se queda ─────────────────
-select pg_temp.prod('00000000-0000-4000-8282-00000000b009', 'Artículo ficticio 09', 'ud');
-select pg_temp.fe(9, 9, current_date - 5, '[["9990000000009","9990000000009","Cosa ficticia nueve a",1,1000],["9990000000009","9990000000010","Cosa ficticia nueve b",1,1000]]');
-select pg_temp.regla('00000000-0000-4000-8282-00000000c009', 9, '9990000000009', '9990000000009', 'x', '00000000-0000-4000-8282-00000000b009', 1);
 create function pg_temp.chk_se_queda() returns boolean language sql as $$
   select (select vigente from public.inv_linea_producto where id = '00000000-0000-4000-8282-00000000c009')
      and exists (select 1 from public.inv_linea_producto r where r.vigente and r.llave = 'd|9990000000009|cosa ficticia nueve a|unid'
@@ -267,6 +272,7 @@ select pg_temp.mutar('m1 código = CABYS sigue por código', 'public._inv_llave(
 select pg_temp.mutar('m2 sin quitar lote', 'public._inv_norm_llave(text)', 'lote?(?![a-z])', 'lotezzz', 'pg_temp.chk_norm()');
 select pg_temp.mutar('m3 sin quitar fechas dd/mm/aaaa', 'public._inv_norm_llave(text)', '/(19|20)[0-9]{2}|', '/zz|', 'pg_temp.chk_norm()');
 select pg_temp.mutar('m7 lote sin forma de código', 'public._inv_norm_llave(text)', '(?:[:#]\s*[a-z0-9-]*[0-9][a-z0-9-]*|', '(?:[:#]?\s*[a-z0-9-]*[0-9][a-z0-9-]*|', 'pg_temp.chk_norm()');
+select pg_temp.mutar('m7c lote con unidades (6kg)', 'public._inv_norm_llave(text)', '(?!(?:kg|gr|g|ml|lt|l|cl|oz|lb|ud|un)(?![a-z0-9]))', '', 'pg_temp.chk_norm()');
 select pg_temp.mutar('m7b fecha sin forma real (dd/m/aa)', 'public._inv_norm_llave(text)', '|(0[1-9]|[12][0-9]|3[01])/(0[1-9]|1[0-2])/[0-9]{2})', '|(0?[1-9]|[12][0-9]|3[01])/(0?[1-9]|1[0-2])/[0-9]{2})', 'pg_temp.chk_norm()');
 select pg_temp.mutar('m4 la llave usa _inv_norm (sin quitar lote)', 'public._inv_llave(text,text,text,text)', 'public._inv_norm_llave(p_detalle)', 'public._inv_norm(p_detalle)', 'pg_temp.chk_norm() and public._inv_llave(null, ''1'', ''x lote 77'', ''u'') = ''d|1|x|u''');
 select pg_temp.mutar_datos('m5 sin pasar las reglas (la vieja sigue, sin nuevas)',
@@ -320,6 +326,13 @@ select pg_temp.mutar_datos('m10 rollback que reactiva la fila vieja',
       else 'd|' || coalesce(nullif(btrim(coalesce(p_cabys, '')), ''), '-') || '|' || coalesce(public._inv_norm(p_detalle), '-') || '|' || coalesce(p_unidad, 's/u') end $f$;
     select pg_temp.como_owner($q$public.inv_compras_sincronizar('p282a')$q$)$$,
   'pg_temp.chk_costos()');
+-- ── m11: vuelta atrás que deja la «se_queda» como está (la versión de la ronda 2): la línea «a» del 09 queda sin compra ──
+create temp table _rb on commit drop as select $blq$
+-- @@282RTXT@@
+$blq$::text as t;
+select pg_temp.mutar_datos('m11 rollback sin reemplazar la «se_queda»',
+  replace((select t from _rb), $a$b.resultado = 'se_queda'$a$, 'false') || '; select pg_temp.como_owner($q$public.inv_compras_sincronizar(''p282a'')$q$)',
+  'pg_temp.chk_costos()');
 -- ── vuelta atrás ──────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@282R@@   (aquí va el cuerpo del rollback sin begin/commit)
 select pg_temp.r('R1 rollback: _inv_llave es la de la 208 y no queda la 282',
@@ -329,9 +342,12 @@ select pg_temp.r('R2 rollback: copias vigentes de las viejas (llave CABYS, mismo
   exists (select 1 from public.inv_linea_producto r where r.vigente and r.location_id = 'p282a' and r.llave = 'c|9990000000001|unid'
            and r.producto_id = '00000000-0000-4000-8282-00000000b001' and r.factor = 0.75)
   and exists (select 1 from public.fe_linea_cuenta r where r.vigente and r.location_id = 'p282a' and r.llave = 'c|9990000000002|unid' and r.cuenta_pl = 'alimentos')
-  and not exists (select 1 from public.inv_linea_producto r where r.vigente and r.location_id = 'p282a' and r.llave like 'd|9990000000001|vino ficticio t%'));
+  and not exists (select 1 from public.inv_linea_producto r where r.vigente and r.location_id = 'p282a' and r.llave like 'd|9990000000001|vino ficticio t%')
+and not (select vigente from public.inv_linea_producto where id = '00000000-0000-4000-8282-00000000c009')
+and exists (select 1 from public.inv_linea_producto r where r.vigente and r.location_id = 'p282a' and r.llave = 'c|9990000000009|unid'
+and r.producto_id = '00000000-0000-4000-8282-00000000b009'));
 create temp table _r3 on commit drop as select pg_temp.como_owner($$public.inv_compras_sincronizar('p282a')$$) as j;
-select pg_temp.r('R3 punta a punta (sync → 282 → sync → rollback → sync): compras vigentes de antes = después, mismo artículo, cantidad, costo y estado',
+select pg_temp.r('R3 punta a punta (sync → 282 → sync → rollback → sync), con un caso «se_queda»: compras vigentes de antes = después, mismo artículo, cantidad, costo y estado',
   (select j ->> 'resultado' from _r3) = 'ok' and pg_temp.chk_costos(), (select left(j::text, 200) from _r3));
 do $fin$
 declare v_ok int; v_esp int; v_mal text; v_mut text; v_mut_mal int; v_p2 text;

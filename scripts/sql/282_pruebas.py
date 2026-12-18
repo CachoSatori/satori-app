@@ -51,6 +51,7 @@ def armar() -> str:
         sys.exit('282_pruebas.py: faltan las anclas de las mutaciones m8/m9 en el bloque del pase')
     sql = _marcar(sql, '@@282PASE@@', p)
     sql = _marcar(sql, '@@282@@', _sin_beg_com(MIG.read_text()))
+    sql = _marcar(sql, '@@282RTXT@@', rollback_bateria())
     sql = _marcar(sql, '@@282R@@', rollback_bateria())
     return _compacto(sql)
 

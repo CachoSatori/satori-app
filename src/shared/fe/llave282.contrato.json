@@ -180,5 +180,33 @@
         "codigo": "9990000000006",
         "unidad": "unid",
         "detalle": "Fecha ficticia 31/12/1999 y 31/12/2101"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|harina ficticia lote 6kg|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Harina ficticia lote 6kg"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|harina ficticia lote 12kg|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Harina ficticia lote 12kg"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|salsa ficticia lote 7ml y lote 2lt y lote 5ud y lote 3un y lote 9oz|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Salsa ficticia lote 7ml y lote 2lt y lote 5ud y lote 3un y lote 9oz"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|queso ficticio y x|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Queso ficticio lote 4b y lote 12ab x"
     }
 ]

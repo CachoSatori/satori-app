@@ -8,15 +8,19 @@ firma, límites y `autoMode`: [DISENO.md](DISENO.md).
 
 | Evento | Script | Bloquea (exit 2) |
 |---|---|---|
-| `PreToolUse` · `Bash` | `guardia.mjs` | leer `.env*` (`.env.example` sí) · nombrar una marca, `settings.local.json` o `.claude/` sin ser lectura evidente o borrado de marca · código a un intérprete por tubo, `bash <(…)`, `eval "$…"` · `git push` a `main` o con `--force`/`-f`/`+refspec` (solo `--force-with-lease`) · `supabase db push` / `functions deploy` / `db reset --linked` · merge fuera de D1, con `--auto`, sin `--match-head-commit` de 40 hex = cabeza o sin SHA firmado exacto · SQL destructivo fuera de `begin … rollback` (salvo migración firmada) · escritura en prod sin turno · `DELETE` por PostgREST |
+| `PreToolUse` · `Bash` | `guardia.mjs` | leer `.env*` (`.env.example` sí) · nombrar una marca, `settings.local.json` o `.claude/` sin ser lectura evidente o borrado de marca · código a un intérprete por tubo, `bash <(…)`, `eval "$…"` · `git push` a `main` o con `--force`/`-f`/`+refspec` (solo `--force-with-lease`) · `supabase db push` / `functions deploy` / `db reset --linked` · merge fuera de D1, con `--auto`, sin `--match-head-commit` de 40 hex = cabeza o sin SHA firmado exacto · SQL destructivo fuera de `begin … rollback` (salvo migración firmada) · escritura en prod sin turno · `DELETE` por PostgREST · **(18-dic)** escribir un sagrado por shell (`sed -i`, `>`/`>>`, `tee`, `mv`/`cp` hacia él, `perl -i`, código que lo abre para escribir, `git apply`/`patch`/`git mv`/`git rm`, `git checkout`/`restore` desde otra fuente que `origin/main`) · un subagente (`agent_id`) o `staging-agentes` poniendo `ok-dueno-sagrados`/`ok-dueno-edge`/`ok-dueno-checks` |
 | `PreToolUse` · `Edit\|Write\|MultiEdit\|NotebookEdit` | `firma.mjs` | escribir una marca desde un subagente, fuera de `<raíz>/.claude/`, sin `Write` o con contenido inválido. Bien formada: `ask` con «Aprobar = …». Otro archivo: pasa |
-| `PreToolUse` · `mcp__*supabase*__*` | `guardia.mjs` | igual para `execute_sql` y `apply_migration`; contra prod, toda herramienta que escribe pide turno |
+| `PreToolUse` · `mcp__*supabase*__*` | `guardia.mjs` | igual para `execute_sql`; contra prod, toda herramienta que escribe pide turno. **(18-dic)** `apply_migration`, `deploy_edge_function` y secretos (`*secret*` salvo `list_`/`get_`) contra prod, o sin `project_id` fuera del conector de staging: **negadas siempre**, con o sin turno o firma (solo Branching; regla 1) |
 | `PostToolUse` · `Edit\|Write\|MultiEdit` | `lint-archivo.mjs` | un `.ts`/`.tsx` con más errores de eslint que en la base de la rama (archivo nuevo: cero) |
 | `TaskCompleted` | `tests-tarea.mjs` | `vitest related` de lo cambiado cae |
 | `Stop` | `gate-stop.mjs` | con cambios o commits sin pushear: `bash scripts/ci/gate.sh` (solo `.md`: guardas de documentos). Tope 3 rondas; un gate verde se recuerda para ese árbol |
 
 `permissions.deny` niega además `Read` de `.env*`, push a `main` o forzado, `supabase db push`/`functions deploy`/`db reset
---linked`. `permissions.ask` pide permiso para editar las marcas, `.claude/settings*.json` y `scripts/hooks/**`.
+--linked`, **(18-dic)** `Edit` de los sagrados (`Edit(**/cashUtils.ts)` y `Edit(//**/…)`, igual `tipCalculations.ts`, `cierrePozo.ts`,
+`posFiscal.ts`; `Edit` cubre `Write`, `MultiEdit` y `NotebookEdit`: Claude Code no aplica reglas `Write(ruta)`) y las herramientas
+`apply_migration`, `deploy_edge_function` y de secretos del conector de prod (`mcp__Supabase__…`, `mcp__claude_ai_Supabase__…`).
+`execute_sql` y el conector de staging, libres. Cambiar un sagrado con firma: el PR saca la regla `Edit` (pide permiso) y lleva
+la etiqueta `ok-dueno-sagrados` (R-SAG en el Gate, `scripts/ci/sagrados-pr.mjs`). `permissions.ask` pide permiso para editar las marcas, `.claude/settings*.json` y `scripts/hooks/**`.
 
 ## D1 al mergear
 
@@ -35,7 +39,7 @@ Archivo `.claude/*.local` **o** variable fijada al abrir la sesión. Las líneas
 | Turno de prod | `.claude/turno-prod.local` | `SATORI_TURNO_PROD` | `TURNO DE PROD: esta sesión de CC · AAAA-MM-DD` (fecha CR de hoy; regla 13) | al cambiar el día CR |
 
 - Un PR **solo de `.md`** queda exento del SHA, **no** de D1. Si no se puede leer el PR, no se mergea.
-- La migración firmada habilita `drop`/`delete` de ESE texto exacto; no da turno de prod.
+- La migración firmada habilita `drop`/`delete` de ESE texto exacto (`execute_sql`, o `apply_migration` en staging); no da turno de prod ni habilita `apply_migration` contra prod (18-dic: solo Branching).
 - El turno no lo pide leer prod; sí escribir (SQL que no se puede leer cuenta como escritura). No habilita destructivo fuera de `begin … rollback`.
 
 ## Firma del dueño desde la app

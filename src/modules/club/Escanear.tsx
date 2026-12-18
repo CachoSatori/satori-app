@@ -15,9 +15,10 @@
  *    del local, topes y excepción para revisión): la pantalla no agrega reglas. Solo anfitriones ya inscriptos; el botón
  *    solo aparece con `tarjeta_manual_activa` en el local. La caja no muestra ningún QR.
  *  · Mig 236: en la ficha de un anfitrión que no es socio, «Sumar como socio del Local Club» (owner, manager, cajero).
- *  · Mig 281: si la persona escaneada (pase de anfitrión o QR de socio) es ENCARGADO de un negocio cuyo equipo llegó a la
- *    meta del mes, «Invitación grupal del equipo»: el cajero elige el pedido y carga cuántos integrantes vinieron; se
- *    registran esos créditos de una sola vez (un solo uso; no toca el saldo del encargado).
+ *  · Mig 283: con el CÓDIGO DE CANJE /k/ (6 caracteres, 10 min) del ENCARGADO de un negocio cuyo equipo llegó a la meta
+ *    del mes, «Invitación grupal del equipo»: el cajero elige el pedido y carga cuántos integrantes vinieron (≤ equipo
+ *    activo + encargado y ≤ pax del pedido); se registran esos créditos de una sola vez (un solo uso; no toca el saldo del
+ *    encargado) y el código queda gastado. Con el pase /r/, el QR de socio /s/ o buscando por nombre NO aparece.
  * Idempotencia: un `p_op` por intento; si falla la red, el reintento usa el mismo.
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -685,8 +686,8 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
           )}
           </>)}
 
-          {/* mig 281: la invitación grupal del equipo, si es encargado de un negocio que llegó a la meta */}
-          {!conCodigo && <InvitacionGrupal miembro={d.id} />}
+          {/* mig 283 (ronda 2, antifraude): la invitación grupal del equipo SOLO con el código de canje /k/ del encargado */}
+          {a.kind === 'canje' && <InvitacionGrupal miembro={d.id} codigo={a.codigo} />}
 
           {!conCodigo && (
             <>
@@ -851,7 +852,6 @@ function PanelSocio({ d, rol, onCerrar, onValidado }: {
           )}
           <AvisoCumple c={cumple} />
           <VisitaSocio miembro={d.id} cumple={cumple} onCumpleUsado={recargarCumple} />
-          <InvitacionGrupal miembro={d.id} />
           <div style={{ fontSize: '0.8rem', color: C.muted }}>
             Este QR identifica al socio (descuento y cortesía). No sirve para créditos: para canjear, el anfitrión muestra el
             código de «Canjear».
@@ -864,13 +864,14 @@ function PanelSocio({ d, rol, onCerrar, onValidado }: {
 }
 
 /**
- * Mig 281 (decisión del dueño, 18-dic) · Invitación grupal del equipo. Aparece solo si la persona escaneada es el
- * ENCARGADO vigente de un negocio cuyo equipo llegó a la meta del mes y la invitación no se usó ni venció. El cajero
- * elige el pedido, carga cuántos integrantes vinieron (de 1 al equipo activo + el encargado) y confirma: se registran
+ * Mig 283 (decisión del dueño, 18-dic) · Invitación grupal del equipo. Aparece solo con el código de canje /k/ de la persona
+ * escaneada y si es el ENCARGADO vigente de un negocio cuyo equipo llegó a la meta del mes y la invitación no se usó ni venció. El cajero
+ * elige el pedido, carga cuántos integrantes vinieron (de 1 al equipo activo + el encargado, y no más que los pax del
+ * pedido: lo controla la base) y confirma: se registran
  * esos créditos de una sola vez (1 por integrante), con el pedido, quién y cuándo. Un solo uso; no se reparte. Si la
  * lectura falla, no se muestra nada y la cuenta sigue igual.
  */
-export function InvitacionGrupal({ miembro }: { miembro: string }) {
+export function InvitacionGrupal({ miembro, codigo }: { miembro: string; codigo: string }) {
   const [lista, setLista] = useState<InvitacionCaja[] | null>(null)
   const [abierta, setAbierta] = useState<string | null>(null)
   const [n, setN] = useState('')
@@ -891,7 +892,9 @@ export function InvitacionGrupal({ miembro }: { miembro: string }) {
     if (!pos) return
     setEnviando(true); setErr(null)
     try {
-      const r = await usarInvitacionGrupal(i.id, miembro, Number(n), pos, op.current)
+      const r = await usarInvitacionGrupal(i.id, miembro, Number(n), pos, op.current, codigo)
+      // código malo, vencido o usado: la base lo anota y no registra nada (como el canje)
+      if (r.error) { op.current = nuevoOp(); setErr(aClubError(new Error(r.error))); setConfirmando(false); return }
       setHecho(textoInvitacionUsada(Number(r.creditos), Number(r.monto_crc), i.negocio))
     } catch (e) {
       const ce = aClubError(e); if (!ce.esRed) op.current = nuevoOp()   // red: mismo op en el reintento (no duplica)

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Arma scripts/sql/281_pruebas.sql (encargado del negocio, meta grupal e invitación) para correrlo en STAGING con el conector: pega el
-cuerpo de la 281 y el de su rollback en los marcadores. No conecta a nada: imprime el SQL. Todo termina en ROLLBACK.
+Arma scripts/sql/283_pruebas.sql (encargado del negocio, meta grupal e invitación) para correrlo en STAGING con el conector: pega el
+cuerpo de la 283 y el de su rollback en los marcadores. No conecta a nada: imprime el SQL. Todo termina en ROLLBACK.
 
-  python3 scripts/sql/281_pruebas.py > /tmp/281.sql      # casos + mutaciones + P2 + vuelta atrás; «281-OK» o «281-FALLAN»
-  python3 scripts/sql/281_pruebas.py --aplicada 'public.club_portal(text)=<md5>;…' > /tmp/281.sql
-      # sobre una base que YA tiene la 281 (staging después de aplicarla): no la vuelve a pegar y compara contra las
+  python3 scripts/sql/283_pruebas.py > /tmp/283.sql      # casos + mutaciones + P2 + vuelta atrás; «283-OK» o «283-FALLAN»
+  python3 scripts/sql/283_pruebas.py --aplicada 'public.club_portal(text)=<md5>;…' > /tmp/283.sql
+      # sobre una base que YA tiene la 283 (staging después de aplicarla): no la vuelve a pegar y compara contra las
       # huellas de ANTES (md5 sin espacios de prosrc, leídas en esa base antes de aplicar).
 """
 from __future__ import annotations
@@ -13,9 +13,9 @@ import re, sys
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-MIG = RAIZ / 'supabase/migrations/281_club_encargado_negocio.sql'
-ROLLBACK = RAIZ / 'scripts/sql/281_rollback.sql'
-BATERIA = RAIZ / 'scripts/sql/281_pruebas.sql'
+MIG = RAIZ / 'supabase/migrations/283_club_encargado_negocio.sql'
+ROLLBACK = RAIZ / 'scripts/sql/283_rollback.sql'
+BATERIA = RAIZ / 'scripts/sql/283_pruebas.sql'
 
 
 def _sin_beg_com(txt: str) -> str:
@@ -25,7 +25,7 @@ def _sin_beg_com(txt: str) -> str:
 def _marcar(sql: str, marca: str, cuerpo: str) -> str:
     sql, n = re.subn(r'(?m)^ *-- ' + re.escape(marca) + r'.*$', lambda _: cuerpo, sql)
     if n != 1:
-        sys.exit(f'281_pruebas.sql: falta el marcador «-- {marca}» (o está repetido)')
+        sys.exit(f'283_pruebas.sql: falta el marcador «-- {marca}» (o está repetido)')
     return sql
 
 
@@ -53,22 +53,22 @@ def _compacto_cuerpos(txt: str) -> str:
 
 
 def armar(aplicada: str | None = None) -> str:
-    # la 281 y su rollback van con _compacto_cuerpos: los comentarios dentro de las funciones cuentan para los md5 de las
+    # la 283 y su rollback van con _compacto_cuerpos: los comentarios dentro de las funciones cuentan para los md5 de las
     # huellas. Solo la batería se compacta.
-    sql = _marcar(BATERIA.read_text(), '@@281@@', '@@MIG281@@')
-    sql = _marcar(sql, '@@281R@@', '@@RB281@@')
+    sql = _marcar(BATERIA.read_text(), '@@283@@', '@@MIG283@@')
+    sql = _marcar(sql, '@@283R@@', '@@RB283@@')
     if aplicada is None:
-        sql = _marcar(sql, '@@281H@@', '')
+        sql = _marcar(sql, '@@283H@@', '')
     else:
         pares = [x.rsplit('=', 1) for x in aplicada.split(';') if x.strip()]
         if not pares or any(len(p) != 2 or not re.fullmatch(r'[0-9a-f]{32}', p[1].strip()) for p in pares):
             sys.exit('--aplicada: «firma=md5;firma=md5;…»')
-        upd = ' '.join(f"update _h281 set h = '{m.strip()}' where f = '{f.strip()}';" for f, m in pares)
-        sql = _marcar(sql, '@@281H@@', upd + " do $a$ begin if to_regclass('public.club_miembro_negocios') is null then "
-                      "raise exception '281_pruebas --aplicada: la base no tiene la 281'; end if; end $a$;")
+        upd = ' '.join(f"update _h283 set h = '{m.strip()}' where f = '{f.strip()}';" for f, m in pares)
+        sql = _marcar(sql, '@@283H@@', upd + " do $a$ begin if to_regclass('public.club_miembro_negocios') is null then "
+                      "raise exception '283_pruebas --aplicada: la base no tiene la 283'; end if; end $a$;")
     sql = _compacto(sql)
     mig = '' if aplicada is not None else _compacto_cuerpos(_sin_beg_com(MIG.read_text()))
-    return sql.replace('@@MIG281@@', mig).replace('@@RB281@@', _compacto_cuerpos(_sin_beg_com(ROLLBACK.read_text())))
+    return sql.replace('@@MIG283@@', mig).replace('@@RB283@@', _compacto_cuerpos(_sin_beg_com(ROLLBACK.read_text())))
 
 
 if __name__ == '__main__':

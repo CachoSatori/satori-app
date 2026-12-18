@@ -1,4 +1,4 @@
--- 281 (bloque operacion3) · Club: encargado del negocio, vínculo miembro↔negocio↔rol, meta grupal del equipo con su
+-- 283 (bloque operacion3) · Club: encargado del negocio, vínculo miembro↔negocio↔rol, meta grupal del equipo con su
 -- invitación grupal en caja, top 3 mensual con el beneficio sorpresa (registro) y el portal del encargado.
 --
 -- Decisiones del dueño (18-dic; spec completa en el PR):
@@ -48,7 +48,14 @@
 --       owner: club_negocios_top3(mes, local) · club_negocio_beneficio_registrar(negocio, mes, beneficio, entregado_en)
 --              · club_negocio_beneficio_anular(id, nota) · club_invitacion_uso_deshacer(uso, nota)
 --       caja (owner, manager y cajero del local del miembro): club_invitacion_grupal_caja(miembro) y
---         club_invitacion_grupal_usar(invitacion, miembro, integrantes, pos, op)
+--         club_invitacion_grupal_usar(invitacion, miembro, integrantes, pos, op, codigo)
+--       pública: club_invitacion_codigo_generar(token) → el código de canje /k/ (6 caracteres, 10 min) del encargado para
+--         la invitación (la misma tabla club_codigos_canje y el mismo resolver de la caja; sin exigir saldo).
+--   · Antifraude (verificador independiente, ronda 2): la invitación se usa SOLO con un código de canje /k/ vigente del
+--     encargado (el mismo de los canjes o el que genera su portal para la invitación). La base lo exige y lo consume
+--     (invalidado_en + club_invitacion_usos.codigo_canje_id único; el check de club_codigos_canje ata usado_en a un
+--     movimiento y la invitación no crea movimiento). Código malo, vencido o usado: se anota en club_canje_intentos y
+--     cuenta para el bloqueo de 15 minutos, como el canje. Integrantes ≤ equipo activo + encargado Y ≤ pax del pedido.
 --       pública (anon con el header de club-web, como club_portal): club_portal_encargado(token)
 --
 -- ── LO QUE NO TOCA ─────────────────────────────────────────────────────────────────────────────
@@ -57,29 +64,31 @@
 --   · No cambia club_miembros.negocio_id ni club_miembro_roles. No escribe club_movimientos ni cash_movements (I5).
 --     Sin pg_net. Sagrados no.
 --
--- Vuelta atrás: scripts/sql/281_rollback.sql. Pruebas: scripts/sql/281_pruebas.sql (+ .py), en transacción descartada.
+-- Vuelta atrás: scripts/sql/283_rollback.sql. Pruebas: scripts/sql/283_pruebas.sql (+ .py), en transacción descartada.
 begin;
 
-do $g281$
+do $g283$
 begin
   if to_regprocedure('public._club_negocio_gerencia(uuid)') is null or to_regprocedure('public.club_ranking_negocios(date,text)') is null
      or to_regprocedure('public.club_web_ok()') is null or to_regprocedure('public.club_pos_ref(jsonb,text)') is null
+     or to_regprocedure('public.club_codigo_hash(text)') is null or to_regprocedure('public.club_canje_bloqueado(uuid,uuid)') is null
+     or to_regprocedure('public.club_gen_codigo(integer)') is null or to_regclass('public.club_codigos_canje') is null
      or to_regprocedure('public.club_exigir_local(text)') is null or to_regprocedure('public.club_auditar(text,text,uuid,jsonb,jsonb)') is null
      or to_regprocedure('public.club_nombre_limpio(text)') is null or to_regprocedure('public.club_norm_texto(text)') is null
      or to_regprocedure('public.club_miembro_por_telefono(text)') is null or to_regprocedure('public.club_norm_telefono(text)') is null
      or to_regprocedure('public.club_local(text,boolean)') is null or to_regclass('public.club_negocios_contacto') is null then
-    raise exception '281: falta la 279 o funciones del Club (150/243): se para sin tocar nada';
+    raise exception '283: falta la 279 o funciones del Club (150/243): se para sin tocar nada';
   end if;
   if to_regclass('public.club_miembro_negocios') is not null or to_regclass('public.club_invitaciones_grupales') is not null
      or to_regprocedure('public.club_portal_encargado(text)') is not null then
-    raise exception '281: ya está aplicada (club_miembro_negocios existe): se para sin tocar nada';
+    raise exception '283: ya está aplicada (club_miembro_negocios existe): se para sin tocar nada';
   end if;
   if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'club_config'
               and column_name in ('equipo_meta_tarjetas', 'invitacion_grupal_vence_dias', 'equipo_meta_desde')) then
-    raise exception '281: club_config ya tiene las columnas de la meta: se para sin tocar nada';
+    raise exception '283: club_config ya tiene las columnas de la meta: se para sin tocar nada';
   end if;
 end
-$g281$;
+$g283$;
 
 -- ── Config del local: meta del equipo y vencimiento de la invitación ─────────────────────────
 alter table public.club_config
@@ -137,6 +146,7 @@ create table public.club_invitacion_usos (
   pos_ref           jsonb,
   visita_clave      text,
   client_op_id      uuid not null unique,
+  codigo_canje_id   uuid not null unique references public.club_codigos_canje(id),
   usada_en          timestamptz not null default now(),
   usada_por         uuid,
   deshecho_en       timestamptz,
@@ -675,21 +685,25 @@ begin
 end;
 $$;
 
--- ── Caja: usar la invitación grupal (una vez; todos los integrantes en la misma visita) ───────
-create function public.club_invitacion_grupal_usar(p_invitacion uuid, p_miembro uuid, p_integrantes integer, p_pos jsonb, p_op uuid)
+-- ── Caja: usar la invitación grupal (una vez; todos los integrantes en la misma visita; con el código /k/ del encargado) ──
+create function public.club_invitacion_grupal_usar(p_invitacion uuid, p_miembro uuid, p_integrantes integer, p_pos jsonb, p_op uuid, p_codigo text)
 returns jsonb
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
 declare
-  v_g    public.club_invitaciones_grupales%rowtype;
-  v_n    public.club_negocios%rowtype;
-  v_cfg  public.club_config%rowtype;
-  v_prev public.club_invitacion_usos%rowtype;
-  v_pos  jsonb;
-  v_max  int;
-  v_id   uuid;
+  v_g      public.club_invitaciones_grupales%rowtype;
+  v_n      public.club_negocios%rowtype;
+  v_cfg    public.club_config%rowtype;
+  v_prev   public.club_invitacion_usos%rowtype;
+  v_k      public.club_codigos_canje%rowtype;
+  v_cod    text := upper(regexp_replace(coalesce(p_codigo, ''), '\s', '', 'g'));
+  v_motivo text;
+  v_pos    jsonb;
+  v_max    int;
+  v_pax    int;
+  v_id     uuid;
 begin
   if public.get_my_role() is null or public.get_my_role() not in ('owner', 'manager', 'cajero') then
     raise exception 'Sin permiso' using errcode = '42501';
@@ -715,10 +729,32 @@ begin
   perform public.club_local(v_g.location_id, true);
   select * into v_n from public.club_negocios where id = v_g.negocio_id;
   if public._club_encargado_de(v_g.negocio_id) is distinct from p_miembro then
-    raise exception 'La invitación grupal se usa con el QR del encargado de %: escaneá el suyo', v_n.nombre using errcode = 'P0001';
+    raise exception 'La invitación grupal se usa con el código del encargado de %: pedíselo', v_n.nombre using errcode = 'P0001';
   end if;
   if exists (select 1 from public.club_miembros m where m.id = p_miembro and m.estado <> 'activo') then
     raise exception 'El encargado está dado de baja: seguí con la cuenta sin la invitación' using errcode = 'P0001';
+  end if;
+  -- Código de canje /k/ del encargado (como club_canje_aplicar, R-01 y CLUB-AUD-38): candados por actor y por miembro, tope
+  -- de intentos y el código vigente, del mismo miembro y sin usar. El intento malo queda anotado (por eso se devuelve el
+  -- error en vez de abortar).
+  perform pg_advisory_xact_lock(hashtextextended('club_intentos_actor:' || coalesce(auth.uid()::text, '-'), 0));
+  perform pg_advisory_xact_lock(hashtextextended('club_intentos_miembro:' || p_miembro::text, 0));
+  if public.club_canje_bloqueado(auth.uid(), p_miembro) then
+    raise exception 'Demasiados códigos equivocados: esperá 15 minutos' using errcode = 'P0001';
+  end if;
+  if v_cod !~ '^[A-HJ-NP-Z2-9]{6}$' then
+    v_motivo := 'Falta el código: pedile al encargado el código de su portal';
+  else
+    select * into v_k from public.club_codigos_canje k where k.codigo_hash = public.club_codigo_hash(v_cod) for update;
+    v_motivo := case
+      when not found or v_k.miembro_id <> p_miembro then 'Código no válido: pedile al encargado el código de su portal'
+      when v_k.usado_en is not null or v_k.invalidado_en is not null then 'Ese código ya se usó o fue reemplazado: pedile uno nuevo'
+      when v_k.vence_en <= now() then 'El código venció: pedile uno nuevo'
+    end;
+  end if;
+  if v_motivo is not null then
+    insert into public.club_canje_intentos (actor, miembro_id, motivo) values (auth.uid(), p_miembro, v_motivo);
+    return jsonb_build_object('error', v_motivo);
   end if;
   case public._club_invitacion_estado(v_g)
     when 'usada' then raise exception 'Esta invitación grupal ya se usó (es de un solo uso)' using errcode = 'P0001';
@@ -733,17 +769,81 @@ begin
   if v_pos is null then
     raise exception 'Falta el pedido o la factura: elegí el pedido de la lista' using errcode = 'P0001';
   end if;
+  -- (ronda 2) no más integrantes que personas en el pedido del PoS
+  v_pax := nullif(v_pos->>'pax', '')::int;
+  if v_pax is null then
+    raise exception 'El pedido no tiene las personas (pax) cargadas en el PoS: cargalas y elegí el pedido de nuevo' using errcode = 'P0001';
+  end if;
+  if p_integrantes > v_pax then
+    raise exception 'Integrantes no válidos: el pedido tiene % personas', v_pax using errcode = 'P0001';
+  end if;
   select * into v_cfg from public.club_config where location_id = v_g.location_id;
   insert into public.club_invitacion_usos (invitacion_id, location_id, encargado_id, integrantes, creditos, valor_credito_crc,
-                                           factura_pos, pos_ref, visita_clave, client_op_id, usada_por)
+                                           factura_pos, pos_ref, visita_clave, client_op_id, codigo_canje_id, usada_por)
   values (v_g.id, v_g.location_id, p_miembro, p_integrantes, p_integrantes, v_cfg.valor_credito_crc,
-          nullif(v_pos->>'numero_factura', ''), v_pos, v_pos->>'visita', p_op, auth.uid())
+          nullif(v_pos->>'numero_factura', ''), v_pos, v_pos->>'visita', p_op, v_k.id, auth.uid())
   returning id into v_id;
+  -- el código queda gastado: no sirve para otro canje ni otra invitación
+  update public.club_codigos_canje set invalidado_en = now() where id = v_k.id;
   perform public.club_auditar('invitacion_grupal_usar', 'club_invitacion_usos', v_id, null,
-    jsonb_build_object('invitacion', v_g.id, 'negocio', v_g.negocio_id, 'integrantes', p_integrantes,
-                       'valor_credito_crc', v_cfg.valor_credito_crc, 'visita', v_pos->>'visita'));
+    jsonb_build_object('invitacion', v_g.id, 'negocio', v_g.negocio_id, 'integrantes', p_integrantes, 'pax', v_pax,
+                       'valor_credito_crc', v_cfg.valor_credito_crc, 'visita', v_pos->>'visita', 'codigo', v_k.id));
   return jsonb_build_object('uso', v_id, 'integrantes', p_integrantes, 'creditos', p_integrantes,
                             'monto_crc', p_integrantes * v_cfg.valor_credito_crc, 'negocio', v_n.nombre, 'repetido', false);
+end;
+$$;
+
+-- ── Pública: el encargado genera en su portal el código /k/ para usar la invitación (como «Canjear», sin exigir saldo) ──
+create function public.club_invitacion_codigo_generar(p_token text)
+returns table (codigo text, vence_en timestamptz, url text)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_tok   text := lower(btrim(coalesce(p_token, '')));
+  v_m     public.club_miembros%rowtype;
+  v_neg   uuid;
+  v_cod   text;
+  v_vence timestamptz := now() + interval '10 minutes';
+  i       int;
+begin
+  if not public.club_web_ok() then
+    raise exception 'Enlace no válido' using errcode = 'P0001';
+  end if;
+  if v_tok !~ '^[0-9a-f]{64}$' then
+    raise exception 'Enlace no válido' using errcode = 'P0001';
+  end if;
+  select * into v_m from public.club_miembros m where m.token_portal = v_tok and m.estado = 'activo' for update;
+  if not found then
+    raise exception 'Enlace no válido' using errcode = 'P0001';
+  end if;
+  perform public.club_local(v_m.location_id, true);
+  for v_neg in select v.negocio_id from public.club_miembro_negocios v where v.miembro_id = v_m.id and v.rol = 'encargado' and v.hasta is null loop
+    perform public._club_invitaciones_materializar(v_neg);
+  end loop;
+  if not exists (select 1 from public.club_miembro_negocios v join public.club_invitaciones_grupales g on g.negocio_id = v.negocio_id
+                  where v.miembro_id = v_m.id and v.rol = 'encargado' and v.hasta is null
+                    and public._club_invitacion_estado(g) = 'disponible') then
+    raise exception 'No tiene invitaciones disponibles' using errcode = 'P0001';
+  end if;
+  if (select count(*) from public.club_codigos_canje k where k.miembro_id = v_m.id and k.creado_en > now() - interval '1 hour') >= 5 then
+    raise exception 'Demasiados códigos de canje' using errcode = 'P0001';
+  end if;
+  update public.club_codigos_canje k set invalidado_en = now()
+   where k.miembro_id = v_m.id and k.usado_en is null and k.invalidado_en is null;
+  for i in 1 .. 5 loop
+    v_cod := public.club_gen_codigo(6);
+    begin
+      insert into public.club_codigos_canje (location_id, miembro_id, codigo_hash, vence_en)
+      values (v_m.location_id, v_m.id, public.club_codigo_hash(v_cod), v_vence);
+      codigo := v_cod; vence_en := v_vence; url := public.club_url() || '/k/' || v_cod;
+      return next; return;
+    exception when unique_violation then
+      null;   -- choque de hash (muy raro): otro intento
+    end;
+  end loop;
+  raise exception 'No se pudo generar el código' using errcode = 'P0001';
 end;
 $$;
 
@@ -847,7 +947,8 @@ revoke all on function public.club_negocios_top3(date, text)                    
 revoke all on function public.club_negocio_beneficio_registrar(uuid, date, text, date)    from public, anon, authenticated;
 revoke all on function public.club_negocio_beneficio_anular(bigint, text)                 from public, anon, authenticated;
 revoke all on function public.club_invitacion_grupal_caja(uuid)                           from public, anon, authenticated;
-revoke all on function public.club_invitacion_grupal_usar(uuid, uuid, integer, jsonb, uuid) from public, anon, authenticated;
+revoke all on function public.club_invitacion_grupal_usar(uuid, uuid, integer, jsonb, uuid, text) from public, anon, authenticated;
+revoke all on function public.club_invitacion_codigo_generar(text)                       from public, anon, authenticated;
 revoke all on function public.club_invitacion_uso_deshacer(uuid, text)                    from public, anon, authenticated;
 revoke all on function public.club_portal_encargado(text)                                 from public, anon, authenticated;
 grant execute on function public.club_negocio_encargado_candidatos(uuid, text)            to authenticated;
@@ -859,7 +960,8 @@ grant execute on function public.club_negocios_top3(date, text)                 
 grant execute on function public.club_negocio_beneficio_registrar(uuid, date, text, date) to authenticated;
 grant execute on function public.club_negocio_beneficio_anular(bigint, text)              to authenticated;
 grant execute on function public.club_invitacion_grupal_caja(uuid)                        to authenticated;
-grant execute on function public.club_invitacion_grupal_usar(uuid, uuid, integer, jsonb, uuid) to authenticated;
+grant execute on function public.club_invitacion_grupal_usar(uuid, uuid, integer, jsonb, uuid, text) to authenticated;
+grant execute on function public.club_invitacion_codigo_generar(text)                    to anon, authenticated;
 grant execute on function public.club_invitacion_uso_deshacer(uuid, text)                 to authenticated;
 grant execute on function public.club_portal_encargado(text)                              to anon, authenticated;
 

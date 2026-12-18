@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Mig 281 (decisiones del dueño, 18-dic) · Ficha del negocio → «Encargado» y «Meta del equipo»: buscar un miembro y
+// Mig 283 (decisiones del dueño, 18-dic) · Ficha del negocio → «Encargado» y «Meta del equipo»: buscar un miembro y
 // elegirlo (cambiar pide confirmación), quitar, avance hacia la meta, equipo por nombre de pila, invitaciones y el
 // aviso por WhatsApp al encargado (wa.me con el texto en «usted»; nada se envía solo).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'

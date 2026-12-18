@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-// Mig 281 (decisión del dueño, 18-dic) · Caja: al escanear el QR del ENCARGADO de un negocio cuyo equipo llegó a la meta,
-// «Invitación grupal del equipo»: el cajero elige el pedido, carga cuántos integrantes vinieron (de 1 al tope) y
-// confirma; se registra de una sola vez. Sin invitación (o si la lectura falla) no aparece nada.
+// Mig 283 (decisión del dueño, 18-dic; ronda 2 antifraude) · Caja: con el CÓDIGO DE CANJE /k/ del ENCARGADO de un negocio
+// cuyo equipo llegó a la meta, «Invitación grupal del equipo»: el cajero elige el pedido, carga cuántos integrantes vinieron
+// y confirma; se registra de una sola vez con ese código. Con el pase /r/ (o el QR de socio, o buscando) NO aparece. Sin
+// invitación (o si la lectura falla) no aparece nada.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import type { ResolverReferente } from '../../shared/api/club'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import type { ResolverReferente, ResolverCanje } from '../../shared/api/club'
 import { textoInvitacionUsada } from './encargadoTexto'
 
 const api = vi.hoisted(() => ({
@@ -26,24 +27,30 @@ const ficha: ResolverReferente = {
     sin_creditos: false, personas_mes: 0,
   },
 }
+const conCodigo: ResolverCanje = {
+  tipo: 'canje',
+  datos: { ...ficha.datos, codigo_canje: 'KABCDE', codigo_estado: 'vigente', codigo_vence_en: new Date(Date.now() + 9 * 60000).toISOString() },
+} as ResolverCanje
 const inv = { id: 'inv1', negocio: 'Tienda Ficticia', mes: '2026-12', vence_en: '2027-02-15T18:00:00Z', max_integrantes: 4, valor_credito_crc: 1000 }
 
-async function escanear() {
+// el recuadro de la invitación (con el código, la ficha también muestra el formulario de canje con su propio pedido)
+const caja = () => within(screen.getByText('Invitación grupal del equipo').parentElement!)
+async function escanear(codigo = 'KABCDE') {
   render(<Escanear />)
-  fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: 'ABCDEFGH' } })
+  fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: codigo } })
   fireEvent.click(screen.getByText('Ver'))
   await screen.findByText('Encargada Ficticia')
 }
 
 beforeEach(() => {
   for (const f of Object.values(api)) f.mockReset()
-  api.resolverQR.mockResolvedValue(ficha)
+  api.resolverQR.mockResolvedValue(conCodigo)
   api.getPedidosAbiertos.mockResolvedValue([{ pedido: '12', clave: 'pedido:20261201:12', mesa: '5', salonero: 'Salonero Ficticio', total_crc: 1000, pax: 4, actualizado: '2026-12-01T18:00:00Z' }])
   api.getFacturasRecientes.mockResolvedValue([])
   api.buscarFacturas.mockResolvedValue([])
 })
 
-describe('Escanear · invitación grupal del equipo (mig 281)', () => {
+describe('Escanear · invitación grupal del equipo (mig 283)', () => {
   it('sin invitaciones: no aparece nada', async () => {
     api.getInvitacionesCaja.mockResolvedValue([])
     await escanear()
@@ -56,7 +63,28 @@ describe('Escanear · invitación grupal del equipo (mig 281)', () => {
     await escanear()
     await waitFor(() => expect(api.getInvitacionesCaja).toHaveBeenCalled())
     expect(screen.queryByText('Invitación grupal del equipo')).toBeNull()
+  })
+
+  it('con el pase /r/ (sin código de canje) NO aparece aunque haya invitación', async () => {
+    api.resolverQR.mockResolvedValue(ficha)
+    api.getInvitacionesCaja.mockResolvedValue([inv])
+    await escanear('ABCDEFGH')
     expect(screen.getByText(/pedile al referente su/)).toBeTruthy()
+    expect(screen.queryByText('Invitación grupal del equipo')).toBeNull()
+    expect(api.getInvitacionesCaja).not.toHaveBeenCalled()
+  })
+
+  it('la base rechaza el código (vencido o usado): se muestra el motivo y no queda registrada', async () => {
+    api.getInvitacionesCaja.mockResolvedValue([inv])
+    api.usarInvitacionGrupal.mockResolvedValue({ error: 'Ese código ya se usó o fue reemplazado: pedile uno nuevo' })
+    await escanear()
+    fireEvent.click(await screen.findByText('Usar invitación grupal'))
+    fireEvent.change(screen.getByLabelText('Integrantes que vinieron'), { target: { value: '2' } })
+    fireEvent.click(await caja().findByText(/Salonero Ficticio/))
+    fireEvent.click(caja().getByText('Continuar'))
+    fireEvent.click(caja().getByText('Confirmar'))
+    expect(await screen.findByText(/Ese código ya se usó/)).toBeTruthy()
+    expect(screen.queryByText(/registrada/)).toBeNull()
   })
 
   it('con invitación: integrantes de 1 al tope, pedido, confirmación con créditos y colones, y un solo registro', async () => {
@@ -65,18 +93,18 @@ describe('Escanear · invitación grupal del equipo (mig 281)', () => {
     await escanear()
     expect(await screen.findByText('Invitación grupal del equipo')).toBeTruthy()
     expect(screen.getByText('Tienda Ficticia')).toBeTruthy()
-    fireEvent.click(screen.getByText('Usar invitación grupal'))
+    fireEvent.click(caja().getByText('Usar invitación grupal'))
     const campo = screen.getByLabelText('Integrantes que vinieron')
     fireEvent.change(campo, { target: { value: '5' } })
     expect(screen.getByText(/De 1 a 4/)).toBeTruthy()
     fireEvent.change(campo, { target: { value: '3' } })
-    fireEvent.click(await screen.findByText(/Salonero Ficticio/))
-    fireEvent.click(screen.getAllByText('Continuar').at(-1)!)
+    fireEvent.click(await caja().findByText(/Salonero Ficticio/))
+    fireEvent.click(caja().getByText('Continuar'))
     expect(screen.getByText(/3 integrantes = 3 créditos \(₡3\.000\), de una sola vez/)).toBeTruthy()
-    fireEvent.click(screen.getByText('Confirmar'))
+    fireEvent.click(caja().getByText('Confirmar'))
     await waitFor(() => expect(api.usarInvitacionGrupal).toHaveBeenCalledTimes(1))
-    const [id, miembro, n, pos, op] = api.usarInvitacionGrupal.mock.calls[0]
-    expect([id, miembro, n]).toEqual(['inv1', 'enc1', 3])
+    const [id, miembro, n, pos, op, codigo] = api.usarInvitacionGrupal.mock.calls[0]
+    expect([id, miembro, n, codigo]).toEqual(['inv1', 'enc1', 3, 'KABCDE'])
     expect(pos).toMatchObject({ modo: 'pedido', pedido: '12' })
     expect(typeof op).toBe('string')
     expect(await screen.findByText(textoInvitacionUsada(3, 3000, 'Tienda Ficticia'))).toBeTruthy()
@@ -88,9 +116,9 @@ describe('Escanear · invitación grupal del equipo (mig 281)', () => {
     await escanear()
     fireEvent.click(await screen.findByText('Usar invitación grupal'))
     fireEvent.change(screen.getByLabelText('Integrantes que vinieron'), { target: { value: '2' } })
-    fireEvent.click(await screen.findByText(/Salonero Ficticio/))
-    fireEvent.click(screen.getAllByText('Continuar').at(-1)!)
-    fireEvent.click(screen.getByText('Confirmar'))
+    fireEvent.click(await caja().findByText(/Salonero Ficticio/))
+    fireEvent.click(caja().getByText('Continuar'))
+    fireEvent.click(caja().getByText('Confirmar'))
     expect(await screen.findByText(/ya se usó/)).toBeTruthy()
   })
 })

@@ -1,5 +1,5 @@
 /**
- * Mig 281 (decisiones del dueño, 18-dic) · Ficha del negocio → «Encargado y meta del equipo». Owner y manager del local
+ * Mig 283 (decisiones del dueño, 18-dic) · Ficha del negocio → «Encargado y meta del equipo». Owner y manager del local
  * del negocio (la base lo exige: cajero, contador y manager de otro local reciben 42501).
  *
  *  · Encargado: UNO por negocio, un MIEMBRO del Club. Se busca por nombre, WhatsApp o sus 4 últimos dígitos entre los

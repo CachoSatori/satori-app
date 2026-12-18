@@ -12,7 +12,7 @@
  *  · «Ya estaban en el Club» (ronda 2, decisión del dueño): quien se anotó con un WhatsApp que ya estaba en el Club (la
  *    página pública no lo dice). Un referente con el nombre que coincide pasó a este negocio («viene de …», con «Deshacer»);
  *    uno que no coincide no se movió; un socio queda «pendiente de doble rol».
- *  · Mig 281: «Encargado» (un miembro del Club, con historial) y «Meta del equipo» del mes (`EncargadoNegocio`).
+ *  · Mig 283: «Encargado» (un miembro del Club, con historial) y «Meta del equipo» del mes (`EncargadoNegocio`).
  */
 import { useCallback, useEffect, useState } from 'react'
 import { getFichaNegocio, guardarContactoNegocio, linkNegocio, deshacerReasignacion, aClubError, type FichaNegocio as Ficha } from '../../shared/api/club'
@@ -146,7 +146,7 @@ export default function FichaNegocio({ id, onVolver, onEditar }: { id: string; o
         </Btn>
       </Card>
 
-      {/* mig 281: el encargado (un miembro del Club) y la meta del equipo del mes */}
+      {/* mig 283: el encargado (un miembro del Club) y la meta del equipo del mes */}
       <EncargadoNegocio negocio={f.id} nombreNegocio={f.nombre} />
 
       <Card style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

@@ -1,5 +1,5 @@
 /**
- * Mig 281 (decisión del dueño, 18-dic) · Club → Locales (solo owner): meta del equipo de cada negocio y vencimiento de
+ * Mig 283 (decisión del dueño, 18-dic) · Club → Locales (solo owner): meta del equipo de cada negocio y vencimiento de
  * la invitación grupal, por local. La meta son las tarjetas del equipo en el mes (de la app; la carga inicial no cuenta);
  * por defecto 10. La invitación vence a los N días de ganada (por defecto 60). Cada cambio queda en
  * club_config_historial. Una invitación ya ganada no cambia si después se cambia la meta.

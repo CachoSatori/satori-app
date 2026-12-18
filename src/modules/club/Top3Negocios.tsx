@@ -1,5 +1,5 @@
 /**
- * Mig 281 (Regla A, decisión del dueño 18-dic) · Reportes → Negocios → «Top 3 del mes» (SOLO owner; la base lo exige).
+ * Mig 283 (Regla A, decisión del dueño 18-dic) · Reportes → Negocios → «Top 3 del mes» (SOLO owner; la base lo exige).
  * Una vez por mes la app arma el top 3 de negocios del ranking (el mismo orden que la tabla de abajo) y el owner decide
  * el beneficio sorpresa del ENCARGADO de cada uno; acá registra qué se entregó y cuándo (a quién: el encargado vigente).
  * Nada automático. «Avisar al encargado» abre wa.me con el texto armado («usted»); nada se envía solo. Un registro mal

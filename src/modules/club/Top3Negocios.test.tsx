@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Mig 281 (Regla A, decisión del dueño 18-dic) · Reportes → Negocios → «Top 3 del mes» (solo owner): el top 3 con su
+// Mig 283 (Regla A, decisión del dueño 18-dic) · Reportes → Negocios → «Top 3 del mes» (solo owner): el top 3 con su
 // encargado; el owner registra qué se entregó y cuándo (nada automático) o anula con nota. Sin encargado no se registra.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'

@@ -231,7 +231,7 @@ const ES = {
   e_portal: 'Ver mi QR y mi portal',
   e_invalido: 'Este link de inscripción ya no es válido. Pídale el link nuevo a su encargado.',
   e_tope: 'Hoy ya se inscribieron muchas personas con este link. Pruebe de nuevo mañana.',
-  // mig 281: el portal del encargado de un negocio (una sección por negocio a su cargo)
+  // mig 283: el portal del encargado de un negocio (una sección por negocio a su cargo)
   enc_titulo: (n: string) => `Su equipo de ${n}`,
   enc_rol: 'Usted es el encargado de este negocio en el Club Satori.',
   enc_avance: (t: number, m: number) => `${t} de ${m} tarjetas este mes`,
@@ -247,7 +247,9 @@ const ES = {
   enc_inv_vencida: (mes: string) => `Invitación grupal de ${mes}: venció.`,
   enc_beneficio: (mes: string, b: string) => `Sorpresa por el top 3 de ${mes}: ${b}.`,
   enc_nada: 'Todavía nada: ¡a sumar tarjetas!',
-  enc_qr: 'Su QR para la caja: el de esta página (anfitrión o socio). Con él se usa la invitación del equipo.',
+  enc_codigo_titulo: 'Usar la invitación del equipo',
+  enc_codigo_txt: 'Cuando vengan todos juntos, toque el botón en la caja: le damos un código que vale 10 minutos. Muéstreselo al cajero. Sin ese código la invitación no se puede usar.',
+  enc_codigo_boton: 'Generar el código para la caja',
 }
 type Textos = typeof ES
 
@@ -471,7 +473,9 @@ const EN: Textos = {
   enc_inv_vencida: (mes: string) => `Group invitation for ${mes}: expired.`,
   enc_beneficio: (mes: string, b: string) => `Top 3 surprise for ${mes}: ${b}.`,
   enc_nada: 'Nothing yet: keep the cards coming!',
-  enc_qr: 'Your QR for the register is the one on this page (host or member). It is used for the team invitation.',
+  enc_codigo_titulo: 'Use the team invitation',
+  enc_codigo_txt: 'When you all come together, tap the button at the register: you get a code that is valid for 10 minutes. Show it to the cashier. The invitation cannot be used without that code.',
+  enc_codigo_boton: 'Create the code for the register',
 }
 
 export const TEXTOS: Record<Idioma, Textos> = { es: ES, en: EN }

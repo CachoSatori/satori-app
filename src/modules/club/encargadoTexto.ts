@@ -1,5 +1,5 @@
 /**
- * Mig 281 (18-dic, el dueño) · Textos del encargado del negocio.
+ * Mig 283 (18-dic, el dueño) · Textos del encargado del negocio.
  *
  *  · Aviso por WhatsApp al encargado (cumplió la meta del equipo / quedó en el top 3): wa.me con el texto armado, lo
  *    manda el manager u owner a mano (nada se envía solo). Lo lee el ENCARGADO (cliente del Club): «usted».

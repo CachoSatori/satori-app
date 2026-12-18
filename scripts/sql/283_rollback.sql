@@ -1,24 +1,25 @@
--- 281 · Vuelta atrás del encargado del negocio, la meta grupal, la invitación grupal, el top 3 y el portal del encargado.
--- Saca las 19 funciones nuevas, las 4 tablas y las 3 columnas de club_config. No reemplaza nada de antes (la 281 no
+-- 283 · Vuelta atrás del encargado del negocio, la meta grupal, la invitación grupal, el top 3 y el portal del encargado.
+-- Saca las 20 funciones nuevas, las 4 tablas y las 3 columnas de club_config. No reemplaza nada de antes (la 283 no
 -- reemplazó funciones), así que no hay cuerpos que devolver.
 -- Guarda: si hay USOS de invitaciones en caja o BENEFICIOS registrados (plata y registros reales), se para sin tocar
 -- nada: se corrige con una migración nueva. Los vínculos de encargado y las invitaciones ganadas sin usar se borran con
 -- sus tablas (se pueden rearmar: el historial de quién fue encargado queda en club_auditoria).
--- Con la 281 en el ledger de prod, la vuelta atrás va como migración nueva (regla 10); este archivo no toca el ledger.
+-- Con la 283 en el ledger de prod, la vuelta atrás va como migración nueva (regla 10); este archivo no toca el ledger.
 -- En STAGING, después de correrlo, la fila del ledger se saca a mano (solo staging):
---   delete from supabase_migrations.schema_migrations where version = '281';
+--   delete from supabase_migrations.schema_migrations where version = '283';
 begin;
-do $guarda281r$
+do $guarda283r$
 begin
   if to_regclass('public.club_invitacion_usos') is not null
      and (exists (select 1 from public.club_invitacion_usos) or exists (select 1 from public.club_negocio_beneficios)) then
-    raise exception '281 rollback: hay usos de invitaciones o beneficios registrados: se para sin tocar nada';
+    raise exception '283 rollback: hay usos de invitaciones o beneficios registrados: se para sin tocar nada';
   end if;
 end
-$guarda281r$;
+$guarda283r$;
 drop function if exists public.club_portal_encargado(text);
 drop function if exists public.club_invitacion_uso_deshacer(uuid, text);
-drop function if exists public.club_invitacion_grupal_usar(uuid, uuid, integer, jsonb, uuid);
+drop function if exists public.club_invitacion_grupal_usar(uuid, uuid, integer, jsonb, uuid, text);
+drop function if exists public.club_invitacion_codigo_generar(text);
 drop function if exists public.club_invitacion_grupal_caja(uuid);
 drop function if exists public.club_negocio_beneficio_anular(bigint, text);
 drop function if exists public.club_negocio_beneficio_registrar(uuid, date, text, date);

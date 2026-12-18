@@ -83,7 +83,7 @@ try {
     await page.screenshot({ path: archivo });
     if (enLogin) fallo = true;
     console.log(JSON.stringify({ rol, ruta, final: fin, llego: fin === ruta, appLista: lista, entro: !enLogin, menu, captura: archivo }));
-    // (281) Pasos opcionales dentro de la ruta, para llegar a pantallas sin URL propia (p. ej. la ficha de un negocio):
+    // (283) Pasos opcionales dentro de la ruta, para llegar a pantallas sin URL propia (p. ej. la ficha de un negocio):
     // PASOS='{"/club": [{"click": "Negocios"}, {"fill": ["placeholder", "valor"]}, {"shot": "ficha"}]}'. Solo clics por
     // texto visible, rellenar por placeholder y capturas; nunca escribe en la base por su cuenta (lo que haga la pantalla
     // con un clic, sí: usalo solo con datos de prueba).

@@ -42,7 +42,7 @@ beforeEach(() => {
   api.getFichaNegocio.mockResolvedValue(ficha())
   api.linkNegocio.mockResolvedValue(TOK)
   api.guardarContactoNegocio.mockResolvedValue(null)
-  // mig 281: la sección del encargado (su prueba: EncargadoNegocio.test.tsx)
+  // mig 283: la sección del encargado (su prueba: EncargadoNegocio.test.tsx)
   api.getFichaEncargado.mockResolvedValue({ mes: '2026-12', meta: 10, vence_dias: 60, tarjetas: 0, puesto: null, encargado: null, historial: [], equipo: [], invitaciones: [], beneficios: [] })
   ventana.location.href = ''
   abrir = vi.fn(() => ventana)

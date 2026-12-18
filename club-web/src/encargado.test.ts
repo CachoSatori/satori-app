@@ -1,4 +1,4 @@
-// Mig 281: el portal del encargado. La lectura descarta datos raros; los textos van de «usted» (lo revisa usted.test.ts
+// Mig 283: el portal del encargado. La lectura descarta datos raros; los textos van de «usted» (lo revisa usted.test.ts
 // con todas las claves) y nunca muestran datos de clientes (el equipo es nombre de pila y tarjetas).
 import { test, expect } from 'vitest'
 import { leerEncargado, textosEncargado } from './encargado'

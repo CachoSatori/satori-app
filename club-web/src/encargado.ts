@@ -1,4 +1,4 @@
-// Mig 281 (18-dic, el dueño): el portal del ENCARGADO de un negocio. Lee la respuesta de GET /api/portal/:token/encargado
+// Mig 283 (18-dic, el dueño): el portal del ENCARGADO de un negocio. Lee la respuesta de GET /api/portal/:token/encargado
 // (una sección por negocio a su cargo: meta del mes, tarjetas del equipo, ranking por nombre de pila, invitaciones y
 // beneficios) y arma los textos. Datos raros → se descartan (no se muestra nada; el portal no falla). Nunca hay datos de
 // clientes: el equipo es solo nombre de pila y cantidad de tarjetas.

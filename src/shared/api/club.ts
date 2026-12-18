@@ -1099,7 +1099,7 @@ export async function conPremioDeReto(r: QueAplicar & { reto?: RetoEnCaja }): Pr
   }
 }
 
-// ── Mig 281 (18-dic, el dueño) · Encargado del negocio, meta grupal del equipo, invitación grupal y top 3 ──────────
+// ── Mig 283 (18-dic, el dueño) · Encargado del negocio, meta grupal del equipo, invitación grupal y top 3 ──────────
 /** Candidato a encargado: miembro activo del local del negocio (por nombre, WhatsApp o sus 4 últimos dígitos). */
 export interface CandidatoEncargado {
   id: string; nombre: string; tipo: TipoMiembro; negocio: string | null; roles: string[]; encargado_de: string[]
@@ -1148,9 +1148,11 @@ export const anularBeneficioNegocio = (id: number, nota: string) =>
 /** Caja: invitaciones grupales disponibles del miembro escaneado (si es encargado de algún negocio). */
 export interface InvitacionCaja { id: string; negocio: string; mes: string; vence_en: string; max_integrantes: number; valor_credito_crc: number }
 export const getInvitacionesCaja = (miembro: string) => llamar<InvitacionCaja[]>('club_invitacion_grupal_caja', { p_miembro: miembro })
-export const usarInvitacionGrupal = (invitacion: string, miembro: string, integrantes: number, pos: PosRef, op: string) =>
-  llamar<{ uso: string; integrantes: number; creditos: number; monto_crc: number; negocio?: string; repetido: boolean }>(
-    'club_invitacion_grupal_usar', { p_invitacion: invitacion, p_miembro: miembro, p_integrantes: integrantes, p_pos: pos, p_op: op })
+/** Mig 283 (ronda 2, antifraude): exige el código de canje /k/ vigente del encargado; la base lo consume. Un código malo,
+ *  vencido o usado vuelve como `{ error }` (queda anotado y cuenta para el bloqueo de 15 minutos, como el canje). */
+export const usarInvitacionGrupal = (invitacion: string, miembro: string, integrantes: number, pos: PosRef, op: string, codigo: string) =>
+  llamar<{ uso?: string; integrantes?: number; creditos?: number; monto_crc?: number; negocio?: string; repetido?: boolean; error?: string }>(
+    'club_invitacion_grupal_usar', { p_invitacion: invitacion, p_miembro: miembro, p_integrantes: integrantes, p_pos: pos, p_op: op, p_codigo: codigo })
 export const deshacerUsoInvitacion = (uso: string, nota: string) => llamar<null>('club_invitacion_uso_deshacer', { p_uso: uso, p_nota: nota })
 
 /** Solo owner (RLS de club_config; queda en club_config_historial): meta del equipo y vencimiento de la invitación. */

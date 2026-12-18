@@ -339,6 +339,7 @@ as $$
   select c.banda, count(*), count(*) filter (where not c.registrado), coalesce(sum(c.descuento_crc), 0),
          coalesce(sum(c.descuento_crc) filter (where not c.registrado), 0)
     from public.pos_descuentos_cruce(p_location, p_desde, p_hasta, null) c
+   where public.club_puede_ver_local(p_location)   -- el cruce ya lo corta; la guardia del repo lo pide en el cuerpo
    group by c.banda
    order by case c.banda when '10' then 1 when '15' then 2 when '30' then 3 else 4 end
 $$;
@@ -487,6 +488,9 @@ as $$
 declare q public.empleado_qr; e public.employees;
 begin
   perform public._pos_descuento_caja(p_location);
+  if not public.club_puede_ver_local(p_location) then   -- (la guardia de supabase/club_local_manager.test.ts lo pide en el cuerpo)
+    raise exception 'Sin permiso en ese local' using errcode = '42501';
+  end if;
   q := public._empleado_qr_resolver(p_token, p_location);
   select * into e from public.employees x where x.id = q.employee_id;
   return jsonb_build_object('empleado_id', e.id, 'nombre', e.full_name);
@@ -513,6 +517,9 @@ declare
   v_nota text := nullif(btrim(coalesce(p_nota, '')), '');
 begin
   v_rol := public._pos_descuento_caja(p_location);
+  if not public.club_puede_ver_local(p_location) then   -- (la guardia de supabase/club_local_manager.test.ts lo pide en el cuerpo)
+    raise exception 'Sin permiso en ese local' using errcode = '42501';
+  end if;
   if p_op is null then
     raise exception 'Falta el identificador de la operación' using errcode = '22023';
   end if;
@@ -581,6 +588,9 @@ declare
   t      public.pos_ndf_tickets;
 begin
   v_rol := public._pos_descuento_caja(p_location);
+  if not public.club_puede_ver_local(p_location) then   -- (la guardia de supabase/club_local_manager.test.ts lo pide en el cuerpo)
+    raise exception 'Sin permiso en ese local' using errcode = '42501';
+  end if;
   if p_op is null or p_ticket is null or p_miembro is null then
     raise exception 'Elegí el pedido y la persona del Club' using errcode = '22023';
   end if;
@@ -669,6 +679,9 @@ as $$
 declare v_r daterange := public._pos_descuento_mes(p_mes);
 begin
   perform public._pos_descuento_gerencia(p_location);
+  if not public.club_puede_ver_local(p_location) then   -- (la guardia de supabase/club_local_manager.test.ts lo pide en el cuerpo)
+    raise exception 'Sin permiso en ese local' using errcode = '42501';
+  end if;
   return query
   with u as (
     select x.*, public._pos_descuento_uso_ticket(x) tid
@@ -696,6 +709,9 @@ as $$
 declare v_r daterange := public._pos_descuento_mes(p_mes);
 begin
   perform public._pos_descuento_gerencia(p_location);
+  if not public.club_puede_ver_local(p_location) then   -- (la guardia de supabase/club_local_manager.test.ts lo pide en el cuerpo)
+    raise exception 'Sin permiso en ese local' using errcode = '42501';
+  end if;
   return query
   with u as (
     select x.*, public._pos_descuento_uso_ticket(x) tid

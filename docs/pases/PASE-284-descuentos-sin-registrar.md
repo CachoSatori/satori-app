@@ -26,7 +26,7 @@
 
 ## SHA y huellas
 
-- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `f4ed0600bea61b409ed1ea1b07934a8dff6773d32c68af6390088d39f74f0296`.
+- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `6f797f81ba9f196e780777301d6d4c419d23cf18b648e90bc12ba3c9760d7c0b`.
 - `scripts/sql/284_rollback.sql` sha256 `e4751107f6db66d1bb74a90390ac4f23bac6dd27b905ee7b00b86ecce2892b6d`.
 - md5(prosrc sin espacios) de lo que NO se toca, staging 18-dic: `club_cruce_facturas` 01307e25… · `club_cruce_detalle`
   771838f1… · `club_pos_ref` d0d0509c… · `club_puede_ver_local` 9a906c43… · `get_my_role` c396db10…
@@ -54,7 +54,11 @@ Tiempo del cruce de 32 jornadas en prod: < 1 s.
   del día 11 ms, reporte 2 ms · vuelta atrás con datos: saca las funciones y conserva las tablas.
 - G1: md5 de `cash_movements`, `cash_sessions`, `cash_cierres_dia`, `club_movimientos`, `club_visitas_socio`,
   `club_saldos` iguales antes y después de registrar (el aviso no cambia ningún número del cierre).
-- Staging aplicado el 18-dic 17:09 CR (archivo tal cual, sin comentarios fuera de los cuerpos) + fila del ledger 284.
+- Staging aplicado el 18-dic 17:09 CR (archivo tal cual, sin comentarios fuera de los cuerpos) + fila del ledger 284. A las
+  ~17:35 se agregó en 6 funciones el chequeo de local explícito que pide `supabase/club_local_manager.test.ts` (mismo
+  resultado: los ayudantes ya lo hacían); staging se alineó y las 25 funciones dan el mismo md5(prosrc) que el repo. La
+  batería completa en staging corrió sobre el cuerpo anterior; sobre el final corrió en Postgres 16 local (40 de 40, 12
+  mutaciones).
 
 ## Humo (antes y después del merge)
 
@@ -81,5 +85,6 @@ las funciones; las tablas se borran solo si están vacías (con datos se conserv
 | Fecha y hora (-06:00) | Qué | Quién |
 |---|---|---|
 | 2026-12-18 17:09 | Staging: 284 aplicada + fila del ledger; batería 284-OK | agente |
+| 2026-12-18 ~17:35 | Staging: chequeo de local explícito en 6 funciones (md5 = repo) | agente |
 | | Firma del dueño sobre el SHA | |
 | | Humo antes / merge / humo después | |

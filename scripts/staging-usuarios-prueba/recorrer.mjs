@@ -1,6 +1,7 @@
 // Recorre pantallas de STAGING con una sesión ya abierta (la llama sesion-nube.sh; no se corre solo).
 //   node recorrer.mjs <archivo_sesion> <url_app> <dir_capturas> <rol> <ref> [ruta ...]
-// Carga la sesión en localStorage (`sb-<ref>-auth-token`), recarga y saca una captura por ruta (por defecto «/»).
+// Carga la sesión en localStorage (`sb-<ref>-auth-token`), carga «/», ESPERA a que la app esté lista (menú de AppShell,
+// y red quieta) y recién ahí navega a cada ruta; si la app vuelve a otra ruta, una carga completa de esa ruta. Una captura por ruta.
 // Imprime solo: rol, ruta final, si quedó en el login y los textos del menú. Nunca la sesión ni el token.
 // Chrome del sistema (/usr/bin/google-chrome) por el proxy de la sesión; confía en la CA del proxy (store NSS). Nunca sin TLS.
 import { readFileSync, existsSync } from 'node:fs';
@@ -15,6 +16,19 @@ if (!/^https:\/\/([a-z0-9-]+\.)?satori-staging\.pages\.dev$/.test(app)) { consol
 const rutas = rutasArg.length ? rutasArg : ['/'];
 const movil = process.env.MOVIL === '1';
 const sesion = readFileSync(sesionPath, 'utf8');
+// Selector estable del layout autenticado: el <nav aria-label="Menú principal"> de src/shared/layout/AppShell.tsx.
+const LAYOUT = 'nav[aria-label="Menú principal"]';
+const enElLogin = async page => new URL(page.url()).pathname.startsWith('/login') || (await page.locator('input[type=password]').count()) > 0;
+// Navegación dentro de la app (React Router) y espera a que la ruta quede quieta 3 s (la app puede redirigir sola).
+async function irDentro(page, ruta) {
+  await page.evaluate(r => { history.pushState({}, '', r); dispatchEvent(new PopStateEvent('popstate')); }, ruta);
+  let antes = '', quieta = 0;
+  for (let t = 0; t < 20 && quieta < 3; t++) {
+    const ahora = new URL(page.url()).pathname;
+    quieta = ahora === antes ? quieta + 1 : 0; antes = ahora;
+    await page.waitForTimeout(1000);
+  }
+}
 
 const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
 const exe = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium'].find(existsSync);
@@ -29,18 +43,30 @@ try {
   const page = await ctx.newPage();
   await page.goto(app + '/login', { waitUntil: 'domcontentloaded' });
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`sb-${ref}-auth-token`, sesion]);
+  // La app está lista cuando muestra el layout autenticado (menú principal de AppShell). Antes de eso, un pushState lo pisa el
+  // arranque de la app y se termina en «/» o en «/login» (la app muestra el login un instante mientras restaura la sesión).
+  // Por eso no alcanza con «hay un input de contraseña»: se espera el menú (tope 45 s) y después la red quieta. Si no aparece,
+  // una segunda carga de «/»; si tampoco, se sigue y el login queda reportado (entro: false).
+  const esperarLista = async () => {
+    const ok = await page.waitForSelector(LAYOUT, { state: 'attached', timeout: 45000 }).then(() => true, () => false)
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {})
+    return ok
+  }
+  await page.goto(app + '/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+  let lista = await esperarLista()
+  if (!lista) {
+    await page.goto(app + '/', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {})
+    lista = await esperarLista()
+  }
   for (const [i, ruta] of rutas.entries()) {
-    // 1.ª: carga completa de «/» (la app recargada vuelve al inicio). Después: navegación dentro de la app (React Router).
-    if (i === 0) await page.goto(app + '/', { waitUntil: 'networkidle', timeout: 45000 }).catch(() => {});
     if (ruta !== '/' || i > 0) {
-      await page.waitForTimeout(1000);
-      await page.evaluate(r => { history.pushState({}, '', r); dispatchEvent(new PopStateEvent('popstate')); }, ruta);
-    }
-    // Espera a que se vaya el Daruma de carga: hay contenido (enlaces/botones) o el login. Tope 40 s.
-    for (let t = 0; t < 40; t++) {
-      const listo = await page.evaluate(() => document.querySelectorAll('a[href], button, input[type=password]').length > 2);
-      if (listo) break;
-      await page.waitForTimeout(1000);
+      await irDentro(page, ruta)
+      // Si la app igual volvió a otra ruta (p. ej. todavía resolviendo el rol), una carga completa de esa ruta y otra vuelta.
+      if (lista && new URL(page.url()).pathname !== ruta && !(await enElLogin(page))) {
+        await page.goto(app + ruta, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {})
+        await esperarLista()
+        if (new URL(page.url()).pathname !== ruta) await irDentro(page, ruta)
+      }
     }
     // La app puede redirigir sola (p. ej. al turno activo): esperá a que la ruta quede quieta 3 s.
     let antes = '', quieta = 0;
@@ -49,14 +75,14 @@ try {
       quieta = ahora === antes ? quieta + 1 : 0; antes = ahora;
       await page.waitForTimeout(1000);
     }
-    const enLogin = new URL(page.url()).pathname.startsWith('/login') || (await page.locator('input[type=password]').count()) > 0;
+    const enLogin = await enElLogin(page);
     const menu = await page.$$eval('nav a, aside a, [role=navigation] a, a[href^="/"], nav button, aside button',
       els => [...new Set(els.map(e => (e.innerText || e.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ')).filter(Boolean))]);
     const fin = new URL(page.url()).pathname;
     const archivo = `${caps}/${String(i + 1).padStart(2, '0')}${ruta.replace(/[^a-z0-9]+/gi, '_')}-en${fin.replace(/[^a-z0-9]+/gi, '_')}.png`;
     await page.screenshot({ path: archivo });
     if (enLogin) fallo = true;
-    console.log(JSON.stringify({ rol, ruta, final: new URL(page.url()).pathname, entro: !enLogin, menu, captura: archivo }));
+    console.log(JSON.stringify({ rol, ruta, final: fin, llego: fin === ruta, appLista: lista, entro: !enLogin, menu, captura: archivo }));
   }
   await page.evaluate(() => localStorage.clear());   // la sesión no queda en el perfil (igual es efímero)
 } finally {

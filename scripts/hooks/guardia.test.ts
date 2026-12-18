@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 // @ts-expect-error módulo .mjs sin tipos
-import { evaluarBash, evaluarMerge, evaluarMcpSupabase, rutasDeArchivo, psqlRemoto, arbolGit, globNombraProtegido, nombraSagrado, mcpNegadaEnProd } from './guardia.mjs'
+import { evaluarBash, evaluarMerge, evaluarMcpSupabase, rutasDeArchivo, psqlRemoto, arbolGit, globNombraProtegido, nombraSagrado, mcpNegadaEnProd, esConectorStaging } from './guardia.mjs'
 // @ts-expect-error módulo .mjs sin tipos
 import { relojCR, ventanaD1 } from './hora.mjs'
 // @ts-expect-error módulo .mjs sin tipos
@@ -576,6 +576,117 @@ describe('candado 18-dic: etiquetas del dueño', () => {
     'gh label list',
   ]
   for (const c of pasa) it(`subagente: deja pasar ${c}`, () => expect(evaluarBash(c, ctx(sub))).toBeNull())
+})
+
+describe('menores de #572: sagrado por variable, find -exec y xargs', () => {
+  const CU = 'src/modules/cash/cashUtils.ts'
+  const bloquea = [
+    `f=${CU}; sed -i 's/a/b/' "$f"`,
+    `f=${CU}; perl -pi -e 's/a/b/' $f`,
+    `f=${CU}; echo x > "$f"`,
+    `f=${CU}; echo x >> $f`,
+    `f=${CU}; echo x | tee "$f"`,
+    `f=${CU}; cp /tmp/x.ts "$f"`,
+    `f=${CU}; mv /tmp/x.ts $f`,
+    `f=${CU}; truncate -s0 $f`,
+    `f=${CU}; dd if=/tmp/x of=$f`,
+    `f=${CU}; git rm "$f"`,
+    `sed -i 's/a/b/' "$(ls src/modules/cash/cashUtils.ts)"`,
+    `find src -name cashUtils.ts -exec sed -i 's/a/b/' {} \\;`,
+    `find src -name 'cashUtils.ts' -exec perl -pi -e 's/a/b/' {} +`,
+    `find src -name cashUtils.ts -exec cp /tmp/x.ts {} \\;`,
+    `find src -name cashUtils.ts -exec mv {} /tmp/x.ts \\;`,
+    `find src -name cashUtils.ts -delete`,
+    `find src -name tipCalculations.ts -execdir sh -c 'echo > "$1"' _ {} \\;`,
+    `echo ${CU} | xargs sed -i 's/a/b/'`,
+    `ls src/modules/cash/cashUtils.ts | xargs -I{} cp /tmp/x.ts {}`,
+    `grep -l x src -r --include=cierrePozo.ts | xargs -n1 perl -pi -e 's/a/b/'`,
+    `echo ${CU} | xargs rm`,
+    `P=/tmp/p.patch; git apply "$P"  # toca cashUtils.ts`,
+    `patch -p1 -i "$P" src/pos/posFiscal.ts`,
+    `F=${CU}; python3 -c "import sys; open(sys.argv[1],'w')" "$F"`,
+    `f="src/modules/cash/cash""Utils.ts"; sed -i x "$f"`,
+  ]
+  for (const c of bloquea) it(`bloquea: ${c}`, () => expect(evaluarBash(c, ctx())).toMatch(/sagrado/))
+  const pasa = [
+    `f=${CU}; git hash-object "$f"`,
+    `f=${CU}; cat "$f"`,
+    `f=${CU}; grep -n computeTotals "$f"`,
+    `find src -name cashUtils.ts -exec cat {} \\;`,
+    `find src -name cashUtils.ts -exec cp {} /tmp/copia.ts \\;`,
+    `echo ${CU} | xargs cat`,
+    `echo ${CU} | xargs git hash-object`,
+    `npx vitest run src/modules/cash/cashUtils.test.ts > /tmp/salida.txt 2>&1`,
+    `npx vitest run src/modules/cash/cashUtils.test.ts | tee /tmp/salida.txt`,
+    `git checkout origin/main -- ${CU}`,
+    `f=${CU}; git checkout origin/main -- "$f"`,
+    `git hash-object ${CU} > /tmp/hash.txt`,
+    `git apply --check /tmp/p.patch  # cashUtils.ts`,
+    `f=src/modules/cash/otro.ts; sed -i 's/a/b/' "$f"`,
+    `find src -name '*.ts' -exec sed -i 's/a/b/' {} +`,
+  ]
+  for (const c of pasa) it(`deja pasar: ${c}`, () => expect(evaluarBash(c, ctx())).toBeNull())
+  it('CLI: sagrado por variable exit 2; hash-object por variable exit 0', () => {
+    const r = (command: string) => spawnSync('node', [GUARDIA], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: raiz }), encoding: 'utf8' })
+    expect(r(`f=${CU}; sed -i x "$f"`).status).toBe(2)
+    expect(r(`f=${CU}; git hash-object "$f"`).status).toBe(0)
+  })
+})
+
+describe('menores de #572: etiquetas del dueño por variable', () => {
+  const sub = { agente: 'agente-123' }
+  const bloquea = [
+    'gh pr edit 571 --add-label $L',
+    'gh pr edit 571 --add-label "$L"',
+    'gh pr edit 571 --add-label=$(cat /tmp/l)',
+    'L=ok-dueno-sagrados; gh pr edit 571 --add-label "$L"',
+    'gh issue edit 571 --add-label `cat /tmp/l`',
+    'gh pr create --title t --body b --label "$L"',
+    'gh pr create --title t --body b -l ok-dueno-edge',
+    'gh api repos/CachoSatori/satori-app/issues/571/labels -f "labels[]=$L"',
+    'curl -X POST https://api.github.com/repos/CachoSatori/satori-app/issues/571/labels -d "{\\"labels\\":[\\"$L\\"]}"',
+  ]
+  for (const c of bloquea) {
+    it(`subagente: bloquea ${c}`, () => expect(evaluarBash(c, ctx(sub))).toMatch(/etiqueta/))
+    it(`staging-agentes: bloquea ${c}`, () => expect(evaluarBash(c, ctx({ env: { SATORI_ENTORNO: 'staging-agentes' } }))).toMatch(/etiqueta/))
+    it(`sesión principal: pasa ${c}`, () => expect(evaluarBash(c, ctx())).toBeNull())
+  }
+  const pasa = [
+    'gh pr edit 571 --add-label documentacion',
+    'gh pr create --title t --body-file /tmp/b.md --label documentacion',
+    'gh pr edit 571 --remove-label "$L"',
+    'gh api repos/CachoSatori/satori-app/issues/571/labels',
+    'gh api repos/CachoSatori/satori-app/pulls -f title=t -f head=claude/x -f base=main -F draft=true -F body=@/tmp/b.md',
+  ]
+  for (const c of pasa) it(`subagente: deja pasar ${c}`, () => expect(evaluarBash(c, ctx(sub))).toBeNull())
+  it('CLI: subagente con --add-label $L exit 2', () => {
+    const r = spawnSync('node', [GUARDIA], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'gh pr edit 571 --add-label "$L"' }, cwd: raiz, agent_id: 'sub-1' }), encoding: 'utf8' })
+    expect(r.status).toBe(2)
+  })
+})
+
+describe('menores de #572: conector de staging sin project_id', () => {
+  const st = 'mcp__Supabase_STAGING__execute_sql'
+  it('escritura y DDL por el conector de staging pasan (es staging); lo destructivo sigue pidiendo begin … rollback', () => {
+    expect(evaluarMcpSupabase(st, { query: "update auth.sessions set not_after = now() where user_id = '1'" }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase(st, { query: 'create table t (a int)' }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase('mcp__claude_ai_Supabase_STAGING__execute_sql', { query: 'insert into t values (1)' }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase(st, { query: 'delete from t' }, ctx())).toMatch(/delete/)
+    expect(evaluarMcpSupabase(st, { query: 'begin; delete from t; rollback;' }, ctx())).toBeNull()
+  })
+  it('staging-agentes acepta el conector de staging sin project_id', () => {
+    expect(evaluarMcpSupabase(st, { query: 'select 1' }, ctx({ env: { SATORI_ENTORNO: 'staging-agentes' } }))).toBeNull()
+  })
+  it('prod sigue fallando cerrado: otro conector sin project_id, o project_id de prod en el conector de staging', () => {
+    expect(evaluarMcpSupabase('mcp__Supabase__execute_sql', { query: 'insert into t values (1)' }, ctx())).toMatch(/no es literal/)
+    expect(evaluarMcpSupabase('mcp__Supabase__apply_migration', { name: 'x', query: 'select 1' }, ctx())).toMatch(/candado del 18-dic/)
+    expect(evaluarMcpSupabase('mcp__Supabase_STAGING__apply_migration', { project_id: REF_PROD, name: 'x', query: 'select 1' }, ctx())).toMatch(/candado del 18-dic/)
+    expect(evaluarMcpSupabase(st, { project_id: REF_PROD, query: 'insert into t values (1)' }, ctx())).toMatch(/turno de prod/)
+    // «staging» como parte de otra palabra no alcanza.
+    expect(evaluarMcpSupabase('mcp__Supabasestagingfalso__execute_sql', { query: 'insert into t values (1)' }, ctx())).toMatch(/no es literal/)
+    expect(esConectorStaging('Supabase_STAGING')).toBe(true)
+    expect(esConectorStaging('Supabase')).toBe(false)
+  })
 })
 
 describe('lector de shell', () => {

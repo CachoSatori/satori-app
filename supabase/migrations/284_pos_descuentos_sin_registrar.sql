@@ -147,10 +147,22 @@ create index pos_descuento_usos_empleado on public.pos_descuento_usos (employee_
 alter table public.pos_descuento_usos enable row level security;
 revoke all on public.pos_descuento_usos from public, anon, authenticated;
 grant select on public.pos_descuento_usos to authenticated;
+-- Las fichas de empleado del usuario (la RLS de employees no deja leer al personal: se lee por función).
+create or replace function public._pos_mis_empleados()
+returns uuid[]
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce(array_agg(e.id), '{}'::uuid[]) from public.employees e where auth.uid() is not null and e.profile_id = auth.uid()
+$$;
+revoke all on function public._pos_mis_empleados() from public, anon;
+grant execute on function public._pos_mis_empleados() to authenticated;
 create policy pos_descuento_usos_leer on public.pos_descuento_usos for select to authenticated using (
   public.get_my_role()::text = 'owner'
   or (public.get_my_role()::text = 'manager' and public.club_puede_ver_local(location_id))
-  or employee_id in (select e.id from public.employees e where e.profile_id = auth.uid())
+  or employee_id = any (public._pos_mis_empleados())
 );
 comment on table public.pos_descuento_usos is
   '284: descuentos del PoS registrados contra un pedido (empleado con QR o lista; Club anotado desde el aviso, sin créditos). Solo inserción.';
@@ -289,7 +301,7 @@ begin
       from public.pos_descuento_usos u
      where u.location_id = p_location and u.jornada between p_desde - 1 and p_hasta + 1
   ),
-  regx as (
+  regx as materialized (
     select r.k, r.rb, r.id, r.j,
            public._pos_area_norm(r.pr->>'area') ar, public._pos_mesa_norm(r.pr->>'mesa') me,
            case when r.tid is not null then array[r.tid]

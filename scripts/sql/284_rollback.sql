@@ -29,6 +29,7 @@ begin
   if to_regclass('public.pos_descuento_usos') is not null and not exists (select 1 from public.pos_descuento_usos) then
     drop table public.pos_descuento_usos;
     drop function if exists public._pos_descuento_usos_solo_insercion();
+    drop function if exists public._pos_mis_empleados();
   end if;
   if to_regclass('public.pos_descuento_usos') is null and to_regclass('public.empleado_qr') is not null
      and not exists (select 1 from public.empleado_qr) then

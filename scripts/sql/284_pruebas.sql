@@ -178,7 +178,7 @@ select pg_temp.r('A4 bandas y fórmula: 10/15/30 con su margen, el resto «otro�
   public._pos_descuento_banda(7.4) = 'otro' and public._pos_descuento_banda(7.6) = '10' and public._pos_descuento_banda(12.4) = '10'
   and public._pos_descuento_banda(12.6) = '15' and public._pos_descuento_banda(17.4) = '15' and public._pos_descuento_banda(27.6) = '30'
   and public._pos_descuento_banda(32.6) = 'otro' and public._pos_descuento_banda(50) = 'otro'
-  and public._pos_descuento_pct(10230, 900, 1170, 1000) = 10.0 and public._pos_descuento_pct(1000, 0, 0, 0) is null);
+  and public._pos_descuento_pct(11070, 900, 1170, 1000) = 10.0 and public._pos_descuento_pct(1000, 0, 0, 0) is null);
 select pg_temp.r('A5 jornada: las 00:30 CR son de la jornada anterior; las 05:30 de la del día',
   public._pos_jornada('2026-12-19 00:30-06'::timestamptz) = date '2026-12-18'
   and public._pos_jornada('2026-12-19 05:30-06'::timestamptz) = date '2026-12-19');
@@ -258,10 +258,12 @@ select pg_temp.r('D3 idempotente: el mismo op devuelve el mismo registro; otro o
   and (select count(*) from public.pos_descuento_usos where ticket_id = pg_temp.k('T30')) = 1);
 select pg_temp.r('D4 QR revocado no sirve para registrar',
   pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30c', pg_temp.kt('QA'), null)) like 'Ese QR ya no sirve%');
+insert into _k284 (k, t) values ('D5a', pg_temp.reg_emp(pg_temp.k('CA'), 'T30b', null, pg_temp.k('EB'))::text);
+insert into _k284 (k, t) values ('D5b', pg_temp.reg_emp(pg_temp.k('CA'), 'T30b', null, pg_temp.k('EB'), 'Se le apagó el celular')::text);
 select pg_temp.r('D5 de la lista: sin nota no; con nota sí, y queda «lista»',
-  pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30b', null, pg_temp.k('EB'))) = 'Sin QR: escribí por qué (mínimo 5 letras)'
-  and (pg_temp.reg_emp(pg_temp.k('CA'), 'T30b', null, pg_temp.k('EB'), 'Se le apagó el celular')->>'repetido') = 'false'
-  and (select via from public.pos_descuento_usos where ticket_id = pg_temp.k('T30b')) = 'lista');
+  pg_temp.msg(pg_temp.kt('D5a')::jsonb) = 'Sin QR: escribí por qué (mínimo 5 letras)'
+  and (pg_temp.kt('D5b')::jsonb->>'repetido') = 'false'
+  and (select via from public.pos_descuento_usos where ticket_id = pg_temp.k('T30b')) = 'lista', pg_temp.kt('D5a') || pg_temp.kt('D5b'));
 select pg_temp.r('D6 el cajero no registra su propio descuento; empleado de otro local o inactivo: no',
   pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30c', null, pg_temp.k('ECA'), 'Almuerzo del cajero')) like 'No podés registrar tu propio descuento%'
   and pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30c', null, pg_temp.k('EC'), 'Empleado de B')) = 'Empleado de otro local'
@@ -275,9 +277,22 @@ select pg_temp.r('D8 permisos: salonero no registra; manager B no registra en A;
   and pg_temp.err(pg_temp.reg_emp(pg_temp.k('MB'), 'T30c', pg_temp.kt('QB'), null)) = '42501'
   and pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'TB30', pg_temp.kt('QB'), null)) like 'Ese pedido no tiene descuento en el PoS%'
   and pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'TX', pg_temp.kt('QB'), null)) like 'Ese pedido no tiene descuento en el PoS%');
-select pg_temp.r('D9 nadie escribe la tabla directo ni la cambia (solo inserción)',
-  pg_temp.err(pg_temp.como(pg_temp.k('OW'), $q$(with x as (insert into public.pos_descuento_usos (location_id, tipo, employee_id, ticket_id, jornada, via, registrado_por, client_op_id) values ('p284a', 'empleado', '00000000-0000-4000-8284-00000000ea02', null, current_date, 'qr', auth.uid(), gen_random_uuid()) returning 1) select count(*) from x)$q$)) = '42501'
-  and pg_temp.err(pg_temp.como(pg_temp.k('OW'), $q$(with x as (delete from public.pos_descuento_usos returning 1) select count(*) from x)$q$)) = '42501');
+-- ejecutar(usuario, sentencia): una sentencia suelta como ese usuario; devuelve el SQLSTATE o 'ok'
+create function pg_temp.ejecutar(p_uid uuid, p_sql text) returns text language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  execute p_sql;
+  reset role; perform set_config('request.jwt.claims', '', true);
+  return 'ok';
+exception when others then
+  reset role; perform set_config('request.jwt.claims', '', true);
+  return sqlstate;
+end $f$;
+select pg_temp.r('D9 nadie escribe la tabla directo (ni el owner por la API)',
+  pg_temp.ejecutar(pg_temp.k('OW'), $q$insert into public.pos_descuento_usos (location_id, tipo, employee_id, ticket_id, jornada, via, registrado_por, client_op_id) values ('p284a', 'empleado', '00000000-0000-4000-8284-00000000ea02', null, current_date, 'qr', auth.uid(), gen_random_uuid())$q$) = '42501'
+  and pg_temp.ejecutar(pg_temp.k('OW'), 'delete from public.pos_descuento_usos') = '42501'
+  and pg_temp.ejecutar(pg_temp.k('OW'), $q$update public.pos_descuento_usos set nota = 'x'$q$) = '42501');
 do $d10$ begin
   begin update public.pos_descuento_usos set nota = 'cambiada'; perform pg_temp.r('D10 update como dueño de la tabla: frenado', false);
   exception when others then perform pg_temp.r('D10 update como dueño de la tabla: frenado', sqlerrm like '%solo inserción%'); end;
@@ -323,11 +338,11 @@ create temp table _p2 (que text, ms numeric) on commit drop;
 insert into public.pos_ndf_tickets (local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area_factura, mesa_factura,
                                     descuento_crc, servicio_crc, iva_crc, total_crc, pax_alerta)
 select 'p284a', '8284' || lpad(g::text, 6, '0'), pg_temp.h(g % 31, g % 300), 'C', 'salon', 'cajero', true, 'S', (g % 25)::text,
-       case when g % 6 = 0 then 1000 * (1 + g % 3) else 0 end, 900, 1170, 10000, 'ok'
+       case when g % 30 = 0 then 1000 * (1 + g % 3) else 0 end, 900, 1170, 10000, 'ok'
   from generate_series(1, 6000) g;
 insert into public.club_movimientos (location_id, miembro_id, tipo, personas, personas_por_credito, valor_credito_crc, fecha_visita, origen, pos_ref)
 select 'p284a', pg_temp.k('RF'), 'tarjeta', 2, 4, 1000, pg_temp.h(g % 31, g % 300), 'app',
-       jsonb_build_object('modo', 'factura', 'numero_factura', '8284' || lpad((g * 6)::text, 6, '0'), 'area', 'S', 'mesa', ((g * 6) % 25)::text,
+       jsonb_build_object('modo', 'factura', 'numero_factura', '8284' || lpad((g * 30)::text, 6, '0'), 'area', 'S', 'mesa', ((g * 30) % 25)::text,
                           'hora', pg_temp.h(g % 31, g % 300))
   from generate_series(1, 140) g;
 do $p2$
@@ -396,7 +411,7 @@ select pg_temp.mutar('M10 un pedido con dos registros', 'public._pos_descuento_t
 select pg_temp.mutar('M11 la fórmula del % con servicio adentro', 'public._pos_descuento_pct(numeric,numeric,numeric,numeric)',
   'else round(100 * p_descuento / (coalesce(p_total, 0) - coalesce(p_servicio, 0) - coalesce(p_iva, 0) + p_descuento), 1)',
   'else round(100 * p_descuento / (coalesce(p_total, 0) + p_descuento), 1)',
-  $c$(public._pos_descuento_pct(10230, 900, 1170, 1000) = 10.0)$c$);
+  $c$(public._pos_descuento_pct(11070, 900, 1170, 1000) = 10.0)$c$);
 select pg_temp.mutar('M12 la ventana de la caja no corta', 'public._pos_descuento_ticket(text,uuid,text)',
   $s$if p_rol = 'cajero' then v_dias := 1; end if;$s$, 'null;',
   $c$(pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30o2', pg_temp.kt('QA3'), null)) like 'Ese pedido es muy viejo%')$c$);

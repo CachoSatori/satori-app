@@ -29,7 +29,7 @@ import { tarjetaReservar, urlReservaSocio, urlWidgetOpenTable } from './reservar
 import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
-import { accionCompartirTarjeta } from './tarjetaCompartir'
+import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
 
 let idioma: Idioma = idiomaInicial()
 let t = TEXTOS[idioma]
@@ -294,6 +294,8 @@ interface Portal {
   anfitrion?: boolean
   /** (mig 182) el OpenTable del local del anfitrión, para todo anfitrión (sea socio o no); null sin link. Se usa primero. */
   reserva_url?: string | null
+  /** (mig 278) el nombre del negocio del anfitrión, para la tarjeta QR; null sin negocio (y sin la 278, no viene) */
+  negocio?: string | null
   socio?: {
     estado: 'pendiente' | 'activo'; desde: string; codigo_socio: string | null; beneficio: string | null; visitas_mes: number | null
     cortesias: Array<{ sorpresa: boolean; cantidad: number; motivo: string; vence_en: string | null }> | null
@@ -385,23 +387,25 @@ function seccionLink(codigo: string, locales: LocalPub[] | null): HTMLElement[] 
 /**
  * IDEA A-008 (18-dic): «Su tarjeta para los huéspedes». La tarjeta de Satori con el MISMO QR de arriba (`urlReferente`):
  * «Descargar para imprimir» (PDF A5) y «Compartir por WhatsApp» (imagen 1080×1920; ver tarjetaCompartir.ts). El nombre
- * grande es el del anfitrión (el portal no trae su negocio: sumarlo es un cambio de la base). El pie nombra el local solo
- * con uno encendido (LC-ML). La imagen se prepara apenas se arma la sección, para compartirla dentro del toque.
+ * grande es el del negocio del anfitrión (mig 278, el mismo de la ficha del manager); sin negocio, o sin la 278, el de la
+ * persona. El pie nombra el local solo con uno encendido (LC-ML). La imagen se prepara a pedido (`prepararAlVer`): no al
+ * abrir el portal, sino cuando la sección se ve o al apoyar el dedo en «Compartir», para poder compartirla dentro del
+ * toque (iOS). En la computadora (sin compartir archivos) no se prepara nunca: va a wa.me con el texto.
  */
 function seccionTarjeta(p: Portal, locales: LocalPub[] | null): HTMLElement {
   const lugar = lugarDelMensaje(locales)
   const link = urlReferente(p.codigo)
-  const datos = { negocio: p.nombre, codigo: p.codigo, url: link, lugar }
+  const datos = { negocio: nombreTarjeta(p), codigo: p.codigo, url: link, lugar }
   const estado = h('p', { class: 'sub', role: 'status' })
   const decir = (txt: string) => { estado.textContent = txt; anunciar(txt) }
   let png: File | null = null
   let preparando: Promise<File> | null = null
-  // la plantilla (y qrcode) se cargan aparte, recién con el portal del anfitrión
+  // la plantilla (y qrcode) se cargan aparte, recién cuando hacen falta
   const tarjeta = () => import('./tarjetaReferente')
   const prepararPng = () => (preparando ??= tarjeta()
     .then(async m => (png = new File([await m.tarjetaPng(datos)], m.archivoTarjeta(p.codigo, 'png'), { type: 'image/png' })))
     .catch(e => { preparando = null; throw e }))
-  void prepararPng().catch(() => { /* se reintenta al tocar */ })
+  const prepararCallado = () => { void prepararPng().catch(() => { /* se reintenta al tocar */ }) }
   const imprimir = h('button', { type: 'button', class: 'btn' }, t.tarjeta_imprimir) as HTMLButtonElement
   imprimir.addEventListener('click', async () => {
     imprimir.disabled = true; decir(t.tarjeta_generando)
@@ -427,11 +431,17 @@ function seccionTarjeta(p: Portal, locales: LocalPub[] | null): HTMLElement {
     catch { decir(t.tarjeta_error) }
     finally { compartir.disabled = false }
   })
-  return h('section', { class: 'tarjeta', id: 'tarjeta', 'aria-label': t.tarjeta_titulo },
+  const seccion = h('section', { class: 'tarjeta', id: 'tarjeta', 'aria-label': t.tarjeta_titulo },
     h('h2', {}, t.tarjeta_titulo),
     h('p', {}, t.tarjeta_txt),
     h('div', { class: 'fila' }, imprimir, compartir),
     estado)
+  // solo donde se comparte la imagen (celular): a pedido, nunca al abrir
+  if (comparteImagenes(navigator)) {
+    compartir.addEventListener('pointerdown', prepararCallado, { once: true })
+    prepararAlVer(seccion, prepararCallado, window as unknown as EntornoDiferido)
+  }
+  return seccion
 }
 
 /** (16-nov) «Reservar una mesa» en la pestaña del anfitrión: el OpenTable de su local con la campaña `referente`; sin link, nada. */

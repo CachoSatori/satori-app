@@ -83,6 +83,25 @@ try {
     await page.screenshot({ path: archivo });
     if (enLogin) fallo = true;
     console.log(JSON.stringify({ rol, ruta, final: fin, llego: fin === ruta, appLista: lista, entro: !enLogin, menu, captura: archivo }));
+    // (281) Pasos opcionales dentro de la ruta, para llegar a pantallas sin URL propia (p. ej. la ficha de un negocio):
+    // PASOS='{"/club": [{"click": "Negocios"}, {"fill": ["placeholder", "valor"]}, {"shot": "ficha"}]}'. Solo clics por
+    // texto visible, rellenar por placeholder y capturas; nunca escribe en la base por su cuenta (lo que haga la pantalla
+    // con un clic, sí: usalo solo con datos de prueba).
+    const pasos = (() => { try { return JSON.parse(process.env.PASOS || '{}')[ruta] || [] } catch { return [] } })();
+    for (const [j, p] of pasos.entries()) {
+      try {
+        if (p.click) await page.getByText(p.click, { exact: !!p.exacto }).nth(p.nth ?? 0).click({ timeout: 15000 });
+        if (p.fill) await page.getByPlaceholder(p.fill[0]).first().fill(p.fill[1], { timeout: 15000 });
+        if (p.esperar) await page.getByText(p.esperar).first().waitFor({ timeout: 20000 });
+        await page.waitForTimeout(p.ms ?? 1500);
+        if (p.shot) {
+          const a = `${caps}/${String(i + 1).padStart(2, '0')}-${String(j + 1).padStart(2, '0')}-${p.shot.replace(/[^a-z0-9]+/gi, '_')}.png`;
+          await page.screenshot({ path: a, fullPage: !!p.completa });
+          const texto = p.leer ? (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 4000) : undefined;
+          console.log(JSON.stringify({ rol, ruta, paso: p.shot, captura: a, texto }));
+        }
+      } catch (e) { console.log(JSON.stringify({ rol, ruta, paso: j + 1, error: String(e).slice(0, 200) })); }
+    }
   }
   await page.evaluate(() => localStorage.clear());   // la sesión no queda en el perfil (igual es efímero)
 } finally {

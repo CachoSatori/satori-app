@@ -22,6 +22,7 @@ describe('Reportes · pestaña Negocios', () => {
     api.getRankingNegocios.mockReset().mockResolvedValue([
       { negocio_id: 'a', nombre: 'Hotel Ficticio', tipo: 'hotel', activo: true, equipo_activos: 4, personas: 12, tarjetas: 5 },
       { negocio_id: 'b', nombre: 'Tienda Cerrada', tipo: 'tienda', activo: false, equipo_activos: 0, personas: 2, tarjetas: 1 },
+      { negocio_id: 'c', nombre: 'Host Quieto', tipo: 'host', activo: true, equipo_activos: 3, personas: 0, tarjetas: 0 },
     ])
   })
 
@@ -35,6 +36,10 @@ describe('Reportes · pestaña Negocios', () => {
     expect([...fila.querySelectorAll('td')].map(td => td.textContent)).toEqual(['1', 'Hotel Ficticio Hotel', '12', '5', '4'])
     expect(screen.getByText(/Tienda Cerrada \(inactivo\)/)).toBeTruthy()
     const total = screen.getByText('Total').closest('tr')!
-    expect([...total.querySelectorAll('td')].map(td => td.textContent)).toEqual(['', 'Total', '14', '6', '4'])
+    expect([...total.querySelectorAll('td')].map(td => td.textContent)).toEqual(['', 'Total', '14', '6', '7'])
+    // los que no trajeron gente quedan detrás de «Ver todos» (el total igual los cuenta)
+    expect(screen.queryByText(/Host Quieto/)).toBeNull()
+    fireEvent.click(screen.getByText('Ver todos (1 negocio sin personas este mes)'))
+    expect(screen.getByText(/Host Quieto/)).toBeTruthy()
   })
 })

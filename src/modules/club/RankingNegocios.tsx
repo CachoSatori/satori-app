@@ -14,6 +14,8 @@ const n0 = (n: number) => Number(n ?? 0).toLocaleString('de-DE', { maximumFracti
 export default function RankingNegocios({ mes, local }: { mes: string; local: string | null }) {
   const [filas, setFilas] = useState<FilaRankingNegocio[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // con muchos negocios (staging: 170), por defecto solo los que trajeron gente; «Ver todos» muestra el resto
+  const [todos, setTodos] = useState(false)
   useEffect(() => {
     let vivo = true
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -23,6 +25,9 @@ export default function RankingNegocios({ mes, local }: { mes: string; local: st
       .catch(e => { if (vivo) setError(aClubError(e).message) })
     return () => { vivo = false }
   }, [mes, local])
+  const conGente = (filas ?? []).filter(f => Number(f.personas) > 0)
+  const sinGente = (filas ?? []).length - conGente.length
+  const visibles = todos ? (filas ?? []) : conGente
   const tot = (k: 'personas' | 'tarjetas' | 'equipo_activos') => (filas ?? []).reduce((s, f) => s + Number(f[k] ?? 0), 0)
   return (
     <Card>
@@ -41,7 +46,8 @@ export default function RankingNegocios({ mes, local }: { mes: string; local: st
               <th>#</th><th>Negocio</th><th>Personas</th><th>Tarjetas</th><th>Equipo activo</th>
             </tr></thead>
             <tbody>
-              {filas.map((f, i) => (
+              {visibles.length === 0 && <tr><td /><td colSpan={4} style={{ color: C.muted }}>Ningún negocio trajo gente este mes.</td></tr>}
+              {visibles.map((f, i) => (
                 <tr key={f.negocio_id} style={{ borderTop: `1px solid ${C.panel}`, color: f.activo ? undefined : C.muted }}>
                   <td>{i + 1}</td>
                   <td>{f.nombre}{f.activo ? '' : ' (inactivo)'} <span style={{ color: C.muted, fontSize: '0.78rem' }}>{TIPO_NEGOCIO_LABEL[f.tipo] ?? f.tipo}</span></td>
@@ -53,6 +59,12 @@ export default function RankingNegocios({ mes, local }: { mes: string; local: st
               </tr>
             </tbody>
           </table>
+          {sinGente > 0 && (
+            <button type="button" onClick={() => setTodos(v => !v)}
+              style={{ marginTop: 8, background: 'none', border: 'none', color: C.teal, cursor: 'pointer', padding: 0, fontSize: '0.85rem', textDecoration: 'underline' }}>
+              {todos ? 'Ver solo los que trajeron gente' : `Ver todos (${sinGente} ${sinGente === 1 ? 'negocio' : 'negocios'} sin personas este mes)`}
+            </button>
+          )}
         </div>
       )}
     </Card>

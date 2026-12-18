@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 // @ts-expect-error módulo .mjs sin tipos
-import { evaluarBash, evaluarMerge, evaluarMcpSupabase, rutasDeArchivo, psqlRemoto, arbolGit, globNombraProtegido } from './guardia.mjs'
+import { evaluarBash, evaluarMerge, evaluarMcpSupabase, rutasDeArchivo, psqlRemoto, arbolGit, globNombraProtegido, nombraSagrado, mcpNegadaEnProd } from './guardia.mjs'
 // @ts-expect-error módulo .mjs sin tipos
 import { relojCR, ventanaD1 } from './hora.mjs'
 // @ts-expect-error módulo .mjs sin tipos
@@ -21,13 +21,13 @@ let raiz: string
 
 type InfoPR = { numero: number, cabeza: string, archivos: string[] } | { error: string }
 type Arbol = { archivos: string[] } | { error: string } | null
-function ctx(opc: { ahora?: string, env?: Record<string, string>, rama?: string, pr?: InfoPR, arboles?: Record<string, Arbol> } = {}) {
+function ctx(opc: { ahora?: string, env?: Record<string, string>, rama?: string, pr?: InfoPR, arboles?: Record<string, Arbol>, agente?: string, archivos?: Record<string, string> } = {}) {
   return {
-    raiz, cwd: raiz, env: opc.env ?? {},
+    raiz, cwd: raiz, env: opc.env ?? {}, agente: opc.agente ?? null,
     ahora: new Date(opc.ahora ?? '2026-11-20T15:00:00Z'), // 09:00 CR: ventana libre
     ramaActual: () => opc.rama ?? 'claude/tema',
     consultarPR: () => opc.pr ?? { numero: 305, cabeza: CABEZA, archivos: ['src/a.ts'] },
-    leerArchivo: () => null,
+    leerArchivo: (ruta: string) => opc.archivos?.[ruta] ?? null,
     arbolDe: (_dir: string, ref: string): Arbol => opc.arboles?.[ref] ?? null, // por defecto: no es un ref
   }
 }
@@ -441,14 +441,38 @@ describe('herramientas MCP de Supabase', () => {
     expect(evaluarMcpSupabase('mcp__Supabase__execute_sql', sql(REF_STAGING, 'drop table t'), ctx())).toMatch(/drop/)
     expect(evaluarMcpSupabase('mcp__Supabase__execute_sql', sql(REF_STAGING, 'begin; drop table t; rollback;'), ctx())).toBeNull()
   })
-  it('apply_migration y deploy_edge_function contra prod piden turno; lecturas no', () => {
-    expect(evaluarMcpSupabase('mcp__Supabase__apply_migration', { project_id: REF_PROD, name: 'x', query: 'create table t (a int)' }, ctx())).toMatch(/turno de prod/)
-    expect(evaluarMcpSupabase('mcp__Supabase__deploy_edge_function', { project_id: REF_PROD, name: 'f' }, ctx())).toMatch(/turno de prod/)
+  it('candado 18-dic: apply_migration, deploy_edge_function y secretos contra prod se niegan siempre (con turno también); lecturas no', () => {
+    const negadas: [string, object][] = [
+      ['mcp__Supabase__apply_migration', { project_id: REF_PROD, name: 'x', query: 'create table t (a int)' }],
+      ['mcp__Supabase__deploy_edge_function', { project_id: REF_PROD, name: 'f' }],
+      ['mcp__Supabase__create_edge_function_secret', { project_id: REF_PROD, name: 'S' }],
+      ['mcp__claude_ai_Supabase__apply_migration', { project_id: REF_PROD, name: 'x', query: 'select 1' }], // otro prefijo de conector
+      ['mcp__Supabase__apply_migration', { name: 'x', query: 'create table t (a int)' }], // sin project_id: falla cerrado
+      ['mcp__Supabase__delete_edge_function_secret', { name: 'S' }],
+    ]
+    for (const [n, i] of negadas) expect(evaluarMcpSupabase(n, i, ctx()), n).toMatch(/candado del 18-dic/)
+    marca('turno-prod.local', 'TURNO DE PROD · 2026-11-20')
+    marca('migracion-firmada.local', createHash('sha256').update('create table t (a int)\n').digest('hex'))
+    for (const [n, i] of negadas) expect(evaluarMcpSupabase(n, i, ctx()), `${n} con turno y firma`).toMatch(/candado del 18-dic/)
+    // Staging sigue igual: por project_id o por el conector de staging (que no lleva project_id).
     expect(evaluarMcpSupabase('mcp__Supabase__deploy_edge_function', { project_id: REF_STAGING, name: 'f' }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase('mcp__Supabase__apply_migration', { project_id: REF_STAGING, name: 'x', query: 'create table t (a int)' }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase('mcp__Supabase_STAGING__apply_migration', { name: 'x', query: 'select 1' }, ctx())).toBeNull()
+    // Lecturas de prod pasan (también listar secretos: solo nombre y digest).
     expect(evaluarMcpSupabase('mcp__Supabase__list_tables', { project_id: REF_PROD }, ctx())).toBeNull()
     expect(evaluarMcpSupabase('mcp__Supabase__get_logs', { project_id: REF_PROD }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase('mcp__Supabase__list_edge_function_secrets', { project_id: REF_PROD }, ctx())).toBeNull()
+    // execute_sql sigue: lectura libre; escritura con turno (script firmado).
+    expect(evaluarMcpSupabase('mcp__Supabase__execute_sql', { project_id: REF_PROD, query: 'select 1' }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase('mcp__Supabase__execute_sql', { project_id: REF_PROD, query: 'insert into t values (1)' }, ctx())).toBeNull()
+    expect(mcpNegadaEnProd('apply_migration')).toBe(true)
+    expect(mcpNegadaEnProd('list_edge_function_secrets')).toBe(false)
+    expect(mcpNegadaEnProd('execute_sql')).toBe(false)
+  })
+  it('otras escrituras contra prod (ramas, pausa) siguen pidiendo turno, como antes', () => {
+    expect(evaluarMcpSupabase('mcp__Supabase__create_branch', { project_id: REF_PROD }, ctx())).toMatch(/turno de prod/)
     marca('turno-prod.local', 'TURNO DE PROD · 2026-11-20')
-    expect(evaluarMcpSupabase('mcp__Supabase__deploy_edge_function', { project_id: REF_PROD, name: 'f' }, ctx())).toBeNull()
+    expect(evaluarMcpSupabase('mcp__Supabase__create_branch', { project_id: REF_PROD }, ctx())).toBeNull()
   })
   it('SATORI_ENTORNO=staging-agentes: todo lo que no sea staging se niega (lectura incluida), y sin merges', () => {
     const env = { SATORI_ENTORNO: 'staging-agentes' }
@@ -463,6 +487,95 @@ describe('herramientas MCP de Supabase', () => {
     expect(evaluarBash(`curl -X POST https://api.supabase.com/v1/projects/${REF_PROD}/database/query -d '{"query":"select 1"}'`, ctx({ env }))).toMatch(/staging-agentes/)
     expect(evaluarBash('git push origin main', ctx({ env }))).toMatch(/Bloqueado/)
   })
+})
+
+describe('candado 18-dic: sagrados por Bash', () => {
+  const CU = 'src/modules/cash/cashUtils.ts'
+  const bloquea = [
+    `sed -i 's/a/b/' ${CU}`,
+    `sed -i.bak -e 's/a/b/' src/shared/utils/tipCalculations.ts`,
+    `echo x > ${CU}`,
+    `echo x >> src/modules/cash/cierrePozo.ts`,
+    `cat /tmp/x | tee ${CU}`,
+    `printf x | tee -a src/pos/posFiscal.ts`,
+    `mv /tmp/x.ts ${CU}`,
+    `mv ${CU} /tmp/x.ts`,
+    `cp /tmp/x.ts ${CU}`,
+    `cp -t src/modules/cash /tmp/cashUtils.ts`,
+    `rm ${CU}`,
+    `perl -pi -e 's/a/b/' ${CU}`,
+    `python3 -c "open('${CU}','w').write('x')"`,
+    `node -e "require('fs').writeFileSync('src/modules/cash/cashUtils.ts','')"`,
+    `git apply /tmp/p.patch`,
+    `patch -p1 < /tmp/p.patch`,
+    `git mv ${CU} src/x.ts`,
+    `git rm ${CU}`,
+    `git checkout otra-rama -- ${CU}`,
+    `git checkout -- ${CU}`,
+    `git restore ${CU}`,
+    `git restore --source=HEAD~1 ${CU}`,
+    `sed -i 's/a/b/' src/modules/cash/*.ts`,
+    `bash -c "sed -i 's/a/b/' ${CU}"`,
+    `cd src/modules/cash && sed -i 's/a/b/' cashUtils.ts`,
+    `dd if=/tmp/x of=${CU}`,
+  ]
+  const archivos = { '/tmp/p.patch': '--- a/src/modules/cash/cashUtils.ts\n+++ b/src/modules/cash/cashUtils.ts\n' }
+  for (const c of bloquea) it(`bloquea: ${c}`, () => expect(evaluarBash(c, ctx({ archivos }))).toMatch(/sagrado/))
+  const pasa = [
+    `cat ${CU}`,
+    `git hash-object ${CU}`,
+    `git diff origin/main -- ${CU}`,
+    `grep -n computeTotals ${CU}`,
+    'npx vitest run src/modules/cash/cashUtils.test.ts',
+    `git checkout origin/main -- ${CU}`,
+    `git restore --source=origin/main ${CU}`,
+    `git restore --source origin/main -- ${CU}`,
+    `git restore --staged ${CU}`,
+    `cp ${CU} /tmp/copia.ts`,
+    `git add ${CU}`,
+    `sed -n 1,20p ${CU}`,
+    `sed -i 's/a/b/' src/modules/cash/otro.ts`,
+    `echo x > src/modules/cash/cashUtils.test.ts`,
+    'git apply /tmp/otro.patch',
+    `git apply --check /tmp/p.patch`,
+    'rm /tmp/x/*.ts',
+  ]
+  const archivos2 = { ...archivos, '/tmp/otro.patch': '--- a/src/a.ts\n+++ b/src/a.ts\n' }
+  for (const c of pasa) it(`deja pasar: ${c}`, () => expect(evaluarBash(c, ctx({ archivos: archivos2 }))).toBeNull())
+  it('nombraSagrado: ruta, nombre suelto y glob que lo alcanza (fuera de /tmp)', () => {
+    expect(nombraSagrado('cashUtils.ts')).toBe(true)
+    expect(nombraSagrado('src/modules/cash/cash*.ts')).toBe(true)
+    expect(nombraSagrado('src/modules/cash/cashUtils.test.ts')).toBe(false)
+    expect(nombraSagrado('/tmp/a/*.ts')).toBe(false)
+  })
+})
+
+describe('candado 18-dic: etiquetas del dueño', () => {
+  const sub = { agente: 'agente-123' }
+  const bloquea = [
+    'gh pr edit 571 --add-label ok-dueno-sagrados',
+    'gh pr edit 571 --add-label=ok-dueno-edge',
+    'gh issue edit 571 --add-label ok-dueno-checks',
+    'gh api repos/CachoSatori/satori-app/issues/571/labels -f "labels[]=ok-dueno-sagrados"',
+    'gh api -X POST repos/CachoSatori/satori-app/issues/571/labels -f labels[]=ok-dueno-checks',
+    'gh api repos/CachoSatori/satori-app/issues/571/labels --input /tmp/no-se-lee.json',
+    `curl -X POST https://api.github.com/repos/CachoSatori/satori-app/issues/571/labels -d labels=ok-dueno-sagrados`,
+    'bash -c "gh pr edit 571 --add-label ok-dueno-sagrados"',
+  ]
+  for (const c of bloquea) {
+    it(`subagente: bloquea ${c}`, () => expect(evaluarBash(c, ctx(sub))).toMatch(/etiquetas del dueño/))
+    it(`staging-agentes: bloquea ${c}`, () => expect(evaluarBash(c, ctx({ env: { SATORI_ENTORNO: 'staging-agentes' } }))).toMatch(/etiquetas del dueño/))
+    it(`sesión principal: pasa ${c}`, () => expect(evaluarBash(c, ctx())).toBeNull())
+  }
+  const pasa = [
+    'gh pr edit 571 --add-label documentacion',
+    'gh pr edit 571 --remove-label ok-dueno-sagrados',
+    'gh api repos/CachoSatori/satori-app/issues/571/labels',
+    'gh pr view 571 --json labels',
+    'grep -rn ok-dueno-sagrados scripts/ci',
+    'gh label list',
+  ]
+  for (const c of pasa) it(`subagente: deja pasar ${c}`, () => expect(evaluarBash(c, ctx(sub))).toBeNull())
 })
 
 describe('lector de shell', () => {
@@ -488,6 +601,19 @@ describe('CLI (exit codes reales)', () => {
   it('deja pasar con exit 0', () => {
     expect(correr({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: raiz }).status).toBe(0)
     expect(correr({ tool_name: 'mcp__Supabase__list_tables', tool_input: { project_id: REF_PROD }, cwd: raiz }).status).toBe(0)
+  })
+  it('candado 18-dic por CLI: apply_migration a prod exit 2; a staging y execute_sql de lectura en prod exit 0', () => {
+    const r = correr({ tool_name: 'mcp__Supabase__apply_migration', tool_input: { project_id: REF_PROD, name: 'x', query: 'select 1' }, cwd: raiz }, { SATORI_TURNO_PROD: 'TURNO DE PROD · 2026-11-20' })
+    expect(r.status).toBe(2)
+    expect(r.stderr).toMatch(/candado del 18-dic/)
+    expect(correr({ tool_name: 'mcp__Supabase__apply_migration', tool_input: { project_id: REF_STAGING, name: 'x', query: 'create table t (a int)' }, cwd: raiz }).status).toBe(0)
+    expect(correr({ tool_name: 'mcp__Supabase__execute_sql', tool_input: { project_id: REF_PROD, query: 'select 1' }, cwd: raiz }).status).toBe(0)
+  })
+  it('candado 18-dic por CLI: sagrado por sed -i exit 2; etiqueta del dueño desde un subagente (agent_id) exit 2, desde la principal exit 0', () => {
+    expect(correr({ tool_name: 'Bash', tool_input: { command: "sed -i 's/a/b/' src/modules/cash/cashUtils.ts" }, cwd: raiz }).status).toBe(2)
+    const etiqueta = { tool_name: 'Bash', tool_input: { command: 'gh pr edit 571 --add-label ok-dueno-sagrados' }, cwd: raiz }
+    expect(correr({ ...etiqueta, agent_id: 'sub-1' }).status).toBe(2)
+    expect(correr(etiqueta).status).toBe(0)
   })
   it('MCP con staging-agentes: exit 2 fuera de staging', () => {
     const r = correr({ tool_name: 'mcp__Supabase__get_project', tool_input: { project_id: REF_PROD }, cwd: raiz }, { SATORI_ENTORNO: 'staging-agentes' })

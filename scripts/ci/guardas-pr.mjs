@@ -4,6 +4,9 @@
 //        nada (ESTADO, regla 2). Excepción: etiqueta `ok-dueno-edge`.
 //   R14  nunca modificar, borrar ni renombrar un supabase/migrations/*.sql que ya existía en la base (ESTADO, regla 10),
 //        salvo una renumeración registrada con `origen` en supabase/migraciones-reservadas.json.
+//   R-SAG un sagrado (cashUtils.ts, tipCalculations.ts, cierrePozo.ts, posFiscal.ts: modificar, borrar, renombrar) o la tabla
+//        «Sagrados» de ESTADO.md: FALLA salvo la etiqueta `ok-dueno-sagrados` (firma del dueño; ver sagrados-pr.mjs). gate.sh
+//        corre además la versión de R-SAG de la BASE, para que un PR no apague su juez editando estos scripts.
 // Base: GATE_BASE (gate.sh la fija en el CI de un PR a HEAD^1 de la fusión = cabeza ACTUAL de main, no el base.sha viejo del
 // evento: con el viejo, todo lo que entró a main después contaría como del PR); sin ella, el merge-base con origin/main si existe; sin ninguna, se salta
 // y lo dice, también en pantalla vía gate.sh (en el CI de un push a main no hay base). En el CI de un PR sin base: FAIL. Etiquetas: GATE_LABELS, separadas por coma o salto de línea.
@@ -13,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { revisarRepo } from './edgeConfig.mjs'
+import { correrSagrados } from './sagrados-pr.mjs'
 
 export const ETIQUETA_EDGE = 'ok-dueno-edge'
 
@@ -80,7 +84,7 @@ export function correr(env = process.env) {
       console.log('::error title=Guarda del PR::guardas-pr: FALLA, en el CI de un PR no se pudo calcular la base (HEAD^1 de la fusión). Sin ella R04 y R14 no corren: se rechaza antes que dejarlas en silencio.')
       return 1
     }
-    console.log('guardas-pr: AVISO sin base contra la que comparar (push a main o sin origin/main): se SALTAN R04 y R14. Con origin/main (git fetch origin) corren.')
+    console.log('guardas-pr: AVISO sin base contra la que comparar (push a main o sin origin/main): se SALTAN R04, R14 y R-SAG. Con origin/main (git fetch origin) corren.')
     return 0
   }
   const cambios = parsearNameStatus(git(['diff', '--name-status', '-M', '--diff-filter=ADMR', `${base}...HEAD`, '--', 'supabase/functions', 'supabase/config.toml', 'supabase/migrations'], cwd))
@@ -89,7 +93,9 @@ export function correr(env = process.env) {
   const problemas = evaluar({ cambios, etiquetas, registro, config: revisarRepo(cwd) })
   for (const p of problemas) console.log(`::error title=Guarda del PR::${p}`)
   if (!problemas.length) console.log(`guardas-pr: R04 y R14 ok contra ${base.slice(0, 8)} (${cambios.length} cambios en supabase/).`)
-  return problemas.length ? 1 : 0
+  const sag = correrSagrados({ ...env, GATE_ROOT: cwd, GATE_BASE: base }, 'R-SAG')
+  for (const l of sag.lineas) console.log(l.startsWith('::') ? l : `guardas-pr: ${l}`)
+  return problemas.length || sag.codigo ? 1 : 0
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(correr())

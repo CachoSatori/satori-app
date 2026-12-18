@@ -8,10 +8,14 @@
 //   · merge de PR fuera de la regla D1 (hora CR) o con una cabeza que no es el SHA firmado (PR solo de .md: exento del SHA);
 //   · SQL con drop / delete / truncate fuera de begin … rollback; SQL a prod sin turno de prod; ref no literal;
 //   · DELETE por PostgREST (curl -X DELETE a <ref>.supabase.co/rest/v1);
-//   · herramientas MCP de Supabase: contra prod, leer pasa y escribir (SQL de escritura, DDL, migración, deploy,
-//     secretos, ramas) pide el turno de prod;
+//   · herramientas MCP de Supabase: contra prod, leer pasa y escribir (SQL de escritura o DDL por execute_sql, ramas, …) pide
+//     el turno de prod; migración, deploy de Edge y secretos, negados (abajo);
 //   · con SATORI_ENTORNO=staging-agentes: toda herramienta MCP de Supabase o SQL por Bash fuera del ref de staging, y
 //     todo merge de PR (el push a main ya está frenado siempre).
+//   · (18-dic, candados) escribir un sagrado por shell (sed -i, >, tee, mv/cp hacia él, perl -i, código que lo abre para
+//     escribir, git apply/patch/mv/rm, git checkout/restore desde otra fuente que origin/main); un subagente o staging-agentes
+//     poniendo las etiquetas ok-dueno-*; apply_migration / deploy_edge_function / secretos del conector contra PROD (o sin
+//     project_id fuera del conector de staging), siempre, con o sin turno.
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -26,7 +30,7 @@ import { leerMarca, okNocheValido, turnoProdValido, shasFirmados, shaFirmadoCoin
 /**
  * @typedef {{ numero: number, cabeza: string, archivos: string[], titulo?: string } | { error: string }} InfoPR
  * @typedef {{
- *   raiz: string, cwd: string, env: Record<string, string | undefined>, ahora: Date,
+ *   raiz: string, cwd: string, env: Record<string, string | undefined>, ahora: Date, agente?: string | null,
  *   ramaActual: (dir: string) => string,
  *   consultarPR: (selector: string | null, repo: string, cwd: string) => InfoPR,
  *   leerArchivo: (ruta: string) => string | null,
@@ -159,22 +163,37 @@ export function psqlRemoto(args, asignaciones = []) {
 const MCP_LECTURA = /^(list_|get_|search_|generate_|query_)/
 
 /**
+ * Candado del conector de prod (decisión del dueño, 18-dic): estas herramientas NUNCA corren contra prod por el conector,
+ * con o sin turno o marca de firma. Las migraciones y las Edge entran solo por merge → Branching (ESTADO, reglas 1 y 2); los
+ * secretos los cambia el dueño en el panel. Por SUFIJO del nombre (el prefijo del conector cambia entre sesiones). Leer
+ * secretos (`list_…`/`get_…`: solo nombre y digest) sigue libre.
+ */
+export function mcpNegadaEnProd(herramienta) {
+  if (herramienta === 'apply_migration' || herramienta === 'deploy_edge_function') return true
+  return /secret/i.test(herramienta) && !MCP_LECTURA.test(herramienta)
+}
+
+/**
  * PreToolUse de cualquier herramienta MCP de Supabase (`mcp__<servidor con supabase>__<herramienta>`).
  * @returns {string | null}
  */
 export function evaluarMcpSupabase(nombre, toolInput, ctx) {
   const herramienta = nombre.split('__').pop() ?? ''
+  const servidor = nombre.split('__').slice(1, -1).join('__')
   const ref = String(toolInput?.project_id ?? '')
   const origen = `MCP ${herramienta}`
+  // Falla cerrado: sin project_id no se sabe a dónde va, salvo el conector de staging (no lleva project_id: solo staging).
+  if (mcpNegadaEnProd(herramienta) && (ref === REF_PROD || (!ref && !/staging/i.test(servidor)))) {
+    return `${origen} contra PROD${ref ? '' : ' (sin project_id: se trata como prod)'}: negado siempre, con o sin turno o firma (candado del 18-dic). ` +
+      'Migraciones y Edge entran solo por merge → Branching (ESTADO, reglas 1 y 2); un secreto lo cambia el dueño en el panel. ' +
+      `En staging (${REF_STAGING}) sigue libre. Un script de datos firmado va por execute_sql con turno de prod.`
+  }
   if (esStagingAgentes(ctx) && ref !== REF_STAGING) {
     return `${origen}: SATORI_ENTORNO=staging-agentes solo permite herramientas de Supabase sobre staging (${REF_STAGING}); project_id = «${ref || 'ninguno'}».`
   }
   if (herramienta === 'execute_sql' || herramienta === 'apply_migration') {
     const sql = String(toolInput?.query ?? '')
-    if (herramienta === 'apply_migration' && ref === REF_PROD) {
-      const m = exigirTurnoProd(ctx, origen, 'migración')
-      if (m) return m
-    }
+    // apply_migration contra prod ya lo negó el candado de arriba; acá llega solo hacia staging.
     return evaluarSQLaRef(sql, ref ? [ref] : [], ctx, origen)
   }
   if (MCP_LECTURA.test(herramienta)) return null
@@ -390,6 +409,132 @@ export function evaluarGitAddForzado(resto, base, ctx) {
   return alcanza ? 'git add -f que alcanza .claude/: las marcas y settings.local.json no se versionan (el gate lo controla). Agregá los archivos puntuales sin -f.' : null
 }
 
+// ---- Sagrados por Bash (candado del 18-dic; ESTADO, regla 8) ---------------------------------------------------------
+// `permissions.deny` niega Edit/Write/MultiEdit/NotebookEdit sobre los sagrados; acá se frena escribirlos por shell. Barrera
+// blanda como el resto de la guardia (no expande variables; `find -exec`, `xargs` o una ruta armada con `+` pasan): la fuerte
+// es R-SAG en el Gate (scripts/ci/sagrados-pr.mjs, etiqueta `ok-dueno-sagrados`). Leer (cat, git diff, git hash-object,
+// grep, vitest) pasa, y también la restauración que pide sagrados.test.ts: `git checkout origin/main -- <sagrado>` o
+// `git restore --source=origin/main <sagrado>`.
+export const NOMBRES_SAGRADOS = ['cashUtils.ts', 'tipCalculations.ts', 'cierrePozo.ts', 'posFiscal.ts']
+const RE_SAGRADO_RUTA = /(?:^|[/\\])(?:cashUtils|tipCalculations|cierrePozo|posFiscal)\.ts$/
+const RE_SAGRADO_TEXTO = /\b(?:cashUtils|tipCalculations|cierrePozo|posFiscal)\.ts\b/
+const ESCRIBEN_SI_NOMBRA = new Set(['mv', 'rm', 'unlink', 'shred', 'truncate', 'touch', 'ln', 'tee'])
+const COPIAN = new Set(['cp', 'rsync', 'install'])
+const INTERPRETES = /^(?:python[\d.]*|node|nodejs|deno|bun|ruby|perl|php)$/
+const RE_CODIGO_ESCRIBE = /open\s*\(|writeFile|appendFile|write_text|write_bytes|\.write\s*\(|unlink|rename|rmSync|os\.remove|shutil\.|truncate|copyFile|createWriteStream/
+const ORIGEN_RESTAURAR = 'origin/main'
+
+/** ¿La palabra nombra un sagrado (ruta o glob en el último segmento que lo alcanza; fuera de /tmp)? */
+export function nombraSagrado(palabra) {
+  const p = String(palabra ?? '')
+  if (RE_SAGRADO_RUTA.test(p)) return true
+  const ultimo = p.split('/').pop() ?? ''
+  if (!/[*?[]/.test(ultimo) || p.startsWith('/tmp/')) return false
+  const re = globARegex(ultimo)
+  return NOMBRES_SAGRADOS.some(n => re.test(n))
+}
+
+/** Archivos que un `git apply` / `patch` va a leer: rutas posicionales y `< archivo`. */
+function textosDeParche(args, redirecciones, ctx, s) {
+  const rutas = [...args.filter(a => !a.startsWith('-')), ...redirecciones.filter(r => r.op === '<').map(r => r.destino)]
+  const textos = rutas.map(r => ctx.leerArchivo(r) ?? '')
+  if (s.stdin) textos.push(s.stdin)
+  return textos
+}
+
+/** ¿Este comando simple escribe un sagrado por shell? @returns {string | null} motivo */
+export function evaluarEscrituraSagrado(s, ctx) {
+  const { prog, args } = programa(s.palabras)
+  const pos = args.filter(a => !a.startsWith('-'))
+  const motivo = que => `Bloqueado: ${que} escribe un archivo sagrado (cashUtils.ts, tipCalculations.ts, cierrePozo.ts, posFiscal.ts; ESTADO, regla 8). ` +
+    `No se tocan sin la firma del dueño (candado del 18-dic). Para deshacer un cambio: git checkout ${ORIGEN_RESTAURAR} -- <ruta>.`
+  const red = s.redirecciones.find(r => />/.test(r.op) && nombraSagrado(r.destino))
+  if (red) return motivo(`la redirección «${red.op} ${red.destino}»`)
+  if (ESCRIBEN_SI_NOMBRA.has(prog) && pos.some(nombraSagrado)) return motivo(prog)
+  if (COPIAN.has(prog)) {
+    const conDestinoOpcion = args.some(a => a === '-t' || a.startsWith('--target-directory') || /^-[a-zA-Z]*t/.test(a))
+    if ((conDestinoOpcion && pos.some(nombraSagrado)) || (pos.length >= 2 && nombraSagrado(pos[pos.length - 1]))) return motivo(prog)
+  }
+  if (prog === 'dd' && args.some(a => a.startsWith('of=') && nombraSagrado(a.slice(3)))) return motivo('dd of=')
+  if ((prog === 'sed' || prog === 'perl' || prog === 'ruby') && args.some(a => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place')) && pos.some(nombraSagrado)) {
+    return motivo(`${prog} -i`)
+  }
+  if (INTERPRETES.test(prog)) {
+    const codigo = [...args, s.stdin ?? ''].join('\n')
+    if (RE_SAGRADO_TEXTO.test(codigo) && RE_CODIGO_ESCRIBE.test(codigo)) return motivo(`${prog} con código que abre para escribir`)
+  }
+  if (prog === 'patch' && [...pos, ...textosDeParche(args, s.redirecciones, ctx, s)].some(t => nombraSagrado(t) || RE_SAGRADO_TEXTO.test(t))) return motivo('patch')
+  if (prog === 'git') {
+    const { sub, resto } = subcomandoGit(args)
+    const rpos = resto.filter(a => !a.startsWith('-'))
+    if ((sub === 'apply' || sub === 'am') && [...rpos, ...textosDeParche(resto, s.redirecciones, ctx, s)].some(t => nombraSagrado(t) || RE_SAGRADO_TEXTO.test(t))) {
+      if (!resto.some(a => a === '--check' || a === '--stat' || a === '--numstat' || a === '--summary')) return motivo(`git ${sub}`)
+    }
+    if ((sub === 'mv' || sub === 'rm') && rpos.some(nombraSagrado)) return motivo(`git ${sub}`)
+    if (sub === 'checkout' || sub === 'restore') {
+      const corte = resto.indexOf('--')
+      const rutas = corte === -1 ? rpos : resto.slice(corte + 1)
+      if (!rutas.some(nombraSagrado)) return null
+      if (sub === 'restore') {
+        const soloIndice = resto.includes('--staged') && !resto.some(a => a === '--worktree' || a === '-W')
+        let fuente = null
+        for (let i = 0; i < resto.length; i++) {
+          const v = /^--source=(.+)$/.exec(resto[i])
+          if (v) fuente = v[1]
+          else if (resto[i] === '--source' || resto[i] === '-s') fuente = resto[i + 1] ?? null
+          else if (/^-s./.test(resto[i])) fuente = resto[i].slice(2)
+        }
+        if (soloIndice || fuente === ORIGEN_RESTAURAR) return null
+        return motivo('git restore sin --source=origin/main')
+      }
+      const antes = corte === -1 ? [] : resto.slice(0, corte).filter(a => !a.startsWith('-'))
+      if (corte !== -1 && antes.length === 1 && antes[0] === ORIGEN_RESTAURAR) return null
+      return motivo(`git checkout ${antes.join(' ') || '(sin origin/main)'}`)
+    }
+  }
+  return null
+}
+
+// ---- Etiquetas del dueño (candado del 18-dic) ------------------------------------------------------------------------
+// `ok-dueno-sagrados` (R-SAG), `ok-dueno-edge` (R04) y `ok-dueno-checks` (checks protegidos) son la señal del dueño en CI. Las
+// pone SOLO la sesión coordinadora después de la firma por chat: un subagente (`agent_id` en la entrada del hook) o una sesión
+// SATORI_ENTORNO=staging-agentes no las ponen (gh pr/issue edit --add-label, gh api …/labels, curl a la API). Sacar una etiqueta,
+// listarlas o leer un PR sigue libre. Barrera blanda: la fuerte es que la etiqueta solo vale con la firma escrita en el chat.
+export const ETIQUETAS_DUENO = ['ok-dueno-sagrados', 'ok-dueno-edge', 'ok-dueno-checks']
+const RE_ETIQUETA_DUENO = /ok-dueno-(?:sagrados|edge|checks)\b/
+/** ¿Corre dentro de un subagente? (Claude Code pone `agent_id` en la entrada del hook solo ahí; ver firma.mjs.) */
+export const esSubagente = ctx => !!ctx.agente
+
+/** @returns {string | null} */
+export function evaluarEtiquetaDueno(s, ctx) {
+  if (!esSubagente(ctx) && !esStagingAgentes(ctx)) return null
+  const { prog, args } = programa(s.palabras)
+  const texto = [...args, s.stdin ?? ''].join(' ')
+  const quien = esSubagente(ctx) ? 'un subagente' : 'SATORI_ENTORNO=staging-agentes'
+  const motivo = `Bloqueado: ${quien} no pone las etiquetas del dueño (${ETIQUETAS_DUENO.join(', ')}). La pone solo la sesión coordinadora después de la firma del dueño por chat (candado del 18-dic).`
+  if (prog === 'gh') {
+    const sub = args.filter(a => !a.startsWith('-'))
+    if ((sub[0] === 'pr' || sub[0] === 'issue') && sub[1] === 'edit') {
+      const agrega = args.some((a, i) => (a === '--add-label' && RE_ETIQUETA_DUENO.test(args[i + 1] ?? '')) || (a.startsWith('--add-label=') && RE_ETIQUETA_DUENO.test(a)))
+      return agrega ? motivo : null
+    }
+    if (sub[0] === 'api') {
+      const escribe = args.some(a => /^(-f|-F|--field|--raw-field|--input)$/.test(a) || /^--(field|raw-field|input)=/.test(a) || /^-[fF]./.test(a)) ||
+        /^(POST|PUT|PATCH)$/i.test(valorOpcion(args, ['-X', '--method']) ?? '')
+      if (!escribe) return null
+      if (RE_ETIQUETA_DUENO.test(texto)) return motivo
+      const entrada = valorOpcion(args, ['--input'])
+      if (entrada !== undefined && /\/labels\b/.test(texto)) {
+        const t = entrada === '-' ? s.stdin : ctx.leerArchivo(entrada)
+        if (t === null || t === undefined || RE_ETIQUETA_DUENO.test(t)) return motivo // ilegible: falla cerrado
+      }
+    }
+    return null
+  }
+  if ((prog === 'curl' || prog === 'wget' || prog === 'http' || prog === 'xh') && /api\.github\.com|\/labels\b/.test(texto) && RE_ETIQUETA_DUENO.test(texto)) return motivo
+  return null
+}
+
 /** @param {string} cmd @param {Contexto} ctx @returns {string | null} motivo del bloqueo */
 export function evaluarBash(cmd, ctx) {
   const cwdMal = evaluarCwdProtegido(cmd, ctx.cwd)
@@ -402,6 +547,14 @@ export function evaluarBash(cmd, ctx) {
     // Marcas y configuración de Claude Code: se leen, no se escriben por Bash.
     const protegido = escribeProtegido(prog, args, s.redirecciones)
     if (protegido) return `No se escribe por Bash una marca de habilitación ni la configuración de Claude Code (${protegido}). La pone el dueño o su sesión, con su OK (ver scripts/hooks/README.md).`
+
+    // Sagrados (candado del 18-dic): no se escriben por shell; restaurar desde origin/main sí.
+    const sagrado = evaluarEscrituraSagrado(s, ctx)
+    if (sagrado) return sagrado
+
+    // Etiquetas del dueño (ok-dueno-*): no las pone un subagente ni staging-agentes.
+    const etiqueta = evaluarEtiquetaDueno(s, ctx)
+    if (etiqueta) return etiqueta
 
     // .env*: no se lee.
     if (!SOLO_MIRA.has(prog)) {
@@ -540,7 +693,7 @@ export function main() {
   const raiz = env.CLAUDE_PROJECT_DIR || cwd
   /** @type {Contexto} */
   const ctx = {
-    raiz, cwd, env, ahora: relojHooks(env),
+    raiz, cwd, env, ahora: relojHooks(env), agente: entrada.agent_id ? String(entrada.agent_id) : null,
     ramaActual: ramaActualGit,
     consultarPR: consultarPRgh,
     leerArchivo: ruta => { try { return readFileSync(isAbsolute(ruta) ? ruta : resolve(cwd, ruta), 'utf8') } catch { return null } },
@@ -553,7 +706,7 @@ export function main() {
     else if (/^mcp__.*supabase.*__/i.test(herramienta)) motivo = evaluarMcpSupabase(herramienta, entrada.tool_input, ctx)
   } catch (e) {
     const cmd = JSON.stringify(entrada.tool_input ?? {})
-    if (/push|merge|supabase|psql|\.env|drop|delete|truncate/i.test(cmd + herramienta)) {
+    if (/push|merge|supabase|psql|\.env|drop|delete|truncate|cashUtils|tipCalculations|cierrePozo|posFiscal|ok-dueno-/i.test(cmd + herramienta)) {
       motivo = `La guardia no pudo analizar el comando (${e instanceof Error ? e.message : e}) y toca algo sensible: no pasa. Simplificalo.`
     }
   }

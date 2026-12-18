@@ -33,6 +33,7 @@ import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
 import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
+import { leerEncargado, textosEncargado } from './encargado'
 
 let idioma: Idioma = idiomaInicial()
 let t = TEXTOS[idioma]
@@ -510,8 +511,37 @@ async function paginaPortal(token: string) {
   pintar(
     h('h1', {}, t.portal_hola(p.nombre)),
     botonWallet(token, true),   // B2: un pase por persona (socio y/o anfitrión); en el portal, también «Actualizar mi pase»
+    seccionEncargado(token),    // mig 281: si es encargado de algún negocio, una sección por negocio (si no, nada)
     ...pestanas(p.socio ? [tarjetaResena(token, p), seccionSocio(token, p.socio)].filter((x): x is HTMLElement => !!x) : [], anfitrion),
   )
+}
+
+// ── Mig 281: el portal del ENCARGADO de un negocio ──
+// Se pide aparte (GET /api/portal/:token/encargado); si falla o no es encargado de nada, no se muestra nada. Una sección
+// por negocio a su cargo: avance hacia la meta del mes, el ranking del equipo (nombre de pila y tarjetas; nunca datos de
+// clientes), lo ganado (invitaciones y sorpresas) y dónde está su QR.
+function seccionEncargado(token: string): HTMLElement {
+  const caja = h('div', { class: 'encargado' })
+  void api<unknown>(`portal/${token}/encargado`).then(r => {
+    const secciones = r.ok ? leerEncargado(r.data) : []
+    caja.replaceChildren(...secciones.map(s => {
+      const x = textosEncargado(s, t, iso => fecha(iso, false))
+      const barra = h('div', { class: 'avance-barra', role: 'img', 'aria-label': x.avance },
+        ...Array.from({ length: s.meta }, (_, i) => h('span', { class: i < x.llenos ? 'lleno' : '' })))
+      return h('section', { class: 'tarjeta', 'aria-label': x.titulo },
+        h('h2', {}, x.titulo),
+        h('p', { class: 'sub' }, t.enc_rol),
+        h('div', { class: 'avance' + (s.tarjetas >= s.meta ? ' ganada' : '') },
+          h('p', {}, h('strong', {}, x.avance)), barra, h('p', {}, x.meta), h('p', { class: 'sub' }, t.enc_meta_txt)),
+        h('h3', {}, t.enc_ranking),
+        s.equipo.length === 0 ? h('p', { class: 'sub' }, t.enc_sin_equipo)
+          : h('ol', { class: 'ranking-equipo' }, ...s.equipo.map(m => h('li', {}, h('span', {}, m.nombre), ' · ', h('strong', {}, t.enc_tarjetas(m.tarjetas))))),
+        h('h3', {}, t.enc_ganado),
+        x.ganado.length === 0 ? h('p', { class: 'sub' }, t.enc_nada) : h('ul', {}, ...x.ganado.map(g => h('li', {}, g))),
+        h('p', { class: 'sub' }, t.enc_qr))
+    }))
+  })
+  return caja
 }
 
 // ── B2: «Agregar a Google Wallet» (apagado por flag hasta desplegar el Edge) ──

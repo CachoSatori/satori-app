@@ -231,6 +231,23 @@ const ES = {
   e_portal: 'Ver mi QR y mi portal',
   e_invalido: 'Este link de inscripción ya no es válido. Pídale el link nuevo a su encargado.',
   e_tope: 'Hoy ya se inscribieron muchas personas con este link. Pruebe de nuevo mañana.',
+  // mig 281: el portal del encargado de un negocio (una sección por negocio a su cargo)
+  enc_titulo: (n: string) => `Su equipo de ${n}`,
+  enc_rol: 'Usted es el encargado de este negocio en el Club Satori.',
+  enc_avance: (t: number, m: number) => `${t} de ${m} tarjetas este mes`,
+  enc_meta_ok: '¡Su equipo llegó a la meta del mes!',
+  enc_meta_falta: (n: number) => `Faltan ${n} ${n === 1 ? 'tarjeta' : 'tarjetas'} para la invitación grupal del equipo.`,
+  enc_meta_txt: 'Si el equipo llega a la meta, gana una invitación grupal: un crédito por cada integrante que venga, todos juntos en una misma visita.',
+  enc_ranking: 'Ranking del equipo este mes',
+  enc_sin_equipo: 'Todavía nadie de su equipo está en el Club.',
+  enc_tarjetas: (n: number) => `${n} ${n === 1 ? 'tarjeta' : 'tarjetas'}`,
+  enc_ganado: 'Lo ganado',
+  enc_inv_disponible: (mes: string, f: string) => `Invitación grupal de ${mes}: disponible hasta el ${f}. Para usarla, muestre su QR en la caja cuando vengan todos.`,
+  enc_inv_usada: (mes: string, n: number) => `Invitación grupal de ${mes}: usada (${n} ${n === 1 ? 'integrante' : 'integrantes'}).`,
+  enc_inv_vencida: (mes: string) => `Invitación grupal de ${mes}: venció.`,
+  enc_beneficio: (mes: string, b: string) => `Sorpresa por el top 3 de ${mes}: ${b}.`,
+  enc_nada: 'Todavía nada: ¡a sumar tarjetas!',
+  enc_qr: 'Su QR para la caja: el de esta página (anfitrión o socio). Con él se usa la invitación del equipo.',
 }
 type Textos = typeof ES
 
@@ -439,6 +456,22 @@ const EN: Textos = {
   e_portal: 'See my QR and portal',
   e_invalido: 'This sign-up link is no longer valid. Ask your manager for the new link.',
   e_tope: 'Many people already signed up with this link today. Please try again tomorrow.',
+  enc_titulo: (n: string) => `Your team at ${n}`,
+  enc_rol: 'You are the manager of this business in Club Satori.',
+  enc_avance: (t: number, m: number) => `${t} of ${m} cards this month`,
+  enc_meta_ok: 'Your team reached this month\'s goal!',
+  enc_meta_falta: (n: number) => `${n} more ${n === 1 ? 'card' : 'cards'} to earn the team group invitation.`,
+  enc_meta_txt: 'If the team reaches the goal, it earns a group invitation: one credit for each team member who comes, all together in one visit.',
+  enc_ranking: 'Team ranking this month',
+  enc_sin_equipo: 'Nobody from your team has joined the Club yet.',
+  enc_tarjetas: (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`,
+  enc_ganado: 'Earned',
+  enc_inv_disponible: (mes: string, f: string) => `Group invitation for ${mes}: available until ${f}. To use it, show your QR at the register when you all come.`,
+  enc_inv_usada: (mes: string, n: number) => `Group invitation for ${mes}: used (${n} ${n === 1 ? 'member' : 'members'}).`,
+  enc_inv_vencida: (mes: string) => `Group invitation for ${mes}: expired.`,
+  enc_beneficio: (mes: string, b: string) => `Top 3 surprise for ${mes}: ${b}.`,
+  enc_nada: 'Nothing yet: keep the cards coming!',
+  enc_qr: 'Your QR for the register is the one on this page (host or member). It is used for the team invitation.',
 }
 
 export const TEXTOS: Record<Idioma, Textos> = { es: ES, en: EN }

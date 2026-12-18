@@ -1098,3 +1098,68 @@ export async function conPremioDeReto(r: QueAplicar & { reto?: RetoEnCaja }): Pr
     return r
   }
 }
+
+// ── Mig 281 (18-dic, el dueño) · Encargado del negocio, meta grupal del equipo, invitación grupal y top 3 ──────────
+/** Candidato a encargado: miembro activo del local del negocio (por nombre, WhatsApp o sus 4 últimos dígitos). */
+export interface CandidatoEncargado {
+  id: string; nombre: string; tipo: TipoMiembro; negocio: string | null; roles: string[]; encargado_de: string[]
+}
+export interface InvitacionGrupal {
+  id: string; mes: string; tarjetas: number; meta: number; ganada_en: string; vence_en: string
+  estado: 'disponible' | 'usada' | 'vencida'
+  uso: { id: string; integrantes: number; creditos: number; monto_crc: number; usada_en: string } | null
+}
+export interface FichaEncargado {
+  mes: string; meta: number; vence_dias: number; tarjetas: number; puesto: number | null
+  encargado: { id: string; nombre: string; tipo: TipoMiembro; desde: string; con_whatsapp: boolean; negocio_propio: string | null; roles: string[] } | null
+  historial: Array<{ nombre: string; desde: string; hasta: string | null; motivo_fin: 'reemplazo' | 'quitado' | null }>
+  equipo: Array<{ nombre: string | null; tarjetas: number }>
+  invitaciones: InvitacionGrupal[]
+  beneficios: Array<{ mes: string; puesto: number; beneficio: string; entregado_en: string; a: string }>
+}
+export const buscarCandidatosEncargado = (negocio: string, q: string) =>
+  llamar<CandidatoEncargado[]>('club_negocio_encargado_candidatos', { p_negocio: negocio, p_q: q })
+export const asignarEncargado = (negocio: string, miembro: string) =>
+  llamar<{ encargado: string; anterior: string | null }>('club_negocio_encargado_asignar', { p_negocio: negocio, p_miembro: miembro })
+export const quitarEncargado = (negocio: string) => llamar<null>('club_negocio_encargado_quitar', { p_negocio: negocio })
+export const getFichaEncargado = (negocio: string, mes: string | null = null) =>
+  llamar<FichaEncargado>('club_negocio_encargado_ficha', { p_negocio: negocio, p_mes: mes })
+export interface AvisoEncargado {
+  motivo: 'meta' | 'top3'; nombre: string; whatsapp: string; negocio: string; mes: string; puesto: number | null
+  tarjetas: number | null; meta: number | null; vence_en: string | null
+}
+/** Datos del aviso por WhatsApp al encargado (owner o manager del local; queda en la auditoría). Nada se envía solo. */
+export const getAvisoEncargado = (negocio: string, motivo: 'meta' | 'top3', mes: string | null = null) =>
+  llamar<AvisoEncargado>('club_negocio_aviso_encargado', { p_negocio: negocio, p_motivo: motivo, p_mes: mes })
+
+export interface FilaTop3 {
+  puesto: number; negocio_id: string; nombre: string; tipo: TipoNegocio; personas: number; tarjetas: number
+  encargado: { id: string; nombre: string } | null
+  beneficio: { id: number; beneficio: string; entregado_en: string; a: string; registrado_en: string } | null
+}
+/** Solo owner: el top 3 del ranking por negocio del mes, con el encargado y el beneficio registrado. */
+export const getTop3Negocios = (mes: string, local: string | null = localClub) =>
+  llamar<FilaTop3[]>('club_negocios_top3', { p_mes: mes, p_location: local })
+export const registrarBeneficioNegocio = (negocio: string, mes: string, beneficio: string, entregadoEn: string) =>
+  llamar<number>('club_negocio_beneficio_registrar', { p_negocio: negocio, p_mes: mes, p_beneficio: beneficio, p_entregado_en: entregadoEn })
+export const anularBeneficioNegocio = (id: number, nota: string) =>
+  llamar<null>('club_negocio_beneficio_anular', { p_id: id, p_nota: nota })
+
+/** Caja: invitaciones grupales disponibles del miembro escaneado (si es encargado de algún negocio). */
+export interface InvitacionCaja { id: string; negocio: string; mes: string; vence_en: string; max_integrantes: number; valor_credito_crc: number }
+export const getInvitacionesCaja = (miembro: string) => llamar<InvitacionCaja[]>('club_invitacion_grupal_caja', { p_miembro: miembro })
+export const usarInvitacionGrupal = (invitacion: string, miembro: string, integrantes: number, pos: PosRef, op: string) =>
+  llamar<{ uso: string; integrantes: number; creditos: number; monto_crc: number; negocio?: string; repetido: boolean }>(
+    'club_invitacion_grupal_usar', { p_invitacion: invitacion, p_miembro: miembro, p_integrantes: integrantes, p_pos: pos, p_op: op })
+export const deshacerUsoInvitacion = (uso: string, nota: string) => llamar<null>('club_invitacion_uso_deshacer', { p_uso: uso, p_nota: nota })
+
+/** Solo owner (RLS de club_config; queda en club_config_historial): meta del equipo y vencimiento de la invitación. */
+export interface MetaEquipoLocal { equipo_meta_tarjetas: number; invitacion_grupal_vence_dias: number }
+export const getMetasLocales = async (): Promise<Record<string, MetaEquipoLocal>> =>
+  Object.fromEntries((await leer(from<{ location_id: string } & MetaEquipoLocal>('club_config')
+    .select('location_id,equipo_meta_tarjetas,invitacion_grupal_vence_dias')))
+    .map(r => [r.location_id, { equipo_meta_tarjetas: r.equipo_meta_tarjetas, invitacion_grupal_vence_dias: r.invitacion_grupal_vence_dias }]))
+export async function setMetaLocal(id: string, v: MetaEquipoLocal): Promise<void> {
+  const filas = await leer(from<{ location_id: string }>('club_config').update({ ...v }).eq('location_id', id).select('location_id'))
+  if (filas.length !== 1) throw new ClubError('Solo el owner cambia la meta del equipo de un local', false)
+}

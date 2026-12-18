@@ -350,6 +350,20 @@ test('169: GET /api/portal/:token/retos llama a club_portal_retos con el header;
   assert.equal((await manejar(pedido(`portal/${tok}/retos`), base, `portal/${tok}/retos`)).status, 503)
 })
 
+test('281: GET /api/portal/:token/encargado llama a club_portal_encargado con el header; POST → 405; token malo → 404; tope → 429', async () => {
+  llamadas = []
+  const tok = 'c'.repeat(64)
+  const r = await manejar(pedido(`portal/${tok}/encargado`), conLimite(), `portal/${tok}/encargado`)
+  assert.equal(r.status, 200)
+  assert.ok(String(llamadas.at(-1).url).endsWith('/rpc/club_portal_encargado'))
+  assert.equal(JSON.parse(llamadas.at(-1).init.body).p_token, tok)
+  assert.equal(llamadas.at(-1).init.headers['x-club-web'], 'clave-de-prueba')
+  assert.equal((await manejar(pedido(`portal/${tok}/encargado`, 'POST'), conLimite(), `portal/${tok}/encargado`)).status, 405)
+  assert.equal((await manejar(pedido('portal/xyz/encargado'), conLimite(), 'portal/xyz/encargado')).status, 404)
+  assert.equal((await manejar(pedido(`portal/${tok}/encargado`), conLimite(false), `portal/${tok}/encargado`)).status, 429)
+  assert.equal((await manejar(pedido(`portal/${tok}/encargado`), base, `portal/${tok}/encargado`)).status, 503)
+})
+
 test('(12-nov) /api/portal/:token/wallet/actualizar llama a la ruta «actualizar» del Edge y devuelve solo el resultado', async () => {
   const tok = 'e'.repeat(64)
   const ruta = `portal/${tok}/wallet/actualizar`

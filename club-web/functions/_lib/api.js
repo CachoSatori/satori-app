@@ -399,6 +399,15 @@ export async function manejar(request, env, path) {
     return rpc(env, 'club_portal_retos', { p_token: tok })
   }
 
+  // GET /api/portal/:token/encargado  → portal del encargado de un negocio (mig 281). Mismo tope que leer el portal.
+  if (partes.length === 3 && partes[0] === 'portal' && partes[2] === 'encargado') {
+    if (metodo !== 'GET') return json(405, { error: 'metodo' })
+    { const ok = await limitar(env, 'leer', `encargado:${ip}`, leerMax, leerVent); if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+    const tok = String(partes[1]).toLowerCase()
+    if (!RE_TOKEN.test(tok)) return json(404, { error: 'portal_invalido' })
+    return rpc(env, 'club_portal_encargado', { p_token: tok })
+  }
+
   // POST /api/portal/:token/baja  → baja del Local Club (link del aviso de privacidad)
   if (partes.length === 3 && partes[0] === 'portal' && partes[2] === 'baja') {
     if (metodo !== 'POST') return json(405, { error: 'metodo' })

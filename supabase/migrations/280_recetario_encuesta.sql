@@ -216,6 +216,9 @@ begin
 end $$;
 
 -- ── 3. Generar las preguntas desde las dudas del importador (owner; repetible) ─────────────────────────────────────
+-- Sub-receta sin ficha: UNA pregunta por sub-receta (en la sub-receta), no una por cada línea que la usa. La misma clave
+-- dos veces (dos dudas de cantidad de una línea): una sola. Nuevas: on conflict do nothing. Abiertas con otro texto: se
+-- actualizan (una respondida no se toca). Anulada cuya duda volvió: pendiente. Abierta cuya duda ya no está: anulada.
 create function public.recetario_preguntas_generar()
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare v_nuevas int; v_cambiadas int; v_anuladas int; v_vuelven int;
@@ -235,7 +238,6 @@ begin
     select d.*, d.fuente->'lineas'->d.li as lin, r.nombre as receta_nombre, r.area as receta_area
       from d join public.inv_recetas r on r.id = d.receta_id
   ),
-  -- sub-receta sin ficha: UNA pregunta por sub-receta (en la sub-receta), no una por cada línea que la usa
   s as (
     select coalesce(h.receta_id, l.receta_id) as receta_id,
            case when h.receta_id is null then 'linea:' || l.li || ':sin_ficha' else 'ficha' end as clave,
@@ -291,20 +293,17 @@ begin
      where t.tipo is not null
   ),
   u as (select * from s union all select * from o)
-  -- la misma clave dos veces (dos líneas de la misma sub-receta, o dos dudas de cantidad de una línea): una sola
   select distinct on (u.receta_id, u.clave) u.receta_id, u.clave, u.tipo, u.duda_tipo,
          public._recetario_area_jefe(u.area_receta) as area, u.texto, nullif(u.contexto, '') as contexto, u.opciones,
          u.admite, u.unidad_familia
     from u
    order by u.receta_id, u.clave, u.duda_tipo;
 
-  -- nuevas
   insert into public.inv_receta_preguntas (receta_id, clave, tipo, duda_tipo, area, texto, contexto, opciones, admite, unidad_familia)
   select g.receta_id, g.clave, g.tipo, g.duda_tipo, g.area, g.texto, g.contexto, g.opciones, g.admite, g.unidad_familia
     from _g280 g
   on conflict (receta_id, clave) do nothing;
   get diagnostics v_nuevas = row_count;
-  -- las que siguen abiertas se actualizan si cambió el texto (una respondida no se toca: la respuesta es sobre esa pregunta)
   update public.inv_receta_preguntas p
      set tipo = g.tipo, duda_tipo = g.duda_tipo, area = g.area, texto = g.texto, contexto = g.contexto, opciones = g.opciones,
          admite = g.admite, unidad_familia = g.unidad_familia, actualizado_en = now()
@@ -313,14 +312,12 @@ begin
      and (p.tipo, p.duda_tipo, p.area, p.texto, p.contexto, p.opciones, p.admite, p.unidad_familia)
          is distinct from (g.tipo, g.duda_tipo, g.area, g.texto, g.contexto, g.opciones, g.admite, g.unidad_familia);
   get diagnostics v_cambiadas = row_count;
-  -- la duda volvió a aparecer
   update public.inv_receta_preguntas p
      set estado = 'pendiente', tipo = g.tipo, duda_tipo = g.duda_tipo, area = g.area, texto = g.texto, contexto = g.contexto,
          opciones = g.opciones, admite = g.admite, unidad_familia = g.unidad_familia, actualizado_en = now()
     from _g280 g
    where p.receta_id = g.receta_id and p.clave = g.clave and p.estado = 'anulada';
   get diagnostics v_vuelven = row_count;
-  -- la duda ya no está (la ficha se corrigió): la pregunta abierta se anula; una respondida queda como está
   update public.inv_receta_preguntas p set estado = 'anulada', actualizado_en = now()
    where p.estado in ('pendiente', 'salteada')
      and not exists (select 1 from _g280 g where g.receta_id = p.receta_id and g.clave = p.clave);
@@ -429,7 +426,8 @@ begin
   );
 end $$;
 
--- Responder (aparato, jefe del área). Idempotente por id_cliente; con la misma respuesta vigente no escribe otra fila.
+-- Responder (aparato, jefe del área). Idempotente por id_cliente (el mismo envío otra vez: reintento, doble toque); con
+-- la misma respuesta vigente no escribe otra fila.
 create function public.recetario_encuesta_responder(p_credencial text, p_area text, p_pregunta uuid, p_empleado uuid,
                                                     p_id_cliente uuid, p_tipo text, p_cantidad numeric, p_unidad text,
                                                     p_insumo uuid, p_opcion text)
@@ -447,7 +445,6 @@ begin
   if p_empleado is null then raise exception 'elegí tu nombre' using errcode = '22023'; end if;
   d := public._recetario_encuesta_aparato(p_credencial, p_area, p_empleado);
   if p_id_cliente is null then raise exception 'falta el id del envío' using errcode = '22023'; end if;
-  -- el mismo envío otra vez (reintento, doble toque): no se duplica
   select * into v_prev from public.inv_receta_respuestas r where r.id_cliente = p_id_cliente;
   if found then
     if v_prev.pregunta_id <> p_pregunta or v_prev.aparato_id <> d.id then
@@ -491,7 +488,6 @@ begin
       raise exception 'elegí una de las opciones' using errcode = '22023';
     end if;
   end if;
-  -- la misma respuesta que ya tiene: no se escribe otra fila
   if q.respuesta_id is not null then
     select * into v_prev from public.inv_receta_respuestas where id = q.respuesta_id;
     if v_prev.tipo = p_tipo and v_prev.cantidad is not distinct from v_cant and v_prev.unidad is not distinct from v_uni

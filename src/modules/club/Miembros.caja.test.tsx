@@ -84,7 +84,9 @@ describe('Miembros en modo caja (solo lectura)', () => {
     expect(screen.getByText(/Socio · pendiente/)).toBeTruthy()
     expect(screen.getByText('créditos')).toBeTruthy()
     for (const t of ['Editar', '⎘ Link del portal', 'Regenerar QR', 'Mandar por WhatsApp', '⬇ QR', 'Activar como anfitrión',
-      '＋ Sumar como socio del Local Club', 'Guardar', 'Historial', 'Historial de créditos', 'Visitas']) expect(screen.queryByText(t), t).toBeNull()
+      '＋ Sumar como socio del Local Club', 'Guardar', 'Historial', 'Historial de créditos', 'Visitas',
+      // IDEA A-008: la tarjeta del referente y su envío por WhatsApp no son del cajero
+      'Tarjeta para huéspedes', 'Enviar tarjeta por WhatsApp', '⬇ Tarjeta para imprimir (PDF A5)', '⬇ Imagen para WhatsApp (PNG)']) expect(screen.queryByText(t), t).toBeNull()
     expect(document.body.textContent).not.toMatch(/Tel\.:|Email:/)
     for (const k of NO_TOCA) expect(api[k], k).not.toHaveBeenCalled()
   })

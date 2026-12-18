@@ -26,6 +26,7 @@ import { ofreceSumarDesdeSolicitud } from './sumarSocioReglas'
 import { urlPortal, urlReferente } from './qrFormato'
 import { linkPortalWhatsApp, puedeLinkPortalDe } from './altaWhatsApp'
 import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'
+import { TarjetaReferente } from './TarjetaReferente'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { C, inputStyle, labelStyle, fmtFecha, fmtFechaHora, TIPO_MIEMBRO_LABEL, TIPO_NEGOCIO_LABEL, TIPO_MOV_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -354,6 +355,12 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
             <Btn variant="danger" onClick={regenerar} disabled={ocupado}>Regenerar QR</Btn>
           </div>
         </Card>
+      )}
+
+      {/* IDEA A-008: la tarjeta del referente (PDF A5 y PNG) con el mismo QR, y «Enviar tarjeta por WhatsApp». */}
+      {f.tipo !== 'socio' && f.estado === 'activo' && codigo && (
+        <TarjetaReferente miembro={f.id} nombre={f.nombre} negocio={f.negocio} codigo={codigo} locationId={f.location_id}
+          tel={contacto?.telefono ?? null} rol={rol} misLocales={misLocales} onEditar={onEditar} onAviso={setAviso} />
       )}
 
       {/* Un socio (sin el QR del anfitrión) también necesita su link: alta anterior al WhatsApp con link, o no le llegó. */}

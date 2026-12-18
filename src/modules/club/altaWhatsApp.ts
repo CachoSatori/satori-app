@@ -91,3 +91,22 @@ export function puedeLinkPortalDe(rol: string | null | undefined, locationId: st
   if (rol !== 'manager' || misLocales == null) return false
   return locationId == null || misLocales.includes(locationId)
 }
+
+/**
+ * IDEA A-008 (18-dic) · Ficha del referente («Tarjeta para huéspedes» → «Enviar tarjeta por WhatsApp»): el link de SU
+ * portal, donde baja la tarjeta para imprimir o la comparte por WhatsApp. Mismo mecanismo que el aviso de canje y que
+ * «Portal del socio» (wa.me con el texto armado; lo manda el manager a mano). Lo lee el ANFITRIÓN (cliente): «usted».
+ */
+export function textoTarjetaWhatsApp(nombre: string, urlPortal: string): string {
+  const pila = nombrePila(nombre)
+  return `${pila ? `Hola, ${pila}. ` : 'Hola. '}Le compartimos su tarjeta del Club Satori para sus huéspedes, con su QR. ` +
+    `En su portal la puede descargar para imprimir o compartir por WhatsApp: ${urlPortal}\n` +
+    'Cada huésped que muestre el código en Satori al pagar le suma personas a su cuenta.'
+}
+
+/** Igual que `linkPortalWhatsApp` (hallazgo 230): el link lleva al portal, así que sin el número confirmado no hay link. */
+export function linkTarjetaWhatsApp(tel: string, nombre: string, urlPortal: string, telConfirmado: string | null): string | null {
+  const n = waNumber(tel)
+  if (!n || telConfirmado == null || waNumber(telConfirmado) !== n) return null
+  return `https://wa.me/${n}?text=${encodeURIComponent(textoTarjetaWhatsApp(nombre, urlPortal))}`
+}

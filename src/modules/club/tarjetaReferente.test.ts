@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import jsQR from 'jsqr'
 import {
-  A5_MM, COLORES, MEDIDAS, PLANOS, TEXTOS_TARJETA, ajustarTexto, archivoTarjeta, dibujarTarjeta, matrizQR, pdfConJpeg, pieTarjeta,
+  A5_MM, COLORES, MEDIDAS, PLANOS, TEXTOS_TARJETA, ajustarNombre, ajustarTexto, archivoTarjeta, dibujarTarjeta, matrizQR, pdfConJpeg, pieTarjeta,
   type FormatoTarjeta, type RecursosTarjeta,
 } from './tarjetaReferente'
 import { configurarClubUrl, urlReferente } from './qrFormato'
@@ -103,6 +103,19 @@ describe('textos de la tarjeta', () => {
     expect(a.size).toBeLessThan(100); expect(medir(a.texto, a.size)).toBeLessThanOrEqual(900)
     const b = ajustarTexto('x'.repeat(80), 100, 900, medir)
     expect(b.texto.endsWith('…')).toBe(true); expect(b.size).toBe(50); expect(medir(b.texto, b.size)).toBeLessThanOrEqual(900)
+  })
+  it('nombre grande: entra en una línea; más largo, dos líneas parejas; una palabra larguísima, «…»', () => {
+    const medir = (t: string, s: number) => t.length * s * 0.5
+    expect(ajustarNombre('Negocio Ficticio', 97, 900, medir)).toEqual({ lineas: ['Negocio Ficticio'], size: 97 })
+    const uno = ajustarNombre('Un negocio algo largo', 97, 900, medir)   // 21 letras: achica, una línea
+    expect(uno.lineas).toHaveLength(1); expect(uno.size).toBeLessThan(97); expect(uno.size).toBeGreaterThanOrEqual(97 * 0.62)
+    const dos = ajustarNombre('Hotel y Restaurante de Nombre Muy Largo Ficticio', 97, 900, medir)
+    expect(dos.lineas).toHaveLength(2)
+    expect(dos.lineas.join(' ')).toBe('Hotel y Restaurante de Nombre Muy Largo Ficticio')
+    for (const l of dos.lineas) expect(medir(l, dos.size)).toBeLessThanOrEqual(900)
+    expect(dos.size).toBeLessThanOrEqual(97 * 0.6)
+    const corto = ajustarNombre('X'.repeat(120), 97, 900, medir)
+    expect(corto.lineas).toHaveLength(1); expect(corto.lineas[0].endsWith('…')).toBe(true)
   })
   it('nombre del archivo', () => {
     expect(archivoTarjeta('abcd2345', 'pdf')).toBe('satori-tarjeta-ABCD2345.pdf')

@@ -138,6 +138,33 @@ export function ajustarTexto(texto: string, size: number, maxW: number, medir: (
   return { texto: `${corto}…`, size: min }
 }
 
+/**
+ * El nombre grande: una línea al tamaño del diseño si entra; si no, una línea achicada (hasta 62 %); si así no entra y
+ * tiene espacios, dos líneas (cortadas donde quedan más parejas, hasta 60 % del tamaño y no menos de 40 %); si nada de
+ * eso alcanza, una línea con «…» (`ajustarTexto`).
+ */
+export function ajustarNombre(texto: string, size: number, maxW: number, medir: (t: string, s: number) => number): { lineas: string[]; size: number } {
+  const t = texto.trim().replace(/\s+/g, ' ')
+  const w = medir(t, size)
+  if (w <= maxW) return { lineas: [t], size }
+  const s1 = size * maxW / w
+  if (s1 >= size * 0.62) return { lineas: [t], size: s1 }
+  const palabras = t.split(' ')
+  if (palabras.length > 1) {
+    let mejor: [string, string] = [t, '']
+    let ancho = Infinity
+    for (let i = 1; i < palabras.length; i++) {
+      const par: [string, string] = [palabras.slice(0, i).join(' '), palabras.slice(i).join(' ')]
+      const m = Math.max(medir(par[0], size), medir(par[1], size))
+      if (m < ancho) { ancho = m; mejor = par }
+    }
+    const s2 = Math.min(size * 0.6, size * maxW / ancho)
+    if (s2 >= size * 0.4) return { lineas: mejor, size: s2 }
+  }
+  const a = ajustarTexto(t, size, maxW, medir)
+  return { lineas: [a.texto], size: a.size }
+}
+
 export interface RecursosTarjeta {
   logo: CanvasImageSource; koi1: CanvasImageSource; koi2: CanvasImageSource; daruma: CanvasImageSource
 }
@@ -212,10 +239,11 @@ export function dibujarTarjeta(ctx: Ctx, formato: FormatoTarjeta, d: DatosTarjet
 
   // el negocio, grande (se achica si es largo)
   const fuenteNombre = (s: number) => `600 ${s}px "${FUENTES.serif}"`
-  const n = ajustarTexto(d.negocio, p.nombre.size, p.nombre.maxW, (t, s) => { ctx.font = fuenteNombre(s); return ctx.measureText(t).width })
+  const n = ajustarNombre(d.negocio, p.nombre.size, p.nombre.maxW, (t, s) => { ctx.font = fuenteNombre(s); return ctx.measureText(t).width })
   ctx.fillStyle = COLORES.blanco
   ctx.font = fuenteNombre(n.size)
-  ctx.fillText(n.texto, cx, p.nombre.y)
+  // dos líneas: centradas sobre la misma altura que la línea única
+  n.lineas.forEach((l, i) => ctx.fillText(l, cx, p.nombre.y + (n.lineas.length === 1 ? 0 : (i === 0 ? -0.56 : 0.56) * n.size)))
 
   // placa crema y el QR (módulo por módulo: nítido a cualquier tamaño)
   const pl = p.placa

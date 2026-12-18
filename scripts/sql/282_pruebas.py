@@ -36,8 +36,21 @@ def rollback_bateria() -> str:
     return _compacto(_sin_beg_com(ROLLBACK.read_text()))
 
 
+def pase() -> str:
+    """El bloque «do $pase282$ … $pase282$;» de la 282, tal cual (para G2/G3 y las mutaciones m8/m9)."""
+    t = MIG.read_text()
+    i = t.index('do $pase282$')
+    j = t.rindex('$pase282$;') + len('$pase282$;')
+    return t[i:j]
+
+
 def armar() -> str:
-    sql = _marcar(BATERIA.read_text(), '@@282@@', _sin_beg_com(MIG.read_text()))
+    p = pase()
+    sql = BATERIA.read_text()
+    if p.count('if not v_queda then') != 1 or p.count("raise exception '282: la llave % (proveedor %)") != 1:
+        sys.exit('282_pruebas.py: faltan las anclas de las mutaciones m8/m9 en el bloque del pase')
+    sql = _marcar(sql, '@@282PASE@@', p)
+    sql = _marcar(sql, '@@282@@', _sin_beg_com(MIG.read_text()))
     sql = _marcar(sql, '@@282R@@', rollback_bateria())
     return _compacto(sql)
 

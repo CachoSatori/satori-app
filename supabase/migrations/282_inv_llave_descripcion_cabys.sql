@@ -11,18 +11,23 @@
 --
 -- QUÉ HACE
 --   1. _inv_norm_llave(texto): la descripción para la llave = _inv_norm (minúsculas, sin acentos, espacios simples) y
---      además sin «lote …», «vence/vto/fv/exp … fecha» ni fechas sueltas (dd/mm/aaaa, dd-mm-aa, dd.mm.aaaa,
---      aaaa-mm-dd). Gemela exacta en TS: `normalizarLlave` (src/shared/fe/sugerencias.ts), con prueba de contrato.
+--      además sin «lote <código>» (el código con forma de código: «:»/«#», letra+número o número+1–2 letras; «lote 6
+--      latas» queda), «vence/vto/fv/exp … fecha» ni fechas con forma de fecha real (d/m/aaaa con año 19xx/20xx, o
+--      dd/mm/aa con ceros; también con «-» y «.»; aaaa-mm-dd). «Caja 12/6/24» o «1-3/16» no son fechas. Gemela exacta en TS: `normalizarLlave` (src/shared/fe/sugerencias.ts), con prueba de contrato.
 --   2. _inv_llave (208) se reemplaza (guarda md5, R13), MISMA firma: si el código comercial está vacío O es igual al
 --      CABYS de la línea, la llave es «d|cabys|descripción|unidad» (la de siempre para «sin código», ahora con la
 --      descripción de 1). Con otro código, igual que antes («c|código|unidad»). Todas las funciones que la llaman
---      (inv_compras_sincronizar, inv_cola, inv_linea_resolver, fe_conciliacion, fe_gastos_por_cuenta, inv_lote_aceptar…)
---      la siguen sin cambio. Ninguna tabla guarda llaves calculadas fuera de las dos tablas de reglas.
+--      (inv_compras_sincronizar, inv_cola, inv_linea_resolver, fe_conciliacion, fe_gastos_por_cuenta, inv_lote_aceptar,
+--      y también _fe_gemelas y el cruce de líneas de _fe_notas, que comparan llaves de líneas: medido en prod, sin
+--      cambio en sus resultados) la siguen sin cambio de código. Ninguna tabla guarda llaves calculadas fuera de las dos tablas de reglas.
 --   3. Las reglas vigentes que hoy apuntan a una llave CABYS («c|<cabys>|unidad» con código = CABYS), en
 --      inv_linea_producto y en fe_linea_cuenta, se pasan a la llave nueva SIN perder ningún mapeo: por cada descripción
 --      de las líneas que esa regla resolvía (mismo local, proveedor y llave vieja) nace una regla igual (mismo artículo y
 --      factor, o misma cuenta; creada por quien creó la vieja) con la llave por descripción, y la vieja queda reemplazada
---      (registro, no edición, como inv_linea_resolver). Si ya hay una regla vigente con esa llave, manda la que había.
+--      (registro, no edición, como inv_linea_resolver). Si ya hay OTRA regla vigente con esa llave: si va al mismo destino
+--      (artículo y factor, o cuenta) se deja («ya_habia»); si va a otro, la migración FRENA. Las líneas de esa regla cuyo
+--      código NO es su CABYS (mismo código, otro CABYS) siguen con la llave vieja: la regla vieja se QUEDA vigente para
+--      ellas («se_queda»).
 --      Cada paso queda en inv_llave_282 (para la vuelta atrás exacta). Las compras de esas líneas mantienen artículo,
 --      factor y costo: en la próxima sincronización la compra vieja queda «reemplazado · regla_nueva» y nace la igual con
 --      la regla nueva (el mecanismo de siempre de un cambio de regla; ninguna fila de inv_movimientos se edita aquí).
@@ -76,12 +81,12 @@ as $function$
   select nullif(btrim(regexp_replace(
            regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
              coalesce(public._inv_norm(p), ''),
-             '(?<![a-z0-9])lote?(?![a-z])\.?\s*[:#]?\s*[a-z0-9-]*[0-9][a-z0-9-]*', ' ', 'g'),
+             '(?<![a-z0-9])lote?(?![a-z])\.?\s*(?:[:#]\s*[a-z0-9-]*[0-9][a-z0-9-]*|[a-z]+-?[0-9][a-z0-9-]*|[0-9]+-?[a-z]{1,2}[0-9]*(?![a-z0-9]))', ' ', 'g'),
              '(?<![a-z0-9])(vence|venc|vto|vcto|fv|exp|caduca)(?![a-z0-9])\.?\s*:?\s*[0-9]{1,4}([/.-][0-9]{1,4}){1,2}(?![0-9])', ' ', 'g'),
-             '(?<![0-9])(0?[1-9]|[12][0-9]|3[01])/(0?[1-9]|1[0-2])/([0-9]{4}|[0-9]{2})(?![0-9])', ' ', 'g'),
-             '(?<![0-9])(0?[1-9]|[12][0-9]|3[01])-(0?[1-9]|1[0-2])-([0-9]{4}|[0-9]{2})(?![0-9])', ' ', 'g'),
-             '(?<![0-9])(0?[1-9]|[12][0-9]|3[01])\.(0?[1-9]|1[0-2])\.([0-9]{4}|[0-9]{2})(?![0-9])', ' ', 'g'),
-             '(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])', ' ', 'g'),
+             '(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])/(0?[1-9]|1[0-2])/(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])/(0[1-9]|1[0-2])/[0-9]{2})(?![0-9])', ' ', 'g'),
+             '(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])-(0?[1-9]|1[0-2])-(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{2})(?![0-9])', ' ', 'g'),
+             '(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])\.(0?[1-9]|1[0-2])\.(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])\.(0[1-9]|1[0-2])\.[0-9]{2})(?![0-9])', ' ', 'g'),
+             '(?<![0-9])(19|20)[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(?![0-9])', ' ', 'g'),
            '\s+', ' ', 'g')), '');
 $function$;
 revoke all on function public._inv_norm_llave(text) from public, anon;
@@ -135,7 +140,7 @@ create table public.inv_llave_282 (
   llave_vieja text        not null,
   regla_nueva uuid,
   llave_nueva text,
-  resultado   text        not null check (resultado in ('nueva', 'ya_habia', 'sin_lineas')),
+  resultado   text        not null check (resultado in ('nueva', 'ya_habia', 'se_queda', 'sin_lineas')),
   lineas      integer     not null default 0,
   en          timestamptz not null default now()
 );
@@ -151,6 +156,8 @@ declare
   k     record;
   v_id  uuid;
   v_hay int;
+  v_queda boolean;
+  v_otra record;
 begin
   for r in
     select 'inv_linea_producto'::text as tabla, x.id, x.location_id, x.proveedor, x.llave, x.codigo_comercial, x.cabys,
@@ -158,12 +165,14 @@ begin
       from public.inv_linea_producto x
      where x.vigente and nullif(btrim(coalesce(x.codigo_comercial, '')), '') is not null
        and btrim(x.codigo_comercial) = btrim(coalesce(x.cabys, ''))
+       and x.llave = 'c|' || btrim(x.codigo_comercial) || '|' || x.unidad
     union all
     select 'fe_linea_cuenta', x.id, x.location_id, x.proveedor, x.llave, x.codigo_comercial, x.cabys,
            x.unidad, null::uuid, null::numeric, x.cuenta_pl, x.creado_por, x.creado_rol
       from public.fe_linea_cuenta x
      where x.vigente and nullif(btrim(coalesce(x.codigo_comercial, '')), '') is not null
        and btrim(x.codigo_comercial) = btrim(coalesce(x.cabys, ''))
+       and x.llave = 'c|' || btrim(x.codigo_comercial) || '|' || x.unidad
     order by 1, 2
   loop
     if r.tabla = 'inv_linea_producto'
@@ -171,6 +180,7 @@ begin
       raise exception '282: la regla % tiene un «factor solo para esta compra» vigente: se para sin tocar nada', r.id;
     end if;
     v_hay := 0;
+    v_queda := false;
     -- las líneas que esa regla resolvía: mismo proveedor, mismo local (el de la FE o el de su clasificación) y la
     -- llave VIEJA (fórmula de la 208), agrupadas por la llave NUEVA
     for k in
@@ -187,13 +197,29 @@ begin
        order by 1
     loop
       v_hay := v_hay + k.n;
-      if exists (select 1 from public.inv_linea_producto x where x.vigente and x.location_id = r.location_id
-                    and x.proveedor = r.proveedor and x.llave = k.llave)
-         or exists (select 1 from public.fe_linea_cuenta x where x.vigente and x.location_id = r.location_id
-                    and x.proveedor = r.proveedor and x.llave = k.llave) then
+      -- mismo código con OTRO CABYS: esas líneas siguen con la llave vieja → la regla vieja se queda
+      if k.llave = r.llave then
+        v_queda := true;
         insert into public.inv_llave_282 (tabla, regla_vieja, llave_vieja, regla_nueva, llave_nueva, resultado, lineas)
-        values (r.tabla, r.id, r.llave, null, k.llave, 'ya_habia', k.n);
+        values (r.tabla, r.id, r.llave, null, k.llave, 'se_queda', k.n);
         continue;
+      end if;
+      -- otra regla vigente con la llave nueva: mismo destino → se deja; otro destino → frena
+      select x.producto_id, x.factor, null::text as cuenta_pl into v_otra from public.inv_linea_producto x
+       where x.vigente and x.location_id = r.location_id and x.proveedor = r.proveedor and x.llave = k.llave and x.id <> r.id;
+      if not found then
+        select null::uuid as producto_id, null::numeric as factor, x.cuenta_pl into v_otra from public.fe_linea_cuenta x
+         where x.vigente and x.location_id = r.location_id and x.proveedor = r.proveedor and x.llave = k.llave and x.id <> r.id;
+      end if;
+      if found then
+        if v_otra.producto_id is not distinct from r.producto_id and v_otra.factor is not distinct from r.factor
+           and v_otra.cuenta_pl is not distinct from r.cuenta_pl then
+          insert into public.inv_llave_282 (tabla, regla_vieja, llave_vieja, regla_nueva, llave_nueva, resultado, lineas)
+          values (r.tabla, r.id, r.llave, null, k.llave, 'ya_habia', k.n);
+          continue;
+        end if;
+        raise exception '282: la llave % (proveedor %) ya tiene otra regla vigente con otro destino que la regla %: se para sin tocar nada',
+          k.llave, r.proveedor, r.id;
       end if;
       if r.tabla = 'inv_linea_producto' then
         insert into public.inv_linea_producto (location_id, proveedor, llave, codigo_comercial, cabys, detalle_norm, unidad,
@@ -214,11 +240,13 @@ begin
     if v_hay = 0 then
       insert into public.inv_llave_282 (tabla, regla_vieja, llave_vieja, resultado) values (r.tabla, r.id, r.llave, 'sin_lineas');
     end if;
-    -- la vieja ya no resuelve ninguna línea (la llave CABYS no se calcula más): queda reemplazada (registro)
-    if r.tabla = 'inv_linea_producto' then
-      update public.inv_linea_producto x set vigente = false, reemplazado_en = now() where x.id = r.id and x.vigente;
-    else
-      update public.fe_linea_cuenta x set vigente = false, reemplazado_en = now() where x.id = r.id and x.vigente;
+    -- la vieja ya no resuelve ninguna línea (salvo «se_queda»): queda reemplazada (registro)
+    if not v_queda then
+      if r.tabla = 'inv_linea_producto' then
+        update public.inv_linea_producto x set vigente = false, reemplazado_en = now() where x.id = r.id and x.vigente;
+      else
+        update public.fe_linea_cuenta x set vigente = false, reemplazado_en = now() where x.id = r.id and x.vigente;
+      end if;
     end if;
   end loop;
 end

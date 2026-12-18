@@ -24,5 +24,11 @@ select jsonb_pretty(jsonb_agg(jsonb_build_object('codigo', c, 'cabys', k, 'detal
     (17, '9990000000006', '9990000000006', 'Producto ficticio 32/13/2026 0/1/2026 1/1/2026x', 'unid'),
     (18, '9990000000006', '9990000000006', 'PRODUCTO-LOTE7 ficticio', 'unid'),
     (19, '9990000000006', '9990000000006', '  31-12-2026  ', 'unid'),
-    (20, '9990000000006', '9990000000006', 'Caduca 2027 ficticio expreso', 'unid')
+    (20, '9990000000006', '9990000000006', 'Caduca 2027 ficticio expreso', 'unid'),
+    (21, '9990000000006', '9990000000006', 'Lata ficticia lote 6 latas', 'unid'),
+    (22, '9990000000006', '9990000000006', 'Lata ficticia lote 12 latas', 'unid'),
+    (23, '9990000000006', '9990000000006', 'Caja ficticia 12/6/24', 'unid'),
+    (24, '9990000000006', '9990000000006', 'Pan ficticio lote: 77 y lote #A1 y lote 88A y lote X-9', 'unid'),
+    (25, '9990000000006', '9990000000006', 'Caja ficticia 2026-13-01 y 1/2/2026 y 01.02.26 y 1.2.26', 'unid'),
+    (26, '9990000000006', '9990000000006', 'Fecha ficticia 31/12/1999 y 31/12/2101', 'unid')
   ) x(n, c, k, d, u);

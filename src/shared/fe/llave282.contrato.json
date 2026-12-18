@@ -92,7 +92,7 @@
     },
     {
         "cabys": "9990000000006",
-        "llave": "d|9990000000006|lotes ficticios 5 kg|unid",
+        "llave": "d|9990000000006|lotes ficticios 5 kg lot 12|unid",
         "codigo": "9990000000006",
         "unidad": "unid",
         "detalle": "Lotes ficticios 5 kg lot 12"
@@ -120,7 +120,7 @@
     },
     {
         "cabys": "9990000000006",
-        "llave": "d|9990000000006|producto- ficticio|unid",
+        "llave": "d|9990000000006|producto-lote7 ficticio|unid",
         "codigo": "9990000000006",
         "unidad": "unid",
         "detalle": "PRODUCTO-LOTE7 ficticio"
@@ -138,5 +138,47 @@
         "codigo": "9990000000006",
         "unidad": "unid",
         "detalle": "Caduca 2027 ficticio expreso"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|lata ficticia lote 6 latas|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Lata ficticia lote 6 latas"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|lata ficticia lote 12 latas|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Lata ficticia lote 12 latas"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|caja ficticia 12/6/24|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Caja ficticia 12/6/24"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|pan ficticio y y y|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Pan ficticio lote: 77 y lote #A1 y lote 88A y lote X-9"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|caja ficticia 2026-13-01 y y y 1.2.26|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Caja ficticia 2026-13-01 y 1/2/2026 y 01.02.26 y 1.2.26"
+    },
+    {
+        "cabys": "9990000000006",
+        "llave": "d|9990000000006|fecha ficticia y 31/12/2101|unid",
+        "codigo": "9990000000006",
+        "unidad": "unid",
+        "detalle": "Fecha ficticia 31/12/1999 y 31/12/2101"
     }
 ]

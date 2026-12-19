@@ -27,12 +27,16 @@ Además el número del Inicio podía quedar hasta 5 minutos viejo y el Cruce no 
   `fe_emisor_destino_quitar` (así el disparador no la encuentra: una baja, un renglón). Misma salida y permisos.
 - `fe_suelta_estado(fe)`: ¿está suelta hoy? `{suelta, caso, pospuesta_hasta}`. Owner, contador y manager de su local
   (estricto); SECURITY DEFINER, `search_path` fijo, sin anon. La usa el Cruce después de «Deshacer».
-- App: aviso del Cruce («… Volvió a «🧾 Facturas sueltas» (Sin foto, más de 3 días).»), cualquier decisión del Cruce o de
-  Emisores olvida el número guardado del Inicio, y el grupo «Sin foto hace 3 días» pasa a **«Sin foto, más de 3 días»**.
+- App: aviso del Cruce («… Volvió a «🧾 Facturas sueltas» (Sin foto, 3 días o más).»), cualquier decisión del Cruce o de
+  Emisores olvida el número guardado del Inicio, y el grupo «Sin foto hace 3 días» pasa a **«Sin foto, 3 días o más»**.
 
 **No pasa:** `fe_conciliacion`, `fe_cruce_resolver`, `fe_cruce_deshacer`, `fe_emisor_destino_quitar`, `_fe_sueltas_calc`
 (guarda md5), la regla de los 3 días (sigue «3 o más»), sagrados, `cash_movements`, pg_net. Fase 3 («Es proveedor», «Unir
 con una foto», «Generar pendiente») no está.
+
+**Decisiones del dueño (19-dic):** (1) el título del grupo es «Sin foto, 3 días o más»: la regla queda **≥ 3 días** (no
+cambia `_fe_sueltas_calc`). (2) Los botones «Es proveedor» y «Unir con una foto», que la spec ponía en la fase 2, **van en
+la fase 3** junto con «Generar pendiente».
 
 ## 2. Huellas
 
@@ -57,6 +61,9 @@ P2 en staging (con la 288 aplicada, transacción descartada, 300 FE sueltas más
 casos T01–T09 + Q01 **10 de 10**, mutaciones **6/6 muerden** (el Cruce no da de baja, Emisores no da de baja, sin la nota
 del lugar, sin quién, orden viejo en `fe_suelta_deshacer`, estado ignora «Más tarde»). El permiso de local de
 `fe_suelta_estado` no tiene mutación propia: `_fe_sueltas_calc` lo vuelve a exigir (T09 prueba los dos juntos).
+**Ronda 2 (19-dic):** el chequeo de **rol** sí tiene mutación: T09 ahora exige que el cajero (que tiene local) choque con
+«Lo ven el dueño…» y que con una factura que no existe dé 42501 (sin el chequeo de rol sería 22023); **m7** (quita el
+chequeo de rol) **muerde**. Corrido en staging sobre la 288 ya aplicada (fixtures + T09 + m7, transacción abortada).
 Después, **la 288 se aplicó en staging** (archivo tal cual + fila de ledger `288 fe_sueltas_fase2`, 19-dic); con ella:
 T10 (permisos y anon) ✓, Q02 (md5 de las tres funciones que no se tocan) ✓, P2 ✓, rollback (guarda, baja de todo,
 `fe_suelta_deshacer` = md5 de la 274) ✓ y deshacer de la 274 andando después del rollback ✓, `cash_movements` igual ✓
@@ -72,9 +79,9 @@ y `fe_conciliacion` iguales · `pg_trigger` con los dos disparadores · como own
 
 ## 6. Validación física del dueño (después del merge, con el aviso de versión nueva resuelto)
 
-1. `/facturas-sueltas`: el grupo se llama «Sin foto, más de 3 días».
+1. `/facturas-sueltas`: el grupo se llama «Sin foto, 3 días o más».
 2. En una «sin foto»: «No es de Satori / descartar» → «Repetida». Ir a Inventario → «🔗 Cruce de compras», buscar esa factura
-   («Descartada») y tocar «Deshacer» → el aviso dice «… Volvió a «🧾 Facturas sueltas» (Sin foto, más de 3 días).».
+   («Descartada») y tocar «Deshacer» → el aviso dice «… Volvió a «🧾 Facturas sueltas» (Sin foto, 3 días o más).».
 3. Volver al Inicio: el número de «🧾 Facturas sueltas» ya la cuenta; en la lista está de nuevo arriba y NO figura en «Resueltas».
 
 ## 7. Criterios de parada

@@ -98,8 +98,8 @@ describe('274 · memoria de 5 minutos', () => {
 })
 
 describe('288 · fase 2', () => {
-  it('el grupo «sin foto» dice «más de 3 días» (no «hace 3 días», que se leía como la fecha exacta)', () => {
-    expect(TITULO_CASO.sin_foto).toBe('Sin foto, más de 3 días')
+  it('el grupo «sin foto» dice «3 días o más» (decisión del dueño 19-dic, la regla es ≥ 3) (no «hace 3 días», que se leía como la fecha exacta)', () => {
+    expect(TITULO_CASO.sin_foto).toBe('Sin foto, 3 días o más')
     expect(TITULO_CASO.emisor).toBe('No conocemos al emisor')
   })
   it('lee el estado sin inventar: sin «suelta: true» es no; un caso desconocido es null', () => {
@@ -109,7 +109,7 @@ describe('288 · fase 2', () => {
   })
   it('el aviso del Cruce después de «Deshacer»: suelta, con «Más tarde», no suelta o sin saber', () => {
     expect(textoDeshacerCruce({ suelta: true, caso: 'sin_foto', pospuesta_hasta: null }))
-      .toBe('Listo: volvió al cruce automático. Volvió a «🧾 Facturas sueltas» (Sin foto, más de 3 días).')
+      .toBe('Listo: volvió al cruce automático. Volvió a «🧾 Facturas sueltas» (Sin foto, 3 días o más).')
     expect(textoDeshacerCruce({ suelta: true, caso: 'emisor', pospuesta_hasta: null })).toMatch(/\(No conocemos al emisor\)\.$/)
     expect(textoDeshacerCruce({ suelta: false, caso: 'sin_foto', pospuesta_hasta: '2026-12-22' }))
       .toBe('Listo: volvió al cruce automático. En «🧾 Facturas sueltas» está con «Más tarde» hasta el 22 Dic 2026.')

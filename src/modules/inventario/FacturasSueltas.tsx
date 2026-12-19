@@ -3,7 +3,7 @@
  * manager; la base valida rol y local en cada lectura y acción).
  *
  * Arriba el local: owner y contador eligen; el manager ve el suyo (si tiene más de uno, elige entre los suyos). Dos grupos
- * («Sin foto, más de 3 días» y «No conocemos al emisor»), la más vieja primero. Cada fila: emisor, fecha, consecutivo, total
+ * («Sin foto, 3 días o más» y «No conocemos al emisor»), la más vieja primero. Cada fila: emisor, fecha, consecutivo, total
  * con moneda, «hace N días» y «pospuesta N veces». Acciones: «Más tarde» (3 días) y «No es de Satori / descartar» (motivo
  * de la lista; «Otro» con nota). Un emisor que no conocemos lo descartan solo el dueño o el contador. Abajo, «Resueltas
  * (30 días)» con «Deshacer». Nada de esto toca Caja ni pagos (I5).

@@ -51,7 +51,7 @@ afterEach(() => cleanup())
 describe('274 · lista de facturas sueltas', () => {
   it('dos grupos, primero «sin foto» y la más vieja primero; fila con fecha, «hace N días», total y «pospuesta N veces»', async () => {
     pantalla()
-    const sinFoto = await screen.findByText('Sin foto, más de 3 días (2)')
+    const sinFoto = await screen.findByText('Sin foto, 3 días o más (2)')
     const g1 = sinFoto.closest('section') as HTMLElement
     expect(within(g1).getAllByRole('row').slice(1).map(r => r.getAttribute('data-fe'))).toEqual(['a2', 'a1'])
     expect(within(g1).getByText('hace 9 días')).toBeTruthy()
@@ -119,6 +119,21 @@ describe('274 · lista de facturas sueltas', () => {
     fireEvent.click(within(res).getByRole('button', { name: 'Deshacer' }))
     expect(await screen.findByText(/No tenés permiso/)).toBeTruthy()
     expect(H.llamadas.find(l => l.fn === 'fe_suelta_deshacer')?.args).toEqual({ p_decision: 'd1' })
+  })
+  it('288 · «Deshacer» de algo ya deshecho en otra pantalla dice «Ya estaba deshecha…»; «ya_no_estaba» y «listo» dicen lo suyo', async () => {
+    const casos: Array<[string, string]> = [
+      ['ya_estaba', 'Ya estaba deshecha (en el Cruce o en otra pantalla).'],
+      ['ya_no_estaba', 'Ya se había cambiado en el Cruce: la quité de «Resueltas».'],
+      ['deshecha', 'Listo: volvió a la lista.'],
+    ]
+    for (const [resultado, texto] of casos) {
+      H.respuestas.fe_suelta_deshacer = { resultado }
+      pantalla()
+      const res = (await screen.findByText('Resueltas (30 días) (1)')).closest('section') as HTMLElement
+      fireEvent.click(within(res).getByRole('button', { name: 'Deshacer' }))
+      expect(await screen.findByText(texto)).toBeTruthy()
+      cleanup()
+    }
   })
   it('sin sueltas: lo dice', async () => {
     H.respuestas.fe_sueltas = lista([])

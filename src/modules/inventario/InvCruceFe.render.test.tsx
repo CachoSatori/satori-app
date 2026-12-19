@@ -101,7 +101,7 @@ describe('InvCruceFe', () => {
     const tarjeta = (await screen.findAllByText(/Proveedor de prueba 4 · fact 1\b/))[0].closest('[data-comprobante]') as HTMLElement
     fireEvent.click(within(tarjeta).getByRole('button', { name: 'Deshacer' }))
     await waitFor(() => expect(api.deshacerCruce).toHaveBeenCalledWith('c1'))
-    expect(await screen.findByText('Listo: volvió al cruce automático. Volvió a «🧾 Facturas sueltas» (Sin foto, más de 3 días).')).toBeTruthy()
+    expect(await screen.findByText('Listo: volvió al cruce automático. Volvió a «🧾 Facturas sueltas» (Sin foto, 3 días o más).')).toBeTruthy()
     expect(sueltas.getEstadoSuelta).toHaveBeenCalledWith('c1')
     expect(localStorage.getItem('satori-fe-sueltas-resumen:usuario-x')).toBeNull()
     expect(localStorage.getItem('otra-cosa')).toBe('1')

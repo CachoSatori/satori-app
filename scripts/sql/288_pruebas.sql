@@ -174,7 +174,12 @@ end $f$;
 create function pg_temp.chk_estado_permisos() returns boolean language sql as $f$
   select pg_temp.err(pg_temp.estado('MB', 'A6')) = '42501' and pg_temp.err(pg_temp.estado('CA', 'A6')) = '42501'
      and pg_temp.err(pg_temp.como(null, format('public.fe_suelta_estado(%L)', pg_temp.k('A6')))) = '42501'
-     and ((pg_temp.estado('MB', 'B1')) ->> 'suelta')::boolean $f$;
+     and ((pg_temp.estado('MB', 'B1')) ->> 'suelta')::boolean
+     -- el chequeo de ROL va antes que todo lo demás: el cajero (que sí tiene local) choca con él, no con el del local;
+     -- con una factura que no existe sería 22023 sin el chequeo de rol (m7 lo rompe y esto cae)
+     and (pg_temp.estado('CA', 'A6')) ->> 'error' like '42501:Lo ven el dueño%'
+     and pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.fe_suelta_estado(%L)', '00000000-0000-4000-8288-ffffffffffff'))) = '42501'
+     and pg_temp.err(pg_temp.como(null, format('public.fe_suelta_estado(%L)', '00000000-0000-4000-8288-ffffffffffff'))) = '42501' $f$;
 
 -- ── casos ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.r('T01 sin_foto descartada en sueltas y deshecha en el Cruce por el dueño: baja, bitácora, vuelve, ya_estaba', pg_temp.chk_cruce('A1', 'OW', 'owner'));
@@ -233,8 +238,7 @@ begin
     insert into _m288 values (p_nombre, case sqlerrm when 'MUT:cae' then true when 'MUT:se_cumple' then false end);
   end;
 end $f$;
--- (el permiso de local de fe_suelta_estado no tiene mutación: _fe_sueltas_calc lo vuelve a exigir, así que romper uno solo
--- no cambia la salida; T09 prueba los dos juntos)
+-- (el permiso de LOCAL de fe_suelta_estado no tiene mutación propia: _fe_sueltas_calc lo vuelve a exigir; el de ROL sí: m7)
 -- cada mutación con datos propios (FE nuevas), para no depender de lo que ya pasó
 select pg_temp.fe('X1', 1, 5, 61000);
 select pg_temp.fe('X2', 1, 5, 62000);
@@ -244,6 +248,7 @@ select pg_temp.mutar('m2 Emisores no da de baja (emisor)', 'public._fe_aviso_sue
 select pg_temp.mutar('m3 sin la nota de dónde se deshizo', 'public._fe_aviso_suelta_cerrar_por_fuera()', 'v_nota := ''Deshecho en el Cruce de compras'';', 'v_nota := null;', $$pg_temp.chk_cruce('X2', 'OW', 'owner')$$);
 select pg_temp.mutar('m4 sin quién (siempre el autor de la decisión)', 'public._fe_aviso_suelta_cerrar_por_fuera()', 'v_uid  := coalesce(v_uid, new.reemplazado_por);', 'v_uid  := null;', $$pg_temp.chk_cruce('X3', 'MA', 'manager', 'OW')$$);
 select pg_temp.mutar('m5 orden viejo: deshacer afuera antes de la baja', 'public.fe_suelta_deshacer(uuid)', 'v_ir := ''cruce'';', 'perform public.fe_cruce_deshacer(a.comprobante_id, ''orden viejo'');', 'pg_temp.chk_desde_sueltas()');
+select pg_temp.mutar('m7 estado sin el chequeo de rol', 'public.fe_suelta_estado(uuid)', 'if public._fe_rol_compras() is null then', 'if false then', 'pg_temp.chk_estado_permisos()');
 select pg_temp.mutar('m6 estado ignora «Más tarde»', 'public.fe_suelta_estado(uuid)', '''suelta'', v_hasta is null', '''suelta'', true', 'pg_temp.chk_estado()');
 
 -- ── P2: 300 FE sueltas más en p288a y tiempo de fe_suelta_estado ────────────────────────────────────────────────────

@@ -24,7 +24,7 @@ export const MOTIVOS: { id: MotivoDescarte; texto: string }[] = [
 ]
 
 export const TITULO_CASO: Record<CasoSuelta, string> = {
-  sin_foto: 'Sin foto, más de 3 días',   // fase 2 (288): «hace 3 días» se leía como la fecha exacta; son 3 días o más
+  sin_foto: 'Sin foto, 3 días o más',   // fase 2 (288, dueño 19-dic): la regla es ≥ 3 días; «hace 3 días» se leía como la fecha exacta
   emisor: 'No conocemos al emisor',
 }
 

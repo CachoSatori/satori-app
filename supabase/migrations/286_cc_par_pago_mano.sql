@@ -4,8 +4,9 @@
 --       miraba solo caja_pendiente_fe. Con otra factura por pagar, la cuenta decía «Factura sin pago» en vez de «Por
 --       pagar», y la columna «En Caja» decía «Sin pago en la app» en rojo.
 --       Arreglo en _cc_movimientos (guarda md5 = la 277): una FE de servicio «sin_pago» busca su pago en la cuenta
---       (unido a ESA factura por grupo, foto o cruce; si no, un pago libre del mismo monto, uno a uno, desde 3 días antes
---       de la emisión) → «pagada_mano» (con el aviso «pago_sin_vinculo» si es solo por monto).
+--       (unido a ESA factura por grupo, foto o cruce; si no, un pago libre del mismo monto, uno a uno, registrado entre 3
+--       días antes y 60 después de la emisión, con la factura más cercana al pago) → «pagada_mano» (con el aviso
+--       «pago_sin_vinculo» si es solo por monto).
 --   (b) La sección «Servicios» y la línea de la ficha leían el estado de cuenta de CADA servicio (una consulta por fila).
 --       cc_servicios (guarda md5 = la 276) trae ahora en cada cuenta sus «facturas» con el par de Caja y calcula los
 --       movimientos una sola vez (se los pasa a _cc_cuentas, como cc_proveedor_cuenta).
@@ -52,7 +53,8 @@ declare
 begin
   v_corte_d := (v_corte at time zone 'America/Costa_Rica')::date;
   return query
-  with
+  -- 286: «recursive» solo por el emparejamiento uno a uno de los pagos libres (pemp); lo demás no cambia
+  with recursive
   -- proveedor con cédula ACTIVO: la cuenta (231: 1 proveedor = 1 cédula, única entre activos)
   ced as materialized (
     select s.cedula, s.id from public.suppliers s where s.is_active and s.cedula is not null
@@ -294,10 +296,11 @@ begin
   --   (1) vínculo directo: un pago que cuenta, unido a ESA factura por grupo (207/211/264), por foto con su clave o por
   --       cruce vigente → «pagada_mano».
   --   (2) si no: un pago LIBRE de la misma cuenta y el mismo monto (₡ al colón, $ al centavo; bruto, antes de créditos),
-  --       registrado desde 3 días antes de la emisión (día CR). Libre = como la 272: sin pendiente ni pago a mano de la
-  --       272, sin grupo vigente, sin foto con clave FE ni cruce vigente. UN pago tapa UNA factura: se emparejan en orden
-  --       (la k-ésima factura con el k-ésimo pago del mismo monto); si el k-ésimo no cae en la ventana, queda «sin_pago»
-  --       (lado seguro). Queda «pagada_mano» con el aviso «pago_sin_vinculo», a la vista.
+  --       registrado entre 3 días ANTES y 60 días DESPUÉS de la emisión (día CR). Libre = como la 272: sin pendiente ni
+  --       pago a mano de la 272, sin grupo vigente, sin foto con clave FE ni cruce vigente. UN pago tapa UNA factura: los
+  --       pagos, del más viejo al más nuevo, toman cada uno la factura libre MÁS CERCANA a su registro (en días; empate →
+  --       la más nueva). Sin factura en su ventana, el pago no tapa nada y la factura queda «sin_pago» (lado seguro).
+  --       Queda «pagada_mano» con el aviso «pago_sin_vinculo», a la vista.
   psp as materialized (
     select c1.id as fe, c1.clave, c1.sup, c1.el, c1.moneda, c1.total, c1.fem
       from c1 left join par1 on par1.fe = c1.id
@@ -320,15 +323,11 @@ begin
      order by s.fe, p.fecha desc, p.mov
   ),
   slib as (
-    select s.fe, s.sup, s.el, s.moneda, s.fem, round(s.total, case when s.moneda = 'USD' then 2 else 0 end) as mk,
-           row_number() over (partition by s.sup, s.el, s.moneda, round(s.total, case when s.moneda = 'USD' then 2 else 0 end)
-                              order by s.fem, s.fe) as k
+    select s.fe, s.sup, s.el, s.moneda, s.fem, round(s.total, case when s.moneda = 'USD' then 2 else 0 end) as mk
       from psp s where s.total is not null and s.fe not in (select vdir.fe from vdir)
   ),
   plib as (
-    select p.mov, p.sup, p.el, p.moneda, p.fecha, p.registrado, round(p.bruto, case when p.moneda = 'USD' then 2 else 0 end) as mk,
-           row_number() over (partition by p.sup, p.el, p.moneda, round(p.bruto, case when p.moneda = 'USD' then 2 else 0 end)
-                              order by p.registrado, p.mov) as k
+    select p.mov, p.sup, p.el, p.moneda, p.fecha, p.registrado, round(p.bruto, case when p.moneda = 'USD' then 2 else 0 end) as mk
       from pdi p
      where p.mov not in (select pfe.mov from pfe where pfe.mov is not null)
        and p.mov not in (select vdir.mov from vdir)
@@ -337,10 +336,34 @@ begin
                         and (nullif(btrim(d.clave_fe), '') is not null
                              or exists (select 1 from public.fe_cruces x where x.document_id = d.id and x.vigente)))
   ),
+  -- candidatos de cada pago libre: misma cuenta y mismo monto, registrado entre 3 días antes y 60 días después de la
+  -- emisión (día CR; tope: un servicio factura por mes, y a más de 60 días un pago del mismo monto es de otra factura,
+  -- como el tope de B-1). r = 1 la más cercana al registro del pago; en empate, la más nueva.
+  pcan as materialized (
+    select p.mov, p.sup, p.el, p.moneda, p.mk, p.fecha, p.registrado, s.fe,
+           row_number() over (partition by p.mov
+                              order by abs((p.registrado at time zone 'America/Costa_Rica')::date - (s.fem at time zone 'America/Costa_Rica')::date),
+                                       s.fem desc, s.fe desc) as r
+      from plib p join slib s on s.sup = p.sup and s.el = p.el and s.moneda = p.moneda and s.mk = p.mk
+     where (p.registrado at time zone 'America/Costa_Rica')::date - (s.fem at time zone 'America/Costa_Rica')::date between -3 and 60
+  ),
+  pord as materialized (
+    select q.mov, q.sup, q.el, q.moneda, q.mk, q.fecha,
+           row_number() over (partition by q.sup, q.el, q.moneda, q.mk order by q.registrado, q.mov) as n
+      from (select distinct c.mov, c.sup, c.el, c.moneda, c.mk, c.fecha, c.registrado from pcan c) q
+  ),
+  -- uno a uno: los pagos de cada cuenta y monto, en orden de registro, toman su candidata más cercana que siga libre
+  pemp (sup, el, moneda, mk, n, mov, fecha, fe, usadas) as (
+    select distinct o.sup, o.el, o.moneda, o.mk, 0::bigint, null::uuid, null::timestamptz, null::uuid, '{}'::uuid[] from pord o
+    union all
+    select o.sup, o.el, o.moneda, o.mk, o.n, o.mov, o.fecha, e.fe,
+           case when e.fe is null then w.usadas else w.usadas || e.fe end
+      from pemp w
+      join pord o on o.sup = w.sup and o.el = w.el and o.moneda = w.moneda and o.mk = w.mk and o.n = w.n + 1
+      left join lateral (select c.fe from pcan c where c.mov = o.mov and c.fe <> all (w.usadas) order by c.r limit 1) e on true
+  ),
   vmon as materialized (
-    select s.fe, p.mov, p.fecha
-      from slib s join plib p on p.sup = s.sup and p.el = s.el and p.moneda = s.moneda and p.mk = s.mk and p.k = s.k
-     where (p.registrado at time zone 'America/Costa_Rica')::date >= (s.fem at time zone 'America/Costa_Rica')::date - 3
+    select pemp.fe, pemp.mov, pemp.fecha from pemp where pemp.fe is not null
   ),
   pmano as (
     select vdir.fe, vdir.fecha, null::text as aviso from vdir
@@ -400,7 +423,7 @@ begin
 end;
 $function$;
 comment on function public._cc_movimientos() is
-  'Mig 235 + 276 + 277 + 286 (servicios: operativo con proveedor = pago, arranque por la primera marca de la 272, la marca le gana a «servicio por banco», USD puro, par de Caja por FE en extra.par; 277: X01 y B-1 también miran las fotos del pago operativo, y el pendiente de una FE de la 272 tiene fecha; 286: una FE de servicio «sin_pago» busca su pago en la cuenta —unido a ella por grupo, foto o cruce, o un pago libre del mismo monto, uno a uno, con el aviso pago_sin_vinculo—: solo cambia el par, no suma). Cuenta corriente por proveedor: una fila por hecho de la ventana (FE, ND, NC, pago, devolución) con su cuenta (proveedor con cédula, local, moneda), lado, monto y fecha; si no entra, el motivo (fuera de cuenta). Interna: la llaman _cc_cuentas, las dos públicas y cc_servicios.';
+  'Mig 235 + 276 + 277 + 286 (servicios: operativo con proveedor = pago, arranque por la primera marca de la 272, la marca le gana a «servicio por banco», USD puro, par de Caja por FE en extra.par; 277: X01 y B-1 también miran las fotos del pago operativo, y el pendiente de una FE de la 272 tiene fecha; 286: una FE de servicio «sin_pago» busca su pago en la cuenta —unido a ella por grupo, foto o cruce, o un pago libre del mismo monto registrado entre 3 días antes y 60 después de la emisión, uno a uno con la factura más cercana, con el aviso pago_sin_vinculo—: solo cambia el par, no suma). Cuenta corriente por proveedor: una fila por hecho de la ventana (FE, ND, NC, pago, devolución) con su cuenta (proveedor con cédula, local, moneda), lado, monto y fecha; si no entra, el motivo (fuera de cuenta). Interna: la llaman _cc_cuentas, las dos públicas y cc_servicios.';
 
 create or replace function public.cc_servicios(p_local text default null)
 returns jsonb
@@ -478,7 +501,7 @@ grant execute on function public.cc_servicios(text) to authenticated;
 
 do $huella286$
 begin
-  if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from '535c1dee4c560cbc0265518df7e600cb'
+  if (select md5(prosrc) from pg_proc where oid = 'public._cc_movimientos()'::regprocedure) is distinct from 'fae3e6ce587160f265b3d7df3957f578'
      or (select md5(prosrc) from pg_proc where oid = 'public.cc_servicios(text)'::regprocedure) is distinct from 'a9cd9af582bdb20ca921663d3a44c513'
      or (select md5(prosrc) from pg_proc where oid = 'public._cc_cuentas(text,jsonb)'::regprocedure) is distinct from '00120307f62b82c6ea79a60e574dcb81'
      or (select count(*) from pg_proc p where p.oid in ('public._cc_movimientos()'::regprocedure, 'public.cc_servicios(text)'::regprocedure)

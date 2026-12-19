@@ -6,7 +6,7 @@ begin;
 
 do $guarda286r$
 begin
-  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('public._cc_movimientos()')) is distinct from '535c1dee4c560cbc0265518df7e600cb' then
+  if (select md5(prosrc) from pg_proc where oid = to_regprocedure('public._cc_movimientos()')) is distinct from 'fae3e6ce587160f265b3d7df3957f578' then
     raise exception '286r: _cc_movimientos no es la esperada (md5): se para sin tocar nada';
   end if;
   if (select md5(prosrc) from pg_proc where oid = to_regprocedure('public.cc_servicios(text)')) is distinct from 'a9cd9af582bdb20ca921663d3a44c513' then

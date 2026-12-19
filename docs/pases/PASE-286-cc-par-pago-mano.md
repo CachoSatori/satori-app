@@ -14,9 +14,17 @@
   cuenta** (pagos que cuentan, misma cuenta):
   1. unido a ESA factura por grupo vigente (207/211/264), foto con su clave o cruce vigente → `pagada_mano`;
   2. si no, un pago **libre** (sin pendiente ni pago a mano de la 272, sin grupo, sin foto con clave FE ni cruce) del
-     **mismo monto** (₡ al colón, $ al centavo; bruto, antes de créditos) registrado desde **3 días antes** de la emisión
-     (día CR). Uno a uno: la k-ésima factura con el k-ésimo pago de ese monto; si el k-ésimo no cae en la ventana, queda
+     **mismo monto** (₡ al colón, $ al centavo; bruto, antes de créditos) registrado entre **3 días antes y 60 días
+     después** de la emisión (día CR). **Uno a uno, con la más cercana** (ronda del verificador): los pagos libres, del
+     más viejo al más nuevo, toman cada uno la factura libre del mismo monto y servicio más cercana a su registro (en
+     días; empate → la más nueva). Antes se emparejaban por orden (la k-ésima factura con el k-ésimo pago) y un pago de
+     la factura nueva dejaba «pagada» la vieja. Sin factura en su ventana, el pago no tapa nada y la factura queda
      «sin_pago» (lado seguro) → `pagada_mano` con `aviso = 'pago_sin_vinculo'`.
+  3. **Por qué el tope de 60 días:** un servicio factura por mes; a más de 60 días, un pago del mismo monto es casi
+     seguro el de otra factura (la de uno o dos meses después), y tapar con él una factura vieja escondería una
+     «factura sin pago» real. 60 días deja margen para un mes de atraso más el ciclo siguiente y es el mismo tope que ya
+     usa B-1 (foto de una factura de hasta 60 días antes del pago). Lado seguro: fuera del tope, la factura sigue a la
+     vista como «sin_pago».
 - **(b) El hueco:** la sección «Servicios» y la línea de la ficha leían `cc_proveedor_cuenta` por cada servicio (N+1).
 - **Pasa (b):** `cc_servicios` (guarda md5 = la 276) calcula los movimientos una vez (`p_mo` a `_cc_cuentas`, como
   `cc_proveedor_cuenta`) y cada cuenta trae `facturas` (FE y ND que cuentan, con su par). La pantalla arma los textos de
@@ -30,7 +38,7 @@
 ## SHA y huellas
 
 - md5(prosrc) **antes** → **después**: `_cc_movimientos` `6532852d057b426e154e1dd0a82d54db` (277) →
-  `535c1dee4c560cbc0265518df7e600cb` · `cc_servicios` `0439a4c5a9fbd5762e05549804ab0f7c` (276) →
+  `fae3e6ce587160f265b3d7df3957f578` (ronda del verificador; la primera versión era `535c1dee…`) · `cc_servicios` `0439a4c5a9fbd5762e05549804ab0f7c` (276) →
   `a9cd9af582bdb20ca921663d3a44c513` · `_cc_cuentas` `00120307f62b82c6ea79a60e574dcb81` (igual).
 - sha256 de `supabase/migrations/286_cc_par_pago_mano.sql` y `scripts/sql/286_rollback.sql`: en el PR (cabeza).
 - Se para sin tocar nada si la 286 ya está en el ledger, si falta la 277 o si alguno de los tres md5 no es el esperado.
@@ -43,21 +51,29 @@ los tres md5 «antes», cuántas FE de servicio tienen par «sin_pago» y cuánt
 ## Prueba en staging (19-dic, conector «Supabase STAGING», ledger 285)
 
 `python3 scripts/sql/286_pruebas.py` arma `scripts/sql/286_pruebas.sql`; corrido en UNA transacción que termina en error
-(sin comentarios ni los ayudantes que no usa): **286-OK, 24 de 24**. «Antes» (277): Y01 «sin_pago» y «factura_sin_pago» ·
+(sin comentarios ni los ayudantes que no usa): **286-OK, 30 de 30** (ronda del verificador, 19-dic 12:00 CR, con
+la 277/276 viva tras la vuelta atrás). El corte de la batería se corre a 120 días para poder probar el tope. «Antes» (277): Y01 «sin_pago» y «factura_sin_pago» ·
 Y01 pagada a mano sin vínculo → `pagada_mano/pago_sin_vinculo`, cuenta «por_pagar» · Y02 sin pago → igual · Y03 otro
-monto → igual · Y04 dos FE iguales y un pago → tapa una sola · Y05 pago anterior a la ventana → igual · Y06 foto con su
-clave → `pagada_mano` sin aviso · Y08 el pago a mano de otra FE (272) no la tapa · S1 `facturas` en `cc_servicios` · S2 el
+monto → igual · Y04 dos FE iguales y un pago → tapa solo la más cercana al pago (la nueva) · Y05 pago anterior a la ventana → igual · Y06 foto con su
+clave → `pagada_mano` sin aviso · Y08 el pago a mano de otra FE (272) no la tapa · Y07 empate de distancia
+→ la más nueva · Y09 pago 70 días después de la emisión → sigue «sin_pago» (tope) · Y10 dos FE y dos pagos → uno a uno,
+las dos pagadas · S1 `facturas` en `cc_servicios` · S2 el
 resto de cada fila igual a la 277 · S3 `facturas` = las del estado de cuenta · S4 manager y cajero 42501 · R1 todo lo que
 no es el par de una FE de los casos idéntico · R1b debe, pagado, neto, estado y motivos de cada cuenta iguales · I5 ·
-**7 mutaciones, todas muerden** (`sin_emparejar`, `sin_ventana`, `sin_uno_a_uno`, `sin_monto`, `sin_vinculo_directo`,
-`pfe_libre`, `servicios_sin_facturas`) · vuelta atrás (cuerpos y salidas exactos de la 277 y la 276).
+**10 mutaciones, todas muerden** (`sin_emparejar` → Y01…, `sin_ventana` → Y05, `sin_tope` → Y09, `sin_uno_a_uno` →
+Y10, `sin_monto` → Y03, `por_orden` (el emparejamiento viejo) → Y04 y Y07, `empate_vieja` → Y07, `sin_vinculo_directo` →
+Y06, `pfe_libre` → Y08, `servicios_sin_facturas` → S1) · vuelta atrás (cuerpos y salidas exactos de la 277 y la 276).
 
-**P2** (como la 277: 1 011 FE en la ventana, 1 150 egresos, 213 pendientes de la 272 con 103 borrados): lista 139 ms
-(meta < 400) · detalle 162 ms (meta < 200) · `cc_servicios` 150 ms (< 400). Con 277/276 sobre los mismos datos: 102 /
-130 / 69 ms. `cc_servicios` sube ~80 ms, pero reemplaza las N lecturas de `cc_proveedor_cuenta` (≈130 ms cada una) que
+**P2** (como la 277: 1 016 FE en la ventana, 1 142 egresos, 218 pendientes de la 272 con 114 borrados): lista 152 ms
+(meta < 400) · detalle 148 ms (meta < 200) · `cc_servicios` 164 ms (< 400). Con 277/276 sobre los mismos datos: 102 /
+100 / 70 ms. `cc_servicios` sube ~80 ms, pero reemplaza las N lecturas de `cc_proveedor_cuenta` (≈130 ms cada una) que
 hacía la pantalla.
 
-**Aplicada en staging** el 19-dic 11:12 CR con su fila del ledger (`286`, `cc_par_pago_mano`): guarda, comentarios,
+**Ronda del verificador (19-dic ~12:00 CR):** vuelta atrás de la primera 286 en staging (huella: 277/276 exactas),
+batería 30/30 y la 286 nueva aplicada tal cual (guarda sin la parte del ledger, que ya tenía la fila 286; no se
+duplicó); huella `fae3e6ce…`/`a9cd9af5…`. Ledger staging sigue en 286.
+
+**Primera versión aplicada en staging** el 19-dic 11:12 CR con su fila del ledger (`286`, `cc_par_pago_mano`): guarda, comentarios,
 permisos y huella tal cual del archivo; los cuerpos armados por pares sobre los vivos (la huella exige el md5 del
 archivo: mismo texto). Ledger staging 285 → 286.
 
@@ -88,5 +104,6 @@ datos. La pantalla nueva sin `facturas` muestra solo el estado de cada fila (sin
 | Fecha y hora (-06:00) | Qué | Quién |
 |---|---|---|
 | 2026-12-19 11:12 | Staging: 286 aplicada + fila del ledger (285 → 286) | agente `claude/menores-570` |
+| 2026-12-19 12:03 | Staging: vuelta atrás de la primera 286 + 286 nueva (`fae3e6ce…`), ledger sin duplicar | agente `claude/menores-570` |
 | | Firma del dueño sobre el SHA | |
 | | Humo antes / merge / humo después | |

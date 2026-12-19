@@ -66,11 +66,13 @@ def bloque(t: str, tag: str) -> str:
 # nombre → (función m|s, viejo, nuevo, casos que tienen que caer)
 MUTACIONES = [
     ('sin_emparejar', 'm', "'estado', case when pm.fe is not null then 'pagada_mano' else par1.pe end,", "'estado', par1.pe,", 'Y01'),
-    ('sin_ventana', 'm',
-     "     where (p.registrado at time zone 'America/Costa_Rica')::date >= (s.fem at time zone 'America/Costa_Rica')::date - 3\n", '',
-     'Y05'),
-    ('sin_uno_a_uno', 'm', ' and p.mk = s.mk and p.k = s.k', ' and p.mk = s.mk', 'Y04'),
-    ('sin_monto', 'm', ' and p.mk = s.mk and p.k = s.k', ' and p.k = s.k', 'Y03'),
+    ('sin_ventana', 'm', ' between -3 and 60', ' between -100000 and 60', 'Y05'),
+    ('sin_tope', 'm', ' between -3 and 60', ' between -3 and 100000', 'Y09'),
+    ('sin_uno_a_uno', 'm', ' and c.fe <> all (w.usadas)', '', 'Y10'),
+    ('sin_monto', 'm', ' and s.moneda = p.moneda and s.mk = p.mk', ' and s.moneda = p.moneda', 'Y03'),
+    # el emparejamiento viejo (la factura más vieja primero, aunque el pago sea de la nueva)
+    ('por_orden', 'm', "order by abs((p.registrado at time zone 'America/Costa_Rica')::date - (s.fem at time zone 'America/Costa_Rica')::date),\n                                       s.fem desc, s.fe desc) as r", 'order by s.fem, s.fe) as r', 'Y04,Y07'),
+    ('empate_vieja', 'm', 's.fem desc, s.fe desc) as r', 's.fem, s.fe) as r', 'Y07'),
     ('sin_vinculo_directo', 'm',
      "        or exists (select 1 from public.documents d where d.linked_movement_id = p.mov and d.clave_fe = s.clave)\n", '', 'Y06'),
     ('pfe_libre', 'm', "     where p.mov not in (select pfe.mov from pfe where pfe.mov is not null)\n       and p.mov not in",
@@ -83,7 +85,7 @@ ayud = B276[B276.index('begin;'):B276.index('-- ══════════�
 partes = ["""-- 286_pruebas · Menores de #570 (PASE-277 «Cola»): (a) el par de Caja de una FE de servicio «sin_pago» busca su pago en
 -- la cuenta; (b) cc_servicios trae las facturas de cada servicio (una sola consulta para la sección).
 -- STAGING (ref hwiatgic…) en UNA transacción descartada: arma los casos con la 277 viva (foto «antes»), aplica la 286 tal
--- cual (cuerpos por pares + huella del archivo), corre Y01–Y08, S1–S3, R1, R1b e I5, cada MUTACIÓN (subtransacción que se
+-- cual (cuerpos por pares + huella del archivo), corre Y01–Y10, S1–S3, R1, R1b e I5, cada MUTACIÓN (subtransacción que se
 -- deshace), la vuelta atrás y la P2; termina en un ERROR que descarta todo («286-OK …» o «286-FALLAN …»). Nunca contra PROD.
 -- Se arma con scripts/sql/286_pruebas.py. Ayudantes: los de la batería de la 276 (todo ficticio, cédulas 3101276NNNNN).
 """, ayud, """
@@ -107,7 +109,7 @@ begin
                   else """ + lit(CABS.replace('$function$', '$fn286$')) + """ end || b || '$fn286$';
 end $f$;
 
--- ══════════════════════════════ CASOS (montos ficticios; corte = hace 40 días; marca a los 30) ════════════════════════
+-- ══════════════════════════════ CASOS (montos ficticios; corte = hace 120 días; marca a los 30, Y09 a los 110) ════════
 create function pg_temp.borrar(fe text) returns void language plpgsql as $f$
 begin
   delete from public.cash_movements where id = pg_temp.pmov(fe);
@@ -120,7 +122,9 @@ create function pg_temp.foto_fe(k text, mov text, fe text) returns void language
 do $casos$
 declare n integer;
 begin
-  for n in 961..968 loop perform pg_temp.prov(n); perform pg_temp.marca(n, pg_temp.dd(30)); end loop;
+  -- corte más atrás (120 días) para el tope de 60 días después de la emisión (Y09); las fotos «antes» se toman después
+  update public.fe_ajustes set corte_historico = now() - interval '120 days';
+  for n in 961..970 loop perform pg_temp.prov(n); perform pg_temp.marca(n, pg_temp.dd(case when n = 969 then 110 else 30 end)); end loop;
   -- Y01 FE 10 000 con su pendiente borrado y pagada a mano SIN vínculo (mismo monto, después); otra FE 7 000 por pagar
   perform pg_temp.fe('Y01a', 961, pg_temp.dd(12), 10000); perform pg_temp.borrar('Y01a');
   perform pg_temp.pago('Y01p', 961, 10000, pg_temp.dd(8));
@@ -130,7 +134,7 @@ begin
   -- Y03 FE 10 000 borrada, pago de 9 000: otro monto, no la tapa
   perform pg_temp.fe('Y03a', 963, pg_temp.dd(12), 10000); perform pg_temp.borrar('Y03a');
   perform pg_temp.pago('Y03p', 963, 9000, pg_temp.dd(8));
-  -- Y04 dos FE de 10 000 borradas y UN pago de 10 000: tapa una sola (la primera)
+  -- Y04 dos FE de 10 000 borradas y UN pago de 10 000: tapa una sola, la MÁS CERCANA al pago (la nueva), no la más vieja
   perform pg_temp.fe('Y04a', 964, pg_temp.dd(14), 10000); perform pg_temp.borrar('Y04a');
   perform pg_temp.fe('Y04b', 964, pg_temp.dd(12), 10000); perform pg_temp.borrar('Y04b');
   perform pg_temp.pago('Y04p', 964, 10000, pg_temp.dd(8));
@@ -144,6 +148,18 @@ begin
   perform pg_temp.pago('Y08p', 968, 5000, pg_temp.dd(11));
   perform pg_temp.fe('Y08a', 968, pg_temp.dd(11), 5000);
   perform pg_temp.fe('Y08b', 968, pg_temp.dd(10), 5000); perform pg_temp.borrar('Y08b');
+  -- Y07 empate: FE a los 14 y a los 10 días, UN pago a los 12: misma distancia (2 días) → tapa la más nueva
+  perform pg_temp.fe('Y07a', 967, pg_temp.dd(14), 10000); perform pg_temp.borrar('Y07a');
+  perform pg_temp.fe('Y07b', 967, pg_temp.dd(10), 10000); perform pg_temp.borrar('Y07b');
+  perform pg_temp.pago('Y07p', 967, 10000, pg_temp.dd(12));
+  -- Y09 tope: FE de hace 90 días y pago del mismo monto 70 días después (más de 60): no la tapa
+  perform pg_temp.fe('Y09a', 969, pg_temp.dd(90), 10000); perform pg_temp.borrar('Y09a');
+  perform pg_temp.pago('Y09p', 969, 10000, pg_temp.dd(20));
+  -- Y10 uno a uno: FE a los 20 y a los 12, pagos a los 11 y a los 10: el primero toma la de 12 (más cercana), el segundo
+  -- la de 20 (la de 12 ya está tomada): las dos pagadas
+  perform pg_temp.fe('Y10a', 970, pg_temp.dd(20), 10000); perform pg_temp.borrar('Y10a');
+  perform pg_temp.fe('Y10b', 970, pg_temp.dd(12), 10000); perform pg_temp.borrar('Y10b');
+  perform pg_temp.pago('Y10p', 970, 10000, pg_temp.dd(11)); perform pg_temp.pago('Y10q', 970, 10000, pg_temp.dd(10));
 end
 $casos$;
 
@@ -175,8 +191,8 @@ create function pg_temp.chequeos() returns table (caso text, ok boolean, detalle
   select 'Y03 pago de otro monto → sigue «sin_pago»', pg_temp.par('Y03a') = 'sin_pago/-' and pg_temp.esv(963) = 'factura_sin_pago',
          pg_temp.par('Y03a') || ' ' || pg_temp.esv(963)
   union all
-  select 'Y04 dos FE iguales y un pago → tapa solo la primera', pg_temp.par('Y04a') = 'pagada_mano/pago_sin_vinculo'
-         and pg_temp.par('Y04b') = 'sin_pago/-' and pg_temp.esv(964) = 'factura_sin_pago',
+  select 'Y04 dos FE iguales y un pago → tapa solo la más cercana al pago (la nueva)', pg_temp.par('Y04b') = 'pagada_mano/pago_sin_vinculo'
+         and pg_temp.par('Y04a') = 'sin_pago/-' and pg_temp.esv(964) = 'factura_sin_pago',
          pg_temp.par('Y04a') || ' ' || pg_temp.par('Y04b') || ' ' || pg_temp.esv(964)
   union all
   select 'Y05 pago anterior a la ventana (−3 días) → sigue «sin_pago»', pg_temp.par('Y05a') = 'sin_pago/-', pg_temp.par('Y05a')
@@ -185,6 +201,15 @@ create function pg_temp.chequeos() returns table (caso text, ok boolean, detalle
   union all
   select 'Y08 el pago a mano de otra FE (272) no la tapa', pg_temp.par('Y08a') = 'pagada_mano/-' and pg_temp.par('Y08b') = 'sin_pago/-',
          pg_temp.par('Y08a') || ' ' || pg_temp.par('Y08b')
+  union all
+  select 'Y07 empate de distancia → la más nueva', pg_temp.par('Y07b') = 'pagada_mano/pago_sin_vinculo' and pg_temp.par('Y07a') = 'sin_pago/-',
+         pg_temp.par('Y07a') || ' ' || pg_temp.par('Y07b')
+  union all
+  select 'Y09 pago más de 60 días después de la emisión → sigue «sin_pago»', pg_temp.par('Y09a') = 'sin_pago/-', pg_temp.par('Y09a')
+  union all
+  select 'Y10 dos FE y dos pagos del mismo monto → uno a uno, las dos pagadas',
+         pg_temp.par('Y10a') = 'pagada_mano/pago_sin_vinculo' and pg_temp.par('Y10b') = 'pagada_mano/pago_sin_vinculo',
+         pg_temp.par('Y10a') || ' ' || pg_temp.par('Y10b')
   union all
   select 'S1 cc_servicios trae las facturas de cada servicio con su par (Y01: pagada_mano y por_pagar)',
          (select string_agg(f -> 'par' ->> 'estado', ',' order by f -> 'par' ->> 'estado')
@@ -204,7 +229,7 @@ create function pg_temp.chequeos() returns table (caso text, ok boolean, detalle
   union all
   select 'S3 cc_servicios: las facturas = las del estado de cuenta (cc_proveedor_cuenta) de cada servicio de los casos',
          not exists (
-           select 1 from generate_series(961, 968) n, sv
+           select 1 from generate_series(961, 970) n, sv
             where (select coalesce(jsonb_agg(f -> 'par' order by f -> 'par' ->> 'estado', f ->> 'monto'), '[]') from jsonb_array_elements(pg_temp.fila(sv.j, n) -> 'facturas') f)
                   is distinct from
                   (select coalesce(jsonb_agg(m -> 'extra' -> 'par' order by m -> 'extra' -> 'par' ->> 'estado', m ->> 'monto'), '[]')
@@ -219,19 +244,19 @@ create function pg_temp.chequeos() returns table (caso text, ok boolean, detalle
   union all
   select 'R1 todo lo que no es el par de una FE de los casos queda idéntico a la 277 (staging entero + casos)',
          (select md5(string_agg(md5(to_jsonb(m)::text), '' order by m.hecho, m.hecho_id::text collate "C"))
-            from public._cc_movimientos() m where not (m.hecho = 'fe' and m.supplier_id in (select pg_temp.k('P' || n) from generate_series(961, 968) n)))
+            from public._cc_movimientos() m where not (m.hecho = 'fe' and m.supplier_id in (select pg_temp.k('P' || n) from generate_series(961, 970) n)))
          = (select md5(string_agg(md5(to_jsonb(m)::text), '' order by m.hecho, m.hecho_id::text collate "C"))
-              from _mov0 m where not (m.hecho = 'fe' and m.supplier_id in (select pg_temp.k('P' || n) from generate_series(961, 968) n)))
+              from _mov0 m where not (m.hecho = 'fe' and m.supplier_id in (select pg_temp.k('P' || n) from generate_series(961, 970) n)))
          and (select md5(string_agg(md5((to_jsonb(m) - 'extra')::text || (m.extra - 'par')::text), '' order by m.hecho_id::text collate "C"))
                 from public._cc_movimientos() m where m.hecho = 'fe')
            = (select md5(string_agg(md5((to_jsonb(m) - 'extra')::text || (m.extra - 'par')::text), '' order by m.hecho_id::text collate "C"))
                 from _mov0 m where m.hecho = 'fe'),
          (select count(*) from _mov0)::text || ' filas antes'
   union all
-  select 'R1b debe, pagado, neto, estado y motivos de cada cuenta iguales a la 277; estado de servicio igual salvo Y01',
+  select 'R1b debe, pagado, neto, estado y motivos de cada cuenta iguales a la 277; estado de servicio igual salvo Y01 y Y10',
          not exists (select 1 from public._cc_cuentas(null) c join _cu0 a using (supplier_id, location_id, moneda)
                       where (c.debe, c.pagado, c.neto, c.estado, c.motivos) is distinct from (a.debe, a.pagado, a.neto, a.estado, a.motivos)
-                         or (c.estado_servicio is distinct from a.estado_servicio and c.supplier_id <> pg_temp.k('P961')))
+                         or (c.estado_servicio is distinct from a.estado_servicio and c.supplier_id not in (pg_temp.k('P961'), pg_temp.k('P970'))))
          and (select count(*) from public._cc_cuentas(null)) = (select count(*) from _cu0), null
   union all
   select 'I5 cash_movements igual (cantidad y contenido)',

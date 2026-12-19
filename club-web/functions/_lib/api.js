@@ -313,6 +313,15 @@ export async function manejar(request, env, path) {
     return rpc(env, 'club_canje_codigo_generar', { p_token: tok })
   }
 
+  // POST /api/portal/:token/invitacion-codigo  → (mig 283) código /k/ del encargado para la invitación grupal, 10 minutos
+  if (partes.length === 3 && partes[0] === 'portal' && partes[2] === 'invitacion-codigo') {
+    if (metodo !== 'POST') return json(405, { error: 'metodo' })
+    { const ok = await limitar(env, 'crear', `canje:${ip}`, crearMax, crearVent); if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+    const tok = String(partes[1]).toLowerCase()
+    if (!RE_TOKEN.test(tok)) return json(404, { error: 'portal_invalido' })
+    return rpc(env, 'club_invitacion_codigo_generar', { p_token: tok })
+  }
+
   // POST /api/alta  {nombre, whatsapp, acepto, mayor_edad, cumple_dia?, cumple_mes?, cumple_permiso?, ref?, turnstile}  → autoalta de socio (pendiente), LC-DES-07
   if (partes.length === 1 && partes[0] === 'alta') {
     if (metodo !== 'POST') return json(405, { error: 'metodo' })
@@ -397,6 +406,15 @@ export async function manejar(request, env, path) {
     const tok = String(partes[1]).toLowerCase()
     if (!RE_TOKEN.test(tok)) return json(404, { error: 'portal_invalido' })
     return rpc(env, 'club_portal_retos', { p_token: tok })
+  }
+
+  // GET /api/portal/:token/encargado  → portal del encargado de un negocio (mig 283). Mismo tope que leer el portal.
+  if (partes.length === 3 && partes[0] === 'portal' && partes[2] === 'encargado') {
+    if (metodo !== 'GET') return json(405, { error: 'metodo' })
+    { const ok = await limitar(env, 'leer', `encargado:${ip}`, leerMax, leerVent); if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+    const tok = String(partes[1]).toLowerCase()
+    if (!RE_TOKEN.test(tok)) return json(404, { error: 'portal_invalido' })
+    return rpc(env, 'club_portal_encargado', { p_token: tok })
   }
 
   // POST /api/portal/:token/baja  → baja del Local Club (link del aviso de privacidad)

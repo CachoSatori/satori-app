@@ -80,11 +80,14 @@ export const AVISO_PAUSA_TEXTO =
  *  pieza 1): medidor solo owner y solo lectura. Apagado, no se muestra (y la base igual responde 42501 a otro rol). */
 /** `recetas280`: el bloque «📝 Recetas · lo que falta» (mig 280) arriba de «Stock y conteos / Ver conteos»: lo que
  *  respondieron los jefes en Satori Conteo, el interruptor de la lista en el aparato y «Actualizar preguntas». Solo owner. */
-export type Novedad = 'cruce226' | 'cobertura239' | 'recetas280'
+/** `fichas248`: el bloque «📥 Importar fichas» (R3, RPC de la mig 248) arriba de «Stock y conteos / Ver conteos»: carga
+ *  el lote.json de las fichas de Drive en el recetario de la marca. Solo owner (la base igual responde 42501 a otro rol). */
+export type Novedad = 'cruce226' | 'cobertura239' | 'recetas280' | 'fichas248'
 export const NOVEDADES: Readonly<Record<Novedad, string>> = Object.freeze({
   cruce226: 'Cruce: «exacta» y «Pedido repetido»',
   cobertura239: 'Cobertura de fotos',
   recetas280: 'Recetas · lo que falta',
+  fichas248: 'Importar fichas',
 })
 const claveNovedad = (n: Novedad, usuario: string, local: string) => `inv.novedad.${n}:${usuario}:${local}`
 

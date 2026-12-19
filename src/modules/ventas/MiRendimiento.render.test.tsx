@@ -113,7 +113,7 @@ function renderHub(props?: Partial<React.ComponentProps<typeof MiRendimiento>>) 
 }
 
 const tabsOf = (c: HTMLElement) => Array.from(c.querySelectorAll('.cd-nav-tab')) as HTMLElement[]
-const TAB = { evolucion: 0, resumen: 1, dia: 2, productos: 3, semana: 4, propinas: 5, competencias: 6 } as const
+const TAB = { evolucion: 0, resumen: 1, dia: 2, productos: 3, semana: 4, propinas: 5, competencias: 6, miqr: 7 } as const
 
 describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
   beforeEach(() => {
@@ -129,10 +129,10 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
   describe('MiRendimiento · render (salonero con match)', () => {
     beforeEach(() => { H.profile = { id:'u1', role:'salonero', full_name:'ANA' } })
 
-    it('monta el hub, arranca en «Mi evolución» y muestra 7 pestañas', async () => {
+    it('monta el hub, arranca en «Mi evolución» y muestra 8 pestañas (mig 284: «Mi QR»)', async () => {
       const { container, getAllByText, findByText } = renderHub()
       expect(getAllByText(/Mi Rendimiento/).length).toBeGreaterThan(0)
-      expect(tabsOf(container)).toHaveLength(7)
+      expect(tabsOf(container)).toHaveLength(8)
       expect(tabsOf(container)[TAB.evolucion].className).toContain('active')
       expect(await findByText('Esta semana vs la semana pasada')).toBeTruthy()
       expect(await findByText('Este mes vs el mes pasado')).toBeTruthy()
@@ -376,9 +376,11 @@ describe.each(RELOJES)('reloj fijo $hoy 23:30 CR · $caso', ({ hoy, iso }) => {
         r.unmount()
         return out
       }
-      const delSalonero = await textos(false)
+      // Mig 284: «🎟 Mi QR» es del usuario que mira (no se ofrece en «Ver como»): fuera de la comparación.
+      const delSalonero = (await textos(false)).slice(0, TAB.miqr).map(t => t.replace('🎟 Mi QR', ''))
       H.llamadas = []; H.llamadasComp = []
       const delOwner = await textos(true)
+      expect(delOwner.some(t => t.includes('🎟 Mi QR'))).toBe(false)
       expect(delOwner).toEqual(delSalonero)
       expect(delOwner[TAB.evolucion]).toContain('Tu lugar en el equipo')
       expect(delOwner[TAB.resumen]).toContain('de 5 en venta por persona')

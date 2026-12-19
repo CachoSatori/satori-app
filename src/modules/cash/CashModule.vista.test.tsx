@@ -5,8 +5,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
-const s = vi.hoisted(() => ({ role: 'manager' }))
-vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: s.role, full_name: 'Prueba' } }) }))
+const s = vi.hoisted(() => ({ role: 'manager', sinPerfil: false }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: s.sinPerfil ? null : { id: 'u1', role: s.role, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/hooks/useRealtimeRefetch', () => ({ useRealtimeRefetch: () => {} }))
 vi.mock('../../shared/api/cash', () => ({
   getOpenCashSession: async () => null,
@@ -24,12 +24,14 @@ vi.mock('./CashMovimientos', () => ({ default: () => <p>pantalla movimientos</p>
 vi.mock('./CashProveedores', () => ({ default: () => <p>pantalla proveedores</p> }))
 vi.mock('./CashPendientes',  () => ({ default: () => <p>pantalla pendientes</p> }))
 vi.mock('./CashResumen',     () => ({ default: () => <p>pantalla resumen</p> }))
+vi.mock('./CashDescuentos',  () => ({ default: () => <p>pantalla descuentos</p> }))
+vi.mock('./AvisoDescuentosSeguro', () => ({ default: () => null }))
 
 import CashModule from './CashModule'
 
 const montar = (url: string) => render(<MemoryRouter initialEntries={[url]}><CashModule /></MemoryRouter>)
 
-beforeEach(() => { cleanup(); s.role = 'manager' })
+beforeEach(() => { cleanup(); s.role = 'manager'; s.sinPerfil = false })
 
 describe('Caja · enlace desde el Inicio (?vista=)', () => {
   it('?vista=pendientes abre «Pendientes» (manager)', async () => {
@@ -55,5 +57,18 @@ describe('Caja · enlace desde el Inicio (?vista=)', () => {
   it('una vista inventada no rompe: «Caja Diaria»', async () => {
     montar('/caja?vista=inventada')
     expect(await screen.findByText('pantalla turno')).toBeTruthy()
+  })
+  // Mig 284, ronda 2: la pestaña de gerencia se abre aunque el perfil llegue después del primer render.
+  it('?vista=descuentos abre «Descuentos» al manager, también si el perfil carga tarde; el cajero no la ve', async () => {
+    s.sinPerfil = true
+    const r = montar('/caja?vista=descuentos')
+    expect(await screen.findByText('pantalla turno')).toBeTruthy()
+    s.sinPerfil = false
+    r.rerender(<MemoryRouter initialEntries={['/caja?vista=descuentos']}><CashModule /></MemoryRouter>)
+    expect(await screen.findByText('pantalla descuentos')).toBeTruthy()
+    cleanup(); s.role = 'cajero'
+    montar('/caja?vista=descuentos')
+    expect(await screen.findByText('pantalla turno')).toBeTruthy()
+    expect(screen.queryByText('Descuentos')).toBeNull()
   })
 })

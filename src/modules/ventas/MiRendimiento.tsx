@@ -19,6 +19,7 @@
  * base (mig 194, `useEquipoAgregado`), sin filas ni montos de otras personas. Gerencia y «Ver como» siguen
  * comparando con los datos que ya leen.
  */
+import MiQrDescuento from '../../pages/cuenta/MiQrDescuento'
 import { useState, useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -61,7 +62,7 @@ interface Props {
   verComo?:   boolean
 }
 
-type Tab = 'evolucion' | 'resumen' | 'dia' | 'productos' | 'semana' | 'propinas' | 'competencias'
+type Tab = 'evolucion' | 'resumen' | 'dia' | 'productos' | 'semana' | 'propinas' | 'competencias' | 'miqr'
 
 const DOW_ORDER = [1, 2, 3, 4, 5, 6, 0]  // Lun … Dom
 const MONTHS_SHORT = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
@@ -325,6 +326,8 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
     { id: 'semana',       label: '🗓️ Semana' },
     { id: 'propinas',     label: '¥ Propinas' },
     { id: 'competencias', label: '🏆 Competencias' },
+    // Mig 284: el QR propio del descuento de empleado (no en «Ver como»: sería el QR del owner, no el de la persona).
+    ...(verComo ? [] : [{ id: 'miqr' as Tab, label: '🎟 Mi QR' }]),
   ]
 
   const salesTab = tab === 'resumen' || tab === 'dia' || tab === 'productos'
@@ -433,6 +436,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
         )}
 
         {/* ══════════════ COMPETENCIAS ══════════════ */}
+        {tab === 'miqr' && !verComo && <MiQrDescuento />}
         {tab === 'competencias' && (
           activeName
             ? <CompetenciasTab comps={comps} activeName={activeName} dates={dates} dias={dias} pm={pm} today={today}

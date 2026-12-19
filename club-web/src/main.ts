@@ -33,6 +33,7 @@ import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
 import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
+import { leerEncargado, textosEncargado } from './encargado'
 
 let idioma: Idioma = idiomaInicial()
 let t = TEXTOS[idioma]
@@ -316,20 +317,23 @@ interface Portal {
 let reloj: ReturnType<typeof setInterval> | null = null
 function pararReloj() { if (reloj) { clearInterval(reloj); reloj = null } }
 
-function seccionCanje(token: string, via: 'portal' | 'pase' = 'portal'): HTMLElement {
-  const sec = h('section', { class: 'tarjeta canje', 'aria-label': t.canje_titulo })
+// Mig 283 (ronda 2): el encargado genera con la misma sección el código /k/ para la invitación grupal del equipo
+// (`ruta` = 'invitacion-codigo', con sus textos); la caja lo escanea igual que el de un canje.
+interface OpcionesCanje { ruta: string; titulo: string; txt: string; boton: string }
+function seccionCanje(token: string, via: 'portal' | 'pase' = 'portal', o: OpcionesCanje = { ruta: 'canje', titulo: t.canje_titulo, txt: t.canje_txt, boton: t.canje_boton }): HTMLElement {
+  const sec = h('section', { class: 'tarjeta canje', 'aria-label': o.titulo })
   const inicial = () => {
     pararReloj()
     const err = h('div')
-    const boton = h('button', { type: 'button', class: 'btn' }, t.canje_boton) as HTMLButtonElement
+    const boton = h('button', { type: 'button', class: 'btn' }, o.boton) as HTMLButtonElement
     boton.addEventListener('click', async () => {
       boton.disabled = true; boton.textContent = t.canje_generando; err.replaceChildren()
-      const r = await api<Array<{ codigo: string; vence_en: string }>>(`${via}/${token}/canje`, { method: 'POST' })
+      const r = await api<Array<{ codigo: string; vence_en: string }>>(`${via}/${token}/${o.ruta}`, { method: 'POST' })
       if (r.ok && r.data?.[0]) return mostrar(r.data[0].codigo, r.data[0].vence_en)
-      boton.disabled = false; boton.textContent = t.canje_boton
+      boton.disabled = false; boton.textContent = o.boton
       err.append(avisoEl('err', msgError(r.ok ? 'servicio' : r.error)))
     })
-    sec.replaceChildren(h('h2', {}, t.canje_titulo), h('p', {}, t.canje_txt), err, boton)
+    sec.replaceChildren(h('h2', {}, o.titulo), h('p', {}, o.txt), err, boton)
   }
   const mostrar = async (codigo: string, venceEn: string) => {
     const canvas = await qr(urlCanje(codigo), `QR ${codigo}`)
@@ -510,8 +514,40 @@ async function paginaPortal(token: string) {
   pintar(
     h('h1', {}, t.portal_hola(p.nombre)),
     botonWallet(token, true),   // B2: un pase por persona (socio y/o anfitrión); en el portal, también «Actualizar mi pase»
+    seccionEncargado(token),    // mig 283: si es encargado de algún negocio, una sección por negocio (si no, nada)
     ...pestanas(p.socio ? [tarjetaResena(token, p), seccionSocio(token, p.socio)].filter((x): x is HTMLElement => !!x) : [], anfitrion),
   )
+}
+
+// ── Mig 283: el portal del ENCARGADO de un negocio ──
+// Se pide aparte (GET /api/portal/:token/encargado); si falla o no es encargado de nada, no se muestra nada. Una sección
+// por negocio a su cargo: avance hacia la meta del mes, el ranking del equipo (nombre de pila y tarjetas; nunca datos de
+// clientes), lo ganado (invitaciones y sorpresas) y dónde está su QR.
+function seccionEncargado(token: string): HTMLElement {
+  const caja = h('div', { class: 'encargado' })
+  void api<unknown>(`portal/${token}/encargado`).then(r => {
+    const secciones = r.ok ? leerEncargado(r.data) : []
+    caja.replaceChildren(...secciones.map(s => {
+      const x = textosEncargado(s, t, iso => fecha(iso, false))
+      const barra = h('div', { class: 'avance-barra', role: 'img', 'aria-label': x.avance },
+        ...Array.from({ length: s.meta }, (_, i) => h('span', { class: i < x.llenos ? 'lleno' : '' })))
+      return h('section', { class: 'tarjeta', 'aria-label': x.titulo },
+        h('h2', {}, x.titulo),
+        h('p', { class: 'sub' }, t.enc_rol),
+        h('div', { class: 'avance' + (s.tarjetas >= s.meta ? ' ganada' : '') },
+          h('p', {}, h('strong', {}, x.avance)), barra, h('p', {}, x.meta), h('p', { class: 'sub' }, t.enc_meta_txt)),
+        h('h3', {}, t.enc_ranking),
+        s.equipo.length === 0 ? h('p', { class: 'sub' }, t.enc_sin_equipo)
+          : h('ol', { class: 'ranking-equipo' }, ...s.equipo.map(m => h('li', {}, h('span', {}, m.nombre), ' · ', h('strong', {}, t.enc_tarjetas(m.tarjetas))))),
+        h('h3', {}, t.enc_ganado),
+        x.ganado.length === 0 ? h('p', { class: 'sub' }, t.enc_nada) : h('ul', {}, ...x.ganado.map(g => h('li', {}, g))),
+        // ronda 2: con una invitación disponible, el código /k/ para la caja (el mismo mecanismo que «Canjear»)
+        ...(s.invitaciones.some(i => i.estado === 'disponible')
+          ? [seccionCanje(token, 'portal', { ruta: 'invitacion-codigo', titulo: t.enc_codigo_titulo, txt: t.enc_codigo_txt, boton: t.enc_codigo_boton })]
+          : []))
+    }))
+  })
+  return caja
 }
 
 // ── B2: «Agregar a Google Wallet» (apagado por flag hasta desplegar el Edge) ──

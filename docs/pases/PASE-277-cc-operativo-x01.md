@@ -68,6 +68,8 @@ no incluyó la vuelta atrás ni la P2 de la 276 (las cubre la batería de la 277
 
 ## Cola (sin código en este PR; del verificador de la ronda 3)
 
+> **19-dic:** los dos puntos se resuelven en la mig 286 ([PASE-286](PASE-286-cc-par-pago-mano.md), rama `claude/menores-570`, PR en borrador con firma).
+
 - **Hallazgo 4:** una factura de servicio pagada a mano **sin vínculo** con su pendiente (sin `pago_mano_id`) puede contar
   en «factura sin pago» aunque el pago esté en la cuenta: el par de Caja mira solo `caja_pendiente_fe`. Decidir si el par
   busca un pago a mano del mismo monto y proveedor, o si se avisa.

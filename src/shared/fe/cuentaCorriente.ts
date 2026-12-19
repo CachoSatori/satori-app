@@ -437,6 +437,9 @@ export interface ServicioFila {
   marcado_hoy: boolean
   /** Día (CR, AAAA-MM-DD) en que arranca su cuenta: la primera marca. */
   arranque: string | null
+  /** (286) Montos y fechas de la fila (§3.1 y §3.2), armados con las facturas que trae `cc_servicios` (una sola consulta
+   *  para toda la sección). null si la base no las trae (antes de la 286): la fila dice solo el estado. */
+  resumen: ResumenServicio | null
 }
 /** Servicio de la 211 que se paga por banco y NO tiene la marca: sigue sin cuenta (se paga fuera de Caja). */
 export interface PorBancoSinMarca {
@@ -476,6 +479,7 @@ export function parsearServicios(d: unknown): Omit<Servicios, 'sin_cuenta'> {
         moneda: txt(f.moneda) || 'CRC', estado_servicio: estadoServicioDe(f.estado_servicio) ?? 'a_revisar', estado: estadoDe(f.estado),
         debe: num(f.debe), pagado: num(f.pagado), exceso: num(f.exceso), neto: num(f.neto), firme: num(f.firme),
         motivos: textos(f.motivos), marcado_hoy: f.marcado_hoy === true, arranque: txtONull(f.arranque),
+        resumen: Array.isArray(f.facturas) ? resumenServicio({ movimientos: f.facturas.map(facturaDeServicio) }) : null,
       }
     }),
     por_banco_sin_marca: arr(o.por_banco_sin_marca).map(x => {
@@ -486,6 +490,12 @@ export function parsearServicios(d: unknown): Omit<Servicios, 'sin_cuenta'> {
       }
     }),
   }
+}
+
+/** (286) Una factura de `cc_servicios.marcados[].facturas` (FE o ND que cuenta, con su par de Caja) como movimiento. */
+function facturaDeServicio(x: unknown): Pick<MovimientoCuenta, 'dentro' | 'clase' | 'monto' | 'extra'> {
+  const f = obj(x)
+  return { dentro: true, clase: txt(f.clase), monto: num(f.monto), extra: { par: f.par } }
 }
 
 /** Una fila de la bitácora de marcas de la 272 (`proveedor_fe_pendiente_marca`), con su proveedor. */
@@ -583,6 +593,8 @@ export function textosPar(p: ParCaja): { lineas: string[]; alerta: boolean } {
     case 'sin_pago': l.push('Sin pago en la app'); alerta = true; break
     default: l.push('Sin dato de Caja')
   }
+  // (286) pagada con un pago a mano del mismo monto que no está unido a esta factura: se dice, sin alarma
+  if (p.aviso === 'pago_sin_vinculo') l.push('Pago del mismo monto, sin unir a esta factura')
   if (p.aviso === 'pago_sin_proveedor') { l.push('El pago no tiene proveedor'); alerta = true }
   if (p.revisar) { l.push('⚠ REVISAR · Revisar antes de pagar: llegó una nota de crédito'); alerta = true }
   return { lineas: l, alerta }
@@ -596,7 +608,7 @@ export interface ResumenServicio {
   sinPago: { n: number; monto: number } | null
   ultimaPagada: string | null
 }
-export function resumenServicio(ec: Pick<EstadoDeCuenta, 'movimientos'>): ResumenServicio {
+export function resumenServicio(ec: { movimientos: Pick<MovimientoCuenta, 'dentro' | 'clase' | 'monto' | 'extra'>[] }): ResumenServicio {
   let pp = 0, ppVence: string | null = null, ve = 0, veDias = 0, sp = 0, spN = 0, ult: string | null = null
   let hayPp = false, hayVe = false
   for (const m of ec.movimientos) {

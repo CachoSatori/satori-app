@@ -92,10 +92,11 @@ describe('ConteoAparato · encuesta de ubicación (269)', () => {
   beforeEach(() => { localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA)); localStorage.removeItem(CLAVE_COLA) })
   afterEach(() => history.replaceState(null, '', '/'))
 
-  it('con productos sin lugar en el área: «Ubicar productos nuevos (2)» abre la encuesta', async () => {
+  it('con productos sin lugar en el área: «Pendientes del jefe (2)» → «Ubicar productos nuevos (2)» abre la encuesta', async () => {
     E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
     const u = userEvent.setup()
     render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
     await u.click(await screen.findByRole('button', { name: 'Ubicar productos nuevos (2)' }))
     expect(E.encuestaAbrir).toHaveBeenCalledWith(VIEJA.credencial, 'barra')
     await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
@@ -103,11 +104,11 @@ describe('ConteoAparato · encuesta de ubicación (269)', () => {
     expect(screen.getByTestId('avance').textContent).toBe('1 de 2')
   })
 
-  it('sin productos sin lugar: el botón no aparece', async () => {
+  it('sin productos sin lugar (y recetas apagada): la entrada no aparece', async () => {
     render(<ConteoAparato />)
     await waitFor(() => expect(E.encuestaAbrir).toHaveBeenCalled())
     await screen.findByText('¿Quién cuenta?')
-    expect(screen.queryByTestId('botones-encuesta')).toBeNull()
+    expect(screen.queryByTestId('botones-pendientes')).toBeNull()
   })
 
   it('link directo /conteo/#encuesta abre la encuesta del área del aparato', async () => {
@@ -162,6 +163,7 @@ describe('ConteoAparato · recetas: lo que falta (280)', () => {
     RC.recetasAbrir.mockResolvedValue({ ok: true, data: REC })
     const u = userEvent.setup()
     render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (1)' }))
     await u.click(await screen.findByRole('button', { name: 'Recetas · lo que falta (1)' }))
     expect(RC.recetasAbrir).toHaveBeenCalledWith(VIEJA.credencial, 'barra')
     expect(await screen.findByTestId('recetas-pregunta')).toBeTruthy()
@@ -169,10 +171,78 @@ describe('ConteoAparato · recetas: lo que falta (280)', () => {
     expect(screen.getByTestId('contador').textContent).toBe('Faltan 1 · destraba 30 % de la venta')
   })
 
-  it('apagada (interruptor del owner): el botón no aparece', async () => {
+  it('apagada (interruptor del owner) aunque tenga preguntas: no cuenta y la entrada no aparece', async () => {
+    RC.recetasAbrir.mockResolvedValue({ ok: true, data: { ...REC, activa: false, faltan: 5 } })
     render(<ConteoAparato />)
     await waitFor(() => expect(RC.recetasAbrir).toHaveBeenCalled())
     await screen.findByText('¿Quién cuenta?')
-    expect(screen.queryByTestId('botones-recetas')).toBeNull()
+    expect(screen.queryByTestId('botones-pendientes')).toBeNull()
+  })
+})
+
+describe('ConteoAparato · Pendientes del jefe (recetas + ubicación en una entrada)', () => {
+  beforeEach(() => { localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA)); localStorage.removeItem(CLAVE_COLA) })
+  const enPantalla = () => screen.getByTestId('pendientes-jefe')
+
+  it('las dos con algo: UNA entrada con el total; adentro recetas primero y ubicación después', async () => {
+    RC.recetasAbrir.mockResolvedValue({ ok: true, data: REC })
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (3)' }))
+    expect(screen.getByRole('heading', { name: 'Pendientes del jefe · Barra' })).toBeTruthy()
+    const botones = [...enPantalla().querySelectorAll('button')].map(b => b.textContent)
+    expect(botones).toEqual(['Recetas · lo que falta (1)', 'Ubicar productos nuevos (2)', 'Volver al inicio'])
+  })
+
+  it('en el inicio ya no están los botones sueltos de cada lista', async () => {
+    RC.recetasAbrir.mockResolvedValue({ ok: true, data: REC })
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    render(<ConteoAparato />)
+    await screen.findByRole('button', { name: 'Pendientes del jefe (3)' })
+    expect(screen.queryByRole('button', { name: /Recetas · lo que falta/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Ubicar productos nuevos/ })).toBeNull()
+  })
+
+  it('recetas apagada: adentro solo ubicación', async () => {
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    await screen.findByTestId('pendientes-jefe')
+    expect(screen.queryByTestId('pendiente-recetas')).toBeNull()
+    expect(screen.getByTestId('pendiente-ubicacion').textContent).toBe('Ubicar productos nuevos (2)')
+  })
+
+  it('sin productos sin lugar: adentro solo recetas', async () => {
+    RC.recetasAbrir.mockResolvedValue({ ok: true, data: REC })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (1)' }))
+    await screen.findByTestId('pendientes-jefe')
+    expect(screen.queryByTestId('pendiente-ubicacion')).toBeNull()
+    expect(screen.getByTestId('pendiente-recetas').textContent).toBe('Recetas · lo que falta (1)')
+  })
+
+  it('salir de recetas vuelve a «Pendientes del jefe» (sigue ubicación); «Volver al inicio» vuelve al conteo', async () => {
+    RC.recetasAbrir.mockResolvedValue({ ok: true, data: REC })
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (3)' }))
+    await u.click(await screen.findByTestId('pendiente-recetas'))
+    await u.click(await screen.findByRole('button', { name: 'Salir' }))
+    expect(await screen.findByTestId('pendiente-ubicacion')).toBeTruthy()
+    await u.click(screen.getByRole('button', { name: 'Volver al inicio' }))
+    expect(await screen.findByRole('button', { name: 'Pendientes del jefe (3)' })).toBeTruthy()
+    expect(screen.queryByTestId('pendientes-jefe')).toBeNull()
+  })
+
+  it('aparato con dos áreas: una entrada por área con algo, con el nombre del área', async () => {
+    localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify({ ...VIEJA, areas: ['barra', 'cocina'] }))
+    RC.recetasAbrir.mockImplementation(async (_c: string, a: string) => ({ ok: true, data: a === 'cocina' ? { ...REC, area: 'cocina', faltan: 4 } : { ...REC, activa: false } }))
+    render(<ConteoAparato />)
+    expect(await screen.findByRole('button', { name: 'Pendientes del jefe de Cocina (4)' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Pendientes del jefe de Barra/ })).toBeNull()
   })
 })

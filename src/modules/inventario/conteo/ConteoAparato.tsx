@@ -17,6 +17,7 @@ import { areaDelLinkLugares, ayer, lecturaLocal, lugaresAMedias, pideLugares } f
 import { todayCR } from '../../../shared/utils'
 import { recetasAbrir, recetasResponder, recetasSaltar } from '../../../shared/api/recetasEncuesta'
 import EncuestaRecetas, { type FuenteRecetas } from './EncuestaRecetas'
+import { BotonesPendientes, PendientesJefe } from './PendientesJefe'
 import './conteo.css'
 
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
@@ -72,7 +73,7 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
     productosArea: area => aparatoProductos(cred.credencial, area),
     agregar: (lugar, producto, empleado) => aparatoAgregar(cred.credencial, lugar, producto, empleado),
   }), [cred])
-  // 269: encuesta de ubicación (botón en el inicio y link directo #encuesta)
+  // 269: encuesta de ubicación (desde «Pendientes del jefe» y link directo #encuesta)
   const fuenteEncuesta = useMemo<FuenteEncuesta>(() => ({
     abrir: area => encuestaAbrir(cred.credencial, area),
     responder: (area, producto, empleado, r) => encuestaResponder(cred.credencial, area, producto, empleado, r),
@@ -113,7 +114,7 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
     if (pideLugares(window.location.hash)) window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setLugares(null); setVuelta(v => v + 1)
   }
-  // 280: «Recetas · lo que falta» (botón en el inicio, solo si el owner la prendió en el local y hay preguntas del área)
+  // 280: «Recetas · lo que falta» (desde «Pendientes del jefe», solo si el owner la prendió en el local y hay preguntas del área)
   const fuenteRecetas = useMemo<FuenteRecetas>(() => ({
     abrir: area => recetasAbrir(cred.credencial, area),
     responder: (area, pregunta, empleado, idCliente, r) => recetasResponder(cred.credencial, area, pregunta, empleado, idCliente, r),
@@ -121,13 +122,20 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
   }), [cred])
   const [recetas, setRecetas] = useState<Area | null>(null)
   const salirRecetas = () => { setRecetas(null); setVuelta(v => v + 1) }
+  // «Pendientes del jefe» (18-dic): una sola entrada; primero recetas, después ubicación. Al salir de cada lista se vuelve
+  // a esta pantalla (con los números al día); «Volver al inicio» vuelve al conteo.
+  const [pendientes, setPendientes] = useState<Area | null>(null)
+  const salirPendientes = () => { setPendientes(null); setVuelta(v => v + 1) }
   if (recetas) return <EncuestaRecetas fuente={fuenteRecetas} area={recetas} onSalir={salirRecetas} />
   if (encuesta) return <EncuestaUbicacion fuente={fuenteEncuesta} area={encuesta} onSalir={salirEncuesta} />
   if (lugares) return <LugaresAparato fuente={fuenteLugares} areas={cred.areas} areaInicial={lugares.area} onSalir={salirLugares} />
+  if (pendientes) return (
+    <PendientesJefe key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} area={pendientes}
+      onRecetas={() => setRecetas(pendientes)} onUbicacion={() => setEncuesta(pendientes)} onSalir={salirPendientes} />
+  )
   return (
     <>
-      <BotonesEncuesta key={vuelta} fuente={fuenteEncuesta} areas={cred.areas} onAbrir={setEncuesta} />
-      <BotonesRecetas key={`r${vuelta}`} fuente={fuenteRecetas} areas={cred.areas} onAbrir={setRecetas} />
+      <BotonesPendientes key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} areas={cred.areas} onAbrir={setPendientes} />
       {propia && (
         <div className="cnt-mensaje lug-inicio">
           <button type="button" className="cnt-accion lug-boton" data-testid="boton-lugares" onClick={() => setLugares({ area: null })}>
@@ -145,52 +153,6 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
       )}
       <ConteoFlujo fuente={fuente} />
     </>
-  )
-}
-
-/** «Ubicar productos nuevos (N)»: uno por área del aparato, solo si hay productos sin lugar en esa área. */
-function BotonesEncuesta({ fuente, areas, onAbrir }: { fuente: FuenteEncuesta; areas: Area[]; onAbrir: (a: Area) => void }) {
-  const [cuantos, setCuantos] = useState<Partial<Record<Area, number>>>({})
-  useEffect(() => {
-    let vivo = true
-    for (const a of areas) {
-      void fuente.abrir(a).then(r => { if (vivo && r.ok) setCuantos(c => ({ ...c, [a]: r.data.productos.length })) })
-    }
-    return () => { vivo = false }
-  }, [fuente, areas])
-  const conAlgo = areas.filter(a => (cuantos[a] ?? 0) > 0)
-  if (conAlgo.length === 0) return null
-  return (
-    <div className="cnt-mensaje enc-inicio" data-testid="botones-encuesta">
-      {conAlgo.map(a => (
-        <button key={a} type="button" className="cnt-accion enc-boton" onClick={() => onAbrir(a)}>
-          Ubicar productos nuevos{areas.length > 1 ? ` de ${NOMBRE_AREA[a]}` : ''} ({cuantos[a]})
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/** 280: «Recetas · lo que falta (N)»: uno por área del aparato, solo si está prendida y quedan preguntas del área. */
-function BotonesRecetas({ fuente, areas, onAbrir }: { fuente: FuenteRecetas; areas: Area[]; onAbrir: (a: Area) => void }) {
-  const [cuantos, setCuantos] = useState<Partial<Record<Area, number>>>({})
-  useEffect(() => {
-    let vivo = true
-    for (const a of areas) {
-      void fuente.abrir(a).then(r => { if (vivo && r.ok && r.data.activa) setCuantos(c => ({ ...c, [a]: r.data.faltan })) })
-    }
-    return () => { vivo = false }
-  }, [fuente, areas])
-  const conAlgo = areas.filter(a => (cuantos[a] ?? 0) > 0)
-  if (conAlgo.length === 0) return null
-  return (
-    <div className="cnt-mensaje enc-inicio" data-testid="botones-recetas">
-      {conAlgo.map(a => (
-        <button key={a} type="button" className="cnt-accion rec-boton" onClick={() => onAbrir(a)}>
-          Recetas · lo que falta{areas.length > 1 ? ` de ${NOMBRE_AREA[a]}` : ''} ({cuantos[a]})
-        </button>
-      ))}
-    </div>
   )
 }
 

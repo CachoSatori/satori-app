@@ -61,6 +61,26 @@ describe('CashPendientes — pendientes generados por la FE (mig 272)', () => {
     expect(r.textContent).toMatch(/⚠ Facturas de servicios sin pago \(1\)/)
     expect(r.textContent).toMatch(/Servicio de prueba · FE 00100001010000000777 · vence 2027-01-10 — se borró en Caja el pago cargado a mano/)
   })
+  it('(289) el «⚠ REVISAR» del rechazo de Hacienda o de la reclasificación se lee entero en la fila', () => {
+    const rech = mov({ id: 'rh', amount_crc: 7000, supplier_id: 'sup-4', supplier_name: 'Agua de prueba',
+      description: '⚠ REVISAR: Hacienda rechazó esta factura. No pagar sin confirmar. · Agua de prueba · FE 11 · dic 2026 · vence 2026-12-31 · fact 2026-12-01' })
+    const recl = mov({ id: 'rc', amount_crc: 6000, supplier_id: 'sup-5', supplier_name: 'Luz de prueba',
+      description: '⚠ REVISAR: esta factura se pasó a otra empresa. · Luz de prueba · FE 12 · dic 2026 · vence 2026-12-31 · fact 2026-12-01' })
+    const { container } = render(
+      <CashPendientes movements={[...movs, rech, recl]} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol="cajero" />)
+    expect(screen.getByText(/⚠ REVISAR: Hacienda rechazó esta factura\. No pagar sin confirmar\./)).toBeTruthy()
+    expect(screen.getByText(/⚠ REVISAR: esta factura se pasó a otra empresa\./)).toBeTruthy()
+    expect([...container.querySelectorAll('[data-fe-fecha]')].filter(e => e.textContent === '⚠ REVISAR')).toHaveLength(2)
+    expect(screen.getAllByText(/revisar antes de pagar/)).toHaveLength(2)
+  })
+  it('(289) aviso arriba: la nota de débito de un servicio sale como «Nota de débito», no como FE', async () => {
+    mano.leer.mockResolvedValueOnce({ cubiertas: new Map(), sinPago: [{ comprobante_id: 'n9', supplier_id: 'sup-1', consecutivo: '00100001020000000888',
+      vence: null, motivo: 'nota de débito de un servicio, CRC 2500: no tiene pendiente en Caja; si hay que pagarla, cargala a mano', nd: true }] })
+    render(<CashPendientes movements={movs} sessions={[]} suppliers={[{ id: 'sup-1', name: 'Servicio de prueba' } as never]} credits={[]} applications={[]} onRefresh={vi.fn()} rol="cajero" />)
+    const r = await screen.findByRole('region', { name: 'Facturas de servicios sin pago' })
+    expect(r.textContent).toMatch(/Servicio de prueba · Nota de débito 00100001020000000888 — nota de débito de un servicio/)
+    expect(r.textContent).not.toMatch(/· FE 00100001020000000888/)
+  })
   it('el de dólares sale en la columna $; se paga con el mismo «✓ Pagado» (solo estado)', async () => {
     pintar()
     expect(screen.getAllByText(/250,50|250\.50/).length).toBeGreaterThan(0)

@@ -24,7 +24,7 @@ export const MOTIVOS: { id: MotivoDescarte; texto: string }[] = [
 ]
 
 export const TITULO_CASO: Record<CasoSuelta, string> = {
-  sin_foto: 'Sin foto hace 3 días',
+  sin_foto: 'Sin foto, más de 3 días',   // fase 2 (288): «hace 3 días» se leía como la fecha exacta; son 3 días o más
   emisor: 'No conocemos al emisor',
 }
 
@@ -185,6 +185,34 @@ export function guardarMemoria(usuario: string, ahora: number, datos: ResumenSue
 /** Después de «Más tarde», «Descartar» o «Deshacer»: la tarjeta se relee la próxima vez. */
 export function olvidarMemoria(usuario: string): void {
   try { localStorage.removeItem(claveMemoria(usuario)) } catch { /* nada */ }
+}
+/** Fase 2 (288): una decisión del Cruce o de «Emisores sin proveedor» puede cambiar la lista: se olvida el número guardado
+ *  de cualquier usuario de este equipo (esas pantallas no saben de quién es la memoria). */
+export function olvidarMemoriaSueltas(): void {
+  try {
+    const prefijo = claveMemoria('')
+    const claves: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(prefijo)) claves.push(k)
+    }
+    claves.forEach(k => localStorage.removeItem(k))
+  } catch { /* sin almacenamiento: nada que olvidar */ }
+}
+
+// ── Fase 2 (288): después de «Deshacer» en el Cruce ──────────────────────────────────────────────────────────────────
+export interface EstadoSuelta { suelta: boolean; caso: CasoSuelta | null; pospuesta_hasta: string | null }
+export function leerEstadoSuelta(raw: unknown): EstadoSuelta {
+  const o = obj(raw)
+  return { suelta: o.suelta === true, caso: esCaso(o.caso) ? o.caso : null, pospuesta_hasta: txt(o.pospuesta_hasta) }
+}
+export const TEXTO_DESHACER_CRUCE = 'Listo: volvió al cruce automático.'
+/** El aviso del Cruce después de «Deshacer»: si la factura quedó suelta lo dice; si no se pudo saber, el texto de siempre. */
+export function textoDeshacerCruce(e: EstadoSuelta | null): string {
+  if (!e) return TEXTO_DESHACER_CRUCE
+  if (e.suelta) return `${TEXTO_DESHACER_CRUCE} Volvió a «🧾 Facturas sueltas» (${TITULO_CASO[e.caso ?? 'sin_foto']}).`
+  if (e.pospuesta_hasta) return `${TEXTO_DESHACER_CRUCE} En «🧾 Facturas sueltas» está con «Más tarde» hasta el ${fmtDate(e.pospuesta_hasta)}.`
+  return TEXTO_DESHACER_CRUCE
 }
 
 /** Quién ve la tarjeta y la lista (la base lo vuelve a validar). El cajero no. */

@@ -51,7 +51,7 @@ afterEach(() => cleanup())
 describe('274 · lista de facturas sueltas', () => {
   it('dos grupos, primero «sin foto» y la más vieja primero; fila con fecha, «hace N días», total y «pospuesta N veces»', async () => {
     pantalla()
-    const sinFoto = await screen.findByText('Sin foto hace 3 días (2)')
+    const sinFoto = await screen.findByText('Sin foto, más de 3 días (2)')
     const g1 = sinFoto.closest('section') as HTMLElement
     expect(within(g1).getAllByRole('row').slice(1).map(r => r.getAttribute('data-fe'))).toEqual(['a2', 'a1'])
     expect(within(g1).getByText('hace 9 días')).toBeTruthy()

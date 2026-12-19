@@ -58,6 +58,13 @@ la fecha y hora.
   un movimiento unido por otro origen · u3b sin grupo · u4 cambia el monto · u5 cambia el estado · u6/u7 sin manejador de
   error · u8 la reclasificación no avisa · u9 el rechazo no avisa · u10 ND de un desmarcado avisa · u11 ND sin corte ·
   u12 ND no avisa · u13 la marca no conserva la cuenta.
+- **Ronda 2 (19-dic, menores del verificador; el `.sql` de la 289 no cambió, staging no se tocó):** caso nuevo **M01b**
+  «la cuenta anterior ya no es válida» (la cuenta deja de ser hoja de gasto → re-marcar queda sin cuenta y sin
+  `cuenta_conservada`) y mutación **u14** (la V6 del verificador: conserva la cuenta inválida) **muerde**; corrido en
+  staging sobre la 289 viva (M01, M01b, u13, u14 en transacción descartada). La batería pasa a esperar **23** casos y 15
+  mutaciones. `i5_cash_movements.test.ts` exige además `m.id = v_mov` al frente, `g.cash_movement_id = m.id and
+  g.comprobante_id = p_comprobante` y ningún `or` (12 variantes; quitar solo `g.comprobante_id` o `m.id = v_mov` del
+  archivo de la 289 la hace caer).
 - **Vuelta atrás: RB-OK** en su transacción (md5 de la 272, sin disparadores ni funciones de la 289, permisos, cash igual).
 - **Regresión 272 con la 289 encima: 272-OK 41 de 41 · 19 mutaciones muerden** (C20 ajustado: la ND ahora avisa sin
   movimiento).

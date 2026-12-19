@@ -53,8 +53,9 @@ export function escribeCashMovements(sql: string): boolean {
 
 /**
  * 289 (excepción acotada): cada escritura a cash_movements tiene que ser EXACTAMENTE un update que solo asigna
- * `description`, filtra por el pendiente (`m.status = 'pendiente'`), no repite el aviso (`position(...) = 0`) y exige el
- * grupo de la 272 (`g.origen = 'fe_servicio_272'`). Devuelve lo que no cumple (vacío = dentro de la excepción).
+ * `description`, filtra por SU movimiento (`m.id = v_mov`, primero), el pendiente (`m.status = 'pendiente'`), no repite el
+ * aviso (`position(...) = 0`) y exige el grupo de la 272 de ESA factura (`g.cash_movement_id = m.id and g.comprobante_id =
+ * p_comprobante` y `g.origen = 'fe_servicio_272'`), sin ningún `or`. Devuelve lo que no cumple (vacío = dentro de la excepción).
  */
 export function escrituras289(sql: string): string[] {
   const limpio = sinComentarios(sql)
@@ -65,8 +66,11 @@ export function escrituras289(sql: string): string[] {
     if (!m) return true
     const set = m[1]
     if (!/^description = /i.test(set) || /,\s*[a-z_]+\s*=/i.test(set.replace(/coalesce\([^)]*\)/gi, ''))) return true
-    return !(/m\.status = 'pendiente'/.test(m[2]) && /position\(p_aviso in coalesce\(m\.description, ''\)\) = 0/.test(m[2])
-             && /g\.origen = 'fe_servicio_272'/.test(m[2]))
+    const w = m[2]
+    // un «or» abre el filtro a otros movimientos: fuera de la excepción, esté donde esté
+    if (/\bor\b/i.test(w)) return true
+    return !(/^m\.id = v_mov and /i.test(w) && /m\.status = 'pendiente'/.test(w) && /position\(p_aviso in coalesce\(m\.description, ''\)\) = 0/.test(w)
+             && /g\.cash_movement_id = m\.id and g\.comprobante_id = p_comprobante and /.test(w) && /g\.origen = 'fe_servicio_272'/.test(w))
   })
 }
 
@@ -111,6 +115,11 @@ describe('I5 · el flujo de compras y stock no escribe cash_movements', () => {
       ['cambia el estado', base.replace('set description', "set status = 'rechazado', description")],
       ['no exige que siga pendiente', base.replace(" and m.status = 'pendiente'", '')],
       ['no exige el grupo de la 272', base.replace(" and g.origen = 'fe_servicio_272'", '')],
+      ['no exige que el grupo sea de ESTA factura', base.replace(' and g.comprobante_id = p_comprobante', '')],
+      ['no filtra por su movimiento', base.replace('where m.id = v_mov and ', 'where ')],
+      ['su movimiento solo de adorno (otro id)', base.replace('m.id = v_mov', 'm.id = m.id')],
+      ['abre el filtro con un or', base.replace(" and m.status = 'pendiente'", " and m.status = 'pendiente' or true")],
+      ['or escondido en el exists', base.replace(' and g.comprobante_id = p_comprobante', ' or g.comprobante_id = p_comprobante')],
       ['sin idempotencia', base.replace(" and position(p_aviso in coalesce(m.description, '')) = 0", '')],
       ['inserta un movimiento', base + ' insert into public.cash_movements (id) values (gen_random_uuid());'],
       ['borra un movimiento', base + ' delete from public.cash_movements where id = v_mov;'],

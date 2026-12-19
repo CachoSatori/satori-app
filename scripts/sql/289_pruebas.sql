@@ -8,7 +8,7 @@
 -- Todo ficticio. Locales p289a y p289b. OW owner (el primero activo) · CA cajero A · CB cajero B · CO contador.
 -- Proveedores S1 (marcado, ₡, Mensual, cuenta a7760), S2 (sin marca), S3 (marcado sin cuenta nunca), S4 (para la marca:
 -- desmarcar y volver a marcar sin cuenta), S5 (marcado, para «ya cargado a mano»), S6 (marcado: cuenta de S12), S7 (marcado y
--- desmarcado: su ND no avisa).
+-- desmarcado: su ND no avisa), S8 (su cuenta anterior deja de ser válida: cuenta ficticia p289cta).
 
 -- foto de cash_movements ANTES de todo
 create temp table _cm0 on commit drop as select id, md5(to_jsonb(m)::text) as h from public.cash_movements m;
@@ -253,16 +253,34 @@ begin
     and (r4 ->> 'resultado' in ('marcado', 'sin_cambio')) and (r4 ->> 'account_id') is null;
 end $$;
 
+create function pg_temp.chk_cuenta_vieja() returns boolean language plpgsql as $$
+declare r jsonb; ok boolean;
+begin
+  -- marca con la cuenta ficticia, desmarca, la cuenta deja de ser de gasto válida (ya no es hoja) y se vuelve a marcar sin
+  -- cuenta: queda SIN cuenta y sin «cuenta_conservada» (no arrastra una cuenta que ya no sirve)
+  update public.finance_accounts set is_leaf = true where id = 'p289cta';
+  perform pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true, null, %L)', pg_temp.k('S8'), 'p289cta'));
+  perform pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, false)', pg_temp.k('S8')));
+  update public.finance_accounts set is_leaf = false where id = 'p289cta';
+  r := pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S8')));
+  ok := r ->> 'resultado' = 'marcado' and (r ->> 'account_id') is null and (r ->> 'cuenta_conservada')::boolean is false
+    and (select account_id from public.proveedor_fe_pendiente_marca where supplier_id = pg_temp.k('S8') and vigente) is null;
+  update public.finance_accounts set is_leaf = true where id = 'p289cta';
+  return ok;
+end $$;
+
 -- ── datos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.prov('S1', 1, 'Mensual'), pg_temp.prov('S2', 2, 'Mensual'), pg_temp.prov('S3', 3, null),
        pg_temp.prov('S4', 4, 'Mensual'), pg_temp.prov('S5', 5, 'Mensual'), pg_temp.prov('S6', 6, 'Mensual'),
-       pg_temp.prov('S7', 7, 'Mensual');
+       pg_temp.prov('S7', 7, 'Mensual'), pg_temp.prov('S8', 8, 'Mensual');
+insert into public.finance_accounts (id, name, parent_id, section, is_leaf) values ('p289cta', 'Cuenta ficticia 289', 'utilities', 'expenses', true);
 select pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true, null, %L)', pg_temp.k('S1'), 'a7760'));
 select pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k(x))) from unnest(array['S3', 'S5', 'S6', 'S7']) x;
 select pg_temp.como(pg_temp.k('OW'), format('public.proveedor_fe_pendiente_marcar(%L, false)', pg_temp.k('S7')));
 
 -- ── casos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.r('M01 marcar sin cuenta conserva la anterior (también tras desmarcar); con cuenta, la nueva', pg_temp.chk_marca());
+select pg_temp.r('M01b la cuenta anterior ya no es válida (no es hoja de gasto): re-marcar queda sin cuenta', pg_temp.chk_cuenta_vieja());
 select pg_temp.r('M02 bitácora con la cuenta conservada', exists (select 1 from public.suppliers_bitacora b where b.supplier_id = pg_temp.k('S4')
   and b.columna = 'fe_genera_pendiente' and b.antes = 'no' and b.despues = 'si · a7760'));
 select pg_temp.r('M03 el cajero y el contador siguen sin marcar', pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.proveedor_fe_pendiente_marcar(%L, true)', pg_temp.k('S2')))) = '42501'
@@ -351,6 +369,7 @@ select pg_temp.mutar('u10 ND sin marca avisa', 'public._fe_nd_servicio_aviso(uui
 select pg_temp.mutar('u11 ND sin fecha de corte', 'public._fe_nd_servicio_aviso(uuid)', 'if c.fecha_emision < v_marca.desde or', 'if false or', 'pg_temp.chk_nd_no()');
 select pg_temp.mutar('u12 ND no avisa', 'public._fe_nd_servicio_aviso(uuid)', '''revisar'',', '''borrado'',', 'pg_temp.chk_nd()');
 select pg_temp.mutar('u13 la marca no conserva la cuenta', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text,text)', 'if p_activo and v_cta is null then', 'if false then', 'pg_temp.chk_marca()');
+select pg_temp.mutar('u14 conserva una cuenta que ya no es válida (V6 del verificador)', 'public.proveedor_fe_pendiente_marcar(uuid,boolean,text,text)', 'v_cta := null;', 'null;', 'pg_temp.chk_cuenta_vieja()');
 
 -- ── P2: 300 reclasificaciones y 300 rechazos de FE con pendiente, y 600 ND (300 de marcado, 300 sin marca) ──────────
 create temp table _p2 (que text, ms numeric) on commit drop;
@@ -398,8 +417,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m289;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 22 or v_mut_mal > 0 then
-    raise exception '289-FALLAN: pasaron % de % (esperados 22) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 23 or v_mut_mal > 0 then
+    raise exception '289-FALLAN: pasaron % de % (esperados 23) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '289-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end $fin$;

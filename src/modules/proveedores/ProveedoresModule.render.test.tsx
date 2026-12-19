@@ -367,3 +367,73 @@ describe('/proveedores — hallazgo 435 (ronda del verificador): fila mixta con 
     api.leerAplicaciones.mockResolvedValue([])
   })
 })
+
+describe('/proveedores — totales en ₡ y $ por separado (decisión del dueño, 19-dic)', () => {
+  // Mutación: volver a `fi(total)` / `Por pagar ${fi(t)}` / `fi(a.totalPaid)` → caen las tres.
+  const usd = (id: string, status: string, u: number, c = 0, loc = 'local-a') => ({ ...pago(id, 'A1', loc, status), amount_crc: c, amount_usd: u })
+  it('cajero, lista: proveedor solo en dólares ya no sale «Nada por pagar»; mixto con los dos; el de otro local no suma', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1'), { ...sup('B1') }])
+    api.leerPagosProveedores.mockResolvedValue([usd('u1', 'pendiente', 50), usd('u2', 'pendiente', 25), usd('aj', 'pendiente', 99, 0, 'local-b'),
+      { ...pago('c1', 'B1', 'local-a', 'pendiente'), amount_crc: 20800 }, { ...usd('u3', 'pendiente', 75), supplier_id: 'B1' }])
+    const { container } = pintar('/proveedores')
+    await waitFor(() => expect(container.querySelector('[data-proveedor="A1"] [data-por-pagar]')).not.toBeNull())
+    expect(container.querySelector('[data-proveedor="A1"] [data-por-pagar]')!.textContent).toBe('Por pagar $ 75,00')
+    expect(container.querySelector('[data-proveedor="B1"] [data-por-pagar]')!.textContent).toBe('Por pagar ₡20.800 · $ 75,00')
+  })
+  it('owner, ficha: «Pendiente de pago» y «Total pagado» con ₡ y $ aparte', async () => {
+    H.rol = 'owner'; H.misLocales = null
+    cc.getSaldosProveedores.mockResolvedValue({ ok: false, error: 'x' })
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([usd('u1', 'pendiente', 50), { ...pago('c1', 'A1', 'local-a', 'pendiente'), amount_crc: 20800 },
+      usd('u2', 'pendiente', 25), usd('a1', 'aprobado', 30), usd('a2', 'aprobado', 0, 5000)])
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-total-por-pagar] .cd-prov-deuda-val')!.textContent).toBe('₡20.800 · $ 75,00')
+    expect(container.querySelector('[data-total-por-pagar]')!.getAttribute('data-total-por-pagar-usd')).toBe('75')
+    expect(container.querySelector('[data-seccion="agenda"]')!.textContent).toContain('Total pagado₡5.000 · $ 30,00')
+  })
+  it('owner, ficha solo en dólares: «Pendiente de pago $ 75,00» (antes ₡0) y «Total pagado $ 30,00» (antes no salía)', async () => {
+    H.rol = 'owner'; H.misLocales = null
+    cc.getSaldosProveedores.mockResolvedValue({ ok: false, error: 'x' })
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([usd('u1', 'pendiente', 75), usd('a1', 'aprobado', 30)])
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-total-por-pagar] .cd-prov-deuda-val')!.textContent).toBe('$ 75,00')
+    expect(container.querySelector('[data-seccion="agenda"]')!.textContent).toContain('Total pagado$ 30,00')
+  })
+  it('manager, lista: sigue sin montos aunque haya dólares', async () => {
+    H.rol = 'manager'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([usd('u1', 'pendiente', 75), { ...pago('c1', 'A1', 'local-a', 'pendiente'), amount_crc: 20800 }])
+    const { container } = pintar('/proveedores')
+    await waitFor(() => expect(container.querySelector('[data-proveedor="A1"]')).not.toBeNull())
+    expect(container.querySelector('[data-por-pagar]')).toBeNull()
+    expect(container.textContent).not.toMatch(/\$|₡/)
+  })
+})
+
+describe('/proveedores — aviso de dólares afuera del total (verificador #592)', () => {
+  // Mutación: notaUsdFuera devolviendo siempre null → cae esta.
+  const apl = (mov: string, monto: number) => ({ id: `x-${mov}`, credit_id: 'c1', applied_to_movement_id: mov, amount_applied: monto,
+    currency: 'CRC', applied_at: '', applied_by: null, client_op_id: null, reversed: false })
+  it('cajero: factura mixta con saldo a favor aplicado → nota en la lista y en la ficha; sin dólares afuera, sin nota', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1')])
+    api.leerPagosProveedores.mockResolvedValue([{ ...pago('mp', 'A1', 'local-a', 'pendiente'), amount_crc: 26000, amount_usd: 40 },
+      { ...pago('ub', 'B1', 'local-a', 'pendiente'), amount_crc: 0, amount_usd: 40 }])
+    api.leerAplicaciones.mockResolvedValue([apl('mp', 10000)] as never)
+    const lista = pintar('/proveedores')
+    await waitFor(() => expect(lista.container.querySelector('[data-proveedor="A1"] [data-por-pagar]')).not.toBeNull())
+    const nota = 'No incluye $ 40,00 de facturas con saldo a favor aplicado (ver cada fila)'
+    expect(lista.container.querySelector('[data-proveedor="A1"] [data-usd-fuera]')!.textContent).toBe(nota)
+    expect(lista.container.querySelector('[data-proveedor="B1"] [data-usd-fuera]')).toBeNull()
+    cleanup()
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-total-por-pagar] .cd-prov-deuda-val')!.textContent).toBe('₡16.000')
+    expect(container.querySelector('[data-seccion="por-pagar"] [data-usd-fuera]')!.textContent).toBe(nota)
+    api.leerAplicaciones.mockResolvedValue([])
+  })
+})

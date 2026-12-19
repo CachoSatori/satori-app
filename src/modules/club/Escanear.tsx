@@ -15,6 +15,10 @@
  *    del local, topes y excepción para revisión): la pantalla no agrega reglas. Solo anfitriones ya inscriptos; el botón
  *    solo aparece con `tarjeta_manual_activa` en el local. La caja no muestra ningún QR.
  *  · Mig 236: en la ficha de un anfitrión que no es socio, «Sumar como socio del Local Club» (owner, manager, cajero).
+ *  · Mig 283: con el CÓDIGO DE CANJE /k/ (6 caracteres, 10 min) del ENCARGADO de un negocio cuyo equipo llegó a la meta
+ *    del mes, «Invitación grupal del equipo»: el cajero elige el pedido y carga cuántos integrantes vinieron (≤ equipo
+ *    activo + encargado y ≤ pax del pedido); se registran esos créditos de una sola vez (un solo uso; no toca el saldo del
+ *    encargado) y el código queda gastado. Con el pase /r/, el QR de socio /s/ o buscando por nombre NO aparece.
  * Idempotencia: un `p_op` por intento; si falla la red, el reintento usa el mismo.
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -24,8 +28,10 @@ import {
   describirPos, describirPedido, describirFactura, marcaFactura, socioAltaCaja, socioValidar, registrarVisitaSocio, tokenPortal, getEdadSocio, type EdadSocio, type QueAplicar,
   type ResolverCupon, type ResolverReferente, type ResolverCanje, type ResolverSocio, type BusquedaFila, type ClubError, type PosRef, type PedidoAbierto,
   type FacturaReciente, conPremioDeReto, type RetoEnCaja, getCumpleEnCaja, type CumpleEnCaja, usarCumple,
-  digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida,
+  digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida, localActual,
+  getInvitacionesCaja, usarInvitacionGrupal, type InvitacionCaja,
 } from '../../shared/api/club'
+import { textoConfirmaInvitacion, textoInvitacionUsada, fechaCR } from './encargadoTexto'
 import { dateCR, todayCR } from '../../shared/utils'
 import { cumpleDelFormulario, MESES_CORTOS, textoCumpleCaja } from './cumple'
 import { parsearQR, urlPortal, esQrCaja } from './qrFormato'
@@ -39,6 +45,8 @@ import { Aviso, Btn, Card, Chip } from './ui'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
+import { tokenQrEmpleado, leerQrEmpleado, registrarDescuentoEmpleado } from '../../shared/api/descuentos'
+import { LOCAL_PRINCIPAL } from '../../shared/utils/ordenLocales'
 
 const LectorQR = lazy(() => import('./LectorQR'))
 
@@ -79,6 +87,8 @@ export default function Escanear() {
   const [tarjetaActiva, setTarjetaActiva] = useState<boolean | null>(null)   // null = todavía no se sabe
   const [buscando, setBuscando]   = useState(false)
   const turnoBusqueda = useRef(0)
+  // Mig 284: QR del empleado (descuento de empleado 30 %): quién es, y el pedido al que se liga.
+  const [empleado, setEmpleado]   = useState<{ token: string; nombre: string } | null>(null)
 
   useEffect(() => {
     let vivo = true
@@ -114,6 +124,15 @@ export default function Escanear() {
   async function resolver(texto: string, silencioso = false) {
     // El QR de caja no es un código del Club: es el atajo a «Tarjeta vieja». No da ningún permiso.
     if (esQrCaja(texto)) { abrirTarjetaVieja(); return }
+    // Mig 284: el QR propio del empleado (SATORI-EMP:…) no es del Club: abre el descuento de empleado.
+    const tokEmp = tokenQrEmpleado(texto)
+    if (tokEmp) {
+      setActual(null); setMsg(null); setCargando(true)
+      try { const r = await leerQrEmpleado(tokEmp, localDescuento()); setEmpleado({ token: tokEmp, nombre: r.nombre }) }
+      catch (e) { setEmpleado(null); setMsg({ tono: 'error', texto: aClubError(e).message }) }
+      finally { setCargando(false) }
+      return
+    }
     const p = parsearQR(texto)
     if (p.tipo === 'desconocido' || !p.codigo) {
       setActual(null); setMsg({ tono: 'error', texto: 'Código no reconocido. Probá de nuevo o buscá por nombre.' })
@@ -256,7 +275,12 @@ export default function Escanear() {
         </Aviso>
       )}
 
-      {!actual && (
+      {empleado && !actual && (
+        <PanelDescuentoEmpleado empleado={empleado} onCerrar={() => setEmpleado(null)}
+          onHecho={t => { setEmpleado(null); setMsg({ tono: 'ok', texto: t }) }} />
+      )}
+
+      {!actual && !empleado && (
         <>
           {camara ? (
             <Suspense fallback={<div style={{ textAlign: 'center', padding: '2rem', color: C.muted }}>Abriendo cámara…</div>}>
@@ -680,6 +704,9 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
           )}
           </>)}
 
+          {/* mig 283 (ronda 2, antifraude): la invitación grupal del equipo SOLO con el código de canje /k/ del encargado */}
+          {a.kind === 'canje' && <InvitacionGrupal miembro={d.id} codigo={a.codigo} />}
+
           {!conCodigo && (
             <>
               {!sinCreditos && (
@@ -851,6 +878,87 @@ function PanelSocio({ d, rol, onCerrar, onValidado }: {
       )}
       <Btn variant="secondary" onClick={onCerrar} style={{ marginTop: 10, width: '100%' }}>Escanear otro</Btn>
     </Card>
+  )
+}
+
+/**
+ * Mig 283 (decisión del dueño, 18-dic) · Invitación grupal del equipo. Aparece solo con el código de canje /k/ de la persona
+ * escaneada y si es el ENCARGADO vigente de un negocio cuyo equipo llegó a la meta del mes y la invitación no se usó ni venció. El cajero
+ * elige el pedido, carga cuántos integrantes vinieron (de 1 al equipo activo + el encargado, y no más que los pax del
+ * pedido: lo controla la base) y confirma: se registran
+ * esos créditos de una sola vez (1 por integrante), con el pedido, quién y cuándo. Un solo uso; no se reparte. Si la
+ * lectura falla, no se muestra nada y la cuenta sigue igual.
+ */
+export function InvitacionGrupal({ miembro, codigo }: { miembro: string; codigo: string }) {
+  const [lista, setLista] = useState<InvitacionCaja[] | null>(null)
+  const [abierta, setAbierta] = useState<string | null>(null)
+  const [n, setN] = useState('')
+  const [pos, setPos] = useState<PosRef | null>(null)
+  const [confirmando, setConfirmando] = useState(false)
+  const [enviando, setEnviando] = useState(false)
+  const [err, setErr] = useState<ClubError | null>(null)
+  const [hecho, setHecho] = useState<string | null>(null)
+  const op = useRef(nuevoOp())
+  useEffect(() => {
+    let vivo = true
+    getInvitacionesCaja(miembro).then(r => { if (vivo) setLista(Array.isArray(r) ? r : []) }).catch(() => { if (vivo) setLista([]) })
+    return () => { vivo = false }
+  }, [miembro])
+  if (hecho) return <Aviso tono="ok">{hecho}</Aviso>
+  if (!lista || lista.length === 0) return null
+  async function usar(i: InvitacionCaja) {
+    if (!pos) return
+    setEnviando(true); setErr(null)
+    try {
+      const r = await usarInvitacionGrupal(i.id, miembro, Number(n), pos, op.current, codigo)
+      // código malo, vencido o usado: la base lo anota y no registra nada (como el canje)
+      if (r.error) { op.current = nuevoOp(); setErr(aClubError(new Error(r.error))); setConfirmando(false); return }
+      setHecho(textoInvitacionUsada(Number(r.creditos), Number(r.monto_crc), i.negocio))
+    } catch (e) {
+      const ce = aClubError(e); if (!ce.esRed) op.current = nuevoOp()   // red: mismo op en el reintento (no duplica)
+      setErr(ce); setConfirmando(false)
+    } finally { setEnviando(false) }
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '8px 0' }}>
+      {lista.map(i => {
+        const nn = Number(n)
+        const nOk = Number.isInteger(nn) && nn >= 1 && nn <= i.max_integrantes
+        return (
+          <div key={i.id} style={{ border: `2px dashed ${C.teal}`, borderRadius: 8, padding: '0.6rem 0.7rem', background: C.paper }}>
+            <div style={{ fontSize: '0.7rem', color: C.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Invitación grupal del equipo</div>
+            <div style={{ fontWeight: 800 }}>{i.negocio}</div>
+            <div style={{ fontSize: '0.82rem' }}>
+              Un crédito por integrante que vino hoy, todos en esta cuenta (hasta {i.max_integrantes}). Un solo uso · vence {fechaCR(i.vence_en)}.
+            </div>
+            {abierta !== i.id ? (
+              <Btn variant="secondary" onClick={() => { setAbierta(i.id); setN(''); setConfirmando(false); setErr(null) }} style={{ marginTop: 6 }}>
+                Usar invitación grupal
+              </Btn>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                <label><span style={labelStyle}>¿Cuántos integrantes del equipo vinieron?</span>
+                  <input value={n} onChange={e => setN(e.target.value.replace(/\D/g, ''))} inputMode="numeric" style={inputStyle}
+                         aria-label="Integrantes que vinieron" placeholder={`1 a ${i.max_integrantes}`} />
+                </label>
+                {n !== '' && !nOk && <div style={{ fontSize: '0.8rem', color: C.red }}>De 1 a {i.max_integrantes} (el equipo activo y su encargado).</div>}
+                <SelectorPedido v={pos} set={setPos} />
+                {err && <ErrorAccion err={err} onReintentar={() => usar(i)} />}
+                {confirmando ? (
+                  <Confirmacion texto={`${textoConfirmaInvitacion(nn, i.negocio, i.valor_credito_crc)} · ${pos ? describirPos(pos) : ''}`}
+                    enviando={enviando} onConfirmar={() => usar(i)} onVolver={() => setConfirmando(false)} />
+                ) : (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <Btn variant="secondary" onClick={() => setAbierta(null)} style={{ flex: 1 }}>Cancelar</Btn>
+                    <Btn disabled={!nOk || !pos} onClick={() => setConfirmando(true)} style={{ flex: 2 }}>Continuar</Btn>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -1079,3 +1187,49 @@ function NuevoSocio({ onHecho, rol }: { onHecho: (texto: string, linkWhatsApp?: 
   )
 }
 
+
+/** Mig 284: local del descuento de empleado = el que eligió la pantalla del Club o, si no eligió, el principal. */
+function localDescuento(): string { return localActual() ?? LOCAL_PRINCIPAL }
+
+/**
+ * Mig 284 · descuento de empleado (30 %, decisión del dueño 18-dic): el cajero escaneó el QR propio del empleado. Elige el
+ * pedido (el mismo selector del Club: abiertos o, plan B, la factura de las últimas 2 h) y queda registrado quién lo
+ * recibió, quién lo dio y ese pedido. No toca créditos, saldo ni caja.
+ */
+function PanelDescuentoEmpleado({ empleado, onCerrar, onHecho }: {
+  empleado: { token: string; nombre: string }; onCerrar: () => void; onHecho: (texto: string) => void
+}) {
+  const [pos, setPos] = useState<PosRef | null>(null)
+  const [enviando, setEnviando] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const op = useRef(nuevoOp())
+  async function registrar() {
+    if (!pos) return
+    setEnviando(true); setErr(null)
+    try {
+      await registrarDescuentoEmpleado({ local: localDescuento(), pos, token: empleado.token, op: op.current })
+      onHecho(`Descuento de empleado registrado: ${empleado.nombre}`)
+    } catch (e) {
+      const ce = aClubError(e)
+      if (!ce.esRed) op.current = nuevoOp()
+      setErr(ce.message)
+    } finally { setEnviando(false) }
+  }
+  return (
+    <Card style={{ border: `2px solid ${C.ink}` }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+        <div>
+          <strong style={{ fontSize: '1.1rem' }}>Descuento de empleado (30 %)</strong>
+          <div style={{ fontSize: '1rem', marginTop: 2 }}>{empleado.nombre}</div>
+          <div style={{ fontSize: '0.85rem', color: C.muted, marginTop: 2 }}>Elegí el pedido en el que se le da el descuento.</div>
+        </div>
+        <Btn variant="ghost" onClick={onCerrar} aria-label="Volver">✕</Btn>
+      </div>
+      <div style={{ marginTop: 10 }}><SelectorPedido v={pos} set={setPos} /></div>
+      {err && <Aviso tono="error">{err}</Aviso>}
+      <Btn big disabled={!pos || enviando} onClick={() => void registrar()} style={{ marginTop: 10, width: '100%' }}>
+        {enviando ? 'Registrando…' : 'Registrar descuento de empleado'}
+      </Btn>
+    </Card>
+  )
+}

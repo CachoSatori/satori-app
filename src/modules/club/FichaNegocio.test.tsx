@@ -12,7 +12,7 @@ import { CONFIRMA_DESHACER, textoIntento } from './fichaNegocioTexto'
 
 const api = vi.hoisted(() => ({
   getNegocios: vi.fn(), getMiembros: vi.fn(), getFichaNegocio: vi.fn(), guardarContactoNegocio: vi.fn(), linkNegocio: vi.fn(),
-  deshacerReasignacion: vi.fn(),
+  deshacerReasignacion: vi.fn(), getFichaEncargado: vi.fn(),
 }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('../../shared/api/club', async orig => ({ ...(await orig<typeof import('../../shared/api/club')>()), ...api }))
@@ -42,6 +42,8 @@ beforeEach(() => {
   api.getFichaNegocio.mockResolvedValue(ficha())
   api.linkNegocio.mockResolvedValue(TOK)
   api.guardarContactoNegocio.mockResolvedValue(null)
+  // mig 283: la sección del encargado (su prueba: EncargadoNegocio.test.tsx)
+  api.getFichaEncargado.mockResolvedValue({ mes: '2026-12', meta: 10, vence_dias: 60, tarjetas: 0, puesto: null, encargado: null, historial: [], equipo: [], invitaciones: [], beneficios: [] })
   ventana.location.href = ''
   abrir = vi.fn(() => ventana)
   vi.stubGlobal('open', abrir)

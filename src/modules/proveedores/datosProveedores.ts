@@ -20,6 +20,7 @@
 // (pendiente de esquema): la pantalla no lo dibuja.
 
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
+import { fd, fi } from '../../shared/utils'
 import { saldoResidual } from '../cash/supplierCredits'
 import { computeSupplierStatus, type SupplierStatus } from '../cash/proveedoresStatus'
 
@@ -186,3 +187,27 @@ export const textoEmiteFe = (s: Pick<Supplier, 'emite_fe' | 'sin_fe_confirmado_e
   s.emite_fe === 'si' ? 'Emite factura electrónica'
     : s.emite_fe === 'no' ? (s.sin_fe_confirmado_en ? 'No emite factura electrónica' : 'No emite factura electrónica (por confirmar)')
     : 'Sin definir'
+
+/** (Hallazgo 435, ficha) Texto del monto de UNA fila de pago o pendiente en la ficha del proveedor. Solo presentación:
+ *  no entra en ninguna suma ni recalcula con tipo de cambio. Si el movimiento guardó dólares (`amount_usd` > 0) se ven
+ *  esos dólares y, si además trae colones, esos colones entre paréntesis; si no, los colones como siempre. Se mira el
+ *  monto y no `currency`: hay filas con `currency` = 'CRC' y solo dólares (igual que Caja → «Pendientes», que dibuja las
+ *  dos columnas sin mirar `currency`). `crc` es el que la fila ya mostraba (en «Por pagar», el residual). */
+export function textoMontoPago(usd: number | null | undefined, crc: number | null | undefined): string {
+  const u = Number(usd) || 0
+  const c = Number(crc) || 0
+  if (u > 0) return c > 0 ? `${fd(u)} (${fi(c)})` : fd(u)
+  return fi(c)
+}
+
+/** (Hallazgo 435, ronda del verificador) Monto de una fila de «Por pagar»: lo que REALMENTE falta. Sin saldo a favor
+ *  aplicado, `textoMontoPago` (dólares y, entre paréntesis, los colones que faltan). Con saldo a favor aplicado (053: se
+ *  aplica en colones), los dólares de la factura ya no dicen lo que falta y no se pueden prorratear sin tipo de cambio:
+ *  la fila muestra solo el residual en colones (el mismo que suma «Pendiente de pago» y Caja → «Pendientes»), y la
+ *  factura entera, con sus dólares, queda en la nota gris «factura …, saldo a favor aplicado …». Si el saldo a favor la
+ *  cubre toda: «Cubierta (₡0)», nunca un monto que parezca deuda. */
+export function textoPorPagarFila(usd: number | null | undefined, crc: number | null | undefined, falta: number): string {
+  const aplicado = (Number(crc) || 0) - falta
+  if (aplicado > 0) return falta > 0 ? fi(falta) : `Cubierta (${fi(0)})`
+  return textoMontoPago(usd, falta)
+}

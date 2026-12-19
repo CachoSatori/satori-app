@@ -44,7 +44,7 @@ import { fi, todayStr } from '../cash/cashUtils'
 import { dateCR } from '../../shared/utils'
 import {
   agendaDe, cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, porPagarFactura, proveedoresVisibles,
-  textoEmiteFe, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
+  textoEmiteFe, textoMontoPago, textoPorPagarFila, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
@@ -355,9 +355,10 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
               <div key={m.id} className="cd-prov-stat" data-pendiente={m.id} data-residual={falta}>
                 <span>
                   {dateCR(m.created_at)} · {m.description || 'Factura'}
-                  {aplicado > 0 && <span style={GRIS}> · factura {fi(m.amount_crc)}, saldo a favor aplicado {fi(aplicado)}</span>}
+                  {aplicado > 0 && <span data-nota-aplicado style={GRIS}> · factura {textoMontoPago(m.amount_usd, m.amount_crc)}, saldo a favor aplicado {fi(aplicado)}</span>}
                 </span>
-                <span>{fi(falta)}</span>
+                {/* hallazgo 435: un pendiente en dólares se veía «₡0»; con saldo a favor aplicado, solo lo que falta. La suma no cambia */}
+                <span data-monto-fila>{textoPorPagarFila(m.amount_usd, m.amount_crc, falta)}</span>
               </div>
             )
           })}
@@ -520,7 +521,7 @@ function HistorialPagos({ datos, s, usuario, recargar }: { datos: DatosModulo; s
         <div key={m.id} data-pago={m.id} style={{ padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)', fontSize: '0.75rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
             <span style={{ color: 'var(--c-gris)' }}>{dateCR(m.created_at)}{m.method && m.method !== 'Efectivo' ? ` · ${m.method}` : ''}</span>
-            <span style={{ fontWeight: 600, color: 'var(--c-teal)' }}>{fi(m.amount_crc)}</span>
+            <span data-monto-fila style={{ fontWeight: 600, color: 'var(--c-teal)' }}>{textoMontoPago(m.amount_usd, m.amount_crc)}</span>
           </div>
           {s.notificar_pago === 'email' && (
             <div style={{ marginTop: 3, fontSize: '0.62rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>

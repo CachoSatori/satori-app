@@ -27,12 +27,12 @@ import {
   leerAplicaciones, leerBitacoraProveedor, leerCreditos, leerFechasTurnos, leerMisLocales, leerPagosProveedores, leerProveedores,
   type FilaBitacora,
 } from '../../shared/api/proveedoresModulo'
-import { getEstadoDeCuenta, getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
+import { getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
 import { getConciliacion } from '../../shared/api/feCruce'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import {
-  lineaFichaServicio, resumenServicio, titularCuenta, type CuentaFila, type Saldos,
+  lineaFichaServicio, titularCuenta, type CuentaFila, type Saldos,
 } from '../../shared/fe/cuentaCorriente'
 import { ESTADOS, monto, type Conciliacion } from '../../shared/fe/cruce'
 import { CajaAnotado, EstadoCuentaVista, MotivosEnPalabras } from '../inventario/InvCuentaCorriente'
@@ -402,12 +402,9 @@ export function CuentaDelServicio({ supplierId, local }: { supplierId: string; l
       const sin = r.data.sin_cuenta.some(x => x.supplier_id === supplierId)
       if (filas.length === 0 && !sin) return   // no es servicio: nada
       if (filas.length === 0) { setLineas([lineaFichaServicio(null, null)]); return }
-      const res = await Promise.all(filas.map(async f => {
-        if (f.estado_servicio === 'a_revisar' || f.estado_servicio === 'confiable') return null
-        const ec = await getEstadoDeCuenta(f.supplier_id, f.location_id, f.moneda)
-        return ec.ok ? resumenServicio(ec.data) : null
-      }))
-      if (vivo) setLineas(filas.map((f, i) => lineaFichaServicio(f, res[i], filas.length > 1)))
+      // (286) montos y fechas con las facturas que trae cc_servicios: ninguna lectura más por cuenta
+      if (vivo) setLineas(filas.map(f => lineaFichaServicio(f, f.estado_servicio === 'a_revisar' || f.estado_servicio === 'confiable' ? null : f.resumen,
+                                                            filas.length > 1)))
     })()
     return () => { vivo = false }
   }, [supplierId, local])

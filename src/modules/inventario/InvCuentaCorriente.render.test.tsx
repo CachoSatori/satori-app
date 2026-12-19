@@ -70,26 +70,24 @@ const servicios = (o: Partial<Servicios> = {}): Servicios => ({
     corte: '2026-11-01T06:00:00+00:00', hoy: '2026-12-17',
     marcados: [
       { supplier_id: 'srv-v', proveedor: 'Servicio ficticio V', location_id: 'santa-teresa', moneda: 'CRC', estado_servicio: 'vencido', estado: 'le_debemos',
-        debe: 20000, pagado: 0, exceso: -20000, neto: -20000, firme: -20000, motivos: [], marcado_hoy: true, arranque: '2026-12-01' },
+        debe: 20000, pagado: 0, exceso: -20000, neto: -20000, firme: -20000, motivos: [], marcado_hoy: true, arranque: '2026-12-01',
+        facturas: [{ clase: 'FE', monto: 8000, par: { estado: 'vencida', vence: '2026-12-12', dias_vencida: 5, revisar: false, aviso: null } },
+                   { clase: 'FE', monto: 7000, par: { estado: 'por_pagar', vence: '2026-12-20', revisar: true, aviso: null } },
+                   { clase: 'FE', monto: 5000, par: { estado: 'sin_pago' } }] },
       { supplier_id: 'srv-s', proveedor: 'Servicio ficticio S', location_id: 'santa-teresa', moneda: 'CRC', estado_servicio: 'factura_sin_pago', estado: 'le_debemos',
-        debe: 12000, pagado: 0, exceso: -12000, neto: -12000, firme: -12000, motivos: [], marcado_hoy: false, arranque: '2026-12-02' },
+        debe: 12000, pagado: 0, exceso: -12000, neto: -12000, firme: -12000, motivos: [], marcado_hoy: false, arranque: '2026-12-02',
+        facturas: [{ clase: 'FE', monto: 12000, par: { estado: 'sin_pago' } }] },
       { supplier_id: 'srv-p', proveedor: 'Servicio ficticio P', location_id: 'santa-teresa', moneda: 'CRC', estado_servicio: 'por_pagar', estado: 'le_debemos',
-        debe: 10000, pagado: 0, exceso: -10000, neto: -10000, firme: -10000, motivos: [], marcado_hoy: true, arranque: '2026-12-01' },
+        debe: 10000, pagado: 0, exceso: -10000, neto: -10000, firme: -10000, motivos: [], marcado_hoy: true, arranque: '2026-12-01',
+        facturas: [{ clase: 'FE', monto: 10000, par: { estado: 'por_pagar', monto: 10000, vence: '2027-01-05' } }] },
       { supplier_id: 'srv-a', proveedor: 'Servicio ficticio A', location_id: 'santa-teresa', moneda: 'USD', estado_servicio: 'al_dia', estado: 'al_dia',
-        debe: 50, pagado: 50, exceso: 0, neto: 0, firme: 0, motivos: [], marcado_hoy: true, arranque: '2026-12-03' },
+        debe: 50, pagado: 50, exceso: 0, neto: 0, firme: 0, motivos: [], marcado_hoy: true, arranque: '2026-12-03',
+        facturas: [{ clase: 'FE', monto: 50, par: { estado: 'pagada', monto: 50, pagado_en: '2026-12-10T15:00:00+00:00' } }] },
     ],
     por_banco_sin_marca: [{ location_id: 'santa-teresa', emisor: 'Emisor ficticio B', supplier_id: null, proveedor: null, fe_desde_corte: 2, ultima_fe: null }],
   }),
   sin_cuenta: [{ supplier_id: 'srv-n', proveedor: 'Servicio ficticio N', arranque: '2026-12-10', marcado_hoy: true, sin_cedula: false }],
   ...o,
-})
-// estados de cuenta mínimos por servicio (solo lo que usa la fila: el par de Caja de cada factura que cuenta)
-const conPares = (pares: Record<string, unknown>[], moneda = 'CRC') => parsearEstadoDeCuenta({ moneda, es_servicio: true,
-  movimientos: pares.map((par, i) => ({ hecho: 'fe', id: `f${i}`, clase: 'FE', lado: 'debe', dentro: true, monto: Number(par.monto ?? 0), extra: { par } })) })
-const porProveedor = () => ({
-  'srv-s': conPares([{ estado: 'sin_pago', monto: 12000 }]),
-  'srv-p': conPares([{ estado: 'por_pagar', monto: 10000, vence: '2027-01-05' }]),
-  'srv-a': conPares([{ estado: 'pagada', monto: 50, pagado_en: '2026-12-10T15:00:00+00:00' }], 'USD'),
 })
 const estadoServicio = () => parsearEstadoDeCuenta({
   supplier_id: 'srv-v', proveedor: 'Servicio ficticio V', location_id: 'santa-teresa', moneda: 'CRC', corte: '2026-11-01T06:00:00+00:00',
@@ -270,7 +268,6 @@ describe('InvCuentaCorriente', () => {
   // ── (276, fase 2) Servicios ───────────────────────────────────────────────────────────────────────────────────
   it('servicios (§3.1): título, contadores en orden, una fila por servicio con los textos de la spec, marcados sin cuenta y por banco sin marca', async () => {
     for (const rol of ['owner', 'contador']) {
-      H.porProveedor = { ...porProveedor(), 'srv-v': estadoServicio() }
       const { container, unmount } = render(<InvCuentaCorriente rol={rol} />)
       await abrir(container)
       const sec = container.querySelector('[data-bloque="servicios"]')!
@@ -293,19 +290,21 @@ describe('InvCuentaCorriente', () => {
         .toBe('Emisor ficticio B · se paga por banco, fuera de la app · 2 facturas desde noviembre. Primero hay que darlo de alta como proveedor.')
       expect(container.textContent).not.toMatch(CLAVE_CRUDA)
       expect(container.textContent).not.toMatch(/\b(factura_sin_pago|por_pagar|al_dia|sin_pago|pagada_mano|anterior_a_la_marca)\b/)
+      // 286 (consulta por fila, PASE-277): los montos salen de cc_servicios; no se lee el estado de cuenta de cada servicio
+      expect(api.getEstadoDeCuenta).not.toHaveBeenCalled()
       unmount()
     }
   })
 
-  it('servicios: antes de leer su estado de cuenta (o si falla) la fila dice solo el estado, sin inventar montos', async () => {
-    H.porProveedor = {}
-    H.estado = estadoB1()   // sin pares de Caja
+  it('servicios: si la base no trae las facturas (antes de la 286), la fila dice solo el estado, sin inventar montos ni leer más', async () => {
+    H.servicios = { ...servicios(), marcados: servicios().marcados.map(m => ({ ...m, resumen: null })) }
     const { container } = render(<InvCuentaCorriente rol="owner" />)
     await abrir(container)
     const t = (id: string) => container.querySelector(`[data-servicio="${id}"] [data-fila-texto]`)?.textContent
     await waitFor(() => expect(t('srv-p')).toBe('Servicio ficticio P · por pagar'))
     expect(t('srv-v')).toBe('Servicio ficticio V · vencida')
     expect(t('srv-a')).toBe('Servicio ficticio A · al día')
+    expect(api.getEstadoDeCuenta).not.toHaveBeenCalled()
   })
 
   it('servicios: si su lectura falla, la lista de saldos se ve igual y la sección dice el error con «Reintentar»', async () => {

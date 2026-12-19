@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { CashMovement, Supplier } from '../../shared/types/database'
-import { parsearEstadoDeCuenta, parsearSaldos } from '../../shared/fe/cuentaCorriente'
+import { parsearSaldos, parsearServicios } from '../../shared/fe/cuentaCorriente'
 
 const H = vi.hoisted(() => ({ rol: 'cajero', misLocales: ['local-a'] as string[] | null }))
 const sup = (id: string, o: Partial<Supplier> = {}): Supplier => ({
@@ -235,21 +235,21 @@ describe('/proveedores — por pagar con saldo a favor parcial (ronda 2, hallazg
 })
 
 describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del servicio» debajo de la marca, solo owner y contador', () => {
-  const svc = {
-    corte: null, hoy: null, por_banco_sin_marca: [],
-    marcados: [{ supplier_id: 'A1', proveedor: 'Proveedor ficticio A1', location_id: 'local-a', moneda: 'CRC', estado_servicio: 'por_pagar',
-      estado: 'le_debemos', debe: 15000, pagado: 5000, exceso: -10000, neto: -10000, firme: -10000, motivos: [], marcado_hoy: true, arranque: '2026-12-01' }],
+  // (286) cc_servicios trae las facturas de cada cuenta con su par de Caja: la ficha no lee ningún estado de cuenta
+  const filaA1 = { supplier_id: 'A1', proveedor: 'Proveedor ficticio A1', location_id: 'local-a', moneda: 'CRC', estado_servicio: 'por_pagar',
+    estado: 'le_debemos', debe: 15000, pagado: 5000, exceso: -10000, neto: -10000, firme: -10000, motivos: [], marcado_hoy: true, arranque: '2026-12-01',
+    facturas: [{ clase: 'FE', monto: 10000, par: { estado: 'por_pagar', monto: 10000, vence: '2027-01-05' } }] }
+  const svcDe = (marcados: unknown[]) => ({
+    ...parsearServicios({ corte: null, hoy: null, por_banco_sin_marca: [], marcados }),
     sin_cuenta: [{ supplier_id: 'B1', proveedor: 'Proveedor ficticio B1', arranque: '2026-12-05', marcado_hoy: true, sin_cedula: false }],
-  }
-  const ecA1 = parsearEstadoDeCuenta({ movimientos: [
-    { id: 'f', clase: 'FE', dentro: true, monto: 10000, extra: { par: { estado: 'por_pagar', monto: 10000, vence: '2027-01-05' } } }] })
+  })
+  const svc = svcDe([filaA1])
 
   it('owner y contador: «Cuenta del servicio: por pagar ₡X» con enlace a la sección; marcado sin cuenta lo dice; uno que no es servicio, nada', async () => {
     for (const rol of ['owner', 'contador']) {
       H.rol = rol
       cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: parsearSaldos({ contadores: {}, cuentas: [], sin_cuenta: [], fuera: {}, avisos: {} }) })
       cc.getServicios.mockResolvedValue({ ok: true, data: svc as never })
-      cc.getEstadoDeCuenta.mockResolvedValue({ ok: true, data: ecA1 } as never)
       api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1'), sup('C1')])
       api.leerPagosProveedores.mockResolvedValue([])
       const a = pintar('/proveedores?p=A1')
@@ -258,6 +258,7 @@ describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del serv
       expect([...l.querySelectorAll('[data-linea-servicio]')].map(x => x.textContent), rol).toEqual(['Cuenta del servicio: por pagar ₡10.000'])
       expect(l.querySelector('a')?.getAttribute('href')).toBe('/inventario?vista=cruce&cc=servicios')
       expect(cc.getServicios).toHaveBeenCalledWith('local-a')
+      expect(cc.getEstadoDeCuenta).not.toHaveBeenCalled()   // 286: una sola consulta (antes, una por cuenta)
       cleanup()
       const b = pintar('/proveedores?p=B1')
       await waitFor(() => expect(b.container.querySelector('[data-bloque="cuenta-del-servicio"]')).not.toBeNull())
@@ -275,15 +276,15 @@ describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del serv
   it('con cuenta en colones y en dólares, la ficha muestra las dos (ronda 3)', async () => {
     H.rol = 'owner'
     cc.getSaldosProveedores.mockResolvedValue({ ok: true, data: parsearSaldos({ contadores: {}, cuentas: [], sin_cuenta: [], fuera: {}, avisos: {} }) })
-    const usd = { ...svc.marcados[0], moneda: 'USD', estado_servicio: 'al_dia', estado: 'al_dia' }
-    cc.getServicios.mockResolvedValue({ ok: true, data: { ...svc, marcados: [svc.marcados[0], usd] } as never })
-    cc.getEstadoDeCuenta.mockResolvedValue({ ok: true, data: ecA1 } as never)
+    const usd = { ...filaA1, moneda: 'USD', estado_servicio: 'al_dia', estado: 'al_dia', facturas: [] }
+    cc.getServicios.mockResolvedValue({ ok: true, data: svcDe([filaA1, usd]) as never })
     api.leerProveedores.mockResolvedValue([sup('A1')])
     api.leerPagosProveedores.mockResolvedValue([])
     const { container } = pintar('/proveedores?p=A1')
     await waitFor(() => expect(container.querySelectorAll('[data-linea-servicio]')).toHaveLength(2))
     expect([...container.querySelectorAll('[data-linea-servicio]')].map(x => x.textContent))
       .toEqual(['Cuenta del servicio en colones: por pagar ₡10.000', 'Cuenta del servicio en dólares: al día'])
+    expect(cc.getEstadoDeCuenta).not.toHaveBeenCalled()
   })
 
   it('manager: nada nuevo ni se lee cc_servicios, ya con el local cargado (muerde sin el permiso)', async () => {

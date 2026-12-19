@@ -61,8 +61,13 @@ describe('AvisoDescuentos', () => {
     fireEvent.change(screen.getByLabelText('Empleado'), { target: { value: 'e1' } })
     const boton = screen.getByText('Registrar descuento de empleado') as HTMLButtonElement
     expect(boton.disabled).toBe(true)   // sin nota no
+    expect(screen.queryByText('Escribí al menos 5 letras.')).toBeNull()   // vacío: sin aviso
+    fireEvent.change(screen.getByPlaceholderText('Ej.: se le apagó el celular'), { target: { value: 'Se' } })
+    expect(boton.disabled).toBe(true)
+    expect(screen.getByText('Escribí al menos 5 letras.')).toBeTruthy()   // menores (#584): el botón no queda gris sin explicar por qué
     fireEvent.change(screen.getByPlaceholderText('Ej.: se le apagó el celular'), { target: { value: 'Se le apagó el celular' } })
     expect(boton.disabled).toBe(false)
+    expect(screen.queryByText('Escribí al menos 5 letras.')).toBeNull()
     fireEvent.click(boton)
     await waitFor(() => expect(api.registrarDescuentoEmpleado).toHaveBeenCalled())
     expect(api.registrarDescuentoEmpleado.mock.calls[0][0]).toMatchObject({ local: 'loc', ticket: 'a', empleado: 'e1', nota: 'Se le apagó el celular' })

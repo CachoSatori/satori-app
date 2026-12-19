@@ -7,7 +7,7 @@
  *    quitarlo deja historial. Una persona puede ser encargada de varios negocios y seguir con su negocio y sus roles
  *    (concierge, socia…): el vínculo agrega, no reemplaza.
  *  · Meta del mes: tarjetas del equipo (de la app; la carga inicial no cuenta) contra la meta del local. Al llegar, el
- *    equipo gana la invitación grupal (se usa en caja con el QR del encargado).
+ *    equipo gana la invitación grupal (se usa en caja con el código /k/ que el encargado genera en su portal).
  *  · Avisos por WhatsApp al encargado (cumplió la meta / quedó en el top 3): abren wa.me con el texto armado; nada se
  *    envía solo.
  */

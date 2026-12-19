@@ -222,9 +222,17 @@ select pg_temp.r('B10 el Tablero no cuenta la invitación como canje (canjes = 2
 -- ── Cumpleaños: club_cumple_preparar ──
 create temp table _env0 on commit drop as select count(*) n from public.club_cumple_envios;
 select pg_temp.r('C1 manager: preparar devuelve el WhatsApp, NO marca y «Ya se le mandó» cuando ya está marcado', pg_temp.cumple_ok());
-select pg_temp.r('C2 cajero NO', pg_temp.como(pg_temp.k('CA'), format('public.club_cumple_preparar(%L::uuid, %L)', pg_temp.k('S'), 'p290a'))->>'error' like '42501%');
-select pg_temp.r('C3 manager de B NO ve A', pg_temp.como(pg_temp.k('MB'), format('public.club_cumple_preparar(%L::uuid, %L)', pg_temp.k('S'), 'p290a')) ? 'error');
-select pg_temp.r('C4 anon NO', pg_temp.como(null, format('public.club_cumple_preparar(%L::uuid, %L)', pg_temp.k('S'), 'p290a'))->>'error' like '42501%');
+-- ronda 3: los permisos de preparar en una función, para poder mutarlos (M12, M13)
+create function pg_temp.preparar_como(p_uid uuid) returns jsonb language sql as $f$
+  select pg_temp.como(p_uid, format('public.club_cumple_preparar(%L::uuid, %L)', pg_temp.k('S'), 'p290a')) $f$;
+create function pg_temp.preparar_rol_ok() returns boolean language sql as $f$
+  select coalesce(pg_temp.preparar_como(pg_temp.k('CA'))->>'error' like '42501%', false)
+     and coalesce(pg_temp.preparar_como(null)->>'error' like '42501%', false) $f$;
+create function pg_temp.preparar_local_ok() returns boolean language sql as $f$
+  select coalesce(pg_temp.preparar_como(pg_temp.k('MB'))->>'error' like '42501%', false) $f$;
+select pg_temp.r('C2 cajero NO', pg_temp.preparar_como(pg_temp.k('CA'))->>'error' like '42501%', pg_temp.preparar_como(pg_temp.k('CA'))::text);
+select pg_temp.r('C3 manager de B NO ve A (42501)', pg_temp.preparar_local_ok(), pg_temp.preparar_como(pg_temp.k('MB'))::text);
+select pg_temp.r('C4 anon NO', pg_temp.preparar_como(null)->>'error' like '42501%', pg_temp.preparar_como(null)::text);
 do $c5$
 declare x jsonb; y jsonb;
 begin
@@ -285,6 +293,33 @@ begin
   end;
   perform pg_temp.r('M7 sin club_local ni club_puede_ver_local la prueba B4 cae', not ok);
 end $mp$;
+-- ronda 3: permisos de club_cumple_preparar. Sin el chequeo de rol, el cajero del local A y anon preparan (C2 y C4 caen);
+-- sin club_exigir_local, el manager de B prepara el saludo de una socia de A (C3 cae). Cada una por separado.
+do $mpc$
+declare d text := pg_get_functiondef('public.club_cumple_preparar(uuid,text)'::regprocedure); ok_rol boolean; ok_loc boolean;
+        de_rol text := 'if public.get_my_role() is null or public.get_my_role() not in (''owner'',''manager'') then';
+        de_loc text := 'perform public.club_exigir_local(p_location);';
+begin
+  if position(de_rol in d) = 0 or position(de_loc in d) = 0 then
+    perform pg_temp.r('M12/M13 permisos de preparar: no encontró el texto a mutar', false); return;
+  end if;
+  begin
+    execute replace(d, de_rol, 'if false then');
+    ok_rol := pg_temp.preparar_rol_ok();
+    raise exception 'deshacer' using errcode = 'P0290';
+  exception when sqlstate 'P0290' then null;
+  end;
+  perform pg_temp.r('M12 preparar sin el chequeo de rol: C2 o C4 cae', not ok_rol);
+  begin
+    execute replace(d, de_loc, '');
+    ok_loc := pg_temp.preparar_local_ok();
+    raise exception 'deshacer' using errcode = 'P0290';
+  exception when sqlstate 'P0290' then null;
+  end;
+  perform pg_temp.r('M13 preparar sin club_exigir_local: C3 cae', not ok_loc);
+  -- y sin mutar, las dos dan verde (que la mutación no muerda por otra causa)
+  perform pg_temp.r('M12/M13 base: sin mutar, rol y local en verde', pg_temp.preparar_rol_ok() and pg_temp.preparar_local_ok());
+end $mpc$;
 
 -- ── P2: tiempo con el volumen de staging (todas las facturas del mes del local más grande) ──
 do $p2$
@@ -307,7 +342,7 @@ select pg_temp.r('R1 vuelta atrás: sin las dos funciones y aviso en v1.3',
 
 do $fin$
 declare n int := (select count(*) from _r); f text := (select string_agg(caso || coalesce(' [' || detalle || ']', ''), ' | ') from _r where not ok);
-        m int := (select count(*) from _m) + 1;
+        m int := (select count(*) from _m) + 3;
 begin
   if f is null then raise exception '290-OK % de % · % mutaciones, todas muerden · P2 % · B1 %', n, n, m,
     (select detalle from _r where caso like 'P2%'), (select detalle from _r where caso like 'B1 %');

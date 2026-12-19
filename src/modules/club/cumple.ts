@@ -77,26 +77,13 @@ export const MSG_NO_ABRIO = 'No se abrió WhatsApp. Probá de nuevo.'
  *  Al volver se pregunta. Pantalla del personal: voseo. */
 export const MSG_CONFIRMAR_ABRIO = '¿Se abrió WhatsApp? Marcar enviado'
 
-/** Saludo pendiente de confirmar (se guarda en el teléfono: la PWA puede recargar al volver de WhatsApp). Solo ids y el
- *  nombre de pila que ya muestra la lista; vence a las 6 horas. */
-export interface CumplePendiente { miembro: string; nombre: string; en: number }
-export const CLAVE_PENDIENTE = 'club.cumple.pendiente'
-const VENCE_PENDIENTE_MS = 6 * 3600_000
+export { CLAVE_PENDIENTE, guardarPendiente, leerPendiente, nuevaPendiente, pendienteDe, type CumplePendiente } from './cumplePendiente'
 
-export function leerPendiente(ahora = Date.now()): CumplePendiente | null {
-  try {
-    const p = JSON.parse(globalThis.localStorage?.getItem(CLAVE_PENDIENTE) ?? 'null') as CumplePendiente | null
-    return p && typeof p.miembro === 'string' && typeof p.en === 'number' && ahora - p.en < VENCE_PENDIENTE_MS ? p : null
-  } catch { return null }
-}
-/** Pendiente nueva con la hora de ahora. */
-export const nuevaPendiente = (miembro: string, nombre: string): CumplePendiente => ({ miembro, nombre, en: Date.now() })
-export function guardarPendiente(p: CumplePendiente | null): void {
-  try {
-    if (p) globalThis.localStorage?.setItem(CLAVE_PENDIENTE, JSON.stringify(p))
-    else globalThis.localStorage?.removeItem(CLAVE_PENDIENTE)
-  } catch { /* sin almacenamiento: se pregunta solo mientras la página siga abierta */ }
-}
+/** Ronda 3: la base contestó que ya estaba marcado (doble toque, u otra persona lo marcó): para quien marca es éxito. */
+export const esYaMandado = (e: unknown): boolean => e instanceof Error && /^Ya se le mandó el saludo de cumpleaños/.test(e.message)
+
+/** Ronda 3 (computadora): WhatsApp ya se abrió pero no se pudo marcar. Pantalla del personal: voseo. */
+export const MSG_ABIERTO_SIN_MARCAR = 'WhatsApp ya se abrió, pero no quedó marcado. Tocá «Marcar enviado» (no se vuelve a abrir).'
 
 /** Navegación a WhatsApp en la misma ventana (PWA del iPhone). Aparte para poder espiarla en las pruebas. */
 export const navegar = { assign: (url: string) => { window.location.assign(url) } }

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { User, Session } from '@supabase/supabase-js'
 import { supabase, withTimeout, AUTH_OP_TIMEOUT_MS } from '../api/supabase'
 import type { Profile } from '../types/database'
+import { olvidarPendienteCumple } from '../../modules/club/cumplePendiente'
 
 interface AuthContextType {
   user: User | null
@@ -92,6 +93,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, session) => {
+        // Club (mig 290 ronda 3): el saludo de cumpleaños pendiente guardado en el teléfono no sobrevive al cierre de sesión
+        if (event === 'SIGNED_OUT') olvidarPendienteCumple()
         setSession(session)
         setUser(session?.user ?? null)
         if (session?.user) { await loadProfile(session.user.id) }
@@ -111,7 +114,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: null }
   }
 
-  const signOut = async () => { await supabase.auth.signOut() }
+  const signOut = async () => { olvidarPendienteCumple(); await supabase.auth.signOut() }
 
   return (
     <AuthContext.Provider value={{ user, session, profile, loading, signIn, signOut }}>

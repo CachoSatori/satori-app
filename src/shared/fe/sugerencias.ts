@@ -2,7 +2,7 @@
  * «🧮 Líneas y costos» v2, Fase 0 (sin migración) — lógica PURA de la vista por factura.
  * Spec: docs/specs/SPEC-lineas-y-costos-v2.md §2, §3 y §8 (Fase 0). Decisiones D1–D5 del dueño (30-nov).
  *
- *  · `normalizar`, `unidadLlave`, `llave`: gemelas EXACTAS de `_inv_norm`, `_inv_unidad` y `_inv_llave` de la 208 (con
+ *  · `normalizar`, `unidadLlave`, `normalizarLlave`, `llave`: gemelas EXACTAS de `_inv_norm`, `_inv_unidad` (208), `_inv_norm_llave` y `_inv_llave` (282) (con
  *    ellas se sabe qué renglón de la factura ya tiene regla y a qué grupo de `inv_cola` pertenece). Contrato en la prueba.
  *  · `factorUnidad` / `unidadPropuesta`: la tabla de §2.2 desde `UnidadMedida` del XML. Un par sin fila da null (se pide):
  *    NUNCA «1» por defecto (arregla «1 kg = 1 gramos»). D3: «Unid» → «ud» con factor 1.
@@ -37,13 +37,35 @@ export function unidadLlave(unidad: string | null, unidadComercial: string | nul
   return normalizar(unidadComercial) ?? normalizar(unidad) ?? 's/u'
 }
 const recortar = (s: string | null | undefined) => (s ?? '').replace(/^ +| +$/g, '')
-/** `_inv_llave`: con código, «c|código|unidad»; sin código, «d|cabys|detalle|unidad». */
+/** `_inv_norm_llave` (mig 282): `normalizar` sin «lote …», «vence/vto/fv/exp … fecha» ni fechas sueltas. Mismas
+ * expresiones y en el mismo orden que la 282 (bordes con clases ASCII explícitas, iguales en Postgres y JS). */
+const SIN_LOTE_NI_FECHA: RegExp[] = [
+  /(?<![a-z0-9])lote?(?![a-z])\.?\s*(?:[:#]\s*[a-z0-9-]*[0-9][a-z0-9-]*|[a-z]+-?[0-9][a-z0-9-]*|[0-9]+-?(?!(?:kg|gr|g|ml|lt|l|cl|oz|lb|ud|un)(?![a-z0-9]))[a-z]{1,2}[0-9]*(?![a-z0-9]))/g,
+  /(?<![a-z0-9])(vence|venc|vto|vcto|fv|exp|caduca)(?![a-z0-9])\.?\s*:?\s*[0-9]{1,4}([/.-][0-9]{1,4}){1,2}(?![0-9])/g,
+  /(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])\/(0?[1-9]|1[0-2])\/(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[0-2])\/[0-9]{2})(?![0-9])/g,
+  /(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])-(0?[1-9]|1[0-2])-(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-[0-9]{2})(?![0-9])/g,
+  /(?<![0-9])(?:(0?[1-9]|[12][0-9]|3[01])\.(0?[1-9]|1[0-2])\.(19|20)[0-9]{2}|(0[1-9]|[12][0-9]|3[01])\.(0[1-9]|1[0-2])\.[0-9]{2})(?![0-9])/g,
+  /(?<![0-9])(19|20)[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(?![0-9])/g,
+]
+export function normalizarLlave(p: string | null | undefined): string | null {
+  let s = normalizar(p) ?? ''
+  for (const re of SIN_LOTE_NI_FECHA) s = s.replace(re, ' ')
+  s = s.replace(/\s+/g, ' ').replace(/^ +| +$/g, '')
+  return s === '' ? null : s
+}
+/** Mig 282: el código comercial no identifica el producto si está vacío o es el mismo CABYS de la línea. */
+export function codigoEsCabys(codigo: string | null, cabys: string | null): boolean {
+  const c = recortar(codigo)
+  return c === '' || c === recortar(cabys)
+}
+/** `_inv_llave` (208 + 282): con código propio, «c|código|unidad»; sin código o con código = CABYS,
+ * «d|cabys|descripción|unidad» (descripción de `normalizarLlave`). */
 export function llave(codigo: string | null, cabys: string | null, detalle: string | null, unidad: string | null): string {
   const u = unidad ?? 's/u'
   const c = recortar(codigo)
-  if (c !== '') return `c|${c}|${u}`
   const k = recortar(cabys)
-  return `d|${k === '' ? '-' : k}|${normalizar(detalle) ?? '-'}|${u}`
+  if (c !== '' && c !== k) return `c|${c}|${u}`
+  return `d|${k === '' ? '-' : k}|${normalizarLlave(detalle) ?? '-'}|${u}`
 }
 
 // ── Conversión desde UnidadMedida (§2.2) ───────────────────────────────────────────────────────────────────────────
@@ -573,8 +595,9 @@ export function sugerirLinea(l0: LineaFe, ctx: Contexto): Propuesta {
     return { tipo: 'cuenta', cuenta: ctx.cuentaServicios ?? '', origen: 'servicios', ...extra }
   }
   // 2 · mismo proveedor + código con otra unidad: mismo producto, factor por la tabla (nunca el viejo)
+  // 282: si el código es el CABYS no identifica el producto (un proveedor lo repite en todas sus líneas): no se usa
   const cod = recortar(l.codigo)
-  if (cod) {
+  if (cod && !codigoEsCabys(l.codigo, l.cabys)) {
     const p = unico(reglasLocal.filter(r => r.proveedor === l.proveedor && recortar(r.codigo_comercial) === cod).map(r => r.producto_id))
     if (p) return aProducto(l, p, 'codigo', ctx)
   }

@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
 import {
-  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, textoMontoPago, totalPorPagar, pagosDe,
+  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, textoMontoPago, textoPorPagarFila, totalPorPagar, pagosDe,
   type DatosModulo, type FuenteDatos,
 } from './datosProveedores'
 
@@ -149,5 +149,16 @@ describe('hallazgo 435 (ficha): monto de cada fila en su moneda, sin tocar la su
     expect(pend.map(m => textoMontoPago(m.amount_usd, m.amount_crc))).toEqual(['$ 50,00', '₡1.000'])
     expect(pagosDe(d, 'A1').map(m => textoMontoPago(m.amount_usd, m.amount_crc))).toEqual(['$ 50,00'])
     expect(totalPorPagar(d, 'A1')).toBe(1000)   // la suma queda como estaba (solo colones): ver PR
+  })
+})
+
+describe('hallazgo 435 (ronda del verificador): «Por pagar» con saldo a favor aplicado muestra solo lo que falta', () => {
+  it('sin aplicar: dólares y colones que faltan; parcial: solo el residual en ₡; cubierta: «Cubierta (₡0)», sin dólares', () => {
+    expect(textoPorPagarFila(40, 26000, 26000)).toBe('$ 40,00 (₡26.000)')
+    expect(textoPorPagarFila(40, 0, 0)).toBe('$ 40,00')
+    expect(textoPorPagarFila(40, 26000, 16000)).toBe('₡16.000')
+    expect(textoPorPagarFila(40, 26000, 0)).toBe('Cubierta (₡0)')
+    expect(textoPorPagarFila(0, 1234, 834)).toBe('₡834')
+    expect(textoPorPagarFila(0, 1234, 1234)).toBe('₡1.234')
   })
 })

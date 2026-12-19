@@ -199,3 +199,15 @@ export function textoMontoPago(usd: number | null | undefined, crc: number | nul
   if (u > 0) return c > 0 ? `${fd(u)} (${fi(c)})` : fd(u)
   return fi(c)
 }
+
+/** (Hallazgo 435, ronda del verificador) Monto de una fila de «Por pagar»: lo que REALMENTE falta. Sin saldo a favor
+ *  aplicado, `textoMontoPago` (dólares y, entre paréntesis, los colones que faltan). Con saldo a favor aplicado (053: se
+ *  aplica en colones), los dólares de la factura ya no dicen lo que falta y no se pueden prorratear sin tipo de cambio:
+ *  la fila muestra solo el residual en colones (el mismo que suma «Pendiente de pago» y Caja → «Pendientes»), y la
+ *  factura entera, con sus dólares, queda en la nota gris «factura …, saldo a favor aplicado …». Si el saldo a favor la
+ *  cubre toda: «Cubierta (₡0)», nunca un monto que parezca deuda. */
+export function textoPorPagarFila(usd: number | null | undefined, crc: number | null | undefined, falta: number): string {
+  const aplicado = (Number(crc) || 0) - falta
+  if (aplicado > 0) return falta > 0 ? fi(falta) : `Cubierta (${fi(0)})`
+  return textoMontoPago(usd, falta)
+}

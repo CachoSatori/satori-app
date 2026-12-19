@@ -13,7 +13,7 @@ La 289 escribe `cash_movements` en UN solo lugar (`_fe_pendiente_revisar_aviso`)
   sola vez (si el texto ya está, no lo repite).
 - Nunca monto, estado, fecha, cuenta, proveedor ni ningún movimiento que no haya creado la 272 (un pago cargado a mano
   que tapa la factura, «ya_cargado», no se toca).
-Va en la lista blanca de `supabase/i5_cash_movements.test.ts` («Firma del dueño PENDIENTE … (PR #NNN)»); al firmar pasa a
+Va en la lista blanca de `supabase/i5_cash_movements.test.ts` («Firma del dueño PENDIENTE … (PR #596)»); al firmar pasa a
 la fecha y hora.
 
 ## Qué pasa y qué no

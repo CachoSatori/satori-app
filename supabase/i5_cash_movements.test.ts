@@ -21,7 +21,7 @@ const LISTA_BLANCA: Record<string, string> = {
     'transferencia pendiente (insert, idempotente por clave) y, si llega una NC, solo antepone «⚠ REVISAR» a la descripción de ' +
     'ESE pendiente mientras siga pendiente; no toca montos, estados ni ningún otro movimiento.',
   '289_cc_revisar_pendientes.sql':
-    'Firma del dueño PENDIENTE, spec servicios-cuenta-corriente fase 3 (PR #000): si la factura de un servicio se reclasifica ' +
+    'Firma del dueño PENDIENTE, spec servicios-cuenta-corriente fase 3 (PR #596): si la factura de un servicio se reclasifica ' +
     '(otra empresa, personal, otro local) o Hacienda la rechaza, SOLO antepone «⚠ REVISAR …» a la descripción del pendiente que ' +
     'creó la 272 para ESA factura (grupo fe_servicio_272), una vez y mientras siga pendiente; nunca monto, estado, fecha, cuenta ' +
     'ni otro movimiento. La nota de débito no crea movimiento (solo una fila de aviso en caja_pendiente_fe).',

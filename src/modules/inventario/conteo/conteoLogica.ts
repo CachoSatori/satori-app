@@ -232,10 +232,11 @@ export function pidePaquete(v: ValorLinea, p: ProductoConteo): boolean {
   return u !== null && v.cantidad !== null && !v.gramos_confirmado && v.cantidad >= u
 }
 const PLURAL: Readonly<Record<string, [string, string]>> = {
-  ud: ['paquete', 'paquetes'], paquete: ['paquete', 'paquetes'], botella: ['botella', 'botellas'],
+  ud: ['ud', 'ud'], paquete: ['paquete', 'paquetes'], botella: ['botella', 'botellas'],
   cubeta: ['cubeta', 'cubetas'], litro: ['litro', 'litros'], galon: ['galón', 'galones'], 'galón': ['galón', 'galones'],
 }
 const FEMENINO = new Set(['botella', 'cubeta'])
+const esUd = (u: string): boolean => u.trim().toLowerCase() === 'ud'
 /** «paquete»/«paquetes», «botella»/«botellas»… para el aviso. */
 export function nombreUnidad(unidad: string, n: number | null): string {
   const par = PLURAL[unidad.trim().toLowerCase()] ?? [unidad, unidad]
@@ -247,7 +248,10 @@ export function textoPaquete(p: ProductoConteo, cantidad: number | null): { titu
   const uno = nombreUnidad(p.unidad, 1)
   return {
     titulo: ml ? '¿Contaste en mililitros?' : '¿Contaste en gramos?',
-    cuerpo: `Este producto se cuenta por ${uno} de ${contenidoTexto(p)}. Poné ${FEMENINO.has(uno) ? 'cuántas' : 'cuántos'} ${nombreUnidad(p.unidad, 2)} hay.`,
+    // «ud» puede ser paquete, lata o unidad: texto neutro («cada ud es de 350 ml»), sin inventar «paquete»
+    cuerpo: esUd(p.unidad)
+      ? `Este producto se cuenta por unidad: cada ud es de ${contenidoTexto(p)}. Poné cuántas unidades hay.`
+      : `Este producto se cuenta por ${uno} de ${contenidoTexto(p)}. Poné ${FEMENINO.has(uno) ? 'cuántas' : 'cuántos'} ${nombreUnidad(p.unidad, 2)} hay.`,
     si: `Sí, son ${numeroTexto(cantidad)} ${nombreUnidad(p.unidad, cantidad)}`,
   }
 }
@@ -311,7 +315,8 @@ export function sumarValores(base: ValorLinea, agregado: ValorLinea): ValorLinea
   const entero = Math.trunc(total)
   const resto = Math.round((total - entero) * 1000) / 1000
   const nuevo: ValorLinea = esFraccion(resto) ? { ...VACIO, cantidad: total, cerradas: entero, fraccion: resto } : { ...VACIO, cantidad: total }
-  return conNuevoValor(base, { ...nuevo, gramos_confirmado: base.gramos_confirmado })
+  // la confirmación de unidad («Sí, son N g» / «Sí, son N paquetes») era para ESE número: si el total cambia, se vuelve a preguntar
+  return conNuevoValor(base, { ...nuevo, gramos_confirmado: total === base.cantidad ? base.gramos_confirmado : false })
 }
 
 // ── Envío ───────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -59,7 +59,7 @@ describe('285 · Satori Conteo: unidad con contenido y «¿Contaste en gramos?»
     await teclear(u, '22540')
     const p = await screen.findByTestId('pregunta-paquete')
     expect(p.textContent).toContain('¿Contaste en gramos?')
-    expect(p.textContent).toContain('Este producto se cuenta por paquete de 5 kg. Poné cuántos paquetes hay.')
+    expect(p.textContent).toContain('Este producto se cuenta por unidad: cada ud es de 5 kg. Poné cuántas unidades hay.')
     await u.click(screen.getByRole('button', { name: 'Corregir' }))
     expect(screen.queryByTestId('pregunta-paquete')).toBeNull()
     await u.click(screen.getByTestId('guardar-seguir'))
@@ -74,12 +74,12 @@ describe('285 · Satori Conteo: unidad con contenido y «¿Contaste en gramos?»
     expect(enviados[0].envio.lineas[0]).toMatchObject({ producto_id: 'q', cantidad: 4.508, gramos_confirmado: false })
   })
 
-  it('«Sí, son N paquetes» no bloquea: viaja con la confirmación', async () => {
+  it('«Sí, son N ud» no bloquea: viaja con la confirmación', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={fuente()} />)
     await entrar(u)
     await teclear(u, '6000')
-    await u.click(await screen.findByRole('button', { name: 'Sí, son 6000 paquetes' }))
+    await u.click(await screen.findByRole('button', { name: 'Sí, son 6000 ud' }))
     expect(screen.queryByTestId('pregunta-paquete')).toBeNull()
     await u.click(screen.getByTestId('guardar-seguir'))
     expect(enviados).toHaveLength(1)

@@ -1,7 +1,7 @@
 // 285 · contenido del paquete y «¿Contaste en gramos?» (lógica pura). Datos ficticios.
 import { describe, expect, it } from 'vitest'
 import {
-  PISO_PAQUETE, VACIO, armarEnvio, contenidoTexto, parsearCatalogo, parsearProducto, pendienteDe, pidePaquete, textoPaquete,
+  PISO_PAQUETE, VACIO, sumarValores, armarEnvio, contenidoTexto, parsearCatalogo, parsearProducto, pendienteDe, pidePaquete, textoPaquete,
   umbralPaquete, unidadTexto, type LugarConteo, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 
@@ -80,9 +80,22 @@ describe('285 · aviso «¿Contaste en gramos?»', () => {
     expect(pidePaquete(val(22540), QUESO)).toBe(true)
     expect(pidePaquete(val(22540, { gramos_confirmado: true }), QUESO)).toBe(false)
   })
-  it('texto del aviso para «ud»: paquete de 5 kg, «Sí, son N paquetes»', () => {
+  it('texto del aviso para «ud»: neutro («cada ud es de …», sirve para lata, unidad o paquete)', () => {
     expect(textoPaquete(QUESO, 22540)).toEqual({ titulo: '¿Contaste en gramos?',
-      cuerpo: 'Este producto se cuenta por paquete de 5 kg. Poné cuántos paquetes hay.', si: 'Sí, son 22540 paquetes' })
+      cuerpo: 'Este producto se cuenta por unidad: cada ud es de 5 kg. Poné cuántas unidades hay.', si: 'Sí, son 22540 ud' })
+    const lata = prod({ nombre: 'Soda ficticia', unidad: 'ud', unidad_base: 'ml', contenido_base: 350 })
+    expect(textoPaquete(lata, 1).cuerpo).toBe('Este producto se cuenta por unidad: cada ud es de 350 ml. Poné cuántas unidades hay.')
+    expect(textoPaquete(lata, 1).cuerpo).not.toContain('paquete')
+    expect(textoPaquete(prod({ unidad: 'paquete', unidad_base: 'g', contenido_base: 640 }), 700).cuerpo)
+      .toBe('Este producto se cuenta por paquete de 640 g. Poné cuántos paquetes hay.')
+  })
+  it('«+ Sumar» después de confirmar: si el total cambia, vuelve a preguntar; si no cambia, queda confirmado', () => {
+    const confirmado = val(6000, { gramos_confirmado: true })
+    const sumado = sumarValores(confirmado, val(10))
+    expect(sumado.cantidad).toBe(6010)
+    expect(sumado.gramos_confirmado).toBe(false)
+    expect(pendienteDe(sumado, QUESO)).toBe('paquete')
+    expect(sumarValores(confirmado, val(0)).gramos_confirmado).toBe(true)
   })
   it('sin responder no viaja; respondido («Sí, son N») viaja con la confirmación', () => {
     const lugar: LugarConteo = { id: 'L', nombre: 'Heladera ficticia', orden: 1, envio: null, productos: [QUESO] }

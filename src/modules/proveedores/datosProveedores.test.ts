@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
 import {
   cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, textoMontoPago, textoPorPagarFila, totalPorPagar, pagosDe,
-  agendaDe, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas, usdPorPagarFila,
+  agendaDe, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas, usdPorPagarFila, usdFueraDelTotal, notaUsdFuera,
   type DatosModulo, type FuenteDatos,
 } from './datosProveedores'
 
@@ -196,6 +196,11 @@ describe('totales en ₡ y $ por separado (decisión del dueño, 19-dic)', () =>
     expect(totalPorPagarMonedas(d, 'A1')).toEqual({ crc: 16000, usd: 0 })
     expect(usdPorPagarFila(40, 26000, 16000)).toBe(0)
     expect(usdPorPagarFila(40, 26000, 26000)).toBe(40)
+    // Mutación: usdFueraDelTotal devolviendo 0 → cae (no avisaría los $ 40 que quedan afuera).
+    expect(usdFueraDelTotal(d, 'A1')).toBe(40)
+    expect(notaUsdFuera(40)).toBe('No incluye $ 40,00 de facturas con saldo a favor aplicado (ver cada fila)')
+    expect(notaUsdFuera(0)).toBeNull()
+    expect(usdFueraDelTotal(datos('cajero', [usd('n', 'pendiente', 40, 26000)]), 'A1')).toBe(0)
   })
   // Mutación: sacar el filtro de `egreso_mercaderia` → cae (el ₡ dejaría de ser el de la agenda).
   it('total pagado: ₡ = el de la agenda (computeSupplierStatus) y $ aparte; manager solo sus locales', () => {

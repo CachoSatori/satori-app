@@ -413,3 +413,27 @@ describe('/proveedores — totales en ₡ y $ por separado (decisión del dueño
     expect(container.textContent).not.toMatch(/\$|₡/)
   })
 })
+
+describe('/proveedores — aviso de dólares afuera del total (verificador #592)', () => {
+  // Mutación: notaUsdFuera devolviendo siempre null → cae esta.
+  const apl = (mov: string, monto: number) => ({ id: `x-${mov}`, credit_id: 'c1', applied_to_movement_id: mov, amount_applied: monto,
+    currency: 'CRC', applied_at: '', applied_by: null, client_op_id: null, reversed: false })
+  it('cajero: factura mixta con saldo a favor aplicado → nota en la lista y en la ficha; sin dólares afuera, sin nota', async () => {
+    H.rol = 'cajero'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1'), sup('B1')])
+    api.leerPagosProveedores.mockResolvedValue([{ ...pago('mp', 'A1', 'local-a', 'pendiente'), amount_crc: 26000, amount_usd: 40 },
+      { ...pago('ub', 'B1', 'local-a', 'pendiente'), amount_crc: 0, amount_usd: 40 }])
+    api.leerAplicaciones.mockResolvedValue([apl('mp', 10000)] as never)
+    const lista = pintar('/proveedores')
+    await waitFor(() => expect(lista.container.querySelector('[data-proveedor="A1"] [data-por-pagar]')).not.toBeNull())
+    const nota = 'No incluye $ 40,00 de facturas con saldo a favor aplicado (ver cada fila)'
+    expect(lista.container.querySelector('[data-proveedor="A1"] [data-usd-fuera]')!.textContent).toBe(nota)
+    expect(lista.container.querySelector('[data-proveedor="B1"] [data-usd-fuera]')).toBeNull()
+    cleanup()
+    const { container } = pintar('/proveedores?p=A1')
+    await screen.findByText('Historial de pagos')
+    expect(container.querySelector('[data-total-por-pagar] .cd-prov-deuda-val')!.textContent).toBe('₡16.000')
+    expect(container.querySelector('[data-seccion="por-pagar"] [data-usd-fuera]')!.textContent).toBe(nota)
+    api.leerAplicaciones.mockResolvedValue([])
+  })
+})

@@ -44,8 +44,8 @@ import { fi, todayStr } from '../cash/cashUtils'
 import { dateCR } from '../../shared/utils'
 import {
   agendaDe, cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, porPagarFactura, proveedoresVisibles,
-  hayMonto, textoEmiteFe, textoMontoPago, textoPorPagarFila, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas,
-  type DatosModulo, type FiltrosLista, type PermisosProveedores,
+  hayMonto, notaUsdFuera, textoEmiteFe, textoMontoPago, textoPorPagarFila, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas,
+  usdFueraDelTotal, type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
@@ -177,6 +177,7 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
                 return <div data-por-pagar={t.crc} data-por-pagar-usd={t.usd}
                   style={{ ...GRIS, color: hayMonto(t) ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
                   {hayMonto(t) ? `Por pagar ${textoTotalMonedas(t, '')}` : 'Nada por pagar'}
+                  {(() => { const n = notaUsdFuera(usdFueraDelTotal(datos, s.id)); return n && <div data-usd-fuera>{n}</div> })()}
                 </div>
               })()}
               {(() => {
@@ -333,6 +334,7 @@ function Dato({ k, v }: { k: string; v: string }) {
 // ── Por pagar y saldo a favor (todos los que entran; manager y cajero, de sus locales) ─────────────────────────────────
 function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Supplier; permisos: PermisosProveedores; recargar: () => void }) {
   const pend = porPagarDe(datos, s.id)
+  const notaFuera = notaUsdFuera(usdFueraDelTotal(datos, s.id))   // dólares de facturas con saldo a favor aplicado
   const total = totalPorPagarMonedas(datos, s.id)   // ₡ = residuales (= Caja → «Pendientes»); $ aparte, lo que se ve en las filas
   const favor = permisos.saldoAFavor
     ? datos.creditos.filter(c => c.supplier_id === s.id).reduce((a, c) => a + saldoCredito(c, datos.aplicaciones), 0)
@@ -367,6 +369,7 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
             )
           })}
           <div className="cd-prov-deuda" data-total-por-pagar={total.crc} data-total-por-pagar-usd={total.usd}><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{textoTotalMonedas(total, fi(0))}</div></div>
+          {notaFuera && <p data-usd-fuera style={{ ...GRIS, margin: '0.25rem 0 0' }}>{notaFuera}</p>}
         </>
       )}
       {permisos.saldoAFavor && (

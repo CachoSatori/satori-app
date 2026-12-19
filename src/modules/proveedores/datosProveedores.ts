@@ -240,6 +240,21 @@ export function totalPorPagarMonedas(d: DatosModulo, supplierId: string): TotalM
   return { crc, usd: r2(usd) }
 }
 
+/** Dólares que quedan AFUERA del total en $ de «Por pagar»: los de facturas con saldo a favor aplicado (la fila muestra
+ *  solo el residual en ₡). Para avisarlo debajo del total; 0 si no hay. */
+export function usdFueraDelTotal(d: DatosModulo, supplierId: string): number {
+  let usd = 0
+  for (const m of porPagarDe(d, supplierId)) {
+    const u = Math.max(0, Number(m.amount_usd) || 0)
+    usd += u - usdPorPagarFila(m.amount_usd, m.amount_crc, porPagarFactura(d, m))
+  }
+  return r2(usd)
+}
+
+/** Nota corta para debajo del total cuando hay dólares afuera; null si no hay. */
+export const notaUsdFuera = (usd: number): string | null =>
+  usd > 0 ? `No incluye ${fd(usd)} de facturas con saldo a favor aplicado (ver cada fila)` : null
+
 /** «Total pagado» en ₡ y $: los mismos pagos que cuenta `computeSupplierStatus` (aprobados de mercadería de mis locales),
  *  así `crc` queda igual a `agendaDe(...).totalPaid`. Vacío si el rol no ve el historial. */
 export function totalPagadoMonedas(d: DatosModulo, supplierId: string): TotalMonedas {

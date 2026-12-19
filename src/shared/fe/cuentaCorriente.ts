@@ -332,6 +332,34 @@ export function avisosEstadoDeCuenta(a: AvisosCuenta, corte: string | null = nul
   return r
 }
 
+// ── Monto de un movimiento que no cuenta (hallazgo 435) ─────────────────────────────────────────────────────────────
+// Un pago o devolución de Caja que NO cuenta trae `monto_hecho` = `amount_crc` del movimiento: siempre en colones, sea
+// cual sea la moneda de la cuenta. En la cuenta en dólares eso dibujaba los colones con «$» y, en un pago en dólares
+// puros (`amount_crc` = 0), «$0». Solo presentación: nada de esto entra en saldos ni se recalcula plata.
+
+/** Montos guardados en el movimiento de Caja (`cash_movements`), tal cual. */
+export interface MontoCaja { usd: number; crc: number }
+
+/** Filas de Caja (pago o devolución); las FE traen su total en la moneda de la cuenta. */
+export const esFilaDeCaja = (m: Pick<MovimientoCuenta, 'hecho'>): boolean => m.hecho === 'pago' || m.hecho === 'ingreso'
+
+/** Fila de Caja que no cuenta, en una cuenta que no es en colones: su `monto_hecho` está en colones y no alcanza. */
+export const necesitaMontoCaja = (m: Pick<MovimientoCuenta, 'hecho' | 'dentro'>, moneda: string): boolean =>
+  !m.dentro && moneda !== 'CRC' && esFilaDeCaja(m)
+
+/** Texto del monto de una fila del estado de cuenta. Lo que cuenta, en la moneda de la cuenta (igual que antes). Lo que
+ *  no cuenta en dólares: los dólares del movimiento y, si el movimiento guardó colones, esos colones al lado. Sin los
+ *  montos de Caja, los colones con «₡» (nunca con «$») o «—» si no hay: nunca «$0». */
+export function textoMontoMovimiento(m: Pick<MovimientoCuenta, 'hecho' | 'dentro' | 'monto' | 'monto_hecho'>, moneda: string,
+  caja?: MontoCaja | null): string {
+  if (m.dentro) return monto(m.monto, moneda)
+  if (!necesitaMontoCaja(m, moneda)) return monto(m.monto_hecho, moneda)
+  if (moneda === 'USD' && caja && caja.usd > 0) {
+    return caja.crc > 0 ? `${monto(caja.usd, 'USD')} (${monto(caja.crc, 'CRC')})` : monto(caja.usd, 'USD')
+  }
+  return m.monto_hecho > 0 ? monto(m.monto_hecho, 'CRC') : '—'
+}
+
 /** Línea de «Caja ya tiene anotado» (hallazgo 376): deja claro que es lo que Caja cargó y que NO se suma ni se resta. */
 export function textoCajaAnotado(v: number | null, moneda = 'CRC'): string | null {
   if (v === null || !(v > 0)) return null

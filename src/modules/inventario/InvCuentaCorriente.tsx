@@ -20,13 +20,13 @@
  *    en gris («Anterior a la marca: no se cuenta»).
  */
 import { useCallback, useEffect, useState } from 'react'
-import { getEstadoDeCuenta, getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
+import { getEstadoDeCuenta, getMontosCaja, getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { monto } from '../../shared/fe/cruce'
 import { fmtDate, dateCR } from '../../shared/utils'
 import {
-  avisosEstadoDeCuenta, contadoresServicios, diaCR, diaMes, ESTADO_SERVICIO, filaPorBanco, filaServicio, nombreMes, parDe,
+  avisosEstadoDeCuenta, contadoresServicios, esFilaDeCaja, necesitaMontoCaja, textoMontoMovimiento, type MontoCaja, diaCR, diaMes, ESTADO_SERVICIO, filaPorBanco, filaServicio, nombreMes, parDe,
   resumenServicio, servicioComoCuenta, textoCajaAnotado, textoClase, textoFuera, textoMotivo, textosPar, textoSinCuenta, titularCuenta,
   veCuentaCorriente, type CuentaFila, type EstadoDeCuenta, type EstadoServicio, type MovimientoCuenta, type ResumenServicio, type Saldos,
   type ServicioFila, type Servicios,
@@ -357,7 +357,7 @@ function EnCaja({ m }: { m: MovimientoCuenta }) {
   )
 }
 
-function MovimientoFila({ m, moneda, conCaja }: { m: MovimientoCuenta; moneda: string; conCaja: boolean }) {
+function MovimientoFila({ m, moneda, conCaja, caja }: { m: MovimientoCuenta; moneda: string; conCaja: boolean; caja?: MontoCaja | null }) {
   const signo = m.lado === 'haber' ? '−' : '+'
   const descripcion = typeof m.extra.descripcion === 'string' ? m.extra.descripcion : null
   return (
@@ -370,7 +370,7 @@ function MovimientoFila({ m, moneda, conCaja }: { m: MovimientoCuenta; moneda: s
         {m.dentro && m.duda && <div style={{ fontSize: '0.72rem', color: 'var(--c-laca)' }}>{textoMotivo(m.duda).texto}</div>}
       </td>
       <td style={{ textAlign: 'right', whiteSpace: 'nowrap', textDecoration: m.dentro ? undefined : 'line-through' }}>
-        {monto(m.dentro ? m.monto : m.monto_hecho, moneda)}
+        {textoMontoMovimiento(m, moneda, caja)}
       </td>
       <td aria-label={m.lado === 'haber' ? 'baja lo que le debemos' : 'sube lo que le debemos'} style={{ width: 16 }}>{m.dentro ? signo : ''}</td>
       {conCaja && <td style={{ ...ENVUELVE, fontSize: '0.72rem' }}><EnCaja m={m} /></td>}
@@ -394,6 +394,15 @@ export function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFil
   }, [cuenta, local, vuelta])
 
   const moneda = cuenta.moneda
+  // hallazgo 435: lo que no cuenta de Caja en una cuenta en dólares trae solo sus colones; se leen los montos guardados
+  const [montosCaja, setMontosCaja] = useState<Record<string, MontoCaja>>({})
+  useEffect(() => {
+    const ids = ec ? ec.movimientos.filter(m => necesitaMontoCaja(m, moneda)).map(m => m.id) : []
+    if (!ids.length) return
+    let vivo = true
+    void getMontosCaja(ids).then(r => { if (vivo) setMontosCaja(r) })
+    return () => { vivo = false }
+  }, [ec, moneda])
   // la columna «En Caja» solo aparece si alguna factura trae su par (servicios): las demás cuentas, igual que antes
   const conCaja = !!ec && ec.movimientos.some(m => parDe(m) !== null)
   const estadoServicio = ec?.cuenta?.estado_servicio ?? cuenta.estado_servicio ?? null
@@ -460,7 +469,7 @@ export function EstadoCuentaVista({ cuenta, local, volver }: { cuenta: CuentaFil
               <table data-bloque="movimientos" style={{ width: '100%', fontSize: '0.78rem', borderCollapse: 'collapse' }}>
                 <thead><tr><th style={{ textAlign: 'left' }}>Fecha</th><th style={{ textAlign: 'left' }}>Qué</th><th style={{ textAlign: 'right' }}>Monto</th><th />
                   {conCaja && <th style={{ textAlign: 'left' }}>En Caja</th>}</tr></thead>
-                <tbody>{ec.movimientos.map(m => <MovimientoFila key={`${m.hecho}|${m.id}`} m={m} moneda={moneda} conCaja={conCaja} />)}</tbody>
+                <tbody>{ec.movimientos.map(m => <MovimientoFila key={`${m.hecho}|${m.id}`} m={m} moneda={moneda} conCaja={conCaja} caja={esFilaDeCaja(m) ? montosCaja[m.id] : null} />)}</tbody>
               </table>
               <p style={{ ...GRIS, margin: '0.3rem 0 0' }}>
                 + sube lo que le debemos (facturas) · − lo baja (pagos y notas de crédito). Lo tachado no cuenta y dice por qué.

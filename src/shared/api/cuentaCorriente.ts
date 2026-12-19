@@ -7,7 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import {
   parsearEstadoDeCuenta, parsearMarcas, parsearSaldos, parsearServicios, serviciosSinCuenta,
-  type EstadoDeCuenta, type FilaMarca, type Saldos, type Servicios,
+  type EstadoDeCuenta, type FilaMarca, type MontoCaja, type Saldos, type Servicios,
 } from '../fe/cuentaCorriente'
 
 const sb = supabase as unknown as SupabaseClient
@@ -55,6 +55,24 @@ export async function getServicios(local: string | null): Promise<Resultado<Serv
   ])
   if (!r.ok) return r
   return { ok: true, data: { ...r.data, sin_cuenta: serviciosSinCuenta(r.data.marcados, marcas) } }
+}
+
+/** (Hallazgo 435) Montos guardados de los movimientos de Caja que no cuentan en una cuenta en dólares: la RPC solo trae
+ *  sus colones. Lectura directa de `cash_movements` (owner por su política; contador por la 095), solo los ids pedidos.
+ *  Si falla, mapa vacío: la pantalla muestra los colones o «—», nunca inventa un monto. */
+export async function getMontosCaja(ids: string[]): Promise<Record<string, MontoCaja>> {
+  if (!ids.length) return {}
+  try {
+    const { data, error } = await sb.from('cash_movements').select('id, amount_usd, amount_crc').in('id', ids)
+    if (error || !Array.isArray(data)) return {}
+    const r: Record<string, MontoCaja> = {}
+    for (const f of data as { id: string; amount_usd: number | null; amount_crc: number | null }[]) {
+      r[f.id] = { usd: Number(f.amount_usd) || 0, crc: Number(f.amount_crc) || 0 }
+    }
+    return r
+  } catch {
+    return {}
+  }
 }
 
 async function leerMarcas(): Promise<FilaMarca[]> {

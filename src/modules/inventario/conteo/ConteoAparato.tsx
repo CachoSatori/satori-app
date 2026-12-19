@@ -15,6 +15,8 @@ import { lugaresAparatoLeer, lugarAparatoBaja, lugarAparatoGuardar, lugarAparato
 import LugaresAparato, { type FuenteLugares } from './LugaresAparato'
 import { areaDelLinkLugares, ayer, lecturaLocal, lugaresAMedias, pideLugares } from './lugaresLogica'
 import { todayCR } from '../../../shared/utils'
+import { recetasAbrir, recetasResponder, recetasSaltar } from '../../../shared/api/recetasEncuesta'
+import EncuestaRecetas, { type FuenteRecetas } from './EncuestaRecetas'
 import './conteo.css'
 
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
@@ -111,11 +113,21 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
     if (pideLugares(window.location.hash)) window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setLugares(null); setVuelta(v => v + 1)
   }
+  // 280: «Recetas · lo que falta» (botón en el inicio, solo si el owner la prendió en el local y hay preguntas del área)
+  const fuenteRecetas = useMemo<FuenteRecetas>(() => ({
+    abrir: area => recetasAbrir(cred.credencial, area),
+    responder: (area, pregunta, empleado, idCliente, r) => recetasResponder(cred.credencial, area, pregunta, empleado, idCliente, r),
+    saltar: (area, pregunta, empleado) => recetasSaltar(cred.credencial, area, pregunta, empleado),
+  }), [cred])
+  const [recetas, setRecetas] = useState<Area | null>(null)
+  const salirRecetas = () => { setRecetas(null); setVuelta(v => v + 1) }
+  if (recetas) return <EncuestaRecetas fuente={fuenteRecetas} area={recetas} onSalir={salirRecetas} />
   if (encuesta) return <EncuestaUbicacion fuente={fuenteEncuesta} area={encuesta} onSalir={salirEncuesta} />
   if (lugares) return <LugaresAparato fuente={fuenteLugares} areas={cred.areas} areaInicial={lugares.area} onSalir={salirLugares} />
   return (
     <>
       <BotonesEncuesta key={vuelta} fuente={fuenteEncuesta} areas={cred.areas} onAbrir={setEncuesta} />
+      <BotonesRecetas key={`r${vuelta}`} fuente={fuenteRecetas} areas={cred.areas} onAbrir={setRecetas} />
       {propia && (
         <div className="cnt-mensaje lug-inicio">
           <button type="button" className="cnt-accion lug-boton" data-testid="boton-lugares" onClick={() => setLugares({ area: null })}>
@@ -153,6 +165,29 @@ function BotonesEncuesta({ fuente, areas, onAbrir }: { fuente: FuenteEncuesta; a
       {conAlgo.map(a => (
         <button key={a} type="button" className="cnt-accion enc-boton" onClick={() => onAbrir(a)}>
           Ubicar productos nuevos{areas.length > 1 ? ` de ${NOMBRE_AREA[a]}` : ''} ({cuantos[a]})
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** 280: «Recetas · lo que falta (N)»: uno por área del aparato, solo si está prendida y quedan preguntas del área. */
+function BotonesRecetas({ fuente, areas, onAbrir }: { fuente: FuenteRecetas; areas: Area[]; onAbrir: (a: Area) => void }) {
+  const [cuantos, setCuantos] = useState<Partial<Record<Area, number>>>({})
+  useEffect(() => {
+    let vivo = true
+    for (const a of areas) {
+      void fuente.abrir(a).then(r => { if (vivo && r.ok && r.data.activa) setCuantos(c => ({ ...c, [a]: r.data.faltan })) })
+    }
+    return () => { vivo = false }
+  }, [fuente, areas])
+  const conAlgo = areas.filter(a => (cuantos[a] ?? 0) > 0)
+  if (conAlgo.length === 0) return null
+  return (
+    <div className="cnt-mensaje enc-inicio" data-testid="botones-recetas">
+      {conAlgo.map(a => (
+        <button key={a} type="button" className="cnt-accion rec-boton" onClick={() => onAbrir(a)}>
+          Recetas · lo que falta{areas.length > 1 ? ` de ${NOMBRE_AREA[a]}` : ''} ({cuantos[a]})
         </button>
       ))}
     </div>

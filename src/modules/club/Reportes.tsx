@@ -11,6 +11,7 @@ import Comparacion from './Comparacion'
 import Vencimiento from './Vencimiento'
 import RankingEquipo from './RankingEquipo'
 import RankingNegocios from './RankingNegocios'
+import Top3Negocios from './Top3Negocios'
 import { notaEquipoMes } from './equipo'
 import { Aviso, Btn, Card } from './ui'
 import { C, inputStyle, labelStyle, fmtFecha, mesActualCR } from './estilos'
@@ -117,7 +118,7 @@ export default function Reportes() {
         <Btn variant={pestana === 'equipo' ? 'primary' : 'secondary'} onClick={() => setPestana('equipo')} style={{ flex: 1 }}>Equipo</Btn>
         <Btn variant={pestana === 'negocios' ? 'primary' : 'secondary'} onClick={() => setPestana('negocios')} style={{ flex: 1 }}>Negocios</Btn>
       </div>
-      {pestana === 'negocios' ? <RankingNegocios mes={mes} local={local} /> : pestana === 'equipo' ? <RankingEquipo mes={mes} local={local} /> : (<>
+      {pestana === 'negocios' ? <>{esOwner && <Top3Negocios mes={mes} local={local} />}<RankingNegocios mes={mes} local={local} /></> : pestana === 'equipo' ? <RankingEquipo mes={mes} local={local} /> : (<>
       {error && <Aviso tono="error" onClose={() => setError(null)}>{error}</Aviso>}
       {esOwner && <Vencimiento />}
       <Comparacion />

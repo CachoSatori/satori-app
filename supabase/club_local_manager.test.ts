@@ -51,7 +51,7 @@ export const DELEGAN: Record<string, string> = {
   club_miembro_guardar_v2: 'club_miembro_guardar',
 }
 /** Funciones con p_location que solo deja entrar al owner (el manager ni llega). */
-export const SIN_MANAGER = ['club_reporte_cerrar', 'club_contactos_ofertas_exportar', 'club_primeros90_config_guardar']
+export const SIN_MANAGER = ['club_reporte_cerrar', 'club_contactos_ofertas_exportar', 'club_primeros90_config_guardar', 'club_negocios_top3']
 /** Los chequeos mismos (reciben el local; no son operaciones del Club). */
 const HELPERS = new Set(['club_puede_ver_local', 'club_exigir_local', 'club_exigir_local_de', 'puede_ver_local', 'club_locales_de_reporte'])
 const LLAMA_CHEQUEO =

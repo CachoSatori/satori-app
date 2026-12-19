@@ -78,10 +78,13 @@ export const AVISO_PAUSA_TEXTO =
  *  toque» y el bloque «Pedido repetido» con «Cruzar las dos». */
 /** `cobertura239`: el bloque «📷 Cobertura de fotos» arriba de «🔗 Cruce de compras» (mig 239, fotos sin confirmar
  *  pieza 1): medidor solo owner y solo lectura. Apagado, no se muestra (y la base igual responde 42501 a otro rol). */
-export type Novedad = 'cruce226' | 'cobertura239'
+/** `recetas280`: el bloque «📝 Recetas · lo que falta» (mig 280) arriba de «Stock y conteos / Ver conteos»: lo que
+ *  respondieron los jefes en Satori Conteo, el interruptor de la lista en el aparato y «Actualizar preguntas». Solo owner. */
+export type Novedad = 'cruce226' | 'cobertura239' | 'recetas280'
 export const NOVEDADES: Readonly<Record<Novedad, string>> = Object.freeze({
   cruce226: 'Cruce: «exacta» y «Pedido repetido»',
   cobertura239: 'Cobertura de fotos',
+  recetas280: 'Recetas · lo que falta',
 })
 const claveNovedad = (n: Novedad, usuario: string, local: string) => `inv.novedad.${n}:${usuario}:${local}`
 

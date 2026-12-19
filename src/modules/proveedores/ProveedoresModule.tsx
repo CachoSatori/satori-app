@@ -44,7 +44,8 @@ import { fi, todayStr } from '../cash/cashUtils'
 import { dateCR } from '../../shared/utils'
 import {
   agendaDe, cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, porPagarFactura, proveedoresVisibles,
-  textoEmiteFe, textoMontoPago, textoPorPagarFila, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
+  hayMonto, textoEmiteFe, textoMontoPago, textoPorPagarFila, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas,
+  type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
@@ -171,9 +172,11 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
                 </div>
               )}
               {permisos.listaPorPagar && (() => {
-                const t = totalPorPagar(datos, s.id)
-                return <div data-por-pagar={t} style={{ ...GRIS, color: t > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
-                  {t > 0 ? `Por pagar ${fi(t)}` : 'Nada por pagar'}
+                // ₡ y $ por separado (decisión del dueño, 19-dic), como Caja → «Pendientes»; sin tipo de cambio
+                const t = totalPorPagarMonedas(datos, s.id)
+                return <div data-por-pagar={t.crc} data-por-pagar-usd={t.usd}
+                  style={{ ...GRIS, color: hayMonto(t) ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
+                  {hayMonto(t) ? `Por pagar ${textoTotalMonedas(t, '')}` : 'Nada por pagar'}
                 </div>
               })()}
               {(() => {
@@ -302,6 +305,7 @@ function ProximoPago({ a, titulo = true }: { a: NonNullable<ReturnType<typeof ag
 }
 function Agenda({ datos, s }: { datos: DatosModulo; s: Supplier }) {
   const a = agendaDe(datos, s, todayStr())
+  const pagado = totalPagadoMonedas(datos, s.id)   // ₡ = a.totalPaid; $ aparte (decisión del dueño, 19-dic)
   if (!a) return null
   return (
     <Seccion titulo="Agenda de pagos" id="agenda">
@@ -309,7 +313,7 @@ function Agenda({ datos, s }: { datos: DatosModulo; s: Supplier }) {
       {a.nextDue
         ? <div className="cd-prov-stat"><span>Próximo pago</span><ProximoPago a={a} titulo={false} /></div>
         : <Dato k="Próximo pago" v={a.esPuntual ? 'Compra puntual, sin ciclo' : '—'} />}
-      {a.totalPaid > 0 && <Dato k="Total pagado" v={fi(a.totalPaid)} />}
+      {hayMonto(pagado) && <Dato k="Total pagado" v={textoTotalMonedas(pagado, '')} />}
     </Seccion>
   )
 }
@@ -329,7 +333,7 @@ function Dato({ k, v }: { k: string; v: string }) {
 // ── Por pagar y saldo a favor (todos los que entran; manager y cajero, de sus locales) ─────────────────────────────────
 function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Supplier; permisos: PermisosProveedores; recargar: () => void }) {
   const pend = porPagarDe(datos, s.id)
-  const total = totalPorPagar(datos, s.id)   // residuales, igual que Caja → «Pendientes»
+  const total = totalPorPagarMonedas(datos, s.id)   // ₡ = residuales (= Caja → «Pendientes»); $ aparte, lo que se ve en las filas
   const favor = permisos.saldoAFavor
     ? datos.creditos.filter(c => c.supplier_id === s.id).reduce((a, c) => a + saldoCredito(c, datos.aplicaciones), 0)
     : 0
@@ -362,7 +366,7 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
               </div>
             )
           })}
-          <div className="cd-prov-deuda" data-total-por-pagar={total}><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{fi(total)}</div></div>
+          <div className="cd-prov-deuda" data-total-por-pagar={total.crc} data-total-por-pagar-usd={total.usd}><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{textoTotalMonedas(total, fi(0))}</div></div>
         </>
       )}
       {permisos.saldoAFavor && (

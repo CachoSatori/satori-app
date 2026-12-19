@@ -211,3 +211,52 @@ export function textoPorPagarFila(usd: number | null | undefined, crc: number | 
   if (aplicado > 0) return falta > 0 ? fi(falta) : `Cubierta (${fi(0)})`
   return textoMontoPago(usd, falta)
 }
+
+// ── Totales en ₡ y $ por separado (decisión del dueño, 19-dic) ─────────────────────────────────────────────────────────
+// Los totales de Proveedores sumaban solo colones: un proveedor que solo cobra en dólares salía «Nada por pagar» o ₡0.
+// Ahora van dos totales aparte, como Caja → «Pendientes» (`totalCRC` y `totalUSD`, cada uno con lo suyo), sin convertir
+// con tipo de cambio. Regla: el total suma lo mismo que se ve en las filas.
+
+export interface TotalMonedas { crc: number; usd: number }
+
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** Dólares que cuenta UNA fila de «Por pagar» en el total: los mismos que muestra `textoPorPagarFila`. Sin saldo a favor
+ *  aplicado, `amount_usd` (como Caja → «Pendientes»). Con saldo a favor aplicado (en colones, 053) la fila muestra solo el
+ *  residual en ₡, así que sus dólares no se suman (Caja los sumaría: ver PR, decisión propia). */
+export function usdPorPagarFila(usd: number | null | undefined, crc: number | null | undefined, falta: number): number {
+  const aplicado = (Number(crc) || 0) - falta
+  return aplicado > 0 ? 0 : Math.max(0, Number(usd) || 0)
+}
+
+/** «Por pagar» de un proveedor en ₡ y $: `crc` es exactamente `totalPorPagar` (residuales, = Caja → «Pendientes»). */
+export function totalPorPagarMonedas(d: DatosModulo, supplierId: string): TotalMonedas {
+  let crc = 0, usd = 0
+  for (const m of porPagarDe(d, supplierId)) {
+    const falta = porPagarFactura(d, m)
+    crc += falta
+    usd += usdPorPagarFila(m.amount_usd, m.amount_crc, falta)
+  }
+  return { crc, usd: r2(usd) }
+}
+
+/** «Total pagado» en ₡ y $: los mismos pagos que cuenta `computeSupplierStatus` (aprobados de mercadería de mis locales),
+ *  así `crc` queda igual a `agendaDe(...).totalPaid`. Vacío si el rol no ve el historial. */
+export function totalPagadoMonedas(d: DatosModulo, supplierId: string): TotalMonedas {
+  if (!permisosProveedores(d.rol).historialPagos) return { crc: 0, usd: 0 }
+  let crc = 0, usd = 0
+  for (const m of d.pagos) {
+    if (m.supplier_id !== supplierId || m.status !== 'aprobado' || m.movement_type !== 'egreso_mercaderia') continue
+    crc += m.amount_crc
+    usd += Number(m.amount_usd) || 0
+  }
+  return { crc, usd: r2(usd) }
+}
+
+/** «₡20.800 · $ 75,00»; la moneda en 0 no se muestra; si las dos son 0, `vacio`. */
+export function textoTotalMonedas(t: TotalMonedas, vacio: string): string {
+  const partes = [t.crc > 0 ? fi(t.crc) : '', t.usd > 0 ? fd(t.usd) : ''].filter(Boolean)
+  return partes.length ? partes.join(' · ') : vacio
+}
+
+export const hayMonto = (t: TotalMonedas): boolean => t.crc > 0 || t.usd > 0

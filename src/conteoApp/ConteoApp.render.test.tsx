@@ -8,6 +8,7 @@ vi.mock('../shared/api/invConteo', () => ({
   aparatoActivar: vi.fn(), aparatoCatalogo: vi.fn(), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(),
 }))
 vi.mock('../shared/api/invEncuesta', () => ({ encuestaAbrir: vi.fn(), encuestaResponder: vi.fn(), encuestaEnviar: vi.fn() }))
+vi.mock('../shared/api/recetasEncuesta', () => ({ recetasAbrir: vi.fn(async () => ({ ok: false, error: 'x' })), recetasResponder: vi.fn(), recetasSaltar: vi.fn() }))
 vi.mock('../shared/api/invLugaresAparato', () => ({
   lugaresAparatoLeer: vi.fn(), lugarAparatoGuardar: vi.fn(), lugaresAparatoOrdenar: vi.fn(), lugarAparatoBaja: vi.fn(),
   lugarAparatoOrdenar: vi.fn(), lugarAparatoSacar: vi.fn(),

@@ -12,6 +12,7 @@ vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: H.getLocalesCorre
 vi.mock('../../shared/api/club', () => ({ localActual: () => null }))
 vi.mock('./conteo/InvConteos', () => ({ default: () => <div data-testid="pantalla-conteos">conteos</div> }))
 vi.mock('./RecetarioImportar', () => ({ default: () => <div data-testid="importar-fichas">importar</div> }))
+vi.mock('./RecetasLoQueFalta', () => ({ default: () => <div data-testid="recetas-lo-que-falta">lo que falta</div> }))
 for (const m of ['InvDashboard', 'InvIngredientes', 'InvRecetas', 'InvMovimientos', 'InvConsumo', 'InvFoodCost', 'InvRevision',
   'InvFacturasFe', 'InvCruceFe', 'InvLineasCostos', 'InvCoberturaFotos']) vi.doMock(`./${m}`, () => ({ default: () => null }))
 
@@ -38,6 +39,23 @@ describe('Inventario · «Importar fichas» por rol', () => {
     expect(screen.getByTestId('pantalla-conteos')).toBeTruthy()
   })
 
+  it('owner con las dos novedades (fichas248 y recetas280): ve los dos bloques, cada uno con su casilla', async () => {
+    H.profile = { id: 'u-ficticio', role: 'owner' }
+    guardarVerNovedad('fichas248', 'owner', 'u-ficticio', 'local-a', true)
+    guardarVerNovedad('recetas280', 'owner', 'u-ficticio', 'local-a', true)
+    abrir()
+    expect(await screen.findByTestId('importar-fichas')).toBeTruthy()
+    expect(await screen.findByTestId('recetas-lo-que-falta')).toBeTruthy()
+  })
+
+  it('owner solo con recetas280: ve «Recetas · lo que falta» y no «Importar fichas»', async () => {
+    H.profile = { id: 'u-ficticio', role: 'owner' }
+    guardarVerNovedad('recetas280', 'owner', 'u-ficticio', 'local-a', true)
+    abrir()
+    expect(await screen.findByTestId('recetas-lo-que-falta')).toBeTruthy()
+    expect(screen.queryByTestId('importar-fichas')).toBeNull()
+  })
+
   it('owner con la novedad apagada: no lo ve', async () => {
     H.profile = { id: 'u-ficticio', role: 'owner' }
     abrir()
@@ -48,9 +66,11 @@ describe('Inventario · «Importar fichas» por rol', () => {
   it.each(['manager', 'contador'])('%s con la marca puesta a mano en el navegador: no lo ve', async rol => {
     H.profile = { id: 'u-ficticio', role: rol }
     localStorage.setItem('inv.novedad.fichas248:u-ficticio:local-a', '1')
+    localStorage.setItem('inv.novedad.recetas280:u-ficticio:local-a', '1')
     abrir()
     await screen.findByTestId('pantalla-conteos')
     await new Promise(r => setTimeout(r, 30))
     expect(screen.queryByTestId('importar-fichas')).toBeNull()
+    expect(screen.queryByTestId('recetas-lo-que-falta')).toBeNull()
   })
 })

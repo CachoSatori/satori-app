@@ -39,6 +39,7 @@ const InvCruceFe      = lazy(() => import('./InvCruceFe'))
 const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
 const InvCoberturaFotos = lazy(() => import('./InvCoberturaFotos'))
 const InvConteos      = lazy(() => import('./conteo/InvConteos'))
+const RecetasLoQueFalta = lazy(() => import('./RecetasLoQueFalta'))
 const RecetarioImportar = lazy(() => import('./RecetarioImportar'))
 
 type Tab = PestanaInventario
@@ -93,6 +94,9 @@ export default function InventarioModule() {
   // Mig 239: el bloque «📷 Cobertura de fotos» (medidor solo owner, solo lectura) va ARRIBA de «🔗 Cruce de compras»
   // solo si el owner lo prendió en este local. Sin pestaña nueva (decisión del 2-dic: Inventario sigue con sus 10).
   const verCobertura = leerVerNovedad('cobertura239', role, profile?.id, localPausa?.id)
+  // Mig 280: «📝 Recetas · lo que falta» arriba de «Stock y conteos / Ver conteos», solo para el owner que lo prendió en
+  // este local (Admin → Locales). Sin pestaña nueva.
+  const verRecetas = leerVerNovedad('recetas280', role, profile?.id, localPausa?.id)
   // R3 recetas (RPC de la 248, sin migración nueva): «📥 Importar fichas» arriba de «Stock y conteos / Ver conteos», solo
   // para el owner que lo prendió en este local (Admin → Locales). Sin pestaña nueva.
   const verImportarFichas = leerVerNovedad('fichas248', role, profile?.id, localPausa?.id)
@@ -210,6 +214,7 @@ export default function InventarioModule() {
       ) : (
         <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
           <div className="vt-content">
+            {tab === 'dashboard'    && verRecetas && localPausa && <RecetasLoQueFalta local={localPausa.id} nombreLocal={localPausa.nombre} />}
             {tab === 'dashboard'    && verImportarFichas && <RecetarioImportar />}
             {tab === 'dashboard'    && (soloConteos
               ? <InvConteos rol={role} usuario={profile?.id ?? ''} soloRevision />

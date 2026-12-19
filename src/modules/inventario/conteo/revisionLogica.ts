@@ -16,7 +16,7 @@
 //     producto en más de un lugar del área (la compra no se reparte entre lugares), el consumo es «—». «Esperado»
 //     es «—» hasta que haya recetas.
 import { dateCR } from '../../../shared/utils'
-import type { Area } from './conteoLogica'
+import { numeroTexto, type Area } from './conteoLogica'
 
 const txt = (x: unknown): string => (typeof x === 'string' ? x : '')
 const txtN = (x: unknown): string | null => (typeof x === 'string' && x ? x : null)
@@ -366,4 +366,14 @@ export function estadoStock(f: FilaStock): EstadoStock {
   if (f.sin_regla > 0 || f.stock === null) return 'sin_regla'
   if (f.negativo) return 'negativo'
   return 'anclado'
+}
+
+/**
+ * Marca de la duda de unidad confirmada por quien contó. En un producto en g: «¿son gramos? confirmó que sí» (de siempre).
+ * En uno por paquete (mig 285: «Sí, son N paquetes» a un número grande): «¿paquetes? confirmó N». Sin confirmación: null.
+ */
+export function marcaUnidadConfirmada(f: Pick<FilaDetalle, 'unidad' | 'contado' | 'gramosConfirmado'>): string | null {
+  if (!f.gramosConfirmado) return null
+  if (f.unidad.trim().toLowerCase() === 'g') return '¿son gramos? confirmó que sí'
+  return `¿paquetes? confirmó ${numeroTexto(f.contado)}`
 }

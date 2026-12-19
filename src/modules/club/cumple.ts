@@ -73,6 +73,34 @@ export function linkCumpleWhatsApp(e: CumpleEnvio, hoy: string): string | null {
 /** Inicio (19-dic): el navegador no abrió la pestaña de WhatsApp; no se marcó «enviado». Pantalla del personal: voseo. */
 export const MSG_NO_ABRIO = 'No se abrió WhatsApp. Probá de nuevo.'
 
+/** Inicio (19-dic, ronda 2): la PWA del iPhone no abre pestañas; se fue a WhatsApp en la misma ventana, sin marcar.
+ *  Al volver se pregunta. Pantalla del personal: voseo. */
+export const MSG_CONFIRMAR_ABRIO = '¿Se abrió WhatsApp? Marcar enviado'
+
+/** Saludo pendiente de confirmar (se guarda en el teléfono: la PWA puede recargar al volver de WhatsApp). Solo ids y el
+ *  nombre de pila que ya muestra la lista; vence a las 6 horas. */
+export interface CumplePendiente { miembro: string; nombre: string; en: number }
+export const CLAVE_PENDIENTE = 'club.cumple.pendiente'
+const VENCE_PENDIENTE_MS = 6 * 3600_000
+
+export function leerPendiente(ahora = Date.now()): CumplePendiente | null {
+  try {
+    const p = JSON.parse(globalThis.localStorage?.getItem(CLAVE_PENDIENTE) ?? 'null') as CumplePendiente | null
+    return p && typeof p.miembro === 'string' && typeof p.en === 'number' && ahora - p.en < VENCE_PENDIENTE_MS ? p : null
+  } catch { return null }
+}
+/** Pendiente nueva con la hora de ahora. */
+export const nuevaPendiente = (miembro: string, nombre: string): CumplePendiente => ({ miembro, nombre, en: Date.now() })
+export function guardarPendiente(p: CumplePendiente | null): void {
+  try {
+    if (p) globalThis.localStorage?.setItem(CLAVE_PENDIENTE, JSON.stringify(p))
+    else globalThis.localStorage?.removeItem(CLAVE_PENDIENTE)
+  } catch { /* sin almacenamiento: se pregunta solo mientras la página siga abierta */ }
+}
+
+/** Navegación a WhatsApp en la misma ventana (PWA del iPhone). Aparte para poder espiarla en las pruebas. */
+export const navegar = { assign: (url: string) => { window.location.assign(url) } }
+
 export const MSG_CUMPLE_YA_USO = 'Ya usó su beneficio de cumpleaños este año'
 
 /**

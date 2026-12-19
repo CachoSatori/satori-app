@@ -799,6 +799,9 @@ export const getCumpleProximos = () => llamar<CumpleProximos>('club_cumple_proxi
 /** Mig 279 ronda 3: `es_socio` false = referente (su saludo no habla del Local Club ni del QR de socio). */
 export type CumpleEnvio = CumpleConfig & { nombre: string; whatsapp: string; cumple: string; desde: string; hasta: string; es_socio?: boolean }
 export const enviarCumple = (miembro: string) => llamar<CumpleEnvio>('club_cumple_enviar', { p_miembro: miembro, p_location: localClub })
+/** Mig 290 (ronda 2): lo mismo que `enviarCumple` SIN marcar «enviado» (para armar el WhatsApp antes de marcar). Si ya se
+ *  mandó este año, el mismo error. Queda auditado. */
+export const prepararCumple = (miembro: string) => llamar<CumpleEnvio>('club_cumple_preparar', { p_miembro: miembro, p_location: localClub })
 /** Mig 186: «Ya saludados» del Inicio (solo owner): socios del local con la marca «enviado» de su próximo cumpleaños. */
 export interface CumpleEnviado { miembro_id: string; nombre: string; faltan: number; enviado_en: string }
 export const getCumplesEnviados = () => llamar<CumpleEnviado[]>('club_cumple_enviados', { p_location: localClub })

@@ -4,20 +4,26 @@
  * (no hace falta el opt-in de ofertas: el beneficio es parte de su cuenta). Cada socio tiene «WhatsApp ↗»: la base marca
  * «enviado» (una vez por socio y por año del cumpleaños; queda auditado) y devuelve el número; se abre WhatsApp con el
  * saludo en «usted», el beneficio vigente y el link de reserva. Lo manda la persona a mano.
- * 19-dic: si el navegador no abre la pestaña (bloqueada), no se llama a la base: no queda marcado y se avisa
- * «No se abrió WhatsApp. Probá de nuevo.».
+ * 19-dic (ronda 2, mig 290): «enviado» se marca SOLO con WhatsApp abierto. Primero `club_cumple_preparar` (no marca) arma
+ * el mensaje; con la pestaña todavía abierta después de esa espera, se carga wa.me y recién ahí `club_cumple_enviar` marca.
+ * Si la cerraron mientras esperaba: «No se abrió WhatsApp. Probá de nuevo.» y no se marca. Si el navegador no abre pestañas
+ * (PWA del iPhone, bloqueador): WhatsApp en la misma ventana, SIN marcar; al volver, «¿Se abrió WhatsApp? Marcar enviado»
+ * y la persona lo confirma (o «No se abrió»).
  * Si el beneficio está apagado, no hay nadie o la lectura falla (p. ej. la base sin la 173), no se muestra nada.
  * Mig 186 (backlog del Club firmado el 16-nov): el OWNER ve además «Ya saludados» (los marcados de esta ventana) y puede
  * «Deshacer enviado» con una nota obligatoria (queda auditada); el socio vuelve a la lista. El manager no lo ve. Si la
  * base no tiene la 186, esa parte no se muestra.
  */
 import { useEffect, useState } from 'react'
-import type { CumpleEnviado, CumpleProximos } from '../../shared/api/club'
+import type { CumpleEnviado, CumpleProximo, CumpleProximos } from '../../shared/api/club'
 import { todayCR } from '../../shared/utils'
-import { MSG_NO_ABRIO, cuandoCumple, linkCumpleWhatsApp } from './cumple'
+import {
+  MSG_CONFIRMAR_ABRIO, MSG_NO_ABRIO, cuandoCumple, guardarPendiente, leerPendiente, linkCumpleWhatsApp, navegar, nuevaPendiente,
+  type CumplePendiente,
+} from './cumple'
 
-/** Abre la pestaña en blanco en el mismo clic. `null` si el navegador no la abrió (bloqueador, sin `window`, o la
- *  devolvió ya cerrada): en ese caso no hay WhatsApp y no se marca nada. */
+/** Abre la pestaña en blanco en el mismo clic. `null` si el navegador no la abrió (PWA del iPhone, bloqueador, sin
+ *  `window`, o la devolvió ya cerrada): en ese caso se va a WhatsApp en la misma ventana y se pregunta al volver. */
 function abrirPestana(): Window | null {
   if (typeof window === 'undefined' || typeof window.open !== 'function') return null
   try {
@@ -32,6 +38,7 @@ export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
   const [enviando, setEnviando] = useState<string | null>(null)
   const [enviados, setEnviados] = useState<CumpleEnviado[]>([])
   const [recarga, setRecarga] = useState(0)
+  const [pendiente, setPendiente] = useState<CumplePendiente | null>(() => leerPendiente())
   const esOwner = rol === 'owner'
   useEffect(() => {
     let vivo = true
@@ -62,23 +69,51 @@ export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
     } finally { setEnviando(null) }
   }
 
-  async function enviar(miembro: string) {
+  const quitar = (miembro: string) => setDatos(d => d && { ...d, socios: d.socios.filter(s => s.miembro_id !== miembro) })
+  const olvidarPendiente = () => { guardarPendiente(null); setPendiente(null) }
+
+  /** Marca «enviado» (club_cumple_enviar) y saca al socio de la lista. */
+  async function marcar(miembro: string) {
+    const m = await import('../../shared/api/club')
+    await m.enviarCumple(miembro)
+    quitar(miembro)
+  }
+
+  async function enviar(s: CumpleProximo) {
     setError(null)
     // la pestaña se abre YA (en el clic): si se abre después de esperar a la base, el navegador la bloquea.
-    // 19-dic: si el navegador no la abrió (bloqueada o sin ventana), NO se marca «enviado»: antes se marcaba igual y el
-    // socio salía de la lista sin que nadie le hubiera escrito.
     const w = abrirPestana()
-    if (!w) { setError(MSG_NO_ABRIO); return }
-    setEnviando(miembro)
+    setEnviando(s.miembro_id)
+    let abierto = false
     try {
       const m = await import('../../shared/api/club')
-      const e = await m.enviarCumple(miembro)
+      const e = await m.prepararCumple(s.miembro_id)   // NO marca
       const link = linkCumpleWhatsApp(e, todayCR())
-      if (!link) { w.close(); setError('Ese socio no tiene un WhatsApp válido: quedó marcado como enviado; avisale por otro medio.') }
-      else w.location.href = link
-      setDatos(d => d && { ...d, socios: d.socios.filter(s => s.miembro_id !== miembro) })
+      if (!link) { w?.close(); setError('Ese socio no tiene un WhatsApp válido: corregilo en su ficha. No quedó marcado.'); return }
+      if (!w) {
+        // PWA del iPhone o pestaña bloqueada: WhatsApp en esta misma ventana, SIN marcar; al volver se pregunta.
+        const p = nuevaPendiente(s.miembro_id, s.nombre)
+        guardarPendiente(p); setPendiente(p)
+        navegar.assign(link)
+        return
+      }
+      // después de esperar a la base: si la pestaña ya no está (la cerraron), no hay WhatsApp y no se marca
+      if (w.closed) { setError(MSG_NO_ABRIO); return }
+      w.location.href = link
+      abierto = true
+      await marcar(s.miembro_id)
     } catch (e) {
-      w.close()
+      if (!abierto) w?.close()   // con WhatsApp ya abierto no se cierra: solo se avisa (p. ej. otra persona lo marcó)
+      setError(e instanceof Error ? e.message : 'No se pudo marcar: probá de nuevo.')
+    } finally { setEnviando(null) }
+  }
+
+  async function confirmarPendiente(p: CumplePendiente) {
+    setError(null); setEnviando(p.miembro)
+    try {
+      await marcar(p.miembro)
+      olvidarPendiente()
+    } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo marcar: probá de nuevo.')
     } finally { setEnviando(null) }
   }
@@ -91,11 +126,20 @@ export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
       </h2>
       <p className="inicio-vacio">Beneficio: {datos.beneficio}. Cada saludo se manda una vez por año; queda marcado como enviado cuando se abre WhatsApp.</p>
       {error && <p className="inicio-vacio" role="alert"><span className="pildora pildora-pendiente">error</span> {error}</p>}
+      {pendiente && datos.socios.some(s => s.miembro_id === pendiente.miembro) && (
+        <div className="inicio-vacio" role="status">
+          <p>{MSG_CONFIRMAR_ABRIO.split('?')[0]}? (saludo a {pendiente.nombre}). Si lo mandaste, marcalo; si no, probá de nuevo.</p>
+          <button type="button" className="btn-primary" disabled={enviando !== null} onClick={() => confirmarPendiente(pendiente)}>
+            {enviando === pendiente.miembro ? 'Marcando…' : 'Marcar enviado'}
+          </button>{' '}
+          <button type="button" className="btn-secondary" disabled={enviando !== null} onClick={olvidarPendiente}>No se abrió</button>
+        </div>
+      )}
       <ul className="inicio-pendientes">
         {datos.socios.map(s => (
           <li key={s.miembro_id}>
             <button type="button" className="inicio-pendiente" disabled={!s.con_whatsapp || enviando !== null}
-              onClick={() => enviar(s.miembro_id)} aria-label={`Mandar saludo de cumpleaños por WhatsApp a ${s.nombre}`}>
+              onClick={() => enviar(s)} aria-label={`Mandar saludo de cumpleaños por WhatsApp a ${s.nombre}`}>
               <span className="inicio-pendiente-texto">
                 {s.nombre}
                 <span className="inicio-pendiente-detalle">{s.con_whatsapp ? `Cumple ${cuandoCumple(s.faltan)}.` : 'Sin WhatsApp cargado.'}</span>

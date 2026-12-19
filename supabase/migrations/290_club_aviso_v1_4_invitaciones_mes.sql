@@ -10,6 +10,14 @@
 --      (y cuánta venta) YA entran en la «venta respaldada» del Tablero por otro motivo (socio, cupón o canje; la misma
 --      regla de cruce que club_tablero_mes, CTE «reg»). Si se cambia una, se cambia la otra.
 --      Permisos como club_tablero_mes (owner, manager de sus locales, contador); deja rastro en club_auditoria.
+--   3. club_cumple_preparar(miembro, local) (ronda 2 del verificador): lo mismo que devuelve club_cumple_enviar (nombre,
+--      WhatsApp, beneficio y ventana) SIN marcar «enviado». El Inicio arma el WhatsApp con esto y marca con
+--      club_cumple_enviar recién cuando la pestaña de WhatsApp sigue abierta, o cuando la persona confirma «¿Se abrió
+--      WhatsApp? Marcar enviado» (PWA del iPhone, que no abre pestañas). Mismas reglas que club_cumple_marcar (279):
+--      si se cambia una, se cambia la otra. Si ya se mandó este año, el mismo error. Owner y manager del local; queda en
+--      club_auditoria (devuelve un teléfono).
+--   Ronda 2: «ya en la venta respaldada» mira si la factura entra en el Tablero de SU mes (no solo del mes pedido): un
+--      uso del último día con la factura cerrada pasada la medianoche no suma de más.
 -- No reemplaza funciones; no toca club_tablero_mes, club_reporte_mes ni sus cierres congelados; no escribe
 -- club_movimientos, saldos ni cash_movements (I5). Sin pg_net. Vuelta atrás: scripts/sql/290_rollback.sql.
 
@@ -33,6 +41,12 @@ begin
   end if;
   if to_regprocedure('public.club_invitaciones_grupales_mes(date,text)') is not null then
     raise exception '290: club_invitaciones_grupales_mes ya existe: se para sin tocar nada';
+  end if;
+  if to_regprocedure('public.club_cumple_preparar(uuid,text)') is not null then
+    raise exception '290: club_cumple_preparar ya existe: se para sin tocar nada';
+  end if;
+  if to_regprocedure('public.club_cumple_marcar(uuid,text,date)') is null then
+    raise exception '290: falta club_cumple_marcar (la 173/279): se para sin tocar nada';
   end if;
   if to_regprocedure('public.club_cruce_facturas(text,jsonb,text)') is null
      or to_regprocedure('public.club_puede_ver_local(text)') is null then
@@ -92,7 +106,9 @@ begin
     select l.ticket_id, sum(l.monto) filter (where l.familia is null or l.familia not in (6, 17, 20)) as neta
       from public.pos_ndf_ticket_lines l join uf on uf.id = l.ticket_id
      group by l.ticket_id),
-  -- Las facturas que club_tablero_mes ya cuenta en la venta respaldada del mes (su CTE «reg», mismas reglas)
+  -- Las facturas que club_tablero_mes ya cuenta en la venta respaldada (su CTE «reg», mismas reglas). Ronda 2: la del
+  -- Tablero de SU mes, no solo la del mes pedido (un uso del 31 a las 23:50 con la factura del 1.º a las 00:10 la cuenta el
+  -- Tablero del mes siguiente; «reg» ya toma ±1 día).
   reg as (
     select x.tid
       from public.club_visitas_socio v
@@ -113,8 +129,7 @@ begin
   tablero as (
     select t.id from public.pos_ndf_tickets t
      where t.id in (select tid from reg where tid is not null)
-       and t.local = p_location and t.estado = 'C'
-       and coalesce(t.fecha_registra, t.fecha_cierra) >= v_ini and coalesce(t.fecha_registra, t.fecha_cierra) < v_fin),
+       and t.local = p_location and t.estado = 'C'),
   fa as (
     select uf.id, greatest(coalesce(n.neta, 0) - uf.regalia, 0) as cobrada, (tb.id is not null) as ya_en_club
       from uf left join neta n on n.ticket_id = uf.id left join tablero tb on tb.id = uf.id)
@@ -143,6 +158,60 @@ $function$;
 revoke all on function public.club_invitaciones_grupales_mes(date, text) from public, anon, authenticated;
 grant execute on function public.club_invitaciones_grupales_mes(date, text) to authenticated;
 
+-- ── 3. Cumpleaños: los datos del saludo sin marcar «enviado» ─────────────────────────────────────────────────────
+create function public.club_cumple_preparar(p_miembro uuid, p_location text default null)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_cfg public.club_cumple_config%rowtype;
+  v_m   public.club_miembros%rowtype;
+  v_c   public.club_miembros_contacto%rowtype;
+  v_hoy date := (now() at time zone 'America/Costa_Rica')::date;
+  v_f   date;
+begin
+  -- Como club_cumple_enviar (173): rol, después el local
+  if public.get_my_role() is null or public.get_my_role() not in ('owner','manager') then
+    raise exception 'Sin permiso' using errcode = '42501';
+  end if;
+  perform public.club_exigir_local(p_location);
+  p_location := public.club_local(p_location, false);
+  v_cfg := public.club_cumple_cfg(p_location);
+  -- Las mismas reglas y mensajes que club_cumple_marcar (279), sin el insert
+  if not v_cfg.activo then
+    raise exception 'El beneficio de cumpleaños está apagado en este local (Club → Promociones)' using errcode = 'P0001';
+  end if;
+  select * into v_m from public.club_miembros m where m.id = p_miembro and m.location_id = p_location and m.estado = 'activo';
+  select * into v_c from public.club_miembros_contacto c where c.miembro_id = p_miembro;
+  if v_m.id is null or v_c.cumple_dia is null or v_c.cumple_permiso_en is null
+     or not exists (select 1 from public.club_miembro_roles r where r.miembro_id = p_miembro and r.rol in ('socio', 'referente') and r.estado = 'activo') then
+    raise exception 'Ese miembro ya no está en la lista: recargá el Inicio' using errcode = 'P0001';
+  end if;
+  if v_c.telefono is null then
+    raise exception 'Ese miembro no tiene WhatsApp cargado' using errcode = 'P0001';
+  end if;
+  v_f := public.club_cumple_proximo(v_c.cumple_dia, v_c.cumple_mes, v_hoy);
+  if v_f > v_hoy + v_cfg.dias_antes then
+    raise exception 'Ese miembro ya no está en la lista: recargá el Inicio' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.club_cumple_envios e where e.miembro_id = p_miembro and e.anio = extract(year from v_f)::int) then
+    raise exception 'Ya se le mandó el saludo de cumpleaños de este año' using errcode = 'P0001';
+  end if;
+  perform public.club_auditar('cumple_preparar', 'club_cumple_envios', p_miembro, null,
+                              jsonb_build_object('anio', extract(year from v_f)::int, 'local', p_location));
+  return public.club_cumple_cfg_json(v_cfg) || jsonb_build_object(
+    'nombre', v_m.nombre, 'whatsapp', v_c.telefono, 'cumple', v_f,
+    'desde', v_f - v_cfg.dias_antes, 'hasta', v_f + v_cfg.dias_despues,
+    'es_socio', exists (select 1 from public.club_miembro_roles r where r.miembro_id = p_miembro and r.rol = 'socio' and r.estado = 'activo'));
+end;
+$function$;
+
+revoke all on function public.club_cumple_preparar(uuid, text) from public, anon, authenticated;
+grant execute on function public.club_cumple_preparar(uuid, text) to authenticated;
+
 -- Verificación (si algo no quedó como se espera, aborta y no queda nada)
 do $verifica290$
 begin
@@ -151,6 +220,9 @@ begin
   end if;
   if has_function_privilege('anon', 'public.club_invitaciones_grupales_mes(date,text)', 'EXECUTE') then
     raise exception '290: anon no puede leer la invitación del mes';
+  end if;
+  if has_function_privilege('anon', 'public.club_cumple_preparar(uuid,text)', 'EXECUTE') then
+    raise exception '290: anon no puede leer los datos del saludo de cumpleaños';
   end if;
 end
 $verifica290$;

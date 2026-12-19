@@ -26,8 +26,8 @@
 
 ## SHA y huellas
 
-- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `05b18757fde1c524197f07eb4d2c511abecc22dc56e50e506138cec5b8faae2a`.
-- `scripts/sql/284_rollback.sql` sha256 `5bb7adfc68f32ff606ea12848be7034f042f31b6dfb903f1c90f9d302a1e0e91`.
+- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `6f76d0a22f3f16c8a204ca15ea28fe83d64843215fa694fcb31c54384bd8b71f`.
+- `scripts/sql/284_rollback.sql` sha256 `f6eee0cfbfc116774e10b0ce7be6d4d98802f44da99eaaa3b85da6869662f9b0`.
 - md5(prosrc sin espacios) de lo que NO se toca, staging 18-dic: `club_cruce_facturas` 01307e25… · `club_cruce_detalle`
   771838f1… · `club_pos_ref` d0d0509c… · `club_puede_ver_local` 9a906c43… · `get_my_role` c396db10…
 
@@ -48,6 +48,23 @@ volvió a aplicar entera (rollback de la versión anterior sin datos reales: 0 u
 fila del ledger otra vez) y las 25 funciones dan el md5 del archivo. **Duplicado repetido en staging** (transacción
 descartada): escáner con la factura → registra; escáner otra vez con otro QR → «ya tiene un descuento registrado»; aviso
 sobre ese ticket → igual; **1 registro**, con `ticket_id`.
+
+## Ronda 3 del verificador (18-dic)
+
+- **El pedido escaneado y su factura en «R»:** `club_cruce_facturas` solo cruza facturas en «C» y durante el turno quedan
+  en «R» (en prod, últimas 20 h: 2 en «R», 3 en «C»). El registro guarda `pos_pedido` y `pos_abierto_en`, y la nueva
+  `_pos_descuento_facturas_del_pedido` cruza por número de pedido + apertura (±2 s) en «C» o «R». La usan
+  `_pos_descuento_ya_registrado`, el cruce del aviso y el reporte. **`club_cruce_facturas` no se toca** (la usan las
+  funciones del Club).
+- **Dos aparatos a la vez:** un candado por local para todos los caminos (aviso, escáner por pedido y por factura, anotar).
+  `scripts/sql/284_concurrencia.sh` (Postgres 16 local, dos sesiones reales): escáner por pedido con la transacción
+  abierta 3 s + aviso sobre su factura en «R» 1 s después → **1 registro**, el segundo dice «ya tiene»; con `--mutar` (el
+  candado viejo, por ticket) → **2 registros** (la prueba muerde).
+- Batería: **49 de 49, 18 mutaciones** (H7 pedido abierto → factura en «R»: aviso y escáner por factura no registran y el
+  aviso no la muestra; H8 el reporte liga monto y mesa; M17 «solo C» y M18 el aviso sin el cruce por pedido, muerden).
+- Staging: tabla rehecha (vacía) con las 2 columnas nuevas y 6 funciones; las 26 funciones = md5 del archivo. Caso
+  repetido en staging (transacción descartada): escáner por pedido 777 → registra; la factura entra en «R»; aviso → «ya
+  tiene»; escáner por factura → «ya tiene»; **1 registro** y el aviso la da por registrada.
 
 ## Lectura de prod (18-dic ~17:00 CR, solo lectura, ledger 279)
 
@@ -105,5 +122,6 @@ las funciones; las tablas se borran solo si están vacías (con datos se conserv
 | 2026-12-18 17:09 | Staging: 284 aplicada + fila del ledger; batería 284-OK | agente |
 | 2026-12-18 ~17:35 | Staging: chequeo de local explícito en 6 funciones (md5 = repo) | agente |
 | 2026-12-18 ronda 2 | Staging: 284 reaplicada entera (md5 = archivo); duplicado repetido: 1 registro | agente |
+| 2026-12-18 ronda 3 | Staging: tabla + 6 funciones (md5 = archivo, 26 funciones); pedido → factura en «R»: 1 registro | agente |
 | | Firma del dueño sobre el SHA | |
 | | Humo antes / merge / humo después | |

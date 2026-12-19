@@ -39,6 +39,7 @@ const InvCruceFe      = lazy(() => import('./InvCruceFe'))
 const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
 const InvCoberturaFotos = lazy(() => import('./InvCoberturaFotos'))
 const InvConteos      = lazy(() => import('./conteo/InvConteos'))
+const RecetasLoQueFalta = lazy(() => import('./RecetasLoQueFalta'))
 
 type Tab = PestanaInventario
 
@@ -92,6 +93,9 @@ export default function InventarioModule() {
   // Mig 239: el bloque «📷 Cobertura de fotos» (medidor solo owner, solo lectura) va ARRIBA de «🔗 Cruce de compras»
   // solo si el owner lo prendió en este local. Sin pestaña nueva (decisión del 2-dic: Inventario sigue con sus 10).
   const verCobertura = leerVerNovedad('cobertura239', role, profile?.id, localPausa?.id)
+  // Mig 280: «📝 Recetas · lo que falta» arriba de «Stock y conteos / Ver conteos», solo para el owner que lo prendió en
+  // este local (Admin → Locales). Sin pestaña nueva.
+  const verRecetas = leerVerNovedad('recetas280', role, profile?.id, localPausa?.id)
 
   const enPausaOcultas = TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'en_pausa')
   // 14-dic: «📊 Stock y conteos» en pausa para este rol → se ve igual, solo «Ver conteos» (los roles de la pestaña son
@@ -206,6 +210,7 @@ export default function InventarioModule() {
       ) : (
         <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
           <div className="vt-content">
+            {tab === 'dashboard'    && verRecetas && localPausa && <RecetasLoQueFalta local={localPausa.id} nombreLocal={localPausa.nombre} />}
             {tab === 'dashboard'    && (soloConteos
               ? <InvConteos rol={role} usuario={profile?.id ?? ''} soloRevision />
               : <InvConteos rol={role} usuario={profile?.id ?? ''}

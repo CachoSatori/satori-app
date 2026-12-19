@@ -51,7 +51,7 @@ Si `md5_catalogo` no es `417866…`, la guarda de la 285 frena el merge: se para
   **285-OK** · cada producto trae las 2 claves iguales a `inv_productos` · nada de stock/costo/proveedor/banda · permiso de
   anon igual · mutación (catálogo de antes, sin las claves) → caen 2 · vuelta atrás vuelve al md5 de la 267.
 - **P2:** 87 productos, 2,2 ms por catálogo (20 corridas). Prod tiene 214 en el área más grande: sin riesgo.
-- Aplicada en staging el 19-dic por la sesión coordinadora (archivo tal cual + fila del ledger `285`
+- Aplicada en staging el 19-dic por el verificador independiente del #588 (archivo tal cual + fila del ledger `285`
   `inv_conteo_catalogo_contenido`); md5 en staging = `be7791630f4e8005443447f0ed800234` (el del archivo).
 
 ## 4. Humo antes y después (solo lectura)
@@ -88,6 +88,6 @@ del ledger se queda).
 |---|---|---|
 | 2026-12-19 | Lecturas previas en prod (solo lectura): ledger 284, md5 `417866…` | agente |
 | 2026-12-19 | Batería en staging (transacción descartada): 285-OK | agente |
-| 2026-12-19 | Aplicada en staging (archivo + ledger 285) | sesión coordinadora |
+| 2026-12-19 | Aplicada en staging (archivo + ledger 285) | verificador independiente del #588 |
 | | Firma del dueño sobre el SHA | |
 | | Merge → Branching; humo después | |

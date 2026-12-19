@@ -37,6 +37,9 @@ describe('textos del aviso (puros)', () => {
     const t2 = textoAvisoEncargado({ ...aviso, motivo: 'top3', puesto: 2 })
     expect(t2).toContain('puesto 2')
     for (const t of [t1, t2]) expect(TUTEO_VOSEO.test(t), t).toBe(false)
+    // ronda 2 de la 283: la invitación se usa solo con el código /k/ del portal; el texto no puede mandar a mostrar el QR
+    expect(t1).toContain('código para la caja'); expect(t1).not.toMatch(/\bQR\b/)
+    expect(CONFIRMA_CAMBIAR('Bruno', 'Ana')).toContain('código'); expect(CONFIRMA_CAMBIAR('Bruno', 'Ana')).not.toMatch(/\bQR\b/)
     expect(linkAvisoEncargado(aviso)!.startsWith('https://wa.me/50680000000?text=')).toBe(true)
     expect(linkAvisoEncargado({ ...aviso, whatsapp: '' })).toBeNull()
   })

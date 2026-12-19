@@ -1159,6 +1159,12 @@
       "bloque": "operacion3",
       "rama": "claude/menores-570",
       "destino": "Menores de #570 (PASE-277 «Cola», verificador de la ronda 3; la 285 es de claude/conteo-unidad-contenido, #588, ya en staging). Reemplaza con guarda md5 (277 = staging = repo el 19-dic; prod no se leyó: la guarda lo controla) _cc_movimientos: una FE de servicio con par «sin_pago» busca su pago en la cuenta (unido a ESA factura por grupo, foto con su clave o cruce vigente → «pagada_mano»; si no, un pago libre del mismo monto registrado entre 3 días antes y 60 después de la emisión, uno a uno con la factura más cercana → «pagada_mano» con aviso «pago_sin_vinculo»); solo cambia el par (no suma): ningún debe, pagado, neto ni estado de la 235 cambia, sí el estado de servicio («factura_sin_pago» → el real). Reemplaza con guarda md5 (276) cc_servicios: calcula los movimientos una vez (p_mo a _cc_cuentas) y cada cuenta trae «facturas» con su par de Caja (la pantalla deja de leer el estado de cuenta de cada servicio). No toca _cc_cuentas (md5 en la guarda), las públicas de la 235, tablas ni datos; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "290": {
+      "nombre": "club_aviso_v1_4_invitaciones_mes",
+      "bloque": "operacion3",
+      "rama": "claude/club-cumple-aviso-k",
+      "destino": "Club (cola (6) del 19-dic; número dado por el coordinador: 287–289 son de otras ramas). (1) Aviso de privacidad v1.4: «Sus derechos» sin cargar ni cambiar el cumpleaños «desde el portal» (lo aceptan también los referentes); huellas en club_avisos_privacidad (solo inserción; on conflict), default y locales v1.3 → v1.4; quien aceptó v1.3 queda con v1.3. (2) club_invitaciones_grupales_mes(mes, local): la invitación grupal de la 283 como línea propia del Tablero y del reporte mensual (ganadas, usos vigentes del mes, deshechos, personas, créditos y monto, venta cobrada de sus facturas y la parte que el Tablero ya cuenta por socio/cupón/canje); owner, manager de sus locales y contador; audita. No reemplaza funciones; no toca club_tablero_mes, club_reporte_mes ni cierres; no escribe club_movimientos ni cash_movements (I5); sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

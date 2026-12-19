@@ -39,12 +39,15 @@ export const CLUB_URL: string = normalizarClubUrl(
 // v1.3 (15-nov, D-cumple-1 A firmada): el cumpleaños se carga también en el alta en caja y, si no lo dio, se agrega UNA
 // vez desde el portal («Sus derechos»); el aviso por WhatsApp incluye el beneficio de cumpleaños («Para qué»). Cambian
 // las dos huellas. Migración 173 (origen club 119). Quien aceptó v1.2 queda con v1.2 en su fila.
-export const AVISO_PRIVACIDAD_VERSION = 'v1.3'
+// v1.4 (19-dic, mig 290): «Sus derechos» sin cargar ni cambiar el cumpleaños «desde el portal» (lo aceptan también los
+// referentes, cuyo portal no lo permite): para agregarlo, corregirlo o retirar el permiso, escríbanos. Cambian las dos
+// huellas. Quien aceptó v1.3 queda con v1.3 en su fila.
+export const AVISO_PRIVACIDAD_VERSION = 'v1.4'
 // (09-nov, B8) Huella sha256 del texto COMPLETO del aviso (alta_aviso, UTF-8) por idioma, para esta versión. La base
 // guarda las mismas en club_avisos_privacidad: cambiar una coma del texto sin subir la versión hace fallar aviso.test.ts.
 export const AVISO_PRIVACIDAD_SHA256 = {
-  es: '6d9ef4f4fbcc6823d197bb6011324ecb4d1604e61a34e4f40c0e8503abbe523d',
-  en: '504ed876f636cfe284adbee827f966518c7d1ae1c7c21a321a7a3cffd6d90a15',
+  es: '05b0c278ffe54b97fcb06beeed0bb22d8a7d14445ee4e1dd939710ccaa3f9002',
+  en: 'e5751531b777baf3d453335f13f5df874e74bb60c8d8e4037f182aa3eac69d45',
 } as const
 
 /** Turnstile: clave pública del sitio. Sin VITE_TURNSTILE_SITEKEY, la clave de PRUEBA de Cloudflare (siempre pasa). */

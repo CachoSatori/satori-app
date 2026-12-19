@@ -572,6 +572,18 @@ export interface TableroMes {
 /** Cada lectura deja rastro en club_auditoria (quién, mes y local). */
 export const getTablero = (mes: string, local: string | null = localClub) =>
   llamar<TableroMes>('club_tablero_mes', { p_mes: mes, p_location: local })
+/** Mig 290: la invitación grupal de la 283 (vive en club_invitacion_usos, no en club_movimientos) como línea propia del
+ *  Tablero y del reporte mensual. Usos del mes CR (vigentes; los deshechos aparte). `facturas_ya_en_club` /
+ *  `venta_ya_en_club_crc`: la parte de su venta que el Tablero YA cuenta en la venta respaldada (socio, cupón o canje),
+ *  para no sumarla dos veces. owner, manager de sus locales y contador; deja rastro en club_auditoria. */
+export interface InvitacionesMes {
+  mes: string; local: string
+  ganadas: number; usados: number; deshechos: number; personas: number; creditos: number; monto_crc: number
+  usos_sin_factura: number; facturas: number; venta_respaldada_crc: number
+  facturas_ya_en_club: number; venta_ya_en_club_crc: number
+}
+export const getInvitacionesMes = (mes: string, local: string | null = localClub) =>
+  llamar<InvitacionesMes>('club_invitaciones_grupales_mes', { p_mes: mes, p_location: local })
 /** Solo owner (RLS de club_config). Queda en club_config_historial, como el resto de la configuración. */
 export async function setCortesiaCostoPct(local: string, pct: number): Promise<void> {
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new ClubError('El % va de 0 a 100', false)

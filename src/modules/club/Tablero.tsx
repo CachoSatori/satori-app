@@ -11,6 +11,7 @@ import { Aviso, Btn, Card } from './ui'
 import { C, inputStyle, labelStyle, mesActualCR } from './estilos'
 import { avisos, creditosTxt, crcTxt, filasPasivo, pctTxt, tableroCsv, titular } from './tableroFormato'
 import { ResumenCumpleTarjeta } from './CumpleConfig'
+import { InvitacionesMesTarjeta } from './InvitacionesMes'
 import { rangoMes } from './cumple'
 
 const n0 = (n: number | null | undefined) => Number(n ?? 0).toLocaleString('de-DE', { maximumFractionDigits: 1 })
@@ -96,6 +97,9 @@ export default function Tablero() {
             </div>
             {esOwner && <EditarPct local={t.local} pct={t.config.cortesia_costo_pct} onGuardado={() => setRecarga(x => x + 1)} />}
           </Card>
+
+          {/* mig 290: la invitación grupal (mig 283) como línea propia, fuera del costo total y de la tasa */}
+          <InvitacionesMesTarjeta mes={t.mes} local={t.local} />
 
           {/* mig 175: usos del beneficio de cumpleaños del mes y su cortesía a costo */}
           <ResumenCumpleTarjeta desde={rangoMes(t.mes)[0]} hasta={rangoMes(t.mes)[1]} local={t.local} />

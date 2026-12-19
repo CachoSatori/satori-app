@@ -4,6 +4,8 @@
  * (no hace falta el opt-in de ofertas: el beneficio es parte de su cuenta). Cada socio tiene «WhatsApp ↗»: la base marca
  * «enviado» (una vez por socio y por año del cumpleaños; queda auditado) y devuelve el número; se abre WhatsApp con el
  * saludo en «usted», el beneficio vigente y el link de reserva. Lo manda la persona a mano.
+ * 19-dic: si el navegador no abre la pestaña (bloqueada), no se llama a la base: no queda marcado y se avisa
+ * «No se abrió WhatsApp. Probá de nuevo.».
  * Si el beneficio está apagado, no hay nadie o la lectura falla (p. ej. la base sin la 173), no se muestra nada.
  * Mig 186 (backlog del Club firmado el 16-nov): el OWNER ve además «Ya saludados» (los marcados de esta ventana) y puede
  * «Deshacer enviado» con una nota obligatoria (queda auditada); el socio vuelve a la lista. El manager no lo ve. Si la
@@ -12,7 +14,17 @@
 import { useEffect, useState } from 'react'
 import type { CumpleEnviado, CumpleProximos } from '../../shared/api/club'
 import { todayCR } from '../../shared/utils'
-import { cuandoCumple, linkCumpleWhatsApp } from './cumple'
+import { MSG_NO_ABRIO, cuandoCumple, linkCumpleWhatsApp } from './cumple'
+
+/** Abre la pestaña en blanco en el mismo clic. `null` si el navegador no la abrió (bloqueador, sin `window`, o la
+ *  devolvió ya cerrada): en ese caso no hay WhatsApp y no se marca nada. */
+function abrirPestana(): Window | null {
+  if (typeof window === 'undefined' || typeof window.open !== 'function') return null
+  try {
+    const w = window.open('', '_blank')
+    return w && !w.closed ? w : null
+  } catch { return null }
+}
 
 export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
   const [datos, setDatos] = useState<CumpleProximos | null>(null)
@@ -51,19 +63,22 @@ export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
   }
 
   async function enviar(miembro: string) {
-    setError(null); setEnviando(miembro)
-    // la pestaña se abre YA (en el clic): si se abre después de esperar a la base, el navegador la bloquea
-    const w = typeof window !== 'undefined' ? window.open('', '_blank') : null
+    setError(null)
+    // la pestaña se abre YA (en el clic): si se abre después de esperar a la base, el navegador la bloquea.
+    // 19-dic: si el navegador no la abrió (bloqueada o sin ventana), NO se marca «enviado»: antes se marcaba igual y el
+    // socio salía de la lista sin que nadie le hubiera escrito.
+    const w = abrirPestana()
+    if (!w) { setError(MSG_NO_ABRIO); return }
+    setEnviando(miembro)
     try {
       const m = await import('../../shared/api/club')
       const e = await m.enviarCumple(miembro)
       const link = linkCumpleWhatsApp(e, todayCR())
-      if (!link) { w?.close(); setError('Ese socio no tiene un WhatsApp válido: quedó marcado como enviado; avisale por otro medio.') }
-      else if (w) w.location.href = link
-      else window.location.assign(link)
+      if (!link) { w.close(); setError('Ese socio no tiene un WhatsApp válido: quedó marcado como enviado; avisale por otro medio.') }
+      else w.location.href = link
       setDatos(d => d && { ...d, socios: d.socios.filter(s => s.miembro_id !== miembro) })
     } catch (e) {
-      w?.close()
+      w.close()
       setError(e instanceof Error ? e.message : 'No se pudo marcar: probá de nuevo.')
     } finally { setEnviando(null) }
   }
@@ -74,7 +89,7 @@ export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
       <h2 id="inicio-club-cumples" className="inicio-subtitulo">
         Cumpleaños en los próximos {datos.dias_antes} {datos.dias_antes === 1 ? 'día' : 'días'}: {n} {n === 1 ? 'socio' : 'socios'}
       </h2>
-      <p className="inicio-vacio">Beneficio: {datos.beneficio}. Cada saludo se manda una vez por año; al tocar WhatsApp queda marcado como enviado.</p>
+      <p className="inicio-vacio">Beneficio: {datos.beneficio}. Cada saludo se manda una vez por año; queda marcado como enviado cuando se abre WhatsApp.</p>
       {error && <p className="inicio-vacio" role="alert"><span className="pildora pildora-pendiente">error</span> {error}</p>}
       <ul className="inicio-pendientes">
         {datos.socios.map(s => (

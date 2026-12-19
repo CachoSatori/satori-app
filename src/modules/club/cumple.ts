@@ -70,6 +70,9 @@ export function linkCumpleWhatsApp(e: CumpleEnvio, hoy: string): string | null {
   return `https://wa.me/${n}?text=${encodeURIComponent(textoCumpleWhatsApp(e, hoy))}`
 }
 
+/** Inicio (19-dic): el navegador no abrió la pestaña de WhatsApp; no se marcó «enviado». Pantalla del personal: voseo. */
+export const MSG_NO_ABRIO = 'No se abrió WhatsApp. Probá de nuevo.'
+
 export const MSG_CUMPLE_YA_USO = 'Ya usó su beneficio de cumpleaños este año'
 
 /**

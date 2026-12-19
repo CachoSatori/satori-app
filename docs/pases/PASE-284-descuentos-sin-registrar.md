@@ -26,10 +26,28 @@
 
 ## SHA y huellas
 
-- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `6f797f81ba9f196e780777301d6d4c419d23cf18b648e90bc12ba3c9760d7c0b`.
-- `scripts/sql/284_rollback.sql` sha256 `e4751107f6db66d1bb74a90390ac4f23bac6dd27b905ee7b00b86ecce2892b6d`.
+- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `05b18757fde1c524197f07eb4d2c511abecc22dc56e50e506138cec5b8faae2a`.
+- `scripts/sql/284_rollback.sql` sha256 `5bb7adfc68f32ff606ea12848be7034f042f31b6dfb903f1c90f9d302a1e0e91`.
 - md5(prosrc sin espacios) de lo que NO se toca, staging 18-dic: `club_cruce_facturas` 01307e25… · `club_cruce_detalle`
   771838f1… · `club_pos_ref` d0d0509c… · `club_puede_ver_local` 9a906c43… · `get_my_role` c396db10…
+
+## Ronda 2 del verificador (18-dic)
+
+1. **Un pedido, un registro:** columna `pos_clave` ('f:<factura>' / 'p:<pedido>@<apertura>') con índice único por local;
+   la factura elegida en el escáner se guarda con su `ticket_id`; `_pos_descuento_ya_registrado` mira también los pedidos
+   escaneados que cruzan con el ticket; carrera entre aparatos → `unique_violation` → «ya tiene un descuento registrado».
+2. El empleado ya no lee la tabla (sale la rama de la política; sale `_pos_mis_empleados`): solo `pos_descuento_mios`.
+3. `pos_descuento_club_anotar` corre el cruce antes de insertar: «Ese pedido ya está registrado en el Club».
+4. Banda 30: solo el cruce exacto (la regla de mesa no vale para registros de empleado).
+5. `empleado_qr_gerencia(estado|renovar|anular)` nunca devuelve el token; sin QR, owner/manager registran «vía gerencia»
+   (nota obligatoria) y el reporte lo cuenta aparte (`por_gerencia`).
+6. Pantalla: `?vista=descuentos` abre la pestaña aunque el perfil cargue después del primer render.
+
+Batería: **47 de 47, 16 mutaciones que muerden** (Postgres 16 local; nuevas H1–H6, C6, M13–M16). Staging: la 284 se
+volvió a aplicar entera (rollback de la versión anterior sin datos reales: 0 usos, 2 QR de usuarios de prueba borrados;
+fila del ledger otra vez) y las 25 funciones dan el md5 del archivo. **Duplicado repetido en staging** (transacción
+descartada): escáner con la factura → registra; escáner otra vez con otro QR → «ya tiene un descuento registrado»; aviso
+sobre ese ticket → igual; **1 registro**, con `ticket_id`.
 
 ## Lectura de prod (18-dic ~17:00 CR, solo lectura, ledger 279)
 
@@ -86,5 +104,6 @@ las funciones; las tablas se borran solo si están vacías (con datos se conserv
 |---|---|---|
 | 2026-12-18 17:09 | Staging: 284 aplicada + fila del ledger; batería 284-OK | agente |
 | 2026-12-18 ~17:35 | Staging: chequeo de local explícito en 6 funciones (md5 = repo) | agente |
+| 2026-12-18 ronda 2 | Staging: 284 reaplicada entera (md5 = archivo); duplicado repetido: 1 registro | agente |
 | | Firma del dueño sobre el SHA | |
 | | Humo antes / merge / humo después | |

@@ -20,6 +20,7 @@
 // (pendiente de esquema): la pantalla no lo dibuja.
 
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
+import { fd, fi } from '../../shared/utils'
 import { saldoResidual } from '../cash/supplierCredits'
 import { computeSupplierStatus, type SupplierStatus } from '../cash/proveedoresStatus'
 
@@ -186,3 +187,15 @@ export const textoEmiteFe = (s: Pick<Supplier, 'emite_fe' | 'sin_fe_confirmado_e
   s.emite_fe === 'si' ? 'Emite factura electrónica'
     : s.emite_fe === 'no' ? (s.sin_fe_confirmado_en ? 'No emite factura electrónica' : 'No emite factura electrónica (por confirmar)')
     : 'Sin definir'
+
+/** (Hallazgo 435, ficha) Texto del monto de UNA fila de pago o pendiente en la ficha del proveedor. Solo presentación:
+ *  no entra en ninguna suma ni recalcula con tipo de cambio. Si el movimiento guardó dólares (`amount_usd` > 0) se ven
+ *  esos dólares y, si además trae colones, esos colones entre paréntesis; si no, los colones como siempre. Se mira el
+ *  monto y no `currency`: hay filas con `currency` = 'CRC' y solo dólares (igual que Caja → «Pendientes», que dibuja las
+ *  dos columnas sin mirar `currency`). `crc` es el que la fila ya mostraba (en «Por pagar», el residual). */
+export function textoMontoPago(usd: number | null | undefined, crc: number | null | undefined): string {
+  const u = Number(usd) || 0
+  const c = Number(crc) || 0
+  if (u > 0) return c > 0 ? `${fd(u)} (${fi(c)})` : fd(u)
+  return fi(c)
+}

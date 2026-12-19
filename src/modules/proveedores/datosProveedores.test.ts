@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
 import {
-  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, totalPorPagar,
+  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, textoMontoPago, totalPorPagar, pagosDe,
   type DatosModulo, type FuenteDatos,
 } from './datosProveedores'
 
@@ -128,5 +128,26 @@ describe('lista: búsqueda y filtros', () => {
     expect(ver({ soloActivos: true })).toEqual(['N1', 'A1'])
     expect(ver({ noEmiteFe: true })).toEqual(['N1'])
     expect(ver({ sinCedula: true })).toEqual(['N1', 'B1'])
+  })
+})
+
+describe('hallazgo 435 (ficha): monto de cada fila en su moneda, sin tocar la suma', () => {
+  it('dólares puros: «$ 50,00», nunca «₡0»; con colones guardados, entre paréntesis; solo colones, como antes', () => {
+    expect(textoMontoPago(50, 0)).toBe('$ 50,00')
+    expect(textoMontoPago(50, 26000)).toBe('$ 50,00 (₡26.000)')
+    expect(textoMontoPago(0, 1234)).toBe('₡1.234')
+    expect(textoMontoPago(0, 0)).toBe('₡0')
+    expect(textoMontoPago(null, null)).toBe('₡0')
+  })
+  // Sin simular la capa de datos: el armado real (recorte por rol → pagos y pendientes del proveedor) con una fila como la
+  // de staging (`currency` = 'CRC', solo `amount_usd`): el texto sale en dólares y el total por pagar sigue igual (colones).
+  it('fila con currency CRC y solo dólares (existe en staging): se ve en dólares; totalPorPagar no cambia', () => {
+    const usd = (id: string, status: 'aprobado' | 'pendiente') => ({ ...pago(id, 'A1', 'local-a', status), amount_crc: 0, amount_usd: 50 })
+    const d = recortarParaRol({ rol: 'cajero', locales: ['local-a'], proveedores: [sup('A1')],
+      pagos: [usd('u1', 'pendiente'), usd('u2', 'aprobado'), pago('c1', 'A1', 'local-a', 'pendiente')], aplicaciones: [], creditos: [] })
+    const pend = porPagarDe(d, 'A1')
+    expect(pend.map(m => textoMontoPago(m.amount_usd, m.amount_crc))).toEqual(['$ 50,00', '₡1.000'])
+    expect(pagosDe(d, 'A1').map(m => textoMontoPago(m.amount_usd, m.amount_crc))).toEqual(['$ 50,00'])
+    expect(totalPorPagar(d, 'A1')).toBe(1000)   // la suma queda como estaba (solo colones): ver PR
   })
 })

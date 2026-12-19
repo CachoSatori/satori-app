@@ -311,3 +311,37 @@ describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del serv
     expect(cc.getServicios).not.toHaveBeenCalled()
   })
 })
+
+describe('/proveedores — hallazgo 435 (ficha): pagos en dólares se veían ₡0', () => {
+  // Mutación: volver a `fi(falta)` / `fi(m.amount_crc)` → caen las cuatro (se vería «₡0» y «₡26.000» solo).
+  const usd = (id: string, status: string, crc: number, loc = 'local-a') => ({ ...pago(id, 'A1', loc, status), amount_crc: crc, amount_usd: 50 })
+  for (const rol of ['owner', 'contador', 'manager', 'cajero']) {
+    it(`${rol}: por pagar e historial muestran «$ 50,00» (y los colones guardados entre paréntesis); el total sigue igual`, async () => {
+      H.rol = rol; H.misLocales = ['local-a']
+      cc.getSaldosProveedores.mockResolvedValue({ ok: false, error: 'x' })
+      api.leerProveedores.mockResolvedValue([sup('A1')])
+      api.leerPagosProveedores.mockResolvedValue([usd('up', 'pendiente', 0), usd('ut', 'pendiente', 26000), usd('ua', 'aprobado', 0),
+        pago('pc', 'A1', 'local-a', 'pendiente'), usd('ajeno', 'pendiente', 0, 'local-b')])
+      const { container } = pintar('/proveedores?p=A1')
+      await screen.findByText('Historial de pagos')
+      const fila = (sel: string) => container.querySelector(`${sel} [data-monto-fila]`)!.textContent
+      expect(fila('[data-pendiente="up"]')).toBe('$ 50,00')
+      expect(fila('[data-pendiente="ut"]')).toBe('$ 50,00 (₡26.000)')
+      expect(fila('[data-pendiente="pc"]')).toBe('₡1.234')
+      expect(fila('[data-pago="ua"]')).toBe('$ 50,00')
+      // la suma no se tocó: residuales en colones, como Caja → «Pendientes»
+      expect(container.querySelector('[data-total-por-pagar]')!.getAttribute('data-total-por-pagar')).toBe(String(26000 + 1234))
+      // no se amplía nada: manager y cajero, solo sus locales
+      if (rol === 'manager' || rol === 'cajero') expect(container.querySelector('[data-pendiente="ajeno"]')).toBeNull()
+    })
+  }
+  it('manager: la lista sigue sin montos', async () => {
+    H.rol = 'manager'; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1')])
+    api.leerPagosProveedores.mockResolvedValue([usd('up', 'pendiente', 0)])
+    const { container } = pintar('/proveedores')
+    await waitFor(() => expect(container.querySelector('[data-proveedor="A1"]')).not.toBeNull())
+    expect(container.querySelector('[data-por-pagar]')).toBeNull()
+    expect(container.textContent).not.toContain('$')
+  })
+})

@@ -13,7 +13,7 @@ import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_HAY, VACIO, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
   eranKilos, pendienteDe, textoEstado, valorDesde, valorTexto, valoresIniciales, sumarValores, buscarEnLugar, buscarEnOtros,
-  candidatosAgregar, conProductoAgregado,
+  candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete,
   type Area, type CatalogoConteo, type EstadoLugar, type Fraccion, type LineaEnvio, type LugarConteo, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 import {
@@ -515,6 +515,7 @@ function ConfirmarFuera({ item, lugar, onConfirmar, onDejar }: {
 type Pregunta =
   | { tipo: 'revisando'; producto: ProductoConteo; valor: ValorLinea }
   | { tipo: 'gramos'; producto: ProductoConteo; valor: ValorLinea }
+  | { tipo: 'paquete'; producto: ProductoConteo; valor: ValorLinea }   // 285
   | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'sin' }
 
 /** 256: el reconteo de un lugar ya aprobado entra solo completo; a medias queda en el aparato (el aprobado sigue valiendo). */
@@ -654,6 +655,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     fijar(p, v)
     const pend = pendienteDe(v, p)
     if (pend === 'gramos') { setPregunta({ tipo: 'gramos', producto: p, valor: v }); return }
+    if (pend === 'paquete') { setPregunta({ tipo: 'paquete', producto: p, valor: v }); return }
     if (pend === 'fuera') { setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' }); return }
     if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); siguiente(p.id); return }
     const cantidad = v.cantidad
@@ -778,7 +780,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
                 onClick={() => (buscando ? elegir(p) : abrir(p))}>
                 <span className="cnt-producto-nombre">{p.nombre}</span>
-                <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{p.unidad}</small></span>
+                <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{unidadTexto(p)}</small></span>
                 {pend && <span className="cnt-revisar">Revisar</span>}
               </button>
               {puedeSumar && !buscando && v.cantidad !== null && (
@@ -846,6 +848,18 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
               </div>
             </div>
           )}
+          {pregunta?.tipo === 'paquete' && (
+            // 285: «¿Contaste en gramos?» en un producto que se cuenta por paquete. No bloquea: «Sí, son N» lo deja pasar.
+            <div className="cnt-pregunta" role="dialog" aria-label={textoPaquete(pregunta.producto, pregunta.valor.cantidad).titulo} data-testid="pregunta-paquete">
+              <p><strong>{textoPaquete(pregunta.producto, pregunta.valor.cantidad).titulo}</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} de {pregunta.producto.nombre}. {textoPaquete(pregunta.producto, pregunta.valor.cantidad).cuerpo}</p>
+              <div className="cnt-pie">
+                <button type="button" className="cnt-accion" onClick={() => { setPregunta(null); abrir(pregunta.producto); setTexto(''); setFraccion(null) }}>Corregir</button>
+                <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
+                  {textoPaquete(pregunta.producto, pregunta.valor.cantidad).si}
+                </button>
+              </div>
+            </div>
+          )}
           {pregunta?.tipo === 'fuera' && (
             <div className="cnt-pregunta" role="dialog" aria-label="Muy distinto">
               <p><strong>Muy distinto a la vez pasada.</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} {pregunta.producto.unidad} de {pregunta.producto.nombre}.</p>
@@ -873,7 +887,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                   </p>
                 )
               })()}
-              <Teclado texto={texto} fraccion={fraccion} unidad={producto.unidad}
+              <Teclado texto={texto} fraccion={fraccion} unidad={unidadTexto(producto)}
                 onTexto={setTexto} onFraccion={setFraccion}
                 // A2: sumando, «No hay (0)» dejaría el producto en 0 (no suma nada): no se ofrece
                 onNoHay={sumando ? undefined : () => { setTexto('0'); setFraccion(null); revisar(producto, conNuevoValor(valores[producto.id] ?? VACIO, NO_HAY)) }}

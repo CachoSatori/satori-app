@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   MOTIVOS_A_REVISAR, MOTIVOS_FUERA, MOTIVOS_SIN_CUENTA, avisosEstadoDeCuenta, nombreMes, parsearEstadoDeCuenta, parsearSaldos,
-  textoCajaAnotado, textoFuera, textoMotivo, titularCuenta, veCuentaCorriente,
+  textoCajaAnotado, textoMontoMovimiento, necesitaMontoCaja, textoFuera, textoMotivo, titularCuenta, veCuentaCorriente,
   contadoresServicios, parDe, parsearMarcas, parsearServicios, serviciosSinCuenta, textosPar, resumenServicio, filaServicio, filaPorBanco, lineaFichaServicio,
 } from './cuentaCorriente'
 
@@ -185,5 +185,64 @@ describe('servicios en la cuenta corriente (276, fase 2)', () => {
     expect(lineaFichaServicio({ moneda: 'CRC', estado_servicio: 'al_dia' }, r)).toBe('Cuenta del servicio: al día')
     expect(lineaFichaServicio({ moneda: 'CRC', estado_servicio: 'factura_sin_pago' }, r)).toBe('Cuenta del servicio: 1 factura sin pago')
     expect(lineaFichaServicio(null, null)).toBe('Cuenta del servicio: todavía sin facturas desde la marca')
+  })
+})
+
+describe('hallazgo 435: monto de un movimiento que no cuenta', () => {
+  const pago = (o: Record<string, unknown>) => ({ hecho: 'pago', dentro: false, monto: 0, monto_hecho: 0, ...o })
+  it('pago en dólares puros fuera de la cuenta: sus dólares, nunca «$0»', () => {
+    expect(textoMontoMovimiento(pago({}), 'USD', { usd: 40, crc: 0 })).toBe('$ 40,00')
+    expect(textoMontoMovimiento(pago({}), 'USD', null)).toBe('—')
+  })
+  it('con colones guardados: dólares y, al lado, los colones del movimiento (sin recalcular)', () => {
+    expect(textoMontoMovimiento(pago({ monto_hecho: 26000 }), 'USD', { usd: 50, crc: 26000 })).toBe('$ 50,00 (₡26.000)')
+    expect(textoMontoMovimiento(pago({ monto_hecho: 26000 }), 'USD', null)).toBe('₡26.000')
+  })
+  it('lo que cuenta, las FE y la cuenta en colones: igual que antes', () => {
+    expect(textoMontoMovimiento(pago({ dentro: true, monto: 150 }), 'USD', { usd: 999, crc: 1 })).toBe('$ 150,00')
+    expect(textoMontoMovimiento({ hecho: 'fe', dentro: false, monto: 0, monto_hecho: 90 }, 'USD')).toBe('$ 90,00')
+    expect(textoMontoMovimiento(pago({ monto_hecho: 4000 }), 'CRC')).toBe('₡4.000')
+    expect(necesitaMontoCaja({ hecho: 'ingreso', dentro: false }, 'USD')).toBe(true)
+    expect(necesitaMontoCaja({ hecho: 'pago', dentro: true }, 'USD')).toBe(false)
+    expect(necesitaMontoCaja({ hecho: 'pago', dentro: false }, 'CRC')).toBe(false)
+  })
+})
+
+describe('286: menores de #570 (factura pagada a mano sin vínculo y una sola consulta para «Servicios»)', () => {
+  // contrato: la fila de `cc_servicios` que devolvió la 286 en staging (caso Y01 de scripts/sql/286_pruebas.sql, datos
+  // ficticios): una FE pagada a mano sin vínculo (mismo monto) y otra por pagar → la cuenta queda «por pagar»
+  const filaY01 = {
+    supplier_id: 'srv-y01', proveedor: 'Servicio ficticio Y01', location_id: 'santa-teresa', moneda: 'CRC', estado_servicio: 'por_pagar',
+    estado: 'le_debemos', debe: 17000, pagado: 10000, exceso: -7000, neto: -7000, firme: -7000, motivos: [], marcado_hoy: true, arranque: '2026-11-19',
+    facturas: [
+      { par: { aviso: 'pago_sin_vinculo', monto: 10000, vence: '2027-01-06', estado: 'pagada_mano', revisar: false,
+               pagado_en: '2026-12-11T16:00:00+00:00', dias_vencida: null }, clase: 'FE', monto: 10000 },
+      { par: { aviso: null, monto: 7000, vence: '2027-01-13', estado: 'por_pagar', revisar: false, pagado_en: null, dias_vencida: null },
+        clase: 'FE', monto: 7000 },
+    ],
+  }
+
+  it('cc_servicios trae las facturas: la fila arma montos y fechas sin leer el estado de cuenta (y no cuenta la pagada como «sin pago»)', () => {
+    const [s] = parsearServicios({ marcados: [filaY01] }).marcados
+    expect(s.resumen).toEqual({ porPagar: { monto: 7000, vence: '2027-01-13' }, vencida: null, sinPago: null, ultimaPagada: '2026-12-11' })
+    expect(filaServicio(s, s.resumen)).toBe('Servicio ficticio Y01 · por pagar ₡7.000 · vence el 13-01')
+    expect(lineaFichaServicio(s, s.resumen)).toBe('Cuenta del servicio: por pagar ₡7.000')
+  })
+
+  it('sin «facturas» (base antes de la 286): resumen null, la fila dice solo el estado', () => {
+    const { facturas, ...vieja } = filaY01
+    void facturas
+    const [s] = parsearServicios({ marcados: [vieja] }).marcados
+    expect(s.resumen).toBeNull()
+    expect(filaServicio(s, s.resumen)).toBe('Servicio ficticio Y01 · por pagar')
+  })
+
+  it('«En Caja» de la pagada a mano sin vínculo: lo dice, sin rojo y sin claves crudas', () => {
+    const p = parDe({ extra: { par: filaY01.facturas[0].par } })!
+    const t = textosPar(p)
+    expect(t).toEqual({ lineas: ['Pagada a mano el 11-12', 'Pago del mismo monto, sin unir a esta factura'], alerta: false })
+    expect(t.lineas.join(' ')).not.toMatch(CLAVE)
+    // vínculo directo (foto, grupo o cruce): sin aviso
+    expect(textosPar({ ...p, aviso: null }).lineas).toEqual(['Pagada a mano el 11-12'])
   })
 })

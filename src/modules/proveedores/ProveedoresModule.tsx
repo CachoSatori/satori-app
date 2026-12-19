@@ -27,12 +27,12 @@ import {
   leerAplicaciones, leerBitacoraProveedor, leerCreditos, leerFechasTurnos, leerMisLocales, leerPagosProveedores, leerProveedores,
   type FilaBitacora,
 } from '../../shared/api/proveedoresModulo'
-import { getEstadoDeCuenta, getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
+import { getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
 import { getConciliacion } from '../../shared/api/feCruce'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import {
-  lineaFichaServicio, resumenServicio, titularCuenta, type CuentaFila, type Saldos,
+  lineaFichaServicio, titularCuenta, type CuentaFila, type Saldos,
 } from '../../shared/fe/cuentaCorriente'
 import { ESTADOS, monto, type Conciliacion } from '../../shared/fe/cruce'
 import { CajaAnotado, EstadoCuentaVista, MotivosEnPalabras } from '../inventario/InvCuentaCorriente'
@@ -44,7 +44,7 @@ import { fi, todayStr } from '../cash/cashUtils'
 import { dateCR } from '../../shared/utils'
 import {
   agendaDe, cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, porPagarFactura, proveedoresVisibles,
-  textoEmiteFe, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
+  textoEmiteFe, textoMontoPago, textoPorPagarFila, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
@@ -355,9 +355,10 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
               <div key={m.id} className="cd-prov-stat" data-pendiente={m.id} data-residual={falta}>
                 <span>
                   {dateCR(m.created_at)} · {m.description || 'Factura'}
-                  {aplicado > 0 && <span style={GRIS}> · factura {fi(m.amount_crc)}, saldo a favor aplicado {fi(aplicado)}</span>}
+                  {aplicado > 0 && <span data-nota-aplicado style={GRIS}> · factura {textoMontoPago(m.amount_usd, m.amount_crc)}, saldo a favor aplicado {fi(aplicado)}</span>}
                 </span>
-                <span>{fi(falta)}</span>
+                {/* hallazgo 435: un pendiente en dólares se veía «₡0»; con saldo a favor aplicado, solo lo que falta. La suma no cambia */}
+                <span data-monto-fila>{textoPorPagarFila(m.amount_usd, m.amount_crc, falta)}</span>
               </div>
             )
           })}
@@ -402,12 +403,9 @@ export function CuentaDelServicio({ supplierId, local }: { supplierId: string; l
       const sin = r.data.sin_cuenta.some(x => x.supplier_id === supplierId)
       if (filas.length === 0 && !sin) return   // no es servicio: nada
       if (filas.length === 0) { setLineas([lineaFichaServicio(null, null)]); return }
-      const res = await Promise.all(filas.map(async f => {
-        if (f.estado_servicio === 'a_revisar' || f.estado_servicio === 'confiable') return null
-        const ec = await getEstadoDeCuenta(f.supplier_id, f.location_id, f.moneda)
-        return ec.ok ? resumenServicio(ec.data) : null
-      }))
-      if (vivo) setLineas(filas.map((f, i) => lineaFichaServicio(f, res[i], filas.length > 1)))
+      // (286) montos y fechas con las facturas que trae cc_servicios: ninguna lectura más por cuenta
+      if (vivo) setLineas(filas.map(f => lineaFichaServicio(f, f.estado_servicio === 'a_revisar' || f.estado_servicio === 'confiable' ? null : f.resumen,
+                                                            filas.length > 1)))
     })()
     return () => { vivo = false }
   }, [supplierId, local])
@@ -520,7 +518,7 @@ function HistorialPagos({ datos, s, usuario, recargar }: { datos: DatosModulo; s
         <div key={m.id} data-pago={m.id} style={{ padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)', fontSize: '0.75rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
             <span style={{ color: 'var(--c-gris)' }}>{dateCR(m.created_at)}{m.method && m.method !== 'Efectivo' ? ` · ${m.method}` : ''}</span>
-            <span style={{ fontWeight: 600, color: 'var(--c-teal)' }}>{fi(m.amount_crc)}</span>
+            <span data-monto-fila style={{ fontWeight: 600, color: 'var(--c-teal)' }}>{textoMontoPago(m.amount_usd, m.amount_crc)}</span>
           </div>
           {s.notificar_pago === 'email' && (
             <div style={{ marginTop: 3, fontSize: '0.62rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>

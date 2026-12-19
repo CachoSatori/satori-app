@@ -332,6 +332,34 @@ export function avisosEstadoDeCuenta(a: AvisosCuenta, corte: string | null = nul
   return r
 }
 
+// ── Monto de un movimiento que no cuenta (hallazgo 435) ─────────────────────────────────────────────────────────────
+// Un pago o devolución de Caja que NO cuenta trae `monto_hecho` = `amount_crc` del movimiento: siempre en colones, sea
+// cual sea la moneda de la cuenta. En la cuenta en dólares eso dibujaba los colones con «$» y, en un pago en dólares
+// puros (`amount_crc` = 0), «$0». Solo presentación: nada de esto entra en saldos ni se recalcula plata.
+
+/** Montos guardados en el movimiento de Caja (`cash_movements`), tal cual. */
+export interface MontoCaja { usd: number; crc: number }
+
+/** Filas de Caja (pago o devolución); las FE traen su total en la moneda de la cuenta. */
+export const esFilaDeCaja = (m: Pick<MovimientoCuenta, 'hecho'>): boolean => m.hecho === 'pago' || m.hecho === 'ingreso'
+
+/** Fila de Caja que no cuenta, en una cuenta que no es en colones: su `monto_hecho` está en colones y no alcanza. */
+export const necesitaMontoCaja = (m: Pick<MovimientoCuenta, 'hecho' | 'dentro'>, moneda: string): boolean =>
+  !m.dentro && moneda !== 'CRC' && esFilaDeCaja(m)
+
+/** Texto del monto de una fila del estado de cuenta. Lo que cuenta, en la moneda de la cuenta (igual que antes). Lo que
+ *  no cuenta en dólares: los dólares del movimiento y, si el movimiento guardó colones, esos colones al lado. Sin los
+ *  montos de Caja, los colones con «₡» (nunca con «$») o «—» si no hay: nunca «$0». */
+export function textoMontoMovimiento(m: Pick<MovimientoCuenta, 'hecho' | 'dentro' | 'monto' | 'monto_hecho'>, moneda: string,
+  caja?: MontoCaja | null): string {
+  if (m.dentro) return monto(m.monto, moneda)
+  if (!necesitaMontoCaja(m, moneda)) return monto(m.monto_hecho, moneda)
+  if (moneda === 'USD' && caja && caja.usd > 0) {
+    return caja.crc > 0 ? `${monto(caja.usd, 'USD')} (${monto(caja.crc, 'CRC')})` : monto(caja.usd, 'USD')
+  }
+  return m.monto_hecho > 0 ? monto(m.monto_hecho, 'CRC') : '—'
+}
+
 /** Línea de «Caja ya tiene anotado» (hallazgo 376): deja claro que es lo que Caja cargó y que NO se suma ni se resta. */
 export function textoCajaAnotado(v: number | null, moneda = 'CRC'): string | null {
   if (v === null || !(v > 0)) return null
@@ -409,6 +437,9 @@ export interface ServicioFila {
   marcado_hoy: boolean
   /** Día (CR, AAAA-MM-DD) en que arranca su cuenta: la primera marca. */
   arranque: string | null
+  /** (286) Montos y fechas de la fila (§3.1 y §3.2), armados con las facturas que trae `cc_servicios` (una sola consulta
+   *  para toda la sección). null si la base no las trae (antes de la 286): la fila dice solo el estado. */
+  resumen: ResumenServicio | null
 }
 /** Servicio de la 211 que se paga por banco y NO tiene la marca: sigue sin cuenta (se paga fuera de Caja). */
 export interface PorBancoSinMarca {
@@ -448,6 +479,7 @@ export function parsearServicios(d: unknown): Omit<Servicios, 'sin_cuenta'> {
         moneda: txt(f.moneda) || 'CRC', estado_servicio: estadoServicioDe(f.estado_servicio) ?? 'a_revisar', estado: estadoDe(f.estado),
         debe: num(f.debe), pagado: num(f.pagado), exceso: num(f.exceso), neto: num(f.neto), firme: num(f.firme),
         motivos: textos(f.motivos), marcado_hoy: f.marcado_hoy === true, arranque: txtONull(f.arranque),
+        resumen: Array.isArray(f.facturas) ? resumenServicio({ movimientos: f.facturas.map(facturaDeServicio) }) : null,
       }
     }),
     por_banco_sin_marca: arr(o.por_banco_sin_marca).map(x => {
@@ -458,6 +490,12 @@ export function parsearServicios(d: unknown): Omit<Servicios, 'sin_cuenta'> {
       }
     }),
   }
+}
+
+/** (286) Una factura de `cc_servicios.marcados[].facturas` (FE o ND que cuenta, con su par de Caja) como movimiento. */
+function facturaDeServicio(x: unknown): Pick<MovimientoCuenta, 'dentro' | 'clase' | 'monto' | 'extra'> {
+  const f = obj(x)
+  return { dentro: true, clase: txt(f.clase), monto: num(f.monto), extra: { par: f.par } }
 }
 
 /** Una fila de la bitácora de marcas de la 272 (`proveedor_fe_pendiente_marca`), con su proveedor. */
@@ -555,6 +593,8 @@ export function textosPar(p: ParCaja): { lineas: string[]; alerta: boolean } {
     case 'sin_pago': l.push('Sin pago en la app'); alerta = true; break
     default: l.push('Sin dato de Caja')
   }
+  // (286) pagada con un pago a mano del mismo monto que no está unido a esta factura: se dice, sin alarma
+  if (p.aviso === 'pago_sin_vinculo') l.push('Pago del mismo monto, sin unir a esta factura')
   if (p.aviso === 'pago_sin_proveedor') { l.push('El pago no tiene proveedor'); alerta = true }
   if (p.revisar) { l.push('⚠ REVISAR · Revisar antes de pagar: llegó una nota de crédito'); alerta = true }
   return { lineas: l, alerta }
@@ -568,7 +608,7 @@ export interface ResumenServicio {
   sinPago: { n: number; monto: number } | null
   ultimaPagada: string | null
 }
-export function resumenServicio(ec: Pick<EstadoDeCuenta, 'movimientos'>): ResumenServicio {
+export function resumenServicio(ec: { movimientos: Pick<MovimientoCuenta, 'dentro' | 'clase' | 'monto' | 'extra'>[] }): ResumenServicio {
   let pp = 0, ppVence: string | null = null, ve = 0, veDias = 0, sp = 0, spN = 0, ult: string | null = null
   let hayPp = false, hayVe = false
   for (const m of ec.movimientos) {

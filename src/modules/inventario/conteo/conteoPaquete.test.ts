@@ -1,4 +1,4 @@
-// 285 · contenido del paquete y «¿Contaste en gramos?» (lógica pura). Datos ficticios.
+// 287 · contenido del paquete y «¿Contaste en gramos?» (lógica pura). Datos ficticios.
 import { describe, expect, it } from 'vitest'
 import {
   PISO_PAQUETE, VACIO, sumarValores, armarEnvio, contenidoTexto, parsearCatalogo, parsearProducto, pendienteDe, pidePaquete, textoPaquete,
@@ -9,7 +9,7 @@ const prod = (x: Partial<ProductoConteo>): ProductoConteo => ({ id: 'p', nombre:
 const val = (n: number | null, extra: Partial<ValorLinea> = {}): ValorLinea => ({ ...VACIO, cantidad: n, ...extra })
 const QUESO = prod({ unidad_base: 'g', contenido_base: 5000 })
 
-describe('285 · contenido para leer', () => {
+describe('287 · contenido para leer', () => {
   it.each([
     ['g', 640, '640 g'], ['g', 5000, '5 kg'], ['g', 1500, '1,5 kg'], ['g', 1000, '1 kg'], ['g', 999, '999 g'],
     ['ml', 750, '750 ml'], ['ml', 1000, '1 L'], ['ml', 3785, '3,785 L'], ['ud', 24, '24 ud'],
@@ -31,7 +31,7 @@ describe('285 · contenido para leer', () => {
   })
 })
 
-describe('285 · parser: lista blanca del contenido y catálogo viejo', () => {
+describe('287 · parser: lista blanca del contenido y catálogo viejo', () => {
   it('copia unidad_base y contenido_base válidos (número o texto numérico)', () => {
     expect(parsearProducto({ id: 'a', nombre: 'X', unidad: 'ud', orden: 1, unidad_base: 'g', contenido_base: '5000', costo: 9 }))
       .toEqual({ id: 'a', nombre: 'X', unidad: 'ud', orden: 1, unidad_base: 'g', contenido_base: 5000 })
@@ -43,7 +43,7 @@ describe('285 · parser: lista blanca del contenido y catálogo viejo', () => {
       expect(p).toEqual({ id: 'a', nombre: 'X', unidad: 'ud', orden: 1 })
     }
   })
-  it('un catálogo guardado ANTES de la 285 (sin los campos) se lee igual: solo unidad, sin aviso', () => {
+  it('un catálogo guardado ANTES de la 287 (sin los campos) se lee igual: solo unidad, sin aviso', () => {
     const c = parsearCatalogo({ local: 'l', area: 'cocina', hoy: '2026-12-21', fecha_conteo: '2026-12-21', abierta: true, empleados: [],
       lugares: [{ id: 'L', nombre: 'Heladera ficticia', orden: 1, envio: null, productos: [{ id: 'a', nombre: 'Queso ficticio', unidad: 'ud', orden: 1 }] }] })!
     const p = c.lugares[0].productos[0]
@@ -53,7 +53,7 @@ describe('285 · parser: lista blanca del contenido y catálogo viejo', () => {
   })
 })
 
-describe('285 · aviso «¿Contaste en gramos?»', () => {
+describe('287 · aviso «¿Contaste en gramos?»', () => {
   it('el caso del 14-dic: 22 540 en un paquete de 5 kg pregunta; 4,508 no', () => {
     expect(pendienteDe(val(22540), QUESO)).toBe('paquete')
     expect(pendienteDe(val(4.508), QUESO)).toBeNull()

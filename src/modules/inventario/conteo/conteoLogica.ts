@@ -5,7 +5,7 @@
 //   · «Muy distinto a la vez pasada» lo decide el SERVIDOR (mig 247: el aparato no recibe la banda). Con señal se le
 //     pregunta al confirmar cada valor; si dijo «fuera», la línea no sale sin «Sí, son N». Sin señal, la línea sale y el
 //     servidor responde «a_confirmar» (ver colaConteo).
-//   · «¿Son gramos?» (unidad g con un número chico: ¿contó en kilos?) tampoco se manda sin respuesta, ni (285)
+//   · «¿Son gramos?» (unidad g con un número chico: ¿contó en kilos?) tampoco se manda sin respuesta, ni (287)
 //     «¿Contaste en gramos?» (paquete de 5 kg con 22 540 tecleado).
 //   · El aparato NUNCA ve stock, costo ni proveedor: el parser del catálogo copia solo los campos permitidos, aunque
 //     el servidor mandara otros (la 244 no los manda; esto es la segunda llave).
@@ -27,8 +27,8 @@ export interface ProductoConteo {
   unidad: string
   orden: number
   /**
-   * 285: contenido del paquete (columnas de la 222). «ud» de 5000 g = un paquete de 5 kg. Opcionales: un catálogo
-   * guardado en el aparato antes de la 285 (o un servidor sin la 285) no los trae, y entonces solo se muestra la unidad.
+   * 287: contenido del paquete (columnas de la 222). «ud» de 5000 g = un paquete de 5 kg. Opcionales: un catálogo
+   * guardado en el aparato antes de la 287 (o un servidor sin la 287) no los trae, y entonces solo se muestra la unidad.
    */
   unidad_base?: UnidadBase | null
   contenido_base?: number | null
@@ -69,7 +69,7 @@ export interface ValorLinea {
   cerradas: number | null
   fraccion: Fraccion | null
   /**
-   * Respondió la duda de unidad: «Sí, son N g» (unidad g) o, desde la 285, «Sí, son N paquetes» (paquete con contenido en
+   * Respondió la duda de unidad: «Sí, son N g» (unidad g) o, desde la 287, «Sí, son N paquetes» (paquete con contenido en
    * g/ml). La base solo lo guarda; viaja y vuelve igual, así la pregunta no se repite al reabrir el lugar.
    */
   gramos_confirmado: boolean
@@ -199,7 +199,7 @@ export function eranKilos(v: ValorLinea): ValorLinea {
   return { ...VACIO, cantidad: Math.round(v.cantidad * 1000 * 1000) / 1000, gramos_confirmado: true }
 }
 
-// ── 285: contenido del paquete y «¿Contaste en gramos?» ──────────────────────────────────────────────────────────────
+// ── 287: contenido del paquete y «¿Contaste en gramos?» ──────────────────────────────────────────────────────────────
 /** Contenido para leer: 640 g · 5 kg · 1,5 kg · 750 ml · 1 L · 3,785 L · 24 ud. Sin contenido (o 1 o menos): ''. */
 export function contenidoTexto(p: Pick<ProductoConteo, 'unidad_base' | 'contenido_base'>): string {
   const c = p.contenido_base

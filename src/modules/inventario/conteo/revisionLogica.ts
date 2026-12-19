@@ -370,7 +370,7 @@ export function estadoStock(f: FilaStock): EstadoStock {
 
 /**
  * Marca de la duda de unidad confirmada por quien contó. En un producto en g: «¿son gramos? confirmó que sí» (de siempre).
- * En uno por paquete (mig 285: «Sí, son N paquetes» a un número grande): «¿paquetes? confirmó N». Sin confirmación: null.
+ * En uno por paquete (mig 287: «Sí, son N paquetes» a un número grande): «¿paquetes? confirmó N». Sin confirmación: null.
  */
 export function marcaUnidadConfirmada(f: Pick<FilaDetalle, 'unidad' | 'contado' | 'gramosConfirmado'>): string | null {
   if (!f.gramosConfirmado) return null

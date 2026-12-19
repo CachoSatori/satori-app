@@ -1,15 +1,15 @@
--- 285 · Vuelta atrás: vuelve _inv_conteo_catalogo EXACTO a la 267 (md5 417866196c2e0d91741f0a1e8bac9b97). No toca datos.
--- Con la 285 en el ledger de prod, la vuelta atrás va como migración nueva (regla 10), no borrando el .sql.
+-- 287 · Vuelta atrás: vuelve _inv_conteo_catalogo EXACTO a la 267 (md5 417866196c2e0d91741f0a1e8bac9b97). No toca datos.
+-- Con la 287 en el ledger de prod, la vuelta atrás va como migración nueva (regla 10), no borrando el .sql.
 -- La app nueva aguanta la vuelta atrás: sin los campos, la pantalla muestra solo la unidad y no hace el aviso.
 begin;
-do $guarda285r$
+do $guarda287r$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.proname = '_inv_conteo_catalogo') is distinct from 'be7791630f4e8005443447f0ed800234' then
-    raise exception '285 rollback: _inv_conteo_catalogo no es la de la 285: se para sin tocar nada';
+    raise exception '287 rollback: _inv_conteo_catalogo no es la de la 287: se para sin tocar nada';
   end if;
-end $guarda285r$;
+end $guarda287r$;
 
 create or replace function public._inv_conteo_catalogo(p_local text, p_area text)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$

@@ -22,7 +22,7 @@ export function textoAvisoEncargado(a: AvisoEncargado): string {
     return `${hola}¡Felicitaciones! El equipo de ${a.negocio.trim()} llegó a la meta del Club Satori de ${nombreMes(a.mes)}: ` +
       `${a.tarjetas ?? a.meta} tarjetas. Ganaron una invitación grupal: un crédito por cada integrante del equipo que venga, ` +
       `todos juntos en una misma visita${a.vence_en ? `, hasta el ${fechaCR(a.vence_en)}` : ''}. ` +
-      'Para usarla, muestre su QR en la caja cuando vengan. ¡Los esperamos!'
+      'Para usarla, cuando vengan todos genere el código para la caja desde su portal del Club y muéstreselo al cajero. ¡Los esperamos!'
   }
   return `${hola}¡Felicitaciones! ${a.negocio.trim()} quedó en el puesto ${a.puesto} del ranking de negocios del Club Satori de ` +
     `${nombreMes(a.mes)}. Gracias a usted y a su equipo por recomendarnos: pronto le contamos su sorpresa.`
@@ -40,7 +40,7 @@ export const MOTIVO_FIN_LABEL: Record<string, string> = { reemplazo: 'lo reempla
 export const CONFIRMA_QUITAR = (nombre: string) =>
   `Quitar a ${nombre} como encargado: el negocio queda sin encargado (la invitación del equipo no se puede usar hasta elegir otro). Queda en el historial. ¿Seguir?`
 export const CONFIRMA_CAMBIAR = (nuevo: string, anterior: string) =>
-  `Cambiar el encargado: ${nuevo} reemplaza a ${anterior}. Desde ahora la invitación del equipo se usa con el QR de ${nuevo}. Queda en el historial. ¿Seguir?`
+  `Cambiar el encargado: ${nuevo} reemplaza a ${anterior}. Desde ahora la invitación del equipo se usa con el código que ${nuevo} genera en su portal. Queda en el historial. ¿Seguir?`
 
 /** Caja: la confirmación y el resultado de la invitación grupal (personal: voseo). */
 export const textoConfirmaInvitacion = (n: number, negocio: string, valor: number) =>

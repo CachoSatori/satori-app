@@ -245,7 +245,7 @@ describe('InvRevisionConteos', () => {
     expect(within(sin).getByText('2 compras a confirmar')).toBeTruthy()
   })
 
-  describe('285 · la confirmación de unidad se lee según el producto', () => {
+  describe('287 · la confirmación de unidad se lee según el producto', () => {
     it('botella (por paquete) con «Sí, son N»: «¿paquetes? confirmó N»; nunca «¿son gramos?»', async () => {
       H.lineasDeEnvio.mockImplementation(async () => ok([
         { producto_id: 'p1', cantidad: 6000, gramos_confirmado: true, fuera_banda: false, fuera_confirmado: false },

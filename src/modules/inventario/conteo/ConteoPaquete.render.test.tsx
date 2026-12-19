@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// 285 · pantalla de contar: «ud · 5 kg» y «¿Contaste en gramos?» (render real, fuente simulada, datos ficticios).
+// 287 · pantalla de contar: «ud · 5 kg» y «¿Contaste en gramos?» (render real, fuente simulada, datos ficticios).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -43,7 +43,7 @@ async function teclear(u: ReturnType<typeof userEvent.setup>, t: string) {
 beforeEach(() => { enviados = []; localStorage.clear() })
 afterEach(() => cleanup())
 
-describe('285 · Satori Conteo: unidad con contenido y «¿Contaste en gramos?»', () => {
+describe('287 · Satori Conteo: unidad con contenido y «¿Contaste en gramos?»', () => {
   it('la fila y el teclado dicen «ud · 5 kg»', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={fuente()} />)

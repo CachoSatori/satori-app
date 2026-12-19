@@ -515,7 +515,7 @@ function ConfirmarFuera({ item, lugar, onConfirmar, onDejar }: {
 type Pregunta =
   | { tipo: 'revisando'; producto: ProductoConteo; valor: ValorLinea }
   | { tipo: 'gramos'; producto: ProductoConteo; valor: ValorLinea }
-  | { tipo: 'paquete'; producto: ProductoConteo; valor: ValorLinea }   // 285
+  | { tipo: 'paquete'; producto: ProductoConteo; valor: ValorLinea }   // 287
   | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'sin' }
 
 /** 256: el reconteo de un lugar ya aprobado entra solo completo; a medias queda en el aparato (el aprobado sigue valiendo). */
@@ -849,7 +849,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
             </div>
           )}
           {pregunta?.tipo === 'paquete' && (
-            // 285: «¿Contaste en gramos?» en un producto que se cuenta por paquete. No bloquea: «Sí, son N» lo deja pasar.
+            // 287: «¿Contaste en gramos?» en un producto que se cuenta por paquete. No bloquea: «Sí, son N» lo deja pasar.
             <div className="cnt-pregunta" role="dialog" aria-label={textoPaquete(pregunta.producto, pregunta.valor.cantidad).titulo} data-testid="pregunta-paquete">
               <p><strong>{textoPaquete(pregunta.producto, pregunta.valor.cantidad).titulo}</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} de {pregunta.producto.nombre}. {textoPaquete(pregunta.producto, pregunta.valor.cantidad).cuerpo}</p>
               <div className="cnt-pie">

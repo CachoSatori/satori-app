@@ -1,5 +1,5 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 285 · Conteo: el catálogo del aparato manda el contenido del paquete                    ║
+-- ║ 287 · Conteo: el catálogo del aparato manda el contenido del paquete                    ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- Incidente en prod, 14-dic (conteo de Cocina): en artículos que se cuentan por paquete (unidad «ud» o «litro» con
@@ -10,24 +10,26 @@
 -- pantalla muestra «ud · 5 kg» y pregunta «¿Contaste en gramos?» cuando el número no tiene sentido como paquetes.
 -- No es stock, costo, proveedor ni precio (sigue la lista blanca de la 244/247).
 --
--- Reemplaza SOLO `_inv_conteo_catalogo` (cuerpo de la 267 + las dos claves marcadas «285»). Guarda md5 sobre el cuerpo
+-- Reemplaza SOLO `_inv_conteo_catalogo` (cuerpo de la 267 + las dos claves marcadas «285» dentro del
+-- cuerpo: era su número de origen y el cuerpo no se toca al renumerar, para que su md5 no cambie). Guarda md5 sobre el cuerpo
 -- VIVO sin espacios (417866196c2e0d91741f0a1e8bac9b97, leído el 19-dic en PROD en solo lectura con ledger 284, igual al de staging y al del
 -- repo). Misma firma: permisos sin cambio (anon sigue sin acceso directo; la llaman inv_aparato_catalogo e
 -- inv_conteo_catalogo, que no cambian). Sin DDL de tablas, sin datos, sin Caja (cash_movements, I5), sin sagrados, sin pg_net.
--- Vuelta atrás: scripts/sql/285_rollback.sql (vuelve EXACTO a la 267). Pruebas: scripts/sql/285_pruebas.sql y
--- supabase/migraciones285.test.ts.
+-- Vuelta atrás: scripts/sql/287_rollback.sql (vuelve EXACTO a la 267). Pruebas: scripts/sql/287_pruebas.sql y
+-- supabase/migraciones287.test.ts.
+-- Renumerada de 285 a 287 el 19-dic (R16: la 286 entró antes a prod con #591). Cuerpo idéntico al de la 285.
 
 begin;
 
 -- ── 0. Guarda ──────────────────────────────────────────────────────────────────────────────────────────────────────
-do $guarda285$
+do $guarda287$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g'))
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public' and p.proname = '_inv_conteo_catalogo') is distinct from '417866196c2e0d91741f0a1e8bac9b97' then
-    raise exception '285: public._inv_conteo_catalogo no es la de la 267 (md5 distinto): se para sin tocar nada';
+    raise exception '287: public._inv_conteo_catalogo no es la de la 267 (md5 distinto): se para sin tocar nada';
   end if;
-end $guarda285$;
+end $guarda287$;
 
 -- ── 1. Catálogo: cada producto con su contenido (cuerpo de la 267 + las claves «285») ──────────────────────────────
 create or replace function public._inv_conteo_catalogo(p_local text, p_area text)

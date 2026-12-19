@@ -211,7 +211,7 @@ describe('calendario y stock', () => {
   })
 })
 
-describe('285 · marcaUnidadConfirmada', () => {
+describe('287 · marcaUnidadConfirmada', () => {
   it('g → «¿son gramos? confirmó que sí»; por paquete → «¿paquetes? confirmó N»; sin confirmar → nada', async () => {
     const { marcaUnidadConfirmada } = await import('./revisionLogica')
     expect(marcaUnidadConfirmada({ unidad: 'g', contado: 3, gramosConfirmado: true })).toBe('¿son gramos? confirmó que sí')

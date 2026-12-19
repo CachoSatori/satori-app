@@ -85,6 +85,18 @@ grupal: 0. Si 287–289 entran antes, Branching las aplica en orden en el mismo 
   `location.assign` sin marcar, «¿Se abrió WhatsApp?» y «Marcar enviado» marca; la pregunta sobrevive a la recarga; «No se
   abrió» no marca). Mutaciones a mano: sin el `w.closed`, marcando en la PWA o marcando antes de abrir → caen.
 
+## Prueba — ronda 3
+
+- **Base:** la 290 no cambia. `scripts/sql/290_pruebas.py` suma `preparar_como` / `preparar_rol_ok` / `preparar_local_ok`,
+  C3 ahora exige 42501, y **M12** (preparar sin el chequeo de rol: el cajero de A prepara → cae) y **M13** (sin
+  `club_exigir_local`: el manager de B prepara el saludo de una socia de A → cae), más un control sin mutar. Corrido en
+  STAGING en una transacción descartada (el subconjunto de cumpleaños, porque la 290 ya está aplicada allí):
+  **290-subconjunto-OK 7 de 7**. Staging quedó igual (ledger 290, sin locales p290*, md5 = archivo). La batería entera
+  (con la vuelta atrás adentro) no se volvió a correr en esta ronda.
+- **App:** «Marcar enviado» deshabilitado mientras espera (y candado contra el doble toque); «Ya se le mandó» al marcar =
+  éxito sin error, lista refrescada; computadora: si el marcado falla con WhatsApp abierto, solo «Marcar enviado», sin
+  reabrir; la pendiente lleva usuario y local y `useAuth` la borra al cerrar sesión (SIGNED_OUT y «Cerrar sesión»).
+
 ## Humo antes (prod, solo lectura, minutos antes del merge)
 
 ```sql
@@ -160,4 +172,5 @@ deploy anterior → migración de vuelta atrás → revert del PR.
 | Fecha y hora (-06:00) | Quién | Qué | SHA | Resultado |
 |---|---|---|---|---|
 | 2026-12-19 | agente | Ronda 1: 290 aplicada en STAGING (archivo + fila `290 club_aviso_v1_4_invitaciones_mes`) | e2bdf5c | 290-OK (ronda 1) |
-| 2026-12-19 | agente | Ronda 2: deshecha en STAGING, batería, reaplicada con la misma fila; md5 = archivo | (cabeza del PR) | 290-OK 27/27 · 11 mutaciones |
+| 2026-12-19 | agente | Ronda 2: deshecha en STAGING, batería, reaplicada con la misma fila; md5 = archivo | 3058e82 | 290-OK 27/27 · 11 mutaciones |
+| 2026-12-19 | agente | Ronda 3: la 290 no cambia (md5 `club_cumple_preparar` en STAGING = archivo). Casos nuevos de permisos de `club_cumple_preparar` (C2–C4 vía `preparar_como`, C3 exige 42501) y mutaciones M12 (sin chequeo de rol) y M13 (sin `club_exigir_local`), corridos en STAGING en una transacción descartada sobre la 290 ya aplicada (subconjunto de cumpleaños: datos ficticios + C1–C4 + M12/M13) | b28c3f5 | 290-subconjunto-OK 7 de 7 (M12 y M13 muerden) |

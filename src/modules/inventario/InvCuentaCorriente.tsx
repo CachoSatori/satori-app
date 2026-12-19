@@ -27,8 +27,8 @@ import { monto } from '../../shared/fe/cruce'
 import { fmtDate, dateCR } from '../../shared/utils'
 import {
   avisosEstadoDeCuenta, contadoresServicios, esFilaDeCaja, necesitaMontoCaja, textoMontoMovimiento, type MontoCaja, diaCR, diaMes, ESTADO_SERVICIO, filaPorBanco, filaServicio, nombreMes, parDe,
-  resumenServicio, servicioComoCuenta, textoCajaAnotado, textoClase, textoFuera, textoMotivo, textosPar, textoSinCuenta, titularCuenta,
-  veCuentaCorriente, type CuentaFila, type EstadoDeCuenta, type EstadoServicio, type MovimientoCuenta, type ResumenServicio, type Saldos,
+  servicioComoCuenta, textoCajaAnotado, textoClase, textoFuera, textoMotivo, textosPar, textoSinCuenta, titularCuenta,
+  veCuentaCorriente, type CuentaFila, type EstadoDeCuenta, type EstadoServicio, type MovimientoCuenta, type Saldos,
   type ServicioFila, type Servicios,
 } from '../../shared/fe/cuentaCorriente'
 
@@ -322,15 +322,10 @@ function SeccionServicios({ sv, abrir }: { sv: Servicios; abrir: (c: CuentaFila)
 }
 
 function ServicioFilaVista({ s, abrir }: { s: ServicioFila; abrir: (c: CuentaFila) => void }) {
-  // los montos y fechas de la fila (§3.1) salen del par de Caja de cada factura: se lee el estado de cuenta del servicio
-  const [r, setR] = useState<ResumenServicio | null>(null)
+  // los montos y fechas de la fila (§3.1) salen del par de Caja de cada factura, que ya trae cc_servicios (286: una sola
+  // consulta para toda la sección; antes se leía el estado de cuenta de cada servicio)
   const necesita = s.estado_servicio !== 'a_revisar' && s.estado_servicio !== 'confiable'
-  useEffect(() => {
-    if (!necesita) return
-    let vivo = true
-    void getEstadoDeCuenta(s.supplier_id, s.location_id, s.moneda).then(x => { if (vivo && x.ok) setR(resumenServicio(x.data)) })
-    return () => { vivo = false }
-  }, [s.supplier_id, s.location_id, s.moneda, necesita])
+  const r = necesita ? s.resumen : null
   const ir = () => abrir(servicioComoCuenta(s))
   const rojo = s.estado_servicio === 'vencido'
   return (

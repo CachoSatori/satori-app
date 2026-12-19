@@ -414,6 +414,37 @@ select pg_temp.r('H8 el reporte liga el registro por pedido con su factura en «
      format($q$(select jsonb_agg(r) from public.pos_descuento_empleado_detalle(%L::date, 'p284a', %L::uuid) r)$q$, public._pos_jornada(now()), pg_temp.k('EA')))) x
     where x->>'mesa' = '17') = '3000');
 
+-- ── H9/H10 · ronda 4: cuenta dividida SIN número de pedido (la 2.ª factura de la mesa) en «R» ──────────────────────
+-- H9: el pedido 777 (mesa 17, área S) ya está registrado por el escáner; su segunda factura entra sin pedido y en «R».
+insert into public.pos_ndf_tickets (id, local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area_factura,
+                                    mesa_factura, descuento_crc, servicio_crc, iva_crc, total_crc, pax_alerta)
+values ('00000000-0000-4000-8284-0000000001a8', 'p284a', '9284022', now() - interval '4 minutes', 'R', 'salon', 'cajero', true, 'S', '17',
+        3000, 700, 910, 8610, 'ok');
+insert into _k284 (k, id) values ('T777d', '00000000-0000-4000-8284-0000000001a8');
+insert into _k284 (k, t) values ('H9a', pg_temp.reg_emp(pg_temp.k('CA'), 'T777d', pg_temp.kt('QB'), null)::text);
+select pg_temp.r('H9 dividida sin pedido en «R» del pedido escaneado: el aviso no la muestra y no deja registrar otra vez',
+  pg_temp.msg(pg_temp.kt('H9a')::jsonb) = 'Ese pedido ya tiene un descuento registrado'
+  and coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284022')->>'reg')::boolean, false)
+  and (select count(*) from public.pos_descuento_usos where pos_pedido = '777' or ticket_id in (pg_temp.k('T777'), pg_temp.k('T777d'))) = 1,
+  pg_temp.kt('H9a'));
+-- H10: mesa 18 con dos pedidos que se pisan (779 escaneado, 780 sin registrar) y una dividida sin pedido en la ventana
+-- de los dos: es ambigua, no se marca (aparece sin registrar y se puede registrar aparte).
+insert into public.pos_ndf_tickets (id, local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area_factura,
+                                    mesa_factura, descuento_crc, servicio_crc, iva_crc, total_crc, pax_alerta, numero_pedido, pedido_abierto_en)
+values ('00000000-0000-4000-8284-0000000001b1', 'p284a', '9284023', now() - interval '9 minutes', 'R', 'salon', 'cajero', true, 'S', '18',
+        3000, 700, 910, 8610, 'ok', '779', date_trunc('second', now()) - interval '25 minutes'),
+       ('00000000-0000-4000-8284-0000000001b2', 'p284a', '9284024', now() - interval '7 minutes', 'C', 'salon', 'cajero', true, 'S', '18',
+        0, 700, 910, 8610, 'ok', '780', date_trunc('second', now()) - interval '15 minutes'),
+       ('00000000-0000-4000-8284-0000000001b3', 'p284a', '9284025', now() - interval '6 minutes', 'R', 'salon', 'cajero', true, 'S', '18',
+        3000, 700, 910, 8610, 'ok', null, null);
+insert into public.pos_descuento_usos (location_id, tipo, employee_id, pos_ref, pos_clave, pos_pedido, pos_abierto_en, jornada, via, registrado_por, client_op_id)
+values ('p284a', 'empleado', pg_temp.k('EB2'), jsonb_build_object('modo', 'pedido', 'pedido', '779', 'area', 'S', 'mesa', '18'),
+        'p:779@h10', '779', date_trunc('second', now()) - interval '25 minutes', public._pos_jornada(now()), 'qr', pg_temp.k('CA'), gen_random_uuid());
+select pg_temp.r('H10 dividida ambigua (en la ventana de otro pedido de la mesa): no se marca; la principal del 779 sí',
+  not coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284025')->>'reg')::boolean, false)
+  and coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284023')->>'reg')::boolean, false)
+  and not public._pos_descuento_ya_registrado('00000000-0000-4000-8284-0000000001b3'));
+
 -- ── P2 · volumen de prod (~200 tickets con descuento en 31 jornadas + ~70 registros del Club, x2) ─────────────────
 create temp table _p2 (que text, ms numeric) on commit drop;
 insert into public.pos_ndf_tickets (local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area_factura, mesa_factura,
@@ -539,6 +570,13 @@ select pg_temp.mutar('M18 el aviso no usa el cruce por pedido (la factura en «R
   'else coalesce(r.pids, ''{}''::uuid[])', 'else ''{}''::uuid[]',
   $c$(coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284021')->>'reg')::boolean, false))$c$);
 
+select pg_temp.mutar('M19 sin divididas (la 2.ª factura de la mesa en «R» se registra otra vez)', 'public._pos_descuento_facturas_del_pedido(text,text,timestamptz)',
+  'from (select ped.id, ped.fr from ped union select div.id, div.fr from div) x', 'from (select ped.id, ped.fr from ped) x',
+  $c$(pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T777d', pg_temp.kt('QB'), null)) = 'Ese pedido ya tiene un descuento registrado')$c$);
+select pg_temp.mutar('M20 marca también las ambiguas', 'public._pos_descuento_facturas_del_pedido(text,text,timestamptz)',
+  'and not exists (', 'and true or not exists (',
+  $c$(not coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284025')->>'reg')::boolean, false))$c$);
+
 -- ── vuelta atrás ────────────────────────────────────────────────────────────────────────────
 create function pg_temp.rb() returns text language plpgsql as $f$
 begin
@@ -564,8 +602,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m284;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 49 or v_mut_mal > 0 or (select count(*) from _m284) <> 18 then
-    raise exception '284-FALLAN: pasaron % de % (esperados 49) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 51 or v_mut_mal > 0 or (select count(*) from _m284) <> 20 then
+    raise exception '284-FALLAN: pasaron % de % (esperados 51) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '284-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

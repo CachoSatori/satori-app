@@ -197,9 +197,13 @@ begin
 end;
 $$;
 
--- (ronda 3) Las facturas de un pedido escaneado abierto: mismo número de pedido y misma apertura (±2 s; si la factura no
--- trae la apertura, cobrada desde la apertura hasta 18 h después), en «C» o en «R» (cobrada, sin cierre del PoS).
--- No usa club_cruce_facturas a propósito: esa solo mira «C» y la usan las funciones del Club (no se toca).
+-- (ronda 3/4) Las facturas de un pedido escaneado abierto, en «C» o en «R» (cobrada, sin cierre del PoS):
+--   · principal: mismo número de pedido y misma apertura (±2 s; si la factura no trae la apertura, cobrada desde la
+--     apertura hasta 18 h después);
+--   · divididas (ronda 4): la MISMA regla que club_cruce_detalle — sin número de pedido, misma área y mesa que la principal,
+--     desde la apertura hasta la principal + 30 min — y sin las ambiguas (las que también caen en la ventana de otro pedido
+--     de esa mesa).
+-- No usa club_cruce_facturas / club_cruce_detalle a propósito: esas solo miran «C» y las usan las funciones del Club (no se tocan).
 create or replace function public._pos_descuento_facturas_del_pedido(p_location text, p_pedido text, p_abierto timestamptz)
 returns uuid[]
 language sql
@@ -207,12 +211,36 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-  select coalesce(array_agg(t.id order by t.fecha_registra, t.numero_factura), '{}'::uuid[])
-    from public.pos_ndf_tickets t
-   where p_pedido is not null and p_abierto is not null
-     and t.local = p_location and t.numero_pedido = p_pedido and t.estado in ('C', 'R')
-     and t.fecha_registra >= p_abierto - interval '2 minutes' and t.fecha_registra < p_abierto + interval '18 hours'
-     and (t.pedido_abierto_en is null or abs(extract(epoch from t.pedido_abierto_en - p_abierto)) < 2)
+  with ped as (
+    select t.id, t.fecha_registra fr,
+           nullif(ltrim(upper(btrim(coalesce(t.mesa_factura, t.mesa, ''))), '0'), '') me,
+           upper(btrim(coalesce(t.area_factura, t.area, ''))) ar
+      from public.pos_ndf_tickets t
+     where p_pedido is not null and p_abierto is not null
+       and t.local = p_location and t.numero_pedido = p_pedido and t.estado in ('C', 'R')
+       and t.fecha_registra >= p_abierto - interval '2 minutes' and t.fecha_registra < p_abierto + interval '18 hours'
+       and (t.pedido_abierto_en is null or abs(extract(epoch from t.pedido_abierto_en - p_abierto)) < 2)
+  ),
+  pri as (select * from ped order by fr, id limit 1),
+  div as (
+    select t.id, t.fecha_registra fr
+      from public.pos_ndf_tickets t, pri
+     where t.local = p_location and t.estado in ('C', 'R') and t.numero_pedido is null and pri.me is not null
+       and nullif(ltrim(upper(btrim(coalesce(t.mesa_factura, ''))), '0'), '') = pri.me
+       and upper(btrim(coalesce(t.area_factura, t.area, ''))) = pri.ar
+       and t.fecha_registra >= p_abierto - interval '2 minutes' and t.fecha_registra <= pri.fr + interval '30 minutes'
+       and not exists (   -- ambigua: también cae en la ventana de otro pedido de esa mesa
+         select 1 from public.pos_ndf_tickets o
+          where o.local = p_location and o.estado in ('C', 'R') and o.numero_pedido is not null
+            and o.id not in (select ped.id from ped)
+            and o.fecha_registra >= t.fecha_registra - interval '30 minutes' and o.fecha_registra <= t.fecha_registra + interval '18 hours'
+            and nullif(ltrim(upper(btrim(coalesce(o.mesa_factura, o.mesa, ''))), '0'), '') = pri.me
+            and upper(btrim(coalesce(o.area_factura, o.area, ''))) = pri.ar
+            and t.fecha_registra >= coalesce(o.pedido_abierto_en, o.fecha_registra) - interval '2 minutes'
+            and t.fecha_registra <= o.fecha_registra + interval '30 minutes')
+  )
+  select coalesce(array_agg(x.id order by x.fr, x.id), '{}'::uuid[])
+    from (select ped.id, ped.fr from ped union select div.id, div.fr from div) x
 $$;
 
 -- (ronda 2/3) ¿El ticket ya tiene un registro? Directo (ticket_id), por un pedido escaneado abierto (número y apertura,
@@ -227,7 +255,7 @@ as $$
   select exists (select 1 from public.pos_descuento_usos u where u.ticket_id = p_ticket)
       or exists (select 1 from public.pos_descuento_usos u join public.pos_ndf_tickets t on t.id = p_ticket
                   where u.ticket_id is null and u.pos_pedido is not null and u.location_id = t.local
-                    and u.pos_pedido = t.numero_pedido
+                    and u.jornada between public._pos_jornada(t.fecha_registra) - 1 and public._pos_jornada(t.fecha_registra)
                     and p_ticket = any (public._pos_descuento_facturas_del_pedido(u.location_id, u.pos_pedido, u.pos_abierto_en)))
       or exists (select 1 from public.pos_descuento_usos u join public.pos_ndf_tickets t on t.id = p_ticket
                   where u.ticket_id is null and u.pos_ref is not null and u.location_id = t.local

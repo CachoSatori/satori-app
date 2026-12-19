@@ -26,7 +26,7 @@
 
 ## SHA y huellas
 
-- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `6f76d0a22f3f16c8a204ca15ea28fe83d64843215fa694fcb31c54384bd8b71f`.
+- `supabase/migrations/284_pos_descuentos_sin_registrar.sql` sha256 `07ccb85cb6671ee71c2c2840c34482fe542ae82c6b1a4516c6a4de73a2db00df`.
 - `scripts/sql/284_rollback.sql` sha256 `f6eee0cfbfc116774e10b0ce7be6d4d98802f44da99eaaa3b85da6869662f9b0`.
 - md5(prosrc sin espacios) de lo que NO se toca, staging 18-dic: `club_cruce_facturas` 01307e25… · `club_cruce_detalle`
   771838f1… · `club_pos_ref` d0d0509c… · `club_puede_ver_local` 9a906c43… · `get_my_role` c396db10…
@@ -65,6 +65,20 @@ sobre ese ticket → igual; **1 registro**, con `ticket_id`.
 - Staging: tabla rehecha (vacía) con las 2 columnas nuevas y 6 funciones; las 26 funciones = md5 del archivo. Caso
   repetido en staging (transacción descartada): escáner por pedido 777 → registra; la factura entra en «R»; aviso → «ya
   tiene»; escáner por factura → «ya tiene»; **1 registro** y el aviso la da por registrada.
+
+## Ronda 4 del verificador (18-dic)
+
+- **Cuenta dividida sin número de pedido en «R»** (en prod ~231 de ~1 180 facturas de 30 días no traen pedido):
+  `_pos_descuento_facturas_del_pedido` suma las divididas con la regla de `club_cruce_detalle` (sin pedido, misma área y
+  mesa que la principal, desde la apertura hasta la principal + 30 min, sin las ambiguas: las que caen también en la
+  ventana de otro pedido de esa mesa), en «C» o «R». `_pos_descuento_ya_registrado` ya no exige el número de pedido en el
+  ticket (la dividida no lo trae). `club_cruce_detalle` y `club_cruce_facturas` sin tocar.
+- Batería **51 de 51, 20 mutaciones**: H9 (pedido escaneado → principal y dividida en «R»: el aviso no la muestra y no deja
+  registrar; 1 registro), H10 (dividida ambigua entre dos pedidos de la mesa: no se marca), M19 (sin divididas) y M20
+  (marca las ambiguas) muerden. Concurrencia: igual (1 registro; con `--mutar`, 2).
+- Staging: 2 funciones; las 26 = md5 del archivo. Caso repetido en staging (transacción descartada): pedido 777 escaneado;
+  principal y dividida sin pedido en «R»; aviso sobre la dividida → «ya tiene»; escáner por esa factura → «ya tiene»;
+  **1 registro**; el aviso tiene **0** pendientes.
 
 ## Lectura de prod (18-dic ~17:00 CR, solo lectura, ledger 279)
 
@@ -122,6 +136,7 @@ las funciones; las tablas se borran solo si están vacías (con datos se conserv
 | 2026-12-18 17:09 | Staging: 284 aplicada + fila del ledger; batería 284-OK | agente |
 | 2026-12-18 ~17:35 | Staging: chequeo de local explícito en 6 funciones (md5 = repo) | agente |
 | 2026-12-18 ronda 2 | Staging: 284 reaplicada entera (md5 = archivo); duplicado repetido: 1 registro | agente |
+| 2026-12-18 ronda 4 | Staging: 2 funciones (md5 = archivo); dividida sin pedido en «R»: 1 registro, aviso 0 pendientes | agente |
 | 2026-12-18 ronda 3 | Staging: tabla + 6 funciones (md5 = archivo, 26 funciones); pedido → factura en «R»: 1 registro | agente |
 | | Firma del dueño sobre el SHA | |
 | | Humo antes / merge / humo después | |

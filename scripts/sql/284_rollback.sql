@@ -23,13 +23,13 @@ drop function if exists public._empleado_qr_nuevo(uuid);
 drop function if exists public.pos_descuentos_resumen(text, date, date);
 drop function if exists public.pos_descuentos_cruce(text, date, date, text);
 drop function if exists public._pos_descuento_ticket(text, uuid, text);
+drop function if exists public._pos_descuento_ya_registrado(uuid);
 drop function if exists public._pos_descuento_caja(text);
 do $tablas284r$
 begin
   if to_regclass('public.pos_descuento_usos') is not null and not exists (select 1 from public.pos_descuento_usos) then
     drop table public.pos_descuento_usos;
     drop function if exists public._pos_descuento_usos_solo_insercion();
-    drop function if exists public._pos_mis_empleados();
   end if;
   if to_regclass('public.pos_descuento_usos') is null and to_regclass('public.empleado_qr') is not null
      and not exists (select 1 from public.empleado_qr) then

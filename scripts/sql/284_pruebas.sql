@@ -235,12 +235,18 @@ select pg_temp.r('C4 renovar: el viejo deja de servir (QR revocado no sirve), el
   pg_temp.kt('QA3') <> pg_temp.kt('QA')
   and pg_temp.msg(pg_temp.como(pg_temp.k('CA'), format('public.empleado_qr_leer(%L, %L)', pg_temp.kt('QA'), 'p284a'))) like 'Ese QR ya no sirve%'
   and pg_temp.como(pg_temp.k('CA'), format('public.empleado_qr_leer(%L, %L)', pg_temp.kt('QA3'), 'p284a'))->>'nombre' = 'Empleado Ficticio A');
-insert into _k284 (k, t) values ('QB', pg_temp.como(pg_temp.k('MA'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EB'), 'ver'))->>'token');
-select pg_temp.r('C5 gerencia: manager A ve el QR del empleado sin usuario; manager B no; cajero no; inactivo no',
-  pg_temp.kt('QB') ~ '^[0-9a-f]{32}$'
-  and pg_temp.err(pg_temp.como(pg_temp.k('MB'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EB'), 'ver'))) = '42501'
-  and pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EB'), 'ver'))) = '42501'
-  and pg_temp.msg(pg_temp.como(pg_temp.k('OW'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EX'), 'ver'))) = 'Empleado inactivo: no tiene QR');
+insert into _k284 (k, t) values ('QBR', pg_temp.como(pg_temp.k('MA'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EB'), 'renovar'))::text);
+-- el token del QR de EB se lee como dueño de la tabla (la gerencia ya no lo recibe): solo para armar las pruebas
+insert into _k284 (k, t) values ('QB', (select token from public.empleado_qr where employee_id = pg_temp.k('EB') and revocado_en is null));
+select pg_temp.r('C5 gerencia: manager A renueva el QR del empleado sin usuario; manager B no; cajero no; inactivo no',
+  (pg_temp.kt('QBR')::jsonb->>'vigente')::boolean and pg_temp.kt('QB') ~ '^[0-9a-f]{32}$'
+  and pg_temp.err(pg_temp.como(pg_temp.k('MB'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EB'), 'estado'))) = '42501'
+  and pg_temp.err(pg_temp.como(pg_temp.k('CA'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EB'), 'estado'))) = '42501'
+  and pg_temp.msg(pg_temp.como(pg_temp.k('OW'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EX'), 'renovar'))) = 'Empleado inactivo: no tiene QR');
+select pg_temp.r('C6 la gerencia nunca recibe el token (estado, renovar, anular)',
+  not (pg_temp.kt('QBR')::jsonb ? 'token')
+  and not (pg_temp.como(pg_temp.k('OW'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EA'), 'estado')) ? 'token')
+  and (pg_temp.como(pg_temp.k('OW'), format('public.empleado_qr_gerencia(%L, %L)', pg_temp.k('EA'), 'estado'))->>'vigente')::boolean);
 
 -- ── D · registrar el descuento de empleado ──────────────────────────────────────────────────────
 insert into _k284 (k, id) values ('OP1', gen_random_uuid());
@@ -320,10 +326,10 @@ select pg_temp.r('F2 detalle: quién lo dio, mesa y monto',
   (select x->>'registrado_por' from jsonb_array_elements(pg_temp.como(pg_temp.k('OW'),
      format($q$(select jsonb_agg(r) from public.pos_descuento_empleado_detalle(%L::date, 'p284a', %L::uuid) r)$q$, public._pos_jornada(now()), pg_temp.k('EA')))) x limit 1)
    = 'Ficticio CA');
-select pg_temp.r('F3 un empleado ve solo lo suyo: EA ve 1; EB2 ve 0; por la tabla tampoco ve los de otros',
+select pg_temp.r('F3 un empleado ve solo lo suyo (EA 1, EB2 0) y solo por pos_descuento_mios: la tabla no la lee (ni lo suyo)',
   pg_temp.como(pg_temp.k('UA'), format($q$(select count(*) from public.pos_descuento_mios(%L::date))$q$, public._pos_jornada(now()))) = '1'::jsonb
   and pg_temp.como(pg_temp.k('UB'), format($q$(select count(*) from public.pos_descuento_mios(%L::date))$q$, public._pos_jornada(now()))) = '0'::jsonb
-  and pg_temp.como(pg_temp.k('UA'), '(select count(*) from public.pos_descuento_usos)') = '1'::jsonb
+  and pg_temp.como(pg_temp.k('UA'), '(select count(*) from public.pos_descuento_usos)') = '0'::jsonb   -- ronda 2: el empleado no lee la tabla
   and pg_temp.como(pg_temp.k('UB'), '(select count(*) from public.pos_descuento_usos)') = '0'::jsonb
   and pg_temp.como(pg_temp.k('CA'), '(select count(*) from public.pos_descuento_usos)') = '0'::jsonb
   and pg_temp.como(pg_temp.k('MB'), '(select count(*) from public.pos_descuento_usos)') = '0'::jsonb);
@@ -332,6 +338,53 @@ select pg_temp.r('F3 un empleado ve solo lo suyo: EA ve 1; EB2 ve 0; por la tabl
 select pg_temp.r('G1 caja, cierres y Club: mismos datos antes y después de todo lo de arriba (el aviso no cambia ningún número del cierre)',
   pg_temp.huella_datos() = pg_temp.kt('HD0'), pg_temp.huella_datos());
 select pg_temp.r('G2 lo que no se tocó (Club) sigue igual', not exists (select 1 from _h284 where pg_temp.huella(f) is distinct from h));
+
+-- ── H · ronda 2 del verificador ──────────────────────────────────────────────────────────────────
+-- T30f: factura cobrada hace 10 min (el escáner la elige en plan B); T30p: factura del pedido 88 (escaneado abierto);
+-- T30q: otro 30 % en la misma mesa que T30p, 2 h después (no cruza exacto con el pedido).
+insert into public.pos_ndf_tickets (id, local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area_factura,
+                                    mesa_factura, descuento_crc, servicio_crc, iva_crc, total_crc, pax_alerta, numero_pedido, pedido_abierto_en)
+values ('00000000-0000-4000-8284-0000000001a1', 'p284a', '9284018', now() - interval '10 minutes', 'R', 'salon', 'cajero', true, 'S', '15', 3000, 700, 910, 8610, 'ok', null, null),
+       ('00000000-0000-4000-8284-0000000001a2', 'p284a', '9284019', pg_temp.h(0, 80), 'C', 'salon', 'cajero', true, 'S', '16', 3000, 700, 910, 8610, 'ok', '88', pg_temp.h(0, 70)),
+       ('00000000-0000-4000-8284-0000000001a3', 'p284a', '9284020', pg_temp.h(0, 200), 'C', 'salon', 'cajero', true, 'S', '16', 3000, 700, 910, 8610, 'ok', null, null);
+insert into _k284 (k, id) values ('T30f', '00000000-0000-4000-8284-0000000001a1'), ('T30p', '00000000-0000-4000-8284-0000000001a2'),
+  ('T30q', '00000000-0000-4000-8284-0000000001a3');
+create function pg_temp.reg_pos(u uuid, p_pos jsonb, p_token text) returns jsonb language sql as $f$
+  select pg_temp.como(u, format('public.pos_descuento_empleado_registrar(%L, null, %L::jsonb, %L, null, null, %L::uuid)',
+    'p284a', p_pos::text, p_token, gen_random_uuid())) $f$;
+insert into _k284 (k, t) values ('H1a', pg_temp.reg_pos(pg_temp.k('CA'), '{"modo":"factura","numero_factura":"9284018"}', pg_temp.kt('QA3'))::text);
+insert into _k284 (k, t) values ('H1b', pg_temp.reg_pos(pg_temp.k('CA'), '{"modo":"factura","numero_factura":"9284018"}', pg_temp.kt('QB'))::text);
+insert into _k284 (k, t) values ('H1c', pg_temp.reg_emp(pg_temp.k('CA'), 'T30f', pg_temp.kt('QB'), null)::text);
+select pg_temp.r('H1 escáner ×2 sobre la misma factura + aviso sobre ese ticket → 1 registro (con ticket_id)',
+  (pg_temp.kt('H1a')::jsonb->>'repetido') = 'false'
+  and pg_temp.msg(pg_temp.kt('H1b')::jsonb) = 'Ese pedido ya tiene un descuento registrado'
+  and pg_temp.msg(pg_temp.kt('H1c')::jsonb) = 'Ese pedido ya tiene un descuento registrado'
+  and (select count(*) from public.pos_descuento_usos where ticket_id = pg_temp.k('T30f') or pos_clave = 'f:9284018') = 1,
+  pg_temp.kt('H1a') || pg_temp.kt('H1b') || pg_temp.kt('H1c'));
+-- pedido 88 escaneado con el pedido abierto (como lo deja el escáner; club_pos_ref pide el puente vivo: se inserta como dueño)
+insert into public.pos_descuento_usos (location_id, tipo, employee_id, pos_ref, pos_clave, jornada, via, registrado_por, client_op_id)
+values ('p284a', 'empleado', pg_temp.k('EB2'),
+        jsonb_build_object('modo', 'pedido', 'pedido', '88', 'area', 'S', 'mesa', '16', 'hora', pg_temp.h(0, 75), 'abierto_en', pg_temp.h(0, 70)),
+        'p:88@' || pg_temp.h(0, 70)::text, public._pos_jornada(pg_temp.h(0, 75)), 'qr', pg_temp.k('CA'), gen_random_uuid());
+insert into _k284 (k, t) values ('H2', pg_temp.reg_emp(pg_temp.k('CA'), 'T30p', pg_temp.kt('QB'), null)::text);
+select pg_temp.r('H2 el ticket que cruza con un pedido ya registrado no se registra otra vez (aviso)',
+  pg_temp.msg(pg_temp.kt('H2')::jsonb) = 'Ese pedido ya tiene un descuento registrado' and pg_temp.reg('9284019'), pg_temp.kt('H2'));
+do $h3$ begin
+  begin
+    insert into public.pos_descuento_usos (location_id, tipo, employee_id, pos_ref, pos_clave, jornada, via, registrado_por, client_op_id)
+    values ('p284a', 'empleado', pg_temp.k('EA'), '{"modo":"pedido","pedido":"88"}', 'p:88@' || pg_temp.h(0, 70)::text, current_date, 'qr', pg_temp.k('CA'), gen_random_uuid());
+    perform pg_temp.r('H3 la base frena un segundo registro del mismo pedido (índice único)', false);
+  exception when unique_violation then perform pg_temp.r('H3 la base frena un segundo registro del mismo pedido (índice único)', true);
+  end;
+end $h3$;
+select pg_temp.r('H4 30 %: solo el cruce exacto (el QR del pedido 88 no cubre otro 30 % de esa mesa)',
+  pg_temp.reg('9284019') and not pg_temp.reg('9284020'));
+select pg_temp.r('H5 anotar del Club sobre un ticket que el cruce ya da por registrado: no',
+  pg_temp.msg(pg_temp.como(pg_temp.k('CA'), format('public.pos_descuento_club_anotar(%L, %L::uuid, %L::uuid, null, %L::uuid)', 'p284a', pg_temp.k('T10b'), pg_temp.k('SO'), gen_random_uuid()))) = 'Ese pedido ya está registrado en el Club');
+insert into _k284 (k, t) values ('H6', pg_temp.reg_emp(pg_temp.k('MA'), 'T30q', null, pg_temp.k('EB'), 'No trajo el celular')::text);
+select pg_temp.r('H6 sin QR desde gerencia queda «vía gerencia» (con nota)',
+  (select via from public.pos_descuento_usos where ticket_id = pg_temp.k('T30q')) = 'gerencia'
+  and pg_temp.msg(pg_temp.reg_emp(pg_temp.k('MA'), 'T30c', null, pg_temp.k('EB'))) = 'Sin QR: escribí por qué (mínimo 5 letras)', pg_temp.kt('H6'));
 
 -- ── P2 · volumen de prod (~200 tickets con descuento en 31 jornadas + ~70 registros del Club, x2) ─────────────────
 create temp table _p2 (que text, ms numeric) on commit drop;
@@ -378,11 +431,28 @@ begin
     insert into _m284 values (p_nombre, case sqlerrm when 'MUT:cae' then true when 'MUT:se_cumple' then false end);
   end;
 end $f$;
+-- varias anclas a la vez (el arreglo de la ronda 2 tiene tres capas: ticket, clave y control previo)
+create function pg_temp.mutar_n(p_nombre text, p_fn text, p_de text[], p_a text[], p_chequeo text) returns void language plpgsql as $f$
+declare v_def text; v_ok boolean; i int;
+begin
+  begin
+    select pg_get_functiondef(p_fn::regprocedure) into v_def;
+    for i in 1 .. array_length(p_de, 1) loop
+      if position(p_de[i] in v_def) = 0 then raise exception 'ancla no encontrada'; end if;
+      v_def := replace(v_def, p_de[i], p_a[i]);
+    end loop;
+    execute v_def;
+    execute 'select (' || p_chequeo || ')' into v_ok;
+    raise exception '%', case when v_ok then 'MUT:se_cumple' else 'MUT:cae' end;
+  exception when others then
+    insert into _m284 values (p_nombre, case sqlerrm when 'MUT:cae' then true when 'MUT:se_cumple' then false end);
+  end;
+end $f$;
 select pg_temp.mutar('M1 el cruce no mira el tipo (la tarjeta cubre el 15 %)', 'public.pos_descuentos_cruce(text,date,date,text)',
   $s$where (tb.b = 'otro' or rx.rb = tb.b or (rx.rb is null and tb.b in ('10', '15')))$s$, 'where true',
   $c$(not pg_temp.reg('9284009'))$c$);
 select pg_temp.mutar('M2 el cruce sin regla de mesa (el invitado del socio queda sin registrar)', 'public.pos_descuentos_cruce(text,date,date,text)',
-  'or (tb.me is not null and rx.me = tb.me', 'or (false and rx.me = tb.me',
+  'tb.me is not null and rx.me = tb.me', 'false and rx.me = tb.me',
   $c$(pg_temp.reg('9284004'))$c$);
 select pg_temp.mutar('M3 el cruce ignora los usos de empleado', 'public.pos_descuentos_cruce(text,date,date,text)',
   'where u.location_id = p_location and u.jornada', 'where false and u.location_id = p_location and u.jornada',
@@ -405,9 +475,9 @@ select pg_temp.mutar('M8 el cruce sin chequeo de local', 'public.pos_descuentos_
 select pg_temp.mutar('M9 la caja ve días viejos', 'public.pos_descuentos_cruce(text,date,date,text)',
   $s$if v_rol = 'cajero' and p_desde < public._pos_jornada(now()) - 1 then$s$, 'if false then',
   $c$(pg_temp.err(pg_temp.cruce(pg_temp.k('CA'), 'p284a', 3)) = '42501')$c$);
-select pg_temp.mutar('M10 un pedido con dos registros', 'public._pos_descuento_ticket(text,uuid,text)',
-  'if exists (select 1 from public.pos_descuento_usos u where u.ticket_id = t.id) then', 'if false then',
-  $c$(pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30', pg_temp.kt('QA3'), null)) = 'Ese pedido ya tiene un descuento registrado')$c$);
+select pg_temp.mutar('M10 un pedido con dos registros (aviso)', 'public._pos_descuento_ticket(text,uuid,text)',
+  'if public._pos_descuento_ya_registrado(t.id) then', 'if false then',
+  $c$(pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30p', pg_temp.kt('QB'), null)) = 'Ese pedido ya tiene un descuento registrado')$c$);
 select pg_temp.mutar('M11 la fórmula del % con servicio adentro', 'public._pos_descuento_pct(numeric,numeric,numeric,numeric)',
   'else round(100 * p_descuento / (coalesce(p_total, 0) - coalesce(p_servicio, 0) - coalesce(p_iva, 0) + p_descuento), 1)',
   'else round(100 * p_descuento / (coalesce(p_total, 0) + p_descuento), 1)',
@@ -415,6 +485,23 @@ select pg_temp.mutar('M11 la fórmula del % con servicio adentro', 'public._pos_
 select pg_temp.mutar('M12 la ventana de la caja no corta', 'public._pos_descuento_ticket(text,uuid,text)',
   $s$if p_rol = 'cajero' then v_dias := 1; end if;$s$, 'null;',
   $c$(pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30o2', pg_temp.kt('QA3'), null)) like 'Ese pedido es muy viejo%')$c$);
+
+select pg_temp.mutar('M13 el ticket no mira los pedidos escaneados', 'public._pos_descuento_ya_registrado(uuid)',
+  'or exists (select 1 from public.pos_descuento_usos u join', 'or false and exists (select 1 from public.pos_descuento_usos u join',
+  $c$(pg_temp.msg(pg_temp.reg_emp(pg_temp.k('CA'), 'T30p', pg_temp.kt('QB'), null)) = 'Ese pedido ya tiene un descuento registrado')$c$);
+select pg_temp.mutar('M14 el 30 % se cubre por mesa', 'public.pos_descuentos_cruce(text,date,date,text)',
+  'or (rx.k <> ''empleado'' and tb.me is not null', 'or (tb.me is not null',
+  $c$(not pg_temp.reg('9284020'))$c$);
+select pg_temp.mutar('M15 anotar sin mirar el cruce', 'public.pos_descuento_club_anotar(text,uuid,uuid,text,uuid)',
+  'where c.ticket_id = t.id and c.registrado) then', 'where false) then',
+  $c$(pg_temp.msg(pg_temp.como(pg_temp.k('CA'), format('public.pos_descuento_club_anotar(%L, %L::uuid, %L::uuid, null, %L::uuid)', 'p284a', pg_temp.k('T10b'), pg_temp.k('SO'), gen_random_uuid()))) = 'Ese pedido ya está registrado en el Club')$c$);
+select pg_temp.mutar_n('M16 el escáner como antes de la ronda 2 (sin ticket, sin clave, sin control): la factura se registra dos veces',
+  'public.pos_descuento_empleado_registrar(text,uuid,jsonb,text,uuid,text,uuid)',
+  array['if t.id is not null and public._pos_descuento_ya_registrado(t.id) then',
+        'if exists (select 1 from public.pos_descuento_usos x where x.location_id = p_location and x.pos_clave = v_clave) then',
+        'values (p_location, ''empleado'', e.id, t.id, v_pos, v_clave,'],
+  array['if false then', 'if false then', 'values (p_location, ''empleado'', e.id, null, v_pos, null,'],
+  $c$(pg_temp.msg(pg_temp.reg_pos(pg_temp.k('CA'), '{"modo":"factura","numero_factura":"9284018"}', pg_temp.kt('QB'))) = 'Ese pedido ya tiene un descuento registrado')$c$);
 
 -- ── vuelta atrás ────────────────────────────────────────────────────────────────────────────
 create function pg_temp.rb() returns text language plpgsql as $f$
@@ -441,8 +528,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m284;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 40 or v_mut_mal > 0 or (select count(*) from _m284) <> 12 then
-    raise exception '284-FALLAN: pasaron % de % (esperados 40) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 47 or v_mut_mal > 0 or (select count(*) from _m284) <> 16 then
+    raise exception '284-FALLAN: pasaron % de % (esperados 47) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '284-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

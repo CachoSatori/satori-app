@@ -7,15 +7,15 @@
  * Solo lectura del PoS: no toca la caja ni el cierre.
  */
 import { useCallback, useEffect, useState } from 'react'
-import QRCode from 'qrcode'
 import {
-  getDescuentosResumen, getDescuentosCruce, getReporteEmpleados, getDetalleEmpleado, qrGerencia, textoQrEmpleado,
+  getDescuentosResumen, getDescuentosCruce, getReporteEmpleados, getDetalleEmpleado, qrGerencia,
   colonesDesc, horaDesc, mesaDesc, jornadaDe, TIPO_BANDA,
-  type ResumenBanda, type DescuentoPos, type FilaReporteEmpleado, type DetalleEmpleado,
+  type ResumenBanda, type DescuentoPos, type FilaReporteEmpleado, type DetalleEmpleado, type EstadoQr,
 } from '../../shared/api/descuentos'
 import { aClubError } from '../../shared/api/club'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { Employee } from '../../shared/types/database'
+import { dateCR } from '../../shared/utils'
 import { lineaDescuento, rangoMes } from './descuentosFormato'
 
 const th: React.CSSProperties = { textAlign: 'left', padding: '0.4rem 0.5rem', borderBottom: '1px solid var(--t-border, #d4cfc4)', fontSize: '0.8rem' }
@@ -88,7 +88,7 @@ export default function CashDescuentos({ local }: { local: string }) {
         <h3 style={{ margin: '0 0 0.4rem' }}>Descuento de empleado (30 %) por persona</h3>
         {emp === null ? <div>Cargando…</div> : emp.length === 0 ? <div>Nadie registró descuento de empleado en el mes.</div> : (
           <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-            <thead><tr><th style={th}>Empleado</th><th style={th}>Veces</th><th style={th}>Descuento</th><th style={th}>Con QR</th><th style={th}>De la lista</th><th style={th}></th></tr></thead>
+            <thead><tr><th style={th}>Empleado</th><th style={th}>Veces</th><th style={th}>Descuento</th><th style={th}>Con QR</th><th style={th}>Sin QR (lista / gerencia)</th><th style={th}></th></tr></thead>
             <tbody>
               {emp.map(e => (
                 <FilaEmpleado key={e.employee_id} e={e} abierto={detalle?.id === e.employee_id} detalle={detalle?.id === e.employee_id ? detalle.filas : null}
@@ -112,7 +112,7 @@ function FilaEmpleado({ e, abierto, detalle, onVer }: { e: FilaReporteEmpleado; 
         <td style={td}>{e.usos}</td>
         <td style={td}>{colonesDesc(e.descuento_crc)}{e.sin_factura > 0 ? ` · ${e.sin_factura} sin factura aún` : ''}</td>
         <td style={td}>{e.por_qr}</td>
-        <td style={{ ...td, fontWeight: e.por_lista > 0 ? 700 : 400 }}>{e.por_lista}</td>
+        <td style={{ ...td, fontWeight: e.por_lista + (e.por_gerencia ?? 0) > 0 ? 700 : 400 }}>{e.por_lista} / {e.por_gerencia ?? 0}</td>
         <td style={td}><button style={btn} onClick={onVer}>{abierto ? 'Cerrar' : 'Detalle'}</button></td>
       </tr>
       {abierto && detalle && (
@@ -120,7 +120,7 @@ function FilaEmpleado({ e, abierto, detalle, onVer }: { e: FilaReporteEmpleado; 
           {detalle.map(d => (
             <div key={d.id} style={{ fontSize: '0.9rem' }}>
               {d.jornada.slice(8, 10)}/{d.jornada.slice(5, 7)} {horaDesc(d.hora)} · {mesaDesc(d.area, d.mesa)} · {d.pct == null ? '—' : `${Math.round(d.pct)} %`} ·{' '}
-              {d.descuento_crc == null ? 'sin factura aún' : colonesDesc(d.descuento_crc)} · lo dio: {d.registrado_por ?? '—'} · {d.via === 'qr' ? 'con QR' : `de la lista («${d.nota ?? ''}»)`}
+              {d.descuento_crc == null ? 'sin factura aún' : colonesDesc(d.descuento_crc)} · lo dio: {d.registrado_por ?? '—'} · {d.via === 'qr' ? 'con QR' : `${d.via === 'gerencia' ? 'vía gerencia' : 'de la lista'} («${d.nota ?? ''}»)`}
             </div>
           ))}
         </td></tr>
@@ -129,22 +129,24 @@ function FilaEmpleado({ e, abierto, detalle, onVer }: { e: FilaReporteEmpleado; 
   )
 }
 
-/** QR de los empleados del local: para imprimir el de quien no tiene usuario, renovar o anular. */
+/**
+ * QR de los empleados del local (ronda 2 del verificador): la gerencia ve si hay uno vigente, lo renueva o lo anula, pero
+ * NUNCA ve el QR (lo ve solo el empleado en su app). Así nadie registra «con QR» sin que el empleado esté.
+ */
 function QrEmpleados({ local }: { local: string }) {
   const [empleados, setEmpleados] = useState<Employee[] | null>(null)
-  const [qr, setQr] = useState<{ id: string; nombre: string; img: string | null } | null>(null)
+  const [estado, setEstado] = useState<Record<string, EstadoQr>>({})
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     getAllEmployees().then(e => setEmpleados(e.filter(x => x.is_active && (x.location_id ?? local) === local))).catch(() => setEmpleados([]))
   }, [local])
 
-  async function accion(e: Employee, a: 'ver' | 'renovar' | 'anular') {
+  async function accion(e: Employee, a: 'estado' | 'renovar' | 'anular') {
     setErr(null)
-    if (a !== 'ver' && !window.confirm(a === 'anular' ? `¿Anular el QR de ${e.full_name}? Deja de servir hasta que se genere otro.` : `¿Renovar el QR de ${e.full_name}? El anterior deja de servir.`)) return
+    if (a !== 'estado' && !window.confirm(a === 'anular' ? `¿Anular el QR de ${e.full_name}? Deja de servir.` : `¿Renovar el QR de ${e.full_name}? El anterior deja de servir; el nuevo lo ve en su app.`)) return
     try {
       const r = await qrGerencia(e.id, a)
-      const img = r.token ? await QRCode.toDataURL(textoQrEmpleado(r.token), { width: 360, margin: 2, errorCorrectionLevel: 'M' }) : null
-      setQr({ id: e.id, nombre: r.nombre, img })
+      setEstado(m => ({ ...m, [e.id]: r }))
     } catch (x) { setErr(aClubError(x).message) }
   }
 
@@ -152,26 +154,24 @@ function QrEmpleados({ local }: { local: string }) {
     <section>
       <h3 style={{ margin: '0 0 0.4rem' }}>QR de descuento de los empleados</h3>
       <div style={{ fontSize: '0.85rem', opacity: 0.75, marginBottom: 6 }}>
-        Cada empleado ve su QR en la app (Mi cuenta). Si no tiene usuario, mostralo acá para imprimirlo. Renovar o anular deja sin efecto el anterior.
+        Cada empleado ve su QR solo en su app (Mi cuenta o Mi Rendimiento). Acá se ve si tiene uno vigente y se puede renovar o
+        anular. Quien no tiene usuario se registra desde el aviso de Caja con «Sin QR: elegir de la lista» y una nota.
       </div>
       {err && <div role="alert" className="tips-error">{err}</div>}
       {empleados === null ? <div>Cargando…</div> : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {empleados.map(e => (
-            <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ minWidth: 180 }}>{e.full_name}{e.profile_id ? '' : ' · sin usuario'}</span>
-              <button style={btn} onClick={() => void accion(e, 'ver')}>Ver QR</button>
-              <button style={btn} onClick={() => void accion(e, 'renovar')}>Renovar</button>
-              <button style={btn} onClick={() => void accion(e, 'anular')}>Anular</button>
-              {qr?.id === e.id && (
-                <div style={{ width: '100%', textAlign: 'center' }}>
-                  {qr.img ? <img src={qr.img} alt={`QR de descuento de ${qr.nombre}`} style={{ width: 220, height: 220 }} />
-                    : <div>QR anulado: no hay uno vigente.</div>}
-                  <div style={{ fontWeight: 600 }}>{qr.nombre} · descuento de empleado</div>
-                </div>
-              )}
-            </div>
-          ))}
+          {empleados.map(e => {
+            const st = estado[e.id]
+            return (
+              <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ minWidth: 180 }}>{e.full_name}{e.profile_id ? '' : ' · sin usuario'}</span>
+                <button style={btn} onClick={() => void accion(e, 'estado')}>Ver estado</button>
+                <button style={btn} onClick={() => void accion(e, 'renovar')}>Renovar</button>
+                <button style={btn} onClick={() => void accion(e, 'anular')}>Anular</button>
+                {st && <span>{st.vigente ? `QR vigente${st.desde ? ` desde el ${dateCR(st.desde).slice(8, 10)}/${dateCR(st.desde).slice(5, 7)}` : ''}` : 'Sin QR vigente'}</span>}
+              </div>
+            )
+          })}
         </div>
       )}
     </section>

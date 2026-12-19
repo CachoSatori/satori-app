@@ -21,15 +21,17 @@
 --                            empleado. NO reutiliza el del Club. RLS encendida, sin políticas ni grants: solo funciones.
 --       pos_descuento_usos   SOLO INSERCIÓN (trigger que frena update y delete): descuento registrado contra un pedido
 --                            (ticket del PoS o pos_ref del escáner). tipo 'empleado' (quién lo recibió) o 'club' (anotado
---                            desde el aviso: quién del Club fue, SIN créditos). Quién lo dio, cuándo, vía (qr | lista),
---                            nota, %, monto. Un ticket, un registro. RLS de lectura: owner todo; manager su local; el
---                            empleado solo lo suyo. Nadie escribe directo.
+--                            desde el aviso: quién del Club fue, SIN créditos). Quién lo dio, cuándo, vía (qr | lista |
+--                            gerencia), nota, %, monto. Un pedido, un registro (ronda 2): índice único por ticket y por
+--                            pos_clave ('f:<factura>' o 'p:<pedido>@<apertura>'); un pedido escaneado abierto también
+--                            frena al ticket que después cruza con él. RLS de lectura: owner todo; manager su local. El
+--                            empleado NO lee la tabla: solo pos_descuento_mios. Nadie escribe directo.
 --   · Funciones (SECURITY DEFINER, search_path = public, pg_temp):
 --       pos_descuentos_cruce(local, desde, hasta, turno)  lectura: cada ticket con descuento ↔ registro del Club
 --          (club_movimientos 'tarjeta', club_visitas_socio o anotado) o de empleado. Registrado = el registro cruza
 --          EXACTO con ese ticket (club_cruce_facturas o ticket_id) o es de la misma mesa (área+mesa) y la misma jornada.
---          Por tipo: 10 ← tarjeta de referente (o visita de socio con 10 %); 15 ← visita de socio con 15 %; 30 ← empleado;
---          10/15 ← anotado desde el aviso; «otro» ← cualquiera. owner y contador:
+--          Por tipo: 10 ← tarjeta de referente (o visita de socio con 10 %); 15 ← visita de socio con 15 %; 30 ← empleado
+--          SOLO exacto (ronda 2: un QR no cubre la mesa entera); 10/15 ← anotado desde el aviso; «otro» ← cualquiera. owner y contador:
 --          cualquier local; manager y cajero: sus locales; cajero solo hoy y ayer. Hasta 62 jornadas.
 --       pos_descuentos_resumen(local, desde, hasta)       conteo por banda: total y sin registrar.
 --       pos_descuento_empleado_registrar(...)              owner/manager/cajero del local: contra un ticket o un pos_ref
@@ -38,7 +40,8 @@
 --       pos_descuento_club_anotar(...)                     owner/manager/cajero: anota quién del Club recibió el 10/15 en
 --          un ticket del aviso. NO toca club_movimientos, saldos ni créditos.
 --       empleado_qr_mio() / empleado_qr_renovar()          el empleado (cualquier rol, con ficha activa ligada a su
---          usuario) ve o renueva su QR. empleado_qr_gerencia(empleado, ver|renovar|anular) owner/manager del local.
+--          usuario) ve o renueva su QR. empleado_qr_gerencia(empleado, estado|renovar|anular) owner/manager del local,
+--          SIN devolver el token (ronda 2). Sin QR, gerencia registra «vía gerencia» con nota obligatoria.
 --       empleado_qr_leer(token, local)                     caja: de quién es el QR (nombre); revocado o desconocido: error.
 --       pos_descuento_empleado_reporte(mes, local) y pos_descuento_empleado_detalle(mes, local, empleado): owner y
 --          manager del local. pos_descuento_mios(mes): el empleado, solo lo suyo y sin datos de otros.
@@ -128,10 +131,11 @@ create table public.pos_descuento_usos (
   miembro_id     uuid references public.club_miembros(id),
   ticket_id      uuid references public.pos_ndf_tickets(id),
   pos_ref        jsonb,
+  pos_clave      text,   -- (ronda 2) 'f:<factura>' o 'p:<pedido>@<apertura>': un pedido, un registro
   jornada        date not null,
   pct            numeric,
   descuento_crc  numeric,
-  via            text not null check (via in ('qr', 'lista')),
+  via            text not null check (via in ('qr', 'lista', 'gerencia')),
   qr_id          uuid references public.empleado_qr(id),
   nota           text,
   registrado_por uuid not null,
@@ -142,28 +146,16 @@ create table public.pos_descuento_usos (
   check (ticket_id is not null or pos_ref is not null)
 );
 create unique index pos_descuento_usos_ticket on public.pos_descuento_usos (ticket_id) where ticket_id is not null;
+create unique index pos_descuento_usos_pos_clave on public.pos_descuento_usos (location_id, pos_clave) where pos_clave is not null;
 create index pos_descuento_usos_local_jornada on public.pos_descuento_usos (location_id, jornada);
 create index pos_descuento_usos_empleado on public.pos_descuento_usos (employee_id, jornada) where employee_id is not null;
 alter table public.pos_descuento_usos enable row level security;
 revoke all on public.pos_descuento_usos from public, anon, authenticated;
 grant select on public.pos_descuento_usos to authenticated;
--- Las fichas de empleado del usuario (la RLS de employees no deja leer al personal: se lee por función).
-create or replace function public._pos_mis_empleados()
-returns uuid[]
-language sql
-stable
-security definer
-set search_path = public, pg_temp
-as $$
-  select coalesce(array_agg(e.id), '{}'::uuid[]) from public.employees e where auth.uid() is not null and e.profile_id = auth.uid()
-$$;
-revoke all on function public._pos_mis_empleados() from public, anon;
-grant execute on function public._pos_mis_empleados() to authenticated;
 create policy pos_descuento_usos_leer on public.pos_descuento_usos for select to authenticated using (
   public.get_my_role()::text = 'owner'
   or (public.get_my_role()::text = 'manager' and public.club_puede_ver_local(location_id))
-  or employee_id = any (public._pos_mis_empleados())
-);
+);   -- (ronda 2) el empleado NO lee la tabla (vería quién lo registró y la nota): solo pos_descuento_mios
 comment on table public.pos_descuento_usos is
   '284: descuentos del PoS registrados contra un pedido (empleado con QR o lista; Club anotado desde el aviso, sin créditos). Solo inserción.';
 
@@ -203,6 +195,21 @@ begin
 end;
 $$;
 
+-- (ronda 2) ¿El ticket ya tiene un registro? Directo (ticket_id) o por un pedido escaneado abierto que cruza con él.
+create or replace function public._pos_descuento_ya_registrado(p_ticket uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (select 1 from public.pos_descuento_usos u where u.ticket_id = p_ticket)
+      or exists (select 1 from public.pos_descuento_usos u join public.pos_ndf_tickets t on t.id = p_ticket
+                  where u.ticket_id is null and u.pos_ref is not null and u.location_id = t.local
+                    and u.jornada between public._pos_jornada(t.fecha_registra) - 1 and public._pos_jornada(t.fecha_registra)
+                    and p_ticket = any (public.club_cruce_facturas(u.location_id, u.pos_ref, null)))
+$$;
+
 -- El ticket del PoS con descuento del local, dentro de la ventana del rol (cajero: hoy y ayer; gerencia: 35 jornadas).
 create or replace function public._pos_descuento_ticket(p_location text, p_ticket uuid, p_rol text)
 returns public.pos_ndf_tickets
@@ -222,7 +229,7 @@ begin
   if public._pos_jornada(t.fecha_registra) < public._pos_jornada(now()) - v_dias then
     raise exception 'Ese pedido es muy viejo para registrarlo desde caja: avisale al manager' using errcode = 'P0001';
   end if;
-  if exists (select 1 from public.pos_descuento_usos u where u.ticket_id = t.id) then
+  if public._pos_descuento_ya_registrado(t.id) then
     raise exception 'Ese pedido ya tiene un descuento registrado' using errcode = 'P0001';
   end if;
   return t;
@@ -318,7 +325,7 @@ begin
         from regx rx
        where (tb.b = 'otro' or rx.rb = tb.b or (rx.rb is null and tb.b in ('10', '15')))
          and (tb.id = any (rx.ids)
-              or (tb.me is not null and rx.me = tb.me and rx.j = tb.j
+              or (rx.k <> 'empleado' and tb.me is not null and rx.me = tb.me and rx.j = tb.j
                   and (tb.ar is null or rx.ar is null or rx.ar = tb.ar)))
        order by (tb.id = any (rx.ids)) desc, rx.k, rx.id
        limit 1
@@ -406,19 +413,20 @@ begin
 end;
 $$;
 
--- Gerencia: ver (crea si falta), renovar o anular el QR de un empleado de su local.
+-- Gerencia (ronda 2): estado, renovar o anular el QR de un empleado de su local. NUNCA devuelve el token: el QR lo ve
+-- solo el empleado en su app (así nadie registra un descuento «con QR» sin que el empleado esté).
 create or replace function public.empleado_qr_gerencia(p_employee uuid, p_accion text)
 returns jsonb
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
-declare v_rol text := public.get_my_role()::text; e public.employees; v_tok text;
+declare v_rol text := public.get_my_role()::text; e public.employees; q public.empleado_qr;
 begin
   if v_rol is null or v_rol not in ('owner', 'manager') then
     raise exception 'Sin permiso' using errcode = '42501';
   end if;
-  if p_accion is null or p_accion not in ('ver', 'renovar', 'anular') then
+  if p_accion is null or p_accion not in ('estado', 'renovar', 'anular') then
     raise exception 'Acción no válida' using errcode = '22023';
   end if;
   select * into e from public.employees x where x.id = p_employee;
@@ -432,18 +440,14 @@ begin
   if p_accion = 'anular' then
     update public.empleado_qr set revocado_en = now(), revocado_por = auth.uid()
      where employee_id = e.id and revocado_en is null;
-    return jsonb_build_object('empleado_id', e.id, 'nombre', e.full_name, 'token', null);
+  elsif p_accion = 'renovar' then
+    if not e.is_active then
+      raise exception 'Empleado inactivo: no tiene QR' using errcode = 'P0001';
+    end if;
+    perform public._empleado_qr_nuevo(e.id);
   end if;
-  if not e.is_active then
-    raise exception 'Empleado inactivo: no tiene QR' using errcode = 'P0001';
-  end if;
-  if p_accion = 'ver' then
-    select q.token into v_tok from public.empleado_qr q where q.employee_id = e.id and q.revocado_en is null;
-  end if;
-  if v_tok is null then
-    v_tok := public._empleado_qr_nuevo(e.id);
-  end if;
-  return jsonb_build_object('empleado_id', e.id, 'nombre', e.full_name, 'token', v_tok);
+  select * into q from public.empleado_qr x where x.employee_id = e.id and x.revocado_en is null;
+  return jsonb_build_object('empleado_id', e.id, 'nombre', e.full_name, 'vigente', q.id is not null, 'desde', q.creado_en);
 end;
 $$;
 
@@ -515,6 +519,7 @@ declare
   v_emp  uuid;
   v_via  text;
   v_nota text := nullif(btrim(coalesce(p_nota, '')), '');
+  v_clave text;
 begin
   v_rol := public._pos_descuento_caja(p_location);
   if not public.club_puede_ver_local(p_location) then   -- (la guardia de supabase/club_local_manager.test.ts lo pide en el cuerpo)
@@ -543,7 +548,8 @@ begin
     if v_nota is null or char_length(v_nota) < 5 then
       raise exception 'Sin QR: escribí por qué (mínimo 5 letras)' using errcode = 'P0001';
     end if;
-    v_emp := p_employee; v_via := 'lista';
+    -- (ronda 2) sin QR: de la lista (caja) o «vía gerencia» (owner/manager); nota obligatoria en los dos.
+    v_emp := p_employee; v_via := case when v_rol in ('owner', 'manager') then 'gerencia' else 'lista' end;
   end if;
   select * into e from public.employees x where x.id = v_emp;
   if not found or not e.is_active then
@@ -558,20 +564,37 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('pos_descuento:' || coalesce(p_ticket::text, p_location), 0));
   if p_ticket is not null then
     t := public._pos_descuento_ticket(p_location, p_ticket, v_rol);
+    v_clave := 'f:' || t.numero_factura;
   else
     v_pos := public.club_pos_ref(p_pos, p_location);
     if v_pos is null then
       raise exception 'Elegí el pedido' using errcode = '22023';
     end if;
+    -- (ronda 2) un pedido, un registro: la factura elegida se guarda como ticket; el pedido abierto, por su clave.
+    if v_pos->>'modo' = 'factura' then
+      select * into t from public.pos_ndf_tickets x
+       where x.local = p_location and x.numero_factura = v_pos->>'numero_factura' and x.estado in ('C', 'R');
+      if t.id is not null and public._pos_descuento_ya_registrado(t.id) then
+        raise exception 'Ese pedido ya tiene un descuento registrado' using errcode = 'P0001';
+      end if;
+      v_clave := 'f:' || (v_pos->>'numero_factura');
+    else
+      v_clave := 'p:' || (v_pos->>'pedido') || '@' || coalesce(v_pos->>'abierto_en', v_pos->>'visto', '');
+    end if;
   end if;
-  insert into public.pos_descuento_usos (location_id, tipo, employee_id, ticket_id, pos_ref, jornada, pct, descuento_crc, via,
+  if exists (select 1 from public.pos_descuento_usos x where x.location_id = p_location and x.pos_clave = v_clave) then
+    raise exception 'Ese pedido ya tiene un descuento registrado' using errcode = 'P0001';
+  end if;
+  insert into public.pos_descuento_usos (location_id, tipo, employee_id, ticket_id, pos_ref, pos_clave, jornada, pct, descuento_crc, via,
                                          qr_id, nota, registrado_por, client_op_id)
-  values (p_location, 'empleado', e.id, t.id, v_pos,
+  values (p_location, 'empleado', e.id, t.id, v_pos, v_clave,
           coalesce(public._pos_jornada(t.fecha_registra), public._pos_jornada(now())),
           public._pos_descuento_pct(t.total_crc, t.servicio_crc, t.iva_crc, t.descuento_crc), t.descuento_crc, v_via,
           q.id, v_nota, auth.uid(), p_op)
   returning * into u;
   return jsonb_build_object('id', u.id, 'empleado_id', e.id, 'nombre', e.full_name, 'repetido', false);
+exception when unique_violation then   -- dos aparatos a la vez sobre el mismo pedido: gana uno
+  raise exception 'Ese pedido ya tiene un descuento registrado' using errcode = 'P0001';
 end;
 $$;
 
@@ -610,9 +633,15 @@ begin
   end if;
   perform pg_advisory_xact_lock(hashtextextended('pos_descuento:' || p_ticket::text, 0));
   t := public._pos_descuento_ticket(p_location, p_ticket, v_rol);
-  insert into public.pos_descuento_usos (location_id, tipo, miembro_id, ticket_id, jornada, pct, descuento_crc, via, nota,
+  -- (ronda 2) si el cruce ya lo da por registrado (tarjeta o visita de socio), no se anota otra vez.
+  if exists (select 1 from public.pos_descuentos_cruce(p_location, public._pos_jornada(t.fecha_registra),
+                                                       public._pos_jornada(t.fecha_registra), null) c
+              where c.ticket_id = t.id and c.registrado) then
+    raise exception 'Ese pedido ya está registrado en el Club' using errcode = 'P0001';
+  end if;
+  insert into public.pos_descuento_usos (location_id, tipo, miembro_id, ticket_id, pos_clave, jornada, pct, descuento_crc, via, nota,
                                          registrado_por, client_op_id)
-  values (p_location, 'club', m.id, t.id, public._pos_jornada(t.fecha_registra),
+  values (p_location, 'club', m.id, t.id, 'f:' || t.numero_factura, public._pos_jornada(t.fecha_registra),
           public._pos_descuento_pct(t.total_crc, t.servicio_crc, t.iva_crc, t.descuento_crc), t.descuento_crc, 'lista',
           nullif(btrim(coalesce(p_nota, '')), ''), auth.uid(), p_op)
   returning * into u;
@@ -670,7 +699,7 @@ $$;
 
 create or replace function public.pos_descuento_empleado_reporte(p_mes date, p_location text)
 returns table (employee_id uuid, nombre text, activo boolean, usos bigint, descuento_crc numeric, por_qr bigint, por_lista bigint,
-               sin_factura bigint)
+               sin_factura bigint, por_gerencia bigint)
 language plpgsql
 stable
 security definer
@@ -689,7 +718,8 @@ begin
      where x.location_id = p_location and x.tipo = 'empleado' and x.jornada <@ v_r
   )
   select e.id, e.full_name, e.is_active, count(*), coalesce(sum(coalesce(u.descuento_crc, t.descuento_crc)), 0),
-         count(*) filter (where u.via = 'qr'), count(*) filter (where u.via = 'lista'), count(*) filter (where u.tid is null)
+         count(*) filter (where u.via = 'qr'), count(*) filter (where u.via = 'lista'), count(*) filter (where u.tid is null),
+         count(*) filter (where u.via = 'gerencia')
     from u
     join public.employees e on e.id = u.employee_id
     left join public.pos_ndf_tickets t on t.id = u.tid
@@ -769,6 +799,7 @@ grant execute on function public._pos_jornada(timestamptz), public._pos_descuent
 revoke all on function public._pos_descuento_usos_solo_insercion() from public, anon, authenticated;
 revoke all on function public._pos_descuento_caja(text) from public, anon, authenticated;
 revoke all on function public._pos_descuento_ticket(text, uuid, text) from public, anon, authenticated;
+revoke all on function public._pos_descuento_ya_registrado(uuid) from public, anon, authenticated;
 revoke all on function public._empleado_qr_nuevo(uuid) from public, anon, authenticated;
 revoke all on function public._empleado_qr_resolver(text, text) from public, anon, authenticated;
 revoke all on function public._pos_descuento_uso_ticket(public.pos_descuento_usos) from public, anon, authenticated;

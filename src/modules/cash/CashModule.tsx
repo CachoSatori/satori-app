@@ -70,6 +70,15 @@ export default function CashModule() {
   // si no, la de siempre. El parámetro nunca da permisos.
   const [params, setParams] = useSearchParams()
   const [tab, setTabEstado]     = useState<Tab>(() => vistaInicial(tabs, params.get('vista')))
+  // Ronda 2 (mig 284): con el perfil todavía cargando, el rol es «cajero» y una pestaña solo de gerencia (?vista=descuentos)
+  // no existe aún: cuando llega el rol, se abre la pedida (una sola vez; después manda el usuario).
+  const vistaPendiente = useRef(params.get('vista'))
+  useEffect(() => {
+    const pedida = vistaPendiente.current
+    if (!profile?.role || !pedida) return
+    vistaPendiente.current = null
+    if (tabs.some(t => t.id === pedida) && pedida !== tab) setTabEstado(pedida as Tab)
+  }, [profile?.role, tabs, tab])
   const [loading, setLoading]   = useState(true)
   const [error, setError]       = useState<string | null>(null)
 

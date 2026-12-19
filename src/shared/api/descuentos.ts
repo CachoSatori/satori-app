@@ -56,10 +56,12 @@ export const tokenQrEmpleado = (texto: string | null | undefined): string | null
 }
 
 export interface QrEmpleado { empleado_id: string; nombre: string; token: string | null }
+/** Lo que ve la gerencia del QR de un empleado (ronda 2): si tiene uno vigente y desde cuándo. Nunca el token. */
+export interface EstadoQr { empleado_id: string; nombre: string; vigente: boolean; desde: string | null }
 export const getMiQr = () => llamar<QrEmpleado | null>('empleado_qr_mio', {})
 export const renovarMiQr = () => llamar<QrEmpleado>('empleado_qr_renovar', {})
-export const qrGerencia = (empleado: string, accion: 'ver' | 'renovar' | 'anular') =>
-  llamar<QrEmpleado>('empleado_qr_gerencia', { p_employee: empleado, p_accion: accion })
+export const qrGerencia = (empleado: string, accion: 'estado' | 'renovar' | 'anular') =>
+  llamar<EstadoQr>('empleado_qr_gerencia', { p_employee: empleado, p_accion: accion })
 export const leerQrEmpleado = (token: string, local: string) =>
   llamar<{ empleado_id: string; nombre: string }>('empleado_qr_leer', { p_token: token, p_location: local })
 
@@ -81,10 +83,12 @@ export { nuevoOp }
 export interface FilaReporteEmpleado {
   employee_id: string; nombre: string; activo: boolean; usos: number; descuento_crc: number
   por_qr: number; por_lista: number; sin_factura: number
+  /** Ronda 2: registrados por owner/manager sin QR (con nota). */
+  por_gerencia: number
 }
 export interface DetalleEmpleado {
   id: string; jornada: string; hora: string; area: string | null; mesa: string | null; pct: number | null
-  descuento_crc: number | null; via: 'qr' | 'lista'; nota: string | null; registrado_por: string | null; registrado_en: string
+  descuento_crc: number | null; via: 'qr' | 'lista' | 'gerencia'; nota: string | null; registrado_por: string | null; registrado_en: string
 }
 export interface MiDescuento { jornada: string; hora: string; pct: number | null; descuento_crc: number | null }
 export const getReporteEmpleados = (mes: string, local: string) =>

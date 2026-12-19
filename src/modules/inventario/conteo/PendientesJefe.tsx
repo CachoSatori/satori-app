@@ -4,6 +4,7 @@
 // cuenta si el owner la prendió en el local (`activa`); ubicación, si hay productos sin lugar. Si ninguna tiene algo, no
 // aparece la entrada.
 import { useEffect, useState } from 'react'
+import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, type Area } from './conteoLogica'
 import type { FuenteEncuesta } from './EncuestaUbicacion'
 import type { FuenteRecetas } from './EncuestaRecetas'
@@ -14,17 +15,27 @@ interface CuentaPendientes { recetas: number; ubicacion: number }
 function usePendientes(fuenteRecetas: FuenteRecetas, fuenteEncuesta: FuenteEncuesta, areas: Area[]) {
   const [recetas, setRecetas] = useState<Partial<Record<Area, number>>>({})
   const [ubicacion, setUbicacion] = useState<Partial<Record<Area, number>>>({})
+  // un área con alguna lectura fallida (sin señal o error): no se puede decir «no queda nada»
+  const [fallo, setFallo] = useState<Partial<Record<Area, boolean>>>({})
+  const [intento, setIntento] = useState(0)
   useEffect(() => {
     let vivo = true
+    const falla = (a: Area) => setFallo(f => ({ ...f, [a]: true }))
     for (const a of areas) {
-      void fuenteRecetas.abrir(a).then(r => { if (vivo) setRecetas(c => ({ ...c, [a]: r.ok && r.data.activa ? r.data.faltan : 0 })) })
-      void fuenteEncuesta.abrir(a).then(r => { if (vivo) setUbicacion(c => ({ ...c, [a]: r.ok ? r.data.productos.length : 0 })) })
+      void fuenteRecetas.abrir(a).then(
+        r => { if (!vivo) return; if (!r.ok) falla(a); setRecetas(c => ({ ...c, [a]: r.ok && r.data.activa ? r.data.faltan : 0 })) },
+        () => { if (vivo) { falla(a); setRecetas(c => ({ ...c, [a]: 0 })) } })
+      void fuenteEncuesta.abrir(a).then(
+        r => { if (!vivo) return; if (!r.ok) falla(a); setUbicacion(c => ({ ...c, [a]: r.ok ? r.data.productos.length : 0 })) },
+        () => { if (vivo) { falla(a); setUbicacion(c => ({ ...c, [a]: 0 })) } })
     }
     return () => { vivo = false }
-  }, [fuenteRecetas, fuenteEncuesta, areas])
+  }, [fuenteRecetas, fuenteEncuesta, areas, intento])
   const cuenta = (a: Area): CuentaPendientes => ({ recetas: recetas[a] ?? 0, ubicacion: ubicacion[a] ?? 0 })
   const listo = (a: Area) => a in recetas && a in ubicacion
-  return { cuenta, listo }
+  const fallida = (a: Area) => fallo[a] === true
+  const reintentar = () => { setRecetas({}); setUbicacion({}); setFallo({}); setIntento(i => i + 1) }
+  return { cuenta, listo, fallida, reintentar }
 }
 
 const total = (c: CuentaPendientes) => c.recetas + c.ubicacion
@@ -53,19 +64,34 @@ export function PendientesJefe({ fuenteRecetas, fuenteEncuesta, area, onRecetas,
   onRecetas: () => void; onUbicacion: () => void; onSalir: () => void
 }) {
   const [areas] = useState<Area[]>(() => [area])
-  const { cuenta, listo } = usePendientes(fuenteRecetas, fuenteEncuesta, areas)
+  const { cuenta, listo, fallida, reintentar } = usePendientes(fuenteRecetas, fuenteEncuesta, areas)
   const titulo = `Pendientes del jefe · ${NOMBRE_AREA[area]}`
   if (!listo(area)) return <p className="cnt-nota" role="status">Cargando…</p>
   const c = cuenta(area)
+  const volver = <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={onSalir}>Volver al inicio</button></div>
+  // sin señal: nunca «no quedan pendientes»; se ofrece probar de nuevo (si algo sí cargó y tiene preguntas, se muestra igual)
+  if (fallida(area) && total(c) === 0) return (
+    <section className="cnt est cnt-paso enc pend" data-testid="pendientes-jefe">
+      <h2 className="cnt-titulo">{titulo}</h2>
+      <Aviso tipo="error" titulo="Sin señal, probá de nuevo." />
+      <div className="pend-lista">
+        <button type="button" className="cnt-accion primaria" data-testid="pendientes-reintentar" onClick={reintentar}>Probar de nuevo</button>
+      </div>
+      {volver}
+    </section>
+  )
   return (
-    <section className="cnt est cnt-paso enc" data-testid="pendientes-jefe">
+    <section className="cnt est cnt-paso enc pend" data-testid="pendientes-jefe">
       <h2 className="cnt-titulo">{titulo}</h2>
       {total(c) === 0 ? (
         <p>No quedan pendientes en {NOMBRE_AREA[area]}. ¡Gracias!</p>
       ) : (
         <>
-          <p className="cnt-nota">Primero las recetas (lo que más se vende), después ubicar los productos nuevos. Responde el jefe de {NOMBRE_AREA[area]}.</p>
-          <div className="cnt-mensaje">
+          {c.recetas > 0 && (
+            <p className="cnt-nota" data-testid="pendientes-nota">Primero las recetas (lo que más se vende){c.ubicacion > 0 ? ', después ubicar los productos nuevos' : ''}. Responde el jefe de {NOMBRE_AREA[area]}.</p>
+          )}
+          {fallida(area) && <Aviso tipo="error" titulo="Una de las listas no cargó (sin señal)." />}
+          <div className="pend-lista">
             {c.recetas > 0 && (
               <button type="button" className="cnt-accion rec-boton" data-testid="pendiente-recetas" onClick={onRecetas}>
                 Recetas · lo que falta ({c.recetas})
@@ -76,10 +102,13 @@ export function PendientesJefe({ fuenteRecetas, fuenteEncuesta, area, onRecetas,
                 Ubicar productos nuevos ({c.ubicacion})
               </button>
             )}
+            {fallida(area) && (
+              <button type="button" className="cnt-accion" data-testid="pendientes-reintentar" onClick={reintentar}>Probar de nuevo</button>
+            )}
           </div>
         </>
       )}
-      <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={onSalir}>Volver al inicio</button></div>
+      {volver}
     </section>
   )
 }

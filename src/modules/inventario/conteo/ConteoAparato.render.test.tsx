@@ -193,6 +193,7 @@ describe('ConteoAparato · Pendientes del jefe (recetas + ubicación en una entr
     expect(screen.getByRole('heading', { name: 'Pendientes del jefe · Barra' })).toBeTruthy()
     const botones = [...enPantalla().querySelectorAll('button')].map(b => b.textContent)
     expect(botones).toEqual(['Recetas · lo que falta (1)', 'Ubicar productos nuevos (2)', 'Volver al inicio'])
+    expect(screen.getByTestId('pendientes-nota').textContent).toMatch(/después ubicar los productos nuevos/)
   })
 
   it('en el inicio ya no están los botones sueltos de cada lista', async () => {
@@ -244,5 +245,42 @@ describe('ConteoAparato · Pendientes del jefe (recetas + ubicación en una entr
     render(<ConteoAparato />)
     expect(await screen.findByRole('button', { name: 'Pendientes del jefe de Cocina (4)' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Pendientes del jefe de Barra/ })).toBeNull()
+  })
+
+  it('la nota «Primero las recetas…» sale solo si recetas está visible', async () => {
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    await screen.findByTestId('pendiente-ubicacion')
+    expect(screen.queryByTestId('pendientes-nota')).toBeNull()
+    cleanup()
+    RC.recetasAbrir.mockResolvedValue({ ok: true, data: REC })
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (3)' }))
+    expect((await screen.findByTestId('pendientes-nota')).textContent).toMatch(/^Primero las recetas/)
+  })
+
+  it('sin señal al abrir la pantalla: «Sin señal, probá de nuevo» (nunca «No quedan pendientes») y «Probar de nuevo» recarga', async () => {
+    E.encuestaAbrir.mockResolvedValueOnce({ ok: true, data: ENC_DOS })
+      .mockResolvedValueOnce({ ok: false, code: 'red', error: 'sin red' })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    expect(await screen.findByText('Sin señal, probá de nuevo.')).toBeTruthy()
+    expect(screen.queryByText(/No quedan pendientes/)).toBeNull()
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    await u.click(screen.getByTestId('pendientes-reintentar'))
+    expect(await screen.findByTestId('pendiente-ubicacion')).toBeTruthy()
+    expect(screen.queryByText('Sin señal, probá de nuevo.')).toBeNull()
+  })
+
+  it('si la lectura se cae (promesa rechazada) tampoco dice «No quedan pendientes»', async () => {
+    RC.recetasAbrir.mockResolvedValueOnce({ ok: true, data: REC }).mockRejectedValueOnce(new Error('offline'))
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (1)' }))
+    expect(await screen.findByText('Sin señal, probá de nuevo.')).toBeTruthy()
+    expect(screen.queryByText(/No quedan pendientes/)).toBeNull()
   })
 })

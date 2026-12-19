@@ -101,7 +101,7 @@ export default function EncuestaUbicacion({ fuente, area, onSalir }: { fuente: F
     <section className="cnt est cnt-paso enc" data-testid="encuesta-enviada">
       <h2 className="cnt-titulo">¡Listo, gracias!</h2>
       <p>Se enviaron {enviadas} {enviadas === 1 ? 'respuesta' : 'respuestas'}. El encargado las revisa y las pasa a los lugares.</p>
-      <div className="cnt-pie"><button type="button" className="cnt-accion primaria" onClick={onSalir}>Volver al inicio</button></div>
+      <div className="cnt-pie"><button type="button" className="cnt-accion primaria" onClick={onSalir}>Volver</button></div>
     </section>
   )
 
@@ -109,7 +109,7 @@ export default function EncuestaUbicacion({ fuente, area, onSalir }: { fuente: F
     <section className="cnt est cnt-paso enc" data-testid="encuesta">
       <h2 className="cnt-titulo">{titulo}</h2>
       <p>No quedan productos sin lugar en {NOMBRE_AREA[area]}. ¡Todo ubicado!</p>
-      <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={onSalir}>Volver al inicio</button></div>
+      <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={onSalir}>Volver</button></div>
     </section>
   )
 

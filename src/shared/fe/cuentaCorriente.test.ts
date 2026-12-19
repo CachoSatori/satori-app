@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   MOTIVOS_A_REVISAR, MOTIVOS_FUERA, MOTIVOS_SIN_CUENTA, avisosEstadoDeCuenta, nombreMes, parsearEstadoDeCuenta, parsearSaldos,
-  textoCajaAnotado, textoFuera, textoMotivo, titularCuenta, veCuentaCorriente,
+  textoCajaAnotado, textoMontoMovimiento, necesitaMontoCaja, textoFuera, textoMotivo, titularCuenta, veCuentaCorriente,
   contadoresServicios, parDe, parsearMarcas, parsearServicios, serviciosSinCuenta, textosPar, resumenServicio, filaServicio, filaPorBanco, lineaFichaServicio,
 } from './cuentaCorriente'
 
@@ -185,5 +185,25 @@ describe('servicios en la cuenta corriente (276, fase 2)', () => {
     expect(lineaFichaServicio({ moneda: 'CRC', estado_servicio: 'al_dia' }, r)).toBe('Cuenta del servicio: al día')
     expect(lineaFichaServicio({ moneda: 'CRC', estado_servicio: 'factura_sin_pago' }, r)).toBe('Cuenta del servicio: 1 factura sin pago')
     expect(lineaFichaServicio(null, null)).toBe('Cuenta del servicio: todavía sin facturas desde la marca')
+  })
+})
+
+describe('hallazgo 435: monto de un movimiento que no cuenta', () => {
+  const pago = (o: Record<string, unknown>) => ({ hecho: 'pago', dentro: false, monto: 0, monto_hecho: 0, ...o })
+  it('pago en dólares puros fuera de la cuenta: sus dólares, nunca «$0»', () => {
+    expect(textoMontoMovimiento(pago({}), 'USD', { usd: 40, crc: 0 })).toBe('$ 40,00')
+    expect(textoMontoMovimiento(pago({}), 'USD', null)).toBe('—')
+  })
+  it('con colones guardados: dólares y, al lado, los colones del movimiento (sin recalcular)', () => {
+    expect(textoMontoMovimiento(pago({ monto_hecho: 26000 }), 'USD', { usd: 50, crc: 26000 })).toBe('$ 50,00 (₡26.000)')
+    expect(textoMontoMovimiento(pago({ monto_hecho: 26000 }), 'USD', null)).toBe('₡26.000')
+  })
+  it('lo que cuenta, las FE y la cuenta en colones: igual que antes', () => {
+    expect(textoMontoMovimiento(pago({ dentro: true, monto: 150 }), 'USD', { usd: 999, crc: 1 })).toBe('$ 150,00')
+    expect(textoMontoMovimiento({ hecho: 'fe', dentro: false, monto: 0, monto_hecho: 90 }, 'USD')).toBe('$ 90,00')
+    expect(textoMontoMovimiento(pago({ monto_hecho: 4000 }), 'CRC')).toBe('₡4.000')
+    expect(necesitaMontoCaja({ hecho: 'ingreso', dentro: false }, 'USD')).toBe(true)
+    expect(necesitaMontoCaja({ hecho: 'pago', dentro: true }, 'USD')).toBe(false)
+    expect(necesitaMontoCaja({ hecho: 'pago', dentro: false }, 'CRC')).toBe(false)
   })
 })

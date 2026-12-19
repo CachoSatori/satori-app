@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const H = vi.hoisted(() => ({ saldos: null as unknown, estado: null as unknown, falla: 0, fallaEstado: 0, servicios: null as unknown, fallaServicios: 0, porProveedor: {} as Record<string, unknown>,
-  locales: [] as { id: string; name: string; is_active: boolean }[] }))
+  locales: [] as { id: string; name: string; is_active: boolean }[], montosCaja: {} as Record<string, { usd: number; crc: number }> }))
 const api = vi.hoisted(() => ({
   getSaldosProveedores: vi.fn(async (...args: unknown[]) => {
     void args
@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
     // (ronda 2) cada servicio con su estado de cuenta, si el caso lo trae; si no, el de siempre
     return { ok: true, data: H.porProveedor[String(args[0])] ?? H.estado }
   }),
+  getMontosCaja: vi.fn(async (ids: string[]) => Object.fromEntries(ids.filter(i => H.montosCaja[i]).map(i => [i, H.montosCaja[i]]))),
 }))
 vi.mock('../../shared/api/cuentaCorriente', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => H.locales) }))
@@ -116,7 +117,7 @@ const abrir = async (c: HTMLElement) => {
 }
 
 beforeEach(() => {
-  H.saldos = saldos(); H.estado = estadoB1(); H.falla = 0; H.fallaEstado = 0; H.servicios = servicios(); H.fallaServicios = 0; H.porProveedor = {}
+  H.saldos = saldos(); H.estado = estadoB1(); H.falla = 0; H.fallaEstado = 0; H.servicios = servicios(); H.fallaServicios = 0; H.porProveedor = {}; H.montosCaja = {}
   H.locales = [{ id: 'santa-teresa', name: 'Santa Teresa', is_active: true }]
 })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
@@ -372,5 +373,46 @@ describe('InvCuentaCorriente', () => {
     const { container } = render(<InvCuentaCorriente rol="owner" />)
     expect(container.querySelector('[data-entrada="cuenta-corriente"]')?.getAttribute('aria-expanded')).toBe('false')
     expect(api.getSaldosProveedores).not.toHaveBeenCalled()
+  })
+
+  it('hallazgo 435: en la cuenta en dólares, un pago que no cuenta muestra sus dólares (nunca «$0» ni colones con «$»)', async () => {
+    const cuentaUsd = { supplier_id: 'sup-u', proveedor: 'Proveedor ficticio U', location_id: 'santa-teresa', moneda: 'USD', estado: 'a_revisar', saldo: 50,
+      debe: 100, pagado: 150, exceso: 50, nc_firme: 0, nc_duda: 0, neto: 50, firme: 0, n_nc_firme: 0, motivos: ['pago_de_mas'], caja_anotado: 0 }
+    H.saldos = saldos({ cuentas: [cuentaUsd] })
+    H.porProveedor['sup-u'] = parsearEstadoDeCuenta({
+      supplier_id: 'sup-u', proveedor: 'Proveedor ficticio U', location_id: 'santa-teresa', moneda: 'USD', corte: '2026-11-01T06:00:00+00:00',
+      cuenta: { ...cuentaUsd, dudas: [] }, caja_anotado: 0, meses: [],
+      movimientos: [
+        { hecho: 'pago', id: 'u-dentro', clase: 'pago', lado: 'haber', monto: 150, monto_hecho: 0, fecha: '2026-11-04T15:00:00+00:00', dentro: true, extra: {} },
+        // dólares puros (amount_crc = 0) que no cuentan: antes «$0»
+        { hecho: 'pago', id: 'u-puro', clase: 'pago', lado: 'haber', monto: 0, monto_hecho: 0, fecha: '2026-11-05T15:00:00+00:00', dentro: false, motivo: 'no_aprobado', extra: {} },
+        // en dólares con su equivalente en colones guardado: antes los colones con «$»
+        { hecho: 'pago', id: 'u-tc', clase: 'pago', lado: 'haber', monto: 0, monto_hecho: 26000, fecha: '2026-11-06T15:00:00+00:00', dentro: false, motivo: 'no_aprobado', extra: {} },
+        // la lectura de Caja no trajo este: se ven sus colones con «₡», no «$»
+        { hecho: 'pago', id: 'u-sin', clase: 'pago', lado: 'haber', monto: 0, monto_hecho: 13000, fecha: '2026-11-07T15:00:00+00:00', dentro: false, motivo: 'no_aprobado', extra: {} },
+      ],
+      avisos: { fe_reclasificadas: 0, pago_factura_anterior_corte: 0, fe_con_pago_anterior_corte: 0, credito_origen_no_aprobado: 0 },
+    })
+    H.montosCaja = { 'u-puro': { usd: 40, crc: 0 }, 'u-tc': { usd: 50, crc: 26000 } }
+    const { container } = render(<InvCuentaCorriente rol="owner" />)
+    await abrir(container)
+    fireEvent.click(container.querySelector('[data-cuenta="sup-u"]')!)
+    await waitFor(() => expect(container.querySelector('[data-movimiento="u-puro"]')?.textContent).toContain('$ 40,00'))
+    expect(api.getMontosCaja).toHaveBeenCalledWith(['u-puro', 'u-tc', 'u-sin'])
+    const txt = (id: string) => container.querySelector(`[data-movimiento="${id}"]`)!.textContent!
+    expect(txt('u-dentro')).toContain('$ 150,00')
+    expect(txt('u-puro')).not.toMatch(/\$ ?0[,.]/)
+    expect(txt('u-tc')).toContain('$ 50,00')
+    expect(txt('u-tc')).toContain('(₡26.000)')
+    expect(txt('u-tc')).not.toMatch(/\$ ?26/)
+    expect(txt('u-sin')).toContain('₡13.000')
+    expect(txt('u-sin')).not.toMatch(/\$ ?13/)
+  })
+  it('hallazgo 435: en la cuenta en colones no se lee Caja aparte', async () => {
+    const { container } = render(<InvCuentaCorriente rol="owner" />)
+    await abrir(container)
+    fireEvent.click(container.querySelector('[data-cuenta="sup-r"]')!)
+    await waitFor(() => expect(container.querySelector('[data-bloque="movimientos"]')).toBeTruthy())
+    expect(api.getMontosCaja).not.toHaveBeenCalled()
   })
 })

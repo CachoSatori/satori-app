@@ -24,6 +24,7 @@ drop function if exists public.pos_descuentos_resumen(text, date, date);
 drop function if exists public.pos_descuentos_cruce(text, date, date, text);
 drop function if exists public._pos_descuento_ticket(text, uuid, text);
 drop function if exists public._pos_descuento_ya_registrado(uuid);
+drop function if exists public._pos_descuento_facturas_del_pedido(text, text, timestamptz);
 drop function if exists public._pos_descuento_caja(text);
 do $tablas284r$
 begin

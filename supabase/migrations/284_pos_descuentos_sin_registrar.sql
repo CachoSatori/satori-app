@@ -132,6 +132,8 @@ create table public.pos_descuento_usos (
   ticket_id      uuid references public.pos_ndf_tickets(id),
   pos_ref        jsonb,
   pos_clave      text,   -- (ronda 2) 'f:<factura>' o 'p:<pedido>@<apertura>': un pedido, un registro
+  pos_pedido     text,          -- (ronda 3) pedido escaneado abierto: número y apertura, para cruzar con su factura
+  pos_abierto_en timestamptz,   --           aunque siga en «R» (club_cruce_facturas solo mira «C»)
   jornada        date not null,
   pct            numeric,
   descuento_crc  numeric,
@@ -195,7 +197,26 @@ begin
 end;
 $$;
 
--- (ronda 2) ¿El ticket ya tiene un registro? Directo (ticket_id) o por un pedido escaneado abierto que cruza con él.
+-- (ronda 3) Las facturas de un pedido escaneado abierto: mismo número de pedido y misma apertura (±2 s; si la factura no
+-- trae la apertura, cobrada desde la apertura hasta 18 h después), en «C» o en «R» (cobrada, sin cierre del PoS).
+-- No usa club_cruce_facturas a propósito: esa solo mira «C» y la usan las funciones del Club (no se toca).
+create or replace function public._pos_descuento_facturas_del_pedido(p_location text, p_pedido text, p_abierto timestamptz)
+returns uuid[]
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce(array_agg(t.id order by t.fecha_registra, t.numero_factura), '{}'::uuid[])
+    from public.pos_ndf_tickets t
+   where p_pedido is not null and p_abierto is not null
+     and t.local = p_location and t.numero_pedido = p_pedido and t.estado in ('C', 'R')
+     and t.fecha_registra >= p_abierto - interval '2 minutes' and t.fecha_registra < p_abierto + interval '18 hours'
+     and (t.pedido_abierto_en is null or abs(extract(epoch from t.pedido_abierto_en - p_abierto)) < 2)
+$$;
+
+-- (ronda 2/3) ¿El ticket ya tiene un registro? Directo (ticket_id), por un pedido escaneado abierto (número y apertura,
+-- también con la factura en «R») o, para cuentas divididas ya cerradas, por el cruce del Club.
 create or replace function public._pos_descuento_ya_registrado(p_ticket uuid)
 returns boolean
 language sql
@@ -204,6 +225,10 @@ security definer
 set search_path = public, pg_temp
 as $$
   select exists (select 1 from public.pos_descuento_usos u where u.ticket_id = p_ticket)
+      or exists (select 1 from public.pos_descuento_usos u join public.pos_ndf_tickets t on t.id = p_ticket
+                  where u.ticket_id is null and u.pos_pedido is not null and u.location_id = t.local
+                    and u.pos_pedido = t.numero_pedido
+                    and p_ticket = any (public._pos_descuento_facturas_del_pedido(u.location_id, u.pos_pedido, u.pos_abierto_en)))
       or exists (select 1 from public.pos_descuento_usos u join public.pos_ndf_tickets t on t.id = p_ticket
                   where u.ticket_id is null and u.pos_ref is not null and u.location_id = t.local
                     and u.jornada between public._pos_jornada(t.fecha_registra) - 1 and public._pos_jornada(t.fecha_registra)
@@ -292,19 +317,21 @@ begin
     select tk.*, public._pos_descuento_banda(tk.p) b from tk where p_turno is null or tk.tu = p_turno
   ),
   reg as (
-    select 'club_tarjeta'::text k, '10'::text rb, m.id, m.pos_ref pr, m.factura_pos fp, null::uuid tid,
+    select 'club_tarjeta'::text k, '10'::text rb, m.id, m.pos_ref pr, m.factura_pos fp, null::uuid tid, null::uuid[] pids,
            public._pos_jornada(coalesce((m.pos_ref->>'hora')::timestamptz, m.fecha_visita)) j
       from public.club_movimientos m
      where m.location_id = p_location and m.tipo = 'tarjeta'
        and m.fecha_visita >= v_ini - interval '1 day' and m.fecha_visita < v_fin + interval '1 day'
     union all
-    select 'club_socio', case when public._pos_descuento_banda(v.porcentaje) = '10' then '10' else '15' end, v.id, v.pos_ref, null, null,
+    select 'club_socio', case when public._pos_descuento_banda(v.porcentaje) = '10' then '10' else '15' end, v.id, v.pos_ref, null, null, null,
            public._pos_jornada(coalesce((v.pos_ref->>'hora')::timestamptz, v.registrada_en))
       from public.club_visitas_socio v
      where v.location_id = p_location and v.fecha between p_desde - 1 and p_hasta + 1
     union all
     select case u.tipo when 'empleado' then 'empleado' else 'club_anotado' end, case u.tipo when 'empleado' then '30' end,
-           u.id, u.pos_ref, null, u.ticket_id, u.jornada
+           u.id, u.pos_ref, null, u.ticket_id,
+           case when u.ticket_id is null and u.pos_pedido is not null
+                then public._pos_descuento_facturas_del_pedido(u.location_id, u.pos_pedido, u.pos_abierto_en) end, u.jornada
       from public.pos_descuento_usos u
      where u.location_id = p_location and u.jornada between p_desde - 1 and p_hasta + 1
   ),
@@ -312,8 +339,9 @@ begin
     select r.k, r.rb, r.id, r.j,
            public._pos_area_norm(r.pr->>'area') ar, public._pos_mesa_norm(r.pr->>'mesa') me,
            case when r.tid is not null then array[r.tid]
-                when r.pr is not null or r.fp is not null then public.club_cruce_facturas(p_location, r.pr, r.fp)
-                else '{}'::uuid[] end ids
+                else coalesce(r.pids, '{}'::uuid[])   -- (ronda 3) el pedido escaneado cruza con su factura también en «R»
+                     || case when r.pr is not null or r.fp is not null then public.club_cruce_facturas(p_location, r.pr, r.fp)
+                             else '{}'::uuid[] end end ids
       from reg r
   )
   select tb.id, tb.nf, tb.j, tb.fr, tb.tu, tb.ar, tb.me, tb.tot, tb.d, tb.p, tb.b,
@@ -520,6 +548,8 @@ declare
   v_via  text;
   v_nota text := nullif(btrim(coalesce(p_nota, '')), '');
   v_clave text;
+  v_pedido text;
+  v_abierto timestamptz;
 begin
   v_rol := public._pos_descuento_caja(p_location);
   if not public.club_puede_ver_local(p_location) then   -- (la guardia de supabase/club_local_manager.test.ts lo pide en el cuerpo)
@@ -561,7 +591,9 @@ begin
   if e.profile_id is not null and e.profile_id = auth.uid() then
     raise exception 'No podés registrar tu propio descuento: que lo registre otra persona' using errcode = 'P0001';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('pos_descuento:' || coalesce(p_ticket::text, p_location), 0));
+  -- (ronda 3) un candado por local para todos los caminos (aviso, escáner por pedido y por factura, anotar): dos aparatos
+  -- a la vez sobre el mismo pedido se ordenan y el segundo ve el registro del primero.
+  perform pg_advisory_xact_lock(hashtextextended('pos_descuento:' || p_location, 0));
   if p_ticket is not null then
     t := public._pos_descuento_ticket(p_location, p_ticket, v_rol);
     v_clave := 'f:' || t.numero_factura;
@@ -580,14 +612,16 @@ begin
       v_clave := 'f:' || (v_pos->>'numero_factura');
     else
       v_clave := 'p:' || (v_pos->>'pedido') || '@' || coalesce(v_pos->>'abierto_en', v_pos->>'visto', '');
+      v_pedido := v_pos->>'pedido';
+      v_abierto := coalesce(v_pos->>'abierto_en', v_pos->>'visto')::timestamptz;
     end if;
   end if;
   if exists (select 1 from public.pos_descuento_usos x where x.location_id = p_location and x.pos_clave = v_clave) then
     raise exception 'Ese pedido ya tiene un descuento registrado' using errcode = 'P0001';
   end if;
-  insert into public.pos_descuento_usos (location_id, tipo, employee_id, ticket_id, pos_ref, pos_clave, jornada, pct, descuento_crc, via,
-                                         qr_id, nota, registrado_por, client_op_id)
-  values (p_location, 'empleado', e.id, t.id, v_pos, v_clave,
+  insert into public.pos_descuento_usos (location_id, tipo, employee_id, ticket_id, pos_ref, pos_clave, pos_pedido, pos_abierto_en,
+                                         jornada, pct, descuento_crc, via, qr_id, nota, registrado_por, client_op_id)
+  values (p_location, 'empleado', e.id, t.id, v_pos, v_clave, v_pedido, v_abierto,
           coalesce(public._pos_jornada(t.fecha_registra), public._pos_jornada(now())),
           public._pos_descuento_pct(t.total_crc, t.servicio_crc, t.iva_crc, t.descuento_crc), t.descuento_crc, v_via,
           q.id, v_nota, auth.uid(), p_op)
@@ -631,7 +665,7 @@ begin
   if m.tipo <> 'socio' and not public.club_ve_ficha(m.location_id) then
     raise exception 'Ficha de otro local' using errcode = '42501';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('pos_descuento:' || p_ticket::text, 0));
+  perform pg_advisory_xact_lock(hashtextextended('pos_descuento:' || p_location, 0));
   t := public._pos_descuento_ticket(p_location, p_ticket, v_rol);
   -- (ronda 2) si el cruce ya lo da por registrado (tarjeta o visita de socio), no se anota otra vez.
   if exists (select 1 from public.pos_descuentos_cruce(p_location, public._pos_jornada(t.fecha_registra),
@@ -659,6 +693,7 @@ security definer
 set search_path = public, pg_temp
 as $$
   select coalesce(p_uso.ticket_id,
+                  (public._pos_descuento_facturas_del_pedido(p_uso.location_id, p_uso.pos_pedido, p_uso.pos_abierto_en))[1],
                   case when p_uso.pos_ref is not null then (public.club_cruce_facturas(p_uso.location_id, p_uso.pos_ref, null))[1] end)
 $$;
 
@@ -800,6 +835,7 @@ revoke all on function public._pos_descuento_usos_solo_insercion() from public, 
 revoke all on function public._pos_descuento_caja(text) from public, anon, authenticated;
 revoke all on function public._pos_descuento_ticket(text, uuid, text) from public, anon, authenticated;
 revoke all on function public._pos_descuento_ya_registrado(uuid) from public, anon, authenticated;
+revoke all on function public._pos_descuento_facturas_del_pedido(text, text, timestamptz) from public, anon, authenticated;
 revoke all on function public._empleado_qr_nuevo(uuid) from public, anon, authenticated;
 revoke all on function public._empleado_qr_resolver(text, text) from public, anon, authenticated;
 revoke all on function public._pos_descuento_uso_ticket(public.pos_descuento_usos) from public, anon, authenticated;

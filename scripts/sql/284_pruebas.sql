@@ -386,6 +386,34 @@ select pg_temp.r('H6 sin QR desde gerencia queda «vía gerencia» (con nota)',
   (select via from public.pos_descuento_usos where ticket_id = pg_temp.k('T30q')) = 'gerencia'
   and pg_temp.msg(pg_temp.reg_emp(pg_temp.k('MA'), 'T30c', null, pg_temp.k('EB'))) = 'Sin QR: escribí por qué (mínimo 5 letras)', pg_temp.kt('H6'));
 
+-- ── H7 · ronda 3: pedido abierto escaneado → su factura queda en «R» (cobrada, sin cierre del PoS) ──────────────────
+insert into public.pos_ndf_cursor (local, last_poll_at) values ('p284a', now()) on conflict (local) do update set last_poll_at = now(), last_error = null;
+insert into _k284 (k, t) values ('AB7', (now() - interval '20 minutes')::text);
+insert into public.pos_ndf_open (local, clave, id_pedido, mesa, area, updated_at, pedido_abierto_en, monto_estimado_crc)
+values ('p284a', 'pedido:h7:777', '777', '17', 'S', pg_temp.kt('AB7')::timestamptz, pg_temp.kt('AB7')::timestamptz, 8610);
+insert into _k284 (k, t) values ('H7a', pg_temp.reg_pos(pg_temp.k('CA'), '{"modo":"pedido","pedido":"777","clave":"pedido:h7:777"}', pg_temp.kt('QA3'))::text);
+-- el pedido se cobra: la factura entra en «R» con el mismo número de pedido y la misma apertura
+delete from public.pos_ndf_open where local = 'p284a' and clave = 'pedido:h7:777';
+insert into public.pos_ndf_tickets (id, local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area_factura,
+                                    mesa_factura, descuento_crc, servicio_crc, iva_crc, total_crc, pax_alerta, numero_pedido, pedido_abierto_en)
+values ('00000000-0000-4000-8284-0000000001a7', 'p284a', '9284021', now() - interval '5 minutes', 'R', 'salon', 'cajero', true, 'S', '17',
+        3000, 700, 910, 8610, 'ok', '777', pg_temp.kt('AB7')::timestamptz);
+insert into _k284 (k, id) values ('T777', '00000000-0000-4000-8284-0000000001a7');
+insert into _k284 (k, t) values ('H7b', pg_temp.reg_emp(pg_temp.k('CA'), 'T777', pg_temp.kt('QB'), null)::text);
+insert into _k284 (k, t) values ('H7c', pg_temp.reg_pos(pg_temp.k('CA'), '{"modo":"factura","numero_factura":"9284021"}', pg_temp.kt('QB'))::text);
+select pg_temp.r('H7 pedido abierto escaneado y su factura en «R»: aviso y escáner por factura no registran otra vez (1 registro) y el aviso no la muestra',
+  (pg_temp.kt('H7a')::jsonb->>'repetido') = 'false'
+  and pg_temp.msg(pg_temp.kt('H7b')::jsonb) = 'Ese pedido ya tiene un descuento registrado'
+  and pg_temp.msg(pg_temp.kt('H7c')::jsonb) = 'Ese pedido ya tiene un descuento registrado'
+  and (select count(*) from public.pos_descuento_usos where pos_pedido = '777' or ticket_id = pg_temp.k('T777') or pos_clave = 'f:9284021') = 1
+  and coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284021')->>'reg')::boolean, false)
+  and pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284021')->>'registro' = 'empleado',
+  pg_temp.kt('H7a') || pg_temp.kt('H7b') || pg_temp.kt('H7c'));
+select pg_temp.r('H8 el reporte liga el registro por pedido con su factura en «R» (monto y mesa)',
+  (select x->>'descuento_crc' from jsonb_array_elements(pg_temp.como(pg_temp.k('OW'),
+     format($q$(select jsonb_agg(r) from public.pos_descuento_empleado_detalle(%L::date, 'p284a', %L::uuid) r)$q$, public._pos_jornada(now()), pg_temp.k('EA')))) x
+    where x->>'mesa' = '17') = '3000');
+
 -- ── P2 · volumen de prod (~200 tickets con descuento en 31 jornadas + ~70 registros del Club, x2) ─────────────────
 create temp table _p2 (que text, ms numeric) on commit drop;
 insert into public.pos_ndf_tickets (local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area_factura, mesa_factura,
@@ -503,6 +531,14 @@ select pg_temp.mutar_n('M16 el escáner como antes de la ronda 2 (sin ticket, si
   array['if false then', 'if false then', 'values (p_location, ''empleado'', e.id, null, v_pos, null,'],
   $c$(pg_temp.msg(pg_temp.reg_pos(pg_temp.k('CA'), '{"modo":"factura","numero_factura":"9284018"}', pg_temp.kt('QB'))) = 'Ese pedido ya tiene un descuento registrado')$c$);
 
+select pg_temp.mutar('M17 el pedido escaneado solo cruza con facturas en «C» (como club_cruce_facturas)', 'public._pos_descuento_facturas_del_pedido(text,text,timestamptz)',
+  'and t.estado in (''C'', ''R'')', 'and t.estado = ''C''',
+  $c$(pg_temp.msg(pg_temp.reg_pos(pg_temp.k('CA'), '{"modo":"factura","numero_factura":"9284021"}', pg_temp.kt('QB'))) = 'Ese pedido ya tiene un descuento registrado'
+     and coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284021')->>'reg')::boolean, false))$c$);
+select pg_temp.mutar('M18 el aviso no usa el cruce por pedido (la factura en «R» vuelve a aparecer)', 'public.pos_descuentos_cruce(text,date,date,text)',
+  'else coalesce(r.pids, ''{}''::uuid[])', 'else ''{}''::uuid[]',
+  $c$(coalesce((pg_temp.fila(pg_temp.cruce(pg_temp.k('CA')), '9284021')->>'reg')::boolean, false))$c$);
+
 -- ── vuelta atrás ────────────────────────────────────────────────────────────────────────────
 create function pg_temp.rb() returns text language plpgsql as $f$
 begin
@@ -528,8 +564,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m284;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 47 or v_mut_mal > 0 or (select count(*) from _m284) <> 16 then
-    raise exception '284-FALLAN: pasaron % de % (esperados 47) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 49 or v_mut_mal > 0 or (select count(*) from _m284) <> 18 then
+    raise exception '284-FALLAN: pasaron % de % (esperados 49) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '284-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

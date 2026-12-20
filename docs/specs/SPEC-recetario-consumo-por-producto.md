@@ -6,7 +6,7 @@
 > consumo por producto».
 > **Decisiones del dueño (20-dic, por pop-up):** D-RC-1 a D-RC-6 y D-RC-8, la opción (a); D-RC-7, con texto propio
 > (§2.10). Están en §7. Decidir no es firmar una migración: cada PR con 🖊️ sigue pidiendo su firma (§5). Quedan dos
-> decisiones nuevas, D-RC-9 y D-RC-10.
+> decisiones nuevas, D-RC-9 y D-RC-10 (decididas por el dueño el 20-dic, las dos en (a)).
 > **Se apoya en** (y no contradice): la spec madre `SPEC-recetas-inventario-2026-12-10` (proyecto de Claude; D-RI-1 a
 > D-RI-11 firmadas el 10-dic), [SPEC-recetario-interactivo](SPEC-recetario-interactivo.md) (D1–D11 del 30-nov),
 > [SPEC-compras-stock-costos](../inventario/SPEC-compras-stock-costos.md) §7 y §8,
@@ -1291,8 +1291,8 @@ firmada. Ninguna frena los PR 1 a 11.
 
 | # | Decisión | Opciones | Por qué la primera | ¿Firma? |
 |---|---|---|---|---|
-| **D-RC-9** | Quién anota la comida del personal, y dónde | **(a)** El jefe de Cocina (y el de Barra, lo suyo), en la tablet, una vez por turno; gerencia puede anotar y anular · (b) Solo gerencia, en la app · (c) En el PoS, en una cuenta «Personal» en ₡0 | Lo sabe quien la cocina y son 3 toques; no hay que tocar el PoS, y lo que se come casi nunca es un plato de la carta | Sí (lo ve el personal; amplía lo que escribe la tablet) |
-| **D-RC-10** | Cómo llegan los tres renglones al P&L | **(a)** El P&L de la app (Finanzas) los muestra solos, restados del costo de ventas de comida y de bebida; el contador dice a qué cuenta va cada uno (PR 13) · (b) Solo un informe mensual, y el contador lo pasa a mano | Nadie copia números y el resultado del mes no cambia. Con (b) alcanza para empezar: es lo que hay desde el PR 12 hasta que salga el 13 | Sí (cambia cómo se muestra plata; lo valida el contador) |
+| **D-RC-9** · decidida 20-dic: (a) | Quién anota la comida del personal, y dónde | **(a)** El jefe de Cocina (y el de Barra, lo suyo), en la tablet, una vez por turno; gerencia puede anotar y anular · (b) Solo gerencia, en la app · (c) En el PoS, en una cuenta «Personal» en ₡0 | Lo sabe quien la cocina y son 3 toques; no hay que tocar el PoS, y lo que se come casi nunca es un plato de la carta | Sí (lo ve el personal; amplía lo que escribe la tablet) |
+| **D-RC-10** · decidida 20-dic: (a) | Cómo llegan los tres renglones al P&L | **(a)** El P&L de la app (Finanzas) los muestra solos, restados del costo de ventas de comida y de bebida; el contador dice a qué cuenta va cada uno (PR 13) · (b) Solo un informe mensual, y el contador lo pasa a mano | Nadie copia números y el resultado del mes no cambia. Con (b) alcanza para empezar: es lo que hay desde el PR 12 hasta que salga el 13 | Sí (cambia cómo se muestra plata; lo valida el contador) |
 
 ## 8. Métricas a 30 días
 
@@ -1374,8 +1374,8 @@ de ese PR.
 | 16 | Spec madre §7: R6, R7 y R8 con validación física del dueño | Solo las dos pantallas que ve el personal (la tablet del jefe, PR 4 y 11). Las de gerencia las recorre un agente por rol en staging (lección bb, 17-dic) y las juzga el contador con sus cuentas a mano | §5 |
 | 17 | D-RI-4 y R5 de la spec madre: las preparaciones contadas se desarman en sus ingredientes (`inv_productos.receta_id`) | La decisión queda igual; se construye después (N7). Hoy casi no se cuentan (1 producto); hasta entonces su fila dice «parcial: hay preparaciones contadas» | Después |
 | 18 | D-RI-6 y spec madre §4: lo marcado en ₡0 consume con su ficha y va como un renglón «cortesías» dentro del consumo teórico del área; la comida del personal no tiene registro | Cortesías y comida del personal salen del área: se costean con la receta, no entran en la diferencia ni en el food cost de Barra o de Cocina, y van a tres renglones propios (personal · cortesías comida · cortesías bebida). Se suma un registro en la app para lo que no pasa por el PoS (N9) | D-RC-7 (texto del dueño) · decidida 20-dic · PR 10 y 12 |
-| 19 | Esta spec, versión del 19-dic: no toca Finanzas; «Invitaciones o personal» era solo una nota que no cambiaba el número | El P&L recibe tres renglones que salen del costo de ventas sin cambiar el resultado (PR 13, si se elige D-RC-10 (a)); y anotar una cortesía o una comida del personal es un hecho que sí cambia la diferencia | D-RC-7 · D-RC-10 (abierta) |
-| 20 | Spec madre §8 y D-RC-6: el jefe ve lo suyo en la tablet, solo para leer y contestar | El jefe además **anota** en la tablet la comida del personal y las cortesías que no pasan por el PoS (sin ver plata) | D-RC-9 (abierta) · PR 12 |
+| 19 | Esta spec, versión del 19-dic: no toca Finanzas; «Invitaciones o personal» era solo una nota que no cambiaba el número | El P&L recibe tres renglones que salen del costo de ventas sin cambiar el resultado (PR 13, si se elige D-RC-10 (a)); y anotar una cortesía o una comida del personal es un hecho que sí cambia la diferencia | D-RC-7 · D-RC-10 (decidida 20-dic: a) |
+| 20 | Spec madre §8 y D-RC-6: el jefe ve lo suyo en la tablet, solo para leer y contestar | El jefe además **anota** en la tablet la comida del personal y las cortesías que no pasan por el PoS (sin ver plata) | D-RC-9 (decidida 20-dic: a) · PR 12 |
 
 ## Anexo · Cómo se midió (solo lectura)
 

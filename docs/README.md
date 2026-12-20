@@ -144,7 +144,8 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   en la tablet y la propone, gerencia publica en lote, los dos vínculos (lo que se vende → ficha; ingrediente → producto)
   en lote con sugerencias y deshacer, «Salud de recetas», costo por plato con avisos y «Consumo» (se gastó contra debió
   gastarse, con cobertura, «parcial» y el camino para investigar). Pantallas en texto, toques contados, modelo que reusa
-  la 246, la 248 y la 280, 30 casos borde, 11 PRs chicos y medición de prod (solo conteos). Se apoya en la spec madre
+  la 246, la 248 y la 280, 34 casos borde, 13 PRs chicos y medición de prod (solo conteos). Decisiones del dueño del 20-dic
+  anotadas (§7); cortesías y comida del personal como costo aparte (§2.10). Se apoya en la spec madre
   `SPEC-recetas-inventario-2026-12-10` (proyecto de Claude).
 - **[SPEC-COMANDA-GAPS.md](./SPEC-COMANDA-GAPS.md)** — 3 gaps priorizados para decidir: **Comp vs
   Void** (P&L), **fire-by-prep-time** (el campo prep ya existe), **revenue centers**.

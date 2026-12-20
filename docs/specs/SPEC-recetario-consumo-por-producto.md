@@ -4,6 +4,9 @@
 > construye con la firma del dueño (§5 y §7). **Fecha:** 2026-12-19. **Base:** `main` `c9bf351`, ledger de prod 286.
 > **Pedido del dueño (19-dic):** armar la spec del recetario, «efectivo y fácil en usabilidad para poder controlar bien el
 > consumo por producto».
+> **Decisiones del dueño (20-dic, por pop-up):** D-RC-1 a D-RC-6 y D-RC-8, la opción (a); D-RC-7, con texto propio
+> (§2.10). Están en §7. Decidir no es firmar una migración: cada PR con 🖊️ sigue pidiendo su firma (§5). Quedan dos
+> decisiones nuevas, D-RC-9 y D-RC-10.
 > **Se apoya en** (y no contradice): la spec madre `SPEC-recetas-inventario-2026-12-10` (proyecto de Claude; D-RI-1 a
 > D-RI-11 firmadas el 10-dic), [SPEC-recetario-interactivo](SPEC-recetario-interactivo.md) (D1–D11 del 30-nov),
 > [SPEC-compras-stock-costos](../inventario/SPEC-compras-stock-costos.md) §7 y §8,
@@ -55,7 +58,8 @@
 2. El manager aprueba cada lugar. Al aprobarlo, sus productos aparecen en «Consumo».
 3. El contador abre «Consumo»: ve los productos con más diferencia en colones y cuánto cubre el número. Abre los tres
    primeros (conteos, compras, lo vendido) y anota qué pasó.
-4. El jefe ve en la tablet sus 5 productos, en cantidades, y contesta lo que sabe.
+4. El jefe ve en la tablet sus 5 productos, en cantidades, y contesta lo que sabe. El jefe de Cocina anota qué comió el
+   personal en el turno (3 toques).
 5. El dueño ve en el Inicio «Consumo de la semana · 5 productos para mirar» y «3 platos subieron de costo». Entra solo
    si quiere el detalle.
 
@@ -68,10 +72,15 @@
 | **Ingrediente** | Lo que la ficha dice que lleva, con el nombre que usa la cocina | `inv_receta_insumos` (el glosario) |
 | **Producto** | Lo que se compra y se cuenta | `inv_productos` (el artículo) |
 
+**Cortesías y comida del personal (D-RC-7, decidida el 20-dic).** Son un costo aparte. Se calculan con la receta, **no
+entran en la diferencia ni en el food cost de Barra o de Cocina**, y tienen renglones propios para el P&L: comida del
+personal → costo de empleado; cortesías → costo de cortesías, separado en comida y bebida. El detalle está en §2.10.
+
 **Sin esperar ningún PR** (son toques del dueño o del manager, no código): en «📝 Recetas · lo que falta», tocar
 «Actualizar preguntas y prioridad» y prender la encuesta (ya está en prod; lo que respondan los jefes se va a ver cargado
 en la ficha de §2.1); y revisar y aprobar los lugares completos del conteo del 14-dic y del 21-dic (aprobar no vence):
-con eso hay consumo real desde la primera semana.
+con eso hay consumo real desde la primera semana. Y desde hoy, **cada cortesía se marca en el PoS con el plato o el
+trago real en ₡0**, no con el código genérico: así ya dice qué se regaló (§2.10).
 
 ## 1. Base de profundidad
 
@@ -134,8 +143,9 @@ Siete causas encadenadas. Las tres primeras son nuevas respecto de la spec madre
   el PR 10. Al «Food Cost» le quedan listas sus piezas (costo por plato, debió gastarse y se gastó); su informe por
   período sale después (§6).
 - **Cortesías y comida del personal.** Las cortesías se marcan con 3 códigos que no dicen qué se regaló (107 líneas en 6
-  meses) y la comida del personal no se marca (0 líneas). Ese consumo no deja rastro: va a aparecer como diferencia sin
-  explicar (decisión D-RC-7).
+  meses) y la comida del personal no se marca (0 líneas). Hoy ese consumo no deja rastro y se le cargaría al área como
+  diferencia sin explicar. El dueño decidió (D-RC-7) que son un costo aparte, con receta y con renglón propio en el
+  P&L: el diseño está en §2.10.
 
 ### 1.3 El dato crudo (prod, 19-dic, solo lectura)
 
@@ -286,12 +296,14 @@ finales. Todo en voseo y con palabras de cocina: «lleva», «rinde», «se apro
 | **Recetario → Salud** | Mismo módulo | Dueño, contador, manager de su local | Computadora, celular |
 | **Recetario → Costos** | Mismo módulo | Dueño, contador, manager de su local | Computadora, celular |
 | **Consumo** | Inventario → «🗂 Ver conteos», al lado de «Conteos» y «Stock» | Dueño, contador, manager; el jefe ve su parte en la tablet (D-RC-6) | Los tres |
+| **Cortesías y personal** (§2.10) | Para anotar: Satori Conteo → «Pendientes del jefe» y, para gerencia, dentro de «Consumo». Los colones: solo en «Consumo» | Anotan el jefe del área y gerencia; los colones los ve solo gerencia | Los tres |
 
 No se suma ninguna pestaña a Inventario (pedido del dueño del 2-dic). «Recetario» es un módulo más de la grilla del
 Inicio, con tres vistas para gerencia. Cuando se construya la vista de línea para el personal (fuera de esta spec), vive
 en el mismo módulo.
 
-**Qué cambia para el personal:** solo los jefes ven algo nuevo, y es una entrada dentro de «Pendientes del jefe». Quien
+**Qué cambia para el personal:** solo los jefes ven algo nuevo, y son entradas dentro de «Pendientes del jefe» (las
+recetas por revisar y, más adelante, «Cortesías y comida del personal»). Quien
 cuenta sigue contando igual. Nadie más ve nada distinto.
 
 ### 2.1 El jefe de Cocina o de Barra revisa una ficha y la propone
@@ -651,7 +663,9 @@ lugar del área: «Barra quedó anclada. El consumo del lun 21 al lun 28 está l
 │ Cobertura:   conteo 116 de 117 productos   ·   fichas de bebida 71 % de la venta               │
 │ PARCIAL: falta ligar el 29 % de la bebida vendida; lo que gastó aparece como diferencia.       │
 │                                                                              [ Ligar › ]       │
-│ Se gastó ₡ 1 240 000 · debió gastarse al menos ₡ 1 010 000 · diferencia hasta ₡ 230 000        │
+│ Se gastó ₡ 1 240 000 · debió gastarse al menos ₡ 1 048 000 · diferencia hasta ₡ 192 000        │
+│ Debió gastarse = lo vendido ₡ 1 010 000 + cortesías ₡ 38 000 + comida del personal ₡ 0         │
+│ Costo de Barra (sin cortesías ni personal): ₡ 1 202 000                                        │
 ├────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ Producto             había  entró  quedó  se gastó  debió gastarse*  diferencia*      ₡        │
 │ Producto X · botella  12,5    6     11      7,5         5,9            +1,6       28 800       │
@@ -668,16 +682,19 @@ lugar del área: «Barra quedó anclada. El consumo del lun 21 al lun 28 está l
 ├────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ Se gastó y ninguna ficha lo lleva: 9 productos · ₡ 64 000                         [ Ver ]      │
 │ Comprado y sin lugar de conteo: 31 productos                                   [ Ubicar ]      │
-│ Cortesías sin detalle en la semana: 4 · la comida del personal no se marca                     │
+│ Cortesías sin detalle en la semana: 4                                  [ Decir qué fue ]       │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Cómo se lee.**
 
 - **Se gastó** = había + entró − quedó, entre dos conteos de ese producto (§3.3). **Debió gastarse** = lo vendido por lo
-  que dice cada ficha; suma lo que se marcó en ₡0 con su plato, que en el detalle va en renglón aparte, «cortesías»
-  (D-RI-6). **Diferencia** = se gastó − debió gastarse. En más: se fue producto. En menos: porciones chicas, una ficha
-  que dice de más o una compra sin cargar.
+  que dice cada ficha, **más** las cortesías y la comida del personal que están anotadas con su plato (§2.10): son
+  producto que salió con permiso. **Diferencia** = se gastó − debió gastarse. En más: se fue producto. En menos:
+  porciones chicas, una ficha que dice de más o una compra sin cargar.
+- **Cortesías y personal van aparte (D-RC-7).** La diferencia del área nunca los incluye. Y el renglón «Costo de Barra»
+  (o de Cocina) es lo que se gastó **menos** esos dos: es el número que usa el food cost del área. Lo que se regaló y
+  lo que comió el personal se muestran en sus propios renglones y de ahí van al P&L.
 - En la unidad en que se cuenta (botellas, kilos, unidades). Los colones, solo para gerencia.
 - **Es la misma cuenta que ya hace la revisión.** «Ver conteos» ya muestra, lugar por lugar, «Vez pasada · Compras ·
   Consumo», y pone «—» cuando el producto está en más de un lugar (pasa con 113 de 261). Acá se suma el producto
@@ -686,8 +703,9 @@ lugar del área: «Barra quedó anclada. El consumo del lun 21 al lun 28 está l
 - Orden: por la diferencia en colones, la más grande arriba, sin importar el signo.
 - **«Se gastó y ninguna ficha lo lleva»:** productos contados que ninguna ficha usa. O falta ligar un ingrediente, o el
   producto no es de receta: ahí mismo se marca «no va en recetas» (ya existe) y sale del informe.
-- **«Cortesías sin detalle»:** cuántas veces se marcó una cortesía sin decir qué se regaló. No se puede descontar: es
-  parte de la diferencia (D-RC-7).
+- **«Cortesías sin detalle»:** cuántas veces se marcó en el PoS una cortesía con el código genérico, que no dice qué
+  se regaló. Con «Decir qué fue» se elige el plato o el trago (2 toques) y deja de ser diferencia: pasa al costo de
+  cortesías. La que nadie detalla sigue contada ahí, a la vista, y queda dentro de la diferencia: nunca se inventa.
 
 **Cobertura: dos números siempre arriba, y al pie lo que no se cuenta.**
 
@@ -743,13 +761,14 @@ Muchas diferencias son un conteo mal hecho: así se arreglan el mismo día y no 
 | Faltaba cargar una compra | Abre las compras de ese producto en esas fechas. Cuando la compra entra, la fila se recalcula sola |
 | El conteo estaba mal | Si la fecha todavía admite reconteo (hasta el día siguiente), «Pedir reconteo» (ya existe). Si no, queda anotado para mirarlo en el próximo conteo |
 | La ficha lleva más | Abre la ficha para corregirla. Si «corrige un error», también recalcula esta semana |
-| Se rompió o se tiró · Invitaciones o personal | Guarda la nota con la cantidad. No cambia el número: la merma como movimiento es otra spec |
+| Se rompió o se tiró | Guarda la nota con la cantidad. No cambia el número: la merma como movimiento es otra spec |
+| Invitaciones o personal | Abre «Cortesías y comida del personal» (§2.10) con el producto y las fechas ya puestos. Lo que se anota ahí es un hecho: sale de la diferencia y pasa a su renglón. Hasta que salga el PR 12, guarda solo la nota |
 | Todavía no sé | La fila sigue «para mirar» |
 
 La fila anotada pasa a «Revisado: …» con quién y cuándo, y baja de la lista «para mirar». Un número solo cambia cuando
 cambia un hecho (una compra, un conteo, una ficha), nunca por una nota.
 
-**Lo que ve el jefe** (si se firma D-RC-6), en Satori Conteo, después del conteo, en cantidades y sin colones:
+**Lo que ve el jefe** (D-RC-6, decidida), en Satori Conteo, después del conteo, en cantidades y sin colones:
 
 ```
 ┌ Barra · lo que más se fue esta semana ─────────────┐
@@ -763,7 +782,8 @@ cambia un hecho (una compra, un conteo, una ficha), nunca por una nota.
 ```
 
 Son hasta 5 productos del área, los de mayor diferencia en cantidad relativa, y solo los que están fuera del margen de
-medida. Por producto, nunca por persona.
+medida. Por producto, nunca por persona. «Lo vendido pide» ya incluye las cortesías y la comida del personal anotadas:
+al jefe no se le pregunta por algo que salió con permiso.
 
 ### 2.8 Por aparato y sin señal
 
@@ -775,9 +795,11 @@ medida. Por producto, nunca por persona.
 | Ligar | — | Una tarjeta por fila | Tabla | No se liga sin señal (lo dice) |
 | Costos | — | Tarjetas | Tabla | Última lectura, con su hora |
 | Consumo | Lista del jefe | Tarjetas | Tabla | Último informe, «guardado hoy 11:40» |
+| Cortesías y personal | Anotar, en dos columnas | Anotar · ver los renglones | Tabla con los renglones | Lo anotado se guarda en el aparato y sale con la señal (dice «sin enviar»), como el conteo |
 
 - **Sin señal se lee todo lo último y no se escribe nada que otro tenga que aprobar**: no se encolan publicaciones ni
-  vínculos (evita publicar algo viejo). La única escritura que espera señal es el «Enviar» del jefe, y lo dice.
+  vínculos (evita publicar algo viejo). Las únicas escrituras que esperan señal son el «Enviar» del jefe y lo anotado en
+  «Cortesías y personal», y lo dicen.
 - Lo guardado para leer se borra al cerrar sesión (en la app) o al revocar el aparato (en la tablet). En la tablet nunca
   hay costos, ni guardados ni en la respuesta del servidor.
 
@@ -796,6 +818,108 @@ medida. Por producto, nunca por persona.
 | Deshacer cualquier lote | 1 | «Deshacer» |
 | Ver de dónde sale el costo de un plato | 2 | Costos → el plato |
 | De una diferencia a su causa | 3 | Inicio → «Consumo de la semana» → el producto |
+| Anotar la comida del personal del turno | 3 | «Comida del personal» → «Igual que ayer» (o la comida y las porciones) → «Listo» |
+| Decir qué fue una cortesía sin detalle | 2 | La cortesía → el plato o el trago |
+
+### 2.10 Cortesías y comida del personal: un costo aparte (D-RC-7)
+
+**Lo que decidió el dueño (20-dic), con sus palabras:** «Son un costo, se registran por separado; la comida del personal
+va al P&L como costo de empleado. Las cortesías van al P&L como un costo separado, de comida o de bebida según
+corresponda, para no cargarlo sobre el desempeño del área.»
+
+**Las cuatro reglas.**
+
+1. **Se costean con la receta.** Cada cortesía y cada comida del personal es una ficha (o un producto) por una
+   cantidad. Su costo es el de la ficha ese día: solo ingredientes, sin IVA, el mismo costo que usa «Costos» (§2.6).
+2. **Nunca entran en la diferencia ni en el food cost del área.** En cantidades, lo anotado se suma a «debió gastarse»:
+   no aparece como producto que se fue. En colones, se resta del costo del área: Barra y Cocina se miden solo por lo que
+   se vendió.
+3. **Tienen renglones propios para el P&L**, por local y por mes:
+
+| Renglón | Qué junta | A dónde va en el P&L |
+|---|---|---|
+| **Comida del personal** | Todo lo que comió y tomó el personal, sea de Cocina o de Barra | Costo de empleado |
+| **Cortesías · comida** | Lo que se regaló y es de una ficha de Cocina (o un producto de comida) | Costo de cortesías, comida |
+| **Cortesías · bebida** | Lo que se regaló y es de una ficha de Barra (o un producto de bebida) | Costo de cortesías, bebida |
+
+4. **Lo que no dice qué fue no tiene costo.** Queda contado como «sin detalle», a la vista. No se le pone un promedio.
+
+**De dónde sale el plato regalado.** Hay dos fuentes, y cada cosa entra por una sola.
+
+| Fuente | Qué es | Cómo se anota | Qué hace falta |
+|---|---|---|---|
+| **El PoS, en ₡0 con el plato real** | La cortesía que pasa por una cuenta: el salonero marca el plato o el trago de verdad y lo deja en ₡0 | Como hoy se marca cualquier plato. No se usa más el código genérico | Nada de código: es una instrucción al equipo. Gasta con su ficha apenas el código esté ligado (PR 7) |
+| **El PoS, con el código genérico** | La cortesía que igual se marcó como «cortesía» a secas | Aparece en «Cortesías sin detalle». Gerencia o el jefe tocan «Decir qué fue» y eligen el plato: queda atada a esa línea del PoS y no se cuenta dos veces | PR 12 |
+| **La app, «Cortesías y comida del personal»** | Lo que no pasa por el PoS: la comida del personal de cada turno, el trago que invita la casa sin cuenta, una degustación | El jefe del área, en la tablet, o gerencia: qué fue, cuánto y para qué | PR 12 |
+
+**La pantalla de la tablet** (Satori Conteo → «Pendientes del jefe»). Sin colones, como todo lo del aparato.
+
+```
+┌ Cocina · Cortesías y comida del personal · hoy, lun 28-dic ───────────┐
+│  [ Comida del personal ]      [ Cortesía ]                            │
+├───────────────────────────────────────────────────────────────────────┤
+│ ¿Qué comió el personal en este turno?                                 │
+│   [ Igual que ayer: «Comida del día A» × 14 porciones ]               │
+│   [ Una comida del día ]  [ Un plato de la carta ]  [ Un producto ]   │
+│                                                                       │
+│ Anotado hoy                                                           │
+│   Comida del personal · «Comida del día A» × 14 · mediodía  [ Anular ]│
+│   Cortesía · «Plato A» × 2 · la marcó el PoS (mesa)                   │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- **Comida del personal.** «Una comida del día» es una ficha de preparación como cualquier otra, de un tipo propio: el
+  jefe la escribe una vez (qué lleva para cuántas porciones) y después la elige y pone las porciones. «Un plato de la
+  carta» o «un producto» (una bebida, una fruta) sirven para lo suelto. «Igual que ayer» repite lo último en un toque.
+- **Cortesía.** El plato o el trago, la cantidad y un motivo de una lista corta (invitación de la casa · un error o una
+  demora · degustación · otro, con nota). Si pasó por una cuenta, no se anota acá: va por el PoS.
+- **«Anotado hoy»** muestra también lo que el PoS ya marcó en ₡0, en gris y sin poder tocarlo: así nadie lo anota de
+  nuevo.
+- **Anular, no borrar.** Lo anotado se puede anular hasta el día siguiente; después lo anula gerencia. Queda quién y
+  cuándo.
+- **Quién.** En Cocina, el jefe de Cocina; en Barra, el jefe de Barra; gerencia, cualquiera de su local. Se anota quién
+  lo cargó, no quién comió: es por plato, nunca por persona.
+
+**Lo que ve gerencia** (dueño, contador y manager de su local), dentro de «Consumo»:
+
+```
+┌ Cortesías y comida del personal · diciembre · Santa Teresa ─────────────────────┐
+│ Comida del personal             ₡ 310 000    62 anotaciones                     │
+│ Cortesías · comida              ₡  84 000    21 platos                          │
+│ Cortesías · bebida              ₡  38 000    17 tragos                          │
+│ Sin costo todavía: 3 (su ficha está incompleta)              [ Ver ]            │
+│ Cortesías sin detalle: 4 (no dicen qué se regaló)            [ Decir qué fue ]  │
+│ Días sin comida del personal anotada: 2                      [ Ver ]            │
+└─────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- Cada renglón se abre: el día, qué fue, cuánto, quién lo anotó y de dónde vino (PoS o app).
+- **«Sin costo todavía»** es lo anotado cuya ficha no está publicada o tiene el costo incompleto. El monto del renglón
+  dice «al menos» mientras haya alguna. Se completa solo cuando la ficha se completa.
+- **«Días sin comida del personal anotada»:** si un día con venta no tiene ninguna, lo dice. Es el control de que el
+  registro se hace.
+
+**Las 107 cortesías genéricas del pasado.** No se reconstruyen ni se les inventa un costo: nadie puede saber hoy qué se
+regaló. Quedan como un número, «107 cortesías sin detalle entre junio y diciembre». No tuercen nada: son anteriores al
+primer período con consumo (los conteos del 14 y del 21-dic), así que no caen dentro de ninguna diferencia. El P&L de
+esos meses no se toca. «Decir qué fue» se ofrece solo para las cortesías genéricas de los últimos 14 días, mientras
+alguien se acuerda.
+
+**Qué toca del P&L y del contador.**
+
+- **No crea plata nueva: la cambia de renglón.** Lo regalado y lo comido ya está pagado en las compras, que hoy caen
+  enteras en el costo de ventas. Los tres renglones salen de ahí: el costo de ventas de comida baja lo que suman
+  «Comida del personal» (su parte de comida) y «Cortesías · comida»; el de bebida, lo mismo con lo suyo. El resultado
+  final del mes no cambia.
+- **Esta spec entrega la lectura**, por local y por mes, con los tres montos y lo que les falta. No escribe en Caja, en
+  `cash_movements` ni en ningún asiento.
+- **Cómo llega al P&L de la app** (módulo Finanzas) es la decisión nueva **D-RC-10**: tres renglones nuevos que se
+  calculan solos (PR 13), o un informe que el contador pasa a mano.
+- **Lo que hace el contador:** dice a qué cuenta va cada renglón; revisa los tres montos cada mes antes de cerrarlo; y
+  define el tratamiento fiscal de la comida del personal y de las cortesías. Eso último no lo decide esta spec: acá
+  solo sale el costo.
+- **Mes cerrado:** una vez que el contador cierra el mes, lo que se anote o se anule después de ese mes no lo cambia:
+  aparece como ajuste en el mes en que se anotó.
 
 ## 3. Modelo y esquema
 
@@ -833,6 +957,7 @@ fijo, rol y local), con «quién y cuándo», y **sin ninguna columna de plata**
 | N6 | `inv_consumo_notas` | «Miré esta diferencia y fue por…» (solo inserta) | `location_id` · `area` · fechas A y B · producto o ingrediente · `causa` (lista cerrada) · cantidad y nota · empleado o perfil | 11 |
 | N7 | `inv_productos.receta_id` | «Este producto es una preparación de la casa» | FK a una ficha de tipo preparación (R5 de la spec madre) | Después |
 | N8 | `inv_insumo_preguntas` | Una pregunta de gerencia al jefe sobre un ingrediente | `location_id` · `area` · `insumo_id` · `tipo` (con qué producto · cuánto pesa 1 litro · cuánto pesa 1 unidad · cuántos mililitros tiene 1 unidad) · `producto_id` (en las de conversión) · `estado` (pendiente · respondida · anulada) · la respuesta (los productos elegidos, el número o «no sé») · quién preguntó · empleado y aparato o perfil que contestó. La respuesta no cambia nada: vuelve como sugerencia | 6 |
+| N9 | `inv_consumo_fuera_venta` | Una cortesía o una comida del personal anotada en la app, o el detalle de una cortesía genérica del PoS (solo inserta; se anula, no se borra) | `id` (lo pone el aparato: reintento seguro) · `location_id` · `dia` · `area` · `motivo` (cortesía · comida del personal) · `receta_id` o `producto_id` · `cantidad` y unidad · motivo corto y nota · la línea del PoS que detalla (única: una línea genérica se detalla una sola vez) · empleado y aparato o perfil · anulado por y cuándo | 12 |
 
 Las tablas se crean «si no existen» y la vuelta atrás no borra decisiones de personas (regla de la 229).
 
@@ -844,7 +969,7 @@ Las tablas se crean «si no existen» y la vuelta atrás no borra decisiones de 
 | `recetario_jefe_fichas` (por aparato o por sesión) | Las fichas del área con su contenido, los huecos, lo ya respondido y la revisión abierta. Lista blanca: sin plata | Jefe vigente del área en ese local | No |
 | `recetario_jefe_guardar` · `recetario_jefe_enviar` | Guarda la revisión (idempotente por `id`) y la envía | Ídem | N1 |
 | `recetario_propuestas(local)` | Lo que hay para publicar: «antes y ahora» y avisos | Gerencia | No |
-| `recetario_propuestas_publicar(ids, op, tipo de cambio, desde)` | Por cada una: arma el borrador de quien publica con `recetario_version_guardar` y publica con `recetario_version_publicar` (las de la 246); descarta el borrador importado que nadie tocó; una transacción, un lote | Dueño (y contador, si se firma D-RC-2) | Versiones (por la 246), N1, N2, N5 |
+| `recetario_propuestas_publicar(ids, op, tipo de cambio, desde)` | Por cada una: arma el borrador de quien publica con `recetario_version_guardar` y publica con `recetario_version_publicar` (las de la 246); descarta el borrador importado que nadie tocó; una transacción, un lote | Dueño y contador (D-RC-2, decidida) | Versiones (por la 246), N1, N2, N5 |
 | `recetario_propuesta_devolver` | Devuelve al jefe con motivo | Quien publica | N1 |
 | `inv_receta_pos_lote` · `inv_insumo_producto_lote` | Aceptan un lote de vínculos. La base vuelve a validar cada fila. `op` hace que un reintento sin señal no duplique («ya estaba»). Las opciones que crean una ficha lo hacen por la 246 (abajo) | Dueño, contador y manager de ese local | N3, N4, N5; fichas, por la 246 |
 | `inv_insumo_pregunta_crear` · `inv_insumo_preguntas_jefe` (por aparato o por sesión) · `inv_insumo_pregunta_responder` | Gerencia pregunta; el jefe ve las de su área y contesta. Lista blanca: nombres de ingredientes y de productos (el de la pregunta y los que su área cuenta); sin plata ni proveedor | Gerencia de ese local · jefe vigente del área | N8 |
@@ -854,9 +979,11 @@ Las tablas se crean «si no existen» y la vuelta atrás no borra decisiones de 
 | `inv_consumo_real(local, área, A, B)` | Por producto: había, entró, quedó, se gastó; o por qué no se puede | Gerencia | No |
 | `inv_consumo_teorico(local, desde, hasta)` | Por ingrediente: lo que pide lo vendido; y las tres listas de lo que no se pudo calcular | Gerencia | No |
 | `inv_consumo_producto(local, área, A, B)` | Junta las dos por grupo de consumo, con las dos coberturas | Gerencia | No |
-| `inv_consumo_jefe` (por aparato o por sesión) | Hasta 5 productos del área, en cantidades | Jefe (si se firma D-RC-6) | N6 |
+| `inv_consumo_jefe` (por aparato o por sesión) | Hasta 5 productos del área, en cantidades | Jefe (D-RC-6, decidida) | N6 |
+| `inv_fuera_venta_jefe` · `inv_fuera_venta_anotar` · `inv_fuera_venta_anular` (por aparato o por sesión) | Lo anotado hoy en el área (con lo que el PoS marcó en ₡0, solo para leer) · anota (idempotente por `id`) · anula. Lista blanca: sin plata | Jefe vigente del área · gerencia de ese local | N9 |
+| `inv_fuera_venta_costo(local, desde, hasta)` | Los tres renglones (comida del personal · cortesías comida · cortesías bebida) con su costo por receta, lo que todavía no tiene costo y las cortesías sin detalle. Junta las dos fuentes sin repetir | Dueño, contador, manager de su local | No |
 
-Si se firma D-RC-2 (el contador también publica), cambia una línea de permiso en tres funciones de la 246
+Con D-RC-2 decidida (el contador también publica), cambia una línea de permiso en tres funciones de la 246
 (`_recetario_puede_escribir`, `recetario_insumo_guardar`, `recetario_receta_guardar`), con guarda de md5 del cuerpo
 vivo. Además se llena el gancho `_inv_freno_baja_articulo`, que la 229 dejó vacío para frenos como este (si otro PR
 lo llenó antes, se le suma esta condición sin sacar la suya). Ninguna otra función viva se reemplaza, y `inv_stock`
@@ -864,7 +991,7 @@ queda igual.
 
 **Quién puede crear una ficha al ligar.** «Se vende tal cual», «Pedir la ficha» y «En realidad es una preparación»
 crean una ficha, y eso pasa por las funciones de la 246 con el permiso de quien toca: el dueño, en la base; el
-manager, como variante de su local (la 246 ya se lo permite); el contador, solo si se firma D-RC-2. Sin D-RC-2, al
+manager, como variante de su local (la 246 ya se lo permite); el contador, desde que el PR 3 aplique D-RC-2 (ya decidida). Hasta entonces, al
 contador esas tres opciones le salen grises («lo decide el dueño o el manager») y el resto del lote lo liga igual.
 
 **El retiro y la 246.** La 246 no conoce el retiro y no se cambia. Por eso toda lectura nueva pasa por
@@ -874,7 +1001,7 @@ dejan pasar un ciclo). Y si se vuelve a publicar una ficha igual a su última ve
 contesta «sin cambios» y no crea otra: en ese caso se anula el retiro (para eso guarda «anulado por»).
 
 **Numeración.** Cada migración toma su número al abrir el PR de construcción, en
-`supabase/migraciones-reservadas.json` (bloque `operacion3`, 250–299). Esta spec pide seis y al bloque le quedan nueve
+`supabase/migraciones-reservadas.json` (bloque `operacion3`, 250–299). Esta spec pide siete (la séptima es la de cortesías y personal, PR 12) y al bloque le quedan nueve
 libres (del 291 al 299, al 19-dic a la noche): si otros PRs los toman antes, se abre el bloque siguiente y lo ratifica
 el dueño con la primera firma.
 
@@ -894,18 +1021,25 @@ el dueño con la primera firma.
    tanda ÷ su rinde × cantidad. Si falta algo: «incompleto», con el parcial como «al menos».
 6. **Debió gastarse** (teórico), por ingrediente = por cada día y cada código: unidades vendidas × porciones × lo que pide
    la ficha que valía ese día, abierta hasta ingredientes. Unidades: facturas cerradas, día de Costa Rica, redondeo por
-   línea (la regla de la 198). Las líneas en ₡0 de algo con ficha van aparte, a «cortesías» (D-RI-6).
+   línea (la regla de la 198). Solo cuenta lo cobrado: las líneas en ₡0 de algo con ficha no entran acá, van a
+   «cortesías» (punto 13).
 7. **Se gastó** (real), por producto = total contado en A + compras − notas de crédito del período − total contado en B.
    El total contado es la suma de todos sus lugares, de cualquier área, y existe solo si todos están completos y
    aprobados. Se cuenta a la apertura: una compra del día A entra en el período; una del día B, en el siguiente.
 8. **Grupo de consumo.** Los ingredientes y productos unidos por vínculos forman un grupo. Casi siempre es uno a uno. La
    comparación se hace **por grupo**: con un solo producto, en su unidad de conteo; con un ingrediente y varios
    productos, en la unidad del ingrediente ya limpio; con varios de los dos lados, en colones, con el detalle de cada uno.
-9. **Diferencia** = real − teórico. En colones: por el costo del ingrediente, el mismo para los dos lados (es diferencia
+9. **Diferencia** = real − teórico − cortesías − comida del personal (punto 13). En colones: por el costo del ingrediente, el mismo para los dos lados (es diferencia
    de cantidad, no de precio).
 10. **Cobertura de fichas** = venta del rubro del área con ficha publicada y completa ÷ venta del rubro. **Cobertura del
     conteo** = productos con real ÷ productos con lugar en el área.
 11. **Margen de medida** = lo mayor entre medio paso de conteo por cada lectura y el 3 % del teórico.
+13. **Cortesías y comida del personal** (D-RC-7). Por ingrediente, igual que el punto 6, pero con otras unidades: las
+    líneas del PoS en ₡0 de un código ligado a una ficha, más lo anotado en la app y no anulado (N9). Una línea genérica
+    del PoS cuenta solo si alguien dijo qué fue. Su costo = cantidad × costo de la ficha ese día (punto 5). Se reparte en
+    tres renglones: comida del personal; cortesías de comida; cortesías de bebida (según el área de la ficha o el rubro
+    del producto). **Costo del área** = real en colones − esos tres, cada uno en su área: es el único costo que se usa
+    para el food cost de Barra o de Cocina.
 12. **Preparación contada** (después): un producto que es una preparación se desarma con su ficha: lo contado ÷ el
     rinde × lo que lleva de cada ingrediente (D-RI-4).
 
@@ -928,6 +1062,7 @@ Se numeran RC para no confundirlas con las I1–I18 del flujo de compras (I5 sig
 | RC-11 | Quien revisa no publica lo suyo: el jefe propone y gerencia publica |
 | RC-12 | Ningún total de costo o de consumo se muestra sin su cobertura |
 | RC-13 | Por producto, nunca por persona: ninguna lectura de consumo devuelve quién vendió, contó o preparó |
+| RC-14 | Las cortesías y la comida del personal nunca entran en la diferencia ni en el costo de un área: se costean con la receta y van a sus tres renglones. Cada una se cuenta una sola vez (por el PoS o por la app), y la que no dice qué fue no tiene costo |
 
 ### 3.5 Permisos por rol y local
 
@@ -943,6 +1078,8 @@ Se numeran RC para no confundirlas con las I1–I18 del flujo de compras (I5 sig
 | Cargar una conversión | Sí, cuando se le pregunta | Sí | Sí | Sí | No |
 | Ver costo por plato y colones | **Nunca** | Sí | Sí | Sí | **Nunca** |
 | Ver consumo por producto | Hasta 5, en cantidades (D-RC-6) | Sí | Sí | Sí | No |
+| Anotar una cortesía o la comida del personal | Sí, su área | Sí | Sí | Sí | No |
+| Ver el costo de cortesías y de personal | **Nunca** | Sí | Sí | Sí | **Nunca** |
 | Deshacer un lote | — | Los suyos | Sí | Sí | — |
 
 - **Multi-local:** la ficha base es de la marca; los dos vínculos, las lecturas de costo y el consumo son por local.
@@ -987,7 +1124,7 @@ Todos los nombres y montos son ficticios.
 | 4 | **Preparación contada** (después, N7) | Se desarma en sus ingredientes | Quedan 2 000 g de P en la cámara: son 2 000 ÷ 900 × 600 = 1 333 g de Dos que no se gastaron. Hasta construirlo, la fila dice «parcial: hay preparaciones contadas» |
 | 5 | **Se vende tal cual** (reventa) | Ficha de una línea, creada en un toque junto con su vínculo | «Bebida en botella» = 1 botella de 330 ml de «Producto X»: 140 vendidas son 140 botellas. «Copa» = 150 ml de una botella de 750 ml: 37 copas son 5 550 ml = 7,4 botellas |
 | 6 | **No gasta producto** | Cuenta como decidido; no descuenta nada | «PERSONAS» × 1 530 en ₡0 → 0. Igual: propina, envío, tarjeta de regalo |
-| 7 | **Cortesía en ₡0** | Con el plato real: gasta con su ficha y va a la línea «cortesías» (D-RI-6). Con un código genérico: no dice qué se regaló | «Plato A» × 3 en ₡0 → 360 g de Uno, en «cortesías». «CORTESÍA» × 4 → nada; suma a «cortesías sin detalle: 4» y queda en la diferencia |
+| 7 | **Cortesía en ₡0** | Con el plato real: gasta con su ficha, va al renglón «cortesías» (comida o bebida) y no entra en la diferencia del área (D-RC-7). Con un código genérico: no dice qué se regaló hasta que alguien toque «Decir qué fue» | «Plato A» × 3 en ₡0 → 360 g de Uno, a «Cortesías · comida». «CORTESÍA» × 4 → nada; suma a «cortesías sin detalle: 4» y sigue en la diferencia. Si de una se dice «fue un Trago B», pasa a «Cortesías · bebida» y quedan 3 |
 | 8 | **Varios productos para un ingrediente** | Costo pesado por lo comprado; real sumado; cada producto con lo que se aprovecha | «Ingrediente tres» ← P1 (se aprovecha 76 %, 30 kg a ₡ 6 000 el kilo) y P2 (70 %, 10 kg a ₡ 5 000): dan 22,8 + 7 = 29,8 kg limpios por ₡ 230 000 → **₡ 7 718 el kilo limpio**. Se gastaron 9 kg de P1 y 3 de P2 = 8,94 kg limpios; lo vendido pide 8,4 → +0,54 kg (₡ 4 168) |
 | 9 | **Un producto para dos ingredientes** | Un solo grupo de consumo, en la unidad del producto | «Ingrediente J», que la ficha mide en mililitros (1 kilo del producto da 450 ml), e «Ingrediente K», que mide en unidades (cada una pesa 80 g), salen del mismo producto por kilo. Lo vendido pide 3 000 ml de J y 30 unidades de K = 6,67 + 2,4 = 9,07 kg; se gastaron 10 → +0,93 kg |
 | 10 | **Un código del PoS cambia de significado** | El vínculo tiene fecha; cambiar el nombre en el PoS dispara un aviso | El 1042 era «Plato A»; desde el 15-ene el PoS lo usa para «Plato B». Aviso en Salud: «El 1042 cambió de nombre el 15-ene. ¿Sigue siendo la misma ficha?» → «No: desde el 15-ene es Plato B». Lo vendido del 11 al 14 gasta A; del 15 en adelante, B. Medido: pasó con 3 códigos en un año |
@@ -1011,15 +1148,21 @@ Todos los nombres y montos son ficticios.
 | 28 | **Dos ingredientes que son el mismo** | Ligados al mismo producto quedan en un grupo; unirlos en el glosario es del dueño (246) | «Ingrediente L» e «Ingrediente L grande» → el mismo producto |
 | 29 | **Venta después de medianoche** | Día de calendario de Costa Rica, como Ventas | Medido: 0,1 % de las facturas de 90 días cae entre las 0 y las 6 h |
 | 30 | **Producto con lugares en Barra y en Cocina** | Un solo consumo por producto, con todos sus lugares de las dos áreas y las mismas dos fechas; sale en las dos listas, marcado | Medido: hoy no hay ninguno (117 solo en Barra y 144 solo en Cocina). Si un día lo hay, la fila dice «también se cuenta en Cocina» y espera los dos conteos |
+| 31 | **Lo mismo anotado dos veces** (el PoS en ₡0 y la app) | La pantalla muestra lo que el PoS ya marcó; si igual se anota, gerencia ve «posible repetido: mismo plato, mismo día» y anula uno. Nunca se anula solo | «Plato A» × 2 en ₡0 por el PoS y «Plato A» × 2 anotado a mano el mismo día → aviso |
+| 32 | **Comida del personal con una ficha incompleta** | Cuenta en cantidades para lo que sí está escrito; su costo dice «al menos» y suma a «sin costo todavía» | «Comida del día A» lleva 3 ingredientes y uno sin producto → costo «al menos ₡ 9 000» |
+| 33 | **Trago que toma el personal** | Va a «Comida del personal» (costo de empleado), no a cortesías: lo decide el motivo, no el área. Sale del costo de Barra | 6 bebidas anotadas como «personal» → costo de empleado; Barra no las carga |
+| 34 | **Se anota después de cerrado el mes** | No cambia el mes cerrado: aparece como ajuste en el mes en que se anotó | Una cortesía del 30-ene detallada el 6-feb, con enero ya cerrado → ajuste en febrero |
 
 ## 5. Plan de PRs por fases chicas
 
-Once PRs. Cada uno deja algo que se usa el mismo día en que sale. Tres caminos de trabajo humano corren **en paralelo**
+Trece PRs: los once del plan original, en el mismo orden (D-RC-8, opción (a), decidida el 20-dic), más dos que salen de
+D-RC-7. Cada uno deja algo que se usa el mismo día en que sale. Tres caminos de trabajo humano corren **en paralelo**
 porque no dependen entre sí: los jefes revisan fichas, el contador liga, y el conteo da consumo real. Como máximo tres
 agentes a la vez.
 
 **Paso 0, sin código:** «Actualizar preguntas y prioridad» y prender la encuesta «Recetas · lo que falta»; revisar y
-aprobar los lugares completos de los conteos del 14 y del 21-dic.
+aprobar los lugares completos de los conteos del 14 y del 21-dic; y avisar al equipo que cada cortesía se marca en el
+PoS con el plato o el trago real en ₡0.
 
 | PR | Qué entra | Valor apenas sale | Riesgo | Firma | Validación física |
 |---|---|---|---|---|---|
@@ -1032,8 +1175,10 @@ aprobar los lugares completos de los conteos del 14 y del 21-dic.
 | **7** · Salud y ligar lo que se vende | La pantalla de Salud y el lote de §2.4 | La venta con decisión pasa de 0 % a cerca de 40 % en 3 toques y a cerca de 80 % en una sesión; lo que se vende sin ficha le llega al jefe | Medio | OK de merge | No |
 | **8** · Ligar ingredientes | El lote de §2.5, con conversión, «se aprovecha» y las preguntas al jefe | Las fichas publicadas empiezan a tener costo | Medio | OK de merge | No (las preguntas entran en la pantalla del jefe ya validada en el 4; las recorre un agente por rol) |
 | **9** · Costo por plato | `inv_receta_costos`, la vista «Costos» y los avisos | Cuánto cuesta cada plato hoy, de dónde sale y qué subió. Ya se mide la métrica | Alto | 🖊️ (lee costos y precios) | No. Juez: el contador con 10 fichas |
-| **10** · Debió gastarse y diferencia | `inv_consumo_teorico`, `inv_consumo_producto`; columnas, cobertura, «parcial», margen de medida, el camino para investigar y «Esperado» en la revisión del conteo | «En qué producto se me va la plata», diciendo qué parte está cubierta | Alto | 🖊️ | No. Juez: un día recalculado por un verificador |
+| **10** · Debió gastarse y diferencia | `inv_consumo_teorico`, `inv_consumo_producto`; columnas, cobertura, «parcial», margen de medida, el camino para investigar y «Esperado» en la revisión del conteo. Las líneas del PoS en ₡0 con su plato ya salen de la diferencia y van a «cortesías» (comida o bebida) | «En qué producto se me va la plata», diciendo qué parte está cubierta | Alto | 🖊️ | No. Juez: un día recalculado por un verificador |
 | **11** · El jefe ve lo suyo, y las causas | `inv_consumo_jefe`, N6, la lista del jefe y «¿Qué pasó?» | Quien puede corregir la porción se entera, en cantidades; cada diferencia queda con su causa | Medio | 🖊️ (amplía lo que lee la tablet; D-RC-6) | 👁️ Sí |
+| **12** · Cortesías y comida del personal | N9 y sus funciones; la pantalla de la tablet y la de gerencia; «Decir qué fue»; los tres renglones con su costo por receta; el «Costo del área» sin ellos | La comida del personal y lo que se regala fuera del PoS dejan de cargarse al área; los tres montos del mes, listos para el contador | Medio | 🖊️ (tabla nueva, amplía lo que lee y escribe la tablet, lee costos; D-RC-7 y D-RC-9) | 👁️ Sí: el dueño, con la tablet de cocina |
+| **13** · Los tres renglones en el P&L | En Finanzas: «Comida del personal» (costo de empleado) y «Cortesías» de comida y de bebida, restados del costo de ventas de cada uno. Solo si se elige D-RC-10 (a) | El P&L muestra el costo de cada área limpio y los dos costos aparte, sin que nadie pase números a mano | Alto (cambia cómo se muestra plata) | 🖊️ (D-RC-10; las cuentas las nombra el contador) | No. Juez: el contador con un mes |
 
 **Criterio de aceptación y prueba que muerde** (la mutación que tiene que hacer caer una prueba):
 
@@ -1050,16 +1195,23 @@ aprobar los lugares completos de los conteos del 14 y del 21-dic.
 | 9 | 10 fichas contra el cálculo a mano del contador: 1 % o menos. Cambia el costo de un producto y cambia el plato sin tocar la ficha. Una versión vieja conserva su costo | Línea sin producto tratada como cero → cae · onza a 29,57 → cae · sin «se aprovecha» → cae · el JWT de cocina o de un salonero recibe algo → cae |
 | 10 | El doble de ventas da el doble de teórico. Un código sin decisión no descuenta y baja la cobertura. Con fichas al 70 %, la pantalla dice «parcial», «al menos» y «hasta». P2 con 3 meses, menos de 3 s | Usar la versión de hoy para una venta anterior a un cambio con fecha → cae · ignorar el retiro → cae · mostrar un total sin cobertura → cae |
 | 11 | La respuesta del aparato no trae colones. Como máximo 5 productos, todos fuera del margen de medida | Devolver un colón al aparato → cae · listar un producto de la otra área → cae |
+| 12 | Anotar la comida del turno son 3 toques. La respuesta del aparato no trae colones. Una cortesía del PoS en ₡0 y lo anotado en la app suman una sola vez. Los tres renglones dan igual que el cálculo a mano del contador con 10 anotaciones. Sin señal no se pierde lo anotado | Sumar una cortesía a la diferencia del área → cae · dejar el costo del área sin restarlas → cae · contar una anulada → cae · detallar dos veces la misma línea genérica → rechazo · ponerle costo a una «sin detalle» → cae · mandar un trago del personal a «cortesías» → cae · un colón al aparato → cae |
+| 13 | El resultado del mes es el mismo antes y después. Costo de ventas de comida + de bebida + los tres renglones = el costo de ventas de antes. Un mes cerrado no cambia | Sumar los renglones sin restarlos del costo de ventas → cae (el total cambia) · cambiar un mes cerrado → cae · manager de otro local → 42501 |
 
 ```
 Jefes      revisar fichas (4) ──► publicar (5) ───┐
 Contador   ligar lo que se vende (7) ─────────────┼─► costo (9) ────┐
 Contador   ligar ingredientes (8) ────────────────┘                 │
 Conteo     consumo real por producto (2) ───────────────────────────┴─► diferencia (10) ─► el jefe (11)
+Aparte     costo (9) ─► cortesías y comida del personal (12) ─► los tres renglones en el P&L (13)
 Antes:     ver las fichas (1) · esquema de revisar y publicar (3) · esquema de vínculos (6)
 ```
 
-- **Orden:** 1, 2 y 3 arrancan juntos. Después, 4, 5 y 6. Después, 7 y 8. Después 9, 10 y 11.
+- **Orden:** 1, 2 y 3 arrancan juntos (D-RC-8). Después, 4, 5 y 6. Después, 7 y 8. Después 9, 10 y 11. El 12 necesita
+  el 9 (costo) y puede ir junto con el 10; el 13 va último y espera a D-RC-10.
+- **Cortesías, mientras tanto:** desde el PR 10, lo que el PoS marca en ₡0 con su plato ya queda fuera de la diferencia.
+  Lo que no pasa por el PoS (sobre todo la comida del personal) recién se separa con el 12: hasta ese día, el informe
+  dice «la comida del personal todavía no se anota: está dentro de la diferencia de Cocina».
 - **Contra la spec madre:** su R4 (vista de línea para el personal) queda afuera de esta spec; R5 es el 6 y el 9; R6 es
   el 7 y el 8; R7 es el 9; el consumo teórico de R8 es el 10; V1 (consumo real y diferencia) es el 2 y el 10. El food
   cost por período de R8 y de V1 queda para después.
@@ -1071,7 +1223,7 @@ Antes:     ver las fichas (1) · esquema de revisar y publicar (3) · esquema de
   preparaciones contadas que se desarman (N7) · un código que es varias fichas (combos) ·
   cuánto se aprovecha **medido** (V2 de la spec madre) · topes por rubro (D-RI-8) · retirar las pestañas viejas
   «Recetas», «Consumo» y «Food Cost» y `depleteOrderInventory` (V3) · la vista de línea con alérgenos (R4) · el botón
-  «Merma / cortesía».
+  de merma (el de cortesías ya es el PR 12).
 
 ## 6. Riesgos y qué NO hace
 
@@ -1084,7 +1236,9 @@ Antes:     ver las fichas (1) · esquema de revisar y publicar (3) · esquema de
 | Una conversión o un «se aprovecha» mal cargados | Eco con un caso de la ficha; valores raros preguntan; quién y cuándo; lista de los 12 que más plata mueven |
 | Los conteos no anclan | Ancla por producto (D-RC-5); la fila dice qué lugar falta; meta de lugares aprobados el mismo día |
 | Publicar con faltantes y que alguien lea un costo incompleto como completo | «Incompleto» nunca muestra % ni margen; dice «al menos»; no cuenta para la métrica |
-| Cortesías y comida del personal sin rastro | El número «cortesías sin detalle», a la vista en el informe; decisión D-RC-7 |
+| Cortesías y comida del personal sin rastro, cargadas al área | Costo aparte con receta (D-RC-7, §2.10): el PoS en ₡0 con el plato real y el registro en la app; «cortesías sin detalle» y «días sin comida del personal anotada», a la vista |
+| El registro de comida del personal no se hace, o se usa para tapar una diferencia | 3 toques e «Igual que ayer»; aviso de días sin anotar; cada anotación con quién y cuándo; gerencia ve el total del mes y lo compara con la cantidad de personal por turno; se anula, no se borra |
+| Una cortesía contada dos veces (PoS y app) | La pantalla muestra lo que el PoS ya marcó; aviso de «posible repetido»; una línea genérica se detalla una sola vez |
 | La diferencia leída como acusación | Por producto, nunca por persona; primero el contador; al jefe, en cantidades y desde la segunda semana |
 | La tablet sin usuario recibe recetas | Solo su área y su local, con credencial vigente y jefe marcado; nunca plata; se prueba la respuesta |
 | Dos fuentes: Drive y la app | Desde que una ficha se revisa en la app, manda la app; el importador no pisa; aviso «cambió en Drive» |
@@ -1103,6 +1257,10 @@ Antes:     ver las fichas (1) · esquema de revisar y publicar (3) · esquema de
 - No hace la vista de línea para el personal (paso a paso, escalar, fotos, alérgenos, PDF): es la R4 de la spec madre.
 - No confirma alérgenos: siguen «por confirmar» (D7 del 30-nov).
 - No hace merma, traspasos ni pedido sugerido.
+- No hace asientos ni decide el tratamiento fiscal de la comida del personal o de las cortesías: entrega el costo; las
+  cuentas y lo fiscal son del contador.
+- No le pone costo a las 107 cortesías genéricas del pasado ni cambia el P&L de meses anteriores.
+- No registra quién comió ni a quién se le regaló.
 - No arma el informe de food cost % por período (teórico y real, mensual sellado y semanal provisorio: §5.2 de la spec
   madre y D-RI-10). Usa las mismas lecturas de los PR 9, 10 y 2, y sale después.
 - No registra la producción de tandas (D-RI-4).
@@ -1114,18 +1272,27 @@ Antes:     ver las fichas (1) · esquema de revisar y publicar (3) · esquema de
 
 ## 7. Decisiones para el dueño
 
-La opción recomendada va primero. «Firma» = toca esquema, permisos o una regla ya firmada.
+**Decididas el 20-dic** (pop-up, entre las 00:30 y las 01:30, hora de Costa Rica). Decidir fija el diseño; **no firma
+ninguna migración**: cada PR con 🖊️ de §5 pide su firma con el SHA.
+
+| # | Decisión | Opciones | Por qué la primera | ¿Firma? | Qué se decidió |
+|---|---|---|---|---|---|
+| **D-RC-1** | Cómo se completan las fichas | **(a)** En la app: el jefe revisa ficha por ficha en la tablet; la encuesta se prende ya como puente y Drive queda como archivo · (b) Solo la encuesta, y el coordinador pasa las respuestas con firma (como hoy) · (c) Seguir completando en Drive y reimportar | Quien sabe la receta la confirma entera y nadie copia respuestas a mano. Hoy hay 218 dudas y 104 líneas afuera | Sí (cambia la elección del 18-dic) | **(a)** · decidida 20-dic |
+| **D-RC-2** | Quién publica la base de la marca | **(a)** El dueño y el contador · (b) Solo el dueño (D4 del 30-nov) | No depende de una sola persona y el jefe ya revisó. Con (b) publicar alcanza igual (son 2 toques por semana), pero el contador, mientras liga, no puede marcar «se vende tal cual» ni pedir una ficha: esas filas (cerca de un cuarto de la venta) le quedan al dueño o al manager | Sí (permiso; cambia D4) | **(a)** · decidida 20-dic |
+| **D-RC-3** | Publicar una ficha a la que le falta algo | **(a)** Sí: se publica lo que el jefe confirmó y el costo dice «incompleto» hasta completar · (b) No: solo completas | Con (b), 47 de 76 platos esperan a que se escriban 44 preparaciones. La 246 ya lo permite | No | **(a)** · decidida 20-dic |
+| **D-RC-4** | Desde cuándo vale una ficha | **(a)** La primera versión vale también para lo vendido antes de publicarla; al corregir se elige «corrige un error» o «cambia desde hoy» · (b) Cada ficha vale solo desde el día en que se publica | Con (b), las primeras semanas no tienen «debió gastarse» y un error corregido sigue torciendo lo pasado | Sí (regla de cálculo; agrega el «retiro») | **(a)** · decidida 20-dic |
+| **D-RC-5** | Cuándo un producto tiene consumo | **(a)** Cuando todos **sus** lugares están completos y aprobados en las dos fechas, aunque al área le falte otro lugar; el informe dice «parcial» · (b) Solo con toda el área completa (regla de hoy) | El 14-dic: con (b), Cocina 0 de 144 productos; con (a), 87 | Sí (regla de cálculo distinta a la de la 244; `inv_stock` no cambia) | **(a)** · decidida 20-dic |
+| **D-RC-6** | ¿El jefe ve las diferencias de su área? | **(a)** Sí: hasta 5 productos, en cantidades y sin plata, desde la segunda semana, después de que el contador revise la primera · (b) No, solo gerencia · (c) Sí, desde el primer informe | Es quien puede corregir la porción; la primera semana sirve para sacar errores de carga antes de mostrarla | Sí (lo ve el personal) | **(a)** · decidida 20-dic |
+| **D-RC-7** | Cortesías y comida del personal | (a) Marcar en el PoS el plato real en ₡0 y, después, un botón en la app · (b) Solo el botón · (c) Dejarlo como diferencia | El dueño no eligió ninguna de las tres: escribió la suya | Sí (tabla nueva y lo que lee la tablet: PR 12) | **Texto del dueño** · decidida 20-dic: «Son un costo, se registran por separado; la comida del personal va al P&L como costo de empleado. Las cortesías van al P&L como un costo separado, de comida o de bebida según corresponda, para no cargarlo sobre el desempeño del área.» Diseño en §2.10 |
+| **D-RC-8** | Por dónde se arranca | **(a)** En paralelo: «Ver las fichas» y «Consumo real» (salen en días y no dependen de recetas) junto con el esquema de «revisar y publicar» · (b) Primero todas las recetas y después el consumo · (c) Solo el consumo real por ahora | Hay valor en la primera semana y los jefes no quedan esperando | No (cada PR pide la suya) | **(a)** · decidida 20-dic (01:30; antes, a las 00:30, había salido (b) por error) |
+
+**Abiertas** (salen de D-RC-7). La opción recomendada va primero. «Firma» = toca esquema, permisos o una regla ya
+firmada. Ninguna frena los PR 1 a 11.
 
 | # | Decisión | Opciones | Por qué la primera | ¿Firma? |
 |---|---|---|---|---|
-| **D-RC-1** | Cómo se completan las fichas | **(a)** En la app: el jefe revisa ficha por ficha en la tablet; la encuesta se prende ya como puente y Drive queda como archivo · (b) Solo la encuesta, y el coordinador pasa las respuestas con firma (como hoy) · (c) Seguir completando en Drive y reimportar | Quien sabe la receta la confirma entera y nadie copia respuestas a mano. Hoy hay 218 dudas y 104 líneas afuera | Sí (cambia la elección del 18-dic) |
-| **D-RC-2** | Quién publica la base de la marca | **(a)** El dueño y el contador · (b) Solo el dueño (D4 del 30-nov) | No depende de una sola persona y el jefe ya revisó. Con (b) publicar alcanza igual (son 2 toques por semana), pero el contador, mientras liga, no puede marcar «se vende tal cual» ni pedir una ficha: esas filas (cerca de un cuarto de la venta) le quedan al dueño o al manager | Sí (permiso; cambia D4) |
-| **D-RC-3** | Publicar una ficha a la que le falta algo | **(a)** Sí: se publica lo que el jefe confirmó y el costo dice «incompleto» hasta completar · (b) No: solo completas | Con (b), 47 de 76 platos esperan a que se escriban 44 preparaciones. La 246 ya lo permite | No |
-| **D-RC-4** | Desde cuándo vale una ficha | **(a)** La primera versión vale también para lo vendido antes de publicarla; al corregir se elige «corrige un error» o «cambia desde hoy» · (b) Cada ficha vale solo desde el día en que se publica | Con (b), las primeras semanas no tienen «debió gastarse» y un error corregido sigue torciendo lo pasado | Sí (regla de cálculo; agrega el «retiro») |
-| **D-RC-5** | Cuándo un producto tiene consumo | **(a)** Cuando todos **sus** lugares están completos y aprobados en las dos fechas, aunque al área le falte otro lugar; el informe dice «parcial» · (b) Solo con toda el área completa (regla de hoy) | El 14-dic: con (b), Cocina 0 de 144 productos; con (a), 87 | Sí (regla de cálculo distinta a la de la 244; `inv_stock` no cambia) |
-| **D-RC-6** | ¿El jefe ve las diferencias de su área? | **(a)** Sí: hasta 5 productos, en cantidades y sin plata, desde la segunda semana, después de que el contador revise la primera · (b) No, solo gerencia · (c) Sí, desde el primer informe | Es quien puede corregir la porción; la primera semana sirve para sacar errores de carga antes de mostrarla | Sí (lo ve el personal) |
-| **D-RC-7** | Cortesías y comida del personal | **(a)** Marcar en el PoS el plato o trago real en ₡0, no el código genérico; para lo que no pasa por el PoS, un botón «Cortesía / personal» en una fase próxima · (b) Solo el botón en la app · (c) Dejarlo así: queda como diferencia, con el número «cortesías sin detalle» a la vista | (a) no necesita código y gasta con la ficha sola. Hoy: 107 cortesías en 6 meses que no dicen qué se regaló | No (operativa) |
-| **D-RC-8** | Por dónde se arranca | **(a)** En paralelo: «Ver las fichas» y «Consumo real» (salen en días y no dependen de recetas) junto con el esquema de «revisar y publicar» · (b) Primero todas las recetas y después el consumo · (c) Solo el consumo real por ahora | Hay valor en la primera semana y los jefes no quedan esperando | No (cada PR pide la suya) |
+| **D-RC-9** | Quién anota la comida del personal, y dónde | **(a)** El jefe de Cocina (y el de Barra, lo suyo), en la tablet, una vez por turno; gerencia puede anotar y anular · (b) Solo gerencia, en la app · (c) En el PoS, en una cuenta «Personal» en ₡0 | Lo sabe quien la cocina y son 3 toques; no hay que tocar el PoS, y lo que se come casi nunca es un plato de la carta | Sí (lo ve el personal; amplía lo que escribe la tablet) |
+| **D-RC-10** | Cómo llegan los tres renglones al P&L | **(a)** El P&L de la app (Finanzas) los muestra solos, restados del costo de ventas de comida y de bebida; el contador dice a qué cuenta va cada uno (PR 13) · (b) Solo un informe mensual, y el contador lo pasa a mano | Nadie copia números y el resultado del mes no cambia. Con (b) alcanza para empezar: es lo que hay desde el PR 12 hasta que salga el 13 | Sí (cambia cómo se muestra plata; lo valida el contador) |
 
 ## 8. Métricas a 30 días
 
@@ -1151,6 +1318,8 @@ tablas.
 | Fichas devueltas por el dueño | — | ≤ 15 % de las enviadas |
 | Lotes deshechos | — | Se anota; más de 1 de cada 10 pide revisar las sugerencias |
 | Diferencia sin explicar ÷ debió gastarse, por área | — | Se empieza a medir; la meta, con 4 semanas de dato (D-RI-8) |
+| Cortesías del PoS que dicen qué se regaló (plato real en ₡0 o detalladas) | 0 de 107 en 6 meses | ≥ 90 % de las del mes |
+| Días con venta y con la comida del personal anotada (desde el PR 12) | 0 | ≥ 90 % |
 
 ## 9. Contra el mercado
 
@@ -1182,27 +1351,31 @@ diciembre):
 
 ## 10. Dónde se aparta de lo ya firmado, o lo precisa
 
-Nada de esto vale hasta que el dueño decida (§7).
+Las filas que dependían de una decisión quedaron decididas el 20-dic (§7). Lo que dice «PR n» se confirma con la firma
+de ese PR.
 
 | # | Lo firmado | Lo que propone esta spec | Decisión |
 |---|---|---|---|
-| 1 | Spec madre §1.3: las líneas en ₡0 (21 %) son pasos de menú, invitaciones y personal, y consumen | Medido: el 99 % de esas unidades es el código que cuenta personas, que no gasta producto. D-RI-6 queda igual (una cortesía con el plato real gasta con su ficha); cambia el tamaño: casi nada | — (dato) |
-| 2 | Recetario D4: la base la publica solo el owner | También el contador | D-RC-2 |
+| 1 | Spec madre §1.3: las líneas en ₡0 (21 %) son pasos de menú, invitaciones y personal, y consumen | Medido: el 99 % de esas unidades es el código que cuenta personas, que no gasta producto. Una cortesía con el plato real sigue gastando con su ficha (D-RI-6); cambia el tamaño (casi nada) y a dónde va (fila 18) | — (dato) |
+| 2 | Recetario D4: la base la publica solo el owner | También el contador | D-RC-2 (a) · decidida 20-dic |
 | 3 | Recetario D3 y §5: cuenta personal para quien propone; propuestas como versiones en estado «propuesta», con `inv_receta_permisos` | El jefe propone desde la tablet, con la credencial del aparato y su nombre, como en el conteo: no hace falta crearle un usuario. Tabla propia de revisiones (N1) y la casilla de jefe que ya existe (una versión exige un autor con usuario, y el jefe de Cocina no tiene) | PR 3 |
-| 4 | Decisión del 18-dic: encuesta de una pregunta por pantalla; las respuestas las pasa el coordinador | La encuesta queda como puente; se revisa la ficha entera y la respuesta es una propuesta que gerencia publica en pantalla | D-RC-1 |
-| 5 | 246: «vigente desde» no puede ser pasada; no se despublica | No se cambia la 246. Se agrega el «retiro» (la versión queda en la historia y deja de valer) y dos reglas de lectura: «la primera vale hacia atrás» y «la corrección ocupa el lugar de la versión mala» | D-RC-4 |
-| 6 | Spec madre §4.2 y 244: el consumo va entre dos conteos completos aprobados; ancla el área entera | Ancla por producto para el consumo. `inv_stock` no cambia | D-RC-5 |
-| 7 | Spec madre §8: la varianza, primero al contador | Igual; y desde la segunda semana, al jefe en cantidades | D-RC-6 |
+| 4 | Decisión del 18-dic: encuesta de una pregunta por pantalla; las respuestas las pasa el coordinador | La encuesta queda como puente; se revisa la ficha entera y la respuesta es una propuesta que gerencia publica en pantalla | D-RC-1 (a) · decidida 20-dic |
+| 5 | 246: «vigente desde» no puede ser pasada; no se despublica | No se cambia la 246. Se agrega el «retiro» (la versión queda en la historia y deja de valer) y dos reglas de lectura: «la primera vale hacia atrás» y «la corrección ocupa el lugar de la versión mala» | D-RC-4 (a) · decidida 20-dic |
+| 6 | Spec madre §4.2 y 244: el consumo va entre dos conteos completos aprobados; ancla el área entera | Ancla por producto para el consumo. `inv_stock` no cambia | D-RC-5 (a) · decidida 20-dic |
+| 7 | Spec madre §8: la varianza, primero al contador | Igual; y desde la segunda semana, al jefe en cantidades | D-RC-6 (a) · decidida 20-dic |
 | 8 | Spec madre §2.3: la conversión «se pide al ligar» | Se puede ligar sin ella: el vínculo queda «falta un dato» y no costea. Sigue sin asumirse «1» | PR 6 |
 | 9 | Spec madre §4.1: con varios productos, el teórico se reporta por ingrediente contra la suma del real | Lo mismo, precisado como «grupo de consumo» y comparado en unidades del ingrediente ya limpio; cubre también un producto para dos ingredientes | PR 10 |
 | 10 | Recetario D10: preparación sin ficha = sub-receta por completar | Igual; y «se compra hecha» = preparación de una sola línea | PR 4 |
 | 11 | Spec madre §4.3: cobertura sobre toda la venta | Cobertura por rubro del área (bebida para Barra, comida para Cocina) para decidir «parcial» | PR 10 |
 | 12 | D-RI-8: umbrales con 4 semanas de dato | Igual. Se suma un margen de medida, que no es un umbral de negocio | PR 10 |
 | 13 | Nombres «insumo», «artículo» y «No consume» | En pantalla: «ingrediente», «producto» y «No gasta producto». En la base no cambia nada | — |
-| 14 | Spec madre §7: conteo primero y recetas en paralelo (D-RI-1) | Igual, y el consumo real sale como pantalla antes que las recetas (PR 2) | D-RC-8 |
+| 14 | Spec madre §7: conteo primero y recetas en paralelo (D-RI-1) | Igual, y el consumo real sale como pantalla antes que las recetas (PR 2) | D-RC-8 (a) · decidida 20-dic |
 | 15 | D-RI-11: «Claude propone en lote y los jefes de barra y cocina confirman en pantalla» | Se cumple en la receta: lo importado es la propuesta y el jefe la confirma ficha por ficha. Los dos vínculos los acepta gerencia (contador, dueño o manager), que es quien ve lo que se compra; al jefe le llega solo lo que él sabe: con qué producto lo hace y cuánto pesa. Por eso «Salud» y «Ligar» son pantallas de gerencia | PR 6 a 8 |
 | 16 | Spec madre §7: R6, R7 y R8 con validación física del dueño | Solo las dos pantallas que ve el personal (la tablet del jefe, PR 4 y 11). Las de gerencia las recorre un agente por rol en staging (lección bb, 17-dic) y las juzga el contador con sus cuentas a mano | §5 |
 | 17 | D-RI-4 y R5 de la spec madre: las preparaciones contadas se desarman en sus ingredientes (`inv_productos.receta_id`) | La decisión queda igual; se construye después (N7). Hoy casi no se cuentan (1 producto); hasta entonces su fila dice «parcial: hay preparaciones contadas» | Después |
+| 18 | D-RI-6 y spec madre §4: lo marcado en ₡0 consume con su ficha y va como un renglón «cortesías» dentro del consumo teórico del área; la comida del personal no tiene registro | Cortesías y comida del personal salen del área: se costean con la receta, no entran en la diferencia ni en el food cost de Barra o de Cocina, y van a tres renglones propios (personal · cortesías comida · cortesías bebida). Se suma un registro en la app para lo que no pasa por el PoS (N9) | D-RC-7 (texto del dueño) · decidida 20-dic · PR 10 y 12 |
+| 19 | Esta spec, versión del 19-dic: no toca Finanzas; «Invitaciones o personal» era solo una nota que no cambiaba el número | El P&L recibe tres renglones que salen del costo de ventas sin cambiar el resultado (PR 13, si se elige D-RC-10 (a)); y anotar una cortesía o una comida del personal es un hecho que sí cambia la diferencia | D-RC-7 · D-RC-10 (abierta) |
+| 20 | Spec madre §8 y D-RC-6: el jefe ve lo suyo en la tablet, solo para leer y contestar | El jefe además **anota** en la tablet la comida del personal y las cortesías que no pasan por el PoS (sin ver plata) | D-RC-9 (abierta) · PR 12 |
 
 ## Anexo · Cómo se midió (solo lectura)
 

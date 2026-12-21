@@ -3,10 +3,11 @@
 // Lógica pura, sin red ni DOM. Reglas que esta capa hace cumplir en la pantalla (la base las vuelve a decidir):
 //   · Estado de cada lugar en una fecha: ✓ contado y aprobado · contado sin aprobar · ◐ parcial · sin contar. Vale el
 //     envío VIGENTE que no es de prueba («vale el último»); los reemplazados solo se cuentan.
-//   · Quien contó no aprueba (I16): ni con su sesión ni con su nombre elegido en el aparato. Un parcial no se aprueba.
+//   · El encargado que contó no aprueba (I16): ni con su sesión ni con su nombre elegido en el aparato. El owner sí, también
+//     lo que contó o mandó él (295, decisión del dueño del 21-dic). Un parcial no se aprueba.
 //     Solo owner y manager aprueban; el contador lee.
 //   · 247: un envío con números «a confirmar» (fuera de banda sin confirmar) no se aprueba: primero el encargado los
-//     confirma uno por uno (`inv_conteo_confirmar_fuera`, owner o manager que no contó) o se vuelve a contar.
+//     confirma uno por uno (`inv_conteo_confirmar_fuera`, el owner o un manager que no contó) o se vuelve a contar.
 //   · 254: lo aprobado no se pisa. «Pedir reconteo» (owner o manager del local, con motivo) deja mandar uno nuevo para
 //     ese lugar y fecha; un envío sin aprobar con reconteo pedido no se aprueba (se aprueba el nuevo).
 //   · Consumo de un lugar = la vez pasada (último conteo APROBADO del lugar, de una fecha anterior) + compras y NC
@@ -145,13 +146,16 @@ export const MOTIVO_ROL_CONFIRMAR = 'Solo el owner y el manager del local confir
 export const SIN_SENAL = 'Sin señal: probá de nuevo en un rato.'
 
 export type Aprobable = { ok: true } | { ok: false; motivo: string }
+/** I16: el encargado que contó (con su sesión o su nombre en el aparato) no se aprueba solo. Al owner no lo frena (295). */
+const frenaI16 = (rol: string, usuario: string, misEmpleados: readonly string[], e: EnvioRevision): boolean =>
+  rol !== 'owner' && ((!!usuario && e.sesion?.id === usuario) || misEmpleados.includes(e.empleado_id))
 export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonly string[], e: EnvioRevision | null): Aprobable {
   if (!e) return { ok: false, motivo: 'Sin conteo para aprobar.' }
   if (!ROLES_APRUEBAN.includes(rol)) return { ok: false, motivo: MOTIVO_ROL }
   if (e.aprobado_en) return { ok: false, motivo: 'Ya está aprobado.' }
   if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se aprueba el último.' }
   if (e.tipo !== 'completo') return { ok: false, motivo: MOTIVO_PARCIAL }
-  if ((usuario && e.sesion?.id === usuario) || misEmpleados.includes(e.empleado_id)) return { ok: false, motivo: MOTIVO_I16 }
+  if (frenaI16(rol, usuario, misEmpleados, e)) return { ok: false, motivo: MOTIVO_I16 }
   if (e.reconteo) return { ok: false, motivo: MOTIVO_RECONTEO_PEDIDO }
   if (e.a_confirmar > 0) return { ok: false, motivo: motivoAConfirmar(e.a_confirmar) }
   return { ok: true }
@@ -186,12 +190,12 @@ export function textoErrorReconteo(code: string | undefined, mensaje: string): s
   return 'No se pudo pedir el reconteo. Probá de nuevo; si sigue, avisá al owner.'
 }
 
-/** ¿Puede confirmar las líneas «a confirmar» de este envío? Owner o manager, envío vigente, y que no lo haya contado. */
+/** ¿Puede confirmar las líneas «a confirmar» de este envío? Envío vigente; el owner siempre, el manager si no lo contó. */
 export function puedeConfirmar(rol: string, usuario: string, misEmpleados: readonly string[], e: EnvioRevision | null): Aprobable {
   if (!e) return { ok: false, motivo: 'Sin conteo.' }
   if (!ROLES_APRUEBAN.includes(rol)) return { ok: false, motivo: MOTIVO_ROL_CONFIRMAR }
   if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se revisa el último.' }
-  if ((usuario && e.sesion?.id === usuario) || misEmpleados.includes(e.empleado_id)) return { ok: false, motivo: MOTIVO_I16_CONFIRMAR }
+  if (frenaI16(rol, usuario, misEmpleados, e)) return { ok: false, motivo: MOTIVO_I16_CONFIRMAR }
   return { ok: true }
 }
 

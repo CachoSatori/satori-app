@@ -3,7 +3,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
 import { agrupar, claveMemoria, detalleTarjeta, errorDescarte, guardarMemoria, leerLista, leerMemoria, leerResumen, MEMORIA_MS,
-  olvidarMemoria, tarjetaRoja, tarjetaVisible, textoHace, textoMasTarde, textoPospuesta, textoTotal, veSueltas, type Suelta } from './sueltas'
+  leerEstadoSuelta, olvidarMemoria, olvidarMemoriaSueltas, tarjetaRoja, tarjetaVisible, TEXTO_DESHACER_CRUCE, textoDeshacerCruce, textoHace,
+  textoMasTarde, textoPospuesta, textoTotal, TITULO_CASO, veSueltas, type Suelta } from './sueltas'
 
 const s = (id: string, caso: Suelta['caso'], dias: number): Suelta => ({
   id, caso, emisor_nombre: 'Emisor ficticio', emisor_cedula: '3101000999', consecutivo: '0001', clave_fin: '0000000001',
@@ -93,5 +94,35 @@ describe('274 · memoria de 5 minutos', () => {
     guardarMemoria('u1', 1_000_000, datos)
     olvidarMemoria('u1')
     expect(leerMemoria('u1', 1_000_001)).toBeNull()
+  })
+})
+
+describe('288 · fase 2', () => {
+  it('el grupo «sin foto» dice «3 días o más» (decisión del dueño 19-dic, la regla es ≥ 3) (no «hace 3 días», que se leía como la fecha exacta)', () => {
+    expect(TITULO_CASO.sin_foto).toBe('Sin foto, 3 días o más')
+    expect(TITULO_CASO.emisor).toBe('No conocemos al emisor')
+  })
+  it('lee el estado sin inventar: sin «suelta: true» es no; un caso desconocido es null', () => {
+    expect(leerEstadoSuelta({ suelta: true, caso: 'emisor', pospuesta_hasta: null })).toEqual({ suelta: true, caso: 'emisor', pospuesta_hasta: null })
+    expect(leerEstadoSuelta({ suelta: 'si', caso: 'otro' })).toEqual({ suelta: false, caso: null, pospuesta_hasta: null })
+    expect(leerEstadoSuelta(null)).toEqual({ suelta: false, caso: null, pospuesta_hasta: null })
+  })
+  it('el aviso del Cruce después de «Deshacer»: suelta, con «Más tarde», no suelta o sin saber', () => {
+    expect(textoDeshacerCruce({ suelta: true, caso: 'sin_foto', pospuesta_hasta: null }))
+      .toBe('Listo: volvió al cruce automático. Volvió a «🧾 Facturas sueltas» (Sin foto, 3 días o más).')
+    expect(textoDeshacerCruce({ suelta: true, caso: 'emisor', pospuesta_hasta: null })).toMatch(/\(No conocemos al emisor\)\.$/)
+    expect(textoDeshacerCruce({ suelta: false, caso: 'sin_foto', pospuesta_hasta: '2026-12-22' }))
+      .toBe('Listo: volvió al cruce automático. En «🧾 Facturas sueltas» está con «Más tarde» hasta el 22 Dic 2026.')
+    expect(textoDeshacerCruce({ suelta: false, caso: null, pospuesta_hasta: null })).toBe(TEXTO_DESHACER_CRUCE)
+    expect(textoDeshacerCruce(null)).toBe(TEXTO_DESHACER_CRUCE)
+  })
+  it('olvidar desde el Cruce borra el número guardado de cualquier usuario del equipo, y nada más', () => {
+    guardarMemoria('u1', 1_000_000, leerResumen({ total: 1 }))
+    guardarMemoria('u2', 1_000_000, leerResumen({ total: 2 }))
+    localStorage.setItem('otra-clave', 'x')
+    olvidarMemoriaSueltas()
+    expect(leerMemoria('u1', 1_000_001)).toBeNull()
+    expect(leerMemoria('u2', 1_000_001)).toBeNull()
+    expect(localStorage.getItem('otra-clave')).toBe('x')
   })
 })

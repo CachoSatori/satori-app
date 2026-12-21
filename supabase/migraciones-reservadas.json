@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
-  "ultimo_ledger_prod": 284,
+  "ultimo_ledger_prod": 286,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -1158,7 +1158,19 @@
       "nombre": "cc_par_pago_mano",
       "bloque": "operacion3",
       "rama": "claude/menores-570",
-      "destino": "Menores de #570 (PASE-277 «Cola», verificador de la ronda 3; la 285 es de claude/conteo-unidad-contenido, #588, ya en staging). Reemplaza con guarda md5 (277 = staging = repo el 19-dic; prod no se leyó: la guarda lo controla) _cc_movimientos: una FE de servicio con par «sin_pago» busca su pago en la cuenta (unido a ESA factura por grupo, foto con su clave o cruce vigente → «pagada_mano»; si no, un pago libre del mismo monto registrado entre 3 días antes y 60 después de la emisión, uno a uno con la factura más cercana → «pagada_mano» con aviso «pago_sin_vinculo»); solo cambia el par (no suma): ningún debe, pagado, neto ni estado de la 235 cambia, sí el estado de servicio («factura_sin_pago» → el real). Reemplaza con guarda md5 (276) cc_servicios: calcula los movimientos una vez (p_mo a _cc_cuentas) y cada cuenta trae «facturas» con su par de Caja (la pantalla deja de leer el estado de cuenta de cada servicio). No toca _cc_cuentas (md5 en la guarda), las públicas de la 235, tablas ni datos; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+      "destino": "Menores de #570 (PASE-277 «Cola», verificador de la ronda 3; la 285 de claude/conteo-unidad-contenido, #588, se renumeró a 287 el 19-dic). Reemplaza con guarda md5 (277 = staging = repo el 19-dic; prod no se leyó: la guarda lo controla) _cc_movimientos: una FE de servicio con par «sin_pago» busca su pago en la cuenta (unido a ESA factura por grupo, foto con su clave o cruce vigente → «pagada_mano»; si no, un pago libre del mismo monto registrado entre 3 días antes y 60 después de la emisión, uno a uno con la factura más cercana → «pagada_mano» con aviso «pago_sin_vinculo»); solo cambia el par (no suma): ningún debe, pagado, neto ni estado de la 235 cambia, sí el estado de servicio («factura_sin_pago» → el real). Reemplaza con guarda md5 (276) cc_servicios: calcula los movimientos una vez (p_mo a _cc_cuentas) y cada cuenta trae «facturas» con su par de Caja (la pantalla deja de leer el estado de cuenta de cada servicio). No toca _cc_cuentas (md5 en la guarda), las públicas de la 235, tablas ni datos; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "287": {
+      "nombre": "inv_conteo_catalogo_contenido",
+      "bloque": "operacion3",
+      "rama": "claude/conteo-unidad-contenido",
+      "destino": "Conteo: el catálogo del aparato manda unidad_base y contenido_base de cada producto (incidente 14-dic: gramos tecleados en artículos por paquete; decisión del dueño 19-dic «aviso al jefe + arreglo después»). Número final 287 (renumerada desde la 285 el 19-dic por R16: la 286 entró a prod con #591). Reemplaza SOLO _inv_conteo_catalogo (cuerpo de la 267 + 2 claves) con guarda md5 (R13); misma firma y permisos. Sin DDL de tablas, sin datos, sin cash_movements (I5), sin sagrados, sin pg_net. PR en borrador con firma."
+    },
+    "288": {
+      "nombre": "fe_sueltas_fase2",
+      "bloque": "operacion3",
+      "rama": "claude/fe-sueltas-fase2",
+      "destino": "Fase 2 de la 274 (ESTADO cola (4), SPEC-aviso-fe-sueltas-2026-12-16): deshecho en el Cruce o en «Emisores sin proveedor» → la decisión de «Facturas sueltas» se da de baja con quién, cuándo y bitácora (disparador); fe_suelta_deshacer da de baja antes de deshacer afuera; fe_suelta_estado para el aviso del Cruce. La 287 es del PR #588. PR en borrador con firma."
     },
     "289": {
       "nombre": "cc_revisar_pendientes",

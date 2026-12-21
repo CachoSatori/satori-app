@@ -23,14 +23,14 @@ export function servidor292(crudo: unknown = RESPUESTA_292) {
     antesDeGuardar: null as (() => void) | null,
     abierta: (receta: string) => props.find(p => p.receta === receta && ['abierta', 'enviada', 'devuelta'].includes(p.estado)) ?? null,
     poner(receta: string, estado: string, x: Partial<Propuesta> = {}) {
-      const p: Propuesta = { id: `10000000-0000-4000-8000-${String(++reloj).padStart(12, '0')}`, receta, estado, accion: 'asi_lo_hacemos', cont: { lineas: [], dudas: [] }, motivo: null, empezo: 'Beto R.', en: reloj, ...x }
+      const p: Propuesta = { id: `a0000000-0000-4000-8000-${String(++reloj).padStart(12, '0')}`, receta, estado, accion: 'asi_lo_hacemos', cont: { lineas: [], dudas: [] }, motivo: null, empezo: 'Beto R.', en: reloj, ...x }
       props.push(p); return p
     },
     cambiar(p: Propuesta, x: Partial<Propuesta>) { Object.assign(p, x, { en: ++reloj }) },
     publicar(receta: string, cantidad: number) {
       const p = S.abierta(receta); if (p) S.cambiar(p, { estado: 'publicada' })
       const f = base.fichas.find(y => y.id === receta)!
-      f.estado = 'publicada'; f.fuente_version = `20000000-0000-4000-8000-${String(++reloj).padStart(12, '0')}`; f.afuera = []; f.huecos = []
+      f.estado = 'publicada'; f.fuente_version = `b0000000-0000-4000-8000-${String(++reloj).padStart(12, '0')}`; f.afuera = []; f.huecos = []
       ;(f.lineas as { cantidad: number }[])[0].cantidad = cantidad
     },
     respuesta(): unknown {

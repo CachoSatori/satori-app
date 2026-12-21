@@ -1249,6 +1249,12 @@
       "bloque": "operacion4",
       "rama": "claude/aprobar-conteo-a-medias",
       "destino": "Decisión del dueño (21-dic): «Sí, que valga lo contado». El owner aprueba un conteo a medias; en inv_consumo_real valen los productos con número y los demás salen sin_contar (nunca cero). Reemplaza con guarda md5 inv_conteo_aprobar (296), inv_consumo_real (291), _inv_conteo_guardar (271), _inv_conteo_catalogo (287) y _inv_lugar_envio_abierto (270); la regla de inv_conteo_envios admite aprobado_por en un parcial. Seguir contando reemplaza y queda sin aprobar. No ancla: _inv_anclas, inv_stock y _inv_banda sin cambio. Sin datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 300. PR en borrador con firma."
+    },
+    "303": {
+      "nombre": "fe_grupo_conserva_foto",
+      "bloque": "operacion4",
+      "rama": "claude/confirmar-no-descruza-foto",
+      "destino": "PASE-300 §7: unir una factura a su pago (264, 207, 211, 272) la descruzaba de una foto sin pago o con el pago rechazado, y la compra contaba dos veces en el inventario. Regla decidida (21-dic): se respeta la foto solo si calza exacta (±₡1, a 3 días o menos), ya estaba, y ninguna otra factura ni foto compite; si no, como la 273. Lo que une sola la 300 no cambia. Reemplaza con guarda md5 fe_conciliacion (273). Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. La 302 es del #613: la que entre después con número menor al último del ledger se renumera (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

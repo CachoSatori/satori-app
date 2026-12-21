@@ -2,8 +2,7 @@
 -- ║ 298 · Recetario PR 6 — esquema de vínculos (lo que se vende → ficha; ingrediente → producto)        ║
 -- ╚═══════════════════════════════════════════════════════════════════════════════════════════════════╝
 --
--- Número final 298 (renumerada desde la 293 el 21-dic por R16: la 294 y la 295 entraron antes a prod). Adentro de las funciones
--- y de los comentarios de objetos quedan «293» y el código P0293: así las huellas son las mismas que las ya probadas en staging.
+-- Número final 298 (R16: nació con otro número; la 294 y la 295 entraron antes a prod).
 --
 -- Spec: docs/specs/SPEC-recetario-consumo-por-producto.md §5 PR 6 (§2.3, §2.4, §2.5, §3.2–3.7, §4, §7, §10). Sin
 -- pantalla: la usan el PR 7 (Salud y ligar lo que se vende) y el PR 8 (ligar ingredientes). Decisiones del dueño del
@@ -17,7 +16,9 @@
 --     aprovecha (0 < r ≤ 1, D-RI-5; el arroz de sushi que «rinde» más de 100 % es una PREPARACIÓN con rinde, no un
 --     aprovechamiento), la conversión entre medidas (unidades base del ingrediente por 1 unidad base del producto;
 --     vacía = misma medida o «falta un dato»: NUNCA 1, RC-6), su origen, «vigente desde» y el lote. Varios vigentes
---     por ingrediente y local (el juego de productos vale junto).
+--     por ingrediente y local (el juego de productos vale junto). Guarda las medidas base con las que se ligó: si después
+--     cambian las del ingrediente o del producto, el vínculo dice «falta un dato» hasta volver a ligarlo (la conversión
+--     vieja no se aplica a la medida nueva).
 --   · N8 inv_insumo_preguntas: la pregunta de gerencia al jefe («¿con qué lo hacen?», «¿cuánto pesa 1 litro?»,
 --     «¿cuánto pesa 1 unidad?», «¿cuántos ml tiene 1 unidad?»). La respuesta no liga nada: vuelve como sugerencia.
 --   · Lotes (N5, tabla de la 292): tipos «venta» e «ingredientes», con «Deshacer» (inv_receta_lote_deshacer de la 292
@@ -43,9 +44,17 @@
 --   · Las funciones del jefe sobre preguntas (N8) se ejecutan SOLO con sesión (authenticated): por pedido del
 --     coordinador nada de acá es ejecutable por anon. La tablet sin usuario necesitará un grant (con firma) en el PR 8.
 --
+--   · Un candado por código y por ingrediente (y local), en ligar y en deshacer, siempre en el mismo orden: lote → códigos →
+--     ingredientes → productos → fichas (_inv_vinculo_candados). Dos personas a la vez: la segunda espera y ve lo de la primera.
+--   · Con un producto que se cuenta por unidad, la conversión vale para el contenido con el que se cargó («1 unidad» puede
+--     ser la caja entera): si cambia el contenido, también falta un dato.
+--   · «Se vende tal cual» se rechaza si el ingrediente con ese nombre está ligado a otra cosa (nunca la cambia solo).
+--   · Lo que alguien hizo después de un lote (otra fecha, otra versión, una revisión del jefe, otro código a la misma ficha)
+--     deja esa fila como está al deshacer; lo mismo si lo anterior apunta a un producto o a una ficha que hoy está inactiva.
+--
 -- No toca: Caja ni cash_movements (I5), sagrados, cierres, inv_movimientos, inv_stock, inv_costos, la 291, las
 -- funciones de la 246. No usa pg_net. Vuelta atrás: scripts/sql/298_rollback.sql. Pruebas, mutaciones y P2:
--- scripts/sql/298_pruebas.sql (+ .py).
+-- scripts/sql/298_pruebas.sql (+ .py). Dos personas a la vez: scripts/sql/298_concurrencia.py (solo base local).
 
 begin;
 
@@ -151,6 +160,9 @@ create table public.inv_insumo_producto (
   rendimiento_revisado boolean     not null default false,
   conversion           numeric     check (conversion is null or (conversion > 0 and conversion <= 100000)),
   conversion_origen    text        check (conversion_origen is null or conversion_origen in ('gerencia', 'jefe')),
+  insumo_base          text        not null check (insumo_base in ('g', 'ml', 'ud')),      -- las medidas al ligar: si cambian,
+  producto_base        text        check (producto_base is null or producto_base in ('g', 'ml', 'ud')),  -- «falta un dato»
+  producto_contenido   numeric,                                    -- solo con conversión y producto por unidad
   vigente_desde        date,                                       -- vacío = desde siempre (G-036: vigencia de N4)
   vigente              boolean     not null default true,
   sugerencia           text        check (sugerencia is null or sugerencia in ('mismo_nombre', 'se_parece', 'varios', 'jefe', 'manual', 'tal_cual')),
@@ -164,6 +176,9 @@ create table public.inv_insumo_producto (
   check ((destino = 'producto') = (producto_id is not null)),
   check (destino = 'producto' or (conversion is null and rendimiento = 1)),
   check ((conversion is null) = (conversion_origen is null)),
+  check (destino = 'producto' or producto_base is null),
+  check (conversion is null or producto_base is not null),
+  check ((producto_contenido is not null) = (conversion is not null and coalesce(producto_base, '') = 'ud')),
   check (vigente = (baja_en is null)),
   check ((baja_por is null) = (baja_en is null)),
   check (baja_lote is null or baja_en is not null)
@@ -248,20 +263,33 @@ begin
   end loop;
 end $rls298$;
 comment on table public.inv_receta_pos is
-  'Mig 293 (N3). «Este código del PoS, en este local, es esta ficha» o «no gasta producto». Con fecha; se da de baja, no se borra. Sin plata. Escribe solo inv_receta_pos_lote.';
+  'Mig 298 (N3). «Este código del PoS, en este local, es esta ficha» o «no gasta producto». Con fecha; se da de baja, no se borra. Sin plata. Escribe solo inv_receta_pos_lote.';
 comment on table public.inv_insumo_producto is
-  'Mig 293 (N4). «Este ingrediente, en este local, es este producto» o «no se compra», con aprovechamiento (0<r≤1) y conversión (vacía = misma medida o falta el dato; nunca 1). Sin plata. Escribe solo inv_insumo_producto_lote.';
+  'Mig 298 (N4). «Este ingrediente, en este local, es este producto» o «no se compra», con aprovechamiento (0<r≤1) y conversión (vacía = misma medida o falta el dato; nunca 1). Sin plata. Escribe solo inv_insumo_producto_lote.';
 comment on table public.inv_insumo_preguntas is
-  'Mig 293 (N8). Pregunta de gerencia al jefe sobre un ingrediente. La respuesta no liga nada: vuelve como sugerencia.';
+  'Mig 298 (N8). Pregunta de gerencia al jefe sobre un ingrediente. La respuesta no liga nada: vuelve como sugerencia.';
 
 -- ── 2. Lecturas internas: qué vínculo vale un día y qué da una unidad de stock ──────────────────────────────────────
+-- ¿Cambió la medida desde que se ligó? La del ingrediente o la del producto; y, con conversión y producto por unidad, el
+-- contenido (lo que pesa «1 unidad» se cargó para ese contenido). Un producto que no tenía contenido y ahora sí no «cambió».
+create function public._inv_vinculo_cambio_medida(p_ins_base text, p_prod_base text, p_contenido numeric, p_conversion numeric,
+                                                  p_ins_ligada text, p_prod_ligada text, p_contenido_ligado numeric)
+returns boolean language sql immutable set search_path = public, pg_temp as $$
+  select p_ins_ligada is distinct from p_ins_base
+      or (p_prod_ligada is not null and p_prod_ligada is distinct from p_prod_base)
+      or (p_conversion is not null and p_prod_base = 'ud' and p_contenido_ligado is distinct from p_contenido)
+$$;
+
 -- Una unidad de stock da contenido × conversión × aprovechamiento unidades base del ingrediente, ya limpias (§3.3 punto 3).
--- Misma medida: la conversión no se usa. Medidas distintas sin conversión: null («falta un dato»). NUNCA se asume 1 (RC-6).
+-- Misma medida: la conversión no se usa. Medidas distintas sin conversión, o una medida que cambió desde que se ligó: null
+-- («falta un dato»). NUNCA se asume 1 (RC-6).
 create function public._inv_vinculo_factor(p_ins_base text, p_prod_base text, p_contenido numeric, p_conversion numeric,
-                                           p_rendimiento numeric)
+                                           p_rendimiento numeric, p_ins_ligada text, p_prod_ligada text, p_contenido_ligado numeric)
 returns numeric language sql immutable set search_path = public, pg_temp as $$
   select case when p_ins_base is null or p_prod_base is null or p_contenido is null or p_contenido <= 0
                    or p_rendimiento is null or p_rendimiento <= 0 or p_rendimiento > 1 then null
+              when public._inv_vinculo_cambio_medida(p_ins_base, p_prod_base, p_contenido, p_conversion,
+                                                     p_ins_ligada, p_prod_ligada, p_contenido_ligado) then null
               when p_ins_base = p_prod_base then p_contenido * p_rendimiento
               when p_conversion is null then null
               else p_contenido * p_conversion * p_rendimiento end
@@ -289,6 +317,33 @@ returns setof public.inv_insumo_producto language sql stable security definer se
                         min(coalesce(vigente_desde, '-infinity'::date))) as slot from v)
   select v.* from v, k where coalesce(v.vigente_desde, '-infinity'::date) = k.slot
 $$;
+
+-- Desde qué fecha es el juego de un ingrediente que vale un día (-infinity = desde siempre; null = no hay ninguno). «Vale ese
+-- día o después» = las filas vigentes con esa fecha o una posterior.
+create function public._inv_insumo_desde(p_local text, p_insumo uuid, p_dia date)
+returns date language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(max(coalesce(w.vigente_desde, '-infinity'::date)) filter (where coalesce(w.vigente_desde, '-infinity'::date) <= p_dia),
+                  min(coalesce(w.vigente_desde, '-infinity'::date)))
+    from public.inv_insumo_producto w where w.location_id = p_local and w.insumo_id = p_insumo and w.vigente
+$$;
+
+-- Los candados de un lote (ligar y deshacer), hasta el fin de la transacción y siempre en el mismo orden: primero los códigos,
+-- después los ingredientes; cada grupo ordenado. Así dos lotes con las mismas filas en otro orden no se traban entre sí.
+create function public._inv_vinculo_llave(p_local text, p_tipo text, p_clave text)
+returns bigint language sql immutable set search_path = public, pg_temp as $$
+  select hashtextextended('inv-vinculo:' || p_tipo || '|' || p_local || '|' || p_clave, 298)
+$$;
+create function public._inv_vinculo_candados(p_local text, p_codigos text[], p_insumos uuid[])
+returns void language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare k bigint;
+begin
+  for k in select distinct public._inv_vinculo_llave(p_local, 'codigo', c) from unnest(p_codigos) c where c is not null order by 1 loop
+    perform pg_advisory_xact_lock(k);
+  end loop;
+  for k in select distinct public._inv_vinculo_llave(p_local, 'insumo', u::text) from unnest(p_insumos) u where u is not null order by 1 loop
+    perform pg_advisory_xact_lock(k);
+  end loop;
+end $$;
 
 -- Gerencia de ese local (owner, contador, manager con locales estrictos D-G28-3) y cuenta activa. Si no: 42501.
 create function public._inv_vinculos_rol(p_local text)
@@ -330,12 +385,14 @@ declare
   v_filas jsonb := '[]'; v_cod text; v_dest text; v_desde date; v_porc numeric; v_rec uuid; v_nom text; v_sug text;
   v_sim numeric; v_ant uuid[]; v_nuevo uuid; v_creados jsonb; v_prod public.inv_productos; v_u text; v_base text;
   v_cant numeric; v_area text; v_ins uuid; v_ins_base text; v_ins_nuevo boolean; v_amb text; v_ver uuid; v_pub jsonb;
-  v_vin uuid; v_slot date;
+  v_vin uuid; v_slot date; v_ins_activo boolean; v_avisos text[]; v_estaba uuid;
 begin
   v_rol := public._inv_vinculos_rol(p_local);
   if p_lote is null or jsonb_typeof(p_filas) is distinct from 'array' or jsonb_array_length(p_filas) not between 1 and 1000 then
     raise exception 'falta el lote o las filas (1000 como máximo)' using errcode = '22023';
   end if;
+  -- el mismo lote dos veces a la vez (doble toque): el segundo espera y contesta «repetido»
+  perform pg_advisory_xact_lock(public._inv_vinculo_llave('', 'lote', p_lote::text));
   select * into v_lote from public.inv_receta_lotes where id = p_lote;
   if found then
     if v_lote.hecho_por <> v_uid or v_lote.tipo <> 'venta' or v_lote.location_id <> p_local then
@@ -344,6 +401,18 @@ begin
     return coalesce(v_lote.resultado, '{}'::jsonb) || jsonb_build_object('repetido', true);
   end if;
   insert into public.inv_receta_lotes (id, location_id, tipo, hecho_por) values (p_lote, p_local, 'venta', v_uid);
+  -- candados: códigos, ingredientes que ya tienen el nombre del producto de un «tal cual», productos y fichas (en ese orden)
+  perform public._inv_vinculo_candados(p_local,
+    array(select btrim(e->>'codigo') from jsonb_array_elements(p_filas) e),
+    array(select i2.id from public.inv_receta_insumos i2 where lower(btrim(i2.nombre)) in (
+            select lower(btrim(left(p.nombre, 120))) from public.inv_productos p
+             where p.location_id = p_local and p.id::text in (select lower(e->>'producto_id') from jsonb_array_elements(p_filas) e
+                                                               where e->>'destino' = 'tal_cual'))));
+  perform 1 from public.inv_productos p
+    where p.location_id = p_local and p.id::text in (select lower(e->>'producto_id') from jsonb_array_elements(p_filas) e where e->>'destino' = 'tal_cual')
+    order by p.id for share;
+  perform 1 from public.inv_recetas r where r.id::text in (select lower(e->>'receta_id') from jsonb_array_elements(p_filas) e)
+    order by r.id for key share;
 
   for x in select value from jsonb_array_elements(p_filas) loop
     i := i + 1;
@@ -351,30 +420,30 @@ begin
     v_fila := jsonb_build_object('i', i, 'codigo', v_cod);
     begin
       if jsonb_typeof(x) <> 'object' or v_cod is null or length(v_cod) > 40 then
-        raise exception using errcode = 'P0293', message = 'falta_codigo';
+        raise exception using errcode = 'P0298', message = 'falta_codigo';
       end if;
       select p.nombre into v_nom from public.pos_productos p where p.local = p_local and p.codigo = v_cod;
       if not found then
-        raise exception using errcode = 'P0293', message = 'no_es_de_este_local';
+        raise exception using errcode = 'P0298', message = 'no_es_de_este_local';
       end if;
       v_dest := x->>'destino';
       if v_dest is null or v_dest not in ('receta', 'no_gasta', 'tal_cual', 'pedir_ficha') then
-        raise exception using errcode = 'P0293', message = 'destino_desconocido';
+        raise exception using errcode = 'P0298', message = 'destino_desconocido';
       end if;
       v_desde := case when nullif(x->>'desde', '') is not null then (x->>'desde')::date end;
       v_porc := case when jsonb_typeof(x->'porciones') = 'number' then (x->>'porciones')::numeric else 1 end;
-      if v_porc <= 0 or v_porc > 100 then raise exception using errcode = 'P0293', message = 'porciones'; end if;
+      if v_porc <= 0 or v_porc > 100 then raise exception using errcode = 'P0298', message = 'porciones'; end if;
       v_sug := case when x->>'sugerencia' in ('mismo_nombre', 'se_parece', 'manual') then x->>'sugerencia' else 'manual' end;
       v_sim := case when jsonb_typeof(x->'similitud') = 'number' and (x->>'similitud')::numeric between 0 and 1
                     then (x->>'similitud')::numeric end;
       v_slot := coalesce(v_desde, '-infinity'::date);
-      v_rec := null; v_creados := null;
+      v_rec := null; v_creados := null; v_avisos := '{}'; v_estaba := null;
 
       if v_dest = 'receta' then
         v_rec := case when coalesce(x->>'receta_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                       then (x->>'receta_id')::uuid end;
         if v_rec is null or not exists (select 1 from public.inv_recetas r where r.id = v_rec and r.activa) then
-          raise exception using errcode = 'P0293', message = 'ficha_no_existe';
+          raise exception using errcode = 'P0298', message = 'ficha_no_existe';
         end if;
       end if;
 
@@ -397,24 +466,54 @@ begin
          where p.id = case when coalesce(x->>'producto_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                            then (x->>'producto_id')::uuid end;
         if not found or v_prod.location_id <> p_local or not v_prod.activo then
-          raise exception using errcode = 'P0293', message = 'producto_no_es_de_este_local';
+          raise exception using errcode = 'P0298', message = 'producto_no_es_de_este_local';
         end if;
         v_u := x->>'unidad';
         v_cant := case when jsonb_typeof(x->'cantidad') = 'number' then (x->>'cantidad')::numeric end;
         select u.base into v_base from public._recetario_unidad(v_u) u;
         if v_base is null or v_cant is null or v_cant <= 0 or v_cant > 100000 then
-          raise exception using errcode = 'P0293', message = 'cantidad_o_unidad';
+          raise exception using errcode = 'P0298', message = 'cantidad_o_unidad';
         end if;
         v_area := coalesce(nullif(x->>'area', ''), case when v_prod.area in ('barra', 'cocina', 'sushi') then v_prod.area end);
         if v_area is null or v_area not in ('barra', 'cocina', 'sushi') then
-          raise exception using errcode = 'P0293', message = 'falta_area';
+          raise exception using errcode = 'P0298', message = 'falta_area';
         end if;
-        select i2.id, i2.unidad_base into v_ins, v_ins_base from public.inv_receta_insumos i2
+        select i2.id, i2.unidad_base, i2.activo into v_ins, v_ins_base, v_ins_activo from public.inv_receta_insumos i2
          where lower(btrim(i2.nombre)) = lower(btrim(left(v_prod.nombre, 120)));
         if v_ins is not null and v_ins_base <> v_base then
-          raise exception using errcode = 'P0293', message = 'ingrediente_existe_con_otra_medida';
+          raise exception using errcode = 'P0298', message = 'ingrediente_existe_con_otra_medida';
         end if;
         v_ins_nuevo := v_ins is null;
+        if not v_ins_nuevo then
+          if not v_ins_activo then
+            raise exception using errcode = 'P0298', message = 'ingrediente_inactivo';
+          end if;
+          -- ya tiene su candado, salvo que haya nacido recién: ahí se pide sin esperar (esperar acá rompería el orden)
+          if not pg_try_advisory_xact_lock(public._inv_vinculo_llave(p_local, 'insumo', v_ins::text)) then
+            raise exception using errcode = 'P0298', message = 'otra_persona_esta_ligando_ese_ingrediente';
+          end if;
+          -- la ficha usaría lo que el ingrediente tiene ligado: si desde esa fecha no es SOLO este producto, no se liga
+          if exists (select 1 from public.inv_insumo_producto w
+                      where w.location_id = p_local and w.insumo_id = v_ins and w.vigente
+                        and coalesce(w.vigente_desde, '-infinity'::date) >= public._inv_insumo_desde(p_local, v_ins, v_slot)
+                        and w.producto_id is distinct from v_prod.id) then
+            raise exception using errcode = 'P0298', message = 'ingrediente_ligado_a_otro_producto';
+          end if;
+          -- «ya estaba»: el código ya es una ficha de reventa publicada con esa misma línea (y el ingrediente, ligado)
+          select p.receta_id into v_estaba
+            from public.inv_receta_pos p join public.inv_recetas r on r.id = p.receta_id and r.activa and r.tipo = 'reventa'
+            join public.inv_receta_lineas l on l.version_id = public._recetario_vigente(p.receta_id, p_local, greatest(v_slot, public._recetario_hoy()))
+           where p.location_id = p_local and p.pos_codigo = v_cod and p.vigente and p.porciones = v_porc
+             and coalesce(p.vigente_desde, '-infinity'::date) = v_slot
+             and l.insumo_id = v_ins and l.cantidad = v_cant and l.unidad = v_u
+             and exists (select 1 from public.inv_insumo_producto w where w.location_id = p_local and w.insumo_id = v_ins and w.vigente)
+             and not exists (select 1 from public.inv_receta_pos q where q.location_id = p_local and q.pos_codigo = v_cod and q.vigente
+                                and coalesce(q.vigente_desde, '-infinity'::date) > v_slot);
+          if v_estaba is not null then
+            v_filas := v_filas || jsonb_build_array(v_fila || jsonb_build_object('resultado', 'ya_estaba', 'receta', v_estaba));
+            continue;
+          end if;
+        end if;
         if v_ins_nuevo then
           v_ins := public.recetario_insumo_guardar(null, left(btrim(v_prod.nombre), 120), v_base, '{}'::text[], true);
         end if;
@@ -427,8 +526,16 @@ begin
         v_ver := (v_pub->>'version_id')::uuid;
         v_vin := null;
         if not exists (select 1 from public.inv_insumo_producto w where w.location_id = p_local and w.insumo_id = v_ins and w.vigente) then
-          insert into public.inv_insumo_producto (location_id, insumo_id, destino, producto_id, sugerencia, lote_id, creado_por)
-          values (p_local, v_ins, 'producto', v_prod.id, 'tal_cual', p_lote, v_uid) returning id into v_vin;
+          insert into public.inv_insumo_producto (location_id, insumo_id, destino, producto_id, insumo_base, producto_base, sugerencia, lote_id, creado_por)
+          values (p_local, v_ins, 'producto', v_prod.id, v_base, v_prod.unidad_base, 'tal_cual', p_lote, v_uid) returning id into v_vin;
+        end if;
+        -- se liga igual, pero dice si la línea todavía no costea
+        if v_prod.unidad_base is null or v_prod.contenido_base is null then
+          v_avisos := array['producto_sin_contenido'];
+        elsif exists (select 1 from public._inv_insumo_vinculos(p_local, v_ins, greatest(v_slot, public._recetario_hoy())) w
+                       where public._inv_vinculo_factor(v_base, v_prod.unidad_base, v_prod.contenido_base, w.conversion, w.rendimiento,
+                                                        w.insumo_base, w.producto_base, w.producto_contenido) is null) then
+          v_avisos := array['falta_conversion'];
         end if;
         v_creados := jsonb_strip_nulls(jsonb_build_object('receta', v_rec, 'version', v_ver, 'vinculo_insumo', v_vin,
                        'insumo', case when v_ins_nuevo then v_ins end, 'insumo_usado', v_ins));
@@ -438,7 +545,19 @@ begin
         -- ficha vacía con el nombre del PoS: le aparece al jefe en «Sin escribir» con su parte de la venta
         v_area := nullif(x->>'area', '');
         if v_area is null or v_area not in ('barra', 'cocina', 'sushi') then
-          raise exception using errcode = 'P0293', message = 'falta_area';
+          raise exception using errcode = 'P0298', message = 'falta_area';
+        end if;
+        -- «ya estaba»: el código ya apunta a una ficha pedida, de esa área y todavía sin escribir
+        select p.receta_id into v_estaba
+          from public.inv_receta_pos p join public.inv_recetas r on r.id = p.receta_id and r.activa and r.area = v_area
+         where p.location_id = p_local and p.pos_codigo = v_cod and p.vigente and p.sugerencia = 'pedir_ficha' and p.porciones = v_porc
+           and coalesce(p.vigente_desde, '-infinity'::date) = v_slot
+           and not exists (select 1 from public.inv_receta_versiones w where w.receta_id = r.id)
+           and not exists (select 1 from public.inv_receta_pos q where q.location_id = p_local and q.pos_codigo = v_cod and q.vigente
+                              and coalesce(q.vigente_desde, '-infinity'::date) > v_slot);
+        if v_estaba is not null then
+          v_filas := v_filas || jsonb_build_array(v_fila || jsonb_build_object('resultado', 'ya_estaba', 'receta', v_estaba));
+          continue;
         end if;
         v_rec := public.recetario_receta_guardar(null, left(btrim(coalesce(nullif(x->>'nombre', ''), v_nom)), 120), v_area, 'plato');
         v_creados := jsonb_build_object('receta', v_rec);
@@ -457,12 +576,13 @@ begin
       values (p_local, v_cod, v_dest, v_rec, v_porc, v_desde, left(v_nom, 200), v_sug, v_sim, p_lote, v_uid)
       returning id into v_nuevo;
       v_filas := v_filas || jsonb_build_array(v_fila || jsonb_strip_nulls(jsonb_build_object(
-                   'resultado', 'ligado', 'nuevo', v_nuevo, 'anteriores', to_jsonb(v_ant), 'receta', v_rec, 'creados', v_creados)));
+                   'resultado', 'ligado', 'nuevo', v_nuevo, 'anteriores', to_jsonb(v_ant), 'receta', v_rec, 'creados', v_creados,
+                   'avisos', case when cardinality(v_avisos) > 0 then to_jsonb(v_avisos) end)));
     exception when others then
       v_filas := v_filas || jsonb_build_array(v_fila || jsonb_build_object(
                    'resultado', 'rechazado',
-                   'motivo', case when sqlstate = 'P0293' then sqlerrm else 'error' end,
-                   'detalle', case when sqlstate = 'P0293' then null else left(sqlstate || ': ' || sqlerrm, 300) end));
+                   'motivo', case when sqlstate = 'P0298' then sqlerrm else 'error' end,
+                   'detalle', case when sqlstate = 'P0298' then null else left(sqlstate || ': ' || sqlerrm, 300) end));
     end;
   end loop;
 
@@ -494,6 +614,8 @@ begin
   if p_lote is null or jsonb_typeof(p_filas) is distinct from 'array' or jsonb_array_length(p_filas) not between 1 and 1000 then
     raise exception 'falta el lote o las filas (1000 como máximo)' using errcode = '22023';
   end if;
+  -- el mismo lote dos veces a la vez (doble toque): el segundo espera y contesta «repetido»
+  perform pg_advisory_xact_lock(public._inv_vinculo_llave('', 'lote', p_lote::text));
   select * into v_lote from public.inv_receta_lotes where id = p_lote;
   if found then
     if v_lote.hecho_por <> v_uid or v_lote.tipo <> 'ingredientes' or v_lote.location_id <> p_local then
@@ -502,6 +624,14 @@ begin
     return coalesce(v_lote.resultado, '{}'::jsonb) || jsonb_build_object('repetido', true);
   end if;
   insert into public.inv_receta_lotes (id, location_id, tipo, hecho_por) values (p_lote, p_local, 'ingredientes', v_uid);
+  -- candados: ingredientes y después productos (una baja de producto en curso espera, o la espera este lote y la ve)
+  perform public._inv_vinculo_candados(p_local, '{}', array(select i2.id from public.inv_receta_insumos i2
+    where i2.id::text in (select lower(e->>'insumo_id') from jsonb_array_elements(p_filas) e)));
+  perform 1 from public.inv_productos p
+    where p.location_id = p_local and p.id::text in (
+      select lower(z->>'producto_id') from jsonb_array_elements(p_filas) e
+       cross join lateral jsonb_array_elements(case when jsonb_typeof(e->'productos') = 'array' then e->'productos' else '[]' end) z)
+    order by p.id for share;
 
   for x in select value from jsonb_array_elements(p_filas) loop
     i := i + 1;
@@ -509,13 +639,19 @@ begin
     begin
       if jsonb_typeof(x) <> 'object'
          or coalesce(x->>'insumo_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-        raise exception using errcode = 'P0293', message = 'falta_ingrediente';
+        raise exception using errcode = 'P0298', message = 'falta_ingrediente';
       end if;
-      select * into v_ins from public.inv_receta_insumos where id = (x->>'insumo_id')::uuid and activo;
-      if not found then raise exception using errcode = 'P0293', message = 'ingrediente_no_existe'; end if;
+      -- uno inactivo se puede RELIGAR (si no, el producto que tenía ligado quedaría trabado), no ligar por primera vez
+      select * into v_ins from public.inv_receta_insumos i2 where i2.id = (x->>'insumo_id')::uuid
+         and (i2.activo or exists (select 1 from public.inv_insumo_producto w where w.location_id = p_local and w.insumo_id = i2.id and w.vigente));
+      if not found then raise exception using errcode = 'P0298', message = 'ingrediente_no_existe'; end if;
       v_dest := x->>'destino';
       if v_dest is null or v_dest not in ('producto', 'no_se_compra') then
-        raise exception using errcode = 'P0293', message = 'destino_desconocido';
+        raise exception using errcode = 'P0298', message = 'destino_desconocido';
+      end if;
+      -- la medida que vio quien liga (opcional): si ya no es esa, no se guarda nada
+      if x->>'insumo_base' is not null and x->>'insumo_base' <> v_ins.unidad_base then
+        raise exception using errcode = 'P0298', message = 'cambio_la_medida';
       end if;
       v_desde := case when nullif(x->>'desde', '') is not null then (x->>'desde')::date end;
       v_slot := coalesce(v_desde, '-infinity'::date);
@@ -525,7 +661,7 @@ begin
       if nullif(x->>'pregunta_id', '') is not null then
         select q.id into v_preg from public.inv_insumo_preguntas q
          where q.id::text = x->>'pregunta_id' and q.location_id = p_local and q.insumo_id = v_ins.id;
-        if v_preg is null then raise exception using errcode = 'P0293', message = 'pregunta_no_es_de_este_ingrediente'; end if;
+        if v_preg is null then raise exception using errcode = 'P0298', message = 'pregunta_no_es_de_este_ingrediente'; end if;
       end if;
 
       -- el juego normalizado: [{producto_id, rendimiento, revisado, conversion, origen}] (no_se_compra: una fila vacía)
@@ -534,30 +670,38 @@ begin
         v_juego := jsonb_build_array(jsonb_build_object('producto_id', null, 'rendimiento', 1, 'revisado', false, 'conversion', null, 'origen', null));
       else
         if jsonb_typeof(x->'productos') is distinct from 'array' or jsonb_array_length(x->'productos') not between 1 and 10 then
-          raise exception using errcode = 'P0293', message = 'faltan_productos';
+          raise exception using errcode = 'P0298', message = 'faltan_productos';
         end if;
         for y in select value from jsonb_array_elements(x->'productos') loop
           select * into v_prod from public.inv_productos p
            where p.id = case when coalesce(y->>'producto_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                              then (y->>'producto_id')::uuid end;
           if not found or v_prod.location_id <> p_local then
-            raise exception using errcode = 'P0293', message = 'producto_no_es_de_este_local';
+            raise exception using errcode = 'P0298', message = 'producto_no_es_de_este_local';
           end if;
-          if not v_prod.activo then raise exception using errcode = 'P0293', message = 'producto_inactivo'; end if;
+          if not v_prod.activo then raise exception using errcode = 'P0298', message = 'producto_inactivo'; end if;
           if exists (select 1 from jsonb_array_elements(v_juego) j where j->>'producto_id' = v_prod.id::text) then
-            raise exception using errcode = 'P0293', message = 'producto_repetido';
+            raise exception using errcode = 'P0298', message = 'producto_repetido';
           end if;
-          -- el que había para este ingrediente y producto en ese lugar (para el manager y para «revisado»)
+          if y->>'producto_base' is not null and y->>'producto_base' is distinct from v_prod.unidad_base then
+            raise exception using errcode = 'P0298', message = 'cambio_la_medida';
+          end if;
+          -- el que había para este ingrediente y producto en ese lugar (para el manager y para «revisado»). Si hoy no está
+          -- ligado, el último aprovechamiento REVISADO que tuvo: sacar y volver a poner un producto no lo borra (uno de un
+          -- lote deshecho no cuenta: ese lote no pasó)
           select * into v_prev from public.inv_insumo_producto w
-           where w.location_id = p_local and w.insumo_id = v_ins.id and w.producto_id = v_prod.id and w.vigente
-           order by (coalesce(w.vigente_desde, '-infinity'::date) <= v_slot) desc, w.vigente_desde desc nulls last limit 1;
+           where w.location_id = p_local and w.insumo_id = v_ins.id and w.producto_id = v_prod.id
+             and (w.vigente or (w.rendimiento_revisado and w.baja_lote is distinct from w.lote_id))
+           order by w.vigente desc, case when w.vigente then coalesce(w.vigente_desde, '-infinity'::date) <= v_slot end desc nulls last,
+                    case when w.vigente then w.vigente_desde end desc nulls last, w.creado_en desc, w.baja_en desc nulls last
+           limit 1;
           if y ? 'rendimiento' and jsonb_typeof(y->'rendimiento') <> 'null' then
             v_r := case when jsonb_typeof(y->'rendimiento') = 'number' then (y->>'rendimiento')::numeric end;
             if v_r is null or v_r <= 0 or v_r > 1 then
-              raise exception using errcode = 'P0293', message = 'aprovechamiento_fuera_de_rango';
+              raise exception using errcode = 'P0298', message = 'aprovechamiento_fuera_de_rango';
             end if;
             if v_rol = 'manager' and v_r <> coalesce(v_prev.rendimiento, 1) then
-              raise exception using errcode = 'P0293', message = 'aprovechamiento_lo_fijan_dueno_y_contador';
+              raise exception using errcode = 'P0298', message = 'aprovechamiento_lo_fijan_dueno_y_contador';
             end if;
             v_rev := case when v_rol = 'manager' then coalesce(v_prev.rendimiento_revisado, false) else true end;
           else
@@ -571,7 +715,7 @@ begin
             if y ? 'conversion' and jsonb_typeof(y->'conversion') <> 'null' then
               v_conv := case when jsonb_typeof(y->'conversion') = 'number' then (y->>'conversion')::numeric end;
               if v_conv is null or v_conv <= 0 or v_conv > 100000 then
-                raise exception using errcode = 'P0293', message = 'conversion_fuera_de_rango';
+                raise exception using errcode = 'P0298', message = 'conversion_fuera_de_rango';
               end if;
               v_avisos := v_avisos || public._inv_conversion_avisos(v_ins.unidad_base, v_prod.unidad_base, v_conv);
             else
@@ -579,11 +723,13 @@ begin
             end if;
           end if;
           v_juego := v_juego || jsonb_build_array(jsonb_build_object('producto_id', v_prod.id, 'rendimiento', v_r, 'revisado', v_rev,
-                       'conversion', v_conv, 'origen', case when v_conv is not null then v_orig end));
+                       'conversion', v_conv, 'origen', case when v_conv is not null then v_orig end, 'base', v_prod.unidad_base,
+                       'contenido', case when v_conv is not null and v_prod.unidad_base = 'ud' then v_prod.contenido_base end));
         end loop;
       end if;
 
-      -- «ya estaba»: el juego de ese lugar es el mismo (productos, aprovechamiento y conversión) y no hay otro posterior
+      -- «ya estaba»: el juego de ese lugar es el mismo (productos, aprovechamiento, «revisado», conversión y las
+      -- medidas con que se ligó) y no hay otro posterior
       select count(*) into v_n from public.inv_insumo_producto w
        where w.location_id = p_local and w.insumo_id = v_ins.id and w.vigente and coalesce(w.vigente_desde, '-infinity'::date) = v_slot;
       if v_n = jsonb_array_length(v_juego)
@@ -597,6 +743,10 @@ begin
                                                and w.destino = v_dest
                                                and w.producto_id is not distinct from nullif(j->>'producto_id', '')::uuid
                                                and w.rendimiento = (j->>'rendimiento')::numeric
+                                               and w.rendimiento_revisado = (j->>'revisado')::boolean
+                                               and w.insumo_base = v_ins.unidad_base
+                                               and w.producto_base is not distinct from j->>'base'
+                                               and w.producto_contenido is not distinct from (j->>'contenido')::numeric
                                                and w.conversion is not distinct from (j->>'conversion')::numeric)) then
         v_filas := v_filas || jsonb_build_array(v_fila || jsonb_build_object('resultado', 'ya_estaba',
                      'avisos', to_jsonb((select coalesce(array_agg(distinct a order by a), '{}') from unnest(v_avisos) a))));
@@ -612,9 +762,11 @@ begin
       v_nuevos := '{}';
       for y in select value from jsonb_array_elements(v_juego) loop
         insert into public.inv_insumo_producto (location_id, insumo_id, destino, producto_id, rendimiento, rendimiento_revisado,
-                                                conversion, conversion_origen, vigente_desde, sugerencia, pregunta_id, lote_id, creado_por)
+                                                conversion, conversion_origen, insumo_base, producto_base, producto_contenido,
+                                                vigente_desde, sugerencia, pregunta_id, lote_id, creado_por)
         values (p_local, v_ins.id, v_dest, nullif(y->>'producto_id', '')::uuid, (y->>'rendimiento')::numeric,
-                (y->>'revisado')::boolean, (y->>'conversion')::numeric, y->>'origen', v_desde, v_sug, v_preg, p_lote, v_uid)
+                (y->>'revisado')::boolean, (y->>'conversion')::numeric, y->>'origen', v_ins.unidad_base, y->>'base',
+                (y->>'contenido')::numeric, v_desde, v_sug, v_preg, p_lote, v_uid)
         returning id into v_id;
         v_nuevos := v_nuevos || v_id;
       end loop;
@@ -624,8 +776,8 @@ begin
     exception when others then
       v_filas := v_filas || jsonb_build_array(v_fila || jsonb_build_object(
                    'resultado', 'rechazado',
-                   'motivo', case when sqlstate = 'P0293' then sqlerrm else 'error' end,
-                   'detalle', case when sqlstate = 'P0293' then null else left(sqlstate || ': ' || sqlerrm, 300) end));
+                   'motivo', case when sqlstate = 'P0298' then sqlerrm else 'error' end,
+                   'detalle', case when sqlstate = 'P0298' then null else left(sqlstate || ': ' || sqlerrm, 300) end));
     end;
   end loop;
 
@@ -640,73 +792,137 @@ begin
 end $$;
 
 -- ── 5. Deshacer un lote de vínculos (lo llama inv_receta_lote_deshacer de la 292) ──────────────────────────────────
--- Por fila «ligado», de la última a la primera: si lo que el lote puso SIGUE vigente y lo que el lote dio de baja sigue
--- de baja POR ESTE LOTE, se da de baja lo nuevo y se repone lo anterior (las MISMAS filas: el estado vigente queda
--- exacto). Si no, esa fila no se toca y se cuenta («cambiados_despues»: alguien la cambió después, RC-4). Lo que creó
--- «se vende tal cual» o «pedir la ficha»: la versión se retira (deshacer), el vínculo del ingrediente se da de baja y la
--- ficha queda inactiva si nada vigente la usa.
+-- Por fila «ligado», de la última a la primera: si lo que el lote puso SIGUE vigente, lo que el lote dio de baja sigue de baja
+-- POR ESTE LOTE y nadie tocó nada después, se da de baja lo nuevo y se repone lo anterior (las MISMAS filas: el estado vigente
+-- queda exacto). Si no, esa fila no se toca, se cuenta en «cambiados_despues» y sale en «quedaron» con su motivo (RC-4):
+--   · cambio_despues: otro vínculo vigente del mismo código o ingrediente con esa fecha o una posterior (lo puso otro lote:
+--     sacar este lo haría valer también antes), o lo de este lote ya no es lo vigente.
+--   · ficha_en_uso: la ficha que creó el lote tiene otra versión (publicada o en borrador) o una revisión del jefe, u otro
+--     código apunta a ella, u otro «tal cual» usa el ingrediente que el lote ligó.
+--   · anterior_inactivo: volvería a valer un producto o una ficha que hoy está inactiva.
+-- Lo que creó «se vende tal cual» o «pedir la ficha»: la versión se retira (deshacer), el vínculo del ingrediente se da de baja
+-- y la ficha queda inactiva.
 create function public._inv_vinculos_lote_deshacer(p_lote uuid, p_uid uuid)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  l public.inv_receta_lotes; f jsonb; v_ok int := 0; v_despues int := 0; v_nuevos uuid[]; v_ant uuid[]; v_c jsonb; v_rec uuid;
-  v_ver uuid;
+  l public.inv_receta_lotes; f jsonb; v_ok int := 0; v_quedan jsonb := '[]'; v_nuevos uuid[]; v_ant uuid[]; v_c jsonb; v_rec uuid;
+  v_ver uuid; v_vin uuid; v_mot text; v_slot date; v_cod text; v_ins uuid;
 begin
   select * into l from public.inv_receta_lotes where id = p_lote;
+  -- los mismos candados que al ligar y en el mismo orden: códigos → ingredientes → productos → fichas
+  perform public._inv_vinculo_candados(l.location_id,
+    case when l.tipo = 'venta' then array(select e->>'codigo' from jsonb_array_elements(l.filas) e where e->>'resultado' = 'ligado') else '{}' end,
+    array(select (case when l.tipo = 'venta' then e->'creados'->>'insumo_usado' else e->>'insumo' end)::uuid
+            from jsonb_array_elements(l.filas) e where e->>'resultado' = 'ligado'));
+  perform 1 from public.inv_productos p
+    where p.id in (select w.producto_id from public.inv_insumo_producto w
+                    where w.location_id = l.location_id
+                      and w.insumo_id in (select (case when l.tipo = 'venta' then e->'creados'->>'insumo_usado' else e->>'insumo' end)::uuid
+                                            from jsonb_array_elements(l.filas) e where e->>'resultado' = 'ligado'))
+    order by p.id for share;
+  if l.tipo = 'venta' then
+    perform 1 from public.inv_recetas r
+      where r.id in (select (e->'creados'->>'receta')::uuid from jsonb_array_elements(l.filas) e where e->>'resultado' = 'ligado')
+      order by r.id for update;
+  end if;
+
   for f in select value from jsonb_array_elements(l.filas) with ordinality e(value, n) order by n desc loop
     continue when f->>'resultado' is distinct from 'ligado';
     v_ant := coalesce((select array_agg(a::uuid) from jsonb_array_elements_text(coalesce(f->'anteriores', '[]')) a), '{}');
-    v_c := f->'creados';
+    v_c := f->'creados'; v_mot := null;
     if l.tipo = 'venta' then
       v_nuevos := array[(f->>'nuevo')::uuid];
+      v_rec := (v_c->>'receta')::uuid; v_ver := (v_c->>'version')::uuid; v_vin := (v_c->>'vinculo_insumo')::uuid;
+      select p.pos_codigo, coalesce(p.vigente_desde, '-infinity'::date) into v_cod, v_slot from public.inv_receta_pos p where p.id = v_nuevos[1];
       if exists (select 1 from public.inv_receta_pos p where p.id = any (v_nuevos) and not p.vigente)
          or exists (select 1 from public.inv_receta_pos p where p.id = any (v_ant) and (p.vigente or p.baja_lote is distinct from p_lote))
-         or (v_c->>'vinculo_insumo' is not null
-             and exists (select 1 from public.inv_insumo_producto w where w.id = (v_c->>'vinculo_insumo')::uuid and not w.vigente))
-         or (v_c->>'version' is not null
-             and (exists (select 1 from public.inv_receta_retiros t where t.version_id = (v_c->>'version')::uuid and t.anulado_en is null)
-                  or exists (select 1 from public.inv_receta_versiones w join public.inv_receta_versiones v0 on v0.id = (v_c->>'version')::uuid
-                              where w.receta_id = v0.receta_id and w.estado = 'publicada' and w.numero > v0.numero))) then
-        v_despues := v_despues + 1; continue;
+         or exists (select 1 from public.inv_receta_pos p
+                     where p.location_id = l.location_id and p.pos_codigo = v_cod and p.vigente and p.id <> all (v_nuevos)
+                       and coalesce(p.vigente_desde, '-infinity'::date) >= v_slot)
+         or (v_vin is not null
+             and (exists (select 1 from public.inv_insumo_producto w where w.id = v_vin and not w.vigente)
+                  or exists (select 1 from public.inv_insumo_producto w
+                              where w.location_id = l.location_id and w.insumo_id = (v_c->>'insumo_usado')::uuid and w.vigente and w.id <> v_vin)))
+         or (v_ver is not null and exists (select 1 from public.inv_receta_retiros t where t.version_id = v_ver and t.anulado_en is null)) then
+        v_mot := 'cambio_despues';
+      elsif v_rec is not null
+            and (exists (select 1 from public.inv_receta_versiones w where w.receta_id = v_rec and w.id is distinct from v_ver)
+                 or exists (select 1 from public.inv_receta_propuestas pp where pp.receta_id = v_rec and pp.estado <> 'descartada')
+                 or exists (select 1 from public.inv_receta_pos p where p.receta_id = v_rec and p.vigente and p.id <> all (v_nuevos))
+                 or (v_vin is not null
+                     and exists (select 1 from public.inv_receta_pos p join public.inv_receta_versiones w on w.receta_id = p.receta_id
+                                   join public.inv_receta_lineas ln on ln.version_id = w.id
+                                  where p.location_id = l.location_id and p.vigente and p.sugerencia = 'tal_cual' and p.lote_id <> p_lote
+                                    and ln.insumo_id = (v_c->>'insumo_usado')::uuid))) then
+        v_mot := 'ficha_en_uso';
+      elsif exists (select 1 from public.inv_receta_pos p join public.inv_recetas r on r.id = p.receta_id
+                     where not r.activa
+                       and (p.id = any (v_ant)
+                            or (p.location_id = l.location_id and p.pos_codigo = v_cod and p.vigente
+                                and coalesce(p.vigente_desde, '-infinity'::date) = (
+                                      select max(coalesce(q.vigente_desde, '-infinity'::date)) from public.inv_receta_pos q
+                                       where q.location_id = l.location_id and q.pos_codigo = v_cod and q.vigente
+                                         and coalesce(q.vigente_desde, '-infinity'::date) < v_slot)))) then
+        v_mot := 'anterior_inactivo';
       end if;
-      begin
-        update public.inv_receta_pos set vigente = false, baja_por = p_uid, baja_en = now(), baja_lote = p_lote
-         where id = any (v_nuevos) and vigente;
-        update public.inv_receta_pos set vigente = true, baja_por = null, baja_en = null, baja_lote = null
-         where id = any (v_ant) and not vigente;
-        if v_c->>'vinculo_insumo' is not null then
-          update public.inv_insumo_producto set vigente = false, baja_por = p_uid, baja_en = now(), baja_lote = p_lote
-           where id = (v_c->>'vinculo_insumo')::uuid and vigente;
-        end if;
-        v_ver := (v_c->>'version')::uuid;
-        if v_ver is not null then
-          insert into public.inv_receta_retiros (version_id, motivo, lote_id, hecho_por) values (v_ver, 'deshacer', p_lote, p_uid);
-        end if;
-        v_rec := (v_c->>'receta')::uuid;
-        if v_rec is not null and not exists (select 1 from public.inv_receta_pos p where p.receta_id = v_rec and p.vigente) then
-          update public.inv_recetas set activa = false, actualizado_en = now() where id = v_rec and activa;
-        end if;
-        v_ok := v_ok + 1;
-      exception when unique_violation then
-        v_despues := v_despues + 1;
-      end;
+      if v_mot is null then
+        begin
+          update public.inv_receta_pos set vigente = false, baja_por = p_uid, baja_en = now(), baja_lote = p_lote
+           where id = any (v_nuevos) and vigente;
+          update public.inv_receta_pos set vigente = true, baja_por = null, baja_en = null, baja_lote = null
+           where id = any (v_ant) and not vigente;
+          if v_vin is not null then
+            update public.inv_insumo_producto set vigente = false, baja_por = p_uid, baja_en = now(), baja_lote = p_lote
+             where id = v_vin and vigente;
+          end if;
+          if v_ver is not null then
+            insert into public.inv_receta_retiros (version_id, motivo, lote_id, hecho_por) values (v_ver, 'deshacer', p_lote, p_uid);
+          end if;
+          if v_rec is not null then
+            update public.inv_recetas set activa = false, actualizado_en = now() where id = v_rec and activa;
+          end if;
+        exception when unique_violation then
+          v_mot := 'cambio_despues';
+        end;
+      end if;
     else
       v_nuevos := coalesce((select array_agg(a::uuid) from jsonb_array_elements_text(coalesce(f->'nuevos', '[]')) a), '{}');
+      select w.insumo_id, coalesce(w.vigente_desde, '-infinity'::date) into v_ins, v_slot from public.inv_insumo_producto w where w.id = v_nuevos[1];
       if exists (select 1 from public.inv_insumo_producto w where w.id = any (v_nuevos) and not w.vigente)
-         or exists (select 1 from public.inv_insumo_producto w where w.id = any (v_ant) and (w.vigente or w.baja_lote is distinct from p_lote)) then
-        v_despues := v_despues + 1; continue;
+         or exists (select 1 from public.inv_insumo_producto w where w.id = any (v_ant) and (w.vigente or w.baja_lote is distinct from p_lote))
+         or exists (select 1 from public.inv_insumo_producto w
+                     where w.location_id = l.location_id and w.insumo_id = v_ins and w.vigente and w.id <> all (v_nuevos)
+                       and coalesce(w.vigente_desde, '-infinity'::date) >= v_slot) then
+        v_mot := 'cambio_despues';
+      elsif exists (select 1 from public.inv_insumo_producto w join public.inv_productos p on p.id = w.producto_id
+                     where not p.activo
+                       and (w.id = any (v_ant)
+                            or (w.location_id = l.location_id and w.insumo_id = v_ins and w.vigente
+                                and coalesce(w.vigente_desde, '-infinity'::date) = (
+                                      select max(coalesce(q.vigente_desde, '-infinity'::date)) from public.inv_insumo_producto q
+                                       where q.location_id = l.location_id and q.insumo_id = v_ins and q.vigente
+                                         and coalesce(q.vigente_desde, '-infinity'::date) < v_slot)))) then
+        v_mot := 'anterior_inactivo';
       end if;
-      begin
-        update public.inv_insumo_producto set vigente = false, baja_por = p_uid, baja_en = now(), baja_lote = p_lote
-         where id = any (v_nuevos) and vigente;
-        update public.inv_insumo_producto set vigente = true, baja_por = null, baja_en = null, baja_lote = null
-         where id = any (v_ant) and not vigente;
-        v_ok := v_ok + 1;
-      exception when unique_violation then
-        v_despues := v_despues + 1;
-      end;
+      if v_mot is null then
+        begin
+          update public.inv_insumo_producto set vigente = false, baja_por = p_uid, baja_en = now(), baja_lote = p_lote
+           where id = any (v_nuevos) and vigente;
+          update public.inv_insumo_producto set vigente = true, baja_por = null, baja_en = null, baja_lote = null
+           where id = any (v_ant) and not vigente;
+        exception when unique_violation then
+          v_mot := 'cambio_despues';
+        end;
+      end if;
+    end if;
+    if v_mot is null then
+      v_ok := v_ok + 1;
+    else
+      v_quedan := v_quedan || jsonb_build_array(jsonb_build_object('i', f->'i', 'motivo', v_mot));
     end if;
   end loop;
-  return jsonb_build_object('lote', p_lote, 'tipo', l.tipo, 'deshechos', v_ok, 'cambiados_despues', v_despues, 'ya_deshecho', false);
+  return jsonb_build_object('lote', p_lote, 'tipo', l.tipo, 'deshechos', v_ok, 'cambiados_despues', jsonb_array_length(v_quedan),
+                            'quedaron', v_quedan, 'ya_deshecho', false);
 end $$;
 
 -- ── 6. Preguntas de gerencia al jefe (N8) ──────────────────────────────────────────────────────────────────────────
@@ -904,8 +1120,13 @@ begin
         'rendimiento_revisado', w.rendimiento_revisado, 'conversion', trim_scale(w.conversion),
         'conversion_origen', w.conversion_origen,
         'falta_un_dato', w.destino = 'producto'
-                         and public._inv_vinculo_factor(i.unidad_base, p.unidad_base, p.contenido_base, w.conversion, w.rendimiento) is null,
-        'da', trim_scale(round(public._inv_vinculo_factor(i.unidad_base, p.unidad_base, p.contenido_base, w.conversion, w.rendimiento), 6)),
+                         and public._inv_vinculo_factor(i.unidad_base, p.unidad_base, p.contenido_base, w.conversion, w.rendimiento,
+                                                        w.insumo_base, w.producto_base, w.producto_contenido) is null,
+        'cambio_de_medida', w.destino = 'producto'
+                            and public._inv_vinculo_cambio_medida(i.unidad_base, p.unidad_base, p.contenido_base, w.conversion,
+                                                                  w.insumo_base, w.producto_base, w.producto_contenido),
+        'da', trim_scale(round(public._inv_vinculo_factor(i.unidad_base, p.unidad_base, p.contenido_base, w.conversion, w.rendimiento,
+                                                        w.insumo_base, w.producto_base, w.producto_contenido), 6)),
         'desde', w.vigente_desde, 'sugerencia', w.sugerencia, 'lote', w.lote_id, 'en', w.creado_en)
         order by lower(i.nombre), w.insumo_id, w.vigente_desde nulls first, lower(p.nombre))
       from public.inv_insumo_producto w join public.inv_receta_insumos i on i.id = w.insumo_id
@@ -927,7 +1148,7 @@ end $$;
 --   E3 costo confiable (la métrica): E2 y su ficha, abierta hasta ingredientes (tope 4 niveles), sin nada que falte:
 --      cada preparación publicada con rinde en la medida de la línea; cada ingrediente con su juego de productos
 --      vigente; cada producto activo, con contenido, con compra vigente o costo manual, y con la conversión si las
---      medidas difieren («no se compra» = costo cero por decisión). «A gusto», «pizca» y «dash» no costean ni frenan.
+--      medidas difieren, y con las medidas con que se ligó («cambio_de_medida» si no) («no se compra» = costo cero por decisión). «A gusto», «pizca» y «dash» no costean ni frenan.
 --   E4 sale de «Consumo» (inv_consumo_real): acá va null.
 create function public.inv_recetas_salud(p_local text, p_dias integer default 30)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -976,7 +1197,8 @@ begin
     select n.receta_id, l.insumo_id, l.subreceta_id, (select u.base from public._recetario_unidad(l.unidad) u) as base
       from nodos n join public.inv_receta_lineas l on l.version_id = n.ver),
   n4 as materialized (
-    select w.insumo_id, w.destino, w.producto_id, w.rendimiento, w.rendimiento_revisado, w.conversion, i.unidad_base as ins_base
+    select w.insumo_id, w.destino, w.producto_id, w.rendimiento, w.rendimiento_revisado, w.conversion, i.unidad_base as ins_base,
+           w.insumo_base, w.producto_base, w.producto_contenido
       from (select distinct insumo_id from lin where insumo_id is not null and base is not null) q
       join public.inv_receta_insumos i on i.id = q.insumo_id
       cross join lateral public._inv_insumo_vinculos(p_local, q.insumo_id, v_hoy) w),
@@ -1002,10 +1224,14 @@ begin
       cross join lateral (select case
              when pr.unidad_base is null or pr.contenido_base is null then 'producto_sin_contenido'
              when not pr.activo then 'producto_inactivo'
-             when public._inv_vinculo_factor(n4.ins_base, pr.unidad_base, pr.contenido_base, n4.conversion, n4.rendimiento) is null then 'falta_conversion'
+             when public._inv_vinculo_cambio_medida(n4.ins_base, pr.unidad_base, pr.contenido_base, n4.conversion,
+                                                    n4.insumo_base, n4.producto_base, n4.producto_contenido) then 'cambio_de_medida'
+             when public._inv_vinculo_factor(n4.ins_base, pr.unidad_base, pr.contenido_base, n4.conversion, n4.rendimiento,
+                                             n4.insumo_base, n4.producto_base, n4.producto_contenido) is null then 'falta_conversion'
              when not pr.tiene_costo then 'producto_sin_costo' end as tipo,
            case when pr.unidad_base is not null and pr.contenido_base is not null and pr.activo
-                     and public._inv_vinculo_factor(n4.ins_base, pr.unidad_base, pr.contenido_base, n4.conversion, n4.rendimiento) is null
+                     and public._inv_vinculo_factor(n4.ins_base, pr.unidad_base, pr.contenido_base, n4.conversion, n4.rendimiento,
+                                             n4.insumo_base, n4.producto_base, n4.producto_contenido) is null
                 then n4.insumo_id || ':' || n4.producto_id else n4.producto_id::text end as clave) k
      where lin.base is not null and k.tipo is not null),
   ap as materialized (select distinct rn.raiz, prob.tipo, prob.clave from rn join prob on prob.nodo = rn.receta_id),
@@ -1058,20 +1284,20 @@ begin
           'frena', round(coalesce((select sum(c3.pct) from c3 where exists (select 1 from ap where ap.raiz = c3.receta_id and ap.tipo = 'sin_publicar'
                                      and ap.clave::uuid in (select receta_id from enviadas))), 0), 4)),
        'datos_que_faltan', jsonb_build_object(
-          'cuantos', (select count(*) from grp where tipo in ('producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'producto_sin_costo', 'preparacion_sin_rinde')),
+          'cuantos', (select count(*) from grp where tipo in ('producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'cambio_de_medida', 'producto_sin_costo', 'preparacion_sin_rinde')),
           'frena', round(coalesce((select sum(c3.pct) from c3 where exists (select 1 from ap where ap.raiz = c3.receta_id
-                                     and ap.tipo in ('producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'producto_sin_costo', 'preparacion_sin_rinde'))), 0), 4),
+                                     and ap.tipo in ('producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'cambio_de_medida', 'producto_sin_costo', 'preparacion_sin_rinde'))), 0), 4),
           'items', coalesce((select jsonb_agg(jsonb_build_object('tipo', x.tipo, 'clave', x.clave,
-                                 'producto_id', case when x.tipo = 'falta_conversion' then split_part(x.clave, ':', 2)
+                                 'producto_id', case when x.tipo in ('falta_conversion', 'cambio_de_medida') then split_part(x.clave, ':', 2)
                                                      when x.tipo <> 'preparacion_sin_rinde' then x.clave end,
-                                 'insumo_id', case when x.tipo = 'falta_conversion' then split_part(x.clave, ':', 1) end,
+                                 'insumo_id', case when x.tipo in ('falta_conversion', 'cambio_de_medida') then split_part(x.clave, ':', 1) end,
                                  'receta_id', case when x.tipo = 'preparacion_sin_rinde' then x.clave end,
                                  'nombre', coalesce((select r.nombre from public.inv_recetas r where x.tipo = 'preparacion_sin_rinde' and r.id::text = x.clave),
                                                     (select p.nombre from public.inv_productos p where x.tipo <> 'preparacion_sin_rinde'
-                                                        and p.id::text = case when x.tipo = 'falta_conversion' then split_part(x.clave, ':', 2) else x.clave end)),
-                                 'insumo', (select i.nombre from public.inv_receta_insumos i where x.tipo = 'falta_conversion' and i.id::text = split_part(x.clave, ':', 1)),
+                                                        and p.id::text = case when x.tipo in ('falta_conversion', 'cambio_de_medida') then split_part(x.clave, ':', 2) else x.clave end)),
+                                 'insumo', (select i.nombre from public.inv_receta_insumos i where x.tipo in ('falta_conversion', 'cambio_de_medida') and i.id::text = split_part(x.clave, ':', 1)),
                                  'frena', round(x.frena, 4)) order by x.frena desc, x.tipo, x.clave)
-                               from (select * from grp where tipo in ('producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'producto_sin_costo', 'preparacion_sin_rinde')
+                               from (select * from grp where tipo in ('producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'cambio_de_medida', 'producto_sin_costo', 'preparacion_sin_rinde')
                                       order by frena desc limit 100) x), '[]'::jsonb)),
        'aprovechamiento_sin_revisar', jsonb_build_object(
           'cuantos', (select count(*) from sin_rev),
@@ -1091,7 +1317,8 @@ end $$;
 
 -- ── 9. El gancho de la 229 (caso 27): un producto ligado no se pasa a otro ni se da de baja ─────────────────────────
 -- Devuelve el motivo (texto para la persona) o null. Lo consultan inv_producto_reasignar y inv_lote_deshacer (229) y,
--- desde acá, inv_producto_activo al desactivar. Se destraba ligando el ingrediente al producto que queda.
+-- desde acá, inv_producto_activo al desactivar. Frena solo el juego que vale hoy o uno con fecha posterior: el que ya fue
+-- reemplazado «desde hoy» queda para la historia y no traba. Se destraba ligando el ingrediente al producto que queda.
 create or replace function public._inv_freno_baja_articulo(p_producto uuid)
 returns text
 language sql
@@ -1101,6 +1328,7 @@ as $function$
   select 'Este producto lo usa el ingrediente «' || i.nombre || '»: ligá «' || i.nombre || '» al producto que queda y probá de nuevo'
     from public.inv_insumo_producto v join public.inv_receta_insumos i on i.id = v.insumo_id
    where v.producto_id = p_producto and v.vigente
+     and coalesce(v.vigente_desde, '-infinity'::date) >= public._inv_insumo_desde(v.location_id, v.insumo_id, public._recetario_hoy())
    order by lower(i.nombre), i.id
    limit 1
 $function$;
@@ -1132,7 +1360,7 @@ begin
   end if;
   -- 229 (Grok 350): la fila primero (una fusión en curso la tiene FOR UPDATE: se espera y se ve su pase), después el pase
   perform 1 from public.inv_productos p where p.id = p_id for update;
-  -- 293 (caso 27): dar de baja un producto que un ingrediente tiene ligado frena (el gancho de la 229, ya lleno)
+  -- 298 (caso 27): dar de baja un producto que un ingrediente tiene ligado frena (el gancho de la 229, ya lleno)
   if not p_activo and public._inv_freno_baja_articulo(p_id) is not null then
     raise exception '%', public._inv_freno_baja_articulo(p_id) using errcode = '22023';
   end if;
@@ -1169,7 +1397,7 @@ begin
   if l.deshecho_en is not null then
     return coalesce(l.deshacer_resultado, '{}'::jsonb) || jsonb_build_object('ya_deshecho', true);
   end if;
-  -- 293: los lotes de vínculos (lo que se vende, ingredientes) se deshacen con su regla; «publicar» sigue igual
+  -- 298: los lotes de vínculos (lo que se vende, ingredientes) se deshacen con su regla; «publicar» sigue igual
   if l.tipo in ('venta', 'ingredientes') then
     if l.hecho_en < now() - interval '30 days' then raise exception 'pasaron más de 30 días: ya no se deshace' using errcode = '22023'; end if;
     v_res := public._inv_vinculos_lote_deshacer(p_lote, v_uid);
@@ -1217,7 +1445,10 @@ do $permisos298$
 declare f text;
 begin
   -- internas: nadie de afuera (las llaman las funciones de arriba, que corren como su dueño)
-  foreach f in array array['public._inv_vinculo_factor(text,text,numeric,numeric,numeric)',
+  foreach f in array array['public._inv_vinculo_factor(text,text,numeric,numeric,numeric,text,text,numeric)',
+                           'public._inv_vinculo_cambio_medida(text,text,numeric,numeric,text,text,numeric)',
+                           'public._inv_insumo_desde(text,uuid,date)', 'public._inv_vinculo_llave(text,text,text)',
+                           'public._inv_vinculo_candados(text,text[],uuid[])',
                            'public._inv_receta_pos_vigente(text,text,date)', 'public._inv_insumo_vinculos(text,uuid,date)',
                            'public._inv_vinculos_rol(text)', 'public._inv_conversion_avisos(text,text,numeric)',
                            'public._inv_vinculos_lote_deshacer(uuid,uuid)', 'public._inv_productos_del_area(text,text)'] loop
@@ -1237,8 +1468,8 @@ begin
 end $permisos298$;
 
 comment on function public.inv_recetas_salud(text, integer) is
-  'Mig 293. Salud de recetas: venta con decisión, con ficha publicada y con costo confiable (la métrica), y lo que frena cada escalón. Sin colones. Gerencia de ese local.';
-comment on function public._inv_vinculo_factor(text, text, numeric, numeric, numeric) is
-  'Mig 293. Lo que da una unidad de stock en unidades base del ingrediente (contenido × conversión × aprovechamiento). Medidas distintas sin conversión: null (nunca 1).';
+  'Mig 298. Salud de recetas: venta con decisión, con ficha publicada y con costo confiable (la métrica), y lo que frena cada escalón. Sin colones. Gerencia de ese local.';
+comment on function public._inv_vinculo_factor(text, text, numeric, numeric, numeric, text, text, numeric) is
+  'Mig 298. Lo que da una unidad de stock en unidades base del ingrediente (contenido × conversión × aprovechamiento). Medidas distintas sin conversión, o que cambiaron desde que se ligó: null (nunca 1).';
 
 commit;

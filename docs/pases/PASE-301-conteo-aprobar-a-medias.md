@@ -57,4 +57,6 @@ seguir contando.
 
 ## Firma y bitácora
 
-Pendiente.
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #612, merge `6646ab6` (12:17 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #612» sobre `ef8db19b`. Verificador independiente: sin bloqueos en el código; P2 y pantallas en staging OK. Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta. Lo de staging es del mensaje del merge; el «Staging: no se corrió nada» de «Prueba» quedó escrito antes.

@@ -49,4 +49,6 @@ Si un md5 previo no coincide, se para. Vuelta atrás: `scripts/sql/294_rollback.
 
 ## Firma y bitácora
 
-Pendiente.
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #603, merge `63d840d` (07:25 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #603» (07:18 CR) sobre `953e4b19`. Verificador independiente: listo. Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta.

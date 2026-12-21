@@ -5,7 +5,7 @@
 // Contrato con la migración: feSueltas.contrato274.test.ts.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { leerLista, leerResumen, type ListaSueltas, type MotivoDescarte, type ResumenSueltas } from '../fe/sueltas'
+import { leerEstadoSuelta, leerLista, leerResumen, type EstadoSuelta, type ListaSueltas, type MotivoDescarte, type ResumenSueltas } from '../fe/sueltas'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -55,4 +55,8 @@ export function descartarSuelta(comprobanteId: string, motivo: MotivoDescarte, n
 /** «Deshacer» desde «Resueltas». → { resultado: 'deshecha' | 'ya_no_estaba' | 'ya_estaba' } */
 export function deshacerSuelta(decisionId: string) {
   return rpc('fe_suelta_deshacer', { p_decision: decisionId }, 'No se pudo deshacer.', resultado)
+}
+/** Fase 2 (288): ¿la factura está hoy en «Facturas sueltas»? (el Cruce lo pregunta después de «Deshacer»). */
+export function getEstadoSuelta(comprobanteId: string): Promise<Resultado<EstadoSuelta>> {
+  return rpc('fe_suelta_estado', { p_comprobante: comprobanteId }, 'No se pudo saber si quedó en Facturas sueltas.', leerEstadoSuelta)
 }

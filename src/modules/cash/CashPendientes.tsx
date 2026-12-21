@@ -291,14 +291,15 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
     <div>
       {/* (14-dic) Posible pago repetido (mig 266): también los aprobados, que no son pendientes. */}
       <PagosRepetidos rol={rol} recarga={movements} />
-      {/* (mig 272) FE de servicios marcados que quedaron sin pago: se borró su pendiente o el pago a mano que la cubría */}
+      {/* (mig 272) FE de servicios marcados que quedaron sin pago: se borró su pendiente o el pago a mano que la cubría.
+          (mig 289) también la nota de débito de un servicio marcado: la base no crea su pendiente, solo avisa */}
       {feServ.sinPago.length > 0 && (
         <div role="region" aria-label="Facturas de servicios sin pago" className="cd-prov-card"
           style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderColor: 'var(--c-laca-borde)' }}>
           <div style={{ fontWeight: 700, color: 'var(--c-laca)', fontSize: '0.85rem' }}>⚠ Facturas de servicios sin pago ({feServ.sinPago.length})</div>
           {feServ.sinPago.map(f => (
             <div key={f.comprobante_id} data-fe-sin-pago style={{ fontSize: '0.75rem', marginTop: 4 }}>
-              {(f.supplier_id && supById.get(f.supplier_id)?.name) || 'Proveedor'} · FE {f.consecutivo ?? '—'}{f.vence ? ` · vence ${f.vence}` : ''}
+              {(f.supplier_id && supById.get(f.supplier_id)?.name) || 'Proveedor'} · {f.nd ? 'Nota de débito' : 'FE'} {f.consecutivo ?? '—'}{f.vence ? ` · vence ${f.vence}` : ''}
               {f.motivo ? <span style={{ color: 'var(--c-gris)' }}> — {f.motivo}</span> : null}
             </div>
           ))}

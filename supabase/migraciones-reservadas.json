@@ -1213,6 +1213,12 @@
       "bloque": "operacion3",
       "rama": "claude/conteo-permisos-inactivos",
       "destino": "Seguridad (hallazgo del verificador del #604): con get_my_role() null (cuenta inactiva) el control «if not (rol...)» no frenaba en 8 funciones del conteo: inv_aparato_codigo, inv_aparato_revocar, inv_aparatos, inv_conteo_area_configurar, inv_conteo_pedir_reconteo, inv_conteo_aprobar, inv_conteo_confirmar_fuera e inv_encuesta_propuestas. Pasa a «is not true», una línea por función, con guarda md5. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 295. El Recetario PR 6 (293 en staging) se renumera a la 298 (R16). PR en borrador con firma."
+    },
+    "297": {
+      "nombre": "asiento_sin_execute",
+      "bloque": "operacion3",
+      "rama": "claude/asientos-sin-llamada-directa",
+      "destino": "PLATA (hallazgo del verificador del #605): post_accounting_entry (042) no pregunta el rol y authenticated la ejecutaba. Revoca EXECUTE a public, anon y authenticated; los asientos automáticos siguen (unif_on_cash_movement y complete_inventory_review son SECURITY DEFINER del mismo dueño; la guarda lo comprueba). Sin cuerpos, tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 296. PR en borrador con firma."
     }
   },
   "omitidas": {

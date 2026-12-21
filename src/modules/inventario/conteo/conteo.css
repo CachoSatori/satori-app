@@ -164,6 +164,13 @@
 .cnt-hoja .cnt-pie .cnt-accion { min-height: 44px; }
 .cnt-hoja .cnt-teclado { gap: 0.3rem; }
 .cnt-hoja .cnt-teclado-producto { margin: 0; font-size: 0.9rem; color: var(--c-oro-texto); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* «Revisando…» va en el renglón del nombre: aparece sin mover nada. Las teclas se apagan apenas (con demora: con buena
+   señal no parpadean) y NO van `disabled`: tienen que recibir el toque para tragarlo. */
+.cnt-teclado-titulo { display: flex; align-items: baseline; gap: 0.5rem; }
+.cnt-teclado-titulo .cnt-teclado-producto { flex: 1; min-width: 0; }
+.cnt-teclado-estado { flex: none; font-size: 0.78rem; line-height: 1; color: var(--c-gris); }
+.cnt-teclado-caja[aria-busy='true'] button, [data-apurado] .cnt-teclado-caja button, [data-apurado] .cnt-pregunta button {
+  opacity: 0.5; transition: opacity 0.1s linear 0.12s; }
 .cnt-hoja .cnt-pantallita { font-size: 1.35rem; min-height: 2rem; padding: 0.1rem 0.5rem; }
 .cnt-hoja .cnt-teclas { gap: 0.3rem; }
 .cnt-hoja .cnt-tecla { min-height: 44px; font-size: 1.25rem; }

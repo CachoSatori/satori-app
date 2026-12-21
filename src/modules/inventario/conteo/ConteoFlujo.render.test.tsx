@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import './sinFrenoToques.testutil'
 import { ConteoFlujo, RECONTEO_A_MEDIAS, SIN_SENAL_AGREGAR, type FuenteConteo } from './ConteoFlujo'
 import { almacenMemoria, type ItemCola, type ResultadoEnvio } from './colaConteo'
 import { parsearCatalogo } from './conteoLogica'

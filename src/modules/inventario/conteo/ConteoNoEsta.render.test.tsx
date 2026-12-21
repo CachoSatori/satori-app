@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import './sinFrenoToques.testutil'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenMemoria, vaciar, type AlmacenCola } from './colaConteo'
 import { NO_ESTA, VACIO, ajustarALista, armarCierre, armarEnvio, parsearCatalogo } from './conteoLogica'
@@ -232,15 +233,7 @@ describe('302 · doble toque: el segundo nunca contesta otro producto', () => {
     expect(botones()).toEqual(antes)
     expect(screen.getByTestId('respuesta-p3').textContent).toBe('Sin responder')
   })
-  it('en el teclado: dos toques seguidos en «No hay (0)» no ponen 0 al producto que sigue', async () => {
-    const u = userEvent.setup()
-    render(<ConteoFlujo fuente={fuente()} />)
-    await entrar(u)
-    await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
-    await waitFor(() => expect(screen.getByTestId('hoja-conteo').textContent).toContain('Vino ficticio'))
-    await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
-    expect(valor('p2')).toMatch(/^—/)
-  })
+  // el doble toque del teclado lo frena useFrenoToques (#615): ConteoTecladoFijo.render.test.tsx
   it('la tablet que terminó dice cómo reabrir un lugar que quedó a medias', async () => {
     localStorage.setItem('inv.conteo.terminada:aparato:local-ficticio:barra:2026-12-21', JSON.stringify({ en: 'x' }))
     srv.vigentes.set('L1', { tipo: 'parcial', lineas: new Map() })

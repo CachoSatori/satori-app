@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import './sinFrenoToques.testutil'
 import { ConteoFlujo, NO_SE_GUARDO_EN_APARATO, type FuenteConteo } from './ConteoFlujo'
 import { almacenMemoria, type AlmacenCola } from './colaConteo'
 import { servidorFalso } from './servidorFalso.testutil'

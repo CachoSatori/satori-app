@@ -161,6 +161,19 @@ export function baseUnidad(u: UnidadReceta | null): BaseInsumo | null {
 export function unidadesDe(medida: BaseInsumo | null): UnidadReceta[] {
   return medida ? [...UNIDADES_POR_MEDIDA[medida]] : [...UNIDADES_POR_MEDIDA.g, ...UNIDADES_POR_MEDIDA.ml, ...UNIDADES_POR_MEDIDA.ud]
 }
+/** La medida en que rinde una preparación (de su ficha o de su revisión, si la tablet las tiene). null = no se sabe. */
+export function medidaPreparacion(id: string, fichas: readonly FichaJefe[]): BaseInsumo | null {
+  const f = fichas.find(x => x.id === id)
+  return baseUnidad(normalizarUnidad(f?.revision?.rinde?.unidad ?? f?.rinde?.unidad))
+}
+/**
+ * Las unidades para una preparación: las tres medidas, con la de su rinde primero. No se prohíbe otra (la receta guarda lo
+ * que se hace de verdad; §4 caso 14: sin conversión no se calcula hasta tener el dato), pero la pantalla lo dice.
+ */
+export function unidadesPreparacion(medida: BaseInsumo | null): UnidadReceta[] {
+  return medida ? [...UNIDADES_POR_MEDIDA[medida], ...unidadesDe(null).filter(u => baseUnidad(u) !== medida)] : unidadesDe(null)
+}
+export const NOMBRE_MEDIDA: Readonly<Record<BaseInsumo, string>> = { g: 'peso', ml: 'volumen', ud: 'unidades' }
 /** Unidades del rinde («¿Cuánto sale de esta receta?»). */
 export const UNIDADES_RINDE: readonly UnidadReceta[] = ['g', 'kg', 'ml', 'l', 'porcion', 'ud']
 
@@ -231,10 +244,19 @@ function lineaDeServidor(l: LineaServidor, k: string): LineaRev {
 }
 const igualNombre = (x: string | null, y: string | null) => !!x && !!y && normalizar(x) === normalizar(y)
 
-/** Arma lo que el jefe ve y corrige. Si ya hay una revisión abierta (de él o de otro jefe), sigue esa. */
+/** ¿La revisión vino sin contenido? («No lo hacemos más» y «se la paso al dueño» se mandan así.) */
+export const revisionVacia = (r: RevisionServidor): boolean => r.lineas.length === 0 && r.dudas.length === 0 && !r.rinde
+/** ¿Hay que preguntar primero «¿Cómo es?»? (no hay nada escrito: ni en la ficha ni en la revisión) */
+export const sinEscribir = (f: FichaJefe): boolean =>
+  (f.revision ? revisionVacia(f.revision) && f.fuenteVersion === null && f.lineas.length === 0 && f.afuera.length === 0 : f.estado === 'sin_escribir')
+
+/**
+ * Arma lo que el jefe ve y corrige. Si ya hay una revisión abierta (de él o de otro jefe), sigue esa; si esa revisión no trae
+ * contenido (el dueño devolvió un «No lo hacemos más»), se parte de la ficha.
+ */
 export function revisionInicial(f: FichaJefe, datos: Pick<DatosJefe, 'insumos' | 'fichas'>): Revision {
   const esPrep = f.tipo === 'preparacion'
-  if (f.revision) {
+  if (f.revision && !revisionVacia(f.revision)) {
     const lineas = f.revision.lineas.map((l, i) => lineaDeServidor(l, `r${i}`))
     f.revision.dudas.forEach((t, i) => lineas.push({
       k: `d${i}`, ref: null, cantidad: null, unidad: null, noLleva: false, noSe: true, hueco: 'cual', dicho: t, deEncuesta: false, antes: null, nota: null, dudaTexto: t,
@@ -360,12 +382,20 @@ export function buscar(texto: string, datos: Pick<DatosJefe, 'insumos' | 'prepar
   ].slice(0, tope)
 }
 
-/** La medida que se le supone a «es un ingrediente nuevo» por la unidad que traía la ficha (g si no se sabe). */
-export const medidaDe = (u: UnidadReceta | null): BaseInsumo => baseUnidad(u) ?? 'g'
+/**
+ * La medida de «es un ingrediente nuevo» cuando se sabe: la de la unidad que la ficha traía para ESE renglón sin resolver.
+ * null = hay que preguntarla (se agrega algo que falta, se cambia un ingrediente por otro, o la ficha no trae unidad).
+ */
+export const medidaDeNuevo = (l: LineaRev | null): BaseInsumo | null => (l && !l.ref ? baseUnidad(l.unidad) : null)
 
+/** Lo que hay en la tablet de esa ficha y la base no tiene (lo decide `resolver`, en revisionLocal.ts). */
+export type Pendiente = 'conflicto' | 'sin_senal' | 'sin_enviar' | 'corregida' | null
 /** Estado que se ve en la lista. */
-export function estadoTexto(f: FichaJefe, faltanN: number | null, sinEnviar: boolean): string {
-  if (sinEnviar) return 'Sin enviar (sin señal)'
+export function estadoTexto(f: FichaJefe, faltanN: number | null, pendiente: Pendiente): string {
+  if (pendiente === 'conflicto') return 'Cambió: elegí cuál vale'
+  if (pendiente === 'sin_senal') return 'Sin enviar (sin señal)'
+  if (pendiente === 'sin_enviar') return 'Sin enviar'
+  if (pendiente === 'corregida' && (f.estado === 'publicada' || f.estado === 'enviada')) return 'Corregida, sin enviar'
   switch (f.estado) {
     case 'devuelta': return f.revision?.motivo ? `Te la devolvieron: «${f.revision.motivo}»` : 'Te la devolvieron'
     case 'enviada': return 'Enviada'

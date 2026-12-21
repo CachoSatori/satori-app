@@ -301,7 +301,7 @@ export async function conteoAprobar(envio: string): Promise<Resultado<Aprobacion
 
 export interface Confirmacion { confirmadas: number; pendientes: number }
 /**
- * 247 · El encargado confirma líneas «a confirmar» (owner o manager del local que no contó; I16 en la base). El error
+ * 247 · El encargado confirma líneas «a confirmar» (el owner, o un manager del local que no contó; I16 en la base). El error
  * vuelve traducido para la pantalla: nunca el texto crudo de Postgres.
  */
 export async function conteoConfirmarFuera(envio: string, productos: string[]): Promise<Resultado<Confirmacion>> {

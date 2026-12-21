@@ -2,7 +2,7 @@
 .cnt.rj { max-width: 1100px; }
 .rj-resumen { font-size: 0.9rem; color: var(--c-gris); margin: 0; font-variant-numeric: tabular-nums; }
 .rj-pestanas { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.rj-pestana { min-height: 48px; padding: 0.4rem 0.9rem; border: 1px solid var(--c-linea); border-radius: 999px; background: var(--c-fondo);
+.rj-pestana { min-height: 56px; padding: 0.4rem 0.9rem; border: 1px solid var(--c-linea); border-radius: 999px; background: var(--c-fondo);
   color: var(--c-tinta); font-size: 0.95rem; cursor: pointer; }
 .rj-pestana.activa { background: var(--c-oro); border-color: var(--c-oro); color: #0a0a0a; font-weight: 700; }
 .rj-lista { display: flex; flex-direction: column; border: 1px solid var(--c-linea); border-radius: 8px; overflow: hidden; }
@@ -36,4 +36,11 @@
 @media (min-width: 700px) { .rj-hoja-cuerpo { grid-template-columns: minmax(220px, 300px) 1fr; } }
 .rj-sugeridas { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .rj-sugeridas .cnt-opcion { flex: 1 1 160px; }
-@media (max-width: 420px) { .rj .cnt-tecla { min-height: 56px; } }
+/* §2.8: todo lo que se toca mide 56 px o más (enlaces «‹ Recetas» y «Cambiar», teclas y «Cómo se hace» incluidos) */
+.rj .cnt-tecla, .rj .cnt-buscar-campo { min-height: 56px; }
+.rj .cnt-link { min-height: 56px; min-width: 56px; padding: 0 0.5rem; display: inline-flex; align-items: center; justify-content: center; }
+.rj summary.rj-etq { min-height: 56px; box-sizing: border-box; padding: 1.1rem 0; cursor: pointer; }
+.rj-versiones { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+@media (min-width: 700px) { .rj-versiones { grid-template-columns: 1fr 1fr; } }
+.rj-version { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.35rem; overflow-wrap: anywhere; }
+.rj-version .distinto { font-weight: 700; color: var(--c-laca); }

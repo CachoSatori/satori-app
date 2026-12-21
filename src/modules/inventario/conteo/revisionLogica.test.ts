@@ -15,11 +15,19 @@ const envio = (x: Partial<EnvioRevision> = {}): EnvioRevision => ({
 })
 
 describe('puedeAprobar', () => {
-  it('QUIEN CONTÓ NO APRUEBA (I16): ni con su sesión ni con su nombre elegido en el aparato', () => {
+  it('EL ENCARGADO QUE CONTÓ NO APRUEBA (I16): ni con su sesión ni con su nombre elegido en el aparato', () => {
     expect(puedeAprobar('manager', 'u1', [], envio({ origen: 'sesion', sesion: { id: 'u1', nombre: 'X' } })))
       .toEqual({ ok: false, motivo: MOTIVO_I16 })
-    expect(puedeAprobar('owner', 'u1', ['emp-ana'], envio())).toEqual({ ok: false, motivo: MOTIVO_I16 })
+    expect(puedeAprobar('manager', 'u1', ['emp-ana'], envio())).toEqual({ ok: false, motivo: MOTIVO_I16 })
     expect(puedeAprobar('manager', 'u2', ['emp-otro'], envio())).toEqual({ ok: true })
+  })
+  it('295 · EL OWNER APRUEBA LO QUE CONTÓ O MANDÓ ÉL, pero no un parcial ni con números a confirmar', () => {
+    const suyo = { origen: 'sesion', sesion: { id: 'u1', nombre: 'X' } } as const
+    expect(puedeAprobar('owner', 'u1', [], envio(suyo))).toEqual({ ok: true })
+    expect(puedeAprobar('owner', 'u1', ['emp-ana'], envio())).toEqual({ ok: true })
+    expect(puedeAprobar('owner', 'u1', [], envio({ ...suyo, tipo: 'parcial' }))).toEqual({ ok: false, motivo: MOTIVO_PARCIAL })
+    expect(puedeAprobar('owner', 'u1', [], envio({ ...suyo, a_confirmar: 1 }))).toEqual({ ok: false, motivo: motivoAConfirmar(1) })
+    expect(puedeAprobar('contador', 'u1', ['emp-ana'], envio())).toEqual({ ok: false, motivo: MOTIVO_ROL })
   })
   it('UN PARCIAL NO SE APRUEBA', () => {
     expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'parcial' }))).toEqual({ ok: false, motivo: MOTIVO_PARCIAL })
@@ -40,9 +48,10 @@ describe('247 · «a confirmar»', () => {
     expect(motivoAConfirmar(3)).toMatch(/^Hay 3 números/)
     expect(puedeAprobar('owner', 'u2', [], envio({ fuera_banda: 2, a_confirmar: 0 }))).toEqual({ ok: true })
   })
-  it('confirma owner o manager que NO contó (I16); el contador no; un reemplazado tampoco', () => {
+  it('confirma el owner (también lo suyo, 295) o el manager que NO contó (I16); el contador no; un reemplazado tampoco', () => {
     expect(puedeConfirmar('manager', 'u2', [], envio({ a_confirmar: 1 }))).toEqual({ ok: true })
-    expect(puedeConfirmar('owner', 'u1', ['emp-ana'], envio({ a_confirmar: 1 }))).toEqual({ ok: false, motivo: MOTIVO_I16_CONFIRMAR })
+    expect(puedeConfirmar('owner', 'u1', ['emp-ana'], envio({ a_confirmar: 1 }))).toEqual({ ok: true })
+    expect(puedeConfirmar('manager', 'u1', ['emp-ana'], envio({ a_confirmar: 1 }))).toEqual({ ok: false, motivo: MOTIVO_I16_CONFIRMAR })
     expect(puedeConfirmar('manager', 'u1', [], envio({ origen: 'sesion', sesion: { id: 'u1', nombre: 'X' } }))).toEqual({ ok: false, motivo: MOTIVO_I16_CONFIRMAR })
     expect(puedeConfirmar('contador', 'u2', [], envio())).toEqual({ ok: false, motivo: MOTIVO_ROL_CONFIRMAR })
     expect(puedeConfirmar('owner', 'u2', [], envio({ estado: 'reemplazado' })).ok).toBe(false)

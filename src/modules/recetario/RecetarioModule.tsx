@@ -19,7 +19,7 @@ export default function RecetarioModule() {
   const role = profile?.role ?? ''
   const [vista, setVista] = useState<Vista>('fichas')
   const [puestos, setPuestos] = useState<PuestoJefe[]>([])
-  useEffect(() => { let vivo = true; void buscarPuestosJefe().then(p => { if (vivo) setPuestos(p) }); return () => { vivo = false } }, [profile?.id])
+  useEffect(() => { let vivo = true; if (profile?.id) void buscarPuestosJefe(profile.id).then(p => { if (vivo) setPuestos(p) }); return () => { vivo = false } }, [profile?.id])
   const tab = (id: Vista, txt: string) => (
     <button type="button" key={id} className={`vt-nav-tab${vista === id ? ' active' : ''}`} aria-pressed={vista === id}
       style={vista === id ? { borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : undefined} onClick={() => setVista(id)}>{txt}</button>
@@ -44,7 +44,7 @@ export default function RecetarioModule() {
       </div>
       {role && vista === 'fichas' && <FichasVista rol={role} />}
       {vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} />}
-      {vista === 'revisar' && puestos.length > 0 && <PorRevisarSesion puestos={puestos} />}
+      {vista === 'revisar' && puestos.length > 0 && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
     </div>
   )
 }

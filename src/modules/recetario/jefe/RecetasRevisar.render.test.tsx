@@ -15,7 +15,7 @@ const RED = { ok: false as const, error: 'Sin señal.', red: true }
 function fuenteFalsa(crudo: unknown = RESPUESTA_292) {
   const datos = parsearDatosJefe(crudo)!
   const f = {
-    modo: 'aparato' as const, local: 'local-ficticio',
+    modo: 'aparato' as const, quien: 'tablet', local: 'local-ficticio',
     leer: vi.fn(async (_a: string, emp: string | null) => (emp ? ok(datos, crudo) : ok({ ...datos, fichas: null, resumen: null }, { ...(crudo as object), fichas: null }))),
     guardar: vi.fn(async (...x: [string, string | null, string, string, string, unknown, string | null]) => ok({ ok: true, id: x[2], motivo: null, empezo: null })),
     enviar: vi.fn(async (_a: string, _e: string | null, id: string) => ok({ ok: true, id, motivo: null, empezo: null })),
@@ -109,14 +109,15 @@ describe('sin señal (§2.8)', () => {
     expect(screen.getByTestId('rj-ficha-nombre').textContent).toMatch(/Plato B/) // no pasó a la siguiente
     const guardado = Object.keys(localStorage).filter(k => k.startsWith('rec.jefe.rev:'))
     expect(guardado).toHaveLength(1)
-    expect(JSON.parse(localStorage.getItem(guardado[0])!).sinEnviar).toBe(true)
+    expect(JSON.parse(localStorage.getItem(guardado[0])!).estado).toBe('sin_enviar')
     const id1 = fu.guardar.mock.calls[0][2]
     // vuelve la señal
     await u.click(screen.getByTestId('rj-enviar'))
     await waitFor(() => expect(fu.enviar).toHaveBeenCalledTimes(1))
     expect(fu.guardar.mock.calls[1][2]).toBe(id1)
     expect(fu.enviar.mock.calls[0][2]).toBe(id1)
-    expect(Object.keys(localStorage).filter(k => k.startsWith('rec.jefe.rev:'))).toHaveLength(0)
+    // queda recordada como enviada (hasta la próxima lectura con señal), nunca como «sin enviar»
+    expect(Object.keys(localStorage).filter(k => k.startsWith('rec.jefe.rev:')).map(k => JSON.parse(localStorage.getItem(k)!).estado)).toEqual(['enviada'])
   })
   it('si se cae el envío después de guardar, tampoco: «sin enviar» en la lista', async () => {
     const fu = fuenteFalsa()

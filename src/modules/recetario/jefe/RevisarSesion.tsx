@@ -14,16 +14,16 @@ import RecetasRevisar, { type FuenteJefe } from './RecetasRevisar'
 import { procedencia } from './jefeLogica'
 import '../../inventario/conteo/conteo.css'
 
-export function PorRevisarSesion({ puestos }: { puestos: PuestoJefe[] }) {
+export function PorRevisarSesion({ puestos, usuario }: { puestos: PuestoJefe[]; usuario: string }) {
   const [i, setI] = useState(0)
   const [vuelta, setVuelta] = useState(0)
   const p = puestos[i]
   const fuente = useMemo<FuenteJefe | null>(() => (p ? {
-    modo: 'sesion', local: p.local,
+    modo: 'sesion', quien: usuario, local: p.local,
     leer: area => jefeFichas({ credencial: null, local: p.local }, area, null),
     guardar: (area, _emp, id, receta, accion, cont, sobre) => jefeGuardar({ credencial: null, local: p.local }, area, null, id, receta, accion, cont, sobre),
     enviar: (area, _emp, id) => jefeEnviar({ credencial: null, local: p.local }, area, null, id),
-  } : null), [p])
+  } : null), [p, usuario])
   if (!p || !fuente) return null
   return (
     <div className="vt-content" style={{ padding: '0.5rem 0.75rem' }}>

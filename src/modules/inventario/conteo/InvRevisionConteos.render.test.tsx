@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Inventario C3 · «Ver conteos»: quien contó no ve «Aprobar» habilitado (I16), un parcial no se aprueba, el manager de
+// Inventario C3 · «Ver conteos»: el encargado que contó no ve «Aprobar» habilitado (I16; el owner sí, 295), un parcial no se aprueba, el manager de
 // otro local ve el 42501 de la base, el stock negativo sale en rojo y «esperado» nunca es 0. Datos e ids ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
@@ -51,7 +51,7 @@ async function abrirLugar(rol: string, usuario: string, envio = ENVIO) {
 }
 
 describe('InvRevisionConteos', () => {
-  it('QUIEN CONTÓ NO VE «APROBAR» HABILITADO (I16) y lo dice en claro', async () => {
+  it('EL ENCARGADO QUE CONTÓ NO VE «APROBAR» HABILITADO (I16) y lo dice en claro', async () => {
     await abrirLugar('manager', 'u-ana')
     expect((screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByTestId('motivo-no-aprobar').textContent).toBe(MOTIVO_I16)
@@ -59,10 +59,20 @@ describe('InvRevisionConteos', () => {
 
   it('I16 también si contó con su nombre en el aparato (su ficha de empleado)', async () => {
     H.misEmpleados.mockResolvedValue(ok(['emp-ana']))
-    await abrirLugar('owner', 'u-owner', { ...ENVIO, origen: 'aparato', sesion: null,
+    await abrirLugar('manager', 'u-otro', { ...ENVIO, origen: 'aparato', sesion: null,
       aparato: { nombre: 'Tablet', habilitado_por: 'u-x', habilitado_por_nombre: 'Jefe Ficticio', habilitado_en: '2026-12-01T12:00:00Z' } } as never)
     await waitFor(() => expect((screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement).disabled).toBe(true))
     expect(screen.getAllByText(/lo habilitó Jefe Ficticio/).length).toBeGreaterThan(0)
+  })
+
+  it('295 · EL OWNER APRUEBA EL CONTEO QUE MANDÓ CON SU SESIÓN', async () => {
+    H.conteoAprobar.mockResolvedValue(ok({ area_anclada: false }))
+    const u = await abrirLugar('owner', 'u-ana')
+    const b = screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement
+    expect(b.disabled).toBe(false)
+    expect(screen.queryByTestId('motivo-no-aprobar')).toBeNull()
+    await u.click(b)
+    expect(H.conteoAprobar).toHaveBeenCalledWith('e1')
   })
 
   it('otro encargado aprueba; si la base igual dice I16, se ve el mensaje claro, no el error crudo', async () => {

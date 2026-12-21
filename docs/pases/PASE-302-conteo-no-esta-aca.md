@@ -1,0 +1,65 @@
+# PASE-302 · Al contar: «No está en este lugar» — CON FIRMA
+
+> **Firma del dueño con el SHA de cabeza del PR** y Gate verde de ese SHA. Entra por **merge → Branching** (regla 1), **después de la
+> 301** (la guarda lo exige). Rama `claude/conteo-no-esta-aca`. Pedido del dueño (21-dic).
+
+## Qué pasa y qué no
+
+- **Pasa:** cada producto sin número se contesta con un número, «No hay (0)» o «No está en este lugar». Con todo respondido, el
+  lugar es completo. Al **aprobar**, los marcados salen del lugar, con quién y cuándo. En «Consumo» ese lugar deja de pedir
+  número; sin otro lugar, «sin lugar», nunca cero.
+- **No cambia:** quién aprueba (301), `_inv_anclas`, `inv_stock`, `_inv_banda`, caja (I5), Edge ni sagrados.
+- **Esquema:** tabla `inv_conteo_no_esta` (RLS sin políticas ni permisos; se lee por la revisión), columna
+  `inv_conteo_envios.cambiadas` y firma nueva `inv_conteo_aprobar(uuid, uuid[])` (se borra la de un argumento; llamarla solo con
+  `p_envio` sigue andando).
+
+## Huellas (md5 de prosrc sin espacios; la migración para si las de «antes» no coinciden)
+
+| Función (cuerpo de) | antes | después |
+|---|---|---|
+| `inv_conteo_aprobar` (301) | `ab5d5d0d5ea4d8ae672894fb69a3db50` | `bdc1f68acae282f2f1e86c2cff3efc90` |
+| `inv_consumo_real` (301) | `1c7d24bf6e25f3c6355f51fdec713bb9` | `c91c89992a9e9d8b4c5998ad222b2d9c` |
+| `_inv_conteo_guardar` (301) | `81cee1ac9010b902315bc5f00aaa8cbf` | `2113d1e47e47c567a31f3bca92f470cc` |
+| `_inv_conteo_catalogo` (301) | `f9ceb5458131d325c8bd076b3ebafff4` | `c793e81732d58ac9602f097f53e741f8` |
+| `inv_conteo_revision` (254) | `0b650949308faec3c6d8a74ede16571a` | `62cd06d02ab4a3c7e68e94f1a70a8944` |
+
+## Prueba (21-dic)
+
+- **Postgres 16 local, base con la 301** (`scripts/sql/302_pruebas.py`): «302-OK 50 casos (11 mutaciones caen)», con rollback.
+- **Vecina 291 con la 301 y la 302** (`291_pruebas.py --aplicada`): 40 de 40; sus mutaciones M1 y M7 buscan textos que cambiaron
+  y no corren (las cubren M05 de la 301 y M08 a M10 de la 302). **P2:** triple sintético, máximo 0,3 s (tope 2 s).
+- **Toques en Chrome** (390 × 844 y 1024 × 768, datos ficticios, sin base): contar, responder la lista, terminar y aprobar.
+- **Staging: no se corrió nada.** Dos sesiones a la vez contra la base, tampoco.
+
+## App y base de versiones distintas
+
+| App | Base | Qué pasa |
+|---|---|---|
+| vieja | nueva | Cuenta igual; no borra respuestas «no está» ya guardadas. **No puede aprobar** un conteo que las traiga: hay que actualizar la app |
+| nueva | vieja | No ofrece «No está en este lugar» (el catálogo no trae `acepta_no_esta`) y todo sigue como antes |
+
+## Lectura antes y después (solo lectura)
+
+```sql
+begin read only;
+select max(version) from supabase_migrations.schema_migrations;                         -- antes 301 · después 302
+select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
+ where pronamespace = 'public'::regnamespace and proname in ('inv_conteo_aprobar', 'inv_consumo_real', '_inv_conteo_guardar',
+   '_inv_conteo_catalogo', 'inv_conteo_revision', '_inv_anclas', 'inv_stock', '_inv_banda') order by 1;
+-- después: respuestas por estado (sin nombres)
+-- select estado, count(*) from public.inv_conteo_no_esta group by 1;
+commit;
+```
+
+## Criterios de parada
+
+Guarda que no coincide · un producto sale de un lugar sin aprobación · `inv_stock` cambia sin aprobar nada.
+
+## Vuelta atrás
+
+`scripts/sql/302_rollback.sql`, como migración nueva (regla 10). Lo que ya salió de un lugar queda afuera (se reubica en «Ubicar
+productos»). Un completo sin aprobar con respuestas «no está» vuelve a «a medias». La tabla queda como rastro.
+
+## Firma y bitácora
+
+Pendiente.

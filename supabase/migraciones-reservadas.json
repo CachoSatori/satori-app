@@ -1243,6 +1243,12 @@
       "bloque": "operacion4",
       "rama": "claude/aprobar-conteo-a-medias",
       "destino": "Decisión del dueño (21-dic): «Sí, que valga lo contado». El owner aprueba un conteo a medias; en inv_consumo_real valen los productos con número y los demás salen sin_contar (nunca cero). Reemplaza con guarda md5 inv_conteo_aprobar (296), inv_consumo_real (291), _inv_conteo_guardar (271), _inv_conteo_catalogo (287) y _inv_lugar_envio_abierto (270); la regla de inv_conteo_envios admite aprobado_por en un parcial. Seguir contando reemplaza y queda sin aprobar. No ancla: _inv_anclas, inv_stock y _inv_banda sin cambio. Sin datos, cash_movements (I5) ni sagrados; sin pg_net. La 300 es de claude/exactas-se-unen-solas (#611): si esta entra antes, la 300 se renumera (R16). PR en borrador con firma."
+    },
+    "302": {
+      "nombre": "conteo_no_esta_aca",
+      "bloque": "operacion4",
+      "rama": "claude/conteo-no-esta-aca",
+      "destino": "Pedido del dueño (21-dic): al contar, «No está en este lugar» (no es un 0). Tabla nueva inv_conteo_no_esta (RLS sin políticas ni grants; quién, cuándo y qué número reemplazó) y columna inv_conteo_envios.cambiadas. Un lugar con todo resuelto (número, 0 o «no está») es completo; el producto sale del lugar recién al aprobar (inv_conteo_aprobar(uuid, uuid[]), firma nueva: p_sacar) y si se queda sin lugar aparece en «Sin ubicar». inv_consumo_real: ese lugar no pide número; sin otro lugar, sin_lugar. Reemplaza con guarda md5 los cuerpos de la 301 (aprobar, consumo, _inv_conteo_guardar, _inv_conteo_catalogo) e inv_conteo_revision (254). No toca _inv_anclas, inv_stock ni _inv_banda; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 301 (la guarda lo exige). PR en borrador con firma."
     }
   },
   "omitidas": {

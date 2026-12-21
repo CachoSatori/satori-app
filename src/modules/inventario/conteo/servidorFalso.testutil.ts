@@ -7,7 +7,7 @@ import { parsearCatalogo, type CatalogoConteo, type LineaEnvio } from './conteoL
 import type { ItemCola, ResultadoEnvio } from './colaConteo'
 
 interface LugarCrudo { id: string; productos: { id: string }[]; envio?: unknown; [k: string]: unknown }
-interface Vigente { tipo: 'parcial' | 'completo'; lineas: Map<string, LineaEnvio & { en: string }> }
+interface Vigente { tipo: 'parcial' | 'completo'; lineas: Map<string, LineaEnvio & { en: string }>; noEsta?: Map<string, string> }
 
 export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unknown }) {
   const vigentes = new Map<string, Vigente>()
@@ -39,6 +39,7 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
       return { ok: true, data: parsearCatalogo({ ...crudo, lugares: crudo.lugares.map(l => {
         const v = vigentes.get(l.id)
         return v ? { ...l, envio: { tipo: v.tipo, aprobado: false, reconteo: false, reconteo_motivo: null,
+          no_esta: [...(v.noEsta?.keys() ?? [])],
           lineas: [...v.lineas.values()].map(x => ({ ...x, en: undefined })) } } : l
       }) })! }
     },
@@ -50,16 +51,25 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
       const lugar = crudo.lugares.find(l => l.id === item.envio.lugar_id)!
       const prev = vigentes.get(lugar.id)
       const lineas = new Map(prev?.lineas ?? [])
+      const noEsta = new Map(prev?.noEsta ?? [])   // 302
       const hora = horaDe(item.envio)
       const descartadas: { producto_id: string; nombre: string }[] = []
       for (const l of item.envio.lineas) {
         const vieja = lineas.get(l.producto_id)
         if (vieja && Date.parse(vieja.en) > hora) { descartadas.push({ producto_id: l.producto_id, nombre: nombreDe(lugar, l.producto_id) }); continue }   // 267: no pisa una más nueva
+        if (Date.parse(noEsta.get(l.producto_id) ?? '') > hora) { descartadas.push({ producto_id: l.producto_id, nombre: nombreDe(lugar, l.producto_id) }); continue }
         lineas.set(l.producto_id, { ...l, en: new Date(hora).toISOString() })
+        noEsta.delete(l.producto_id)
       }
-      const todos = lugar.productos.every(p => lineas.has(p.id))
+      for (const id of item.envio.no_esta ?? []) {
+        const vieja = lineas.get(id)
+        if (vieja && Date.parse(vieja.en) > hora) { descartadas.push({ producto_id: id, nombre: nombreDe(lugar, id) }); continue }
+        lineas.delete(id)
+        noEsta.set(id, new Date(hora).toISOString())
+      }
+      const todos = lugar.productos.every(p => lineas.has(p.id) || noEsta.has(p.id))
       const tipo = todos && (item.envio.tipo === 'completo' || prev?.tipo === 'completo') ? 'completo' : 'parcial'
-      vigentes.set(lugar.id, { tipo, lineas })
+      vigentes.set(lugar.id, { tipo, lineas, noEsta })
       return { tipo: 'ok', repetido: false, tipo_guardado: tipo, descartadas }
     },
   }

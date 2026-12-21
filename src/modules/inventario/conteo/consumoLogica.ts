@@ -24,8 +24,8 @@ const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
 export type EstadoLugar = 'a_medias' | 'sin_aprobar' | 'sin_contar' | 'sin_linea'
 /** `aMedias`: el lugar se aprobó a medias y este producto quedó sin contar (301). */
 export interface LugarFalta { lugar: string; estado: EstadoLugar; aMedias?: true }
-export type Motivo = 'ok' | 'primer_conteo' | 'falta_a' | 'falta_b' | 'sin_regla' | 'negativo'
-const MOTIVOS: readonly Motivo[] = ['ok', 'primer_conteo', 'falta_a', 'falta_b', 'sin_regla', 'negativo']
+export type Motivo = 'ok' | 'primer_conteo' | 'falta_a' | 'falta_b' | 'sin_regla' | 'negativo' | 'sin_lugar'
+const MOTIVOS: readonly Motivo[] = ['ok', 'primer_conteo', 'falta_a', 'falta_b', 'sin_regla', 'negativo', 'sin_lugar']
 const ESTADOS: readonly EstadoLugar[] = ['a_medias', 'sin_aprobar', 'sin_contar', 'sin_linea']
 
 export interface FilaConsumo {
@@ -133,6 +133,7 @@ export function textoMotivo(f: FilaConsumo, fechaTexto: (iso: string) => string,
     case 'ok': return null
     case 'primer_conteo': return 'sin dato: primer conteo, falta el anterior'
     case 'negativo': return '⚠ revisar: falta una compra o un conteo'
+    case 'sin_lugar': return 'sin lugar: al contar dijeron que no está donde se contaba, y no tiene otro lugar. Se ubica en «Ubicar productos»'
     case 'sin_regla': return 'sin dato: hay un movimiento que todavía no se sabe sumar'
     case 'falta_a':
     case 'falta_b': {

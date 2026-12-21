@@ -314,6 +314,7 @@ describe('ConteoFlujo · hoja fija del teclado (fix celular)', () => {
     expect(screen.getByTestId('pantalla-lugar').style.getPropertyValue('--cnt-hoja-alto')).toMatch(/^\d+px$/)
   })
 
+  // 302: se desplaza el renglón entero (con «No hay (0)» y «No está en este lugar»), no solo el botón: si no, la hoja los tapa
   it('tocar el 1.º, el 20.º y el último lo desplaza a la vista; «Listo» pasa al siguiente y también', async () => {
     const u = userEvent.setup()
     render(<ConteoFlujo fuente={conMuchos()} />)
@@ -322,14 +323,14 @@ describe('ConteoFlujo · hoja fija del teclado (fix celular)', () => {
     for (const n of [20, 46, 1]) {
       desplazados = []
       await u.click(screen.getByTestId(`prod-q${n}`))
-      expect(desplazados).toContain(`prod-q${n}`)
+      expect(desplazados).toContain(`renglon-q${n}`)
       expect(screen.getByTestId('hoja-conteo').textContent).toContain(`Producto ficticio ${n}`)
     }
     await u.click(screen.getByTestId('prod-q20'))
     desplazados = []
     await teclear(u, '3')
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
-    await waitFor(() => expect(desplazados).toContain('prod-q21'))
+    await waitFor(() => expect(desplazados).toContain('renglon-q21'))
     expect(screen.getByTestId('hoja-conteo').textContent).toContain('Producto ficticio 21')
   })
 })

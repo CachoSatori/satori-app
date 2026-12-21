@@ -55,10 +55,14 @@ export interface AConfirmar { producto_id: string; cantidad: number; fecha: stri
 export interface Descartada { producto_id: string; nombre: string }
 
 /** 267 · aviso «había un dato más nuevo» de un envío que salió: qué lugar y qué productos no se guardaron. */
-export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[] }
+export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[]
+  /** 302 · lo que este envío cambió de la respuesta de otra persona o aparato (número ↔ «no está»). */
+  cambiadas?: Cambiada[] }
+/** 302 · `antes`: el número que había, o null si el otro había dicho «no está». */
+export interface Cambiada { producto_id: string; nombre: string; antes: number | null }
 
 export type ResultadoEnvio =
-  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string; a_confirmar?: AConfirmar[]; descartadas?: Descartada[] }
+  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string; a_confirmar?: AConfirmar[]; descartadas?: Descartada[]; cambiadas?: Cambiada[] }
   | { tipo: 'red' }
   | { tipo: 'lista_vieja' }
   | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
@@ -191,8 +195,10 @@ async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista: ListaActual
       r = { tipo: 'rechazo', motivo: 'Un producto no está en este lugar: actualizá la lista y volvé a enviar.' }
     }
     if (r.tipo === 'ok') {
-      if (r.descartadas && r.descartadas.length > 0) {
-        descartes.push({ id: item.id, local: item.local, lugar_id: item.envio.lugar_id, fecha_catalogo: item.fecha_catalogo, productos: r.descartadas })
+      const cambiadas = r.cambiadas ?? []
+      if ((r.descartadas ?? []).length > 0 || cambiadas.length > 0) {
+        descartes.push({ id: item.id, local: item.local, lugar_id: item.envio.lugar_id, fecha_catalogo: item.fecha_catalogo, productos: r.descartadas ?? [],
+          ...(cambiadas.length > 0 ? { cambiadas } : {}) })
       }
       const pide = r.a_confirmar ?? []
       actualizar(alm, id, i => (pide.length > 0 ? { ...i, estado: 'confirmar', a_confirmar: pide, intentos: i.intentos + 1 } : null))

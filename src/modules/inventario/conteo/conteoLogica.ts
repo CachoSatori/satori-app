@@ -39,7 +39,9 @@ const esUnidadBase = (x: unknown): x is UnidadBase => x === 'g' || x === 'ml' ||
  * Lo que la base dice del envío vigente del lugar. 254: `reconteo` = el encargado pidió volver a contarlo (con motivo).
  * 267: `lineas` = lo ya contado HOY en ese lugar (solo si no está aprobado), para mostrarlo al reabrir el lugar.
  */
-export interface EnvioServidor { tipo: string; aprobado: boolean; reconteo: boolean; reconteo_motivo: string | null; lineas?: LineaServidor[] }
+export interface EnvioServidor { tipo: string; aprobado: boolean; reconteo: boolean; reconteo_motivo: string | null; lineas?: LineaServidor[]
+  /** 302: productos que hoy ya respondieron «No está en este lugar» (sin aprobar). */
+  no_esta?: string[] }
 /** 267: una línea ya enviada hoy (lista blanca: producto, número y confirmaciones; nada de stock, costo ni proveedor). */
 export interface LineaServidor {
   producto_id: string; cantidad: number; cerradas: number | null; fraccion: Fraccion | null
@@ -61,6 +63,8 @@ export interface CatalogoConteo {
   abierta: boolean
   empleados: EmpleadoConteo[]
   lugares: LugarConteo[]
+  /** 302: la base guarda «No está en este lugar». Sin esto (base vieja) no se ofrece: la respuesta se perdería callada. */
+  acepta_no_esta?: boolean
 }
 
 /** Lo que la persona tecleó para un producto. `cantidad: null` = vacío (no se manda). */
@@ -76,6 +80,8 @@ export interface ValorLinea {
   /** El servidor dijo que ESTE número cae fuera de la banda de la vez pasada (con señal). */
   fuera: boolean
   fuera_confirmado: boolean
+  /** 302: «No está en este lugar». Con esto `cantidad` es null: no es un 0 ni viaja como línea. */
+  no_esta?: true
 }
 export const VACIO: ValorLinea = Object.freeze({
   cantidad: null, cerradas: null, fraccion: null, gramos_confirmado: false, fuera: false, fuera_confirmado: false,
@@ -89,6 +95,10 @@ export interface LineaEnvio {
   gramos_confirmado: boolean
   fuera_confirmado: boolean
 }
+/** 302: una respuesta ya dada, número o «no está en este lugar» (lo que va en camino desde este aparato). */
+export type Respuesta = LineaEnvio | { producto_id: string; no_esta: true }
+export const respuestasDe = (e: Pick<EnvioConteo, 'lineas' | 'no_esta'>): Respuesta[] =>
+  [...e.lineas, ...(e.no_esta ?? []).map(producto_id => ({ producto_id, no_esta: true as const }))]
 export type TipoEnvio = 'completo' | 'parcial'
 export interface EnvioConteo {
   id: string
@@ -104,6 +114,8 @@ export interface EnvioConteo {
    */
   reloj_aparato?: string
   lineas: LineaEnvio[]
+  /** 302: ids que «no están en este lugar». Sin ninguno, la clave no viaja. */
+  no_esta?: string[]
 }
 
 // ── Parser del catálogo: lista blanca de campos ─────────────────────────────────────────────────────────────────────
@@ -144,6 +156,7 @@ export function parsearCatalogo(x: unknown): CatalogoConteo | null {
   if (!txt(o.local) || !esArea(o.area) || !txt(o.fecha_conteo)) return null
   return {
     local: txt(o.local), area: o.area, hoy: txt(o.hoy), fecha_conteo: txt(o.fecha_conteo), abierta: o.abierta === true,
+    ...(o.acepta_no_esta === true ? { acepta_no_esta: true } : {}),
     empleados: arr(o.empleados).map(e => ({ id: txt(obj(e).id), nombre: txt(obj(e).nombre) })).filter(e => e.id),
     lugares: arr(o.lugares).map(l => {
       const lo = obj(l)
@@ -151,7 +164,8 @@ export function parsearCatalogo(x: unknown): CatalogoConteo | null {
       return {
         id: txt(lo.id), nombre: txt(lo.nombre), orden: num(lo.orden) ?? 0,
         envio: env && txt(env.tipo) ? { tipo: txt(env.tipo), aprobado: env.aprobado === true, reconteo: env.reconteo === true,
-          reconteo_motivo: txt(env.reconteo_motivo) || null, lineas: parsearLineas(env.lineas) } : null,
+          reconteo_motivo: txt(env.reconteo_motivo) || null, lineas: parsearLineas(env.lineas),
+          ...(arr(env.no_esta).some(txt) ? { no_esta: arr(env.no_esta).map(txt).filter(Boolean) } : {}) } : null,
         productos: arr(lo.productos).map(parsearProducto).filter((p): p is ProductoConteo => p !== null),
       }
     }).filter(l => l.id),
@@ -181,6 +195,12 @@ export function valorDesde(tecleado: string, fraccion: Fraccion | null): ValorLi
 }
 
 export const NO_HAY: ValorLinea = Object.freeze({ ...VACIO, cantidad: 0 }) as ValorLinea
+/** 302: «No está en este lugar». */
+export const NO_ESTA: ValorLinea = Object.freeze({ ...VACIO, no_esta: true }) as ValorLinea
+/** ¿El producto ya tiene respuesta? Un número (también 0) o «no está en este lugar». Vacío no. */
+export const resuelto = (v: ValorLinea | null | undefined): boolean => !!v && (v.cantidad !== null || v.no_esta === true)
+export const sinResponder = (lugar: LugarConteo, valores: Readonly<Record<string, ValorLinea>>): ProductoConteo[] =>
+  lugar.productos.filter(p => !resuelto(valores[p.id]))
 
 // ── Avisos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /**
@@ -275,7 +295,8 @@ export function conNuevoValor(anterior: ValorLinea, nuevo: ValorLinea): ValorLin
 
 // ── Lo ya contado hoy (267) ─────────────────────────────────────────────────────────────────────────────────────────
 /** Una línea ya guardada (en la base o en camino) → el valor que muestra la pantalla. */
-export function lineaAValor(l: LineaServidor | LineaEnvio): ValorLinea {
+export function lineaAValor(l: LineaServidor | Respuesta): ValorLinea {
+  if ('no_esta' in l) return NO_ESTA
   return { ...VACIO, cantidad: l.cantidad, fraccion: l.fraccion, cerradas: l.fraccion !== null ? (l.cerradas ?? 0) : null,
     gramos_confirmado: l.gramos_confirmado, fuera_confirmado: l.fuera_confirmado }
 }
@@ -290,20 +311,21 @@ export function lineaAValor(l: LineaServidor | LineaEnvio): ValorLinea {
  * Solo productos del lugar.
  */
 export function valoresIniciales(lugar: LugarConteo, borrador: Readonly<Record<string, ValorLinea>> | null | undefined,
-  enCamino: readonly (readonly LineaEnvio[])[] = []): Record<string, ValorLinea> {
+  enCamino: readonly (readonly Respuesta[])[] = []): Record<string, ValorLinea> {
   const ids = new Set(lugar.productos.map(p => p.id))
   const out: Record<string, ValorLinea> = {}
   if (lugar.envio && !lugar.envio.aprobado) {
     for (const l of lugar.envio.lineas ?? []) if (ids.has(l.producto_id)) out[l.producto_id] = lineaAValor(l)
+    for (const id of lugar.envio.no_esta ?? []) if (ids.has(id)) out[id] = NO_ESTA
   }
   for (const lineas of enCamino) for (const l of lineas) if (ids.has(l.producto_id)) out[l.producto_id] = lineaAValor(l)
-  for (const [k, v] of Object.entries(borrador ?? {})) if (ids.has(k) && v && v.cantidad !== null) out[k] = v
+  for (const [k, v] of Object.entries(borrador ?? {})) if (ids.has(k) && resuelto(v)) out[k] = v
   return out
 }
 
-/** Cuántos productos del lugar tienen número (B4: «guardado (N de M)»). «No hay (0)» cuenta; vacío no. */
+/** Cuántos productos del lugar tienen respuesta (B4: «guardado (N de M)»). «No hay (0)» y «No está» (302) cuentan; vacío no. */
 export const contadosDe = (lugar: LugarConteo, valores: Readonly<Record<string, ValorLinea>>): number =>
-  lugar.productos.filter(p => (valores[p.id]?.cantidad ?? null) !== null).length
+  lugar.productos.filter(p => resuelto(valores[p.id])).length
 
 /**
  * «+ Sumar» (14-dic): lo tecleado se SUMA a lo ya contado (12 + 3 = 15; «me faltó una caja que estaba atrás»). Si el
@@ -339,9 +361,11 @@ export function armarEnvio(a: {
       texto: `Hay ${pendientes.length === 1 ? 'un número' : `${pendientes.length} números`} para revisar: corregilo o confirmalo.` }
   }
   const lineas: LineaEnvio[] = []
+  const noEsta: string[] = []
   const faltan: string[] = []
   for (const p of a.lugar.productos) {
     const v = a.valores[p.id] ?? VACIO
+    if (v.no_esta) { noEsta.push(p.id); continue }               // 302: ni línea ni 0
     if (v.cantidad === null) { faltan.push(p.id); continue }     // vacío no es cero: no viaja
     lineas.push({
       producto_id: p.id, cantidad: v.cantidad, cerradas: v.fraccion !== null ? v.cerradas : null,
@@ -352,11 +376,11 @@ export function armarEnvio(a: {
     return { ok: false, motivo: 'faltan', productos: faltan,
       texto: `${faltan.length === 1 ? 'Falta un producto' : `Faltan ${faltan.length} productos`} sin número. Si no hay, tocá «No hay (0)».` }
   }
-  if (lineas.length === 0) {
+  if (lineas.length === 0 && noEsta.length === 0) {
     return { ok: false, motivo: 'sin_lineas', productos: [], texto: 'Todavía no anotaste ningún número.' }
   }
   return { ok: true, envio: { id: a.id, lugar_id: a.lugar.id, empleado_id: a.empleado_id, tipo: a.tipo,
-    enviado_en: a.enviado_en, lineas } }
+    enviado_en: a.enviado_en, lineas, ...(noEsta.length > 0 ? { no_esta: noEsta } : {}) } }
 }
 
 /**
@@ -368,8 +392,11 @@ export function ajustarALista(envio: EnvioConteo, lugar: LugarConteo | undefined
   if (!lugar) return null
   const ids = new Set(lugar.productos.map(p => p.id))
   const lineas = envio.lineas.filter(l => ids.has(l.producto_id))
-  if (lineas.length === 0) return null
-  return { ...envio, lineas }
+  const noEsta = (envio.no_esta ?? []).filter(id => ids.has(id))
+  if (lineas.length === 0 && noEsta.length === 0) return null
+  const nuevo: EnvioConteo = { ...envio, lineas }
+  if (noEsta.length > 0) nuevo.no_esta = noEsta; else delete nuevo.no_esta
+  return nuevo
 }
 
 // ── Estado de un lugar en la lista ──────────────────────────────────────────────────────────────────────────────────
@@ -419,15 +446,18 @@ export function armarCierre(a: {
       texto: `${a.lugar.nombre}: ${pend.length === 1 ? 'un número' : `${pend.length} números`} para revisar. Entrá, corregilo o confirmalo, y volvé a terminar.` }
   }
   const lineas: LineaEnvio[] = []
+  const noEsta: string[] = []
   for (const p of a.lugar.productos) {
     const v = a.valores[p.id] ?? VACIO
+    if (v.no_esta) { noEsta.push(p.id); continue }
     if (v.cantidad === null) continue
     lineas.push({ producto_id: p.id, cantidad: v.cantidad, cerradas: v.fraccion !== null ? v.cerradas : null,
       fraccion: v.fraccion, gramos_confirmado: v.gramos_confirmado, fuera_confirmado: v.fuera_confirmado })
   }
   const enBase = !!a.lugar.envio && !a.lugar.envio.aprobado
-  if (lineas.length === 0 && (!enBase || a.lugar.envio?.tipo === 'completo')) return { ok: true, envio: null }
-  return { ok: true, envio: { id: a.id, lugar_id: a.lugar.id, empleado_id: a.empleado_id, tipo: 'completo', enviado_en: a.enviado_en, lineas } }
+  if (lineas.length === 0 && noEsta.length === 0 && (!enBase || a.lugar.envio?.tipo === 'completo')) return { ok: true, envio: null }
+  return { ok: true, envio: { id: a.id, lugar_id: a.lugar.id, empleado_id: a.empleado_id, tipo: 'completo', enviado_en: a.enviado_en, lineas,
+    ...(noEsta.length > 0 ? { no_esta: noEsta } : {}) } }
 }
 
 /** «Lunes 7 de diciembre» desde AAAA-MM-DD (sin zona: es una fecha de calendario). */
@@ -447,6 +477,7 @@ export function numeroTexto(n: number | null): string {
   return String(Math.round(n * 1000) / 1000).replace('.', ',')
 }
 export function valorTexto(v: ValorLinea): string {
+  if (v.no_esta) return 'No está acá'
   if (v.cantidad === null) return '—'
   if (v.fraccion !== null) {
     const f = FRACCIONES.find(x => x.valor === v.fraccion)?.texto ?? ''

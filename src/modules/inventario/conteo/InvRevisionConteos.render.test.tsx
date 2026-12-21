@@ -109,6 +109,23 @@ describe('InvRevisionConteos', () => {
     expect(screen.getByTestId('resumen-estados').textContent).toContain('0 aprobados · 1 aprobados a medias')
   })
 
+  it('302 · «Dicen que no está acá»: se ve antes de aprobar; lo que otra persona contó viene SIN marcar; manda solo lo marcado y avisa', async () => {
+    H.lineasDeEnvio.mockResolvedValue(ok([]))
+    H.conteoAprobar.mockResolvedValue(ok({ aprobado: true, area_anclada: false, tipo: 'parcial', sacados: 1, sinLugar: ['Ron ficticio'] }))
+    const no = (producto_id: string, nombre: string, antes: number | null) =>
+      ({ producto_id, nombre, quien: 'Ana F.', en: '2026-12-07T14:00:00Z', antes, otrosLugares: 0, estado: 'propuesto' })
+    const u = await abrirLugar('owner', 'u-owner', { ...ENVIO, lineas: 0, no_esta: [no('p1', 'Ron ficticio', null), no('p2', 'Gin ficticio', 5)] } as never)
+    const caja = (p: string) => within(screen.getByTestId(`no-esta-${p}`)).getByRole('checkbox') as HTMLInputElement
+    expect(caja('p1').checked).toBe(true)
+    expect(caja('p2').checked).toBe(false)
+    expect(screen.getByTestId('no-esta-p2').textContent).toMatch(/antes habían contado 5/)
+    expect(within(screen.getByTestId('fila-p1')).getByText('no está acá')).toBeTruthy()
+    await u.click(caja('p1')); await u.click(caja('p1'))
+    await u.click(screen.getByRole('button', { name: 'Aprobar' }))
+    expect(H.conteoAprobar).toHaveBeenCalledWith('e1', ['p1'])
+    expect(await screen.findByText(/Salió 1 producto de Estante A\. Sin ningún lugar: Ron ficticio\..*Sin ubicar/)).toBeTruthy()
+  })
+
   it('301 · UN PARCIAL NO LO APRUEBA EL MANAGER', async () => {
     const u = await abrirLugar('manager', 'u-otro', { ...ENVIO, tipo: 'parcial' })
     const b = screen.getByRole('button', { name: 'Aprobar a medias' }) as HTMLButtonElement

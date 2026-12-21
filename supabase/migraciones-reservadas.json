@@ -1195,6 +1195,12 @@
       "bloque": "operacion3",
       "rama": "claude/recetario-esquema-publicar",
       "destino": "Recetario PR 3 «revisar y publicar» (docs/specs/SPEC-recetario-consumo-por-producto.md §5; decisiones del dueño 20-dic D-RC-1 a, D-RC-2 a, D-RC-3 a, D-RC-4 a; número dado por el coordinador: la 291 es de otro PR en paralelo; prod 286, staging 290). Tablas nuevas (RLS sin políticas ni grants; sin plata): inv_receta_propuestas (N1: revisión del jefe por aparato o sesión, id del aparato, sobre qué versión y huella, contenido con la forma de la 246, acción, estado abierta/enviada/publicada/devuelta/descartada, una abierta por ficha y local; publicada no cambia), inv_receta_retiros (N2: deshacer · corrige un error con corregida_por; solo se anula) e inv_receta_lotes (N5: lote deshacible, id del cliente). _recetario_vigente(receta, local, día) = única definición de la versión que vale (variante, base, primera hacia atrás, retiros). Jefe (anon/authenticated con credencial de la 244 o sesión; jefe vigente de inv_jefes_area; lista blanca sin plata): recetario_jefe_fichas, recetario_jefe_guardar, recetario_jefe_enviar. Gerencia: recetario_propuestas (owner, contador, manager de su local), recetario_propuestas_publicar y recetario_propuesta_devolver (owner y contador; RC-11: quien revisó no publica), inv_receta_lote_deshacer. D-RC-2: reemplaza con guarda md5 (cuerpos de la 246 = staging = repo el 20-dic) _recetario_puede_escribir, recetario_insumo_guardar y recetario_receta_guardar (una línea de permiso: el contador escribe, publica y crea como el owner). Publica por recetario_version_guardar/publicar de la 246 sin tocarlas. No escribe cash_movements (I5), cierres, inv_movimientos ni inv_stock; sin sagrados; sin pg_net. PR en borrador con firma."
+    },
+    "294": {
+      "nombre": "triggers_sin_execute",
+      "bloque": "operacion3",
+      "rama": "claude/seguridad-triggers-sin-anon",
+      "destino": "Seguridad, hallazgo G-037 #440: revoca EXECUTE a public, anon y authenticated en las 3 funciones de trigger SECURITY DEFINER handle_new_user, log_movement_edit y unif_on_cash_movement (los triggers disparan igual: el EXECUTE se revisa al crearlos). No toca cuerpos, triggers, tablas, datos, get_my_role ni sagrados; I5 sin cambio; sin pg_net. La 293 es del Recetario PR 6 (rama claude/recetario-esquema-vinculos): entra antes que esta; si no, se renumera (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

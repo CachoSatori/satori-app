@@ -84,7 +84,7 @@
 
 ## 🟧 P1 — Seguridad, Edge y deploy
 1. **🔐 Rotar los secretos de ingesta** (`POS_INGEST_SECRET` prod y staging, `INGEST_SECRET` de BioTime, y su copia en los `.env` de las PCs): pospuesto por el dueño (06/11); con las tareas paradas y verificando `pos_ndf_cursor.last_error` null después. **Revocar `claude-code-prod`** solo después de identificar en Supabase si es la credencial de las sesiones de CC (se reemplaza, nunca se revoca solo).
-2. **🔐 4 `SECURITY DEFINER` ejecutables por `anon`:** `get_my_role` (analizar policies antes del revoke), `handle_new_user`, `log_movement_edit`, `unif_on_cash_movement`.
+2. **🔐 `SECURITY DEFINER` ejecutables por `anon`** (#440): las 3 de trigger, en la 294 (con firma). `get_my_role` queda abierta: hay políticas para `{public}` que la llaman y sin EXECUTE `anon` pasaría de «0 filas» a error; para `anon` devuelve null. Cerrarla pide pasar antes esas políticas a `authenticated`.
 3–7. Movidos tal cual al [histórico](docs/historico/PROMPT-CONTINUACION-HISTORICO.md) (poda del 3-dic): gate en el deploy, `version.json`, Proveedores A+B y DNS de Resend, `extract-document`, deploy en `waiting`.
 
 ## 🟦 P2 — Esperan decisión o firma del dueño

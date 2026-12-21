@@ -1165,6 +1165,12 @@
       "bloque": "operacion3",
       "rama": "claude/conteo-unidad-contenido",
       "destino": "Conteo: el catálogo del aparato manda unidad_base y contenido_base de cada producto (incidente 14-dic: gramos tecleados en artículos por paquete; decisión del dueño 19-dic «aviso al jefe + arreglo después»). Número final 287 (renumerada desde la 285 el 19-dic por R16: la 286 entró a prod con #591). Reemplaza SOLO _inv_conteo_catalogo (cuerpo de la 267 + 2 claves) con guarda md5 (R13); misma firma y permisos. Sin DDL de tablas, sin datos, sin cash_movements (I5), sin sagrados, sin pg_net. PR en borrador con firma."
+    },
+    "288": {
+      "nombre": "fe_sueltas_fase2",
+      "bloque": "operacion3",
+      "rama": "claude/fe-sueltas-fase2",
+      "destino": "Fase 2 de la 274 (ESTADO cola (4), SPEC-aviso-fe-sueltas-2026-12-16): deshecho en el Cruce o en «Emisores sin proveedor» → la decisión de «Facturas sueltas» se da de baja con quién, cuándo y bitácora (disparador); fe_suelta_deshacer da de baja antes de deshacer afuera; fe_suelta_estado para el aviso del Cruce. La 287 es del PR #588. PR en borrador con firma."
     }
   },
   "omitidas": {

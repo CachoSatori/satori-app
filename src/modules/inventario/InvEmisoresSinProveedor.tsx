@@ -19,6 +19,7 @@ import {
   type EmisorNoProveedor, type EmisorSinDestino,
 } from '../../shared/api/feCruce'
 import type { Supplier } from '../../shared/types/database'
+import { olvidarMemoriaSueltas } from '../../shared/fe/sueltas'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 
@@ -60,7 +61,7 @@ export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) 
     const r = await accion()
     setOcupado(null)
     setAviso(r.ok ? listo : (r as { error: string }).error)
-    if (r.ok) { await leer(); onCambio?.() }
+    if (r.ok) { olvidarMemoriaSueltas(); await leer(); onCambio?.() }   // 288: el número del Inicio se relee
   }
 
   if (error) return <p role="alert" style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>{error}</p>
@@ -79,7 +80,7 @@ export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) 
     const nota = window.prompt('¿Por qué se deshace? (obligatorio)')
     if (nota === null) return
     if (nota.trim().length < 3) { setAviso('Para deshacer hace falta una nota.'); return }
-    void correr(`q${m.cedula}`, () => quitarNoEsProveedor(m.cedula, nota.trim()), 'Listo: el emisor volvió a la lista.')
+    void correr(`q${m.cedula}`, () => quitarNoEsProveedor(m.cedula, nota.trim()), 'Listo: el emisor volvió a la lista. Sus facturas recientes vuelven a «🧾 Facturas sueltas».')
   }
 
   return (

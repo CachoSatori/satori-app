@@ -17,7 +17,11 @@ import { areaDelLinkLugares, ayer, lecturaLocal, lugaresAMedias, pideLugares } f
 import { todayCR } from '../../../shared/utils'
 import { recetasAbrir, recetasResponder, recetasSaltar } from '../../../shared/api/recetasEncuesta'
 import EncuestaRecetas, { type FuenteRecetas } from './EncuestaRecetas'
-import { BotonesPendientes, PendientesJefe } from './PendientesJefe'
+import { BotonesPendientes, PendientesJefe, type FuenteRevisar } from './PendientesJefe'
+import { jefeEnviar, jefeFichas, jefeGuardar } from '../../../shared/api/recetarioJefe'
+import RecetasRevisar, { type FuenteJefe } from '../../recetario/jefe/RecetasRevisar'
+import { borrarAparato as borrarRecetasGuardadas, leerLista, revsGuardadas, type Donde } from '../../recetario/jefe/almacenJefe'
+import { cuantasQuedan } from '../../recetario/jefe/revisionLocal'
 import './conteo.css'
 
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
@@ -60,11 +64,14 @@ export default function ConteoAparato({ propia = false }: { propia?: boolean } =
 
 function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; propia: boolean; onRehabilitar: () => void }) {
   const [noHabilitado, setNoHabilitado] = useState(false)
+  // recetas corregidas que se borraron sin enviar al perder la habilitación: se dice cuáles
+  const [recetasPerdidas, setRecetasPerdidas] = useState<string[]>([])
   const fuente = useMemo<FuenteConteo>(() => ({
     modo: 'aparato', local: cred.local, areas: cred.areas, almacen: almacenLocal(CLAVE_COLA),
     catalogo: async area => {
       const r = await aparatoCatalogo(cred.credencial, area)
-      if (!r.ok && r.code === '42501' && /no está habilitado/i.test(r.error)) setNoHabilitado(true)
+      // aparato revocado: también se borran las recetas guardadas para leer sin señal (§2.8, §3.6)
+      if (!r.ok && r.code === '42501' && /no está habilitado/i.test(r.error)) { setNoHabilitado(true); const p = borrarRecetasGuardadas(); if (p.length > 0) setRecetasPerdidas(p) }
       return r
     },
     vezPasada: (lugar, producto, valor) => aparatoVezPasada(cred.credencial, lugar, producto, valor),
@@ -122,20 +129,46 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
   }), [cred])
   const [recetas, setRecetas] = useState<Area | null>(null)
   const salirRecetas = () => { setRecetas(null); setVuelta(v => v + 1) }
+  // Recetario PR 4 (mig 292): «Recetas por revisar», la ficha entera. Desde la tablet, la propuesta queda con el aparato
+  // (gerencia ve «desde la tablet», G-037 #437). Si el aparato pierde la habilitación, se borra lo guardado de recetas.
+  const fuenteJefe = useMemo<FuenteJefe>(() => ({
+    modo: 'aparato', quien: 'tablet', local: cred.local,
+    leer: (area, empleado) => jefeFichas({ credencial: cred.credencial }, area, empleado),
+    guardar: (area, empleado, id, receta, accion, cont, sobre) => jefeGuardar({ credencial: cred.credencial }, area, empleado, id, receta, accion, cont, sobre),
+    enviar: (area, empleado, id) => jefeEnviar({ credencial: cred.credencial }, area, empleado, id),
+    onNoHabilitado: p => { setNoHabilitado(true); if (p.length > 0) setRecetasPerdidas(p) },
+  }), [cred])
+  const fuenteRevisar = useMemo<FuenteRevisar>(() => ({
+    contar: async area => {
+      // sin señal: se llega igual a las recetas guardadas (con lo que quedó sin enviar); sin número si no queda nada
+      const donde: Donde = { modo: 'aparato', quien: 'tablet', local: cred.local, area }
+      const guardada = () => { const g = leerLista(donde); return g ? { ok: true as const, data: cuantasQuedan(g.datos.fichas, revsGuardadas(donde)) || null } : { ok: false as const } }
+      const r = await jefeFichas({ credencial: cred.credencial }, area, null)
+      if (!r.ok) return r.red ? guardada() : { ok: false }
+      if (r.data.jefes.length === 0) return { ok: true, data: 0 }
+      if (r.data.jefes.length > 1) return { ok: true, data: null }
+      const x = await jefeFichas({ credencial: cred.credencial }, area, r.data.jefes[0].id)
+      if (!x.ok) return x.red ? guardada() : { ok: false }
+      return x.data.fichas ? { ok: true, data: cuantasQuedan(x.data.fichas, revsGuardadas(donde)) } : { ok: false }
+    },
+  }), [cred])
+  const [revisar, setRevisar] = useState<Area | null>(null)
+  const salirRevisar = () => { setRevisar(null); setVuelta(v => v + 1) }
   // «Pendientes del jefe» (18-dic): una sola entrada; primero recetas, después ubicación. Al salir de cada lista se vuelve
   // a esta pantalla (con los números al día); «Volver al inicio» vuelve al conteo.
   const [pendientes, setPendientes] = useState<Area | null>(null)
   const salirPendientes = () => { setPendientes(null); setVuelta(v => v + 1) }
+  if (revisar) return <RecetasRevisar fuente={fuenteJefe} area={revisar} onSalir={salirRevisar} />
   if (recetas) return <EncuestaRecetas fuente={fuenteRecetas} area={recetas} onSalir={salirRecetas} />
   if (encuesta) return <EncuestaUbicacion fuente={fuenteEncuesta} area={encuesta} onSalir={salirEncuesta} />
   if (lugares) return <LugaresAparato fuente={fuenteLugares} areas={cred.areas} areaInicial={lugares.area} onSalir={salirLugares} />
   if (pendientes) return (
-    <PendientesJefe key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} area={pendientes}
-      onRecetas={() => setRecetas(pendientes)} onUbicacion={() => setEncuesta(pendientes)} onSalir={salirPendientes} />
+    <PendientesJefe key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} area={pendientes}
+      onRevisar={() => setRevisar(pendientes)} onRecetas={() => setRecetas(pendientes)} onUbicacion={() => setEncuesta(pendientes)} onSalir={salirPendientes} />
   )
   return (
     <>
-      <BotonesPendientes key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} areas={cred.areas} onAbrir={setPendientes} />
+      <BotonesPendientes key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} areas={cred.areas} onAbrir={setPendientes} />
       {propia && (
         <div className="cnt-mensaje lug-inicio">
           <button type="button" className="cnt-accion lug-boton" data-testid="boton-lugares" onClick={() => setLugares({ area: null })}>
@@ -146,8 +179,11 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
       {noHabilitado && (
         <div className="cnt-mensaje">
           <Aviso tipo="error" titulo="Este aparato ya no está habilitado.">
-            Pedile al gerente un código nuevo. Lo que quedó sin enviar no se borra: cuando el aparato vuelva a estar habilitado, sale solo.
+            Pedile al gerente un código nuevo. El conteo que quedó sin enviar no se borra: cuando el aparato vuelva a estar habilitado, sale solo.
           </Aviso>
+          {recetasPerdidas.length > 0 && (
+            <Aviso tipo="error" titulo={`Las recetas se borraron de esta tablet. Quedaron sin enviar: ${recetasPerdidas.join(', ')}.`}>Hay que revisarlas de nuevo.</Aviso>
+          )}
           <button type="button" className="cnt-accion" onClick={onRehabilitar}>Tengo un código nuevo</button>
         </div>
       )}

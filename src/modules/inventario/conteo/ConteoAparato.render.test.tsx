@@ -21,6 +21,9 @@ vi.mock('../../../shared/api/invLugaresAparato', () => L)
 // 280: «Recetas · lo que falta» (botón del inicio, solo prendida y con preguntas del área)
 const RC = vi.hoisted(() => ({ recetasAbrir: vi.fn(), recetasResponder: vi.fn(), recetasSaltar: vi.fn() }))
 vi.mock('../../../shared/api/recetasEncuesta', () => RC)
+// Recetario PR 4 (292): «Recetas por revisar». Por defecto sin jefe marcado: no cuenta (los totales de abajo no cambian)
+const RJ = vi.hoisted(() => ({ jefeFichas: vi.fn(), jefeGuardar: vi.fn(), jefeEnviar: vi.fn() }))
+vi.mock('../../../shared/api/recetarioJefe', () => RJ)
 // la escritura de la credencial nueva puede fallar (storage lleno o privado): se simula en el módulo del aparato
 const G = vi.hoisted(() => ({ fallaGuardar: false }))
 vi.mock('./almacenAparato', async orig => {
@@ -57,6 +60,7 @@ beforeEach(() => {
   H.aparatoEnviar.mockResolvedValue({ tipo: 'ok', repetido: false, tipo_guardado: 'completo' })
   E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_VACIA })
   RC.recetasAbrir.mockResolvedValue({ ok: true, data: { ...REC, activa: false } })
+  RJ.jefeFichas.mockResolvedValue({ ok: true, data: { local: 'local-ficticio', area: 'barra', jefes: [], fichas: null, resumen: null, insumos: [], preparaciones: [] } })
 })
 afterEach(() => { cleanup(); G.fallaGuardar = false; vi.clearAllMocks() })
 
@@ -282,5 +286,80 @@ describe('ConteoAparato · Pendientes del jefe (recetas + ubicación en una entr
     await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (1)' }))
     expect(await screen.findByText('Sin señal, probá de nuevo.')).toBeTruthy()
     expect(screen.queryByText(/No quedan pendientes/)).toBeNull()
+  })
+})
+
+describe('ConteoAparato · «Recetas por revisar» (Recetario PR 4) dentro de «Pendientes del jefe»', () => {
+  const FICHA = { id: 'r1', nombre: 'Plato ficticio', tipo: 'plato', area: 'cocina', ventaPct: 4, estado: 'por_revisar', fuenteVersion: 'v1',
+    lineas: [], rinde: null, pasos: [], cuidado: [], pasosOcultos: 0, alergenosPorConfirmar: true, huecos: [], afuera: [], respuestas: [], revision: null }
+  beforeEach(() => {
+    localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA)); localStorage.removeItem(CLAVE_COLA)
+    window.history.replaceState(null, '', '/conteo/')
+  })
+  const CON_JEFE = { local: 'local-ficticio', area: 'barra', jefes: [{ id: 'e1', nombre: 'Ana P.' }], fichas: null, resumen: null, insumos: [], preparaciones: [] }
+  it('con un jefe: cuenta sus fichas, va primero y abre la pantalla de revisar', async () => {
+    localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA))
+    RJ.jefeFichas.mockImplementation(async (_l: unknown, _a: unknown, emp: string | null) => ({ ok: true,
+      data: emp ? { ...CON_JEFE, fichas: [FICHA, { ...FICHA, id: 'r2', nombre: 'Otro ficticio' }], resumen: { fichas: 2, publicadas: 0, enviadas: 0, faltaPct: 8 } } : CON_JEFE }))
+    const u = userEvent.setup()
+    render(<ConteoAparato propia />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    await u.click(await screen.findByRole('button', { name: 'Recetas por revisar (2)' }))
+    expect(await screen.findByTestId('rj-lista')).toBeTruthy()
+    expect(screen.getAllByTestId('rj-fila')).toHaveLength(2)
+  })
+  it('con varios jefes: la entrada aparece sin número (no se reciben recetas hasta elegir quién revisa)', async () => {
+    localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA))
+    RJ.jefeFichas.mockResolvedValue({ ok: true, data: { ...CON_JEFE, jefes: [{ id: 'e1', nombre: 'Ana P.' }, { id: 'e2', nombre: 'Beto R.' }] } })
+    const u = userEvent.setup()
+    render(<ConteoAparato propia />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe' }))
+    expect(await screen.findByRole('button', { name: 'Recetas por revisar' })).toBeTruthy()
+    expect(RJ.jefeFichas.mock.calls.every(c => c[2] === null)).toBe(true)
+  })
+  // ── sin señal y revocación (verificación de 433402ed, hallazgos 6 y 8) ──
+  const BIEN = async (_l: unknown, _a: unknown, emp: string | null) => ({ ok: true,
+    data: emp ? { ...CON_JEFE, fichas: [FICHA, { ...FICHA, id: 'r2', nombre: 'Otro ficticio' }], resumen: { fichas: 2, publicadas: 0, enviadas: 0, faltaPct: 8 } } : CON_JEFE })
+  const RED = { ok: false, code: 'red', error: 'Sin señal.', red: true }
+  const abrirYCorregir = async () => {
+    RJ.jefeFichas.mockImplementation(BIEN)
+    const u = userEvent.setup()
+    render(<ConteoAparato propia />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    await u.click(await screen.findByRole('button', { name: 'Recetas por revisar (2)' }))
+    await u.click((await screen.findAllByTestId('rj-fila'))[0])
+    await u.click(await screen.findByTestId('rj-agregar'))
+    await u.click(await screen.findByRole('button', { name: 'Cerrar' }))
+    return u
+  }
+  it('sin señal, desde el inicio se llega a las recetas guardadas', async () => {
+    await abrirYCorregir(); cleanup()
+    RJ.jefeFichas.mockResolvedValue(RED); RC.recetasAbrir.mockResolvedValue(RED); E.encuestaAbrir.mockResolvedValue(RED); H.aparatoCatalogo.mockResolvedValue(RED)
+    const u = userEvent.setup()
+    render(<ConteoAparato propia />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    await u.click(await screen.findByRole('button', { name: 'Recetas por revisar (2)' }))
+    expect(await screen.findByText(/es la lista guardada/)).toBeTruthy()
+    expect(screen.getAllByTestId('rj-fila')).toHaveLength(2)
+  })
+  it('sin señal y sin nada guardado, la entrada no aparece', async () => {
+    RJ.jefeFichas.mockResolvedValue(RED)
+    render(<ConteoAparato propia />)
+    await waitFor(() => expect(RJ.jefeFichas).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: /Pendientes del jefe/ })).toBeNull()
+  })
+  it('al revocar el aparato (lo dice el catálogo) se borran las recetas guardadas y se nombra lo que quedó sin enviar', async () => {
+    const u = await abrirYCorregir()
+    // «No lo hacemos más» sin señal: queda sin enviar
+    RJ.jefeFichas.mockResolvedValue(RED)
+    await u.click(screen.getByRole('button', { name: 'No lo hacemos más' })); await u.click(screen.getByRole('button', { name: 'Sí, no lo hacemos más' }))
+    await screen.findByText(/quedó guardado en esta tablet/)
+    cleanup()
+    localStorage.setItem('rec.jefe.rev:sesion:usuario-1:local-ficticio:barra:r9', '{}')
+    H.aparatoCatalogo.mockResolvedValue({ ok: false, code: '42501', error: 'Este aparato no está habilitado: avisá al gerente.' })
+    render(<ConteoAparato propia />)
+    expect(await screen.findByText(/Quedaron sin enviar: Otro ficticio\./)).toBeTruthy()
+    // lo de la tablet se fue; lo de un usuario con sesión en el mismo navegador no es de la tablet
+    expect(Object.keys(localStorage).filter(k => k.startsWith('rec.jefe.'))).toEqual(['rec.jefe.rev:sesion:usuario-1:local-ficticio:barra:r9'])
   })
 })

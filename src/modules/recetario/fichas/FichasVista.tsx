@@ -71,7 +71,7 @@ export default function FichasVista({ rol }: { rol: string }) {
           : <span><b data-testid="cnt-afuera">{c.lineasAfuera}</b> líneas no entraron al borrador (en {c.fichasConLineasAfuera} fichas)</span>}
       </section>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0 0 0.75rem' }}>
-        Solo para mirar. Así quedó lo que se importó de Drive: revisar y publicar las fichas llega después.
+        Solo para mirar. Así quedó lo que se importó de Drive: los jefes las revisan en Satori Conteo y se publican en «Para publicar».
       </p>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.5rem' }} role="group" aria-label="Estado">

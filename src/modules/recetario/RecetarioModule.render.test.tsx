@@ -1,0 +1,68 @@
+// @vitest-environment happy-dom
+// Recetario · qué pestañas ve cada rol y qué abre cada una (PR 4 «Pantalla del jefe» + PR 5 «Para publicar»). Las vistas
+// son dobles: acá se prueba solo el módulo que las junta. Si la condición de una pestaña tapa otra, cae.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+
+const H = vi.hoisted(() => ({ rol: 'owner', puestos: [] as object[] }))
+vi.mock('../../shared/hooks/useAuth', () => {
+  const perfiles: Record<string, object> = {}   // mismo objeto por rol: el efecto depende del id
+  return { useAuth: () => ({ profile: (perfiles[H.rol] ??= { id: `u-${H.rol}`, role: H.rol }) }) }
+})
+vi.mock('./jefe/puestosJefe', () => ({ buscarPuestosJefe: vi.fn(async () => H.puestos) }))
+vi.mock('./fichas/FichasVista', () => ({ default: ({ rol }: { rol: string }) => <div data-testid="vista">fichas:{rol}</div> }))
+vi.mock('./jefe/RevisarSesion', () => ({
+  EnviadasGerencia: ({ perfil, rol }: { perfil: string; rol: string }) => <div data-testid="vista">enviadas:{perfil}:{rol}</div>,
+  PorRevisarSesion: ({ puestos, usuario }: { puestos: object[]; usuario: string }) => <div data-testid="vista">revisar:{usuario}:{puestos.length}</div>,
+}))
+vi.mock('./publicar/ParaPublicarVista', () => ({
+  default: ({ onCantidad }: { onCantidad: (n: number) => void }) => <div data-testid="vista">publicar<button onClick={() => onCantidad(3)}>contar</button></div>,
+}))
+import RecetarioModule from './RecetarioModule'
+
+const FICHAS = '📋 Fichas', ENVIADAS = '📨 Enviadas por los jefes', PUBLICAR = '✅ Para publicar', REVISAR = '✍️ Por revisar'
+const PUESTO = { local: 'local-ficticio', nombreLocal: 'Local', area: 'cocina' }
+
+async function abrir(rol: string, jefe: boolean, url = '/recetario') {
+  H.rol = rol; H.puestos = jefe ? [PUESTO] : []
+  const r = render(<MemoryRouter initialEntries={[url]}><RecetarioModule /></MemoryRouter>)
+  await act(async () => {})
+  return r.container.querySelector<HTMLElement>('.vt-nav-tabs')!
+}
+const pestanas = (nav: HTMLElement) => within(nav).getAllByRole('button').map(b => b.textContent)
+const vista = () => screen.getAllByTestId('vista').map(v => v.textContent)
+afterEach(cleanup)
+
+describe('Recetario · pestañas por rol', () => {
+  for (const rol of ['owner', 'contador', 'manager']) {
+    it(`${rol}: Fichas, Enviadas y Para publicar; sin «Por revisar» si no es jefe`, async () => {
+      expect(pestanas(await abrir(rol, false))).toEqual([FICHAS, ENVIADAS, PUBLICAR])
+      expect(vista()).toEqual([`fichas:${rol}`])
+    })
+    it(`${rol} que además es jefe: se suma «Por revisar» y no pierde ninguna`, async () => {
+      const nav = await abrir(rol, true)
+      expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, PUBLICAR, REVISAR])
+      const abre: [string, string][] = [[ENVIADAS, `enviadas:u-${rol}:${rol}`], [PUBLICAR, 'publicarcontar'], [REVISAR, `revisar:u-${rol}:1`], [FICHAS, `fichas:${rol}`]]
+      for (const [txt, que] of abre) {
+        fireEvent.click(within(nav).getByText(txt))
+        expect(vista(), txt).toEqual([que])
+        expect(within(nav).getAllByRole('button').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)).toEqual([txt])
+      }
+    })
+  }
+  it('?vista=publicar (renglón del Inicio) abre «Para publicar», y su número queda en la pestaña', async () => {
+    const nav = await abrir('owner', true, '/recetario?vista=publicar')
+    expect(vista()).toEqual(['publicarcontar'])
+    fireEvent.click(screen.getByText('contar'))
+    fireEvent.click(within(nav).getByText(ENVIADAS))
+    expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, `${PUBLICAR} · 3`, REVISAR])
+  })
+  it('?vista=revisar sin ser jefe cae en «Fichas»; siendo jefe, abre', async () => {
+    await abrir('manager', false, '/recetario?vista=revisar')
+    expect(vista()).toEqual(['fichas:manager'])
+    cleanup()
+    await abrir('manager', true, '/recetario?vista=revisar')
+    expect(vista()).toEqual(['revisar:u-manager:1'])
+  })
+})

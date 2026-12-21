@@ -8,12 +8,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
-const H = vi.hoisted(() => ({ conc: null as unknown, exactas: null as unknown }))
+const H = vi.hoisted(() => ({ conc: null as unknown, exactas: null as unknown, app: new Set<string>(), soltadas: new Map<string, unknown>(), errorUnir: null as string | null }))
 const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
 const cruce = vi.hoisted(() => ({
-  getConciliacion: vi.fn(async () => (H.conc ? { ok: true, data: H.conc } : { ok: false, error: 'x' })),
+  getCruceAlDia: vi.fn(async () => (H.conc ? { ok: true, data: { conc: H.conc, exactas: H.exactas, app: H.app, soltadas: H.soltadas, errorUnir: H.errorUnir } } : { ok: false, error: 'x' })),
+  deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
   confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
-  getCruceConExactas: vi.fn(async () => (H.exactas && H.conc ? { ok: true, data: { conc: H.conc, exactas: H.exactas } } : { ok: false, error: 'x' })),
   confirmarPagoExacto: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
 }))
 vi.mock('../../shared/api/cash', () => api)
@@ -60,7 +60,7 @@ const C: Conciliacion = {
 const pintar = (rol?: string) => render(
   <CashPendientes movements={movs} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol={rol} />)
 
-beforeEach(() => { H.conc = C; H.exactas = null; window.confirm = vi.fn(() => true) })
+beforeEach(() => { H.conc = C; H.exactas = null; H.app = new Set(); H.soltadas = new Map(); H.errorUnir = null; window.confirm = vi.fn(() => true) })
 afterEach(() => { vi.clearAllMocks() })
 
 describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 207)', () => {
@@ -69,7 +69,7 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     expect(await screen.findByText('✓ Conciliada')).toBeTruthy()
     expect(screen.getByText('⚠ Montos distintos: FE ₡25.900 · foto ₡25.000 — revisar antes de pagar')).toBeTruthy()
     expect(screen.getByText(/Este pago cubre 2 facturas electrónicas \(suma ₡25\.000\)/)).toBeTruthy()
-    expect(cruce.getConciliacion).toHaveBeenCalledTimes(1)
+    expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(1)
   })
   it('«Confirmar» solo une el pago con sus facturas (no paga) y vuelve a leer el cruce', async () => {
     pintar('contador')
@@ -77,7 +77,7 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     await waitFor(() => expect(cruce.confirmarPagoGrupo).toHaveBeenCalledWith('m3', ['c29', 'c30']))
     expect(api.updateMovementStatus).not.toHaveBeenCalled()
     expect(api.updateCashMovement).not.toHaveBeenCalled()
-    await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
   })
   it('pagar sigue igual aunque el cruce diga «montos distintos» (la señal no bloquea ni cambia el pago)', async () => {
     pintar('manager')
@@ -94,13 +94,13 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     unmount()
     pintar('cajero')
     await screen.findByText('Factura 1')
-    expect(cruce.getConciliacion).not.toHaveBeenCalled()
+    expect(cruce.getCruceAlDia).not.toHaveBeenCalled()
     expect(document.querySelector('[data-senal-cruce]')).toBeNull()
   })
   it('si la base no responde (antes de la 207, sin red): sin señal, sin error en pantalla', async () => {
     H.conc = null
     pintar('owner')
-    await waitFor(() => expect(cruce.getConciliacion).toHaveBeenCalled())
+    await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalled())
     expect(document.querySelector('[data-senal-cruce]')).toBeNull()
     expect(screen.getByText('Factura 1')).toBeTruthy()
   })
@@ -122,9 +122,8 @@ describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
     await waitFor(() => expect(cruce.confirmarPagoExacto).toHaveBeenCalledWith('m3'))
     expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
     expect(api.updateMovementStatus).not.toHaveBeenCalled()
-    // P2: con la 264 el cruce se lee UNA vez por carga (fe_pago_exactas lo trae), no aparte
-    await waitFor(() => expect(cruce.getCruceConExactas).toHaveBeenCalledTimes(2))
-    expect(cruce.getConciliacion).not.toHaveBeenCalled()
+    // P2: UNA llamada por carga
+    await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
   })
   it('empate: «Hay dos pagos iguales para esta factura» y sin botón Confirmar', async () => {
     H.conc = conExacta()
@@ -134,10 +133,75 @@ describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
     expect(screen.queryByRole('button', { name: 'Confirmar' })).toBeNull()
     expect(screen.queryByText(/Calza con su factura/)).toBeNull()
   })
-  it('sin la 264 (fe_pago_exactas falla): la pantalla queda como antes', async () => {
+  it('sin las parejas (solo se pudo leer el cruce): la pantalla queda como antes', async () => {
     H.conc = conExacta()
     pintar('manager')
     expect(await screen.findByText(/Varias combinaciones/)).toBeTruthy()
     expect(document.querySelector('[data-sugerencia-grupo="exacta"]')).toBeNull()
+  })
+})
+
+describe('CashPendientes — las exactas se unen solas (mig 300)', () => {
+  const unida = (): Conciliacion => ({ ...C, comprobantes: [...C.comprobantes, fe({ id: 'c31', esperado: 25000, pago_via: 'grupo', pago_movimiento: 'm3' })] })
+  const otro = { fecha: '2026-12-08', monto: 25000, moneda: 'CRC', pagado: true }
+  const base = { movimiento: 'm3', comprobante: 'c31', moneda: 'CRC', monto: 25000, esperado: 25000, dias: 1, fecha_pago: '2026-12-07', fecha_fe: '2026-12-08', n_pagos: 2, otro }
+  it('«✓ Cubre 1 factura electrónica», dice que la unió la app y no hay «Confirmar»', async () => {
+    H.conc = unida(); H.app = new Set(['m3'])
+    pintar('manager')
+    const s = (await screen.findByText(/✓ Cubre 1 factura electrónica \(₡25\.000\)/)).closest('[data-senal-cruce]')!
+    expect(s.textContent).toContain('la unió la app')
+    expect(screen.queryByRole('button', { name: 'Confirmar' })).toBeNull()
+  })
+  it('la que confirmó una persona no dice que la unió la app', async () => {
+    H.conc = unida()
+    pintar('manager')
+    expect((await screen.findByText(/✓ Cubre 1 factura/)).textContent).not.toContain('la app')
+    expect(screen.queryByRole('button', { name: 'No es esta factura' })).toBeNull()
+  })
+  it('«No es esta factura» la separa (pregunta antes), no toca el pago y vuelve a leer', async () => {
+    H.conc = unida(); H.app = new Set(['m3'])
+    pintar('contador')
+    vi.mocked(window.confirm).mockReturnValueOnce(false)
+    fireEvent.click(await screen.findByRole('button', { name: 'No es esta factura' }))
+    expect(cruce.deshacerPagoGrupo).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'No es esta factura' }))
+    await waitFor(() => expect(cruce.deshacerPagoGrupo).toHaveBeenCalledWith('m3', expect.any(String)))
+    await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
+    expect(api.updateMovementStatus).not.toHaveBeenCalled()
+  })
+  it('pago repetido: el segundo avisa que ya hay otro unido', async () => {
+    H.conc = { ...C, comprobantes: [fe({ id: 'c31', esperado: 25000, pago_via: 'grupo', pago_movimiento: 'm9' })] }
+    H.exactas = new Map([['m3', { ...base, tipo: 'ya_unida' as const }]])
+    pintar('manager')
+    expect(await screen.findByText('Ya hay otro pago (₡25.000, del 8/12, ya pagado) unido a la factura electrónica que calza con este: revisá si está repetido.')).toBeTruthy()
+  })
+  it('pago repetido: el que ya está unido también avisa, sin perder el ✓', async () => {
+    H.conc = unida(); H.app = new Set(['m3'])
+    H.exactas = new Map([['m3', { ...base, tipo: 'unida_con_otro' as const }]])
+    pintar('manager')
+    expect(await screen.findByText('Hay otro pago por lo mismo, sin factura (₡25.000, del 8/12, ya pagado): revisá si está repetido.')).toBeTruthy()
+    expect(screen.getByText(/✓ Cubre 1 factura/)).toBeTruthy()
+  })
+  it('la que soltó la app dice por qué, con los dos montos', async () => {
+    H.soltadas = new Map([['m3', { movimiento: 'm3', comprobante: 'c31', motivo: 'monto_distinto', moneda: 'CRC', monto: 25000, esperado: 20000, pagado: false }]])
+    pintar('manager')
+    expect(await screen.findByText(/La app soltó este pago de su factura electrónica: el pago es de ₡25\.000 y la factura ahora es de ₡20\.000\. Revisalo antes de pagar\./)).toBeTruthy()
+  })
+  it('si la app no pudo unir, lo dice en una línea y el resto sigue', async () => {
+    const { unmount } = pintar('manager')
+    await screen.findByText('✓ Conciliada')
+    expect(document.querySelector('[data-error-unir]')).toBeNull()
+    unmount()
+    H.errorUnir = '55P03'
+    pintar('manager')
+    expect(await screen.findByText(/La app no pudo unir sola los pagos con su factura \(55P03\)/)).toBeTruthy()
+    expect(screen.getByText('✓ Conciliada')).toBeTruthy()
+  })
+  it('rechazar un pago vuelve a leer el cruce (su factura queda libre)', async () => {
+    pintar('manager')
+    await screen.findByText('✓ Conciliada')
+    fireEvent.click(screen.getAllByTitle(/Rechazar \(requiere/)[0])
+    await waitFor(() => expect(api.updateMovementStatus).toHaveBeenCalledWith(expect.any(String), 'rechazado'))
+    await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
   })
 })

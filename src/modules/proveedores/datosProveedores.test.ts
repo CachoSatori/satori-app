@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
 import {
-  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, totalPorPagar,
+  cargarDatosModulo, localDeLectura, permisosProveedores, porPagarDe, proveedoresVisibles, recortarParaRol, textoMontoPago, textoPorPagarFila, totalPorPagar, pagosDe,
+  agendaDe, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas, usdPorPagarFila, usdFueraDelTotal, notaUsdFuera,
   type DatosModulo, type FuenteDatos,
 } from './datosProveedores'
 
@@ -128,5 +129,86 @@ describe('lista: búsqueda y filtros', () => {
     expect(ver({ soloActivos: true })).toEqual(['N1', 'A1'])
     expect(ver({ noEmiteFe: true })).toEqual(['N1'])
     expect(ver({ sinCedula: true })).toEqual(['N1', 'B1'])
+  })
+})
+
+describe('hallazgo 435 (ficha): monto de cada fila en su moneda, sin tocar la suma', () => {
+  it('dólares puros: «$ 50,00», nunca «₡0»; con colones guardados, entre paréntesis; solo colones, como antes', () => {
+    expect(textoMontoPago(50, 0)).toBe('$ 50,00')
+    expect(textoMontoPago(50, 26000)).toBe('$ 50,00 (₡26.000)')
+    expect(textoMontoPago(0, 1234)).toBe('₡1.234')
+    expect(textoMontoPago(0, 0)).toBe('₡0')
+    expect(textoMontoPago(null, null)).toBe('₡0')
+  })
+  // Sin simular la capa de datos: el armado real (recorte por rol → pagos y pendientes del proveedor) con una fila como la
+  // de staging (`currency` = 'CRC', solo `amount_usd`): el texto sale en dólares y el total por pagar sigue igual (colones).
+  it('fila con currency CRC y solo dólares (existe en staging): se ve en dólares; totalPorPagar no cambia', () => {
+    const usd = (id: string, status: 'aprobado' | 'pendiente') => ({ ...pago(id, 'A1', 'local-a', status), amount_crc: 0, amount_usd: 50 })
+    const d = recortarParaRol({ rol: 'cajero', locales: ['local-a'], proveedores: [sup('A1')],
+      pagos: [usd('u1', 'pendiente'), usd('u2', 'aprobado'), pago('c1', 'A1', 'local-a', 'pendiente')], aplicaciones: [], creditos: [] })
+    const pend = porPagarDe(d, 'A1')
+    expect(pend.map(m => textoMontoPago(m.amount_usd, m.amount_crc))).toEqual(['$ 50,00', '₡1.000'])
+    expect(pagosDe(d, 'A1').map(m => textoMontoPago(m.amount_usd, m.amount_crc))).toEqual(['$ 50,00'])
+    expect(totalPorPagar(d, 'A1')).toBe(1000)   // la suma queda como estaba (solo colones): ver PR
+  })
+})
+
+describe('hallazgo 435 (ronda del verificador): «Por pagar» con saldo a favor aplicado muestra solo lo que falta', () => {
+  it('sin aplicar: dólares y colones que faltan; parcial: solo el residual en ₡; cubierta: «Cubierta (₡0)», sin dólares', () => {
+    expect(textoPorPagarFila(40, 26000, 26000)).toBe('$ 40,00 (₡26.000)')
+    expect(textoPorPagarFila(40, 0, 0)).toBe('$ 40,00')
+    expect(textoPorPagarFila(40, 26000, 16000)).toBe('₡16.000')
+    expect(textoPorPagarFila(40, 26000, 0)).toBe('Cubierta (₡0)')
+    expect(textoPorPagarFila(0, 1234, 834)).toBe('₡834')
+    expect(textoPorPagarFila(0, 1234, 1234)).toBe('₡1.234')
+  })
+})
+
+describe('totales en ₡ y $ por separado (decisión del dueño, 19-dic)', () => {
+  const usd = (id: string, status: 'aprobado' | 'pendiente', u: number, c = 0, loc = 'local-a') =>
+    ({ ...pago(id, 'A1', loc, status), amount_usd: u, amount_crc: c })
+  const datos = (rol: string, pagos: CashMovement[], aplicaciones: CreditApplication[] = []) =>
+    recortarParaRol({ rol, locales: rol === 'owner' || rol === 'contador' ? '*' : ['local-a'], proveedores: [sup('A1')], pagos, aplicaciones, creditos: [] })
+
+  it('texto: «₡20.800 · $ 75,00»; la moneda en 0 no sale; las dos en 0, el texto vacío', () => {
+    expect(textoTotalMonedas({ crc: 20800, usd: 75 }, 'Nada')).toBe('₡20.800 · $ 75,00')
+    expect(textoTotalMonedas({ crc: 0, usd: 75 }, 'Nada')).toBe('$ 75,00')
+    expect(textoTotalMonedas({ crc: 20800, usd: 0 }, 'Nada')).toBe('₡20.800')
+    expect(textoTotalMonedas({ crc: 0, usd: 0 }, 'Nada')).toBe('Nada')
+  })
+  // Mutación: `usd: 0` fijo en totalPorPagarMonedas → caen esta y la mixta.
+  it('solo dólares: por pagar $ 75,00 (antes ₡0 → «Nada por pagar»)', () => {
+    const d = datos('cajero', [usd('u1', 'pendiente', 50), usd('u2', 'pendiente', 25), usd('aj', 'pendiente', 99, 0, 'local-b')])
+    expect(totalPorPagarMonedas(d, 'A1')).toEqual({ crc: 0, usd: 75 })
+    expect(totalPorPagar(d, 'A1')).toBe(0)   // el total en colones de siempre no cambia
+  })
+  it('mixto: colones (residuales, = totalPorPagar) y dólares aparte; los centavos no se desarman', () => {
+    const d = datos('owner', [pago('c1', 'A1', 'local-a', 'pendiente'), usd('u1', 'pendiente', 0.1), usd('u2', 'pendiente', 0.2, 26000)])
+    const t = totalPorPagarMonedas(d, 'A1')
+    expect(t).toEqual({ crc: 1000 + 26000, usd: 0.3 })
+    expect(t.crc).toBe(totalPorPagar(d, 'A1'))
+  })
+  // Mutación: sumar `amount_usd` también con saldo a favor aplicado (como Caja) → cae (daría $ 40).
+  it('fila con saldo a favor aplicado: se ve solo el residual en ₡, así que sus dólares no se suman', () => {
+    const ap = { id: 'x', credit_id: 'c1', applied_to_movement_id: 'm', amount_applied: 10000, currency: 'CRC', applied_at: '',
+      applied_by: null, client_op_id: null, reversed: false } as CreditApplication
+    const d = datos('cajero', [usd('m', 'pendiente', 40, 26000)], [ap])
+    expect(totalPorPagarMonedas(d, 'A1')).toEqual({ crc: 16000, usd: 0 })
+    expect(usdPorPagarFila(40, 26000, 16000)).toBe(0)
+    expect(usdPorPagarFila(40, 26000, 26000)).toBe(40)
+    // Mutación: usdFueraDelTotal devolviendo 0 → cae (no avisaría los $ 40 que quedan afuera).
+    expect(usdFueraDelTotal(d, 'A1')).toBe(40)
+    expect(notaUsdFuera(40)).toBe('No incluye $ 40,00 de facturas con saldo a favor aplicado (ver cada fila)')
+    expect(notaUsdFuera(0)).toBeNull()
+    expect(usdFueraDelTotal(datos('cajero', [usd('n', 'pendiente', 40, 26000)]), 'A1')).toBe(0)
+  })
+  // Mutación: sacar el filtro de `egreso_mercaderia` → cae (el ₡ dejaría de ser el de la agenda).
+  it('total pagado: ₡ = el de la agenda (computeSupplierStatus) y $ aparte; manager solo sus locales', () => {
+    const otro = { ...usd('ot', 'aprobado', 5, 300), movement_type: 'egreso_otro' } as unknown as CashMovement
+    const pagos = [pago('c1', 'A1', 'local-a'), usd('u1', 'aprobado', 50), usd('u2', 'aprobado', 20, 9000), otro, usd('aj', 'aprobado', 99, 0, 'local-b')]
+    const dm = datos('manager', pagos)
+    expect(totalPagadoMonedas(dm, 'A1')).toEqual({ crc: 10000, usd: 70 })
+    expect(totalPagadoMonedas(dm, 'A1').crc).toBe(agendaDe(dm, sup('A1'), '2026-12-19')!.totalPaid)
+    expect(totalPagadoMonedas(datos('owner', pagos), 'A1')).toEqual({ crc: 10000, usd: 169 })
   })
 })

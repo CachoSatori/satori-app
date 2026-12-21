@@ -215,6 +215,7 @@ function Registrar({ local, paso, setPaso, onListo }: {
           <label>¿Por qué sin QR? (obligatorio)
             <input style={input} value={nota} onChange={e => setNota(e.target.value)} placeholder="Ej.: se le apagó el celular" />
           </label>
+          {nota.trim().length > 0 && nota.trim().length < 5 && <div style={{ fontSize: '0.8rem', opacity: 0.8 }}>Escribí al menos 5 letras.</div>}
           <div style={{ display: 'flex', gap: 8 }}>
             <button style={btn} disabled={!empleado || nota.trim().length < 5 || enviando} onClick={() => void guardar()}>Registrar descuento de empleado</button>
             <button style={{ ...btn, border: 'none', background: 'transparent' }} onClick={() => setPaso(null)}>Cancelar</button>
@@ -230,7 +231,7 @@ function Registrar({ local, paso, setPaso, onListo }: {
               {!camara && <button style={btn} onClick={() => setCamara(true)}>📷 Escanear QR del socio, referente o cupón</button>}
               {camaraUI}
               <div style={{ display: 'flex', gap: 6 }}>
-                <input style={input} value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar referente (nombre o últimos 4 del teléfono)"
+                <input style={input} value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar referente (nombre o últimos 4 del teléfono)" aria-label="Buscar referente del Club"
                   onKeyDown={e => { if (e.key === 'Enter') void buscarAhora() }} />
                 <button style={btn} onClick={() => void buscarAhora()} disabled={!consultaBusquedaValida(q)}>Buscar</button>
               </div>

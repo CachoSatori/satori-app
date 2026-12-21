@@ -9,8 +9,10 @@ const H = vi.hoisted(() => ({
   misLocales: vi.fn(), conteoMisAreas: vi.fn(), conteoCatalogo: vi.fn(), conteoEnviar: vi.fn(), conteoVezPasada: vi.fn(),
   lugaresLeer: vi.fn(), ubicarPendientes: vi.fn(),
 }))
+const H_CONSUMO = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
+vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
 import InvConteos from './InvConteos'
 
 const ok = <T,>(data: T) => ({ ok: true, data })

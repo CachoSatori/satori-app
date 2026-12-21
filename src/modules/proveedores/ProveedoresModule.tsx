@@ -27,12 +27,12 @@ import {
   leerAplicaciones, leerBitacoraProveedor, leerCreditos, leerFechasTurnos, leerMisLocales, leerPagosProveedores, leerProveedores,
   type FilaBitacora,
 } from '../../shared/api/proveedoresModulo'
-import { getEstadoDeCuenta, getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
+import { getSaldosProveedores, getServicios } from '../../shared/api/cuentaCorriente'
 import { getConciliacion } from '../../shared/api/feCruce'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import {
-  lineaFichaServicio, resumenServicio, titularCuenta, type CuentaFila, type Saldos,
+  lineaFichaServicio, titularCuenta, type CuentaFila, type Saldos,
 } from '../../shared/fe/cuentaCorriente'
 import { ESTADOS, monto, type Conciliacion } from '../../shared/fe/cruce'
 import { CajaAnotado, EstadoCuentaVista, MotivosEnPalabras } from '../inventario/InvCuentaCorriente'
@@ -44,7 +44,8 @@ import { fi, todayStr } from '../cash/cashUtils'
 import { dateCR } from '../../shared/utils'
 import {
   agendaDe, cargarDatosModulo, localDeLectura, pagosDe, permisosProveedores, porPagarDe, porPagarFactura, proveedoresVisibles,
-  textoEmiteFe, totalPorPagar, type DatosModulo, type FiltrosLista, type PermisosProveedores,
+  hayMonto, notaUsdFuera, textoEmiteFe, textoMontoPago, textoPorPagarFila, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas,
+  usdFueraDelTotal, type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
@@ -171,9 +172,12 @@ function Lista({ datos, permisos, rol, abrir, recargar }: {
                 </div>
               )}
               {permisos.listaPorPagar && (() => {
-                const t = totalPorPagar(datos, s.id)
-                return <div data-por-pagar={t} style={{ ...GRIS, color: t > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
-                  {t > 0 ? `Por pagar ${fi(t)}` : 'Nada por pagar'}
+                // ₡ y $ por separado (decisión del dueño, 19-dic), como Caja → «Pendientes»; sin tipo de cambio
+                const t = totalPorPagarMonedas(datos, s.id)
+                return <div data-por-pagar={t.crc} data-por-pagar-usd={t.usd}
+                  style={{ ...GRIS, color: hayMonto(t) ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
+                  {hayMonto(t) ? `Por pagar ${textoTotalMonedas(t, '')}` : 'Nada por pagar'}
+                  {(() => { const n = notaUsdFuera(usdFueraDelTotal(datos, s.id)); return n && <div data-usd-fuera>{n}</div> })()}
                 </div>
               })()}
               {(() => {
@@ -302,6 +306,7 @@ function ProximoPago({ a, titulo = true }: { a: NonNullable<ReturnType<typeof ag
 }
 function Agenda({ datos, s }: { datos: DatosModulo; s: Supplier }) {
   const a = agendaDe(datos, s, todayStr())
+  const pagado = totalPagadoMonedas(datos, s.id)   // ₡ = a.totalPaid; $ aparte (decisión del dueño, 19-dic)
   if (!a) return null
   return (
     <Seccion titulo="Agenda de pagos" id="agenda">
@@ -309,7 +314,7 @@ function Agenda({ datos, s }: { datos: DatosModulo; s: Supplier }) {
       {a.nextDue
         ? <div className="cd-prov-stat"><span>Próximo pago</span><ProximoPago a={a} titulo={false} /></div>
         : <Dato k="Próximo pago" v={a.esPuntual ? 'Compra puntual, sin ciclo' : '—'} />}
-      {a.totalPaid > 0 && <Dato k="Total pagado" v={fi(a.totalPaid)} />}
+      {hayMonto(pagado) && <Dato k="Total pagado" v={textoTotalMonedas(pagado, '')} />}
     </Seccion>
   )
 }
@@ -329,7 +334,8 @@ function Dato({ k, v }: { k: string; v: string }) {
 // ── Por pagar y saldo a favor (todos los que entran; manager y cajero, de sus locales) ─────────────────────────────────
 function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Supplier; permisos: PermisosProveedores; recargar: () => void }) {
   const pend = porPagarDe(datos, s.id)
-  const total = totalPorPagar(datos, s.id)   // residuales, igual que Caja → «Pendientes»
+  const notaFuera = notaUsdFuera(usdFueraDelTotal(datos, s.id))   // dólares de facturas con saldo a favor aplicado
+  const total = totalPorPagarMonedas(datos, s.id)   // ₡ = residuales (= Caja → «Pendientes»); $ aparte, lo que se ve en las filas
   const favor = permisos.saldoAFavor
     ? datos.creditos.filter(c => c.supplier_id === s.id).reduce((a, c) => a + saldoCredito(c, datos.aplicaciones), 0)
     : 0
@@ -355,13 +361,15 @@ function PorPagar({ datos, s, permisos, recargar }: { datos: DatosModulo; s: Sup
               <div key={m.id} className="cd-prov-stat" data-pendiente={m.id} data-residual={falta}>
                 <span>
                   {dateCR(m.created_at)} · {m.description || 'Factura'}
-                  {aplicado > 0 && <span style={GRIS}> · factura {fi(m.amount_crc)}, saldo a favor aplicado {fi(aplicado)}</span>}
+                  {aplicado > 0 && <span data-nota-aplicado style={GRIS}> · factura {textoMontoPago(m.amount_usd, m.amount_crc)}, saldo a favor aplicado {fi(aplicado)}</span>}
                 </span>
-                <span>{fi(falta)}</span>
+                {/* hallazgo 435: un pendiente en dólares se veía «₡0»; con saldo a favor aplicado, solo lo que falta. La suma no cambia */}
+                <span data-monto-fila>{textoPorPagarFila(m.amount_usd, m.amount_crc, falta)}</span>
               </div>
             )
           })}
-          <div className="cd-prov-deuda" data-total-por-pagar={total}><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{fi(total)}</div></div>
+          <div className="cd-prov-deuda" data-total-por-pagar={total.crc} data-total-por-pagar-usd={total.usd}><div className="cd-prov-deuda-label">Pendiente de pago</div><div className="cd-prov-deuda-val">{textoTotalMonedas(total, fi(0))}</div></div>
+          {notaFuera && <p data-usd-fuera style={{ ...GRIS, margin: '0.25rem 0 0' }}>{notaFuera}</p>}
         </>
       )}
       {permisos.saldoAFavor && (
@@ -402,12 +410,9 @@ export function CuentaDelServicio({ supplierId, local }: { supplierId: string; l
       const sin = r.data.sin_cuenta.some(x => x.supplier_id === supplierId)
       if (filas.length === 0 && !sin) return   // no es servicio: nada
       if (filas.length === 0) { setLineas([lineaFichaServicio(null, null)]); return }
-      const res = await Promise.all(filas.map(async f => {
-        if (f.estado_servicio === 'a_revisar' || f.estado_servicio === 'confiable') return null
-        const ec = await getEstadoDeCuenta(f.supplier_id, f.location_id, f.moneda)
-        return ec.ok ? resumenServicio(ec.data) : null
-      }))
-      if (vivo) setLineas(filas.map((f, i) => lineaFichaServicio(f, res[i], filas.length > 1)))
+      // (286) montos y fechas con las facturas que trae cc_servicios: ninguna lectura más por cuenta
+      if (vivo) setLineas(filas.map(f => lineaFichaServicio(f, f.estado_servicio === 'a_revisar' || f.estado_servicio === 'confiable' ? null : f.resumen,
+                                                            filas.length > 1)))
     })()
     return () => { vivo = false }
   }, [supplierId, local])
@@ -520,7 +525,7 @@ function HistorialPagos({ datos, s, usuario, recargar }: { datos: DatosModulo; s
         <div key={m.id} data-pago={m.id} style={{ padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)', fontSize: '0.75rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
             <span style={{ color: 'var(--c-gris)' }}>{dateCR(m.created_at)}{m.method && m.method !== 'Efectivo' ? ` · ${m.method}` : ''}</span>
-            <span style={{ fontWeight: 600, color: 'var(--c-teal)' }}>{fi(m.amount_crc)}</span>
+            <span data-monto-fila style={{ fontWeight: 600, color: 'var(--c-teal)' }}>{textoMontoPago(m.amount_usd, m.amount_crc)}</span>
           </div>
           {s.notificar_pago === 'email' && (
             <div style={{ marginTop: 3, fontSize: '0.62rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>

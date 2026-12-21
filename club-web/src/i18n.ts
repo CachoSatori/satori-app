@@ -108,6 +108,10 @@ const ES = {
   alta_nombre: 'Nombre y apellido',
   alta_whatsapp: 'WhatsApp',
   alta_aviso_titulo: 'Aviso de privacidad · Club Satori',
+  // v1.4 (19-dic, cola (6) del coordinador; mig 290): «Sus derechos» ya no habla de cargar ni de cambiar el cumpleaños
+  // «desde el portal» (el mismo aviso lo aceptan los referentes, y su portal no lo permite): para agregarlo, corregirlo o
+  // retirar el permiso, escríbanos. Cambian las dos huellas. Quien aceptó v1.3 queda con v1.3 en su fila (no se pide
+  // aceptarlo de nuevo: la base solo exige la versión vigente en un alta nueva).
   // v1.3 (15-nov, D-cumple-1 A firmada): el cumpleaños también se carga en el alta en caja (ya lo cubría «Si nos da su
   // cumpleaños con su permiso») y, si no lo dio, se agrega UNA vez desde el portal: cambia «Sus derechos». «Para qué» dice
   // que el aviso por WhatsApp incluye el beneficio de cumpleaños. Versión nueva (cambia el texto aceptado y su huella);
@@ -126,7 +130,7 @@ const ES = {
     'Para qué: para identificarle en caja, aplicar sus beneficios (también el de su cumpleaños, si nos dio permiso), avisarle por WhatsApp sobre su cuenta del Club (incluido el beneficio de su cumpleaños) y, solo si lo aceptó, mandarle ofertas de Satori. No vendemos sus datos ni los usamos para nada más.',
     'Quién los ve: solo el personal autorizado de Satori. Los guardamos en servicios tecnológicos que contratamos, con servidores fuera de Costa Rica. Si agrega el pase a Google Wallet o Apple Wallet, esa plataforma guarda el pase, sin su teléfono.',
     'Cuánto tiempo: mientras sea parte del Club. Si se anota y no valida su alta en caja dentro de 30 días, borramos sus datos del Local Club. Si nos dejó su contacto para recibir ofertas, lo guardamos hasta que se dé de baja o hasta 24 meses desde que nos lo dejó.',
-    'Sus derechos: puede ver, corregir o borrar sus datos, o darse de baja cuando quiera, desde su portal o escribiendo a satorisushibar@gmail.com. Si no nos dio su cumpleaños al anotarse, puede agregarlo una sola vez desde su portal. Después no se cambia desde el portal: para corregirlo o retirar el permiso, escríbanos. Si se da de baja, lo borramos.',
+    'Sus derechos: puede ver, corregir o borrar sus datos, o darse de baja cuando quiera, desde su portal o escribiendo a satorisushibar@gmail.com. Para agregar o corregir su cumpleaños, o retirar el permiso, escríbanos. Si se da de baja, borramos su cumpleaños.',
     'Al anotarse acepta este aviso (Ley 8968, Costa Rica).',
   ].join('\n'),
   alta_acepto: 'Leí el aviso de privacidad y acepto.',
@@ -242,7 +246,7 @@ const ES = {
   enc_sin_equipo: 'Todavía nadie de su equipo está en el Club.',
   enc_tarjetas: (n: number) => `${n} ${n === 1 ? 'tarjeta' : 'tarjetas'}`,
   enc_ganado: 'Lo ganado',
-  enc_inv_disponible: (mes: string, f: string) => `Invitación grupal de ${mes}: disponible hasta el ${f}. Para usarla, muestre su QR en la caja cuando vengan todos.`,
+  enc_inv_disponible: (mes: string, f: string) => `Invitación grupal de ${mes}: disponible hasta el ${f}. Para usarla, cuando vengan todos genere el código para la caja (abajo) y muéstreselo al cajero.`,
   enc_inv_usada: (mes: string, n: number) => `Invitación grupal de ${mes}: usada (${n} ${n === 1 ? 'integrante' : 'integrantes'}).`,
   enc_inv_vencida: (mes: string) => `Invitación grupal de ${mes}: venció.`,
   enc_beneficio: (mes: string, b: string) => `Sorpresa por el top 3 de ${mes}: ${b}.`,
@@ -359,7 +363,7 @@ const EN: Textos = {
     "Why: to identify you at the register, apply your benefits (including your birthday benefit, if you gave us permission), message you on WhatsApp about your Club account (including your birthday benefit) and, only if you agreed, send you Satori offers. We don't sell your data or use it for anything else.",
     'Who sees it: only authorized Satori staff. We store it with technology services we hire, on servers outside Costa Rica. If you add the pass to Google Wallet or Apple Wallet, that platform stores the pass, without your phone number.',
     "How long: while you are in the Club. If you sign up and don't validate at the register within 30 days, we delete your Local Club data. If you left your contact to receive offers, we keep it until you opt out or for up to 24 months from when you left it.",
-    'Your rights: you can see, correct or delete your data, or leave the Club at any time, from your portal or by writing to satorisushibar@gmail.com. If you did not give us your birthday when you signed up, you can add it once from your portal. After that your birthday cannot be changed from the portal: to correct it or withdraw your permission, write to us. If you leave, we delete it.',
+    'Your rights: you can see, correct or delete your data, or leave the Club at any time, from your portal or by writing to satorisushibar@gmail.com. To add or correct your birthday, or withdraw your permission, write to us. If you leave, we delete your birthday.',
     'By signing up you accept this notice (Costa Rica Law 8968).',
   ].join('\n'),
   alta_acepto: 'I have read the privacy notice and I agree.',
@@ -468,7 +472,7 @@ const EN: Textos = {
   enc_sin_equipo: 'Nobody from your team has joined the Club yet.',
   enc_tarjetas: (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`,
   enc_ganado: 'Earned',
-  enc_inv_disponible: (mes: string, f: string) => `Group invitation for ${mes}: available until ${f}. To use it, show your QR at the register when you all come.`,
+  enc_inv_disponible: (mes: string, f: string) => `Group invitation for ${mes}: available until ${f}. To use it, when you all come, create the code for the register (below) and show it to the cashier.`,
   enc_inv_usada: (mes: string, n: number) => `Group invitation for ${mes}: used (${n} ${n === 1 ? 'member' : 'members'}).`,
   enc_inv_vencida: (mes: string) => `Group invitation for ${mes}: expired.`,
   enc_beneficio: (mes: string, b: string) => `Top 3 surprise for ${mes}: ${b}.`,

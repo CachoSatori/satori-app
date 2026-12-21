@@ -43,4 +43,25 @@ describe('leerFeServicios', () => {
     expect([...r.cubiertas.keys()]).toEqual(['m1'])
     expect(r.sinPago.map(x => x.comprobante_id)).toEqual(['c2'])
   })
+  it('(289) la nota de débito de un servicio («revisar» SIN movimiento) avisa; un pendiente en «revisar» CON movimiento no', async () => {
+    filas.data = [
+      { comprobante_id: 'n1', supplier_id: 's', cash_movement_id: null, pago_mano_id: null, consecutivo: '9', vence: null, motivo: 'nota de débito de un servicio', estado: 'revisar', actualizado_en: '2026-12-16T10:00:00Z' },
+      { comprobante_id: 'n2', supplier_id: 's', cash_movement_id: null, pago_mano_id: null, consecutivo: '8', vence: null, motivo: 'vieja', estado: 'revisar', actualizado_en: '2026-09-01T10:00:00Z' },
+      { comprobante_id: 'f1', supplier_id: 's', cash_movement_id: 'm9', pago_mano_id: null, consecutivo: '7', vence: '2027-01-01', motivo: 'Hacienda rechazó esta factura', estado: 'revisar', actualizado_en: '2026-12-16T10:00:00Z' },
+    ]
+    const r = await leerFeServicios('2026-12-16')
+    expect(r.sinPago).toEqual([{ comprobante_id: 'n1', supplier_id: 's', consecutivo: '9', vence: null, motivo: 'nota de débito de un servicio', nd: true }])
+    expect(r.cubiertas.size).toBe(0)
+  })
+})
+
+describe('(289) avisos «⚠ REVISAR» nuevos en la descripción', () => {
+  it('rechazo de Hacienda y reclasificación: se marcan y el vencimiento se sigue leyendo', () => {
+    for (const av of ['⚠ REVISAR: Hacienda rechazó esta factura. No pagar sin confirmar.', '⚠ REVISAR: esta factura se pasó a otra empresa.',
+                      '⚠ REVISAR: esta factura se pasó a personal.', '⚠ REVISAR: esta factura se pasó a otro local.'])
+      expect(infoPendienteFe(`${av} · ${D}`, '2026-12-16')).toEqual({ vence: '2026-12-31', dias: 15, revisar: true })
+    // dos avisos apilados (rechazo encima de una NC)
+    expect(infoPendienteFe('⚠ REVISAR: Hacienda rechazó esta factura. No pagar sin confirmar. · ⚠ REVISAR: llegó una nota de crédito (1, CRC 5): no pagar sin revisar · ' + D, '2026-12-16'))
+      .toMatchObject({ revisar: true, vence: '2026-12-31' })
+  })
 })

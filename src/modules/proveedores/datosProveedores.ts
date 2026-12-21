@@ -20,6 +20,7 @@
 // (pendiente de esquema): la pantalla no lo dibuja.
 
 import type { CashMovement, CreditApplication, Supplier, SupplierCredit } from '../../shared/types/database'
+import { fd, fi } from '../../shared/utils'
 import { saldoResidual } from '../cash/supplierCredits'
 import { computeSupplierStatus, type SupplierStatus } from '../cash/proveedoresStatus'
 
@@ -186,3 +187,91 @@ export const textoEmiteFe = (s: Pick<Supplier, 'emite_fe' | 'sin_fe_confirmado_e
   s.emite_fe === 'si' ? 'Emite factura electrónica'
     : s.emite_fe === 'no' ? (s.sin_fe_confirmado_en ? 'No emite factura electrónica' : 'No emite factura electrónica (por confirmar)')
     : 'Sin definir'
+
+/** (Hallazgo 435, ficha) Texto del monto de UNA fila de pago o pendiente en la ficha del proveedor. Solo presentación:
+ *  no entra en ninguna suma ni recalcula con tipo de cambio. Si el movimiento guardó dólares (`amount_usd` > 0) se ven
+ *  esos dólares y, si además trae colones, esos colones entre paréntesis; si no, los colones como siempre. Se mira el
+ *  monto y no `currency`: hay filas con `currency` = 'CRC' y solo dólares (igual que Caja → «Pendientes», que dibuja las
+ *  dos columnas sin mirar `currency`). `crc` es el que la fila ya mostraba (en «Por pagar», el residual). */
+export function textoMontoPago(usd: number | null | undefined, crc: number | null | undefined): string {
+  const u = Number(usd) || 0
+  const c = Number(crc) || 0
+  if (u > 0) return c > 0 ? `${fd(u)} (${fi(c)})` : fd(u)
+  return fi(c)
+}
+
+/** (Hallazgo 435, ronda del verificador) Monto de una fila de «Por pagar»: lo que REALMENTE falta. Sin saldo a favor
+ *  aplicado, `textoMontoPago` (dólares y, entre paréntesis, los colones que faltan). Con saldo a favor aplicado (053: se
+ *  aplica en colones), los dólares de la factura ya no dicen lo que falta y no se pueden prorratear sin tipo de cambio:
+ *  la fila muestra solo el residual en colones (el mismo que suma «Pendiente de pago» y Caja → «Pendientes»), y la
+ *  factura entera, con sus dólares, queda en la nota gris «factura …, saldo a favor aplicado …». Si el saldo a favor la
+ *  cubre toda: «Cubierta (₡0)», nunca un monto que parezca deuda. */
+export function textoPorPagarFila(usd: number | null | undefined, crc: number | null | undefined, falta: number): string {
+  const aplicado = (Number(crc) || 0) - falta
+  if (aplicado > 0) return falta > 0 ? fi(falta) : `Cubierta (${fi(0)})`
+  return textoMontoPago(usd, falta)
+}
+
+// ── Totales en ₡ y $ por separado (decisión del dueño, 19-dic) ─────────────────────────────────────────────────────────
+// Los totales de Proveedores sumaban solo colones: un proveedor que solo cobra en dólares salía «Nada por pagar» o ₡0.
+// Ahora van dos totales aparte, como Caja → «Pendientes» (`totalCRC` y `totalUSD`, cada uno con lo suyo), sin convertir
+// con tipo de cambio. Regla: el total suma lo mismo que se ve en las filas.
+
+export interface TotalMonedas { crc: number; usd: number }
+
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** Dólares que cuenta UNA fila de «Por pagar» en el total: los mismos que muestra `textoPorPagarFila`. Sin saldo a favor
+ *  aplicado, `amount_usd` (como Caja → «Pendientes»). Con saldo a favor aplicado (en colones, 053) la fila muestra solo el
+ *  residual en ₡, así que sus dólares no se suman (Caja los sumaría: ver PR, decisión propia). */
+export function usdPorPagarFila(usd: number | null | undefined, crc: number | null | undefined, falta: number): number {
+  const aplicado = (Number(crc) || 0) - falta
+  return aplicado > 0 ? 0 : Math.max(0, Number(usd) || 0)
+}
+
+/** «Por pagar» de un proveedor en ₡ y $: `crc` es exactamente `totalPorPagar` (residuales, = Caja → «Pendientes»). */
+export function totalPorPagarMonedas(d: DatosModulo, supplierId: string): TotalMonedas {
+  let crc = 0, usd = 0
+  for (const m of porPagarDe(d, supplierId)) {
+    const falta = porPagarFactura(d, m)
+    crc += falta
+    usd += usdPorPagarFila(m.amount_usd, m.amount_crc, falta)
+  }
+  return { crc, usd: r2(usd) }
+}
+
+/** Dólares que quedan AFUERA del total en $ de «Por pagar»: los de facturas con saldo a favor aplicado (la fila muestra
+ *  solo el residual en ₡). Para avisarlo debajo del total; 0 si no hay. */
+export function usdFueraDelTotal(d: DatosModulo, supplierId: string): number {
+  let usd = 0
+  for (const m of porPagarDe(d, supplierId)) {
+    const u = Math.max(0, Number(m.amount_usd) || 0)
+    usd += u - usdPorPagarFila(m.amount_usd, m.amount_crc, porPagarFactura(d, m))
+  }
+  return r2(usd)
+}
+
+/** Nota corta para debajo del total cuando hay dólares afuera; null si no hay. */
+export const notaUsdFuera = (usd: number): string | null =>
+  usd > 0 ? `No incluye ${fd(usd)} de facturas con saldo a favor aplicado (ver cada fila)` : null
+
+/** «Total pagado» en ₡ y $: los mismos pagos que cuenta `computeSupplierStatus` (aprobados de mercadería de mis locales),
+ *  así `crc` queda igual a `agendaDe(...).totalPaid`. Vacío si el rol no ve el historial. */
+export function totalPagadoMonedas(d: DatosModulo, supplierId: string): TotalMonedas {
+  if (!permisosProveedores(d.rol).historialPagos) return { crc: 0, usd: 0 }
+  let crc = 0, usd = 0
+  for (const m of d.pagos) {
+    if (m.supplier_id !== supplierId || m.status !== 'aprobado' || m.movement_type !== 'egreso_mercaderia') continue
+    crc += m.amount_crc
+    usd += Number(m.amount_usd) || 0
+  }
+  return { crc, usd: r2(usd) }
+}
+
+/** «₡20.800 · $ 75,00»; la moneda en 0 no se muestra; si las dos son 0, `vacio`. */
+export function textoTotalMonedas(t: TotalMonedas, vacio: string): string {
+  const partes = [t.crc > 0 ? fi(t.crc) : '', t.usd > 0 ? fd(t.usd) : ''].filter(Boolean)
+  return partes.length ? partes.join(' · ') : vacio
+}
+
+export const hayMonto = (t: TotalMonedas): boolean => t.crc > 0 || t.usd > 0

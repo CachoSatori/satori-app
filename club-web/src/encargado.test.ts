@@ -30,3 +30,11 @@ test('textosEncargado: avance, lo que falta y lo ganado, en español y en inglé
   expect(en.meta).toBe(TEXTOS.en.enc_meta_ok)
   expect(en.llenos).toBe(10)
 })
+
+test('invitación disponible: manda a generar el código para la caja, no a mostrar el QR (ronda 2 de la 283)', () => {
+  const [s] = leerEncargado([{ ...sec, invitaciones: [{ mes: '2026-12', estado: 'disponible', vence_en: '2027-02-15T18:00:00Z' }] }])
+  const es = textosEncargado(s, TEXTOS.es, () => '15/02/2027').ganado[0]
+  const en = textosEncargado(s, TEXTOS.en, () => '02/15/2027').ganado[0]
+  expect(es).toContain('genere el código para la caja'); expect(es).not.toMatch(/\bQR\b/)
+  expect(en).toContain('create the code for the register'); expect(en).not.toMatch(/\bQR\b/)
+})

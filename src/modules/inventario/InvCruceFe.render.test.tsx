@@ -53,6 +53,9 @@ const cc = vi.hoisted(() => ({ getSaldosProveedores: vi.fn(), getEstadoDeCuenta:
 vi.mock('../../shared/api/cuentaCorriente', () => cc)
 vi.mock('../../shared/api/cash', () => ({ getSuppliers: vi.fn(async () => [{ id: 'sup-1', name: 'Proveedor de prueba 1', is_active: true }]) }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }, { id: 'local-b', name: 'Local B' }]) }))
+// 288: después de «Deshacer», ¿quedó en «Facturas sueltas»?
+const sueltas = vi.hoisted(() => ({ getEstadoSuelta: vi.fn(async (...args: unknown[]) => { void args; return ({ ok: true, data: { suelta: true, caso: 'sin_foto', pospuesta_hasta: null } }) as unknown } ) }))
+vi.mock('../../shared/api/feSueltas', () => sueltas)
 
 import InvCruceFe from './InvCruceFe'
 
@@ -91,6 +94,30 @@ beforeEach(() => { H.gemelas = []; H.metodo = 'manual'; H.saldos = []; H.conc = 
 afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
+  it('288: «Deshacer» en el Cruce dice si la factura volvió a «Facturas sueltas» y olvida el número del Inicio', async () => {
+    localStorage.setItem('satori-fe-sueltas-resumen:usuario-x', JSON.stringify({ en: Date.now(), datos: { total: 0 } }))
+    localStorage.setItem('otra-cosa', '1')
+    render(<InvCruceFe rol="owner" />)
+    const tarjeta = (await screen.findAllByText(/Proveedor de prueba 4 · fact 1\b/))[0].closest('[data-comprobante]') as HTMLElement
+    fireEvent.click(within(tarjeta).getByRole('button', { name: 'Deshacer' }))
+    await waitFor(() => expect(api.deshacerCruce).toHaveBeenCalledWith('c1'))
+    expect(await screen.findByText('Listo: volvió al cruce automático. Volvió a «🧾 Facturas sueltas» (Sin foto, 3 días o más).')).toBeTruthy()
+    expect(sueltas.getEstadoSuelta).toHaveBeenCalledWith('c1')
+    expect(localStorage.getItem('satori-fe-sueltas-resumen:usuario-x')).toBeNull()
+    expect(localStorage.getItem('otra-cosa')).toBe('1')
+  })
+  it('288: si no queda suelta, o no se puede saber, el aviso de siempre (el deshacer no se pierde)', async () => {
+    sueltas.getEstadoSuelta.mockResolvedValueOnce({ ok: true, data: { suelta: false, caso: null, pospuesta_hasta: null } })
+    render(<InvCruceFe rol="owner" />)
+    let tarjeta = (await screen.findAllByText(/Proveedor de prueba 4 · fact 1\b/))[0].closest('[data-comprobante]') as HTMLElement
+    fireEvent.click(within(tarjeta).getByRole('button', { name: 'Deshacer' }))
+    expect(await screen.findByText('Listo: volvió al cruce automático.')).toBeTruthy()
+    sueltas.getEstadoSuelta.mockResolvedValueOnce({ ok: false, error: 'No tenés permiso' })
+    tarjeta = (await screen.findAllByText(/Proveedor de prueba 4 · fact 1\b/))[0].closest('[data-comprobante]') as HTMLElement
+    fireEvent.click(within(tarjeta).getByRole('button', { name: 'Deshacer' }))
+    await waitFor(() => expect(api.deshacerCruce).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('Listo: volvió al cruce automático.')).toBeTruthy()
+  })
   it('recepción sin FE: muestra el nombre que trae (el del proveedor del pago) y marca, sin ruido, la cédula leída distinta', async () => {
     H.conc = conc({ recepciones: [rec({ document_id: 'dx', estado: 'falta_fe', dias: 1, proveedor: 'Proveedor de prueba 1', cedula_leida_distinta: true }),
                                   rec({ document_id: 'dy', estado: 'falta_fe', dias: 2, proveedor: 'Proveedor de prueba 2' })] })

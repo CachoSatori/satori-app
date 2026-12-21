@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
-  "ultimo_ledger_prod": 279,
+  "ultimo_ledger_prod": 286,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -1153,6 +1153,48 @@
       "bloque": "operacion3",
       "rama": "claude/descuentos-sin-registrar",
       "destino": "Descuentos del PoS sin registrar y descuento de empleado con QR propio (decisiones del dueño 18-dic: aviso en Caja que no frena ni cambia el cierre; 30 % de empleado registrado con QR; número dado por el coordinador: staging en 283, prod en 279; 280–283 de otras ramas). Tablas nuevas empleado_qr (token hex 32 propio, revocable, uno vigente por empleado; RLS sin políticas ni grants) y pos_descuento_usos (solo inserción por trigger; empleado o Club anotado sin créditos contra un ticket o un pos_ref; un ticket, un registro; RLS lectura owner, manager de su local y el empleado lo suyo). Funciones: pos_descuentos_cruce / pos_descuentos_resumen (lectura: % = descuento / (total − servicio − IVA + descuento), bandas 8–12/13–17/28–32/otro; registrado = cruce exacto por club_cruce_facturas o ticket_id, o misma mesa y jornada, por tipo; owner/contador todo, manager y cajero sus locales, cajero solo hoy y ayer), pos_descuento_empleado_registrar, pos_descuento_club_anotar, empleado_qr_mio/renovar/gerencia/leer, pos_descuento_empleado_reporte/detalle (owner y manager), pos_descuento_mios (el empleado). No reemplaza funciones; lee club_cruce_facturas y club_pos_ref sin tocarlas; no escribe cash_movements (I5), cierres, club_movimientos, club_visitas_socio, saldos ni sagrados; sin pg_net. PR en borrador con firma."
+    },
+    "286": {
+      "nombre": "cc_par_pago_mano",
+      "bloque": "operacion3",
+      "rama": "claude/menores-570",
+      "destino": "Menores de #570 (PASE-277 «Cola», verificador de la ronda 3; la 285 de claude/conteo-unidad-contenido, #588, se renumeró a 287 el 19-dic). Reemplaza con guarda md5 (277 = staging = repo el 19-dic; prod no se leyó: la guarda lo controla) _cc_movimientos: una FE de servicio con par «sin_pago» busca su pago en la cuenta (unido a ESA factura por grupo, foto con su clave o cruce vigente → «pagada_mano»; si no, un pago libre del mismo monto registrado entre 3 días antes y 60 después de la emisión, uno a uno con la factura más cercana → «pagada_mano» con aviso «pago_sin_vinculo»); solo cambia el par (no suma): ningún debe, pagado, neto ni estado de la 235 cambia, sí el estado de servicio («factura_sin_pago» → el real). Reemplaza con guarda md5 (276) cc_servicios: calcula los movimientos una vez (p_mo a _cc_cuentas) y cada cuenta trae «facturas» con su par de Caja (la pantalla deja de leer el estado de cuenta de cada servicio). No toca _cc_cuentas (md5 en la guarda), las públicas de la 235, tablas ni datos; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "287": {
+      "nombre": "inv_conteo_catalogo_contenido",
+      "bloque": "operacion3",
+      "rama": "claude/conteo-unidad-contenido",
+      "destino": "Conteo: el catálogo del aparato manda unidad_base y contenido_base de cada producto (incidente 14-dic: gramos tecleados en artículos por paquete; decisión del dueño 19-dic «aviso al jefe + arreglo después»). Número final 287 (renumerada desde la 285 el 19-dic por R16: la 286 entró a prod con #591). Reemplaza SOLO _inv_conteo_catalogo (cuerpo de la 267 + 2 claves) con guarda md5 (R13); misma firma y permisos. Sin DDL de tablas, sin datos, sin cash_movements (I5), sin sagrados, sin pg_net. PR en borrador con firma."
+    },
+    "288": {
+      "nombre": "fe_sueltas_fase2",
+      "bloque": "operacion3",
+      "rama": "claude/fe-sueltas-fase2",
+      "destino": "Fase 2 de la 274 (ESTADO cola (4), SPEC-aviso-fe-sueltas-2026-12-16): deshecho en el Cruce o en «Emisores sin proveedor» → la decisión de «Facturas sueltas» se da de baja con quién, cuándo y bitácora (disparador); fe_suelta_deshacer da de baja antes de deshacer afuera; fe_suelta_estado para el aviso del Cruce. La 287 es del PR #588. PR en borrador con firma."
+    },
+    "289": {
+      "nombre": "cc_revisar_pendientes",
+      "bloque": "operacion3",
+      "rama": "claude/cc-revisar-pendientes-289",
+      "destino": "Fase 3 de la spec servicios-cuenta-corriente (PASE-289; la 287 es de #588 y la 288 de la fase 2 de la 274). proveedor_fe_pendiente_marcar (guarda md5 = 272): marcar sin cuenta conserva la de la marca anterior. Disparadores en fe_clasificaciones (otra empresa / personal / otro local) y fe_respuestas (rechazo de Hacienda): la fila de caja_pendiente_fe pasa a «revisar» y el pendiente que creó la 272, si sigue pendiente, lleva «⚠ REVISAR …» delante (excepción I5: solo esa descripción). Nota de débito de un servicio marcado: fila «revisar» sin movimiento (aviso «Facturas de servicios sin pago»). PR en borrador con firma."
+    },
+    "290": {
+      "nombre": "club_aviso_v1_4_invitaciones_mes",
+      "bloque": "operacion3",
+      "rama": "claude/club-cumple-aviso-k",
+      "destino": "Club (cola (6) del 19-dic; número dado por el coordinador: 287–289 son de otras ramas). (1) Aviso de privacidad v1.4: «Sus derechos» sin cargar ni cambiar el cumpleaños «desde el portal» (lo aceptan también los referentes); huellas en club_avisos_privacidad (solo inserción; on conflict), default y locales v1.3 → v1.4; quien aceptó v1.3 queda con v1.3. (2) club_invitaciones_grupales_mes(mes, local): la invitación grupal de la 283 como línea propia del Tablero y del reporte mensual (ganadas, usos vigentes del mes, deshechos, personas, créditos y monto, venta cobrada de sus facturas y la parte que el Tablero ya cuenta por socio/cupón/canje); owner, manager de sus locales y contador; audita. No reemplaza funciones; no toca club_tablero_mes, club_reporte_mes ni cierres; no escribe club_movimientos ni cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "291": {
+      "nombre": "inv_consumo_real",
+      "bloque": "operacion3",
+      "rama": "claude/recetario-consumo-real",
+      "destino": "Recetario PR 2 «Consumo real por producto» (spec SPEC-recetario-consumo-por-producto §2.7, §3.3 punto 7, §5; D-RC-5 (a) del dueño 20-dic: ancla por producto; número dado por el coordinador: 287–290 de #588/#594/#596/#595, la 292 es de claude/recetario-revisar-publicar). Una función nueva de solo lectura, inv_consumo_real(local, área, desde, hasta): por producto había (total contado en A, todos sus lugares completos y aprobados o importados), entró (compras y NC vigentes de [A, B), día CR de recibido_en o fecha; «a confirmar» no suma y se cuenta), quedó, se gastó y colones (costo de referencia a B: promedio de 90 días, última compra o manual); o «—» con su motivo por lugar (a medias, sin aprobar, sin contar, sin línea). Cobertura, «parcial», negativo marcado y fuera del total, «debió gastarse» null (PR 10). Gerencia con locales estrictos (_inv_conteo_gerencia: owner y contador todo, manager su local; resto 42501); EXECUTE solo authenticated. No reemplaza funciones (inv_stock igual); no toca tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. PR en borrador con firma."
+    },
+    "292": {
+      "nombre": "recetario_revisar_publicar",
+      "bloque": "operacion3",
+      "rama": "claude/recetario-esquema-publicar",
+      "destino": "Recetario PR 3 «revisar y publicar» (docs/specs/SPEC-recetario-consumo-por-producto.md §5; decisiones del dueño 20-dic D-RC-1 a, D-RC-2 a, D-RC-3 a, D-RC-4 a; número dado por el coordinador: la 291 es de otro PR en paralelo; prod 286, staging 290). Tablas nuevas (RLS sin políticas ni grants; sin plata): inv_receta_propuestas (N1: revisión del jefe por aparato o sesión, id del aparato, sobre qué versión y huella, contenido con la forma de la 246, acción, estado abierta/enviada/publicada/devuelta/descartada, una abierta por ficha y local; publicada no cambia), inv_receta_retiros (N2: deshacer · corrige un error con corregida_por; solo se anula) e inv_receta_lotes (N5: lote deshacible, id del cliente). _recetario_vigente(receta, local, día) = única definición de la versión que vale (variante, base, primera hacia atrás, retiros). Jefe (anon/authenticated con credencial de la 244 o sesión; jefe vigente de inv_jefes_area; lista blanca sin plata): recetario_jefe_fichas, recetario_jefe_guardar, recetario_jefe_enviar. Gerencia: recetario_propuestas (owner, contador, manager de su local), recetario_propuestas_publicar y recetario_propuesta_devolver (owner y contador; RC-11: quien revisó no publica), inv_receta_lote_deshacer. D-RC-2: reemplaza con guarda md5 (cuerpos de la 246 = staging = repo el 20-dic) _recetario_puede_escribir, recetario_insumo_guardar y recetario_receta_guardar (una línea de permiso: el contador escribe, publica y crea como el owner). Publica por recetario_version_guardar/publicar de la 246 sin tocarlas. No escribe cash_movements (I5), cierres, inv_movimientos ni inv_stock; sin sagrados; sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

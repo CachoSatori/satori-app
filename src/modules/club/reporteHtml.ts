@@ -10,7 +10,8 @@ import cg500i from '@fontsource/cormorant-garamond/files/cormorant-garamond-lati
 import dm400 from '@fontsource/dm-sans/files/dm-sans-latin-400-normal.woff2?inline'
 import dm500 from '@fontsource/dm-sans/files/dm-sans-latin-500-normal.woff2?inline'
 import dm600 from '@fontsource/dm-sans/files/dm-sans-latin-600-normal.woff2?inline'
-import type { ReporteMes, FilaReporte, ContactoOferta } from '../../shared/api/club'
+import type { ReporteMes, FilaReporte, ContactoOferta, InvitacionesMes } from '../../shared/api/club'
+import { lineasInvitacion } from './invitacionesFormato'
 import { esParcial } from './reporteSaldo'
 import { notaEquipoMes } from './equipo'
 
@@ -98,7 +99,9 @@ th:last-child,td:last-child{padding-right:0}
 .pie{position:absolute;left:17mm;right:17mm;bottom:8mm;display:flex;justify-content:space-between;color:#9a9b96;font-size:7.5pt}
 `
 
-export function reporteHtml(r: ReporteMes): string {
+/** `inv` (mig 290): la invitación grupal del mes, aparte (se lee en vivo, también para un mes cerrado: la huella del cierre
+ *  no la incluye). Sin la 290 o sin datos, no hay sección. */
+export function reporteHtml(r: ReporteMes, inv?: InvitacionesMes | null): string {
   const k = r.kpis
   const mes = nombreMes(r.mes)
   const loc = r.local_nombre || r.local   // LC-ML: el nombre sale de club_config, no del código
@@ -176,11 +179,20 @@ export function reporteHtml(r: ReporteMes): string {
       <div class="cifra"><div class="v">${crc(r.pm.pagos_mes_crc)}</div><div class="e">pagado en el mes</div></div>
     </div>
     ${r.pm.pausado ? `<div class="aviso">${esc(r.pm.nota ?? 'Programa PM en pausa.')}</div>` : ''}
+    ${seccionInvitacion(inv)}
     <h2>Calidad de datos</h2><p class="nota">Control del puente con el PoS en el mes. «Probable»: se infiere por el monto «a crédito».</p>
     ${cal}
     ${pie(3)}</section>`
 
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Satori · Club · ${esc(mes)}</title><style>${CSS}</style></head><body>${p1}${p2}${p3}</body></html>`
+}
+
+function seccionInvitacion(inv: InvitacionesMes | null | undefined): string {
+  if (!inv) return ''
+  const l = lineasInvitacion(inv)
+  if (l.vacio) return ''
+  return `<h2>Invitaciones grupales</h2><p class="nota">${esc(l.nota)}</p>
+    <p><strong>${esc(l.titulo)}</strong> · ${esc(l.uso)}<br>${esc(l.venta)}${l.avisos.map(a => `<br><span class="neg">${esc(a)}</span>`).join('')}</p>`
 }
 
 /** Anexo CSV: todas las filas de cada sección (sin contactos). */
@@ -200,7 +212,7 @@ export function contactosCsv(filas: ContactoOferta[]): string {
   return '\ufeff' + L.join('\r\n')
 }
 
-export function reporteCsv(r: ReporteMes): string {
+export function reporteCsv(r: ReporteMes, inv?: InvitacionesMes | null): string {
   const L: string[] = ['seccion;nombre;negocio;tipo;personas;promedio_3m;creditos;fecha']
   const add = (sec: string, fs: FilaReporte[]) => fs.forEach(f =>
     L.push([sec, f.nombre, f.negocio ?? '', f.tipo, f.personas ?? '', f.prom_3m ?? '', f.creditos ?? '', f.vence_en ?? f.ultima_actividad ?? ''].map(q).join(';')))
@@ -214,5 +226,10 @@ export function reporteCsv(r: ReporteMes): string {
     // D7 A (mig 157): el saldo congelado del equipo va aparte, fuera del pasivo
     ...(r.equipo.congelado_creditos !== undefined ? { equipo_congelado_creditos: r.equipo.congelado_creditos, equipo_congelado_crc: r.equipo.congelado_valor_crc ?? 0 } : {}) }))
     L.push(['kpi', n, '', '', '', '', v, ''].map(q).join(';'))
+  // mig 290: la invitación grupal, aparte (no está en canjes ni en el saldo)
+  if (inv) for (const [n, v] of Object.entries({ invitaciones_ganadas: inv.ganadas, invitaciones_usadas: inv.usados,
+    invitaciones_personas: inv.personas, invitaciones_creditos: inv.creditos, invitaciones_crc: inv.monto_crc,
+    invitaciones_venta_respaldada_crc: inv.venta_respaldada_crc, invitaciones_venta_ya_en_club_crc: inv.venta_ya_en_club_crc }))
+    L.push(['invitacion_grupal', n, '', '', '', '', v, ''].map(q).join(';'))
   return '﻿' + L.join('\r\n')
 }

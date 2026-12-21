@@ -42,7 +42,7 @@ export default function MetaEquipoLocales({ locales }: { locales: LocalClub[] })
       <strong style={{ fontSize: 13 }}>Meta del equipo de cada negocio</strong>
       <p style={{ fontSize: 12, color: C.ink, margin: 0 }}>
         Si el equipo de un negocio llega a estas tarjetas en el mes, gana una invitación grupal (un crédito por integrante que
-        venga, todos en una misma visita), que se usa en caja con el QR de su encargado y vence a los días que pongas.
+        venga, todos en una misma visita), que se usa en caja con el código que su encargado genera en el portal y vence a los días que pongas.
       </p>
       {error && <p style={{ color: C.red, fontSize: 13, margin: 0 }}>{error}</p>}
       {!error && locales.map(l => {

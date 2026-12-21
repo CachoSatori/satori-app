@@ -139,6 +139,14 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   alérgenos, foto en bucket privado), vista de línea (paso a paso, escalar, sin red, PDF), propuestas del personal con
   aprobación y diff, costo vivo y enlace con el PoS solo para gerencia, importación desde las planillas. Cuatro fases,
   tres migraciones propuestas (numeración coordinada con Líneas y costos v2) y 11 decisiones abiertas.
+- **[specs/SPEC-recetario-consumo-por-producto.md](./specs/SPEC-recetario-consumo-por-producto.md)** — ⏳ **19-dic-2026, espera
+  decisiones del dueño (D-RC-1 a D-RC-8).** El camino de la ficha importada al consumo por producto: el jefe revisa la ficha
+  en la tablet y la propone, gerencia publica en lote, los dos vínculos (lo que se vende → ficha; ingrediente → producto)
+  en lote con sugerencias y deshacer, «Salud de recetas», costo por plato con avisos y «Consumo» (se gastó contra debió
+  gastarse, con cobertura, «parcial» y el camino para investigar). Pantallas en texto, toques contados, modelo que reusa
+  la 246, la 248 y la 280, 34 casos borde, 13 PRs chicos y medición de prod (solo conteos). Decisiones del dueño del 20-dic
+  anotadas (§7); cortesías y comida del personal como costo aparte (§2.10). Se apoya en la spec madre
+  `SPEC-recetas-inventario-2026-12-10` (proyecto de Claude).
 - **[SPEC-COMANDA-GAPS.md](./SPEC-COMANDA-GAPS.md)** — 3 gaps priorizados para decidir: **Comp vs
   Void** (P&L), **fire-by-prep-time** (el campo prep ya existe), **revenue centers**.
 

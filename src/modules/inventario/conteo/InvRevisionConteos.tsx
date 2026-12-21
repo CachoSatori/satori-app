@@ -4,7 +4,8 @@
 // Gerencia: owner y manager de su local aprueban; el contador lee. El manager de otro local recibe 42501 de la base y
 // la pantalla lo muestra. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
 // mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. «Esperado» es «—» hasta que haya
-// recetas: nunca un cero inventado.
+// recetas: nunca un cero inventado. Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
+// conteos y cuánta plata es (ConsumoArea; ancla por producto, D-RC-5 a).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { dateCR, horaCR, todayCR } from '../../../shared/utils'
@@ -12,15 +13,17 @@ import {
   conteoAprobar, conteoConfirmarFuera, conteoPedirReconteo, conteoRevision, envioAprobadoPrevio, fechasConEnvios, lineasDeEnvio,
   lugaresLeer, misEmpleados, movimientosFlujo, productosPorId, stockLeer, type LugarConfig,
 } from '../../../shared/api/invConteo'
+import { ConsumoArea } from './ConsumoArea'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
   MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, motivoValido,
-  puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle,
+  marcaUnidadConfirmada, puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle,
   type LugarRevision, type Stock,
 } from './revisionLogica'
 
-type Vista = 'conteos' | 'stock'
+type Vista = 'conteos' | 'stock' | 'consumo'
+const TEXTO_VISTA: Readonly<Record<Vista, string>> = { conteos: 'Conteos', stock: 'Stock', consumo: 'Consumo' }
 
 export function InvRevisionConteos({ local, rol, usuario }: { local: string; rol: string; usuario: string }) {
   const [area, setArea] = useState<Area>('barra')
@@ -41,14 +44,14 @@ export function InvRevisionConteos({ local, rol, usuario }: { local: string; rol
             className={`cnt-subtab${area === a ? ' activa' : ''}`} onClick={() => setArea(a)}>{NOMBRE_AREA[a]}</button>
         ))}
         <span style={{ flex: 1 }} />
-        {(['conteos', 'stock'] as const).map(v => (
+        {(['conteos', 'stock', 'consumo'] as const).map(v => (
           <button key={v} type="button" aria-pressed={vista === v}
-            className={`cnt-subtab${vista === v ? ' activa' : ''}`} onClick={() => setVista(v)}>{v === 'conteos' ? 'Conteos' : 'Stock'}</button>
+            className={`cnt-subtab${vista === v ? ' activa' : ''}`} onClick={() => setVista(v)}>{TEXTO_VISTA[v]}</button>
         ))}
       </div>
-      {vista === 'conteos'
-        ? <ConteosArea key={`${local}:${area}`} local={local} area={area} rol={rol} usuario={usuario} mios={mios} />
-        : <StockArea key={`${local}:${area}`} local={local} area={area} />}
+      {vista === 'conteos' && <ConteosArea key={`${local}:${area}`} local={local} area={area} rol={rol} usuario={usuario} mios={mios} />}
+      {vista === 'stock' && <StockArea key={`${local}:${area}`} local={local} area={area} />}
+      {vista === 'consumo' && <ConsumoArea key={`${local}:${area}`} local={local} area={area} />}
     </div>
   )
 }
@@ -276,7 +279,7 @@ function DetalleLugar(p: {
                         disabled={!confirmable.ok || confirmando !== null} title={confirmable.ok ? undefined : confirmable.motivo}
                         onClick={() => void confirmarLinea(f)}>{confirmando === f.producto_id ? 'Confirmando…' : 'Confirmar'}</button>
                     )}
-                    {f.gramosConfirmado && <span className="rev-marca">¿son gramos? confirmó que sí</span>}
+                    {marcaUnidadConfirmada(f) && <span className="rev-marca" data-testid={`marca-unidad-${f.producto_id}`}>{marcaUnidadConfirmada(f)}</span>}
                     {f.pareceKilos && <span className="rev-marca">¿son gramos?</span>}
                   </td>
                 </tr>

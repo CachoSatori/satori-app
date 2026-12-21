@@ -221,10 +221,15 @@ select pg_temp.r('12 cocina de A: ve la base y la variante de A publicadas de co
 select pg_temp.r('13 barman de A: ve barra (R2 publicada) y no cocina',
   pg_temp.ve('BA', 'VPAS') and not pg_temp.ve('BA', 'V1') and not pg_temp.ve('BA', 'VP')
   and (pg_temp.n('BA', 'public.inv_receta_categorias where nombre like ''Ficticia 246%''') #>> '{}') = '0');
-select pg_temp.r('14 contador: lee todo (borradores incluidos) y no escribe; manager de A ve el borrador de base del owner',
+-- Con la 292 (D-RC-2, decisión del dueño 20-dic) el contador escribe y publica como el owner y crea recetas: el caso
+-- mira qué migración hay (en una base sin la 292, la regla de la 246: el contador no escribe).
+select pg_temp.r('14 contador: lee todo (borradores incluidos); escribe solo con la 292 (D-RC-2); manager de A ve el borrador de base del owner',
   pg_temp.ve('CO', 'VBOR') and pg_temp.ve('CO', 'VB') and pg_temp.ve('CO', 'V1') and pg_temp.ve('MA', 'VBOR') and not pg_temp.ve('MA', 'VB')
-  and pg_temp.err(pg_temp.guardar('CO', 'R1', 'p246a', '{}', '[["I1", null, 1, "g"]]')) = '42501'
-  and pg_temp.err(pg_temp.receta('CO', 'Ficticio 246 contador', 'cocina', 'plato')) = '42501');
+  and case when to_regclass('public.inv_receta_retiros') is null
+           then pg_temp.err(pg_temp.guardar('CO', 'R1', 'p246a', '{}', '[["I1", null, 1, "g"]]')) = '42501'
+                and pg_temp.err(pg_temp.receta('CO', 'Ficticio 246 contador', 'cocina', 'plato')) = '42501'
+           else pg_temp.err(pg_temp.guardar('CO', 'R1', 'p246b', '{}', '[["I1", null, 1, "g"]]')) is null
+                and pg_temp.err(pg_temp.receta('CO', 'Ficticio 246 contador', 'cocina', 'plato')) is null end);
 select pg_temp.r('15 salonero, cocina SIN local y proveedor: no ven nada en ninguna tabla',
   bool_and((pg_temp.n(u, 'public.' || t) #>> '{}') = '0'), string_agg(u || '.' || t || '=' || pg_temp.n(u, 'public.' || t)::text, ' ; '))
   from unnest(array['SA', 'K0', 'PV']) u,

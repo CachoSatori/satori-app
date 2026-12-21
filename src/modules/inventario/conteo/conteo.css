@@ -279,3 +279,17 @@
 /* «Pendientes del jefe»: las listas y «Volver al inicio» del mismo ancho, 48 px de alto (mínimo 44). */
 .pend-lista { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.5rem 0; }
 .pend-lista .cnt-accion, .pend .cnt-pie .cnt-accion { width: 100%; min-height: 48px; }
+
+/* Recetario PR 2 · «Consumo» en el celular: una tarjeta por producto (ConsumoArea, useAngosto). */
+.cons-tarjetas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.cons-tarjeta { border: 1px solid var(--c-linea); border-radius: 10px; padding: 0.55rem 0.65rem; font-size: 0.85rem; min-width: 0; }
+.cons-tarjeta-cab { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline; }
+.cons-tarjeta-cab span { min-width: 0; overflow-wrap: anywhere; }
+.cons-tarjeta-cab strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cons-marca { display: block; width: fit-content; max-width: 100%; white-space: normal; overflow-wrap: anywhere; margin-top: 0.3rem; }
+.cons-numeros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.3rem 0.5rem; margin: 0.45rem 0 0; font-variant-numeric: tabular-nums; }
+.cons-numeros div { min-width: 0; }
+.cons-numeros dt { font-size: 0.68rem; color: var(--c-gris); }
+.cons-numeros dd { margin: 0; }
+.cons-tarjeta.rev-negativo { border-color: var(--c-laca); }
+

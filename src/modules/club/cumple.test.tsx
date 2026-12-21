@@ -5,7 +5,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import {
-  condicionesCumple, cuandoCumple, cumpleDelFormulario, diaMesTexto, linkCumpleWhatsApp, textoCumpleCaja, textoCumpleWhatsApp,
+  CLAVE_PENDIENTE, condicionesCumple, cuandoCumple, cumpleDelFormulario, diaMesTexto, linkCumpleWhatsApp, navegar, textoCumpleCaja,
+  textoCumpleWhatsApp,
 } from './cumple'
 import type { CumpleEnvio } from '../../shared/api/club'
 
@@ -153,32 +154,38 @@ describe('Escanear → alta en caja con cumpleaños (v3)', () => {
 
 describe('Inicio: cumpleaños con WhatsApp', () => {
   let abrir: ReturnType<typeof vi.fn>
-  let ventana: { location: { href: string }; close: ReturnType<typeof vi.fn> }
+  let ventana: { location: { href: string }; close: ReturnType<typeof vi.fn>; closed: boolean }
+  let asignar: ReturnType<typeof vi.spyOn>
+  const llamadas = () => H.rpc.mock.calls.map(c => c[0] as string).filter(f => f === 'club_cumple_preparar' || f === 'club_cumple_enviar')
   beforeEach(() => {
     H.rol = 'owner'
-    ventana = { location: { href: '' }, close: vi.fn() }
+    localStorage.clear()
+    ventana = { location: { href: '' }, close: vi.fn(), closed: false }
     abrir = vi.fn(() => ventana)
     vi.stubGlobal('open', abrir)
+    asignar = vi.spyOn(navegar, 'assign').mockImplementation(() => {})
     H.rpc.mockReset().mockImplementation(async (fn: string) => {
       if (fn === 'club_cumple_proximos') return { data: { ...CFG, hoy: '2026-12-28', socios: [
         { miembro_id: 'm1', nombre: 'Ana Prueba', faltan: 5, con_whatsapp: true },
         { miembro_id: 'm2', nombre: 'Beto Prueba', faltan: 0, con_whatsapp: true }] }, error: null }
-      if (fn === 'club_cumple_enviar') return { data: ENVIO, error: null }
+      if (fn === 'club_cumple_preparar' || fn === 'club_cumple_enviar') return { data: ENVIO, error: null }
       return { data: null, error: { message: `no simulada: ${fn}` } }
     })
   })
-  afterEach(() => { vi.unstubAllGlobals() })
-  it('muestra «Cumpleaños en los próximos 7 días: 2 socios»; WhatsApp marca enviado, abre wa.me y lo saca de la lista', async () => {
+  afterEach(() => { vi.unstubAllGlobals(); asignar.mockRestore(); localStorage.clear() })
+  it('muestra «Cumpleaños en los próximos 7 días: 2 socios»; prepara SIN marcar, abre wa.me y recién ahí marca enviado', async () => {
     render(<CumplesInicio rol="owner" />)
     await screen.findByText('Cumpleaños en los próximos 7 días: 2 socios')
     expect(screen.getByText('Cumple hoy.')).toBeTruthy()
     fireEvent.click(screen.getByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
     await waitFor(() => expect(ventana.location.href).toMatch(/^https:\/\/wa\.me\/15550100001\?text=/))
-    expect(abrir).toHaveBeenCalledTimes(1)
-    expect(H.rpc.mock.calls.find(c => c[0] === 'club_cumple_enviar')![1]).toMatchObject({ p_miembro: 'm1' })
     await waitFor(() => expect(screen.queryByText('Ana Prueba')).toBeNull())
+    expect(abrir).toHaveBeenCalledTimes(1)
+    expect(llamadas()).toEqual(['club_cumple_preparar', 'club_cumple_enviar'])   // primero prepara, después marca
+    expect(H.rpc.mock.calls.find(c => c[0] === 'club_cumple_enviar')![1]).toMatchObject({ p_miembro: 'm1' })
+    expect(asignar).not.toHaveBeenCalled()
   })
-  it('si la base dice que ya se mandó: cierra la pestaña y muestra el error', async () => {
+  it('si la base dice que ya se mandó: cierra la pestaña, muestra el error y no marca', async () => {
     H.rpc.mockImplementation(async (fn: string) => fn === 'club_cumple_proximos'
       ? { data: { ...CFG, hoy: '2026-12-28', socios: [{ miembro_id: 'm1', nombre: 'Ana Prueba', faltan: 5, con_whatsapp: true }] }, error: null }
       : { data: null, error: { message: 'Ya se le mandó el saludo de cumpleaños de este año' } })
@@ -186,6 +193,150 @@ describe('Inicio: cumpleaños con WhatsApp', () => {
     fireEvent.click(await screen.findByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
     await screen.findByText(/Ya se le mandó el saludo/)
     expect(ventana.close).toHaveBeenCalled()
+    expect(llamadas()).toEqual(['club_cumple_preparar'])
+  })
+  it('ronda 2: si la pestaña se cerró MIENTRAS esperaba a la base, no carga WhatsApp ni marca enviado', async () => {
+    H.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'club_cumple_proximos') return { data: { ...CFG, hoy: '2026-12-28', socios: [{ miembro_id: 'm1', nombre: 'Ana Prueba', faltan: 5, con_whatsapp: true }] }, error: null }
+      if (fn === 'club_cumple_preparar') { ventana.closed = true; return { data: ENVIO, error: null } }   // la cierran durante el await
+      if (fn === 'club_cumple_enviar') return { data: ENVIO, error: null }
+      return { data: null, error: { message: `no simulada: ${fn}` } }
+    })
+    render(<CumplesInicio rol="owner" />)
+    fireEvent.click(await screen.findByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
+    await screen.findByText(/No se abrió WhatsApp\. Probá de nuevo\./)
+    expect(llamadas()).toEqual(['club_cumple_preparar'])
+    expect(ventana.location.href).toBe('')
+    expect(screen.getByText('Ana Prueba')).toBeTruthy()
+  })
+  it('ronda 2 (PWA del iPhone): window.open → null va a WhatsApp en la misma ventana SIN marcar; al volver «¿Se abrió WhatsApp?» y «Marcar enviado» marca', async () => {
+    abrir.mockReturnValue(null)
+    render(<CumplesInicio rol="owner" />)
+    fireEvent.click(await screen.findByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
+    await waitFor(() => expect(asignar).toHaveBeenCalledTimes(1))
+    expect(String(asignar.mock.calls[0][0])).toMatch(/^https:\/\/wa\.me\/15550100001\?text=/)
+    expect(llamadas()).toEqual(['club_cumple_preparar'])   // NO marcó
+    await screen.findByText(/¿Se abrió WhatsApp\? \(saludo a Ana Prueba\)/)
+    expect(screen.getByText('Ana Prueba')).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem(CLAVE_PENDIENTE)!)).toMatchObject({ miembro: 'm1', usuario: 'u1', local: 'local-prueba' })
+    fireEvent.click(screen.getByText('Marcar enviado'))
+    await waitFor(() => expect(screen.queryByText('Ana Prueba')).toBeNull())
+    expect(llamadas()).toEqual(['club_cumple_preparar', 'club_cumple_enviar'])
+    expect(H.rpc.mock.calls.find(c => c[0] === 'club_cumple_enviar')![1]).toMatchObject({ p_miembro: 'm1' })
+    expect(localStorage.getItem(CLAVE_PENDIENTE)).toBeNull()
+    expect(screen.queryByText(/¿Se abrió WhatsApp\?/)).toBeNull()
+  })
+  it('ronda 2: la pregunta sobrevive a la recarga de la PWA; «No se abrió» la saca sin marcar', async () => {
+    localStorage.setItem(CLAVE_PENDIENTE, JSON.stringify({ miembro: 'm2', nombre: 'Beto Prueba', usuario: 'u1', local: 'local-prueba', en: Date.now() }))
+    render(<CumplesInicio rol="owner" />)
+    await screen.findByText(/¿Se abrió WhatsApp\? \(saludo a Beto Prueba\)/)
+    fireEvent.click(screen.getByText('No se abrió'))
+    expect(screen.queryByText(/¿Se abrió WhatsApp\?/)).toBeNull()
+    expect(localStorage.getItem(CLAVE_PENDIENTE)).toBeNull()
+    expect(llamadas()).toEqual([])
+    expect(screen.getByText('Beto Prueba')).toBeTruthy()
+  })
+  it('una pendiente vieja (más de 6 horas) no se pregunta', async () => {
+    localStorage.setItem(CLAVE_PENDIENTE, JSON.stringify({ miembro: 'm2', nombre: 'Beto Prueba', usuario: 'u1', local: 'local-prueba', en: Date.now() - 7 * 3600_000 }))
+    render(<CumplesInicio rol="owner" />)
+    await screen.findByText('Cumpleaños en los próximos 7 días: 2 socios')
+    expect(screen.queryByText(/¿Se abrió WhatsApp\?/)).toBeNull()
+  })
+  it('una pestaña que vuelve ya cerrada o un window.open que tira error van por la misma ventana, sin marcar', async () => {
+    abrir.mockReturnValueOnce({ ...ventana, closed: true }).mockImplementationOnce(() => { throw new Error('bloqueado') })
+    render(<CumplesInicio rol="owner" />)
+    fireEvent.click(await screen.findByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
+    await waitFor(() => expect(asignar).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByText('No se abrió'))
+    fireEvent.click(screen.getByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
+    await waitFor(() => expect(asignar).toHaveBeenCalledTimes(2))
+    expect(abrir).toHaveBeenCalledTimes(2)
+    expect(H.rpc.mock.calls.some(c => c[0] === 'club_cumple_enviar')).toBe(false)
+  })
+  it('ronda 3: la pendiente de OTRO usuario o de OTRO local no se muestra', async () => {
+    for (const otra of [{ usuario: 'u2', local: 'local-prueba' }, { usuario: 'u1', local: 'otro-local' }]) {
+      localStorage.setItem(CLAVE_PENDIENTE, JSON.stringify({ miembro: 'm2', nombre: 'Beto Prueba', ...otra, en: Date.now() }))
+      const { unmount } = render(<CumplesInicio rol="owner" />)
+      await screen.findByText('Cumpleaños en los próximos 7 días: 2 socios')
+      expect(screen.queryByText(/¿Se abrió WhatsApp\?/)).toBeNull()
+      expect(screen.queryByText('Marcar enviado')).toBeNull()
+      unmount()
+    }
+  })
+  it('ronda 3 (doble toque): «Marcar enviado» queda deshabilitado mientras espera a la base y marca UNA vez', async () => {
+    let soltar!: () => void
+    H.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'club_cumple_proximos') return { data: { ...CFG, hoy: '2026-12-28', socios: [{ miembro_id: 'm2', nombre: 'Beto Prueba', faltan: 0, con_whatsapp: true }] }, error: null }
+      if (fn === 'club_cumple_enviar') { await new Promise<void>(r => { soltar = r }); return { data: ENVIO, error: null } }
+      return { data: null, error: { message: `no simulada: ${fn}` } }
+    })
+    localStorage.setItem(CLAVE_PENDIENTE, JSON.stringify({ miembro: 'm2', nombre: 'Beto Prueba', usuario: 'u1', local: 'local-prueba', en: Date.now() }))
+    render(<CumplesInicio rol="owner" />)
+    const boton = (await screen.findByText('Marcar enviado')).closest('button') as HTMLButtonElement
+    fireEvent.click(boton); fireEvent.click(boton)
+    const marcando = (await screen.findByText('Marcando…')).closest('button') as HTMLButtonElement
+    expect(marcando.disabled).toBe(true)
+    fireEvent.click(marcando)
+    await waitFor(() => expect(soltar).toBeTypeOf('function'))
+    soltar()
+    await waitFor(() => expect(screen.queryByText('Beto Prueba')).toBeNull())
+    expect(llamadas()).toEqual(['club_cumple_enviar'])
+  })
+  it('ronda 3: si la base contesta «Ya se le mandó» al marcar, es éxito: sin error y con la lista refrescada', async () => {
+    let lecturas = 0
+    H.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'club_cumple_proximos') {
+        lecturas++
+        return { data: { ...CFG, hoy: '2026-12-28', socios: lecturas === 1 ? [{ miembro_id: 'm2', nombre: 'Beto Prueba', faltan: 0, con_whatsapp: true }] : [] }, error: null }
+      }
+      if (fn === 'club_cumple_enviar') return { data: null, error: { message: 'Ya se le mandó el saludo de cumpleaños de este año' } }
+      return { data: null, error: { message: `no simulada: ${fn}` } }
+    })
+    localStorage.setItem(CLAVE_PENDIENTE, JSON.stringify({ miembro: 'm2', nombre: 'Beto Prueba', usuario: 'u1', local: 'local-prueba', en: Date.now() }))
+    const { container } = render(<CumplesInicio rol="owner" />)
+    fireEvent.click(await screen.findByText('Marcar enviado'))
+    await waitFor(() => expect(lecturas).toBe(2))
+    await waitFor(() => expect(screen.queryByText('Beto Prueba')).toBeNull())
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(localStorage.getItem(CLAVE_PENDIENTE)).toBeNull()
+  })
+  it('ronda 3 (computadora): con WhatsApp ya abierto y «Ya se le mandó» al marcar, tampoco muestra error', async () => {
+    H.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'club_cumple_proximos') return { data: { ...CFG, hoy: '2026-12-28', socios: [{ miembro_id: 'm1', nombre: 'Ana Prueba', faltan: 5, con_whatsapp: true }] }, error: null }
+      if (fn === 'club_cumple_preparar') return { data: ENVIO, error: null }
+      return { data: null, error: { message: 'Ya se le mandó el saludo de cumpleaños de este año' } }
+    })
+    const { container } = render(<CumplesInicio rol="owner" />)
+    fireEvent.click(await screen.findByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
+    await waitFor(() => expect(screen.queryByText('Ana Prueba')).toBeNull())
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(ventana.close).not.toHaveBeenCalled()
+  })
+  it('ronda 3 (computadora): si el marcado falla con WhatsApp ya abierto, el reintento es solo «Marcar enviado» y NO reabre WhatsApp', async () => {
+    let falla = true
+    H.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'club_cumple_proximos') return { data: { ...CFG, hoy: '2026-12-28', socios: [{ miembro_id: 'm1', nombre: 'Ana Prueba', faltan: 5, con_whatsapp: true }] }, error: null }
+      if (fn === 'club_cumple_preparar') return { data: ENVIO, error: null }
+      if (fn === 'club_cumple_enviar') return falla ? { data: null, error: { message: 'Algo falló en la base' } } : { data: ENVIO, error: null }
+      return { data: null, error: { message: `no simulada: ${fn}` } }
+    })
+    render(<CumplesInicio rol="owner" />)
+    fireEvent.click(await screen.findByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba'))
+    await screen.findByText(/WhatsApp ya se abrió, pero no quedó marcado/)
+    const href = ventana.location.href
+    expect(href).toMatch(/^https:\/\/wa\.me\//)
+    expect(ventana.close).not.toHaveBeenCalled()
+    expect(screen.getByText(/WhatsApp ya se abrió \(saludo a Ana Prueba\)/)).toBeTruthy()
+    expect(screen.queryByText('No se abrió')).toBeNull()
+    expect((screen.getByLabelText('Mandar saludo de cumpleaños por WhatsApp a Ana Prueba') as HTMLButtonElement).disabled).toBe(true)
+    falla = false
+    fireEvent.click(screen.getByText('Marcar enviado'))
+    await waitFor(() => expect(screen.queryByText('Ana Prueba')).toBeNull())
+    expect(abrir).toHaveBeenCalledTimes(1)
+    expect(ventana.location.href).toBe(href)
+    expect(asignar).not.toHaveBeenCalled()
+    expect(llamadas()).toEqual(['club_cumple_preparar', 'club_cumple_enviar', 'club_cumple_enviar'])
+    expect(localStorage.getItem(CLAVE_PENDIENTE)).toBeNull()
   })
   it('apagado o sin nadie: no muestra nada', async () => {
     H.rpc.mockImplementation(async () => ({ data: { ...CFG, activo: false, hoy: '2026-12-28', socios: [] }, error: null }))

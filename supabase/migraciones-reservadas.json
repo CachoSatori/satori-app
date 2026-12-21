@@ -31,6 +31,12 @@
       "desde": 250,
       "hasta": 299,
       "que": "Caja / operación y puente del PoS, tercer bloque (el 200–249 quedó lleno con las reservas de los PR abiertos 247–249). Abierto el 11-dic por el coordinador para la 250; lo ratifica el dueño con la firma del PR de la 250"
+    },
+    "operacion4": {
+      "tipo": "creacion",
+      "desde": 300,
+      "hasta": 349,
+      "que": "Caja / operación y puente del PoS, cuarto bloque (el 250–299 se llena con la 299). Abierto el 21-dic por el coordinador; lo ratifica el dueño con la firma del PR de la 299"
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -1225,6 +1231,12 @@
       "bloque": "operacion3",
       "rama": "claude/recetario-esquema-vinculos",
       "destino": "Recetario PR 6 «esquema de vínculos» (docs/specs/SPEC-recetario-consumo-por-producto.md §2.3–2.5, §3, §5 PR 6; número final 298, renumerada desde la 293 el 21-dic por R16: la 294 y la 295 entraron antes a prod; prod y staging en 292). Tablas nuevas (RLS sin políticas ni grants; sin plata): inv_receta_pos (N3: código del PoS → ficha o «no gasta producto», por local, con porciones y vigente desde; se da de baja, no se borra), inv_insumo_producto (N4: ingrediente → producto o «no se compra», por local, aprovechamiento 0<r≤1, conversión vacía = misma medida o falta el dato, nunca 1; juego con vigente desde) e inv_insumo_preguntas (N8: pregunta de gerencia al jefe; la respuesta no liga nada). Lotes «venta» e «ingredientes» en inv_receta_lotes (292) con id del cliente («repetido», «ya_estaba») y deshacer que no pisa lo de después; candado por local y código o ingrediente; el vínculo guarda las medidas con las que se ligó (si cambian, «falta un dato»). inv_recetas_salud (métrica E1–E3 y grupos de §2.3, sin colones), inv_vinculos y preguntas (gerencia; jefe con sesión; nada por anon). Reemplaza con guarda md5: _inv_freno_baja_articulo (229: el gancho frena un producto ligado), inv_producto_activo (229: desactivar consulta el gancho) e inv_receta_lote_deshacer (292: rama de vínculos; «publicar» igual). No escribe cash_movements (I5), inv_movimientos ni inv_stock; sin sagrados; sin pg_net. PR en borrador con firma."
+    },
+    "299": {
+      "nombre": "recetario_owner_publica",
+      "bloque": "operacion3",
+      "rama": "claude/dueno-publica-recetas",
+      "destino": "Decisión del dueño (21-dic): el owner publica también las recetas que revisó él; RC-11 sigue para el contador. Y publicar lleva qué se vio (p_vistas = enviado_en por revisión): si el jefe la reenvió después, esa no se publica (cambio_despues). Reemplaza con guarda md5 recetario_propuestas_publicar (292): saca la firma de 5 argumentos y crea la de 6 (el último, opcional). Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 298 (Recetario PR 6). PR en borrador con firma."
     }
   },
   "omitidas": {

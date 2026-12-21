@@ -77,6 +77,12 @@ export const MODULES: Module[] = [
     roles: ['owner', 'manager', 'contador'], grupo: 'gestion',
   },
   {
+    // Recetario PR 1 (SPEC-recetario-consumo-por-producto §2.0): módulo propio de gerencia; hoy «Fichas» en solo lectura.
+    id: 'recetario', path: '/recetario', label: 'Recetario', kanji: '譜',
+    description: 'Fichas de Cocina y Barra', ready: true,
+    roles: ['owner', 'manager', 'contador'], grupo: 'gestion',
+  },
+  {
     // Proveedores PR 5 (SPEC-modulo-proveedores): owner, contador y manager. El cajero entra por Caja → «Proveedores»
     // (D-7 a), por eso no lleva tarjeta para él.
     id: 'proveedores', path: '/proveedores', label: 'Proveedores', kanji: '商',
@@ -137,7 +143,7 @@ const ORDEN_EN_GRUPO: Record<Grupo, string[]> = {
   operacion: ['cash', 'tips', 'club'],
   ventas:    ['pulso', 'dashboard'],
   equipo:    ['mi-rendimiento', 'sops'],
-  gestion:   ['resumen', 'semana', 'reporte-mensual', 'finanzas', 'inventario', 'proveedores', 'clientes'],
+  gestion:   ['resumen', 'semana', 'reporte-mensual', 'finanzas', 'inventario', 'recetario', 'proveedores', 'clientes'],
   ajustes:   ['admin', 'prueba'],
 }
 
@@ -203,7 +209,7 @@ function itemDe(m: Module): ItemMenu {
 /** Qué módulos van primero en la barra inferior. Los que no entran quedan en «Más». */
 const PRIORIDAD_BARRA = [
   'cash', 'tips', 'dashboard', 'club', 'mi-rendimiento',
-  'resumen', 'sops', 'inventario', 'proveedores', 'finanzas', 'clientes', 'semana', 'reporte-mensual',
+  'resumen', 'sops', 'inventario', 'recetario', 'proveedores', 'finanzas', 'clientes', 'semana', 'reporte-mensual',
   'pulso', 'admin', 'prueba',
 ]
 

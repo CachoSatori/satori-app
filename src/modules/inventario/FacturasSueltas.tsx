@@ -3,7 +3,7 @@
  * manager; la base valida rol y local en cada lectura y acción).
  *
  * Arriba el local: owner y contador eligen; el manager ve el suyo (si tiene más de uno, elige entre los suyos). Dos grupos
- * («Sin foto hace 3 días» y «No conocemos al emisor»), la más vieja primero. Cada fila: emisor, fecha, consecutivo, total
+ * («Sin foto, 3 días o más» y «No conocemos al emisor»), la más vieja primero. Cada fila: emisor, fecha, consecutivo, total
  * con moneda, «hace N días» y «pospuesta N veces». Acciones: «Más tarde» (3 días) y «No es de Satori / descartar» (motivo
  * de la lista; «Otro» con nota). Un emisor que no conocemos lo descartan solo el dueño o el contador. Abajo, «Resueltas
  * (30 días)» con «Deshacer». Nada de esto toca Caja ni pagos (I5).
@@ -82,7 +82,8 @@ export default function FacturasSueltas() {
   const masTarde = (s: Suelta) => void correr(`p${s.id}`, () => posponerSuelta(s.id),
     d => (typeof d.hasta === 'string' ? textoMasTarde(d.hasta) : 'Listo.'))
   const deshacer = (r: Resuelta) => void correr(`d${r.decision_id}`, () => deshacerSuelta(r.decision_id),
-    d => (d.resultado === 'ya_no_estaba' ? 'Ya se había cambiado en el Cruce: la quité de «Resueltas».' : 'Listo: volvió a la lista.'))
+    d => (d.resultado === 'ya_no_estaba' ? 'Ya se había cambiado en el Cruce: la quité de «Resueltas».'
+      : d.resultado === 'ya_estaba' ? 'Ya estaba deshecha (en el Cruce o en otra pantalla).' : 'Listo: volvió a la lista.'))
 
   const titulo = (
     <div className="vt-module-header">

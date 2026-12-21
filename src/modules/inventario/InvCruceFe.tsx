@@ -30,6 +30,9 @@
  *    PASE-226 §9 (dueño 5-dic, opción b): el aviso «exacta» y «Pedido repetido» van detrás del interruptor solo-owner
  *    (`verNuevo226`, Admin → Locales); apagado, todos ven la pantalla de antes. El filtro de «Elegir una recepción sin
  *    FE…» y los rechazos de la base (otro proveedor u otra moneda) son de integridad: valen para todos.
+ *  · Mig 288 (fase 2 de Facturas sueltas): después de «Deshacer», si la factura vuelve a «🧾 Facturas sueltas» el aviso lo
+ *    dice; cualquier decisión olvida el número guardado de la tarjeta del Inicio (se relee). Si la factura se había
+ *    descartado desde «Facturas sueltas», la base da de baja esa decisión con quién y cuándo (disparador de la 288).
  * Nada de esta pantalla mueve plata ni marca pagado: eso sigue en Caja → Pendientes. Spec: SPEC-compras-stock-costos §5.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -56,6 +59,8 @@ import {
   type ComprobanteCruce, type Conciliacion, type EstadoRecepcion, type FichaProveedor, type ParGemelas, type RecepcionCruce,
 } from '../../shared/fe/cruce'
 import type { Supplier } from '../../shared/types/database'
+import { getEstadoSuelta } from '../../shared/api/feSueltas'
+import { olvidarMemoriaSueltas, textoDeshacerCruce } from '../../shared/fe/sueltas'
 
 const RECLASIFICAN = ['owner', 'contador']
 const FACTURAS = ['factura', 'tiquete', 'factura_compra']
@@ -141,7 +146,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
     const r = await accion()
     setOcupado(null)
     setAviso(r.ok ? (r.mensaje ?? listo) : (r as { error: string }).error)
-    if (r.ok) cargar()
+    if (r.ok) { olvidarMemoriaSueltas(); cargar() }   // 288: el número de «Facturas sueltas» del Inicio se relee
   }
   // ronda 3: lo unido por «Sí» (vigente) → «Deshacer: no era este pago» (owner y contador; la base lo exige)
   const unidos = useMemo(() => new Set((candidatos?.unidos ?? []).map(u => u.id)), [candidatos])
@@ -174,7 +179,13 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   }
   const deshacer = (c: ComprobanteCruce) => {
     if (!window.confirm('¿Deshacer la decisión a mano? Vuelve al cruce automático (la decisión vieja queda registrada).')) return
-    void correr(c.id, () => deshacerCruce(c.id), 'Listo: volvió al cruce automático.')
+    // 288: si vuelve a «Facturas sueltas», el aviso lo dice (si no se puede saber, el texto de siempre)
+    void correr(c.id, async () => {
+      const r = await deshacerCruce(c.id)
+      if (!r.ok) return r
+      const e = await getEstadoSuelta(c.id).catch(() => null)
+      return { ...r, mensaje: textoDeshacerCruce(e && e.ok ? e.data : null) }
+    }, textoDeshacerCruce(null))
   }
   const reclasificarA = (c: ComprobanteCruce, valor: string) => {
     if (!valor) return

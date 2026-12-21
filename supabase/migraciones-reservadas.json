@@ -1159,6 +1159,12 @@
       "bloque": "operacion3",
       "rama": "claude/menores-570",
       "destino": "Menores de #570 (PASE-277 «Cola», verificador de la ronda 3; la 285 es de claude/conteo-unidad-contenido, #588, ya en staging). Reemplaza con guarda md5 (277 = staging = repo el 19-dic; prod no se leyó: la guarda lo controla) _cc_movimientos: una FE de servicio con par «sin_pago» busca su pago en la cuenta (unido a ESA factura por grupo, foto con su clave o cruce vigente → «pagada_mano»; si no, un pago libre del mismo monto registrado entre 3 días antes y 60 después de la emisión, uno a uno con la factura más cercana → «pagada_mano» con aviso «pago_sin_vinculo»); solo cambia el par (no suma): ningún debe, pagado, neto ni estado de la 235 cambia, sí el estado de servicio («factura_sin_pago» → el real). Reemplaza con guarda md5 (276) cc_servicios: calcula los movimientos una vez (p_mo a _cc_cuentas) y cada cuenta trae «facturas» con su par de Caja (la pantalla deja de leer el estado de cuenta de cada servicio). No toca _cc_cuentas (md5 en la guarda), las públicas de la 235, tablas ni datos; no escribe cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "291": {
+      "nombre": "inv_consumo_real",
+      "bloque": "operacion3",
+      "rama": "claude/recetario-consumo-real",
+      "destino": "Recetario PR 2 «Consumo real por producto» (spec SPEC-recetario-consumo-por-producto §2.7, §3.3 punto 7, §5; D-RC-5 (a) del dueño 20-dic: ancla por producto; número dado por el coordinador: 287–290 de #588/#594/#596/#595, la 292 es de claude/recetario-revisar-publicar). Una función nueva de solo lectura, inv_consumo_real(local, área, desde, hasta): por producto había (total contado en A, todos sus lugares completos y aprobados o importados), entró (compras y NC vigentes de [A, B), día CR de recibido_en o fecha; «a confirmar» no suma y se cuenta), quedó, se gastó y colones (costo de referencia a B: promedio de 90 días, última compra o manual); o «—» con su motivo por lugar (a medias, sin aprobar, sin contar, sin línea). Cobertura, «parcial», negativo marcado y fuera del total, «debió gastarse» null (PR 10). Gerencia con locales estrictos (_inv_conteo_gerencia: owner y contador todo, manager su local; resto 42501); EXECUTE solo authenticated. No reemplaza funciones (inv_stock igual); no toca tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

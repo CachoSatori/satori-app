@@ -1,0 +1,82 @@
+// @vitest-environment happy-dom
+// Recetario PR 2 · «Ver conteos → Consumo»: filas con había, entró, quedó, se gastó y colones; «Debió gastarse» es «—»;
+// el negativo sale marcado; «parcial» con su motivo por fila; el 42501 de la base se muestra en claro; cambiar «Hasta»
+// vuelve a pedir con «Desde» por defecto. Datos e ids ficticios.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+const H = vi.hoisted(() => ({ consumoLeer: vi.fn() }))
+vi.mock('../../../shared/api/invConsumo', () => H)
+import { ConsumoArea } from './ConsumoArea'
+import { parsearConsumo } from './consumoLogica'
+
+const fila = (p: Record<string, unknown>) => ({
+  producto_id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', habia: 12.5, entro: 6, quedo: 11, se_gasto: 7.5, debio: null,
+  colones: 36000, costo: 4800, costo_fuente: 'promedio_90', negativo: false, motivo: 'ok', faltan_desde: [], faltan_hasta: [],
+  lugares_desde: 2, lugares_hasta: 2, compras_a_confirmar: 0, sin_regla: 0, otras_areas: [], ...p,
+})
+const RESP = parsearConsumo({
+  local: 'local-ficticio', area: 'barra', desde: '2026-11-02', hasta: '2026-11-09', dias: 7,
+  cobertura: { productos: 3, con_total_desde: 3, con_total_hasta: 2, con_consumo: 2, negativos: 1, sin_costo: 0, parcial: true },
+  se_gasto_crc: 36000, comprado_sin_lugar: { productos: 2, comprado_crc: 5000 },
+  fechas: [{ fecha: '2026-11-09', lugares: 2, sirven: 2 }, { fecha: '2026-11-02', lugares: 2, sirven: 2 }, { fecha: '2026-10-26', lugares: 2, sirven: 1 }],
+  productos: [
+    fila({}),
+    fila({ producto_id: 'p2', nombre: 'Gin ficticio', habia: 2, entro: 0, quedo: 3, se_gasto: -1, colones: -1000, negativo: true, motivo: 'negativo' }),
+    fila({ producto_id: 'p3', nombre: 'Vino ficticio', quedo: null, se_gasto: null, colones: null, motivo: 'falta_b',
+      faltan_hasta: [{ lugar: 'Bodega', estado: 'a_medias' }], compras_a_confirmar: 2 }),
+  ],
+})
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+
+describe('ConsumoArea', () => {
+  it('muestra había, entró, quedó, se gastó y colones; «Debió gastarse» es «—» y nunca 0', async () => {
+    H.consumoLeer.mockResolvedValue({ ok: true, data: RESP })
+    render(<ConsumoArea local="local-ficticio" area="barra" />)
+    const f = within(await screen.findByTestId('consumo-p1'))
+    expect(f.getByText('12,5')).toBeTruthy()
+    expect(f.getByTestId('consumo-se-gasto').textContent).toBe('7,5')
+    expect(f.getByTestId('consumo-colones').textContent).toMatch(/₡ 36/)
+    for (const d of screen.getAllByTestId('consumo-debio')) expect(d.textContent).toBe('—')
+    expect(H.consumoLeer).toHaveBeenCalledWith('local-ficticio', 'barra', null, null)
+    expect(screen.getByTestId('consumo-periodo').textContent).toMatch(/7 días/)
+  })
+  it('el negativo sale marcado y en rojo; lo que falta dice por qué («—», no 0); parcial arriba', async () => {
+    H.consumoLeer.mockResolvedValue({ ok: true, data: RESP })
+    render(<ConsumoArea local="local-ficticio" area="barra" />)
+    const neg = await screen.findByTestId('consumo-p2')
+    expect(neg.className).toContain('rev-negativo')
+    expect(within(neg).getByTestId('consumo-motivo').textContent).toBe('⚠ revisar: falta una compra o un conteo')
+    const falta = within(screen.getByTestId('consumo-p3'))
+    expect(falta.getByTestId('consumo-se-gasto').textContent).toBe('—')
+    expect(falta.getByTestId('consumo-colones').textContent).toBe('—')
+    expect(falta.getByTestId('consumo-motivo').textContent).toMatch(/«Bodega» quedó a medias/)
+    expect(falta.getByText('hay 2 compras a confirmar: no se sumaron')).toBeTruthy()
+    expect(screen.getByText(/PARCIAL: 1 de 3 productos/)).toBeTruthy()
+    expect(screen.getByTestId('consumo-totales').textContent).toMatch(/1 producto negativo queda fuera del total/)
+    expect(screen.getByTestId('consumo-sin-lugar').textContent).toMatch(/2 productos/)
+  })
+  it('el 42501 de la base (manager de otro local) se muestra en claro', async () => {
+    H.consumoLeer.mockResolvedValue({ ok: false, error: 'No tenés acceso al consumo de este local.', code: '42501' })
+    render(<ConsumoArea local="otro-local" area="barra" />)
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByText('No tenés acceso al consumo de este local.')).toBeTruthy()
+  })
+  it('sin conteos aprobados lo dice (no una tabla en cero)', async () => {
+    H.consumoLeer.mockResolvedValue({ ok: true, data: { ...RESP, desde: null, hasta: null, productos: [] } })
+    render(<ConsumoArea local="local-ficticio" area="cocina" />)
+    expect(await screen.findByText('Cocina todavía no tiene conteos aprobados.')).toBeTruthy()
+  })
+  it('elegir otro «Hasta» vuelve a pedir con «Desde» por defecto; elegir «Desde» lo manda', async () => {
+    H.consumoLeer.mockResolvedValue({ ok: true, data: RESP })
+    const u = userEvent.setup()
+    render(<ConsumoArea local="local-ficticio" area="barra" />)
+    await screen.findByTestId('consumo-p1')
+    await u.selectOptions(screen.getByLabelText('Hasta'), '2026-11-02')
+    expect(H.consumoLeer).toHaveBeenLastCalledWith('local-ficticio', 'barra', null, '2026-11-02')
+    await screen.findByTestId('consumo-p1')
+    await u.selectOptions(screen.getByLabelText('Desde'), '2026-10-26')
+    expect(H.consumoLeer).toHaveBeenLastCalledWith('local-ficticio', 'barra', '2026-10-26', '2026-11-02')
+  })
+})

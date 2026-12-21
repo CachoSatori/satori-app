@@ -11,8 +11,10 @@ const H = vi.hoisted(() => ({
   productosPorId: vi.fn(), stockLeer: vi.fn(),
 }))
 const X = vi.hoisted(() => ({ conteosExportLeer: vi.fn() }))
+const H_CONSUMO = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => X)
+vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
 import { InvRevisionConteos } from './InvRevisionConteos'
 import { DescargarConteos } from './DescargarConteos'
 import { subsDeRol } from './conteoLogica'

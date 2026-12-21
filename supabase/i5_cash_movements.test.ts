@@ -17,7 +17,7 @@ const LISTA_BLANCA: Record<string, string> = {
     'Firma del dueño 8-dic-2026 (PR #486): solo redefine reemplazar_pago_caja y delete_movement_cascade de la 206 ' +
     'con las mismas dos escrituras a cash_movements, sin escrituras nuevas; delete_supplier_credit no escribe cash_movements.',
   '272_fe_servicio_genera_pendiente.sql':
-    'Firma del dueño 16-dic-2026 (PR #561; texto de firma corregido el 21-dic, hallazgo 434): la FE de un proveedor de servicio marcado crea UNA ' +
+    'Firma del dueño 16-dic-2026 (PR #561), texto de firma corregido el 21-dic (hallazgo 434): la FE de un proveedor de servicio marcado crea UNA ' +
     'transferencia pendiente (insert, idempotente por clave) y, si llega una NC, solo antepone «⚠ REVISAR» a la descripción de ' +
     'ESE pendiente mientras siga pendiente; no toca montos, estados ni ningún otro movimiento.',
   '289_cc_revisar_pendientes.sql':

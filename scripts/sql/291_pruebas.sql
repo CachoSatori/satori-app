@@ -20,6 +20,7 @@
 --   K6 B2+C1  había 1+2 · quedó 0,5+1                                          → 1,5 en las dos listas («otras áreas»)
 --   K1 C1     había 10 · compra 3 · quedó 4 → 9 · K2 C1+C2 había 5+5 · quedó 3+1 → 6
 --   K3 C1+C3  sin total en B (C3 a medias) · K4 C4 sin total en B (sin aprobar) · K5 C2 sin línea en A
+--   SB (barra) y SC (cocina) comprados en el período y sin lugar: «comprado sin lugar», cada uno solo en su área
 -- Total de Barra (sin el negativo): 36 000 + 22 235,29 + 10 500 = ₡68 735,29.
 begin;
 -- @@291@@   (aquí va el cuerpo de la 291 sin begin/commit)
@@ -83,6 +84,7 @@ select pg_temp.lugar('B1', 'p291a', 'barra'), pg_temp.lugar('B2', 'p291a', 'barr
 select pg_temp.prod(k, 'p291a', 'barra') from unnest(array['X', 'V', 'Y', 'R', 'K6']) k;
 select pg_temp.prod(k, 'p291a', 'cocina') from unnest(array['K1', 'K2', 'K3', 'K4', 'K5']) k;
 select pg_temp.prod('Z', 'p291b', 'barra');
+select pg_temp.prod('SB', 'p291a', 'barra'), pg_temp.prod('SC', 'p291a', 'cocina');   -- comprados y sin lugar de conteo
 select pg_temp.asig(p, l) from (values ('X', 'B1'), ('X', 'B2'), ('V', 'B1'), ('Y', 'B2'), ('R', 'B1'), ('K6', 'B2'), ('K6', 'C1'),
   ('K1', 'C1'), ('K2', 'C1'), ('K2', 'C2'), ('K3', 'C1'), ('K3', 'C3'), ('K4', 'C4'), ('K5', 'C2'), ('Z', 'ZB')) v(p, l);
 -- A: todos completos y aprobados
@@ -103,7 +105,9 @@ select pg_temp.mov('X', 'compra', 6, 4800, date '2026-11-03', null, 'vigente'),
        pg_temp.mov('Y', 'compra', 2, 3000, date '2026-10-30', timestamptz '2026-11-08 22:00-06', 'vigente'),
        pg_temp.mov('Y', 'nc', -1, 3000, date '2026-11-04', null, 'vigente'),
        pg_temp.mov('R', 'compra', 4, 1000, date '2026-10-20', null, 'vigente'),
-       pg_temp.mov('K1', 'compra', 3, 2000, date '2026-11-05', null, 'vigente');
+       pg_temp.mov('K1', 'compra', 3, 2000, date '2026-11-05', null, 'vigente'),
+       pg_temp.mov('SB', 'compra', 2, 1000, date '2026-11-04', null, 'vigente'),
+       pg_temp.mov('SC', 'compra', 3, 500, date '2026-11-05', null, 'vigente');
 
 -- ── ayudantes de lectura ────────────────────────────────────────────────────────────────────────────────────────────
 -- como X (null = anon); un error vuelve como {"error": "<sqlstate>:<mensaje>"}
@@ -222,6 +226,10 @@ select pg_temp.r('C20 área desconocida → 22023', pg_temp.err(pg_temp.cr('OW',
 select pg_temp.r('C21 «fechas» trae los conteos del área con cuántos lugares sirven',
   pg_temp.j('cocina')->'fechas' = '[{"fecha": "2026-11-09", "lugares": 4, "sirven": 2}, {"fecha": "2026-11-02", "lugares": 4, "sirven": 4}]',
   (pg_temp.j('cocina')->'fechas')::text);
+select pg_temp.r('C23 «comprado sin lugar» por área: Barra ve SB (₡2 000) y Cocina ve SC (₡1 500), no el de la otra área',
+  pg_temp.j('barra')->'comprado_sin_lugar' = '{"productos": 1, "comprado_crc": 2000.00}'
+  and pg_temp.j('cocina')->'comprado_sin_lugar' = '{"productos": 1, "comprado_crc": 1500.00}',
+  (pg_temp.j('barra')->'comprado_sin_lugar')::text || ' · ' || (pg_temp.j('cocina')->'comprado_sin_lugar')::text);
 select pg_temp.r('C22 otro local no se mezcla: Z (p291b) no aparece en p291a', pg_temp.fila(pg_temp.j('barra'), 'Z') is null);
 
 -- ── casos: permisos (RC-8, §3.5) y privacidad (RC-13) ──────────────────────────────────────────────────────────────
@@ -331,6 +339,10 @@ select pg_temp.mutar('M7 un lugar solo alcanza (sin exigir todos sus lugares)',
   $$case when bool_or(estado = 'ok') then sum(cantidad) filter (where estado = 'ok') end as total$$,
   $$pg_temp.fila(pg_temp.cr('OW', 'p291a', 'cocina'), 'K3')->>'motivo' = 'falta_b'$$);
 
+select pg_temp.mutar('M8 «comprado sin lugar» sin filtrar por área',
+  $$and public._inv_area_admite(p_area, p.area)$$, $$and true$$,
+  $$(pg_temp.cr('OW', 'p291a', 'barra')->'comprado_sin_lugar'->>'productos')::int = 1$$);
+
 -- ── P2: dato real del lugar donde corre y el triple sintético ─────────────────────────────────────────────────────
 do $p2real$
 declare t0 timestamptz; v jsonb; ms numeric; v_loc text;
@@ -413,8 +425,8 @@ begin
     into v_ok, v_esp, v_mal from _r291;
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m291;
-  if v_ok < v_esp or v_esp <> 39 or v_mut_mal > 0 then
-    raise exception '291-FALLAN: pasaron % de % (esperados 39) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t291.p2', true);
+  if v_ok < v_esp or v_esp <> 40 or v_mut_mal > 0 then
+    raise exception '291-FALLAN: pasaron % de % (esperados 40) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t291.p2', true);
   end if;
   raise exception '291-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, current_setting('t291.p2', true);
 end

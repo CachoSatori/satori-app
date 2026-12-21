@@ -84,4 +84,26 @@ describe('ConsumoArea', () => {
     render(<ConsumoArea local="local-ficticio" area="barra" />)
     expect((await screen.findByTestId('consumo-totales')).textContent).toMatch(/^Se gastó — ·/)
   })
+  it('dice a qué fecha es el costo de los colones', async () => {
+    H.consumoLeer.mockResolvedValue({ ok: true, data: RESP })
+    render(<ConsumoArea local="local-ficticio" area="barra" />)
+    expect((await screen.findByTestId('consumo-costo-al')).textContent).toMatch(/costo al Lunes 9 de noviembre/)
+  })
+  it('celular (≤ 760 px): tarjetas en vez de tabla, con los mismos números, «—» y el negativo marcado', async () => {
+    const antes = window.matchMedia
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+    try {
+      H.consumoLeer.mockResolvedValue({ ok: true, data: RESP })
+      render(<ConsumoArea local="local-ficticio" area="barra" />)
+      expect(await screen.findByTestId('consumo-tarjetas')).toBeTruthy()
+      expect(screen.queryByRole('table')).toBeNull()
+      const t = within(screen.getByTestId('consumo-p1'))
+      expect(t.getByTestId('consumo-se-gasto').textContent).toBe('7,5')
+      expect(t.getByTestId('consumo-debio').textContent).toBe('—')
+      expect(t.getByTestId('consumo-colones').textContent).toMatch(/₡ 36/)
+      const neg = screen.getByTestId('consumo-p2')
+      expect(neg.className).toContain('rev-negativo')
+      expect(within(neg).getByTestId('consumo-motivo').textContent).toBe('⚠ revisar: falta una compra o un conteo')
+    } finally { window.matchMedia = antes }
+  })
 })

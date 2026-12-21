@@ -31,6 +31,8 @@
 --     90 días que terminan en B; si no hay, la última compra hasta B; si no, el costo manual. Es la regla de `inv_costos`
 --     (222) con B en vez de hoy, para que un período viejo no cambie de precio al abrirlo otro día.
 --   · Período por defecto: B = la última fecha del área (hasta hoy CR) con algún envío que sirve; A = la anterior.
+--   · «Comprado sin lugar»: compras del período de productos del área (regla de `_inv_area_admite`, 247) sin ningún lugar
+--     de conteo activo. Un producto «general» puede contarse en las dos áreas: aparece en las dos.
 --
 -- Permisos (§3.5, RC-8): owner y contador, cualquier local; manager, solo su local con locales ESTRICTOS (D-G28-3, la
 -- misma `_inv_conteo_gerencia` de inv_stock). Cualquier otro rol, el aparato o anon: 42501. Los colones los ven los tres
@@ -46,8 +48,9 @@ begin
   if to_regprocedure('public.inv_consumo_real(text,text,date,date)') is not null then
     raise exception '291: public.inv_consumo_real ya existe: se para sin tocar nada';
   end if;
-  if to_regprocedure('public._inv_conteo_gerencia(text)') is null or to_regprocedure('public._inv_hoy_cr()') is null then
-    raise exception '291: faltan _inv_conteo_gerencia o _inv_hoy_cr (244): se para sin tocar nada';
+  if to_regprocedure('public._inv_conteo_gerencia(text)') is null or to_regprocedure('public._inv_hoy_cr()') is null
+     or to_regprocedure('public._inv_area_admite(text,text)') is null then
+    raise exception '291: faltan _inv_conteo_gerencia, _inv_hoy_cr (244) o _inv_area_admite (247): se para sin tocar nada';
   end if;
   if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'inv_conteo_envios'
                     and column_name = 'origen')
@@ -193,6 +196,7 @@ begin
       from public.inv_movimientos m join public.inv_productos p on p.id = m.producto_id
      where v_a is not null and m.location_id = p_local and p.location_id = p_local
        and m.tipo = 'compra' and m.estado = 'vigente' and coalesce(p.inventariable, true)
+       and public._inv_area_admite(p_area, p.area)   -- del área (regla de la 247: barra ← barra · cocina ← cocina, sushi · general → las dos)
        and coalesce((m.recibido_en at time zone 'America/Costa_Rica')::date, m.fecha) >= v_a
        and coalesce((m.recibido_en at time zone 'America/Costa_Rica')::date, m.fecha) < v_b
        and not exists (select 1 from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id

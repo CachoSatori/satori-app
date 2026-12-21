@@ -33,7 +33,7 @@ insert into _k292 (k, id) values
   ('JZ', '00000000-0000-4000-8292-0000000000e5'),
   ('PA', '00000000-0000-4000-8292-000000000a01'), ('PS', '00000000-0000-4000-8292-000000000a02'),
   ('PB', '00000000-0000-4000-8292-000000000a03'), ('PC', '00000000-0000-4000-8292-000000000a04'),
-  ('SP', '00000000-0000-4000-8292-000000000b01'),
+  ('SP', '00000000-0000-4000-8292-000000000b01'), ('SB', '00000000-0000-4000-8292-000000000b02'),
   ('I1', '00000000-0000-4000-8292-000000000c01'), ('I2', '00000000-0000-4000-8292-000000000c02'),
   ('I3', '00000000-0000-4000-8292-000000000c03');
 
@@ -146,7 +146,7 @@ insert into public.inv_receta_insumos (id, nombre, unidad_base, activo) values
 insert into public.inv_recetas (id, nombre, area, tipo) values
   (pg_temp.k('PA'), 'Ficticio 292 plato A', 'cocina', 'plato'), (pg_temp.k('PS'), 'Ficticio 292 roll S', 'sushi', 'plato'),
   (pg_temp.k('PB'), 'Ficticio 292 trago B', 'barra', 'plato'), (pg_temp.k('PC'), 'Ficticio 292 plato C', 'cocina', 'plato'),
-  (pg_temp.k('SP'), 'Ficticio 292 salsa P', 'cocina', 'preparacion');
+  (pg_temp.k('SP'), 'Ficticio 292 salsa P', 'cocina', 'preparacion'), (pg_temp.k('SB'), 'Ficticio 292 jarabe B', 'barra', 'preparacion');
 insert into public.inv_receta_import_corridas (hecho_por, formato, huella_lote) values (pg_temp.k('OW'), 'prueba-292', 'p292');
 create function pg_temp.importar(p_rec text, p_lin text) returns void language plpgsql as $f$
 declare v uuid;
@@ -190,6 +190,16 @@ select pg_temp.r('A01 aparato sin jefe elegido: solo la lista de jefes (las rece
   and (pg_temp.fichas('DC', 'cocina', 'EN')->'fichas') = 'null'::jsonb, pg_temp.fichas('DC', 'cocina', null)::text);
 select pg_temp.r('A02 jefe de Cocina: ve Cocina y Sushi (no Barra), lista blanca sin plata (ni la columna de más de la ficha de origen)',
   pg_temp.a02(), left(pg_temp.fichas('DC', 'cocina', 'JC')::text, 500));
+create function pg_temp.a05() returns boolean language plpgsql as $f$
+declare v jsonb := pg_temp.fichas('DC', 'cocina', 'JC');
+begin
+  return exists (select 1 from jsonb_array_elements(v->'insumos') e where e->>'nombre' = 'Ficticio 292 arroz')
+     and not exists (select 1 from jsonb_array_elements(v->'insumos') e where e->>'nombre' in ('Ficticio 292 limón', 'Ficticio 292 nuevo co'))
+     and exists (select 1 from jsonb_array_elements(v->'preparaciones') e where e->>'nombre' = 'Ficticio 292 salsa P')
+     and not exists (select 1 from jsonb_array_elements(v->'preparaciones') e where e->>'nombre' = 'Ficticio 292 jarabe B');
+end $f$;
+select pg_temp.r('A05 §3.6: la tablet recibe solo los ingredientes que lleva alguna ficha de su área y las preparaciones de su área (ni el glosario entero ni las de Barra)',
+  pg_temp.a05(), (pg_temp.fichas('DC', 'cocina', 'JC')->'preparaciones')::text);
 select pg_temp.r('A03 la ficha trae lo importado: líneas, huecos, lo que quedó afuera y estado «por revisar»',
   (select (f->>'estado') = 'por_revisar' and jsonb_array_length(f->'lineas') = 2 and jsonb_array_length(f->'huecos') = 1
           and jsonb_array_length(f->'afuera') = 1 and (f->'afuera'->0->>'texto') = 'Limón ficticio' and f->'alergenos' = 'null'::jsonb
@@ -515,6 +525,12 @@ select pg_temp.mutar('m10 manager de otro local lee las propuestas', 'public.rec
 select pg_temp.mutar('m11 el manager publica', 'public.recetario_propuestas_publicar(uuid,text,uuid[],text,date)',
   'v_rol not in (''owner'', ''contador'')', 'v_rol not in (''owner'', ''contador'', ''manager'')',
   'pg_temp.err(pg_temp.pub(''MA'', ''L9'', array[''R1''])) = ''42501''');
+select pg_temp.mutar('m13 la tablet recibe el glosario entero', 'public.recetario_jefe_fichas(text,text,uuid,text)',
+  'where i.activo
+and exists (', 'where i.activo
+and true or exists (', 'pg_temp.a05()');
+select pg_temp.mutar('m13b la tablet recibe las preparaciones de otra área', 'public.recetario_jefe_fichas(text,text,uuid,text)',
+  'and (public._recetario_area_jefe(p.area) = p_area', 'and (true', 'pg_temp.a05()');
 select pg_temp.mutar('m12 la primera versión no vale hacia atrás', 'public._recetario_vigente(uuid,text,date)',
   'select c.id from c
      order by', 'select c.id from c where c.ya
@@ -600,8 +616,8 @@ begin
     into v_ok, v_esp, v_mal from _r292;
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m292;
-  if v_ok < v_esp or v_esp <> 35 or v_mut_mal > 0 then
-    raise exception '292-FALLAN: pasaron % de % (esperados 35) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t292.p2', true);
+  if v_ok < v_esp or v_esp <> 36 or v_mut_mal > 0 then
+    raise exception '292-FALLAN: pasaron % de % (esperados 36) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t292.p2', true);
   end if;
   raise exception '292-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, current_setting('t292.p2', true);
 end

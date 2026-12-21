@@ -24,6 +24,8 @@
 --   · D-RC-2: cambia UNA línea de permiso en tres funciones de la 246 (_recetario_puede_escribir, recetario_insumo_guardar,
 --     recetario_receta_guardar), con guarda md5 del cuerpo vivo (R13): el contador escribe y publica como el owner, y
 --     crea insumos y recetas (cambiar uno del glosario o la identidad de una receta sigue siendo solo del owner).
+--     Como _recetario_puede_escribir lo usan también recetario_local_activar y las políticas del bucket de fotos, el
+--     contador además puede prender/apagar recetas por local y subir/borrar fotos (no la de una versión publicada).
 --
 -- Publicar pasa por recetario_version_guardar + recetario_version_publicar (246) tal cual: la versión publicada sigue
 -- inmutable (disparador de la 246), la huella deduplica y el autor de la versión es quien publica (el jefe no tiene
@@ -590,12 +592,25 @@ begin
                          'empezo', (select e.nombre from public._inv_conteo_empleados(j.location_id) e where e.id = f.prop_emp),
                          'en', f.prop_en) end)
           order by (f.prop_estado = 'devuelta') desc nulls last, f.pct desc, f.nombre, f.id) from f), '[]'::jsonb),
+      -- §3.6: solo lo de su área. Ingredientes = los que lleva alguna ficha de su área; preparaciones = las de su área y
+      -- las de otra área que una ficha suya usa como sub-receta.
       'insumos', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'nombre', i.nombre, 'unidad_base', i.unidad_base)
-                                            order by lower(i.nombre), i.id) from public.inv_receta_insumos i where i.activo), '[]'::jsonb),
+                                            order by lower(i.nombre), i.id) from public.inv_receta_insumos i
+                            where i.activo
+                              and exists (select 1 from public.inv_receta_lineas l
+                                            join public.inv_receta_versiones w on w.id = l.version_id
+                                            join public.inv_recetas x on x.id = w.receta_id
+                                           where l.insumo_id = i.id and public._recetario_area_jefe(x.area) = p_area)), '[]'::jsonb),
       'preparaciones', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'nombre', p.nombre, 'area', p.area,
                                                                      'publicada', public._recetario_publicada_base(p.id))
                                                   order by lower(p.nombre), p.id)
-                                   from public.inv_recetas p where p.tipo = 'preparacion' and p.activa), '[]'::jsonb))
+                                   from public.inv_recetas p
+                                  where p.tipo = 'preparacion' and p.activa
+                                    and (public._recetario_area_jefe(p.area) = p_area
+                                         or exists (select 1 from public.inv_receta_lineas l
+                                                      join public.inv_receta_versiones w on w.id = l.version_id
+                                                      join public.inv_recetas x on x.id = w.receta_id
+                                                     where l.subreceta_id = p.id and public._recetario_area_jefe(x.area) = p_area))), '[]'::jsonb))
   );
 end $$;
 

@@ -4,6 +4,7 @@ import type { User, Session } from '@supabase/supabase-js'
 import { supabase, withTimeout, AUTH_OP_TIMEOUT_MS } from '../api/supabase'
 import type { Profile } from '../types/database'
 import { olvidarPendienteCumple } from '../../modules/club/cumplePendiente'
+import { avisoCerrarSesion, borrarLecturaSesion, borrarUsuario, pendientesDeUsuario } from '../../modules/recetario/jefe/almacenJefe'
 
 interface AuthContextType {
   user: User | null
@@ -94,7 +95,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, session) => {
         // Club (mig 290 ronda 3): el saludo de cumpleaños pendiente guardado en el teléfono no sobrevive al cierre de sesión
-        if (event === 'SIGNED_OUT') olvidarPendienteCumple()
+        // Recetario PR 4: las recetas guardadas para leer sin señal tampoco. Si la sesión venció sola, lo que quedó sin enviar
+        // espera a que vuelva ese usuario (la clave es suya)
+        if (event === 'SIGNED_OUT') { olvidarPendienteCumple(); borrarLecturaSesion() }
         setSession(session)
         setUser(session?.user ?? null)
         if (session?.user) { await loadProfile(session.user.id) }
@@ -114,7 +117,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error: null }
   }
 
-  const signOut = async () => { olvidarPendienteCumple(); await supabase.auth.signOut() }
+  const signOut = async () => {
+    // Recetario PR 4: lo guardado de recetas se borra al salir; si algo quedó sin enviar, la persona lo sabe antes y decide
+    if (user) {
+      const sinEnviar = pendientesDeUsuario(user.id)
+      if (sinEnviar.length > 0 && !window.confirm(avisoCerrarSesion(sinEnviar))) return
+      borrarUsuario(user.id)
+    }
+    olvidarPendienteCumple()
+    await supabase.auth.signOut()
+  }
 
   return (
     <AuthContext.Provider value={{ user, session, profile, loading, signIn, signOut }}>

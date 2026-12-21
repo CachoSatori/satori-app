@@ -3,30 +3,61 @@
  * electrónica (spec §9) y, si un pago calza con varias facturas, la sugerencia «este pago cubre N facturas» para
  * confirmar (spec §5.3).
  *
+ * Mig 300: el pago que calza exacto 1 a 1 con su factura lo une la app al abrir la pantalla: sale «✓ Cubre 1 factura electrónica
+ * … · la unió la app», sin «Confirmar». «Confirmar» de una exacta queda solo si alguien la deshizo o el local lo tiene apagado.
+ *
  * SOLO SEÑAL: no cambia el flujo de pago, no paga, no rechaza y no toca el monto. «Confirmar» solo une el pago con sus
  * facturas en la base (la base vuelve a validar proveedor, local y suma). Se pide solo con rol de gerencia (owner,
  * manager, contador); sin rol (o si la base no responde) no se dibuja nada y la pantalla queda como siempre.
  */
 import { useState } from 'react'
-import { monto, senalPendiente, sugerirPagoAgrupado, type Conciliacion, type PagoParaAgrupar, type ParExacto } from '../../shared/fe/cruce'
+import { diaMes, monto, senalPendiente, sugerirPagoAgrupado, textoErrorUnir, textoOtroPago, textoPagoSuelto, type Conciliacion, type PagoParaAgrupar, type PagoSuelto,
+         type ParExacto } from '../../shared/fe/cruce'
 
 const COLOR = { ok: 'var(--c-teal)', alerta: 'var(--c-laca)', info: 'var(--c-azul)', neutro: 'var(--c-gris)' } as const
 
 /** La línea de estado debajo de la referencia de un pendiente. Nada si el pago no tiene foto ni grupo. */
-export function SenalCruce({ movimientoId, conc }: { movimientoId: string; conc: Conciliacion | null }) {
+export function SenalCruce({ movimientoId, conc, app, onDeshecho }: {
+  movimientoId: string; conc: Conciliacion | null; app?: Set<string>; onDeshecho?: () => void
+}) {
+  const [estado, setEstado] = useState<'libre' | 'ocupado' | string>('libre')
   const s = senalPendiente(movimientoId, conc)
   if (!s) return null
+  const unioLaApp = app?.has(movimientoId) ?? false
+  const deshacer = async () => {
+    if (!window.confirm('¿Esta NO es la factura de este pago?\n\nSe separan y la app no los vuelve a unir sola (a mano sí). No cambia el pago. Queda con tu nombre y la hora.')) return
+    setEstado('ocupado')
+    try {
+      const { deshacerPagoGrupo } = await import('../../shared/api/feCruce')
+      const r = await deshacerPagoGrupo(movimientoId, 'No es esta factura (Caja → Pendientes)')
+      if (r.ok) { setEstado('libre'); onDeshecho?.() } else setEstado(r.error)
+    } catch {
+      setEstado('No se pudo deshacer.')
+    }
+  }
   return (
     <div data-senal-cruce={s.estado} style={{ fontSize: '0.68rem', fontWeight: 600, color: COLOR[s.tono], marginTop: 2 }}>
-      {s.texto}
+      {s.texto}{unioLaApp && <>
+        {' · la unió la app '}
+        <button className="tips-btn-ghost" style={{ fontSize: '0.66rem', padding: '0.1rem 0.45rem' }} disabled={estado === 'ocupado'} onClick={() => void deshacer()}>
+          No es esta factura
+        </button>
+      </>}
+      {estado !== 'libre' && estado !== 'ocupado' && <div style={{ color: 'var(--c-laca)' }}>{estado}</div>}
     </div>
   )
 }
 
-/** «2026-12-08» → «8/12». */
-const diaMes = (f: string | null) => {
-  const m = f ? /^\d{4}-(\d{2})-(\d{2})/.exec(f) : null
-  return m ? `${Number(m[2])}/${Number(m[1])}` : null
+/** Mig 300: una línea discreta para gerencia si la app no pudo unir los pagos exactos (el cruce y los avisos salen igual). */
+export function AvisoErrorUnir({ codigo }: { codigo: string | null }) {
+  if (!codigo) return null
+  return <p data-error-unir={codigo} role="status" style={{ fontSize: '0.7rem', color: COLOR.neutro, margin: '0 0 0.5rem' }}>{textoErrorUnir(codigo)}</p>
+}
+
+/** Mig 300: la app soltó este pago de su factura (cambió el monto, el proveedor o la factura). */
+export function AvisoSuelto({ suelto }: { suelto: PagoSuelto | undefined }) {
+  if (!suelto) return null
+  return <div data-pago-suelto={suelto.motivo} style={{ fontSize: '0.68rem', fontWeight: 600, color: COLOR.alerta, marginTop: 2 }}>{textoPagoSuelto(suelto)}</div>
 }
 
 /** «Calza con su factura electrónica · Confirmar» o «Hay dos pagos iguales…» (mig 264), «Este pago cubre N facturas · Confirmar» o «varias
@@ -42,6 +73,11 @@ export function SugerenciaGrupo({ pago, conc, exactas = null, onConfirmado }: {
       <div data-sugerencia-grupo="empate" style={{ fontSize: '0.68rem', color: 'var(--c-laca)', marginTop: 2 }}>
         Hay {s.n === 2 ? 'dos' : s.n} pagos iguales para esta factura: revisá si uno está repetido.
       </div>
+    )
+  }
+  if (s.tipo === 'ya_unida' || s.tipo === 'unida_con_otro') {
+    return (
+      <div data-sugerencia-grupo={s.tipo} style={{ fontSize: '0.68rem', color: 'var(--c-laca)', marginTop: 2 }}>{textoOtroPago(s.tipo, s.n, s.otro)}</div>
     )
   }
   if (s.tipo === 'exacta') {

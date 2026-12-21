@@ -20,8 +20,13 @@ const srv = vi.hoisted(() => ({
   decidirPagoCandidato: vi.fn(async () => ({ ok: true, data: { resultado: 'unido' } })),
   deshacerPagoCandidato: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
+const X = vi.hoisted(() => ({ exactas: null as Map<string, unknown> | null, app: new Set<string>(), soltadas: new Map<string, unknown>(), errorUnir: null as string | null }))   // 300
 const api = vi.hoisted(() => ({
-  getConciliacion: vi.fn(async () => (H.error ? { ok: false, error: H.error } : { ok: true, data: H.conc })),
+  getCruceAlDia: vi.fn(async () => (H.error ? { ok: false, error: H.error }
+    : { ok: true, data: { conc: H.conc, exactas: X.exactas, app: X.app, soltadas: X.soltadas, errorUnir: X.errorUnir } })),
+  deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
+  getExactasLocales: vi.fn(async () => ({ ok: true, data: [{ location_id: 'local-a', exactas_solas: false }] })),
+  setExactasSolas: vi.fn(async () => ({ ok: true, data: null })),
   resolverCruce: vi.fn(async () => ({ ok: true, data: { resultado: 'elegida', metodo: H.metodo } })),
   // 226: gemelas (D-G21-1)
   getGemelas: vi.fn(async () => ({ ok: true, data: H.gemelas })),
@@ -138,7 +143,7 @@ describe('InvCruceFe', () => {
     fireEvent.click(within(tarjeta).getAllByRole('button', { name: 'Es esta recepción' })[1])
     await waitFor(() => expect(api.resolverCruce).toHaveBeenCalledWith('c8', 'elegir', 'd8b', 0))
     expect(await screen.findByText('Listo: quedó cruzada a mano.')).toBeTruthy()
-    expect(api.getConciliacion).toHaveBeenCalledTimes(2)   // vuelve a leer
+    expect(api.getCruceAlDia).toHaveBeenCalledTimes(2)   // vuelve a leer
   })
   it('216: la «exacta» va primera en «Para decidir» con su recepción marcada; el toque la elige (no se cruza sola)', async () => {
     H.conc = conc({ comprobantes: [
@@ -611,4 +616,44 @@ describe('InvCruceFe', () => {
     expect(cc.getSaldosProveedores).not.toHaveBeenCalled()
   })
 
+  describe('300 · las exactas se unen solas', () => {
+    afterEach(() => { X.exactas = null; X.app = new Set(); X.soltadas = new Map(); X.errorUnir = null })
+    it('dice que la unió la app; «No era este pago» la separa con aviso previo', async () => {
+      H.conc = conc({ comprobantes: [fe({ id: 'g1', estado: 'espera_recepcion', pago_via: 'grupo', pago_movimiento: 'm1', pago_estado: 'pendiente' }),
+                                     fe({ id: 'g2', consecutivo: '00000000000000000005', estado: 'espera_recepcion', pago_via: 'grupo', pago_movimiento: 'm2', pago_estado: 'pendiente' })] })
+      X.app = new Set(['m1'])
+      render(<InvCruceFe rol="manager" />)
+      expect(await screen.findByText('pendiente · la unió la app')).toBeTruthy()
+      expect(screen.getByText('en grupo (pendiente)')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'No era este pago' }))   // uno solo: el de la app
+      await waitFor(() => expect(api.deshacerPagoGrupo).toHaveBeenCalledWith('m1', expect.any(String)))
+    })
+    it('«Pagos por revisar»: el repetido ya pagado y el que soltó la app', async () => {
+      H.conc = conc({ comprobantes: [fe({ id: 'g1', estado: 'espera_recepcion', pago_via: 'grupo', pago_movimiento: 'm1' })] })
+      X.exactas = new Map([['m2', { movimiento: 'm2', comprobante: 'g1', moneda: 'CRC', monto: 5000, esperado: 5000, dias: 0, fecha_pago: '2026-12-09', fecha_fe: null, tipo: 'ya_unida', n_pagos: 2,
+                                    otro: { fecha: '2026-12-08', monto: 5000, moneda: 'CRC', pagado: true } }]])
+      X.soltadas = new Map([['m3', { movimiento: 'm3', comprobante: 'g1', motivo: 'pago_cambio', moneda: 'CRC', monto: 1, esperado: 1, pagado: true }]])
+      render(<InvCruceFe rol="contador" />)
+      const b = (await screen.findByText('Pagos por revisar')).closest('[data-bloque]')!
+      expect(b.textContent).toContain('Ya hay otro pago (₡5.000, del 8/12, ya pagado) unido')
+      expect(b.textContent).toContain('le cambiaron el proveedor o el local')
+    })
+    it('si la app no pudo unir, lo dice', async () => {
+      X.errorUnir = 'sin respuesta'
+      render(<InvCruceFe rol="contador" />)
+      expect(await screen.findByText(/no pudo unir sola los pagos con su factura \(sin respuesta\)/)).toBeTruthy()
+    })
+    it('interruptor por local: sin fila = prendido; solo el owner lo ve', async () => {
+      const { unmount } = render(<InvCruceFe rol="owner" />)
+      expect((await screen.findByLabelText('Unir solos los pagos exactos de Local A') as HTMLInputElement).checked).toBe(false)
+      const b = screen.getByLabelText('Unir solos los pagos exactos de Local B') as HTMLInputElement
+      expect(b.checked).toBe(true)
+      fireEvent.click(b)
+      await waitFor(() => expect(api.setExactasSolas).toHaveBeenCalledWith('local-b', false))
+      unmount()
+      render(<InvCruceFe rol="contador" />)
+      await screen.findByText('Facturas electrónicas')
+      expect(screen.queryByLabelText(/Unir solos/)).toBeNull()
+    })
+  })
 })

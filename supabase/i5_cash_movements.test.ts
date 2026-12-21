@@ -17,11 +17,11 @@ const LISTA_BLANCA: Record<string, string> = {
     'Firma del dueño 8-dic-2026 (PR #486): solo redefine reemplazar_pago_caja y delete_movement_cascade de la 206 ' +
     'con las mismas dos escrituras a cash_movements, sin escrituras nuevas; delete_supplier_credit no escribe cash_movements.',
   '272_fe_servicio_genera_pendiente.sql':
-    'Firma del dueño PENDIENTE, decisión del dueño 16-dic-2026 (PR #561): la FE de un proveedor de servicio marcado crea UNA ' +
+    'Firma del dueño 16-dic-2026 (PR #561; texto de firma corregido el 21-dic, hallazgo 434): la FE de un proveedor de servicio marcado crea UNA ' +
     'transferencia pendiente (insert, idempotente por clave) y, si llega una NC, solo antepone «⚠ REVISAR» a la descripción de ' +
     'ESE pendiente mientras siga pendiente; no toca montos, estados ni ningún otro movimiento.',
   '289_cc_revisar_pendientes.sql':
-    'Firma del dueño PENDIENTE, spec servicios-cuenta-corriente fase 3 (PR #596): si la factura de un servicio se reclasifica ' +
+    'Firma del dueño 20-dic-2026 por pop-up (excepción I5 explícita), spec servicios-cuenta-corriente fase 3 (PR #596): si la factura de un servicio se reclasifica ' +
     '(otra empresa, personal, otro local) o Hacienda la rechaza, SOLO antepone «⚠ REVISAR …» a la descripción del pendiente que ' +
     'creó la 272 para ESA factura (grupo fe_servicio_272), una vez y mientras siga pendiente; nunca monto, estado, fecha, cuenta ' +
     'ni otro movimiento. La nota de débito no crea movimiento (solo una fila de aviso en caja_pendiente_fe).',

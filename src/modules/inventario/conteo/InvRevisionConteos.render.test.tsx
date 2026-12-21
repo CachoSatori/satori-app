@@ -10,8 +10,10 @@ const H = vi.hoisted(() => ({
   lineasDeEnvio: vi.fn(), lugaresLeer: vi.fn(), misEmpleados: vi.fn(), movimientosFlujo: vi.fn(), productosPorId: vi.fn(),
   stockLeer: vi.fn(),
 }))
+const H_CONSUMO = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
+vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
 import { InvRevisionConteos } from './InvRevisionConteos'
 import { MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, motivoAConfirmar } from './revisionLogica'
 
@@ -243,5 +245,34 @@ describe('InvRevisionConteos', () => {
     expect(within(sin).getByTestId('stock-valor').textContent).toBe('—')
     expect(within(sin).getByText('sin total')).toBeTruthy()
     expect(within(sin).getByText('2 compras a confirmar')).toBeTruthy()
+  })
+
+  describe('287 · la confirmación de unidad se lee según el producto', () => {
+    it('botella (por paquete) con «Sí, son N»: «¿paquetes? confirmó N»; nunca «¿son gramos?»', async () => {
+      H.lineasDeEnvio.mockImplementation(async () => ok([
+        { producto_id: 'p1', cantidad: 6000, gramos_confirmado: true, fuera_banda: false, fuera_confirmado: false },
+        { producto_id: 'p2', cantidad: 3, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]))
+      await abrirLugar('manager', 'u-otro')
+      expect(screen.getByTestId('marca-unidad-p1').textContent).toBe('¿paquetes? confirmó 6000')
+      expect(screen.getByTestId('fila-p1').textContent).not.toContain('¿son gramos?')
+      expect(screen.queryByTestId('marca-unidad-p2')).toBeNull()
+    })
+    it('producto en g confirmado: sigue «¿son gramos? confirmó que sí»', async () => {
+      H.lugaresLeer.mockResolvedValue(ok([{ ...CFG[0], productos: [{ id: 'p1', nombre: 'Harina ficticia', unidad: 'g', orden: 1 }] }]))
+      H.lineasDeEnvio.mockImplementation(async () => ok([{ producto_id: 'p1', cantidad: 3, gramos_confirmado: true, fuera_banda: false, fuera_confirmado: false }]))
+      await abrirLugar('manager', 'u-otro')
+      expect(screen.getByTestId('marca-unidad-p1').textContent).toBe('¿son gramos? confirmó que sí')
+    })
+  })
+
+  it('291: «Consumo» está al lado de Conteos y Stock y pide el consumo del área elegida (período por defecto)', async () => {
+    H.conteoRevision.mockResolvedValue(ok([]))
+    H_CONSUMO.mockResolvedValue({ ok: false, error: 'No tenés acceso al consumo de este local.', code: '42501' })
+    const u = userEvent.setup()
+    render(<InvRevisionConteos local="local-ficticio" rol="contador" usuario="u-c" />)
+    await u.click(screen.getByRole('tab', { name: 'Cocina' }))
+    await u.click(screen.getByRole('button', { name: 'Consumo' }))
+    expect(await screen.findByText('No tenés acceso al consumo de este local.')).toBeTruthy()
+    expect(H_CONSUMO).toHaveBeenCalledWith('local-ficticio', 'cocina', null, null)
   })
 })

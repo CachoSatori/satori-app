@@ -4,7 +4,8 @@
  * del navegador → «Guardar como PDF». «Exportar CSV» baja el anexo con todas las filas.
  */
 import { useEffect, useState } from 'react'
-import { getReporteMes, getLocalesClubParaRol, localActual, type LocalClub, cerrarMes, aClubError, fmtCreditos, getReporteAltas, type ReporteMes, type FilaReporte, type AltasPorCajero, getReporteVisitas, type VisitasPorUsuario, exportarReporte, exportarContactosOfertas } from '../../shared/api/club'
+import { getReporteMes, getLocalesClubParaRol, localActual, type LocalClub, cerrarMes, aClubError, fmtCreditos, getReporteAltas, type ReporteMes, type FilaReporte, type AltasPorCajero, getReporteVisitas, type VisitasPorUsuario, exportarReporte, exportarContactosOfertas, getInvitacionesMes } from '../../shared/api/club'
+import { InvitacionesMesTarjeta } from './InvitacionesMes'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { useAuth } from '../../shared/hooks/useAuth'
 import Comparacion from './Comparacion'
@@ -72,8 +73,9 @@ export default function Reportes() {
     if (!rep) return
     let datos: ReporteMes
     try { datos = await exportarReporte('html', `${mes}-01`, local) } catch (e) { setError(aClubError(e).message); return }
+    const inv = await getInvitacionesMes(`${mes}-01`, local).catch(() => null)   // mig 290; sin la 290, sin esa sección
     const { reporteHtml } = await import('./reporteHtml')
-    const url = URL.createObjectURL(new Blob([reporteHtml(datos)], { type: 'text/html' }))
+    const url = URL.createObjectURL(new Blob([reporteHtml(datos, inv)], { type: 'text/html' }))
     const w = window.open(url, '_blank')
     if (w) w.addEventListener('load', () => setTimeout(() => w.print(), 400))
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
@@ -82,8 +84,9 @@ export default function Reportes() {
     if (!rep) return
     let datos: ReporteMes
     try { datos = await exportarReporte('csv', `${mes}-01`, local) } catch (e) { setError(aClubError(e).message); return }
+    const inv = await getInvitacionesMes(`${mes}-01`, local).catch(() => null)
     const { reporteCsv } = await import('./reporteHtml')
-    descargarCsv(reporteCsv(datos), `club-satori-${datos.local}-${datos.mes}.csv`)
+    descargarCsv(reporteCsv(datos, inv), `club-satori-${datos.local}-${datos.mes}.csv`)
   }
   // Contactos de turistas para ofertas (solo owner): solo los que aceptaron, cada uno con su link de baja
   async function exportarContactos() {
@@ -171,6 +174,8 @@ export default function Reportes() {
             <div>Pendiente {crc(rep.pm.pendiente_crc)} · cargado en el mes {crc(rep.pm.cargos_mes_crc)} · pagado {crc(rep.pm.pagos_mes_crc)}</div>
             {rep.pm.nota && <div style={{ color: C.muted, fontSize: '0.85rem', marginTop: 4 }}>{rep.pm.nota}</div>}
           </Card>
+          {/* mig 290: invitación grupal del mes (mig 283), línea propia; en el PDF y el CSV también */}
+          <InvitacionesMesTarjeta mes={mes} local={local} />
           {rep.socios && (
             <Card>
               <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Socios del Local Club en este local</h3>

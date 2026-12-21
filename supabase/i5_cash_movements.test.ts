@@ -17,12 +17,17 @@ const LISTA_BLANCA: Record<string, string> = {
     'Firma del dueño 8-dic-2026 (PR #486): solo redefine reemplazar_pago_caja y delete_movement_cascade de la 206 ' +
     'con las mismas dos escrituras a cash_movements, sin escrituras nuevas; delete_supplier_credit no escribe cash_movements.',
   '272_fe_servicio_genera_pendiente.sql':
-    'Firma del dueño PENDIENTE, decisión del dueño 16-dic-2026 (PR #561): la FE de un proveedor de servicio marcado crea UNA ' +
+    'Firma del dueño 16-dic-2026 (PR #561), texto de firma corregido el 21-dic (hallazgo 434): la FE de un proveedor de servicio marcado crea UNA ' +
     'transferencia pendiente (insert, idempotente por clave) y, si llega una NC, solo antepone «⚠ REVISAR» a la descripción de ' +
     'ESE pendiente mientras siga pendiente; no toca montos, estados ni ningún otro movimiento.',
+  '289_cc_revisar_pendientes.sql':
+    'Firma del dueño 20-dic-2026 por pop-up (excepción I5 explícita), spec servicios-cuenta-corriente fase 3 (PR #596): si la factura de un servicio se reclasifica ' +
+    '(otra empresa, personal, otro local) o Hacienda la rechaza, SOLO antepone «⚠ REVISAR …» a la descripción del pendiente que ' +
+    'creó la 272 para ESA factura (grupo fe_servicio_272), una vez y mientras siga pendiente; nunca monto, estado, fecha, cuenta ' +
+    'ni otro movimiento. La nota de débito no crea movimiento (solo una fila de aviso en caja_pendiente_fe).',
 }
 /** Lo que está firmado hoy. Sumar una excepción exige tocar esta lista también (y la firma en el PR). */
-const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql']
+const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql', '289_cc_revisar_pendientes.sql']
 
 /**
  * Migraciones anteriores a la 225 que ya escriben en cash_movements (inventario al 5-dic-2026).
@@ -44,6 +49,29 @@ export function sinComentarios(sql: string): string {
 
 export function escribeCashMovements(sql: string): boolean {
   return ESCRITURA.test(sinComentarios(sql))
+}
+
+/**
+ * 289 (excepción acotada): cada escritura a cash_movements tiene que ser EXACTAMENTE un update que solo asigna
+ * `description`, filtra por SU movimiento (`m.id = v_mov`, primero), el pendiente (`m.status = 'pendiente'`), no repite el
+ * aviso (`position(...) = 0`) y exige el grupo de la 272 de ESA factura (`g.cash_movement_id = m.id and g.comprobante_id =
+ * p_comprobante` y `g.origen = 'fe_servicio_272'`), sin ningún `or`. Devuelve lo que no cumple (vacío = dentro de la excepción).
+ */
+export function escrituras289(sql: string): string[] {
+  const limpio = sinComentarios(sql)
+  const sentencias = limpio.split(';').filter(s => escribeCashMovements(s))
+  return sentencias.filter(s => {
+    const t = s.replace(/\s+/g, ' ').trim()
+    const m = /^update public\.cash_movements m set (.*?) where (.*)$/i.exec(t)
+    if (!m) return true
+    const set = m[1]
+    if (!/^description = /i.test(set) || /,\s*[a-z_]+\s*=/i.test(set.replace(/coalesce\([^)]*\)/gi, ''))) return true
+    const w = m[2]
+    // un «or» abre el filtro a otros movimientos: fuera de la excepción, esté donde esté
+    if (/\bor\b/i.test(w)) return true
+    return !(/^m\.id = v_mov and /i.test(w) && /m\.status = 'pendiente'/.test(w) && /position\(p_aviso in coalesce\(m\.description, ''\)\) = 0/.test(w)
+             && /g\.cash_movement_id = m\.id and g\.comprobante_id = p_comprobante and /.test(w) && /g\.origen = 'fe_servicio_272'/.test(w))
+  })
 }
 
 function migraciones(): { version: number; texto: string; archivo: string }[] {
@@ -73,6 +101,29 @@ describe('I5 · el flujo de compras y stock no escribe cash_movements', () => {
       expect(m, archivo).toBeDefined()
       expect(escribeCashMovements(m!.texto), archivo).toBe(true)
     }
+  })
+
+  it('la excepción de la 289 es SOLO la descripción del pendiente de la 272, si sigue pendiente, una vez (muerde)', () => {
+    expect(escrituras289(migs.find(m => m.archivo === '289_cc_revisar_pendientes.sql')!.texto)).toEqual([])
+    // variantes que la excepción NO cubre: cada una se marca
+    const base = "update public.cash_movements m set description = p_aviso || ' · ' || coalesce(m.description, '') " +
+      "where m.id = v_mov and m.status = 'pendiente' and position(p_aviso in coalesce(m.description, '')) = 0 " +
+      "and exists (select 1 from public.fe_pago_grupos g where g.cash_movement_id = m.id and g.comprobante_id = p_comprobante and g.origen = 'fe_servicio_272');"
+    expect(escrituras289(base)).toEqual([])
+    for (const [que, sql] of [
+      ['cambia el monto', base.replace('set description', 'set amount_crc = 0, description')],
+      ['cambia el estado', base.replace('set description', "set status = 'rechazado', description")],
+      ['no exige que siga pendiente', base.replace(" and m.status = 'pendiente'", '')],
+      ['no exige el grupo de la 272', base.replace(" and g.origen = 'fe_servicio_272'", '')],
+      ['no exige que el grupo sea de ESTA factura', base.replace(' and g.comprobante_id = p_comprobante', '')],
+      ['no filtra por su movimiento', base.replace('where m.id = v_mov and ', 'where ')],
+      ['su movimiento solo de adorno (otro id)', base.replace('m.id = v_mov', 'm.id = m.id')],
+      ['abre el filtro con un or', base.replace(" and m.status = 'pendiente'", " and m.status = 'pendiente' or true")],
+      ['or escondido en el exists', base.replace(' and g.comprobante_id = p_comprobante', ' or g.comprobante_id = p_comprobante')],
+      ['sin idempotencia', base.replace(" and position(p_aviso in coalesce(m.description, '')) = 0", '')],
+      ['inserta un movimiento', base + ' insert into public.cash_movements (id) values (gen_random_uuid());'],
+      ['borra un movimiento', base + ' delete from public.cash_movements where id = v_mov;'],
+    ] as const) expect(escrituras289(sql).length, que).toBeGreaterThan(0)
   })
 
   it('el inventario de legadas (< 225) es exacto', () => {

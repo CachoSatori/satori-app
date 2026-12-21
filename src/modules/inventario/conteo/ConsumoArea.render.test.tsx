@@ -79,4 +79,9 @@ describe('ConsumoArea', () => {
     await u.selectOptions(screen.getByLabelText('Desde'), '2026-10-26')
     expect(H.consumoLeer).toHaveBeenLastCalledWith('local-ficticio', 'barra', '2026-10-26', '2026-11-02')
   })
+  it('sin ningún costo el total es «—», no «₡ 0» (nunca un cero inventado)', async () => {
+    H.consumoLeer.mockResolvedValue({ ok: true, data: { ...RESP, seGastoCrc: 0, productos: RESP.productos.map(p => ({ ...p, colones: null })) } })
+    render(<ConsumoArea local="local-ficticio" area="barra" />)
+    expect((await screen.findByTestId('consumo-totales')).textContent).toMatch(/^Se gastó — ·/)
+  })
 })

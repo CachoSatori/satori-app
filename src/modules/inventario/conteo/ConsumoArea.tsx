@@ -39,6 +39,8 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const c = consumo.cobertura
   const fechasHasta = consumo.fechas.filter(f => f.sirven > 0)
   const fechasDesde = fechasHasta.filter(f => f.fecha < (consumo.hasta ?? ''))
+  // Nunca un cero inventado (RC-5): si ningún producto con consumo tiene costo, el total es «—», no «₡ 0».
+  const hayColones = consumo.productos.some(f => f.colones !== null && !f.negativo)
   return (
     <div className="cnt-paso" data-testid="consumo-area">
       <p className="cnt-nota" data-testid="consumo-periodo">
@@ -68,7 +70,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
         </Aviso>
       )}
       <p className="cnt-nota" data-testid="consumo-totales">
-        <strong>Se gastó {colonesTexto(consumo.seGastoCrc)}</strong> · debió gastarse — <small>(llega con las recetas)</small>
+        <strong>Se gastó {hayColones ? colonesTexto(consumo.seGastoCrc) : '—'}</strong> · debió gastarse — <small>(llega con las recetas)</small>
         {c.negativos > 0 && <> · {c.negativos} {c.negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
         {c.sinCosto > 0 && <> · {c.sinCosto} sin costo (no suman)</>}
       </p>

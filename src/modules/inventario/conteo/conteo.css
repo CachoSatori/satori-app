@@ -276,6 +276,9 @@
 .rec-insumos { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .rec-opciones { grid-template-columns: 1fr; margin-top: 0.5rem; }
 .rec-boton { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
+/* «Pendientes del jefe»: las listas y «Volver al inicio» del mismo ancho, 48 px de alto (mínimo 44). */
+.pend-lista { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.5rem 0; }
+.pend-lista .cnt-accion, .pend .cnt-pie .cnt-accion { width: 100%; min-height: 48px; }
 
 /* Recetario PR 2 · «Consumo» en el celular: una tarjeta por producto (ConsumoArea, useAngosto). */
 .cons-tarjetas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }

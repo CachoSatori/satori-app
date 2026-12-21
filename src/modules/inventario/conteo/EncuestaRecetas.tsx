@@ -92,7 +92,7 @@ export default function EncuestaRecetas({ fuente, area, onSalir }: { fuente: Fue
   )
   if (!enc) return <p className="cnt-nota" role="status">Cargando la lista…</p>
 
-  const salirBoton = <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={onSalir}>Volver al inicio</button></div>
+  const salirBoton = <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={onSalir}>Volver</button></div>
   if (!enc.activa || enc.preguntas.length === 0) return (
     <section className="cnt est cnt-paso enc" data-testid="recetas">
       <h2 className="cnt-titulo">{titulo}</h2>
@@ -141,7 +141,7 @@ export default function EncuestaRecetas({ fuente, area, onSalir }: { fuente: Fue
         {salteadas > 0 && <p className="cnt-nota">Las que saltaste vuelven al final de la lista la próxima vez.</p>}
         <div className="cnt-pie">
           <button type="button" className="cnt-accion texto" onClick={() => setPos(0)}>Revisar desde el principio</button>
-          <button type="button" className="cnt-accion primaria" onClick={onSalir}>Volver al inicio</button>
+          <button type="button" className="cnt-accion primaria" onClick={onSalir}>Volver</button>
         </div>
       </section>
     )

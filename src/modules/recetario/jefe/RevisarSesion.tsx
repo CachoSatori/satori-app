@@ -52,27 +52,36 @@ const ACCION: Record<string, string> = {
 export function EnviadasGerencia({ perfil }: { perfil: string | null }) {
   const [locales, setLocales] = useState<{ id: string; nombre: string }[] | null>(null)
   const [local, setLocal] = useState<string | null>(null)
-  const [leida, setLeida] = useState<{ local: string; lista: PropuestaGerencia[] } | null>(null)
+  // se leen todos los locales a la vez: el elegido de entrada es el primero con algo enviado (nunca un local fijo, RC-8)
+  const [porLocal, setPorLocal] = useState<Record<string, PropuestaGerencia[]> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [yo, setYo] = useState<string | null>(null)
   useEffect(() => {
-    void misLocales().then(r => { if (r.ok) { setLocales(r.data); setLocal(r.data[0]?.id ?? null) } else setError(r.error) })
-    if (perfil) void miNombreEmpleado(perfil).then(setYo)
-  }, [perfil])
-  useEffect(() => {
-    if (!local) return
     let vivo = true
-    void propuestasGerencia(local).then(r => { if (!vivo) return; if (r.ok) setLeida({ local, lista: r.data }); else setError(r.error) })
+    void misLocales().then(async r => {
+      if (!vivo) return
+      if (!r.ok) { setError(r.error); return }
+      setLocales(r.data)
+      const leidas = await Promise.all(r.data.map(l => propuestasGerencia(l.id)))
+      if (!vivo) return
+      const malo = leidas.find(x => !x.ok)
+      if (malo && !malo.ok) { setError(malo.error); return }
+      const m: Record<string, PropuestaGerencia[]> = {}
+      r.data.forEach((l, i) => { const x = leidas[i]; m[l.id] = x.ok ? x.data : [] })
+      setPorLocal(m)
+      setLocal(r.data.find(l => m[l.id].length > 0)?.id ?? r.data[0]?.id ?? null)
+    })
+    if (perfil) void miNombreEmpleado(perfil).then(n => { if (vivo) setYo(n) })
     return () => { vivo = false }
-  }, [local])
-  const lista = leida && leida.local === local ? leida.lista : null
+  }, [perfil])
+  const lista = porLocal && local ? porLocal[local] ?? [] : null
   if (error) return <p role="alert" className="field-error" style={{ padding: '1rem 1.5rem' }}>{error}</p>
   if (locales && locales.length === 0) return <p style={{ padding: '1rem 1.5rem' }}>No tenés locales asignados.</p>
   return (
     <div className="vt-content" style={{ padding: '1rem 1.5rem', maxWidth: 900 }} data-testid="enviadas-gerencia">
       {locales && locales.length > 1 && (
         <select aria-label="Local" value={local ?? ''} onChange={e => setLocal(e.target.value)} style={{ marginBottom: '0.75rem' }}>
-          {locales.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
+          {locales.map(l => <option key={l.id} value={l.id}>{l.nombre}{porLocal ? ` (${porLocal[l.id]?.length ?? 0})` : ''}</option>)}
         </select>
       )}
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0 0 0.75rem' }}>

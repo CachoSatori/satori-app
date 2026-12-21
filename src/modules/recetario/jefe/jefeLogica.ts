@@ -199,6 +199,8 @@ export interface LineaRev {
   /** Lo que traía la ficha (para preguntar si el número nuevo queda muy lejos). */
   antes: { cantidad: number; unidad: UnidadReceta } | null
   nota: string | null
+  /** Cómo la llama la ficha, sin la cantidad (para «es un ingrediente nuevo» y para buscar parecidas). */
+  nombreFicha?: string | null
   /** Texto de la duda para el dueño cuando no es un «No sé» a secas (p. ej. «es una preparación sin escribir»). */
   dudaTexto?: string | null
 }
@@ -260,7 +262,7 @@ export function revisionInicial(f: FichaJefe, datos: Pick<DatosJefe, 'insumos' |
       .filter(Boolean).join(' · ') || null
     const l: LineaRev = {
       k: `a${af.orden}`, ref, cantidad, unidad: u, noLleva: false, noSe: false, hueco: cual ? 'cual' : 'cuanto',
-      dicho: sinMonto(dicho) ?? sinMonto(nombre), deEncuesta: false, antes: null, nota: null,
+      dicho: sinMonto(dicho) ?? sinMonto(nombre), deEncuesta: false, antes: null, nota: null, nombreFicha: sinMonto(nombre),
     }
     // lo respondido en la encuesta (280) aparece cargado, para confirmar (D-RC-1)
     for (const [clave, r] of resp) {

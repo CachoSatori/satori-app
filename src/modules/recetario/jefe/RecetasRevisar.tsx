@@ -449,9 +449,9 @@ function HojaCual({ linea, datos, onElegir, onNuevo, onPrepSinEscribir, onNoLlev
   onNoLleva: () => void; onNoSe: () => void; onCerrar: () => void
 }) {
   const [busca, setBusca] = useState('')
-  const sug = useMemo(() => sugerencias(linea?.dicho ?? null, datos), [linea, datos])
+  const sug = useMemo(() => sugerencias(linea?.nombreFicha ?? linea?.dicho ?? null, datos), [linea, datos])
   const encontrados = useMemo(() => buscar(busca, datos), [busca, datos])
-  const nombreNuevo = (busca.trim() || linea?.dicho || '').trim()
+  const nombreNuevo = (busca.trim() || linea?.nombreFicha || linea?.dicho || '').trim()
   return (
     <div className="rj-hoja" role="dialog" aria-label="¿Cuál es?" data-testid="rj-hoja-cual">
       <p className="rj-hoja-titulo">{linea?.dicho ? <>En la ficha dice: «{linea.dicho}»</> : 'Agregar algo que falta'}</p>

@@ -62,7 +62,7 @@ describe('la revisión: borrador + lo que quedó afuera + la encuesta', () => {
     const r = revisionInicial(f, d)
     expect(r.lineas).toHaveLength(4)
     const [, , cual, cuanto] = r.lineas
-    expect(cual).toMatchObject({ hueco: 'cual', ref: null, cantidad: 40, unidad: 'g' })
+    expect(cual).toMatchObject({ hueco: 'cual', ref: null, cantidad: 40, unidad: 'g', nombreFicha: 'salsa de la casa' })
     expect(cuanto).toMatchObject({ hueco: 'cuanto', cantidad: null, unidad: 'g' })
     expect(cuanto.ref).toMatchObject({ tipo: 'insumo', id: ID(22) })
     expect(faltan(r, false)).toBe(2)

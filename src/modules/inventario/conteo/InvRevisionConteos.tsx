@@ -1,6 +1,6 @@
 // Inventario C3 · «Ver conteos»: revisión del encargado, aprobación (I16) y stock del área (funciones de la 244 y 247).
 // 247: con números «a confirmar», «Aprobar» queda apagado con el motivo y cada línea trae «Confirmar»
-// (inv_conteo_confirmar_fuera: owner o manager que no contó). Los errores de la base llegan traducidos, nunca crudos.
+// (inv_conteo_confirmar_fuera: el owner, o un manager que no contó). Los errores de la base llegan traducidos, nunca crudos.
 // Gerencia: owner y manager de su local aprueban; el contador lee. El manager de otro local recibe 42501 de la base y
 // la pantalla lo muestra. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
 // mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. «Esperado» es «—» hasta que haya

@@ -17,6 +17,7 @@ vi.mock('../shared/pantallasPausa', async (orig) => {
 })
 // Mig 274: la tarjeta de facturas sueltas tiene su propia prueba (FacturasSueltasInicio.render.test.tsx); acá no lee la base.
 vi.mock('./FacturasSueltasInicio', () => ({ FacturasSueltasInicio: () => null }))
+vi.mock('./RecetasParaPublicarInicio', () => ({ RecetasParaPublicarInicio: () => null }))   // Recetario PR 5: su propia prueba
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: { id: perfilId, role, is_active: true, full_name: 'Persona Ficticia' },

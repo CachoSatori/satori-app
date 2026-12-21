@@ -1,0 +1,17 @@
+/* Recetario → «Para publicar»: lo que tiene que convivir con la barra de abajo del celular (.shell-barra, z-index 900).
+   · La hoja «¿Qué es este cambio?» es un modal: va por encima de la barra (1000+, como los demás modales).
+   · «Publicar las N marcadas» se pega ARRIBA de la barra (--shell-barra-alto, igual que .cnt-hoja del conteo). */
+.pub-hoja-fondo { position: fixed; inset: 0; z-index: 1000; background: rgba(31, 33, 32, 0.35);
+  display: flex; align-items: flex-end; justify-content: center; }
+.pub-hoja { width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto; background: var(--c-fondo, #fff);
+  border-radius: 12px 12px 0 0; padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px)); }
+.pub-pie { position: sticky; bottom: 0; z-index: 5; background: var(--c-fondo, #fff); padding: 0.75rem 0;
+  border-top: 1px solid var(--c-linea); margin-top: 0.5rem; }
+@media (max-width: 1023px) {
+  .shell-contenido .pub-pie { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); }
+}
+/* Marca con área táctil de 44 px (la casilla sola mide 22). */
+.pub-marca { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 44px; min-height: 44px; margin-left: -11px; cursor: pointer; }
+.pub-marca input { width: 22px; height: 22px; accent-color: var(--c-oro); }
+/* Un botón que no se puede tocar (sin señal, publicando, ninguna marcada) se ve apagado. */
+.pub-vista button:disabled { opacity: 0.45; cursor: default !important; }

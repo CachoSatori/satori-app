@@ -244,4 +244,22 @@ describe('InvRevisionConteos', () => {
     expect(within(sin).getByText('sin total')).toBeTruthy()
     expect(within(sin).getByText('2 compras a confirmar')).toBeTruthy()
   })
+
+  describe('287 · la confirmación de unidad se lee según el producto', () => {
+    it('botella (por paquete) con «Sí, son N»: «¿paquetes? confirmó N»; nunca «¿son gramos?»', async () => {
+      H.lineasDeEnvio.mockImplementation(async () => ok([
+        { producto_id: 'p1', cantidad: 6000, gramos_confirmado: true, fuera_banda: false, fuera_confirmado: false },
+        { producto_id: 'p2', cantidad: 3, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]))
+      await abrirLugar('manager', 'u-otro')
+      expect(screen.getByTestId('marca-unidad-p1').textContent).toBe('¿paquetes? confirmó 6000')
+      expect(screen.getByTestId('fila-p1').textContent).not.toContain('¿son gramos?')
+      expect(screen.queryByTestId('marca-unidad-p2')).toBeNull()
+    })
+    it('producto en g confirmado: sigue «¿son gramos? confirmó que sí»', async () => {
+      H.lugaresLeer.mockResolvedValue(ok([{ ...CFG[0], productos: [{ id: 'p1', nombre: 'Harina ficticia', unidad: 'g', orden: 1 }] }]))
+      H.lineasDeEnvio.mockImplementation(async () => ok([{ producto_id: 'p1', cantidad: 3, gramos_confirmado: true, fuera_banda: false, fuera_confirmado: false }]))
+      await abrirLugar('manager', 'u-otro')
+      expect(screen.getByTestId('marca-unidad-p1').textContent).toBe('¿son gramos? confirmó que sí')
+    })
+  })
 })

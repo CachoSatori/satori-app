@@ -1,6 +1,9 @@
 -- ╔═══════════════════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 293 · Recetario PR 6 — esquema de vínculos (lo que se vende → ficha; ingrediente → producto)        ║
+-- ║ 298 · Recetario PR 6 — esquema de vínculos (lo que se vende → ficha; ingrediente → producto)        ║
 -- ╚═══════════════════════════════════════════════════════════════════════════════════════════════════╝
+--
+-- Número final 298 (renumerada desde la 293 el 21-dic por R16: la 294 y la 295 entraron antes a prod). Adentro de las funciones
+-- y de los comentarios de objetos quedan «293» y el código P0293: así las huellas son las mismas que las ya probadas en staging.
 --
 -- Spec: docs/specs/SPEC-recetario-consumo-por-producto.md §5 PR 6 (§2.3, §2.4, §2.5, §3.2–3.7, §4, §7, §10). Sin
 -- pantalla: la usan el PR 7 (Salud y ligar lo que se vende) y el PR 8 (ligar ingredientes). Decisiones del dueño del
@@ -41,19 +44,19 @@
 --     coordinador nada de acá es ejecutable por anon. La tablet sin usuario necesitará un grant (con firma) en el PR 8.
 --
 -- No toca: Caja ni cash_movements (I5), sagrados, cierres, inv_movimientos, inv_stock, inv_costos, la 291, las
--- funciones de la 246. No usa pg_net. Vuelta atrás: scripts/sql/293_rollback.sql. Pruebas, mutaciones y P2:
--- scripts/sql/293_pruebas.sql (+ .py).
+-- funciones de la 246. No usa pg_net. Vuelta atrás: scripts/sql/298_rollback.sql. Pruebas, mutaciones y P2:
+-- scripts/sql/298_pruebas.sql (+ .py).
 
 begin;
 
 -- ── 0. Guarda ──────────────────────────────────────────────────────────────────────────────────────────────────────
-do $guarda293$
+do $guarda298$
 declare v_mal text;
 begin
   if to_regclass('public.inv_receta_lotes') is null or to_regclass('public.inv_receta_retiros') is null
      or to_regprocedure('public._recetario_vigente(uuid,text,date)') is null or to_regprocedure('public._recetario_hoy()') is null
      or to_regprocedure('public._recetario_jefe(text,text,uuid,text)') is null then
-    raise exception '293: falta la 292 (lotes, retiros, vigente, jefe): se para sin tocar nada';
+    raise exception '298: falta la 292 (lotes, retiros, vigente, jefe): se para sin tocar nada';
   end if;
   if to_regprocedure('public.recetario_version_guardar(uuid,text,uuid,jsonb,jsonb)') is null
      or to_regprocedure('public.recetario_version_publicar(uuid,timestamptz)') is null
@@ -62,15 +65,15 @@ begin
      or to_regclass('public.pos_productos') is null or to_regclass('public.inv_producto_lugar') is null
      or (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'inv_productos'
           and column_name in ('unidad_base', 'contenido_base')) <> 2 then
-    raise exception '293: falta la 246, la 198, la 222 o la 244: se para sin tocar nada';
+    raise exception '298: falta la 246, la 198, la 222 o la 244: se para sin tocar nada';
   end if;
   if to_regclass('public.inv_receta_pos') is not null or to_regclass('public.inv_insumo_producto') is not null
      or to_regclass('public.inv_insumo_preguntas') is not null
      or to_regprocedure('public.inv_recetas_salud(text,integer)') is not null then
-    raise exception '293: lo de la 293 ya existe: se para sin tocar nada';
+    raise exception '298: lo de la 298 ya existe: se para sin tocar nada';
   end if;
-  if exists (select 1 from supabase_migrations.schema_migrations where version = '293') then
-    raise exception '293: la 293 ya está en el ledger: se para sin tocar nada';
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '298') then
+    raise exception '298: la 298 ya está en el ledger: se para sin tocar nada';
   end if;
   -- R13: las tres que se reemplazan tienen que ser las del repo (229, 229, 292 = staging, 21-dic)
   select string_agg(x.f, ', ') into v_mal
@@ -80,9 +83,9 @@ begin
     left join pg_proc p on p.oid = to_regprocedure(x.f)
    where p.oid is null or md5(p.prosrc) <> x.h;
   if v_mal is not null then
-    raise exception '293: cambió alguna función que se reemplaza (%): se para sin tocar nada', v_mal;
+    raise exception '298: cambió alguna función que se reemplaza (%): se para sin tocar nada', v_mal;
   end if;
-end $guarda293$;
+end $guarda298$;
 
 -- ── 1. Tablas ──────────────────────────────────────────────────────────────────────────────────────────────────────
 create table public.inv_insumo_preguntas (
@@ -235,7 +238,7 @@ create trigger trg_inv_insumo_producto_sin_truncate before truncate on public.in
 create trigger trg_inv_insumo_preguntas_sin_truncate before truncate on public.inv_insumo_preguntas
   for each statement execute function public._recetario_sin_truncate();
 
-do $rls293$
+do $rls298$
 declare t text;
 begin
   foreach t in array array['inv_receta_pos', 'inv_insumo_producto', 'inv_insumo_preguntas'] loop
@@ -243,7 +246,7 @@ begin
     execute format('revoke all on table public.%I from public, anon, authenticated', t);
     execute format('grant all on table public.%I to service_role', t);
   end loop;
-end $rls293$;
+end $rls298$;
 comment on table public.inv_receta_pos is
   'Mig 293 (N3). «Este código del PoS, en este local, es esta ficha» o «no gasta producto». Con fecha; se da de baja, no se borra. Sin plata. Escribe solo inv_receta_pos_lote.';
 comment on table public.inv_insumo_producto is
@@ -1103,7 +1106,7 @@ as $function$
 $function$;
 revoke all on function public._inv_freno_baja_articulo(uuid) from public, anon, authenticated;
 
--- inv_producto_activo: el MISMO cuerpo de la 229 con un agregado (marcado «293»): desactivar consulta el gancho.
+-- inv_producto_activo: el MISMO cuerpo de la 229 con un agregado (marcado «298»): desactivar consulta el gancho.
 create or replace function public.inv_producto_activo(p_id uuid, p_activo boolean)
 returns jsonb
 language plpgsql
@@ -1145,7 +1148,7 @@ $function$;
 revoke all on function public.inv_producto_activo(uuid, boolean) from public, anon, authenticated;
 grant execute on function public.inv_producto_activo(uuid, boolean) to authenticated;
 
--- ── 10. Deshacer: inv_receta_lote_deshacer de la 292 con la rama de los lotes de vínculos (marcada «293») ────────────
+-- ── 10. Deshacer: inv_receta_lote_deshacer de la 292 con la rama de los lotes de vínculos (marcada «298») ────────────
 create or replace function public.inv_receta_lote_deshacer(p_lote uuid)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -1210,7 +1213,7 @@ end $$;
 
 
 -- ── 11. Permisos ───────────────────────────────────────────────────────────────────────────────────────────────────
-do $permisos293$
+do $permisos298$
 declare f text;
 begin
   -- internas: nadie de afuera (las llaman las funciones de arriba, que corren como su dueño)
@@ -1231,7 +1234,7 @@ begin
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated, service_role', f);
   end loop;
-end $permisos293$;
+end $permisos298$;
 
 comment on function public.inv_recetas_salud(text, integer) is
   'Mig 293. Salud de recetas: venta con decisión, con ficha publicada y con costo confiable (la métrica), y lo que frena cada escalón. Sin colones. Gerencia de ese local.';

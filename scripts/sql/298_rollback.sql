@@ -1,10 +1,10 @@
--- 293 · Vuelta atrás del esquema de vínculos (Recetario PR 6).
+-- 298 · Vuelta atrás del esquema de vínculos (Recetario PR 6).
 -- Vuelve las tres funciones reemplazadas a su cuerpo anterior (el gancho de la 229 vacío, inv_producto_activo de la 229 e
 -- inv_receta_lote_deshacer de la 292: copiados tal cual), saca las funciones nuevas y saca las tres tablas SOLO si están
 -- vacías: si ya tienen vínculos o preguntas, se quedan (son decisiones de personas, regla de la 229) y se avisa; sin las
 -- funciones nadie las escribe ni las lee. Los lotes de «venta» e «ingredientes» quedan en inv_receta_lotes (292) y ya no
 -- se deshacen. Las fichas que crearon «se vende tal cual» o «pedir la ficha» quedan (son de la 246).
--- Con la 293 en el ledger de prod, la vuelta atrás va como migración nueva (regla 10). En staging, la fila del ledger
+-- Con la 298 en el ledger de prod, la vuelta atrás va como migración nueva (regla 10). En staging, la fila del ledger
 -- se saca a mano y aparte (no acá: R14).
 begin;
 drop function if exists public.inv_recetas_salud(text, integer);
@@ -132,7 +132,7 @@ grant execute on function public.inv_receta_lote_deshacer(uuid) to authenticated
 drop function if exists public._inv_vinculos_lote_deshacer(uuid, uuid);
 drop function if exists public._inv_vinculos_rol(text);
 
-do $vuelta293$
+do $vuelta298$
 begin
   if not exists (select 1 from public.inv_receta_pos) and not exists (select 1 from public.inv_insumo_producto)
      and not exists (select 1 from public.inv_insumo_preguntas) then
@@ -143,7 +143,7 @@ begin
     drop function if exists public._inv_vinculo_local();
     drop function if exists public._inv_pregunta_candado();
   else
-    raise notice '293 vuelta atrás: las tablas de vínculos y preguntas tienen datos de personas: se quedan (sin funciones que las usen)';
+    raise notice '298 vuelta atrás: las tablas de vínculos y preguntas tienen datos de personas: se quedan (sin funciones que las usen)';
   end if;
-end $vuelta293$;
+end $vuelta298$;
 commit;

@@ -1,12 +1,12 @@
--- 293_pruebas · Recetario PR 6: esquema de vínculos (N3 lo que se vende → ficha, N4 ingrediente → producto, N8 preguntas,
+-- 298_pruebas · Recetario PR 6: esquema de vínculos (N3 lo que se vende → ficha, N4 ingrediente → producto, N8 preguntas,
 -- lotes con deshacer, salud de recetas, el gancho de baja de producto).
 -- Corre en STAGING con el conector (o en una base con la 292), en UNA transacción descartada: aplica la 293 (salvo
 -- --ya-aplicada), corre los casos, cada MUTACIÓN (función rota a propósito con pg_get_functiondef + replace, en una
 -- subtransacción que se deshace), mide P2 (dato del lugar + volumen sintético: 300 fichas y 700 códigos), aplica el
--- rollback y termina en un error que descarta todo. Nunca prod. Se arma con scripts/sql/293_pruebas.py.
--- Resultado: «293-OK …» o «293-FALLAN …».
+-- rollback y termina en un error que descarta todo. Nunca prod. Se arma con scripts/sql/298_pruebas.py.
+-- Resultado: «298-OK …» o «298-FALLAN …».
 --
--- MARCADORES: «-- @@293@@» → cuerpo de la 293 sin begin/commit (vacío con --ya-aplicada); «-- @@293R@@» → rollback.
+-- MARCADORES: «-- @@298@@» → cuerpo de la 293 sin begin/commit (vacío con --ya-aplicada); «-- @@298R@@» → rollback.
 --
 -- Todo ficticio. Locales p293a y p293b. Usuarios: OW owner · CO contador · MA manager de A · MB manager de B · CK cocina
 -- de A. Empleados de A: JC jefe de Cocina (sin usuario) · JB jefe de Barra. Aparato DC (A, Cocina).
@@ -15,7 +15,7 @@
 -- Fichas: RA plato (IG 120 g, IM 30 ml) · RS preparación (IG 900 g, rinde 900 g) · RB plato (RS 40 g, IW 20 g).
 -- Códigos de A: C1 (60 % de la venta) · C2 (30 %) · C3 (10 %) · C4 · C5. De B: CB.
 begin;
--- @@293@@   (aquí va el cuerpo de la 293 sin begin/commit)
+-- @@298@@   (aquí va el cuerpo de la 293 sin begin/commit)
 create temp table _r293 (n serial, caso text, ok boolean, detalle text) on commit drop;
 create temp table _m293 (mut text, cae boolean) on commit drop;
 create function pg_temp.r(p_caso text, p_ok boolean, p_det text default null) returns void language sql as $f$
@@ -510,7 +510,7 @@ select pg_temp.r('P2 salud con 300 fichas y 700 códigos < 2000 ms (y el lote de
 
 -- ── vuelta atrás ──────────────────────────────────────────────────────────────────────────────────────────────────
 -- con datos, las tablas se quedan; las funciones nuevas se van; las tres reemplazadas vuelven a su cuerpo (md5)
--- @@293R@@   (aquí va el cuerpo del rollback sin begin/commit)
+-- @@298R@@   (aquí va el cuerpo del rollback sin begin/commit)
 select pg_temp.r('R1 rollback: funciones fuera, las reemplazadas con su md5 de la 229/292, tablas con datos se quedan',
   to_regprocedure('public.inv_recetas_salud(text,integer)') is null and to_regprocedure('public.inv_receta_pos_lote(uuid,text,jsonb)') is null
   and (select md5(prosrc) from pg_proc where oid = 'public._inv_freno_baja_articulo(uuid)'::regprocedure) = '5e5126a2265b0c8b9777aee1b430201e'
@@ -526,8 +526,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m293;
   if v_ok < v_esp or v_esp <> 30 or v_mut_mal > 0 then
-    raise exception '293-FALLAN: pasaron % de % (esperados 30) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t293.p2', true);
+    raise exception '298-FALLAN: pasaron % de % (esperados 30) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t293.p2', true);
   end if;
-  raise exception '293-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, current_setting('t293.p2', true);
+  raise exception '298-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, current_setting('t293.p2', true);
 end
 $fin$;

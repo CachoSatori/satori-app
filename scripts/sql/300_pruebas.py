@@ -8,12 +8,23 @@ import sys
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[2]
-SOL, UNE, JS, TOP = ('public._fe_exactas_por_soltar(text,jsonb)', 'public._fe_exactas_por_unir(text,jsonb)',
-                     'public._fe_pago_exactas_json(text,jsonb)', 'public.fe_pago_exactas_unir(text)')
+SOL, UNE, JS, TOP, ANO, FOT = ('public._fe_exactas_por_soltar(text,jsonb)', 'public._fe_exactas_por_unir(text,jsonb)',
+                     'public._fe_pago_exactas_json(text,jsonb)', 'public.fe_pago_exactas_unir(text)', 'public._fe_exacta_no_sola_anotar()',
+                               'public._fe_exactas_con_foto(jsonb)')
 # nombre → (función, texto que aparece UNA vez, reemplazo, casos que tienen que caer)
 MUT = {
     'une_empates': (UNE, "x.tipo = 'exacta'", 'true', {'U3'}),
-    'reune_deshechas': (UNE, 'and not g.vigente and g.motivo_suelta is null', 'and false', {'D1'}),   # la otra copia (TOP) también frena
+    'reune_deshechas': (UNE, 'where n.comprobante_id = x.comprobante)', 'where false)', {'D1', 'D4'}),   # la otra copia (TOP) también frena
+    'rastro_en_el_pago': (ANO, 'values (new.comprobante_id, new.deshecho_por)', 'select new.comprobante_id, new.deshecho_por where false', {'D1', 'D4'}),
+    'une_con_foto': (UNE, 'where cf.comprobante = x.comprobante)', 'where false)', {'F1', 'F2'}),
+    'no_suelta_con_foto': (SOL, 'when exists (select 1 from cf where', 'when false and exists (select 1 from cf where', {'F2'}),
+    'sin_documento': (FOT, "d.id = (e ->> 'document_id')::uuid", 'false', {'F2'}),
+    'ventana_1': (JS, 'abs(b.fp - a.fp)) <= 7', 'abs(b.fp - a.fp)) <= 1', {'R11'}),
+    'ventana_60': (JS, 'abs(b.fp - a.fp)) <= 7', 'abs(b.fp - a.fp)) <= 60', {'R11'}),
+    'usd_soltar': (SOL, "abs(case when c.moneda = 'USD' then m.amount_usd else m.amount_crc end) as monto", 'abs(m.amount_crc) as monto', {'S11'}),
+    'sin_hacienda': (SOL, "or exists (select 1 from public.fe_respuestas r where r.clave = c.clave and r.mensaje = 'rechazado')", '', {'S12'}),
+    'rechazado_cuenta_en_aviso': (JS, "where g.vigente and m.status is distinct from 'rechazado' and m.location_id", 'where g.vigente and m.location_id', {'R12'}),
+    'apagado_de_fabrica': (None, 'alter table public.compras_avisos_local alter column exactas_solas set default false', '', {'L4'}),
     'sin_descarte_211': (UNE, 'and not exists (select 1 from public.fe_servicio_pago_descartes d', 'and not exists (select 1 from public.fe_servicio_pago_descartes d join pg_class on false', {'D3'}),
     'sin_interruptor': (UNE, 'where a.location_id = x.location_id), true)', 'where false), true)', {'L2', 'L5'}),
     'local_no_estricto': (UNE, 'puede_ver_local_estricto', 'puede_ver_local', {'L3'}),
@@ -32,7 +43,6 @@ MUT = {
     # el check fe_pago_grupos_motivo_chk no deja soltar lo de una persona: la corrida entera falla y nada más se une
     'suelta_lo_de_personas': (SOL, "and g.origen = 'exacta_auto'", '', {'L4', 'L5'}),
     'sin_red_de_escritura': (TOP, "v_error := sqlstate;", 'raise;', {'E1'}),
-    'candado_mudo': (TOP, "if v_soltadas > 0 then", 'if false then', {'S1'}),
 }
 
 
@@ -50,20 +60,23 @@ def lit(x):
 
 def mutacion(nombre, m300):
     fn, viejo, nuevo, casos = MUT[nombre]
-    ini = m300.index('create function ' + fn.split('(')[0] + '(')
-    n = m300[ini:m300.index('$function$;', ini)].count(viejo)
-    if n != 1:
-        sys.exit(f'mutación {nombre}: el texto aparece {n} veces en {fn}')
+    if fn is None:   # una sentencia suelta
+        rompe = viejo + ';'
+    else:
+        ini = m300.index('create function ' + fn.split('(')[0] + '(')
+        n = m300[ini:m300.index('$function$;', ini)].count(viejo)
+        if n != 1:
+            sys.exit(f'mutación {nombre}: el texto aparece {n} veces en {fn}')
+        rompe = (f"d := pg_get_functiondef({lit(fn)}::regprocedure); if position({lit(viejo)} in d) = 0 then raise exception 'NOCALZA'; end if; "
+                 f"execute replace(d, {lit(viejo)}, {lit(nuevo)});")
     otra = ''
     if nombre == 'reune_deshechas':   # la segunda copia, dentro de fe_pago_exactas_unir
-        otra = (f"d := pg_get_functiondef({lit(TOP)}::regprocedure); execute replace(d, 'and not g.vigente and g.motivo_suelta is null', 'and false');")
+        otra = (f"d := pg_get_functiondef({lit(TOP)}::regprocedure); execute replace(d, 'where n.comprobante_id = c.id)', 'where false)');")
     return f"""do $mut$
 declare d text; r jsonb; v text;
 begin
   begin
-    d := pg_get_functiondef({lit(fn)}::regprocedure);
-    if position({lit(viejo)} in d) = 0 then raise exception 'NOCALZA'; end if;
-    execute replace(d, {lit(viejo)}, {lit(nuevo)}); {otra}
+    {rompe} {otra}
     r := pg_temp.correr();
     raise exception 'DESHACER';
   exception when others then if sqlerrm <> 'DESHACER' then r := jsonb_build_array(jsonb_build_object('caso', sqlerrm, 'ok', false)); end if;
@@ -114,13 +127,25 @@ create temp table _antes300 on commit drop as select (select prosrc from pg_proc
     raise exception 'DESHACER';
   exception when others then if sqlerrm <> 'DESHACER' then v := sqlerrm; end if; end;
   insert into _r300 (caso, ok, det) values ('V1 vuelta atrás con uniones de la app: siguen y se pueden deshacer', v like 'rfa/exacta_auto sin unir %deshecho%', v);
+  -- volver a aplicar después de una vuelta atrás con datos: funciona y respeta uniones, lo deshecho y el local apagado
+  begin
+    perform pg_temp.pago('rb', 's1', 5, 3400), pg_temp.fe('rfb', 92, 1, 5, 3400), pg_temp.pago('rc', 's1', 5, 3500), pg_temp.fe('rfc', 93, 1, 5, 3500); perform pg_temp.unir();
+    perform pg_temp.ver(pg_temp.ow(), format('select public.fe_pago_grupo_deshacer(%L)::text', pg_temp.id('rc')));
+    insert into public.compras_avisos_local (location_id, exactas_solas) values ('prueba-300b', false);
+    execute (select t.v from _txt300 t where t.k = 'atras'); execute (select t.v from _txt300 t where t.k = 'mig'); perform pg_temp.unir();
+    v := pg_temp.g('rb') || ' ' || pg_temp.g('rc') || ' ' || (select exactas_solas::text from public.compras_avisos_local where location_id = 'prueba-300b');
+    update public.cash_movements set status = 'rechazado' where id = pg_temp.id('rb'); perform pg_temp.unir(); v := v || ' ' || pg_temp.mot('rb');
+    raise exception 'DESHACER';
+  exception when others then if sqlerrm <> 'DESHACER' then v := sqlerrm; end if; end;
+  insert into _r300 (caso, ok, det) values ('V3 volver a aplicar después de una vuelta atrás con datos', v = 'rfb/exacta_auto - false pago_rechazado', v);
   execute (select t.v from _txt300 t where t.k = 'atras');
   insert into _r300 (caso, ok, det) select 'V2 vuelta atrás sin uniones: funciones, permisos, checks y columnas de antes',
     x.src = (select prosrc from pg_proc where oid = 'public.fe_pago_exactas(text,boolean)'::regprocedure)
     and x.acl = (select proacl::text from pg_proc where oid = 'public.fe_pago_exactas(text,boolean)'::regprocedure)
     and x.chk = (select string_agg(conname || pg_get_constraintdef(oid), '|' order by conname) from pg_constraint where conrelid = 'public.fe_pago_grupos'::regclass)
     and x.cols = (select string_agg(attname || attnotnull::text, '|' order by attnum) from pg_attribute where attrelid in ('public.fe_pago_grupos'::regclass, 'public.compras_avisos_local'::regclass) and attnum > 0 and not attisdropped)
-    and not exists (select 1 from pg_proc where proname in ('fe_pago_exactas_unir', '_fe_exactas_por_unir', '_fe_exactas_por_soltar', '_fe_pago_exactas_json')), null from _antes300 x;
+    and to_regclass('public.fe_exacta_no_sola') is null and not exists (select 1 from pg_trigger where tgname = 'trg_fe_pago_grupos_no_sola')
+    and not exists (select 1 from pg_proc where proname in ('fe_pago_exactas_unir', '_fe_exactas_por_unir', '_fe_exactas_por_soltar', '_fe_pago_exactas_json', '_fe_exactas_con_foto', '_fe_exacta_no_sola_anotar')), null from _antes300 x;
 end $r$;"""
     s = leer('scripts/sql/300_pruebas.sql')
     for marca, t in (('\n-- @@SIEMBRA@@\n', s264[:s264.index(corte)]), ('\n-- @@GUARDA@@\n', guarda),

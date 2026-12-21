@@ -442,10 +442,12 @@ export function parsearPagoExactas(raw: unknown): Map<string, ParExacto> {
 }
 
 /** Mig 300: una unión que había hecho la app y la app soltó porque dejó de ser cierta. */
-export type MotivoSuelta = 'monto_distinto' | 'pago_cambio' | 'factura_no_cuenta'
+export type MotivoSuelta = 'monto_distinto' | 'pago_cambio' | 'factura_no_cuenta' | 'factura_con_foto'
 export interface PagoSuelto { movimiento: string; comprobante: string; motivo: MotivoSuelta; moneda: string; monto: number | null; esperado: number | null; pagado: boolean }
 /** El cruce con todo lo de los pagos exactos: `app` = pagos cuya factura unió la app (sin una persona). */
-export interface CruceAlDia { conc: Conciliacion; exactas: Map<string, ParExacto> | null; app: Set<string>; soltadas: Map<string, PagoSuelto> }
+export interface CruceAlDia { conc: Conciliacion; exactas: Map<string, ParExacto> | null; app: Set<string>; soltadas: Map<string, PagoSuelto>
+  /** Por qué la app no pudo unir esta vez (código de la base, o «sin respuesta»); null = todo bien. */
+  errorUnir: string | null }
 
 export function parsearUnionesApp(raw: unknown): Pick<CruceAlDia, 'app' | 'soltadas'> {
   const r = obj(raw)
@@ -455,7 +457,7 @@ export function parsearUnionesApp(raw: unknown): Pick<CruceAlDia, 'app' | 'solta
     const o = obj(x)
     const movimiento = txt(o.movimiento), comprobante = txt(o.comprobante)
     if (!movimiento || !comprobante) continue
-    const motivo = o.motivo === 'pago_cambio' || o.motivo === 'factura_no_cuenta' ? o.motivo : 'monto_distinto'
+    const motivo = o.motivo === 'pago_cambio' || o.motivo === 'factura_no_cuenta' || o.motivo === 'factura_con_foto' ? o.motivo : 'monto_distinto'
     soltadas.set(movimiento, { movimiento, comprobante, motivo, moneda: txt(o.moneda) ?? 'CRC', monto: num(o.monto), esperado: num(o.esperado),
                                pagado: o.pago_estado === 'aprobado' })
   }
@@ -475,9 +477,12 @@ export function textoOtroPago(tipo: 'ya_unida' | 'unida_con_otro', n: number, ot
     ? `Ya hay otro pago ${cual} unido a la factura electrónica que calza con este: revisá si está repetido.`
     : `Hay ${n > 2 ? `${n - 1} pagos más` : 'otro pago'} por lo mismo, sin factura ${cual}: revisá si está repetido.`
 }
+export const textoErrorUnir = (codigo: string) =>
+  `La app no pudo unir sola los pagos con su factura (${codigo}). Lo intenta de nuevo al abrir; mientras tanto se confirman a mano. Si sigue mañana, avisá al dueño.`
 export function textoPagoSuelto(s: PagoSuelto): string {
   const por = s.motivo === 'pago_cambio' ? 'le cambiaron el proveedor o el local'
     : s.motivo === 'factura_no_cuenta' ? 'esa factura ya no cuenta (se descartó, se pasó a otro lado o Hacienda la rechazó)'
+    : s.motivo === 'factura_con_foto' ? 'hay una foto de esa factura en la Bandeja que no es de este pago'
     : s.esperado === null || s.monto === null ? 'los montos ya no son iguales'
     : `el pago es de ${monto(s.monto, s.moneda)} y la factura ahora es de ${monto(s.esperado, s.moneda)}`
   return `⚠ La app soltó este pago de su factura electrónica: ${por}. ${s.pagado ? 'Ya está pagado: revisalo.' : 'Revisalo antes de pagar.'}`

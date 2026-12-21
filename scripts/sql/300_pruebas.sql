@@ -15,9 +15,20 @@ select pg_temp.prov('s1', 1), pg_temp.prov('s2', 2);
 create temp table _txt300 (k text primary key, v text) on commit drop;
 grant select on _txt300 to public;
 
-create function pg_temp.unir(p_u uuid default null, p_l text default 'prueba-264a') returns jsonb language plpgsql as $$
+create function pg_temp.unir1(p_u uuid default null, p_l text default 'prueba-264a') returns jsonb language plpgsql as $$
 declare v text := pg_temp.ver(coalesce(p_u, pg_temp.ow()), format('select public.fe_pago_exactas_unir(%L)::text', p_l));
 begin return case when v like 'ERR %' then jsonb_build_object('error', v) else v::jsonb end; end $$;
+-- como la pantalla: llama hasta que deja de decir «releer»; unidas y soltadas_ahora, sumadas
+create function pg_temp.unir(p_u uuid default null, p_l text default 'prueba-264a') returns jsonb language plpgsql as $$
+declare j jsonb; u int := 0; s int := 0;
+begin
+  for i in 1 .. 6 loop
+    j := pg_temp.unir1(p_u, p_l);
+    u := u + coalesce((j ->> 'unidas')::int, 0); s := s + coalesce((j ->> 'soltadas_ahora')::int, 0);
+    exit when not coalesce((j ->> 'releer')::boolean, false);
+  end loop;
+  return j || jsonb_build_object('unidas', u, 'soltadas_ahora', s);
+end $$;
 create function pg_temp.leer() returns jsonb language sql as $$ select pg_temp.ver(pg_temp.ow(), 'select public.fe_pago_exactas(''prueba-264a'')::text')::jsonb $$;
 -- la unión vigente de un pago: «fa/exacta_auto» o «-»
 create function pg_temp.g(p text) returns text language sql as $$
@@ -50,8 +61,15 @@ create function pg_temp.h() returns text language sql as $$ select md5(string_ag
 create function pg_temp.hace(p text, i interval) returns void language sql as $$
   update public.fe_pago_grupos g set confirmado_en = now() - i where g.vigente and g.cash_movement_id = pg_temp.id($1) $$;
 
+-- compras vigentes en el inventario de un producto: «foto:1»
+create function pg_temp.inv(p uuid) returns text language plpgsql as $$ begin
+  perform pg_temp.ver(pg_temp.ow(), 'select public.inv_compras_sincronizar(''prueba-264a'')::text');
+  return (select coalesce(string_agg(x.origen || ':' || x.n, ' ' order by x.origen), '-')
+            from (select origen, count(*) as n from public.inv_movimientos where producto_id = p and estado in ('vigente', 'a_confirmar') group by origen) x);
+end $$;
+
 create function pg_temp.casos() returns table (caso text, ok boolean, detalle text) language plpgsql as $$
-declare j jsonb; w jsonb; v text; h text; n integer;
+declare j jsonb; w jsonb; v text; h text; doc uuid; prod uuid;
 begin
   -- ── Unir
   perform pg_temp.pago('pa', 's1', 10, 4381, 'proforma'), pg_temp.fe('fa', 1, 1, 9, 4380.62);
@@ -85,6 +103,12 @@ begin
   insert into public.fe_servicio_pago_descartes (comprobante_id, cash_movement_id, location_id, por, rol) values (pg_temp.id('fk'), pg_temp.id('pk'), 'prueba-264a', pg_temp.ow(), 'owner');
   j := pg_temp.unir();
   caso := 'D3'; ok := pg_temp.g('pk') = '-'; detalle := '«No es este pago» (211) también frena'; return next;
+  -- editar un pago en Caja Diaria = pago nuevo + borrado del viejo en cascada (reemplazar_pago_caja; el real, en 300_concurrencia.py)
+  perform pg_temp.pago('pe1', 's1', 12, 5150), pg_temp.fe('fpe', 32, 1, 12, 5150); perform pg_temp.unir(); v := pg_temp.g('pe1');
+  perform pg_temp.ver(pg_temp.ow(), format('select public.fe_pago_grupo_deshacer(%L)::text', pg_temp.id('pe1')));
+  delete from public.cash_movements where id = pg_temp.id('pe1'); perform pg_temp.pago('pe2', 's1', 12, 5150); j := pg_temp.unir();
+  caso := 'D4'; ok := v = 'fpe/exacta_auto' and pg_temp.g('pe2') = '-' and pg_temp.t(j, 'pe2') = 'exacta' and (select por = pg_temp.ow() from public.fe_exacta_no_sola where comprobante_id = pg_temp.id('fpe'));
+  detalle := 'deshecha y después editado el pago (id nuevo): tampoco se vuelve a unir sola'; return next;
 
   -- ── Pago duplicado
   perform pg_temp.pago('p1', 's1', 8, 7700), pg_temp.fe('f1', 41, 1, 8, 7700); j := pg_temp.unir();
@@ -112,6 +136,35 @@ begin
   perform pg_temp.fe('fz', 44, 1, 33, 9900), pg_temp.pago('z1', 's1', 33, 9900), pg_temp.pago('z2', 's1', 31, 9900); j := pg_temp.unir();
   caso := 'R10'; ok := pg_temp.g('z1') = 'fz/exacta_auto' and pg_temp.t(j, 'z2') = 'ya_unida:z1' and pg_temp.t(j, 'z1') = 'unida_con_otro:z2';
   detalle := 'los dos ya estaban: se une el más cercano (264) y los dos avisan'; return next;
+
+  perform pg_temp.fe('fy', 45, 1, 25, 9950), pg_temp.pago('y1', 's1', 25, 9950), pg_temp.fe('fx', 46, 1, 25, 9960), pg_temp.pago('x7', 's1', 25, 9960); perform pg_temp.unir();
+  perform pg_temp.pago('y2', 's1', 18, 9950), pg_temp.pago('x8', 's1', 17, 9960); j := pg_temp.unir();
+  caso := 'R11'; ok := pg_temp.t(j, 'y2') = 'ya_unida:y1' and pg_temp.t(j, 'x8') = '-'; detalle := 'avisa hasta 7 días; a 8 no'; return next;
+  perform pg_temp.fe('fh', 47, 1, 24, 9970), pg_temp.pago('h1', 's1', 24, 9970); perform pg_temp.conf('h1');
+  update public.cash_movements set status = 'rechazado' where id = pg_temp.id('h1'); perform pg_temp.pago('h2', 's1', 23, 9970); j := pg_temp.unir();
+  caso := 'R12'; ok := pg_temp.g('h1') = 'fh/exacta_264' and pg_temp.t(j, 'h2') = '-'; detalle := 'el pago unido está rechazado: no hay otro pago del que avisar'; return next;
+
+  -- ── Factura con foto: la compra no puede entrar dos veces al inventario
+  perform pg_temp.pago('o1', 's1', 20, 7201, 'factura'); select d.id into doc from public.documents d where d.linked_movement_id = pg_temp.id('o1');
+  update public.documents d set raw_json = d.raw_json || '{"items":[{"descripcion":"x","unidad":"Unid","cantidad":1}]}' where d.id = doc;
+  insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, creado_por, creado_rol)
+    values ('prueba-264a', 'Producto ficticio 300', 'ud', 'cocina', 'alimentos', (select c.id from public.pl_cuentas c where c.activo order by c.id limit 1), pg_temp.ow(), 'owner') returning id into prod;
+  v := pg_temp.ver(pg_temp.ow(), format('select public.inv_foto_confirmar(%L, 0, 0, ''producto'', %L, 1, 1, 7201)::text', doc, prod));
+  update public.cash_movements set status = 'rechazado' where id = pg_temp.id('o1'); perform pg_temp.fe('fo', 48, 1, 20, 7201);
+  insert into public.inv_linea_producto (location_id, proveedor, llave, unidad, producto_id, factor, creado_por, creado_rol)
+    select 'prueba-264a', c.emisor_cedula, public._inv_llave(l.codigo_comercial, l.cabys, l.detalle, public._inv_unidad(l.unidad, l.unidad_comercial)),
+           coalesce(public._inv_unidad(l.unidad, l.unidad_comercial), 'ud'), prod, 1, pg_temp.ow(), 'owner'
+      from public.fe_lineas l join public.fe_comprobantes c on c.id = l.comprobante_id where c.id = pg_temp.id('fo');
+  h := pg_temp.inv(prod); perform pg_temp.pago('o2', 's1', 19, 7201); j := pg_temp.unir();
+  caso := 'F1'; ok := h ~ '^[a-z]+:1$' and pg_temp.inv(prod) = h and pg_temp.g('o2') = '-' and pg_temp.t(j, 'o2') = 'exacta' and pg_temp.fj(j, 'fo') ->> 'document_id' = doc::text;
+  detalle := 'pago con foto rechazado y recargado sin foto: la factura sigue con su foto y la compra entra una vez · ' || h || ' → ' || pg_temp.inv(prod) || ' · ' || left(v, 60); return next;
+  perform pg_temp.pago('o3', 's1', 16, 71301), pg_temp.fe('fo3', 49, 1, 16, 71301); perform pg_temp.unir(); v := pg_temp.g('o3');
+  insert into public.documents (image_path, sha256, tipo, raw_json, estado, created_at)
+    values ('prueba-300/o3.jpg', md5('foto-300-o3'), 'factura', jsonb_build_object('tipo', 'factura', 'moneda', 'CRC', 'total', 71301, 'proveedor_cedula', pg_temp.ced(1)), 'nuevo', pg_temp.tt(15));
+  j := pg_temp.unir(null, null); w := pg_temp.unir(null, null); w := w || jsonb_build_object('unidas', (w ->> 'unidas')::int + (pg_temp.unir() ->> 'unidas')::int);   -- y leyendo solo el local
+  caso := 'F2'; ok := v = 'fo3/exacta_auto' and pg_temp.g('o3') = '-' and pg_temp.mot('o3') = 'factura_con_foto' and pg_temp.fj(j, 'fo3') ->> 'estado' = 'conciliada'
+    and pg_temp.sol(j, 'o3') ->> 'motivo' = 'factura_con_foto' and (w ->> 'unidas')::int + (w ->> 'soltadas_ahora')::int = 0;
+  detalle := 'la foto llega después de unir: se suelta, la factura cruza con su foto y no va y viene · ' || pg_temp.mot('o3') || ' · ' || (pg_temp.fj(j, 'fo3') ->> 'estado'); return next;
 
   -- ── Lo que deja de ser cierto
   update public.cash_movements set status = 'rechazado' where id = pg_temp.id('z1'); j := pg_temp.unir();
@@ -156,6 +209,18 @@ begin
   update public.cash_movements set status = 'rechazado' where id = pg_temp.id('pa'); j := pg_temp.unir();
   caso := 'S10'; ok := pg_temp.g('pa') = 'fa/exacta_264'; detalle := 'lo que confirmó una persona no lo suelta la app'; return next;
 
+  perform pg_temp.pago('u1', 's1', 7, 1), pg_temp.fe('fu', 64, 1, 7, 150.25), pg_temp.pago('u2', 's1', 7, 6950), pg_temp.fe('fu2', 65, 1, 7, 6950);
+  update public.fe_comprobantes set moneda = 'USD', tipo_cambio = 500 where id = pg_temp.id('fu'); update public.cash_movements set amount_crc = 0, amount_usd = 150.25 where id = pg_temp.id('u1');
+  perform pg_temp.unir(); j := pg_temp.unir();
+  caso := 'S11'; ok := pg_temp.g('u1') = 'fu/exacta_auto' and pg_temp.mot('u1') = '-'; detalle := 'en dólares: se une y no se suelta'; return next;
+  -- fuera de los 120 días del cruce (acá: con el cruce vacío) las reglas que no son del monto siguen valiendo
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.ow(), 'role', 'authenticated')::text, true);
+  v := (select count(*)::text from public._fe_exactas_por_soltar('prueba-264a', '{}') x where x.movimiento = pg_temp.id('u2'));
+  insert into public.fe_respuestas (clave, mensaje, fuente, huella) values (pg_temp.clave(65), 'rechazado', 'prueba-300', md5('r300') || md5('r300b'));
+  v := v || (select string_agg(x.motivo, ',') from public._fe_exactas_por_soltar('prueba-264a', '{}') x where x.movimiento = pg_temp.id('u2'));
+  perform set_config('request.jwt.claims', '', true);
+  caso := 'S12'; ok := v = '0factura_no_cuenta'; detalle := 'factura vieja que Hacienda rechaza: se suelta · ' || coalesce(v, 'null'); return next;
+
   -- ── Interruptor y locales
   perform pg_temp.pago('l1', 's1', 4, 5200), pg_temp.fe('fl1', 71, 1, 4, 5200);
   v := pg_temp.ver((select ma from _u300), 'insert into public.compras_avisos_local (location_id, exactas_solas) values (''prueba-264a'', false) returning ''entró''');
@@ -164,6 +229,7 @@ begin
   update public.cash_movements set status = 'rechazado' where id = pg_temp.id('p1'); j := pg_temp.unir();
   caso := 'L2'; ok := v = 'entró' and pg_temp.g('l1') = '-' and pg_temp.t(j, 'l1') = 'exacta' and pg_temp.g('p1') = '-'; detalle := 'apagado por el owner: no une (queda el botón) y lo que dejó de ser cierto se suelta igual · ' || v; return next;
   delete from public.compras_avisos_local where location_id = 'prueba-264a';
+  insert into public.compras_avisos_local (location_id, avisos_manager) values ('prueba-264a', true);   -- la fila de los avisos no dice nada de esto: prendido
   insert into public.compras_avisos_local (location_id, exactas_solas) values ('prueba-300b', false);
   -- otro local con su pareja
   perform pg_temp.pago('b1', 's1', 4, 5300), pg_temp.fe('fb1', 72, 1, 4, 5300), pg_temp.pago('c1', 's1', 4, 5400), pg_temp.fe('fc1', 73, 1, 4, 5400);

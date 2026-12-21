@@ -1,9 +1,11 @@
 -- Vuelta atrás de la 300 (exactas solas). Como migración NUEVA (regla 10: el .sql de la 300 se queda en main), junto con el revert
 -- de la pantalla. Solo con firma. Para apagarla sin volver atrás: update compras_avisos_local set exactas_solas = false (por local).
 --   · Saca fe_pago_exactas_unir y las tres internas; fe_pago_exactas vuelve letra por letra a la 264.
---   · Las uniones que hizo la app NO se deshacen: son parejas exactas y se deshacen de a una con fe_pago_grupo_deshacer. Si hay
---     alguna, quedan el origen 'exacta_auto', motivo_suelta y confirmado_por sin NOT NULL (es el rastro: no se inventa una
---     persona). Ojo: sin la 300 nadie las suelta si el pago cambia después. Si no hay ninguna, el esquema queda como en la 299.
+--   · Las uniones que hizo la app NO se deshacen: son parejas exactas y se deshacen de a una con fe_pago_grupo_deshacer. Lo que tiene
+--     datos se queda, para no perder el rastro y para que volver a aplicar la 300 (con otro número) funcione y respete todo:
+--     origen 'exacta_auto', motivo_suelta y confirmado_por sin NOT NULL (si hay uniones de la app), fe_exacta_no_sola (si alguien
+--     deshizo alguna) y exactas_solas (si algún local está apagado). Sin datos, el esquema queda como en la 299.
+--   · Ojo: sin la 300 nadie suelta esas uniones si el pago cambia después.
 begin;
 drop function public.fe_pago_exactas_unir(text);
 create or replace function public.fe_pago_exactas(p_local text default null, p_con_cruce boolean default false)
@@ -42,9 +44,17 @@ comment on function public.fe_pago_exactas(text, boolean) is
 drop function public._fe_pago_exactas_json(text, jsonb);
 drop function public._fe_exactas_por_unir(text, jsonb);
 drop function public._fe_exactas_por_soltar(text, jsonb);
-alter table public.compras_avisos_local drop column exactas_solas;
+drop function public._fe_exactas_con_foto(jsonb);
+drop trigger trg_fe_pago_grupos_no_sola on public.fe_pago_grupos;
+drop function public._fe_exacta_no_sola_anotar();
 do $rollback300$
 begin
+  if not exists (select 1 from public.compras_avisos_local where not exactas_solas) then
+    alter table public.compras_avisos_local drop column exactas_solas;
+  end if;
+  if not exists (select 1 from public.fe_exacta_no_sola) then
+    drop table public.fe_exacta_no_sola;
+  end if;
   if exists (select 1 from public.fe_pago_grupos where origen = 'exacta_auto') then
     raise notice '300: hay uniones de la app: se quedan con su rastro';
   else

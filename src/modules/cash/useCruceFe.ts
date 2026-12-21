@@ -7,7 +7,7 @@ import type { Conciliacion, CruceAlDia } from '../../shared/fe/cruce'
 export const ROLES_CRUCE = ['owner', 'manager', 'contador']
 
 type Cruce = Omit<CruceAlDia, 'conc'> & { conc: Conciliacion | null }
-const SIN: Cruce = { conc: null, exactas: null, app: new Set(), soltadas: new Map() }
+const SIN: Cruce = { conc: null, exactas: null, app: new Set(), soltadas: new Map(), errorUnir: null }
 
 // Mig 300: abrir Pendientes une solos los pagos con su factura exacta y trae el cruce ya al día, en UNA llamada
 // (getCruceAlDia; si falla, lee como antes). No toca ningún pago.

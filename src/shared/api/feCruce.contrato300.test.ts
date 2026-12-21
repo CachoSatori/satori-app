@@ -26,12 +26,24 @@ describe('getCruceAlDia', () => {
     expect(sb.rpc.mock.calls).toEqual([['fe_pago_exactas_unir', { p_local: null }]])
     expect(r.ok && r.data.app.has('m1') && r.data.exactas?.get('m2')?.tipo).toBe('exacta')
   })
+  it('«releer»: vuelve a llamar hasta tener el cruce, con tope', async () => {
+    sb.rpc.mockResolvedValueOnce({ data: { releer: true, unidas: 0, soltadas_ahora: 1 }, error: null }).mockResolvedValueOnce({ data: { releer: true, unidas: 1 }, error: null })
+      .mockResolvedValueOnce({ data: { cruce, pares: [], error_unir: '55P03' }, error: null })
+    const r = await getCruceAlDia(null)
+    expect(sb.rpc.mock.calls.map(c => c[0])).toEqual(Array(3).fill('fe_pago_exactas_unir'))
+    expect(r.ok && r.data.errorUnir).toBe('55P03')
+    sb.rpc.mockReset(); sb.rpc.mockImplementation(async (fn: string) => ({ data: fn === 'fe_pago_exactas_unir' ? { releer: true } : { cruce, pares: [] }, error: null }))
+    const n = await getCruceAlDia(null)
+    expect(sb.rpc.mock.calls.length).toBe(7)
+    expect(n.ok && n.data.errorUnir).toBeNull()
+  })
   it('si no puede unir, lee como la 264; si tampoco, el cruce solo; si nada, el error', async () => {
     const falla = { data: null, error: { code: 'PGRST202' } }
     sb.rpc.mockResolvedValueOnce(falla).mockResolvedValueOnce({ data: { cruce, pares: [par({ tipo: 'ya_unida', otro_monto: 7700 })] }, error: null })
     const a = await getCruceAlDia('x')
     expect(sb.rpc.mock.calls[1]).toEqual(['fe_pago_exactas', { p_local: 'x', p_con_cruce: true }])
     expect(a.ok && a.data.exactas?.get('m2')?.tipo).toBe('ya_unida')
+    expect(a.ok && a.data.errorUnir).toBe('sin respuesta')
     sb.rpc.mockReset(); sb.rpc.mockResolvedValueOnce(falla).mockResolvedValueOnce(falla).mockResolvedValueOnce({ data: cruce, error: null })
     const b = await getCruceAlDia(null)
     expect(b.ok && b.data.exactas === null && b.data.conc.hoy).toBe('2026-12-21')
@@ -69,7 +81,7 @@ describe('mig 300', () => {
     expect(cuerpo(m300, 'fe_pago_exactas')).not.toMatch(/insert|update|fe_pago_exactas_unir/)
     expect(m300).toMatch(/fe_pago_exactas_unir\(p_local text default null\)\nreturns jsonb\nlanguage plpgsql\nvolatile/)
     expect([...m300.matchAll(/grant execute on function public\.(\w+)/g)].map(x => x[1])).toEqual(['fe_pago_exactas_unir'])
-    expect(m300.replace(/--[^\n]*/g, '')).not.toMatch(/to anon|create trigger|cron\.|net\.|(insert into|update|delete from) public\.cash_movements/)
+    expect(m300.replace(/--[^\n]*/g, '')).not.toMatch(/to anon|on public\.cash_movements\b|cron\.|net\.|(insert into|update|delete from) public\.cash_movements/)
   })
   it('la vuelta atrás devuelve fe_pago_exactas letra por letra a la 264', () => {
     expect(cuerpo(atras, 'fe_pago_exactas')).toBe(cuerpo(m264, 'fe_pago_exactas'))

@@ -8,10 +8,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
-const H = vi.hoisted(() => ({ conc: null as unknown, exactas: null as unknown, app: new Set<string>(), soltadas: new Map<string, unknown>() }))
+const H = vi.hoisted(() => ({ conc: null as unknown, exactas: null as unknown, app: new Set<string>(), soltadas: new Map<string, unknown>(), errorUnir: null as string | null }))
 const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
 const cruce = vi.hoisted(() => ({
-  getCruceAlDia: vi.fn(async () => (H.conc ? { ok: true, data: { conc: H.conc, exactas: H.exactas, app: H.app, soltadas: H.soltadas } } : { ok: false, error: 'x' })),
+  getCruceAlDia: vi.fn(async () => (H.conc ? { ok: true, data: { conc: H.conc, exactas: H.exactas, app: H.app, soltadas: H.soltadas, errorUnir: H.errorUnir } } : { ok: false, error: 'x' })),
   deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
   confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
   confirmarPagoExacto: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
@@ -60,7 +60,7 @@ const C: Conciliacion = {
 const pintar = (rol?: string) => render(
   <CashPendientes movements={movs} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol={rol} />)
 
-beforeEach(() => { H.conc = C; H.exactas = null; H.app = new Set(); H.soltadas = new Map(); window.confirm = vi.fn(() => true) })
+beforeEach(() => { H.conc = C; H.exactas = null; H.app = new Set(); H.soltadas = new Map(); H.errorUnir = null; window.confirm = vi.fn(() => true) })
 afterEach(() => { vi.clearAllMocks() })
 
 describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 207)', () => {
@@ -186,6 +186,16 @@ describe('CashPendientes — las exactas se unen solas (mig 300)', () => {
     H.soltadas = new Map([['m3', { movimiento: 'm3', comprobante: 'c31', motivo: 'monto_distinto', moneda: 'CRC', monto: 25000, esperado: 20000, pagado: false }]])
     pintar('manager')
     expect(await screen.findByText(/La app soltó este pago de su factura electrónica: el pago es de ₡25\.000 y la factura ahora es de ₡20\.000\. Revisalo antes de pagar\./)).toBeTruthy()
+  })
+  it('si la app no pudo unir, lo dice en una línea y el resto sigue', async () => {
+    const { unmount } = pintar('manager')
+    await screen.findByText('✓ Conciliada')
+    expect(document.querySelector('[data-error-unir]')).toBeNull()
+    unmount()
+    H.errorUnir = '55P03'
+    pintar('manager')
+    expect(await screen.findByText(/La app no pudo unir sola los pagos con su factura \(55P03\)/)).toBeTruthy()
+    expect(screen.getByText('✓ Conciliada')).toBeTruthy()
   })
   it('rechazar un pago vuelve a leer el cruce (su factura queda libre)', async () => {
     pintar('manager')

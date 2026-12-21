@@ -62,22 +62,32 @@ async function conProveedorDelPago(c: Conciliacion): Promise<Conciliacion> {
   return proveedorDelPagoManda(c, await proveedoresDePagos(ids))
 }
 
-const alDia = async (d: unknown): Promise<CruceAlDia | null> => {
+const alDia = async (d: unknown, errorUnir: string | null): Promise<CruceAlDia | null> => {
   const cruce = resultadoDe(d).cruce
   if (!cruce || typeof cruce !== 'object') return null
-  return { conc: await conProveedorDelPago(parsearConciliacion(cruce)), exactas: parsearPagoExactas(d), ...parsearUnionesApp(d) }
+  return { conc: await conProveedorDelPago(parsearConciliacion(cruce)), exactas: parsearPagoExactas(d), ...parsearUnionesApp(d), errorUnir }
 }
+/** Une de a tandas: la base contesta «releer» si unió o soltó algo. Tope por si no termina nunca: el resto, al abrir otra vez. */
+const VUELTAS_UNIR = 6
 /** Mig 300: lo que abren Caja → Pendientes y el Cruce de compras. La base une cada pago con su factura exacta 1 a 1, suelta lo
  *  que ella unió y dejó de ser cierto, y devuelve el cruce ya al día (una sola lectura si no había nada que hacer). NO cambia
- *  ningún pago. Si no se puede (sin la 300, sin red), la lectura de la 264; y si tampoco, el cruce solo. */
+ *  ningún pago. Si no se puede (sin la 300, sin red), la lectura de la 264; y si tampoco, el cruce solo. `errorUnir` lo dice. */
 export async function getCruceAlDia(local: string | null = null): Promise<Resultado<CruceAlDia>> {
-  for (const [fn, args] of [['fe_pago_exactas_unir', { p_local: local }], ['fe_pago_exactas', { p_local: local, p_con_cruce: true }]] as const) {
-    const r = await rpc(fn, args, 'No se pudo leer el cruce de facturas.', d => d)
-    const c = r.ok ? await alDia(r.data) : null
+  let errorUnir: string | null = null
+  for (let i = 0; i < VUELTAS_UNIR; i++) {
+    const r = await rpc('fe_pago_exactas_unir', { p_local: local }, 'No se pudo leer el cruce de facturas.', resultadoDe)
+    if (!r.ok) { errorUnir = 'sin respuesta'; break }
+    if (r.data.releer === true) continue
+    const c = await alDia(r.data, t(r.data.error_unir))
     if (c) return { ok: true, data: c }
+    errorUnir = 'sin respuesta'
+    break
   }
+  const l = await rpc('fe_pago_exactas', { p_local: local, p_con_cruce: true }, 'No se pudo leer el cruce de facturas.', d => d)
+  const c = l.ok ? await alDia(l.data, errorUnir) : null
+  if (c) return { ok: true, data: c }
   const r = await getConciliacion(local, 120)
-  return r.ok ? { ok: true, data: { conc: r.data, exactas: null, app: new Set(), soltadas: new Map() } } : r
+  return r.ok ? { ok: true, data: { conc: r.data, exactas: null, app: new Set(), soltadas: new Map(), errorUnir } } : r
 }
 
 /** «Es esta recepción» (elegir) o «Descartar» (con nota). La decisión queda con quién y cuándo. */

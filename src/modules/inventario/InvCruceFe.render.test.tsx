@@ -20,10 +20,10 @@ const srv = vi.hoisted(() => ({
   decidirPagoCandidato: vi.fn(async () => ({ ok: true, data: { resultado: 'unido' } })),
   deshacerPagoCandidato: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
-const X = vi.hoisted(() => ({ exactas: null as Map<string, unknown> | null, app: new Set<string>(), soltadas: new Map<string, unknown>() }))   // 300
+const X = vi.hoisted(() => ({ exactas: null as Map<string, unknown> | null, app: new Set<string>(), soltadas: new Map<string, unknown>(), errorUnir: null as string | null }))   // 300
 const api = vi.hoisted(() => ({
   getCruceAlDia: vi.fn(async () => (H.error ? { ok: false, error: H.error }
-    : { ok: true, data: { conc: H.conc, exactas: X.exactas, app: X.app, soltadas: X.soltadas } })),
+    : { ok: true, data: { conc: H.conc, exactas: X.exactas, app: X.app, soltadas: X.soltadas, errorUnir: X.errorUnir } })),
   deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
   getExactasLocales: vi.fn(async () => ({ ok: true, data: [{ location_id: 'local-a', exactas_solas: false }] })),
   setExactasSolas: vi.fn(async () => ({ ok: true, data: null })),
@@ -617,7 +617,7 @@ describe('InvCruceFe', () => {
   })
 
   describe('300 · las exactas se unen solas', () => {
-    afterEach(() => { X.exactas = null; X.app = new Set(); X.soltadas = new Map() })
+    afterEach(() => { X.exactas = null; X.app = new Set(); X.soltadas = new Map(); X.errorUnir = null })
     it('dice que la unió la app; «No era este pago» la separa con aviso previo', async () => {
       H.conc = conc({ comprobantes: [fe({ id: 'g1', estado: 'espera_recepcion', pago_via: 'grupo', pago_movimiento: 'm1', pago_estado: 'pendiente' }),
                                      fe({ id: 'g2', consecutivo: '00000000000000000005', estado: 'espera_recepcion', pago_via: 'grupo', pago_movimiento: 'm2', pago_estado: 'pendiente' })] })
@@ -637,6 +637,11 @@ describe('InvCruceFe', () => {
       const b = (await screen.findByText('Pagos por revisar')).closest('[data-bloque]')!
       expect(b.textContent).toContain('Ya hay otro pago (₡5.000, del 8/12, ya pagado) unido')
       expect(b.textContent).toContain('le cambiaron el proveedor o el local')
+    })
+    it('si la app no pudo unir, lo dice', async () => {
+      X.errorUnir = 'sin respuesta'
+      render(<InvCruceFe rol="contador" />)
+      expect(await screen.findByText(/no pudo unir sola los pagos con su factura \(sin respuesta\)/)).toBeTruthy()
     })
     it('interruptor por local: sin fila = prendido; solo el owner lo ve', async () => {
       const { unmount } = render(<InvCruceFe rol="owner" />)

@@ -11,7 +11,7 @@ import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
 import { waNumber, descargarComprobantePNG, compartirComprobanteWhatsApp, puedeCompartirArchivos, type ComprobanteData } from './comprobante'
 import { comprobantePago } from './comprobanteProveedor'
 import { agruparEnvios, type ReceptorPago } from './envioPagoProveedor'
-import { AvisoSuelto, SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
+import { AvisoErrorUnir, AvisoSuelto, SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
 import { useCruceFe } from './useCruceFe'
 import PagosRepetidos from './PagosRepetidos'
 
@@ -292,6 +292,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
     <div>
       {/* (14-dic) Posible pago repetido (mig 266): también los aprobados, que no son pendientes. */}
       <PagosRepetidos rol={rol} recarga={movements} />
+      <AvisoErrorUnir codigo={cruce.errorUnir} />
       {/* (mig 272) FE de servicios marcados que quedaron sin pago: se borró su pendiente o el pago a mano que la cubría.
           (mig 289) también la nota de débito de un servicio marcado: la base no crea su pendiente, solo avisa */}
       {feServ.sinPago.length > 0 && (

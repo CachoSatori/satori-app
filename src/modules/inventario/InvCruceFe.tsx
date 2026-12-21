@@ -55,7 +55,7 @@ import {
 } from '../../shared/fe/servicios'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  avisosCompras, CLASES, DETALLE_ESTADO, ESTADOS, fichasProveedor, gemelaDe, monto, recepcionCompatible, textoOtroPago, textoPagoSuelto, type ClaseComprobante,
+  avisosCompras, CLASES, DETALLE_ESTADO, ESTADOS, fichasProveedor, gemelaDe, monto, recepcionCompatible, textoErrorUnir, textoOtroPago, textoPagoSuelto, type ClaseComprobante,
   type ComprobanteCruce, type CruceAlDia, type EstadoRecepcion, type FichaProveedor, type ParGemelas, type RecepcionCruce,
 } from '../../shared/fe/cruce'
 import type { Supplier } from '../../shared/types/database'
@@ -277,6 +277,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
         </p>
       )}
 
+      {cruce?.errorUnir && <p data-error-unir={cruce.errorUnir} role="status" style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}>{textoErrorUnir(cruce.errorUnir)}</p>}
       {/* ── 300: pagos por revisar ── */}
       {(repetidos.length + soltadas.length) > 0 && (
         <div data-bloque="pagos-por-revisar" style={{ border: '1px solid var(--c-laca-borde)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>

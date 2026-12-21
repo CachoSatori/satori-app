@@ -11,7 +11,7 @@
  * manager, contador); sin rol (o si la base no responde) no se dibuja nada y la pantalla queda como siempre.
  */
 import { useState } from 'react'
-import { diaMes, monto, senalPendiente, sugerirPagoAgrupado, textoOtroPago, textoPagoSuelto, type Conciliacion, type PagoParaAgrupar, type PagoSuelto,
+import { diaMes, monto, senalPendiente, sugerirPagoAgrupado, textoErrorUnir, textoOtroPago, textoPagoSuelto, type Conciliacion, type PagoParaAgrupar, type PagoSuelto,
          type ParExacto } from '../../shared/fe/cruce'
 
 const COLOR = { ok: 'var(--c-teal)', alerta: 'var(--c-laca)', info: 'var(--c-azul)', neutro: 'var(--c-gris)' } as const
@@ -46,6 +46,12 @@ export function SenalCruce({ movimientoId, conc, app, onDeshecho }: {
       {estado !== 'libre' && estado !== 'ocupado' && <div style={{ color: 'var(--c-laca)' }}>{estado}</div>}
     </div>
   )
+}
+
+/** Mig 300: una línea discreta para gerencia si la app no pudo unir los pagos exactos (el cruce y los avisos salen igual). */
+export function AvisoErrorUnir({ codigo }: { codigo: string | null }) {
+  if (!codigo) return null
+  return <p data-error-unir={codigo} role="status" style={{ fontSize: '0.7rem', color: COLOR.neutro, margin: '0 0 0.5rem' }}>{textoErrorUnir(codigo)}</p>
 }
 
 /** Mig 300: la app soltó este pago de su factura (cambió el monto, el proveedor o la factura). */

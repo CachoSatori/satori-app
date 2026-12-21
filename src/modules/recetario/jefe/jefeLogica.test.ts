@@ -131,6 +131,8 @@ describe('otras reglas de la pantalla', () => {
     expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet de cocina' }, null, 'contador')).toMatchObject({ desdeTablet: true, texto: 'Desde la tablet «Tablet de cocina»', aviso: null })
     expect(procedencia({ quien: 'Ana P.', aparato: null }, 'Beto R.', 'contador')).toMatchObject({ desdeTablet: false, aviso: null })
     expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet' }, 'Ana P.', 'contador').aviso).toMatch(/quien revisa no publica/)
+    // el manager nunca publica: el aviso le dice quién lo hace
+    expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet' }, 'Ana P.', 'manager').aviso).toMatch(/la publica el dueño o el contador/)
     // 299: el dueño publica también lo que revisó él, así que no se le pide que lo publique otra persona
     expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet' }, 'Ana P.', 'owner').aviso).toBeNull()
   })

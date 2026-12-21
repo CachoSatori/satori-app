@@ -1,10 +1,11 @@
 // Inventario C3 · lógica de la revisión: I16, parcial, consumo sin ceros inventados, calendario y stock. Datos ficticios.
 import { describe, expect, it } from 'vitest'
 import {
-  MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_ROL, MOTIVO_ROL_CONFIRMAR, armarDetalle, motivoAConfirmar, puedeConfirmar,
-  textoErrorConfirmar, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario,
-  parsearRevision, parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision,
-  MOTIVO_RECONTEO_PEDIDO, motivoValido, puedePedirReconteo, textoErrorReconteo,
+  MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_ROL, MOTIVO_ROL_CONFIRMAR, armarDetalle, motivoAConfirmar,
+  puedeConfirmar, textoErrorConfirmar, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario, parsearRevision,
+  parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision, MOTIVO_RECONTEO_PEDIDO, motivoValido,
+  puedePedirReconteo, textoErrorReconteo, MOTIVO_SIN_NUMEROS, TEXTO_ESTADO_REVISION, cuentaAMedias, estadoDeEnvio,
+  textoAMedias,
 } from './revisionLogica'
 
 const envio = (x: Partial<EnvioRevision> = {}): EnvioRevision => ({
@@ -25,12 +26,27 @@ describe('puedeAprobar', () => {
     const suyo = { origen: 'sesion', sesion: { id: 'u1', nombre: 'X' } } as const
     expect(puedeAprobar('owner', 'u1', [], envio(suyo))).toEqual({ ok: true })
     expect(puedeAprobar('owner', 'u1', ['emp-ana'], envio())).toEqual({ ok: true })
-    expect(puedeAprobar('owner', 'u1', [], envio({ ...suyo, tipo: 'parcial' }))).toEqual({ ok: false, motivo: MOTIVO_PARCIAL })
+    expect(puedeAprobar('owner', 'u1', [], envio({ ...suyo, tipo: 'parcial' }))).toEqual({ ok: true })   // 301
     expect(puedeAprobar('owner', 'u1', [], envio({ ...suyo, a_confirmar: 1 }))).toEqual({ ok: false, motivo: motivoAConfirmar(1) })
     expect(puedeAprobar('contador', 'u1', ['emp-ana'], envio())).toEqual({ ok: false, motivo: MOTIVO_ROL })
   })
-  it('UN PARCIAL NO SE APRUEBA', () => {
-    expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'parcial' }))).toEqual({ ok: false, motivo: MOTIVO_PARCIAL })
+  it('301 · UN PARCIAL LO APRUEBA SOLO EL OWNER; una prueba o un parcial sin números, nadie', () => {
+    expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'parcial' }))).toEqual({ ok: true })
+    expect(puedeAprobar('manager', 'u2', [], envio({ tipo: 'parcial' }))).toEqual({ ok: false, motivo: MOTIVO_PARCIAL })
+    expect(puedeAprobar('contador', 'u2', [], envio({ tipo: 'parcial' }))).toEqual({ ok: false, motivo: MOTIVO_ROL })
+    expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'prueba' })).ok).toBe(false)
+    expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'parcial', lineas: 0 }))).toEqual({ ok: false, motivo: MOTIVO_SIN_NUMEROS })
+    expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'parcial', a_confirmar: 1 }))).toEqual({ ok: false, motivo: motivoAConfirmar(1) })
+    expect(textoErrorAprobar('42501', 'un conteo a medias lo aprueba solo el owner: pedí que lo terminen')).toBe(MOTIVO_PARCIAL)
+    expect(textoErrorAprobar('P0001', 'ese conteo no tiene ningún número: no hay qué aprobar')).toBe(MOTIVO_SIN_NUMEROS)
+  })
+  it('301 · estado propio y la cuenta de la confirmación (un 0 es un número; vacío no)', () => {
+    expect(estadoDeEnvio(envio({ tipo: 'parcial', aprobado_en: 'x' }))).toBe('aprobado_a_medias')
+    expect(estadoDeEnvio(envio({ tipo: 'parcial' }))).toBe('parcial')
+    expect(TEXTO_ESTADO_REVISION.aprobado_a_medias).not.toBe(TEXTO_ESTADO_REVISION.aprobado)
+    const filas = Array.from({ length: 21 }, (_, i) => ({ contado: i < 4 ? i : i === 4 ? 0 : null }))
+    expect(textoAMedias(cuentaAMedias(filas))).toBe('Se contaron 5 de 21. Los otros 16 quedan sin número.')
+    expect(textoAMedias({ contados: 1, total: 2, sinContar: 1 })).toBe('Se contó 1 de 2. El otro queda sin número.')
   })
   it('el contador y los demás roles no aprueban; aprobado o reemplazado, tampoco', () => {
     expect(puedeAprobar('contador', 'u2', [], envio())).toEqual({ ok: false, motivo: MOTIVO_ROL })

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Inventario C3 · «Ver conteos»: el encargado que contó no ve «Aprobar» habilitado (I16; el owner sí, 295), un parcial no se aprueba, el manager de
+// Inventario C3 · «Ver conteos»: el encargado que contó no ve «Aprobar» habilitado (I16; el owner sí, 295), un parcial lo aprueba solo el owner (301), el manager de
 // otro local ve el 42501 de la base, el stock negativo sale en rojo y «esperado» nunca es 0. Datos e ids ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
@@ -86,9 +86,32 @@ describe('InvRevisionConteos', () => {
     expect(screen.queryByText(/\(I16\)$/)).toBeNull()
   })
 
-  it('UN PARCIAL NO SE APRUEBA', async () => {
-    const u = await abrirLugar('owner', 'u-owner', { ...ENVIO, tipo: 'parcial' })
-    const b = screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement
+  it('301 · EL OWNER APRUEBA A MEDIAS SOLO DESPUÉS DE CONFIRMAR, y la pregunta dice cuántos quedan sin número', async () => {
+    H.lineasDeEnvio.mockResolvedValue(ok([{ producto_id: 'p1', cantidad: 0, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }]))
+    H.conteoAprobar.mockResolvedValue(ok({ aprobado: true, area_anclada: false }))
+    const u = await abrirLugar('owner', 'u-owner', { ...ENVIO, tipo: 'parcial', lineas: 1 })
+    await u.click(screen.getByRole('button', { name: 'Aprobar a medias' }))
+    expect(H.conteoAprobar).not.toHaveBeenCalled()
+    expect(screen.getByTestId('confirmar-a-medias').textContent).toContain('Se contó 1 de 2. El otro queda sin número.')
+    await u.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByTestId('confirmar-a-medias')).toBeNull()
+    expect(H.conteoAprobar).not.toHaveBeenCalled()
+    await u.click(screen.getByRole('button', { name: 'Aprobar a medias' }))
+    await u.click(screen.getByRole('button', { name: 'Sí, aprobar lo contado' }))
+    expect(H.conteoAprobar).toHaveBeenCalledWith('e1')
+    expect(await screen.findByText(/^Aprobado a medias: Estante A/)).toBeTruthy()
+  })
+
+  it('301 · aprobado a medias se ve distinto de «✓ Contado y aprobado», en la lista y en el resumen', async () => {
+    H.conteoRevision.mockResolvedValue(ok([{ ...ENVIO, tipo: 'parcial', aprobado_en: '2026-12-07T20:00:00Z', aprobado_por: { id: 'u', nombre: 'Owner F.' } }]))
+    render(<InvRevisionConteos local="local-ficticio" rol="manager" usuario="u-otro" />)
+    expect((await screen.findByTestId('estado-L1')).textContent).toBe('◐ Aprobado a medias')
+    expect(screen.getByTestId('resumen-estados').textContent).toContain('0 aprobados · 1 aprobados a medias')
+  })
+
+  it('301 · UN PARCIAL NO LO APRUEBA EL MANAGER', async () => {
+    const u = await abrirLugar('manager', 'u-otro', { ...ENVIO, tipo: 'parcial' })
+    const b = screen.getByRole('button', { name: 'Aprobar a medias' }) as HTMLButtonElement
     expect(b.disabled).toBe(true)
     await u.click(b)
     expect(H.conteoAprobar).not.toHaveBeenCalled()

@@ -57,6 +57,25 @@ describe('ConsumoArea', () => {
     expect(screen.getByTestId('consumo-totales').textContent).toMatch(/1 producto negativo queda fuera del total/)
     expect(screen.getByTestId('consumo-sin-lugar').textContent).toMatch(/2 productos/)
   })
+  it('301 · qué falta contar por lugar, el motivo de la fila y el aviso de un conteo más nuevo a medias', async () => {
+    const data = parsearConsumo({
+      local: 'l', area: 'cocina', desde: null, hasta: '2026-11-09',
+      cobertura: { productos: 3, con_consumo: 0, parcial: true },
+      fechas: [{ fecha: '2026-11-16', lugares: 2, sirven: 1 }, { fecha: '2026-11-09', lugares: 2, sirven: 2 }],
+      productos: [
+        fila({ producto_id: 'p1', motivo: 'falta_b', faltan_hasta: [{ lugar: 'Cámara', estado: 'sin_contar', a_medias: true }] }),
+        fila({ producto_id: 'p2', motivo: 'falta_b', faltan_hasta: [{ lugar: 'Cámara', estado: 'sin_contar', a_medias: true }, { lugar: 'Bodega', estado: 'sin_contar' }] }),
+        fila({ producto_id: 'p3', motivo: 'falta_b', faltan_hasta: [{ lugar: 'Estante', estado: 'sin_aprobar' }] }),
+      ],
+    })
+    H.consumoLeer.mockResolvedValue({ ok: true, data })
+    render(<ConsumoArea local="l" area="cocina" />)
+    expect((await screen.findByTestId('consumo-falta-contar-hasta')).textContent).toMatch(/«Cámara» \(2\) · «Bodega» \(1\)$/)
+    const m = screen.getAllByTestId('consumo-motivo').map(x => x.textContent)
+    expect(m[0]).toMatch(/sin contar en «Cámara» \(aprobado a medias\)$/)
+    expect(m[1]).toMatch(/«Bodega» no se contó/)
+    expect(screen.getByTestId('consumo-mas-nueva').textContent).toMatch(/aprobado solo a medias/)
+  })
   it('el 42501 de la base (manager de otro local) se muestra en claro', async () => {
     H.consumoLeer.mockResolvedValue({ ok: false, error: 'No tenés acceso al consumo de este local.', code: '42501' })
     render(<ConsumoArea local="otro-local" area="barra" />)

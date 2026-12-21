@@ -60,7 +60,8 @@ describe('exportConteos', () => {
   })
   it('estados: reconteo pedido y parcial', () => {
     expect(estadoExport({ ...ENVIOS[0], reconteo: true })).toBe('reconteo pedido')
-    expect(estadoExport({ ...ENVIOS[1], tipo: 'parcial' })).toBe('parcial')
+    expect(estadoExport({ ...ENVIOS[1], tipo: 'parcial', aprobadoEn: null })).toBe('parcial')
+    expect(estadoExport({ ...ENVIOS[1], tipo: 'parcial', aprobadoEn: '2026-12-21T20:00:00Z' })).toBe('aprobado a medias')   // 301
   })
   it('resumen por producto: suma de los lugares', () => {
     const r = resumenPorProducto(armarFilas(ENVIOS, LINEAS, PRODS, false))

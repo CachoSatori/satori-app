@@ -9,7 +9,7 @@ import { consumoLeer } from '../../../shared/api/invConsumo'
 import { useAngosto } from '../useAngosto'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import { celda } from './revisionLogica'
-import { colonesTexto, marcasFila, textoCobertura, textoMotivo, type Consumo, type FilaConsumo } from './consumoLogica'
+import { colonesTexto, faltaContar, fechaMasNueva, marcasFila, textoCobertura, textoMotivo, type Consumo, type FilaConsumo } from './consumoLogica'
 
 export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const angosto = useAngosto()
@@ -35,11 +35,12 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   if (!consumo.hasta) {
     return (
       <Aviso tipo="info" titulo={`${NOMBRE_AREA[area]} todavía no tiene conteos aprobados.`}>
-        El consumo aparece cuando se aprueban los lugares: cada producto entra apenas todos sus lugares estén aprobados.
+        El consumo aparece cuando se aprueban los lugares: cada producto entra apenas tenga número en todos sus lugares, aprobados.
       </Aviso>
     )
   }
   const c = consumo.cobertura
+  const masNueva = fechaMasNueva(consumo)
   const fechasHasta = consumo.fechas.filter(f => f.sirven > 0)
   const fechasDesde = fechasHasta.filter(f => f.fecha < (consumo.hasta ?? ''))
   // Nunca un cero inventado (RC-5): si ningún producto con consumo tiene costo, el total es «—», no «₡ 0».
@@ -69,8 +70,21 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
       <p className="cnt-nota" data-testid="consumo-cobertura">{textoCobertura(c)}</p>
       {c.parcial && (
         <Aviso tipo="atencion" titulo={`PARCIAL: ${c.productos - c.conConsumo} de ${c.productos} productos todavía no tienen consumo.`}>
-          Un producto entra cuando todos sus lugares están completos y aprobados en las dos fechas. Cada fila dice qué le falta.
+          Un producto entra cuando tiene número en todos sus lugares, aprobados, en las dos fechas. Cada fila dice qué le falta.
         </Aviso>
+      )}
+      {(['desde', 'hasta'] as const).map(k => {
+        const faltan = consumo[k] ? faltaContar(consumo, k) : []
+        return faltan.length > 0 && (
+          <p key={k} className="cnt-nota" data-testid={`consumo-falta-contar-${k}`}>
+            <strong>Sin contar el {fechaLarga(consumo[k] ?? '')}:</strong> {faltan.map(f => `«${f.lugar}» (${f.productos})`).join(' · ')}
+          </p>
+        )
+      })}
+      {hasta === null && masNueva && (
+        <p className="cnt-nota" role="note" data-testid="consumo-mas-nueva">
+          Hay un conteo más nuevo, del {fechaLarga(masNueva)}, aprobado solo a medias. Para verlo, elegilo en «Hasta».
+        </p>
       )}
       <p className="cnt-nota" data-testid="consumo-totales">
         <strong>Se gastó {hayColones ? colonesTexto(consumo.seGastoCrc) : '—'}</strong> · debió gastarse — <small>(llega con las recetas)</small>

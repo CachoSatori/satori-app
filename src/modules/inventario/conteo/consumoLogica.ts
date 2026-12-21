@@ -2,8 +2,8 @@
 //
 // Lógica pura, sin red ni DOM. La cuenta la hace la base (una sola definición); acá solo se lee con lista blanca y se
 // arman los textos. Reglas que la pantalla respeta:
-//   · Ancla por producto (D-RC-5 a): un producto tiene consumo cuando TODOS sus lugares están completos y aprobados en
-//     las dos fechas, aunque al área le falte otro lugar. Si le falta uno, la fila dice por qué (nunca un cero, RC-5).
+//   · Ancla por producto (D-RC-5 a): un producto tiene consumo cuando tiene número en TODOS sus lugares, aprobados, en
+//     las dos fechas (un lugar aprobado a medias vale para lo que sí se contó, 301), aunque al área le falte otro lugar. Si le falta uno, la fila dice por qué (nunca un cero, RC-5).
 //   · Se gastó = había + entró − quedó. Es la misma cuenta que la columna «Consumo» de la revisión de un lugar, sumada
 //     por producto entero (revisionLogica.armarDetalle; la prueba de este archivo exige que den igual).
 //   · «Debió gastarse» llega con las recetas (PR 10): hoy siempre «—».
@@ -22,7 +22,8 @@ const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object'
 const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
 
 export type EstadoLugar = 'a_medias' | 'sin_aprobar' | 'sin_contar' | 'sin_linea'
-export interface LugarFalta { lugar: string; estado: EstadoLugar }
+/** `aMedias`: el lugar se aprobó a medias y este producto quedó sin contar (301). */
+export interface LugarFalta { lugar: string; estado: EstadoLugar; aMedias?: true }
 export type Motivo = 'ok' | 'primer_conteo' | 'falta_a' | 'falta_b' | 'sin_regla' | 'negativo'
 const MOTIVOS: readonly Motivo[] = ['ok', 'primer_conteo', 'falta_a', 'falta_b', 'sin_regla', 'negativo']
 const ESTADOS: readonly EstadoLugar[] = ['a_medias', 'sin_aprobar', 'sin_contar', 'sin_linea']
@@ -74,7 +75,8 @@ export interface Consumo {
 }
 
 const faltas = (x: unknown): LugarFalta[] =>
-  arr(x).map(f => ({ lugar: txt(obj(f).lugar), estado: txt(obj(f).estado) as EstadoLugar }))
+  arr(x).map(f => ({ lugar: txt(obj(f).lugar), estado: txt(obj(f).estado) as EstadoLugar,
+    ...(obj(f).a_medias === true ? { aMedias: true as const } : {}) }))
     .filter(f => f.lugar && ESTADOS.includes(f.estado))
 
 /** Respuesta de `inv_consumo_real` → modelo de la pantalla (lista blanca: lo que no está acá no llega a la pantalla). */
@@ -117,9 +119,9 @@ const NOMBRE_AREA_CORTO: Readonly<Record<Area, string>> = { barra: 'Barra', coci
 /** Por qué un lugar deja al producto sin total ese día. */
 export function textoFalta(f: LugarFalta): string {
   switch (f.estado) {
-    case 'a_medias': return `«${f.lugar}» quedó a medias`
+    case 'a_medias': return `«${f.lugar}» quedó a medias, sin aprobar`
     case 'sin_aprobar': return `falta aprobar «${f.lugar}»`
-    case 'sin_contar': return `«${f.lugar}» no se contó`
+    case 'sin_contar': return f.aMedias ? `sin contar en «${f.lugar}» (aprobado a medias)` : `«${f.lugar}» no se contó`
     case 'sin_linea': return `«${f.lugar}» no trae este producto`
   }
 }
@@ -141,6 +143,24 @@ export function textoMotivo(f: FilaConsumo, fechaTexto: (iso: string) => string,
     }
   }
 }
+
+/**
+ * «Qué falta contar»: por lugar, cuántos productos del período quedaron sin número en esa fecha (lugar que nadie contó, o
+ * contado a medias). El más grande arriba. Lo que solo falta aprobar no entra acá: no hay nada que contar.
+ */
+export function faltaContar(c: Pick<Consumo, 'productos'>, cual: 'desde' | 'hasta'): { lugar: string; productos: number }[] {
+  const m = new Map<string, number>()
+  for (const p of c.productos) {
+    for (const f of cual === 'desde' ? p.faltanDesde : p.faltanHasta) {
+      if (f.estado === 'sin_contar' || f.estado === 'sin_linea') m.set(f.lugar, (m.get(f.lugar) ?? 0) + 1)
+    }
+  }
+  return [...m].map(([lugar, productos]) => ({ lugar, productos })).sort((x, y) => y.productos - x.productos || x.lugar.localeCompare(y.lugar, 'es'))
+}
+
+/** Fecha más nueva que la del período con algo aprobado (a medias): el período por defecto no salta sola a ella (301). */
+export const fechaMasNueva = (c: Pick<Consumo, 'fechas' | 'hasta'>): string | null =>
+  c.fechas.filter(f => f.sirven > 0 && !!c.hasta && f.fecha > c.hasta).map(f => f.fecha).sort().at(-1) ?? null
 
 /** Marcas que van además del motivo (compras a confirmar, producto contado en las dos áreas). */
 export function marcasFila(f: FilaConsumo): string[] {

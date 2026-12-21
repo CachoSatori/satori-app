@@ -19,7 +19,7 @@ import { ConsumoArea } from './ConsumoArea'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
-  MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, cuentaAMedias, dicenQueNo, estadoStock, salenPorDefecto, textoAMedias, fechaCalendario, motivoValido,
+  MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, cuentaAMedias, dicenQueNo, puedeAprobarDejando, textoCambio, estadoStock, salenPorDefecto, textoAMedias, fechaCalendario, motivoValido,
   marcaUnidadConfirmada, puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle,
   type LugarRevision, type Stock,
 } from './revisionLogica'
@@ -96,12 +96,13 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     setAprobando(false)
     if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
     const salieron = r.data.sacados ? ` ${r.data.sacados === 1 ? 'Salió 1 producto' : `Salieron ${r.data.sacados} productos`} de ${e.lugar}.` : ''
+    const siguen = r.data.siguen?.length ? ` No salieron, porque después los volvieron a poner o a contar ahí: ${r.data.siguen.join(', ')}.` : ''
     const sinLugar = r.data.sinLugar?.length ? ` Sin ningún lugar: ${r.data.sinLugar.join(', ')}. El jefe del área los ubica en «Ubicar productos» → «Sin ubicar».` : ''
     setAviso({ tipo: 'hecho', texto: (e.tipo === 'parcial' || r.data.tipo === 'parcial'
       ? `Aprobado a medias: ${e.lugar}. Vale lo que se contó; lo demás queda sin número y el stock del área no arranca de este conteo.`
       : r.data.area_anclada
       ? `Aprobado. ${NOMBRE_AREA[area]} quedó anclada el ${fechaLarga(fecha)}: el stock arranca de este conteo.`
-      : 'Aprobado. El área se ancla cuando todos sus lugares de esta fecha estén aprobados.') + salieron + sinLugar })
+      : 'Aprobado. El área se ancla cuando todos sus lugares de esta fecha estén aprobados.') + salieron + siguen + sinLugar })
     await cargar()
   }
 
@@ -228,12 +229,14 @@ function DetalleLugar(p: {
     return () => { vivo = false }
   }, [local, area, fecha, lugar.lugar_id, e])
 
-  const aprobable = puedeAprobar(p.rol, p.usuario, p.mios, e)
-  const aMedias = e?.tipo === 'parcial'
   // 302: «Dicen que no está acá». Los marcados salen del lugar al aprobar; los que otra persona contó vienen sin marcar.
   const dicenNo = useMemo(() => dicenQueNo(e), [e])
   const [salen, setSalen] = useState<{ de: string; ids: string[] } | null>(null)
   const sacar = salen && salen.de === e?.id ? salen.ids : salenPorDefecto(dicenNo)
+  const dejados = dicenNo.filter(n => !sacar.includes(n.producto_id)).length
+  // a medias: ya venía así, o queda así por dejar en el lugar algo que nadie contó. Siempre pide confirmación.
+  const aMedias = e?.tipo === 'parcial' || dejados > 0
+  const aprobable = puedeAprobarDejando(puedeAprobar(p.rol, p.usuario, p.mios, e), p.rol, dejados)
   const marcar = (id: string, si: boolean) => { if (e) setSalen({ de: e.id, ids: si ? [...sacar, id] : sacar.filter(x => x !== id) }) }
   const mandarAprobar = (x: EnvioRevision) => (dicenNo.length > 0 ? p.onAprobar(x, sacar) : p.onAprobar(x))
   const lector = !ROLES_APRUEBAN.includes(p.rol)
@@ -256,16 +259,16 @@ function DetalleLugar(p: {
       {e && (e.no_esta ?? []).length > 0 && (
         <div className="cnt-bloque" role="group" aria-label="Dicen que no está acá" data-testid="dicen-no-esta">
           <p><strong>Dicen que no está acá ({(e.no_esta ?? []).length})</strong></p>
-          {dicenNo.length > 0 && <p className="cnt-nota">Al aprobar, los marcados salen de {lugar.nombre}. Desmarcá los que sí van acá: quedan en el lugar, sin número, y el conteo queda a medias.</p>}
+          {dicenNo.length > 0 && <p className="cnt-nota">Al aprobar, los marcados salen de {lugar.nombre}. Desmarcá los que sí van acá: quedan en el lugar, sin número, y el conteo queda a medias (así solo lo aprueba el dueño).</p>}
           <ul className="cnt-candidatos">
             {(e.no_esta ?? []).map(n => (
               <li key={n.producto_id} data-testid={`no-esta-${n.producto_id}`}>
-                {n.estado === 'propuesto' ? (
+                {n.estado === 'propuesto' && n.enLugar ? (
                   <label className="rev-no-esta">
                     <input type="checkbox" disabled={lector || p.aprobando} checked={sacar.includes(n.producto_id)} onChange={ev => marcar(n.producto_id, ev.target.checked)} />
                     <span><strong>{n.nombre}</strong></span>
                   </label>
-                ) : <span><strong>{n.nombre}</strong> · {n.estado === 'sacado' ? 'salió del lugar' : 'se dejó en el lugar'}</span>}
+                ) : <span><strong>{n.nombre}</strong> · {n.estado === 'se_queda' ? 'se dejó en el lugar' : 'salió del lugar'}</span>}
                 <span className="cnt-nota"> Lo dijo {n.quien ?? '?'}{n.en ? ` · ${fechaCorta(dateCR(n.en))} ${horaCR(n.en)}` : ''}</span>
                 {n.antes !== null && <span className="rev-marca">⚑ antes habían contado {celda(n.antes)}</span>}
                 {n.estado === 'propuesto' && n.otrosLugares === 0 && <span className="rev-marca">se queda sin ningún lugar</span>}
@@ -284,7 +287,8 @@ function DetalleLugar(p: {
       {e && aMedias && aprobable.ok && preguntaDe === e.id && filas !== null && (
         <div className="cnt-bloque" role="group" aria-label="Aprobar a medias" data-testid="confirmar-a-medias">
           <p><strong>{textoAMedias(cuentaAMedias(filas, sacar.length))}</strong></p>
-          <p className="cnt-nota">En «Consumo» vale lo contado; lo demás sale «sin contar», nunca cero. El stock del área no arranca de este conteo. Si siguen contando, el envío nuevo se aprueba de nuevo.</p>
+          <p className="cnt-nota">En «Consumo» vale lo contado; lo demás sale «sin contar», nunca cero. El stock del área no arranca de este conteo.</p>
+          <p className="cnt-nota"><strong>Para completarlo:</strong> tocá «Pedir reconteo». El lugar se vuelve a abrir en la tablet; cuentan lo que falta y se aprueba de nuevo.</p>
           <div className="cnt-pie">
             <button type="button" className="cnt-accion primaria" disabled={p.aprobando} onClick={() => { setPreguntaDe(null); mandarAprobar(e) }}>Sí, aprobar lo contado</button>
             <button type="button" className="cnt-accion texto" onClick={() => setPreguntaDe(null)}>Cancelar</button>
@@ -327,6 +331,7 @@ function DetalleLugar(p: {
                         onClick={() => void confirmarLinea(f)}>{confirmando === f.producto_id ? 'Confirmando…' : 'Confirmar'}</button>
                     )}
                     {marcaUnidadConfirmada(f) && <span className="rev-marca" data-testid={`marca-unidad-${f.producto_id}`}>{marcaUnidadConfirmada(f)}</span>}
+                    {(e?.cambios ?? []).filter(c => c.producto_id === f.producto_id).map((c, i) => <span key={i} className="rev-marca" data-testid="cambio-respuesta">⚑ {textoCambio(c)}</span>)}
                     {f.pareceKilos && <span className="rev-marca">¿son gramos?</span>}
                   </td>
                 </tr>

@@ -12,9 +12,12 @@
 --     `descartadas`; si cambia la respuesta de OTRA persona o aparato, vuelve en `cambiadas`; y si reemplaza un número, queda
 --     anotado (`antes`) para quien aprueba.
 --   · El producto sale del lugar recién al APROBAR: `inv_conteo_aprobar(envío, p_sacar)`. Los que se dejan siguen en el lugar
---     sin número y el conteo queda a medias (no ancla). Sin p_sacar (app vieja) y con respuestas «no está», no se aprueba.
+--     sin número y el conteo queda a medias (no ancla): eso lo aprueba SOLO el owner (decisión del dueño, 21-dic). Un conteo con
+--     0 números no se aprueba nunca. No sale un producto que después volvieron a poner o a contar ahí. Sin p_sacar (app vieja) y con respuestas «no está», no se aprueba.
 --     Sin ningún lugar, el producto aparece solo en «Sin ubicar» (inv_ubicar_pendientes) y en la encuesta (269), sin tocarlas.
 --   · `inv_consumo_real`: aprobado y sacado, ese lugar no pide número de ese producto esa fecha; sin otro lugar, «sin_lugar».
+--   · Un envío que no cambia nada («Terminar conteo» sin contar nada nuevo) no le quita la aprobación a un lugar aprobado a medias.
+--   · `inv_conteo_revision`: «dicen que no está acá» y `cambios` (respuestas de otra persona que alguien cambió ese día).
 --   · El catálogo dice `acepta_no_esta`: una app nueva con una base vieja no ofrece el botón (la respuesta se perdería callada).
 -- Qué NO cambia: `_inv_anclas`, `inv_stock` y `_inv_banda`; quién aprueba (301); anon, nada nuevo.
 -- No toca datos, caja (cash_movements, I5), inv_movimientos ni sagrados. Sin pg_net.
@@ -69,7 +72,7 @@ comment on column public.inv_conteo_envios.cambiadas is
 drop function public.inv_conteo_aprobar(uuid);
 create function public.inv_conteo_aprobar(p_envio uuid, p_sacar uuid[] default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare e public.inv_conteo_envios; v_n int; v_contados int; v_sin int; v_dicen uuid[]; v_quedan uuid[]; v_sin_lugar jsonb := '[]'; v_sacados int := 0;
+declare e public.inv_conteo_envios; v_n int; v_contados int; v_sin int; v_dicen uuid[]; v_quedan uuid[]; v_sin_lugar jsonb := '[]'; v_siguen jsonb := '[]'; v_sacados int := 0;
 begin
   -- 302: el lugar primero (mismo orden de candados que _inv_conteo_guardar)
   perform 1 from public.inv_lugares lg where lg.id = (select x.lugar_id from public.inv_conteo_envios x where x.id = p_envio) for update;
@@ -102,46 +105,62 @@ begin
     raise exception 'hay % número(s) muy distintos a la vez pasada sin confirmar: confirmalos o que se vuelva a contar', v_n
       using errcode = 'P0001';
   end if;
-  -- 302: «dicen que no está acá». Quien aprueba tiene que haberlos visto: sin p_sacar (app vieja) no se aprueba.
-  select coalesce(array_agg(n.producto_id), '{}') into v_dicen from public.inv_conteo_no_esta n where n.envio_id = p_envio and n.estado = 'propuesto';
-  if e.aprobado_en is null and cardinality(v_dicen) > 0 and p_sacar is null then
-    raise exception 'hay % producto(s) que dicen que no están acá: actualizá la app para verlos antes de aprobar', cardinality(v_dicen) using errcode = 'P0001';
+  -- 302: «dicen que no está acá». Los que ya no están en el lugar (los sacó el jefe) no se deciden: quedan como salidos. De los
+  -- que siguen, quien aprueba tiene que haberlos visto: sin p_sacar (app vieja) no se aprueba.
+  select coalesce(array_agg(x.producto_id), '{}'),
+         coalesce(array_agg(x.producto_id) filter (where exists (select 1 from public.inv_producto_lugar pl
+                    where pl.lugar_id = e.lugar_id and pl.producto_id = x.producto_id and pl.activo)), '{}')
+    into v_dicen, v_quedan from public.inv_conteo_no_esta x where x.envio_id = p_envio and x.estado = 'propuesto';
+  if e.aprobado_en is null and cardinality(v_quedan) > 0 and p_sacar is null then
+    raise exception 'hay % producto(s) que dicen que no están acá: actualizá la app para verlos antes de aprobar', cardinality(v_quedan) using errcode = 'P0001';
   end if;
   if e.aprobado_en is null and not (coalesce(p_sacar, '{}') <@ v_dicen) then
     raise exception 'la lista de «dicen que no está acá» cambió: actualizá y volvé a mirarla' using errcode = '22023';
+  end if;
+  select coalesce(array_agg(x), '{}') into v_quedan from unnest(v_quedan) x where not (x = any (coalesce(p_sacar, '{}')));
+  -- dejar alguno en el lugar deja el conteo a medias: solo el owner (decisión del dueño, 21-dic)
+  if e.aprobado_en is null and cardinality(v_quedan) > 0 and (select public.get_my_role())::text is distinct from 'owner' then
+    raise exception 'si dejás productos en el lugar el conteo queda a medias, y a medias lo aprueba solo el owner: pedí que lo vuelvan a contar o dejáselo al dueño'
+      using errcode = '42501';
   end if;
   -- 301: cuántos productos del lugar tienen número en este envío y cuántos quedan sin contar
   select count(*) into v_contados from public.inv_conteo_lineas l where l.envio_id = p_envio;
   select count(*) into v_sin from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
    where pl.lugar_id = e.lugar_id and pl.activo and p.activo and not (pl.producto_id = any (coalesce(p_sacar, '{}')))   -- 302
      and not exists (select 1 from public.inv_conteo_lineas l where l.envio_id = p_envio and l.producto_id = pl.producto_id);
-  if e.tipo = 'parcial' and v_contados = 0 and cardinality(v_dicen) = 0 then
+  if e.aprobado_en is null and v_contados = 0 then   -- 302: tampoco uno completo donde todo «no está»
     raise exception 'ese conteo no tiene ningún número: no hay qué aprobar' using errcode = 'P0001';
   end if;
   if e.aprobado_en is null then
-    -- 302: los que se sacan salen del lugar (como «Sacar», con quién y cuándo). Los que se dejan siguen en el lugar SIN número:
-    -- si el conteo venía completo pasa a «a medias» (vale lo contado, no ancla y se puede seguir contando).
-    update public.inv_conteo_no_esta set estado = case when producto_id = any (p_sacar) then 'sacado' else 'se_queda' end,
-           resuelto_por = auth.uid(), resuelto_en = now()
-     where envio_id = p_envio and estado = 'propuesto';
-    update public.inv_producto_lugar set activo = false, baja_por = auth.uid(), baja_en = now()
-     where lugar_id = e.lugar_id and activo and producto_id = any (coalesce(p_sacar, '{}'))
-       -- si en una fecha posterior ya lo contaron en ese lugar, está: vale la respuesta para esta fecha, pero no se saca
+    -- 302: los que se sacan salen del lugar (como «Sacar», con quién y cuándo), salvo que DESPUÉS del conteo los hayan vuelto a
+    -- poner ahí (reordenar no cuenta: sale y entra en el mismo instante) o los hayan contado ahí en una fecha posterior.
+    -- Los que se dejan siguen en el lugar SIN número: si el conteo venía completo pasa a «a medias» (vale lo contado, no ancla).
+    update public.inv_producto_lugar pl set activo = false, baja_por = auth.uid(), baja_en = now()
+      from public.inv_conteo_no_esta x
+     where x.envio_id = p_envio and x.producto_id = pl.producto_id and pl.lugar_id = e.lugar_id and pl.activo and pl.producto_id = any (p_sacar)
+       and not exists (select 1 from public.inv_producto_lugar r
+                        where r.lugar_id = e.lugar_id and r.producto_id = pl.producto_id and r.baja_en > x.contado_en
+                          and not exists (select 1 from public.inv_producto_lugar s where s.lugar_id = r.lugar_id and s.producto_id = r.producto_id
+                                             and s.id <> r.id and s.en <= r.baja_en and (s.baja_en is null or s.baja_en > r.baja_en)))
        and not exists (select 1 from public.inv_conteo_envios d join public.inv_conteo_lineas l on l.envio_id = d.id
                         where d.lugar_id = e.lugar_id and d.estado = 'vigente' and d.tipo <> 'prueba' and d.fecha_conteo > e.fecha_conteo
-                          and l.producto_id = inv_producto_lugar.producto_id);
+                          and l.producto_id = pl.producto_id);
     get diagnostics v_sacados = row_count;
-    select coalesce(array_agg(pl.producto_id), '{}') into v_quedan from public.inv_producto_lugar pl
-     where pl.lugar_id = e.lugar_id and pl.activo and pl.producto_id = any (v_dicen) and not (pl.producto_id = any (coalesce(p_sacar, '{}')));
-    if e.tipo = 'completo' and cardinality(v_quedan) > 0 then e.tipo := 'parcial'; end if;
+    select coalesce(jsonb_agg(p.nombre order by p.nombre), '[]') into v_siguen from public.inv_productos p
+     where p.id = any (coalesce(p_sacar, '{}')) and exists (select 1 from public.inv_producto_lugar pl
+                                                             where pl.lugar_id = e.lugar_id and pl.producto_id = p.id and pl.activo);
+    update public.inv_conteo_no_esta set estado = case when producto_id = any (v_quedan) then 'se_queda' else 'sacado' end,
+           resuelto_por = auth.uid(), resuelto_en = now()
+     where envio_id = p_envio and estado = 'propuesto';
+    if cardinality(v_quedan) > 0 then e.tipo := 'parcial'; end if;
     select coalesce(jsonb_agg(p.nombre order by p.nombre), '[]') into v_sin_lugar from public.inv_productos p
-     where p.id = any (coalesce(p_sacar, '{}')) and p.activo
+     where p.id = any (v_dicen) and p.activo
        and not exists (select 1 from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id
                         where pl.producto_id = p.id and pl.activo and lg.baja_en is null and lg.location_id = e.location_id);
     update public.inv_conteo_envios set aprobado_por = auth.uid(), aprobado_en = now(), tipo = e.tipo where id = p_envio;
   end if;
   return jsonb_build_object('id', p_envio, 'aprobado', true, 'tipo', e.tipo, 'contados', v_contados, 'sin_contar', v_sin,   -- 301
-                            'sacados', v_sacados, 'sin_lugar', v_sin_lugar,   -- 302
+                            'sacados', v_sacados, 'sin_lugar', v_sin_lugar, 'siguen', v_siguen,   -- 302
                             'aparato', (select jsonb_build_object('nombre', d.nombre, 'habilitado_por', d.habilitado_por,
                                                                   'habilitado_por_nombre', pr.full_name, 'habilitado_en', d.habilitado_en)
                                           from public.inv_dispositivos d left join public.profiles pr on pr.id = d.habilitado_por
@@ -180,8 +199,9 @@ declare
   v_reloj timestamptz;              -- 267: reloj del aparato en el momento de mandar (lo pone la pantalla en cada intento)
   v_hora timestamptz;               -- 267: hora del dato en el reloj del SERVIDOR (nunca la del aparato)
   v_no uuid[] := '{}';              -- 302: «No está en este lugar» que trae este envío
-  v_otro boolean := false;          -- 302: el vigente que se reemplaza lo mandó otra persona u otro aparato
+  v_otro boolean;                   -- 302: la respuesta que se cambia la dio otra persona u otro aparato
   v_cambiadas jsonb := '[]';        -- 302: número de otro ↔ «no está» (nunca callado: la pantalla avisa)
+  v_cambia boolean;                 -- 302
   v_descartadas jsonb := '[]';      -- 267: las líneas que no pisaron (producto y nombre), para avisar en la pantalla
 begin
   begin
@@ -331,12 +351,35 @@ begin
     end if;
   end if;
 
+  -- 302: sobre un lugar aprobado A MEDIAS, un envío que no cambia ningún número ni respuesta («Terminar conteo» sin contar nada
+  -- nuevo, o algo viejo que llega tarde) no lo reemplaza: la aprobación sigue. Con reconteo pedido sí entra (es la confirmación).
+  if v_tipo <> 'prueba' and v_vig.id is not null and v_vig.tipo = 'parcial' and v_vig.aprobado_en is not null and v_vig.reconteo_en is null then
+    select coalesce(jsonb_agg(jsonb_build_object('producto_id', r.producto_id, 'nombre', p.nombre)) filter (where not r.igual and r.vieja), '[]'),
+           coalesce(bool_or(not r.igual and not r.vieja), false)
+      into v_descartadas, v_cambia
+      from (select y.producto_id,
+                   coalesce(case when y.cantidad is null then coalesce(x.estado in ('propuesto', 'sacado'), false)
+                        else l.cantidad = y.cantidad and l.cerradas is not distinct from y.cerradas and l.fraccion is not distinct from y.fraccion end, false) as igual,
+                   coalesce(coalesce(l.contado_en, v_vig.recibido_en) > v_hora and l.producto_id is not null
+                            or x.estado = 'propuesto' and x.contado_en > v_hora, false) as vieja
+              from (select (z->>'producto_id')::uuid as producto_id, (z->>'cantidad')::numeric as cantidad, (z->>'cerradas')::numeric as cerradas,
+                           (z->>'fraccion')::numeric as fraccion from jsonb_array_elements(p_envio->'lineas') z
+                    union all select z, null, null, null from unnest(v_no) z) y
+              left join public.inv_conteo_lineas l on l.envio_id = v_vig.id and l.producto_id = y.producto_id
+              left join public.inv_conteo_no_esta x on x.envio_id = v_vig.id and x.producto_id = y.producto_id) r
+      join public.inv_productos p on p.id = r.producto_id;
+    if not v_cambia then
+      return jsonb_build_object('id', v_id, 'repetido', false, 'sin_cambios', true, 'tipo', v_vig.tipo, 'estado', 'vigente', 'fecha_conteo', v_fecha,
+                                'faltan', v_faltan, 'reemplazo_a', null, 'fusionadas', 0, 'viejas', jsonb_array_length(v_descartadas),
+                                'descartadas', v_descartadas, 'cambiadas', '[]'::jsonb, 'reconteo', false, 'a_confirmar', '[]'::jsonb);
+    end if;
+    v_descartadas := '[]';
+  end if;
+
   if v_tipo <> 'prueba' then
     update public.inv_conteo_envios set estado = 'reemplazado', reemplazado_por = v_id
      where lugar_id = v_lugar.id and fecha_conteo = v_fecha and estado = 'vigente' and tipo <> 'prueba'
-    returning id, tipo, recibido_en,
-              (dispositivo_id, perfil_id, empleado_id) is distinct from (p_dispositivo, p_perfil, v_emp)
-      into v_prev, v_prev_tipo, v_prev_rec, v_otro;
+    returning id, tipo, recibido_en into v_prev, v_prev_tipo, v_prev_rec;
   end if;
 
   -- 267: un parcial NO borra lo ya contado. Si reemplaza a un vigente del mismo lugar y día, lo tecleado ahora pisa solo
@@ -380,8 +423,9 @@ begin
             coalesce((v_lin->>'gramos_confirmado')::boolean, false),
             coalesce(b.minimo is not null and (v_cant < b.minimo or v_cant > b.maximo), false),
             coalesce((v_lin->>'fuera_confirmado')::boolean, false), v_hora);
-    if v_otro and exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = v_prev and x.producto_id = v_prod and x.estado = 'propuesto') then   -- 302
-      v_cambiadas := v_cambiadas || jsonb_build_object('producto_id', v_prod, 'antes', null,
+    if exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = v_prev and x.producto_id = v_prod and x.estado = 'propuesto'   -- 302
+                  and (x.dispositivo_id, x.perfil_id, x.empleado_id) is distinct from (p_dispositivo, p_perfil, v_emp)) then
+      v_cambiadas := v_cambiadas || jsonb_build_object('producto_id', v_prod, 'antes', null, 'ahora', v_cant,
                        'nombre', (select p.nombre from public.inv_productos p where p.id = v_prod));
     end if;
   end loop;
@@ -396,8 +440,21 @@ begin
       continue;
     end if;
     select l.cantidad into v_cant from public.inv_conteo_lineas l where l.envio_id = v_prev and l.producto_id = v_prod;
-    if found and v_otro then
-      v_cambiadas := v_cambiadas || jsonb_build_object('producto_id', v_prod, 'antes', v_cant,
+    if found then
+      -- quién puso ese número: hacia atrás por los envíos reemplazados mientras la línea sea la misma (la fusión la copia)
+      with recursive o as (
+        select e.id, e.dispositivo_id, e.perfil_id, e.empleado_id, 1 as n, l.cantidad, coalesce(l.contado_en, e.recibido_en) as en
+          from public.inv_conteo_envios e join public.inv_conteo_lineas l on l.envio_id = e.id and l.producto_id = v_prod where e.id = v_prev
+        union all
+        select e.id, e.dispositivo_id, e.perfil_id, e.empleado_id, o.n + 1, l.cantidad, o.en
+          from o join public.inv_conteo_envios e on e.reemplazado_por = o.id
+          join public.inv_conteo_lineas l on l.envio_id = e.id and l.producto_id = v_prod and l.cantidad = o.cantidad
+                                         and coalesce(l.contado_en, e.recibido_en) = o.en
+         where o.n < 200)
+      select (o.dispositivo_id, o.perfil_id, o.empleado_id) is distinct from (p_dispositivo, p_perfil, v_emp) into v_otro from o order by o.n desc limit 1;
+    else v_otro := false; end if;
+    if v_otro then
+      v_cambiadas := v_cambiadas || jsonb_build_object('producto_id', v_prod, 'antes', v_cant, 'ahora', null,
                        'nombre', (select p.nombre from public.inv_productos p where p.id = v_prod));
     end if;
     insert into public.inv_conteo_no_esta (envio_id, producto_id, contado_en, empleado_id, dispositivo_id, perfil_id, antes)
@@ -433,9 +490,10 @@ begin
      where x.envio_id = v_prev
        and not exists (select 1 from public.inv_conteo_lineas l where l.envio_id = v_id and l.producto_id = x.producto_id)
        and not exists (select 1 from public.inv_conteo_no_esta y where y.envio_id = v_id and y.producto_id = x.producto_id)
-       and case x.estado when 'propuesto' then true when 'sacado' then false else null end
-           is not distinct from exists (select 1 from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
-                                         where pl.lugar_id = v_lugar.id and pl.producto_id = x.producto_id and pl.activo and p.activo);
+       -- un «no está» viaja aunque el jefe ya haya sacado el producto; un «sacado», mientras no lo vuelvan a poner
+       and (x.estado = 'propuesto'
+            or x.estado = 'sacado' and not exists (select 1 from public.inv_producto_lugar pl
+                                                    where pl.lugar_id = v_lugar.id and pl.producto_id = x.producto_id and pl.activo));
   end if;
 
   return jsonb_build_object('id', v_id, 'repetido', false, 'tipo', v_tipo, 'estado', 'vigente', 'fecha_conteo', v_fecha,
@@ -519,12 +577,20 @@ begin
              -- 302: «Dicen que no está acá»: quién, cuándo, qué número había (si había) y en cuántos otros lugares está
              'no_esta', coalesce((select jsonb_agg(jsonb_build_object('producto_id', x.producto_id, 'nombre', p.nombre, 'estado', x.estado,
                                     'antes', x.antes, 'en', x.contado_en,
+                                    'en_lugar', exists (select 1 from public.inv_producto_lugar pl where pl.lugar_id = e.lugar_id
+                                                          and pl.producto_id = x.producto_id and pl.activo),
                                     'quien', (select y.nombre from public._inv_conteo_empleados(p_local) y where y.id = x.empleado_id),
                                     'otros_lugares', (select count(*) from public.inv_producto_lugar pl join public.inv_lugares o on o.id = pl.lugar_id
                                                        where pl.producto_id = x.producto_id and pl.activo and o.baja_en is null
                                                          and o.location_id = p_local and o.id <> e.lugar_id)) order by p.nombre, p.id)
                                     from public.inv_conteo_no_esta x join public.inv_productos p on p.id = x.producto_id
                                    where x.envio_id = e.id), '[]'::jsonb),
+             -- 302: respuestas de otra persona que alguien cambió ese día en ese lugar, aunque haya envíos en el medio
+             'cambios', case when e.estado = 'vigente' then coalesce((
+                select jsonb_agg(c || jsonb_build_object('quien', (select y.nombre from public._inv_conteo_empleados(p_local) y where y.id = o.empleado_id),
+                                                         'en', o.recibido_en) order by o.recibido_en, c->>'nombre')
+                  from public.inv_conteo_envios o cross join lateral jsonb_array_elements(coalesce(o.cambiadas, '[]'::jsonb)) c
+                 where o.lugar_id = e.lugar_id and o.fecha_conteo = e.fecha_conteo and o.tipo <> 'prueba'), '[]'::jsonb) else '[]'::jsonb end,
              'fuera_banda', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id and l.fuera_banda),
              'a_confirmar', (select count(*) from public.inv_conteo_lineas l where l.envio_id = e.id and l.fuera_banda and not l.fuera_confirmado))
            order by lg.orden, lg.nombre, e.recibido_en)

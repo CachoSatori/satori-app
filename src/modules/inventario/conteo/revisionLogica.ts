@@ -56,10 +56,16 @@ export interface EnvioRevision {
   reconteo: ReconteoRef | null
   /** 302: productos que quien contó dijo que no están en este lugar. */
   no_esta?: NoEsta[]
+  /** 302: respuestas de otra persona que alguien cambió ese día en ese lugar. */
+  cambios?: CambioRespuesta[]
 }
+/** `antes` / `ahora`: el número, o null si era «no está en este lugar». */
+export interface CambioRespuesta { producto_id: string; antes: number | null; ahora: number | null; quien: string | null }
 /** `antes`: el número que había en el conteo que reemplazó, si había (otra persona sí lo vio). */
 export interface NoEsta {
   producto_id: string; nombre: string; quien: string | null; en: string | null; antes: number | null; otrosLugares: number
+  /** false: ya salió del lugar (lo sacó el jefe): no hay nada que decidir. */
+  enLugar: boolean
   estado: 'propuesto' | 'sacado' | 'se_queda'
 }
 export interface ReconteoRef { motivo: string; en: string | null; por: PersonaRef | null }
@@ -84,10 +90,11 @@ export function parsearRevision(d: unknown): EnvioRevision[] {
       lineas: num(o.lineas) ?? 0, fuera_banda: num(o.fuera_banda) ?? 0, a_confirmar: num(o.a_confirmar) ?? 0,
       reconteo: o.reconteo && txt(obj(o.reconteo).motivo)
         ? { motivo: txt(obj(o.reconteo).motivo), en: txtN(obj(o.reconteo).en), por: persona(obj(o.reconteo).por) } : null,
+      ...(arr(o.cambios).length > 0 ? { cambios: arr(o.cambios).map(y => { const c = obj(y); return { producto_id: txt(c.producto_id), antes: num(c.antes), ahora: num(c.ahora), quien: txtN(c.quien) } }).filter(c => c.producto_id) } : {}),
       ...(arr(o.no_esta).length > 0 ? { no_esta: arr(o.no_esta).map(y => {
         const n = obj(y)
         return { producto_id: txt(n.producto_id), nombre: txt(n.nombre), quien: txtN(n.quien), en: txtN(n.en), antes: num(n.antes),
-          otrosLugares: num(n.otros_lugares) ?? 0, estado: (n.estado === 'sacado' || n.estado === 'se_queda' ? n.estado : 'propuesto') as NoEsta['estado'] }
+          otrosLugares: num(n.otros_lugares) ?? 0, enLugar: n.en_lugar !== false, estado: (n.estado === 'sacado' || n.estado === 'se_queda' ? n.estado : 'propuesto') as NoEsta['estado'] }
       }).filter(n => n.producto_id) } : {}),
     }
   }).filter(e => e.id && e.lugar_id)
@@ -150,7 +157,7 @@ export function resumenEstados(ls: readonly LugarRevision[]): Record<EstadoRevis
 export const ROLES_APRUEBAN: readonly string[] = ['owner', 'manager']
 export const MOTIVO_I16 = 'Este lugar lo contaste vos: lo aprueba otro encargado o el owner (quien contó no aprueba).'
 export const MOTIVO_PARCIAL = 'Este lugar está a medias: así solo lo aprueba el owner. Pedí que lo terminen.'
-export const MOTIVO_SIN_NUMEROS = 'Ese conteo no tiene ningún número: no hay qué aprobar.'
+export const MOTIVO_SIN_NUMEROS = 'Este conteo no tiene ningún número: no hay qué aprobar. Pedí que lo cuenten; si los productos no van acá, se sacan en «Lugares».'
 export const MOTIVO_ROL = 'Solo el owner y el manager del local aprueban; vos lo ves para leer.'
 export const motivoAConfirmar = (n: number): string =>
   `${n === 1 ? 'Hay un número muy distinto' : `Hay ${n} números muy distintos`} a la vez pasada sin confirmar: confirmá ` +
@@ -170,7 +177,7 @@ export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonl
   if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se aprueba el último.' }
   if (e.tipo !== 'completo' && e.tipo !== 'parcial') return { ok: false, motivo: 'Un conteo de prueba no se aprueba.' }
   if (e.tipo === 'parcial' && rol !== 'owner') return { ok: false, motivo: MOTIVO_PARCIAL }
-  if (e.tipo === 'parcial' && e.lineas === 0 && !e.no_esta?.length) return { ok: false, motivo: MOTIVO_SIN_NUMEROS }
+  if (e.lineas === 0) return { ok: false, motivo: MOTIVO_SIN_NUMEROS }
   if (frenaI16(rol, usuario, misEmpleados, e)) return { ok: false, motivo: MOTIVO_I16 }
   if (e.reconteo) return { ok: false, motivo: MOTIVO_RECONTEO_PEDIDO }
   if (e.a_confirmar > 0) return { ok: false, motivo: motivoAConfirmar(e.a_confirmar) }
@@ -178,8 +185,18 @@ export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonl
 }
 
 /** 302 · los que esperan decisión al aprobar, y los que salen por defecto: todos menos los que otra persona sí contó. */
-export const dicenQueNo = (e: EnvioRevision | null): NoEsta[] => (e?.no_esta ?? []).filter(n => n.estado === 'propuesto')
+export const dicenQueNo = (e: EnvioRevision | null): NoEsta[] => (e?.no_esta ?? []).filter(n => n.estado === 'propuesto' && n.enLugar)
 export const salenPorDefecto = (ns: readonly NoEsta[]): string[] => ns.filter(n => !(n.antes !== null && n.antes > 0)).map(n => n.producto_id)
+
+export const MOTIVO_DEJAR = 'Si dejás productos en el lugar, el conteo queda a medias y así solo lo aprueba el dueño. Tocá «Pedir reconteo» para que les pongan número, o dejáselo al dueño.'
+/** 302 · con lo que se deja en el lugar, ¿se puede aprobar? Dejar alguno es aprobar a medias: solo el owner. */
+export const puedeAprobarDejando = (a: Aprobable, rol: string, dejados: number): Aprobable =>
+  a.ok && dejados > 0 && rol !== 'owner' ? { ok: false, motivo: MOTIVO_DEJAR } : a
+/** 302 · texto de lo que alguien cambió: «Beto F. cambió 5 por «No está acá»». */
+export const textoCambio = (c: CambioRespuesta): string => {
+  const x = (n: number | null) => (n === null ? '«No está acá»' : celda(n))
+  return `${c.quien ?? 'Otra persona'} cambió ${x(c.antes)} por ${x(c.ahora)}`
+}
 
 /** 301 · Confirmación de «Aprobar a medias»: cuántos productos del lugar tienen número y cuántos quedan sin contar. */
 export function cuentaAMedias(filas: readonly Pick<FilaDetalle, 'contado'>[], noEstan = 0): { contados: number; total: number; sinContar: number; noEstan: number } {
@@ -187,7 +204,7 @@ export function cuentaAMedias(filas: readonly Pick<FilaDetalle, 'contado'>[], no
   return { contados, total: filas.length, sinContar: Math.max(0, filas.length - contados - noEstan), noEstan }
 }
 export function textoAMedias(c: { contados: number; total: number; sinContar: number; noEstan?: number }): string {
-  const no = c.noEstan ? ` ${c.noEstan === 1 ? 'De 1 dicen' : `De ${c.noEstan} dicen`} que no está acá.` : ''
+  const no = c.noEstan ? ` ${c.noEstan === 1 ? '1 sale' : `${c.noEstan} salen`} del lugar.` : ''
   const resto = c.sinContar === 0 ? '' : c.sinContar === 1 ? ' El otro queda sin número.' : ` Los otros ${c.sinContar} quedan sin número.`
   return `Se ${c.contados === 1 ? 'contó' : 'contaron'} ${c.contados} de ${c.total}.${no}${resto}`
 }
@@ -239,6 +256,7 @@ export function textoErrorAprobar(code: string | undefined, mensaje: string): st
     return motivoAConfirmar(Number.isFinite(n) && n > 0 ? n : 2)
   }
   if (/no están acá|no está acá/.test(mensaje)) return 'La lista de «dicen que no está acá» cambió o no se vio: actualizá y miralo de nuevo antes de aprobar.'
+  if (/si dejás productos/.test(mensaje)) return MOTIVO_DEJAR
   if (/a medias|no se aprueba/.test(mensaje)) return MOTIVO_PARCIAL
   if (/ningún número/.test(mensaje)) return MOTIVO_SIN_NUMEROS
   if (/reemplazado/.test(mensaje)) return 'Ese envío fue reemplazado por uno más nuevo: actualizá y aprobá el último.'

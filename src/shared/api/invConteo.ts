@@ -287,7 +287,7 @@ export const conteoRevision = (local: string, area: Area, fecha: string) =>
   rpc('inv_conteo_revision', { p_local: local, p_area: area, p_fecha: fecha }, 'No se pudieron leer los conteos.',
     d => parsearRevision(d))
 
-export interface Aprobacion { aprobado: boolean; area_anclada: boolean; tipo?: string; sacados?: number; sinLugar?: string[] }
+export interface Aprobacion { aprobado: boolean; area_anclada: boolean; tipo?: string; sacados?: number; sinLugar?: string[]; siguen?: string[] }
 /** Aprobar (I16 en la base). `sacar` (302): de los que «dicen que no está acá», los que salen del lugar; se manda solo si el envío trae alguno.
  *  El error vuelve ya traducido para la pantalla: nunca el texto crudo de Postgres. */
 export async function conteoAprobar(envio: string, sacar?: string[]): Promise<Resultado<Aprobacion>> {
@@ -299,7 +299,7 @@ export async function conteoAprobar(envio: string, sacar?: string[]): Promise<Re
     }
     const r = o(data)
     return { ok: true, data: { aprobado: r.aprobado === true, area_anclada: r.area_anclada === true, tipo: s(r.tipo),
-      sacados: Number(r.sacados) || 0, sinLugar: a(r.sin_lugar).map(s).filter(Boolean) } }
+      sacados: Number(r.sacados) || 0, sinLugar: a(r.sin_lugar).map(s).filter(Boolean), siguen: a(r.siguen).map(s).filter(Boolean) } }
   } catch {
     return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true }
   }

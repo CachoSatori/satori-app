@@ -8,11 +8,11 @@ declare v text;
 begin
   select string_agg(f.sig, ', ') into v
     from (values
-      ('public.inv_conteo_aprobar(uuid,uuid[])', 'bdc1f68acae282f2f1e86c2cff3efc90'),
+      ('public.inv_conteo_aprobar(uuid,uuid[])', '1b94dfb9f18b46e6d3ae36ba1e195ea9'),
       ('public.inv_consumo_real(text,text,date,date)', 'c91c89992a9e9d8b4c5998ad222b2d9c'),
-      ('public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', '2113d1e47e47c567a31f3bca92f470cc'),
+      ('public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'c7b161f87d1d5d4512262c98d861a81b'),
       ('public._inv_conteo_catalogo(text,text)', 'c793e81732d58ac9602f097f53e741f8'),
-      ('public.inv_conteo_revision(text,text,date)', '62cd06d02ab4a3c7e68e94f1a70a8944')) f(sig, huella)
+      ('public.inv_conteo_revision(text,text,date)', '24625b50ea9730d9dd875cfceb9fa39e')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
   if v is not null then

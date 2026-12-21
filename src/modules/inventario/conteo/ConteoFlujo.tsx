@@ -176,6 +176,10 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const nombreEmpleado = catalogo?.empleados.find(e => e.id === empleado)?.nombre ?? null
   const terminada = !!catalogo && leerTerminada(fuente.modo, catalogo.local, catalogo.area, catalogo.fecha_conteo)
 
+  // 302: área terminada en este aparato, pero la base tiene un lugar a medias (p. ej. gerencia dejó un producto en el lugar)
+  const quedaronSin = !terminada || !catalogo ? [] : catalogo.lugares.filter(l => l.envio?.tipo === 'parcial' && !l.envio.reconteo
+    && !cola.some(i => i.envio.lugar_id === l.id) && sinResponder(l, valoresIniciales(l, null)).length > 0).map(l => l.nombre)
+
   /** Lo guardado desde este aparato que la lista todavía no trae (recién enviado y cola), en orden. */
   const enCamino = (l: string, fecha: string, soloCola = false): Respuesta[][] => [
     ...(soloCola ? [] : recientes.filter(r => r.lugar === l && r.fecha === fecha).map(r => r.lineas)),
@@ -353,14 +357,17 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           )}
           {terminada && (
             <Aviso tipo="hecho" titulo={`Conteo de ${NOMBRE_AREA[catalogo.area]} terminado hoy en este aparato.`}>
-              Para corregir algo, el encargado pide «Volver a contar» desde «Ver conteos».
+              Para corregir algo, el encargado toca «Pedir reconteo» en «Ver conteos» y ese lugar se vuelve a abrir acá.
+              {quedaronSin.length > 0 && <> <strong data-testid="quedaron-sin">Falta el número de algún producto en {quedaronSin.join(', ')}</strong>: pedile el reconteo al encargado.</>}
             </Aviso>
           )}
           {catalogo.lugares.length === 0 ? (
             <Aviso tipo="atencion" titulo="Todavía no hay lugares cargados para esta área.">El jefe del área o el gerente los arma en «Lugares».</Aviso>
           ) : confirmando ? (
-            <ConfirmarTerminar area={catalogo.area} lugares={catalogo.lugares.map(l => ({ lugar: l, ...resumen(l),
-              faltan: catalogo.acepta_no_esta && sePuedeEntrar(l) ? sinResponder(l, valoresIniciales(l, borradorDe(l)?.valores, enCamino(l.id, catalogo.fecha_conteo))) : [] }))}
+            <ConfirmarTerminar area={catalogo.area} lugares={catalogo.lugares.map(l => {
+              const valores = valoresIniciales(l, borradorDe(l)?.valores, enCamino(l.id, catalogo.fecha_conteo))
+              return { lugar: l, ...resumen(l), valores, faltan: catalogo.acepta_no_esta && sePuedeEntrar(l) ? sinResponder(l, valores) : [] }
+            })}
               onResponder={responder} onNumero={(l, p) => { setConfirmando(false); setFrenoTerminar([]); setAbrirEn(p); setLugarId(l.id) }}
               onAMedias={() => void terminar(true)}
               frenos={frenoTerminar} onSi={() => void terminar()} onVolver={() => { setConfirmando(false); setFrenoTerminar([]) }} />
@@ -437,7 +444,7 @@ function Encabezado({ catalogo, deGuardado, areas, onArea }: {
 
 /** B3 · confirmación de «Terminar conteo»: qué se contó, qué queda sin dato (nunca 0) y «Sí, terminé» / «Volver». */
 function ConfirmarTerminar({ area, lugares, frenos, onSi, onVolver, onResponder, onNumero, onAMedias }: {
-  area: Area; lugares: { lugar: LugarConteo; est: EstadoLugar; contados: number; faltan: ProductoConteo[] }[]; frenos: string[]
+  area: Area; lugares: { lugar: LugarConteo; est: EstadoLugar; contados: number; faltan: ProductoConteo[]; valores: Readonly<Record<string, ValorLinea>> }[]; frenos: string[]
   onResponder: (l: LugarConteo, producto: string, v: ValorLinea) => void; onNumero: (l: LugarConteo, producto: string) => void; onAMedias: () => void
   onSi: () => void; onVolver: () => void
 }) {
@@ -445,11 +452,18 @@ function ConfirmarTerminar({ area, lugares, frenos, onSi, onVolver, onResponder,
   const sinContar = lugares.filter(x => !conAlgo.includes(x))
   // 302: en los lugares que se empezaron a contar, cada producto pide una respuesta. Un lugar que nadie tocó sigue como antes.
   const porResponder = conAlgo.filter(x => x.faltan.length > 0)
+  // lo que faltaba al abrir: las filas contestadas no se van de la lista (nada se mueve bajo el dedo)
+  const [alAbrir] = useState(() => new Map(porResponder.map(x => [x.lugar.id, new Set(x.faltan.map(p => p.id))])))
   const sinDato = porResponder.length > 0 ? 0 : lugares.reduce((n, x) => n + (conAlgo.includes(x) && x.est !== 'aprobado' ? x.lugar.productos.length - x.contados : 0), 0)
   return (
     <div className="cnt-terminar-confirmar" role="dialog" aria-label={`Terminar conteo de ${NOMBRE_AREA[area]}`} data-testid="confirmar-terminar">
       <h2 className="cnt-titulo">¿Terminaste el conteo de {NOMBRE_AREA[area]}?</h2>
       <p className="cnt-nota" data-testid="terminar-resumen">Contados {conAlgo.length} de {lugares.length} lugares.</p>
+      {lugares.filter(x => alAbrir.has(x.lugar.id)).map(x => (
+        <SinResponder key={x.lugar.id} lugar={x.lugar.nombre} valores={x.valores}
+          productos={x.lugar.productos.filter(p => alAbrir.get(x.lugar.id)?.has(p.id) || !resuelto(x.valores[p.id]))}
+          onResponder={(p, v) => onResponder(x.lugar, p, v)} onNumero={p => onNumero(x.lugar, p)} />
+      ))}
       <ul className="cnt-candidatos">
         {lugares.map(x => (
           <li key={x.lugar.id} data-testid={`terminar-${x.lugar.id}`}>
@@ -469,10 +483,6 @@ function ConfirmarTerminar({ area, lugares, frenos, onSi, onVolver, onResponder,
           Si no hay, entrá al lugar y tocá «No hay (0)».
         </Aviso>
       )}
-      {porResponder.map(x => (
-        <SinResponder key={x.lugar.id} titulo={`${x.lugar.nombre}: ${x.faltan.length === 1 ? 'falta responder un producto' : `falta responder ${x.faltan.length} productos`}`}
-          productos={x.faltan} onResponder={(p, v) => onResponder(x.lugar, p, v)} onNumero={p => onNumero(x.lugar, p)} />
-      ))}
       {frenos.map(f => <Aviso key={f} tipo="error" titulo={f} />)}
       <p className="cnt-nota">Después, para corregir algo, el encargado tiene que pedir «Volver a contar».</p>
       <div className="cnt-pie">
@@ -484,35 +494,48 @@ function ConfirmarTerminar({ area, lugares, frenos, onSi, onVolver, onResponder,
   )
 }
 
-/** 302 · los dos toques de un producto sin número. Ninguno viene marcado. */
-function Salidas({ p, onResponder }: { p: ProductoConteo; onResponder: (producto: string, v: ValorLinea) => void }) {
+/** 302 · los dos toques de un producto sin número. Ninguno viene marcado; se marca el elegido. */
+function Salidas({ p, valor, onResponder }: { p: ProductoConteo; valor: ValorLinea; onResponder: (producto: string, v: ValorLinea) => void }) {
+  // quedan en su lugar después de contestar: un doble toque repite la MISMA respuesta, nunca contesta el producto de abajo
   return (
     <>
-      <button type="button" className="cnt-salida" aria-label={`No hay (0): ${p.nombre}`} data-testid={`no-hay-${p.id}`} onClick={() => onResponder(p.id, NO_HAY)}>No hay (0)</button>
-      <button type="button" className="cnt-salida" aria-label={`No está en este lugar: ${p.nombre}`} data-testid={`no-esta-${p.id}`} onClick={() => onResponder(p.id, NO_ESTA)}>No está en este lugar</button>
+      <button type="button" className="cnt-salida" aria-pressed={valor.cantidad === 0} aria-label={`No hay (0): ${p.nombre}`} data-testid={`no-hay-${p.id}`} onClick={() => onResponder(p.id, NO_HAY)}>No hay (0)</button>
+      <button type="button" className="cnt-salida" aria-pressed={valor.no_esta === true} aria-label={`No está en este lugar: ${p.nombre}`} data-testid={`no-esta-${p.id}`} onClick={() => onResponder(p.id, NO_ESTA)}>No está en este lugar</button>
     </>
   )
 }
 
 /** 302 · los productos sin respuesta, uno por uno: número, «No hay (0)» o «No está en este lugar». Sin «todos en 0». */
-function SinResponder({ titulo, productos, onResponder, onNumero }: {
-  titulo: string; productos: readonly ProductoConteo[]
+function SinResponder({ lugar, productos, valores, onResponder, onNumero }: {
+  lugar: string; productos: readonly ProductoConteo[]; valores: Readonly<Record<string, ValorLinea>>
   onResponder: (producto: string, v: ValorLinea) => void; onNumero: (producto: string) => void
 }) {
+  const faltan = productos.filter(p => !resuelto(valores[p.id])).length
+  // Nada de lo que está arriba o en la lista cambia de alto al contestar: la fila contestada queda, con su respuesta.
   return (
     <div className="cnt-sin-responder" data-testid="sin-responder">
-      <p><strong>{titulo}</strong></p>
+      <p><strong>{lugar}</strong></p>
+      <p className="cnt-faltan" role="status">{faltan === 0 ? 'Todos respondidos.' : faltan === 1 ? 'Falta responder 1.' : `Falta responder ${faltan}.`}</p>
       <p className="cnt-nota">Elegí uno por uno. «No hay (0)»: su lugar es este, pero se terminó. «No está en este lugar»: se guarda en otro lado.</p>
       <ul>
-        {productos.map(p => (
+        {productos.map(p => {
+          const v = valores[p.id] ?? VACIO
+          return (
           <li key={p.id} data-testid={`falta-${p.id}`}>
             <span className="cnt-producto-nombre">{p.nombre} <small className="cnt-nota">{unidadTexto(p)}</small></span>
+            <span className="cnt-respuesta" data-testid={`respuesta-${p.id}`}>
+              {!resuelto(v) ? <span className="cnt-nota">Sin responder</span> : (
+                <><strong>✓ {v.no_esta ? 'No está en este lugar' : v.cantidad === 0 ? 'No hay (0)' : valorTexto(v)}</strong>{' '}
+                  <button type="button" className="cnt-link" aria-label={`Cambiar: ${p.nombre}`} onClick={() => onResponder(p.id, VACIO)}>cambiar</button></>
+              )}
+            </span>
             <span className="cnt-salidas">
               <button type="button" className="cnt-salida" aria-label={`Poner número: ${p.nombre}`} onClick={() => onNumero(p.id)}>Poner número</button>
-              <Salidas p={p} onResponder={onResponder} />
+              <Salidas p={p} valor={v} onResponder={onResponder} />
             </span>
           </li>
-        ))}
+          )
+        })}
       </ul>
     </div>
   )
@@ -524,7 +547,7 @@ function DatoMasNuevo({ aviso, lugar, onEntendido }: { aviso: AvisoDescarte; lug
   return (
     <div className="cnt-rechazado" role="alert" data-testid={`descarte-${aviso.id}`}>
       {aviso.productos.length > 0 && (
-        <Aviso tipo="atencion" titulo={`${lugar?.nombre ?? 'Un lugar'}: ${aviso.productos.length === 1 ? 'un número no se guardó' : `${aviso.productos.length} números no se guardaron`}: había un dato más nuevo.`}>
+        <Aviso tipo="atencion" titulo={`${lugar?.nombre ?? 'Un lugar'}: ${aviso.productos.length === 1 ? 'una respuesta no se guardó' : `${aviso.productos.length} respuestas no se guardaron`}: había un dato más nuevo.`}>
           Otro aparato (u otro envío) los contó después. Quedó ese dato. Si el tuyo es el bueno, entrá al lugar y volvé a contarlo.
         </Aviso>
       )}
@@ -608,6 +631,10 @@ export const SIN_SENAL_AGREGAR = 'Sin señal: para agregar un producto hace falt
 /** 267: el aparato no pudo guardar la línea en su cola (almacenamiento lleno o bloqueado): lo tecleado sigue en pantalla. */
 export const NO_SE_GUARDO_EN_APARATO = 'No se pudo guardar en este aparato (memoria llena o bloqueada). Lo tecleado sigue acá: no cierres la app y probá de nuevo; si sigue, avisá al encargado.'
 
+/** 302: dos toques seguidos en el mismo lugar de la pantalla son uno solo. */
+export const DOBLE_TOQUE_MS = 350
+const relojMs = () => performance.now()
+
 export const RECONTEO_A_MEDIAS = 'Guardado en este aparato, sin enviar: un reconteo se manda completo con «Terminar conteo». Hasta entonces sigue valiendo el conteo aprobado.'
 
 function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, abrirEn, onVolver, onGuardar, onAgregado }: {
@@ -638,7 +665,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const [enviando, setEnviando] = useState(false)
   // 302: la lista «falta responder» que se abre al tocar «Guardar y seguir»
   const aceptaNoEsta = catalogo.acepta_no_esta === true
-  const [preguntando, setPreguntando] = useState(false)
+  const [preguntando, setPreguntando] = useState<ReadonlySet<string> | null>(null)
   const faltan = aceptaNoEsta ? sinResponder(lugar, valores) : []
   const [sinGuardar] = useState(() => !hayStorage())
   /** Turno de la consulta de «la vez pasada»: una respuesta vieja (o tardía) no mueve la pantalla. */
@@ -688,6 +715,14 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     setFraccion(v.fraccion)
     setTexto(v.cantidad === null ? '' : v.fraccion !== null ? (v.cerradas ? String(v.cerradas) : '') : numeroTexto(v.cantidad))
   }
+  /** Segundo toque enseguida en el MISMO botón del teclado cuando ya pasó solo al siguiente: era para el producto anterior. */
+  const ultimoToque = useRef({ boton: '', producto: '', en: -Infinity })
+  const olvidarToque = () => { ultimoToque.current = { boton: '', producto: '', en: -Infinity } }   // hubo otra acción en el medio
+  const dobleToque = (boton: string) => {
+    const u = ultimoToque.current, en = relojMs(), id = activo ?? ''
+    ultimoToque.current = { boton, producto: id, en }
+    return u.boton === boton && u.producto !== id && en - u.en < DOBLE_TOQUE_MS
+  }
   const siguiente = (desde: string) => {
     const i = lugar.productos.findIndex(p => p.id === desde)
     const prox = lugar.productos.slice(i + 1).find(p => !resuelto(valores[p.id])) ?? lugar.productos[i + 1]
@@ -726,14 +761,10 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     if (!p) return
     revision.current++
     setPregunta(null); setSuma(null)
-    if (v.no_esta || preguntando) {
-      fijar(p, conNuevoValor(valores[id] ?? VACIO, v))
-      if (id === activo) { setTexto(v.cantidad === 0 ? '0' : ''); setFraccion(null) }
-      if (!preguntando) siguiente(id)
-      return
-    }
-    setActivo(id); setTexto('0'); setFraccion(null)
-    revisar(p, conNuevoValor(valores[id] ?? VACIO, v))
+    if (id === activo) { setTexto(v.cantidad === 0 ? '0' : ''); setFraccion(null) }
+    // no pasa al siguiente ni desplaza la lista: el dedo sigue sobre el mismo producto (un doble toque no contesta otro)
+    if (v.cantidad === null || preguntando) { fijar(p, conNuevoValor(valores[id] ?? VACIO, v)); return }
+    revisar(p, conNuevoValor(valores[id] ?? VACIO, v), false)
   }
 
   async function agregarAca(p: ProductoAgregable) {
@@ -754,13 +785,14 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
    * Revisa una línea recién tecleada: «¿Son gramos?» y después le pregunta al servidor si es muy distinta a la vez
    * pasada. Sin respuesta a tiempo (sin señal), sigue: el envío sale igual y el servidor la devuelve «a confirmar».
    */
-  const revisar = (p: ProductoConteo, v: ValorLinea) => {
+  const revisar = (p: ProductoConteo, v: ValorLinea, avanza = true) => {
+    const seguirCon = (id: string) => { if (avanza) siguiente(id) }
     fijar(p, v)
     const pend = pendienteDe(v, p)
     if (pend === 'gramos') { setPregunta({ tipo: 'gramos', producto: p, valor: v }); return }
     if (pend === 'paquete') { setPregunta({ tipo: 'paquete', producto: p, valor: v }); return }
     if (pend === 'fuera') { setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' }); return }
-    if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); siguiente(p.id); return }
+    if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); seguirCon(p.id); return }
     const cantidad = v.cantidad
     setPregunta({ tipo: 'revisando', producto: p, valor: v })
     const turno = ++revision.current
@@ -772,7 +804,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
         setPregunta({ tipo: 'fuera', producto: p, valor: { ...v, fuera: true }, vez: fuera })
       } else {
         setPregunta(null)
-        siguiente(p.id)
+        seguirCon(p.id)
       }
     }
     const espera = window.setTimeout(() => seguir(null), fuente.esperaVezMs ?? 2500)
@@ -791,7 +823,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const sumando = suma && producto && suma.producto === producto.id ? suma : null
 
   const listo = () => {
-    if (!producto) return
+    if (!producto || dobleToque('listo')) return
     if (sumando) {
       const agregado = valorDesde(texto, fraccion)
       setSuma(null)
@@ -812,7 +844,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   async function guardarYSeguir(aMedias = false) {
     const irA = proximo?.id ?? null
     // 302: con el lugar empezado y productos sin respuesta, primero se pide elegir uno por uno. Un lugar sin nada, solo pasa.
-    if (!aMedias && faltan.length > 0 && faltan.length < lugar.productos.length) { setAviso(null); setPreguntando(true); return }
+    if (!aMedias && faltan.length > 0 && faltan.length < lugar.productos.length) { setAviso(null); setPreguntando(new Set(faltan.map(p => p.id))); return }
     if (reconteoDeAprobado) {
       if (sinGuardar) { setAviso({ texto: 'Un reconteo se manda completo y este navegador no guarda lo tecleado: no cierres la app hasta «Terminar conteo».', productos: [] }); return }
       await onGuardar(null, irA, irA ? undefined : RECONTEO_A_MEDIAS)
@@ -840,18 +872,16 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     return (
       <section className="cnt-paso" data-testid="pantalla-responder">
         <header className="cnt-encabezado">
-          <button type="button" className="cnt-link" onClick={() => setPreguntando(false)}>‹ {lugar.nombre}</button>
+          <button type="button" className="cnt-link" onClick={() => setPreguntando(null)}>‹ {lugar.nombre}</button>
         </header>
-        {faltan.length === 0 ? <Aviso tipo="hecho" titulo={`Listo: todos los productos de ${lugar.nombre} tienen respuesta.`} /> : (
-          <SinResponder titulo={faltan.length === 1 ? 'Falta responder un producto' : `Falta responder ${faltan.length} productos`} productos={faltan}
-            onResponder={responderAca} onNumero={id => { const p = lugar.productos.find(x => x.id === id); setPreguntando(false); if (p) { abrir(p); setSaltar(n => n + 1) } }} />
-        )}
+        <SinResponder lugar={lugar.nombre} productos={lugar.productos.filter(p => preguntando.has(p.id))} valores={valores}
+          onResponder={responderAca} onNumero={id => { const p = lugar.productos.find(x => x.id === id); setPreguntando(null); if (p) { abrir(p); setSaltar(n => n + 1) } }} />
         {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
         <div className="cnt-pie cnt-terminar">
           {faltan.length === 0
             ? <button type="button" className="cnt-accion primaria" disabled={enviando} data-testid="guardar-seguir" onClick={() => void guardarYSeguir()}>{seguir}</button>
             : <button type="button" className="cnt-accion" disabled={enviando} data-testid="guardar-a-medias" onClick={() => void guardarYSeguir(true)}>Todavía no terminé: guardar a medias</button>}
-          <button type="button" className="cnt-accion texto" onClick={() => setPreguntando(false)}>Volver al lugar</button>
+          <button type="button" className="cnt-accion texto" onClick={() => setPreguntando(null)}>Volver al lugar</button>
         </div>
       </section>
     )
@@ -904,20 +934,18 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
             <li key={p.id} className="cnt-producto-fila" data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
               <button type="button" data-testid={`prod-${p.id}`}
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
-                onClick={() => (buscando ? elegir(p) : abrir(p))}>
+                onClick={() => { olvidarToque(); if (buscando) elegir(p); else abrir(p) }}>
                 <span className="cnt-producto-nombre">{p.nombre}</span>
-                <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} {!v.no_esta && <small>{unidadTexto(p)}</small>}</span>
+                <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{v.no_esta ? '· cambiar' : unidadTexto(p)}</small></span>
                 {pend && <span className="cnt-revisar">Revisar</span>}
               </button>
               {puedeSumar && !buscando && v.cantidad !== null && (
                 <button type="button" className="cnt-sumar" data-testid={`sumar-${p.id}`} aria-label={`Sumar a ${p.nombre}`}
                   onClick={() => sumar(p)}>+</button>
               )}
-              {aceptaNoEsta && !buscando && v.cantidad === null && (
+              {aceptaNoEsta && !buscando && (v.cantidad === null || v.cantidad === 0) && (
                 <span className="cnt-salidas">
-                  {v.no_esta
-                    ? <button type="button" className="cnt-salida" data-testid={`si-esta-${p.id}`} aria-label={`Sí está, poner número: ${p.nombre}`} onClick={() => abrir(p)}>Sí está: poner número</button>
-                    : <Salidas p={p} onResponder={responderAca} />}
+                  <Salidas p={p} valor={v} onResponder={responderAca} />
                 </span>
               )}
             </li>
@@ -1021,9 +1049,9 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                 )
               })()}
               <Teclado texto={texto} fraccion={fraccion} unidad={unidadTexto(producto)}
-                onTexto={setTexto} onFraccion={setFraccion}
+                onTexto={t => { olvidarToque(); setTexto(t) }} onFraccion={f => { olvidarToque(); setFraccion(f) }}
                 // A2: sumando, «No hay (0)» dejaría el producto en 0 (no suma nada): no se ofrece
-                onNoHay={sumando ? undefined : () => { setTexto('0'); setFraccion(null); revisar(producto, conNuevoValor(valores[producto.id] ?? VACIO, NO_HAY)) }}
+                onNoHay={sumando ? undefined : () => { if (dobleToque('no-hay')) return; setTexto('0'); setFraccion(null); revisar(producto, conNuevoValor(valores[producto.id] ?? VACIO, NO_HAY)) }}
                 onVaciar={() => { setTexto(''); setFraccion(null); fijar(producto, VACIO) }}
                 onListo={listo} />
             </div>

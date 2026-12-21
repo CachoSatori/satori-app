@@ -129,6 +129,31 @@ begin
   perform pg_temp.aprobar('OW', v, array['W9']);
   return pg_temp.en_lugar('W9', 'T5');
 end $f$;
+create function pg_temp.medio() returns boolean language plpgsql as $f$   -- E01 en un lugar nuevo
+begin
+  perform pg_temp.lugar('TM', 'p302t', 'cocina'), pg_temp.prod('XM', 'p302t', 'cocina'), pg_temp.prod('XN', 'p302t', 'cocina');
+  perform pg_temp.asig('XM', 'TM'), pg_temp.asig('XN', 'TM');
+  perform pg_temp.guardar('w1', 'TM', 'parcial', '{"XM": 5}', null, true, interval '3 hours');
+  perform pg_temp.guardar('w2', 'TM', 'parcial', '{"XN": 5}', null, false, interval '2 hours');
+  return pg_temp.guardar('w3', 'TM', 'parcial', '{}', array['XM'])->'cambiadas' <> '[]';
+end $f$;
+create function pg_temp.vuelto() returns boolean language plpgsql as $f$   -- E06 de nuevo
+declare v uuid := pg_temp.k('o1');
+begin
+  update public.inv_conteo_envios set aprobado_por = null, aprobado_en = null where id = v;
+  update public.inv_conteo_no_esta set estado = 'propuesto', resuelto_por = null, resuelto_en = null where envio_id = v;
+  perform pg_temp.aprobar('OW', v, array['Y2']);
+  return pg_temp.en_lugar('Y2', 'T8');
+end $f$;
+create function pg_temp.jefe() returns boolean language plpgsql as $f$   -- E04 en un lugar nuevo
+begin
+  perform pg_temp.lugar('TJ', 'p302t', 'cocina'), pg_temp.prod('XJ', 'p302t', 'cocina'), pg_temp.prod('XK', 'p302t', 'cocina');
+  perform pg_temp.asig('XJ', 'TJ'), pg_temp.asig('XK', 'TJ');
+  perform pg_temp.guardar('w1', 'TJ', 'parcial', '{}', array['XJ']);
+  update public.inv_producto_lugar set activo = false, baja_en = now(), baja_por = pg_temp.k('MA') where producto_id = pg_temp.k('XJ');
+  perform pg_temp.guardar('w2', 'TJ', 'parcial', '{"XK": 2}');
+  return (pg_temp.no('w2', 'XJ')).estado is not null;
+end $f$;
 create function pg_temp.no(p_envio text, p_prod text) returns public.inv_conteo_no_esta language sql as $f$
   select x from public.inv_conteo_no_esta x where x.envio_id = pg_temp.k(p_envio) and x.producto_id = pg_temp.k(p_prod) $f$;
 create function pg_temp.nl(p_envio text) returns int language sql as $f$ select count(*)::int from public.inv_conteo_lineas where envio_id = pg_temp.k(p_envio) $f$;
@@ -171,6 +196,8 @@ select pg_temp.r('T01 otra persona dice «no está» sobre un número (3): vale 
   and not exists (select 1 from public.inv_conteo_lineas where envio_id = pg_temp.k('g4') and producto_id = pg_temp.k('W1')), pg_temp.j('g4')::text);
 insert into _j302 values ('g4r', pg_temp.guardar('g4', 'T1', 'parcial', '{}', array['W1'], true));
 select pg_temp.r('T02 el reintento con el mismo id devuelve otra vez «cambiadas»', pg_temp.j('g4r') @> '{"repetido": true}' and pg_temp.j('g4r')->'cambiadas' = pg_temp.j('g4')->'cambiadas');
+select pg_temp.guardar('g4b', 'T1', 'parcial', '{}', array['W1'], true);
+select pg_temp.r('T02b repetir «no está» no borra el número que otro había contado', (pg_temp.no('g4b', 'W1')).antes = 3);
 insert into _j302 values ('g5', pg_temp.guardar('g5', 'T1', 'parcial', '{"W1": 8}'));
 select pg_temp.r('T03 y al revés: un número sobre el «no está» de otro vale, y también avisa',
   jsonb_array_length(pg_temp.j('g5')->'cambiadas') = 1 and pg_temp.no('g5', 'W1') is null and pg_temp.nl('g5') = 2, pg_temp.j('g5')::text);
@@ -226,30 +253,89 @@ select pg_temp.r('C05 md5 de _inv_anclas, inv_stock y _inv_banda: los de prod, s
 select pg_temp.lugar('T3', 'p302t', 'cocina'), pg_temp.lugar('T4', 'p302t', 'cocina');
 select pg_temp.asig(p, l) from (values ('W5', 'T3'), ('W6', 'T3'), ('W7', 'T4'), ('W8', 'T4')) v(p, l);
 select pg_temp.guardar('i1', 'T3', 'completo', '{"W5": 1}', array['W6'], true);
-insert into _j302 values ('i1', pg_temp.aprobar('MA', pg_temp.k('i1'), array[]::text[]));
-select pg_temp.r('D01 el manager deja W6 en el lugar: queda aprobado A MEDIAS (le falta número), no ancla y W6 sigue en T3',
+select pg_temp.r('D00 dejar W6 en el lugar lo deja a medias: al manager, 42501 y nada cambia (decisión del dueño)',
+  pg_temp.aprobar('MA', pg_temp.k('i1'), array[]::text[])->>'error' like '42501:%solo el owner%' and (pg_temp.vig('T3')).aprobado_en is null
+  and (pg_temp.vig('T3')).tipo = 'completo' and (pg_temp.no('i1', 'W6')).estado = 'propuesto');
+insert into _j302 values ('i1', pg_temp.aprobar('OW', pg_temp.k('i1'), array[]::text[]));
+select pg_temp.r('D01 el owner deja W6 en el lugar: queda aprobado A MEDIAS (le falta número), no ancla y W6 sigue en T3',
   pg_temp.j('i1') @> '{"tipo": "parcial", "sacados": 0, "sin_contar": 1, "area_anclada": false}' and pg_temp.en_lugar('W6', 'T3')
   and (pg_temp.no('i1', 'W6')).estado = 'se_queda' and (pg_temp.vig('T3')).tipo = 'parcial', pg_temp.j('i1')::text);
 select pg_temp.r('D02 en consumo W6 sale «sin contar», no «sin lugar»', pg_temp.falta(pg_temp.con(), 'W6')->0->>'estado' = 'sin_contar');
 select pg_temp.r('D03 la tablet lo vuelve a preguntar: el lugar está abierto y W6 no figura como respondido', pg_temp.cat('T3') @> '{"aprobado": false, "no_esta": []}');
 select pg_temp.r('D04 con el número de W6 queda completo y sin aprobar', pg_temp.guardar('i2', 'T3', 'completo', '{"W6": 4}') @> '{"tipo": "completo"}' and (pg_temp.vig('T3')).aprobado_en is null);
-select pg_temp.guardar('j1', 'T4', 'parcial', '{}', array['W7']);
-select pg_temp.r('D05 un parcial con solo «no está»: el manager no lo aprueba (301), el owner sí, y W7 sale',
-  pg_temp.err(pg_temp.aprobar('MA', pg_temp.k('j1'), array['W7'])) = '42501' and pg_temp.aprobar('OW', pg_temp.k('j1'), array['W7']) @> '{"tipo": "parcial", "sacados": 1}');
+select pg_temp.prod('WB', 'p302t', 'cocina');
+select pg_temp.asig('WB', 'T4');
+select pg_temp.guardar('j1', 'T4', 'parcial', '{"W8": 1}', array['W7'], true);   -- contó otra persona: que no lo frene I16
+select pg_temp.r('D05 regla de la 301: un parcial CON números, sin dejar nada, no lo aprueba el manager; el owner sí, y W7 sale',
+  pg_temp.aprobar('MA', pg_temp.k('j1'), array['W7'])->>'error' like '42501:un conteo a medias%' and pg_temp.en_lugar('W7', 'T4')
+  and pg_temp.aprobar('OW', pg_temp.k('j1'), array['W7']) @> '{"tipo": "parcial", "sacados": 1}');
 select pg_temp.r('D06 si después siguen contando T4, el rastro de W7 viaja (sacado) y el lugar se completa sin él',
-  pg_temp.guardar('j2', 'T4', 'completo', '{"W8": 1}') @> '{"tipo": "completo"}' and (pg_temp.no('j2', 'W7')).estado = 'sacado');
+  pg_temp.guardar('j2', 'T4', 'completo', '{"WB": 1}') @> '{"tipo": "completo"}' and (pg_temp.no('j2', 'W7')).estado = 'sacado');
 select pg_temp.aprobar('OW', pg_temp.k('j2'));
 select pg_temp.r('D07 y con ese envío aprobado W7 sigue «sin lugar»', pg_temp.fila(pg_temp.con(), 'W7')->>'motivo' = 'sin_lugar', pg_temp.fila(pg_temp.con(), 'W7')::text);
 select pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_pedir_reconteo(%L, %L)', pg_temp.k('j2'), 'ficticio'));
-select pg_temp.r('D08 reconteo de un aprobado: con «no está» en todo cuenta como completo y entra', pg_temp.guardar('j3', 'T4', 'completo', '{}', array['W8']) @> '{"tipo": "completo", "reconteo": true}');
+select pg_temp.r('D08 reconteo de un aprobado: con «no está» en todo cuenta como completo y entra', pg_temp.guardar('j3', 'T4', 'completo', '{}', array['W8', 'WB']) @> '{"tipo": "completo", "reconteo": true}');
+select pg_temp.r('D10 un conteo con 0 números no se aprueba, ni completo con todo «no está» ni por el owner',
+  pg_temp.aprobar('OW', pg_temp.k('j3'), array['W8', 'WB'])->>'error' like 'P0001:%ningún número%' and pg_temp.en_lugar('W8', 'T4'));
 -- una fecha vieja aprobada tarde: hoy lo contaron ahí → no se saca
 select pg_temp.lugar('T5', 'p302t', 'cocina'), pg_temp.prod('W9', 'p302t', 'cocina');
 select pg_temp.asig('W9', 'T5');
 select pg_temp.envio('T5', public._inv_hoy_cr() - 7, 'completo', false);
 insert into public.inv_conteo_no_esta (envio_id, producto_id, contado_en, empleado_id) values (pg_temp.k('T5@' || (public._inv_hoy_cr() - 7)), pg_temp.k('W9'), now() - interval '7 days', pg_temp.k('E2'));
-select pg_temp.guardar('l1', 'T5', 'completo', '{"W9": 6}');
+select pg_temp.prod('WC', 'p302t', 'cocina');
+select pg_temp.asig('WC', 'T5');
+select pg_temp.lin('T5', public._inv_hoy_cr() - 7, 'WC', 1);
+select pg_temp.guardar('l1', 'T5', 'completo', '{"W9": 6, "WC": 1}');
 select pg_temp.r('D09 aprobar tarde un «no está» viejo no saca un producto que HOY contaron en ese lugar',
-  pg_temp.aprobar('OW', pg_temp.k('T5@' || (public._inv_hoy_cr() - 7)), array['W9']) @> '{"tipo": "completo", "sacados": 0}' and pg_temp.en_lugar('W9', 'T5'));
+  pg_temp.aprobar('OW', pg_temp.k('T5@' || (public._inv_hoy_cr() - 7)), array['W9']) @> '{"tipo": "completo", "sacados": 0, "siguen": ["Producto ficticio W9"]}' and pg_temp.en_lugar('W9', 'T5'));
+-- la respuesta de otro, con un envío en el medio
+select pg_temp.lugar('T7', 'p302t', 'cocina');
+select pg_temp.prod(k, 'p302t', 'cocina'), pg_temp.asig(k, 'T7') from unnest(array['X1', 'X2', 'X3']) k;
+select pg_temp.guardar('n1', 'T7', 'parcial', '{"X1": 5}', array['X3'], true, interval '3 hours');
+select pg_temp.guardar('n2', 'T7', 'parcial', '{"X2": 2}', null, false, interval '2 hours');
+insert into _j302 values ('n3', pg_temp.guardar('n3', 'T7', 'parcial', '{"X3": 4}', array['X1'], false, interval '1 hour'));
+select pg_temp.r('E01 con un envío propio en el medio, igual avisa que cambió lo de otra persona, en los dos sentidos',
+  (select count(*) from jsonb_array_elements(pg_temp.j('n3')->'cambiadas') c where c @> '{"antes": 5, "ahora": null}' or c @> '{"antes": null, "ahora": 4}') = 2, pg_temp.j('n3')::text);
+select pg_temp.r('E02 cambiar lo PROPIO no avisa', pg_temp.guardar('n4', 'T7', 'parcial', '{"X1": 6}', array['X2'])->'cambiadas' = '[]');
+insert into _j302 select 'rev', e from jsonb_array_elements(pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_revision(%L, %L, %L)', 'p302t', 'cocina', public._inv_hoy_cr()))) e where e->>'id' = pg_temp.k('n4')::text;
+select pg_temp.r('E03 y gerencia lo ve en el envío vigente aunque después haya entrado otro, con quién lo cambió',
+  jsonb_array_length(pg_temp.j('rev')->'cambios') = 2 and pg_temp.j('rev')->'cambios'->0->>'quien' is not null, (pg_temp.j('rev')->'cambios')::text);
+-- el jefe saca el producto y entra otro envío
+update public.inv_producto_lugar set activo = false, baja_en = now(), baja_por = pg_temp.k('MA') where producto_id = pg_temp.k('X2') and lugar_id = pg_temp.k('T7') and activo;
+select pg_temp.r('E04 el jefe sacó X2 y entra otro envío: el «no está» no se pierde y el lugar queda completo',
+  pg_temp.guardar('n5', 'T7', 'completo', '{"X1": 7}') @> '{"tipo": "completo"}' and (pg_temp.no('n5', 'X2')).estado = 'propuesto');
+select pg_temp.r('E05 no hay nada que decidir: se aprueba sin p_sacar, y en consumo X2 sale «sin lugar»',
+  pg_temp.aprobar('OW', pg_temp.k('n5')) @> '{"tipo": "completo", "sacados": 0}' and (pg_temp.no('n5', 'X2')).estado = 'sacado'
+  and pg_temp.fila(pg_temp.con(), 'X2')->>'motivo' = 'sin_lugar', pg_temp.fila(pg_temp.con(), 'X2')::text);
+-- vuelto a poner en el lugar después del conteo · reordenar
+select pg_temp.lugar('T8', 'p302t', 'cocina');
+select pg_temp.prod(k, 'p302t', 'cocina'), pg_temp.asig(k, 'T8') from unnest(array['Y1', 'Y2', 'Y3']) k;
+select pg_temp.guardar('o1', 'T8', 'completo', '{"Y1": 5}', array['Y2', 'Y3'], false, interval '3 hours');
+create function pg_temp.mover(p_prod text, p_sale interval, p_entra interval) returns void language sql as $f$
+  update public.inv_producto_lugar set activo = false, baja_en = now() - p_sale, baja_por = pg_temp.k('MA') where producto_id = pg_temp.k(p_prod) and lugar_id = pg_temp.k('T8') and activo;
+  insert into public.inv_producto_lugar (location_id, lugar_id, producto_id, orden, por, en) values ('p302t', pg_temp.k('T8'), pg_temp.k(p_prod), 9, pg_temp.k('MA'), now() - p_entra) $f$;
+select pg_temp.mover('Y2', '2 hours', '1 hour'), pg_temp.mover('Y3', '1 hour', '1 hour');
+insert into _j302 values ('o1', pg_temp.aprobar('OW', pg_temp.k('o1'), array['Y2', 'Y3']));
+select pg_temp.r('E06 a Y2 lo volvieron a poner después del conteo: no se saca y lo dice; Y3 solo cambió de orden: sale',
+  pg_temp.j('o1') @> '{"sacados": 1, "siguen": ["Producto ficticio Y2"], "tipo": "completo"}' and pg_temp.en_lugar('Y2', 'T8') and not pg_temp.en_lugar('Y3', 'T8'), pg_temp.j('o1')::text);
+-- un envío que no cambia nada no quita la aprobación a medias
+select pg_temp.lugar('T9', 'p302t', 'cocina');
+select pg_temp.prod(k, 'p302t', 'cocina'), pg_temp.asig(k, 'T9') from unnest(array['Z1', 'Z2', 'Z3']) k;
+select pg_temp.guardar('q1', 'T9', 'parcial', '{"Z1": 5}', array['Z2'], false, interval '2 hours');
+select pg_temp.aprobar('OW', pg_temp.k('q1'), array['Z2']);
+create function pg_temp.sigue() returns boolean language sql as $f$ select (pg_temp.vig('T9')).id = pg_temp.k('q1') and (pg_temp.vig('T9')).aprobado_en is not null $f$;
+select pg_temp.r('E07 «Terminar conteo» sin nada nuevo (también la app vieja) no quita la aprobación a medias, y repetirlo tampoco',
+  pg_temp.guardar('q2', 'T9', 'completo', '{}') @> '{"sin_cambios": true, "tipo": "parcial", "a_confirmar": [], "descartadas": []}'
+  and pg_temp.guardar('q2', 'T9', 'completo', '{}') ? 'sin_cambios' and pg_temp.sigue());
+select pg_temp.r('E08 el mismo número y la misma respuesta, tampoco', pg_temp.guardar('q3', 'T9', 'parcial', '{"Z1": 5}', array['Z2']) ? 'sin_cambios' and pg_temp.sigue());
+select pg_temp.r('E09 un número viejo que llega tarde, tampoco, y vuelve en «descartadas»',
+  jsonb_array_length(pg_temp.guardar('q4', 'T9', 'parcial', '{"Z1": 9}', null, true, interval '4 hours')->'descartadas') = 1 and pg_temp.sigue());
+select pg_temp.r('E10 un número distinto SÍ: entra y queda sin aprobar', pg_temp.guardar('q5', 'T9', 'parcial', '{"Z1": 6}') @> '{"tipo": "parcial"}' and (pg_temp.vig('T9')).aprobado_en is null);
+select pg_temp.aprobar('OW', pg_temp.k('q5'));
+insert into _k302 (k) values ('q6');
+select pg_temp.r('E11 un «no está» nuevo también', pg_temp.guardar('q6', 'T9', 'parcial', '{}', array['Z3']) ? 'fusionadas' and (pg_temp.vig('T9')).id = pg_temp.k('q6') and (pg_temp.vig('T9')).aprobado_en is null);
+select pg_temp.guardar('q7', 'T9', 'parcial', '{"Z3": 1, "Z1": 2}');
+
 select pg_temp.r('P01 la tabla no se lee por la API; las internas sin permiso; anon no aprueba',
   not has_table_privilege('authenticated', 'public.inv_conteo_no_esta', 'select') and not has_table_privilege('anon', 'public.inv_conteo_no_esta', 'select')
   and not has_function_privilege('anon', 'public.inv_conteo_aprobar(uuid,uuid[])', 'execute') and has_function_privilege('authenticated', 'public.inv_conteo_aprobar(uuid,uuid[])', 'execute')
@@ -275,6 +361,9 @@ end $f$;
 
 select pg_temp.lugar('T6', 'p302t', 'cocina'), pg_temp.prod('WA', 'p302t', 'cocina');
 select pg_temp.asig('WA', 'T6');
+select pg_temp.prod('WD', 'p302t', 'cocina');
+select pg_temp.asig('WD', 'T9');
+select pg_temp.guardar('m16', 'T9', 'parcial', '{"Z1": 3}', null, true);
 select pg_temp.guardar('m0', 'T3', 'completo', '{"W5": 2}', array['W6'], true);
 select pg_temp.mutar('M01 «no está» no cuenta como respondido', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'and not (pl.producto_id = any (v_no))   -- 302', '',
   $$pg_temp.guardar('m1', 'T6', 'completo', '{}', array['WA']) @> '{"tipo": "completo"}'$$);
@@ -287,8 +376,22 @@ select pg_temp.mutar('M04 no sale del lugar al aprobar', 'public.inv_conteo_apro
 select pg_temp.mutar('M05 pisa un número más nuevo', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', $$l.producto_id = v_prod and coalesce(l.contado_en, v_prev_rec) > v_hora) then
       v_viejas$$, $$l.producto_id = v_prod and false) then
       v_viejas$$, $$pg_temp.guardar('m5', 'T3', 'parcial', '{}', array['W5'], false, interval '2 hours')->'descartadas' <> '[]'$$);
-select pg_temp.mutar('M06 cambia lo de otro sin avisar', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if found and v_otro then', 'if false then',
+select pg_temp.mutar('M06 cambia lo de otro sin avisar', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if v_otro then', 'if false then',
   $$pg_temp.guardar('m6', 'T3', 'parcial', '{}', array['W5'])->'cambiadas' <> '[]'$$);
+select pg_temp.mutar('M13 mira solo el último envío', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'where o.n < 200)', 'where false)', $$pg_temp.medio()$$);
+select pg_temp.mutar('M14 el manager deja a medias', 'public.inv_conteo_aprobar(uuid,uuid[])', 'cardinality(v_quedan) > 0 and (select', 'false and (select',
+  $$pg_temp.aprobar('MA', pg_temp.k('m0'), array[]::text[]) ? 'error'$$);
+select pg_temp.mutar('M15 0 números se aprueba', 'public.inv_conteo_aprobar(uuid,uuid[])', 'v_contados = 0', 'false', $$pg_temp.aprobar('OW', pg_temp.k('j3'), array['W8', 'WB']) ? 'error'$$);
+select pg_temp.mutar('M16 sin la regla de la 301', 'public.inv_conteo_aprobar(uuid,uuid[])', $$e.tipo = 'parcial' and (select public.get_my_role())$$, $$false and (select public.get_my_role())$$,
+  $$pg_temp.aprobar('MA', pg_temp.k('m16'), array[]::text[]) ? 'error'$$);
+select pg_temp.mutar('M17 sin cambios igual quita la aprobación', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if not v_cambia then', 'if false then',
+  $$pg_temp.aprobar('OW', pg_temp.k('m16')) ? 'aprobado' and pg_temp.guardar('m17', 'T9', 'completo', '{}') ? 'id' and (pg_temp.vig('T9')).aprobado_en is not null$$);
+select pg_temp.mutar('M18 un cambio de verdad se traga', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if not v_cambia then', 'if true then',
+  $$pg_temp.aprobar('OW', pg_temp.k('m16')) ? 'aprobado' and pg_temp.guardar('m18', 'T9', 'parcial', '{"Z1": 77}') ? 'id' and (pg_temp.vig('T9')).aprobado_en is null$$);
+select pg_temp.mutar('M19 saca lo que volvieron a poner', 'public.inv_conteo_aprobar(uuid,uuid[])', 'r.baja_en > x.contado_en', 'false', $$pg_temp.vuelto()$$);
+select pg_temp.mutar('M20 pierde el «no está» si el jefe lo sacó', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', $$(x.estado = 'propuesto'
+            or x$$, $$(x.estado = 'propuesto' and exists (select 1 from public.inv_producto_lugar pl where pl.lugar_id = v_lugar.id and pl.producto_id = x.producto_id and pl.activo)
+            or x$$, $$pg_temp.jefe()$$);
 select pg_temp.mutar('M07 quedan línea y «no está» a la vez', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'and not exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = v_id and x.producto_id = l.producto_id)   -- 302', '',
   $$pg_temp.guardar('m7', 'T3', 'parcial', '{}', array['W5']) ? 'id' and pg_temp.nl('m7') = 0$$);
 select pg_temp.mutar('M08 consumo: pide número igual', 'public.inv_consumo_real(text,text,date,date)', $$x.estado = 'sacado'$$, 'false', $$pg_temp.fila(pg_temp.con(), 'W3')->>'motivo' = 'ok'$$);

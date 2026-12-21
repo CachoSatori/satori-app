@@ -46,7 +46,7 @@ describe('puedeAprobar', () => {
     expect(TEXTO_ESTADO_REVISION.aprobado_a_medias).not.toBe(TEXTO_ESTADO_REVISION.aprobado)
     const filas = Array.from({ length: 21 }, (_, i) => ({ contado: i < 4 ? i : i === 4 ? 0 : null }))
     expect(textoAMedias(cuentaAMedias(filas))).toBe('Se contaron 5 de 21. Los otros 16 quedan sin número.')
-    expect(textoAMedias(cuentaAMedias(filas, 6))).toBe('Se contaron 5 de 21. De 6 dicen que no está acá. Los otros 10 quedan sin número.')   // 302
+    expect(textoAMedias(cuentaAMedias(filas, 6))).toBe('Se contaron 5 de 21. 6 salen del lugar. Los otros 10 quedan sin número.')   // 302
     expect(textoAMedias({ contados: 1, total: 2, sinContar: 1 })).toBe('Se contó 1 de 2. El otro queda sin número.')
   })
   it('el contador y los demás roles no aprueban; aprobado o reemplazado, tampoco', () => {

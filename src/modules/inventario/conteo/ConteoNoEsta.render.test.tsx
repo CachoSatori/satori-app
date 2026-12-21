@@ -53,11 +53,11 @@ describe('302 · «No está en este lugar»', () => {
     await entrar(u)
     for (const p of ['p1', 'p2', 'p3']) { expect(screen.getByTestId(`no-hay-${p}`)).toBeTruthy(); expect(screen.getByTestId(`no-esta-${p}`)).toBeTruthy() }
     await numero(u, '4')                                        // p1
-    expect(screen.queryByTestId('no-esta-p1')).toBeNull()        // con número, no se ofrece
+    expect(screen.queryByTestId('no-esta-p1')).toBeNull()        // con un número mayor que 0, no se ofrece
     await u.click(screen.getByTestId('no-esta-p2'))
     expect(valor('p2')).toMatch(/^No está acá/)
     await u.click(screen.getByTestId('no-esta-p3'))
-    await u.click(screen.getByTestId('si-esta-p3'))              // cambio de idea
+    await u.click(screen.getByTestId('prod-p3'))                 // cambio de idea
     await numero(u, '7')
     expect(valor('p3')).toMatch(/^7/)
     await u.click(screen.getByTestId('guardar-seguir'))
@@ -114,7 +114,7 @@ describe('302 · «No está en este lugar»', () => {
     await u.click(await screen.findByRole('button', { name: 'Terminar conteo de Barra' }))
     const si = () => screen.getByRole('button', { name: 'Sí, terminé' }) as HTMLButtonElement
     expect(si().disabled).toBe(true)
-    expect(screen.getByText('Heladera ficticia: falta responder 2 productos')).toBeTruthy()
+    expect(screen.getByTestId('sin-responder').textContent).toMatch(/^Heladera ficticiaFalta responder 2\./)
     await u.click(screen.getByTestId('no-hay-p2'))
     await u.click(screen.getByTestId('no-esta-p3'))
     expect(si().disabled).toBe(false)
@@ -191,6 +191,64 @@ describe('302 · «No está en este lugar»', () => {
     await numero(u, '4')
     await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(srv.recibidos).toHaveLength(1))
+  })
+})
+
+describe('302 · doble toque: el segundo nunca contesta otro producto', () => {
+  // la fila contestada no se va: los botones de cada producto son los MISMOS nodos en el mismo orden antes y después
+  const botones = () => screen.getAllByRole('button', { name: /^(No hay \(0\)|No está en este lugar): / })
+  it('en «falta responder»: la fila queda con su respuesta y «cambiar»; el mismo toque repetido no cambia nada', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={fuente()} />)
+    await entrar(u)
+    await numero(u, '4')
+    await u.click(screen.getByTestId('guardar-seguir'))
+    const antes = botones()
+    await u.dblClick(screen.getByTestId('no-hay-p2'))
+    expect(botones()).toEqual(antes)
+    expect(screen.getByTestId('respuesta-p2').textContent).toMatch(/✓ No hay \(0\).*cambiar/)
+    expect(screen.getByTestId('respuesta-p3').textContent).toBe('Sin responder')
+    await u.click(screen.getByRole('button', { name: 'Cambiar: Vino ficticio' }))
+    expect(screen.getByTestId('respuesta-p2').textContent).toBe('Sin responder')
+    await u.click(screen.getByTestId('no-esta-p2'))
+    await u.click(screen.getByTestId('no-hay-p3'))
+    expect(botones()).toEqual(antes)
+    await u.click(screen.getByTestId('guardar-seguir'))
+    await waitFor(() => expect(srv.recibidos).toHaveLength(1))
+    expect(srv.recibidos[0].envio.no_esta).toEqual(['p2'])
+  })
+  it('en «Terminar conteo», igual; y en el lugar, contestar no pasa al siguiente ni saca los botones', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={fuente()} />)
+    await entrar(u)
+    const enLugar = botones()
+    await u.dblClick(screen.getByTestId('no-hay-p1'))
+    expect(botones()).toEqual(enLugar)
+    expect([valor('p1'), valor('p2'), valor('p3')].map(x => x[0])).toEqual(['0', '—', '—'])
+    await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
+    await u.click(await screen.findByRole('button', { name: 'Terminar conteo de Barra' }))
+    const antes = botones()
+    await u.dblClick(screen.getByTestId('no-esta-p2'))
+    expect(botones()).toEqual(antes)
+    expect(screen.getByTestId('respuesta-p3').textContent).toBe('Sin responder')
+  })
+  it('en el teclado: dos toques seguidos en «No hay (0)» no ponen 0 al producto que sigue', async () => {
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={fuente()} />)
+    await entrar(u)
+    await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
+    await waitFor(() => expect(screen.getByTestId('hoja-conteo').textContent).toContain('Vino ficticio'))
+    await u.click(screen.getByRole('button', { name: 'No hay (0)' }))
+    expect(valor('p2')).toMatch(/^—/)
+  })
+  it('la tablet que terminó dice cómo reabrir un lugar que quedó a medias', async () => {
+    localStorage.setItem('inv.conteo.terminada:aparato:local-ficticio:barra:2026-12-21', JSON.stringify({ en: 'x' }))
+    srv.vigentes.set('L1', { tipo: 'parcial', lineas: new Map() })
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={fuente()} />)
+    await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
+    expect(screen.getByTestId('quedaron-sin').textContent).toContain('Heladera ficticia')
+    expect(screen.getByText(/toca «Pedir reconteo» en «Ver conteos»/)).toBeTruthy()
   })
 })
 

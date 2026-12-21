@@ -1207,6 +1207,12 @@
       "bloque": "operacion3",
       "rama": "claude/dueno-aprueba-su-conteo",
       "destino": "Decisión del dueño (21-dic): el owner aprueba y confirma también el conteo que contó o mandó él; I16 sigue para el manager. Reemplaza con guarda md5 inv_conteo_aprobar (cuerpo de la 254) e inv_conteo_confirmar_fuera (247): una condición en cada una. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. La 294 es de claude/seguridad-triggers-sin-anon y la 293 estaba dada al Recetario PR 6: el que entre después con número menor se renumera (R16). PR en borrador con firma."
+    },
+    "296": {
+      "nombre": "conteo_rol_nulo",
+      "bloque": "operacion3",
+      "rama": "claude/conteo-permisos-inactivos",
+      "destino": "Seguridad (hallazgo del verificador del #604): con get_my_role() null (cuenta inactiva) el control «if not (rol...)» no frenaba en 8 funciones del conteo: inv_aparato_codigo, inv_aparato_revocar, inv_aparatos, inv_conteo_area_configurar, inv_conteo_pedir_reconteo, inv_conteo_aprobar, inv_conteo_confirmar_fuera e inv_encuesta_propuestas. Pasa a «is not true», una línea por función, con guarda md5. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 295. El Recetario PR 6 (293 en staging) se renumera a la 298 (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

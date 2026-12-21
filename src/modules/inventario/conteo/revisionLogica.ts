@@ -1,10 +1,11 @@
 // Inventario C3 · revisión del encargado y aprobación del conteo (funciones de la 244, 247 y 254).
 //
 // Lógica pura, sin red ni DOM. Reglas que esta capa hace cumplir en la pantalla (la base las vuelve a decidir):
-//   · Estado de cada lugar en una fecha: ✓ contado y aprobado · contado sin aprobar · ◐ parcial · sin contar. Vale el
+//   · Estado de cada lugar en una fecha: ✓ contado y aprobado · contado sin aprobar · ◐ parcial · ◐ aprobado a medias · sin contar. Vale el
 //     envío VIGENTE que no es de prueba («vale el último»); los reemplazados solo se cuentan.
 //   · El encargado que contó no aprueba (I16): ni con su sesión ni con su nombre elegido en el aparato. El owner sí, también
-//     lo que contó o mandó él (295, decisión del dueño del 21-dic). Un parcial no se aprueba.
+//     lo que contó o mandó él (295, decisión del dueño del 21-dic). Un parcial lo aprueba
+//     solo el owner (301): vale lo contado, lo demás queda sin número y el área no se ancla.
 //     Solo owner y manager aprueban; el contador lee.
 //   · 247: un envío con números «a confirmar» (fuera de banda sin confirmar) no se aprueba: primero el encargado los
 //     confirma uno por uno (`inv_conteo_confirmar_fuera`, el owner o un manager que no contó) o se vuelve a contar.
@@ -80,9 +81,9 @@ export function parsearRevision(d: unknown): EnvioRevision[] {
   }).filter(e => e.id && e.lugar_id)
 }
 
-export type EstadoRevision = 'aprobado' | 'sin_aprobar' | 'parcial' | 'sin_contar'
+export type EstadoRevision = 'aprobado' | 'aprobado_a_medias' | 'sin_aprobar' | 'parcial' | 'sin_contar'
 export const TEXTO_ESTADO_REVISION: Readonly<Record<EstadoRevision, string>> = {
-  aprobado: '✓ Contado y aprobado', sin_aprobar: 'Contado sin aprobar', parcial: '◐ Parcial', sin_contar: 'Sin contar',
+  aprobado: '✓ Contado y aprobado', aprobado_a_medias: '◐ Aprobado a medias', sin_aprobar: 'Contado sin aprobar', parcial: '◐ Parcial', sin_contar: 'Sin contar',
 }
 
 export interface LugarRevision {
@@ -102,7 +103,7 @@ export const envioQueVale = (envios: readonly EnvioRevision[]): EnvioRevision | 
 
 export function estadoDeEnvio(e: EnvioRevision | null): EstadoRevision {
   if (!e) return 'sin_contar'
-  if (e.tipo === 'parcial') return 'parcial'
+  if (e.tipo === 'parcial') return e.aprobado_en ? 'aprobado_a_medias' : 'parcial'
   if (e.tipo === 'completo') return e.aprobado_en ? 'aprobado' : 'sin_aprobar'
   return 'sin_contar'
 }
@@ -128,7 +129,7 @@ export function armarLugares(config: readonly { id: string; nombre: string; orde
 }
 
 export function resumenEstados(ls: readonly LugarRevision[]): Record<EstadoRevision, number> {
-  const r: Record<EstadoRevision, number> = { aprobado: 0, sin_aprobar: 0, parcial: 0, sin_contar: 0 }
+  const r: Record<EstadoRevision, number> = { aprobado: 0, aprobado_a_medias: 0, sin_aprobar: 0, parcial: 0, sin_contar: 0 }
   for (const l of ls) r[l.estado]++
   return r
 }
@@ -136,7 +137,8 @@ export function resumenEstados(ls: readonly LugarRevision[]): Record<EstadoRevis
 // ── ¿Puede aprobar? (la base decide igual; esto es para no ofrecer un botón que va a fallar) ──────────────────────────
 export const ROLES_APRUEBAN: readonly string[] = ['owner', 'manager']
 export const MOTIVO_I16 = 'Este lugar lo contaste vos: lo aprueba otro encargado o el owner (quien contó no aprueba).'
-export const MOTIVO_PARCIAL = 'Un conteo parcial no se aprueba: falta contar productos del lugar. Pedí que lo terminen.'
+export const MOTIVO_PARCIAL = 'Este lugar está a medias: así solo lo aprueba el owner. Pedí que lo terminen.'
+export const MOTIVO_SIN_NUMEROS = 'Ese conteo no tiene ningún número: no hay qué aprobar.'
 export const MOTIVO_ROL = 'Solo el owner y el manager del local aprueban; vos lo ves para leer.'
 export const motivoAConfirmar = (n: number): string =>
   `${n === 1 ? 'Hay un número muy distinto' : `Hay ${n} números muy distintos`} a la vez pasada sin confirmar: confirmá ` +
@@ -154,11 +156,23 @@ export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonl
   if (!ROLES_APRUEBAN.includes(rol)) return { ok: false, motivo: MOTIVO_ROL }
   if (e.aprobado_en) return { ok: false, motivo: 'Ya está aprobado.' }
   if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se aprueba el último.' }
-  if (e.tipo !== 'completo') return { ok: false, motivo: MOTIVO_PARCIAL }
+  if (e.tipo !== 'completo' && e.tipo !== 'parcial') return { ok: false, motivo: 'Un conteo de prueba no se aprueba.' }
+  if (e.tipo === 'parcial' && rol !== 'owner') return { ok: false, motivo: MOTIVO_PARCIAL }
+  if (e.tipo === 'parcial' && e.lineas === 0) return { ok: false, motivo: MOTIVO_SIN_NUMEROS }
   if (frenaI16(rol, usuario, misEmpleados, e)) return { ok: false, motivo: MOTIVO_I16 }
   if (e.reconteo) return { ok: false, motivo: MOTIVO_RECONTEO_PEDIDO }
   if (e.a_confirmar > 0) return { ok: false, motivo: motivoAConfirmar(e.a_confirmar) }
   return { ok: true }
+}
+
+/** 301 · Confirmación de «Aprobar a medias»: cuántos productos del lugar tienen número y cuántos quedan sin contar. */
+export function cuentaAMedias(filas: readonly Pick<FilaDetalle, 'contado'>[]): { contados: number; total: number; sinContar: number } {
+  const contados = filas.filter(f => f.contado !== null).length
+  return { contados, total: filas.length, sinContar: filas.length - contados }
+}
+export function textoAMedias(c: { contados: number; total: number; sinContar: number }): string {
+  const resto = c.sinContar === 0 ? '' : c.sinContar === 1 ? ' El otro queda sin número.' : ` Los otros ${c.sinContar} quedan sin número.`
+  return `Se ${c.contados === 1 ? 'contó' : 'contaron'} ${c.contados} de ${c.total}.${resto}`
 }
 
 // ── 254 · «Pedir reconteo» (owner o manager del local; la base decide igual) ──────────────────────────────────────────
@@ -207,7 +221,8 @@ export function textoErrorAprobar(code: string | undefined, mensaje: string): st
     const n = Number(/hay (\d+) número/.exec(mensaje)?.[1])
     return motivoAConfirmar(Number.isFinite(n) && n > 0 ? n : 2)
   }
-  if (/no se aprueba/.test(mensaje)) return MOTIVO_PARCIAL
+  if (/a medias|no se aprueba/.test(mensaje)) return MOTIVO_PARCIAL
+  if (/ningún número/.test(mensaje)) return MOTIVO_SIN_NUMEROS
   if (/reemplazado/.test(mensaje)) return 'Ese envío fue reemplazado por uno más nuevo: actualizá y aprobá el último.'
   if (/desconocido/.test(mensaje)) return 'Ese conteo ya no está: actualizá la lista.'
   if (code === '42501') return 'No podés aprobar conteos de este local.'

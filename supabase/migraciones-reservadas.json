@@ -1237,6 +1237,12 @@
       "bloque": "operacion3",
       "rama": "claude/dueno-publica-recetas",
       "destino": "Decisión del dueño (21-dic): el owner publica también las recetas que revisó él; RC-11 sigue para el contador. Y publicar lleva qué se vio (p_vistas = enviado_en por revisión): si el jefe la reenvió después, esa no se publica (cambio_despues). Reemplaza con guarda md5 recetario_propuestas_publicar (292): saca la firma de 5 argumentos y crea la de 6 (el último, opcional). Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 298 (Recetario PR 6). PR en borrador con firma."
+    },
+    "301": {
+      "nombre": "conteo_aprobar_a_medias",
+      "bloque": "operacion4",
+      "rama": "claude/aprobar-conteo-a-medias",
+      "destino": "Decisión del dueño (21-dic): «Sí, que valga lo contado». El owner aprueba un conteo a medias; en inv_consumo_real valen los productos con número y los demás salen sin_contar (nunca cero). Reemplaza con guarda md5 inv_conteo_aprobar (296), inv_consumo_real (291), _inv_conteo_guardar (271), _inv_conteo_catalogo (287) y _inv_lugar_envio_abierto (270); la regla de inv_conteo_envios admite aprobado_por en un parcial. Seguir contando reemplaza y queda sin aprobar. No ancla: _inv_anclas, inv_stock y _inv_banda sin cambio. Sin datos, cash_movements (I5) ni sagrados; sin pg_net. La 300 es de claude/exactas-se-unen-solas (#611): si esta entra antes, la 300 se renumera (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

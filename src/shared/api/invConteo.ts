@@ -358,10 +358,10 @@ export const lineasDeEnvio = (envio: string) =>
   leerTabla(sb.from('inv_conteo_lineas').select('producto_id, cantidad, gramos_confirmado, fuera_banda, fuera_confirmado')
     .eq('envio_id', envio).limit(2000), 'No se pudieron leer las líneas del conteo.', d => parsearLineas(d))
 
-/** «La vez pasada» de un lugar: el último envío completo, vigente y APROBADO de una fecha anterior. */
+/** «La vez pasada» de un lugar: el último envío vigente y APROBADO de una fecha anterior (301: también a medias; lo que no se contó ahí queda «—»). */
 export const envioAprobadoPrevio = (lugar: string, fecha: string) =>
   leerTabla(sb.from('inv_conteo_envios').select('id, fecha_conteo').eq('lugar_id', lugar).lt('fecha_conteo', fecha)
-    .eq('estado', 'vigente').eq('tipo', 'completo').not('aprobado_en', 'is', null)
+    .eq('estado', 'vigente').in('tipo', ['completo', 'parcial']).not('aprobado_en', 'is', null)
     .order('fecha_conteo', { ascending: false }).limit(1), 'No se pudo leer la vez pasada.',
   d => (d.length ? { id: s(o(d[0]).id), fecha: s(o(d[0]).fecha_conteo) } : null))
 

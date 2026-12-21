@@ -4,7 +4,7 @@
 //   · Una fila por producto y lugar: Fecha · Área · Lugar · Producto · Unidad · Cerradas · Fracción · Cantidad ·
 //     Contenido por unidad · Unidad base · Total en unidad base · Contó · Desde · Aprobado por · Estado.
 //   · Contenido y total en unidad base (ml o g) solo si el producto lo tiene cargado (mig 222); si no, vacío (nunca 0).
-//   · Estado: «aprobado» · «por aprobar» · «reconteo pedido» · «parcial»; con «Incluir historial importado», además
+//   · Estado: «aprobado» · «por aprobar» · «reconteo pedido» · «parcial» · «aprobado a medias» (301); con «Incluir historial importado», además
 //     «importado (historial)» (los de las planillas, mig 249) y «reemplazado» (un envío que otro posterior reemplazó).
 //     Sin la casilla, esos dos no salen. Los envíos «prueba» no salen nunca.
 //   · Resumen: por fecha, área y producto, la suma de los lugares (Cantidad y total en unidad base).
@@ -18,7 +18,7 @@ export const puedeExportar = (rol: string): boolean => ROLES_EXPORTAN.includes(r
 
 export const NOMBRE_AREA_EXPORT: Readonly<Record<Area, string>> = { barra: 'Barra', cocina: 'Cocina' }
 
-export type EstadoExport = 'aprobado' | 'por aprobar' | 'reconteo pedido' | 'parcial' | 'importado (historial)' | 'reemplazado'
+export type EstadoExport = 'aprobado' | 'por aprobar' | 'reconteo pedido' | 'parcial' | 'aprobado a medias' | 'importado (historial)' | 'reemplazado'
 
 /** Un envío tal como lo junta la lectura (tabla + nombres de `inv_conteo_revision`). */
 export interface EnvioExport {
@@ -72,7 +72,7 @@ export function estadoExport(e: EnvioExport): EstadoExport {
   if (e.origen === 'importado') return 'importado (historial)'
   if (e.estado === 'reemplazado') return 'reemplazado'
   if (e.reconteo) return 'reconteo pedido'
-  if (e.tipo === 'parcial') return 'parcial'
+  if (e.tipo === 'parcial') return e.aprobadoEn ? 'aprobado a medias' : 'parcial'
   return e.aprobadoEn ? 'aprobado' : 'por aprobar'
 }
 

@@ -111,6 +111,7 @@
 .cnt-aparatos li.revocado { opacity: 0.55; }
 /* Inventario C3 · «Ver conteos»: revisión, aprobación y stock. */
 .cnt-estado.rev-aprobado { color: var(--c-musgo); border-color: var(--c-musgo); }
+.cnt-estado.rev-aprobado_a_medias { color: var(--c-musgo); border-color: var(--c-oro); border-style: dashed; }
 .cnt-estado.rev-sin_aprobar, .cnt-estado.rev-parcial { color: var(--c-oro-texto); border-color: var(--c-oro); }
 .rev-tabla { width: 100%; border-collapse: collapse; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
 .rev-tabla th, .rev-tabla td { padding: 0.4rem 0.35rem; border-bottom: 1px solid var(--c-linea); text-align: right; vertical-align: top; }

@@ -1,16 +1,29 @@
 /**
  * Módulo «Recetario» (D1 del 30-nov; SPEC-recetario-consumo-por-producto §2.0): un módulo más de la grilla del Inicio,
- * para gerencia (owner, manager, contador). Hoy tiene una vista, «Fichas» (PR 1, solo lectura); «Salud» y «Costos»
- * se suman con sus PRs (7 y 9).
+ * para gerencia (owner, manager, contador). Vistas: «Fichas» (PR 1, solo lectura), «Enviadas por los jefes» (PR 4: qué
+ * mandaron y de dónde vino) y, si quien entra es jefe vigente de un área, «Por revisar» (PR 4, la misma pantalla de la
+ * tablet). «Para publicar», «Salud» y «Costos» se suman con sus PRs (5, 7 y 9).
  */
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import FichasVista from './fichas/FichasVista'
+import { EnviadasGerencia, PorRevisarSesion } from './jefe/RevisarSesion'
+import { buscarPuestosJefe, type PuestoJefe } from './jefe/puestosJefe'
+
+type Vista = 'fichas' | 'enviadas' | 'revisar'
 
 export default function RecetarioModule() {
   const { profile } = useAuth()
   const navigate = useNavigate()
   const role = profile?.role ?? ''
+  const [vista, setVista] = useState<Vista>('fichas')
+  const [puestos, setPuestos] = useState<PuestoJefe[]>([])
+  useEffect(() => { let vivo = true; void buscarPuestosJefe().then(p => { if (vivo) setPuestos(p) }); return () => { vivo = false } }, [profile?.id])
+  const tab = (id: Vista, txt: string) => (
+    <button type="button" key={id} className={`vt-nav-tab${vista === id ? ' active' : ''}`} aria-pressed={vista === id}
+      style={vista === id ? { borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : undefined} onClick={() => setVista(id)}>{txt}</button>
+  )
   return (
     <div className="vt-module">
       <div className="vt-module-header">
@@ -25,9 +38,13 @@ export default function RecetarioModule() {
         <button className="cash-back-btn" style={{ borderColor: 'var(--c-linea)', color: 'var(--c-gris)' }} onClick={() => navigate('/')}>← Inicio</button>
       </div>
       <div className="vt-nav-tabs">
-        <div className="vt-nav-tab active" style={{ borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' }}>📋 Fichas</div>
+        {tab('fichas', '📋 Fichas')}
+        {tab('enviadas', '📨 Enviadas por los jefes')}
+        {puestos.length > 0 && tab('revisar', '✍️ Por revisar')}
       </div>
-      {role && <FichasVista rol={role} />}
+      {role && vista === 'fichas' && <FichasVista rol={role} />}
+      {vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} />}
+      {vista === 'revisar' && puestos.length > 0 && <PorRevisarSesion puestos={puestos} />}
     </div>
   )
 }

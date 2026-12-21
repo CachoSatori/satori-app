@@ -210,3 +210,12 @@ describe('calendario y stock', () => {
     expect(parsearRevision([{ id: 'e', lugar_id: 'L' }, { lugar_id: 'L' }, null])).toHaveLength(1)
   })
 })
+
+describe('287 · marcaUnidadConfirmada', () => {
+  it('g → «¿son gramos? confirmó que sí»; por paquete → «¿paquetes? confirmó N»; sin confirmar → nada', async () => {
+    const { marcaUnidadConfirmada } = await import('./revisionLogica')
+    expect(marcaUnidadConfirmada({ unidad: 'g', contado: 3, gramosConfirmado: true })).toBe('¿son gramos? confirmó que sí')
+    expect(marcaUnidadConfirmada({ unidad: 'ud', contado: 4.5, gramosConfirmado: true })).toBe('¿paquetes? confirmó 4,5')
+    expect(marcaUnidadConfirmada({ unidad: 'ud', contado: 6000, gramosConfirmado: false })).toBeNull()
+  })
+})

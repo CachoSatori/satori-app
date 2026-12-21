@@ -54,7 +54,7 @@ vi.mock('./supabase', () => ({
     },
   },
 }))
-import { sacarDeUso } from './recetarioPublicar'
+import { errorEnPalabras, sacarDeUso } from './recetarioPublicar'
 
 describe('Sacar de uso', () => {
   beforeEach(() => { H.llamadas = []; H.falla = null })
@@ -69,5 +69,13 @@ describe('Sacar de uso', () => {
     expect(r.ok).toBe(false)
     expect(H.llamadas).toEqual(['recetario_local_activar'])
     if (!r.ok) expect(r.error).toBe('Solo el owner o el manager de ese local.')
+  })
+})
+
+describe('error sin código: no contestó la base', () => {
+  it('un 502/504 del camino es «sin respuesta» (no se sabe si entró), nunca «no cambió nada»', () => {
+    expect(errorEnPalabras({ message: '<html>504 Gateway Time-out</html>' }, 'No cambió nada.').red).toBe(true)
+    expect(errorEnPalabras({ code: '', message: 'TypeError: Load failed' }, 'No cambió nada.').red).toBe(true)
+    expect(errorEnPalabras({ code: '23505', message: 'x' }, 'No cambió nada.')).toEqual({ error: 'No cambió nada.', red: false })
   })
 })

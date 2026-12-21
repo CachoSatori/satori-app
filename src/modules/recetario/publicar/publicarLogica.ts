@@ -154,27 +154,50 @@ export function marcadaPorDefecto(p: Pick<Propuesta, 'estado' | 'accion' | 'avis
   return p.estado === 'enviada' && esPublicable(p) && p.avisos.length === 0
 }
 
+/** Lo que la persona marcó o desmarcó a mano, y sobre qué versión de la revisión (`actualizado_en`). */
+export interface Eleccion { marca: boolean; version: string | null }
+/** Desmarcar vale siempre. Marcar vale solo para lo que se estaba viendo: si la revisión cambió después, vuelve a mandar
+ *  `marcadaPorDefecto` (una con aviso no se publica por una marca puesta sobre otro contenido). */
+export function estaMarcada(p: Pick<Propuesta, 'estado' | 'accion' | 'avisos' | 'actualizadoEn'>, e: Eleccion | undefined): boolean {
+  if (p.estado !== 'enviada' || !esPublicable(p)) return false
+  if (e && !e.marca) return false
+  return (e !== undefined && e.version === p.actualizadoEn) || marcadaPorDefecto(p)
+}
+
 export type Cambio = 'igual' | 'cambio' | 'nueva' | 'sacada'
 export interface FilaComparada { clave: string; nombre: string; esPreparacion: boolean; antes: string | null; ahora: string | null; cambio: Cambio }
 
-/** «En la ficha importada» contra «Como lo hacen», por ingrediente o preparación (§2.2, tres columnas). */
+/** «En la ficha importada» contra «Como lo hacen», por ingrediente o preparación (§2.2, tres columnas). Un ingrediente
+ *  puede venir en dos renglones (120 g y 10 g): primero se aparean los de igual cantidad y después el resto en orden.
+ *  `clave` es única por fila (es la `key` de React). */
 export function comparar(p: Pick<Propuesta, 'antes' | 'ahora'>): FilaComparada[] {
-  const antes = new Map(p.antes.map(l => [l.clave, l]))
-  const vistas = new Set<string>()
-  const filas: FilaComparada[] = []
-  for (const n of p.ahora) {
-    const a = antes.get(n.clave)
-    vistas.add(n.clave)
-    const ta = a ? cantidadTexto(a.cantidad, a.unidad) : null
-    const tn = cantidadTexto(n.cantidad, n.unidad)
-    filas.push({ clave: n.clave, nombre: n.nombre, esPreparacion: n.esPreparacion, antes: ta, ahora: tn,
-                 cambio: !a ? 'nueva' : ta === tn ? 'igual' : 'cambio' })
+  const cant = (l: LineaPropuesta) => cantidadTexto(l.cantidad, l.unidad)
+  const libres = new Set(p.antes)
+  const par = new Map<LineaPropuesta, LineaPropuesta>()
+  const aparear = (sirve: (a: LineaPropuesta, n: LineaPropuesta) => boolean) => {
+    for (const n of p.ahora) {
+      if (par.has(n)) continue
+      const a = [...libres].find(x => x.clave === n.clave && sirve(x, n))
+      if (a) { par.set(n, a); libres.delete(a) }
+    }
   }
-  for (const a of p.antes) {
-    if (vistas.has(a.clave)) continue
-    filas.push({ clave: a.clave, nombre: a.nombre, esPreparacion: a.esPreparacion, antes: cantidadTexto(a.cantidad, a.unidad), ahora: null, cambio: 'sacada' })
+  aparear((a, n) => cant(a) === cant(n))
+  aparear(() => true)
+  const veces = new Map<string, number>()
+  const unica = (clave: string) => {
+    const n = (veces.get(clave) ?? 0) + 1
+    veces.set(clave, n)
+    return n === 1 ? clave : `${clave}#${n}`
   }
-  return filas
+  return [
+    ...p.ahora.map((n): FilaComparada => {
+      const a = par.get(n)
+      return { clave: unica(n.clave), nombre: n.nombre, esPreparacion: n.esPreparacion, antes: a ? cant(a) : null, ahora: cant(n),
+               cambio: !a ? 'nueva' : cant(a) === cant(n) ? 'igual' : 'cambio' }
+    }),
+    ...[...libres].map((a): FilaComparada => ({ clave: unica(a.clave), nombre: a.nombre, esPreparacion: a.esPreparacion,
+                                                antes: cant(a), ahora: null, cambio: 'sacada' })),
+  ]
 }
 
 /** «3 cambios» · «igual a la ficha» · «ficha nueva». Cuenta también el rinde. */
@@ -217,10 +240,18 @@ export function parsearResultadoLote(d: unknown): ResultadoLote | null {
   }
 }
 
+/** Qué se pidió publicar: el reintento de lo mismo va con el mismo id de lote. */
+export const firmaLote = (ids: string[], tipo: TipoCambio | null, desde: string | null) => JSON.stringify([[...ids].sort(), tipo, desde])
+
+/** «8 fichas publicadas; 1 ya estaba publicada; 1 no se publicó (abajo, por qué).» Las tres cosas se cuentan aparte. */
 export function fraseLote(r: Pick<ResultadoLote, 'publicadas' | 'filas'>): string {
-  const sin = r.filas.length - r.publicadas
-  const pub = r.publicadas === 1 ? '1 ficha publicada' : `${r.publicadas} fichas publicadas`
-  return sin > 0 ? `${pub}; ${sin === 1 ? '1 no se publicó' : `${sin} no se publicaron`} (abajo, por qué).` : `${pub}.`
+  const ya = r.filas.filter(f => f.resultado === 'ya_publicada').length
+  const sin = r.filas.filter(f => !resultadoTexto(f.resultado).ok).length
+  const partes: string[] = []
+  if (r.publicadas > 0 || ya === 0) partes.push(r.publicadas === 1 ? '1 ficha publicada' : `${r.publicadas} fichas publicadas`)
+  if (ya > 0) partes.push(ya === 1 ? '1 ya estaba publicada' : `${ya} ya estaban publicadas`)
+  if (sin > 0) partes.push(`${sin === 1 ? '1 no se publicó' : `${sin} no se publicaron`} (abajo, por qué)`)
+  return `${partes.join('; ')}.`
 }
 
 export interface ResultadoDeshacer { deshechos: number; cambiadosDespues: number; yaDeshecho: boolean }

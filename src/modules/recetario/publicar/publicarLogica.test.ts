@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   avisoTexto, comparar, fraseDeshacer, fraseLote, marcadaPorDefecto, parsearDeshacer, parsearPropuestas,
-  parsearResultadoLote, pideSacarDeUso, resultadoTexto, resumenCambios, esPublicable,
+  parsearResultadoLote, pideSacarDeUso, resultadoTexto, resumenCambios, esPublicable, estaMarcada,
 } from './publicarLogica'
 
 import { propuestaCruda } from './propuestasFicticias.testutil'
@@ -60,6 +60,50 @@ describe('comparar y resumir', () => {
     expect(resumenCambios(p)).toBe('2 cambios')
     const igual = parsearPropuestas(lista([propuestaCruda({ ahora: { lineas: propuestaCruda().antes, rinde: { cantidad: 1, unidad: 'porcion' } } })]))!.propuestas[0]
     expect(resumenCambios(igual)).toBe('igual a la ficha')
+  })
+})
+
+describe('ingrediente repetido en la misma ficha', () => {
+  const l = (cantidad: number) => ({ insumo_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', insumo: 'Ingrediente uno', cantidad, unidad: 'g' })
+  const p = (antes: number[], ahora: number[]) => parsearPropuestas(lista([propuestaCruda({ antes: antes.map(l), ahora: { lineas: ahora.map(l), dudas: [] }, rinde_antes: null })]))!.propuestas[0]
+  it('igual a la ficha: sin cambios, también si vienen en otro orden', () => {
+    expect(resumenCambios(p([120, 10], [120, 10]))).toBe('igual a la ficha')
+    expect(resumenCambios(p([120, 10], [10, 120]))).toBe('igual a la ficha')
+  })
+  it('sacar uno de los dos se ve; cambiar uno compara contra el suyo', () => {
+    expect(comparar(p([120, 10], [120])).map(f => [f.antes, f.ahora, f.cambio])).toEqual([['120 g', '120 g', 'igual'], ['10 g', null, 'sacada']])
+    expect(comparar(p([120, 10], [15, 120])).map(f => [f.antes, f.ahora, f.cambio])).toEqual([['10 g', '15 g', 'cambio'], ['120 g', '120 g', 'igual']])
+  })
+  it('las claves de fila son únicas (key de React)', () => {
+    const f = comparar(p([120, 10, 5], [120, 10])).map(x => x.clave)
+    expect(new Set(f).size).toBe(f.length)
+    expect(f).toHaveLength(3)
+  })
+})
+
+describe('lo que la persona marcó o desmarcó', () => {
+  const de = (over: Record<string, unknown>) => parsearPropuestas(lista([propuestaCruda(over)]))!.propuestas[0]
+  const V1 = '2026-12-21T16:12:00Z'
+  it('desmarcada queda desmarcada, aunque la revisión cambie', () => {
+    expect(estaMarcada(de({}), undefined)).toBe(true)
+    expect(estaMarcada(de({}), { marca: false, version: V1 })).toBe(false)
+    expect(estaMarcada(de({ actualizado_en: '2026-12-21T18:00:00Z' }), { marca: false, version: V1 })).toBe(false)
+  })
+  it('una con aviso marcada a mano vale solo para lo que se estaba viendo', () => {
+    const avisos = [{ tipo: 'dudas', detalle: 1 }]
+    expect(estaMarcada(de({ avisos }), { marca: true, version: V1 })).toBe(true)
+    expect(estaMarcada(de({ avisos, actualizado_en: '2026-12-21T18:00:00Z' }), { marca: true, version: V1 })).toBe(false)
+    expect(estaMarcada(de({ estado: 'devuelta' }), { marca: true, version: V1 })).toBe(false)
+  })
+})
+
+describe('frase del lote', () => {
+  const f = (...rs: string[]) => rs.map((resultado, i) => ({ propuesta: `p${i}`, resultado }))
+  it('«ya_publicada» se cuenta aparte: no es «no se publicó»', () => {
+    expect(fraseLote({ publicadas: 0, filas: f('ya_publicada', 'ya_publicada') })).toBe('2 ya estaban publicadas.')
+    expect(fraseLote({ publicadas: 2, filas: f('publicada', 'sin_cambios', 'ya_publicada', 'error') }))
+      .toBe('2 fichas publicadas; 1 ya estaba publicada; 1 no se publicó (abajo, por qué).')
+    expect(fraseLote({ publicadas: 0, filas: f('error') })).toBe('0 fichas publicadas; 1 no se publicó (abajo, por qué).')
   })
 })
 

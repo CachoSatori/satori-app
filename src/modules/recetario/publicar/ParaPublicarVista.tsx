@@ -6,17 +6,20 @@
  * Quién: dueño y contador publican, devuelven y sacan de uso (D-RC-2); el manager de su local solo mira (la 292 se lo
  * dice con `puede_publicar`). RC-11 lo exige la base; acá se explica en palabras.
  * Sin señal: se ve la última lista leída y no se publica nada (§2.8: no se encolan publicaciones).
+ * Cada local es una lista aparte (`key={local}`): al cambiar no queda nada del anterior (ni fichas, ni marcas, ni avisos)
+ * y toda acción usa el local de los datos que se ven, nunca el del botón de arriba.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { todayCR } from '../../../shared/utils'
 import {
   deshacerLote, devolverPropuesta, leerPropuestas, misLocales, nuevoIdLote, publicarLote, sacarDeUso, activarEnLocal,
 } from '../../../shared/api/recetarioPublicar'
 import {
-  ACCION_TXT, MOTIVOS_DEVOLVER, comparar, esPublicable, fraseDeshacer, fraseLote, marcadaPorDefecto, motivoSacarDeUso,
-  pideSacarDeUso, resultadoTexto, resumenCambios,
-  type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
+  ACCION_TXT, MOTIVOS_DEVOLVER, comparar, esPublicable, estaMarcada, firmaLote, fraseDeshacer, fraseLote, marcadaPorDefecto,
+  motivoSacarDeUso, pideSacarDeUso, resultadoTexto, resumenCambios,
+  type Eleccion, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
+import './publicar.css'
 
 type Vista = 'enviada' | 'devuelta' | 'publicada'
 const AREA_TXT: Record<string, string> = { cocina: 'Cocina', sushi: 'Sushi', barra: 'Barra' }
@@ -32,7 +35,7 @@ const cuando = (iso: string | null) => {
 const pct = (n: number) => `${new Intl.NumberFormat('es-CR', { maximumFractionDigits: 1 }).format(n)} %`
 
 const chip = (activo: boolean): React.CSSProperties => ({
-  padding: '0.3rem 0.65rem', borderRadius: 999, fontSize: '0.75rem', cursor: 'pointer',
+  padding: '0.3rem 0.8rem', minHeight: 44, borderRadius: 999, fontSize: '0.75rem', cursor: 'pointer',
   border: `1px solid ${activo ? 'var(--c-oro)' : 'var(--c-linea)'}`,
   background: activo ? 'var(--c-oro)' : 'transparent', color: activo ? 'var(--c-fondo, #fff)' : 'var(--c-gris)',
 })
@@ -44,35 +47,23 @@ const btn = (fuerte = false): React.CSSProperties => ({
 
 interface Aviso { tipo: 'ok' | 'error'; texto: string; deshacer?: string; volverAUsar?: { receta: string } }
 
-export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: number) => void }) {
-  const [locales, setLocales] = useState<string[] | null>(null)
-  const [local, setLocal] = useState<string | null>(null)
-  const [datos, setDatos] = useState<ListaPropuestas | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [vista, setVista] = useState<Vista>('enviada')
-  const [marcadas, setMarcadas] = useState<Set<string>>(new Set())
-  const [abierta, setAbierta] = useState<string | null>(null)
-  const [ocupado, setOcupado] = useState(false)
-  const [aviso, setAviso] = useState<Aviso | null>(null)
-  const [filasLote, setFilasLote] = useState<ResultadoLote['filas'] | null>(null)
-  const [pregunta, setPregunta] = useState<{ ids: string[] } | null>(null)
-  // RC-11: las que la base no publicó porque las revisó quien mira. No vuelven a venir marcadas y la fila lo dice.
-  const [mias, setMias] = useState<Set<string>>(new Set())
-  const [enLinea, setEnLinea] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
+const SIN_RESPUESTA = 'No llegó la respuesta: puede que se haya publicado o que no. Cuando vuelva la señal, tocá de nuevo; no se publica dos veces.'
 
-  useEffect(() => {
-    const on = () => setEnLinea(true); const off = () => setEnLinea(false)
-    window.addEventListener('online', on); window.addEventListener('offline', off)
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
-  }, [])
+export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: number) => void }) {
+  const [locales, setLocales] = useState<string[] | 'fallo' | null>(null)
+  const [local, setLocal] = useState<string | null>(null)
+  const [intento, setIntento] = useState(0)
+  // Con una acción en curso no se cambia de local: la respuesta (y su «Deshacer») se perdería de vista.
+  const [enCurso, setEnCurso] = useState(false)
 
   // Locales de quien mira. Con más de uno, arranca en el que tiene más para publicar.
   useEffect(() => {
     let vivo = true
     void misLocales().then(async ls => {
       if (!vivo) return
-      if (!ls || ls.length === 0) { setLocales([]); return }
+      if (!ls) { setLocales('fallo'); return }
       setLocales(ls)
+      if (ls.length === 0) return
       if (ls.length === 1) { setLocal(ls[0]); return }
       const n = await Promise.all(ls.map(async l => {
         const r = await leerPropuestas(l)
@@ -80,27 +71,101 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
       }))
       if (!vivo) return
       const max = Math.max(...n)
-      setLocal(ls[max > 0 ? n.indexOf(max) : Math.max(0, ls.indexOf('santa-teresa'))])
+      const inicial = ls[max > 0 ? n.indexOf(max) : Math.max(0, ls.indexOf('santa-teresa'))]
+      setLocal(actual => actual ?? inicial)   // si ya tocó un local mientras se contaba, vale el suyo
     })
     return () => { vivo = false }
-  }, [])
+  }, [intento])
 
-  const aplicar = useCallback((r: Awaited<ReturnType<typeof leerPropuestas>>, remarcar: boolean) => {
-    if (!r.ok) { setError(r.error); return }
+  if (locales === 'fallo') {
+    return <Fallo texto="No se pudieron leer tus locales: puede ser la señal. Probá de nuevo." onReintentar={() => { setLocales(null); setIntento(i => i + 1) }} />
+  }
+  if (locales && locales.length === 0) {
+    return <p className="field-error" role="alert" style={{ padding: '1rem 1.5rem' }}>Tu usuario no tiene un local asignado: pedile al dueño que te asigne uno.</p>
+  }
+  return (
+    <div className="vt-content pub-vista" style={{ padding: '1rem 1.5rem', maxWidth: 900 }}>
+      {locales && locales.length > 1 && (
+        <div role="group" aria-label="Local" style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.6rem' }}>
+          {locales.map(l => (
+            <button key={l} type="button" style={chip(l === local)} aria-pressed={l === local} disabled={enCurso}
+              onClick={() => { if (l !== local) { onCantidad?.(0); setLocal(l) } }}>{LOCAL_TXT[l] ?? l}</button>
+          ))}
+        </div>
+      )}
+      {local ? <ListaDelLocal key={local} local={local} onCantidad={onCantidad} onOcupado={setEnCurso} /> : <Cargando />}
+    </div>
+  )
+}
+
+const Cargando = () => <div className="module-loading"><span className="loading-mark">譜</span></div>
+
+function Fallo({ texto, onReintentar }: { texto: string; onReintentar: () => void }) {
+  return (
+    <div role="alert" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem', padding: '1rem 1.5rem' }}>
+      <span className="field-error" style={{ flex: '1 1 200px' }}>{texto}</span>
+      <button type="button" style={btn()} onClick={onReintentar}>Reintentar</button>
+    </div>
+  )
+}
+
+function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
+  local: string; onCantidad?: (n: number) => void; onOcupado: (o: boolean) => void
+}) {
+  const [datos, setDatos] = useState<ListaPropuestas | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [vista, setVista] = useState<Vista>('enviada')
+  // Lo que la persona marcó o desmarcó a mano. Lo que no tocó sale de `marcadaPorDefecto`; así, releer la lista no
+  // vuelve a marcar lo que desmarcó.
+  const [elecciones, setElecciones] = useState<ReadonlyMap<string, Eleccion>>(new Map())
+  const [abierta, setAbierta] = useState<string | null>(null)
+  const [ocupado, setOcupadoAca] = useState(false)
+  const [aviso, setAviso] = useState<Aviso | null>(null)
+  const [filasLote, setFilasLote] = useState<ResultadoLote['filas'] | null>(null)
+  const [pregunta, setPregunta] = useState<{ ids: string[] } | null>(null)
+  // RC-11: las que la base no publicó porque las revisó quien mira. No vuelven a venir marcadas y la fila lo dice.
+  const [mias, setMias] = useState<Set<string>>(new Set())
+  const [enLinea, setEnLinea] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
+  // El lote que se mandó y todavía no tuvo respuesta: el reintento de LO MISMO va con el mismo id (la 292 no repite).
+  const pendiente = useRef<{ lote: string; firma: string } | null>(null)
+  const vivo = useRef(true)
+  const setOcupado = (o: boolean) => { setOcupadoAca(o); onOcupado(o) }
+
+  const cargar = useCallback(async (): Promise<ListaPropuestas | null> => {
+    const r = await leerPropuestas(localElegido)
+    if (!vivo.current) return null
+    if (!r.ok) { setError(r.error); return null }
     setError(null)
     setDatos(r.dato)
     onCantidad?.(r.dato.propuestas.filter(p => p.estado === 'enviada').length)
-    if (remarcar) setMarcadas(new Set(r.dato.propuestas.filter(marcadaPorDefecto).map(p => p.id)))
-  }, [onCantidad])
-  const marcadasSin = (ids: Set<string>, fuera: Set<string>) => new Set([...ids].filter(id => !fuera.has(id)))
-  const cargar = async (l: string, remarcar: boolean) => aplicar(await leerPropuestas(l), remarcar)
+    return r.dato
+  }, [localElegido, onCantidad])
+
+  /** Relee la lista y se fija si el lote sin respuesta sí se publicó. Si se publicó, lo dice con su «Deshacer». */
+  const revisarPendiente = useCallback(async (): Promise<'publicado' | 'no_esta' | 'sin_leer'> => {
+    const d = await cargar()
+    if (!d) return 'sin_leer'
+    const l = d.lotes.find(x => x.id === pendiente.current?.lote)
+    if (!l) return 'no_esta'
+    pendiente.current = null
+    setPregunta(null)
+    setAviso({ tipo: 'ok', texto: `Lo que mandaste sí llegó: ${fraseLote({ publicadas: l.publicadas, filas: [] })}`, deshacer: l.publicadas > 0 ? l.id : undefined })
+    return 'publicado'
+  }, [cargar])
 
   useEffect(() => {
-    if (!local) return
-    let vivo = true
-    void leerPropuestas(local).then(r => { if (vivo) aplicar(r, true) })
-    return () => { vivo = false }
-  }, [local, aplicar])
+    vivo.current = true
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lectura inicial: el estado cambia cuando llega la respuesta
+    void cargar()
+    return () => { vivo.current = false }
+  }, [cargar])
+
+  useEffect(() => {
+    const on = () => { setEnLinea(true); if (pendiente.current) void revisarPendiente() }
+    const off = () => setEnLinea(false)
+    window.addEventListener('online', on); window.addEventListener('offline', off)
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
+  }, [revisarPendiente])
 
   const grupos = useMemo(() => {
     const ps = datos?.propuestas ?? []
@@ -111,31 +176,54 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
     }
   }, [datos])
 
-  if (locales && locales.length === 0) {
-    return <p className="field-error" role="alert" style={{ padding: '1rem 1.5rem' }}>Tu usuario no tiene un local asignado: pedile al dueño que te asigne uno.</p>
-  }
-  if (error && !datos) return <p role="alert" className="field-error" style={{ padding: '1rem 1.5rem' }}>{error}</p>
-  if (!datos || !local) return <div className="module-loading"><span className="loading-mark">譜</span></div>
+  if (error && !datos) return <Fallo texto={error} onReintentar={() => { setError(null); void cargar() }} />
+  if (!datos) return <Cargando />
 
+  const local = datos.local
   const puede = datos.puedePublicar
   const lista = grupos[vista]
-  const marcadasEnviadas = grupos.enviada.filter(p => marcadas.has(p.id))
+  const lotes = datos.lotes.filter(l => l.publicadas > 0)   // uno donde no se publicó ninguna no tiene nada que deshacer
+  const marcadasEnviadas = grupos.enviada.filter(p => estaMarcada(p, elecciones.get(p.id)))
   const conAviso = grupos.enviada.filter(p => !marcadaPorDefecto(p)).length
 
   async function publicar(ids: string[], tipo: TipoCambio | null, desde: string | null) {
-    if (!local) return
     setOcupado(true); setAviso(null); setFilasLote(null)
-    const r = await publicarLote(nuevoIdLote(), local, ids, tipo, desde)
-    setOcupado(false); setPregunta(null)
-    if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
+    const firma = firmaLote(ids, tipo, desde)
+    // Quedó un lote sin respuesta y ahora pide otra cosa: primero se mira si aquél se publicó.
+    if (pendiente.current && pendiente.current.firma !== firma) {
+      const que = await revisarPendiente()
+      if (que !== 'no_esta') {
+        setOcupado(false); setPregunta(null)
+        if (que === 'sin_leer') setAviso({ tipo: 'error', texto: SIN_RESPUESTA })
+        return
+      }
+      pendiente.current = null
+    }
+    const lote = pendiente.current?.lote ?? nuevoIdLote()
+    pendiente.current = { lote, firma }
+    const r = await publicarLote(lote, local, ids, tipo, desde)
+    setPregunta(null)
+    if (!r.ok) {
+      const que = r.red ? await revisarPendiente() : 'no_esta'
+      setOcupado(false)
+      if (que !== 'publicado') setAviso({ tipo: 'error', texto: r.red ? SIN_RESPUESTA : r.error })
+      return
+    }
+    pendiente.current = null
     const malas = r.dato.filas.filter(f => !resultadoTexto(f.resultado).ok)
-    const nuevasMias = new Set([...mias, ...r.dato.filas.filter(f => f.resultado === 'la_reviso_quien_publica').map(f => f.propuesta)])
-    setMias(nuevasMias)
+    const nuevasMias = r.dato.filas.filter(f => f.resultado === 'la_reviso_quien_publica').map(f => f.propuesta)
+    setMias(m => new Set([...m, ...nuevasMias]))
+    setElecciones(m => new Map([...m, ...nuevasMias.map(id => [id, { marca: false, version: null }] as const)]))
     setFilasLote(malas.length > 0 ? r.dato.filas : null)
-    setAviso({ tipo: malas.length === r.dato.filas.length ? 'error' : 'ok', texto: fraseLote(r.dato), deshacer: r.dato.publicadas > 0 ? r.dato.lote : undefined })
+    setAviso({ tipo: malas.length > 0 && malas.length === r.dato.filas.length ? 'error' : 'ok', texto: fraseLote(r.dato), deshacer: r.dato.publicadas > 0 ? r.dato.lote : undefined })
     setAbierta(null)
-    await cargar(local, true)
-    setMarcadas(m => marcadasSin(m, nuevasMias))
+    const d = await cargar()
+    // La respuesta repetida cuenta lo que pasó ENTONCES: si alguien ya deshizo ese lote, no están publicadas.
+    if (r.dato.repetido && r.dato.publicadas > 0 && d && !d.lotes.some(l => l.id === r.dato.lote)) {
+      setFilasLote(null)
+      setAviso({ tipo: 'error', texto: 'Ese lote se publicó y después alguien lo deshizo: no quedó publicado. Si querés publicarlas, tocá de nuevo.' })
+    }
+    setOcupado(false)
   }
   function pedirPublicar(ids: string[]) {
     if (ids.length === 0) return
@@ -144,25 +232,21 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
     else void publicar(ids, null, null)
   }
   async function deshacer(lote: string) {
-    if (!local) return
     setOcupado(true)
     const r = await deshacerLote(lote)
     setOcupado(false); setFilasLote(null)
     setAviso(r.ok ? { tipo: 'ok', texto: fraseDeshacer(r.dato) } : { tipo: 'error', texto: r.error })
-    await cargar(local, true)
-    setMarcadas(m => marcadasSin(m, mias))
+    await cargar()
   }
   async function devolver(p: Propuesta, motivo: string) {
-    if (!local) return
     setOcupado(true)
     const r = await devolverPropuesta(p.id, motivo)
     setOcupado(false)
     setAviso(r.ok ? { tipo: 'ok', texto: `«${p.nombre}» volvió a ${p.quien ?? 'el jefe'}: le aparece primera en su lista.` } : { tipo: 'error', texto: r.error })
     if (r.ok) setAbierta(null)
-    await cargar(local, false)
+    await cargar()
   }
   async function sacar(p: Propuesta) {
-    if (!local) return
     setOcupado(true)
     const r = await sacarDeUso(p.recetaId, local, p.id, motivoSacarDeUso(p))
     setOcupado(false)
@@ -170,10 +254,9 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
       ? { tipo: 'ok', texto: `«${p.nombre}» quedó fuera de uso en ${LOCAL_TXT[local] ?? local}. No se borró nada.`, volverAUsar: { receta: p.recetaId } }
       : { tipo: 'error', texto: r.error })
     if (r.ok) setAbierta(null)
-    await cargar(local, false)
+    await cargar()
   }
   async function volverAUsar(receta: string) {
-    if (!local) return
     setOcupado(true)
     const r = await activarEnLocal(receta, local, true)
     setOcupado(false)
@@ -184,16 +267,7 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
   const sinSenal = !enLinea
 
   return (
-    <div className="vt-content" style={{ padding: '1rem 1.5rem', maxWidth: 900 }}>
-      {locales && locales.length > 1 && (
-        <div role="group" aria-label="Local" style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.6rem' }}>
-          {locales.map(l => (
-            <button key={l} type="button" style={chip(l === local)} aria-pressed={l === local}
-              onClick={() => { setLocal(l); setAviso(null); setFilasLote(null) }}>{LOCAL_TXT[l] ?? l}</button>
-          ))}
-        </div>
-      )}
-
+    <div>
       <div role="group" aria-label="Estado" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.75rem' }}>
         <button type="button" style={chip(vista === 'enviada')} aria-pressed={vista === 'enviada'} onClick={() => setVista('enviada')}>Para publicar {grupos.enviada.length}</button>
         <button type="button" style={chip(vista === 'devuelta')} aria-pressed={vista === 'devuelta'} onClick={() => setVista('devuelta')}>Con el jefe {grupos.devuelta.length}</button>
@@ -206,7 +280,7 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
         </p>
       )}
       {sinSenal && <p role="status" className="field-error" style={{ margin: '0 0 0.75rem' }}>Sin señal: ves la última lista. Publicar, devolver y deshacer esperan la señal.</p>}
-      {error && datos && <p role="alert" className="field-error" style={{ margin: '0 0 0.75rem' }}>{error}</p>}
+      {error && !sinSenal && <Fallo texto={`${error} Lo que ves es la última lista.`} onReintentar={() => void cargar()} />}
 
       {aviso && (
         <div role="status" data-testid="aviso" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 0.8rem',
@@ -238,15 +312,17 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }} data-testid="propuestas-lista">
         {lista.map(p => (
           <li key={p.id} style={{ borderBottom: '1px solid var(--c-linea)' }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', padding: '0.55rem 0' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.25rem', padding: '0.35rem 0' }}>
               {vista === 'enviada' && puede && (
-                <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={marcadas.has(p.id)} disabled={!esPublicable(p)}
-                  data-testid={`marca-${p.id}`} style={{ width: 22, height: 22, marginTop: 2 }}
-                  onChange={e => setMarcadas(m => { const n = new Set(m); if (e.target.checked) n.add(p.id); else n.delete(p.id); return n })} />
+                <label className="pub-marca">
+                  <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={estaMarcada(p, elecciones.get(p.id))} disabled={!esPublicable(p)}
+                    data-testid={`marca-${p.id}`}
+                    onChange={e => { const marca = e.target.checked; setElecciones(m => new Map(m).set(p.id, { marca, version: p.actualizadoEn })) }} />
+                </label>
               )}
               <button type="button" onClick={() => setAbierta(abierta === p.id ? null : p.id)} aria-expanded={abierta === p.id}
                 data-testid={`propuesta-${p.id}`}
-                style={{ flex: 1, textAlign: 'left', background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'inherit' }}>
+                style={{ flex: 1, textAlign: 'left', background: 'none', border: 0, padding: '0.3rem 0', minHeight: 44, cursor: 'pointer', color: 'inherit' }}>
                 <span style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
                   <span style={{ fontWeight: 600 }}>{p.nombre}</span>
                   <span style={{ fontSize: '0.75rem', color: 'var(--c-gris)', whiteSpace: 'nowrap' }}>{pct(p.ventaPct)} de la venta</span>
@@ -271,10 +347,10 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
       </ul>
 
       {vista === 'enviada' && puede && grupos.enviada.length > 0 && (
-        <div style={{ position: 'sticky', bottom: 0, background: 'var(--c-fondo, #fff)', padding: '0.75rem 0', borderTop: '1px solid var(--c-linea)', marginTop: '0.5rem' }}>
+        <div className="pub-pie">
           <button type="button" style={{ ...btn(true), width: '100%' }} data-testid="publicar-marcadas"
             disabled={ocupado || sinSenal || marcadasEnviadas.length === 0} onClick={() => pedirPublicar(marcadasEnviadas.map(p => p.id))}>
-            {ocupado ? 'Publicando…' : marcadasEnviadas.length === 1 ? 'Publicar la marcada' : `Publicar las ${marcadasEnviadas.length} marcadas`}
+            {ocupado ? 'Publicando…' : marcadasEnviadas.length === 0 ? 'Ninguna marcada' : marcadasEnviadas.length === 1 ? 'Publicar la marcada' : `Publicar las ${marcadasEnviadas.length} marcadas`}
           </button>
           {conAviso > 0 && (
             <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0.35rem 0 0' }}>
@@ -284,14 +360,14 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
         </div>
       )}
 
-      {pregunta && <PreguntaCambio n={datos.propuestas.filter(p => pregunta.ids.includes(p.id) && p.requiereTipoCambio).length} ocupado={ocupado}
+      {pregunta && <PreguntaCambio n={datos.propuestas.filter(p => pregunta.ids.includes(p.id) && p.requiereTipoCambio).length} ocupado={ocupado} sinSenal={sinSenal}
         onCancelar={() => setPregunta(null)} onElegir={(t, d) => void publicar(pregunta.ids, t, d)} />}
 
-      {datos.lotes.length > 0 && puede && (
+      {lotes.length > 0 && puede && (
         <section aria-label="Últimos lotes" data-testid="ultimos-lotes" style={{ marginTop: '1.25rem', fontSize: '0.8rem' }}>
           <div style={{ fontWeight: 600, marginBottom: '0.3rem' }}>Últimos lotes (30 días)</div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-            {datos.lotes.map(l => (
+            {lotes.map(l => (
               <li key={l.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)' }}>
                 <span>{cuando(l.hechoEn)} · {l.publicadas === 1 ? '1 ficha' : `${l.publicadas} fichas`}{l.yo ? ' · lo hiciste vos' : ''}</span>
                 <button type="button" style={btn()} disabled={ocupado || sinSenal} onClick={() => void deshacer(l.id)}>Deshacer</button>
@@ -393,7 +469,7 @@ function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
           ) : (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
               <input aria-label="Motivo" value={otra} maxLength={200} onChange={e => setOtra(e.target.value)} placeholder="Qué tiene que mirar el jefe"
-                style={{ flex: '1 1 220px', padding: '0.45rem 0.6rem', fontSize: '0.85rem' }} />
+                style={{ flex: '1 1 220px', padding: '0.45rem 0.6rem', minHeight: 44, fontSize: '1rem' }} />
               <button type="button" style={btn(true)} disabled={ocupado || otra.trim() === ''} onClick={() => onDevolver(otra.trim())}>Devolver</button>
               <button type="button" style={btn()} onClick={() => setOtra(null)}>Volver</button>
             </div>
@@ -403,7 +479,9 @@ function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
       {confirmarSacar && (
         <div role="group" aria-label="Sacar de uso" style={{ marginTop: '0.75rem' }}>
           <p style={{ margin: '0 0 0.4rem' }}>
-            «{p.nombre}» deja de usarse en este local y la revisión se cierra. No se publica nada y no se borra nada: se puede volver a usar.
+            «{p.nombre}» deja de usarse en este local y la revisión se cierra. No se publica nada y no se borra nada. Si fue un error,
+            tocá «Volver a usar» en el aviso que sale después: más tarde no hay otro botón. Al jefe le puede volver a aparecer como
+            pendiente en su lista: por ahora no se puede evitar.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <button type="button" style={btn(true)} disabled={ocupado} onClick={onSacar}>Sí, sacar de uso</button>
@@ -415,26 +493,26 @@ function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
   )
 }
 
-function PreguntaCambio({ n, ocupado, onElegir, onCancelar }: {
-  n: number; ocupado: boolean; onElegir: (t: TipoCambio, desde: string | null) => void; onCancelar: () => void
+function PreguntaCambio({ n, ocupado, sinSenal, onElegir, onCancelar }: {
+  n: number; ocupado: boolean; sinSenal: boolean; onElegir: (t: TipoCambio, desde: string | null) => void; onCancelar: () => void
 }) {
   const hoy = todayCR()
   const [desde, setDesde] = useState(hoy)
   return (
-    <div role="dialog" aria-modal="true" aria-label="¿Qué es este cambio?" data-testid="pregunta-cambio"
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 50 }}>
-      <div style={{ background: 'var(--c-fondo, #fff)', padding: '1rem', borderRadius: '12px 12px 0 0', width: '100%', maxWidth: 520 }}>
+    <div role="dialog" aria-modal="true" aria-label="¿Qué es este cambio?" data-testid="pregunta-cambio" className="pub-hoja-fondo">
+      <div className="pub-hoja">
         <div style={{ fontWeight: 600, marginBottom: '0.35rem' }}>¿Qué es este cambio?</div>
         <p style={{ fontSize: '0.8rem', color: 'var(--c-gris)', margin: '0 0 0.6rem' }}>
           {n === 1 ? 'Una de las fichas ya estaba publicada.' : `${n} de las fichas ya estaban publicadas.`} La respuesta vale para {n === 1 ? 'esa' : 'todas esas'}.
         </p>
+        {sinSenal && <p role="status" className="field-error" style={{ margin: '0 0 0.6rem' }}>Sin señal: para publicar hay que esperar la señal.</p>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          <button type="button" style={btn()} disabled={ocupado} onClick={() => onElegir('corrige_error', null)}>Corrige un error (vale también para lo ya vendido)</button>
+          <button type="button" style={btn()} disabled={ocupado || sinSenal} onClick={() => onElegir('corrige_error', null)}>Corrige un error (vale también para lo ya vendido)</button>
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" style={{ ...btn(), flex: '1 1 200px' }} disabled={ocupado || desde < hoy} onClick={() => onElegir('cambia_desde', desde)}>La receta cambia desde</button>
-            <input type="date" aria-label="Desde qué día" value={desde} min={hoy} onChange={e => setDesde(e.target.value)} style={{ padding: '0.45rem' }} />
+            <button type="button" style={{ ...btn(), flex: '1 1 200px' }} disabled={ocupado || sinSenal || desde < hoy} onClick={() => onElegir('cambia_desde', desde)}>La receta cambia desde</button>
+            <input type="date" aria-label="Desde qué día" value={desde} min={hoy} onChange={e => setDesde(e.target.value)} style={{ padding: '0.45rem', minHeight: 44 }} />
           </div>
-          <button type="button" style={btn()} onClick={onCancelar}>Cancelar</button>
+          <button type="button" style={btn()} disabled={ocupado} onClick={onCancelar}>Cancelar</button>
         </div>
       </div>
     </div>

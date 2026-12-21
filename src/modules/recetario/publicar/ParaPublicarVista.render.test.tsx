@@ -5,12 +5,16 @@
 //   · RC-11: la fila que la base no publica porque la revisó quien publica se explica en palabras.
 //   · «desde la tablet» (G-037 #437) · «Sacar de uso» para «No se hace más» · el manager solo mira.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { parsearPropuestas, type ListaPropuestas } from './publicarLogica'
 import { propuestaCruda } from './propuestasFicticias.testutil'
 
 const H = vi.hoisted(() => ({
   lista: null as unknown as ListaPropuestas,
+  locales: (async () => ['santa-teresa']) as () => Promise<string[] | null>,
+  /** null = devuelve `lista`; si no, contesta por local. */
+  leer: null as null | ((local: string) => Promise<unknown>),
+  lotes: 0,
   publicar: vi.fn(),
   deshacer: vi.fn(),
   devolver: vi.fn(),
@@ -18,9 +22,9 @@ const H = vi.hoisted(() => ({
   activar: vi.fn(),
 }))
 vi.mock('../../../shared/api/recetarioPublicar', () => ({
-  misLocales: async () => ['santa-teresa'],
-  leerPropuestas: async () => ({ ok: true, dato: H.lista }),
-  nuevoIdLote: () => 'lote-ficticio-1',
+  misLocales: () => H.locales(),
+  leerPropuestas: async (l: string) => (H.leer ? H.leer(l) : { ok: true, dato: H.lista }),
+  nuevoIdLote: () => `lote-ficticio-${++H.lotes}`,
   publicarLote: (...a: unknown[]) => H.publicar(...a),
   deshacerLote: (...a: unknown[]) => H.deshacer(...a),
   devolverPropuesta: (...a: unknown[]) => H.devolver(...a),
@@ -41,8 +45,9 @@ function armar(puede: boolean, extra: Record<string, unknown>[] = []) {
 
 beforeEach(() => {
   for (const f of [H.publicar, H.deshacer, H.devolver, H.sacar, H.activar]) f.mockReset()
+  H.locales = async () => ['santa-teresa']; H.leer = null; H.lotes = 0
 })
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('Para publicar · dueño o contador', () => {
   it('vienen 8 marcadas; la del aviso no; un toque publica las 8 en UN lote y «Deshacer» manda ese lote', async () => {
@@ -134,6 +139,190 @@ describe('Para publicar · dueño o contador', () => {
     fireEvent.click(screen.getByText('Falta un ingrediente'))
     await screen.findByText(/volvió a Jefe Ficticio/)
     expect(H.devolver).toHaveBeenCalledWith('p0', 'Falta un ingrediente')
+  })
+})
+
+const ficha = (id: string, nombre: string, over: Record<string, unknown> = {}) =>
+  propuestaCruda({ id, receta: { id: `r-${id}`, nombre, area: 'cocina', tipo: 'plato' }, ...over })
+const listaDe = (local: string, propuestas: unknown[], lotes: unknown[] = []) => parsearPropuestas({ local, puede_publicar: true, propuestas, lotes })!
+const marcada = (id: string) => (screen.getByTestId(`marca-${id}`) as HTMLInputElement).checked
+const RED = { ok: false, error: 'Sin señal: probá de nuevo cuando vuelva.', red: true }
+const senal = (si: boolean) => {
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(si)
+  act(() => { window.dispatchEvent(new Event(si ? 'online' : 'offline')) })
+}
+
+describe('Para publicar · cambiar de local (hallazgo 3)', () => {
+  const A = () => listaDe('santa-teresa', [ficha('a1', 'Plato de A'), ficha('a2', 'Otro de A'),
+    ficha('a3', 'Viejo de A', { accion: 'no_se_hace_mas', ahora: { lineas: [], dudas: [] }, avisos: [{ tipo: 'no_se_hace_mas' }] })])
+  it('mientras lee el otro, y si la lectura falla, no queda nada del anterior para tocar; «Reintentar» lee el nuevo', async () => {
+    H.locales = async () => ['santa-teresa', 'nosara']
+    let soltar: (v: unknown) => void = () => {}
+    let vez = 0
+    H.leer = async l => l === 'santa-teresa' ? { ok: true, dato: A() }
+      : ++vez === 1 ? RED : vez === 2 ? new Promise(r => { soltar = r }) : { ok: true, dato: listaDe('nosara', [ficha('b1', 'Plato de B')]) }
+    render(<ParaPublicarVista />)
+    await screen.findByTestId('propuesta-a1')
+    fireEvent.click(screen.getByText('Nosara'))
+    expect(screen.queryByTestId('propuesta-a1')).toBeNull()
+    expect(screen.queryByTestId('publicar-marcadas')).toBeNull()
+    await act(async () => soltar(RED))
+    expect(await screen.findByText(/Sin señal/)).toBeTruthy()
+    expect(screen.queryByText('Viejo de A')).toBeNull()
+    expect(screen.queryByTestId('publicar-marcadas')).toBeNull()
+    fireEvent.click(screen.getByText('Reintentar'))
+    await screen.findByTestId('propuesta-b1')
+  })
+  it('«Sacar de uso» usa el local de los datos que se ven; con una acción en curso no se cambia de local', async () => {
+    H.locales = async () => ['santa-teresa', 'nosara']
+    H.leer = async l => ({ ok: true, dato: l === 'nosara' ? listaDe('nosara', [ficha('b3', 'Viejo de B', { accion: 'no_se_hace_mas', avisos: [{ tipo: 'no_se_hace_mas' }] })]) : A() })
+    let soltar: (v: unknown) => void = () => {}
+    H.sacar.mockReturnValue(new Promise(r => { soltar = r }))
+    render(<ParaPublicarVista />)
+    await screen.findByTestId('propuesta-a1')
+    fireEvent.click(screen.getByText('Nosara'))
+    fireEvent.click(await screen.findByTestId('propuesta-b3'))
+    fireEvent.click(screen.getByText('Sacar de uso'))
+    fireEvent.click(screen.getByText('Sí, sacar de uso'))
+    expect(H.sacar.mock.calls[0].slice(0, 3)).toEqual(['r-b3', 'nosara', 'b3'])
+    expect((screen.getByText('Santa Teresa') as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => soltar({ ok: true, dato: true }))
+    await screen.findByText(/quedó fuera de uso en Nosara/)
+    expect((screen.getByText('Santa Teresa') as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('Para publicar · se pierde la respuesta (hallazgo 4)', () => {
+  const dos = [ficha('a1', 'Plato uno'), ficha('a2', 'Plato dos')]
+  it('el reintento de lo mismo va con el MISMO id de lote; recién con respuesta se estrena otro', async () => {
+    H.lista = listaDe('santa-teresa', dos)
+    H.publicar.mockResolvedValueOnce(RED).mockResolvedValue({ ok: true, dato: { lote: 'x', publicadas: 0, repetido: false, filas: [
+      { propuesta: 'a1', resultado: 'ya_publicada' }, { propuesta: 'a2', resultado: 'ya_publicada' }] } })
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    await screen.findByText(/No llegó la respuesta/)
+    fireEvent.click(screen.getByTestId('publicar-marcadas'))
+    await screen.findByText('2 ya estaban publicadas.')
+    expect(screen.queryByTestId('filas-lote')).toBeNull()
+    await waitFor(() => expect((screen.getByTestId('publicar-marcadas') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('publicar-marcadas'))
+    await waitFor(() => expect(H.publicar).toHaveBeenCalledTimes(3))
+    const ids = H.publicar.mock.calls.map(c => c[0])
+    expect(ids[1]).toBe(ids[0])
+    expect(ids[2]).not.toBe(ids[0])
+  })
+  it('si la base sí lo publicó, al volver la señal lo dice y trae «Deshacer» de ese lote', async () => {
+    H.lista = listaDe('santa-teresa', dos)
+    H.publicar.mockImplementation(async () => { senal(false); return RED })
+    H.deshacer.mockResolvedValue({ ok: true, dato: { deshechos: 2, cambiadosDespues: 0, yaDeshecho: false } })
+    let hay = false
+    H.leer = async () => (hay ? { ok: true, dato: H.lista } : RED)
+    hay = true
+    render(<ParaPublicarVista />)
+    const boton = await screen.findByTestId('publicar-marcadas')
+    hay = false
+    fireEvent.click(boton)
+    await screen.findByText(/No llegó la respuesta/)
+    H.lista = listaDe('santa-teresa', dos.map(d => ({ ...d, estado: 'publicada' })), [{ id: H.publicar.mock.calls[0][0], hecho_en: '2026-12-21T17:00:00Z', yo: true, publicadas: 2 }])
+    hay = true
+    senal(true)
+    await screen.findByText('Lo que mandaste sí llegó: 2 fichas publicadas.')
+    fireEvent.click(within(screen.getByTestId('aviso')).getByText('Deshacer'))
+    await waitFor(() => expect(H.deshacer).toHaveBeenCalledWith(H.publicar.mock.calls[0][0]))
+  })
+  it('con un lote sin respuesta y otra selección: relee antes y, si aquél se publicó, no manda nada más', async () => {
+    H.lista = listaDe('santa-teresa', dos)
+    H.publicar.mockResolvedValue(RED)
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    await screen.findByText(/No llegó la respuesta/)
+    fireEvent.click(screen.getByTestId('marca-a2'))
+    H.lista = listaDe('santa-teresa', dos.map(d => ({ ...d, estado: 'publicada' })), [{ id: H.publicar.mock.calls[0][0], hecho_en: '2026-12-21T17:00:00Z', yo: true, publicadas: 2 }])
+    fireEvent.click(screen.getByTestId('publicar-marcadas'))
+    await screen.findByText(/Lo que mandaste sí llegó/)
+    expect(H.publicar).toHaveBeenCalledTimes(1)
+  })
+  it('respuesta repetida de un lote que ya deshicieron: no dice que quedó publicado', async () => {
+    H.lista = listaDe('santa-teresa', dos)
+    H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 2, repetido: true, filas: [
+      { propuesta: 'a1', resultado: 'publicada' }, { propuesta: 'a2', resultado: 'publicada' }] } })
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    await screen.findByText(/alguien lo deshizo/)
+    expect(screen.queryByText('Deshacer')).toBeNull()
+  })
+})
+
+describe('Para publicar · lo que desmarcó la persona (hallazgo 5)', () => {
+  it('publicar otra, devolver o deshacer no vuelve a marcar la dudosa', async () => {
+    H.lista = listaDe('santa-teresa', [ficha('a1', 'Plato uno'), ficha('a2', 'Dudosa'), ficha('a3', 'Plato tres')])
+    H.publicar.mockImplementation(async (lote: string) => {
+      H.lista = listaDe('santa-teresa', [ficha('a1', 'Plato uno', { estado: 'publicada' }), ficha('a2', 'Dudosa'), ficha('a3', 'Plato tres')])
+      return { ok: true, dato: { lote, publicadas: 1, repetido: false, filas: [{ propuesta: 'a1', resultado: 'publicada' }] } }
+    })
+    H.deshacer.mockResolvedValue({ ok: true, dato: { deshechos: 1, cambiadosDespues: 0, yaDeshecho: false } })
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('marca-a2'))
+    expect(marcada('a2')).toBe(false)
+    fireEvent.click(screen.getByTestId('propuesta-a1'))
+    fireEvent.click(within(screen.getByTestId('propuesta-detalle')).getByText('Publicar'))
+    await screen.findByText('1 ficha publicada.')
+    await waitFor(() => expect(screen.queryByTestId('propuesta-a1')).toBeNull())
+    expect([marcada('a2'), marcada('a3')]).toEqual([false, true])
+    fireEvent.click(within(screen.getByTestId('aviso')).getByText('Deshacer'))
+    await screen.findByText(/volvió a «Para publicar»/)
+    expect(marcada('a2')).toBe(false)
+  })
+})
+
+describe('Para publicar · no se pudieron leer los locales (hallazgo 6)', () => {
+  it('lo dice y deja reintentar; no le dice que no tiene local', async () => {
+    let vez = 0
+    H.locales = async () => (++vez === 1 ? null : ['santa-teresa'])
+    H.lista = armar(true)
+    render(<ParaPublicarVista />)
+    await screen.findByText(/No se pudieron leer tus locales/)
+    expect(screen.queryByText(/no tiene un local asignado/)).toBeNull()
+    fireEvent.click(screen.getByText('Reintentar'))
+    await screen.findByTestId('publicar-marcadas')
+  })
+  it('sin local de verdad, sigue diciendo que lo pida', async () => {
+    H.locales = async () => []
+    render(<ParaPublicarVista />)
+    await screen.findByText(/no tiene un local asignado/)
+  })
+})
+
+describe('Para publicar · cuándo no se puede tocar (hallazgo 9)', () => {
+  const boton = () => screen.getByTestId('publicar-marcadas') as HTMLButtonElement
+  it('sin señal: publicar deshabilitado, también en la pregunta; vuelve con la señal', async () => {
+    H.lista = listaDe('santa-teresa', [ficha('a1', 'Plato uno', { requiere_tipo_cambio: true })])
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    const dlg = await screen.findByTestId('pregunta-cambio')
+    senal(false)
+    expect(boton().disabled).toBe(true)
+    expect((within(dlg).getByText(/Corrige un error/) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(dlg).getByText('La receta cambia desde') as HTMLButtonElement).disabled).toBe(true)
+    expect((within(dlg).getByText('Cancelar') as HTMLButtonElement).disabled).toBe(false)
+    senal(true)
+    expect(boton().disabled).toBe(false)
+  })
+  it('mientras publica: un segundo toque no manda nada y la pregunta no se puede «Cancelar»', async () => {
+    H.lista = listaDe('santa-teresa', [ficha('a1', 'Plato uno', { requiere_tipo_cambio: true })])
+    let soltar: (v: unknown) => void = () => {}
+    H.publicar.mockReturnValue(new Promise(r => { soltar = r }))
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    const dlg = await screen.findByTestId('pregunta-cambio')
+    fireEvent.click(within(dlg).getByText(/Corrige un error/))
+    expect(boton().disabled).toBe(true)
+    expect(boton().textContent).toBe('Publicando…')
+    expect((within(dlg).getByText('Cancelar') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(dlg).getByText(/Corrige un error/))
+    expect(H.publicar).toHaveBeenCalledTimes(1)
+    await act(async () => soltar({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 1, repetido: false, filas: [{ propuesta: 'a1', resultado: 'publicada' }] } }))
+    await screen.findByText('1 ficha publicada.')
   })
 })
 

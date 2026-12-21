@@ -405,15 +405,23 @@ export type SugerenciaGrupo =
   | { tipo: 'ninguna' }
   | { tipo: 'exacta'; id: string; esperado: number; moneda: string; fecha_fe: string | null; diferencia: number }
   | { tipo: 'empate'; id: string; n: number }
+  | { tipo: 'ya_unida'; id: string; n: number; otro: OtroPago }
+  | { tipo: 'unida_con_otro'; id: string; n: number; otro: OtroPago }
   | { tipo: 'una'; ids: string[]; suma: number; moneda: string; diferencia: number }
   | { tipo: 'varias'; combinaciones: number }
 
+/** Mig 300: el otro pago por lo mismo (el ya unido a la factura, o el que quedó sin factura). */
+export interface OtroPago { fecha: string | null; monto: number | null; moneda: string; pagado: boolean }
+
 /** Mig 264: la pareja exacta 1 a 1 de un pago (fe_pago_exactas: mismo proveedor, local y moneda, total ±₡1, ≤ 7 días;
  *  asignada en la base sin reutilizar pago ni FE). «empate»: la FE tiene `n_pagos` pagos iguales a la misma distancia en
- *  días; no se ofrece pareja (revisar si uno está repetido). */
+ *  días; no se ofrece pareja (revisar si uno está repetido).
+ *  Mig 300: «ya_unida» = este pago calza con una factura que YA tiene otro pago unido; «unida_con_otro» = este es el unido y
+ *  hay otro igual sin factura. Las dos traen `otro`: el aviso de pago repetido no se pierde porque el primero se una solo. */
 export interface ParExacto {
   movimiento: string; comprobante: string; moneda: string; monto: number; esperado: number; dias: number
-  fecha_pago: string | null; fecha_fe: string | null; tipo: 'exacta' | 'empate'; n_pagos: number
+  fecha_pago: string | null; fecha_fe: string | null; tipo: 'exacta' | 'empate' | 'ya_unida' | 'unida_con_otro'; n_pagos: number
+  otro?: OtroPago
 }
 /** { pares: [...] } de fe_pago_exactas → por id del pago. Fila sin pago, FE o montos: se descarta (nunca se inventa). */
 export function parsearPagoExactas(raw: unknown): Map<string, ParExacto> {
@@ -423,11 +431,61 @@ export function parsearPagoExactas(raw: unknown): Map<string, ParExacto> {
     const movimiento = txt(o.movimiento), comprobante = txt(o.comprobante), monto = num(o.monto), esperado = num(o.esperado)
     if (!movimiento || !comprobante || monto === null || esperado === null || m.has(movimiento)) continue
     // tipo desconocido o ausente: se trata como empate (no se ofrece pareja: nunca se inventa una «exacta»)
-    const tipo = o.tipo === 'exacta' ? 'exacta' : 'empate'
-    m.set(movimiento, { movimiento, comprobante, moneda: txt(o.moneda) ?? 'CRC', monto, esperado, dias: num(o.dias) ?? 0,
-                        fecha_pago: txt(o.fecha_pago), fecha_fe: txt(o.fecha_fe), tipo, n_pagos: num(o.n_pagos) ?? 1 })
+    const tipo = o.tipo === 'exacta' || o.tipo === 'ya_unida' || o.tipo === 'unida_con_otro' ? o.tipo : 'empate'
+    const moneda = txt(o.moneda) ?? 'CRC'
+    m.set(movimiento, { movimiento, comprobante, moneda, monto, esperado, dias: num(o.dias) ?? 0,
+                        fecha_pago: txt(o.fecha_pago), fecha_fe: txt(o.fecha_fe), tipo, n_pagos: num(o.n_pagos) ?? 1,
+                        ...(tipo === 'ya_unida' || tipo === 'unida_con_otro'
+                          ? { otro: { fecha: txt(o.otro_fecha), monto: num(o.otro_monto), moneda, pagado: o.otro_estado === 'aprobado' } } : {}) })
   }
   return m
+}
+
+/** Mig 300: una unión que había hecho la app y la app soltó porque dejó de ser cierta. */
+export type MotivoSuelta = 'monto_distinto' | 'pago_cambio' | 'factura_no_cuenta' | 'factura_con_foto'
+export interface PagoSuelto { movimiento: string; comprobante: string; motivo: MotivoSuelta; moneda: string; monto: number | null; esperado: number | null; pagado: boolean }
+/** El cruce con todo lo de los pagos exactos: `app` = pagos cuya factura unió la app (sin una persona). */
+export interface CruceAlDia { conc: Conciliacion; exactas: Map<string, ParExacto> | null; app: Set<string>; soltadas: Map<string, PagoSuelto>
+  /** Por qué la app no pudo unir esta vez (código de la base, o «sin respuesta»); null = todo bien. */
+  errorUnir: string | null }
+
+export function parsearUnionesApp(raw: unknown): Pick<CruceAlDia, 'app' | 'soltadas'> {
+  const r = obj(raw)
+  const app = new Set(arr(r.grupos_app).map(x => txt(obj(x).movimiento)).filter((x): x is string => x !== null))
+  const soltadas = new Map<string, PagoSuelto>()
+  for (const x of arr(r.soltadas)) {
+    const o = obj(x)
+    const movimiento = txt(o.movimiento), comprobante = txt(o.comprobante)
+    if (!movimiento || !comprobante) continue
+    const motivo = o.motivo === 'pago_cambio' || o.motivo === 'factura_no_cuenta' || o.motivo === 'factura_con_foto' ? o.motivo : 'monto_distinto'
+    soltadas.set(movimiento, { movimiento, comprobante, motivo, moneda: txt(o.moneda) ?? 'CRC', monto: num(o.monto), esperado: num(o.esperado),
+                               pagado: o.pago_estado === 'aprobado' })
+  }
+  return { app, soltadas }
+}
+
+/** «2026-12-08» → «8/12». */
+export const diaMes = (f: string | null): string | null => {
+  const m = f ? /^\d{4}-(\d{2})-(\d{2})/.exec(f) : null
+  return m ? `${Number(m[2])}/${Number(m[1])}` : null
+}
+/** Mig 300: el aviso de posible pago repetido, para Caja → Pendientes y para el Cruce. */
+export function textoOtroPago(tipo: 'ya_unida' | 'unida_con_otro', n: number, otro: OtroPago): string {
+  const dia = diaMes(otro.fecha)
+  const cual = `(${monto(otro.monto, otro.moneda)}${dia ? `, del ${dia}` : ''}${otro.pagado ? ', ya pagado' : ''})`
+  return tipo === 'ya_unida'
+    ? `Ya hay otro pago ${cual} unido a la factura electrónica que calza con este: revisá si está repetido.`
+    : `Hay ${n > 2 ? `${n - 1} pagos más` : 'otro pago'} por lo mismo, sin factura ${cual}: revisá si está repetido.`
+}
+export const textoErrorUnir = (codigo: string) =>
+  `La app no pudo unir sola los pagos con su factura (${codigo}). Lo intenta de nuevo al abrir; mientras tanto se confirman a mano. Si sigue mañana, avisá al dueño.`
+export function textoPagoSuelto(s: PagoSuelto): string {
+  const por = s.motivo === 'pago_cambio' ? 'le cambiaron el proveedor o el local'
+    : s.motivo === 'factura_no_cuenta' ? 'esa factura ya no cuenta (se descartó, se pasó a otro lado o Hacienda la rechazó)'
+    : s.motivo === 'factura_con_foto' ? 'hay una foto de esa factura en la Bandeja que no es de este pago'
+    : s.esperado === null || s.monto === null ? 'los montos ya no son iguales'
+    : `el pago es de ${monto(s.monto, s.moneda)} y la factura ahora es de ${monto(s.esperado, s.moneda)}`
+  return `⚠ La app soltó este pago de su factura electrónica: ${por}. ${s.pagado ? 'Ya está pagado: revisalo.' : 'Revisalo antes de pagar.'}`
 }
 
 /** Tope de facturas candidatas que se prueban (2^14 combinaciones): más que eso, se pide revisión a mano. */
@@ -445,9 +503,11 @@ export const MAX_CANDIDATAS_GRUPO = 14
 export function sugerirPagoAgrupado(p: PagoParaAgrupar, c: Conciliacion | null,
                                     exactas: Map<string, ParExacto> | null = null): SugerenciaGrupo {
   if (!c || !p.supplier_id) return { tipo: 'ninguna' }
+  const ex = exactas?.get(p.id)
+  // 300: va antes que todo: vale también para un pago ya unido o con su foto cruzada
+  if (ex?.otro && (ex.tipo === 'ya_unida' || ex.tipo === 'unida_con_otro')) return { tipo: ex.tipo, id: ex.comprobante, n: Math.max(2, ex.n_pagos), otro: ex.otro }
   if (c.recepciones.some(r => r.movimiento === p.id && r.comprobante_id)) return { tipo: 'ninguna' }
   if (c.comprobantes.some(x => x.pago_via === 'grupo' && x.pago_movimiento === p.id)) return { tipo: 'ninguna' }
-  const ex = exactas?.get(p.id)
   // la FE tiene que seguir libre en el cruce que se ve (si otro la tomó entre las dos lecturas, no se ofrece)
   if (ex && ex.tipo === 'empate') return { tipo: 'empate', id: ex.comprobante, n: Math.max(2, ex.n_pagos) }
   if (ex && c.comprobantes.some(x => x.id === ex.comprobante && x.pago_via === null)) {

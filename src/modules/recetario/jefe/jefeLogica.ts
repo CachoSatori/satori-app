@@ -428,13 +428,14 @@ export function nombreCorto(full: string): string {
 export interface ProcedenciaInput { quien: string | null; aparato: string | null }
 /**
  * «desde la tablet «X»» o «desde su usuario». Si quien mira (gerencia) es el mismo empleado que figura como el último que
- * tocó la revisión, el aviso lo dice (quien revisa no publica, RC-11). FALTANTE de la 292: `recetario_propuestas` manda
+ * tocó la revisión, el aviso lo dice (quien revisa no publica, RC-11). Al dueño no se le avisa: publica también lo que
+ * revisó él (299). FALTANTE de la 292: `recetario_propuestas` manda
  * solo el último empleado (no la lista `revisores`), así que el aviso compara contra ese nombre.
  */
-export function procedencia(p: ProcedenciaInput, yo: string | null): { texto: string; desdeTablet: boolean; aviso: string | null } {
+export function procedencia(p: ProcedenciaInput, yo: string | null, rol: string): { texto: string; desdeTablet: boolean; aviso: string | null } {
   const desdeTablet = !!p.aparato
   const texto = desdeTablet ? `Desde la tablet «${p.aparato}»` : 'Desde su usuario'
-  const mismo = !!yo && !!p.quien && normalizar(yo) === normalizar(p.quien)
+  const mismo = rol !== 'owner' && !!yo && !!p.quien && normalizar(yo) === normalizar(p.quien)
   const aviso = mismo
     ? `Figura «${p.quien}» como quien la revisó${desdeTablet ? ' en la tablet' : ''}, y es tu nombre: que la publique otra persona (quien revisa no publica). La tablet no pide PIN.`
     : null

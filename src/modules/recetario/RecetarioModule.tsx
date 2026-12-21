@@ -1,28 +1,38 @@
 /**
  * Módulo «Recetario» (D1 del 30-nov; SPEC-recetario-consumo-por-producto §2.0): un módulo más de la grilla del Inicio,
- * para gerencia (owner, manager, contador). Vistas: «Fichas» (PR 1, solo lectura), «Enviadas por los jefes» (PR 4: qué
- * mandaron y de dónde vino) y, si quien entra es jefe vigente de un área, «Por revisar» (PR 4, la misma pantalla de la
- * tablet). «Para publicar», «Salud» y «Costos» se suman con sus PRs (5, 7 y 9).
+ * para gerencia (owner, manager, contador). Vistas, en el orden del trabajo:
+ *  · «Fichas» (PR 1, solo lectura) y «Enviadas por los jefes» (PR 4: qué mandaron y de dónde vino): los tres roles.
+ *  · «Para publicar» (PR 5): los tres roles la ven; publican dueño y contador, el manager mira (lo decide la base).
+ *  · «Por revisar» (PR 4, la misma pantalla de la tablet): solo si quien entra es jefe vigente de un área, tenga el rol
+ *    que tenga. No quita ninguna de las otras.
+ * `?vista=` abre cada una (`publicar` lo usa el renglón del Inicio). «Salud» y «Costos» se suman con sus PRs (7 y 9).
  */
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import FichasVista from './fichas/FichasVista'
 import { EnviadasGerencia, PorRevisarSesion } from './jefe/RevisarSesion'
 import { buscarPuestosJefe, type PuestoJefe } from './jefe/puestosJefe'
+import ParaPublicarVista from './publicar/ParaPublicarVista'
 
-type Vista = 'fichas' | 'enviadas' | 'revisar'
+type Vista = 'fichas' | 'enviadas' | 'publicar' | 'revisar'
 
 export default function RecetarioModule() {
   const { profile } = useAuth()
   const navigate = useNavigate()
   const role = profile?.role ?? ''
-  const [vista, setVista] = useState<Vista>('fichas')
+  const [params, setParams] = useSearchParams()
+  const [cuantas, setCuantas] = useState<number | null>(null)
   const [puestos, setPuestos] = useState<PuestoJefe[]>([])
   useEffect(() => { let vivo = true; if (profile?.id) void buscarPuestosJefe(profile.id).then(p => { if (vivo) setPuestos(p) }); return () => { vivo = false } }, [profile?.id])
-  const tab = (id: Vista, txt: string) => (
-    <button type="button" key={id} className={`vt-nav-tab${vista === id ? ' active' : ''}`} aria-pressed={vista === id}
-      style={vista === id ? { borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : undefined} onClick={() => setVista(id)}>{txt}</button>
+  const esJefe = puestos.length > 0
+  const pedida = params.get('vista')
+  const vista: Vista = pedida === 'publicar' || pedida === 'enviadas' || (pedida === 'revisar' && esJefe) ? pedida : 'fichas'
+  const ir = (v: Vista) => setParams(v === 'fichas' ? {} : { vista: v }, { replace: true })
+  const tab = (v: Vista, txt: string) => (
+    <button type="button" className={`vt-nav-tab${vista === v ? ' active' : ''}`} aria-pressed={vista === v} onClick={() => ir(v)}
+      style={{ background: 'none', border: 0, borderBottom: '2px solid transparent', fontFamily: 'inherit',
+               ...(vista === v ? { borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : {}) }}>{txt}</button>
   )
   return (
     <div className="vt-module">
@@ -40,11 +50,13 @@ export default function RecetarioModule() {
       <div className="vt-nav-tabs">
         {tab('fichas', '📋 Fichas')}
         {tab('enviadas', '📨 Enviadas por los jefes')}
-        {puestos.length > 0 && tab('revisar', '✍️ Por revisar')}
+        {tab('publicar', `✅ Para publicar${cuantas ? ` · ${cuantas}` : ''}`)}
+        {esJefe && tab('revisar', '✍️ Por revisar')}
       </div>
       {role && vista === 'fichas' && <FichasVista rol={role} />}
-      {vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} />}
-      {vista === 'revisar' && puestos.length > 0 && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
+      {role && vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} rol={role} />}
+      {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} />}
+      {vista === 'revisar' && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
     </div>
   )
 }

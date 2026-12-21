@@ -128,8 +128,10 @@ describe('otras reglas de la pantalla', () => {
     expect(nombreCorto('Beto')).toBe('Beto')
   })
   it('gerencia ve «desde la tablet» y el aviso si figura como quien la revisó (G-037 #437)', () => {
-    expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet de cocina' }, null)).toMatchObject({ desdeTablet: true, texto: 'Desde la tablet «Tablet de cocina»', aviso: null })
-    expect(procedencia({ quien: 'Ana P.', aparato: null }, 'Beto R.')).toMatchObject({ desdeTablet: false, aviso: null })
-    expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet' }, 'Ana P.').aviso).toMatch(/quien revisa no publica/)
+    expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet de cocina' }, null, 'contador')).toMatchObject({ desdeTablet: true, texto: 'Desde la tablet «Tablet de cocina»', aviso: null })
+    expect(procedencia({ quien: 'Ana P.', aparato: null }, 'Beto R.', 'contador')).toMatchObject({ desdeTablet: false, aviso: null })
+    expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet' }, 'Ana P.', 'contador').aviso).toMatch(/quien revisa no publica/)
+    // 299: el dueño publica también lo que revisó él, así que no se le pide que lo publique otra persona
+    expect(procedencia({ quien: 'Ana P.', aparato: 'Tablet' }, 'Ana P.', 'owner').aviso).toBeNull()
   })
 })

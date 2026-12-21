@@ -3,8 +3,8 @@
  *  · «Por revisar»: la misma pantalla del jefe de la tablet, para el jefe que tiene usuario (por sesión, 292). Solo
  *    aparece si quien entra es jefe vigente de un área en alguno de sus locales: la base lo decide (42501 si no).
  *  · «Enviadas por los jefes»: gerencia ve lo enviado, con quién y DE DÓNDE vino («desde la tablet «…»» o «desde su
- *    usuario»), y el aviso si quien mira figura como quien la revisó (G-037 #437; quien revisa no publica). Publicar,
- *    devolver y deshacer son del PR 5.
+ *    usuario»), y el aviso si quien mira figura como quien la revisó (G-037 #437; quien revisa no publica, salvo el
+ *    dueño: 299). Publicar, devolver y deshacer están en «Para publicar».
  */
 import { useEffect, useMemo, useState } from 'react'
 import { misLocales } from '../../../shared/api/invConteo'
@@ -49,7 +49,7 @@ const ACCION: Record<string, string> = {
   asi_lo_hacemos: 'así lo hacemos', no_se_hace_mas: 'no se hace más', se_compra_hecha: 'se compra hecha', pasar_al_dueno: 'pasar al dueño',
 }
 
-export function EnviadasGerencia({ perfil }: { perfil: string | null }) {
+export function EnviadasGerencia({ perfil, rol }: { perfil: string | null; rol: string }) {
   const [locales, setLocales] = useState<{ id: string; nombre: string }[] | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   // se leen todos los locales a la vez: el elegido de entrada es el primero con algo enviado (nunca un local fijo, RC-8)
@@ -85,13 +85,13 @@ export function EnviadasGerencia({ perfil }: { perfil: string | null }) {
         </select>
       )}
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0 0 0.75rem' }}>
-        Lo que mandaron los jefes. Nada cambia en la ficha hasta que se publica (publicar llega en el próximo paso). La tablet no pide PIN: por eso cada revisión dice de dónde vino.
+        Lo que mandaron los jefes. Nada cambia en la ficha hasta que se publica, en «✅ Para publicar». La tablet no pide PIN: por eso cada revisión dice de dónde vino.
       </p>
       {!lista ? <div className="module-loading"><span className="loading-mark">譜</span></div>
         : lista.length === 0 ? <p>No hay revisiones enviadas.</p> : (
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             {lista.map(p => {
-              const pr = procedencia(p, yo)
+              const pr = procedencia(p, yo, rol)
               return (
                 <li key={p.id} data-testid="enviada" style={{ border: '1px solid var(--c-linea)', borderRadius: 8, padding: '0.6rem 0.75rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>

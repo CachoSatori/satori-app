@@ -390,6 +390,37 @@ select pg_temp.set('F04a', null, pg_temp.desh('CO', 'L1')::text);
 select pg_temp.r('F04 deshacer el primer lote de PA (después se publicaron otras): no se toca y se informa',
   ((select txt from _k292 where k = 'F04a')::jsonb->>'cambiados_despues') = '1' and pg_temp.vig('PA', date '2026-01-15') = pg_temp.k('VA1'));
 
+-- G-037 (#438): deshacer exige rol de gerencia y cuenta activa ANTES de mirar el lote; el autor degradado o inactivo no deshace
+create function pg_temp.f05() returns boolean language plpgsql as $f$
+declare v_deg text; v_ina text; v_nolote text;
+begin
+  begin
+    update public.profiles set role = 'salonero' where id = pg_temp.k('CO');
+    v_deg := pg_temp.err(pg_temp.desh('CO', 'L8'));
+    v_nolote := pg_temp.err(pg_temp.c('CO', format('public.inv_receta_lote_deshacer(%L::uuid)', gen_random_uuid())));
+    update public.profiles set role = 'contador', is_active = false where id = pg_temp.k('CO');
+    v_ina := pg_temp.err(pg_temp.desh('CO', 'L8'));
+    raise exception 'F05:%:%:%', v_deg, v_ina, v_nolote;
+  exception when others then
+    return sqlerrm = 'F05:42501:42501:42501';
+  end;
+end $f$;
+select pg_temp.r('F05 G-037: el autor del lote degradado a salonero o inactivo → 42501; lote inexistente con rol inválido → 42501 (no «no existe»)',
+  pg_temp.f05() and pg_temp.err(pg_temp.c('CO', format('public.inv_receta_lote_deshacer(%L::uuid)', gen_random_uuid()))) = '22023');
+-- aparato vencido: más de 35 días sin uso (regla de _inv_aparato de la 244) → 42501
+create function pg_temp.a06() returns boolean language plpgsql as $f$
+declare v text;
+begin
+  begin
+    update public.inv_dispositivos set ultimo_uso = now() - interval '36 days' where id = pg_temp.k('DC');
+    v := pg_temp.err(pg_temp.fichas('DC', 'cocina', 'JC'));
+    raise exception 'A06:%', v;
+  exception when others then
+    return sqlerrm = 'A06:42501';
+  end;
+end $f$;
+select pg_temp.r('A06 credencial de aparato vencida (más de 35 días sin uso) → 42501 en recetario_jefe_fichas', pg_temp.a06());
+
 -- ── devolver ───────────────────────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.set('G01a', null, pg_temp.c('CO', format('public.recetario_propuesta_devolver(%L::uuid, null)', pg_temp.k('R3')))::text);
 select pg_temp.set('G01b', null, pg_temp.c('MA', format('public.recetario_propuesta_devolver(%L::uuid, ''x'')', pg_temp.k('R3')))::text);
@@ -531,6 +562,10 @@ and exists (', 'where i.activo
 and true or exists (', 'pg_temp.a05()');
 select pg_temp.mutar('m13b la tablet recibe las preparaciones de otra área', 'public.recetario_jefe_fichas(text,text,uuid,text)',
   'and (public._recetario_area_jefe(p.area) = p_area', 'and (true', 'pg_temp.a05()');
+select pg_temp.mutar('m14 deshacer vuelve al chequeo viejo (el autor sin rol vigente deshace; «no existe» antes que el permiso)', 'public.inv_receta_lote_deshacer(uuid)',
+  'if v_uid is null or v_rol not in (''owner'', ''contador'', ''manager'')
+or not exists (select 1 from public.profiles pf where pf.id = v_uid and pf.is_active) then', 'if v_uid is null then',
+  'pg_temp.f05()');
 select pg_temp.mutar('m12 la primera versión no vale hacia atrás', 'public._recetario_vigente(uuid,text,date)',
   'select c.id from c
      order by', 'select c.id from c where c.ya
@@ -616,8 +651,8 @@ begin
     into v_ok, v_esp, v_mal from _r292;
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m292;
-  if v_ok < v_esp or v_esp <> 36 or v_mut_mal > 0 then
-    raise exception '292-FALLAN: pasaron % de % (esperados 36) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t292.p2', true);
+  if v_ok < v_esp or v_esp <> 38 or v_mut_mal > 0 then
+    raise exception '292-FALLAN: pasaron % de % (esperados 38) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, current_setting('t292.p2', true);
   end if;
   raise exception '292-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, current_setting('t292.p2', true);
 end

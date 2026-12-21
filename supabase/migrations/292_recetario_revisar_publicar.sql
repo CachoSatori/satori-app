@@ -985,9 +985,15 @@ declare
   v_uid uuid := auth.uid(); v_rol text := coalesce(public._recetario_rol(), ''); l public.inv_receta_lotes; f jsonb;
   v_ver public.inv_receta_versiones; v_ok int := 0; v_despues int := 0; v_res jsonb; v_r public.inv_receta_retiros;
 begin
+  -- primero quién es (rol de gerencia y cuenta activa), antes de mirar el lote: sin eso, 42501 (no «no existe»)
+  if v_uid is null or v_rol not in ('owner', 'contador', 'manager')
+     or not exists (select 1 from public.profiles pf where pf.id = v_uid and pf.is_active) then
+    raise exception 'Deshace quien hizo el lote, el dueño o el contador' using errcode = '42501';
+  end if;
   select * into l from public.inv_receta_lotes where id = p_lote for update;
   if not found then raise exception 'No existe ese lote' using errcode = '22023'; end if;
-  if v_uid is null or not (l.hecho_por = v_uid or (v_rol in ('owner', 'contador') and l.location_id = any (public._recetario_mis_locales()))) then
+  -- el autor (si sigue en gerencia y activo) o owner/contador; siempre de ese local
+  if not (l.location_id = any (public._recetario_mis_locales()) and (l.hecho_por = v_uid or v_rol in ('owner', 'contador'))) then
     raise exception 'Deshace quien hizo el lote, el dueño o el contador' using errcode = '42501';
   end if;
   if l.deshecho_en is not null then

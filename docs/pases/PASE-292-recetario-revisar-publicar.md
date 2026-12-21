@@ -49,8 +49,8 @@ D-RC-2 (a), D-RC-3 (a), D-RC-4 (a).
 
 ## Después (solo lectura en PROD)
 1. Ledger: exactamente 1 fila `292` con su `name` (`recetario_revisar_publicar`).
-2. md5 de las tres de la 246 = los del archivo de la 292 (staging, 20-dic: el md5 conjunto de las 21 funciones de la 292 es
-   `203dcadb1e05c47eb661cb28ec5f15c1`, con `md5(string_agg(proname||':'||md5(prosrc), ',' order by proname))`).
+2. md5 de las tres de la 246 = los del archivo de la 292 (staging, 21-dic tras la ronda 4: el md5 conjunto de las 21 funciones de la 292 es
+   `7509b212d9fa34f625bbad7a55d35063`, con `md5(string_agg(proname||':'||md5(prosrc), ',' order by proname))`).
 3. anon ejecuta solo las tres de la tablet:
    ```sql
    select p.proname, has_function_privilege('anon', p.oid, 'execute') from pg_proc p
@@ -69,14 +69,19 @@ D-RC-2 (a), D-RC-3 (a), D-RC-4 (a).
 
 ## Pruebas
 - `python3 scripts/sql/292_pruebas.py > /tmp/292.sql` (o `--ya-aplicada` en una base que ya la tiene): Postgres 16 local y
-  staging → **292-OK: 36 de 36 · 17 mutaciones muerden · rollback ok** (transacción descartada).
+  staging → **292-OK: 38 de 38 · 18 mutaciones muerden · rollback ok** (transacción descartada).
 - Batería de la 246 (`--ya-aplicada`, sin rollback): 27 de 27 casos funcionales; el caso 23 (rollback de la 246) no corre en
   una base con la 248 (preexistente). El caso 14 queda condicionado a la 292 (D-RC-2).
-- P2 (staging, 156 recetas reales): fichas del jefe de Cocina 126–133 ms; publicar 100 en un lote 592–595 ms. Meta < 3000 ms.
+- P2 (staging, 157 recetas reales): fichas del jefe de Cocina 126–135 ms; publicar 100 en un lote 592–609 ms. Meta < 3000 ms.
 
 ## Pruebas en staging
 - 20-dic: 292 aplicada en staging (el `.sql` tal cual + fila `292`); ronda 2: deshecha con `292_rollback.sql` y re-aplicada
-  con el archivo nuevo. Cuerpos vivos = archivo (md5 conjunto de arriba). Staging quedó sin datos de prueba.
+  con el archivo nuevo. Ronda 4 (G-037): otra vez deshecha y re-aplicada con el archivo nuevo. Cuerpos vivos = archivo (md5
+  conjunto de arriba). Staging quedó sin datos de prueba.
+- **Ronda 4 (auditoría G-037, hallazgo #438):** `inv_receta_lote_deshacer` exige rol de gerencia (owner, contador o manager) y
+  cuenta activa ANTES de mirar el lote (sin eso, 42501 aunque el lote no exista); el autor solo deshace si sigue en gerencia,
+  activo y con ese local. Casos nuevos F05 (autor degradado a salonero, autor inactivo, lote inexistente con rol inválido →
+  42501) y A06 (credencial de aparato con más de 35 días sin uso → 42501); mutación m14 (chequeo viejo) cae.
 
 ## Criterios de parada
 - La guarda se para (ledger, md5 de la 246 o algo de la 292 que ya existe), el ledger no queda con 1 fila `292`, anon
@@ -99,4 +104,5 @@ Las versiones publicadas por la 292 quedan en la 246. Con la 292 en el ledger de
 |---|---|---|---|
 | 2026-12-20 | agente | 292 aplicada en STAGING + fila del ledger; batería 35/35 | OK (staging 292) |
 | 2026-12-20 | agente | Ronda 2: 292 deshecha y re-aplicada en STAGING con el archivo nuevo; batería 36/36 | OK |
+| 2026-12-21 | agente | Ronda 4 (G-037): 292 deshecha y re-aplicada en STAGING; md5 conjunto `7509b212…`; batería 38/38, 18 mutaciones | OK |
 | | dueño | Firma sobre el SHA `________` | PENDIENTE |

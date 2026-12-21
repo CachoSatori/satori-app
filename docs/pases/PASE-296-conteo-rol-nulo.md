@@ -23,7 +23,7 @@
 | `inv_conteo_pedir_reconteo` | `b961d18e54aa738a02707a0a7c78364e` | `015d7e79ecedd1ef85cb86f611b61213` |
 | `inv_conteo_aprobar` | `d0869db8072ee7379ee70ef44583074c` | `45b0d3c7a2d59c77c177074c5bb84a39` |
 | `inv_conteo_confirmar_fuera` | `59d83dfff9dde36a76c5649d0fcf30d2` | `68fbef8bf0186eb74f4a745cdbd5683c` |
-| `inv_encuesta_propuestas` | `42370406ad5243d5172e6eb370bbd0bc` | `32fff104a339ce96b3c451e47103ff67` |
+| `inv_encuesta_propuestas` | `4237…ad5243d5172e6eb370bbd0bc` (completa, en la guarda) | `32fff104a339ce96b3c451e47103ff67` |
 
 ## Prueba (21-dic)
 

@@ -98,6 +98,9 @@ personas, la regla calza mal: apagar el local.
 
 ## 7. Preexistente, fuera de este PR
 
+> **Lo arregla la 303** ([PASE-303](PASE-303-confirmar-no-descruza-foto.md), PR en borrador con firma). Desde ahí, volver a aplicar la 300 (§6.4)
+> pide cambiar también el md5 de `fe_conciliacion` en su guarda.
+
 «Confirmar» a mano (264), y cualquier unión de `fe_pago_grupos`, descruza una factura ya cruzada con una foto sin pago vivo. Causa: en
 `fe_conciliacion` (273, `cand_f`), una factura con un pago unido solo admite la foto de ESE pago (`gv.cash_movement_id is distinct from
 d2.mov`). Arreglo mínimo propuesto, en una migración aparte y con firma: que esa condición excluya solo las fotos de **otro pago vivo**

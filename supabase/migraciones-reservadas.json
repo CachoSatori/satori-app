@@ -1243,6 +1243,12 @@
       "bloque": "operacion4",
       "rama": "claude/exactas-se-unen-solas",
       "destino": "Decisión del dueño (21-dic, pop-up «Se unen solas»): un pago que calza exacto 1 a 1 con su FE (264) lo une la app al abrir Caja → Pendientes o el Cruce (fe_pago_exactas_unir, volatile, con el rol de quien abre; sin trigger ni cron). Origen exacta_auto sin persona; lo que deshace una persona no se vuelve a unir solo; la app suelta lo que ella unió y dejó de ser cierto (motivo_suelta); aviso de pago repetido aunque el primero ya esté unido; interruptor por local (compras_avisos_local.exactas_solas). Reemplaza con guarda md5 fe_pago_exactas (264). No escribe cash_movements (I5) ni toca sagrados; sin pg_net. Entra después de la 299. PR en borrador con firma."
+    },
+    "303": {
+      "nombre": "fe_grupo_conserva_foto",
+      "bloque": "operacion4",
+      "rama": "claude/confirmar-no-descruza-foto",
+      "destino": "PASE-300 §7: unir una factura a su pago (264, 300, 207, 211, 272) la descruzaba de una foto sin pago o con el pago rechazado, y la compra contaba dos veces en el inventario. Reemplaza con guarda md5 fe_conciliacion (273): una condición en cand_f, el grupo excluye solo la foto de otro pago vivo. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. La 301 es del #612 y la 302 del #613: la que entre después con número menor al último del ledger se renumera (R16); si alguna toca fe_conciliacion, la segunda rehace su guarda. PR en borrador con firma."
     }
   },
   "omitidas": {

@@ -70,6 +70,24 @@ export function linkCumpleWhatsApp(e: CumpleEnvio, hoy: string): string | null {
   return `https://wa.me/${n}?text=${encodeURIComponent(textoCumpleWhatsApp(e, hoy))}`
 }
 
+/** Inicio (19-dic): el navegador no abrió la pestaña de WhatsApp; no se marcó «enviado». Pantalla del personal: voseo. */
+export const MSG_NO_ABRIO = 'No se abrió WhatsApp. Probá de nuevo.'
+
+/** Inicio (19-dic, ronda 2): la PWA del iPhone no abre pestañas; se fue a WhatsApp en la misma ventana, sin marcar.
+ *  Al volver se pregunta. Pantalla del personal: voseo. */
+export const MSG_CONFIRMAR_ABRIO = '¿Se abrió WhatsApp? Marcar enviado'
+
+export { CLAVE_PENDIENTE, guardarPendiente, leerPendiente, nuevaPendiente, pendienteDe, type CumplePendiente } from './cumplePendiente'
+
+/** Ronda 3: la base contestó que ya estaba marcado (doble toque, u otra persona lo marcó): para quien marca es éxito. */
+export const esYaMandado = (e: unknown): boolean => e instanceof Error && /^Ya se le mandó el saludo de cumpleaños/.test(e.message)
+
+/** Ronda 3 (computadora): WhatsApp ya se abrió pero no se pudo marcar. Pantalla del personal: voseo. */
+export const MSG_ABIERTO_SIN_MARCAR = 'WhatsApp ya se abrió, pero no quedó marcado. Tocá «Marcar enviado» (no se vuelve a abrir).'
+
+/** Navegación a WhatsApp en la misma ventana (PWA del iPhone). Aparte para poder espiarla en las pruebas. */
+export const navegar = { assign: (url: string) => { window.location.assign(url) } }
+
 export const MSG_CUMPLE_YA_USO = 'Ya usó su beneficio de cumpleaños este año'
 
 /**

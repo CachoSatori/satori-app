@@ -8,9 +8,10 @@ import { entradasVisibles } from '../../modules/ventas/ventasTabs'
 const GRILLA_DE_HOY: Record<string, string[]> = {
   // Pulso (fase 1, SPEC-feed-pulso §8): solo gerencia, antes de Ventas. El personal no lo ve.
   // Proveedores PR 5: owner, manager y contador (el cajero entra por Caja → «Proveedores», D-7 a).
-  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
-  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops'],
-  contador:  ['resumen', 'semana', 'reporte-mensual', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'proveedores', 'club', 'finanzas'],
+  // Recetario PR 1 (SPEC-recetario-consumo-por-producto): owner, manager y contador, después de Inventario.
+  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
+  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops'],
+  contador:  ['resumen', 'semana', 'reporte-mensual', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'club', 'finanzas'],
   cajero:    ['cash', 'tips', 'clientes', 'club', 'sops'],
   salonero:  ['mi-rendimiento', 'sops'],
   barman:    ['mi-rendimiento', 'sops'],

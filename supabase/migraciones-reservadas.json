@@ -1201,6 +1201,12 @@
       "bloque": "operacion3",
       "rama": "claude/seguridad-triggers-sin-anon",
       "destino": "Seguridad, hallazgo G-037 #440: revoca EXECUTE a public, anon y authenticated en las 3 funciones de trigger SECURITY DEFINER handle_new_user, log_movement_edit y unif_on_cash_movement (los triggers disparan igual: el EXECUTE se revisa al crearlos). No toca cuerpos, triggers, tablas, datos, get_my_role ni sagrados; I5 sin cambio; sin pg_net. La 293 es del Recetario PR 6 (rama claude/recetario-esquema-vinculos): entra antes que esta; si no, se renumera (R16). PR en borrador con firma."
+    },
+    "295": {
+      "nombre": "conteo_owner_aprueba",
+      "bloque": "operacion3",
+      "rama": "claude/dueno-aprueba-su-conteo",
+      "destino": "Decisión del dueño (21-dic): el owner aprueba y confirma también el conteo que contó o mandó él; I16 sigue para el manager. Reemplaza con guarda md5 inv_conteo_aprobar (cuerpo de la 254) e inv_conteo_confirmar_fuera (247): una condición en cada una. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. La 294 es de claude/seguridad-triggers-sin-anon y la 293 estaba dada al Recetario PR 6: el que entre después con número menor se renumera (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

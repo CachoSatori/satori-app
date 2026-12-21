@@ -52,7 +52,7 @@ describe('textos', () => {
     expect(textoMotivo(f({ motivo: 'primer_conteo' }), dia, null, 'B')).toBe('sin dato: primer conteo, falta el anterior')
     expect(textoMotivo(f({ motivo: 'negativo', negativo: true }), dia, 'A', 'B')).toBe('⚠ revisar: falta una compra o un conteo')
     expect(textoMotivo(f({ motivo: 'falta_b', faltanHasta: [{ lugar: 'Bodega', estado: 'a_medias' }, { lugar: 'Cámara 1', estado: 'sin_aprobar' }] }), dia, 'A', 'B'))
-      .toBe('sin dato el [B]: «Bodega» quedó a medias · falta aprobar «Cámara 1»')
+      .toBe('sin dato el [B]: «Bodega» quedó a medias, sin aprobar · falta aprobar «Cámara 1»')
     expect(textoMotivo(f({ motivo: 'falta_a', faltanDesde: [{ lugar: 'Estante', estado: 'sin_linea' }] }), dia, 'A', 'B'))
       .toBe('sin dato el [A]: «Estante» no trae este producto')
     expect(textoMotivo(f({ motivo: 'falta_a', faltanDesde: [] }), dia, 'A', 'B')).toBe('sin dato: no estaba en ningún lugar de conteo el [A]')

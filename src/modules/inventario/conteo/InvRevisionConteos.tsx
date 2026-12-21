@@ -2,7 +2,8 @@
 // 247: con números «a confirmar», «Aprobar» queda apagado con el motivo y cada línea trae «Confirmar»
 // (inv_conteo_confirmar_fuera: el owner, o un manager que no contó). Los errores de la base llegan traducidos, nunca crudos.
 // Gerencia: owner y manager de su local aprueban; el contador lee. El manager de otro local recibe 42501 de la base y
-// la pantalla lo muestra. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
+// la pantalla lo muestra. 301: el owner puede aprobar un lugar a medias, con confirmación que dice cuántos productos quedan
+// sin número; vale lo contado y el área no se ancla. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
 // mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. «Esperado» es «—» hasta que haya
 // recetas: nunca un cero inventado. Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
 // conteos y cuánta plata es (ConsumoArea; ancla por producto, D-RC-5 a).
@@ -17,7 +18,7 @@ import { ConsumoArea } from './ConsumoArea'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
-  MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, estadoStock, fechaCalendario, motivoValido,
+  MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, cuentaAMedias, estadoStock, textoAMedias, fechaCalendario, motivoValido,
   marcaUnidadConfirmada, puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle,
   type LugarRevision, type Stock,
 } from './revisionLogica'
@@ -93,7 +94,9 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     const r = await conteoAprobar(e.id)
     setAprobando(false)
     if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
-    setAviso({ tipo: 'hecho', texto: r.data.area_anclada
+    setAviso({ tipo: 'hecho', texto: e.tipo === 'parcial'
+      ? `Aprobado a medias: ${e.lugar}. Vale lo que se contó; lo demás queda sin número y el stock del área no arranca de este conteo.`
+      : r.data.area_anclada
       ? `Aprobado. ${NOMBRE_AREA[area]} quedó anclada el ${fechaLarga(fecha)}: el stock arranca de este conteo.`
       : 'Aprobado. El área se ancla cuando todos sus lugares de esta fecha estén aprobados.' })
     await cargar()
@@ -144,7 +147,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
       ) : (
         <>
           {res && <p className="cnt-nota" data-testid="resumen-estados">
-            {res.aprobado} aprobados · {res.sin_aprobar} sin aprobar · {res.parcial} parciales · {res.sin_contar} sin contar
+            {res.aprobado} aprobados · {res.aprobado_a_medias > 0 && <>{res.aprobado_a_medias} aprobados a medias · </>}{res.sin_aprobar} sin aprobar · {res.parcial} parciales · {res.sin_contar} sin contar
           </p>}
           <ul className="cnt-lugares">
             {lugares.map(l => (
@@ -189,6 +192,8 @@ function DetalleLugar(p: {
   const [previa, setPrevia] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmando, setConfirmando] = useState<string | null>(null)
+  // 301: envío cuya aprobación a medias se está confirmando (si llega otro envío, la pregunta se cierra sola)
+  const [preguntaDe, setPreguntaDe] = useState<string | null>(null)
 
   useEffect(() => {
     let vivo = true
@@ -221,6 +226,7 @@ function DetalleLugar(p: {
   }, [local, area, fecha, lugar.lugar_id, e])
 
   const aprobable = puedeAprobar(p.rol, p.usuario, p.mios, e)
+  const aMedias = e?.tipo === 'parcial'
   const lector = !ROLES_APRUEBAN.includes(p.rol)
   const confirmable = puedeConfirmar(p.rol, p.usuario, p.mios, e)
   const confirmarLinea = async (f: FilaDetalle) => {
@@ -240,8 +246,19 @@ function DetalleLugar(p: {
       <p className="cnt-nota">Vez pasada (último conteo aprobado): {previa ? fechaLarga(previa) : 'no hay'} · Compras: entre las dos fechas.</p>
       {e && !lector && (
         <div className="cnt-pie">
-          <button type="button" className="cnt-accion primaria" disabled={!aprobable.ok || p.aprobando}
-            onClick={() => aprobable.ok && p.onAprobar(e)}>{p.aprobando ? 'Aprobando…' : 'Aprobar'}</button>
+          <button type="button" className="cnt-accion primaria" disabled={!aprobable.ok || p.aprobando || (aMedias && filas === null)}
+            onClick={() => { if (!aprobable.ok) return; if (aMedias) setPreguntaDe(e.id); else p.onAprobar(e) }}>
+            {p.aprobando ? 'Aprobando…' : aMedias ? 'Aprobar a medias' : 'Aprobar'}</button>
+        </div>
+      )}
+      {e && aMedias && aprobable.ok && preguntaDe === e.id && filas !== null && (
+        <div className="cnt-bloque" role="group" aria-label="Aprobar a medias" data-testid="confirmar-a-medias">
+          <p><strong>{textoAMedias(cuentaAMedias(filas))}</strong></p>
+          <p className="cnt-nota">En «Consumo» vale lo contado; lo demás sale «sin contar», nunca cero. El stock del área no arranca de este conteo. Si siguen contando, el envío nuevo se aprueba de nuevo.</p>
+          <div className="cnt-pie">
+            <button type="button" className="cnt-accion primaria" disabled={p.aprobando} onClick={() => { setPreguntaDe(null); p.onAprobar(e) }}>Sí, aprobar lo contado</button>
+            <button type="button" className="cnt-accion texto" onClick={() => setPreguntaDe(null)}>Cancelar</button>
+          </div>
         </div>
       )}
       {e && !aprobable.ok && !e.aprobado_en && <p className="cnt-nota" role="note" data-testid="motivo-no-aprobar">{aprobable.motivo}</p>}
@@ -304,7 +321,8 @@ function PedirReconteo({ rol, envio, onPedir }: { rol: string; envio: EnvioRevis
     return (
       <div className="cnt-pie">
         <button type="button" className="cnt-accion" onClick={() => setAbierto(true)}>Pedir reconteo</button>
-        <span className="cnt-nota">{envio.aprobado_en ? 'Este lugar ya está aprobado: sin pedido, no se vuelve a contar.' : 'Si el conteo no te cierra, pedí que lo vuelvan a contar.'}</span>
+        <span className="cnt-nota">{envio.aprobado_en && envio.tipo === 'parcial' ? 'Aprobado a medias: pueden seguir contando; el envío nuevo reemplaza a este y se aprueba de nuevo.'
+          : envio.aprobado_en ? 'Este lugar ya está aprobado: sin pedido, no se vuelve a contar.' : 'Si el conteo no te cierra, pedí que lo vuelvan a contar.'}</span>
       </div>
     )
   }

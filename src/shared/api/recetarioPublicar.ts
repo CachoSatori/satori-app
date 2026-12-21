@@ -1,5 +1,5 @@
-// Recetario → «Para publicar» (PR 5 de SPEC-recetario-consumo-por-producto §2.2): llama a las funciones de la 292, ya
-// en prod, y a `recetario_local_activar` de la 246. SIN migración nueva. La base decide todo (rol, local, RC-11,
+// Recetario → «Para publicar» (PR 5 de SPEC-recetario-consumo-por-producto §2.2): llama a las funciones de la 292 (publicar,
+// en la versión de la 299) y a `recetario_local_activar` de la 246. La base decide todo (rol, local, RC-11,
 // «sin cambios», lote, deshacer); acá solo se traduce a palabras. Contrato: recetarioPublicar.contrato292.test.ts.
 //   · recetario_propuestas(local, estado)              owner, contador, manager de su local (leer)
 //   · recetario_propuestas_publicar(lote, local, ids…) owner y contador; UN lote por toque, con id del cliente
@@ -14,7 +14,7 @@ import { supabase } from './supabase'
 import { clavesDePlata } from '../../modules/recetario/fichas/fichasLogica'
 import {
   parsearDeshacer, parsearPropuestas, parsearResultadoLote,
-  type ListaPropuestas, type ResultadoDeshacer, type ResultadoLote, type TipoCambio,
+  type ListaPropuestas, type ResultadoDeshacer, type ResultadoLote, type TipoCambio, type Vistas,
 } from '../../modules/recetario/publicar/publicarLogica'
 
 const sb = supabase as unknown as SupabaseClient
@@ -53,9 +53,10 @@ export const leerPropuestas = (local: string, estado: 'todas' | 'enviada' = 'tod
   rpc('recetario_propuestas', { p_local: local, p_estado: estado }, 'No se pudieron leer las recetas para publicar. Probá de nuevo en un rato.',
     parsearPropuestas) as Promise<Res<ListaPropuestas>>
 
-/** Publica en UN lote (un toque = una llamada). `lote` lo pone la pantalla: un reintento devuelve lo mismo. */
-export const publicarLote = (lote: string, local: string, ids: string[], tipoCambio: TipoCambio | null, desde: string | null) =>
-  rpc('recetario_propuestas_publicar', { p_lote: lote, p_local: local, p_ids: ids, p_tipo_cambio: tipoCambio, p_desde: desde },
+/** Publica en UN lote (un toque = una llamada). `lote` lo pone la pantalla: un reintento devuelve lo mismo. `vistas` (299):
+ *  el `enviado_en` de cada revisión TAL CUAL vino en la lista (sin pasarlo por Date: pierde los microsegundos). */
+export const publicarLote = (lote: string, local: string, ids: string[], tipoCambio: TipoCambio | null, desde: string | null, vistas: Vistas) =>
+  rpc('recetario_propuestas_publicar', { p_lote: lote, p_local: local, p_ids: ids, p_tipo_cambio: tipoCambio, p_desde: desde, p_vistas: vistas },
     'No se pudo publicar. No cambió nada: probá de nuevo.', parsearResultadoLote) as Promise<Res<ResultadoLote>>
 
 export const devolverPropuesta = (id: string, motivo: string, descartar = false) =>

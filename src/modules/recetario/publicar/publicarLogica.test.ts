@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   avisoTexto, comparar, fraseDeshacer, fraseLote, marcadaPorDefecto, parsearDeshacer, parsearPropuestas,
   parsearResultadoLote, pideSacarDeUso, resultadoTexto, resumenCambios, esPublicable, estaMarcada,
+  firmaLote, vistasDe,
 } from './publicarLogica'
 
 import { propuestaCruda } from './propuestasFicticias.testutil'
@@ -113,6 +114,13 @@ describe('textos (nunca el error crudo)', () => {
     expect(t.ok).toBe(false)
     expect(t.texto).toMatch(/la revisaste vos/)
     expect(t.texto).not.toMatch(/la_reviso|P0|sqlstate/i)
+  })
+  it('299: si el jefe la reenvió, lo dice; el reintento de otra versión es otro lote', () => {
+    expect(resultadoTexto('cambio_despues')).toEqual({ ok: false, texto: expect.stringMatching(/mandó de nuevo/) as string })
+    const v = (f: string) => vistasDe([{ id: 'b', enviadoEn: f }, { id: 'a', enviadoEn: 'x' }], ['b', 'a', 'no-esta'])
+    expect(v('1')).toEqual({ a: 'x', b: '1', 'no-esta': null })
+    expect(firmaLote(v('1'), null, null)).toBe(firmaLote(v('1'), null, null))
+    expect(firmaLote(v('1'), null, null)).not.toBe(firmaLote(v('2'), null, null))
   })
   it('un error desconocido no muestra el detalle de la base', () => {
     expect(resultadoTexto('error').texto).not.toMatch(/\d{5}|exception/i)

@@ -15,7 +15,7 @@ import {
   deshacerLote, devolverPropuesta, leerPropuestas, misLocales, nuevoIdLote, publicarLote, sacarDeUso, activarEnLocal,
 } from '../../../shared/api/recetarioPublicar'
 import {
-  ACCION_TXT, MOTIVOS_DEVOLVER, comparar, esPublicable, estaMarcada, firmaLote, fraseDeshacer, fraseLote, marcadaPorDefecto,
+  ACCION_TXT, MOTIVOS_DEVOLVER, comparar, esPublicable, estaMarcada, firmaLote, vistasDe, fraseDeshacer, fraseLote, marcadaPorDefecto,
   motivoSacarDeUso, pideSacarDeUso, resultadoTexto, resumenCambios,
   type Eleccion, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
@@ -188,7 +188,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
 
   async function publicar(ids: string[], tipo: TipoCambio | null, desde: string | null) {
     setOcupado(true); setAviso(null); setFilasLote(null)
-    const firma = firmaLote(ids, tipo, desde)
+    const vistas = vistasDe(datos!.propuestas, ids)
+    const firma = firmaLote(vistas, tipo, desde)
     // Quedó un lote sin respuesta y ahora pide otra cosa: primero se mira si aquél se publicó.
     if (pendiente.current && pendiente.current.firma !== firma) {
       const que = await revisarPendiente()
@@ -201,7 +202,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     }
     const lote = pendiente.current?.lote ?? nuevoIdLote()
     pendiente.current = { lote, firma }
-    const r = await publicarLote(lote, local, ids, tipo, desde)
+    const r = await publicarLote(lote, local, ids, tipo, desde, vistas)
     setPregunta(null)
     if (!r.ok) {
       const que = r.red ? await revisarPendiente() : 'no_esta'
@@ -213,7 +214,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     const malas = r.dato.filas.filter(f => !resultadoTexto(f.resultado).ok)
     const nuevasMias = r.dato.filas.filter(f => f.resultado === 'la_reviso_quien_publica').map(f => f.propuesta)
     setMias(m => new Set([...m, ...nuevasMias]))
-    setElecciones(m => new Map([...m, ...nuevasMias.map(id => [id, { marca: false, version: null }] as const)]))
+    // 299: la que el jefe reenvió mientras se miraba tampoco vuelve marcada: primero se mira la última.
+    const cambiadas = r.dato.filas.filter(f => f.resultado === 'cambio_despues').map(f => f.propuesta)
+    setElecciones(m => new Map([...m, ...[...nuevasMias, ...cambiadas].map(id => [id, { marca: false, version: null }] as const)]))
     setFilasLote(malas.length > 0 ? r.dato.filas : null)
     setAviso({ tipo: malas.length > 0 && malas.length === r.dato.filas.length ? 'error' : 'ok', texto: fraseLote(r.dato), deshacer: r.dato.publicadas > 0 ? r.dato.lote : undefined })
     setAbierta(null)
@@ -333,7 +336,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
                   {p.avisos.length > 0 && <span style={{ color: 'var(--c-oro-texto)' }}> · ⚠ {p.avisos.length === 1 ? '1 aviso' : `${p.avisos.length} avisos`}</span>}
                   {p.estado === 'devuelta' && p.motivoDevolucion && <> · devuelta: «{p.motivoDevolucion}»</>}
                   {p.estado === 'abierta' && <> · el jefe la está corrigiendo</>}
-                  {mias.has(p.id) && <span data-testid="la-revisaste"> · la revisaste vos: la publica otra persona</span>}
+                  {mias.has(p.id) && <span data-testid="la-revisaste"> · la revisaste vos: la publica el dueño</span>}
                   {' ›'}
                 </span>
               </button>

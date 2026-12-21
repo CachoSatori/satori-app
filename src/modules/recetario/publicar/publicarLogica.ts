@@ -218,7 +218,8 @@ export function resultadoTexto(r: string): { ok: boolean; texto: string } {
     case 'sin_cambios': return { ok: true, texto: 'Era igual a la última publicada: vuelve a valer esa.' }
     case 'ya_publicada': return { ok: true, texto: 'Ya estaba publicada.' }
     case 'la_reviso_quien_publica':
-      return { ok: false, texto: 'No la publicaste porque la revisaste vos: quien revisa no publica lo suyo. La publica el dueño o el contador que no la revisó.' }
+      return { ok: false, texto: 'No la publicaste porque la revisaste vos: la publica el dueño.' }
+    case 'cambio_despues': return { ok: false, texto: 'El jefe la mandó de nuevo mientras la mirabas: no se publicó. Ya está la última, con lo que cambió: revisala y publicala.' }
     case 'borrador_propio': return { ok: false, texto: 'Tenés un borrador propio de esta ficha: no se publicó para no pisarlo.' }
     case 'falta_tipo_de_cambio': return { ok: false, texto: 'Esta ficha ya estaba publicada: falta decir qué es el cambio.' }
     case 'no_es_contenido': return { ok: false, texto: 'El jefe no mandó una receta para publicar: sacala de uso o devolvésela.' }
@@ -240,8 +241,13 @@ export function parsearResultadoLote(d: unknown): ResultadoLote | null {
   }
 }
 
-/** Qué se pidió publicar: el reintento de lo mismo va con el mismo id de lote. */
-export const firmaLote = (ids: string[], tipo: TipoCambio | null, desde: string | null) => JSON.stringify([[...ids].sort(), tipo, desde])
+/** Lo que se estaba viendo al publicar: id de la revisión → `enviado_en`. La base no publica la que cambió después (299). */
+export type Vistas = Record<string, string | null>
+export const vistasDe = (ps: readonly Pick<Propuesta, 'id' | 'enviadoEn'>[], ids: readonly string[]): Vistas =>
+  Object.fromEntries([...ids].sort().map(id => [id, ps.find(p => p.id === id)?.enviadoEn ?? null]))
+
+/** Qué se pidió publicar: el reintento de lo mismo (las mismas revisiones, sin reenviar) va con el mismo id de lote. */
+export const firmaLote = (vistas: Vistas, tipo: TipoCambio | null, desde: string | null) => JSON.stringify([Object.entries(vistas), tipo, desde])
 
 /** «8 fichas publicadas; 1 ya estaba publicada; 1 no se publicó (abajo, por qué).» Las tres cosas se cuentan aparte. */
 export function fraseLote(r: Pick<ResultadoLote, 'publicadas' | 'filas'>): string {

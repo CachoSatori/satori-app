@@ -90,6 +90,20 @@ describe('Para publicar · dueño o contador', () => {
     expect(within(screen.getByTestId('propuesta-p7')).getByTestId('la-revisaste')).toBeTruthy()
   })
 
+  it('299 · manda lo que se estaba viendo (la fecha tal cual vino) y la que el jefe reenvió no vuelve marcada', async () => {
+    H.lista = armar(true)
+    H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 7, repetido: false,
+      filas: [...Array.from({ length: 7 }, (_, i) => ({ propuesta: `p${i}`, resultado: 'publicada' })), { propuesta: 'p7', resultado: 'cambio_despues' }] } })
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    const filas = await screen.findByTestId('filas-lote')
+    const vistas = H.publicar.mock.calls[0][5] as Record<string, string>
+    expect(Object.keys(vistas)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'])
+    expect(vistas.p0).toBe('2026-12-21T16:12:00Z')
+    expect(filas.textContent).toMatch(/Plato H: El jefe la mandó de nuevo mientras la mirabas/)
+    await waitFor(() => expect((screen.getByTestId('marca-p7') as HTMLInputElement).checked).toBe(false))
+  })
+
   it('«desde la tablet» en la fila y en el detalle; la mandada con usuario no lo dice', async () => {
     H.lista = armar(true)
     render(<ParaPublicarVista />)

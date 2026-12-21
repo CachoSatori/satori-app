@@ -2,7 +2,7 @@
 // de «Sacar de uso» (con un doble de supabase).
 //   · cada rpc del cliente existe con exactamente esos argumentos (292: propuestas, publicar, devolver, deshacer; 246:
 //     recetario_local_activar), y ninguna es del aparato (solo authenticated);
-//   · el PR no trae migración: no hay archivo 293+ que lo acompañe acá (si hiciera falta, se para y se pide firma);
+//   · publicar va con la firma de la 299 (6 argumentos: lo que se vio) y esa migración saca la de 5;
 //   · «Sacar de uso» apaga primero la receta en el local y recién después cierra la revisión; si apagar falla, no cierra.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -11,6 +11,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 const raiz = path.resolve(__dirname, '../../..')
 const leer = (r: string) => fs.readFileSync(path.join(raiz, r), 'utf8')
 const m292 = leer('supabase/migrations/292_recetario_revisar_publicar.sql')
+const m299 = leer('supabase/migrations/299_recetario_owner_publica.sql')
 const m246 = leer('supabase/migrations/246_recetario_esquema.sql')
 const cliente = leer('src/shared/api/recetarioPublicar.ts')
 
@@ -24,7 +25,7 @@ function firmas(sql: string): Map<string, string[]> {
 
 describe('contrato 292/246 — para publicar', () => {
   it('cada rpc del cliente existe con esos argumentos', () => {
-    const f = new Map([...firmas(m246), ...firmas(m292)])
+    const f = new Map([...firmas(m246), ...firmas(m292), ...firmas(m299)])
     const ll = [...cliente.matchAll(/rpc\('(\w+)',\s*\{([^}]*)\}/g)].map(x => ({ fn: x[1], args: [...x[2].matchAll(/(p_\w+)\s*:/g)].map(y => y[1]) }))
     expect(ll.map(x => x.fn).sort()).toEqual(['inv_receta_lote_deshacer', 'recetario_local_activar', 'recetario_propuesta_devolver',
       'recetario_propuestas', 'recetario_propuestas_publicar'])
@@ -37,9 +38,12 @@ describe('contrato 292/246 — para publicar', () => {
       .toEqual(['inv_receta_lote_deshacer', 'recetario_propuesta_devolver', 'recetario_propuestas', 'recetario_propuestas_publicar'])
     expect(b).toMatch(/revoke all on function %s from public, anon'/)
   })
-  it('publicar exige dueño o contador y RC-11 en la base (la pantalla solo lo explica)', () => {
-    const i = m292.indexOf('create function public.recetario_propuestas_publicar(')
-    const c = m292.slice(i, m292.indexOf('end $$;', i))
+  it('publicar exige dueño o contador; RC-11 frena al contador, no al dueño (299); una sola función', () => {
+    const i = m299.indexOf('create function public.recetario_propuestas_publicar(')
+    const c = m299.slice(i, m299.indexOf('end $$;', i))
+    expect(m299).toMatch(/drop function public\.recetario_propuestas_publicar\(uuid, text, uuid\[\], text, date\);/)
+    expect(c).toMatch(/if v_rol <> 'owner' and \(v_uid = p\.perfil_id/)
+    expect(c).toMatch(/cambio_despues/)
     expect(c).toMatch(/v_rol not in \('owner', 'contador'\)/)
     expect(c).toMatch(/la_reviso_quien_publica/)
   })

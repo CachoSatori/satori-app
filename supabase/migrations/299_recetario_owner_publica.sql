@@ -1,11 +1,16 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 299 · El owner publica también las recetas que revisó él                               ║
+-- ║ 299 · Publicar recetas: el owner también las que revisó él, y solo lo que se vio        ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- ⛔ Lleva la firma del dueño antes del merge. Decisión del dueño (21-dic), la misma que la 295 para el conteo: RC-11 («quien
 --   revisa no publica lo suyo») sigue para el contador; el owner queda afuera.
--- Qué cambia: UNA condición en `recetario_propuestas_publicar` (cuerpo de la 292). Queda el rastro de quién revisó y quién publicó.
--- Qué NO cambia: quién publica (owner y contador), local, estados, lotes, «Deshacer», permisos de ejecución ni ninguna otra función.
+-- Qué cambia, solo en `recetario_propuestas_publicar` (cuerpo de la 292):
+--   1. RC-11 no frena al owner. Queda el rastro de quién revisó y quién publicó.
+--   2. Parámetro nuevo y opcional `p_vistas` ({id de la revisión: enviado_en que se mostró}). Si el jefe la reenvió después de que
+--      quien publica la leyó, esa fila responde «cambio_despues» y no se publica; las demás siguen. Sin `p_vistas` (una app
+--      abierta de antes) se comporta como hasta ahora.
+--   Un parámetro más es otra función para Postgres: se saca la de 5 argumentos y se crea la de 6, con los mismos permisos.
+-- Qué NO cambia: quién publica (owner y contador), local, estados, lotes, «Deshacer» ni ninguna otra función.
 -- No toca tablas, datos, caja (I5), stock ni sagrados. Sin pg_net.
 -- Guarda: md5 del cuerpo vigente (prod = repo, 21-dic). Si no coincide, se para sin tocar nada.
 -- Vuelta atrás: scripts/sql/299_rollback.sql. Pruebas: scripts/sql/299_pruebas.py.
@@ -21,8 +26,10 @@ begin
   end if;
 end $guarda299$;
 
-create or replace function public.recetario_propuestas_publicar(p_lote uuid, p_local text, p_ids uuid[], p_tipo_cambio text default null,
-                                                     p_desde date default null)
+drop function public.recetario_propuestas_publicar(uuid, text, uuid[], text, date);
+
+create function public.recetario_propuestas_publicar(p_lote uuid, p_local text, p_ids uuid[], p_tipo_cambio text default null,
+                                                     p_desde date default null, p_vistas jsonb default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   v_uid uuid := auth.uid(); v_rol text := coalesce(public._recetario_rol(), ''); v_lote public.inv_receta_lotes;
@@ -70,6 +77,10 @@ begin
     end if;
     if p.estado <> 'enviada' then
       v_filas := v_filas || jsonb_build_array(v_fila || jsonb_build_object('resultado', 'no_enviada', 'estado', p.estado)); continue;
+    end if;
+    -- 299: el jefe la reenvió después de que quien publica la leyó: no se publica algo que no se vio
+    if p_vistas is not null and (p_vistas->>(v_id::text))::timestamptz is distinct from p.enviado_en then
+      v_filas := v_filas || jsonb_build_array(v_fila || '{"resultado":"cambio_despues"}'); continue;
     end if;
     -- RC-11: quien revisó no publica lo suyo. 299: el owner sí (decisión del dueño, 21-dic); queda quién revisó y quién publicó
     if v_rol <> 'owner' and (v_uid = p.perfil_id or v_uid = any (p.revisores_perfil) or p.revisores && v_mis_emp) then
@@ -161,5 +172,8 @@ begin
   update public.inv_receta_lotes set filas = v_filas, resultado = v_res where id = p_lote;
   return v_res;
 end $$;
+
+revoke all on function public.recetario_propuestas_publicar(uuid, text, uuid[], text, date, jsonb) from public, anon;
+grant execute on function public.recetario_propuestas_publicar(uuid, text, uuid[], text, date, jsonb) to authenticated, service_role;
 
 commit;

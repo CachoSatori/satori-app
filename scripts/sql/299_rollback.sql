@@ -1,6 +1,8 @@
--- 299 · Vuelta atrás: el cuerpo de la 292. El owner vuelve a no poder publicar lo que revisó. Lo publicado queda publicado.
+-- 299 · Vuelta atrás: el cuerpo de la 292. El owner vuelve a no poder publicar lo que revisó y se vuelve a publicar sin mirar si cambió. La app con `p_vistas` deja de
+-- publicar hasta volver también el código. Lo publicado queda publicado.
 -- Con la 299 en el ledger de prod, va como migración nueva (regla 10).
 begin;
+drop function if exists public.recetario_propuestas_publicar(uuid, text, uuid[], text, date, jsonb);
 create or replace function public.recetario_propuestas_publicar(p_lote uuid, p_local text, p_ids uuid[], p_tipo_cambio text default null,
                                                      p_desde date default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -141,4 +143,6 @@ begin
   update public.inv_receta_lotes set filas = v_filas, resultado = v_res where id = p_lote;
   return v_res;
 end $$;
+revoke all on function public.recetario_propuestas_publicar(uuid, text, uuid[], text, date) from public, anon;
+grant execute on function public.recetario_propuestas_publicar(uuid, text, uuid[], text, date) to authenticated, service_role;
 commit;

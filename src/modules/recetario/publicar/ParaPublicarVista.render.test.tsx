@@ -80,6 +80,9 @@ describe('Para publicar · dueño o contador', () => {
     const filas = await screen.findByTestId('filas-lote')
     expect(filas.textContent).toMatch(/Plato H: No la publicaste porque la revisaste vos/)
     expect(filas.textContent).not.toMatch(/la_reviso/)
+    // y no vuelve a venir marcada (si no, el próximo toque choca otra vez con RC-11)
+    await waitFor(() => expect((screen.getByTestId('marca-p7') as HTMLInputElement).checked).toBe(false))
+    expect(within(screen.getByTestId('propuesta-p7')).getByTestId('la-revisaste')).toBeTruthy()
   })
 
   it('«desde la tablet» en la fila y en el detalle; la mandada con usuario no lo dice', async () => {

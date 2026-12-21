@@ -56,6 +56,8 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [filasLote, setFilasLote] = useState<ResultadoLote['filas'] | null>(null)
   const [pregunta, setPregunta] = useState<{ ids: string[] } | null>(null)
+  // RC-11: las que la base no publicó porque las revisó quien mira. No vuelven a venir marcadas y la fila lo dice.
+  const [mias, setMias] = useState<Set<string>>(new Set())
   const [enLinea, setEnLinea] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
 
   useEffect(() => {
@@ -90,6 +92,7 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
     onCantidad?.(r.dato.propuestas.filter(p => p.estado === 'enviada').length)
     if (remarcar) setMarcadas(new Set(r.dato.propuestas.filter(marcadaPorDefecto).map(p => p.id)))
   }, [onCantidad])
+  const marcadasSin = (ids: Set<string>, fuera: Set<string>) => new Set([...ids].filter(id => !fuera.has(id)))
   const cargar = async (l: string, remarcar: boolean) => aplicar(await leerPropuestas(l), remarcar)
 
   useEffect(() => {
@@ -126,10 +129,13 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
     setOcupado(false); setPregunta(null)
     if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
     const malas = r.dato.filas.filter(f => !resultadoTexto(f.resultado).ok)
+    const nuevasMias = new Set([...mias, ...r.dato.filas.filter(f => f.resultado === 'la_reviso_quien_publica').map(f => f.propuesta)])
+    setMias(nuevasMias)
     setFilasLote(malas.length > 0 ? r.dato.filas : null)
     setAviso({ tipo: malas.length === r.dato.filas.length ? 'error' : 'ok', texto: fraseLote(r.dato), deshacer: r.dato.publicadas > 0 ? r.dato.lote : undefined })
     setAbierta(null)
     await cargar(local, true)
+    setMarcadas(m => marcadasSin(m, nuevasMias))
   }
   function pedirPublicar(ids: string[]) {
     if (ids.length === 0) return
@@ -144,6 +150,7 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
     setOcupado(false); setFilasLote(null)
     setAviso(r.ok ? { tipo: 'ok', texto: fraseDeshacer(r.dato) } : { tipo: 'error', texto: r.error })
     await cargar(local, true)
+    setMarcadas(m => marcadasSin(m, mias))
   }
   async function devolver(p: Propuesta, motivo: string) {
     if (!local) return
@@ -250,6 +257,7 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
                   {p.avisos.length > 0 && <span style={{ color: 'var(--c-oro-texto)' }}> · ⚠ {p.avisos.length === 1 ? '1 aviso' : `${p.avisos.length} avisos`}</span>}
                   {p.estado === 'devuelta' && p.motivoDevolucion && <> · devuelta: «{p.motivoDevolucion}»</>}
                   {p.estado === 'abierta' && <> · el jefe la está corrigiendo</>}
+                  {mias.has(p.id) && <span data-testid="la-revisaste"> · la revisaste vos: la publica otra persona</span>}
                   {' ›'}
                 </span>
               </button>

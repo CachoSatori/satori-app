@@ -1183,6 +1183,12 @@
       "bloque": "operacion3",
       "rama": "claude/club-cumple-aviso-k",
       "destino": "Club (cola (6) del 19-dic; número dado por el coordinador: 287–289 son de otras ramas). (1) Aviso de privacidad v1.4: «Sus derechos» sin cargar ni cambiar el cumpleaños «desde el portal» (lo aceptan también los referentes); huellas en club_avisos_privacidad (solo inserción; on conflict), default y locales v1.3 → v1.4; quien aceptó v1.3 queda con v1.3. (2) club_invitaciones_grupales_mes(mes, local): la invitación grupal de la 283 como línea propia del Tablero y del reporte mensual (ganadas, usos vigentes del mes, deshechos, personas, créditos y monto, venta cobrada de sus facturas y la parte que el Tablero ya cuenta por socio/cupón/canje); owner, manager de sus locales y contador; audita. No reemplaza funciones; no toca club_tablero_mes, club_reporte_mes ni cierres; no escribe club_movimientos ni cash_movements (I5); sin pg_net. PR en borrador con firma."
+    },
+    "291": {
+      "nombre": "inv_consumo_real",
+      "bloque": "operacion3",
+      "rama": "claude/recetario-consumo-real",
+      "destino": "Recetario PR 2 «Consumo real por producto» (spec SPEC-recetario-consumo-por-producto §2.7, §3.3 punto 7, §5; D-RC-5 (a) del dueño 20-dic: ancla por producto; número dado por el coordinador: 287–290 de #588/#594/#596/#595, la 292 es de claude/recetario-revisar-publicar). Una función nueva de solo lectura, inv_consumo_real(local, área, desde, hasta): por producto había (total contado en A, todos sus lugares completos y aprobados o importados), entró (compras y NC vigentes de [A, B), día CR de recibido_en o fecha; «a confirmar» no suma y se cuenta), quedó, se gastó y colones (costo de referencia a B: promedio de 90 días, última compra o manual); o «—» con su motivo por lugar (a medias, sin aprobar, sin contar, sin línea). Cobertura, «parcial», negativo marcado y fuera del total, «debió gastarse» null (PR 10). Gerencia con locales estrictos (_inv_conteo_gerencia: owner y contador todo, manager su local; resto 42501); EXECUTE solo authenticated. No reemplaza funciones (inv_stock igual); no toca tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. PR en borrador con firma."
     }
   },
   "omitidas": {

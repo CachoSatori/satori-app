@@ -31,6 +31,12 @@
       "desde": 250,
       "hasta": 299,
       "que": "Caja / operación y puente del PoS, tercer bloque (el 200–249 quedó lleno con las reservas de los PR abiertos 247–249). Abierto el 11-dic por el coordinador para la 250; lo ratifica el dueño con la firma del PR de la 250"
+    },
+    "operacion4": {
+      "tipo": "creacion",
+      "desde": 300,
+      "hasta": 349,
+      "que": "Caja / operación y puente del PoS, cuarto bloque (el 250–299 se llena con la 299). Abierto el 21-dic por el coordinador; lo ratifica el dueño con la firma del PR de la 299"
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -1219,6 +1225,12 @@
       "bloque": "operacion3",
       "rama": "claude/asientos-sin-llamada-directa",
       "destino": "PLATA (hallazgo del verificador del #605): post_accounting_entry (042) no pregunta el rol y authenticated la ejecutaba. Revoca EXECUTE a public, anon y authenticated; los asientos automáticos siguen (unif_on_cash_movement y complete_inventory_review son SECURITY DEFINER del mismo dueño; la guarda lo comprueba). Sin cuerpos, tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 296. PR en borrador con firma."
+    },
+    "299": {
+      "nombre": "recetario_owner_publica",
+      "bloque": "operacion3",
+      "rama": "claude/dueno-publica-recetas",
+      "destino": "Decisión del dueño (21-dic): el owner publica también las recetas que revisó él; RC-11 sigue para el contador. Reemplaza con guarda md5 recetario_propuestas_publicar (292): una condición. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 298 (Recetario PR 6). PR en borrador con firma."
     }
   },
   "omitidas": {

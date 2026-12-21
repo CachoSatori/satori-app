@@ -1059,7 +1059,7 @@ Se numeran RC para no confundirlas con las I1–I18 del flujo de compras (I5 sig
 | RC-8 | Todo vínculo y toda lectura llevan local. Ninguna función usa un local por defecto. Un manager de otro local recibe 42501 |
 | RC-9 | El teórico y el real no escriben en `inv_movimientos` ni en `cash_movements` |
 | RC-10 | Cada día de venta usa el vínculo y la versión que valían ese día |
-| RC-11 | Quien revisa no publica lo suyo: el jefe propone y gerencia publica |
+| RC-11 | Quien revisa no publica lo suyo: el jefe propone y gerencia publica. Excepción (decisión del dueño, 21-dic; mig 299): el dueño publica también lo que revisó él |
 | RC-12 | Ningún total de costo o de consumo se muestra sin su cobertura |
 | RC-13 | Por producto, nunca por persona: ninguna lectura de consumo devuelve quién vendió, contó o preparó |
 | RC-14 | Las cortesías y la comida del personal nunca entran en la diferencia ni en el costo de un área: se costean con la receta y van a sus tres renglones. Cada una se cuenta una sola vez (por el PoS o por la app), y la que no dice qué fue no tiene costo |

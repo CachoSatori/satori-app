@@ -1,21 +1,25 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 303 · Unir una factura a su pago no la descruza de su foto                           ║
+-- ║ 303 · Confirmar un pago no descruza la factura de su foto (solo si no hay duda)      ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
--- ⛔ Lleva la firma del dueño antes del merge. Sigue al PASE-300 §7.
--- Problema (desde la 273, ronda 3): una factura con un pago de grupo vigente solo admitía la foto de ESE pago. Si la factura ya
---   estaba cruzada con una foto SIN pago, o con su pago rechazado (rechazan el pago con foto y lo cargan de nuevo sin ella), al
---   tocar «Confirmar» la factura soltaba la foto y la compra contaba dos veces en el inventario: por la factura y por la foto.
--- Arreglo: UNA condición en fe_conciliacion (cand_f): el grupo excluye solo la foto de OTRO pago VIVO, que es lo que la 273 quería
---   evitar (un segundo pago de la misma factura). Vale para cualquier unión: exacta a mano (264), sola (300), de varias facturas
---   (207), «¿Es este el pago?» (211) y servicios (272).
--- NO cambia: nada donde no haya a la vez una factura con grupo y una foto sin pago vivo que le calce. No toca cand_p (sin pago vivo
---   no hay monto de respaldo), la clave, el cruce a mano, la 300 (su freno «con foto» sigue), tablas, datos, cash_movements (I5) ni
---   sagrados. Solo lectura. Sin pg_net.
--- Efecto al aplicarla: una factura ya unida que hoy está suelta de su foto vuelve a cruzarse sola, y la compra doble se corrige en
---   la próxima sincronización de compras. PASE §3: cuántas son.
--- Guarda (R13): md5 sin espacios del cuerpo de la 273. Vuelta atrás: scripts/sql/303_rollback.sql. Pruebas: scripts/sql/303_pruebas.py
---   y 303_comparar.py. PASE: docs/pases/PASE-303-confirmar-no-descruza-foto.md.
+-- ⛔ Lleva la firma del dueño antes del merge. Sigue al PASE-300 §7. Segunda versión: la primera (e31d0006) respetaba CUALQUIER foto sin
+--   pago vivo y, con un proveedor de monto fijo (varias facturas iguales), perdía o duplicaba compras.
+-- Problema (desde la 273, ronda 3): una factura con un pago de grupo vigente solo admite la foto de ESE pago. Si ya estaba cruzada con
+--   una foto SIN pago, o con su pago rechazado (rechazan el pago con foto y lo cargan de nuevo sin ella), al tocar «Confirmar» la
+--   factura suelta la foto y la compra cuenta dos veces en el inventario: por la factura y por la foto.
+-- Regla (decidida el 21-dic): la factura unida a su pago conserva esa foto SOLO si
+--   · la foto no tiene un pago vivo (la de otro pago vivo sigue excluida: es lo que cuidaba la 273) y ya estaba al unir el pago
+--     (la que llega después no era «su» cruce: puede ser de la compra siguiente);
+--   · calza exacta: diferencia de ₡1 o menos (0,01 en otra moneda) y a 3 días o menos (la «exacta» de la 216);
+--   · nadie compite: la foto no calza (regla 2: margen y ventana) con ninguna otra factura, tenga o no pago, ni la factura con otra foto.
+--   Con competencia o duda, la salida es la de la 273, letra por letra: la foto queda suelta y se decide a mano.
+-- Cómo: cand_l es la regla 2 de siempre sin mirar los grupos, con cuántas parejas tiene cada lado; cand_f es cand_l con la exclusión de
+--   la 273 más esa única excepción. Vale para lo que une una persona (264, 207, 211) y el pendiente de un servicio (272); lo que une
+--   sola la app (300, exacta_auto) queda igual que antes: esa ya no une una factura con foto y suelta la suya si aparece una.
+-- NO cambia: cand_p, la clave, el cruce a mano, la 300, tablas, datos, cash_movements (I5) ni sagrados. Solo lectura. Sin pg_net.
+-- LÍMITES (quedan como con la 273): dos facturas iguales que calzan con la misma foto; la foto que llega después de unir; ₡2 o más; 4 días o más.
+-- Guarda (R13): md5 sin espacios del cuerpo de la 273. Vuelta atrás: scripts/sql/303_rollback.sql. Pruebas: scripts/sql/303_pruebas.py,
+--   303_comparar.py y 303_concurrencia.py. PASE: docs/pases/PASE-303-confirmar-no-descruza-foto.md.
 
 begin;
 
@@ -261,9 +265,11 @@ begin
   ),
   -- regla 2: misma cédula, misma moneda, total dentro del margen y fecha dentro de la ventana; sin clave en la foto
   -- (216: o con una clave que no es de ninguna FE)
-  cand_f as (
+  -- 303: cand_l = la regla 2 SIN mirar los pagos de grupo, con cuántas fotos calzan con la factura y cuántas facturas con la foto
+  cand_l as (
     select f.id as cid, d2.document_id, d2.idx, d2.total, d2.f_rec, d2.created_at, false as por_pago,   -- 273
            false as rev,   -- 273 ronda 2
+           d2.mov, d2.pstatus, count(*) over (partition by f.id) as n_fotos, count(*) over (partition by d2.document_id, d2.idx) as n_facturas,   -- 303
            abs(d2.total - f.esperado) as dif, abs(d2.f_rec - f.f_em) as dist,
            -- 216 (§3.1, D12 a): exacta = diferencia ≤ ₡1 (≤ 0,01 en otra moneda) y recepción a 3 días o menos de la emisión
            (abs(d2.total - f.esperado) <= case when f.moneda = 'CRC' then 1 else 0.01 end and abs(d2.f_rec - f.f_em) <= 3) as exacta,
@@ -278,14 +284,23 @@ begin
        and not exists (select 1 from mm where mm.cid = f.id)
        and not exists (select 1 from mkn where mkn.cid = f.id)
        and not exists (select 1 from tomadas t where t.document_id = d2.document_id and t.idx = d2.idx)
+  ),
+  cand_f as (
+    select l.cid, l.document_id, l.idx, l.total, l.f_rec, l.created_at, l.por_pago, l.rev, l.dif, l.dist, l.exacta, l.ign
+      from cand_l l
+     where
        -- 273 ronda 3 (verificador): una factura que ya tiene un pago de grupo vigente (207/211, 264, o el pendiente que
        -- genera la 272: origen fe_servicio_272) solo se cruza con una foto de ESE pago; la foto de otro pago sería un
        -- segundo pago de la misma factura. En prod 16-dic (ledger 272): 75 facturas con grupo, 0 con foto: no cambia nada
-       and not exists (select 1 from public.fe_pago_grupos gv where gv.vigente and gv.comprobante_id = f.id
-                         and gv.cash_movement_id is distinct from d2.mov
-                         -- 303: «otro pago» es uno VIVO. La foto sin pago, o con su pago rechazado, no es un segundo pago: unir la
-                         -- factura a su pago no la descruza (si no, la compra contaba dos veces: la factura y la foto)
-                         and d2.mov is not null and d2.pstatus is distinct from 'rechazado')
+           not exists (select 1 from public.fe_pago_grupos gv where gv.vigente and gv.comprobante_id = l.cid
+                         and gv.cash_movement_id is distinct from l.mov
+                         -- 303 (regla decidida el 21-dic): se respeta el cruce que la factura YA tenía al unirla a su pago, solo
+                         -- sin ninguna duda: la foto no tiene pago vivo, estaba antes de la unión, calza exacta (±₡1, a 3 días
+                         -- o menos), no calza con otra factura (tampoco con una ya pagada) ni la factura con otra foto. Si no,
+                         -- queda como en la 273: la foto suelta, para decidir a mano. Lo que unió la app sola (300) no entra:
+                         -- ella no une una factura con foto, y suelta la suya si aparece una
+                         and not (gv.origen is distinct from 'exacta_auto' and (l.mov is null or l.pstatus is not distinct from 'rechazado') and l.created_at <= gv.confirmado_en
+                                  and l.exacta and l.n_facturas = 1 and l.n_fotos = 1))
   ),
   -- 273 (decisión del dueño, 16-dic): RESPALDO POR EL MONTO DEL PAGO. Misma regla 2 (cédula, local, ventana y margen de
   -- la factura: no se relaja nada), con el monto del pago ligado a la foto en vez del total leído, SOLO entre facturas
@@ -771,12 +786,12 @@ $function$;
 revoke all on function public.fe_conciliacion(text, integer) from public, anon;
 grant execute on function public.fe_conciliacion(text, integer) to authenticated;
 comment on function public.fe_conciliacion(text, integer) is
-  'Mig 303 (sobre la 273). Cruce factura electrónica ↔ recepción de la Bandeja ↔ pago (207, 209, 211, 212, 216, 260). La cédula de la recepción es la del proveedor del pago (260). Si el total leído en la foto falta o no calza, el monto del pago ligado a esa foto sirve de respaldo (273: mismo margen y ventana, solo entre facturas y fotos sin candidata por la foto; comprobantes[].monto_fuente = foto | pago; candidatos[].por_pago). Ronda 2: el pago en la moneda leída en la foto (como _fe_cruce_aplicar), sin pagos de grupo 207/211; total legible que no calza → conciliada con revisar_foto. 303: una factura con pago de grupo excluye solo la foto de otro pago vivo; la foto sin pago, o con el pago rechazado, sigue cruzada. Solo lectura.';
+  'Mig 303 (sobre la 273). Cruce factura electrónica ↔ recepción de la Bandeja ↔ pago (207, 209, 211, 212, 216, 260). La cédula de la recepción es la del proveedor del pago (260). Si el total leído en la foto falta o no calza, el monto del pago ligado a esa foto sirve de respaldo (273: mismo margen y ventana, solo entre facturas y fotos sin candidata por la foto; comprobantes[].monto_fuente = foto | pago; candidatos[].por_pago). Ronda 2: el pago en la moneda leída en la foto (como _fe_cruce_aplicar), sin pagos de grupo 207/211; total legible que no calza → conciliada con revisar_foto. 303: una factura unida a su pago conserva la foto que ya tenía (sin pago vivo, anterior a la unión) solo si calza exacta (±₡1, a 3 días o menos) y ninguna otra factura ni foto compite; si no, la foto queda suelta como en la 273. Solo lectura.';
 
 do $huella303$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
-       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '825ca6c7a4f49f4f708d06f54aac58dc'
+       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '0786ffba0458c2f1c1348c44318e184f'
      or has_function_privilege('anon', 'public.fe_conciliacion(text,integer)', 'execute')
      or not has_function_privilege('authenticated', 'public.fe_conciliacion(text,integer)', 'execute') then
     raise exception '303: no quedó como se esperaba';

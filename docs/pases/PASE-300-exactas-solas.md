@@ -98,7 +98,8 @@ personas, la regla calza mal: apagar el local.
 
 ## 7. Preexistente, fuera de este PR
 
-> **Lo arregla la 303** ([PASE-303](PASE-303-confirmar-no-descruza-foto.md), PR en borrador con firma). Desde ahí, volver a aplicar la 300 (§6.4)
+> **Lo arregla la 303 cuando no hay duda** ([PASE-303](PASE-303-confirmar-no-descruza-foto.md), PR en borrador con firma). El arreglo de abajo se
+> descartó: con un proveedor de monto fijo perdía o duplicaba compras. Desde ahí, volver a aplicar la 300 (§6.4)
 > pide cambiar también el md5 de `fe_conciliacion` en su guarda.
 
 «Confirmar» a mano (264), y cualquier unión de `fe_pago_grupos`, descruza una factura ya cruzada con una foto sin pago vivo. Causa: en

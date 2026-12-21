@@ -4,7 +4,7 @@ begin;
 do $guarda303rb$
 begin
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
-       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '825ca6c7a4f49f4f708d06f54aac58dc' then
+       where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '0786ffba0458c2f1c1348c44318e184f' then
     raise exception '303_rollback: public.fe_conciliacion no es la de la 303 (md5 distinto): se para sin tocar nada';
   end if;
 end

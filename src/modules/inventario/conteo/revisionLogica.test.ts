@@ -5,7 +5,7 @@ import {
   puedeConfirmar, textoErrorConfirmar, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario, parsearRevision,
   parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision, MOTIVO_RECONTEO_PEDIDO, motivoValido,
   puedePedirReconteo, textoErrorReconteo, MOTIVO_SIN_NUMEROS, TEXTO_ESTADO_REVISION, cuentaAMedias, estadoDeEnvio,
-  textoAMedias,
+  textoAMedias, puedeAprobarDejando, MOTIVO_TODOS_SALEN, MOTIVO_DEJAR, MOTIVO_ACTUALIZAR_APP, type NoEsta,
 } from './revisionLogica'
 
 const envio = (x: Partial<EnvioRevision> = {}): EnvioRevision => ({
@@ -48,6 +48,22 @@ describe('puedeAprobar', () => {
     expect(textoAMedias(cuentaAMedias(filas))).toBe('Se contaron 5 de 21. Los otros 16 quedan sin número.')
     expect(textoAMedias(cuentaAMedias(filas, 6))).toBe('Se contaron 5 de 21. 6 salen del lugar. Los otros 10 quedan sin número.')   // 302
     expect(textoAMedias({ contados: 1, total: 2, sinContar: 1 })).toBe('Se contó 1 de 2. El otro queda sin número.')
+  })
+  it('302 · ronda 3: un completo sin números donde todo «no está» se aprueba solo si salen todos (también el manager)', () => {
+    const ne = (id: string): NoEsta => ({ producto_id: id, nombre: id, quien: null, en: null, antes: null, otrosLugares: 0, enLugar: true, estado: 'propuesto' })
+    const todo = envio({ lineas: 0, no_esta: [ne('p1'), ne('p2')] })
+    expect(puedeAprobar('manager', 'u2', [], todo)).toEqual({ ok: true })
+    expect(puedeAprobarDejando(puedeAprobar('manager', 'u2', [], todo), 'manager', 0, todo)).toEqual({ ok: true })
+    expect(puedeAprobarDejando(puedeAprobar('owner', 'u2', [], todo), 'owner', 1, todo)).toEqual({ ok: false, motivo: MOTIVO_TODOS_SALEN })
+    expect(puedeAprobarDejando(puedeAprobar('owner', 'u2', [], envio()), 'owner', 1, envio())).toEqual({ ok: true })        // con números, el owner deja
+    expect(puedeAprobarDejando(puedeAprobar('manager', 'u2', [], envio()), 'manager', 1, envio())).toEqual({ ok: false, motivo: MOTIVO_DEJAR })
+    expect(puedeAprobar('owner', 'u2', [], envio({ lineas: 0 }))).toEqual({ ok: false, motivo: MOTIVO_SIN_NUMEROS })      // sin «no está», nada
+    expect(puedeAprobar('owner', 'u2', [], envio({ tipo: 'parcial', lineas: 0, no_esta: [ne('p1')] }))).toEqual({ ok: false, motivo: MOTIVO_SIN_NUMEROS })
+  })
+  it('302 · ronda 3: el pedido de actualizar la app de la base dice «Actualizá la app», no «Probá de nuevo»', () => {
+    const m = 'esta app no muestra «no está en este lugar» (pedido desconocido): actualizá la app para ver 2 producto(s) antes de aprobar'
+    expect(textoErrorAprobar('P0001', m)).toBe(MOTIVO_ACTUALIZAR_APP)
+    expect(MOTIVO_ACTUALIZAR_APP).toMatch(/^Actualizá la app/)
   })
   it('el contador y los demás roles no aprueban; aprobado o reemplazado, tampoco', () => {
     expect(puedeAprobar('contador', 'u2', [], envio())).toEqual({ ok: false, motivo: MOTIVO_ROL })

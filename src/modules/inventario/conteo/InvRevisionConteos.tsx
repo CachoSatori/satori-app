@@ -236,7 +236,7 @@ function DetalleLugar(p: {
   const dejados = dicenNo.filter(n => !sacar.includes(n.producto_id)).length
   // a medias: ya venía así, o queda así por dejar en el lugar algo que nadie contó. Siempre pide confirmación.
   const aMedias = e?.tipo === 'parcial' || dejados > 0
-  const aprobable = puedeAprobarDejando(puedeAprobar(p.rol, p.usuario, p.mios, e), p.rol, dejados)
+  const aprobable = puedeAprobarDejando(puedeAprobar(p.rol, p.usuario, p.mios, e), p.rol, dejados, e)
   const marcar = (id: string, si: boolean) => { if (e) setSalen({ de: e.id, ids: si ? [...sacar, id] : sacar.filter(x => x !== id) }) }
   const mandarAprobar = (x: EnvioRevision) => (dicenNo.length > 0 ? p.onAprobar(x, sacar) : p.onAprobar(x))
   const lector = !ROLES_APRUEBAN.includes(p.rol)

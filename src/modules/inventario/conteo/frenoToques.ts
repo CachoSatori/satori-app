@@ -11,7 +11,8 @@ export const FRENO = { asentar: 400, doble: 350, pausa: 600 }
 
 export function useFrenoToques({ revisando, forma, producto }: {
   revisando: boolean
-  /** Qué hay en pantalla (teclado, cuál pregunta, buscador): cuando cambia, se asienta. */
+  /** Qué hay en pantalla (teclado, cuál pregunta, buscador): cuando cambia, se asienta. Lo que sale de «cargando…» no se
+   *  asienta (no lo trajo un toque: llegó la lista). */
   forma: string
   producto: string | null
 }) {
@@ -22,7 +23,11 @@ export function useFrenoToques({ revisando, forma, producto }: {
   /** Se tragó un toque y la ráfaga sigue: la pantalla lo dice. */
   const [apurado, setApurado] = useState(false)
 
-  useLayoutEffect(() => { hasta.current = Math.max(hasta.current, performance.now() + FRENO.asentar) }, [forma])
+  const previa = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!(previa.current ?? forma).startsWith('cargando')) hasta.current = Math.max(hasta.current, performance.now() + FRENO.asentar)
+    previa.current = forma
+  }, [forma])
   useEffect(() => () => window.clearTimeout(reloj.current), [])
 
   const frenado = (t: EventTarget) => performance.now() < hasta.current

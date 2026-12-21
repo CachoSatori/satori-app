@@ -177,7 +177,8 @@ export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonl
   if (e.estado !== 'vigente') return { ok: false, motivo: 'Ese envío fue reemplazado: se aprueba el último.' }
   if (e.tipo !== 'completo' && e.tipo !== 'parcial') return { ok: false, motivo: 'Un conteo de prueba no se aprueba.' }
   if (e.tipo === 'parcial' && rol !== 'owner') return { ok: false, motivo: MOTIVO_PARCIAL }
-  if (e.lineas === 0) return { ok: false, motivo: MOTIVO_SIN_NUMEROS }
+  // 302 · ronda 3: un completo sin números donde todo «no está» se aprueba si salen todos (lo controla puedeAprobarDejando)
+  if (e.lineas === 0 && !(e.tipo === 'completo' && (e.no_esta ?? []).length > 0)) return { ok: false, motivo: MOTIVO_SIN_NUMEROS }
   if (frenaI16(rol, usuario, misEmpleados, e)) return { ok: false, motivo: MOTIVO_I16 }
   if (e.reconteo) return { ok: false, motivo: MOTIVO_RECONTEO_PEDIDO }
   if (e.a_confirmar > 0) return { ok: false, motivo: motivoAConfirmar(e.a_confirmar) }
@@ -188,10 +189,15 @@ export function puedeAprobar(rol: string, usuario: string, misEmpleados: readonl
 export const dicenQueNo = (e: EnvioRevision | null): NoEsta[] => (e?.no_esta ?? []).filter(n => n.estado === 'propuesto' && n.enLugar)
 export const salenPorDefecto = (ns: readonly NoEsta[]): string[] => ns.filter(n => !(n.antes !== null && n.antes > 0)).map(n => n.producto_id)
 
+/** 302 · la base pide ver «dicen que no está acá» y esta pantalla no lo mandó (versión vieja en caché). */
+export const MOTIVO_ACTUALIZAR_APP = 'Actualizá la app: esta versión no muestra los productos que dicen que no están en el lugar. Tocá «Actualizar» (o cerrá y abrí la app) y aprobalo de nuevo.'
 export const MOTIVO_DEJAR = 'Si dejás productos en el lugar, el conteo queda a medias y así solo lo aprueba el dueño. Tocá «Pedir reconteo» para que les pongan número, o dejáselo al dueño.'
 /** 302 · con lo que se deja en el lugar, ¿se puede aprobar? Dejar alguno es aprobar a medias: solo el owner. */
-export const puedeAprobarDejando = (a: Aprobable, rol: string, dejados: number): Aprobable =>
-  a.ok && dejados > 0 && rol !== 'owner' ? { ok: false, motivo: MOTIVO_DEJAR } : a
+export const MOTIVO_TODOS_SALEN = 'Este conteo no tiene ningún número: se aprueba solo si salen todos del lugar. Marcalos a todos, o pedí reconteo si alguno sí va acá.'
+export const puedeAprobarDejando = (a: Aprobable, rol: string, dejados: number, e?: EnvioRevision | null): Aprobable =>
+  !a.ok || dejados === 0 ? a
+    : e && e.lineas === 0 ? { ok: false, motivo: MOTIVO_TODOS_SALEN }      // sin números y algo queda: no hay qué aprobar
+    : rol !== 'owner' ? { ok: false, motivo: MOTIVO_DEJAR } : a
 /** 302 · texto de lo que alguien cambió: «Beto F. cambió 5 por «No está acá»». */
 export const textoCambio = (c: CambioRespuesta): string => {
   const x = (n: number | null) => (n === null ? '«No está acá»' : celda(n))
@@ -255,6 +261,7 @@ export function textoErrorAprobar(code: string | undefined, mensaje: string): st
     const n = Number(/hay (\d+) número/.exec(mensaje)?.[1])
     return motivoAConfirmar(Number.isFinite(n) && n > 0 ? n : 2)
   }
+  if (/actualizá la app/.test(mensaje)) return MOTIVO_ACTUALIZAR_APP
   if (/no están acá|no está acá/.test(mensaje)) return 'La lista de «dicen que no está acá» cambió o no se vio: actualizá y miralo de nuevo antes de aprobar.'
   if (/si dejás productos/.test(mensaje)) return MOTIVO_DEJAR
   if (/a medias|no se aprueba/.test(mensaje)) return MOTIVO_PARCIAL

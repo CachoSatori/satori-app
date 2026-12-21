@@ -170,6 +170,13 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     setCatalogo(null); setError(null); setLugarId(null); setMensaje(null); setArea(a)
   }, [area])
 
+  // 302 · ronda 3: el freno de toques también entre pantallas (elegir quién cuenta, lugares, «Terminar conteo» y su lista,
+  // volver de un lugar): el segundo toque de un doble toque no abre un lugar ni contesta lo que apareció bajo el dedo.
+  const { toques: toquesPantalla } = useFrenoToques({
+    revisando: false, producto: null,
+    forma: !area ? 'area' : !catalogo ? `cargando:${area}` : !empleado ? `quien:${area}` : lugarId ? `lugar:${lugarId}` : confirmando ? 'terminar' : `lugares:${area}`,
+  })
+
   const pendientes = cola.filter(i => i.estado === 'pendiente')
   const rechazados = cola.filter(i => i.estado === 'rechazado')
   const aConfirmar = cola.filter(i => i.estado === 'confirmar')
@@ -190,8 +197,12 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const borradorDe = (l: LugarConteo) => (catalogo ? leerBorradorVigente(fuente.modo, catalogo.local, l, catalogo.fecha_conteo) : null)
   // 254: aprobado y sin reconteo pedido = cerrado (la base rechazaría un envío nuevo). B3: área terminada en este
   // aparato = solo se entra a lo que el encargado mandó a volver a contar.
+  // 302 · ronda 3: también a un lugar que en la base quedó a medias (un reconteo que se mandó por partes, o un producto que
+  // gerencia dejó en el lugar): si no, la tablet terminada lo dejaba trabado en «Guardado (5 de 5)» sin «Terminar conteo».
+  // Con una base sin la 302, «Sí, terminé» deja lugares con productos sin dato a propósito (B3): esos siguen cerrados.
+  const reabierto = (l: LugarConteo) => !!l.envio?.reconteo || (catalogo?.acepta_no_esta === true && l.envio?.tipo === 'parcial')
   const sePuedeEntrar = (l: LugarConteo) => !!catalogo?.abierta && l.productos.length > 0 && !(l.envio?.aprobado && !l.envio.reconteo)
-    && (!terminada || !!l.envio?.reconteo)
+    && (!terminada || reabierto(l))
   const resumen = (l: LugarConteo): { est: EstadoLugar; contados: number; esperando: boolean } => {
     const fecha = catalogo?.fecha_conteo ?? ''
     const deL = cola.filter(i => i.envio.lugar_id === l.id && i.fecha_catalogo === fecha)
@@ -286,7 +297,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   }
 
   return (
-    <div className="cnt est">
+    <div className="cnt est" {...toquesPantalla}>
       {(pendientes.length > 0 || rechazados.length > 0 || aConfirmar.length > 0 || descartes.length > 0) && (
         <div className="cnt-cola" data-testid="cola">
           {descartes.map(d => (
@@ -359,7 +370,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           {terminada && (
             <Aviso tipo="hecho" titulo={`Conteo de ${NOMBRE_AREA[catalogo.area]} terminado hoy en este aparato.`}>
               Para corregir algo, el encargado toca «Pedir reconteo» en «Ver conteos» y ese lugar se vuelve a abrir acá.
-              {quedaronSin.length > 0 && <> <strong data-testid="quedaron-sin">Falta el número de algún producto en {quedaronSin.join(', ')}</strong>: pedile el reconteo al encargado.</>}
+              {quedaronSin.length > 0 && <> <strong data-testid="quedaron-sin">Falta el número de algún producto en {quedaronSin.join(', ')}</strong>: {catalogo.acepta_no_esta ? 'entrá, completalo y volvé a terminar.' : 'pedile el reconteo al encargado.'}</>}
             </Aviso>
           )}
           {catalogo.lugares.length === 0 ? (
@@ -393,7 +404,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
                   )
                 })}
               </ul>
-              {catalogo.abierta && (!terminada || catalogo.lugares.some(l => l.envio?.reconteo)) && (
+              {catalogo.abierta && (!terminada || catalogo.lugares.some(l => sePuedeEntrar(l))) && (
                 <div className="cnt-pie cnt-terminar">
                   <button type="button" className="cnt-accion primaria" onClick={() => { setConfirmando(true); setFrenoTerminar([]); setMensaje(null) }}>
                     Terminar conteo de {NOMBRE_AREA[catalogo.area]}
@@ -685,7 +696,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const enTeclado = revisando ? pregunta.producto : pregunta ? null : producto
   const { apurado, toques } = useFrenoToques({
     revisando, producto: activo,
-    forma: buscando ? 'buscar' : enTeclado ? 'teclado' : pregunta ? `${pregunta.tipo}:${pregunta.producto.id}` : 'nada',
+    // 302 · ronda 3: la lista «falta responder» es otra pantalla (al abrirla y al volver de ella con «Poner número», se asienta)
+    forma: preguntando ? 'responder' : buscando ? 'buscar' : enTeclado ? 'teclado' : pregunta ? `${pregunta.tipo}:${pregunta.producto.id}` : 'nada',
   })
 
   // Hoja fija: cuánto tapa desde el borde de abajo de la pantalla (incluye la barra del menú si está debajo).
@@ -871,7 +883,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   if (preguntando) {
     const seguir = proximo ? `Guardar y seguir → ${proximo.nombre}` : 'Guardar y volver a Lugares'
     return (
-      <section className="cnt-paso" data-testid="pantalla-responder">
+      <section className="cnt-paso" data-testid="pantalla-responder" data-apurado={apurado || undefined} {...toques}>
         <header className="cnt-encabezado">
           <button type="button" className="cnt-link" onClick={() => setPreguntando(null)}>‹ {lugar.nombre}</button>
         </header>

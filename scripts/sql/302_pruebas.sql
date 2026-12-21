@@ -213,7 +213,9 @@ select pg_temp.r('T06 la app vieja (sin no_esta) fusiona y no borra la respuesta
 -- ── aprobar ──
 select pg_temp.guardar('h1', 'T2', 'completo', '{"W4": 2}', array['W3']);
 select pg_temp.r('A01 antes de aprobar el producto SIGUE en el lugar', pg_temp.en_lugar('W2', 'T1') and pg_temp.en_lugar('W3', 'T2'));
-select pg_temp.r('A02 app vieja (sin p_sacar): no se aprueba sin haber visto la lista', pg_temp.aprobar('OW', pg_temp.k('g8'))->>'error' like 'P0001:%actualizá la app%');
+select pg_temp.r('A02 app vieja (sin p_sacar): no se aprueba sin haber visto la lista, y el texto cae en la regla «desconocido» de la app vieja (pide actualizar)',
+  pg_temp.aprobar('OW', pg_temp.k('g8'))->>'error' ~ '^P0001:.*desconocido.*actualizá la app'
+  and pg_temp.aprobar('OW', pg_temp.k('g8'))->>'error' !~ '(I16|reconteo|sin confirmar|a medias|no se aprueba|ningún número|reemplazado)');
 select pg_temp.r('A03 p_sacar con algo que no está en la lista → 22023', pg_temp.aprobar('OW', pg_temp.k('g8'), array['W1'])->>'error' like '22023:%cambió%');
 select pg_temp.r('A04 permisos: contador, salonero, manager de otro local, inactiva y anon → 42501',
   (select bool_and(pg_temp.err(pg_temp.aprobar(q, pg_temp.k('g8'), array['W2'])) = '42501') from unnest(array['CO', 'SA', 'MB', 'IN']) q)
@@ -275,8 +277,14 @@ select pg_temp.aprobar('OW', pg_temp.k('j2'));
 select pg_temp.r('D07 y con ese envío aprobado W7 sigue «sin lugar»', pg_temp.fila(pg_temp.con(), 'W7')->>'motivo' = 'sin_lugar', pg_temp.fila(pg_temp.con(), 'W7')::text);
 select pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_pedir_reconteo(%L, %L)', pg_temp.k('j2'), 'ficticio'));
 select pg_temp.r('D08 reconteo de un aprobado: con «no está» en todo cuenta como completo y entra', pg_temp.guardar('j3', 'T4', 'completo', '{}', array['W8', 'WB']) @> '{"tipo": "completo", "reconteo": true}');
-select pg_temp.r('D10 un conteo con 0 números no se aprueba, ni completo con todo «no está» ni por el owner',
-  pg_temp.aprobar('OW', pg_temp.k('j3'), array['W8', 'WB'])->>'error' like 'P0001:%ningún número%' and pg_temp.en_lugar('W8', 'T4'));
+select pg_temp.r('D10 un conteo con 0 números no se aprueba si algo queda en el lugar (aunque lo deje el owner), y no saca nada',
+  pg_temp.aprobar('OW', pg_temp.k('j3'), array['W8'])->>'error' like 'P0001:%ningún número%' and pg_temp.en_lugar('W8', 'T4') and pg_temp.en_lugar('WB', 'T4')
+  and (pg_temp.vig('T4')).aprobado_en is null and (pg_temp.no('j3', 'W8')).estado = 'propuesto');
+insert into _j302 values ('d10b', pg_temp.aprobar('OW', pg_temp.k('j3'), array['W8', 'WB']));
+select pg_temp.r('D10b ronda 3: lugar completo donde todo «no está» se aprueba y salen todos: el lugar queda vacío, sin números',
+  pg_temp.j('d10b') @> '{"tipo": "completo", "sacados": 2, "contados": 0, "sin_contar": 0}' and not pg_temp.en_lugar('W8', 'T4') and not pg_temp.en_lugar('WB', 'T4')
+  and pg_temp.nl('j3') = 0 and (pg_temp.vig('T4')).aprobado_en is not null
+  and not exists (select 1 from public.inv_producto_lugar where lugar_id = pg_temp.k('T4') and activo), pg_temp.j('d10b')::text);
 -- una fecha vieja aprobada tarde: hoy lo contaron ahí → no se saca
 select pg_temp.lugar('T5', 'p302t', 'cocina'), pg_temp.prod('W9', 'p302t', 'cocina');
 select pg_temp.asig('W9', 'T5');
@@ -336,6 +344,116 @@ insert into _k302 (k) values ('q6');
 select pg_temp.r('E11 un «no está» nuevo también', pg_temp.guardar('q6', 'T9', 'parcial', '{}', array['Z3']) ? 'fusionadas' and (pg_temp.vig('T9')).id = pg_temp.k('q6') and (pg_temp.vig('T9')).aprobado_en is null);
 select pg_temp.guardar('q7', 'T9', 'parcial', '{"Z3": 1, "Z1": 2}');
 
+-- ── ronda 3 ──
+-- un lugar nuevo de cocina con sus productos (p_k: prefijo; n: cuántos)
+create function pg_temp.lugar_con(p_k text, n int) returns void language plpgsql as $f$
+begin
+  perform pg_temp.lugar(p_k, 'p302t', 'cocina');
+  perform pg_temp.prod(p_k || i, 'p302t', 'cocina'), pg_temp.asig(p_k || i, p_k) from generate_series(1, n) i;
+end $f$;
+-- H2a: a medias aprobado, después todo contado con «Guardar y seguir» (y aprobado otra vez a medias), y «Sí, terminé» vacío
+create function pg_temp.h2a(p_s text) returns jsonb language plpgsql as $f$
+begin
+  perform pg_temp.lugar_con('HA' || p_s, 2);
+  perform pg_temp.guardar('ha1' || p_s, 'HA' || p_s, 'parcial', jsonb_build_object('HA' || p_s || '1', 5), null, false, interval '2 hours');
+  perform pg_temp.aprobar('OW', pg_temp.k('ha1' || p_s), array[]::text[]);
+  perform pg_temp.guardar('ha2' || p_s, 'HA' || p_s, 'parcial', jsonb_build_object('HA' || p_s || '2', 3), null, false, interval '1 hour');
+  perform pg_temp.aprobar('OW', pg_temp.k('ha2' || p_s), array[]::text[]);
+  return pg_temp.guardar('ha3' || p_s, 'HA' || p_s, 'completo', '{}');
+end $f$;
+insert into _j302 values ('h2a', pg_temp.h2a(''));
+select pg_temp.r('H2a ronda 3: a medias aprobado y después contado todo: «Sí, terminé» sin nada nuevo entra COMPLETO (sin aprobar, como en la 301)',
+  not pg_temp.j('h2a') ? 'sin_cambios' and pg_temp.j('h2a') @> '{"tipo": "completo", "faltan": 0}' and (pg_temp.vig('HA')).id = pg_temp.k('ha3')
+  and (pg_temp.vig('HA')).tipo = 'completo' and (pg_temp.vig('HA')).aprobado_en is null and pg_temp.nl('ha3') = 2, pg_temp.j('h2a')::text);
+-- H2b: a medias aprobado y el jefe saca el único que faltaba
+create function pg_temp.h2b(p_s text) returns jsonb language plpgsql as $f$
+begin
+  perform pg_temp.lugar_con('HB' || p_s, 2);
+  perform pg_temp.guardar('hb1' || p_s, 'HB' || p_s, 'parcial', jsonb_build_object('HB' || p_s || '1', 5));
+  perform pg_temp.aprobar('OW', pg_temp.k('hb1' || p_s), array[]::text[]);
+  update public.inv_producto_lugar set activo = false, baja_en = now(), baja_por = pg_temp.k('MA') where lugar_id = pg_temp.k('HB' || p_s) and producto_id = pg_temp.k('HB' || p_s || '2');
+  return pg_temp.guardar('hb2' || p_s, 'HB' || p_s, 'completo', '{}');
+end $f$;
+insert into _j302 values ('h2b', pg_temp.h2b(''));
+select pg_temp.r('H2b ronda 3: el jefe sacó el único que faltaba: el envío completo vacío entra completo',
+  not pg_temp.j('h2b') ? 'sin_cambios' and pg_temp.j('h2b') @> '{"tipo": "completo"}' and (pg_temp.vig('HB')).id = pg_temp.k('hb2') and (pg_temp.vig('HB')).aprobado_en is null, pg_temp.j('h2b')::text);
+select pg_temp.lugar_con('HC', 2);
+select pg_temp.guardar('hc1', 'HC', 'parcial', '{"HC1": 5, "HC2": 3}');
+select pg_temp.aprobar('OW', pg_temp.k('hc1'), array[]::text[]);
+select pg_temp.r('H2c un PARCIAL sin cambios sobre un a medias sin faltantes no quita la aprobación (solo el completo entra)',
+  pg_temp.guardar('hc2', 'HC', 'parcial', '{"HC1": 5}') ? 'sin_cambios' and (pg_temp.vig('HC')).id = pg_temp.k('hc1') and (pg_temp.vig('HC')).aprobado_en is not null);
+-- H4: reconteo pedido de un lugar aprobado a medias: cuentan lo que faltaba (a medias) y queda completo
+create function pg_temp.h4(p_s text) returns jsonb language plpgsql as $f$
+begin
+  perform pg_temp.lugar_con('HR' || p_s, 3);
+  perform pg_temp.guardar('hr1' || p_s, 'HR' || p_s, 'parcial', jsonb_build_object('HR' || p_s || '1', 1, 'HR' || p_s || '2', 2));
+  perform pg_temp.aprobar('OW', pg_temp.k('hr1' || p_s), array[]::text[]);
+  perform pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_pedir_reconteo(%L, %L)', pg_temp.k('hr1' || p_s), 'ficticio'));
+  return pg_temp.guardar('hr2' || p_s, 'HR' || p_s, 'parcial', jsonb_build_object('HR' || p_s || '3', 3));
+end $f$;
+insert into _j302 values ('h4', pg_temp.h4(''));
+select pg_temp.r('H4 ronda 3: reconteo de un lugar a medias: con lo que faltaba (enviado a medias) el lugar queda COMPLETO, sin aprobar',
+  pg_temp.j('h4') @> '{"tipo": "completo", "reconteo": true, "faltan": 0}' and (pg_temp.vig('HR')).tipo = 'completo' and (pg_temp.vig('HR')).aprobado_en is null
+  and pg_temp.nl('hr2') = 3, pg_temp.j('h4')::text);
+select pg_temp.lugar_con('HS', 3);
+select pg_temp.guardar('hs1', 'HS', 'parcial', '{"HS1": 1, "HS2": 2}');
+select pg_temp.aprobar('OW', pg_temp.k('hs1'), array[]::text[]);
+select pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_pedir_reconteo(%L, %L)', pg_temp.k('hs1'), 'ficticio'));
+select pg_temp.r('H4b y si con el reconteo todavía falta alguno, sigue a medias (sin aprobar)',
+  pg_temp.guardar('hs2', 'HS', 'parcial', '{"HS1": 9}') @> '{"tipo": "parcial", "reconteo": true}' and (pg_temp.vig('HS')).aprobado_en is null);
+-- H6: recontar el mismo número renueva su hora (sin quitar la aprobación) y un envío atrasado de otra tablet no lo pisa
+create function pg_temp.h6(p_s text) returns jsonb language plpgsql as $f$
+begin
+  perform pg_temp.lugar_con('HH' || p_s, 2);
+  perform pg_temp.guardar('hh1' || p_s, 'HH' || p_s, 'parcial', jsonb_build_object('HH' || p_s || '1', 5), null, false, interval '3 hours');
+  perform pg_temp.aprobar('OW', pg_temp.k('hh1' || p_s), array[]::text[]);
+  perform pg_temp.guardar('hh2' || p_s, 'HH' || p_s, 'parcial', jsonb_build_object('HH' || p_s || '1', 5));
+  return pg_temp.guardar('hh3' || p_s, 'HH' || p_s, 'parcial', jsonb_build_object('HH' || p_s || '1', 7), null, true, interval '1 hour');
+end $f$;
+insert into _j302 values ('h6', pg_temp.h6(''));
+select pg_temp.r('H6 ronda 3: recontar el mismo 5 renueva la hora: el 7 de otra tablet de hace 1 hora llega tarde, no pisa y vuelve en «descartadas»; la aprobación sigue',
+  jsonb_array_length(pg_temp.j('h6')->'descartadas') = 1 and (pg_temp.vig('HH')).id = pg_temp.k('hh1') and (pg_temp.vig('HH')).aprobado_en is not null
+  and (select cantidad from public.inv_conteo_lineas where envio_id = pg_temp.k('hh1') and producto_id = pg_temp.k('HH1')) = 5
+  and (select contado_en > now() - interval '1 minute' from public.inv_conteo_lineas where envio_id = pg_temp.k('hh1') and producto_id = pg_temp.k('HH1')), pg_temp.j('h6')::text);
+-- H7: con reconteo pedido, el mismo número SÍ entra (es la confirmación del reconteo)
+create function pg_temp.h7(p_s text) returns jsonb language plpgsql as $f$
+begin
+  perform pg_temp.lugar_con('HQ' || p_s, 2);
+  perform pg_temp.guardar('hq1' || p_s, 'HQ' || p_s, 'parcial', jsonb_build_object('HQ' || p_s || '1', 5));
+  perform pg_temp.aprobar('OW', pg_temp.k('hq1' || p_s), array[]::text[]);
+  perform pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_pedir_reconteo(%L, %L)', pg_temp.k('hq1' || p_s), 'ficticio'));
+  return pg_temp.guardar('hq2' || p_s, 'HQ' || p_s, 'parcial', jsonb_build_object('HQ' || p_s || '1', 5));
+end $f$;
+insert into _j302 values ('h7', pg_temp.h7(''));
+select pg_temp.r('H7 ronda 3: con reconteo pedido, el mismo número entra: reemplaza, queda sin aprobar y avisa «reconteo»',
+  not pg_temp.j('h7') ? 'sin_cambios' and pg_temp.j('h7') @> '{"reconteo": true}' and (pg_temp.vig('HQ')).id = pg_temp.k('hq2') and (pg_temp.vig('HQ')).aprobado_en is null, pg_temp.j('h7')::text);
+-- H5: «Sí, están bien» de un número que vino de un envío anterior (fusionado): el reintento con esa línea lo confirma
+create function pg_temp.crudo2(p_id text, p_lineas jsonb) returns jsonb language plpgsql as $f$
+begin
+  insert into _k302 (k) values (p_id) on conflict do nothing;
+  return public._inv_conteo_guardar('p302t', array['cocina'], null, pg_temp.k('MA'), jsonb_build_object('id', pg_temp.k(p_id), 'empleado_id', pg_temp.k('E2'),
+    'lugar_id', pg_temp.k('HF'), 'tipo', 'parcial', 'enviado_en', now(), 'reloj_aparato', now(),
+    'lineas', (select jsonb_agg(jsonb_build_object('producto_id', pg_temp.k(x->>0), 'cantidad', (x->>1)::numeric, 'fuera_confirmado', (x->>2)::boolean)) from jsonb_array_elements(p_lineas) x)));
+end $f$;
+select pg_temp.lugar_con('HF', 2);
+select pg_temp.envio('HF', public._inv_hoy_cr() - 7, 'completo', true);
+select pg_temp.lin('HF', public._inv_hoy_cr() - 7, 'HF' || i, 10) from generate_series(1, 2) i;
+select pg_temp.crudo2('hf1', '[["HF1", 40, false]]');
+insert into _j302 values ('hf2', pg_temp.crudo2('hf2', '[["HF2", 10, false]]'));
+insert into _j302 values ('hf2r', pg_temp.crudo2('hf2', '[["HF2", 10, false]]'));
+insert into _j302 values ('hf2c', pg_temp.crudo2('hf2', '[["HF2", 10, false], ["HF1", 40, true]]'));
+select pg_temp.r('H5 ronda 3: un 40 «muy distinto» que vino del envío anterior: el reintento igual lo vuelve a pedir; con esa línea confirmada (lo que manda la app) queda confirmado',
+  jsonb_array_length(pg_temp.j('hf2')->'a_confirmar') = 1 and jsonb_array_length(pg_temp.j('hf2r')->'a_confirmar') = 1
+  and pg_temp.j('hf2c')->'a_confirmar' = '[]' and pg_temp.j('hf2c') @> '{"repetido": true}'
+  and (select fuera_confirmado from public.inv_conteo_lineas where envio_id = pg_temp.k('hf2') and producto_id = pg_temp.k('HF1')), pg_temp.j('hf2c')::text);
+-- H3: todo «no está»: dejar uno no se aprueba; sacar todos sí
+create function pg_temp.h3(p_sacar int) returns jsonb language plpgsql as $f$
+begin
+  perform pg_temp.lugar_con('HZ' || p_sacar, 2);
+  perform pg_temp.guardar('hz' || p_sacar, 'HZ' || p_sacar, 'completo', '{}', array['HZ' || p_sacar || '1', 'HZ' || p_sacar || '2']);
+  return pg_temp.aprobar('OW', pg_temp.k('hz' || p_sacar), (select array_agg('HZ' || p_sacar || i) from generate_series(1, p_sacar) i));
+end $f$;
+
 select pg_temp.r('P01 la tabla no se lee por la API; las internas sin permiso; anon no aprueba',
   not has_table_privilege('authenticated', 'public.inv_conteo_no_esta', 'select') and not has_table_privilege('anon', 'public.inv_conteo_no_esta', 'select')
   and not has_function_privilege('anon', 'public.inv_conteo_aprobar(uuid,uuid[])', 'execute') and has_function_privilege('authenticated', 'public.inv_conteo_aprobar(uuid,uuid[])', 'execute')
@@ -381,12 +499,23 @@ select pg_temp.mutar('M06 cambia lo de otro sin avisar', 'public._inv_conteo_gua
 select pg_temp.mutar('M13 mira solo el último envío', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'where o.n < 200)', 'where false)', $$pg_temp.medio()$$);
 select pg_temp.mutar('M14 el manager deja a medias', 'public.inv_conteo_aprobar(uuid,uuid[])', 'cardinality(v_quedan) > 0 and (select', 'false and (select',
   $$pg_temp.aprobar('MA', pg_temp.k('m0'), array[]::text[]) ? 'error'$$);
-select pg_temp.mutar('M15 0 números se aprueba', 'public.inv_conteo_aprobar(uuid,uuid[])', 'v_contados = 0', 'false', $$pg_temp.aprobar('OW', pg_temp.k('j3'), array['W8', 'WB']) ? 'error'$$);
+select pg_temp.mutar('M15 0 números se aprueba aunque algo quede en el lugar', 'public.inv_conteo_aprobar(uuid,uuid[])', 'if v_contados = 0 and exists', 'if false and exists', $$pg_temp.h3(1) ? 'error'$$);
+select pg_temp.mutar('M21 todo «no está» y todo sale igual se rechaza (regla vieja)', 'public.inv_conteo_aprobar(uuid,uuid[])', 'if v_contados = 0 and exists', 'if v_contados = 0 or exists',
+  $$pg_temp.h3(2) @> '{"aprobado": true, "sacados": 2}'$$);
+select pg_temp.mutar('M22 completo sin faltantes queda trabado por «sin cambios»', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if not v_cambia and not v_completa then', 'if not v_cambia then',
+  $$not pg_temp.h2a('m') ? 'sin_cambios' and not pg_temp.h2b('m') ? 'sin_cambios'$$);
+select pg_temp.mutar('M23 reconteo a medias completo queda a medias', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', ' or v_vig.reconteo_en is not null)', ')',
+  $$pg_temp.h4('m') @> '{"tipo": "completo"}'$$);
+select pg_temp.mutar('M24 recontar igual no renueva la hora', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'update public.inv_conteo_lineas l set contado_en = v_hora', 'update public.inv_conteo_lineas l set contado_en = l.contado_en',
+  $$jsonb_array_length(pg_temp.h6('m')->'descartadas') = 1 and (pg_temp.vig('HHm')).id = pg_temp.k('hh1m')$$);
+select pg_temp.mutar('M25 con reconteo pedido el mismo número no entra', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)',
+  $$v_vig.tipo = 'parcial' and v_vig.aprobado_en is not null and v_vig.reconteo_en is null then$$, $$v_vig.tipo = 'parcial' and v_vig.aprobado_en is not null then$$,
+  $$not pg_temp.h7('m') ? 'sin_cambios' and (pg_temp.vig('HQm')).id = pg_temp.k('hq2m')$$);
 select pg_temp.mutar('M16 sin la regla de la 301', 'public.inv_conteo_aprobar(uuid,uuid[])', $$e.tipo = 'parcial' and (select public.get_my_role())$$, $$false and (select public.get_my_role())$$,
   $$pg_temp.aprobar('MA', pg_temp.k('m16'), array[]::text[]) ? 'error'$$);
-select pg_temp.mutar('M17 sin cambios igual quita la aprobación', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if not v_cambia then', 'if false then',
+select pg_temp.mutar('M17 sin cambios igual quita la aprobación', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if not v_cambia and not v_completa then', 'if false then',
   $$pg_temp.aprobar('OW', pg_temp.k('m16')) ? 'aprobado' and pg_temp.guardar('m17', 'T9', 'completo', '{}') ? 'id' and (pg_temp.vig('T9')).aprobado_en is not null$$);
-select pg_temp.mutar('M18 un cambio de verdad se traga', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if not v_cambia then', 'if true then',
+select pg_temp.mutar('M18 un cambio de verdad se traga', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'if not v_cambia and not v_completa then', 'if true then',
   $$pg_temp.aprobar('OW', pg_temp.k('m16')) ? 'aprobado' and pg_temp.guardar('m18', 'T9', 'parcial', '{"Z1": 77}') ? 'id' and (pg_temp.vig('T9')).aprobado_en is null$$);
 select pg_temp.mutar('M19 saca lo que volvieron a poner', 'public.inv_conteo_aprobar(uuid,uuid[])', 'r.baja_en > x.contado_en', 'false', $$pg_temp.vuelto()$$);
 select pg_temp.mutar('M20 pierde el «no está» si el jefe lo sacó', 'public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', $$(x.estado = 'propuesto'

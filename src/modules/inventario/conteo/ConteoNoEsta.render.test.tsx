@@ -233,7 +233,27 @@ describe('302 · doble toque: el segundo nunca contesta otro producto', () => {
     expect(botones()).toEqual(antes)
     expect(screen.getByTestId('respuesta-p3').textContent).toBe('Sin responder')
   })
-  // el doble toque del teclado lo frena useFrenoToques (#615): ConteoTecladoFijo.render.test.tsx
+  // el doble toque del teclado («No hay (0)», «Listo») y entre pantallas se prueba con el freno real y reloj simulado:
+  // ConteoTecladoFijo.render.test.tsx y ConteoDobleToque.render.test.tsx
+  it('ronda 3: la tablet que terminó entra al lugar que quedó a medias en la base, lo completa y vuelve a terminar (no queda trabado)', async () => {
+    localStorage.setItem('inv.conteo.terminada:aparato:local-ficticio:barra:2026-12-21', JSON.stringify({ en: 'x' }))
+    const l = (p: string, c: number) => ({ producto_id: p, cantidad: c, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: false, en: '2026-12-21T18:00:00Z' })
+    srv.vigentes.set('L1', { tipo: 'parcial', lineas: new Map([['p1', l('p1', 1)], ['p2', l('p2', 2)]]) })
+    const u = userEvent.setup()
+    render(<ConteoFlujo fuente={fuente()} />)
+    await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
+    expect(screen.getByTestId('quedaron-sin').parentElement?.textContent).toMatch(/entrá, completalo y volvé a terminar/)
+    expect((screen.getByRole('button', { name: /Bodega ficticia/ }) as HTMLButtonElement).disabled).toBe(true)   // sin empezar: sigue cerrado
+    await entrar(u)
+    await u.click(screen.getByTestId('prod-p3'))
+    await numero(u, '3')
+    await u.click(screen.getByTestId('guardar-seguir'))
+    await waitFor(() => expect(srv.recibidos).toHaveLength(1))
+    await u.click(await screen.findByRole('button', { name: 'Terminar conteo de Barra' }))
+    await u.click(screen.getByRole('button', { name: 'Sí, terminé' }))
+    await waitFor(() => expect(srv.recibidos.at(-1)?.envio).toMatchObject({ lugar_id: 'L1', tipo: 'completo' }))
+    expect(srv.vigentes.get('L1')?.tipo).toBe('completo')
+  })
   it('la tablet que terminó dice cómo reabrir un lugar que quedó a medias', async () => {
     localStorage.setItem('inv.conteo.terminada:aparato:local-ficticio:barra:2026-12-21', JSON.stringify({ en: 'x' }))
     srv.vigentes.set('L1', { tipo: 'parcial', lineas: new Map() })

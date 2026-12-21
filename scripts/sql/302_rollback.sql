@@ -8,9 +8,9 @@ declare v text;
 begin
   select string_agg(f.sig, ', ') into v
     from (values
-      ('public.inv_conteo_aprobar(uuid,uuid[])', '1b94dfb9f18b46e6d3ae36ba1e195ea9'),
+      ('public.inv_conteo_aprobar(uuid,uuid[])', '511289872cb04073de631f769ce2ab7e'),
       ('public.inv_consumo_real(text,text,date,date)', 'c91c89992a9e9d8b4c5998ad222b2d9c'),
-      ('public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', 'c7b161f87d1d5d4512262c98d861a81b'),
+      ('public._inv_conteo_guardar(text,text[],uuid,uuid,jsonb)', '9c3edfc5b68eead259f1bbf24d1c2311'),
       ('public._inv_conteo_catalogo(text,text)', 'c793e81732d58ac9602f097f53e741f8'),
       ('public.inv_conteo_revision(text,text,date)', '24625b50ea9730d9dd875cfceb9fa39e')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)

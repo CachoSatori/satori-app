@@ -94,7 +94,11 @@ export function confirmarEnCola(alm: AlmacenCola, id: string): void {
     if (i.estado !== 'confirmar') return i
     const pedir = new Map((i.a_confirmar ?? []).map(a => [a.producto_id, a.cantidad]))
     const lineas = i.envio.lineas.map(l => (pedir.get(l.producto_id) === l.cantidad ? { ...l, fuera_confirmado: true } : l))
-    return { ...i, envio: { ...i.envio, lineas }, estado: 'pendiente', a_confirmar: undefined }
+    // 302 · ronda 3: lo que pide confirmar y no está en este envío vino de uno anterior (la base lo conservó al fusionar).
+    // Va también, confirmado y con el mismo número: el reenvío (mismo id) solo confirma; si no, el aviso volvía siempre.
+    const extra = (i.a_confirmar ?? []).filter(a => Number.isFinite(a.cantidad) && !i.envio.lineas.some(l => l.producto_id === a.producto_id))
+      .map(a => ({ producto_id: a.producto_id, cantidad: a.cantidad, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: true }))
+    return { ...i, envio: { ...i.envio, lineas: [...lineas, ...extra] }, estado: 'pendiente', a_confirmar: undefined }
   })
 }
 

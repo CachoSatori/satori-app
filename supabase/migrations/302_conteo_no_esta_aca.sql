@@ -13,10 +13,12 @@
 --     anotado (`antes`) para quien aprueba.
 --   · El producto sale del lugar recién al APROBAR: `inv_conteo_aprobar(envío, p_sacar)`. Los que se dejan siguen en el lugar
 --     sin número y el conteo queda a medias (no ancla): eso lo aprueba SOLO el owner (decisión del dueño, 21-dic). Un conteo con
---     0 números no se aprueba nunca. No sale un producto que después volvieron a poner o a contar ahí. Sin p_sacar (app vieja) y con respuestas «no está», no se aprueba.
+--     0 números se aprueba solo si el lugar queda vacío (todo «no está» y todo sale). No sale un producto que después volvieron a poner o a contar ahí. Sin p_sacar (app vieja) y con respuestas «no está», no se aprueba.
 --     Sin ningún lugar, el producto aparece solo en «Sin ubicar» (inv_ubicar_pendientes) y en la encuesta (269), sin tocarlas.
 --   · `inv_consumo_real`: aprobado y sacado, ese lugar no pide número de ese producto esa fecha; sin otro lugar, «sin_lugar».
---   · Un envío que no cambia nada («Terminar conteo» sin contar nada nuevo) no le quita la aprobación a un lugar aprobado a medias.
+--   · Un envío que no cambia nada («Terminar conteo» sin contar nada nuevo) no le quita la aprobación a un lugar aprobado a medias,
+--     salvo que sea completo y el lugar ya no tenga faltantes: ahí entra como completo (como en la 301). Recontar el mismo número
+--     renueva su hora. Un reconteo pedido que deja el lugar sin faltantes queda completo.
 --   · `inv_conteo_revision`: «dicen que no está acá» y `cambios` (respuestas de otra persona que alguien cambió ese día).
 --   · El catálogo dice `acepta_no_esta`: una app nueva con una base vieja no ofrece el botón (la respuesta se perdería callada).
 -- Qué NO cambia: `_inv_anclas`, `inv_stock` y `_inv_banda`; quién aprueba (301); anon, nada nuevo.
@@ -112,7 +114,8 @@ begin
                     where pl.lugar_id = e.lugar_id and pl.producto_id = x.producto_id and pl.activo)), '{}')
     into v_dicen, v_quedan from public.inv_conteo_no_esta x where x.envio_id = p_envio and x.estado = 'propuesto';
   if e.aprobado_en is null and cardinality(v_quedan) > 0 and p_sacar is null then
-    raise exception 'hay % producto(s) que dicen que no están acá: actualizá la app para verlos antes de aprobar', cardinality(v_quedan) using errcode = 'P0001';
+    -- ronda 3: el texto entra por la regla «desconocido» de la app vieja (la única que pide actualizar); la nueva lo traduce a «Actualizá la app»
+    raise exception 'esta app no muestra «no está en este lugar» (pedido desconocido): actualizá la app para ver % producto(s) antes de aprobar', cardinality(v_quedan) using errcode = 'P0001';
   end if;
   if e.aprobado_en is null and not (coalesce(p_sacar, '{}') <@ v_dicen) then
     raise exception 'la lista de «dicen que no está acá» cambió: actualizá y volvé a mirarla' using errcode = '22023';
@@ -128,9 +131,6 @@ begin
   select count(*) into v_sin from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
    where pl.lugar_id = e.lugar_id and pl.activo and p.activo and not (pl.producto_id = any (coalesce(p_sacar, '{}')))   -- 302
      and not exists (select 1 from public.inv_conteo_lineas l where l.envio_id = p_envio and l.producto_id = pl.producto_id);
-  if e.aprobado_en is null and v_contados = 0 then   -- 302: tampoco uno completo donde todo «no está»
-    raise exception 'ese conteo no tiene ningún número: no hay qué aprobar' using errcode = 'P0001';
-  end if;
   if e.aprobado_en is null then
     -- 302: los que se sacan salen del lugar (como «Sacar», con quién y cuándo), salvo que DESPUÉS del conteo los hayan vuelto a
     -- poner ahí (reordenar no cuenta: sale y entra en el mismo instante) o los hayan contado ahí en una fecha posterior.
@@ -146,6 +146,12 @@ begin
                         where d.lugar_id = e.lugar_id and d.estado = 'vigente' and d.tipo <> 'prueba' and d.fecha_conteo > e.fecha_conteo
                           and l.producto_id = pl.producto_id);
     get diagnostics v_sacados = row_count;
+    -- 302 · ronda 3: sin ningún número se aprueba SOLO si el lugar queda vacío (todo «no está» y todo sale): nada inventado.
+    -- Si queda algún producto en el lugar (dejado, vuelto a poner o sin responder), no hay qué aprobar (se deshace todo).
+    if v_contados = 0 and exists (select 1 from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
+                                   where pl.lugar_id = e.lugar_id and pl.activo and p.activo) then
+      raise exception 'ese conteo no tiene ningún número: no hay qué aprobar' using errcode = 'P0001';
+    end if;
     select coalesce(jsonb_agg(p.nombre order by p.nombre), '[]') into v_siguen from public.inv_productos p
      where p.id = any (coalesce(p_sacar, '{}')) and exists (select 1 from public.inv_producto_lugar pl
                                                              where pl.lugar_id = e.lugar_id and pl.producto_id = p.id and pl.activo);
@@ -202,6 +208,7 @@ declare
   v_otro boolean;                   -- 302: la respuesta que se cambia la dio otra persona u otro aparato
   v_cambiadas jsonb := '[]';        -- 302: número de otro ↔ «no está» (nunca callado: la pantalla avisa)
   v_cambia boolean;                 -- 302
+  v_completa boolean;               -- 302 · ronda 3: con este envío el lugar queda sin faltantes
   v_descartadas jsonb := '[]';      -- 267: las líneas que no pisaron (producto y nombre), para avisar en la pantalla
 begin
   begin
@@ -368,7 +375,22 @@ begin
               left join public.inv_conteo_lineas l on l.envio_id = v_vig.id and l.producto_id = y.producto_id
               left join public.inv_conteo_no_esta x on x.envio_id = v_vig.id and x.producto_id = y.producto_id) r
       join public.inv_productos p on p.id = r.producto_id;
-    if not v_cambia then
+    -- ronda 3: pero si con este envío el lugar ya no tiene faltantes y se pidió completo («Sí, terminé» después de contar
+    -- todo con «Guardar y seguir», o el jefe sacó el único que faltaba), entra como en la 301: reemplaza y queda completo.
+    v_completa := v_pedido = 'completo' and not exists (
+      select 1 from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
+       where pl.lugar_id = v_lugar.id and pl.activo and p.activo
+         and not (pl.producto_id = any (v_no))
+         and not exists (select 1 from jsonb_array_elements(p_envio->'lineas') x where (x->>'producto_id')::uuid = pl.producto_id)
+         and not exists (select 1 from public.inv_conteo_lineas l where l.envio_id = v_vig.id and l.producto_id = pl.producto_id)
+         and not exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = v_vig.id and x.producto_id = pl.producto_id and x.estado = 'propuesto'));
+    if not v_cambia and not v_completa then
+      -- ronda 3: recontar el MISMO número renueva su hora: un envío atrasado de otra tablet no lo pisa
+      update public.inv_conteo_lineas l set contado_en = v_hora
+        from jsonb_array_elements(p_envio->'lineas') z
+       where l.envio_id = v_vig.id and l.producto_id = (z->>'producto_id')::uuid and l.cantidad = (z->>'cantidad')::numeric
+         and l.cerradas is not distinct from (z->>'cerradas')::numeric and l.fraccion is not distinct from (z->>'fraccion')::numeric
+         and coalesce(l.contado_en, v_vig.recibido_en) < v_hora;
       return jsonb_build_object('id', v_id, 'repetido', false, 'sin_cambios', true, 'tipo', v_vig.tipo, 'estado', 'vigente', 'fecha_conteo', v_fecha,
                                 'faltan', v_faltan, 'reemplazo_a', null, 'fusionadas', 0, 'viejas', jsonb_array_length(v_descartadas),
                                 'descartadas', v_descartadas, 'cambiadas', '[]'::jsonb, 'reconteo', false, 'a_confirmar', '[]'::jsonb);
@@ -394,7 +416,8 @@ begin
        and not (pl.producto_id = any (v_no))   -- 302
        and not exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = v_prev and x.producto_id = pl.producto_id and x.estado = 'propuesto')
        and not exists (select 1 from public.inv_conteo_lineas l where l.envio_id = v_prev and l.producto_id = pl.producto_id);
-    if v_faltan = 0 and (v_pedido = 'completo' or v_prev_tipo = 'completo') then v_tipo := 'completo'; end if;
+    -- ronda 3: también si el encargado pidió reconteo (un reconteo de un lugar a medias que ya tiene todo, no queda a medias)
+    if v_faltan = 0 and (v_pedido = 'completo' or v_prev_tipo = 'completo' or v_vig.reconteo_en is not null) then v_tipo := 'completo'; end if;
   end if;
 
   insert into public.inv_conteo_envios (id, location_id, area, lugar_id, fecha_conteo, empleado_id, dispositivo_id,

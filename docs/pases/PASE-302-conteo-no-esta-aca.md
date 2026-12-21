@@ -9,8 +9,12 @@
   lugar es completo. Al **aprobar**, los marcados salen del lugar, con quién y cuándo. En «Consumo» ese lugar deja de pedir
   número; sin otro lugar, «sin lugar», nunca cero.
 - **Dejar un producto en el lugar** deja el conteo a medias: solo el owner (decisión del dueño, 21-dic); al manager, 42501. Un conteo
-  con 0 números no se aprueba nunca.
-- **Un envío que no cambia nada** no le quita la aprobación a un lugar aprobado a medias (pasaba con la 301).
+  con 0 números se aprueba **solo si el lugar queda vacío** (todo «no está» y salen todos; ronda 3); si algo queda, no.
+- **Un envío que no cambia nada** no le quita la aprobación a un lugar aprobado a medias (pasaba con la 301), **salvo** que sea
+  completo y el lugar ya no tenga faltantes: entra completo, como en la 301 (ronda 3). Recontar el mismo número renueva su hora.
+- **Reconteo pedido** que con lo nuevo deja el lugar sin faltantes: queda completo aunque llegue como parcial (ronda 3).
+- **App vieja que aprueba** un conteo con «no está»: P0001 con «desconocido» y «actualizá la app» (la app vieja muestra «Ese conteo
+  ya no está: actualizá la lista», el único texto suyo que pide actualizar; la nueva, «Actualizá la app»).
 - **No cambia:** I16, reconteo, «a confirmar», `_inv_anclas`, `inv_stock`, `_inv_banda`, caja (I5), Edge ni sagrados.
 - **Esquema:** tabla `inv_conteo_no_esta` (RLS sin políticas ni permisos; se lee por la revisión), columna
   `inv_conteo_envios.cambiadas` y firma nueva `inv_conteo_aprobar(uuid, uuid[])` (se borra la de un argumento; llamarla solo con
@@ -20,15 +24,16 @@
 
 | Función (cuerpo de) | antes | después |
 |---|---|---|
-| `inv_conteo_aprobar` (301) | `ab5d5d0d5ea4d8ae672894fb69a3db50` | `1b94dfb9f18b46e6d3ae36ba1e195ea9` |
+| `inv_conteo_aprobar` (301) | `ab5d5d0d5ea4d8ae672894fb69a3db50` | `511289872cb04073de631f769ce2ab7e` |
 | `inv_consumo_real` (301) | `1c7d24bf6e25f3c6355f51fdec713bb9` | `c91c89992a9e9d8b4c5998ad222b2d9c` |
-| `_inv_conteo_guardar` (301) | `81cee1ac9010b902315bc5f00aaa8cbf` | `c7b161f87d1d5d4512262c98d861a81b` |
+| `_inv_conteo_guardar` (301) | `81cee1ac9010b902315bc5f00aaa8cbf` | `9c3edfc5b68eead259f1bbf24d1c2311` |
 | `_inv_conteo_catalogo` (301) | `f9ceb5458131d325c8bd076b3ebafff4` | `c793e81732d58ac9602f097f53e741f8` |
 | `inv_conteo_revision` (254) | `0b650949308faec3c6d8a74ede16571a` | `24625b50ea9730d9dd875cfceb9fa39e` |
 
 ## Prueba (21-dic)
 
-- **Postgres 16 local, base con la 301** (`scripts/sql/302_pruebas.py`): «302-OK 72 casos (19 mutaciones caen)», con rollback. Dos sesiones a la vez
+- **Postgres 16 local, base con la 301** (`scripts/sql/302_pruebas.py`): «302-OK 86 casos (24 mutaciones caen)», con rollback (ronda 3).
+  Los 55 casos de la 301 corridos con los cuerpos de la 302 encima: 55 de 55 (14 mutaciones caen). Dos sesiones a la vez
   (enviar, aprobar y sacar cruzados): sin trabas y sin perder respuestas.
 - **Vecina 291 con la 301 y la 302** (`291_pruebas.py --aplicada`): 40 de 40; sus mutaciones M1 y M7 buscan textos que cambiaron
   y no corren (las cubren M05 de la 301 y M08 a M10 de la 302). **P2:** triple sintético, máximo 0,3 s (tope 2 s).

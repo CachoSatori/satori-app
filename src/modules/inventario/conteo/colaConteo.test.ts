@@ -180,6 +180,25 @@ describe('cola del conteo', () => {
     expect(alm.leer()).toEqual([])
   })
 
+  it('302 · ronda 3: «Sí, están bien» de un número que vino de un envío ANTERIOR (la base lo fusionó) lo manda confirmado y el aviso no vuelve', async () => {
+    // base simulada: guarda por id; en el reintento confirma las líneas del envío guardado con la misma cantidad (regla de la 247)
+    const guardado = new Map<string, { p: string; c: number; ok: boolean }[]>()
+    const enviar = async (i: ItemCola): Promise<ResultadoEnvio> => {
+      if (!guardado.has(i.id)) guardado.set(i.id, [...i.envio.lineas.map(l => ({ p: l.producto_id, c: l.cantidad, ok: l.fuera_confirmado })), { p: 'p9', c: 40, ok: false }])
+      const ls = guardado.get(i.id)!
+      for (const l of ls) if (i.envio.lineas.some(x => x.producto_id === l.p && x.cantidad === l.c && x.fuera_confirmado)) l.ok = true
+      return { tipo: 'ok', repetido: false, tipo_guardado: 'parcial',
+        a_confirmar: ls.filter(l => !l.ok && l.p === 'p9').map(l => ({ producto_id: l.p, cantidad: l.c, fecha: null, vez_pasada: 4 })) }
+    }
+    const alm = almacenMemoria([item('id-g')])
+    await vaciar(alm, enviar)
+    expect(alm.leer()[0]).toMatchObject({ estado: 'confirmar', a_confirmar: [expect.objectContaining({ producto_id: 'p9' })] })
+    confirmarEnCola(alm, 'id-g')
+    expect(alm.leer()[0].envio.lineas).toContainEqual(expect.objectContaining({ producto_id: 'p9', cantidad: 40, fuera_confirmado: true }))
+    await vaciar(alm, enviar)
+    expect(alm.leer()).toEqual([])
+  })
+
   it('a confirmar: solo se confirma la MISMA cantidad; «Que lo vea el encargado» lo saca del aparato', () => {
     const alm = almacenMemoria([item('id-d', { estado: 'confirmar', a_confirmar: [{ producto_id: 'p1', cantidad: 7, fecha: null, vez_pasada: 1 }] })])
     confirmarEnCola(alm, 'id-d')

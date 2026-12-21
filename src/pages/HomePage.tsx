@@ -19,6 +19,7 @@ import { avisoClub, canjesEnBloque } from '../modules/club/alertasInicio'
 import { CumplesInicio } from '../modules/club/CumplesInicio'
 import { CambiosProveedoresInicio } from './CambiosProveedoresInicio'
 import { FacturasSueltasInicio } from './FacturasSueltasInicio'
+import { RecetasParaPublicarInicio } from './RecetasParaPublicarInicio'
 
 // La lista de módulos vive en `shared/layout/modulos.ts`: es la misma fuente del menú global (B3).
 
@@ -394,6 +395,9 @@ export default function HomePage() {
 
           {/* Mig 274: facturas electrónicas sueltas (owner, contador y manager de su local; con 0 no se dibuja) */}
           <FacturasSueltasInicio key={`fe-${usuario}`} rol={role} usuario={usuario} onIr={path => navigate(path)} />
+
+          {/* Recetario PR 5 (mig 292): recetas que mandaron los jefes, para publicar (owner y contador; con 0 no se dibuja) */}
+          <RecetasParaPublicarInicio key={`rc-${usuario}`} rol={role} usuario={usuario} onIr={path => navigate(path)} />
 
           {gestionaClub && <ClubParaRevisar alertas={clubAlertas} onIr={path => navigate(path)} />}
           {/* mig 173: cumpleaños de socios en los próximos días, con WhatsApp (owner y manager) */}

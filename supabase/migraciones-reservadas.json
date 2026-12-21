@@ -1212,7 +1212,7 @@
       "nombre": "conteo_rol_nulo",
       "bloque": "operacion3",
       "rama": "claude/conteo-permisos-inactivos",
-      "destino": "Seguridad (hallazgo del verificador del #604): con get_my_role() null (cuenta inactiva) el control «if not (rol...)» no frenaba en 7 funciones del conteo: inv_aparato_codigo, inv_aparato_revocar, inv_aparatos, inv_conteo_area_configurar, inv_conteo_pedir_reconteo, inv_conteo_aprobar e inv_conteo_confirmar_fuera. Pasa a «is not true», una línea por función, con guarda md5. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 295. El Recetario PR 6 (293 en staging) se renumera a la 297 (R16). PR en borrador con firma."
+      "destino": "Seguridad (hallazgo del verificador del #604): con get_my_role() null (cuenta inactiva) el control «if not (rol...)» no frenaba en 8 funciones del conteo: inv_aparato_codigo, inv_aparato_revocar, inv_aparatos, inv_conteo_area_configurar, inv_conteo_pedir_reconteo, inv_conteo_aprobar, inv_conteo_confirmar_fuera e inv_encuesta_propuestas. Pasa a «is not true», una línea por función, con guarda md5. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Entra después de la 295. El Recetario PR 6 (293 en staging) se renumera a la 298 (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

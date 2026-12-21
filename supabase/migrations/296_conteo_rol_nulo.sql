@@ -1,18 +1,18 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 296 · Una cuenta inactiva no pasa el control de rol en 7 funciones del conteo           ║
+-- ║ 296 · Una cuenta inactiva no pasa el control de rol en 8 funciones del conteo           ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
--- ⛔ Lleva la firma del dueño antes del merge. Hallazgo del verificador del #604 (21-dic); viene de la 244, la 247 y la 254.
+-- ⛔ Lleva la firma del dueño antes del merge. Hallazgo del verificador del #604 (21-dic); viene de la 244, la 247, la 254 y la 269.
 --
 -- Causa: el control era «if not (rol = 'owner' or (rol = 'manager' and …)) then error». `get_my_role()` da NULL para una cuenta
 --   inactiva o sin perfil; NOT NULL es NULL y el IF no entra: la función seguía de largo. Pide sesión iniciada (anon no tiene
 --   EXECUTE).
--- Qué cambia: UNA línea por función, a «if (…) is not true then error». Owner y manager de su local, igual que antes; el resto,
+-- Qué cambia: UNA línea por función, a «if (…) is not true then error» (en `inv_encuesta_propuestas`, con la variable del rol). Owner y manager de su local, igual que antes; el resto,
 --   el mismo 42501. La 295 no se toca (la excepción I16 del owner sigue).
 -- Otros caminos (prod, 21-dic, solo lectura): las demás funciones con rol preguntan «is null» o pasan por una función de ayuda
---   que da false; estas 7 son las únicas con el patrón.
+--   que da false. Con este patrón, el verificador encontró solo estas 8 entre las SECURITY DEFINER.
 -- No toca tablas, datos, permisos de ejecución, caja (I5) ni sagrados. Sin pg_net.
--- Guarda: md5 de los 7 cuerpos vigentes. Si alguno no coincide, se para sin tocar nada. Entra después de la 295.
+-- Guarda: md5 de los 8 cuerpos vigentes. Si alguno no coincide, se para sin tocar nada. Entra después de la 295.
 -- Vuelta atrás: scripts/sql/296_rollback.sql. Pruebas: scripts/sql/296_pruebas.py.
 
 begin;
@@ -28,7 +28,8 @@ begin
       ('public.inv_conteo_area_configurar(text,text,date,boolean)', '6089de1c961be87dabb4ce29a2690e02'),
       ('public.inv_conteo_pedir_reconteo(uuid,text)', 'b961d18e54aa738a02707a0a7c78364e'),
       ('public.inv_conteo_aprobar(uuid)', 'd0869db8072ee7379ee70ef44583074c'),
-      ('public.inv_conteo_confirmar_fuera(uuid,uuid[])', '59d83dfff9dde36a76c5649d0fcf30d2')) f(sig, huella)
+      ('public.inv_conteo_confirmar_fuera(uuid,uuid[])', '59d83dfff9dde36a76c5649d0fcf30d2'),
+      ('public.inv_encuesta_propuestas(text,text)', '42370406ad5243d5172e6eb370bbd0bc')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
   if v is not null then
@@ -190,6 +191,59 @@ begin
    where envio_id = p_envio and fuera_banda and not fuera_confirmado and producto_id = any (coalesce(p_productos, array[]::uuid[]));
   get diagnostics v_n = row_count;
   return jsonb_build_object('id', p_envio, 'confirmadas', v_n, 'a_confirmar', public._inv_conteo_a_confirmar(p_envio, true));
+end $$;
+
+create or replace function public.inv_encuesta_propuestas(p_local text, p_estado text default 'pendiente')
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_rol text := (select public.get_my_role())::text;
+begin
+  if p_local is null or (v_rol = 'owner' or (v_rol = 'manager' and public.puede_ver_local_estricto(p_local))) is not true then   -- 296: sin rol (cuenta inactiva) no pasa
+    raise exception 'no podés ver la encuesta de ubicación de este local' using errcode = '42501';
+  end if;
+  if p_estado is not null and p_estado not in ('pendiente', 'aplicada', 'descartada', 'borrador') then
+    raise exception 'estado desconocido' using errcode = '22023';
+  end if;
+  return coalesce((
+    with x as (
+      select r.*, p.nombre, p.unidad, p.area as area_producto
+        from public.inv_ubicacion_propuestas r join public.inv_productos p on p.id = r.producto_id
+       where r.location_id = p_local and (p_estado is null or r.estado = p_estado)
+    )
+    select jsonb_agg(jsonb_build_object(
+             'id', x.id, 'producto_id', x.producto_id, 'nombre', x.nombre, 'unidad', x.unidad,
+             'encuesta_area', x.encuesta_area, 'area_elegida', x.area_elegida, 'estado', x.estado,
+             'no_se_usa', x.no_se_usa, 'no_se', x.no_se,
+             'presentacion', x.presentacion, 'presentacion_otra', x.presentacion_otra,
+             'lugares', coalesce((select jsonb_agg(jsonb_build_object('id', lg.id, 'nombre', lg.nombre, 'area', lg.area)
+                                                   order by lg.orden, lg.nombre, lg.id)
+                                    from public.inv_lugares lg where lg.id = any (x.lugares)), '[]'::jsonb),
+             'quien', (select e.nombre from public._inv_conteo_empleados(p_local) e where e.id = x.empleado_id),
+             'aparato', (select dd.nombre from public.inv_dispositivos dd where dd.id = x.aparato_id),
+             'respondido_en', x.respondido_en, 'enviado_en', x.enviado_en,
+             'conflictos', to_jsonb(array_remove(array[
+               -- el mismo producto en Barra por uno y en Cocina por otro (¿lo comparten o se confundieron?)
+               case when x.area_elegida is not null and exists (
+                      select 1 from x y where y.producto_id = x.producto_id and y.id <> x.id
+                                          and y.area_elegida is not null and y.area_elegida <> x.area_elegida)
+                    then 'barra_y_cocina' end,
+               case when x.no_se then 'no_se' end,
+               case when x.no_se_usa then 'no_se_usa' end,
+               -- misma área, otros lugares
+               case when x.area_elegida is not null and exists (
+                      select 1 from x y where y.producto_id = x.producto_id and y.id <> x.id
+                                          and y.area_elegida = x.area_elegida
+                                          and not (y.lugares @> x.lugares and x.lugares @> y.lugares))
+                    then 'lugares_distintos' end,
+               -- inv_ubicar no lo dejaría: el área del producto no admite esa área (247)
+               case when x.area_elegida is not null and not public._inv_area_admite(x.area_elegida, x.area_producto)
+                    then 'area_no_admite' end,
+               -- mientras tanto alguien ya lo ubicó
+               case when exists (select 1 from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id
+                                  where pl.producto_id = x.producto_id and pl.activo and lg.baja_en is null
+                                    and lg.location_id = p_local)
+                    then 'ya_tiene_lugar' end], null)))
+           order by x.nombre, x.producto_id, x.encuesta_area, x.enviado_en, x.id)
+      from x), '[]'::jsonb);
 end $$;
 
 commit;

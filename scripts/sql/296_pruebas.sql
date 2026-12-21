@@ -1,4 +1,4 @@
--- 296_pruebas · Una cuenta inactiva o sin perfil recibe 42501 en las 7 funciones del conteo; owner y manager siguen igual.
+-- 296_pruebas · Una cuenta inactiva o sin perfil recibe 42501 en las 8 funciones del conteo; owner y manager siguen igual.
 -- STAGING con la 295 aplicada, en UNA transacción que termina en error y descarta todo. Nunca prod. Todo ficticio. Se arma con
 -- scripts/sql/296_pruebas.py: «-- @@296@@» → la 296, «-- @@296R@@» → su rollback. Resultado: «296-OK …» o «296-FALLAN …».
 -- OW owner · MA manager del local · MB manager de otro local · CO contador · IN inactiva · NP usuario sin perfil.
@@ -43,6 +43,7 @@ create function pg_temp.casos() returns table (f text, q text) language sql as $
   ('area', 'select public.inv_conteo_area_configurar(''p296a'', ''barra'', date ''2026-12-14'', true)'),
   ('reconteo', format('select public.inv_conteo_pedir_reconteo(%L, ''motivo ficticio'')', pg_temp.k('E2'))),
   ('aprobar', format('select public.inv_conteo_aprobar(%L)', pg_temp.k('E2'))),
+  ('propuestas', 'select public.inv_encuesta_propuestas(''p296a'', null)'),
   ('confirmar', format('select public.inv_conteo_confirmar_fuera(%L, array[%L]::uuid[])', pg_temp.k('E1'), pg_temp.k('P1'))) $f$;
 create function pg_temp.cuantas(p_k text, p_patron text) returns text language plpgsql as $f$
 declare c record; n int := 0; d text := ''; v text;
@@ -51,33 +52,33 @@ begin
   return n || ' ' || d;
 end $f$;
 create temp table _acl on commit drop as select oid, proacl::text a from pg_proc where pronamespace = 'public'::regnamespace and proname in
-  ('inv_aparato_codigo', 'inv_aparato_revocar', 'inv_aparatos', 'inv_conteo_area_configurar', 'inv_conteo_pedir_reconteo', 'inv_conteo_aprobar', 'inv_conteo_confirmar_fuera');
+  ('inv_aparato_codigo', 'inv_aparato_revocar', 'inv_aparatos', 'inv_conteo_area_configurar', 'inv_conteo_pedir_reconteo', 'inv_conteo_aprobar', 'inv_conteo_confirmar_fuera', 'inv_encuesta_propuestas');
 
 do $a$ declare v text; begin
-  v := pg_temp.cuantas('IN', 'ok'); perform pg_temp.r('T0 antes: la inactiva pasa en las 7 (la prueba distingue)', v like '7 %', v);
+  v := pg_temp.cuantas('IN', 'ok'); perform pg_temp.r('T0 antes: la inactiva pasa en las 8 (la prueba distingue)', v like '8 %', v);
 end $a$;
 
 -- @@296@@
 
 do $b$ declare v text; k text; begin
   foreach k in array array['IN', 'NP', 'CO', 'MB'] loop
-    v := pg_temp.cuantas(k, '42501%'); perform pg_temp.r('T1 ' || k || ': 42501 en las 7', v like '7 %', v);
+    v := pg_temp.cuantas(k, '42501%'); perform pg_temp.r('T1 ' || k || ': 42501 en las 8', v like '8 %', v);
   end loop;
   foreach k in array array['OW', 'MA'] loop
-    v := pg_temp.cuantas(k, 'ok'); perform pg_temp.r('T2 ' || k || ': las 7 andan', v like '7 %', v);
+    v := pg_temp.cuantas(k, 'ok'); perform pg_temp.r('T2 ' || k || ': las 8 andan', v like '8 %', v);
   end loop;
   update public.inv_conteo_envios set perfil_id = pg_temp.k('OW') where id = pg_temp.k('E2');
   v := pg_temp.como('OW', (select q from pg_temp.casos() where f = 'aprobar')); perform pg_temp.r('T3 la 295 sigue: el owner aprueba lo suyo', v = 'ok', v);
   update public.inv_conteo_envios set perfil_id = pg_temp.k('MA') where id = pg_temp.k('E2');
   v := pg_temp.como('MA', (select q from pg_temp.casos() where f = 'aprobar')); perform pg_temp.r('T4 I16 sigue para el manager', v like '42501%I16%', v);
-  perform pg_temp.r('T5 permisos de ejecución iguales; anon sin EXECUTE', (select count(*) from _acl) = 7 and not exists (select 1 from _acl x join pg_proc p using (oid)
+  perform pg_temp.r('T5 permisos de ejecución iguales; anon sin EXECUTE', (select count(*) from _acl) = 8 and not exists (select 1 from _acl x join pg_proc p using (oid)
     where p.proacl::text <> x.a or has_function_privilege('anon', p.oid, 'execute')));
 end $b$;
 
 -- @@296R@@
 
 do $c$ declare v text; begin
-  v := pg_temp.cuantas('IN', 'ok'); perform pg_temp.r('R1 con el rollback vuelve lo de antes', v like '7 %', v);
+  v := pg_temp.cuantas('IN', 'ok'); perform pg_temp.r('R1 con el rollback vuelve lo de antes', v like '8 %', v);
 end $c$;
 do $fin$ declare t int; m text; begin
   select count(*), string_agg(caso || ' [' || coalesce(det, '') || ']', ' | ') filter (where not ok) into t, m from _r296;

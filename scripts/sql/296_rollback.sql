@@ -1,4 +1,4 @@
--- 296 · Vuelta atrás: los 7 cuerpos de antes (244, 254 y 295). Reabre el agujero de la cuenta inactiva: solo si la 296 rompe algo.
+-- 296 · Vuelta atrás: los 8 cuerpos de antes (244, 254, 269 y 295). Reabre el agujero de la cuenta inactiva: solo si la 296 rompe algo.
 -- Con la 296 en el ledger de prod, va como migración nueva (regla 10).
 begin;
 create or replace function public.inv_aparato_codigo(p_local text, p_areas text[], p_nombre text)
@@ -155,5 +155,58 @@ begin
    where envio_id = p_envio and fuera_banda and not fuera_confirmado and producto_id = any (coalesce(p_productos, array[]::uuid[]));
   get diagnostics v_n = row_count;
   return jsonb_build_object('id', p_envio, 'confirmadas', v_n, 'a_confirmar', public._inv_conteo_a_confirmar(p_envio, true));
+end $$;
+
+create or replace function public.inv_encuesta_propuestas(p_local text, p_estado text default 'pendiente')
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_rol text := (select public.get_my_role())::text;
+begin
+  if p_local is null or not (v_rol = 'owner' or (v_rol = 'manager' and public.puede_ver_local_estricto(p_local))) then
+    raise exception 'no podés ver la encuesta de ubicación de este local' using errcode = '42501';
+  end if;
+  if p_estado is not null and p_estado not in ('pendiente', 'aplicada', 'descartada', 'borrador') then
+    raise exception 'estado desconocido' using errcode = '22023';
+  end if;
+  return coalesce((
+    with x as (
+      select r.*, p.nombre, p.unidad, p.area as area_producto
+        from public.inv_ubicacion_propuestas r join public.inv_productos p on p.id = r.producto_id
+       where r.location_id = p_local and (p_estado is null or r.estado = p_estado)
+    )
+    select jsonb_agg(jsonb_build_object(
+             'id', x.id, 'producto_id', x.producto_id, 'nombre', x.nombre, 'unidad', x.unidad,
+             'encuesta_area', x.encuesta_area, 'area_elegida', x.area_elegida, 'estado', x.estado,
+             'no_se_usa', x.no_se_usa, 'no_se', x.no_se,
+             'presentacion', x.presentacion, 'presentacion_otra', x.presentacion_otra,
+             'lugares', coalesce((select jsonb_agg(jsonb_build_object('id', lg.id, 'nombre', lg.nombre, 'area', lg.area)
+                                                   order by lg.orden, lg.nombre, lg.id)
+                                    from public.inv_lugares lg where lg.id = any (x.lugares)), '[]'::jsonb),
+             'quien', (select e.nombre from public._inv_conteo_empleados(p_local) e where e.id = x.empleado_id),
+             'aparato', (select dd.nombre from public.inv_dispositivos dd where dd.id = x.aparato_id),
+             'respondido_en', x.respondido_en, 'enviado_en', x.enviado_en,
+             'conflictos', to_jsonb(array_remove(array[
+               -- el mismo producto en Barra por uno y en Cocina por otro (¿lo comparten o se confundieron?)
+               case when x.area_elegida is not null and exists (
+                      select 1 from x y where y.producto_id = x.producto_id and y.id <> x.id
+                                          and y.area_elegida is not null and y.area_elegida <> x.area_elegida)
+                    then 'barra_y_cocina' end,
+               case when x.no_se then 'no_se' end,
+               case when x.no_se_usa then 'no_se_usa' end,
+               -- misma área, otros lugares
+               case when x.area_elegida is not null and exists (
+                      select 1 from x y where y.producto_id = x.producto_id and y.id <> x.id
+                                          and y.area_elegida = x.area_elegida
+                                          and not (y.lugares @> x.lugares and x.lugares @> y.lugares))
+                    then 'lugares_distintos' end,
+               -- inv_ubicar no lo dejaría: el área del producto no admite esa área (247)
+               case when x.area_elegida is not null and not public._inv_area_admite(x.area_elegida, x.area_producto)
+                    then 'area_no_admite' end,
+               -- mientras tanto alguien ya lo ubicó
+               case when exists (select 1 from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id
+                                  where pl.producto_id = x.producto_id and pl.activo and lg.baja_en is null
+                                    and lg.location_id = p_local)
+                    then 'ya_tiene_lugar' end], null)))
+           order by x.nombre, x.producto_id, x.encuesta_area, x.enviado_en, x.id)
+      from x), '[]'::jsonb);
 end $$;
 commit;

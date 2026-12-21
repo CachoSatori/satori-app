@@ -6,8 +6,8 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { parsearConciliacion, parsearGemelas, parsearPagoExactas, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion,
-         type ParExacto, type ParGemelas, type ProveedorDelPago } from '../fe/cruce'
+import { parsearConciliacion, parsearGemelas, parsearPagoExactas, parsearUnionesApp, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion, type CruceAlDia,
+         type ParGemelas, type ProveedorDelPago } from '../fe/cruce'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -62,14 +62,22 @@ async function conProveedorDelPago(c: Conciliacion): Promise<Conciliacion> {
   return proveedorDelPagoManda(c, await proveedoresDePagos(ids))
 }
 
-/** Mig 264 (P2): el cruce de 120 días Y las parejas exactas en UNA lectura (fe_pago_exactas con p_con_cruce: la base
- *  corre fe_conciliacion una sola vez, ~305 ms en prod). Si la base no tiene la 264, falla: quien llama usa getConciliacion. */
-export async function getCruceConExactas(local: string | null = null): Promise<Resultado<{ conc: Conciliacion; exactas: Map<string, ParExacto> }>> {
-  const r = await rpc('fe_pago_exactas', { p_local: local, p_con_cruce: true }, 'No se pudo leer el cruce de facturas.',
-                      d => ({ cruce: (d && typeof d === 'object' ? (d as Record<string, unknown>).cruce : null), exactas: parsearPagoExactas(d) }))
-  if (!r.ok) return r
-  if (!r.data.cruce || typeof r.data.cruce !== 'object') return { ok: false, error: 'No se pudo leer el cruce de facturas.' }
-  return { ok: true, data: { conc: await conProveedorDelPago(parsearConciliacion(r.data.cruce)), exactas: r.data.exactas } }
+const alDia = async (d: unknown): Promise<CruceAlDia | null> => {
+  const cruce = resultadoDe(d).cruce
+  if (!cruce || typeof cruce !== 'object') return null
+  return { conc: await conProveedorDelPago(parsearConciliacion(cruce)), exactas: parsearPagoExactas(d), ...parsearUnionesApp(d) }
+}
+/** Mig 300: lo que abren Caja → Pendientes y el Cruce de compras. La base une cada pago con su factura exacta 1 a 1, suelta lo
+ *  que ella unió y dejó de ser cierto, y devuelve el cruce ya al día (una sola lectura si no había nada que hacer). NO cambia
+ *  ningún pago. Si no se puede (sin la 300, sin red), la lectura de la 264; y si tampoco, el cruce solo. */
+export async function getCruceAlDia(local: string | null = null): Promise<Resultado<CruceAlDia>> {
+  for (const [fn, args] of [['fe_pago_exactas_unir', { p_local: local }], ['fe_pago_exactas', { p_local: local, p_con_cruce: true }]] as const) {
+    const r = await rpc(fn, args, 'No se pudo leer el cruce de facturas.', d => d)
+    const c = r.ok ? await alDia(r.data) : null
+    if (c) return { ok: true, data: c }
+  }
+  const r = await getConciliacion(local, 120)
+  return r.ok ? { ok: true, data: { conc: r.data, exactas: null, app: new Set(), soltadas: new Map() } } : r
 }
 
 /** «Es esta recepción» (elegir) o «Descartar» (con nota). La decisión queda con quién y cuándo. */
@@ -106,11 +114,6 @@ export function reclasificar(comprobanteId: string, clase: ClaseComprobante, des
 export function confirmarPagoGrupo(movimientoId: string, comprobantes: string[]) {
   return rpc('fe_pago_grupo_confirmar', { p_movimiento: movimientoId, p_comprobantes: comprobantes },
              'No se pudo confirmar el pago agrupado.', resultadoDe)
-}
-
-/** Mig 264: la pareja exacta 1 a 1 de cada pago sin cruce (mismo proveedor, local y moneda, total ±₡1, ≤ 7 días). */
-export function getPagoExactas(local: string | null = null): Promise<Resultado<Map<string, ParExacto>>> {
-  return rpc('fe_pago_exactas', { p_local: local, p_con_cruce: false }, 'No se pudo leer las facturas exactas de los pagos.', parsearPagoExactas)
 }
 
 /** Mig 264: une el pago con SU pareja exacta (la base la recalcula). NO cambia el pago. Se deshace como un grupo. */
@@ -212,6 +215,11 @@ export const getConfigCompras = () => leerTabla<ConfigCompras>('proveedor_compra
 export const getVinculosEmisor = () => leerTabla<VinculoEmisor>('fe_emisor_proveedor', 'cedula, supplier_id, activo')
 export const getAvisosLocales = () => leerTabla<AvisosLocal>('compras_avisos_local', 'location_id, avisos_manager')
 
+/** Mig 300: «la app une sola los pagos exactos» por local (sin fila = prendido). Aparte de getAvisosLocales: si falta la
+ *  columna, los avisos igual se leen. */
+export interface ExactasLocal { location_id: string; exactas_solas: boolean }
+export const getExactasLocales = () => leerTabla<ExactasLocal>('compras_avisos_local', 'location_id, exactas_solas')
+
 // Primero se actualiza la fila; si no había, se inserta. (Un upsert pediría permiso de update sobre la llave.)
 // La RLS no da error al que no puede escribir: devuelve 0 filas → se avisa.
 async function guardarFila(tabla: string, llave: Record<string, string>, valores: Record<string, unknown>): Promise<Resultado<null>> {
@@ -239,6 +247,10 @@ export function vincularEmisor(cedula: string, supplierId: string, activo = true
 }
 export function setAvisosManager(locationId: string, encendido: boolean) {
   return guardarFila('compras_avisos_local', { location_id: locationId }, { avisos_manager: encendido })
+}
+
+export function setExactasSolas(locationId: string, encendido: boolean) {
+  return guardarFila('compras_avisos_local', { location_id: locationId }, { exactas_solas: encendido })
 }
 
 // ── Mig 231: proveedor único (la cédula vive en el proveedor; emisor sin proveedor → alta o «no es proveedor») ─────────

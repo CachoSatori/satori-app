@@ -11,7 +11,7 @@ import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
 import { waNumber, descargarComprobantePNG, compartirComprobanteWhatsApp, puedeCompartirArchivos, type ComprobanteData } from './comprobante'
 import { comprobantePago } from './comprobanteProveedor'
 import { agruparEnvios, type ReceptorPago } from './envioPagoProveedor'
-import { SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
+import { AvisoSuelto, SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
 import { useCruceFe } from './useCruceFe'
 import PagosRepetidos from './PagosRepetidos'
 
@@ -215,6 +215,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
       await Promise.all(ids.map(id => updateMovementStatus(id, 'rechazado')))
       setSelected(prev => { const n = new Set(prev); ids.forEach(i => n.delete(i)); return n })
       onRefresh()
+      cruce.recargar()   // 300: la factura de un pago rechazado queda libre (puede ser la de otro pago de la lista)
     } finally { setSaving(false) }
   }
 
@@ -427,7 +428,8 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                                 {feCubiertas.get(r.id)!.vence ? ` (vence ${feCubiertas.get(r.id)!.vence})` : ''}: no se creó otro pendiente
                               </div>
                             )}
-                            {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} />}
+                            {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} app={cruce.app} onDeshecho={cruce.recargar} />}
+                            {!g.esPropinas && <AvisoSuelto suelto={cruce.soltadas.get(r.id)} />}
                             {!g.esPropinas && movById.get(r.id) && (
                               <SugerenciaGrupo pago={movById.get(r.id)!} conc={cruce.conc} exactas={cruce.exactas} onConfirmado={cruce.recargar} />
                             )}

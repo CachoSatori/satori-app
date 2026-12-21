@@ -1171,6 +1171,12 @@
       "bloque": "operacion3",
       "rama": "claude/fe-sueltas-fase2",
       "destino": "Fase 2 de la 274 (ESTADO cola (4), SPEC-aviso-fe-sueltas-2026-12-16): deshecho en el Cruce o en «Emisores sin proveedor» → la decisión de «Facturas sueltas» se da de baja con quién, cuándo y bitácora (disparador); fe_suelta_deshacer da de baja antes de deshacer afuera; fe_suelta_estado para el aviso del Cruce. La 287 es del PR #588. PR en borrador con firma."
+    },
+    "289": {
+      "nombre": "cc_revisar_pendientes",
+      "bloque": "operacion3",
+      "rama": "claude/cc-revisar-pendientes-289",
+      "destino": "Fase 3 de la spec servicios-cuenta-corriente (PASE-289; la 287 es de #588 y la 288 de la fase 2 de la 274). proveedor_fe_pendiente_marcar (guarda md5 = 272): marcar sin cuenta conserva la de la marca anterior. Disparadores en fe_clasificaciones (otra empresa / personal / otro local) y fe_respuestas (rechazo de Hacienda): la fila de caja_pendiente_fe pasa a «revisar» y el pendiente que creó la 272, si sigue pendiente, lleva «⚠ REVISAR …» delante (excepción I5: solo esa descripción). Nota de débito de un servicio marcado: fila «revisar» sin movimiento (aviso «Facturas de servicios sin pago»). PR en borrador con firma."
     }
   },
   "omitidas": {

@@ -2,7 +2,8 @@
 
 **Vía:** merge → Branching (única vía de esquema). **Firma:** pendiente, sobre el SHA de la cabeza del PR.
 **Plazo:** antes del **27-dic, 03:15 CR**. A esa hora `club_socios_mantenimiento` empieza a borrar altas de más de 30 días sin validar.
-**Orden:** primero #628 y #629. Si la 306 entra antes que la 305 (#619), el #619 toma número nuevo (R16).
+**Orden:** la 306 va **antes que la 307** (#634): con la 307 en el ledger de prod, la 306 queda con un número menor al último y tiene que
+renumerarse (R16). #628 y #629 ya están en main. Si la 306 entra antes que la 305 (#619), el #619 toma número nuevo (R16).
 
 ## Qué pasa y qué no
 - Se retira el control por artículo del PoS. Una factura con el descuento del socio y sin registro se le asigna desde el aviso de caja.
@@ -11,6 +12,7 @@
 - Las excepciones retiradas que estén abiertas se cierran con motivo. No se borra ninguna fila.
 - Aviso de privacidad v1.5.
 - Un registro cubre las otras facturas de su mesa solo hasta 30 minutos después: el almuerzo ya no tapa la cena.
+- Lo que caja anota a mano (sin QR) sale del aviso y **sigue en Excepciones** para el manager.
 - Una cuenta pagada con créditos no se puede asignar a un socio (la misma regla del QR).
 - No toca créditos, `club_movimientos`, `cash_movements`, cierres, sagrados ni `club-pase`.
 
@@ -118,7 +120,7 @@ select (select count(*) from public.club_visitas_socio) visitas, (select count(*
 select f.sig from (values
     ('public.club_cupon_contacto(text,jsonb)','af0f3113fd059bf03029b6c899d6ec4d'),
     ('public.club_cupon_crear(text,jsonb)','623301c4f5507b02b64b1199b17711a7'),
-    ('public.club_excepciones__nucleo(date,date,text,text)','cbec6b7b8fa56b20e3668c864085f267'),
+    ('public.club_excepciones__nucleo(date,date,text,text)','f9b2a67b83f780462f8f43ff932f94aa'),
     ('public.club_premios_generar(text)','d7d8b822dab3d8e172db7b4f6b33bbff'),
     ('public.club_primeros90_alta(uuid)','1f7f7fb7035e23fae2ad735739a948d4'),
     ('public.club_primeros90_visitas(uuid,date,integer,date)','2f8c0f7d0c517fe4d11370829c0d0edb'),
@@ -134,7 +136,7 @@ select f.sig from (values
     ('public.club_socios_mantenimiento()','750aa752de5a305f32a09e16df8468de'),
     ('public.pos_descuentos_cruce(text,date,date,text)','a7e47b6500566f344bcf821d3013f9be'),
     ('public._club_socio_activar_uso(uuid,text,timestamp with time zone,text)','91073920bffb30719528f3fd5c98cf0a'),
-    ('public._pos_descuentos_cruce_nucleo(text,date,date,text)','8c247e281dbab9cbd22624119af24030'),
+    ('public._pos_descuentos_cruce_nucleo(text,date,date,text)','17183ac13a3966a2c974aea40d1ed061'),
     ('public.club_socio_buscar_caja(text,text)','e98c8258ff982d970801e49dc8cb9624'),
     ('public.club_socio_asignar_factura(text,uuid,uuid,uuid)','b3f01c80a53b408bd532f4ae08a3ee98'),
     ('public._club_aviso_que_vale(text,text)','cb993f94b4e14e798182410077514a42')
@@ -184,11 +186,12 @@ Un turista puede anotarse como local. Se mide con [306_medir_un_solo_uso.sql](..
 ## Bitácora
 | Cuándo (CR) | Dónde | Qué |
 |---|---|---|
-| 22-dic | Postgres 16 local | Versión final: 64 casos OK, 19 mutaciones caen, 8 sesiones a la vez sin duplicados, vuelta atrás = 304 |
+| 22-dic | Postgres 16 local | Versión final: 67 casos OK, 23 mutaciones caen, 8 sesiones a la vez sin duplicados, vuelta atrás = 304 |
 | 22-dic, ~06:28 | Staging (`hwiatgic…`) | Aplicada con su fila del ledger (304 → 306; la 305 no está). 17 huellas = las de «Después». Humo igual; 2308 excepciones cerradas, 0 altas (no había) |
 | 22-dic, ~06:33 | Staging, transacción descartada | Cajero: busca, asigna, no repite la factura con otro socio, el QR activa al pendiente y las dos facturas salen del aviso. Salonero: «Sin permiso» |
 | 22-dic, ~06:36 | Staging | `analyze` de la tabla de resueltas (se agregó al final de la migración después de aplicarla) |
 | 22-dic, ~07:45 | Staging | Puesta en la versión final (delta en una transacción, ledger sigue en 306). 22 huellas = las de «Después»; humo igual. Transacción descartada, como cajero: el almuerzo cubre 20 min después y no la cena; la cuenta pagada con créditos se rechaza; v1.4 vale, v1.3 no |
+| 22-dic, ronda 3 | Staging (ledger 304, 306 y 307) | Delta de dos funciones: el cruce y Excepciones. Humo igual. Transacción descartada, como cajero: la asignada no sale en Excepciones; la anotada sí |
 
 ## Medición (P2)
 | Lectura | Antes | Después |

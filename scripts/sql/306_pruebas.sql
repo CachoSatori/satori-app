@@ -287,6 +287,25 @@ select pg_temp.r('I3 y la cena se le puede asignar a otro socio', (select j->'r'
 insert into _v values ('i5', pg_temp.asigna('MA', 'I3', 'SV', 'OP34'));
 insert into _v values ('i5b', pg_temp.como('MA', format('select public.pos_descuento_club_anotar(%L, %L, %L, %L, gen_random_uuid()) as r', 'p306a', pg_temp.k('I3'), pg_temp.k('SV'), 'Misma mesa que la visita del socio')));
 select pg_temp.r('I5 invitado tarde: no se asigna de nuevo, se anota y sale del aviso', (select j->>'error' like 'P0001:Ya usó su beneficio%' from _v where k = 'i5') and pg_temp.reg(2) = '1= 2~ 3= 4= 5-', (select string_agg(j::text, ' ') from _v where k like 'i5%') || pg_temp.reg(2));
+delete from _i; insert into _i select key from jsonb_each(pg_temp.foto('exc'));
+select pg_temp.r('I6 lo anotado a mano sale del aviso y sigue en Excepciones; lo asignado, no', (select string_agg(right(k, 1), '' order by k) from _i where k like 'DESCUENTO_SIN_RESPALDO|desc:93064%') = '35', (select string_agg(k, ' ') from _i where k like '%93064%'));
+-- cambio de mesa: leyó el QR en la 74 y pagó en la 75; su invitado paga en la 75. Un pedido abierto después de su factura es otra gente
+select pg_temp.tk('I8', 'p306a', '9306408', pg_temp.h(4, '20:30'), '75', 15);
+select pg_temp.tk('I9', 'p306a', '9306409', pg_temp.h(4, '20:40'), '75', 15);
+select pg_temp.tk('I0', 'p306a', '9306400', pg_temp.h(4, '20:55'), '75', 15);
+update public.pos_ndf_tickets t set numero_pedido = v.p, pedido_abierto_en = pg_temp.h(4, v.a) from (values ('I8','781','19:30'),('I9','782','19:50'),('I0','783','20:35')) v(k, p, a) where t.id = pg_temp.k(v.k);
+insert into public.club_visitas_socio (location_id, miembro_id, fecha, registrada_en, registrado_por, client_op_id, pos_ref, visita_clave, porcentaje, estado_beneficio, aplicar)
+select 'p306a', pg_temp.k('SV'), public._pos_jornada(now()) - 4, pg_temp.h(4, '20:00'), pg_temp.k('CA'), gen_random_uuid(),
+       jsonb_build_object('modo', 'pedido', 'pedido', '781', 'mesa', '74', 'area', 'S', 'abierto_en', pg_temp.h(4, '19:30'), 'hora', pg_temp.h(4, '20:00')), 'pedido:781', 15, 'aplica', '{}'::jsonb;
+select pg_temp.r('I7 se cambió de mesa: cubre a su invitado en la nueva, no al pedido que se abrió después', pg_temp.reg(4) = '0- 8= 9~', pg_temp.reg(4));
+-- anotada a mano y después leída de verdad: vale el registro, no la nota
+insert into _v values ('i8', pg_temp.como('MA', format('select public.pos_descuento_club_anotar(%L, %L, %L, null, gen_random_uuid()) as r', 'p306a', pg_temp.k('I0'), pg_temp.k('SV'))));
+insert into public.club_visitas_socio (location_id, miembro_id, fecha, registrada_en, registrado_por, client_op_id, pos_ref, visita_clave, porcentaje, estado_beneficio, aplicar)
+select 'p306a', pg_temp.k('N3'), public._pos_jornada(now()) - 4, pg_temp.h(4, '20:56'), pg_temp.k('CA'), gen_random_uuid(),
+       jsonb_build_object('modo', 'factura', 'numero_factura', '9306400', 'mesa', '75', 'area', 'S', 'hora', pg_temp.h(4, '20:55')), 'factura:9306400', 15, 'aplica', '{}'::jsonb;
+select pg_temp.r('I8 anotada y después registrada: respalda', (select not (j ? 'error') from _v where k = 'i8')
+  and (select x.registro = 'club_socio' from public._pos_descuentos_cruce_nucleo('p306a', public._pos_jornada(now()) - 4, public._pos_jornada(now()) - 4, null) x where x.numero_factura = '9306400')
+  and not exists (select 1 from jsonb_each(pg_temp.foto('exc')) e where e.key like 'DESCUENTO_SIN_RESPALDO|desc:9306400%'), (select j::text from _v where k = 'i8'));
 -- pedido leído y todavía sin factura: cubre su mesa hasta 2 horas después
 select pg_temp.tk('I6', 'p306a', '9306406', pg_temp.h(3, '20:40'), '72', 15);
 select pg_temp.tk('I7', 'p306a', '9306407', pg_temp.h(3, '22:30'), '72', 15);

@@ -335,7 +335,7 @@ begin
                       and (t.fecha_registra at time zone 'America/Costa_Rica')::time < v_corte) then 'manana' else 'noche' end tu,
            public._pos_area_norm(coalesce(t.area_factura, t.area)) ar,
            public._pos_mesa_norm(coalesce(t.mesa_factura, t.mesa)) me,
-           t.total_crc tot, t.descuento_crc d,
+           t.total_crc tot, t.descuento_crc d, t.pedido_abierto_en ab,
            public._pos_descuento_pct(t.total_crc, t.servicio_crc, t.iva_crc, t.descuento_crc) p
       from public.pos_ndf_tickets t
      where t.local = p_location and t.estado in ('C', 'R') and t.descuento_crc > 0
@@ -384,12 +384,19 @@ begin
   ),
   -- 306: hasta cuándo un registro cubre OTRA factura de su mesa (el invitado que paga aparte). La mesa rota: lo registrado en
   -- el almuerzo no puede tapar la cena. Desde que se abrió el pedido hasta 30 minutos después de su factura (el margen de
-  -- club_cruce_detalle); sin factura todavía, hasta 2 horas después de leer el QR; sin pedido, 30 minutos a cada lado.
+  -- club_cruce_detalle); sin factura todavía, hasta 2 horas después de leer el QR; sin pedido, 30 minutos a cada lado. Vale la
+  -- mesa del QR y la de su factura (si se cambiaron de mesa). Un pedido abierto después de su última factura es otra gente.
   regv as materialized (
-    select rx.*, coalesce(rx.abre - interval '2 minutes', coalesce(f.ini, rx.hora) - interval '30 minutes') ini,
+    select rx.k, rx.rb, rx.id, rx.j, mm.ar, mm.me, f.fin ult,
+           coalesce(rx.abre - interval '2 minutes', coalesce(f.ini, rx.hora) - interval '30 minutes') ini,
            coalesce(f.fin + interval '30 minutes', rx.hora + case when rx.abre is null then interval '30 minutes' else interval '2 hours' end) fin
       from regx rx
       left join lateral (select min(z.fecha_registra) ini, max(z.fecha_registra) fin from public.pos_ndf_tickets z where z.id = any (rx.ids)) f on true
+      cross join lateral (
+        select rx.ar, rx.me
+        union
+        select public._pos_area_norm(coalesce(z.area_factura, z.area)), public._pos_mesa_norm(coalesce(z.mesa_factura, z.mesa))
+          from public.pos_ndf_tickets z where z.id = any (rx.ids)) mm(ar, me)
   ),
   -- La regla de la 284 en dos uniones con igualdad, en vez de comparar todos con todos: exacto, o misma mesa y a la misma hora.
   cand as (
@@ -399,10 +406,13 @@ begin
     union all
     select tb.id, rx.k, rx.id, false
       from tb join regv rx on rx.me = tb.me and rx.j = tb.j and tb.fr between rx.ini and rx.fin
+                                and (tb.ab is null or rx.ult is null or tb.ab <= rx.ult)
      where rx.k <> 'empleado' and (tb.ar is null or rx.ar is null or rx.ar = tb.ar)
        and (tb.b = 'otro' or rx.rb = tb.b or (rx.rb is null and tb.b in ('10', '15')))
   ),
-  x as (select distinct on (cand.tid) cand.tid, cand.k, cand.rid, cand.exacto from cand order by cand.tid, cand.exacto desc, cand.k, cand.rid)
+  -- un registro de verdad (QR, tarjeta, empleado) le gana a uno anotado a mano: el anotado no respalda en Excepciones
+  x as (select distinct on (cand.tid) cand.tid, cand.k, cand.rid, cand.exacto from cand
+         order by cand.tid, (cand.k = 'club_anotado'), cand.exacto desc, cand.k, cand.rid)
   select tb.id, tb.nf, tb.j, tb.fr, tb.tu, tb.ar, tb.me, tb.tot, tb.d, tb.p, tb.b,
          case tb.b when '10' then 'Tarjeta de referente' when '15' then 'Local Club' when '30' then 'Empleado' else 'Otro' end,
          x.tid is not null, x.k, x.rid, x.exacto
@@ -635,11 +645,12 @@ begin$b$,
        and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')
        and (t.fecha_registra < v_art or not coalesce(z.codigo_producto in (v_cfg.lc_articulo_codigo, v_cfg.lc_invitado_codigo, v_cfg.promo_articulo_codigo), false))
      group by t.id),
-  -- 306: facturas con descuento que tienen registro en la app (el mismo cruce del aviso de caja)
+  -- 306: facturas con descuento que tienen registro en la app (el mismo cruce del aviso de caja). Lo anotado a mano
+  -- («club_anotado») sale del aviso pero sigue acá: nadie leyó un QR, y lo tiene que mirar el manager.
   rgo as materialized (
     select c.ticket_id as tid
       from public._pos_descuentos_cruce_nucleo(p_location, greatest(p_desde - 1, public._pos_jornada(v_art)), p_hasta, null) c
-     where c.registrado and v_art < v_fin and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')),$b$,
+     where c.registrado and c.registro <> 'club_anotado' and v_art < v_fin and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')),$b$,
   $a$       and not coalesce(k.total, false)                                                                -- marcador sin %$a$,
   $b$       and not (t.f >= v_art and exists (select 1 from rgo where rgo.tid = t.id))                      -- 306: registrado en la app
        and not coalesce(k.total, false)                                                                -- marcador sin %$b$,

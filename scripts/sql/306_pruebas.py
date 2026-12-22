@@ -32,6 +32,10 @@ MUT = {
     'M17': ('J1', E.format(ASI, "where mv.tipo = 'canje' and", "where false and")),
     'M18': ('K1 K2 K3', "update public.club_config_global set aviso_anterior = null;"),
     'M19': ('K4', E.format('public._club_aviso_que_vale(text,text)', 'and now() < g.aviso_anterior_hasta', '')),
+    'M20': ('I6', E.format('public.club_excepciones__nucleo(date,date,text,text)', "and c.registro <> 'club_anotado' ", '')),
+    'M21': ('I7', E.format(NUC, 'and (tb.ab is null or rx.ult is null or tb.ab <= rx.ult)', '')),
+    'M22': ('I7', E.format(NUC, 'where z.id = any (rx.ids)) mm(ar, me)', 'where false) mm(ar, me)')),
+    'M23': ('I8', E.format(NUC, "(cand.k = 'club_anotado'), ", '')),
 }
 
 

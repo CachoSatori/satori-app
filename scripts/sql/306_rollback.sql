@@ -11,7 +11,7 @@ begin
     from (values
       ('public.club_cupon_contacto(text,jsonb)', 'af0f3113fd059bf03029b6c899d6ec4d'),
       ('public.club_cupon_crear(text,jsonb)', '623301c4f5507b02b64b1199b17711a7'),
-      ('public.club_excepciones__nucleo(date,date,text,text)', 'cbec6b7b8fa56b20e3668c864085f267'),
+      ('public.club_excepciones__nucleo(date,date,text,text)', 'f9b2a67b83f780462f8f43ff932f94aa'),
       ('public.club_premios_generar(text)', 'd7d8b822dab3d8e172db7b4f6b33bbff'),
       ('public.club_primeros90_alta(uuid)', '1f7f7fb7035e23fae2ad735739a948d4'),
       ('public.club_primeros90_visitas(uuid,date,integer,date)', '2f8c0f7d0c517fe4d11370829c0d0edb'),
@@ -27,7 +27,7 @@ begin
       ('public.club_socios_mantenimiento()', '750aa752de5a305f32a09e16df8468de'),
       ('public.pos_descuentos_cruce(text,date,date,text)', 'a7e47b6500566f344bcf821d3013f9be'),
       ('public._club_socio_activar_uso(uuid,text,timestamp with time zone,text)', '91073920bffb30719528f3fd5c98cf0a'),
-      ('public._pos_descuentos_cruce_nucleo(text,date,date,text)', '8c247e281dbab9cbd22624119af24030'),
+      ('public._pos_descuentos_cruce_nucleo(text,date,date,text)', '17183ac13a3966a2c974aea40d1ed061'),
       ('public.club_socio_buscar_caja(text,text)', 'e98c8258ff982d970801e49dc8cb9624'),
       ('public.club_socio_asignar_factura(text,uuid,uuid,uuid)', 'b3f01c80a53b408bd532f4ae08a3ee98'),
       ('public._club_aviso_que_vale(text,text)', 'cb993f94b4e14e798182410077514a42')
@@ -1117,11 +1117,12 @@ select pg_temp.editar('public.club_excepciones__nucleo(date,date,text,text)',
        and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')
        and (t.fecha_registra < v_art or not coalesce(z.codigo_producto in (v_cfg.lc_articulo_codigo, v_cfg.lc_invitado_codigo, v_cfg.promo_articulo_codigo), false))
      group by t.id),
-  -- 306: facturas con descuento que tienen registro en la app (el mismo cruce del aviso de caja)
+  -- 306: facturas con descuento que tienen registro en la app (el mismo cruce del aviso de caja). Lo anotado a mano
+  -- («club_anotado») sale del aviso pero sigue acá: nadie leyó un QR, y lo tiene que mirar el manager.
   rgo as materialized (
     select c.ticket_id as tid
       from public._pos_descuentos_cruce_nucleo(p_location, greatest(p_desde - 1, public._pos_jornada(v_art)), p_hasta, null) c
-     where c.registrado and v_art < v_fin and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')),$a$,
+     where c.registrado and c.registro <> 'club_anotado' and v_art < v_fin and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')),$a$,
   $b$       and t.fecha_registra >= v_ini - interval '30 days' and t.fecha_registra < v_fin
        and (p_tipo is null or p_tipo = 'DESCUENTO_SIN_RESPALDO')
      group by t.id),$b$,

@@ -157,3 +157,11 @@ h1, h2, .nombre, .cupon .etq, .saldo .num, .cuenta, .codigo, .btn, .tab, details
 .portal-qr h3 { margin: 1.2rem 0 0.2rem; font-size: 1.05rem; }
 .portal-qr input.link { margin: 0.4rem 0 0.5rem; font-size: 0.9rem; }
 .portal-qr .fila + .fila { margin-top: 0.5rem; }
+/* E8: «Guardar mi QR» del socio y su imagen a la vista (para mantenerla presionada en iPhone) */
+.guardar-qr .btn, .wallet .btn { margin-top: 0.75rem; }
+.guardar-qr p { margin: 0.4rem 0 0; }
+.guardar-qr p:empty { display: none; }
+.qr-imagen img { display: block; width: min(300px, 80vw); height: auto; margin: 0.75rem auto; border: 1px solid var(--linea); }
+.wallet-actualizar { margin-top: 1.5rem; }
+.qr-imagen canvas { display: block; width: min(300px, 80vw); height: auto; margin: 0.75rem auto; background: #fff; }
+.qr-imagen .codigo { text-align: center; }

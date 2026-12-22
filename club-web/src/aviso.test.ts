@@ -71,8 +71,8 @@ test('(19-dic) v1.4: ninguna mención a cargar o cambiar el cumpleaños «desde 
 })
 
 test('(22-dic, mig 306) v1.5: el alta no vence; nada promete borrarla a los 30 días ni validarla en caja; se registra una vez', () => {
-  expect(TEXTOS.es.alta_aviso).toContain('Su alta en el Club no vence. Guardamos sus datos también si se da de baja, y los borramos si usted nos lo pide.')
-  expect(TEXTOS.en.alta_aviso).toContain('Your Club sign-up does not expire. We keep your data even if you leave, and we delete it if you ask us to.')
+  expect(TEXTOS.es.alta_aviso).toContain('su alta en el Club no vence. Guardamos sus datos también si se da de baja, y los borramos si usted nos lo pide.')
+  expect(TEXTOS.en.alta_aviso).toContain('your Club sign-up does not expire. We keep your data even if you leave, and we delete it if you ask us to.')
   // la baja del portal (club_socio_baja_portal) no borra: el aviso no puede prometerlo, y dice cómo pedirlo de verdad
   expect(TEXTOS.es.alta_aviso).toContain('para ver, corregir o borrar sus datos, o para dejar el Club, escríbanos a satorisushibar@gmail.com')
   expect(TEXTOS.es.alta_aviso).toContain('también puede darse de baja desde su portal; eso no borra sus datos.')

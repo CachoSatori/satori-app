@@ -6,8 +6,8 @@
  *   /p/{token}    portal del referente: saldo, QR para compartir, «Canjear» (código de 10 min) e historial
  *   /k/{codigo6}  código de canje: lo lee la caja; abierto en un navegador, solo un aviso
  *   /s/{codigo9}  QR fijo del socio del Local Club: lo lee la caja; abierto en un navegador, solo un aviso
- *   /alta         autoalta del socio (LC-DES-07): nombre + WhatsApp + mayor de 18 + cumpleaños opcional (D6 A) + aviso
- *                 de privacidad + Turnstile → pendiente
+ *   /alta         autoalta del socio (LC-DES-07): nombre + WhatsApp + mayor de 18 + aviso de privacidad + Turnstile →
+ *                 pendiente (E8: el cumpleaños se da en el portal; al terminar, «Guardar mi QR»)
  *   /w/{token}    botón «Canjear» del pase de Wallet (token de pase, CLUB-AUD-69): solo genera el código de canje; el
  *                 token sale de la barra apenas carga (como /p/ y /b/)
  *   /b/{llave32}  baja del turista (LC-PRIV + 136): borra su contacto con la llave de baja que trae cada mensaje
@@ -33,6 +33,8 @@ import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
 import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
+import { BENEFICIO_ALTA, beneficioVigente } from './beneficio'
+import { IMAGEN, accionGuardar, archivoQrSocio, esIOS, imagenQrSocio } from './guardarQr'
 import { leerEncargado, textosEncargado } from './encargado'
 
 let idioma: Idioma = idiomaInicial()
@@ -87,12 +89,12 @@ const num = (n: number) => new Intl.NumberFormat(idioma === 'es' ? 'es-CR' : 'en
 /** ₡ con separador de miles fijo, igual que el pase: «₡36.000» (ES) / «₡36,000» (EN). */
 const colones = (n: number) => '₡' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, idioma === 'es' ? '.' : ',')
 
-async function qr(texto: string, etiqueta: string): Promise<HTMLCanvasElement> {
+async function qr(texto: string, etiqueta: string, ancho = 560): Promise<HTMLCanvasElement> {
   const { toCanvas } = await import('qrcode')
   const c = document.createElement('canvas')
   c.setAttribute('role', 'img'); c.setAttribute('aria-label', etiqueta)
-  await toCanvas(c, texto, { width: 560, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0d0d0d', light: '#ffffff' } })
-  // qrcode fija width/height en línea (560px) y pisa el CSS: se quitan para que el QR entre en la pantalla.
+  await toCanvas(c, texto, { width: ancho, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0d0d0d', light: '#ffffff' } })
+  // qrcode fija width/height en línea y pisa el CSS: se quitan para que el QR entre en la pantalla.
   c.style.removeProperty('width'); c.style.removeProperty('height')
   return c
 }
@@ -305,6 +307,8 @@ interface Portal {
     cortesias: Array<{ sorpresa: boolean; cantidad: number; motivo: string; vence_en: string | null }> | null
     /** mig 179: el link de reserva (OpenTable) del local del socio, tal cual; null si el local no tiene */
     reserva_url?: string | null
+    /** las promociones vigentes ahora para sus roles (A3); de acá sale «Su beneficio hoy» (beneficio.ts) */
+    promociones?: unknown
   } | null
   /** 167: reseña de Google cada N visitas (la base decide si toca y de qué local); null si no toca */
   resena?: ResenaSocio | null
@@ -513,10 +517,55 @@ async function paginaPortal(token: string) {
   ]
   pintar(
     h('h1', {}, t.portal_hola(p.nombre)),
-    botonWallet(token, true),   // B2: un pase por persona (socio y/o anfitrión); en el portal, también «Actualizar mi pase»
+    botonWallet(token, !!p.socio),   // B2: un pase por persona (socio y/o anfitrión)
+    p.socio?.codigo_socio ? seccionGuardarQr(p.socio.codigo_socio) : null,   // E8: a la vista sin bajar; con Wallet, segundo
     seccionEncargado(token),    // mig 283: si es encargado de algún negocio, una sección por negocio (si no, nada)
     ...pestanas(p.socio ? [tarjetaResena(token, p), seccionSocio(token, p.socio)].filter((x): x is HTMLElement => !!x) : [], anfitrion),
+    botonActualizarPase(token),   // E8: al final, ya no compite con los botones principales
   )
+}
+
+/**
+ * E8 (22-dic) · «Guardar mi QR»: el socio se queda con su QR aunque cierre la página (guardarQr.ts). La imagen se prepara al
+ * dibujar el botón (es solo un QR y texto) para poder compartirla DENTRO del toque, que es lo que exige iOS.
+ */
+function seccionGuardarQr(codigo: string): HTMLElement {
+  const x = t   // el idioma con el que se dibujó
+  const estado = h('p', { class: 'sub', role: 'status' })
+  const vista = h('div', { class: 'qr-imagen' })
+  const decir = (txt: string) => { estado.textContent = txt; anunciar(txt) }
+  let lista: { archivo: File; src: string } | null = null
+  const preparar = async () => {
+    if (lista) return lista
+    const c = await imagenQrSocio(await qr(urlSocio(codigo), `QR ${codigo}`, IMAGEN.qr), codigo, { titulo: x.qr_img_titulo, uso: x.qr_img_uso })
+    const b = await new Promise<Blob>((ok, mal) => c.toBlob(v => (v ? ok(v) : mal(new Error('sin imagen'))), 'image/png'))
+    return (lista = { archivo: new File([b], archivoQrSocio(codigo), { type: 'image/png' }), src: c.toDataURL('image/png') })
+  }
+  const mostrar = (src: string, txt: string) => {
+    vista.replaceChildren(h('img', { src, alt: `${x.qr_img_titulo}: ${codigo}`, width: String(IMAGEN.ancho), height: String(IMAGEN.alto) }))
+    decir(txt)
+  }
+  const boton = h('button', { type: 'button', class: WALLET_GOOGLE_ACTIVO ? 'btn sec' : 'btn' }, x.qr_guardar) as HTMLButtonElement
+  boton.addEventListener('click', async () => {
+    boton.disabled = true
+    try {
+      const { archivo, src } = lista ?? await preparar()
+      const accion = accionGuardar(navigator)
+      if (accion === 'descargar') {
+        mostrar(src, x.qr_guardar_listo)
+        ;(await import('./tarjetaReferente')).bajarArchivo(archivo, archivo.name)
+      } else if (accion === 'mostrar') mostrar(src, x.qr_guardar_presione)
+      else {
+        try { await navigator.share({ files: [archivo] }) }
+        catch (e) { if ((e as { name?: string })?.name !== 'AbortError') mostrar(src, x.qr_guardar_presione) }
+      }
+    } catch { decir(x.qr_guardar_error) }
+    finally { boton.disabled = false }
+  })
+  void preparar().catch(() => { /* se reintenta al tocar */ })
+  return h('div', { class: 'guardar-qr' }, boton,
+    h('p', { class: 'sub' }, x.qr_guardar_txt, esIOS(navigator) && accionGuardar(navigator) === 'compartir' ? ` ${x.qr_guardar_ios}` : ''),
+    estado, vista)
 }
 
 // ── Mig 283: el portal del ENCARGADO de un negocio ──
@@ -551,11 +600,10 @@ function seccionEncargado(token: string): HTMLElement {
 }
 
 // ── B2: «Agregar a Google Wallet» (apagado por flag hasta desplegar el Edge) ──
-// (12-nov) En el portal, además, «Actualizar mi pase»: el piloto no tiene sincronización automática.
-function botonWallet(token: string, conActualizar = false): HTMLElement | null {
+function botonWallet(token: string, principal = false): HTMLElement | null {
   if (!WALLET_GOOGLE_ACTIVO || !/^[0-9a-f]{64}$/.test(token)) return null
   const err = h('div')
-  const b = h('button', { type: 'button', class: 'btn sec' }, t.wallet_boton) as HTMLButtonElement
+  const b = h('button', { type: 'button', class: principal ? 'btn' : 'btn sec' }, t.wallet_boton) as HTMLButtonElement
   b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = t.wallet_generando; err.replaceChildren()
     const r = await api<{ url: string }>(`portal/${token}/wallet`, { method: 'POST' })
@@ -563,7 +611,13 @@ function botonWallet(token: string, conActualizar = false): HTMLElement | null {
     b.disabled = false; b.textContent = t.wallet_boton
     err.append(avisoEl('err', r.ok ? t.wallet_error : r.error === 'servicio' || r.error === 'servicio_no_disponible' ? t.wallet_error : msgError(r.error)))
   })
-  if (!conActualizar) return h('div', { class: 'wallet' }, b, err)
+  return h('div', { class: 'wallet' }, b, err)
+}
+
+/** (12-nov) «Actualizar mi pase»: el piloto no tiene sincronización automática. E8: secundario, al final del portal. */
+function botonActualizarPase(token: string): HTMLElement | null {
+  if (!WALLET_GOOGLE_ACTIVO || !/^[0-9a-f]{64}$/.test(token)) return null
+  const err = h('div')
   const act = h('button', { type: 'button', class: 'btn sec' }, t.wallet_actualizar) as HTMLButtonElement
   act.addEventListener('click', async () => {
     act.disabled = true; act.textContent = t.wallet_actualizando; err.replaceChildren()
@@ -574,7 +628,7 @@ function botonWallet(token: string, conActualizar = false): HTMLElement | null {
     if (r.ok && r.data?.resultado === 'baja') { err.append(avisoEl('ok', t.wallet_baja)); return }
     err.append(avisoEl('err', !r.ok && r.error !== 'servicio' && r.error !== 'servicio_no_disponible' ? msgError(r.error) : t.wallet_actualizar_error))
   })
-  return h('div', { class: 'wallet' }, b, act, err)
+  return h('div', { class: 'wallet-actualizar' }, act, err)
 }
 
 // ── LC-A2: socio del Local Club ──────────────────────────────────────────────
@@ -590,6 +644,10 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
   const baja = h('button', { type: 'button', class: 'btn sec' }, t.socio_baja_boton) as HTMLButtonElement
   const activo = socio.estado === 'activo'
   const cort = socio.cortesias ?? []
+  // E8: activo → la promo vigente que manda la base (la misma que aplica la caja); pendiente → lo que dice el alta
+  const vigente = beneficioVigente(socio.promociones)
+  const beneficio = !activo ? t.alta_beneficio(BENEFICIO_ALTA)
+    : vigente === null ? null : vigente ? t.socio_beneficio(vigente) : t.socio_sin_beneficio
   const sorpresas = cort.filter(c => c.motivo === 'promo').reduce((n, c) => n + c.cantidad, 0)
   const premios = cort.filter(c => c.motivo === 'premio_referido')
   // mig 168: «Visita 2 de 4» de los primeros 90 días; se pide aparte y, si falla o no corresponde, no se muestra nada
@@ -630,9 +688,10 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
   const cumpleBox = seccionCumple(token)
   const sec = h('section', { class: 'tarjeta', 'aria-label': t.socio_titulo },
     h('h2', {}, t.socio_titulo),
+    beneficio && h('p', { class: 'beneficio' }, h('strong', {}, beneficio)),
     h('p', {}, activo ? t.socio_activo : t.socio_pendiente),
     // Club compartido (08-nov): texto genérico, no la promo de un local
-    activo && h('p', {}, h('strong', {}, t.socio_vale_todos)),
+    activo && vigente !== '' && h('p', {}, t.socio_vale_todos),
     activo && sorpresas > 0 && h('p', {}, t.socio_sorpresa(sorpresas)),
     ...premios.map(p => h('p', {}, t.socio_premio(p.vence_en ? fecha(p.vence_en + 'T12:00:00-06:00', false) : '—'))),
     activo && socio.visitas_mes != null && h('p', { class: 'sub' }, t.socio_visitas(socio.visitas_mes)),
@@ -650,7 +709,10 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
     if (!window.confirm(t.socio_baja_confirmar)) return
     baja.disabled = true; err.replaceChildren()
     const r = await api<boolean>(`portal/${token}/baja`, { method: 'POST' })
-    if (r.ok) { sec.replaceChildren(h('h2', {}, t.socio_titulo), avisoEl('ok', t.socio_baja_listo)); anunciar(t.socio_baja_listo); return }
+    if (r.ok) {
+      document.querySelector('.guardar-qr')?.remove()   // ya no es socio: su QR no identifica nada
+      sec.replaceChildren(h('h2', {}, t.socio_titulo), avisoEl('ok', t.socio_baja_listo)); anunciar(t.socio_baja_listo); return
+    }
     baja.disabled = false; err.append(avisoEl('err', msgError(r.error)))
   })
   return sec
@@ -736,13 +798,8 @@ async function paginaAlta() {
   const nombre = h('input', { type: 'text', id: 'a-nombre', autocomplete: 'name', maxlength: '80' }) as HTMLInputElement
   const wa = h('input', { type: 'tel', id: 'a-wa', autocomplete: 'tel', inputmode: 'tel', maxlength: '32' }) as HTMLInputElement
   const ok = h('input', { type: 'checkbox', id: 'a-ok' }) as HTMLInputElement
-  // D6 A (14-nov): mayor de 18 obligatorio; cumpleaños opcional (día y mes, sin año) con permiso explícito
+  // D6 A (14-nov): mayor de 18 obligatorio. E8 (22-dic): el cumpleaños ya no se pide acá, se da en el portal («Su cumpleaños»)
   const mayor = h('input', { type: 'checkbox', id: 'a-mayor' }) as HTMLInputElement
-  const cDia = h('select', { id: 'a-cdia' }, h('option', { value: '' }, '—'),
-    ...Array.from({ length: 31 }, (_, i) => h('option', { value: String(i + 1) }, String(i + 1)))) as HTMLSelectElement
-  const cMes = h('select', { id: 'a-cmes' }, h('option', { value: '' }, '—'),
-    ...t.meses.map((m, i) => h('option', { value: String(i + 1) }, m))) as HTMLSelectElement
-  const cPermiso = h('input', { type: 'checkbox', id: 'a-cpermiso' }) as HTMLInputElement
   const caja = h('div', { class: 'turnstile' })
   const enviar = h('button', { type: 'submit', class: 'btn' }, t.alta_enviar) as HTMLButtonElement
   let token = ''
@@ -752,23 +809,27 @@ async function paginaAlta() {
       e.preventDefault(); err.replaceChildren()
       if (nombre.value.trim().length < 2 || !wa.value.trim() || !ok.checked || !token) { err.append(avisoEl('err', t.alta_falta)); return }
       if (!mayor.checked) { err.append(avisoEl('err', t.alta_mayor_falta)); return }
-      const cumple = validarCumple(cDia.value, cMes.value, cPermiso.checked)
-      if (!cumple.ok) { err.append(avisoEl('err', cumple.error === 'falta' ? t.alta_cumple_falta : t.alta_cumple_invalido)); return }
       if (filaLocal.childElementCount > 0) localElegido = selLocal.value
       if (filaLocal.childElementCount > 0 && !localElegido) { err.append(avisoEl('err', t.alta_local_falta)); return }
       enviar.disabled = true; enviar.textContent = t.alta_enviando
       const r = await api<{ ok: boolean; portal?: string }>('alta', { method: 'POST', body: JSON.stringify({
         nombre: nombre.value, whatsapp: wa.value, acepto: AVISO_PRIVACIDAD_VERSION, ref: /^[A-HJ-NP-Z2-9]{8}$/.test(ref) ? ref : '', turnstile: token,
         mayor_edad: true,
-        ...(cumple.cumple ? { cumple_dia: cumple.cumple.dia, cumple_mes: cumple.cumple.mes, cumple_permiso: true } : {}),
         ...(localElegido ? { local: localElegido } : {}) }) })
       if (r.ok) {
         const portal = r.data?.portal
+        const link = portal && portal.startsWith(`${CLUB_BASE_URL}/p/`) ? new URL(portal).pathname : null
+        const tok = link?.split('/').pop() ?? ''
+        const guardar = h('div')
+        const abrir = link ? h('a', { class: WALLET_GOOGLE_ACTIVO ? 'btn sec' : 'btn', href: link }, t.alta_portal) : null
         pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', portal ? t.alta_listo : t.alta_listo_sin_link),
-          portal && portal.startsWith(`${CLUB_BASE_URL}/p/`)
-            ? h('a', { class: 'btn', href: new URL(portal).pathname }, t.alta_portal) : null,
           // B2: el pase en estado pendiente, al final de la autoalta (solo con el link del portal de una persona nueva)
-          portal && portal.startsWith(`${CLUB_BASE_URL}/p/`) ? botonWallet(new URL(portal).pathname.split('/').pop() ?? '') : null)
+          link ? botonWallet(tok, true) : null, guardar, abrir)
+        // E8: «Guardar mi QR» apenas termina. El código de socio lo da su portal; si no llega, queda «Abrir mi portal»
+        if (link) void api<Portal>(`portal/${tok}`).then(x => {
+          const cod = x.ok ? x.data?.socio?.codigo_socio : null
+          if (cod && guardar.isConnected) { guardar.replaceWith(seccionGuardarQr(cod)); abrir?.classList.add('sec') }
+        })
         anunciar(portal ? t.alta_listo : t.alta_listo_sin_link)
         return
       }
@@ -781,16 +842,11 @@ async function paginaAlta() {
     h('label', { for: 'a-wa' }, t.alta_whatsapp), wa,
     filaLocal,
     h('label', { class: 'check', for: 'a-mayor' }, mayor, h('span', {}, t.alta_mayor)),
-    h('fieldset', { class: 'cumple' }, h('legend', {}, t.alta_cumple),
-      h('p', { class: 'sub' }, t.alta_cumple_ayuda),
-      h('label', { for: 'a-cdia' }, t.alta_cumple_dia), cDia,
-      h('label', { for: 'a-cmes' }, t.alta_cumple_mes), cMes,
-      h('label', { class: 'check', for: 'a-cpermiso' }, cPermiso, h('span', {}, t.alta_cumple_permiso))),
-    h('details', { class: 'aviso-priv', open: true }, h('summary', {}, t.alta_aviso_titulo), ...t.alta_aviso.split('\n').map((p) => h('p', {}, p)),
+    h('details', { class: 'aviso-priv' }, h('summary', {}, t.alta_aviso_titulo), ...t.alta_aviso.split('\n').map((p) => h('p', {}, p)),
       h('p', { class: 'sub' }, `(${AVISO_PRIVACIDAD_VERSION})`)),
     h('label', { class: 'check', for: 'a-ok' }, ok, h('span', {}, t.alta_acepto)),
     caja, err, enviar)
-  pintar(h('h1', {}, t.alta_titulo), h('p', { class: 'sub' }, t.alta_sub), h('section', { class: 'tarjeta' }, form))
+  pintar(h('h1', {}, t.alta_titulo), h('p', { class: 'beneficio' }, h('strong', {}, t.alta_beneficio(BENEFICIO_ALTA))), h('p', { class: 'sub' }, t.alta_sub), h('section', { class: 'tarjeta' }, form))
   // LC-ML: con más de un local encendido (y sin uno válido en el enlace), la persona elige
   void api<LocalPub[]>('locales').then(r => {
     if (!r.ok || !Array.isArray(r.data) || r.data.length < 2 || r.data.some(l => l.id === localElegido)) return

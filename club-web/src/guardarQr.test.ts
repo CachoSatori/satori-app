@@ -1,0 +1,184 @@
+// @vitest-environment happy-dom
+// E8 (22-dic) · «Guardar mi QR»: el socio se lleva su QR aunque cierre la página. Se monta la página real (main.ts) con la
+// API y el canvas simulados (happy-dom no dibuja): el QR lo arma la librería real y acá se LEE con jsQR.
+import { test, expect, vi, beforeEach, afterEach } from 'vitest'
+import jsQR from 'jsqr'
+import { TEXTOS } from './i18n'
+import { CLUB_BASE_URL } from './qrFormato'
+import { accionGuardar, archivoQrSocio, esIOS, renglones } from './guardarQr'
+
+const t = TEXTOS.es
+const TOK = 'a'.repeat(64)
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'
+const ANDROID = 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'
+const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'
+
+const qrs: string[] = []
+const letras: string[] = []
+const bajados: string[] = []
+let portal: Record<string, unknown> | null
+vi.mock('./tarjetaReferente', () => ({ bajarArchivo: (_b: Blob, n: string) => { bajados.push(n) } }))
+
+// un contexto por canvas: guarda los píxeles del QR y, al dibujarlo en la imagen, lo lee
+type Pixeles = { data: Uint8ClampedArray; width: number; height: number }
+const pixeles = new WeakMap<object, Pixeles>()
+const contexto = (lienzo: object) => new Proxy({}, { set: () => true, get: (_o, k) => ({
+  measureText: (x: string) => ({ width: x.length * 20 }),
+  fillText: (x: string) => { letras.push(x) },
+  createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4), width, height }),
+  putImageData: (d: Pixeles) => { pixeles.set(lienzo, d) },
+  drawImage: (c: object) => { const d = pixeles.get(c)!; qrs.push(jsQR(d.data, d.width, d.height)?.data ?? 'ilegible') },
+} as Record<string | symbol, unknown>)[k] ?? (() => {}) })
+
+function navegador(ua: string, share?: (d: ShareData) => Promise<void>, canShare = true) {
+  Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true })
+  Object.defineProperty(navigator, 'share', { value: share, configurable: true })
+  Object.defineProperty(navigator, 'canShare', { value: share ? () => canShare : undefined, configurable: true })
+}
+const socio = (extra = {}) => ({ nombre: 'Ana Prueba', codigo: 'ABCD2345', personas: 0, creditos: 0, personas_proximo_credito: 3, anfitrion: false, movimientos: [],
+  socio: { estado: 'activo', desde: '2026-12-01', codigo_socio: 'ABCD2345K', beneficio: 'Vale en todos los Satori', visitas_mes: 0, cortesias: [],
+    promociones: [{ para: ['socio'], beneficio: '10 % + 1 cortesía' }], ...extra } })
+
+async function montar(ruta: string, wallet = false) {
+  document.body.innerHTML = '<main id="app"></main><p id="aviso"></p>'
+  history.replaceState(null, '', ruta)
+  vi.resetModules()
+  vi.doMock('./config', async orig => ({ ...(await orig<object>()), WALLET_GOOGLE_ACTIVO: wallet }))
+  await import('./main')
+}
+const boton = () => document.querySelector<HTMLButtonElement>('.guardar-qr button')
+async function tocar() {
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  boton()!.click()
+  await vi.waitFor(() => expect(boton()!.disabled).toBe(false))
+}
+
+beforeEach(() => {
+  // el iframe de OpenTable del portal no sale a la red en la prueba
+  Object.assign((window as unknown as { happyDOM: { settings: object } }).happyDOM.settings, { disableIframePageLoading: true, handleDisabledFileLoadingAsSuccess: true })
+  qrs.length = letras.length = bajados.length = 0
+  portal = socio()
+  localStorage.setItem('club.lang', 'es')
+  sessionStorage.clear()
+  navegador(ANDROID)
+  HTMLCanvasElement.prototype.getContext = function (this: object) { return contexto(this) } as never
+  HTMLCanvasElement.prototype.toBlob = (cb: BlobCallback) => cb(new Blob(['x'], { type: 'image/png' }))
+  HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,AA=='
+  ;(window as unknown as { turnstile: unknown }).turnstile = {
+    render: (_e: HTMLElement, o: { callback: (v: string) => void }) => { o.callback('token-de-prueba'); return 'w' }, reset: () => {} }
+  globalThis.fetch = vi.fn(async (u: string | URL | Request) => {
+    const url = String(u), si = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 })
+    if (url.endsWith('/api/locales')) return si([])
+    if (url.endsWith('/api/alta')) return si({ ok: true, portal: `${CLUB_BASE_URL}/p/${TOK}` })
+    if (url.endsWith(`/api/portal/${TOK}`) && portal) return si(portal)
+    return new Response(JSON.stringify({ error: 'servicio' }), { status: 502 })
+  }) as unknown as typeof fetch
+})
+afterEach(() => { vi.doUnmock('./config') })
+
+test('portal: «Guardar mi QR» arriba de todo; en Android descarga la imagen y la deja a la vista', async () => {
+  await montar(`/p/${TOK}`)
+  await tocar()
+  expect(document.querySelector('#app > h1')!.nextElementSibling!.className).toBe('guardar-qr')
+  expect(boton()!.className).toBe('btn')
+  expect(document.body.textContent).toContain(t.qr_guardar_txt)
+  expect(bajados).toEqual([archivoQrSocio('ABCD2345K')])
+  expect(document.querySelector('.qr-imagen img')).toBeTruthy()
+})
+
+test('la imagen lleva el QR de caja, el código y para qué sirve; ni el nombre ni el link privado del portal', async () => {
+  await montar(`/p/${TOK}`)
+  await tocar()
+  expect(qrs).toEqual([`${CLUB_BASE_URL}/s/ABCD2345K`])
+  const texto = letras.join(' ').replace(/\u2009/g, '')
+  expect(texto).toContain('ABCD2345K')
+  expect(texto).toContain(t.qr_img_uso)
+  expect([...qrs, texto].join(' ')).not.toMatch(/Ana|\/p\/|a{64}/)
+})
+
+test('iPhone: comparte SOLO el archivo; si cancela, nada; si falla, la imagen a la vista', async () => {
+  const share = vi.fn<(d: ShareData) => Promise<void>>(async () => {})
+  navegador(IPHONE, share)
+  await montar(`/p/${TOK}`)
+  await tocar()
+  expect(Object.keys(share.mock.calls[0][0])).toEqual(['files'])
+  expect(share.mock.calls[0][0].files![0].name).toBe(archivoQrSocio('ABCD2345K'))
+  expect(bajados).toEqual([])
+  share.mockRejectedValueOnce(Object.assign(new Error(), { name: 'AbortError' }))
+  await tocar()
+  expect(document.querySelector('.qr-imagen img')).toBeNull()
+  share.mockRejectedValueOnce(Object.assign(new Error(), { name: 'NotAllowedError' }))
+  await tocar()
+  expect(document.querySelector('.qr-imagen img')).toBeTruthy()
+  expect(document.querySelector('.guardar-qr')!.textContent).toContain(t.qr_guardar_presione)
+})
+
+test('iPhone sin compartir archivos: la imagen a la vista con «Manténgala presionada»', async () => {
+  navegador(IPHONE)
+  await montar(`/p/${TOK}`)
+  await tocar()
+  expect(document.querySelector('.qr-imagen img')).toBeTruthy()
+  expect(document.querySelector('.guardar-qr')!.textContent).toContain('Manténgala presionada para guardarla')
+})
+
+test('con Google Wallet prendida: primero Wallet, segundo «Guardar mi QR», y «Actualizar mi pase» al final', async () => {
+  await montar(`/p/${TOK}`, true)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  const nombres = [...document.querySelectorAll('#app button')].map(b => b.textContent)
+  expect(nombres.slice(0, 2)).toEqual([t.wallet_boton, t.qr_guardar])
+  expect(nombres.at(-1)).toBe(t.wallet_actualizar)
+  expect([...document.querySelectorAll('#app .btn:not(.sec)')][0].textContent).toBe(t.wallet_boton)
+  expect(boton()!.className).toBe('btn sec')
+})
+
+async function alta() {
+  await montar('/alta')
+  await vi.waitFor(() => expect(document.getElementById('a-ok')).toBeTruthy())
+  await new Promise(r => setTimeout(r, 0))
+  ;(document.getElementById('a-nombre') as HTMLInputElement).value = 'Ana Prueba'
+  ;(document.getElementById('a-wa') as HTMLInputElement).value = '80000020'
+  for (const i of ['a-ok', 'a-mayor']) (document.getElementById(i) as HTMLInputElement).checked = true
+  document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+  await vi.waitFor(() => expect(document.body.textContent).toContain(t.alta_listo))
+}
+
+test('apenas termina el alta: «Guardar mi QR» con el código de socio, y el portal queda segundo', async () => {
+  portal = socio({ estado: 'pendiente' })
+  await alta()
+  await tocar()
+  expect(bajados).toEqual([archivoQrSocio('ABCD2345K')])
+  expect(document.querySelector('a.btn')!.className).toBe('btn sec')
+})
+
+test('si el portal no contesta al terminar el alta: queda «Abrir mi portal», sin error', async () => {
+  portal = null
+  await alta()
+  await new Promise(r => setTimeout(r, 5))
+  expect(boton()).toBeNull()
+  expect(document.querySelector('a.btn')!.textContent).toBe(t.alta_portal)
+  expect(document.querySelector('.aviso.err')).toBeNull()
+})
+
+test('portal: el activo ve la promo vigente de la base; el pendiente, lo del alta; sin promo, lo dice', async () => {
+  const beneficio = async () => { await montar(`/p/${TOK}`); await vi.waitFor(() => expect(document.querySelector('.beneficio')).toBeTruthy()); return document.querySelector('.beneficio')!.textContent }
+  expect(await beneficio()).toBe('Su beneficio hoy: 10\u00a0% de descuento + 1 cortesía.')
+  portal = socio({ promociones: [] })
+  expect(await beneficio()).toBe(t.socio_sin_beneficio)
+  portal = socio({ estado: 'pendiente', promociones: [] })
+  expect(await beneficio()).toContain('desde que la caja valide su alta')
+})
+
+test('anfitrión que no es socio: no aparece «Guardar mi QR»', async () => {
+  portal = { ...socio(), anfitrion: true, socio: null }
+  await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(document.querySelector('#app h1')).toBeTruthy())
+  expect(boton()).toBeNull()
+})
+
+test('iOS (también el iPad que se presenta como Mac), acción y renglones', () => {
+  expect(esIOS({ userAgent: IPHONE })).toBe(true)
+  expect(esIOS({ userAgent: MAC, maxTouchPoints: 5 })).toBe(true)
+  expect(esIOS({ userAgent: MAC, maxTouchPoints: 0 })).toBe(false)
+  expect(accionGuardar({ userAgent: ANDROID, share: async () => {}, canShare: () => true })).toBe('descargar')
+  expect(renglones('uno dos tres', 7, s => s.length)).toEqual(['uno dos', 'tres'])
+})

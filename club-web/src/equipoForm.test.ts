@@ -60,7 +60,6 @@ test('arriba, el negocio del link; el formulario pide lo mismo que el alta de la
   expect(document.body.textContent).toContain(t.alta_aviso_titulo)
   // ronda 3: el portal de un referente no permite cargar el cumpleaños después: la página no lo promete
   expect(document.body.textContent).toContain(t.e_cumple_ayuda)
-  expect(document.body.textContent).not.toContain(t.alta_cumple_ayuda)
   for (const l of ['es', 'en'] as const) expect(TEXTOS[l].e_cumple_ayuda, l).not.toMatch(/portal/i)
 })
 

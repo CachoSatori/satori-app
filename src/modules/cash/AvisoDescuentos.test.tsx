@@ -117,6 +117,39 @@ describe('AvisoDescuentos', () => {
     expect(op(1)).toBe(op(0)); expect(op(2)).not.toBe(op(1))
   })
 
+  it('306 · el invitado que pagó tarde: el socio ya usó su beneficio y se anota a su nombre, sin otra visita', async () => {
+    api.getDescuentosCruce.mockResolvedValue([f({ ticket_id: 'a', banda: '15', pct: 15 })])
+    api.buscarSocioCaja.mockResolvedValue([{ id: 's1', nombre: 'Socia Ficticia', ultimos4: '0001', primera_vez: false }])
+    api.asignarFacturaSocio.mockRejectedValueOnce(new Error('Ya usó su beneficio de la cena ese día: esta factura no se le puede asignar. Avisale al manager'))
+    api.anotarDescuentoClub.mockResolvedValue({ id: 'u1' })
+    render(<AvisoDescuentos local="loc" />)
+    fireEvent.click(await screen.findByText('Ver y registrar'))
+    fireEvent.click(screen.getByText('Registrar'))
+    fireEvent.change(screen.getByLabelText('Buscar socio'), { target: { value: 'Socia' } })
+    fireEvent.click(screen.getByText('Buscar'))
+    fireEvent.click(await screen.findByText(/Socia Ficticia/))
+    expect(screen.queryByText(/misma mesa/)).toBeNull()   // no se ofrece de entrada
+    fireEvent.click(screen.getByText('Asignar'))
+    fireEvent.click(await screen.findByText('Es de su misma mesa: anotar a su nombre'))
+    await waitFor(() => expect(api.anotarDescuentoClub).toHaveBeenCalledWith('loc', 'a', 's1', expect.any(String), 'Misma mesa que la visita del socio'))
+    expect(api.asignarFacturaSocio).toHaveBeenCalledTimes(1)
+  })
+
+  it('306 · otro rechazo (pagada con créditos) no ofrece anotarla', async () => {
+    api.getDescuentosCruce.mockResolvedValue([f({ ticket_id: 'a', banda: '15', pct: 15 })])
+    api.buscarSocioCaja.mockResolvedValue([{ id: 's1', nombre: 'Socia Ficticia', ultimos4: '0001', primera_vez: false }])
+    api.asignarFacturaSocio.mockRejectedValueOnce(new Error('Esa cuenta se pagó con créditos: no lleva descuento. Avisale al manager'))
+    render(<AvisoDescuentos local="loc" />)
+    fireEvent.click(await screen.findByText('Ver y registrar'))
+    fireEvent.click(screen.getByText('Registrar'))
+    fireEvent.change(screen.getByLabelText('Buscar socio'), { target: { value: 'Socia' } })
+    fireEvent.click(screen.getByText('Buscar'))
+    fireEvent.click(await screen.findByText(/Socia Ficticia/))
+    fireEvent.click(screen.getByText('Asignar'))
+    expect(await screen.findByText(/se pagó con créditos/)).toBeTruthy()
+    expect(screen.queryByText(/misma mesa/)).toBeNull()
+  })
+
   it('10 %: sigue buscando al referente y lo anota (sin visita de socio)', async () => {
     api.getDescuentosCruce.mockResolvedValue([f({ ticket_id: 'b', banda: '10', pct: 10 })])
     club.buscar.mockResolvedValue([{ id: 'r1', nombre: 'Referente Ficticio', negocio: 'Hotel Ficticio', tipo: 'referente', estado: 'activo', personas: 0, creditos: 0 }])

@@ -31,12 +31,16 @@ begin
     from (values
       ('public._pos_descuento_facturas_del_pedido(text,text,timestamp with time zone)', '75b15ec7efb7777cf745d6fdaf5b6c2d'),
       ('public._pos_descuento_ticket(text,uuid,text)', '011837c1209563943819febdbd203df8'),
+      ('public.club_cupon_contacto(text,jsonb)', 'b6dd005b88ae3ff266d6ec540780ddb7'),
+      ('public.club_cupon_crear(text,jsonb)', '2505d4779bbd797d09c2ecb6c8c7fbf5'),
       ('public.club_excepciones__nucleo(date,date,text,text)', '7528f85739dafdedad83e36f23157190'),
       ('public.club_premios_generar(text)', '01fd83b6c4760f95d609afc7f4cbad15'),
       ('public.club_primeros90_alta(uuid)', '49c0bed4db8ee047d186babfa5c019b2'),
       ('public.club_primeros90_visitas(uuid,date,integer,date)', '5348372c841e7ee0708ce60ea40af767'),
+      ('public.club_referente_autoalta_negocio(text,jsonb)', '14ef47f4f65085e1f3de9c954a3edaac'),
       ('public.club_reto_visita_con_factura(text,jsonb)', '9822d5aba8953af4937cbed6b2d30a7d'),
       ('public.club_socio_alta_caja__nucleo(text,text,text,boolean,text)', '22b73e417ac4586ddb957b168f15f415'),
+      ('public.club_socio_autoalta(jsonb)', '172c183fe8dad8667bb6f1c86e99b3da'),
       ('public.club_socio_provisional(uuid,integer)', '6c136712772ed6c8cf682a1790645bd4'),
       ('public.club_socio_sumar_rol(uuid,boolean,boolean,text)', '9536bb891f683416c2e9453623340748'),
       ('public.club_socio_tope_comida(uuid,text,timestamp with time zone)', '3ed44f6e91f0fe718193c395845a7a10'),
@@ -54,10 +58,56 @@ begin
   end if;
   if exists (select 1 from public.club_avisos_privacidad where version = 'v1.5'
               and (sha256_es, sha256_en) is distinct from
-                  ('28ab8000143618b514b4e51d6777131cf573d06aaa387436c7f870d4a3345307', '3126552ca754ca335a3bc0e995dbc9b1e186f068f43ea10c1e6a44cbf54e6fc5')) then
+                  ('27ea15d65002ab3f3935e21b3297b7379f0c1e282c34d86dba7a4a3835d66aa5', '1bb019093196885b7e10f07f3aac24e3573ba84d4830aaa7022d455e0ddf61b3')) then
     raise exception '306: ya hay un aviso v1.5 con otras huellas: se para sin tocar nada';
   end if;
 end $guarda306$;
+
+-- Lo lento primero, leyendo: qué excepciones de las que se retiran están abiertas. Recién después se toman las tablas del
+-- Club, así la caja espera lo menos posible.
+create temp table ab306 on commit drop as
+with
+vf as materialized (   -- facturas cerradas que cruzan con una visita de socio, y la principal de cada visita
+  select v.id as visita, v.location_id, v.estado_beneficio, public.club_cruce_facturas(v.location_id, v.pos_ref, null) as ids
+    from public.club_visitas_socio v),
+vt as materialized (select distinct x.tid from vf cross join lateral unnest(vf.ids) x(tid)),
+mf as materialized (   -- ídem tarjetas y cupones (con la factura elegida a mano, si hay)
+  select m.id, m.location_id, m.cupon_id,
+         case when ct.id is not null then array[ct.id] else public.club_cruce_facturas(m.location_id, m.pos_ref, m.factura_pos) end as ids
+    from public.club_movimientos m
+    left join public.club_cruces_manuales cm on cm.movimiento_id = m.id
+    left join public.pos_ndf_tickets ct on ct.local = m.location_id and ct.numero_factura = cm.numero_factura
+   where m.origen = 'app' and m.tipo = 'tarjeta' and (m.factura_pos is not null or m.pos_ref is not null)),
+mt as materialized (select distinct x.tid from mf cross join lateral unnest(mf.ids) x(tid)),
+ab as (
+  select distinct c.location_id, 'LC_SIN_REGISTRO'::text as tipo, 'lc:' || ltrim(t.numero_factura, '0') as ref
+    from public.club_config c
+    join public.pos_ndf_tickets t on t.local = c.location_id and t.estado = 'C'
+     and (c.lc_excepciones_desde is null or t.fecha_registra >= c.lc_excepciones_desde::timestamp at time zone 'America/Costa_Rica')
+    join public.pos_ndf_ticket_lines l on l.ticket_id = t.id and l.codigo_producto in (c.lc_articulo_codigo, c.lc_invitado_codigo)
+   where c.club_activo and not exists (select 1 from vt where vt.tid = t.id)
+  union all
+  select vf.location_id, 'REGISTRO_LC_SIN_856', 'visita:' || vf.visita
+    from vf join public.club_config c on c.location_id = vf.location_id and c.club_activo
+   where vf.estado_beneficio = 'aplica' and cardinality(vf.ids) > 0
+     and not exists (select 1 from public.pos_ndf_ticket_lines l where l.ticket_id = any(vf.ids)
+                       and l.codigo_producto in (c.lc_articulo_codigo, c.lc_invitado_codigo))
+  union all
+  select distinct c.location_id, 'PROMO_SIN_CUPON', 'factura:' || ltrim(t.numero_factura, '0')
+    from public.club_config c join public.pos_ndf_tickets t on t.local = c.location_id
+    join public.pos_ndf_ticket_lines l on l.ticket_id = t.id and l.codigo_producto = c.promo_articulo_codigo
+   where c.club_activo and not exists (select 1 from mt where mt.tid = t.id)
+  union all
+  select distinct mf.location_id, 'CUPON_SIN_PROMO', 'cupon:' || mf.cupon_id
+    from mf join public.club_config c on c.location_id = mf.location_id and c.club_activo and c.promo_articulo_codigo is not null
+   where mf.cupon_id is not null and cardinality(mf.ids) > 0
+     and not exists (select 1 from public.pos_ndf_ticket_lines l where l.ticket_id = any(mf.ids) and l.codigo_producto = c.promo_articulo_codigo)
+  union all
+  select m.location_id, 'SOCIO_ALTA_SIN_CONFIRMAR', 'alta:' || r.miembro_id
+    from public.club_miembro_roles r join public.club_miembros m on m.id = r.miembro_id
+    join public.club_config c on c.location_id = m.location_id and c.club_activo
+   where r.rol = 'socio' and r.registrado_por is not null and r.confirmado_en is null and r.estado in ('activo','pendiente'))
+select * from ab;
 
 -- Edita una función: cada par (viejo, nuevo) tiene que estar exactamente una vez. Conserva dueño, permisos y atributos.
 create function pg_temp.editar(p_sig text, variadic p_pares text[]) returns void language plpgsql as $$
@@ -316,6 +366,7 @@ begin
   regx as materialized (
     select r.k, r.rb, r.id, r.j,
            public._pos_area_norm(r.pr->>'area') ar, public._pos_mesa_norm(r.pr->>'mesa') me,
+           (r.pr->>'hora')::timestamptz hora, case when r.pr->>'modo' = 'pedido' then (r.pr->>'abierto_en')::timestamptz end abre,
            case when r.tid is not null then array[r.tid]
                 else coalesce(r.pids, '{}'::uuid[])   -- (284, ronda 3) el pedido escaneado cruza con su factura también en «R»
                      || case when r.pr is not null or r.fp is not null then public.club_cruce_facturas(p_location, r.pr, r.fp)
@@ -331,14 +382,23 @@ begin
                              else '{}'::uuid[] end end ids
       from reg r
   ),
-  -- La regla de la 284, en dos uniones con igualdad en vez de comparar todos con todos: exacto, o misma mesa y jornada.
+  -- 306: hasta cuándo un registro cubre OTRA factura de su mesa (el invitado que paga aparte). La mesa rota: lo registrado en
+  -- el almuerzo no puede tapar la cena. Desde que se abrió el pedido hasta 30 minutos después de su factura (el margen de
+  -- club_cruce_detalle); sin factura todavía, hasta 2 horas después de leer el QR; sin pedido, 30 minutos a cada lado.
+  regv as materialized (
+    select rx.*, coalesce(rx.abre - interval '2 minutes', coalesce(f.ini, rx.hora) - interval '30 minutes') ini,
+           coalesce(f.fin + interval '30 minutes', rx.hora + case when rx.abre is null then interval '30 minutes' else interval '2 hours' end) fin
+      from regx rx
+      left join lateral (select min(z.fecha_registra) ini, max(z.fecha_registra) fin from public.pos_ndf_tickets z where z.id = any (rx.ids)) f on true
+  ),
+  -- La regla de la 284 en dos uniones con igualdad, en vez de comparar todos con todos: exacto, o misma mesa y a la misma hora.
   cand as (
     select tb.id tid, rx.k, rx.id rid, true exacto
       from regx rx cross join lateral unnest(rx.ids) i(tid) join tb on tb.id = i.tid
      where tb.b = 'otro' or rx.rb = tb.b or (rx.rb is null and tb.b in ('10', '15'))
     union all
     select tb.id, rx.k, rx.id, false
-      from tb join regx rx on rx.me = tb.me and rx.j = tb.j
+      from tb join regv rx on rx.me = tb.me and rx.j = tb.j and tb.fr between rx.ini and rx.fin
      where rx.k <> 'empleado' and (tb.ar is null or rx.ar is null or rx.ar = tb.ar)
        and (tb.b = 'otro' or rx.rb = tb.b or (rx.rb is null and tb.b in ('10', '15')))
   ),
@@ -507,6 +567,14 @@ begin
   if c.registrado then
     raise exception 'Ese pedido ya está registrado en el Club' using errcode = 'P0001';
   end if;
+  -- regla fija, la misma del QR: lo que se paga con créditos no lleva descuento
+  if exists (select 1 from public.club_movimientos mv
+              where mv.tipo = 'canje' and mv.location_id = p_location
+                and (mv.visita_clave = v_clave
+                     or (mv.fecha_visita between t.fecha_registra - interval '1 day' and t.fecha_registra + interval '1 day'
+                         and t.id = any (public.club_cruce_facturas(p_location, mv.pos_ref, mv.factura_pos))))) then
+    raise exception 'Esa cuenta se pagó con créditos: no lleva descuento. Avisale al manager' using errcode = 'P0001';
+  end if;
   -- el descuento tiene que ser el del socio: 15 %, o el de la promoción que estaba vigente a esa hora
   v_banda := c.banda;
   select p.* into v_promo from public.club_promociones_vigentes(p_location, t.fecha_registra, array['socio']) p limit 1;
@@ -628,12 +696,47 @@ $a$, '',
 
 -- ── 8. Aviso de privacidad v1.5 ──────────────────────────────────────────────────────────────────────────────────
 -- La v1.4 prometía borrar los datos si el alta no se validaba en 30 días; con la regla 4 eso deja de ser cierto. Cambia solo
--- esa oración. Quien aceptó otra versión la conserva en su fila.
+-- lo que dice de los plazos y de cómo pedir que se borren los datos. Quien aceptó otra versión la conserva en su fila.
 insert into public.club_avisos_privacidad (version, sha256_es, sha256_en) values
-  ('v1.5', '28ab8000143618b514b4e51d6777131cf573d06aaa387436c7f870d4a3345307', '3126552ca754ca335a3bc0e995dbc9b1e186f068f43ea10c1e6a44cbf54e6fc5')
+  ('v1.5', '27ea15d65002ab3f3935e21b3297b7379f0c1e282c34d86dba7a4a3835d66aa5', '1bb019093196885b7e10f07f3aac24e3573ba84d4830aaa7022d455e0ddf61b3')
 on conflict (version) do nothing;
 alter table public.club_config alter column aviso_privacidad_version set default 'v1.5';
 update public.club_config set aviso_privacidad_version = 'v1.5' where aviso_privacidad_version = 'v1.4';
+
+-- Por 7 días la base acepta también la v1.4: club-web se publica por su lado y una página que ya estaba abierta (la tablet)
+-- sigue mandando la anterior; sin esto se rechaza el alta. En la ficha queda la versión que la persona leyó, no la vigente.
+alter table public.club_config_global add column aviso_anterior text, add column aviso_anterior_hasta timestamptz;
+comment on column public.club_config_global.aviso_anterior is '306: versión anterior del aviso que todavía se acepta, hasta aviso_anterior_hasta.';
+update public.club_config_global set aviso_anterior = 'v1.4', aviso_anterior_hasta = now() + interval '7 days';
+create function public._club_aviso_que_vale(p_vigente text, p_enviado text)
+returns text
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $function$
+  select case when p_vigente is not null and exists (select 1 from public.club_config_global g
+                where g.aviso_anterior = p_enviado and now() < g.aviso_anterior_hasta) then p_enviado else p_vigente end
+$function$;
+revoke all on function public._club_aviso_que_vale(text, text) from public, anon, authenticated, service_role;
+select pg_temp.editar('public.club_socio_autoalta(jsonb)',
+  $a$  select * into v_cfg from public.club_config where location_id = v_loc;
+$a$, $b$  select * into v_cfg from public.club_config where location_id = v_loc;
+  v_cfg.aviso_privacidad_version := public._club_aviso_que_vale(v_cfg.aviso_privacidad_version, p_datos->>'acepto');   -- 306
+$b$);
+select pg_temp.editar('public.club_referente_autoalta_negocio(text,jsonb)',
+  $a$  select * into v_cfg from public.club_config where location_id = v_loc;
+$a$, $b$  select * into v_cfg from public.club_config where location_id = v_loc;
+  v_cfg.aviso_privacidad_version := public._club_aviso_que_vale(v_cfg.aviso_privacidad_version, p_datos->>'acepto');   -- 306
+$b$);
+select pg_temp.editar('public.club_cupon_crear(text,jsonb)',
+  $a$    -- LC-PRIV (Grok 63): quien deja contacto acepta el aviso vigente del local (la versión exacta)
+$a$, $b$    -- LC-PRIV (Grok 63): quien deja contacto acepta el aviso vigente del local (la versión exacta)
+    v_cfg.aviso_privacidad_version := public._club_aviso_que_vale(v_cfg.aviso_privacidad_version, p_contacto->>'acepto');   -- 306
+$b$);
+select pg_temp.editar('public.club_cupon_contacto(text,jsonb)',
+  $a$  if v_aviso is null or coalesce$a$, $b$  v_aviso := public._club_aviso_que_vale(v_aviso, p_contacto->>'acepto');   -- 306
+  if v_aviso is null or coalesce$b$);
 
 -- ── 9. Datos: cerrar lo abierto y activar las altas ──────────────────────────────────────────────────────────────
 do $datos306$
@@ -642,53 +745,12 @@ declare
   k_corte constant timestamptz := '2026-12-22 00:00:00-06';   -- las de después se activan solas con su primer uso
   v_exc int; v_alta int; v_prov int; v_n int; v_sin_edad int;
 begin
-  with
-  vf as materialized (   -- facturas cerradas que cruzan con una visita de socio, y la principal de cada visita
-    select v.id as visita, v.location_id, v.estado_beneficio, public.club_cruce_facturas(v.location_id, v.pos_ref, null) as ids
-      from public.club_visitas_socio v),
-  vt as materialized (select distinct x.tid from vf cross join lateral unnest(vf.ids) x(tid)),
-  mf as materialized (   -- ídem tarjetas y cupones (con la factura elegida a mano, si hay)
-    select m.id, m.location_id, m.cupon_id,
-           case when ct.id is not null then array[ct.id] else public.club_cruce_facturas(m.location_id, m.pos_ref, m.factura_pos) end as ids
-      from public.club_movimientos m
-      left join public.club_cruces_manuales cm on cm.movimiento_id = m.id
-      left join public.pos_ndf_tickets ct on ct.local = m.location_id and ct.numero_factura = cm.numero_factura
-     where m.origen = 'app' and m.tipo = 'tarjeta' and (m.factura_pos is not null or m.pos_ref is not null)),
-  mt as materialized (select distinct x.tid from mf cross join lateral unnest(mf.ids) x(tid)),
-  ab as (
-    select distinct c.location_id, 'LC_SIN_REGISTRO'::text as tipo, 'lc:' || ltrim(t.numero_factura, '0') as ref
-      from public.club_config c
-      join public.pos_ndf_tickets t on t.local = c.location_id and t.estado = 'C'
-       and (c.lc_excepciones_desde is null or t.fecha_registra >= c.lc_excepciones_desde::timestamp at time zone 'America/Costa_Rica')
-      join public.pos_ndf_ticket_lines l on l.ticket_id = t.id and l.codigo_producto in (c.lc_articulo_codigo, c.lc_invitado_codigo)
-     where c.club_activo and not exists (select 1 from vt where vt.tid = t.id)
-    union all
-    select vf.location_id, 'REGISTRO_LC_SIN_856', 'visita:' || vf.visita
-      from vf join public.club_config c on c.location_id = vf.location_id and c.club_activo
-     where vf.estado_beneficio = 'aplica' and cardinality(vf.ids) > 0
-       and not exists (select 1 from public.pos_ndf_ticket_lines l where l.ticket_id = any(vf.ids)
-                         and l.codigo_producto in (c.lc_articulo_codigo, c.lc_invitado_codigo))
-    union all
-    select distinct c.location_id, 'PROMO_SIN_CUPON', 'factura:' || ltrim(t.numero_factura, '0')
-      from public.club_config c join public.pos_ndf_tickets t on t.local = c.location_id
-      join public.pos_ndf_ticket_lines l on l.ticket_id = t.id and l.codigo_producto = c.promo_articulo_codigo
-     where c.club_activo and not exists (select 1 from mt where mt.tid = t.id)
-    union all
-    select distinct mf.location_id, 'CUPON_SIN_PROMO', 'cupon:' || mf.cupon_id
-      from mf join public.club_config c on c.location_id = mf.location_id and c.club_activo and c.promo_articulo_codigo is not null
-     where mf.cupon_id is not null and cardinality(mf.ids) > 0
-       and not exists (select 1 from public.pos_ndf_ticket_lines l where l.ticket_id = any(mf.ids) and l.codigo_producto = c.promo_articulo_codigo)
-    union all
-    select m.location_id, 'SOCIO_ALTA_SIN_CONFIRMAR', 'alta:' || r.miembro_id
-      from public.club_miembro_roles r join public.club_miembros m on m.id = r.miembro_id
-      join public.club_config c on c.location_id = m.location_id and c.club_activo
-     where r.rol = 'socio' and r.registrado_por is not null and r.confirmado_en is null and r.estado in ('activo','pendiente')),
-  ins as (
+  with ins as (
     insert into public.club_excepciones_resueltas (location_id, tipo, ref, nota, resuelto_por)
     select ab.location_id, ab.tipo, ab.ref,
            case when ab.tipo = 'SOCIO_ALTA_SIN_CONFIRMAR' then 'Cerrada por cambio de regla (dueño, 22-dic): el alta ya no necesita que la confirme otra persona.' else k_nota end,
            null
-      from ab
+      from pg_temp.ab306 ab
      where not exists (select 1 from public.club_excepciones_resueltas z where z.location_id = ab.location_id and z.tipo = ab.tipo and z.ref = ab.ref)
     returning 1)
   select count(*) into v_exc from ins;

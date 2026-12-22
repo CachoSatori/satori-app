@@ -71,8 +71,13 @@ test('(19-dic) v1.4: ninguna mención a cargar o cambiar el cumpleaños «desde 
 })
 
 test('(22-dic, mig 306) v1.5: el alta no vence; nada promete borrarla a los 30 días ni validarla en caja; se registra una vez', () => {
-  expect(TEXTOS.es.alta_aviso).toContain('Su alta en el Local Club no vence: si no la usa, guardamos sus datos hasta que se dé de baja o nos pida borrarlos.')
-  expect(TEXTOS.en.alta_aviso).toContain('Your Local Club sign-up does not expire: if you do not use it, we keep your data until you opt out or ask us to delete it.')
+  expect(TEXTOS.es.alta_aviso).toContain('Su alta en el Club no vence. Guardamos sus datos también si se da de baja, y los borramos si usted nos lo pide.')
+  expect(TEXTOS.en.alta_aviso).toContain('Your Club sign-up does not expire. We keep your data even if you leave, and we delete it if you ask us to.')
+  // la baja del portal (club_socio_baja_portal) no borra: el aviso no puede prometerlo, y dice cómo pedirlo de verdad
+  expect(TEXTOS.es.alta_aviso).toContain('para ver, corregir o borrar sus datos, o para dejar el Club, escríbanos a satorisushibar@gmail.com')
+  expect(TEXTOS.es.alta_aviso).toContain('también puede darse de baja desde su portal; eso no borra sus datos.')
+  expect(TEXTOS.en.alta_aviso).toContain('you can also leave from your portal; that does not delete your data.')
+  expect(TEXTOS.es.alta_aviso).not.toMatch(/guardamos sus datos hasta que se dé de baja|borrar sus datos[^.]*desde su portal/)
   for (const k of ['es', 'en'] as const) for (const [n, v] of Object.entries(TEXTOS[k])) if (typeof v === 'string') expect(v, n).not.toMatch(/30 d[ií]as|30 days|valid(e|ar) su alta|valídela|validate (it|your sign-up|at the register)/i)
   expect([...MIGS.matchAll(/\('v1\.5', '[0-9a-f]{64}', '[0-9a-f]{64}'\)/g)].length).toBe(1)
 })

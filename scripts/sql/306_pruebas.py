@@ -28,6 +28,10 @@ MUT = {
     'M13': ('E3', 'grant execute on function public.club_socio_asignar_factura(text, uuid, uuid, uuid) to anon;'),
     'M14': ('A5', "update public.club_miembro_roles set provisional_hasta = now() where rol = 'socio' and estado = 'activo';"),
     'M15': ('D7', E.format(ASI, "and x.pos_ref->>'ticket_id' = p_ticket::text;", 'and false;')),
+    'M16': ('I1 I2 I3 I4', E.format(NUC, 'and tb.fr between rx.ini and rx.fin', '')),
+    'M17': ('J1', E.format(ASI, "where mv.tipo = 'canje' and", "where false and")),
+    'M18': ('K1 K2 K3', "update public.club_config_global set aviso_anterior = null;"),
+    'M19': ('K4', E.format('public._club_aviso_que_vale(text,text)', 'and now() < g.aviso_anterior_hasta', '')),
 }
 
 

@@ -24,16 +24,20 @@ export function borrarSinConfirmar(usuario: string, b: BeneficioCaja, id: string
   try { sessionStorage.removeItem(clave(usuario, b, id)) } catch { /* nada que borrar */ }
 }
 
-/** ¿El error deja la duda de si quedó? La red, o un servidor intermedio que contestó por la base (502, 503, 504…). */
-export const dejaDuda = (esRed: boolean, mensaje: string) =>
-  esRed || !mensaje.trim() || /^\s*<|bad gateway|service unavailable|gateway time|internal server error|error code: 5\d\d/i.test(mensaje)
-
 /**
- * Después de un envío sin respuesta, solo un «no» de la propia función prueba que aquel no entró: antes de rechazar busca la
- * operación. Una sesión vencida o un permiso se contestan ANTES de buscarla: la duda sigue.
+ * ¿Está PROBADO que no quedó registrado? La duda es la regla: sin prueba se conserva la operación y se reintenta la misma.
+ * Nunca se decide por el texto del error. Solo cuentan los dos códigos que lanzan `club_cupon_usar` y `club_tarjeta_manual`
+ * (ninguna atrapa excepciones, así que al lanzarlos Postgres deshace la transacción entera):
+ *  · P0001 (`raise exception`): la función dijo que no DESPUÉS de buscar la operación y no encontrarla: ni este envío ni uno
+ *    anterior quedaron.
+ *  · 42501 (sin permiso): prueba que ESTE envío no quedó, pero se contesta antes de buscar la operación: si ya había un envío
+ *    sin respuesta, no dice nada de aquel y la duda sigue.
+ * Todo lo demás es duda: la red, un 5xx o una respuesta sin código, PGRST… (sesión vencida, sin conexión a la base) y los
+ * demás SQLSTATE (p. ej. 57014, tiempo agotado). Reintentar la misma operación lo resuelve sin duplicar.
  */
-export const pruebaQueNoEntro = (codigo: string | null) => codigo === 'P0001' || codigo === 'REFERENTE_INACTIVO'
-/** `ClubError.codigo` de una duda que no fue por la red: el cartel muestra el motivo. */
+export const rechazoProbado = (pg: string | null, habiaDuda: boolean): boolean =>
+  pg === 'P0001' || (pg === '42501' && !habiaDuda)
+/** `ClubError.codigo` de una duda con motivo de la base (sesión vencida, permiso…): el cartel lo muestra. */
 export const SIN_COMPROBAR = 'SIN_COMPROBAR'
 
 /** El rechazo es definitivo cuando la misma base manda a cobrar la cuenta normal (cupón usado o vencido, anfitrión de baja…). */

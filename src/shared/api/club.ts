@@ -103,8 +103,10 @@ export const MSG_FICHA_OTRO_LOCAL = 'Esta ficha es de otro local: la atiende el 
 export class ClubError extends Error {
   readonly esRed: boolean
   readonly codigo: string | null
-  constructor(message: string, esRed: boolean, codigo: string | null = null) {
-    super(message); this.esRed = esRed; this.codigo = codigo
+  /** El código que mandó la base (SQLSTATE o PGRST…), tal cual; null si no contestó la base. */
+  readonly pg: string | null
+  constructor(message: string, esRed: boolean, codigo: string | null = null, pg: string | null = null) {
+    super(message); this.esRed = esRed; this.codigo = codigo; this.pg = pg
   }
 }
 
@@ -120,12 +122,12 @@ export const conNombreTarjetaVieja = (msg: string): string =>
 export function aClubError(e: unknown): ClubError {
   if (e instanceof ClubError) return e
   const msg = e instanceof Error ? e.message : (e as { message?: string } | null)?.message ?? String(e)
-  if (msg === 'REFERENTE_INACTIVO') return new ClubError(MSG_REFERENTE_INACTIVO, false, 'REFERENTE_INACTIVO')
-  if (RE_RED.test(msg)) return new ClubError('Sin conexión. Reintentá: no se va a duplicar.', true)
-  if (/ficha de otro local/i.test(msg)) return new ClubError(MSG_FICHA_OTRO_LOCAL, false, 'FICHA_OTRO_LOCAL')
-  if (/permission denied|sin permiso/i.test(msg)) return new ClubError('Tu usuario no tiene permiso para esto: pedile a un manager.', false)
-  // El código de Postgres (P0001 = lo dijo la función): sirve para saber si la operación llegó a mirarse.
-  return new ClubError(conNombreTarjetaVieja(msg), false, (e as { code?: string } | null)?.code || null)
+  const pg = (e as { code?: string } | null)?.code || null
+  if (msg === 'REFERENTE_INACTIVO') return new ClubError(MSG_REFERENTE_INACTIVO, false, 'REFERENTE_INACTIVO', pg)
+  if (RE_RED.test(msg)) return new ClubError('Sin conexión. Reintentá: no se va a duplicar.', true, null, pg)
+  if (/ficha de otro local/i.test(msg)) return new ClubError(MSG_FICHA_OTRO_LOCAL, false, 'FICHA_OTRO_LOCAL', pg)
+  if (/permission denied|sin permiso/i.test(msg)) return new ClubError('Tu usuario no tiene permiso para esto: pedile a un manager.', false, null, pg)
+  return new ClubError(conNombreTarjetaVieja(msg), false, null, pg)
 }
 
 async function llamar<T>(fn: string, args: Record<string, unknown>): Promise<T> {

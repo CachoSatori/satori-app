@@ -10,14 +10,15 @@
  *  · 10 % (tarjeta de referente): busca al referente o lee un QR y queda anotado quién fue. No da créditos ni cambia el saldo:
  *    para sumar personas está Club → Escanear (hasta 2 h después de cobrar).
  *  «¿Es un referente?» / «¿Es un socio?» cambia de búsqueda, por si el descuento es del otro tipo.
- * El invitado del socio que paga aparte ya cuenta como registrado si el socio se escaneó en la misma mesa (lo hace la base).
+ * El invitado del socio que paga aparte ya cuenta como registrado si pagó en la misma mesa hasta 30 minutos después (lo hace
+ * la base). Si pagó más tarde sale acá: al asignarla, la base dice que el socio ya usó su beneficio y se ofrece anotarla.
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   getDescuentosCruce, sinRegistrar, otrosSinRegistrar, jornadaDe, registrarDescuentoEmpleado, anotarDescuentoClub, nuevoOp,
   leerQrEmpleado, tokenQrEmpleado, textoAviso, buscarSocioCaja, asignarFacturaSocio, type DescuentoPos,
 } from '../../shared/api/descuentos'
-import { lineaDescuento, MSG_NO_CAMBIA_CIERRE, MSG_CLUB_SIN_CREDITOS, MSG_ASIGNAR_SOCIO, MSG_PRIMERA_VEZ } from './descuentosFormato'
+import { lineaDescuento, MSG_NO_CAMBIA_CIERRE, MSG_CLUB_SIN_CREDITOS, MSG_ASIGNAR_SOCIO, MSG_PRIMERA_VEZ, NOTA_MISMA_MESA, yaUsoSuBeneficio } from './descuentosFormato'
 import { resolverQR, buscar, aClubError, consultaBusquedaValida } from '../../shared/api/club'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { Employee } from '../../shared/types/database'
@@ -126,6 +127,7 @@ function Registrar({ local, paso, setPaso, onListo }: {
   // club
   const [aSocio, setASocio] = useState(fila.banda === '15')   // a quién se busca: socio (se le asigna) o referente (se anota)
   const [miembro, setMiembro] = useState<{ id: string; nombre: string; socio: boolean; primera?: boolean } | null>(null)
+  const [mismaMesa, setMismaMesa] = useState(false)   // el socio ya usó su beneficio: puede ser su invitado, que pagó más tarde
   const [q, setQ] = useState('')
   const [resultados, setResultados] = useState<Array<{ id: string; nombre: string; detalle: string; baja: boolean; primera: boolean }> | null>(null)
 
@@ -154,10 +156,13 @@ function Registrar({ local, paso, setPaso, onListo }: {
     } catch (e) { setErr(aClubError(e).message) }
   }
 
-  async function guardar() {
+  async function guardar(comoInvitado = false) {
     setEnviando(true); setErr(null)
     try {
-      if (modo === 'club' && miembro?.socio) {
+      if (modo === 'club' && miembro && comoInvitado) {
+        await anotarDescuentoClub(local, fila.ticket_id, miembro.id, op.current, NOTA_MISMA_MESA)
+        onListo(`Anotado: ${miembro.nombre}`)
+      } else if (modo === 'club' && miembro?.socio) {
         const r = await asignarFacturaSocio(local, fila.ticket_id, miembro.id, op.current)
         onListo(`Asignado a ${r.socio}${r.primera_vez ? ': quedó activo' : ''}`)
       } else if (modo === 'club' && miembro) {
@@ -174,6 +179,7 @@ function Registrar({ local, paso, setPaso, onListo }: {
       const ce = aClubError(e)
       if (!ce.esRed) op.current = nuevoOp()   // error de la base: el próximo intento es otra operación
       setErr(ce.message)
+      if (miembro?.socio && yaUsoSuBeneficio(ce.message)) setMismaMesa(true)
     } finally { setEnviando(false) }
   }
 
@@ -267,8 +273,10 @@ function Registrar({ local, paso, setPaso, onListo }: {
               </div>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button style={btn} disabled={!miembro || enviando} onClick={() => void guardar()}>{enviando ? 'Guardando…' : miembro && !miembro.socio ? 'Anotar' : 'Asignar'}</button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {mismaMesa
+              ? <button style={btn} disabled={enviando} onClick={() => void guardar(true)}>{enviando ? 'Guardando…' : 'Es de su misma mesa: anotar a su nombre'}</button>
+              : <button style={btn} disabled={!miembro || enviando} onClick={() => void guardar()}>{enviando ? 'Guardando…' : miembro && !miembro.socio ? 'Anotar' : 'Asignar'}</button>}
             <button style={{ ...btn, border: 'none', background: 'transparent' }} onClick={() => setPaso(null)}>Cancelar</button>
           </div>
         </>

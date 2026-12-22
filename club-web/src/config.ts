@@ -46,8 +46,8 @@ export const AVISO_PRIVACIDAD_VERSION = 'v1.5'
 // (09-nov, B8) Huella sha256 del texto COMPLETO del aviso (alta_aviso, UTF-8) por idioma, para esta versión. La base
 // guarda las mismas en club_avisos_privacidad: cambiar una coma del texto sin subir la versión hace fallar aviso.test.ts.
 export const AVISO_PRIVACIDAD_SHA256 = {
-  es: '28ab8000143618b514b4e51d6777131cf573d06aaa387436c7f870d4a3345307',
-  en: '3126552ca754ca335a3bc0e995dbc9b1e186f068f43ea10c1e6a44cbf54e6fc5',
+  es: '27ea15d65002ab3f3935e21b3297b7379f0c1e282c34d86dba7a4a3835d66aa5',
+  en: '1bb019093196885b7e10f07f3aac24e3573ba84d4830aaa7022d455e0ddf61b3',
 } as const
 
 /** Turnstile: clave pública del sitio. Sin VITE_TURNSTILE_SITEKEY, la clave de PRUEBA de Cloudflare (siempre pasa). */

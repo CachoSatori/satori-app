@@ -2,19 +2,23 @@
 -- artículo). OJO: vuelve la purga, así que un alta pendiente de más de 30 días se borra en la próxima corrida de las 03:15 CR.
 -- Lo que NO se deshace, a propósito: las altas activadas (quedan activas y sin plazo), las visitas asignadas desde el aviso, las
 -- excepciones cerradas y las filas de auditoría. El aviso vuelve a v1.4 (la fila v1.5 queda: la tabla es de solo inserción) y
--- club-web tiene que volver a v1.4 en el mismo momento. Con la 306 en el ledger de prod, va como migración nueva (regla 10).
+-- club-web tiene que volver a v1.4 en el mismo momento (sin la 306 no hay plazo: la web v1.5 no podría anotar a nadie). Con la 306 en el ledger de prod, va como migración nueva (regla 10).
 begin;
 do $guarda306r$
 declare v text;
 begin
   select string_agg(f.sig, ', ') into v
     from (values
+      ('public.club_cupon_contacto(text,jsonb)', 'af0f3113fd059bf03029b6c899d6ec4d'),
+      ('public.club_cupon_crear(text,jsonb)', '623301c4f5507b02b64b1199b17711a7'),
       ('public.club_excepciones__nucleo(date,date,text,text)', 'cbec6b7b8fa56b20e3668c864085f267'),
       ('public.club_premios_generar(text)', 'd7d8b822dab3d8e172db7b4f6b33bbff'),
       ('public.club_primeros90_alta(uuid)', '1f7f7fb7035e23fae2ad735739a948d4'),
       ('public.club_primeros90_visitas(uuid,date,integer,date)', '2f8c0f7d0c517fe4d11370829c0d0edb'),
+      ('public.club_referente_autoalta_negocio(text,jsonb)', '40837a7b5c9a541b7501a9c872051865'),
       ('public.club_reto_visita_con_factura(text,jsonb)', '8a622487b74f03d05f9feedaf3ef25fb'),
       ('public.club_socio_alta_caja__nucleo(text,text,text,boolean,text)', '603d4cbe07fd6e100c9277ad29942854'),
+      ('public.club_socio_autoalta(jsonb)', '1e848a3cd30cf08f2e472e8256f0e477'),
       ('public.club_socio_provisional(uuid,integer)', 'c4b40cd0fd9899a6707b164bb44b33ec'),
       ('public.club_socio_sumar_rol(uuid,boolean,boolean,text)', '94a2f7cd7bb76e36a3d0111d0b4f6140'),
       ('public.club_socio_tope_comida(uuid,text,timestamp with time zone)', '9f22da0dcbba2f083b8dd0fbecf4a055'),
@@ -23,9 +27,10 @@ begin
       ('public.club_socios_mantenimiento()', '750aa752de5a305f32a09e16df8468de'),
       ('public.pos_descuentos_cruce(text,date,date,text)', 'a7e47b6500566f344bcf821d3013f9be'),
       ('public._club_socio_activar_uso(uuid,text,timestamp with time zone,text)', '91073920bffb30719528f3fd5c98cf0a'),
-      ('public._pos_descuentos_cruce_nucleo(text,date,date,text)', '677495b69c1382840a3de75c58ccbb20'),
+      ('public._pos_descuentos_cruce_nucleo(text,date,date,text)', '8c247e281dbab9cbd22624119af24030'),
       ('public.club_socio_buscar_caja(text,text)', 'e98c8258ff982d970801e49dc8cb9624'),
-      ('public.club_socio_asignar_factura(text,uuid,uuid,uuid)', 'f555421b0488f8bda713b36b1cd25ca3')
+      ('public.club_socio_asignar_factura(text,uuid,uuid,uuid)', 'b3f01c80a53b408bd532f4ae08a3ee98'),
+      ('public._club_aviso_que_vale(text,text)', 'cb993f94b4e14e798182410077514a42')
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
@@ -33,6 +38,177 @@ begin
     raise exception '306 rollback: no son las esperadas: %. Se para sin tocar nada', v;
   end if;
 end $guarda306r$;
+
+CREATE OR REPLACE FUNCTION public.club_cupon_contacto(p_codigo text, p_contacto jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_cod    text := upper(btrim(coalesce(p_codigo, '')));
+  v_c      public.club_cupones%rowtype;
+  v_nombre text;
+  v_wa     text;
+  v_email  text;
+  v_aviso  text;
+  v_tok    text;
+begin
+  if not public.club_web_ok() then   -- CLUB-AUD-06: solo por club-web
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  if v_cod !~ '^[A-HJ-NP-Z2-9]{10}$' or p_contacto is null or jsonb_typeof(p_contacto) <> 'object' then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  if coalesce(jsonb_typeof(p_contacto->'optin'), '') <> 'boolean' or not (p_contacto->>'optin')::boolean then
+    raise exception 'Falta el consentimiento' using errcode = 'P0001';
+  end if;
+  select * into v_c from public.club_cupones c where c.codigo = v_cod for update;
+  if not found or v_c.estado <> 'vigente' or v_c.vence_en <= now() then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  -- LC-PRIV (Grok 63): el aviso de privacidad vigente del local del cupón, versión exacta (club-web la manda)
+  select c.aviso_privacidad_version into v_aviso from public.club_config c where c.location_id = v_c.location_id;
+  if v_aviso is null or coalesce(p_contacto->>'acepto', '') <> v_aviso then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.club_cupones_contactos k where k.cupon_id = v_c.id) then
+    return jsonb_build_object('ok', true);   -- ya cargado: no se pisa ni se informa nada más (la llave no se repite)
+  end if;
+  v_nombre := nullif(btrim(regexp_replace(coalesce(p_contacto->>'nombre', ''), '[[:cntrl:]]', '', 'g')), '');
+  if v_nombre is not null and length(v_nombre) > 80 then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  begin
+    v_wa := public.club_norm_telefono(p_contacto->>'whatsapp');
+  exception when others then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end;
+  v_email := nullif(lower(btrim(coalesce(p_contacto->>'email', ''))), '');
+  if v_email is not null and (length(v_email) > 254 or v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$') then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  if v_wa is null and v_email is null then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  insert into public.club_cupones_contactos (cupon_id, nombre, whatsapp, email, optin, aviso_version, aviso_aceptado_en)
+  values (v_c.id, v_nombre, v_wa, v_email, true, v_aviso, now())
+  on conflict (cupon_id) do nothing
+  returning baja_token into v_tok;
+  return jsonb_build_object('ok', true) || case when v_tok is null then '{}'::jsonb else jsonb_build_object('baja', v_tok) end;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.club_cupon_crear(p_codigo_referente text, p_contacto jsonb DEFAULT NULL::jsonb)
+ RETURNS TABLE(codigo text, vence_en timestamp with time zone)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_cod     text := upper(btrim(coalesce(p_codigo_referente, '')));
+  v_ref     public.club_miembros%rowtype;
+  v_cfg     public.club_config%rowtype;
+  v_hoy     timestamptz;
+  v_usados  int;
+  v_nombre  text;
+  v_wa      text;
+  v_email   text;
+  v_optin   boolean := false;
+  v_cupon   public.club_cupones%rowtype;
+  i int;
+begin
+  if not public.club_web_ok() then   -- CLUB-AUD-06: solo por club-web
+    raise exception 'Código no válido' using errcode = 'P0001';
+  end if;
+  -- Código del referente: formato y existencia con el MISMO error (no se distingue).
+  if v_cod !~ '^[A-HJ-NP-Z2-9]{8}$' then
+    raise exception 'Código no válido' using errcode = 'P0001';
+  end if;
+  select * into v_ref from public.club_miembros m
+   where m.codigo = v_cod and m.estado = 'activo' and m.tipo in ('referente','concierge_pm','equipo');
+  if not found then
+    raise exception 'Código no válido' using errcode = 'P0001';
+  end if;
+
+  perform public.club_local(v_ref.location_id, true);   -- LC-ML: Club activo en el local del anfitrión
+  select * into v_cfg from public.club_config where location_id = v_ref.location_id;
+  if not found then
+    raise exception 'Código no válido' using errcode = 'P0001';
+  end if;
+
+  -- CLUB-AUD-06: tope global por local y por minuto (red de seguridad aunque se filtre la clave).
+  perform pg_advisory_xact_lock(hashtextextended('club_cupon_local:' || v_ref.location_id, 0));
+  if (select count(*) from public.club_cupones c
+       where c.location_id = v_ref.location_id and c.creado_en >= now() - interval '1 minute') >= v_cfg.cupones_max_minuto_local then
+    raise exception 'Demasiados cupones en este momento' using errcode = 'P0001';
+  end if;
+  -- Tope por referente por día (día de Costa Rica). Lock por referente contra carreras.
+  perform pg_advisory_xact_lock(hashtextextended('club_cupon:' || v_ref.id::text, 0));
+  v_hoy := date_trunc('day', now() at time zone 'America/Costa_Rica') at time zone 'America/Costa_Rica';
+  select count(*) into v_usados from public.club_cupones c
+   where c.referente_id = v_ref.id and c.creado_en >= v_hoy;
+  if v_usados >= v_cfg.cupones_max_dia_referente then
+    raise exception 'No se pueden generar más cupones hoy' using errcode = 'P0001';
+  end if;
+
+  -- Contacto opt-in: cada campo validado y recortado. Nunca se consulta si ya existe.
+  if p_contacto is not null then
+    if jsonb_typeof(p_contacto) <> 'object' then
+      raise exception 'Datos de contacto no válidos' using errcode = 'P0001';
+    end if;
+    v_nombre := nullif(btrim(regexp_replace(coalesce(p_contacto->>'nombre', ''), '[[:cntrl:]]', '', 'g')), '');
+    if v_nombre is not null and length(v_nombre) > 80 then
+      raise exception 'Datos de contacto no válidos' using errcode = 'P0001';
+    end if;
+    v_wa := nullif(regexp_replace(coalesce(p_contacto->>'whatsapp', ''), '[\s\-().]', '', 'g'), '');
+    if v_wa is not null then
+      if v_wa ~ '^[0-9]{8}$' then v_wa := '+506' || v_wa;          -- CR sin prefijo
+      elsif v_wa ~ '^[1-9][0-9]{7,14}$' then v_wa := '+' || v_wa;   -- sin '+'
+      end if;
+      if v_wa !~ '^\+[1-9][0-9]{6,14}$' then
+        raise exception 'Datos de contacto no válidos' using errcode = 'P0001';
+      end if;
+    end if;
+    v_email := nullif(lower(btrim(coalesce(p_contacto->>'email', ''))), '');
+    if v_email is not null and (length(v_email) > 254 or v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$') then
+      raise exception 'Datos de contacto no válidos' using errcode = 'P0001';
+    end if;
+    if p_contacto ? 'optin' then
+      if jsonb_typeof(p_contacto->'optin') <> 'boolean' then
+        raise exception 'Datos de contacto no válidos' using errcode = 'P0001';
+      end if;
+      v_optin := (p_contacto->>'optin')::boolean;
+    end if;
+    -- LC-PRIV (Grok 63): quien deja contacto acepta el aviso vigente del local (la versión exacta)
+    if (v_wa is not null or v_email is not null)
+       and coalesce(p_contacto->>'acepto', '') is distinct from v_cfg.aviso_privacidad_version then
+      raise exception 'Datos de contacto no válidos' using errcode = 'P0001';
+    end if;
+  end if;
+
+  -- Inserción con reintento si choca el código (muy improbable).
+  for i in 1 .. 5 loop
+    begin
+      insert into public.club_cupones (location_id, referente_id, vence_en)
+      values (v_ref.location_id, v_ref.id, now() + make_interval(days => v_cfg.cupon_dias))
+      returning * into v_cupon;
+      exit;
+    exception when unique_violation then
+      if i = 5 then raise exception 'No se pudo generar el cupón' using errcode = 'P0001'; end if;
+    end;
+  end loop;
+
+  if v_wa is not null or v_email is not null then
+    insert into public.club_cupones_contactos (cupon_id, nombre, whatsapp, email, optin, aviso_version, aviso_aceptado_en)
+    values (v_cupon.id, v_nombre, v_wa, v_email, v_optin, v_cfg.aviso_privacidad_version, now());
+  end if;
+
+  codigo := v_cupon.codigo;
+  vence_en := v_cupon.vence_en;
+  return next;
+end;
+$function$;
 
 CREATE OR REPLACE FUNCTION public.club_premios_generar(p_location text DEFAULT NULL::text)
  RETURNS integer
@@ -139,6 +315,84 @@ AS $function$
                                       and l.codigo_producto in (c.lc_articulo_codigo, c.lc_invitado_codigo))))
 $function$;
 
+CREATE OR REPLACE FUNCTION public.club_referente_autoalta_negocio(p_token text, p_datos jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_neg   public.club_negocios%rowtype;
+  v_cfg   public.club_config%rowtype;
+  v_loc   text;
+  v_d     jsonb;
+  v_hoy   int;
+  v_id    uuid;
+  v_tok   text;
+  v_ex    public.club_miembros%rowtype;
+  v_res   text;
+begin
+  if not public.club_web_ok() then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  select n.* into v_neg from public.club_negocios_contacto k join public.club_negocios n on n.id = k.negocio_id
+   where k.token_inscripcion = lower(btrim(coalesce(p_token, ''))) and k.token_inscripcion is not null;
+  if v_neg.id is null or not v_neg.activo then
+    raise exception 'Enlace no válido' using errcode = 'P0001';
+  end if;
+  v_loc := public.club_local(v_neg.location_id, true);
+  select * into v_cfg from public.club_config where location_id = v_loc;
+  -- la página pública no explica el motivo (como la autoalta de socios): cualquier dato malo es «Datos no válidos»
+  begin
+    v_d := public._club_referente_validar(p_datos,
+             p_datos is not null and jsonb_typeof(p_datos) = 'object' and coalesce(p_datos->>'acepto', '') = v_cfg.aviso_privacidad_version);
+  exception when sqlstate 'P0001' then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end;
+
+  perform pg_advisory_xact_lock(hashtextextended('club_referente_autoalta_negocio:' || v_neg.id::text, 0));
+  v_hoy := (select count(*) from public.club_miembros m
+             where m.negocio_id = v_neg.id and m.origen = 'link_negocio'
+               and m.created_at >= date_trunc('day', now() at time zone 'America/Costa_Rica') at time zone 'America/Costa_Rica')
+         + (select count(*) from public.club_negocio_link_intentos i
+             where i.negocio_id = v_neg.id
+               and i.en >= date_trunc('day', now() at time zone 'America/Costa_Rica') at time zone 'America/Costa_Rica');
+  if v_hoy >= 50 then
+    raise exception 'Demasiadas altas hoy' using errcode = 'P0001';
+  end if;
+
+  -- mismo candado por teléfono que la autoalta de socios (159): dos altas simultáneas del mismo número no duplican
+  perform pg_advisory_xact_lock(hashtextextended('club_socio_tel:' || (v_d->>'telefono'), 0));
+  v_id := public.club_miembro_por_telefono(v_d->>'telefono');
+  if v_id is not null then
+    -- El número ya está en el Club: la página responde igual siempre (sin link; no revela si existía). Ronda 2 (el dueño):
+    -- un REFERENTE con el nombre que coincide se reasigna a este negocio (créditos e historia intactos, se puede deshacer);
+    -- el resto solo queda registrado para gerencia (un socio: «pendiente de doble rol», otra etapa).
+    select * into v_ex from public.club_miembros m where m.id = v_id for update;
+    v_res := case
+      when v_ex.tipo = 'socio' then 'socio_pendiente_doble_rol'
+      when v_ex.tipo <> 'referente' then 'otro_tipo'
+      when v_ex.estado <> 'activo' then 'inactivo'
+      when v_ex.negocio_id is not distinct from v_neg.id then 'ya_era_de_este_negocio'
+      when v_ex.location_id is distinct from v_loc then 'otro_local'
+      when public._club_nombres_coinciden(v_d->>'nombre', v_ex.nombre) then 'reasignado'
+      else 'nombre_no_coincide' end;
+    insert into public.club_negocio_link_intentos (negocio_id, miembro_id, resultado, negocio_anterior)
+    values (v_neg.id, v_id, v_res, case when v_res = 'reasignado' then v_ex.negocio_id end);
+    if v_res = 'reasignado' then
+      update public.club_miembros set negocio_id = v_neg.id, updated_at = now() where id = v_id;
+      perform public.club_auditar('negocio_reasignado_link', 'club_miembros', v_id,
+                                  jsonb_build_object('negocio_id', v_ex.negocio_id), jsonb_build_object('negocio_id', v_neg.id));
+    end if;
+    return jsonb_build_object('ok', true);
+  end if;
+
+  v_id := public._club_referente_crear(v_loc, v_neg.id, v_d, v_cfg.aviso_privacidad_version, 'link_negocio');
+  select token_portal into v_tok from public.club_miembros where id = v_id;
+  return jsonb_build_object('ok', true, 'portal', public.club_url() || '/p/' || v_tok);
+end;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.club_reto_visita_con_factura(p_loc text, p_pos jsonb)
  RETURNS boolean
  LANGUAGE sql
@@ -220,6 +474,96 @@ begin
   end if;
   return jsonb_build_object('miembro_id', v_id, 'estado', 'activo', 'provisional_hasta', now() + make_interval(days => v_cfg.socio_provisional_dias),
                             'token_portal', v_tok);
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.club_socio_autoalta(p_datos jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_loc  text;
+  v_cfg  public.club_config%rowtype;
+  v_nom  text := btrim(coalesce(p_datos->>'nombre', ''));
+  v_tel  text;
+  v_ref  uuid;
+  v_id   uuid;
+  v_tok  text;
+  v_hoy  int;
+  v_cdia int;   -- 159
+  v_cmes int;   -- 159
+begin
+  if not public.club_web_ok() then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  -- LC-ML: el local lo manda club-web (`local`); sin él, el único local con el Club activo
+  v_loc := public.club_local(nullif(btrim(coalesce(p_datos->>'local', '')), ''), true);
+  select * into v_cfg from public.club_config where location_id = v_loc;
+  if jsonb_typeof(p_datos) <> 'object' or length(v_nom) not between 2 and 80
+     or coalesce(p_datos->>'acepto', '') <> v_cfg.aviso_privacidad_version then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  -- 159 (D6 A): mayor de 18 obligatorio (booleano true, no un texto)
+  if (p_datos->'mayor_edad') is distinct from 'true'::jsonb then
+    raise exception 'Datos no válidos' using errcode = 'P0001';
+  end if;
+  -- 159 (D6 A): cumpleaños opcional; si viene algo, día y mes enteros válidos (29-feb sí) y el permiso en true
+  if p_datos ? 'cumple_dia' or p_datos ? 'cumple_mes' or p_datos ? 'cumple_permiso' then
+    if jsonb_typeof(p_datos->'cumple_dia') is distinct from 'number' or jsonb_typeof(p_datos->'cumple_mes') is distinct from 'number'
+       or (p_datos->'cumple_permiso') is distinct from 'true'::jsonb
+       or (p_datos->>'cumple_dia') !~ '^[0-9]{1,2}$' or (p_datos->>'cumple_mes') !~ '^[0-9]{1,2}$' then
+      raise exception 'Datos no válidos' using errcode = 'P0001';
+    end if;
+    v_cdia := (p_datos->>'cumple_dia')::int;
+    v_cmes := (p_datos->>'cumple_mes')::int;
+    if v_cmes not between 1 and 12
+       or v_cdia not between 1 and (case when v_cmes = 2 then 29 when v_cmes in (4, 6, 9, 11) then 30 else 31 end) then
+      raise exception 'Datos no válidos' using errcode = 'P0001';
+    end if;
+  end if;
+  begin v_tel := public.club_norm_telefono(p_datos->>'whatsapp'); exception when others then v_tel := null; end;
+  if v_tel is null then raise exception 'Datos no válidos' using errcode = 'P0001'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('club_socio_autoalta:' || v_loc, 0));
+  v_hoy := (select count(*) from public.club_miembro_roles r join public.club_miembros m on m.id = r.miembro_id
+             where m.location_id = v_loc and r.rol = 'socio' and r.alta_por = 'autoalta'
+               and r.desde >= date_trunc('day', now() at time zone 'America/Costa_Rica') at time zone 'America/Costa_Rica')
+         + (select count(*) from public.club_socio_solicitudes q where q.location_id = v_loc
+             and q.creada_en >= date_trunc('day', now() at time zone 'America/Costa_Rica') at time zone 'America/Costa_Rica');
+  if v_hoy >= v_cfg.socio_autoalta_max_dia then
+    raise exception 'Demasiadas altas hoy' using errcode = 'P0001';
+  end if;
+  -- CLAUDE-HALL-04: al llegar al 80 % del cupo diario, una alerta (una por día) para gerencia.
+  if v_hoy + 1 >= ceil(v_cfg.socio_autoalta_max_dia * 0.8)
+     and not exists (select 1 from public.club_alertas a where a.location_id = v_loc and a.tipo = 'autoalta_cupo'
+                      and a.creado_en >= date_trunc('day', now() at time zone 'America/Costa_Rica') at time zone 'America/Costa_Rica') then
+    insert into public.club_alertas (location_id, tipo, detalle)
+    values (v_loc, 'autoalta_cupo', jsonb_build_object('altas_hoy', v_hoy + 1, 'cupo', v_cfg.socio_autoalta_max_dia));
+  end if;
+  select m.id into v_ref from public.club_miembros m
+   where m.codigo = upper(btrim(coalesce(p_datos->>'ref', ''))) and m.estado = 'activo'
+     and exists (select 1 from public.club_miembro_roles r where r.miembro_id = m.id and r.rol = 'socio' and r.estado = 'activo');
+  perform pg_advisory_xact_lock(hashtextextended('club_socio_tel:' || v_tel, 0));
+  -- CLAUDE-HALL-02: si el teléfono ya existe, la autoalta NO toca nada (ni roles, ni estado, ni baja, ni aviso):
+  -- deja una solicitud que la caja valida en persona y responde lo mismo que siempre.
+  -- 159: tampoco guarda la edad ni el cumpleaños (la caja confirma la edad en persona si hace un alta nueva).
+  v_id := public.club_miembro_por_telefono(v_tel);
+  if v_id is not null then
+    insert into public.club_socio_solicitudes (location_id, miembro_id, aviso_version, referido_por)
+    values (v_loc, v_id, v_cfg.aviso_privacidad_version, nullif(v_ref, v_id))
+    on conflict (miembro_id) where atendida_en is null do nothing;
+    return jsonb_build_object('ok', true);
+  end if;
+  v_id := public.club_socio_crear(v_nom, v_tel, null, 'pendiente', 'autoalta', v_ref, v_cfg.aviso_privacidad_version, v_loc);
+  -- 159: la confirmación de edad y, si lo dio con permiso, el cumpleaños (la fila de contacto nació en esta transacción)
+  update public.club_miembro_roles set mayor_edad_en = now() where miembro_id = v_id and rol = 'socio';
+  if v_cdia is not null then
+    update public.club_miembros_contacto set cumple_dia = v_cdia, cumple_mes = v_cmes, cumple_permiso_en = now()
+     where miembro_id = v_id;
+  end if;
+  select token_portal into v_tok from public.club_miembros where id = v_id;
+  return jsonb_build_object('ok', true, 'portal', public.club_url() || '/p/' || v_tok);
 end;
 $function$;
 
@@ -799,8 +1143,9 @@ drop function public.club_socio_asignar_factura(text, uuid, uuid, uuid);
 drop function public.club_socio_buscar_caja(text, text);
 drop function public._pos_descuentos_cruce_nucleo(text, date, date, text);
 drop function public._club_socio_activar_uso(uuid, text, timestamptz, text);
+drop function public._club_aviso_que_vale(text, text);
 alter table public.club_miembro_roles drop column activado_uso_en;   -- el dato queda en club_auditoria (socio_activado_uso)
-alter table public.club_config_global drop column control_articulos_hasta;
+alter table public.club_config_global drop column control_articulos_hasta, drop column aviso_anterior, drop column aviso_anterior_hasta;
 comment on column public.club_config.lc_articulo_codigo is null;
 comment on column public.club_config.lc_invitado_codigo is null;
 comment on column public.club_config.promo_articulo_codigo is null;

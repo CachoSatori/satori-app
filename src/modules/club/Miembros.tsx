@@ -785,7 +785,7 @@ function TokenPase({ f, onHecho }: { f: Fila; onHecho: (texto: string) => void }
 
 /**
  * CLAUDE-HALL-02: alguien llenó la autoalta con un WhatsApp que ya estaba registrado. No se cambió nada: la caja lo
- * atiende en persona («Validar socio» si está pendiente; «Nuevo socio» si estaba de baja). Al hacerlo, sale de acá.
+ * atiende en persona (registrar su visita si está pendiente; «Nuevo socio» si estaba de baja). Al hacerlo, sale de acá.
  * Mig 236: si ya está en el Club con otro rol (referente, concierge o equipo) y no es socio (o lo tiene de baja),
  * «Sumar como socio» lo atiende desde acá mismo, sin crear otra ficha.
  */
@@ -807,8 +807,8 @@ function Solicitudes({ local = null, onCambio }: { local?: string | null; onCamb
     <Card>
       <div style={{ fontWeight: 700, marginBottom: 4 }}>Solicitudes para atender en caja</div>
       <div style={{ fontSize: '0.82rem', color: C.muted, marginBottom: 8 }}>
-        Llenaron la autoalta con un WhatsApp que ya estaba registrado. No se cambió nada: cuando venga, validalo en persona
-        («Validar socio» si está pendiente; «Sumar como socio» si ya está en el Club con otro rol; «Nuevo socio» si era solo
+        Llenaron la autoalta con un WhatsApp que ya estaba registrado. No se cambió nada: cuando venga, atendelo en persona
+        (si está pendiente, leé su QR y registrá la visita; «Sumar como socio» si ya está en el Club con otro rol; «Nuevo socio» si era solo
         socio y estaba de baja).
       </div>
       {error && <Aviso tono="error" onClose={() => setError(null)}>{error}</Aviso>}

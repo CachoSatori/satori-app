@@ -15,7 +15,7 @@ insert into _k values ('OW', (select p.id from public.profiles p where p.is_acti
 insert into _k select x, ('00000000-0000-4000-8306-0000000000' || n)::uuid from (values ('MA','a1'),('MB','b1'),('CA','c1'),('CB','c2'),('CI','c3'),('CO','d1'),('SA','e1')) v(x, n);
 insert into public.locations (id, name) values ('p306a', 'Local Ficticio A'), ('p306b', 'Local Ficticio B');
 insert into public.club_config (location_id, nombre, club_activo, promo_articulo_codigo, lc_excepciones_desde, buscar_tope_minuto, turno_corte)
-values ('p306a', 'Local Ficticio A', true, '1123', (now() - interval '40 days')::date, 30, '16:00'), ('p306b', 'Local Ficticio B', true, null, null, 30, '16:00');
+values ('p306a', 'Local Ficticio A', true, '1123', (now() - interval '40 days')::date, 60, '16:00'), ('p306b', 'Local Ficticio B', true, null, null, 30, '16:00');
 insert into auth.users (id, raw_user_meta_data) select id, jsonb_build_object('full_name', 'Ficticio ' || k) from _k where k <> 'OW';
 select set_config('request.jwt.claims', json_build_object('sub', pg_temp.k('OW'), 'role', 'authenticated')::text, true);
 update public.profiles p set role = x.rol::public.user_role, is_active = x.k <> 'CI'
@@ -231,7 +231,7 @@ select pg_temp.r('E1 contador, salonero, inactivo, otro local y anon: ni buscan 
 select pg_temp.r('E2 factura de otro local por el propio: no', pg_temp.asigna('CA', 'D8', 'S3', 'OP31')->>'error' like 'P0001:Ese pedido no tiene descuento%');
 select pg_temp.r('E3 funciones internas sin permiso; las nuevas, solo con sesión', not exists (
   select 1 from pg_proc p, unnest(array['anon','authenticated','service_role']) u where p.pronamespace = 'public'::regnamespace
-     and p.proname in ('_club_socio_activar_uso','_pos_descuentos_cruce_nucleo','club_socio_buscar_caja','club_socio_asignar_factura')
+     and p.proname in ('_club_socio_activar_uso','_pos_descuentos_cruce_nucleo','_club_aviso_que_vale','club_socio_buscar_caja','club_socio_asignar_factura')
      and has_function_privilege(u, p.oid, 'execute') is distinct from (u = 'authenticated' and p.proname not like '\_%')));
 select pg_temp.r('E4 todas con search_path y definer', (select bool_and(prosecdef and proconfig::text like '%search_path%') from pg_proc where pronamespace = 'public'::regnamespace and proname in ('_club_socio_activar_uso','_pos_descuentos_cruce_nucleo','club_socio_buscar_caja','club_socio_asignar_factura','club_socio_provisional','club_socio_validar__nucleo','club_socios_mantenimiento','pos_descuentos_cruce')));
 update public.club_config set buscar_tope_minuto = 5 where location_id = 'p306a';
@@ -264,8 +264,77 @@ select pg_temp.r('G6 sin las filas «pendiente de configuración» de la promo',
 select pg_temp.r('G7 con el tipo pedido, lo mismo que sin pedirlo', (select count(*) from _e where split_part(k, '|', 1) = 'DESCUENTO_SIN_RESPALDO')::text =
   pg_temp.como('OW', $q$select count(*) as r from public.club_excepciones(((now() at time zone 'America/Costa_Rica')::date - 30), (now() at time zone 'America/Costa_Rica')::date, 'p306a', 'DESCUENTO_SIN_RESPALDO')$q$)->>'r');
 
+-- ── I. la mesa rota: lo registrado en el almuerzo no tapa la cena ──
+select pg_temp.tk('I1', 'p306a', '9306401', pg_temp.h(2, '13:30'), '71', 15);
+select pg_temp.tk('I2', 'p306a', '9306402', pg_temp.h(2, '13:55'), '71', 15);   -- el invitado, 25 min después
+select pg_temp.tk('I3', 'p306a', '9306403', pg_temp.h(2, '14:45'), '71', 15);   -- otra gente, misma comida
+select pg_temp.tk('I4', 'p306a', '9306404', pg_temp.h(2, '20:00'), '71', 15);   -- la cena
+select pg_temp.tk('I5', 'p306a', '9306405', pg_temp.h(2, '12:10'), '71', 15);   -- quien se fue antes de abrir ese pedido
+update public.pos_ndf_tickets set numero_pedido = '771', pedido_abierto_en = pg_temp.h(2, '12:20') where id = pg_temp.k('I1');
+update public.pos_ndf_tickets set numero_pedido = '779', pedido_abierto_en = pg_temp.h(2, '12:40') where id = pg_temp.k('I2');   -- con pedido propio: no es «dividida»
+insert into public.club_visitas_socio (location_id, miembro_id, fecha, registrada_en, registrado_por, client_op_id, pos_ref, visita_clave, porcentaje, estado_beneficio, aplicar)
+select 'p306a', pg_temp.k('SV'), public._pos_jornada(now()) - 2, pg_temp.h(2, '13:20'), pg_temp.k('CA'), gen_random_uuid(),
+       jsonb_build_object('modo', 'pedido', 'pedido', '771', 'mesa', '71', 'area', 'S', 'abierto_en', pg_temp.h(2, '12:20'), 'hora', pg_temp.h(2, '13:20')), 'pedido:771', 15, 'aplica', '{}'::jsonb;
+create function pg_temp.reg(p_dias int) returns text language sql as $f$
+  select string_agg(right(x.numero_factura, 1) || case when not x.registrado then '-' when x.registro_exacto then '=' else '~' end, ' ' order by x.numero_factura)
+    from public._pos_descuentos_cruce_nucleo('p306a', public._pos_jornada(now()) - p_dias, public._pos_jornada(now()) - p_dias, null) x where x.numero_factura like '93064%' $f$;
+select pg_temp.r('I1 la del socio, exacta; el invitado, por cercanía; las otras tres de la mesa, sin registrar', pg_temp.reg(2) = '1= 2~ 3- 4- 5-', pg_temp.reg(2));
+create temp table _i on commit drop as select key k from jsonb_each(pg_temp.foto('exc'));
+select pg_temp.r('I2 Excepciones: salen las tres sin registro y no la del socio ni la del invitado', (select string_agg(right(k, 1), '' order by k) from _i where k like 'DESCUENTO_SIN_RESPALDO|desc:93064%') = '345', (select string_agg(k, ' ') from _i where k like '%93064%'));
+insert into _v values ('i3', pg_temp.asigna('MA', 'I4', 'N3', 'OP32'));
+select pg_temp.r('I3 y la cena se le puede asignar a otro socio', (select j->'r'->>'estado' = 'aplica' from _v where k = 'i3') and pg_temp.reg(2) = '1= 2~ 3- 4= 5-', (select j::text from _v where k = 'i3'));
+-- el invitado que pagó tarde: el socio ya usó su beneficio en esa comida; se anota a su nombre, sin otra visita
+insert into _v values ('i5', pg_temp.asigna('MA', 'I3', 'SV', 'OP34'));
+insert into _v values ('i5b', pg_temp.como('MA', format('select public.pos_descuento_club_anotar(%L, %L, %L, %L, gen_random_uuid()) as r', 'p306a', pg_temp.k('I3'), pg_temp.k('SV'), 'Misma mesa que la visita del socio')));
+select pg_temp.r('I5 invitado tarde: no se asigna de nuevo, se anota y sale del aviso', (select j->>'error' like 'P0001:Ya usó su beneficio%' from _v where k = 'i5') and pg_temp.reg(2) = '1= 2~ 3= 4= 5-', (select string_agg(j::text, ' ') from _v where k like 'i5%') || pg_temp.reg(2));
+-- pedido leído y todavía sin factura: cubre su mesa hasta 2 horas después
+select pg_temp.tk('I6', 'p306a', '9306406', pg_temp.h(3, '20:40'), '72', 15);
+select pg_temp.tk('I7', 'p306a', '9306407', pg_temp.h(3, '22:30'), '72', 15);
+insert into public.club_visitas_socio (location_id, miembro_id, fecha, registrada_en, registrado_por, client_op_id, pos_ref, visita_clave, porcentaje, estado_beneficio, aplicar)
+select 'p306a', pg_temp.k('SV'), public._pos_jornada(now()) - 3, pg_temp.h(3, '20:00'), pg_temp.k('CA'), gen_random_uuid(),
+       jsonb_build_object('modo', 'pedido', 'pedido', '772', 'mesa', '72', 'area', 'S', 'abierto_en', pg_temp.h(3, '19:30'), 'hora', pg_temp.h(3, '20:00')), 'pedido:772', 15, 'aplica', '{}'::jsonb;
+select pg_temp.r('I4 pedido sin factura todavía: cubre 2 horas, no la noche entera', pg_temp.reg(3) = '6~ 7-', pg_temp.reg(3));
+
+-- ── J. pagada con créditos: sin descuento, la misma regla del QR ──
+select pg_temp.tk('J1', 'p306a', '9306501', pg_temp.h(1, '21:30'), '81', 15);
+insert into public.club_movimientos (location_id, miembro_id, tipo, personas, creditos, personas_por_credito, valor_credito_crc, fecha_visita, origen, pos_ref, visita_clave)
+values ('p306a', pg_temp.k('RF'), 'canje', -6, 1, 6, 18000, pg_temp.h(1, '21:29'), 'app', jsonb_build_object('modo', 'factura', 'numero_factura', '9306501', 'hora', pg_temp.h(1, '21:29')), 'factura:9306501');
+insert into _v values ('j1', pg_temp.asigna('CA', 'J1', 'S1', 'OP33'));
+select pg_temp.r('J1 no se asigna ni activa nada', (select j->>'error' like 'P0001:Esa cuenta se pagó con créditos%' from _v where k = 'j1') and not exists (select 1 from public.club_visitas_socio where pos_ref->>'ticket_id' = pg_temp.k('J1')::text), (select j::text from _v where k = 'j1'));
+
+-- ── K. aviso de privacidad: la versión anterior se acepta 7 días y queda anotada la que se leyó ──
+insert into public.club_web_clave (sha256) values (encode(extensions.digest('clave-de-prueba-del-club-306-0123456789abcdef', 'sha256'), 'hex'));
+select set_config('request.headers', '{"x-club-web":"clave-de-prueba-del-club-306-0123456789abcdef"}', true);
+update public.club_config_global set club_url = coalesce(club_url, 'https://club.ejemplo.test');
+insert into public.club_negocios (id, location_id, nombre, tipo) values ('00000000-0000-4000-8306-0000000000d1', 'p306a', 'Negocio Ficticio', 'hotel');
+insert into public.club_negocios_contacto (negocio_id, token_inscripcion) values ('00000000-0000-4000-8306-0000000000d1', repeat('ab', 16));
+create function pg_temp.alta(p_v text, p_tel text) returns jsonb language sql as $f$
+  select pg_temp.como('ANON', format('select * from public.club_socio_autoalta(%L::jsonb) as r', jsonb_build_object('nombre', 'Alta Ficticia', 'whatsapp', p_tel, 'acepto', p_v, 'mayor_edad', true, 'local', 'p306a'))) $f$;
+create function pg_temp.refe(p_v text, p_tel text) returns jsonb language sql as $f$
+  select pg_temp.como('ANON', format('select * from public.club_referente_autoalta_negocio(%L, %L::jsonb) as r', repeat('ab', 16), jsonb_build_object('nombre', 'Referente Ficticia', 'whatsapp', p_tel, 'acepto', p_v, 'mayor_edad', true))) $f$;
+create function pg_temp.cupo(p_v text, p_tel text) returns jsonb language sql as $f$
+  select pg_temp.como('ANON', format('select * from public.club_cupon_crear(%L, %L::jsonb) as r', (select codigo from public.club_miembros where id = pg_temp.k('RF')), jsonb_build_object('nombre', 'Turista Ficticia', 'whatsapp', p_tel, 'acepto', p_v, 'optin', true))) $f$;
+create function pg_temp.verde(p_tel text) returns text language sql stable as $f$
+  select r.aviso_version from public.club_miembros_contacto c join public.club_miembro_roles r on r.miembro_id = c.miembro_id where right(c.telefono, 8) = p_tel limit 1 $f$;
+insert into _v values ('k5', pg_temp.alta('v1.5', '60000071')), ('k4', pg_temp.alta('v1.4', '60000072')), ('k3', pg_temp.alta('v1.3', '60000073')), ('kn', pg_temp.alta(null, '60000074')),
+  ('kr4', pg_temp.refe('v1.4', '60000075')), ('kr5', pg_temp.refe('v1.5', '60000076')), ('kr3', pg_temp.refe('v1.3', '60000077')),
+  ('kc4', pg_temp.cupo('v1.4', '60000078')), ('kc3', pg_temp.cupo('v1.3', '60000079'));
+select pg_temp.r('K1 alta: v1.5 y v1.4 entran, cada una con su versión; v1.3 y sin versión, no', pg_temp.verde('60000071') = 'v1.5' and pg_temp.verde('60000072') = 'v1.4' and (select bool_and(coalesce(j->>'error', '') like 'P0001:Datos no válidos%') from _v where k in ('k3','kn')), (select string_agg(k || ' ' || j::text, ' ') from _v where k in ('k5','k4','k3','kn')));
+select pg_temp.r('K2 link del equipo: ídem', pg_temp.verde('60000075') = 'v1.4' and pg_temp.verde('60000076') = 'v1.5' and (select j->>'error' like 'P0001:Datos no válidos%' from _v where k = 'kr3'), (select string_agg(k || ' ' || j::text, ' ') from _v where k like 'kr%'));
+select pg_temp.r('K3 contacto del cupón: ídem', (select k.aviso_version from public.club_cupones_contactos k where k.whatsapp like '%60000078') = 'v1.4' and (select j->>'error' like 'P0001:%' from _v where k = 'kc3'), (select string_agg(k || ' ' || j::text, ' ') from _v where k like 'kc%'));
+-- pg_temp.como('ANON', format('select * from public.club_cupon_contacto(%L, %L::jsonb) as r', (select codigo from public.club_cupones c where not exists (select 1 from public.club_cupones_contactos k where k.cupon_id = c.id) and c.referente_id = pg_temp.k('RF') limit 1), '{}'::jsonb));
+-- el número lo anotó otra persona (ya no hay purga que lo suelte): la gerencia lo borra de esa ficha y su dueño se puede anotar
+insert into _v select 'k7', pg_temp.como('MA', format('select public.club_miembro_guardar_v2(%L, %L, %L, null, %L, %L::jsonb, null, %L) as r', c.miembro_id, 'socio', 'Alta Ficticia', 'activo', '{"telefono":"","email":"","optin_whatsapp":false,"optin_email":false}', 'p306a')) from public.club_miembros_contacto c where right(c.telefono, 8) = '60000071';
+select pg_temp.r('K5 gerencia suelta un número', (select not (j ? 'error') from _v where k = 'k7') and pg_temp.verde('60000071') is null, (select j::text from _v where k = 'k7'));
+insert into _v values ('k8', pg_temp.alta('v1.5', '60000071'));
+select pg_temp.r('K6 y su dueño se anota con él', pg_temp.verde('60000071') = 'v1.5', (select j::text from _v where k = 'k8'));
+update public.club_config_global set aviso_anterior_hasta = now();
+insert into _v values ('kv', pg_temp.alta('v1.4', '60000080')), ('kv5', pg_temp.alta('v1.5', '60000081'));
+select pg_temp.r('K4 pasado el plazo, v1.4 se rechaza y v1.5 sigue', (select j->>'error' like 'P0001:Datos no válidos%' from _v where k = 'kv') and pg_temp.verde('60000081') = 'v1.5');
+select set_config('request.headers', '', true);
+
 -- ── H. saldos y caja ──
-select pg_temp.r('H1 ni movimientos, ni saldos, ni caja en toda la prueba', (select mov = (select count(*) from public.club_movimientos) and sal = (select coalesce(sum(personas), 0) from public.club_saldos) and caja = (select count(*) from public.cash_movements) from _s));
+select pg_temp.r('H1 ni movimientos (salvo el canje sembrado en J), ni caja en toda la prueba', (select mov + 1 = (select count(*) from public.club_movimientos) and sal - 6 = (select coalesce(sum(personas), 0) from public.club_saldos) and caja = (select count(*) from public.cash_movements) from _s));
 
 do $fin$
 declare v text;

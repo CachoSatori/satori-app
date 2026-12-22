@@ -44,7 +44,7 @@ import { SumarSocioFicha } from './SumarSocio'
 import { AvisoAltaProvisional } from './ConfirmarAltaEscaneo'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { AplicarEnPos, ConfirmarRegistro } from './ConfirmarRegistro'
-import { anotarSinConfirmar, borrarSinConfirmar, dejaDuda, esRechazoFinal, leerSinConfirmar, pruebaQueNoEntro, SIN_COMPROBAR } from './registroSinConfirmar'
+import { anotarSinConfirmar, borrarSinConfirmar, esRechazoFinal, leerSinConfirmar, rechazoProbado, SIN_COMPROBAR } from './registroSinConfirmar'
 import { limitePersonas, MARCA_PROMO, nPersonasTxt, paxValido, PCT_BENEFICIO, personasDelPedido, textoAplicar, type BeneficioCaja } from './beneficioCaja'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
@@ -227,7 +227,8 @@ export default function Escanear() {
 
   async function elegir(f: BusquedaFila) {
     turnoBusqueda.current++; setResultados(null); setQ(''); setVieja(false); setBuscando(false)
-    if (f.estado !== 'activo') { setActual(null); setMsg({ tono: 'error', texto: MSG_REFERENTE_INACTIVO }); return }
+    // De baja no se abre, salvo que haya quedado un registro sin confirmar: ese hay que poder reintentarlo.
+    if (f.estado !== 'activo' && !leerSinConfirmar(usuario, 'tarjeta', f.id)) { setActual(null); setMsg({ tono: 'error', texto: MSG_REFERENTE_INACTIVO }); return }
     setCargando(true)
     try {
       // CLUB-AUD-30: la caja no lee el código del QR; la ficha llega por función (saldo, sin canje: R-01).
@@ -276,6 +277,7 @@ export default function Escanear() {
       if (actual.kind === 'cupon') {
         const n = Number(personas)
         const s = await usarCupon(actual.codigo, n, pos!, opDe('usar'))
+        if (!s) throw new ErrorClub('', true)   // la función siempre devuelve una fila: sin ella no hay confirmación
         resuelto()
         setMsg(s?.pendientes > 0
           ? { tono: 'info', aplicar: 'cupon', texto: `Cupón registrado. Las ${n} ${n === 1 ? 'persona queda' : 'personas quedan'} pendientes de aprobación: ${actual.r.datos.referente} es anfitrión nuevo y pasó el tope del mes. Lo aprueba un manager en Miembros.` }
@@ -302,20 +304,19 @@ export default function Escanear() {
         await refrescarFicha(actual)
       } else if (modoRef === 'tarjeta') {
         const n = Number(personas)
-        await tarjetaManual(actual.r.datos.id, n, pos!, opDe('tarjeta'))
+        if (!await tarjetaManual(actual.r.datos.id, n, pos!, opDe('tarjeta'))) throw new ErrorClub('', true)
         resuelto()
         setMsg({ tono: 'ok', aplicar: 'tarjeta', texto: `Tarjeta vieja: +${n} ${n === 1 ? 'persona' : 'personas'} a ${actual.r.datos.nombre}` })
         delete ops.current.tarjeta; limpiarFormularios()
         await refrescarFicha(actual)
       }
     } catch (e) {
-      // Si fue la red, el p_op se conserva: el reintento no duplica.
+      // Sin prueba de que no quedó, el p_op se conserva: el reintento no duplica.
       const ce = aClubError(e)
       if (!idRegistro) setErrAccion(ce)
-      else if (dejaDuda(ce.esRed, ce.message)) setErrAccion(new ErrorClub(ce.message, true))
-      else if (habiaDuda && !pruebaQueNoEntro(ce.codigo)) setErrAccion(new ErrorClub(ce.message, true, SIN_COMPROBAR))
+      else if (!rechazoProbado(ce.pg, habiaDuda)) setErrAccion(new ErrorClub(ce.message, true, ce.pg && !ce.esRed ? SIN_COMPROBAR : null, ce.pg))
       else {
-        // La base contestó que no: no quedó. Lo que se corrija es OTRO registro, con otra operación: con la misma, la base
+        // Probado que no quedó. Lo que se corrija es OTRO registro, con otra operación: con la misma, la base
         // devolvería el resultado de la anterior (compara tarjeta y personas, no el pedido).
         resuelto(); delete ops.current[opReg]; setPrevio(null); setErrAccion(ce)
       }
@@ -737,6 +738,8 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
     : a.kind === 'canje' && a.r.datos.codigo_estado !== 'vigente' ? MSG_CODIGO[a.r.datos.codigo_estado] : null
   const canjea = !sinCreditos && (conCodigo || modo === 'aprobado')
   const notaOk = nota.trim().length >= 5
+  // Un registro ya enviado se resuelve aunque después se haya apagado la tarjeta vieja o dado de baja al anfitrión.
+  const enCurso = a.kind === 'referente' && modo === 'tarjeta' && (p.previo !== null || p.err !== null)
   const opciones = opcionesCanje(d)
   const alcanza = (v: number) => d.personas >= v * d.personas_por_credito
   const dentroTope = (v: number) => Number(d.canjeado_hoy) + v <= Number(d.max_creditos_por_visita) + 1e-9
@@ -757,7 +760,7 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
         <Btn variant="ghost" onClick={p.onCerrar} aria-label="Cerrar">✕</Btn>
       </div>
 
-      {d.estado !== 'activo' || codigoMal ? (
+      {(d.estado !== 'activo' && !enCurso) || codigoMal ? (
         <div style={{ marginTop: 10 }}>
           <Aviso tono="error">{d.estado !== 'activo' ? MSG_REFERENTE_INACTIVO : codigoMal}</Aviso>
           <Btn variant="secondary" onClick={p.onCerrar} style={{ marginTop: 10, width: '100%' }}>Escanear otro</Btn>
@@ -861,7 +864,7 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
                   <Btn big disabled={creditos == null || !p.facturaOk || (!conCodigo && !notaOk)} onClick={() => p.setConfirmando(true)}>Continuar</Btn>
                 )}
               </>
-            ) : d.tarjeta_manual_activa ? (
+            ) : d.tarjeta_manual_activa || enCurso ? (
               <>
                 <div style={{ fontSize: '0.85rem', color: C.muted }}>
                   La tarjeta de papel del anfitrión (sin QR) se carga acá: elegí el pedido y confirmá. {textoAplicar('tarjeta')} y

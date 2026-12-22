@@ -169,6 +169,8 @@ export function fraseEstado(pendientes: readonly Pendiente[]): string {
   // B5: si algo no se pudo comprobar, nunca «Todo en orden».
   if (pendientes.some(p => p.id === ID_SIN_COMPROBAR)) return 'No se pudo comprobar todo — revisá Caja.'
   const malos = pendientes.filter(p => p.tono === 'malo').length
+  // E5: el número es el de la lista (y el de «Ver todo (N)»); lo rojo se dice aparte.
+  if (malos > 0 && malos < pendientes.length) return `Hay ${pendientes.length} pendientes para hoy, ${malos} en rojo.`
   if (malos > 0) return malos === 1 ? 'Hay una cosa para resolver hoy.' : `Hay ${malos} cosas para resolver hoy.`
   if (pendientes.length > 0) return pendientes.length === 1 ? 'Queda un pendiente para hoy.' : `Quedan ${pendientes.length} pendientes para hoy.`
   return 'Todo en orden.'

@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { getResumenSueltas } from '../shared/api/feSueltas'
 import { ORDEN, pedirTurno } from './colaInicio'
-import type { EstadoTarjeta } from './LugarInicio'
+import type { AvisarTarjeta } from './FilaInicio'
 import { detalleTarjeta, guardarMemoria, leerMemoria, RUTA_SUELTAS, tarjetaRoja, tarjetaVisible, veSueltas,
   type ResumenSueltas } from '../shared/fe/sueltas'
 
@@ -13,7 +13,7 @@ export function FacturasSueltasInicio({ rol, usuario, onIr, onEstado }: {
   rol:     string
   usuario: string
   onIr:    (path: string) => void
-  onEstado?: (e: EstadoTarjeta) => void
+  onEstado?: AvisarTarjeta
 }) {
   const ve = veSueltas(rol) && !!usuario
   const [datos, setDatos] = useState<ResumenSueltas | 'fallo' | null>(() => (ve ? leerMemoria(usuario, Date.now()) : null))
@@ -26,11 +26,14 @@ export function FacturasSueltasInicio({ rol, usuario, onIr, onEstado }: {
     void turno.lectura.then(r => {
       if (!vivo) return
       if (r.ok) { guardarMemoria(usuario, Date.now(), r.data); setDatos(r.data) } else setDatos('fallo')
-    })
+    }).catch(() => { if (vivo) setDatos('fallo') })   // no contestó a tiempo
     return () => { vivo = false; turno.soltar() }
   }, [ve, usuario])
-  const estado: EstadoTarjeta = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo' : tarjetaVisible(datos) ? 'hay' : 'nada'
-  useEffect(() => { onEstado?.(estado) }, [estado, onEstado])
+  const estado = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo' : tarjetaVisible(datos) ? 'hay' : 'nada'
+  const leida = datos !== null && datos !== 'fallo' ? datos : null
+  const texto = leida ? String(leida.total) : undefined
+  const rojo = leida ? tarjetaRoja(leida) : false
+  useEffect(() => { onEstado?.(estado, texto, rojo) }, [estado, texto, rojo, onEstado])
 
   if (!ve || datos === null) return null
   if (datos === 'fallo') {

@@ -21,7 +21,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CumpleEnviado, CumpleProximo, CumpleProximos } from '../../shared/api/club'
 import { ORDEN, pedirTurno } from '../../pages/colaInicio'
-import type { EstadoTarjeta } from '../../pages/LugarInicio'
+import type { AvisarTarjeta } from '../../pages/FilaInicio'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { todayCR } from '../../shared/utils'
 import {
@@ -39,7 +39,7 @@ function abrirPestana(): Window | null {
   } catch { return null }
 }
 
-export function CumplesInicio({ rol, onEstado }: { rol: string | null | undefined; onEstado?: (e: EstadoTarjeta) => void }) {
+export function CumplesInicio({ rol, onEstado }: { rol: string | null | undefined; onEstado?: AvisarTarjeta }) {
   const [datos, setDatos] = useState<CumpleProximos | null>(null)
   const [lectura, setLectura] = useState<'cargando' | 'lista' | 'fallo'>('cargando')   // E5: lo dice el lugar de la tarjeta
   const [error, setError] = useState<string | null>(null)
@@ -65,8 +65,12 @@ export function CumplesInicio({ rol, onEstado }: { rol: string | null | undefine
     return () => { vivo = false; turno.soltar() }
   }, [rol, esOwner, recarga])
   const nada = !datos || !datos.activo || (datos.socios.length === 0 && enviados.length === 0)
-  const estado: EstadoTarjeta = lectura !== 'lista' ? lectura : nada ? 'nada' : 'hay'
-  useEffect(() => { onEstado?.(estado) }, [estado, onEstado])
+  const estado = lectura !== 'lista' ? lectura : nada ? 'nada' : 'hay'
+  // Un saludo por confirmar (al volver de WhatsApp) se dice en la fila: cerrada, no puede quedar escondido.
+  const porConfirmar = !!datos && !!pendiente && pendienteDe(pendiente, usuario, datos.location_id) && datos.socios.some(s => s.miembro_id === pendiente.miembro)
+  const texto = !datos ? undefined : porConfirmar ? `${datos.socios.length} · falta confirmar uno`
+    : datos.socios.length === 0 ? `${enviados.length} ya ${enviados.length === 1 ? 'saludado' : 'saludados'}` : String(datos.socios.length)
+  useEffect(() => { onEstado?.(estado, texto) }, [estado, texto, onEstado])
   if (!datos || nada) return null
 
   async function deshacer(s: CumpleEnviado) {
@@ -151,12 +155,11 @@ export function CumplesInicio({ rol, onEstado }: { rol: string | null | undefine
   }
 
   // la pendiente se muestra solo a quien la dejó, en el mismo local, y si el socio sigue en la lista
-  const pend = pendiente && pendienteDe(pendiente, usuario, datos.location_id) && datos.socios.some(s => s.miembro_id === pendiente.miembro)
-    ? pendiente : null
+  const pend = porConfirmar ? pendiente : null
 
   const n = datos.socios.length
   return (
-    <section className="inicio-seccion" aria-labelledby="inicio-club-cumples" data-abrir={error || pend ? 'si' : undefined}>
+    <section className="inicio-seccion" aria-labelledby="inicio-club-cumples">
       <h2 id="inicio-club-cumples" className="inicio-subtitulo">
         Cumpleaños en los próximos {datos.dias_antes} {datos.dias_antes === 1 ? 'día' : 'días'}: {n} {n === 1 ? 'socio' : 'socios'}
       </h2>

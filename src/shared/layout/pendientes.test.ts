@@ -16,6 +16,11 @@ const ids = (s: Partial<SenalesInicio>, role = 'owner') =>
   calcularPendientes({ ...TRANQUILO, ...s }, visibles(role)).map(p => p.id)
 
 describe('B4 · Para hacer hoy', () => {
+  it('E5: el número de la frase es el de la lista; lo rojo, aparte', () => {
+    const p = calcularPendientes({ ...TRANQUILO, pendingCount: 1, diasSinCierre: 2, turnosViejos: 1 }, visibles('owner'))
+    expect(p).toHaveLength(3)
+    expect(fraseEstado(p)).toBe('Hay 3 pendientes para hoy, 2 en rojo.')
+  })
   it('sin señales no hay pendientes y la frase es «Todo en orden.»', () => {
     const p = calcularPendientes(TRANQUILO, visibles('owner'))
     expect(p).toEqual([])

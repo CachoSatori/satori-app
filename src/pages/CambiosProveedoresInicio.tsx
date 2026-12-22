@@ -9,7 +9,8 @@ import { useEffect, useState } from 'react'
 import { leerCambiosProveedores, leerVistoRemoto, marcarVistoRemoto, type CambiosProveedores } from '../shared/api/cambiosProveedores'
 import { cambiosParaAvisar, guardarVisto, leerVisto, MAX_CAMBIOS_AVISO, textoCambio, veCambiosProveedores, vistoHastaAlMarcar,
   vistoMasNuevo } from '../shared/utils/cambiosProveedores'
-import type { EstadoTarjeta } from './LugarInicio'
+import { conTope } from './colaInicio'
+import type { AvisarTarjeta } from './FilaInicio'
 import { ROLE_LABELS } from '../shared/constants'
 import { fmtDate, dateCR, horaCR } from '../shared/utils'
 
@@ -20,7 +21,7 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr, onEstado }: {
   rol:     string
   usuario: string
   onIr:    (path: string) => void
-  onEstado?: (e: EstadoTarjeta) => void
+  onEstado?: AvisarTarjeta
 }) {
   const ve = veCambiosProveedores(rol) && !!usuario
   const [datos, setDatos] = useState<CambiosProveedores | 'fallo' | null>(null)
@@ -29,19 +30,20 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr, onEstado }: {
   useEffect(() => {
     if (!ve) return
     let vivo = true
-    ;(async () => {
+    conTope(async () => {
       // El «visto» de la base manda junto con el local (el más nuevo de los dos). Si la base no responde, queda el local.
       const remoto = await leerVistoRemoto(usuario).catch(() => null)
       const v = vistoMasNuevo(leerVisto(usuario), remoto)
       if (vivo) setVisto(v)
       const d = await leerCambiosProveedores(v)
       if (vivo) setDatos(d)
-    })().catch(() => { if (vivo) setDatos('fallo') })
+    }).catch(() => { if (vivo) setDatos('fallo') })
     return () => { vivo = false }
   }, [ve, usuario])
-  const estado: EstadoTarjeta = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo'
-    : cambiosParaAvisar(datos.filas, visto, new Date()).length === 0 ? 'nada' : 'hay'
-  useEffect(() => { onEstado?.(estado) }, [estado, onEstado])
+  const sinVer = datos === null || datos === 'fallo' ? 0 : cambiosParaAvisar(datos.filas, visto, new Date()).length
+  const estado = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo' : sinVer === 0 ? 'nada' : 'hay'
+  const texto = datos !== null && datos !== 'fallo' && datos.hayMas ? `${MAX_CAMBIOS_AVISO}+` : String(sinVer)
+  useEffect(() => { onEstado?.(estado, texto) }, [estado, texto, onEstado])
 
   if (!ve || datos === null) return null
   if (datos === 'fallo') {

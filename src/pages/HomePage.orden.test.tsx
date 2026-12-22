@@ -3,7 +3,7 @@
 // E5 (22-dic): el Inicio carga en orden y no se mueve. Tarjetas reales; la base simulada dice qué hay en vuelo.
 // Regla: un fallo o algo sin leer nunca dice «Todo en orden» ni cero. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const H = vi.hoisted(() => ({
@@ -11,6 +11,7 @@ const H = vi.hoisted(() => ({
   enVuelo: new Set<string>(), juntas: [] as string[][], orden: [] as string[],
   /** Lecturas que no contestan hasta que la prueba las suelte. */
   trabadas: new Map<string, Promise<void>>(),
+  alAsegurar: () => {},
   resp: {} as Record<string, unknown>,   // una respuesta Error = falla
 }))
 vi.mock('../shared/hooks/useAuth', () => ({
@@ -43,7 +44,7 @@ vi.mock('../shared/api/cash', () => ({ getCierresDia: async () => [], getAllCash
 vi.mock('../shared/api/jornadasConVentas', () => ({ getJornadasConVentas: async () => [] }))
 vi.mock('../modules/ventas/ventasFuente', () => ({ restarDias: (f: string) => f, ventasDelRango: async () => ({ dias: {}, pm: {} }) }))
 vi.mock('../shared/api/club', () => ({
-  asegurarLocalParaRol: async () => {}, localActual: () => H.local,
+  asegurarLocalParaRol: async () => { H.alAsegurar() }, localActual: () => H.local,
   getExcepcionesAbiertas: () => leer('excepciones', 0), getAlertasInicio: () => leer('alertasClub', []),
   getCumpleProximos: () => leer('cumples', { activo: false, socios: [] }), getCumplesEnviados: async () => [],
 }))
@@ -60,17 +61,20 @@ vi.mock('../shared/api/recetarioPublicar', () => ({
 import HomePage from './HomePage'
 import { olvidarAlertaInicio } from './alertaInicio'
 import { claveClub, olvidarCuentaClub } from './clubInicio'
+import { TOPE_MS } from './colaInicio'
 
 const PESADAS = ['caja', 'excepciones', 'alertasClub', 'sueltas', 'cumples']
 const arbol = () => <MemoryRouter><HomePage /></MemoryRouter>
 const enOrden = () => screen.queryByText('Todo en orden.') ?? screen.queryByText('Todo en orden')
 const trabar = (que: string) => { let soltar = () => {}; H.trabadas.set(que, new Promise<void>(r => { soltar = r })); return () => act(async () => { H.trabadas.delete(que); soltar() }) }
-const lugares = () => [...document.querySelectorAll('.inicio-lugares [data-lugar]')].map(e => e.getAttribute('data-lugar'))
+const lugares = () => [...document.querySelectorAll('[data-fila]')].map(e => e.getAttribute('data-fila'))
+const fila = (id: string) => document.querySelector<HTMLElement>(`[data-fila="${id}"]`)!
+const linea = (id: string) => fila(id).firstElementChild as HTMLElement
 const veces = (que: string) => H.orden.filter(x => x === que).length
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-17T21:00:00Z'))   // martes 15:00 CR
-  H.id = 'p1'; H.rol = 'owner'; H.local = 'local-a'; H.enVuelo.clear(); H.juntas = []; H.orden = []; H.trabadas.clear(); H.resp = {}
+  H.id = 'p1'; H.rol = 'owner'; H.local = 'local-a'; H.enVuelo.clear(); H.juntas = []; H.orden = []; H.trabadas.clear(); H.resp = {}; H.alAsegurar = () => {}
   olvidarAlertaInicio(); localStorage.clear(); sessionStorage.clear()
 })
 afterEach(async () => { await act(async () => { await new Promise(r => setTimeout(r, 20)) }); cleanup(); vi.useRealTimers() })
@@ -120,20 +124,81 @@ describe('Inicio · un fallo o algo sin leer nunca dice «Todo en orden» (E5)',
   })
 })
 
-describe('Inicio · lugar fijo de cada tarjeta (E5)', () => {
+describe('Inicio · una fila pareja por tarjeta (E5)', () => {
+  const SUELTAS = (viejas: number) => ({ ok: true, data: { total: 12, sin_foto: 12, emisor: 0, viejas, locales: [] } })
   it.each([
     ['owner', ['proveedores', 'sueltas', 'recetas', 'alertasClub', 'cumples']], ['contador', ['proveedores', 'sueltas', 'recetas']],
     ['manager', ['sueltas', 'alertasClub', 'cumples']], ['barman', []],
-  ])('%s: los mismos lugares desde el arranque hasta el final', async (rol, esperados) => {
+  ])('%s: las mismas filas desde el arranque; «revisando…» y después «nada»', async (rol, esperadas) => {
     H.rol = rol
     render(arbol())
-    expect(lugares()).toEqual(esperados)
+    expect(lugares()).toEqual(esperadas)
     if (rol === 'barman') return
-    expect(screen.getByText('🧾 Facturas sueltas: revisando…')).toBeTruthy()
-    expect(screen.queryByText('🧾 Sin facturas sueltas.')).toBeNull()
+    expect(linea('sueltas').textContent).toBe('Facturas sueltasrevisando…')
     await waitFor(() => expect(enOrden()).toBeTruthy())
-    expect(lugares()).toEqual(esperados)
-    expect(screen.getByText('🧾 Sin facturas sueltas.')).toBeTruthy()
+    expect(lugares()).toEqual(esperadas)
+    for (const id of esperadas) { expect(linea(id).textContent).toMatch(/nada$/); expect(linea(id).className).toBe('inicio-fila-linea') }
+  })
+  it('con contenido dice cuántas y se abre ahí mismo, con sus acciones; lo rojo se ve sin abrir', async () => {
+    H.resp.sueltas = SUELTAS(1)
+    render(arbol())
+    await waitFor(() => expect(linea('sueltas').textContent).toBe('Facturas sueltas12›'))
+    expect(linea('sueltas').className).toBe('inicio-fila-linea')
+    expect(screen.getByText('12', { selector: '.inicio-fila-dato' }).getAttribute('data-rojo')).toBe('si')
+    expect(within(fila('sueltas')).queryByRole('button', { name: /Ver →/ })).toBeNull()
+    fireEvent.click(linea('sueltas'))
+    expect(linea('sueltas').getAttribute('aria-expanded')).toBe('true')
+    expect(within(fila('sueltas')).getByRole('button', { name: /Ver →/ })).toBeTruthy()
+    fireEvent.click(linea('sueltas'))
+    expect(within(fila('sueltas')).queryByRole('button', { name: /Ver →/ })).toBeNull()
+  })
+  it('sin nada viejo, el número no va en rojo', async () => {
+    H.resp.sueltas = SUELTAS(0)
+    render(arbol())
+    await waitFor(() => expect(screen.getByText('12', { selector: '.inicio-fila-dato' }).getAttribute('data-rojo')).toBe('no'))
+  })
+  it.each([['sueltas', 'sueltas'], ['proveedores', 'proveedores'], ['cumples', 'cumples'], ['alertasClub', 'alertasClub']])(
+    'error en %s: «sin comprobar · Reintentar», y tocarla vuelve a leer', async (id, que) => {
+      H.resp[que] = que === 'sueltas' ? { ok: false, error: 'x' } : new Error('sin conexión')
+      render(arbol())
+      await waitFor(() => expect(linea(id).textContent).toMatch(/sin comprobarReintentar$/))
+      delete H.resp[que]
+      fireEvent.click(linea(id))
+      expect(linea(id).textContent).toMatch(/revisando…$/)
+      await waitFor(() => expect(linea(id).textContent).toMatch(/nada$/))
+      await waitFor(() => expect(enOrden()).toBeTruthy())
+      expect(veces(que)).toBe(2)
+    })
+})
+
+describe('Inicio · volver y colgarse (E5)', () => {
+  it('al volver, lo del día sale enseguida aunque una pesada abandonada siga en vuelo; y la Caja no se baja dos veces', async () => {
+    const soltar = trabar('caja')
+    const { unmount } = render(arbol())
+    await waitFor(() => expect(H.enVuelo.has('caja')).toBe(true))
+    unmount(); H.orden = []
+    render(arbol())
+    await waitFor(() => expect(screen.getAllByText('Sin turno hoy').length).toBeGreaterThan(0))
+    expect(H.enVuelo.has('caja')).toBe(true)
+    expect(veces('excepciones')).toBe(0)     // las pesadas sí la esperan
+    await soltar()
+    await waitFor(() => expect(enOrden()).toBeTruthy())
+    expect(veces('caja')).toBe(0)
+    for (const j of H.juntas) expect(j.filter(x => PESADAS.includes(x)).length).toBeLessThanOrEqual(1)
+  })
+  it.each([['caja'], ['excepciones'], ['sueltas'], ['cumples'], ['proveedores']])('%s colgada: a los 45 s «sin comprobar» y las demás siguen', async que => {
+    vi.useRealTimers(); vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-17T21:00:00Z'))
+    const soltar = trabar(que)
+    render(arbol())
+    const pasar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    await pasar(TOPE_MS - 1000)
+    expect(screen.getByText('Revisando el día…')).toBeTruthy()
+    await pasar(2000)
+    expect(screen.queryByText('Revisando el día…')).toBeNull()
+    expect(screen.getByText(/^No se pudo comprobar todo/)).toBeTruthy()
+    expect(enOrden()).toBeNull()
+    expect(H.orden).toContain('cumples')
+    vi.useRealTimers(); await soltar()
   })
 })
 
@@ -163,15 +228,26 @@ describe('Inicio · la cuenta del Club se guarda 5 minutos (E5)', () => {
     H.resp.excepciones = 2; H.resp.alertasClub = [CANJE]
     await visita()
     expect(screen.getByText('1 excepción')).toBeTruthy()
-    expect(localStorage.getItem(claveClub('p1', 'local-a'))).toBe(JSON.stringify({ abiertas: 2, canjes: 1, en: Date.now() }))
+    expect(localStorage.getItem(claveClub('p1', 'owner', 'local-a'))).toBe(JSON.stringify({ abiertas: 2, canjes: 1, en: Date.now() }))
     H.resp.alertasClub = [CANJE, { ...CANJE, ref: 'd' }]   // un canje nuevo no se descuenta de la cuenta vieja
     await volver(1)
     expect(screen.getByText('1 excepción')).toBeTruthy()
   })
+  it('otro rol del mismo usuario no usa lo guardado', async () => {
+    await visita(); H.rol = 'manager'; await volver(1)
+    expect(veces('excepciones')).toBe(1)
+  })
+  it('lo guardado se busca con el local ya asegurado para el rol', async () => {
+    H.resp.excepciones = 2
+    H.alAsegurar = () => { H.local = 'local-a' }
+    await visita(); H.local = 'local-ajeno'; await volver(1)
+    expect(veces('excepciones')).toBe(0)
+    expect(screen.getByText('2 excepciones')).toBeTruthy()
+  })
   it('un fallo no se guarda, y otro local o salir del Club no usan lo guardado', async () => {
     H.resp.alertasClub = new Error('x')
     await visita()
-    expect(localStorage.getItem(claveClub('p1', 'local-a'))).toBeNull()
+    expect(localStorage.getItem(claveClub('p1', 'owner', 'local-a'))).toBeNull()
     H.resp = { excepciones: 2 }
     await volver(0); H.local = 'local-b'; await volver(1)
     expect(veces('excepciones')).toBe(1)

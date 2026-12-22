@@ -677,13 +677,39 @@ html, body, #root {
 }
 .inicio-vacio { font-size: 0.85rem; color: var(--c-gris); margin: 0; }
 
-/* E5: lugar fijo de cada tarjeta (LugarInicio.tsx) */
-.inicio-lugares { display: flex; flex-direction: column; gap: 0.75rem; }
-.inicio-lugar { position: relative; overflow: hidden; }
-.inicio-lugar-fila { height: 3.9rem; }
-.inicio-lugar-lista { height: 6rem; }
-.inicio-lugar-hoy { height: 15.5rem; }   /* título y 4 renglones (lo rojo va primero); con más, «Ver todo (N)» */
-.inicio-lugar[data-abierto], .inicio-lugar:has([data-abrir]) { height: auto; }
+/* E5: filas parejas de las tarjetas secundarias (FilaInicio.tsx). El alto no depende del estado. */
+.inicio-filas { border-top: 1px solid var(--c-linea); }
+.inicio-fila { border-bottom: 1px solid var(--c-linea); }
+.inicio-fila-linea {
+  width: 100%;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0;
+  background: none;
+  border: none;
+  font: inherit;
+  font-size: 0.95rem;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--c-tinta);
+}
+button.inicio-fila-linea { cursor: pointer; }
+button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outline-offset: 2px; }
+.inicio-fila-titulo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inicio-fila-dato { font-weight: 600; font-variant-numeric: tabular-nums; }
+.inicio-fila-dato[data-rojo="si"] { color: var(--c-laca); }
+.inicio-fila-vacia { font-size: 0.85rem; color: var(--c-gris); }
+.inicio-fila-reintentar { font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; }
+.inicio-fila-linea[aria-expanded="true"] .inicio-pendiente-ir { transform: rotate(90deg); }
+.inicio-fila-panel { padding: 0.25rem 0 1rem; }
+.inicio-fila-panel[hidden] { display: none; }
+
+/* E5: lugar fijo de «Para hacer hoy» (LugarInicio.tsx): título y 4 renglones; con más, «Ver todo (N)» */
+.inicio-lugar-hoy { position: relative; overflow: hidden; height: 15.5rem; }
+.inicio-lugar-hoy[data-abierto] { height: auto; }
+.inicio-lugar-hoy .inicio-en-orden { min-height: 11.5rem; }   /* sin pendientes, llena su lugar */
 .inicio-lugar-ver {
   position: absolute;
   top: 0;
@@ -719,8 +745,7 @@ html, body, #root {
   .inicio { gap: 1.5rem; }
   .inicio-frase { font-size: 1.6rem; min-height: 2.4em; }
   .inicio-lugar-hoy { height: 17.75rem; }
-  .inicio-lugar-fila { height: 4.75rem; }
-  .inicio-lugar-lista { height: 6.75rem; }
+  .inicio-lugar-hoy .inicio-en-orden { min-height: 13.75rem; }
   .inicio-cifras { grid-template-columns: 1fr; }
   .inicio-cifra { padding: 0.75rem 0; display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 0.75rem; }
   .inicio-cifra + .inicio-cifra { padding-left: 0; border-left: none; border-top: 1px solid var(--c-linea); }

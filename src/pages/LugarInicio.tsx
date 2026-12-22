@@ -1,18 +1,10 @@
 /**
- * E5: el lugar fijo de una tarjeta del Inicio. Está desde el primer dibujo y mide siempre lo mismo (index.css), así nada se
- * corre bajo el dedo cuando llega una lectura. Mientras no se leyó dice «revisando…», nunca «sin» ni cero. Si el contenido
- * no entra, «Ver todo» lo abre. Con `data-abrir` adentro (un error o algo por confirmar) se abre solo.
+ * E5: el lugar fijo de «Para hacer hoy». Mide lo mismo desde el primer dibujo (index.css: 4 renglones, lo rojo va primero),
+ * así lo de abajo no se corre cuando llegan los pendientes. Si hay más, «Ver todo (N)» lo abre.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-/** Lo que cada tarjeta avisa al Inicio. `nada` = se leyó y no hay nada. */
-export type EstadoTarjeta = 'cargando' | 'nada' | 'hay' | 'fallo'
-
-export function LugarInicio({ id, titulo, nada, estado, alto, cuantos, children }: {
-  id: string; titulo: string; nada: string; estado: EstadoTarjeta; alto: 'fila' | 'lista' | 'hoy'
-  /** Cuántos renglones hay en total, para «Ver todo (N)». */
-  cuantos?: number; children: ReactNode
-}) {
+export function LugarInicio({ titulo, cuantos, children }: { titulo: string; cuantos: number; children: ReactNode }) {
   const caja = useRef<HTMLDivElement>(null)
   const contenido = useRef<HTMLDivElement>(null)
   const [sobra, setSobra] = useState(false)
@@ -24,16 +16,13 @@ export function LugarInicio({ id, titulo, nada, estado, alto, cuantos, children 
     o.observe(d); o.observe(c)
     return () => o.disconnect()
   }, [])
+  const ver = abierto ? 'Ver menos' : `Ver todo (${cuantos})`
   return (
-    <div ref={caja} className={`inicio-lugar inicio-lugar-${alto}`} data-lugar={id} data-estado={estado} data-abierto={abierto ? 'si' : undefined}>
-      <div ref={contenido}>
-        {estado === 'cargando' && <p className="inicio-vacio">{titulo}: revisando…</p>}
-        {estado === 'nada' && <p className="inicio-vacio">{nada}</p>}
-        {children}
-      </div>
+    <div ref={caja} className="inicio-lugar-hoy" data-abierto={abierto ? 'si' : undefined}>
+      <div ref={contenido}>{children}</div>
       {sobra && (
-        <button type="button" className="inicio-lugar-ver" aria-expanded={abierto} aria-label={`${abierto ? 'Ver menos' : 'Ver todo'}: ${titulo}`}
-          onClick={() => setAbierto(a => !a)}>{abierto ? 'Ver menos' : cuantos ? `Ver todo (${cuantos})` : 'Ver todo'}</button>
+        <button type="button" className="inicio-lugar-ver" aria-expanded={abierto} aria-label={`${ver}: ${titulo}`}
+          onClick={() => setAbierto(a => !a)}>{ver}</button>
       )}
     </div>
   )

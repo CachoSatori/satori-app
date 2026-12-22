@@ -802,7 +802,7 @@ function pintarAltaLista(tok: string) {
   // la tablet del local: la persona siguiente no ve el QR de la anterior
   const otra = h('button', { type: 'button', class: 'btn sec otra' }, t.alta_otra)
   otra.addEventListener('click', () => { altaLista.borrar(); void ruta() })
-  pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', txt),
+  pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', txt), tok ? h('p', {}, t.alta_guarde) : null,
     // B2: el pase en estado pendiente, al final de la autoalta (solo con el link del portal de una persona nueva)
     tok ? botonWallet(tok, true) : null, guardar, abrir, otra)
   // E8: «Guardar mi QR» apenas termina. El código de socio lo da su portal; si no llega, queda «Abrir mi portal»

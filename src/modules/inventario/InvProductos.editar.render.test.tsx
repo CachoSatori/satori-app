@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   getEditable: vi.fn(async () => ({ ok: true, data: { nombre: 'Alga ficticia COD-12', area: 'cocina', categoria: 'alimentos', inventariable: true } })),
   editarProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'editado' } })),
 }))
+vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 
 import InvProductos from './InvProductos'

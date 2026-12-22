@@ -9,7 +9,11 @@ import { consumoLeer } from '../../../shared/api/invConsumo'
 import { useAngosto } from '../useAngosto'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import { celda } from './revisionLogica'
-import { colonesTexto, faltaContar, fechaMasNueva, marcasFila, textoCobertura, textoMotivo, type Consumo, type FilaConsumo } from './consumoLogica'
+import {
+  colonesTexto, faltaContar, faltaLaOtra, fechaMasNueva, fechasDistintas, marcasFila, textoCobertura, textoFaltaContar, textoMotivo,
+  type Consumo, type FechaConteo, type FilaConsumo,
+} from './consumoLogica'
+import { otraArea } from './compartidosLogica'
 
 export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const angosto = useAngosto()
@@ -30,6 +34,16 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
     return () => { vivo = false }
   }, [local, area, desde, hasta, clave])
 
+  // 304: solo si a un compartido le falta un lugar de la otra área, se miran las fechas en que esa área contó.
+  const mirarOtra = !!consumo && faltaLaOtra(consumo, area)
+  const [otra, setOtra] = useState<{ clave: string; fechas: FechaConteo[] } | null>(null)
+  useEffect(() => {
+    if (!mirarOtra) return
+    let vivo = true
+    void consumoLeer(local, otraArea(area), null, null).then(r => { if (vivo && r.ok) setOtra({ clave: `${local}:${area}`, fechas: r.data.fechas }) })
+    return () => { vivo = false }
+  }, [mirarOtra, local, area])
+
   if (error) return <Aviso tipo="error" titulo={error}>Si es tu local, avisá al owner.</Aviso>
   if (consumo === null) return <p className="cnt-nota">Cargando…</p>
   if (!consumo.hasta) {
@@ -44,7 +58,11 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const fechasHasta = consumo.fechas.filter(f => f.sirven > 0)
   const fechasDesde = fechasHasta.filter(f => f.fecha < (consumo.hasta ?? ''))
   // Nunca un cero inventado (RC-5): si ningún producto con consumo tiene costo, el total es «—», no «₡ 0».
-  const hayColones = consumo.productos.some(f => f.colones !== null && !f.negativo)
+  // Un compartido no cuenta: su plata no está en este total (304).
+  const hayColones = consumo.productos.some(f => f.colones !== null && !f.negativo && !f.compartido)
+  const k = consumo.compartidos
+  const [negativos, sinCosto] = [c.negativos - k.negativos, c.sinCosto - k.sinCosto]
+  const otrasFechas = mirarOtra && otra?.clave === `${local}:${area}` ? fechasDistintas(consumo, area, otra.fechas, fechaLarga) : null
   return (
     <div className="cnt-paso" data-testid="consumo-area">
       <p className="cnt-nota" data-testid="consumo-periodo">
@@ -67,20 +85,21 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
         </label>
       </div>
 
-      <p className="cnt-nota" data-testid="consumo-cobertura">{textoCobertura(c)}</p>
+      <p className="cnt-nota" data-testid="consumo-cobertura">{textoCobertura(c, k.productos)}</p>
       {c.parcial && (
         <Aviso tipo="atencion" titulo={`PARCIAL: ${c.productos - c.conConsumo} de ${c.productos} productos todavía no tienen consumo.`}>
           Un producto entra cuando tiene número en todos sus lugares, aprobados, en las dos fechas. Cada fila dice qué le falta.
         </Aviso>
       )}
-      {(['desde', 'hasta'] as const).map(k => {
-        const faltan = consumo[k] ? faltaContar(consumo, k) : []
+      {(['desde', 'hasta'] as const).map(x => {
+        const faltan = consumo[x] ? faltaContar(consumo, x, area) : []
         return faltan.length > 0 && (
-          <p key={k} className="cnt-nota" data-testid={`consumo-falta-contar-${k}`}>
-            <strong>Sin contar el {fechaLarga(consumo[k] ?? '')}:</strong> {faltan.map(f => `«${f.lugar}» (${f.productos})`).join(' · ')}
+          <p key={x} className="cnt-nota" data-testid={`consumo-falta-contar-${x}`}>
+            <strong>Sin contar el {fechaLarga(consumo[x] ?? '')}:</strong> {textoFaltaContar(faltan, area)}
           </p>
         )
       })}
+      {otrasFechas && <p className="cnt-nota" role="note" data-testid="consumo-otras-fechas">{otrasFechas}</p>}
       {hasta === null && masNueva && (
         <p className="cnt-nota" role="note" data-testid="consumo-mas-nueva">
           Hay un conteo más nuevo, del {fechaLarga(masNueva)}, aprobado solo a medias. Para verlo, elegilo en «Hasta».
@@ -88,9 +107,17 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
       )}
       <p className="cnt-nota" data-testid="consumo-totales">
         <strong>Se gastó {hayColones ? colonesTexto(consumo.seGastoCrc) : '—'}</strong> · debió gastarse — <small>(llega con las recetas)</small>
-        {c.negativos > 0 && <> · {c.negativos} {c.negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
-        {c.sinCosto > 0 && <> · {c.sinCosto} sin costo (no suman)</>}
+        {negativos > 0 && <> · {negativos} {negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
+        {sinCosto > 0 && <> · {sinCosto} sin costo (no suman)</>}
       </p>
+      {k.productos > 0 && (
+        <p className="cnt-nota" data-testid="consumo-compartidos">
+          <strong>Compartidos (Barra y Cocina): se gastó {colonesTexto(k.seGastoCrc)}</strong> · fuera del total de {NOMBRE_AREA[area]} · {k.conConsumo} de {k.productos} con consumo
+          {k.negativos > 0 && <> · {k.negativos} {k.negativos === 1 ? 'negativo' : 'negativos'} sin sumar</>}
+          {k.sinCosto > 0 && <> · {k.sinCosto} sin costo (no suman)</>}
+          . Con las mismas fechas, es la misma línea en Barra y en Cocina: se suma una sola vez.
+        </p>
+      )}
       <p className="cnt-nota" data-testid="consumo-costo-al">
         Colones: lo que se gastó × el costo al {fechaLarga(consumo.hasta)} (promedio de las compras de los 90 días anteriores, sin IVA).
       </p>

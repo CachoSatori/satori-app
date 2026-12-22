@@ -6,6 +6,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const H = vi.hoisted(() => ({ profile: { id: 'u-ficticio', role: 'owner' }, getLocalesCorreo: vi.fn() }))
+vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: H.profile }) }))
 vi.mock('../../shared/api/inventario', () => ({ getIngredients: vi.fn().mockResolvedValue([]), getMovements: vi.fn().mockResolvedValue([]) }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: H.getLocalesCorreo }))

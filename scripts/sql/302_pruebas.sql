@@ -249,7 +249,8 @@ select pg_temp.r('C04 inv_stock: ancla de hoy con lo contado; W3 cuenta solo T1 
 select pg_temp.r('C05 md5 de _inv_anclas, inv_stock y _inv_banda: los de prod, sin tocar',
   (select string_agg(md5(regexp_replace(p.prosrc, '\s', '', 'g')), ',' order by p.proname collate "C") from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname in ('_inv_anclas', '_inv_banda', 'inv_stock'))
-  = 'ace1a4e02d1e095ef89b78565a4bd070,416e50ac795d67b17105c03c07844bcc,5098d5d382337382448b10fe9eabdec2');
+  in ('ace1a4e02d1e095ef89b78565a4bd070,416e50ac795d67b17105c03c07844bcc,5098d5d382337382448b10fe9eabdec2',
+      'ace1a4e02d1e095ef89b78565a4bd070,416e50ac795d67b17105c03c07844bcc,d8c2319c5a8d862dced41874cc72b3fb'));   -- el segundo, con la 304 (inv_stock)
 
 -- ── dejar en el lugar · manager · a medias · reconteo · fecha posterior ──
 select pg_temp.lugar('T3', 'p302t', 'cocina'), pg_temp.lugar('T4', 'p302t', 'cocina');

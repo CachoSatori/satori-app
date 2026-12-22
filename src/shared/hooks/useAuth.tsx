@@ -105,6 +105,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         bootSessionP = new Promise<never>(() => { /* nunca settlea */ }) as unknown as typeof bootSessionP
       }
     }
+    // Señal para el SW-WATCHDOG de index.html (a los 15 s sin ella desregistra el SW, vacía la caché y recarga): sana un build
+    // viejo o roto que no arranca. Se marca al resolver getSession (o vencer su tope), sin esperar el perfil: con el servidor
+    // sin responder el perfil tarda 16 s, y recargar no lo arregla (el SW no intercepta Supabase).
+    const marcarArranque = () => { (window as unknown as { __satoriBootOk?: boolean }).__satoriBootOk = true }
+    let turnoArranque = turnoRef.current
     withTimeout(
       bootSessionP,
       AUTH_OP_TIMEOUT_MS,
@@ -112,15 +117,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       { data: { session: null }, error: null },
     )
       .then(async ({ data: { session } }) => {
+        marcarArranque()
         aplicarSesion(session)
+        turnoArranque = turnoRef.current
         if (session?.user) await cargarPerfil(session.user.id)
       })
-      .catch(err => console.error('getSession error:', err))
+      .catch(err => { marcarArranque(); console.error('getSession error:', err) })
       .finally(() => {
-        setLoading(false)
-        // Señal para el SW-WATCHDOG de index.html: el bootstrap resolvió (con o sin
-        // sesión) — la app NO está colgada, no hace falta auto-sanar el service worker.
-        ;(window as unknown as { __satoriBootOk?: boolean }).__satoriBootOk = true
+        // Si mientras tanto entró otro usuario, loading lo baja SU perfil (abajo); sin usuario no hay perfil que esperar
+        if (turnoArranque === turnoRef.current || !usuarioRef.current) setLoading(false)
       })
 
     // SÍNCRONO a propósito: auth-js espera a este callback con su candado tomado, y cualquier consulta (loadProfile)

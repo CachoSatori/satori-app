@@ -245,3 +245,77 @@ describe('dos pestañas', () => {
     expect(verA).toEqual(['cargando', 'app:u1/u1']); expect(verB).toEqual(['cargando', 'app:u1/u1'])
   })
 })
+
+describe('quién baja «cargando» y cuándo', () => {
+  /** El callback de useAuth, para mandarle un aviso a mano. */
+  const espiarCallback = async () => {
+    const { supabase } = await import('../api/supabase')
+    await import('./useAuth')
+    const espia = vi.spyOn(supabase.auth, 'onAuthStateChange')
+    await montar()
+    return espia.mock.calls[0][0] as (ev: string, s: unknown) => void
+  }
+  it('entra otro usuario y contesta primero el perfil del anterior: sigue cargando, sin un login falso', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1'))); retener = true
+    const sb = await montar(); await pasar(100)
+    void sb.auth.refreshSession({ refresh_token: 'r-u2' }); await pasar(200)
+    pedidos[0].responder(); await pasar(100)
+    expect(estados).toEqual(['cargando'])
+    pedidos[1].responder(); await pasar(10)
+    expect(estados).toEqual(['cargando', 'app:u2/u2'])
+  })
+  it('INITIAL_SESSION sin sesión, con getSession todavía en camino: no muestra el login', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1', -60)))
+    const avisar = await espiarCallback()
+    await act(async () => { avisar('INITIAL_SESSION', null) })
+    expect(estados).toEqual(['cargando'])
+    await pasar(1000)
+    expect(estados).toEqual(['cargando', 'app:u1/u1'])
+  })
+  it('INITIAL_SESSION sin sesión, con el perfil en camino: termina en el login, no queda cargando para siempre', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1'))); retener = true
+    const avisar = await espiarCallback(); await pasar(100)
+    await act(async () => { avisar('INITIAL_SESSION', null) })
+    pedidos[0].responder(); await pasar(100)
+    expect(estados).toEqual(['cargando', 'login'])
+  })
+  it('al desmontar deja de escuchar: renovar ya no pide el perfil', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1')))
+    const sb = await montar(); await pasar(1000)
+    cleanup(); const antes = pedidos.length
+    void sb.auth.refreshSession(); await pasar(1000)
+    expect(pedidos).toHaveLength(antes)
+  })
+})
+
+describe('vigilante del service worker (index.html): 15 s sin __satoriBootOk → desregistra, vacía la caché y recarga', () => {
+  const ventana = window as unknown as { __satoriBootOk?: boolean }
+  let desregistrar: ReturnType<typeof vi.fn>, recargar: ReturnType<typeof vi.fn>
+  beforeEach(() => {
+    delete ventana.__satoriBootOk; sessionStorage.clear()
+    desregistrar = vi.fn(async () => true); recargar = vi.fn()
+    const guion = /<script>(\s*\/\/ SW-WATCHDOG[\s\S]*?)<\/script>/.exec(readFileSync('index.html', 'utf8'))![1]
+    new Function('window', 'navigator', 'sessionStorage', 'caches', guion)(
+      { get __satoriBootOk() { return ventana.__satoriBootOk }, location: { reload: recargar } },
+      { serviceWorker: { controller: {}, getRegistrations: async () => [{ unregister: desregistrar }] } }, sessionStorage, undefined)
+  })
+  it('la app no arranca (build viejo o roto): sana y recarga una vez', async () => {
+    await pasar(14_900); expect(desregistrar).not.toHaveBeenCalled()
+    await pasar(200); expect(desregistrar).toHaveBeenCalledTimes(1); expect(recargar).toHaveBeenCalledTimes(1)
+  })
+  it('sesión vigente y profiles sin responder: marca el arranque enseguida, no salta, y el login sale a los 16 s', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1'))); retener = true
+    await montar(); await pasar(1000)
+    expect(ventana.__satoriBootOk).toBe(true); expect(estados).toEqual(['cargando'])
+    await pasar(20_000)
+    expect(estados).toEqual(['cargando', 'login']); expect(desregistrar).not.toHaveBeenCalled(); expect(recargar).not.toHaveBeenCalled()
+  })
+  it('getSession colgado: no se marca hasta que vence su tope de 8 s, y ahí sale el login', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1', -60)))
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    await montar(); await pasar(7900)
+    expect(ventana.__satoriBootOk).toBeUndefined(); expect(estados).toEqual(['cargando'])
+    await pasar(200)
+    expect(ventana.__satoriBootOk).toBe(true); expect(estados).toEqual(['cargando', 'login'])
+  })
+})

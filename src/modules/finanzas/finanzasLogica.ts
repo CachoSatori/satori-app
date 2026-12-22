@@ -21,10 +21,20 @@ export function mesesEmpezados(year: number, month: number, hoyCR: string): numb
   return (month === 0 ? Array.from({ length: 12 }, (_, i) => i + 1) : [month]).filter(x => x <= tope)
 }
 
+/** ¿El período todavía corre? Entonces el real llega hasta hoy y el presupuesto es del período completo: no se comparan. */
+export function periodoEnCurso(year: number, month: number, hoyCR: string): boolean {
+  const [a, m] = hoyCR.split('-').map(Number)
+  return year === a && (month === 0 || month === m)
+}
+
+/** «Presupuesto»; si el período corre, «Presupuesto del año completo» o «del mes completo». */
+export const rotuloPresupuesto = (year: number, month: number, hoyCR: string): string =>
+  (periodoEnCurso(year, month, hoyCR) ? `Presupuesto del ${month === 0 ? 'año' : 'mes'} completo` : 'Presupuesto')
+
 /** Rótulo del real: si el período todavía corre, dice hasta qué día llega («Real al 21-dic»). */
 export function rotuloReal(year: number, month: number, hoyCR: string): string {
-  const [a, m, d] = hoyCR.split('-').map(Number)
-  return year === a && (month === 0 || month === m) ? `Real al ${d}-${MESES[m - 1].toLowerCase()}` : 'Real'
+  const [, m, d] = hoyCR.split('-').map(Number)
+  return periodoEnCurso(year, month, hoyCR) ? `Real al ${d}-${MESES[m - 1].toLowerCase()}` : 'Real'
 }
 
 /** Color de la variación (real − presupuesto): vender de más es bueno; gastar de más, malo. Sin sección conocida, neutro. */
@@ -35,15 +45,27 @@ export function colorVariacion(section: string | null, variacion: number): strin
   return GRIS
 }
 
+type Montos = Readonly<Record<string, number>>
+/** Lo propio de la cuenta más lo de todas sus hijas. Un encabezado también puede tener monto propio (la caja usa la 7100). */
+export function valorConHijas(id: string, hijasDe: Readonly<Record<string, readonly FinanceAccount[]>>, montos: Montos): number {
+  return (hijasDe[id] ?? []).reduce((s, h) => s + valorConHijas(h.id, hijasDe, montos), montos[id] ?? 0)
+}
+/** Total de la sección: lo propio de cada cuenta, una sola vez, sea hoja o encabezado. */
+export const totalSeccion = (accounts: readonly FinanceAccount[], section: string, montos: Montos): number =>
+  accounts.reduce((s, a) => s + (a.section === section ? montos[a.id] ?? 0 : 0), 0)
+
+export interface GastoSinReal { cuenta: FinanceAccount; desde: number }
 /**
  * Cuentas de costo o gasto con presupuesto y sin real en algún mes ya empezado del período. Mientras haya una, la utilidad real
- * saldría más alta de lo que es: no se muestra.
+ * saldría más alta de lo que es: no se muestra. `desde` = el primer mes al que le falta.
  */
 export function gastosSinReal(accounts: readonly FinanceAccount[], budget: readonly FinanceCell[], actuals: readonly FinanceCell[],
-  meses: readonly number[]): FinanceAccount[] {
+  meses: readonly number[]): GastoSinReal[] {
   const clave = (c: { account_id: string; month: number }) => `${c.account_id}|${c.month}`
   const conMonto = (cells: readonly FinanceCell[]) => new Set(cells.filter(c => Number(c.amount)).map(clave))
   const bud = conMonto(budget), act = conMonto(actuals)
-  return accounts.filter(a => a.is_leaf && (a.section === 'cogs' || a.section === 'expenses')
-    && meses.some(month => { const k = clave({ account_id: a.id, month }); return bud.has(k) && !act.has(k) }))
+  return accounts.filter(a => a.section === 'cogs' || a.section === 'expenses').flatMap(cuenta => {
+    const desde = meses.find(month => { const k = clave({ account_id: cuenta.id, month }); return bud.has(k) && !act.has(k) })
+    return desde === undefined ? [] : [{ cuenta, desde }]
+  })
 }

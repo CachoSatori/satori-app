@@ -16,7 +16,8 @@ import FacturaVerify from '../../shared/FacturaVerify'
 import type { CashMovement } from '../../shared/types/database'
 import { todayCR } from '../../shared/utils'
 import {
-  aniosDisponibles, colorVariacion, gastosSinReal, GRIS, mesesEmpezados, MESES, periodoTexto, ROJO, rotuloReal, VERDE,
+  aniosDisponibles, colorVariacion, gastosSinReal, GRIS, mesesEmpezados, MESES, periodoEnCurso, periodoTexto, ROJO, rotuloPresupuesto,
+  rotuloReal, totalSeccion, valorConHijas, VERDE,
 } from './finanzasLogica'
 
 const MN = ['Total año', ...MESES]
@@ -26,7 +27,7 @@ function fi(n: number) { return '₡ ' + Math.round(n).toLocaleString('es-CR') }
 
 /** Un número de la tarjeta: monto, o el texto que dice por qué no hay monto. */
 interface Dato { texto: string; color?: string; esAviso?: boolean }
-function Kpi({ label, periodo, rotulo, real, presupuesto }: { label: string; periodo: string; rotulo: string; real: Dato; presupuesto: Dato }) {
+function Kpi({ label, periodo, rotulo, rotuloPpto, real, presupuesto }: { label: string; periodo: string; rotulo: string; rotuloPpto: string; real: Dato; presupuesto: Dato }) {
   const chico = { fontSize: '0.62rem', color: '#a89f8c' }
   return (
     <div role="group" aria-label={label} style={{ background: INK, borderRadius: 3, padding: '0.7rem 0.95rem', minWidth: 150, flex: '1 1 150px' }}>
@@ -34,11 +35,14 @@ function Kpi({ label, periodo, rotulo, real, presupuesto }: { label: string; per
       <div style={{ ...chico, marginBottom: '0.3rem' }}>{periodo}</div>
       <div style={chico}>{rotulo}</div>
       <div style={{ fontSize: real.esAviso ? '0.82rem' : '1.05rem', fontWeight: 700, color: real.color ?? '#f0ece4', fontFamily: 'var(--font-serif)' }}>{real.texto}</div>
-      <div style={{ ...chico, marginTop: '0.35rem' }}>Presupuesto</div>
+      <div style={{ ...chico, marginTop: '0.35rem' }}>{rotuloPpto}</div>
       <div style={{ fontSize: '0.82rem', color: '#d8d0c0', fontFamily: 'var(--font-serif)' }}>{presupuesto.texto}</div>
     </div>
   )
 }
+
+const CUENTAS_VENTAS = ['ventas_salon', 'ventas_delivery']   // las que llena `getLiveActuals` desde el PoS
+const SIN_VENTAS = 'Sin ventas registradas'
 
 export default function FinanzasModule() {
   const { profile } = useAuth()
@@ -127,20 +131,10 @@ export default function FinanzasModule() {
     return d
   }, [accounts])
 
-  // valor recursivo (hoja = amount; header = suma de hijos)
-  function valueOf(id: string, src: Record<string, number>): number {
-    const a = accounts.find(x => x.id === id)
-    if (!a) return 0
-    if (a.is_leaf) return src[id] ?? 0
-    return (childrenOf[id] ?? []).reduce((s, c) => s + valueOf(c.id, src), 0)
-  }
-
   // totales por sección
   const totals = useMemo(() => {
-    const sum = (src: Record<string, number>, sec: string) =>
-      accounts.filter(a => a.is_leaf && a.section === sec).reduce((s, a) => s + (src[a.id] ?? 0), 0)
     const t = (src: Record<string, number>) => {
-      const income = sum(src, 'income'), cogs = sum(src, 'cogs'), exp = sum(src, 'expenses')
+      const income = totalSeccion(accounts, 'income', src), cogs = totalSeccion(accounts, 'cogs', src), exp = totalSeccion(accounts, 'expenses', src)
       return { income, cogs, gross: income - cogs, exp, net: income - cogs - exp }
     }
     return { bud: t(amount.bud), act: t(amount.act) }
@@ -150,7 +144,7 @@ export default function FinanzasModule() {
   const ordered = useMemo(() => [...accounts].sort((a, b) => a.sort - b.sort), [accounts])
 
   const hoy = todayCR()
-  const periodo = periodoTexto(year, month)
+  const periodo = periodoTexto(year, month), enCurso = periodoEnCurso(year, month, hoy)
   const meses = mesesEmpezados(year, month, hoy)
   const sinReal = gastosSinReal(accounts, budget, actuals, meses)
 
@@ -158,15 +152,17 @@ export default function FinanzasModule() {
 
   const hayPresupuesto = Object.values(amount.bud).some(Boolean)
   const hayReal = Object.values(amount.act).some(Boolean)
-  const idsSinReal = new Set(sinReal.map(a => a.id))
+  const idsSinReal = new Set(sinReal.map(f => f.cuenta.id))
   /** ¿Le falta real a esta cuenta o a alguna de las que suma? */
   const incompleta = (id: string): boolean => idsSinReal.has(id) || (childrenOf[id] ?? []).some(c => incompleta(c.id))
 
   // Por qué no hay un número real que mostrar (null = sí lo hay)
   const motivoSinReal = realCaido ? 'No se pudo leer' : meses.length === 0 ? 'Todavía no empezó' : !hayReal ? 'Sin datos cargados' : null
+  // El PoS no tiene ventas en el período: «₡ 0» parecería que no se vendió
+  const sinVentas = !motivoSinReal && !CUENTAS_VENTAS.some(id => amount.act[id])
   // La utilidad, además, necesita todos los gastos. Sin presupuesto no hay contra qué comprobarlo.
   const motivoSinUtilidad = (secciones: string[]) => motivoSinReal
-    ?? (!hayPresupuesto ? 'Sin comprobar' : sinReal.some(a => secciones.includes(a.section ?? '')) ? 'Faltan gastos' : null)
+    ?? (sinVentas ? SIN_VENTAS : !hayPresupuesto ? 'Sin comprobar' : sinReal.some(f => secciones.includes(f.cuenta.section ?? '')) ? 'Faltan gastos' : null)
   const sinBruta = motivoSinUtilidad(['cogs']), sinNeta = motivoSinUtilidad(['cogs', 'expenses'])
   // un costo o gasto en cero no quiere decir que no hubo: nadie lo cargó
   const motivoGasto = (n: number) => motivoSinReal ?? (n === 0 ? 'Sin cargar' : null)
@@ -174,9 +170,9 @@ export default function FinanzasModule() {
   const real = (n: number, motivo: string | null, color?: string): Dato => (motivo ? aviso(motivo) : { texto: fi(n), color })
   const ppto = (n: number): Dato => ({ texto: hayPresupuesto ? fi(n) : 'Sin cargar' })
   const signo = (n: number) => (n >= 0 ? '#7ec8a0' : '#f08070')
-  const rotulo = rotuloReal(year, month, hoy)
+  const rotulo = rotuloReal(year, month, hoy), rotuloPpto = rotuloPresupuesto(year, month, hoy)
   const tarjetas: { label: string; real: Dato; presupuesto: Dato }[] = [
-    { label: 'Ingresos', real: real(totals.act.income, motivoSinReal), presupuesto: ppto(totals.bud.income) },
+    { label: 'Ingresos', real: real(totals.act.income, motivoSinReal ?? (sinVentas ? SIN_VENTAS : null)), presupuesto: ppto(totals.bud.income) },
     { label: 'Costo de ventas', real: real(totals.act.cogs, motivoGasto(totals.act.cogs), '#c89a9a'), presupuesto: ppto(totals.bud.cogs) },
     { label: 'Utilidad bruta', real: real(totals.act.gross, sinBruta, signo(totals.act.gross)), presupuesto: ppto(totals.bud.gross) },
     { label: 'Gastos', real: real(totals.act.exp, motivoGasto(totals.act.exp), '#c89a9a'), presupuesto: ppto(totals.bud.exp) },
@@ -246,15 +242,15 @@ export default function FinanzasModule() {
           )}
           {!motivoSinReal && sinReal.length > 0 && (
             <div role="status" style={AVISO}>
-              <strong>Faltan gastos reales.</strong> {sinReal.length === 1 ? 'Una cuenta' : `${sinReal.length} cuentas`} con presupuesto {sinReal.length === 1 ? 'no tiene' : 'no tienen'} gasto
-              registrado en {month === 0 ? `algún mes de ${year}` : periodo}: {sinReal.slice(0, 3).map(a => a.name).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
-              Por eso no se muestra la utilidad real que las incluye.
+              <strong>Faltan gastos.</strong> {sinReal.length === 1 ? 'Una cuenta' : `${sinReal.length} cuentas`} con presupuesto y sin gasto real
+              {month === 0 ? ` desde ${MESES[Math.min(...sinReal.map(f => f.desde)) - 1].toLowerCase()}` : ` en ${periodo}`}: {sinReal.slice(0, 3).map(f => f.cuenta.name).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
+              {' '}Cargalos en Caja con su fecha y su cuenta contable, o pedile al contador. Hasta entonces no se muestra la utilidad real.
             </div>
           )}
 
           {/* KPIs */}
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
-            {tarjetas.map(t => <Kpi key={t.label} {...t} periodo={periodo} rotulo={rotulo} />)}
+            {tarjetas.map(t => <Kpi key={t.label} {...t} periodo={periodo} rotulo={rotulo} rotuloPpto={rotuloPpto} />)}
           </div>
 
           {/* P&L detallado: Presupuesto | Real | Var */}
@@ -263,18 +259,18 @@ export default function FinanzasModule() {
               <thead>
                 <tr>
                   <th>Cuenta</th>
-                  <th className="r">Presupuesto</th>
+                  <th className="r">{rotuloPpto}</th>
                   <th className="r">Real</th>
                   <th className="r">Variación</th>
                 </tr>
               </thead>
               <tbody>
                 {ordered.map(a => {
-                  const bud = valueOf(a.id, amount.bud)
-                  const act = valueOf(a.id, amount.act)
+                  const bud = valorConHijas(a.id, childrenOf, amount.bud)
+                  const act = valorConHijas(a.id, childrenOf, amount.act)
                   const isSection = !a.parent_id
-                  const falta = !motivoSinReal && incompleta(a.id)
-                  // sin real o sin presupuesto no hay variación; con gastos por cargar, el número va en gris: todavía no dice nada
+                  const falta = !motivoSinReal && (incompleta(a.id) || (sinVentas && a.section === 'income' && bud !== 0))
+                  // sin real o sin presupuesto no hay variación; con gastos por cargar o el período en curso, va en gris: todavía no dice nada
                   const variance = motivoSinReal || !hayPresupuesto || (falta && act === 0) ? 0 : act - bud
                   const d = Math.min(depthOf[a.id] ?? 0, 4)
                   if (bud === 0 && act === 0 && a.is_leaf) return null
@@ -285,7 +281,7 @@ export default function FinanzasModule() {
                       </td>
                       <td className="r" style={{ fontWeight: a.is_leaf ? 400 : 700 }}>{bud ? fi(bud) : '—'}</td>
                       <td className="r" style={{ color: act && !realCaido ? '#2a7a6a' : GRIS }}>{realCaido ? 'No se leyó' : act ? fi(act) : falta ? 'Sin cargar' : '—'}</td>
-                      <td className="r" style={{ color: falta ? GRIS : colorVariacion(a.section, variance), fontSize: '0.78rem' }}>
+                      <td className="r" style={{ color: falta || enCurso ? GRIS : colorVariacion(a.section, variance), fontSize: '0.78rem' }}>
                         {variance !== 0 ? (variance > 0 ? '+' : '') + fi(variance) : '—'}
                       </td>
                     </tr>

@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { todayCR } from '../../shared/utils'
 import type { FinanceAccount } from '../../shared/api/finance'
-import { aniosDisponibles, colorVariacion, gastosSinReal, GRIS, mesesEmpezados, periodoTexto, ROJO, rotuloReal, VERDE } from './finanzasLogica'
+import { aniosDisponibles, colorVariacion, gastosSinReal, GRIS, mesesEmpezados, periodoEnCurso, periodoTexto, ROJO, rotuloPresupuesto,
+  rotuloReal, totalSeccion, valorConHijas, VERDE } from './finanzasLogica'
 
 describe('color de la variación', () => {
   it.each([
@@ -39,6 +40,13 @@ describe('período', () => {
     expect(rotuloReal(2026, 0, '2026-12-21')).toBe('Real al 21-dic')
     expect(rotuloReal(2026, 11, '2026-12-21')).toBe('Real')
     expect(rotuloReal(2025, 12, '2026-12-21')).toBe('Real')
+    expect(rotuloPresupuesto(2026, 0, '2026-12-21')).toBe('Presupuesto del año completo')
+    expect(rotuloPresupuesto(2026, 12, '2026-12-21')).toBe('Presupuesto del mes completo')
+    expect(rotuloPresupuesto(2026, 11, '2026-12-21')).toBe('Presupuesto')
+  })
+  it('en curso: el año y el mes de hoy; el 31-dic todavía, el 1-ene ya no', () => {
+    expect([periodoEnCurso(2026, 0, '2026-12-31'), periodoEnCurso(2026, 12, '2026-12-31')]).toEqual([true, true])
+    expect([periodoEnCurso(2026, 0, '2027-01-01'), periodoEnCurso(2026, 12, '2027-01-01'), periodoEnCurso(2026, 1, '2027-01-01')]).toEqual([false, false, false])
   })
 })
 
@@ -46,10 +54,23 @@ describe('gastosSinReal', () => {
   const cuenta = (id: string, section: string, is_leaf = true): FinanceAccount => ({ id, code: null, name: id, parent_id: null, section, sort: 1, is_leaf })
   const cuentas = [cuenta('venta', 'income'), cuenta('comida', 'cogs'), cuenta('alquiler', 'expenses'), cuenta('grupo', 'expenses', false)]
   const celda = (account_id: string, month: number, amount = 10) => ({ account_id, year: 2026, month, amount })
-  const bud = [celda('venta', 1), celda('comida', 1), celda('comida', 2), celda('alquiler', 1), celda('alquiler', 2), celda('alquiler', 3), celda('grupo', 1)]
-  it('marca la cuenta a la que le falta un mes; no mira ingresos, grupos ni meses que no empezaron', () => {
+  const bud = [celda('venta', 1), celda('comida', 1), celda('comida', 2), celda('alquiler', 1), celda('alquiler', 2), celda('alquiler', 3)]
+  it('marca la cuenta a la que le falta un mes y desde cuál; no mira ingresos ni meses que no empezaron', () => {
     const act = [celda('comida', 1), celda('comida', 2), celda('alquiler', 1)]
-    expect(gastosSinReal(cuentas, bud, act, [1, 2]).map(a => a.id)).toEqual(['alquiler'])
+    expect(gastosSinReal(cuentas, bud, act, [1, 2]).map(f => [f.cuenta.id, f.desde])).toEqual([['alquiler', 2]])
     expect(gastosSinReal(cuentas, bud, act, [1])).toEqual([])
+  })
+})
+
+describe('encabezados con monto propio', () => {
+  const c = (id: string, parent_id: string | null, is_leaf: boolean): FinanceAccount => ({ id, code: null, name: id, parent_id, section: 'expenses', sort: 1, is_leaf })
+  const cuentas = [c('gastos', null, false), c('operativos', 'gastos', false), c('luz', 'operativos', true)]
+  const hijas = { gastos: [cuentas[1]], operativos: [cuentas[2]] }
+  const montos = { operativos: 30, luz: 12 }
+  it('el encabezado suma lo propio más sus hijas, y la sección cuenta cada monto una sola vez', () => {
+    expect(valorConHijas('operativos', hijas, montos)).toBe(42)
+    expect(valorConHijas('gastos', hijas, montos)).toBe(42)
+    expect(totalSeccion(cuentas, 'expenses', montos)).toBe(42)
+    expect(totalSeccion(cuentas, 'income', montos)).toBe(0)
   })
 })

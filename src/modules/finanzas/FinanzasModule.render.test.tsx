@@ -16,18 +16,21 @@ import FinanzasModule from './FinanzasModule'
 
 const cuenta = (id: string, name: string, section: string, sort: number) => ({ id, code: null, name, parent_id: null, section, sort, is_leaf: true })
 const celda = (account_id: string, amount: number, year = 2026) => ({ account_id, year, month: 1, amount })
-const BUD = [celda('venta', 1000), celda('comida', 300), celda('alquiler', 200)]
+const BUD = [celda('ventas_salon', 1000), celda('comida', 300), celda('alquiler', 200)]
+
+const CUENTAS = [cuenta('ventas_salon', 'Ventas ficticias', 'income', 1), cuenta('comida', 'Comida ficticia', 'cogs', 2), cuenta('alquiler', 'Alquiler ficticio', 'expenses', 3)]
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-20T18:00:00Z') })
-  api.cuentas.mockResolvedValue([cuenta('venta', 'Ventas ficticias', 'income', 1), cuenta('comida', 'Comida ficticia', 'cogs', 2), cuenta('alquiler', 'Alquiler ficticio', 'expenses', 3)])
+  api.cuentas.mockResolvedValue(CUENTAS)
   api.budget.mockImplementation(async (y: number) => (y === 2026 ? BUD : []))
   api.manual.mockResolvedValue([])
-  api.vivo.mockResolvedValue([celda('venta', 900), celda('comida', 350), celda('alquiler', 150)])
+  api.vivo.mockResolvedValue([celda('ventas_salon', 900), celda('comida', 350), celda('alquiler', 150)])
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 const montar = async () => { render(<MemoryRouter><FinanzasModule /></MemoryRouter>); await screen.findByRole('group', { name: 'Ingresos' }) }
+const montarEneroCerrado = async () => { vi.setSystemTime(new Date('2026-02-10T18:00:00Z')); await montar(); await userEvent.selectOptions(screen.getAllByRole('combobox')[1], '1') }
 const tarjeta = (n: string) => (screen.getByRole('group', { name: n }).textContent ?? '').replace(/\s+/g, ' ')
 const fila = (n: string) => within(screen.getByText(n).closest('tr')!).getAllByRole('cell')
 const gris = 'rgb(107, 98, 80)', verde = 'rgb(74, 124, 89)', rojo = 'rgb(194, 59, 34)'
@@ -36,32 +39,84 @@ const rgb = (c: string) => (c.startsWith('#') ? `rgb(${[1, 3, 5].map(i => parseI
 describe('Finanzas · real y presupuesto', () => {
   it('cada tarjeta: Real y Presupuesto rotulados, con el período', async () => {
     await montar()
-    expect(tarjeta('Ingresos')).toMatch(/Año 2026.*Real al 20-ene₡ 900.*Presupuesto₡ 1.?000/)
-    expect(tarjeta('Utilidad bruta')).toMatch(/₡ 550Presupuesto₡ 700/)
-    expect(tarjeta('Utilidad neta')).toMatch(/₡ 400Presupuesto₡ 500/)
+    expect(tarjeta('Ingresos')).toMatch(/Año 2026.*Real al 20-ene₡ 900.*Presupuesto del año completo₡ 1.?000/)
+    expect(tarjeta('Utilidad bruta')).toMatch(/₡ 550Presupuesto del año completo₡ 700/)
+    expect(tarjeta('Utilidad neta')).toMatch(/₡ 400Presupuesto del año completo₡ 500/)
   })
 
-  it('variación: vender menos, rojo; costo de más, rojo; gasto de menos, verde', async () => {
-    await montar()
+  it('variación con el período cerrado: vender menos, rojo; costo de más, rojo; gasto de menos, verde', async () => {
+    await montarEneroCerrado()
+    expect(tarjeta('Ingresos')).toContain('Real₡ 900Presupuesto₡')
     expect(rgb(fila('Ventas ficticias')[3].style.color)).toBe(rojo)
     expect(rgb(fila('Comida ficticia')[3].style.color)).toBe(rojo)
     expect(rgb(fila('Alquiler ficticio')[3].style.color)).toBe(verde)
   })
 
+  it('período en curso: la variación va en gris y el presupuesto dice que es del período completo', async () => {
+    await montar()
+    for (const n of ['Ventas ficticias', 'Comida ficticia', 'Alquiler ficticio']) expect(rgb(fila(n)[3].style.color)).toBe(gris)
+    expect(fila('Ventas ficticias')[3].textContent).toBe('₡ -100')
+    await userEvent.selectOptions(screen.getAllByRole('combobox')[1], '1')
+    expect(screen.getByRole('columnheader', { name: 'Presupuesto del mes completo' })).toBeTruthy()
+    expect(rgb(fila('Ventas ficticias')[3].style.color)).toBe(gris)
+  })
+
+  it('un grupo con parte de sus gastos sin cargar: variación con número y en gris, aunque el mes esté cerrado', async () => {
+    api.cuentas.mockResolvedValue([...CUENTAS.slice(0, 2), { ...cuenta('grupo', 'Grupo ficticio', 'expenses', 3), is_leaf: false },
+      { ...CUENTAS[2], parent_id: 'grupo', sort: 4 }, { ...cuenta('luz', 'Luz ficticia', 'expenses', 5), parent_id: 'grupo' }])
+    api.budget.mockResolvedValue([...BUD, celda('luz', 40)])
+    await montarEneroCerrado()
+    expect(fila('Grupo ficticio')[3].textContent).toBe('₡ -90')
+    expect(rgb(fila('Grupo ficticio')[3].style.color)).toBe(gris)
+    expect(rgb(fila('Alquiler ficticio')[3].style.color)).toBe(verde)
+  })
+
+  it('real cargado en un encabezado: se ve en su fila, en su grupo y en la utilidad, una sola vez', async () => {
+    const enc = (id: string, name: string, parent_id: string | null, sort: number) => ({ ...cuenta(id, name, 'expenses', sort), parent_id, is_leaf: false })
+    api.cuentas.mockResolvedValue([...CUENTAS.slice(0, 2), enc('todos', 'Todos los gastos', null, 3), { ...CUENTAS[2], parent_id: 'todos', sort: 4 }, enc('a7100', 'Operativo directo', 'todos', 5)])
+    api.vivo.mockResolvedValue([celda('ventas_salon', 900), celda('comida', 350), celda('alquiler', 150), celda('a7100', 60)])
+    await montar()
+    expect(fila('Operativo directo')[2].textContent).toBe('₡ 60')
+    expect(fila('Todos los gastos')[2].textContent).toBe('₡ 210')
+    expect(tarjeta('Gastos')).toContain('₡ 210')
+    expect(tarjeta('Utilidad neta')).toContain('₡ 340')
+  })
+
+  it('lo cargado a mano se suma a lo automático de la misma cuenta y mes', async () => {
+    api.manual.mockResolvedValue([celda('alquiler', 25)])
+    await montar()
+    expect(fila('Alquiler ficticio')[2].textContent).toBe('₡ 175')
+    expect(tarjeta('Utilidad neta')).toContain('₡ 375')
+  })
+
+  it('falta un costo: tampoco se muestra la utilidad bruta', async () => {
+    api.vivo.mockResolvedValue([celda('ventas_salon', 900), celda('alquiler', 150)])
+    await montar()
+    expect(tarjeta('Utilidad bruta')).toContain('Faltan gastosPresupuesto')
+    expect(fila('Utilidad Bruta')[2].textContent).toBe('Faltan gastos')
+  })
+
+  it('el PoS sin ventas: «Sin ventas registradas», no «₡ 0», y sin utilidad', async () => {
+    api.vivo.mockResolvedValue([celda('comida', 350), celda('alquiler', 150)])
+    await montar()
+    for (const n of ['Ingresos', 'Utilidad bruta', 'Utilidad neta']) expect(tarjeta(n)).toContain('Sin ventas registradas')
+    expect(fila('Ventas ficticias').slice(2).map(c => c.textContent)).toEqual(['Sin cargar', '—'])
+  })
+
   it('utilidad real negativa: se ve con su signo y en rojo', async () => {
-    api.vivo.mockResolvedValue([celda('venta', 400), celda('comida', 350), celda('alquiler', 150)])
+    api.vivo.mockResolvedValue([celda('ventas_salon', 400), celda('comida', 350), celda('alquiler', 150)])
     await montar()
     expect(tarjeta('Utilidad neta')).toContain('₡ -100')
     expect(rgb(fila('Utilidad Neta')[2].style.color)).toBe(rojo)
   })
 
   it('falta un gasto real: lo dice y no muestra la utilidad que lo incluye', async () => {
-    api.vivo.mockResolvedValue([celda('venta', 900), celda('comida', 350)])
+    api.vivo.mockResolvedValue([celda('ventas_salon', 900), celda('comida', 350)])
     await montar()
-    expect(screen.getByRole('status').textContent).toMatch(/Faltan gastos reales.*Una cuenta.*Alquiler ficticio/)
-    expect(tarjeta('Utilidad neta')).toContain('Faltan gastosPresupuesto')
+    expect(screen.getByRole('status').textContent).toMatch(/Faltan gastos\. Una cuenta con presupuesto y sin gasto real desde ene: Alquiler ficticio\. Cargalos en Caja con su fecha y su cuenta contable, o pedile al contador\./)
+    expect(tarjeta('Utilidad neta')).toContain('Faltan gastosPresupuesto del año completo')
     expect(tarjeta('Utilidad bruta')).toContain('₡ 550')
-    expect(tarjeta('Gastos')).toContain('Sin cargarPresupuesto₡ 200')   // no «₡ 0»
+    expect(tarjeta('Gastos')).toContain('Sin cargarPresupuesto del año completo₡ 200')   // no «₡ 0»
     expect(fila('Alquiler ficticio')[2].textContent).toBe('Sin cargar')
     expect(rgb(fila('Alquiler ficticio')[3].style.color)).toBe(gris)
     expect(fila('Utilidad Neta')[2].textContent).toBe('Faltan gastos')
@@ -89,11 +144,11 @@ describe('Finanzas · real y presupuesto', () => {
 
   it('1-ene-2027 a las 00:30 CR: arranca en 2027, sin presupuesto, y lo dice', async () => {
     vi.setSystemTime(new Date('2027-01-01T06:30:00Z'))
-    api.vivo.mockResolvedValue([celda('venta', 50, 2027)])
+    api.vivo.mockResolvedValue([celda('ventas_salon', 50, 2027)])
     await montar()
     expect(api.vivo).toHaveBeenLastCalledWith(2027)
     expect(screen.getByRole('status').textContent).toContain('Sin presupuesto cargado para 2027')
-    expect(tarjeta('Ingresos')).toMatch(/Año 2027.*₡ 50PresupuestoSin cargar/)
+    expect(tarjeta('Ingresos')).toMatch(/Año 2027.*₡ 50Presupuesto del año completoSin cargar/)
     expect(tarjeta('Utilidad neta')).toContain('Sin comprobar')
     expect(fila('Ventas ficticias')[3].textContent).toBe('—')
   })

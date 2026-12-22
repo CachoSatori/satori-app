@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 interface Fila { id: string; created_at: string; amount_crc: number; [k: string]: unknown }
-const base = vi.hoisted(() => ({ filas: [] as unknown[], paginas: 0, fallaEn: 0 }))
+const base = vi.hoisted(() => ({ filas: [] as unknown[], paginas: 0, fallaEn: 0, alPedir: null as ((pagina: number) => void) | null }))
 // PostgREST de mentira: filtra, ordena por los criterios pedidos y corta en 1.000 sin avisar (max_rows de staging).
 vi.mock('./supabase', () => ({ supabase: { from: () => {
   const filtros: ((f: Fila) => boolean)[] = [], orden: { c: string; asc: boolean }[] = []
@@ -17,6 +17,7 @@ vi.mock('./supabase', () => ({ supabase: { from: () => {
     range: (a: number, b: number) => { r = [a, b]; return q },
     then: (ok: (x: unknown) => unknown) => {
       base.paginas++
+      base.alPedir?.(base.paginas)
       if (base.paginas === base.fallaEn) return Promise.resolve({ data: null, error: { message: 'sin señal' } }).then(ok)
       const filas = (base.filas as Fila[]).filter(f => filtros.every(g => g(f))).sort((x, y) => {
         for (const { c, asc } of orden) { const d = String(x[c]).localeCompare(String(y[c])); if (d) return asc ? d : -d }
@@ -35,7 +36,7 @@ const mov = (n: number, created_at: string, amount_crc = 1): Fila => ({ id: Stri
 const total = async (year: number, month?: number) => (await getLiveActuals(year))
   .filter(c => c.account_id === 'a7760' && (month === undefined || c.month === month)).reduce((s, c) => s + c.amount, 0)
 
-beforeEach(() => { base.filas = []; base.paginas = 0; base.fallaEn = 0 })
+beforeEach(() => { base.filas = []; base.paginas = 0; base.fallaEn = 0; base.alPedir = null })
 
 describe('getLiveActuals · Caja del año', () => {
   it('más filas que una página: el total incluye la última (todas con la misma hora: desempata el id)', async () => {
@@ -46,6 +47,15 @@ describe('getLiveActuals · Caja del año', () => {
   it('justo una página llena: pide la siguiente y no repite', async () => {
     base.filas = Array.from({ length: 500 }, (_, i) => mov(i, '2026-06-10T12:00:00Z'))
     expect(await total(2026)).toBe(500)
+  })
+  it('entra un movimiento entre una página y la otra: la fila que se repite cuenta una vez', async () => {
+    base.filas = Array.from({ length: 700 }, (_, i) => mov(i, '2026-06-10T12:00:00Z', i + 1))
+    base.alPedir = p => { if (p === 2) base.filas.push(mov(9999, '2026-06-11T12:00:00Z', 1_000_000)) }
+    expect(await total(2026)).toBe(245_350)   // 1 + 2 + … + 700
+  })
+  it('un movimiento rechazado no suma', async () => {
+    base.filas = [mov(1, '2026-06-10T12:00:00Z', 10), { ...mov(2, '2026-06-10T12:00:00Z', 500), status: 'rechazado' }]
+    expect(await total(2026)).toBe(10)
   })
   it.each([1, 2])('falla la página %i: falla todo, sin total parcial', async n => {
     base.filas = Array.from({ length: 700 }, (_, i) => mov(i, '2026-06-10T12:00:00Z'))

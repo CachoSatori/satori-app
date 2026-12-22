@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 const filas = vi.hoisted(() => ({ cash: [] as unknown[] }))
 vi.mock('./supabase', () => {
-  const q = { select: () => q, gte: () => q, lte: () => Promise.resolve({ data: filas.cash, error: null }) }
+  const q = { select: () => q, gte: () => q, lt: () => q, order: () => q, range: () => Promise.resolve({ data: filas.cash, error: null }) }
   return { supabase: { from: () => q } }
 })
 vi.mock('../../modules/ventas/ventasFuente', () => ({ ventasDelRango: async () => ({ dias: {} }) }))

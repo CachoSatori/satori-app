@@ -155,21 +155,22 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
   )
 }
 
-/** En «Lugares»: lo que se tecleó acá y no entró porque el conteo ya se cerró (casi siempre, desde otra tablet). No se borra solo. */
-export function NumerosQueNoEntraron({ lugares, cerrada, abierta, onDescartar }: { lugares: readonly NoEntro[]; cerrada: boolean; abierta: boolean; onDescartar: () => void }) {
+/** En «Lugares»: lo que se tecleó acá y no se mandó porque el conteo ya se cerró (casi siempre, desde otra tablet). No se borra solo. */
+export function NumerosQueNoEntraron({ lugares, cerrada, abierta, onDescartar }: { lugares: readonly NoEntro[]; cerrada: boolean; abierta: boolean; onDescartar?: () => void }) {
   const [seguro, setSeguro] = useState(false)
   return (
     <div className="cnt-rechazado" role="alert" data-testid="no-entraron">
-      <Aviso tipo="atencion" titulo={cerrada ? 'El conteo ya se cerró y estos números de esta tablet no entraron.' : abierta ? 'Ese lugar ya está aprobado y estos números de esta tablet no entraron.' : 'Ya no se puede contar esta fecha y estos números de esta tablet no entraron.'}>
+      <Aviso tipo="atencion" titulo={cerrada ? 'El conteo ya se cerró y estos números de esta tablet no se mandaron.' : abierta ? 'Ese lugar ya está aprobado y estos números de esta tablet no se mandaron.' : 'Ya no se puede contar esta fecha y estos números de esta tablet no se mandaron.'}>
         {abierta ? 'Si son los buenos, mostráselos al encargado para que pida el reconteo del lugar o reabra el conteo. Siguen guardados acá.'
           : 'Si son los buenos, mostráselos al encargado.'}
+        {lugares.some(l => l.sinComparar) && ' Puede que alguno ya esté contado igual: desde acá no se ve.'}
       </Aviso>
       <ul className="cnt-candidatos">{lugares.map(l => <li key={l.id}><strong>{l.nombre}</strong>: {l.lineas.join(' · ')}</li>)}</ul>
-      {seguro ? (
+      {seguro && onDescartar ? (
         <span className="cnt-pie">¿Seguro? Se borran estos números de la tablet.{' '}
           <button type="button" className="cnt-link peligro" onClick={onDescartar}>Sí, borrar</button>{' '}
           <button type="button" className="cnt-link" onClick={() => setSeguro(false)}>No</button></span>
-      ) : <button type="button" className="cnt-link" onClick={() => setSeguro(true)}>No hacen falta: borrarlos</button>}
+      ) : onDescartar && <button type="button" className="cnt-link" onClick={() => setSeguro(true)}>No hacen falta: borrarlos</button>}
     </div>
   )
 }

@@ -139,15 +139,16 @@ export function separarBorradores(f: SinMandar, v: VerCierre): { traban: string[
   return { traban: f.borradores.filter(b => !bloqueado(b.id)).map(b => b.nombre), noEntran: f.borradores.filter(b => bloqueado(b.id) && !vale(b.id)).map(b => b.nombre), yaValian: f.borradores.filter(b => vale(b.id)).map(b => b.nombre) }
 }
 /** Lo tecleado en este aparato en un lugar que ya no se abre (el jefe cerró en otra tablet, o ya se aprobó): producto por producto, para
- *  poder pasarlo. Lo que es igual a lo que ya tiene la base no se avisa. */
-export interface NoEntro { id: string; nombre: string; lineas: string[] }
-export function noEntraron(lugares: readonly LugarConteo[], borrador: (l: LugarConteo) => Borrador | null, sePuedeEntrar: (l: LugarConteo) => boolean): NoEntro[] {
-  return lugares.filter(l => !sePuedeEntrar(l)).flatMap(l => {
+ *  poder pasarlo. Lo que es igual a lo que ya tiene la base no se avisa. De un lugar aprobado completo la base no manda los números
+ *  (302): `sinComparar`, puede que ya estén contados igual y el texto lo dice. */
+export interface NoEntro { id: string; nombre: string; lineas: string[]; sinComparar: boolean }
+export function noEntraron(lugares: readonly LugarConteo[], borrador: (l: LugarConteo) => Borrador | null, noSeAbre: (l: LugarConteo) => boolean): NoEntro[] {
+  return lugares.filter(noSeAbre).flatMap(l => {
     const enBase = new Map((l.envio?.lineas ?? []).map(x => [x.producto_id, x.cantidad]))
     const lineas = Object.entries(borrador(l)?.valores ?? {}).filter(([p, v]) => resuelto(v)
       && !(v.no_esta ? l.envio?.no_esta?.includes(p) : enBase.get(p) === v.cantidad))
       .map(([p, v]) => { const x = l.productos.find(y => y.id === p); return `${x?.nombre ?? 'Un producto'}: ${valorTexto(v)}${v.no_esta || !x ? '' : ` ${x.unidad}`}` })
-    return lineas.length > 0 ? [{ id: l.id, nombre: l.nombre, lineas }] : []
+    return lineas.length > 0 ? [{ id: l.id, nombre: l.nombre, lineas, sinComparar: l.envio?.aprobado === true }] : []
   })
 }
 export function sinMandar(p: { lugares: readonly LugarConteo[]; cola: readonly ItemCola[]; local: string; area: Area; fecha: string; borrador: (l: LugarConteo) => Borrador | null }): SinMandar {

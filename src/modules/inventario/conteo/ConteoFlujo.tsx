@@ -91,7 +91,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const [frenoTerminar, setFrenoTerminar] = useState<string[]>([])
   const [, setTick] = useState(0)
   // 307: el cierre del jefe. `cerrando`: la pantalla «Cerrar conteo» está abierta.
-  const { dato: verCierre, leer: leerCierre, poner: ponerCierre } = useCierre(fuente.cierre, area, fuente.local)
+  const { dato: verCierre, fresco: cierreFresco, leer: leerCierre, poner: ponerCierre } = useCierre(fuente.cierre, area, fuente.local)
   const [cerrando, setCerrando] = useState<string | null>(null)   // la fecha que se está cerrando
 
   const leerCola = useCallback(() => setCola(fuente.almacen.leer()), [fuente.almacen])
@@ -198,6 +198,9 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const cierre = verCierre?.disponible && verCierre.fecha === catalogo?.fecha_conteo ? verCierre : null
   const areaCerrada = !!cierre && cerrado(cierre.cierre)
   const trabada = cierre ? areaCerrada : terminada
+  // se cerró o se reabrió (acá o en otra tablet): la lista que se tenía es de antes; se vuelve a pedir para no hablar de lo viejo
+  const vueltaCierre = cierre?.cierre ? `${cierre.cierre.id}:${areaCerrada}` : null
+  useEffect(() => { if (area && vueltaCierre) void Promise.resolve().then(() => cargar(area, true)) }, [area, vueltaCierre, cargar])
 
   // 302: área terminada en este aparato, pero la base tiene un lugar a medias (p. ej. gerencia dejó un producto en el lugar)
   const quedaronSin = !terminada || !catalogo ? [] : catalogo.lugares.filter(l => l.envio?.tipo === 'parcial' && !l.envio.reconteo
@@ -218,8 +221,12 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const reabierto = (l: LugarConteo) => !!l.envio?.reconteo || (catalogo?.acepta_no_esta === true && l.envio?.tipo === 'parcial')
   const sePuedeEntrar = (l: LugarConteo) => !!catalogo?.abierta && l.productos.length > 0 && !(l.envio?.aprobado && !l.envio.reconteo)
     && (areaCerrada ? !!l.envio?.reconteo : !trabada || reabierto(l))
-  // lo tecleado acá en un lugar que ya no se abre (el jefe cerró en otra tablet, o ya se aprobó): se avisa, no se pierde callado
-  const perdidos = catalogo && !cerrando && !confirmando ? noEntraron(catalogo.lugares, borradorDe, sePuedeEntrar) : []
+  // lo tecleado acá en un lugar que ya no se abre: se avisa, no se pierde callado. Solo si se SABE por qué no se abre: el lugar figura
+  // aprobado, el jefe cerró, o la fecha ya no se cuenta. Mientras no se sabe del cierre, «terminada» en este aparato no alcanza.
+  const noSeAbre = (l: LugarConteo) => !sePuedeEntrar(l) && (areaCerrada || !catalogo?.abierta || !!l.envio?.aprobado)
+  const perdidos = catalogo && !cerrando && !confirmando ? noEntraron(catalogo.lugares, borradorDe, noSeAbre) : []
+  // borrar, solo con lo que dice la base ahora: sin señal, lo guardado puede ser viejo (quizá ya lo reabrieron)
+  const puedeBorrar = !deGuardado && (cierreFresco || !verCierre)
   const borrarPerdidos = () => { for (const l of perdidos) borrarBorrador(fuente.modo, fuente.local, l.id, catalogo?.fecha_conteo ?? ''); setTick(t => t + 1) }
   const resumen = (l: LugarConteo): { est: EstadoLugar; contados: number; esperando: boolean } => {
     const fecha = catalogo?.fecha_conteo ?? ''
@@ -395,7 +402,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           )}
           {cierre?.cierre && !cerrando && <EstadoCierreArea cierre={cierre.cierre} area={catalogo.area} onReenviar={() => mandarCorreo(cierre.cierre!.id)}
             onActualizar={() => { void leerCierre(); void cargar(catalogo.area, true) }} />}
-          {perdidos.length > 0 && <NumerosQueNoEntraron key={catalogo.area} lugares={perdidos} cerrada={areaCerrada} abierta={catalogo.abierta} onDescartar={borrarPerdidos} />}
+          {perdidos.length > 0 && <NumerosQueNoEntraron key={`${catalogo.area}:${JSON.stringify(perdidos)}`} lugares={perdidos} cerrada={areaCerrada} abierta={catalogo.abierta} onDescartar={puedeBorrar ? borrarPerdidos : undefined} />}
           {cierre?.anterior?.yaVale && !cerrando && (
             <p className="cnt-nota" data-testid="cierre-anterior">El conteo del {fechaLarga(cierre.anterior.fecha)} ya está aprobado: no hay que hacer nada.{' '}
               <button type="button" className="cnt-link" onClick={() => { setCerrando(cierre.anterior!.fecha); setMensaje(null) }}>Cerrarlo igual (jefe)</button> le manda el resumen al contador.</p>
@@ -448,7 +455,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
                         onClick={() => { setAbrirEn(null); setLugarId(l.id); setMensaje(null) }}>
                         <span className="cnt-lugar-nombre">{l.nombre}</span>
                         <span className="cnt-lugar-detalle">{l.productos.length} productos</span>
-                        <span className={`cnt-estado ${est}`} data-testid={`estado-${l.id}`}>{perdidos.some(x => x.id === l.id) ? 'No entró' : textoEstado(est, contados, l.productos.length)}</span>
+                        <span className={`cnt-estado ${est}`} data-testid={`estado-${l.id}`}>{perdidos.some(x => x.id === l.id) ? 'Sin mandar' : textoEstado(est, contados, l.productos.length)}</span>
                         {esperando && <span className="cnt-lugar-detalle" data-testid={`esperando-${l.id}`}>Esperando señal para salir</span>}
                         {l.envio?.reconteo && l.envio.reconteo_motivo && (
                           <span className="cnt-lugar-detalle cnt-motivo-reconteo" data-testid={`motivo-reconteo-${l.id}`}>El encargado pidió volver a contar: {l.envio.reconteo_motivo}</span>

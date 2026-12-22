@@ -7,9 +7,9 @@ import { Teclado } from './Teclado'
 
 afterEach(cleanup)
 
-function montar(texto = '') {
+function montar(texto = '', conFraccion = true) {
   const onTexto = vi.fn()
-  render(<Teclado texto={texto} fraccion={null} unidad="botellas" onTexto={onTexto} onFraccion={vi.fn()}
+  render(<Teclado texto={texto} fraccion={null} conFraccion={conFraccion} unidad="botellas" onTexto={onTexto} onFraccion={vi.fn()}
     onNoHay={vi.fn()} onListo={vi.fn()} onVaciar={vi.fn()} />)
   return { onTexto }
 }
@@ -34,5 +34,13 @@ describe('Teclado del conteo', () => {
     montar()
     for (const n of ['No hay (0)', 'Dejar vacío', 'Listo ›']) expect(screen.getByRole('button', { name: n })).toBeTruthy()
     expect(screen.getByRole('group', { name: 'Botella abierta' }).querySelectorAll('button')).toHaveLength(3)
+  })
+
+  it('sin fracciones (peso): no está «Botella abierta»; la fila sigue ocupando su lugar y lo demás no cambia', () => {
+    montar('', false)
+    expect(screen.queryByRole('group', { name: 'Botella abierta' })).toBeNull()
+    for (const f of ['¼', '½', '¾']) expect(screen.queryByRole('button', { name: f })).toBeNull()
+    expect(screen.getByTestId('sin-fracciones').className).toBe('cnt-fila-fracciones')
+    for (const n of ['coma', 'No hay (0)', 'Dejar vacío', 'Listo ›']) expect(screen.getByRole('button', { name: n })).toBeTruthy()
   })
 })

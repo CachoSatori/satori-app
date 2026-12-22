@@ -1,14 +1,16 @@
 // Teclado numérico propio del conteo (no abre el teclado del sistema: en tablet tapa media pantalla y cambia de idioma).
-// Botella abierta: lo tecleado son las cerradas y ¼ ½ ¾ suman la abierta. «No hay (0)» es el único cero explícito.
+// Botella abierta: lo tecleado son las cerradas y ¼ ½ ¾ suman la abierta (solo envases: `admiteFraccion`). «No hay (0)» es el único cero explícito.
 // Orden de teléfono (1-2-3 arriba, «, 0 ⌫» abajo), no de calculadora: pedido del dueño, 14-dic.
 import { FRACCIONES, type Fraccion } from './conteoLogica'
 
 /** Teclas del bloque numérico en el orden en que se ven (grilla de 3 columnas); el ⌫ cierra la última fila. */
 const TECLAS_TELEFONO = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0'] as const
 
-export function Teclado({ texto, fraccion, unidad, onTexto, onFraccion, onNoHay, onListo, onVaciar }: {
+export function Teclado({ texto, fraccion, conFraccion, unidad, onTexto, onFraccion, onNoHay, onListo, onVaciar }: {
   texto: string
   fraccion: Fraccion | null
+  /** ¿Se ofrecen ¼ ½ ¾? Sin ellos la fila queda del mismo alto: las teclas no se mueven al pasar de un producto a otro. */
+  conFraccion: boolean
   unidad: string
   onTexto: (t: string) => void
   onFraccion: (f: Fraccion | null) => void
@@ -38,7 +40,8 @@ export function Teclado({ texto, fraccion, unidad, onTexto, onFraccion, onNoHay,
         ))}
         <button type="button" className="cnt-tecla" aria-label="borrar" onClick={() => onTexto(texto.slice(0, -1))}>⌫</button>
       </div>
-      <div className="cnt-fila-fracciones" role="group" aria-label="Botella abierta">
+      {!conFraccion && <div className="cnt-fila-fracciones" data-testid="sin-fracciones"><span className="cnt-etq">Este producto va sin fracciones.</span></div>}
+      {conFraccion && <div className="cnt-fila-fracciones" role="group" aria-label="Botella abierta">
         <span className="cnt-etq">Botella abierta</span>
         {FRACCIONES.map(f => (
           <button key={f.valor} type="button" aria-pressed={fraccion === f.valor}
@@ -48,7 +51,7 @@ export function Teclado({ texto, fraccion, unidad, onTexto, onFraccion, onNoHay,
               if (texto.includes(',')) onTexto(texto.split(',')[0])
             }}>{f.texto}</button>
         ))}
-      </div>
+      </div>}
       <div className="cnt-fila-acciones">
         {onNoHay && <button type="button" className="cnt-accion" onClick={onNoHay}>No hay (0)</button>}
         <button type="button" className="cnt-accion texto" onClick={onVaciar}>Dejar vacío</button>

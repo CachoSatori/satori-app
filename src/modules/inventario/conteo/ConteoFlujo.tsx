@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
-  eranKilos, pendienteDe, textoEstado, valorDesde, valorTexto, valoresIniciales, sumarValores, buscarEnLugar, buscarEnOtros,
+  admiteFraccion, eranKilos, pendienteDe, textoEstado, valorDesde, valorTexto, valoresIniciales, sumarValores, buscarEnLugar, buscarEnOtros,
   candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete,
   type Area, type CatalogoConteo, type EstadoLugar, type Fraccion, type LugarConteo, type Respuesta, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
@@ -725,15 +725,18 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     filas.current.get(activo)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
   }, [activo, altoHoja, saltar])
 
-  const mostrar = (v: ValorLinea) => {
+  // Un ¼ ½ ¾ guardado antes en un producto que no los lleva se abre como número (3 ½ → «3,5»): se ve entero, se corrige con
+  // el teclado y la cantidad guardada no cambia por abrirlo.
+  const mostrar = (p: ProductoConteo, v: ValorLinea) => {
+    const conFraccion = v.fraccion !== null && admiteFraccion(p)
     setSuma(null)
-    setFraccion(v.fraccion)
-    setTexto(v.cantidad === null ? '' : v.fraccion !== null ? (v.cerradas ? String(v.cerradas) : '') : numeroTexto(v.cantidad))
+    setFraccion(conFraccion ? v.fraccion : null)
+    setTexto(v.cantidad === null ? '' : conFraccion ? (v.cerradas ? String(v.cerradas) : '') : numeroTexto(v.cantidad))
   }
   const abrir = (p: ProductoConteo) => {
     revision.current++
     setActivo(p.id); setPregunta(null)
-    mostrar(valores[p.id] ?? VACIO)
+    mostrar(p, valores[p.id] ?? VACIO)
   }
   const siguiente = (desde: string) => {
     const i = lugar.productos.findIndex(p => p.id === desde)
@@ -806,7 +809,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     if (pend === 'fuera') { setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' }); return }
     if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); seguirCon(p.id); return }
     const cantidad = v.cantidad
-    if (pregunta) mostrar(v)          // viene de «¿Son gramos?»: el teclado vuelve con el número que se revisa
+    if (pregunta) mostrar(p, v)          // viene de «¿Son gramos?»: el teclado vuelve con el número que se revisa
     setPregunta({ tipo: 'revisando', producto: p, valor: v })
     const turno = ++revision.current
     const seguir = (fuera: { fecha: string | null; cantidad: number | null } | null) => {
@@ -841,7 +844,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
       const agregado = valorDesde(texto, fraccion)
       // la cuenta «12 + 3 = 15» sigue a la vista mientras se revisa (si se va, el teclado cambia de alto)
       if (agregado.cantidad === null) { setSuma(null); setPregunta(null); siguiente(producto.id); return }
-      revisar(producto, sumarValores(sumando.base, agregado))
+      revisar(producto, sumarValores(sumando.base, agregado, admiteFraccion(producto)))
       return
     }
     const v = conNuevoValor(valores[producto.id] ?? VACIO, valorDesde(texto, fraccion))
@@ -1059,11 +1062,11 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                 return (
                   <p className="cnt-suma" data-testid="suma-vista" aria-live="polite">
                     {valorTexto(sumando.base)} + {agregado.cantidad === null ? '…' : valorTexto(agregado)} = <strong>
-                      {valorTexto(agregado.cantidad === null ? sumando.base : sumarValores(sumando.base, agregado))}</strong> <small>{enTeclado.unidad}</small>
+                      {valorTexto(agregado.cantidad === null ? sumando.base : sumarValores(sumando.base, agregado, admiteFraccion(enTeclado)))}</strong> <small>{enTeclado.unidad}</small>
                   </p>
                 )
               })()}
-              <Teclado texto={texto} fraccion={fraccion} unidad={unidadTexto(enTeclado)}
+              <Teclado texto={texto} fraccion={fraccion} conFraccion={admiteFraccion(enTeclado)} unidad={unidadTexto(enTeclado)}
                 onTexto={setTexto} onFraccion={setFraccion}
                 // A2: sumando, «No hay (0)» dejaría el producto en 0 (no suma nada): no se ofrece
                 onNoHay={sumando ? undefined : () => { setTexto('0'); setFraccion(null); revisar(enTeclado, conNuevoValor(valores[enTeclado.id] ?? VACIO, NO_HAY)) }}

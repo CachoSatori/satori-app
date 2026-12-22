@@ -8,10 +8,10 @@ import { Teclado } from './Teclado'
 afterEach(cleanup)
 
 function montar(texto = '', conFraccion = true) {
-  const onTexto = vi.fn()
-  render(<Teclado texto={texto} fraccion={null} conFraccion={conFraccion} unidad="botellas" onTexto={onTexto} onFraccion={vi.fn()}
+  const onTecla = vi.fn()
+  render(<Teclado texto={texto} fraccion={null} conFraccion={conFraccion} unidad="botellas" onTecla={onTecla} onFraccion={vi.fn()}
     onNoHay={vi.fn()} onListo={vi.fn()} onVaciar={vi.fn()} />)
-  return { onTexto }
+  return { onTecla }
 }
 
 describe('Teclado del conteo', () => {
@@ -22,12 +22,12 @@ describe('Teclado del conteo', () => {
     expect(filas).toEqual(['1 2 3', '4 5 6', '7 8 9', ', 0 ⌫'])
   })
 
-  it('cada tecla sigue escribiendo su número (sin cambio de lógica)', async () => {
-    const { onTexto } = montar('1')
+  it('cada tecla avisa cuál es', async () => {
+    const { onTecla } = montar('1')
     await userEvent.click(screen.getByRole('button', { name: '7' }))
-    expect(onTexto).toHaveBeenLastCalledWith('17')
+    expect(onTecla).toHaveBeenLastCalledWith('7')
     await userEvent.click(screen.getByRole('button', { name: 'borrar' }))
-    expect(onTexto).toHaveBeenLastCalledWith('')
+    expect(onTecla).toHaveBeenLastCalledWith('borrar')
   })
 
   it('lo demás queda igual: fracciones y acciones', () => {

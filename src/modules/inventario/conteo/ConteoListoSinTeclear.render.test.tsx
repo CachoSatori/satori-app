@@ -238,6 +238,47 @@ describe('«Guardar y seguir» guarda lo que se ve en el teclado, aunque falte �
     await u.click(screen.getByTestId('sumar-a')); await u.click(boton('3')); await guardar(u)
     await vi.waitFor(() => expect(cantidades()).toEqual({ a: 15, b: 4, g: 500 }))
   })
+  it('12, «+ Sumar» 3 y «No hay» en OTRA fila: manda 15 (y el 0 de la otra)', async () => {
+    const u = await entrar({ a: n(12), g: n(500) })
+    await u.click(screen.getByTestId('sumar-a')); await u.click(boton('3'))
+    await u.click(screen.getByTestId('no-hay-b')); await guardar(u)
+    await vi.waitFor(() => expect(cantidades()).toEqual({ a: 15, b: 0, g: 500 }))
+  })
+  it('«+ Sumar», «Dejar vacío» y 3: queda 3, no 15', async () => {
+    const u = await entrar(LLENO)
+    await u.click(screen.getByTestId('sumar-a')); await u.click(boton('Dejar vacío')); await u.click(boton('3'))
+    expect(screen.queryByTestId('suma-vista')).toBeNull()
+    await guardar(u)
+    await vi.waitFor(() => expect(cantidades()).toEqual({ a: 3, b: 4, g: 500 }))
+  })
+  it('coma sola en un producto vacío: queda sin respuesta, no en 0', async () => {
+    const u = await entrar({ b: n(4), g: n(500) })
+    await u.click(boton('coma')); await guardar(u)
+    expect(enviados).toEqual([])
+    expect(screen.getByTestId('falta-a')).toBeTruthy()
+  })
+  it('tecleado sin «Listo» y tocar otra fila, o salir del lugar: no se pierde', async () => {
+    const u = await entrar(LLENO)
+    await u.click(boton('5')); await u.click(screen.getByTestId('prod-b')); await u.click(boton('6'))
+    await u.click(boton('‹ Lugares')); await u.click(screen.getByRole('button', { name: /^Estante/ }))
+    expect([valor('a'), valor('b')].map(x => x?.split(' ')[0])).toEqual(['5', '6'])
+  })
+  it('después de guardar con algo sin responder y volver al lugar: la suma no se repite', async () => {
+    const u = await entrar({ a: n(12), g: n(500) })
+    await u.click(screen.getByTestId('sumar-a')); await u.click(boton('3')); await guardar(u)
+    await u.click(await screen.findByRole('button', { name: 'Volver al lugar' }))
+    expect(valor('a')).toMatch(/^15 /)
+    await u.click(boton('Listo ›'))
+    expect(valor('a')).toMatch(/^15 /)
+    expect(guardado()?.a?.cantidad).toBe(15)
+  })
+  it('reconteo de un aprobado: borrar y «Guardar y seguir» deja el borrador del aparato sin el número viejo', async () => {
+    envioL1 = { tipo: 'completo', aprobado: true, reconteo: true, reconteo_motivo: 'ficticio', lineas: [] }
+    const u = await entrar({ a: n(12) })
+    await u.click(boton('borrar')); await u.click(boton('borrar')); await guardar(u)
+    expect(enviados).toEqual([])
+    expect(guardado()?.a?.cantidad ?? null).toBeNull()
+  })
   it('borrado con ⌫: no manda el viejo; pide responder ese producto', async () => {
     const u = await entrar(LLENO)
     await u.click(boton('borrar')); await u.click(boton('borrar')); await guardar(u)

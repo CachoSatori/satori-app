@@ -2,7 +2,7 @@
  * ResumenSemanal — Digest de la semana para revisión del lunes
  * Compara esta semana vs semana anterior en ventas, propinas y equipo.
  */
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { supabase } from '../../shared/api/supabase'
@@ -12,6 +12,8 @@ import { todayCR, fi } from '../../shared/utils'
 import { ventasDelRango } from '../ventas/ventasFuente'
 import { ventasDeLaSemana } from './ventasSemana'
 import { ventaPorPersonaDeTotales } from '../ventas/indicadores'
+import { ErrorLectura } from '../../shared/ui/estandar'
+import { leyendo, queNoSeLeyo } from './lecturaFallida'
 
 // ── Date helpers ───────────────────────────────────────────────
 function startOfWeek(date: string): string {
@@ -57,15 +59,18 @@ interface WeekSnapshot {
 
 async function fetchWeek(from: string, to: string): Promise<WeekSnapshot> {
   // Ventas: del PoS (16-nov: nunca más el xls). Un día sin factura no aparece.
-  const { dias } = await ventasDelRango(from, to)
+  const { dias } = await leyendo('las ventas', ventasDelRango(from, to))
   const { ventaNeta, ventaBruta, pax, promPax, days, salMap } = ventasDeLaSemana(dias)
 
   // Propinas: el pozo de cada turno cerrado (el total guardado al cerrar, con la electrónica de cada salonero)
-  const { data: tipSess } = await supabase
-    .from('tip_sessions').select(COLUMNAS_POZO)
-    .eq('status','closed').gte('session_date', from).lte('session_date', to)
-  const pozos = await leerPozos((tipSess ?? []) as unknown as TurnoPozo[])
-  const propinas = [...pozos.values()].reduce((a, b) => a + b, 0)
+  const turnos = await leyendo('las propinas', (async () => {
+    const { data, error } = await supabase
+      .from('tip_sessions').select(COLUMNAS_POZO)
+      .eq('status','closed').gte('session_date', from).lte('session_date', to)
+    if (error) throw new Error(error.message)
+    return [...(await leerPozos((data ?? []) as unknown as TurnoPozo[])).values()]
+  })())
+  const propinas = turnos.reduce((a, b) => a + b, 0)
 
   const sortedDays = [...days].sort((a, b) => b.ventaNeta - a.ventaNeta)
   const topSal = Object.entries(salMap)
@@ -80,7 +85,7 @@ async function fetchWeek(from: string, to: string): Promise<WeekSnapshot> {
     days: days.sort((a, b) => a.fecha.localeCompare(b.fecha)),
     topSal,
     propinas,
-    propTurnos: (tipSess ?? []).length,
+    propTurnos: turnos.length,
     bestDay:  sortedDays[0]  ?? null,
     worstDay: sortedDays[sortedDays.length - 1] ?? null,
   }
@@ -101,8 +106,12 @@ export default function ResumenSemanal() {
   const [thisWeek, setThisWeek]   = useState<WeekSnapshot | null>(null)
   const [lastWeek, setLastWeek]   = useState<WeekSnapshot | null>(null)
   const [loading, setLoading]     = useState(true)
+  /** Qué no se pudo leer («las ventas», «las propinas»). Con algo sin leer no hay números ni «Compartir». */
+  const [fallo, setFallo]         = useState<string | null>(null)
+  const vuelta = useRef(0)
 
-  useEffect(() => {
+  const cargar = useCallback(() => {
+    const mia = ++vuelta.current   // una lectura vieja que termina tarde no pisa a la nueva
     const tw_from = weekStarts.current
     const tw_to   = addDays(tw_from, 6)
     const lw_from = weekStarts.previous
@@ -110,10 +119,11 @@ export default function ResumenSemanal() {
 
     setLoading(true)
     Promise.all([fetchWeek(tw_from, tw_to), fetchWeek(lw_from, lw_to)])
-      .then(([tw, lw]) => { setThisWeek(tw); setLastWeek(lw) })
-      .catch(console.error)
-      .finally(() => setLoading(false))
+      .then(([tw, lw]) => { if (mia === vuelta.current) { setThisWeek(tw); setLastWeek(lw); setFallo(null) } })
+      .catch(e => { console.error(e); if (mia === vuelta.current) { setThisWeek(null); setLastWeek(null); setFallo(queNoSeLeyo(e)) } })
+      .finally(() => { if (mia === vuelta.current) setLoading(false) })
   }, [weekStarts])
+  useEffect(() => { cargar() }, [cargar])
 
   const varVenta = thisWeek && lastWeek && lastWeek.ventaNeta > 0
     ? ((thisWeek.ventaNeta - lastWeek.ventaNeta) / lastWeek.ventaNeta * 100)
@@ -181,7 +191,11 @@ export default function ResumenSemanal() {
       </div>
 
       <div style={{ background: 'var(--c-panel)', color: 'var(--c-tinta)', minHeight: 'calc(100vh - 52px)', padding: '1.5rem' }}>
-        {loading ? (
+        {fallo ? (
+          <ErrorLectura titulo={`No se pudieron leer ${fallo}.`} onReintentar={cargar} reintentando={loading}>
+            No quiere decir que no hubo: por eso no se muestran números ni se puede compartir. Revisá la conexión y reintentá.
+          </ErrorLectura>
+        ) : loading ? (
           <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--c-gris)' }}>Cargando semana…</div>
         ) : !thisWeek ? null : (
           <>

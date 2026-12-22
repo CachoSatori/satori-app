@@ -13,7 +13,7 @@
  * Para propinas y caja consulta el rango del mes vía supabase.
  */
 import { ventaPorPersonaDeTotales } from '../ventas/indicadores'
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { COLUMNAS_POZO, leerPozos } from '../../shared/api/pozoPropinas'
 import type { TurnoPozo } from '../../shared/utils/pozoPropinas'
@@ -28,6 +28,7 @@ import {
 } from '../../modules/ventas/ventasUtils'
 import { mesAnteriorDe, mismosDias, netaEnRango, textoMismosDias } from '../../modules/ventas/mismosDias'
 import { isEgreso } from '../../modules/cash/cashUtils'
+import { ErrorLectura } from '../../shared/ui/estandar'
 
 // ── Types for the assembled report ──────────────────────────────
 interface VentasBlock {
@@ -77,13 +78,14 @@ function computeVentas(ym: string, dias: DiasMap, hist: HistMap): VentasBlock {
 async function fetchPropinas(ym: string, emps: Employee[]): Promise<PropinasBlock> {
   const empName = new Map(emps.map(e => [e.id, e.full_name]))
 
-  const { data: sessions } = await supabase
+  const { data: sessions, error } = await supabase
     .from('tip_sessions')
     .select(`session_date,${COLUMNAS_POZO}`)
     .eq('status', 'closed')
     // Límite superior EXCLUSIVO = 1° del mes siguiente (no `${ym}-31`, fecha inválida → 400).
     .gte('session_date', monthRangeBounds(ym).start)
     .lt('session_date', monthRangeBounds(ym).endExclusive)
+  if (error) throw new Error(error.message)
 
   const rows = (sessions ?? []) as unknown as Array<TurnoPozo & { session_date: string }>
   // El total guardado al cerrar cada turno, con la propina electrónica de cada salonero
@@ -101,10 +103,11 @@ async function fetchPropinas(ym: string, emps: Employee[]): Promise<PropinasBloc
   const ids = rows.map(r => r.id)
   const top: Array<{ name: string; payout: number }> = []
   if (ids.length) {
-    const { data: entries } = await supabase
+    const { data: entries, error: errorPagos } = await supabase
       .from('tip_entries')
       .select('employee_id, payout_crc')
       .in('session_id', ids)
+    if (errorPagos) throw new Error(errorPagos.message)
     const byEmp: Record<string, number> = {}
     for (const e of (entries ?? []) as Array<{ employee_id: string; payout_crc: number | null }>) {
       byEmp[e.employee_id] = (byEmp[e.employee_id] ?? 0) + (e.payout_crc ?? 0)
@@ -120,12 +123,13 @@ async function fetchPropinas(ym: string, emps: Employee[]): Promise<PropinasBloc
 
 async function fetchCaja(ym: string): Promise<CajaBlock> {
   // created_at fue corregido a la fecha real de transacción durante la migración
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('cash_movements')
     .select('movement_type, amount_crc, subcategory, status, created_at')
     // Límite superior EXCLUSIVO = 1° del mes siguiente 00:00Z (no `${ym}-31T23:59:59Z`, inválido → 400).
     .gte('created_at', monthRangeBounds(ym).startTs)
     .lt('created_at', monthRangeBounds(ym).endExclusiveTs)
+  if (error) throw new Error(error.message)
 
   const movs = ((data ?? []) as Array<{
     movement_type: MovementType; amount_crc: number; subcategory: string; status: string
@@ -199,21 +203,13 @@ export default function ReporteMensual() {
   // Ventas: `hist` (anterior al corte) una vez; los días del PoS por mes elegido.
   const [dias, setDias] = useState<DiasMap>({})
   const [hist, setHist] = useState<HistMap>({})
-  const [emps, setEmps] = useState<Employee[]>([])
-  const [sourceReady, setSourceReady] = useState(false)
 
   const [ventas, setVentas] = useState<VentasBlock | null>(null)
   const [propinas, setPropinas] = useState<PropinasBlock | null>(null)
   const [caja, setCaja] = useState<CajaBlock | null>(null)
 
-  // El histórico viejo (antes del corte) + empleados, una vez.
-  useEffect(() => {
-    Promise.all([cargarHistEager(), getActiveEmployees()])
-      .then(([h, e]: [HistMap, Employee[]]) => {
-        setHist(h); setEmps(e); setSourceReady(true)
-      })
-      .catch(console.error)
-  }, [])
+  // Lo que no cambia con el mes (histórico viejo y empleados) se lee una vez; si falló, se vuelve a pedir.
+  const base = useRef<{ hist?: HistMap; emps?: Employee[] }>({})
 
   // Available months from ventas + a 24-month fallback window
   const availableMonths = useMemo(() => {
@@ -228,30 +224,45 @@ export default function ReporteMensual() {
     return [...set].sort().reverse()
   }, [dias, hist, now])
 
+  // Cada parte se lee por separado: la que falla queda en `null` y su sección lo dice (nunca en cero, ni con los números
+  // del mes anterior). `vuelta`: la lectura de un mes que termina tarde no pisa la del mes elegido después.
+  const vuelta = useRef(0)
   const reload = useCallback(async () => {
-    if (!sourceReady) return
+    const mia = ++vuelta.current
     setLoading(true)
-    try {
+    const leerVentas = async () => {
       // El PoS del mes anterior (para comparar) hasta el último día del mes elegido.
-      const prev = mesAnteriorDe(ym)
       const fin = `${ym}-${String(daysInMonth(ym)).padStart(2, '0')}`
-      const { dias: delPos } = await ventasDelRango(`${prev}-01`, fin)
-      setDias(delPos)
-      const v = computeVentas(ym, delPos, hist)
-      const [p, c] = await Promise.all([fetchPropinas(ym, emps), fetchCaja(ym)])
-      setVentas(v); setPropinas(p); setCaja(c)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setLoading(false)
+      const [h, { dias: delPos }] = await Promise.all([
+        base.current.hist ?? cargarHistEager(), ventasDelRango(`${mesAnteriorDe(ym)}-01`, fin),
+      ])
+      base.current.hist = h
+      return { h, delPos, bloque: computeVentas(ym, delPos, h) }
     }
-  }, [ym, hist, emps, sourceReady])
+    const leerPropinas = async () => fetchPropinas(ym, base.current.emps ??= await getActiveEmployees())
+    const [v, p, c] = await Promise.allSettled([leerVentas(), leerPropinas(), fetchCaja(ym)])
+    for (const r of [v, p, c]) if (r.status === 'rejected') console.error(r.reason)
+    if (mia !== vuelta.current) return
+    if (v.status === 'fulfilled') { setHist(v.value.h); setDias(v.value.delPos) }
+    setVentas(v.status === 'fulfilled' ? v.value.bloque : null)
+    setPropinas(p.status === 'fulfilled' ? p.value : null)
+    setCaja(c.status === 'fulfilled' ? c.value : null)
+    setLoading(false)
+  }, [ym])
 
   useEffect(() => { reload() }, [reload])
 
+  /** Las tres partes leídas, y del mes elegido. Sin eso no se comparte ni se imprime. */
+  const completo = !loading && !!ventas && !!propinas && !!caja
+  const sinLeer = (que: string) => (
+    <ErrorLectura titulo={`No se pudieron leer ${que}.`} onReintentar={reload}>
+      No quiere decir que no hubo. Hasta leerlo no se puede compartir ni imprimir el reporte.
+    </ErrorLectura>
+  )
+
   const shareText = useMemo(
-    () => (ventas && propinas && caja ? buildShareText(ym, ventas, propinas, caja) : ''),
-    [ym, ventas, propinas, caja],
+    () => (completo && ventas && propinas && caja ? buildShareText(ym, ventas, propinas, caja) : ''),
+    [completo, ym, ventas, propinas, caja],
   )
 
   return (
@@ -279,12 +290,12 @@ export default function ReporteMensual() {
 
         <div style={{ marginLeft: 'auto', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           {copied && <span style={{ fontSize: '0.72rem', color: 'var(--c-teal)' }}>✓ Copiado</span>}
-          <button onClick={() => shareReport(shareText, setCopied)} disabled={!shareText}
-            style={{ fontSize: '0.8rem', padding: '6px 14px', border: '1px solid var(--c-azul)', background: 'transparent', color: 'var(--c-azul)', borderRadius: 2, cursor: 'pointer' }}>
+          <button onClick={() => shareReport(shareText, setCopied)} disabled={!completo}
+            style={{ opacity: completo ? 1 : 0.45, fontSize: '0.8rem', padding: '6px 14px', border: '1px solid var(--c-azul)', background: 'transparent', color: 'var(--c-azul)', borderRadius: 2, cursor: 'pointer' }}>
             ↗ Compartir
           </button>
-          <button onClick={() => window.print()}
-            style={{ fontSize: '0.8rem', padding: '6px 14px', border: '1px solid var(--c-teal)', background: 'transparent', color: 'var(--c-teal)', borderRadius: 2, cursor: 'pointer' }}>
+          <button onClick={() => window.print()} disabled={!completo}
+            style={{ opacity: completo ? 1 : 0.45, fontSize: '0.8rem', padding: '6px 14px', border: '1px solid var(--c-teal)', background: 'transparent', color: 'var(--c-teal)', borderRadius: 2, cursor: 'pointer' }}>
             🖨 Imprimir
           </button>
           <button onClick={() => navigate('/')}
@@ -307,7 +318,7 @@ export default function ReporteMensual() {
           <>
             {/* ── VENTAS ── */}
             <Section title="📈 Ventas" color="var(--c-azul)">
-              {ventas && (
+              {!ventas ? sinLeer('las ventas') : (
                 <>
                   <KpiGrid items={[
                     { label: 'Venta neta', val: fi(ventas.totVN), bold: true },
@@ -334,7 +345,7 @@ export default function ReporteMensual() {
 
             {/* ── PROPINAS ── */}
             <Section title="💰 Propinas" color="var(--c-teal)">
-              {propinas && (
+              {!propinas ? sinLeer('las propinas') : (
                 <>
                   <KpiGrid items={[
                     { label: 'Pool total', val: fi(propinas.pool), bold: true },
@@ -359,7 +370,7 @@ export default function ReporteMensual() {
 
             {/* ── CAJA ── */}
             <Section title="金 Caja" color="var(--c-oro-texto)">
-              {caja && (
+              {!caja ? sinLeer('los movimientos de caja') : (
                 <>
                   <KpiGrid items={[
                     { label: 'Ingresos', val: fi(caja.ingresos) },

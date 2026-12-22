@@ -677,6 +677,30 @@ html, body, #root {
 }
 .inicio-vacio { font-size: 0.85rem; color: var(--c-gris); margin: 0; }
 
+.inicio-hoy { min-height: 12.5rem; }   /* E5: título y 3 renglones; lo que llega después no corre lo de abajo */
+
+/* E5: lugar fijo de cada tarjeta (LugarInicio.tsx) */
+.inicio-lugares { display: flex; flex-direction: column; gap: 0.75rem; }
+.inicio-lugar { position: relative; overflow: hidden; }
+.inicio-lugar-fila { height: 3.9rem; }
+.inicio-lugar-lista { height: 6.5rem; }
+.inicio-lugar[data-abierto], .inicio-lugar:has([data-abrir]) { height: auto; }
+.inicio-lugar-ver {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-height: 28px;
+  padding: 0 0 0.4rem 0.75rem;
+  background: var(--c-fondo, #fff);
+  border: none;
+  font: inherit;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--c-tinta);
+  cursor: pointer;
+}
+
 .inicio .modules-grid {
   max-width: none;
   gap: 0;
@@ -694,7 +718,10 @@ html, body, #root {
 @media (max-width: 480px) {
   .home-main { padding: 1.5rem 1rem; }
   .inicio { gap: 1.5rem; }
-  .inicio-frase { font-size: 1.6rem; }
+  .inicio-frase { font-size: 1.6rem; min-height: 2.4em; }
+  .inicio-hoy { min-height: 14.5rem; }
+  .inicio-lugar-fila { height: 5rem; }
+  .inicio-lugar-lista { height: 7.5rem; }
   .inicio-cifras { grid-template-columns: 1fr; }
   .inicio-cifra { padding: 0.75rem 0; display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 0.75rem; }
   .inicio-cifra + .inicio-cifra { padding-left: 0; border-left: none; border-top: 1px solid var(--c-linea); }

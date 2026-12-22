@@ -9,16 +9,18 @@ import { useEffect, useState } from 'react'
 import { leerCambiosProveedores, leerVistoRemoto, marcarVistoRemoto, type CambiosProveedores } from '../shared/api/cambiosProveedores'
 import { cambiosParaAvisar, guardarVisto, leerVisto, MAX_CAMBIOS_AVISO, textoCambio, veCambiosProveedores, vistoHastaAlMarcar,
   vistoMasNuevo } from '../shared/utils/cambiosProveedores'
+import type { EstadoTarjeta } from './LugarInicio'
 import { ROLE_LABELS } from '../shared/constants'
 import { fmtDate, dateCR, horaCR } from '../shared/utils'
 
 /** Caja → pestaña «Proveedores» (owner y contador la ven). */
 export const RUTA_CAJA_PROVEEDORES = '/caja?vista=proveedores'
 
-export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
+export function CambiosProveedoresInicio({ rol, usuario, onIr, onEstado }: {
   rol:     string
   usuario: string
   onIr:    (path: string) => void
+  onEstado?: (e: EstadoTarjeta) => void
 }) {
   const ve = veCambiosProveedores(rol) && !!usuario
   const [datos, setDatos] = useState<CambiosProveedores | 'fallo' | null>(null)
@@ -37,6 +39,9 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
     })().catch(() => { if (vivo) setDatos('fallo') })
     return () => { vivo = false }
   }, [ve, usuario])
+  const estado: EstadoTarjeta = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo'
+    : cambiosParaAvisar(datos.filas, visto, new Date()).length === 0 ? 'nada' : 'hay'
+  useEffect(() => { onEstado?.(estado) }, [estado, onEstado])
 
   if (!ve || datos === null) return null
   if (datos === 'fallo') {

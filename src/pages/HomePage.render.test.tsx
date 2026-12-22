@@ -16,8 +16,9 @@ vi.mock('../shared/pantallasPausa', async (orig) => {
   return { ...real, get STOCK_EN_PAUSA() { return pausa.stock } }
 })
 // Mig 274: la tarjeta de facturas sueltas tiene su propia prueba (FacturasSueltasInicio.render.test.tsx); acá no lee la base.
-vi.mock('./FacturasSueltasInicio', () => ({ FacturasSueltasInicio: () => null }))
-vi.mock('./RecetasParaPublicarInicio', () => ({ RecetasParaPublicarInicio: () => null }))   // Recetario PR 5: su propia prueba
+// E5: avisan «nada»; una tarjeta que nunca avisa deja el Inicio en «Revisando el día…» (HomePage.orden.test.tsx).
+vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
+vi.mock('./RecetasParaPublicarInicio', async () => ({ RecetasParaPublicarInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))   // Recetario PR 5: su propia prueba
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: { id: perfilId, role, is_active: true, full_name: 'Persona Ficticia' },
@@ -89,6 +90,8 @@ vi.mock('../shared/api/club', () => ({
     if (clubAlertasFalla) throw new Error('sin conexión'); return clubAlertas
   },
   localActual: () => clubLocalActual,
+  getCumpleProximos: async () => ({ activo: false, socios: [] }),   // mig 173: su propia prueba (cumple.test.tsx)
+  getCumplesEnviados: async () => [],
 }))
 
 // Ventas: del PoS (16-nov). `ventasFalla` simula que la lectura del PoS se cae; `ventasPorDia` son
@@ -150,6 +153,7 @@ beforeEach(() => {
   clubLocalActual = null
   olvidarAlertaInicio()
   sessionStorage.clear()
+  localStorage.clear()
 })
 
 describe('Inicio (B4)', () => {

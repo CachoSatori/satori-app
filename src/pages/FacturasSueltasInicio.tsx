@@ -4,13 +4,16 @@
 // lectura falla, lo dice («sin comprobar»): nunca se calla.
 import { useEffect, useState } from 'react'
 import { getResumenSueltas } from '../shared/api/feSueltas'
+import { ORDEN, pedirTurno } from './colaInicio'
+import type { EstadoTarjeta } from './LugarInicio'
 import { detalleTarjeta, guardarMemoria, leerMemoria, RUTA_SUELTAS, tarjetaRoja, tarjetaVisible, veSueltas,
   type ResumenSueltas } from '../shared/fe/sueltas'
 
-export function FacturasSueltasInicio({ rol, usuario, onIr }: {
+export function FacturasSueltasInicio({ rol, usuario, onIr, onEstado }: {
   rol:     string
   usuario: string
   onIr:    (path: string) => void
+  onEstado?: (e: EstadoTarjeta) => void
 }) {
   const ve = veSueltas(rol) && !!usuario
   const [datos, setDatos] = useState<ResumenSueltas | 'fallo' | null>(() => (ve ? leerMemoria(usuario, Date.now()) : null))
@@ -19,12 +22,15 @@ export function FacturasSueltasInicio({ rol, usuario, onIr }: {
     if (!ve) return
     if (leerMemoria(usuario, Date.now())) return   // leído hace menos de 5 minutos en este equipo
     let vivo = true
-    getResumenSueltas().then(r => {
+    const turno = pedirTurno(ORDEN.sueltas, getResumenSueltas)   // E5: pesada, sale al final y sola
+    void turno.lectura.then(r => {
       if (!vivo) return
       if (r.ok) { guardarMemoria(usuario, Date.now(), r.data); setDatos(r.data) } else setDatos('fallo')
     })
-    return () => { vivo = false }
+    return () => { vivo = false; turno.soltar() }
   }, [ve, usuario])
+  const estado: EstadoTarjeta = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo' : tarjetaVisible(datos) ? 'hay' : 'nada'
+  useEffect(() => { onEstado?.(estado) }, [estado, onEstado])
 
   if (!ve || datos === null) return null
   if (datos === 'fallo') {

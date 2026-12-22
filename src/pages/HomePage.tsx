@@ -1,9 +1,9 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useCallback, useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../shared/hooks/useAuth'
 import type { UserRole } from '../shared/types/database'
 import { supabase } from '../shared/api/supabase'
-import { todayCR, fi } from '../shared/utils'
+import { todayCR, fi, horaCR } from '../shared/utils'
 import { monthRangeBounds } from '../shared/utils/dateRange'
 import { restarDias, ventasDelRango } from '../modules/ventas/ventasFuente'
 import { totalesDelDia, totalesDelRango } from '../modules/ventas/totalesVentas'
@@ -14,6 +14,12 @@ import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
 import { calcularPendientes, fraseEstado, TODAS_LAS_SENALES, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
+import { ORDEN, pedirTurno } from './colaInicio'
+import { guardarCuentaClub, leerCuentaClub } from './clubInicio'
+import { LugarInicio, type EstadoTarjeta } from './LugarInicio'
+import { veCambiosProveedores } from '../shared/utils/cambiosProveedores'
+import { veSueltas } from '../shared/fe/sueltas'
+import { vePublicar } from './recetasParaPublicar'
 import type { AlertaInicio } from '../shared/api/club'
 import { avisoClub, canjesEnBloque } from '../modules/club/alertasInicio'
 import { CumplesInicio } from '../modules/club/CumplesInicio'
@@ -247,15 +253,25 @@ const ROLE_LANDING: Partial<Record<UserRole, string>> = {
 }
 
 // ── Main component ─────────────────────────────────────────────
+/** Las tarjetas de abajo de «Para hacer hoy», con quién ve cada una. */
+type Tarjeta = 'proveedores' | 'sueltas' | 'recetas' | 'alertasClub' | 'cumples'
+/** La cuenta de excepciones del Club. `canjes` null = todavía no se sabe cuáles ya muestra el bloque. `en` = de qué hora, si vino guardada. */
+type CuentaInicio = { abiertas: number; local: string | null; canjes: number | null; en: number | null }
+
+/** E5: otro usuario (o rol) en la misma pestaña arranca de cero: no hereda ningún dato del anterior. */
 export default function HomePage() {
+  const { profile } = useAuth()
+  return <Inicio key={`${profile?.id ?? ''}|${profile?.role ?? ''}`} />
+}
+
+function Inicio() {
   const { profile, signOut } = useAuth()
   const navigate = useNavigate()
   const [status, setStatus] = useState<HomeStatus | null>(null)
-  const [clubAbiertas, setClubAbiertas] = useState(0)   // excepciones del puente abiertas (owner, manager)
-  const [clubFallo, setClubFallo] = useState(false)    // la lectura de excepciones del Club falló (208)
+  // Excepciones del puente abiertas (owner, manager). null = sin leer; 'fallo' = no se pudo (208)
+  const [cuentaClub, setCuentaClub] = useState<CuentaInicio | 'fallo' | null>(null)
   // 164 (B6): «Club · Para revisar hoy» — alertas con umbral (owner y manager). null = cargando.
   const [clubAlertas, setClubAlertas] = useState<AlertaInicio[] | 'fallo' | null>(null)
-  const [clubLocal, setClubLocal] = useState<string | null>(null)   // el local con que se contaron las excepciones abiertas
   // B5: si `fetchHomeStatus` falla entero, se dice — no «Revisando el día…» para siempre.
   const [statusFallo, setStatusFallo] = useState(false)
 
@@ -272,28 +288,43 @@ export default function HomePage() {
   useEffect(() => {
     if (mustLand) return   // nos vamos ya — no dispares las consultas del Home
     let vivo = true
-    fetchHomeStatus()
+    const turno = pedirTurno(ORDEN.dia, fetchHomeStatus)
+    turno.lectura
       .then(s => { if (vivo) setStatus(s) })
       .catch(() => { if (vivo) setStatusFallo(true) })
-    return () => { vivo = false }
+    return () => { vivo = false; turno.soltar() }
   }, [mustLand])
 
   const gestionaClub = profile?.role === 'owner' || profile?.role === 'manager'
   const rolClub = profile?.role
+  const usuario = profile?.id ?? ''
   useEffect(() => {
     if (mustLand || !gestionaClub) return
     // Auditoría 208: si la lectura del Club falla, el Inicio dice «sin comprobar» (nunca «Todo en orden»).
-    // Un solo import del módulo para las dos lecturas (excepciones abiertas y alertas con umbral).
-    const club = import('../shared/api/club')
-    // 170: el manager lee solo un local suyo (el recordado en el navegador puede ser de otro)
-    club.then(async m => { await m.asegurarLocalParaRol(rolClub); setClubLocal(m.localActual()); return m.getExcepcionesAbiertas(30) })
-      .then(n => { setClubAbiertas(n); setClubFallo(false) })
-      .catch(() => setClubFallo(true))
+    // E5: primero la cuenta y después los avisos, cada una en su turno. La cuenta se guarda 5 minutos (clubInicio.ts).
+    let vivo = true
+    const cuenta = pedirTurno(ORDEN.club, async (): Promise<CuentaInicio & { leida: number }> => {
+      const m = await import('../shared/api/club')
+      const g = leerCuentaClub(usuario, m.localActual(), Date.now())
+      if (g) return { abiertas: g.abiertas, canjes: g.canjes, local: m.localActual(), en: g.en, leida: g.en }
+      // 170: el manager lee solo un local suyo (el recordado en el navegador puede ser de otro)
+      await m.asegurarLocalParaRol(rolClub)
+      const leida = Date.now()
+      const abiertas = await m.getExcepcionesAbiertas(30)
+      if (typeof abiertas !== 'number') throw new Error('cuenta del Club sin número')   // sin respuesta clara no es cero
+      return { abiertas, local: m.localActual(), canjes: null, en: null, leida }
+    })
+    cuenta.lectura.then(c => { if (vivo) setCuentaClub(c) }).catch(() => { if (vivo) setCuentaClub('fallo') })
     // 164: si falla, el bloque dice «sin comprobar» (nunca «nada para revisar»).
-    club.then(m => m.getAlertasInicio(null))   // todos los locales encendidos que ve (cada aviso con su local)
-      .then(a => setClubAlertas(a ?? []))
-      .catch(() => setClubAlertas('fallo'))
-  }, [mustLand, gestionaClub, rolClub])
+    // Todos los locales encendidos que ve (cada aviso con su local).
+    const avisos = pedirTurno(ORDEN.alertasClub, () => import('../shared/api/club').then(m => m.getAlertasInicio(null)))
+    avisos.lectura.then(a => { if (vivo) setClubAlertas(Array.isArray(a) ? a : 'fallo') }).catch(() => { if (vivo) setClubAlertas('fallo') })
+    // Solo con las dos lecturas buenas y recién hechas, y si sigue el mismo usuario.
+    Promise.all([cuenta.lectura, avisos.lectura]).then(([c, a]) => {
+      if (vivo && c.en === null && Array.isArray(a)) guardarCuentaClub(usuario, c.local, { abiertas: c.abiertas, canjes: canjesEnBloque(a, c.local), en: c.leida })
+    }).catch(() => { /* ya quedó «sin comprobar» arriba */ })
+    return () => { vivo = false; cuenta.soltar(); avisos.soltar() }
+  }, [mustLand, gestionaClub, rolClub, usuario])
 
   const role = profile?.role ?? ''
   const isManager = ['owner', 'manager', 'contador'].includes(role)
@@ -303,7 +334,6 @@ export default function HomePage() {
   // si alguna de sus lecturas falla queda «sin comprobar» (antes quedaba en cero y el Inicio podía decir
   // «Todo en orden»).
   const veAlerta = role === 'owner' || role === 'manager'
-  const usuario = profile?.id ?? ''
   const [alerta, setAlerta] = useState<AlertaCierres | 'fallo' | null>(
     () => (veAlerta ? alertaGuardada(usuario, todayCR()) : null))
   useEffect(() => {
@@ -311,13 +341,36 @@ export default function HomePage() {
     const hoy = todayCR()
     if (alertaGuardada(usuario, hoy)) return   // ya leída en esta sesión: el estado inicial la trae
     let vivo = true
-    leerAlertaInicio(usuario, hoy)
+    const turno = pedirTurno(ORDEN.cierres, () => leerAlertaInicio(usuario, hoy))
+    turno.lectura
       .then(a => { if (vivo) setAlerta(a) })
       .catch(() => { if (vivo) setAlerta('fallo') })
-    return () => { vivo = false }
+    return () => { vivo = false; turno.soltar() }
   }, [mustLand, veAlerta, usuario])
   // Mientras se lee la alerta, los otros pendientes ya se muestran (sin «Todo en orden» todavía).
   const alertaCargando = veAlerta && !alerta
+
+  // La cuenta del Club espera a los avisos del bloque (qué canjes ya se ven ahí): así el renglón no sale para irse enseguida.
+  // Si esos avisos fallan, se cuentan todas: mejor repetir un canje que callarlo.
+  const clubCargando = gestionaClub && cuentaClub !== 'fallo' && (!cuentaClub || clubAlertas === null)
+  const excepciones = !gestionaClub || clubCargando || !cuentaClub || cuentaClub === 'fallo' ? null
+    : Math.max(0, cuentaClub.abiertas - (clubAlertas === 'fallo' ? 0 : cuentaClub.canjes ?? canjesEnBloque(clubAlertas, cuentaClub.local)))
+
+  // Lo que dice cada tarjeta. La que todavía no avisó cuenta como «cargando»: nunca se la da por buena.
+  const [avisaron, setAvisaron] = useState<Partial<Record<Tarjeta, EstadoTarjeta>>>({})
+  const avisar = useCallback((t: Tarjeta, e: EstadoTarjeta) => setAvisaron(a => (a[t] === e ? a : { ...a, [t]: e })), [])
+  const deProveedores = useCallback((e: EstadoTarjeta) => avisar('proveedores', e), [avisar])
+  const deSueltas = useCallback((e: EstadoTarjeta) => avisar('sueltas', e), [avisar])
+  const deRecetas = useCallback((e: EstadoTarjeta) => avisar('recetas', e), [avisar])
+  const deCumples = useCallback((e: EstadoTarjeta) => avisar('cumples', e), [avisar])
+  const estadoDe = (t: Tarjeta): EstadoTarjeta => t !== 'alertasClub' ? avisaron[t] ?? 'cargando'
+    : clubAlertas === null ? 'cargando' : clubAlertas === 'fallo' ? 'fallo' : 'hay'
+  const tarjetas: Tarjeta[] = [
+    ...(veCambiosProveedores(role) ? ['proveedores' as const] : []), ...(veSueltas(role) ? ['sueltas' as const] : []),
+    ...(vePublicar(role) ? ['recetas' as const] : []), ...(gestionaClub ? ['alertasClub' as const, 'cumples' as const] : []),
+  ]
+  const falta = alertaCargando || clubCargando || tarjetas.some(t => estadoDe(t) === 'cargando')
+  const algunaFallo = tarjetas.some(t => estadoDe(t) === 'fallo')
 
   const pendientes = useMemo<Pendiente[] | null>(() => {
     if (!isManager) return null
@@ -329,7 +382,7 @@ export default function HomePage() {
     const alertaOk = alerta && alerta !== 'fallo' ? alerta : null
     const sinComprobar = [...status.fallas]
     if (alerta === 'fallo') sinComprobar.push('cierres')
-    if (gestionaClub && clubFallo) sinComprobar.push('club')
+    if (gestionaClub && cuentaClub === 'fallo') sinComprobar.push('club')
     return calcularPendientes({
       cashOpen:      status.cashOpen,
       cashOpenHours: status.cashOpenHours,
@@ -345,11 +398,11 @@ export default function HomePage() {
       sinComprobar,
       // 164: un canje sin código no sale dos veces. Si el bloque «Club · Para revisar hoy» ya lo muestra, se descuenta
       // de las excepciones abiertas (mismas filas, mismos 30 días) del local que leyó ese conteo.
-      clubExcepciones: gestionaClub && !clubFallo ? Math.max(0, clubAbiertas - canjesEnBloque(clubAlertas, clubLocal)) : null,
+      clubExcepciones: excepciones,
       // 15-nov: el aviso abre Excepciones en el mismo local con que se contó.
-      clubLocal,
+      clubLocal: cuentaClub && cuentaClub !== 'fallo' ? cuentaClub.local : null,
     }, visibles)
-  }, [status, statusFallo, alerta, isManager, role, gestionaClub, clubAbiertas, clubFallo, clubAlertas, clubLocal])
+  }, [status, statusFallo, alerta, isManager, role, gestionaClub, cuentaClub, excepciones])
 
   if (!profile) return null
   if (mustLand) return null   // redirigiendo al aterrizaje del rol
@@ -385,23 +438,50 @@ export default function HomePage() {
               status={status}
               statusFallo={statusFallo}
               alertaCargando={alertaCargando}
+              clubCargando={clubCargando}
+              falta={falta}
+              tarjetaFallo={algunaFallo}
+              horaClub={cuentaClub && cuentaClub !== 'fallo' && cuentaClub.en !== null ? horaCR(cuentaClub.en) : null}
               pendientes={pendientes}
               onIr={path => navigate(path)}
             />
           )}
 
-          {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador; si no hay, nada) */}
-          <CambiosProveedoresInicio key={usuario} rol={role} usuario={usuario} onIr={path => navigate(path)} />
-
-          {/* Mig 274: facturas electrónicas sueltas (owner, contador y manager de su local; con 0 no se dibuja) */}
-          <FacturasSueltasInicio key={`fe-${usuario}`} rol={role} usuario={usuario} onIr={path => navigate(path)} />
-
-          {/* Recetario PR 5 (mig 292): recetas que mandaron los jefes, para publicar (owner y contador; con 0 no se dibuja) */}
-          <RecetasParaPublicarInicio key={`rc-${usuario}`} rol={role} usuario={usuario} onIr={path => navigate(path)} />
-
-          {gestionaClub && <ClubParaRevisar alertas={clubAlertas} onIr={path => navigate(path)} />}
-          {/* mig 173: cumpleaños de socios en los próximos días, con WhatsApp (owner y manager) */}
-          {gestionaClub && !mustLand && <CumplesInicio rol={rolClub} />}
+          {/* E5: cada tarjeta tiene su lugar desde el arranque (LugarInicio): lo que llega después no corre nada. */}
+          {tarjetas.length > 0 && <div className="inicio-lugares">
+            {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador) */}
+            {veCambiosProveedores(role) && (
+              <LugarInicio id="proveedores" alto="lista" titulo="Cambios en proveedores" nada="Sin cambios en proveedores para ver." estado={estadoDe('proveedores')}>
+                <CambiosProveedoresInicio rol={role} usuario={usuario} onIr={path => navigate(path)} onEstado={deProveedores} />
+              </LugarInicio>
+            )}
+            {/* Mig 274: facturas electrónicas sueltas (owner, contador y manager de su local) */}
+            {veSueltas(role) && (
+              <LugarInicio id="sueltas" alto="fila" titulo="🧾 Facturas sueltas" nada="🧾 Sin facturas sueltas." estado={estadoDe('sueltas')}>
+                <FacturasSueltasInicio rol={role} usuario={usuario} onIr={path => navigate(path)} onEstado={deSueltas} />
+              </LugarInicio>
+            )}
+            {/* Recetario PR 5 (mig 292): recetas que mandaron los jefes, para publicar (owner y contador) */}
+            {vePublicar(role) && (
+              <LugarInicio id="recetas" alto="fila" titulo="📋 Recetas para publicar" nada="📋 Sin recetas para publicar." estado={estadoDe('recetas')}>
+                <RecetasParaPublicarInicio rol={role} usuario={usuario} onIr={path => navigate(path)} onEstado={deRecetas} />
+              </LugarInicio>
+            )}
+            {gestionaClub && (
+              <LugarInicio id="alertasClub" alto="lista" titulo="Club · Para revisar hoy" nada="" estado="hay">
+                <ClubParaRevisar alertas={clubAlertas} onIr={path => navigate(path)} />
+              </LugarInicio>
+            )}
+            {/* mig 173: cumpleaños de socios en los próximos días, con WhatsApp (owner y manager) */}
+            {gestionaClub && (
+              <LugarInicio id="cumples" alto="lista" titulo="Cumpleaños de socios" nada="Sin cumpleaños de socios para saludar." estado={estadoDe('cumples')}>
+                {estadoDe('cumples') === 'fallo' && (
+                  <p className="inicio-vacio"><span className="pildora pildora-pendiente">sin comprobar</span> No se pudieron leer los cumpleaños.</p>
+                )}
+                <CumplesInicio rol={rolClub} onEstado={deCumples} />
+              </LugarInicio>
+            )}
+          </div>}
 
           <section className="inicio-seccion" aria-labelledby="inicio-modulos">
             <h2 id="inicio-modulos" className="inicio-subtitulo">{isManager ? 'Módulos' : 'Tus módulos'}</h2>
@@ -433,11 +513,18 @@ export default function HomePage() {
 }
 
 // ── Frase, 3 números del día y «Para hacer hoy» (owner, manager y contador) ──
-function ResumenDelDia({ status, statusFallo, alertaCargando, pendientes, onIr }: {
+function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falta: faltaLeer, tarjetaFallo, horaClub, pendientes, onIr }: {
   status:         HomeStatus | null
   statusFallo:    boolean
   /** La alerta de días sin cierre todavía no llegó: no se puede decir «Todo en orden». */
   alertaCargando: boolean
+  clubCargando:   boolean
+  /** Falta leer algo del Inicio (también una tarjeta de abajo): tampoco. */
+  falta:          boolean
+  /** Una tarjeta de abajo quedó «sin comprobar»: tampoco. */
+  tarjetaFallo:   boolean
+  /** Hora de la cuenta de excepciones del Club si salió de lo guardado en el equipo. */
+  horaClub:       string | null
   pendientes:     Pendiente[] | null
   onIr:        (path: string) => void
 }) {
@@ -449,7 +536,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, pendientes, onIr }
   const sub = (l: Lectura, texto: string) =>
     falta(l) ? <span className="pildora pildora-pendiente">sin comprobar</span> : texto
   const frase = statusFallo ? 'No se pudo cargar el día.'
-    : cargando || (alertaCargando && pendientes.length === 0) ? 'Revisando el día…' : fraseEstado(pendientes)
+    : cargando || (faltaLeer && pendientes.length === 0) ? 'Revisando el día…'
+      : pendientes.length === 0 && tarjetaFallo ? 'No se pudo comprobar todo — mirá los avisos de abajo.' : fraseEstado(pendientes)
   const tipSub = !status ? '' : status.tipStatus === 'closed'
     ? `Cerrado · ${status.tipWorkers} ${status.tipWorkers === 1 ? 'persona' : 'personas'}`
     : status.tipOpen ? `Abierto · ${status.tipShift}` : 'Sin turno hoy'
@@ -488,10 +576,12 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, pendientes, onIr }
         </div>
       </dl>
 
-      <section className="inicio-seccion" aria-labelledby="inicio-hoy">
+      <section className="inicio-seccion inicio-hoy" aria-labelledby="inicio-hoy">
         <h2 id="inicio-hoy" className="inicio-subtitulo">Para hacer hoy</h2>
-        {cargando || (alertaCargando && pendientes.length === 0) ? (
+        {cargando || (faltaLeer && pendientes.length === 0 && !statusFallo) ? (
           <p className="inicio-vacio">Cargando…</p>
+        ) : pendientes.length === 0 && tarjetaFallo ? (
+          <p className="inicio-vacio"><span className="pildora pildora-pendiente">sin comprobar</span> Falta comprobar un aviso de abajo.</p>
         ) : pendientes.length === 0 && !statusFallo ? (
           <div className="inicio-en-orden">
             <img src={`${import.meta.env.BASE_URL}marca/daruma.png`} alt="" width={44} height={48} />
@@ -518,6 +608,10 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, pendientes, onIr }
         {!cargando && alertaCargando && pendientes.length > 0 && (
           <p className="inicio-vacio">Revisando los días sin cierre…</p>
         )}
+        {!cargando && !alertaCargando && clubCargando && pendientes.length > 0 && (
+          <p className="inicio-vacio">Revisando el Club…</p>
+        )}
+        {!cargando && !clubCargando && horaClub && <p className="inicio-vacio">Excepciones del Club: cuenta de las {horaClub}.</p>}
       </section>
     </>
   )

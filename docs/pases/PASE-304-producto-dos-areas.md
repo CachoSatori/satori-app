@@ -60,7 +60,12 @@ entra en el total de las **dos** áreas, igual que en la 302.
   stock ~50 ms (antes ~30). Triple de prod (batería 291): máximo 0,9 s, igual que antes. Tope 2 s.
 - **Prod (solo lectura, coordinador, 21-dic 19:10 -06:00):** las 6 huellas de «antes» coinciden · 0 productos en las dos áreas a la vez, ni
   hoy ni antes.
-- **Staging:** pendiente en este commit (se completa al terminar).
+- **Staging (21-dic, 19:35 a 20:10 -06:00):** `_inv_lugar_productos_hacer` solo tenía de menos un comentario; quedó con el cuerpo exacto de
+  la 270. Batería en transacción descartada: **304-OK, 39 casos** (sin mutaciones ni rollback: esos, en local sobre cuerpos byte a byte
+  iguales). **P2:** consumo de una semana 53 ms (antes 80), de 25 semanas 60 (58); con 10 compartidos, 65 como máximo; stock 37 (35). Después, la 304
+  **aplicada de verdad** con su fila en el ledger (302 → 304): los 10 cuerpos tienen el md5 del repo. Queda puesta. La app de `main` con la
+  304 en la base: Consumo y Stock cargan sin error.
+- **Datos que quedan en staging:** el local `prueba-617` (apagado), ficticio, con dos productos compartidos. Tablet revocada, claves y sesiones de prueba anuladas.
 
 ## Lectura antes y después (solo lectura)
 

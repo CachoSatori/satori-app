@@ -72,6 +72,13 @@ describe('el pozo de propinas en los resúmenes', () => {
     expect(screen.queryByText('Pool total')).toBeNull()
     expect(await compartido()).toContain('Propinas: no se pudieron leer')
   })
+  it('turno abierto con propina de alguien cuyo rol no se ve (contador, dado de baja): lo dice, no muestra otro número', async () => {
+    H.tablas.tip_sessions[1] = turno('b', '2026-12-22', null)
+    H.tablas.tip_entries = [pago('b', 'e1', 0, 30_000), { ...pago('b', 'e9', 0, 9_000), employees: null }]
+    montar(<ResumenDiario />)
+    expect(await screen.findByText('No se pudieron leer las propinas')).toBeTruthy()
+    expect(screen.getByText('Sin comprobar')).toBeTruthy()
+  })
   it('Semana: el total de los turnos cerrados, en pantalla y al compartir', async () => {
     montar(<ResumenSemanal />)
     expect((await screen.findByText('Propinas pagadas')).parentElement!.textContent).toContain(fi(150_000))

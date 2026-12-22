@@ -18,6 +18,15 @@ describe('pozoTurno', () => {
     expect(pozoTurno(TURNO, [e('barman', 9_000), e('salonero', 9_000, 0, 'barman')])).toBe(8_000)
     expect(pozoTurno(TURNO, [e('barman', 9_000, 0, 'salonero')])).toBe(17_000)
   })
+  it('propina de alguien sin rol a la vista (contador y un empleado dado de baja): error, nunca otro número', () => {
+    const oculto = (crc: number, usd = 0, covered_role: string | null = null): EntradaPozo => ({ rol: null, covered_role, tip_amount_crc: crc, tip_amount_usd: usd })
+    expect(() => pozoTurno(TURNO, [e('salonero', 60_000), oculto(9_000)])).toThrow(/no se puede leer/)
+    expect(() => pozoTurno(TURNO, [oculto(0, 5)])).toThrow()
+    // sin propina, o con el puesto que cubrió, el número es cierto
+    expect(pozoTurno(TURNO, [e('salonero', 60_000), oculto(0)])).toBe(68_000)
+    expect([pozoTurno(TURNO, [oculto(9_000, 0, 'barman')]), pozoTurno(TURNO, [oculto(9_000, 0, 'salonero')])]).toEqual([8_000, 17_000])
+    expect(pozoTurno({ ...TURNO, status: 'closed', pool_total_crc: 70_000 }, [oculto(9_000)])).toBe(70_000)
+  })
   it('turno cerrado: el total guardado, también si es cero, aunque lo demás diga otra cosa', () => {
     expect(pozoTurno({ ...TURNO, status: 'closed', pool_total_crc: 70_000 }, [e('salonero', 1)])).toBe(70_000)
     expect(pozoTurno({ ...TURNO, status: 'closed', pool_total_crc: 0 }, [])).toBe(0)

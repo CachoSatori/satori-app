@@ -40,7 +40,7 @@ export function Teclado({ texto, fraccion, conFraccion, unidad, onTexto, onFracc
         ))}
         <button type="button" className="cnt-tecla" aria-label="borrar" onClick={() => onTexto(texto.slice(0, -1))}>⌫</button>
       </div>
-      {!conFraccion && <div className="cnt-fila-fracciones" data-testid="sin-fracciones"><span className="cnt-etq">Este producto va sin fracciones.</span></div>}
+      {!conFraccion && <div className="cnt-fila-fracciones" data-testid="sin-fracciones"><span className="cnt-etq">Sin ¼ ½ ¾: los decimales van con la coma</span></div>}
       {conFraccion && <div className="cnt-fila-fracciones" role="group" aria-label="Botella abierta">
         <span className="cnt-etq">Botella abierta</span>
         {FRACCIONES.map(f => (

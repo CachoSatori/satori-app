@@ -12,6 +12,7 @@ import {
   fi, fmtDate, fmtMonthLabel, metaProgress,
   topProds, dowAverages, dowLabel, daysInMonth,
 } from './ventasUtils'
+import { mismosDias, netaEnRango, rotulosMismosDias, textoMismosDias } from './mismosDias'
 
 interface Props {
   ym:    string      // "YYYY-MM"
@@ -27,7 +28,7 @@ export default function ReporteMensual({ ym, dias, hist, pm, metas, onClose }: P
 
   const days = useMemo(() => getContabilidadDays(y, m, dias, hist), [y, m, dias, hist])
 
-  // Períodos previos para comparación (ambos a misma ventana de días — ver cutoffDom más abajo)
+  // Períodos previos para comparación (a los mismos días — ver `mismosDias`)
   const prevYM = m === 1 ? `${y-1}-12` : `${y}-${String(m-1).padStart(2,'0')}`
   const [py, pm2] = prevYM.split('-').map(Number)
   const prevDays = useMemo(() => getContabilidadDays(py, pm2, dias, hist), [py, pm2, dias, hist])
@@ -59,17 +60,12 @@ export default function ReporteMensual({ ym, dias, hist, pm, metas, onClose }: P
   const totDel  = days.reduce((s, d) => s + d.delivery, 0)
   const totPax  = days.reduce((s, d) => s + d.pax, 0)
 
-  // Comparaciones a misma ventana de días. N (cutoffDom) = mayor día-del-mes CON datos en el mes
-  // reportado; cada mes comparado suma su venta neta solo hasta ese día-del-mes (los días sin datos
-  // cuentan 0), de modo que a mitad de mes se compara "primeros N días" vs "primeros N días" y no el
-  // mes completo. Mes reportado completo → N = último día → compara meses completos.
-  const cutoffDom = days.length ? Math.max(...days.map(d => Number(d.fecha.slice(8, 10)))) : 0
-  const vnUpToCutoff = (arr: typeof prevDays) =>
-    arr.filter(d => Number(d.fecha.slice(8, 10)) <= cutoffDom).reduce((s, d) => s + d.ventaNeta, 0)
-
-  const prevVNSame     = vnUpToCutoff(prevDays)
+  // A los mismos días (`mismosDias`): mes en curso, hasta el último día con ventas; mes cerrado, meses enteros.
+  const compPrev     = mismosDias(ym, prevYM, days)
+  const compPrevYear = mismosDias(ym, prevYearYM, days)
+  const prevVNSame     = netaEnRango(prevDays, compPrev?.base)
   const varVN          = prevVNSame     > 0 ? ((totVN - prevVNSame)     / prevVNSame     * 100).toFixed(1) : null
-  const prevYearVNSame = vnUpToCutoff(prevYearDays)
+  const prevYearVNSame = netaEnRango(prevYearDays, compPrevYear?.base)
   const varVNYear      = prevYearVNSame > 0 ? ((totVN - prevYearVNSame) / prevYearVNSame * 100).toFixed(1) : null
   const maxDay  = days.length ? days.reduce((a, b) => a.ventaNeta > b.ventaNeta ? a : b) : null
   const minDay  = days.length ? days.reduce((a, b) => a.ventaNeta < b.ventaNeta ? a : b) : null
@@ -148,10 +144,14 @@ export default function ReporteMensual({ ym, dias, hist, pm, metas, onClose }: P
               ))}
             </div>
 
-            {/* vs períodos previos — misma ventana (primeros N días) */}
+            {/* vs períodos previos — los mismos días, dichos con sus fechas */}
             <div className="rpt-compare-row">
-              <span>vs {fmtMonthLabel(prevYM)} (primeros {cutoffDom} días): {varBadge(varVN)} en venta neta</span>
-              <span>· vs {fmtMonthLabel(prevYearYM)} (primeros {cutoffDom} días): {varBadge(varVNYear)} en venta neta</span>
+              {compPrev && compPrevYear ? (
+                <>
+                  <span>Venta neta, {textoMismosDias(compPrev)}: {varBadge(varVN)}</span>
+                  <span>· contra {rotulosMismosDias(compPrevYear).base}: {varBadge(varVNYear)}</span>
+                </>
+              ) : <span>Todavía no hay ventas este mes para comparar.</span>}
             </div>
 
             {/* Proyección de meta — reusa `prog` (metaProgress): coincide al colón con la barra del

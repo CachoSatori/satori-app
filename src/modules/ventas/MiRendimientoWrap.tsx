@@ -107,7 +107,10 @@ export default function MiRendimientoWrap() {
       } catch {
         // Con la ficha leída, el resto de la pantalla sigue: solo faltan las propinas.
         if (!alive) return ficha
-        if (leidoDe.current?.quien === quien) return leidoDe.current.ficha
+        if (leidoDe.current?.quien === quien) {
+          setEmployee(leidoDe.current.ficha)   // otra elección de «Ver como» que no terminó pudo dejar puesta la ficha de otra persona
+          return leidoDe.current.ficha
+        }
         leidoDe.current = null
         setAttendance([]); setNoLink(false)
         if (!ficha) setEmployee(null)
@@ -181,8 +184,8 @@ export default function MiRendimientoWrap() {
 
   const reintentar = () => {
     esReintento.current = true
-    // Sin nada en pantalla se vuelve a cargar entera (así abre en la pestaña que toca); si no, se queda donde está.
-    if (!employee && (verComo || allSaloneros(dias).length === 0)) setLoading(true)
+    // Sin ficha (error a pantalla completa) se vuelve a cargar entera, así abre en la pestaña que toca; si no, se queda donde está.
+    if (!employee) setLoading(true)
     setReintentando(true)
     setIntento(i => i + 1)
   }

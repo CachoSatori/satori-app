@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import type { DiasMap } from '../../shared/types/ventas'
 
 const H = vi.hoisted(() => ({
   profile: null as null | { id: string; full_name: string; role: string },
@@ -73,6 +74,7 @@ describe('Mi Rendimiento · cuando falla la lectura', () => {
     montar()
     await waitFor(() => expect(texto()).toContain('₡15.000'))
     expect(texto()).not.toContain('0.0%')                   // sin propinas leídas no hay ICP; 0 % sería mentira
+    expect(texto()).toContain('El ICP sale «—» porque no pudimos leer tus propinas.')
     irAPropinas()
     expect(texto()).toContain(FALLO)
     expect(texto()).not.toContain('Perfil no vinculado')
@@ -83,6 +85,8 @@ describe('Mi Rendimiento · cuando falla la lectura', () => {
     expect(texto()).toContain('₡12.000')
     expect(texto()).not.toContain(FALLO)
     expect(H.getMisDias).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText('📈 Mi evolución'))
+    expect(texto()).not.toContain('no pudimos leer tus propinas')
   })
 
   it('cocina: fallan las propinas → el error; si vuelve a fallar, sigue el botón', async () => {
@@ -160,5 +164,62 @@ describe('Mi Rendimiento · cuando falla la lectura', () => {
     reintentar()
     await waitFor(() => expect(texto()).toContain('Viendo como Persona Ficticia · solo lectura'))
     await waitFor(() => expect(texto()).toContain('₡15.000'))
+  })
+
+  // ── Que el dato de una persona no quede bajo el nombre de otra ──
+  const verComo = (id: string) => fireEvent.change(screen.getByLabelText('Ver como'), { target: { value: id } })
+
+  it('owner: elige a B, vuelve a A con las propinas de B cargando y esa relectura falla → sigue A', async () => {
+    soy('owner', 'Dueño Ficticio')
+    H.getAttendanceHistory.mockReset()
+      .mockResolvedValueOnce([propina('e-sal', 12000), propina('e-sal2', 25000)])
+      .mockImplementation(() => new Promise(() => {}))
+    H.getAllEmployees.mockReset().mockResolvedValueOnce([SAL, SAL2]).mockResolvedValueOnce([SAL, SAL2]).mockRejectedValue(RED)
+    montar('/mi-rendimiento?empleado=e-sal&tab=propinas')
+    await waitFor(() => expect(texto()).toContain('₡12.000'))
+    verComo('e-sal2')
+    await waitFor(() => expect(texto()).toContain('Viendo como Otra Ficticia'))
+    verComo('e-sal')
+    await waitFor(() => expect(H.getAllEmployees).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(texto()).toContain('Viendo como Persona Ficticia'))
+    expect(texto()).toContain('₡12.000')
+    expect(texto()).not.toContain('₡25.000')
+  })
+
+  it('owner: ve a A y, al elegir a B, falla la ficha → el error, sin nada de A', async () => {
+    soy('owner', 'Dueño Ficticio')
+    H.getAllEmployees.mockReset().mockResolvedValueOnce([SAL, SAL2]).mockRejectedValue(RED)
+    montar('/mi-rendimiento?empleado=e-sal&tab=propinas')
+    await waitFor(() => expect(texto()).toContain('₡12.000'))
+    verComo('e-sal2')
+    await waitFor(() => expect(texto()).toContain(FALLO))
+    expect(texto()).not.toContain('Viendo como')
+    expect(texto()).not.toContain('₡12.000')
+    expect(document.querySelectorAll('.cd-nav-tab')).toHaveLength(0)
+  })
+
+  it('entra otra persona y falla la ficha → el error, sin nada de la anterior', async () => {
+    soy('salonero')
+    const { rerender } = montar('/mi-rendimiento?tab=propinas')
+    await waitFor(() => expect(texto()).toContain('₡12.000'))
+    H.getEmployeeByProfileId.mockRejectedValue(RED)
+    H.profile = { id: 'p-otra', full_name: 'Otra Ficticia', role: 'salonero' }
+    rerender(arbol('/mi-rendimiento?tab=propinas'))
+    await waitFor(() => expect(texto()).toContain(FALLO))
+    expect(texto()).not.toContain('₡12.000')
+    expect(document.querySelectorAll('.cd-nav-tab')).toHaveLength(0)
+  })
+
+  it('manager con la ficha caída y las ventas del local leídas: no adivina a la persona por el primer nombre', async () => {
+    soy('manager', 'Persona Gerente')
+    H.getEmployeeByProfileId.mockRejectedValue(RED)
+    const s = { pax: 10, total: 150000, com: 0, beb: 0, iCom: 20, iBeb: 10, iva: 0, serv: 0, promPax: 15000, promPlato: 0, promBebida: 0, ratioCB: 0, ratioU: 0, bebPax: 1, prods: [] }
+    const dias: DiasMap = { [ayer]: { fileName: 'x', uploadedAt: ayer, saloneros: { 'PERSONA AJENA': s } } }
+    H.cargarDias.mockResolvedValue({ dias, pm: {}, estadoPos: 'ok' })
+    montar()
+    await waitFor(() => expect(texto()).toContain(FALLO))
+    expect(texto()).not.toContain('PERSONA AJENA')
+    expect(document.querySelectorAll('.cd-nav-tab')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy()
   })
 })

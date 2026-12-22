@@ -115,13 +115,15 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   const dates   = useMemo(() => allDates(dias), [dias])
 
   // ── Match nombre ↔ empleado (heurístico ACTUAL, sin cambios) ──
+  // Con la ficha caída no se adivina: el primer nombre puede ser el de otra persona.
+  const fichaCaida = !!lecturaFallida && !employee
   const inferredName = useMemo(() => {
-    if (verComo || !profile?.full_name) return null
+    if (verComo || fichaCaida || !profile?.full_name) return null
     const firstName = profile.full_name.split(' ')[0].toUpperCase()
     const exact = allSals.find(n => n.toUpperCase() === profile.full_name!.toUpperCase())
     if (exact) return exact
     return allSals.find(n => n.toUpperCase().startsWith(firstName)) ?? null
-  }, [verComo, profile, allSals])
+  }, [verComo, fichaCaida, profile, allSals])
 
   // Vínculo explícito: primero `pos_login` con la regla de nombre del ranking (ventas del PoS), y si
   // esa clave no está en los datos, `pos_name` (Admin → Empleados; es el vínculo del modo Excel).
@@ -307,8 +309,8 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   const totalShifts = myAttendance.length
   const curEarn     = myAttendance.filter(r => r.session_date.startsWith(today.slice(0, 7))).reduce((s, r) => s + (r.payout_crc ?? 0), 0)
 
-  // ── No se pudo leer ni la ficha y no hay nada más que mostrar ─
-  if (lecturaFallida && !employee && (verComo || allSals.length === 0)) {
+  // ── No se pudo leer la ficha: sin saber quién es, no se muestran ventas de nadie ─
+  if (fichaCaida) {
     return (
       <div className="tips-module">
         <Header profile={profile} name={activeName} navigate={navigate} />

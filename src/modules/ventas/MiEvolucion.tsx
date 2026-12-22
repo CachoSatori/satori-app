@@ -117,6 +117,9 @@ export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, c
               </table>
             </div>
           )}
+          {propinas === null && (
+            <div className="mr-icp-sub" role="note">El ICP sale «—» porque no pudimos leer tus propinas. Reintentá en «Propinas».</div>
+          )}
           <div className="mr-icp-sub" data-testid="evo-anio">
             {c.tituloAnio}{c.rotuloAnio ? ` · ${c.rotuloAnio}` : ''}
             {!c.anioPasado || c.anioPasado.dias === 0 ? ` · ${SIN_DATOS_ANIO_PASADO}` : ''}

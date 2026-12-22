@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import type { DiasMap } from '../../shared/types/ventas'
+import type { Comp, DiasMap } from '../../shared/types/ventas'
 
 const H = vi.hoisted(() => ({
   profile: null as null | { id: string; full_name: string; role: string },
@@ -25,6 +25,7 @@ vi.mock('../../shared/api/tips', () => ({ getAttendanceHistory: H.getAttendanceH
 vi.mock('../../shared/api/admin', () => ({ getAllEmployees: H.getAllEmployees, getEmployeeByProfileId: H.getEmployeeByProfileId }))
 
 import MiRendimientoWrap from './MiRendimientoWrap'
+import { getComps, getProductMap } from '../../shared/api/ventas'
 
 const emp = (id: string, full_name: string, role: string, pos_login: string | null) =>
   ({ id, full_name, role, is_active: true, profile_id: null, pos_name: null, pos_login, location_id: 'santa-teresa', created_at: '', updated_at: '' })
@@ -259,5 +260,40 @@ describe('Mi Rendimiento · cuando falla la lectura', () => {
     await act(async () => { llega(emp('e-due', 'Dueño Ficticio', 'owner', null)) })
     await waitFor(() => expect(texto()).toContain('₡31.000'))   // sigue en Propinas
     expect(texto()).not.toContain('Cargando…')
+  })
+
+  it('al abrir fallaron propinas, competencias y catálogo: «Reintentar» trae todo, sin releer las ventas', async () => {
+    soy('salonero')
+    H.getAttendanceHistory.mockRejectedValueOnce(RED)
+    vi.mocked(getComps).mockRejectedValueOnce(RED)
+      .mockResolvedValueOnce([{ id: 'c1', nombre: 'Competencia Ficticia', tipo: 'mensual', inicio: ayer, fin: ayer, premio: 'Cena', prods: [],
+                                parts: ['Persona Ficticia', 'PERSONA FICTICIA'] } satisfies Comp])
+    vi.mocked(getProductMap).mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ 'ROLL FICTICIO': { tipo: 'bebida', clasificacion: '', subclasificacion: '', multiplicador: 1, costo_unitario: 0 } })
+    montar()
+    await waitFor(() => expect(texto()).toContain('₡15.000'))
+    irAPropinas()
+    reintentar()
+    await waitFor(() => expect(texto()).toContain('Total cobrado'))
+    fireEvent.click(screen.getByText('🏆 Competencias'))
+    await waitFor(() => expect(texto()).toContain('Competencia Ficticia'))
+    fireEvent.click(screen.getByText('🍱 Productos'))
+    fireEvent.click(screen.getByRole('button', { name: 'Hoy' }))   // cae al último día trabajado: vale cualquier día del mes
+    expect(document.querySelectorAll('.vt-prod-tipo.comida')).toHaveLength(0)   // el catálogo curado se aplicó
+    expect(H.getMisDias).toHaveBeenCalledTimes(1)
+  })
+
+  it('owner: llegan su ficha y sus propinas pero no las ventas → sigue «Cargando…», sin las ventas de A', async () => {
+    soy('owner', 'Dueño Ficticio')
+    montar('/mi-rendimiento?empleado=e-sal')
+    await waitFor(() => expect(texto()).toContain('₡15.000'))
+    H.getEmployeeByProfileId.mockResolvedValue(emp('e-due', 'Dueño Ficticio', 'owner', null))
+    H.cargarDias.mockImplementation(() => new Promise(() => {}))
+    verComo('')
+    await waitFor(() => expect(H.getAttendanceHistory).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(texto()).toContain('Cargando…')
+    expect(texto()).not.toContain('₡15.000')
+    expect(document.querySelectorAll('.cd-nav-tab')).toHaveLength(0)
   })
 })

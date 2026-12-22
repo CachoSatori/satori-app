@@ -119,7 +119,14 @@ export default function MiRendimientoWrap() {
 
     // Ventas: no bloquean la vista si fallan (un empleado de cocina igual ve propinas).
     const ventasP = (async () => {
-      if (saltarVentas) return
+      if (saltarVentas) {
+        // Metas, competencias y catálogo sí se aplican: pudieron faltar en la primera lectura.
+        const extras = await extrasP
+        if (!alive || !extras) return
+        setMetas(extras.m); setComps(extras.c)
+        setVentas(v => v?.quien === quien ? { ...v, pm: fusionarProductMap(extras.p, v.pm) } : v)
+        return
+      }
       const rango = rangoPos(400)
       let d: { dias: DiasMap; pm: ProductMap }
       let estado: EstadoPos | null

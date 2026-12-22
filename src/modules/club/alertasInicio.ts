@@ -1,5 +1,5 @@
 /**
- * 164 (SPEC-club-v2 ítem 10, B6): textos del bloque «Club · Para revisar hoy» del Inicio (owner y manager).
+ * 164 (SPEC-club-v2 ítem 10, B6): textos del bloque «Club → Para revisar hoy» del Inicio (owner y manager).
  * Cada aviso se entiende solo (qué pasó, cuánto, con qué umbral y dónde se revisa) y lleva a la pantalla donde se revisa.
  * Lo calcula `club_alertas_inicio` (solo devuelve lo que pasó el umbral del local); acá solo se arma el texto.
  * Pantallas del personal: voseo, como el resto de la app.

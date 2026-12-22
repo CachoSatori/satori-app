@@ -46,7 +46,7 @@ vi.mock('../modules/ventas/ventasFuente', () => ({ restarDias: (f: string) => f,
 vi.mock('../shared/api/club', () => ({
   asegurarLocalParaRol: async () => { H.alAsegurar() }, localActual: () => H.local,
   getExcepcionesAbiertas: () => leer('excepciones', 0), getAlertasInicio: () => leer('alertasClub', []),
-  getCumpleProximos: () => leer('cumples', { activo: false, socios: [] }), getCumplesEnviados: async () => [],
+  getCumpleProximos: () => leer('cumples', { activo: false, socios: [] }), getCumplesEnviados: () => leer('enviados', []),
 }))
 vi.mock('../shared/api/feSueltas', () => ({
   getResumenSueltas: () => leer('sueltas', { ok: true, data: { total: 0, sin_foto: 0, emisor: 0, viejas: 0, locales: [] } }),
@@ -77,7 +77,7 @@ beforeEach(() => {
   H.id = 'p1'; H.rol = 'owner'; H.local = 'local-a'; H.enVuelo.clear(); H.juntas = []; H.orden = []; H.trabadas.clear(); H.resp = {}; H.alAsegurar = () => {}
   olvidarAlertaInicio(); localStorage.clear(); sessionStorage.clear()
 })
-afterEach(async () => { await act(async () => { await new Promise(r => setTimeout(r, 20)) }); cleanup(); vi.useRealTimers() })
+afterEach(async () => { vi.useRealTimers(); await act(async () => { await new Promise(r => setTimeout(r, 20)) }); cleanup(); vi.useRealTimers() })
 
 describe('Inicio · en orden y de a una (E5)', () => {
   it('lo del día primero; las pesadas después, en orden y nunca dos en vuelo', async () => {
@@ -117,18 +117,33 @@ describe('Inicio · un fallo o algo sin leer nunca dice «Todo en orden» (E5)',
     expect(enOrden()).toBeNull()
     expect(screen.getAllByText('sin comprobar').length).toBeGreaterThan(0)
   })
+  // Lo que contesta después del tope de 45 s se ignora: la fila sigue en «sin comprobar», nunca pasa a «nada».
+  it.each([['enviados', 'cumples'], ['cumples', 'cumples'], ['proveedores', 'proveedores'], ['sueltas', 'sueltas'], ['alertasClub', 'club'], ['excepciones', 'club']])(
+    'si %s contesta después del tope, sigue «sin comprobar»', async (que, donde) => {
+      vi.useRealTimers(); vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-17T21:00:00Z'))
+      const pasar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+      H.resp.cumples = { activo: true, location_id: 'local-a', dias_antes: 7, beneficio: 'postre', socios: [{ miembro_id: 'm1', nombre: 'Ana Prueba', faltan: 0, con_whatsapp: true }] }
+      const soltar = trabar(que)
+      render(arbol())
+      await pasar(TOPE_MS + 1000)
+      const dice = () => linea(donde).textContent
+      expect(dice()).toContain('sin comprobar')
+      await soltar(); await pasar(1000)
+      expect(dice()).toContain('sin comprobar')
+      expect(enOrden()).toBeNull()
+    })
   it('una cuenta del Club que no es un número no es cero', async () => {
     H.resp.excepciones = null
     render(arbol())
-    await waitFor(() => expect(screen.getByText('No se pudo comprobar todo — revisá Caja.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('No se pudo comprobar todo — mirá los avisos de abajo.')).toBeTruthy())
   })
 })
 
 describe('Inicio · una fila pareja por tarjeta (E5)', () => {
   const SUELTAS = (viejas: number) => ({ ok: true, data: { total: 12, sin_foto: 12, emisor: 0, viejas, locales: [] } })
   it.each([
-    ['owner', ['proveedores', 'sueltas', 'recetas', 'alertasClub', 'cumples']], ['contador', ['proveedores', 'sueltas', 'recetas']],
-    ['manager', ['sueltas', 'alertasClub', 'cumples']], ['barman', []],
+    ['owner', ['proveedores', 'sueltas', 'recetas', 'club', 'cumples']], ['contador', ['proveedores', 'sueltas', 'recetas']],
+    ['manager', ['sueltas', 'club', 'cumples']], ['barman', []],
   ])('%s: las mismas filas desde el arranque; «revisando…» y después «nada»', async (rol, esperadas) => {
     H.rol = rol
     render(arbol())
@@ -139,12 +154,11 @@ describe('Inicio · una fila pareja por tarjeta (E5)', () => {
     expect(lugares()).toEqual(esperadas)
     for (const id of esperadas) { expect(linea(id).textContent).toMatch(/nada$/); expect(linea(id).className).toBe('inicio-fila-linea') }
   })
-  it('con contenido dice cuántas y se abre ahí mismo, con sus acciones; lo rojo se ve sin abrir', async () => {
-    H.resp.sueltas = SUELTAS(1)
+  it('con contenido dice cuántas y se abre ahí mismo, con sus acciones', async () => {
+    H.resp.sueltas = SUELTAS(0)
     render(arbol())
     await waitFor(() => expect(linea('sueltas').textContent).toBe('Facturas sueltas12›'))
     expect(linea('sueltas').className).toBe('inicio-fila-linea')
-    expect(screen.getByText('12', { selector: '.inicio-fila-dato' }).getAttribute('data-rojo')).toBe('si')
     expect(within(fila('sueltas')).queryByRole('button', { name: /Ver →/ })).toBeNull()
     fireEvent.click(linea('sueltas'))
     expect(linea('sueltas').getAttribute('aria-expanded')).toBe('true')
@@ -152,12 +166,19 @@ describe('Inicio · una fila pareja por tarjeta (E5)', () => {
     fireEvent.click(linea('sueltas'))
     expect(within(fila('sueltas')).queryByRole('button', { name: /Ver →/ })).toBeNull()
   })
-  it('sin nada viejo, el número no va en rojo', async () => {
-    H.resp.sueltas = SUELTAS(0)
+  it('lo rojo va en «Para hacer hoy» y no se repite abajo; hasta terminar de leer, la fila conserva su lugar', async () => {
+    H.resp.sueltas = SUELTAS(1)
+    const soltar = trabar('cumples')
     render(arbol())
-    await waitFor(() => expect(screen.getByText('12', { selector: '.inicio-fila-dato' }).getAttribute('data-rojo')).toBe('no'))
+    const renglon = await screen.findByText('Revisar las facturas sueltas')
+    expect(renglon.closest('button')!.textContent).toBe('Revisar las facturas sueltas12 en total: 12 sin foto1 de más de 7 días›')
+    expect(renglon.closest('button')!.querySelector('.pildora-malo')).toBeTruthy()
+    expect(fila('sueltas').hidden).toBe(false)
+    await soltar()
+    await waitFor(() => expect(fila('sueltas').hidden).toBe(true))
+    expect(document.querySelector('.inicio-frase')!.textContent).toBe('Hay una cosa para resolver hoy.')
   })
-  it.each([['sueltas', 'sueltas'], ['proveedores', 'proveedores'], ['cumples', 'cumples'], ['alertasClub', 'alertasClub']])(
+  it.each([['sueltas', 'sueltas'], ['proveedores', 'proveedores'], ['cumples', 'cumples'], ['club', 'alertasClub'], ['club', 'excepciones']])(
     'error en %s: «sin comprobar · Reintentar», y tocarla vuelve a leer', async (id, que) => {
       H.resp[que] = que === 'sueltas' ? { ok: false, error: 'x' } : new Error('sin conexión')
       render(arbol())
@@ -177,21 +198,21 @@ describe('Inicio · «Todo en orden.» mira también las filas (E5)', () => {
   const frase = () => document.querySelector('.inicio-frase')!.textContent
   const leido = () => waitFor(() => expect(frase()).not.toBe('Revisando el día…'))
 
-  it.each([['owner'], ['manager'], ['contador']])('%s: con contenido en una fila no dice «Todo en orden»; en rojo, lo dice', async rol => {
+  it.each([['owner'], ['manager'], ['contador']])('%s: con contenido en una fila no dice «Todo en orden»; en rojo, es una cosa para resolver', async rol => {
     H.rol = rol; H.resp.sueltas = sueltas(0)
     render(arbol()); await leido()
     expect(frase()).toBe('Sin pendientes urgentes. Hay 1 tema para ver abajo.')
     expect(enOrden()).toBeNull()
     cleanup(); localStorage.clear(); H.resp.sueltas = sueltas(1)
     render(arbol()); await leido()
-    expect(frase()).toBe('Hay 1 tema para ver abajo, 1 en rojo.')
+    expect(frase()).toBe('Hay una cosa para resolver hoy.')
     expect(enOrden()).toBeNull()
   })
   it('un canje sin código, descontado de las excepciones, cuenta en la fila del Club (cerrada) y en la frase', async () => {
     H.resp = { excepciones: 1, alertasClub: [canje], sueltas: sueltas(0) }
     render(arbol()); await leido()
-    expect(linea('alertasClub').textContent).toBe('Club · Para revisar hoy1›')
-    expect(linea('alertasClub').getAttribute('aria-expanded')).toBe('false')
+    expect(linea('club').textContent).toBe('Club1›')
+    expect(linea('club').getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('Revisar las excepciones del Club')).toBeNull()
     expect(frase()).toBe('Sin pendientes urgentes. Hay 2 temas para ver abajo.')
   })
@@ -262,7 +283,7 @@ describe('Inicio · la cuenta del Club se guarda 5 minutos (E5)', () => {
   it('una cuenta guardada en cero también dice su hora', async () => {
     await visita(); await volver(3)
     expect(enOrden()).toBeTruthy()
-    expect(screen.getByText('Excepciones del Club: cuenta de las 15:00.')).toBeTruthy()
+    expect(linea('club').textContent).toBe('Clubnada · cuenta de las 15:00')
   })
   it('guarda solo números, y un canje que ya no está en el bloque no destapa ni tapa otra excepción', async () => {
     H.resp.excepciones = 2; H.resp.alertasClub = [CANJE]

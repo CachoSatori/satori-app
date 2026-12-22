@@ -32,8 +32,9 @@ export function FacturasSueltasInicio({ rol, usuario, onIr, onEstado }: {
   const estado = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo' : tarjetaVisible(datos) ? 'hay' : 'nada'
   const leida = datos !== null && datos !== 'fallo' ? datos : null
   const texto = leida ? String(leida.total) : undefined
-  const rojo = leida ? tarjetaRoja(leida) : false
-  useEffect(() => { onEstado?.(estado, texto, rojo) }, [estado, texto, rojo, onEstado])
+  const rojas = leida ? leida.viejas : 0
+  const detalle = leida ? detalleTarjeta(leida) : undefined
+  useEffect(() => { onEstado?.(estado, texto, rojas, detalle) }, [estado, texto, rojas, detalle, onEstado])
 
   if (!ve || datos === null) return null
   if (datos === 'fallo') {

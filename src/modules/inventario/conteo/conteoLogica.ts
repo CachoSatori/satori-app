@@ -21,6 +21,20 @@ export const FRACCIONES: readonly { valor: Fraccion; texto: string }[] = [
   { valor: 0.25, texto: '¼' }, { valor: 0.5, texto: '½' }, { valor: 0.75, texto: '¾' },
 ]
 
+/**
+ * ¿El producto se cuenta en un envase que puede quedar abierto? Solo ahí van ¼ ½ ¾ («Botella abierta»). Unidades de la 208:
+ *   · botella, paquete, litro, galón y cubeta: sí;
+ *   · «ud»: sí si tiene contenido de paquete (222: «ud» de 750 ml) o si nadie lo cargó (o el catálogo del aparato es viejo): puede
+ *     ser un frasco. No, si consta que es una unidad suelta (contenido 1 ud);
+ *   · g, orden y cualquier otra medida de peso o volumen (kg, ml): no. Los decimales se escriben con la coma.
+ */
+const ENVASES = new Set(['botella', 'paquete', 'litro', 'galon', 'galón', 'cubeta'])
+export function admiteFraccion(p: Pick<ProductoConteo, 'unidad' | 'unidad_base' | 'contenido_base'>): boolean {
+  const u = p.unidad.trim().toLowerCase()
+  if (u === 'ud') return !(p.unidad_base === 'ud' && typeof p.contenido_base === 'number' && p.contenido_base <= 1)
+  return ENVASES.has(u)
+}
+
 export interface ProductoConteo {
   id: string
   nombre: string
@@ -330,13 +344,14 @@ export const contadosDe = (lugar: LugarConteo, valores: Readonly<Record<string, 
 /**
  * «+ Sumar» (14-dic): lo tecleado se SUMA a lo ya contado (12 + 3 = 15; «me faltó una caja que estaba atrás»). Si el
  * total cae en ¼ ½ ¾, queda como botellas cerradas + fracción; si no, como número. Vacío no suma nada.
+ * `conFraccion: false` (producto en peso, `admiteFraccion`): el mismo total, siempre como número (3,5 y no 3 ½).
  */
-export function sumarValores(base: ValorLinea, agregado: ValorLinea): ValorLinea {
+export function sumarValores(base: ValorLinea, agregado: ValorLinea, conFraccion = true): ValorLinea {
   if (agregado.cantidad === null) return base
   const total = Math.round(((base.cantidad ?? 0) + agregado.cantidad) * 1000) / 1000
   const entero = Math.trunc(total)
   const resto = Math.round((total - entero) * 1000) / 1000
-  const nuevo: ValorLinea = esFraccion(resto) ? { ...VACIO, cantidad: total, cerradas: entero, fraccion: resto } : { ...VACIO, cantidad: total }
+  const nuevo: ValorLinea = conFraccion && esFraccion(resto) ? { ...VACIO, cantidad: total, cerradas: entero, fraccion: resto } : { ...VACIO, cantidad: total }
   // la confirmación de unidad («Sí, son N g» / «Sí, son N paquetes») era para ESE número: si el total cambia, se vuelve a preguntar
   return conNuevoValor(base, { ...nuevo, gramos_confirmado: total === base.cantidad ? base.gramos_confirmado : false })
 }

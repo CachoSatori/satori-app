@@ -2,7 +2,7 @@
 // sigue cerrada y el botón sigue estando. Una base sin la 307 no contesta: no hay cierre y el conteo sigue como antes.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Area } from './conteoLogica'
-import type { Cierre, VerCierre } from './cierreLogica'
+import { todoVale, type Anterior, type Cierre, type VerCierre } from './cierreLogica'
 import type { FuenteCierre } from './CerrarConteo'
 
 type Guardado = Pick<VerCierre, 'disponible' | 'fecha' | 'cierre' | 'anterior'>
@@ -12,6 +12,13 @@ function leerGuardado(local: string, area: Area): Guardado | null {
 }
 function guardar(local: string, area: Area, v: Guardado | null) {
   try { if (v) globalThis.localStorage?.setItem(clave(local, area), JSON.stringify(v)); else globalThis.localStorage?.removeItem(clave(local, area)) } catch { /* sin storage: solo esta pantalla */ }
+}
+
+/** El conteo anterior sin cerrar: ¿gerencia ya aprobó lo que se contó? Si no se puede leer, queda sin saber (nunca «ya vale»). */
+async function mirarAnterior(fuente: FuenteCierre, area: Area, anterior: VerCierre['anterior']): Promise<Anterior | null> {
+  if (!anterior) return null
+  const r = await fuente.ver(area, anterior.fecha)
+  return r.ok && r.data.disponible ? { fecha: anterior.fecha, yaVale: todoVale(r.data.resumen) } : { fecha: anterior.fecha }
 }
 
 export function useCierre(fuente: FuenteCierre | undefined, area: Area | null, local: string) {
@@ -26,14 +33,19 @@ export function useCierre(fuente: FuenteCierre | undefined, area: Area | null, l
     const r = await fuente.ver(area)
     if (turno.current !== mio) return
     if (!r.ok) { setEstado({ area, dato: r.red ? leerGuardado(local, area) : null }); return }
-    const { disponible, fecha, cierre, anterior } = r.data
+    const { disponible, fecha, cierre } = r.data
+    // el cierre se ve ya; el conteo anterior, cuando se sepa cómo quedó (esa lectura no demora ni tapa lo de hoy)
+    const falta = disponible ? r.data.anterior : null
+    if (falta) setEstado(e => ({ area, dato: { disponible, fecha, cierre, anterior: e?.area === area && e.dato?.anterior?.fecha === falta.fecha ? e.dato.anterior : null } }))
+    const anterior = await mirarAnterior(fuente, area, falta)
+    if (turno.current !== mio) return
     aplicar(area, disponible ? { disponible, fecha, cierre, anterior } : null)
     // se cerró y el correo no llegó a pedirse (se fue la señal justo ahí): se pide una vez, solo
     if (cierre && !cierre.reabierto && cierre.correo.estado === 'pendiente' && !pedidos.current.has(cierre.id)) {
       pedidos.current.add(cierre.id)
       await fuente.correo(cierre.id)
       const otra = await fuente.ver(area)
-      if (turno.current === mio && otra.ok && otra.data.disponible) aplicar(area, { disponible: true, fecha: otra.data.fecha, cierre: otra.data.cierre, anterior: otra.data.anterior })
+      if (turno.current === mio && otra.ok && otra.data.disponible) aplicar(area, { disponible: true, fecha: otra.data.fecha, cierre: otra.data.cierre, anterior })
     }
   }, [fuente, area, local, aplicar])
   useEffect(() => {

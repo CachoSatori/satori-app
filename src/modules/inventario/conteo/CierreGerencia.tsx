@@ -17,7 +17,7 @@ export function CierreGerencia({ area, estado, onCambio }: { area: Area; estado:
     <div data-testid="cierre-gerencia"><Aviso tipo="atencion" titulo={`El jefe de ${NOMBRE_AREA[area]} todavía no cerró este conteo.`}>Lo cierra en Satori Conteo, en la tablet. Con el cierre vale lo contado y sale el correo al contador.</Aviso></div>
   )
   const correo = textoCorreo(c)
-  const falta = c.resumen.lugares.filter(l => pendientesDe(l).length > 0 || textoLugar(l) || l.estado === 'a_confirmar')
+  const falta = c.resumen.lugares.filter(l => pendientesDe(l).length > 0 || textoLugar(l, estado.sePuedeContar) || l.estado === 'a_confirmar')
   const distintos = c.resumen.lugares.flatMap(l => l.distintos.map(d => ({ l, d })))
   const valido = motivoValido(motivo)
 
@@ -48,7 +48,7 @@ export function CierreGerencia({ area, estado, onCambio }: { area: Area; estado:
         <details open={!c.reabierto && c.tipo === 'a_medias'}>
           <summary className="cnt-link">Qué faltó y números muy distintos</summary>
           <ul className="cnt-cierre-lugares">
-            {falta.map(l => <li key={l.id}><p><strong>{l.nombre}</strong> · {l.estado === 'a_confirmar' ? 'No vale todavía: tiene números sin confirmar.' : textoLugar(l)}</p>
+            {falta.map(l => <li key={l.id}><p><strong>{l.nombre}</strong> · {l.estado === 'a_confirmar' ? 'No vale todavía: tiene números sin confirmar.' : textoLugar(l, estado.sePuedeContar)}</p>
               {pendientesDe(l).length > 0 && <p className="cnt-cierre-faltan">{pendientesDe(l).join(', ')}</p>}</li>)}
             {distintos.map(({ l, d }) => <li key={`${l.id}:${d.producto_id}`}><p>⚑ <strong>{d.nombre}</strong> ({l.nombre}): {textoDistinto(d)} · {d.confirmado ? 'confirmado' : 'sin confirmar'}</p></li>)}
           </ul>

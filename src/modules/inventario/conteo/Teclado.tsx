@@ -6,15 +6,19 @@ import { FRACCIONES, type Fraccion } from './conteoLogica'
 /** Teclas del bloque numérico en el orden en que se ven (grilla de 3 columnas); el ⌫ cierra la última fila. */
 const TECLAS_TELEFONO = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0'] as const
 
-export function Teclado({ texto, fraccion, conFraccion, cargado = false, unidad, onTexto, onFraccion, onNoHay, onListo, onVaciar }: {
+export function Teclado({ texto, fraccion, conFraccion, reemplaza = null, unidad, onTexto, onFraccion, onNoHay, onListo, onVaciar }: {
   texto: string
   fraccion: Fraccion | null
   /** ¿Se ofrecen ¼ ½ ¾? Sin ellos la fila queda del mismo alto: las teclas no se mueven al pasar de un producto a otro. */
   conFraccion: boolean
-  /** Lo que se ve ya estaba anotado y nadie tocó nada todavía: la primera tecla de número lo reemplaza (12 y «5» → 5, no 125). */
-  cargado?: boolean
+  /**
+   * Lo que se ve ya estaba anotado: la primera tecla de número lo reemplaza (12 y «5» → 5, no 125). `todo`: nadie tocó nada
+   * todavía. `entero`: ya se tocó una fracción, que se conserva (12, «½», «5» → 5 ½).
+   */
+  reemplaza?: 'todo' | 'entero' | null
   unidad: string
   onTexto: (t: string) => void
+  /** Quien lo usa le saca los decimales a lo tecleado: la fracción va con las cerradas enteras. */
   onFraccion: (f: Fraccion | null) => void
   /** Sin él no aparece «No hay (0)» (A2: en «+ Sumar» no tiene sentido). */
   onNoHay?: () => void
@@ -22,7 +26,9 @@ export function Teclado({ texto, fraccion, conFraccion, cargado = false, unidad,
   onVaciar: () => void
 }) {
   const tecla = (d: string) => {
-    if (cargado) { if (fraccion !== null) onFraccion(null); onTexto(d === ',' ? '0,' : d); return }
+    if (reemplaza === 'todo' && fraccion !== null) onFraccion(null)
+    // «,» sola (se ve «0,») no es un número: «Listo» sin decimales deja lo que estaba
+    if (reemplaza !== null) { onTexto(d); return }
     if (d === ',') { if (!texto.includes(',') && fraccion === null) onTexto((texto || '0') + ','); return }
     const [ent, dec] = texto.split(',')
     if (dec !== undefined ? dec.length >= 3 : (ent ?? '').length >= 6) return
@@ -30,16 +36,16 @@ export function Teclado({ texto, fraccion, conFraccion, cargado = false, unidad,
   }
   const muestra = fraccion !== null
     ? `${texto && texto !== '0' ? `${texto} ` : ''}${FRACCIONES.find(f => f.valor === fraccion)?.texto ?? ''}`
-    : (texto || '—')
+    : ((texto.startsWith(',') ? `0${texto}` : texto) || '—')
   return (
     <div className="cnt-teclado" data-testid="teclado">
       <div className="cnt-pantallita" aria-live="polite">
-        <span data-testid="tecleado" className={cargado ? 'cnt-cargado' : undefined}>{muestra}</span> <small>{unidad}</small>
+        <span data-testid="tecleado" className={reemplaza === 'todo' ? 'cnt-cargado' : undefined}>{muestra}</span> <small>{unidad}</small>
       </div>
       <div className="cnt-teclas">
         {TECLAS_TELEFONO.map(d => (
           <button key={d} type="button" className="cnt-tecla" onClick={() => tecla(d)}
-            disabled={d === ',' && fraccion !== null && !cargado} aria-label={d === ',' ? 'coma' : d}>{d}</button>
+            disabled={d === ',' && fraccion !== null && reemplaza !== 'todo'} aria-label={d === ',' ? 'coma' : d}>{d}</button>
         ))}
         <button type="button" className="cnt-tecla" aria-label="borrar" onClick={() => onTexto(texto.slice(0, -1))}>⌫</button>
       </div>
@@ -49,10 +55,7 @@ export function Teclado({ texto, fraccion, conFraccion, cargado = false, unidad,
         {FRACCIONES.map(f => (
           <button key={f.valor} type="button" aria-pressed={fraccion === f.valor}
             className={`cnt-tecla chica${fraccion === f.valor ? ' activa' : ''}`}
-            onClick={() => {
-              onFraccion(fraccion === f.valor ? null : f.valor)
-              if (texto.includes(',')) onTexto(texto.split(',')[0])
-            }}>{f.texto}</button>
+            onClick={() => onFraccion(fraccion === f.valor ? null : f.valor)}>{f.texto}</button>
         ))}
       </div>}
       <div className="cnt-fila-acciones">

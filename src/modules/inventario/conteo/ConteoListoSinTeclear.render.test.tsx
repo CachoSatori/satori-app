@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // «Listo ›» sin haber tecleado nunca borra lo anotado; al entrar a un lugar el teclado muestra el número que ya tiene. Ficticio.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import './sinFrenoToques.testutil'
@@ -18,10 +18,12 @@ const CRUDO = {
     { id: 'L2', nombre: 'Bodega', orden: 2, envio: null, productos: [prod('c', 'Agua ficticia', 1)] }],
 }
 let enviados: ItemCola[]
+let envioL1: unknown = null
+let vez: FuenteConteo['vezPasada']
 const fuente = (): FuenteConteo => ({
   modo: 'aparato', local: 'local-ficticio', areas: ['barra'], almacen: almacenMemoria(), cadaMs: 0,
-  catalogo: async () => ({ ok: true, data: parsearCatalogo(CRUDO)! }),
-  vezPasada: async () => ({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }),
+  catalogo: async () => ({ ok: true, data: parsearCatalogo({ ...CRUDO, lugares: [{ ...CRUDO.lugares[0], envio: envioL1 }, CRUDO.lugares[1]] })! }),
+  vezPasada: (l, p, v) => vez(l, p, v),
   enviar: async i => { enviados.push(i); return { tipo: 'ok', repetido: false, tipo_guardado: 'parcial' } },
   nuevoId: () => crypto.randomUUID(), ahora: () => new Date('2026-12-07T13:00:00Z'),
 })
@@ -40,7 +42,7 @@ const valor = (id: string) => screen.getByTestId(`valor-${id}`).textContent
 const activo = () => document.querySelector('.cnt-producto.activo')?.getAttribute('data-testid')
 const guardado = () => leerBorrador('aparato', 'local-ficticio', 'L1', '2026-12-07')?.valores
 
-beforeEach(() => { enviados = []; localStorage.clear() })
+beforeEach(() => { enviados = []; envioL1 = null; vez = async () => ({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }); localStorage.clear() })
 afterEach(cleanup)
 
 describe('«Listo ›» sin teclear', () => {
@@ -122,7 +124,8 @@ describe('la primera tecla de número reemplaza lo que ya estaba', () => {
 
   it.each([
     ['12 y «5»', ['5'], '5'], ['12, «5», «0»', ['5', '0'], '50'], ['12 y borrar', ['borrar'], '1'],
-    ['12 y ½', ['½'], '12 ½'], ['12 y coma', ['coma', '5'], '0,5'], ['12 y nada', [], '12'],
+    ['12 y ½', ['½'], '12 ½'], ['12, coma, «5»', ['coma', '5'], '0,5'],
+    ['12, «½», «5»', ['½', '5'], '5 ½'], ['12, «½», «5», «0»', ['½', '5', '0'], '50 ½'], ['12, «½» y borrar', ['½', 'borrar'], '1 ½'], ['12 y nada', [], '12'],
   ])('al entrar: %s', async (_n, ts, queda) => {
     const u = await entrar({ a: n(12) })
     expect(marcado()).toBe(true)
@@ -160,5 +163,110 @@ describe('la primera tecla de número reemplaza lo que ya estaba', () => {
     await u.click(screen.getByTestId('sumar-a'))
     await teclas(u, '5', '0', 'Listo ›')
     expect(valor('a')).toMatch(/^62 /)
+  })
+})
+
+describe('la coma sola no borra', () => {
+  it('12, coma y «Listo»: queda 12', async () => {
+    const u = await entrar({ a: n(12) })
+    await u.click(boton('coma'))
+    expect(pantalla()).toBe('0,')
+    await u.click(boton('Listo ›'))
+    expect(valor('a')).toMatch(/^12 /)
+  })
+  it('un decimal ya anotado y ½: saca los decimales; la tecla siguiente reemplaza el entero', async () => {
+    const u = await entrar({ a: n(3.2) })
+    await u.click(boton('½'))
+    expect(pantalla()).toBe('3 ½')
+    await u.click(boton('5'))
+    expect(pantalla()).toBe('5 ½')
+  })
+})
+
+describe('«Listo» sin teclear y lo que se manda', () => {
+  const linea = (producto_id: string, cantidad: number) => ({ producto_id, cantidad, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: false })
+  const enBase = (reconteo: boolean) => ({ tipo: 'completo', aprobado: false, reconteo, reconteo_motivo: reconteo ? 'número raro' : null, lineas: [linea('a', 12), linea('b', 4), linea('g', 500)] })
+  const mandadas = () => enviados.map(e => [e.envio.tipo, e.envio.lineas.map(l => [l.producto_id, l.cantidad])])
+
+  it('sin reconteo: no marca nada como tocado, así que no se vuelve a mandar', async () => {
+    envioL1 = { ...enBase(false), tipo: 'parcial' }
+    const u = await entrar({})
+    for (let i = 0; i < 3; i++) await u.click(boton('Listo ›'))
+    expect(guardado()).toBeUndefined()
+    await u.click(screen.getByTestId('guardar-seguir'))
+    expect(enviados).toEqual([])
+  })
+
+  it('con reconteo pedido: confirma el número y «Guardar y seguir» lo manda', async () => {
+    envioL1 = enBase(true)
+    const u = await entrar({})
+    await u.click(boton('Listo ›'))
+    expect(guardado()?.a?.cantidad).toBe(12)
+    await u.click(screen.getByTestId('guardar-seguir'))
+    expect(mandadas()).toEqual([['parcial', [['a', 12]]]])
+  })
+
+  it('con reconteo pedido, confirmado con «Listo» y «Sí, terminé»: el lugar sale completo', async () => {
+    envioL1 = enBase(true)
+    const u = await entrar({})
+    for (let i = 0; i < 3; i++) await u.click(boton('Listo ›'))
+    await u.click(boton('‹ Lugares'))
+    await u.click(screen.getByRole('button', { name: /^Terminar conteo/ }))
+    await u.click(screen.getByRole('button', { name: /^(Sí, terminé|Terminar igual|Todavía no terminé)/ }))
+    expect(mandadas()[0][1]).toEqual([['a', 12], ['b', 4], ['g', 500]])
+  })
+})
+
+describe('«Guardar y seguir» guarda lo que se ve en el teclado, aunque falte «Listo»', () => {
+  const guardar = (u: ReturnType<typeof userEvent.setup>) => u.click(screen.getByTestId('guardar-seguir'))
+  const LLENO = { a: n(12), b: n(4), g: n(500) }
+  const cantidades = () => Object.fromEntries(enviados.flatMap(e => e.envio.lineas.map(l => [l.producto_id, l.cantidad])))
+
+  it('12 y «5»: manda 5, una sola vez', async () => {
+    const u = await entrar(LLENO)
+    await u.click(boton('5')); await guardar(u)
+    await vi.waitFor(() => expect(enviados).toHaveLength(1))
+    expect(cantidades()).toEqual({ a: 5, b: 4, g: 500 })
+  })
+  it('con la coma sola: manda lo anotado', async () => {
+    const u = await entrar(LLENO)
+    await u.click(boton('coma')); await guardar(u)
+    expect(cantidades()).toEqual({ a: 12, b: 4, g: 500 })
+  })
+  it('«+ Sumar» 3: manda 15', async () => {
+    const u = await entrar(LLENO)
+    await u.click(screen.getByTestId('sumar-a')); await u.click(boton('3')); await guardar(u)
+    await vi.waitFor(() => expect(cantidades()).toEqual({ a: 15, b: 4, g: 500 }))
+  })
+  it('borrado con ⌫: no manda el viejo; pide responder ese producto', async () => {
+    const u = await entrar(LLENO)
+    await u.click(boton('borrar')); await u.click(boton('borrar')); await guardar(u)
+    expect(enviados).toEqual([])
+    expect(screen.getByTestId('falta-a')).toBeTruthy()
+    expect(guardado()?.a?.cantidad ?? null).toBeNull()
+  })
+  it('hace las mismas preguntas que «Listo» y no guarda hasta que se responda', async () => {
+    vez = async (_l, p) => ({ ok: true, data: p === 'a' ? { fuera: true, fecha: '2026-11-30', cantidad: 12 } : { fuera: false, fecha: null, cantidad: null } })
+    const u = await entrar(LLENO)
+    await u.click(boton('5')); await guardar(u)
+    expect(await screen.findByRole('dialog', { name: 'Muy distinto' })).toBeTruthy()
+    expect(enviados).toEqual([])
+    await u.click(boton('Sí, son 5')); await guardar(u)
+    expect(cantidades()).toEqual({ a: 5, b: 4, g: 500 })
+  })
+  it('un segundo toque mientras revisa no manda dos veces; salir del lugar tampoco manda', async () => {
+    let soltar: () => void = () => {}
+    vez = () => new Promise(ok => { soltar = () => ok({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }) })
+    const u = await entrar(LLENO)
+    await u.click(boton('5')); await guardar(u); await guardar(u)
+    soltar(); await new Promise(r => setTimeout(r, 20))
+    expect(enviados).toHaveLength(1)
+    expect(cantidades()).toEqual({ a: 5, b: 4, g: 500 })
+    await u.click(boton('‹ Lugares')); await u.click(screen.getByRole('button', { name: /^Estante/ }))
+    await u.click(boton('7')); await guardar(u)
+    if (screen.queryByRole('button', { name: '‹ Lugares' })) await u.click(boton('‹ Lugares'))
+    soltar(); await new Promise(r => setTimeout(r, 20))
+    expect(enviados).toHaveLength(1)
+    expect(guardado()?.a?.cantidad).toBe(7)          // quedó en el borrador del aparato
   })
 })

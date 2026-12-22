@@ -677,30 +677,36 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const puedeSumar = !lugar.envio?.aprobado
   const [activo, setActivo] = useState<string | null>(lugar.productos.some(p => p.id === abrirEn) ? abrirEn : lugar.productos[0]?.id ?? null)
   // Al entrar, el teclado ya muestra lo que tiene el producto activo (igual que al tocar su fila).
-  const [{ texto, fraccion, tecleado }, setTeclado] = useState<{ texto: string; fraccion: Fraccion | null; tecleado: boolean }>(() =>
-    ({ ...enElTeclado(lugar.productos.find(p => p.id === activo), valores[activo ?? ''] ?? VACIO), tecleado: false }))
+  // `tecleado`: la persona ya tocó algo. `cargado`: el número (sin la fracción) todavía es el que puso la pantalla.
+  const [{ texto, fraccion, tecleado, cargado }, setTeclado] = useState<{ texto: string; fraccion: Fraccion | null; tecleado: boolean; cargado: boolean }>(() =>
+    ({ ...enElTeclado(lugar.productos.find(p => p.id === activo), valores[activo ?? ''] ?? VACIO), tecleado: false, cargado: true }))
   /** Lo pone la pantalla (abrir, limpiar): todavía no es algo que la persona tecleó. */
-  const poner = (t: string, f: Fraccion | null = null) => setTeclado({ texto: t, fraccion: f, tecleado: false })
+  const poner = (t: string, f: Fraccion | null = null) => setTeclado({ texto: t, fraccion: f, tecleado: false, cargado: true })
   const [pregunta, setPregunta] = useState<Pregunta | null>(null)
   const [aviso, setAviso] = useState<{ texto: string; productos: string[] } | null>(null)
   const [enviando, setEnviando] = useState(false)
   // 302: la lista «falta responder» que se abre al tocar «Guardar y seguir»
   const aceptaNoEsta = catalogo.acepta_no_esta === true
   const [preguntando, setPreguntando] = useState<ReadonlySet<string> | null>(null)
-  const faltan = aceptaNoEsta ? sinResponder(lugar, valores) : []
+  const faltanEn = (vs: Readonly<Record<string, ValorLinea>>) => (aceptaNoEsta ? sinResponder(lugar, vs) : [])
+  const faltan = faltanEn(valores)
   const [sinGuardar] = useState(() => !hayStorage())
   /** Turno de la consulta de «la vez pasada»: una respuesta vieja (o tardía) no mueve la pantalla. */
   const revision = useRef(0)
+  /** Turno de «Guardar y seguir» mientras revisa lo tecleado: otro toque o salir del lugar lo anula (no guarda dos veces). */
+  const guardado = useRef(0)
+  useEffect(() => () => { guardado.current++ }, [])
   // Buscador (14-dic): por si un producto quedó mal ordenado en la estantería. Abierto, la hoja del teclado propio se
   // oculta (en el celular el teclado del sistema la taparía igual); al elegir un resultado se cierra y vuelve la lista.
   const [buscando, setBuscando] = useState(false)
   const [buscado, setBuscado] = useState('')
   const [saltar, setSaltar] = useState(0)
 
-  useEffect(() => {
-    const soloTocados = Object.fromEntries(Object.entries(valores).filter(([k]) => tocados.has(k)))
+  const alBorrador = useCallback((vs: Readonly<Record<string, ValorLinea>>, ts: ReadonlySet<string>) => {
+    const soloTocados = Object.fromEntries(Object.entries(vs).filter(([k]) => ts.has(k)))
     guardarBorrador(fuente.modo, fuente.local, lugar.id, fecha, { empleado_id: empleado, valores: soloTocados, actualizado: new Date().toISOString(), v: 2 })
-  }, [valores, tocados, fuente.modo, fuente.local, lugar.id, fecha, empleado])
+  }, [fuente.modo, fuente.local, lugar.id, fecha, empleado])
+  useEffect(() => { alBorrador(valores, tocados) }, [alBorrador, valores, tocados])
 
   const producto = useMemo(() => lugar.productos.find(p => p.id === activo) ?? null, [lugar, activo])
   // Mientras revisa, el teclado NO se va (si se va, la lista queda bajo el dedo y el toque siguiente abre otro producto):
@@ -789,7 +795,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     if (id === activo) { poner(v.cantidad === 0 ? '0' : '') }
     // no pasa al siguiente ni desplaza la lista: el dedo sigue sobre el mismo producto (un doble toque no contesta otro)
     if (v.cantidad === null || preguntando) { fijar(p, conNuevoValor(valores[id] ?? VACIO, v)); return }
-    revisar(p, conNuevoValor(valores[id] ?? VACIO, v), false)
+    revisar(p, conNuevoValor(valores[id] ?? VACIO, v), () => {})
   }
 
   async function agregarAca(p: ProductoAgregable) {
@@ -810,14 +816,13 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
    * Revisa una línea recién tecleada: «¿Son gramos?» y después le pregunta al servidor si es muy distinta a la vez
    * pasada. Sin respuesta a tiempo (sin señal), sigue: el envío sale igual y el servidor la devuelve «a confirmar».
    */
-  const revisar = (p: ProductoConteo, v: ValorLinea, avanza = true) => {
-    const seguirCon = (id: string) => { if (avanza) siguiente(id) }
+  const revisar = (p: ProductoConteo, v: ValorLinea, alPasar: () => void = () => siguiente(p.id)) => {
     fijar(p, v)
     const pend = pendienteDe(v, p)
     if (pend === 'gramos') { setPregunta({ tipo: 'gramos', producto: p, valor: v }); return }
     if (pend === 'paquete') { setPregunta({ tipo: 'paquete', producto: p, valor: v }); return }
     if (pend === 'fuera') { setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' }); return }
-    if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); seguirCon(p.id); return }
+    if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); alPasar(); return }
     const cantidad = v.cantidad
     if (pregunta) mostrar(p, v)          // viene de «¿Son gramos?»: el teclado vuelve con el número que se revisa
     setPregunta({ tipo: 'revisando', producto: p, valor: v })
@@ -830,7 +835,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
         setPregunta({ tipo: 'fuera', producto: p, valor: { ...v, fuera: true }, vez: fuera })
       } else {
         setPregunta(null)
-        seguirCon(p.id)
+        alPasar()
       }
     }
     const espera = window.setTimeout(() => seguir(null), fuente.esperaVezMs ?? 2500)
@@ -848,25 +853,49 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   }
   const sumando = suma && producto && suma.producto === producto.id ? suma : null
 
+  /** Lo que la persona tecleó y todavía no confirmó; null = no tecleó nada (o solo la coma, que no es un número). */
+  const delTeclado = (): ValorLinea | null => {
+    if (!producto || !tecleado || texto === ',') return null
+    const v = valorDesde(texto, fraccion)
+    if (sumando) return v.cantidad === null ? null : sumarValores(sumando.base, v, admiteFraccion(producto))
+    return conNuevoValor(valores[producto.id] ?? VACIO, v)
+  }
+
   const listo = () => {
     if (!producto) return
-    if (sumando) {
-      const agregado = valorDesde(texto, fraccion)
-      // la cuenta «12 + 3 = 15» sigue a la vista mientras se revisa (si se va, el teclado cambia de alto)
-      if (agregado.cantidad === null) { setSuma(null); setPregunta(null); siguiente(producto.id); return }
-      revisar(producto, sumarValores(sumando.base, agregado, admiteFraccion(producto)))
+    const v = delTeclado()
+    if (v === null) {
+      // «Listo» sin teclear nada no cambia ni borra lo anotado (número o «no está»): pasa al siguiente, sin marcarlo como
+      // tocado. Si le falta una respuesta («¿Son gramos?», muy distinto…), se la vuelve a preguntar. En un reconteo pedido, en
+      // cambio, es la confirmación: cuenta como tocado y se manda (si no, el reconteo quedaba pendiente para siempre).
+      const actual = valores[producto.id] ?? VACIO
+      const confirma = !!lugar.envio?.reconteo && resuelto(actual)
+      if (!sumando && (confirma || pendienteDe(actual, producto) !== null)) { revisar(producto, actual); return }
+      setSuma(null); setPregunta(null); siguiente(producto.id)
       return
     }
-    const actual = valores[producto.id] ?? VACIO
-    if (!tecleado) {
-      // «Listo» sin teclear nada no cambia ni borra lo anotado (número o «no está»): pasa al siguiente. Si le falta una
-      // respuesta («¿Son gramos?», muy distinto…), se la vuelve a preguntar.
-      if (pendienteDe(actual, producto) !== null) revisar(producto, actual); else siguiente(producto.id)
-      return
-    }
-    const v = conNuevoValor(actual, valorDesde(texto, fraccion))
+    // la cuenta «12 + 3 = 15» sigue a la vista mientras se revisa (si se va, el teclado cambia de alto)
     if (v.cantidad === null) { fijar(producto, VACIO); setPregunta(null); siguiente(producto.id); return }
     revisar(producto, v)
+  }
+
+  /**
+   * «Guardar y seguir» con algo tecleado sin «Listo»: lo que se ve en el teclado es lo que se guarda. Pasa por las mismas
+   * preguntas que «Listo»; si aparece una, se queda en el lugar para responderla.
+   */
+  function guardarYSeguir(aMedias = false) {
+    const turno = ++guardado.current
+    const v = pregunta || preguntando ? null : delTeclado()
+    if (!v || !producto) { void guardarLugar(aMedias, valores, tocados); return }
+    const p = producto
+    const sigue = () => {
+      if (guardado.current !== turno) return
+      mostrar(p, v)                                 // ya quedó anotado: el teclado no lo vuelve a sumar ni a guardar
+      void guardarLugar(aMedias, { ...valores, [p.id]: v }, new Set(tocados).add(p.id))
+    }
+    setAviso(null)
+    if (v.cantidad === null) { fijar(p, VACIO); sigue(); return }
+    revisar(p, v, sigue)
   }
 
   /**
@@ -874,8 +903,10 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
    * siguiente lugar. Sin nada tocado, solo pasa. El reconteo de un aprobado no sale a medias (256): queda en el aparato
    * y se manda completo con «Terminar conteo».
    */
-  async function guardarYSeguir(aMedias = false) {
+  async function guardarLugar(aMedias: boolean, valores: Readonly<Record<string, ValorLinea>>, tocados: ReadonlySet<string>) {
     const irA = proximo?.id ?? null
+    const faltan = faltanEn(valores)
+    alBorrador(valores, tocados)                    // al salir del lugar el efecto del borrador ya no corre
     // 302: con el lugar empezado y productos sin respuesta, primero se pide elegir uno por uno. Un lugar sin nada, solo pasa.
     if (!aMedias && faltan.length > 0 && faltan.length < lugar.productos.length) { setAviso(null); setPreguntando(new Set(faltan.map(p => p.id))); return }
     if (reconteoDeAprobado) {
@@ -912,8 +943,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
         {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
         <div className="cnt-pie cnt-terminar">
           {faltan.length === 0
-            ? <button type="button" className="cnt-accion primaria" disabled={enviando} data-testid="guardar-seguir" onClick={() => void guardarYSeguir()}>{seguir}</button>
-            : <button type="button" className="cnt-accion" disabled={enviando} data-testid="guardar-a-medias" onClick={() => void guardarYSeguir(true)}>Todavía no terminé: guardar a medias</button>}
+            ? <button type="button" className="cnt-accion primaria" disabled={enviando} data-testid="guardar-seguir" onClick={() => guardarYSeguir()}>{seguir}</button>
+            : <button type="button" className="cnt-accion" disabled={enviando} data-testid="guardar-a-medias" onClick={() => guardarYSeguir(true)}>Todavía no terminé: guardar a medias</button>}
           <button type="button" className="cnt-accion texto" onClick={() => setPreguntando(null)}>Volver al lugar</button>
         </div>
       </section>
@@ -1084,9 +1115,9 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                 )
               })()}
               <Teclado texto={texto} fraccion={fraccion} conFraccion={admiteFraccion(enTeclado)}
-                cargado={!tecleado && !revisando && (texto !== '' || fraccion !== null)} unidad={unidadTexto(enTeclado)}
-                onTexto={t => setTeclado(prev => ({ ...prev, texto: t, tecleado: true }))}
-                onFraccion={f => setTeclado(prev => ({ ...prev, fraccion: f, tecleado: true }))}
+                reemplaza={revisando || (texto === '' && fraccion === null) ? null : !tecleado ? 'todo' : cargado && texto !== '' ? 'entero' : null} unidad={unidadTexto(enTeclado)}
+                onTexto={t => setTeclado(prev => ({ ...prev, texto: t, tecleado: true, cargado: false }))}
+                onFraccion={f => setTeclado(prev => ({ ...prev, texto: prev.texto.split(',')[0], fraccion: f, tecleado: true }))}
                 // A2: sumando, «No hay (0)» dejaría el producto en 0 (no suma nada): no se ofrece
                 onNoHay={sumando ? undefined : () => { poner('0'); revisar(enTeclado, conNuevoValor(valores[enTeclado.id] ?? VACIO, NO_HAY)) }}
                 onVaciar={() => { poner(''); fijar(enTeclado, VACIO) }}
@@ -1097,7 +1128,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
           {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
           <div className="cnt-pie">
             <button type="button" className="cnt-accion primaria cnt-guardar-seguir" disabled={enviando} data-testid="guardar-seguir"
-              onClick={() => void guardarYSeguir()}>
+              onClick={() => guardarYSeguir()}>
               {proximo ? `Guardar y seguir → ${proximo.nombre}` : 'Guardar y volver a Lugares'}
             </button>
           </div>

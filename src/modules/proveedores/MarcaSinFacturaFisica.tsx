@@ -1,4 +1,4 @@
-// (22-dic, mig 307) Ficha del proveedor → «Se paga sin factura física». Solo el dueño la cambia (y elige los días de espera);
+// (22-dic, mig 308) Ficha del proveedor → «Se paga sin factura física». Solo el dueño la cambia (y elige los días de espera);
 // el resto la ve de solo lectura. Ver sinFacturaFisica.ts. Quien la usa le pone key={proveedor} (estado nuevo por proveedor).
 import { useEffect, useState } from 'react'
 import { dateCR } from '../../shared/utils'

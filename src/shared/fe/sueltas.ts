@@ -28,7 +28,7 @@ export const TITULO_CASO: Record<CasoSuelta, string> = {
   emisor: 'No conocemos al emisor',
 }
 
-/** Mig 307: los grupos de la lista. «sin_pago» = caso «sin_foto» de un proveedor marcado «se paga sin factura física»: la base
+/** Mig 308: los grupos de la lista. «sin_pago» = caso «sin_foto» de un proveedor marcado «se paga sin factura física»: la base
  *  la muestra recién cuando pasaron los días de la marca sin pago unido. */
 export type GrupoSuelta = CasoSuelta | 'sin_pago'
 export const TITULO_GRUPO: Record<GrupoSuelta, string> = {
@@ -49,7 +49,7 @@ export interface Suelta {
   dias: number
   veces_pospuesta: number
   puede_descartar: boolean
-  /** Mig 307: el proveedor tiene la marca «se paga sin factura física» (con dias_aviso, sus días de espera). */
+  /** Mig 308: el proveedor tiene la marca «se paga sin factura física» (con dias_aviso, sus días de espera). */
   sin_papel: boolean
   dias_aviso: number | null
 }
@@ -101,7 +101,7 @@ export function leerSuelta(x: unknown): Suelta | null {
     id, caso: o.caso, emisor_nombre: txt(o.emisor_nombre), emisor_cedula: txt(o.emisor_cedula), consecutivo: txt(o.consecutivo),
     clave_fin: txt(o.clave_fin), fecha_emision: txt(o.fecha_emision), moneda: txt(o.moneda), total: num(o.total),
     dias: entero(o.dias), veces_pospuesta: entero(o.veces_pospuesta), puede_descartar: o.puede_descartar === true,
-    // 307: sin la 307 (o con algo raro) es una factura «sin foto» de siempre
+    // 308: sin la 308 (o con algo raro) es una factura «sin foto» de siempre
     sin_papel: o.caso === 'sin_foto' && o.sin_papel === true && (num(o.dias_aviso) ?? 0) > 0,
     dias_aviso: o.caso === 'sin_foto' && o.sin_papel === true && (num(o.dias_aviso) ?? 0) > 0 ? entero(o.dias_aviso) : null,
   }
@@ -140,7 +140,7 @@ export function leerResumen(raw: unknown): ResumenSueltas {
   return { total: entero(o.total), sin_foto: entero(o.sin_foto), sin_pago: entero(o.sin_pago), emisor: entero(o.emisor), viejas: entero(o.viejas), locales }
 }
 
-/** El grupo de una fila: «sin foto», «sin factura física y sin pago» (307) o «no conocemos al emisor». */
+/** El grupo de una fila: «sin foto», «sin factura física y sin pago» (308) o «no conocemos al emisor». */
 export const grupoDe = (s: Suelta): GrupoSuelta => (s.sin_papel ? 'sin_pago' : s.caso)
 
 /** Abiertas agrupadas (primero «sin foto», después «sin factura física y sin pago», al final el emisor), la más vieja primero. */
@@ -151,14 +151,14 @@ export function agrupar(abiertas: Suelta[]): { caso: GrupoSuelta; filas: Suelta[
     .filter(g => g.filas.length > 0)
 }
 
-/** Una fila va en rojo si pasó una semana: desde la emisión, o (307) desde que venció la espera de la marca. */
+/** Una fila va en rojo si pasó una semana: desde la emisión, o (308) desde que venció la espera de la marca. */
 export const filaRoja = (s: Pick<Suelta, 'dias' | 'dias_aviso'>): boolean => s.dias > (s.dias_aviso ?? 0) + 7
-/** 307: la línea gris de una fila de un proveedor marcado. */
+/** 308: la línea gris de una fila de un proveedor marcado. */
 export const textoSinPapel = (s: Pick<Suelta, 'dias_aviso'>): string =>
   `Se paga sin factura física: avisa a los ${s.dias_aviso} días sin pago unido`
 
 // ── Textos ───────────────────────────────────────────────────────────────────────────────────────────────────────
-/** «a sin foto · c sin pago · b de un emisor que no conocemos» (sin la parte que da 0; «sin pago» es de la 307). */
+/** «a sin foto · c sin pago · b de un emisor que no conocemos» (sin la parte que da 0; «sin pago» es de la 308). */
 export function detalleTarjeta(r: Pick<ResumenSueltas, 'sin_foto' | 'emisor'> & { sin_pago?: number }): string {
   const sinPago = r.sin_pago ?? 0
   return [r.sin_foto > 0 ? `${r.sin_foto} sin foto` : '', sinPago > 0 ? `${sinPago} sin pago` : '',

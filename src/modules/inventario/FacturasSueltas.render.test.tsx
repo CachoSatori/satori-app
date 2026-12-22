@@ -135,7 +135,7 @@ describe('274 · lista de facturas sueltas', () => {
       cleanup()
     }
   })
-  it('307: las de un proveedor «sin factura física» van en su grupo, con su línea y el rojo una semana después de la espera', async () => {
+  it('308: las de un proveedor «sin factura física» van en su grupo, con su línea y el rojo una semana después de la espera', async () => {
     H.respuestas.fe_sueltas = lista([fila('a1', 'sin_foto', 4),
       fila('f1', 'sin_foto', 33, { sin_papel: true, dias_aviso: 30 }), fila('f2', 'sin_foto', 40, { sin_papel: true, dias_aviso: 30 })])
     pantalla()

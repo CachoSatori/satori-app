@@ -1,5 +1,5 @@
-// Mig 307 — contrato app ↔ base: la RPC de la marca existe con esos parámetros, solo para authenticated (sin anon), la tabla
-// que lee la ficha tiene esas columnas, los campos nuevos de Facturas sueltas salen de la base, y la 307 no escribe en Caja.
+// Mig 308 — contrato app ↔ base: la RPC de la marca existe con esos parámetros, solo para authenticated (sin anon), la tabla
+// que lee la ficha tiene esas columnas, los campos nuevos de Facturas sueltas salen de la base, y la 308 no escribe en Caja.
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,11 +11,11 @@ vi.mock('../../shared/api/supabase', () => ({
 import { cambiarMarcaSinPapel, DIAS_OPCIONES, DIAS_POR_DEFECTO } from './sinFacturaFisica'
 import { leerResumen, leerSuelta } from '../../shared/fe/sueltas'
 
-const sql = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/307_proveedor_sin_factura_fisica.sql'), 'utf8')
+const sql = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/308_proveedor_sin_factura_fisica.sql'), 'utf8')
 beforeEach(() => { H.llamadas = []; H.resp = { data: null, error: null } })
 
-describe('307 · contrato', () => {
-  it('la RPC y sus parámetros son los de la 307, con grant a authenticated y revoke a anon', async () => {
+describe('308 · contrato', () => {
+  it('la RPC y sus parámetros son los de la 308, con grant a authenticated y revoke a anon', async () => {
     H.resp = { data: { resultado: 'marcado', activo: true, dias: 30, desde: '2026-12-22T15:00:00Z' }, error: null }
     expect(await cambiarMarcaSinPapel('p1', true, 30)).toEqual({ activo: true, dias: 30, desde: '2026-12-22T15:00:00Z' })
     const { fn, args } = H.llamadas[0]
@@ -39,7 +39,7 @@ describe('307 · contrato', () => {
     expect(leerSuelta({ id: 'x', caso: 'sin_foto', dias: 31, sin_papel: true, dias_aviso: 30 })).toMatchObject({ sin_papel: true, dias_aviso: 30 })
     expect(leerResumen({ total: 3, sin_pago: 2 }).sin_pago).toBe(2)
   })
-  it('la 307 no escribe en Caja ni llama a pg_net', () => {
+  it('la 308 no escribe en Caja ni llama a pg_net', () => {
     const codigo = sql.split('\n').filter(l => !l.trim().startsWith('--')).join('\n')   // el encabezado dice lo que NO toca
     expect(codigo).not.toMatch(/(insert into|update|delete from)\s+public\.cash_movements/i)
     expect(codigo).not.toMatch(/pg_net|net\.http/i)

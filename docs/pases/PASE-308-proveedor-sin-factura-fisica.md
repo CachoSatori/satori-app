@@ -1,9 +1,10 @@
-# PASE-307 · Proveedor que se paga sin factura física (Facturas sueltas) — CON FIRMA
+# PASE-308 · Proveedor que se paga sin factura física (Facturas sueltas) — CON FIRMA
 
 > **Firma del dueño con el SHA de cabeza del PR** y Gate verde de ese SHA. Entra por **merge → Branching** (regla 1). Rama
 > `claude/proveedor-sin-factura-fisica`, con las pantallas en el mismo PR (una firma y una validación).
 >
-> **Numeración:** va después de la 306 (#631, ya mergeado). La guarda de la 307 no depende de la 306.
+> **Numeración:** se armó como 307; la 307 quedó para el cierre del conteo (#635) y esta pasó a **308** (R16, 22-dic). No depende de la
+> 306 ni de la 307: si entra antes que la 307, la 307 se renumera en su PR.
 
 ## Por qué
 
@@ -37,20 +38,22 @@ la lista con avisos que nadie puede resolver con una foto.
 
 | Función (cuerpo de) | antes (274) | después |
 |---|---|---|
-| `_fe_sueltas_calc` | `0a1045dc498a8ecf323a0b8df7ea8931` | `bfb7176a033a6743f7b17b90342fe37d` |
-| `fe_sueltas` | `350c50a28f288b91921883fcc079f3dc` | `bf766b62d18b787e82a1594696eedef5` |
-| `fe_sueltas_resumen` | `71a668651dd096b67fa21a9e426c1aa4` | `b656f57ac4ba2a20a2094585722adb8e` |
+| `_fe_sueltas_calc` | `0a1045dc498a8ecf323a0b8df7ea8931` | `315683caa54577f271d7a24930280479` |
+| `fe_sueltas` | `350c50a28f288b91921883fcc079f3dc` | `e01b862bc2201c2f690b96f25a907009` |
+| `fe_sueltas_resumen` | `71a668651dd096b67fa21a9e426c1aa4` | `1a28b3cfe3c8a6590afdacc5802d8854` |
 | `fe_conciliacion` (no cambia) | `7d8d2d4acc86b578799a6570f55d6263` | igual |
 
-Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `34f6c5160dcf474d99d8c8d615e4f43b`.
+Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `e45c5b6fb69adff49ec2b0a49561fe75`.
 
 ## Prueba (22-dic)
 
 - **Prod (solo lectura, 22-dic ~14:30 -06:00):** ledger 304 · las 4 huellas de «antes» coinciden · la tabla no existe.
-- **Staging (22-dic, transacción descartada, sin dejar datos):** `scripts/sql/307_pruebas.py` → **307-OK, 38 casos**; caen las **7
-  mutaciones**; vuelta atrás (`307_rollback.sql`) devuelve los cuerpos con las huellas de la 274.
+- **Staging (22-dic, transacción descartada, sin dejar datos):** `scripts/sql/308_pruebas.py` (entonces 307) → **OK, 38 casos**; caen las **7
+  mutaciones**; vuelta atrás (`308_rollback.sql`) devuelve los cuerpos con las huellas de la 274.
+- **Renumeración:** los cuerpos de la 308 difieren de los probados en staging solo en el número dentro de comentarios y mensajes
+  (307 → 308, cambio mecánico); por eso cambiaron las huellas de «después». La lógica es la misma.
 - **P2:** staging con 300 facturas de prueba: lista 70 ms, resumen 64 ms. Prod hoy, con los cuerpos de la 274 (base de comparación,
-  sesión del owner, solo lectura): resumen ~0,8 s (la primera llamada en frío, ~2,3 s), lista de Santa Teresa ~0,37 s. La 307 suma un
+  sesión del owner, solo lectura): resumen ~0,8 s (la primera llamada en frío, ~2,3 s), lista de Santa Teresa ~0,37 s. La 308 suma un
   `left join` a una tabla de a lo sumo decenas de filas. Tope 2 s: **medir de nuevo en prod después del merge** (mismas consultas abajo).
 - **Pantallas:** pruebas de componente por rol (ficha del proveedor y lista), sin recorrer pantallas en staging.
 
@@ -58,7 +61,7 @@ Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `34f6c5160d
 
 ```sql
 begin read only;
-select max(version) from supabase_migrations.schema_migrations;                         -- antes 306 · después 307
+select max(version) from supabase_migrations.schema_migrations;                         -- antes 306 · después 308
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
  where pronamespace = 'public'::regnamespace
    and proname in ('_fe_sueltas_calc', 'fe_sueltas', 'fe_sueltas_resumen', 'fe_conciliacion', 'proveedor_sin_factura_fisica_marcar')
@@ -79,7 +82,7 @@ transferencia o con tarjeta, y elegir los días.
 
 ## Vuelta atrás
 
-`scripts/sql/307_rollback.sql`, como migración nueva (regla 10): borra la RPC, quita permisos a la tabla (queda como rastro) y devuelve
+`scripts/sql/308_rollback.sql`, como migración nueva (regla 10): borra la RPC, quita permisos a la tabla (queda como rastro) y devuelve
 los tres cuerpos de la 274 tal cual. Las facturas marcadas vuelven a avisar como «sin foto» a los 3 días.
 
 ## Nota aparte (no es de esta migración)

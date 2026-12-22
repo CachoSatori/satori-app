@@ -1,5 +1,5 @@
 -- ╔══════════════════════════════════════════════════════════════════════════════════════╗
--- ║ 307 · Proveedor «sin factura física»: Facturas sueltas espera el pago, no la foto      ║
+-- ║ 308 · Proveedor «sin factura física»: Facturas sueltas espera el pago, no la foto      ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- ⛔ Lleva la firma del dueño antes del merge. Pedido del dueño (22-dic, en el hilo de Facturas sueltas): hay proveedores que
@@ -25,20 +25,20 @@
 -- NO toca: fe_conciliacion, la 272 (su exclusión sigue), _fe_suelta_validar, fe_suelta_posponer, fe_suelta_descartar,
 --   fe_suelta_deshacer, fe_suelta_estado, el disparador de la 288, las tablas de decisiones, sagrados, cash_movements (I5),
 --   pg_net. Guarda (R13): md5 sin espacios de los cuerpos VIVOS leídos en PROD y en staging (solo lectura, 22-dic, iguales).
--- Vuelta atrás: scripts/sql/307_rollback.sql. Pruebas: scripts/sql/307_pruebas.py. PASE: docs/pases/PASE-307-proveedor-sin-factura-fisica.md.
+-- Vuelta atrás: scripts/sql/308_rollback.sql. Pruebas: scripts/sql/308_pruebas.py. PASE: docs/pases/PASE-308-proveedor-sin-factura-fisica.md.
 
 begin;
 
 -- ── 0. Guarda ─────────────────────────────────────────────────────────────────────────────────────────────────────
-do $guarda307$
+do $guarda308$
 declare
   f record;
 begin
-  if exists (select 1 from supabase_migrations.schema_migrations where version = '307') then
-    raise exception '307: la 307 ya está en el ledger: se para sin tocar nada';
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '308') then
+    raise exception '308: la 308 ya está en el ledger: se para sin tocar nada';
   end if;
   if not exists (select 1 from supabase_migrations.schema_migrations where version = '288') then
-    raise exception '307: falta la 288 en el ledger: se para sin tocar nada';
+    raise exception '308: falta la 288 en el ledger: se para sin tocar nada';
   end if;
   for f in select * from (values
       ('public._fe_sueltas_calc(text)',  '0a1045dc498a8ecf323a0b8df7ea8931'),
@@ -47,18 +47,18 @@ begin
       ('public.fe_conciliacion(text,integer)', '7d8d2d4acc86b578799a6570f55d6263')) x(fn, md5) loop
     if to_regprocedure(f.fn) is null
        or (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p where p.oid = to_regprocedure(f.fn)) is distinct from f.md5 then
-      raise exception '307: % no es la esperada (md5 distinto o falta): se para sin tocar nada', f.fn;
+      raise exception '308: % no es la esperada (md5 distinto o falta): se para sin tocar nada', f.fn;
     end if;
   end loop;
   if to_regclass('public.suppliers_bitacora') is null or to_regclass('public.proveedor_fe_pendiente_marca') is null then
-    raise exception '307: falta algo de la 215/272: se para sin tocar nada';
+    raise exception '308: falta algo de la 215/272: se para sin tocar nada';
   end if;
   if to_regclass('public.proveedor_sin_factura_fisica') is not null
      or to_regprocedure('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)') is not null then
-    raise exception '307: ya existen la tabla o la función de la 307: se para sin tocar nada';
+    raise exception '308: ya existen la tabla o la función de la 308: se para sin tocar nada';
   end if;
 end
-$guarda307$;
+$guarda308$;
 
 -- ── 1. La marca del proveedor (bitácora: una fila por cambio) ───────────────────────────────────────────────────────
 create table public.proveedor_sin_factura_fisica (
@@ -81,7 +81,7 @@ grant select on public.proveedor_sin_factura_fisica to authenticated;
 create policy proveedor_sin_factura_fisica_leer on public.proveedor_sin_factura_fisica for select to authenticated
   using ((select public.get_my_role())::text in ('owner', 'manager', 'cajero', 'contador'));
 comment on table public.proveedor_sin_factura_fisica is
-  'Mig 307. Marca «Se paga sin factura física» por proveedor: una fila por cambio (la vigente manda; activo = puesta). Facturas sueltas no pide foto de sus facturas: avisa si pasan «dias» desde la emisión sin pago unido. Solo la escribe proveedor_sin_factura_fisica_marcar (owner).';
+  'Mig 308. Marca «Se paga sin factura física» por proveedor: una fila por cambio (la vigente manda; activo = puesta). Facturas sueltas no pide foto de sus facturas: avisa si pasan «dias» desde la emisión sin pago unido. Solo la escribe proveedor_sin_factura_fisica_marcar (owner).';
 
 -- ── 2. Poner o sacar la marca (solo owner) ──────────────────────────────────────────────────────────────────────────
 create function public.proveedor_sin_factura_fisica_marcar(p_supplier uuid, p_activo boolean, p_dias integer default 30,
@@ -110,7 +110,7 @@ begin
   if v_dias not between 7 and 90 then
     raise exception 'DIAS_INVALIDOS: los días de espera van de 7 a 90' using errcode = '22023';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('sin-factura-fisica:' || p_supplier::text, 307));
+  perform pg_advisory_xact_lock(hashtextextended('sin-factura-fisica:' || p_supplier::text, 308));
   select * into v_s from public.suppliers s where s.id = p_supplier;
   if not found then
     raise exception 'No existe ese proveedor' using errcode = '22023';
@@ -141,7 +141,7 @@ $function$;
 revoke all on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text) from public, anon, authenticated;
 grant execute on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text) to authenticated;
 comment on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text) is
-  'Mig 307. Pone (activo true, con los días de espera: 7 a 90) o saca la marca «Se paga sin factura física» de un proveedor. Solo owner. Deja la fila vieja como no vigente y una línea en suppliers_bitacora (columna sin_factura_fisica). Vale para todas sus facturas, también las ya llegadas.';
+  'Mig 308. Pone (activo true, con los días de espera: 7 a 90) o saca la marca «Se paga sin factura física» de un proveedor. Solo owner. Deja la fila vieja como no vigente y una línea en suppliers_bitacora (columna sin_factura_fisica). Vale para todas sus facturas, también las ya llegadas.';
 
 -- ── 3. El cálculo: con la marca, espera los días de la marca (sin pago unido) en lugar de 3 ─────────────────────────
 create or replace function public._fe_sueltas_calc(p_local text)
@@ -188,7 +188,7 @@ begin
   k as materialized (
     select z.ced, public._fe_emisor_con_destino(z.ced) as con_destino from (select distinct c1.ced from c1 where c1.ced is not null) z
   ),
-  sp as materialized (                                                          -- 307: «se paga sin factura física»
+  sp as materialized (                                                          -- 308: «se paga sin factura física»
     select m.supplier_id, m.dias from public.proveedor_sin_factura_fisica m where m.vigente and m.activo
   )
   select c1.id, c1.loc,
@@ -199,7 +199,7 @@ begin
    where (not k.con_destino)                                                     -- caso 1: apenas llega
       or (k.con_destino and c1.sup is not null                                   -- caso 2: con proveedor
           and c1.estado in ('espera_recepcion', 'fe_sin_recepcion')
-          and v_hoy - c1.fem >= coalesce(sp.dias, 3)                             -- 307: con la marca, sus días (sin pago unido)
+          and v_hoy - c1.fem >= coalesce(sp.dias, 3)                             -- 308: con la marca, sus días (sin pago unido)
           and not exists (select 1 from public.proveedor_fe_pendiente_marca m      -- 272: genera su pendiente
                            where m.supplier_id = c1.sup and m.vigente and m.activo));
 end
@@ -230,7 +230,7 @@ begin
         from public.fe_aviso_suelta a where a.comprobante_id in (select s.comprobante_id from s) group by a.comprobante_id
     ),
     abiertas as (
-      select s.*, coalesce(v.veces, 0) as veces, sp.dias as dias_aviso                -- 307: la marca del proveedor
+      select s.*, coalesce(v.veces, 0) as veces, sp.dias as dias_aviso                -- 308: la marca del proveedor
         from s left join v on v.comprobante_id = s.comprobante_id
         left join public.proveedor_sin_factura_fisica sp on s.caso = 'sin_foto' and sp.supplier_id = s.supplier_id and sp.vigente and sp.activo
        where public._fe_suelta_pospuesta(s.comprobante_id) is null
@@ -285,7 +285,7 @@ begin
     with s0 as materialized (
       select * from public._fe_sueltas_calc(null) x where public._fe_suelta_pospuesta(x.comprobante_id) is null
     ),
-    s as (                                                                       -- 307: la marca del proveedor
+    s as (                                                                       -- 308: la marca del proveedor
       select s0.*, sp.dias as dias_aviso from s0
         left join public.proveedor_sin_factura_fisica sp on s0.caso = 'sin_foto' and sp.supplier_id = s0.supplier_id and sp.vigente and sp.activo
     ),
@@ -306,31 +306,31 @@ end
 $$;
 
 comment on function public.fe_sueltas(text) is
-  'Mig 274 (307: cada abierta dice sin_papel y dias_aviso). Facturas electrónicas sueltas de un local (caso emisor: no conocemos al emisor; caso sin_foto: con proveedor, sin foto hace 3 días, o sin pago unido pasados los días de la marca «sin factura física» de la 307) + «Resueltas (30 días)». Owner y contador cualquier local; manager el suyo. Solo lectura.';
+  'Mig 274 (308: cada abierta dice sin_papel y dias_aviso). Facturas electrónicas sueltas de un local (caso emisor: no conocemos al emisor; caso sin_foto: con proveedor, sin foto hace 3 días, o sin pago unido pasados los días de la marca «sin factura física» de la 308) + «Resueltas (30 días)». Owner y contador cualquier local; manager el suyo. Solo lectura.';
 comment on function public.fe_sueltas_resumen() is
-  'Mig 274 (307: sin_pago aparte). Tarjeta del Inicio: cuántas facturas sueltas (sin las pospuestas) por local: sin foto, sin pago (proveedores «sin factura física»), de un emisor que no conocemos y viejas (más de 7 días; con la marca, 7 días más que su espera). Solo lectura.';
+  'Mig 274 (308: sin_pago aparte). Tarjeta del Inicio: cuántas facturas sueltas (sin las pospuestas) por local: sin foto, sin pago (proveedores «sin factura física»), de un emisor que no conocemos y viejas (más de 7 días; con la marca, 7 días más que su espera). Solo lectura.';
 
 -- ── 6. Huella ──────────────────────────────────────────────────────────────────────────────────────────────────────
-do $huella307$
+do $huella308$
 begin
   if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
               where n.nspname = 'public' and p.proname in ('fe_sueltas', 'fe_sueltas_resumen', '_fe_sueltas_calc', 'proveedor_sin_factura_fisica_marcar')
                 and (not p.prosecdef or p.proconfig is null or not ('search_path=public, pg_temp' = any (p.proconfig))
                      or has_function_privilege('anon', p.oid, 'execute'))) then
-    raise exception '307: alguna función no es SECURITY DEFINER con search_path fijo, o anon la puede ejecutar';
+    raise exception '308: alguna función no es SECURITY DEFINER con search_path fijo, o anon la puede ejecutar';
   end if;
   if has_function_privilege('authenticated', 'public._fe_sueltas_calc(text)', 'execute') then
-    raise exception '307: _fe_sueltas_calc quedó ejecutable por authenticated';
+    raise exception '308: _fe_sueltas_calc quedó ejecutable por authenticated';
   end if;
   if not has_function_privilege('authenticated', 'public.fe_sueltas(text)', 'execute')
      or not has_function_privilege('authenticated', 'public.fe_sueltas_resumen()', 'execute') then
-    raise exception '307: fe_sueltas o fe_sueltas_resumen perdieron el grant a authenticated';
+    raise exception '308: fe_sueltas o fe_sueltas_resumen perdieron el grant a authenticated';
   end if;
   if (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p
        where p.oid = 'public.fe_conciliacion(text,integer)'::regprocedure) is distinct from '7d8d2d4acc86b578799a6570f55d6263' then
-    raise exception '307: fe_conciliacion cambió (no debía tocarse)';
+    raise exception '308: fe_conciliacion cambió (no debía tocarse)';
   end if;
 end
-$huella307$;
+$huella308$;
 
 commit;

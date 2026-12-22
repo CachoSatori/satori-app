@@ -8,7 +8,7 @@
  * de la lista; «Otro» con nota). Un emisor que no conocemos lo descartan solo el dueño o el contador. Abajo, «Resueltas
  * (30 días)» con «Deshacer». Nada de esto toca Caja ni pagos (I5).
  *
- * Mig 307: las facturas de un proveedor marcado «se paga sin factura física» (ficha del proveedor) no piden foto: aparecen
+ * Mig 308: las facturas de un proveedor marcado «se paga sin factura física» (ficha del proveedor) no piden foto: aparecen
  * en su propio grupo, «Sin factura física y sin pago», recién cuando pasaron los días de la marca sin pago unido. En rojo,
  * una semana después de eso.
  */

@@ -129,8 +129,8 @@ describe('288 · fase 2', () => {
   })
 })
 
-describe('307 · proveedor «sin factura física»', () => {
-  it('lee sin_papel y dias_aviso solo en «sin foto» con días válidos; sin la 307 es una «sin foto» de siempre', () => {
+describe('308 · proveedor «sin factura física»', () => {
+  it('lee sin_papel y dias_aviso solo en «sin foto» con días válidos; sin la 308 es una «sin foto» de siempre', () => {
     expect(leerSuelta({ id: 'a', caso: 'sin_foto', dias: 31, sin_papel: true, dias_aviso: 30 })).toMatchObject({ sin_papel: true, dias_aviso: 30 })
     expect(leerSuelta({ id: 'a', caso: 'sin_foto', dias: 5 })).toMatchObject({ sin_papel: false, dias_aviso: null })
     expect(leerSuelta({ id: 'a', caso: 'emisor', dias: 5, sin_papel: true, dias_aviso: 30 })).toMatchObject({ sin_papel: false, dias_aviso: null })
@@ -155,6 +155,6 @@ describe('307 · proveedor «sin factura física»', () => {
     expect(detalleTarjeta({ sin_foto: 0, sin_pago: 2, emisor: 0 })).toBe('2 sin pago')
     expect(leerResumen({ total: 3, sin_foto: 1, sin_pago: 2, locales: [{ location_id: 'l', total: 3, sin_pago: 2 }] }))
       .toMatchObject({ sin_pago: 2, locales: [{ sin_pago: 2 }] })
-    expect(leerResumen({ total: 1, sin_foto: 1 }).sin_pago).toBe(0)   // sin la 307
+    expect(leerResumen({ total: 1, sin_foto: 1 }).sin_pago).toBe(0)   // sin la 308
   })
 })

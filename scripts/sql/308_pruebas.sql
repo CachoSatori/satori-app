@@ -1,33 +1,33 @@
--- 307_pruebas · Proveedor «sin factura física»: Facturas sueltas espera el pago, no la foto.
+-- 308_pruebas · Proveedor «sin factura física»: Facturas sueltas espera el pago, no la foto.
 -- STAGING en UNA transacción descartada: arma datos ficticios, guarda lo que dan fe_sueltas y fe_sueltas_resumen de la 274, aplica la
--- 307, exige lo mismo sin marcas, corre los casos, cada MUTACIÓN (función rota a propósito en una subtransacción que se deshace), mide
+-- 308, exige lo mismo sin marcas, corre los casos, cada MUTACIÓN (función rota a propósito en una subtransacción que se deshace), mide
 -- P2, aplica el rollback y termina en un error que descarta todo. Nunca prod.
--- Se arma con scripts/sql/307_pruebas.py y se corre con el conector. Resultado: «307-OK …» o «307-FALLAN …».
+-- Se arma con scripts/sql/308_pruebas.py y se corre con el conector. Resultado: «308-OK …» o «308-FALLAN …».
 --
--- MARCADORES: «-- @@307@@» → cuerpo de la 307 sin begin/commit; «-- @@307R@@» → cuerpo del rollback sin begin/commit.
+-- MARCADORES: «-- @@308@@» → cuerpo de la 308 sin begin/commit; «-- @@308R@@» → cuerpo del rollback sin begin/commit.
 --
--- Todo ficticio. Local p307a. OW owner (el primero activo) · CO contador · MA manager de p307a · CA cajero de p307a.
--- Proveedores S1 (normal), S2 (el que se marca), S3 (con la marca de la 272 y la de la 307), S4 (dado de baja). Emisor 9 sin
+-- Todo ficticio. Local p308a. OW owner (el primero activo) · CO contador · MA manager de p308a · CA cajero de p308a.
+-- Proveedores S1 (normal), S2 (el que se marca), S3 (con la marca de la 272 y la de la 308), S4 (dado de baja). Emisor 9 sin
 -- proveedor (caso «emisor»).
 begin;
-create temp table _r307 (n serial, caso text, ok boolean, detalle text) on commit drop;
+create temp table _r308 (n serial, caso text, ok boolean, detalle text) on commit drop;
 create function pg_temp.r(p_caso text, p_ok boolean, p_det text default null) returns void language sql as $f$
-  insert into _r307 (caso, ok, detalle) values (p_caso, coalesce(p_ok, false), p_det) $f$;
-create temp table _k307 (k text primary key, id uuid) on commit drop;
-grant select on _k307 to anon, authenticated;
-create function pg_temp.k(p_k text) returns uuid language sql stable as $f$ select id from _k307 where k = p_k $f$;
-create sequence pg_temp.s307 start 100;
-insert into _k307 (k, id) values
+  insert into _r308 (caso, ok, detalle) values (p_caso, coalesce(p_ok, false), p_det) $f$;
+create temp table _k308 (k text primary key, id uuid) on commit drop;
+grant select on _k308 to anon, authenticated;
+create function pg_temp.k(p_k text) returns uuid language sql stable as $f$ select id from _k308 where k = p_k $f$;
+create sequence pg_temp.s308 start 100;
+insert into _k308 (k, id) values
   ('OW', (select p.id from public.profiles p where p.is_active and p.role::text = 'owner' order by p.id limit 1)),
   ('CO', '00000000-0000-4000-8307-0000000000c0'), ('MA', '00000000-0000-4000-8307-0000000000ba'),
   ('CA', '00000000-0000-4000-8307-0000000000ca');
-insert into public.locations (id, name) values ('p307a', 'Local Ficticio 307') on conflict (id) do nothing;
+insert into public.locations (id, name) values ('p308a', 'Local Ficticio 308') on conflict (id) do nothing;
 insert into auth.users (id, raw_user_meta_data)
-select id, json_build_object('full_name', 'Ficticio 307 ' || k)::jsonb from _k307 where k in ('CO', 'MA', 'CA');
+select id, json_build_object('full_name', 'Ficticio 308 ' || k)::jsonb from _k308 where k in ('CO', 'MA', 'CA');
 update public.profiles p set role = x.rol::public.user_role, is_active = true
   from (values ('CO', 'contador'), ('MA', 'manager'), ('CA', 'cajero')) x(k, rol)
  where p.id = pg_temp.k(x.k);
-insert into public.profile_locations (profile_id, location_id, principal) values (pg_temp.k('MA'), 'p307a', true), (pg_temp.k('CA'), 'p307a', true);
+insert into public.profile_locations (profile_id, location_id, principal) values (pg_temp.k('MA'), 'p308a', true), (pg_temp.k('CA'), 'p308a', true);
 -- el arranque del aviso (274) y el corte FE histórico (209) se corren 60 y 90 días atrás: las facturas de prueba tienen hasta 45 días
 update public.fe_ajustes set sueltas_desde = (now() at time zone 'America/Costa_Rica')::date - 60, corte_historico = now() - interval '90 days' where id;
 
@@ -73,39 +73,39 @@ create function pg_temp.prov(k text, n integer) returns void language plpgsql as
 declare i uuid := ('00000000-0000-4000-8307-0000000c' || lpad(n::text, 4, '0'))::uuid;
 begin
   perform set_config('satori.proveedor_231', 'si', true);
-  insert into public.suppliers (id, name, cedula) values (i, 'Proveedor de prueba 307-' || n, pg_temp.ced(n));
+  insert into public.suppliers (id, name, cedula) values (i, 'Proveedor de prueba 308-' || n, pg_temp.ced(n));
   perform set_config('satori.proveedor_231', '', true);
   insert into public.fe_emisor_proveedor (cedula, supplier_id, activo, actualizado_en) values (pg_temp.ced(n), i, true, now())
     on conflict (cedula) do update set supplier_id = excluded.supplier_id, activo = true;
-  insert into _k307 values (k, i);
+  insert into _k308 values (k, i);
 end $$;
--- FE `k` del emisor `emisor`, emitida hace `dias` días (misma hora), en p307a
+-- FE `k` del emisor `emisor`, emitida hace `dias` días (misma hora), en p308a
 create function pg_temp.fe(k text, emisor integer, dias integer, total numeric) returns uuid language plpgsql as $$
-declare i uuid; n integer := nextval('pg_temp.s307');
+declare i uuid; n integer := nextval('pg_temp.s308');
 begin
   insert into public.fe_comprobantes (location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, emisor_nombre,
                                       moneda, tipo_cambio, condicion_venta, plazo_credito, total_venta_neta, total_impuesto,
                                       total_comprobante, ref_clave, xml_path, xml_sha256, estado_parseo, motivo, fuente, recibido_en)
-  values ('p307a', pg_temp.clave(n), 'factura', '4.4', lpad(n::text, 20, '0'), now() - make_interval(days => dias), pg_temp.ced(emisor),
-          'Emisor de prueba 307-' || emisor, 'CRC', 1, '02', '30', total, 0, total, null, 'prueba-307/' || n || '.xml',
-          md5('307-' || n) || md5('307b-' || n), 'ok', null, 'prueba-307', now() - make_interval(days => dias))
+  values ('p308a', pg_temp.clave(n), 'factura', '4.4', lpad(n::text, 20, '0'), now() - make_interval(days => dias), pg_temp.ced(emisor),
+          'Emisor de prueba 308-' || emisor, 'CRC', 1, '02', '30', total, 0, total, null, 'prueba-308/' || n || '.xml',
+          md5('308-' || n) || md5('308b-' || n), 'ok', null, 'prueba-308', now() - make_interval(days => dias))
   returning id into i;
-  insert into _k307 as t values (k, i) on conflict on constraint _k307_pkey do update set id = excluded.id;
+  insert into _k308 as t values (k, i) on conflict on constraint _k308_pkey do update set id = excluded.id;
   return i;
 end $$;
-create function pg_temp.lista(u text) returns jsonb language sql as $f$ select pg_temp.como(pg_temp.k(u), 'public.fe_sueltas(''p307a'')') $f$;
+create function pg_temp.lista(u text) returns jsonb language sql as $f$ select pg_temp.como(pg_temp.k(u), 'public.fe_sueltas(''p308a'')') $f$;
 create function pg_temp.resumen(u text) returns jsonb language sql as $f$ select pg_temp.como(pg_temp.k(u), 'public.fe_sueltas_resumen()') $f$;
 -- lo del local de prueba en el resumen (el dueño ve también los locales reales de staging)
 create function pg_temp.rl(u text) returns jsonb language sql as $f$
-  select x from jsonb_array_elements(coalesce(pg_temp.resumen(u) -> 'locales', '[]')) x where x ->> 'location_id' = 'p307a' $f$;
+  select x from jsonb_array_elements(coalesce(pg_temp.resumen(u) -> 'locales', '[]')) x where x ->> 'location_id' = 'p308a' $f$;
 -- las abiertas como «K» o «K:30» (con la marca), ordenadas
 create function pg_temp.abiertas(u text default 'OW') returns text language sql as $f$
   select coalesce(string_agg(k.k || case when (x ->> 'sin_papel')::boolean then ':' || (x ->> 'dias_aviso') else '' end, ',' order by k.k), '')
-    from jsonb_array_elements(coalesce(pg_temp.lista(u) -> 'abiertas', '[]')) x join _k307 k on k.id = (x ->> 'id')::uuid $f$;
+    from jsonb_array_elements(coalesce(pg_temp.lista(u) -> 'abiertas', '[]')) x join _k308 k on k.id = (x ->> 'id')::uuid $f$;
 create function pg_temp.marcar(u text, s text, activo boolean, dias integer default 30) returns jsonb language sql as $f$
-  select pg_temp.como(pg_temp.k(u), format('public.proveedor_sin_factura_fisica_marcar(%L::uuid, %L, %s, %L)', pg_temp.k(s), activo, dias, 'prueba 307')) $f$;
+  select pg_temp.como(pg_temp.k(u), format('public.proveedor_sin_factura_fisica_marcar(%L::uuid, %L, %s, %L)', pg_temp.k(s), activo, dias, 'prueba 308')) $f$;
 
--- datos (ANTES de la 307)
+-- datos (ANTES de la 308)
 select pg_temp.prov('S1', 1);
 select pg_temp.prov('S2', 2);
 select pg_temp.prov('S3', 3);
@@ -121,23 +121,23 @@ select pg_temp.fe('M1', 3, 35, 30000);      -- S3 con la marca de la 272: nunca
 select pg_temp.fe('E1', 9, 1, 40000);       -- emisor que no conocemos: igual que antes
 insert into public.proveedor_fe_pendiente_marca (supplier_id, activo, por, rol) values (pg_temp.k('S3'), true, pg_temp.k('OW'), 'owner');
 insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, nota)
-select m.id, pg_temp.k('F3'), 'p307a', pg_temp.k('OW'), 'owner', 'prueba 307' from public.cash_movements m order by m.id limit 1;
+select m.id, pg_temp.k('F3'), 'p308a', pg_temp.k('OW'), 'owner', 'prueba 308' from public.cash_movements m order by m.id limit 1;
 create temp table _cm0 on commit drop as select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) as h from public.cash_movements m;
 create temp table _viejo on commit drop as
   select pg_temp.lista('OW') as lista_ow, pg_temp.lista('MA') as lista_ma, pg_temp.resumen('OW') as res_ow, pg_temp.resumen('MA') as res_ma;
--- quita las llaves nuevas de la 307 (para comparar con lo de la 274)
-create function pg_temp.sin307(j jsonb) returns jsonb language sql as $f$
+-- quita las llaves nuevas de la 308 (para comparar con lo de la 274)
+create function pg_temp.sin308(j jsonb) returns jsonb language sql as $f$
   select case when j ? 'abiertas' then jsonb_set(j, '{abiertas}', coalesce((select jsonb_agg(x - 'sin_papel' - 'dias_aviso') from jsonb_array_elements(j -> 'abiertas') x), '[]'))
               else (j - 'sin_pago') || jsonb_build_object('locales', coalesce((select jsonb_agg(x - 'sin_pago') from jsonb_array_elements(j -> 'locales') x), '[]')) end $f$;
 
--- @@307@@   (aquí va el cuerpo de la 307 sin begin/commit)
+-- @@308@@   (aquí va el cuerpo de la 308 sin begin/commit)
 
 -- ── sin marcas: lo mismo que la 274 ─────────────────────────────────────────────────────────────────────────────────
-select pg_temp.r('B1 antes de la 307 la lista era A1,E1,F1,F2,F4', (select string_agg(k.k, ',' order by k.k) from _viejo v, jsonb_array_elements(v.lista_ow -> 'abiertas') x join _k307 k on k.id = (x ->> 'id')::uuid) = 'A1,E1,F1,F2,F4');
+select pg_temp.r('B1 antes de la 308 la lista era A1,E1,F1,F2,F4', (select string_agg(k.k, ',' order by k.k) from _viejo v, jsonb_array_elements(v.lista_ow -> 'abiertas') x join _k308 k on k.id = (x ->> 'id')::uuid) = 'A1,E1,F1,F2,F4');
 select pg_temp.r('B2 sin marcas, fe_sueltas (dueño y encargado) da lo mismo que la 274, salvo las llaves nuevas',
-  (select pg_temp.sin307(pg_temp.lista('OW')) = v.lista_ow and pg_temp.sin307(pg_temp.lista('MA')) = v.lista_ma from _viejo v));
+  (select pg_temp.sin308(pg_temp.lista('OW')) = v.lista_ow and pg_temp.sin308(pg_temp.lista('MA')) = v.lista_ma from _viejo v));
 select pg_temp.r('B3 sin marcas, el resumen da lo mismo que la 274 y sin_pago = 0',
-  (select pg_temp.sin307(pg_temp.resumen('OW')) = v.res_ow and pg_temp.sin307(pg_temp.resumen('MA')) = v.res_ma and (pg_temp.resumen('OW') ->> 'sin_pago')::int = 0 from _viejo v),
+  (select pg_temp.sin308(pg_temp.resumen('OW')) = v.res_ow and pg_temp.sin308(pg_temp.resumen('MA')) = v.res_ma and (pg_temp.resumen('OW') ->> 'sin_pago')::int = 0 from _viejo v),
   pg_temp.resumen('OW')::text);
 select pg_temp.r('B4 sin marcas, cada abierta dice sin_papel false y dias_aviso null', pg_temp.abiertas() = 'A1,E1,F1,F2,F4'
   and (select bool_and(x -> 'sin_papel' = 'false' and x -> 'dias_aviso' = 'null') from jsonb_array_elements(pg_temp.lista('OW') -> 'abiertas') x));
@@ -199,7 +199,7 @@ select pg_temp.r('S1b F1 vuelve como «sin foto»; bitácora si · 30 días → 
 select pg_temp.r('S2 ninguna de estas pruebas tocó cash_movements (I5)', (select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) from public.cash_movements m) = (select h from _cm0));
 
 -- ── mutaciones ───────────────────────────────────────────────────────────────────────────────────────────────────────
-create temp table _m307 (mut text, cae boolean) on commit drop;
+create temp table _m308 (mut text, cae boolean) on commit drop;
 create function pg_temp.mutar(p_nombre text, p_fn text, p_de text, p_a text, p_chequeo text) returns void language plpgsql as $f$
 declare v_def text; v_ok boolean;
 begin
@@ -207,7 +207,7 @@ begin
     execute 'select (' || p_chequeo || ')' into v_ok;
     raise exception '%', case when v_ok then 'SANO' else 'sin mutar ya no se cumple' end;
   exception when others then
-    if sqlerrm <> 'SANO' then insert into _m307 values (p_nombre || ' (' || left(sqlerrm, 90) || ')', false); return; end if;
+    if sqlerrm <> 'SANO' then insert into _m308 values (p_nombre || ' (' || left(sqlerrm, 90) || ')', false); return; end if;
   end;
   begin
     select pg_get_functiondef(p_fn::regprocedure) into v_def;
@@ -216,7 +216,7 @@ begin
     execute 'select (' || p_chequeo || ')' into v_ok;
     raise exception '%', case when v_ok then 'MUT:se_cumple' else 'MUT:cae' end;
   exception when others then
-    insert into _m307 values (p_nombre || case when sqlerrm like 'MUT:%' then '' else ' (' || left(sqlerrm, 90) || ')' end,
+    insert into _m308 values (p_nombre || case when sqlerrm like 'MUT:%' then '' else ' (' || left(sqlerrm, 90) || ')' end,
                               coalesce(sqlerrm = 'MUT:cae', false));
   end;
 end $f$;
@@ -240,7 +240,7 @@ select pg_temp.mutar('m7 sin bitácora', 'public.proveedor_sin_factura_fisica_ma
 select pg_temp.marcar('OW', 'S1', false);
 select pg_temp.r('M8 después de las mutaciones todo sigue igual (S1 sin marca)', pg_temp.abiertas() = 'A1,E1,F5:30', pg_temp.abiertas());
 
--- ── P2: 300 FE más en p307a (150 de S2 marcada, 150 de S1) y tiempo de fe_sueltas / fe_sueltas_resumen ────────────────
+-- ── P2: 300 FE más en p308a (150 de S2 marcada, 150 de S1) y tiempo de fe_sueltas / fe_sueltas_resumen ────────────────
 create temp table _p2 (que text, ms numeric) on commit drop;
 do $p2$
 declare t0 timestamptz; i integer; j jsonb;
@@ -256,7 +256,7 @@ select pg_temp.r('P2 con volumen: S1 suma 150 «sin foto» y S2 suma solo las de
   pg_temp.rl('OW') @> '{"sin_foto": 151, "sin_pago": 70}', pg_temp.rl('OW')::text);
 
 -- ── vuelta atrás ─────────────────────────────────────────────────────────────────────────────────────────────────────
--- @@307R@@   (aquí va el cuerpo del rollback sin begin/commit)
+-- @@308R@@   (aquí va el cuerpo del rollback sin begin/commit)
 select pg_temp.r('R1 rollback: las tres funciones vuelven al md5 de la 274, sin la función de marcar; la tabla queda sin acceso',
   (select string_agg(md5(regexp_replace(p.prosrc, '\s', '', 'g')), ',' order by p.proname collate "C") from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname in ('_fe_sueltas_calc', 'fe_sueltas', 'fe_sueltas_resumen'))
@@ -271,14 +271,14 @@ do $fin$
 declare v_ok int; v_esp int; v_mal text; v_mut text; v_mut_mal int; v_p2 text;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || left(detalle, 400) || ']', ''), ' | ') filter (where not ok)
-    into v_ok, v_esp, v_mal from _r307;
+    into v_ok, v_esp, v_mal from _r308;
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
-    into v_mut, v_mut_mal from _m307;
+    into v_mut, v_mut_mal from _m308;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
   if v_ok < v_esp or v_esp <> 38 or v_mut_mal > 0 then
-    raise exception '307-FALLAN: pasaron % de % (esperados 38) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+    raise exception '308-FALLAN: pasaron % de % (esperados 38) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
-  raise exception '307-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
+  raise exception '308-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end
 $fin$;
 rollback;

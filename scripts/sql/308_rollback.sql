@@ -1,24 +1,24 @@
--- 307 · Vuelta atrás: los cuerpos de la 274 de _fe_sueltas_calc, fe_sueltas y fe_sueltas_resumen (todas las facturas «sin foto» vuelven
+-- 308 · Vuelta atrás: los cuerpos de la 274 de _fe_sueltas_calc, fe_sueltas y fe_sueltas_resumen (todas las facturas «sin foto» vuelven
 -- a avisar a los 3 días, también las de proveedores marcados) y sin proveedor_sin_factura_fisica_marcar. La tabla queda, sin acceso, como
--- rastro de quién marcó qué. Las decisiones de «Facturas sueltas» no cambian (la 307 no las tocó). Con la 307 en el ledger de prod, va
+-- rastro de quién marcó qué. Las decisiones de «Facturas sueltas» no cambian (la 308 no las tocó). Con la 308 en el ledger de prod, va
 -- como migración nueva (regla 10).
 begin;
-do $guarda307r$
+do $guarda308r$
 declare v text;
 begin
   select string_agg(f.sig, ', ') into v
     from (values
-      ('public._fe_sueltas_calc(text)', 'bfb7176a033a6743f7b17b90342fe37d'),
-      ('public.fe_sueltas(text)', 'bf766b62d18b787e82a1594696eedef5'),
-      ('public.fe_sueltas_resumen()', 'b656f57ac4ba2a20a2094585722adb8e'),
-      ('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)', '34f6c5160dcf474d99d8c8d615e4f43b')) f(sig, huella)
+      ('public._fe_sueltas_calc(text)', '315683caa54577f271d7a24930280479'),
+      ('public.fe_sueltas(text)', 'e01b862bc2201c2f690b96f25a907009'),
+      ('public.fe_sueltas_resumen()', '1a28b3cfe3c8a6590afdacc5802d8854'),
+      ('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)', 'e45c5b6fb69adff49ec2b0a49561fe75')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
   if v is not null then
-    raise exception '307 rollback: no son las esperadas: %. Se para sin tocar nada', v;
+    raise exception '308 rollback: no son las esperadas: %. Se para sin tocar nada', v;
   end if;
 end
-$guarda307r$;
+$guarda308r$;
 
 drop function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text);
 revoke all on public.proveedor_sin_factura_fisica from public, anon, authenticated;

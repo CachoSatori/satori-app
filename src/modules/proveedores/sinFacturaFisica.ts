@@ -1,8 +1,8 @@
-// (22-dic, pedido del dueño, mig 307) «Se paga sin factura física». Proveedores que casi nunca traen factura en papel (a
+// (22-dic, pedido del dueño, mig 308) «Se paga sin factura física». Proveedores que casi nunca traen factura en papel (a
 // crédito y por transferencia, o con tarjeta): sus facturas electrónicas no van a «🧾 Facturas sueltas» como «sin foto» a
 // los 3 días; aparecen solo si pasan los días de espera de la marca sin pago unido. La pone o la saca solo el dueño (la
 // base lo exige: proveedor_sin_factura_fisica_marcar, 42501 para el resto); la leen owner, manager, cajero y contador.
-// Sin la 307 (o sin red) la marca se lee como «sin marca» y no hay error en la ficha.
+// Sin la 308 (o sin red) la marca se lee como «sin marca» y no hay error en la ficha.
 
 export interface MarcaSinPapel {
   activo: boolean
@@ -31,7 +31,7 @@ export const SIN_MARCA_PAPEL: MarcaSinPapel = { activo: false, dias: null, desde
 
 const diasValidos = (x: unknown): number | null => (typeof x === 'number' && Number.isInteger(x) && x >= 7 && x <= 90 ? x : null)
 
-/** La marca vigente del proveedor. Sin fila, sin la 307 o con error: sin marca. */
+/** La marca vigente del proveedor. Sin fila, sin la 308 o con error: sin marca. */
 export async function leerMarcaSinPapel(supplierId: string): Promise<MarcaSinPapel> {
   if (!supplierId) return SIN_MARCA_PAPEL
   try {

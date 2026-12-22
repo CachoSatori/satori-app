@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// (22-dic, mig 307) Ficha del proveedor → «Se paga sin factura física». Solo el dueño la cambia y elige los días. Datos ficticios.
+// (22-dic, mig 308) Ficha del proveedor → «Se paga sin factura física». Solo el dueño la cambia y elige los días. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 

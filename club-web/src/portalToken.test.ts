@@ -1,11 +1,11 @@
 // Revisión de seguridad #214, hallazgo 2: el token del portal sale de la barra de direcciones (como /b/).
 import { test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { crearTokenPortal, crearTokenPase, CLAVE_TOKEN_PORTAL, CLAVE_TOKEN_PASE, type Almacen } from './portalToken'
+import { ALTA_LISTA_MS, CLAVE_ALTA_LISTA, crearAltaLista, crearTokenPortal, crearTokenPase, CLAVE_TOKEN_PORTAL, CLAVE_TOKEN_PASE, type Almacen } from './portalToken'
 
 function almacen(): Almacen & { m: Map<string, string> } {
   const m = new Map<string, string>()
-  return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v) } }
+  return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v) }, removeItem: k => { m.delete(k) } }
 }
 function historial() {
   const urls: string[] = []
@@ -80,4 +80,43 @@ test('main.ts limpia /w/ ANTES de pintar la página del pase', () => {
   const ruta = main.slice(main.indexOf('function ruta()'), main.indexOf('document.querySelectorAll<HTMLButtonElement>(\'[data-lang]\').forEach(b => b.addEventListener'))
   expect(ruta).toMatch(/const tokW = tokenPase\(location\.pathname, history\)\n\s+if \(tokW\) return paginaPase\(tokW\)/)
   expect(ruta.indexOf('tokenPase(')).toBeLessThan(ruta.indexOf('location.pathname.match('))
+})
+
+// E8 · «¡Listo!» del alta sobrevive a la recarga de esta pestaña, por poco tiempo y con lo mínimo guardado.
+test('alta lista: guarda solo token y vencimiento; se recupera al recargar y vence a los 10 minutos', () => {
+  const al = almacen(); const tok = 'b'.repeat(64); let hora = 1_000_000
+  crearAltaLista(() => al, () => hora).guardar(tok)
+  expect(JSON.parse(al.m.get(CLAVE_ALTA_LISTA)!)).toEqual({ t: tok, h: hora + ALTA_LISTA_MS })
+  hora += ALTA_LISTA_MS - 1
+  expect(crearAltaLista(() => al, () => hora).leer(true)).toBe(tok)
+  hora += 1
+  expect(crearAltaLista(() => al, () => hora).leer(true)).toBeNull()
+  expect(al.m.size).toBe(0)
+  // un vencimiento más lejos que 10 minutos (reloj atrasado o dato tocado) no vale
+  al.m.set(CLAVE_ALTA_LISTA, JSON.stringify({ t: tok, h: hora + ALTA_LISTA_MS + 1 }))
+  expect(crearAltaLista(() => al, () => hora).leer(true)).toBeNull()
+})
+test('alta lista: abrir /alta de nuevo (sin recargar) la borra; borrar también; dato roto o sin storage no rompe', () => {
+  const al = almacen(); const tok = 'b'.repeat(64)
+  crearAltaLista(() => al).guardar(tok)
+  expect(crearAltaLista(() => al).leer(false)).toBeNull()
+  expect(al.m.size).toBe(0)
+  const a = crearAltaLista(() => al); a.guardar(tok); a.borrar()
+  expect(a.leer(true)).toBeNull(); expect(al.m.size).toBe(0)
+  for (const roto of ['{', '{"t":"/p/x","h":9e99}', 'null']) { al.m.set(CLAVE_ALTA_LISTA, roto); expect(crearAltaLista(() => al).leer(true)).toBeNull() }
+  const sin = crearAltaLista(() => null); sin.guardar(tok)
+  expect(sin.leer(false)).toBe(tok)   // en pantalla: cambiar de idioma no la pierde
+})
+
+test('portal: olvidar lo borra de memoria y pestaña; soltarSiCambio avisa si en la pestaña ya no está el mismo', () => {
+  const al = almacen(); const hi = historial(); const tp = crearTokenPortal(() => al)
+  tp(`/p/${TOK}`, hi)
+  expect(tp.soltarSiCambio()).toBe(false)
+  expect(tp('/p/', hi)).toBe(TOK)
+  al.m.set(CLAVE_TOKEN_PORTAL, 'deotrapersona')
+  expect(tp.soltarSiCambio()).toBe(true)
+  expect(tp('/p/', hi)).toBe('deotrapersona')
+  tp.olvidar()
+  expect(al.m.size).toBe(0)
+  expect(tp('/p/', hi)).toBeNull()
 })

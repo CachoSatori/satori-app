@@ -12,6 +12,8 @@ const H = vi.hoisted(() => ({
   ventas: {} as Record<string, number>, rangos: [] as string[][], ventasFalla: (() => false) as (desde: string) => boolean,
   excepciones: 0 as number | Error, alertas: [] as unknown[] | Error, trabada: null as Promise<void> | null,
 }))
+// 307: sin conteos por cerrar (lo cubre HomePage.render.test.tsx)
+vi.mock('../shared/api/invCierre', () => ({ cierresPendientes: async () => [] }))
 vi.mock('../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'p1', role: H.rol, is_active: true, full_name: 'Persona Ficticia' }, signOut: vi.fn() }) }))
 vi.mock('../shared/api/supabase', () => ({ supabase: { from: (t: string) => {
   let filas = [...(H.tablas[t] ?? [])], uno = false

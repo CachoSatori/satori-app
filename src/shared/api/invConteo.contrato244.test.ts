@@ -15,6 +15,7 @@ const sql251 = leer('supabase/migrations/251_inv_ubicar_productos.sql')
 const sql254 = leer('supabase/migrations/254_inv_conteo_permisos_reconteo.sql')
 const sql256 = leer('supabase/migrations/256_inv_conteo_menores_254.sql')
 const sql265 = leer('supabase/migrations/265_inv_conteo_agregar_aparato.sql')
+const sql307 = leer('supabase/migrations/307_conteo_cierre_jefe.sql')
 const cliente = leer('src/shared/api/invConteo.ts')
 const aparato = leer('src/modules/inventario/conteo/ConteoAparato.tsx')
 
@@ -60,7 +61,9 @@ describe('contrato 244 — cliente del conteo', () => {
     const anon265 = [...b265.slice(0, b265.indexOf('to anon, authenticated') + 30).matchAll(/'public\.(\w+)\(/g)].map(x => x[1])
     expect(anon265.sort()).toEqual(['inv_aparato_agregar', 'inv_aparato_productos'])
     const usadas = [...aparato.matchAll(/\b(aparato\w+)\(/g)].map(x => x[1])
-    expect(new Set(usadas)).toEqual(new Set(['aparatoCatalogo', 'aparatoVezPasada', 'aparatoEnviar', 'aparatoActivar', 'aparatoProductos', 'aparatoAgregar']))
+    expect(new Set(usadas)).toEqual(new Set(['aparatoCatalogo', 'aparatoVezPasada', 'aparatoEnviar', 'aparatoActivar', 'aparatoProductos', 'aparatoAgregar',
+      'aparatoCierreVer', 'aparatoCierreCerrar']))   // 307: las dos con grant a anon (la credencial es la llave)
+    for (const f of ['inv_aparato_cierre_ver', 'inv_aparato_cierre_cerrar']) expect(sql307).toMatch(new RegExp(`grant execute on function public\\.${f}\\([^)]*\\) to anon, authenticated`))
   })
 
   it('ninguna lectura directa pide costo, stock ni proveedor', () => {

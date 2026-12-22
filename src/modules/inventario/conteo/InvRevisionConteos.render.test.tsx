@@ -11,6 +11,8 @@ const H = vi.hoisted(() => ({
   stockLeer: vi.fn(),
 }))
 const H_CONSUMO = vi.hoisted(() => vi.fn())
+// 307: por defecto, una base sin el cierre del jefe (nada cambia en estas pruebas)
+vi.mock('../../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ ok: false, falta: true, error: '' }), cierreReabrir: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
@@ -208,8 +210,15 @@ describe('InvRevisionConteos', () => {
       await waitFor(() => expect(H.conteoRevision.mock.calls.length).toBeGreaterThan(llamadasAntes))
     })
 
-    it('el contador y quien no es gerencia no ven «Pedir reconteo»', async () => {
-      await abrirLugar('contador', 'u-c', APROBADO)
+    it('307: el contador pide reconteo, y nada más (ni «Aprobar» ni «Confirmar»); quien no es gerencia, ni eso', async () => {
+      const u = await abrirLugar('contador', 'u-c', APROBADO)
+      await u.click(screen.getByRole('button', { name: 'Pedir reconteo' }))
+      await u.type(screen.getByLabelText(/Motivo del reconteo/), 'mirar de nuevo')
+      await u.click(screen.getByRole('button', { name: 'Confirmar reconteo' }))
+      expect(H.conteoPedirReconteo).toHaveBeenCalledWith('e1', 'mirar de nuevo')
+      expect(screen.queryByRole('button', { name: /Aprobar/ })).toBeNull()
+      cleanup()
+      await abrirLugar('barman', 'u-b', APROBADO)
       expect(screen.queryByRole('button', { name: 'Pedir reconteo' })).toBeNull()
     })
 

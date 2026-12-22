@@ -40,14 +40,15 @@ con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube e
 | 304 | #617 | `8d715d09` | 23:37 |
 | 306 | #631 | `512d36d4` | 09:12 (22-dic) |
 
-La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303 no se usa (#614, frenado: toma número nuevo). La 305 no se usa (#619, frenado: toma número nuevo). La 307 está reservada para el cierre del conteo (#635). Próxima libre: 308. Las de la tabla hasta la 304 son del 21-dic. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
+La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303 no se usa (#614, frenado: toma número nuevo). La 305 no se usa (#619, frenado: toma número nuevo). La 307 es del cierre del conteo (#635). Próxima libre: 308. Las de la tabla hasta la 304 son del 21-dic. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
 
 ## ☁️ Edge, Cloudflare y agentes
 
 - **Funciones:** las declara `supabase/config.toml` (fuente única: qué funciones hay y el `verify_jwt` de cada una). `verify_jwt`
   **off** solo donde se llama sin JWT de usuario (`ingest-ndf` con `x-ingest-secret`, `club-pase` con portón `x-club-web`,
   `fe-ingesta` con `x-fe-secret`; `ingest-ndf-horas` —mig 253, modo «solo horas», entra con su firma— con el mismo
-  `x-ingest-secret`); el resto **on**. `ingest-punches` no existe en prod.
+  `x-ingest-secret`; `conteo-cierre-email` —mig 307, entra con su firma— con la credencial del aparato o la sesión de gerencia,
+  que valida la base); el resto **on**. `ingest-punches` no existe en prod.
 - Branching despliega desde `main` (regla 2) y reempaqueta todas en cada push: `ezbr_sha256` y versión cambian solos. Código:
   por contenido (`get_edge_function` contra `main`). Secretos: por su lista (nombre + huella).
 - **Cloudflare:** Pages `satori-club` y Worker `satori-club-api` (Workers Builds desde `main`; secretos a mano).

@@ -44,7 +44,7 @@ import { SumarSocioFicha } from './SumarSocio'
 import { AvisoAltaProvisional } from './ConfirmarAltaEscaneo'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { AplicarEnPos, ConfirmarRegistro } from './ConfirmarRegistro'
-import { anotarSinConfirmar, borrarSinConfirmar, esRechazoFinal, leerSinConfirmar, rechazoProbado, SIN_COMPROBAR } from './registroSinConfirmar'
+import { anotarSinConfirmar, borrarSinConfirmar, esRechazoFinal, leerSinConfirmar, operacionYaEntro, rechazoProbado, SIN_COMPROBAR } from './registroSinConfirmar'
 import { limitePersonas, MARCA_PROMO, nPersonasTxt, paxValido, PCT_BENEFICIO, personasDelPedido, textoAplicar, type BeneficioCaja } from './beneficioCaja'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
@@ -314,7 +314,7 @@ export default function Escanear() {
       // Sin prueba de que no quedó, el p_op se conserva: el reintento no duplica.
       const ce = aClubError(e)
       if (!idRegistro) setErrAccion(ce)
-      else if (!rechazoProbado(ce.pg, habiaDuda)) setErrAccion(new ErrorClub(ce.message, true, ce.pg && !ce.esRed ? SIN_COMPROBAR : null, ce.pg))
+      else if (!rechazoProbado(ce.pg, habiaDuda) || operacionYaEntro(ce.message)) setErrAccion(new ErrorClub(ce.message, true, ce.pg && !ce.esRed ? SIN_COMPROBAR : null, ce.pg))
       else {
         // Probado que no quedó. Lo que se corrija es OTRO registro, con otra operación: con la misma, la base
         // devolvería el resultado de la anterior (compara tarjeta y personas, no el pedido).

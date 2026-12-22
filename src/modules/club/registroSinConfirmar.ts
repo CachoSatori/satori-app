@@ -26,10 +26,11 @@ export function borrarSinConfirmar(usuario: string, b: BeneficioCaja, id: string
 
 /**
  * ¿Está PROBADO que no quedó registrado? La duda es la regla: sin prueba se conserva la operación y se reintenta la misma.
- * Nunca se decide por el texto del error. Solo cuentan los dos códigos que lanzan `club_cupon_usar` y `club_tarjeta_manual`
+ * Ningún texto alcanza como prueba. Solo cuentan los dos códigos que lanzan `club_cupon_usar` y `club_tarjeta_manual`
  * (ninguna atrapa excepciones, así que al lanzarlos Postgres deshace la transacción entera):
  *  · P0001 (`raise exception`): la función dijo que no DESPUÉS de buscar la operación y no encontrarla: ni este envío ni uno
- *    anterior quedaron.
+ *    anterior quedaron. Una excepción: «Esta operación ya se usó…» también sale con P0001 y dice lo contrario, que la
+ *    operación SÍ entró. La separa `operacionYaEntro`, que quien llama mira además de esto.
  *  · 42501 (sin permiso): prueba que ESTE envío no quedó, pero se contesta antes de buscar la operación: si ya había un envío
  *    sin respuesta, no dice nada de aquel y la duda sigue.
  * Todo lo demás es duda: la red, un 5xx o una respuesta sin código, PGRST… (sesión vencida, sin conexión a la base) y los
@@ -37,6 +38,13 @@ export function borrarSinConfirmar(usuario: string, b: BeneficioCaja, id: string
  */
 export const rechazoProbado = (pg: string | null, habiaDuda: boolean): boolean =>
   pg === 'P0001' || (pg === '42501' && !habiaDuda)
+
+/**
+ * La base encontró la operación guardada con otros datos: un envío anterior entró, así que es duda aunque venga con P0001. La
+ * función usa el mismo código para todo, y hoy solo el texto la distingue (un código propio pide una migración). El texto
+ * acá solo puede SUMAR duda, nunca descartar una operación.
+ */
+export const operacionYaEntro = (mensaje: string): boolean => /operaci[oó]n ya se us[oó]/i.test(mensaje)
 /** `ClubError.codigo` de una duda con motivo de la base (sesión vencida, permiso…): el cartel lo muestra. */
 export const SIN_COMPROBAR = 'SIN_COMPROBAR'
 

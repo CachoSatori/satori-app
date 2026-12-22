@@ -32,19 +32,29 @@ la lista con avisos que nadie puede resolver con una foto.
 - **`fe_sueltas_resumen`:** cuenta aparte `sin_pago` (total y por local); `sin_foto` ya no las cuenta; «viejas» usa N + 7 para las marcadas.
   La tarjeta del Inicio suma «N sin pago» al detalle.
   `viejas_sin_pago` dice cuántas de las «viejas» son de proveedores marcados: el Inicio no les dice «de más de 7 días».
-- **Unión de proveedores (menor del 22-dic):** disparador `trg_sin_factura_fisica_union` en `suppliers`, al escribir `fusionado_en`
-  (como el de la 262). La app no tiene herramienta para unir: es un script firmado (PASE-231 §6), que no mueve pagos ni las demás marcas.
+- **Unión de proveedores (decisión del dueño, 22-dic):** disparador `trg_sin_factura_fisica_union` en `suppliers`, al escribir
+  `fusionado_en`. **Una unión nunca apaga un aviso sola.** La app no tiene herramienta para unir: es un script firmado.
 
   | Absorbido | El que queda | Resultado en el que queda |
   |---|---|---|
-  | marcado, N días | sin ninguna decisión | marcado, N días |
+  | marcado, N días | sin decisión y sin facturas que ya avisan | marcado, N días |
+  | marcado | sin decisión y con alguna factura que ya avisa | sigue sin marca: se decide a mano en su ficha |
   | marcado, N días | marcado, M días | marcado, el plazo más corto (avisa antes) |
-  | marcado | el dueño se la sacó | sigue sin marca (avisa a los 3 días) |
+  | marcado | el dueño se la sacó | sigue sin marca |
   | sin marca | cualquiera | no cambia |
 
-  Es seguro: la marca solo decide cuándo avisa «Facturas sueltas»; no toca Caja ni pagos, y se puede sacar en la ficha. **Límites:** el
-  script tiene que escribir `fusionado_en` (el paso 4 de PASE-231, de antes de la 245, solo pone `is_active = false`: así la marca no
-  pasa); solo la primera unión; deshacerla no devuelve la marca. La marca de la 272 y las cuentas de la 275 siguen sin pasar solas.
+  - **«Ya avisa»:** sale de `_fe_sueltas_calc`, la cuenta de la tarjeta del Inicio: sin foto a los **3 días** o más y sin pago unido. No
+    es solo lo rojo (más de 7 días): con ese corte, la unión apagaría los avisos de 3 a 7 días. Las que están en «Más tarde»
+    también frenan, porque iban a volver a avisar.
+  - **Si no pasa:** la marca del absorbido queda como estaba y la bitácora del que queda dice por qué.
+  - **Quién une:** la fila y la bitácora quedan a nombre de quien unió; un script sin usuario queda como «sistema» (`por` vacío). El
+    contador puede escribir `fusionado_en` por la API (245, sin cambios), pero no mueve ninguna marca: no puede ponerla en la ficha.
+  - **Deshacer la unión** (`fusionado_en` → null) no mueve marcas: la que pasó **queda en el que la recibió** y el absorbido vuelve sin
+    ella; se corrigen a mano en cada ficha. Cambiar el destino tampoco las mueve.
+  - **El script de unión** cambia el paso 4 de PASE-231 §6 y va **antes** de mover la cédula (paso 3); si no, las facturas del absorbido
+    cuentan como del que queda y pueden frenar el pase: `update suppliers set is_active = false, fusionado_en = <el que queda> where id = <el absorbido>;`.
+    Sin `fusionado_en` la marca no pasa y no queda dicho por qué.
+  - No toca Caja ni pagos. La marca de la 272 y las cuentas de la 275 siguen sin pasar solas.
 - **Entre el deploy y la migración:** la ficha dice «Esta marca todavía no se puede usar…» y lo demás funciona igual.
 - **No cambia:** `fe_conciliacion`, el cruce, Caja, pagos, pendientes (I5: no escribe `cash_movements`), la 272, la 288, sagrados.
 - **Al aplicarla no cambia nada:** no hay proveedores marcados; con la tabla vacía las tres funciones dan lo mismo que la 274/288.
@@ -64,11 +74,11 @@ Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `e45c5b6fb6
 ## Prueba (22-dic)
 
 - **Prod (solo lectura, 22-dic ~14:30 -06:00):** ledger 304 · las 4 huellas de «antes» coinciden · la tabla no existe.
-- **Staging (22-dic, transacción descartada, sin dejar datos):** `scripts/sql/308_pruebas.py` (entonces 307) → **OK, 38 casos**; caen las **7
+- **Staging, primera versión (22-dic, transacción descartada, sin dejar datos):** `scripts/sql/308_pruebas.py` (entonces 307) → **OK, 38 casos**; caen las **7
   mutaciones**; vuelta atrás (`308_rollback.sql`) devuelve los cuerpos con las huellas de la 274.
-- **Menores (22-dic), Postgres 16 local** con las migraciones hasta la 307 (las 4 huellas de «antes» iguales a prod y staging): batería
-  completa → **OK, 43 casos**, caen las **11 mutaciones**, vuelta atrás ok. **Esta versión no se corrió en staging** (ahí solo se leyó:
-  ledger 307, sin la 308, huellas de «antes» iguales): correr `308_pruebas.py` en staging antes de la firma.
+- **Versión actual (22-dic, ronda 2), staging**, transacción descartada: **OK, 45 casos**, caen las **18 mutaciones**, vuelta atrás y
+  reaplicación ok; lista 75 ms y resumen 68 ms con 300 facturas. Antes y después, iguales: ledger 307, funciones, disparadores, Caja y
+  proveedores. También en Postgres 16 local, en una base sin movimientos de caja.
 - **Renumeración:** los cuerpos de la 308 difieren de los probados en staging solo en el número dentro de comentarios y mensajes
   (307 → 308, cambio mecánico); por eso cambiaron las huellas de «después». La lógica es la misma.
 - **P2:** staging con 300 facturas de prueba: lista 70 ms, resumen 64 ms. Prod hoy, con los cuerpos de la 274 (base de comparación,
@@ -104,6 +114,9 @@ transferencia o con tarjeta, y elegir los días.
 
 `scripts/sql/308_rollback.sql`, como migración nueva (regla 10): borra la RPC y el disparador de la unión, quita permisos a la tabla (queda como rastro) y devuelve
 los tres cuerpos de la 274 tal cual. Las facturas marcadas vuelven a avisar como «sin foto» a los 3 días.
+
+**Volver a ponerla:** el mismo cuerpo de la 308 en una migración nueva, con otro número (la guarda del ledger frena la 308 si ya está).
+La tabla que dejó la vuelta atrás se reusa y las marcas vuelven a valer (caso R3). Las uniones hechas mientras tanto no movieron marcas.
 
 ## Nota aparte (no es de esta migración)
 

@@ -65,7 +65,7 @@ const PESADAS = ['caja', 'excepciones', 'alertasClub', 'sueltas', 'cumples']
 const arbol = () => <MemoryRouter><HomePage /></MemoryRouter>
 const enOrden = () => screen.queryByText('Todo en orden.') ?? screen.queryByText('Todo en orden')
 const trabar = (que: string) => { let soltar = () => {}; H.trabadas.set(que, new Promise<void>(r => { soltar = r })); return () => act(async () => { H.trabadas.delete(que); soltar() }) }
-const lugares = () => [...document.querySelectorAll('[data-lugar]')].map(e => e.getAttribute('data-lugar'))
+const lugares = () => [...document.querySelectorAll('.inicio-lugares [data-lugar]')].map(e => e.getAttribute('data-lugar'))
 const veces = (que: string) => H.orden.filter(x => x === que).length
 
 beforeEach(() => {
@@ -150,9 +150,14 @@ describe('Inicio · la cuenta del Club se guarda 5 minutos (E5)', () => {
     await volver(3)
     expect(veces('excepciones')).toBe(0)
     expect(screen.getByText('2 excepciones')).toBeTruthy()
-    expect(screen.getByText('Excepciones del Club: cuenta de las 15:00.')).toBeTruthy()
+    expect(screen.getByText('Cuenta de las 15:00.')).toBeTruthy()
     await volver(3)
     expect(veces('excepciones')).toBe(1)
+  })
+  it('una cuenta guardada en cero también dice su hora', async () => {
+    await visita(); await volver(3)
+    expect(enOrden()).toBeTruthy()
+    expect(screen.getByText('Excepciones del Club: cuenta de las 15:00.')).toBeTruthy()
   })
   it('guarda solo números, y un canje que ya no está en el bloque no destapa ni tapa otra excepción', async () => {
     H.resp.excepciones = 2; H.resp.alertasClub = [CANJE]

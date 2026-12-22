@@ -576,7 +576,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falt
         </div>
       </dl>
 
-      <section className="inicio-seccion inicio-hoy" aria-labelledby="inicio-hoy">
+      <LugarInicio id="hoy" alto="hoy" titulo="Para hacer hoy" nada="" estado="hay" cuantos={pendientes?.length}>
+      <section className="inicio-seccion" aria-labelledby="inicio-hoy">
         <h2 id="inicio-hoy" className="inicio-subtitulo">Para hacer hoy</h2>
         {cargando || (faltaLeer && pendientes.length === 0 && !statusFallo) ? (
           <p className="inicio-vacio">Cargando…</p>
@@ -595,7 +596,10 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falt
             {pendientes.map(p => (
               <li key={p.id}>
                 <button type="button" className="inicio-pendiente" onClick={() => onIr(p.path)}>
-                  <span className="inicio-pendiente-texto">{p.texto}</span>
+                  <span className="inicio-pendiente-texto">
+                    {p.texto}
+                    {p.id === 'club-excepciones' && horaClub && <span className="inicio-pendiente-detalle">Cuenta de las {horaClub}.</span>}
+                  </span>
                   <span className={`pildora pildora-${p.tono}`}>{p.estado}</span>
                   <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
                 </button>
@@ -611,8 +615,9 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falt
         {!cargando && !alertaCargando && clubCargando && pendientes.length > 0 && (
           <p className="inicio-vacio">Revisando el Club…</p>
         )}
-        {!cargando && !clubCargando && horaClub && <p className="inicio-vacio">Excepciones del Club: cuenta de las {horaClub}.</p>}
+        {!cargando && !clubCargando && horaClub && !pendientes.some(p => p.id === 'club-excepciones') && <p className="inicio-vacio">Excepciones del Club: cuenta de las {horaClub}.</p>}
       </section>
+      </LugarInicio>
     </>
   )
 }

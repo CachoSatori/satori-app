@@ -8,8 +8,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 /** Lo que cada tarjeta avisa al Inicio. `nada` = se leyó y no hay nada. */
 export type EstadoTarjeta = 'cargando' | 'nada' | 'hay' | 'fallo'
 
-export function LugarInicio({ id, titulo, nada, estado, alto, children }: {
-  id: string; titulo: string; nada: string; estado: EstadoTarjeta; alto: 'fila' | 'lista'; children: ReactNode
+export function LugarInicio({ id, titulo, nada, estado, alto, cuantos, children }: {
+  id: string; titulo: string; nada: string; estado: EstadoTarjeta; alto: 'fila' | 'lista' | 'hoy'
+  /** Cuántos renglones hay en total, para «Ver todo (N)». */
+  cuantos?: number; children: ReactNode
 }) {
   const caja = useRef<HTMLDivElement>(null)
   const contenido = useRef<HTMLDivElement>(null)
@@ -31,7 +33,7 @@ export function LugarInicio({ id, titulo, nada, estado, alto, children }: {
       </div>
       {sobra && (
         <button type="button" className="inicio-lugar-ver" aria-expanded={abierto} aria-label={`${abierto ? 'Ver menos' : 'Ver todo'}: ${titulo}`}
-          onClick={() => setAbierto(a => !a)}>{abierto ? 'Ver menos' : 'Ver todo'}</button>
+          onClick={() => setAbierto(a => !a)}>{abierto ? 'Ver menos' : cuantos ? `Ver todo (${cuantos})` : 'Ver todo'}</button>
       )}
     </div>
   )

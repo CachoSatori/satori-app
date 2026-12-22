@@ -96,7 +96,8 @@ where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.h;
 4. Humo: igual, salvo `resueltas` (+ `excepciones_cerradas`).
 5. La consulta 3 de «Antes» da 0 (o solo las `sin_edad`).
 6. `select * from cron.job where jobname = 'club_socios_mantenimiento'`: sigue. El 27-dic a las 03:15 CR, `contactos` no baja por altas.
-7. En caja: leer el QR de un socio y elegir pedido. Con un 15 % sin registro, el aviso deja buscar por nombre.
+7. Abrir Club → Excepciones: responde. Si la primera vez corta por tiempo, repetir (ver «Medición»).
+8. En caja: leer el QR de un socio y elegir pedido. Con un 15 % sin registro, el aviso deja buscar por nombre.
 
 ## Se para si
 Las huellas de antes no dan 0 filas · hay 14 altas o más · el humo cambia en algo no previsto.
@@ -113,4 +114,17 @@ Un turista puede anotarse como local. Se mide con [306_medir_un_solo_uso.sql](..
 | Cuándo (CR) | Dónde | Qué |
 |---|---|---|
 | 22-dic | Postgres 16 local | 52 casos OK, 15 mutaciones caen, 8 sesiones a la vez sin duplicados |
-| @@STAGING@@ |
+| 22-dic, ~06:28 | Staging (`hwiatgic…`) | Aplicada con su fila del ledger (304 → 306; la 305 no está). 17 huellas = las de «Después». Humo igual; 2308 excepciones cerradas, 0 altas (no había) |
+| 22-dic, ~06:33 | Staging, transacción descartada | Cajero: busca, asigna, no repite la factura con otro socio, el QR activa al pendiente y las dos facturas salen del aviso. Salonero: «Sin permiso» |
+| 22-dic, ~06:36 | Staging | `analyze` de la tabla de resueltas (se agregó al final de la migración después de aplicarla) |
+
+## Medición (P2)
+| Lectura | Antes | Después |
+|---|---|---|
+| Local, 42 mil facturas y 800 registros: cruce de 30 días | 3976 ms | 290 ms |
+| Local: Excepciones, 30 / 60 días | 819 / 1879 ms | 769 / 1301 ms |
+| Staging, 42 mil facturas reales: Excepciones, 30 días | sin medir | 144 ms en caliente |
+
+**Ojo:** la primera lectura en staging, a minutos de aplicar, tardó 13,4 s (el corte de la app es a los 8 s). La siguiente, 0,14 s. La
+tabla recién llenada no tenía estadísticas (por eso el `analyze`), pero en local eso solo explica parte; puede sumar la caché fría.
+Después del pase, abrir Excepciones una vez y ver que responde.

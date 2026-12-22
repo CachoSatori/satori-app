@@ -733,4 +733,7 @@ begin
   raise notice '306: excepciones cerradas %, altas activadas % (sin edad registrada: %), provisionales sin plazo %', v_exc, v_alta, v_sin_edad, v_prov;
 end $datos306$;
 
+-- Con la tabla recién llenada: sin estadísticas, Excepciones sale más lenta hasta el autoanalyze.
+analyze public.club_excepciones_resueltas;
+
 commit;

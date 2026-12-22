@@ -36,8 +36,9 @@ con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube e
 | 299 | #610 | `bbd4ad9` | 09:04 |
 | 300 | #611 | `9b40600` | 11:10 |
 | 301 | #612 | `6646ab6` | 12:17 |
+| 302 | #613 | `213519f8` | 18:21 |
 
-La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 302 (#613) y la 303 (#614) están en PR abiertos. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
+La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303, la 304 y la 305 son de PR abiertos. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
 
 ## ☁️ Edge, Cloudflare y agentes
 

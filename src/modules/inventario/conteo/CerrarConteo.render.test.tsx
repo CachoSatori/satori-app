@@ -39,6 +39,7 @@ function armar() {
     const ya = b.cierres.find(x => x.id === p.id)
     if (!ya) {
       if (p.huella !== crudoVer().huella) return { ok: false as const, cambio: true, error: 'El conteo cambió mientras lo mirabas: revisá de nuevo y cerrá.' }
+      srv.vigentes.forEach(v => { v.aprobado = true })   // 307: con el cierre vale lo contado
       b.cierres.push({ id: p.id, n: b.cierres.length + 1, tipo: p.aMedias ? 'a_medias' : 'completo', tardio: false, cerrado_en: '2026-12-28T16:05:00Z', quien: 'Jefa F.', contados: resumen().contados, total: 3, reabierto: null, correo: { estado: 'pendiente' } })
     }
     if (b.cortar) { b.cortar = false; return { ok: false as const, red: true, error: 'Sin señal' } }
@@ -307,5 +308,226 @@ describe('ronda 2 del verificador', () => {
     expect(s.correo).toHaveBeenCalledTimes(1)
     expect(await boton()).toBeTruthy()
     await waitFor(() => expect(screen.queryByTestId('cierre-anterior')).toBeNull())
+  })
+})
+
+describe('menores del cierre (#635)', () => {
+  const borrador = (lugar: string, cantidad: number, fecha = '2026-12-28') => localStorage.setItem(`inv.conteo.borrador:aparato:l:${lugar}:${fecha}`,
+    JSON.stringify({ empleado_id: 'e1', v: 2, actualizado: 'x', valores: { [lugar === 'L1' ? 'p1' : 'p2']: linea(lugar === 'L1' ? 'p1' : 'p2', cantidad) } }))
+  const guardado = (lugar: string, fecha = '2026-12-28') => localStorage.getItem(`inv.conteo.borrador:aparato:l:${lugar}:${fecha}`)
+  const cerrarDesdeOtra = (s: ReturnType<typeof armar>) => { s.srv.vigentes.forEach(v => { v.aprobado = true }); s.b.cierres.push({ id: 'c1', n: 1, tipo: 'a_medias', cerrado_en: '2026-12-28T16:05:00Z', quien: 'Jefa F.', contados: 1, total: 3, reabierto: null, correo: { estado: 'enviado', contador: true } }) }
+
+  describe('conteo de la fecha anterior', () => {
+    const abrirAnterior = async (s: ReturnType<typeof armar>) => {
+      const u = await abrir(s, 'Jefa F.')
+      await u.click(await screen.findByRole('button', { name: /Cerrar el conteo del Lunes 21 de diciembre/ }))
+      await screen.findByText('Conteo del Lunes 21 de diciembre')
+      return u
+    }
+    it('mira lo tecleado y la cola de SU fecha: lo del conteo de hoy no traba ni se nombra', async () => {
+      const s = armar(); contar(s); s.b.anterior = { fecha: '2026-12-21' }
+      borrador('L1', 8); borrador('L2', 9, '2026-12-21')
+      s.fuente.almacen.guardar([{ id: 'hoy', modo: 'aparato', local: 'l', area: 'cocina', fecha_catalogo: '2026-12-28', creado_en: 'x', intentos: 1, estado: 'rechazado', motivo: 'x',
+        envio: { id: 'hoy', lugar_id: 'L1', empleado_id: 'e1', tipo: 'parcial', enviado_en: '2026-12-28T14:00:00Z', lineas: [linea('p1', 8)] } }])
+      await abrirAnterior(s)
+      expect((await screen.findByText('Hay números sin mandar que no entran: Estante.')).closest('div')!.textContent).toMatch(/Esa fecha ya no se puede contar: quedan sin número/)
+      expect(screen.getByTestId('cerrar-conteo').textContent).not.toMatch(/(no se pudo mandar|sin guardar en|no entran): Heladera/)
+      expect((screen.getByRole('button', { name: 'Cerrar conteo' }) as HTMLButtonElement).disabled).toBe(false)
+      expect(guardado('L1')).toContain('8')
+      expect(guardado('L2', '2026-12-21')).toContain('9')
+    })
+    it('un envío rechazado de esa fecha traba y pide descartarlo, no contarlo de nuevo', async () => {
+      const s = armar(); contar(s); s.b.anterior = { fecha: '2026-12-21' }
+      s.fuente.almacen.guardar([{ id: 'q', modo: 'aparato', local: 'l', area: 'cocina', fecha_catalogo: '2026-12-21', creado_en: 'x', intentos: 1, estado: 'rechazado', motivo: 'Fecha cerrada.',
+        envio: { id: 'q', lugar_id: 'L2', empleado_id: 'e1', tipo: 'parcial', enviado_en: '2026-12-21T14:00:00Z', lineas: [linea('p2', 9)] } }])
+      await abrirAnterior(s)
+      const t = (await screen.findByText(/Hay un envío que no se pudo mandar: Estante/)).closest('div')!.textContent
+      expect(t).toMatch(/ya no se cuenta: descartalo/)
+      expect(t).not.toMatch(/Contalo de nuevo/)
+      expect((screen.getByRole('button', { name: 'Cerrar conteo' }) as HTMLButtonElement).disabled).toBe(true)
+    })
+    it('sin aprobar: avisa que falta cerrarlo', async () => {
+      const s = armar(); contar(s); s.b.anterior = { fecha: '2026-12-21' }; s.b.lugar = { L1: { estado: 'vale' } }
+      await abrir(s, 'Jefa F.')
+      expect((await screen.findByTestId('cierre-anterior')).textContent).toMatch(/Quedó sin cerrar.*no esté aprobado no vale hasta que el jefe lo cierre/)
+    })
+    it('ya aprobado por gerencia: no pide nada; se puede cerrar igual', async () => {
+      const s = armar(); contar(s, false); s.b.anterior = { fecha: '2026-12-21' }; s.b.lugar = { L1: { estado: 'vale', bloqueado: true } }   // L2: nadie lo contó
+      const u = await abrir(s, 'Jefa F.')
+      const a = await screen.findByTestId('cierre-anterior')
+      expect(a.textContent).toMatch(/ya está aprobado: no hay que hacer nada/)
+      expect(a.textContent).not.toMatch(/Quedó sin cerrar|no vale/)
+      await u.click(within(a).getByRole('button', { name: 'Cerrarlo igual (jefe)' }))
+      expect(await screen.findByText('Conteo del Lunes 21 de diciembre')).toBeTruthy()
+    })
+    it('no se pudo leer cómo quedó: nunca dice que ya está aprobado', async () => {
+      const s = armar(); contar(s); s.b.anterior = { fecha: '2026-12-21' }; s.b.lugar = { L1: { estado: 'vale' }, L2: { estado: 'vale' } }
+      const ver = s.fuente.cierre!.ver
+      s.fuente.cierre!.ver = async (a, f) => (f ? { ok: false, red: true, error: 'Sin señal' } : ver(a, f))
+      await abrir(s, 'Jefa F.')
+      expect((await screen.findByTestId('cierre-anterior')).textContent).toMatch(/Quedó sin cerrar/)
+    })
+    it('esa lectura no contesta: el cierre de hoy se ve igual', async () => {
+      const s = armar(); contar(s, false); cerrarDesdeOtra(s); s.b.anterior = { fecha: '2026-12-21' }; borrador('L2', 9)
+      const ver = s.fuente.cierre!.ver
+      s.fuente.cierre!.ver = async (a, f) => (f ? new Promise(() => {}) : ver(a, f))
+      await abrir(s)
+      expect(await screen.findByTestId('cierre-hecho')).toBeTruthy()
+      expect(screen.getByTestId('no-entraron').textContent).toMatch(/Arroz ficticio: 9/)
+      // mientras no se sabe cómo quedó, se puede cerrar el anterior, y el de hoy ya quedó guardado en el aparato
+      expect(within(screen.getByTestId('cierre-anterior')).getByRole('button', { name: /Cerrar el conteo del Lunes 21/ })).toBeTruthy()
+      expect(localStorage.getItem('inv.conteo.cierre:l:cocina')).toContain('"c1"')
+      s.senal(false); s.fuente.cierre!.ver = ver
+      window.dispatchEvent(new Event('online'))
+      await new Promise(x => setTimeout(x, 30))
+      expect(screen.getByTestId('cierre-hecho')).toBeTruthy()
+    })
+    it('esa lectura no contesta: el correo pendiente de hoy sale igual y «Reenviar» no queda esperando', async () => {
+      const s = armar(); contar(s); cerrarDesdeOtra(s); s.b.anterior = { fecha: '2026-12-21' }; s.b.cierres[0].correo = { estado: 'pendiente' }; s.b.correoOk = false
+      const ver = s.fuente.cierre!.ver
+      s.fuente.cierre!.ver = async (a, f) => (f ? new Promise(() => {}) : ver(a, f))
+      const u = await abrir(s)
+      await waitFor(() => expect(s.correo).toHaveBeenCalledTimes(1))
+      s.b.correoOk = true
+      await u.click(await screen.findByRole('button', { name: /Reenviar/ }))
+      expect(await screen.findByText(/Correo al contador: enviado/)).toBeTruthy()
+    })
+    it('ya se sabía aprobado: al volver a mirar no pasa por «Quedó sin cerrar»', async () => {
+      const s = armar(); contar(s, false); s.b.anterior = { fecha: '2026-12-21' }; s.b.lugar = { L1: { estado: 'vale', bloqueado: true } }
+      await abrir(s); await screen.findByText(/ya está aprobado: no hay que hacer nada/)
+      const ver = s.fuente.cierre!.ver
+      s.fuente.cierre!.ver = async (a, f) => (f ? new Promise(() => {}) : ver(a, f))
+      window.dispatchEvent(new Event('online'))
+      await new Promise(x => setTimeout(x, 30))
+      expect(screen.getByTestId('cierre-anterior').textContent).toMatch(/ya está aprobado/)
+    })
+    it('aprobado a medias y con un número de acá: ni «Terminar conteo», ni reconteo, ni «quedan sin número»', async () => {
+      const s = armar(); contar(s); s.b.anterior = { fecha: '2026-12-21' }
+      s.b.lugar = { L1: { estado: 'vale', bloqueado: true }, L2: { estado: 'vale_a_medias' } }
+      borrador('L1', 8, '2026-12-21')
+      const u = await abrir(s, 'Jefa F.')
+      await u.click(await screen.findByRole('button', { name: 'Cerrarlo igual (jefe)' }))
+      expect((await screen.findByText('Hay números sin mandar que no entran: Heladera.')).closest('div')!.textContent).toMatch(/ya está aprobado: queda lo que se contó ese día/)
+      expect(screen.getByTestId('cierre-L2').textContent).toMatch(/Vale lo contado; quedó a medias/)
+      expect(screen.getByTestId('cerrar-conteo').textContent).not.toMatch(/Terminar conteo|reconteo|quedan sin número/)
+    })
+  })
+
+  describe('otra tablet cerró y acá había un borrador', () => {
+    it('dice qué números no entraron y qué hacer, y no los borra', async () => {
+      const s = armar(); contar(s, false); cerrarDesdeOtra(s); borrador('L2', 9)
+      await abrir(s)
+      const a = await screen.findByTestId('no-entraron')
+      expect(a.textContent).toMatch(/ya se cerró y estos números de esta tablet no se mandaron/)
+      expect(a.textContent).toMatch(/Estante: Arroz ficticio: 9 botella/)
+      expect(a.textContent).toMatch(/encargado.*reconteo.*reabra/)
+      expect(screen.getByTestId('estado-L2').textContent).toBe('Sin mandar')
+      expect(guardado('L2')).toContain('9')
+    })
+    it('se cierra mientras esta persona está dentro del lugar: al volver a Lugares se entera', async () => {
+      const s = armar(); contar(s, false)
+      const u = await abrir(s)
+      await boton()
+      await u.click(screen.getByRole('button', { name: /Estante/ }))
+      await u.click(screen.getByRole('button', { name: '7' }))
+      cerrarDesdeOtra(s)
+      await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
+      expect((await screen.findByTestId('no-entraron')).textContent).toMatch(/Arroz ficticio: 7 botella/)
+    })
+    it('lo reabren: el aviso se va y el número sigue en el lugar', async () => {
+      const s = armar(); contar(s, false); cerrarDesdeOtra(s); borrador('L2', 9)
+      const u = await abrir(s)
+      await screen.findByTestId('no-entraron')
+      s.b.cierres[0].reabierto = { en: '2026-12-28T17:00:00Z', motivo: 'Falta el estante', por: 'Conta Ficticio', solo: false }
+      await u.click(screen.getByRole('button', { name: 'Actualizar' }))
+      await screen.findByTestId('cierre-reabierto')
+      expect(screen.queryByTestId('no-entraron')).toBeNull()
+      await u.click(screen.getByRole('button', { name: /Estante/ }))
+      expect(screen.getByTestId('valor-p2').textContent).toMatch(/^9/)
+    })
+    it('borrarlos pide confirmar; antes de confirmar siguen', async () => {
+      const s = armar(); contar(s, false); cerrarDesdeOtra(s); borrador('L2', 9)
+      const u = await abrir(s)
+      await u.click(within(await screen.findByTestId('no-entraron')).getByRole('button', { name: 'No hacen falta: borrarlos' }))
+      expect(guardado('L2')).toContain('9')
+      await u.click(screen.getByRole('button', { name: 'Sí, borrar' }))
+      expect(screen.queryByTestId('no-entraron')).toBeNull()
+      expect(guardado('L2')).toBeNull()
+    })
+    it('«No» no borra; «Sí, borrar» borra solo lo listado', async () => {
+      const s = armar(); contar(s, false); cerrarDesdeOtra(s)
+      borrador('L2', 9); borrador('L2', 5, '2026-12-21'); borrador('OTRO', 5)
+      const u = await abrir(s)
+      await u.click(await screen.findByRole('button', { name: 'No hacen falta: borrarlos' }))
+      await u.click(screen.getByRole('button', { name: 'No' }))
+      expect(guardado('L2')).toContain('9')
+      await u.click(screen.getByRole('button', { name: 'No hacen falta: borrarlos' }))
+      const antes = Object.keys({ ...localStorage })
+      await u.click(screen.getByRole('button', { name: 'Sí, borrar' }))
+      expect(antes.filter(k => localStorage.getItem(k) === null)).toEqual(['inv.conteo.borrador:aparato:l:L2:2026-12-28'])
+    })
+    it('sin nada que avisar no aparece: abierto con borrador, o cerrado con el mismo número que se ve en la base', async () => {
+      const s = armar(); contar(s, false); s.srv.vigentes.set('L2', { tipo: 'parcial', lineas: new Map([['p2', { ...linea('p2', 1), en: '2026-12-28T14:00:00Z' }]]) }); borrador('L2', 1)
+      await abrir(s); await boton()
+      expect(screen.queryByTestId('no-entraron')).toBeNull()
+      cleanup(); cerrarDesdeOtra(s)
+      await abrir(s); await screen.findByTestId('cierre-hecho')
+      expect(screen.queryByTestId('no-entraron')).toBeNull()
+    })
+    it('lugar aprobado completo: la base no manda sus números, y el texto dice que puede ser el mismo', async () => {
+      const s = armar(); contar(s, false); cerrarDesdeOtra(s); borrador('L1', 4); borrador('L2', 9)
+      await abrir(s)
+      expect((await screen.findByTestId('no-entraron')).textContent).toMatch(/no se mandaron.*Puede que alguno ya esté contado igual/)
+      cleanup(); localStorage.removeItem('inv.conteo.borrador:aparato:l:L1:2026-12-28')
+      await abrir(s)
+      expect((await screen.findByTestId('no-entraron')).textContent).not.toMatch(/contado igual/)
+    })
+    it('la otra tablet contó y cerró mientras tanto: la lista se vuelve a pedir y el texto dice que puede ser el mismo número', async () => {
+      const s = armar(); contar(s, false)
+      const u = await abrir(s); await boton()
+      await u.click(screen.getByRole('button', { name: /Estante/ })); await u.click(screen.getByRole('button', { name: '9' }))
+      contar(s); cerrarDesdeOtra(s)
+      await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
+      await waitFor(() => expect(screen.getByTestId('no-entraron').textContent).toMatch(/Puede que alguno ya esté contado igual/))
+    })
+    it('sin señal: avisa con lo último que se supo, pero no ofrece borrar (quizá ya lo reabrieron)', async () => {
+      const s = armar(); contar(s, false); cerrarDesdeOtra(s); borrador('L2', 9)
+      await abrir(s); await screen.findByRole('button', { name: 'No hacen falta: borrarlos' })
+      s.senal(false); window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'No hacen falta: borrarlos' })).toBeNull())
+      expect(screen.getByTestId('no-entraron').textContent).toMatch(/Arroz ficticio: 9/)
+    })
+  })
+
+  describe('todavía no se sabe cómo está el cierre', () => {
+    // «Terminar conteo» ya tocado en este aparato, un número sin guardar y el área abierta en la base
+    const terminadaConNumero = () => { const s = armar(); contar(s); localStorage.setItem('inv.conteo.terminada:aparato:l:cocina:2026-12-28', '{"en":"x"}'); borrador('L1', 8); return s }
+    const espera = () => new Promise(x => setTimeout(x, 40))
+    it('red lenta: no alarma ni ofrece borrar; al contestar, el número sigue en el lugar', async () => {
+      const s = terminadaConNumero(); const ver = s.fuente.cierre!.ver
+      let soltar = () => {}; const llego = new Promise<void>(x => { soltar = x })
+      s.fuente.cierre!.ver = async (a, f) => { await llego; return ver(a, f) }
+      const u = await abrir(s); await espera()
+      expect(screen.getByRole('button', { name: /Heladera/ })).toBeTruthy()
+      expect(screen.queryByTestId('no-entraron')).toBeNull()
+      soltar(); await boton()
+      expect(screen.queryByTestId('no-entraron')).toBeNull()
+      await u.click(screen.getByRole('button', { name: /Heladera/ }))
+      expect(screen.getByTestId('valor-p1').textContent).toMatch(/^8/)
+    })
+    it.each([['no contesta nunca', () => new Promise<never>(() => {})], ['da error', async () => ({ ok: false as const, error: 'x' })], ['no hay señal ni nada guardado', async () => ({ ok: false as const, red: true, error: 'x' })]])(
+      '%s: no alarma', async (_n, ver) => {
+        const s = terminadaConNumero(); s.fuente.cierre!.ver = ver
+        await abrir(s); await espera()
+        expect(screen.getByRole('button', { name: /Heladera/ })).toBeTruthy()
+        expect(screen.queryByTestId('no-entraron')).toBeNull()
+        expect(guardado('L1')).toContain('8')
+      })
+    it('pero si la lista ya dice que el lugar está aprobado, sí avisa', async () => {
+      const s = terminadaConNumero(); s.srv.vigentes.get('L1')!.aprobado = true
+      s.fuente.cierre!.ver = async () => ({ ok: false, error: 'x' })
+      await abrir(s)
+      expect((await screen.findByTestId('no-entraron')).textContent).toMatch(/Ese lugar ya está aprobado.*Salsa ficticia: 8/)
+    })
   })
 })

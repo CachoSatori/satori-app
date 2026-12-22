@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
-import { claveDistinto, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type SinMandar, type VerCierre } from './cierreLogica'
+import { claveDistinto, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
 import type { PedidoCierre, ResultadoCierre } from '../../../shared/api/invCierre'
 
 export interface FuenteCierre {
@@ -81,10 +81,10 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
   )
   if (!ver) return <section className="cnt-paso" data-testid="cerrar-conteo">{titulo}<p className="cnt-nota" role="status">Mandando lo que falta y revisando…</p></section>
 
-  const borradores = falta ? separarBorradores(falta, ver) : { traban: [], noEntran: [] }
+  const borradores = falta ? separarBorradores(falta, ver) : { traban: [], noEntran: [], yaValian: [] }
   const trabas = falta ? [
     ...(falta.cola.length > 0 ? [{ t: `Falta mandar: ${listado(falta.cola)}.`, d: 'Sale solo cuando haya señal. Después se puede cerrar.' }] : []),
-    ...(falta.rechazados.length > 0 ? [{ t: `Hay un envío que no se pudo mandar: ${listado(falta.rechazados)}.`, d: 'Volvé: arriba dice por qué. Contalo de nuevo o descartalo.' }] : []),
+    ...(falta.rechazados.length > 0 ? [{ t: `Hay un envío que no se pudo mandar: ${listado(falta.rechazados)}.`, d: ver.sePuedeContar ? 'Volvé: arriba dice por qué. Contalo de nuevo o descartalo.' : 'Volvé: arriba dice por qué. Esa fecha ya no se cuenta: descartalo ahí y cerrá.' }] : []),
     ...(borradores.traban.length > 0 ? [{ t: `Hay números sin guardar en: ${listado(borradores.traban)}.`, d: 'Volvé y tocá «Terminar conteo», o entrá al lugar y guardá.' }] : []),
   ] : []
   const r = ver.resumen
@@ -114,13 +114,14 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
       <p className="cnt-cierre-cuenta" data-testid="cierre-cuenta"><strong>{r.contados} de {r.total}</strong> productos · <strong>{r.lugaresContados} de {r.lugaresTotal}</strong> lugares</p>
       {aviso && <Aviso tipo="error" titulo={aviso} />}
       {trabas.map(x => <Aviso key={x.t} tipo="error" titulo={x.t}>{x.d}</Aviso>)}
-      {borradores.noEntran.length > 0 && <Aviso tipo="atencion" titulo={`Hay números sin mandar que no entran: ${listado(borradores.noEntran)}.`}>{ver.sePuedeContar ? 'Ese lugar ya vale completo. Si el número de esta tablet es el bueno, pedile al encargado el reconteo.' : 'Esa fecha ya no se puede contar: quedan sin número.'}</Aviso>}
+      {borradores.noEntran.length > 0 && <Aviso tipo="atencion" titulo={`Hay números sin mandar que no entran: ${listado(borradores.noEntran)}.`}>Esa fecha ya no se puede contar: quedan sin número.</Aviso>}
+      {borradores.yaValian.length > 0 && <Aviso tipo="atencion" titulo={`Hay números sin mandar que no entran: ${listado(borradores.yaValian)}.`}>{ver.sePuedeContar ? 'Ese lugar ya vale completo. Si el número de esta tablet es el bueno, pedile al encargado el reconteo.' : 'Ese lugar ya está aprobado: queda lo que se contó ese día.'}</Aviso>}
       {r.aparte.map(x => <Aviso key={x.nombre} tipo="atencion" titulo={textoAparte(x)} />)}
       {completo && trabas.length === 0 && <Aviso tipo="hecho" titulo="Está todo contado." />}
       <ul className="cnt-cierre-lugares">
         {r.lugares.map(l => (
           <li key={l.id} className="cnt-bloque" data-testid={`cierre-${l.id}`}>
-            <p><strong>{l.nombre}</strong>{textoLugar(l) ? <> · {textoLugar(l)}</> : l.distintos.length === 0 && pendientesDe(l).length === 0 && ' ✓'}</p>
+            <p><strong>{l.nombre}</strong>{textoLugar(l, ver.sePuedeContar) ? <> · {textoLugar(l, ver.sePuedeContar)}</> : l.distintos.length === 0 && pendientesDe(l).length === 0 && ' ✓'}</p>
             {pendientesDe(l, confirmados).length > 0 && <p className="cnt-cierre-faltan"><span className="cnt-nota">Falta:</span> {listado(pendientesDe(l, confirmados))}</p>}
             {l.salen.length > 0 && valeAlCerrar(l, confirmados) && <p className="cnt-nota">Al cerrar salen de este lugar, porque dijeron que no están acá: <strong>{listado(l.salen)}</strong>.</p>}
             {l.quedan.map(q => <p key={q.nombre} className="cnt-nota"><strong>{q.nombre}</strong>: dijeron que no está acá{q.antes ? `, pero antes habían contado ${q.antes}` : ', pero después lo volvieron a poner'}. Se queda, sin número.</p>)}
@@ -151,6 +152,26 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
       {nada && <p className="cnt-nota">Todavía no hay nada contado para cerrar.</p>}
       {!completo && !nada && ver.sePuedeContar && faltantes > 0 && <p className="cnt-nota">Si podés, volvé y contá lo que falta: cerrado completo, el stock arranca de este conteo.</p>}
     </section>
+  )
+}
+
+/** En «Lugares»: lo que se tecleó acá y no se mandó porque el conteo ya se cerró (casi siempre, desde otra tablet). No se borra solo. */
+export function NumerosQueNoEntraron({ lugares, cerrada, abierta, onDescartar }: { lugares: readonly NoEntro[]; cerrada: boolean; abierta: boolean; onDescartar?: () => void }) {
+  const [seguro, setSeguro] = useState(false)
+  return (
+    <div className="cnt-rechazado" role="alert" data-testid="no-entraron">
+      <Aviso tipo="atencion" titulo={cerrada ? 'El conteo ya se cerró y estos números de esta tablet no se mandaron.' : abierta ? 'Ese lugar ya está aprobado y estos números de esta tablet no se mandaron.' : 'Ya no se puede contar esta fecha y estos números de esta tablet no se mandaron.'}>
+        {abierta ? 'Si son los buenos, mostráselos al encargado para que pida el reconteo del lugar o reabra el conteo. Siguen guardados acá.'
+          : 'Si son los buenos, mostráselos al encargado.'}
+        {lugares.some(l => l.sinComparar) && ' Puede que alguno ya esté contado igual: desde acá no se ve.'}
+      </Aviso>
+      <ul className="cnt-candidatos">{lugares.map(l => <li key={l.id}><strong>{l.nombre}</strong>: {l.lineas.join(' · ')}</li>)}</ul>
+      {seguro && onDescartar ? (
+        <span className="cnt-pie">¿Seguro? Se borran estos números de la tablet.{' '}
+          <button type="button" className="cnt-link peligro" onClick={onDescartar}>Sí, borrar</button>{' '}
+          <button type="button" className="cnt-link" onClick={() => setSeguro(false)}>No</button></span>
+      ) : onDescartar && <button type="button" className="cnt-link" onClick={() => setSeguro(true)}>No hacen falta: borrarlos</button>}
+    </div>
   )
 }
 

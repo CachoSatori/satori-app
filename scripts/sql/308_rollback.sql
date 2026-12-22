@@ -1,5 +1,5 @@
 -- 308 · Vuelta atrás: los cuerpos de la 274 de _fe_sueltas_calc, fe_sueltas y fe_sueltas_resumen (todas las facturas «sin foto» vuelven
--- a avisar a los 3 días, también las de proveedores marcados) y sin proveedor_sin_factura_fisica_marcar. La tabla queda, sin acceso, como
+-- a avisar a los 3 días, también las de proveedores marcados) y sin proveedor_sin_factura_fisica_marcar ni el disparador de la unión. La tabla queda, sin acceso, como
 -- rastro de quién marcó qué. Las decisiones de «Facturas sueltas» no cambian (la 308 no las tocó). Con la 308 en el ledger de prod, va
 -- como migración nueva (regla 10).
 begin;
@@ -10,8 +10,9 @@ begin
     from (values
       ('public._fe_sueltas_calc(text)', '315683caa54577f271d7a24930280479'),
       ('public.fe_sueltas(text)', 'e01b862bc2201c2f690b96f25a907009'),
-      ('public.fe_sueltas_resumen()', '1a28b3cfe3c8a6590afdacc5802d8854'),
-      ('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)', 'e45c5b6fb69adff49ec2b0a49561fe75')) f(sig, huella)
+      ('public.fe_sueltas_resumen()', 'cc6aa17fb7852aa10a4fb1b7d5cfd2fd'),
+      ('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)', 'e45c5b6fb69adff49ec2b0a49561fe75'),
+      ('public._sin_factura_fisica_union()', 'c9321f3a7740dc3695883d0a3d164a18')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
   if v is not null then
@@ -20,6 +21,8 @@ begin
 end
 $guarda308r$;
 
+drop trigger trg_sin_factura_fisica_union on public.suppliers;
+drop function public._sin_factura_fisica_union();
 drop function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text);
 revoke all on public.proveedor_sin_factura_fisica from public, anon, authenticated;
 

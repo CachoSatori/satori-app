@@ -21,7 +21,12 @@
 --      y «dias_aviso» (los días de la marca; null sin marca). Lo demás, igual.
 --   5. fe_sueltas_resumen (274) se reemplaza con guarda md5: «sin_foto» cuenta solo las de proveedores SIN marca y suma
 --      «sin_pago» (las de proveedores marcados). «viejas» (número en rojo): una con marca cuenta si pasó una semana más que
---      sus días de espera. «total» y «emisor», igual. Una app vieja sigue andando (lee total, sin_foto y emisor).
+--      sus días de espera; «viejas_sin_pago» dice cuántas de esas son de proveedores marcados (el Inicio no les puede decir
+--      «de más de 7 días»). «total» y «emisor», igual. Una app vieja sigue andando (lee total, sin_foto, emisor y viejas).
+--   6. Unión de proveedores (suppliers.fusionado_en, 245): disparador como el de la 262. Al unir A en B, la marca de A no se
+--      pierde: B sin ninguna decisión → pasa a B con sus días; B marcado con otros días → queda el plazo MÁS CORTO (avisa
+--      antes); B con la marca SACADA por el dueño → manda B (sin marca). Solo cambia cuándo avisa «Facturas sueltas»: no toca
+--      pagos ni Caja. Límite (como la 262): solo la primera unión; cambiar el destino o deshacerla no mueve marcas.
 -- NO toca: fe_conciliacion, la 272 (su exclusión sigue), _fe_suelta_validar, fe_suelta_posponer, fe_suelta_descartar,
 --   fe_suelta_deshacer, fe_suelta_estado, el disparador de la 288, las tablas de decisiones, sagrados, cash_movements (I5),
 --   pg_net. Guarda (R13): md5 sin espacios de los cuerpos VIVOS leídos en PROD y en staging (solo lectura, 22-dic, iguales).
@@ -50,11 +55,13 @@ begin
       raise exception '308: % no es la esperada (md5 distinto o falta): se para sin tocar nada', f.fn;
     end if;
   end loop;
-  if to_regclass('public.suppliers_bitacora') is null or to_regclass('public.proveedor_fe_pendiente_marca') is null then
-    raise exception '308: falta algo de la 215/272: se para sin tocar nada';
+  if to_regclass('public.suppliers_bitacora') is null or to_regclass('public.proveedor_fe_pendiente_marca') is null
+     or to_regprocedure('public._inv_proveedor_final(uuid)') is null then
+    raise exception '308: falta algo de la 215/262/272: se para sin tocar nada';
   end if;
   if to_regclass('public.proveedor_sin_factura_fisica') is not null
-     or to_regprocedure('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)') is not null then
+     or to_regprocedure('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)') is not null
+     or to_regprocedure('public._sin_factura_fisica_union()') is not null then
     raise exception '308: ya existen la tabla o la función de la 308: se para sin tocar nada';
   end if;
 end
@@ -142,6 +149,59 @@ revoke all on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean,
 grant execute on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text) to authenticated;
 comment on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text) is
   'Mig 308. Pone (activo true, con los días de espera: 7 a 90) o saca la marca «Se paga sin factura física» de un proveedor. Solo owner. Deja la fila vieja como no vigente y una línea en suppliers_bitacora (columna sin_factura_fisica). Vale para todas sus facturas, también las ya llegadas.';
+
+-- ── 2 bis. Unión de proveedores: la marca del absorbido no se pierde ─────────────────────────────────────────────────
+create function public._sin_factura_fisica_union()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_dest uuid := public._inv_proveedor_final(new.fusionado_en);
+  v_a    public.proveedor_sin_factura_fisica%rowtype;
+  v_b    public.proveedor_sin_factura_fisica%rowtype;
+  v_dias integer;
+begin
+  if v_dest is null or v_dest = new.id then
+    return null;
+  end if;
+  -- el mismo candado de proveedor_sin_factura_fisica_marcar, siempre en el mismo orden
+  perform pg_advisory_xact_lock(hashtextextended('sin-factura-fisica:' || least(new.id, v_dest)::text, 308));
+  perform pg_advisory_xact_lock(hashtextextended('sin-factura-fisica:' || greatest(new.id, v_dest)::text, 308));
+  select * into v_a from public.proveedor_sin_factura_fisica m where m.supplier_id = new.id and m.vigente and m.activo;
+  if not found then
+    return null;   -- el absorbido no tenía la marca: la del que queda no cambia
+  end if;
+  update public.proveedor_sin_factura_fisica m set vigente = false, reemplazada_en = now() where m.id = v_a.id;
+  insert into public.suppliers_bitacora (supplier_id, proveedor, accion, columna, antes, despues, por, rol)
+  values (new.id, new.name, 'cambio', 'sin_factura_fisica', 'si · ' || v_a.dias || ' días', 'no · unido a otro proveedor', auth.uid(),
+          coalesce((select public.get_my_role())::text, 'sistema'));
+  select * into v_b from public.proveedor_sin_factura_fisica m where m.supplier_id = v_dest and m.vigente;
+  if v_b.id is not null and not v_b.activo then
+    return null;   -- el dueño le sacó la marca al que queda: manda esa decisión (avisa a los 3 días)
+  end if;
+  v_dias := least(v_a.dias, v_b.dias);   -- least ignora el null: sin marca en el que queda, los días del absorbido
+  if v_b.id is not null and v_b.dias = v_dias then
+    return null;   -- ya espera eso o menos
+  end if;
+  update public.proveedor_sin_factura_fisica m set vigente = false, reemplazada_en = now() where m.id = v_b.id;
+  insert into public.proveedor_sin_factura_fisica (supplier_id, activo, dias, por, rol, nota)
+  values (v_dest, true, v_dias, v_a.por, v_a.rol, 'Pasó al unir proveedores');   -- quien la decidió
+  insert into public.suppliers_bitacora (supplier_id, proveedor, accion, columna, antes, despues, por, rol)
+  select v_dest, s.name, 'cambio', 'sin_factura_fisica', case when v_b.id is not null then 'si · ' || v_b.dias || ' días' else 'no' end,
+         'si · ' || v_dias || ' días · al unir proveedores', auth.uid(), coalesce((select public.get_my_role())::text, 'sistema')
+    from public.suppliers s where s.id = v_dest;
+  return null;
+end;
+$function$;
+revoke all on function public._sin_factura_fisica_union() from public, anon, authenticated;
+create trigger trg_sin_factura_fisica_union
+  after update of fusionado_en on public.suppliers
+  for each row when (old.fusionado_en is null and new.fusionado_en is not null)
+  execute function public._sin_factura_fisica_union();
+comment on function public._sin_factura_fisica_union() is
+  'Mig 308. Al unir un proveedor en otro (fusionado_en), la marca «Se paga sin factura física» del absorbido pasa al que queda. Con las dos marcas queda el plazo más corto; si el dueño se la había sacado al que queda, sigue sin marca.';
 
 -- ── 3. El cálculo: con la marca, espera los días de la marca (sin pago unido) en lugar de 3 ─────────────────────────
 create or replace function public._fe_sueltas_calc(p_local text)
@@ -292,14 +352,17 @@ begin
     l as (
       select s.location_id, count(*) as total, count(*) filter (where s.caso = 'sin_foto' and s.dias_aviso is null) as sin_foto,
              count(*) filter (where s.dias_aviso is not null) as sin_pago,
-             count(*) filter (where s.caso = 'emisor') as emisor, count(*) filter (where s.dias > coalesce(s.dias_aviso, 0) + 7) as viejas
+             count(*) filter (where s.caso = 'emisor') as emisor, count(*) filter (where s.dias > coalesce(s.dias_aviso, 0) + 7) as viejas,
+             count(*) filter (where s.dias > s.dias_aviso + 7) as viejas_sin_pago
         from s group by s.location_id
     )
     select jsonb_build_object(
       'total', coalesce(sum(l.total), 0), 'sin_foto', coalesce(sum(l.sin_foto), 0), 'sin_pago', coalesce(sum(l.sin_pago), 0),
       'emisor', coalesce(sum(l.emisor), 0), 'viejas', coalesce(sum(l.viejas), 0),
+      'viejas_sin_pago', coalesce(sum(l.viejas_sin_pago), 0),
       'locales', coalesce(jsonb_agg(jsonb_build_object('location_id', l.location_id, 'total', l.total, 'sin_foto', l.sin_foto,
-                                                       'sin_pago', l.sin_pago, 'emisor', l.emisor, 'viejas', l.viejas) order by l.location_id)
+                                                       'sin_pago', l.sin_pago, 'emisor', l.emisor, 'viejas', l.viejas,
+                                                       'viejas_sin_pago', l.viejas_sin_pago) order by l.location_id)
                           filter (where l.location_id is not null), '[]'::jsonb))
       from l);
 end
@@ -308,19 +371,21 @@ $$;
 comment on function public.fe_sueltas(text) is
   'Mig 274 (308: cada abierta dice sin_papel y dias_aviso). Facturas electrónicas sueltas de un local (caso emisor: no conocemos al emisor; caso sin_foto: con proveedor, sin foto hace 3 días, o sin pago unido pasados los días de la marca «sin factura física» de la 308) + «Resueltas (30 días)». Owner y contador cualquier local; manager el suyo. Solo lectura.';
 comment on function public.fe_sueltas_resumen() is
-  'Mig 274 (308: sin_pago aparte). Tarjeta del Inicio: cuántas facturas sueltas (sin las pospuestas) por local: sin foto, sin pago (proveedores «sin factura física»), de un emisor que no conocemos y viejas (más de 7 días; con la marca, 7 días más que su espera). Solo lectura.';
+  'Mig 274 (308: sin_pago aparte). Tarjeta del Inicio: cuántas facturas sueltas (sin las pospuestas) por local: sin foto, sin pago (proveedores «sin factura física»), de un emisor que no conocemos y viejas (más de 7 días; con la marca, 7 días más que su espera: esas, aparte, en viejas_sin_pago). Solo lectura.';
 
 -- ── 6. Huella ──────────────────────────────────────────────────────────────────────────────────────────────────────
 do $huella308$
 begin
   if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-              where n.nspname = 'public' and p.proname in ('fe_sueltas', 'fe_sueltas_resumen', '_fe_sueltas_calc', 'proveedor_sin_factura_fisica_marcar')
+              where n.nspname = 'public' and p.proname in ('fe_sueltas', 'fe_sueltas_resumen', '_fe_sueltas_calc', 'proveedor_sin_factura_fisica_marcar',
+                                                        '_sin_factura_fisica_union')
                 and (not p.prosecdef or p.proconfig is null or not ('search_path=public, pg_temp' = any (p.proconfig))
                      or has_function_privilege('anon', p.oid, 'execute'))) then
     raise exception '308: alguna función no es SECURITY DEFINER con search_path fijo, o anon la puede ejecutar';
   end if;
-  if has_function_privilege('authenticated', 'public._fe_sueltas_calc(text)', 'execute') then
-    raise exception '308: _fe_sueltas_calc quedó ejecutable por authenticated';
+  if has_function_privilege('authenticated', 'public._fe_sueltas_calc(text)', 'execute')
+     or has_function_privilege('authenticated', 'public._sin_factura_fisica_union()', 'execute') then
+    raise exception '308: _fe_sueltas_calc o _sin_factura_fisica_union quedó ejecutable por authenticated';
   end if;
   if not has_function_privilege('authenticated', 'public.fe_sueltas(text)', 'execute')
      or not has_function_privilege('authenticated', 'public.fe_sueltas_resumen()', 'execute') then

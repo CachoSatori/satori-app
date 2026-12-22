@@ -31,7 +31,7 @@ describe('274 · lectura', () => {
   })
   it('lee el resumen; sin datos es 0', () => {
     expect(leerResumen({ total: 3, sin_foto: 2, emisor: 1, viejas: 1, locales: [{ location_id: 'local-a', total: 3 }, { total: 9 }] }))
-      .toEqual({ total: 3, sin_foto: 2, sin_pago: 0, emisor: 1, viejas: 1, locales: [{ location_id: 'local-a', total: 3, sin_foto: 0, sin_pago: 0, emisor: 0, viejas: 0 }] })
+      .toEqual({ total: 3, sin_foto: 2, sin_pago: 0, emisor: 1, viejas: 1, viejas_sin_pago: 0, locales: [{ location_id: 'local-a', total: 3, sin_foto: 0, sin_pago: 0, emisor: 0, viejas: 0 }] })
     expect(leerResumen(undefined).total).toBe(0)
   })
 })
@@ -156,5 +156,6 @@ describe('308 · proveedor «sin factura física»', () => {
     expect(leerResumen({ total: 3, sin_foto: 1, sin_pago: 2, locales: [{ location_id: 'l', total: 3, sin_pago: 2 }] }))
       .toMatchObject({ sin_pago: 2, locales: [{ sin_pago: 2 }] })
     expect(leerResumen({ total: 1, sin_foto: 1 }).sin_pago).toBe(0)   // sin la 308
+    expect(leerResumen({ total: 3, viejas: 2, viejas_sin_pago: 1 }).viejas_sin_pago).toBe(1)
   })
 })

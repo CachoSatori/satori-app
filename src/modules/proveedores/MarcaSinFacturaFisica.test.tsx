@@ -13,7 +13,7 @@ import MarcaSinFacturaFisica from './MarcaSinFacturaFisica'
 const casilla = () => screen.getByRole('checkbox', { name: 'Se paga sin factura física' }) as HTMLInputElement
 const dias = () => screen.getByRole('combobox', { name: 'Días de espera' }) as HTMLSelectElement
 
-beforeEach(() => { m.leer.mockResolvedValue({ activo: false, dias: null, desde: null }); window.confirm = vi.fn(() => true) })
+beforeEach(() => { m.leer.mockResolvedValue({ estado: 'ok', marca: { activo: false, dias: null, desde: null } }); window.confirm = vi.fn(() => true) })
 afterEach(() => { vi.clearAllMocks() })
 
 describe('MarcaSinFacturaFisica', () => {
@@ -30,7 +30,7 @@ describe('MarcaSinFacturaFisica', () => {
     expect(screen.getByText(/avisa solo si pasan 30 días sin pago unido \(marcado el 2026-12-22\)/)).toBeTruthy()
   })
   it('owner: cambia los días con confirmación', async () => {
-    m.leer.mockResolvedValue({ activo: true, dias: 30, desde: '2026-12-22T15:00:00Z' })
+    m.leer.mockResolvedValue({ estado: 'ok', marca: { activo: true, dias: 30, desde: '2026-12-22T15:00:00Z' } })
     m.cambiar.mockResolvedValue({ activo: true, dias: 45, desde: '2026-12-23T15:00:00Z' })
     render(<MarcaSinFacturaFisica supplierId="p1" rol="owner" />)
     await waitFor(() => expect(dias().disabled).toBe(false))
@@ -40,7 +40,7 @@ describe('MarcaSinFacturaFisica', () => {
     await waitFor(() => expect(dias().value).toBe('45'))
   })
   it('owner: sacar la marca avisa que vuelven a los 3 días', async () => {
-    m.leer.mockResolvedValue({ activo: true, dias: 20, desde: '2026-12-22T15:00:00Z' })
+    m.leer.mockResolvedValue({ estado: 'ok', marca: { activo: true, dias: 20, desde: '2026-12-22T15:00:00Z' } })
     m.cambiar.mockResolvedValue({ activo: false, dias: null, desde: null })
     render(<MarcaSinFacturaFisica supplierId="p1" rol="owner" />)
     await waitFor(() => expect(casilla().checked).toBe(true))
@@ -57,7 +57,7 @@ describe('MarcaSinFacturaFisica', () => {
     expect(m.cambiar).not.toHaveBeenCalled()
   })
   it.each(['manager', 'cajero', 'contador'])('%s: la ve con sus días pero no la cambia', async (rol) => {
-    m.leer.mockResolvedValue({ activo: true, dias: 30, desde: '2026-12-22T15:00:00Z' })
+    m.leer.mockResolvedValue({ estado: 'ok', marca: { activo: true, dias: 30, desde: '2026-12-22T15:00:00Z' } })
     render(<MarcaSinFacturaFisica supplierId="p1" rol={rol} />)
     await waitFor(() => expect(casilla().checked).toBe(true))
     expect(casilla().disabled).toBe(true)
@@ -76,5 +76,23 @@ describe('MarcaSinFacturaFisica', () => {
     fireEvent.click(casilla())
     expect((await screen.findByRole('alert')).textContent).toMatch(/la pone o la saca el dueño/)
     expect(casilla().checked).toBe(false)
+  })
+  it('si no se pudo leer: lo dice, no hay casilla para tocar, y con «Reintentar» aparece la marca real', async () => {
+    m.leer.mockResolvedValueOnce({ estado: 'error' })
+    m.leer.mockResolvedValue({ estado: 'ok', marca: { activo: true, dias: 45, desde: '2026-12-22T15:00:00Z' } })
+    render(<MarcaSinFacturaFisica supplierId="p1" rol="owner" />)
+    expect(await screen.findByText(/No se pudo leer si este proveedor tiene la marca/)).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    await waitFor(() => expect(casilla().checked).toBe(true))
+    expect(dias().value).toBe('45')
+    expect(m.cambiar).not.toHaveBeenCalled()
+  })
+  it('base todavía sin la 308: lo dice en español y no hay casilla', async () => {
+    m.leer.mockResolvedValue({ estado: 'no_disponible' })
+    render(<MarcaSinFacturaFisica supplierId="p1" rol="owner" />)
+    expect(await screen.findByText(/todavía no se puede usar: falta una actualización de la base/)).toBeTruthy()
+    expect(screen.queryByRole('checkbox')).toBeNull()
   })
 })

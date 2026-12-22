@@ -81,7 +81,8 @@ export interface ListaSueltas {
 }
 
 export interface ResumenLocal { location_id: string; total: number; sin_foto: number; sin_pago: number; emisor: number; viejas: number }
-export interface ResumenSueltas { total: number; sin_foto: number; sin_pago: number; emisor: number; viejas: number; locales: ResumenLocal[] }
+/** «viejas_sin_pago» (308): de las viejas, cuántas son de proveedores marcados (7 días pasada su espera, no desde la emisión). */
+export interface ResumenSueltas { total: number; sin_foto: number; sin_pago: number; emisor: number; viejas: number; viejas_sin_pago: number; locales: ResumenLocal[] }
 
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {})
 const txt = (x: unknown): string | null => (typeof x === 'string' && x.trim() !== '' ? x : null)
@@ -137,7 +138,8 @@ export function leerResumen(raw: unknown): ResumenSueltas {
     return id ? { location_id: id, total: entero(l.total), sin_foto: entero(l.sin_foto), sin_pago: entero(l.sin_pago), emisor: entero(l.emisor),
                   viejas: entero(l.viejas) } : null
   }).filter((x): x is ResumenLocal => x !== null)
-  return { total: entero(o.total), sin_foto: entero(o.sin_foto), sin_pago: entero(o.sin_pago), emisor: entero(o.emisor), viejas: entero(o.viejas), locales }
+  return { total: entero(o.total), sin_foto: entero(o.sin_foto), sin_pago: entero(o.sin_pago), emisor: entero(o.emisor), viejas: entero(o.viejas),
+           viejas_sin_pago: Math.min(entero(o.viejas), entero(o.viejas_sin_pago)), locales }
 }
 
 /** El grupo de una fila: «sin foto», «sin factura física y sin pago» (308) o «no conocemos al emisor». */
@@ -167,7 +169,7 @@ export function detalleTarjeta(r: Pick<ResumenSueltas, 'sin_foto' | 'emisor'> & 
 }
 /** Con 0 la tarjeta no se dibuja. */
 export const tarjetaVisible = (r: ResumenSueltas | null): r is ResumenSueltas => !!r && r.total > 0
-/** Si alguna tiene más de 7 días, el número va en rojo. */
+/** Si alguna tiene más de 7 días (o, con la marca de la 308, pasó su espera hace más de 7), el número va en rojo. */
 export const tarjetaRoja = (r: ResumenSueltas): boolean => r.viejas > 0
 
 export function textoTotal(total: number | null, moneda: string | null): string {

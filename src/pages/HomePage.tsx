@@ -368,7 +368,8 @@ function Inicio() {
   // Lo que dice cada tarjeta. La que todavía no avisó cuenta como «cargando»: nunca se la da por buena.
   const [avisaron, setAvisaron] = useState<Partial<Record<Tarjeta, ResumenTarjeta>>>({})
   const avisar = useMemo(() => {
-    const de = (t: Tarjeta): AvisarTarjeta => (estado, texto, rojas, detalle) => setAvisaron(a => ({ ...a, [t]: { estado, texto, rojas, detalle } }))
+    const de = (t: Tarjeta): AvisarTarjeta => (estado, texto, rojas, detalle, rojasSinPago) =>
+      setAvisaron(a => ({ ...a, [t]: { estado, texto, rojas, detalle, rojasSinPago } }))
     return { proveedores: de('proveedores'), sueltas: de('sueltas'), recetas: de('recetas'), cumples: de('cumples') }
   }, [])
   const horaClub = cuentaClub && cuentaClub !== 'fallo' && cuentaClub.en !== null ? horaCR(cuentaClub.en) : null
@@ -409,7 +410,7 @@ function Inicio() {
     // Falló todo `fetchHomeStatus`: no hay señales; solo el aviso «sin comprobar».
     const esLunes = new Date(todayCR() + 'T12:00:00').getDay() === 1
     const viejas = sueltas?.estado === 'hay' && sueltas.rojas ? sueltas.rojas : 0
-    const sueltasViejas = viejas > 0 ? { viejas, total: sueltas?.texto ?? '', detalle: sueltas?.detalle ?? '' } : null
+    const sueltasViejas = viejas > 0 ? { viejas, sinPago: sueltas?.rojasSinPago ?? 0, total: sueltas?.texto ?? '', detalle: sueltas?.detalle ?? '' } : null
     if (statusFallo) return calcularPendientes({ ...SIN_DATOS, esLunes, sueltasViejas }, visibles)
     if (!status) return null
     const alertaOk = alerta && alerta !== 'fallo' ? alerta : null

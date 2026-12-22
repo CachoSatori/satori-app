@@ -73,6 +73,9 @@
 .est .est-aviso.atencion { border-color: var(--c-oro); }    .est .est-aviso.atencion strong { color: var(--c-oro-texto); }
 .est .est-aviso.hecho    { border-color: var(--c-musgo); }  .est .est-aviso.hecho strong    { color: var(--c-musgo); }
 
+/* ── No se pudo leer: aviso de error + «Reintentar». Trae su `.est`; toma el fondo de donde esté ── */
+.est.est-error-lectura { background: transparent; padding: var(--e-2) 0 var(--e-4); }
+
 /* ── Píldora de estado ── */
 .est .est-pildora { display: inline-block; font: 500 12px/1 var(--font-sans); padding: 5px 9px; border-radius: 999px; white-space: nowrap; }
 .est .est-pildora.pagado    { color: var(--c-musgo);     background: var(--c-musgo-fondo); }

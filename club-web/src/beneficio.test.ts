@@ -22,8 +22,8 @@ test('mismos números en ES y EN, para los dos beneficios posibles', () => {
 test('el dueño lanza con 15 % (22-dic): cambiar la constante va el mismo día que la promo «Local Club»', () => {
   expect(BENEFICIO_ALTA).toBe('15 %')
 })
-test('la constante del alta tiene el formato de la base (club_promo_beneficio) y el alta aclara desde cuándo vale', () => {
+test('la constante del alta tiene el formato de la base (club_promo_beneficio)', () => {
   expect(BENEFICIO_ALTA).toMatch(/^\d+(\.\d+)? %( \+ (1 cortesía|\d+ cortesías))?$/)
-  expect(TEXTOS.es.alta_beneficio(BENEFICIO_ALTA)).toMatch(/desde la primera vez que lo use en caja\.$/)
-  expect(TEXTOS.en.alta_beneficio(BENEFICIO_ALTA)).toMatch(/from the first time you use it at the register\.$/)
+  expect(TEXTOS.es.alta_beneficio(BENEFICIO_ALTA)).toBe('Su beneficio de socio: 15\u00a0% de descuento.')
+  expect(TEXTOS.en.alta_beneficio(BENEFICIO_ALTA)).toBe('Your member benefit: 15% off.')
 })

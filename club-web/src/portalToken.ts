@@ -21,7 +21,7 @@ export function crearTokenRuta(prefijo: 'p' | 'w', clave: string, almacen: () =>
   const conToken = new RegExp(`^/${prefijo}/([^/]+)/?$`)
   const sinToken = new RegExp(`^/${prefijo}/?$`)
   /** El token para esta ruta (o null si no es la ruta). Si viene en la ruta, la limpia. */
-  return function token(pathname: string, historial: Historial): string | null {
+  function token(pathname: string, historial: Historial): string | null {
     const m = pathname.match(conToken)
     if (m) {
       const tok = m[1].toLowerCase()
@@ -35,6 +35,22 @@ export function crearTokenRuta(prefijo: 'p' | 'w', clave: string, almacen: () =>
     try { enMemoria = almacen()?.getItem(clave) || null } catch { enMemoria = null }
     return enMemoria
   }
+  return Object.assign(token, {
+    /** Lo borra de la memoria y de la pestaña (E8: la persona siguiente en la tablet del local). */
+    olvidar() {
+      enMemoria = null
+      try { almacen()?.removeItem?.(clave) } catch { /* sin storage */ }
+    },
+    /** Al volver con «atrás» o «adelante» a una página congelada: si en la pestaña ya no está ESTE token (se borró o es de
+     *  otra persona), suelta el de la memoria y devuelve true: hay que dibujar de nuevo. Sin storage no se sabe: también. */
+    soltarSiCambio(): boolean {
+      let guardado: string | null = null
+      try { guardado = almacen()?.getItem(clave) || null } catch { /* sin storage */ }
+      if (enMemoria !== null && guardado === enMemoria) return false
+      enMemoria = null
+      return true
+    },
+  })
 }
 
 export const crearTokenPortal = (almacen: () => Almacen | null) => crearTokenRuta('p', CLAVE_TOKEN_PORTAL, almacen)

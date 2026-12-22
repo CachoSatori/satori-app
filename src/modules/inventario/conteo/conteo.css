@@ -320,3 +320,14 @@
 .cons-numeros dd { margin: 0; }
 .cons-tarjeta.rev-negativo { border-color: var(--c-laca); }
 
+/* 307 · cierre del conteo por el jefe del área */
+.cnt-cierre-cuenta { margin: 0; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.cnt-cierre-lugares { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.cnt-cierre-lugares p { margin: 0; overflow-wrap: anywhere; }
+.cnt-cierre-lugares p + p, .cnt-cierre-lugares p + label { margin-top: 0.3rem; }
+.cnt-cierre-faltan { font-size: 0.9rem; line-height: 1.45; }
+.cnt-cierre-distinto { display: flex; gap: 0.6rem; align-items: flex-start; min-height: 48px; padding: 0.4rem 0; font-size: 0.92rem; cursor: pointer; }
+.cnt-cierre-distinto input { width: 24px; height: 24px; flex: 0 0 auto; margin: 0; }
+.cnt-cierre-quien { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.cnt-cierre-mal { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--c-laca); }
+.cnt-cierre-mal .cnt-link { min-height: 44px; margin-right: 0.75rem; }

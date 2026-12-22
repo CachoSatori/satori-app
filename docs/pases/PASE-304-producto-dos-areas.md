@@ -71,6 +71,8 @@ los lugares); se corrige sacándolo de una.
   iguales). **P2:** consumo de una semana 53 ms (antes 80), de 25 semanas 60 (58); con 10 compartidos, 65 como máximo; stock 37 (35). Después, la 304
   **aplicada de verdad** con su fila en el ledger (302 → 304): los 10 cuerpos tienen el md5 del repo. Queda puesta. La app de `main` con la
   304 en la base: Consumo y Stock cargan sin error.
+- **Staging, ronda 3 (21-dic, 20:35 -06:00):** `inv_consumo_real` pasó al cuerpo final (huella de la tabla); los otros 9 no cambiaron. Un área
+  sumada después da «todavía no se contaba en …», sin número y fuera de «Sin contar». La app de `main` con ese motivo muestra «—» y ningún número.
 - **Datos que quedan en staging:** el local `prueba-617` (apagado), ficticio, con dos productos compartidos. Tablet revocada, claves y sesiones de prueba anuladas.
 
 ## Lectura antes y después (solo lectura)

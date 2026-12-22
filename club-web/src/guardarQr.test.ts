@@ -16,18 +16,29 @@ const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.1
 const qrs: string[] = []
 const letras: string[] = []
 const bajados: string[] = []
+let extra = ''   // botones del encabezado
 let portal: Record<string, unknown> | null
 vi.mock('./tarjetaReferente', () => ({ bajarArchivo: (_b: Blob, n: string) => { bajados.push(n) } }))
 
 // un contexto por canvas: guarda los píxeles del QR y, al dibujarlo en la imagen, lo lee
 type Pixeles = { data: Uint8ClampedArray; width: number; height: number }
 const pixeles = new WeakMap<object, Pixeles>()
-const contexto = (lienzo: object) => new Proxy({}, { set: () => true, get: (_o, k) => ({
+const fondos: unknown[] = []   // [color, x, y, ancho, alto] de cada fillRect
+const margenes: number[] = []  // módulos blancos: arriba, abajo, izquierda, derecha
+function medirMargen({ data, width: n }: Pixeles, version: number) {
+  let x0 = n, y0 = n, x1 = -1, y1 = -1
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (data[(y * n + x) * 4] < 128) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+  const modulo = (x1 - x0 + 1) / (17 + 4 * version)
+  margenes.push(...[y0, n - 1 - y1, x0, n - 1 - x1].map(p => p / modulo))
+}
+let sinDibujo = false          // la imagen no se puede armar; el QR solo, sí
+const contexto = (lienzo: object) => new Proxy({} as Record<string | symbol, unknown>, { get: (o, k) => ({
+  fillRect: (...r: number[]) => { if (sinDibujo) throw new Error('sin memoria'); fondos.push([o.fillStyle, ...r]) },
   measureText: (x: string) => ({ width: x.length * 20 }),
   fillText: (x: string) => { letras.push(x) },
   createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4), width, height }),
   putImageData: (d: Pixeles) => { pixeles.set(lienzo, d) },
-  drawImage: (c: object) => { const d = pixeles.get(c)!; qrs.push(jsQR(d.data, d.width, d.height)?.data ?? 'ilegible') },
+  drawImage: (c: object) => { const d = pixeles.get(c)!; const q = jsQR(d.data, d.width, d.height); qrs.push(q?.data ?? 'ilegible'); if (q) medirMargen(d, q.version) },
 } as Record<string | symbol, unknown>)[k] ?? (() => {}) })
 
 function navegador(ua: string, share?: (d: ShareData) => Promise<void>, canShare = true) {
@@ -39,8 +50,9 @@ const socio = (extra = {}) => ({ nombre: 'Ana Prueba', codigo: 'ABCD2345', perso
   socio: { estado: 'activo', desde: '2026-12-01', codigo_socio: 'ABCD2345K', beneficio: 'Vale en todos los Satori', visitas_mes: 0, cortesias: [],
     promociones: [{ para: ['socio'], beneficio: '10 % + 1 cortesía' }], ...extra } })
 
-async function montar(ruta: string, wallet = false) {
-  document.body.innerHTML = '<main id="app"></main><p id="aviso"></p>'
+async function montar(ruta: string, wallet = false, tipo = 'navigate') {
+  vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: tipo }] as unknown as PerformanceEntryList)
+  document.body.innerHTML = '<main id="app"></main><p id="aviso"></p>' + extra
   history.replaceState(null, '', ruta)
   vi.resetModules()
   vi.doMock('./config', async orig => ({ ...(await orig<object>()), WALLET_GOOGLE_ACTIVO: wallet }))
@@ -56,7 +68,8 @@ async function tocar() {
 beforeEach(() => {
   // el iframe de OpenTable del portal no sale a la red en la prueba
   Object.assign((window as unknown as { happyDOM: { settings: object } }).happyDOM.settings, { disableIframePageLoading: true, handleDisabledFileLoadingAsSuccess: true })
-  qrs.length = letras.length = bajados.length = 0
+  qrs.length = letras.length = bajados.length = fondos.length = margenes.length = 0
+  sinDibujo = false; extra = ''
   portal = socio()
   localStorage.setItem('club.lang', 'es')
   sessionStorage.clear()
@@ -71,6 +84,7 @@ beforeEach(() => {
     if (url.endsWith('/api/locales')) return si([])
     if (url.endsWith('/api/alta')) return si({ ok: true, portal: `${CLUB_BASE_URL}/p/${TOK}` })
     if (url.endsWith(`/api/portal/${TOK}`) && portal) return si(portal)
+    if (url.endsWith(`/api/portal/${TOK}/baja`)) return si(true)
     return new Response(JSON.stringify({ error: 'servicio' }), { status: 502 })
   }) as unknown as typeof fetch
 })
@@ -181,4 +195,70 @@ test('iOS (también el iPad que se presenta como Mac), acción y renglones', () 
   expect(esIOS({ userAgent: MAC, maxTouchPoints: 0 })).toBe(false)
   expect(accionGuardar({ userAgent: ANDROID, share: async () => {}, canShare: () => true })).toBe('descargar')
   expect(renglones('uno dos tres', 7, s => s.length)).toEqual(['uno dos', 'tres'])
+})
+
+test('la imagen: fondo blanco entero (lo primero que se pinta) y 4 módulos blancos en los cuatro lados del QR', async () => {
+  await montar(`/p/${TOK}`)
+  await tocar()
+  expect(fondos[0]).toEqual(['#ffffff', 0, 0, 1080, 1440])
+  expect(margenes).toHaveLength(4)
+  for (const m of margenes) expect(m).toBeGreaterThanOrEqual(3.9)   // redondeo de píxeles
+})
+
+test('tras darse de baja, «Guardar mi QR» desaparece', async () => {
+  window.confirm = () => true
+  await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  ;[...document.querySelectorAll('button')].find(b => b.textContent === t.socio_baja_boton)!.click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain(t.socio_baja_listo))
+  expect(boton()).toBeNull()
+})
+
+test('si la imagen no se arma, en «¡Listo!» sale el QR para la captura; si tampoco, el código y reintentar', async () => {
+  await alta()
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  sinDibujo = true
+  await montar('/alta', false, 'reload')
+  await tocar()
+  expect(document.querySelector('.qr-imagen canvas')).toBeTruthy()
+  expect(document.querySelector('.guardar-qr')!.textContent).toContain(t.qr_guardar_captura)
+  HTMLCanvasElement.prototype.getContext = () => { throw new Error('sin canvas') }
+  await tocar()
+  expect(document.querySelector('.qr-imagen')!.textContent).toBe('ABCD2345K')
+  expect(document.querySelector('.guardar-qr')!.textContent).toContain(t.qr_guardar_error)
+})
+
+const guardado = () => sessionStorage.getItem('club.alta')
+test('«¡Listo!» sobrevive a la recarga; el token no va a la barra', async () => {
+  await alta()
+  await montar('/alta', false, 'reload')
+  await vi.waitFor(() => expect(document.body.textContent).toContain(t.alta_listo))
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  expect(location.pathname).toBe('/alta')
+  expect(guardado()).not.toMatch(/Ana|80000020|ABCD2345K/)
+})
+test('cambiar de idioma en «¡Listo!»: el mismo QR, en inglés', async () => {
+  extra = '<button data-lang="en"></button>'
+  await alta()
+  document.querySelector<HTMLButtonElement>('[data-lang=en]')!.click()
+  expect(document.body.textContent).toContain(TEXTOS.en.alta_listo)
+  await vi.waitFor(() => expect(boton()?.textContent).toBe(TEXTOS.en.qr_guardar))
+  expect(document.querySelector('form')).toBeNull()
+})
+test.each(['navigate', 'back_forward'])('abrir /alta de nuevo (%s): formulario y nada guardado', async tipo => {
+  await alta()
+  expect(guardado()).toBeTruthy()
+  await montar('/alta', false, tipo)
+  await vi.waitFor(() => expect(document.querySelector('form')).toBeTruthy())
+  expect(guardado()).toBeNull()
+})
+test('«Anotar a otra persona» y salir a otra página del Club borran lo guardado', async () => {
+  await alta()
+  document.querySelector<HTMLButtonElement>('.otra')!.click()
+  expect(document.querySelector('form')).toBeTruthy()
+  expect(boton()).toBeNull()
+  expect(guardado()).toBeNull()
+  await alta()
+  await montar('/privacidad')
+  expect(guardado()).toBeNull()
 })

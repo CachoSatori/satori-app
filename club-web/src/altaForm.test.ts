@@ -44,6 +44,8 @@ test('el alta pide lo mínimo: nombre, WhatsApp, edad y aviso; no pide cumpleañ
   expect(document.body.textContent).toContain(t.alta_mayor)
   expect(document.body.textContent).not.toMatch(/cumpleaños \(opcional\)/i)
   expect([...document.querySelectorAll('form input, form select')].map(e => e.id)).toEqual(['a-nombre', 'a-wa', 'a-mayor', 'a-ok'])
+  // el consentimiento y la edad los marca la persona: ninguna casilla viene marcada
+  expect([...document.querySelectorAll<HTMLInputElement>('form input[type=checkbox]')].map(e => e.checked)).toEqual([false, false])
 })
 
 test('el alta dice el beneficio antes del formulario, en ES y EN', () => {

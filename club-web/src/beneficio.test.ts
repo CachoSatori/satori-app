@@ -19,6 +19,9 @@ test('mismos números en ES y EN, para los dos beneficios posibles', () => {
   expect(textoBeneficio('10 % + 1 cortesía', 'en')).toBe('10% off + 1 complimentary item')
   expect(textoBeneficio('2 cortesías', 'en')).toBe('2 complimentary items')
 })
+test('el dueño lanza con 15 % (22-dic): cambiar la constante va el mismo día que la promo «Local Club»', () => {
+  expect(BENEFICIO_ALTA).toBe('15 %')
+})
 test('la constante del alta tiene el formato de la base (club_promo_beneficio) y el alta aclara desde cuándo vale', () => {
   expect(BENEFICIO_ALTA).toMatch(/^\d+(\.\d+)? %( \+ (1 cortesía|\d+ cortesías))?$/)
   expect(TEXTOS.es.alta_beneficio(BENEFICIO_ALTA)).toMatch(/desde que la caja valide su alta\.$/)

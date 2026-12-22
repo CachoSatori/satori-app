@@ -27,7 +27,7 @@ import { modoPortal } from './portalEquipo'
 import { marcarResenaSocio, tarjetaResenaSocio, type ResenaSocio } from './resenaSocio'
 import { leerAvance, textosAvance } from './avance'
 import { leerRetos, textosReto } from './retos'
-import { crearTokenPase, crearTokenPortal } from './portalToken'
+import { crearAltaLista, crearTokenPase, crearTokenPortal } from './portalToken'
 import { tarjetaReservar, urlReservaSocio, urlWidgetOpenTable } from './reservar'
 import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
@@ -89,11 +89,11 @@ const num = (n: number) => new Intl.NumberFormat(idioma === 'es' ? 'es-CR' : 'en
 /** ₡ con separador de miles fijo, igual que el pase: «₡36.000» (ES) / «₡36,000» (EN). */
 const colones = (n: number) => '₡' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, idioma === 'es' ? '.' : ',')
 
-async function qr(texto: string, etiqueta: string, ancho = 560): Promise<HTMLCanvasElement> {
+async function qr(texto: string, etiqueta: string, ancho = 560, margin = 2): Promise<HTMLCanvasElement> {
   const { toCanvas } = await import('qrcode')
   const c = document.createElement('canvas')
   c.setAttribute('role', 'img'); c.setAttribute('aria-label', etiqueta)
-  await toCanvas(c, texto, { width: ancho, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#0d0d0d', light: '#ffffff' } })
+  await toCanvas(c, texto, { width: ancho, margin, errorCorrectionLevel: 'M', color: { dark: '#0d0d0d', light: '#ffffff' } })
   // qrcode fija width/height en línea y pisa el CSS: se quitan para que el QR entre en la pantalla.
   c.style.removeProperty('width'); c.style.removeProperty('height')
   return c
@@ -537,7 +537,7 @@ function seccionGuardarQr(codigo: string): HTMLElement {
   let lista: { archivo: File; src: string } | null = null
   const preparar = async () => {
     if (lista) return lista
-    const c = await imagenQrSocio(await qr(urlSocio(codigo), `QR ${codigo}`, IMAGEN.qr), codigo, { titulo: x.qr_img_titulo, uso: x.qr_img_uso })
+    const c = await imagenQrSocio(await qr(urlSocio(codigo), `QR ${codigo}`, IMAGEN.qr, IMAGEN.margen), codigo, { titulo: x.qr_img_titulo, uso: x.qr_img_uso })
     const b = await new Promise<Blob>((ok, mal) => c.toBlob(v => (v ? ok(v) : mal(new Error('sin imagen'))), 'image/png'))
     return (lista = { archivo: new File([b], archivoQrSocio(codigo), { type: 'image/png' }), src: c.toDataURL('image/png') })
   }
@@ -553,15 +553,22 @@ function seccionGuardarQr(codigo: string): HTMLElement {
       const accion = accionGuardar(navigator)
       if (accion === 'descargar') {
         mostrar(src, x.qr_guardar_listo)
-        ;(await import('./tarjetaReferente')).bajarArchivo(archivo, archivo.name)
+        // si la descarga no arranca, la imagen ya está a la vista con qué hacer
+        try { (await import('./tarjetaReferente')).bajarArchivo(archivo, archivo.name) } catch { /* nada */ }
       } else if (accion === 'mostrar') mostrar(src, x.qr_guardar_presione)
       else {
         try { await navigator.share({ files: [archivo] }) }
         catch (e) { if ((e as { name?: string })?.name !== 'AbortError') mostrar(src, x.qr_guardar_presione) }
       }
-    } catch { decir(x.qr_guardar_error) }
+    } catch { await sinImagen() }
     finally { boton.disabled = false }
   })
+  // sin la imagen: el QR solo, a la vista, para una captura; si ni eso sale, el código (la caja lo escribe a mano) y reintentar
+  const sinImagen = async () => {
+    const cod = h('p', { class: 'codigo' }, codigo)
+    try { vista.replaceChildren(await qr(urlSocio(codigo), `QR ${codigo}`), cod); decir(x.qr_guardar_captura) }
+    catch { vista.replaceChildren(cod); decir(x.qr_guardar_error) }
+  }
   void preparar().catch(() => { /* se reintenta al tocar */ })
   return h('div', { class: 'guardar-qr' }, boton,
     h('p', { class: 'sub' }, x.qr_guardar_txt, esIOS(navigator) && accionGuardar(navigator) === 'compartir' ? ` ${x.qr_guardar_ios}` : ''),
@@ -787,7 +794,28 @@ function cargarTurnstile(): Promise<TurnstileApi | null> {
   })
 }
 
+/** «¡Listo!» del alta. `tok` = token del portal de la persona nueva; '' si el alta no dio link (ya era socio). */
+function pintarAltaLista(tok: string) {
+  const txt = tok ? t.alta_listo : t.alta_listo_sin_link
+  const guardar = h('div')
+  const abrir = tok ? h('a', { class: WALLET_GOOGLE_ACTIVO ? 'btn sec' : 'btn', href: `/p/${tok}` }, t.alta_portal) : null
+  // la tablet del local: la persona siguiente no ve el QR de la anterior
+  const otra = h('button', { type: 'button', class: 'btn sec otra' }, t.alta_otra)
+  otra.addEventListener('click', () => { altaLista.borrar(); void ruta() })
+  pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', txt),
+    // B2: el pase en estado pendiente, al final de la autoalta (solo con el link del portal de una persona nueva)
+    tok ? botonWallet(tok, true) : null, guardar, abrir, otra)
+  // E8: «Guardar mi QR» apenas termina. El código de socio lo da su portal; si no llega, queda «Abrir mi portal»
+  if (tok) void api<Portal>(`portal/${tok}`).then(x => {
+    const cod = x.ok ? x.data?.socio?.codigo_socio : null
+    if (cod && guardar.isConnected) { guardar.replaceWith(seccionGuardarQr(cod)); abrir?.classList.add('sec') }
+  })
+  anunciar(txt)
+}
+
 async function paginaAlta() {
+  const lista = altaLista.leer((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload')
+  if (lista !== null) return pintarAltaLista(lista)
   const ref = (new URLSearchParams(location.search).get('ref') || '').toUpperCase()
   // LC-ML: el local viene en el enlace o el QR del local (`?local=<id>`); si hay más de uno encendido y no vino, se elige
   const localUrl = (new URLSearchParams(location.search).get('local') || '').toLowerCase()
@@ -818,19 +846,9 @@ async function paginaAlta() {
         ...(localElegido ? { local: localElegido } : {}) }) })
       if (r.ok) {
         const portal = r.data?.portal
-        const link = portal && portal.startsWith(`${CLUB_BASE_URL}/p/`) ? new URL(portal).pathname : null
-        const tok = link?.split('/').pop() ?? ''
-        const guardar = h('div')
-        const abrir = link ? h('a', { class: WALLET_GOOGLE_ACTIVO ? 'btn sec' : 'btn', href: link }, t.alta_portal) : null
-        pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', portal ? t.alta_listo : t.alta_listo_sin_link),
-          // B2: el pase en estado pendiente, al final de la autoalta (solo con el link del portal de una persona nueva)
-          link ? botonWallet(tok, true) : null, guardar, abrir)
-        // E8: «Guardar mi QR» apenas termina. El código de socio lo da su portal; si no llega, queda «Abrir mi portal»
-        if (link) void api<Portal>(`portal/${tok}`).then(x => {
-          const cod = x.ok ? x.data?.socio?.codigo_socio : null
-          if (cod && guardar.isConnected) { guardar.replaceWith(seccionGuardarQr(cod)); abrir?.classList.add('sec') }
-        })
-        anunciar(portal ? t.alta_listo : t.alta_listo_sin_link)
+        const tok = portal?.startsWith(`${CLUB_BASE_URL}/p/`) ? new URL(portal).pathname.split('/').pop() ?? '' : ''
+        altaLista.guardar(/^[0-9a-f]{64}$/.test(tok) ? tok : '')
+        pintarAltaLista(/^[0-9a-f]{64}$/.test(tok) ? tok : '')
         return
       }
       enviar.disabled = false; enviar.textContent = t.alta_enviar
@@ -953,12 +971,19 @@ function paginaPase(token: string) {
 // ── Router ───────────────────────────────────────────────────────────────────
 const tokenPortal = crearTokenPortal(() => { try { return sessionStorage } catch { return null } })
 const tokenPase = crearTokenPase(() => { try { return sessionStorage } catch { return null } })
+const altaLista = crearAltaLista(() => { try { return sessionStorage } catch { return null } })
+// «atrás» puede devolver la página tal como quedó, con el «¡Listo!» de otra persona a la vista: se vuelve al formulario
+window.addEventListener('pageshow', e => {
+  if (!e.persisted || !/^\/alta\/?$/.test(location.pathname) || document.querySelector('#app form')) return
+  altaLista.borrar(); void ruta()
+})
 
 function ruta() {
   pararReloj()
   document.documentElement.lang = idioma
   document.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === idioma)))
   if (/^\/alta\/?$/.test(location.pathname)) return paginaAlta()
+  altaLista.borrar()   // E8: al salir del alta a otra página del Club no queda nada de «¡Listo!»
   if (/^\/privacidad\/?$/.test(location.pathname)) return paginaPrivacidad()
   // #214 hallazgo 2: /p/{token} → /p/ en la barra; el token sigue en memoria y en sessionStorage de esta pestaña
   const tokP = tokenPortal(location.pathname, history)

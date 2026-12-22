@@ -8,6 +8,7 @@
  *  · iPhone/iPad: la descarga no siempre va a Fotos → el menú de compartir con el archivo («Guardar imagen»); si el navegador
  *    no comparte archivos (o falla), la imagen a la vista para mantenerla presionada.
  *  · Lo demás: se descarga y queda a la vista, por si el navegador de otra app (Instagram, Facebook) no descarga.
+ *  · Si la imagen no se puede armar, el QR solo para una captura; si tampoco, el código y reintentar (main.ts).
  */
 import { comparteImagenes, type NavegadorCompartir } from './tarjetaCompartir'
 
@@ -25,7 +26,8 @@ export function accionGuardar(nav: NavegadorGuardar): AccionGuardar {
 
 export const archivoQrSocio = (codigo: string) => `satori-local-club-${codigo.toUpperCase()}.png`
 
-export const IMAGEN = { ancho: 1080, alto: 1440, qr: 780 } as const
+/** `margen`: módulos blancos alrededor del QR (4, lo que pide la norma para que cualquier lector lo encuentre). */
+export const IMAGEN = { ancho: 1080, alto: 1440, qr: 780, margen: 4 } as const
 export interface TextosImagen { titulo: string; uso: string }
 
 /** Parte el texto en renglones que entran en `max`. */
@@ -39,7 +41,7 @@ export function renglones(texto: string, max: number, medir: (s: string) => numb
   return out
 }
 
-/** Dibuja la imagen (colores y letras del sitio). `qr` = canvas del QR de socio, de IMAGEN.qr de lado. */
+/** Dibuja la imagen (colores y letras del sitio). `qr` = canvas del QR de socio, de IMAGEN.qr de lado y con IMAGEN.margen. */
 export async function imagenQrSocio(qr: HTMLCanvasElement, codigo: string, x: TextosImagen): Promise<HTMLCanvasElement> {
   const serif = "'Cormorant Garamond', Georgia, serif", sans = "'DM Sans', system-ui, sans-serif"
   // si las letras no cargan, salen las del sistema: el QR es lo que importa

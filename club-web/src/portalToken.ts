@@ -8,7 +8,7 @@
  */
 export const CLAVE_TOKEN_PORTAL = 'club.portal'
 
-export interface Almacen { getItem(k: string): string | null; setItem(k: string, v: string): void }
+export interface Almacen { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem?(k: string): void }
 export interface Historial { replaceState(data: unknown, unused: string, url?: string | URL | null): void }
 
 /** (16-nov) Mismo cuidado para /w/{token}, el botón «Canjear» del pase de Wallet: su token también es una llave. */
@@ -39,3 +39,43 @@ export function crearTokenRuta(prefijo: 'p' | 'w', clave: string, almacen: () =>
 
 export const crearTokenPortal = (almacen: () => Almacen | null) => crearTokenRuta('p', CLAVE_TOKEN_PORTAL, almacen)
 export const crearTokenPase = (almacen: () => Almacen | null) => crearTokenRuta('w', CLAVE_TOKEN_PASE, almacen)
+
+/**
+ * E8 (22-dic) · La pantalla «¡Listo!» del alta. Cambiar de idioma o recargar volvía al formulario y el socio nuevo perdía
+ * su QR y su link (anotarse otra vez no se los devuelve). Mismo cuidado que el token del portal: en memoria y en el
+ * sessionStorage de ESTA pestaña, nunca en la barra. Se guarda lo mínimo: el token ('' si el alta no dio link) y hasta
+ * cuándo vale (10 minutos). Ni nombre, ni teléfono, ni código.
+ *
+ *  · Al cargar /alta solo se recupera si la persona RECARGÓ; si se abre /alta de nuevo o se vuelve con «atrás» (la tablet
+ *    del local con otra persona), se borra y sale el formulario.
+ *  · Lo borran también las demás páginas del Club y «Anotar a otra persona» (main.ts).
+ */
+export const CLAVE_ALTA_LISTA = 'club.alta'
+export const ALTA_LISTA_MS = 10 * 60_000
+const TOKEN_ALTA = /^([0-9a-f]{64})?$/
+
+export function crearAltaLista(almacen: () => Almacen | null, ahora: () => number = Date.now) {
+  let enMemoria: string | null = null   // mientras la pantalla sigue abierta no vence: ya está a la vista
+  const borrar = () => {
+    enMemoria = null
+    try { almacen()?.removeItem?.(CLAVE_ALTA_LISTA) } catch { /* sin storage */ }
+  }
+  return {
+    guardar(token: string) {
+      enMemoria = token
+      try { almacen()?.setItem(CLAVE_ALTA_LISTA, JSON.stringify({ t: token, h: ahora() + ALTA_LISTA_MS })) } catch { /* queda en memoria */ }
+    },
+    /** El token ('' = alta sin link) o null si no hay un alta recién terminada. */
+    leer(recargada: boolean): string | null {
+      if (enMemoria !== null) return enMemoria
+      try {
+        const v = JSON.parse(almacen()?.getItem(CLAVE_ALTA_LISTA) || 'null') as { t?: unknown; h?: unknown } | null
+        if (recargada && v && typeof v.t === 'string' && TOKEN_ALTA.test(v.t) && typeof v.h === 'number'
+            && v.h > ahora() && v.h <= ahora() + ALTA_LISTA_MS) return (enMemoria = v.t)
+      } catch { /* dato roto o sin storage */ }
+      borrar()
+      return null
+    },
+    borrar,
+  }
+}

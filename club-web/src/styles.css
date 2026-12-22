@@ -163,3 +163,5 @@ h1, h2, .nombre, .cupon .etq, .saldo .num, .cuenta, .codigo, .btn, .tab, details
 .guardar-qr p:empty { display: none; }
 .qr-imagen img { display: block; width: min(300px, 80vw); height: auto; margin: 0.75rem auto; border: 1px solid var(--linea); }
 .wallet-actualizar { margin-top: 1.5rem; }
+.qr-imagen canvas { display: block; width: min(300px, 80vw); height: auto; margin: 0.75rem auto; background: #fff; }
+.qr-imagen .codigo { text-align: center; }

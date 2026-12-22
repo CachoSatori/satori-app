@@ -50,7 +50,11 @@ const socio = (extra = {}) => ({ nombre: 'Ana Prueba', codigo: 'ABCD2345', perso
   socio: { estado: 'activo', desde: '2026-12-01', codigo_socio: 'ABCD2345K', beneficio: 'Vale en todos los Satori', visitas_mes: 0, cortesias: [],
     promociones: [{ para: ['socio'], beneficio: '10 % + 1 cortesía' }], ...extra } })
 
+const oyentes: Array<[string, EventListener]> = []
+const oir = window.addEventListener.bind(window)
+window.addEventListener = ((k: string, f: EventListener) => { if (k === 'pageshow') oyentes.push([k, f]); oir(k, f) }) as never
 async function montar(ruta: string, wallet = false, tipo = 'navigate') {
+  for (const [k, f] of oyentes.splice(0)) window.removeEventListener(k, f)   // una página por vez
   vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: tipo }] as unknown as PerformanceEntryList)
   document.body.innerHTML = '<main id="app"></main><p id="aviso"></p>' + extra
   history.replaceState(null, '', ruta)
@@ -179,7 +183,8 @@ test('portal: el activo ve la promo vigente de la base; el pendiente, lo del alt
   portal = socio({ promociones: [] })
   expect(await beneficio()).toBe(t.socio_sin_beneficio)
   portal = socio({ estado: 'pendiente', promociones: [] })
-  expect(await beneficio()).toContain('desde que la caja valide su alta')
+  expect(await beneficio()).toBe('Su beneficio de socio: 15\u00a0% de descuento.')
+  expect(document.body.textContent).toContain(t.socio_pendiente)
 })
 
 test('anfitrión que no es socio: no aparece «Guardar mi QR»', async () => {
@@ -261,4 +266,42 @@ test('«Anotar a otra persona» y salir a otra página del Club borran lo guarda
   await alta()
   await montar('/privacidad')
   expect(guardado()).toBeNull()
+})
+
+const portalGuardado = () => sessionStorage.getItem('club.portal')
+const volver = () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+test('«Anotar a otra persona» y cualquier formulario de alta olvidan el portal que se abrió antes en la pestaña', async () => {
+  await alta()
+  sessionStorage.setItem('club.portal', TOK)
+  document.querySelector<HTMLButtonElement>('.otra')!.click()
+  expect(portalGuardado()).toBeNull()
+  sessionStorage.setItem('club.portal', TOK)
+  await montar('/alta')
+  expect(portalGuardado()).toBeNull()
+  await montar('/p/')   // entrar a /p/: el inicio, no el portal de la persona anterior
+  expect(document.querySelector('h1')!.textContent).toBe(t.inicio)
+})
+test('volver a una página congelada: «¡Listo!» pasa al formulario; el formulario a medio llenar queda, sin portal guardado', async () => {
+  await alta()
+  sessionStorage.setItem('club.portal', TOK)
+  volver()
+  expect(document.querySelector('form')).toBeTruthy()
+  expect(boton()).toBeNull()
+  expect([guardado(), portalGuardado()]).toEqual([null, null])
+  const nombre = document.getElementById('a-nombre') as HTMLInputElement
+  nombre.value = 'Luis Prueba'
+  sessionStorage.setItem('club.portal', TOK)
+  volver()
+  expect(document.getElementById('a-nombre')).toBe(nombre)
+  expect(portalGuardado()).toBeNull()
+})
+test('«Adelante» a un portal congelado: si ya se olvidó, sale el inicio; si es el mismo, no cambia', async () => {
+  await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  volver()
+  expect(boton()).toBeTruthy()
+  sessionStorage.removeItem('club.portal')
+  volver()
+  expect(boton()).toBeNull()
+  expect(document.querySelector('h1')!.textContent).toBe(t.inicio)
 })

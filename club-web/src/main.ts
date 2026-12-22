@@ -816,6 +816,9 @@ function pintarAltaLista(tok: string) {
 async function paginaAlta() {
   const lista = altaLista.leer((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload')
   if (lista !== null) return pintarAltaLista(lista)
+  // Formulario a la vista = puede ser otra persona (la tablet del local): el portal que se abrió antes en esta pestaña se
+  // olvida. No se distingue de quien abre /alta por error en su teléfono: gana la privacidad; vuelve a entrar con su link.
+  tokenPortal.olvidar()
   const ref = (new URLSearchParams(location.search).get('ref') || '').toUpperCase()
   // LC-ML: el local viene en el enlace o el QR del local (`?local=<id>`); si hay más de uno encendido y no vino, se elige
   const localUrl = (new URLSearchParams(location.search).get('local') || '').toLowerCase()
@@ -972,10 +975,13 @@ function paginaPase(token: string) {
 const tokenPortal = crearTokenPortal(() => { try { return sessionStorage } catch { return null } })
 const tokenPase = crearTokenPase(() => { try { return sessionStorage } catch { return null } })
 const altaLista = crearAltaLista(() => { try { return sessionStorage } catch { return null } })
-// «atrás» puede devolver la página tal como quedó, con el «¡Listo!» de otra persona a la vista: se vuelve al formulario
+// «atrás» y «adelante» pueden devolver una página tal como quedó, con el QR o el portal de otra persona a la vista
 window.addEventListener('pageshow', e => {
-  if (!e.persisted || !/^\/alta\/?$/.test(location.pathname) || document.querySelector('#app form')) return
-  altaLista.borrar(); void ruta()
+  if (!e.persisted) return
+  if (/^\/p\/?$/.test(location.pathname)) { if (tokenPortal.soltarSiCambio()) void ruta(); return }
+  if (!/^\/alta\/?$/.test(location.pathname)) return
+  altaLista.borrar(); tokenPortal.olvidar()
+  if (!document.querySelector('#app form')) void ruta()   // estaba en «¡Listo!»; el formulario a medio llenar se respeta
 })
 
 function ruta() {

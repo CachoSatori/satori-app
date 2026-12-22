@@ -1,15 +1,19 @@
-// D4 (14-nov, el dueño) · Autoalta en /alta: el socio puede validar su alta en caja HOY MISMO (no recién «en su
-// próxima visita»). Mientras no la valide, el beneficio no aplica. ES y EN dicen lo mismo.
+// D4 (14-nov, el dueño): puede ser HOY MISMO, no recién «en su próxima visita». Decisión del dueño (22-dic): sin validación
+// aparte; se activa la primera vez que lo use en caja. ES y EN dicen lo mismo, y nunca que es automático.
 import { test, expect } from 'vitest'
 import { TEXTOS } from './i18n'
 
-test('alta_listo (ES): puede validarla hoy mismo; hasta entonces no hay beneficio', () => {
-  expect(TEXTOS.es.alta_listo).toBe('¡Listo! Muestre su portal en caja para validar su alta; puede ser hoy mismo. Hasta entonces el beneficio no aplica.')
-  expect(TEXTOS.es.alta_listo).not.toMatch(/próxima visita/i)
+const activacion = { es: /se activa la primera vez que lo use/i, en: /is activated the first time you use it/i }
+test.each(['es', 'en'] as const)('%s: el alta, «¡Listo!» y el portal pendiente dicen cuándo se activa y que hay que usarlo en caja', l => {
+  for (const k of ['alta_sub', 'alta_listo', 'socio_pendiente'] as const) {
+    expect(TEXTOS[l][k], k).toMatch(activacion[l])
+    expect(TEXTOS[l][k], k).toMatch(/en caja|at the register/)
+    expect(TEXTOS[l][k], k).not.toMatch(/valid|confirma|confirms|autom[aá]tic|próxima visita|next visit/i)
+  }
 })
-
-test('alta_listo (EN): el mismo mensaje', () => {
-  expect(TEXTOS.en.alta_listo).toMatch(/it can be today/)
-  expect(TEXTOS.en.alta_listo).toMatch(/Until then the benefit does not apply\.$/)
-  expect(TEXTOS.en.alta_listo).not.toMatch(/next visit/i)
+test('«¡Listo!»: muestre su QR, puede ser hoy mismo; el alta conserva para quiénes es', () => {
+  expect(TEXTOS.es.alta_listo).toMatch(/Muestre su QR de socio en caja.*hoy mismo/)
+  expect(TEXTOS.en.alta_listo).toMatch(/Show your member QR at the register.*today/)
+  expect(TEXTOS.es.alta_sub).toMatch(/^Para quienes viven en la zona\./)
+  expect(TEXTOS.en.alta_sub).toMatch(/^For people who live in the area\./)
 })

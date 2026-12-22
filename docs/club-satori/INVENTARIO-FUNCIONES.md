@@ -1,5 +1,9 @@
 # Inventario de funciones del Club Satori
 
+> **22-dic, mig 306 (dueño):** nadie marca artículos del Club en el PoS (LOCAL CLUB, INVITADO, PROMO CLUB) y el alta del socio
+> se activa con su primer uso, sin validar ni vencer. Lo que este inventario dice de esos controles es historia; lo vigente está en
+> la guía 6.13.
+
 > Qué hace hoy el Club, pantalla por pantalla, para compararlo con otras apps de clubes. Lenguaje simple.
 > Estado al **10-nov**, sobre la rama del Club (PR #59 y sus ramas: S0/S8, S0b/S2, fechas). **Todavía no está en
 > producción**: hoy corre en staging. Los nombres de botones van entre «comillas», como en la pantalla.

@@ -4,6 +4,8 @@ import { colonesDesc, horaDesc, mesaDesc, jornadaDe, TIPO_BANDA, type DescuentoP
 export const MSG_NO_CAMBIA_CIERRE = 'Esto no frena el cierre ni cambia sus números.'
 export const MSG_CLUB_SIN_CREDITOS =
   'Queda anotado quién fue. No suma personas ni créditos: para eso, Club → Escanear (hasta 2 h después de cobrar).'
+export const MSG_ASIGNAR_SOCIO = 'Queda como su visita de ese día.'
+export const MSG_PRIMERA_VEZ = 'Primera vez: con esto queda activo.'
 
 export function lineaDescuento(f: DescuentoPos) {
   return [horaDesc(f.hora), mesaDesc(f.area, f.mesa), f.pct == null ? null : `${Math.round(f.pct)} %`, TIPO_BANDA[f.banda],

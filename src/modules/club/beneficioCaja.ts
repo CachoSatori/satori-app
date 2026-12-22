@@ -11,8 +11,6 @@ const TARJETA_DE_REFERENTE: Banda = '10'
 export const PCT_BENEFICIO: Record<BeneficioCaja, string> = { cupon: TARJETA_DE_REFERENTE, tarjeta: TARJETA_DE_REFERENTE }
 
 export const textoAplicar = (b: BeneficioCaja) => `Aplicá el ${PCT_BENEFICIO[b]} % en el PoS`
-/** Artículo del PoS que deja la marca (vale ₡0): el mismo con el cupón y con la tarjeta vieja (decisión del dueño, 16-nov). */
-export const MARCA_PROMO = `«PROMO CLUB ${TARJETA_DE_REFERENTE} %»`
 
 /** Tope por registro que exige la base (`club_cupon_usar`, `club_tarjeta_manual`). */
 export const MAX_PERSONAS = 30

@@ -6,7 +6,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 
-const api = vi.hoisted(() => ({ getDescuentosCruce: vi.fn(), registrarDescuentoEmpleado: vi.fn(), anotarDescuentoClub: vi.fn(), leerQrEmpleado: vi.fn() }))
+const api = vi.hoisted(() => ({ getDescuentosCruce: vi.fn(), registrarDescuentoEmpleado: vi.fn(), anotarDescuentoClub: vi.fn(), leerQrEmpleado: vi.fn(),
+  buscarSocioCaja: vi.fn(), asignarFacturaSocio: vi.fn() }))
+const club = vi.hoisted(() => ({ buscar: vi.fn() }))
+vi.mock('../../shared/api/club', async orig => ({ ...(await orig<typeof import('../../shared/api/club')>()), ...club }))
 const from = vi.hoisted(() => vi.fn())
 vi.mock('../../shared/api/supabase', () => ({ supabase: { from, rpc: vi.fn() } }))
 vi.mock('../../shared/api/descuentos', async orig => ({ ...(await orig<typeof import('../../shared/api/descuentos')>()), ...api }))
@@ -73,6 +76,59 @@ describe('AvisoDescuentos', () => {
     expect(api.registrarDescuentoEmpleado.mock.calls[0][0]).toMatchObject({ local: 'loc', ticket: 'a', empleado: 'e1', nota: 'Se le apagó el celular' })
     expect(await screen.findByText(/todos registrados/)).toBeTruthy()
     expect(screen.queryByText(/sin registrar/)).toBeNull()
+  })
+
+  const de15 = () => f({ ticket_id: 'a', banda: '15', pct: 15, descuento_crc: 1500, tipo_probable: 'Local Club' })
+  async function abrir15() {
+    render(<AvisoDescuentos local="loc" />)
+    fireEvent.click(await screen.findByText('Ver y registrar'))
+    fireEvent.click(screen.getByText('Registrar'))
+  }
+
+  it('306 · 15 % sin socio: se busca por nombre ahí mismo y se asigna ESA factura; el alta pendiente queda activa', async () => {
+    api.getDescuentosCruce.mockResolvedValueOnce([de15()]).mockResolvedValueOnce([{ ...de15(), registrado: true, registro: 'club_socio' }])
+    api.buscarSocioCaja.mockResolvedValue([{ id: 's1', nombre: 'Socia Ficticia', ultimos4: '0001', primera_vez: true }])
+    api.asignarFacturaSocio.mockResolvedValue({ visita_id: 'v', socio: 'Socia Ficticia', repetida: false, primera_vez: true })
+    await abrir15()
+    const buscar = screen.getByText('Buscar') as HTMLButtonElement
+    fireEvent.change(screen.getByLabelText('Buscar socio'), { target: { value: 'so' } })
+    expect(buscar.disabled).toBe(true)   // menos de 3 letras
+    fireEvent.change(screen.getByLabelText('Buscar socio'), { target: { value: 'soc' } })
+    fireEvent.click(buscar)
+    fireEvent.click(await screen.findByText('Socia Ficticia · ···· 0001'))
+    expect(screen.getByText('Queda como su visita de ese día. Primera vez: con esto queda activo.')).toBeTruthy()
+    fireEvent.click(screen.getByText('Asignar'))
+    expect(await screen.findByText(/Asignado a Socia Ficticia: quedó activo/)).toBeTruthy()
+    expect(api.asignarFacturaSocio.mock.calls[0].slice(0, 3)).toEqual(['loc', 'a', 's1'])
+    expect(api.anotarDescuentoClub).not.toHaveBeenCalled()
+    expect(club.buscar).not.toHaveBeenCalled()
+  })
+
+  it('306 · corte de red: el reintento usa la misma operación; un rechazo de la base, otra', async () => {
+    api.getDescuentosCruce.mockResolvedValue([de15()])
+    api.buscarSocioCaja.mockResolvedValue([{ id: 's1', nombre: 'Socia Ficticia', ultimos4: '0001', primera_vez: false }])
+    api.asignarFacturaSocio.mockRejectedValueOnce(new Error('Failed to fetch')).mockRejectedValueOnce(new Error('Ese pedido ya está registrado en el Club')).mockRejectedValueOnce(new Error('x'))
+    await abrir15()
+    fireEvent.change(screen.getByLabelText('Buscar socio'), { target: { value: 'soc' } })
+    fireEvent.click(screen.getByText('Buscar'))
+    fireEvent.click(await screen.findByText(/Socia Ficticia/))
+    const op = (i: number) => api.asignarFacturaSocio.mock.calls[i][3]
+    for (const t of [/Sin conexión/, /ya está registrado/, /^x$/]) { fireEvent.click(screen.getByText('Asignar')); await screen.findByText(t) }
+    expect(op(1)).toBe(op(0)); expect(op(2)).not.toBe(op(1))
+  })
+
+  it('10 %: sigue buscando al referente y lo anota (sin visita de socio)', async () => {
+    api.getDescuentosCruce.mockResolvedValue([f({ ticket_id: 'b', banda: '10', pct: 10 })])
+    club.buscar.mockResolvedValue([{ id: 'r1', nombre: 'Referente Ficticio', negocio: 'Hotel Ficticio', tipo: 'referente', estado: 'activo', personas: 0, creditos: 0 }])
+    api.anotarDescuentoClub.mockResolvedValue({ id: 'u', repetido: false })
+    await abrir15()
+    fireEvent.change(screen.getByLabelText('Buscar referente'), { target: { value: 'ref' } })
+    fireEvent.click(screen.getByText('Buscar'))
+    fireEvent.click(await screen.findByText('Referente Ficticio · Hotel Ficticio'))
+    expect(screen.getByText(/No suma personas ni créditos/)).toBeTruthy()
+    fireEvent.click(screen.getByText('Anotar'))
+    await waitFor(() => expect(api.anotarDescuentoClub.mock.calls[0].slice(0, 3)).toEqual(['loc', 'b', 'r1']))
+    expect(api.asignarFacturaSocio).not.toHaveBeenCalled()
   })
 
   it('no toca tablas de la caja ni del cierre: nada de supabase.from', async () => {

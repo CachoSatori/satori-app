@@ -13,7 +13,7 @@ import QRCode from 'qrcode'
 import {
   getMiembros, getSaldos, getNegocios, getMovimientos, getContacto, guardarMiembro, guardarNegocio, altaReferente,
   regenerarCodigo, tokenPortal, codigoMiembro, aClubError, fmtCreditos, ajustarSaldo, nuevoOp, getRoles, activarAnfitrion,
-  getSociosPorConfirmar, socioConfirmar, paseToken, getSolicitudesSocio, type SocioPorConfirmar, type SolicitudSocio,
+  paseToken, getSolicitudesSocio, type SolicitudSocio,
   getEdadSocio, type EdadSocio,
   getPendientesAprobacion, resolverPendiente, type PendienteAprobacion, getLocalesClub, getMisLocales,
   getMiembrosCaja, getSolicitudesSocioCaja,
@@ -152,7 +152,6 @@ export default function Miembros({ abrirId = null, caja = null }: { abrirId?: st
 
       {localCaja && <Solicitudes local={localCaja} onCambio={cargar} />}
       {!localCaja && pestana === 'referentes' && <PendientesAprobacion onCambio={cargar} />}
-      {!localCaja && pestana === 'socios' && <PorConfirmar onCambio={cargar} />}
       {!localCaja && pestana === 'socios' && <Solicitudes />}
 
       <Card style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -751,60 +750,6 @@ export function FormMiembro({ inicial, tipoPorDefecto, negocios, saldoPersonas, 
         <Btn variant="secondary" onClick={onCancelar} disabled={guardando} style={{ flex: 1 }}>Cancelar</Btn>
         <Btn onClick={guardar} disabled={guardando || !nombre.trim() || faltaAltaRef || (inicial?.estado === 'baja' && estado === 'activo' && edad === 'cargando') || (pideEdad && !mayor)} style={{ flex: 2 }}>{guardando ? 'Guardando…' : 'Guardar'}</Btn>
       </div>
-    </Card>
-  )
-}
-
-/**
- * LC-DES-01: altas provisionales (caja o validación de autoalta) que tiene que confirmar un manager u owner
- * DISTINTO de quien las cargó, dentro de 7 días. Si no, vuelven a pendiente solas.
- */
-function PorConfirmar({ onCambio }: { onCambio: () => Promise<void> }) {
-  const [filas, setFilas] = useState<SocioPorConfirmar[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [ok, setOk] = useState<string | null>(null)
-  const [enviando, setEnviando] = useState<string | null>(null)
-  const [recarga, setRecarga] = useState(0)
-  useEffect(() => {
-    let vivo = true
-    getSociosPorConfirmar()
-      .then(f => { if (vivo) setFilas(f) })
-      .catch(e => { if (vivo) setError(aClubError(e).message) })
-    return () => { vivo = false }
-  }, [recarga])
-  async function confirmar(f: SocioPorConfirmar) {
-    setEnviando(f.miembro_id); setError(null); setOk(null)
-    try { await socioConfirmar(f.miembro_id, ''); setOk(`Alta de ${f.nombre} confirmada.`); setRecarga(n => n + 1); await onCambio() }
-    catch (e) { setError(aClubError(e).message) }
-    finally { setEnviando(null) }
-  }
-  if (filas !== null && filas.length === 0 && !error) return null
-  return (
-    <Card>
-      <div style={{ fontWeight: 700, marginBottom: 4 }}>Altas por confirmar</div>
-      <div style={{ fontSize: '0.82rem', color: C.muted, marginBottom: 8 }}>
-        El socio ya tiene el beneficio. Confirmá el alta si lo conocés o lo viste en caja; la confirma alguien distinto de quien la cargó.
-        Si nadie la confirma antes de la fecha, vuelve a pendiente.
-      </div>
-      {error && <Aviso tono="error" onClose={() => setError(null)}>{error}</Aviso>}
-      {ok && <Aviso tono="ok" onClose={() => setOk(null)}>{ok}</Aviso>}
-      {filas === null ? <div style={{ color: C.muted }}>Cargando…</div> : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {filas.map(f => (
-            <div key={f.miembro_id} style={{ display: 'flex', gap: 8, alignItems: 'center', borderBottom: `1px solid ${C.panel}`, padding: '4px 0' }}>
-              <div style={{ flex: 1 }}>
-                <strong>{f.nombre}</strong>
-                <div style={{ fontSize: '0.78rem', color: C.muted }}>
-                  {f.alta_por === 'autoalta' ? 'Autoalta validada' : 'Alta en caja'} por {f.registrado_por} · vence {fmtFechaHora(f.provisional_hasta)}
-                </div>
-              </div>
-              {f.puedo_confirmar
-                ? <Btn onClick={() => confirmar(f)} disabled={enviando !== null}>{enviando === f.miembro_id ? 'Confirmando…' : 'Confirmar'}</Btn>
-                : <span style={{ fontSize: '0.78rem', color: C.muted }}>La cargaste vos: la confirma otro</span>}
-            </div>
-          ))}
-        </div>
-      )}
     </Card>
   )
 }

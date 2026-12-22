@@ -59,7 +59,7 @@ export default function Retos({ owner }: { owner: boolean }) {
   async function alternarExige() {
     if (!datos) return
     const v = !datos.exige_factura
-    if (!window.confirm(v ? '¿Exigir factura? Los días anteriores cuentan solo si la visita cruza con una factura cerrada con el 856/857.'
+    if (!window.confirm(v ? '¿Exigir factura? Los días anteriores cuentan solo si la visita cruza con una factura cobrada.'
                           : '¿Dejar de exigir factura? Cuenta cualquier visita registrada en caja, aunque el pedido no se haya cobrado.')) return
     setEnviando(true); setError(null); setOk(null)
     try { await setRetosExigeFactura(v); setOk(v ? 'Ahora se exige factura.' : 'Ya no se exige factura.'); setRecarga(n => n + 1) }
@@ -86,7 +86,7 @@ export default function Retos({ owner }: { owner: boolean }) {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: '0.82rem', marginBottom: 8 }}>
           <span>
             {datos.exige_factura
-              ? 'Exige factura: los días anteriores cuentan solo si la visita cruza con una factura cerrada con el 856/857. No se arma un reto en un local sin facturas del PoS en la app.'
+              ? 'Exige factura: los días anteriores cuentan solo si la visita cruza con una factura cobrada. No se arma un reto en un local sin facturas del PoS en la app.'
               : 'No exige factura: cuenta cualquier visita registrada en caja.'}
           </span>
           {owner && <Btn variant="secondary" onClick={alternarExige} disabled={enviando}>{datos.exige_factura ? 'Dejar de exigir' : 'Exigir factura'}</Btn>}

@@ -26,7 +26,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   resolverQR, resolverMiembro, usarCupon, canjear, canjeAprobado, avisoCanje, tarjetaManual, buscar, aClubError, nuevoOp,
   opcionesCanje, fmtCreditos, fmtCreditosCrc, fmtColones, MSG_REFERENTE_INACTIVO, getPedidosAbiertos, getFacturasRecientes, buscarFacturas, posDePedido, posDeFactura,
-  describirPos, describirPedido, describirFactura, marcaFactura, socioAltaCaja, socioValidar, registrarVisitaSocio, tokenPortal, getEdadSocio, type EdadSocio, type QueAplicar,
+  describirPos, describirPedido, describirFactura, marcaFactura, socioAltaCaja, registrarVisitaSocio, registrarPrimeraVisita, tokenPortal, getEdadSocio, type EdadSocio, type QueAplicar,
   type ResolverCupon, type ResolverReferente, type ResolverCanje, type ResolverSocio, type BusquedaFila, type ClubError, type PosRef, type PedidoAbierto,
   type FacturaReciente, conPremioDeReto, type RetoEnCaja, getCumpleEnCaja, type CumpleEnCaja, usarCumple,
   digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida, localActual, getTopeTarjetaDia,
@@ -41,10 +41,9 @@ import { ConfirmarWhatsApp } from './ConfirmarWhatsApp'
 import { esCuentaSinCreditos, MSG_EQUIPO_SIN_CANJE } from './equipo'
 import { pideEdadAlValidar } from './edadSocio'
 import { SumarSocioFicha } from './SumarSocio'
-import { AvisoAltaProvisional } from './ConfirmarAltaEscaneo'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { AplicarEnPos, ConfirmarRegistro } from './ConfirmarRegistro'
-import { limitePersonas, MARCA_PROMO, nPersonasTxt, paxValido, PCT_BENEFICIO, personasDelPedido, textoAplicar, type BeneficioCaja } from './beneficioCaja'
+import { limitePersonas, nPersonasTxt, paxValido, PCT_BENEFICIO, personasDelPedido, textoAplicar, type BeneficioCaja } from './beneficioCaja'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -70,8 +69,6 @@ type Mensaje = { tono: 'ok' | 'error' | 'info'; texto: string; link?: { href: st
 
 /** Búsqueda mientras se escribe: espera entre la última tecla y la consulta (la base tiene un tope de búsquedas por minuto). */
 export const ESPERA_BUSQUEDA_MS = 450
-/** (16-nov, decisión del dueño) Artículo del PoS con la tarjeta vieja: el mismo del cupón (vale ₡0, es la marca). */
-export const MARCA_TARJETA_VIEJA = MARCA_PROMO
 export const MSG_TARJETA_VIEJA_APAGADA = 'La tarjeta vieja está apagada en este local: registrá la visita con el cupón del turista.'
 export const MSG_SIN_RESULTADOS_VIEJA = 'Sin resultados. Si el anfitrión no está inscripto, no se puede cargar su tarjeta: avisale al manager.'
 
@@ -366,8 +363,7 @@ export default function Escanear() {
       )}
 
       {actual?.kind === 'socio' && (
-        <PanelSocio d={actual.r.datos} rol={profile?.role} onCerrar={cerrarCuenta}
-          onValidado={async t => { await resolver(actual.codigo, true); setMsg({ tono: 'ok', texto: t }) }} />
+        <PanelSocio d={actual.r.datos} onCerrar={cerrarCuenta} />
       )}
 
       {(actual?.kind === 'referente' || actual?.kind === 'canje') && (
@@ -792,9 +788,8 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
             ) : d.tarjeta_manual_activa ? (
               <>
                 <div style={{ fontSize: '0.85rem', color: C.muted }}>
-                  La tarjeta de papel del anfitrión (sin QR) se carga acá: elegí el pedido y confirmá. {textoAplicar('tarjeta')} y
-                  marcá el artículo {MARCA_TARJETA_VIEJA} (vale ₡0: es la marca), como con el cupón. Queda como
-                  excepción «Tarjeta vieja» para que la revise otra persona.
+                  La tarjeta de papel del anfitrión (sin QR) se carga acá: elegí el pedido y confirmá. {textoAplicar('tarjeta')}. Queda
+                  como excepción «Tarjeta vieja» para que la revise otra persona.
                 </div>
                 <ConfirmarRegistro beneficio="tarjeta" elegido={p.pos !== null}
                   selector={<SelectorPedido v={p.pos} set={p.setPos} modoTarjeta compacto fijo={p.enviando || !!p.err?.esRed} />}
@@ -813,21 +808,17 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
 
 /**
  * LC-A1/A2: QR fijo del socio del Local Club. Solo identifica (10 % y cortesía); NUNCA da créditos.
- * Pendiente (autoalta) → «Validar socio» con «verifiqué residencia» → activo provisional (LC-DES-01).
- * D6 A (163): si no tiene la edad registrada (autoaltas de antes de la 159), también «Es mayor de 18 años».
- * «Qué aplicar» (10 % + cortesía, visita por factura con el 856) llega en la etapa A4.
+ * 306 (dueño, 22-dic): el alta pendiente no se valida. Se elige el pedido como en cualquier visita y con esa primera visita
+ * queda activo. Solo si no tiene la edad registrada (altas de antes de la 159) se pregunta «Es mayor de 18 años».
  */
-function PanelSocio({ d, rol, onCerrar, onValidado }: {
-  d: ResolverSocio['datos']; rol: string | null | undefined; onCerrar: () => void; onValidado: (texto: string) => Promise<void>
-}) {
-  const [verifico, setVerifico] = useState(false)
+function PanelSocio({ d, onCerrar }: { d: ResolverSocio['datos']; onCerrar: () => void }) {
   const [mayor, setMayor] = useState(false)
-  const [enviando, setEnviando] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
   const baja = d.persona_estado !== 'activo' || d.estado === 'baja'
   const pendiente = !baja && d.estado === 'pendiente'
   // 173/175: el cumpleaños se lee solo para el socio activo (como antes, cuando el recuadro se montaba solo ahí)
-  const [cumple, recargarCumple] = useCumpleEnCaja(d.id, !baja && !pendiente)
+  // 306: el alta pendiente queda activa con su primera visita; recién ahí la base dice su cumpleaños
+  const [activado, setActivado] = useState(false)
+  const [cumple, recargarCumple] = useCumpleEnCaja(d.id, !baja && (!pendiente || activado))
   // D6 A (163): rol de socio para saber si hay que preguntar la edad. undefined = no se pudo leer (se pregunta igual)
   const [edad, setEdad] = useState<EdadSocio | null | undefined | 'cargando'>('cargando')
   useEffect(() => {
@@ -837,14 +828,6 @@ function PanelSocio({ d, rol, onCerrar, onValidado }: {
     return () => { vivo = false }
   }, [d.id, pendiente])
   const pideEdad = edad !== 'cargando' && pideEdadAlValidar(edad)
-  async function validar() {
-    setEnviando(true); setErr(null)
-    try {
-      const r = await socioValidar(d.id, verifico, pideEdad ? mayor : null)
-      await onValidado(`${d.nombre} quedó activo provisional hasta el ${fmtFechaHora(r.provisional_hasta)}: ya tiene el beneficio; un manager confirma el alta.`)
-    } catch (e) { setErr(aClubError(e).message) }
-    finally { setEnviando(false) }
-  }
   return (
     <Card>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -858,31 +841,18 @@ function PanelSocio({ d, rol, onCerrar, onValidado }: {
         <Btn variant="ghost" onClick={onCerrar} aria-label="Cerrar">✕</Btn>
       </div>
       {baja && <div style={{ marginTop: 10 }}><Aviso tono="error">Socio dado de baja: seguí con la cuenta normal, sin beneficio.</Aviso></div>}
-      {pendiente && (
+      {!baja && (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Aviso tono="error">Socio pendiente: todavía no tiene beneficio. Validalo si confirmás que es local.</Aviso>
-          <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
-            <input type="checkbox" checked={verifico} onChange={e => setVerifico(e.target.checked)} />
-            <span>Verifiqué que es local (no anotes ningún número de documento)</span>
-          </label>
-          {pideEdad && (
+          {pendiente && pideEdad && (
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
               <input type="checkbox" checked={mayor} onChange={e => setMayor(e.target.checked)} />
               <span>Es mayor de 18 años (preguntale; el Local Club es solo para mayores)</span>
             </label>
           )}
-          {err && <Aviso tono="error">{err}</Aviso>}
-          <Btn onClick={validar} disabled={!verifico || edad === 'cargando' || (pideEdad && !mayor) || enviando}>{enviando ? 'Validando…' : 'Validar socio'}</Btn>
-        </div>
-      )}
-      {!baja && !pendiente && (
-        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {/* Decisión del dueño (7-dic): manager u owner distinto de quien la cargó la confirma acá; si no, el aviso. */}
-          {d.provisional_hasta && (
-            <AvisoAltaProvisional key={d.id} miembro={d.id} nombre={d.nombre} provisionalHasta={d.provisional_hasta} rol={rol} />
-          )}
           <AvisoCumple c={cumple} />
-          <VisitaSocio miembro={d.id} cumple={cumple} onCumpleUsado={recargarCumple} />
+          <VisitaSocio miembro={d.id} cumple={cumple} onCumpleUsado={recargarCumple}
+            primera={pendiente ? { listo: edad !== 'cargando' && (!pideEdad || mayor), mayorEdad: pideEdad ? true : null } : null}
+            onActivado={() => setActivado(true)} />
           <div style={{ fontSize: '0.8rem', color: C.muted }}>
             Este QR identifica al socio (descuento y cortesía). No sirve para créditos: para canjear, el anfitrión muestra el
             código de «Canjear».
@@ -1011,7 +981,11 @@ function AvisoCumple({ c }: { c: CumpleEnCaja | null }) {
  * LC-A4: visita del socio. La caja elige el pedido y registra la visita; la base dice QUÉ APLICAR (descuento de la promo
  * vigente y la cortesía sorteada). Reescanear el mismo día devuelve la misma (no se re-sortea). La app no toca el PoS.
  */
-function VisitaSocio({ miembro, cumple = null, onCumpleUsado }: { miembro: string; cumple?: CumpleEnCaja | null; onCumpleUsado?: () => void }) {
+function VisitaSocio({ miembro, cumple = null, onCumpleUsado, primera = null, onActivado }: {
+  miembro: string; cumple?: CumpleEnCaja | null; onCumpleUsado?: () => void
+  /** Alta pendiente: se activa con esta visita. `listo` = no falta preguntar la edad. */
+  primera?: { listo: boolean; mayorEdad: true | null } | null; onActivado?: () => void
+}) {
   const [pos, setPos] = useState<PosRef | null>(null)
   const [enviando, setEnviando] = useState(false)
   const [res, setRes] = useState<(QueAplicar & { reto?: RetoEnCaja }) | null>(null)
@@ -1021,7 +995,11 @@ function VisitaSocio({ miembro, cumple = null, onCumpleUsado }: { miembro: strin
     if (!pos) return
     setEnviando(true); setErr(null)
     // mig 169: después de registrar, el paso del premio del reto (si falla, sigue lo de antes; el premio queda guardado)
-    try { setRes(await conPremioDeReto(await registrarVisitaSocio(miembro, pos, op.current))) }
+    try {
+      const r = primera ? await registrarPrimeraVisita(miembro, pos, op.current, primera.mayorEdad) : await registrarVisitaSocio(miembro, pos, op.current)
+      setRes(await conPremioDeReto(r))
+      if (primera && r.visita_id) onActivado?.()
+    }
     catch (e) { const ce = aClubError(e); if (!ce.esRed) op.current = nuevoOp(); setErr(ce) }   // red: mismo op en el reintento
     finally { setEnviando(false) }
   }
@@ -1033,6 +1011,7 @@ function VisitaSocio({ miembro, cumple = null, onCumpleUsado }: { miembro: strin
         <div style={{ fontSize: '0.7rem', color: C.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
           Qué aplicar{res.repetida ? ' · visita ya registrada hoy' : ''}
         </div>
+        {(res.primera_vez || primera) && res.visita_id && <div style={{ marginTop: 4 }}><Chip color={C.teal}>Primera vez: quedó activo</Chip></div>}
         {res.reto?.estado === 'ofrecida' && (
           <div style={{ marginTop: 4 }}><Chip color={C.teal}>Premio del reto «{res.reto.nombre}»: {res.reto.cortesia} · una sola vez</Chip></div>
         )}
@@ -1053,7 +1032,8 @@ function VisitaSocio({ miembro, cumple = null, onCumpleUsado }: { miembro: strin
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <SelectorPedido v={pos} set={setPos} />
       {err && <ErrorAccion err={err} onReintentar={registrar} />}
-      <Btn onClick={registrar} disabled={!pos || enviando}>{enviando ? 'Registrando…' : 'Registrar visita y ver qué aplicar'}</Btn>
+      {primera && <div style={{ fontWeight: 700 }}>Primera vez: con esto queda activo.</div>}
+      <Btn onClick={registrar} disabled={!pos || enviando || primera?.listo === false}>{enviando ? 'Registrando…' : 'Registrar visita y ver qué aplicar'}</Btn>
     </div>
   )
 }
@@ -1130,7 +1110,7 @@ function NuevoSocio({ onHecho, rol }: { onHecho: (texto: string, linkWhatsApp?: 
     try {
       if (!cumple.ok) { setErr(cumple.error === 'falta' ? MSG_CUMPLE_FALTA : MSG_CUMPLE_INVALIDO); return }
       const r = await socioAltaCaja(nombre.trim(), telOk.trim(), email.trim() || null, verifico, mayor, cumple.cumple)
-      const texto = `${nombre.trim()} es socio (activo provisional hasta el ${fmtFechaHora(r.provisional_hasta)}). Ya tiene el beneficio hoy; un manager confirma el alta.` +
+      const texto = `${nombre.trim()} es socio del Local Club. Ya tiene el beneficio hoy.` +
         (r.cumple === 'guardado' ? ' Cumpleaños guardado.' : r.cumple === 'ya_tenia' ? ' Ya tenía el cumpleaños cargado: no se cambió.' : '')
       // Sin link no se frena nada: el alta ya quedó (el link sale después desde Miembros).
       let link: string | null = null

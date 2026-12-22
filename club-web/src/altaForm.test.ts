@@ -79,7 +79,7 @@ test('con edad: manda mayor_edad true y ninguna clave de cumpleaños', async () 
   await vi.waitFor(() => expect(altas()).toHaveLength(1))
   const b = altas()[0].body!
   expect(b.mayor_edad).toBe(true)
-  expect(b.acepto).toBe('v1.4')
+  expect(b.acepto).toBe('v1.5')
   expect(Object.keys(b).filter(k => k.startsWith('cumple'))).toEqual([])
 })
 

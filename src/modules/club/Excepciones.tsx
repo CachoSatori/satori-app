@@ -15,6 +15,9 @@ import { C, inputStyle, labelStyle, fmtFechaHora } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { ResumenCumpleTarjeta } from './CumpleConfig'
 
+/** 306 (dueño, 22-dic): los controles por artículo del PoS se retiraron; quedan en la lista solo las ya resueltas. */
+const RETIRADA = 'Era un control por artículo del PoS. Desde el 22-dic se compara el descuento de la factura con el registro en la app. Se ve solo como historia.'
+const RETIRADAS: ReadonlySet<TipoExcepcion> = new Set(['PROMO_SIN_CUPON', 'CUPON_SIN_PROMO', 'LC_SIN_REGISTRO', 'REGISTRO_LC_SIN_856', 'SOCIO_ALTA_SIN_CONFIRMAR'])
 const TIPO_EXC: Record<TipoExcepcion, { titulo: string; que: string }> = {
   SIN_CRUCE:            { titulo: 'Sin cruce: posible cuenta dividida', que: 'Registro con pedido que no encontró la factura de su pedido (anulada, refacturada o cobrada solo en facturas sin pedido). Elegí la factura de la lista o buscala por los últimos dígitos del tiquete.' },
   AMBIGUA:              { titulo: 'Factura ambigua', que: 'Factura sin pedido de una mesa que cae en la ventana de dos pedidos de esa misma mesa: no se asignó a ninguno. Revisá a cuál corresponde y resolvé con nota.' },
@@ -23,23 +26,23 @@ const TIPO_EXC: Record<TipoExcepcion, { titulo: string; que: string }> = {
   REGISTRO_SIN_FACTURA: { titulo: 'Registro sin factura', que: 'Cupón, tarjeta o canje con un número de factura que no está en el PoS.' },
   CREDITOS_SIN_CANJE:   { titulo: 'Créditos sin canje',   que: 'Factura pagada «a crédito» por un múltiplo de medio crédito, sin canje en el Club.' },
   CANJE_MONTO_DISTINTO: { titulo: 'Canje con monto distinto', que: 'El valor del canje no coincide con lo cobrado «a crédito» en la factura.' },
-  PROMO_SIN_CUPON:      { titulo: 'Promo sin cupón',      que: 'Factura con el artículo de la promo 10 % y sin cupón ni tarjeta vieja registrada.' },
+  PROMO_SIN_CUPON: { titulo: 'Promo sin cupón (retirada)', que: RETIRADA },
   TARJETA_MANUAL:       { titulo: 'Tarjeta vieja',        que: 'Tarjeta de papel de un anfitrión (sin QR) cargada a mano (piloto en paralelo). Siempre se revisa; no la resuelve quien la cargó.' },
   CANJE_SIN_CODIGO:     { titulo: 'Canje sin código',     que: 'Canje sin celular aprobado por owner o manager. Siempre se revisa; no lo resuelve quien lo aprobó.' },
-  CUPON_SIN_PROMO:      { titulo: 'Cupón sin promo',      que: 'Cupón usado en una visita cuyas facturas no tienen el artículo de la promo 10 %: sumó personas sin descuento aplicado.' },
+  CUPON_SIN_PROMO: { titulo: 'Cupón sin promo (retirada)', que: RETIRADA },
   // LC-A5 · Local Club
-  LC_SIN_REGISTRO:          { titulo: 'Local Club sin registro', que: 'Factura con el artículo LOCAL CLUB (856) o INVITADO (857) y sin visita de socio en la app: se dio el beneficio sin escanear al socio.' },
-  REGISTRO_LC_SIN_856:      { titulo: 'Visita de socio sin el 856', que: 'Se registró la visita del socio (con beneficio), pero su factura no tiene el artículo LOCAL CLUB.' },
-  CANJE_CON_DESCUENTO:      { titulo: 'Canje con descuento', que: 'Factura pagada con créditos que además tiene el Local Club, la promo, un marcador de descuento o una cortesía. Regla fija: con créditos, sin descuento.' },
+  LC_SIN_REGISTRO: { titulo: 'Local Club sin registro (retirada)', que: RETIRADA },
+  REGISTRO_LC_SIN_856: { titulo: 'Visita de socio sin el artículo (retirada)', que: RETIRADA },
+  CANJE_CON_DESCUENTO:      { titulo: 'Canje con descuento', que: 'Factura pagada con créditos que además tiene un descuento, un marcador de descuento o una cortesía. Regla fija: con créditos, sin descuento.' },
   // 221: el descuento sale del PoS (descuento registrado en la factura); las líneas por debajo de su precio habitual solo dicen dónde
-  DESCUENTO_SIN_RESPALDO:   { titulo: 'Descuento sin respaldo', que: 'Factura con un descuento registrado en el PoS sin cupón ni marcador de descuento que lo respalde. El monto es el del PoS; las líneas por debajo de su precio habitual (moda de los 30 días anteriores) muestran dónde se aplicó. Si era un descuento autorizado (tarjeta de hotel, personal…), cargá su artículo en Club → Descuentos y deja de salir.' },
+  DESCUENTO_SIN_RESPALDO:   { titulo: 'Descuento sin respaldo', que: 'Factura con un descuento en el PoS que nadie registró en la app: ni visita de socio, ni cupón, ni tarjeta vieja, ni descuento de empleado, ni otro marcador que lo respalde. El monto es el del PoS; las líneas por debajo de su precio habitual (moda de los 30 días anteriores) muestran dónde se aplicó. Si era un descuento autorizado (tarjeta de hotel, personal…), cargá su artículo en Club → Descuentos y deja de salir.' },
   SOCIO_USO_ANOMALO:        { titulo: 'Uso raro del QR de socio', que: 'El mismo socio en dos mesas en la misma comida (almuerzo o cena), o más días con visita en la semana que el máximo configurado.' },
   CUPON_AUTOREFERIDO:       { titulo: 'Cupón autorreferido', que: 'Cupón de un anfitrión usado en una visita donde él mismo es socio: no debió sumar.' },
   CORTESIA_DISTINTA:        { titulo: 'Cortesía distinta', que: 'En la factura de la visita se cobró otra cortesía de «CORTESÍA CLUB» que la sorteada, o más de las sorteadas.' },
   CORTESIA_SIN_SOCIO:       { titulo: 'Cortesía sin socio', que: 'Un artículo de «CORTESÍA CLUB» en una factura sin visita de socio.' },
   CORTESIA_NO_CONFIGURADA:  { titulo: 'Línea a ₡0 fuera de cortesías', que: 'Una línea a ₡0 que no es de «CORTESÍA CLUB», ni PAX, ni el Local Club, ni la promo.' },
   ANFITRION_SOBRE_TOPE:     { titulo: 'Anfitrión sobre el tope', que: 'Un anfitrión ganó en el mes más que el tope configurado del mes. Si es nuevo, lo que pasó quedó pendiente de aprobación.' },
-  SOCIO_ALTA_SIN_CONFIRMAR: { titulo: 'Alta de socio sin confirmar', que: 'Alta provisional (en caja o validación) que todavía no confirmó un manager u owner distinto de quien la cargó.' },
+  SOCIO_ALTA_SIN_CONFIRMAR: { titulo: 'Alta de socio sin confirmar (retirada)', que: 'Desde el 22-dic el alta no necesita que la confirme otra persona. Se ve solo como historia.' },
 }
 const esClasificado = (e: Excepcion) => e.tipo === 'DESCUENTO_SIN_RESPALDO' && typeof e.detalle.clasificacion === 'string'
 const crc = (n: unknown) => (typeof n === 'number' || typeof n === 'string') && n !== '' ? `₡${Number(n).toLocaleString('de-DE', { maximumFractionDigits: 0 })}` : '—'
@@ -121,7 +124,7 @@ export default function Excepciones({ tipoInicial = null }: { tipoInicial?: stri
         <label><span style={labelStyle}>Tipo</span>
           <select value={tipo} onChange={e => setTipo(e.target.value as '' | TipoExcepcion)} style={inputStyle}>
             <option value="">Todos</option>
-            {(Object.keys(TIPO_EXC) as TipoExcepcion[]).map(k => <option key={k} value={k}>{TIPO_EXC[k].titulo} ({conteo[k] ?? 0})</option>)}
+            {(Object.keys(TIPO_EXC) as TipoExcepcion[]).filter(k => !RETIRADAS.has(k) || k === tipo || (verResueltas && (lista ?? []).some(e => e.tipo === k))).map(k => <option key={k} value={k}>{TIPO_EXC[k].titulo} ({conteo[k] ?? 0})</option>)}
           </select>
         </label>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', alignSelf: 'end', minHeight: 44 }}>
@@ -185,7 +188,7 @@ function Detalle({ e, onResuelta }: { e: Excepcion; onResuelta: () => Promise<vo
   // CANJE_SIN_CODIGO no las resuelve quien las cargó o aprobó, ni siendo owner. La base lo controla igual.
   const mia = Array.isArray(d.registradores) && !!profile?.id && (d.registradores as unknown[]).includes(profile.id)
   const bloqueo = e.certeza === 'pendiente_configuracion'
-    ? 'Pendiente de configuración: se resuelve cuando se cargue lo que falta (código de «PROMO CLUB 10%» o la sección «CORTESÍA CLUB»). No se resuelve con nota.'
+    ? 'Pendiente de configuración: se resuelve cuando se cargue lo que falta (la sección «CORTESÍA CLUB»). No se resuelve con nota.'
     : !mia ? null
     : e.tipo === 'TARJETA_MANUAL' || e.tipo === 'CANJE_SIN_CODIGO' ? 'Es un registro tuyo: la resuelve otra persona.'
     : profile?.role !== 'owner' ? 'Es un registro tuyo: la resuelve el owner.' : null
@@ -199,7 +202,7 @@ function Detalle({ e, onResuelta }: { e: Excepcion; onResuelta: () => Promise<vo
     ...(e.tipo === 'DESCUENTO_SIN_RESPALDO' ? [['Clasificación', d.clasificacion ? String(d.clasificacion) : 'sin clasificar (ningún tipo ni marcador)'] as [string, string]] : []),
     ...(e.tipo === 'DESCUENTO_SIN_RESPALDO' && d.descuento_fuente === 'pos' ? filasDescuentoPos(d) : [
       ...(d.descuento_pct != null ? [['Descuento', `${String(d.descuento_pct).replace('.', ',')} % (precio ${crc(d.precio)} · habitual ${crc(d.referencia)})`] as [string, string]] : []),
-      ...(d.descuento_crc != null ? [[Array.isArray(d.lineas_sin_respaldo) ? 'Monto estimado (esta línea)' : 'Monto estimado', crc(d.descuento_crc)] as [string, string]] : []),
+      ...(d.descuento_crc != null ? [[e.tipo === 'CANJE_CON_DESCUENTO' ? 'Descuento de la factura (PoS)' : Array.isArray(d.lineas_sin_respaldo) ? 'Monto estimado (esta línea)' : 'Monto estimado', crc(d.descuento_crc)] as [string, string]] : []),
       // 184: todas las líneas sin respaldo de la factura (lo que suma el reporte de descuentos de Marcadores)
       ...(e.tipo === 'DESCUENTO_SIN_RESPALDO' && Array.isArray(d.lineas_sin_respaldo) && d.descuento_crc_lineas != null
         ? [['Sin respaldo en la factura', `${crc(d.descuento_crc_lineas)} en ${(d.lineas_sin_respaldo as unknown[]).length} ${(d.lineas_sin_respaldo as unknown[]).length === 1 ? 'línea' : 'líneas'}`] as [string, string]] : []),

@@ -179,7 +179,7 @@ test('portal: el activo ve la promo vigente de la base; el pendiente, lo del alt
   portal = socio({ promociones: [] })
   expect(await beneficio()).toBe(t.socio_sin_beneficio)
   portal = socio({ estado: 'pendiente', promociones: [] })
-  expect(await beneficio()).toContain('desde que la caja valide su alta')
+  expect(await beneficio()).toContain('desde la primera vez que lo use en caja')
 })
 
 test('anfitrión que no es socio: no aparece «Guardar mi QR»', async () => {

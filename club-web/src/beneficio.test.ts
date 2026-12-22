@@ -24,6 +24,6 @@ test('el dueño lanza con 15 % (22-dic): cambiar la constante va el mismo día q
 })
 test('la constante del alta tiene el formato de la base (club_promo_beneficio) y el alta aclara desde cuándo vale', () => {
   expect(BENEFICIO_ALTA).toMatch(/^\d+(\.\d+)? %( \+ (1 cortesía|\d+ cortesías))?$/)
-  expect(TEXTOS.es.alta_beneficio(BENEFICIO_ALTA)).toMatch(/desde que la caja valide su alta\.$/)
-  expect(TEXTOS.en.alta_beneficio(BENEFICIO_ALTA)).toMatch(/once the register validates your sign-up\.$/)
+  expect(TEXTOS.es.alta_beneficio(BENEFICIO_ALTA)).toMatch(/desde la primera vez que lo use en caja\.$/)
+  expect(TEXTOS.en.alta_beneficio(BENEFICIO_ALTA)).toMatch(/from the first time you use it at the register\.$/)
 })

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ClubError } from '../../shared/api/club'
 import { Aviso, Btn } from './ui'
 import { C, inputStyle, labelStyle } from './estilos'
-import { MARCA_PROMO, textoAplicar, type BeneficioCaja, type LimitePersonas } from './beneficioCaja'
+import { textoAplicar, type BeneficioCaja, type LimitePersonas } from './beneficioCaja'
 
 /** Lo que tarda «Confirmar» en habilitarse al aparecer: el segundo toque de un doble toque en el pedido no confirma (R54). */
 export const ESPERA_CONFIRMAR_MS = 400
@@ -19,7 +19,6 @@ export function AplicarEnPos({ beneficio }: { beneficio: BeneficioCaja }) {
   return (
     <div style={{ background: C.ink, color: '#fff', borderRadius: 8, padding: '0.7rem 0.8rem', textAlign: 'center' }}>
       <div style={{ fontSize: '1.45rem', fontWeight: 800, lineHeight: 1.2 }}>{textoAplicar(beneficio)}</div>
-      <div style={{ fontSize: '0.82rem', fontWeight: 500, marginTop: 4 }}>y marcá el artículo {MARCA_PROMO} (vale ₡0)</div>
     </div>
   )
 }

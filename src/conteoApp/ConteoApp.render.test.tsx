@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 
+// 307: una base sin el cierre del jefe (nada cambia en estas pruebas)
+vi.mock('../shared/api/invCierre', () => ({ aparatoCierreVer: async () => ({ ok: false, falta: true, error: '' }), aparatoCierreCerrar: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../shared/api/invConteo', () => ({
   aparatoActivar: vi.fn(), aparatoCatalogo: vi.fn(), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(),
 }))

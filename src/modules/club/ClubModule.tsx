@@ -201,7 +201,7 @@ function Locales({ locales, onCambio }: { locales: LocalClub[]; onCambio: () => 
   )
 }
 
-/** 164 (B6): umbrales de «Club · Para revisar hoy» del Inicio, por local. Solo owner (RLS); quedan en club_config_historial. */
+/** 164 (B6): umbrales de «Club → Para revisar hoy» del Inicio, por local. Solo owner (RLS); quedan en club_config_historial. */
 const ETIQUETAS_UMBRAL: Array<[keyof UmbralesAlerta, string, number, number]> = [
   ['alerta_anfitrion_24h_max', 'Avisar si un anfitrión suma más de … visitas en 24 h', 1, 100],
   ['alerta_mismo_usuario_max', 'Avisar si el mismo usuario registra al mismo socio (o del equipo) más de … veces', 1, 50],
@@ -238,7 +238,7 @@ function Umbrales({ locales }: { locales: LocalClub[] }) {
   const campo = { ...inputStyle, padding: '0.45rem 0.6rem', width: 90 }
   return (
     <div style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: 8, padding: '10px 12px', display: 'grid', gap: 6 }}>
-      <strong style={{ fontSize: 13 }}>Alertas del Inicio («Club · Para revisar hoy»)</strong>
+      <strong style={{ fontSize: 13 }}>Alertas del Inicio («Club → Para revisar hoy»)</strong>
       {locales.length > 1 && (
         <select aria-label="Local de los umbrales" value={local} onChange={e => elegir(e.target.value)} style={{ ...inputStyle, padding: '0.45rem 0.6rem' }}>
           {locales.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}

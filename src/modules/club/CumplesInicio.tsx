@@ -56,12 +56,14 @@ export function CumplesInicio({ rol, onEstado }: { rol: string | null | undefine
       .then(async m => {
         await m.asegurarLocalParaRol(rol)
         const d = await m.getCumpleProximos()
-        if (vivo) setDatos(d)
         // «Ya saludados»: solo owner; sin la 186 (o con error) no se muestra
         const e = esOwner ? await m.getCumplesEnviados().catch(() => [] as CumpleEnviado[]) : []
-        if (vivo) { setEnviados(e); setLectura('lista') }
+        return { d, e }
       }))
-    turno.lectura.catch(() => { if (vivo) { setDatos(null); setLectura('fallo') } })
+    // El estado sale solo del turno: lo que llega después del tope se ignora (si no, «sin comprobar» pasaba a «nada»).
+    turno.lectura
+      .then(({ d, e }) => { if (vivo) { setDatos(d); setEnviados(e); setLectura('lista') } })
+      .catch(() => { if (vivo) { setDatos(null); setLectura('fallo') } })
     return () => { vivo = false; turno.soltar() }
   }, [rol, esOwner, recarga])
   const nada = !datos || !datos.activo || (datos.socios.length === 0 && enviados.length === 0)

@@ -7,6 +7,7 @@
 // 15-nov (validación del dueño): donde el módulo tiene una vista concreta para lo que se avisa, el link abre esa
 // vista directo (`?vista=…`). El parámetro nunca da permisos: cada módulo lo ignora si el rol no ve esa pestaña.
 
+import { RUTA_SUELTAS } from '../fe/sueltas'
 import { STOCK_EN_PAUSA } from '../pantallasPausa'
 
 export type Tono = 'malo' | 'pendiente'
@@ -19,6 +20,8 @@ export interface Pendiente {
   path:    string
   /** Qué hay que hacer, en lenguaje de restaurante. */
   texto:   string
+  /** Segunda línea, más chica. */
+  detalle?: string
   /** Texto corto de la píldora de estado. */
   estado:  string
   tono:    Tono
@@ -29,15 +32,13 @@ export interface Pendiente {
  * se marca «sin comprobar» y el Inicio nunca dice «Todo en orden».
  */
 export type Senal = 'caja' | 'movimientos' | 'cierres' | 'propinas' | 'inventario' | 'procedimientos'
-  // Pase a producción (auditoría 208): excepciones del Club (owner y manager).
-  | 'club'
   // Las de los 3 números del día: no generan pendientes, pero si fallan tampoco hay «Todo en orden».
   | 'venta' | 'meta' | 'propinasDia' | 'cajaDia'
 
 /** Módulo de cada lectura: la falla solo cuenta si el rol ve ese módulo. */
 const MODULO_DE_SENAL: Record<Senal, string> = {
   caja: 'cash', movimientos: 'cash', cierres: 'cash',
-  propinas: 'tips', inventario: 'inventario', procedimientos: 'sops', club: 'club',
+  propinas: 'tips', inventario: 'inventario', procedimientos: 'sops',
   venta: 'dashboard', meta: 'dashboard', propinasDia: 'tips', cajaDia: 'cash',
 }
 
@@ -64,11 +65,8 @@ export interface SenalesInicio {
   turnosViejos:   number | null
   /** Señales cuya lectura falló (B5): no se calculan y se avisa «sin comprobar». */
   sinComprobar?:  readonly Senal[]
-  /** Excepciones del puente del Club abiertas (owner y manager; antes era el aviso de la tarjeta). */
-  clubExcepciones?: number | null
-  /** Local con que se contaron las excepciones del Club (`localActual()` tras `asegurarLocalParaRol`). El link abre
-   *  Excepciones en ese mismo local, así la lista coincide con el número del aviso. */
-  clubLocal?: string | null
+  /** Facturas electrónicas sueltas de más de 7 días (lo rojo de esa fila). Solo viene si el rol las ve. */
+  sueltasViejas?: { viejas: number; total: string; detalle: string } | null
 }
 
 /** Caja → pestaña «Pendientes» (movimientos con estado `pendiente`, los mismos que cuenta el Inicio). */
@@ -141,11 +139,12 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
       estado: `${s.invLowStock} stock bajo` })
   }
 
-  // ── Club: excepciones abiertas (el mismo aviso que antes iba en la tarjeta del Club) ──
-  if (s.clubExcepciones && s.clubExcepciones > 0) {
-    add({ id: 'club-excepciones', modulo: 'club', path: rutaClubExcepciones(s.clubLocal), tono: 'pendiente',
-      texto: 'Revisar las excepciones del Club',
-      estado: plural(s.clubExcepciones, 'excepción', 'excepciones') })
+  // ── Facturas sueltas viejas: lo rojo va en esta lista y la fila de abajo no lo repite (22-dic) ──
+  // Quién las ve lo decide `veSueltas`, no la grilla: por eso no pasa por `add`.
+  if (s.sueltasViejas) {
+    out.push({ id: 'sueltas-viejas', modulo: 'inventario', path: RUTA_SUELTAS, tono: 'malo',
+      texto: 'Revisar las facturas sueltas', detalle: `${s.sueltasViejas.total} en total: ${s.sueltasViejas.detalle}`,
+      estado: `${s.sueltasViejas.viejas} de más de 7 días` })
   }
 
   // ── Semana (los lunes) ──
@@ -164,33 +163,27 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
   return [...sinComprobar, ...out.filter(p => p.tono === 'malo'), ...out.filter(p => p.tono === 'pendiente')]
 }
 
-/** La frase de arriba del Inicio: la conclusión en una línea. */
+/** La frase de arriba del Inicio: la conclusión en una línea. El número es el de la lista, siempre. */
 export function fraseEstado(pendientes: readonly Pendiente[]): string {
+  const n = pendientes.length
   // B5: si algo no se pudo comprobar, nunca «Todo en orden».
-  if (pendientes.some(p => p.id === ID_SIN_COMPROBAR)) return 'No se pudo comprobar todo — revisá Caja.'
-  const malos = pendientes.filter(p => p.tono === 'malo').length
-  // E5: el número es el de la lista (y el de «Ver todo (N)»); lo rojo se dice aparte.
-  if (malos > 0 && malos < pendientes.length) return `Hay ${pendientes.length} pendientes para hoy, ${malos} en rojo.`
-  if (malos > 0) return malos === 1 ? 'Hay una cosa para resolver hoy.' : `Hay ${malos} cosas para resolver hoy.`
-  if (pendientes.length > 0) return pendientes.length === 1 ? 'Queda un pendiente para hoy.' : `Quedan ${pendientes.length} pendientes para hoy.`
-  return 'Todo en orden.'
+  const sinComprobar = pendientes.some(p => p.id === ID_SIN_COMPROBAR)
+  if (sinComprobar && n === 1) return 'No se pudo comprobar todo — revisá Caja.'
+  if (n === 0) return 'Todo en orden.'
+  return `${n === 1 ? 'Hay una cosa' : `Hay ${n} cosas`} para resolver hoy${sinComprobar ? ' y algo sin comprobar' : ''}.`
 }
 
-/** Las filas de abajo del Inicio, ya leídas: cuántas tienen contenido, cuántas en rojo y si alguna no se pudo leer. */
-export interface FilasInicio { temas: number; rojas: number; fallo: boolean }
+/** Las filas de abajo del Inicio, ya leídas: cuántas tienen contenido y si alguna no se pudo leer. Son solo para ver: lo que
+ *  está en rojo va en la lista y no se repite abajo. */
+export interface FilasInicio { temas: number; fallo: boolean }
 
-/** E5: la frase del Inicio entero. Las filas están cerradas: «Todo en orden.» solo si además todas dicen «nada», y lo que haya
- *  en rojo abajo se dice siempre. */
+/** E5: la frase del Inicio entero. Las filas están cerradas: «Todo en orden.» solo si además todas dicen «nada». */
 export function fraseInicio(pendientes: readonly Pendiente[], f: FilasInicio): string {
-  const temas = (n: number) => `${n} ${n === 1 ? 'tema' : 'temas'}`
   if (pendientes.length > 0) {
     const frase = fraseEstado(pendientes)
-    if (f.rojas === 0) return frase
-    if (pendientes.some(p => p.id === ID_SIN_COMPROBAR)) return 'No se pudo comprobar todo: revisá Caja y lo rojo de abajo.'
-    return `${frase.slice(0, -1)} (+${f.rojas} ${frase.includes('en rojo') ? '' : 'en rojo '}abajo).`
+    return f.fallo && !pendientes.some(p => p.id === ID_SIN_COMPROBAR) ? `${frase.slice(0, -1)} y algo sin comprobar.` : frase
   }
-  if (f.fallo) return f.rojas > 0 ? `No se pudo comprobar todo. Abajo hay ${temas(f.rojas)} en rojo.` : 'No se pudo comprobar todo — mirá los avisos de abajo.'
-  if (f.rojas > 0) return `Hay ${temas(f.temas)} para ver abajo, ${f.rojas} en rojo.`
-  if (f.temas > 0) return `Sin pendientes urgentes. Hay ${temas(f.temas)} para ver abajo.`
+  if (f.fallo) return 'No se pudo comprobar todo — mirá los avisos de abajo.'
+  if (f.temas > 0) return `Sin pendientes urgentes. Hay ${f.temas} ${f.temas === 1 ? 'tema' : 'temas'} para ver abajo.`
   return fraseEstado(pendientes)
 }

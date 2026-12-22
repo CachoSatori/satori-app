@@ -42,4 +42,6 @@ un lugar del 14-dic que salió de su sesión.
 
 ## Firma y bitácora
 
-Pendiente.
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #604, merge `660c108` (07:30 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #604» (07:18 CR), válida para el SHA que resultara de traer `main`; árbol idéntico al firmado (`0f850865`). Verificador independiente: listo. Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta.

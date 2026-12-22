@@ -2,55 +2,28 @@
 // Arranque y renovación de sesión con el cliente REAL de supabase-js (el singleton de la app, con su safeNavigatorLock) y un
 // candado EXCLUSIVO como el del navegador. auth-js espera a los callbacks de onAuthStateChange con el candado tomado: si uno
 // espera una consulta (que necesita ese candado para leer el token), se traban hasta que vencen los topes de 8 s → login a
-// los 8 s, entrada a los 16 s. Reloj falso: los tiempos son exactos. Datos ficticios; la red es un fetch de mentira.
+// los 8 s, entrada a los 16 s. Es una carrera: solo pasa si useAuth ya escucha cuando el cliente termina de iniciar. Reloj falso: los tiempos son exactos. Datos ficticios; la red es un fetch de mentira.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CLAVE_SESION as CLAVE, canalEntrePestanas, candadoExclusivo, sesion } from './authRealDePrueba'
 
-type Pedido = { id: string; responder: () => void }
-const CLAVE = 'sb-127-auth-token'
-const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
-const sesion = (id: string, vence = 3600) => {
-  const exp = Math.floor(Date.now() / 1000) + vence
-  return { access_token: `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: id, exp })}.ZmlybWE`, refresh_token: `r-${id}`, token_type: 'bearer',
-    expires_in: vence, expires_at: exp, user: { id, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' } }
-}
-
-/** navigator.locks exclusivo: una cola por nombre; `signal` saca de la cola al que se cansó de esperar. */
-function candadoExclusivo() {
-  const colas = new Map<string, Promise<unknown>>()
-  return {
-    request(nombre: string, op: { signal?: AbortSignal }, fn: () => Promise<unknown>) {
-      const previa = colas.get(nombre) ?? Promise.resolve()
-      let entro = false, cansado = false
-      const turno = previa.then(() => { if (cansado) return; entro = true; return fn() })
-      colas.set(nombre, turno.catch(() => undefined))
-      return new Promise((ok, mal) => {
-        turno.then(v => { if (!cansado) ok(v) }, mal)
-        op.signal?.addEventListener('abort', () => {
-          if (entro) return
-          cansado = true
-          mal(Object.assign(new Error('abortado'), { name: 'AbortError' }))
-        })
-      })
-    },
-  }
-}
-
+type Pedido = { id: string; responder: (cambios?: object) => void }
 let pedidos: Pedido[]            // consultas a profiles, en orden
 let retener: boolean             // true: la respuesta espera a `responder()`
 let estados: string[]            // lo que las rutas habrían mostrado, sin repetidos seguidos
-let visto: { usuario?: string; perfil?: string; cargando: boolean }
+let visto: { usuario?: string; perfil?: string; rol?: string; cargando: boolean }
 
 async function montar() {
   const { AuthProvider, useAuth } = await import('./useAuth')
   const { supabase } = await import('../api/supabase')
+  const mios = estados   // los de ESTA pestaña
   function Sonda() {
     const { user, profile, loading } = useAuth()
-    visto = { usuario: user?.id, perfil: profile?.id, cargando: loading }
+    visto = { usuario: user?.id, perfil: profile?.id, rol: profile?.role, cargando: loading }
     const e = loading ? 'cargando' : user && profile ? `app:${user.id}/${profile.id}` : 'login'   // mismo criterio que PrivateRoute
-    if (estados.at(-1) !== e) estados.push(e)
+    if (mios.at(-1) !== e) mios.push(e)
     return null
   }
   render(<AuthProvider><Sonda /></AuthProvider>)
@@ -70,12 +43,15 @@ beforeEach(() => {
     const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } })
     // Con demora, como la red: así la respuesta llega con useAuth ya escuchando
     if (url.includes('/auth/v1/token')) await new Promise(ok => setTimeout(ok, 50))
-    if (url.includes('/auth/v1/token')) return json(sesion(String(JSON.parse(String(op?.body)).refresh_token).slice(2)))
+    if (url.includes('/auth/v1/token')) {
+      const c = JSON.parse(String(op?.body)) as { refresh_token?: string; email?: string }
+      return json(sesion(c.refresh_token?.slice(2) ?? c.email!.split('@')[0]))
+    }
     if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 })
     if (url.includes('/rest/v1/profiles')) {
       const id = /id=eq\.([^&]+)/.exec(url)![1]
       return new Promise<Response>(ok => {
-        const responder = () => ok(json({ id, role: 'cajero', is_active: true }))
+        const responder = (cambios = {}) => ok(json({ id, role: 'cajero', is_active: true, ...cambios }))
         pedidos.push({ id, responder }); if (!retener) responder()
       })
     }
@@ -170,7 +146,7 @@ describe('arranque y renovación con el candado real de auth-js', () => {
     expect(pedidos.map(p => p.id)).toEqual(['u1', 'u2'])
     pedidos[1].responder(); await pasar(10)
     pedidos[0].responder(); await pasar(10)
-    expect(visto).toEqual({ usuario: 'u2', perfil: 'u2', cargando: false })
+    expect(visto).toEqual({ usuario: 'u2', perfil: 'u2', rol: 'cajero', cargando: false })
     expect(estados.some(e => e === 'app:u2/u1')).toBe(false)
   })
   it('cambia el usuario sin cierre de sesión (otra pestaña): espera el perfil nuevo, no usa el anterior', async () => {
@@ -186,6 +162,86 @@ describe('arranque y renovación con el candado real de auth-js', () => {
     localStorage.setItem(CLAVE, JSON.stringify(sesion('u1')))
     const sb = await montar(); await pasar(1000)
     await act(async () => { await sb.auth.signOut() })
-    expect(visto).toEqual({ usuario: undefined, perfil: undefined, cargando: false })
+    expect(visto).toEqual({ usuario: undefined, perfil: undefined, rol: undefined, cargando: false })
+  })
+})
+
+// La carrera, con el orden fijado a mano. «Inmediato»: el navegador tarda 20 ms en dar el candado y useAuth ya escucha cuando el
+// cliente termina de iniciar (emite con el candado tomado). «Tarde»: useAuth se suscribe 300 ms después y ese aviso no lo ve.
+describe('carrera entre useAuth y el inicio del cliente', () => {
+  it.each([
+    ['vigente', 'inmediato', 3600, 'SIGNED_IN'], ['vigente', 'tarde', 3600, null],
+    ['vencida', 'inmediato', -60, 'TOKEN_REFRESHED'], ['vencida', 'tarde', -60, null],
+  ] as const)('sesión %s, suscriptor %s: entra enseguida, sin login y con un solo pedido', async (_s, cuando, vence, aviso) => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1', vence)))
+    if (cuando === 'inmediato') Object.defineProperty(navigator, 'locks', { configurable: true, value: candadoExclusivo(20) })
+    const { supabase } = await import('../api/supabase')
+    await import('./useAuth')
+    if (cuando === 'tarde') await vi.advanceTimersByTimeAsync(300)
+    const avisos: string[] = []
+    supabase.auth.onAuthStateChange(ev => { avisos.push(ev) })   // testigo: qué alcanza a ver quien se suscribe en este momento
+    await montar(); await pasar(1000)
+    expect(avisos).toEqual(aviso ? [aviso, 'INITIAL_SESSION'] : ['INITIAL_SESSION'])   // la carrera pasó (o no) de verdad
+    expect(estados).toEqual(['cargando', 'app:u1/u1'])
+    await pasar(20_000)
+    expect(estados).toEqual(['cargando', 'app:u1/u1']); expect(pedidos).toHaveLength(1)
+  })
+})
+
+describe('respuestas viejas del perfil', () => {
+  it('mismo usuario: la primera consulta venció a los 8 s, contesta la segunda y después llega la primera: no la pisa', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1'))); retener = true
+    await montar(); await pasar(8100)
+    expect(pedidos).toHaveLength(2); expect(estados).toEqual(['cargando'])
+    pedidos[1].responder({ role: 'salonero' }); await pasar(10)
+    expect(visto.rol).toBe('salonero')
+    pedidos[0].responder({ role: 'cajero' }); await pasar(10)
+    expect(visto.rol).toBe('salonero')
+  })
+  it('u1 → u2 → u1: la respuesta del primer u1 tampoco vale', async () => {
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1'))); retener = true
+    const sb = await montar(); await pasar(100)
+    for (const id of ['u2', 'u1']) { void sb.auth.refreshSession({ refresh_token: `r-${id}` }); await pasar(200) }
+    expect(pedidos.map(p => p.id)).toEqual(['u1', 'u2', 'u1'])
+    pedidos[2].responder({ role: 'salonero' }); await pasar(10)
+    pedidos[0].responder({ role: 'cajero' }); pedidos[1].responder(); await pasar(10)
+    expect(visto).toEqual({ usuario: 'u1', perfil: 'u1', rol: 'salonero', cargando: false })
+    expect(estados.filter(e => e.startsWith('app:'))).toEqual(['app:u1/u1'])
+  })
+})
+
+describe('dos pestañas', () => {
+  // Cada pestaña es otra copia de los módulos (otro cliente), con el mismo almacenamiento, el mismo candado y el canal entre ellas
+  const dosPestanas = async () => {
+    vi.stubGlobal('BroadcastChannel', canalEntrePestanas())
+    localStorage.setItem(CLAVE, JSON.stringify(sesion('u1')))
+    const a = await montar(), verA = estados
+    vi.resetModules(); estados = []
+    const b = await montar(), verB = estados
+    await pasar(1000)
+    expect(verA).toEqual(['cargando', 'app:u1/u1']); expect(verB).toEqual(['cargando', 'app:u1/u1'])
+    expect(a).not.toBe(b)
+    return { a, verA, verB }
+  }
+  it('cerrar sesión en una: la otra vuelve al login', async () => {
+    const { a, verA, verB } = await dosPestanas()
+    void a.auth.signOut(); await pasar(1000)
+    expect(verA.at(-1)).toBe('login'); expect(verB).toEqual(['cargando', 'app:u1/u1', 'login'])
+  })
+  it('entra otro usuario en una: la otra lo sigue y nunca mezcla usuario y perfil', async () => {
+    const { a, verA, verB } = await dosPestanas()
+    void a.auth.signInWithPassword({ email: 'u2@ejemplo.test', password: 'x' }); await pasar(1000)
+    for (const v of [verA, verB]) {
+      expect(v.at(-1)).toBe('app:u2/u2')
+      expect(v.filter(e => e.startsWith('app:'))).toEqual(['app:u1/u1', 'app:u2/u2'])
+    }
+  })
+  it('renovar en una: ninguna se mueve de su pantalla', async () => {
+    const { a, verA, verB } = await dosPestanas()
+    let listo = false
+    void a.auth.refreshSession().then(() => { listo = true }); await pasar(1000)
+    expect(listo).toBe(true)
+    await pasar(20_000)
+    expect(verA).toEqual(['cargando', 'app:u1/u1']); expect(verB).toEqual(['cargando', 'app:u1/u1'])
   })
 })

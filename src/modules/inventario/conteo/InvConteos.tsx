@@ -9,6 +9,7 @@ import { conteoCatalogo, conteoEnviar, conteoMisAreas, conteoVezPasada, misLocal
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal } from './colaConteo'
 import { AREAS, SUBS_CONTEO, subsDeRol, type Area, type SubConteo } from './conteoLogica'
+import { puedeEditar } from '../../../shared/fe/catalogo'
 import { InvLugares } from './InvLugares'
 import { InvAparatos, InvAreasConteo } from './InvAparatos'
 import { InvRevisionConteos } from './InvRevisionConteos'
@@ -20,13 +21,15 @@ const SUBS = SUBS_CONTEO
 /** Cola del conteo con sesión: aparte de la del aparato sin sesión, por usuario. */
 const claveColaSesion = (usuario: string) => `inv.conteo.cola.sesion.v1:${usuario}`
 
-export default function InvConteos({ rol, usuario, stockAnterior, soloRevision = false }: {
+export default function InvConteos({ rol, usuario, stockAnterior, soloRevision = false, irACostos }: {
   rol: string; usuario: string
   /** Solo «Ver conteos» (la pestaña fuera de pausa): sin barra de subpestañas, así no hay Contar, Lugares, Aparatos,
    *  Áreas ni «Stock anterior». */
   soloRevision?: boolean
   /** Inventario → «Stock y conteos»: la pantalla de stock vieja (ingredientes), como subpestaña «Stock anterior». */
   stockAnterior?: () => ReactNode
+  /** A «Líneas y costos» (la ficha del producto). */
+  irACostos?: () => void
 }) {
   const [locales, setLocales] = useState<LocalVisible[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -106,7 +109,9 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
           {sub === 'lugares' && <InvLugares local={local} rol={rol} />}
           {sub === 'aparatos' && subs.includes('aparatos') && <InvAparatos local={local} />}
           {sub === 'areas' && subs.includes('areas') && <InvAreasConteo local={local} />}
-          {sub === 'revision' && subs.includes('revision') && <InvRevisionConteos local={local} rol={rol} usuario={usuario} />}
+          {sub === 'revision' && subs.includes('revision') && <InvRevisionConteos local={local} rol={rol} usuario={usuario}
+            irALugares={subs.includes('lugares') && rol !== 'contador' ? () => setSub('lugares') : undefined}   // el contador ahí solo mira
+            irACostos={puedeEditar(rol) ? irACostos : undefined} />}
         </div>
       )}
     </div>

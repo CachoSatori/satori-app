@@ -19,6 +19,7 @@ import {
 import { compartidosLeer } from '../../../shared/api/invCompartidos'
 import { compartidosEntre, otraArea } from './compartidosLogica'
 import { ConsumoArea } from './ConsumoArea'
+import { SinContar } from './SinContar'
 import { CierreGerencia } from './CierreGerencia'
 import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
 import { DescargarConteos } from './DescargarConteos'
@@ -32,7 +33,9 @@ import {
 type Vista = 'conteos' | 'stock' | 'consumo'
 const TEXTO_VISTA: Readonly<Record<Vista, string>> = { conteos: 'Conteos', stock: 'Stock', consumo: 'Consumo' }
 
-export function InvRevisionConteos({ local, rol, usuario }: { local: string; rol: string; usuario: string }) {
+export function InvRevisionConteos({ local, rol, usuario, irALugares, irACostos }: { local: string; rol: string; usuario: string
+  /** Adónde lleva «Se compra y no se cuenta»; sin ellos, solo se dice dónde se arregla. */
+  irALugares?: () => void; irACostos?: () => void }) {
   const [area, setArea] = useState<Area>('barra')
   const [vista, setVista] = useState<Vista>('conteos')
   const [mios, setMios] = useState<string[]>([])
@@ -58,6 +61,7 @@ export function InvRevisionConteos({ local, rol, usuario }: { local: string; rol
       </div>
       {vista === 'conteos' && <ConteosArea key={`${local}:${area}`} local={local} area={area} rol={rol} usuario={usuario} mios={mios} />}
       {vista === 'stock' && <StockArea key={`${local}:${area}`} local={local} area={area} />}
+      {vista === 'consumo' && <SinContar key={local} local={local} irALugares={irALugares} irACostos={irACostos} />}
       {vista === 'consumo' && <ConsumoArea key={`${local}:${area}`} local={local} area={area} />}
     </div>
   )

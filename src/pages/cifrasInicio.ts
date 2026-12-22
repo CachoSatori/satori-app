@@ -87,10 +87,8 @@ export async function leerPasado(hoy: string, faltan: readonly Cifra[], mes: Dia
       const { data, error } = await supabase.from('tip_sessions').select(COLUMNAS_TURNO).lt('session_date', hoy)
         .order('session_date', { ascending: false }).limit(TURNOS)
       if (error) throw new Error(error.message)
-      const ultimos = (data ?? []) as unknown as TurnoPropinas[]
-      const pozos = await leerPozos(ultimos)
-      for (const [fecha, turnos] of porDia(ultimos)) {
-        const dia = diaPropinas(turnos, pozos)
+      for (const [fecha, turnos] of porDia((data ?? []) as unknown as TurnoPropinas[])) {
+        const dia = diaPropinas(turnos, await leerPozos(turnos))
         if (hayPropinas(dia)) return { fecha, dia, personas: await personasConPropina(turnos) }
       }
       return null

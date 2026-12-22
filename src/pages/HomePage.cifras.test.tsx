@@ -118,6 +118,16 @@ describe('Inicio · los tres números con hoy vacío', () => {
     montar(); await leido()
     expect(cifra('propinasDia')).toEqual(['Propinas del día', fi(61_000), 'Abierto · AM'])
   })
+  it.each([
+    ['falla la lectura de las propinas de cada uno', () => { H.falla = t => t === 'tip_entries' }],
+    ['al contador no se le muestra el rol de alguien dado de baja', () => { H.rol = 'contador'; H.tablas.tip_entries.push({ session_id: 'h', employee_id: 'e9', payout_crc: 0, covered_role: null, tip_amount_crc: 9_000, tip_amount_usd: 0, employees: null }) }],
+  ])('turno abierto de hoy y %s: «sin comprobar», sin un número a medias ni el de ayer', async (_q, romper) => {
+    H.tablas.tip_sessions.push(propina('h', '2026-12-22', 'AM', 10_000, 'open'))
+    romper()
+    montar(); await leido()
+    expect(cifra('propinasDia')).toEqual(['Propinas del día', '—', 'sin comprobar'])
+    expect(frase()).toBe('No se pudo comprobar todo — revisá Caja.')
+  })
   it('la venta sale del mes ya leído para la meta, sin otra lectura al PoS', async () => {
     H.tablas.ventas_metas = [{ key: 'all', value: { restaurante: { '2026-12': 1_800_000 } } }]
     montar(); await leido()

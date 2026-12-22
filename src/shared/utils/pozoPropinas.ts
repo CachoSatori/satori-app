@@ -25,7 +25,7 @@ export interface TurnoPozo {
 export interface EntradaPozo {
   /** El puesto que cubrió en el turno; null = el suyo. */
   covered_role: string | null
-  /** El rol de la persona. */
+  /** El rol de la persona. null = quien mira no puede verla: la RLS le oculta al contador los empleados dados de baja. */
   rol: string | null
   tip_amount_crc: number | null
   tip_amount_usd: number | null
@@ -34,8 +34,12 @@ export interface EntradaPozo {
 /** Sin total guardado hacen falta las propinas de cada persona. */
 export const faltanEntradas = (t: TurnoPozo): boolean => t.status !== 'closed' || t.pool_total_crc === null
 
+/** Tira error si una propina no se puede ubicar en sala o barra: cada rol vería un pozo distinto sin saberlo. */
 export function pozoTurno(t: TurnoPozo, entradas: readonly EntradaPozo[]): number {
   if (!faltanEntradas(t)) return Number(t.pool_total_crc)
+  if (entradas.some(e => !e.covered_role && !e.rol && (e.tip_amount_crc || e.tip_amount_usd))) {
+    throw new Error('Propinas: hay una propina de alguien cuyo puesto no se puede leer')
+  }
   const lineas = entradas.map((e, i): DraftLine => ({
     employeeId: String(i), employeeName: '', role: (e.covered_role ?? e.rol ?? '') as UserRole, active: true, hours: 0,
     propina_crc: e.tip_amount_crc ?? 0, propina_usd: e.tip_amount_usd ?? 0, pts_rol: 0, pts_val: 0, take_home: 0,

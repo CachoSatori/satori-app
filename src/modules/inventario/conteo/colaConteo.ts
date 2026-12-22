@@ -55,10 +55,14 @@ export interface AConfirmar { producto_id: string; cantidad: number; fecha: stri
 export interface Descartada { producto_id: string; nombre: string }
 
 /** 267 · aviso «había un dato más nuevo» de un envío que salió: qué lugar y qué productos no se guardaron. */
-export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[] }
+export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[]
+  /** 302 · lo que este envío cambió de la respuesta de otra persona o aparato (número ↔ «no está»). */
+  cambiadas?: Cambiada[] }
+/** 302 · `antes`: el número que había, o null si el otro había dicho «no está». */
+export interface Cambiada { producto_id: string; nombre: string; antes: number | null }
 
 export type ResultadoEnvio =
-  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string; a_confirmar?: AConfirmar[]; descartadas?: Descartada[] }
+  | { tipo: 'ok'; repetido: boolean; tipo_guardado: string; a_confirmar?: AConfirmar[]; descartadas?: Descartada[]; cambiadas?: Cambiada[] }
   | { tipo: 'red' }
   | { tipo: 'lista_vieja' }
   | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
@@ -90,7 +94,11 @@ export function confirmarEnCola(alm: AlmacenCola, id: string): void {
     if (i.estado !== 'confirmar') return i
     const pedir = new Map((i.a_confirmar ?? []).map(a => [a.producto_id, a.cantidad]))
     const lineas = i.envio.lineas.map(l => (pedir.get(l.producto_id) === l.cantidad ? { ...l, fuera_confirmado: true } : l))
-    return { ...i, envio: { ...i.envio, lineas }, estado: 'pendiente', a_confirmar: undefined }
+    // 302 · ronda 3: lo que pide confirmar y no está en este envío vino de uno anterior (la base lo conservó al fusionar).
+    // Va también, confirmado y con el mismo número: el reenvío (mismo id) solo confirma; si no, el aviso volvía siempre.
+    const extra = (i.a_confirmar ?? []).filter(a => Number.isFinite(a.cantidad) && !i.envio.lineas.some(l => l.producto_id === a.producto_id))
+      .map(a => ({ producto_id: a.producto_id, cantidad: a.cantidad, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: true }))
+    return { ...i, envio: { ...i.envio, lineas: [...lineas, ...extra] }, estado: 'pendiente', a_confirmar: undefined }
   })
 }
 
@@ -191,8 +199,10 @@ async function vaciarUnaVez(alm: AlmacenCola, enviar: Enviar, lista: ListaActual
       r = { tipo: 'rechazo', motivo: 'Un producto no está en este lugar: actualizá la lista y volvé a enviar.' }
     }
     if (r.tipo === 'ok') {
-      if (r.descartadas && r.descartadas.length > 0) {
-        descartes.push({ id: item.id, local: item.local, lugar_id: item.envio.lugar_id, fecha_catalogo: item.fecha_catalogo, productos: r.descartadas })
+      const cambiadas = r.cambiadas ?? []
+      if ((r.descartadas ?? []).length > 0 || cambiadas.length > 0) {
+        descartes.push({ id: item.id, local: item.local, lugar_id: item.envio.lugar_id, fecha_catalogo: item.fecha_catalogo, productos: r.descartadas ?? [],
+          ...(cambiadas.length > 0 ? { cambiadas } : {}) })
       }
       const pide = r.a_confirmar ?? []
       actualizar(alm, id, i => (pide.length > 0 ? { ...i, estado: 'confirmar', a_confirmar: pide, intentos: i.intentos + 1 } : null))

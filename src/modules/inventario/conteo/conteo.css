@@ -176,13 +176,29 @@
 .cnt-hoja .cnt-tecla { min-height: 44px; font-size: 1.25rem; }
 .cnt-hoja .cnt-tecla.chica { min-height: 40px; }
 .cnt-hoja .cnt-fila-acciones .cnt-accion { min-height: 44px; }
-.cnt-lugar-pantalla .cnt-producto { scroll-margin-top: 4rem; scroll-margin-bottom: calc(var(--cnt-hoja-alto, 0px) + 0.5rem); }
+.cnt-lugar-pantalla .cnt-producto-fila { scroll-margin-top: 4rem; scroll-margin-bottom: calc(var(--cnt-hoja-alto, 0px) + 0.5rem); }
 @media (max-width: 1023px) {
   .shell-contenido .cnt-hoja { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); padding-bottom: 0.4rem; max-height: 64vh; }
 }
 @media (min-width: 1024px) {
   .shell-contenido .cnt-hoja { left: var(--shell-lateral-ancho); }
 }
+/* 302 · debajo de cada producto sin número: «No hay (0)» y «No está en este lugar» (dos toques, a lo ancho; 390 px) */
+.cnt-producto-fila:has(> .cnt-salidas) { flex-wrap: wrap; }
+.cnt-salidas { display: flex; flex-wrap: wrap; gap: 0.4rem; flex: 1 0 100%; }
+.cnt-salida { flex: 1 1 auto; min-height: 44px; padding: 0.35rem 0.6rem; border: 1px solid var(--c-linea); border-radius: 6px; background: transparent;
+  color: var(--c-tinta); font-size: 0.85rem; cursor: pointer; touch-action: manipulation; }
+.rev-no-esta { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.rev-no-esta input { width: 22px; height: 22px; }
+.cnt-salida[aria-pressed='true'] { border-color: var(--c-oro); box-shadow: 0 0 0 1px var(--c-oro) inset; font-weight: 700; }
+.cnt-faltan { white-space: nowrap; font-weight: 600; color: var(--c-oro-texto); }
+/* la respuesta tiene su renglón SIEMPRE (también vacío): contestar no corre la lista */
+.cnt-respuesta { min-height: 44px; display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; white-space: nowrap; }
+.cnt-respuesta .cnt-link { min-height: 44px; padding: 0 0.5rem; }
+.cnt-sin-responder { border: 1px solid var(--c-oro); border-radius: 6px; padding: 0.6rem 0.75rem; }
+.cnt-sin-responder p { margin: 0 0 0.35rem; }
+.cnt-sin-responder ul { list-style: none; margin: 0; padding: 0; }
+.cnt-sin-responder li { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.6rem 0; border-top: 1px solid var(--c-linea); overflow-wrap: anywhere; }
 /* Ubicar productos · casillas «Elegir lugares» (varios lugares por producto, 14-dic) */
 .ubi-casillas { display: flex; flex-direction: column; gap: 0.3rem; margin: 0; padding: 0.5rem; border: 1px solid var(--c-linea); border-radius: 6px; }
 .ubi-casilla { display: flex; align-items: center; gap: 0.6rem; min-height: 44px; font-size: 0.95rem; cursor: pointer; }

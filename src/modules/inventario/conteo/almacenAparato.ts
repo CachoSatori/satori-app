@@ -4,7 +4,7 @@
 //   · borradores por lugar y fecha (lo tecleado, hasta que sale el envío completo).
 // Un navegador sin storage (modo privado) cuenta igual, pero sin red no guarda: la pantalla lo avisa.
 
-import { esArea, parsearCatalogo, type Area, type CatalogoConteo, type LugarConteo, type ValorLinea } from './conteoLogica'
+import { esArea, parsearCatalogo, resuelto, type Area, type CatalogoConteo, type LugarConteo, type ValorLinea } from './conteoLogica'
 import type { AvisoDescarte, ModoConteo } from './colaConteo'
 
 const ls = (): Storage | null => { try { return globalThis.localStorage ?? null } catch { return null } }
@@ -45,7 +45,7 @@ export function leerBorrador(modo: ModoConteo, local: string, lugar: string, fec
   return b && b.valores && typeof b.valores === 'object' ? b : null
 }
 export function guardarBorrador(modo: ModoConteo, local: string, lugar: string, fecha: string, b: Borrador): boolean {
-  const algo = Object.values(b.valores).some(v => v && v.cantidad !== null)
+  const algo = Object.values(b.valores).some(resuelto)
   if (!algo) { borrar(claveBorrador(modo, local, lugar, fecha)); return true }
   return escribir(claveBorrador(modo, local, lugar, fecha), b)
 }
@@ -56,7 +56,7 @@ export function leerBorradorVigente(modo: ModoConteo, local: string, lugar: Luga
   const b = leerBorrador(modo, local, lugar.id, fecha)
   if (!b) return null
   if (b.v === 2) return b
-  const algoEnBase = !!lugar.envio && !lugar.envio.aprobado && (lugar.envio.lineas?.length ?? 0) > 0
+  const algoEnBase = !!lugar.envio && !lugar.envio.aprobado && (lugar.envio.lineas?.length ?? 0) + (lugar.envio.no_esta?.length ?? 0) > 0
   return algoEnBase ? null : b
 }
 

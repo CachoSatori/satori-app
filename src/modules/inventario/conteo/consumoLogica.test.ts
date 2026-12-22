@@ -56,6 +56,7 @@ describe('textos', () => {
     expect(textoMotivo(f({ motivo: 'falta_a', faltanDesde: [{ lugar: 'Estante', estado: 'sin_linea' }] }), dia, 'A', 'B'))
       .toBe('sin dato el [A]: «Estante» no trae este producto')
     expect(textoMotivo(f({ motivo: 'falta_a', faltanDesde: [] }), dia, 'A', 'B')).toBe('sin dato: no estaba en ningún lugar de conteo el [A]')
+    expect(textoMotivo(f({ motivo: 'sin_lugar', quedo: null }), dia, 'A', 'B')).toMatch(/^sin lugar: al contar dijeron que no está/)   // 302
     expect(textoMotivo(f({ motivo: 'sin_regla' }), dia, 'A', 'B')).toMatch(/no se sabe sumar/)
   })
   it('marcas: compras a confirmar y producto en las dos áreas', () => {

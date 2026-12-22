@@ -121,10 +121,10 @@ describe('254 · «Pedir reconteo»', () => {
     expect(puedeAprobar('manager', 'u-otro', [], envio({ reconteo: rc }))).toEqual({ ok: false, motivo: MOTIVO_RECONTEO_PEDIDO })
     expect(puedeAprobar('manager', 'u-otro', [], envio()).ok).toBe(true)
   })
-  it('pide reconteo owner o manager, del envío vigente, una sola vez; el contador y el barman no', () => {
+  it('pide reconteo owner, manager o contador (307), del envío vigente, una sola vez; el barman no', () => {
     expect(puedePedirReconteo('owner', envio()).ok).toBe(true)
     expect(puedePedirReconteo('manager', envio({ aprobado_en: '2026-12-14T15:00:00Z' })).ok).toBe(true)
-    expect(puedePedirReconteo('contador', envio()).ok).toBe(false)
+    expect(puedePedirReconteo('contador', envio()).ok).toBe(true)
     expect(puedePedirReconteo('barman', envio()).ok).toBe(false)
     expect(puedePedirReconteo('manager', envio({ estado: 'reemplazado' })).ok).toBe(false)
     expect(puedePedirReconteo('manager', envio({ tipo: 'prueba' })).ok).toBe(false)
@@ -140,7 +140,7 @@ describe('254 · «Pedir reconteo»', () => {
   })
   it('errores de la base → texto claro, nunca crudo', () => {
     expect(textoErrorReconteo('P0001', 'la fecha de conteo 2026-12-14 ya cerró: el reconteo no podría entrar')).toMatch(/ya cerró/)
-    expect(textoErrorReconteo('42501', 'pide reconteo el owner o el manager del local')).toBe('Solo el owner y el manager del local piden reconteo.')
+    expect(textoErrorReconteo('42501', 'pide reconteo el owner, el contador o el manager del local')).toBe('Piden reconteo el owner, el contador y el manager del local.')
     expect(textoErrorReconteo('22023', 'escribí el motivo del reconteo (de 3 a 200 letras)')).toMatch(/^Escribí el motivo/)
     expect(textoErrorReconteo('XX000', 'algo raro')).not.toMatch(/algo raro/)
     expect(textoErrorAprobar('P0001', 'se pidió reconteo de ese lugar: se aprueba el conteo nuevo')).toBe(MOTIVO_RECONTEO_PEDIDO)

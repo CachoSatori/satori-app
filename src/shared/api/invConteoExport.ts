@@ -7,6 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { conteoRevision, type Resultado } from './invConteo'
+import { cierreEstado } from './invCierre'
 import { esArea, type Area } from '../../modules/inventario/conteo/conteoLogica'
 import {
   envioIncluido, type EnvioExport, type LineaExport, type ProductoExport,
@@ -60,9 +61,13 @@ export async function conteosExportLeer(p: { local: string; area: Area | null; d
     const [area, fecha] = k.split('|')
     const r = await conteoRevision(p.local, area as Area, fecha)
     if (!r.ok) return r
+    // 307: lo que hizo valer el jefe al cerrar. Una base sin la 307 no tiene cierres; otra falla no se calla.
+    const ci = await cierreEstado(p.local, area as Area, fecha)
+    if (!ci.ok && !ci.falta) return { ok: false, error: ci.error, red: ci.red }
+    const cerro = ci.ok ? ci.data.envios : {}
     for (const e of r.data) {
       const desde = e.origen === 'aparato' ? `aparato «${e.aparato?.nombre ?? '?'}»` : 'sesión'
-      nombres.set(e.id, { conto: e.conto ?? e.sesion?.nombre ?? null, desde, aprobadoPor: e.aprobado_por?.nombre ?? null })
+      nombres.set(e.id, { conto: e.conto ?? e.sesion?.nombre ?? null, desde, aprobadoPor: cerro[e.id] ? `Cerró ${cerro[e.id]}` : e.aprobado_por?.nombre ?? null })
     }
   }
 

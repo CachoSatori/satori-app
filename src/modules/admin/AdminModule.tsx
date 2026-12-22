@@ -11,7 +11,8 @@ import UserApprovals from './UserApprovals'
 import LocalesConfig from './LocalesConfig'
 import PantallasPausaConfig from './PantallasPausaConfig'
 import { useAuth } from '../../shared/hooks/useAuth'
-import { enviarReporteMensual, mensajeReporte } from '../../shared/api/reporteMensual'
+import EnviarReporte from './EnviarReporte'
+import { useEnvioReporte } from './useEnvioReporte'
 
 type Tab = 'employees' | 'users' | 'locales' | 'rolepoints' | 'exchange' | 'hours'
 
@@ -25,8 +26,7 @@ export default function AdminModule() {
   const [pendingUsers, setPendingUsers] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [sendingReport, setSendingReport] = useState(false)
-  const [reportMsg, setReportMsg] = useState<string | null>(null)
+  const envio = useEnvioReporte()
 
   const loadData = useCallback(async () => {
     try {
@@ -96,35 +96,7 @@ export default function AdminModule() {
         <div className={`vt-nav-tab ${tab === 'hours' ? 'active' : ''}`} onClick={() => setTab('hours')}>Horas trabajadas</div>
       </div>
 
-      {/* Email report button */}
-      <div style={{ padding: '0.625rem 1.5rem', borderBottom: '1px solid var(--c-linea)', background: 'var(--c-panel)', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '0.68rem', color: 'var(--c-gris)', letterSpacing: '0.04em', marginRight: '0.25rem' }}>
-          📧 Reportes automáticos — día 1 (mes anterior y 2.ª quincena, 16–fin) · día 16 (1.ª quincena, 1–15):
-        </span>
-        {(['ventas','propinas','ambos'] as const).map(tipo => (
-          <button
-            key={tipo}
-            className="tips-btn-ghost"
-            style={{ fontSize: '0.75rem', padding: '0.3rem 0.75rem' }}
-            disabled={sendingReport}
-            onClick={async () => {
-              setSendingReport(true)
-              setReportMsg(null)
-              // SEC-02: la función exige el JWT del owner activo (functions.invoke lo reenvía).
-              setReportMsg(mensajeReporte(tipo, await enviarReporteMensual(tipo)))
-              setSendingReport(false)
-              setTimeout(() => setReportMsg(null), 6000)
-            }}
-          >
-            {sendingReport ? '⟳' : tipo === 'ventas' ? '📈 Ventas' : tipo === 'propinas' ? '💰 Propinas' : '📧 Ambos'}
-          </button>
-        ))}
-        {reportMsg && (
-          <span style={{ fontSize: '0.78rem', color: reportMsg.startsWith('✓') ? 'var(--c-teal)' : 'var(--c-laca)', fontWeight: 600, marginLeft: '0.5rem' }}>
-            {reportMsg}
-          </span>
-        )}
-      </div>
+      <EnviarReporte envio={envio} />
 
       {error && (
         <div className="module-error">

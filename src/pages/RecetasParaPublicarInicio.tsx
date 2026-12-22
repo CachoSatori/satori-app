@@ -2,17 +2,23 @@
 // del dueño y del contador (los que publican, D-RC-2). El manager no lo ve: solo mira, no publica. Con 0 no se dibuja.
 // Si la lectura falla, lo dice («sin comprobar»): nunca se calla. Suma todos los locales de quien mira.
 import { useEffect, useState } from 'react'
+import { conTope } from './colaInicio'
+import type { AvisarTarjeta } from './FilaInicio'
 import { contarParaPublicar, RUTA_PARA_PUBLICAR, vePublicar } from './recetasParaPublicar'
 
-export function RecetasParaPublicarInicio({ rol, usuario, onIr }: { rol: string; usuario: string; onIr: (path: string) => void }) {
+export function RecetasParaPublicarInicio({ rol, usuario, onIr, onEstado }: {
+  rol: string; usuario: string; onIr: (path: string) => void; onEstado?: AvisarTarjeta
+}) {
   const ve = vePublicar(rol) && !!usuario
   const [n, setN] = useState<number | 'fallo' | null>(null)
   useEffect(() => {
     if (!ve) return
     let vivo = true
-    void contarParaPublicar().then(x => { if (vivo) setN(x) })
+    void conTope(contarParaPublicar).catch(() => 'fallo' as const).then(x => { if (vivo) setN(x) })
     return () => { vivo = false }
   }, [ve, usuario])
+  const estado = n === null ? 'cargando' : n === 'fallo' ? 'fallo' : n === 0 ? 'nada' : 'hay'
+  useEffect(() => { onEstado?.(estado, String(n)) }, [estado, n, onEstado])
 
   if (!ve || n === null || n === 0) return null
   if (n === 'fallo') {

@@ -9,16 +9,19 @@ import { useEffect, useState } from 'react'
 import { leerCambiosProveedores, leerVistoRemoto, marcarVistoRemoto, type CambiosProveedores } from '../shared/api/cambiosProveedores'
 import { cambiosParaAvisar, guardarVisto, leerVisto, MAX_CAMBIOS_AVISO, textoCambio, veCambiosProveedores, vistoHastaAlMarcar,
   vistoMasNuevo } from '../shared/utils/cambiosProveedores'
+import { conTope } from './colaInicio'
+import type { AvisarTarjeta } from './FilaInicio'
 import { ROLE_LABELS } from '../shared/constants'
 import { fmtDate, dateCR, horaCR } from '../shared/utils'
 
 /** Caja → pestaña «Proveedores» (owner y contador la ven). */
 export const RUTA_CAJA_PROVEEDORES = '/caja?vista=proveedores'
 
-export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
+export function CambiosProveedoresInicio({ rol, usuario, onIr, onEstado }: {
   rol:     string
   usuario: string
   onIr:    (path: string) => void
+  onEstado?: AvisarTarjeta
 }) {
   const ve = veCambiosProveedores(rol) && !!usuario
   const [datos, setDatos] = useState<CambiosProveedores | 'fallo' | null>(null)
@@ -27,16 +30,20 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
   useEffect(() => {
     if (!ve) return
     let vivo = true
-    ;(async () => {
+    conTope(async () => {
       // El «visto» de la base manda junto con el local (el más nuevo de los dos). Si la base no responde, queda el local.
       const remoto = await leerVistoRemoto(usuario).catch(() => null)
       const v = vistoMasNuevo(leerVisto(usuario), remoto)
       if (vivo) setVisto(v)
       const d = await leerCambiosProveedores(v)
       if (vivo) setDatos(d)
-    })().catch(() => { if (vivo) setDatos('fallo') })
+    }).catch(() => { if (vivo) setDatos('fallo') })
     return () => { vivo = false }
   }, [ve, usuario])
+  const sinVer = datos === null || datos === 'fallo' ? 0 : cambiosParaAvisar(datos.filas, visto, new Date()).length
+  const estado = datos === null ? 'cargando' : datos === 'fallo' ? 'fallo' : sinVer === 0 ? 'nada' : 'hay'
+  const texto = datos !== null && datos !== 'fallo' && datos.hayMas ? `${MAX_CAMBIOS_AVISO}+` : String(sinVer)
+  useEffect(() => { onEstado?.(estado, texto) }, [estado, texto, onEstado])
 
   if (!ve || datos === null) return null
   if (datos === 'fallo') {
@@ -64,7 +71,8 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr }: {
     // En la base, para los otros aparatos. Si falla, este aparato ya la sacó (copia local); en otro puede volver a salir.
     marcarVistoRemoto(hasta).catch(() => {})
     if (datos.hayMas) {
-      leerCambiosProveedores(hasta).then(setDatos).catch(() => setDatos('fallo'))
+      setDatos(null)   // mientras trae los siguientes dice «revisando…»: todavía no se sabe que no haya más
+      conTope(() => leerCambiosProveedores(hasta)).then(setDatos).catch(() => setDatos('fallo'))
     }
   }
 

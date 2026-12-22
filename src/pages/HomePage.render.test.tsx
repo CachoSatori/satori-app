@@ -16,8 +16,9 @@ vi.mock('../shared/pantallasPausa', async (orig) => {
   return { ...real, get STOCK_EN_PAUSA() { return pausa.stock } }
 })
 // Mig 274: la tarjeta de facturas sueltas tiene su propia prueba (FacturasSueltasInicio.render.test.tsx); acá no lee la base.
-vi.mock('./FacturasSueltasInicio', () => ({ FacturasSueltasInicio: () => null }))
-vi.mock('./RecetasParaPublicarInicio', () => ({ RecetasParaPublicarInicio: () => null }))   // Recetario PR 5: su propia prueba
+// E5: avisan «nada»; una tarjeta que nunca avisa deja el Inicio en «Revisando el día…» (HomePage.orden.test.tsx).
+vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
+vi.mock('./RecetasParaPublicarInicio', async () => ({ RecetasParaPublicarInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))   // Recetario PR 5: su propia prueba
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: { id: perfilId, role, is_active: true, full_name: 'Persona Ficticia' },
@@ -89,6 +90,8 @@ vi.mock('../shared/api/club', () => ({
     if (clubAlertasFalla) throw new Error('sin conexión'); return clubAlertas
   },
   localActual: () => clubLocalActual,
+  getCumpleProximos: async () => ({ activo: false, socios: [] }),   // mig 173: su propia prueba (cumple.test.tsx)
+  getCumplesEnviados: async () => [],
 }))
 
 // Ventas: del PoS (16-nov). `ventasFalla` simula que la lectura del PoS se cae; `ventasPorDia` son
@@ -111,6 +114,13 @@ vi.mock('../modules/ventas/ventasFuente', () => ({
 import HomePage from './HomePage'
 import { fi } from '../shared/utils'
 import { olvidarAlertaInicio } from './alertaInicio'
+
+// E5: las tarjetas secundarias son filas; con contenido, se abren al tocarlas.
+const filaDe = (titulo: string) => screen.getByText(titulo, { selector: '.inicio-fila-titulo' }).closest('.inicio-fila') as HTMLElement
+const abrirFila = (titulo: string) => {
+  const b = screen.queryByText(titulo, { selector: '.inicio-fila-titulo' })?.closest('button')
+  if (b?.getAttribute('aria-expanded') === 'false') fireEvent.click(b)
+}
 
 function montar() {
   return render(<MemoryRouter><HomePage /></MemoryRouter>)
@@ -150,6 +160,7 @@ beforeEach(() => {
   clubLocalActual = null
   olvidarAlertaInicio()
   sessionStorage.clear()
+  localStorage.clear()
 })
 
 describe('Inicio (B4)', () => {
@@ -165,7 +176,7 @@ describe('Inicio (B4)', () => {
     tablas.cash_movements = { data: [], count: 3 }
     alertaDias = ['2026-01-05']
     montar()
-    await waitFor(() => expect(screen.getByText('Hay una cosa para resolver hoy.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Hay 2 pendientes para hoy, 1 en rojo.')).toBeTruthy())
     const items = within(screen.getByRole('list')).getAllByRole('button')
     expect(items.map(b => b.textContent)).toEqual([
       expect.stringContaining('1 turno abierto'),
@@ -387,13 +398,13 @@ function montarConRutas() {
       </Routes>
     </MemoryRouter>)
 }
-const bloque = () => screen.getByRole('region', { name: 'Club · Para revisar hoy' })
+const bloque = () => { abrirFila('Club · Para revisar hoy'); return screen.getByRole('region', { name: 'Club · Para revisar hoy' }) }
 
 describe('Inicio · Club · Para revisar hoy (164)', () => {
   it('owner con cero datos: «Nada para revisar», sin lista', async () => {
     montar()
-    await waitFor(() => expect(screen.getByText('Nada para revisar en el Club (ayer y hoy).')).toBeTruthy())
-    expect(within(bloque()).queryByRole('list')).toBeNull()
+    await waitFor(() => expect(filaDe('Club · Para revisar hoy').textContent).toMatch(/hoynada/))
+    expect(within(filaDe('Club · Para revisar hoy')).queryByRole('button')).toBeNull()
   })
   it('manager ve los 4 avisos, cada uno con qué pasó, el umbral y adónde ir', async () => {
     role = 'manager'
@@ -435,7 +446,7 @@ describe('Inicio · Club · Para revisar hoy (164)', () => {
   it('si falla la lectura: «sin comprobar», nunca «Nada para revisar»', async () => {
     clubAlertasFalla = true
     montar()
-    await waitFor(() => expect(within(bloque()).getByText('sin comprobar')).toBeTruthy())
+    await waitFor(() => expect(filaDe('Club · Para revisar hoy').textContent).toContain('sin comprobarReintentar'))
     expect(screen.queryByText('Nada para revisar en el Club (ayer y hoy).')).toBeNull()
   })
   it('contador, cajero y salonero: no ven el bloque ni lo leen', async () => {
@@ -470,7 +481,7 @@ describe('Inicio · Club · Para revisar hoy · locales y duplicados (164)', () 
     clubAlertas = [canje(1, 'local-a')]
     montar()
     await waitFor(() => expect(screen.getByText('1 canje sin código sin resolver')).toBeTruthy())
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Sin pendientes urgentes. Hay 1 tema para ver abajo.')).toBeTruthy())
     expect(screen.queryByText('Revisar las excepciones del Club')).toBeNull()
   })
   it('las demás excepciones siguen: 3 abiertas − 1 canje del bloque = «2 excepciones»', async () => {
@@ -571,7 +582,7 @@ describe('Inicio · Stock en pausa', () => {
 
 // Hallazgo 297: «Cambios en proveedores» (owner y contador). Datos ficticios; la fecha fija es martes 17-nov 15:00 CR.
 describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
-  const region = () => screen.queryByRole('region', { name: /Cambios en proveedores/ })
+  const region = () => { abrirFila('Cambios en proveedores'); return screen.queryByRole('region', { name: /Cambios en proveedores/ }) }
   let sigId = 1
   const fila = (o: Partial<Record<string, string | number | null>>) => ({
     id: sigId++, en: '2026-11-17T15:00:00Z', proveedor: 'Proveedor Ficticio', columna: 'aliases',
@@ -726,8 +737,7 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
   it('si la lectura de la bitácora falla: «sin comprobar», nunca silencio', async () => {
     tablas.suppliers_bitacora = { error: { message: 'sin conexión' } }
     montar()
-    await waitFor(() => expect(region()).toBeTruthy())
-    expect(within(region()!).getByText('sin comprobar')).toBeTruthy()
+    await waitFor(() => expect(filaDe('Cambios en proveedores').textContent).toContain('sin comprobarReintentar'))
   })
 
   it('manager y cajero: no la ven ni leen la bitácora ni el «Visto»', async () => {

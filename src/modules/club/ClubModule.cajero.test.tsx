@@ -106,3 +106,18 @@ describe('Club · Miembros del cajero (modo caja)', () => {
     expect(screen.queryByText(/no tiene un local asignado/)).toBeNull()
   })
 })
+
+describe('Club · al salir, el Inicio vuelve a contar las excepciones (E5)', () => {
+  it('se borra al salir, no antes; lo de otra cosa queda', async () => {
+    const guardar = () => localStorage.setItem('satori-club-inicio:u1:owner:local-a', '{}')
+    localStorage.setItem('otra-clave', 'x')
+    s.role = 'owner'
+    const { unmount } = montar()
+    await screen.findByText('pantalla escanear')
+    guardar()
+    expect(localStorage.getItem('satori-club-inicio:u1:owner:local-a')).toBe('{}')
+    unmount()
+    expect(localStorage.getItem('satori-club-inicio:u1:owner:local-a')).toBeNull()
+    expect(localStorage.getItem('otra-clave')).toBe('x')
+  })
+})

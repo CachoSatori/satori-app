@@ -17,6 +17,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { C, inputStyle } from './estilos'
+import { olvidarCuentaClub } from '../../pages/clubInicio'
 import { getLocalesClubParaRol, localActual, elegirLocal, setClubActivo, crearLocal, aClubError, getClubUrl, getUmbrales, guardarUmbrales,
   veTodosLosLocales, type LocalClub, type UmbralesAlerta } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
@@ -89,6 +90,7 @@ export default function ClubModule() {
   }, [esOwner, rol])
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void cargarLocales() }, [cargarLocales])
+  useEffect(() => olvidarCuentaClub, [])   // E5: al salir del Club (acá se resuelven las excepciones) el Inicio vuelve a contar
   // (08-nov noche) el dominio de los QR y links sale de la configuración, no del código
   useEffect(() => { getClubUrl().then(configurarClubUrl).catch(() => configurarClubUrl(null)) }, [])
 

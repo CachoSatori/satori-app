@@ -274,6 +274,14 @@ export const getTarjetaManualActiva = async (local: string | null = localClub): 
   return (local ? filas.filter(f => f.location_id === local) : filas.filter(f => f.club_activo === true))
     .some(f => f.tarjeta_manual_activa === true)
 }
+/** E14: tope diario de la tarjeta vieja por anfitrión en el local (null si no se sabe). Solo para mostrarlo: lo exige la base. */
+export const getTopeTarjetaDia = async (local: string | null = localClub): Promise<number | null> => {
+  const filas = await leer(from<{ location_id: string; club_activo: boolean; tarjeta_manual_tope_dia: number | null }>('club_config')
+    .select('location_id,club_activo,tarjeta_manual_tope_dia').order('location_id'))
+  const delLocal = local ? filas.filter(f => f.location_id === local) : filas.filter(f => f.club_activo === true)
+  const tope = delLocal.length === 1 ? delLocal[0].tarjeta_manual_tope_dia : null   // sin local elegido y con varios, no se adivina
+  return tope == null ? null : Number(tope)
+}
 
 // ── Gestión (owner, manager) ─────────────────────────────────────────────────
 export const guardarNegocio = (p: { id: string | null; nombre: string; tipo: TipoNegocio; activo: boolean }) =>

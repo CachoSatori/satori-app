@@ -1,6 +1,7 @@
 /**
  * Escanear — un solo botón en caja (SPEC §2.4).
- *  · Cupón vigente → personas + PEDIDO (de los abiertos en el PoS) → confirmar → «+N personas a {referente}».
+ *  · Cupón vigente → PEDIDO (de los abiertos en el PoS) → una sola confirmación con todo a la vista (E14: personas ya puestas
+ *    según el pax, «Aplicá el 10 % en el PoS» y qué se registra) → «+N personas a {referente}». Igual con la tarjeta vieja.
  *    Plan B si el pedido ya se cerró o la lista no carga: elegir la factura de las últimas 2 h (en la tarjeta física, mig
  *    174: las cobradas hoy o buscarla por tiquete hasta 3 días atrás).
  *  · Pase de referente (/r/) → saldo y «Tarjeta vieja». NO habilita el canje (R-01): cualquiera puede
@@ -11,7 +12,7 @@
  *  Plan B: código a mano y búsqueda (nombre, negocio o últimos 4 del teléfono), que busca mientras se escribe.
  *  · «Tarjeta vieja» (piloto; decisión del dueño 11-nov, puesta al día 16-nov): el cliente llega con la tarjeta de
  *    papel de un anfitrión. La caja toca el botón (o escanea el QR único de caja) → busca al anfitrión → se abre su ficha
- *    en «Tarjeta vieja» → personas + pedido. Es el MISMO camino de servidor de siempre (`club_tarjeta_manual`: interruptor
+ *    en «Tarjeta vieja» → pedido → confirmar. Es el MISMO camino de servidor de siempre (`club_tarjeta_manual`: interruptor
  *    del local, topes y excepción para revisión): la pantalla no agrega reglas. Solo anfitriones ya inscriptos; el botón
  *    solo aparece con `tarjeta_manual_activa` en el local. La caja no muestra ningún QR.
  *  · Mig 236: en la ficha de un anfitrión que no es socio, «Sumar como socio del Local Club» (owner, manager, cajero).
@@ -28,7 +29,7 @@ import {
   describirPos, describirPedido, describirFactura, marcaFactura, socioAltaCaja, socioValidar, registrarVisitaSocio, tokenPortal, getEdadSocio, type EdadSocio, type QueAplicar,
   type ResolverCupon, type ResolverReferente, type ResolverCanje, type ResolverSocio, type BusquedaFila, type ClubError, type PosRef, type PedidoAbierto,
   type FacturaReciente, conPremioDeReto, type RetoEnCaja, getCumpleEnCaja, type CumpleEnCaja, usarCumple,
-  digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida, localActual,
+  digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida, localActual, getTopeTarjetaDia,
   getInvitacionesCaja, usarInvitacionGrupal, type InvitacionCaja,
 } from '../../shared/api/club'
 import { textoConfirmaInvitacion, textoInvitacionUsada, fechaCR } from './encargadoTexto'
@@ -42,6 +43,8 @@ import { pideEdadAlValidar } from './edadSocio'
 import { SumarSocioFicha } from './SumarSocio'
 import { AvisoAltaProvisional } from './ConfirmarAltaEscaneo'
 import { Aviso, Btn, Card, Chip } from './ui'
+import { AplicarEnPos, ConfirmarRegistro } from './ConfirmarRegistro'
+import { limitePersonas, MARCA_PROMO, nPersonasTxt, paxValido, PCT_BENEFICIO, personasDelPedido, textoAplicar, type BeneficioCaja } from './beneficioCaja'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -63,12 +66,12 @@ type Actual =
   | { kind: 'socio'; r: ResolverSocio; codigo: string }
 type Accion = 'usar' | 'canje' | 'tarjeta' | 'aprobado'
 type ModoRef = 'tarjeta' | 'aprobado'
-type Mensaje = { tono: 'ok' | 'error' | 'info'; texto: string; link?: { href: string; texto: string } }
+type Mensaje = { tono: 'ok' | 'error' | 'info'; texto: string; link?: { href: string; texto: string }; aplicar?: BeneficioCaja }
 
 /** Búsqueda mientras se escribe: espera entre la última tecla y la consulta (la base tiene un tope de búsquedas por minuto). */
 export const ESPERA_BUSQUEDA_MS = 450
 /** (16-nov, decisión del dueño) Artículo del PoS con la tarjeta vieja: el mismo del cupón (vale ₡0, es la marca). */
-export const MARCA_TARJETA_VIEJA = '«PROMO CLUB 10 %»'
+export const MARCA_TARJETA_VIEJA = MARCA_PROMO
 export const MSG_TARJETA_VIEJA_APAGADA = 'La tarjeta vieja está apagada en este local: registrá la visita con el cupón del turista.'
 export const MSG_SIN_RESULTADOS_VIEJA = 'Sin resultados. Si el anfitrión no está inscripto, no se puede cargar su tarjeta: avisale al manager.'
 
@@ -86,6 +89,7 @@ export default function Escanear() {
   const [vieja, setVieja]         = useState(false)
   const [tarjetaActiva, setTarjetaActiva] = useState<boolean | null>(null)   // null = todavía no se sabe
   const [buscando, setBuscando]   = useState(false)
+  const [topeDia, setTopeDia]     = useState<number | null>(null)   // tope diario de la tarjeta vieja (null = no se sabe)
   const turnoBusqueda = useRef(0)
   // Mig 284: QR del empleado (descuento de empleado 30 %): quién es, y el pedido al que se liga.
   const [empleado, setEmpleado]   = useState<{ token: string; nombre: string } | null>(null)
@@ -93,12 +97,18 @@ export default function Escanear() {
   useEffect(() => {
     let vivo = true
     getTarjetaManualActiva().then(v => { if (vivo) setTarjetaActiva(v) }).catch(() => { if (vivo) setTarjetaActiva(false) })
+    getTopeTarjetaDia().then(v => { if (vivo) setTopeDia(v) }).catch(() => { /* sin el dato, lo controla la base */ })
     return () => { vivo = false }
   }, [])
+
+  // El aviso final con el descuento se tiene que ver aunque se haya confirmado abajo en la pantalla.
+  const avisoRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (msg?.aplicar) avisoRef.current?.scrollIntoView?.({ block: 'center' }) }, [msg])
 
   // formularios
   const [personas, setPersonas]   = useState('')
   const [pos, setPos]             = useState<PosRef | null>(null)
+  const [pax, setPax]             = useState<number | null>(null)   // personas del pedido en el PoS; null = no vino
   const [creditos, setCreditos]   = useState<number | null>(null)
   const [modoRef, setModoRef]     = useState<ModoRef>('tarjeta')
   const [nota, setNota]           = useState('')
@@ -111,7 +121,14 @@ export default function Escanear() {
   const opDe = (a: Accion) => (ops.current[a] ??= nuevoOp())
 
   function limpiarFormularios() {
-    setPersonas(''); setPos(null); setCreditos(null); setConfirmando(false); setErrAccion(null); setModoRef('tarjeta'); setNota('')
+    setPersonas(''); setPos(null); setPax(null); setCreditos(null); setConfirmando(false); setErrAccion(null); setModoRef('tarjeta'); setNota('')
+  }
+
+  const beneficio: BeneficioCaja = actual?.kind === 'cupon' ? 'cupon' : 'tarjeta'
+  /** Elegir el pedido deja puestas sus personas (E14). Sin pax en el PoS, quedan vacías: se piden. */
+  function elegirPos(p: PosRef | null, paxPedido?: number | null) {
+    const n = p ? paxValido(paxPedido) : null
+    setPos(p); setPax(n); setPersonas(personasDelPedido(beneficio, n, topeDia))
   }
 
   function abrirTarjetaVieja() {
@@ -154,7 +171,8 @@ export default function Escanear() {
       }
       if (!silencioso) { ops.current = {}; limpiarFormularios() }
     } catch (e) {
-      setMsg({ tono: 'error', texto: aClubError(e).message })
+      // Releer la ficha después de registrar (silencioso): si falla, el aviso de éxito queda; no se pisa con un error.
+      if (!silencioso) setMsg({ tono: 'error', texto: aClubError(e).message })
     } finally {
       setCargando(false)
     }
@@ -213,16 +231,18 @@ export default function Escanear() {
     } catch { setActual(null) }   // la operación ya quedó: sin ficha, se vuelve al inicio con el aviso de éxito
   }
 
+  const enVuelo = useRef(false)   // candado síncrono: el segundo toque llega antes de que se pinte el botón apagado
   async function confirmar() {
-    if (!actual) return
+    if (!actual || enVuelo.current) return
+    enVuelo.current = true
     setEnviando(true); setErrAccion(null)
     try {
       if (actual.kind === 'cupon') {
         const n = Number(personas)
         const s = await usarCupon(actual.codigo, n, pos!, opDe('usar'))
         setMsg(s?.pendientes > 0
-          ? { tono: 'info', texto: `Cupón registrado. Las ${n} ${n === 1 ? 'persona queda' : 'personas quedan'} pendientes de aprobación: ${actual.r.datos.referente} es anfitrión nuevo y pasó el tope del mes. Lo aprueba un manager en Miembros.` }
-          : { tono: 'ok', texto: `+${n} ${n === 1 ? 'persona' : 'personas'} a ${actual.r.datos.referente}` })
+          ? { tono: 'info', aplicar: 'cupon', texto: `Cupón registrado. Las ${n} ${n === 1 ? 'persona queda' : 'personas quedan'} pendientes de aprobación: ${actual.r.datos.referente} es anfitrión nuevo y pasó el tope del mes. Lo aprueba un manager en Miembros.` }
+          : { tono: 'ok', aplicar: 'cupon', texto: `+${nPersonasTxt(n)} a ${actual.r.datos.referente}` })
         cerrarCuenta()
       } else if (actual.kind === 'canje' && creditos != null) {
         // El código queda usado: se cierra la cuenta (volver a escanearlo diría «ya se usó»).
@@ -246,7 +266,7 @@ export default function Escanear() {
       } else if (modoRef === 'tarjeta') {
         const n = Number(personas)
         await tarjetaManual(actual.r.datos.id, n, pos!, opDe('tarjeta'))
-        setMsg({ tono: 'ok', texto: `Tarjeta vieja: +${n} ${n === 1 ? 'persona' : 'personas'} a ${actual.r.datos.nombre}` })
+        setMsg({ tono: 'ok', aplicar: 'tarjeta', texto: `Tarjeta vieja: +${n} ${n === 1 ? 'persona' : 'personas'} a ${actual.r.datos.nombre}` })
         delete ops.current.tarjeta; limpiarFormularios()
         await refrescarFicha(actual)
       }
@@ -254,25 +274,26 @@ export default function Escanear() {
       // El p_op se conserva: si fue la red, el reintento no duplica.
       setErrAccion(aClubError(e)); setConfirmando(false)
     } finally {
-      setEnviando(false)
+      enVuelo.current = false; setEnviando(false)
     }
   }
 
   const nPersonas = Number(personas)
-  const personasOk = Number.isInteger(nPersonas) && nPersonas >= 1 && nPersonas <= 30
+  const personasOk = Number.isInteger(nPersonas) && nPersonas >= 1 && nPersonas <= limitePersonas(beneficio, pax, topeDia).max
   const facturaOk = pos !== null
 
   return (
     <div className="tips-body" style={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       {msg && (
-        <Aviso tono={msg.tono} onClose={() => setMsg(null)}>
-          {msg.texto}
+        <div ref={avisoRef}><Aviso tono={msg.tono} onClose={() => setMsg(null)}>
+          {msg.aplicar && <div style={{ marginBottom: 8 }}><AplicarEnPos beneficio={msg.aplicar} /></div>}
+          {msg.aplicar ? <div>{msg.texto}</div> : msg.texto}
           {msg.link && (
             <div style={{ marginTop: 8 }}>
               <a href={msg.link.href} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700, color: 'inherit' }}>{msg.link.texto} ↗</a>
             </div>
           )}
-        </Aviso>
+        </Aviso></div>
       )}
 
       {empleado && !actual && (
@@ -339,7 +360,7 @@ export default function Escanear() {
       )}
 
       {actual?.kind === 'cupon' && (
-        <PanelCupon a={actual} personas={personas} setPersonas={setPersonas} pos={pos} setPos={setPos}
+        <PanelCupon a={actual} personas={personas} setPersonas={setPersonas} pos={pos} setPos={elegirPos} pax={pax} topeDia={topeDia}
           personasOk={personasOk} facturaOk={facturaOk} confirmando={confirmando} setConfirmando={setConfirmando}
           enviando={enviando} err={errAccion} onConfirmar={confirmar} onCerrar={cerrarCuenta} />
       )}
@@ -353,7 +374,7 @@ export default function Escanear() {
         <PanelReferente a={actual} gestiona={gestiona} nota={nota} setNota={setNota}
           modo={modoRef} setModo={m => { setModoRef(m); setCreditos(null); setConfirmando(false); setErrAccion(null) }}
           creditos={creditos} setCreditos={setCreditos} personas={personas} setPersonas={setPersonas}
-          pos={pos} setPos={setPos} personasOk={personasOk} facturaOk={facturaOk}
+          pos={pos} setPos={elegirPos} pax={pax} topeDia={topeDia} personasOk={personasOk} facturaOk={facturaOk}
           confirmando={confirmando} setConfirmando={setConfirmando} enviando={enviando} err={errAccion}
           onConfirmar={confirmar} onCerrar={cerrarCuenta} />
       )}
@@ -415,21 +436,6 @@ function Buscador({ q, setQ, onBuscar, buscando, resultados, elegir, rotulo, sin
   )
 }
 
-function CampoPersonas({ v, set }: { v: string; set: (s: string) => void }) {
-  const n = Number(v) || 0
-  return (
-    <label>
-      <span style={labelStyle}>Personas de la mesa (1 a 30)</span>
-      <div style={{ display: 'flex', gap: 6 }}>
-        <Btn variant="secondary" onClick={() => set(String(Math.max(1, n - 1)))} style={{ width: 52 }}>−</Btn>
-        <input value={v} onChange={e => set(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="0"
-          style={{ ...inputStyle, textAlign: 'center', fontSize: '1.3rem', fontWeight: 700 }} />
-        <Btn variant="secondary" onClick={() => set(String(Math.min(30, n + 1)))} style={{ width: 52 }}>+</Btn>
-      </div>
-    </label>
-  )
-}
-
 /**
  * Pedido del PoS: lista de pedidos abiertos del local (puente, ~75 s). Un toque elige; el servidor guarda
  * el pedido y la hora del escaneo. Plan B si el pedido ya se cerró o la lista no carga: la lista de
@@ -438,8 +444,12 @@ function CampoPersonas({ v, set }: { v: string; set: (s: string) => void }) {
  * HOY (día CR), se busca por los últimos dígitos del tiquete hasta 3 días CR atrás (para cargar al día siguiente una
  * tarjeta de anoche) y una factura que ya tiene tarjeta o cupón se muestra marcada y no se elige (la base también la
  * frena). Cupón, canje y visita de socio siguen igual que antes.
+ * `compacto` (E14, cupón y tarjeta vieja): con uno elegido queda solo ese y «Cambiar», para que la confirmación se vea
+ * entera. `set` recibe además el pax del pedido (una factura no lo trae); no viaja a la base.
  */
-function SelectorPedido({ v, set, modoTarjeta = false }: { v: PosRef | null; set: (p: PosRef | null) => void; modoTarjeta?: boolean }) {
+function SelectorPedido({ v, set, modoTarjeta = false, compacto = false, fijo = false }: {
+  v: PosRef | null; set: (p: PosRef | null, pax?: number | null) => void; modoTarjeta?: boolean; compacto?: boolean; fijo?: boolean
+}) {
   const [pedidos, setPedidos] = useState<PedidoAbierto[] | null>(null)
   const [facturas, setFacturas] = useState<FacturaReciente[] | null>(null)
   const [err, setErr] = useState<string | false>(false)
@@ -470,18 +480,23 @@ function SelectorPedido({ v, set, modoTarjeta = false }: { v: PosRef | null; set
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (planB) cargarB() }, [planB, cargarB])
   const hora = (iso: string) => new Date(iso).toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Costa_Rica' })
+  const solo = compacto && v !== null
   const opcion = (sel: boolean) => ({ textAlign: 'left' as const, minHeight: 52, borderRadius: 8, cursor: 'pointer', padding: '0.6rem 0.8rem',
                                       border: `2px solid ${sel ? C.ink : C.border}`, background: sel ? C.paper : '#fff' })
   return (
     <div>
-      <span style={labelStyle}>{planB ? 'Factura (plan B)' : 'Pedido'}</span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={labelStyle}>{planB ? 'Factura (plan B)' : 'Pedido'}</span>
+        {solo && <Btn variant="ghost" disabled={fijo} onClick={() => set(null)} style={{ color: C.ink, textDecoration: 'underline', padding: '0 0.4rem' }}>{planB ? 'Cambiar la factura' : 'Cambiar el pedido'}</Btn>}
+      </div>
       {!planB && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {pedidos === null && <div style={{ color: C.muted }}>Cargando pedidos abiertos…</div>}
           {pedidos?.map(p => {
             const sel = v?.modo === 'pedido' && v.pedido === p.pedido
+            if (solo && !sel) return null
             return (
-              <button key={p.pedido} onClick={() => set(posDePedido(p))} aria-pressed={sel} style={opcion(sel)}>
+              <button key={p.pedido} onClick={() => { if (!solo) set(posDePedido(p), p.pax) }} aria-pressed={sel} style={opcion(sel)}>
                 <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>
                   {describirPedido(p)} · <span style={{ fontWeight: 500 }}>{p.salonero ?? 'sin salonero'}</span>
                 </div>
@@ -491,19 +506,19 @@ function SelectorPedido({ v, set, modoTarjeta = false }: { v: PosRef | null; set
               </button>
             )
           })}
-          <div style={{ display: 'flex', gap: 6 }}>
+          {!solo && <div style={{ display: 'flex', gap: 6 }}>
             <Btn variant="secondary" onClick={cargar} style={{ flex: 1 }}>Actualizar</Btn>
             <Btn variant="ghost" onClick={() => { setPlanB(true); set(null) }} style={{ flex: 2 }}>El pedido no está</Btn>
-          </div>
+          </div>}
         </div>
       )}
       {planB && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontSize: '0.85rem', color: C.muted }}>
+          {!solo && <div style={{ fontSize: '0.85rem', color: C.muted }}>
             {err ? `${err} Elegí` : pedidos?.length === 0 ? 'No hay pedidos abiertos en el PoS. Elegí' : 'Pedido ya cerrado: elegí'}{' '}
             {modoTarjeta ? 'la factura de la lista (cobradas hoy) o buscala por número de tiquete.' : 'la factura de la lista (cobradas en las últimas 2 horas).'}
-          </div>
-          {modoTarjeta && <form onSubmit={e => { e.preventDefault(); buscarTiquete() }} style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+          </div>}
+          {modoTarjeta && !solo && <form onSubmit={e => { e.preventDefault(); buscarTiquete() }} style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
             <label style={{ flex: 1 }}>
               <span style={labelStyle}>Buscar por número de tiquete</span>
               <input value={tiquete} onChange={e => setTiquete(e.target.value)} inputMode="numeric" autoComplete="off"
@@ -511,7 +526,7 @@ function SelectorPedido({ v, set, modoTarjeta = false }: { v: PosRef | null; set
             </label>
             <Btn type="submit" variant="secondary" disabled={digitos.length < MIN_DIGITOS_TIQUETE}>Buscar</Btn>
           </form>}
-          {buscado && (
+          {buscado && !solo && (
             <div style={{ fontSize: '0.85rem', color: C.muted }}>
               Tiquetes que terminan en {buscado} (hoy y los 3 días anteriores).
             </div>
@@ -527,10 +542,11 @@ function SelectorPedido({ v, set, modoTarjeta = false }: { v: PosRef | null; set
           )}
           {facturas?.map(f => {
             const sel = v?.modo === 'factura' && v.numero_factura === f.numero_factura
+            if (solo && !sel) return null
             const bloqueada = modoTarjeta && !!f.usada
             const dia = modoTarjeta ? dateCR(f.hora) : ''
             return (
-              <button key={f.numero_factura} onClick={() => { if (!bloqueada) set(posDeFactura(f)) }} aria-pressed={sel}
+              <button key={f.numero_factura} onClick={() => { if (!bloqueada && !solo) set(posDeFactura(f)) }} aria-pressed={sel}
                 disabled={bloqueada} style={{ ...opcion(sel), ...(bloqueada ? { cursor: 'not-allowed', opacity: 0.6 } : {}) }}>
                 <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>
                   {dia && dia !== todayCR() ? `${dia.slice(8, 10)}/${dia.slice(5, 7)} · ` : ''}{describirFactura(f)}
@@ -540,12 +556,12 @@ function SelectorPedido({ v, set, modoTarjeta = false }: { v: PosRef | null; set
               </button>
             )
           })}
-          <div style={{ display: 'flex', gap: 6 }}>
+          {!solo && <div style={{ display: 'flex', gap: 6 }}>
             {buscado
               ? <Btn variant="secondary" onClick={() => { setTiquete(''); cargarB(null) }} style={{ flex: 1 }}>Ver las de hoy</Btn>
               : <Btn variant="secondary" onClick={() => cargarB(null)} style={{ flex: 1 }}>Actualizar</Btn>}
             {!err && <Btn variant="ghost" onClick={() => { setPlanB(false); set(null); cargar() }} style={{ flex: 2 }}>Volver a los pedidos abiertos</Btn>}
-          </div>
+          </div>}
         </div>
       )}
     </div>
@@ -574,10 +590,14 @@ function ErrorAccion({ err, onReintentar }: { err: ClubError; onReintentar: () =
 }
 
 interface PanelBase {
-  personas: string; setPersonas: (s: string) => void; pos: PosRef | null; setPos: (p: PosRef | null) => void
-  personasOk: boolean; facturaOk: boolean; confirmando: boolean; setConfirmando: (b: boolean) => void
+  personas: string; setPersonas: (s: string) => void; pos: PosRef | null; setPos: (p: PosRef | null, pax?: number | null) => void
+  pax: number | null; topeDia: number | null; personasOk: boolean; facturaOk: boolean; confirmando: boolean; setConfirmando: (b: boolean) => void
   enviando: boolean; err: ClubError | null; onConfirmar: () => void; onCerrar: () => void
 }
+
+/** Por qué hay que cargar las personas a mano, o null si el pedido ya las trajo. */
+const faltaPax = (pos: PosRef | null, pax: number | null) =>
+  pax !== null ? null : `${pos?.modo === 'factura' ? 'La factura' : 'El pedido'} no trae las personas: contalas y cargalas.`
 
 function PanelCupon({ a, ...p }: PanelBase & { a: Extract<Actual, { kind: 'cupon' }> }) {
   const d = a.r.datos
@@ -591,12 +611,12 @@ function PanelCupon({ a, ...p }: PanelBase & { a: Extract<Actual, { kind: 'cupon
     <Card>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
         <div>
-          <div style={{ fontSize: '0.7rem', color: C.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Cupón 10 %</div>
+          <div style={{ fontSize: '0.7rem', color: C.muted, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Cupón {PCT_BENEFICIO.cupon} %</div>
           <div style={{ fontSize: '1.2rem', fontWeight: 800, letterSpacing: '0.1em' }}>{d.codigo}</div>
         </div>
         <Btn variant="ghost" onClick={p.onCerrar} aria-label="Cerrar">✕</Btn>
       </div>
-      <div style={{ margin: '0.5rem 0 1rem', color: C.muted }}>Referente: <strong style={{ color: C.ink }}>{d.referente}</strong>
+      <div style={{ margin: '0.5rem 0 1rem', color: C.muted }}>Lo refirió: <strong style={{ color: C.ink }}>{d.referente}</strong>
         {!linea && <> · vence {fmtFechaHora(d.vence_en)}</>}</div>
 
       {linea ? (
@@ -606,15 +626,11 @@ function PanelCupon({ a, ...p }: PanelBase & { a: Extract<Actual, { kind: 'cupon
         </>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <CampoPersonas v={p.personas} set={s => { p.setPersonas(s); p.setConfirmando(false) }} />
-          <SelectorPedido v={p.pos} set={x => { p.setPos(x); p.setConfirmando(false) }} />
-          {p.err && <ErrorAccion err={p.err} onReintentar={p.onConfirmar} />}
-          {p.confirmando ? (
-            <Confirmacion texto={`+${p.personas} personas a ${d.referente} · ${p.pos ? describirPos(p.pos) : ''}`}
-              enviando={p.enviando} onConfirmar={p.onConfirmar} onVolver={() => p.setConfirmando(false)} />
-          ) : (
-            <Btn big disabled={!p.personasOk || !p.facturaOk} onClick={() => p.setConfirmando(true)}>Continuar</Btn>
-          )}
+          <ConfirmarRegistro beneficio="cupon" elegido={p.pos !== null}
+            selector={<SelectorPedido v={p.pos} set={p.setPos} compacto fijo={p.enviando || !!p.err?.esRed} />}
+            sinPax={faltaPax(p.pos, p.pax)} personas={p.personas} setPersonas={p.setPersonas} personasOk={p.personasOk}
+            limite={limitePersonas('cupon', p.pax, p.topeDia)} registra={`+${nPersonasTxt(p.personas)} a ${d.referente}`}
+            enviando={p.enviando} err={p.err} onConfirmar={p.onConfirmar} />
         </div>
       )}
     </Card>
@@ -776,19 +792,16 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
             ) : d.tarjeta_manual_activa ? (
               <>
                 <div style={{ fontSize: '0.85rem', color: C.muted }}>
-                  La tarjeta de papel del anfitrión (sin QR) se carga acá: personas de la mesa y pedido. En el PoS aplicá el
-                  10 % y marcá el artículo {MARCA_TARJETA_VIEJA} (vale ₡0: es la marca), como con el cupón. Queda como
+                  La tarjeta de papel del anfitrión (sin QR) se carga acá: elegí el pedido y confirmá. {textoAplicar('tarjeta')} y
+                  marcá el artículo {MARCA_TARJETA_VIEJA} (vale ₡0: es la marca), como con el cupón. Queda como
                   excepción «Tarjeta vieja» para que la revise otra persona.
                 </div>
-                <CampoPersonas v={p.personas} set={s => { p.setPersonas(s); p.setConfirmando(false) }} />
-                <SelectorPedido v={p.pos} set={x => { p.setPos(x); p.setConfirmando(false) }} modoTarjeta />
-                {p.err && <ErrorAccion err={p.err} onReintentar={p.onConfirmar} />}
-                {p.confirmando ? (
-                  <Confirmacion texto={`Tarjeta vieja: +${p.personas} personas a ${d.nombre} · ${p.pos ? describirPos(p.pos) : ''}`}
-                    enviando={p.enviando} onConfirmar={p.onConfirmar} onVolver={() => p.setConfirmando(false)} />
-                ) : (
-                  <Btn big disabled={!p.personasOk || !p.facturaOk} onClick={() => p.setConfirmando(true)}>Continuar</Btn>
-                )}
+                <ConfirmarRegistro beneficio="tarjeta" elegido={p.pos !== null}
+                  selector={<SelectorPedido v={p.pos} set={p.setPos} modoTarjeta compacto fijo={p.enviando || !!p.err?.esRed} />}
+                  sinPax={faltaPax(p.pos, p.pax)} personas={p.personas} setPersonas={p.setPersonas} personasOk={p.personasOk}
+                  limite={limitePersonas('tarjeta', p.pax, p.topeDia)}
+                  registra={`Tarjeta vieja: +${p.personas} ${Number(p.personas) === 1 ? 'persona' : 'personas'} a ${d.nombre}`}
+                  enviando={p.enviando} err={p.err} onConfirmar={p.onConfirmar} />
               </>
             ) : null}
           </div>

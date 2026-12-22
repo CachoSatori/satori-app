@@ -66,9 +66,9 @@ const html = `<!doctype html>
           <b>«Tarjeta vieja»</b>.</li>
         <li><b>Buscá al anfitrión</b> de la tarjeta: nombre, negocio o los últimos 4 del teléfono. La lista sale mientras
           escribís; elegilo.</li>
-        <li>Se abre su ficha en <b>«Tarjeta vieja»</b>: cargá las <b>personas de la mesa</b> y elegí el <b>pedido</b>
+        <li>Se abre su ficha en <b>«Tarjeta vieja»</b>: elegí el <b>pedido</b> de la mesa
           (si ya se cobró: «El pedido no está» → la factura).</li>
-        <li><b>Continuar → Confirmar.</b> Tiene que decir «Tarjeta vieja: +N personas a …».</li>
+        <li>Revisá las <b>personas</b> (ya vienen puestas) y <b>Confirmar</b>. Tiene que decir «Tarjeta vieja: +N personas a …».</li>
         <li><b>En el PoS, igual que el cupón:</b> aplicá el 10 % y marcá el artículo <b>«PROMO CLUB 10 %»</b> (vale ₡0: es
           la marca).</li>
       </ol>

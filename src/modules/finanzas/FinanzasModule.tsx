@@ -152,6 +152,8 @@ export default function FinanzasModule() {
 
   const hayPresupuesto = Object.values(amount.bud).some(Boolean)
   const hayReal = Object.values(amount.act).some(Boolean)
+  /** Cuentas a las que les falta un mes ya terminado (las demás, solo el mes en curso). */
+  const atrasados = sinReal.filter(f => !periodoEnCurso(year, f.desde, hoy)).length
   const idsSinReal = new Set(sinReal.map(f => f.cuenta.id))
   /** ¿Le falta real a esta cuenta o a alguna de las que suma? */
   const incompleta = (id: string): boolean => idsSinReal.has(id) || (childrenOf[id] ?? []).some(c => incompleta(c.id))
@@ -242,9 +244,11 @@ export default function FinanzasModule() {
           )}
           {!motivoSinReal && sinReal.length > 0 && (
             <div role="status" style={AVISO}>
-              <strong>Faltan gastos.</strong> {sinReal.length === 1 ? 'Una cuenta' : `${sinReal.length} cuentas`} con presupuesto y sin gasto real
-              {month === 0 ? ` desde ${MESES[Math.min(...sinReal.map(f => f.desde)) - 1].toLowerCase()}` : ` en ${periodo}`}: {sinReal.slice(0, 3).map(f => f.cuenta.name).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
-              {' '}Hablalo con el contador. No los cargues en Caja: cambiarías cierres ya hechos. Hasta entonces no se muestra la utilidad real.
+              <strong>Faltan gastos.</strong> {sinReal.length === 1 ? 'Una cuenta' : `${sinReal.length} cuentas`} con presupuesto y sin gasto real en {month === 0 ? `algún mes de ${year}` : periodo}
+              {': '}{sinReal.slice(0, 3).map(f => (month === 0 ? `${f.cuenta.name} (desde ${MESES[f.desde - 1].toLowerCase()})` : f.cuenta.name)).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
+              {' '}{atrasados === 0 ? 'Son del mes en curso: puede que todavía no se hayan registrado. Los de hoy van en Caja, como siempre.'
+                : `${atrasados === sinReal.length ? 'Son gastos' : 'Hay gastos'} de meses anteriores sin registrar. No los cargues en Caja con fecha vieja: cambiarías cierres ya hechos. Todavía no hay una pantalla para cargarlos.`}
+              {' '}Hasta entonces no se muestra la utilidad real.
             </div>
           )}
 

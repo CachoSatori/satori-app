@@ -113,13 +113,29 @@ describe('Finanzas · real y presupuesto', () => {
   it('falta un gasto real: lo dice y no muestra la utilidad que lo incluye', async () => {
     api.vivo.mockResolvedValue([celda('ventas_salon', 900), celda('comida', 350)])
     await montar()
-    expect(screen.getByRole('status').textContent).toMatch(/Faltan gastos\. Una cuenta con presupuesto y sin gasto real desde ene: Alquiler ficticio\. Hablalo con el contador\. No los cargues en Caja: cambiarías cierres ya hechos\./)
+    expect(screen.getByRole('status').textContent).toMatch(/Una cuenta con presupuesto y sin gasto real en algún mes de 2026: Alquiler ficticio \(desde ene\)\. Son del mes en curso.*Los de hoy van en Caja, como siempre\./)
     expect(tarjeta('Utilidad neta')).toContain('Faltan gastosPresupuesto del año completo')
     expect(tarjeta('Utilidad bruta')).toContain('₡ 550')
     expect(tarjeta('Gastos')).toContain('Sin cargarPresupuesto del año completo₡ 200')   // no «₡ 0»
     expect(fila('Alquiler ficticio')[2].textContent).toBe('Sin cargar')
     expect(rgb(fila('Alquiler ficticio')[3].style.color)).toBe(gris)
     expect(fila('Utilidad Neta')[2].textContent).toBe('Faltan gastos')
+  })
+
+  it('«Faltan gastos»: cada cuenta dice su propio mes, y lo atrasado no se manda a cargar en Caja', async () => {
+    vi.setSystemTime(new Date('2026-03-20T18:00:00Z'))
+    const en = (id: string, ...meses: number[]) => meses.map(month => ({ ...celda(id, 10), month }))
+    api.budget.mockResolvedValue([...en('ventas_salon', 1, 2, 3), ...en('comida', 1, 2, 3), ...en('alquiler', 1, 2, 3)])
+    api.vivo.mockResolvedValue([...en('ventas_salon', 1, 2, 3), ...en('comida', 1, 3), ...en('alquiler', 1, 2)])
+    await montar()
+    const aviso = () => screen.getByRole('status').textContent
+    expect(aviso()).toContain('2 cuentas con presupuesto y sin gasto real en algún mes de 2026: Comida ficticia (desde feb), Alquiler ficticio (desde mar).')
+    expect(aviso()).toContain('Hay gastos de meses anteriores sin registrar. No los cargues en Caja con fecha vieja: cambiarías cierres ya hechos. Todavía no hay una pantalla para cargarlos.')
+    expect(aviso()).not.toContain('como siempre')
+    await userEvent.selectOptions(screen.getAllByRole('combobox')[1], '2')
+    expect(aviso()).toContain('en Feb 2026: Comida ficticia. Son gastos de meses anteriores')
+    await userEvent.selectOptions(screen.getAllByRole('combobox')[1], '3')
+    expect(aviso()).toContain('en Mar 2026: Alquiler ficticio. Son del mes en curso')
   })
 
   it('falla la lectura del real: aviso visible, ningún guion en Real, y «Reintentar» lo trae', async () => {

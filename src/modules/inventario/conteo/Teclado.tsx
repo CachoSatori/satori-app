@@ -6,11 +6,13 @@ import { FRACCIONES, type Fraccion } from './conteoLogica'
 /** Teclas del bloque numérico en el orden en que se ven (grilla de 3 columnas); el ⌫ cierra la última fila. */
 const TECLAS_TELEFONO = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0'] as const
 
-export function Teclado({ texto, fraccion, conFraccion, unidad, onTexto, onFraccion, onNoHay, onListo, onVaciar }: {
+export function Teclado({ texto, fraccion, conFraccion, cargado = false, unidad, onTexto, onFraccion, onNoHay, onListo, onVaciar }: {
   texto: string
   fraccion: Fraccion | null
   /** ¿Se ofrecen ¼ ½ ¾? Sin ellos la fila queda del mismo alto: las teclas no se mueven al pasar de un producto a otro. */
   conFraccion: boolean
+  /** Lo que se ve ya estaba anotado y nadie tocó nada todavía: la primera tecla de número lo reemplaza (12 y «5» → 5, no 125). */
+  cargado?: boolean
   unidad: string
   onTexto: (t: string) => void
   onFraccion: (f: Fraccion | null) => void
@@ -20,6 +22,7 @@ export function Teclado({ texto, fraccion, conFraccion, unidad, onTexto, onFracc
   onVaciar: () => void
 }) {
   const tecla = (d: string) => {
+    if (cargado) { if (fraccion !== null) onFraccion(null); onTexto(d === ',' ? '0,' : d); return }
     if (d === ',') { if (!texto.includes(',') && fraccion === null) onTexto((texto || '0') + ','); return }
     const [ent, dec] = texto.split(',')
     if (dec !== undefined ? dec.length >= 3 : (ent ?? '').length >= 6) return
@@ -31,12 +34,12 @@ export function Teclado({ texto, fraccion, conFraccion, unidad, onTexto, onFracc
   return (
     <div className="cnt-teclado" data-testid="teclado">
       <div className="cnt-pantallita" aria-live="polite">
-        <span data-testid="tecleado">{muestra}</span> <small>{unidad}</small>
+        <span data-testid="tecleado" className={cargado ? 'cnt-cargado' : undefined}>{muestra}</span> <small>{unidad}</small>
       </div>
       <div className="cnt-teclas">
         {TECLAS_TELEFONO.map(d => (
           <button key={d} type="button" className="cnt-tecla" onClick={() => tecla(d)}
-            disabled={d === ',' && fraccion !== null} aria-label={d === ',' ? 'coma' : d}>{d}</button>
+            disabled={d === ',' && fraccion !== null && !cargado} aria-label={d === ',' ? 'coma' : d}>{d}</button>
         ))}
         <button type="button" className="cnt-tecla" aria-label="borrar" onClick={() => onTexto(texto.slice(0, -1))}>⌫</button>
       </div>

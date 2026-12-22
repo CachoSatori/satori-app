@@ -57,6 +57,8 @@
 .cnt-teclado { display: flex; flex-direction: column; gap: 0.4rem; }
 .cnt-pantallita { font-size: 1.6rem; font-weight: 700; text-align: right; padding: 0.25rem 0.5rem; border: 1px solid var(--c-linea); border-radius: 6px;
   font-variant-numeric: tabular-nums; min-height: 2.4rem; }
+/* lo que ya estaba anotado, hasta la primera tecla (que lo reemplaza): solo fondo, no cambia el alto */
+.cnt-cargado { background: rgba(180, 142, 80, 0.3); border-radius: 4px; box-shadow: 0 0 0 3px rgba(180, 142, 80, 0.3); }
 .cnt-teclas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.35rem; }
 .cnt-tecla { min-height: 52px; font-size: 1.35rem; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo);
   color: var(--c-tinta); cursor: pointer; touch-action: manipulation; }

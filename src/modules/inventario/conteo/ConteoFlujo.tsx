@@ -1046,7 +1046,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
             <div className="cnt-pregunta" role="dialog" aria-label={textoPaquete(pregunta.producto, pregunta.valor.cantidad).titulo} data-testid="pregunta-paquete">
               <p><strong>{textoPaquete(pregunta.producto, pregunta.valor.cantidad).titulo}</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} de {pregunta.producto.nombre}. {textoPaquete(pregunta.producto, pregunta.valor.cantidad).cuerpo}</p>
               <div className="cnt-pie">
-                <button type="button" className="cnt-accion" onClick={() => { setPregunta(null); abrir(pregunta.producto); poner('') }}>Corregir</button>
+                <button type="button" className="cnt-accion" onClick={() => { abrir(pregunta.producto) }}>Corregir</button>
                 <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
                   {textoPaquete(pregunta.producto, pregunta.valor.cantidad).si}
                 </button>
@@ -1060,7 +1060,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                   ? <p data-testid="vez-pasada">La vez pasada{pregunta.vez.fecha ? ` (${fechaLarga(pregunta.vez.fecha)})` : ''}: <strong>{numeroTexto(pregunta.vez.cantidad)} {pregunta.producto.unidad}</strong></p>
                   : null}
               <div className="cnt-pie">
-                <button type="button" className="cnt-accion" onClick={() => { setPregunta(null); abrir(pregunta.producto); poner('') }}>Corregir</button>
+                <button type="button" className="cnt-accion" onClick={() => { abrir(pregunta.producto) }}>Corregir</button>
                 <button type="button" className="cnt-accion primaria" onClick={() => {
                   fijar(pregunta.producto, { ...pregunta.valor, fuera_confirmado: true }); setPregunta(null); siguiente(pregunta.producto.id)
                 }}>Sí, son {numeroTexto(pregunta.valor.cantidad)}</button>
@@ -1083,7 +1083,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                   </p>
                 )
               })()}
-              <Teclado texto={texto} fraccion={fraccion} conFraccion={admiteFraccion(enTeclado)} unidad={unidadTexto(enTeclado)}
+              <Teclado texto={texto} fraccion={fraccion} conFraccion={admiteFraccion(enTeclado)}
+                cargado={!tecleado && !revisando && (texto !== '' || fraccion !== null)} unidad={unidadTexto(enTeclado)}
                 onTexto={t => setTeclado(prev => ({ ...prev, texto: t, tecleado: true }))}
                 onFraccion={f => setTeclado(prev => ({ ...prev, fraccion: f, tecleado: true }))}
                 // A2: sumando, «No hay (0)» dejaría el producto en 0 (no suma nada): no se ofrece

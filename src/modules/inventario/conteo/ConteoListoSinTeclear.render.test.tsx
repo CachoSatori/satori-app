@@ -89,7 +89,7 @@ describe('«Listo ›» sin teclear', () => {
     const u = await entrar({ a: n(40, { fuera: true }), g: n(2) })
     await u.click(boton('Listo ›'))
     await u.click(boton('Corregir'))
-    expect(pantalla()).toBe('—')
+    expect(pantalla()).toBe('40')
     await u.click(boton('Listo ›'))
     expect(screen.getByRole('dialog', { name: 'Muy distinto' })).toBeTruthy()
     expect(valor('a')).toMatch(/^40 /)
@@ -113,5 +113,52 @@ describe('borrar a propósito sigue igual', () => {
     expect(valor('a')).toMatch(/^— /)
     await u.click(boton('Listo ›'))
     expect(valor('a')).toMatch(/^— /)
+  })
+})
+
+describe('la primera tecla de número reemplaza lo que ya estaba', () => {
+  const teclas = async (u: ReturnType<typeof userEvent.setup>, ...ts: string[]) => { for (const t of ts) await u.click(boton(t)) }
+  const marcado = () => screen.getByTestId('tecleado').classList.contains('cnt-cargado')
+
+  it.each([
+    ['12 y «5»', ['5'], '5'], ['12, «5», «0»', ['5', '0'], '50'], ['12 y borrar', ['borrar'], '1'],
+    ['12 y ½', ['½'], '12 ½'], ['12 y coma', ['coma', '5'], '0,5'], ['12 y nada', [], '12'],
+  ])('al entrar: %s', async (_n, ts, queda) => {
+    const u = await entrar({ a: n(12) })
+    expect(marcado()).toBe(true)
+    await teclas(u, ...ts)
+    expect(pantalla()).toBe(queda)
+    expect(marcado()).toBe(ts.length === 0)
+    await u.click(boton('Listo ›'))
+    expect(valor('a')).toContain(`${queda} botella`)
+  })
+
+  it('al tocar la fila: 9 y «9» → 9', async () => {
+    const u = await entrar({ b: n(9) })
+    expect(marcado()).toBe(false)          // «—»: nada que reemplazar
+    await u.click(screen.getByTestId('prod-b'))
+    await teclas(u, '9')
+    expect(pantalla()).toBe('9')
+  })
+
+  it('al pasar al siguiente, y con botella abierta: 3 ½ y «5» → 5', async () => {
+    const u = await entrar({ a: n(1), b: n(3.5, { cerradas: 3, fraccion: 0.5 }), g: n(100) })
+    await teclas(u, 'Listo ›')
+    expect(pantalla()).toBe('3 ½')
+    await teclas(u, '5')
+    expect(pantalla()).toBe('5')
+  })
+
+  it('«Corregir»: se ve el número y la primera tecla lo reemplaza', async () => {
+    const u = await entrar({ a: n(40, { fuera: true }) })
+    await teclas(u, 'Listo ›', 'Corregir', '4')
+    expect(pantalla()).toBe('4')
+  })
+
+  it('«+ Sumar» no cambia: 12 y «5», «0» → 62', async () => {
+    const u = await entrar({ a: n(12) })
+    await u.click(screen.getByTestId('sumar-a'))
+    await teclas(u, '5', '0', 'Listo ›')
+    expect(valor('a')).toMatch(/^62 /)
   })
 })

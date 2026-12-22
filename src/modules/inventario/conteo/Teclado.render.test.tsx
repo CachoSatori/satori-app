@@ -7,11 +7,11 @@ import { Teclado } from './Teclado'
 
 afterEach(cleanup)
 
-function montar(texto = '') {
-  const onTexto = vi.fn()
-  render(<Teclado texto={texto} fraccion={null} unidad="botellas" onTexto={onTexto} onFraccion={vi.fn()}
+function montar(texto = '', conFraccion = true) {
+  const onTecla = vi.fn()
+  render(<Teclado texto={texto} fraccion={null} conFraccion={conFraccion} unidad="botellas" onTecla={onTecla} onFraccion={vi.fn()}
     onNoHay={vi.fn()} onListo={vi.fn()} onVaciar={vi.fn()} />)
-  return { onTexto }
+  return { onTecla }
 }
 
 describe('Teclado del conteo', () => {
@@ -22,17 +22,25 @@ describe('Teclado del conteo', () => {
     expect(filas).toEqual(['1 2 3', '4 5 6', '7 8 9', ', 0 ⌫'])
   })
 
-  it('cada tecla sigue escribiendo su número (sin cambio de lógica)', async () => {
-    const { onTexto } = montar('1')
+  it('cada tecla avisa cuál es', async () => {
+    const { onTecla } = montar('1')
     await userEvent.click(screen.getByRole('button', { name: '7' }))
-    expect(onTexto).toHaveBeenLastCalledWith('17')
+    expect(onTecla).toHaveBeenLastCalledWith('7')
     await userEvent.click(screen.getByRole('button', { name: 'borrar' }))
-    expect(onTexto).toHaveBeenLastCalledWith('')
+    expect(onTecla).toHaveBeenLastCalledWith('borrar')
   })
 
   it('lo demás queda igual: fracciones y acciones', () => {
     montar()
     for (const n of ['No hay (0)', 'Dejar vacío', 'Listo ›']) expect(screen.getByRole('button', { name: n })).toBeTruthy()
     expect(screen.getByRole('group', { name: 'Botella abierta' }).querySelectorAll('button')).toHaveLength(3)
+  })
+
+  it('sin fracciones (peso): no está «Botella abierta»; la fila sigue ocupando su lugar y lo demás no cambia', () => {
+    montar('', false)
+    expect(screen.queryByRole('group', { name: 'Botella abierta' })).toBeNull()
+    for (const f of ['¼', '½', '¾']) expect(screen.queryByRole('button', { name: f })).toBeNull()
+    expect(screen.getByTestId('sin-fracciones').className).toBe('cnt-fila-fracciones')
+    for (const n of ['coma', 'No hay (0)', 'Dejar vacío', 'Listo ›']) expect(screen.getByRole('button', { name: n })).toBeTruthy()
   })
 })

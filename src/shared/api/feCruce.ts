@@ -11,7 +11,9 @@ import { parsearConciliacion, parsearGemelas, parsearPagoExactas, parsearUniones
 
 const sb = supabase as unknown as SupabaseClient
 
-export type Resultado<T> = { ok: true; data: T } | { ok: false; error: string }
+/** `dudoso` (solo en las confirmaciones de un pago, que piden `conDuda`): no se sabe si quedó hecho (sin respuesta de la base) o lo que se ve está viejo (22023, la base lo rechazó por su
+ *  estado): hay que releer antes de darlo por fallado. */
+export type Resultado<T> = { ok: true; data: T } | { ok: false; error: string; dudoso?: boolean }
 
 interface ErrorPg { code?: string; message?: string }
 function textoError(e: ErrorPg | null, porDefecto: string): string {
@@ -22,13 +24,15 @@ function textoError(e: ErrorPg | null, porDefecto: string): string {
   return porDefecto
 }
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T): Promise<Resultado<T>> {
+async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T,
+                      conDuda = false): Promise<Resultado<T>> {
   try {
     const { data, error } = await sb.rpc(fn, args)
-    if (error) return { ok: false, error: textoError(error, porDefecto) }
+    // sin código = no contestó la base (red cortada, error del intermediario)
+    if (error) return { ok: false, error: textoError(error, porDefecto), ...(conDuda && (!error.code || error.code === '22023') ? { dudoso: true } : {}) }
     return { ok: true, data: leer(data) }
   } catch {
-    return { ok: false, error: porDefecto }
+    return { ok: false, error: porDefecto, ...(conDuda ? { dudoso: true } : {}) }
   }
 }
 
@@ -123,12 +127,12 @@ export function reclasificar(comprobanteId: string, clase: ClaseComprobante, des
 /** «Este pago cubre N facturas»: la base vuelve a validar proveedor, local y suma. NO cambia el pago. */
 export function confirmarPagoGrupo(movimientoId: string, comprobantes: string[]) {
   return rpc('fe_pago_grupo_confirmar', { p_movimiento: movimientoId, p_comprobantes: comprobantes },
-             'No se pudo confirmar el pago agrupado.', resultadoDe)
+             'No se pudo confirmar el pago agrupado.', resultadoDe, true)
 }
 
 /** Mig 264: une el pago con SU pareja exacta (la base la recalcula). NO cambia el pago. Se deshace como un grupo. */
 export function confirmarPagoExacto(movimientoId: string) {
-  return rpc('fe_pago_exacta_confirmar', { p_movimiento: movimientoId }, 'No se pudo confirmar la factura del pago.', resultadoDe)
+  return rpc('fe_pago_exacta_confirmar', { p_movimiento: movimientoId }, 'No se pudo confirmar la factura del pago.', resultadoDe, true)
 }
 
 export function deshacerPagoGrupo(movimientoId: string, nota: string | null = null) {

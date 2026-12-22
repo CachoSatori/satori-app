@@ -44,7 +44,7 @@ export const MODULES: Module[] = [
   },
   {
     id: 'mi-rendimiento', path: '/mi-rendimiento', label: 'Mi Rendimiento', kanji: '人',
-    description: 'Mis stats del turno', ready: true,
+    description: 'Cómo voy y mis propinas', ready: true,
     // manager: SOLO su propio rendimiento · owner: además «Ver como» a otro empleado (solo lectura).
     roles: ['salonero', 'barman', 'barback', 'runner', 'cocina', 'manager', 'owner'], grupo: 'equipo',
   },

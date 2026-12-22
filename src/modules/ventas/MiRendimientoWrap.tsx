@@ -13,7 +13,7 @@
  * rendimiento: el parámetro se ignora y no se ofrece el selector. No cambia permisos ni RLS:
  * el owner ya lee empleados, propinas y ventas de todos.
  */
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { getProductMap, getMetas, getComps } from '../../shared/api/ventas'
 import { cargarDias, rangoPos, type EstadoPos } from './ventasFuente'
@@ -51,10 +51,22 @@ export default function MiRendimientoWrap() {
   const [empleados,  setEmpleados]  = useState<Employee[]>([])
   const [attendance, setAttendance] = useState<AttendanceRow[]>([])
   const [noLink,     setNoLink]     = useState(false)
+  // Qué lectura falló: la ficha del empleado o solo sus propinas. No es lo mismo que «sin vínculo» (leyó bien y no hay ficha).
+  const [fallo,        setFallo]        = useState<'ficha' | 'propinas' | null>(null)
+  const [intento,      setIntento]      = useState(0)
+  const [reintentando, setReintentando] = useState(false)
+  const esReintento  = useRef(false)
+  // De quién es lo último leído bien. La sesión renueva el perfil sola: un corte en esa relectura no borra la ficha ni las propinas.
+  const leidoDe      = useRef<{ quien: string; ficha: Employee } | null>(null)
+  const ventasDe     = useRef<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let alive = true
+    const quien = `${profile?.id ?? ''}|${verComoId ?? ''}`
+    // «Reintentar» pide lo que faltó: si las ventas ya están, no las relee (ni las arriesga con la red mala).
+    const saltarVentas = esReintento.current && ventasDe.current === quien
+    esReintento.current = false
     // Mig 261 (decisión del dueño 12-dic, «pantalla + base»): el PERSONAL no recibe su venta total. Sus días salen de
     // `pos_mi_dias` (promedios redondeados, personas y unidades), armados en el mismo `DiasMap` a su nombre
     // (`armarDiasPersonales`). Gerencia sigue leyendo las facturas del local (`cargarDias`), y el owner en «Ver como» a
@@ -69,6 +81,7 @@ export default function MiRendimientoWrap() {
     // base le da SOLO las suyas (mig 192). Null-safe si no hay perfil.
     const empleadoP = (async (): Promise<Employee | null> => {
       if (!profile) { setNoLink(true); return null }
+      let ficha: Employee | null = null
       try {
         let emp: Employee | null
         if (esOwner) {
@@ -83,19 +96,34 @@ export default function MiRendimientoWrap() {
         }
         if (!alive) return emp
         setEmployee(emp)
+        ficha = emp
+        if (!emp) { setFallo(null); setAttendance([]); leidoDe.current = null }
         setNoLink(!emp)
         if (!emp) return null
         const rows = await getAttendanceHistory(12)
         if (alive) setAttendance(rows)
+        if (alive) { setFallo(null); leidoDe.current = { quien, ficha: emp } }
         return emp
-      } catch { if (alive) setNoLink(true); return null }
+      } catch {
+        // Con la ficha leída, el resto de la pantalla sigue: solo faltan las propinas.
+        if (!alive) return ficha
+        if (leidoDe.current?.quien === quien) return leidoDe.current.ficha
+        leidoDe.current = null
+        setAttendance([]); setNoLink(false)
+        if (!ficha) setEmployee(null)
+        setFallo(ficha ? 'propinas' : 'ficha')
+        return ficha
+      }
     })()
+    void empleadoP.finally(() => { if (alive) setReintentando(false) })
 
     // Ventas: no bloquean la vista si fallan (un empleado de cocina igual ve propinas).
     const ventasP = (async () => {
+      if (saltarVentas) return
       const rango = rangoPos(400)
       let d: { dias: DiasMap; pm: ProductMap }
       let estado: EstadoPos | null
+      let completa = !verComoId   // en «Ver como», recién cuando se supo quién es y se armó su balde
       if (personal) {
         const emp = await empleadoP
         if (!emp) { d = { dias: {}, pm: {} }; estado = null }
@@ -111,13 +139,14 @@ export default function MiRendimientoWrap() {
         d = { dias: carga.dias, pm: carga.pm }
         estado = carga.estadoPos ?? null
         const emp = await empleadoP
+        if (emp) completa = true
         if (esOwner && verComoId && emp && !ROLES_CON_EQUIPO.includes(emp.role)) {
           try {
             const filas = await getMisDias(emp.location_id ?? LOCAL_POR_DEFECTO, rango.desde, rango.hasta, emp.id)
             const clave = claveVistaPersonal(emp, allSaloneros(carga.dias))
             const suyos = armarDiasPersonales(filas, clave)
             d = { dias: reemplazarBalde(carga.dias, clave, suyos.dias), pm: { ...suyos.pm, ...carga.pm } }
-          } catch { /* sin sus promedios, la pantalla igual oculta la venta (vistaPersonal) */ }
+          } catch { completa = false /* sin sus promedios, la pantalla igual oculta la venta (vistaPersonal) */ }
         }
       }
       const extras = await extrasP
@@ -125,11 +154,12 @@ export default function MiRendimientoWrap() {
       setDias(d.dias); setPm(fusionarProductMap(extras?.p ?? {}, d.pm))
       if (extras) { setMetas(extras.m); setComps(extras.c) }
       setFuentePos(estado)
+      ventasDe.current = completa && extras && (estado === 'ok' || estado === 'vacio') ? quien : null
     })().catch(() => { /* ventas opcionales para roles sin venta individual */ })
 
     Promise.allSettled([ventasP, empleadoP]).finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [profile, esOwner, verComoId])
+  }, [profile, esOwner, verComoId, intento])
 
   // El selector: activos primero, después por nombre.
   const opciones = useMemo(
@@ -147,7 +177,15 @@ export default function MiRendimientoWrap() {
 
   if (loading) return <div className="module-loading"><span className="loading-mark">人</span></div>
 
-  const verComo = esOwner && verComoId !== null && employee !== null
+  const verComo = esOwner && verComoId !== null && (employee !== null || fallo === 'ficha')
+
+  const reintentar = () => {
+    esReintento.current = true
+    // Sin nada en pantalla se vuelve a cargar entera (así abre en la pestaña que toca); si no, se queda donde está.
+    if (!employee && (verComo || allSaloneros(dias).length === 0)) setLoading(true)
+    setReintentando(true)
+    setIntento(i => i + 1)
+  }
 
   return (
     <>
@@ -167,9 +205,9 @@ export default function MiRendimientoWrap() {
               </option>
             ))}
           </select>
-          {verComo && (
+          {verComo && employee && (
             <span role="status" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
-              Viendo como {employee?.full_name} · solo lectura
+              Viendo como {employee.full_name} · solo lectura
             </span>
           )}
         </div>
@@ -179,6 +217,7 @@ export default function MiRendimientoWrap() {
         dias={dias} pm={pm} metas={metas} comps={comps}
         employee={employee} attendance={attendance} noLink={noLink}
         verComo={verComo}
+        lecturaFallida={fallo ? { onReintentar: reintentar, reintentando } : null}
       />
     </>
   )

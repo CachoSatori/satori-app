@@ -1,0 +1,164 @@
+// @vitest-environment happy-dom
+//
+// Mi Rendimiento dice la verdad cuando falla la lectura: «Perfil no vinculado» SOLO si se leyó bien y no hay ficha. Si falla
+// la ficha o las propinas, «No pudimos leer tus propinas» con «Reintentar». Antes, cualquier corte de red decía «no vinculado».
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, waitFor, screen, fireEvent, cleanup, act } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+
+const H = vi.hoisted(() => ({
+  profile: null as null | { id: string; full_name: string; role: string },
+  cargarDias: vi.fn(), getMisDias: vi.fn(), getAllEmployees: vi.fn(), getEmployeeByProfileId: vi.fn(), getAttendanceHistory: vi.fn(),
+}))
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: H.profile, loading: false }) }))
+vi.mock('../../shared/api/ventas', () => ({
+  getProductMap: vi.fn(async () => ({})),
+  getMetas: vi.fn(async () => ({ restaurante: {}, margen: {}, global: { promPax: 15000, bebPax: 1.2, ratioCB: 3, ticketItem: 7500, ventas: 800000 }, salMetas: {} })),
+  getComps: vi.fn(async () => []),
+}))
+vi.mock('./ventasFuente', async orig => ({ ...(await orig<Record<string, unknown>>()), cargarDias: H.cargarDias }))
+vi.mock('../../shared/api/misDias', () => ({ getMisDias: H.getMisDias }))
+vi.mock('../../shared/api/rendimientoEquipo', () => ({ getEquipoAgregado: async () => null, getMiCompetencia: async () => null }))
+vi.mock('../../shared/api/tips', () => ({ getAttendanceHistory: H.getAttendanceHistory }))
+vi.mock('../../shared/api/admin', () => ({ getAllEmployees: H.getAllEmployees, getEmployeeByProfileId: H.getEmployeeByProfileId }))
+
+import MiRendimientoWrap from './MiRendimientoWrap'
+
+const emp = (id: string, full_name: string, role: string, pos_login: string | null) =>
+  ({ id, full_name, role, is_active: true, profile_id: null, pos_name: null, pos_login, location_id: 'santa-teresa', created_at: '', updated_at: '' })
+const SAL  = emp('e-sal', 'Persona Ficticia', 'salonero', '901')
+const SAL2 = emp('e-sal2', 'Otra Ficticia', 'salonero', '903')
+const COC  = emp('e-coc', 'Cocina Ficticia', 'cocina', null)
+const ayer = new Date(Date.now() - 86_400_000 - 6 * 3_600_000).toISOString().slice(0, 10)   // ayer en CR
+const FILA = { dia: ayer, pax: 10, icom: 20, ibeb: 10, salon_pax: 15000, salon_item: null, total_item: 5000, plato: 6000, bebida: 3000,
+               prods: [['ROLL FICTICIO', 20, 3], ['CERVEZA FICTICIA', 10, 5]] }
+const propina = (employee_id: string, payout_crc: number) =>
+  ({ employee_id, session_date: ayer, shift_type: 'noche', exchange_rate: 500, hours_worked: 6, payout_crc, points: 10, tip_amount_crc: 3000, tip_amount_usd: 0 })
+const RED = new Error('Failed to fetch')
+const FALLO = 'No pudimos leer tus propinas.'
+
+const arbol = (url: string) => <MemoryRouter initialEntries={[url]}><MiRendimientoWrap /></MemoryRouter>
+const montar = (url = '/mi-rendimiento') => render(arbol(url))
+const texto = () => document.body.textContent ?? ''
+const soy = (role: string, full_name = 'Persona Ficticia') => { H.profile = { id: `p-${role}`, full_name, role } }
+const reintentar = () => fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+const irAPropinas = () => fireEvent.click(screen.getByText('Propinas', { selector: '.cd-nav-tab' }))
+
+beforeEach(() => {
+  H.cargarDias.mockReset().mockResolvedValue({ dias: {}, pm: {}, estadoPos: 'ok' })
+  H.getMisDias.mockReset().mockResolvedValue([FILA])
+  H.getAllEmployees.mockReset().mockResolvedValue([SAL, SAL2])
+  H.getEmployeeByProfileId.mockReset().mockResolvedValue(SAL)
+  H.getAttendanceHistory.mockReset().mockResolvedValue([propina('e-sal', 12000)])
+})
+afterEach(cleanup)
+
+describe('Mi Rendimiento · cuando falla la lectura', () => {
+  it('falla la ficha: no dice «no vinculado»; «Reintentar» recupera y abre en Mi evolución', async () => {
+    soy('salonero')
+    H.getEmployeeByProfileId.mockRejectedValueOnce(RED)
+    montar()
+    await waitFor(() => expect(texto()).toContain(FALLO))
+    expect(texto()).not.toContain('Perfil no vinculado')
+    reintentar()
+    await waitFor(() => expect(texto()).toContain('Venta por persona'))
+    expect(texto()).not.toContain(FALLO)
+    expect(H.getEmployeeByProfileId).toHaveBeenCalledTimes(2)
+  })
+
+  it('fallan solo las propinas: las ventas siguen, el ICP va sin dato, y «Reintentar» no relee las ventas', async () => {
+    soy('salonero')
+    H.getAttendanceHistory.mockRejectedValueOnce(RED)
+    montar()
+    await waitFor(() => expect(texto()).toContain('₡15.000'))
+    expect(texto()).not.toContain('0.0%')                   // sin propinas leídas no hay ICP; 0 % sería mentira
+    irAPropinas()
+    expect(texto()).toContain(FALLO)
+    expect(texto()).not.toContain('Perfil no vinculado')
+    expect(texto()).not.toContain('Total cobrado')          // ni ceros
+    H.getMisDias.mockRejectedValue(RED)
+    reintentar()
+    await waitFor(() => expect(texto()).toContain('Total cobrado'))   // y se queda en Propinas
+    expect(texto()).toContain('₡12.000')
+    expect(texto()).not.toContain(FALLO)
+    expect(H.getMisDias).toHaveBeenCalledTimes(1)
+  })
+
+  it('cocina: fallan las propinas → el error; si vuelve a fallar, sigue el botón', async () => {
+    soy('cocina', 'Cocina Ficticia')
+    H.getEmployeeByProfileId.mockResolvedValue(COC)
+    H.getMisDias.mockResolvedValue([])
+    H.getAttendanceHistory.mockRejectedValue(RED)
+    montar()
+    await waitFor(() => expect(texto()).toContain(FALLO))
+    reintentar()
+    await waitFor(() => expect(H.getAttendanceHistory).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Reintentar' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(texto()).toContain(FALLO)
+  })
+
+  it('leyó bien y no hay ficha: «Perfil no vinculado», sin «Reintentar»', async () => {
+    soy('salonero')
+    H.getEmployeeByProfileId.mockResolvedValue(null)
+    montar()
+    await waitFor(() => expect(texto()).toContain('Perfil no vinculado'))
+    expect(texto()).not.toContain(FALLO)
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull()
+  })
+
+  it('falló, y al reintentar resulta que no hay ficha: ahí sí «Perfil no vinculado»', async () => {
+    soy('salonero')
+    H.getEmployeeByProfileId.mockRejectedValueOnce(RED).mockResolvedValue(null)
+    montar()
+    await waitFor(() => expect(texto()).toContain(FALLO))
+    reintentar()
+    await waitFor(() => expect(texto()).toContain('Perfil no vinculado'))
+    expect(texto()).not.toContain(FALLO)
+  })
+
+  it('un error viejo no pisa una respuesta nueva', async () => {
+    soy('owner', 'Dueño Ficticio')
+    let caerVieja: (e: Error) => void = () => {}
+    H.getAttendanceHistory
+      .mockImplementationOnce(() => new Promise((_, no) => { caerVieja = no }))
+      .mockResolvedValue([propina('e-sal2', 25000)])
+    H.profile = { ...H.profile!, id: 'p-viejo' }
+    const url = '/mi-rendimiento?empleado=e-sal2&tab=propinas'
+    const { rerender } = montar(url)
+    await waitFor(() => expect(H.getAttendanceHistory).toHaveBeenCalledTimes(1))
+    H.profile = { ...H.profile!, id: 'p-nuevo' }
+    rerender(arbol(url))
+    await waitFor(() => expect(texto()).toContain('₡25.000'))
+    await act(async () => { caerVieja(RED) })
+    expect(texto()).toContain('₡25.000')
+    expect(texto()).not.toContain(FALLO)
+  })
+
+  it('la sesión renueva el perfil y esa relectura falla: lo que ya se veía queda', async () => {
+    soy('cocina', 'Cocina Ficticia')
+    H.getEmployeeByProfileId.mockResolvedValueOnce(COC).mockRejectedValue(RED)
+    H.getAttendanceHistory.mockResolvedValue([propina('e-coc', 18000)])
+    H.getMisDias.mockResolvedValue([])
+    const { rerender } = montar()
+    await waitFor(() => expect(texto()).toContain('₡18.000'))
+    H.profile = { ...H.profile! }
+    rerender(arbol('/mi-rendimiento'))
+    await waitFor(() => expect(H.getMisDias).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(texto()).toContain('₡18.000')
+    expect(texto()).not.toContain(FALLO)
+  })
+
+  it('owner en «Ver como»: si falla, lo dice sin mostrar sus propios datos; el selector sigue', async () => {
+    soy('owner', 'Dueño Ficticio')
+    H.getAllEmployees.mockRejectedValueOnce(RED)
+    montar('/mi-rendimiento?empleado=e-sal')
+    await waitFor(() => expect(texto()).toContain(FALLO))
+    expect(texto()).toContain('Ver como')
+    expect(texto()).not.toContain('Dueño Ficticio')
+    reintentar()
+    await waitFor(() => expect(texto()).toContain('Viendo como Persona Ficticia · solo lectura'))
+    await waitFor(() => expect(texto()).toContain('₡15.000'))
+  })
+})

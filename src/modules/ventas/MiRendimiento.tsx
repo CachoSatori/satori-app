@@ -42,6 +42,7 @@ import MisTapas from './MisTapas'
 import { useEquipoAgregado, useMisCompetencias } from './useEquipoAgregado'
 import { textoMotivoEquipo, textoMuestraChica } from './equipoTextos'
 import type { MiCompetencia } from '../../shared/api/rendimientoEquipo'
+import { ErrorLectura } from '../../shared/ui/estandar'
 import { todayCR } from '../../shared/utils'
 import { ROLE_LABELS } from '../../shared/constants'
 import { claveDeEmpleado, nombresDeEmpleados } from '../../shared/ndf/personasNdf'
@@ -60,7 +61,11 @@ interface Props {
    * adivina el nombre de ventas por el perfil (adivinaría el del owner). Sin esto, todo igual que antes.
    */
   verComo?:   boolean
+  /** Falló la lectura de la ficha o de las propinas (no es «sin vínculo»): se dice y se ofrece «Reintentar». */
+  lecturaFallida?: LecturaFallida | null
 }
+
+interface LecturaFallida { onReintentar: () => void; reintentando: boolean }
 
 type Tab = 'evolucion' | 'resumen' | 'dia' | 'productos' | 'semana' | 'propinas' | 'competencias' | 'miqr'
 
@@ -82,7 +87,7 @@ const PERIODS: { id: PeriodKind; label: string }[] = [
   { id: 'rango',  label: 'Rango' },
 ]
 
-export default function MiRendimiento({ dias, pm, metas, comps = [], employee, attendance, noLink, verComo = false }: Props) {
+export default function MiRendimiento({ dias, pm, metas, comps = [], employee, attendance, noLink, verComo = false, lecturaFallida = null }: Props) {
   const { profile: perfilLogueado } = useAuth()
   // De quién es la vista: el perfil logueado, o el empleado que el owner eligió en «Ver como».
   const profile = useMemo(
@@ -302,6 +307,16 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   const totalShifts = myAttendance.length
   const curEarn     = myAttendance.filter(r => r.session_date.startsWith(today.slice(0, 7))).reduce((s, r) => s + (r.payout_crc ?? 0), 0)
 
+  // ── No se pudo leer ni la ficha y no hay nada más que mostrar ─
+  if (lecturaFallida && !employee && (verComo || allSals.length === 0)) {
+    return (
+      <div className="tips-module">
+        <Header profile={profile} name={activeName} navigate={navigate} />
+        <div className="cd-content"><SinPropinas {...lecturaFallida} /></div>
+      </div>
+    )
+  }
+
   // ── Estado vacío total: sin ventas y sin propinas ────────────
   if (allSals.length === 0 && !employee && noLink) {
     return (
@@ -324,7 +339,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
     { id: 'dia',          label: '📅 Por día' },
     { id: 'productos',    label: '🍱 Productos' },
     { id: 'semana',       label: '🗓️ Semana' },
-    { id: 'propinas',     label: '¥ Propinas' },
+    { id: 'propinas',     label: 'Propinas' },
     { id: 'competencias', label: '🏆 Competencias' },
     // Mig 284: el QR propio del descuento de empleado (no en «Ver como»: sería el QR del owner, no el de la persona).
     ...(verComo ? [] : [{ id: 'miqr' as Tab, label: '🎟 Mi QR' }]),
@@ -378,7 +393,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
             <div className="mr-empty-icon">¥</div>
             <div className="mr-empty-title">Tu rol trabaja con propinas</div>
             <div className="mr-empty-sub">
-              No tenés ventas individuales registradas. Andá a la pestaña <strong>¥ Propinas</strong> para ver tu historial.
+              No tenés ventas individuales registradas. Andá a la pestaña <strong>Propinas</strong> para ver tu historial.
             </div>
             <button className="vt-range-btn active" style={{ marginTop: '1rem' }} onClick={() => setTab('propinas')}>Ver mis propinas →</button>
           </div>
@@ -388,9 +403,9 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
         {tab === 'evolucion' && (
           activeName
             ? <MiEvolucion nombre={activeName} fechas={dates} dias={dias} pm={pm} hoy={today}
-                           propinas={myAttendance} consultarEquipo={!verComo || vistaPersonal} vistaPersonal={vistaPersonal}
+                           propinas={lecturaFallida ? null : myAttendance} consultarEquipo={!verComo || vistaPersonal} vistaPersonal={vistaPersonal}
                            empleadoId={empleadoVerComo} />
-            : <div className="mr-empty"><div className="mr-empty-icon">📈</div><div className="mr-empty-title">Sin ventas individuales</div><div className="mr-empty-sub">Tu evolución se arma con tus ventas. Mirá tus propinas en <strong>¥ Propinas</strong>.</div></div>
+            : <div className="mr-empty"><div className="mr-empty-icon">📈</div><div className="mr-empty-title">Sin ventas individuales</div><div className="mr-empty-sub">Tu evolución se arma con tus ventas. Mirá tus propinas en <strong>Propinas</strong>.</div></div>
         )}
 
         {/* ══════════════ RESUMEN ══════════════ */}
@@ -425,7 +440,8 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
         )}
 
         {/* ══════════════ PROPINAS ══════════════ */}
-        {tab === 'propinas' && (
+        {tab === 'propinas' && lecturaFallida && <SinPropinas {...lecturaFallida} />}
+        {tab === 'propinas' && !lecturaFallida && (
           <PropinasTab
             noLink={noLink} employee={employee}
             byMonth={byMonth} monthsWithData={monthsWithData}
@@ -445,6 +461,15 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
         )}
       </div>
     </div>
+  )
+}
+
+/** La lectura de las propinas (o de la ficha) falló: nunca «Perfil no vinculado», que manda a reclamarle al encargado. */
+function SinPropinas({ onReintentar, reintentando }: LecturaFallida) {
+  return (
+    <ErrorLectura titulo="No pudimos leer tus propinas." onReintentar={onReintentar} reintentando={reintentando}>
+      Puede ser la señal. Probá de nuevo.
+    </ErrorLectura>
   )
 }
 

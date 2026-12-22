@@ -26,7 +26,8 @@ interface Props {
   dias:     DiasMap
   pm:       ProductMap
   hoy:      string
-  propinas: Fila[]
+  /** `null` = no se pudieron leer: el ICP va en «—», no en 0 %. */
+  propinas: Fila[] | null
   /** Consultar la 194 (proporciones del local y lugar en el equipo). `false` en «Ver como» a gerencia. */
   consultarEquipo: boolean
   /**

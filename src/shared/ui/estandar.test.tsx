@@ -4,7 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { Cifra, Cifras, Aviso, Pildora, Fases, Boton } from './estandar'
+import { Cifra, Cifras, Aviso, Pildora, Fases, Boton, ErrorLectura } from './estandar'
 import * as iconos from './iconos'
 
 afterEach(cleanup)
@@ -69,6 +69,20 @@ describe('Boton', () => {
     render(<><Boton variante="peligro" detalle="Borra el cierre, no los movimientos">Deshacer cierre</Boton><Boton variante="primario" detalle="no va">Cerrar el día</Boton></>)
     expect(screen.getByText('Borra el cierre, no los movimientos')).toBeTruthy()
     expect(screen.queryByText('no va')).toBeNull()
+  })
+})
+
+describe('ErrorLectura', () => {
+  it('avisa como alerta, trae su propio .est y «Reintentar» llama; mientras relee, no se toca dos veces', () => {
+    const fn = vi.fn()
+    const { container, rerender } = render(<ErrorLectura titulo="No pudimos leer los pagos." onReintentar={fn}>Probá de nuevo.</ErrorLectura>)
+    expect(container.firstElementChild?.classList.contains('est')).toBe(true)
+    expect(screen.getByRole('alert').textContent).toBe('No pudimos leer los pagos. Probá de nuevo.')
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(fn).toHaveBeenCalledTimes(1)
+    rerender(<ErrorLectura titulo="No pudimos leer los pagos." onReintentar={fn} reintentando />)
+    fireEvent.click(screen.getByRole('button', { name: 'Leyendo…' }))
+    expect(fn).toHaveBeenCalledTimes(1)
   })
 })
 

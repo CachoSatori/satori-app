@@ -38,6 +38,11 @@ if (codigo !== null && !/^[A-HJ-NP-Z2-9]{8}$/.test(codigo)) { console.error('có
 const salida = codigo ? resolve(arg('salida', '.')) : join(RAIZ, 'docs/club-satori/piloto')
 mkdirSync(salida, { recursive: true })
 
+// El porcentaje del socio sale de la fuente única de club-web (BENEFICIO_ALTA): el cartel no lo escribe a mano. Si esa cadena
+// cambia de forma (p. ej. suma una cortesía), se frena para revisar el texto del cartel.
+const pctSocio = readFileSync(join(RAIZ, 'club-web/src/beneficio.ts'), 'utf8').match(/BENEFICIO_ALTA = '(\d+) %'/)?.[1]
+if (!pctSocio) { console.error('BENEFICIO_ALTA (club-web/src/beneficio.ts) ya no es «N %»: revisar el texto del cartel'); process.exit(1) }
+
 const b64 = (ruta) => readFileSync(join(RAIZ, ruta)).toString('base64')
 const fuente = (pkg, archivo) => b64(`node_modules/@fontsource/${pkg}/files/${archivo}`)
 const FUENTES = `
@@ -124,7 +129,7 @@ carteles.push({
     leyendaQr: `Escanee con la cámara de su teléfono<br>Scan with your phone camera<br><b>${esc(urlAlta.replace(/^https:\/\//, ''))}</b>`,
     es: `<h2>Su beneficio</h2>
       <ul>
-        <li><b>10 % en su cuenta</b> y una <b>cortesía sorpresa</b> en cada visita.</li>
+        <li><b>${pctSocio} % de descuento en su cuenta</b> en cada visita.</li>
         <li>Una visita con beneficio en el almuerzo y una en la cena, cada día.</li>
         <li><b>Vale en Satori Santa Teresa (y pronto en Nosara).</b></li>
         <li>Sus invitados en la misma mesa también.</li>
@@ -137,7 +142,7 @@ carteles.push({
       </ol>`,
     en: `<h2>Your benefit</h2>
       <ul>
-        <li><b>10% off your bill</b> and a <b>surprise treat</b> on every visit.</li>
+        <li><b>${pctSocio}% off your bill</b> on every visit.</li>
         <li>One visit with the benefit at lunch and one at dinner, every day.</li>
         <li><b>Valid at Satori Santa Teresa (and soon in Nosara).</b></li>
         <li>Your guests at the same table too.</li>

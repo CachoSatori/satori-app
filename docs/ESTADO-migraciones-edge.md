@@ -12,7 +12,7 @@ anterior, tal cual, y el detalle número a número: [histórico](historico/ESTAD
    PROD 150–199 (solo renumeraciones; la 196 no se usa) · CAJA / operación, segundo bloque 200–249 (ratificado el 25-nov) · tercero 250–299 (se llenó con la 299)
    · cuarto, `operacion4`, 300–349.
    Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Reservadas, descartadas, no usadas y omitidas
-   (hoy 213, 219, 223, 225, 234, 196, 293, 303, 305) llevan `estado` en el JSON y la prueba falla si un `.sql` usa su número; cuando el PR
+   (hoy 213, 219, 223, 225, 234, 196, 293, 303, 305, 307) llevan `estado` en el JSON o van en «omitidas» y la prueba falla si un `.sql` usa su número; cuando el PR
    que la reservó la usa de verdad, quita el `estado` en el mismo PR. La 189 se omite solo en staging (cron con URL de prod).
 2. Cada PR que agrega una migración la registra en el JSON. El gate falla si no está registrada, queda fuera del bloque de su
    rama, repite número o usa uno con `estado` (reservada, descartada, no usada u omitida).
@@ -38,8 +38,9 @@ con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube e
 | 301 | #612 | `6646ab6` | 12:17 |
 | 302 | #613 | `213519f8` | 18:21 |
 | 304 | #617 | `8d715d09` | 23:37 |
+| 306 | #631 | `512d36d4` | 09:12 (22-dic) |
 
-La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303 no se usa (#614, frenado: toma número nuevo). La 305 está reservada para el #619 (si la 306 del Club entra antes, se renumera). Próxima libre: 307. Todas las de la tabla son del 21-dic. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
+La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303 no se usa (#614, frenado: toma número nuevo). La 305 no se usa (#619, frenado: toma número nuevo). La 307 está reservada para el cierre del conteo (#635). Próxima libre: 308. Las de la tabla hasta la 304 son del 21-dic. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
 
 ## ☁️ Edge, Cloudflare y agentes
 

@@ -1,6 +1,6 @@
 # PASE 306 · Club: control por descuento y alta con el primer uso
 
-**Vía:** merge → Branching (única vía de esquema). **Firma:** pendiente, sobre el SHA de la cabeza del PR.
+**Vía:** merge → Branching (única vía de esquema). **Firma:** sobre `23b13f6f`. **En prod el 22-dic** (ver «Bitácora»).
 **Plazo:** antes del **27-dic, 03:15 CR**. A esa hora `club_socios_mantenimiento` empieza a borrar altas de más de 30 días sin validar.
 **Orden:** la 306 va **antes que la 307** (#634): con la 307 en el ledger de prod, la 306 queda con un número menor al último y tiene que
 renumerarse (R16). #628 y #629 ya están en main. Si la 306 entra antes que la 305 (#619), el #619 toma número nuevo (R16).
@@ -203,3 +203,4 @@ Un turista puede anotarse como local. Se mide con [306_medir_un_solo_uso.sql](..
 
 **Ojo, la primera lectura en frío:** en staging tardó 13,4 s a minutos de aplicar y 4,7 s más tarde, después de un rato sin uso (la app corta a los
 8 s). Las siguientes, 0,13 a 0,47 s. No está medido cuánto tardaba en frío antes de la 306. Después del pase, abrir Excepciones una vez y ver que responde.
+| 22-dic, ~09:12 | **Prod** (`yiczgdti…`) | En prod por merge del #631 (`512d36d4`), con firma sobre `23b13f6f`. Huellas: 21 antes y 22 después, sin diferencias. 13 altas activadas; 27 excepciones cerradas. Visitas, movimientos, premios, saldo, contactos y caja, iguales. El aviso v1.4 se acepta hasta el 29-dic, 09:12 CR |

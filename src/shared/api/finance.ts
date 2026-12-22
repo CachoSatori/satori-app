@@ -155,6 +155,9 @@ export async function getLiveActuals(year: number): Promise<FinanceCell[]> {
       .gte('created_at', `${from}T00:00:00Z`).lte('created_at', `${to}T23:59:59Z`),
   ])
 
+  // Lo mismo con Caja: sin sus egresos, la utilidad saldría inflada y parecería real.
+  if (cashRes.error) throw new Error(cashRes.error.message)
+
   const cells: Record<string, FinanceCell> = {}
   const add = (account_id: string, month: number, amount: number) => {
     if (!amount) return

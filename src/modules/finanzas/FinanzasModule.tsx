@@ -3,7 +3,7 @@
  * Plan de cuentas jerárquico + Presupuesto (proyección) vs Real, por mes.
  * Requiere migration 006_finance.sql aplicada.
  */
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, type CSSProperties } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import {
@@ -14,16 +14,27 @@ import { getAllCashMovements } from '../../shared/api/cash'
 import { listLinkedDocs, type DocumentRow } from '../../shared/api/documents'
 import FacturaVerify from '../../shared/FacturaVerify'
 import type { CashMovement } from '../../shared/types/database'
+import { todayCR } from '../../shared/utils'
+import {
+  aniosDisponibles, colorVariacion, gastosSinReal, GRIS, mesesEmpezados, MESES, periodoTexto, ROJO, rotuloReal, VERDE,
+} from './finanzasLogica'
 
-const MN = ['Total año','Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
+const MN = ['Total año', ...MESES]
 const MUTED = '#5a5040', BORDER = 'var(--t-border,#d4cfc4)', INK = 'var(--t-ink,#0d0d0d)'
+const AVISO: CSSProperties = { background: '#fdf6e3', border: '1px solid #e0c98a', borderRadius: 4, color: INK, fontSize: '0.8rem', lineHeight: 1.5, padding: '0.6rem 0.8rem', marginBottom: '0.8rem' }
 function fi(n: number) { return '₡ ' + Math.round(n).toLocaleString('es-CR') }
 
-function Kpi({ label, val, color }: { label: string; val: string; color?: string }) {
+/** Un número de la tarjeta: monto, o el texto que dice por qué no hay monto. */
+interface Dato { texto: string; color?: string; esAviso?: boolean }
+function Kpi({ label, periodo, rotulo, real, presupuesto }: { label: string; periodo: string; rotulo: string; real: Dato; presupuesto: Dato }) {
+  const chico = { fontSize: '0.62rem', color: '#a89f8c' }
   return (
-    <div style={{ background: INK, borderRadius: 3, padding: '0.7rem 0.95rem', minWidth: 130 }}>
-      <div style={{ fontSize: '0.58rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#8a8170', marginBottom: '0.3rem' }}>{label}</div>
-      <div style={{ fontSize: '1.05rem', fontWeight: 700, color: color ?? '#f0ece4', fontFamily: 'var(--font-serif)' }}>{val}</div>
+    <div role="group" aria-label={label} style={{ background: INK, borderRadius: 3, padding: '0.7rem 0.95rem', minWidth: 150, flex: '1 1 150px' }}>
+      <div style={{ fontSize: '0.58rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#a89f8c', marginBottom: '0.3rem' }}>{label} · {periodo}</div>
+      <div style={chico}>{rotulo}</div>
+      <div style={{ fontSize: real.esAviso ? '0.82rem' : '1.05rem', fontWeight: 700, color: real.color ?? '#f0ece4', fontFamily: 'var(--font-serif)' }}>{real.texto}</div>
+      <div style={{ ...chico, marginTop: '0.35rem' }}>Presupuesto</div>
+      <div style={{ fontSize: '0.82rem', color: '#d8d0c0', fontFamily: 'var(--font-serif)' }}>{presupuesto.texto}</div>
     </div>
   )
 }
@@ -34,11 +45,13 @@ export default function FinanzasModule() {
   const [accounts, setAccounts] = useState<FinanceAccount[]>([])
   const [budget, setBudget]     = useState<FinanceCell[]>([])
   const [actuals, setActuals]   = useState<FinanceCell[]>([])
-  const [year, setYear]         = useState(2026)
+  const [year, setYear]         = useState(() => aniosDisponibles(todayCR())[0])
   const [month, setMonth]       = useState(0)      // 0 = total año
   const [loading, setLoading]   = useState(true)
   const [needsMigration, setNeedsMigration] = useState(false)
   const [error, setError]       = useState<string | null>(null)
+  /** Falló la lectura de ventas o de Caja: el real no se sabe (no es cero). */
+  const [realCaido, setRealCaido] = useState(false)
   // Gastos con factura enlazada → verificado de factura (feat/bandeja-fusion)
   const [gastos, setGastos]     = useState<CashMovement[]>([])
   const [gastoDocs, setGastoDocs] = useState<Record<string, DocumentRow>>({})
@@ -48,16 +61,16 @@ export default function FinanzasModule() {
     try {
       const [acc, bud, act, live] = await Promise.all([
         getFinanceAccounts(), getFinanceBudget(year), getFinanceActuals(year),
-        getLiveActuals(year).catch(() => [] as FinanceCell[]),
+        getLiveActuals(year).catch(() => null),
       ])
       // Merge "Real" manual + automático (datos vivos de la app) por cuenta/mes
       const merged: Record<string, FinanceCell> = {}
-      for (const c of [...act, ...live]) {
+      for (const c of [...act, ...(live ?? [])]) {
         const k = `${c.account_id}|${c.month}`
         if (!merged[k]) merged[k] = { account_id: c.account_id, year, month: c.month, amount: 0 }
         merged[k].amount += Number(c.amount) || 0
       }
-      setAccounts(acc); setBudget(bud); setActuals(Object.values(merged)); setNeedsMigration(false)
+      setAccounts(acc); setBudget(bud); setActuals(Object.values(merged)); setNeedsMigration(false); setRealCaido(live === null)
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Error'
       if (/relation|does not exist|finance_/i.test(msg)) setNeedsMigration(true)
@@ -135,7 +148,45 @@ export default function FinanzasModule() {
   // orden de render (sort), saltando totales calculados
   const ordered = useMemo(() => [...accounts].sort((a, b) => a.sort - b.sort), [accounts])
 
+  const hoy = todayCR()
+  const periodo = periodoTexto(year, month)
+  const meses = mesesEmpezados(year, month, hoy)
+  const sinReal = gastosSinReal(accounts, budget, actuals, meses)
+
   if (loading) return <div className="tips-module"><div className="module-loading"><span className="loading-mark">財</span></div></div>
+
+  const hayPresupuesto = Object.values(amount.bud).some(Boolean)
+  const hayReal = Object.values(amount.act).some(Boolean)
+  const idsSinReal = new Set(sinReal.map(a => a.id))
+  /** ¿Le falta real a esta cuenta o a alguna de las que suma? */
+  const incompleta = (id: string): boolean => idsSinReal.has(id) || (childrenOf[id] ?? []).some(c => incompleta(c.id))
+
+  // Por qué no hay un número real que mostrar (null = sí lo hay)
+  const motivoSinReal = realCaido ? 'No se pudo leer' : meses.length === 0 ? 'Todavía no empezó' : !hayReal ? 'Sin datos cargados' : null
+  // La utilidad, además, necesita todos los gastos. Sin presupuesto no hay contra qué comprobarlo.
+  const motivoSinUtilidad = (secciones: string[]) => motivoSinReal
+    ?? (!hayPresupuesto ? 'Sin comprobar' : sinReal.some(a => secciones.includes(a.section ?? '')) ? 'Faltan gastos' : null)
+  const sinBruta = motivoSinUtilidad(['cogs']), sinNeta = motivoSinUtilidad(['cogs', 'expenses'])
+  const aviso = (texto: string): Dato => ({ texto, color: '#e0b860', esAviso: true })
+  const real = (n: number, motivo: string | null, color?: string): Dato => (motivo ? aviso(motivo) : { texto: fi(n), color })
+  const ppto = (n: number): Dato => ({ texto: hayPresupuesto ? fi(n) : 'Sin cargar' })
+  const signo = (n: number) => (n >= 0 ? '#7ec8a0' : '#f08070')
+  const rotulo = rotuloReal(year, month, hoy)
+  const tarjetas: { label: string; real: Dato; presupuesto: Dato }[] = [
+    { label: 'Ingresos', real: real(totals.act.income, motivoSinReal), presupuesto: ppto(totals.bud.income) },
+    { label: 'Costo de ventas', real: real(totals.act.cogs, motivoSinReal, '#c89a9a'), presupuesto: ppto(totals.bud.cogs) },
+    { label: 'Utilidad bruta', real: real(totals.act.gross, sinBruta, signo(totals.act.gross)), presupuesto: ppto(totals.bud.gross) },
+    { label: 'Gastos', real: real(totals.act.exp, motivoSinReal, '#c89a9a'), presupuesto: ppto(totals.bud.exp) },
+    { label: 'Utilidad neta', real: real(totals.act.net, sinNeta, signo(totals.act.net)), presupuesto: ppto(totals.bud.net) },
+  ]
+  const filaUtilidad = (nombre: string, bud: number, act: number, motivo: string | null, style: CSSProperties) => (
+    <tr style={{ fontWeight: 800, ...style }}>
+      <td>{nombre}</td>
+      <td className="r" style={{ color: bud >= 0 ? VERDE : ROJO }}>{hayPresupuesto ? fi(bud) : '—'}</td>
+      <td className="r" style={{ color: motivo ? GRIS : act >= 0 ? VERDE : ROJO }}>{motivo ?? fi(act)}</td>
+      <td></td>
+    </tr>
+  )
 
   return (
     <div className="tips-module">
@@ -153,7 +204,7 @@ export default function FinanzasModule() {
           onClick={() => navigate('/')}>← Inicio</button>
       </div>
 
-      {error && <div className="tips-error"><span>{error}</span><button onClick={() => setError(null)}>✕</button></div>}
+      {error && <div className="tips-error" role="alert"><span>No se pudo leer Finanzas {year}: {error}</span><button onClick={() => void load()}>Reintentar</button></div>}
 
       {needsMigration ? (
         <div style={{ padding: '2rem', maxWidth: 620, margin: '2rem auto', textAlign: 'center', color: MUTED }}>
@@ -169,23 +220,38 @@ export default function FinanzasModule() {
           {/* Controles */}
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
             <select className="date-filter active" value={year} onChange={e => setYear(Number(e.target.value))}>
-              {[2026, 2025, 2024, 2023].map(y => <option key={y} value={y}>{y}</option>)}
+              {aniosDisponibles(hoy).map(y => <option key={y} value={y}>{y}</option>)}
             </select>
             <select className={`date-filter ${month !== 0 ? 'active' : ''}`} value={month} onChange={e => setMonth(Number(e.target.value))}>
               {MN.map((m, i) => <option key={i} value={i}>{m}</option>)}
             </select>
             <span style={{ fontSize: '0.7rem', color: MUTED, marginLeft: 'auto' }}>
-              Presupuesto vs Real · {month === 0 ? `año ${year}` : `${MN[month]} ${year}`}
+              Presupuesto vs Real · {periodo}
             </span>
           </div>
 
+          {/* Sin lectura no hay números: ni tarjetas ni tabla en cero */}
+          {!error && <>
+          {realCaido && (
+            <div className="tips-error" role="alert">
+              <span>No se pudo leer el real de {year} (ventas o Caja). No quiere decir que no hubo: reintentá.</span>
+              <button onClick={() => void load()}>Reintentar</button>
+            </div>
+          )}
+          {!hayPresupuesto && (
+            <div role="status" style={AVISO}><strong>Sin presupuesto cargado para {budget.length === 0 ? year : periodo}.</strong> No hay contra qué comparar el real, ni cómo saber si faltan gastos por cargar.</div>
+          )}
+          {!motivoSinReal && sinReal.length > 0 && (
+            <div role="status" style={AVISO}>
+              <strong>Faltan gastos reales.</strong> {sinReal.length === 1 ? 'Una cuenta' : `${sinReal.length} cuentas`} con presupuesto {sinReal.length === 1 ? 'no tiene' : 'no tienen'} gasto
+              registrado en algún mes de {periodo}: {sinReal.slice(0, 3).map(a => a.name).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
+              Por eso no se muestra la utilidad real que las incluye.
+            </div>
+          )}
+
           {/* KPIs */}
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
-            <Kpi label="Ingresos" val={fi(totals.bud.income)} />
-            <Kpi label="Costo de ventas" val={fi(totals.bud.cogs)} color="#c89a9a" />
-            <Kpi label="Utilidad bruta" val={fi(totals.bud.gross)} color="#7ec8a0" />
-            <Kpi label="Gastos" val={fi(totals.bud.exp)} color="#c89a9a" />
-            <Kpi label="Utilidad neta" val={fi(totals.bud.net)} color={totals.bud.net >= 0 ? '#7ec8a0' : '#f08070'} />
+            {tarjetas.map(t => <Kpi key={t.label} {...t} periodo={periodo} rotulo={rotulo} />)}
           </div>
 
           {/* P&L detallado: Presupuesto | Real | Var */}
@@ -204,7 +270,9 @@ export default function FinanzasModule() {
                   const bud = valueOf(a.id, amount.bud)
                   const act = valueOf(a.id, amount.act)
                   const isSection = !a.parent_id
-                  const variance = act - bud
+                  const falta = !motivoSinReal && incompleta(a.id)
+                  // sin real o sin presupuesto no hay variación; con gastos por cargar, el número va en gris: todavía no dice nada
+                  const variance = motivoSinReal || !hayPresupuesto || (falta && act === 0) ? 0 : act - bud
                   const d = Math.min(depthOf[a.id] ?? 0, 4)
                   if (bud === 0 && act === 0 && a.is_leaf) return null
                   return (
@@ -213,29 +281,20 @@ export default function FinanzasModule() {
                         {a.name}
                       </td>
                       <td className="r" style={{ fontWeight: a.is_leaf ? 400 : 700 }}>{bud ? fi(bud) : '—'}</td>
-                      <td className="r" style={{ color: act ? '#2a7a6a' : '#999' }}>{act ? fi(act) : '—'}</td>
-                      <td className="r" style={{ color: variance === 0 ? '#999' : variance > 0 ? '#c23b22' : '#4a7c59', fontSize: '0.78rem' }}>
+                      <td className="r" style={{ color: act && !realCaido ? '#2a7a6a' : GRIS }}>{realCaido ? 'No se leyó' : act ? fi(act) : falta ? 'Sin cargar' : '—'}</td>
+                      <td className="r" style={{ color: falta ? GRIS : colorVariacion(a.section, variance), fontSize: '0.78rem' }}>
                         {variance !== 0 ? (variance > 0 ? '+' : '') + fi(variance) : '—'}
                       </td>
                     </tr>
                   )
                 })}
                 {/* Líneas calculadas */}
-                <tr style={{ borderTop: `2px solid ${BORDER}`, fontWeight: 800 }}>
-                  <td>Utilidad Bruta</td>
-                  <td className="r" style={{ color: '#4a7c59' }}>{fi(totals.bud.gross)}</td>
-                  <td className="r" style={{ color: '#2a7a6a' }}>{totals.act.gross ? fi(totals.act.gross) : '—'}</td>
-                  <td></td>
-                </tr>
-                <tr style={{ fontWeight: 800, background: 'rgba(74,124,89,0.08)' }}>
-                  <td>Utilidad Neta</td>
-                  <td className="r" style={{ color: totals.bud.net >= 0 ? '#4a7c59' : '#c23b22' }}>{fi(totals.bud.net)}</td>
-                  <td className="r" style={{ color: '#2a7a6a' }}>{totals.act.net ? fi(totals.act.net) : '—'}</td>
-                  <td></td>
-                </tr>
+                {filaUtilidad('Utilidad Bruta', totals.bud.gross, totals.act.gross, sinBruta, { borderTop: `2px solid ${BORDER}` })}
+                {filaUtilidad('Utilidad Neta', totals.bud.net, totals.act.net, sinNeta, { background: 'rgba(74,124,89,0.08)' })}
               </tbody>
             </table>
           </div>
+          </>}
 
           <div style={{ fontSize: '0.7rem', color: MUTED, marginTop: '0.75rem', lineHeight: 1.5 }}>
             Presupuesto 2026 importado de QuickBooks. El <strong>Real</strong> se calcula automáticamente:

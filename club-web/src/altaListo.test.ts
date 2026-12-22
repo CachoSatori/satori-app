@@ -17,3 +17,7 @@ test('«¡Listo!»: muestre su QR, puede ser hoy mismo; el alta conserva para qu
   expect(TEXTOS.es.alta_sub).toMatch(/^Para quienes viven en la zona\./)
   expect(TEXTOS.en.alta_sub).toMatch(/^For people who live in the area\./)
 })
+test.each(['es', 'en'] as const)('%s: a quien ya era socio no se le promete que la caja lo identifica; se le dice qué hacer si perdió su QR', l => {
+  expect(TEXTOS[l].alta_listo_sin_link).not.toMatch(/identific|identify/i)
+  for (const k of ['alta_listo_sin_link', 'alta_guarde'] as const) expect(TEXTOS[l][k]).toMatch(/encargado|manager/)
+})

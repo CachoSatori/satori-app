@@ -163,6 +163,7 @@ async function alta() {
 test('apenas termina el alta: «Guardar mi QR» con el código de socio, y el portal queda segundo', async () => {
   portal = socio({ estado: 'pendiente' })
   await alta()
+  expect(document.body.textContent).toContain(t.alta_guarde)
   await tocar()
   expect(bajados).toEqual([archivoQrSocio('ABCD2345K')])
   expect(document.querySelector('a.btn')!.className).toBe('btn sec')

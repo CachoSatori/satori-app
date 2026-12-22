@@ -132,4 +132,9 @@ la Edge contesta 200 sin credencial ni sesión.
 
 ## Firma y bitácora
 
-Pendiente.
+- **Firma del dueño** por el chat sobre `740165e1` (22-dic), con excepción al congelado para el permiso nuevo del contador.
+- **En prod el 22-dic, ~11:28 CR**, por merge del #635 (`f706b4dd`). Ledger 306 → 307. Las 24 huellas coinciden; conteos (862 envíos, 6.887 líneas) con la
+  misma huella antes y después; rige desde el 28-dic en Barra y Cocina; 0 cierres; tabla con RLS y sin permisos de lectura. Edge desplegada.
+- **Pendiente:** cargar `CONTEO_FROM_EMAIL`, confirmar `VENTAS_DIA_CC_EMAIL` y mirar el primer cierre el 28-dic.
+- **Menores para después:** prueba de la fecha anterior previa a `cierre_desde` · avisar en la lista de lugares un borrador guardado cuando otra tablet
+  cerró · texto del conteo anterior si gerencia ya lo aprobó todo.

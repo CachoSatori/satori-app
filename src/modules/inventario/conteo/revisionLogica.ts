@@ -15,7 +15,7 @@
 //     entre las dos fechas − lo contado. Conteo a la APERTURA (D-G22-2): un flujo del día de la vez pasada va después
 //     de ella, y uno del día del conteo nuevo, después del nuevo → ventana [vez pasada, conteo).
 //   · Nunca un cero inventado: sin vez pasada, sin número, con un movimiento de un tipo que no se sabe sumar, o con el
-//     producto en más de un lugar del área (la compra no se reparte entre lugares), el consumo es «—». «Esperado»
+//     producto en más de un lugar del área o en las dos áreas (304; la compra no se reparte), el consumo es «—». «Esperado»
 //     es «—» hasta que haya recetas.
 import { dateCR } from '../../../shared/utils'
 import { numeroTexto, type Area } from './conteoLogica'
@@ -326,6 +326,8 @@ export interface FilaDetalle {
   /** Lugares activos del área en que está el producto (más de uno: el consumo del lugar no se puede saber). */
   lugares: number
   consumo: number | null
+  /** 304: en ese período se contó en Barra y en Cocina: la compra es de las dos y el consumo de un lugar no se puede saber. */
+  compartido: boolean
   /** «Esperado» (por recetas): no existe todavía. Siempre null → «—». */
   esperado: null
   fueraBanda: boolean
@@ -345,6 +347,7 @@ export function armarDetalle(a: {
   fecha: string
   movimientos: readonly MovimientoFlujo[]
   lugaresPorProducto: ReadonlyMap<string, number>
+  compartidos: ReadonlySet<string>
 }): FilaDetalle[] {
   const porId = new Map(a.productos.map(p => [p.id, p]))
   const lin = new Map(a.lineas.map(l => [l.producto_id, l]))
@@ -372,11 +375,12 @@ export function armarDetalle(a: {
       compras = redondear(compras)
     }
     const lugares = a.lugaresPorProducto.get(id) ?? 1
-    const consumo = l && vp !== null && compras !== null && sinRegla === 0 && lugares <= 1
+    const compartido = a.compartidos.has(id)
+    const consumo = l && vp !== null && compras !== null && sinRegla === 0 && lugares <= 1 && !compartido
       ? redondear(vp + compras - l.cantidad) : null
     return {
       producto_id: id, nombre: p?.nombre ?? '(producto sin nombre)', unidad,
-      contado: l ? l.cantidad : null, vezPasada: vp, compras, aConfirmar, sinRegla, lugares, consumo, esperado: null,
+      contado: l ? l.cantidad : null, vezPasada: vp, compras, aConfirmar, sinRegla, lugares, consumo, compartido, esperado: null,
       fueraBanda: l?.fuera_banda ?? false, fueraConfirmado: l?.fuera_confirmado ?? false, gramosConfirmado: l?.gramos_confirmado ?? false,
       pareceKilos: !!l && unidad.trim().toLowerCase() === 'g' && !l.gramos_confirmado && l.cantidad > 0 && l.cantidad < 50,
     }
@@ -404,6 +408,9 @@ export interface FilaStock {
   sin_total: boolean
   sin_regla: number
   compras_a_confirmar: number
+  /** 304: se cuenta en las dos áreas: sin stock por área. `contado_aca` = lo que contó esta área en su último conteo. */
+  compartido: boolean
+  contado_aca: number | null
 }
 export interface Stock { local: string; area: Area | string; fecha: string; ultima_ancla: string | null; productos: FilaStock[] }
 
@@ -417,13 +424,15 @@ export function parsearStock(d: unknown): Stock {
         producto_id: txt(p.producto_id), nombre: txt(p.nombre), unidad: txt(p.unidad), ancla: txtN(p.ancla),
         conteo: num(p.conteo), flujos: num(p.flujos) ?? 0, stock: num(p.stock), negativo: p.negativo === true,
         sin_total: p.sin_total === true, sin_regla: num(p.sin_regla) ?? 0, compras_a_confirmar: num(p.compras_a_confirmar) ?? 0,
+        compartido: p.compartido === true, contado_aca: num(p.contado_aca),
       }
     }).filter(p => p.producto_id),
   }
 }
 
-export type EstadoStock = 'negativo' | 'anclado' | 'sin_total' | 'sin_regla'
+export type EstadoStock = 'negativo' | 'anclado' | 'sin_total' | 'sin_regla' | 'compartido'
 export function estadoStock(f: FilaStock): EstadoStock {
+  if (f.compartido) return 'compartido'
   if (f.sin_total) return 'sin_total'
   if (f.sin_regla > 0 || f.stock === null) return 'sin_regla'
   if (f.negativo) return 'negativo'

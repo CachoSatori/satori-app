@@ -10,6 +10,7 @@ const H = vi.hoisted(() => ({
   ubicarPendientes: vi.fn(async () => ({ ok: true, data: { puede: true, lugares: [], porConfirmar: [], sinUbicar: [] } })),
   ubicar: vi.fn(), ubicarDeshacer: vi.fn(),
 }))
+vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../../shared/api/invConteo', () => H)
 import { InvLugares } from './InvLugares'
 

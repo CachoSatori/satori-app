@@ -3,7 +3,7 @@
 **Firma del dueño requerida** (esquema, permisos y un freno nuevo al dar de baja un producto del catálogo). Rama
 `claude/recetario-esquema-vinculos`. Spec: `docs/specs/SPEC-recetario-consumo-por-producto.md` §5 PR 6 (§2.3–2.5, §3, §4
 caso 27, §10 filas 21–25).
-**Firma: PENDIENTE** (sobre el SHA final, el que resulte de traer `main`; regla 15).
+**Firma: dada** (#609, sobre `eb424b7b`; ver la bitácora).
 
 ## Qué hace y qué no
 - Tablas nuevas (RLS prendida, sin políticas ni grants; solo por funciones; ninguna columna de plata):
@@ -125,4 +125,9 @@ el ledger de prod, va como migración nueva (regla 10).
 | 2026-12-21 | coordinador | Renumerada a 298 (R16); cuerpos idénticos | OK |
 | 2026-12-21 | verificador | Bloqueada: 6 hallazgos y 5 menores | — |
 | 2026-12-21 | agente | Hallazgos resueltos (G01–G16, C1–C6); STAGING con la versión nueva; batería 46/46, 32 mutaciones | OK |
-| | dueño | Firma sobre el SHA `________` | PENDIENTE |
+| 2026-12-21 | dueño | Firma por pop-up sobre `eb424b7b` | OK |
+| 2026-12-21 08:48 | — | Merge #609 (`9e1a071`) → Branching; aplicada en prod | OK (ledger en 301) |
+
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #609, merge `9e1a071` (08:48 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #609» sobre `eb424b7b`. Verificador independiente: listo (ronda 2). Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta.

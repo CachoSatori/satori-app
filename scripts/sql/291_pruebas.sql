@@ -247,10 +247,10 @@ select pg_temp.r('P09 RC-13: ni quién contó, ni quién aprobó, ni empleados e
   not exists (select 1 from jsonb_array_elements(pg_temp.j('barra')->'productos') e, jsonb_object_keys(e) k
                where k not in ('producto_id', 'nombre', 'unidad', 'habia', 'entro', 'quedo', 'se_gasto', 'debio', 'colones', 'costo',
                                'costo_fuente', 'negativo', 'motivo', 'faltan_desde', 'faltan_hasta', 'lugares_desde', 'lugares_hasta',
-                               'compras_a_confirmar', 'sin_regla', 'otras_areas'))
+                               'compras_a_confirmar', 'sin_regla', 'otras_areas', 'compartido'))   -- compartido: 304
   and not exists (select 1 from jsonb_object_keys(pg_temp.j('barra')) k
                    where k not in ('local', 'area', 'desde', 'hasta', 'dias', 'regla', 'debio_gastarse', 'cobertura', 'se_gasto_crc',
-                                   'comprado_sin_lugar', 'fechas', 'productos')));
+                                   'comprado_sin_lugar', 'fechas', 'productos', 'compartidos')));   -- compartidos: 304
 select pg_temp.r('P10 grants: anon y public sin EXECUTE, authenticated con EXECUTE',
   not has_function_privilege('anon', 'public.inv_consumo_real(text,text,date,date)', 'execute')
   and has_function_privilege('authenticated', 'public.inv_consumo_real(text,text,date,date)', 'execute'));
@@ -260,7 +260,7 @@ select pg_temp.r('P11 solo lectura: la función no escribe (ni cash_movements, I
      from pg_proc p where p.oid = 'public.inv_consumo_real(text,text,date,date)'::regprocedure));
 select pg_temp.r('P12 inv_stock y _inv_anclas siguen iguales (md5 del cuerpo de la 249: la 291 no los toca)',
   (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public' and p.proname = 'inv_stock') = '5098d5d382337382448b10fe9eabdec2'
+    where n.nspname = 'public' and p.proname = 'inv_stock') in ('5098d5d382337382448b10fe9eabdec2', 'd8c2319c5a8d862dced41874cc72b3fb')   -- el segundo, la 304
   and (select md5(regexp_replace(p.prosrc, '\s', '', 'g')) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname = '_inv_anclas') = 'ace1a4e02d1e095ef89b78565a4bd070');
 

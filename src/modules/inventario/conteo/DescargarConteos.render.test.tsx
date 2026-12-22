@@ -12,6 +12,7 @@ const H = vi.hoisted(() => ({
 }))
 const X = vi.hoisted(() => ({ conteosExportLeer: vi.fn() }))
 const H_CONSUMO = vi.hoisted(() => vi.fn())
+vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => X)
 vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)

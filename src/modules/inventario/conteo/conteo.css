@@ -120,6 +120,7 @@
 .rev-tabla small { color: var(--c-gris); }
 .rev-marca { display: inline-block; font-size: 0.7rem; margin: 0 0.25rem 0.15rem 0; padding: 0.05rem 0.4rem; border: 1px solid var(--c-linea); border-radius: 99px; }
 .rev-negativo td, .rev-rojo, .rev-st-negativo { color: var(--c-laca); border-color: var(--c-laca); font-weight: 700; }
+.rev-st-compartido { color: var(--c-azul); font-weight: 700; }
 .rev-st-anclado { color: var(--c-musgo); border-color: var(--c-musgo); }
 
 /* «Ubicar productos» (mig 251): una fila por producto y tres botones grandes; 390 px primero. */

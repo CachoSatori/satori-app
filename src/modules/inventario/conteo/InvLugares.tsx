@@ -3,6 +3,8 @@
 // jefe de esa área (marca en la ficha del empleado); la base decide y responde «no podés…» al resto.
 // Solo se ve nombre y unidad del producto: ni costo, ni stock, ni proveedor. Los productos para sumar vienen de
 // `inv_lugar_catalogo` (mig 247): el jefe del área también puede sumar uno que no estaba en ningún lugar.
+// 304: el que el dueño marcó «Se cuenta en Barra y en Cocina» se puede elegir aunque esté en la otra área. La lista de marcados la
+// lee solo la gerencia; el jefe ve en qué lugar está y que lo ubica la gerencia.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
@@ -12,6 +14,8 @@ import {
 import { AREAS, NOMBRE_AREA, type Area } from './conteoLogica'
 import { ListaOrdenable } from './ListaOrdenable'
 import { InvUbicar } from './InvUbicar'
+import { compartidosLeer } from '../../../shared/api/invCompartidos'
+import { avisoSacar, enLasDos, lugaresConArea, marcadosDe, saleDelArea, type Compartido } from './compartidosLogica'
 
 export function InvLugares({ local, rol }: { local: string; rol: string }) {
   const [area, setArea] = useState<Area>('barra')
@@ -39,6 +43,15 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
     })()
     return () => { vivo = false }
   }, [local, area, vuelta])
+
+  // null = no se sabe (el jefe de área no la lee, o falló)
+  const [compartidos, setCompartidos] = useState<{ local: string; lista: Compartido[] } | null>(null)
+  useEffect(() => {
+    let vivo = true
+    void compartidosLeer(local).then(r => { if (vivo) setCompartidos(r.ok ? { local, lista: r.data } : null) })
+    return () => { vivo = false }
+  }, [local, vuelta])
+  const lista304 = compartidos?.local === local ? compartidos.lista : null
 
   async function hacer<T>(f: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, hecho: string) {
     setOcupado(true); setMsg(null); setError(null)
@@ -81,7 +94,7 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
       {error && <Aviso tipo="error" titulo={error} />}
       {msg && <Aviso tipo="hecho" titulo={msg} />}
       {lugares === null ? (!error && <p className="cnt-nota">Cargando…</p>) : lugarAbierto ? (
-        <EditorProductos key={lugarAbierto.id} lugar={lugarAbierto} local={local} area={area} soloLectura={soloLectura}
+        <EditorProductos key={lugarAbierto.id} lugar={lugarAbierto} local={local} area={area} soloLectura={soloLectura} compartidos={lista304}
           onVolver={() => setAbierto(null)}
           onGuardar={ids => hacer(() => lugarProductos(lugarAbierto.id, ids), `Guardado: ${lugarAbierto.nombre} con ${ids.length} productos.`)} />
       ) : (
@@ -94,6 +107,8 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
             <ListaOrdenable items={lugares} clave={l => l.id} etiqueta={l => l.nombre} deshabilitada={soloLectura || ocupado}
               onCambio={n => void reordenarLugares(n)}
               render={l => <FilaLugar lugar={l} soloLectura={soloLectura} ocupado={ocupado}
+                alBajar={(lista304 ?? []).filter(c => l.productos.some(p => p.id === c.productoId)
+                  && saleDelArea(c.lugares, area, c.lugares.filter(x => x.id !== l.id).map(x => x.id))).map(c => c.nombre)}
                 onAbrir={() => { setAbierto(l.id); setMsg(null) }}
                 onRenombrar={nombre => hacer(() => lugarGuardar({ local, area, id: l.id, nombre, orden: null }), `Ahora se llama «${nombre}».`)}
                 onBaja={() => hacer(() => lugarBaja(l.id), `«${l.nombre}» se dio de baja.`)} />} />
@@ -119,8 +134,10 @@ export function InvLugares({ local, rol }: { local: string; rol: string }) {
   )
 }
 
-function FilaLugar({ lugar, soloLectura, ocupado, onAbrir, onRenombrar, onBaja }: {
+function FilaLugar({ lugar, soloLectura, ocupado, alBajar, onAbrir, onRenombrar, onBaja }: {
   lugar: LugarConfig; soloLectura: boolean; ocupado: boolean
+  /** 304: compartidos que con la baja se quedan sin ningún lugar en esta área */
+  alBajar: string[]
   onAbrir: () => void; onRenombrar: (n: string) => Promise<boolean>; onBaja: () => Promise<boolean>
 }) {
   const [editando, setEditando] = useState(false)
@@ -141,6 +158,7 @@ function FilaLugar({ lugar, soloLectura, ocupado, onAbrir, onRenombrar, onBaja }
       <span className="cnt-nota">{lugar.productos.length} productos</span>
       {!soloLectura && (baja ? (
         <span>¿Dar de baja «{lugar.nombre}»? Sus productos dejan de contarse acá; los conteos viejos no cambian.{' '}
+          {alBajar.length > 0 && <strong data-testid="baja-compartidos">Compartidos con la otra área: {alBajar.join(', ')}. Lo que queda acá cuenta como gastado: primero contá o pasá lo que queda.{' '}</strong>}
           <button type="button" className="cnt-link peligro" disabled={ocupado} onClick={() => void onBaja()}>Sí, dar de baja</button>{' '}
           <button type="button" className="cnt-link" onClick={() => setBaja(false)}>No</button></span>
       ) : (
@@ -153,8 +171,8 @@ function FilaLugar({ lugar, soloLectura, ocupado, onAbrir, onRenombrar, onBaja }
   )
 }
 
-function EditorProductos({ lugar, local, area, soloLectura, onVolver, onGuardar }: {
-  lugar: LugarConfig; local: string; area: Area; soloLectura: boolean
+function EditorProductos({ lugar, local, area, soloLectura, compartidos, onVolver, onGuardar }: {
+  lugar: LugarConfig; local: string; area: Area; soloLectura: boolean; compartidos: Compartido[] | null
   onVolver: () => void; onGuardar: (ids: string[]) => Promise<boolean>
 }) {
   const [lista, setLista] = useState<ProductoLugar[]>(lugar.productos)
@@ -173,14 +191,26 @@ function EditorProductos({ lugar, local, area, soloLectura, onVolver, onGuardar 
     return () => { vivo = false }
   }, [local, area, soloLectura])
 
-  // Candidatos: los productos activos del local que admite esta área (lo filtra la base), menos los que ya se cuentan
-  // en un lugar de la OTRA área (la base los rechaza: un producto, un área por local) y los que ya están acá.
-  const candidatos = useMemo<ProductoElegible[]>(() => {
+  // Candidatos: los productos activos del local que admite esta área (lo filtra la base), menos los que ya están acá. Uno que
+  // se cuenta en la OTRA área solo se puede elegir si el dueño lo marcó compartido (304; al resto la base lo rechaza: un
+  // producto, un área por local). Los que no, se muestran sin botón solo al buscarlos por nombre, con el motivo.
+  const { candidatos, enLaOtra } = useMemo(() => {
     const ya = new Set(lista.map(p => p.id))
+    const marcados = marcadosDe(compartidos ?? [])
     const q = busca.trim().toLowerCase()
-    return (delLocal ?? []).filter(p => !ya.has(p.id) && !p.lugares.some(l => l.area !== area)
-      && (!q || p.nombre.toLowerCase().includes(q))).slice(0, 30)
-  }, [lista, delLocal, area, busca])
+    const estan = (delLocal ?? []).filter(p => !ya.has(p.id) && (!q || p.nombre.toLowerCase().includes(q)))
+    const elegible = (p: ProductoElegible) => !p.lugares.some(l => l.area !== area) || marcados.has(p.id) || enLasDos(p.lugares)
+    return { candidatos: estan.filter(elegible).slice(0, 30), enLaOtra: q.length < 2 ? [] : estan.filter(p => !elegible(p)).slice(0, 10) }
+  }, [lista, delLocal, area, busca, compartidos])
+  // 304: compartidos que esta lista (sin guardar) deja sin ningún lugar en el área
+  const sacados = lugar.productos.filter(p => {
+    const ls = delLocal?.find(x => x.id === p.id)?.lugares ?? []
+    return !lista.some(x => x.id === p.id) && saleDelArea(ls, area, ls.filter(l => l.id !== lugar.id).map(l => l.id))
+  })
+  const yaEn = (p: ProductoElegible) => {
+    const aca = p.lugares.filter(l => l.area === area); const otra = p.lugares.filter(l => l.area !== area)
+    return (aca.length ? ` · ya en ${aca.map(l => l.nombre).join(', ')}` : '') + (otra.length ? ` · también está en ${lugaresConArea(otra)}` : '')
+  }
 
   const cambiar = (n: ProductoLugar[]) => { setLista(n); setCambios(true) }
 
@@ -209,11 +239,17 @@ function EditorProductos({ lugar, local, area, soloLectura, onVolver, onGuardar 
             <ul className="cnt-candidatos">
               {candidatos.map(p => (
                 <li key={p.id}><button type="button" className="cnt-link" onClick={() => cambiar([...lista, { id: p.id, nombre: p.nombre, unidad: p.unidad, orden: lista.length + 1 }])}>
-                  + {p.nombre} <small className="cnt-nota">{p.unidad}{p.lugares.length > 0 ? ` · ya en ${p.lugares.map(l => l.nombre).join(', ')}` : ''}</small></button></li>
+                  + {p.nombre} <small className="cnt-nota">{p.unidad}{yaEn(p)}</small></button></li>
               ))}
-              {candidatos.length === 0 && <li className="cnt-nota">Nada para agregar{busca ? ' con esa búsqueda' : ''}.</li>}
+              {enLaOtra.map(p => (
+                <li key={p.id} className="cnt-nota" data-testid={`en-la-otra-${p.id}`}>{p.nombre} · está en {lugaresConArea(p.lugares)}. {compartidos === null
+                  ? `Si también va en ${NOMBRE_AREA[area]}, lo ubica la gerencia (owner o encargado).`
+                  : 'Se cuenta en una sola área, salvo que el dueño lo marque «Se cuenta en Barra y en Cocina» en su ficha.'}</li>
+              ))}
+              {candidatos.length === 0 && enLaOtra.length === 0 && <li className="cnt-nota">Nada para agregar{busca ? ' con esa búsqueda' : ''}.</li>}
             </ul>
           )}
+          {sacados.length > 0 && <Aviso tipo="atencion" titulo={`${sacados.map(p => `«${p.nombre}»`).join(', ')}: ${avisoSacar(area)}`} />}
           <div className="cnt-pie">
             <button type="button" className="cnt-accion primaria" disabled={!cambios}
               onClick={() => void onGuardar(lista.map(p => p.id)).then(ok => { if (ok) setCambios(false) })}>Guardar lista y orden</button>

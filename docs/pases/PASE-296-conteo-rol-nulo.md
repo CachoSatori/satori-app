@@ -44,4 +44,6 @@ nueva (regla 10); reabre el agujero.
 
 ## Firma y bitácora
 
-Pendiente.
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #605, merge `200faca` (08:01 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #605» sobre `dbc56f3f`. Verificador independiente: listo (ronda 2). Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta.

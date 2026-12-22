@@ -90,7 +90,7 @@ async function darDeAlta() {
   fireEvent.click(screen.getByText(/Es mayor de 18 años/).parentElement!.querySelector('input')!)
   fireEvent.click(screen.getByText('Dar de alta'))
   fireEvent.click(screen.getByText('Sí, es este'))   // hallazgo 230: confirma el WhatsApp
-  await screen.findByText(/es socio \(activo provisional/)
+  await screen.findByText(/es socio del Local Club/)
 }
 
 describe('Escanear → Nuevo socio: enlace de WhatsApp al terminar', () => {

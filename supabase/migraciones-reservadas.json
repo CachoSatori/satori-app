@@ -1268,11 +1268,17 @@
       "estado": "reservada",
       "destino": "Número dado al #619 (en borrador, frenado). Su PR pone nombre y rama y quita el «estado» al usarlo (R16)."
     },
+    "306": {
+      "nombre": "club_descuento_y_primer_uso",
+      "bloque": "operacion4",
+      "rama": "claude/club-control-por-descuento",
+      "destino": "Decisiones del dueño (22-dic): fuera el control por artículo del PoS (LOCAL CLUB, INVITADO, PROMO CLUB); control único = descuento de la factura contra registro en la app (pos_descuentos_cruce, 284); el alta pendiente se activa con su primera visita; el alta del local no vence (sin purga ni provisional); las pendientes de antes del 22-dic (13 en prod) quedan activas. Nuevas: club_socio_buscar_caja, club_socio_asignar_factura (solo authenticated), _pos_descuentos_cruce_nucleo, _club_socio_activar_uso. Edita con guarda md5 13 funciones del Club y pos_descuentos_cruce. Cierra con motivo las excepciones retiradas. Aviso de privacidad v1.5. No toca créditos, club_movimientos, cash_movements (I5), sagrados ni club-pase; sin pg_net. Va después de la 304. Antes del 27-dic 03:15 CR (primera purga). PR en borrador con firma."
+    },
     "307": {
       "nombre": "conteo_cierre_jefe",
       "bloque": "operacion4",
       "rama": "claude/cierre-conteo-correo",
-      "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. La 306 es del #631 (entra antes). PR en borrador con firma."
+      "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 306. PR en borrador con firma."
     }
   },
   "omitidas": {

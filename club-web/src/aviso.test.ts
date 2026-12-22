@@ -12,8 +12,8 @@ const DIR_MIG = new URL('../../supabase/migrations/', import.meta.url)
 const MIGS = readdirSync(DIR_MIG).filter(f => f.endsWith('.sql')).sort((a, b) => parseInt(a) - parseInt(b)).map(f => readFileSync(new URL(f, DIR_MIG), 'utf8')).join('\n')
 const ULTIMO_DEFAULT = [...MIGS.matchAll(/alter column aviso_privacidad_version set default '([^']+)'/g)].at(-1)?.[1]
 
-test('v1.4: el aviso completo (ES/EN) dice que guardamos el email, si lo da', () => {
-  expect(AVISO_PRIVACIDAD_VERSION).toBe('v1.4')
+test('v1.5: el aviso completo (ES/EN) dice que guardamos el email, si lo da', () => {
+  expect(AVISO_PRIVACIDAD_VERSION).toBe('v1.5')
   expect(TEXTOS.es.alta_aviso).toContain('Qué datos guardamos: su nombre, su número de WhatsApp y su email, si lo da.')
   expect(TEXTOS.en.alta_aviso).toContain('What we keep: your name, your WhatsApp number and your email, if you give it.')
 })
@@ -68,6 +68,18 @@ test('(19-dic) v1.4: ninguna mención a cargar o cambiar el cumpleaños «desde 
   // las huellas de v1.3 no se reusan para v1.4
   expect(AVISO_PRIVACIDAD_SHA256.es).not.toBe('6d9ef4f4fbcc6823d197bb6011324ecb4d1604e61a34e4f40c0e8503abbe523d')
   expect(AVISO_PRIVACIDAD_SHA256.en).not.toBe('504ed876f636cfe284adbee827f966518c7d1ae1c7c21a321a7a3cffd6d90a15')
+})
+
+test('(22-dic, mig 306) v1.5: el alta no vence; nada promete borrarla a los 30 días ni validarla en caja; se registra una vez', () => {
+  expect(TEXTOS.es.alta_aviso).toContain('su alta en el Club no vence. Guardamos sus datos también si se da de baja, y los borramos si usted nos lo pide.')
+  expect(TEXTOS.en.alta_aviso).toContain('your Club sign-up does not expire. We keep your data even if you leave, and we delete it if you ask us to.')
+  // la baja del portal (club_socio_baja_portal) no borra: el aviso no puede prometerlo, y dice cómo pedirlo de verdad
+  expect(TEXTOS.es.alta_aviso).toContain('para ver, corregir o borrar sus datos, o para dejar el Club, escríbanos a satorisushibar@gmail.com')
+  expect(TEXTOS.es.alta_aviso).toContain('también puede darse de baja desde su portal; eso no borra sus datos.')
+  expect(TEXTOS.en.alta_aviso).toContain('you can also leave from your portal; that does not delete your data.')
+  expect(TEXTOS.es.alta_aviso).not.toMatch(/guardamos sus datos hasta que se dé de baja|borrar sus datos[^.]*desde su portal/)
+  for (const k of ['es', 'en'] as const) for (const [n, v] of Object.entries(TEXTOS[k])) if (typeof v === 'string') expect(v, n).not.toMatch(/30 d[ií]as|30 days|valid(e|ar) su alta|valídela|validate (it|your sign-up|at the register)/i)
+  expect([...MIGS.matchAll(/\('v1\.5', '[0-9a-f]{64}', '[0-9a-f]{64}'\)/g)].length).toBe(1)
 })
 
 test('v1.1 corregido (08-nov noche): ofertas solo si las aceptó, servidores fuera de CR y retención = la configuración', () => {

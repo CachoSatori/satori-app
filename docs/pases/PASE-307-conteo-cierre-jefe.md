@@ -2,7 +2,7 @@
 
 > **Firma del dueño con el SHA de cabeza del PR** y Gate verde de ese SHA. Entra por **merge → Branching** (regla 1), que aplica la
 > migración **y** despliega la Edge `conteo-cierre-email` (regla 2). Rama `claude/cierre-conteo-correo`. Decisión del dueño (22-dic).
-> El #631 (306) entra antes: si la 307 entra primero, la 306 se renumera (R16). La 307 no depende de la 305 ni de la 306.
+> La 306 (#631) ya está en `main`. La 307 no depende de la 305 ni de la 306. La 305 (#619) queda por debajo: al retomarse toma número nuevo (R16).
 
 ## Qué pasa y qué no
 
@@ -68,7 +68,7 @@ Mira y **no cambia**: `inv_conteo_aprobar` `511289872cb04073de631f769ce2ab7e` ·
 
 ```sql
 begin read only;
-select max(version) from supabase_migrations.schema_migrations;                    -- antes 306 (o 304) · después 307
+select max(version) from supabase_migrations.schema_migrations;                    -- antes 306 · después 307
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
  where pronamespace = 'public'::regnamespace and (proname ~ '^_?inv_.*cierre' or proname in ('inv_conteo_pedir_reconteo', 'inv_conteo_aprobar',
    '_inv_conteo_guardar', '_inv_anclas', '_inv_conteo_gerencia', '_inv_aparato', 'inv_stock', 'inv_consumo_real')) order by 1;

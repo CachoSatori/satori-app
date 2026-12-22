@@ -1,7 +1,7 @@
 /**
  * Marcadores de descuento — LC-MD (el dueño, 08-nov). Lista CONFIGURABLE por local de los artículos del PoS que respaldan
- * un descuento en la factura (Local Club 856, invitado 857, PROMO CLUB, tarjetas de hoteles o tiendas, descuento de
- * personal…). DESCUENTO_SIN_RESPALDO y CANJE_CON_DESCUENTO la usan: cargar un marcador nuevo hace que esas facturas
+ * un descuento en la factura (tarjetas de hoteles o tiendas, descuento de personal…). 306: los tres del Club (LOCAL CLUB,
+ * INVITADO, PROMO CLUB) ya no respaldan nada desde el 22-dic; ahí vale el registro en la app. DESCUENTO_SIN_RESPALDO y CANJE_CON_DESCUENTO la usan: cargar un marcador nuevo hace que esas facturas
  * dejen de salir como excepción, sin código. El owner edita; el manager ve (el contador, en /club, solo ve el Tablero).
  *  · % esperado vacío = respalda cualquier descuento; con valor = solo un descuento de ese % (±1,5 puntos).
  *  · No se borran: se apagan (queda la historia).

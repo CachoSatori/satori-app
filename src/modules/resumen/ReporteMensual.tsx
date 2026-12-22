@@ -3,7 +3,7 @@
  * Ruta: /reporte-mensual  ·  lazy-loaded en App.tsx
  *
  * - Selector de mes/año (default: mes actual)
- * - Ventas: total neto, PAX, Prom/PAX, mejor/peor día, vs mes anterior %
+ * - Ventas: total neto, PAX, Prom/PAX, mejor/peor día, % contra los mismos días del mes anterior (`mismosDias`)
  * - Propinas: pool total, desglose Q1/Q2, top 3 earners, cantidad de turnos
  * - Caja: ingresos totales, egresos por subcategoría (top 3), saldo neto
  * - Compartir (navigator.share → WhatsApp, fallback clipboard) + Imprimir
@@ -24,6 +24,7 @@ import type { Employee, MovementType } from '../../shared/types/database'
 import {
   getContabilidadDays, fi, fmtDate, fmtMonthLabel, daysInMonth, todayISO,
 } from '../../modules/ventas/ventasUtils'
+import { mesAnteriorDe, mismosDias, netaEnRango, textoMismosDias } from '../../modules/ventas/mismosDias'
 import { isEgreso } from '../../modules/cash/cashUtils'
 
 // ── Types for the assembled report ──────────────────────────────
@@ -32,6 +33,8 @@ interface VentasBlock {
   maxDay: { fecha: string; ventaNeta: number } | null
   minDay: { fecha: string; ventaNeta: number } | null
   prevVN: number; varPct: number | null
+  /** «1 al 22 de diciembre contra 1 al 22 de noviembre»; `null` si el mes todavía no tiene ventas. */
+  comparado: string | null
 }
 interface PropinasBlock {
   pool: number; q1: number; q2: number; turnos: number
@@ -52,10 +55,10 @@ function computeVentas(ym: string, dias: DiasMap, hist: HistMap): VentasBlock {
   const maxDay = days.length ? days.reduce((a, b) => (a.ventaNeta > b.ventaNeta ? a : b)) : null
   const minDay = days.length ? days.reduce((a, b) => (a.ventaNeta < b.ventaNeta ? a : b)) : null
 
-  const prevYM = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+  const prevYM = mesAnteriorDe(ym)
   const [py, pmn] = prevYM.split('-').map(Number)
-  const prevDays = getContabilidadDays(py, pmn, dias, hist)
-  const prevVN = prevDays.reduce((s, d) => s + d.ventaNeta, 0)
+  const comp = mismosDias(ym, prevYM, days)
+  const prevVN = netaEnRango(getContabilidadDays(py, pmn, dias, hist), comp?.base)
 
   return {
     totVN, pax,
@@ -65,6 +68,7 @@ function computeVentas(ym: string, dias: DiasMap, hist: HistMap): VentasBlock {
     minDay: minDay ? { fecha: minDay.fecha, ventaNeta: minDay.ventaNeta } : null,
     prevVN,
     varPct: prevVN > 0 ? ((totVN - prevVN) / prevVN) * 100 : null,
+    comparado: comp && textoMismosDias(comp),
   }
 }
 
@@ -155,7 +159,7 @@ function buildShareText(ym: string, v: VentasBlock, p: PropinasBlock, c: CajaBlo
   L.push(`  Venta neta: ${fi(v.totVN)}`)
   L.push(`  PAX: ${v.pax.toLocaleString('es-CR')}  ·  Prom/PAX: ${fi(v.promPax)}`)
   if (v.maxDay) L.push(`  Mejor día: ${fmtDate(v.maxDay.fecha)} (${fi(v.maxDay.ventaNeta)})`)
-  if (v.varPct !== null) L.push(`  vs mes anterior: ${v.varPct >= 0 ? '+' : ''}${v.varPct.toFixed(1)}%`)
+  if (v.varPct !== null) L.push(`  ${v.comparado}: ${v.varPct >= 0 ? '+' : ''}${v.varPct.toFixed(1)}%`)
   L.push('')
   L.push('💰 PROPINAS')
   L.push(`  Pool total: ${fi(p.pool)}  ·  ${p.turnos} turnos`)
@@ -227,9 +231,8 @@ export default function ReporteMensual() {
     if (!sourceReady) return
     setLoading(true)
     try {
-      // El PoS del mes anterior (para «vs mes anterior») hasta el último día del mes elegido.
-      const [yy, mm] = ym.split('-').map(Number)
-      const prev = mm === 1 ? `${yy - 1}-12` : `${yy}-${String(mm - 1).padStart(2, '0')}`
+      // El PoS del mes anterior (para comparar) hasta el último día del mes elegido.
+      const prev = mesAnteriorDe(ym)
       const fin = `${ym}-${String(daysInMonth(ym)).padStart(2, '0')}`
       const { dias: delPos } = await ventasDelRango(`${prev}-01`, fin)
       setDias(delPos)
@@ -249,9 +252,6 @@ export default function ReporteMensual() {
     () => (ventas && propinas && caja ? buildShareText(ym, ventas, propinas, caja) : ''),
     [ym, ventas, propinas, caja],
   )
-
-  const [y, m] = ym.split('-').map(Number)
-  const prevYM = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
 
   return (
     <div className="rm-page" style={{ minHeight: '100vh', background: 'var(--c-fondo)', color: 'var(--c-tinta)', fontFamily: 'var(--font-sans)' }}>
@@ -319,13 +319,13 @@ export default function ReporteMensual() {
                     {ventas.minDay && <span>Peor día: <strong style={{ color: 'var(--c-laca)' }}>{fmtDate(ventas.minDay.fecha)}</strong> · {fi(ventas.minDay.ventaNeta)}</span>}
                   </div>
                   <div style={{ marginTop: '0.5rem', fontSize: '0.82rem', color: 'var(--c-gris)' }}>
-                    vs {fmtMonthLabel(prevYM)}:{' '}
+                    {ventas.comparado ?? 'Contra el mes anterior'}:{' '}
                     {ventas.varPct !== null ? (
                       <strong style={{ color: ventas.varPct >= 0 ? 'var(--c-teal)' : 'var(--c-laca)' }}>
                         {ventas.varPct >= 0 ? '▲ +' : '▼ '}{ventas.varPct.toFixed(1)}%
                       </strong>
-                    ) : <span style={{ color: 'var(--c-gris)' }}>— sin datos previos</span>}
-                    {' '}({fi(ventas.prevVN)})
+                    ) : <span style={{ color: 'var(--c-gris)' }}>{ventas.comparado ? '— sin datos previos' : 'todavía no hay ventas este mes'}</span>}
+                    {ventas.comparado && <>{' '}({fi(ventas.prevVN)})</>}
                   </div>
                 </>
               )}

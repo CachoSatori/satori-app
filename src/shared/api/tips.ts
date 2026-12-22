@@ -312,7 +312,8 @@ export async function getRoleTipPoints(): Promise<RoleTipPoints[]> {
 
 // ── Historial de asistencia (horas por turno) ──
 // Mig 192: la base (RLS de tip_entries) le entrega a owner/manager/cajero/contador las filas de TODOS los
-// empleados; a cualquier otro rol, SOLO las suyas. La misma llamada sirve a los dos.
+// empleados; a cualquier otro rol, SOLO las suyas. Mig 305: el personal ya no usa esta lectura sino `getMisPropinas`
+// (el turno, con su pozo, es de gestión); queda como respaldo mientras la base no tenga la función.
 
 export interface AttendanceRow {
   session_date:  string

@@ -54,7 +54,7 @@ import { deQueDia } from './cifrasInicio'
 import { claveRenglones } from './renglonesInicio'
 
 const propina = (id: string, session_date: string, shift_type: string, pozo: number, status = 'closed'): Fila =>
-  ({ id, session_date, shift_type, status, created_at: `${session_date}T20:00:00Z`, pool_efectivo_crc: pozo, pool_efectivo_usd: 0, pool_barra_crc: 0, pool_barra_electronico_crc: 0, exchange_rate: 500 })
+  ({ id, session_date, shift_type, status, created_at: `${session_date}T20:00:00Z`, pool_total_crc: status === 'closed' ? pozo : null, pool_efectivo_crc: Math.round(pozo / 10), pool_efectivo_usd: 0, pool_barra_crc: 0, pool_barra_electronico_crc: 0, exchange_rate: 500 })
 const caja = (id: string, session_date: string, status = 'closed'): Fila => ({ id, session_date, status, created_at: `${session_date}T20:00:00Z` })
 const mov = (session_id: string, movement_type: string, amount_crc: number, dia: string): Fila => ({ id: `${session_id}-${amount_crc}`, session_id, movement_type, amount_crc, status: 'aprobado', created_at: `${dia}T21:00:00Z` })
 const cobro = (session_id: string, employee_id: string): Fila => ({ session_id, employee_id, payout_crc: 1000 })
@@ -107,9 +107,16 @@ describe('Inicio · los tres números con hoy vacío', () => {
     H.tablas.cash_sessions.push(caja('ch', '2026-12-22', 'open')); H.tablas.cash_movements.push(mov('ch', 'ingreso', 9_000, '2026-12-22'))
     montar(); await leido()
     expect(cifra('venta')).toEqual(['Venta de hoy', fi(60_000), '8 PAX'])
-    expect(cifra('propinasDia')).toEqual(['Propinas del día', fi(5_000), 'Abierto · AM'])
+    expect(cifra('propinasDia')).toEqual(['Propinas del día', fi(500), 'Abierto · AM'])
     expect(cifra('cajaDia')).toEqual(['Caja de hoy', `+${fi(9_000)}`, 'Turno abierto'])
     expect(H.rangos).toEqual([['2026-12-22', '2026-12-22']])
+  })
+  it('turno de hoy con casi toda la propina electrónica: suma la de cada salonero, no la individual de la barra', async () => {
+    H.tablas.tip_sessions.push(propina('h', '2026-12-22', 'AM', 10_000, 'open'))   // efectivo: 1.000
+    const carga = (employee_id: string, role: string, crc: number, covered_role: string | null = null): Fila => ({ session_id: 'h', employee_id, payout_crc: 0, covered_role, tip_amount_crc: crc, tip_amount_usd: 0, employees: { role } })
+    H.tablas.tip_entries.push(carga('e1', 'salonero', 60_000), carga('e2', 'salonero', 7_000, 'barman'), carga('e4', 'barman', 5_000))
+    montar(); await leido()
+    expect(cifra('propinasDia')).toEqual(['Propinas del día', fi(61_000), 'Abierto · AM'])
   })
   it('la venta sale del mes ya leído para la meta, sin otra lectura al PoS', async () => {
     H.tablas.ventas_metas = [{ key: 'all', value: { restaurante: { '2026-12': 1_800_000 } } }]

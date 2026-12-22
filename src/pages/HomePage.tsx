@@ -15,6 +15,7 @@ import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
 import { calcularPendientes, fraseInicio, rutaClubExcepciones, TODAS_LAS_SENALES, type FilasInicio, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
+import { leerPozos } from '../shared/api/pozoPropinas'
 import { leerDelDia, ORDEN, pedirTurno } from './colaInicio'
 import {
   COLUMNAS_TURNO, deQueDia, diaCaja, diaPropinas, hayCaja, hayPropinas, leerPasado, personasConPropina, textoCaja, textoPropinas,
@@ -175,11 +176,12 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
 
   // ── Propinas y Caja: todos los turnos de hoy (`cifrasInicio.ts`) ──
   const turnosHoy = tipDetailRes.status === 'fulfilled' ? (tipDetailRes.value.data as unknown as TurnoPropinas[] | null) ?? [] : []
-  const propinas = diaPropinas(turnosHoy)
+  let pozos = new Map<string, number>()
   let tipWorkers = 0
   if (turnosHoy.length > 0) {
-    try { tipWorkers = await personasConPropina(turnosHoy) } catch { fallas.add('propinasDia') }
+    try { [pozos, tipWorkers] = await Promise.all([leerPozos(turnosHoy), personasConPropina(turnosHoy)]) } catch { fallas.add('propinasDia') }
   }
+  const propinas = diaPropinas(turnosHoy, pozos)
   const caja = diaCaja(
     cashSessionsRes.status === 'fulfilled' ? (cashSessionsRes.value.data as TurnoCaja[] | null) ?? [] : [],
     cashMovsRes.status === 'fulfilled' ? (cashMovsRes.value.data as MovCaja[] | null) ?? [] : [])

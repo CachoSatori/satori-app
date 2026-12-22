@@ -1,32 +1,27 @@
 /**
  * Los tres números del Inicio (Venta, Propinas, Caja): los de hoy y, mientras hoy no tenga datos, los del último día que sí
  * los tiene (22-dic: las primeras facturas entran cerca de las 13:00 y toda la mañana salían vacíos). SOLO LECTURA.
- * Las cuentas son las que ya había: venta = `totalesDelDia` (PoS); pozo de un turno y movimientos de Caja = las del Inicio y
- * «Resumen del Día». Un día = todos sus turnos, hoy y los anteriores con la misma función.
+ * Las cuentas son las que ya había: venta = `totalesDelDia` (PoS); pozo de un turno = `pozoTurno` (lo guardado al cerrar o, si
+ * está abierto, lo cargado hasta ahora con la electrónica de cada salonero); movimientos de Caja = los de «Resumen del Día». Un día = todos sus turnos, hoy y los anteriores con la misma función.
  */
 import { supabase } from '../shared/api/supabase'
+import { COLUMNAS_POZO, leerPozos } from '../shared/api/pozoPropinas'
+import type { TurnoPozo } from '../shared/utils/pozoPropinas'
 import { restarDias, ventasDelRango } from '../modules/ventas/ventasFuente'
 import { totalesDelDia } from '../modules/ventas/totalesVentas'
 import type { DiasMap } from '../shared/types/ventas'
 
 export type Cifra = 'venta' | 'propinasDia' | 'cajaDia'
 
-export interface TurnoPropinas {
-  id: string; session_date: string; status: string; shift_type: string
-  pool_efectivo_crc: number | null; pool_efectivo_usd: number | null; pool_barra_crc: number | null
-  pool_barra_electronico_crc: number | null; exchange_rate: number | null
-}
-export const COLUMNAS_TURNO = 'id,session_date,status,shift_type,pool_efectivo_crc,pool_efectivo_usd,pool_barra_crc,pool_barra_electronico_crc,exchange_rate'
+export interface TurnoPropinas extends TurnoPozo { session_date: string; shift_type: string }
+export const COLUMNAS_TURNO = `session_date,shift_type,${COLUMNAS_POZO}`
 export interface TurnoCaja { id: string; session_date: string; status: string }
 export interface MovCaja { session_id: string; movement_type: string; amount_crc: number }
 
-/** El pozo de un turno (el mismo cálculo de Resumen del Día, de la Semana y del Mes). */
-const pozo = (t: TurnoPropinas) => (t.pool_efectivo_crc ?? 0) + (t.pool_efectivo_usd ?? 0) * (t.exchange_rate ?? 640)
-  + (t.pool_barra_crc ?? 0) + (t.pool_barra_electronico_crc ?? 0)
-
 export interface DiaPropinas { pozo: number; turnos: number; abierto: string | null }
-export function diaPropinas(turnos: readonly TurnoPropinas[]): DiaPropinas {
-  return { pozo: turnos.reduce((s, t) => s + pozo(t), 0), turnos: turnos.length,
+/** `pozos`: el de cada turno, por id (`leerPozos`). */
+export function diaPropinas(turnos: readonly TurnoPropinas[], pozos: ReadonlyMap<string, number>): DiaPropinas {
+  return { pozo: turnos.reduce((s, t) => s + (pozos.get(t.id) ?? 0), 0), turnos: turnos.length,
            abierto: turnos.find(t => t.status === 'open')?.shift_type ?? null }
 }
 export interface DiaCaja { ingresos: number; saldo: number; turnos: number; abierto: boolean }
@@ -92,8 +87,10 @@ export async function leerPasado(hoy: string, faltan: readonly Cifra[], mes: Dia
       const { data, error } = await supabase.from('tip_sessions').select(COLUMNAS_TURNO).lt('session_date', hoy)
         .order('session_date', { ascending: false }).limit(TURNOS)
       if (error) throw new Error(error.message)
-      for (const [fecha, turnos] of porDia((data ?? []) as unknown as TurnoPropinas[])) {
-        const dia = diaPropinas(turnos)
+      const ultimos = (data ?? []) as unknown as TurnoPropinas[]
+      const pozos = await leerPozos(ultimos)
+      for (const [fecha, turnos] of porDia(ultimos)) {
+        const dia = diaPropinas(turnos, pozos)
         if (hayPropinas(dia)) return { fecha, dia, personas: await personasConPropina(turnos) }
       }
       return null

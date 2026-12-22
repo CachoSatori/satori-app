@@ -4,13 +4,14 @@ import { describe, it, expect, vi } from 'vitest'
 
 const filas = vi.hoisted(() => ({ cash: [] as unknown[] }))
 vi.mock('./supabase', () => {
-  const q = { select: () => q, gte: () => q, lte: () => Promise.resolve({ data: filas.cash, error: null }) }
+  const q = { select: () => q, gte: () => q, lt: () => q, order: () => q, range: () => Promise.resolve({ data: filas.cash, error: null }) }
   return { supabase: { from: () => q } }
 })
 vi.mock('../../modules/ventas/ventasFuente', () => ({ ventasDelRango: async () => ({ dias: {} }) }))
 import { getLiveActuals } from './finance'
 
-const mov = (o: Record<string, unknown>) => ({ movement_type: 'egreso_operativo', subcategory: 'Operativo', description: 'Servicio de prueba · FE 1 · dic 2026 · vence 2027-01-15 · fact 2026-12-16',
+let n = 0
+const mov = (o: Record<string, unknown>) => ({ id: `m${++n}`, movement_type: 'egreso_operativo', subcategory: 'Operativo', description: 'Servicio de prueba · FE 1 · dic 2026 · vence 2027-01-15 · fact 2026-12-16',
   amount_crc: 48250, status: 'pendiente', created_at: '2026-12-16T15:00:00Z', account_id: null, ...o })
 
 describe('getLiveActuals · pendientes de servicios (mig 272)', () => {

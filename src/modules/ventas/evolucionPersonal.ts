@@ -46,11 +46,11 @@ function fechasEn(fechas: readonly string[], r: Rango): string[] {
 
 /**
  * Mis indicadores en un rango, con la regla de días y redondeo de Ventas. `propinas` = MIS filas de propinas
- * (las de otros no se miran).
+ * (las de otros no se miran); `null` = no se pudieron leer, y el ICP queda sin dato.
  */
 export function misIndicadores(
   nombre: string, fechas: readonly string[], r: Rango, dias: DiasMap, pm: ProductMap,
-  propinas: readonly FilaPropina[] = [],
+  propinas: readonly FilaPropina[] | null = [],
 ): MisIndicadores {
   if (!nombre) return { ...INDICADORES_VACIOS }
   const ds = fechasEn(fechas, r)
@@ -73,7 +73,7 @@ export function misIndicadores(
   const salon = todosConCrudo ? (cts - ctsDelivery) / 100 : a.total - deliveryRedondeado
   // `a.iBeb` ya trae el multiplicador de las bebidas clasificadas a mano (aggSalonero).
   const items = a.iCom + a.iBeb
-  const misPropinas = propinas.filter(p => p.session_date >= r.desde && p.session_date <= r.hasta)
+  const misPropinas = propinas?.filter(p => p.session_date >= r.desde && p.session_date <= r.hasta)
   return {
     dias:         a.days,
     ventas,
@@ -81,7 +81,7 @@ export function misIndicadores(
     ventaPersona: ventaPorPersonaDeTotales(salon, a.pax),
     ticketItem:   items > 0 ? ventas / items : null,
     bebidasPax:   a.pax > 0 ? a.iBeb / a.pax : null,
-    icp:          ventas > 0 ? computeICP(sumElectronicTips(misPropinas), ventas) : null,
+    icp:          ventas > 0 && misPropinas ? computeICP(sumElectronicTips(misPropinas), ventas) : null,
   }
 }
 
@@ -111,7 +111,7 @@ export interface Comparacion {
 /** «Esta semana» y «este mes» a la fecha, contra los mismos días del período anterior (motor de Ventas). */
 export function comparacionesPersonales(
   nombre: string, fechas: readonly string[], dias: DiasMap, pm: ProductMap, hoy: string,
-  propinas: readonly FilaPropina[] = [],
+  propinas: readonly FilaPropina[] | null = [],
 ): Comparacion[] {
   const out: Comparacion[] = []
   const PERIODOS = [
@@ -151,7 +151,7 @@ export interface SemanaPersonal extends MisIndicadores {
 /** Las últimas `n` semanas ISO (lunes a domingo) hasta ayer, la más nueva primero. La en curso, cortada a ayer. */
 export function semanasPersonales(
   nombre: string, fechas: readonly string[], dias: DiasMap, pm: ProductMap, hoy: string, n = 12,
-  propinas: readonly FilaPropina[] = [],
+  propinas: readonly FilaPropina[] | null = [],
 ): SemanaPersonal[] {
   const ayer = sumarDias(hoy, -1)
   const anio = Number(hoy.slice(0, 4))

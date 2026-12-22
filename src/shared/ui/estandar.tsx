@@ -72,3 +72,18 @@ export function Boton({ variante = 'secundario', ancho, icono, detalle, children
     </button>
   )
 }
+
+/**
+ * No se pudo leer algo: dice qué (`titulo`), qué hacer (`children`) y ofrece «Reintentar». Lleva su propio `.est`: sirve
+ * también en pantallas que todavía no pasaron al estándar. Quien la usa vuelve a pedir los datos en `onReintentar`.
+ */
+export function ErrorLectura({ titulo, children, onReintentar, reintentando = false }: {
+  titulo: string; children?: ReactNode; onReintentar: () => void; reintentando?: boolean
+}) {
+  return (
+    <div className="est est-error-lectura">
+      <Aviso tipo="error" titulo={titulo}>{children}</Aviso>
+      <Boton onClick={onReintentar} disabled={reintentando}>{reintentando ? 'Leyendo…' : 'Reintentar'}</Boton>
+    </div>
+  )
+}

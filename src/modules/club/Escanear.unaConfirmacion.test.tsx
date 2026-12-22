@@ -3,17 +3,19 @@
 // ve antes de confirmar y en el aviso final, el doble toque y el reintento registran una vez, y lo que viaja a la base es
 // lo mismo de antes (se mira en `supabase.rpc`, no en la función de la app). Datos ficticios.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react'
 
-const db = vi.hoisted(() => ({ rpc: vi.fn(), tope: 12 as number | null }))
-vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: 'cajero', full_name: 'Prueba' } }) }))
+const db = vi.hoisted(() => ({ rpc: vi.fn(), tope: 12 as number | null, rol: 'cajero' }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: db.rol, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {
   rpc: (fn: string, args: unknown) => db.rpc(fn, args),
   from: () => ({ select: () => ({ order: async () => ({ error: null, data: [
     { location_id: 'santa-teresa', club_activo: true, tarjeta_manual_activa: true, tarjeta_manual_tope_dia: db.tope }] }) }) }),
 } }))
 
+import { todayCR } from '../../shared/utils'
 import Escanear from './Escanear'
+import { dejaDuda, esRechazoFinal } from './registroSinConfirmar'
 import { limitePersonas, personasDelPedido, paxValido } from './beneficioCaja'
 
 const cupon = { tipo: 'cupon', datos: { codigo: 'PRBACDEFGH', estado: 'vigente', vence_en: '2026-12-30T06:00:00Z', usado_en: null,
@@ -25,7 +27,8 @@ const ped = (n: string, pax: number | null) =>
   ({ pedido: n, clave: `pedido:20261222:${n}`, area: null, mesa: n, salonero: `Salonero ${n}`, total_crc: 1000, pax, actualizado: '2026-12-22T18:00:00Z' })
 const PEDIDOS = [ped('1', 2), ped('2', 0), ped('3', null), ped('4', 14), ped('5', 34)]
 
-let registrar: (fn: string) => Promise<{ data: unknown; error: unknown }>
+let registrar: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>
+let estadoCupon: Record<string, unknown> = {}
 let pedidos: () => Promise<{ data: unknown; error: unknown }>
 const enviados = (fn: string) => db.rpc.mock.calls.filter(c => c[0] === fn).map(c => c[1])
 const boton = (t = 'Confirmar') => screen.getByText(t) as HTMLButtonElement
@@ -41,14 +44,14 @@ async function escanear(codigo: string) {
 const elegir = async (n: string) => fireEvent.click(await screen.findByText(`Salonero ${n}`))
 
 beforeEach(() => {
-  db.tope = 12
+  db.tope = 12; db.rol = 'cajero'; estadoCupon = {}; sessionStorage.clear()
   registrar = async () => ({ data: [{ miembro_id: 'm1', personas: 8, creditos: 1, pendientes: 0 }], error: null })
   pedidos = async () => ({ data: PEDIDOS, error: null })
-  db.rpc.mockReset().mockImplementation(async (fn: string, args: { p_texto?: string }) => {
-    if (fn === 'club_resolver') return { data: args.p_texto === 'PRBACDEFGH' ? cupon : ficha, error: null }
+  db.rpc.mockReset().mockImplementation(async (fn: string, args: Record<string, unknown>) => {
+    if (fn === 'club_resolver') return { data: args.p_texto === 'PRBACDEFGH' ? { ...cupon, datos: { ...cupon.datos, ...estadoCupon } } : ficha, error: null }
     if (fn === 'club_pedidos_abiertos') return pedidos()
     if (fn === 'club_facturas_recientes') return { error: null, data: [{ numero_factura: '900', hora: '2026-12-22T18:00:00Z', total_crc: 1000, mesa: '7', pedido: null }] }
-    if (fn === 'club_cupon_usar' || fn === 'club_tarjeta_manual') return registrar(fn)
+    if (fn === 'club_cupon_usar' || fn === 'club_tarjeta_manual') return registrar(fn, args)
     return { data: [], error: null }
   })
 })
@@ -152,9 +155,11 @@ describe('Caja · una sola confirmación (E14)', () => {
   it('sin señal: avisa, no guarda para después, deja fijo lo elegido y el reintento lleva la MISMA operación', async () => {
     let cortada = true
     const bien = registrar
-    registrar = async fn => { if (cortada) throw new TypeError('Failed to fetch'); return bien(fn) }
+    registrar = async (fn, a) => { if (cortada) throw new TypeError('Failed to fetch'); return bien(fn, a) }
     await escanear('PRBACDEFGH'); await elegir('1'); await listo(); fireEvent.click(boton())
-    expect(await screen.findByText(/Sin conexión.*No queda guardado para después/)).toBeTruthy()
+    expect(await screen.findByText(/Primero tocá «Reintentar»: no se duplica y no se guarda para después/)).toBeTruthy()
+    expect(screen.getByText('No sabemos si quedó registrado')).toBeTruthy()
+    expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
     expect(personas().disabled).toBe(true)
     expect((screen.getByText('Cambiar el pedido') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByText('+2 personas a Persona Prueba')).toBeNull()
@@ -169,9 +174,13 @@ describe('Caja · una sola confirmación (E14)', () => {
     registrar = async () => ({ data: null, error: { message: 'Supera las personas de la mesa (2 pax; ya registradas 1).' } })
     await escanear('PRBACDEFGH'); await elegir('1'); await listo(); fireEvent.click(boton())
     expect(await screen.findByText(/ya registradas 1/)).toBeTruthy()
+    expect(screen.getByText('No quedó registrado')).toBeTruthy()
+    expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
+    expect(screen.queryByText('Confirmar')).toBeNull()
     fireEvent.click(screen.getByLabelText('Una persona menos'))
     expect(personas().value).toBe('1')
-    expect(boton().disabled).toBe(false)
+    await listo()
+    expect(screen.getByText('Aplicá el 10 % en el PoS')).toBeTruthy()
   })
 
   it('puente caído: la factura cobrada sigue sirviendo y pide las personas (no trae pax)', async () => {
@@ -184,5 +193,159 @@ describe('Caja · una sola confirmación (E14)', () => {
     await listo(); fireEvent.click(boton())
     await screen.findByText('+3 personas a Persona Prueba')
     expect(enviados('club_cupon_usar')[0]).toMatchObject({ p_personas: 3, p_pos: { modo: 'factura', numero_factura: '900' } })
+  })
+
+  // ── Ronda 2 (verificador) ──
+  it.each([
+    ['usado', { estado: 'usado', usado_en: '2026-12-22T01:00:00Z' }, /ya se usó/],
+    ['vencido', { estado: 'vencido' }, /Cupón vencido/],
+  ])('cupón %s: no se puede confirmar ni pide aplicar el descuento', async (_n, estado, texto) => {
+    estadoCupon = estado
+    await escanear('PRBACDEFGH')
+    expect(await screen.findByText(texto)).toBeTruthy()
+    expect(screen.queryByText('Confirmar')).toBeNull()
+    expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
+    expect(screen.queryByText('Salonero 1')).toBeNull()
+  })
+
+  it.each(['El cupón ya se usó o fue anulado: no suma personas; seguí con la cuenta normal',
+    'El cupón está vencido: no suma personas; seguí con la cuenta normal', 'REFERENTE_INACTIVO'])(
+    'la base rechaza para siempre (%s): «Cobrá la cuenta normal» y nada para confirmar', async message => {
+      registrar = async () => ({ data: null, error: { message } })
+      await escanear('PRBACDEFGH'); await elegir('1'); await listo(); fireEvent.click(boton())
+      expect(await screen.findByText('Cobrá la cuenta normal')).toBeTruthy()
+      expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
+      expect(screen.queryByText('Confirmar')).toBeNull()
+      expect(screen.queryByText(/volver a confirmar/)).toBeNull()
+      expect(personas().disabled).toBe(true)
+    })
+
+  /** Base de mentira: suma por operación (la misma dos veces no duplica); la primera respuesta se pierde. */
+  function basePierdeLaPrimera() {
+    const porOp = new Map<string, number>()
+    let primera = true
+    registrar = async (_fn, a) => {
+      porOp.set(String(a.p_op), Number(a.p_personas))
+      if (primera) { primera = false; throw new TypeError('Failed to fetch') }
+      return { data: [{ personas: 8, creditos: 1, pendientes: 0 }], error: null }
+    }
+    return () => [...porOp.values()].reduce((x, y) => x + y, 0)
+  }
+
+  it('tarjeta vieja, 4 → 8: entró sin respuesta, cierran con ✕ y vuelven a escanear: se retoma ESE registro y quedan 4', async () => {
+    PEDIDOS.push(ped('6', 4), ped('7', 4))
+    const total = basePierdeLaPrimera()
+    await escanear('ABCDEFGH'); await elegir('6'); await listo(); fireEvent.click(boton())
+    await screen.findByText('No sabemos si quedó registrado')
+    fireEvent.click(screen.getByText('Tarjeta vieja'))                                   // no destraba
+    expect(personas().disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText('Cerrar'))
+    fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: 'ABCDEFGH' } })
+    fireEvent.click(screen.getByText('Ver'))
+    expect(await screen.findByText(/Esta tarjeta tiene un registro sin confirmar/)).toBeTruthy()
+    expect(await screen.findByText('Salonero 6')).toBeTruthy()                            // el pedido de aquel envío
+    expect(screen.queryByText('Salonero 7')).toBeNull()
+    expect((screen.getByText('Cambiar el pedido') as HTMLButtonElement).disabled).toBe(true)
+    await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
+    await screen.findByText('Tarjeta vieja: +4 personas a Persona Prueba')
+    expect(total()).toBe(4)
+    const [a, b] = enviados('club_tarjeta_manual')
+    expect(b).toEqual(a)
+    expect(sessionStorage.length).toBe(0)
+    // la mesa siguiente es un registro nuevo, y el éxito anterior ya no está
+    fireEvent.click(await screen.findByText('Salonero 7'))
+    expect(screen.queryByText('Tarjeta vieja: +4 personas a Persona Prueba')).toBeNull()
+    await listo(); fireEvent.click(boton())
+    await screen.findByText('Tarjeta vieja: +4 personas a Persona Prueba')
+    expect(total()).toBe(8)
+    PEDIDOS.length = 5
+  })
+
+  it('tarjeta vieja abierta por la búsqueda (sin código): también se retoma el registro sin confirmar', async () => {
+    const total = basePierdeLaPrimera(), base = db.rpc.getMockImplementation()!
+    db.rpc.mockImplementation(async (fn: string, args: Record<string, unknown>) => fn === 'club_resolver_miembro' ? { data: ficha, error: null }
+      : fn === 'club_buscar' ? { error: null, data: [{ id: 'm1', nombre: 'Persona Prueba', negocio: null, tipo: 'referente', estado: 'activo', personas: 6, creditos: 1 }] }
+      : base(fn, args))
+    render(<Escanear />)
+    const abrir = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Tarjeta vieja' }))
+      fireEvent.change(screen.getByLabelText(/Buscar referente/), { target: { value: 'Persona' } })
+      fireEvent.click(await screen.findByText('Persona Prueba', undefined, { timeout: 3000 }))
+    }
+    await abrir(); await elegir('1'); await listo(); fireEvent.click(boton())
+    await screen.findByText('No sabemos si quedó registrado')
+    fireEvent.click(screen.getByLabelText('Cerrar'))
+    await abrir(); await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
+    await screen.findByText('Tarjeta vieja: +2 personas a Persona Prueba')
+    expect(total()).toBe(2)
+  })
+
+  it('cupón que entró sin respuesta y ahora figura «usado»: se retoma y dice aplicar el 10 %, no «cuenta normal»', async () => {
+    const total = basePierdeLaPrimera()
+    await escanear('PRBACDEFGH'); await elegir('1'); await listo(); fireEvent.click(boton())
+    await screen.findByText('No sabemos si quedó registrado')
+    fireEvent.click(screen.getByLabelText('Cerrar'))
+    estadoCupon = { estado: 'usado', usado_en: '2026-12-22T01:00:00Z' }
+    fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: 'PRBACDEFGH' } })
+    fireEvent.click(screen.getByText('Ver'))
+    await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
+    await screen.findByText('+2 personas a Persona Prueba')
+    expect(screen.getByText('Aplicá el 10 % en el PoS')).toBeTruthy()
+    expect(total()).toBe(2)
+  })
+
+  it('✕ mientras guarda no cierra; si la pantalla se fue antes de la respuesta, el registro queda anotado', async () => {
+    let soltar: () => void = () => {}
+    registrar = () => new Promise(res => { soltar = () => res({ data: [{ personas: 8, creditos: 1, pendientes: 0 }], error: null }) })
+    await escanear('PRBACDEFGH'); await elegir('1'); await listo(); fireEvent.click(boton())
+    await screen.findByText('Guardando…')
+    fireEvent.click(screen.getByLabelText('Cerrar'))
+    expect(screen.getByText('Guardando…')).toBeTruthy()
+    cleanup()
+    await act(async () => { soltar(); await Promise.resolve() })
+    expect(sessionStorage.length).toBe(1)
+  })
+
+  it('dos pedidos abiertos con el mismo número: se marca y se envía el elegido, y se ve de qué día es', async () => {
+    const hoy = todayCR(), clave = `pedido:${hoy.replaceAll('-', '')}:9`
+    pedidos = async () => ({ error: null, data: [
+      { ...ped('9', 3), clave: 'pedido:20261130:9', salonero: 'Salonero viejo' }, { ...ped('9', 2), clave, salonero: 'Salonero nuevo' }] })
+    await escanear('PRBACDEFGH')
+    fireEvent.click(await screen.findByText('Salonero nuevo'))
+    expect(screen.queryByText('Salonero viejo')).toBeNull()
+    expect(screen.queryByText(/del 30\/11/)).toBeNull()
+    fireEvent.click(screen.getByText('Cambiar el pedido'))
+    expect(screen.getByText(/del 30\/11/)).toBeTruthy()
+    fireEvent.click(screen.getByText('Salonero viejo'))
+    expect(screen.queryByText('Salonero nuevo')).toBeNull()
+    await listo(); fireEvent.click(boton())
+    await screen.findByText('+3 personas a Persona Prueba')
+    expect(enviados('club_cupon_usar')[0]).toMatchObject({ p_pos: { modo: 'pedido', pedido: '9', clave: 'pedido:20261130:9' } })
+  })
+
+  it('manager, ida y vuelta por «Canje sin celular»: el pedido se ve siempre, aunque la lista ya no lo traiga', async () => {
+    db.rol = 'manager'
+    await escanear('ABCDEFGH'); await elegir('1')
+    pedidos = async () => ({ data: [ped('2', 0)], error: null })
+    fireEvent.click(screen.getByText('Canje sin celular'))
+    fireEvent.click(screen.getByText('Tarjeta vieja'))
+    expect(screen.getByText(/Pedido 1 · Mesa 1/)).toBeTruthy()
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(screen.getByText(/Pedido 1 · Mesa 1/)).toBeTruthy()
+    expect(personas().value).toBe('2')
+  })
+
+  it('bajo «Personas» dice cuándo bajarlas, según sea cupón o tarjeta', async () => {
+    await escanear('PRBACDEFGH'); await elegir('1')
+    expect(screen.getByText('Bajalas si no todos vinieron con el cupón.')).toBeTruthy()
+    cleanup()
+    await escanear('ABCDEFGH'); await elegir('1')
+    expect(screen.getByText('Bajalas si no todos vinieron con la tarjeta.')).toBeTruthy()
+  })
+
+  it('qué deja la duda y qué es un no definitivo', () => {
+    expect([dejaDuda(true, 'x'), dejaDuda(false, '<html>502</html>'), dejaDuda(false, 'Bad Gateway'), dejaDuda(false, '')]).toEqual([true, true, true, true])
+    expect(dejaDuda(false, 'Supera las personas de la mesa (2 pax)')).toBe(false)
+    expect(esRechazoFinal('Supera el tope diario de tarjeta vieja (12 personas por miembro)')).toBe(false)
   })
 })

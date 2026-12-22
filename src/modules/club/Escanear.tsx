@@ -29,7 +29,7 @@ import {
   describirPos, describirPedido, describirFactura, marcaFactura, socioAltaCaja, socioValidar, registrarVisitaSocio, tokenPortal, getEdadSocio, type EdadSocio, type QueAplicar,
   type ResolverCupon, type ResolverReferente, type ResolverCanje, type ResolverSocio, type BusquedaFila, type ClubError, type PosRef, type PedidoAbierto,
   type FacturaReciente, conPremioDeReto, type RetoEnCaja, getCumpleEnCaja, type CumpleEnCaja, usarCumple,
-  digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida, localActual, getTopeTarjetaDia,
+  ClubError as ErrorClub, digitosTiquete, MIN_DIGITOS_TIQUETE, MSG_TIQUETE_NO_APARECE, getTarjetaManualActiva, consultaBusquedaValida, localActual, getTopeTarjetaDia,
   getInvitacionesCaja, usarInvitacionGrupal, type InvitacionCaja,
 } from '../../shared/api/club'
 import { textoConfirmaInvitacion, textoInvitacionUsada, fechaCR } from './encargadoTexto'
@@ -44,6 +44,7 @@ import { SumarSocioFicha } from './SumarSocio'
 import { AvisoAltaProvisional } from './ConfirmarAltaEscaneo'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { AplicarEnPos, ConfirmarRegistro } from './ConfirmarRegistro'
+import { anotarSinConfirmar, borrarSinConfirmar, dejaDuda, esRechazoFinal, leerSinConfirmar } from './registroSinConfirmar'
 import { limitePersonas, MARCA_PROMO, nPersonasTxt, paxValido, PCT_BENEFICIO, personasDelPedido, textoAplicar, type BeneficioCaja } from './beneficioCaja'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
@@ -116,20 +117,40 @@ export default function Escanear() {
   const [enviando, setEnviando]   = useState(false)
   const [errAccion, setErrAccion] = useState<ClubError | null>(null)
 
+  const [previo, setPrevio]       = useState<string | null>(null)   // hora del registro sin respuesta que se retomó
+
+  const enVuelo = useRef(false)   // candado síncrono: el segundo toque llega antes de que se pinte el botón apagado
   // un p_op por intento y por acción; se descarta al terminar bien o al cambiar de cuenta
   const ops = useRef<Partial<Record<Accion, string>>>({})
   const opDe = (a: Accion) => (ops.current[a] ??= nuevoOp())
 
   function limpiarFormularios() {
-    setPersonas(''); setPos(null); setPax(null); setCreditos(null); setConfirmando(false); setErrAccion(null); setModoRef('tarjeta'); setNota('')
+    setPersonas(''); setPos(null); setPax(null); setCreditos(null); setConfirmando(false); setErrAccion(null); setModoRef('tarjeta'); setNota(''); setPrevio(null)
+  }
+
+  /** De qué cupón o tarjeta vieja es el registro en pantalla (null en el canje y en el socio, que siguen como estaban). */
+  const idRegistro = actual?.kind === 'cupon' ? actual.codigo.toUpperCase() : actual?.kind === 'referente' && modoRef === 'tarjeta' ? actual.r.datos.id : null
+  const usuario = profile?.id ?? ''
+  const vivo = useRef(true)
+  useEffect(() => { vivo.current = true; return () => { vivo.current = false } }, [])
+  /** Si esta misma tarjeta tiene un envío sin respuesta, se retoma ese (misma operación, pedido y personas) antes que nada. */
+  function retomarSinConfirmar(b: BeneficioCaja, id: string) {
+    const r = leerSinConfirmar(usuario, b, id)
+    if (!r) return
+    ops.current[b === 'cupon' ? 'usar' : 'tarjeta'] = r.op
+    setPersonas(String(r.personas)); setPos(r.pos); setPax(r.pax); setPrevio(r.hora); setErrAccion(new ErrorClub('Sin conexión', true))
   }
 
   const beneficio: BeneficioCaja = actual?.kind === 'cupon' ? 'cupon' : 'tarjeta'
   /** Elegir el pedido deja puestas sus personas (E14). Sin pax en el PoS, quedan vacías: se piden. */
   function elegirPos(p: PosRef | null, paxPedido?: number | null) {
+    if (idRegistro) setErrAccion(null)                  // lo rechazado era de lo elegido antes
+    if (p) setMsg(m => (m?.aplicar ? null : m))         // el éxito de la mesa anterior no se mezcla con esta
     const n = p ? paxValido(paxPedido) : null
     setPos(p); setPax(n); setPersonas(personasDelPedido(beneficio, n, topeDia))
   }
+
+  function cambiarPersonas(v: string) { setPersonas(v); setErrAccion(null) }
 
   function abrirTarjetaVieja() {
     if (tarjetaActiva !== true) { setVieja(false); setActual(null); setMsg({ tono: 'error', texto: MSG_TARJETA_VIEJA_APAGADA }); return }
@@ -169,7 +190,11 @@ export default function Escanear() {
       } else {
         setActual(null); setMsg({ tono: 'error', texto: 'Código no reconocido: no es un cupón, un código de canje ni un pase vigente. Probá de nuevo, escribilo a mano o buscá al referente por nombre.' })
       }
-      if (!silencioso) { ops.current = {}; limpiarFormularios() }
+      if (!silencioso) {
+        ops.current = {}; limpiarFormularios()
+        if (r.tipo === 'cupon') retomarSinConfirmar('cupon', p.codigo.toUpperCase())
+        else if (r.tipo === 'referente') retomarSinConfirmar('tarjeta', r.datos.id)
+      }
     } catch (e) {
       // Releer la ficha después de registrar (silencioso): si falla, el aviso de éxito queda; no se pisa con un error.
       if (!silencioso) setMsg({ tono: 'error', texto: aClubError(e).message })
@@ -209,6 +234,7 @@ export default function Escanear() {
       const r = await resolverMiembro(f.id)
       if (r.tipo !== 'referente') throw new Error('No se encontró la cuenta del referente: buscalo de nuevo o escaneá su QR')
       setActual({ kind: 'referente', r, codigo: '' }); ops.current = {}; limpiarFormularios()
+      retomarSinConfirmar('tarjeta', r.datos.id)
     } catch (e) {
       setMsg({ tono: 'error', texto: aClubError(e).message })
     } finally {
@@ -217,6 +243,8 @@ export default function Escanear() {
   }
 
   function cerrarCuenta() { setActual(null); ops.current = {}; limpiarFormularios() }
+  /** «✕»: mientras se guarda no se cierra (la respuesta caería sobre otra ficha). */
+  function cerrarPorToque() { if (!enVuelo.current) cerrarCuenta() }
 
   /**
    * Vuelve a leer la ficha del anfitrión después de una operación. Si se abrió por «Buscar» (o por «Tarjeta vieja») no hay
@@ -231,15 +259,23 @@ export default function Escanear() {
     } catch { setActual(null) }   // la operación ya quedó: sin ficha, se vuelve al inicio con el aviso de éxito
   }
 
-  const enVuelo = useRef(false)   // candado síncrono: el segundo toque llega antes de que se pinte el botón apagado
   async function confirmar() {
     if (!actual || enVuelo.current) return
     enVuelo.current = true
-    setEnviando(true); setErrAccion(null)
+    setEnviando(true)
+    if (!idRegistro) setErrAccion(null)   // en el cupón y la tarjeta, la duda queda a la vista hasta que haya respuesta
+    const opReg: Accion = beneficio === 'cupon' ? 'usar' : 'tarjeta'
+    if (idRegistro && pos) {
+      const hora = previo ?? new Date().toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Costa_Rica' })
+      anotarSinConfirmar(usuario, beneficio, idRegistro, { op: opDe(opReg), personas: Number(personas), pos, pax, hora })
+    }
+    // Con la pantalla ya cerrada nadie vio la respuesta: queda anotado, y al volver a escanear se muestra.
+    const resuelto = () => { if (idRegistro && vivo.current) borrarSinConfirmar(usuario, beneficio, idRegistro) }
     try {
       if (actual.kind === 'cupon') {
         const n = Number(personas)
         const s = await usarCupon(actual.codigo, n, pos!, opDe('usar'))
+        resuelto()
         setMsg(s?.pendientes > 0
           ? { tono: 'info', aplicar: 'cupon', texto: `Cupón registrado. Las ${n} ${n === 1 ? 'persona queda' : 'personas quedan'} pendientes de aprobación: ${actual.r.datos.referente} es anfitrión nuevo y pasó el tope del mes. Lo aprueba un manager en Miembros.` }
           : { tono: 'ok', aplicar: 'cupon', texto: `+${nPersonasTxt(n)} a ${actual.r.datos.referente}` })
@@ -266,13 +302,18 @@ export default function Escanear() {
       } else if (modoRef === 'tarjeta') {
         const n = Number(personas)
         await tarjetaManual(actual.r.datos.id, n, pos!, opDe('tarjeta'))
+        resuelto()
         setMsg({ tono: 'ok', aplicar: 'tarjeta', texto: `Tarjeta vieja: +${n} ${n === 1 ? 'persona' : 'personas'} a ${actual.r.datos.nombre}` })
         delete ops.current.tarjeta; limpiarFormularios()
         await refrescarFicha(actual)
       }
     } catch (e) {
       // El p_op se conserva: si fue la red, el reintento no duplica.
-      setErrAccion(aClubError(e)); setConfirmando(false)
+      const ce = aClubError(e)
+      if (!idRegistro) setErrAccion(ce)
+      else if (dejaDuda(ce.esRed, ce.message)) setErrAccion(new ErrorClub(ce.message, true))
+      else { resuelto(); setPrevio(null); setErrAccion(ce) }   // la base contestó que no: no quedó
+      setConfirmando(false)
     } finally {
       enVuelo.current = false; setEnviando(false)
     }
@@ -360,9 +401,9 @@ export default function Escanear() {
       )}
 
       {actual?.kind === 'cupon' && (
-        <PanelCupon a={actual} personas={personas} setPersonas={setPersonas} pos={pos} setPos={elegirPos} pax={pax} topeDia={topeDia}
+        <PanelCupon a={actual} personas={personas} setPersonas={cambiarPersonas} pos={pos} setPos={elegirPos} pax={pax} topeDia={topeDia}
           personasOk={personasOk} facturaOk={facturaOk} confirmando={confirmando} setConfirmando={setConfirmando}
-          enviando={enviando} err={errAccion} onConfirmar={confirmar} onCerrar={cerrarCuenta} />
+          enviando={enviando} err={errAccion} onConfirmar={confirmar} onCerrar={cerrarPorToque} previo={previo} onRevisar={() => setErrAccion(null)} />
       )}
 
       {actual?.kind === 'socio' && (
@@ -372,11 +413,14 @@ export default function Escanear() {
 
       {(actual?.kind === 'referente' || actual?.kind === 'canje') && (
         <PanelReferente a={actual} gestiona={gestiona} nota={nota} setNota={setNota}
-          modo={modoRef} setModo={m => { setModoRef(m); setCreditos(null); setConfirmando(false); setErrAccion(null) }}
-          creditos={creditos} setCreditos={setCreditos} personas={personas} setPersonas={setPersonas}
+          modo={modoRef} setModo={m => {
+            // Con la tarjeta enviándose o sin respuesta, cambiar de modo (o volver a tocar «Tarjeta vieja») no la destraba.
+            if (enVuelo.current || (modoRef === 'tarjeta' && (m === 'tarjeta' || errAccion?.esRed))) return
+            setModoRef(m); setCreditos(null); setConfirmando(false); setErrAccion(null) }}
+          creditos={creditos} setCreditos={setCreditos} personas={personas} setPersonas={cambiarPersonas}
           pos={pos} setPos={elegirPos} pax={pax} topeDia={topeDia} personasOk={personasOk} facturaOk={facturaOk}
           confirmando={confirmando} setConfirmando={setConfirmando} enviando={enviando} err={errAccion}
-          onConfirmar={confirmar} onCerrar={cerrarCuenta} />
+          onConfirmar={confirmar} onCerrar={cerrarPorToque} previo={previo} onRevisar={() => setErrAccion(null)} />
       )}
 
       {/* Mig 236: un anfitrión (referente, concierge o equipo) que no es socio suma el rol acá, sin otra ficha. */}
@@ -436,6 +480,12 @@ function Buscador({ q, setQ, onBuscar, buscando, resultados, elegir, rotulo, sin
   )
 }
 
+/** «del 21/12 · » si el pedido se abrió otro día (la clave es `pedido:<fecha>:<n>`); vacío si es de hoy. */
+function fechaPedido(clave: string | null | undefined): string {
+  const m = /^pedido:(\d{4})-?(\d{2})-?(\d{2}):/.exec(clave ?? '')
+  return m && `${m[1]}-${m[2]}-${m[3]}` !== todayCR() ? `del ${m[3]}/${m[2]} · ` : ''
+}
+
 /**
  * Pedido del PoS: lista de pedidos abiertos del local (puente, ~75 s). Un toque elige; el servidor guarda
  * el pedido y la hora del escaneo. Plan B si el pedido ya se cerró o la lista no carga: la lista de
@@ -481,27 +531,38 @@ function SelectorPedido({ v, set, modoTarjeta = false, compacto = false, fijo = 
   useEffect(() => { if (planB) cargarB() }, [planB, cargarB])
   const hora = (iso: string) => new Date(iso).toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Costa_Rica' })
   const solo = compacto && v !== null
+  const esFactura = solo ? v.modo === 'factura' : planB
+  // El número de pedido se reinicia cada día: puede haber dos abiertos con el mismo. Los distingue la clave.
+  const esEste = (p: PedidoAbierto) => v?.modo === 'pedido' && (v.clave ? v.clave === p.clave : v.pedido === p.pedido)
+  const enLista = planB ? facturas?.some(f => v?.modo === 'factura' && f.numero_factura === v.numero_factura) : pedidos?.some(esEste)
   const opcion = (sel: boolean) => ({ textAlign: 'left' as const, minHeight: 52, borderRadius: 8, cursor: 'pointer', padding: '0.6rem 0.8rem',
                                       border: `2px solid ${sel ? C.ink : C.border}`, background: sel ? C.paper : '#fff' })
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={labelStyle}>{planB ? 'Factura (plan B)' : 'Pedido'}</span>
-        {solo && <Btn variant="ghost" disabled={fijo} onClick={() => set(null)} style={{ color: C.ink, textDecoration: 'underline', padding: '0 0.4rem' }}>{planB ? 'Cambiar la factura' : 'Cambiar el pedido'}</Btn>}
+        <span style={labelStyle}>{esFactura ? 'Factura (plan B)' : 'Pedido'}</span>
+        {solo && <Btn variant="ghost" disabled={fijo} onClick={() => set(null)} style={{ color: C.ink, textDecoration: 'underline', padding: '0 0.4rem' }}>{esFactura ? 'Cambiar la factura' : 'Cambiar el pedido'}</Btn>}
       </div>
+      {/* Lo elegido se ve siempre, aunque la lista esté cargando o ya no lo traiga. */}
+      {solo && !enLista && (
+        <div style={opcion(true)}>
+          <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>{describirPos(v)}</div>
+          {v.modo === 'pedido' && <div style={{ fontSize: '0.8rem', color: C.muted }}>{fechaPedido(v.clave)}</div>}
+        </div>
+      )}
       {!planB && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {pedidos === null && <div style={{ color: C.muted }}>Cargando pedidos abiertos…</div>}
+          {!solo && pedidos === null && <div style={{ color: C.muted }}>Cargando pedidos abiertos…</div>}
           {pedidos?.map(p => {
-            const sel = v?.modo === 'pedido' && v.pedido === p.pedido
+            const sel = esEste(p)
             if (solo && !sel) return null
             return (
-              <button key={p.pedido} onClick={() => { if (!solo) set(posDePedido(p), p.pax) }} aria-pressed={sel} style={opcion(sel)}>
+              <button key={p.clave ?? p.pedido} onClick={() => { if (!solo) set(posDePedido(p), p.pax) }} aria-pressed={sel} style={opcion(sel)}>
                 <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>
                   {describirPedido(p)} · <span style={{ fontWeight: 500 }}>{p.salonero ?? 'sin salonero'}</span>
                 </div>
                 <div style={{ fontSize: '0.8rem', color: C.muted }}>
-                  {p.pax ? `${p.pax} pax · ` : ''}act. {hora(p.actualizado)}
+                  {fechaPedido(p.clave)}{p.pax ? `${p.pax} pax · ` : ''}act. {hora(p.actualizado)}
                 </div>
               </button>
             )
@@ -531,9 +592,9 @@ function SelectorPedido({ v, set, modoTarjeta = false, compacto = false, fijo = 
               Tiquetes que terminan en {buscado} (hoy y los 3 días anteriores).
             </div>
           )}
-          {facturas === null && <div style={{ color: C.muted }}>Cargando facturas…</div>}
-          {errB && <div style={{ color: C.red, fontSize: '0.85rem' }}>{errB}</div>}
-          {facturas?.length === 0 && !errB && (
+          {!solo && facturas === null && <div style={{ color: C.muted }}>Cargando facturas…</div>}
+          {!solo && errB && <div style={{ color: C.red, fontSize: '0.85rem' }}>{errB}</div>}
+          {!solo && facturas?.length === 0 && !errB && (
             <div style={{ color: C.muted, fontSize: '0.85rem' }}>
               {buscado ? MSG_TIQUETE_NO_APARECE
                 : modoTarjeta ? 'No hay facturas cobradas hoy en este local. Cobrá la cuenta en el PoS y tocá «Actualizar»; si es de otro día, buscala por número de tiquete.'
@@ -593,7 +654,11 @@ interface PanelBase {
   personas: string; setPersonas: (s: string) => void; pos: PosRef | null; setPos: (p: PosRef | null, pax?: number | null) => void
   pax: number | null; topeDia: number | null; personasOk: boolean; facturaOk: boolean; confirmando: boolean; setConfirmando: (b: boolean) => void
   enviando: boolean; err: ClubError | null; onConfirmar: () => void; onCerrar: () => void
+  previo: string | null; onRevisar: () => void
 }
+
+/** Enviando, sin respuesta o con un rechazo definitivo no se cambia el pedido. */
+const seleccionFija = (p: PanelBase) => p.enviando || (!!p.err && (p.err.esRed || esRechazoFinal(p.err.message)))
 
 /** Por qué hay que cargar las personas a mano, o null si el pedido ya las trajo. */
 const faltaPax = (pos: PosRef | null, pax: number | null) =>
@@ -601,8 +666,9 @@ const faltaPax = (pos: PosRef | null, pax: number | null) =>
 
 function PanelCupon({ a, ...p }: PanelBase & { a: Extract<Actual, { kind: 'cupon' }> }) {
   const d = a.r.datos
-  const linea =
-    d.referente_estado !== 'activo' ? MSG_REFERENTE_INACTIVO
+  // Si se está retomando un envío sin respuesta, el cupón puede figurar «usado» por ese mismo envío: lo dice el reintento.
+  const linea = p.previo ? null
+    : d.referente_estado !== 'activo' ? MSG_REFERENTE_INACTIVO
     : d.estado === 'usado'   ? `Este cupón ya se usó (${fmtFechaHora(d.usado_en)}): no suma personas; seguí con la cuenta normal.`
     : d.estado === 'vencido' ? `Cupón vencido el ${fmtFechaHora(d.vence_en)}: no suma personas; seguí con la cuenta normal.`
     : d.estado === 'anulado' ? 'Cupón anulado: no suma personas; seguí con la cuenta normal.'
@@ -627,10 +693,10 @@ function PanelCupon({ a, ...p }: PanelBase & { a: Extract<Actual, { kind: 'cupon
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <ConfirmarRegistro beneficio="cupon" elegido={p.pos !== null}
-            selector={<SelectorPedido v={p.pos} set={p.setPos} compacto fijo={p.enviando || !!p.err?.esRed} />}
+            selector={<SelectorPedido v={p.pos} set={p.setPos} compacto fijo={seleccionFija(p)} />}
             sinPax={faltaPax(p.pos, p.pax)} personas={p.personas} setPersonas={p.setPersonas} personasOk={p.personasOk}
             limite={limitePersonas('cupon', p.pax, p.topeDia)} registra={`+${nPersonasTxt(p.personas)} a ${d.referente}`}
-            enviando={p.enviando} err={p.err} onConfirmar={p.onConfirmar} />
+            enviando={p.enviando} err={p.err} previo={p.previo} onConfirmar={p.onConfirmar} onRevisar={p.onRevisar} />
         </div>
       )}
     </Card>
@@ -797,11 +863,11 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
                   excepción «Tarjeta vieja» para que la revise otra persona.
                 </div>
                 <ConfirmarRegistro beneficio="tarjeta" elegido={p.pos !== null}
-                  selector={<SelectorPedido v={p.pos} set={p.setPos} modoTarjeta compacto fijo={p.enviando || !!p.err?.esRed} />}
+                  selector={<SelectorPedido v={p.pos} set={p.setPos} modoTarjeta compacto fijo={seleccionFija(p)} />}
                   sinPax={faltaPax(p.pos, p.pax)} personas={p.personas} setPersonas={p.setPersonas} personasOk={p.personasOk}
                   limite={limitePersonas('tarjeta', p.pax, p.topeDia)}
                   registra={`Tarjeta vieja: +${p.personas} ${Number(p.personas) === 1 ? 'persona' : 'personas'} a ${d.nombre}`}
-                  enviando={p.enviando} err={p.err} onConfirmar={p.onConfirmar} />
+                  enviando={p.enviando} err={p.err} previo={p.previo} onConfirmar={p.onConfirmar} onRevisar={p.onRevisar} />
               </>
             ) : null}
           </div>

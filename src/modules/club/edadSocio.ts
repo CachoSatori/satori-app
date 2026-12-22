@@ -6,7 +6,7 @@
  */
 import type { EdadSocio } from '../../shared/api/club'
 
-/** «Validar socio»: hace falta si la persona no tiene la edad registrada (autoaltas de antes de la 159). */
+/** Primera visita: hace falta si la persona no tiene la edad registrada (autoaltas de antes de la 159). */
 export function pideEdadAlValidar(rol: EdadSocio | null | undefined): boolean {
   if (rol === undefined) return true
   return rol !== null && !rol.mayor_edad_en
@@ -15,7 +15,7 @@ export function pideEdadAlValidar(rol: EdadSocio | null | undefined): boolean {
 /**
  * Reactivar (Editar → Estado: de «Dado de baja» a «Activo»): hace falta si la persona tiene un rol de socio sin la edad
  * que VUELVE A ACTIVO. No vuelve si se dio de baja él mismo (portal); vuelve a pendiente si era una autoalta sin validar
- * (ahí la edad la pide «Validar socio»).
+ * (ahí la edad la pide su primera visita).
  */
 export function pideEdadAlReactivar(rol: EdadSocio | null | undefined, estadoAntes: 'activo' | 'baja' | undefined,
                                     estadoNuevo: 'activo' | 'baja'): boolean {

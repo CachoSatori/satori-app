@@ -11,8 +11,7 @@ import { configurarClubUrl } from './qrFormato'
 const rol = vi.hoisted(() => ({ v: 'owner' }))
 const api = vi.hoisted(() => ({
   getMiembros: vi.fn(), getSaldos: vi.fn(), getNegocios: vi.fn(), getRoles: vi.fn(), getMovimientos: vi.fn(),
-  getContacto: vi.fn(), codigoMiembro: vi.fn(), getLocalesClub: vi.fn(), getMisLocales: vi.fn(), tokenPortal: vi.fn(),
-  getSociosPorConfirmar: vi.fn(), getSolicitudesSocio: vi.fn(), getPendientesAprobacion: vi.fn(),
+  getContacto: vi.fn(), codigoMiembro: vi.fn(), getLocalesClub: vi.fn(), getMisLocales: vi.fn(), tokenPortal: vi.fn(),  getSolicitudesSocio: vi.fn(), getPendientesAprobacion: vi.fn(),
 }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: rol.v, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
@@ -35,7 +34,7 @@ function preparar(m: ClubMiembro, tel: string | null = '8000 0000') {
   api.getRoles.mockResolvedValue([rolSocio]); api.getMovimientos.mockResolvedValue([])
   api.getContacto.mockResolvedValue({ miembro_id: m.id, telefono: tel, email: null, optin_whatsapp: true, optin_email: false })
   api.codigoMiembro.mockResolvedValue('ABCDEFGHJ'); api.getLocalesClub.mockResolvedValue([])
-  api.getSociosPorConfirmar.mockResolvedValue([]); api.getSolicitudesSocio.mockResolvedValue([]); api.getPendientesAprobacion.mockResolvedValue([])
+  api.getSolicitudesSocio.mockResolvedValue([]); api.getPendientesAprobacion.mockResolvedValue([])
   api.tokenPortal.mockResolvedValue(TOK)
 }
 

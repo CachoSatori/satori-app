@@ -39,7 +39,7 @@ con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube e
 | 302 | #613 | `213519f8` | 18:21 |
 | 304 | #617 | `8d715d09` | 23:37 |
 
-La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303 no se usa (#614, frenado: toma número nuevo). La 305 está reservada para el #619. Próxima libre: 306. Todas las de la tabla son del 21-dic. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
+La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303 no se usa (#614, frenado: toma número nuevo). La 305 está reservada para el #619 (si la 306 del Club entra antes, se renumera). Próxima libre: 307. Todas las de la tabla son del 21-dic. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
 
 ## ☁️ Edge, Cloudflare y agentes
 

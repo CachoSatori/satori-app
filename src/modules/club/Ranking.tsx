@@ -1,6 +1,6 @@
 /**
  * Club → Ranking de socios por consumo (SPEC Club v2, ítem 7; mig 161). Solo owner y manager. Por socio: visitas,
- * venta respaldada (la de la mesa; una factura cuenta una vez), tiquete promedio, invitados (857), descuento estimado
+ * venta respaldada (la de la mesa; una factura cuenta una vez), tiquete promedio, invitados (artículo que ya no se marca), descuento estimado
  * y última visita. Ordenable; filtro por local y período (días CR). Sin teléfonos ni correos (la base no los manda).
  * Abrirlo y exportarlo quedan en club_auditoria: una fila por apertura de la pantalla (un id por apertura; los cambios
  * de filtro no dejan otra) y una por cada exporte. El CSV sale de una llamada aparte con `exporte`, no de lo que está
@@ -15,9 +15,10 @@ import { crcTxt, numTxt, ordenar, periodo, periodoValido, rankingCsv, type Colum
 
 const COLS: Array<{ c: Columna; t: string; izq?: boolean }> = [
   { c: 'nombre', t: 'Socio', izq: true }, { c: 'visitas', t: 'Visitas' }, { c: 'venta_respaldada_crc', t: 'Venta respaldada' },
-  { c: 'tiquete_promedio_crc', t: 'Tiquete promedio' }, { c: 'invitados', t: 'Invitados' },
+  { c: 'tiquete_promedio_crc', t: 'Tiquete promedio' }, { c: 'invitados', t: 'Invitados (hasta dic. 2026)' },
   { c: 'descuento_estimado_crc', t: 'Descuento (estimado)' }, { c: 'ultima_visita', t: 'Última visita' },
 ]
+/** 306: «Invitados» salía de un artículo del PoS que ya no se marca: la columna aparece solo en períodos que lo tienen. */
 const DEBOUNCE_MS = 500
 const td: React.CSSProperties = { textAlign: 'right', padding: '6px', borderTop: `1px solid ${C.border}`, whiteSpace: 'nowrap' }
 
@@ -71,6 +72,7 @@ export default function Ranking() {
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
   }
 
+  const conInvitados = (r?.totales.invitados ?? 0) > 0
   return (
     <div className="tips-body" style={{ maxWidth: 1000, display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
       <Card style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, alignItems: 'end' }}>
@@ -112,7 +114,7 @@ export default function Ranking() {
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
                 <thead><tr style={{ color: C.muted }}>
-                  {COLS.map(k => (
+                  {COLS.filter(k => k.c !== 'invitados' || conInvitados).map(k => (
                     <th key={k.c} style={{ textAlign: k.izq ? 'left' : 'right', padding: '4px 6px' }}
                         aria-sort={col === k.c ? (asc ? 'ascending' : 'descending') : 'none'}>
                       <button onClick={() => ordenarPor(k.c)}
@@ -132,7 +134,7 @@ export default function Ranking() {
                       <td style={td}>{numTxt(s.visitas)}</td>
                       <td style={td}>{crcTxt(s.venta_respaldada_crc)}</td>
                       <td style={td}>{crcTxt(s.tiquete_promedio_crc)}</td>
-                      <td style={td}>{numTxt(s.invitados)}</td>
+                      {conInvitados && <td style={td}>{numTxt(s.invitados)}</td>}
                       <td style={td}>{crcTxt(s.descuento_estimado_crc)}</td>
                       <td style={td}>{fmtFecha(s.ultima_visita)}</td>
                     </tr>
@@ -143,7 +145,7 @@ export default function Ranking() {
                   <td style={td}>{numTxt(r.totales.visitas)}</td>
                   <td style={td}>{crcTxt(r.totales.venta_respaldada_crc)}</td>
                   <td style={td}></td>
-                  <td style={td}>{numTxt(r.totales.invitados)}</td>
+                  {conInvitados && <td style={td}>{numTxt(r.totales.invitados)}</td>}
                   <td style={td}>{crcTxt(r.totales.descuento_estimado_crc)}</td>
                   <td style={td}></td>
                 </tr></tfoot>

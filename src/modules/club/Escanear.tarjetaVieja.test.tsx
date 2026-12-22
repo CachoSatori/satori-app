@@ -86,8 +86,7 @@ describe('Escanear · «Tarjeta vieja»', () => {
     await waitFor(() => expect(api.resolverMiembro).toHaveBeenCalledWith('m1'))
     // la ficha abre en «Tarjeta vieja» (el camino de siempre), sin código de QR (CLUB-AUD-30)
     expect(await screen.findByText(/La tarjeta de papel del anfitrión/)).toBeTruthy()
-    // (16-nov, decisión del dueño) en el PoS se marca «PROMO CLUB 10 %», como con el cupón
-    expect(screen.getByText(/marcá el artículo «PROMO CLUB 10 %» \(vale ₡0: es la marca\), como con el cupón/)).toBeTruthy()
+    expect(screen.queryByText(/marcá el artículo|PROMO CLUB/)).toBeNull()   // 306: nadie marca artículos del Club
     expect(screen.getByText(/excepción «Tarjeta vieja»/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Tarjeta vieja' })).toBeTruthy()
     expect(screen.queryByText(/Tarjeta f[ií]sica/)).toBeNull()

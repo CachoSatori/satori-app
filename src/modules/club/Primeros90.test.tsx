@@ -21,7 +21,7 @@ import Escanear from './Escanear'
 const base: QueAplicar = {
   visita_id: 'v1', socio: 'Socio Ficticio', estado: 'aplica', porcentaje: 10,
   cortesias: [{ id: 'k1', codigo: 'P1', nombre: 'Bebida Ficticia', motivo: 'promo' }],
-  texto: '10 % LC + 1 cortesía: Bebida Ficticia', avisos: [], articulo_lc: '856', repetida: false, promo: 'Local Club',
+  texto: '10 % LC + 1 cortesía: Bebida Ficticia', avisos: [], repetida: false, promo: 'Local Club',
 }
 
 async function visitaDeSocio(res: QueAplicar) {
@@ -86,7 +86,7 @@ describe('Promociones · config de la cortesía especial (mig 168)', () => {
     render(<ConfigPrimeros90 owner />)
     expect(await screen.findByText('apagada')).toBeTruthy()
     expect(screen.getByText(/no hay una cortesía especial cargada y activa/)).toBeTruthy()
-    expect(screen.getByText(/cuenta solo si su factura se cerró con el 856 o el 857/)).toBeTruthy()
+    expect(screen.getByText(/cuenta solo si cruza con una factura cobrada/)).toBeTruthy()
     const encender = screen.getByText('Encender').closest('button') as HTMLButtonElement
     expect(encender.disabled).toBe(true)
     expect(screen.queryByText(/Bebida Apagada/)).toBeNull()

@@ -3,8 +3,7 @@
 > **Firma del dueño con el SHA de cabeza del PR** y Gate verde de ese SHA. Entra por **merge → Branching** (regla 1). Rama
 > `claude/proveedor-sin-factura-fisica`, con las pantallas en el mismo PR (una firma y una validación).
 >
-> **Numeración:** la 306 la usa el #631 (ya aplicada en staging). Si la 307 entra antes que la 306, la 306 queda por debajo del
-> último del ledger y **se renumera** en su PR. La guarda de la 307 no depende de la 306.
+> **Numeración:** va después de la 306 (#631, ya mergeado). La guarda de la 307 no depende de la 306.
 
 ## Por qué
 
@@ -59,7 +58,7 @@ Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `34f6c5160d
 
 ```sql
 begin read only;
-select max(version) from supabase_migrations.schema_migrations;                         -- antes 304 o 306 · después 307
+select max(version) from supabase_migrations.schema_migrations;                         -- antes 306 · después 307
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
  where pronamespace = 'public'::regnamespace
    and proname in ('_fe_sueltas_calc', 'fe_sueltas', 'fe_sueltas_resumen', 'fe_conciliacion', 'proveedor_sin_factura_fisica_marcar')

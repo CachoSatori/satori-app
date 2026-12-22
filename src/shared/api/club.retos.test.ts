@@ -10,7 +10,7 @@ import { conPremioDeReto, elegirLocal, type QueAplicar } from './club'
 
 const base: QueAplicar = {
   visita_id: 'v1', socio: 'Socio Ficticio', estado: 'aplica', porcentaje: 10, cortesias: [],
-  texto: '10 % LC', avisos: ['Aviso de la visita.'], articulo_lc: '856', repetida: false, promo: 'Local Club',
+  texto: '10 % LC', avisos: ['Aviso de la visita.'], repetida: false, promo: 'Local Club',
 }
 
 describe('conPremioDeReto (mig 169)', () => {

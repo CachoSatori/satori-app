@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Mig 181 · tope del socio por comida (firma del dueño 16-nov, opción B): una visita con beneficio en el almuerzo y una en
 // la cena, en cualquier Satori. La base decide; la caja muestra en ROJO qué comida ya usó y desde cuándo lo vuelve a tener,
-// sin el 856 ni la cortesía. Textos con datos ficticios.
+// sin beneficio ni cortesía. Textos con datos ficticios.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import type { QueAplicar } from '../../shared/api/club'
@@ -15,12 +15,12 @@ vi.mock('../../shared/api/club', async orig => ({ ...(await orig<typeof import('
 
 import Escanear from './Escanear'
 
-const REGLA = 'Una visita con beneficio en el almuerzo y una en la cena, en cualquier Satori. Si viene con otro socio, puede ir como su invitado (857).'
+const REGLA = 'Una visita con beneficio en el almuerzo y una en la cena, en cualquier Satori. Si viene con otro socio, puede ir como su invitado.'
 const yaUso = (comida: 'almuerzo' | 'cena'): QueAplicar => ({
   visita_id: null, socio: 'Socio Ficticio', estado: 'ya_uso_hoy', porcentaje: 0, cortesias: [],
   texto: comida === 'almuerzo' ? 'Ya usó su beneficio del almuerzo hoy: NO aplicar beneficio' : 'Ya usó su beneficio de la cena hoy: NO aplicar beneficio',
   avisos: [comida === 'almuerzo' ? 'Vuelve a tenerlo en la cena, desde las 16:00.' : 'Vuelve a tenerlo mañana en el almuerzo.', REGLA],
-  articulo_lc: '856', repetida: false, promo: null, comida,
+  repetida: false, promo: null, comida,
   vuelve: comida === 'almuerzo' ? 'Vuelve a tenerlo en la cena, desde las 16:00.' : 'Vuelve a tenerlo mañana en el almuerzo.',
 })
 
@@ -53,13 +53,13 @@ describe('Caja · tope del socio por comida (mig 181)', () => {
     api.buscarFacturas.mockResolvedValue([])
   })
 
-  it('ya usó el almuerzo: rojo, dice qué comida y desde qué hora vuelve; sin 856 ni cortesía', async () => {
+  it('ya usó el almuerzo: rojo, dice qué comida y desde qué hora vuelve; sin beneficio ni cortesía', async () => {
     await visitaDeSocio(yaUso('almuerzo'))
     expect(screen.getByText('Ya usó su beneficio del almuerzo hoy: NO aplicar beneficio')).toBeTruthy()
     expect(screen.getByText('Vuelve a tenerlo en la cena, desde las 16:00.')).toBeTruthy()
     expect(screen.getByText(REGLA)).toBeTruthy()
     expect(recuadro()).toMatch(/--t-red/)
-    expect(screen.queryByText(/Marcá el artículo 856/)).toBeNull()
+    expect(screen.queryByText(/Marcá/)).toBeNull()
   })
 
   it('ya usó la cena: rojo y «Vuelve a tenerlo mañana en el almuerzo.»', async () => {

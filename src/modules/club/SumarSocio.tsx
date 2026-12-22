@@ -1,10 +1,9 @@
 /**
  * «Sumar como socio» (mig 236; decisión del dueño, 7-dic): una persona que ya está en el Club como referente, concierge
- * o del equipo suma el rol de socio del Local Club SIN una ficha nueva. Antes la caja no tenía botón: «Validar socio»
- * exige el rol pendiente y «Nuevo socio» obliga a tipear de nuevo nombre y WhatsApp (con otro número, otra ficha).
+ * o del equipo suma el rol de socio del Local Club SIN una ficha nueva. Antes la caja no tenía botón: «Nuevo socio» obliga a tipear de nuevo nombre y WhatsApp (con otro número, otra ficha).
  *
  * Mismas garantías que el alta en caja: «Verifiqué que es local» y «Es mayor de 18» obligatorios (la base los exige),
- * queda activo provisional y lo confirma otro manager u owner, la solicitud abierta queda atendida y todo queda en la
+ * queda activo y sin plazo (306), la solicitud abierta queda atendida y todo queda en la
  * auditoría. No toca sus otros roles, créditos ni movimientos. El link del portal NO cambia: se dice en la pantalla.
  *
  * Aparece en la caja (Escanear, ficha del anfitrión), en la ficha de Miembros y en «Solicitudes para atender en caja».
@@ -27,8 +26,9 @@ export function FormSumarSocio({ miembro, nombre, onHecho, onCancelar, local }: 
   async function sumar() {
     setEnviando(true); setErr(null)
     try {
-      const r = local ? await socioSumarRol(miembro, verifico, mayor, local) : await socioSumarRol(miembro, verifico, mayor)
-      await onHecho(textoSumado(nombre, r.provisional_hasta))
+      if (local) await socioSumarRol(miembro, verifico, mayor, local)
+      else await socioSumarRol(miembro, verifico, mayor)
+      await onHecho(textoSumado(nombre))
     } catch (e) { setErr(aClubError(e).message) }
     finally { setEnviando(false) }
   }

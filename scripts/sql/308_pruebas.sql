@@ -401,7 +401,71 @@ select pg_temp.r('V2 script invertido (la cédula antes que la unión): el dispa
 select pg_temp.r('V4 script en orden: con un aviso frena el disparador; sin avisos une, mueve la cédula y la marca pasa', x = 'UNION_APAGA_AVISOS 1 igual' and y = '->si:20'
   and (select s.cedula is null and not s.is_active from public.suppliers s where s.id = pg_temp.k('W15'))
   and (select s.cedula = pg_temp.ced(75) from public.suppliers s where s.id = pg_temp.k('W16')), concat_ws(' | ', x, y)) from _v4;
-select pg_temp.r('S2 ninguna de estas pruebas (tampoco las uniones) tocó cash_movements (I5)', (select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) from public.cash_movements m) = (select h from _cm0));
+-- ── el script y lo que deja de avisar con razón (ronda 4) ──────────────────────────────────────────────────────────────
+-- X1 → X2, con foto y pago del mismo monto: queda conciliada, une · X3 → X4, con dos fotos que calzan: por revisar, une. Los demás A ya
+-- estaban de baja (sus facturas avisan como «no conocemos al emisor»): X5 (10 días) → X6 (marca 45): aborta · X7 (dos de 10 días, una
+-- calza con foto y pago) → X8 (marca 45): aborta y cuenta 1, en orden e invertido · X9 (1 día) → X10: une · X11 (1 día) → X12 (marca
+-- 45): aborta · X13 (3 días) → X14: une y sigue avisando · X15 (10 días, de servicio) → X16: aborta y dice que es por el servicio
+select pg_temp.prov('X' || n, 76 + n) from generate_series(1, 16) n;
+update public.suppliers set cedula = null where id in (select pg_temp.k('X' || n * 2) from generate_series(1, 8) n);
+update public.suppliers set is_active = false where id in (select pg_temp.k('X' || n) from unnest(array[5, 7, 9, 11, 13, 15]) n);
+select pg_temp.fe(k, 76 + e, d, t) from (values ('J1', 1, 10, 5001), ('J3', 3, 5, 5003), ('J5', 5, 10, 5005), ('J7', 7, 10, 5007), ('J7b', 7, 10, 7007),
+  ('J9', 9, 1, 5009), ('J11', 11, 1, 5011), ('J13', 13, 3, 5013), ('J15', 15, 10, 5015)) x(k, e, d, t);
+insert into public.fe_lineas (comprobante_id, numero_linea, cabys, detalle, cantidad, unidad, precio_unitario, monto_total, subtotal, impuesto_neto, total_linea)
+values (pg_temp.k('J15'), 1, '8300000000000', 'Servicio de prueba 308', 1, 'Sp', 5015, 5015, 5015, 0, 5015);
+select pg_temp.marcar('OW', 'X' || n, true, 45) from unnest(array[6, 8, 12]) n;
+create function pg_temp.recepcion(n integer, prov text, dias integer, total numeric) returns void language plpgsql as $f$   -- pago a `prov` con su foto
+declare i uuid := ('00000000-0000-4000-8307-00000000e' || lpad(n::text, 3, '0'))::uuid;
+begin
+  insert into public.cash_movements (id, created_by, movement_type, amount_crc, description, status, location_id, supplier_id)
+  values (i, pg_temp.k('OW'), 'egreso_mercaderia', total, 'Pago de prueba 308', 'aprobado', 'p308a', pg_temp.k(prov));
+  insert into public.documents (image_path, sha256, tipo, raw_json, estado, linked_movement_id, created_at)
+  values ('prueba-308/' || n || '.jpg', md5('foto-308-' || n), 'factura', jsonb_build_object('tipo', 'factura', 'moneda', 'CRC', 'total', total), 'procesado', i, now() - make_interval(days => dias));
+end $f$;
+select pg_temp.recepcion(1, 'X2', 10, 5001), pg_temp.recepcion(2, 'X4', 5, 5003), pg_temp.recepcion(3, 'X4', 5, 5003), pg_temp.recepcion(4, 'X8', 10, 5007);
+create function pg_temp.avisan() returns text language sql as $f$   -- las J que avisan, y en qué quedaron la conciliada y la de revisar
+  select concat_ws(' ', (select string_agg(k.k, ',' order by k.k collate "C") from public._fe_sueltas_avisan() x join _k308 k on k.id = x.comprobante_id where k.k ~ '^J'),
+    (select string_agg(x ->> 'estado', ',' order by x ->> 'total') from jsonb_array_elements(pg_temp.como(pg_temp.k('OW'), 'public.fe_conciliacion(null, 120)') -> 'comprobantes') x
+      where (x ->> 'id')::uuid in (pg_temp.k('J1'), pg_temp.k('J3')))) $f$;
+create function pg_temp.casos4() returns text language sql as $f$
+  select concat_ws(' | ', pg_temp.avisan(), pg_temp.script('X1', 'X2'), pg_temp.script('X3', 'X4'), pg_temp.script('X5', 'X6'), pg_temp.script('X7', 'X8'), pg_temp.script('X7', 'X8', 'invertido'),
+    pg_temp.script('X9', 'X10'), pg_temp.script('X11', 'X12'), pg_temp.script('X13', 'X14'), pg_temp.script('X15', 'X16'), pg_temp.avisan()) $f$;
+create function pg_temp.probar4() returns text language plpgsql as $f$
+begin
+  begin raise exception '%', pg_temp.casos4(); exception when others then return sqlerrm; end;
+end $f$;
+create function pg_temp.esperado4() returns text language sql as $f$
+  select 'J1,J11,J13,J15,J3,J5,J7,J7b,J9 espera_recepcion,espera_recepcion | ->- | ->- | UNIR 1 igual | UNIR 1 igual | UNIR 1 igual | ->- | UNIR 1 igual | ->- | UNIR 1 igual | J11,J13,J15,J5,J7,J7b conciliada,para_revisar'::text $f$;
+create function pg_temp.mutar_script(p_nombre text, p_de text, p_a text) returns void language plpgsql as $f$
+declare v text;
+begin
+  if pg_temp.probar4() is distinct from pg_temp.esperado4() then insert into _m308 values (p_nombre || ' (sin mutar ya no se cumple)', false); return; end if;
+  begin
+    if (select position(p_de in t) from _unir) = 0 then raise exception 'ancla no encontrada'; end if;
+    update _unir set t = replace(t, p_de, p_a);
+    v := pg_temp.probar4();
+    raise exception '%', case when v = pg_temp.esperado4() then 'MUT:se_cumple' else 'MUT:cae' end;
+  exception when others then
+    insert into _m308 values (p_nombre || case when sqlerrm like 'MUT:%' then '' else ' (' || left(sqlerrm, 90) || ')' end, sqlerrm = 'MUT:cae');
+  end;
+end $f$;
+select pg_temp.mutar_script('m24 cuenta también las resueltas', 'c.estado in (''espera_recepcion'', ''fe_sin_recepcion'', ''servicio_por_confirmar'')', 'true');
+select pg_temp.mutar_script('m25 la recepción por revisar cuenta como perdida', 'c.estado in (''espera_recepcion'', ''fe_sin_recepcion'', ''servicio_por_confirmar'')', 'c.estado <> ''conciliada''');
+select pg_temp.mutar_script('m26 la de 1 día frena aunque no haya marca', '(c.dias >= 3 or c.marca)', 'true');
+select pg_temp.mutar_script('m27 la de 1 día no frena aunque la calle la marca', '(c.dias >= 3 or c.marca)', 'c.dias >= 3');
+select pg_temp.mutar_script('m28 no mira el servicio por confirmar', ', ''servicio_por_confirmar'') and', ') and');
+select pg_temp.mutar_script('m29 sin el cinturón', 'if v_n > 0 then', 'if false then');
+select pg_temp.r('Y1 conciliada une · por revisar une · callada por la marca aborta · mezcla aborta y cuenta 1, en orden e invertida · de baja con 1 día une · con marca aborta · 3 días une y avisa · servicio aborta',
+  a = pg_temp.esperado4() and b = a, b) from pg_temp.probar4() a, lateral (select pg_temp.casos4() b where a is not null) z;
+create function pg_temp.motivo(a text, b text) returns text language plpgsql as $f$   -- el motivo que da el script, tal cual
+begin
+  execute (select replace(replace(x.t, '00000000-0000-0000-0000-00000000000a', pg_temp.k(a)::text), '00000000-0000-0000-0000-00000000000b', pg_temp.k(b)::text) from _unir x);
+  return 'unió';
+exception when others then return substring(sqlerrm from 'Motivo: (.*)$'); end $f$;
+select pg_temp.r('Y2 el mensaje dice la causa verdadera', x ~ '^1 por la marca del que queda: [^·]*$' and y ~ '^1 quedarían como servicio por confirmar[^·]*$', concat_ws(' | ', x, y))
+  from (select pg_temp.motivo('X5', 'X6') x, pg_temp.motivo('X15', 'X16') y) z;
+select pg_temp.r('S2 ninguna de estas pruebas (tampoco las uniones) tocó cash_movements (I5)', (select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) from public.cash_movements m
+  where m.id::text not like '00000000-0000-4000-8307-00000000e%') = (select h from _cm0));
 
 -- ── vuelta atrás ─────────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@308R@@   (aquí va el cuerpo del rollback sin begin/commit)
@@ -431,8 +495,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m308;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 49 or v_mut_mal > 0 then
-    raise exception '308-FALLAN: pasaron % de % (esperados 49) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 51 or v_mut_mal > 0 then
+    raise exception '308-FALLAN: pasaron % de % (esperados 51) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '308-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

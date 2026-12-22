@@ -57,8 +57,19 @@ la lista con avisos que nadie puede resolver con una foto.
   - **Sin ningún dueño activo** y con marcas de por medio, la unión no se hace y lo dice. Sin marcas no lo necesita: une como siempre.
   - **Script de unión:** [`scripts/sql/308_unir_proveedores.sql`](../../scripts/sql/308_unir_proveedores.sql), que reemplaza los pasos 3 a 5
     de PASE-231 §6 (los pasos 1 y 2 van antes). Orden: [1] guarda qué facturas avisan · [2] une, escribiendo `fusionado_en` · [3] mueve
-    la cédula · [4] compara, y si falta algún aviso aborta todo. Con [3] antes de [2] el disparador no ve lo que se apaga: lo frena [4].
-    Una unión escrita a mano por la API no tiene ese cinturón: ahí cuida solo el disparador.
+    la cédula · [4] compara, y si una factura **sin resolver** dejó de avisar aborta todo. Con [3] antes de [2] el disparador no ve lo que se apaga: lo frena [4].
+  - **Qué cuenta [4] como perdida:** la que sigue sin resolver según el Cruce de compras (`espera_recepcion`, `fe_sin_recepcion` o
+    `servicio_por_confirmar`) y dejó de avisar. **No cuenta** la que al unir quedó conciliada o con recepción por revisar (la factura
+    estaba en uno y la foto con el pago en el otro: es lo más común).
+  - **Si el que se apaga ya estaba de baja**, sus facturas avisan como «No conocemos al emisor» desde el primer día. Al unir ya se sabe
+    de quién son: las de 0 a 2 días se callan y vuelven a avisar a los 3, y eso no frena. Sí frena si el que queda tiene una marca, o si
+    la factura pasa a «servicio por confirmar», que no avisa. El mensaje dice cuál de las dos causas es y qué hacer.
+  - **El disparador es más estricto que [4]:** con marca en el que queda, frena antes de mover la cédula y cuenta también las que al unir
+    quedarían conciliadas. Es del lado seguro: nada cambia y se resuelve como dice el mensaje.
+  - **Lo que este control no ve:** mover la cédula a mano a un proveedor marcado también apaga avisos, sin freno ni rastro de cuántos. Pasa
+    al cambiarla por la API, o en Cruce de compras → «Proveedor de…» (solo el dueño), que vincula el emisor a otro proveedor. Antes de
+    hacerlo, mirar en «Facturas sueltas» si ese emisor tiene facturas que avisan. Una unión escrita a mano por la API tampoco tiene [4]:
+    ahí cuida solo el disparador.
   - No toca Caja ni pagos. La marca de la 272 y las cuentas de la 275 siguen sin pasar solas.
 - **Entre el deploy y la migración:** la ficha dice «Esta marca todavía no se puede usar…» y lo demás funciona igual.
 - **No cambia:** `fe_conciliacion`, el cruce, Caja, pagos, pendientes (I5: no escribe `cash_movements`), la 272, la 288, sagrados.
@@ -81,8 +92,8 @@ Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `e45c5b6fb6
 - **Prod (solo lectura, 22-dic ~14:30 -06:00):** ledger 304 · las 4 huellas de «antes» coinciden · la tabla no existe.
 - **Staging, primera versión (22-dic, transacción descartada, sin dejar datos):** `scripts/sql/308_pruebas.py` (entonces 307) → **OK, 38 casos**; caen las **7
   mutaciones**; vuelta atrás (`308_rollback.sql`) devuelve los cuerpos con las huellas de la 274.
-- **Versión actual (22-dic, ronda 3), staging**, transacción descartada: **OK, 49 casos**, caen las **23 mutaciones**, vuelta atrás y
-  reaplicación ok; lista 69 ms y resumen 65 ms con 300 facturas. Antes y después, iguales: ledger 307, funciones, disparadores, Caja y
+- **Versión actual (22-dic, ronda 4: cambió solo el script de unión), staging**, transacción descartada: **OK, 51 casos**, caen las
+  **29 mutaciones**, vuelta atrás y reaplicación ok; lista 70 ms y resumen 67 ms con 300 facturas. Antes y después, iguales: ledger 307, funciones, disparadores, Caja y
   proveedores. También en Postgres 16 local, en una base sin movimientos de caja. «Sin dueño activo» se probó cambiando el rol que
   busca la función (la base no deja apagar al último dueño).
 - **Renumeración:** los cuerpos de la 308 difieren de los probados en staging solo en el número dentro de comentarios y mensajes

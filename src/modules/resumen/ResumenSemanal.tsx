@@ -6,6 +6,8 @@ import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { supabase } from '../../shared/api/supabase'
+import { COLUMNAS_POZO, leerPozos } from '../../shared/api/pozoPropinas'
+import type { TurnoPozo } from '../../shared/utils/pozoPropinas'
 import { todayCR, fi } from '../../shared/utils'
 import { ventasDelRango } from '../ventas/ventasFuente'
 import { ventasDeLaSemana } from './ventasSemana'
@@ -58,14 +60,12 @@ async function fetchWeek(from: string, to: string): Promise<WeekSnapshot> {
   const { dias } = await ventasDelRango(from, to)
   const { ventaNeta, ventaBruta, pax, promPax, days, salMap } = ventasDeLaSemana(dias)
 
-  // Propinas
+  // Propinas: el pozo de cada turno cerrado (el total guardado al cerrar, con la electrónica de cada salonero)
   const { data: tipSess } = await supabase
-    .from('tip_sessions').select('pool_efectivo_crc,pool_efectivo_usd,exchange_rate,pool_barra_crc,pool_barra_electronico_crc')
+    .from('tip_sessions').select(COLUMNAS_POZO)
     .eq('status','closed').gte('session_date', from).lte('session_date', to)
-  let propinas = 0
-  for (const s of (tipSess ?? []) as Array<{pool_efectivo_crc:number;pool_efectivo_usd:number;exchange_rate:number;pool_barra_crc:number;pool_barra_electronico_crc:number}>) {
-    propinas += (s.pool_efectivo_crc ?? 0) + (s.pool_efectivo_usd ?? 0) * (s.exchange_rate ?? 640) + (s.pool_barra_crc ?? 0) + (s.pool_barra_electronico_crc ?? 0)
-  }
+  const pozos = await leerPozos((tipSess ?? []) as unknown as TurnoPozo[])
+  const propinas = [...pozos.values()].reduce((a, b) => a + b, 0)
 
   const sortedDays = [...days].sort((a, b) => b.ventaNeta - a.ventaNeta)
   const topSal = Object.entries(salMap)

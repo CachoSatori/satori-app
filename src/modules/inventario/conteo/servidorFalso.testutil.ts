@@ -7,7 +7,7 @@ import { parsearCatalogo, type CatalogoConteo, type LineaEnvio } from './conteoL
 import type { ItemCola, ResultadoEnvio } from './colaConteo'
 
 interface LugarCrudo { id: string; productos: { id: string }[]; envio?: unknown; [k: string]: unknown }
-interface Vigente { tipo: 'parcial' | 'completo'; lineas: Map<string, LineaEnvio & { en: string }>; noEsta?: Map<string, string> }
+interface Vigente { tipo: 'parcial' | 'completo'; lineas: Map<string, LineaEnvio & { en: string }>; noEsta?: Map<string, string>; aprobado?: boolean }
 
 export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unknown }) {
   const vigentes = new Map<string, Vigente>()
@@ -38,9 +38,11 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
       if (sinSenal) return { ok: false, error: 'sin señal', red: true }
       return { ok: true, data: parsearCatalogo({ ...crudo, lugares: crudo.lugares.map(l => {
         const v = vigentes.get(l.id)
-        return v ? { ...l, envio: { tipo: v.tipo, aprobado: false, reconteo: false, reconteo_motivo: null,
+        // como la 302: «aprobado» solo si está completo, y de un aprobado completo NO vienen los números
+        const cerrado = !!v?.aprobado && v.tipo !== 'parcial'
+        return v ? { ...l, envio: { tipo: v.tipo, aprobado: cerrado, reconteo: false, reconteo_motivo: null,
           no_esta: [...(v.noEsta?.keys() ?? [])],
-          lineas: [...v.lineas.values()].map(x => ({ ...x, en: undefined })) } } : l
+          lineas: (cerrado ? [] : [...v.lineas.values()]).map(x => ({ ...x, en: undefined })) } } : l
       }) })! }
     },
     async enviar(item: ItemCola): Promise<ResultadoEnvio> {

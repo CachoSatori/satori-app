@@ -1,7 +1,7 @@
 // Cierre del conteo por el jefe del área (mig 307) · lógica pura: leer lo que manda la base y decir qué falta. La base decide
 // todo (quién cierra, qué vale, qué sale); acá solo se muestra. Nunca stock, costo ni proveedor.
 import { horaCR, dateCR } from '../../../shared/utils'
-import { fechaLarga, numeroTexto, resuelto, type Area, type LugarConteo } from './conteoLogica'
+import { fechaLarga, numeroTexto, resuelto, valorTexto, type Area, type LugarConteo } from './conteoLogica'
 import type { ItemCola } from './colaConteo'
 import type { Borrador } from './almacenAparato'
 
@@ -33,10 +33,12 @@ export interface Cierre {
   reabierto: { en: string; motivo: string; por: string | null; solo: boolean } | null
   correo: { estado: EstadoCorreo; en: string | null; error: string | null; contador: boolean | null }
 }
+/** `yaVale`: gerencia ya aprobó todo lo contado ese día (`undefined` = no se pudo saber). Lo completa `useCierre`; la base no lo manda. */
+export interface Anterior { fecha: string; yaVale?: boolean }
 export interface VerCierre {
   disponible: boolean; fecha: string; huella: string; sePuedeContar: boolean; cierre: Cierre | null
   /** El conteo de antes, si quedó sin cerrar (el día 1 y los lunes cambian la fecha). */
-  anterior: { fecha: string } | null
+  anterior: Anterior | null
   jefes: { id: string; nombre: string }[]; resumen: ResumenCierre
 }
 
@@ -91,14 +93,20 @@ export const textoAparte = (x: LugarAparte): string => (x.motivo === 'sin_produc
   : `Lugar dado de baja sin conteo: ${x.nombre}. Por eso el stock no arranca de este conteo; el próximo ya no lo pide.`)
 export const claveDistinto = (l: LugarCierre, d: Distinto): string => `${l.id}:${d.producto_id}`
 
-/** Qué se dice de un lugar que no queda bien cerrado ('' = nada). */
-export function textoLugar(l: LugarCierre): string {
+/** ¿Todo lo contado ya vale sin que el jefe cierre? Un lugar que nadie contó no cambia nada: de una fecha pasada ya no se cuenta. */
+export const todoVale = (r: ResumenCierre): boolean => {
+  const vale = (l: LugarCierre) => l.estado === 'vale' || l.estado === 'vale_a_medias' || l.estado === 'vale_reconteo'
+  return r.lugares.some(vale) && r.lugares.every(l => vale(l) || l.estado === 'sin_contar')
+}
+
+/** Qué se dice de un lugar que no queda bien cerrado ('' = nada). `sePuedeContar`: si no, no se pide contar ni terminar nada. */
+export function textoLugar(l: LugarCierre, sePuedeContar = true): string {
   const motivo = l.motivoReconteo ? ` («${l.motivoReconteo}»)` : ''
   switch (l.estado) {
     case 'sin_contar': return 'Nadie lo contó.'
     case 'reconteo': return `Pidieron contarlo de nuevo${motivo} y todavía no llegó: lo contado antes no vale.`
     case 'vale_reconteo': return `Pidieron contarlo de nuevo${motivo} y todavía no llegó: sigue valiendo el anterior.`
-    default: if (l.estado === 'vale_a_medias' && l.faltan.length === 0) return 'Vale, pero quedó a medias: tocá «Terminar conteo» para que valga completo.'
+    default: if (l.estado === 'vale_a_medias' && l.faltan.length === 0) return sePuedeContar ? 'Vale, pero quedó a medias: tocá «Terminar conteo» para que valga completo.' : 'Vale lo contado; quedó a medias.'
       return l.faltan.length > 0 ? `Contados ${l.contados} de ${l.total}.` : ''
   }
 }
@@ -125,9 +133,23 @@ export function textoCorreo(c: Cierre): { texto: string; mal: boolean } {
 export interface SinMandar { cola: string[]; rechazados: string[]; borradores: { id: string; nombre: string }[] }
 /** Números tecleados y sin guardar. Traban el cierre SOLO si ese lugar todavía se puede contar: en uno que ya vale completo, o de una
  *  fecha que ya cerró, no hay forma de mandarlos. Esos no se borran ni se callan: se avisan. */
-export function separarBorradores(f: SinMandar, v: VerCierre): { traban: string[]; noEntran: string[] } {
-  const bloqueado = (id: string) => !v.sePuedeContar || v.resumen.lugares.find(l => l.id === id)?.bloqueado === true
-  return { traban: f.borradores.filter(b => !bloqueado(b.id)).map(b => b.nombre), noEntran: f.borradores.filter(b => bloqueado(b.id)).map(b => b.nombre) }
+export function separarBorradores(f: SinMandar, v: VerCierre): { traban: string[]; noEntran: string[]; yaValian: string[] } {
+  const vale = (id: string) => v.resumen.lugares.find(l => l.id === id)?.bloqueado === true
+  const bloqueado = (id: string) => !v.sePuedeContar || vale(id)
+  return { traban: f.borradores.filter(b => !bloqueado(b.id)).map(b => b.nombre), noEntran: f.borradores.filter(b => bloqueado(b.id) && !vale(b.id)).map(b => b.nombre), yaValian: f.borradores.filter(b => vale(b.id)).map(b => b.nombre) }
+}
+/** Lo tecleado en este aparato en un lugar que ya no se abre (el jefe cerró en otra tablet, o ya se aprobó): producto por producto, para
+ *  poder pasarlo. Lo que es igual a lo que ya tiene la base no se avisa. De un lugar aprobado completo la base no manda los números
+ *  (302): `sinComparar`, puede que ya estén contados igual y el texto lo dice. */
+export interface NoEntro { id: string; nombre: string; lineas: string[]; sinComparar: boolean }
+export function noEntraron(lugares: readonly LugarConteo[], borrador: (l: LugarConteo) => Borrador | null, noSeAbre: (l: LugarConteo) => boolean): NoEntro[] {
+  return lugares.filter(noSeAbre).flatMap(l => {
+    const enBase = new Map((l.envio?.lineas ?? []).map(x => [x.producto_id, x.cantidad]))
+    const lineas = Object.entries(borrador(l)?.valores ?? {}).filter(([p, v]) => resuelto(v)
+      && !(v.no_esta ? l.envio?.no_esta?.includes(p) : enBase.get(p) === v.cantidad))
+      .map(([p, v]) => { const x = l.productos.find(y => y.id === p); return `${x?.nombre ?? 'Un producto'}: ${valorTexto(v)}${v.no_esta || !x ? '' : ` ${x.unidad}`}` })
+    return lineas.length > 0 ? [{ id: l.id, nombre: l.nombre, lineas, sinComparar: l.envio?.aprobado === true }] : []
+  })
 }
 export function sinMandar(p: { lugares: readonly LugarConteo[]; cola: readonly ItemCola[]; local: string; area: Area; fecha: string; borrador: (l: LugarConteo) => Borrador | null }): SinMandar {
   const deArea = p.cola.filter(i => i.local === p.local && i.area === p.area && i.fecha_catalogo === p.fecha)

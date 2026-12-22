@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-// D6 A (14-nov, firmada) · /alta: «mayor de 18» obligatorio y cumpleaños día/mes opcional con permiso explícito.
+// D6 A (14-nov, firmada) · /alta: «mayor de 18» obligatorio. E8 (22-dic): el alta no pide cumpleaños (se da en el portal),
+// dice el beneficio y trae el aviso plegado con su casilla obligatoria.
 // Se monta la página real (main.ts) con Turnstile y la API simulados; se mira qué manda a /api/alta.
 import { test, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { validarCumple, diaMesValido } from './cumple'
 import { TEXTOS } from './i18n'
+import { BENEFICIO_ALTA } from './beneficio'
 
 const t = TEXTOS.es
 const llamadas: Array<{ url: string; body: Record<string, unknown> | null }> = []
@@ -27,26 +29,40 @@ beforeAll(async () => {
 })
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-function llenar({ mayor = true, dia = '', mes = '', permiso = false } = {}) {
+function llenar({ mayor = true, ok = true } = {}) {
   $<HTMLInputElement>('a-nombre').value = 'Ana Prueba'
   $<HTMLInputElement>('a-wa').value = '80000020'
-  $<HTMLInputElement>('a-ok').checked = true
+  $<HTMLInputElement>('a-ok').checked = ok
   $<HTMLInputElement>('a-mayor').checked = mayor
-  $<HTMLSelectElement>('a-cdia').value = dia
-  $<HTMLSelectElement>('a-cmes').value = mes
-  $<HTMLInputElement>('a-cpermiso').checked = permiso
 }
 const enviar = () => document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
 const altas = () => llamadas.filter(l => l.url.endsWith('/api/alta'))
 
 beforeEach(() => { llamadas.length = 0; document.querySelectorAll('.aviso.err').forEach(e => e.remove()) })
 
-test('la página muestra la casilla de edad, el cumpleaños (día, 12 meses) y su permiso', () => {
+test('el alta pide lo mínimo: nombre, WhatsApp, edad y aviso; no pide cumpleaños', () => {
   expect(document.body.textContent).toContain(t.alta_mayor)
-  expect(document.body.textContent).toContain(t.alta_cumple)
-  expect(document.body.textContent).toContain(t.alta_cumple_permiso)
-  expect($<HTMLSelectElement>('a-cdia').options.length).toBe(32)   // «—» + 1..31
-  expect($<HTMLSelectElement>('a-cmes').options.length).toBe(13)   // «—» + 12 meses
+  expect(document.body.textContent).not.toMatch(/cumpleaños \(opcional\)/i)
+  expect([...document.querySelectorAll('form input, form select')].map(e => e.id)).toEqual(['a-nombre', 'a-wa', 'a-mayor', 'a-ok'])
+  // el consentimiento y la edad los marca la persona: ninguna casilla viene marcada
+  expect([...document.querySelectorAll<HTMLInputElement>('form input[type=checkbox]')].map(e => e.checked)).toEqual([false, false])
+})
+
+test('el alta dice el beneficio antes del formulario, en ES y EN', () => {
+  const b = document.querySelector('.beneficio')!
+  expect(b.textContent).toBe(t.alta_beneficio(BENEFICIO_ALTA))
+  expect(b.compareDocumentPosition(document.querySelector('form')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const n = BENEFICIO_ALTA.match(/\d+/)![0]
+  for (const l of ['es', 'en'] as const) expect(TEXTOS[l].alta_beneficio(BENEFICIO_ALTA)).toContain(n)
+})
+
+test('el aviso de privacidad está plegado, completo, y sin aceptarlo no se envía', async () => {
+  const d = document.querySelector<HTMLDetailsElement>('details.aviso-priv')!
+  expect(d.hasAttribute('open')).toBe(false)
+  for (const p of t.alta_aviso.split('\n')) expect(d.textContent).toContain(p)
+  llenar({ ok: false }); enviar(); await Promise.resolve()
+  expect(altas()).toHaveLength(0)
+  expect(document.body.textContent).toContain(t.alta_falta)
 })
 
 test('sin «mayor de 18» no se envía y avisa', async () => {
@@ -57,16 +73,7 @@ test('sin «mayor de 18» no se envía y avisa', async () => {
   expect(document.body.textContent).toContain(t.alta_mayor_falta)
 })
 
-test('cumpleaños sin permiso, o fecha inexistente: no se envía', async () => {
-  llenar({ dia: '3', mes: '4', permiso: false }); enviar(); await Promise.resolve()
-  expect(altas()).toHaveLength(0)
-  expect(document.body.textContent).toContain(t.alta_cumple_falta)
-  llenar({ dia: '31', mes: '4', permiso: true }); enviar(); await Promise.resolve()
-  expect(altas()).toHaveLength(0)
-  expect(document.body.textContent).toContain(t.alta_cumple_invalido)
-})
-
-test('con edad y sin cumpleaños: manda mayor_edad true y ninguna clave de cumpleaños', async () => {
+test('con edad: manda mayor_edad true y ninguna clave de cumpleaños', async () => {
   llenar()
   enviar()
   await vi.waitFor(() => expect(altas()).toHaveLength(1))
@@ -74,18 +81,6 @@ test('con edad y sin cumpleaños: manda mayor_edad true y ninguna clave de cumpl
   expect(b.mayor_edad).toBe(true)
   expect(b.acepto).toBe('v1.4')
   expect(Object.keys(b).filter(k => k.startsWith('cumple'))).toEqual([])
-})
-
-test('con cumpleaños 29-feb y permiso: lo manda como números, con permiso true', async () => {
-  document.body.innerHTML = '<main id="app"></main><p id="aviso"></p>'
-  vi.resetModules(); await import('./main')
-  await vi.waitFor(() => expect(document.getElementById('a-mayor')).toBeTruthy())
-  await new Promise(r => setTimeout(r, 0))   // Turnstile (simulado) entrega el token
-  llamadas.length = 0
-  llenar({ dia: '29', mes: '2', permiso: true })
-  enviar()
-  await vi.waitFor(() => expect(altas()).toHaveLength(1))
-  expect(altas()[0].body).toMatchObject({ mayor_edad: true, cumple_dia: 29, cumple_mes: 2, cumple_permiso: true })
 })
 
 test('validarCumple / diaMesValido: vacío = sin cumpleaños; 29-feb sí; 30-feb, 31-abr y mes 13 no', () => {

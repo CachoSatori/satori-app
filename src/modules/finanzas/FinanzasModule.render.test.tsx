@@ -61,6 +61,7 @@ describe('Finanzas · real y presupuesto', () => {
     expect(screen.getByRole('status').textContent).toMatch(/Faltan gastos reales.*Una cuenta.*Alquiler ficticio/)
     expect(tarjeta('Utilidad neta')).toContain('Faltan gastosPresupuesto')
     expect(tarjeta('Utilidad bruta')).toContain('₡ 550')
+    expect(tarjeta('Gastos')).toContain('Sin cargarPresupuesto₡ 200')   // no «₡ 0»
     expect(fila('Alquiler ficticio')[2].textContent).toBe('Sin cargar')
     expect(rgb(fila('Alquiler ficticio')[3].style.color)).toBe(gris)
     expect(fila('Utilidad Neta')[2].textContent).toBe('Faltan gastos')

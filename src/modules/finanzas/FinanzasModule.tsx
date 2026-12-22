@@ -30,7 +30,8 @@ function Kpi({ label, periodo, rotulo, real, presupuesto }: { label: string; per
   const chico = { fontSize: '0.62rem', color: '#a89f8c' }
   return (
     <div role="group" aria-label={label} style={{ background: INK, borderRadius: 3, padding: '0.7rem 0.95rem', minWidth: 150, flex: '1 1 150px' }}>
-      <div style={{ fontSize: '0.58rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#a89f8c', marginBottom: '0.3rem' }}>{label} · {periodo}</div>
+      <div style={{ fontSize: '0.58rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: '#a89f8c', marginBottom: '0.15rem' }}>{label}</div>
+      <div style={{ ...chico, marginBottom: '0.3rem' }}>{periodo}</div>
       <div style={chico}>{rotulo}</div>
       <div style={{ fontSize: real.esAviso ? '0.82rem' : '1.05rem', fontWeight: 700, color: real.color ?? '#f0ece4', fontFamily: 'var(--font-serif)' }}>{real.texto}</div>
       <div style={{ ...chico, marginTop: '0.35rem' }}>Presupuesto</div>
@@ -167,6 +168,8 @@ export default function FinanzasModule() {
   const motivoSinUtilidad = (secciones: string[]) => motivoSinReal
     ?? (!hayPresupuesto ? 'Sin comprobar' : sinReal.some(a => secciones.includes(a.section ?? '')) ? 'Faltan gastos' : null)
   const sinBruta = motivoSinUtilidad(['cogs']), sinNeta = motivoSinUtilidad(['cogs', 'expenses'])
+  // un costo o gasto en cero no quiere decir que no hubo: nadie lo cargó
+  const motivoGasto = (n: number) => motivoSinReal ?? (n === 0 ? 'Sin cargar' : null)
   const aviso = (texto: string): Dato => ({ texto, color: '#e0b860', esAviso: true })
   const real = (n: number, motivo: string | null, color?: string): Dato => (motivo ? aviso(motivo) : { texto: fi(n), color })
   const ppto = (n: number): Dato => ({ texto: hayPresupuesto ? fi(n) : 'Sin cargar' })
@@ -174,9 +177,9 @@ export default function FinanzasModule() {
   const rotulo = rotuloReal(year, month, hoy)
   const tarjetas: { label: string; real: Dato; presupuesto: Dato }[] = [
     { label: 'Ingresos', real: real(totals.act.income, motivoSinReal), presupuesto: ppto(totals.bud.income) },
-    { label: 'Costo de ventas', real: real(totals.act.cogs, motivoSinReal, '#c89a9a'), presupuesto: ppto(totals.bud.cogs) },
+    { label: 'Costo de ventas', real: real(totals.act.cogs, motivoGasto(totals.act.cogs), '#c89a9a'), presupuesto: ppto(totals.bud.cogs) },
     { label: 'Utilidad bruta', real: real(totals.act.gross, sinBruta, signo(totals.act.gross)), presupuesto: ppto(totals.bud.gross) },
-    { label: 'Gastos', real: real(totals.act.exp, motivoSinReal, '#c89a9a'), presupuesto: ppto(totals.bud.exp) },
+    { label: 'Gastos', real: real(totals.act.exp, motivoGasto(totals.act.exp), '#c89a9a'), presupuesto: ppto(totals.bud.exp) },
     { label: 'Utilidad neta', real: real(totals.act.net, sinNeta, signo(totals.act.net)), presupuesto: ppto(totals.bud.net) },
   ]
   const filaUtilidad = (nombre: string, bud: number, act: number, motivo: string | null, style: CSSProperties) => (
@@ -244,7 +247,7 @@ export default function FinanzasModule() {
           {!motivoSinReal && sinReal.length > 0 && (
             <div role="status" style={AVISO}>
               <strong>Faltan gastos reales.</strong> {sinReal.length === 1 ? 'Una cuenta' : `${sinReal.length} cuentas`} con presupuesto {sinReal.length === 1 ? 'no tiene' : 'no tienen'} gasto
-              registrado en algún mes de {periodo}: {sinReal.slice(0, 3).map(a => a.name).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
+              registrado en {month === 0 ? `algún mes de ${year}` : periodo}: {sinReal.slice(0, 3).map(a => a.name).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
               Por eso no se muestra la utilidad real que las incluye.
             </div>
           )}

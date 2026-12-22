@@ -5,7 +5,7 @@ import type { Area } from './conteoLogica'
 import type { Cierre, VerCierre } from './cierreLogica'
 import type { FuenteCierre } from './CerrarConteo'
 
-type Guardado = Pick<VerCierre, 'disponible' | 'fecha' | 'cierre'>
+type Guardado = Pick<VerCierre, 'disponible' | 'fecha' | 'cierre' | 'anterior'>
 const clave = (local: string, area: Area) => `inv.conteo.cierre:${local}:${area}`
 function leerGuardado(local: string, area: Area): Guardado | null {
   try { const v = JSON.parse(globalThis.localStorage?.getItem(clave(local, area)) ?? 'null') as Guardado | null; return v && typeof v.fecha === 'string' ? v : null } catch { return null }
@@ -26,14 +26,14 @@ export function useCierre(fuente: FuenteCierre | undefined, area: Area | null, l
     const r = await fuente.ver(area)
     if (turno.current !== mio) return
     if (!r.ok) { setEstado({ area, dato: r.red ? leerGuardado(local, area) : null }); return }
-    const { disponible, fecha, cierre } = r.data
-    aplicar(area, disponible ? { disponible, fecha, cierre } : null)
+    const { disponible, fecha, cierre, anterior } = r.data
+    aplicar(area, disponible ? { disponible, fecha, cierre, anterior } : null)
     // se cerró y el correo no llegó a pedirse (se fue la señal justo ahí): se pide una vez, solo
     if (cierre && !cierre.reabierto && cierre.correo.estado === 'pendiente' && !pedidos.current.has(cierre.id)) {
       pedidos.current.add(cierre.id)
       await fuente.correo(cierre.id)
       const otra = await fuente.ver(area)
-      if (turno.current === mio && otra.ok && otra.data.disponible) aplicar(area, { disponible: true, fecha: otra.data.fecha, cierre: otra.data.cierre })
+      if (turno.current === mio && otra.ok && otra.data.disponible) aplicar(area, { disponible: true, fecha: otra.data.fecha, cierre: otra.data.cierre, anterior: otra.data.anterior })
     }
   }, [fuente, area, local, aplicar])
   useEffect(() => {
@@ -49,7 +49,7 @@ export function useCierre(fuente: FuenteCierre | undefined, area: Area | null, l
     if (!area) return
     turno.current++
     pedidos.current.add(c.id)
-    setEstado(e => { const v = { disponible: true, fecha: e?.dato?.fecha ?? '', cierre: c }; guardar(local, area, v); return { area, dato: v } })
+    setEstado(e => { const v = { disponible: true, fecha: e?.dato?.fecha ?? '', cierre: c, anterior: e?.dato?.anterior ?? null }; guardar(local, area, v); return { area, dato: v } })
   }, [area, local])
 
   return { dato: estado && estado.area === area ? estado.dato : null, leer, poner }

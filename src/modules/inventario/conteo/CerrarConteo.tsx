@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
-import { claveDistinto, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, type Cierre, type SinMandar, type VerCierre } from './cierreLogica'
+import { claveDistinto, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type SinMandar, type VerCierre } from './cierreLogica'
 import type { PedidoCierre, ResultadoCierre } from '../../../shared/api/invCierre'
 
 export interface FuenteCierre {
-  ver: (area: Area) => Promise<ResultadoCierre<VerCierre>>
+  /** Sin `fecha`: el conteo actual. */
+  ver: (area: Area, fecha?: string) => Promise<ResultadoCierre<VerCierre>>
   cerrar: (area: Area, p: PedidoCierre) => Promise<ResultadoCierre<Cierre>>
   /** Manda o reenvía el correo. No lanza. */
   correo: (cierre: string) => Promise<boolean>
@@ -15,7 +16,9 @@ export interface FuenteCierre {
 
 const listado = (xs: readonly string[]) => xs.join(', ')
 
-export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrado, onVolver }: {
+export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, onCerrado, onVolver }: {
+  /** El conteo anterior que quedó sin cerrar; sin ella, el actual. */
+  fecha?: string
   area: Area; fuente: FuenteCierre; empleado: string | null; nuevoId: () => string
   /** Manda lo que este aparato tenga en la cola y dice qué quedó sin mandar. */
   mandar: () => Promise<SinMandar>
@@ -36,7 +39,7 @@ export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrad
 
   const cargar = useCallback(async () => {
     const quedo = await mandar()
-    const r = await fuente.ver(area)
+    const r = await fuente.ver(area, fecha)
     if (!vivo.current) return
     setFalta(quedo)
     setPreguntando(false)
@@ -45,7 +48,7 @@ export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrad
     setVer(r.data)
     setConfirmados(new Set())
     setQuien(q => (q && r.data.jefes.some(j => j.id === q) ? q : r.data.jefes.find(j => j.id === empleado)?.id ?? null))
-  }, [area, fuente, mandar, empleado])
+  }, [area, fecha, fuente, mandar, empleado])
   // una sola vez al entrar; después, con «Mirar de nuevo»
   const cargarRef = useRef(cargar)
   useEffect(() => { void Promise.resolve().then(() => cargarRef.current()) }, [])
@@ -55,7 +58,7 @@ export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrad
     setCerrando(true); setAviso(null)
     id.current ??= nuevoId()
     const confirmar = ver.resumen.lugares.flatMap(l => l.distintos.filter(d => !d.confirmado && confirmados.has(claveDistinto(l, d))).map(d => ({ lugar_id: l.id, producto_id: d.producto_id })))
-    const r = await fuente.cerrar(area, { id: id.current, empleado: quien, huella: ver.huella, aMedias, confirmar })
+    const r = await fuente.cerrar(area, { id: id.current, fecha: ver.fecha, empleado: quien, huella: ver.huella, aMedias, confirmar })
     if (!vivo.current) return
     setCerrando(false)
     if (r.ok) { onCerrado(r.data); return }
@@ -78,14 +81,15 @@ export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrad
   )
   if (!ver) return <section className="cnt-paso" data-testid="cerrar-conteo">{titulo}<p className="cnt-nota" role="status">Mandando lo que falta y revisando…</p></section>
 
+  const borradores = falta ? separarBorradores(falta, ver) : { traban: [], noEntran: [] }
   const trabas = falta ? [
     ...(falta.cola.length > 0 ? [{ t: `Falta mandar: ${listado(falta.cola)}.`, d: 'Sale solo cuando haya señal. Después se puede cerrar.' }] : []),
     ...(falta.rechazados.length > 0 ? [{ t: `Hay un envío que no se pudo mandar: ${listado(falta.rechazados)}.`, d: 'Volvé: arriba dice por qué. Contalo de nuevo o descartalo.' }] : []),
-    ...(falta.borradores.length > 0 ? [{ t: `Hay números sin guardar en: ${listado(falta.borradores)}.`, d: 'Volvé y tocá «Terminar conteo», o entrá al lugar y guardá.' }] : []),
+    ...(borradores.traban.length > 0 ? [{ t: `Hay números sin guardar en: ${listado(borradores.traban)}.`, d: 'Volvé y tocá «Terminar conteo», o entrá al lugar y guardá.' }] : []),
   ] : []
   const r = ver.resumen
   const completo = quedaCompleto(r, confirmados)
-  const faltantes = r.lugares.reduce((x, l) => x + l.faltan.length, 0)
+  const faltantes = r.lugares.reduce((x, l) => x + pendientesDe(l, confirmados).length, 0)
   const sinConfirmar = r.lugares.filter(l => l.estado === 'a_confirmar' && l.distintos.some(d => !d.confirmado && !confirmados.has(claveDistinto(l, d))))
   const nada = r.contados === 0 && r.lugares.every(l => l.estado === 'sin_contar')
 
@@ -96,6 +100,7 @@ export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrad
       {completo ? <p>Está todo contado. Queda cerrado y le avisa al contador por correo.</p>
         : <p data-testid="a-medias-detalle">{faltantes > 0 && <><strong>{faltantes === 1 ? 'Queda 1 producto sin número' : `Quedan ${faltantes} productos sin número`}</strong> (no es cero). </>}Vale lo que sí se contó, y el contador recibe por correo la lista de lo que falta.</p>}
       {sinConfirmar.length > 0 && <Aviso tipo="atencion" titulo={`No va a valer: ${listado(sinConfirmar.map(l => l.nombre))}.`}>Tiene números muy distintos a la vez pasada que no marcaste.</Aviso>}
+      {r.aparte.map(x => <Aviso key={x.nombre} tipo="atencion" titulo={textoAparte(x)} />)}
       <div className="cnt-pie">
         <button type="button" className="cnt-accion primaria" disabled={cerrando} onClick={() => void cerrar(!completo)}>{cerrando ? 'Cerrando…' : completo ? 'Sí, cerrar' : 'Sí, cerrar a medias'}</button>
         <button type="button" className="cnt-accion" disabled={cerrando} onClick={() => setPreguntando(false)}>Todavía no</button>
@@ -109,13 +114,15 @@ export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrad
       <p className="cnt-cierre-cuenta" data-testid="cierre-cuenta"><strong>{r.contados} de {r.total}</strong> productos · <strong>{r.lugaresContados} de {r.lugaresTotal}</strong> lugares</p>
       {aviso && <Aviso tipo="error" titulo={aviso} />}
       {trabas.map(x => <Aviso key={x.t} tipo="error" titulo={x.t}>{x.d}</Aviso>)}
+      {borradores.noEntran.length > 0 && <Aviso tipo="atencion" titulo={`Hay números sin mandar que no entran: ${listado(borradores.noEntran)}.`}>{ver.sePuedeContar ? 'Ese lugar ya vale completo. Si el número de esta tablet es el bueno, pedile al encargado el reconteo.' : 'Esa fecha ya no se puede contar: quedan sin número.'}</Aviso>}
+      {r.aparte.map(x => <Aviso key={x.nombre} tipo="atencion" titulo={textoAparte(x)} />)}
       {completo && trabas.length === 0 && <Aviso tipo="hecho" titulo="Está todo contado." />}
       <ul className="cnt-cierre-lugares">
         {r.lugares.map(l => (
           <li key={l.id} className="cnt-bloque" data-testid={`cierre-${l.id}`}>
-            <p><strong>{l.nombre}</strong>{textoLugar(l) ? <> · {textoLugar(l)}</> : l.distintos.length === 0 && ' ✓'}</p>
-            {l.faltan.length > 0 && <p className="cnt-cierre-faltan"><span className="cnt-nota">Falta:</span> {listado(l.faltan)}</p>}
-            {l.salen.length > 0 && <p className="cnt-nota">Al cerrar salen de este lugar, porque dijeron que no están acá: <strong>{listado(l.salen)}</strong>.</p>}
+            <p><strong>{l.nombre}</strong>{textoLugar(l) ? <> · {textoLugar(l)}</> : l.distintos.length === 0 && pendientesDe(l).length === 0 && ' ✓'}</p>
+            {pendientesDe(l, confirmados).length > 0 && <p className="cnt-cierre-faltan"><span className="cnt-nota">Falta:</span> {listado(pendientesDe(l, confirmados))}</p>}
+            {l.salen.length > 0 && valeAlCerrar(l, confirmados) && <p className="cnt-nota">Al cerrar salen de este lugar, porque dijeron que no están acá: <strong>{listado(l.salen)}</strong>.</p>}
             {l.quedan.map(q => <p key={q.nombre} className="cnt-nota"><strong>{q.nombre}</strong>: dijeron que no está acá{q.antes ? `, pero antes habían contado ${q.antes}` : ', pero después lo volvieron a poner'}. Se queda, sin número.</p>)}
             {l.distintos.map(d => (
               d.confirmado ? <p key={d.producto_id} className="cnt-nota"><strong>{d.nombre}</strong>: {textoDistinto(d)}. Muy distinto, ya confirmado.</p> : (
@@ -142,7 +149,7 @@ export function CerrarConteo({ area, fuente, empleado, nuevoId, mandar, onCerrad
         {deNuevo('Mirar de nuevo')}{volver}
       </div>
       {nada && <p className="cnt-nota">Todavía no hay nada contado para cerrar.</p>}
-      {!completo && !nada && ver.sePuedeContar && <p className="cnt-nota">Si podés, volvé y contá lo que falta: cerrado completo, el stock arranca de este conteo.</p>}
+      {!completo && !nada && ver.sePuedeContar && faltantes > 0 && <p className="cnt-nota">Si podés, volvé y contá lo que falta: cerrado completo, el stock arranca de este conteo.</p>}
     </section>
   )
 }

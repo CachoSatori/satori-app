@@ -20,7 +20,7 @@ const CRUDO = { local: 'l', area: 'cocina', hoy: '2026-12-28', fecha_conteo: '20
 
 function armar() {
   const srv = servidorFalso(structuredClone(CRUDO))
-  const b = { cierres: [] as Record<string, unknown>[], raro: false, cortar: false, falta: false, hayRed: true, correoOk: true }
+  const b = { cierres: [] as Record<string, unknown>[], raro: false, cortar: false, falta: false, hayRed: true, correoOk: true, lugar: {} as Record<string, object>, aparte: [] as object[], anterior: null as { fecha: string } | null, contable: true }
   const resumen = () => {
     const lugares = CRUDO.lugares.map(l => {
       const v = srv.vigentes.get(l.id)
@@ -28,11 +28,11 @@ function armar() {
       const raro = b.raro && l.id === 'L1' && !!v
       return { id: l.id, nombre: l.nombre, total: l.productos.length, contados: l.productos.length - faltan.length, faltan, salen: [], quedan: [],
         distintos: raro ? [{ producto_id: 'p1', nombre: 'Salsa ficticia', unidad: 'botella', cantidad: 90, confirmado: false, fecha: '2026-12-21', vez_pasada: 9 }] : [],
-        estado: !v ? 'sin_contar' : raro ? 'a_confirmar' : v.tipo === 'completo' ? 'listo' : 'a_medias', reconteo_motivo: null }
+        estado: !v ? 'sin_contar' : raro ? 'a_confirmar' : v.tipo === 'completo' || faltan.length === 0 ? 'listo' : 'a_medias', reconteo_motivo: null, ...b.lugar[l.id] }
     })
-    return { total: 3, contados: lugares.reduce((n, l) => n + l.contados, 0), lugares_total: 2, lugares_contados: lugares.filter(l => l.contados > 0).length, lugares }
+    return { total: 3, contados: lugares.reduce((n, l) => n + l.contados, 0), lugares_total: 2, lugares_contados: lugares.filter(l => l.contados > 0).length, lugares, aparte: b.aparte }
   }
-  const crudoVer = () => { const r = resumen(); return { disponible: true, fecha: '2026-12-28', huella: JSON.stringify(r), se_puede_contar: true, resumen: r, cierre: b.cierres.at(-1) ?? null, jefes: [{ id: 'e2', nombre: 'Jefa F.' }] } }
+  const crudoVer = (fecha?: string) => { const r = resumen(); return { disponible: true, fecha: fecha ?? '2026-12-28', anterior: fecha ? null : b.anterior, huella: JSON.stringify(r), se_puede_contar: b.contable && !fecha, resumen: r, cierre: fecha ? null : b.cierres.at(-1) ?? null, jefes: [{ id: 'e2', nombre: 'Jefa F.' }] } }
   const correo = vi.fn(async (id: string) => { const c = b.cierres.find(x => x.id === id)!; c.correo = { estado: b.correoOk ? 'enviado' : 'fallo', en: b.correoOk ? '2026-12-28T16:06:00Z' : null, error: b.correoOk ? null : 'resend_500', contador: true }; return b.correoOk })
   const cerrar = vi.fn(async (_a: string, p: PedidoCierre) => {
     if (!b.hayRed) return { ok: false as const, red: true, error: 'Sin señal' }
@@ -44,7 +44,7 @@ function armar() {
     if (b.cortar) { b.cortar = false; return { ok: false as const, red: true, error: 'Sin señal' } }
     return { ok: true as const, data: parsearVer({ cierre: b.cierres.at(-1) }).cierre as Cierre }
   })
-  const ver = vi.fn(async () => (b.falta ? { ok: false as const, falta: true, error: 'x' } : !b.hayRed ? { ok: false as const, red: true, error: 'Sin señal' } : { ok: true as const, data: parsearVer(crudoVer()) }))
+  const ver = vi.fn(async (_a?: string, fecha?: string) => (b.falta ? { ok: false as const, falta: true, error: 'x' } : !b.hayRed ? { ok: false as const, red: true, error: 'Sin señal' } : { ok: true as const, data: parsearVer(crudoVer(fecha)) }))
   let n = 0
   const fuente: FuenteConteo = { modo: 'aparato', local: 'l', areas: ['cocina'], almacen: almacenMemoria(), cadaMs: 0, catalogo: srv.catalogo, enviar: srv.enviar,
     vezPasada: async () => ({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }), nuevoId: () => `id-${++n}`, ahora: () => new Date('2026-12-28T15:00:00Z'), cierre: { ver, cerrar, correo } }
@@ -225,6 +225,87 @@ describe('lo demás', () => {
     expect(quedaCompleto(v.resumen, new Set())).toBe(false)
     expect(quedaCompleto(parsearVer({ resumen: { lugares: [] } }).resumen, new Set())).toBe(false)
     const c = parsearVer({ cierre: { id: 'x', correo: { estado: 'enviado', contador: false } } }).cierre!
-    expect(textoCorreo(c).texto).toMatch(/falta configurar el del contador/)
+    expect(textoCorreo(c).texto).toMatch(/no le llegó al contador/)
+    expect(textoCorreo(c).mal).toBe(true)
+  })
+})
+
+describe('ronda 2 del verificador', () => {
+  const borrador = (lugar: string, fecha = '2026-12-28') => localStorage.setItem(`inv.conteo.borrador:aparato:l:${lugar}:${fecha}`, JSON.stringify({ empleado_id: 'e1', v: 2, actualizado: 'x', valores: { [lugar === 'L1' ? 'p1' : 'p2']: linea('p1', 8) } }))
+  it('todo contado con «Guardar y seguir», sin «Terminar conteo»: se cierra COMPLETO', async () => {
+    const s = armar()
+    const u = await abrir(s, 'Jefa F.')
+    for (const [lugar, n] of [[/Heladera/, 1], [/Estante/, 2]] as const) {
+      await u.click(await screen.findByRole('button', { name: lugar }))
+      for (let i = 0; i < n; i++) { await u.click(screen.getByRole('button', { name: '5' })); await u.click(screen.getByRole('button', { name: /^Listo/ })) }
+      await u.click(screen.getByTestId('guardar-seguir'))
+      await waitFor(() => expect(s.srv.recibidos.length).toBeGreaterThanOrEqual(n))
+      if (screen.queryByRole('button', { name: '‹ Lugares' })) await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
+    }
+    expect(s.srv.recibidos.every(i => i.envio.tipo === 'parcial')).toBe(true)
+    await u.click(await boton())
+    await u.click(await screen.findByRole('button', { name: 'Cerrar conteo' }))
+    expect(screen.queryByRole('button', { name: 'Cerrar a medias' })).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    await screen.findByTestId('cierre-hecho')
+    expect(s.cerrar.mock.calls[0][1]).toMatchObject({ aMedias: false, fecha: '2026-12-28' })
+  })
+  it('números sin mandar de un lugar que ya vale completo: avisa, no traba y no los borra', async () => {
+    const s = armar(); contar(s); s.b.lugar = { L1: { estado: 'vale', bloqueado: true } }; borrador('L1')
+    const u = await abrir(s, 'Jefa F.')
+    await u.click(await boton())
+    expect(await screen.findByText('Hay números sin mandar que no entran: Heladera.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Cerrar conteo' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(localStorage.getItem('inv.conteo.borrador:aparato:l:L1:2026-12-28')).toContain('8')
+  })
+  it('si ese lugar tiene reconteo pedido o está a medias, SÍ traba (se puede contar)', async () => {
+    const s = armar(); contar(s); s.b.lugar = { L1: { estado: 'vale_reconteo', bloqueado: false } }; borrador('L1')
+    const u = await abrir(s, 'Jefa F.')
+    await u.click(await boton())
+    expect(await screen.findByText('Hay números sin guardar en: Heladera.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Cerrar a medias' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+  it('la fecha ya no se puede contar: lo tecleado se avisa y no traba', async () => {
+    const s = armar(); contar(s, false); s.b.contable = false; borrador('L2')
+    const u = await abrir(s, 'Jefa F.')
+    await u.click(await boton())
+    expect((await screen.findByText('Hay números sin mandar que no entran: Estante.')).closest('div')!.textContent).toMatch(/quedan sin número/)
+    expect((screen.getByRole('button', { name: 'Cerrar a medias' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+  it('«no está acá»: sale solo si el lugar vale; si no, falta. Al marcar el número raro, pasa a salir', async () => {
+    const s = armar(); contar(s); s.b.raro = true; s.b.lugar = { L1: { salen: [{ id: 'x', nombre: 'Queso ficticio' }] }, L2: { estado: 'reconteo', salen: [{ id: 'y', nombre: 'Miel ficticia' }] } }
+    const u = await abrir(s, 'Jefa F.')
+    await u.click(await boton())
+    const l1 = await screen.findByTestId('cierre-L1'), l2 = screen.getByTestId('cierre-L2')
+    expect(l2.textContent).toMatch(/Falta:.*Miel ficticia \(dijeron que no está acá\)/)
+    expect(l2.textContent).not.toMatch(/Al cerrar salen/)
+    expect(l1.textContent).toMatch(/Falta:.*Queso ficticio/)
+    await u.click(within(l1).getByRole('checkbox'))
+    expect(l1.textContent).toMatch(/Al cerrar salen.*Queso ficticio/)
+    expect(l1.textContent).not.toMatch(/Falta:/)
+  })
+  it('lugar sin productos: lo dice y no ofrece cerrar «completo»', async () => {
+    const s = armar(); contar(s); s.b.aparte = [{ nombre: 'Bodega vacía', motivo: 'sin_productos' }]
+    const u = await abrir(s, 'Jefa F.')
+    await u.click(await boton())
+    expect(await screen.findByText(/Lugar sin productos: Bodega vacía/)).toBeTruthy()
+    expect(screen.queryByText('Está todo contado.')).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'Cerrar a medias' }))
+    expect(screen.getByText(/Lugar sin productos: Bodega vacía/)).toBeTruthy()
+  })
+  it('el conteo anterior sin cerrar se ofrece y se cierra con SU fecha; el actual sigue abierto', async () => {
+    const s = armar(); contar(s); s.b.anterior = { fecha: '2026-12-21' }
+    const u = await abrir(s, 'Jefa F.')
+    await u.click(await screen.findByRole('button', { name: /Cerrar el conteo del Lunes 21 de diciembre/ }))
+    expect(await screen.findByText('Conteo del Lunes 21 de diciembre')).toBeTruthy()
+    await u.click(await screen.findByRole('button', { name: 'Cerrar conteo' }))
+    s.cerrar.mockImplementationOnce(async (_a, p) => { s.b.anterior = null; return { ok: true as const, data: parsearVer({ cierre: { id: p.id, tipo: 'completo', correo: { estado: 'pendiente' } } }).cierre! } })
+    s.correo.mockResolvedValueOnce(true)
+    await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    expect(await screen.findByText('Quedó cerrado el conteo del Lunes 21 de diciembre.')).toBeTruthy()
+    expect(s.cerrar.mock.calls[0][1].fecha).toBe('2026-12-21')
+    expect(s.correo).toHaveBeenCalledTimes(1)
+    expect(await boton()).toBeTruthy()
+    await waitFor(() => expect(screen.queryByTestId('cierre-anterior')).toBeNull())
   })
 })

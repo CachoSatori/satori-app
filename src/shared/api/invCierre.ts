@@ -27,11 +27,13 @@ const o = (d: unknown): Record<string, unknown> => (d && typeof d === 'object' &
 const cierreDe = (d: unknown): Cierre => { const c = parsearCierre(o(d).cierre); if (!c) throw new Error('ilegible'); return c }
 
 // ── Aparato ──
-export const aparatoCierreVer = (credencial: string, area: Area): Promise<ResultadoCierre<VerCierre>> =>
-  rpc('inv_aparato_cierre_ver', { p_credencial: credencial, p_area: area }, 'No se pudo leer qué falta para cerrar.', parsearVer)
-export interface PedidoCierre { id: string; empleado: string; huella: string; aMedias: boolean; confirmar: { lugar_id: string; producto_id: string }[] }
+/** Sin `fecha`: el conteo actual. */
+export const aparatoCierreVer = (credencial: string, area: Area, fecha: string | null = null): Promise<ResultadoCierre<VerCierre>> =>
+  rpc('inv_aparato_cierre_ver', { p_credencial: credencial, p_area: area, p_fecha: fecha }, 'No se pudo leer qué falta para cerrar.', parsearVer)
+/** `fecha`: la que el jefe tenía en pantalla (a medianoche puede cambiar la actual). */
+export interface PedidoCierre { id: string; fecha: string; empleado: string; huella: string; aMedias: boolean; confirmar: { lugar_id: string; producto_id: string }[] }
 export const aparatoCierreCerrar = (credencial: string, area: Area, p: PedidoCierre): Promise<ResultadoCierre<Cierre>> =>
-  rpc('inv_aparato_cierre_cerrar', { p_credencial: credencial, p_area: area, p_empleado: p.empleado, p_id: p.id, p_huella: p.huella, p_a_medias: p.aMedias, p_confirmar: p.confirmar },
+  rpc('inv_aparato_cierre_cerrar', { p_credencial: credencial, p_area: area, p_empleado: p.empleado, p_id: p.id, p_huella: p.huella, p_a_medias: p.aMedias, p_confirmar: p.confirmar, p_fecha: p.fecha },
     'No se pudo cerrar. Probá de nuevo; si sigue, avisá al encargado.', cierreDe)
 
 // ── Gerencia ──

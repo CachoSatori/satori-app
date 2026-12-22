@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { cierreCorreo, cierreReabrir, type EstadoCierre } from '../../../shared/api/invCierre'
 import { NOMBRE_AREA, type Area } from './conteoLogica'
-import { textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto } from './cierreLogica'
+import { pendientesDe, textoAparte, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto } from './cierreLogica'
 import { MOTIVO_MAX, motivoValido } from './revisionLogica'
 
 export function CierreGerencia({ area, estado, onCambio }: { area: Area; estado: EstadoCierre; onCambio: () => Promise<void> }) {
@@ -17,7 +17,7 @@ export function CierreGerencia({ area, estado, onCambio }: { area: Area; estado:
     <div data-testid="cierre-gerencia"><Aviso tipo="atencion" titulo={`El jefe de ${NOMBRE_AREA[area]} todavía no cerró este conteo.`}>Lo cierra en Satori Conteo, en la tablet. Con el cierre vale lo contado y sale el correo al contador.</Aviso></div>
   )
   const correo = textoCorreo(c)
-  const falta = c.resumen.lugares.filter(l => l.faltan.length > 0 || textoLugar(l) || l.estado === 'a_confirmar')
+  const falta = c.resumen.lugares.filter(l => pendientesDe(l).length > 0 || textoLugar(l) || l.estado === 'a_confirmar')
   const distintos = c.resumen.lugares.flatMap(l => l.distintos.map(d => ({ l, d })))
   const valido = motivoValido(motivo)
 
@@ -43,12 +43,13 @@ export function CierreGerencia({ area, estado, onCambio }: { area: Area; estado:
       {c.reabierto && <p className="cnt-nota" data-testid="cierre-reabierto">{textoReabierto(c)} Antes: {textoCierre(c).replace(/^C/, 'c')}.</p>}
       <p className={correo.mal ? 'cnt-cierre-mal' : 'cnt-nota'} role="status" data-testid="cierre-correo">{correo.texto}{' '}
         {correo.mal && <button type="button" className="cnt-link" disabled={ocupado} onClick={() => void reenviar()}>{ocupado ? 'Mandando…' : 'Reenviar'}</button>}</p>
+      {c.resumen.aparte.map(x => <p key={x.nombre} className="cnt-nota" data-testid="cierre-aparte">⚠ {textoAparte(x)}</p>)}
       {(falta.length > 0 || distintos.length > 0) && (
         <details open={!c.reabierto && c.tipo === 'a_medias'}>
           <summary className="cnt-link">Qué faltó y números muy distintos</summary>
           <ul className="cnt-cierre-lugares">
             {falta.map(l => <li key={l.id}><p><strong>{l.nombre}</strong> · {l.estado === 'a_confirmar' ? 'No vale todavía: tiene números sin confirmar.' : textoLugar(l)}</p>
-              {l.faltan.length > 0 && <p className="cnt-cierre-faltan">{l.faltan.join(', ')}</p>}</li>)}
+              {pendientesDe(l).length > 0 && <p className="cnt-cierre-faltan">{pendientesDe(l).join(', ')}</p>}</li>)}
             {distintos.map(({ l, d }) => <li key={`${l.id}:${d.producto_id}`}><p>⚑ <strong>{d.nombre}</strong> ({l.nombre}): {textoDistinto(d)} · {d.confirmado ? 'confirmado' : 'sin confirmar'}</p></li>)}
           </ul>
         </details>

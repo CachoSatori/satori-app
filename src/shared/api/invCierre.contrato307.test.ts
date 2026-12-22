@@ -14,7 +14,7 @@ beforeEach(() => { H.rpc.mockReset().mockResolvedValue({ data: { cierre: { id: '
 describe('contrato 307', () => {
   it('nombres y argumentos', async () => {
     await aparatoCierreVer('c', 'barra')
-    await aparatoCierreCerrar('c', 'barra', { id: 'i', empleado: 'e', huella: 'h', aMedias: true, confirmar: [] })
+    await aparatoCierreCerrar('c', 'barra', { id: 'i', fecha: '2026-12-28', empleado: 'e', huella: 'h', aMedias: true, confirmar: [] })
     await cierreEstado('l', 'barra', '2026-12-28'); await cierreReabrir('i', 'motivo'); await cierresPendientes()
     expect(H.rpc.mock.calls).toHaveLength(5)
     for (const [fn, args] of H.rpc.mock.calls) expect([fn, Object.keys(args).sort()]).toEqual([fn, firma(fn)])
@@ -35,7 +35,7 @@ describe('contrato 307', () => {
   it('«cambio» sale del detalle de la base (el mismo texto que levanta la 307)', async () => {
     expect(SQL).toContain("detail = 'cambio'")
     H.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'el conteo cambió', details: 'cambio' } })
-    expect(await aparatoCierreCerrar('c', 'barra', { id: 'i', empleado: 'e', huella: 'h', aMedias: true, confirmar: [] })).toMatchObject({ cambio: true, error: 'El conteo cambió.' })
+    expect(await aparatoCierreCerrar('c', 'barra', { id: 'i', fecha: '2026-12-28', empleado: 'e', huella: 'h', aMedias: true, confirmar: [] })).toMatchObject({ cambio: true, error: 'El conteo cambió.' })
   })
   it('correo: con credencial desde la tablet, sin ella desde gerencia; nunca lanza', async () => {
     expect(await cierreCorreo('i', 'cred')).toBe(true)

@@ -429,7 +429,7 @@ function Inicio() {
       diasSinCierre: alertaOk ? alertaOk.dias.length : null,
       turnosViejos:  alertaOk ? alertaOk.turnos.length : null,
       sinComprobar,
-      conteos:       status.conteos.map(c => ({ clave: `${c.local}-${c.area}`, area: NOMBRE_AREA[c.area] ?? c.area, local: c.localNombre, fecha: fechaLarga(c.fecha), que: c.que, reabierto: c.reabierto })),
+      conteos:       status.conteos.map(c => ({ clave: `${c.local}-${c.area}-${c.fecha}`, area: NOMBRE_AREA[c.area] ?? c.area, local: c.localNombre, fecha: fechaLarga(c.fecha), que: c.que, reabierto: c.reabierto })),
       sueltasViejas,
     }, visibles)
   }, [status, statusFallo, alerta, isManager, role, pasado, sueltas])

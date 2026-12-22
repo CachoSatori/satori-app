@@ -9,9 +9,10 @@ export interface LugarCierre {
   salen: { nombre: string }[]; quedan: { nombre: string; antes: number | null }[]; distintos: Distinto[]; reconteo_motivo: string | null
 }
 export interface Cierre {
+  /** `aparte`: lugares que no dejan arrancar el stock (sin productos, o dados de baja ese día sin conteo). */
   id: string; area: string; fecha: string; n: number; tipo: string; tardio: boolean; cerrado_en: string
   resumen: { total: number; contados: number; lugares_total: number; lugares_contados: number; quien: string; local: string
-    area_anclada: boolean; motivo_reabierto: string | null; lugares: LugarCierre[] }
+    area_anclada: boolean; motivo_reabierto: string | null; aparte?: { nombre: string; motivo: string }[]; lugares: LugarCierre[] }
 }
 
 const NOMBRE_AREA: Record<string, string> = { barra: 'Barra', cocina: 'Cocina' }
@@ -40,12 +41,17 @@ function porQue(l: LugarCierre): string {
   return ''
 }
 
+/** Los que «no están acá» salen solo si el lugar vale; si no, siguen ahí y les falta el número. */
+const salen = (l: LugarCierre): boolean => l.estado === 'listo' || l.estado === 'a_medias'
+const pendientes = (l: LugarCierre): string[] => [...l.faltan, ...(salen(l) ? [] : l.salen.map(s => `${s.nombre} (dijeron que no está acá)`))]
+
 export function html(c: Cierre): string {
   const r = c.resumen
   const area = NOMBRE_AREA[c.area] ?? c.area
   const reporte = `Conteo de ${area}`
   const periodo = `${r.local}, ${fechaLarga(c.fecha)}`
-  const conFalta = r.lugares.filter(l => l.faltan.length > 0 || porQue(l))
+  const conFalta = r.lugares.filter(l => pendientes(l).length > 0 || porQue(l))
+  const aparte = r.aparte ?? []
   const falta = r.total - r.contados
   const novedad = [
     c.n > 1 ? `Este correo reemplaza al anterior: es el cierre número ${c.n} de este conteo${r.motivo_reabierto ? `. Se había reabierto por: «${r.motivo_reabierto}»` : ''}.` : '',
@@ -55,7 +61,7 @@ export function html(c: Cierre): string {
     parrafo(`<span style="font-weight:600">${esc(nombre)}</span>${detalle ? `<br><span style="color:${COLOR.gris}">${esc(detalle)}</span>` : ''}${items.length ? `<br>${items.join('<br>')}` : ''}`)
 
   const distintos = r.lugares.flatMap(l => l.distintos.map(d => ({ l, d })))
-  const salieron = r.lugares.filter(l => l.salen.length > 0 && (l.estado === 'listo' || l.estado === 'a_medias'))
+  const salieron = r.lugares.filter(l => l.salen.length > 0 && salen(l))
   const quedaron = r.lugares.filter(l => l.quedan.length > 0)
 
   return documento(asunto(c), [
@@ -68,11 +74,14 @@ export function html(c: Cierre): string {
       { valor: `${r.lugares_contados} de ${r.lugares_total}`, etiqueta: 'lugares contados' },
     ]),
     parrafo(esc(r.area_anclada ? `El stock de ${area} arranca de este conteo.`
-      : `Vale lo contado para el consumo real, pero el stock de ${area} no arranca de este conteo hasta que esté completo.`), COLOR.gris),
+      : `Vale lo contado para el consumo real, pero el stock de ${area} no arranca de este conteo.`), COLOR.gris),
+    ...aparte.map(x => parrafo(esc(x.motivo === 'sin_productos'
+      ? `Lugar sin productos: ${x.nombre}. Mientras esté así, el stock no arranca. Si no se usa, que el jefe lo dé de baja en «Lugares y orden»: el próximo conteo ya no lo pide.`
+      : `Lugar dado de baja sin conteo: ${x.nombre}. Por eso el stock no arranca de este conteo; el próximo ya no lo pide.`), COLOR.laca)),
 
-    seccion('Lo que faltó anotar', conFalta.length === 0 ? undefined : `${falta} ${plural(falta, 'producto', 'productos')} sin número. Sin número no es cero.`),
+    seccion('Lo que faltó anotar', falta === 0 ? undefined : `${falta} ${plural(falta, 'producto', 'productos')} sin número. Sin número no es cero.`),
     ...(conFalta.length === 0 ? [parrafo('Nada: están todos los productos de todos los lugares.', COLOR.musgo)]
-      : conFalta.map(l => lista(l.nombre, [porQue(l), l.estado === 'sin_contar' ? '' : `${l.contados} de ${l.total} contados`].filter(Boolean).join(' · '), l.faltan.map(esc)))),
+      : conFalta.map(l => lista(l.nombre, [porQue(l), l.estado === 'sin_contar' ? '' : `${l.contados} de ${l.total} contados`].filter(Boolean).join(' · '), pendientes(l).map(esc)))),
 
     seccion('Números muy distintos a la vez pasada'),
     ...(distintos.length === 0 ? [parrafo('Ninguno.', COLOR.gris)]

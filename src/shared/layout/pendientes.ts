@@ -159,7 +159,7 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
   // ── Conteo: el jefe del área no cerró, o cerró y el correo al contador no salió (mig 307) ──
   if (ok('conteo')) for (const c of s.conteos ?? []) {
     add({ id: `conteo-${c.que}-${c.clave}`, modulo: 'inventario', path: RUTA_VER_CONTEOS, tono: 'malo',
-      texto: c.que === 'correo' ? `El correo del conteo de ${c.area} no salió: reenvialo` : c.reabierto ? `${c.area} no volvió a cerrar el conteo que se reabrió` : `${c.area} no cerró el conteo`,
+      texto: c.que === 'correo' ? `El correo del conteo de ${c.area} no le llegó al contador: reenvialo` : c.reabierto ? `${c.area} no volvió a cerrar el conteo que se reabrió` : `${c.area} no cerró el conteo`,
       detalle: `${c.local}, conteo del ${c.fecha}`, estado: c.que === 'correo' ? 'correo sin enviar' : 'sin cerrar' })
   }
 

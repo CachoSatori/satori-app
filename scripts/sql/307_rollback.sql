@@ -12,10 +12,10 @@ begin
 end $guarda307r$;
 
 drop trigger inv_conteo_envios_cierre on public.inv_conteo_envios;
-drop function public._inv_cierre_envio_nuevo(), public.inv_aparato_cierre_ver(text, text),
-  public.inv_aparato_cierre_cerrar(text, text, uuid, uuid, text, boolean, jsonb), public.inv_conteo_cierre_estado(text, text, date),
+drop function public._inv_cierre_envio_nuevo(), public.inv_aparato_cierre_ver(text, text, date),
+  public.inv_aparato_cierre_cerrar(text, text, uuid, uuid, text, boolean, jsonb, date), public.inv_conteo_cierre_estado(text, text, date),
   public.inv_conteo_cierre_reabrir(uuid, text), public.inv_conteo_cierres_pendientes(), public.inv_cierre_correo_permiso(uuid, text),
-  public.inv_cierre_correo_tomar(uuid), public.inv_cierre_correo_resultado(uuid, integer, boolean, text, boolean);
+  public.inv_cierre_correo_tomar(uuid, boolean), public.inv_cierre_correo_resultado(uuid, integer, boolean, text, boolean);
 
 create or replace function public.inv_conteo_pedir_reconteo(p_envio uuid, p_motivo text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -47,8 +47,8 @@ begin
 end $$;
 
 drop function public._inv_cierre_json(public.inv_conteo_cierres), public._inv_cierre_jefes(text, text), public._inv_cierre_aparato(text, text),
-  public._inv_cierre_resumen(text, text, date), public._inv_cierre_vencido(date, timestamptz), public._inv_cierre_ultimo(text, text, date),
-  public._inv_cierre_fecha(text, text);
+  public._inv_cierre_resumen(text, text, date), public._inv_cierre_vencido(date, timestamptz), public._inv_cierre_abierto(text, text, date),
+  public._inv_cierre_ultimo(text, text, date), public._inv_cierre_contable(date), public._inv_cierre_fechas(text, text);
 alter table public.inv_conteo_areas drop column cierre_desde;
 do $rastro307$
 begin

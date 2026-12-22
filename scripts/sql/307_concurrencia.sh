@@ -27,8 +27,8 @@ q "$(cerrar "${CRED}2")" > /tmp/k307b; wait
 [ "$(grep -c . <(grep -h true /tmp/k307a /tmp/k307b))" = 1 ] && [ "$(q "select count(*) from inv_conteo_cierres where location_id = 'p307k'")" = 1 ] && echo 'OK 1: un solo cierre' || { echo 'FALLA 1'; exit 1; }
 # 2) dos pedidos de correo a la vez: uno solo lo toma
 C=$(q "select id from inv_conteo_cierres where location_id = 'p307k'")
-( psql -XqAt -d "$B" -c "begin; select public.inv_cierre_correo_tomar('$C')->>'tomar'; select pg_sleep(1); commit" > /tmp/k307a ) & sleep 0.3
-q "select public.inv_cierre_correo_tomar('$C')->>'tomar'" > /tmp/k307b; wait
+( psql -XqAt -d "$B" -c "begin; select public.inv_cierre_correo_tomar('$C', true)->>'tomar'; select pg_sleep(1); commit" > /tmp/k307a ) & sleep 0.3
+q "select public.inv_cierre_correo_tomar('$C', true)->>'tomar'" > /tmp/k307b; wait
 [ "$(grep -h true /tmp/k307a /tmp/k307b | wc -l)" = 1 ] && echo 'OK 2: un solo correo' || { echo 'FALLA 2'; exit 1; }
 # 3) un conteo nuevo entra mientras se cierra: espera y REABRE. El lugar aprobado completo pide reconteo antes.
 q "update inv_conteo_envios set reconteo_motivo = 'otra vez', reconteo_por = '$OW', reconteo_en = now() where location_id = 'p307k'; update inv_conteo_cierres set reabierto_en = now(), reabierto_motivo = 'prueba' where location_id = 'p307k'"

@@ -1,20 +1,21 @@
 // El flujo de `conteo-cierre-email`, sin red (index.ts le pasa los clientes). Probado en proceso.test.ts.
 //   1. ¿Quien llama puede? Lo decide la base (inv_cierre_correo_permiso): la credencial del aparato o la sesión de gerencia.
 //   2. La base le da el correo a UN solo intento (inv_cierre_correo_tomar). Ya enviado, en curso o reemplazado: no se manda.
-//   3. Se manda con Idempotency-Key = id del cierre: si se mandó y no se llegó a anotar, el reintento no duplica.
+//      Si ya salió sin la copia del contador y hoy está configurada, la base lo da una vez más, solo para el contador.
+//   3. Se manda con Idempotency-Key (resend.ts): si se mandó y no se llegó a anotar, el reintento no duplica.
 //   4. Se anota el resultado. Si falla, el cierre no cambia: queda «no salió» y se puede reenviar.
 // La respuesta no trae nombres, correos ni números: solo si salió y si iba con la copia del contador.
 import { asunto, html, type Cierre } from './correo.ts'
 
 export interface Deps {
   permiso: (cierre: string, credencial: string | null) => Promise<boolean>
-  tomar: (cierre: string) => Promise<{ tomar: boolean; motivo?: string; contador?: boolean | null; intento?: number; cierre?: Cierre }>
+  tomar: (cierre: string) => Promise<{ tomar: boolean; motivo?: string; contador?: boolean | null; intento?: number; solo_contador?: boolean; cierre?: Cierre }>
   resultado: (cierre: string, intento: number, ok: boolean, error: string | null, contador: boolean) => Promise<void>
   /** Qué falta configurar («remitente», «destinatario», «resend») o null. */
   falta: string | null
   /** ¿Va con la copia del contador? */
   contador: boolean
-  enviar: (c: { subject: string; html: string; clave: string }) => Promise<{ ok: boolean; status: number }>
+  enviar: (c: { cierre: string; subject: string; html: string; soloContador: boolean }) => Promise<{ ok: boolean; status: number }>
   log: (o: Record<string, unknown>) => void
 }
 export interface Salida { status: number; body: Record<string, unknown> }
@@ -35,7 +36,7 @@ export async function procesar(cuerpo: unknown, d: Deps): Promise<Salida> {
   let error: string | null = d.falta ? `falta_${d.falta}` : null
   if (!error) {
     try {
-      const r = await d.enviar({ subject: asunto(t.cierre), html: html(t.cierre), clave: `conteo-cierre-${id}` })
+      const r = await d.enviar({ cierre: id, subject: asunto(t.cierre), html: html(t.cierre), soloContador: t.solo_contador === true })
       if (!r.ok) error = `resend_${r.status}`
     } catch { error = 'sin_respuesta' }
   }

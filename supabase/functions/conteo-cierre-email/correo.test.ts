@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { asunto, html, type Cierre, type LugarCierre } from './correo.ts'
 import { verificarCorreo } from './correo-estandar.verificar.ts'
 import { copiasDe, destinatarioDe, remitenteDe } from './destinatario.ts'
+import { pedidoResend } from './resend.ts'
 import { procesar, type Deps } from './proceso.ts'
 import { ejemploAMedias, ejemploCompleto } from './correo.ejemplo.ts'
 
@@ -30,6 +31,23 @@ describe('contenido', () => {
     const faltan = Array.from({ length: 34 }, (_, i) => `Producto ficticio ${i + 1}`)
     const t = html(con({ estado: 'sin_contar', faltan, total: 34, contados: 0 }))
     for (const f of faltan) expect(t).toContain(f)
+  })
+  it('«no está acá» en un lugar que no vale: es un pendiente, no «salieron»', () => {
+    const l = { salen: [{ nombre: 'Harina ficticia' }], total: 3, contados: 2 }
+    for (const estado of ['reconteo', 'a_confirmar', 'sin_contar']) {
+      const t = html(con({ ...l, estado }))
+      expect(t).toContain('Harina ficticia (dijeron que no está acá)')
+      expect(t).not.toContain('salieron de este lugar')
+    }
+    const t = html(con({ ...l, estado: 'listo', total: 2 }))
+    expect(t).toContain('salieron de este lugar')
+    expect(t).not.toContain('dijeron que no está acá')
+  })
+  it('lugar sin productos: dice cuál y qué hacer, y nunca «completo»', () => {
+    const t = html({ ...ejemploCompleto, tipo: 'a_medias', resumen: { ...ejemploCompleto.resumen, area_anclada: false, aparte: [{ nombre: 'Bodega <b>', motivo: 'sin_productos' }] } })
+    expect(t).toContain('Lugar sin productos: Bodega &lt;b&gt;.')
+    expect(t).toContain('no arranca de este conteo')
+    expect(t).not.toContain('cerrado completo')
   })
   it('escapa nombres, motivos y lugares; el asunto no lleva saltos', () => {
     const malo = '<img src=x onerror=alert(1)>"&'
@@ -94,13 +112,13 @@ describe('proceso', () => {
   })
   it('id ilegible: 400', async () => { expect((await procesar({ cierre_id: 'x' }, base().deps)).status).toBe(400) })
   it.each([['Resend 500', vi.fn(async () => ({ ok: false, status: 500 })), 'resend_500'], ['sin red', vi.fn(async () => { throw new Error('x') }), 'sin_respuesta']])(
-    '%s: queda «fallo» y el reenvío usa la MISMA clave', async (_n, enviar, code) => {
+    '%s: queda «fallo» y el reenvío manda EXACTAMENTE lo mismo', async (_n, enviar, code) => {
       const b = base({ enviar })
       expect((await procesar({ cierre_id: ID }, b.deps)).body).toEqual({ ok: false, code })
       expect(b.f).toMatchObject({ estado: 'fallo', error: code })
-      const ok = vi.fn(async (c: { clave: string }) => ({ ok: !!c.clave, status: 200 }))
+      const ok = vi.fn(async (c: object) => ({ ok: !!c, status: 200 }))
       expect((await procesar({ cierre_id: ID }, { ...b.deps, enviar: ok })).body.ok).toBe(true)
-      expect((enviar.mock.calls as unknown as { clave: string }[][])[0][0].clave).toBe(ok.mock.calls[0][0].clave)
+      expect((enviar.mock.calls as unknown as object[][])[0][0]).toEqual(ok.mock.calls[0][0])
     })
   it('falta el remitente: no manda y queda dicho', async () => {
     const b = base({ falta: 'remitente' })
@@ -110,5 +128,24 @@ describe('proceso', () => {
   })
   it('la respuesta no lleva nombres ni números del conteo', async () => {
     expect(Object.keys((await procesar({ cierre_id: ID }, base().deps)).body).sort()).toEqual(['code', 'contador', 'ok'])
+  })
+})
+
+describe('pedido a Resend (clave de idempotencia)', () => {
+  const [de, para, conta, otro] = ['Satori <a@ejemplo.test>', 'b@ejemplo.test', 'c@ejemplo.test', 'Satori <d@ejemplo.test>']
+  const cfg = { apiKey: 'k', de, para, copias: [conta] }
+  const m = { cierre: ID, subject: 's', html: '<p>h</p>', soloContador: false }
+  const clave = async (c = cfg, x = m) => (await pedidoResend(c, x)).init.headers['Idempotency-Key']
+  it('el mismo pedido, la misma clave; corregir remitente o contador, otra', async () => {
+    const k = await clave()
+    expect(await clave()).toBe(k)
+    expect(k.length).toBeLessThanOrEqual(256)
+    const otras = [await clave({ ...cfg, de: otro }), await clave({ ...cfg, copias: [] }), await clave({ ...cfg, para: conta }), await clave(cfg, { ...m, soloContador: true }), await clave(cfg, { ...m, html: 'x' })]
+    expect(new Set([k, ...otras]).size).toBe(6)
+  })
+  it('solo al contador: no le repite al negocio', async () => {
+    const b = JSON.parse((await pedidoResend(cfg, { ...m, soloContador: true })).init.body)
+    expect(b.to).toEqual([conta])
+    expect(b.cc).toBeUndefined()
   })
 })

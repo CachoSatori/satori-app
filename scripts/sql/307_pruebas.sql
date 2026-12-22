@@ -192,7 +192,7 @@ select pg_temp.r('T07 y no se reabre (nadie podría contar)', pg_temp.err(pg_tem
 
 -- ── D · desde cuándo, y los conteos viejos ──
 select pg_temp.arma('d1'); select pg_temp.env('d1', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'); update public.inv_conteo_areas set cierre_desde = public._inv_hoy_cr() + 1 where location_id = 'd1';
-select pg_temp.r('D01 antes de cierre_desde no hay cierre', pg_temp.ver('d1') = '{"disponible": false}' and pg_temp.err(pg_temp.cerrar('d1', 'z1', true, '{}', 'JE', 'x')) = 'P0001');
+select pg_temp.r('D01 antes de cierre_desde no hay cierre', pg_temp.ver('d1') = '{"disponible": false, "anterior": null}' and pg_temp.err(pg_temp.cerrar('d1', 'z1', true, '{}', 'JE', 'x')) = 'P0001');
 select pg_temp.r('D02 por defecto arranca el 28-dic-2026', (select column_default like '%2026-12-28%' from information_schema.columns where table_name = 'inv_conteo_areas' and column_name = 'cierre_desde'));
 select pg_temp.arma('d2'); select pg_temp.env('d2', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_aprobar(%L)', pg_temp.k('d2e1')));
 create temp table _d2 on commit drop as select e::text as f from public.inv_conteo_envios e where id = pg_temp.k('d2e1');
@@ -216,16 +216,16 @@ select pg_temp.r('E01 permiso: el aparato del local, y la gerencia; nadie más',
   and pg_temp.err(pg_temp.como(null, format('public.inv_cierre_correo_permiso(%L, %L)', pg_temp.k('m1z2'), repeat('z', 40)))) = '42501'
   and (select bool_and(pg_temp.como(pg_temp.k(x), format('public.inv_cierre_correo_permiso(%L)', pg_temp.k('m1z2'))) = 'true') from unnest(array['OW', 'CO', 'MA']) x)
   and (select bool_and(pg_temp.como(pg_temp.k(x), format('public.inv_cierre_correo_permiso(%L)', pg_temp.k('m1z2'))) = 'false') from unnest(array['SA', 'MB', 'IN']) x));
-select pg_temp.r('E02 tomar: uno solo', public.inv_cierre_correo_tomar(pg_temp.k('m1z2')) @> '{"tomar": true, "intento": 1, "cierre": {"n": 2, "area": "cocina"}}' and public.inv_cierre_correo_tomar(pg_temp.k('m1z2')) @> '{"tomar": false, "motivo": "en_curso"}');
+select pg_temp.r('E02 tomar: uno solo', public.inv_cierre_correo_tomar(pg_temp.k('m1z2'), true) @> '{"tomar": true, "intento": 1, "cierre": {"n": 2, "area": "cocina"}}' and public.inv_cierre_correo_tomar(pg_temp.k('m1z2'), true) @> '{"tomar": false, "motivo": "en_curso"}');
 select public.inv_cierre_correo_resultado(pg_temp.k('m1z2'), 1, false, 'resend_500');
-select pg_temp.r('E03 falla: se ve, el cierre sigue y se puede reenviar', pg_temp.ver('m1')->'cierre' @> '{"reabierto": null, "correo": {"estado": "fallo", "error": "resend_500"}}' and public.inv_cierre_correo_tomar(pg_temp.k('m1z2')) @> '{"tomar": true, "intento": 2}');
+select pg_temp.r('E03 falla: se ve, el cierre sigue y se puede reenviar', pg_temp.ver('m1')->'cierre' @> '{"reabierto": null, "correo": {"estado": "fallo", "error": "resend_500"}}' and public.inv_cierre_correo_tomar(pg_temp.k('m1z2'), true) @> '{"tomar": true, "intento": 2}');
 select public.inv_cierre_correo_resultado(pg_temp.k('m1z2'), 1, false, 'viejo');
 select pg_temp.r('E04 el resultado de un intento viejo no pisa', (pg_temp.ult('m1')).correo_estado = 'enviando');
 select public.inv_cierre_correo_resultado(pg_temp.k('m1z2'), 2, true, null, true);
-select pg_temp.r('E05 enviado: no sale otro', public.inv_cierre_correo_tomar(pg_temp.k('m1z2')) @> '{"tomar": false, "motivo": "enviado", "contador": true}' and (pg_temp.ult('m1')).correo_en is not null);
-select pg_temp.r('E06 el correo de un cierre reemplazado no sale', public.inv_cierre_correo_tomar(pg_temp.k('m1z1')) @> '{"tomar": false, "motivo": "reemplazado"}');
+select pg_temp.r('E05 enviado: no sale otro', public.inv_cierre_correo_tomar(pg_temp.k('m1z2'), true) @> '{"tomar": false, "motivo": "enviado", "contador": true}' and (pg_temp.ult('m1')).correo_en is not null);
+select pg_temp.r('E06 el correo de un cierre reemplazado no sale', public.inv_cierre_correo_tomar(pg_temp.k('m1z1'), true) @> '{"tomar": false, "motivo": "reemplazado"}');
 update public.inv_conteo_cierres set correo_estado = 'enviando', correo_tomado_en = now() - interval '3 minutes', correo_intentos = 1 where id = pg_temp.k('m2z2');
-select pg_temp.r('E07 un intento colgado se ve como «no salió» y se retoma', pg_temp.ver('m2')->'cierre' @> '{"correo": {"estado": "fallo"}}' and public.inv_cierre_correo_tomar(pg_temp.k('m2z2')) @> '{"tomar": true, "intento": 2}');
+select pg_temp.r('E07 un intento colgado se ve como «no salió» y se retoma', pg_temp.ver('m2')->'cierre' @> '{"correo": {"estado": "fallo"}}' and public.inv_cierre_correo_tomar(pg_temp.k('m2z2'), true) @> '{"tomar": true, "intento": 2}');
 
 -- ── A · permisos y alcance ──
 select pg_temp.r('A01 estado: gerencia del local sí; el resto 42501', (select bool_and(pg_temp.como(pg_temp.k(x), $$public.inv_conteo_cierre_estado('m1', 'cocina', (select max(fecha_conteo) from public.inv_conteo_envios))$$) ? 'cierres') from unnest(array['OW', 'CO', 'MA']) x)
@@ -236,13 +236,83 @@ select pg_temp.r('A02 la tabla no se lee ni se escribe directo', (select bool_an
   and (select relrowsecurity from pg_class where oid = 'public.inv_conteo_cierres'::regclass));
 select pg_temp.r('A03 quién ejecuta qué (anon: solo lo del aparato y el permiso del correo)', (select string_agg(p.proname || ':' || concat(case when has_function_privilege('anon', p.oid, 'execute') then 'a' end, case when has_function_privilege('authenticated', p.oid, 'execute') then 'u' end,
      case when has_function_privilege('service_role', p.oid, 'execute') then 's' end), ' ' order by p.proname collate "C") from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ 'cierre' and p.proname ~ '^_?inv_')
-  = '_inv_cierre_aparato: _inv_cierre_envio_nuevo: _inv_cierre_fecha: _inv_cierre_jefes: _inv_cierre_json: _inv_cierre_resumen: _inv_cierre_ultimo: _inv_cierre_vencido: inv_aparato_cierre_cerrar:au inv_aparato_cierre_ver:au inv_cierre_correo_permiso:au inv_cierre_correo_resultado:s inv_cierre_correo_tomar:s inv_conteo_cierre_estado:u inv_conteo_cierre_reabrir:u inv_conteo_cierres_pendientes:u');
+  = '_inv_cierre_abierto: _inv_cierre_aparato: _inv_cierre_contable: _inv_cierre_envio_nuevo: _inv_cierre_fechas: _inv_cierre_jefes: _inv_cierre_json: _inv_cierre_resumen: _inv_cierre_ultimo: _inv_cierre_vencido: inv_aparato_cierre_cerrar:au inv_aparato_cierre_ver:au inv_cierre_correo_permiso:au inv_cierre_correo_resultado:s inv_cierre_correo_tomar:s inv_conteo_cierre_estado:u inv_conteo_cierre_reabrir:u inv_conteo_cierres_pendientes:u');
 select pg_temp.r('A04 security definer con search_path, todas', (select bool_and(p.proconfig::text like '%search_path=public, pg_temp%' and (p.prosecdef or p.proname = '_inv_cierre_vencido')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ 'cierre' and p.proname ~ '^_?inv_'));
 select pg_temp.r('A05 aparato revocado o de otra área: 42501', pg_temp.err(pg_temp.como(null, format('public.inv_aparato_cierre_ver(%L, %L)', repeat('q', 40), 'cocina'))) = '42501' and pg_temp.err(pg_temp.como(null, format('public.inv_aparato_cierre_ver(%L, %L)', pg_temp.cred('m1'), 'barra'))) = '42501');
 select pg_temp.r('A06 el resumen no trae costo, proveedor ni stock', pg_temp.ver('m1')::text !~* 'costo|proveedor|stock');
 update public.inv_jefes_area set vigente = false, baja_por = pg_temp.k('OW'), baja_en = now() where employee_id = pg_temp.k('f3JE');
 select pg_temp.r('A07 un jefe dado de baja no cierra', pg_temp.err(pg_temp.cerrar('f3', 'z1', true)) = '42501');
 update public.inv_jefes_area set vigente = true, baja_por = null, baja_en = null where employee_id = pg_temp.k('f3JE');
+
+-- ── G · ronda 2: contado por partes, lugares sin productos, «no está» en un lugar que no vale, números raros de a uno ──
+select pg_temp.arma('g1');
+select pg_temp.env('g1', 'e1', 'A', 'parcial', '{"a1": 5}'), pg_temp.env('g1', 'e2', 'A', 'parcial', '{"a2": 1}'), pg_temp.env('g1', 'e3', 'B', 'parcial', '{"b1": 1, "b2": 2}', array['b3']);
+select pg_temp.r('G01 todo contado con «Guardar y seguir» (parciales sin faltantes): listo', (pg_temp.vig('g1', 'A')).tipo = 'parcial' and pg_temp.lug(v, 'A')->>'estado' = 'listo' and pg_temp.lug(v, 'B')->>'estado' = 'listo', v::text) from (select pg_temp.ver('g1')->'resumen' v) q;
+select pg_temp.cerrar('g1', 'z1');
+select pg_temp.r('G02 se cierra completo, los envíos quedan completos y el área ancla', (pg_temp.ult('g1')).tipo = 'completo' and (pg_temp.vig('g1', 'A')).tipo = 'completo' and (pg_temp.vig('g1', 'B')).tipo = 'completo' and pg_temp.anclada('g1')
+  and (pg_temp.ult('g1')).resumen @> '{"area_anclada": true, "aparte": []}' and not pg_temp.en_lugar('g1', 'b3'));
+select pg_temp.r('G03 y hay stock', (select (x->>'stock')::numeric from jsonb_array_elements(pg_temp.como(pg_temp.k('CO'), $$public.inv_stock('g1', 'cocina')$$)->'productos') x where x->>'nombre' = 'Prod a1') = 5);
+select pg_temp.arma('g2'); select pg_temp.env('g2', 'e1', 'A', 'parcial', '{"a1": 5}'), pg_temp.env('g2', 'e2', 'B', 'completo', '{"b1": 1, "b2": 2, "b3": 3}'), pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_aprobar(%L)', pg_temp.k('g2e1')));
+update public.inv_producto_lugar set activo = false, baja_en = now(), baja_por = pg_temp.k('OW') where producto_id = pg_temp.k('g2a2');
+create temp table _g2 on commit drop as select e::text as f from public.inv_conteo_envios e where id = pg_temp.k('g2e1');
+select pg_temp.cerrar('g2', 'z1', true);
+select pg_temp.r('G04 lo aprobado a medias por gerencia no se toca aunque ya no le falte nada', (pg_temp.ult('g2')).tipo = 'a_medias' and (select f from _g2) = (select e::text from public.inv_conteo_envios e where id = pg_temp.k('g2e1')));
+-- lugar sin productos y lugar dado de baja ese día
+create function pg_temp.vacio(p text, p_baja boolean) returns void language sql as $f$ insert into public.inv_lugares (id, location_id, area, nombre, orden, creado_por, creado_en, baja_por, baja_en)
+  values (pg_temp.k(p || 'V'), p, 'cocina', 'Lugar V', 9, pg_temp.k('OW'), timestamptz '2026-07-01 12:00-06', case when p_baja then pg_temp.k('OW') end, case when p_baja then now() end) $f$;
+select pg_temp.arma(x), pg_temp.env(x, 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env(x, 'e2', 'B', 'completo', '{"b1": 1, "b2": 2, "b3": 3}'), pg_temp.vacio(x, x = 'g4') from unnest(array['g3', 'g4']) x;
+select pg_temp.r('G05 lugar sin productos: se avisa y no se dice «completo»', v @> '{"aparte": [{"nombre": "Lugar V", "motivo": "sin_productos"}], "total": 5, "contados": 5, "lugares_total": 2}' and pg_temp.cerrar('g3', 'z0')->>'detalle' = 'a_medias', v::text) from (select pg_temp.ver('g3')->'resumen' v) q;
+select pg_temp.cerrar('g3', 'z1', true);
+select pg_temp.r('G06 completo y anclada van siempre juntos', not exists (select 1 from public.inv_conteo_cierres c where c.tipo = 'completo' and not (c.resumen->>'area_anclada')::boolean) and (pg_temp.ult('g3')).tipo = 'a_medias' and not pg_temp.anclada('g3'));
+select pg_temp.r('G07 un lugar dado de baja no suma productos ni lugares, y se dice por qué no ancla', v @> '{"aparte": [{"motivo": "de_baja"}], "total": 5, "lugares_total": 2}' and jsonb_array_length(v->'lugares') = 2) from (select pg_temp.ver('g4')->'resumen' v) q;
+select pg_temp.arma('g5'); select pg_temp.env('g5', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env('g5', 'e2', 'B', 'completo', '{"b1": 1, "b2": 2, "b3": 3}');
+update public.inv_lugares set baja_en = now() - interval '3 days', baja_por = pg_temp.k('OW') where id = pg_temp.k('g5B');
+select pg_temp.r('G08 un lugar dado de baja CON productos no se cuenta', pg_temp.ver('g5')->'resumen' @> '{"total": 2, "contados": 2, "lugares_total": 1, "aparte": []}');
+-- «no está» en un lugar que no vale: no sale y cuenta como faltante
+select pg_temp.arma('g6'); select pg_temp.env('g6', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env('g6', 'e2', 'B', 'completo', '{"b1": 1, "b2": 2}', array['b3']), pg_temp.reconteo('MA', pg_temp.k('g6e2'), 'contar de nuevo'), pg_temp.cerrar('g6', 'z1', true);
+select pg_temp.r('G09 reconteo pedido: «no está» no sale y suma al total sin número', pg_temp.en_lugar('g6', 'b3') and pg_temp.foto(pg_temp.k('g6z1')) @> '{"total": 5, "contados": 4}' and pg_temp.lug(pg_temp.foto(pg_temp.k('g6z1')), 'B') @> '{"estado": "reconteo", "total": 3, "salen": [{"nombre": "Prod b3"}]}');
+-- dos números raros en el mismo lugar: marcar uno confirma uno
+select pg_temp.arma('g7'), pg_temp.siembra_vez('g7'); select pg_temp.env('g7', 'e1', 'A', 'completo', '{"a1": 100, "a2": 90}', null, false), pg_temp.env('g7', 'e2', 'B', 'completo', '{"b1": 1, "b2": 2, "b3": 3}');
+create function pg_temp.uno() returns boolean language plpgsql as $f$ begin perform pg_temp.cerrar('g7', 'z1', true, array['a1']);
+  return (select string_agg(fuera_confirmado::text, ',' order by producto_id = pg_temp.k('g7a1') desc) from public.inv_conteo_lineas where envio_id = pg_temp.k('g7e1')) = 'true,false' and (pg_temp.vig('g7', 'A')).aprobado_en is null; end $f$;
+create function pg_temp.sin_rastro(p_sql text) returns boolean language plpgsql as $f$ declare v boolean; begin begin execute 'select ' || p_sql into v; raise exception 'X'; exception when others then if sqlerrm <> 'X' then raise; end if; end; return v; end $f$;
+select pg_temp.r('G10 marcar un número raro no confirma los demás del lugar', pg_temp.sin_rastro('pg_temp.uno()'));
+select pg_temp.r('G11 «bloqueado» solo si está aprobado completo y sin reconteo', pg_temp.lug(pg_temp.ver('c1')->'resumen', 'A')->'bloqueado' = 'true' and pg_temp.lug(pg_temp.ver('g2')->'resumen', 'A')->'bloqueado' = 'false' and pg_temp.lug(pg_temp.ver('g6')->'resumen', 'B')->'bloqueado' = 'false');
+
+-- ── H · el conteo anterior (día 1 y lunes): sigue avisando y se puede cerrar ──
+select pg_temp.arma('h1'); select pg_temp.env('h1', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env('h1', 'e2', 'B', 'completo', '{"b1": 1, "b2": 2}', array['b3']);
+update public.inv_conteo_envios set fecha_conteo = fecha_conteo - 1 where location_id = 'h1';
+insert into public.inv_productos (id, location_id, nombre, unidad, area, categoria, cuenta_pl, activo, creado_por, creado_rol) values (pg_temp.k('h1n'), 'h1', 'Prod nuevo', 'botella', 'cocina', 'alimentos', 'alimentos', true, pg_temp.k('OW'), 'owner');
+create function pg_temp.verf(p text, p_f date) returns jsonb language sql as $f$ select pg_temp.como(null, format('public.inv_aparato_cierre_ver(%L, %L, %L)', pg_temp.cred(p), 'cocina', p_f)) $f$;
+create function pg_temp.cerrarf(p text, p_id text, p_f date, p_medias boolean default false) returns jsonb language sql as $f$ select pg_temp.como(null, format('public.inv_aparato_cierre_cerrar(%L, %L, %L, %L, %L, %L, %L::jsonb, %L)', pg_temp.cred(p), 'cocina', pg_temp.k(p || 'JE'), pg_temp.k(p || p_id), pg_temp.verf(p, p_f)->>'huella', p_medias, '[]', p_f)) $f$;
+create function pg_temp.pends(p text) returns jsonb language sql as $f$ select coalesce(jsonb_agg(x order by x->>'fecha'), '[]') from jsonb_array_elements(pg_temp.como(pg_temp.k('OW'), 'public.inv_conteo_cierres_pendientes()')) x where x->>'local' = p $f$;
+select pg_temp.r('H01 la tablet lo ofrece y el Inicio lo avisa', pg_temp.ver('h1')->'anterior' = jsonb_build_object('fecha', public._inv_hoy_cr() - 1) and pg_temp.pends('h1') @> jsonb_build_array(jsonb_build_object('que', 'sin_cerrar', 'fecha', public._inv_hoy_cr() - 1)));
+select pg_temp.r('H02 no se puede contar más esa fecha', pg_temp.verf('h1', public._inv_hoy_cr() - 1) @> '{"disponible": true, "se_puede_contar": false}');
+select pg_temp.cerrarf('h1', 'z1', public._inv_hoy_cr() - 1);
+select pg_temp.r('H03 se cierra esa fecha, completo y tardío, y deja de ofrecerse; la actual sigue abierta', (pg_temp.ult('h1')).tipo = 'completo' and (pg_temp.ult('h1')).tardio and (pg_temp.ult('h1')).fecha_conteo = public._inv_hoy_cr() - 1 and pg_temp.ver('h1') @> '{"anterior": null, "cierre": null}' and pg_temp.anclada('h1'));
+update public.inv_conteo_cierres set cerrado_en = now() - interval '11 minutes' where id = pg_temp.k('h1z1');
+select pg_temp.r('H04 su correo sin salir también avisa', pg_temp.pends('h1') @> jsonb_build_array(jsonb_build_object('que', 'correo', 'fecha', public._inv_hoy_cr() - 1)));
+select pg_temp.r('H05 una fecha más vieja no', pg_temp.verf('h1', public._inv_hoy_cr() - 2) @> '{"disponible": false}' and pg_temp.err(pg_temp.cerrarf('h1', 'z9', public._inv_hoy_cr() - 2)) = 'P0001');
+select pg_temp.arma('h2'); select pg_temp.r('H06 el anterior que nadie contó no se ofrece ni avisa', pg_temp.ver('h2')->'anterior' = 'null' and not pg_temp.pends('h2') @> jsonb_build_array(jsonb_build_object('fecha', public._inv_hoy_cr() - 1)));
+-- lo que se puso o se reordenó en el lugar DESPUÉS de esa fecha
+select pg_temp.arma('h3'); select pg_temp.env('h3', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env('h3', 'e2', 'B', 'parcial', '{"b1": 1, "b2": 2}');
+update public.inv_conteo_envios set fecha_conteo = fecha_conteo - 4 where location_id = 'h3';
+insert into public.inv_producto_lugar (location_id, lugar_id, producto_id, orden, activo, por, en) select 'h3', pg_temp.k('h3A'), pg_temp.k('h1n'), 9, true, pg_temp.k('OW'), now();
+update public.inv_producto_lugar set activo = false, baja_en = now(), baja_por = pg_temp.k('OW') where producto_id = pg_temp.k('h3b3');
+insert into public.inv_producto_lugar (location_id, lugar_id, producto_id, orden, activo, por, en) values ('h3', pg_temp.k('h3B'), pg_temp.k('h3b3'), 1, true, pg_temp.k('OW'), now());
+select pg_temp.r('H07 lo puesto después no falta; lo reordenado después sí sigue faltando', pg_temp.lug(v, 'A')->>'estado' = 'listo' and pg_temp.lug(v, 'B')->'faltan' = '["Prod b3"]' and v @> '{"total": 5}', v::text) from (select public._inv_cierre_resumen('h3', 'cocina', public._inv_hoy_cr() - 4) v) q;
+
+-- ── K · correo que salió sin la copia del contador ──
+select pg_temp.arma('k1'); select pg_temp.env('k1', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.cerrar('k1', 'z1', true);
+select public.inv_cierre_correo_tomar(pg_temp.k('k1z1'), false); select public.inv_cierre_correo_resultado(pg_temp.k('k1z1'), 1, true, null, false);
+select pg_temp.r('K01 sin la copia configurada no se vuelve a mandar, y el Inicio avisa', public.inv_cierre_correo_tomar(pg_temp.k('k1z1'), false) @> '{"tomar": false, "motivo": "enviado", "contador": false}' and pg_temp.pends('k1') @> '[{"que": "correo"}]');
+select pg_temp.r('K02 ya configurada: una vez más, solo al contador, y un solo intento a la vez', public.inv_cierre_correo_tomar(pg_temp.k('k1z1'), true) @> '{"tomar": true, "intento": 2, "solo_contador": true}' and public.inv_cierre_correo_tomar(pg_temp.k('k1z1'), true) @> '{"tomar": false, "motivo": "en_curso"}');
+select public.inv_cierre_correo_resultado(pg_temp.k('k1z1'), 2, false, 'resend_500');
+select pg_temp.r('K03 si falla, el que ya salió sigue «enviado» y se puede reintentar', (pg_temp.ult('k1')).correo_estado = 'enviado' and (pg_temp.ult('k1')).correo_contador = false and public.inv_cierre_correo_tomar(pg_temp.k('k1z1'), true) @> '{"tomar": true, "solo_contador": true}');
+select public.inv_cierre_correo_resultado(pg_temp.k('k1z1'), 3, true, null, true);
+select pg_temp.r('K04 le llegó: no sale otro ni avisa', public.inv_cierre_correo_tomar(pg_temp.k('k1z1'), true) @> '{"tomar": false, "contador": true}' and not pg_temp.pends('k1') @> '[{"que": "correo"}]');
+select public.inv_cierre_correo_resultado(pg_temp.k('k1z1'), 3, false, 'tarde');
+select pg_temp.r('K05 un fallo tardío del MISMO intento no pisa «enviado»', (pg_temp.ult('k1')).correo_estado = 'enviado' and (pg_temp.ult('k1')).correo_error is null);
 
 -- ── Mutaciones: cada chequeo se cumple con la 307 y deja de cumplirse sin esa línea ──
 create temp table _m307 (mut text, cae boolean) on commit drop;
@@ -260,7 +330,12 @@ declare v_def text; v_antes boolean; v_ok boolean; v_e text; begin
 end $f$;
 select pg_temp.arma('x1'); select pg_temp.env('x1', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env('x1', 'e2', 'B', 'parcial', '{"b1": 1}');
 select pg_temp.arma('x2'); select pg_temp.env('x2', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env('x2', 'e2', 'A', 'completo', '{}', array['a2']), pg_temp.env('x2', 'e3', 'B', 'completo', '{"b1": 1, "b2": 1}', array['b3']);
-create function pg_temp.fc() returns text language sql as $f$ select 'public.inv_aparato_cierre_cerrar(text,text,uuid,uuid,text,boolean,jsonb)' $f$;
+select pg_temp.arma('x3'); select pg_temp.env('x3', 'e1', 'A', 'completo', '{"a1": 5, "a2": 1}'), pg_temp.env('x3', 'e2', 'B', 'completo', '{"b1": 1, "b2": 2, "b3": 3}'), pg_temp.vacio('x3', false);
+select pg_temp.arma('x4'); select pg_temp.env('x4', 'e1', 'A', 'parcial', '{"a1": 5, "a2": 1}'), pg_temp.env('x4', 'e2', 'B', 'parcial', '{"b1": 1, "b2": 2, "b3": 3}');
+create function pg_temp.parte() returns boolean language plpgsql as $f$ begin perform pg_temp.cerrar('x4', 'q'); return (pg_temp.ult('x4')).tipo = 'completo' and pg_temp.anclada('x4'); end $f$;
+create function pg_temp.tardio() returns boolean language plpgsql as $f$ begin perform public.inv_cierre_correo_resultado(pg_temp.k('k1z1'), 3, false, 'tarde'); return (pg_temp.ult('k1')).correo_estado = 'enviado' and (pg_temp.ult('k1')).correo_error is null; end $f$;
+create function pg_temp.falta_contador() returns boolean language plpgsql as $f$ begin update public.inv_conteo_cierres set correo_contador = false where id = pg_temp.k('k1z1'); return public.inv_cierre_correo_tomar(pg_temp.k('k1z1'), true) @> '{"tomar": true, "solo_contador": true}'; end $f$;
+create function pg_temp.fc() returns text language sql as $f$ select 'public.inv_aparato_cierre_cerrar(text,text,uuid,uuid,text,boolean,jsonb,date)' $f$;
 select pg_temp.mutar('X01 cierra cualquiera, no solo el jefe', '_inv_cierre_jefes(text,text)', 'where exists', 'where true or exists', $$pg_temp.err(pg_temp.cerrar('x1', 'q', true, '{}', 'NO')) = '42501'$$);
 select pg_temp.mutar('X02 no mira si cambió lo que vio', pg_temp.fc(), 'is distinct from p_huella', 'is null', $$pg_temp.cerrar('x1', 'q', true, '{}', 'JE', 'otra')->>'detalle' = 'cambio'$$);
 select pg_temp.mutar('X03 a medias sin decirlo', pg_temp.fc(), 'if not v_completo and p_a_medias is not true', 'if false', $$pg_temp.cerrar('x1', 'q')->>'detalle' = 'a_medias'$$);
@@ -268,21 +343,30 @@ select pg_temp.mutar('X04 dice completo faltando productos', pg_temp.fc(), 'sele
 select pg_temp.mutar('X05 un número raro sin confirmar vale', '_inv_cierre_resumen(text,text,date)', 'when sin_confirmar > 0 then', 'when false then', $$pg_temp.cerrar('f3', 'q', true) ? 'cierre' and (pg_temp.vig('f3', 'A')).aprobado_en is null$$);
 select pg_temp.mutar('X06 un conteo con reconteo pedido vale', '_inv_cierre_resumen(text,text,date)', 'when reconteo then ''reconteo''', 'when false then ''reconteo''', $$pg_temp.reconteo('OW', pg_temp.k('x1e1'), 'de nuevo') ? 'id' and pg_temp.cerrar('x1', 'q', true) ? 'cierre' and (pg_temp.vig('x1', 'A')).aprobado_en is null$$);
 select pg_temp.mutar('X07 saca un producto que otro contó', '_inv_cierre_resumen(text,text,date)', 'coalesce(ne.antes, 0) <= 0', 'true', $$pg_temp.cerrar('x2', 'q', true) ? 'cierre' and pg_temp.en_lugar('x2', 'a2')$$);
-select pg_temp.mutar('X08 el que se queda deja el lugar «completo»', pg_temp.fc(), $$then 'parcial' else tipo end$$, $$then tipo else tipo end$$, $$pg_temp.cerrar('x2', 'q', true) ? 'cierre' and (pg_temp.vig('x2', 'A')).tipo = 'parcial'$$);
+select pg_temp.mutar('X08 el que se queda deja el lugar «completo»', pg_temp.fc(), $$= 'listo' then 'completo' else 'parcial' end$$, $$= 'listo' then 'completo' else tipo end$$, $$pg_temp.cerrar('x2', 'q', true) ? 'cierre' and (pg_temp.vig('x2', 'A')).tipo = 'parcial'$$);
 select pg_temp.mutar('X09 «no está» no sale del lugar', pg_temp.fc(), 'set activo = false', 'set activo = true', $$pg_temp.cerrar('x2', 'q', true) ? 'cierre' and not pg_temp.en_lugar('x2', 'b3')$$);
 select pg_temp.mutar('X10 saca lo que volvieron a poner', '_inv_cierre_resumen(text,text,date)', 'r.baja_en > ne.contado_en', 'false', $$pg_temp.vuelto()$$);
 select pg_temp.mutar('X11 el envío tardío no reabre', '_inv_cierre_envio_nuevo()', 'and c.reabierto_en is null', 'and false', $$pg_temp.cerrar('x1', 'q', true) ? 'cierre' and pg_temp.env('x1', 'q2', 'B', 'parcial', '{"b2": 3}') ? 'id' and (pg_temp.ult('x1')).reabierto_en is not null$$);
 select pg_temp.mutar('X12 reabre cualquiera', 'public.inv_conteo_cierre_reabrir(uuid,text)', 'is not true then', 'is null then', $$pg_temp.err(pg_temp.reabrir('SA', pg_temp.k('m1z2'), 'motivo')) = '42501'$$);
 select pg_temp.mutar('X13 pide reconteo cualquiera', 'public.inv_conteo_pedir_reconteo(uuid,text)', '_inv_conteo_gerencia(e.location_id) is not true', '_inv_conteo_gerencia(e.location_id) is null', $$pg_temp.err(pg_temp.reconteo('MB', pg_temp.k('x1e1'), 'motivo')) = '42501'$$);
 select pg_temp.mutar('X14 el reconteo no reabre el área', 'public.inv_conteo_pedir_reconteo(uuid,text)', 'and c.reabierto_en is null', 'and false', $$pg_temp.reconteo('CO', pg_temp.k('m1e3'), 'motivo') ? 'id' and (pg_temp.ult('m1')).reabierto_en is not null$$);
-select pg_temp.mutar('X15 dos correos a la vez', 'public.inv_cierre_correo_tomar(uuid)', 'c.correo_estado = ''enviando'' and', 'false and', $$public.inv_cierre_correo_tomar(pg_temp.k('d2z1')) @> '{"tomar": true}' and public.inv_cierre_correo_tomar(pg_temp.k('d2z1')) @> '{"tomar": false}'$$);
-select pg_temp.mutar('X16 reenvía lo ya enviado', 'public.inv_cierre_correo_tomar(uuid)', 'if c.correo_estado = ''enviado''', 'if false', $$public.inv_cierre_correo_tomar(pg_temp.k('m1z2')) @> '{"motivo": "enviado"}'$$);
-select pg_temp.mutar('X17 cierra antes de cierre_desde', '_inv_cierre_fecha(text,text)', 'and f.fecha >= a.cierre_desde', '', $$pg_temp.ver('d1') = '{"disponible": false}'$$);
+select pg_temp.mutar('X15 dos correos a la vez', 'public.inv_cierre_correo_tomar(uuid,boolean)', 'c.correo_estado = ''enviando'' and', 'false and', $$public.inv_cierre_correo_tomar(pg_temp.k('d2z1'), true) @> '{"tomar": true}' and public.inv_cierre_correo_tomar(pg_temp.k('d2z1'), true) @> '{"tomar": false}'$$);
+select pg_temp.mutar('X16 reenvía lo ya enviado', 'public.inv_cierre_correo_tomar(uuid,boolean)', 'if c.correo_estado = ''enviado''', 'if false', $$public.inv_cierre_correo_tomar(pg_temp.k('m1z2'), true) @> '{"motivo": "enviado"}'$$);
+select pg_temp.mutar('X17 cierra antes de cierre_desde', '_inv_cierre_fechas(text,text)', 'and f.fecha >= a.cierre_desde', '', $$pg_temp.ver('d1') @> '{"disponible": false}'$$);
 select pg_temp.mutar('X18 un aparato manda el correo de otro local', 'public.inv_cierre_correo_permiso(uuid,text)', 'd.location_id = c.location_id and', '', $$pg_temp.como(null, format('public.inv_cierre_correo_permiso(%L, %L)', pg_temp.k('m1z2'), pg_temp.cred('m2'))) = 'false'$$);
 update public.inv_conteo_cierres set correo_estado = 'fallo' where id = pg_temp.k('d2z1');
-select pg_temp.mutar('X19 el Inicio avisa a quien no es gerencia', 'public.inv_conteo_cierres_pendientes()', 'public._inv_conteo_gerencia(a.location_id) and', '', $$pg_temp.pend('OW', 'd2') @> '{"que": "correo"}' and pg_temp.pend('SA', 'd2') = 'null'$$);
+select pg_temp.mutar('X19 el Inicio avisa a quien no es gerencia', 'public.inv_conteo_cierres_pendientes()', 'public._inv_conteo_gerencia(a.location_id)', 'true', $$pg_temp.pend('OW', 'd2') @> '{"que": "correo"}' and pg_temp.pend('SA', 'd2') = 'null'$$);
 select pg_temp.mutar('X20 otro toque hace otro cierre', pg_temp.fc(), 'if v_prev.id is not null and v_prev.reabierto_en is null', 'if false', $$pg_temp.cerrar('m1', 'q', true)->'cierre'->>'id' = pg_temp.k('m1z2')::text$$);
 select pg_temp.mutar('X21 la vez pasada es la de hoy al volver a cerrar', '_inv_cierre_resumen(text,text,date)', 'pe.fecha_conteo < p_fecha', 'true', $$pg_temp.lug(pg_temp.ver('f2')->'resumen', 'A') @> '{"distintos": [{"vez_pasada": 10}]}'$$);
+select pg_temp.mutar('X22 por partes sin faltantes queda a medias', '_inv_cierre_resumen(text,text,date)', 'or jsonb_array_length(faltan) = 0) and', ') and', $$pg_temp.parte()$$);
+select pg_temp.mutar('X23 por partes: el envío sigue parcial y no ancla', pg_temp.fc(), $$= 'listo' then 'completo' else 'parcial' end$$, $$= 'listo' then tipo else 'parcial' end$$, $$pg_temp.parte()$$);
+select pg_temp.mutar('X24 confirmar un raro confirma todos los del lugar', pg_temp.fc(), $$and l.producto_id::text = lower(k->>'producto_id')$$, '', $$pg_temp.uno()$$);
+select pg_temp.mutar('X25 un fallo tardío pisa «enviado»', 'public.inv_cierre_correo_resultado(uuid,integer,boolean,text,boolean)', $$correo_estado = 'enviando' and correo_intentos$$, 'correo_intentos', $$pg_temp.tardio()$$);
+select pg_temp.mutar('X26 cuenta los lugares de baja', '_inv_cierre_resumen(text,text,date)', 'and lg.baja_en is null and coalesce', 'and coalesce', $$pg_temp.ver('g5')->'resumen' @> '{"lugares_total": 1, "total": 2}'$$);
+select pg_temp.mutar('X27 «completo» con un lugar vacío que no deja anclar', pg_temp.fc(), $$ and jsonb_array_length(v_res->'aparte') = 0$$, '', $$pg_temp.cerrar('x3', 'q')->>'detalle' = 'a_medias'$$);
+select pg_temp.mutar('X28 el conteo anterior no se puede cerrar', '_inv_cierre_fechas(text,text)', ', (public._inv_conteo_fecha(h.hoy - 1), false)', '', $$pg_temp.verf('h1', public._inv_hoy_cr() - 1) @> '{"disponible": true}'$$);
+select pg_temp.mutar('X29 el que «no está» no suma en un lugar que no vale', '_inv_cierre_resumen(text,text,date)', $$else jsonb_array_length(salen) end as total_v$$, 'else 0 end as total_v', $$pg_temp.ver('g6')->'resumen' @> '{"total": 5}'$$);
+select pg_temp.mutar('X30 no reenvía al contador que faltaba', 'public.inv_cierre_correo_tomar(uuid,boolean)', $$ and (c.correo_contador is not false or p_contador is not true)$$, '', $$pg_temp.falta_contador()$$);
 insert into _r307 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m307;
 
 -- ── vuelta atrás ──

@@ -47,7 +47,7 @@ describe('B4 · Para hacer hoy', () => {
     const p = calcularPendientes({ ...TRANQUILO, conteos: [c, { ...c, clave: 'l-barra', area: 'Barra', que: 'correo' }] }, visibles('contador'))
     expect(p.map(x => [x.texto, x.tono, x.estado, x.path])).toEqual([
       ['Cocina no cerró el conteo', 'malo', 'sin cerrar', '/inventario?vista=dashboard'],
-      ['El correo del conteo de Barra no salió: reenvialo', 'malo', 'correo sin enviar', '/inventario?vista=dashboard']])
+      ['El correo del conteo de Barra no le llegó al contador: reenvialo', 'malo', 'correo sin enviar', '/inventario?vista=dashboard']])
     expect(new Set(p.map(x => x.id)).size).toBe(2)
     expect(calcularPendientes({ ...TRANQUILO, conteos: [{ ...c, reabierto: true }] }, visibles('manager'))[0].texto).toMatch(/no volvió a cerrar/)
     expect(ids({ conteos: [c], sinComprobar: ['conteo'] })).toEqual(['sin-comprobar'])

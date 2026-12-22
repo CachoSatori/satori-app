@@ -82,7 +82,7 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
     agregar: (lugar, producto, empleado) => aparatoAgregar(cred.credencial, lugar, producto, empleado),
     // 307: el jefe del área cierra el conteo y sale el correo al contador
     cierre: {
-      ver: area => aparatoCierreVer(cred.credencial, area),
+      ver: (area, fecha) => aparatoCierreVer(cred.credencial, area, fecha),
       cerrar: (area, p) => aparatoCierreCerrar(cred.credencial, area, p),
       correo: id => cierreCorreo(id, cred.credencial),
     },

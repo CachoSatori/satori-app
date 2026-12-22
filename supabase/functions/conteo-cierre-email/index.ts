@@ -14,6 +14,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { copiasDe, destinatarioDe, remitenteDe } from './destinatario.ts'
 import { procesar, type Deps } from './proceso.ts'
+import { pedidoResend } from './resend.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE_KEY  = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -52,7 +53,7 @@ Deno.serve(async (req) => {
         return !error && data === true
       },
       tomar: async (cierre) => {
-        const { data, error } = await admin.rpc('inv_cierre_correo_tomar', { p_cierre: cierre })
+        const { data, error } = await admin.rpc('inv_cierre_correo_tomar', { p_cierre: cierre, p_contador: COPIAS.length > 0 })
         if (error) throw new Error('tomar')
         return data
       },
@@ -63,12 +64,8 @@ Deno.serve(async (req) => {
       falta: !RESEND ? 'resend' : !DE ? 'remitente' : !PARA ? 'destinatario' : null,
       contador: COPIAS.length > 0,
       enviar: async (c) => {
-        const res = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${RESEND}`, 'Content-Type': 'application/json', 'Idempotency-Key': c.clave },
-          body: JSON.stringify({ from: DE, to: [PARA], ...(COPIAS.length ? { cc: COPIAS } : {}), subject: c.subject, html: c.html }),
-          signal: AbortSignal.timeout(20_000),
-        })
+        const p = await pedidoResend({ apiKey: RESEND, de: DE, para: PARA, copias: COPIAS }, c)
+        const res = await fetch(p.url, { ...p.init, signal: AbortSignal.timeout(20_000) })
         await res.body?.cancel()
         return { ok: res.ok, status: res.status }
       },

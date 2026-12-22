@@ -92,7 +92,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const [, setTick] = useState(0)
   // 307: el cierre del jefe. `cerrando`: la pantalla «Cerrar conteo» está abierta.
   const { dato: verCierre, leer: leerCierre, poner: ponerCierre } = useCierre(fuente.cierre, area, fuente.local)
-  const [cerrando, setCerrando] = useState(false)
+  const [cerrando, setCerrando] = useState<string | null>(null)   // la fecha que se está cerrando
 
   const leerCola = useCallback(() => setCola(fuente.almacen.leer()), [fuente.almacen])
   // 267: lo que la base no guardó porque tenía un dato más nuevo. Se ve hasta «Entendido» (queda guardado en el aparato).
@@ -177,7 +177,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   // nombres son del local, no del área) y lo tecleado de cada lugar sigue en su borrador.
   const irArea = useCallback((a: Area) => {
     if (a === area) return
-    setCatalogo(null); setError(null); setLugarId(null); setMensaje(null); setCerrando(false); setArea(a)
+    setCatalogo(null); setError(null); setLugarId(null); setMensaje(null); setCerrando(null); setArea(a)
   }, [area])
 
   // 302 · ronda 3: el freno de toques también entre pantallas (elegir quién cuenta, lugares, «Terminar conteo» y su lista,
@@ -314,7 +314,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   // 307: manda la cola y dice qué quedó en este aparato sin llegar a la base (con algo de eso no se cierra)
   const mandarParaCerrar = async (): Promise<SinMandar> => {
     await mandarCola()
-    return sinMandar({ lugares: catalogo?.lugares ?? [], cola: fuente.almacen.leer(), local: fuente.local, area: area ?? 'barra', fecha: catalogo?.fecha_conteo ?? '', borrador: borradorDe })
+    return sinMandar({ lugares: catalogo?.lugares ?? [], cola: fuente.almacen.leer(), local: fuente.local, area: area ?? 'barra', fecha: cerrando ?? '',
+      borrador: l => leerBorradorVigente(fuente.modo, fuente.local, l, cerrando ?? '') })
   }
   const mandarCorreo = async (id: string) => { if (fuente.cierre) { await fuente.cierre.correo(id); await leerCierre() } }
 
@@ -391,6 +392,12 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           )}
           {cierre?.cierre && !cerrando && <EstadoCierreArea cierre={cierre.cierre} area={catalogo.area} onReenviar={() => mandarCorreo(cierre.cierre!.id)}
             onActualizar={() => { void leerCierre(); void cargar(catalogo.area, true) }} />}
+          {cierre?.anterior && !cerrando && (
+            <div data-testid="cierre-anterior">
+              <Aviso tipo="atencion" titulo={`Quedó sin cerrar el conteo del ${fechaLarga(cierre.anterior.fecha)}.`}>Lo contado ese día no vale hasta que el jefe lo cierre.</Aviso>
+              <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={() => { setCerrando(cierre.anterior!.fecha); setMensaje(null) }}>Cerrar el conteo del {fechaLarga(cierre.anterior.fecha)} (jefe)</button></div>
+            </div>
+          )}
           {cierre && terminada && !cierre.cierre && !cerrando && (
             <Aviso tipo="hecho" titulo={`Conteo de ${NOMBRE_AREA[catalogo.area]} terminado en este aparato.`}>Falta que el jefe del área lo cierre con «Cerrar conteo».</Aviso>
           )}
@@ -403,12 +410,15 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           {catalogo.lugares.length === 0 ? (
             <Aviso tipo="atencion" titulo="Todavía no hay lugares cargados para esta área.">El jefe del área o el gerente los arma en «Lugares».</Aviso>
           ) : cerrando && fuente.cierre ? (
-            <CerrarConteo area={catalogo.area} fuente={fuente.cierre} empleado={empleado} nuevoId={fuente.nuevoId ?? uuid} mandar={mandarParaCerrar}
-              onVolver={() => { setCerrando(false); void leerCierre() }}
+            <CerrarConteo key={cerrando} fecha={cerrando === catalogo.fecha_conteo ? undefined : cerrando} area={catalogo.area} fuente={fuente.cierre} empleado={empleado} nuevoId={fuente.nuevoId ?? uuid} mandar={mandarParaCerrar}
+              onVolver={() => { setCerrando(null); void leerCierre() }}
               onCerrado={c => {
-                setCerrando(false); ponerCierre(c); setMensaje(null)
+                const elActual = cerrando === catalogo.fecha_conteo
+                setCerrando(null)
+                if (elActual) ponerCierre(c); else void leerCierre()
+                setMensaje(elActual ? null : { tipo: 'hecho', texto: `Quedó cerrado el conteo del ${fechaLarga(cerrando)}.` })
                 // lo que quedó «a confirmar» ya está en la base y va en el cierre: no se sigue preguntando acá
-                for (const i of fuente.almacen.leer()) if (i.estado === 'confirmar' && i.area === catalogo.area && i.fecha_catalogo === catalogo.fecha_conteo) dejarParaEncargado(fuente.almacen, i.id)
+                for (const i of fuente.almacen.leer()) if (i.estado === 'confirmar' && i.area === catalogo.area && i.fecha_catalogo === cerrando) dejarParaEncargado(fuente.almacen, i.id)
                 leerCola(); void cargar(catalogo.area, true); void mandarCorreo(c.id)
               }} />
           ) : confirmando ? (
@@ -449,7 +459,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
               )}
               {cierre && !areaCerrada && (
                 <div className="cnt-pie">
-                  <button type="button" className={`cnt-accion${terminada ? ' primaria' : ''}`} data-testid="cerrar-conteo-boton" onClick={() => { setCerrando(true); setMensaje(null) }}>
+                  <button type="button" className={`cnt-accion${terminada ? ' primaria' : ''}`} data-testid="cerrar-conteo-boton" onClick={() => { setCerrando(catalogo.fecha_conteo); setMensaje(null) }}>
                     Cerrar conteo de {NOMBRE_AREA[catalogo.area]} (jefe)
                   </button>
                 </div>

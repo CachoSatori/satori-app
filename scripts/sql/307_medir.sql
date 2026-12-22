@@ -21,7 +21,7 @@ begin
   t := clock_timestamp(); r := public.inv_aparato_cierre_cerrar(c, 'cocina', j, gen_random_uuid(), v->>'huella', false,
     (select jsonb_agg(jsonb_build_object('lugar_id', x->>'id', 'producto_id', y->>'producto_id')) from jsonb_array_elements(v->'resumen'->'lugares') x, jsonb_array_elements(x->'distintos') y));
   o := o || 'cerrar ' || round(extract(epoch from clock_timestamp() - t) * 1000) || ' ms (' || (r->'cierre'->>'tipo') || ', ' || (r->'cierre'->>'contados') || ' de ' || (r->'cierre'->>'total') || ') · ';
-  t := clock_timestamp(); perform public.inv_cierre_correo_tomar((r->'cierre'->>'id')::uuid); o := o || 'correo ' || round(extract(epoch from clock_timestamp() - t) * 1000) || ' ms';
+  t := clock_timestamp(); perform public.inv_cierre_correo_tomar((r->'cierre'->>'id')::uuid, true); o := o || 'correo ' || round(extract(epoch from clock_timestamp() - t) * 1000) || ' ms';
   raise exception 'P2 %', o;
 end $p2$;
 rollback;

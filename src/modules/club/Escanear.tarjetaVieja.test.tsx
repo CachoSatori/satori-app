@@ -47,9 +47,9 @@ async function abrirVieja() {
 
 async function cargarTarjeta() {
   fireEvent.click(await screen.findByText(/Pedido pedido:2026-11-16:12/))
-  fireEvent.click(screen.getByText('+')); fireEvent.click(screen.getByText('+'))   // 0 → 1 → 2 personas
-  fireEvent.click(screen.getByText('Continuar'))
-  fireEvent.click(await screen.findByText('Confirmar'))
+  // E14: las 2 personas del pedido ya vienen puestas y hay una sola confirmación
+  await waitFor(() => expect((screen.getByText('Confirmar') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByText('Confirmar'))
 }
 
 describe('Escanear · «Tarjeta vieja»', () => {

@@ -184,6 +184,15 @@ describe('Inicio (B4)', () => {
     expect(screen.queryByText(/turno abierto/)).toBeNull()
   })
 
+  it.each(['salonero', 'barman', 'barback', 'runner', 'cocina'])('mig 305 · %s: el Inicio no pide turnos, caja ni ventas', async r => {
+    role = r
+    montar()
+    await screen.findByText('Tus módulos')
+    await new Promise(ok => setTimeout(ok, 0))
+    expect(lecturas).toEqual([])
+    expect(ventasRangos).toEqual([])
+  })
+
   it('roles de operación: solo la grilla, sin frase ni números', async () => {
     role = 'barman'
     montar()

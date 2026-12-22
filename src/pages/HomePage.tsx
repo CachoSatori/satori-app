@@ -259,6 +259,9 @@ export default function HomePage() {
   // B5: si `fetchHomeStatus` falla entero, se dice — no «Revisando el día…» para siempre.
   const [statusFallo, setStatusFallo] = useState(false)
 
+  const role = profile?.role ?? ''
+  const isManager = ['owner', 'manager', 'contador'].includes(role)
+
   const landing = profile ? ROLE_LANDING[profile.role] : undefined
   const landKey = profile ? `satori-landed-${profile.id}` : ''
   const mustLand = !!profile && !!landing && sessionStorage.getItem(landKey) !== '1'
@@ -270,13 +273,14 @@ export default function HomePage() {
   }, [mustLand, landing, landKey, navigate])
 
   useEffect(() => {
-    if (mustLand) return   // nos vamos ya — no dispares las consultas del Home
+    // Solo gerencia ve el resumen del día: los demás roles no piden turnos, caja ni ventas (mig 305).
+    if (mustLand || !isManager) return
     let vivo = true
     fetchHomeStatus()
       .then(s => { if (vivo) setStatus(s) })
       .catch(() => { if (vivo) setStatusFallo(true) })
     return () => { vivo = false }
-  }, [mustLand])
+  }, [mustLand, isManager])
 
   const gestionaClub = profile?.role === 'owner' || profile?.role === 'manager'
   const rolClub = profile?.role
@@ -294,9 +298,6 @@ export default function HomePage() {
       .then(a => setClubAlertas(a ?? []))
       .catch(() => setClubAlertas('fallo'))
   }, [mustLand, gestionaClub, rolClub])
-
-  const role = profile?.role ?? ''
-  const isManager = ['owner', 'manager', 'contador'].includes(role)
 
   // Días sin cierre (B4): la MISMA alerta que ve Caja, con las mismas lecturas y el mismo filtro de rol
   // (owner y manager). Solo lectura. B5: se lee una vez por sesión (`alertaInicio.ts`, auditoría 197) y

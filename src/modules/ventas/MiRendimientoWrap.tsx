@@ -25,6 +25,7 @@ import { getMisDias } from '../../shared/api/misDias'
 import AvisoFuentePos from './AvisoFuentePos'
 import { fusionarProductMap } from './ventasUtils'
 import { getAttendanceHistory } from '../../shared/api/tips'
+import { getMisPropinas } from '../../shared/api/misPropinas'
 import { getAllEmployees, getEmployeeByProfileId } from '../../shared/api/admin'
 import { useAuth } from '../../shared/hooks/useAuth'
 import type { DiasMap, ProductMap, Meta, Comp } from '../../shared/types/ventas'
@@ -64,9 +65,9 @@ export default function MiRendimientoWrap() {
       .then(([p, m, c]) => ({ p, m, c }))
       .catch(() => null)
 
-    // Propinas: empleado vinculado (o el elegido por el owner) + su historial. getAttendanceHistory trae
-    // todas las filas a owner, manager, cajero y contador (el owner también en «Ver como»); al personal la
-    // base le da SOLO las suyas (mig 192). Null-safe si no hay perfil.
+    // Propinas: empleado vinculado (o el elegido por el owner) + su historial. A gerencia, todas las filas
+    // (getAttendanceHistory; el owner también en «Ver como»). Al personal, solo las suyas y sin leer el turno
+    // (getMisPropinas, mig 305). Null-safe si no hay perfil.
     const empleadoP = (async (): Promise<Employee | null> => {
       if (!profile) { setNoLink(true); return null }
       try {
@@ -85,7 +86,7 @@ export default function MiRendimientoWrap() {
         setEmployee(emp)
         setNoLink(!emp)
         if (!emp) return null
-        const rows = await getAttendanceHistory(12)
+        const rows = await (personal ? getMisPropinas(12) : getAttendanceHistory(12))
         if (alive) setAttendance(rows)
         return emp
       } catch { if (alive) setNoLink(true); return null }

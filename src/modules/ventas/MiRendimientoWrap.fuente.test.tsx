@@ -12,6 +12,8 @@ const H = vi.hoisted(() => ({
   profile: null as null | { id: string; full_name: string; role: string },
   cargarDias: vi.fn(),
   getMisDias: vi.fn(),
+  getMisPropinas: vi.fn(async () => []),
+  getAttendanceHistory: vi.fn(async () => []),
   getAllEmployees: vi.fn(),
   getEmployeeByProfileId: vi.fn(),
 }))
@@ -25,7 +27,8 @@ vi.mock('../../shared/api/ventas', () => ({
 vi.mock('./ventasFuente', async orig => ({ ...(await orig<Record<string, unknown>>()), cargarDias: H.cargarDias }))
 vi.mock('../../shared/api/misDias', () => ({ getMisDias: H.getMisDias }))
 vi.mock('../../shared/api/rendimientoEquipo', () => ({ getEquipoAgregado: async () => null, getMiCompetencia: async () => null }))
-vi.mock('../../shared/api/tips', () => ({ getAttendanceHistory: vi.fn(async () => []) }))
+vi.mock('../../shared/api/tips', () => ({ getAttendanceHistory: H.getAttendanceHistory }))
+vi.mock('../../shared/api/misPropinas', () => ({ getMisPropinas: H.getMisPropinas }))
 vi.mock('../../shared/api/admin', () => ({ getAllEmployees: H.getAllEmployees, getEmployeeByProfileId: H.getEmployeeByProfileId }))
 
 import MiRendimientoWrap from './MiRendimientoWrap'
@@ -44,6 +47,7 @@ beforeEach(() => {
   H.getMisDias.mockReset().mockResolvedValue([FILA])
   H.getAllEmployees.mockReset().mockResolvedValue([SAL])
   H.getEmployeeByProfileId.mockReset()
+  H.getMisPropinas.mockClear(); H.getAttendanceHistory.mockClear()
 })
 
 describe('Mi Rendimiento · fuente de ventas por rol (mig 261)', () => {
@@ -58,6 +62,22 @@ describe('Mi Rendimiento · fuente de ventas por rol (mig 261)', () => {
     await waitFor(() => expect(texto()).toContain('Venta por persona'))
     expect(texto()).toContain('₡15.000')                           // su venta por persona
     expect(texto()).not.toContain('₡150.000')                      // la venta del día (promedio × unidades) no aparece
+  })
+
+  it.each(['salonero', 'barman', 'barback', 'runner', 'cocina'])('mig 305 · %s: sus propinas salen de mis_propinas, nunca de la lectura del turno', async rol => {
+    H.profile = { id: 'p-sal', full_name: 'Persona Ficticia', role: rol }
+    H.getEmployeeByProfileId.mockResolvedValue({ ...SAL, role: rol })
+    montar()
+    await waitFor(() => expect(H.getMisPropinas).toHaveBeenCalledWith(12))
+    expect(H.getAttendanceHistory).not.toHaveBeenCalled()
+  })
+
+  it('mig 305 · manager: sigue con todas las filas', async () => {
+    H.profile = { id: 'p-m', full_name: 'Gerente Ficticio', role: 'manager' }
+    H.getEmployeeByProfileId.mockResolvedValue(emp('e-m', 'Gerente Ficticio', 'manager', '902'))
+    montar()
+    await waitFor(() => expect(H.getAttendanceHistory).toHaveBeenCalledWith(12))
+    expect(H.getMisPropinas).not.toHaveBeenCalled()
   })
 
   it('barman sin empleado vinculado: no pide nada a la base de ventas', async () => {

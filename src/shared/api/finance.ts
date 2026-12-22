@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { dateCR } from '../utils'
+import { monthRangeBounds } from '../utils/dateRange'
 import type { DiasMap } from '../types/ventas'
 import { ventasDelRango } from '../../modules/ventas/ventasFuente'
 import { totalesDelDia } from '../../modules/ventas/totalesVentas'
@@ -144,15 +145,43 @@ export function ingresosPorMes(dias: DiasMap): Record<number, { salon: number; d
   return out
 }
 
+interface MovimientoReal { id: string; movement_type: string; subcategory: string; description: string | null; amount_crc: number; status: string; created_at: string; account_id: string | null }
+
+/** Igual que PAGINA_MOVIMIENTOS de `cash.ts` (ahí está el porqué): por debajo del `max_rows` de todos los proyectos. */
+const PAGINA = 500
+
+/**
+ * TODOS los movimientos de Caja del año de Costa Rica (del 1-ene 00:00 al 1-ene siguiente 00:00, CR), de a páginas: PostgREST
+ * corta en `max_rows` sin avisar. Mismo patrón que `leerTodosLosMovimientos` (`cash.ts`): orden con desempate único por `id`, y
+ * si falla una página falla todo (nunca un total parcial). Si entra un movimiento mientras se lee, las páginas se corren y
+ * una fila puede venir dos veces: se cuenta una sola, por `id`.
+ */
+async function leerCajaDelAnio(year: number): Promise<MovimientoReal[]> {
+  const desdeTs = monthRangeBounds(`${year}-01`).startTs, hastaTs = monthRangeBounds(`${year}-12`).endExclusiveTs
+  const filas = new Map<string, MovimientoReal>()
+  for (let desde = 0; ; desde += PAGINA) {
+    const { data, error } = await supabase.from('cash_movements')
+      .select('id, movement_type, subcategory, description, amount_crc, status, created_at, account_id')
+      .gte('created_at', desdeTs).lt('created_at', hastaTs)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(desde, desde + PAGINA - 1)
+    if (error) throw new Error(error.message)
+    const lote = (data ?? []) as MovimientoReal[]
+    for (const m of lote) filas.set(m.id, m)
+    if (lote.length < PAGINA) return [...filas.values()]
+    if (desde > 200_000) throw new Error('getLiveActuals: el paginado superó 200.000 filas — abortado por seguridad')
+  }
+}
+
 export async function getLiveActuals(year: number): Promise<FinanceCell[]> {
   const from = `${year}-01-01`, to = `${year}-12-31`
-  const [ventasRes, cashRes] = await Promise.all([
+  const [ventasRes, movimientos] = await Promise.all([
     // Ventas del año, del PoS (días CR de factura). Si el PoS falla, el P&L entero falla: mejor
     // un error que un año sin ingresos que parece real.
     ventasDelRango(from, to),
-    supabase.from('cash_movements')
-      .select('movement_type, subcategory, description, amount_crc, status, created_at, account_id')
-      .gte('created_at', `${from}T00:00:00Z`).lte('created_at', `${to}T23:59:59Z`),
+    // Lo mismo con Caja: sin sus egresos, la utilidad saldría inflada y parecería real.
+    leerCajaDelAnio(year),
   ])
 
   const cells: Record<string, FinanceCell> = {}
@@ -171,7 +200,7 @@ export async function getLiveActuals(year: number): Promise<FinanceCell[]> {
   }
 
   // Movimientos de Caja → cuentas del P&L
-  for (const m of (cashRes.data ?? []) as Array<{ movement_type: string; subcategory: string; description: string | null; amount_crc: number; status: string; created_at: string; account_id: string | null }>) {
+  for (const m of movimientos) {
     if (m.status === 'rechazado') continue
     // Mes en hora LOCAL CR (dateCR) — no slice UTC — para que un gasto de noche del
     // último día del mes caiga en el mes CR correcto. Si el timestamp es inválido,

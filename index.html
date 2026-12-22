@@ -24,7 +24,7 @@
       // SW-WATCHDOG (incidente 06-12: clientes con service worker viejo/roto quedaban
       // colgados en el spinner tras un deploy; "borrar caché" no elimina SWs).
       // Si la app no marca arranque OK (__satoriBootOk, lo setea useAuth al resolver
-      // la sesión) en 15s Y hay un SW controlando la página, se auto-sana UNA vez:
+      // la sesión, sin esperar el perfil) en 15s Y hay un SW controlando la página, se auto-sana UNA vez:
       // des-registra los SWs, vacía Cache Storage y recarga. El guard de sessionStorage
       // evita loops; IndexedDB (outbox offline y caché de datos) NO se toca.
       (function() {

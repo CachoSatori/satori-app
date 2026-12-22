@@ -20,6 +20,8 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { CumpleEnviado, CumpleProximo, CumpleProximos } from '../../shared/api/club'
+import { ORDEN, pedirTurno } from '../../pages/colaInicio'
+import type { AvisarTarjeta } from '../../pages/FilaInicio'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { todayCR } from '../../shared/utils'
 import {
@@ -37,8 +39,9 @@ function abrirPestana(): Window | null {
   } catch { return null }
 }
 
-export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
+export function CumplesInicio({ rol, onEstado }: { rol: string | null | undefined; onEstado?: AvisarTarjeta }) {
   const [datos, setDatos] = useState<CumpleProximos | null>(null)
+  const [lectura, setLectura] = useState<'cargando' | 'lista' | 'fallo'>('cargando')   // E5: lo dice el lugar de la tarjeta
   const [error, setError] = useState<string | null>(null)
   const [enviando, setEnviando] = useState<string | null>(null)
   const [enviados, setEnviados] = useState<CumpleEnviado[]>([])
@@ -49,19 +52,26 @@ export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
   const esOwner = rol === 'owner'
   useEffect(() => {
     let vivo = true
-    import('../../shared/api/club')
+    const turno = pedirTurno(ORDEN.cumples, () => import('../../shared/api/club')
       .then(async m => {
         await m.asegurarLocalParaRol(rol)
         const d = await m.getCumpleProximos()
         if (vivo) setDatos(d)
         // «Ya saludados»: solo owner; sin la 186 (o con error) no se muestra
         const e = esOwner ? await m.getCumplesEnviados().catch(() => [] as CumpleEnviado[]) : []
-        if (vivo) setEnviados(e)
-      })
-      .catch(() => { if (vivo) setDatos(null) })
-    return () => { vivo = false }
+        if (vivo) { setEnviados(e); setLectura('lista') }
+      }))
+    turno.lectura.catch(() => { if (vivo) { setDatos(null); setLectura('fallo') } })
+    return () => { vivo = false; turno.soltar() }
   }, [rol, esOwner, recarga])
-  if (!datos || !datos.activo || (datos.socios.length === 0 && enviados.length === 0)) return null
+  const nada = !datos || !datos.activo || (datos.socios.length === 0 && enviados.length === 0)
+  const estado = lectura !== 'lista' ? lectura : nada ? 'nada' : 'hay'
+  // Un saludo por confirmar (al volver de WhatsApp) se dice en la fila: cerrada, no puede quedar escondido.
+  const porConfirmar = !!datos && !!pendiente && pendienteDe(pendiente, usuario, datos.location_id) && datos.socios.some(s => s.miembro_id === pendiente.miembro)
+  const texto = !datos ? undefined : porConfirmar ? `${datos.socios.length} · falta confirmar uno`
+    : datos.socios.length === 0 ? `${enviados.length} ya ${enviados.length === 1 ? 'saludado' : 'saludados'}` : String(datos.socios.length)
+  useEffect(() => { onEstado?.(estado, texto) }, [estado, texto, onEstado])
+  if (!datos || nada) return null
 
   async function deshacer(s: CumpleEnviado) {
     const nota = window.prompt(`Deshacer «enviado» del saludo a ${s.nombre}. Vuelve a la lista para mandárselo de nuevo. Motivo (queda registrado):`)
@@ -145,8 +155,7 @@ export function CumplesInicio({ rol }: { rol: string | null | undefined }) {
   }
 
   // la pendiente se muestra solo a quien la dejó, en el mismo local, y si el socio sigue en la lista
-  const pend = pendiente && pendienteDe(pendiente, usuario, datos.location_id) && datos.socios.some(s => s.miembro_id === pendiente.miembro)
-    ? pendiente : null
+  const pend = porConfirmar ? pendiente : null
 
   const n = datos.socios.length
   return (

@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 // Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
 // Con Stock en pausa (lo de hoy), lo cubre `pendientes.pausa.test.ts`.
 vi.mock('../pantallasPausa', async (orig) => ({ ...(await orig<typeof import('../pantallasPausa')>()), STOCK_EN_PAUSA: false }))
-import { calcularPendientes, fraseEstado, HORAS_TURNO_LARGO, type SenalesInicio } from './pendientes'
+import { calcularPendientes, fraseEstado, fraseInicio, HORAS_TURNO_LARGO, type SenalesInicio } from './pendientes'
 import { modulosPara } from './modulos'
 
 const TRANQUILO: SenalesInicio = {
@@ -16,6 +16,21 @@ const ids = (s: Partial<SenalesInicio>, role = 'owner') =>
   calcularPendientes({ ...TRANQUILO, ...s }, visibles(role)).map(p => p.id)
 
 describe('B4 · Para hacer hoy', () => {
+  it('E5: lo rojo de las filas se dice aunque haya pendientes o algo haya fallado', () => {
+    const rojo = { temas: 2, rojas: 1, fallo: false }
+    const de = (x: Partial<SenalesInicio>) => calcularPendientes({ ...TRANQUILO, ...x }, visibles('owner'))
+    expect(fraseInicio(de({ pendingCount: 1 }), rojo)).toBe('Queda un pendiente para hoy (+1 en rojo abajo).')
+    expect(fraseInicio(de({ pendingCount: 1, diasSinCierre: 1 }), rojo)).toBe('Hay 2 pendientes para hoy, 1 en rojo (+1 abajo).')
+    expect(fraseInicio(de({ sinComprobar: ['caja'] }), rojo)).toBe('No se pudo comprobar todo: revisá Caja y lo rojo de abajo.')
+    expect(fraseInicio([], { ...rojo, fallo: true })).toBe('No se pudo comprobar todo. Abajo hay 1 tema en rojo.')
+    expect(fraseInicio(de({ pendingCount: 1 }), { ...rojo, rojas: 0 })).toBe('Queda un pendiente para hoy.')
+    expect(fraseInicio([], { temas: 0, rojas: 0, fallo: false })).toBe('Todo en orden.')
+  })
+  it('E5: el número de la frase es el de la lista; lo rojo, aparte', () => {
+    const p = calcularPendientes({ ...TRANQUILO, pendingCount: 1, diasSinCierre: 2, turnosViejos: 1 }, visibles('owner'))
+    expect(p).toHaveLength(3)
+    expect(fraseEstado(p)).toBe('Hay 3 pendientes para hoy, 2 en rojo.')
+  })
   it('sin señales no hay pendientes y la frase es «Todo en orden.»', () => {
     const p = calcularPendientes(TRANQUILO, visibles('owner'))
     expect(p).toEqual([])

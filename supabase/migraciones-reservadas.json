@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
-  "ultimo_ledger_prod": 302,
+  "ultimo_ledger_prod": 304,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -1261,9 +1261,16 @@
       "bloque": "operacion4",
       "rama": "claude/producto-dos-areas",
       "destino": "Decisión del dueño (21-dic): un producto que se cuenta en Barra y en Cocina, «cada uno cuenta lo suyo». Tabla nueva inv_producto_compartido (RLS sin políticas ni grants) y RPC inv_producto_compartir (solo owner, solo «general»): la marca solo abre el candado de la 244. inv_compartidos_lista (solo gerencia del local) la lee. Los cálculos miran los lugares reales (_inv_compartidos). Reemplaza con guarda md5 _inv_lugar_productos_hacer (270), inv_ubicar, inv_aparato_agregar e inv_aparato_productos (265), inv_stock (249: compartido → stock null y contado_aca) e inv_consumo_real (302: un solo número, aparte en «compartidos»). No toca _inv_anclas, _inv_banda, inv_conteo_importar ni la encuesta; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 302 (la guarda lo exige); la 303 es del #614 (si la 304 entra antes, la 303 se renumera). Las pantallas van en el mismo PR. PR en borrador con firma."
+    },
+    "305": {
+      "nombre": "reservada_pr_619",
+      "bloque": "operacion4",
+      "estado": "reservada",
+      "destino": "Número dado al #619 (en borrador, frenado). Su PR pone nombre y rama y quita el «estado» al usarlo (R16)."
     }
   },
   "omitidas": {
+    "303": "No se usa: era del #614 (frenado) y quedó por debajo del ledger de prod con la 304; al retomarse toma número nuevo (R16). Sin .sql.",
     "293": "No se usa: el Recetario PR 6 tenía dado este número y entró como la 298 (R16, 21-dic). Sin .sql.",
     "196": "No se usa (bloque de pase 150–199; no hay origen para ella). Sin .sql."
   }

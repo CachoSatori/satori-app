@@ -27,7 +27,7 @@ function ddmm(iso: string | null | undefined): string {
 }
 
 interface Props {
-  movement: CashMovement
+  movement: Pick<CashMovement, 'id' | 'factura_verified_by' | 'factura_verified_at'>
   doc?: DocumentRow | null   // documento precargado; `undefined` ⇒ el componente lo busca
   compact?: boolean          // versión chica para filas de tabla
   onVerified?: () => void

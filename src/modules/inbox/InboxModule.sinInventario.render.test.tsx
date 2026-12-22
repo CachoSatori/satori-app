@@ -24,8 +24,9 @@ vi.mock('../../shared/api/documents', async (orig) => {
   const actual = await orig<typeof import('../../shared/api/documents')>()
   return { ...actual, listInbox: async () => [], signedUrl: async () => null }
 })
+vi.mock('../../shared/api/movimientosLivianos', () => ({ getMovimientosPendientes: async () => [] }))
 vi.mock('../../shared/api/cash', () => ({
-  getSuppliers: async () => [], getAllCashMovements: async () => [], updateMovementStatus: vi.fn(), upsertSupplier: vi.fn(),
+  getSuppliers: async () => [], updateMovementStatus: vi.fn(), upsertSupplier: vi.fn(),
   getOpenCashSession: async () => null, createCashMovement: vi.fn(),
 }))
 vi.mock('../../shared/api/finance', () => ({ getFinanceAccounts: async () => [] }))

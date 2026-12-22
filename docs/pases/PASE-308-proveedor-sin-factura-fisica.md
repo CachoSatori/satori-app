@@ -61,7 +61,7 @@ Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `e45c5b6fb6
 
 ```sql
 begin read only;
-select max(version) from supabase_migrations.schema_migrations;                         -- antes 306 · después 308
+select max(version) from supabase_migrations.schema_migrations;                         -- antes 307 · después 308
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
  where pronamespace = 'public'::regnamespace
    and proname in ('_fe_sueltas_calc', 'fe_sueltas', 'fe_sueltas_resumen', 'fe_conciliacion', 'proveedor_sin_factura_fisica_marcar')

@@ -61,6 +61,8 @@ interface Props {
    * adivina el nombre de ventas por el perfil (adivinaría el del owner). Sin esto, todo igual que antes.
    */
   verComo?:   boolean
+  /** Se eligió a otra persona y todavía no llegó lo suyo: no se pinta nada (el «Cargando…» lo pone quien carga). */
+  cargando?: boolean
   /** Falló la lectura de la ficha o de las propinas (no es «sin vínculo»): se dice y se ofrece «Reintentar». */
   lecturaFallida?: LecturaFallida | null
 }
@@ -87,7 +89,7 @@ const PERIODS: { id: PeriodKind; label: string }[] = [
   { id: 'rango',  label: 'Rango' },
 ]
 
-export default function MiRendimiento({ dias, pm, metas, comps = [], employee, attendance, noLink, verComo = false, lecturaFallida = null }: Props) {
+export default function MiRendimiento({ dias, pm, metas, comps = [], employee, attendance, noLink, verComo = false, lecturaFallida = null, cargando = false }: Props) {
   const { profile: perfilLogueado } = useAuth()
   // De quién es la vista: el perfil logueado, o el empleado que el owner eligió en «Ver como».
   const profile = useMemo(
@@ -308,6 +310,8 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
   const totalHours  = myAttendance.reduce((s, r) => s + r.hours_worked, 0)
   const totalShifts = myAttendance.length
   const curEarn     = myAttendance.filter(r => r.session_date.startsWith(today.slice(0, 7))).reduce((s, r) => s + (r.payout_crc ?? 0), 0)
+
+  if (cargando) return null
 
   // ── No se pudo leer la ficha: sin saber quién es, no se muestran ventas de nadie ─
   if (fichaCaida) {

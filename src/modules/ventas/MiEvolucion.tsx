@@ -63,6 +63,8 @@ const val = (m: MisIndicadores | null, k: keyof MisIndicadores): number | null =
   return typeof v === 'number' ? v : null
 }
 
+const AVISO_ICP = <div className="mr-icp-sub" role="note">El ICP sale «—» porque no pudimos leer tus propinas. Reintentá en «Propinas».</div>
+
 export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, consultarEquipo, vistaPersonal = true, empleadoId = null }: Props) {
   const indicadores = vistaPersonal ? IND.filter(i => i.k !== 'ventas') : IND
   const comps = useMemo(() => comparacionesPersonales(nombre, fechas, dias, pm, hoy, propinas), [nombre, fechas, dias, pm, hoy, propinas])
@@ -73,6 +75,9 @@ export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, c
   const semanas = useMemo(() => semanasPersonales(nombre, fechas, dias, pm, hoy, 12, propinas), [nombre, fechas, dias, pm, hoy, propinas])
   const tendencia = useMemo(() => tendenciaVentaPersona(semanas), [semanas])
   const conDatos = semanas.filter(s => s.dias > 0)
+  // El aviso va una sola vez, en el primer cuadro con un ICP que falta por la lectura (con ventas y sin propinas leídas).
+  const faltaIcp = (m: MisIndicadores | null) => propinas === null && !!m && m.ventas > 0
+  const avisoEn = comps.findIndex(c => faltaIcp(c.ahora) || faltaIcp(c.antes))
   const maxVp = Math.max(1, ...conDatos.map(s => s.ventaPersona ?? 0))
 
   return (
@@ -117,9 +122,7 @@ export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, c
               </table>
             </div>
           )}
-          {propinas === null && (
-            <div className="mr-icp-sub" role="note">El ICP sale «—» porque no pudimos leer tus propinas. Reintentá en «Propinas».</div>
-          )}
+          {ci === avisoEn && AVISO_ICP}
           <div className="mr-icp-sub" data-testid="evo-anio">
             {c.tituloAnio}{c.rotuloAnio ? ` · ${c.rotuloAnio}` : ''}
             {!c.anioPasado || c.anioPasado.dias === 0 ? ` · ${SIN_DATOS_ANIO_PASADO}` : ''}
@@ -129,6 +132,7 @@ export default function MiEvolucion({ nombre, fechas, dias, pm, hoy, propinas, c
       ))}
 
       <div className="vt-sl">Últimas 12 semanas</div>
+      {avisoEn < 0 && semanas.some(faltaIcp) && AVISO_ICP}
       {tendencia !== null && (
         <div className="mr-card accent" data-testid="evo-tendencia">
           Venta por persona, últimas 4 semanas contra las 4 anteriores: <Cambio pct={tendencia} />

@@ -74,7 +74,7 @@ describe('Mi Rendimiento · cuando falla la lectura', () => {
     montar()
     await waitFor(() => expect(texto()).toContain('₡15.000'))
     expect(texto()).not.toContain('0.0%')                   // sin propinas leídas no hay ICP; 0 % sería mentira
-    expect(texto()).toContain('El ICP sale «—» porque no pudimos leer tus propinas.')
+    expect(screen.getAllByText(/El ICP sale «—» porque no pudimos leer tus propinas/)).toHaveLength(1)   // una sola vez
     irAPropinas()
     expect(texto()).toContain(FALLO)
     expect(texto()).not.toContain('Perfil no vinculado')
@@ -178,7 +178,8 @@ describe('Mi Rendimiento · cuando falla la lectura', () => {
     montar('/mi-rendimiento?empleado=e-sal&tab=propinas')
     await waitFor(() => expect(texto()).toContain('₡12.000'))
     verComo('e-sal2')
-    await waitFor(() => expect(texto()).toContain('Viendo como Otra Ficticia'))
+    await waitFor(() => expect(H.getAttendanceHistory).toHaveBeenCalledTimes(2))
+    expect(texto()).toContain('Cargando…')
     verComo('e-sal')
     await waitFor(() => expect(H.getAllEmployees).toHaveBeenCalledTimes(3))
     await waitFor(() => expect(texto()).toContain('Viendo como Persona Ficticia'))
@@ -221,5 +222,42 @@ describe('Mi Rendimiento · cuando falla la lectura', () => {
     expect(texto()).not.toContain('PERSONA AJENA')
     expect(document.querySelectorAll('.cd-nav-tab')).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy()
+  })
+
+  it('salonero con ventas y sin propinas: «Reintentar» sin red (cae también la ficha) no le quita ventas ni pestañas', async () => {
+    soy('salonero')
+    H.getAttendanceHistory.mockRejectedValue(RED)
+    montar()
+    await waitFor(() => expect(texto()).toContain('₡15.000'))
+    irAPropinas()
+    H.getEmployeeByProfileId.mockRejectedValue(RED)
+    H.getMisDias.mockRejectedValue(RED)
+    reintentar()
+    await waitFor(() => expect(H.getEmployeeByProfileId).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy())
+    expect(texto()).toContain(FALLO)
+    fireEvent.click(screen.getByText('📈 Mi evolución'))
+    expect(texto()).toContain('₡15.000')
+  })
+
+  it('owner: al pasar de A a su perfil, «Cargando…» y nada de A hasta tener lo suyo; la pestaña elegida queda', async () => {
+    soy('owner', 'Dueño Ficticio')
+    let llega: (e: unknown) => void = () => {}
+    H.getEmployeeByProfileId.mockReset().mockImplementation(() => new Promise(si => { llega = si }))
+    montar('/mi-rendimiento?empleado=e-sal')
+    await waitFor(() => expect(texto()).toContain('Viendo como Persona Ficticia'))
+    irAPropinas()
+    expect(texto()).toContain('₡12.000')
+    H.cargarDias.mockRejectedValue(RED)                      // las ventas terminan antes (caídas) y la ficha sigue en camino
+    verComo('')
+    await act(async () => {})
+    expect(texto()).toContain('Cargando…')
+    expect(texto()).not.toContain('₡12.000')
+    expect(texto()).not.toContain('Total cobrado')
+    await waitFor(() => expect(H.getEmployeeByProfileId).toHaveBeenCalled())
+    H.getAttendanceHistory.mockResolvedValue([propina('e-due', 31000)])
+    await act(async () => { llega(emp('e-due', 'Dueño Ficticio', 'owner', null)) })
+    await waitFor(() => expect(texto()).toContain('₡31.000'))   // sigue en Propinas
+    expect(texto()).not.toContain('Cargando…')
   })
 })

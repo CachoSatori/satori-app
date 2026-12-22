@@ -35,6 +35,12 @@ import MiRendimiento from './MiRendimiento'
 /** El parámetro de «Ver como». Solo lo lee el owner. */
 export const PARAM_VER_COMO = 'empleado'
 
+/** Ficha: `undefined` = no se pudo leer · `null` = se leyó y no hay (sin vínculo). Propinas: `null` = no se pudieron leer. */
+interface Lectura { quien: string; ficha: Employee | null | undefined; propinas: AttendanceRow[] | null }
+interface Ventas  { quien: string; dias: DiasMap; pm: ProductMap; estado: EstadoPos | null }
+
+const SIN_DIAS: DiasMap = {}, SIN_PM: ProductMap = {}, SIN_FILAS: AttendanceRow[] = []
+
 export default function MiRendimientoWrap() {
   const { profile } = useAuth()
   const [params, setParams] = useSearchParams()
@@ -42,30 +48,24 @@ export default function MiRendimientoWrap() {
   // Para cualquier rol que no sea owner, el parámetro NO existe.
   const verComoId = esOwner ? params.get(PARAM_VER_COMO) : null
 
-  const [dias,  setDias]  = useState<DiasMap>({})
-  const [pm,    setPm]    = useState<ProductMap>({})
   const [metas, setMetas] = useState<Meta>({ restaurante:{}, margen:{}, global:{ promPax:15000, bebPax:1.2, ratioCB:3.0, ticketItem:7500, ventas:800000 }, salMetas:{} })
   const [comps, setComps] = useState<Comp[]>([])
-  const [fuentePos, setFuentePos] = useState<EstadoPos | null>(null)
-  const [employee,   setEmployee]   = useState<Employee | null>(null)
   const [empleados,  setEmpleados]  = useState<Employee[]>([])
-  const [attendance, setAttendance] = useState<AttendanceRow[]>([])
-  const [noLink,     setNoLink]     = useState(false)
-  // Qué lectura falló: la ficha del empleado o solo sus propinas. No es lo mismo que «sin vínculo» (leyó bien y no hay ficha).
-  const [fallo,        setFallo]        = useState<'ficha' | 'propinas' | null>(null)
+  // Cada lectura lleva de quién es: lo que no es de la persona en pantalla no se muestra.
+  const quien = `${profile?.id ?? ''}|${verComoId ?? ''}`
+  const [lectura, setLectura] = useState<Lectura | null>(null)
+  const [ventas,  setVentas]  = useState<Ventas | null>(null)
+  const leido         = useRef<Lectura | null>(null)   // la misma `lectura`, para consultarla al releer
+  const ventasListas  = useRef<string | null>(null)    // de quién son las ventas ya leídas bien
+  const esReintento   = useRef(false)
   const [intento,      setIntento]      = useState(0)
   const [reintentando, setReintentando] = useState(false)
-  const esReintento  = useRef(false)
-  // De quién es lo último leído bien. La sesión renueva el perfil sola: un corte en esa relectura no borra la ficha ni las propinas.
-  const leidoDe      = useRef<{ quien: string; ficha: Employee } | null>(null)
-  const ventasDe     = useRef<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let alive = true
-    const quien = `${profile?.id ?? ''}|${verComoId ?? ''}`
     // «Reintentar» pide lo que faltó: si las ventas ya están, no las relee (ni las arriesga con la red mala).
-    const saltarVentas = esReintento.current && ventasDe.current === quien
+    const saltarVentas = esReintento.current && ventasListas.current === quien
     esReintento.current = false
     // Mig 261 (decisión del dueño 12-dic, «pantalla + base»): el PERSONAL no recibe su venta total. Sus días salen de
     // `pos_mi_dias` (promedios redondeados, personas y unidades), armados en el mismo `DiasMap` a su nombre
@@ -79,8 +79,13 @@ export default function MiRendimientoWrap() {
     // Propinas: empleado vinculado (o el elegido por el owner) + su historial. getAttendanceHistory trae
     // todas las filas a owner, manager, cajero y contador (el owner también en «Ver como»); al personal la
     // base le da SOLO las suyas (mig 192). Null-safe si no hay perfil.
+    const guardar = (ficha: Lectura['ficha'], propinas: Lectura['propinas']) => {
+      if (!alive) return
+      leido.current = { quien, ficha, propinas }
+      setLectura(leido.current)
+    }
     const empleadoP = (async (): Promise<Employee | null> => {
-      if (!profile) { setNoLink(true); return null }
+      if (!profile) { guardar(null, null); return null }
       let ficha: Employee | null = null
       try {
         let emp: Employee | null
@@ -95,27 +100,19 @@ export default function MiRendimientoWrap() {
           emp = await getEmployeeByProfileId(profile.id)
         }
         if (!alive) return emp
-        setEmployee(emp)
         ficha = emp
-        if (!emp) { setFallo(null); setAttendance([]); leidoDe.current = null }
-        setNoLink(!emp)
+        if (!emp) guardar(null, null)
         if (!emp) return null
         const rows = await getAttendanceHistory(12)
-        if (alive) setAttendance(rows)
-        if (alive) { setFallo(null); leidoDe.current = { quien, ficha: emp } }
+        guardar(emp, rows)
         return emp
       } catch {
-        // Con la ficha leída, el resto de la pantalla sigue: solo faltan las propinas.
-        if (!alive) return ficha
-        if (leidoDe.current?.quien === quien) {
-          setEmployee(leidoDe.current.ficha)   // otra elección de «Ver como» que no terminó pudo dejar puesta la ficha de otra persona
-          return leidoDe.current.ficha
-        }
-        leidoDe.current = null
-        setAttendance([]); setNoLink(false)
-        if (!ficha) setEmployee(null)
-        setFallo(ficha ? 'propinas' : 'ficha')
-        return ficha
+        // Lo que ya se había leído de ESTA persona sigue sirviendo; lo de otra, nunca. Con la ficha, solo faltan las propinas.
+        const previa = leido.current?.quien === quien ? leido.current : null
+        const emp = ficha ?? previa?.ficha ?? null
+        if (emp) guardar(emp, previa?.ficha?.id === emp.id ? previa.propinas : null)
+        else guardar(undefined, null)
+        return emp
       }
     })()
     void empleadoP.finally(() => { if (alive) setReintentando(false) })
@@ -154,15 +151,17 @@ export default function MiRendimientoWrap() {
       }
       const extras = await extrasP
       if (!alive) return
-      setDias(d.dias); setPm(fusionarProductMap(extras?.p ?? {}, d.pm))
+      setVentas({ quien, dias: d.dias, pm: fusionarProductMap(extras?.p ?? {}, d.pm), estado })
       if (extras) { setMetas(extras.m); setComps(extras.c) }
-      setFuentePos(estado)
-      ventasDe.current = completa && extras && (estado === 'ok' || estado === 'vacio') ? quien : null
-    })().catch(() => { /* ventas opcionales para roles sin venta individual */ })
+      ventasListas.current = completa && (estado === 'ok' || estado === 'vacio') ? quien : null
+    })().catch(() => {
+      // ventas opcionales para roles sin venta individual
+      if (alive) setVentas(v => v?.quien === quien ? v : { quien, dias: {}, pm: {}, estado: null })
+    })
 
     Promise.allSettled([ventasP, empleadoP]).finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [profile, esOwner, verComoId, intento])
+  }, [profile, esOwner, verComoId, quien, intento])
 
   // El selector: activos primero, después por nombre.
   const opciones = useMemo(
@@ -180,7 +179,13 @@ export default function MiRendimientoWrap() {
 
   if (loading) return <div className="module-loading"><span className="loading-mark">人</span></div>
 
-  const verComo = esOwner && verComoId !== null && (employee !== null || fallo === 'ficha')
+  const l = lectura?.quien === quien ? lectura : null
+  const v = ventas?.quien === quien ? ventas : null
+  const cargando = !l || !v
+  const employee = l?.ficha ?? null
+  const fichaCaida = !!l && l.ficha === undefined
+  const fallo = fichaCaida || (employee !== null && l?.propinas === null)
+  const verComo = esOwner && verComoId !== null && (employee !== null || fichaCaida)
 
   const reintentar = () => {
     esReintento.current = true
@@ -215,10 +220,13 @@ export default function MiRendimientoWrap() {
           )}
         </div>
       )}
-      <AvisoFuentePos estado={fuentePos} />
+      {/* Al cambiar de persona sigue montado, para no perder la pestaña ni el período elegidos. */}
+      {cargando && <div className="module-loading" role="status">Cargando…</div>}
+      <AvisoFuentePos estado={cargando ? null : v.estado} />
       <MiRendimiento
-        dias={dias} pm={pm} metas={metas} comps={comps}
-        employee={employee} attendance={attendance} noLink={noLink}
+        cargando={cargando}
+        dias={cargando ? SIN_DIAS : v.dias} pm={cargando ? SIN_PM : v.pm} metas={metas} comps={comps}
+        employee={cargando ? null : employee} attendance={l?.propinas ?? SIN_FILAS} noLink={l?.ficha === null}
         verComo={verComo}
         lecturaFallida={fallo ? { onReintentar: reintentar, reintentando } : null}
       />

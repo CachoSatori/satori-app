@@ -20,6 +20,8 @@ vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(as
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
 vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
+const H_SIN = vi.hoisted(() => vi.fn())
+vi.mock('../../../shared/api/invSinContar', () => ({ sinContarLeer: H_SIN }))   // «Se compra y no se cuenta» (su prueba: SinContar.render)
 import InvConteos from './InvConteos'
 
 const ok = <T,>(data: T) => ({ ok: true, data })
@@ -91,4 +93,23 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
     expect(screen.getByRole('button', { name: 'Ver conteos' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Stock anterior' })).toBeTruthy()
   })
+
+  // «Se compra y no se cuenta» va en «Consumo» y manda a donde esa persona puede arreglarlo
+  it.each([['owner', false, true, true], ['manager', false, true, false], ['contador', false, false, true], ['owner', true, false, true], ['manager', true, false, false]] as const)(
+    '%s (soloRevision=%s): ubicar=%s, líneas y costos=%s', async (rol, solo, ubicar, costos) => {
+      H_CONSUMO.mockResolvedValue({ ok: false, error: 'x' }); H.ubicarPendientes.mockResolvedValue({ ok: false, error: 'x' }); H.conteoMisAreas.mockResolvedValue(ok([]))
+      H_SIN.mockResolvedValue(ok({ compras: [{ producto_id: 'p1', cantidad: 1, costo_crc: 5, estado: 'vigente', fecha: null, recibido_en: new Date().toISOString() }],
+        productos: [{ id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', area: 'barra', activo: true, inventariable: true }], lugares: [], ubicaciones: [], ultimo: { barra: null, cocina: null }, contados: [] }))
+      const u = userEvent.setup(); const irACostos = vi.fn()
+      render(<InvConteos rol={rol} usuario="u-otro" soloRevision={solo} irACostos={irACostos} />)
+      if (!solo) await u.click(await screen.findByRole('button', { name: 'Ver conteos' }))
+      await screen.findByTestId('inv-revision-conteos')
+      expect(H_SIN).not.toHaveBeenCalled()   // solo se lee al abrir «Consumo»
+      await u.click(screen.getByRole('button', { name: 'Consumo' }))
+      await u.click(await screen.findByRole('button', { name: 'Ver la lista' }))
+      expect(!!screen.queryByRole('button', { name: 'Ubicar productos' })).toBe(ubicar)
+      expect(!!screen.queryByRole('button', { name: 'Líneas y costos' })).toBe(costos)
+      if (costos) { await u.click(screen.getByRole('button', { name: 'Líneas y costos' })); expect(irACostos).toHaveBeenCalledOnce() }
+      if (ubicar) { await u.click(screen.getByRole('button', { name: 'Ubicar productos' })); expect(screen.queryByTestId('sin-contar')).toBeNull() }
+    })
 })

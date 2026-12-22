@@ -1,8 +1,8 @@
 # Mensaje corto para socios del Local Club · BORRADOR
 
 > **Borrador (08-nov; 10-nov: «usted» y los locales) para que lo revise el dueño antes de usarlo.** Sin datos personales: `<…>` se completa al mandarlo (el link del aviso es `<dominio de club-web>/privacidad`).
-> El beneficio sale de la promoción vigente (hoy: 10 % y una cortesía sorpresa en cada visita); si cambia la promoción,
-> cambia el texto (por ejemplo, si la cortesía pasa a ser aleatoria). La parte **[con el pase]** va solo cuando el pase de
+> El beneficio sale de la promoción vigente (se lanza con 15 % de descuento, sin cortesía; igual que `BENEFICIO_ALTA` en
+> `club-web/src/beneficio.ts`); si cambia la promoción, cambia el texto. La parte **[con el pase]** va solo cuando el pase de
 > Google Wallet esté encendido.
 >
 > **Tope (firmado por el dueño el 16-nov, mig 181):** una visita con beneficio en el almuerzo y una en la cena, cada día
@@ -13,7 +13,7 @@
 
 Hola, <nombre>: ya es socio del **Local Club de Satori** 🍣
 
-- **Su beneficio:** 10 % en su cuenta y, en cada visita, una **cortesía sorpresa**.
+- **Su beneficio:** 15 % de descuento en su cuenta en cada visita.
 - Una visita con beneficio en el almuerzo y una en la cena, cada día.
 - **Vale en Satori Santa Teresa (y pronto en Nosara).**
 - **Su QR de socio** está en su portal: <link del portal>. Muéstrelo en caja y listo.
@@ -27,7 +27,7 @@ Puede darse de baja cuando quiera desde su portal. Aviso de privacidad: <link de
 
 Hi <name>, you are now a member of **Satori's Local Club** 🍣
 
-- **Your benefit:** 10% off your bill and a **surprise treat** on every visit.
+- **Your benefit:** 15% off your bill on every visit.
 - One visit with the benefit at lunch and one at dinner, every day.
 - **Valid at Satori Santa Teresa (and soon in Nosara).**
 - **Your member QR** is in your portal: <portal link>. Show it at the register and you are set.
@@ -39,8 +39,8 @@ You can leave whenever you want from your portal. Privacy notice: <link del avis
 
 ## Decidido (el dueño, 08-nov noche)
 - Invitados: sin límite; el beneficio vale para toda la mesa, siempre que se sienten con el socio (una sola factura por
-  mesa con socio; cada acompañante con su 857).
-- Cortesía: en cada visita. El texto sale de la promoción vigente; si un día pasa a aleatoria, cambia el texto.
+  mesa con socio). Desde el 22-dic (mig 306) no se marca ningún artículo por acompañante.
+- Sin cortesía en el lanzamiento (22-dic): 15 % de descuento. El texto sale de la promoción vigente.
 - Tope (16-nov, firmado, mig 181): una visita con beneficio en el almuerzo y una en la cena por día (almuerzo hasta las 15:59, cena desde las 16:00; configuración única del Club). No son dos libres: no puede usarlo dos veces en la misma comida.
 - Pendiente: el emoji, si va.
 

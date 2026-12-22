@@ -1,6 +1,6 @@
 {
   "_que_es": "«ultimo_ledger_prod» (R16): último número aplicado en prod; todo .sql NUEVO respecto de la base tiene que ser mayor (lo exige migraciones.test.ts; se sube en el PR del pase que lo aplica). Registro de numeración de migraciones (decisión del dueño, 08/11). Lo lee supabase/migraciones.test.ts en el gate. Cada PR que agrega una migración la agrega acá (en 'asignadas', dentro del bloque de CREACIÓN de su rama); es la fuente única (desde el 9-dic ESTADO.md no lleva tabla de números). El bloque de PASE solo recibe migraciones que ya existían y se renumeran al ir a prod: se registran con bloque 'pase' y su número de 'origen'. Versiones como TEXTO, igual que el ledger: '0090' y '0095' son históricas y distintas de '090' / '095'. «estado» en una asignada (reservada, descartada, no_usar) y la sección «omitidas» prohíben un .sql con ese número (lo exige migraciones.test.ts); el PR que de verdad usa una reservada quita el «estado» en el mismo PR.",
-  "ultimo_ledger_prod": 304,
+  "ultimo_ledger_prod": 306,
   "bloques": {
     "caja": {
       "tipo": "creacion",
@@ -1262,20 +1262,22 @@
       "rama": "claude/producto-dos-areas",
       "destino": "Decisión del dueño (21-dic): un producto que se cuenta en Barra y en Cocina, «cada uno cuenta lo suyo». Tabla nueva inv_producto_compartido (RLS sin políticas ni grants) y RPC inv_producto_compartir (solo owner, solo «general»): la marca solo abre el candado de la 244. inv_compartidos_lista (solo gerencia del local) la lee. Los cálculos miran los lugares reales (_inv_compartidos). Reemplaza con guarda md5 _inv_lugar_productos_hacer (270), inv_ubicar, inv_aparato_agregar e inv_aparato_productos (265), inv_stock (249: compartido → stock null y contado_aca) e inv_consumo_real (302: un solo número, aparte en «compartidos»). No toca _inv_anclas, _inv_banda, inv_conteo_importar ni la encuesta; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 302 (la guarda lo exige); la 303 es del #614 (si la 304 entra antes, la 303 se renumera). Las pantallas van en el mismo PR. PR en borrador con firma."
     },
-    "305": {
-      "nombre": "reservada_pr_619",
-      "bloque": "operacion4",
-      "estado": "reservada",
-      "destino": "Número dado al #619 (en borrador, frenado). Su PR pone nombre y rama y quita el «estado» al usarlo (R16)."
-    },
     "306": {
       "nombre": "club_descuento_y_primer_uso",
       "bloque": "operacion4",
       "rama": "claude/club-control-por-descuento",
       "destino": "Decisiones del dueño (22-dic): fuera el control por artículo del PoS (LOCAL CLUB, INVITADO, PROMO CLUB); control único = descuento de la factura contra registro en la app (pos_descuentos_cruce, 284); el alta pendiente se activa con su primera visita; el alta del local no vence (sin purga ni provisional); las pendientes de antes del 22-dic (13 en prod) quedan activas. Nuevas: club_socio_buscar_caja, club_socio_asignar_factura (solo authenticated), _pos_descuentos_cruce_nucleo, _club_socio_activar_uso. Edita con guarda md5 13 funciones del Club y pos_descuentos_cruce. Cierra con motivo las excepciones retiradas. Aviso de privacidad v1.5. No toca créditos, club_movimientos, cash_movements (I5), sagrados ni club-pase; sin pg_net. Va después de la 304. Antes del 27-dic 03:15 CR (primera purga). PR en borrador con firma."
+    },
+    "307": {
+      "nombre": "conteo_cierre_jefe",
+      "bloque": "operacion4",
+      "estado": "reservada",
+      "rama": "claude/cierre-conteo-correo",
+      "destino": "Cierre del conteo (#635, en borrador). Su PR quita el «estado» al usarlo (R16)."
     }
   },
   "omitidas": {
+    "305": "No se usa: era del #619 (en borrador, frenado) y quedó por debajo del ledger de prod con la 306; al retomarse toma número nuevo (R16). Sin .sql.",
     "303": "No se usa: era del #614 (frenado) y quedó por debajo del ledger de prod con la 304; al retomarse toma número nuevo (R16). Sin .sql.",
     "293": "No se usa: el Recetario PR 6 tenía dado este número y entró como la 298 (R16, 21-dic). Sin .sql.",
     "196": "No se usa (bloque de pase 150–199; no hay origen para ella). Sin .sql."

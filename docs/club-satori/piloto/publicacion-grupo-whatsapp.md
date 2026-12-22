@@ -19,7 +19,7 @@
 
 🍣 Local Club de Satori: ahora digital
 
-Nueva promoción vigente desde el <fecha de publicación>: 10 % en su cuenta y una cortesía sorpresa en cada visita al presentar su QR de socio, para toda su mesa.
+Nueva promoción vigente desde el <fecha de publicación>: 15 % de descuento en su cuenta en cada visita al presentar su QR de socio, para toda su mesa.
 
 1. Toque el link o escanee el QR: <link de alta>
 2. Complete su nombre y su WhatsApp.
@@ -33,7 +33,7 @@ Aviso de privacidad: <link del aviso>
 
 🍣 Satori's Local Club: now digital
 
-New promotion valid from <publication date>: 10% off your bill and a surprise treat on every visit when you show your member QR, for your whole table.
+New promotion valid from <publication date>: 15% off your bill on every visit when you show your member QR, for your whole table.
 
 1. Tap the link or scan the QR: <sign-up link>
 2. Enter your name and your WhatsApp.

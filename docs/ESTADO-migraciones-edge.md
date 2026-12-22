@@ -9,9 +9,10 @@ anterior, tal cual, y el detalle número a número: [histórico](historico/ESTAD
 `ultimo_ledger_prod`). Lo lee `supabase/migraciones.test.ts`; ESTADO ya no lleva la tabla de números.
 
 1. **Bloques por rama:** CAJA / operación 087–99 (**lleno**; un número nuevo se pide al dueño) · CLUB + puente 100–149 · PASE A
-   PROD 150–199 (solo renumeraciones; la 196 no se usa) · CAJA / operación, segundo bloque 200–249 (ratificado el 25-nov).
+   PROD 150–199 (solo renumeraciones; la 196 no se usa) · CAJA / operación, segundo bloque 200–249 (ratificado el 25-nov) · tercero 250–299 (se llenó con la 299)
+   · cuarto, `operacion4`, 300–349.
    Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Reservadas, descartadas, no usadas y omitidas
-   (hoy 213, 219, 223, 225, 234, 196) llevan `estado` en el JSON y la prueba falla si un `.sql` usa su número; cuando el PR
+   (hoy 213, 219, 223, 225, 234, 196, 293) llevan `estado` en el JSON y la prueba falla si un `.sql` usa su número; cuando el PR
    que la reservó la usa de verdad, quita el `estado` en el mismo PR. La 189 se omite solo en staging (cron con URL de prod).
 2. Cada PR que agrega una migración la registra en el JSON. El gate falla si no está registrada, queda fuera del bloque de su
    rama, repite número o usa uno con `estado` (reservada, descartada, no usada u omitida).
@@ -22,6 +23,22 @@ anterior, tal cual, y el detalle número a número: [histórico](historico/ESTAD
 
 **Ledger:** no se anota a mano. Prod y staging: `select max(version) from supabase_migrations.schema_migrations` (solo lectura,
 con el ref leído en pantalla, regla 7). `ultimo_ledger_prod` del JSON se sube en el PR que lleva la migración a prod.
+
+## 📌 Pases del 21-dic a prod (por merge → Branching)
+
+| Mig. | PR | Merge | Hora CR del merge |
+|---|---|---|---|
+| 294 | #603 | `63d840d` | 07:25 |
+| 295 | #604 | `660c108` | 07:30 |
+| 296 | #605 | `200faca` | 08:01 |
+| 297 | #608 | `43f9bd5` | 08:08 |
+| 298 | #609 | `9e1a071` | 08:48 |
+| 299 | #610 | `bbd4ad9` | 09:04 |
+| 300 | #611 | `9b40600` | 11:10 |
+| 301 | #612 | `6646ab6` | 12:17 |
+| 302 | #613 | `213519f8` | 18:21 |
+
+La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303, la 304 y la 305 son de PR abiertos. Bitácora de cada una: `docs/pases/PASE-NNN-*`.
 
 ## ☁️ Edge, Cloudflare y agentes
 

@@ -18,4 +18,6 @@
 
 ## Firma y bitácora
 
-Pendiente.
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #610, merge `bbd4ad9` (09:04 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #610»; árbol idéntico al revisado (`0f7dc957`). Verificador independiente: listo. Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta.

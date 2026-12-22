@@ -105,4 +105,8 @@ d2.mov`). Arreglo mínimo propuesto, en una migración aparte y con firma: que e
 
 ## Firma y bitácora
 
-Pendiente. La firma de este PR toca también el esquema de `fe_pago_grupos` (`confirmado_por` acepta null solo para lo que unió la app).
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #611, merge `9b40600` (11:10 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #611» sobre `712a537a`. Verificador independiente: listo con firma (ronda 2). Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta.
+
+La firma de este PR toca también el esquema de `fe_pago_grupos` (`confirmado_por` acepta null solo para lo que unió la app). El merge dice «Probado en staging» (batería 82/82 repetida por el coordinador); la medición P2 en staging que pide el §4: no consta.

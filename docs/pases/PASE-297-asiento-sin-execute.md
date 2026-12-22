@@ -30,4 +30,6 @@ una sola fila · «Supabase Preview» en success.
 
 ## Firma y bitácora
 
-Pendiente.
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #608, merge `43f9bd5` (08:08 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo #608», válida para el SHA que resultara de traer `main`; árbol idéntico al firmado (`ccbd2839`). Verificador independiente: listo. Gate verde (según el mensaje del merge).
+
+Ledger de prod en 301 el 21-dic (leído por la sesión coordinadora). Hora en que se aplicó, lecturas previas y humo de después: no consta.

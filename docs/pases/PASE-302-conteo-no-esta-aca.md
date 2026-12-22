@@ -72,4 +72,8 @@ productos»). Un completo sin aprobar con respuestas «no está» vuelve a «a m
 
 ## Firma y bitácora
 
-Pendiente.
+**Aplicada en prod el 21-dic-2026** por merge → Branching: #613, merge `213519f8` (18:21 CR, hora del merge en git). Firma del dueño por pop-up: «Firmo, mergear ahora» sobre `db673cb1`. Verificador independiente: listo. Staging: app de `main` y app del PR contra la 302, OK. Gate verde.
+
+Verificado en prod por la sesión coordinadora tras el merge (solo lectura): ledger 302 · huellas de las 5 funciones iguales a las de este PASE · `_inv_anclas`, `inv_stock` y `_inv_banda` sin cambio · tabla nueva con RLS y sin lectura para `anon` ni `authenticated` · conteos sin cambio.
+
+Decisión del dueño: un lugar donde todo quedó «no está» lo aprueban el manager y el owner. El «Staging: no se corrió nada» de «Prueba» quedó escrito antes. Hora en que se aplicó: no consta.

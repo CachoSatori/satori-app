@@ -51,9 +51,14 @@ la lista con avisos que nadie puede resolver con una foto.
     contador puede escribir `fusionado_en` por la API (245, sin cambios), pero no mueve ninguna marca: no puede ponerla en la ficha.
   - **Deshacer la unión** (`fusionado_en` → null) no mueve marcas: la que pasó **queda en el que la recibió** y el absorbido vuelve sin
     ella; se corrigen a mano en cada ficha. Cambiar el destino tampoco las mueve.
-  - **El script de unión** cambia el paso 4 de PASE-231 §6 y va **antes** de mover la cédula (paso 3); si no, las facturas del absorbido
-    cuentan como del que queda y pueden frenar el pase: `update suppliers set is_active = false, fusionado_en = <el que queda> where id = <el absorbido>;`.
-    Sin `fusionado_en` la marca no pasa y no queda dicho por qué.
+  - **Al revés también:** si el absorbido tiene facturas que hoy avisan y el plazo con que se queda el que queda (o su marca de la 272)
+    las callaría, **la unión no se hace**: error que dice cuántas son y qué hacer (resolverlas, o que el dueño saque la marca o baje el
+    plazo). No cambia nada. Vale igual con dos marcas cuando une el contador, porque ahí el plazo más largo no baja.
+  - **Sin ningún dueño activo** y con marcas de por medio, la unión no se hace y lo dice. Sin marcas no lo necesita: une como siempre.
+  - **Script de unión:** [`scripts/sql/308_unir_proveedores.sql`](../../scripts/sql/308_unir_proveedores.sql), que reemplaza los pasos 3 a 5
+    de PASE-231 §6 (los pasos 1 y 2 van antes). Orden: [1] guarda qué facturas avisan · [2] une, escribiendo `fusionado_en` · [3] mueve
+    la cédula · [4] compara, y si falta algún aviso aborta todo. Con [3] antes de [2] el disparador no ve lo que se apaga: lo frena [4].
+    Una unión escrita a mano por la API no tiene ese cinturón: ahí cuida solo el disparador.
   - No toca Caja ni pagos. La marca de la 272 y las cuentas de la 275 siguen sin pasar solas.
 - **Entre el deploy y la migración:** la ficha dice «Esta marca todavía no se puede usar…» y lo demás funciona igual.
 - **No cambia:** `fe_conciliacion`, el cruce, Caja, pagos, pendientes (I5: no escribe `cash_movements`), la 272, la 288, sagrados.
@@ -69,16 +74,17 @@ la lista con avisos que nadie puede resolver con una foto.
 | `fe_conciliacion` (no cambia) | `7d8d2d4acc86b578799a6570f55d6263` | igual |
 
 Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `e45c5b6fb69adff49ec2b0a49561fe75` · `_sin_factura_fisica_union`
-`61bce3c751e5f52628fb7a386eaf8041`.
+`2fae3ed5aba8d064e57ef61d32071b77` · `_fe_sueltas_avisan` `a931b19c31673b1942ef1c459e4eae95` (interna, sin permisos).
 
 ## Prueba (22-dic)
 
 - **Prod (solo lectura, 22-dic ~14:30 -06:00):** ledger 304 · las 4 huellas de «antes» coinciden · la tabla no existe.
 - **Staging, primera versión (22-dic, transacción descartada, sin dejar datos):** `scripts/sql/308_pruebas.py` (entonces 307) → **OK, 38 casos**; caen las **7
   mutaciones**; vuelta atrás (`308_rollback.sql`) devuelve los cuerpos con las huellas de la 274.
-- **Versión actual (22-dic, ronda 2), staging**, transacción descartada: **OK, 45 casos**, caen las **18 mutaciones**, vuelta atrás y
-  reaplicación ok; lista 75 ms y resumen 68 ms con 300 facturas. Antes y después, iguales: ledger 307, funciones, disparadores, Caja y
-  proveedores. También en Postgres 16 local, en una base sin movimientos de caja.
+- **Versión actual (22-dic, ronda 3), staging**, transacción descartada: **OK, 49 casos**, caen las **23 mutaciones**, vuelta atrás y
+  reaplicación ok; lista 69 ms y resumen 65 ms con 300 facturas. Antes y después, iguales: ledger 307, funciones, disparadores, Caja y
+  proveedores. También en Postgres 16 local, en una base sin movimientos de caja. «Sin dueño activo» se probó cambiando el rol que
+  busca la función (la base no deja apagar al último dueño).
 - **Renumeración:** los cuerpos de la 308 difieren de los probados en staging solo en el número dentro de comentarios y mensajes
   (307 → 308, cambio mecánico); por eso cambiaron las huellas de «después». La lógica es la misma.
 - **P2:** staging con 300 facturas de prueba: lista 70 ms, resumen 64 ms. Prod hoy, con los cuerpos de la 274 (base de comparación,
@@ -94,7 +100,7 @@ select max(version) from supabase_migrations.schema_migrations;                 
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
  where pronamespace = 'public'::regnamespace
    and proname in ('_fe_sueltas_calc', 'fe_sueltas', 'fe_sueltas_resumen', 'fe_conciliacion', 'proveedor_sin_factura_fisica_marcar',
-                   '_sin_factura_fisica_union')
+                   '_sin_factura_fisica_union', '_fe_sueltas_avisan')
  order by 1;
 -- después: select count(*) from public.proveedor_sin_factura_fisica;                    -- 0 hasta que el dueño marque
 -- P2 después (sesión del owner, como arriba): explain (analyze, timing off, summary on) select fe_sueltas_resumen();
@@ -112,7 +118,7 @@ transferencia o con tarjeta, y elegir los días.
 
 ## Vuelta atrás
 
-`scripts/sql/308_rollback.sql`, como migración nueva (regla 10): borra la RPC y el disparador de la unión, quita permisos a la tabla (queda como rastro) y devuelve
+`scripts/sql/308_rollback.sql`, como migración nueva (regla 10): borra la RPC, el disparador de la unión y su lectura interna, quita permisos a la tabla (queda como rastro) y devuelve
 los tres cuerpos de la 274 tal cual. Las facturas marcadas vuelven a avisar como «sin foto» a los 3 días.
 
 **Volver a ponerla:** el mismo cuerpo de la 308 en una migración nueva, con otro número (la guarda del ledger frena la 308 si ya está).

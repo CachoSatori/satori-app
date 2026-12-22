@@ -332,14 +332,14 @@ function Buscar({ local, area, lugares, puede, ocupado, onTocar, onVarios }: {
   const [cat, setCat] = useState<ProductoElegible[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState('')
-  // 304 · null = no se sabe (el jefe de área no lee la lista): ahí la base decide al guardar
+  // 304 · null = no se sabe (el jefe de área no lee la lista): ahí solo se dice dónde está; lo ubica la gerencia
   const [marcados, setMarcados] = useState<ReadonlySet<string> | null>(null)
   useEffect(() => {
     let vivo = true
     void Promise.all([ubicarBuscar(local, area), compartidosLeer(local)]).then(([r, c]) => {
       if (!vivo) return
       setMarcados(c.ok ? marcadosDe(c.data) : null)
-      if (r.ok) { setCat(r.data); setError(null) } else { setCat([]); setError(r.error) }
+      if (r.ok) { setCat(r.data); setError(!c.ok && c.code !== '42501' ? c.error : null) } else { setCat([]); setError(r.error) }
     })
     return () => { vivo = false }
   }, [local, area])
@@ -382,8 +382,10 @@ function ResultadoBuscar({ p, marcado, area, lugares, puede, ocupado, onTocar, o
   return (
     <li className="ubi-fila">
       <div className="ubi-nombre">{p.nombre} <small className="cnt-nota">{p.unidad}</small></div>
-      {deOtra.length > 0 && !compartido && !(marcado === null && puede) ? (
-        <div className="ubi-detalle">También está en: {nombresLugares(deOtra, area)}. Se cuenta en {NOMBRE_AREA[deOtra[0].area]}: se cambia desde esa área.</div>
+      {deOtra.length > 0 && !compartido ? (
+        <div className="ubi-detalle">También está en: {nombresLugares(deOtra, area)}. {marcado === null && puede
+          ? `Si también va en ${NOMBRE_AREA[area]}, lo ubica la gerencia (owner o encargado).`
+          : `Se cuenta en ${NOMBRE_AREA[deOtra[0].area]}: se cambia desde esa área.`}</div>
       ) : !puede ? (
         <div className="ubi-detalle">{donde}</div>
       ) : sacando ? (
@@ -391,9 +393,6 @@ function ResultadoBuscar({ p, marcado, area, lugares, puede, ocupado, onTocar, o
       ) : (
         <>
           <div className="ubi-detalle">{donde}</div>
-          {deOtra.length > 0 && !compartido && (
-            <div className="ubi-detalle">Solo entra acá si el dueño lo marcó para contarse en Barra y en Cocina.</div>
-          )}
           <ul className="ubi-donde">
             {deAca.map(l => (
               <li key={l.id}>

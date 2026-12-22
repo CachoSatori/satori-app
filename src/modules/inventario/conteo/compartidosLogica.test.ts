@@ -83,6 +83,16 @@ describe('consumo: lo que falta, por área y lugar', () => {
     expect(fechasDistintas(c, 'barra', f('2026-12-01', '2026-11-30'), x => x)).toBeNull()
     expect(fechasDistintas(c, 'barra', [], x => x)).toMatch(/Cocina no contó ese día ni ningún otro.*cuando las dos áreas cuentan el mismo día/)
   })
+  it('sugiere solo fechas contadas y aprobadas en las dos áreas', () => {
+    const x = { ...c, fechas: [{ fecha: '2026-12-01', lugares: 1, sirven: 1 }, { fecha: '2026-11-30', lugares: 2, sirven: 1 }, { fecha: '2026-11-23', lugares: 1, sirven: 1 }, { fecha: '2026-11-16', lugares: 1, sirven: 1 }, { fecha: '2026-11-09', lugares: 1, sirven: 1 }, { fecha: '2026-11-02', lugares: 1, sirven: 0 }] }
+    const otra = [['2026-11-30', 1, 1], ['2026-11-23', 1, 0], ['2026-11-16', 2, 2], ['2026-11-09', 1, 1], ['2026-11-02', 1, 1]].map(([fecha, lugares, sirven]) => ({ fecha: String(fecha), lugares: Number(lugares), sirven: Number(sirven) }))
+    expect(fechasDistintas(x, 'barra', otra, y => y)).toMatch(/elegí fechas que tengan las dos: 2026-11-16 · 2026-11-09\.$/)
+  })
+  it('«todavía no se contaba» no cuenta como lugar que falta de la otra área', () => {
+    const p = { ...c.productos[0], faltanHasta: [], faltanDesde: [{ lugar: 'Cámara', estado: 'todavia_no' as const, area: 'cocina' as const }] }
+    expect(faltaLaOtra({ productos: [p] }, 'barra')).toBe(false)
+    expect(faltaContar({ productos: [p] }, 'desde', 'barra')).toEqual([])
+  })
   it('la cobertura aclara que los compartidos no suman', () => {
     expect(textoCobertura(c.cobertura, 2)).toMatch(/incluye 2 compartidos, que no suman en el total del área/)
     expect(textoCobertura(c.cobertura)).not.toMatch(/compartido/)

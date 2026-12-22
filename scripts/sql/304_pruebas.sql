@@ -285,8 +285,8 @@ select pg_temp.r('C03 M→B: Cocina no contó CB: MG «—» en las dos listas, 
   pg_temp.fila(pg_temp.c('barra', 'M', 'B'), 'MG') @> '{"habia": 11, "quedo": null, "se_gasto": null, "colones": null, "motivo": "falta_b", "faltan_hasta": [{"lugar": "Lugar cCB", "estado": "sin_contar", "area": "cocina"}]}'
   and pg_temp.igual('MG', 'M', 'B'), pg_temp.fila(pg_temp.c('barra', 'M', 'B'), 'MG')::text);
 select pg_temp.r('C04 y el resto del área no se frena: S1 6 + 3 − 5 = 4 · S2 4 − 1 = 3', pg_temp.n(pg_temp.c('barra', 'M', 'B'), 'S1', 'se_gasto') = 4 and pg_temp.n(pg_temp.c('cocina', 'M', 'B'), 'S2', 'se_gasto') = 3);
-select pg_temp.r('C05 FR entró a Cocina en el medio: en A falta Cocina (falta_a, la nombra), no se toma como 0; el período siguiente ya da número',
-  pg_temp.fila(pg_temp.c('barra', 'A', 'M'), 'FR') @> '{"habia": null, "se_gasto": null, "motivo": "falta_a", "faltan_desde": [{"lugar": "Lugar cCA", "estado": "sin_contar", "area": "cocina"}]}' and pg_temp.igual('FR', 'A', 'M')
+select pg_temp.r('C05 FR entró a Cocina en el medio: en A «todavía no» se contaba en Cocina (falta_a, la nombra; no «sin contar»), no se toma como 0; el período siguiente ya da número',
+  pg_temp.fila(pg_temp.c('barra', 'A', 'M'), 'FR') @> '{"habia": null, "se_gasto": null, "motivo": "falta_a", "faltan_desde": [{"lugar": "Lugar cCA", "estado": "todavia_no", "area": "cocina"}]}' and pg_temp.igual('FR', 'A', 'M')
   and pg_temp.n(pg_temp.c('barra', 'M', 'B'), 'FR', 'se_gasto') = 5 and pg_temp.igual('FR', 'M', 'B'), pg_temp.fila(pg_temp.c('barra', 'A', 'M'), 'FR')::text);
 select pg_temp.r('C06 SA salió de Cocina: ese período todavía es de las dos (11 − 4 = 7); el siguiente es solo de Barra (4 + 2 − 1 = 5) y entra en su total',
   pg_temp.fila(pg_temp.c('barra', 'A', 'M'), 'SA') @> '{"se_gasto": 7, "compartido": true}' and pg_temp.igual('SA', 'A', 'M')
@@ -301,6 +301,19 @@ select pg_temp.r('C10 los cálculos no miran la marca: en p304c nadie está marc
 select pg_temp.r('C11 la lista trae también al que ya no está en las dos, con las fechas en que sí (SA hasta 3 días antes de M); el que se mudó sin pisarse, no',
   pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', 'p304c')), 'SA') @> jsonb_build_object('marcado', false, 'juntos_desde', '2026-01-01', 'juntos_hasta', pg_temp.d('M') - 3)
   and pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', 'p304c')), 'S1') is null and pg_temp.lista('OW', 'p304v') = '[]', pg_temp.lista('OW', 'p304c')::text);
+
+-- juntos_hasta: VO salió de Cocina y volvió (sigue) · DT dos tramos cerrados: vale el último · LB el vínculo sigue activo y se dio de baja el lugar
+select pg_temp.lugar('bBA', 'p304b', 'barra'), pg_temp.lugar('bCA', 'p304b', 'cocina'), pg_temp.lugar('bCX', 'p304b', 'cocina');
+select pg_temp.prod('VO', 'p304a', 'general'), pg_temp.prod('DT', 'p304b', 'general'), pg_temp.prod('LB', 'p304b', 'general');
+select pg_temp.asig('VO', 'BA'), pg_temp.asig('VO', 'CA', '2026-01-01 12:00-06', pg_temp.dia('A')), pg_temp.asig('VO', 'CA', pg_temp.dia('M'));
+select pg_temp.asig('DT', 'bBA'), pg_temp.asig('DT', 'bCA', '2026-01-01 12:00-06', pg_temp.dia('A')), pg_temp.asig('DT', 'bCA', pg_temp.dia('A', 2), pg_temp.dia('M')), pg_temp.asig('LB', 'bBA'), pg_temp.asig('LB', 'bCX');
+update public.inv_lugares set baja_en = pg_temp.dia('M', 2), baja_por = pg_temp.k('OW') where id = pg_temp.k('bCX');
+create function pg_temp.juntos(p_local text, p_prod text) returns text language sql as $f$
+  select concat_ws(' a ', e->>'juntos_desde', coalesce(e->>'juntos_hasta', 'sigue')) from pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', p_local)), p_prod) e $f$;
+select pg_temp.r('C12 juntos_hasta con dos tramos: el que volvió sigue; con los dos cerrados, el fin del último', pg_temp.juntos('p304a', 'VO') = '2026-01-01 a sigue'
+  and pg_temp.juntos('p304b', 'DT') = '2026-01-01 a ' || pg_temp.d('M'), pg_temp.juntos('p304a', 'VO') || ' · ' || pg_temp.juntos('p304b', 'DT'));
+select pg_temp.r('C13 juntos_hasta con el lugar dado de baja y el vínculo todavía activo: el día de la baja del lugar',
+  pg_temp.juntos('p304b', 'LB') = '2026-01-01 a ' || (pg_temp.d('M') + 2) and pg_temp.en('LB', 'bCX'), pg_temp.juntos('p304b', 'LB'));
 
 create function pg_temp.s(p_area text, p_f text, p_mas int, p_prod text) returns jsonb language sql as $f$ select pg_temp.fila(pg_temp.stk('OW', 'p304c', p_area, pg_temp.d(p_f) + p_mas), p_prod) $f$;
 select pg_temp.r('S01 stock 4 días después de M: MG sin número en las dos, con lo que contó cada una (7 y 3 + 1); la app de hoy lo lee «sin regla»',
@@ -377,6 +390,9 @@ select pg_temp.mutar('M18 el stock mira solo los lugares de hoy', 'public.inv_st
 select pg_temp.mutar('M19 el stock ignora desde cuándo está en la otra área', 'public.inv_stock(text,text,date)', $$< ((v_fecha + 1)::timestamp at time zone 'America/Costa_Rica')$$, $$< 'infinity'$$, $$pg_temp.s('barra', 'A', 1, 'FR') @> '{"stock": 8}'$$);
 select pg_temp.mutar('M21 la lista la lee cualquiera', 'public.inv_compartidos_lista(text)', 'if not public._inv_conteo_gerencia(p_local)', 'if false', $$pg_temp.err(pg_temp.lista('JC', 'p304a')) = '42501'$$);
 select pg_temp.mutar('M22 la lista olvida al que ya salió de un área', 'public.inv_compartidos_lista(text)', 'm.producto_id is not null or j.producto_id is not null', 'm.producto_id is not null', $$pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', 'p304c')), 'SA') is not null$$);
+select pg_temp.mutar('M23 juntos_hasta toma el primer tramo', 'public.inv_compartidos_lista(text)', 'max(least(b.hasta, c.hasta))', 'min(least(b.hasta, c.hasta))', $$pg_temp.juntos('p304a', 'VO') = '2026-01-01 a sigue'$$);
+select pg_temp.mutar('M24 juntos_hasta ignora la baja del lugar', 'public.inv_compartidos_lista(text)', 'least(pl.baja_en, lg.baja_en)', 'pl.baja_en', $$pg_temp.juntos('p304b', 'LB') = '2026-01-01 a ' || (pg_temp.d('M') + 2)$$);
+select pg_temp.mutar('M25 el área nueva sale como «sin contar»', 'public.inv_consumo_real(text,text,date,date)', $$'todavia_no'$$, $$'sin_contar'$$, $$pg_temp.fila(pg_temp.c('barra', 'A', 'M'), 'FR') @> '{"faltan_desde": [{"estado": "todavia_no"}]}'$$);
 delete from public.inv_conteo_lineas l using public.inv_conteo_envios e where e.id = l.envio_id and e.area = 'cocina' and l.producto_id in (select pg_temp.k('vp' || i) from generate_series(31, 40) i);
 delete from public.inv_producto_lugar pl using public.inv_lugares lg where lg.id = pl.lugar_id and lg.area = 'cocina' and pl.producto_id in (select pg_temp.k('vp' || i) from generate_series(31, 40) i);
 select pg_temp.r('V04 sin esos 10, otra vez idéntico a la 302 (control de la mutación que sigue)', pg_temp.distintas() = 0);

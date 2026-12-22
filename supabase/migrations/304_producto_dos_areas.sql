@@ -15,7 +15,7 @@
 --     y en Cocina A LA VEZ en algún momento. Uno que se mudó de área no lo es, así que sin compartidos todo da igual que en la 302.
 --   · `inv_consumo_real`: había (las dos) + entró − quedó (las dos), UN número, igual en las dos listas, con `compartido`. Sale de
 --     `se_gasto_crc` del área y va en `compartidos`, que se suma UNA vez. Si a un área le falta contar un
---     lugar, o en A todavía no lo contaba, no hay consumo y `faltan_*` nombra el lugar y su área. Si esas fechas estaba solo en la
+--     lugar, o en A todavía no lo contaba (`todavia_no`: no es que falte contar), no hay consumo y `faltan_*` nombra el lugar y su área. Si esas fechas estaba solo en la
 --     otra área, no sale en la lista de esta.
 --   · `inv_stock`: la compra no dice a qué área fue. Si entre el ancla y la fecha pedida tuvo lugar en la otra área: stock null,
 --     `compartido: true` y `contado_aca`. La app de hoy lo muestra «sin regla», sin número.
@@ -548,7 +548,7 @@ begin
     select est.producto_id, array_agg(distinct est.area) as areas, bool_or(est.k = 'a') as en_a
       from est join public._inv_compartidos(p_local) c(id) on c.id = est.producto_id group by est.producto_id),
   nue as (                   -- 304: área que en B lo cuenta y en A todavía no lo tenía: en A falta su número (no es un cero)
-    select b.producto_id, jsonb_agg(jsonb_build_object('lugar', b.nombre, 'estado', 'sin_contar', 'area', b.area) order by b.nombre) as faltan
+    select b.producto_id, jsonb_agg(jsonb_build_object('lugar', b.nombre, 'estado', 'todavia_no', 'area', b.area) order by b.nombre) as faltan
       from est b join per on per.producto_id = b.producto_id and per.en_a
      where b.k = 'b' and b.estado <> 'no_esta'
        and not exists (select 1 from est a where a.k = 'a' and a.producto_id = b.producto_id and a.area = b.area)

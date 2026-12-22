@@ -26,7 +26,7 @@
 ## Antes de marcar el primero
 
 - **Que el teléfono y la tablet tengan la app nueva.** La vieja, en el detalle de un lugar de «Ver conteos», mostraría «lo suyo + toda la
-  compra». Con el aviso «Hay una versión nueva», tocar «Actualizar».
+  compra», y en «Consumo» puede mostrar «Se gastó ₡ 0» si lo único con colones es un compartido. Con el aviso «Hay una versión nueva», tocar «Actualizar».
 - **Cuándo ponerlo en la otra área:** desde el miércoles, o antes de contar el lunes. Un lugar agregado hasta el día siguiente del conteo cuenta como
   vigente en esa fecha (regla de la 244): dejaría «—» el período que acaba de cerrar.
 - El primer período después de sumar el área sale «—» a propósito: no se sabe cuánto había ahí.
@@ -40,7 +40,7 @@
 | `inv_aparato_agregar` (265) | `8d0690ab34933023d5a6e7f95992754c` | `c2a9f0b0509cd2ccae6c7dbda8d2ab13` |
 | `inv_aparato_productos` (265) | `9b22a6fd630e01dae32bbe4837adcdde` | `afd28a4c803771206e6ecb9753404b3d` |
 | `inv_stock` (249) | `5098d5d382337382448b10fe9eabdec2` | `d8c2319c5a8d862dced41874cc72b3fb` |
-| `inv_consumo_real` (302) | `c91c89992a9e9d8b4c5998ad222b2d9c` | `20bb267828635b917ac092069eaba930` |
+| `inv_consumo_real` (302) | `c91c89992a9e9d8b4c5998ad222b2d9c` | `b774d2e106729bf7a082d1213d96a714` |
 
 Función nueva, sin «antes»: `inv_compartidos_lista(text)` (los marcados y los que alguna vez estuvieron en las dos, con lugares y fechas; solo
 gerencia del local). La leen el catálogo, «Lugares» y el detalle de «Ver conteos».
@@ -50,9 +50,15 @@ gerencia del local). La leen el catálogo, «Lugares» y el detalle de «Ver con
 Un producto que **se muda** de área sin pisarse (sale de una y después entra en la otra) no es compartido: el gasto del período de la mudanza
 entra en el total de las **dos** áreas, igual que en la 302.
 
+El **stock** de un producto que se mudó de área: sigue sumando sus compras nuevas en las dos, igual que en la 249.
+
+**Dos listas guardadas a la vez** («Guardar lista y orden» en un lugar de Barra y en uno de Cocina, en el mismo instante) pueden dejar un
+producto **sin marca** en las dos áreas: ese guardado bloquea su lugar, no el producto. Ya pasaba desde la 244. Los números salen bien (miran
+los lugares); se corrige sacándolo de una.
+
 ## Prueba (21-dic, Postgres 16 local)
 
-- `scripts/sql/304_pruebas.py` sobre una base con la 302: **304-OK, 64 casos; caen las 22 mutaciones**, con rollback.
+- `scripts/sql/304_pruebas.py` sobre una base con la 302: **304-OK, 69 casos; caen las 25 mutaciones**, con rollback.
 - `scripts/sql/304_concurrencia.py`: sacar la marca y ubicar a la vez, en los dos órdenes: nunca queda un producto sin marca en las dos
   áreas. Sin el candado sobre la marca, caen 2 de 4.
 - Baterías vecinas con la 304 puesta: la 302, **86 de 86** (24 mutaciones); la 291, 40 de 40.

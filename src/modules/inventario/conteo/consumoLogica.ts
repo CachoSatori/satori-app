@@ -24,12 +24,13 @@ const num = (x: unknown): number | null => {
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {})
 const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
 
-export type EstadoLugar = 'a_medias' | 'sin_aprobar' | 'sin_contar' | 'sin_linea'
+/** `todavia_no` (304): en esa fecha el compartido todavía no se contaba en ese lugar; no es que falte contarlo. */
+export type EstadoLugar = 'a_medias' | 'sin_aprobar' | 'sin_contar' | 'sin_linea' | 'todavia_no'
 /** `aMedias`: el lugar se aprobó a medias y este producto quedó sin contar (301). `area`: solo en un compartido (304). */
 export interface LugarFalta { lugar: string; estado: EstadoLugar; aMedias?: true; area?: Area }
 export type Motivo = 'ok' | 'primer_conteo' | 'falta_a' | 'falta_b' | 'sin_regla' | 'negativo' | 'sin_lugar'
 const MOTIVOS: readonly Motivo[] = ['ok', 'primer_conteo', 'falta_a', 'falta_b', 'sin_regla', 'negativo', 'sin_lugar']
-const ESTADOS: readonly EstadoLugar[] = ['a_medias', 'sin_aprobar', 'sin_contar', 'sin_linea']
+const ESTADOS: readonly EstadoLugar[] = ['a_medias', 'sin_aprobar', 'sin_contar', 'sin_linea', 'todavia_no']
 
 export interface FilaConsumo {
   producto_id: string
@@ -133,6 +134,7 @@ export function textoFalta(f: LugarFalta): string {
     case 'sin_aprobar': return `falta aprobar ${lugar}`
     case 'sin_contar': return f.aMedias ? `sin contar en ${lugar} (aprobado a medias)` : `${lugar} no se contó`
     case 'sin_linea': return `${lugar} no trae este producto`
+    case 'todavia_no': return `todavía no se contaba en ${lugar}`
   }
 }
 
@@ -159,7 +161,7 @@ export function textoMotivo(f: FilaConsumo, fechaTexto: (iso: string) => string,
  * «Qué falta contar»: por área y lugar, cuántos productos del período quedaron sin número en esa fecha (lugar que nadie
  * contó, o contado a medias). Primero el área de la pantalla; en cada una, el más grande arriba. Un compartido puede traer
  * lugares de la otra área (304), y dos lugares de áreas distintas pueden llamarse igual. Lo que solo falta aprobar no entra
- * acá: no hay nada que contar.
+ * acá, ni la fecha en que un compartido todavía no se contaba en el área nueva: no hay nada que contar.
  */
 export interface FaltaContar { area: Area; lugar: string; productos: number }
 export function faltaContar(c: Pick<Consumo, 'productos'>, cual: 'desde' | 'hasta', area: Area): FaltaContar[] {
@@ -183,10 +185,11 @@ export function textoFaltaContar(fs: readonly FaltaContar[], area: Area): string
 
 /** 304 · ¿A algún compartido le falta un lugar de la otra área en alguna de las dos fechas? (entonces se miran sus fechas) */
 export const faltaLaOtra = (c: Pick<Consumo, 'productos'>, area: Area): boolean =>
-  c.productos.some(p => p.compartido && [...p.faltanDesde, ...p.faltanHasta].some(f => f.area === otraArea(area)))
+  c.productos.some(p => p.compartido && [...p.faltanDesde, ...p.faltanHasta].some(f => f.area === otraArea(area) && f.estado !== 'todavia_no'))
 /**
  * 304 · Cada área contó en otra fecha (cambio de mes: una el lunes y la otra el día 1). Dice qué fecha del período no contó la
- * otra área, cuál es la suya más cercana y qué fechas tienen las dos. null = la otra contó en las dos fechas del período.
+ * otra área, cuál es la suya más cercana y qué fechas sirven en las dos (todo lo contado, aprobado: las que ofrece el
+ * selector y dan número). null = la otra contó en las dos fechas del período.
  */
 export function fechasDistintas(c: Pick<Consumo, 'desde' | 'hasta' | 'fechas'>, area: Area, otra: readonly FechaConteo[], fechaTexto: (iso: string) => string): string | null {
   const suyas = otra.map(f => f.fecha)
@@ -197,7 +200,8 @@ export function fechasDistintas(c: Pick<Consumo, 'desde' | 'hasta' | 'fechas'>, 
     const cerca = [...suyas].sort((x, y) => lejos(x, f) - lejos(y, f))[0]
     return `${NOMBRE_AREA[area]} contó el ${fechaTexto(f)}; ${NOMBRE_AREA[otraArea(area)]} no contó ese día${cerca ? ` (su conteo más cercano es el ${fechaTexto(cerca)})` : ' ni ningún otro'}`
   })
-  const comunes = c.fechas.map(f => f.fecha).filter(f => suyas.includes(f)).slice(0, 3)
+  const sirve = (f: FechaConteo) => f.sirven > 0 && f.sirven === f.lugares
+  const comunes = c.fechas.filter(sirve).map(f => f.fecha).filter(f => otra.some(x => x.fecha === f && sirve(x))).slice(0, 3)
   return `${partes.join('. ')}. ${comunes.length >= 2
     ? `Para los compartidos, elegí fechas que tengan las dos: ${comunes.map(fechaTexto).join(' · ')}.`
     : 'Los compartidos tienen consumo cuando las dos áreas cuentan el mismo día.'}`

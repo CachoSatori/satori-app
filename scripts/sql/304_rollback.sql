@@ -11,7 +11,7 @@ begin
       ('public._inv_lugar_productos_hacer(uuid,uuid[],uuid)', 'c273351a088475f47ddb22ebd1997804'),
       ('public.inv_aparato_agregar(text,uuid,uuid,uuid)', 'c2a9f0b0509cd2ccae6c7dbda8d2ab13'),
       ('public.inv_aparato_productos(text,text)', 'afd28a4c803771206e6ecb9753404b3d'),
-      ('public.inv_consumo_real(text,text,date,date)', '20bb267828635b917ac092069eaba930'),
+      ('public.inv_consumo_real(text,text,date,date)', 'b774d2e106729bf7a082d1213d96a714'),
       ('public.inv_stock(text,text,date)', 'd8c2319c5a8d862dced41874cc72b3fb'),
       ('public.inv_ubicar(text,text,uuid,text,uuid,uuid)', 'afa0d539e5fad7efb1218ac04f458987')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)

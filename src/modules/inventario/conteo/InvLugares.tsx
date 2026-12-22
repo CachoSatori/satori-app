@@ -4,7 +4,7 @@
 // Solo se ve nombre y unidad del producto: ni costo, ni stock, ni proveedor. Los productos para sumar vienen de
 // `inv_lugar_catalogo` (mig 247): el jefe del área también puede sumar uno que no estaba en ningún lugar.
 // 304: el que el dueño marcó «Se cuenta en Barra y en Cocina» se puede elegir aunque esté en la otra área. La lista de marcados la
-// lee solo la gerencia; el jefe ve en qué lugar está y lo suma desde «Ubicar productos», donde decide la base.
+// lee solo la gerencia; el jefe ve en qué lugar está y que lo ubica la gerencia.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
@@ -243,7 +243,7 @@ function EditorProductos({ lugar, local, area, soloLectura, compartidos, onVolve
               ))}
               {enLaOtra.map(p => (
                 <li key={p.id} className="cnt-nota" data-testid={`en-la-otra-${p.id}`}>{p.nombre} · está en {lugaresConArea(p.lugares)}. {compartidos === null
-                  ? 'Si el dueño lo marcó para contarse en las dos áreas, sumalo desde «Ubicar productos» → «Buscar producto».'
+                  ? `Si también va en ${NOMBRE_AREA[area]}, lo ubica la gerencia (owner o encargado).`
                   : 'Se cuenta en una sola área, salvo que el dueño lo marque «Se cuenta en Barra y en Cocina» en su ficha.'}</li>
               ))}
               {candidatos.length === 0 && enLaOtra.length === 0 && <li className="cnt-nota">Nada para agregar{busca ? ' con esa búsqueda' : ''}.</li>}

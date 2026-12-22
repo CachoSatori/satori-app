@@ -59,6 +59,27 @@ describe('Consumo', () => {
     expect((await screen.findByTestId('consumo-totales')).textContent).not.toMatch(/negativo/)
     expect(screen.getByTestId('consumo-compartidos').textContent).toMatch(/se gastó — .*1 negativo sin sumar/)
   })
+  it('gasto propio y compartido a la vez: el total del área es SOLO lo propio, nunca la suma', async () => {
+    CONSUMO.mockResolvedValue(ok(resp({ se_gasto_crc: 500, cobertura: { productos: 2, con_consumo: 2 }, productos: [fila({}), fila({ producto_id: 'ro', nombre: 'Ron ficticio', se_gasto: 5, colones: 500, compartido: false, otras_areas: [] })] })))
+    render(<ConsumoArea local="l" area="barra" />)
+    expect((await screen.findByTestId('consumo-totales')).textContent).toMatch(/^Se gastó ₡ 500 ·/)
+    expect(screen.getByTestId('consumo-compartidos').textContent).toMatch(/se gastó ₡ 700 /)
+    expect(document.body.textContent).not.toMatch(/1.?200/)
+  })
+  it('compartido sin costo: «—» y «1 sin costo» en su línea, no en la del área', async () => {
+    CONSUMO.mockResolvedValue(ok(resp({ cobertura: { productos: 1, con_consumo: 1, negativos: 0, sin_costo: 1 }, compartidos: { productos: 1, con_consumo: 1, negativos: 0, sin_costo: 1, se_gasto_crc: null }, productos: [fila({ colones: null, costo: null })] })))
+    render(<ConsumoArea local="l" area="barra" />)
+    expect((await screen.findByTestId('consumo-totales')).textContent).not.toMatch(/sin costo/)
+    expect(screen.getByTestId('consumo-compartidos').textContent).toMatch(/se gastó — .*1 sin costo \(no suman\)/)
+  })
+  it('área nueva: el motivo dice que todavía no se contaba ahí; no va en «Sin contar» ni culpa a las fechas', async () => {
+    CONSUMO.mockResolvedValue(ok(resp({ productos: [fila({ habia: null, se_gasto: null, colones: null, motivo: 'falta_a', faltan_desde: [{ lugar: 'Cámara', estado: 'todavia_no', area: 'cocina' }] })] })))
+    render(<ConsumoArea local="l" area="barra" />)
+    expect((await screen.findByTestId('consumo-motivo')).textContent).toBe('sin dato el Lunes 7 de diciembre: todavía no se contaba en «Cámara» (Cocina)')
+    expect(screen.getByTestId('consumo-se-gasto').textContent).toBe('—')
+    expect(screen.queryByTestId('consumo-falta-contar-desde')).toBeNull()
+    expect(CONSUMO).toHaveBeenCalledTimes(1)
+  })
   it('sin compartidos no aparece ninguna línea nueva', async () => {
     CONSUMO.mockResolvedValue(ok(resp({ se_gasto_crc: 700, compartidos: { productos: 0, se_gasto_crc: null }, productos: [fila({ compartido: false, otras_areas: [] })] })))
     render(<ConsumoArea local="l" area="barra" />)
@@ -95,6 +116,15 @@ describe('Ver conteos', () => {
     expect(c.textContent).toBe('— · compartido con Cocina: se ve en «Consumo»')
     cleanup()
     K.compartidosLeer.mockResolvedValue(ok([]))
+    await abrir()
+    expect(within(await screen.findByTestId('fila-fr')).getByTestId('consumo').textContent).toBe('22')
+  })
+  it('detalle: cuenta la fecha del conteo anterior (5 de enero): si dejó de estar en las dos ese día, «—»; si fue el día antes, da su número', async () => {
+    K.compartidosLeer.mockResolvedValue(ok([{ ...fr, juntosHasta: '2026-01-05' }]))
+    await abrir()
+    expect(within(await screen.findByTestId('fila-fr')).getByTestId('consumo').textContent).toMatch(/^— · compartido/)
+    cleanup()
+    K.compartidosLeer.mockResolvedValue(ok([{ ...fr, juntosHasta: '2026-01-04' }]))
     await abrir()
     expect(within(await screen.findByTestId('fila-fr')).getByTestId('consumo').textContent).toBe('22')
   })
@@ -141,11 +171,11 @@ describe('Lugares y orden', () => {
     await u.click(screen.getByRole('button', { name: 'Guardar lista y orden' }))
     await waitFor(() => expect(H.lugarProductos).toHaveBeenCalledWith('LB', ['fr']))
   })
-  it('el jefe no lee la lista: no se ofrece acá y lo manda a «Ubicar productos»', async () => {
+  it('el jefe no lee la lista: no se ofrece, y dice dónde está y que lo ubica la gerencia', async () => {
     K.compartidosLeer.mockResolvedValue(NO)
     const u = await editor('barman')
     await u.type(await screen.findByLabelText('Agregar producto'), 'fruta')
-    expect((await screen.findByTestId('en-la-otra-fr')).textContent).toMatch(/sumalo desde «Ubicar productos»/)
+    expect((await screen.findByTestId('en-la-otra-fr')).textContent).toMatch(/está en Cámara \(Cocina\)\. Si también va en Barra, lo ubica la gerencia/)
     expect(screen.queryByRole('button', { name: /Fruta/ })).toBeNull()
   })
   it('sacar un compartido avisa antes de guardar; sacar uno común, no', async () => {
@@ -192,15 +222,22 @@ describe('Ubicar productos', () => {
     expect(screen.getByText(/Se cuenta en Cocina: se cambia desde esa área/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Elegir lugares/ })).toBeNull()
   })
-  it('el jefe (no lee la lista) puede intentarlo: la base decide y su motivo se ve', async () => {
+  it('el jefe (no lee la lista): sin botón que la base va a rechazar; dice dónde está y quién lo ubica', async () => {
     K.compartidosLeer.mockResolvedValue(NO)
-    const u = await buscar([C])
-    H.ubicar.mockResolvedValue({ ok: false, code: '23505', error: 'El producto «Fruta ficticia» ya se cuenta en otra área de este local.' })
-    expect(screen.getByText(/Solo entra acá si el dueño lo marcó/)).toBeTruthy()
-    await u.click(screen.getByRole('button', { name: 'Elegir lugares: Fruta ficticia' }))
-    await u.click(screen.getByRole('checkbox', { name: 'Heladera · Fruta ficticia' }))
-    await u.click(screen.getByRole('button', { name: 'Guardar lugares de Fruta ficticia' }))
-    expect(await screen.findByText(/ya se cuenta en otra área de este local/)).toBeTruthy()
+    await buscar([C])
+    expect(screen.getByText(/También está en: Cámara \(Cocina\)\. Si también va en Barra, lo ubica la gerencia/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Fruta ficticia/ })).toBeNull()
+    expect(screen.queryByText('sin acceso')).toBeNull()
+  })
+  it('el jefe sí maneja en su área el que ya está en las dos', async () => {
+    K.compartidosLeer.mockResolvedValue(NO)
+    await buscar([B, C])
+    expect(screen.getByRole('button', { name: 'Elegir lugares: Fruta ficticia' })).toBeTruthy()
+  })
+  it('si la gerencia no pudo leer la lista (sin señal), lo dice', async () => {
+    K.compartidosLeer.mockResolvedValue({ ok: false, red: true, error: 'Sin señal: probá de nuevo en un rato.' })
+    await buscar([C])
+    expect(screen.getByText('Sin señal: probá de nuevo en un rato.')).toBeTruthy()
   })
   it('sacarlo del área pide confirmar; «Cancelar» no guarda nada', async () => {
     const u = await buscar([B, C])

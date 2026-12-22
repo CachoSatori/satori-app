@@ -414,6 +414,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     ['error vacío', () => ({ data: null, error: { message: '' } })],
     ['respuesta sin fila', () => ({ data: [], error: null })],
     ['sesión vencida', () => ({ data: null, error: { code: 'PGRST303', message: 'JWT expired' } })],
+    ['P0001 que dice que la operación ya entró', () => ({ data: null, error: { code: 'P0001', message: 'Esta operación ya se usó para otro registro: cerrá la cuenta en pantalla y escaneá de nuevo' } })],
     ['tiempo agotado en la base', () => ({ data: null, error: { code: '57014', message: 'canceling statement' } })],
   ]
   describe.each(CORTES)('corte: %s', (_n, corte) => {

@@ -57,13 +57,15 @@
 .cnt-teclado { display: flex; flex-direction: column; gap: 0.4rem; }
 .cnt-pantallita { font-size: 1.6rem; font-weight: 700; text-align: right; padding: 0.25rem 0.5rem; border: 1px solid var(--c-linea); border-radius: 6px;
   font-variant-numeric: tabular-nums; min-height: 2.4rem; }
+/* lo que ya estaba anotado, hasta la primera tecla (que lo reemplaza): solo fondo, no cambia el alto */
+.cnt-cargado { background: rgba(180, 142, 80, 0.3); border-radius: 4px; box-shadow: 0 0 0 3px rgba(180, 142, 80, 0.3); }
 .cnt-teclas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.35rem; }
 .cnt-tecla { min-height: 52px; font-size: 1.35rem; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo);
   color: var(--c-tinta); cursor: pointer; touch-action: manipulation; }
 .cnt-tecla:active { background: var(--c-linea); }
 .cnt-tecla.chica { min-height: 44px; font-size: 1.1rem; flex: 1; }
 .cnt-tecla.activa { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
-.cnt-fila-fracciones { display: flex; align-items: center; gap: 0.35rem; }
+.cnt-fila-fracciones { display: flex; align-items: center; gap: 0.35rem; min-height: 44px; }
 .cnt-fila-fracciones .cnt-etq { flex: 0 0 auto; margin-right: 0.25rem; }
 .cnt-fila-acciones, .cnt-pie { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .cnt-accion { min-height: 48px; padding: 0.5rem 1rem; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo);
@@ -175,7 +177,7 @@
 .cnt-hoja .cnt-pantallita { font-size: 1.35rem; min-height: 2rem; padding: 0.1rem 0.5rem; }
 .cnt-hoja .cnt-teclas { gap: 0.3rem; }
 .cnt-hoja .cnt-tecla { min-height: 44px; font-size: 1.25rem; }
-.cnt-hoja .cnt-tecla.chica { min-height: 40px; }
+.cnt-hoja .cnt-tecla.chica, .cnt-hoja .cnt-fila-fracciones { min-height: 40px; }
 .cnt-hoja .cnt-fila-acciones .cnt-accion { min-height: 44px; }
 .cnt-lugar-pantalla .cnt-producto-fila { scroll-margin-top: 4rem; scroll-margin-bottom: calc(var(--cnt-hoja-alto, 0px) + 0.5rem); }
 @media (max-width: 1023px) {

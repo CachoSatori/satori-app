@@ -1,7 +1,10 @@
 # PASE-304 · Un producto que se cuenta en Barra y en Cocina (compartido) — CON FIRMA
 
 > **Firma del dueño con el SHA de cabeza del PR** y Gate verde de ese SHA. Entra por **merge → Branching** (regla 1), **después de la
-> 302** (la guarda lo exige). Rama `claude/producto-dos-areas`. Sin pantallas.
+> 302** (la guarda lo exige). Rama `claude/producto-dos-areas`, con las pantallas en el
+> mismo PR (decisión del dueño: una firma y una validación).
+>
+> **Numeración:** la 303 es del #614, frenado. Si la 304 entra antes, la 303 queda por debajo del último del ledger y **se renumera** en su PR.
 
 ## Decisiones
 
@@ -20,10 +23,10 @@
 - **Al aplicarla no cambia nada:** no hay productos marcados y, sin compartidos, stock y consumo dan lo mismo que la 302.
 - **No cambia:** `_inv_anclas`, `_inv_banda`, `inv_conteo_importar`, la encuesta (269), quién configura, quién lee, caja (I5) ni sagrados.
 
-## ⛔ No marcar ningún producto hasta que entre el PR de pantallas
+## Antes de marcar el primero
 
-- El detalle de un lugar en «Ver conteos» hace su propia cuenta en la app (`InvRevisionConteos.tsx`, `armarDetalle`) con los lugares de
-  **una** área. Un compartido con un lugar en cada área mostraría ahí «lo suyo + toda la compra»: un número falso.
+- **Que el teléfono y la tablet tengan la app nueva.** La vieja, en el detalle de un lugar de «Ver conteos», mostraría «lo suyo + toda la
+  compra». Con el aviso «Hay una versión nueva», tocar «Actualizar».
 - **Cuándo ponerlo en la otra área:** desde el miércoles, o antes de contar el lunes. Un lugar agregado hasta el día siguiente del conteo cuenta como
   vigente en esa fecha (regla de la 244): dejaría «—» el período que acaba de cerrar.
 - El primer período después de sumar el área sale «—» a propósito: no se sabe cuánto había ahí.
@@ -39,14 +42,25 @@
 | `inv_stock` (249) | `5098d5d382337382448b10fe9eabdec2` | `d8c2319c5a8d862dced41874cc72b3fb` |
 | `inv_consumo_real` (302) | `c91c89992a9e9d8b4c5998ad222b2d9c` | `20bb267828635b917ac092069eaba930` |
 
+Función nueva, sin «antes»: `inv_compartidos_lista(text)` (los marcados y los que alguna vez estuvieron en las dos, con lugares y fechas; solo
+gerencia del local). La leen el catálogo, «Lugares» y el detalle de «Ver conteos».
+
+## Pendiente anotado (no se arregla acá)
+
+Un producto que **se muda** de área sin pisarse (sale de una y después entra en la otra) no es compartido: el gasto del período de la mudanza
+entra en el total de las **dos** áreas, igual que en la 302.
+
 ## Prueba (21-dic, Postgres 16 local)
 
-- `scripts/sql/304_pruebas.py` sobre una base con la 302: **304-OK, 59 casos; caen las 20 mutaciones**, con rollback.
+- `scripts/sql/304_pruebas.py` sobre una base con la 302: **304-OK, 64 casos; caen las 22 mutaciones**, con rollback.
 - `scripts/sql/304_concurrencia.py`: sacar la marca y ubicar a la vez, en los dos órdenes: nunca queda un producto sin marca en las dos
   áreas. Sin el candado sobre la marca, caen 2 de 4.
+- Baterías vecinas con la 304 puesta: la 302, **86 de 86** (24 mutaciones); la 291, 40 de 40.
 - **P2 (local):** 480 productos, 17 lugares, 26 semanas, 12 000 movimientos: consumo de una semana ~65 ms (antes ~45), de 25 semanas ~115 ms;
   stock ~50 ms (antes ~30). Triple de prod (batería 291): máximo 0,9 s, igual que antes. Tope 2 s.
-- **Staging y prod: no se corrió ni se leyó nada.** Falta, antes de la firma: las huellas de «antes» en las dos bases y P2 en staging.
+- **Prod (solo lectura, coordinador, 21-dic 19:10 -06:00):** las 6 huellas de «antes» coinciden · 0 productos en las dos áreas a la vez, ni
+  hoy ni antes.
+- **Staging:** pendiente en este commit (se completa al terminar).
 
 ## Lectura antes y después (solo lectura)
 
@@ -59,13 +73,18 @@ select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
 -- productos que HOY están en las dos áreas sin marca: se espera 0 (si no, después de la 304 salen como compartidos)
 select count(*) from (select pl.producto_id from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id
   where pl.activo and lg.baja_en is null group by pl.location_id, pl.producto_id having count(distinct lg.area) > 1) x;
+-- y los que lo estuvieron ALGUNA vez (cruce de vigencias barra/cocina, con least(baja del vínculo, baja del lugar)): se espera 0
+with t as (select pl.location_id, pl.producto_id, lg.area, pl.en as desde, coalesce(least(pl.baja_en, lg.baja_en), 'infinity') as hasta
+             from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id)
+select count(distinct (b.location_id, b.producto_id)) from t b join t c on c.location_id = b.location_id and c.producto_id = b.producto_id and c.area = 'cocina'
+ where b.area = 'barra' and greatest(b.desde, c.desde) < least(b.hasta, c.hasta);
 -- después: select count(*) from public.inv_producto_compartido;                          -- 0
 commit;
 ```
 
 ## Criterios de parada
 
-Guarda que no coincide · productos en las dos áreas antes de aplicar · `se_gasto_crc` de un área cambia sin haber marcado nada.
+Guarda que no coincide · productos en las dos áreas antes de aplicar, hoy o en el pasado · `se_gasto_crc` de un área cambia sin haber marcado nada.
 
 ## Vuelta atrás
 

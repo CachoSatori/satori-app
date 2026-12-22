@@ -85,7 +85,7 @@ describe('un producto de un solo lugar: «Consumo» de la revisión = «Se gast�
       productos: [{ id, nombre: id, unidad: 'botella' }], fecha: '2026-11-09', fechaPrevia: '2026-11-02',
       lineas: [{ producto_id: id, cantidad: contado, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }],
       lineasPrevias: [{ producto_id: id, cantidad: previa, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }],
-      movimientos, lugaresPorProducto: new Map([[id, 1]]),
+      movimientos, lugaresPorProducto: new Map([[id, 1]]), compartidos: new Set(),
     })[0].consumo
   it('V: compra del día A entra, la del día B no, «a confirmar» no suma → 42', () => {
     expect(consumoRevision('V', 48, 30, [mov('V', 24, 'compra', 'vigente', '2026-11-02'), mov('V', 10, 'compra', 'vigente', '2026-11-09'),

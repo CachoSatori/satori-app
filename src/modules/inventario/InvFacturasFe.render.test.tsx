@@ -7,6 +7,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { todayCR } from '../../shared/utils'
 
 const H = vi.hoisted(() => ({ resultado: null as unknown }))
+vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/feIngesta', () => ({ getResumenIngesta: vi.fn(async () => H.resultado) }))
 // mig 203: la sección «Emisores por confirmar» tiene su propia prueba (InvFeEmisores.render.test.tsx)
 vi.mock('../../shared/api/feEmisores', () => ({

@@ -508,6 +508,7 @@ begin
   return v_res;
 end $$;
 
+drop function public.inv_compartidos_lista(text);
 drop function public._inv_compartidos(text);
 drop function public._inv_compartidos_marcados(text, uuid[]);
 

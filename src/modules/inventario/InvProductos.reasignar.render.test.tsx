@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   reasignarProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'reasignado', id: 'g1', a_confirmar: 0 } as Record<string, unknown> })),
   deshacerReasignacion: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
+vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 
 import InvProductos from './InvProductos'

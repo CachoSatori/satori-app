@@ -2,17 +2,19 @@
 -- ║ 304 · Un producto que se cuenta en Barra y en Cocina (compartido)                       ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
--- ⛔ Lleva la firma del dueño antes del merge. Va DESPUÉS de la 302 (la guarda lo exige). Sin pantallas: eso es otro PR.
+-- ⛔ Lleva la firma del dueño antes del merge. Va DESPUÉS de la 302 (la guarda lo exige). Las pantallas que la entienden van en el mismo PR.
 -- Decisión del dueño (21-dic): «cada uno cuenta lo suyo». Tomadas por defecto (él puede cambiarlas): marca solo el owner · el gasto
 -- de un compartido va en una línea aparte «Compartidos» · si un área no contó esa fecha, no hay consumo y se nombra el lugar.
 --
 -- Qué cambia:
 --   · Marca por (local, producto) en `inv_producto_compartido`, con quién y cuándo. Nada por defecto. SOLO abre el candado «un
 --     producto, un área por local» (244) en los caminos de siempre; al que no está marcado le sigue dando 23505.
+--   · `inv_compartidos_lista` (solo gerencia del local): los marcados y los que alguna vez se contaron en las dos áreas, con sus lugares
+--     y las fechas en que estuvieron en las dos. La usan el catálogo, «Lugares» y el detalle de «Ver conteos».
 --   · Los cálculos NO miran la marca: miran los lugares reales. «Compartido de verdad» (`_inv_compartidos`) = tuvo lugar en Barra
 --     y en Cocina A LA VEZ en algún momento. Uno que se mudó de área no lo es, así que sin compartidos todo da igual que en la 302.
 --   · `inv_consumo_real`: había (las dos) + entró − quedó (las dos), UN número, igual en las dos listas, con `compartido`. Sale de
---     `se_gasto_crc` del área y va en `compartidos`: Barra + Cocina + Compartidos (una vez) = todo. Si a un área le falta contar un
+--     `se_gasto_crc` del área y va en `compartidos`, que se suma UNA vez. Si a un área le falta contar un
 --     lugar, o en A todavía no lo contaba, no hay consumo y `faltan_*` nombra el lugar y su área. Si esas fechas estaba solo en la
 --     otra área, no sale en la lista de esta.
 --   · `inv_stock`: la compra no dice a qué área fue. Si entre el ancla y la fecha pedida tuvo lugar en la otra área: stock null,
@@ -125,6 +127,37 @@ begin
 end $$;
 revoke all on function public.inv_producto_compartir(text, uuid, boolean) from public, anon;
 grant execute on function public.inv_producto_compartir(text, uuid, boolean) to authenticated;
+
+-- La lista: marcados hoy + los que alguna vez estuvieron en las dos áreas a la vez. Sin números: nombre, lugares de hoy y fechas CR.
+-- juntos_desde / juntos_hasta: primer y último día en las dos (hasta null = sigue). El detalle de «Ver conteos» no hace cuentas ahí.
+create or replace function public.inv_compartidos_lista(p_local text)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not public._inv_conteo_gerencia(p_local) then
+    raise exception 'sin acceso a los productos compartidos de este local' using errcode = '42501';
+  end if;
+  if p_local is null then raise exception 'falta el local' using errcode = '22023'; end if;
+  return coalesce((
+    with t as (
+      select pl.producto_id, lg.area, pl.en as desde, coalesce(least(pl.baja_en, lg.baja_en), 'infinity') as hasta
+        from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id
+       where lg.location_id = p_local),
+    j as (select b.producto_id, min(greatest(b.desde, c.desde)) as desde, max(least(b.hasta, c.hasta)) as hasta
+            from t b join t c on c.producto_id = b.producto_id and c.area = 'cocina'
+           where b.area = 'barra' and greatest(b.desde, c.desde) < least(b.hasta, c.hasta) group by b.producto_id),
+    m as (select producto_id, en from public.inv_producto_compartido where location_id = p_local and baja_en is null)
+    select jsonb_agg(jsonb_build_object('producto_id', p.id, 'nombre', p.nombre, 'marcado', m.producto_id is not null, 'marcado_en', m.en,
+             'juntos_desde', (j.desde at time zone 'America/Costa_Rica')::date,
+             'juntos_hasta', case when j.hasta < 'infinity' then (j.hasta at time zone 'America/Costa_Rica')::date end,
+             'lugares', coalesce((select jsonb_agg(jsonb_build_object('id', lg.id, 'nombre', lg.nombre, 'area', lg.area) order by lg.area, lg.orden, lg.nombre, lg.id)
+                                    from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id
+                                   where pl.producto_id = p.id and pl.activo and lg.baja_en is null and lg.location_id = p_local), '[]'::jsonb))
+             order by lower(p.nombre), p.id)
+      from public.inv_productos p left join m on m.producto_id = p.id left join j on j.producto_id = p.id
+     where p.location_id = p_local and (m.producto_id is not null or j.producto_id is not null)), '[]'::jsonb);
+end $$;
+revoke all on function public.inv_compartidos_lista(text) from public, anon;
+grant execute on function public.inv_compartidos_lista(text) to authenticated;
 
 -- ── 4. Fijar los productos de un lugar (cuerpo de la 270 + «304») ──
 create or replace function public._inv_lugar_productos_hacer(p_lugar uuid, p_productos uuid[], p_por uuid)

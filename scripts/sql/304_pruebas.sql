@@ -223,6 +223,16 @@ select pg_temp.r('L14 el jefe de Cocina no lee números de Barra: stock, consumo
   pg_temp.err(pg_temp.stk('JC', 'p304a', 'barra', null)) = '42501' and pg_temp.err(pg_temp.stk('JC', 'p304a', 'cocina', null)) = '42501' and pg_temp.err(pg_temp.cr('JC', 'p304a', 'cocina')) = '42501'
   and pg_temp.err(pg_temp.como(pg_temp.k('JC'), $$public.inv_conteo_catalogo('p304a', 'barra')$$)) = '42501' and pg_temp.err(pg_temp.como(pg_temp.k('JC'), $$public.inv_conteo_revision('p304a', 'barra', current_date)$$)) = '42501'
   and pg_temp.como(pg_temp.k('JC'), $$public.inv_conteo_catalogo('p304a', 'cocina')$$)::text like '%Producto G1%' and pg_temp.como(pg_temp.k('JC'), $$public.inv_conteo_catalogo('p304a', 'cocina')$$)::text not like '%Lugar BA%');
+create function pg_temp.lista(p_quien text, p_local text) returns jsonb language sql as $f$ select pg_temp.como(pg_temp.k(p_quien), format('public.inv_compartidos_lista(%L)', p_local)) $f$;
+select pg_temp.r('L16 la lista: owner, contador y manager del local leen los marcados con sus lugares de las dos áreas; el que no está marcado no sale',
+  pg_temp.lista('OW', 'p304a') @> jsonb_build_array(jsonb_build_object('producto_id', pg_temp.k('G1'), 'marcado', true, 'juntos_desde', public._inv_hoy_cr(), 'juntos_hasta', null,
+    'lugares', jsonb_build_array(jsonb_build_object('area', 'barra', 'nombre', 'Lugar BA'), jsonb_build_object('area', 'cocina', 'nombre', 'Lugar CA'))))
+  and pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', 'p304a')), 'G0') is null and jsonb_array_length(pg_temp.lista('OW', 'p304a')) = 3
+  and pg_temp.lista('CO', 'p304a') = pg_temp.lista('OW', 'p304a') and pg_temp.lista('MA', 'p304a') = pg_temp.lista('OW', 'p304a'), pg_temp.lista('OW', 'p304a')::text);
+select pg_temp.r('L17 la lista no la leen los jefes, la cuenta inactiva, anon ni el manager de otro local; sin local, 22023; no trae cantidades ni costos',
+  (select bool_and(pg_temp.err(pg_temp.lista(q, 'p304a')) = '42501') from unnest(array['JC', 'JB', 'IN']) q) and pg_temp.err(pg_temp.lista('MA', 'p304b')) = '42501'
+  and pg_temp.err(pg_temp.como(null, $$public.inv_compartidos_lista('p304a')$$)) = '42501' and pg_temp.err(pg_temp.lista('OW', null)) = '22023'
+  and not exists (select 1 from jsonb_array_elements(pg_temp.lista('OW', 'p304a')) e, jsonb_object_keys(e) c where c not in ('producto_id', 'nombre', 'marcado', 'marcado_en', 'juntos_desde', 'juntos_hasta', 'lugares')));
 -- primer conteo en el área nueva
 create or replace function public._inv_conteo_fecha(p_dia date) returns date language sql immutable set search_path = public, pg_temp as $$ select p_dia $$;
 select pg_temp.envio('BA', pg_temp.d('M'), 'completo', true);
@@ -287,6 +297,10 @@ select pg_temp.r('C07 TA entró a Cocina después de M: en A→M es solo de Barr
 select pg_temp.r('C08 «no está» aprobado en Cocina (302): ese lugar no pide número; quedó lo de Barra', pg_temp.fila(pg_temp.c('cocina', 'A', 'M'), 'NE') @> '{"quedo": 3, "se_gasto": 4, "motivo": "ok"}' and pg_temp.igual('NE', 'A', 'M'));
 select pg_temp.r('C09 manager y contador leen lo mismo que el owner', pg_temp.cr('MA', 'p304c', 'barra', pg_temp.d('A'), pg_temp.d('M')) = pg_temp.c('barra', 'A', 'M') and pg_temp.cr('CO', 'p304c', 'barra', pg_temp.d('A'), pg_temp.d('M')) = pg_temp.c('barra', 'A', 'M'));
 select pg_temp.r('C10 los cálculos no miran la marca: en p304c nadie está marcado y MG es compartido igual', not exists (select 1 from public.inv_producto_compartido where location_id = 'p304c'));
+
+select pg_temp.r('C11 la lista trae también al que ya no está en las dos, con las fechas en que sí (SA hasta 3 días antes de M); el que se mudó sin pisarse, no',
+  pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', 'p304c')), 'SA') @> jsonb_build_object('marcado', false, 'juntos_desde', '2026-01-01', 'juntos_hasta', pg_temp.d('M') - 3)
+  and pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', 'p304c')), 'S1') is null and pg_temp.lista('OW', 'p304v') = '[]', pg_temp.lista('OW', 'p304c')::text);
 
 create function pg_temp.s(p_area text, p_f text, p_mas int, p_prod text) returns jsonb language sql as $f$ select pg_temp.fila(pg_temp.stk('OW', 'p304c', p_area, pg_temp.d(p_f) + p_mas), p_prod) $f$;
 select pg_temp.r('S01 stock 4 días después de M: MG sin número en las dos, con lo que contó cada una (7 y 3 + 1); la app de hoy lo lee «sin regla»',
@@ -361,6 +375,8 @@ select pg_temp.mutar('M16 lo que falta sale sin el área', 'public.inv_consumo_r
 select pg_temp.mutar('M17 el stock suma la compra en las dos', 'public.inv_stock(text,text,date)', '> 0 or o.producto_id is not null then null', '> 0 then null', $$pg_temp.doble() = 0$$);
 select pg_temp.mutar('M18 el stock mira solo los lugares de hoy', 'public.inv_stock(text,text,date)', $$coalesce(least(pl.baja_en, lg.baja_en), 'infinity')$$, $$case when pl.activo then 'infinity'::timestamptz end$$, $$pg_temp.s('barra', 'M', -1, 'SA')->>'stock' is null$$);
 select pg_temp.mutar('M19 el stock ignora desde cuándo está en la otra área', 'public.inv_stock(text,text,date)', $$< ((v_fecha + 1)::timestamp at time zone 'America/Costa_Rica')$$, $$< 'infinity'$$, $$pg_temp.s('barra', 'A', 1, 'FR') @> '{"stock": 8}'$$);
+select pg_temp.mutar('M21 la lista la lee cualquiera', 'public.inv_compartidos_lista(text)', 'if not public._inv_conteo_gerencia(p_local)', 'if false', $$pg_temp.err(pg_temp.lista('JC', 'p304a')) = '42501'$$);
+select pg_temp.mutar('M22 la lista olvida al que ya salió de un área', 'public.inv_compartidos_lista(text)', 'm.producto_id is not null or j.producto_id is not null', 'm.producto_id is not null', $$pg_temp.fila(jsonb_build_object('productos', pg_temp.lista('OW', 'p304c')), 'SA') is not null$$);
 delete from public.inv_conteo_lineas l using public.inv_conteo_envios e where e.id = l.envio_id and e.area = 'cocina' and l.producto_id in (select pg_temp.k('vp' || i) from generate_series(31, 40) i);
 delete from public.inv_producto_lugar pl using public.inv_lugares lg where lg.id = pl.lugar_id and lg.area = 'cocina' and pl.producto_id in (select pg_temp.k('vp' || i) from generate_series(31, 40) i);
 select pg_temp.r('V04 sin esos 10, otra vez idéntico a la 302 (control de la mutación que sigue)', pg_temp.distintas() = 0);
@@ -378,7 +394,7 @@ select pg_temp.r('R2 los 6 cuerpos vuelven a ser los de antes (md5), sin las fun
   (select string_agg(md5(regexp_replace(p.prosrc, '\s', '', 'g')), ',' order by p.proname collate "C") from pg_proc p where p.pronamespace = 'public'::regnamespace
      and p.proname in ('_inv_lugar_productos_hacer', 'inv_ubicar', 'inv_aparato_agregar', 'inv_aparato_productos', 'inv_stock', 'inv_consumo_real'))
   = 'a5058392f6bf8f6f8b95f63eb08c04ab,8d0690ab34933023d5a6e7f95992754c,9b22a6fd630e01dae32bbe4837adcdde,c91c89992a9e9d8b4c5998ad222b2d9c,5098d5d382337382448b10fe9eabdec2,eb9efe1a1d2f3a5bedd01c01315a38e2'
-  and to_regprocedure('public.inv_producto_compartir(text,uuid,boolean)') is null and to_regprocedure('public._inv_compartidos(text)') is null and to_regprocedure('public._inv_compartidos_marcados(text,uuid[])') is null
+  and to_regprocedure('public.inv_producto_compartir(text,uuid,boolean)') is null and to_regprocedure('public.inv_compartidos_lista(text)') is null and to_regprocedure('public._inv_compartidos(text)') is null and to_regprocedure('public._inv_compartidos_marcados(text,uuid[])') is null
   and (select count(*) from public.inv_producto_compartido) = 4 and not has_table_privilege('authenticated', 'public.inv_producto_compartido', 'select'));
 select pg_temp.r('R3 y las 24 lecturas de volumen dan byte a byte lo de la 302', (select count(*) from _antes a join pg_temp.foto() d using (q) where a.j = d.j) = 24);
 

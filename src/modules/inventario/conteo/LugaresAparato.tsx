@@ -278,7 +278,8 @@ function EditorLugar({ lugar, otros, aMedias, ocupado, nota, onVolver, onOrdenar
       ) : sacando ? (
         <div className="lug-confirmar" data-testid="sacar">
           <strong>¿Sacar «{sacando.nombre}» de «{lugar.nombre}»?</strong>
-          <p className="cnt-nota">Deja de contarse acá. Si no está en otro lugar, queda «sin lugar» hasta que lo ubiquen.</p>
+          <p className="cnt-nota">Deja de contarse acá. Si no está en otro lugar, queda «sin lugar» hasta que lo ubiquen.
+            {' '}Si también se cuenta en la otra área, lo que quede acá cuenta como gastado: primero contalo o pasalo.</p>
           <span className="cnt-acciones-fila">
             <button type="button" className="cnt-accion peligro" disabled={ocupado}
               onClick={() => void onSacar(sacando, null).then(ok => { if (ok) setSacando(null) })}>Sí, sacar</button>

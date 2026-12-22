@@ -23,6 +23,7 @@
  *  · Contenido por unidad, pieza 4 (mig 222): filtro «Solo sin contenido» y, en la ficha, el contenido del artículo
  *    («1 botella = 750 ml»). Owner y contador lo cambian, lo quitan o marcan «No va en recetas» (D6-bis); el manager lo ve
  *    de solo lectura (completa desde «Completar contenido»). La base vuelve a validar todo.
+ *  · Mig 304: «Se cuenta en Barra y en Cocina» (solo owner): interruptor en la ficha; apagado con el motivo si no se puede.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -48,6 +49,8 @@ import { guardarContenido } from '../../shared/api/invCompras'
 import { baseDeUnidad } from '../../shared/fe/contenidoArticulo'
 import { puedeCorregir, textoUnaUnidad, type Guardar } from '../../shared/fe/completarContenido'
 import { EditorOtro } from './InvCompletarContenido'
+import { compartidosLeer, compartirProducto } from '../../shared/api/invCompartidos'
+import { TEXTO_COMPARTIR, frenoCompartir, type Compartido } from './conteo/compartidosLogica'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -82,7 +85,7 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 
   if (actual) {
     return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)}
-      catalogo={costos} reasignar={puedeReasignar(rol)} editar={puedeEditar(rol)} corrige={puedeCorregir(rol)} pendiente={contenidoSinComprobar ? null : !!sinContenido?.has(actual.id)}
+      catalogo={costos} reasignar={puedeReasignar(rol)} comparte={rol === 'owner'} editar={puedeEditar(rol)} corrige={puedeCorregir(rol)} pendiente={contenidoSinComprobar ? null : !!sinContenido?.has(actual.id)}
       local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
   }
   return (
@@ -117,8 +120,9 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
 }
 
 // ── Un producto abierto: asociaciones y últimas compras ───────────────────────────────────────────────────────────
-function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, editar = false, corrige, pendiente, local, onVolver, onHecho }: {
+function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, comparte = false, editar = false, corrige, pendiente, local, onVolver, onHecho }: {
   p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; catalogo: CostoProducto[]; reasignar: boolean
+  comparte?: boolean
   editar?: boolean
   corrige: boolean; pendiente: boolean | null; local: (id: string) => string; onVolver: () => void; onHecho: () => void
 }) {
@@ -147,6 +151,7 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasigna
       </div>
       {aviso && <div className="tips-error" role="status" style={{ margin: '0.5rem 0' }}><span>{aviso}</span></div>}
       {editar && <EditarArticulo key={vuelta} p={p} catalogo={catalogo} onListo={listo} />}
+      {comparte && <SeCuentaEnLasDos p={p} vuelta={vuelta} onListo={listo} />}
       <ContenidoFicha p={p} corrige={corrige} pendiente={pendiente} onListo={listo} />
       {error ? <div className="tips-error"><span>{error}</span></div> : !det ? <div style={{ opacity: 0.5 }}>Cargando…</div> : (
         <>
@@ -369,6 +374,47 @@ function EditarArticulo({ p, catalogo, onListo }: { p: CostoProducto; catalogo: 
         </>
       )}
       <button className="tips-btn-ghost" disabled={ocupado} onClick={() => { setAbierto(false); setError(null) }}>Cancelar</button>
+      {error && <div className="tips-error" style={{ marginTop: '0.3rem' }}><span>{error}</span></div>}
+    </div>
+  )
+}
+
+// ── Mig 304: contarlo en Barra y en Cocina (solo owner; la base lo vuelve a exigir) ────────────────────────────────────
+function SeCuentaEnLasDos({ p, vuelta, onListo }: { p: CostoProducto; vuelta: number; onListo: (texto: string) => void }) {
+  const [leido, setLeido] = useState<{ c: Compartido | null } | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    void compartidosLeer(p.location_id).then(lista => {
+      if (!vivo) return
+      if (lista.ok) { setLeido({ c: lista.data.find(x => x.productoId === p.id) ?? null }); setError(null) } else { setLeido(null); setError(lista.error) }
+    })
+    return () => { vivo = false }
+  }, [p.id, p.location_id, vuelta])
+  const marcado = leido?.c?.marcado === true
+  const freno = leido ? frenoCompartir(p, leido.c) : null
+
+  async function cambiar() {
+    setOcupado(true); setError(null)
+    const r = await compartirProducto(p.location_id, p.id, !marcado)
+    setOcupado(false)
+    if (!r.ok) { setError(r.error); return }
+    onListo(marcado ? `Listo: «${p.nombre}» vuelve a contarse en una sola área.`
+      : `Listo: «${p.nombre}» se puede contar en Barra y en Cocina. Falta ponerlo en un lugar de cada área, en «Lugares».`)
+  }
+
+  return (
+    <div data-bloque="se-cuenta-en-las-dos" style={{ fontSize: '0.85rem', margin: '0.25rem 0 0.5rem', maxWidth: 640 }}>
+      <label style={{ display: 'inline-flex', gap: '0.5rem', alignItems: 'center', minHeight: 44 }}>
+        <input type="checkbox" role="switch" checked={marcado} disabled={!leido || !!freno || ocupado}
+          aria-describedby={`compartir-${p.id}`} onChange={() => void cambiar()} />
+        <strong>Se cuenta en Barra y en Cocina</strong>
+      </label>
+      <div id={`compartir-${p.id}`} style={{ color: 'var(--c-gris)', fontSize: '0.8rem' }}>
+        {TEXTO_COMPARTIR}
+        {freno && <div data-freno-compartir style={{ color: 'var(--c-laca)' }}>{freno}</div>}
+      </div>
       {error && <div className="tips-error" style={{ marginTop: '0.3rem' }}><span>{error}</span></div>}
     </div>
   )

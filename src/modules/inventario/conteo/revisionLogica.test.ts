@@ -179,7 +179,7 @@ describe('armarDetalle: consumo = vez pasada + compras − contado; nunca un cer
     productos, fecha: '2026-12-07', fechaPrevia: '2026-12-01',
     lineas: [lin('p1', 4), lin('p2', 2), lin('p3', 1, { fuera_banda: true, fuera_confirmado: true })],
     lineasPrevias: [lin('p1', 6), lin('p3', 5)],
-    lugaresPorProducto: new Map([['p1', 1], ['p2', 1], ['p3', 1]]),
+    lugaresPorProducto: new Map([['p1', 1], ['p2', 1], ['p3', 1]]), compartidos: new Set<string>(),
     movimientos: [
       // del día de la vez pasada: cuenta (va después de ella)
       { producto_id: 'p1', cantidad: 2, tipo: 'compra', estado: 'vigente', fecha: '2026-12-01', recibido_en: null },

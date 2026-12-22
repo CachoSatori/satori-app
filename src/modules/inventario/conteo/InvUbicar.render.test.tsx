@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { parsearPendientes } from '../../../shared/api/invConteo'
 
 const H = vi.hoisted(() => ({ ubicarPendientes: vi.fn(), ubicar: vi.fn(), ubicarDeshacer: vi.fn(), ubicarBuscar: vi.fn() }))
+vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('../../../shared/api/invConteo', async orig => ({ ...(await orig<typeof import('../../../shared/api/invConteo')>()), ...H }))
 import { InvUbicar } from './InvUbicar'

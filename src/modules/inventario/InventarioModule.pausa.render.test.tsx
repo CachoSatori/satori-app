@@ -11,6 +11,7 @@ const H = vi.hoisted(() => ({
   profile: { id: 'u-ficticio', role: 'owner' } as { id: string; role: string },
   getIngredients: vi.fn(), getMovements: vi.fn(), getLocalesCorreo: vi.fn(),
 }))
+vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: H.profile }) }))
 vi.mock('../../shared/api/inventario', () => ({ getIngredients: H.getIngredients, getMovements: H.getMovements }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: H.getLocalesCorreo }))

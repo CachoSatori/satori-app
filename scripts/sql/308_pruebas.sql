@@ -4,7 +4,8 @@
 -- P2, aplica el rollback y termina en un error que descarta todo. Nunca prod.
 -- Se arma con scripts/sql/308_pruebas.py y se corre con el conector. Resultado: «308-OK …» o «308-FALLAN …».
 --
--- MARCADORES: «-- @@308@@» → cuerpo de la 308 sin begin/commit, como texto (se aplica dos veces: al principio y tras el rollback); «-- @@308R@@» → cuerpo del rollback sin begin/commit.
+-- MARCADORES: «-- @@308@@» → cuerpo de la 308 sin begin/commit, como texto (se aplica dos veces: al principio y tras el rollback); «-- @@308R@@» → cuerpo del rollback sin begin/commit;
+-- «-- @@UNIR@@» → scripts/sql/308_unir_proveedores.sql, como texto (el mismo que se usa de verdad).
 --
 -- Todo ficticio. Local p308a. OW owner · CO contador · MA manager de p308a · CA cajero de p308a.
 -- Proveedores S1 (normal), S2 (el que se marca), S3 (con la marca de la 272 y la de la 308), S4 (dado de baja). Emisor 9 sin
@@ -303,11 +304,11 @@ create function pg_temp.esperado() returns text language sql as $f$
 select pg_temp.mutar('m9 la unión pierde la marca', 'public._sin_factura_fisica_union()', 'values (v_dest, true, v_dias', 'values (v_dest, false, v_dias', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
 select pg_temp.mutar('m10 con las dos marcas queda el plazo más largo', 'public._sin_factura_fisica_union()', 'least(v_a.dias, v_b.dias)', 'greatest(v_a.dias, v_b.dias)', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
 select pg_temp.mutar('m11 la unión pisa la marca que el dueño sacó', 'public._sin_factura_fisica_union()', 'elsif v_b.id is not null and not v_b.activo then', 'elsif false then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
-select pg_temp.mutar('m12 pasa aunque el que queda ya avise', 'public._sin_factura_fisica_union()', 'if v_n > 0 then', 'if false then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
-select pg_temp.mutar('m13 avisa recién con dos (el límite)', 'public._sin_factura_fisica_union()', 'if v_n > 0 then', 'if v_n > 1 then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
-select pg_temp.mutar('m14 cuenta desde más de 3 días', 'public._sin_factura_fisica_union()', 'x.caso = ''sin_foto''', 'x.caso = ''sin_foto'' and x.dias > 3', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
-select pg_temp.mutar('m15 no pasa nunca', 'public._sin_factura_fisica_union()', 'if v_n > 0 then', 'if true then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
-select pg_temp.mutar('m16 ignora lo pospuesto', 'public._sin_factura_fisica_union()', 'x.caso = ''sin_foto''', 'x.caso = ''sin_foto'' and public._fe_suelta_pospuesta(x.comprobante_id) is null', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m12 pasa aunque el que queda ya avise', 'public._sin_factura_fisica_union()', E'v_n > 0 then\n      v_no', E'false then\n      v_no', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m13 avisa recién con dos (el límite)', 'public._sin_factura_fisica_union()', E'v_n > 0 then\n      v_no', E'v_n > 1 then\n      v_no', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m14 cuenta desde más de 3 días', 'public._sin_factura_fisica_union()', 'x.supplier_id = v_dest', 'x.supplier_id = v_dest and x.dias > 3', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m15 no pasa nunca', 'public._sin_factura_fisica_union()', E'v_n > 0 then\n      v_no', E'true then\n      v_no', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m16 ignora lo pospuesto', 'public._sin_factura_fisica_union()', 'x.supplier_id = v_dest', 'x.supplier_id = v_dest and public._fe_suelta_pospuesta(x.comprobante_id) is null', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
 select pg_temp.mutar('m17 el contador mueve la marca', 'public._sin_factura_fisica_union()', 'v_rol not in (''owner'', ''sistema'')', 'false', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
 create function pg_temp.unio_quien() returns text language plpgsql as $f$
 declare v text := pg_temp.unir('U1', 'U2');
@@ -329,6 +330,77 @@ select pg_temp.r('U5 la función del disparador no se puede llamar desde la app'
   and not has_function_privilege('anon', 'public._sin_factura_fisica_union()', 'execute'));
 update public.suppliers set fusionado_en = null where id = pg_temp.k('U1');
 select pg_temp.r('U6 deshacer la unión no mueve marcas: queda en el que la recibió', pg_temp.vig('U1') || '>' || pg_temp.vig('U2') = '->si:20');
+-- ── al revés: la marca del que queda no apaga avisos del absorbido ─────────────────────────────────────────────────────
+-- W1 (10 días) → W2 (45): frena · W3 (2 días) → W4 (45): une · W5 (45 días justos) → W6 (45): une, sigue avisando · W7 (marca 20, 25
+-- días) → W8 (45): con el contador frena, con el dueño queda en 20 y une · W9 (10 días) → W10 (marca de la 272): frena · W11 (10
+-- días) → W12, sin marcas: une como siempre · con el script: W13 (10 días) → W14 (45, sin cédula) y W15 (marca 20, 5 días) → W16 (sin cédula)
+select pg_temp.prov('W' || n, 60 + n) from generate_series(1, 16) n;
+update public.suppliers set cedula = null where id in (pg_temp.k('W14'), pg_temp.k('W16'));
+select pg_temp.fe('H' || e, 60 + e, d, 1000) from (values (1, 10), (3, 2), (5, 45), (7, 25), (9, 10), (11, 10), (13, 10), (15, 5)) x(e, d);
+select pg_temp.marcar('OW', 'W' || n, true, d) from (values (2, 45), (4, 45), (6, 45), (7, 20), (8, 45), (14, 45), (15, 20)) x(n, d);
+insert into public.proveedor_fe_pendiente_marca (supplier_id, activo, por, rol) values (pg_temp.k('W10'), true, pg_temp.k('OW'), 'owner');
+create function pg_temp.foto(a text, b text) returns text language sql as $f$   -- todo lo que una unión podría cambiar
+  select md5((select string_agg(s::text, '' order by s.id) from public.suppliers s where s.id in (pg_temp.k(a), pg_temp.k(b)))
+    || (select coalesce(string_agg(m::text, '' order by m.id), '') from public.proveedor_sin_factura_fisica m)
+    || (select count(*) from public.suppliers_bitacora) || (select string_agg(e::text, '' order by e.cedula) from public.fe_emisor_proveedor e)) $f$;
+create function pg_temp.fallo(p_err text, p_igual boolean) returns text language sql as $f$   -- «CODIGO n igual»
+  select concat_ws(' ', split_part(p_err, ':', 1), substring(p_err from 'dejarían de avisar: ([0-9]+)'), case when p_igual then 'igual' else 'CAMBIÓ' end) $f$;
+create function pg_temp.unir2(a text, b text, u text default null) returns text language plpgsql as $f$
+declare v_f text := pg_temp.foto(a, b); v text;
+begin
+  begin return pg_temp.unir(a, b, u); exception when others then v := sqlerrm; end;
+  return pg_temp.fallo(v, pg_temp.foto(a, b) = v_f);
+end $f$;
+create temp table _unir (t text) on commit drop;
+insert into _unir values (
+-- @@UNIR@@
+);
+create function pg_temp.script(a text, b text, p_modo text default 'bien') returns text language plpgsql as $f$   -- el script de verdad; «invertido» = [3] antes de [2]
+declare v_f text := pg_temp.foto(a, b); v text; p2 int; p3 int; p4 int;
+  t text := (select replace(replace(x.t, '00000000-0000-0000-0000-00000000000a', pg_temp.k(a)::text), '00000000-0000-0000-0000-00000000000b', pg_temp.k(b)::text) from _unir x);
+begin
+  p2 := position('-- [2]' in t); p3 := position('-- [3]' in t); p4 := position('-- [4]' in t);
+  if p2 = 0 or p3 < p2 or p4 < p3 then return 'el script no tiene los pasos en orden'; end if;
+  if p_modo <> 'bien' then t := left(t, p2 - 1) || substr(t, p3, p4 - p3) || substr(t, p2, p3 - p2) || substr(t, p4); end if;
+  if p_modo = 'sin_cinturon' then t := replace(t, 'if v_n > 0 then', 'if false then'); end if;
+  begin execute t; return pg_temp.vig(a) || '>' || pg_temp.vig(b); exception when others then v := sqlerrm; end;
+  return pg_temp.fallo(v, pg_temp.foto(a, b) = v_f);
+end $f$;
+create function pg_temp.reves() returns text language sql as $f$
+  select concat_ws(' | ', pg_temp.unir2('W1', 'W2'), pg_temp.unir2('W3', 'W4'), pg_temp.unir2('W5', 'W6'), pg_temp.unir2('W7', 'W8', 'CO'),
+    pg_temp.unir2('W7', 'W8', 'OW'), pg_temp.unir2('W9', 'W10'), pg_temp.unir2('W11', 'W12')) $f$;
+create function pg_temp.probar_reves() returns text language plpgsql as $f$
+begin
+  begin raise exception '%', pg_temp.reves(); exception when others then return sqlerrm; end;
+end $f$;
+create function pg_temp.esperado2() returns text language sql as $f$
+  select 'UNION_APAGA_AVISOS 1 igual | ->si:45 | ->si:45 | UNION_APAGA_AVISOS 1 igual | ->si:20 | UNION_APAGA_AVISOS 1 igual | ->-'::text $f$;
+select pg_temp.mutar('m19 no frena', 'public._sin_factura_fisica_union()', E'v_n > 0 then\n      raise', E'false then\n      raise', $$pg_temp.probar_reves() = pg_temp.esperado2()$$);
+select pg_temp.mutar('m20 frena también la que justo llega al plazo', 'public._sin_factura_fisica_union()', 'x.dias < v_fin', 'x.dias <= v_fin', $$pg_temp.probar_reves() = pg_temp.esperado2()$$);
+select pg_temp.mutar('m21 no mira la marca de la 272', 'public._sin_factura_fisica_union()', 'v_272 := exists', 'v_272 := false and exists', $$pg_temp.probar_reves() = pg_temp.esperado2()$$);
+select pg_temp.mutar('m22 con el contador cuenta como si la marca pasara', 'public._sin_factura_fisica_union()', 'v_a.id is not null and v_no is null then least', 'v_a.id is not null then least', $$pg_temp.probar_reves() = pg_temp.esperado2()$$);
+create function pg_temp.sin_cinturon() returns text language plpgsql as $f$   -- une y calla la factura: se deshace
+begin
+  begin raise exception '%', pg_temp.script('W13', 'W14', 'sin_cinturon') || ' ' || (select count(*) from public._fe_sueltas_avisan() x where x.comprobante_id = pg_temp.k('H13'));
+  exception when others then return sqlerrm; end;
+end $f$;
+insert into _m308 select 'm23 el script invertido sin el cinturón', pg_temp.sin_cinturon() = '->si:45 0';
+-- sin dueño activo: se le hace buscar un rol que nadie tiene (la base no deja apagar al último dueño, SEC-01)
+create function pg_temp.sin_dueno() returns text language plpgsql as $f$
+begin
+  begin
+    execute replace(pg_get_functiondef('public._fe_sueltas_avisan()'::regprocedure), 'p.role::text = ''owner''', 'p.role::text = ''nadie''');
+    raise exception '%', concat_ws(' | ', pg_temp.unir2('W3', 'W4'), pg_temp.unir2('W11', 'W12'), pg_temp.script('W15', 'W16'));
+  exception when others then return sqlerrm; end;
+end $f$;
+select pg_temp.r('V1 sin ningún dueño activo: mensaje propio y nada cambia; una unión sin marcas no lo necesita', x = 'SIN_DUENO igual | ->- | SIN_DUENO igual', x) from pg_temp.sin_dueno() x;
+select pg_temp.r('V3 al revés, en seco y de verdad: 1 frena · 2 une (2 días: no avisa) · 3 une (45 justos: sigue avisando) · 4 con el contador frena · 5 con el dueño queda el corto y une · 6 272: frena · 7 sin marcas: une',
+  a = pg_temp.esperado2() and b = a, b) from pg_temp.probar_reves() a, lateral (select pg_temp.reves() b where a is not null) z;
+create temp table _v4 on commit drop as select pg_temp.script('W13', 'W14', 'invertido') i, pg_temp.script('W13', 'W14') x, pg_temp.script('W15', 'W16') y;
+select pg_temp.r('V2 script invertido (la cédula antes que la unión): el disparador no lo ve; el cinturón aborta y no queda nada', i = 'UNIR 1 igual', i) from _v4;
+select pg_temp.r('V4 script en orden: con un aviso frena el disparador; sin avisos une, mueve la cédula y la marca pasa', x = 'UNION_APAGA_AVISOS 1 igual' and y = '->si:20'
+  and (select s.cedula is null and not s.is_active from public.suppliers s where s.id = pg_temp.k('W15'))
+  and (select s.cedula = pg_temp.ced(75) from public.suppliers s where s.id = pg_temp.k('W16')), concat_ws(' | ', x, y)) from _v4;
 select pg_temp.r('S2 ninguna de estas pruebas (tampoco las uniones) tocó cash_movements (I5)', (select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) from public.cash_movements m) = (select h from _cm0));
 
 -- ── vuelta atrás ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -338,7 +410,7 @@ select pg_temp.r('R1 rollback: las tres funciones vuelven al md5 de la 274, sin 
     where p.pronamespace = 'public'::regnamespace and p.proname in ('_fe_sueltas_calc', 'fe_sueltas', 'fe_sueltas_resumen'))
   = '0a1045dc498a8ecf323a0b8df7ea8931,350c50a28f288b91921883fcc079f3dc,71a668651dd096b67fa21a9e426c1aa4'
   and to_regprocedure('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)') is null
-  and to_regprocedure('public._sin_factura_fisica_union()') is null
+  and to_regprocedure('public._sin_factura_fisica_union()') is null and to_regprocedure('public._fe_sueltas_avisan()') is null
   and not exists (select 1 from pg_trigger t where t.tgname = 'trg_sin_factura_fisica_union')
   and to_regclass('public.proveedor_sin_factura_fisica') is not null
   and not has_table_privilege('authenticated', 'public.proveedor_sin_factura_fisica', 'select'));
@@ -359,8 +431,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m308;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 45 or v_mut_mal > 0 then
-    raise exception '308-FALLAN: pasaron % de % (esperados 45) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 49 or v_mut_mal > 0 then
+    raise exception '308-FALLAN: pasaron % de % (esperados 49) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '308-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

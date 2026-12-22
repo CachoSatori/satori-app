@@ -12,7 +12,8 @@ begin
       ('public.fe_sueltas(text)', 'e01b862bc2201c2f690b96f25a907009'),
       ('public.fe_sueltas_resumen()', 'cc6aa17fb7852aa10a4fb1b7d5cfd2fd'),
       ('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)', 'e45c5b6fb69adff49ec2b0a49561fe75'),
-      ('public._sin_factura_fisica_union()', '61bce3c751e5f52628fb7a386eaf8041')) f(sig, huella)
+      ('public._sin_factura_fisica_union()', '2fae3ed5aba8d064e57ef61d32071b77'),
+      ('public._fe_sueltas_avisan()', 'a931b19c31673b1942ef1c459e4eae95')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
   if v is not null then
@@ -23,6 +24,7 @@ $guarda308r$;
 
 drop trigger trg_sin_factura_fisica_union on public.suppliers;
 drop function public._sin_factura_fisica_union();
+drop function public._fe_sueltas_avisan();
 drop function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text);
 revoke all on public.proveedor_sin_factura_fisica from public, anon, authenticated;
 

@@ -28,6 +28,8 @@
 --        unión nunca apaga un aviso sola). «Ya avisa» = sale de _fe_sueltas_calc, la misma cuenta de la tarjeta del Inicio
 --        (sin foto a los 3 días, sin pago unido); una con «Más tarde» también frena, porque iba a volver a avisar.
 --      · B marcado con otros días → queda el plazo MÁS CORTO (avisa antes) · B con la marca SACADA por el dueño → sigue sin marca.
+--      · Al revés también: si A tiene facturas que hoy avisan y el plazo que le queda a B (o su marca de la 272) las callaría, la
+--        unión NO se hace: error que dice cuántas son y qué hacer. Nada cambia.
 --      · La une alguien que no puede marcar en la ficha (el contador, por la API) → no se mueve ninguna marca.
 --      Si no pasa, la de A queda como estaba y la bitácora de B dice por qué. Si pasa, la fila es de quien unió (sin usuario =
 --      «sistema», el script firmado). No toca pagos ni Caja. Límite (como la 262): solo la primera unión; deshacerla no mueve marcas.
@@ -72,7 +74,7 @@ begin
     raise exception '308: la tabla proveedor_sin_factura_fisica ya existe y no es la de la 308: se para sin tocar nada';
   end if;
   if to_regprocedure('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)') is not null
-     or to_regprocedure('public._sin_factura_fisica_union()') is not null then
+     or to_regprocedure('public._sin_factura_fisica_union()') is not null or to_regprocedure('public._fe_sueltas_avisan()') is not null then
     raise exception '308: ya existe alguna función de la 308: se para sin tocar nada';
   end if;
 end
@@ -163,7 +165,36 @@ grant execute on function public.proveedor_sin_factura_fisica_marcar(uuid, boole
 comment on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text) is
   'Mig 308. Pone (activo true, con los días de espera: 7 a 90) o saca la marca «Se paga sin factura física» de un proveedor. Solo owner. Deja la fila vieja como no vigente y una línea en suppliers_bitacora (columna sin_factura_fisica). Vale para todas sus facturas, también las ya llegadas.';
 
--- ── 2 bis. Unión de proveedores: la marca pasa al que queda, si no apaga ningún aviso ──────────────────────────────
+-- ── 2 bis. Unión de proveedores: la marca pasa al que queda y ningún aviso se apaga solo ──────────────────────────────
+-- Las facturas que hoy avisan, también las de «Más tarde». Es la cuenta del Inicio, que pide un usuario:
+-- sin usuario (script, que ya lee todo) la hace como un dueño activo, solo para esta lectura. La usan el disparador y el script de unión.
+create function public._fe_sueltas_avisan()
+returns table (comprobante_id uuid, supplier_id uuid, dias integer)
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  v_claims text := current_setting('request.jwt.claims', true);
+  v_dueno  uuid;
+begin
+  if public._proveedor_rol() = 'sistema' then
+    select p.id into v_dueno from public.profiles p where p.is_active and p.role::text = 'owner' order by p.id limit 1;
+    if v_dueno is null then
+      raise exception 'SIN_DUENO: no hay ningún dueño activo y sin él no se puede revisar qué facturas avisan: no se unió nada. Activá uno y probá de nuevo'
+        using errcode = 'P0001';
+    end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_dueno, 'role', 'authenticated')::text, true);
+  end if;
+  return query select x.comprobante_id, x.supplier_id, x.dias from public._fe_sueltas_calc(null) x;
+  perform set_config('request.jwt.claims', coalesce(v_claims, ''), true);
+end;
+$function$;
+revoke all on function public._fe_sueltas_avisan() from public, anon, authenticated;
+comment on function public._fe_sueltas_avisan() is
+  'Mig 308. Interna: las facturas que hoy avisan en Facturas sueltas (también las pospuestas), para que una unión de proveedores no apague ninguna.';
+
 create function public._sin_factura_fisica_union()
 returns trigger
 language plpgsql
@@ -179,7 +210,8 @@ declare
   v_no     text;
   v_dias   integer;
   v_n      integer;
-  v_claims text;
+  v_fin    integer;   -- los días que va a esperar el que queda; null = sin marca (3 días)
+  v_272    boolean;   -- el que queda genera su pendiente (272): sus facturas no avisan nunca
 begin
   if v_dest is null or v_dest = new.id then
     return null;
@@ -188,29 +220,39 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('sin-factura-fisica:' || least(new.id, v_dest)::text, 308));
   perform pg_advisory_xact_lock(hashtextextended('sin-factura-fisica:' || greatest(new.id, v_dest)::text, 308));
   select * into v_a from public.proveedor_sin_factura_fisica m where m.supplier_id = new.id and m.vigente and m.activo;
-  if not found then
-    return null;   -- el absorbido no tenía la marca: la del que queda no cambia
-  end if;
   select * into v_b from public.proveedor_sin_factura_fisica m where m.supplier_id = v_dest and m.vigente;
   v_antes := case when v_b.id is not null and v_b.activo then 'si · ' || v_b.dias || ' días' else 'no' end;
 
-  if v_rol not in ('owner', 'sistema') then
+  -- 1. ¿pasa la marca del absorbido? v_no = por qué no
+  if v_a.id is null then
+    null;
+  elsif v_rol not in ('owner', 'sistema') then
     v_no := 'la pone solo el dueño';   -- quien no puede marcar en la ficha tampoco mueve la marca uniendo
   elsif v_b.id is not null and not v_b.activo then
     v_no := 'el dueño se la había sacado';
   elsif v_b.id is null then
-    -- ¿el que queda tiene facturas que ya avisan? La misma cuenta del Inicio, que pide un usuario: el script (sistema, que ya
-    -- lee todo) la hace como un dueño activo, solo para esta lectura
-    v_claims := current_setting('request.jwt.claims', true);
-    if v_rol = 'sistema' then
-      perform set_config('request.jwt.claims', (select json_build_object('sub', p.id, 'role', 'authenticated')::text from public.profiles p
-                                                 where p.is_active and p.role::text = 'owner' order by p.id limit 1), true);
-    end if;
-    select count(*) into v_n from public._fe_sueltas_calc(null) x where x.supplier_id = v_dest and x.caso = 'sin_foto';
-    perform set_config('request.jwt.claims', coalesce(v_claims, ''), true);
+    select count(*) into v_n from public._fe_sueltas_avisan() x where x.supplier_id = v_dest;
     if v_n > 0 then
       v_no := v_n || case when v_n = 1 then ' factura ya avisa' else ' facturas ya avisan' end;
     end if;
+  end if;
+
+  -- 2. al revés: ¿el plazo con que se queda el que queda calla facturas del absorbido que hoy avisan? Entonces no se une
+  v_fin := case when v_a.id is not null and v_no is null then least(v_a.dias, v_b.dias) when v_b.activo then v_b.dias end;
+  v_272 := exists (select 1 from public.proveedor_fe_pendiente_marca m where m.supplier_id = v_dest and m.vigente and m.activo);
+  if v_fin is not null or v_272 then
+    select count(*) into v_n from public._fe_sueltas_avisan() x where x.supplier_id = new.id and (v_272 or x.dias < v_fin);
+    if v_n > 0 then
+      raise exception 'UNION_APAGA_AVISOS: no se unió. Facturas de «%» que hoy avisan en «Facturas sueltas» y dejarían de avisar: %. Motivo: «%» %. Qué hacer: resolver esas facturas primero, o que el dueño le %',
+        new.name, v_n, (select s.name from public.suppliers s where s.id = v_dest),
+        case when v_272 then 'tiene la marca «Factura solo electrónica»' else 'espera ' || v_fin || ' días' end,
+        case when v_272 then 'saque esa marca en su ficha' else 'saque la marca «Se paga sin factura física» o le baje el plazo en su ficha' end
+        using errcode = 'P0001';
+    end if;
+  end if;
+
+  if v_a.id is null then
+    return null;   -- el absorbido no tenía la marca: la del que queda no cambia
   end if;
   if v_no is not null then
     insert into public.suppliers_bitacora (supplier_id, proveedor, accion, columna, antes, despues, por, rol)
@@ -241,7 +283,7 @@ create trigger trg_sin_factura_fisica_union
   for each row when (old.fusionado_en is null and new.fusionado_en is not null)
   execute function public._sin_factura_fisica_union();
 comment on function public._sin_factura_fisica_union() is
-  'Mig 308. Al unir un proveedor en otro (fusionado_en), la marca «Se paga sin factura física» del absorbido pasa al que queda solo si ese no tiene facturas que ya avisan en Facturas sueltas y si une el dueño (o un script). Con las dos marcas queda el plazo más corto; si el dueño se la había sacado al que queda, sigue sin marca. Si no pasa, la bitácora dice por qué.';
+  'Mig 308. Al unir un proveedor en otro (fusionado_en), la marca «Se paga sin factura física» del absorbido pasa al que queda solo si ese no tiene facturas que ya avisan en Facturas sueltas y si une el dueño (o un script). Con las dos marcas queda el plazo más corto; si el dueño se la había sacado al que queda, sigue sin marca. Si no pasa, la bitácora dice por qué. Si la marca del que queda callaría facturas del absorbido que hoy avisan, la unión no se hace.';
 
 -- ── 3. El cálculo: con la marca, espera los días de la marca (sin pago unido) en lugar de 3 ─────────────────────────
 create or replace function public._fe_sueltas_calc(p_local text)
@@ -418,14 +460,15 @@ do $huella308$
 begin
   if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
               where n.nspname = 'public' and p.proname in ('fe_sueltas', 'fe_sueltas_resumen', '_fe_sueltas_calc', 'proveedor_sin_factura_fisica_marcar',
-                                                        '_sin_factura_fisica_union')
+                                                        '_sin_factura_fisica_union', '_fe_sueltas_avisan')
                 and (not p.prosecdef or p.proconfig is null or not ('search_path=public, pg_temp' = any (p.proconfig))
                      or has_function_privilege('anon', p.oid, 'execute'))) then
     raise exception '308: alguna función no es SECURITY DEFINER con search_path fijo, o anon la puede ejecutar';
   end if;
   if has_function_privilege('authenticated', 'public._fe_sueltas_calc(text)', 'execute')
+     or has_function_privilege('authenticated', 'public._fe_sueltas_avisan()', 'execute')
      or has_function_privilege('authenticated', 'public._sin_factura_fisica_union()', 'execute') then
-    raise exception '308: _fe_sueltas_calc o _sin_factura_fisica_union quedó ejecutable por authenticated';
+    raise exception '308: _fe_sueltas_calc, _fe_sueltas_avisan o _sin_factura_fisica_union quedó ejecutable por authenticated';
   end if;
   if not has_function_privilege('authenticated', 'public.fe_sueltas(text)', 'execute')
      or not has_function_privilege('authenticated', 'public.fe_sueltas_resumen()', 'execute') then

@@ -17,6 +17,7 @@ from sql_compacto import compactar  # noqa: E402
 MIG = RAIZ / 'supabase/migrations/308_proveedor_sin_factura_fisica.sql'
 ROLLBACK = RAIZ / 'scripts/sql/308_rollback.sql'
 BATERIA = RAIZ / 'scripts/sql/308_pruebas.sql'
+UNIR = RAIZ / 'scripts/sql/308_unir_proveedores.sql'
 
 
 def _sin_beg_com(txt: str) -> str:
@@ -37,6 +38,7 @@ def armar(compacto: bool = False) -> str:
     # va una sola vez, como texto: se ejecuta al principio y otra vez después de la vuelta atrás (reaplicar)
     sql = _marcar(BATERIA.read_text(), '@@308@@', '$m308$\n' + (compactar(mig) if compacto else mig) + '\n$m308$')
     sql = _marcar(sql, '@@308R@@', _sin_beg_com(ROLLBACK.read_text()))
+    sql = _marcar(sql, '@@UNIR@@', '$unirtxt$\n' + compactar(UNIR.read_text()) + '\n$unirtxt$')
     return compactar(sql) if compacto else sql
 
 

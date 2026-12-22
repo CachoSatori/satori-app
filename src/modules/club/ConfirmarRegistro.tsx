@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ClubError } from '../../shared/api/club'
 import { Btn } from './ui'
 import { C, inputStyle, labelStyle } from './estilos'
-import { esRechazoFinal } from './registroSinConfirmar'
+import { esRechazoFinal, SIN_COMPROBAR } from './registroSinConfirmar'
 import { textoAplicar, type BeneficioCaja, type LimitePersonas } from './beneficioCaja'
 
 /** Lo que tarda «Confirmar» en habilitarse al aparecer: el segundo toque de un doble toque en el pedido no confirma (R54). */
@@ -57,7 +57,8 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
   const final = rechazo && esRechazoFinal(err.message)
   const fijo = enviando || sinRespuesta || final
   const n = Number(personas) || 0
-  const pasado = n > limite.max
+  // Lo ya enviado se reintenta tal cual, aunque el tope se haya conocido después: decide la base.
+  const pasado = n > limite.max && !sinRespuesta
   // El selector va siempre en el mismo lugar del árbol: si se desmontara al elegir, volvería a pedir la lista a la base.
   return (
     <div ref={ref} style={{ display: 'flex', flexDirection: 'column', gap: 10, ...(elegido ? { border: `2px solid ${C.ink}`, borderRadius: 10, padding: '0.8rem', background: C.paper, scrollMarginBottom: ALTO_BARRA } : {}) }}>
@@ -72,17 +73,17 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
             <Btn variant="secondary" aria-label="Una persona más" disabled={fijo || n >= limite.max} onClick={() => setPersonas(String(n + 1))} style={{ width: 56, fontSize: '1.3rem' }}>+</Btn>
           </div>
           {sinPax && !personasOk && !pasado && <div style={{ marginTop: 4, fontSize: '0.85rem', fontWeight: 600, color: C.red }}>{sinPax}</div>}
-          {(!sinPax || pasado) && <div style={{ marginTop: 4, fontSize: '0.82rem', color: pasado ? C.red : C.muted, fontWeight: pasado ? 600 : 400 }}>{limite.porque}</div>}
+          {!sinRespuesta && (!sinPax || pasado) && <div style={{ marginTop: 4, fontSize: '0.82rem', color: pasado ? C.red : C.muted, fontWeight: pasado ? 600 : 400 }}>{limite.porque}</div>}
           <div style={{ marginTop: 2, fontSize: '0.82rem', color: C.muted }}>Bajalas si no todos vinieron con {beneficio === 'cupon' ? 'el cupón' : 'la tarjeta'}.</div>
         </div>
       )}
       {elegido && (!err ? <AplicarEnPos beneficio={beneficio} />
         : sinRespuesta ? (
           <EnVezDelDescuento titulo="No sabemos si quedó registrado"
-            detalle={`${previo ? `${beneficio === 'cupon' ? 'Este cupón' : 'Esta tarjeta'} tiene un registro sin confirmar (${previo}). ` : 'Se cortó la conexión. '}Primero tocá «Reintentar»: no se duplica y no se guarda para después.`} />
+            detalle={`${previo ? `${beneficio === 'cupon' ? 'Este cupón' : 'Esta tarjeta'} tiene un registro sin confirmar (${previo}). ` : 'Se cortó la conexión. '}${err.codigo === SIN_COMPROBAR ? `No se pudo comprobar: ${err.message}. ` : ''}Primero tocá «Reintentar»: no se duplica y no se guarda para después.`} />
         ) : final ? <EnVezDelDescuento titulo="Cobrá la cuenta normal" detalle={err.message} />
         : <EnVezDelDescuento titulo="No quedó registrado" detalle={`Todavía no apliques el descuento. ${err.message}`} />)}
-      {elegido && personasOk && !rechazo && <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>{sinRespuesta ? 'Registro' : 'Se registra'}: {registra}</div>}
+      {elegido && (personasOk || sinRespuesta) && !rechazo && <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>{sinRespuesta ? 'Registro' : 'Se registra'}: {registra}</div>}
       {elegido && !rechazo && (
         <BotonConfirmar disabled={(!personasOk && !sinRespuesta) || enviando} onClick={onConfirmar}>
           {enviando ? 'Guardando…' : sinRespuesta ? 'Reintentar' : 'Confirmar'}

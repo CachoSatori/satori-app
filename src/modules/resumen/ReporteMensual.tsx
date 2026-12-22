@@ -15,6 +15,8 @@
 import { ventaPorPersonaDeTotales } from '../ventas/indicadores'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { COLUMNAS_POZO, leerPozos } from '../../shared/api/pozoPropinas'
+import type { TurnoPozo } from '../../shared/utils/pozoPropinas'
 import { supabase } from '../../shared/api/supabase'
 import { cargarHistEager, ventasDelRango } from '../../modules/ventas/ventasFuente'
 import { getActiveEmployees } from '../../shared/api/tips'
@@ -77,20 +79,19 @@ async function fetchPropinas(ym: string, emps: Employee[]): Promise<PropinasBloc
 
   const { data: sessions } = await supabase
     .from('tip_sessions')
-    .select('id, session_date, pool_efectivo_crc, pool_efectivo_usd, pool_barra_crc, pool_barra_electronico_crc, exchange_rate')
+    .select(`session_date,${COLUMNAS_POZO}`)
     .eq('status', 'closed')
     // Límite superior EXCLUSIVO = 1° del mes siguiente (no `${ym}-31`, fecha inválida → 400).
     .gte('session_date', monthRangeBounds(ym).start)
     .lt('session_date', monthRangeBounds(ym).endExclusive)
 
-  const rows = (sessions ?? []) as Array<{
-    id: string; session_date: string
-    pool_efectivo_crc: number; pool_efectivo_usd: number; pool_barra_crc: number; pool_barra_electronico_crc: number; exchange_rate: number
-  }>
+  const rows = (sessions ?? []) as unknown as Array<TurnoPozo & { session_date: string }>
+  // El total guardado al cerrar cada turno, con la propina electrónica de cada salonero
+  const pozos = await leerPozos(rows)
 
   let pool = 0, q1 = 0, q2 = 0
   for (const s of rows) {
-    const p = (s.pool_efectivo_crc ?? 0) + (s.pool_efectivo_usd ?? 0) * (s.exchange_rate ?? 640) + (s.pool_barra_crc ?? 0) + (s.pool_barra_electronico_crc ?? 0)
+    const p = pozos.get(s.id) ?? 0
     pool += p
     if (Number(s.session_date.slice(8, 10)) <= 15) q1 += p
     else q2 += p

@@ -7,13 +7,18 @@
 ## Qué pasa y qué no
 
 - **Pasa:** en Satori Conteo, el jefe de Barra o Cocina toca «Cerrar conteo», ve qué falta y confirma, completo o a medias. Con el cierre
-  vale lo contado y sale un correo al contador. El contador, el owner y el manager del local reabren o piden reconteo, con motivo.
+  vale lo contado y sale un correo al contador. Un lugar contado por partes y sin faltantes vale **completo** aunque nadie toque «Terminar conteo». El contador, el owner y el manager del local reabren o piden reconteo, con motivo.
   Desde las 20:00 del día del conteo, un área sin cerrar sale en rojo en el Inicio de la gerencia.
+- **Conteo anterior:** si cambió la fecha (el 1-ene) y el del 28-dic quedó contado sin cerrar, o su correo sin salir, la tablet y el Inicio
+  lo siguen avisando y se puede cerrar o reenviar. Si ese día no contó nadie, no hay nada que cerrar y no avisa.
 - **Rige desde el conteo del 28-dic-2026** (`inv_conteo_areas.cierre_desde`). Los del 14 y del 21-dic no tienen cierre ni se tocan.
 - **No cambia:** `inv_conteo_aprobar` (convive), `_inv_conteo_guardar`, `_inv_anclas`, `inv_stock`, `inv_consumo_real`, caja (I5), sagrados.
 - **Esquema:** tabla `inv_conteo_cierres` (RLS sin políticas ni grants), columnas `inv_conteo_areas.cierre_desde` e
   `inv_conteo_envios.cierre_id`, un trigger `after insert` en `inv_conteo_envios` (un envío que llega después del cierre lo reabre).
 - **Permiso nuevo del contador:** `inv_conteo_pedir_reconteo` e `inv_conteo_cierre_reabrir`. No cuenta, no confirma y no aprueba.
+  El dueño aprobó la excepción a «sin permisos nuevos del 23-dic al 5-ene» para usarlo el lunes 28 (22-dic).
+- **Lugar activo sin productos:** `_inv_anclas` no ancla con uno así. No se cambió: el cierre queda «a medias» y la pantalla y el correo dicen
+  cuál es. Se arregla dándolo de baja en «Lugares y orden».
 
 ## Secretos (los carga el dueño en el panel, ANTES del merge)
 
@@ -24,7 +29,9 @@
 | `REPORT_TO_EMAIL`, `RESEND_API_KEY` | existen | Destino principal de los reportes y envío |
 
 Sin el nuevo, el cierre anda igual y la app dice «El correo al contador no salió: falta configurarlo». Al cargarlo, «Reenviar».
-Sin `VENTAS_DIA_CC_EMAIL`, el correo sale solo al del negocio y la app lo dice.
+Sin `VENTAS_DIA_CC_EMAIL`, el correo sale solo al del negocio, y la app y el Inicio lo dicen. Al cargarlo, «Reenviar» se lo manda **solo al
+contador**, una vez. La `Idempotency-Key` sale del id del cierre y del contenido: el mismo envío repetido no duplica, y corregir el remitente o el
+contador no choca con el 409 de Resend (misma clave con otro contenido, [24 h](https://resend.com/docs/dashboard/emails/idempotency-keys)).
 
 ## Orden
 
@@ -47,22 +54,24 @@ Mira y **no cambia**: `inv_conteo_aprobar` `511289872cb04073de631f769ce2ab7e` ·
 
 | Nueva | huella (últimos 12) |
 |---|---|
+| `_inv_cierre_abierto` | `…c21c66744d46` |
 | `_inv_cierre_aparato` | `…e1a88642e895` |
+| `_inv_cierre_contable` | `…3ed4ef8185b3` |
 | `_inv_cierre_envio_nuevo` | `…39b31f809a64` |
-| `_inv_cierre_fecha` | `…d391cfb29cb7` |
+| `_inv_cierre_fechas` | `…12b0ec5e42c1` |
 | `_inv_cierre_jefes` | `…f73d65f208c8` |
-| `_inv_cierre_json` | `…b304918fe7e3` |
-| `_inv_cierre_resumen` | `…595afa82e419` |
+| `_inv_cierre_json` | `…e27dc899b885` |
+| `_inv_cierre_resumen` | `…b04e55450327` |
 | `_inv_cierre_ultimo` | `…564fb2058edd` |
 | `_inv_cierre_vencido` | `…a1ffb2c9f7df` |
-| `inv_aparato_cierre_cerrar` | `…3b5d30e2d105` |
-| `inv_aparato_cierre_ver` | `…27f8508f1184` |
+| `inv_aparato_cierre_cerrar` | `…d96706b94716` |
+| `inv_aparato_cierre_ver` | `…2aa8cc953f76` |
 | `inv_cierre_correo_permiso` | `…2f75d5da45fd` |
-| `inv_cierre_correo_resultado` | `…b9b1f4429c23` |
-| `inv_cierre_correo_tomar` | `…02af709137aa` |
-| `inv_conteo_cierre_estado` | `…9d52321a4aac` |
-| `inv_conteo_cierre_reabrir` | `…4f6383ce8a94` |
-| `inv_conteo_cierres_pendientes` | `…b142fba338f1` |
+| `inv_cierre_correo_resultado` | `…db5850934bfc` |
+| `inv_cierre_correo_tomar` | `…9534e8e86ae8` |
+| `inv_conteo_cierre_estado` | `…afe0a2bd6c7e` |
+| `inv_conteo_cierre_reabrir` | `…97b28fae8d3e` |
+| `inv_conteo_cierres_pendientes` | `…d237c8f84991` |
 
 ## Consultas de antes y después (solo lectura, sin nombres)
 
@@ -75,9 +84,12 @@ select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc
 -- los conteos no cambian: la misma huella antes y después
 select count(*), count(aprobado_en), md5(string_agg(concat_ws(':', id, tipo, estado, aprobado_en, reconteo_en), '|' order by id)) from public.inv_conteo_envios;
 select count(*), md5(string_agg(concat_ws(':', envio_id, producto_id, cantidad), '|' order by envio_id, producto_id)) from public.inv_conteo_lineas;
--- antes: ¿cada área activa tiene jefe marcado? Sin jefe, nadie puede cerrar
+-- antes: ¿cada área activa tiene jefe marcado? Sin jefe, nadie puede cerrar (22-dic, según el coordinador: Barra 1 · Cocina 1)
 select a.location_id, a.area, count(j.id) as jefes from public.inv_conteo_areas a
   left join public.inv_jefes_area j on j.location_id = a.location_id and j.area = a.area and j.vigente where a.activo group by 1, 2 order by 1, 2;
+-- antes y después: lugares activos sin productos (con uno, el área no ancla). Conviene darlos de baja antes del 28
+select lg.location_id, lg.area, count(*) from public.inv_lugares lg where lg.baja_en is null and not exists (select 1 from public.inv_producto_lugar pl
+  join public.inv_productos p on p.id = pl.producto_id and p.activo where pl.lugar_id = lg.id and pl.activo) group by 1, 2 order by 1, 2;
 -- después
 select location_id, area, cierre_desde from public.inv_conteo_areas order by 1, 2;   -- 2026-12-28
 select count(*) from public.inv_conteo_cierres;                                      -- 0
@@ -90,16 +102,16 @@ El lunes 28, después de cerrar: `select area, n, tipo, tardio, correo_estado, c
 
 ## Prueba (22-dic)
 
-- **Postgres 16 local, base con la 304** (`scripts/sql/307_pruebas.py`): «307-OK 86 casos (21 mutaciones caen)», con la vuelta atrás. Incluye
+- **Postgres 16 local, base con la 304** (`scripts/sql/307_pruebas.py`): «307-OK 118 casos (30 mutaciones caen)», con la vuelta atrás. Incluye
   paridad: lo mismo aprobado lugar por lugar por el owner y cerrado por el jefe deja iguales envíos, «no está», lugares, consumo y stock.
 - **Dos conexiones a la vez** (`scripts/sql/307_concurrencia.sh`): un solo cierre, un solo correo tomado, y un envío que entra mientras se
   cierra reabre. Ida, vuelta e ida de la migración: OK.
 - **Vecinas con la 307 puesta:** casos y mutaciones de la 302, 83 de 83. Los de la 304 dan lo mismo con y sin la 307 (63 de 67; los otros 4
   comparan contra partes de su propia migración, que acá no se vuelve a aplicar).
-- **P2** (`scripts/sql/307_medir.sql`; 400 productos, 20 lugares, 61 fechas): en staging, ver 40 ms, cerrar 80 ms, tomar el correo 2 ms.
-- **Staging:** la 307 quedó aplicada, con su fila en el ledger y las huellas iguales a las de arriba. Recorrido real en el preview del PR, con
-  un local ficticio: a medias, reabrir como contador, sin señal, completo. El local quedó apagado y su aparato, revocado.
-- **Edge:** el `index.ts` real corrido en Deno con la base y Resend simulados (permiso, falla, reenvío con la misma clave, un solo correo).
+- **P2** (`scripts/sql/307_medir.sql`; 400 productos, 20 lugares, 61 fechas): en staging, ver 48 ms, cerrar 79 ms, tomar el correo 2 ms.
+- **Staging:** la 307 se repuso (vuelta atrás y versión final): ledger 307, una fila, las 19 huellas iguales a las de arriba, los 64 conteos de otros
+  locales sin tocar. El recorrido en el preview (a medias, reabrir, sin señal, completo) es de la **primera** versión; lo de la ronda 2 está en pruebas.
+- **Edge:** el `index.ts` real en pruebas, con la base y Resend simulados (permiso, falla, clave en el pedido, reenvío solo al contador).
   **No se mandó ningún correo** y la Edge no está desplegada en staging.
 
 ## Criterios de parada

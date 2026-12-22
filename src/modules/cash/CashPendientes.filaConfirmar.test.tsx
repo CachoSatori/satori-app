@@ -8,10 +8,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { CashMovement } from '../../shared/types/database'
 import type { ComprobanteCruce, Conciliacion } from '../../shared/fe/cruce'
 
-type R = { ok: true; data: unknown } | { ok: false; error: string }
+type R = { ok: true; data: unknown } | { ok: false; error: string; dudoso?: boolean }
 const H = vi.hoisted(() => ({
   unidas: new Set<string>(), enVuelo: 0, maximo: 0, orden: [] as string[], soltar: new Map<string, (r: unknown) => void>(),
-  lecturaFalla: false, lecturaEnEspera: null as Promise<void> | null, enVueloAlLeer: [] as number[], leer: (() => null) as () => unknown,
+  lecturaFalla: false, lecturaEnEspera: null as Promise<void> | null, extra: [] as unknown[], app: new Set<string>(), enVueloAlLeer: [] as number[], leer: (() => null) as () => unknown,
 }))
 const cruce = vi.hoisted(() => ({
   getCruceAlDia: vi.fn(async () => {
@@ -24,7 +24,7 @@ const cruce = vi.hoisted(() => ({
     H.enVuelo++; H.maximo = Math.max(H.maximo, H.enVuelo); H.orden.push(id)
     H.soltar.set(id, r => { H.enVuelo--; if ((r as { ok: boolean }).ok) H.unidas.add(id); res(r) })
   })),
-  confirmarPagoGrupo: vi.fn(), deshacerPagoGrupo: vi.fn(),
+  confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: {} })), deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: {} })),
 }))
 vi.mock('../../shared/api/cash', () => ({ updateMovementStatus: vi.fn(), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
 vi.mock('../../shared/api/feCruce', () => cruce)
@@ -45,10 +45,10 @@ const fe = (id: string, i: number) => ({
   pago_movimiento: H.unidas.has(id) ? id : null, pago_via: H.unidas.has(id) ? 'grupo' : null, servicio: false, saldo_a_favor: 0,
 } as unknown as ComprobanteCruce)
 H.leer = () => ({
-  conc: { hoy: '2026-11-28', rol: 'owner', avisos_locales: [], cruce_exacta_auto: false, comprobantes: IDS.map(fe), recepciones: [] } as unknown as Conciliacion,
+  conc: { hoy: '2026-11-28', rol: 'owner', avisos_locales: [], cruce_exacta_auto: false, comprobantes: [...IDS.map(fe), ...H.extra], recepciones: [] } as unknown as Conciliacion,
   exactas: new Map(IDS.filter(id => !H.unidas.has(id)).map(id => [id, { movimiento: id, comprobante: `c-${id}`, moneda: 'CRC', monto: 1, esperado: 1,
     dias: 0, fecha_pago: '2026-11-25', fecha_fe: '2026-11-25', tipo: 'exacta', n_pagos: 1 }])),
-  app: new Set(), soltadas: new Map(), errorUnir: null,
+  app: H.app, soltadas: new Map(), errorUnir: null,
 })
 
 const pintar = () => render(<CashPendientes movements={movs} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol="owner" />)
@@ -64,7 +64,7 @@ const lecturas = () => cruce.getCruceAlDia.mock.calls.length
 
 beforeEach(() => {
   olvidarFilaConfirmar()
-  H.unidas.clear(); H.enVuelo = 0; H.maximo = 0; H.orden = []; H.soltar.clear(); H.lecturaFalla = false; H.lecturaEnEspera = null; H.enVueloAlLeer = []
+  H.unidas.clear(); H.enVuelo = 0; H.maximo = 0; H.orden = []; H.soltar.clear(); H.lecturaFalla = false; H.lecturaEnEspera = null; H.enVueloAlLeer = []; H.extra = []; H.app = new Set()
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
 
@@ -155,8 +155,100 @@ describe('Caja → Pendientes · «Confirmar» en fila', () => {
     vi.useFakeTimers()
     tocar('m1', 'm2')
     await act(async () => { await vi.advanceTimersByTimeAsync(TOPE_MS + 1) })
-    expect(fila('m1').textContent).toContain('No hubo respuesta')
+    expect(boton('m1').textContent).toBe('Comprobando…')
     expect(H.orden).toEqual(['m1', 'm2'])
+    await act(async () => { H.soltar.get('m2')!({ ok: true }); await vi.advanceTimersByTimeAsync(1) })
+    expect(fila('m2').textContent).toContain('✓ Cubre 1 factura')
+    expect(fila('m1').textContent).toContain('No hubo respuesta')
+    expect(boton('m1').textContent).toBe('Reintentar')
+  })
+
+  it('una relectura colgada no tranca lo que se toca después, y si llega tarde no pisa a la nueva', async () => {
+    pintar(); await abierta()
+    let tarde = () => {}
+    H.lecturaEnEspera = new Promise<void>(r => { tarde = r })
+    vi.useFakeTimers()
+    tocar('m1')
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    await act(async () => { H.soltar.get('m1')!({ ok: true }); await vi.advanceTimersByTimeAsync(1) })
+    expect(lecturas()).toBe(2)               // la del final, colgada: solo sabe de m1
+    H.lecturaEnEspera = null
+    tocar('m2')
+    expect(boton('m2').textContent).toBe('En espera…')
+    await act(async () => { await vi.advanceTimersByTimeAsync(TOPE_MS + 1) })
+    expect(boton('m2').textContent).toBe('Confirmando…')
+    await act(async () => { H.soltar.get('m2')!({ ok: true }); await vi.advanceTimersByTimeAsync(1) })
+    expect(fila('m2').textContent).toContain('✓ Cubre 1 factura')
+    await act(async () => { tarde(); await vi.advanceTimersByTimeAsync(1) })
+    expect(fila('m2').textContent).toContain('✓ Cubre 1 factura')
+  })
+
+  it('la red se corta pero la base sí confirmó: relee y queda como hecho', async () => {
+    pintar(); await abierta()
+    tocar('m1')
+    await waitFor(() => expect(H.soltar.has('m1')).toBe(true))
+    H.unidas.add('m1')
+    await soltar('m1', { ok: false, error: 'Red cortada ficticia', dudoso: true })
+    await waitFor(() => expect(fila('m1').textContent).toContain('✓ Cubre 1 factura'))
+    expect(fila('m1').textContent).not.toContain('Red cortada')
+    expect(lecturas()).toBe(2)
+  })
+
+  it('«ya se unió, cambió…»: hecho solo si la relectura lo confirma; si no, el error. Un «no» claro no relee', async () => {
+    pintar(); await abierta()
+    let seguir = () => {}
+    H.lecturaEnEspera = new Promise<void>(r => { seguir = r })
+    tocar('m1'); await soltar('m1', { ok: false, error: 'Ya se unió o cambió (ficticio)', dudoso: true })
+    await waitFor(() => expect(boton('m1').textContent).toBe('Comprobando…'))
+    expect(boton('m1').disabled).toBe(true)
+    expect(fila('m1').textContent).not.toContain('Ya se unió')
+    H.lecturaEnEspera = null
+    await act(async () => { seguir() })
+    await waitFor(() => expect(boton('m1').textContent).toBe('Reintentar'))
+    expect(fila('m1').textContent).toContain('Ya se unió o cambió (ficticio)')
+    expect(lecturas()).toBe(2)
+    tocar('m2'); await soltar('m2', { ok: false, error: 'Sin permiso ficticio' })
+    await waitFor(() => expect(boton('m2').textContent).toBe('Reintentar'))
+    expect(lecturas()).toBe(2)
+  })
+
+  it('separar un pago con la fila a medias y sin poder releer: no se borra ninguna señal', async () => {
+    H.unidas.add('m5'); H.app.add('m5')
+    vi.stubGlobal('confirm', () => true)
+    pintar(); await abierta()
+    tocar('m1', 'm2')
+    await waitFor(() => expect(H.orden).toEqual(['m1']))
+    fireEvent.click(screen.getByRole('button', { name: 'No es esta factura' }))
+    await waitFor(() => expect(fila('m5').textContent).toContain('Separado de esa factura.'))
+    expect(lecturas()).toBe(1)               // espera a la fila
+    H.lecturaFalla = true
+    await soltar('m1'); await soltar('m2')
+    await waitFor(() => expect(lecturas()).toBe(2))
+    await act(async () => {})
+    expect(boton('m1').textContent).toBe('✓ Confirmada')
+    expect(boton('m3').textContent).toBe('Confirmar')
+    expect(fila('m5').textContent).not.toContain('✓ Cubre')
+    vi.unstubAllGlobals()
+  })
+
+  it('«Este pago cubre N facturas» pregunta antes y después va por la misma fila', async () => {
+    const base = H.leer
+    H.leer = () => { const d = base() as { exactas: Map<string, unknown> }; d.exactas.delete('m5'); return d }
+    H.extra = [2000, 3000].map((n, i) => ({ ...fe('x', 0), id: `g${i}`, total: n, esperado: n }))
+    // m5 (5.000) = 2.000 + 3.000; su factura de 5.000 no está
+    const quitar = H.leer; H.leer = () => { const d = quitar() as { conc: Conciliacion }; d.conc.comprobantes = d.conc.comprobantes.filter(c => c.id !== 'c-m5'); return d }
+    const pregunta = vi.fn(() => false); vi.stubGlobal('confirm', pregunta)
+    pintar(); await abierta()
+    tocar('m1', 'm5')
+    expect(pregunta).toHaveBeenCalledTimes(1)
+    expect(boton('m5').textContent).toBe('Confirmar')
+    pregunta.mockReturnValue(true)
+    tocar('m5')
+    expect(boton('m5').textContent).toBe('En espera…')
+    expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
+    await soltar('m1')
+    await waitFor(() => expect(cruce.confirmarPagoGrupo).toHaveBeenCalledWith('m5', ['g0', 'g1']))
+    H.leer = base; vi.unstubAllGlobals()
   })
 
   it('cambia el usuario: lo que esperaba no se manda', async () => {

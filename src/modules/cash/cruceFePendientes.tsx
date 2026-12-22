@@ -22,8 +22,10 @@ export function SenalCruce({ movimientoId, conc, app, onDeshecho }: {
   movimientoId: string; conc: Conciliacion | null; app?: Set<string>; onDeshecho?: () => void
 }) {
   const [estado, setEstado] = useState<'libre' | 'ocupado' | string>('libre')
+  const [separadaEn, setSeparadaEn] = useState<Conciliacion | null>(null)   // el cruce que se veía al separar: hasta releer, ya no es cierto
   const s = senalPendiente(movimientoId, conc)
   if (!s) return null
+  if (separadaEn === conc) return <div data-senal-cruce="separada" style={{ fontSize: '0.68rem', color: COLOR.neutro, marginTop: 2 }}>Separado de esa factura.</div>
   const unioLaApp = app?.has(movimientoId) ?? false
   const deshacer = async () => {
     if (!window.confirm('¿Esta NO es la factura de este pago?\n\nSe separan y la app no los vuelve a unir sola (a mano sí). No cambia el pago. Queda con tu nombre y la hora.')) return
@@ -31,7 +33,7 @@ export function SenalCruce({ movimientoId, conc, app, onDeshecho }: {
     try {
       const { deshacerPagoGrupo } = await import('../../shared/api/feCruce')
       const r = await deshacerPagoGrupo(movimientoId, 'No es esta factura (Caja → Pendientes)')
-      if (r.ok) { setEstado('libre'); onDeshecho?.() } else setEstado(r.error)
+      if (r.ok) { setEstado('libre'); setSeparadaEn(conc); onDeshecho?.() } else setEstado(r.error)
     } catch {
       setEstado('No se pudo deshacer.')
     }
@@ -61,7 +63,7 @@ export function AvisoSuelto({ suelto }: { suelto: PagoSuelto | undefined }) {
   return <div data-pago-suelto={suelto.motivo} style={{ fontSize: '0.68rem', fontWeight: 600, color: COLOR.alerta, marginTop: 2 }}>{textoPagoSuelto(suelto)}</div>
 }
 
-const TEXTO_PASO = { espera: 'En espera…', confirmando: 'Confirmando…', hecha: '✓ Confirmada', error: 'Reintentar' } as const
+const TEXTO_PASO = { espera: 'En espera…', confirmando: 'Confirmando…', hecha: '✓ Confirmada', dudosa: 'Comprobando…', error: 'Reintentar' } as const
 /** E15a: el botón dice en qué va la fila (de a una). Tras confirmar no se vuelve a ofrecer: la relectura del final cambia el renglón. */
 function BotonConfirmar({ estado, onClick }: { estado: EstadoFila | undefined; onClick: () => void }) {
   return (

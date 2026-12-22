@@ -31,14 +31,17 @@ export function useCruceFe(rol: string | undefined): Cruce & { recargar: () => v
   useEffect(() => {
     if (!pedir) return
     let vivo = true
-    const leer = async (conservar: boolean) => {
+    // Si falla, queda lo que se veía. Devuelve los pagos unidos a su factura (por grupo o por su foto).
+    const leer = async () => {
       const n = ++pedido.current
       const c = await leerCruce()
-      if (vivo && n === pedido.current && (c || !conservar)) setCruce(c ?? SIN)
-      return c !== null
+      if (vivo && n === pedido.current && c) setCruce(c)
+      if (!c?.conc) return null
+      return new Set([...c.conc.comprobantes.map(x => (x.pago_via === 'grupo' ? x.pago_movimiento : null)),
+        ...c.conc.recepciones.map(x => (x.comprobante_id ? x.movimiento : null))].filter((x): x is string => !!x))
     }
     const soltar = registrarRelectura(leer)
-    void leer(false)
+    void leer()
     return () => { vivo = false; soltar() }
   }, [pedir])
   return { ...(pedir ? cruce : SIN), recargar: pedirRelectura }

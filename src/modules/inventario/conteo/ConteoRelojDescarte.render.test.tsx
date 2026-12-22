@@ -83,7 +83,7 @@ describe('1 · el reloj del aparato no decide qué dato es más nuevo', () => {
     expect(srv.recibidos.at(-1)!.envio.reloj_aparato).toBe(new Date(hora('19:15')).toISOString())
     expect(cantidad('L1', 'p1')).toBe(3)
     const aviso = await screen.findByTestId('descarte-00000000-0000-4000-8267-000000000001')
-    expect(aviso.textContent).toMatch(/Heladera ficticia: un número no se guardó: había un dato más nuevo/)
+    expect(aviso.textContent).toMatch(/Heladera ficticia: una respuesta no se guardó: había un dato más nuevo/)
     expect(within(aviso).getByText('Ron ficticio').closest('li')!.textContent).toBe('Ron ficticio: había un dato más nuevo.')
   })
 

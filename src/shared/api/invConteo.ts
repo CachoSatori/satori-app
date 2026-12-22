@@ -10,7 +10,7 @@ import { supabase } from './supabase'
 import {
   AREAS, esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo, type ProductoConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
-import { clasificarError, type AConfirmar, type Descartada, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
+import { clasificarError, type AConfirmar, type Cambiada, type Descartada, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
   SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, textoErrorReconteo,
   type MovimientoFlujo,
@@ -67,6 +67,10 @@ const nOnull = (x: unknown): number | null => {
 export function descartadas(d: unknown): Descartada[] {
   return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), nombre: s(r.nombre) } }).filter(x => x.producto_id)
 }
+/** 302 · «cambiadas»: respuestas de otro que este envío cambió (número ↔ «no está en este lugar»). */
+export function cambiadas(d: unknown): Cambiada[] {
+  return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), nombre: s(r.nombre), antes: nOnull(r.antes) } }).filter(x => x.producto_id)
+}
 /** «a_confirmar» de la 247: solo producto, cantidad y la vez pasada de esas líneas. */
 function aConfirmar(d: unknown): AConfirmar[] {
   return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), cantidad: nOnull(r.cantidad) ?? NaN,
@@ -82,7 +86,7 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
     }
     const r = o(data)
     return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo), a_confirmar: aConfirmar(r.a_confirmar),
-      descartadas: descartadas(r.descartadas) }
+      descartadas: descartadas(r.descartadas), cambiadas: cambiadas(r.cambiadas) }
   } catch {
     return { tipo: 'red' }
   }
@@ -283,17 +287,19 @@ export const conteoRevision = (local: string, area: Area, fecha: string) =>
   rpc('inv_conteo_revision', { p_local: local, p_area: area, p_fecha: fecha }, 'No se pudieron leer los conteos.',
     d => parsearRevision(d))
 
-export interface Aprobacion { aprobado: boolean; area_anclada: boolean }
-/** Aprobar (I16 en la base). El error vuelve ya traducido para la pantalla: nunca el texto crudo de Postgres. */
-export async function conteoAprobar(envio: string): Promise<Resultado<Aprobacion>> {
+export interface Aprobacion { aprobado: boolean; area_anclada: boolean; tipo?: string; sacados?: number; sinLugar?: string[]; siguen?: string[] }
+/** Aprobar (I16 en la base). `sacar` (302): de los que «dicen que no está acá», los que salen del lugar; se manda solo si el envío trae alguno.
+ *  El error vuelve ya traducido para la pantalla: nunca el texto crudo de Postgres. */
+export async function conteoAprobar(envio: string, sacar?: string[]): Promise<Resultado<Aprobacion>> {
   try {
-    const { data, error } = await sb.rpc('inv_conteo_aprobar', { p_envio: envio })
+    const { data, error } = await sb.rpc('inv_conteo_aprobar', sacar ? { p_envio: envio, p_sacar: sacar } : { p_envio: envio })
     if (error) {
       const red = clasificarError(error).tipo === 'red'
       return { ok: false, error: red ? SIN_SENAL : textoErrorAprobar(error.code, error.message ?? ''), code: error.code, red }
     }
     const r = o(data)
-    return { ok: true, data: { aprobado: r.aprobado === true, area_anclada: r.area_anclada === true } }
+    return { ok: true, data: { aprobado: r.aprobado === true, area_anclada: r.area_anclada === true, tipo: s(r.tipo),
+      sacados: Number(r.sacados) || 0, sinLugar: a(r.sin_lugar).map(s).filter(Boolean), siguen: a(r.siguen).map(s).filter(Boolean) } }
   } catch {
     return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true }
   }

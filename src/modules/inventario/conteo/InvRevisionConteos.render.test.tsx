@@ -15,7 +15,7 @@ vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
 vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
 import { InvRevisionConteos } from './InvRevisionConteos'
-import { MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, motivoAConfirmar } from './revisionLogica'
+import { MOTIVO_DEJAR, MOTIVO_TODOS_SALEN, MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_SIN_NUMEROS, motivoAConfirmar } from './revisionLogica'
 
 const CFG = [{ id: 'L1', nombre: 'Estante A', orden: 1, productos: [
   { id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', orden: 1 }, { id: 'p2', nombre: 'Gin ficticio', unidad: 'botella', orden: 2 }] }]
@@ -107,6 +107,57 @@ describe('InvRevisionConteos', () => {
     render(<InvRevisionConteos local="local-ficticio" rol="manager" usuario="u-otro" />)
     expect((await screen.findByTestId('estado-L1')).textContent).toBe('◐ Aprobado a medias')
     expect(screen.getByTestId('resumen-estados').textContent).toContain('0 aprobados · 1 aprobados a medias')
+  })
+
+  describe('302 · «Dicen que no está acá»', () => {
+    const no = (producto_id: string, nombre: string, antes: number | null, enLugar = true) =>
+      ({ producto_id, nombre, quien: 'Ana F.', en: '2026-12-07T14:00:00Z', antes, otrosLugares: 0, enLugar, estado: 'propuesto' })
+    const CON = (...ns: ReturnType<typeof no>[]) => ({ ...ENVIO, lineas: 1, no_esta: ns,
+      cambios: [{ producto_id: 'p2', antes: 5, ahora: null, quien: 'Ana F.' }] }) as never
+    const caja = (p: string) => within(screen.getByTestId(`no-esta-${p}`)).getByRole('checkbox') as HTMLInputElement
+    beforeEach(() => H.lineasDeEnvio.mockResolvedValue(ok([])))
+
+    it('lo que otra persona contó viene SIN marcar; dejarlo queda a medias: pide confirmación con cuántos y el próximo paso', async () => {
+      H.conteoAprobar.mockResolvedValue(ok({ aprobado: true, area_anclada: false, tipo: 'parcial', sacados: 1, sinLugar: ['Ron ficticio'], siguen: [] }))
+      const u = await abrirLugar('owner', 'u-owner', CON(no('p1', 'Ron ficticio', null), no('p2', 'Gin ficticio', 5)))
+      expect([caja('p1').checked, caja('p2').checked]).toEqual([true, false])
+      expect(screen.getByTestId('no-esta-p2').textContent).toMatch(/antes habían contado 5/)
+      expect(screen.getByTestId('cambio-respuesta').textContent).toBe('⚑ Ana F. cambió 5 por «No está acá»')
+      await u.click(screen.getByRole('button', { name: 'Aprobar a medias' }))
+      expect(H.conteoAprobar).not.toHaveBeenCalled()
+      expect(screen.getByTestId('confirmar-a-medias').textContent).toMatch(/1 sale del lugar\. El otro queda sin número\..*Para completarlo: tocá «Pedir reconteo»/)
+      await u.click(screen.getByRole('button', { name: 'Sí, aprobar lo contado' }))
+      expect(H.conteoAprobar).toHaveBeenCalledWith('e1', ['p1'])
+      expect(await screen.findByText(/Salió 1 producto de Estante A\. Sin ningún lugar: Ron ficticio\..*Sin ubicar/)).toBeTruthy()
+    })
+    it('el MANAGER no puede dejar productos en el lugar (dice qué hacer); si salen todos, aprueba de una', async () => {
+      H.conteoAprobar.mockResolvedValue(ok({ aprobado: true, area_anclada: false, tipo: 'completo', sacados: 1, siguen: ['Gin ficticio'] }))
+      const u = await abrirLugar('manager', 'u-otro', CON(no('p1', 'Ron ficticio', null), no('p2', 'Gin ficticio', 5)))
+      expect((screen.getByRole('button', { name: 'Aprobar a medias' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(screen.getByTestId('motivo-no-aprobar').textContent).toBe(MOTIVO_DEJAR)
+      await u.click(caja('p2'))
+      await u.click(screen.getByRole('button', { name: 'Aprobar' }))
+      expect(H.conteoAprobar).toHaveBeenCalledWith('e1', ['p1', 'p2'])
+      expect(await screen.findByText(/No salieron, porque después los volvieron a poner o a contar ahí: Gin ficticio/)).toBeTruthy()
+    })
+    it('lo que el jefe ya sacó no se decide; un parcial con 0 números no se aprueba', async () => {
+      await abrirLugar('owner', 'u-owner', { ...CON(no('p1', 'Ron ficticio', null, false)) as object, tipo: 'parcial', lineas: 0 } as never)
+      expect(within(screen.getByTestId('no-esta-p1')).queryByRole('checkbox')).toBeNull()
+      expect(screen.getByTestId('no-esta-p1').textContent).toContain('salió del lugar')
+      expect((screen.getByRole('button', { name: 'Aprobar a medias' }) as HTMLButtonElement).disabled).toBe(true)
+      expect(screen.getByTestId('motivo-no-aprobar').textContent).toBe(MOTIVO_SIN_NUMEROS)
+    })
+    it('ronda 3: completo donde todo «no está»: el manager lo aprueba si salen todos; si deja uno, dice por qué no', async () => {
+      H.conteoAprobar.mockResolvedValue(ok({ aprobado: true, area_anclada: false, tipo: 'completo', sacados: 2, sinLugar: [], siguen: [] }))
+      const u = await abrirLugar('manager', 'u-otro', { ...CON(no('p1', 'Ron ficticio', null), no('p2', 'Gin ficticio', 5)) as object, lineas: 0 } as never)
+      expect(screen.getByTestId('motivo-no-aprobar').textContent).toBe(MOTIVO_TODOS_SALEN)    // p2 viene sin marcar (alguien lo contó)
+      await u.click(caja('p2'))
+      const b = screen.getByRole('button', { name: 'Aprobar' }) as HTMLButtonElement
+      expect(b.disabled).toBe(false)
+      await u.click(b)
+      expect(H.conteoAprobar).toHaveBeenCalledWith('e1', ['p1', 'p2'])
+      expect(await screen.findByText(/Salieron 2 productos de Estante A/)).toBeTruthy()
+    })
   })
 
   it('301 · UN PARCIAL NO LO APRUEBA EL MANAGER', async () => {

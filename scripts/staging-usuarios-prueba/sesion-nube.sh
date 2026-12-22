@@ -19,7 +19,9 @@
 #   *) bash scripts/staging-usuarios-prueba/sesion-nube.sh limpiar-viejas
 #        → SQL que cierra las sesiones de refresh vivas de TODOS los usuarios prueba-*@staging-satori.test + verificación.
 #
-# url: `https://satori-staging.pages.dev` (por defecto) o la preview de un PR (tiene que apuntar a staging o aborta).
+# url: `https://main.satori-staging.pages.dev` (por defecto: el build de `main`) o la preview de un PR (tiene que apuntar a
+#   staging o aborta). OJO: `https://satori-staging.pages.dev`, sin `main.`, sirve la rama `staging`, congelada el 13-nov.
+# COMMIT_ESPERADO=<sha, 7 o más> (opcional, en `recorrer`): frena si version.json de esa URL es de otro commit.
 # Capturas: ${SATORI_CAPTURAS:-$HOME/satori-capturas}/<fecha>-<rol>/ (nunca al repo: staging tiene copias de personas reales).
 # Nunca: pg_net, service_role, api.supabase.com, ni pegar clave o token en chat/PR/commit.
 # El access token (JWT) que ya se emitió vive hasta su vencimiento (1 h): cerrar la sesión corta el refresh, no ese JWT.
@@ -97,9 +99,18 @@ SQL
 recorrer)
   SESION="$DIR/sesion.json"
   trap 'rm -rf -- "$DIR/clave" "$SESION" "$DIR/h_anon" "$DIR/login.json" "$DIR/bundle"' EXIT     # SIEMPRE (también si aborta): la clave muere con la corrida
-  APP="${3:-https://satori-staging.pages.dev}"; shift 3 2>/dev/null || shift $#
+  APP="${3:-https://main.satori-staging.pages.dev}"; shift 3 2>/dev/null || shift $#
   [[ "$APP" =~ ^https://([a-z0-9-]+\.)?satori-staging\.pages\.dev/?$ ]] || { echo "ABORT: url que no es de staging"; exit 2; }
   APP="${APP%/}"
+  # ¿Es el build que se quiere probar? version.json trae el commit corto (vite.config.ts). Sin COMMIT_ESPERADO solo se informa.
+  ESPERADO="${COMMIT_ESPERADO:-}"
+  [[ -z "$ESPERADO" || "$ESPERADO" =~ ^[0-9a-f]{7,40}$ ]] || { echo "ABORT: COMMIT_ESPERADO no es un sha (7 a 40 hex)"; exit 2; }
+  SERVIDO=$(curl -fsS --cacert "$CA" "$APP/version.json" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)
+  [[ "$SERVIDO" =~ ^[0-9a-f]{7,40}$ ]] || SERVIDO=""
+  if [ -n "$ESPERADO" ] && { [ -z "$SERVIDO" ] || [[ "$ESPERADO" != "$SERVIDO"* && "$SERVIDO" != "$ESPERADO"* ]]; }; then
+    echo "ABORT: $APP sirve el commit ${SERVIDO:-desconocido} y se esperaba $ESPERADO"; exit 2
+  fi
+  echo "{\"url\":\"$APP\",\"commit\":\"${SERVIDO:-desconocido}\"}"
   [ -s "$DIR/clave" ] || { echo "falta el paso preparar (o ya se usó la clave)"; exit 2; }
   # Build de esa misma URL (index.html + todos los .js que alcanza): así la preview también queda probada contra staging.
   B="$DIR/bundle"; rm -rf -- "$B"; mkdir -p "$B"

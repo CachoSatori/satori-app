@@ -61,6 +61,27 @@ describe('sesion-nube.sh', () => {
     expect(r.status).toBe(2)
     expect(r.stdout).toMatch(/url que no es de staging/)
   })
+  // `curl` de mentira: solo contesta version.json; anota las URL pedidas.
+  const conCurl = (commit: string | null, args: string[], env: Record<string, string> = {}) => {
+    const bin = join(tmp, 'bin'); mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'curl'), `#!/bin/sh\nfor a in "$@"; do case "$a" in https://*) echo "$a" >> "${tmp}/urls";; esac; done\n` +
+      `case "$*" in *version.json*) ${commit ? `echo '{"commit":"${commit}"}'` : 'exit 22'};; *) exit 22;; esac\n`, { mode: 0o755 })
+    const r = correr(['recorrer', 'cajero', ...args], { PATH: `${bin}:${process.env.PATH}`, ...env })
+    return { ...r, urls: existsSync(join(tmp, 'urls')) ? readFileSync(join(tmp, 'urls'), 'utf8').trim().split('\n') : [] }
+  }
+  it('sin url usa el build de main, no satori-staging.pages.dev (congelado el 13-nov)', () => {
+    const r = conCurl('abcdef1', [])
+    expect(r.urls[0]).toBe('https://main.satori-staging.pages.dev/version.json')
+    expect(r.stdout).toContain('"commit":"abcdef1"')
+  })
+  it('COMMIT_ESPERADO: frena si version.json es de otro commit o no se puede leer; sigue si coincide (corto o largo)', () => {
+    const largo = 'abcdef1' + '0'.repeat(33)
+    expect(conCurl('1234567', [], { COMMIT_ESPERADO: largo }).stdout).toMatch(/ABORT: .* sirve el commit 1234567 y se esperaba abcdef1/)
+    expect(conCurl(null, [], { COMMIT_ESPERADO: largo }).stdout).toMatch(/sirve el commit desconocido/)
+    expect(conCurl('abcdef1', [], { COMMIT_ESPERADO: 'cualquiera' }).stdout).toMatch(/no es un sha/)
+    const ok = conCurl('abcdef1', [], { COMMIT_ESPERADO: largo })
+    expect(ok.stdout).not.toMatch(/ABORT/); expect(ok.stdout).toMatch(/falta el paso preparar/)   // pasó el control y siguió
+  })
   it('preparar que falla después de crear la clave: el trap borra la clave y el directorio', () => {
     // bcrypt «instalado» pero roto: el hash falla después de escribir la clave.
     mkdirSync(join(tmp, 'cache', 'satori-sesion-nube', 'py', 'bcrypt'), { recursive: true })

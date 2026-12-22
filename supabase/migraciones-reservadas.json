@@ -1267,6 +1267,12 @@
       "bloque": "operacion4",
       "estado": "reservada",
       "destino": "Número dado al #619 (en borrador, frenado). Su PR pone nombre y rama y quita el «estado» al usarlo (R16)."
+    },
+    "306": {
+      "nombre": "club_descuento_y_primer_uso",
+      "bloque": "operacion4",
+      "rama": "claude/club-control-por-descuento",
+      "destino": "Decisiones del dueño (22-dic): fuera el control por artículo del PoS (LOCAL CLUB, INVITADO, PROMO CLUB); control único = descuento de la factura contra registro en la app (pos_descuentos_cruce, 284); el alta pendiente se activa con su primera visita; el alta del local no vence (sin purga ni provisional); las pendientes de antes del 22-dic (13 en prod) quedan activas. Nuevas: club_socio_buscar_caja, club_socio_asignar_factura (solo authenticated), _pos_descuentos_cruce_nucleo, _club_socio_activar_uso. Edita con guarda md5 13 funciones del Club y pos_descuentos_cruce. Cierra con motivo las excepciones retiradas. Aviso de privacidad v1.5. No toca créditos, club_movimientos, cash_movements (I5), sagrados ni club-pase; sin pg_net. Va después de la 304. Antes del 27-dic 03:15 CR (primera purga). PR en borrador con firma."
     }
   },
   "omitidas": {

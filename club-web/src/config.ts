@@ -42,12 +42,12 @@ export const CLUB_URL: string = normalizarClubUrl(
 // v1.4 (19-dic, mig 290): «Sus derechos» sin cargar ni cambiar el cumpleaños «desde el portal» (lo aceptan también los
 // referentes, cuyo portal no lo permite): para agregarlo, corregirlo o retirar el permiso, escríbanos. Cambian las dos
 // huellas. Quien aceptó v1.3 queda con v1.3 en su fila.
-export const AVISO_PRIVACIDAD_VERSION = 'v1.4'
+export const AVISO_PRIVACIDAD_VERSION = 'v1.5'
 // (09-nov, B8) Huella sha256 del texto COMPLETO del aviso (alta_aviso, UTF-8) por idioma, para esta versión. La base
 // guarda las mismas en club_avisos_privacidad: cambiar una coma del texto sin subir la versión hace fallar aviso.test.ts.
 export const AVISO_PRIVACIDAD_SHA256 = {
-  es: '05b0c278ffe54b97fcb06beeed0bb22d8a7d14445ee4e1dd939710ccaa3f9002',
-  en: 'e5751531b777baf3d453335f13f5df874e74bb60c8d8e4037f182aa3eac69d45',
+  es: '27ea15d65002ab3f3935e21b3297b7379f0c1e282c34d86dba7a4a3835d66aa5',
+  en: '1bb019093196885b7e10f07f3aac24e3573ba84d4830aaa7022d455e0ddf61b3',
 } as const
 
 /** Turnstile: clave pública del sitio. Sin VITE_TURNSTILE_SITEKEY, la clave de PRUEBA de Cloudflare (siempre pasa). */

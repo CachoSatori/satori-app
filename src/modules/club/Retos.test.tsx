@@ -150,7 +150,7 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
 describe('Caja · premio del reto (mig 169)', () => {
   const base: QueAplicar = {
     visita_id: 'v1', socio: 'Socio Ficticio', estado: 'aplica', porcentaje: 10, cortesias: [],
-    texto: '10 % LC', avisos: [], articulo_lc: '856', repetida: false, promo: 'Local Club',
+    texto: '10 % LC', avisos: [], repetida: false, promo: 'Local Club',
   }
   async function visita(res: QueAplicar) {
     rol.v = 'cajero'

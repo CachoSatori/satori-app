@@ -13,8 +13,7 @@ const api = vi.hoisted(() => ({
   resolverQR: vi.fn(), getEdadSocio: vi.fn(), socioSumarRol: vi.fn(), getPedidosAbiertos: vi.fn(), getFacturasRecientes: vi.fn(),
   buscarFacturas: vi.fn(),
   getMiembros: vi.fn(), getSaldos: vi.fn(), getNegocios: vi.fn(), getRoles: vi.fn(), getMovimientos: vi.fn(),
-  getContacto: vi.fn(), codigoMiembro: vi.fn(), getLocalesClub: vi.fn(), getMisLocales: vi.fn(),
-  getSociosPorConfirmar: vi.fn(), getSolicitudesSocio: vi.fn(), getPendientesAprobacion: vi.fn(),
+  getContacto: vi.fn(), codigoMiembro: vi.fn(), getLocalesClub: vi.fn(), getMisLocales: vi.fn(),  getSolicitudesSocio: vi.fn(), getPendientesAprobacion: vi.fn(),
 }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: rol.v, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
@@ -61,10 +60,11 @@ describe('reglas puras', () => {
     expect(ofreceSumarDesdeSolicitud('pendiente')).toBe(false)
     expect(ofreceSumarDesdeSolicitud('activo')).toBe(false)
   })
-  it('el texto dice que el link del portal NO cambia y que confirma otro manager', () => {
-    const t = textoSumado('Ana', HASTA)
+  it('el texto dice que el link del portal NO cambia y que ya tiene el beneficio', () => {
+    const t = textoSumado('Ana')
     expect(t).toMatch(/El link de su portal no cambia/)
-    expect(t).toMatch(/un manager confirma el alta/)
+    expect(t).toMatch(/ya tiene el beneficio/)
+    expect(t).not.toMatch(/provisional|confirma/)
     expect(t).toMatch(/Sus créditos y su rol de anfitrión siguen igual/)
   })
 })
@@ -148,7 +148,7 @@ function prepararMiembros(solicitudes: Array<{ miembro_id: string; nombre: strin
   api.getRoles.mockResolvedValue([rolRef]); api.getMovimientos.mockResolvedValue([])
   api.getContacto.mockResolvedValue({ miembro_id: 'm1', telefono: null, email: null, optin_whatsapp: false, optin_email: false })
   api.codigoMiembro.mockResolvedValue('ABCDEFGH'); api.getLocalesClub.mockResolvedValue([]); api.getMisLocales.mockResolvedValue(['local-a'])
-  api.getSociosPorConfirmar.mockResolvedValue([]); api.getPendientesAprobacion.mockResolvedValue([])
+  api.getPendientesAprobacion.mockResolvedValue([])
   api.getSolicitudesSocio.mockResolvedValueOnce(solicitudes).mockResolvedValue([])
 }
 

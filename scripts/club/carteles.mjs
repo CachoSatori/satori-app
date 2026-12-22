@@ -132,7 +132,7 @@ carteles.push({
       <h2>Cómo se hace socio</h2>
       <ol>
         <li>Escanee el código y complete su nombre y su WhatsApp.</li>
-        <li>En su próxima visita, muestre su QR de socio en caja: ahí validamos su alta.</li>
+        <li>Muestre su QR de socio en caja: se activa la primera vez que lo use.</li>
         <li>Desde su portal puede darse de baja cuando quiera.</li>
       </ol>`,
     en: `<h2>Your benefit</h2>
@@ -145,7 +145,7 @@ carteles.push({
       <h2>How to join</h2>
       <ol>
         <li>Scan the code and enter your name and WhatsApp.</li>
-        <li>On your next visit, show your member QR at the register to validate your sign-up.</li>
+        <li>Show your member QR at the register: it activates the first time you use it.</li>
         <li>You can leave at any time from your portal.</li>
       </ol>`,
     pie: `Aviso de privacidad · Privacy notice: ${esc(urlPriv.replace(/^https:\/\//, ''))} · Sin costo · Free`,

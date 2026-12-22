@@ -74,9 +74,17 @@ export const registrarDescuentoEmpleado = (a: {
   p_location: a.local, p_ticket: a.ticket ?? null, p_pos: a.pos ? posParaServidor(a.pos) : null,
   p_token: a.token ?? null, p_employee: a.empleado ?? null, p_nota: a.nota ?? null, p_op: a.op,
 })
-/** Anota quién del Club recibió el 10/15 % de un ticket del aviso. No da créditos ni toca el saldo. */
+/** Anota qué referente dio el descuento de un ticket del aviso (el socio va con `asignarFacturaSocio`). No da créditos ni toca el saldo. */
 export const anotarDescuentoClub = (local: string, ticket: string, miembro: string, op: string, nota: string | null = null) =>
   llamar<Registro>('pos_descuento_club_anotar', { p_location: local, p_ticket: ticket, p_miembro: miembro, p_nota: nota, p_op: op })
+/** Mig 306: un socio encontrado por nombre o por los últimos 4 del teléfono. `primera_vez` = su alta se activa con esto. */
+export interface SocioCaja { id: string; nombre: string; ultimos4: string | null; primera_vez: boolean }
+export const buscarSocioCaja = (local: string, q: string) =>
+  llamar<SocioCaja[]>('club_socio_buscar_caja', { p_location: local, p_q: q })
+/** Mig 306: asigna la factura a un socio. Es su visita de ese día; una sola por factura. */
+export const asignarFacturaSocio = (local: string, ticket: string, miembro: string, op: string) =>
+  llamar<{ visita_id: string; socio: string; repetida: boolean; primera_vez?: boolean }>('club_socio_asignar_factura',
+    { p_location: local, p_ticket: ticket, p_miembro: miembro, p_op: op })
 export { nuevoOp }
 
 // ── Reportes ──────────────────────────────────────────────────────────────────────────────────

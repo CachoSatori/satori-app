@@ -670,7 +670,9 @@ export const activarAnfitrion = (miembro: string, rol: 'referente' | 'concierge_
 
 // ── LC-A2: socios del Local Club ──────────────────────────────────────────────
 export interface AltaSocio {
-  miembro_id: string; estado: 'activo'; provisional_hasta: string
+  miembro_id: string; estado: 'activo'
+  /** Mig 306: null, el alta ya no vence. Con una base anterior trae la fecha del provisional: no se muestra. */
+  provisional_hasta: string | null
   /** Mig 156: token del portal, SOLO si el alta creó a la persona (si el número ya era de alguien, null). */
   token_portal?: string | null
   /** Mig 173: qué pasó con el cumpleaños. 'ya_tenia' = la persona ya existía y lo tenía (no se cambia en caja). */
@@ -678,7 +680,7 @@ export interface AltaSocio {
 }
 /** Mig 173 (D-cumple-1 A): día y mes del cumpleaños, sin año. Solo se manda si la persona dio permiso. */
 export interface CumpleDiaMes { dia: number; mes: number }
-/** Alta en caja (owner, manager, cajero): queda ACTIVO PROVISIONAL hasta que otro manager u owner la confirme.
+/** Alta en caja (owner, manager, cajero): queda activa y sin plazo (306).
  *  D6 A (159): la caja confirma «es mayor de 18»; sin eso la base rechaza el alta (club_socio_alta_caja_v2, que envuelve
  *  a club_socio_alta_caja y devuelve su respuesta completa, incluido `token_portal` de la 156). */
 /*  Mig 173 (D-cumple-1 A): club_socio_alta_caja_v3 = la v2 + cumpleaños opcional. `cumple` va SOLO si la persona dijo que sí
@@ -688,7 +690,8 @@ export const socioAltaCaja = (nombre: string, whatsapp: string, email: string | 
   llamar<AltaSocio>('club_socio_alta_caja_v3', {
     p_nombre: nombre, p_whatsapp: whatsapp, p_email: email, p_verifico_residencia: verificoResidencia, p_mayor_edad: mayorEdad,
     p_cumple_dia: cumple?.dia ?? null, p_cumple_mes: cumple?.mes ?? null, p_cumple_permiso: cumple ? true : null, p_location: localClub })
-/** Validar en caja una autoalta pendiente: pasa a activo provisional.
+/** 306: el alta pendiente se activa sola con su primera visita. Esto queda para completar la edad de un alta vieja que no la
+ *  tiene y para la app nueva contra una base anterior a la 306.
  *  D6 A (163): si la persona no tiene la edad registrada (autoaltas de antes de la 159), la caja confirma «es mayor de
  *  18» en esta misma llamada; sin eso la base rechaza (club_socio_validar_v2). `null` = no hizo falta preguntar. */
 export const socioValidar = (miembro: string, verificoResidencia: boolean, mayorEdad: boolean | null) =>
@@ -696,11 +699,11 @@ export const socioValidar = (miembro: string, verificoResidencia: boolean, mayor
 
 /** Mig 236: lo que devuelve «Sumar como socio». `portal_cambia` siempre false: es la misma persona y el mismo link. */
 export interface SumarSocio {
-  miembro_id: string; estado: 'activo'; provisional_hasta: string; solicitud_atendida: boolean; portal_cambia: boolean
+  miembro_id: string; estado: 'activo'; provisional_hasta: string | null; solicitud_atendida: boolean; portal_cambia: boolean
 }
 /** Mig 236 (decisión del dueño, 7-dic): suma el rol de socio a alguien que ya está en el Club con otro rol (referente,
  *  concierge o equipo). Owner, manager (su local) y cajero. Mismas garantías que el alta en caja: «verifiqué
- *  residencia» y «mayor de 18» obligatorios, activo provisional que confirma otro manager u owner, solicitud atendida,
+ *  residencia» y «mayor de 18» obligatorios, activo sin plazo (306), solicitud atendida,
  *  auditoría. No toca los otros roles ni sus créditos ni el link del portal. */
 export const socioSumarRol = (miembro: string, verificoResidencia: boolean, mayorEdad: boolean, local: string | null = localClub) =>
   llamar<SumarSocio>('club_socio_sumar_rol', { p_miembro: miembro, p_verifico_residencia: verificoResidencia, p_mayor_edad: mayorEdad, p_location: local })
@@ -715,13 +718,6 @@ export interface EdadSocio {
  *  vez de un «no es socio» silencioso. Quien la llama, ante un error, muestra la casilla de mayor de 18 (`undefined`). */
 export const getEdadSocio = async (miembro: string): Promise<EdadSocio | null> =>
   (await llamar<EdadSocio | null>('club_socio_edad', { p_miembro: miembro })) ?? null
-/** Confirmar un alta provisional (owner o manager distinto de quien la cargó). */
-export const socioConfirmar = (miembro: string, nota: string) =>
-  llamar<boolean>('club_socio_confirmar', { p_miembro: miembro, p_nota: nota })
-export interface SocioPorConfirmar {
-  miembro_id: string; nombre: string; alta_por: string; registrado_por: string; provisional_hasta: string; puedo_confirmar: boolean
-}
-export const getSociosPorConfirmar = () => llamar<SocioPorConfirmar[]>('club_socios_por_confirmar', {})
 /** Token del botón «Canjear» del pase (CLUB-AUD-69): owner o manager. */
 export const paseToken = (miembro: string, accion: 'regenerar' | 'revocar') =>
   llamar<boolean>('club_pase_token', { p_miembro: miembro, p_accion: accion })
@@ -774,7 +770,7 @@ export const guardarCortesia = (id: string | null, codigo: string | null, nombre
 // ── Mig 168: primeros 90 días · cortesía especial de bienvenida (4.ª visita) ──
 export interface Primeros90Config {
   activo: boolean; visitas: number; dias: number; vence_dias: number
-  /** Opción B: los días anteriores cuentan solo con factura cerrada con el 856/857 (config del Club). */
+  /** Opción B: los días anteriores cuentan solo si la visita cruza con una factura cobrada (config del Club). */
   exige_factura: boolean
   cortesia: { id: string; codigo: string; nombre: string; activa: boolean } | null
   /** El salón la puede dar: hay artículo cargado en ESTE local y está activo. */
@@ -874,7 +870,9 @@ export interface QueAplicar {
   visita_id: string | null; socio: string
   estado: 'aplica' | 'paga_con_creditos' | 'sin_promocion' | 'pendiente_configuracion' | 'como_invitado' | 'ya_uso_hoy'
   porcentaje: number; cortesias: Array<{ id: string; codigo: string; nombre: string; motivo: string }>
-  texto: string; avisos: string[]; articulo_lc: string; repetida: boolean; promo: string | null
+  texto: string; avisos: string[]; repetida: boolean; promo: string | null
+  /** Mig 306: el alta estaba pendiente y esta visita la activó. */
+  primera_vez?: boolean
   /** Mig 168 (primeros 90 días): la cortesía especial de bienvenida. Sin la 168 (o sin nada que decir) no viene. */
   primeros90?: Primeros90EnCaja
   /**
@@ -891,6 +889,22 @@ export type Primeros90EnCaja =
 /** Registra la visita del día del socio (con el pedido) y devuelve qué aplicar. Idempotente con `op`. */
 export const registrarVisitaSocio = (miembro: string, pos: PosRef, op: string) =>
   llamar<QueAplicar>('club_socio_visita', { p_miembro: miembro, p_pos: posParaServidor(pos), p_op: op, p_location: localClub })
+/**
+ * Mig 306: la visita de un socio con el alta pendiente, que se activa con ella. `mayorEdad` = true solo si el alta no tiene la
+ * edad registrada y la caja la confirmó recién (null si no hizo falta). Contra una base anterior a la 306, que pide validar
+ * antes, valida y registra con la misma operación.
+ */
+export async function registrarPrimeraVisita(miembro: string, pos: PosRef, op: string, mayorEdad: true | null): Promise<QueAplicar> {
+  if (mayorEdad) await socioValidar(miembro, true, true).catch(yaActivo)
+  try { return await registrarVisitaSocio(miembro, pos, op) }
+  catch (e) {
+    if (!/^Socio pendiente: validalo primero/.test(aClubError(e).message)) throw e
+    await socioValidar(miembro, true, mayorEdad).catch(yaActivo)
+    return registrarVisitaSocio(miembro, pos, op)
+  }
+}
+/** El reintento tras un corte: si la validación había quedado, sigue con la visita. */
+const yaActivo = (e: unknown) => { if (!/no está pendiente/.test(aClubError(e).message)) throw e }
 
 // ── LC-A4.4: personas pendientes de aprobación (anfitrión nuevo sobre el tope del mes) ──
 export interface PendienteAprobacion {
@@ -1089,7 +1103,7 @@ export interface RetosLista { exige_factura: boolean; retos: Reto[] }
 export const getRetos = () => llamar<RetosLista>('club_retos_listar', {})
 /**
  * Solo owner (RLS de club_config_global; auditado por trigger). Opción B: con `true`, los días anteriores cuentan para el
- * reto solo si la visita cruza con una factura cerrada con el 856/857; con la exigencia prendida no se arma un reto en
+ * reto solo si la visita cruza con una factura cobrada; con la exigencia prendida no se arma un reto en
  * un local sin facturas del PoS en la base.
  */
 export async function setRetosExigeFactura(v: boolean): Promise<void> {

@@ -189,8 +189,7 @@ export default function Reportes() {
           <VisitasSocios mes={mes} local={local} />
           <Card>
             <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Calidad de datos</h3>
-            <div>{n0(rep.calidad.abiertas)} excepciones abiertas y {n0(rep.calidad.resueltas)} resueltas en el mes.
-              {!rep.calidad.promo_activa && ' «Promo sin cupón» y «cupón sin promo» están pendientes de configuración: falta el código de «PROMO CLUB 10%».'}</div>
+            <div>{n0(rep.calidad.abiertas)} excepciones abiertas y {n0(rep.calidad.resueltas)} resueltas en el mes.</div>
           </Card>
         </>
       )}
@@ -245,13 +244,12 @@ function AltasSocios({ mes, local }: { mes: string; local: string | null }) {
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
             <thead><tr style={{ textAlign: 'left', color: C.muted }}>
-              <th>Usuario</th><th>Altas en caja</th><th>Validó autoaltas</th><th>Confirmó</th><th>Sin confirmar</th><th>Volvieron a pendiente</th>
+              <th>Usuario</th><th>Altas en caja</th><th>Validadas (hasta dic. 2026)</th>
             </tr></thead>
             <tbody>
               {filas.map(f => (
                 <tr key={f.usuario} style={{ borderTop: `1px solid ${C.panel}` }}>
-                  <td>{f.usuario}</td><td>{n0(f.altas_caja)}</td><td>{n0(f.validaciones)}</td><td>{n0(f.confirmo)}</td>
-                  <td>{n0(f.sin_confirmar)}</td><td style={{ color: f.vencidas > 0 ? C.red : undefined }}>{n0(f.vencidas)}</td>
+                  <td>{f.usuario}</td><td>{n0(f.altas_caja)}</td><td>{n0(f.validaciones)}</td>
                 </tr>
               ))}
             </tbody>

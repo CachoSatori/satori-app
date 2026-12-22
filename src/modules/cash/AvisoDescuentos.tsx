@@ -5,17 +5,21 @@
  * `pos_descuentos_cruce` (tickets con descuento de la jornada ↔ registros del Club o del descuento de empleado) y, desde
  * acá, el cajero registra cada uno contra ESE pedido:
  *  · 30 % (empleado): escanea el QR del empleado o, sin QR, lo elige de la lista con una nota.
- *  · 10 % / 15 % (Club): escanea el QR del socio, del referente o del cupón, o busca al referente, y queda anotado quién
- *    fue. No da créditos ni cambia el saldo: para sumar personas está Club → Escanear (hasta 2 h después de cobrar).
- * El invitado del socio que paga aparte ya cuenta como registrado si el socio se escaneó en la misma mesa (lo hace la base).
+ *  · 15 % (Local Club, mig 306): busca al socio por nombre o por los últimos 4 del teléfono, o lee su QR, y le asigna la
+ *    factura: es su visita de ese día. Un alta pendiente queda activa con eso.
+ *  · 10 % (tarjeta de referente): busca al referente o lee un QR y queda anotado quién fue. No da créditos ni cambia el saldo:
+ *    para sumar personas está Club → Escanear (hasta 2 h después de cobrar).
+ *  «¿Es un referente?» / «¿Es un socio?» cambia de búsqueda, por si el descuento es del otro tipo.
+ * El invitado del socio que paga aparte ya cuenta como registrado si pagó en la misma mesa hasta 30 minutos después (lo hace
+ * la base). Si pagó más tarde sale acá: al asignarla, la base dice que el socio ya usó su beneficio y se ofrece anotarla.
  */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   getDescuentosCruce, sinRegistrar, otrosSinRegistrar, jornadaDe, registrarDescuentoEmpleado, anotarDescuentoClub, nuevoOp,
-  leerQrEmpleado, tokenQrEmpleado, textoAviso, type DescuentoPos,
+  leerQrEmpleado, tokenQrEmpleado, textoAviso, buscarSocioCaja, asignarFacturaSocio, type DescuentoPos,
 } from '../../shared/api/descuentos'
-import { lineaDescuento, MSG_NO_CAMBIA_CIERRE, MSG_CLUB_SIN_CREDITOS } from './descuentosFormato'
-import { resolverQR, buscar, aClubError, consultaBusquedaValida, type BusquedaFila } from '../../shared/api/club'
+import { lineaDescuento, MSG_NO_CAMBIA_CIERRE, MSG_CLUB_SIN_CREDITOS, MSG_ASIGNAR_SOCIO, MSG_PRIMERA_VEZ, NOTA_MISMA_MESA, MSG_MISMA_MESA, yaUsoSuBeneficio } from './descuentosFormato'
+import { resolverQR, buscar, aClubError, consultaBusquedaValida } from '../../shared/api/club'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { Employee } from '../../shared/types/database'
 
@@ -121,9 +125,11 @@ function Registrar({ local, paso, setPaso, onListo }: {
   const [empleado, setEmpleado] = useState('')
   const [nota, setNota] = useState('')
   // club
-  const [miembro, setMiembro] = useState<{ id: string; nombre: string } | null>(null)
+  const [aSocio, setASocio] = useState(fila.banda === '15')   // a quién se busca: socio (se le asigna) o referente (se anota)
+  const [miembro, setMiembro] = useState<{ id: string; nombre: string; socio: boolean; primera?: boolean } | null>(null)
+  const [mismaMesa, setMismaMesa] = useState(false)   // el socio ya usó su beneficio: puede ser su invitado, que pagó más tarde
   const [q, setQ] = useState('')
-  const [resultados, setResultados] = useState<BusquedaFila[] | null>(null)
+  const [resultados, setResultados] = useState<Array<{ id: string; nombre: string; detalle: string; baja: boolean; primera: boolean }> | null>(null)
 
   useEffect(() => {
     if (modo !== 'lista' || empleados) return
@@ -142,17 +148,24 @@ function Registrar({ local, paso, setPaso, onListo }: {
         setQr({ token, nombre: r.nombre })
       } else {
         const r = await resolverQR(texto)
-        if (r.tipo === 'socio' || r.tipo === 'referente' || r.tipo === 'canje') setMiembro({ id: r.datos.id, nombre: r.datos.nombre })
-        else if (r.tipo === 'cupon') setMiembro({ id: r.datos.referente_id, nombre: r.datos.referente })
-        else setErr('Código no reconocido. Probá de nuevo o buscá al referente por nombre.')
+        if (r.tipo === 'socio') setMiembro({ id: r.datos.id, nombre: r.datos.nombre, socio: true, primera: r.datos.estado === 'pendiente' })
+        else if (r.tipo === 'referente' || r.tipo === 'canje') setMiembro({ id: r.datos.id, nombre: r.datos.nombre, socio: false })
+        else if (r.tipo === 'cupon') setMiembro({ id: r.datos.referente_id, nombre: r.datos.referente, socio: false })
+        else setErr('Código no reconocido. Probá de nuevo o buscá por nombre.')
       }
     } catch (e) { setErr(aClubError(e).message) }
   }
 
-  async function guardar() {
+  async function guardar(comoInvitado = false) {
     setEnviando(true); setErr(null)
     try {
-      if (modo === 'club' && miembro) {
+      if (modo === 'club' && miembro && comoInvitado) {
+        await anotarDescuentoClub(local, fila.ticket_id, miembro.id, op.current, NOTA_MISMA_MESA)
+        onListo(`Anotado: ${miembro.nombre}`)
+      } else if (modo === 'club' && miembro?.socio) {
+        const r = await asignarFacturaSocio(local, fila.ticket_id, miembro.id, op.current)
+        onListo(`Asignado a ${r.socio}${r.primera_vez ? ': quedó activo' : ''}`)
+      } else if (modo === 'club' && miembro) {
         await anotarDescuentoClub(local, fila.ticket_id, miembro.id, op.current)
         onListo(`Anotado: ${miembro.nombre}`)
       } else if (modo === 'qr' && qr) {
@@ -166,13 +179,18 @@ function Registrar({ local, paso, setPaso, onListo }: {
       const ce = aClubError(e)
       if (!ce.esRed) op.current = nuevoOp()   // error de la base: el próximo intento es otra operación
       setErr(ce.message)
+      if (miembro?.socio && yaUsoSuBeneficio(ce.message)) setMismaMesa(true)
     } finally { setEnviando(false) }
   }
 
   async function buscarAhora() {
     if (!consultaBusquedaValida(q)) return
     setErr(null)
-    try { setResultados(await buscar(q)) } catch (e) { setErr(aClubError(e).message) }
+    try {
+      setResultados(aSocio
+        ? (await buscarSocioCaja(local, q)).map(r => ({ id: r.id, nombre: r.nombre, detalle: r.ultimos4 ? ` · ···· ${r.ultimos4}` : '', baja: false, primera: r.primera_vez }))
+        : (await buscar(q)).map(r => ({ id: r.id, nombre: r.nombre, detalle: r.negocio ? ` · ${r.negocio}` : '', baja: r.estado !== 'activo', primera: false })))
+    } catch (e) { setErr(aClubError(e).message) }
   }
 
   const camaraUI = camara && (
@@ -225,28 +243,40 @@ function Registrar({ local, paso, setPaso, onListo }: {
 
       {modo === 'club' && (
         <>
-          <div style={{ fontSize: '0.85rem', opacity: 0.8 }}>{MSG_CLUB_SIN_CREDITOS}</div>
           {!miembro && (
             <>
-              {!camara && <button style={btn} onClick={() => setCamara(true)}>📷 Escanear QR del socio, referente o cupón</button>}
-              {camaraUI}
               <div style={{ display: 'flex', gap: 6 }}>
-                <input style={input} value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar referente (nombre o últimos 4 del teléfono)" aria-label="Buscar referente del Club"
+                <input style={input} value={q} onChange={e => setQ(e.target.value)} placeholder="Nombre o últimos 4 del teléfono" aria-label={aSocio ? 'Buscar socio' : 'Buscar referente'}
                   onKeyDown={e => { if (e.key === 'Enter') void buscarAhora() }} />
                 <button style={btn} onClick={() => void buscarAhora()} disabled={!consultaBusquedaValida(q)}>Buscar</button>
               </div>
               {resultados?.length === 0 && <div>Sin resultados.</div>}
               {resultados?.map(r => (
-                <button key={r.id} style={{ ...btn, textAlign: 'left' }} disabled={r.estado !== 'activo'}
-                  onClick={() => setMiembro({ id: r.id, nombre: r.nombre })}>
-                  {r.nombre}{r.negocio ? ` · ${r.negocio}` : ''}{r.estado !== 'activo' ? ' (de baja)' : ''}
+                <button key={r.id} style={{ ...btn, textAlign: 'left' }} disabled={r.baja}
+                  onClick={() => setMiembro({ id: r.id, nombre: r.nombre, socio: aSocio, primera: r.primera })}>
+                  {r.nombre}{r.detalle}{r.baja ? ' (de baja)' : ''}
                 </button>
               ))}
+              {!camara && <button style={btn} onClick={() => setCamara(true)}>📷 Leer su QR</button>}
+              {camaraUI}
+              <button style={{ ...btn, border: 'none', background: 'transparent', textAlign: 'left', fontWeight: 400, textDecoration: 'underline' }}
+                onClick={() => { setASocio(s => !s); setResultados(null); setQ(''); setErr(null) }}>
+                {aSocio ? '¿Es un referente? Buscalo acá' : '¿Es un socio del Local Club? Buscalo acá'}
+              </button>
             </>
           )}
-          {miembro && <div>Del Club: <strong>{miembro.nombre}</strong></div>}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button style={btn} disabled={!miembro || enviando} onClick={() => void guardar()}>Anotar</button>
+          {miembro && (
+            <div>
+              {miembro.socio ? 'Socio' : 'Referente'}: <strong>{miembro.nombre}</strong>
+              <div style={{ fontSize: '0.85rem', opacity: 0.8 }}>
+                {mismaMesa ? MSG_MISMA_MESA : miembro.socio ? `${MSG_ASIGNAR_SOCIO}${miembro.primera ? ` ${MSG_PRIMERA_VEZ}` : ''}` : MSG_CLUB_SIN_CREDITOS}
+              </div>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {mismaMesa
+              ? <button style={btn} disabled={enviando} onClick={() => void guardar(true)}>{enviando ? 'Guardando…' : 'Es de su misma mesa: anotar a su nombre'}</button>
+              : <button style={btn} disabled={!miembro || enviando} onClick={() => void guardar()}>{enviando ? 'Guardando…' : miembro && !miembro.socio ? 'Anotar' : 'Asignar'}</button>}
             <button style={{ ...btn, border: 'none', background: 'transparent' }} onClick={() => setPaso(null)}>Cancelar</button>
           </div>
         </>

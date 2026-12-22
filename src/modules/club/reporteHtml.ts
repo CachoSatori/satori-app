@@ -21,6 +21,7 @@ const TIPO_EXC: Record<string, string> = {
   REGISTRO_SIN_FACTURA: 'Registro sin factura', SIN_CRUCE: 'Sin cruce (posible cuenta dividida)', VISITA_REPETIDA: 'Visita repetida', AMBIGUA: 'Factura ambigua (dos pedidos de la mesa)', PERSONAS_SOBRE_PAX: 'Personas sobre el pax', CREDITOS_SIN_CANJE: 'Créditos sin canje (probable)',
   CANJE_MONTO_DISTINTO: 'Canje con monto distinto (probable)', PROMO_SIN_CUPON: 'Promo sin cupón', CUPON_SIN_PROMO: 'Cupón sin promo', TARJETA_MANUAL: 'Tarjeta vieja (piloto)', CANJE_SIN_CODIGO: 'Canje sin código',
 }
+const RETIRADAS = new Set(['PROMO_SIN_CUPON', 'CUPON_SIN_PROMO'])
 
 // ── Formatos (ESTANDAR §7): punto de miles, coma decimal, ₡ pegado, % con espacio ──
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
@@ -162,10 +163,10 @@ export function reporteHtml(r: ReporteMes, inv?: InvitacionesMes | null): string
 
   const totalAnt = r.antiguedad.reduce((s, b) => s + Number(b.valor_crc), 0)
   const viejos = r.antiguedad.find(b => b.tramo === 'más de 12 meses')
-  const cal = Object.entries(TIPO_EXC).map(([cod, desc]) => {
+  // 306: las retiradas salen solo en un mes cerrado que las tenía
+  const cal = Object.entries(TIPO_EXC).filter(([cod]) => !RETIRADAS.has(cod) || (r.calidad.por_tipo[cod] ?? 0) > 0).map(([cod, desc]) => {
     const n = r.calidad.por_tipo[cod] ?? 0
-    const apagada = (cod === 'PROMO_SIN_CUPON' || cod === 'CUPON_SIN_PROMO') && !r.calidad.promo_activa
-    return `<div class="calidad"><span class="cod">${esc(desc)}</span><span class="${apagada ? '' : n > 0 ? 'ab' : 'ce'}">${apagada ? 'apagada' : n > 0 ? `${num(n)} abiertas` : 'al día'}</span><span class="neg">${apagada ? 'Se enciende cuando exista el artículo «PROMO CLUB 10%» en el PoS.' : n > 0 ? 'Revisar en Club → Excepciones.' : 'Sin pendientes en el mes.'}</span></div>`
+    return `<div class="calidad"><span class="cod">${esc(desc)}</span><span class="${n > 0 ? 'ab' : 'ce'}">${n > 0 ? `${num(n)} abiertas` : 'al día'}</span><span class="neg">${n > 0 ? 'Revisar en Club → Excepciones.' : 'Sin pendientes en el mes.'}</span></div>`
   }).join('')
   const p3 = `<section class="pagina">${cab}
     <h1>Plata</h1><p class="bajada">${esc(`Los créditos en saldo valen ${crc(totalAnt)} a ₡${num(r.config.valor_credito_crc)} cada uno${viejos ? `; ${crc(viejos.valor_crc)} son de cuentas sin actividad hace más de 12 meses` : ''}.`)}</p>

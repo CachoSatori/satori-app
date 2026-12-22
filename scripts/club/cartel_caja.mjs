@@ -69,8 +69,7 @@ const html = `<!doctype html>
         <li>Se abre su ficha en <b>«Tarjeta vieja»</b>: elegí el <b>pedido</b> de la mesa
           (si ya se cobró: «El pedido no está» → la factura).</li>
         <li>Revisá las <b>personas</b> (ya vienen puestas) y <b>Confirmar</b>. Tiene que decir «Tarjeta vieja: +N personas a …».</li>
-        <li><b>En el PoS, igual que el cupón:</b> aplicá el 10 % y marcá el artículo <b>«PROMO CLUB 10 %»</b> (vale ₡0: es
-          la marca).</li>
+        <li><b>En el PoS, igual que el cupón:</b> aplicá el 10 %.</li>
       </ol>
       <div class="no"><b>Si el anfitrión no aparece</b>, no está inscripto: no se carga a otro. Avisale al manager.</div>
       <h2>Para tener en cuenta</h2>

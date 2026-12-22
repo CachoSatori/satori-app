@@ -217,8 +217,8 @@ export default function InventarioModule() {
             {tab === 'dashboard'    && verRecetas && localPausa && <RecetasLoQueFalta local={localPausa.id} nombreLocal={localPausa.nombre} />}
             {tab === 'dashboard'    && verImportarFichas && <RecetarioImportar />}
             {tab === 'dashboard'    && (soloConteos
-              ? <InvConteos rol={role} usuario={profile?.id ?? ''} soloRevision />
-              : <InvConteos rol={role} usuario={profile?.id ?? ''}
+              ? <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')} soloRevision />
+              : <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')}
                   stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />)}
             {tab === 'revision'     && <InvRevision     ingredients={ingredients} onRefresh={reload} />}
             {tab === 'ingredientes' && <InvIngredientes ingredients={ingredients} onRefresh={reload} profile={profile} />}

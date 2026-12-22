@@ -17,6 +17,7 @@ vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(as
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
 vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
+vi.mock('../../../shared/api/invSinContar', () => ({ sinContarLeer: async () => ({ ok: false, error: 'sin datos' }) }))   // su prueba: SinContar.render
 import { InvRevisionConteos } from './InvRevisionConteos'
 import { MOTIVO_DEJAR, MOTIVO_TODOS_SALEN, MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_SIN_NUMEROS, motivoAConfirmar } from './revisionLogica'
 

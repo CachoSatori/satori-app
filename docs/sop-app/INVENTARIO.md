@@ -2,6 +2,7 @@
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
 > **Menores del cierre del conteo** (solo pantalla, sin migración; PR en borrador): en Satori Conteo, aviso con los números de la tablet que no se mandaron porque el conteo ya se cerró, y el conteo anterior ya aprobado no pide nada (6.16, Tarea 5 bis). Verificada contra la rama `claude/conteo-menores-635` (22/12/2026); `verificado_en_commit` = `c0a0d401`.
+> **«Se compra y no se cuenta»** (solo lectura, sin migración; PR en borrador): en «🗂 Ver conteos» → «Consumo», arriba (6.16, Tarea 7 ter). Verificada contra la rama `claude/se-compra-y-no-se-cuenta` (22/12/2026); `verificado_en_commit` = `c0a0d401`.
 > **Cierre del conteo por el jefe del área, con correo al contador** (mig 307, Edge `conteo-cierre-email`; PR en borrador con firma): «Cerrar conteo de <área> (jefe)» en Satori Conteo (6.16, Tarea 5 bis); en «🗂 Ver conteos», el estado del cierre, «Reabrir el conteo» y «Pedir reconteo» también para el contador (6.16, Tarea 6); en el Inicio, el área sin cerrar desde las 20:00 y el correo que no salió (6.1). Verificada contra la rama `claude/cierre-conteo-correo` (22/12/2026); `verificado_en_commit` = `192878da`.
 >
 > Fila de Inventario, «🧮 Líneas y costos» → «Productos» → ficha: interruptor **«Se cuenta en Barra y en Cocina»** (mig 304, solo owner) y su efecto en «📊 Stock y conteos» (guía 6.16, Tarea 1 septies): verificada contra la rama `claude/producto-dos-areas` sobre `main` en `213519f8` (21/12/2026); `verificado_en_commit` = `213519f8` + este PR (en borrador).

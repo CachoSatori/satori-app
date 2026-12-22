@@ -331,3 +331,9 @@
 .cnt-cierre-quien { border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
 .cnt-cierre-mal { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--c-laca); }
 .cnt-cierre-mal .cnt-link { min-height: 44px; margin-right: 0.75rem; }
+
+/* «Se compra y no se cuenta» (arriba de «Consumo») */
+.sinc { margin-bottom: 1rem; }
+.sinc p, .sinc h3 { margin: 0; }
+.sinc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.sinc-filtros { flex-wrap: wrap; }

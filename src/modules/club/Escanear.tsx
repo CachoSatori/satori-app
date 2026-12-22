@@ -44,7 +44,7 @@ import { SumarSocioFicha } from './SumarSocio'
 import { AvisoAltaProvisional } from './ConfirmarAltaEscaneo'
 import { Aviso, Btn, Card, Chip } from './ui'
 import { AplicarEnPos, ConfirmarRegistro } from './ConfirmarRegistro'
-import { anotarSinConfirmar, borrarSinConfirmar, dejaDuda, esRechazoFinal, leerSinConfirmar } from './registroSinConfirmar'
+import { anotarSinConfirmar, borrarSinConfirmar, dejaDuda, esRechazoFinal, leerSinConfirmar, pruebaQueNoEntro, SIN_COMPROBAR } from './registroSinConfirmar'
 import { limitePersonas, MARCA_PROMO, nPersonasTxt, paxValido, PCT_BENEFICIO, personasDelPedido, textoAplicar, type BeneficioCaja } from './beneficioCaja'
 import { AvisoPrimeros90 } from './Primeros90'
 import { C, inputStyle, labelStyle, fmtFechaHora, TIPO_MIEMBRO_LABEL } from './estilos'
@@ -264,6 +264,7 @@ export default function Escanear() {
     enVuelo.current = true
     setEnviando(true)
     if (!idRegistro) setErrAccion(null)   // en el cupón y la tarjeta, la duda queda a la vista hasta que haya respuesta
+    const habiaDuda = !!idRegistro && !!errAccion?.esRed
     const opReg: Accion = beneficio === 'cupon' ? 'usar' : 'tarjeta'
     if (idRegistro && pos) {
       const hora = previo ?? new Date().toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Costa_Rica' })
@@ -308,11 +309,16 @@ export default function Escanear() {
         await refrescarFicha(actual)
       }
     } catch (e) {
-      // El p_op se conserva: si fue la red, el reintento no duplica.
+      // Si fue la red, el p_op se conserva: el reintento no duplica.
       const ce = aClubError(e)
       if (!idRegistro) setErrAccion(ce)
       else if (dejaDuda(ce.esRed, ce.message)) setErrAccion(new ErrorClub(ce.message, true))
-      else { resuelto(); setPrevio(null); setErrAccion(ce) }   // la base contestó que no: no quedó
+      else if (habiaDuda && !pruebaQueNoEntro(ce.codigo)) setErrAccion(new ErrorClub(ce.message, true, SIN_COMPROBAR))
+      else {
+        // La base contestó que no: no quedó. Lo que se corrija es OTRO registro, con otra operación: con la misma, la base
+        // devolvería el resultado de la anterior (compara tarjeta y personas, no el pedido).
+        resuelto(); delete ops.current[opReg]; setPrevio(null); setErrAccion(ce)
+      }
       setConfirmando(false)
     } finally {
       enVuelo.current = false; setEnviando(false)

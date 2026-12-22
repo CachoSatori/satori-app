@@ -124,7 +124,8 @@ export function aClubError(e: unknown): ClubError {
   if (RE_RED.test(msg)) return new ClubError('Sin conexión. Reintentá: no se va a duplicar.', true)
   if (/ficha de otro local/i.test(msg)) return new ClubError(MSG_FICHA_OTRO_LOCAL, false, 'FICHA_OTRO_LOCAL')
   if (/permission denied|sin permiso/i.test(msg)) return new ClubError('Tu usuario no tiene permiso para esto: pedile a un manager.', false)
-  return new ClubError(conNombreTarjetaVieja(msg), false)
+  // El código de Postgres (P0001 = lo dijo la función): sirve para saber si la operación llegó a mirarse.
+  return new ClubError(conNombreTarjetaVieja(msg), false, (e as { code?: string } | null)?.code || null)
 }
 
 async function llamar<T>(fn: string, args: Record<string, unknown>): Promise<T> {

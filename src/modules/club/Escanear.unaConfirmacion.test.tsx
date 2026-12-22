@@ -5,12 +5,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react'
 
-const db = vi.hoisted(() => ({ rpc: vi.fn(), tope: 12 as number | null, rol: 'cajero' }))
+const db = vi.hoisted(() => ({ rpc: vi.fn(), tope: 12 as number | null, rol: 'cajero', config: null as Promise<void> | null }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: db.rol, full_name: 'Prueba' } }) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {
   rpc: (fn: string, args: unknown) => db.rpc(fn, args),
-  from: () => ({ select: () => ({ order: async () => ({ error: null, data: [
-    { location_id: 'santa-teresa', club_activo: true, tarjeta_manual_activa: true, tarjeta_manual_tope_dia: db.tope }] }) }) }),
+  from: () => ({ select: () => ({ order: async () => { await db.config; return ({ error: null, data: [
+    { location_id: 'santa-teresa', club_activo: true, tarjeta_manual_activa: true, tarjeta_manual_tope_dia: db.tope }] }) } }) }),
 } }))
 
 import { todayCR } from '../../shared/utils'
@@ -44,7 +44,7 @@ async function escanear(codigo: string) {
 const elegir = async (n: string) => fireEvent.click(await screen.findByText(`Salonero ${n}`))
 
 beforeEach(() => {
-  db.tope = 12; db.rol = 'cajero'; estadoCupon = {}; sessionStorage.clear()
+  db.tope = 12; db.rol = 'cajero'; db.config = null; estadoCupon = {}; sessionStorage.clear()
   registrar = async () => ({ data: [{ miembro_id: 'm1', personas: 8, creditos: 1, pendientes: 0 }], error: null })
   pedidos = async () => ({ data: PEDIDOS, error: null })
   db.rpc.mockReset().mockImplementation(async (fn: string, args: Record<string, unknown>) => {
@@ -292,6 +292,58 @@ describe('Caja · una sola confirmación (E14)', () => {
     await screen.findByText('+2 personas a Persona Prueba')
     expect(screen.getByText('Aplicá el 10 % en el PoS')).toBeTruthy()
     expect(total()).toBe(2)
+  })
+
+  it('el tope del día llega después del corte: «Reintentar» sigue mandando el envío original (14), y decide la base', async () => {
+    let llegaTope: () => void = () => {}
+    db.config = new Promise(res => { llegaTope = res })
+    let cortada = true
+    registrar = async () => {
+      if (cortada) throw new TypeError('Failed to fetch')
+      return { data: null, error: { code: 'P0001', message: 'Supera el tope diario de tarjeta física (12 personas por miembro)' } }
+    }
+    await escanear('ABCDEFGH'); await elegir('4')
+    expect(personas().value).toBe('14')
+    await listo(); fireEvent.click(boton())
+    await screen.findByText('No sabemos si quedó registrado')
+    await act(async () => { llegaTope(); await new Promise(r => setTimeout(r, 20)) })
+    expect(boton('Reintentar').disabled).toBe(false)
+    expect(screen.getByText('Registro: Tarjeta vieja: +14 personas a Persona Prueba')).toBeTruthy()
+    cortada = false; fireEvent.click(boton('Reintentar'))
+    expect(await screen.findByText('No quedó registrado')).toBeTruthy()
+    const [a, b] = enviados('club_tarjeta_manual')
+    expect(b).toEqual(a)
+    // ya con respuesta, se corrige con el tope a la vista
+    fireEvent.click(screen.getByLabelText('Una persona menos'))
+    expect(personas().value).toBe('12')
+  })
+
+  it('nunca devuelve el éxito de otro pedido: sesión vencida al reintentar no destraba, y lo corregido va con otra operación', async () => {
+    // Base como la real: si la operación ya entró devuelve ESE resultado, sin mirar el pedido.
+    const entro = new Map<string, string>()
+    let paso = 0
+    registrar = async (_fn, a) => {
+      paso++
+      if (paso === 1) throw new TypeError('Failed to fetch')                                              // no llegó
+      if (paso === 2) return { data: null, error: { code: 'PGRST303', message: 'JWT expired' } }            // ni miró la operación
+      if (paso === 3) return { data: null, error: { code: 'P0001', message: 'El pedido 1 ya no está abierto: elegí la factura de la lista' } }
+      entro.set(String(a.p_op), String((a.p_pos as { pedido: string }).pedido))
+      return { data: [{ personas: 8, creditos: 1 }], error: null }
+    }
+    await escanear('ABCDEFGH'); await elegir('1'); await listo(); fireEvent.click(boton())
+    await screen.findByText('No sabemos si quedó registrado')
+    fireEvent.click(boton('Reintentar'))
+    expect(await screen.findByText(/No se pudo comprobar: JWT expired/)).toBeTruthy()
+    expect((screen.getByText('Cambiar el pedido') as HTMLButtonElement).disabled).toBe(true)
+    expect(sessionStorage.length).toBe(1)
+    await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
+    await screen.findByText('No quedó registrado')
+    fireEvent.click(screen.getByText('Cambiar el pedido')); await elegir('4')
+    await listo(); fireEvent.click(boton())
+    await screen.findByText('Tarjeta vieja: +12 personas a Persona Prueba')
+    const op = enviados('club_tarjeta_manual').map(e => (e as { p_op: string }).p_op)
+    expect(op[1]).toBe(op[0]); expect(op[2]).toBe(op[0]); expect(op[3]).not.toBe(op[0])
+    expect([...entro.values()]).toEqual(['4'])
   })
 
   it('✕ mientras guarda no cierra; si la pantalla se fue antes de la respuesta, el registro queda anotado', async () => {

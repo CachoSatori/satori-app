@@ -28,5 +28,13 @@ export function borrarSinConfirmar(usuario: string, b: BeneficioCaja, id: string
 export const dejaDuda = (esRed: boolean, mensaje: string) =>
   esRed || !mensaje.trim() || /^\s*<|bad gateway|service unavailable|gateway time|internal server error|error code: 5\d\d/i.test(mensaje)
 
+/**
+ * Después de un envío sin respuesta, solo un «no» de la propia función prueba que aquel no entró: antes de rechazar busca la
+ * operación. Una sesión vencida o un permiso se contestan ANTES de buscarla: la duda sigue.
+ */
+export const pruebaQueNoEntro = (codigo: string | null) => codigo === 'P0001' || codigo === 'REFERENTE_INACTIVO'
+/** `ClubError.codigo` de una duda que no fue por la red: el cartel muestra el motivo. */
+export const SIN_COMPROBAR = 'SIN_COMPROBAR'
+
 /** El rechazo es definitivo cuando la misma base manda a cobrar la cuenta normal (cupón usado o vencido, anfitrión de baja…). */
 export const esRechazoFinal = (mensaje: string) => /cuenta (normal|sin cr[eé]dito)/i.test(mensaje)

@@ -23,10 +23,15 @@
 --      «sin_pago» (las de proveedores marcados). «viejas» (número en rojo): una con marca cuenta si pasó una semana más que
 --      sus días de espera; «viejas_sin_pago» dice cuántas de esas son de proveedores marcados (el Inicio no les puede decir
 --      «de más de 7 días»). «total» y «emisor», igual. Una app vieja sigue andando (lee total, sin_foto, emisor y viejas).
---   6. Unión de proveedores (suppliers.fusionado_en, 245): disparador como el de la 262. Al unir A en B, la marca de A no se
---      pierde: B sin ninguna decisión → pasa a B con sus días; B marcado con otros días → queda el plazo MÁS CORTO (avisa
---      antes); B con la marca SACADA por el dueño → manda B (sin marca). Solo cambia cuándo avisa «Facturas sueltas»: no toca
---      pagos ni Caja. Límite (como la 262): solo la primera unión; cambiar el destino o deshacerla no mueve marcas.
+--   6. Unión de proveedores (suppliers.fusionado_en, 245): disparador como el de la 262. Al unir A (marcado) en B:
+--      · B sin ninguna decisión → la marca pasa a B SOLO si B no tiene facturas que ya avisan (decisión del dueño, 22-dic: una
+--        unión nunca apaga un aviso sola). «Ya avisa» = sale de _fe_sueltas_calc, la misma cuenta de la tarjeta del Inicio
+--        (sin foto a los 3 días, sin pago unido); una con «Más tarde» también frena, porque iba a volver a avisar.
+--      · B marcado con otros días → queda el plazo MÁS CORTO (avisa antes) · B con la marca SACADA por el dueño → sigue sin marca.
+--      · La une alguien que no puede marcar en la ficha (el contador, por la API) → no se mueve ninguna marca.
+--      Si no pasa, la de A queda como estaba y la bitácora de B dice por qué. Si pasa, la fila es de quien unió (sin usuario =
+--      «sistema», el script firmado). No toca pagos ni Caja. Límite (como la 262): solo la primera unión; deshacerla no mueve marcas.
+-- Reaplicar después de 308_rollback.sql: la tabla quedó como rastro; se usa la misma, con sus marcas.
 -- NO toca: fe_conciliacion, la 272 (su exclusión sigue), _fe_suelta_validar, fe_suelta_posponer, fe_suelta_descartar,
 --   fe_suelta_deshacer, fe_suelta_estado, el disparador de la 288, las tablas de decisiones, sagrados, cash_movements (I5),
 --   pg_net. Guarda (R13): md5 sin espacios de los cuerpos VIVOS leídos en PROD y en staging (solo lectura, 22-dic, iguales).
@@ -59,32 +64,40 @@ begin
      or to_regprocedure('public._inv_proveedor_final(uuid)') is null then
     raise exception '308: falta algo de la 215/262/272: se para sin tocar nada';
   end if;
+  -- la tabla puede estar (la deja 308_rollback.sql con las marcas), pero tiene que ser la misma
   if to_regclass('public.proveedor_sin_factura_fisica') is not null
-     or to_regprocedure('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)') is not null
+     and (select string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || case when a.attnotnull then '!' else '' end, ',' order by a.attnum)
+            from pg_attribute a where a.attrelid = to_regclass('public.proveedor_sin_factura_fisica') and a.attnum > 0 and not a.attisdropped)
+         is distinct from 'id bigint!,supplier_id uuid!,activo boolean!,dias integer!,desde timestamp with time zone!,por uuid,rol text!,nota text,vigente boolean!,reemplazada_en timestamp with time zone' then
+    raise exception '308: la tabla proveedor_sin_factura_fisica ya existe y no es la de la 308: se para sin tocar nada';
+  end if;
+  if to_regprocedure('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)') is not null
      or to_regprocedure('public._sin_factura_fisica_union()') is not null then
-    raise exception '308: ya existen la tabla o la función de la 308: se para sin tocar nada';
+    raise exception '308: ya existe alguna función de la 308: se para sin tocar nada';
   end if;
 end
 $guarda308$;
 
 -- ── 1. La marca del proveedor (bitácora: una fila por cambio) ───────────────────────────────────────────────────────
-create table public.proveedor_sin_factura_fisica (
+create table if not exists public.proveedor_sin_factura_fisica (
   id             bigint generated always as identity primary key,
   supplier_id    uuid not null references public.suppliers (id) on delete cascade,
   activo         boolean not null,
   dias           integer not null default 30 check (dias between 7 and 90),
   desde          timestamptz not null default now(),
-  por            uuid not null references public.profiles (id),
+  por            uuid references public.profiles (id),   -- null = sistema (una unión por script)
   rol            text not null,
   nota           text check (nota is null or length(nota) <= 500),
   vigente        boolean not null default true,
   reemplazada_en timestamptz,
+  constraint proveedor_sin_factura_fisica_por_chk check (por is not null or rol = 'sistema'),
   constraint proveedor_sin_factura_fisica_vigente_chk check (vigente = (reemplazada_en is null))
 );
-create unique index proveedor_sin_factura_fisica_vigente_uq on public.proveedor_sin_factura_fisica (supplier_id) where vigente;
+create unique index if not exists proveedor_sin_factura_fisica_vigente_uq on public.proveedor_sin_factura_fisica (supplier_id) where vigente;
 alter table public.proveedor_sin_factura_fisica enable row level security;
 revoke all on public.proveedor_sin_factura_fisica from public, anon, authenticated;
 grant select on public.proveedor_sin_factura_fisica to authenticated;
+drop policy if exists proveedor_sin_factura_fisica_leer on public.proveedor_sin_factura_fisica;
 create policy proveedor_sin_factura_fisica_leer on public.proveedor_sin_factura_fisica for select to authenticated
   using ((select public.get_my_role())::text in ('owner', 'manager', 'cajero', 'contador'));
 comment on table public.proveedor_sin_factura_fisica is
@@ -150,7 +163,7 @@ grant execute on function public.proveedor_sin_factura_fisica_marcar(uuid, boole
 comment on function public.proveedor_sin_factura_fisica_marcar(uuid, boolean, integer, text) is
   'Mig 308. Pone (activo true, con los días de espera: 7 a 90) o saca la marca «Se paga sin factura física» de un proveedor. Solo owner. Deja la fila vieja como no vigente y una línea en suppliers_bitacora (columna sin_factura_fisica). Vale para todas sus facturas, también las ya llegadas.';
 
--- ── 2 bis. Unión de proveedores: la marca del absorbido no se pierde ─────────────────────────────────────────────────
+-- ── 2 bis. Unión de proveedores: la marca pasa al que queda, si no apaga ningún aviso ──────────────────────────────
 create function public._sin_factura_fisica_union()
 returns trigger
 language plpgsql
@@ -158,10 +171,15 @@ security definer
 set search_path = public, pg_temp
 as $function$
 declare
-  v_dest uuid := public._inv_proveedor_final(new.fusionado_en);
-  v_a    public.proveedor_sin_factura_fisica%rowtype;
-  v_b    public.proveedor_sin_factura_fisica%rowtype;
-  v_dias integer;
+  v_dest   uuid := public._inv_proveedor_final(new.fusionado_en);
+  v_rol    text := public._proveedor_rol();   -- el de quien une; «sistema» = script sin usuario
+  v_a      public.proveedor_sin_factura_fisica%rowtype;
+  v_b      public.proveedor_sin_factura_fisica%rowtype;
+  v_antes  text;
+  v_no     text;
+  v_dias   integer;
+  v_n      integer;
+  v_claims text;
 begin
   if v_dest is null or v_dest = new.id then
     return null;
@@ -173,24 +191,46 @@ begin
   if not found then
     return null;   -- el absorbido no tenía la marca: la del que queda no cambia
   end if;
+  select * into v_b from public.proveedor_sin_factura_fisica m where m.supplier_id = v_dest and m.vigente;
+  v_antes := case when v_b.id is not null and v_b.activo then 'si · ' || v_b.dias || ' días' else 'no' end;
+
+  if v_rol not in ('owner', 'sistema') then
+    v_no := 'la pone solo el dueño';   -- quien no puede marcar en la ficha tampoco mueve la marca uniendo
+  elsif v_b.id is not null and not v_b.activo then
+    v_no := 'el dueño se la había sacado';
+  elsif v_b.id is null then
+    -- ¿el que queda tiene facturas que ya avisan? La misma cuenta del Inicio, que pide un usuario: el script (sistema, que ya
+    -- lee todo) la hace como un dueño activo, solo para esta lectura
+    v_claims := current_setting('request.jwt.claims', true);
+    if v_rol = 'sistema' then
+      perform set_config('request.jwt.claims', (select json_build_object('sub', p.id, 'role', 'authenticated')::text from public.profiles p
+                                                 where p.is_active and p.role::text = 'owner' order by p.id limit 1), true);
+    end if;
+    select count(*) into v_n from public._fe_sueltas_calc(null) x where x.supplier_id = v_dest and x.caso = 'sin_foto';
+    perform set_config('request.jwt.claims', coalesce(v_claims, ''), true);
+    if v_n > 0 then
+      v_no := v_n || case when v_n = 1 then ' factura ya avisa' else ' facturas ya avisan' end;
+    end if;
+  end if;
+  if v_no is not null then
+    insert into public.suppliers_bitacora (supplier_id, proveedor, accion, columna, antes, despues, por, rol)
+    select v_dest, s.name, 'cambio', 'sin_factura_fisica', v_antes, v_antes || ' · no pasó la marca al unir: ' || v_no, auth.uid(), v_rol
+      from public.suppliers s where s.id = v_dest;
+    return null;   -- la del absorbido queda como estaba
+  end if;
+
   update public.proveedor_sin_factura_fisica m set vigente = false, reemplazada_en = now() where m.id = v_a.id;
   insert into public.suppliers_bitacora (supplier_id, proveedor, accion, columna, antes, despues, por, rol)
-  values (new.id, new.name, 'cambio', 'sin_factura_fisica', 'si · ' || v_a.dias || ' días', 'no · unido a otro proveedor', auth.uid(),
-          coalesce((select public.get_my_role())::text, 'sistema'));
-  select * into v_b from public.proveedor_sin_factura_fisica m where m.supplier_id = v_dest and m.vigente;
-  if v_b.id is not null and not v_b.activo then
-    return null;   -- el dueño le sacó la marca al que queda: manda esa decisión (avisa a los 3 días)
-  end if;
+  values (new.id, new.name, 'cambio', 'sin_factura_fisica', 'si · ' || v_a.dias || ' días', 'no · unido a otro proveedor', auth.uid(), v_rol);
   v_dias := least(v_a.dias, v_b.dias);   -- least ignora el null: sin marca en el que queda, los días del absorbido
-  if v_b.id is not null and v_b.dias = v_dias then
+  if v_b.dias = v_dias then
     return null;   -- ya espera eso o menos
   end if;
   update public.proveedor_sin_factura_fisica m set vigente = false, reemplazada_en = now() where m.id = v_b.id;
   insert into public.proveedor_sin_factura_fisica (supplier_id, activo, dias, por, rol, nota)
-  values (v_dest, true, v_dias, v_a.por, v_a.rol, 'Pasó al unir proveedores');   -- quien la decidió
+  values (v_dest, true, v_dias, auth.uid(), v_rol, 'Pasó al unir proveedores');
   insert into public.suppliers_bitacora (supplier_id, proveedor, accion, columna, antes, despues, por, rol)
-  select v_dest, s.name, 'cambio', 'sin_factura_fisica', case when v_b.id is not null then 'si · ' || v_b.dias || ' días' else 'no' end,
-         'si · ' || v_dias || ' días · al unir proveedores', auth.uid(), coalesce((select public.get_my_role())::text, 'sistema')
+  select v_dest, s.name, 'cambio', 'sin_factura_fisica', v_antes, 'si · ' || v_dias || ' días · al unir proveedores', auth.uid(), v_rol
     from public.suppliers s where s.id = v_dest;
   return null;
 end;
@@ -201,7 +241,7 @@ create trigger trg_sin_factura_fisica_union
   for each row when (old.fusionado_en is null and new.fusionado_en is not null)
   execute function public._sin_factura_fisica_union();
 comment on function public._sin_factura_fisica_union() is
-  'Mig 308. Al unir un proveedor en otro (fusionado_en), la marca «Se paga sin factura física» del absorbido pasa al que queda. Con las dos marcas queda el plazo más corto; si el dueño se la había sacado al que queda, sigue sin marca.';
+  'Mig 308. Al unir un proveedor en otro (fusionado_en), la marca «Se paga sin factura física» del absorbido pasa al que queda solo si ese no tiene facturas que ya avisan en Facturas sueltas y si une el dueño (o un script). Con las dos marcas queda el plazo más corto; si el dueño se la había sacado al que queda, sigue sin marca. Si no pasa, la bitácora dice por qué.';
 
 -- ── 3. El cálculo: con la marca, espera los días de la marca (sin pago unido) en lugar de 3 ─────────────────────────
 create or replace function public._fe_sueltas_calc(p_local text)

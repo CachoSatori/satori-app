@@ -2,6 +2,7 @@
 // el resto la ve de solo lectura. Si la marca no se pudo leer, no hay casilla: lo dice y ofrece reintentar. Ver sinFacturaFisica.ts. Quien la usa le pone key={proveedor} (estado nuevo por proveedor).
 import { useEffect, useState } from 'react'
 import { dateCR } from '../../shared/utils'
+import { olvidarMemoriaSueltas } from '../../shared/fe/sueltas'
 import { cambiarMarcaSinPapel, DIAS_OPCIONES, DIAS_POR_DEFECTO, leerMarcaSinPapel, puedeMarcarSinPapel, puedeVerMarcaSinPapel,
   SIN_MARCA_PAPEL, TEXTO_NO_DISPONIBLE, TEXTO_NO_SE_LEYO, textoConfirmarDias, textoConfirmarSinPapel, type LecturaMarca } from './sinFacturaFisica'
 
@@ -45,7 +46,7 @@ export default function MarcaSinFacturaFisica({ supplierId, rol }: { supplierId:
     setGuardando(true); setError(null)
     try { setLectura({ estado: 'ok', marca: await cambiarMarcaSinPapel(supplierId, activo, dias) }) }
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar la marca') }
-    finally { setGuardando(false) }
+    finally { olvidarMemoriaSueltas(); setGuardando(false) }   // el número del Inicio se relee (si se cortó la red, pudo guardar igual)
   }
 
   return (

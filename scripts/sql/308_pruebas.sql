@@ -4,9 +4,9 @@
 -- P2, aplica el rollback y termina en un error que descarta todo. Nunca prod.
 -- Se arma con scripts/sql/308_pruebas.py y se corre con el conector. Resultado: «308-OK …» o «308-FALLAN …».
 --
--- MARCADORES: «-- @@308@@» → cuerpo de la 308 sin begin/commit; «-- @@308R@@» → cuerpo del rollback sin begin/commit.
+-- MARCADORES: «-- @@308@@» → cuerpo de la 308 sin begin/commit, como texto (se aplica dos veces: al principio y tras el rollback); «-- @@308R@@» → cuerpo del rollback sin begin/commit.
 --
--- Todo ficticio. Local p308a. OW owner (el primero activo) · CO contador · MA manager de p308a · CA cajero de p308a.
+-- Todo ficticio. Local p308a. OW owner · CO contador · MA manager de p308a · CA cajero de p308a.
 -- Proveedores S1 (normal), S2 (el que se marca), S3 (con la marca de la 272 y la de la 308), S4 (dado de baja). Emisor 9 sin
 -- proveedor (caso «emisor»).
 begin;
@@ -18,14 +18,14 @@ grant select on _k308 to anon, authenticated;
 create function pg_temp.k(p_k text) returns uuid language sql stable as $f$ select id from _k308 where k = p_k $f$;
 create sequence pg_temp.s308 start 100;
 insert into _k308 (k, id) values
-  ('OW', (select p.id from public.profiles p where p.is_active and p.role::text = 'owner' order by p.id limit 1)),
+  ('OW', '00000000-0000-4000-8307-0000000000aa'),
   ('CO', '00000000-0000-4000-8307-0000000000c0'), ('MA', '00000000-0000-4000-8307-0000000000ba'),
   ('CA', '00000000-0000-4000-8307-0000000000ca');
 insert into public.locations (id, name) values ('p308a', 'Local Ficticio 308') on conflict (id) do nothing;
 insert into auth.users (id, raw_user_meta_data)
-select id, json_build_object('full_name', 'Ficticio 308 ' || k)::jsonb from _k308 where k in ('CO', 'MA', 'CA');
+select id, json_build_object('full_name', 'Ficticio 308 ' || k)::jsonb from _k308 where k in ('OW', 'CO', 'MA', 'CA');
 update public.profiles p set role = x.rol::public.user_role, is_active = true
-  from (values ('CO', 'contador'), ('MA', 'manager'), ('CA', 'cajero')) x(k, rol)
+  from (values ('OW', 'owner'), ('CO', 'contador'), ('MA', 'manager'), ('CA', 'cajero')) x(k, rol)
  where p.id = pg_temp.k(x.k);
 insert into public.profile_locations (profile_id, location_id, principal) values (pg_temp.k('MA'), 'p308a', true), (pg_temp.k('CA'), 'p308a', true);
 -- el arranque del aviso (274) y el corte FE histórico (209) se corren 60 y 90 días atrás: las facturas de prueba tienen hasta 45 días
@@ -120,8 +120,10 @@ select pg_temp.fe('F4', 2, 45, 24000);      -- S2, 45 días: con la marca (30) a
 select pg_temp.fe('M1', 3, 35, 30000);      -- S3 con la marca de la 272: nunca
 select pg_temp.fe('E1', 9, 1, 40000);       -- emisor que no conocemos: igual que antes
 insert into public.proveedor_fe_pendiente_marca (supplier_id, activo, por, rol) values (pg_temp.k('S3'), true, pg_temp.k('OW'), 'owner');
+insert into public.cash_movements (id, created_by, movement_type, amount_crc, description, status, location_id)
+values ('00000000-0000-4000-8307-0000000000d1', pg_temp.k('OW'), 'egreso_mercaderia', 23000, 'Pago de prueba 308', 'aprobado', 'p308a');
 insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, nota)
-select m.id, pg_temp.k('F3'), 'p308a', pg_temp.k('OW'), 'owner', 'prueba 308' from public.cash_movements m order by m.id limit 1;
+values ('00000000-0000-4000-8307-0000000000d1', pg_temp.k('F3'), 'p308a', pg_temp.k('OW'), 'owner', 'prueba 308');
 create temp table _cm0 on commit drop as select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) as h from public.cash_movements m;
 create temp table _viejo on commit drop as
   select pg_temp.lista('OW') as lista_ow, pg_temp.lista('MA') as lista_ma, pg_temp.resumen('OW') as res_ow, pg_temp.resumen('MA') as res_ma;
@@ -130,7 +132,11 @@ create function pg_temp.sin308(j jsonb) returns jsonb language sql as $f$
   select case when j ? 'abiertas' then jsonb_set(j, '{abiertas}', coalesce((select jsonb_agg(x - 'sin_papel' - 'dias_aviso') from jsonb_array_elements(j -> 'abiertas') x), '[]'))
               else (j - 'sin_pago' - 'viejas_sin_pago') || jsonb_build_object('locales', coalesce((select jsonb_agg(x - 'sin_pago' - 'viejas_sin_pago') from jsonb_array_elements(j -> 'locales') x), '[]')) end $f$;
 
--- @@308@@   (aquí va el cuerpo de la 308 sin begin/commit)
+create temp table _mig (t text) on commit drop;
+insert into _mig values (
+-- @@308@@
+);
+do $ap$ begin execute (select t from _mig); end $ap$;
 
 -- ── sin marcas: lo mismo que la 274 ─────────────────────────────────────────────────────────────────────────────────
 select pg_temp.r('B1 antes de la 308 la lista era A1,E1,F1,F2,F4', (select string_agg(k.k, ',' order by k.k) from _viejo v, jsonb_array_elements(v.lista_ow -> 'abiertas') x join _k308 k on k.id = (x ->> 'id')::uuid) = 'A1,E1,F1,F2,F4');
@@ -196,45 +202,6 @@ select pg_temp.r('S1b F1 vuelve como «sin foto»; bitácora si · 30 días → 
   and exists (select 1 from public.suppliers_bitacora b where b.supplier_id = pg_temp.k('S2') and b.antes = 'si · 30 días' and b.despues = 'no')
   and (select count(*) from public.proveedor_sin_factura_fisica where supplier_id = pg_temp.k('S2')) = 4
   and (select count(*) from public.proveedor_sin_factura_fisica where supplier_id = pg_temp.k('S2') and vigente and not activo) = 1, pg_temp.abiertas());
--- ── unión de proveedores (fusionado_en, como sesión del sistema: hoy la hace un script firmado) ───────────────────────
-create function pg_temp.unir(a text, b text) returns void language sql as $f$
-  update public.suppliers set is_active = false, fusionado_en = pg_temp.k(b) where id = pg_temp.k(a) $f$;
-create function pg_temp.vig(s text) returns text language sql as $f$   -- la marca vigente: «si:30», «no» (sacada) o «-» (sin decisión)
-  select coalesce((select case when m.activo then 'si:' || m.dias else 'no' end from public.proveedor_sin_factura_fisica m
-                    where m.supplier_id = pg_temp.k(s) and m.vigente), '-') $f$;
-select pg_temp.prov('U' || n, 20 + n) from generate_series(1, 8) n;
-select pg_temp.fe('G2', 22, 5, 26000);       -- U2, 5 días: «sin foto» hasta que U1 (marcado) se une a U2
-select pg_temp.marcar('OW', 'U1', true, 20), pg_temp.marcar('OW', 'U3', true, 20), pg_temp.marcar('OW', 'U4', true, 45);
-select pg_temp.marcar('OW', 'U5', true, 60), pg_temp.marcar('OW', 'U6', true, 90), pg_temp.marcar('OW', 'U6', false);
-select pg_temp.marcar('OW', 'U8', true, 15);
--- los cuatro casos en una función: así las mutaciones los repiten (cada una se deshace)
-create function pg_temp.uniones() returns text language plpgsql as $f$
-begin
-  perform pg_temp.unir('U1', 'U2'); perform pg_temp.unir('U3', 'U4'); perform pg_temp.unir('U5', 'U6'); perform pg_temp.unir('U7', 'U8');
-  return concat_ws(' ', pg_temp.vig('U1'), pg_temp.vig('U2'), pg_temp.vig('U3'), pg_temp.vig('U4'), pg_temp.vig('U5'), pg_temp.vig('U6'),
-                   pg_temp.vig('U7'), pg_temp.vig('U8'));
-end $f$;
-create function pg_temp.probar_uniones() returns text language plpgsql as $f$   -- corre las uniones y las deshace
-begin
-  begin raise exception 'U:%', pg_temp.uniones(); exception when others then return sqlerrm; end;
-end $f$;
-select pg_temp.r('U1 antes de unir, G2 avisa como «sin foto» a los 5 días', pg_temp.abiertas() = 'A1,E1,F1,G2', pg_temp.abiertas());
-select pg_temp.r('U2 unir: la marca pasa al que queda (20) · con las dos, el plazo más corto (20 y 45 → 20) · si el dueño se la sacó al que queda, sigue sin marca · el que queda conserva la suya (15)',
-  x = '- si:20 - si:20 - no - si:15', x) from pg_temp.uniones() x;
-select pg_temp.r('U3 con la marca que pasó, G2 (5 días) deja de pedir foto', pg_temp.abiertas() = 'A1,E1,F1', pg_temp.abiertas());
-select pg_temp.r('U4 queda en la bitácora de los dos, y la fila nueva es de quien la decidió',
-  exists (select 1 from public.suppliers_bitacora b where b.supplier_id = pg_temp.k('U1') and b.columna = 'sin_factura_fisica' and b.antes = 'si · 20 días' and b.despues = 'no · unido a otro proveedor')
-  and exists (select 1 from public.suppliers_bitacora b where b.supplier_id = pg_temp.k('U4') and b.antes = 'si · 45 días' and b.despues = 'si · 20 días · al unir proveedores')
-  and (select m.por = pg_temp.k('OW') and m.rol = 'owner' from public.proveedor_sin_factura_fisica m where m.supplier_id = pg_temp.k('U2') and m.vigente));
-select pg_temp.r('U5 la función del disparador no se puede llamar desde la app', not has_function_privilege('authenticated', 'public._sin_factura_fisica_union()', 'execute')
-  and not has_function_privilege('anon', 'public._sin_factura_fisica_union()', 'execute'));
--- segunda tanda para las mutaciones: mismos cuatro casos con proveedores nuevos
-update _k308 set k = 'v' || k where k ~ '^U[1-8]$';
-select pg_temp.prov('U' || n, 30 + n) from generate_series(1, 8) n;
-select pg_temp.marcar('OW', 'U1', true, 20), pg_temp.marcar('OW', 'U3', true, 20), pg_temp.marcar('OW', 'U4', true, 45);
-select pg_temp.marcar('OW', 'U5', true, 60), pg_temp.marcar('OW', 'U6', true, 90), pg_temp.marcar('OW', 'U6', false);
-select pg_temp.marcar('OW', 'U8', true, 15);
-select pg_temp.r('S2 ninguna de estas pruebas tocó cash_movements (I5)', (select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) from public.cash_movements m) = (select h from _cm0));
 
 -- ── mutaciones ───────────────────────────────────────────────────────────────────────────────────────────────────────
 create temp table _m308 (mut text, cae boolean) on commit drop;
@@ -279,12 +246,6 @@ create function pg_temp.dos_viejas() returns jsonb language plpgsql as $f$
 begin perform pg_temp.fe('V1', 1, 10, 1000); perform pg_temp.fe('V2', 2, 40, 1000); return pg_temp.rl('OW'); end $f$;
 select pg_temp.mutar('m8 viejas_sin_pago cuenta todas', 'public.fe_sueltas_resumen()', 's.dias > s.dias_aviso + 7', 's.dias > 7',
   $$pg_temp.dos_viejas() @> '{"viejas": 2, "viejas_sin_pago": 1}'$$);
-select pg_temp.mutar('m9 la unión pierde la marca', 'public._sin_factura_fisica_union()', 'values (v_dest, true, v_dias', 'values (v_dest, false, v_dias',
-  $$pg_temp.probar_uniones() = 'U:- si:20 - si:20 - no - si:15'$$);
-select pg_temp.mutar('m10 con las dos marcas queda el plazo más largo', 'public._sin_factura_fisica_union()', 'least(v_a.dias, v_b.dias)', 'greatest(v_a.dias, v_b.dias)',
-  $$pg_temp.probar_uniones() = 'U:- si:20 - si:20 - no - si:15'$$);
-select pg_temp.mutar('m11 la unión pisa la marca que el dueño sacó', 'public._sin_factura_fisica_union()', 'not v_b.activo', 'false',
-  $$pg_temp.probar_uniones() = 'U:- si:20 - si:20 - no - si:15'$$);
 -- las mutaciones y sus chequeos se deshacen solos (subtransacción); por las dudas, S1 queda sin marca para el P2.
 select pg_temp.marcar('OW', 'S1', false);
 select pg_temp.r('M8 después de las mutaciones todo sigue igual (S1 sin marca)', pg_temp.abiertas() = 'A1,E1,F5:30', pg_temp.abiertas());
@@ -304,6 +265,72 @@ end $p2$;
 select pg_temp.r('P2 con volumen: S1 suma 150 «sin foto» y S2 suma solo las de 30 días o más (69, más F5)',
   pg_temp.rl('OW') @> '{"sin_foto": 151, "sin_pago": 70}', pg_temp.rl('OW')::text);
 
+-- ── unión de proveedores (fusionado_en, como sesión del sistema: hoy la hace un script firmado) ───────────────────────
+create function pg_temp.unir(a text, b text, u text default null) returns text language plpgsql as $f$   -- u null = script (sistema)
+begin
+  if u is not null then perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.k(u), 'role', 'authenticated')::text, true); end if;
+  update public.suppliers set is_active = false, fusionado_en = pg_temp.k(b) where id = pg_temp.k(a);
+  perform set_config('request.jwt.claims', '', true);
+  return pg_temp.vig(a) || '>' || pg_temp.vig(b);
+end $f$;
+create function pg_temp.vig(s text) returns text language sql as $f$   -- la marca vigente: «si:30», «no» (sacada) o «-» (sin decisión)
+  select coalesce((select case when m.activo then 'si:' || m.dias else 'no' end from public.proveedor_sin_factura_fisica m
+                    where m.supplier_id = pg_temp.k(s) and m.vigente), '-') $f$;
+create function pg_temp.bit(s text) returns text language sql as $f$   -- lo último de la bitácora sobre la marca, con quién
+  select b.antes || ' → ' || b.despues || ' · ' || b.rol || coalesce(' ' || (select k from _k308 where id = b.por), '')
+    from public.suppliers_bitacora b where b.supplier_id = pg_temp.k(s) and b.columna = 'sin_factura_fisica' order by b.id desc limit 1 $f$;
+select pg_temp.prov('U' || n, 20 + n) from generate_series(1, 22) n;
+-- los que quedan: U2 con una factura de 2 días (todavía no avisa) · U10 con una de 3 días (avisa justo hoy) · U12 con una de 2 y otra de
+-- 5 días que ya tiene pago unido (no avisa) · U14 con una de 5 días en «Más tarde» · U22, 2 días
+select pg_temp.fe('G2', 22, 2, 26000), pg_temp.fe('G10', 30, 3, 27000), pg_temp.fe('G12', 32, 5, 28000), pg_temp.fe('G14', 34, 5, 29000);
+insert into public.fe_pago_grupos (cash_movement_id, comprobante_id, location_id, confirmado_por, confirmado_rol, nota)
+values ('00000000-0000-4000-8307-0000000000d1', pg_temp.k('G12'), 'p308a', pg_temp.k('OW'), 'owner', 'prueba 308');
+select pg_temp.como(pg_temp.k('MA'), format('public.fe_suelta_posponer(%L::uuid)', pg_temp.k('G14')));
+select pg_temp.marcar('OW', 'U' || n, true, d) from (values (1, 20), (3, 20), (4, 45), (5, 60), (6, 90), (8, 15), (9, 20), (11, 20), (13, 20),
+  (15, 20), (17, 20), (18, 45), (19, 20)) x(n, d);
+select pg_temp.marcar('OW', 'U6', false);
+-- todas las uniones en una función: así las mutaciones las repiten (cada corrida se deshace)
+create function pg_temp.uniones() returns text language sql as $f$
+  select concat_ws(' ', pg_temp.unir('U1', 'U2'), pg_temp.unir('U3', 'U4'), pg_temp.unir('U5', 'U6'), pg_temp.unir('U7', 'U8'), pg_temp.unir('U9', 'U10'),
+                   pg_temp.unir('U11', 'U12'), pg_temp.unir('U13', 'U14'), pg_temp.unir('U15', 'U16', 'CO'), pg_temp.unir('U17', 'U18', 'CO'),
+                   pg_temp.unir('U19', 'U20', 'OW')) $f$;
+create function pg_temp.probar_uniones() returns text language plpgsql as $f$
+begin
+  begin raise exception '%', pg_temp.uniones(); exception when others then return sqlerrm; end;
+end $f$;
+create function pg_temp.esperado() returns text language sql as $f$
+  select '->si:20 ->si:20 si:60>no ->si:15 si:20>- ->si:20 si:20>- si:20>- si:20>si:45 ->si:20'::text $f$;
+select pg_temp.mutar('m9 la unión pierde la marca', 'public._sin_factura_fisica_union()', 'values (v_dest, true, v_dias', 'values (v_dest, false, v_dias', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m10 con las dos marcas queda el plazo más largo', 'public._sin_factura_fisica_union()', 'least(v_a.dias, v_b.dias)', 'greatest(v_a.dias, v_b.dias)', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m11 la unión pisa la marca que el dueño sacó', 'public._sin_factura_fisica_union()', 'elsif v_b.id is not null and not v_b.activo then', 'elsif false then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m12 pasa aunque el que queda ya avise', 'public._sin_factura_fisica_union()', 'if v_n > 0 then', 'if false then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m13 avisa recién con dos (el límite)', 'public._sin_factura_fisica_union()', 'if v_n > 0 then', 'if v_n > 1 then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m14 cuenta desde más de 3 días', 'public._sin_factura_fisica_union()', 'x.caso = ''sin_foto''', 'x.caso = ''sin_foto'' and x.dias > 3', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m15 no pasa nunca', 'public._sin_factura_fisica_union()', 'if v_n > 0 then', 'if true then', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m16 ignora lo pospuesto', 'public._sin_factura_fisica_union()', 'x.caso = ''sin_foto''', 'x.caso = ''sin_foto'' and public._fe_suelta_pospuesta(x.comprobante_id) is null', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+select pg_temp.mutar('m17 el contador mueve la marca', 'public._sin_factura_fisica_union()', 'v_rol not in (''owner'', ''sistema'')', 'false', $$pg_temp.probar_uniones() = pg_temp.esperado()$$);
+create function pg_temp.unio_quien() returns text language plpgsql as $f$
+declare v text := pg_temp.unir('U1', 'U2');
+begin return (select m.rol || coalesce(m.por::text, '') from public.proveedor_sin_factura_fisica m where m.supplier_id = pg_temp.k('U2') and m.vigente); end $f$;
+select pg_temp.mutar('m18 la fila queda a nombre de quien había marcado', 'public._sin_factura_fisica_union()', 'v_dias, auth.uid(), v_rol', 'v_dias, v_a.por, v_a.rol', $$pg_temp.unio_quien() = 'sistema'$$);
+select pg_temp.r('U1 las uniones, en seco y de verdad: 1 pasa (la de 2 días no avisa) · 2 el plazo más corto · 3 sacada, sigue sin marca · 4 conserva la suya · 5 NO pasa (3 días: ya avisa) · 6 pasa (la vieja tiene pago) · 7 NO pasa (en «Más tarde») · 8 y 9 el contador no mueve nada · 10 el dueño',
+  a = pg_temp.esperado() and b = a, b) from pg_temp.probar_uniones() a, lateral (select pg_temp.uniones() b where a is not null) z;
+select pg_temp.r('U2 la que ya avisaba (U10) sigue avisando', (pg_temp.abiertas() || ',') ~ ',G10,');
+select pg_temp.r('U3 la bitácora dice por qué no pasó', pg_temp.bit('U10') = 'no → no · no pasó la marca al unir: 1 factura ya avisa · sistema'
+  and pg_temp.bit('U6') = 'no → no · no pasó la marca al unir: el dueño se la había sacado · sistema'
+  and pg_temp.bit('U16') = 'no → no · no pasó la marca al unir: la pone solo el dueño · contador CO'
+  and pg_temp.bit('U18') = 'si · 45 días → si · 45 días · no pasó la marca al unir: la pone solo el dueño · contador CO', concat_ws(' | ', pg_temp.bit('U10'), pg_temp.bit('U6'), pg_temp.bit('U16'), pg_temp.bit('U18')));
+select pg_temp.r('U4 cuando pasa, queda en los dos y a nombre de quien unió (script = sistema, sin persona)',
+  pg_temp.bit('U1') = 'si · 20 días → no · unido a otro proveedor · sistema' and pg_temp.bit('U4') = 'si · 45 días → si · 20 días · al unir proveedores · sistema'
+  and pg_temp.bit('U20') = 'no → si · 20 días · al unir proveedores · owner OW'
+  and (select m.por is null and m.rol = 'sistema' from public.proveedor_sin_factura_fisica m where m.supplier_id = pg_temp.k('U2') and m.vigente)
+  and (select m.por = pg_temp.k('OW') and m.rol = 'owner' from public.proveedor_sin_factura_fisica m where m.supplier_id = pg_temp.k('U20') and m.vigente));
+select pg_temp.r('U5 la función del disparador no se puede llamar desde la app', not has_function_privilege('authenticated', 'public._sin_factura_fisica_union()', 'execute')
+  and not has_function_privilege('anon', 'public._sin_factura_fisica_union()', 'execute'));
+update public.suppliers set fusionado_en = null where id = pg_temp.k('U1');
+select pg_temp.r('U6 deshacer la unión no mueve marcas: queda en el que la recibió', pg_temp.vig('U1') || '>' || pg_temp.vig('U2') = '->si:20');
+select pg_temp.r('S2 ninguna de estas pruebas (tampoco las uniones) tocó cash_movements (I5)', (select md5(coalesce(string_agg(md5(to_jsonb(m)::text), '' order by m.id), '')) from public.cash_movements m) = (select h from _cm0));
+
 -- ── vuelta atrás ─────────────────────────────────────────────────────────────────────────────────────────────────────
 -- @@308R@@   (aquí va el cuerpo del rollback sin begin/commit)
 select pg_temp.r('R1 rollback: las tres funciones vuelven al md5 de la 274, sin la función de marcar; la tabla queda sin acceso',
@@ -318,6 +345,12 @@ select pg_temp.r('R1 rollback: las tres funciones vuelven al md5 de la 274, sin 
 select pg_temp.r('R2 después del rollback F1 y las de S2 vuelven a avisar a los 3 días', position('F1' in pg_temp.abiertas()) > 0
   and pg_temp.resumen('OW') ? 'sin_pago' is false);
 
+create temp table _marcas as select md5(string_agg(md5(m::text), '' order by m.id)) h, count(*) n from public.proveedor_sin_factura_fisica m;
+do $ap$ begin execute (select t from _mig); end $ap$;
+select pg_temp.r('R3 reaplicar la 308 después del rollback anda y no pierde ninguna marca', (select c.h = md5(string_agg(md5(m::text), '' order by m.id)) and c.n = count(*)
+  from _marcas c, public.proveedor_sin_factura_fisica m group by c.h, c.n) and pg_temp.vig('S2') = 'si:30'
+  and pg_temp.err(pg_temp.marcar('MA', 'S1', true)) = '42501' and pg_temp.marcar('OW', 'S1', true, 20) ->> 'resultado' = 'marcado');
+
 do $fin$
 declare v_ok int; v_esp int; v_mal text; v_mut text; v_mut_mal int; v_p2 text;
 begin
@@ -326,8 +359,8 @@ begin
   select string_agg(mut || '=' || case when cae is null then 'ERROR' when cae then 'muerde' else 'NO muerde' end, ', '), count(*) filter (where cae is not true)
     into v_mut, v_mut_mal from _m308;
   select string_agg(que || '=' || round(ms) || 'ms', ' ') into v_p2 from _p2;
-  if v_ok < v_esp or v_esp <> 43 or v_mut_mal > 0 then
-    raise exception '308-FALLAN: pasaron % de % (esperados 43) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
+  if v_ok < v_esp or v_esp <> 45 or v_mut_mal > 0 then
+    raise exception '308-FALLAN: pasaron % de % (esperados 45) · fallan: % · mutaciones: % · P2: %', v_ok, v_esp, v_mal, v_mut, v_p2;
   end if;
   raise exception '308-OK: pasaron % de % · mutaciones: % · P2: % · rollback ok', v_ok, v_esp, v_mut, v_p2;
 end

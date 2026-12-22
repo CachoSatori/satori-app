@@ -31,7 +31,11 @@ def _marcar(sql: str, marca: str, cuerpo: str) -> str:
 
 
 def armar(compacto: bool = False) -> str:
-    sql = _marcar(BATERIA.read_text(), '@@308@@', _sin_beg_com(MIG.read_text()))
+    mig = _sin_beg_com(MIG.read_text())
+    if '$m308$' in mig:
+        sys.exit('la 308 no puede contener $m308$ (se usa para meterla como texto)')
+    # va una sola vez, como texto: se ejecuta al principio y otra vez después de la vuelta atrás (reaplicar)
+    sql = _marcar(BATERIA.read_text(), '@@308@@', '$m308$\n' + (compactar(mig) if compacto else mig) + '\n$m308$')
     sql = _marcar(sql, '@@308R@@', _sin_beg_com(ROLLBACK.read_text()))
     return compactar(sql) if compacto else sql
 

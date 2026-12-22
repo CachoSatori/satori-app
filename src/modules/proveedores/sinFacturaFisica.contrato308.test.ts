@@ -4,18 +4,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const H = vi.hoisted(() => ({ llamadas: [] as { fn: string; args: Record<string, unknown> }[], resp: { data: null as unknown, error: null as unknown } }))
+const H = vi.hoisted(() => ({ llamadas: [] as { fn: string; args: Record<string, unknown> }[], resp: { data: null as unknown, error: null as unknown }, lanza: false }))
 vi.mock('../../shared/api/supabase', () => ({
   supabase: {
     rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { H.llamadas.push({ fn, args }); return H.resp }),
-    from: () => { const q = { select: () => q, eq: () => q, maybeSingle: async () => H.resp }; return q },
+    from: () => { const q = { select: () => q, eq: () => q, maybeSingle: async () => { if (H.lanza) throw new Error('se cortó'); return H.resp } }; return q },
   },
 }))
 import { cambiarMarcaSinPapel, DIAS_OPCIONES, DIAS_POR_DEFECTO, leerMarcaSinPapel, TEXTO_NO_DISPONIBLE, TEXTO_NO_SE_GUARDO } from './sinFacturaFisica'
 import { leerResumen, leerSuelta } from '../../shared/fe/sueltas'
 
 const sql = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/308_proveedor_sin_factura_fisica.sql'), 'utf8')
-beforeEach(() => { H.llamadas = []; H.resp = { data: null, error: null } })
+beforeEach(() => { H.lanza = false; H.llamadas = []; H.resp = { data: null, error: null } })
 
 describe('308 · contrato', () => {
   it('la RPC y sus parámetros son los de la 308, con grant a authenticated y revoke a anon', async () => {
@@ -55,6 +55,9 @@ describe('308 · contrato', () => {
     expect(await leer({ activo: true, dias: 45, desde: null })).toEqual({ estado: 'ok', marca: { activo: true, dias: 45, desde: null } })
     expect(await leer(null, { code: '', message: 'TypeError: Failed to fetch' })).toEqual({ estado: 'error' })
     expect(await leer({ activo: true, dias: null, desde: null })).toEqual({ estado: 'error' })
+    H.lanza = true
+    expect(await leer(null), 'una excepción al leer').toEqual({ estado: 'error' })
+    H.lanza = false
     for (const code of ['PGRST205', '42P01']) expect(await leer(null, { code, message: 'x' }), code).toEqual({ estado: 'no_disponible' })
   })
   it('guardar: sin la 308 o con un error técnico, el mensaje sale en español; los de la base, tal cual', async () => {

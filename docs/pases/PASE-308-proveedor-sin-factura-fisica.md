@@ -59,7 +59,7 @@ la lista con avisos que nadie puede resolver con una foto.
 | `fe_conciliacion` (no cambia) | `7d8d2d4acc86b578799a6570f55d6263` | igual |
 
 Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `e45c5b6fb69adff49ec2b0a49561fe75` · `_sin_factura_fisica_union`
-`c9321f3a7740dc3695883d0a3d164a18`.
+`61bce3c751e5f52628fb7a386eaf8041`.
 
 ## Prueba (22-dic)
 

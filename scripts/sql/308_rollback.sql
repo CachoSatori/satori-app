@@ -1,7 +1,7 @@
 -- 308 · Vuelta atrás: los cuerpos de la 274 de _fe_sueltas_calc, fe_sueltas y fe_sueltas_resumen (todas las facturas «sin foto» vuelven
 -- a avisar a los 3 días, también las de proveedores marcados) y sin proveedor_sin_factura_fisica_marcar ni el disparador de la unión. La tabla queda, sin acceso, como
 -- rastro de quién marcó qué. Las decisiones de «Facturas sueltas» no cambian (la 308 no las tocó). Con la 308 en el ledger de prod, va
--- como migración nueva (regla 10).
+-- como migración nueva (regla 10). Volver a aplicar la 308 después de esto anda: usa la misma tabla, con sus marcas (PASE-308).
 begin;
 do $guarda308r$
 declare v text;
@@ -12,7 +12,7 @@ begin
       ('public.fe_sueltas(text)', 'e01b862bc2201c2f690b96f25a907009'),
       ('public.fe_sueltas_resumen()', 'cc6aa17fb7852aa10a4fb1b7d5cfd2fd'),
       ('public.proveedor_sin_factura_fisica_marcar(uuid,boolean,integer,text)', 'e45c5b6fb69adff49ec2b0a49561fe75'),
-      ('public._sin_factura_fisica_union()', 'c9321f3a7740dc3695883d0a3d164a18')) f(sig, huella)
+      ('public._sin_factura_fisica_union()', '61bce3c751e5f52628fb7a386eaf8041')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
   if v is not null then

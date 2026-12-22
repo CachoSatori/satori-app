@@ -560,7 +560,7 @@ function HistorialPagos({ datos, s, usuario, recargar }: { datos: DatosModulo; s
 const COLUMNA: Record<string, string> = {
   name: 'Nombre', aliases: 'Alias', cuenta_iban: 'Cuenta IBAN', metodo_pago: 'Método de pago', moneda: 'Moneda', ciclo_pago: 'Ciclo',
   email: 'Correo', whatsapp: 'WhatsApp', notificar_pago: 'Avisar pagos', is_active: 'Activo', cedula: 'Cédula', razon_social: 'Razón social',
-  proveedor: 'Proveedor', emite_fe: 'Factura electrónica',
+  proveedor: 'Proveedor', emite_fe: 'Factura electrónica', sin_factura_fisica: 'Se paga sin factura física',
 }
 function Bitacora({ s }: { s: Supplier }) {
   const [filas, setFilas] = useState<FilaBitacora[] | null>(null)

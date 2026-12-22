@@ -110,7 +110,10 @@ El lunes 28, después de cerrar: `select area, n, tipo, tardio, correo_estado, c
   comparan contra partes de su propia migración, que acá no se vuelve a aplicar).
 - **P2** (`scripts/sql/307_medir.sql`; 400 productos, 20 lugares, 61 fechas): en staging, ver 48 ms, cerrar 79 ms, tomar el correo 2 ms.
 - **Staging:** la 307 se repuso (vuelta atrás y versión final): ledger 307, una fila, las 19 huellas iguales a las de arriba, los 64 conteos de otros
-  locales sin tocar. El recorrido en el preview (a medias, reabrir, sin señal, completo) es de la **primera** versión; lo de la ronda 2 está en pruebas.
+  locales sin tocar. El recorrido en el preview (a medias, reabrir, sin señal, completo) es de la **primera** versión. De la ronda 2 se recorrieron ahí los
+  puntos 1 (contar por partes), 4 (fecha anterior) y 8 (lugar sin productos); los puntos 2 y 6, solo en pruebas.
+- **Verificador independiente:** «listo» sobre `43a5052e`; 11 de 12 mutaciones propias caen (falta un caso: fecha anterior previa a `cierre_desde`).
+- **Prod, solo lectura (22-dic):** ledger 306, las 6 huellas de «antes» coinciden, un jefe marcado por área y 0 lugares activos sin productos.
 - **Edge:** el `index.ts` real en pruebas, con la base y Resend simulados (permiso, falla, clave en el pedido, reenvío solo al contador).
   **No se mandó ningún correo** y la Edge no está desplegada en staging.
 

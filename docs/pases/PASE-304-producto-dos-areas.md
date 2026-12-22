@@ -106,4 +106,11 @@ saca de una. Los períodos en que estuvo en las dos vuelven a sumarse en los dos
 
 ## Firma y bitácora
 
-Pendiente.
+| Fecha y hora (CR) | Quién | Qué | Resultado |
+|---|---|---|---|
+| 2026-12-21 | dueño | Firma por pop-up sobre `7df1d2e4`: «Firmo, después de las 23:30»; confirmada a las 23:28 | OK |
+| 2026-12-21 | verificador | Verificación independiente; staging por rol | Listo · OK · Gate verde |
+| 2026-12-21 23:37 | coordinador | Merge #617 (`8d715d09`, cabeza `93f845d1`: solo trae `main`) → Branching | Ledger de prod 304 (staging 304) |
+| 2026-12-21 | coordinador | Verificación en prod (solo lectura) | Las 6 funciones coinciden con este PASE · 0 productos marcados |
+
+La hora de la tabla es la del merge en git; la hora en que se aplicó la migración: no consta. No marcar productos todavía.

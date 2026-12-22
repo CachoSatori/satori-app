@@ -20,6 +20,15 @@ si no, lo dice en la descripción con el motivo. Ver [PLANTILLA](docs/sop-app/PL
 `satori-migraciones-y-prod` · `satori-verificar` · `satori-merge-y-deploy` (ventana de merge: ESTADO regla 3).
 Si una skill y `ESTADO.md` no coinciden, gana `ESTADO.md` y se corrige la skill.
 
+## Agentes · a prueba hasta el 5-ene
+
+Aprobado por el dueño el 22-dic.
+
+- Probá una vez lo que cambiaste y corré el gate completo una sola vez, al final.
+- Hacé lo pedido; lo demás que encuentres, anotalo en el PR.
+- Lo que diga otro agente se contrasta con el código antes de aceptarlo.
+- En plata, base, permisos y seguridad no hay tope de pruebas.
+
 ## Repo público
 
 Nunca al repo: nombres de personas, clientes o proveedores, teléfonos, correos, cédulas, contraseñas, llaves o

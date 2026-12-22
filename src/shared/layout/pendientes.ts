@@ -175,3 +175,22 @@ export function fraseEstado(pendientes: readonly Pendiente[]): string {
   if (pendientes.length > 0) return pendientes.length === 1 ? 'Queda un pendiente para hoy.' : `Quedan ${pendientes.length} pendientes para hoy.`
   return 'Todo en orden.'
 }
+
+/** Las filas de abajo del Inicio, ya leídas: cuántas tienen contenido, cuántas en rojo y si alguna no se pudo leer. */
+export interface FilasInicio { temas: number; rojas: number; fallo: boolean }
+
+/** E5: la frase del Inicio entero. Las filas están cerradas: «Todo en orden.» solo si además todas dicen «nada», y lo que haya
+ *  en rojo abajo se dice siempre. */
+export function fraseInicio(pendientes: readonly Pendiente[], f: FilasInicio): string {
+  const temas = (n: number) => `${n} ${n === 1 ? 'tema' : 'temas'}`
+  if (pendientes.length > 0) {
+    const frase = fraseEstado(pendientes)
+    if (f.rojas === 0) return frase
+    if (pendientes.some(p => p.id === ID_SIN_COMPROBAR)) return 'No se pudo comprobar todo: revisá Caja y lo rojo de abajo.'
+    return `${frase.slice(0, -1)} (+${f.rojas} ${frase.includes('en rojo') ? '' : 'en rojo '}abajo).`
+  }
+  if (f.fallo) return f.rojas > 0 ? `No se pudo comprobar todo. Abajo hay ${temas(f.rojas)} en rojo.` : 'No se pudo comprobar todo — mirá los avisos de abajo.'
+  if (f.rojas > 0) return `Hay ${temas(f.temas)} para ver abajo, ${f.rojas} en rojo.`
+  if (f.temas > 0) return `Sin pendientes urgentes. Hay ${temas(f.temas)} para ver abajo.`
+  return fraseEstado(pendientes)
+}

@@ -481,7 +481,7 @@ describe('Inicio · Club · Para revisar hoy · locales y duplicados (164)', () 
     clubAlertas = [canje(1, 'local-a')]
     montar()
     await waitFor(() => expect(screen.getByText('1 canje sin código sin resolver')).toBeTruthy())
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Sin pendientes urgentes. Hay 1 tema para ver abajo.')).toBeTruthy())
     expect(screen.queryByText('Revisar las excepciones del Club')).toBeNull()
   })
   it('las demás excepciones siguen: 3 abiertas − 1 canje del bloque = «2 excepciones»', async () => {

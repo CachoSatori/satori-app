@@ -11,7 +11,7 @@ import { ROLE_LABELS } from '../shared/constants'
 import { modulosPara } from '../shared/layout/modulos'
 import AvisoProvisorio from '../shared/AvisoProvisorio'
 import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
-import { calcularPendientes, fraseEstado, TODAS_LAS_SENALES, type Pendiente, type Senal } from '../shared/layout/pendientes'
+import { calcularPendientes, fraseInicio, TODAS_LAS_SENALES, type FilasInicio, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import { leerDelDia, ORDEN, pedirTurno } from './colaInicio'
@@ -379,7 +379,9 @@ function Inicio() {
     ...(vePublicar(role) ? ['recetas' as const] : []), ...(gestionaClub ? ['alertasClub' as const, 'cumples' as const] : []),
   ]
   const falta = alertaCargando || clubCargando || tarjetas.some(t => resumenDe(t).estado === 'cargando')
-  const algunaFallo = tarjetas.some(t => resumenDe(t).estado === 'fallo')
+  const conContenido = tarjetas.map(resumenDe).filter(r => r.estado === 'hay')
+  const filas: FilasInicio = { temas: conContenido.length, rojas: conContenido.filter(r => r.rojo).length,
+                               fallo: tarjetas.some(t => resumenDe(t).estado === 'fallo') }
 
   const pendientes = useMemo<Pendiente[] | null>(() => {
     if (!isManager) return null
@@ -449,7 +451,7 @@ function Inicio() {
               alertaCargando={alertaCargando}
               clubCargando={clubCargando}
               falta={falta}
-              tarjetaFallo={algunaFallo}
+              filas={filas}
               horaClub={cuentaClub && cuentaClub !== 'fallo' && cuentaClub.en !== null ? horaCR(cuentaClub.en) : null}
               pendientes={pendientes}
               onIr={path => navigate(path)}
@@ -520,7 +522,7 @@ function Inicio() {
 }
 
 // ── Frase, 3 números del día y «Para hacer hoy» (owner, manager y contador) ──
-function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falta: faltaLeer, tarjetaFallo, horaClub, pendientes, onIr }: {
+function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falta: faltaLeer, filas, horaClub, pendientes, onIr }: {
   status:         HomeStatus | null
   statusFallo:    boolean
   /** La alerta de días sin cierre todavía no llegó: no se puede decir «Todo en orden». */
@@ -528,8 +530,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falt
   clubCargando:   boolean
   /** Falta leer algo del Inicio (también una tarjeta de abajo): tampoco. */
   falta:          boolean
-  /** Una tarjeta de abajo quedó «sin comprobar»: tampoco. */
-  tarjetaFallo:   boolean
+  /** Las filas de abajo: con contenido o «sin comprobar», tampoco. */
+  filas:          FilasInicio
   /** Hora de la cuenta de excepciones del Club si salió de lo guardado en el equipo. */
   horaClub:       string | null
   pendientes:     Pendiente[] | null
@@ -542,9 +544,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falt
     falta(l) ? '—' : status ? valor(status) : '…'
   const sub = (l: Lectura, texto: string) =>
     falta(l) ? <span className="pildora pildora-pendiente">sin comprobar</span> : texto
-  const frase = statusFallo ? 'No se pudo cargar el día.'
-    : cargando || (faltaLeer && pendientes.length === 0) ? 'Revisando el día…'
-      : pendientes.length === 0 && tarjetaFallo ? 'No se pudo comprobar todo — mirá los avisos de abajo.' : fraseEstado(pendientes)
+  const frase = statusFallo ? `No se pudo cargar el día.${filas.rojas > 0 ? ' Mirá lo rojo de abajo.' : ''}`
+    : cargando || (faltaLeer && pendientes.length === 0) ? 'Revisando el día…' : fraseInicio(pendientes, filas)
   const tipSub = !status ? '' : status.tipStatus === 'closed'
     ? `Cerrado · ${status.tipWorkers} ${status.tipWorkers === 1 ? 'persona' : 'personas'}`
     : status.tipOpen ? `Abierto · ${status.tipShift}` : 'Sin turno hoy'
@@ -588,8 +589,12 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, clubCargando, falt
         <h2 id="inicio-hoy" className="inicio-subtitulo">Para hacer hoy</h2>
         {cargando || (faltaLeer && pendientes.length === 0 && !statusFallo) ? (
           <p className="inicio-vacio">Cargando…</p>
-        ) : pendientes.length === 0 && tarjetaFallo ? (
+        ) : pendientes.length === 0 && filas.fallo ? (
           <p className="inicio-vacio"><span className="pildora pildora-pendiente">sin comprobar</span> Falta comprobar un aviso de abajo.</p>
+        ) : pendientes.length === 0 && filas.temas > 0 && !statusFallo ? (
+          <div className="inicio-en-orden">
+            <p className="inicio-vacio">Nada en esta lista. Mirá las filas de abajo.</p>
+          </div>
         ) : pendientes.length === 0 && !statusFallo ? (
           <div className="inicio-en-orden">
             <img src={`${import.meta.env.BASE_URL}marca/daruma.png`} alt="" width={44} height={48} />

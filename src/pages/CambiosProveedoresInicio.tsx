@@ -71,7 +71,8 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr, onEstado }: {
     // En la base, para los otros aparatos. Si falla, este aparato ya la sacó (copia local); en otro puede volver a salir.
     marcarVistoRemoto(hasta).catch(() => {})
     if (datos.hayMas) {
-      leerCambiosProveedores(hasta).then(setDatos).catch(() => setDatos('fallo'))
+      setDatos(null)   // mientras trae los siguientes dice «revisando…»: todavía no se sabe que no haya más
+      conTope(() => leerCambiosProveedores(hasta)).then(setDatos).catch(() => setDatos('fallo'))
     }
   }
 

@@ -52,7 +52,7 @@ vi.mock('../shared/api/feSueltas', () => ({
   getResumenSueltas: () => leer('sueltas', { ok: true, data: { total: 0, sin_foto: 0, emisor: 0, viejas: 0, locales: [] } }),
 }))
 vi.mock('../shared/api/cambiosProveedores', () => ({
-  leerVistoRemoto: async () => null, marcarVistoRemoto: vi.fn(), leerCambiosProveedores: () => leer('proveedores', { filas: [], nombres: {}, hayMas: false, siguienteEn: null }),
+  leerVistoRemoto: async () => null, marcarVistoRemoto: async () => {}, leerCambiosProveedores: () => leer('proveedores', { filas: [], nombres: {}, hayMas: false, siguienteEn: null }),
 }))
 vi.mock('../shared/api/recetarioPublicar', () => ({
   misLocales: async () => ['local-a'], leerPropuestas: async () => ({ ok: true, dato: { propuestas: [] } }),
@@ -169,6 +169,46 @@ describe('Inicio · una fila pareja por tarjeta (E5)', () => {
       await waitFor(() => expect(enOrden()).toBeTruthy())
       expect(veces(que)).toBe(2)
     })
+})
+
+describe('Inicio · «Todo en orden.» mira también las filas (E5)', () => {
+  const sueltas = (viejas: number) => ({ ok: true, data: { total: 12, sin_foto: 12, emisor: 0, viejas, locales: [] } })
+  const canje = { tipo: 'CANJE_SIN_CODIGO', ref: 'c', cantidad: 1, umbral: 0, fecha: '2026-11-17T12:00:00Z', detalle: { local: 'local-a' } }
+  const frase = () => document.querySelector('.inicio-frase')!.textContent
+  const leido = () => waitFor(() => expect(frase()).not.toBe('Revisando el día…'))
+
+  it.each([['owner'], ['manager'], ['contador']])('%s: con contenido en una fila no dice «Todo en orden»; en rojo, lo dice', async rol => {
+    H.rol = rol; H.resp.sueltas = sueltas(0)
+    render(arbol()); await leido()
+    expect(frase()).toBe('Sin pendientes urgentes. Hay 1 tema para ver abajo.')
+    expect(enOrden()).toBeNull()
+    cleanup(); localStorage.clear(); H.resp.sueltas = sueltas(1)
+    render(arbol()); await leido()
+    expect(frase()).toBe('Hay 1 tema para ver abajo, 1 en rojo.')
+    expect(enOrden()).toBeNull()
+  })
+  it('un canje sin código, descontado de las excepciones, cuenta en la fila del Club (cerrada) y en la frase', async () => {
+    H.resp = { excepciones: 1, alertasClub: [canje], sueltas: sueltas(0) }
+    render(arbol()); await leido()
+    expect(linea('alertasClub').textContent).toBe('Club · Para revisar hoy1›')
+    expect(linea('alertasClub').getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Revisar las excepciones del Club')).toBeNull()
+    expect(frase()).toBe('Sin pendientes urgentes. Hay 2 temas para ver abajo.')
+  })
+  it('«Visto» con más de 50: mientras trae los siguientes dice «revisando…», y si no contesta, «sin comprobar»', async () => {
+    const cambio = { id: 1, en: '2026-11-17T15:00:00Z', proveedor: 'Proveedor Ficticio', columna: 'name', antes: 'A', despues: 'B', por: null, rol: 'cajero' }
+    H.resp.proveedores = { filas: [cambio], nombres: {}, hayMas: true, siguienteEn: '2026-11-17T16:00:00Z' }
+    render(arbol()); await leido()
+    fireEvent.click(linea('proveedores'))
+    vi.useFakeTimers({ now: Date.now() })
+    const soltar = trabar('proveedores')
+    fireEvent.click(within(fila('proveedores')).getByText('Visto'))
+    expect(linea('proveedores').textContent).toMatch(/revisando…$/)
+    expect(frase()).toBe('Revisando el día…')
+    await act(async () => { await vi.advanceTimersByTimeAsync(TOPE_MS + 100) })
+    expect(linea('proveedores').textContent).toMatch(/sin comprobarReintentar$/)
+    vi.useRealTimers(); await soltar()
+  })
 })
 
 describe('Inicio · volver y colgarse (E5)', () => {

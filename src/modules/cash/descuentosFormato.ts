@@ -9,6 +9,7 @@ export const MSG_PRIMERA_VEZ = 'Primera vez: con esto queda activo.'
 
 /** Lo que dice `club_socio_asignar_factura` cuando el socio ya usó su beneficio en esa comida. */
 export const yaUsoSuBeneficio = (msg: string) => msg.startsWith('Ya usó su beneficio')
+export const MSG_MISMA_MESA = 'Si la anotás, el manager la revisa en Excepciones. No cuenta como otra visita.'
 export const NOTA_MISMA_MESA = 'Misma mesa que la visita del socio'
 
 export function lineaDescuento(f: DescuentoPos) {

@@ -130,6 +130,8 @@ describe('AvisoDescuentos', () => {
     fireEvent.click(await screen.findByText(/Socia Ficticia/))
     expect(screen.queryByText(/misma mesa/)).toBeNull()   // no se ofrece de entrada
     fireEvent.click(screen.getByText('Asignar'))
+    expect(await screen.findByText(/el manager la revisa en Excepciones/)).toBeTruthy()
+    expect(screen.queryByText('Queda como su visita de ese día.')).toBeNull()
     fireEvent.click(await screen.findByText('Es de su misma mesa: anotar a su nombre'))
     await waitFor(() => expect(api.anotarDescuentoClub).toHaveBeenCalledWith('loc', 'a', 's1', expect.any(String), 'Misma mesa que la visita del socio'))
     expect(api.asignarFacturaSocio).toHaveBeenCalledTimes(1)

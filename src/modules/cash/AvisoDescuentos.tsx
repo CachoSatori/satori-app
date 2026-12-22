@@ -18,7 +18,7 @@ import {
   getDescuentosCruce, sinRegistrar, otrosSinRegistrar, jornadaDe, registrarDescuentoEmpleado, anotarDescuentoClub, nuevoOp,
   leerQrEmpleado, tokenQrEmpleado, textoAviso, buscarSocioCaja, asignarFacturaSocio, type DescuentoPos,
 } from '../../shared/api/descuentos'
-import { lineaDescuento, MSG_NO_CAMBIA_CIERRE, MSG_CLUB_SIN_CREDITOS, MSG_ASIGNAR_SOCIO, MSG_PRIMERA_VEZ, NOTA_MISMA_MESA, yaUsoSuBeneficio } from './descuentosFormato'
+import { lineaDescuento, MSG_NO_CAMBIA_CIERRE, MSG_CLUB_SIN_CREDITOS, MSG_ASIGNAR_SOCIO, MSG_PRIMERA_VEZ, NOTA_MISMA_MESA, MSG_MISMA_MESA, yaUsoSuBeneficio } from './descuentosFormato'
 import { resolverQR, buscar, aClubError, consultaBusquedaValida } from '../../shared/api/club'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { Employee } from '../../shared/types/database'
@@ -269,7 +269,7 @@ function Registrar({ local, paso, setPaso, onListo }: {
             <div>
               {miembro.socio ? 'Socio' : 'Referente'}: <strong>{miembro.nombre}</strong>
               <div style={{ fontSize: '0.85rem', opacity: 0.8 }}>
-                {miembro.socio ? `${MSG_ASIGNAR_SOCIO}${miembro.primera ? ` ${MSG_PRIMERA_VEZ}` : ''}` : MSG_CLUB_SIN_CREDITOS}
+                {mismaMesa ? MSG_MISMA_MESA : miembro.socio ? `${MSG_ASIGNAR_SOCIO}${miembro.primera ? ` ${MSG_PRIMERA_VEZ}` : ''}` : MSG_CLUB_SIN_CREDITOS}
               </div>
             </div>
           )}

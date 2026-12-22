@@ -4,6 +4,7 @@ import type { User, Session } from '@supabase/supabase-js'
 import { supabase, withTimeout, AUTH_OP_TIMEOUT_MS } from '../api/supabase'
 import type { Profile } from '../types/database'
 import { olvidarPendienteCumple } from '../../modules/club/cumplePendiente'
+import { olvidarFilaConfirmar } from '../../modules/cash/filaConfirmar'
 import { avisoCerrarSesion, borrarLecturaSesion, borrarUsuario, pendientesDeUsuario } from '../../modules/recetario/jefe/almacenJefe'
 
 interface AuthContextType {
@@ -69,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const aplicarSesion = (nueva: Session | null) => {
       const id = nueva?.user?.id ?? null
       if (id !== usuarioRef.current) {
+        olvidarFilaConfirmar()   // E15a: los «Confirmar» que esperaban turno no salen a nombre de otro usuario
         usuarioRef.current = id
         turnoRef.current++
         enVueloRef.current = null

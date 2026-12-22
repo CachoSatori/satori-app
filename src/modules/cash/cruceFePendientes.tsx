@@ -10,7 +10,8 @@
  * facturas en la base (la base vuelve a validar proveedor, local y suma). Se pide solo con rol de gerencia (owner,
  * manager, contador); sin rol (o si la base no responde) no se dibuja nada y la pantalla queda como siempre.
  */
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
+import { encolarConfirmacion, estadoDeFila, suscribirFila, type EstadoFila } from './filaConfirmar'
 import { diaMes, monto, senalPendiente, sugerirPagoAgrupado, textoErrorUnir, textoOtroPago, textoPagoSuelto, type Conciliacion, type PagoParaAgrupar, type PagoSuelto,
          type ParExacto } from '../../shared/fe/cruce'
 
@@ -21,8 +22,10 @@ export function SenalCruce({ movimientoId, conc, app, onDeshecho }: {
   movimientoId: string; conc: Conciliacion | null; app?: Set<string>; onDeshecho?: () => void
 }) {
   const [estado, setEstado] = useState<'libre' | 'ocupado' | string>('libre')
+  const [separadaEn, setSeparadaEn] = useState<Conciliacion | null>(null)   // el cruce que se veía al separar: hasta releer, ya no es cierto
   const s = senalPendiente(movimientoId, conc)
   if (!s) return null
+  if (separadaEn === conc) return <div data-senal-cruce="separada" style={{ fontSize: '0.68rem', color: COLOR.neutro, marginTop: 2 }}>Separado de esa factura.</div>
   const unioLaApp = app?.has(movimientoId) ?? false
   const deshacer = async () => {
     if (!window.confirm('¿Esta NO es la factura de este pago?\n\nSe separan y la app no los vuelve a unir sola (a mano sí). No cambia el pago. Queda con tu nombre y la hora.')) return
@@ -30,7 +33,7 @@ export function SenalCruce({ movimientoId, conc, app, onDeshecho }: {
     try {
       const { deshacerPagoGrupo } = await import('../../shared/api/feCruce')
       const r = await deshacerPagoGrupo(movimientoId, 'No es esta factura (Caja → Pendientes)')
-      if (r.ok) { setEstado('libre'); onDeshecho?.() } else setEstado(r.error)
+      if (r.ok) { setEstado('libre'); setSeparadaEn(conc); onDeshecho?.() } else setEstado(r.error)
     } catch {
       setEstado('No se pudo deshacer.')
     }
@@ -60,12 +63,26 @@ export function AvisoSuelto({ suelto }: { suelto: PagoSuelto | undefined }) {
   return <div data-pago-suelto={suelto.motivo} style={{ fontSize: '0.68rem', fontWeight: 600, color: COLOR.alerta, marginTop: 2 }}>{textoPagoSuelto(suelto)}</div>
 }
 
+const TEXTO_PASO = { espera: 'En espera…', confirmando: 'Confirmando…', hecha: '✓ Confirmada', dudosa: 'Comprobando…', error: 'Reintentar' } as const
+/** E15a: el botón dice en qué va la fila (de a una). Tras confirmar no se vuelve a ofrecer: la relectura del final cambia el renglón. */
+function BotonConfirmar({ estado, onClick }: { estado: EstadoFila | undefined; onClick: () => void }) {
+  return (
+    <>
+      <button className="tips-btn-ghost" style={{ fontSize: '0.66rem', padding: '0.1rem 0.45rem' }}
+        disabled={!!estado && estado.paso !== 'error'} onClick={onClick}>
+        {estado ? TEXTO_PASO[estado.paso] : 'Confirmar'}
+      </button>
+      {estado?.paso === 'error' && <div role="alert" style={{ color: 'var(--c-laca)' }}>{estado.texto}</div>}
+    </>
+  )
+}
+
 /** «Calza con su factura electrónica · Confirmar» o «Hay dos pagos iguales…» (mig 264), «Este pago cubre N facturas · Confirmar» o «varias
  *  combinaciones: revisalo». Solo sugiere. */
-export function SugerenciaGrupo({ pago, conc, exactas = null, onConfirmado }: {
-  pago: PagoParaAgrupar; conc: Conciliacion | null; exactas?: Map<string, ParExacto> | null; onConfirmado: () => void
+export function SugerenciaGrupo({ pago, conc, exactas = null }: {
+  pago: PagoParaAgrupar; conc: Conciliacion | null; exactas?: Map<string, ParExacto> | null
 }) {
-  const [estado, setEstado] = useState<'libre' | 'ocupado' | string>('libre')
+  const estado = useSyncExternalStore(suscribirFila, () => estadoDeFila(pago.id))
   const s = sugerirPagoAgrupado(pago, conc, exactas)
   if (s.tipo === 'ninguna') return null
   if (s.tipo === 'empate') {
@@ -82,23 +99,14 @@ export function SugerenciaGrupo({ pago, conc, exactas = null, onConfirmado }: {
   }
   if (s.tipo === 'exacta') {
     const dia = diaMes(s.fecha_fe)
-    const confirmarExacta = async () => {
-      setEstado('ocupado')
-      try {
-        const { confirmarPagoExacto } = await import('../../shared/api/feCruce')
-        const r = await confirmarPagoExacto(pago.id)
-        if (r.ok) { setEstado('libre'); onConfirmado() } else setEstado(r.error)
-      } catch {
-        setEstado('No se pudo confirmar la factura del pago.')
-      }
-    }
+    const confirmarExacta = () => encolarConfirmacion(pago.id, async () => {
+      const { confirmarPagoExacto } = await import('../../shared/api/feCruce')
+      return confirmarPagoExacto(pago.id)
+    })
     return (
       <div data-sugerencia-grupo="exacta" style={{ fontSize: '0.68rem', color: 'var(--c-teal)', marginTop: 2 }}>
         Calza con su factura electrónica ({monto(s.esperado, s.moneda)}{dia ? `, del ${dia}` : ''}).{' '}
-        <button className="tips-btn-ghost" style={{ fontSize: '0.66rem', padding: '0.1rem 0.45rem' }} disabled={estado === 'ocupado'} onClick={() => void confirmarExacta()}>
-          Confirmar
-        </button>
-        {estado !== 'libre' && estado !== 'ocupado' && <div style={{ color: 'var(--c-laca)' }}>{estado}</div>}
+        <BotonConfirmar estado={estado} onClick={confirmarExacta} />
       </div>
     )
   }
@@ -109,24 +117,17 @@ export function SugerenciaGrupo({ pago, conc, exactas = null, onConfirmado }: {
       </div>
     )
   }
-  const confirmar = async () => {
+  const confirmar = () => {
     if (!window.confirm(`¿Este pago cubre ${s.ids.length} facturas electrónicas (suma ${monto(s.suma, s.moneda)})?\n\nSolo las une en el cruce: no paga ni cambia el monto.`)) return
-    setEstado('ocupado')
-    try {
+    encolarConfirmacion(pago.id, async () => {
       const { confirmarPagoGrupo } = await import('../../shared/api/feCruce')
-      const r = await confirmarPagoGrupo(pago.id, s.ids)
-      if (r.ok) { setEstado('libre'); onConfirmado() } else setEstado(r.error)
-    } catch {
-      setEstado('No se pudo confirmar el pago agrupado.')
-    }
+      return confirmarPagoGrupo(pago.id, s.ids)
+    })
   }
   return (
     <div data-sugerencia-grupo="una" style={{ fontSize: '0.68rem', color: 'var(--c-azul)', marginTop: 2 }}>
       Este pago cubre {s.ids.length} facturas electrónicas (suma {monto(s.suma, s.moneda)}).{' '}
-      <button className="tips-btn-ghost" style={{ fontSize: '0.66rem', padding: '0.1rem 0.45rem' }} disabled={estado === 'ocupado'} onClick={() => void confirmar()}>
-        Confirmar
-      </button>
-      {estado !== 'libre' && estado !== 'ocupado' && <div style={{ color: 'var(--c-laca)' }}>{estado}</div>}
+      <BotonConfirmar estado={estado} onClick={confirmar} />
     </div>
   )
 }

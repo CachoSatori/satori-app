@@ -125,7 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // SÍNCRONO a propósito: auth-js espera a este callback con su candado tomado, y cualquier consulta (loadProfile)
     // necesita ese candado para leer el token. Con un `await` acá adentro se esperaban mutuamente hasta vencer los dos
-    // topes de 8 s: login a los 8 s y entrada a los 16 s, en cada arranque y en cada renovación (useAuth.candado.test.tsx).
+    // topes de 8 s: login a los 8 s y entrada a los 16 s. Es una carrera (pasa si ya escuchamos cuando auth-js avisa): useAuth.candado.test.tsx.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session): void => {
         // Club (mig 290 ronda 3): el saludo de cumpleaños pendiente guardado en el teléfono no sobrevive al cierre de sesión

@@ -2,14 +2,16 @@
 // de 5 minutos de la tarjeta. Datos ficticios.
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
-import { agrupar, claveMemoria, detalleTarjeta, errorDescarte, guardarMemoria, leerLista, leerMemoria, leerResumen, MEMORIA_MS,
+import { agrupar, claveMemoria, detalleTarjeta, filaRoja, grupoDe, leerSuelta, textoSinPapel, TITULO_GRUPO, errorDescarte, guardarMemoria, leerLista, leerMemoria, leerResumen, MEMORIA_MS,
   leerEstadoSuelta, olvidarMemoria, olvidarMemoriaSueltas, tarjetaRoja, tarjetaVisible, TEXTO_DESHACER_CRUCE, textoDeshacerCruce, textoHace,
   textoMasTarde, textoPospuesta, textoTotal, TITULO_CASO, veSueltas, type Suelta } from './sueltas'
 
 const s = (id: string, caso: Suelta['caso'], dias: number): Suelta => ({
   id, caso, emisor_nombre: 'Emisor ficticio', emisor_cedula: '3101000999', consecutivo: '0001', clave_fin: '0000000001',
   fecha_emision: `2026-12-${String(20 - dias).padStart(2, '0')}`, moneda: 'CRC', total: 1000, dias, veces_pospuesta: 0, puede_descartar: true,
+  sin_papel: false, dias_aviso: null,
 })
+const sp = (id: string, dias: number, aviso: number): Suelta => ({ ...s(id, 'sin_foto', dias), sin_papel: true, dias_aviso: aviso })
 
 afterEach(() => localStorage.clear())
 
@@ -29,7 +31,7 @@ describe('274 · lectura', () => {
   })
   it('lee el resumen; sin datos es 0', () => {
     expect(leerResumen({ total: 3, sin_foto: 2, emisor: 1, viejas: 1, locales: [{ location_id: 'local-a', total: 3 }, { total: 9 }] }))
-      .toEqual({ total: 3, sin_foto: 2, emisor: 1, viejas: 1, locales: [{ location_id: 'local-a', total: 3, sin_foto: 0, emisor: 0, viejas: 0 }] })
+      .toEqual({ total: 3, sin_foto: 2, sin_pago: 0, emisor: 1, viejas: 1, locales: [{ location_id: 'local-a', total: 3, sin_foto: 0, sin_pago: 0, emisor: 0, viejas: 0 }] })
     expect(leerResumen(undefined).total).toBe(0)
   })
 })
@@ -124,5 +126,35 @@ describe('288 · fase 2', () => {
     expect(leerMemoria('u1', 1_000_001)).toBeNull()
     expect(leerMemoria('u2', 1_000_001)).toBeNull()
     expect(localStorage.getItem('otra-clave')).toBe('x')
+  })
+})
+
+describe('307 · proveedor «sin factura física»', () => {
+  it('lee sin_papel y dias_aviso solo en «sin foto» con días válidos; sin la 307 es una «sin foto» de siempre', () => {
+    expect(leerSuelta({ id: 'a', caso: 'sin_foto', dias: 31, sin_papel: true, dias_aviso: 30 })).toMatchObject({ sin_papel: true, dias_aviso: 30 })
+    expect(leerSuelta({ id: 'a', caso: 'sin_foto', dias: 5 })).toMatchObject({ sin_papel: false, dias_aviso: null })
+    expect(leerSuelta({ id: 'a', caso: 'emisor', dias: 5, sin_papel: true, dias_aviso: 30 })).toMatchObject({ sin_papel: false, dias_aviso: null })
+    expect(leerSuelta({ id: 'a', caso: 'sin_foto', dias: 5, sin_papel: true, dias_aviso: 'x' })).toMatchObject({ sin_papel: false, dias_aviso: null })
+  })
+  it('van en su propio grupo, entre «sin foto» y el emisor, la más vieja primero', () => {
+    const g = agrupar([s('e1', 'emisor', 0), sp('f1', 31, 30), s('a1', 'sin_foto', 4), sp('f2', 45, 30)])
+    expect(g.map(x => [x.caso, x.filas.map(f => f.id)])).toEqual([['sin_foto', ['a1']], ['sin_pago', ['f2', 'f1']], ['emisor', ['e1']]])
+    expect(grupoDe(sp('f1', 31, 30))).toBe('sin_pago')
+    expect(TITULO_GRUPO.sin_pago).toBe('Sin factura física y sin pago')
+    expect(TITULO_GRUPO.sin_foto).toBe('Sin foto, 3 días o más')
+  })
+  it('rojo: una semana después de la emisión, o de vencida la espera de la marca', () => {
+    expect(filaRoja(s('a', 'sin_foto', 8))).toBe(true)
+    expect(filaRoja(s('a', 'sin_foto', 7))).toBe(false)
+    expect(filaRoja(sp('f', 37, 30))).toBe(false)
+    expect(filaRoja(sp('f', 38, 30))).toBe(true)
+  })
+  it('textos: la línea de la fila y la tarjeta del Inicio con «sin pago»', () => {
+    expect(textoSinPapel({ dias_aviso: 30 })).toBe('Se paga sin factura física: avisa a los 30 días sin pago unido')
+    expect(detalleTarjeta({ sin_foto: 1, sin_pago: 2, emisor: 1 })).toBe('1 sin foto · 2 sin pago · 1 de un emisor que no conocemos')
+    expect(detalleTarjeta({ sin_foto: 0, sin_pago: 2, emisor: 0 })).toBe('2 sin pago')
+    expect(leerResumen({ total: 3, sin_foto: 1, sin_pago: 2, locales: [{ location_id: 'l', total: 3, sin_pago: 2 }] }))
+      .toMatchObject({ sin_pago: 2, locales: [{ sin_pago: 2 }] })
+    expect(leerResumen({ total: 1, sin_foto: 1 }).sin_pago).toBe(0)   // sin la 307
   })
 })

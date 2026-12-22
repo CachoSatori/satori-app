@@ -1267,6 +1267,12 @@
       "bloque": "operacion4",
       "estado": "reservada",
       "destino": "Número dado al #619 (en borrador, frenado). Su PR pone nombre y rama y quita el «estado» al usarlo (R16)."
+    },
+    "307": {
+      "nombre": "proveedor_sin_factura_fisica",
+      "bloque": "operacion4",
+      "rama": "claude/proveedor-sin-factura-fisica",
+      "destino": "Pedido del dueño (22-dic): proveedores que casi nunca traen factura en papel (a crédito por transferencia o con tarjeta). Tabla nueva proveedor_sin_factura_fisica (bitácora, RLS de lectura owner/manager/cajero/contador, sin escritura directa) y RPC proveedor_sin_factura_fisica_marcar (solo owner; días de espera 7 a 90, 30 por defecto; línea en suppliers_bitacora). Reemplaza con guarda md5 _fe_sueltas_calc, fe_sueltas y fe_sueltas_resumen (274): con la marca, la factura no avisa como «sin foto» a los 3 días sino pasados los días de la marca sin pago unido, en su grupo «Sin factura física y sin pago»; el resumen suma sin_pago. Mismo caso en la base (sin_foto): decisiones, posponer, descartar y deshacer sin cambio. Sin datos, cash_movements (I5), sagrados ni pg_net. La 306 es del #631 (en borrador): si la 307 entra antes, la 306 se renumera (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

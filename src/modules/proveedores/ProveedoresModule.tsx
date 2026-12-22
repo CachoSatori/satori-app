@@ -18,6 +18,7 @@ import type { CashMovement, Supplier } from '../../shared/types/database'
 import AltaProveedor from '../../shared/AltaProveedor'
 import EditarProveedor from './EditarProveedor'
 import MarcaFacturaElectronica from './MarcaFacturaElectronica'
+import MarcaSinFacturaFisica from './MarcaSinFacturaFisica'
 import CuentasReceptor from './CuentasReceptor'
 import BotonesReenvio from './BotonesReenvio'
 import { PagoFoto } from '../cash/CashProveedores'
@@ -277,6 +278,8 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
         {!permisos.editarPago && <p style={GRIS}>🔒 Los datos de pago, la cédula y la razón social los cambian el dueño o el contador.</p>}
         {/* (16-dic, mig 272) servicios sin factura física: la FE genera su pendiente en Caja */}
         <MarcaFacturaElectronica key={s.id} supplierId={s.id} rol={rol} />
+        {/* (22-dic, mig 307) proveedor sin factura en papel: Facturas sueltas espera el pago, no la foto */}
+        <MarcaSinFacturaFisica key={`sp-${s.id}`} supplierId={s.id} rol={rol} />
         {permisos.cuentaCorriente && local && <CuentaDelServicio key={`cs-${s.id}-${local}`} supplierId={s.id} local={local} />}
         {/* (mig 275) proveedor que factura a varias cuentas del receptor: pendiente / otra empresa / normal por cuenta */}
         <CuentasReceptor key={`cr-${s.id}`} supplierId={s.id} rol={rol} />

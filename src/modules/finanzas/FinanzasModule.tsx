@@ -244,7 +244,7 @@ export default function FinanzasModule() {
             <div role="status" style={AVISO}>
               <strong>Faltan gastos.</strong> {sinReal.length === 1 ? 'Una cuenta' : `${sinReal.length} cuentas`} con presupuesto y sin gasto real
               {month === 0 ? ` desde ${MESES[Math.min(...sinReal.map(f => f.desde)) - 1].toLowerCase()}` : ` en ${periodo}`}: {sinReal.slice(0, 3).map(f => f.cuenta.name).join(', ')}{sinReal.length > 3 ? ` y ${sinReal.length - 3} más` : ''}.
-              {' '}Cargalos en Caja con su fecha y su cuenta contable, o pedile al contador. Hasta entonces no se muestra la utilidad real.
+              {' '}Hablalo con el contador. No los cargues en Caja: cambiarías cierres ya hechos. Hasta entonces no se muestra la utilidad real.
             </div>
           )}
 

@@ -113,7 +113,7 @@ describe('Finanzas · real y presupuesto', () => {
   it('falta un gasto real: lo dice y no muestra la utilidad que lo incluye', async () => {
     api.vivo.mockResolvedValue([celda('ventas_salon', 900), celda('comida', 350)])
     await montar()
-    expect(screen.getByRole('status').textContent).toMatch(/Faltan gastos\. Una cuenta con presupuesto y sin gasto real desde ene: Alquiler ficticio\. Cargalos en Caja con su fecha y su cuenta contable, o pedile al contador\./)
+    expect(screen.getByRole('status').textContent).toMatch(/Faltan gastos\. Una cuenta con presupuesto y sin gasto real desde ene: Alquiler ficticio\. Hablalo con el contador\. No los cargues en Caja: cambiarías cierres ya hechos\./)
     expect(tarjeta('Utilidad neta')).toContain('Faltan gastosPresupuesto del año completo')
     expect(tarjeta('Utilidad bruta')).toContain('₡ 550')
     expect(tarjeta('Gastos')).toContain('Sin cargarPresupuesto del año completo₡ 200')   // no «₡ 0»

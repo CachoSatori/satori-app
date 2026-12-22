@@ -699,17 +699,19 @@ button.inicio-fila-linea { cursor: pointer; }
 button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outline-offset: 2px; }
 .inicio-fila-titulo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .inicio-fila-dato { font-weight: 600; font-variant-numeric: tabular-nums; }
-.inicio-fila-dato[data-rojo="si"] { color: var(--c-laca); }
+.inicio-fila[hidden] { display: none; }
 .inicio-fila-vacia { font-size: 0.85rem; color: var(--c-gris); }
 .inicio-fila-reintentar { font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; }
 .inicio-fila-linea[aria-expanded="true"] .inicio-pendiente-ir { transform: rotate(90deg); }
 .inicio-fila-panel { padding: 0.25rem 0 1rem; }
 .inicio-fila-panel[hidden] { display: none; }
+.inicio-fila-panel .inicio-seccion + .inicio-seccion { margin-top: 1rem; }
 
-/* E5: lugar fijo de «Para hacer hoy» (LugarInicio.tsx): título y 4 renglones; con más, «Ver todo (N)» */
-.inicio-lugar-hoy { position: relative; overflow: hidden; height: 15.5rem; }
-.inicio-lugar-hoy[data-abierto] { height: auto; }
-.inicio-lugar-hoy .inicio-en-orden { min-height: 11.5rem; }   /* sin pendientes, llena su lugar */
+/* Lugar de «Para hacer hoy» (LugarInicio.tsx): mientras se lee, título y los renglones de la última vez; después, lo que mida.
+   Con más de 4, 4 y «Ver todo (N)». */
+.inicio-lugar-hoy { position: relative; overflow: hidden; height: calc(1.9rem + var(--renglones, 2) * 3.4rem); }
+.inicio-lugar-hoy[data-renglones="0"] { height: 7rem; }   /* «Todo en orden» */
+.inicio-lugar-hoy[data-abierto], .inicio-lugar-hoy[data-justo] { height: auto; }
 .inicio-lugar-ver {
   position: absolute;
   top: 0;
@@ -744,8 +746,7 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
   .home-main { padding: 1.5rem 1rem; }
   .inicio { gap: 1.5rem; }
   .inicio-frase { font-size: 1.6rem; min-height: 2.4em; }
-  .inicio-lugar-hoy { height: 17.75rem; }
-  .inicio-lugar-hoy .inicio-en-orden { min-height: 13.75rem; }
+  .inicio-lugar-hoy { height: calc(1.9rem + var(--renglones, 2) * 3.95rem); }
   .inicio-cifras { grid-template-columns: 1fr; }
   .inicio-cifra { padding: 0.75rem 0; display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: 0.75rem; }
   .inicio-cifra + .inicio-cifra { padding-left: 0; border-left: none; border-top: 1px solid var(--c-linea); }

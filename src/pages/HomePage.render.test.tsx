@@ -176,7 +176,7 @@ describe('Inicio (B4)', () => {
     tablas.cash_movements = { data: [], count: 3 }
     alertaDias = ['2026-01-05']
     montar()
-    await waitFor(() => expect(screen.getByText('Hay 2 pendientes para hoy, 1 en rojo.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Hay 2 cosas para resolver hoy.')).toBeTruthy())
     const items = within(screen.getByRole('list')).getAllByRole('button')
     expect(items.map(b => b.textContent)).toEqual([
       expect.stringContaining('1 turno abierto'),
@@ -190,7 +190,7 @@ describe('Inicio (B4)', () => {
     tablas.cash_movements = { data: [], count: 2 }
     alertaDias = ['2026-01-05']
     montar()
-    await waitFor(() => expect(screen.getByText('Queda un pendiente para hoy.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Hay una cosa para resolver hoy.')).toBeTruthy())
     expect(screen.getByText('2 por revisar')).toBeTruthy()
     expect(screen.queryByText(/turno abierto/)).toBeNull()
   })
@@ -340,7 +340,7 @@ describe('Inicio (B5) · alerta de días sin cierre una vez por sesión', () => 
     expect(screen.getByText('Revisando los días sin cierre…')).toBeTruthy()
     soltar()
     await waitFor(() => expect(screen.queryByText('Revisando los días sin cierre…')).toBeNull())
-    expect(screen.getByText('Queda un pendiente para hoy.')).toBeTruthy()
+    expect(screen.getByText('Hay una cosa para resolver hoy.')).toBeTruthy()
   })
 
   it('sin otros pendientes, no dice «Todo en orden» hasta que llega la alerta', async () => {
@@ -361,9 +361,9 @@ describe('Inicio · Club (pase a producción)', () => {
   it('owner: si falla la lectura del Club, nunca «Todo en orden»; sale «sin comprobar»', async () => {
     clubFalla = true
     montar()
-    await waitFor(() => expect(screen.getByText('No se pudo comprobar todo — revisá Caja.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('No se pudo comprobar todo — mirá los avisos de abajo.')).toBeTruthy())
     expect(screen.queryByText('Todo en orden.')).toBeNull()
-    expect(screen.getByText('sin comprobar', { selector: '.inicio-pendiente .pildora' })).toBeTruthy()
+    expect(filaDe('Club').textContent).toContain('sin comprobarReintentar')
   })
   it('owner con 0 excepciones y todo bien: «Todo en orden.»', async () => {
     montar()
@@ -398,13 +398,13 @@ function montarConRutas() {
       </Routes>
     </MemoryRouter>)
 }
-const bloque = () => { abrirFila('Club · Para revisar hoy'); return screen.getByRole('region', { name: 'Club · Para revisar hoy' }) }
+const bloque = () => { abrirFila('Club'); return screen.getByRole('region', { name: 'Para revisar hoy' }) }
 
 describe('Inicio · Club · Para revisar hoy (164)', () => {
   it('owner con cero datos: «Nada para revisar», sin lista', async () => {
     montar()
-    await waitFor(() => expect(filaDe('Club · Para revisar hoy').textContent).toMatch(/hoynada/))
-    expect(within(filaDe('Club · Para revisar hoy')).queryByRole('button')).toBeNull()
+    await waitFor(() => expect(filaDe('Club').textContent).toMatch(/^Clubnada/))
+    expect(within(filaDe('Club')).queryByRole('button')).toBeNull()
   })
   it('manager ve los 4 avisos, cada uno con qué pasó, el umbral y adónde ir', async () => {
     role = 'manager'
@@ -446,7 +446,7 @@ describe('Inicio · Club · Para revisar hoy (164)', () => {
   it('si falla la lectura: «sin comprobar», nunca «Nada para revisar»', async () => {
     clubAlertasFalla = true
     montar()
-    await waitFor(() => expect(filaDe('Club · Para revisar hoy').textContent).toContain('sin comprobarReintentar'))
+    await waitFor(() => expect(filaDe('Club').textContent).toContain('sin comprobarReintentar'))
     expect(screen.queryByText('Nada para revisar en el Club (ayer y hoy).')).toBeNull()
   })
   it('contador, cajero y salonero: no ven el bloque ni lo leen', async () => {
@@ -454,7 +454,7 @@ describe('Inicio · Club · Para revisar hoy (164)', () => {
       cleanup(); sessionStorage.clear(); role = r; clubAlertasLecturas = 0
       montar()
       await new Promise(res => setTimeout(res, 20))
-      expect(screen.queryByRole('region', { name: 'Club · Para revisar hoy' })).toBeNull()
+      expect(screen.queryByRole('region', { name: 'Para revisar hoy' })).toBeNull()
       expect(clubAlertasLecturas).toBe(0)
     }
   })

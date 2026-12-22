@@ -1003,7 +1003,7 @@ export interface Embudo {
 export const getEmbudoAnfitrion = (mes: string, local: string | null, exporte = false, apertura: string | null = null) =>
   llamar<Embudo>('club_embudo_anfitrion', { p_mes: `${mes}-01`, p_location: local, p_exporte: exporte, p_apertura: apertura })
 
-// ── 164 (SPEC-club-v2 ítem 10, B6): alertas con umbral del Inicio («Club · Para revisar hoy») ─────────────────────
+// ── 164 (SPEC-club-v2 ítem 10, B6): alertas con umbral del Inicio («Club → Para revisar hoy») ─────────────────────
 export type TipoAlertaInicio = 'ANFITRION_24H' | 'MISMO_USUARIO' | 'VISITAS_SIN_FACTURA' | 'CANJE_SIN_CODIGO'
 /** Una fila de `club_alertas_inicio`: solo lo que pasó el umbral del local (cero filas = nada para revisar). */
 export interface AlertaInicio {

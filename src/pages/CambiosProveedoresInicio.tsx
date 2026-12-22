@@ -34,10 +34,9 @@ export function CambiosProveedoresInicio({ rol, usuario, onIr, onEstado }: {
       // El «visto» de la base manda junto con el local (el más nuevo de los dos). Si la base no responde, queda el local.
       const remoto = await leerVistoRemoto(usuario).catch(() => null)
       const v = vistoMasNuevo(leerVisto(usuario), remoto)
-      if (vivo) setVisto(v)
-      const d = await leerCambiosProveedores(v)
-      if (vivo) setDatos(d)
-    }).catch(() => { if (vivo) setDatos('fallo') })
+      return { v, d: await leerCambiosProveedores(v) }
+    }).then(({ v, d }) => { if (vivo) { setVisto(v); setDatos(d) } })   // solo desde acá: lo que llega después del tope se ignora
+      .catch(() => { if (vivo) setDatos('fallo') })
     return () => { vivo = false }
   }, [ve, usuario])
   const sinVer = datos === null || datos === 'fallo' ? 0 : cambiosParaAvisar(datos.filas, visto, new Date()).length

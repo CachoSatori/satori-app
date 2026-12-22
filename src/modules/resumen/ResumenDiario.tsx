@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { supabase } from '../../shared/api/supabase'
+import { COLUMNAS_POZO, leerPozos } from '../../shared/api/pozoPropinas'
+import type { TurnoPozo } from '../../shared/utils/pozoPropinas'
 import { todayCR, fi } from '../../shared/utils'
 import { CORTE_POS, restarDias, ventasDelRango } from '../ventas/ventasFuente'
 import { totalesDelDia } from '../ventas/totalesVentas'
@@ -29,11 +31,14 @@ interface DaySnapshot {
   hasCaja:       boolean
   cajaStatus:    string
 
-  // Propinas (from tip_sessions + tip_entries)
+  // Propinas: TODOS los turnos del día (antes, uno solo); el pozo de cada uno, de `leerPozos`
   tipPool:    number
   tipPayout:  number
   tipWorkers: number
   hasTips:    boolean
+  tipTurnos:  number
+  /** No se pudieron leer (no es lo mismo que «sin turno»). */
+  tipsError:  boolean
   tipsStatus: string
 }
 
@@ -42,7 +47,7 @@ async function fetchSnapshot(date: string): Promise<DaySnapshot> {
     date, hasVentas: false, ventasError: false, hasCaja: false, hasTips: false,
     ventaNeta: 0, ventaBruta: 0, salon: 0, delivery: 0, pax: 0, promPax: 0,
     cajaIngresos: 0, cajaEgresos: 0, cajaSaldo: 0, cajeroName: '', cajaStatus: '',
-    tipPool: 0, tipPayout: 0, tipWorkers: 0, tipsStatus: '',
+    tipPool: 0, tipPayout: 0, tipWorkers: 0, tipTurnos: 0, tipsError: false, tipsStatus: '',
   }
 
   // Run all 3 queries in parallel
@@ -58,12 +63,8 @@ async function fetchSnapshot(date: string): Promise<DaySnapshot> {
 
     // Tips — show open OR closed sessions (INT-4 FIX)
     supabase.from('tip_sessions')
-      .select('id, status, pool_efectivo_crc, pool_efectivo_usd, exchange_rate, pool_barra_crc, pool_barra_electronico_crc')
-      .eq('session_date', date)
-      .order('status', { ascending: true }) // 'closed' before 'open' alphabetically → prefer closed
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .select(COLUMNAS_POZO)
+      .eq('session_date', date),
   ])
 
   // Process ventas
@@ -108,25 +109,29 @@ async function fetchSnapshot(date: string): Promise<DaySnapshot> {
     }
   }
 
-  // Process propinas
-  if (tipsRes.status === 'fulfilled' && tipsRes.value.data) {
-    const ts = tipsRes.value.data as { id: string; pool_efectivo_crc: number; pool_efectivo_usd: number; exchange_rate: number; pool_barra_crc: number; pool_barra_electronico_crc: number; status: string }
-    snap.hasTips   = true
-    snap.tipsStatus = ts.status
-    snap.tipPool   = (ts.pool_efectivo_crc ?? 0)
-      + (ts.pool_efectivo_usd ?? 0) * (ts.exchange_rate ?? 640)
-      + (ts.pool_barra_crc ?? 0)
-      + (ts.pool_barra_electronico_crc ?? 0)
-
-    const { data: entries } = await supabase
-      .from('tip_entries')
-      .select('payout_crc')
-      .eq('session_id', ts.id)
-    if (entries) {
-      const es = entries as { payout_crc: number | null }[]
+  // Propinas del día: la suma de sus turnos. Si algo no se lee, se dice: nunca un pozo a medias.
+  try {
+    if (tipsRes.status === 'rejected') throw tipsRes.reason
+    if (tipsRes.value.error) throw new Error(tipsRes.value.error.message)
+    const turnos = (tipsRes.value.data ?? []) as unknown as TurnoPozo[]
+    if (turnos.length > 0) {
+      const [pozos, pagos] = await Promise.all([
+        leerPozos(turnos),
+        supabase.from('tip_entries').select('employee_id, payout_crc').in('session_id', turnos.map(t => t.id)),
+      ])
+      if (pagos.error) throw new Error(pagos.error.message)
+      const es = (pagos.data ?? []) as { employee_id: string; payout_crc: number | null }[]
+      snap.hasTips    = true
+      snap.tipTurnos  = turnos.length
+      snap.tipsStatus = turnos.some(t => t.status === 'open') ? 'open' : 'closed'
+      snap.tipPool    = [...pozos.values()].reduce((a, b) => a + b, 0)
       snap.tipPayout  = es.reduce((s, e) => s + (e.payout_crc ?? 0), 0)
-      snap.tipWorkers = es.filter(e => e.payout_crc != null && e.payout_crc > 0).length
+      // una persona en dos turnos cuenta una vez
+      snap.tipWorkers = new Set(es.filter(e => (e.payout_crc ?? 0) > 0).map(e => e.employee_id)).size
     }
+  } catch (e) {
+    console.error(e)
+    snap.tipsError = true
   }
 
   return snap
@@ -155,7 +160,7 @@ function buildShareText(date: string, snap: DaySnapshot): string {
     const status = snap.tipsStatus === 'closed' ? '✅ cerrado' : '🔴 abierto'
     lines.push(`💵 Propinas: *${fi(snap.tipPool)}* (${snap.tipWorkers} emps) ${status}`)
   } else {
-    lines.push('💵 Propinas: sin turno')
+    lines.push(snap.tipsError ? '💵 Propinas: no se pudieron leer' : '💵 Propinas: sin turno')
   }
   if (snap.hasCaja) {
     const status = snap.cajaStatus === 'closed' ? '✅ cerrado' : '🔴 abierto'
@@ -370,13 +375,13 @@ export default function ResumenDiario() {
                   <span className="resumen-card-kanji">心</span>
                   <div>
                     <div className="resumen-card-title">Propinas</div>
-                    <div className="resumen-card-sub">Pool del turno</div>
+                    <div className="resumen-card-sub">{snap.tipTurnos > 1 ? `Pool del día · ${snap.tipTurnos} turnos` : 'Pool del turno'}</div>
                   </div>
                   {snap.hasTips ? (
                     <span className={`resumen-status ${snap.tipsStatus === 'closed' ? 'ok' : 'open'}`}>
                       {snap.tipsStatus === 'closed' ? '✓ Cerrado' : '● Abierto'}
                     </span>
-                  ) : <span className="resumen-status pending">Sin turno</span>}
+                  ) : <span className="resumen-status pending">{snap.tipsError ? 'Sin comprobar' : 'Sin turno'}</span>}
                 </div>
                 {snap.hasTips ? (
                   <div className="resumen-card-body">
@@ -396,7 +401,7 @@ export default function ResumenDiario() {
                     </div>
                   </div>
                 ) : (
-                  <div className="resumen-empty-hint">Cerrá el turno de propinas</div>
+                  <div className="resumen-empty-hint">{snap.tipsError ? 'No se pudieron leer las propinas' : 'Cerrá el turno de propinas'}</div>
                 )}
               </div>
             )}

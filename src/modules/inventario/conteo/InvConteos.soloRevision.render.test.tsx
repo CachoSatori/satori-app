@@ -14,6 +14,8 @@ const H = vi.hoisted(() => ({
   movimientosFlujo: vi.fn(), productosPorId: vi.fn(), stockLeer: vi.fn(), ubicarPendientes: vi.fn(),
 }))
 const H_CONSUMO = vi.hoisted(() => vi.fn())
+// 307: por defecto, una base sin el cierre del jefe (nada cambia en estas pruebas)
+vi.mock('../../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ ok: false, falta: true, error: '' }), cierreReabrir: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
@@ -56,13 +58,13 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
     expect(H.conteoMisAreas).not.toHaveBeenCalled()   // no se arma «Contar»
   })
 
-  it('el CONTADOR solo lee: en el detalle no hay «Aprobar» ni «Pedir reconteo»', async () => {
+  it('el CONTADOR: en el detalle no hay «Aprobar»; sí «Pedir reconteo» (307)', async () => {
     const u = userEvent.setup()
     render(<InvConteos rol="contador" usuario="u-cont" soloRevision />)
     await u.click(await screen.findByRole('button', { name: 'Estante A' }))
     await screen.findByTestId('fila-p1')
     expect(screen.queryByRole('button', { name: 'Aprobar' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Pedir reconteo' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Pedir reconteo' })).toBeTruthy()
   })
 
   it('el manager (no contó) sí tiene «Aprobar» y «Pedir reconteo», como antes', async () => {

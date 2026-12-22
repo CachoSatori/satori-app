@@ -5,7 +5,8 @@
 // la pantalla lo muestra. 301: el owner puede aprobar un lugar a medias, con confirmación que dice cuántos productos quedan
 // sin número; vale lo contado y el área no se ancla. 302: «Dicen que no está acá» se ve
 // antes de aprobar; al aprobar, los marcados salen del lugar y los que se dejan quedan sin número. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
-// mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. «Esperado» es «—» hasta que haya
+// mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. 307: también lo pide el contador; y arriba de los
+// lugares se ve el cierre del jefe del área, con «Reabrir el conteo» y el correo al contador (CierreGerencia). «Esperado» es «—» hasta que haya
 // recetas: nunca un cero inventado. Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
 // conteos y cuánta plata es (ConsumoArea; ancla por producto, D-RC-5 a).
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -18,6 +19,8 @@ import {
 import { compartidosLeer } from '../../../shared/api/invCompartidos'
 import { compartidosEntre, otraArea } from './compartidosLogica'
 import { ConsumoArea } from './ConsumoArea'
+import { CierreGerencia } from './CierreGerencia'
+import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
@@ -73,6 +76,9 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
   const [abierto, setAbierto] = useState<string | null>(null)
   const [aviso, setAviso] = useState<{ tipo: 'hecho' | 'error'; texto: string } | null>(null)
   const [aprobando, setAprobando] = useState(false)
+  // 307: el cierre del jefe. Si no se puede leer, se dice; el resto de la pantalla sigue.
+  const [cierre, setCierre] = useState<{ clave: string; dato: EstadoCierre | null; error: string | null } | null>(null)
+  const elCierre = cierre?.clave === clave ? cierre : null
 
   useEffect(() => {
     let vivo = true
@@ -85,7 +91,8 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
 
   const cargar = useCallback(async () => {
     const k = `${local}:${area}:${fecha}`
-    const [cfg, rev] = await Promise.all([lugaresLeer(local, area), conteoRevision(local, area, fecha)])
+    const [cfg, rev, ci] = await Promise.all([lugaresLeer(local, area), conteoRevision(local, area, fecha), cierreEstado(local, area, fecha)])
+    setCierre({ clave: k, dato: ci.ok ? ci.data : null, error: ci.ok || ci.falta ? null : ci.error })
     if (!rev.ok) { setLeido({ clave: k, lugares: [], error: rev.error }); return }
     if (!cfg.ok) { setLeido({ clave: k, lugares: [], error: cfg.error }); return }
     setLeido({ clave: k, lugares: armarLugares(cfg.data, rev.data), error: null })
@@ -133,7 +140,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     return (
       <>
         {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
-        <DetalleLugar local={local} area={area} fecha={fecha} lugar={lugar} rol={rol} usuario={usuario} mios={mios}
+        <DetalleLugar cerroJefe={lugar.envio ? elCierre?.dato?.envios[lugar.envio.id] : undefined} local={local} area={area} fecha={fecha} lugar={lugar} rol={rol} usuario={usuario} mios={mios}
           aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onPedirReconteo={pedirReconteo}
           onVolver={() => { setAbierto(null); setAviso(null) }} />
       </>
@@ -148,6 +155,8 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
         </select>
       </label>
       {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
+      {elCierre?.error && <Aviso tipo="error" titulo={`No se pudo leer si el jefe cerró: ${elCierre.error}`} />}
+      {elCierre?.dato && <CierreGerencia key={clave} area={area} estado={elCierre.dato} onCambio={cargar} />}
       {lugares === null ? <p className="cnt-nota">Cargando…</p> : lugares.length === 0 ? (
         <Aviso tipo="info" titulo={`${NOMBRE_AREA[area]} no tiene lugares.`}>Se arman en «Lugares».</Aviso>
       ) : (
@@ -161,7 +170,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
                 <button type="button" className="cnt-lugar" onClick={() => setAbierto(l.lugar_id)} aria-label={l.nombre}>
                   <span className="cnt-lugar-nombre">{l.nombre}{l.deBaja ? ' (dado de baja)' : ''}</span>
                   <span className={`cnt-estado rev-${l.estado}`} data-testid={`estado-${l.lugar_id}`}>{TEXTO_ESTADO_REVISION[l.estado]}</span>
-                  <span className="cnt-lugar-detalle">{l.envio ? quienYDesde(l.envio) : 'Nadie lo contó en esta fecha.'}
+                  <span className="cnt-lugar-detalle">{l.envio ? quienYDesde(l.envio, elCierre?.dato?.envios[l.envio.id]) : 'Nadie lo contó en esta fecha.'}
                     {l.envio && l.envio.a_confirmar > 0 && <strong data-testid={`a-confirmar-${l.lugar_id}`}> · {l.envio.a_confirmar} a confirmar</strong>}
                     {l.envio?.reconteo && <strong data-testid={`reconteo-${l.lugar_id}`}> · ↺ reconteo pedido</strong>}</span>
                 </button>
@@ -175,18 +184,20 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
   )
 }
 
-function quienYDesde(e: EnvioRevision): string {
+function quienYDesde(e: EnvioRevision, cerroJefe?: string): string {
   const hora = e.enviado_en ? `${dateCR(e.enviado_en) ? fechaCorta(dateCR(e.enviado_en)) + ' ' : ''}${horaCR(e.enviado_en)}` : ''
   const desde = e.origen === 'aparato'
     ? `aparato «${e.aparato?.nombre ?? '?'}»${e.aparato?.habilitado_por_nombre ? ` (lo habilitó ${e.aparato.habilitado_por_nombre}${e.aparato.habilitado_en ? ` el ${fechaCorta(dateCR(e.aparato.habilitado_en))}` : ''})` : ''}`
     : `sesión de ${e.sesion?.nombre ?? '?'}`
-  const aprob = e.aprobado_en ? ` · aprobó ${e.aprobado_por?.nombre ?? '?'}` : ''
+  const aprob = !e.aprobado_en ? '' : cerroJefe ? ` · cerró ${cerroJefe}` : ` · aprobó ${e.aprobado_por?.nombre ?? '?'}`
   return `Contó ${e.conto ?? '?'} · ${hora} · desde ${desde}${aprob}`
 }
 const fechaCorta = (iso: string) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '')
 
 // ── Detalle de un lugar ───────────────────────────────────────────────────────────────────────────────────────────
 function DetalleLugar(p: {
+  /** 307: el jefe que hizo valer este lugar al cerrar. */
+  cerroJefe?: string
   local: string; area: Area; fecha: string; lugar: LugarRevision; rol: string; usuario: string; mios: string[]
   aprobando: boolean; onAprobar: (e: EnvioRevision, sacar?: string[]) => void
   onConfirmar: (e: EnvioRevision, producto: string, nombre: string) => Promise<void>
@@ -256,7 +267,7 @@ function DetalleLugar(p: {
         <span className="cnt-area">{lugar.nombre}</span>
         <span className={`cnt-estado rev-${lugar.estado}`}>{TEXTO_ESTADO_REVISION[lugar.estado]}</span>
       </div>
-      <p className="cnt-nota">{fechaLarga(fecha)} · {e ? quienYDesde(e) : 'Nadie lo contó en esta fecha.'}</p>
+      <p className="cnt-nota">{fechaLarga(fecha)} · {e ? quienYDesde(e, p.cerroJefe) : 'Nadie lo contó en esta fecha.'}</p>
       {lugar.reemplazados > 0 && <p className="cnt-nota">Se envió {lugar.reemplazados + 1} veces: vale el último.</p>}
       <p className="cnt-nota">Vez pasada (último conteo aprobado): {previa ? fechaLarga(previa) : 'no hay'} · Compras: entre las dos fechas.</p>
       {e && (e.no_esta ?? []).length > 0 && (
@@ -308,7 +319,7 @@ function DetalleLugar(p: {
           </Aviso>
         </div>
       )}
-      {e && !lector && <PedirReconteo rol={p.rol} envio={e} onPedir={p.onPedirReconteo} />}
+      {e && <PedirReconteo rol={p.rol} envio={e} onPedir={p.onPedirReconteo} />}
       {error ? <Aviso tipo="error" titulo={error} /> : filas === null ? <p className="cnt-nota">Cargando…</p> : (
         <div style={{ overflowX: 'auto' }}>
           <table className="rev-tabla">

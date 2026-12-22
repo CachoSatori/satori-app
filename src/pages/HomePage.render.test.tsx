@@ -11,6 +11,9 @@ let perfilId = 'p1'
 // Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
 // Con Stock en pausa (lo de hoy), lo cubre `shared/layout/pendientes.pausa.test.ts`.
 const pausa = vi.hoisted(() => ({ stock: false }))
+// 307: conteos sin cerrar por el jefe del área
+const conteos = vi.hoisted(() => ({ lista: [] as unknown[], falla: false }))
+vi.mock('../shared/api/invCierre', () => ({ cierresPendientes: async () => { if (conteos.falla) throw new Error('sin conexión'); return conteos.lista } }))
 vi.mock('../shared/pantallasPausa', async (orig) => {
   const real = await orig<typeof import('../shared/pantallasPausa')>()
   return { ...real, get STOCK_EN_PAUSA() { return pausa.stock } }
@@ -137,6 +140,7 @@ beforeEach(() => {
   cleanup()
   role = 'owner'
   perfilId = 'p1'
+  conteos.lista = []; conteos.falla = false
   rpcs.length = 0
   rpcFalla = false
   tablas = { sops: { count: 7 } }
@@ -305,6 +309,21 @@ describe('Inicio (B5) · si una lectura falla', () => {
     montar()
     await waitFor(() => expect(screen.getByText(FRASE)).toBeTruthy())
     sinOrden()
+  })
+})
+
+describe('Inicio (307) · el jefe no cerró el conteo', () => {
+  it('sale en «Para hacer hoy», con el área, el local y la fecha', async () => {
+    conteos.lista = [{ local: 'l', localNombre: 'Local Ficticio', area: 'cocina', fecha: '2026-11-16', que: 'sin_cerrar', reabierto: false }]
+    montar()
+    const b = await screen.findByRole('button', { name: /Cocina no cerró el conteo/ })
+    expect(b.textContent).toMatch(/Local Ficticio, conteo del (lunes )?16 .*noviembre.*sin cerrar/i)
+  })
+  it('si no se pudo leer, no dice «Todo en orden»', async () => {
+    conteos.falla = true
+    montar()
+    await waitFor(() => expect(screen.getByText(/No se pudo comprobar todo/)).toBeTruthy())
+    expect(screen.queryByText('Todo en orden.')).toBeNull()
   })
 })
 

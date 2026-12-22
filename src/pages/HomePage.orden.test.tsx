@@ -14,6 +14,8 @@ const H = vi.hoisted(() => ({
   alAsegurar: () => {},
   resp: {} as Record<string, unknown>,   // una respuesta Error = falla
 }))
+// 307: sin conteos por cerrar (lo cubre HomePage.render.test.tsx)
+vi.mock('../shared/api/invCierre', () => ({ cierresPendientes: async () => [] }))
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({ profile: { id: H.id, role: H.rol, is_active: true, full_name: 'Persona Ficticia' }, signOut: vi.fn() }),
 }))

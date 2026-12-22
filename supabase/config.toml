@@ -16,6 +16,7 @@
 #   · ingest-ndf: el agente del PoS manda x-ingest-secret (con true recibe 401 en cada ciclo y no entra ninguna venta).
 #   · club-pase: club-web llama sin sesión; el portón es x-club-web.
 #   · fe-ingesta: el script de Apps Script del correo de proveedores manda x-fe-secret (mig 199, compras F1).
+#   · conteo-cierre-email: la tablet de Satori Conteo no tiene sesión; la base decide con la credencial del aparato (mig 307).
 #   · ingest-ndf-horas: el script de horas de la PC del PoS manda el mismo x-ingest-secret (mig 253, solo horas).
 #
 # Los valores son los de PROD leídos con list_edge_functions (solo lectura) el 20-nov-2026. El código de cada
@@ -60,4 +61,8 @@ verify_jwt = false
 verify_jwt = true
 
 [functions.ingest-ndf-horas]
+verify_jwt = false
+
+# Correo del cierre del conteo (mig 307, firma). La tablet llama sin JWT de usuario; la guarda es inv_cierre_correo_permiso.
+[functions.conteo-cierre-email]
 verify_jwt = false

@@ -215,14 +215,16 @@ export function textoAMedias(c: { contados: number; total: number; sinContar: nu
   return `Se ${c.contados === 1 ? 'contó' : 'contaron'} ${c.contados} de ${c.total}.${no}${resto}`
 }
 
-// ── 254 · «Pedir reconteo» (owner o manager del local; la base decide igual) ──────────────────────────────────────────
+// ── 254 · «Pedir reconteo» (307: owner, contador o manager del local; la base decide igual) ──────────────────────────────────────────
 export const MOTIVO_RECONTEO_PEDIDO = 'Se pidió reconteo de este lugar: se aprueba el conteo nuevo cuando llegue.'
+/** 307: piden reconteo y reabren el conteo. El contador, solo eso: no cuenta, no confirma y no aprueba. */
+export const ROLES_REABREN: readonly string[] = ['owner', 'manager', 'contador']
 export const MOTIVO_MIN = 3
 export const MOTIVO_MAX = 200
-/** ¿Ofrecer «Pedir reconteo»? Owner o manager, sobre el envío vigente (no de prueba) que todavía no tiene pedido. */
+/** ¿Ofrecer «Pedir reconteo»? Owner, manager o contador, sobre el envío vigente (no de prueba) que todavía no tiene pedido. */
 export function puedePedirReconteo(rol: string, e: EnvioRevision | null): Aprobable {
   if (!e) return { ok: false, motivo: 'Nadie contó este lugar en esta fecha.' }
-  if (!ROLES_APRUEBAN.includes(rol)) return { ok: false, motivo: 'Solo el owner y el manager del local piden reconteo.' }
+  if (!ROLES_REABREN.includes(rol)) return { ok: false, motivo: 'Piden reconteo el owner, el contador y el manager del local.' }
   if (e.estado !== 'vigente' || e.tipo === 'prueba') return { ok: false, motivo: 'Se pide reconteo del último envío.' }
   if (e.reconteo) return { ok: false, motivo: 'Ya se pidió reconteo de este lugar.' }
   return { ok: true }
@@ -239,7 +241,7 @@ export function textoErrorReconteo(code: string | undefined, mensaje: string): s
   if (/motivo/.test(mensaje)) return `Escribí el motivo del reconteo (de ${MOTIVO_MIN} a ${MOTIVO_MAX} letras).`
   if (/planilla|prueba/.test(mensaje)) return 'Ese conteo no se recuenta (es de la planilla o de prueba).'
   if (/desconocido/.test(mensaje)) return 'Ese conteo ya no está: actualizá la lista.'
-  if (code === '42501') return 'Solo el owner y el manager del local piden reconteo.'
+  if (code === '42501') return 'Piden reconteo el owner, el contador y el manager del local.'
   if (code === 'PGRST202' || code === '42883') return 'Esta función todavía no está en la base: avisá al owner.'
   return 'No se pudo pedir el reconteo. Probá de nuevo; si sigue, avisá al owner.'
 }

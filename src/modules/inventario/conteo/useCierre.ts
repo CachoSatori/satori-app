@@ -1,0 +1,56 @@
+// 307 · cómo está el cierre del área, según la base. Sin señal, lo último que se supo (guardado en el aparato): un área cerrada
+// sigue cerrada y el botón sigue estando. Una base sin la 307 no contesta: no hay cierre y el conteo sigue como antes.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Area } from './conteoLogica'
+import type { Cierre, VerCierre } from './cierreLogica'
+import type { FuenteCierre } from './CerrarConteo'
+
+type Guardado = Pick<VerCierre, 'disponible' | 'fecha' | 'cierre'>
+const clave = (local: string, area: Area) => `inv.conteo.cierre:${local}:${area}`
+function leerGuardado(local: string, area: Area): Guardado | null {
+  try { const v = JSON.parse(globalThis.localStorage?.getItem(clave(local, area)) ?? 'null') as Guardado | null; return v && typeof v.fecha === 'string' ? v : null } catch { return null }
+}
+function guardar(local: string, area: Area, v: Guardado | null) {
+  try { if (v) globalThis.localStorage?.setItem(clave(local, area), JSON.stringify(v)); else globalThis.localStorage?.removeItem(clave(local, area)) } catch { /* sin storage: solo esta pantalla */ }
+}
+
+export function useCierre(fuente: FuenteCierre | undefined, area: Area | null, local: string) {
+  const [estado, setEstado] = useState<{ area: Area; dato: Guardado | null } | null>(null)
+  const turno = useRef(0)
+  const pedidos = useRef(new Set<string>())   // correos que ya se reintentaron solos en esta pantalla
+
+  const aplicar = useCallback((a: Area, v: Guardado | null) => { guardar(local, a, v); setEstado({ area: a, dato: v }) }, [local])
+  const leer = useCallback(async (): Promise<void> => {
+    if (!fuente || !area) return
+    const mio = ++turno.current
+    const r = await fuente.ver(area)
+    if (turno.current !== mio) return
+    if (!r.ok) { setEstado({ area, dato: r.red ? leerGuardado(local, area) : null }); return }
+    const { disponible, fecha, cierre } = r.data
+    aplicar(area, disponible ? { disponible, fecha, cierre } : null)
+    // se cerró y el correo no llegó a pedirse (se fue la señal justo ahí): se pide una vez, solo
+    if (cierre && !cierre.reabierto && cierre.correo.estado === 'pendiente' && !pedidos.current.has(cierre.id)) {
+      pedidos.current.add(cierre.id)
+      await fuente.correo(cierre.id)
+      const otra = await fuente.ver(area)
+      if (turno.current === mio && otra.ok && otra.data.disponible) aplicar(area, { disponible: true, fecha: otra.data.fecha, cierre: otra.data.cierre })
+    }
+  }, [fuente, area, local, aplicar])
+  useEffect(() => {
+    const ir = () => { if (document.visibilityState !== 'hidden') void leer() }
+    void Promise.resolve().then(ir)
+    window.addEventListener('online', ir)
+    document.addEventListener('visibilitychange', ir)
+    return () => { window.removeEventListener('online', ir); document.removeEventListener('visibilitychange', ir) }
+  }, [leer])
+
+  /** Recién cerrado: se muestra ya. El correo lo pide quien cerró. */
+  const poner = useCallback((c: Cierre) => {
+    if (!area) return
+    turno.current++
+    pedidos.current.add(c.id)
+    setEstado(e => { const v = { disponible: true, fecha: e?.dato?.fecha ?? '', cierre: c }; guardar(local, area, v); return { area, dato: v } })
+  }, [area, local])
+
+  return { dato: estado && estado.area === area ? estado.dato : null, leer, poner }
+}

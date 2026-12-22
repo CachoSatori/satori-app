@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { aparatoActivar, aparatoAgregar, aparatoCatalogo, aparatoEnviar, aparatoProductos, aparatoVezPasada } from '../../../shared/api/invConteo'
+import { aparatoCierreCerrar, aparatoCierreVer, cierreCorreo } from '../../../shared/api/invCierre'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal, CLAVE_COLA, reactivarPorCredencial } from './colaConteo'
 import { guardarCredencial, hayStorage, leerCredencial, type CredencialAparato } from './almacenAparato'
@@ -79,6 +80,12 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
     // 265: agregar en el momento el producto que falta en el lugar (queda por confirmar)
     productosArea: area => aparatoProductos(cred.credencial, area),
     agregar: (lugar, producto, empleado) => aparatoAgregar(cred.credencial, lugar, producto, empleado),
+    // 307: el jefe del área cierra el conteo y sale el correo al contador
+    cierre: {
+      ver: area => aparatoCierreVer(cred.credencial, area),
+      cerrar: (area, p) => aparatoCierreCerrar(cred.credencial, area, p),
+      correo: id => cierreCorreo(id, cred.credencial),
+    },
   }), [cred])
   // 269: encuesta de ubicación (desde «Pendientes del jefe» y link directo #encuesta)
   const fuenteEncuesta = useMemo<FuenteEncuesta>(() => ({

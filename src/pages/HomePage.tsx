@@ -28,6 +28,8 @@ import { LugarInicio } from './LugarInicio'
 import { veCambiosProveedores } from '../shared/utils/cambiosProveedores'
 import { veSueltas } from '../shared/fe/sueltas'
 import { vePublicar } from './recetasParaPublicar'
+import { cierresPendientes, type CierrePendiente } from '../shared/api/invCierre'
+import { NOMBRE_AREA, fechaLarga } from '../modules/inventario/conteo/conteoLogica'
 import type { AlertaInicio } from '../shared/api/club'
 import { avisoClub, canjesEnBloque } from '../modules/club/alertasInicio'
 import { CumplesInicio } from '../modules/club/CumplesInicio'
@@ -61,6 +63,8 @@ interface HomeStatus {
   invTotal:         number
   invLowStock:      number
   invOutStock:      number
+  /** Mig 307: conteos sin cerrar por el jefe, o con el correo sin salir. */
+  conteos:          CierrePendiente[]
   /**
    * B5: lecturas que fallaron (rechazadas o con `error`). Sus valores quedan en 0, pero NO valen:
    * las señales van como «sin comprobar» y los números como «—» con la píldora.
@@ -81,7 +85,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
   const curMonth = today.slice(0, 7)
 
   const [tipRes, cashRes, pendRes, metaRes, sopsRes, ventasRes, suppliersRes,
-         tipDetailRes, cashSessionsRes, cashMovsRes, ingredientsRes] = await Promise.allSettled([
+         tipDetailRes, cashSessionsRes, cashMovsRes, ingredientsRes, conteosRes] = await Promise.allSettled([
     // Open tip session
     supabase.from('tip_sessions').select('shift_type,created_at').eq('status', 'open').limit(1).maybeSingle(),
     // Open cash session
@@ -115,6 +119,8 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
     STOCK_EN_PAUSA
       ? Promise.resolve({ data: [] as Array<{ current_stock: number; min_stock: number }>, error: null })
       : supabase.from('ingredients').select('current_stock,min_stock'),
+    // Conteos sin cerrar (307): la base contesta solo a gerencia de sus locales; una lectura chica
+    cierresPendientes(),
   ])
 
   const fallas = new Set<Lectura>()
@@ -123,6 +129,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
   if (fallo(pendRes))        fallas.add('movimientos')
   if (fallo(sopsRes))        fallas.add('procedimientos')
   if (fallo(ingredientsRes)) fallas.add('inventario')
+  if (fallo(conteosRes))     fallas.add('conteo')
   if (fallo(metaRes))        fallas.add('meta')
   if (fallo(ventasRes))      fallas.add('venta')
   if (fallo(tipDetailRes))   fallas.add('propinasDia')
@@ -215,6 +222,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
     invTotal,
     invLowStock,
     invOutStock,
+    conteos:          conteosRes.status === 'fulfilled' ? conteosRes.value : [],
     fallas:           [...fallas],
   }
 }
@@ -421,6 +429,7 @@ function Inicio() {
       diasSinCierre: alertaOk ? alertaOk.dias.length : null,
       turnosViejos:  alertaOk ? alertaOk.turnos.length : null,
       sinComprobar,
+      conteos:       status.conteos.map(c => ({ clave: `${c.local}-${c.area}`, area: NOMBRE_AREA[c.area] ?? c.area, local: c.localNombre, fecha: fechaLarga(c.fecha), que: c.que, reabierto: c.reabierto })),
       sueltasViejas,
     }, visibles)
   }, [status, statusFallo, alerta, isManager, role, pasado, sueltas])

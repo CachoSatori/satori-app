@@ -32,13 +32,15 @@ export interface Pendiente {
  * se marca «sin comprobar» y el Inicio nunca dice «Todo en orden».
  */
 export type Senal = 'caja' | 'movimientos' | 'cierres' | 'propinas' | 'inventario' | 'procedimientos'
+  // Mig 307: conteos sin cerrar por el jefe del área.
+  | 'conteo'
   // Las de los 3 números del día: no generan pendientes, pero si fallan tampoco hay «Todo en orden».
   | 'venta' | 'meta' | 'propinasDia' | 'cajaDia'
 
 /** Módulo de cada lectura: la falla solo cuenta si el rol ve ese módulo. */
 const MODULO_DE_SENAL: Record<Senal, string> = {
   caja: 'cash', movimientos: 'cash', cierres: 'cash',
-  propinas: 'tips', inventario: 'inventario', procedimientos: 'sops',
+  propinas: 'tips', inventario: 'inventario', conteo: 'inventario', procedimientos: 'sops',
   venta: 'dashboard', meta: 'dashboard', propinasDia: 'tips', cajaDia: 'cash',
 }
 
@@ -47,6 +49,11 @@ export const TODAS_LAS_SENALES = Object.keys(MODULO_DE_SENAL) as Senal[]
 
 /** Id del pendiente que avisa que algo no se pudo comprobar. */
 export const ID_SIN_COMPROBAR = 'sin-comprobar'
+
+/** Un aviso del cierre del conteo. `area` y `local` ya vienen con su nombre. */
+export interface ConteoPendiente { clave: string; area: string; local: string; fecha: string; que: 'sin_cerrar' | 'correo'; reabierto: boolean }
+/** Inventario → «🗂 Ver conteos». */
+export const RUTA_VER_CONTEOS = '/inventario?vista=dashboard'
 
 /** Las señales que ya trae el Inicio. `null` = el rol no la ve: no se muestra. */
 export interface SenalesInicio {
@@ -63,6 +70,8 @@ export interface SenalesInicio {
   diasSinCierre:  number | null
   /** Turnos de Caja de días anteriores que siguen abiertos (`calcularAlertaCierres().turnos`). */
   turnosViejos:   number | null
+  /** 307: áreas que el jefe no cerró (desde la noche del día del conteo) y cierres cuyo correo no salió. */
+  conteos?:       readonly ConteoPendiente[]
   /** Señales cuya lectura falló (B5): no se calculan y se avisa «sin comprobar». */
   sinComprobar?:  readonly Senal[]
   /** Facturas electrónicas sueltas de más de 7 días (lo rojo de esa fila). Solo viene si el rol las ve. */
@@ -145,6 +154,13 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
     out.push({ id: 'sueltas-viejas', modulo: 'inventario', path: RUTA_SUELTAS, tono: 'malo',
       texto: 'Revisar las facturas sueltas', detalle: `${s.sueltasViejas.total} en total: ${s.sueltasViejas.detalle}`,
       estado: `${s.sueltasViejas.viejas} de más de 7 días` })
+  }
+
+  // ── Conteo: el jefe del área no cerró, o cerró y el correo al contador no salió (mig 307) ──
+  if (ok('conteo')) for (const c of s.conteos ?? []) {
+    add({ id: `conteo-${c.que}-${c.clave}`, modulo: 'inventario', path: RUTA_VER_CONTEOS, tono: 'malo',
+      texto: c.que === 'correo' ? `El correo del conteo de ${c.area} no salió: reenvialo` : c.reabierto ? `${c.area} no volvió a cerrar el conteo que se reabrió` : `${c.area} no cerró el conteo`,
+      detalle: `${c.local}, conteo del ${c.fecha}`, estado: c.que === 'correo' ? 'correo sin enviar' : 'sin cerrar' })
   }
 
   // ── Semana (los lunes) ──

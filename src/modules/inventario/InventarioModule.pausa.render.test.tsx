@@ -11,6 +11,8 @@ const H = vi.hoisted(() => ({
   profile: { id: 'u-ficticio', role: 'owner' } as { id: string; role: string },
   getIngredients: vi.fn(), getMovements: vi.fn(), getLocalesCorreo: vi.fn(),
 }))
+// 307: por defecto, una base sin el cierre del jefe (nada cambia en estas pruebas)
+vi.mock('../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ ok: false, falta: true, error: '' }), cierreReabrir: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: H.profile }) }))
 vi.mock('../../shared/api/inventario', () => ({ getIngredients: H.getIngredients, getMovements: H.getMovements }))

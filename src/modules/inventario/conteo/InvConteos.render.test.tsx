@@ -10,6 +10,8 @@ const H = vi.hoisted(() => ({
   lugaresLeer: vi.fn(), ubicarPendientes: vi.fn(),
 }))
 const H_CONSUMO = vi.hoisted(() => vi.fn())
+// 307: por defecto, una base sin el cierre del jefe (nada cambia en estas pruebas)
+vi.mock('../../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ ok: false, falta: true, error: '' }), cierreReabrir: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))

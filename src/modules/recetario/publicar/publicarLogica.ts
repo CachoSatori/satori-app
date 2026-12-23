@@ -221,6 +221,7 @@ export function resultadoTexto(r: string): { ok: boolean; texto: string } {
       return { ok: false, texto: 'No la publicaste porque la revisaste vos: la publica el dueño.' }
     case 'cambio_despues': return { ok: false, texto: 'El jefe la mandó de nuevo mientras la mirabas: no se publicó. Ya está la última, con lo que cambió: revisala y publicala.' }
     case 'borrador_propio': return { ok: false, texto: 'Tenés un borrador propio de esta ficha: no se publicó para no pisarlo.' }
+    case 'falta_confirmar_alergenos': return { ok: false, texto: 'La ficha dice qué alérgenos tiene y falta confirmar algo de lo que lleva: confirmalo en «Alérgenos» y publicala de nuevo.' }
     case 'falta_tipo_de_cambio': return { ok: false, texto: 'Esta ficha ya estaba publicada: falta decir qué es el cambio.' }
     case 'no_es_contenido': return { ok: false, texto: 'El jefe no mandó una receta para publicar: sacala de uso o devolvésela.' }
     case 'no_enviada': return { ok: false, texto: 'El jefe la volvió a abrir: todavía no está enviada.' }
@@ -237,7 +238,11 @@ export function parsearResultadoLote(d: unknown): ResultadoLote | null {
   if (!str(r.lote) || !Array.isArray(r.filas)) return null
   return {
     lote: String(r.lote), publicadas: num(r.publicadas) ?? 0, repetido: r.repetido === true,
-    filas: r.filas.map(f => ({ propuesta: String(o(f).propuesta ?? ''), resultado: String(o(f).resultado ?? 'error') })),
+    filas: r.filas.map(f => ({
+      propuesta: String(o(f).propuesta ?? ''),
+      // 311: publicar frena con P0311 y la 299 lo devuelve como «error» con el código adelante
+      resultado: String(o(f).detalle ?? '').startsWith('P0311') ? 'falta_confirmar_alergenos' : String(o(f).resultado ?? 'error'),
+    })),
   }
 }
 

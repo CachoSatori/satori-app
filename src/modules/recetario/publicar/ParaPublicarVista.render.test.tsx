@@ -32,6 +32,9 @@ vi.mock('../../../shared/api/recetarioPublicar', () => ({
   activarEnLocal: (...a: unknown[]) => H.activar(...a),
 }))
 
+const A = vi.hoisted(() => ({ leer: async (): Promise<unknown> => ({ ok: false, error: 'x' }) }))
+vi.mock('../../../shared/api/recetarioAlergenos', () => ({ leerAlergenos: () => A.leer() }))
+
 import ParaPublicarVista from './ParaPublicarVista'
 
 function armar(puede: boolean, extra: Record<string, unknown>[] = []) {
@@ -50,6 +53,24 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('Para publicar · dueño o contador', () => {
+  it('alérgenos sin confirmar: avisa adentro, no desmarca ni frena; sin poder leerlos, también avisa', async () => {
+    H.lista = armar(true)
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('propuesta-p0'))
+    expect(screen.getByTestId('alergenos-falta').textContent).toContain('no se pudo leer')
+    expect(screen.getByTestId('publicar-marcadas').textContent).toBe('Publicar las 8 marcadas')
+    cleanup()
+    const ids = H.lista.propuestas[0].ahora.map(l => l.clave.slice(2))
+    const insumos = (confirmado: boolean) => ids.map(id => ({ id, nombre: id, alergenos: [], confirmado, confirmadoEn: null, confirmadoPor: null, recetas: 1, publicadas: 0 }))
+    for (const [si, n] of [[false, 1], [true, 0]] as const) {
+      A.leer = async () => ({ ok: true, dato: { puedeConfirmar: true, insumos: insumos(si), fichas: new Map(ids.map(id => [id, { confirmada: si }])) } })
+      render(<ParaPublicarVista />)
+      fireEvent.click(await screen.findByTestId('propuesta-p0'))
+      await act(async () => {})
+      expect(screen.queryAllByTestId('alergenos-falta')).toHaveLength(n)
+      cleanup()
+    }
+  })
   it('vienen 8 marcadas; la del aviso no; un toque publica las 8 en UN lote y «Deshacer» manda ese lote', async () => {
     H.lista = armar(true)
     H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 8, repetido: false,

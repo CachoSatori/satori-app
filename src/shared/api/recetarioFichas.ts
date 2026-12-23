@@ -8,6 +8,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { leerTodo } from './invCompras'
+import { leerAlergenos } from './recetarioAlergenos'
 import {
   armarFichas, clavesDePlata,
   type FichaVista, type ImportacionFila, type InsumoFila, type LineaFila, type RecetaFila, type VersionFila,
@@ -36,7 +37,7 @@ const ERROR = 'No se pudieron leer las fichas. Probá de nuevo en un rato.'
 
 export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
   try {
-    const [recetas, categorias, versiones, lineas, insumos, importacion] = await Promise.all([
+    const [recetas, categorias, versiones, lineas, insumos, importacion, alergenos] = await Promise.all([
       leerTodo((d, h) => sb.from('inv_recetas').select(COLS_RECETAS).order('id').range(d, h)),
       leerTodo((d, h) => sb.from('inv_receta_categorias').select(COLS_CATEGORIAS).order('id').range(d, h)),
       leerTodo((d, h) => sb.from('inv_receta_versiones').select(COLS_VERSIONES).is('location_id', null).order('id').range(d, h)),
@@ -45,6 +46,7 @@ export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
       puedeVerOrigen(rol)
         ? leerTodo((d, h) => sb.from('inv_receta_importacion').select(COLS_IMPORTACION).order('receta_id').range(d, h))
         : Promise.resolve(null),
+      leerAlergenos(),   // si falla, las fichas se ven igual y dicen «falta confirmar»
     ])
     if (!recetas || !categorias || !versiones || !lineas || !insumos || (puedeVerOrigen(rol) && !importacion)) {
       return { ok: false, error: ERROR }
@@ -66,6 +68,7 @@ export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
         lineas: lineas as unknown as LineaFila[],
         insumos: insumos as unknown as InsumoFila[],
         importacion: importacion as unknown as ImportacionFila[] | null,
+        alergenos: alergenos.ok ? alergenos.dato.fichas : null,
       }),
     }
   } catch {

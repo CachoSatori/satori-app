@@ -9,6 +9,8 @@
  * entraron = líneas de origen − líneas del borrador, sin excepción.
  */
 
+import type { AlergenosFicha } from '../alergenos/alergenosLogica'
+
 export type Area = 'cocina' | 'sushi' | 'barra'
 export type TipoReceta = 'plato' | 'preparacion' | 'reventa'
 export type EstadoFicha = 'publicada' | 'borrador' | 'sin_escribir'
@@ -108,7 +110,8 @@ export interface FichaVista {
   vigenteDesde: string | null
   rinde: string | null
   pasos: string[]
-  alergenosPorConfirmar: boolean
+  /** 311: lo dice la base. null = no se pudo leer: se muestra «falta confirmar», nunca «no tiene». */
+  alergenos: AlergenosFicha | null
   lineas: LineaVista[]
   /** null = quien mira no puede leer la ficha de origen (el manager): no se sabe, nunca «completa». */
   afuera: LineaAfuera[] | null
@@ -200,6 +203,8 @@ export interface Entrada {
   insumos: InsumoFila[]
   /** null = quien mira no lee la 248 (el manager). [] = la lee y no hay nada importado. */
   importacion: ImportacionFila[] | null
+  /** 311: alérgenos por receta. Sin leer, null. */
+  alergenos?: ReadonlyMap<string, AlergenosFicha> | null
 }
 
 export function armarFichas(e: Entrada): FichaVista[] {
@@ -242,7 +247,7 @@ export function armarFichas(e: Entrada): FichaVista[] {
     return {
       id: r.id, nombre: r.nombre, area: r.area, tipo: r.tipo, categoria: r.categoria, activa: r.activa,
       estado, numero: v?.numero ?? null, vigenteDesde: v?.vigente_desde ?? null, rinde,
-      pasos: pasosTexto(v?.pasos), alergenosPorConfirmar: !v || v.alergenos === null,
+      pasos: pasosTexto(v?.pasos), alergenos: e.alergenos?.get(r.id) ?? null,
       lineas, afuera, origen,
     }
   }).sort((a, b) => ORDEN_AREA[a.area] - ORDEN_AREA[b.area] || a.nombre.localeCompare(b.nombre, 'es'))

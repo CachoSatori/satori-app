@@ -77,6 +77,28 @@ describe('Recetario → Fichas', () => {
     expect(screen.queryByRole('button', { name: /Con líneas afuera/ })).toBeNull()
   })
 
+  it('alérgenos: publicada sin confirmar lo dice en la lista y adentro; confirmada, no; sin leer, falta confirmar', async () => {
+    const base = H.entrada
+    const f = { publicada: true, contiene: [], preparaciones: 0, dudas: false }
+    H.entrada = { ...base,
+      versiones: base.versiones.map(v => ({ ...v, estado: 'publicada', numero: 1, vigente_desde: '2026-12-20T12:00:00Z', alergenos: [] })),
+      alergenos: new Map([['a', { ...f, confirmada: false, faltan: 1 }], ['t', { ...f, confirmada: true, faltan: 0 }]]) }
+    render(<FichasVista rol="owner" />)
+    await screen.findByTestId('cnt-total')
+    expect(within(screen.getByTestId('ficha-a')).getByTestId('ficha-alergenos-falta').textContent).toContain('falta confirmar')
+    expect(within(screen.getByTestId('ficha-t')).queryByTestId('ficha-alergenos-falta')).toBeNull()
+    fireEvent.click(screen.getByTestId('ficha-a'))
+    expect(screen.getByTestId('ficha-alergenos').textContent).toBe('Alérgenos: falta confirmar (1 ingrediente sin confirmar)')
+    fireEvent.click(screen.getByTestId('ficha-t'))
+    expect(screen.getByTestId('ficha-alergenos').textContent).toContain('ninguno de los 14')
+    cleanup()
+    H.entrada = { ...H.entrada, alergenos: null }
+    render(<FichasVista rol="owner" />)
+    await screen.findByTestId('cnt-total')
+    expect(screen.getAllByTestId('ficha-alergenos-falta')).toHaveLength(2)
+    H.entrada = base
+  })
+
   it('filtros: «Sin escribir» deja solo la preparación; «Barra», solo el trago', async () => {
     render(<FichasVista rol="owner" />)
     await screen.findByTestId('cnt-total')

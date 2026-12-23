@@ -1,0 +1,28 @@
+/* Recetario → «Alérgenos». Celular primero: todo lo que se toca mide 44 px o más. */
+.alg-vista { padding: 1rem 1.25rem; max-width: 720px; }
+.alg-resumen { margin: 0 0 0.25rem; font-size: 0.95rem; }
+.alg-nota { margin: 0 0 0.5rem; font-size: 0.78rem; color: var(--c-gris); }
+.alg-filtros { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
+.alg-filtros input { flex: 1 1 150px; min-width: 130px; min-height: 44px; padding: 0.35rem 0.6rem; font-size: 1rem; }
+.alg-chip { min-height: 44px; padding: 0.3rem 0.8rem; border-radius: 999px; border: 1px solid var(--c-linea); background: transparent;
+  color: inherit; font: inherit; font-size: 0.82rem; cursor: pointer; }
+.alg-chip[aria-pressed='true'] { background: var(--c-oro); border-color: var(--c-oro); color: var(--c-fondo, #fff); }
+.alg-btn { min-height: 44px; padding: 0.5rem 0.9rem; border-radius: 8px; border: 1px solid var(--c-linea); background: transparent; color: inherit;
+  font: inherit; font-size: 0.88rem; cursor: pointer; }
+.alg-btn.fuerte { background: var(--c-oro); border-color: var(--c-oro); color: var(--c-fondo, #fff); }
+.alg-vista button:disabled { opacity: 0.45; cursor: default; }
+/* El aviso se queda a la vista al bajar por la lista: ahí está «Deshacer». */
+.alg-aviso { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; padding: 0.5rem 0.7rem;
+  border: 1px solid var(--c-oro); border-radius: 8px; background: var(--c-fondo, #fff); font-size: 0.85rem; }
+.alg-aviso.error { border-color: var(--c-laca, #b33); }
+.alg-aviso span { flex: 1; }
+.alg-lista { list-style: none; margin: 0; padding: 0; }
+.alg-lista li { padding: 0.8rem 0; border-bottom: 1px solid var(--c-linea); }
+.alg-lista .alg-nota { margin: 0; }
+.alg-nombre { font-weight: 600; overflow-wrap: anywhere; }
+.alg-estado { margin-top: 0.2rem; font-size: 0.82rem; }
+.alg-estado b { color: var(--c-oro-texto); }
+.alg-acciones { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.55rem; }
+.alg-opciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.55rem; }
+.alg-opciones .alg-chip { border-radius: 10px; text-align: left; }
+.alg-opciones small { display: block; font-size: 0.68rem; opacity: 0.8; }

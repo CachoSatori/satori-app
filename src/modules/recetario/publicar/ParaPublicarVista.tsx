@@ -19,6 +19,8 @@ import {
   motivoSacarDeUso, pideSacarDeUso, resultadoTexto, resumenCambios,
   type Eleccion, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
+import { leerAlergenos } from '../../../shared/api/recetarioAlergenos'
+import { faltanDeLineas, type DatosAlergenos } from '../alergenos/alergenosLogica'
 import './publicar.css'
 
 type Vista = 'enviada' | 'devuelta' | 'publicada'
@@ -129,6 +131,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   // El lote que se mandó y todavía no tuvo respuesta: el reintento de LO MISMO va con el mismo id (la 292 no repite).
   const pendiente = useRef<{ lote: string; firma: string } | null>(null)
   const vivo = useRef(true)
+  // 311: solo para avisar. Sin leerlo, el detalle dice que se tomen como sin confirmar.
+  const [alergenos, setAlergenos] = useState<DatosAlergenos | null>(null)
+  useEffect(() => { let v = true; void leerAlergenos().then(r => { if (v && r.ok) setAlergenos(r.dato) }); return () => { v = false } }, [])
   const setOcupado = (o: boolean) => { setOcupadoAca(o); onOcupado(o) }
 
   const cargar = useCallback(async (): Promise<ListaPropuestas | null> => {
@@ -342,7 +347,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
               </button>
             </div>
             {abierta === p.id && (
-              <Detalle p={p} puede={puede} ocupado={ocupado || sinSenal}
+              <Detalle p={p} puede={puede} ocupado={ocupado || sinSenal} faltan={faltanDeLineas(p.ahora, alergenos)}
                 onPublicar={() => pedirPublicar([p.id])} onDevolver={m => void devolver(p, m)} onSacar={() => void sacar(p)} />
             )}
           </li>
@@ -383,8 +388,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   )
 }
 
-function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
-  p: Propuesta; puede: boolean; ocupado: boolean
+function Detalle({ p, puede, ocupado, faltan, onPublicar, onDevolver, onSacar }: {
+  p: Propuesta; puede: boolean; ocupado: boolean; faltan: string[] | null
   onPublicar: () => void; onDevolver: (motivo: string) => void; onSacar: () => void
 }) {
   const [devolviendo, setDevolviendo] = useState(false)
@@ -440,6 +445,13 @@ function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
           <div style={{ fontWeight: 600 }}>Avisos</div>
           <ul style={{ margin: '0.15rem 0 0 1.1rem', padding: 0 }}>{p.avisos.map((a, i) => <li key={i}>{a.texto}</li>)}</ul>
         </div>
+      )}
+
+      {p.ahora.length > 0 && (faltan === null || faltan.length > 0) && (
+        <p data-testid="alergenos-falta" style={{ margin: '0.5rem 0 0', color: 'var(--c-oro-texto)' }}>
+          ⚠ Alérgenos: falta confirmar{faltan === null ? ' (no se pudo leer el detalle)' : ` ${faltan.slice(0, 4).join(', ')}${faltan.length > 4 ? ` y ${faltan.length - 4} más` : ''}`}.
+          {esPublicable(p) && ' Se puede publicar igual: la ficha va a decir «falta confirmar» hasta que el dueño los confirme.'}
+        </p>
       )}
 
       {puede && enviada && !devolviendo && !confirmarSacar && (

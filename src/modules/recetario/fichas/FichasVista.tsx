@@ -9,6 +9,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { getFichas, puedeVerOrigen } from '../../../shared/api/recetarioFichas'
+import { fichaTexto } from '../alergenos/alergenosLogica'
 import {
   cantidadTexto, contar, estadoTexto, filtrar,
   type Area, type FichaVista, type Filtro,
@@ -102,6 +103,9 @@ export default function FichasVista({ rol }: { rol: string }) {
               <span>
                 <span style={{ fontWeight: 600 }}>{f.nombre}</span>
                 <span style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}> · {TIPO_TXT[f.tipo]} de {AREA_TXT[f.area]}{f.activa ? '' : ' · inactiva'}</span>
+                {f.estado === 'publicada' && !fichaTexto(f.alergenos).ok && (
+                  <span data-testid="ficha-alergenos-falta" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--c-oro-texto)' }}>⚠ Alérgenos: falta confirmar</span>
+                )}
               </span>
               <span data-testid="ficha-estado" style={{ fontSize: '0.75rem', whiteSpace: 'nowrap',
                 color: (f.afuera?.length ?? 0) > 0 || f.estado === 'sin_escribir' ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
@@ -169,7 +173,7 @@ function Detalle({ f }: { f: FichaVista }) {
         </details>
       )}
       <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--c-gris)' }}>
-        {f.alergenosPorConfirmar ? 'Alérgenos: por confirmar' : 'Alérgenos: confirmados'}
+        <span data-testid="ficha-alergenos" style={fichaTexto(f.alergenos).ok ? undefined : { color: 'var(--c-oro-texto)' }}>Alérgenos: {fichaTexto(f.alergenos).texto}</span>
         {f.categoria ? ` · Categoría: ${f.categoria}` : ''}
         {f.estado === 'publicada' && f.vigenteDesde ? ` · vigente desde ${fechaCR(f.vigenteDesde)}` : ''}
       </div>

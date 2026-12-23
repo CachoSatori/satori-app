@@ -553,7 +553,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
             {f.pasos.length > 0 ? <ol className="rj-pasos">{f.pasos.map((p, i) => <li key={i}>{p}</li>)}</ol> : <p className="cnt-nota">Sin pasos escritos.</p>}
             {f.cuidado.length > 0 && <><span className="rj-etq">Cuidado</span><ul className="rj-pasos">{f.cuidado.map((p, i) => <li key={i}>{p}</li>)}</ul></>}
             {f.pasosOcultos > 0 && <p className="cnt-nota" data-testid="rj-ocultos">{f.pasosOcultos === 1 ? 'Un texto' : `${f.pasosOcultos} textos`} de la ficha no se muestra{f.pasosOcultos === 1 ? '' : 'n'} acá porque habla{f.pasosOcultos === 1 ? '' : 'n'} de montos: lo ve el dueño.</p>}
-            <p className="cnt-nota">Alérgenos: {f.alergenosPorConfirmar ? 'por confirmar' : 'cargados'}</p>
+            <p className="cnt-nota">Alérgenos: {f.alergenosPorConfirmar ? 'falta confirmar. No le digas a un cliente que no tiene.' : 'anotados en la ficha. Antes de responderle a un cliente, preguntale a gerencia si están confirmados.'}</p>
           </details>
         </div>
       )}

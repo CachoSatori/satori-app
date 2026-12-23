@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import type { Guardado, ResultadoJefe } from '../../../shared/api/recetarioJefe'
 import {
-  baseUnidad, buscar, conSusPlatos, dudas, esPlato, estadoTexto, faltan, lineaLista, medidaDeNuevo, medidaPreparacion, muyLejos, NOMBRE_MEDIDA,
+  baseUnidad, buscar, conSusPlatos, dudas, esPlato, estadoTexto, faltan, lineaLista, medidaDeNuevo, medidaPreparacion, muyLejos, notaPorciones, NOMBRE_MEDIDA,
   NOMBRE_U, ordenar, PORCIONES_MAX, revisionInicial, sinEscribir, sugerencias, textoFaltan, UNIDADES_RINDE, unidadesDe, unidadesPreparacion,
   unidadPreferida, type AccionJefe, type AreaJefe, type DatosJefe, type FichaJefe, type LineaRev, type Pendiente, type Pestana,
   type Ref, type Revision,
@@ -460,6 +460,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
 
   /** La medida que viene elegida: la suya, o la del rinde si es una preparación. */
   const unidadDeRef = (ref: Ref): UnidadReceta => (esPlato(ref) ? 'porcion' : ref.tipo === 'insumo' ? unidadPreferida(ref.id, ref.medida, datos.fichas ?? []) : medidaDeRef(ref) ?? 'g')
+  const porcionesDe = (ref: Ref | null) => (ref?.tipo === 'sub' ? datos.platos?.find(p => p.id === ref.id)?.porciones ?? null : null)
   const medidaDeRef = (ref: Ref): BaseInsumo | null => (ref.tipo === 'sub' ? medidaPreparacion(ref.id, datos.fichas ?? []) : ref.medida)
   /** Pone un ingrediente nuevo, con su medida: en el renglón sin resolver o como renglón agregado. */
   const ponerNuevo = (linea: LineaRev | null, nombre: string, medida: BaseInsumo) => {
@@ -521,7 +522,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
         </div>
       )}
       {hoja?.tipo === 'cuanto' && lineaHoja && (
-        <HojaCuanto key={lineaHoja.k} linea={lineaHoja} medidaPrep={lineaHoja.ref?.tipo === 'sub' ? medidaDeRef(lineaHoja.ref) : null}
+        <HojaCuanto key={lineaHoja.k} linea={lineaHoja} medidaPrep={lineaHoja.ref?.tipo === 'sub' ? medidaDeRef(lineaHoja.ref) : null} porciones={porcionesDe(lineaHoja.ref)}
           onListo={(cantidad, unidad) => { ponerLinea(lineaHoja.k, { cantidad, unidad, noLleva: false, noSe: false, dudaTexto: null }); setHoja(null) }}
           onNoLleva={() => { ponerLinea(lineaHoja.k, { noLleva: true, noSe: false }); setHoja(null) }}
           onNoSe={() => { ponerLinea(lineaHoja.k, { noSe: true, noLleva: false, dudaTexto: null }); setHoja(null) }}
@@ -678,8 +679,8 @@ function Teclas({ texto, onTexto }: { texto: string; onTexto: (t: string) => voi
 }
 const leer = (t: string): number | null => { const x = t.replace(',', '.'); return /^\d+(\.\d+)?$/.test(x) && Number(x) > 0 ? Number(x) : null }
 
-function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, onCerrar }: {
-  linea: LineaRev; medidaPrep: BaseInsumo | null; onListo: (c: number | null, u: UnidadReceta) => void; onNoLleva: () => void; onNoSe: () => void; onCambiar: () => void; onCerrar: () => void
+function HojaCuanto({ linea, medidaPrep, porciones, onListo, onNoLleva, onNoSe, onCambiar, onCerrar }: {
+  linea: LineaRev; medidaPrep: BaseInsumo | null; porciones: number | null; onListo: (c: number | null, u: UnidadReceta) => void; onNoLleva: () => void; onNoSe: () => void; onCambiar: () => void; onCerrar: () => void
 }) {
   const medida = linea.ref?.tipo === 'sub' || !linea.ref ? null : linea.ref.medida
   const plato = esPlato(linea.ref)
@@ -729,7 +730,7 @@ function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, 
             ))}
           </div>}
           <p className="cnt-nota" data-testid="rj-nota-medida">
-            {plato ? '1 porción = el plato como se vende solo. Si lleva la mitad, 0,5.' : medida ? `Solo su medida (${NOMBRE_MEDIDA[medida]}).` : !medidaPrep ? 'Peso, volumen o unidades.'
+            {plato ? notaPorciones(porciones) : medida ? `Solo su medida (${NOMBRE_MEDIDA[medida]}).` : !medidaPrep ? 'Peso, volumen o unidades.'
               : baseUnidad(unidad) === medidaPrep ? `Esta preparación rinde en ${NOMBRE_MEDIDA[medidaPrep]}.`
                 : `Esta preparación rinde en ${NOMBRE_MEDIDA[medidaPrep]}. Si la usan en ${NOMBRE_MEDIDA[baseUnidad(unidad) ?? 'g']}, ponelo así: después va a hacer falta la equivalencia.`}
           </p>

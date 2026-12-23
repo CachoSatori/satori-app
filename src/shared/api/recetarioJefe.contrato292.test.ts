@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest'
 const raiz = path.resolve(__dirname, '../../..')
 const leer = (r: string) => fs.readFileSync(path.join(raiz, r), 'utf8')
 const sql = leer('supabase/migrations/292_recetario_revisar_publicar.sql')
-const sql312 = leer('supabase/migrations/312_recetario_plato_en_plato.sql')   // suma claves a las mismas respuestas
+const todo312 = leer('supabase/migrations/312_recetario_plato_en_plato.sql')
+const sql312 = todo312.slice(todo312.indexOf('-- ── 4. '), todo312.indexOf('-- ── 5. '))   // la revisión del jefe: suma claves a las mismas respuestas
 const cliente = leer('src/shared/api/recetarioJefe.ts')
 const parser = leer('src/modules/recetario/jefe/jefeLogica.ts')
 

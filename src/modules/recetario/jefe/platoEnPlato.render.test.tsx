@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import RecetasRevisar, { type FuenteJefe } from './RecetasRevisar'
-import { buscar, conSusPlatos, contenido, lineaLista, parsearDatosJefe, revisionInicial, sugerencias, type LineaRev } from './jefeLogica'
+import { buscar, conSusPlatos, contenido, lineaLista, parsearDatosJefe, revisionInicial, notaPorciones, sugerencias, type LineaRev } from './jefeLogica'
 import { textoCantidad } from './revisionLocal'
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -29,6 +29,7 @@ const RESPUESTA = {
   platos: [
     { id: ID(10), nombre: 'Combo ficticio', area: 'cocina', publicada: false, porciones: 1 },
     { id: ID(11), nombre: 'Rollo ficticio', area: 'cocina', publicada: false, porciones: 1 },
+    { id: ID(14), nombre: 'Tanda ficticia', area: 'cocina', publicada: true, porciones: 4 },
     { id: ID(13), nombre: 'Bandeja ficticia', area: 'cocina', publicada: true, porciones: null },
   ],
 }
@@ -86,6 +87,14 @@ describe('elegir un plato como componente', () => {
     expect(b.disabled).toBe(true)
     expect(b.textContent).toMatch(/cuántas porciones rinde/)
   })
+  it.each([['rollo', /Rollo ficticio \(plato\)/, '1 porción = el plato entero.'], ['tanda', /Tanda ficticia \(plato\)/, 'Su ficha rinde 4 porciones: 1 es una sola de esas, no la receta entera.']])(
+    'dice qué es «1 porción» según cuántas rinde la ficha (%s)', async (busca, boton, nota) => {
+      const { u } = await abrir(/Combo ficticio/)
+      await u.click(screen.getByTestId('rj-agregar'))
+      await u.type(screen.getByLabelText('Buscar otro'), busca)
+      await u.click(screen.getByRole('button', { name: boton }))
+      expect(screen.getByTestId('rj-nota-medida').textContent).toContain(nota)
+    })
   it('una preparación no ofrece platos', async () => {
     const { u } = await abrir(/Salsa ficticia/)
     await u.click(screen.getByTestId('rj-agregar'))
@@ -100,10 +109,11 @@ describe('lógica', () => {
     k: 'x', ref: { tipo: 'sub', id: ID(11), nombre: 'Rollo ficticio', publicada: false, plato: true }, cantidad: 1, unidad: 'porcion',
     noLleva: false, noSe: false, hueco: null, dicho: null, deEncuesta: false, antes: null, nota: null, ...x })
   it('un plato no se ofrece a sí mismo ni a una preparación', () => {
-    expect(conSusPlatos(combo, datos()).platos!.map(p => p.id)).toEqual([ID(11), ID(13)])
+    expect(conSusPlatos(combo, datos()).platos!.map(p => p.id)).toEqual([ID(11), ID(14), ID(13)])
     expect(conSusPlatos(salsa, datos()).platos).toEqual([])
     expect(buscar('ficticio', conSusPlatos(combo, datos())).filter(r => 'plato' in r)).toHaveLength(1)
   })
+  it('sin saber cuántas rinde, no dice que es el plato entero', () => { expect(notaPorciones(null)).toMatch(/^1 porción = una de las que rinde/) })
   it('con igual parecido gana la preparación', () => {
     const d = { insumos: [], preparaciones: [{ id: 'p', nombre: 'Algo ficticio', publicada: true }], platos: [{ id: 'q', nombre: 'Algo ficticio', publicada: true, porciones: 1 }] }
     expect(sugerencias('Algo ficticio', d).map(r => 'id' in r && r.id)).toEqual(['p', 'q'])

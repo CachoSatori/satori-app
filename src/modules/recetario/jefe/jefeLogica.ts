@@ -377,6 +377,13 @@ export function muyLejos(antes: { cantidad: number; unidad: UnidadReceta } | nul
   return y > 3 * x || y * 3 < x
 }
 
+/** Qué es «1 porción» de un plato que va adentro de otro: depende de cuántas rinde SU ficha. null = la tablet no lo sabe. */
+export function notaPorciones(rinde: number | null): string {
+  const media = 'Si lleva la mitad, 0,5.'
+  if (rinde === 1) return `1 porción = el plato entero. ${media}`
+  if (rinde === null) return `1 porción = una de las que rinde su ficha. ${media}`
+  return `Su ficha rinde ${String(rinde).replace('.', ',')} porciones: 1 es una sola de esas, no la receta entera. ${media}`
+}
 const refPlato = (p: PlatoJefe): Ref => ({ tipo: 'sub', id: p.id, nombre: p.nombre, publicada: p.publicada, plato: true, ...(p.porciones === null ? { sinPorciones: true } : {}) })
 /** Los platos que ESA ficha puede llevar: solo un plato lleva otros platos, y nunca a sí mismo. */
 export const conSusPlatos = (f: Pick<FichaJefe, 'id' | 'tipo'>, datos: DatosJefe): DatosJefe =>

@@ -3,7 +3,8 @@
 -- combos (los cuerpos quedan como antes), la aplica de nuevo, corre los casos, cada MUTACIÓN (función rota a propósito en una
 -- subtransacción que se deshace), mide P2 con el volumen de prod, comprueba que la vuelta atrás se frena con combos cargados
 -- y termina en un error que descarta todo. Nunca prod. Se arma con scripts/sql/312_pruebas.py.
--- Resultado: «312-OK …» o «312-FALLAN …». Todo ficticio, local p312a.
+-- Con la 309 en la base corren además los casos y mutaciones del costo; sin ella, se dice «sin la 309».
+-- Dos sesiones a la vez: scripts/sql/312_concurrencia.py. Resultado: «312-OK …» o «312-FALLAN …». Todo ficticio, local p312a.
 --
 -- Fichas: R rollo (1 porción, publicado, alérgeno pescado) · B bandeja (rinde 4 porciones, publicada, alérgenos por confirmar) ·
 -- D plato en borrador (1 porción) · S plato en borrador sin rinde · U plato en borrador que rinde 8 unidades · V reventa ·
@@ -26,9 +27,10 @@ select pg_temp.r('V01 vuelta atrás sin combos: mismas funciones (cuerpo, permis
                 full join _antes312 a on a.f = d.f where (a.h, a.sd) is distinct from (d.h, d.sd) or a.acl is distinct from d.acl)
   and (select count(*) from _tr312) = (select count(*) from pg_trigger where not tgisinternal and tgrelid::regclass::text like '%inv_receta%'));
 -- @@312@@
-select pg_temp.r('V02 las siete editadas conservan permisos y «security definer»; las nuevas no las ejecuta nadie de afuera',
+select pg_temp.r('V02 las editadas conservan permisos y «security definer»; las nuevas no las ejecuta nadie de afuera',
   not exists (select 1 from _antes312 a join pg_proc p on p.oid = to_regprocedure(a.f) where p.proacl::text is distinct from a.acl or p.prosecdef <> a.sd)
   and not exists (select 1 from unnest(array['public._recetario_plato_porciones(uuid,text)', 'public._recetario_plato_error(uuid,uuid,text,numeric,text)',
+        'public._recetario_version_viva(uuid)', 'public._recetario_plato_de_baja(uuid,text,date)', 'public._recetario_turno_publicar()',
         'public._recetario_linea_plato()', 'public._recetario_publica_plato()', 'public._recetario_tipo_plato()']) f
       where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute')));
 
@@ -208,6 +210,78 @@ begin
   if pg_temp.guardar('Y', 'D 1 porcion') ? 'error' then return false; end if;
   return pg_temp.no(pg_temp.tipo('D', 'preparacion'), 'no cambia de tipo') and pg_temp.no(pg_temp.tipo('Y', 'preparacion'), 'no cambia de tipo') and not (pg_temp.tipo('W', 'preparacion') ? 'error');
 end $f$;
+create function pg_temp.q_salio() returns boolean language plpgsql as $f$   -- lo que ya salió del combo queda libre: rinde y tipo
+declare v jsonb;
+begin
+  if pg_temp.hacer('Y', 'D 1 porcion, R 1 porcion') ? 'error' or pg_temp.hacer('Y', 'R 1 porcion') ? 'error' then return false; end if;
+  if pg_temp.hacer('D', 'IG 50 g', '8 ud')->>'resultado' is distinct from 'publicada' then return false; end if;
+  return not (pg_temp.tipo('D', 'preparacion') ? 'error');
+end $f$;
+create function pg_temp.q_vivo() returns boolean language plpgsql as $f$   -- un borrador y una versión que empieza después sí cuentan
+declare v uuid;
+begin
+  if pg_temp.guardar('Y', 'D 1 porcion') ? 'error' then return false; end if;
+  if not pg_temp.no(pg_temp.hacer('D', 'IG 50 g', '8 ud'), 'tiene que rendir en porciones') then return false; end if;
+  if pg_temp.guardar('D', 'IG 50 g') ? 'error' then return false; end if;
+  select w.id into v from public.inv_receta_versiones w where w.receta_id = pg_temp.k('Y') and w.estado = 'borrador';
+  if pg_temp.guardar('Y', 'R 1 porcion') ? 'error' or pg_temp.publicar('Y') ? 'error' or pg_temp.guardar('Y', 'D 1 porcion') ? 'error' then return false; end if;
+  select w.id into v from public.inv_receta_versiones w where w.receta_id = pg_temp.k('Y') and w.estado = 'borrador';
+  if pg_temp.como('OW', format('public.recetario_version_publicar(%L, now() + interval ''3 days'')', v)) ? 'error' then return false; end if;
+  return pg_temp.no(pg_temp.hacer('D', 'IG 50 g', '8 ud'), 'tiene que rendir en porciones') and pg_temp.no(pg_temp.tipo('D', 'preparacion'), 'no cambia de tipo');
+end $f$;
+create function pg_temp.q_baja() returns boolean language plpgsql as $f$   -- componente dado de baja (para todos o en el local): incompleto, dicho, y no se ofrece
+declare s jsonb;
+begin
+  if pg_temp.hacer('C', 'R 1 porcion, B 0.5 porcion') ? 'error' or pg_temp.confiable() <> 0.5 then return false; end if;
+  update public.inv_recetas set activa = false where id = pg_temp.k('B');
+  s := pg_temp.salud();
+  if (s->'metrica'->>'con_costo_confiable')::numeric <> 0 or (s->'grupos'->'datos_que_faltan'->>'frena')::numeric <> 0.5
+     or not exists (select 1 from jsonb_array_elements(s->'grupos'->'datos_que_faltan'->'items') x where x->>'tipo' = 'plato_de_baja' and x->>'receta_id' = pg_temp.k('B')::text
+                      and x->>'nombre' = 'Ficha Ficticia B 312' and x->'producto_id' = 'null') then return false; end if;
+  if exists (select 1 from jsonb_array_elements(pg_temp.fichas()->'platos') x where x->>'id' = pg_temp.k('B')::text) then return false; end if;
+  update public.inv_recetas set activa = true where id = pg_temp.k('B');
+  if pg_temp.confiable() <> 0.5 then return false; end if;
+  if pg_temp.como('OW', format('public.recetario_local_activar(%L, ''p312a'', false)', pg_temp.k('B'))) ? 'error' or pg_temp.confiable() <> 0 then return false; end if;
+  return not (pg_temp.como('OW', format('public.recetario_local_activar(%L, ''p312a'', true)', pg_temp.k('B'))) ? 'error') and pg_temp.confiable() = 0.5;
+end $f$;
+create function pg_temp.q_deshecha() returns boolean language plpgsql as $f$   -- alérgenos: una versión deshecha del componente no cuenta como confirmada
+declare v jsonb;
+begin
+  v := pg_temp.hacer('D', 'IG 50 g', '1 porcion', '-'); if v ? 'error' then return false; end if;
+  insert into public.inv_receta_retiros (version_id, motivo, lote_id, hecho_por) values ((v->>'version_id')::uuid, 'deshacer', pg_temp.k('L1'), pg_temp.k('OW'));
+  return pg_temp.no(pg_temp.hacer('Y', 'D 1 porcion', '1 porcion', '-'), 'falta publicar y confirmar');
+end $f$;
+-- el costo (309). R = 190 g de PG; una porción de B = 100 g; PG: ₡5,5 el kilo
+create function pg_temp.costo(p_codigo text, p_fecha date default null) returns jsonb language sql as $f$
+  select x from jsonb_array_elements(pg_temp.como('OW', format('public.inv_receta_costos(''p312a'', %L)', p_fecha))->'filas') x where x->>'codigo' = p_codigo $f$;
+create function pg_temp.q_costo() returns boolean language plpgsql as $f$   -- 190 + 50 + 20 = 260 g → ₡1,43; y dos combos + el mismo plato en dos medias: 520 + 190 = 710 g → ₡3,905
+begin
+  if pg_temp.hacer('C', 'R 1 porcion, B 0.5 porcion, IG 20 g') ? 'error' or pg_temp.hacer('C4', 'C 2 porcion, R 0.5 porcion, R 0.5 porcion') ? 'error' then return false; end if;
+  return pg_temp.costo('CC')->>'estado' = 'completo' and (pg_temp.costo('CC')->>'costo')::numeric = 1.43
+     and pg_temp.costo('CZ')->>'estado' = 'completo' and abs((pg_temp.costo('CZ')->>'costo')::numeric - 3.905) <= 0.005;
+end $f$;
+create function pg_temp.q_costo_unidades() returns boolean language plpgsql as $f$   -- v1 «100 g, 8 ud», v2 «1 porción», se deshace v2: nunca un costo de 1/8
+declare v jsonb;
+begin
+  if pg_temp.hacer('Z', 'IG 100 g', '8 ud') ? 'error' then return false; end if;
+  v := pg_temp.hacer('Z', 'IG 100 g', '1 porcion');
+  if pg_temp.hacer('C4', 'Z 1 porcion') ? 'error' or (pg_temp.costo('CZ')->>'costo')::numeric <> 0.55 then return false; end if;
+  insert into public.inv_receta_retiros (version_id, motivo, lote_id, hecho_por) values ((v->>'version_id')::uuid, 'deshacer', pg_temp.k('L1'), pg_temp.k('OW'));
+  v := pg_temp.costo('CZ');
+  return v->>'estado' = 'incompleto' and v->'costo' = 'null' and coalesce((v->>'al_menos')::numeric, 0) = 0
+     and exists (select 1 from jsonb_array_elements(v->'faltan') x where x->>'tipo' = 'preparacion_otra_medida' and x->>'id' = pg_temp.k('Z')::text);
+end $f$;
+create function pg_temp.q_costo_baja() returns boolean language plpgsql as $f$   -- componente dado de baja: incompleto y dice cuál
+declare v jsonb;
+begin
+  if pg_temp.hacer('C', 'R 1 porcion, B 0.5 porcion') ? 'error' then return false; end if;
+  update public.inv_recetas set activa = false where id = pg_temp.k('B');
+  v := pg_temp.costo('CC');
+  if v->>'estado' is distinct from 'incompleto' or v->'costo' <> 'null' or abs((v->>'al_menos')::numeric - 1.045) > 0.006
+     or not exists (select 1 from jsonb_array_elements(v->'faltan') x where x->>'tipo' = 'plato_de_baja' and x->>'id' = pg_temp.k('B')::text) then return false; end if;
+  return pg_temp.costo('CC', (now() at time zone 'America/Costa_Rica')::date - 1)->>'estado' is distinct from 'incompleto'
+      or not exists (select 1 from jsonb_array_elements(pg_temp.costo('CC', (now() at time zone 'America/Costa_Rica')::date - 1)->'faltan') x where x->>'tipo' = 'plato_de_baja');
+end $f$;
 -- la revisión del jefe
 create function pg_temp.jefe(p_ficha text, p_id text, p_lineas text) returns jsonb language sql as $f$
   select pg_temp.como('JC', format('public.recetario_jefe_guardar(null, ''cocina'', null, %L, %L, ''asi_lo_hacemos'', %L::jsonb, null, ''p312a'')', pg_temp.k(p_id), pg_temp.k(p_ficha),
@@ -300,7 +374,15 @@ begin
     ('q_platos', 'C19 la lista de platos para elegir: porciones o vacío, sin plata'),
     ('q_prep', 'C20 las preparaciones siguen igual'),
     ('q_importador', 'C21 el importador deja afuera la línea que nombra otro plato y no falla'),
-    ('q_freno', 'C22 la vuelta atrás se frena con un combo cargado o una revisión sin resolver')) x(q, caso) loop
+    ('q_freno', 'C22 la vuelta atrás se frena con un combo cargado o una revisión sin resolver'),
+    ('q_salio', 'C23 un plato que ya salió del combo puede cambiar de rinde y de tipo'),
+    ('q_vivo', 'C24 un borrador y una versión que empieza después sí lo frenan'),
+    ('q_baja', 'C25 componente dado de baja o sacado de uso en el local: incompleto en Salud, dicho por nombre, y no se ofrece'),
+    ('q_deshecha', 'C26 una versión deshecha del componente no confirma sus alérgenos'),
+    ('q_costo', 'F01 costo del combo, a mano: enteras, medias y combo dentro de combo, cada cosa una vez'),
+    ('q_costo_unidades', 'F02 costo: vuelve a valer un componente que rinde 8 «ud»: incompleto, nunca 1/8'),
+    ('q_costo_baja', 'F03 costo: componente dado de baja: incompleto; un día pasado no cambia')) x(q, caso)
+    where left(x.caso, 1) <> 'F' or to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null loop
     begin v := pg_temp.sin_rastro(c.q); v_e := null; exception when others then v := false; v_e := left(sqlstate || ': ' || sqlerrm, 200); end;
     perform pg_temp.r(c.caso, v, v_e);
   end loop;
@@ -324,17 +406,29 @@ insert into _mut312 values
  ('m13 sin tope de porciones', 'public._recetario_plato_error(uuid,uuid,text,numeric,text)', 'or p_cantidad > 100', '', 'q_tope'),
  ('m14 un plato dentro de una preparación', 'public._recetario_plato_error(uuid,uuid,text,numeric,text)', 'when v_padre is distinct from ''plato''', 'when false', 'q_tipos'),
  ('m15 sin disparador de línea', 'public._recetario_linea_plato()', 'if new.subreceta_id is null then', 'if true then', 'q_directo'),
+ ('m24 cuentan todas las versiones publicadas', 'public._recetario_version_viva(uuid)', 'v.id = public._recetario_vigente(v.receta_id, v.location_id, public._recetario_hoy())', 'true', 'q_salio'),
+ ('m25 los borradores no cuentan', 'public._recetario_version_viva(uuid)', 'v.estado in (''borrador'', ''propuesta'')', 'false', 'q_vivo'),
+ ('m26 la que empieza después no cuenta', 'public._recetario_version_viva(uuid)', 'v.vigente_desde > now()', 'false', 'q_vivo'),
+ ('m27 la baja general no se mira', 'public._recetario_plato_de_baja(uuid,text,date)', 'and not r.activa', 'and false', 'q_baja'),
+ ('m28 la baja del local no se mira', 'public._recetario_plato_de_baja(uuid,text,date)', 'and not l.activa', 'and false', 'q_baja'),
+ ('m29 Salud no mira la baja', 'public.inv_recetas_salud(text,integer)', 'where public._recetario_plato_de_baja(p.id, p_local, v_hoy)', 'where false', 'q_baja'),
+ ('m30 alérgenos de una versión deshecha', 'public._recetario_publica_plato()', 'where w.id = public._recetario_vigente(r.id, new.location_id, public._recetario_hoy())', 'where w.receta_id = r.id and w.estado = ''publicada''', 'q_deshecha'),
+ ('m31 costo: 8 «ud» como 8 porciones', 'public.inv_receta_costos(text,date,uuid)', '(s.tipo = ''plato'' and s.rinde_unidad <> ''porcion'')', 'false', 'q_costo_unidades'),
+ ('m32 costo: la tanda se cuenta igual', 'public.inv_receta_costos(text,date,uuid)', '(s.rinde_unidad = ''porcion'' and not public._recetario_plato_de_baja(s.id, p_local, v_f))', 'true', 'q_costo_baja'),
+ ('m33 costo: la baja no se mira', 'public.inv_receta_costos(text,date,uuid)', 'when s.tipo = ''plato'' and public._recetario_plato_de_baja(s.id, p_local, v_f) then', 'when false then', 'q_costo_baja'),
+ ('m34 costo: la baja de hoy cambia el pasado', 'public._recetario_plato_de_baja(uuid,text,date)', 'and p_dia >= public._recetario_hoy()', '', 'q_costo_baja'),
  ('m16 el combo se publica con un componente sin porciones', 'public._recetario_publica_plato()', 'and public._recetario_plato_porciones(r.id, new.location_id) is null', 'and false', 'q_rinde_despues'),
  ('m17 el componente cambia de rinde estando en un combo', 'public._recetario_publica_plato()', 'if new.rinde_unidad is distinct from ''porcion'' or new.rinde_cantidad is null then', 'if false then', 'q_rinde_despues'),
  ('m18 alérgenos: solo los propios', 'public._recetario_alergenos_derivados(uuid)', 'where l.subreceta_id is not null and vs.nivel < 5', 'where false and l.subreceta_id is not null and vs.nivel < 5', 'q_alergenos'),
  ('m19 alérgenos declarados sin confirmar los del componente', 'public._recetario_publica_plato()', 'if new.alergenos is not null then', 'if false then', 'q_alergenos_sin_confirmar'),
- ('m20 cambia de tipo estando en otro', 'public._recetario_tipo_plato()', 'old.tipo = ''plato'' and new.tipo <> ''plato''', 'false', 'q_tipo_cambia'),
+ ('m20 cambia de tipo estando en otro', 'public._recetario_tipo_plato()', 'if old.tipo <> ''plato'' or new.tipo = ''plato'' then', 'if true then', 'q_tipo_cambia'),
  ('m21 el jefe manda cualquier cosa', 'public._recetario_contenido_normalizar(uuid,jsonb)', 'v_nom := public._recetario_plato_error(p_receta, (x->>''subreceta_id'')::uuid, v_u, v_cant, null);', 'v_nom := null;', 'q_jefe_no'),
  ('m22 la revisión no dice que es un plato', 'public._recetario_contenido_json(jsonb)', '''subreceta_tipo'', s.tipo,', '', 'q_jefe'),
- ('m23 la lista trae también preparaciones', 'public.recetario_jefe_fichas(text,text,uuid,text)', 'where p.tipo = ''plato'' and p.activa', 'where p.activa', 'q_platos');
+ ('m23 la lista trae también preparaciones', 'public.recetario_jefe_fichas(text,text,uuid,text)', 'where p.tipo = ''plato'' and not', 'where not', 'q_platos');
 do $mut$
 declare m record; v_def text; v boolean; v_e text;
 begin
+  if to_regprocedure('public.inv_receta_costos(text,date,uuid)') is null then delete from _mut312 where q like 'q_costo%'; end if;
   for m in select * from _mut312 order by mut loop
     v := null; v_e := '';
     begin
@@ -381,13 +475,14 @@ begin
 end $p2$;
 
 do $fin$
-declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text;
+declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text; c boolean := to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null; v_en int := 29; v_em int := 30;
 begin
+  if c then v_en := 32; v_em := 34; end if;
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || detalle || ']', ''), ' | ') filter (where not ok) into v_ok, v_n, v_mal from _r312;
   select count(*) filter (where cae), string_agg(mut, ' | ') filter (where cae is not true) into v_mut, v_mm from _m312;
-  if v_ok < v_n or v_n <> 25 or v_mut <> 23 then
-    raise exception '312-FALLAN: % de % (esperados 25) · % · mutaciones que muerden % de 23 · % · P2 %', v_ok, v_n, v_mal, v_mut, v_mm, current_setting('t312.p2', true);
+  if v_ok < v_n or v_n <> v_en or v_mut <> v_em then
+    raise exception '312-FALLAN: % de % (esperados %) · % · mutaciones que muerden % de % · % · P2 %', v_ok, v_n, v_en, v_mal, v_mut, v_em, v_mm, current_setting('t312.p2', true);
   end if;
-  raise exception '312-OK: % de % · % mutaciones muerden · P2 %', v_ok, v_n, v_mut, current_setting('t312.p2', true);
+  raise exception '312-OK: % de % · % mutaciones muerden · % · P2 %', v_ok, v_n, v_mut, case when c then 'con la 309' else 'sin la 309' end, current_setting('t312.p2', true);
 end $fin$;
 rollback;

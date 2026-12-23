@@ -1,4 +1,4 @@
--- 312 · Vuelta atrás: un plato deja de poder llevar otros platos. Las siete funciones vuelven a su cuerpo anterior (comprobado por md5).
+-- 312 · Vuelta atrás: un plato deja de poder llevar otros platos. Las ocho funciones (y la de la 309, si está) vuelven a su cuerpo anterior (comprobado por md5).
 -- SE FRENA si ya hay un combo cargado: una línea (borrador o publicada) o una revisión del jefe sin resolver que lleva un plato.
 -- Primero se resuelven esos (con firma): una versión publicada no se borra, y sin la 312 su contenido no se podría volver a guardar.
 -- Con la 312 en el ledger de prod, va como migración nueva (regla 10) junto con el código de la app.
@@ -66,7 +66,7 @@ select pg_temp.volver312('public.recetario_jefe_fichas(text,text,uuid,text)',
                                                               'porciones', trim_scale(public._recetario_plato_porciones(p.id, j.location_id)))
                                            order by lower(p.nombre), p.id)
                             from public.inv_recetas p
-                           where p.tipo = 'plato' and p.activa
+                           where p.tipo = 'plato' and not public._recetario_plato_de_baja(p.id, j.location_id, public._recetario_hoy())
                              and (public._recetario_area_jefe(p.area) = p_area
                                   or exists (select 1 from public.inv_receta_lineas l
                                                join public.inv_receta_versiones w on w.id = l.version_id
@@ -76,8 +76,46 @@ select pg_temp.volver312('public.recetario_jefe_fichas(text,text,uuid,text)',
   $a$      'preparaciones', coalesce($a$);
 select pg_temp.volver312('public.inv_recetas_salud(text,integer)',
   $b$       and (sv.rinde_cantidad is null or (select u.base from public._recetario_unidad(sv.rinde_unidad) u) is distinct from lin.base
-            or (sv.rinde_unidad <> 'porcion' and exists (select 1 from public.inv_recetas p where p.id = lin.subreceta_id and p.tipo = 'plato')))$b$,
-  $a$       and (sv.rinde_cantidad is null or (select u.base from public._recetario_unidad(sv.rinde_unidad) u) is distinct from lin.base)$a$);
+            or (sv.rinde_unidad <> 'porcion' and exists (select 1 from public.inv_recetas p where p.id = lin.subreceta_id and p.tipo = 'plato')))
+    union all
+    select lin.receta_id, 'plato_de_baja', lin.subreceta_id::text
+      from lin join public.inv_recetas p on p.id = lin.subreceta_id and p.tipo = 'plato'
+     where public._recetario_plato_de_baja(p.id, p_local, v_hoy)$b$,
+  $a$       and (sv.rinde_cantidad is null or (select u.base from public._recetario_unidad(sv.rinde_unidad) u) is distinct from lin.base)$a$,
+  $b$'cuantos', (select count(*) from grp where tipo in ('plato_de_baja', 'producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'cambio_de_medida', 'producto_sin_costo', $b$,
+  $a$'cuantos', (select count(*) from grp where tipo in ('producto_sin_contenido', 'producto_inactivo', 'falta_conversion', 'cambio_de_medida', 'producto_sin_costo', $a$,
+  $b$and ap.tipo in ('plato_de_baja', 'producto_sin_contenido', $b$,
+  $a$and ap.tipo in ('producto_sin_contenido', $a$,
+  $b$from (select * from grp where tipo in ('plato_de_baja', 'producto_sin_contenido', $b$,
+  $a$from (select * from grp where tipo in ('producto_sin_contenido', $a$,
+  $b$when x.tipo not in ('preparacion_sin_rinde', 'plato_de_baja') then x.clave end$b$,
+  $a$when x.tipo <> 'preparacion_sin_rinde' then x.clave end$a$,
+  $b$'receta_id', case when x.tipo in ('preparacion_sin_rinde', 'plato_de_baja') then$b$,
+  $a$'receta_id', case when x.tipo = 'preparacion_sin_rinde' then$a$,
+  $b$from public.inv_recetas r where x.tipo in ('preparacion_sin_rinde', 'plato_de_baja') and$b$,
+  $a$from public.inv_recetas r where x.tipo = 'preparacion_sin_rinde' and$a$,
+  $b$from public.inv_productos p where x.tipo not in ('preparacion_sin_rinde', 'plato_de_baja')$b$,
+  $a$from public.inv_productos p where x.tipo <> 'preparacion_sin_rinde'$a$);
+select pg_temp.volver312('public.recetario_propuestas_publicar(uuid,text,uuid[],text,date,jsonb)',
+  $b$  perform public._recetario_turno_publicar();
+  foreach v_id in array ($b$,
+  $a$  foreach v_id in array ($a$,
+  $b$'resultado', case when sqlstate = 'P0292' then sqlerrm when sqlstate in ('40P01', '55P03') then 'ocupado' else 'error' end,$b$,
+  $a$'resultado', case when sqlstate = 'P0292' then sqlerrm else 'error' end,$a$);
+do $costos312$      -- la 309, si está y tiene lo de la 312
+begin
+  if (select p.prosrc from pg_proc p where p.oid = to_regprocedure('public.inv_receta_costos(text,date,uuid)')) like '%_recetario_plato_de_baja%' then
+    perform pg_temp.volver312('public.inv_receta_costos(text,date,uuid)',
+    $b$                when s.rinde_base <> un.base or (s.tipo = 'plato' and s.rinde_unidad <> 'porcion') then 'preparacion_otra_medida'
+                when s.tipo = 'plato' and public._recetario_plato_de_baja(s.id, p_local, v_f) then 'plato_de_baja' end as falta_sub,$b$,
+    $a$                when s.rinde_base <> un.base then 'preparacion_otra_medida' end as falta_sub,$a$,
+    $b$and un.base is not null and s.rinde_base = un.base
+                     and (s.tipo <> 'plato' or (s.rinde_unidad = 'porcion' and not public._recetario_plato_de_baja(s.id, p_local, v_f)))
+$b$,
+    $a$and un.base is not null and s.rinde_base = un.base
+$a$);
+  end if;
+end $costos312$;
 
 drop function pg_temp.volver312(text, text[]);
 drop trigger trg_inv_receta_lineas_plato on public.inv_receta_lineas;
@@ -88,6 +126,9 @@ drop function public._recetario_publica_plato();
 drop function public._recetario_tipo_plato();
 drop function public._recetario_plato_error(uuid, uuid, text, numeric, text);
 drop function public._recetario_plato_porciones(uuid, text);
+drop function public._recetario_version_viva(uuid);
+drop function public._recetario_plato_de_baja(uuid, text, date);
+drop function public._recetario_turno_publicar();
 comment on column public.inv_receta_lineas.subreceta_id is null;
 
 do $queda312$
@@ -101,10 +142,14 @@ begin
       ('public._recetario_lineas_json(uuid)', 'a48b53b2589ee65711efe174e4d783c7'),
       ('public._recetario_contenido_json(jsonb)', 'baa1555f8caea6744c41555bb44afefe'),
       ('public.recetario_jefe_fichas(text,text,uuid,text)', '8ee4e52f1f9f6c8b05ee12d7c7953c62'),
+      ('public.recetario_propuestas_publicar(uuid,text,uuid[],text,date,jsonb)', 'd1cd83bf4c150209301948c3c6aaadad'),
       ('public.inv_recetas_salud(text,integer)', '012fb21986bf788301b3799f787086e1')
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(p.prosrc) is distinct from f.huella;
+  if (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure('public.inv_receta_costos(text,date,uuid)')) not in ('4a94f6990b60bc85584f9a25cadbde80') then
+    raise notice '312 (vuelta atrás): inv_receta_costos no es el cuerpo de la 309 (la cambió otra migración): se dejó como está';
+  end if;
   if v is not null then
     raise exception '312 (vuelta atrás): no quedaron como antes: %. No se cambió nada', v;
   end if;

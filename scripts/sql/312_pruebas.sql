@@ -204,11 +204,11 @@ begin
   if pg_temp.guardar('D', 'IG 50 g', '') ? 'error' or not pg_temp.no(pg_temp.publicar('D'), 'tiene que rendir en porciones') then return false; end if;
   return not (pg_temp.guardar('D', 'IG 50 g', '3 porcion') ? 'error') and pg_temp.publicar('D')->>'resultado' = 'publicada';
 end $f$;
-create function pg_temp.q_alergenos() returns boolean language plpgsql as $f$   -- los del componente se derivan; sin publicar o sin confirmar, no se declara
+create function pg_temp.q_alergenos() returns boolean language plpgsql as $f$   -- los del componente suben: una lista cargada que no los trae no se publica. Con «soja» y no con la lista vacía: la 311 guarda la vacía en null
 begin
-  return pg_temp.no(pg_temp.hacer('Y', 'R 0.5 porcion', '1 porcion', '-'), 'pescado')
+  return pg_temp.no(pg_temp.hacer('Y', 'R 0.5 porcion', '1 porcion', 'soja'), 'pescado')
      and pg_temp.hacer('Y', 'R 0.5 porcion', '1 porcion', 'pescado')->>'resultado' = 'publicada'
-     and pg_temp.no(pg_temp.hacer('W', 'Y 1 porcion', '1 porcion', '-'), 'pescado');
+     and pg_temp.no(pg_temp.hacer('W', 'Y 1 porcion', '1 porcion', 'soja'), 'pescado');
 end $f$;
 -- con la 311: declarar los del combo («ninguno» incluido) exige todo publicado y confirmado, también adentro de sus platos
 create function pg_temp.q_sin_confirmar() returns boolean language plpgsql as $f$

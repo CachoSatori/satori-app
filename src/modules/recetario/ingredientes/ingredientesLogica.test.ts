@@ -153,5 +153,6 @@ describe('ingredientes que usan las fichas', () => {
 it('deshacer informa lo que quedó como estaba, con su nombre y motivo', () => {
   expect(fraseDeshacer({ lote: 'l', deshechos: 48, yaDeshecho: false, quedaron: [{ i: 2, motivo: 'cambio_despues' }, { i: 1, motivo: 'anterior_inactivo' }] }, ['Uno', 'Dos']))
     .toBe('48 deshechos; 2 quedaron como estaban («Dos»: alguien lo cambió después · «Uno»: el producto que tenía antes está dado de baja).')
+  expect(fraseDeshacer({ lote: 'l', deshechos: 21, yaDeshecho: false, quedaron: [{ i: 2, motivo: 'cambio_despues' }] })).toBe('21 deshechos; 1 quedó como estaba (alguien lo cambió después).')
   expect(fraseDeshacer({ lote: 'l', deshechos: 1, yaDeshecho: false, quedaron: [] })).toBe('1 deshecho.')
 })

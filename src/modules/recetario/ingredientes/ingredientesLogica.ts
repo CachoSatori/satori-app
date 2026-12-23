@@ -508,7 +508,8 @@ export function fraseDeshacer(r: ResultadoDeshacer, nombres: readonly string[] =
   for (const q of r.quedaron) por.set(q.motivo, [...(por.get(q.motivo) ?? []), nombres[q.i - 1] ?? ''])
   const detalle = [...por].map(([m, ns]) => {
     const con = ns.filter(Boolean).map(x => `«${x}»`)
-    return `${con.length ? con.join(', ') : ns.length}: ${QUEDO[m] ?? 'no se pudo deshacer'}`
+    const motivo = QUEDO[m] ?? 'no se pudo deshacer'
+    return con.length ? `${con.join(', ')}: ${motivo}` : por.size === 1 ? motivo : `${ns.length}: ${motivo}`
   }).join(' · ')
   return `${ya}${hechos}; ${n1(r.quedaron.length, 'quedó como estaba', 'quedaron como estaban')} (${detalle}).`
 }

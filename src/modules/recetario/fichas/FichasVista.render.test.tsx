@@ -79,7 +79,7 @@ describe('Recetario → Fichas', () => {
 
   it('alérgenos: publicada sin confirmar lo dice en la lista y adentro; confirmada, no; sin leer, falta confirmar', async () => {
     const base = H.entrada
-    const f = { publicada: true, contiene: [], preparaciones: 0, dudas: false }
+    const f = { nombre: 'x', activa: true, enTexto: [], publicada: true, contiene: [], preparaciones: 0, dudas: false }
     H.entrada = { ...base,
       versiones: base.versiones.map(v => ({ ...v, estado: 'publicada', numero: 1, vigente_desde: '2026-12-20T12:00:00Z', alergenos: [] })),
       alergenos: new Map([['a', { ...f, confirmada: false, faltan: 1 }], ['t', { ...f, confirmada: true, faltan: 0 }]]) }

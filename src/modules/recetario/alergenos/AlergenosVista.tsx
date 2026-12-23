@@ -1,10 +1,11 @@
 /**
- * Recetario → «Alérgenos» (mig 311): confirmar, ingrediente por ingrediente, qué alérgenos tiene. Pensada para el celular: primero
- * lo que llevan más recetas; un toque para «No tiene ninguno» o para confirmar lo cargado, y siempre con «Deshacer».
+ * Recetario → «Alérgenos» (mig 311), dos pasos: «Ingredientes» (qué alérgenos tiene cada uno) y «Fichas» (FichasDeclarar.tsx: el dueño
+ * declara los de cada ficha publicada, viendo pasos y notas). Pensada para el celular: primero lo que llevan más recetas; un toque para «No tiene ninguno» o para confirmar lo cargado, y siempre con «Deshacer».
  * Confirma el dueño (lo exige la base); contador y manager miran. Sin señal no se guarda nada ni se encola.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { confirmarAlergenos, leerAlergenos } from '../../../shared/api/recetarioAlergenos'
+import FichasDeclarar from './FichasDeclarar'
 import {
   ALERGENOS, filtrarInsumos, listaTexto, usosTexto,
   type DatosAlergenos, type FiltroAlergenos, type InsumoAlergenos,
@@ -20,6 +21,7 @@ const fecha = (iso: string | null) => {
 export default function AlergenosVista() {
   const [datos, setDatos] = useState<DatosAlergenos | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [paso, setPaso] = useState<'ingredientes' | 'fichas'>('ingredientes')
   const [filtro, setFiltro] = useState<FiltroAlergenos>('faltan')
   const [texto, setTexto] = useState('')
   const [abierto, setAbierto] = useState<string | null>(null)
@@ -41,7 +43,7 @@ export default function AlergenosVista() {
 
   async function guardar(x: InsumoAlergenos, lista: string[], confirmado: boolean, deshaciendo = false) {
     setOcupado(true); setAviso(null)
-    const r = await confirmarAlergenos(x.id, lista, x.alergenos, confirmado)
+    const r = await confirmarAlergenos(x.id, lista, x, confirmado)
     if (!vivo.current) return
     if (r.ok) {
       setAbierto(null)
@@ -60,8 +62,16 @@ export default function AlergenosVista() {
   const faltan = datos.insumos.filter(i => !i.confirmado).length
   const lista = filtrarInsumos(datos.insumos, filtro, texto)
   const puede = datos.puedeConfirmar
+  const pasos = (
+    <div className="alg-filtros" role="group" aria-label="Qué confirmar">
+      <button type="button" className="alg-chip" aria-pressed={paso === 'ingredientes'} disabled={ocupado} onClick={() => setPaso('ingredientes')}>1 · Ingredientes</button>
+      <button type="button" className="alg-chip" aria-pressed={paso === 'fichas'} disabled={ocupado} onClick={() => { setPaso('fichas'); setAviso(null) }}>2 · Fichas</button>
+    </div>
+  )
+  if (paso === 'fichas') return <div className="vt-content alg-vista">{pasos}<FichasDeclarar datos={datos} onCambio={cargar} /></div>
   return (
     <div className="vt-content alg-vista">
+      {pasos}
       <p className="alg-resumen" data-testid="alg-resumen">
         {faltan === 0 ? <b>Los {datos.insumos.length} ingredientes están confirmados.</b>
           : <><b>{faltan === 1 ? 'Falta confirmar 1' : `Faltan confirmar ${faltan}`}</b> de {datos.insumos.length} ingredientes.</>}

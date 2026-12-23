@@ -29,3 +29,9 @@
 .alg-opciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.55rem; }
 .alg-opciones .alg-chip { border-radius: 10px; text-align: left; }
 .alg-opciones small { display: block; font-size: 0.68rem; opacity: 0.8; }
+.alg-elegir h4 { margin: 0.8rem 0 0.2rem; font-size: 0.82rem; }
+.alg-elegir p { margin: 0.2rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+.alg-textos { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; }
+.alg-lista .alg-textos li { padding: 0.1rem 0; border: 0; overflow-wrap: anywhere; }
+.alg-marca { display: flex; align-items: center; gap: 0.6rem; min-height: 44px; font-size: 0.88rem; cursor: pointer; }
+.alg-marca input { width: 22px; height: 22px; flex: 0 0 auto; accent-color: var(--c-oro); }

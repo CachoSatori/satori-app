@@ -62,12 +62,14 @@ describe('Para publicar · dueño o contador', () => {
     cleanup()
     const ids = H.lista.propuestas[0].ahora.map(l => l.clave.slice(2))
     const insumos = (confirmado: boolean) => ids.map(id => ({ id, nombre: id, alergenos: [], confirmado, confirmadoEn: null, confirmadoPor: null, recetas: 1, publicadas: 0 }))
-    for (const [si, n] of [[false, 1], [true, 0]] as const) {
-      A.leer = async () => ({ ok: true, dato: { puedeConfirmar: true, insumos: insumos(si), fichas: new Map(ids.map(id => [id, { confirmada: si }])) } })
+    for (const si of [false, true]) {
+      A.leer = async () => ({ ok: true, dato: { puedeConfirmar: true, insumos: insumos(si), fichas: new Map() } })
       render(<ParaPublicarVista />)
-      fireEvent.click(await screen.findByTestId('propuesta-p0'))
+      expect((await screen.findByTestId('propuesta-p0')).textContent).toContain('alérgenos: falta confirmar')      // en la lista, sin abrirla
+      expect(screen.getByTestId('lote-alergenos').textContent).toContain('hasta que el dueño los declare')           // y al lado de «Publicar las 8»
+      fireEvent.click(screen.getByTestId('propuesta-p0'))
       await act(async () => {})
-      expect(screen.queryAllByTestId('alergenos-falta')).toHaveLength(n)
+      expect(screen.getByTestId('alergenos-falta').textContent!.includes(H.lista.propuestas[0].ahora[0].nombre)).toBe(!si)
       cleanup()
     }
   })

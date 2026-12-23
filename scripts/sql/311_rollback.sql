@@ -1,5 +1,6 @@
 -- 311 · Vuelta atrás. En prod va como migración nueva (regla 10: el .sql de la 311 no se borra), junto con el revert del código.
 -- ⚠ Se pierde la marca «confirmado» de cada ingrediente (la lista de alérgenos queda) y vacío vuelve a leerse «ninguno».
+--   Lo declarado por ficha queda en inv_receta_alergenos_declaraciones.
 --   Quién confirmó y cuándo queda en inv_receta_insumo_cambios (campo «alergenos_revisado»): por eso su check no se achica.
 -- Vuelve a poner, tal cual, los cuerpos de la 246 y la 248. Si otra migración (la 312, por ejemplo) editó después
 -- recetario_version_publicar o recetario_importar_lote, se para: hay que rehacer esta vuelta atrás sobre el cuerpo nuevo.
@@ -11,9 +12,9 @@ declare v_mal text;
 begin
   select string_agg(x.f, ', ') into v_mal
     from (values ('public._recetario_insumo_cambio()', '33e8075d7237dfe00a102d448ae96580'),
-                 ('public._recetario_alergenos_derivados(uuid)', 'aa56d35dde3cdb04e26bf08eb1408999'),
-                 ('public.recetario_version_publicar(uuid,timestamptz)', 'ed1a04b51e44c5f4dc208a03d1ca5d1a'),
-                 ('public.recetario_importar_lote(jsonb)', '9e7ff9a453aaa455c212dd13411f34ce')) x(f, h)
+                 ('public._recetario_alergenos_derivados(uuid)', '364964fefa5b84a106dab1bd2b8e9976'),
+                 ('public.recetario_version_publicar(uuid,timestamptz)', 'da11dd69f124592b2a4dba19359032be'),
+                 ('public.recetario_importar_lote(jsonb)', '8b5983a1a0f8abe6af9fd26c5d2aca09')) x(f, h)
     left join pg_proc p on p.oid = to_regprocedure(x.f)
    where p.oid is null or md5(p.prosrc) <> x.h;
   if v_mal is not null then
@@ -22,7 +23,12 @@ begin
 end $guarda311r$;
 
 drop function public.recetario_alergenos();
-drop function public.recetario_insumo_alergenos_confirmar(uuid, text[], text[], boolean);
+drop function public.recetario_insumo_alergenos_confirmar(uuid, text[], text[], text, boolean);
+drop function public.recetario_alergenos_ficha(uuid);
+drop function public.recetario_alergenos_declarar(uuid, uuid, text, text[], text[], uuid[]);
+drop function public.recetario_alergenos_declaracion_quitar(uuid);
+drop function public._recetario_alergenos_estado(uuid);
+drop function public._recetario_alergenos_gerencia();
 
 create or replace function public._recetario_insumo_cambio()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
@@ -409,7 +415,21 @@ $$;
 
 drop function public._recetario_alergenos_faltan(uuid[], uuid[], text);
 drop function public._recetario_alergenos_arbol(uuid[], uuid[], text);
+drop function public._recetario_alergenos_freno(uuid);
 drop function public._recetario_alergenos_versiones(uuid, text);
+drop function public._recetario_alergenos_textos(uuid[]);
+drop function public._recetario_alergenos_dudas();
+drop function public._recetario_alergenos_lineas();
+drop function public._recetario_alergenos_enviadas();
+drop function public._recetario_alergenos_palabras(text);
+
+-- Lo que declaró el owner no se borra: si hay algo, la tabla queda (cerrada, con su candado) y solo se va vacía.
+do $decl311$ begin
+  if not exists (select 1 from public.inv_receta_alergenos_declaraciones) then
+    drop table public.inv_receta_alergenos_declaraciones;
+    drop function public._recetario_declaracion_candado();
+  end if;
+end $decl311$;
 
 alter table public.inv_receta_insumos drop column alergenos_revisado_en, drop column alergenos_revisado_por;
 comment on column public.inv_receta_insumos.alergenos is null;

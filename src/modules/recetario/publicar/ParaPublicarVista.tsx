@@ -341,6 +341,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
                   {p.avisos.length > 0 && <span style={{ color: 'var(--c-oro-texto)' }}> · ⚠ {p.avisos.length === 1 ? '1 aviso' : `${p.avisos.length} avisos`}</span>}
                   {p.estado === 'devuelta' && p.motivoDevolucion && <> · devuelta: «{p.motivoDevolucion}»</>}
                   {p.estado === 'abierta' && <> · el jefe la está corrigiendo</>}
+                  {esPublicable(p) && p.estado !== 'publicada' && <span data-testid="fila-alergenos" style={{ color: 'var(--c-oro-texto)' }}> · alérgenos: falta confirmar</span>}
                   {mias.has(p.id) && <span data-testid="la-revisaste"> · la revisaste vos: la publica el dueño</span>}
                   {' ›'}
                 </span>
@@ -360,6 +361,11 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
             disabled={ocupado || sinSenal || marcadasEnviadas.length === 0} onClick={() => pedirPublicar(marcadasEnviadas.map(p => p.id))}>
             {ocupado ? 'Publicando…' : marcadasEnviadas.length === 0 ? 'Ninguna marcada' : marcadasEnviadas.length === 1 ? 'Publicar la marcada' : `Publicar las ${marcadasEnviadas.length} marcadas`}
           </button>
+          {marcadasEnviadas.length > 0 && (
+            <p data-testid="lote-alergenos" style={{ fontSize: '0.75rem', color: 'var(--c-oro-texto)', margin: '0.35rem 0 0' }}>
+              ⚠ Se {marcadasEnviadas.length === 1 ? 'publica' : 'publican'} con los alérgenos en «falta confirmar» hasta que el dueño los declare en «Alérgenos».
+            </p>
+          )}
           {conAviso > 0 && (
             <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0.35rem 0 0' }}>
               {conAviso === 1 ? 'La que tiene aviso se abre aparte.' : `Las ${conAviso} que tienen aviso se abren aparte.`}
@@ -447,10 +453,10 @@ function Detalle({ p, puede, ocupado, faltan, onPublicar, onDevolver, onSacar }:
         </div>
       )}
 
-      {p.ahora.length > 0 && (faltan === null || faltan.length > 0) && (
+      {p.ahora.length > 0 && (
         <p data-testid="alergenos-falta" style={{ margin: '0.5rem 0 0', color: 'var(--c-oro-texto)' }}>
-          ⚠ Alérgenos: falta confirmar{faltan === null ? ' (no se pudo leer el detalle)' : ` ${faltan.slice(0, 4).join(', ')}${faltan.length > 4 ? ` y ${faltan.length - 4} más` : ''}`}.
-          {esPublicable(p) && ' Se puede publicar igual: la ficha va a decir «falta confirmar» hasta que el dueño los confirme.'}
+          ⚠ Alérgenos: falta confirmar{faltan === null ? ' (no se pudo leer el detalle)' : faltan.length === 0 ? '' : ` ${faltan.slice(0, 4).join(', ')}${faltan.length > 4 ? ` y ${faltan.length - 4} más` : ''}`}.
+          {esPublicable(p) && ' Se puede publicar igual: la ficha va a decir «falta confirmar» hasta que el dueño los declare en «Alérgenos».'}
         </p>
       )}
 

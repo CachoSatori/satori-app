@@ -137,6 +137,23 @@ export function filaParaLaBase(codigo: string, d: Decision): Record<string, unkn
   }
 }
 
+/** Al revés de `filaParaLaBase`: para mostrar lo que se había mandado antes de cerrar la app. */
+export function decisionDeFila(f: Record<string, unknown>, fichas: readonly Ficha[], productos: readonly Producto[]): Decision {
+  const comun = { porciones: num(f.porciones) ?? 1, ...(str(f.desde) ? { desde: str(f.desde) } : {}) }
+  switch (f.destino) {
+    case 'receta': {
+      const x = fichas.find(y => y.id === f.receta_id)
+      return { ...comun, tipo: 'receta', recetaId: String(f.receta_id), nombre: x?.nombre ?? 'una ficha que ya no está en uso', area: x?.area ?? '',
+        sugerencia: f.sugerencia === 'mismo_nombre' || f.sugerencia === 'se_parece' ? f.sugerencia : 'manual', ...(num(f.similitud) !== null ? { similitud: num(f.similitud)! } : {}) }
+    }
+    case 'tal_cual':
+      return { ...comun, tipo: 'tal_cual', cantidad: num(f.cantidad) ?? 0, unidad: f.unidad as UnidadLinea, area: str(f.area),
+        producto: productos.find(y => y.id === f.producto_id) ?? { id: String(f.producto_id), nombre: 'un producto que ya no está', unidad: '', area: '', base: null, contenido: null } }
+    case 'pedir_ficha': return { ...comun, tipo: 'pedir_ficha', area: f.area as 'barra' }
+    default: return { ...comun, tipo: 'no_gasta' }
+  }
+}
+
 /** Separa lo que se puede mandar de lo que otra persona tocó desde que se leyó la lista. */
 export function separarCambiados<T extends { codigo: string }>(filas: readonly T[], visto: ReadonlyMap<string, string>, ahora: ReadonlyMap<string, string>) {
   const cambio = (f: T) => (visto.get(f.codigo) ?? '') !== (ahora.get(f.codigo) ?? '')

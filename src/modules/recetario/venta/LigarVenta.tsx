@@ -7,8 +7,9 @@
  *  · Doble toque: un candado en memoria y el mismo id de lote.
  *  · Un envío sin respuesta (hay tope): sus filas quedan fijas y no se manda nada más hasta saber si entró
  *    (`envio/envioEnDuda.ts`): se comprueba, se manda lo mismo con el mismo id, o se cancela. Si el cancelado llega tarde
- *    igual, se dice qué quedó ligado, con «Deshacer»; por eso se vigila un rato y su id queda anotado en el aparato.
- *  · Salir no pierde nada: lo elegido y el envío sin respuesta quedan en `borrador.ts`.
+ *    igual, se dice qué quedó ligado, con «Deshacer»; por eso se vigila un rato.
+ *  · Salir no pierde nada: lo elegido queda en `borrador.ts`. Los envíos en duda y los cancelados, además, en el aparato: se
+ *    anotan antes de mandar y sobreviven a cerrar la app.
  *  · Dos personas a la vez: antes de mandar se relee lo ligado; lo que otro tocó desde que se leyó la lista no se manda y se
  *    dice. La base no compara con lo visto: si coinciden en el mismo instante vale el último, y acá se avisa (`pisados`).
  *  · Sin señal se ve la última lista y no se liga nada (§2.8).
@@ -19,16 +20,16 @@ import AvisoEnDuda from '../envio/AvisoEnDuda'
 import { comprobarEnvio, mandarEnvio, type Duda } from '../envio/envioEnDuda'
 import type { Salud } from '../salud/saludLogica'
 import HojaDecidir from './HojaDecidir'
-import { fijasDe, guardarBorrador, leerBorrador, sinMandar, type Borrador, type Pendiente } from './borrador'
+import { codigosDe, fijasDe, guardarBorrador, idNuevo, leerBorrador, sinMandar, vistoDe, type Borrador, type Pendiente } from './borrador'
 import { SECCIONES, type Ficha, type Porque, type Producto, type Seccion, type Vendido } from './sugerencias'
 import {
-  AVISO_LOTE, armarFilas, cambiadosDespues, cantidad, decididos, decisionDe, decisionTexto, estaMarcada, filaParaLaBase, fraseDeshecho, fraseLigados, huellas, motivoTexto,
+  AVISO_LOTE, armarFilas, cambiadosDespues, cantidad, decididos, decisionDe, decisionDeFila, decisionTexto, estaMarcada, filaParaLaBase, fraseDeshecho, fraseLigados, huellas, motivoTexto,
   pct, pisados, reconciliar, reubicar, seDanDeBaja, separarCambiados, vendidosSinDecidir, vinculoTexto,
   type Decision, type Eleccion, type Fila, type Lista, type ResultadoLote, type Vinculo, type Vinculos,
 } from './ventaLogica'
 
 interface Datos { salud: Salud; vinculos: Vinculos; filas: Fila[]; visto: ReadonlyMap<string, string>; completa: boolean; fichas: Ficha[]; productos: Producto[] }
-interface Aviso { tipo: 'ok' | 'error'; texto: string; deshacer?: string; detalles?: string[] }
+interface Aviso { tipo: 'ok' | 'error'; texto: string; deshacer?: string; detalles?: string[]; /** Ya se sabe que entró este lote y solo falta releer la lista. */ faltaReleer?: string }
 
 const TITULO: Record<Seccion, string> = {
   mismo_nombre: 'Mismo nombre que una ficha', se_parece: 'Se parece a una ficha', tal_cual: 'Parece que se vende tal cual',
@@ -100,13 +101,20 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     const d: Datos = { salud: s.dato, vinculos: v.dato, filas: armarFilas(vendidos, c.dato.fichas, c.dato.productos), visto,
       completa: ventas !== null || s.dato.sinDecidirTotal <= s.dato.sinDecidir.length, ...c.dato }
     const b = borrador()
-    const fijas = contado ? new Set<string>() : fijasDe(b)
+    const fijas = new Set(fijasDe(b))
+    if (contado && b.pendiente) for (const x of codigosDe(b.pendiente)) if (!b.enCola.some(y => codigosDe(y).includes(x))) fijas.delete(x)
     const e = { sinDecidir: new Map(b.elecciones.sinDecidir), decididos: new Map(b.elecciones.decididos) }
     // Lo ligado sale de la lista; lo rechazado queda sin marcar, con lo que se había elegido (salvo que esa ficha ya no esté: ahí
     // vuelve a la propuesta de hoy).
     for (const f of contado?.filas ?? []) {
       e.sinDecidir.delete(f.codigo); e.decididos.delete(f.codigo)
       if (f.resultado === 'rechazado' && b.pendiente) e[b.pendiente.lista].set(f.codigo, { decision: f.motivo === 'ficha_no_existe' ? null : b.pendiente.decisiones.get(f.codigo) ?? null, marca: false })
+    }
+    // Un envío en duda de antes de cerrar la app: se vuelve a ver lo que se había mandado.
+    let revivido: Pendiente | null = null
+    if (b.pendiente && !contado && b.pendiente.decisiones.size === 0) {
+      revivido = { ...b.pendiente, decisiones: new Map(b.pendiente.filas.map(f => [String(f.codigo), decisionDeFila(f, c.dato.fichas, c.dato.productos)])) }
+      for (const [x, decision] of revivido.decisiones) e[revivido.lista].set(x, { decision, marca: true })
     }
     // Un envío cancelado que llegó tarde no es «de otro»: lo que se eligió después sigue en pie.
     const mover = new Set(nuestros)
@@ -120,8 +128,8 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     const r = reconciliar({ filas: datosRef.current?.filas ?? [], visto: b.visto }, d, reubicar(e, mover, ligados), propios)
     // Lo del envío en duda se sigue comparando con lo que había al mandarlo.
     const queda = new Map(visto)
-    for (const c of fijas) { const h = b.visto?.get(c); if (h === undefined) queda.delete(c); else queda.set(c, h) }
-    guardar({ elecciones: r.elecciones, visto: queda, ...(contado ? { pendiente: null } : {}) }); datosRef.current = d
+    for (const c of fijas) { const h = vistoDe(b, c); if (h === undefined) queda.delete(c); else queda.set(c, h) }
+    guardar({ elecciones: r.elecciones, visto: queda, ...(contado ? { pendiente: null } : revivido ? { pendiente: revivido } : {}) }); datosRef.current = d
     const nombre = nombrador(d)
     const dice = [
       ...(r.deOtro.length > 0 ? [`Lo que tenías marcado cambió mientras tanto, y se desmarcó: ${r.deOtro.map(nombre).join(', ')}. Miralo en «Ya decididos».`] : []),
@@ -132,6 +140,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     return d
   }, [local, borrador, guardar])
 
+  const entro = useRef<Aviso | null>(null)
   /** Resuelve el envío en duda: lo manda (la primera vez o de nuevo, siempre igual) o solo comprueba si entró. */
   async function resolver(p: Pendiente, como: typeof mandarEnvio | typeof comprobarEnvio) {
     const s = await como<ResultadoLote>({
@@ -141,6 +150,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     if (!vivo.current) return   // salió: sigue en duda y se comprueba al volver
     if (s.que === 'entro') await contar(s.r, p)
     else if (s.que === 'rechazado') { guardar({ pendiente: null }); setAviso({ tipo: 'error', texto: s.error, detalles: p.deOtro }) }
+    else if (entro.current?.faltaReleer === p.lote && s.que === 'sin_saber') setAviso(entro.current)   // ya se sabía que entró: eso no vuelve a estar en duda
     else { setDuda(s.que); setAviso(p.deOtro.length > 0 ? { tipo: 'error', texto: p.deOtro.join(' ') } : null) }
   }
   /** Al volver la señal, al volver a la pantalla o con «Comprobar ahora». Toma el candado: un toque a la vez no se cruza. */
@@ -157,7 +167,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       if (!vivo.current) return
       if (!d) { setDuda('sin_saber'); return }
       // Si mientras tanto se ligó otra cosa, mandar lo mismo la pisaría.
-      const { cambiados } = separarCambiados([...p.decisiones.keys()].map(codigo => ({ codigo })), p.visto, d.visto)
+      const { cambiados } = separarCambiados(codigosDe(p).map(codigo => ({ codigo })), p.visto, d.visto)
       if (cambiados.length > 0 && !d.vinculos.lotes.some(l => l.id === p.lote)) {
         setDuda('no_entro')
         setAviso({ tipo: 'error', texto: `No se mandó de nuevo: mientras tanto cambió ${cambiados.map(nombrador(d)).join(', ')}. Cancelá el envío y elegí de nuevo.` })
@@ -170,7 +180,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   async function cancelar() {
     const p = borrador().pendiente
     if (!p || !empezar('comprobando')) return
-    guardar({ pendiente: null, cancelados: [...borrador().cancelados, { lote: p.lote, en: Date.now(), decisiones: p.decisiones }] })
+    guardar({ pendiente: null, cancelados: [...borrador().cancelados, { lote: p.lote, en: Date.now(), filas: p.filas, decisiones: p.decisiones }] })
     setAviso({ tipo: 'ok', texto: 'Envío cancelado: ya podés cambiarlo. Si igual llega tarde, te lo digo acá.' })
     try { await cargar() } finally { terminar() }
   }
@@ -266,16 +276,15 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     }
     // Lo que se acepta es lo que se ve al tocar: queda fijo, también lo que venía marcado solo.
     cambiar(lista, m => { for (const x of van) m.set(x.codigo, { decision: x.decision, marca: true }) })
-    const p: Pendiente = { lote: crypto.randomUUID(), filas: van.map(m => filaParaLaBase(m.codigo, m.decision)), lista,
+    const p: Pendiente = { ...idNuevo(), filas: van.map(m => filaParaLaBase(m.codigo, m.decision)), lista,
       decisiones: new Map(van.map(m => [m.codigo, m.decision])), visto: d.visto, deOtro, conDecision: d.salud.conDecision }
-    guardar({ pendiente: p })
+    guardar({ pendiente: p })   // también en el aparato, antes de mandar: si se cierra la app, la duda sigue
     await resolver(p, mandarEnvio)
   }
   /** Lo que pasó con cada fila. */
   async function contar(r: ResultadoLote, p: Pendiente) {
     const despues = await cargar({ contado: r })
     if (!vivo.current) return
-    if (!despues) setDuda('sin_saber')   // sin releer sigue en duda: «Comprobar ahora» lo vuelve a contar
     const nombre = nombrador(despues ?? datosRef.current)
     // La respuesta repetida cuenta lo que pasó ENTONCES: si alguien ya lo deshizo, no está ligado.
     if (r.repetido && r.ligados > 0 && despues && !despues.vinculos.lotes.some(l => l.id === r.lote)) {
@@ -284,7 +293,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     const otros = despues ? cambiadosDespues(r, despues.vinculos) : []
     const encima = pisados(r.filas, p.visto)
     // Entre lo que este lote reemplazó puede estar el que se canceló, si entró justo antes.
-    const delCancelado = encima.filter(c => borrador().cancelados.some(x => x.decisiones.has(c) && despues?.vinculos.lotes.some(l => l.id === x.lote)))
+    const delCancelado = encima.filter(c => borrador().cancelados.some(x => codigosDe(x).includes(c) && despues?.vinculos.lotes.some(l => l.id === x.lote)))
     const deOtraPersona = encima.filter(c => !delCancelado.includes(c))
     const QUIEN = { vos: 'lo cambiaste vos en otro envío', otra: 'otra persona lo cambió', alguien: 'alguien lo cambió' }
     const detalles = [
@@ -295,11 +304,16 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       ...(deOtraPersona.length > 0 ? [`Otra persona ligó lo mismo en el mismo momento y quedó lo tuyo: ${deOtraPersona.map(nombre).join(', ')}. Miralo con ella; «Deshacer» devuelve lo suyo.`] : []),
       ...r.filas.flatMap(f => f.avisos.map(a => `${nombre(f.codigo)}: ${AVISO_LOTE[a] ?? 'quedó ligado, pero falta un dato para costearlo.'}`)),
     ]
+    if (!despues) {
+      // Entró, pero no se pudo releer: un solo cartel. Las filas siguen fijas hasta ver cómo quedó.
+      entro.current = { tipo: r.ligados > 0 ? 'ok' : 'error', detalles, faltaReleer: r.lote, texto: `${fraseLigados(r, null, null)} Falta releer la lista: hasta entonces quedan fijos.` }
+      setAviso(entro.current)
+      return
+    }
     const quedan = r.ligados - otros.length
     setAviso({ tipo: quedan > 0 ? 'ok' : 'error', detalles, deshacer: quedan > 0 ? r.lote : undefined,
-      texto: (r.repetido ? 'Lo que mandaste sí llegó. ' : '') + fraseLigados(r, p.conDecision, despues?.salud.conDecision ?? null)
-        + (otros.length > 0 ? ` Ojo: ${quedan === 0 ? 'ya no vale lo tuyo' : otros.length === 1 ? '1 ya cambió después' : `${otros.length} ya cambiaron después`} (abajo).` : '')
-        + (despues ? '' : ' No se pudo releer la lista: tocá «Comprobar ahora».') })
+      texto: (r.repetido ? 'Lo que mandaste sí llegó. ' : '') + fraseLigados(r, p.conDecision, despues.salud.conDecision)
+        + (otros.length > 0 ? ` Ojo: ${quedan === 0 ? 'ya no vale lo tuyo' : otros.length === 1 ? '1 ya cambió después' : `${otros.length} ya cambiaron después`} (abajo).` : '') })
   }
   async function deshacer(lote: string) {
     if (!empezar('deshaciendo')) return
@@ -330,11 +344,11 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
         <button type="button" className="sal-chip" aria-pressed={lista === 'decididos'} disabled={ocupado !== null} onClick={() => setLista('decididos')}>Ya decididos {yaDecididos.length}</button>
       </div>
       {!enLinea && <p role="status" className="field-error" style={{ margin: '0 0 0.6rem' }}>Sin señal: ves la última lista. Ligar y deshacer esperan la señal.</p>}
-      {error && enLinea && <div role="alert" className="sal-aviso error"><span>{error} Lo que ves es la última lista.</span><button type="button" className="sal-btn" disabled={ocupado !== null} onClick={() => void (borrador().pendiente ? comprobar() : cargar())}>Reintentar</button></div>}
+      {error && enLinea && !aviso?.faltaReleer && <div role="alert" className="sal-aviso error"><span>{error} Lo que ves es la última lista.</span><button type="button" className="sal-btn" disabled={ocupado !== null} onClick={() => void (borrador().pendiente ? comprobar() : cargar())}>Reintentar</button></div>}
       {retomadas > 0 && <p role="status" data-testid="retomadas" className="sal-gris">Seguís donde habías quedado: tenés {retomadas === 1 ? '1 decisión' : `${retomadas} decisiones`} sin mandar.</p>}
       {nota.length > 0 && <div role="status" data-testid="nota" className="sal-aviso error"><span>{nota.join(' ')}</span></div>}
       <div ref={dudaRef}>
-        {copia.pendiente && ocupado !== 'ligando' && (
+        {copia.pendiente && ocupado !== 'ligando' && aviso?.faltaReleer !== copia.pendiente.lote && (
           <AvisoEnDuda cuantos={copia.pendiente.filas.length} duda={duda} comprobando={ocupado === 'comprobando'} bloqueado={ocupado !== null || !enLinea}
             clase="sal-aviso error" claseBoton="sal-btn" onComprobar={() => void comprobar()} onReintentar={() => void reintentar()} onCancelar={() => void cancelar()} />
         )}
@@ -349,6 +363,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       {aviso && (
         <div ref={avisoRef} role="status" data-testid="aviso" className={`sal-aviso${aviso.tipo === 'error' ? ' error' : ''}`}>
           <span>{aviso.texto}</span>
+          {aviso.faltaReleer && <button type="button" className="sal-btn" disabled={ocupado !== null || !enLinea} onClick={() => void comprobar()}>{ocupado === 'comprobando' ? 'Releyendo…' : 'Releer la lista'}</button>}
           {aviso.deshacer && <button type="button" className="sal-btn" disabled={quieto} onClick={() => void deshacer(aviso.deshacer!)}>Deshacer</button>}
           {aviso.detalles && aviso.detalles.length > 0 && <ul data-testid="detalles" style={{ flex: '1 1 100%', margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem' }}>{aviso.detalles.map((t, i) => <li key={i}>{t}</li>)}</ul>}
         </div>

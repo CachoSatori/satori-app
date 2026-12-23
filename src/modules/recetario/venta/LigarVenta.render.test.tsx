@@ -76,6 +76,7 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
 })
 import LigarVenta, { VIGILAR_CADA_MS } from './LigarVenta'
 import { olvidarBorradores } from './borrador'
+import { anotarEnvio } from '../envio/enElAparato'
 
 const nada = () => {}
 const abrir = async (rol = 'owner') => {
@@ -344,7 +345,7 @@ describe('un envío sin respuesta queda fijo hasta saber si entró', () => {
     await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('sí llegó. 2 ligados'))
     expect(screen.queryByTestId('envio-en-duda')).toBeNull()
   })
-  it('se ligó y falló la relectura: sigue en duda y al comprobar no lo toma por ajeno', async () => {
+  it('se ligó y falló la relectura: un solo cartel, que dice que entró; al releer no lo toma por ajeno', async () => {
     await abrir()
     let soltar = () => {}
     B.tarda = new Promise<void>(ok => { soltar = ok })
@@ -352,11 +353,20 @@ describe('un envío sin respuesta queda fijo hasta saber si entró', () => {
     await waitFor(() => expect(B.mandados.length).toBe(1))
     B.falla = true
     await act(async () => { soltar() })
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('tocá «Comprobar ahora»'))
+    const unSolo = () => {
+      expect(screen.getByTestId('aviso').textContent).toContain('2 ligados. Falta releer la lista: hasta entonces quedan fijos.')
+      expect(screen.queryByTestId('envio-en-duda')).toBeNull()
+      expect(document.body.textContent).not.toMatch(/no se sabe si|Lo que ves es la última lista/)
+    }
+    await waitFor(unSolo)
+    expect(marca('1').disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Releer la lista' }))   // vuelve a fallar: sigue sabiéndose que entró
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Releer la lista' })).toBeTruthy())
+    unSolo()
     B.falla = false
-    fireEvent.click(enDuda('Comprobar ahora'))
-    await waitFor(() => expect(screen.queryByTestId('envio-en-duda')).toBeNull())
-    expect(screen.getByTestId('aviso').textContent).toContain('2 ligados')
+    fireEvent.click(screen.getByRole('button', { name: 'Releer la lista' }))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('sí llegó. 2 ligados'))
+    expect(screen.queryByTestId('fila-1')).toBeNull()
     expect(document.body.textContent).not.toMatch(/Otra persona|cambió mientras tanto/)
   })
   it('otra persona ligó lo mismo mientras estaba en duda: no se manda de nuevo encima, y se sale cancelando', async () => {
@@ -379,6 +389,130 @@ describe('un envío sin respuesta queda fijo hasta saber si entró', () => {
     act(() => { window.dispatchEvent(new Event('online')) })
     await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Ojo: 1 ya cambió después'))
     expect(screen.getByTestId('detalles').textContent).toContain('1: se ligó, pero después otra persona lo cambió. Ahora vale: no gasta producto.')
+  })
+})
+
+describe('cerrar la app con un envío en duda', () => {
+  const cerrarLaApp = () => { cleanup(); olvidarBorradores() }
+  const enAparato = () => Object.keys(localStorage).filter(k => k.startsWith('satori.envio|'))
+  it('se anota ANTES de mandar, sin nombres; con la respuesta se borra', async () => {
+    await abrir()
+    let soltar = () => {}
+    B.tarda = new Promise<void>(ok => { soltar = ok })
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(1))
+    expect(enAparato()).toEqual([`satori.envio|venta|u|l|${B.mandados[0].lote}`])
+    expect(localStorage.getItem(enAparato()[0])).not.toMatch(/plato|personas/i)
+    await act(async () => { soltar() })
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    expect(enAparato()).toEqual([])
+  })
+  it('al volver, sus filas están fijas con lo que se mandó, se comprueba solo y se puede mandar lo mismo', async () => {
+    await abrir()
+    elegirOtra('PLATO A')
+    B.corte = 'antes'
+    fireEvent.click(boton())
+    await waitFor(() => expect(duda()).toContain('No entraron'))
+    B.corte = null
+    cerrarLaApp()
+    await abrir()
+    await waitFor(() => expect(duda()).toContain('No entraron los 2'))
+    expect([marca('1').disabled, marca('1').checked, boton().disabled]).toEqual([true, true, true])
+    expect(screen.getByTestId('fila-1').textContent).toContain('Plato Bonito')
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    expect(B.mandados[1]).toEqual(B.mandados[0])
+  })
+  it('si entró con la app cerrada, lo dice al volver', async () => {
+    const { llega } = await cortado()
+    cerrarLaApp(); llega()
+    await abrir()
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Lo que mandaste sí llegó. 2 ligados'))
+    expect(document.body.textContent).not.toContain('cambió mientras tanto')
+  })
+  it('cerrar, volver, cancelar, ligar otra cosa y que el viejo la pise: se entera', async () => {
+    const { llega } = await cortado()
+    cerrarLaApp()
+    await abrir()
+    await waitFor(() => expect(duda()).toContain('No entraron'))
+    await cancelar()
+    elegirOtra('PLATO A')
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    llega()
+    cerrarLaApp()
+    await abrir()
+    expect(screen.getByTestId('tardio').textContent).toContain('Quedó ligado: 1, 4.')
+  })
+  it('otra persona ligó lo mismo con la app cerrada: tampoco se manda encima', async () => {
+    await cortado()
+    cerrarLaApp()
+    B.vinculos.set('4', { id: 'ajeno', destino: 'receta', lote: 'de-otra' })
+    await abrir()
+    await waitFor(() => expect(duda()).toContain('No entraron'))
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('mientras tanto cambió 4.'))
+    expect(B.mandados.length).toBe(1)
+  })
+  it('entra otra cuenta: no ve la duda ajena ni la borra; al volver la primera, sigue', async () => {
+    const { viejo } = await cortado()
+    cleanup()
+    render(<LigarVenta local="l" rol="owner" usuario="otra" onOcupado={nada} onVolver={nada} />)
+    await screen.findByTestId('con-decision')
+    expect(screen.queryByTestId('envio-en-duda')).toBeNull()
+    expect(marca('1').disabled).toBe(false)
+    fireEvent.click(marca('1'))   // guarda algo suyo
+    cleanup()
+    await abrir()
+    await waitFor(() => expect(duda()).toContain('No entraron'))
+    expect(enAparato()).toEqual([`satori.envio|venta|u|l|${viejo.lote}`])
+  })
+  it('cambio de algo ya ligado: al volver y cancelar, lo elegido sigue (se compara con lo que había al mandarlo)', async () => {
+    B.vinculos.set('9', { id: 'v9', destino: 'no_gasta' })
+    B.codigos = []
+    const aDecididos = () => fireEvent.click(screen.getByRole('button', { name: /Ya decididos/ }))
+    await abrir()
+    aDecididos()
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar: 9' }))
+    fireEvent.click(screen.getByText('Buscar otra ficha…'))
+    fireEvent.click(screen.getByRole('button', { name: /Plato Bonito/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Desde ese día' }))
+    B.corte = 'antes'
+    fireEvent.click(boton())
+    await waitFor(() => expect(duda()).toContain('No entró el que mandaste'))
+    B.corte = null
+    cerrarLaApp()
+    await abrir()
+    await waitFor(() => expect(duda()).toContain('No entró el que mandaste'))
+    aDecididos()
+    expect(screen.getByTestId('cambio').textContent).toContain('mandado, falta saber si entró')
+    fireEvent.click(enDuda('Cancelar el envío'))
+    await waitFor(() => expect(screen.queryByTestId('envio-en-duda')).toBeNull())
+    await waitFor(() => expect(boton().disabled).toBe(false))
+    expect(screen.queryByTestId('nota')).toBeNull()
+    expect(screen.getByTestId('cambio').textContent).toContain('Plato Bonito')
+  })
+  it('dos pestañas: resolver el de una deja anotado el de la otra', async () => {
+    await cortado()
+    anotarEnvio('venta', 'u', 'l', 'otra-pestana', Date.now() + 1, { filas: [{ codigo: '5', destino: 'no_gasta', porciones: 1 }], lista: 'sinDecidir', visto: [] })
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    expect(enAparato()).toEqual(['satori.envio|venta|u|l|otra-pestana'])
+  })
+  it('dos pestañas: lo de una no borra lo anotado por la otra, y al volver están las dos', async () => {
+    const { viejo } = await cortado()
+    anotarEnvio('venta', 'u', 'l', 'otra-pestana', Date.now() + 1, { filas: [{ codigo: '5', destino: 'no_gasta', porciones: 1 }], lista: 'sinDecidir', visto: [] })
+    await cancelar()
+    expect(enAparato().sort()).toEqual([`satori.envio|venta|u|l|${viejo.lote}`, 'satori.envio|venta|u|l|otra-pestana'].sort())
+    cerrarLaApp()
+    anotarEnvio('venta', 'u', 'l', 'tercera', Date.now() + 2, { filas: [{ codigo: '2', destino: 'no_gasta', porciones: 1 }], lista: 'sinDecidir', visto: [] })
+    await abrir()
+    await waitFor(() => expect(duda()).toContain('No entró el que mandaste'))
+    expect(['1', '2', '5'].map(c => marca(c).disabled)).toEqual([false, true, true])
+    fireEvent.click(enDuda('Cancelar el envío'))
+    await waitFor(() => expect(marca('5').disabled).toBe(false))
+    expect(marca('2').disabled).toBe(true)   // la otra sigue en duda: se resuelve después
+    expect(duda()).toContain('el que mandaste')
   })
 })
 
@@ -453,12 +587,6 @@ describe('cancelar un envío que igual puede llegar', () => {
     cleanup(); olvidarBorradores()
     await abrir()
     expect(screen.queryByTestId('tardio')).toBeNull()
-  })
-  it('en el aparato queda solo el id: ni nombres ni decisiones', async () => {
-    const { viejo } = await cortado()
-    await cancelar()
-    const x = JSON.parse(localStorage.getItem('satori.recetario.cancelados')!)
-    expect(x).toEqual([{ k: '["u","l"]', lote: viejo.lote, en: expect.any(Number) }])
   })
   it('«Deshacer» el tardío no pierde lo elegido después: vuelve a «Sin decidir», marcado', async () => {
     const { viejo, llega } = await cortado()

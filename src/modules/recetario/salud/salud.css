@@ -1,0 +1,53 @@
+/* Recetario → «Salud» y «Ligar lo que se vende» (PR 7). El pie y la hoja conviven con la barra de abajo del celular
+   (.shell-barra, z-index 900), igual que en «Para publicar».
+   Nada de alinear por la línea de base en grillas con columna `auto`: Safari no vuelve a medir la columna y corta el texto. */
+.sal { padding: 1rem 1.5rem; max-width: 1000px; }
+.sal button { font: inherit; }
+.sal-btn { min-height: 44px; padding: 0.5rem 0.9rem; border-radius: 8px; font-size: 0.85rem !important; cursor: pointer;
+  border: 1px solid var(--c-linea); background: transparent; color: inherit; }
+.sal-btn.fuerte { border-color: var(--c-oro); background: var(--c-oro); color: var(--c-fondo, #fff); }
+.sal-chip { min-height: 44px; padding: 0.3rem 0.8rem; border-radius: 999px; font-size: 0.75rem !important; cursor: pointer;
+  border: 1px solid var(--c-linea); background: transparent; color: var(--c-gris); }
+.sal-chip[aria-pressed="true"] { border-color: var(--c-oro); background: var(--c-oro); color: var(--c-fondo, #fff); }
+.sal button:disabled, .sal input:disabled { opacity: 0.45; cursor: default; }
+.sal-fila-botones { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.sal-gris { color: var(--c-gris); font-size: 0.78rem; }
+.sal-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.6rem 0.8rem; margin-bottom: 0.75rem;
+  border: 1px solid var(--c-oro); border-radius: 8px; font-size: 0.85rem; }
+.sal-aviso.error { border-color: var(--c-laca, #b33); }
+.sal-aviso > span { flex: 1 1 200px; }
+.sal-lista { list-style: none; margin: 0; padding: 0; }
+
+.sal-barra { position: relative; height: 14px; border-radius: 7px; background: var(--c-linea); margin: 0.5rem 0; }
+.sal-barra > i { position: absolute; inset: 0 auto 0 0; border-radius: 7px; background: var(--c-oro); }
+.sal-barra > b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: currentColor; }
+.sal-grupo { border-bottom: 1px solid var(--c-linea); padding: 0.5rem 0; }
+.sal-grupo-cab { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; }
+.sal-renglon { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0.75rem; padding: 0.4rem 0 0.4rem 0.75rem; font-size: 0.82rem; }
+
+.lig-seccion { margin: 1.1rem 0 0.25rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.lig-seccion h3 { margin: 0; font-size: 0.85rem; font-weight: 600; }
+/* Celular: tarjeta (casilla · qué se vende · y debajo la propuesta con sus botones). Computadora: una línea. */
+.lig-fila { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start; gap: 0 0.25rem; padding: 0.35rem 0;
+  border-bottom: 1px solid var(--c-linea); font-size: 0.85rem; overflow-wrap: anywhere; }
+.lig-marca { grid-row: 1 / span 2; display: flex; justify-content: center; align-items: center; width: 44px; min-height: 44px; cursor: pointer; }
+.lig-marca input { width: 22px; height: 22px; accent-color: var(--c-oro); }
+.lig-que { padding-top: 0.45rem; }
+.lig-propuesta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.2rem 0; }
+.lig-propuesta > span { flex: 1 1 150px; min-width: 0; }
+@media (min-width: 1024px) {
+  .lig-fila { grid-template-columns: 44px minmax(0, 5fr) minmax(0, 6fr); }
+  .lig-marca { grid-row: 1; }
+}
+.lig-pie { position: sticky; bottom: 0; z-index: 5; background: var(--c-fondo, #fff); padding: 0.75rem 0; border-top: 1px solid var(--c-linea); margin-top: 0.5rem; }
+.lig-pie .sal-btn { width: 100%; }
+@media (max-width: 1023px) {
+  .shell-contenido .lig-pie { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); }
+}
+.lig-hoja-fondo { position: fixed; inset: 0; z-index: 1000; background: rgba(31, 33, 32, 0.35); display: flex; align-items: flex-end; justify-content: center; }
+.lig-hoja { width: 100%; max-width: 560px; max-height: 88vh; max-height: 88dvh; overflow-y: auto; background: var(--c-fondo, #fff);
+  border-radius: 12px 12px 0 0; padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 1024px) { .lig-hoja-fondo { align-items: center; } .lig-hoja { border-radius: 12px; } }
+.lig-opcion { display: block; width: 100%; min-height: 48px; padding: 0.6rem 0.5rem; text-align: left; cursor: pointer;
+  background: none; border: 0; border-bottom: 1px solid var(--c-linea); color: inherit; }
+.lig-campo { min-height: 44px; padding: 0.45rem 0.6rem; font-size: 1rem; border: 1px solid var(--c-linea); border-radius: 8px; background: transparent; color: inherit; max-width: 100%; }

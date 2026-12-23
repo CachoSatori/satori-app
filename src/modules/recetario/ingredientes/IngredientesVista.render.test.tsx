@@ -40,7 +40,7 @@ S.base = async (fn: string, a: Record<string, unknown>) => {
       if (S.rechaza.includes(String(f.insumo_id))) return { i: i + 1, insumo: f.insumo_id, resultado: 'rechazado', motivo: 'producto_inactivo' }
       const ant = S.vinculos.filter(v => v.insumo_id === f.insumo_id)
       S.vinculos = S.vinculos.filter(v => v.insumo_id !== f.insumo_id)
-      for (const p of (f.productos as Record<string, unknown>[] | undefined) ?? [{}]) S.vinculos.push({ id: `n${S.vinculos.length}${lote}`, lote, insumo_id: f.insumo_id, insumo: `ins ${f.insumo_id}`, insumo_base: 'g', destino: f.destino, producto_id: p.producto_id ?? null,
+      for (const p of (f.productos as Record<string, unknown>[] | undefined) ?? [{}]) S.vinculos.push({ id: `n${S.vinculos.length}${lote}`, lote, insumo_id: f.insumo_id, insumo: INS.find(([id]) => id === f.insumo_id)![1], insumo_base: 'g', destino: f.destino, producto_id: p.producto_id ?? null,
         producto: 'x', producto_base: p.producto_base, rendimiento: p.rendimiento ?? S.revisadoAntes[`${f.insumo_id}|${p.producto_id}`] ?? 1, rendimiento_revisado: p.rendimiento !== undefined, conversion: p.conversion ?? null, falta_un_dato: p.producto_base === 'ml' && !p.conversion, desde: null, en: '2026-12-23T10:00:00Z' })
       return { i: i + 1, insumo: f.insumo_id, resultado: 'ligado', nuevos: ['n'], anteriores: ant.map(v => v.id), avisos: [] }
     })
@@ -49,8 +49,9 @@ S.base = async (fn: string, a: Record<string, unknown>) => {
     if (S.corta === 'despues') throw new TypeError('Failed to fetch')
     return ok(r)
 }
-import IngredientesVista from './IngredientesVista'
+import IngredientesVista, { VIGILAR_CADA_MS } from './IngredientesVista'
 import { olvidarBorradores } from './borrador'
+import { anotarEnvio } from '../envio/enElAparato'
 import { TOPE_ESCRIBIR_MS, TOPE_LEER_MS } from '../../../shared/api/tope'
 
 // uno: mismo nombre · dos: se parece · tres: la ficha en g y el producto en ml
@@ -58,7 +59,7 @@ const INS = [['uno', 'Queso azul'], ['dos', 'Harina blanca'], ['tres', 'Salsa Z'
 const PRO = [{ id: 'puno', nombre: 'Queso azul', unidad: 'g', unidad_base: 'g', contenido_base: 1 }, { id: 'pdos', nombre: 'Harina blanca fina', unidad: 'g', unidad_base: 'g', contenido_base: 1 },
   { id: 'ptres', nombre: 'Salsa Z', unidad: 'botella', unidad_base: 'ml', contenido_base: 750 }]
 beforeEach(() => {
-  olvidarBorradores()
+  olvidarBorradores(); localStorage.clear()
   Object.assign(S, { vinculos: [], lotes: [], preguntas: [], resultados: new Map(), envios: [], creadas: [], corta: null, rechaza: [], lecturaCuelga: false, locales: ['L'], revisadoAntes: {}, enCamino: [], cortes: [], alLigar: null, quedaron: [], tablas: {
     locations: [{ id: 'L', name: 'Local ficticio', is_active: true }], inv_recetas: [{ id: 'r', nombre: 'Plato A', area: 'cocina', activa: true }],
     inv_receta_versiones: [{ id: 'v', receta_id: 'r', location_id: null, numero: 1, estado: 'publicada' }],
@@ -377,6 +378,85 @@ describe('un envío sin respuesta: fijo hasta saber si entró', () => {
     expect(screen.getByTestId('ing-tardio').textContent).toContain('Quedó ligado: «Queso azul»')
     expect(within(screen.getByTestId('ing-tardio')).getByRole('button', { name: 'Deshacer' })).toBeTruthy()
   })
+  it('cancelar, ligar otro y el viejo llega después: la pantalla se entera sola', async () => {
+    await vencer(); vi.useFakeTimers()
+    try {
+      await boton('Cancelar el envío'); await eligeB(); await ligar(); await llegaTarde()
+      expect(screen.queryByTestId('ing-tardio')).toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(VIGILAR_CADA_MS + 1) })
+      expect(screen.getByTestId('ing-tardio').textContent).toContain('Quedó ligado: «Queso azul»'); expect(screen.queryByTestId('ing-aviso')).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+  it('en plural: «No entraron los 2…»', async () => {
+    await abrir(); await clic(within(fila('dos')).getByRole('button', { name: 'Sí' })); await TOPE(ligar)
+    await waitFor(() => expect(duda()).toContain('No entraron los 2 que mandaste. Mandalos de nuevo'))
+  })
+  it('entró, y otra persona lo cambió antes de comprobar: dice qué vale ahora y no ofrece deshacer lo ajeno', async () => {
+    await vencer(); await llegaTarde(); S.vinculos = []
+    poner({ insumo_id: 'uno', insumo: 'Queso azul', producto_id: 'pdos', producto: 'Harina blanca fina', lote: 'ajeno' }); S.lotes.push({ id: 'ajeno', tipo: 'ingredientes', yo: false, ligados: 1 })
+    await boton('Mandar de nuevo')
+    expect(aviso()).toContain('Ojo: ya no vale lo tuyo (abajo).')
+    expect(aviso()).toContain('«Queso azul»: se ligó, pero después otra persona lo cambió. Ahora vale: «Harina blanca fina».')
+    expect(within(screen.getByTestId('ing-aviso')).queryByRole('button', { name: 'Deshacer' })).toBeNull()
+  })
+
+  describe('cerrar la app', () => {
+    const cerrarLaApp = () => { cleanup(); olvidarBorradores() }
+    const anotados = () => Object.keys(localStorage).filter(k => k.startsWith('satori.envio|'))
+    const deOtraPestana = (lote: string, id: string) => anotarEnvio('ingredientes', 'u1', 'L', lote, Date.now() + 1, { filas: [{ insumo_id: id, insumo_base: 'g', destino: 'no_se_compra', sugerencia: 'manual' }], ediciones: [], visto: [] })
+    it('se anota ANTES de mandar, por persona y local y sin nombres; con la respuesta se borra', async () => {
+      await abrir(); let al: string[] = []; let que = ''
+      S.alLigar = () => { al = anotados(); que = localStorage.getItem(al[0]) ?? '' }
+      await ligar()
+      expect(al).toEqual([`satori.envio|ingredientes|u1|L|${S.envios[0].lote}`]); expect(que).toContain('"uno"'); expect(que).not.toMatch(/queso|harina|plato/i)
+      expect(aviso()).toContain('1 ingrediente ligado.'); expect(anotados()).toEqual([])
+    })
+    it('al volver, la fila está fija con lo que se mandó, se comprueba sola y se manda lo mismo con el mismo id', async () => {
+      await abrir(); await eligeB(); await clic(within(fila('uno')).getByRole('button', { name: /^Se aprovecha/ })); await clic(within(fila('uno')).getByRole('button', { name: '80 %' }))
+      await TOPE(ligar); await waitFor(() => expect(duda()).toContain('No entró'))
+      cerrarLaApp(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró el que mandaste'))
+      expect([marca('uno').disabled, marca('uno').checked, (screen.getByTestId('ligar-marcados') as HTMLButtonElement).disabled]).toEqual([true, true, true])
+      expect(within(fila('uno')).getByText('Harina blanca fina')).toBeTruthy(); expect(fila('uno').textContent).toContain('Se aprovecha 80 %')
+      await boton('Mandar de nuevo'); expect(S.envios[0].filas[0].productos).toEqual([{ producto_id: 'pdos', producto_base: 'g', rendimiento: 0.8 }])
+      await llegaTarde(); expect(S.lotes).toHaveLength(1); expect(new Set(S.envios.map(e => e.lote)).size).toBe(1); expect(anotados()).toEqual([])
+    })
+    it('si entró con la app cerrada, lo dice al volver', async () => {
+      await vencer(); cerrarLaApp(); await S.enCamino[0](); await abrir()
+      await waitFor(() => expect(aviso()).toContain('Lo que mandaste sí llegó: 1 ingrediente ligado.')); expect(screen.queryByTestId('ing-nota')).toBeNull()
+    })
+    it('cerrar, volver, cancelar, ligar otro y el viejo lo pisa con la app cerrada: lo dice, y «Entendido» lo saca', async () => {
+      await vencer(); cerrarLaApp(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró'))
+      await boton('Cancelar el envío'); await eligeB(); await ligar(); expect(de('uno')).toBe('pdos')
+      cerrarLaApp(); await S.enCamino[0](); await abrir()
+      expect(screen.getByTestId('ing-tardio').textContent).toContain('Quedó ligado: «Queso azul»')
+      await boton('Entendido'); cerrarLaApp(); await abrir(); expect(screen.queryByTestId('ing-tardio')).toBeNull()
+    })
+    it('otra persona ligó lo mismo con la app cerrada: no se manda encima', async () => {
+      await vencer(); cerrarLaApp(); poner({ insumo_id: 'uno', insumo: 'Queso azul', producto_id: 'pdos', lote: 'ajeno' })
+      await abrir(); await waitFor(() => expect(duda()).toContain('No entró')); await boton('Mandar de nuevo')
+      expect(aviso()).toContain('No se mandó de nuevo: mientras tanto cambió «Queso azul»'); expect(S.envios).toHaveLength(0)
+    })
+    it('cambio de uno ya ligado: al volver y cancelar, lo elegido sigue a la vista', async () => {
+      poner({ insumo_id: 'uno', insumo: 'Queso azul', producto_id: 'puno', producto: 'Queso azul' }); await abrir()
+      await clic(within(screen.getByTestId('ya-ligados')).getByRole('button', { name: 'Cambiar' })); await eligeB(); await clic(within(fila('uno')).getByRole('button', { name: 'Listo' }))
+      await TOPE(ligar); await waitFor(() => expect(duda()).toContain('No entró'))
+      cerrarLaApp(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró')); await boton('Cancelar el envío')
+      expect(screen.queryByTestId('ing-nota')).toBeNull(); expect(marca('uno').checked).toBe(true); expect(within(fila('uno')).getByText('Harina blanca fina')).toBeTruthy()
+    })
+    it('entra otra cuenta: no ve la duda ajena ni la borra; al volver la primera, sigue', async () => {
+      await vencer(); const antes = anotados(); cleanup()
+      render(<IngredientesVista rol="owner" usuario="u2" />); await screen.findByTestId('ing-resumen')
+      expect(screen.queryByTestId('envio-en-duda')).toBeNull(); expect(marca('uno').disabled).toBe(false); await clic(marca('uno')); cleanup()
+      await abrir(); await waitFor(() => expect(duda()).toContain('No entró')); expect(anotados()).toEqual(antes)
+    })
+    it('dos pestañas: resolver lo de una no borra lo de la otra; al volver con dos, quedan fijas las dos y se resuelven de a una', async () => {
+      await vencer(); deOtraPestana('otra', 'dos'); await boton('Mandar de nuevo'); expect(anotados()).toEqual(['satori.envio|ingredientes|u1|L|otra'])
+      deOtraPestana('tercera', 'tres'); cerrarLaApp(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró'))
+      expect([marca('dos').disabled, marca('tres').disabled]).toEqual([true, true])
+      await boton('Cancelar el envío'); expect([marca('dos').disabled, marca('tres').disabled]).toEqual([false, true])
+      expect(duda()).toContain('todavía no se sabe')   // de la segunda no se comprobó nada: no dice «no entró»
+    })
+  })
   it('mientras estaba en duda otra persona ligó lo mismo: no se manda de nuevo encima', async () => {
     await vencer(); poner({ insumo_id: 'uno', insumo: 'Queso azul', producto_id: 'pdos', lote: 'ajeno' }); S.lotes.push({ id: 'ajeno', tipo: 'ingredientes', yo: false, ligados: 1 })
     await boton('Mandar de nuevo')
@@ -402,9 +482,12 @@ describe('ronda 3 · N3: avisos que no son ciertos', () => {
     await abrir(); await clic(within(fila('dos')).getByRole('button', { name: 'Sí' }))
     const antes = S.base; let ligado = false
     S.base = async (fn, a) => { if (fn === 'inv_vinculos' && ligado) throw new TypeError('Failed to fetch'); if (fn === 'inv_insumo_producto_lote') ligado = true; return antes(fn, a) }
-    await ligar(); S.base = antes
-    expect(aviso()).toContain('No se pudo releer la lista')
-    await clic(screen.getByRole('button', { name: 'Comprobar ahora' }))
+    await ligar()
+    expect(aviso()).toContain('2 ingredientes ligados. Falta releer la lista: hasta entonces quedan fijos.')
+    expect(screen.queryByTestId('envio-en-duda')).toBeNull(); expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull()   // un solo cartel
+    await clic(screen.getByRole('button', { name: 'Releer la lista' }))   // vuelve a fallar: no pasa a «no se sabe si entraron»
+    expect(aviso()).toContain('Falta releer la lista'); expect(screen.queryByTestId('envio-en-duda')).toBeNull(); expect(marca('uno').disabled).toBe(true)
+    S.base = antes; await clic(screen.getByRole('button', { name: 'Releer la lista' }))
     await waitFor(() => expect(aviso()).toContain('Lo que mandaste sí llegó'))
     expect(screen.queryByTestId('ing-nota')).toBeNull()
   })

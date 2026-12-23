@@ -7,25 +7,29 @@
  *  · Cada lectura pasa por `reconciliar`: lo que otra persona tocó, un producto que cambió de medida o una sugerencia que ya
  *    no es la misma quedan sin marcar, y se dice. Antes de ligar se relee: solo va lo que sigue igual.
  *  · Un envío sin respuesta (hay tope): sus filas quedan fijas y no se manda nada más hasta saber si entró (`envio/envioEnDuda.ts`).
- *    Si se cancela y llega tarde igual, se dice qué quedó ligado, con «Deshacer».
- *  · Salir no pierde nada: lo elegido y el envío sin respuesta quedan en `borrador.ts`.
+ *    Si se cancela y llega tarde igual, se dice qué quedó ligado, con «Deshacer»; por eso se vigila un rato.
+ *  · Salir no pierde nada: lo elegido queda en `borrador.ts`. Los envíos en duda y los cancelados, además, en el aparato: se
+ *    anotan antes de mandar y sobreviven a cerrar la app.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { misLocales } from '../../../shared/api/invConteo'
 import {
-  deshacerLigado, leerIngredientes, ligarLote, preguntar, retirarPregunta, type DatosIngredientes,
+  deshacerLigado, leerIngredientes, leerVinculos, ligarLote, preguntar, retirarPregunta, type DatosIngredientes,
 } from '../../../shared/api/recetarioIngredientes'
 import AvisoEnDuda from '../envio/AvisoEnDuda'
 import { comprobarEnvio, mandarEnvio, type Duda } from '../envio/envioEnDuda'
-import { fijasDe, guardarBorrador, leerBorrador, sinMandar, type Borrador, type Envio } from './borrador'
+import { fijasDe, guardarBorrador, idNuevo, leerBorrador, sinMandar, type Borrador, type Envio } from './borrador'
 import FilaLigar from './FilaLigar'
 import {
-  aprovechaDistinto, buscarNombre, comoSeCompra, conOrigen, edicionDe, estaMarcada, filaEnvio, fraseDeshacer, fraseLote, huellas, juegoDeHoy, listaDe, motivoTexto,
+  aprovechaDistinto, buscarNombre, cambiadosDespues, comoSeCompra, conOrigen, edicionDe, estaMarcada, filaEnvio, fraseDeshacer, fraseLote, huellas, juegoDeHoy, listaDe, motivoTexto,
   numero, pisados, quienCambio, reconciliar, recordar, revisar, SECCIONES, vigentesDe,
   type AreaPregunta, type Edicion, type Eleccion, type FilaIngrediente, type Lectura as LecturaBase, type Producto, type ResultadoLote, type TipoPregunta, type Vinculo,
 } from './ingredientesLogica'
 import './ingredientes.css'
 
+/** Un envío cancelado que entra lo hace en segundos: se mira cada tanto, por un rato. */
+export const VIGILAR_CADA_MS = 15_000
+export const VIGILAR_HASTA_MS = 180_000
 const nuevoId = () => crypto.randomUUID()
 const cuando = (iso: string) => {
   try { return new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) } catch { return '' }
@@ -70,7 +74,7 @@ function Fallo({ texto, onReintentar }: { texto: string; onReintentar: () => voi
   )
 }
 
-interface Aviso { tipo: 'ok' | 'error'; texto: string; detalle?: string[]; deshacer?: string; quieto?: boolean }
+interface Aviso { tipo: 'ok' | 'error'; texto: string; detalle?: string[]; deshacer?: string; quieto?: boolean; /** Ya se sabe que entró este lote y solo falta releer la lista. */ faltaReleer?: string }
 type Lectura = DatosIngredientes & Pick<LecturaBase, 'revisados'>
 type Ocupado = 'ligando' | 'comprobando' | 'otro'
 
@@ -87,8 +91,10 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   const [busca, setBusca] = useState('')
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [ocupado, setOcupadoAca] = useState<Ocupado | null>(null)
-  const [duda, setDuda] = useState<Duda>('sin_saber')
+  const [duda, setDuda] = useState<{ lote: string; que: Duda } | null>(null)
   const nombresLote = useRef(new Map<string, string[]>())
+  const nombres = useRef(new Map<string, string>())   // de todo ingrediente visto: lo anotado en el aparato va sin nombres
+  const nombre = useCallback((id: string) => `«${nombres.current.get(id) ?? 'un ingrediente'}»`, [])
   const idsPregunta = useRef(new Map<string, string>())
   const enCurso = useRef(false)
   const vivo = useRef(true)
@@ -125,6 +131,8 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     const r = await leerIngredientes(local)
     if (!vivo.current || n !== pedido.current) return null
     if (!r.ok) { setError(r.error); return null }
+    for (const v of r.dato.vinculos.ingredientes) nombres.current.set(v.insumoId, v.insumo)
+    for (const i of r.dato.ingredientes) nombres.current.set(i.id, i.nombre)
     const b = borrador(); const revisados = recordar(b.revisados, r.dato.vinculos)
     const d: Lectura = { ...r.dato, revisados: vigentesDe(revisados, r.dato.vinculos) }
     const elecciones = new Map(b.elecciones); const cambiando = new Set(b.cambiando)
@@ -143,27 +151,26 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       if (x && JSON.stringify(x.edicion) === JSON.stringify(c.ediciones.get(id))) elecciones.delete(id)
       else if (x) cambiando.add(id)
     }
-    const fijas = contado ? new Set<string>() : fijasDe(b)
+    const fijas = fijasDe(contado ? { ...b, envio: null } : b)
     const x = reconciliar({ filas: datosRef.current ? listaDe(datosRef.current, b.cambiando) : [], visto: b.visto }, d, elecciones, cambiando, { fijas, nuestros: propios })
     // lo del envío en duda se sigue comparando con lo que había al mandarlo
     for (const id of fijas) { const v = b.visto?.get(id); if (v === undefined) huella.delete(id); else huella.set(id, v) }
     guardar({ elecciones: x.elecciones, cambiando: x.cambiando, visto: huella, revisados, ...(contado ? { envio: null } : {}) })
     const quien = (que: string) => x.deOtro.filter(id => quienCambio(id, b.visto?.get(id) ?? '', d.vinculos) === que)
     const [vos, otra, alguien] = [quien('vos'), quien('otra'), quien('alguien')]
-    const nombres = (ids: string[]) => ids.map(id => `«${[d, datosRef.current].flatMap(y => y?.ingredientes ?? []).find(i => i.id === id)?.nombre
-      ?? d.vinculos.ingredientes.find(v => v.insumoId === id)?.insumo ?? 'un ingrediente'}»`).join(', ')
+    const lista = (ids: string[]) => ids.map(nombre).join(', ')
     const dice = [
-      ...(otra.length > 0 ? [`Otra persona cambió lo ligado mientras mirabas: ${nombres(otra)}. Lo tuyo se descartó y no se tocó lo suyo: mirá cómo quedó.`] : []),
-      ...(vos.length > 0 ? [`Ya lo habías ligado vos, en otro envío o en otra ventana: ${nombres(vos)}. Lo que tenías sin mandar se descartó: mirá cómo quedó.`] : []),
-      ...(alguien.length > 0 ? [`Cambió lo que estaba ligado: ${nombres(alguien)}. Lo que tenías sin mandar se descartó: mirá cómo quedó.`] : []),
-      ...(x.medida.length > 0 ? [`Cambió la medida del producto: ${nombres(x.medida)}. Quedó sin marcar y sin el número: hay que contestarlo de nuevo.`] : []),
-      ...(x.cambiaron.length > 0 ? [`La sugerencia cambió al releer la lista: ${nombres(x.cambiaron)}. Quedó sin marcar, para que la mires.`] : []),
+      ...(otra.length > 0 ? [`Otra persona cambió lo ligado mientras mirabas: ${lista(otra)}. Lo tuyo se descartó y no se tocó lo suyo: mirá cómo quedó.`] : []),
+      ...(vos.length > 0 ? [`Ya lo habías ligado vos, en otro envío o en otra ventana: ${lista(vos)}. Lo que tenías sin mandar se descartó: mirá cómo quedó.`] : []),
+      ...(alguien.length > 0 ? [`Cambió lo que estaba ligado: ${lista(alguien)}. Lo que tenías sin mandar se descartó: mirá cómo quedó.`] : []),
+      ...(x.medida.length > 0 ? [`Cambió la medida del producto: ${lista(x.medida)}. Quedó sin marcar y sin el número: hay que contestarlo de nuevo.`] : []),
+      ...(x.cambiaron.length > 0 ? [`La sugerencia cambió al releer la lista: ${lista(x.cambiaron)}. Quedó sin marcar, para que la mires.`] : []),
     ]
     datosRef.current = d
     setError(null); setDatos(d)
     if (dice.length > 0) setNota(y => [...y, ...dice])
     return d
-  }, [local, borrador, guardar])
+  }, [local, borrador, guardar, nombre])
 
   /** Resuelve el envío en duda: lo manda (la primera vez o de nuevo, siempre igual) o solo comprueba si entró. */
   async function resolver(p: Envio, como: typeof mandarEnvio | typeof comprobarEnvio, noFueron: string[] = []) {
@@ -174,7 +181,8 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     if (!vivo.current) return   // salió: el envío sigue en duda y se comprueba al volver
     if (s.que === 'entro') await contar(s.r, p, noFueron)
     else if (s.que === 'rechazado') { guardar({ envio: null }); setAviso({ tipo: 'error', texto: s.error, detalle: noFueron }) }
-    else { setDuda(s.que); setAviso(noFueron.length > 0 ? { tipo: 'error', texto: noFueron.join(' ') } : null) }
+    else if (s.que === 'sin_saber' && aviso?.faltaReleer === p.lote) return   // ya se sabía que entró: eso no vuelve a estar en duda
+    else { setDuda({ lote: p.lote, que: s.que }); setAviso(noFueron.length > 0 ? { tipo: 'error', texto: noFueron.join(' ') } : null) }
   }
   /** Al volver la señal, al volver a la pantalla o con «Comprobar ahora». */
   async function comprobar() {
@@ -188,12 +196,12 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     try {
       const d = await cargar(); const b = borrador()
       if (!vivo.current) return
-      if (!d) { setDuda('sin_saber'); return }
+      if (!d) { setDuda({ lote: p.lote, que: 'sin_saber' }); return }
       // si mientras tanto alguien ligó otra cosa, o cambió la medida, mandar lo mismo la pisaría
-      const x = reconciliar({ filas: [], visto: b.visto }, d, new Map([...b.elecciones].filter(([id]) => p.ediciones.has(id))), new Set())
+      const x = reconciliar({ filas: [], visto: b.visto }, d, new Map(p.filas.map(f => [f.insumo_id, { marca: true, edicion: p.ediciones.get(f.insumo_id) ?? null }])), new Set())
       const cambio = [...x.deOtro, ...x.medida]
       if (cambio.length > 0 && !d.vinculos.lotes.some(l => l.id === p.lote)) {
-        setAviso({ tipo: 'error', texto: `No se mandó de nuevo: mientras tanto cambió ${cambio.map(id => `«${p.nombres.get(id)}»`).join(', ')}. Cancelá el envío y elegí de nuevo.` })
+        setAviso({ tipo: 'error', texto: `No se mandó de nuevo: mientras tanto cambió ${cambio.map(nombre).join(', ')}. Cancelá el envío y elegí de nuevo.` })
         return
       }
       setOcupadoAca('ligando')
@@ -203,10 +211,11 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   async function cancelar() {
     const p = borrador().envio
     if (!p || !empezar('otro')) return
-    guardar({ envio: null, cancelados: [...borrador().cancelados, p] })
+    guardar({ envio: null, cancelados: [...borrador().cancelados, { ...p, en: Date.now() }] })
     setAviso({ tipo: 'ok', quieto: true, texto: 'Envío cancelado: ya podés cambiarlo. Si igual llega tarde, te lo digo acá.' })
     try { await cargar() } finally { terminar() }
   }
+  const olvidarCancelado = (lote: string) => guardar({ cancelados: borrador().cancelados.filter(c => c.lote !== lote) })
   const comprobarRef = useRef(comprobar)
   useEffect(() => { comprobarRef.current = comprobar })
   useEffect(() => {
@@ -221,6 +230,24 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     window.addEventListener('online', on); window.addEventListener('offline', off)
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
   }, [])
+  // Un cancelado que entra después de lo nuevo lo pisa sin que esta pantalla se entere: se mira cada tanto, por un rato.
+  const { cancelados } = copia
+  useEffect(() => {
+    if (cancelados.length === 0) return
+    const t = setInterval(() => {
+      const recientes = cancelados.filter(c => Date.now() - c.en < VIGILAR_HASTA_MS)
+      if (recientes.length === 0) { clearInterval(t); return }
+      if (enCurso.current || borrador().envio) return   // con un envío en duda lo mira la comprobación
+      void leerVinculos(local).then(r => {
+        const visto = borrador().visto
+        if (r.ok && vivo.current && !enCurso.current && r.dato.ingredientes.some(v => recientes.some(c => c.lote === v.lote) && !(visto?.get(v.insumoId) ?? '').split('|').includes(v.id))) {
+          setAviso(null)   // «N ligados» ya no es cierto: ahora manda el cartel del que llegó tarde
+          void cargar()
+        }
+      })
+    }, VIGILAR_CADA_MS)
+    return () => clearInterval(t)
+  }, [cancelados, local, borrador, cargar])
   // Cerrar o recargar sí pierde lo elegido: pregunta el navegador.
   const porPerder = sinMandar(copia).length > 0 || copia.envio !== null
   useEffect(() => {
@@ -232,7 +259,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
 
   const { elecciones, cambiando } = copia
   const productos = useMemo(() => new Map((datos?.productos ?? []).map(p => [p.id, p])), [datos])
-  const filas = useMemo(() => (datos ? listaDe(datos, new Set([...cambiando, ...fijasDe({ envio: copia.envio })])) : []), [datos, cambiando, copia.envio])
+  const filas = useMemo(() => (datos ? listaDe(datos, new Set([...cambiando, ...fijasDe({ envio: copia.envio, enCola: copia.enCola })])) : []), [datos, cambiando, copia.envio, copia.enCola])
   const [irACambiar, setIrACambiar] = useState(0)
   useEffect(() => { if (irACambiar > 0) document.querySelector('[data-testid="seccion-cambiar"]')?.scrollIntoView?.({ block: 'start' }) }, [irACambiar])
 
@@ -280,19 +307,17 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     const fuera = marcadas.filter(f => !van.some(x => x.ing.id === f.ing.id)).map(f => `«${f.ing.nombre}»`)
     const noFueron = fuera.length > 0 ? [`No se ${fuera.length === 1 ? 'mandó' : 'mandaron'}, porque algo cambió mientras mirabas: ${fuera.join(', ')}.`] : []
     if (van.length === 0) { setAviso({ tipo: 'error', texto: 'No se ligó ninguno.', detalle: noFueron }); return }
-    const p: Envio = { lote: nuevoId(), filas: van.map(f => filaEnvio(f.ing, elegida(f)!, ps, puedeAprovecha)),
-      nombres: new Map(van.map(f => [f.ing.id, f.ing.nombre])), ediciones: new Map(van.map(f => [f.ing.id, elegida(f)!])) }
-    guardar({ envio: p })
+    const p: Envio = { ...idNuevo(), filas: van.map(f => filaEnvio(f.ing, elegida(f)!, ps, puedeAprovecha)),
+      ediciones: new Map(van.map(f => [f.ing.id, elegida(f)!])) }
+    guardar({ envio: p })   // también en el aparato, antes de mandar: si se cierra la app, la duda sigue
     await resolver(p, mandarEnvio, noFueron)
   }
   /** Lo que pasó con cada fila. */
   async function contar(r: ResultadoLote, p: Envio, noFueron: string[]) {
-    const nombre = (id: string) => `«${p.nombres.get(id) ?? 'Ingrediente'}»`
-    nombresLote.current.set(p.lote, [...p.nombres.values()])
     const visto = borrador().visto ?? new Map<string, string>()
     const d = await cargar({ contado: r })
     if (!vivo.current) return
-    if (!d) setDuda('sin_saber')   // sin releer sigue en duda: «Comprobar ahora» lo vuelve a contar
+    nombresLote.current.set(p.lote, p.filas.map(f => nombres.current.get(f.insumo_id) ?? ''))
     if (r.repetido && r.ligados > 0 && d && !d.vinculos.lotes.some(l => l.id === r.lote)) {
       setAviso({ tipo: 'error', texto: 'Ese lote se ligó y después alguien lo deshizo: no quedó ligado. Si va igual, marcalos y tocá de nuevo.' })
       return
@@ -300,19 +325,30 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     const malas = r.filas.filter(f => f.resultado === 'rechazado')
     const encima = pisados(r.filas, visto)
     const distinto = d ? aprovechaDistinto(p.ediciones, p.lote, d.vinculos) : []
+    const despues = d ? cambiadosDespues(r, visto, d.vinculos) : []
+    const quedan = r.ligados - despues.length
+    const QUIEN = { vos: 'lo cambiaste vos en otro envío', otra: 'otra persona lo cambió', alguien: 'alguien lo cambió' }
     const detalle = [
+      ...despues.map(x => `${nombre(x.insumoId)}: se ligó, pero después ${QUIEN[x.quien]}. Ahora vale: ${x.ahora.map(v => (v.destino === 'no_se_compra' ? 'no se compra' : `«${v.producto ?? ''}»`)).join(' + ') || 'nada, quedó sin producto'}.`),
       ...distinto.map(x => `${nombre(x.insumoId)}, con «${x.producto}»: se aprovecha ${numero(x.pct)} %, lo último que se había revisado.`),
       ...malas.map(f => `${nombre(f.insumoId)}: ${motivoTexto(f.motivo)}.`), ...noFueron,
       ...(encima.length ? [`${encima.map(nombre).join(', ')}: alguien ligó otra cosa justo antes y quedó lo tuyo. «Deshacer» vuelve a lo anterior.`] : []),
     ]
-    setAviso({ tipo: r.ligados + r.yaEstaban === 0 ? 'error' : 'ok', detalle, deshacer: r.ligados > 0 ? r.lote : undefined,
-      texto: (r.repetido ? 'Lo que mandaste sí llegó: ' : '') + fraseLote(r) + (d ? '' : ' No se pudo releer la lista: tocá «Comprobar ahora».') })
+    if (!d) {
+      // Entró, pero no se pudo releer: un solo cartel. Las filas siguen fijas hasta ver cómo quedó.
+      setAviso({ tipo: r.ligados + r.yaEstaban === 0 ? 'error' : 'ok', detalle, faltaReleer: r.lote, texto: `${fraseLote(r)} Falta releer la lista: hasta entonces quedan fijos.` })
+      return
+    }
+    setAviso({ tipo: quedan + r.yaEstaban === 0 ? 'error' : 'ok', detalle, deshacer: quedan > 0 ? r.lote : undefined,
+      texto: (r.repetido ? 'Lo que mandaste sí llegó: ' : '') + fraseLote(r)
+        + (despues.length > 0 ? ` Ojo: ${quedan === 0 ? 'ya no vale lo tuyo' : despues.length === 1 ? '1 ya cambió después' : `${despues.length} ya cambiaron después`} (abajo).` : '') })
   }
   async function deshacer(lote: string) {
     if (!empezar('otro')) return
     setNota([])
     try {
       const r = await deshacerLigado(lote)
+      if (r.ok && borrador().cancelados.some(c => c.lote === lote)) olvidarCancelado(lote)
       if (!vivo.current) return
       setAviso(r.ok ? { tipo: 'ok', texto: fraseDeshacer(r.dato, nombresLote.current.get(lote)) }
         : { tipo: 'error', texto: r.red ? 'No llegó la respuesta: puede que se haya deshecho o que no. Tocá «Deshacer» de nuevo: no se deshace dos veces.' : r.error, deshacer: r.red ? lote : undefined })
@@ -362,19 +398,19 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       </p>
       {!puedeAprovecha && <p className="ing-nota">«Se aprovecha» lo cargan el dueño y el contador.</p>}
       {!enLinea && <p role="status" className="ing-aviso error">Sin señal: ves la última lista. Ligar, deshacer y preguntar esperan la señal.</p>}
-      {error && enLinea && <Fallo texto={`${error} Lo que ves es la última lista.`} onReintentar={() => void (borrador().envio ? comprobar() : cargar())} />}
+      {error && enLinea && !aviso?.faltaReleer && <Fallo texto={`${error} Lo que ves es la última lista.`} onReintentar={() => void (borrador().envio ? comprobar() : cargar())} />}
       {siguenSin > 0 && <p role="status" data-testid="ing-retomadas" className="ing-nota">Seguís donde habías quedado: tenés {siguenSin === 1 ? '1 decisión' : `${siguenSin} decisiones`} sin mandar.</p>}
       {nota.length > 0 && <div role="status" data-testid="ing-nota" className="ing-aviso error"><div>{nota.map((t, i) => <p key={i} style={{ margin: 0 }}>{t}</p>)}</div></div>}
       <div ref={cartel}>
-      {copia.envio && ocupado !== 'ligando' && (
-        <AvisoEnDuda cuantos={copia.envio.filas.length} duda={duda} comprobando={ocupado === 'comprobando'} bloqueado={quieto || !enLinea} clase="ing-aviso error" claseBoton="ing-btn"
+      {copia.envio && ocupado !== 'ligando' && aviso?.faltaReleer !== copia.envio.lote && (
+        <AvisoEnDuda cuantos={copia.envio.filas.length} duda={duda?.lote === copia.envio.lote ? duda.que : 'sin_saber'} comprobando={ocupado === 'comprobando'} bloqueado={quieto || !enLinea} clase="ing-aviso error" claseBoton="ing-btn"
           onComprobar={() => void comprobar()} onReintentar={() => void reintentar()} onCancelar={() => void cancelar()} />
       )}
       {tardios(datos, copia).map(t => (
         <div key={t.lote} role="status" data-testid="ing-tardio" className="ing-aviso error">
           <span>Llegó tarde el envío que habías cancelado. Quedó ligado: {t.nombres.map(n => `«${n}»`).join(', ')}.</span>
           <button type="button" className="ing-btn" disabled={bloqueado} onClick={() => void deshacer(t.lote)}>Deshacer</button>
-          <button type="button" className="ing-btn" disabled={quieto} onClick={() => guardar({ cancelados: copia.cancelados.filter(c => c.lote !== t.lote) })}>Entendido</button>
+          <button type="button" className="ing-btn" disabled={quieto} onClick={() => olvidarCancelado(t.lote)}>Entendido</button>
         </div>
       ))}
       {aviso && (
@@ -383,6 +419,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
             {aviso.texto}
             {!!aviso.detalle?.length && <ul>{aviso.detalle.map((d, i) => <li key={i}>{d}</li>)}</ul>}
           </div>
+          {aviso.faltaReleer && <button type="button" className="ing-btn" disabled={quieto || !enLinea} onClick={() => void comprobar()}>{ocupado === 'comprobando' ? 'Releyendo…' : 'Releer la lista'}</button>}
           {aviso.deshacer && <button type="button" className="ing-btn" disabled={bloqueado} onClick={() => void deshacer(aviso.deshacer!)}>Deshacer</button>}
         </div>
       )}
@@ -448,8 +485,8 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
 }
 /** Los envíos cancelados que igual entraron y siguen valiendo. */
 const tardios = (d: Lectura, b: Pick<Borrador, 'cancelados'>) => b.cancelados.flatMap(c => {
-  const ids = new Set(d.vinculos.ingredientes.filter(v => v.lote === c.lote).map(v => v.insumoId))
-  return ids.size > 0 ? [{ lote: c.lote, nombres: [...ids].map(id => c.nombres.get(id) ?? 'un ingrediente') }] : []
+  const suyos = new Map(d.vinculos.ingredientes.filter(v => v.lote === c.lote).map(v => [v.insumoId, v.insumo]))
+  return suyos.size > 0 ? [{ lote: c.lote, nombres: [...suyos.values()] }] : []
 })
 
 function YaLigados({ vinculos, hoy, productos, ocultar, busca, ocupado, onCambiar }: {

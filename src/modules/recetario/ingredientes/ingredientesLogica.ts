@@ -594,6 +594,11 @@ export function quienCambio(id: string, antes: string, v: Vinculos): 'vos' | 'ot
   return lotes.every(l => l!.yo) ? 'vos' : 'otra'
 }
 
+/** Lo que este lote ligó y ya no vale: alguien lo cambió antes de que se supiera la respuesta. */
+export const cambiadosDespues = (r: Pick<ResultadoLote, 'lote' | 'filas'>, antes: ReadonlyMap<string, string>, v: Vinculos) =>
+  r.filas.filter(f => f.resultado === 'ligado' && !v.ingredientes.some(w => w.insumoId === f.insumoId && w.lote === r.lote))
+    .map(f => ({ insumoId: f.insumoId, quien: quienCambio(f.insumoId, antes.get(f.insumoId) ?? '', v), ahora: juegoDeHoy(v.ingredientes.filter(w => w.insumoId === f.insumoId), v.hoy) }))
+
 type Revisados = ReadonlyMap<string, { pct: number; lote: string | null }>
 /** Recuerda el «Se aprovecha» revisado de lo ligado. */
 export const recordar = (m: Revisados, v: Vinculos): Revisados =>

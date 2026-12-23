@@ -7,6 +7,8 @@
 .cos-chip { padding: 0.3rem 0.8rem; border-radius: 999px; }
 .cos-chip[aria-pressed='true'] { background: var(--c-oro); border-color: var(--c-oro); color: var(--c-fondo, #fff); }
 .cos-btn { padding: 0.4rem 0.9rem; border-radius: 8px; color: inherit; }
+.cos-btn:disabled { opacity: 0.5; cursor: default; }
+.cos-duda { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.3rem 0 0.5rem; }
 .cos-lista { list-style: none; margin: 0; padding: 0; }
 .cos-lista > li { border-bottom: 1px solid var(--c-linea); }
 .cos-fila, .cos-cabeza { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem 5.5rem 8rem 3.5rem 5.5rem 7rem; column-gap: 0.75rem; align-items: start; width: 100%; }

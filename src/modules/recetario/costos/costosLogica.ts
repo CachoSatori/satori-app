@@ -8,7 +8,11 @@
 import { fi } from '../../../shared/utils'
 import { cantidadTexto, unidadTexto } from '../fichas/fichasLogica'
 
-export interface Falta { tipo: string; nombre: string | null; ingrediente: string | null; detalle?: string | null }
+/** `clave` solo en una duda (del jefe o una línea de Drive): con ella y la ficha (`id`) se cierra. */
+export interface Falta { tipo: string; nombre: string | null; ingrediente: string | null; detalle?: string | null; id?: string | null; clave?: string | null }
+export type RespuestaDuda = 'ya_se_agrego' | 'no_lleva'
+/** Una duda que alguien ya cerró: qué dijo, quién y qué día (hora de Costa Rica). */
+export interface DudaCerrada { cierre: string; detalle: string; respuesta: RespuestaDuda; por: string | null; en: string | null }
 export interface SubaDeFila { ingredienteId: string; colones: number }
 export interface Suba { ingredienteId: string; ingrediente: string; fichas: string[]; productos: { nombre: string; unidad: string; antes: number; ahora: number }[] }
 export interface FilaCosto {
@@ -32,10 +36,12 @@ export interface LineaCosto {
 }
 export interface FichaCosto {
   id: string; nombre: string; tipo: string; porcionTexto: string | null; version: number | null; vigenteDesde: string | null; deEsteLocal: boolean
-  rinde: number | null; rindeUnidad: string | null; tanda: number | null; tandaAlMenos: number | null; faltan: Falta[]; lineas: LineaCosto[]
+  rinde: number | null; rindeUnidad: string | null; tanda: number | null; tandaAlMenos: number | null; faltan: Falta[]; cerradas: DudaCerrada[]; lineas: LineaCosto[]
 }
 export interface Costos {
   local: string; fecha: string; desde: string; hasta: string
+  /** Dueño y contador: la base lo vuelve a exigir al escribir. */
+  cierraDudas: boolean
   cobertura: { confiable: number; codigos: number; sinDecidir: number; sinDecidirPct: number }
   filas: FilaCosto[]; subas: Suba[]; fichas: FichaCosto[]
 }
@@ -46,7 +52,8 @@ const lista = (x: unknown): O[] => (Array.isArray(x) ? x.map(obj) : [])
 const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null)
 const str = (x: unknown): string | null => (typeof x === 'string' && x !== '' ? x : null)
 const textos = (x: unknown): string[] => (Array.isArray(x) ? x : []).map(String)
-const faltas = (x: unknown): Falta[] => lista(x).map(f => ({ tipo: str(f.tipo) ?? 'desconocido', nombre: str(f.nombre), ingrediente: str(f.ingrediente), detalle: str(f.detalle) }))
+const faltas = (x: unknown): Falta[] => lista(x).map(f => ({ tipo: str(f.tipo) ?? 'desconocido', nombre: str(f.nombre), ingrediente: str(f.ingrediente), detalle: str(f.detalle), id: str(f.id), clave: str(f.clave) }))
+const RESPUESTAS: readonly RespuestaDuda[] = ['ya_se_agrego', 'no_lleva']
 const ESTADOS: readonly string[] = ['ok', 'no_costea', 'no_se_compra', 'incompleto']
 
 export function parsearCostos(d: unknown): Costos | null {
@@ -54,7 +61,7 @@ export function parsearCostos(d: unknown): Costos | null {
   if (!local || !fecha || !Array.isArray(r.filas)) return null
   const c = obj(r.cobertura)
   return {
-    local, fecha, desde: str(r.desde) ?? '', hasta: str(r.hasta) ?? '',
+    local, fecha, desde: str(r.desde) ?? '', hasta: str(r.hasta) ?? '', cierraDudas: r.cierra_dudas === true,
     cobertura: { confiable: num(c.con_costo_confiable) ?? 0, codigos: num(c.codigos_vendidos) ?? 0, sinDecidir: num(c.sin_decidir) ?? 0, sinDecidirPct: num(c.sin_decidir_pct) ?? 0 },
     filas: lista(r.filas).map(f => {
       const costo = num(f.costo), faltan = faltas(f.faltan)
@@ -76,6 +83,10 @@ export function parsearCostos(d: unknown): Costos | null {
     fichas: lista(r.fichas).map(f => ({
       id: str(f.id) ?? '', nombre: str(f.nombre) ?? '', tipo: str(f.tipo) ?? '', porcionTexto: str(f.porcion_texto), version: num(f.version), vigenteDesde: str(f.vigente_desde), deEsteLocal: f.de_este_local === true,
       rinde: num(f.rinde), rindeUnidad: str(f.rinde_unidad), tanda: num(f.tanda), tandaAlMenos: num(f.tanda_al_menos), faltan: faltas(f.faltan),
+      cerradas: lista(f.cerradas).flatMap(d => {
+        const cierre = str(d.cierre), respuesta = RESPUESTAS.find(x => x === d.respuesta)
+        return cierre && respuesta ? [{ cierre, respuesta, detalle: str(d.detalle) ?? '', por: str(d.por), en: str(d.en) }] : []
+      }),
       lineas: lista(f.lineas).map(l => ({
         orden: num(l.orden) ?? 0, nombre: str(l.nombre) ?? '—', preparacionId: str(l.preparacion_id), cantidad: num(l.cantidad), unidad: str(l.unidad) ?? '', base: str(l.base),
         estado: (ESTADOS.includes(String(l.estado)) ? l.estado : 'incompleto') as EstadoLinea,
@@ -151,6 +162,11 @@ export function sinCompararTexto(c: Costos): string | null {
   return `${inc + sin} de ${v.length} no se ${inc + sin === 1 ? 'puede' : 'pueden'} comparar con hace 30 días: ${porque}.`
 }
 
+export const RESPUESTA_TXT: Record<RespuestaDuda, string> = { ya_se_agrego: 'Ya se agregó', no_lleva: 'No lleva' }
+/** «No lleva», Ana P., 23-dic */
+export const cerradaTexto = (d: { respuesta: RespuestaDuda; por: string | null; en: string | null }): string =>
+  [`«${RESPUESTA_TXT[d.respuesta]}»`, d.por, diaTexto(d.en)].filter(Boolean).join(', ')
+
 export function faltaTexto(f: Falta): string {
   const x = `«${f.nombre ?? '?'}»`, i = `«${f.ingrediente ?? '?'}»`
   switch (f.tipo) {
@@ -158,8 +174,8 @@ export function faltaTexto(f: Falta): string {
     case 'preparacion_sin_rinde': return `falta cuánto rinde ${x}`
     case 'preparacion_otra_medida': return `${x} rinde en una medida y la ficha la pide en otra`
     case 'sin_porciones': return `${x} rinde ${rindeTexto(f.detalle)}: ¿cuántas porciones salen?`
-    case 'duda_del_jefe': return `quedó una duda del jefe sin contestar en ${x}: ${f.detalle ?? 'no sé'}`
-    case 'lineas_sin_cargar': return `${x} tiene ${f.detalle === '1' ? '1 línea' : `${f.detalle ?? 'algunas'} líneas`} de la ficha de Drive sin cargar`
+    case 'duda_del_jefe': return `quedó una duda del jefe sin cerrar en ${x}: ${f.detalle ?? 'no sé'}`
+    case 'linea_sin_cargar': return `no entró a ${x} la ${f.detalle ?? 'línea'} (de la ficha de Drive)`
     case 'nada_se_costea': return `nada de lo que lleva ${x} tiene una cantidad que se pueda costear`
     case 'costo_a_mano_posterior': return `no se sabe cuánto costaba ${x} ese día: el costo a mano se cargó después`
     case 'ciclo': return `${x} se lleva a sí misma: hay que corregir la ficha`

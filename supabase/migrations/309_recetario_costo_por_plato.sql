@@ -3,7 +3,8 @@
 -- ╚═══════════════════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- Spec: docs/specs/SPEC-recetario-consumo-por-producto.md §2.6, §3.3 (puntos 1 a 5), §3.4 a §3.7, §4 y §5 fila 9.
--- Tres funciones nuevas, de SOLO LECTURA. No reemplaza ninguna, no crea tablas y no guarda plata (RC-1).
+-- Tres funciones de SOLO LECTURA; y para cerrar una duda, una tabla chica y dos funciones que escriben SOLO ahí. No reemplaza
+-- ninguna función ni toca otra tabla, y no guarda plata (RC-1).
 --
 --   _inv_costos_a_fecha(local, fecha, productos)  interna. El costo de referencia de un producto con lo comprado HASTA un
 --     día: promedio de 90 días → última compra → costo a mano. Es la regla de `inv_costos` (222) con fecha, la misma que
@@ -11,16 +12,23 @@
 --     deja de dar igual. La usa también el PR 10.
 --     `_inv_costo_referencia` (218) NO sirve para esto: es la ÚLTIMA compra de hoy (la guarda ×3), sin fecha ni promedio.
 --
---   _recetario_dudas(versión)  interna. Lo que quedó sin responder en una ficha publicada. «No sé» no entra en la versión: el
---     jefe la manda en `dudas` de su revisión y se publica igual (D-RC-3), y esa línea falta sin que nada lo diga. Mira:
---       · la revisión que publicó ESA versión (`version_publicada`). Si hubo varias sobre la misma, alcanza con una duda:
---         sobre una ficha ya publicada la pantalla del jefe NO le muestra la duda anterior (292: sin «huecos»), así que un
---         segundo «así lo hacemos» no la contesta;
---       · la versión sobre la que se revisó (`sobre_version`): su duda pasa a la nueva, salvo que la nueva lleve al menos un
---         ingrediente o preparación más por cada duda (ahí se da por contestada). Si se deshace, se devuelve y el jefe la
---         contesta, la misma revisión vuelve sin la duda;
---       · si se publicó tal cual la dejó el importador, las líneas de Drive que quedaron afuera (248): solo cuántas (el texto lo
---         ven dueño y contador en «Fichas»). Si el jefe la revisa cuando es borrador, sí las ve y las contesta una por una. Una versión escrita a mano por gerencia o por «se vende tal cual» no tiene dudas.
+--   _recetario_dudas(local, versiones)  interna. Lo que quedó sin responder en una ficha publicada, y si ya se cerró. «No sé» no
+--     entra en la versión: el jefe la manda en `dudas` de su revisión y se publica igual (D-RC-3), y esa línea falta sin que nada
+--     lo diga. UNA DUDA NO SE ADIVINA, SE CIERRA: que una versión nueva traiga otra cosa no prueba que sea lo que faltaba. Así que:
+--       · la duda sigue en todas las versiones siguientes de esa ficha en ese local, la guarde quien la guarde, hasta que el
+--         dueño o el contador dicen «Ya se agregó» o «No lleva»;
+--       · son dudas las de las revisiones publicadas de ese local, y las de otro local que quedaron en la receta base;
+--       · una línea de Drive que quedó afuera (248) también, una por una, salvo que lo primero que se publicó haya sido la
+--         revisión de un jefe: sobre el borrador, su pantalla (292) le hace contestar cada línea, y lo que no sabe queda como
+--         duda suya. Cuentan solo las dudas que dejan UNA LÍNEA afuera: «rinde dudoso», «profundidad», alérgenos o una sub-receta
+--         que entró vacía no (el rinde y los niveles tienen su propio motivo);
+--       · la clave es la revisión + su posición + el texto (o la ficha + la línea + el texto de Drive): si el texto cambia es otra
+--         duda, y la misma duda en una revisión nueva también;
+--       · «Ya se agregó» vale desde la versión que había al decirlo: si esa versión se deshace, o se mira un día anterior, la duda
+--         vuelve. «No lleva» vale para todas.
+--
+--   inv_receta_duda_cierres (tabla) · inv_receta_duda_cerrar · inv_receta_duda_reabrir  dueño y contador de ese local. Queda quién y
+--     cuándo; reabrir no borra. Repetir no cambia nada, y el segundo de dos a la vez no pisa al primero: recibe lo que ya se dijo.
 --
 --   inv_receta_costos(local, fecha = hoy, receta = null)  gerencia de ese local.
 --     Sin receta: una fila por cada cosa que se vende y está ligada a una ficha (y las fichas publicadas sin ligar), con
@@ -49,11 +57,12 @@
 -- lo que sí se sabe va en `al_menos`. Falta cuando: ficha sin publicar o retirada · preparación sin rinde o en otra
 -- medida · ingrediente sin producto · producto sin contenido, inactivo, sin conversión, que cambió de medida o sin costo. Hasta
 -- ahí, los mismos motivos que `inv_recetas_salud` (298). Y seis que Salud no mira, donde esta función es más estricta: una duda
--- del jefe sin contestar · líneas de Drive sin cargar que nadie revisó · una ficha donde NADA se costea (todo «a gusto») · no se
+-- del jefe sin cerrar · una línea de Drive sin cargar, sin cerrar · una ficha donde NADA se costea (todo «a gusto») · no se
 -- sabe cuántas porciones salen · preparaciones en círculo · más de 4 niveles. Un ingrediente que «no se compra» sí es ₡0.
 --
 -- Permisos (§3.5, §3.6): dueño y contador; manager solo de SU local (locales estrictos). Cualquier otro: 42501 antes de leer
--- nada. Sin grant a anon. No devuelve proveedor ni persona.
+-- nada. Sin grant a anon. El manager ve las dudas y no las cierra; de una línea de Drive ve el número, no el texto (como en
+-- «Fichas»). No devuelve proveedor; de personas, solo el nombre de quien cerró una duda.
 -- No toca Caja ni cash_movements (I5), sagrados, inv_costos, inv_movimientos ni inv_stock. Sin pg_net. No depende de la 308.
 -- Vuelta atrás: scripts/sql/309_rollback.sql. Pruebas, mutaciones y P2: scripts/sql/309_pruebas.sql (+ .py).
 
@@ -68,7 +77,8 @@ begin
      or to_regprocedure('public._inv_insumo_vinculos(text,uuid,date)') is null
      or to_regprocedure('public._inv_vinculo_factor(text,text,numeric,numeric,numeric,text,text,numeric)') is null
      or to_regprocedure('public._inv_vinculo_cambio_medida(text,text,numeric,numeric,text,text,numeric)') is null
-     or to_regprocedure('public._inv_vinculos_rol(text)') is null
+     or to_regprocedure('public._inv_vinculos_rol(text)') is null or to_regprocedure('public._inv_vinculo_llave(text,text,text)') is null
+     or to_regprocedure('public._recetario_sin_truncate()') is null
      or to_regclass('public.inv_receta_pos') is null or to_regclass('public.inv_receta_propuestas') is null
      or to_regclass('public.inv_receta_importacion') is null then
     raise exception '309: falta la 292 o la 298 (versión que vale, vínculos): se para sin tocar nada';
@@ -78,7 +88,8 @@ begin
     raise exception '309: falta la 207 o la 222 (_fe_puede_local, _inv_costo_base): se para sin tocar nada';
   end if;
   if to_regprocedure('public._inv_costos_a_fecha(text,date,uuid[])') is not null
-     or to_regprocedure('public._recetario_dudas(uuid)') is not null
+     or to_regprocedure('public._recetario_dudas(text,uuid[])') is not null or to_regclass('public.inv_receta_duda_cierres') is not null
+     or to_regprocedure('public.inv_receta_duda_cerrar(text,uuid,text,text)') is not null or to_regprocedure('public.inv_receta_duda_reabrir(text,uuid)') is not null
      or to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null then
     raise exception '309: lo de la 309 ya existe: se para sin tocar nada';
   end if;
@@ -111,43 +122,136 @@ $$;
 comment on function public._inv_costos_a_fecha(text, date, uuid[]) is
   'Mig 309. Costo de referencia de un producto (₡ sin IVA por unidad de stock) con lo comprado hasta un día: promedio de 90 días, última compra o costo a mano (solo desde el día en que se cargó: no hay historial). La regla de inv_costos (222), con fecha. Interna: no mira permisos.';
 
--- ── 2. Lo que quedó sin responder en una versión publicada ─────────────────────────────────────────────────────────
--- → { jefe: [textos], drive: cuántas líneas }
-create function public._recetario_dudas(p_version uuid)
-returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare v uuid := p_version; v_vistas uuid[] := '{}'; v_jefe text[] := '{}'; v_drive int := 0; v_propias text[]; v_n int; v_nuevas int;
-        v_revisada boolean; v_sobre uuid; v_ver public.inv_receta_versiones;
+-- ── 2. Las dudas de una ficha publicada y quién las cerró ──────────────────────────────────────────────────────────
+create table public.inv_receta_duda_cierres (
+  id            uuid        primary key default gen_random_uuid(),
+  location_id   text        not null references public.locations (id),
+  receta_id     uuid        not null references public.inv_recetas (id),
+  clave         text        not null check (length(clave) between 1 and 200),      -- la de _recetario_dudas
+  texto         text        not null,                                              -- lo que decía la duda al cerrarla
+  respuesta     text        not null check (respuesta in ('ya_se_agrego', 'no_lleva')),
+  version_id    uuid        not null references public.inv_receta_versiones (id),  -- la que valía: «Ya se agregó» vale desde esa
+  cerrada_por   uuid        not null references auth.users (id),
+  cerrada_en    timestamptz not null default now(),
+  reabierta_por uuid        references auth.users (id),
+  reabierta_en  timestamptz,
+  check ((reabierta_por is null) = (reabierta_en is null))
+);
+comment on table public.inv_receta_duda_cierres is
+  'Mig 309. Quién cerró cada duda de una ficha publicada («Ya se agregó» o «No lleva») y quién la reabrió. Sin plata. Se escribe solo con inv_receta_duda_cerrar e inv_receta_duda_reabrir.';
+create unique index inv_receta_duda_cierres_viva_uq on public.inv_receta_duda_cierres (location_id, clave) where reabierta_en is null;
+create function public._recetario_duda_cierre_candado()
+returns trigger language plpgsql set search_path = public, pg_temp as $$
 begin
-  while v is not null and not (v = any (v_vistas)) and cardinality(v_vistas) < 20 loop
-    v_vistas := v_vistas || v;
-    select * into v_ver from public.inv_receta_versiones where id = v;
-    -- una sola lectura de las revisiones que publicaron esta versión: sobre cuál se revisó y qué dudas dejaron
-    select count(*) > 0,
-           (array_agg(p.sobre_version order by p.resuelto_en desc) filter (where p.sobre_version <> v
-              and exists (select 1 from public.inv_receta_versiones s where s.id = p.sobre_version and s.estado = 'publicada')))[1],
-           array(select distinct d->>'texto' from jsonb_array_elements(coalesce(jsonb_path_query_array(jsonb_agg(p.contenido->'dudas'), '$[*][*]'), '[]')) d where coalesce(d->>'texto', '') <> '')
-      into v_revisada, v_sobre, v_propias
-      from public.inv_receta_propuestas p where p.version_publicada = v and p.estado = 'publicada';
-    -- lo que la versión pedida lleva y esta no: una duda de esta se da por contestada si hay al menos una cosa nueva por duda
-    select count(*) into v_nuevas from (
-      select l.insumo_id, l.subreceta_id from public.inv_receta_lineas l where l.version_id = p_version
-      except select l.insumo_id, l.subreceta_id from public.inv_receta_lineas l where l.version_id = v) x;
-    if v_nuevas < cardinality(v_propias) then v_jefe := v_jefe || v_propias; end if;
-    -- la que publicó el importador (o alguien tal cual la dejó): aunque el jefe la haya revisado después, no vio lo de afuera
-    if v_ver.nota_cambio like 'Importada de Drive (corrida %' or exists (select 1 from public.inv_receta_importacion i where i.version_id = v) then
-      select count(distinct coalesce(d->>'linea', d->>'tipo')) into v_n
-        from public.inv_receta_importacion i cross join lateral jsonb_array_elements(i.dudas) d
-       where i.receta_id = v_ver.receta_id
-         and d->>'tipo' not in ('adoptada', 'identidad_editada_a_mano', 'identidad_no_actualizada', 'alergeno_desconocido');
-      if v_nuevas < v_n then v_drive := v_n; end if;
-    end if;
-    v := case when v_revisada then coalesce(v_sobre, (select w.id from public.inv_receta_versiones w where w.receta_id = v_ver.receta_id
-           and w.location_id is not distinct from v_ver.location_id and w.estado = 'publicada' and w.numero = v_ver.numero - 1)) end;
-  end loop;
-  return jsonb_build_object('jefe', to_jsonb(array(select distinct x from unnest(v_jefe) x order by x)), 'drive', v_drive);
+  if tg_op = 'DELETE' or old.reabierta_en is not null or new.reabierta_en is null
+     or (to_jsonb(new) - 'reabierta_por' - 'reabierta_en') is distinct from (to_jsonb(old) - 'reabierta_por' - 'reabierta_en') then
+    raise exception 'inv_receta_duda_cierres: lo que se contestó no se borra ni se cambia (solo se reabre, una vez)' using errcode = '42501';
+  end if;
+  return new;
 end $$;
-comment on function public._recetario_dudas(uuid) is
-  'Mig 309. Lo que quedó sin responder en una ficha publicada: dudas del jefe (también las de la versión anterior que la nueva no contestó) y líneas de Drive sin cargar que nadie revisó. Interna.';
+create trigger trg_inv_receta_duda_cierres_candado before update or delete on public.inv_receta_duda_cierres
+  for each row execute function public._recetario_duda_cierre_candado();
+create trigger trg_inv_receta_duda_cierres_sin_truncate before truncate on public.inv_receta_duda_cierres
+  for each statement execute function public._recetario_sin_truncate();
+alter table public.inv_receta_duda_cierres enable row level security;      -- sin políticas ni grants: solo por función
+revoke all on table public.inv_receta_duda_cierres from public, anon, authenticated;
+grant all on table public.inv_receta_duda_cierres to service_role;
+
+-- Una fila por duda de cada versión pedida (una por ficha). `cierre` = el cierre que vale para ESA versión; null = sigue abierta.
+create function public._recetario_dudas(p_local text, p_versiones uuid[])
+returns table (receta_id uuid, clave text, tipo text, texto text, linea int, cierre uuid, respuesta text, cerrada_por uuid, cerrada_en timestamptz)
+language sql stable security definer set search_path = public, pg_temp as $$
+  with w as materialized (
+    select v.id, v.receta_id, v.publicado_en, v.numero from public.inv_receta_versiones v where v.id = any (p_versiones)
+  ), rev as materialized (   -- versiones que escribió una revisión («sin cambios» no: esa ya estaba)
+    select distinct x->>'version' as version from public.inv_receta_lotes t
+     cross join lateral jsonb_array_elements(case when jsonb_typeof(t.filas) = 'array' then t.filas else '[]'::jsonb end) x
+     where x ? 'propuesta' and x->>'resultado' = 'publicada'
+  ), d as (
+    -- «No sé» del jefe: de las revisiones publicadas en esta versión o en una anterior
+    select w.receta_id, 'jefe:' || p.id || ':' || e.n || ':' || md5(e.x->>'texto') as clave, 'duda_del_jefe' as tipo, e.x->>'texto' as texto, null::int as linea
+      from w join public.inv_receta_propuestas p on p.receta_id = w.receta_id and p.estado = 'publicada'
+      join public.inv_receta_versiones o on o.id = p.version_publicada
+       and (p.location_id = p_local or o.location_id is null) and (o.publicado_en, o.numero) <= (w.publicado_en, w.numero)
+     cross join lateral jsonb_array_elements(coalesce(p.contenido->'dudas', '[]'::jsonb)) with ordinality e(x, n)
+     where coalesce(e.x->>'texto', '') <> ''
+    union all
+    -- líneas de Drive que quedaron afuera: las que el lector o la base no dejaron entrar al borrador
+    select w.receta_id, 'drive:' || i.receta_id || ':' || l.linea || ':' || md5(coalesce(f.texto, '')), 'linea_sin_cargar', coalesce(f.texto, 'sin texto'), l.linea + 1
+      from w join public.inv_receta_importacion i on i.receta_id = w.receta_id
+     cross join lateral (select distinct (x->>'linea')::int as linea from jsonb_array_elements(i.dudas) x
+                          where x->>'linea' is not null and not (x->>'tipo' = 'subreceta_sin_ficha' and coalesce(x->>'detalle', '') not like 'base:%')) l
+      left join lateral (select left(coalesce(nullif(btrim(y->>'texto'), ''), y->>'insumo'), 200) as texto
+                           from jsonb_array_elements(case when jsonb_typeof(i.fuente->'lineas') = 'array' then i.fuente->'lineas' else '[]'::jsonb end) y
+                          where y->>'orden' = l.linea::text limit 1) f on true
+     -- salvo que lo primero que se publicó lo haya escrito la revisión de un jefe: ahí las vio y contestó una por una
+     where not exists (select 1 from rev where rev.version = (
+             select o.id::text from public.inv_receta_versiones o
+              where o.receta_id = w.receta_id and o.estado = 'publicada' and (o.location_id is null or o.location_id = p_local)
+                and not exists (select 1 from public.inv_receta_retiros t where t.version_id = o.id and t.motivo = 'deshacer' and t.anulado_en is null)
+              order by o.publicado_en, o.numero limit 1))
+  )
+  select d.receta_id, d.clave, d.tipo, d.texto, d.linea, c.id, c.respuesta, c.cerrada_por, c.cerrada_en
+    from d join w on w.receta_id = d.receta_id
+    left join (public.inv_receta_duda_cierres c join public.inv_receta_versiones cv on cv.id = c.version_id)
+      on c.location_id = p_local and c.clave = d.clave and c.reabierta_en is null
+     and (c.respuesta = 'no_lleva' or (cv.publicado_en, cv.numero) <= (w.publicado_en, w.numero))
+$$;
+comment on function public._recetario_dudas(text, uuid[]) is
+  'Mig 309. Las dudas de cada ficha publicada («No sé» del jefe y líneas de Drive sin cargar), también las heredadas de versiones anteriores, con el cierre que vale. Interna: no mira permisos.';
+
+-- Cierra una duda abierta. → { resultado: cerrada | ya_estaba | ya_contestada, cierre, respuesta, por, en }
+create function public.inv_receta_duda_cerrar(p_local text, p_receta uuid, p_clave text, p_respuesta text)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare v_ver uuid; d record; c public.inv_receta_duda_cierres; v_res text;
+begin
+  if public._inv_vinculos_rol(p_local) not in ('owner', 'contador') then
+    raise exception 'Las dudas de una ficha las cierran el dueño y el contador' using errcode = '42501';
+  end if;
+  if p_receta is null or p_clave is null or p_respuesta is null or p_respuesta not in ('ya_se_agrego', 'no_lleva') then
+    raise exception 'falta qué duda o qué se contesta' using errcode = '22023';
+  end if;
+  perform pg_advisory_xact_lock(public._inv_vinculo_llave(p_local, 'duda', p_clave));      -- dos a la vez: el segundo espera
+  v_ver := public._recetario_vigente(p_receta, p_local, public._recetario_hoy());
+  select * into d from public._recetario_dudas(p_local, array[v_ver]) x where x.clave = p_clave;
+  if not found then
+    raise exception 'esa duda ya no está en la ficha: volvé a abrir el detalle' using errcode = '22023';
+  end if;
+  if d.cierre is not null then      -- ya la contestaron: no se pisa
+    v_res := case when d.respuesta = p_respuesta then 'ya_estaba' else 'ya_contestada' end;
+    select * into c from public.inv_receta_duda_cierres x where x.id = d.cierre;
+  else
+    -- un «Ya se agregó» de una versión que después se deshizo ya no vale: queda en el historial y se contesta de nuevo
+    update public.inv_receta_duda_cierres set reabierta_por = auth.uid(), reabierta_en = now()
+     where location_id = p_local and clave = p_clave and reabierta_en is null;
+    insert into public.inv_receta_duda_cierres (location_id, receta_id, clave, texto, respuesta, version_id, cerrada_por)
+    values (p_local, p_receta, p_clave, d.texto, p_respuesta, v_ver, auth.uid()) returning * into c;
+    v_res := 'cerrada';
+  end if;
+  return jsonb_build_object('resultado', v_res, 'cierre', c.id, 'respuesta', c.respuesta, 'en', (c.cerrada_en at time zone 'America/Costa_Rica')::date,
+                            'por', (select pf.full_name from public.profiles pf where pf.id = c.cerrada_por));
+end $$;
+comment on function public.inv_receta_duda_cerrar(text, uuid, text, text) is
+  'Mig 309. El dueño o el contador de ese local contesta una duda de una ficha: ya_se_agrego | no_lleva. Repetir no cambia nada; si otro ya contestó, devuelve lo que dijo.';
+
+-- Reabre un cierre puntual (no «la duda»): un toque atrasado no reabre lo que otro volvió a cerrar. → { resultado: reabierta | ya_estaba }
+create function public.inv_receta_duda_reabrir(p_local text, p_cierre uuid)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare v_clave text;
+begin
+  if public._inv_vinculos_rol(p_local) not in ('owner', 'contador') then
+    raise exception 'Las dudas de una ficha las reabren el dueño y el contador' using errcode = '42501';
+  end if;
+  select c.clave into v_clave from public.inv_receta_duda_cierres c where c.id = p_cierre and c.location_id = p_local;
+  if not found then
+    raise exception 'No existe esa respuesta en este local' using errcode = '22023';
+  end if;
+  perform pg_advisory_xact_lock(public._inv_vinculo_llave(p_local, 'duda', v_clave));
+  update public.inv_receta_duda_cierres set reabierta_por = auth.uid(), reabierta_en = now() where id = p_cierre and reabierta_en is null;
+  return jsonb_build_object('resultado', case when found then 'reabierta' else 'ya_estaba' end);
+end $$;
+comment on function public.inv_receta_duda_reabrir(text, uuid) is
+  'Mig 309. El dueño o el contador de ese local reabre una duda cerrada. No borra: queda quién la cerró y quién la reabrió.';
 
 -- ── 3. Costo por plato ─────────────────────────────────────────────────────────────────────────────────────────────
 create function public.inv_receta_costos(p_local text, p_fecha date default null, p_receta uuid default null)
@@ -157,12 +261,13 @@ declare
   v_f date := coalesce(p_fecha, public._recetario_hoy());
   v_antes date;
   v_prods uuid[];
+  v_rol text;
   v_res jsonb;
 begin
   if not coalesce(public._fe_puede_local(p_local), false) then
     raise exception 'Solo el dueño, el contador y el manager de ese local ven el costo de los platos' using errcode = '42501';
   end if;
-  perform public._inv_vinculos_rol(p_local);         -- cuenta activa y locales estrictos (D-G28-3)
+  v_rol := public._inv_vinculos_rol(p_local);        -- cuenta activa y locales estrictos (D-G28-3)
   if v_f > v_hoy then
     raise exception 'el costo es de hoy o de un día pasado' using errcode = '22023';
   end if;
@@ -272,34 +377,28 @@ begin
       from exp e join lin l on l.receta_id = e.receta_id
      where e.corte is null and l.insumo_id is not null and l.base is not null
      group by e.raiz, l.insumo_id),
-  dud as materialized (
-    select f.id, public._recetario_dudas(f.ver) as d from fic f
-     where f.ver is not null and f.id in (      -- solo las que alguna vez tuvieron una duda (P2)
-       select p.receta_id from public.inv_receta_propuestas p where p.estado = 'publicada' and jsonb_array_length(coalesce(p.contenido->'dudas', '[]')) > 0
-       union select i.receta_id from public.inv_receta_importacion i where jsonb_array_length(i.dudas) > 0)),
   quedo as materialized (    -- lo que una ficha publicada tiene sin decir, aunque todas sus líneas tengan costo
-    select dud.id as receta_id, 'duda_del_jefe'::text as tipo, t.texto as detalle from dud cross join lateral jsonb_array_elements_text(dud.d->'jefe') t(texto)
+    select d.receta_id, d.tipo, case when d.linea is null then d.texto when v_rol = 'manager' then 'línea ' || d.linea else 'línea ' || d.linea || ': «' || d.texto || '»' end as detalle, d.clave
+      from public._recetario_dudas(p_local, (select array_agg(fic.ver) from fic where fic.ver is not null)) d where d.cierre is null
     union all
-    select dud.id, 'lineas_sin_cargar', dud.d->>'drive' from dud where (dud.d->>'drive')::int > 0
-    union all
-    select f.id, 'nada_se_costea', null from fic f where f.ver is not null and not exists (select 1 from lin where lin.receta_id = f.id and lin.base is not null)),
+    select f.id, 'nada_se_costea', null, null from fic f where f.ver is not null and not exists (select 1 from lin where lin.receta_id = f.id and lin.base is not null)),
   falta as materialized (    -- lo que falta en cada ficha y en todo lo que lleva
-    select f.id as raiz, 'sin_publicar'::text as tipo, f.id as id, null::uuid as insumo_id, null::text as detalle from fic f where f.ver is null
+    select f.id as raiz, 'sin_publicar'::text as tipo, f.id as id, null::uuid as insumo_id, null::text as detalle, null::text as clave from fic f where f.ver is null
     union
-    select e.raiz, q.tipo, q.receta_id, null, q.detalle from exp e join quedo q on q.receta_id = e.receta_id where e.corte is null
+    select e.raiz, q.tipo, q.receta_id, null, q.detalle, q.clave from exp e join quedo q on q.receta_id = e.receta_id where e.corte is null
     union
-    select e.raiz, l.falta_sub, l.subreceta_id, null, null from exp e join lin l on l.receta_id = e.receta_id
+    select e.raiz, l.falta_sub, l.subreceta_id, null, null, null from exp e join lin l on l.receta_id = e.receta_id
      where e.corte is null and l.falta_sub is not null
     union
-    select e.raiz, e.corte, e.receta_id, null, null from exp e where e.corte is not null
+    select e.raiz, e.corte, e.receta_id, null, null, null from exp e where e.corte is not null
     union
-    select u.raiz, 'ingrediente_sin_producto', u.insumo_id, u.insumo_id, null from usa u where not exists (select 1 from ic where ic.insumo_id = u.insumo_id)
+    select u.raiz, 'ingrediente_sin_producto', u.insumo_id, u.insumo_id, null, null from usa u where not exists (select 1 from ic where ic.insumo_id = u.insumo_id)
     union
-    select u.raiz, ip.falta, ip.producto_id, u.insumo_id, null from usa u join ip on ip.insumo_id = u.insumo_id where ip.falta is not null),
+    select u.raiz, ip.falta, ip.producto_id, u.insumo_id, null, null from usa u join ip on ip.insumo_id = u.insumo_id where ip.falta is not null),
   fj as materialized (
     select x.raiz,
-           jsonb_agg(jsonb_build_object('tipo', x.tipo, 'id', x.id, 'nombre', coalesce(r.nombre, p.nombre, i.nombre), 'ingrediente', i.nombre, 'detalle', x.detalle)
-                     order by x.tipo, coalesce(r.nombre, p.nombre, i.nombre), x.id, x.detalle) as j
+           jsonb_agg(jsonb_build_object('tipo', x.tipo, 'id', x.id, 'nombre', coalesce(r.nombre, p.nombre, i.nombre), 'ingrediente', i.nombre, 'detalle', x.detalle, 'clave', x.clave)
+                     order by x.tipo, coalesce(r.nombre, p.nombre, i.nombre), x.id, x.detalle, x.clave) as j
       from falta x
       left join fic r on r.id = x.id and x.insumo_id is null
       left join public.inv_productos p on p.id = x.id and x.insumo_id is not null and x.tipo <> 'ingrediente_sin_producto'
@@ -368,6 +467,7 @@ begin
   arbol as (select distinct e.receta_id as id from exp e where e.raiz = p_receta union select p_receta where p_receta is not null)
   select jsonb_build_object(
     'local', p_local, 'fecha', v_f, 'desde', v_f - 30, 'hasta', v_f - 1, 'compara_con', v_antes,
+    'cierra_dudas', v_rol in ('owner', 'contador'),
     'topes', null, 'topes_motivo', 'el dueño los fija con 4 semanas de dato (D-RI-8)',
     'cobertura', (select jsonb_build_object(
         'con_costo_confiable', round(coalesce(cob.no_gasta_pct, 0) + coalesce((select sum(fila.pct) from fila where fila.completo and fila.codigo is not null), 0), 4),
@@ -400,6 +500,9 @@ begin
         'estado', case when k.completa then 'completo' else 'incompleto' end,
         'tanda', case when k.completa then round(k.parcial, 2) end, 'tanda_al_menos', case when not k.completa and k.parcial > 0 then round(k.parcial, 2) end,
         'faltan', k.faltan,
+        'cerradas', (select coalesce(jsonb_agg(jsonb_build_object('cierre', d.cierre, 'tipo', d.tipo, 'respuesta', d.respuesta, 'en', (d.cerrada_en at time zone 'America/Costa_Rica')::date, 'por', pf.full_name,
+            'detalle', case when d.linea is null then d.texto when v_rol = 'manager' then 'línea ' || d.linea else 'línea ' || d.linea || ': «' || d.texto || '»' end) order by d.cerrada_en, d.clave), '[]'::jsonb)
+          from public._recetario_dudas(p_local, array[f.ver]) d left join public.profiles pf on pf.id = d.cerrada_por where d.cierre is not null),
         'lineas', coalesce((select jsonb_agg(jsonb_build_object(
             'orden', l.orden, 'nombre', coalesce(i.nombre, s.nombre), 'preparacion_id', l.subreceta_id, 'cantidad', trim_scale(l.cantidad), 'unidad', l.unidad,
             'estado', z.estado, 'costo', case when z.estado = 'ok' then round(z.c, 2) when z.estado = 'no_se_compra' then 0 end,
@@ -431,8 +534,13 @@ comment on function public.inv_receta_costos(text, date, uuid) is
 -- ── 4. Permisos ────────────────────────────────────────────────────────────────────────────────────────────────────
 revoke all on function public._inv_costos_a_fecha(text, date, uuid[]) from public, anon, authenticated;
 grant execute on function public._inv_costos_a_fecha(text, date, uuid[]) to service_role;
-revoke all on function public._recetario_dudas(uuid) from public, anon, authenticated;
-grant execute on function public._recetario_dudas(uuid) to service_role;
+revoke all on function public._recetario_dudas(text, uuid[]) from public, anon, authenticated;
+grant execute on function public._recetario_dudas(text, uuid[]) to service_role;
+revoke all on function public._recetario_duda_cierre_candado() from public, anon, authenticated;
+revoke all on function public.inv_receta_duda_cerrar(text, uuid, text, text) from public, anon;
+grant execute on function public.inv_receta_duda_cerrar(text, uuid, text, text) to authenticated, service_role;
+revoke all on function public.inv_receta_duda_reabrir(text, uuid) from public, anon;
+grant execute on function public.inv_receta_duda_reabrir(text, uuid) to authenticated, service_role;
 revoke all on function public.inv_receta_costos(text, date, uuid) from public, anon;
 grant execute on function public.inv_receta_costos(text, date, uuid) to authenticated, service_role;
 

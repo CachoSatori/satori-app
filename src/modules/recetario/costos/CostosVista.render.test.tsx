@@ -7,15 +7,15 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { parsearCostos } from './costosLogica'
 import { RESPUESTA_309 as R } from './respuesta309.testutil'
 
-const H = vi.hoisted(() => ({ locales: ['santa-teresa'] as string[] | null, leer: vi.fn() }))
+const H = vi.hoisted(() => ({ locales: ['santa-teresa'] as string[] | null, leer: vi.fn(), cerrar: vi.fn(), reabrir: vi.fn() }))
 vi.mock('../../../shared/api/recetarioPublicar', () => ({ misLocales: async () => H.locales }))
-vi.mock('../../../shared/api/recetarioCostos', () => ({ leerCostos: (...a: unknown[]) => H.leer(...a) }))
+vi.mock('../../../shared/api/recetarioCostos', () => ({ leerCostos: (...a: unknown[]) => H.leer(...a), cerrarDuda: (...a: unknown[]) => H.cerrar(...a), reabrirDuda: (...a: unknown[]) => H.reabrir(...a) }))
 import CostosVista from './CostosVista'
 
 const id = (cod: string) => R.lista.filas.find(f => f.codigo === cod)!.receta_id
 const DETALLE: Record<string, unknown> = { [id('F01')]: R.f01, [id('G01')]: R.g01, [id('F06M')]: R.f06, [id('F14')]: R.f14, [id('H01')]: R.h01 }
 beforeEach(() => {
-  H.locales = ['santa-teresa']; H.leer.mockReset()
+  H.locales = ['santa-teresa']; H.leer.mockReset(); H.cerrar.mockReset(); H.reabrir.mockReset()
   H.leer.mockImplementation(async (_l: string, r?: string) => ({ ok: true, dato: parsearCostos(r ? DETALLE[r] : R.lista) }))
 })
 afterEach(cleanup)
@@ -95,6 +95,54 @@ describe('Costos', () => {
     expect(filas().sort()).toEqual(['G01', 'G06', 'H01', 'H08', 'H13'])
     fireEvent.click(screen.getByText('Fichas sin ligar 1'))
     expect(screen.getByTestId('costos-lista').textContent).toContain('₡35')
+  })
+  describe('una duda se cierra', () => {
+    let cerrada = false
+    beforeEach(() => {
+      cerrada = false
+      H.leer.mockImplementation(async (_l: string, r?: string) => ({ ok: true, dato: parsearCostos(cerrada ? (r ? R.h01_cerrada : R.lista_cerrada) : r ? DETALLE[r] : R.lista) }))
+      H.cerrar.mockImplementation(async () => { cerrada = true; return { ok: true, dato: { resultado: 'cerrada', respuesta: 'no_lleva', por: 'Ficticio CO', en: '2026-12-23' } } })
+      H.reabrir.mockImplementation(async () => { cerrada = false; return { ok: true, dato: true } })
+    })
+    it('«No lleva»: dos toques, una llamada; queda completo, abierto en «Incompletos», con quién la cerró, y se reabre', async () => {
+      render(<CostosVista />)
+      fireEvent.click(await screen.findByText('Incompletos 5'))
+      const d = await abrir('H01'), b = within(d).getByText('No lleva')
+      expect(within(d).getByText('Ya se agregó')).toBeTruthy()
+      fireEvent.click(b); fireEvent.click(b)
+      const x = parsearCostos(R.h01)!.filas[0].faltan[0]
+      const cerradas = await screen.findByTestId('dudas-cerradas')
+      expect(H.cerrar.mock.calls).toEqual([['p309a', x.id, x.clave, 'no_lleva']])
+      expect(cerradas.textContent).toContain('No sé: «Ingrediente X» → «No lleva», Ficticio CO, 23-dic')
+      expect(screen.queryByTestId('que-falta')).toBeNull()
+      expect(screen.getByText('Incompletos 4')).toBeTruthy()
+      expect(screen.getByTestId('costo-H01').textContent).not.toContain('incompleto')
+      await waitFor(() => expect((within(cerradas).getByText('Reabrir') as HTMLButtonElement).disabled).toBe(false))
+      fireEvent.click(within(cerradas).getByText('Reabrir'))
+      expect(await screen.findByTestId('que-falta')).toBeTruthy()
+      expect(H.reabrir).toHaveBeenCalledWith('p309a', R.h01_cerrada.fichas[0].cerradas[0].cierre)
+    })
+    it('si otro la cerró antes, lo dice y no se pisa; si no llega la respuesta, lo dice y vuelve a leer', async () => {
+      H.cerrar.mockImplementationOnce(async () => { cerrada = true; return { ok: true, dato: { resultado: 'ya_contestada', respuesta: 'no_lleva', por: 'Ficticio OW', en: '2026-12-23' } } })
+      render(<CostosVista />)
+      fireEvent.click(within(await abrir('H01')).getByText('Ya se agregó'))
+      expect((await screen.findByRole('alert')).textContent).toContain('Otra persona ya la había cerrado: «No lleva», Ficticio OW, 23-dic')
+      cleanup(); cerrada = false
+      H.cerrar.mockResolvedValueOnce({ ok: false, error: 'No llegó la respuesta', red: true })
+      render(<CostosVista />)
+      const d = await abrir('H01'), antes = H.leer.mock.calls.length
+      fireEvent.click(within(d).getByText('No lleva'))
+      expect((await screen.findByRole('alert')).textContent).toContain('No llegó la respuesta')
+      await waitFor(() => expect(H.leer.mock.calls.length).toBe(antes + 2))
+      expect(screen.getByTestId('que-falta')).toBeTruthy()
+    })
+    it('el manager la ve y no tiene botones', async () => {
+      H.leer.mockImplementation(async (_l: string, r?: string) => ({ ok: true, dato: parsearCostos({ ...(r ? R.h08_manager : R.lista), cierra_dudas: false }) }))
+      render(<CostosVista />)
+      const d = await abrir('H08')
+      expect(within(d).getByTestId('que-falta').textContent).toContain('Las dudas las cierran el dueño o el contador.')
+      expect(within(d).queryByText('No lleva')).toBeNull()
+    })
   })
   it('si falla, lo dice y deja reintentar; sin local asignado, también', async () => {
     H.leer.mockResolvedValueOnce({ ok: false, error: 'Sin señal: probá de nuevo cuando vuelva.', red: true })

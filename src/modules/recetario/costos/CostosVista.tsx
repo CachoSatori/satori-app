@@ -1,19 +1,20 @@
 /**
  * Recetario → «Costos» (PR 9 de SPEC-recetario-consumo-por-producto §2.6): cuánto cuesta hoy cada plato, de dónde sale cada
  * colón, qué subió y qué falta. Una sola lectura (`inv_receta_costos`, mig 309); la cuenta la hace la base y acá no se suma nada.
+ * Lo único que se escribe: cerrar o reabrir una duda de la ficha (dueño y contador). Una duda no se adivina, se cierra.
  *
  * Quién: dueño, contador y manager de su local (la ruta ya es de gerencia y la base lo vuelve a exigir).
  * Un costo incompleto dice «al menos ₡ …» y qué falta: nunca el %, ni el margen, ni un total (RC-5).
  * Sin rojo «sobre el tope» hasta que el dueño fije los topes (D-RI-8).
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fi } from '../../../shared/utils'
 import { misLocales } from '../../../shared/api/recetarioPublicar'
-import { leerCostos } from '../../../shared/api/recetarioCostos'
+import { cerrarDuda, leerCostos, reabrirDuda } from '../../../shared/api/recetarioCostos'
 import { cantidadTexto } from '../fichas/fichasLogica'
 import {
-  costoProducto, costoTexto, deDonde, diaTexto, faltaTexto, filasDe, pct, sinCompararTexto, subaColones, subioTexto, tocadasPor,
-  type Costos, type FichaCosto, type FilaCosto, type LineaCosto, type Lista,
+  cerradaTexto, costoProducto, costoTexto, deDonde, diaTexto, faltaTexto, filasDe, pct, sinCompararTexto, subaColones, subioTexto, tocadasPor, RESPUESTA_TXT,
+  type Costos, type Falta, type FichaCosto, type FilaCosto, type LineaCosto, type Lista, type RespuestaDuda,
 } from './costosLogica'
 import './costos.css'
 
@@ -76,21 +77,32 @@ function CostosDelLocal({ local }: { local: string }) {
     void leerCostos(local).then(r => { if (!vivo) return; if (r.ok) { setDatos(r.dato); setError(null) } else setError(r.error) })
     return () => { vivo = false }
   }, [local, intento])
+  const vivo = useRef(true)
+  useEffect(() => { vivo.current = true; return () => { vivo.current = false } }, [])
+  /** Después de cerrar una duda: se vuelve a leer sin perder dónde estaba. */
+  const releer = useCallback(async () => {
+    const r = await leerCostos(local)
+    if (!vivo.current) return
+    if (r.ok) { setDatos(r.dato); setError(null) } else setError(r.error)
+  }, [local])
   const elegir = (l: Lista) => { setLista(l); setToca(null); setAbierta(null) }
 
   if (!datos) return error ? <Fallo texto={error} onReintentar={() => { setError(null); setIntento(i => i + 1) }} /> : <Cargando />
   const n = (l: Lista) => filasDe(datos, l).length
   const suba = datos.subas.find(s => s.ingredienteId === toca)
   const sinComparar = sinCompararTexto(datos), nadaQueComparar = !datos.filas.some(f => f.codigo !== null && f.costoAntes !== null)
-  const filas = suba ? tocadasPor(datos, suba.ingredienteId) : filasDe(datos, lista)
+  const enLista = suba ? tocadasPor(datos, suba.ingredienteId) : filasDe(datos, lista)
+  // el plato abierto no se va de la lista al cerrarle la última duda: ahí mismo se ve cómo quedó, y se puede reabrir
+  const filas = abierta && !enLista.some(f => claveDe(f) === abierta) ? datos.filas.filter(f => enLista.includes(f) || claveDe(f) === abierta) : enLista
   const chip = (l: Lista, txt: string) => <button type="button" className="cos-chip" aria-pressed={!suba && lista === l} onClick={() => elegir(l)}>{txt}</button>
   return (
     <>
+      {error && <Fallo texto={error} onReintentar={() => void releer()} />}
       <p className="cos-nota" data-testid="cobertura">
         <b>{pct(datos.cobertura.confiable)} de la venta tiene un costo confiable.</b>
         {datos.cobertura.sinDecidir > 0 && ` ${datos.cobertura.sinDecidir === 1 ? '1 cosa que se vende' : `${datos.cobertura.sinDecidir} cosas que se venden`} (${pct(datos.cobertura.sinDecidirPct)} de la venta) todavía no ${datos.cobertura.sinDecidir === 1 ? 'está ligada' : 'están ligadas'} a su ficha y no ${datos.cobertura.sinDecidir === 1 ? 'sale' : 'salen'} en esta lista.`}
         <br />Precio: lo cobrado de verdad del {diaTexto(datos.desde)} al {diaTexto(datos.hasta)}, con los descuentos. Costo: sin IVA, promedio de 90 días de las facturas.
-        <br />Puede dar menos que «🩺 Salud»: acá tampoco es confiable una ficha con dudas del jefe sin contestar, con líneas de Drive sin cargar, sin nada para costear o que no dice cuántas porciones salen.
+        <br />Puede dar menos que «🩺 Salud»: acá tampoco es confiable una ficha con una duda del jefe o una línea de Drive sin cerrar, sin nada para costear o que no dice cuántas porciones salen.
       </p>
       <div role="group" aria-label="Qué ver" className="cos-chips">
         {chip('vendidos', 'Más vendidos')}{chip('caros', 'Más caros de hacer')}{chip('subieron', `Subieron ${n('subieron')}`)}{chip('incompletos', `Incompletos ${n('incompletos')}`)}
@@ -110,7 +122,7 @@ function CostosDelLocal({ local }: { local: string }) {
           </div>
           <ul className="cos-lista" data-testid="costos-lista">
             {filas.map(f => {
-              const clave = f.codigo ?? f.recetaId
+              const clave = claveDe(f)
               return (
                 <li key={clave}>
                   <button type="button" className="cos-fila" aria-expanded={abierta === clave} data-testid={`costo-${clave}`} onClick={() => setAbierta(abierta === clave ? null : clave)}>
@@ -126,7 +138,7 @@ function CostosDelLocal({ local }: { local: string }) {
                       {f.estimados.length > 0 && <span className="cos-gris">estimado</span>}
                     </span>
                   </button>
-                  {abierta === clave && <Detalle fila={f} datos={datos} onVerlos={id => { setToca(id); setAbierta(null) }} />}
+                  {abierta === clave && <Detalle fila={f} datos={datos} onVerlos={id => { setToca(id); setAbierta(null) }} onCambio={releer} />}
                 </li>
               )
             })}
@@ -137,9 +149,10 @@ function CostosDelLocal({ local }: { local: string }) {
   )
 }
 
+const claveDe = (f: FilaCosto): string => f.codigo ?? f.recetaId
 const Dato = ({ rot, v }: { rot: string; v: string }) => <span className="cos-n"><span className="cos-rot">{rot}</span>{v}</span>
 
-function Detalle({ fila, datos, onVerlos }: { fila: FilaCosto; datos: Costos; onVerlos: (ingredienteId: string) => void }) {
+function Detalle({ fila, datos, onVerlos, onCambio }: { fila: FilaCosto; datos: Costos; onVerlos: (ingredienteId: string) => void; onCambio: () => Promise<void> }) {
   const [fichas, setFichas] = useState<FichaCosto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [intento, setIntento] = useState(0)
@@ -149,6 +162,33 @@ function Detalle({ fila, datos, onVerlos }: { fila: FilaCosto; datos: Costos; on
     void leerCostos(local, recetaId).then(r => { if (!vivo) return; if (r.ok) { setFichas(r.dato.fichas); setError(null) } else setError(r.error) })
     return () => { vivo = false }
   }, [local, recetaId, intento])
+  const [guardando, setGuardando] = useState(false)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const enCurso = useRef(false), vivo = useRef(true)      // el ref frena el segundo toque antes de que la pantalla se vuelva a dibujar
+  useEffect(() => { vivo.current = true; return () => { vivo.current = false } }, [])
+  /** Guarda y vuelve a leer SIEMPRE, también si falló: así lo que se ve es lo que quedó. */
+  const guardar = async (accion: () => Promise<string | null>) => {
+    if (enCurso.current) return
+    enCurso.current = true; setGuardando(true); setAviso(null)
+    try {
+      const dice = await accion()
+      if (!vivo.current) return
+      setAviso(dice)
+      const [r] = await Promise.all([leerCostos(local, recetaId), onCambio()])
+      if (vivo.current && r.ok) setFichas(r.dato.fichas)
+    } finally {
+      enCurso.current = false
+      if (vivo.current) setGuardando(false)
+    }
+  }
+  const cerrar = (x: Falta, respuesta: RespuestaDuda) => void guardar(async () => {
+    const r = await cerrarDuda(local, x.id ?? '', x.clave ?? '', respuesta)
+    if (!r.ok) return r.error
+    return r.dato.resultado === 'ya_contestada' ? `Otra persona ya la había cerrado: ${cerradaTexto(r.dato)}. No se cambió: si está mal, reabrila.` : null
+  })
+  const reabrir = (cierre: string) => void guardar(async () => { const r = await reabrirDuda(local, cierre); return r.ok ? null : r.error })
+  const cerradas = (fichas ?? []).flatMap(f => f.cerradas.map(d => ({ ...d, ficha: f.nombre })))
+  const hayDudas = fila.faltan.some(x => x.clave)
   const ficha = fichas?.find(f => f.id === recetaId)
   const porcion = [fila.porciones !== 1 && `${cantidadTexto(fila.porciones, null)} ${fila.porciones < 1 ? 'porción' : 'porciones'}`,
     ficha && ficha.rinde === null && ficha.tipo === 'plato' && `sin rinde escrito: se toma como una porción${ficha.porcionTexto ? ` (la ficha dice «${ficha.porcionTexto}»)` : ''}`,
@@ -161,7 +201,29 @@ function Detalle({ fila, datos, onVerlos }: { fila: FilaCosto; datos: Costos; on
         {fila.cortesias > 0 && ` · ${fila.cortesias} de cortesía, que no bajan el precio`}
       </p>
       {fila.faltan.length > 0 && (
-        <div data-testid="que-falta"><b>Qué falta para saber cuánto cuesta:</b><ul>{fila.faltan.map((x, i) => <li key={i}>{faltaTexto(x)}</li>)}</ul></div>
+        <div data-testid="que-falta"><b>Qué falta para saber cuánto cuesta:</b><ul>{fila.faltan.map((x, i) => (
+          <li key={x.clave ?? i}>
+            {faltaTexto(x)}
+            {x.clave && datos.cierraDudas && (
+              <span className="cos-duda">
+                {(['ya_se_agrego', 'no_lleva'] as const).map(r => (
+                  <button key={r} type="button" className="cos-btn" disabled={guardando} aria-label={`${RESPUESTA_TXT[r]}: ${x.detalle ?? ''}`} onClick={() => cerrar(x, r)}>{RESPUESTA_TXT[r]}</button>
+                ))}
+              </span>
+            )}
+          </li>
+        ))}</ul>
+          {hayDudas && <p className="cos-nota">{datos.cierraDudas ? 'Una duda sigue en las versiones nuevas hasta que la cierres: «Ya se agregó» si la ficha ya lo tiene, «No lleva» si no va. Queda quién y cuándo.' : 'Las dudas las cierran el dueño o el contador.'}</p>}
+        </div>
+      )}
+      {aviso && <p className="field-error" role="alert">{aviso}</p>}
+      {cerradas.length > 0 && (
+        <div data-testid="dudas-cerradas"><b>Dudas cerradas:</b><ul>{cerradas.map(d => (
+          <li key={d.cierre}>
+            {d.ficha}: {d.detalle} → {cerradaTexto(d)}
+            {datos.cierraDudas && <span className="cos-duda"><button type="button" className="cos-btn" disabled={guardando} aria-label={`Reabrir: ${d.detalle}`} onClick={() => reabrir(d.cierre)}>Reabrir</button></span>}
+          </li>
+        ))}</ul></div>
       )}
       {fila.subio && (
         <div data-testid="que-subio">

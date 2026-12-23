@@ -4,12 +4,15 @@
 `docs/specs/SPEC-recetario-consumo-por-producto.md` §2.6, §3.3 a §3.7, §4 y §5 fila 9. **Firma: pendiente.**
 
 ## Qué hace y qué no
-- Tres funciones nuevas, de solo lectura (`stable`). **No reemplaza ninguna función, no crea tablas y no guarda plata.**
+- Tres funciones de solo lectura (`stable`); y para cerrar dudas, **una tabla chica** y dos funciones que escriben solo ahí.
+  **No reemplaza ninguna función, no toca otra tabla y no guarda plata.**
   - `inv_receta_costos(local, fecha = hoy, receta = null)`: lo que se vende con su precio cobrado, costo, % y margen; qué
     falta, qué subió y qué parte de la venta tiene costo confiable. Con `receta`, además, línea por línea de dónde sale.
   - `_inv_costos_a_fecha(local, fecha, productos)`: interna. La regla de `inv_costos` (promedio de 90 días → última compra →
     a mano) con lo comprado **hasta un día**. La va a usar también el PR 10.
-  - `_recetario_dudas(versión)`: interna. Lo que el jefe («No sé») o la importación dejaron sin contestar en esa versión.
+  - `_recetario_dudas(local, versiones)`: interna. Lo que el jefe («No sé») o la importación dejaron sin contestar, y si ya se cerró.
+  - `inv_receta_duda_cerrar(local, receta, clave, respuesta)` e `inv_receta_duda_reabrir(local, cierre)`: **dueño y contador**.
+    «Ya se agregó» o «No lleva»; queda quién y cuándo en `inv_receta_duda_cierres` (RLS sin políticas ni grants; no se borra ni se cambia).
 - Pantalla: Recetario → «💰 Costos» (dueño, contador y manager de su local). Guía 6.17, Tarea 12.
 - **No** toca Caja ni `cash_movements` (I5), sagrados, `inv_costos`, `inv_movimientos`, `inv_stock` ni Edge. Sin `pg_net`.
 - **No depende de la 308** (#634): probada entrando antes y después. Si entra después de una de número mayor, se renumera (R16).
@@ -67,21 +70,21 @@ TypeScript) dan lo mismo: `309_pruebas.sql` A01–A10 y `costosLogica.test.ts`, 
 ## Cuándo un costo queda incompleto aunque todas las líneas tengan costo
 | Motivo | Regla | Casos |
 |---|---|---|
-| `duda_del_jefe` | El «No sé» sale de las líneas y queda en la propuesta que publicó esa versión. Frena a la ficha y a todo lo que la lleva | H01, H02, H14 |
-| … en una versión posterior | Se hereda por `sobre_version` (o la anterior). Se da por contestada si la nueva trae al menos un ingrediente o preparación nuevos por duda; repetir «así lo hacemos» o cambiar una cantidad no la contesta | H03, H04, H05, H06 |
-| `lineas_sin_cargar` | Lo que la importación dejó afuera, incluido el combo que lleva otro plato (§4 caso 17), con la misma regla. No cuentan las notas `adoptada`, `identidad_*` ni `alergeno_desconocido` | H07 a H10 |
-| Versión sin propuesta (a mano por gerencia o «se vende tal cual») | No hay a quién preguntarle: sin dudas | F01 a F13 |
+| `duda_del_jefe` | **Una duda no se adivina, se cierra.** El «No sé» queda en la propuesta que se publicó y frena a la ficha y a todo lo que la lleva, en esa versión y en **todas las siguientes de ese local, la guarde quien la guarde**, hasta que el dueño o el contador la cierran | H01 a H05, H14 a H17, H23, H24 |
+| Cerrarla | «No lleva» vale para todas las versiones. «Ya se agregó», desde la que había al decirlo: si esa se deshace, la duda vuelve. La misma duda en una revisión nueva, o con otro texto, es otra | K01 a K13 |
+| `linea_sin_cargar` | Una por cada línea de Drive que quedó afuera (también el combo que lleva otro plato, §4 caso 17). No cuentan `rinde_dudoso`, `profundidad`, `sin_ingredientes`, alérgenos ni una sub-receta que entró vacía | H07, H08, H18 a H22 |
+| … salvo | Si lo primero que se publicó lo escribió la revisión de un jefe: sobre el borrador, su pantalla le hace contestar línea por línea, y lo que no sabe ya queda como duda suya | H09 |
 | `nada_se_costea` | Ninguna línea tiene cantidad costeable. Lo que «no se compra» sí vale ₡0 | H11, H12 |
 | `sin_porciones` | Solo «porción» divide. Un plato sin rinde escrito es **una** porción y la pantalla lo dice. «ud», «hoja», g o ml: incompleto, «¿cuántas porciones salen?» | H13, VP |
 | `costo_a_mano_posterior` | La base guarda solo el último costo a mano y cuándo se cargó. Antes de esa fecha no se sabe | D06, D10 |
 
-**Límites conocidos:** (1) «trae algo nuevo» no prueba que sea justo lo que faltaba; (2) una versión escrita a mano por gerencia no hereda
-dudas; (3) `recetario_jefe_fichas` (292) no le vuelve a mostrar al jefe las dudas de una versión ya publicada: para contestarlas tiene que
-saber que existen. Arreglarlo es otro PR.
+**A tener en cuenta:** (1) «Ya se agregó» le cree a quien lo toca: la app no comprueba qué se agregó; por eso queda quién fue y se reabre.
+(2) `recetario_jefe_fichas` (292) no le vuelve a mostrar al jefe las dudas de una versión ya publicada: las ven dueño, contador y manager en
+«Costos». (3) Una duda en la receta base la ve cada local y la cierra por separado. (4) El manager ve qué línea de Drive falta, no su texto.
 
 ## Para otros PR (acá no se toca)
 - **Salud, `inv_recetas_salud` (298)** tiene los mismos huecos. Cambio: en el CTE `prob`, sumar por nodo con versión (a) una fila por
-  duda de `_recetario_dudas(ver)`, (b) `nada_se_costea` si ninguna línea tiene `base`, y (c) `sin_porciones` en la ficha que se vende si su
+  duda abierta (`cierre is null`) de `_recetario_dudas(p_local, versiones)`, (b) `nada_se_costea` si ninguna línea tiene `base`, y (c) `sin_porciones` en la ficha que se vende si su
   rinde no es «porción» ni está vacío (o es una preparación sin rinde en porciones). (a) y (b) valen también dentro de una preparación; (c) solo en la
   raíz. Hace falta un grupo nuevo en la pantalla. Con eso, `con_costo_confiable` da igual que acá y B20 pasa a ser una igualdad.
 - **PR 10:** `inv_consumo_real` usa el costo a mano de hoy aun en períodos anteriores a su carga. `_inv_costos_a_fecha` no: devuelve
@@ -89,7 +92,7 @@ saber que existen. Arreglarlo es otro PR.
 
 ## Antes (solo lectura en PROD)
 1. Ledger ≥ `307`; ninguna fila `309`.
-2. `to_regprocedure('public._recetario_dudas(uuid)')`, `to_regprocedure('public.inv_receta_costos(text,date,uuid)')` y `to_regprocedure('public._inv_costos_a_fecha(text,date,uuid[])')`: nulos.
+2. `to_regclass('public.inv_receta_duda_cierres')`, `to_regprocedure('public._recetario_dudas(text,uuid[])')`, `to_regprocedure('public.inv_receta_costos(text,date,uuid)')` y `to_regprocedure('public._inv_costos_a_fecha(text,date,uuid[])')`: nulos.
 3. Huellas de lo que la 309 **usa** (no lo cambia): si alguna no coincide, volver a correr la batería antes de firmar.
    ```sql
    select proname, md5(prosrc) from pg_proc where pronamespace = 'public'::regnamespace and proname in ('_recetario_vigente',
@@ -100,28 +103,36 @@ saber que existen. Arreglarlo es otro PR.
 
 ## Después (solo lectura en PROD)
 1. Ledger: 1 fila `309`, `recetario_costo_por_plato`.
-2. `select proname, md5(prosrc), has_function_privilege('anon', oid, 'execute'), has_function_privilege('authenticated', oid, 'execute') from pg_proc where proname in ('inv_receta_costos', '_inv_costos_a_fecha', '_recetario_dudas');`
-   → `_inv_costos_a_fecha` `6e90712c914bfa0392ac6cdfc2b69464`, false, false · `_recetario_dudas` `a2ffa357210ab593afe09292bd0273f6`, false, false · `inv_receta_costos` `e13bfc4db0f4145470b2fcdfaff1e50c`, false, true.
+2. `select proname, md5(prosrc), has_function_privilege('anon', oid, 'execute'), has_function_privilege('authenticated', oid, 'execute') from pg_proc where proname in ('inv_receta_costos', '_inv_costos_a_fecha', '_recetario_dudas', '_recetario_duda_cierre_candado', 'inv_receta_duda_cerrar', 'inv_receta_duda_reabrir') order by 1;`
+   → `_inv_costos_a_fecha` `6e90712c914bfa0392ac6cdfc2b69464`, false, false · `_recetario_duda_cierre_candado` `ba6a3e55d3e25fc03882dfb3cc7653a5`, false, false · `_recetario_dudas` `8342c12287f215bc72e0a7c6238d703d`, false, false · `inv_receta_costos` `4a94f6990b60bc85584f9a25cadbde80`, false, true ·
+   `inv_receta_duda_cerrar` `f0c071abfaa4f188524db8128812f219`, false, true · `inv_receta_duda_reabrir` `41075a9039a6add7908525929bbec34d`, false, true.
+   Tabla: `select relrowsecurity, (select count(*) from information_schema.role_table_grants where table_name = 'inv_receta_duda_cierres' and grantee in ('anon', 'authenticated')) from pg_class where oid = 'public.inv_receta_duda_cierres'::regclass;` → true, 0.
 3. El mismo SQL de «Antes» 3: igual.
 4. Con el JWT del dueño en `begin read only … rollback`: `inv_receta_costos('santa-teresa')->'cobertura'` contesta en menos de 2 s; con el de cocina, 42501.
 
 ## Pruebas
-- `python3 scripts/sql/309_pruebas.py` → **309-OK: 76 de 76 · 44 mutaciones muerden · rollback ok**, en local (PG 16) y en
-  STAGING (PG 17, 23-dic, transacción descartada, versión final).
+- `python3 scripts/sql/309_pruebas.py` → **309-OK: 100 de 100 · 57 mutaciones muerden · rollback ok** en local (PG 16). En STAGING (PG 17,
+  23-dic, descartada, versión final), **99 de 100** y las 57 mutaciones: el caso que no pasó es P2, abajo.
 - Mutaciones de la fila 9: línea sin producto como cero (m01), onza a 29,57 (m02), sin «se aprovecha» (m03), cocina o salonero
   reciben algo (m04, m05). Además: otro local, sin pesar por lo comprado, sin dividir por el rinde, círculo, más de 4 niveles, sin
   publicar, sin rinde, otra medida, producto sin costo, sin conversión, retiro, porciones, cortesías en el precio, incompleto con
   total o margen, versión de hoy en una fecha pasada, umbrales de «subió», compras de después o a confirmar, y que cambie `inv_costos`.
   Ronda 2 (m31 a m44): dudas del jefe y de la importación (propias, heredadas, contestadas, dentro de una preparación, combo), nada que
   costear, agua a ₡0, rinde en unidades, costo a mano posterior y lo que bajó.
+  Ronda 3 (m31 a m38, m44 a m57): la regla vieja («trae algo más»), herencia, cierre, deshacer, clave, otro local, manager que cierra, dos
+  a la vez, duda inventada y el texto de Drive al manager.
 - **Contrato:** `_inv_costos_a_fecha` da lo mismo que `inv_costos` (hoy) y que el costo de `inv_consumo_real` (hace 30 días),
   producto por producto (D08, D09). Si alguien cambia una de las tres, la batería cae.
 - **Permisos** con el JWT de cada rol: dueño, contador y manager del local, la misma respuesta; cocina, salonero, cajero, manager de
   otro local, manager con la cuenta inactiva y `anon`: 42501 y ningún otro dato.
-- **P2** (STAGING, 300 fichas, 700 códigos, 6 000 compras y 15 000 facturas con 60 000 líneas): lista **1 830 ms** la primera y **805 ms**
-  la segunda; detalle **555 ms**; `santa-teresa`, 1 084 ms. Meta: menos de 2 000: **cumple con poco margen en la primera**. En local,
-  456 y 443 ms. La ronda 1 (sin dudas) daba 900 y 379 en staging; acá las 300 fichas tienen dudas, el peor caso. La primera versión daba 2 200 a 2 700 ms en
-  staging y 250 en local: leía las compras una vez por producto. Respuesta: 521 KB con 742 filas.
+- **P2** (STAGING, 300 fichas, 700 códigos, 6 000 compras y 15 000 facturas con 60 000 líneas): meta, menos de 2 000. Al final de la
+  batería, la primera lista tardó **2 317 ms (no cumple)**, la segunda 610, el detalle 501 y `santa-teresa` 1 097. En una corrida aparte,
+  con el mismo volumen y dos dudas por ficha: **515 ms la primera** y 452, 437 y 415; `santa-teresa` 331 y 418; las ventas solas, 56, y las
+  dudas, 105. El pico no se repitió fuera de la batería (corre después de recrear 57 veces las funciones); la causa exacta no está probada.
+  En local, 453 y 452. La primera versión daba 2 200 a 2 700 ms en
+  staging y 250 en local: leía las compras una vez por producto. Respuesta: 533 KB con 752 filas.
+- **Dos a la vez** (local, 8 sesiones sobre la misma duda, dos respuestas distintas): una cierra, las demás reciben lo que ya se dijo, una
+  sola fila. Tres «reabrir» juntos: uno reabre.
 
 ## Dónde la spec y la base no coinciden (manda la base)
 | Tema | Spec o pedido | Qué hace la 309 |
@@ -137,7 +148,8 @@ saber que existen. Arreglarlo es otro PR.
 La guarda se para · el ledger no queda con 1 fila `309` · `anon` ejecuta algo · una huella de «Antes» 3 cambió → parar y avisar.
 
 ## Vuelta atrás
-`scripts/sql/309_rollback.sql`: saca las tres funciones; no hay datos ni nada que restaurar. Con la 309 en el ledger de prod va como
+`scripts/sql/309_rollback.sql`: saca las cinco funciones. La tabla se va si está vacía; si alguien ya cerró una duda, **se queda
+sin acceso, como rastro**, y para reponer la 309 hay que decidir antes qué se hace con ella (la guarda se para). Con la 309 en el ledger de prod va como
 migración nueva (regla 10). La pestaña dice «No se pudieron leer los costos» hasta volver la app; el resto del Recetario sigue igual.
 
 ## Firma y bitácora
@@ -146,3 +158,4 @@ migración nueva (regla 10). La pestaña dice «No se pudieron leer los costos»
 | 2026-12-23 | agente | Ronda 1: batería en STAGING, descartada: 58/58, 30 mutaciones | OK |
 | 2026-12-23 09:29 | agente | Funciones puestas en STAGING sin fila en el ledger para recorrer la pantalla (manager, cocina, salonero) y sacadas con el rollback | OK: ledger 307, sin restos, las funciones vecinas con su huella |
 | 2026-12-23 | agente | Ronda 2: batería en STAGING con el `.sql` final (`9a4ea0ae…`), descartada: 76/76, 44 mutaciones | OK: ledger 307, sin las tres funciones, sin restos |
+| 2026-12-23 | agente | Ronda 3: 309 final (`699f1794…`) puesta en STAGING sin fila en el ledger; batería encima, descartada | 99/100 (P2, ver arriba), 57 mutaciones |

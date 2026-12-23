@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { costoFicha, type Catalogo, type CostoInsumo, type LineaReceta } from '../logica/explosion'
 import { aCostoInsumo, costoPromedioInsumo } from '../logica/promedio'
-import { conversionTexto, costoProducto, costoTexto, deDonde, faltaTexto, filasDe, parsearCostos, pct, sinCompararTexto, subioTexto, tocadasPor } from './costosLogica'
+import { cerradaTexto, conversionTexto, costoProducto, costoTexto, deDonde, faltaTexto, filasDe, parsearCostos, pct, sinCompararTexto, subioTexto, tocadasPor } from './costosLogica'
 import { RESPUESTA_309 as R } from './respuesta309.testutil'
 
 const c = parsearCostos(R.lista)!
@@ -20,10 +20,21 @@ describe('Costos · un incompleto nunca se muestra como completo', () => {
   it('sin nada que sumar dice «—», nunca ₡0', () => expect(costoTexto(fila('G06'))).toBe('—'))
   it('una duda del jefe sin contestar, líneas de Drive sin cargar y un rinde que no son porciones: incompleta, con su motivo', () => {
     const que = (cod: string) => { const f = fila(cod); return [costoTexto(f), f.pctCosto, f.margen, ...f.faltan.map(faltaTexto)] }
-    expect(que('H01')).toEqual(['al menos ₡800', null, null, 'quedó una duda del jefe sin contestar en «Ficha Ficticia H01 309»: No sé: «Ingrediente X»'])
-    expect(que('H08')).toEqual(['al menos ₡800', null, null, '«Ficha Ficticia H08 309» tiene 1 línea de la ficha de Drive sin cargar'])
+    expect(que('H01')).toEqual(['al menos ₡800', null, null, 'quedó una duda del jefe sin cerrar en «Ficha Ficticia H01 309»: No sé: «Ingrediente X»'])
+    expect(que('H08')).toEqual(['al menos ₡800', null, null, 'no entró a «Ficha Ficticia H08 309» la línea 2: «Línea ficticia» (de la ficha de Drive)'])
     expect(que('H13')).toEqual(['—', null, null, '«Ficha Ficticia H13 309» rinde 2 unidades: ¿cuántas porciones salen?'])
   })
+  it('una duda trae con qué cerrarla; cerrada, quién y qué día; una respuesta desconocida no se muestra', () => {
+    expect(fila('H01').faltan[0]).toMatchObject({ id: fila('H01').recetaId, clave: expect.stringMatching(/^jefe:/) })
+    expect(fila('G01').faltan[0].clave).toBeNull()
+    expect([c.cierraDudas, parsearCostos(R.h08_manager)!.cierraDudas]).toEqual([true, false])
+    const d = parsearCostos(R.h01_cerrada)!.fichas[0].cerradas
+    expect(d.map(cerradaTexto)).toEqual(['«No lleva», Ficticio CO, 23-dic'])
+    const rara = { ...R.h01_cerrada, fichas: [{ ...R.h01_cerrada.fichas[0], cerradas: [{ cierre: 'x', respuesta: 'quizas' }] }] }
+    expect(parsearCostos(rara)!.fichas[0].cerradas).toEqual([])
+  })
+  it('el manager ve qué línea de Drive falta, no su texto', () =>
+    expect(faltaTexto(parsearCostos(R.h08_manager)!.filas[0].faltan[0])).toBe('no entró a «Ficha Ficticia H08 309» la línea 2 (de la ficha de Drive)'))
   it('aunque la respuesta venga mal (incompleto con costo, % y margen, o completo con algo que falta), se queda sin total', () => {
     const base = { codigo: 'X', receta_id: 'r', costo: 900, pct_costo: 0.3, margen: 2100, subio: true, al_menos: 900 }
     for (const mala of [{ ...base, estado: 'incompleto', faltan: [] }, { ...base, estado: 'completo', faltan: [{ tipo: 'sin_publicar', nombre: 'Y' }] }, { ...base, estado: 'completo', costo: null, faltan: [] }]) {
@@ -87,7 +98,7 @@ describe('Costos · de dónde sale cada colón', () => {
     expect(costoProducto(2625, 'botella')).toBe('₡2.625 por botella')
     expect([pct(0.33), pct(0.004), pct(0)]).toEqual(['33 %', 'menos de 1 %', '0 %'])
     expect(subioTexto(fila('F01'))).toBe('subió 7 %')
-    const tipos = ['sin_publicar', 'preparacion_sin_rinde', 'preparacion_otra_medida', 'sin_porciones', 'duda_del_jefe', 'lineas_sin_cargar', 'nada_se_costea', 'costo_a_mano_posterior', 'ciclo', 'muchos_niveles', 'ingrediente_sin_producto', 'producto_sin_contenido',
+    const tipos = ['sin_publicar', 'preparacion_sin_rinde', 'preparacion_otra_medida', 'sin_porciones', 'duda_del_jefe', 'linea_sin_cargar', 'nada_se_costea', 'costo_a_mano_posterior', 'ciclo', 'muchos_niveles', 'ingrediente_sin_producto', 'producto_sin_contenido',
       'producto_inactivo', 'cambio_de_medida', 'falta_conversion', 'producto_sin_costo']
     const textos = tipos.map(tipo => faltaTexto({ tipo, nombre: 'N', ingrediente: 'I' }))
     expect(new Set(textos).size).toBe(tipos.length)

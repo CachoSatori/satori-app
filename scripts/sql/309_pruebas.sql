@@ -1,4 +1,5 @@
--- 309_pruebas · Recetario PR 9: costo por plato (inv_receta_costos y _inv_costos_a_fecha).
+-- 309_pruebas · Recetario PR 9: costo por plato (inv_receta_costos, _inv_costos_a_fecha) y las dudas que se cierran (_recetario_dudas,
+-- inv_receta_duda_cerrar, inv_receta_duda_reabrir).
 -- En UNA transacción descartada (staging con el conector, o una base local con la 307): aplica la 309, corre los casos, cada
 -- MUTACIÓN (función rota a propósito con pg_get_functiondef + replace, en una subtransacción que se deshace), mide P2, aplica
 -- el rollback y termina en un error que descarta todo. Nunca prod. Se arma con scripts/sql/309_pruebas.py.
@@ -22,7 +23,7 @@ insert into _k309 (k, id) select x, ('00000000-0000-4000-8309-' || lpad(n::text,
     'I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7', 'I8', 'I9', 'IA', 'IL', 'IX', 'II', 'IC', 'I38', 'F01', 'F02', 'F03', 'F04', 'F05', 'F06', 'F07', 'F08', 'F09', 'F10',
     'F11', 'F12', 'F13', 'Q', 'P', 'R', 'S', 'T', 'N1', 'N2', 'N3', 'N4', 'M1', 'M2', 'M3', 'M4', 'M5', 'C1', 'C2', 'SR', 'G01', 'G02', 'G03', 'G04', 'G05', 'G06',
     'G07', 'G08', 'G09', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'G16', 'LU',
-    'P9', 'IB', 'F14', 'JC', 'H01', 'H02', 'H03', 'H04', 'H05', 'H06', 'H07', 'H08', 'H09', 'H10', 'H11', 'H12', 'H13', 'H14', 'HP', 'R6']) with ordinality u(x, n);
+    'P9', 'IB', 'F14', 'JC', 'H01', 'H02', 'H03', 'H04', 'H05', 'H06', 'H07', 'H08', 'H09', 'H10', 'H11', 'H12', 'H13', 'H14', 'HP', 'R6', 'H15', 'H16', 'H17', 'H18', 'H19', 'H20', 'H21', 'H22', 'H23', 'H24', 'HQ']) with ordinality u(x, n);
 create function pg_temp.k(p_k text) returns uuid language sql stable as $f$ select id from _k309 where k = p_k $f$;
 create function pg_temp.h() returns date language sql stable as $f$ select (now() at time zone 'America/Costa_Rica')::date $f$;
 create function pg_temp.ids(p text) returns text language plpgsql stable as $f$
@@ -77,8 +78,8 @@ select pg_temp.compra(k, d, q, c, e) from (values ('P1', 60, 10, 7000, 'vigente'
 insert into public.inv_receta_insumos (id, nombre, unidad_base) select pg_temp.k(k), 'Ingrediente Ficticio ' || k || ' 309', b
   from (values ('I1', 'g'), ('I2', 'ml'), ('I3', 'g'), ('I4', 'g'), ('I5', 'g'), ('I6', 'ud'), ('I7', 'g'), ('I8', 'g'), ('I9', 'g'), ('IA', 'ml'), ('IL', 'g'), ('IX', 'g'), ('II', 'g'), ('IC', 'g'), ('I38', 'g'), ('IB', 'g')) v(k, b);
 insert into public.inv_recetas (id, nombre, area, tipo)
-select pg_temp.k(k), 'Ficha Ficticia ' || k || ' 309', 'cocina', case when k in ('Q', 'P', 'R', 'S', 'T', 'SR', 'HP') or k ~ '^[NMC]\d$' then 'preparacion' when k = 'F05' then 'reventa' else 'plato' end
-  from _k309 where k ~ '^[FGH]\d\d$' or k in ('Q', 'P', 'R', 'S', 'T', 'SR', 'HP') or k ~ '^[NMC]\d$';
+select pg_temp.k(k), 'Ficha Ficticia ' || k || ' 309', 'cocina', case when k in ('Q', 'P', 'R', 'S', 'T', 'SR', 'HP', 'HQ') or k ~ '^[NMC]\d$' then 'preparacion' when k = 'F05' then 'reventa' else 'plato' end
+  from _k309 where k ~ '^[FGH]\d\d$' or k in ('Q', 'P', 'R', 'S', 'T', 'SR', 'HP', 'HQ') or k ~ '^[NMC]\d$';
 -- «I1 120 g, @P 40 g» → líneas (con @ es una preparación)
 create function pg_temp.lineas(p text) returns jsonb language sql as $f$
   select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(case when a[1] like '@%' then 'subreceta_id' else 'insumo_id' end, pg_temp.k(ltrim(a[1], '@')),
@@ -135,8 +136,8 @@ create function pg_temp.rev(p_k text, p_lin text, p_dudas text default null, p_i
 declare lo uuid := gen_random_uuid(); g jsonb; e jsonb; p jsonb;
 begin
   g := pg_temp.c('CK', format('public.recetario_jefe_guardar(null, ''cocina'', null, %L::uuid, %L::uuid, ''asi_lo_hacemos'', %L::jsonb, %L::uuid, ''p309a'')', p_id, pg_temp.k(p_k),
-    jsonb_build_object('lineas', pg_temp.lineas(p_lin), 'dudas', case when p_dudas is null then '[]'::jsonb else jsonb_build_array(jsonb_build_object('texto', p_dudas)) end,
-                       'rinde', case when p_k = 'HP' then '{"cantidad": 100, "unidad": "g"}'::jsonb end), public._recetario_fuente(pg_temp.k(p_k), 'p309a')));
+    jsonb_build_object('lineas', pg_temp.lineas(p_lin), 'dudas', case when p_dudas is null then '[]'::jsonb else (select jsonb_agg(jsonb_build_object('texto', x)) from unnest(string_to_array(p_dudas, '|')) x) end,
+                       'rinde', case when p_k in ('HP', 'HQ') then '{"cantidad": 100, "unidad": "g"}'::jsonb end), public._recetario_fuente(pg_temp.k(p_k), 'p309a')));
   e := pg_temp.c('CK', format('public.recetario_jefe_enviar(null, ''cocina'', null, %L::uuid, ''p309a'')', p_id));
   p := pg_temp.c('OW', format('public.recetario_propuestas_publicar(%L::uuid, ''p309a'', array[%L]::uuid[], ''corrige_error'')', lo, p_id));
   insert into _rev309 (k, lote, res) values (p_k, lo, jsonb_build_object('g', g, 'e', e, 'p', p));
@@ -151,7 +152,7 @@ begin
   if p_publica then perform public.recetario_version_publicar(v, null); end if;
   perform set_config('request.jwt.claims', '', true);
   insert into public.inv_receta_importacion (receta_id, id_origen, referida, huella_fuente, estado, dudas, fuente, version_id, version_huella, resultado, corrida_id)
-  values (pg_temp.k(p_k), 'p309-' || p_k, false, 'x', 'por_completar', p_dudas, '{"lineas": []}', v, public._recetario_huella(v), 'creada', (select max(id) from public.inv_receta_import_corridas));
+  values (pg_temp.k(p_k), 'p309-' || p_k, false, 'x', 'por_completar', p_dudas, '{"lineas": [{"orden": 1, "texto": "Línea ficticia"}]}', v, public._recetario_huella(v), 'creada', (select max(id) from public.inv_receta_import_corridas));
 end $f$;
 select pg_temp.rev('H01', 'I1 100 g', 'No sé: «Ingrediente X»');
 select pg_temp.rev('HP', 'I1 100 g', 'No sé: «Ingrediente X»'); select pg_temp.pub('H02', 'I1 100 g, @HP 10 g');
@@ -166,6 +167,17 @@ select pg_temp.importada('H07', 'I1 100 g', '[{"tipo": "insumo_fuera_glosario", 
 select pg_temp.importada('H09', 'I1 100 g', '[{"tipo": "insumo_fuera_glosario", "linea": 1, "detalle": "x"}]', false); select pg_temp.rev('H09', 'I1 100 g, I2 10 ml');
 select pg_temp.importada('H10', 'I1 100 g', '[{"tipo": "adoptada", "detalle": "x"}]', true);
 select pg_temp.importada('H14', 'I1 100 g', '[{"tipo": "subreceta_no_preparacion", "linea": 1, "detalle": "la línea apunta a un plato"}]', false); select pg_temp.rev('H14', 'I1 100 g', 'No sé: «Plato B»');
+-- lo que la regla vieja («trae algo más») daba por contestado
+select pg_temp.rev('H15', 'I1 100 g', 'No sé: «Ingrediente X»'); select pg_temp.rev('H15', 'I7 100 g');
+select pg_temp.rev('HQ', 'I1 100 g', 'No sé: «Ingrediente X»'); select pg_temp.rev('HQ', 'I7 100 g'); select pg_temp.pub('H16', 'I1 100 g, @HQ 10 g');
+select pg_temp.rev('H17', 'I1 100 g', 'No sé: «Ingrediente X»'); select pg_temp.pub('H17', 'I1 100 g, I2 10 ml');
+select pg_temp.importada('H18', 'I1 100 g', '[{"tipo": "insumo_fuera_glosario", "linea": 1, "detalle": "x"}, {"tipo": "cantidad_invalida", "linea": 1, "detalle": "x"}]', true); select pg_temp.rev('H18', 'I1 100 g, I2 10 ml');
+select pg_temp.importada('H19', 'I1 100 g', '[{"tipo": "rinde_dudoso", "detalle": "x"}, {"tipo": "profundidad", "detalle": "x"}, {"tipo": "sin_ingredientes", "detalle": "x"}]', true);
+select pg_temp.importada('H20', 'I1 100 g', '[{"tipo": "subreceta_sin_ficha", "linea": 1, "detalle": "sub-receta sin ficha: entra vacía"}]', true);
+select pg_temp.importada('H21', 'I1 100 g', '[{"tipo": "subreceta_sin_ficha", "linea": 1, "detalle": "base: la sub-receta no existe"}]', true);
+select pg_temp.importada('H22', 'I1 100 g', '[{"tipo": "unidad_desconocida", "linea": 1, "detalle": "x"}]', true); select pg_temp.pub('H22', 'I1 100 g, I2 10 ml');
+select pg_temp.rev('H23', 'I1 100 g', 'No sé: «Ingrediente X»'); select pg_temp.rev('H23', 'I1 100 g, I2 10 ml');
+select pg_temp.rev('H24', 'I1 100 g', 'No sé: «Ingrediente X»|No sé: «Ingrediente Y»');
 select pg_temp.pub('H11', 'I1 - a_gusto, I2 1 dash'); select pg_temp.pub('H12', 'IA 100 ml'); select pg_temp.pub('H13', 'I1 100 g', 2, 'ud');
 
 -- los vínculos, por las funciones de la 298
@@ -186,7 +198,7 @@ insert into _v309 values ('F01', 'F01', 1, 10, 65000), ('F02', 'F02', 1, 4, 1400
   ('G01', 'G01', 1, 1, 1000), ('G02', 'G02', 1, 1, 1000), ('G03', 'G03', 1, 1, 1000), ('G04', 'G04', 1, 1, 1000), ('G05', 'G05', 1, 1, 1000), ('G06', 'G06', 1, 1, 1000), ('G07', 'G07', 1, 1, 1000), ('G08', 'G08', 1, 0, 0),
   ('G09', 'G09', 1, 0, 0), ('G10', 'G10', 1, 1, 1000), ('G11', 'G11', 1, 1, 1000), ('G13', 'G13', 1, 1, 1000), ('G14', 'G14', 1, 1, 1000), ('G15', 'G15', 1, 1, 1000), ('G16', 'G16', 1, 1, 1000), ('VP', 'P', 1, 0, 0), ('F14', 'F14', 1, 1, 9000),
   ('H01', 'H01', 1, 1, 1000), ('H02', 'H02', 1, 1, 1000), ('H03', 'H03', 1, 1, 1000), ('H04', 'H04', 1, 1, 1000), ('H05', 'H05', 1, 1, 1000), ('H06', 'H06', 1, 1, 1000), ('H07', 'H07', 1, 1, 1000), ('H08', 'H08', 1, 1, 1000), ('H09', 'H09', 1, 1, 1000),
-  ('H10', 'H10', 1, 1, 1000), ('H11', 'H11', 1, 1, 1000), ('H12', 'H12', 1, 1, 1000), ('H13', 'H13', 1, 1, 1000), ('H14', 'H14', 1, 1, 1000), ('NG', null, 1, 1, 1000), ('SD', null, 1, 1, 1000);
+  ('H10', 'H10', 1, 1, 1000), ('H11', 'H11', 1, 1, 1000), ('H12', 'H12', 1, 1, 1000), ('H13', 'H13', 1, 1, 1000), ('H14', 'H14', 1, 1, 1000), ('H15', 'H15', 1, 1, 1000), ('H16', 'H16', 1, 1, 1000), ('H17', 'H17', 1, 1, 1000), ('H18', 'H18', 1, 1, 1000), ('H19', 'H19', 1, 1, 1000), ('H20', 'H20', 1, 1, 1000), ('H21', 'H21', 1, 1, 1000), ('H22', 'H22', 1, 1, 1000), ('H23', 'H23', 1, 1, 1000), ('H24', 'H24', 1, 1, 1000), ('NG', null, 1, 1, 1000), ('SD', null, 1, 1, 1000);
 insert into public.pos_productos (local, codigo, nombre, familia, visto_desde, visto_hasta) select 'p309a', cod, 'VENTA FICTICIA ' || cod, 1, pg_temp.h() - 60, pg_temp.h() from _v309 on conflict do nothing;
 update _l309 set pos = pg_temp.c('CO', format('public.inv_receta_pos_lote(%L::uuid, ''p309a'', %L::jsonb)', gen_random_uuid(),
   (select jsonb_agg(case when ficha is null then jsonb_build_object('codigo', cod, 'destino', 'no_gasta') else jsonb_build_object('codigo', cod, 'destino', 'receta', 'receta_id', pg_temp.k(ficha), 'porciones', porc) end) from _v309 where cod <> 'SD')));
@@ -199,8 +211,8 @@ insert into public.pos_ndf_ticket_lines (ticket_id, codigo_producto, nombre, can
   from (values (pg_temp.factura(2, 3), 0), (pg_temp.factura(3, 0), 90000), (pg_temp.factura(4, 31), 90000), (pg_temp.factura(5, 3, 'X'), 90000)) t(id, m);
 
 -- ── A. Las 10 fichas de la cuenta a mano (PASE-309) ──
-select pg_temp.r('A00 la siembra entró entera: 14 ingredientes, 46 códigos y 13 revisiones del jefe', (select (ins->>'ligados')::int = 14 and (pos->>'ligados')::int = 46 from _l309)
-  and (select count(*) = 13 and bool_and(res->'p'->'filas'->0->>'resultado' in ('publicada', 'sin_cambios')) from _rev309), (select left((select jsonb_agg(res) from _rev309)::text || ins::text || pos::text, 1500) from _l309));
+select pg_temp.r('A00 la siembra entró entera: 14 ingredientes, 56 códigos y 22 revisiones del jefe', (select (ins->>'ligados')::int = 14 and (pos->>'ligados')::int = 56 from _l309)
+  and (select count(*) = 22 and bool_and(res->'p'->'filas'->0->>'resultado' in ('publicada', 'sin_cambios')) from _rev309), (select left((select jsonb_agg(res) from _rev309)::text || ins::text || pos::text, 1500) from _l309));
 create function pg_temp.a(p_cod text, p_costo numeric, p_precio numeric) returns boolean language sql as $f$
   select x->>'estado' = 'completo' and pg_temp.cerca((x->>'costo')::numeric, p_costo) and (x->>'precio')::numeric = p_precio and x->>'al_menos' is null and x->'faltan' = '[]'::jsonb
      and abs((x->>'pct_costo')::numeric - p_costo / p_precio) < 0.0002 and abs((x->>'margen')::numeric - (p_precio - p_costo)) < 0.02 from pg_temp.f(pg_temp.costos(), p_cod) x $f$;
@@ -217,24 +229,147 @@ select pg_temp.r('B' || cod || ' ' || tipo, pg_temp.b(cod, tipo, k, m), pg_temp.
   from (values ('G01', 'ingrediente_sin_producto', 'I9', 800), ('G02', 'producto_sin_costo', 'P8', 800), ('G03', 'falta_conversion', 'PL', 800), ('G04', 'sin_publicar', 'T', 800), ('G05', 'preparacion_otra_medida', 'Q', 800),
     ('G06', 'sin_publicar', 'G06', null), ('G07', 'sin_publicar', 'G07', null), ('G08', 'ciclo', 'C1', 808.80), ('G09', 'muchos_niveles', 'M5', 800), ('G10', 'producto_sin_costo', 'P8', 800), ('G11', 'preparacion_sin_rinde', 'SR', 800),
     ('G13', 'producto_sin_contenido', 'PX', 800), ('G14', 'producto_inactivo', 'PI', 800), ('G15', 'cambio_de_medida', 'PC', 800), ('G16', 'ingrediente_sin_producto', 'I9', null),
-    ('H01', 'duda_del_jefe', 'H01', 800), ('H02', 'duda_del_jefe', 'HP', 880), ('H04', 'duda_del_jefe', 'H04', 960), ('H05', 'duda_del_jefe', 'H05', 800), ('H07', 'lineas_sin_cargar', 'H07', 800), ('H08', 'lineas_sin_cargar', 'H08', 800),
+    ('H01', 'duda_del_jefe', 'H01', 800), ('H02', 'duda_del_jefe', 'HP', 880), ('H04', 'duda_del_jefe', 'H04', 960), ('H05', 'duda_del_jefe', 'H05', 800), ('H07', 'linea_sin_cargar', 'H07', 800), ('H08', 'linea_sin_cargar', 'H08', 800),
+    ('H03', 'duda_del_jefe', 'H03', 835), ('H15', 'duda_del_jefe', 'H15', 200), ('H16', 'duda_del_jefe', 'HQ', 820), ('H17', 'duda_del_jefe', 'H17', 835), ('H18', 'linea_sin_cargar', 'H18', 835), ('H21', 'linea_sin_cargar', 'H21', 800),
+    ('H22', 'linea_sin_cargar', 'H22', 835), ('H23', 'duda_del_jefe', 'H23', 835), ('H24', 'duda_del_jefe', 'H24', 800),
     ('H11', 'nada_se_costea', 'H11', null), ('H13', 'sin_porciones', 'H13', null), ('H14', 'duda_del_jefe', 'H14', 800)) v(cod, tipo, k, m);
 select pg_temp.r('B' || cod || ' completa: ' || q, pg_temp.a(cod, costo, 1000), pg_temp.f(pg_temp.costos(), cod)::text)
-  from (values ('H03', 835, 'la versión nueva contestó la duda (lleva algo más)'), ('H06', 800, 'se deshizo, el jefe la contestó y se publicó de nuevo'), ('H09', 835, 'el jefe revisó lo que la importación dejó afuera'),
-               ('H10', 800, 'la importación no dejó nada afuera')) v(cod, costo, q);
+  from (values ('H06', 800, 'se deshizo, el jefe la contestó y se publicó de nuevo'), ('H09', 835, 'el jefe revisó lo que la importación dejó afuera'),
+               ('H10', 800, 'la importación no dejó nada afuera'), ('H19', 800, 'rinde dudoso, profundidad y sin ingredientes no son una línea afuera'), ('H20', 800, 'la sub-receta sin ficha entró vacía: la línea está')) v(cod, costo, q);
 create function pg_temp.agua() returns boolean language sql as $f$ select x->>'estado' = 'completo' and (x->>'costo')::numeric = 0 from pg_temp.f(pg_temp.costos(), 'H12') x $f$;
 select pg_temp.r('BH12 solo lleva algo que no se compra: ₡0 por decisión, completa', pg_temp.agua());
-select pg_temp.r('B18 el motivo trae el detalle: la duda en palabras, cuántas líneas, qué rinde', d->0 = '"No sé: «Ingrediente X»"' and d->1 = '"1"' and d->2 = '"2 ud"', d::text)
+select pg_temp.r('B18 el motivo trae el detalle: la duda en palabras, cuántas líneas, qué rinde', d->0 = '"No sé: «Ingrediente X»"' and d->1 = '"línea 2: «Línea ficticia»"' and d->2 = '"2 ud"', d::text)
   from (select jsonb_agg(pg_temp.f(c, cod)->'faltan'->0->'detalle' order by cod) d from pg_temp.costos() c, unnest(array['H01', 'H08', 'H13']) cod) z;
 select pg_temp.r('BVP una preparación que rinde en gramos se vende: no se sabe cuánto es una porción', pg_temp.falta(x, 'sin_porciones', 'P') and x->>'al_menos' is null, x::text) from pg_temp.f(pg_temp.costos(), 'VP') x;
 create function pg_temp.cob() returns boolean language sql as $f$
   select abs((pg_temp.costos()->'cobertura'->>'con_costo_confiable')::numeric + (select coalesce(sum((x->>'pct_venta')::numeric), 0) from jsonb_array_elements(pg_temp.costos()->'filas') x
-                where x->>'estado' = 'incompleto' and not exists (select 1 from jsonb_array_elements(x->'faltan') f where f->>'tipo' not in ('duda_del_jefe', 'lineas_sin_cargar', 'nada_se_costea', 'sin_porciones')))
+                where x->>'estado' = 'incompleto' and not exists (select 1 from jsonb_array_elements(x->'faltan') f where f->>'tipo' not in ('duda_del_jefe', 'linea_sin_cargar', 'nada_se_costea', 'sin_porciones')))
               - (pg_temp.c('CO', 'public.inv_recetas_salud(''p309a'')')->'metrica'->>'con_costo_confiable')::numeric) < 0.002
      and (pg_temp.costos()->'cobertura'->>'sin_decidir')::int = 1 $f$;
 select pg_temp.r('B20 la cobertura = la de Salud (298) menos las ventas que solo frenan los motivos que Salud no mira', pg_temp.cob(), (pg_temp.costos()->'cobertura')::text);
 select pg_temp.r('B21 una ficha publicada que nadie ligó sale sin código, con su costo y sin precio', exists (select 1 from jsonb_array_elements(pg_temp.costos()->'filas') x
   where x->>'codigo' is null and x->>'receta_id' = pg_temp.k('F13')::text and (x->>'costo')::numeric = 35 and x->>'precio' is null and x->>'pct_costo' is null));
+
+-- ── K. Una duda no se adivina: se cierra ──
+create function pg_temp.duda(p_cod text, p_n int default 0, p_l text default 'p309a') returns jsonb language sql as $f$
+  select x from (select x, row_number() over () - 1 as n from jsonb_array_elements(pg_temp.f(pg_temp.costos('CO', null, null, p_l), p_cod)->'faltan') x where x->>'clave' is not null) z where n = p_n $f$;
+create function pg_temp.cerrar(p_u text, p_d jsonb, p_resp text, p_l text default 'p309a') returns jsonb language sql as $f$
+  select pg_temp.c(p_u, format('public.inv_receta_duda_cerrar(%L, %L::uuid, %L, %L)', p_l, p_d->>'id', p_d->>'clave', p_resp)) $f$;
+create function pg_temp.reabrir(p_u text, p_cierre text, p_l text default 'p309a') returns jsonb language sql as $f$ select pg_temp.c(p_u, format('public.inv_receta_duda_reabrir(%L, %L::uuid)', p_l, p_cierre)) $f$;
+create function pg_temp.sin_rastro(p_sql text) returns boolean language plpgsql as $f$
+declare v boolean;
+begin
+  begin execute 'select (' || p_sql || ')' into v; raise exception 'SR'; exception when others then if sqlerrm <> 'SR' then raise; end if; end;
+  return coalesce(v, false);
+end $f$;
+create function pg_temp.k01() returns boolean language plpgsql as $f$
+declare r jsonb; d jsonb; b boolean;
+begin
+  r := pg_temp.cerrar('CO', pg_temp.duda('H03'), 'ya_se_agrego');
+  d := pg_temp.fi(pg_temp.costos('MA', null, 'H03'), 'H03')->'cerradas';
+  b := r->>'resultado' = 'cerrada' and pg_temp.a('H03', 835, 1000) and jsonb_array_length(d) = 1 and d->0->>'respuesta' = 'ya_se_agrego' and d->0->>'por' = 'Ficticio CO' and d->0->>'cierre' = r->>'cierre'
+       and d->0->>'en' is not null and d->0->>'detalle' = 'No sé: «Ingrediente X»';
+  r := pg_temp.reabrir('OW', r->>'cierre');
+  return b and r->>'resultado' = 'reabierta' and pg_temp.b('H03', 'duda_del_jefe', 'H03', 835) and pg_temp.fi(pg_temp.costos('CO', null, 'H03'), 'H03')->'cerradas' = '[]'::jsonb
+     and exists (select 1 from public.inv_receta_duda_cierres c where c.receta_id = pg_temp.k('H03') and c.cerrada_por = pg_temp.k('CO') and c.reabierta_por = pg_temp.k('OW'));
+end $f$;
+select pg_temp.r('K01 «Ya se agregó» la completa, con quién y cuándo; reabrir la vuelve a frenar y no borra el rastro', pg_temp.sin_rastro('pg_temp.k01()'));
+create function pg_temp.k02() returns boolean language plpgsql as $f$
+begin
+  perform pg_temp.cerrar('OW', pg_temp.duda('H05'), 'no_lleva');
+  if not pg_temp.a('H05', 800, 1000) then return false; end if;
+  perform pg_temp.pub('H05', 'I1 130 g'); perform pg_temp.rev('H05', 'I1 140 g');
+  return pg_temp.a('H05', 1120, 1000);
+end $f$;
+select pg_temp.r('K02 «No lleva»: un toque alcanza, también para las versiones que vengan', pg_temp.sin_rastro('pg_temp.k02()'));
+create function pg_temp.k03() returns boolean language sql as $f$ select pg_temp.cerrar('OW', pg_temp.duda('H02'), 'no_lleva')->>'resultado' = 'cerrada' $f$;
+create function pg_temp.k03b() returns boolean language plpgsql as $f$ begin return pg_temp.k03() and pg_temp.a('H02', 880, 1000); end $f$;
+select pg_temp.r('K03 la duda de una preparación se cierra desde el plato que la lleva', pg_temp.sin_rastro('pg_temp.k03b()'));
+create function pg_temp.k04() returns boolean language plpgsql as $f$
+declare d jsonb := pg_temp.duda('H01'); a jsonb; b jsonb; c jsonb; e jsonb; g jsonb; h jsonb; i jsonb; n int;
+begin
+  a := pg_temp.cerrar('CO', d, 'no_lleva'); b := pg_temp.cerrar('CO', d, 'no_lleva'); c := pg_temp.cerrar('OW', d, 'ya_se_agrego');
+  select count(*) into n from public.inv_receta_duda_cierres;
+  e := pg_temp.reabrir('OW', a->>'cierre'); g := pg_temp.reabrir('OW', a->>'cierre');
+  h := pg_temp.cerrar('OW', d, 'ya_se_agrego'); i := pg_temp.reabrir('CO', a->>'cierre');      -- un «reabrir» atrasado
+  return a->>'resultado' = 'cerrada' and b->>'resultado' = 'ya_estaba' and b->>'cierre' = a->>'cierre' and c->>'resultado' = 'ya_contestada' and c->>'respuesta' = 'no_lleva' and c->>'por' = 'Ficticio CO' and n = 1
+     and e->>'resultado' = 'reabierta' and g->>'resultado' = 'ya_estaba' and h->>'resultado' = 'cerrada' and i->>'resultado' = 'ya_estaba' and pg_temp.a('H01', 800, 1000);
+end $f$;
+select pg_temp.r('K04 un toque de más no cambia nada; el segundo no pisa al primero y recibe qué dijo; un reabrir atrasado no reabre lo nuevo', pg_temp.sin_rastro('pg_temp.k04()'));
+create function pg_temp.k05() returns boolean language plpgsql as $f$
+declare d jsonb := pg_temp.duda('H01'); a jsonb; u text; b boolean;
+begin
+  b := pg_temp.costos('MA')->>'cierra_dudas' = 'false' and pg_temp.costos('CO')->>'cierra_dudas' = 'true' and pg_temp.costos('OW')->>'cierra_dudas' = 'true'
+       and pg_temp.f(pg_temp.costos('MA'), 'H01')->'faltan'->0->>'detalle' = 'No sé: «Ingrediente X»';
+  foreach u in array array['MA', 'MB', 'CK', 'SA', 'CJ', 'XX', null] loop b := b and coalesce(left(pg_temp.cerrar(u, d, 'no_lleva')->>'error', 5) = '42501', false); end loop;
+  a := pg_temp.cerrar('CO', d, 'no_lleva');
+  foreach u in array array['MA', 'MB', 'CK', 'SA', 'CJ', 'XX', null] loop b := b and coalesce(left(pg_temp.reabrir(u, a->>'cierre')->>'error', 5) = '42501', false); end loop;
+  return b and a->>'resultado' = 'cerrada' and pg_temp.a('H01', 800, 1000);
+end $f$;
+select pg_temp.r('K05 el manager ve la duda y no la cierra ni la reabre; cocina, salonero, cajero, otro local, inactivo y anon: 42501', pg_temp.sin_rastro('pg_temp.k05()'));
+create function pg_temp.k06() returns boolean language plpgsql as $f$
+declare d jsonb := pg_temp.duda('H01'); a jsonb; begin
+  a := pg_temp.cerrar('CO', d, 'no_lleva');
+  return (select bool_and(coalesce(left(x->>'error', 5) = '22023', false)) from unnest(array[
+      pg_temp.cerrar('OW', d || '{"clave": "jefe:inventada"}', 'no_lleva'), pg_temp.cerrar('OW', d || jsonb_build_object('id', pg_temp.k('F01')), 'no_lleva'), pg_temp.cerrar('OW', pg_temp.duda('H05'), 'quizas'),
+      pg_temp.cerrar('OW', pg_temp.duda('H05'), null), pg_temp.cerrar('OW', d - 'id', 'no_lleva'), pg_temp.reabrir('OW', gen_random_uuid()::text)]) x)
+    and (select count(*) = 1 from public.inv_receta_duda_cierres);
+end $f$;
+select pg_temp.r('K06 una duda que no existe, de otra ficha o una respuesta rara: 22023 y no se guarda nada', pg_temp.sin_rastro('pg_temp.k06()'));
+create function pg_temp.k06b() returns boolean language sql as $f$
+  select left(pg_temp.reabrir('OW', pg_temp.cerrar('OW', pg_temp.duda('H01'), 'no_lleva')->>'cierre', 'p309b')->>'error', 5) in ('22023', '42501') and pg_temp.c('MA', format('public.inv_receta_duda_reabrir(''p309b'', %L::uuid)', gen_random_uuid()))->>'error' like '42501%' $f$;
+select pg_temp.r('K07 el cierre de un local no se reabre desde otro', pg_temp.sin_rastro('pg_temp.k06b()'));
+create function pg_temp.candado(p_sql text) returns boolean language plpgsql as $f$ begin execute p_sql; return false; exception when insufficient_privilege then return true; end $f$;
+create function pg_temp.k08() returns boolean language plpgsql as $f$
+declare a jsonb := pg_temp.cerrar('OW', pg_temp.duda('H01'), 'no_lleva');
+begin
+  return a->>'resultado' = 'cerrada' and left(pg_temp.c('OW', '(select count(*) from public.inv_receta_duda_cierres)')->>'error', 5) = '42501'
+     and (select relrowsecurity from pg_class where oid = 'public.inv_receta_duda_cierres'::regclass) and not exists (select 1 from pg_policies where tablename = 'inv_receta_duda_cierres')
+     and not exists (select 1 from information_schema.role_table_grants where table_name = 'inv_receta_duda_cierres' and grantee in ('anon', 'authenticated', 'PUBLIC'))
+     and pg_temp.candado('delete from public.inv_receta_duda_cierres') and pg_temp.candado('update public.inv_receta_duda_cierres set respuesta = ''ya_se_agrego''') and pg_temp.candado('truncate public.inv_receta_duda_cierres');
+end $f$;
+select pg_temp.r('K08 la tabla: RLS sin políticas ni grants; ni el dueño de la base borra, cambia o vacía lo contestado', pg_temp.sin_rastro('pg_temp.k08()'));
+create function pg_temp.k09() returns boolean language plpgsql as $f$
+begin
+  if pg_temp.cerrar('OW', pg_temp.duda('H23'), 'ya_se_agrego')->>'resultado' <> 'cerrada' or not pg_temp.a('H23', 835, 1000) then return false; end if;
+  perform pg_temp.c('OW', format('public.inv_receta_lote_deshacer(%L::uuid)', (select lote from _rev309 where k = 'H23' order by n desc limit 1)));
+  if not pg_temp.b('H23', 'duda_del_jefe', 'H23', 800) then return false; end if;      -- volvió la versión sin eso: la duda también
+  return pg_temp.cerrar('OW', pg_temp.duda('H23'), 'no_lleva')->>'resultado' = 'cerrada' and pg_temp.a('H23', 800, 1000);
+end $f$;
+select pg_temp.r('K09 «Ya se agregó» y después se deshace esa versión: la duda vuelve, y se puede contestar de nuevo', pg_temp.sin_rastro('pg_temp.k09()'));
+create function pg_temp.k10() returns boolean language plpgsql as $f$
+begin
+  perform pg_temp.cerrar('OW', pg_temp.duda('H01'), 'no_lleva');
+  perform pg_temp.rev('H01', 'I1 110 g', 'No sé: «Ingrediente X»');
+  return pg_temp.b('H01', 'duda_del_jefe', 'H01', 880) and jsonb_array_length(pg_temp.f(pg_temp.costos(), 'H01')->'faltan') = 1;
+end $f$;
+select pg_temp.r('K10 la misma duda en una revisión nueva del jefe es otra duda', pg_temp.sin_rastro('pg_temp.k10()'));
+create function pg_temp.k11() returns boolean language plpgsql as $f$
+begin
+  if jsonb_array_length(pg_temp.f(pg_temp.costos(), 'H24')->'faltan') <> 2 then return false; end if;
+  perform pg_temp.cerrar('OW', pg_temp.duda('H24', 0), 'no_lleva');
+  if not pg_temp.b('H24', 'duda_del_jefe', 'H24', 800) or jsonb_array_length(pg_temp.f(pg_temp.costos(), 'H24')->'faltan') <> 1 then return false; end if;
+  perform pg_temp.cerrar('OW', pg_temp.duda('H24', 0), 'ya_se_agrego');
+  return pg_temp.a('H24', 800, 1000);
+end $f$;
+select pg_temp.r('K11 dos dudas: cerrar una deja la otra; con las dos, completa', pg_temp.sin_rastro('pg_temp.k11()'));
+create function pg_temp.k12() returns boolean language plpgsql as $f$
+begin
+  perform pg_temp.cerrar('OW', pg_temp.duda('H18'), 'ya_se_agrego');
+  if not pg_temp.a('H18', 835, 1000) then return false; end if;
+  update public.inv_receta_importacion set fuente = '{"lineas": [{"orden": 1, "texto": "Otra línea ficticia"}]}' where receta_id = pg_temp.k('H18');
+  return pg_temp.b('H18', 'linea_sin_cargar', 'H18', 835);
+end $f$;
+select pg_temp.r('K12 la línea de Drive se cierra igual; si su texto cambia, es otra duda y se abre', pg_temp.sin_rastro('pg_temp.k12()'));
+create function pg_temp.k13() returns boolean language plpgsql as $f$
+declare v uuid[] := array[public._recetario_vigente(pg_temp.k('H01'), 'p309a', pg_temp.h())];
+begin
+  perform pg_temp.cerrar('OW', pg_temp.duda('H01'), 'no_lleva');
+  return (select count(*) = 1 and bool_and(cierre is not null) from public._recetario_dudas('p309a', v)) and (select count(*) = 1 and bool_and(cierre is null) from public._recetario_dudas('p309b', v));
+end $f$;
+select pg_temp.r('K13 lo que contestó un local no vale para el otro', pg_temp.sin_rastro('pg_temp.k13()'));
+create function pg_temp.k14() returns boolean language sql as $f$ select pg_temp.f(pg_temp.costos('MA'), 'H08')->'faltan'->0->>'detalle' = 'línea 2' and pg_temp.costos('MA', null, 'H08')::text !~ 'Línea ficticia' $f$;
+select pg_temp.r('K14 de una línea de Drive el manager ve el número, no el texto', pg_temp.k14());
 
 -- ── C. De dónde sale cada colón ──
 select pg_temp.r('C01 el detalle de F01 trae sus líneas y las preparaciones P y Q, y las líneas suman el total', jsonb_array_length(d->'fichas') = 3 and d->'fichas'->0->>'id' = pg_temp.k('F01')::text
@@ -259,12 +394,6 @@ select pg_temp.r('D02 dice qué subió, de cuánto a cuánto y cuánto por plato
 create function pg_temp.d03() returns boolean language sql as $f$ select (pg_temp.f(pg_temp.costos('CO', pg_temp.h() - 30), 'F12')->>'costo')::numeric = 700 and (pg_temp.f(pg_temp.costos(), 'F12')->>'costo')::numeric = 1600 $f$;
 select pg_temp.r('D03 la versión vieja conserva su costo (100 g a ₡7); hoy vale la nueva (200 g a ₡8)', pg_temp.d03());
 select pg_temp.r('D04 si la ficha cambió se avisa, y la suba compara la misma ficha (1 400 → 1 600)', x->>'ficha_cambio' = 'true' and (x->>'costo_antes')::numeric = 1400 and pg_temp.f(pg_temp.costos(), 'F01')->>'ficha_cambio' = 'false') from pg_temp.f(pg_temp.costos(), 'F12') x;
-create function pg_temp.sin_rastro(p_sql text) returns boolean language plpgsql as $f$
-declare v boolean;
-begin
-  begin execute 'select (' || p_sql || ')' into v; raise exception 'SR'; exception when others then if sqlerrm <> 'SR' then raise; end if; end;
-  return coalesce(v, false);
-end $f$;
 create function pg_temp.d05() returns boolean language plpgsql as $f$
 begin perform pg_temp.compra('P2', 0, 8, 5250); return (pg_temp.f(pg_temp.costos(), 'F02')->>'costo')::numeric = 236.25 and pg_temp.fi(pg_temp.costos('CO', null, 'F02'), 'F02')->>'version' = '1'; end $f$;
 select pg_temp.r('D05 cambia el costo de un producto y cambia el plato sin tocar la ficha (157,50 → 236,25)', pg_temp.sin_rastro('pg_temp.d05()'));
@@ -296,12 +425,12 @@ select pg_temp.r('D09 _inv_costos_a_fecha(hace 30 días) = el costo que usa inv_
 -- ── E. Permisos con el JWT de cada rol ──
 create function pg_temp.nada(p_k text, p_l text default 'p309a') returns boolean language sql as $f$
   select x ? 'error' and left(x->>'error', 5) = '42501' and x->>'error' !~ '\d{6}|₡|Ficticio' and (select count(*) from jsonb_object_keys(x)) = 1 from pg_temp.costos(p_k, null, 'F01', p_l) x $f$;
-select pg_temp.r('E01 dueño, contador y manager de ese local lo ven igual', pg_temp.costos('OW') = pg_temp.costos('CO') and pg_temp.costos('MA') = pg_temp.costos('CO') and jsonb_array_length(pg_temp.costos('MA')->'filas') > 25);
+select pg_temp.r('E01 dueño, contador y manager de ese local lo ven igual (salvo quién cierra una duda y el texto de Drive)', pg_temp.costos('OW') = pg_temp.costos('CO') and (pg_temp.costos('MA') - 'cierra_dudas')::text = regexp_replace((pg_temp.costos('CO') - 'cierra_dudas')::text, 'línea (\d+): «[^»]*»', 'línea \1', 'g') and jsonb_array_length(pg_temp.costos('MA')->'filas') > 25);
 select pg_temp.r('E02 ' || q || ': 42501 y nada más', pg_temp.nada(k)) from (values ('CK', 'cocina'), ('SA', 'salonero'), ('CJ', 'cajero'), ('MB', 'manager de otro local'), ('XX', 'manager con la cuenta inactiva'), (null, 'anon')) v(k, q);
-select pg_temp.r('E03 el manager de A no ve B; sin local, 42501; nadie con sesión llama a las internas', left(pg_temp.c('OW', format('public._recetario_dudas(%L::uuid)', pg_temp.k('H01')))->>'error', 5) = '42501' and pg_temp.nada('MA', 'p309b') and pg_temp.nada('MA', null) and pg_temp.nada('OW', null)
+select pg_temp.r('E03 el manager de A no ve B; sin local, 42501; nadie con sesión llama a las internas', left(pg_temp.c('OW', format('(select count(*) from public._recetario_dudas(''p309a'', array[%L]::uuid[]))', pg_temp.k('H01')))->>'error', 5) = '42501' and pg_temp.nada('MA', 'p309b') and pg_temp.nada('MA', null) and pg_temp.nada('OW', null)
   and left(pg_temp.c('OW', format('(select count(*) from public._inv_costos_a_fecha(''p309a'', current_date, array[%L]::uuid[]))', pg_temp.k('P1')))->>'error', 5) = '42501');
 select pg_temp.r('E04 ni proveedor ni persona en la respuesta', (pg_temp.costos('CO', null, 'F01')::text || pg_temp.costos()::text) !~* 'prov-309|proveedor|creado_por|empleado');
-select pg_temp.r('E05 solo lectura: las tres son STABLE', (select count(*) from pg_proc where oid in ('public._recetario_dudas(uuid)'::regprocedure, 'public.inv_receta_costos(text,date,uuid)'::regprocedure, 'public._inv_costos_a_fecha(text,date,uuid[])'::regprocedure) and provolatile = 's') = 3);
+select pg_temp.r('E05 solo lectura: las tres son STABLE', (select count(*) from pg_proc where oid in ('public._recetario_dudas(text,uuid[])'::regprocedure, 'public.inv_receta_costos(text,date,uuid)'::regprocedure, 'public._inv_costos_a_fecha(text,date,uuid[])'::regprocedure) and provolatile = 's') = 3);
 
 -- ── M. Mutaciones: cada chequeo es verdadero sin mutar (M0) y falso con la función rota ──
 create temp table _c309 (mut text, fn text, de text[], a text[], chequeo text) on commit drop;
@@ -309,9 +438,9 @@ insert into _c309 values
  ('m01 línea sin producto como cero', 'C', array['where not exists (select 1 from ic where ic.insumo_id = u.insumo_id)'], array['where false'], 'pg_temp.b(''G01'', ''ingrediente_sin_producto'', ''I9'')'),
  ('m02 onza a 29,57', 'public._recetario_unidad(text)', array['(''oz'', ''ml'', 30)'], array['(''oz'', ''ml'', 29.57)'], 'pg_temp.a(''F02'', 157.5, 3500)'),
  ('m03 sin «se aprovecha»', 'public._inv_vinculo_factor(text,text,numeric,numeric,numeric,text,text,numeric)', array['p_contenido * p_rendimiento'], array['p_contenido'], 'pg_temp.a(''F01'', 1875.08, 6500)'),
- ('m04 cocina recibe algo', 'C', array['if not coalesce(public._fe_puede_local(p_local), false) then', 'perform public._inv_vinculos_rol(p_local);'], array['if false then', ''], 'pg_temp.nada(''CK'')'),
- ('m05 salonero recibe algo', 'C', array['if not coalesce(public._fe_puede_local(p_local), false) then', 'perform public._inv_vinculos_rol(p_local);'], array['if false then', ''], 'pg_temp.nada(''SA'')'),
- ('m06 manager de otro local', 'C', array['if not coalesce(public._fe_puede_local(p_local), false) then', 'perform public._inv_vinculos_rol(p_local);'], array['if public._fe_rol_compras() is null then', ''], 'pg_temp.nada(''MB'')'),
+ ('m04 cocina recibe algo', 'C', array['if not coalesce(public._fe_puede_local(p_local), false) then', 'v_rol := public._inv_vinculos_rol(p_local);'], array['if false then', 'v_rol := ''owner'';'], 'pg_temp.nada(''CK'')'),
+ ('m05 salonero recibe algo', 'C', array['if not coalesce(public._fe_puede_local(p_local), false) then', 'v_rol := public._inv_vinculos_rol(p_local);'], array['if false then', 'v_rol := ''owner'';'], 'pg_temp.nada(''SA'')'),
+ ('m06 manager de otro local', 'C', array['if not coalesce(public._fe_puede_local(p_local), false) then', 'v_rol := public._inv_vinculos_rol(p_local);'], array['if public._fe_rol_compras() is null then', 'v_rol := ''owner'';'], 'pg_temp.nada(''MB'')'),
  ('m07 varios productos sin pesar', 'C', array['when sum(comprado) > 0 then'], array['when false then'], 'pg_temp.a(''F03'', 1543.62, 5000)'),
  ('m08 sin dividir por el rinde', 'C', array['l.cantidad * un.mult / s.rinde_en_base end as tandas'], array['l.cantidad * un.mult end as tandas'], 'pg_temp.a(''F07'', 452.5, 3000)'),
  ('m09 el círculo no se dice', 'C', array['from exp e where e.corte is not null'], array['from exp e where false'], 'pg_temp.b(''G08'', ''ciclo'', ''C1'', 808.80)'),
@@ -336,21 +465,35 @@ insert into _c309 values
  ('m28 suma compras a confirmar', 'public._inv_costos_a_fecha(text,date,uuid[])', array['and x.estado = ''vigente'''], array[''], 'pg_temp.a(''F08'', 2040, 6000)'),
  ('m29 se vende una preparación en gramos: la tanda entera', 'C', array['when f.rinde_unidad is null and f.tipo <> ''preparacion'' then 1 end'], array['else 1 end'], 'pg_temp.falta(pg_temp.f(pg_temp.costos(), ''VP''), ''sin_porciones'', ''P'')'),
  ('m30 cambió la medida y no se nota', 'public._inv_vinculo_cambio_medida(text,text,numeric,numeric,text,text,numeric)', array['p_contenido_ligado is distinct from p_contenido'], array['false'], 'pg_temp.b(''G15'', ''cambio_de_medida'', ''PC'')'),
- ('m31 la duda del jefe no se mira', 'C', array['jsonb_array_elements_text(dud.d->''jefe'')'], array['jsonb_array_elements_text(''[]''::jsonb)'], 'pg_temp.b(''H01'', ''duda_del_jefe'', ''H01'')'),
+ ('m31 la duda del jefe no se mira', 'C', array['d where d.cierre is null'], array['d where d.cierre is null and d.tipo <> ''duda_del_jefe'''], 'pg_temp.b(''H01'', ''duda_del_jefe'', ''H01'')'),
  ('m32 la duda dentro de una preparación no llega al plato', 'C', array['join quedo q on q.receta_id = e.receta_id where e.corte is null'], array['join quedo q on q.receta_id = e.receta_id where e.nivel = 0'], 'pg_temp.b(''H02'', ''duda_del_jefe'', ''HP'', 880)'),
- ('m33 una versión nueva borra la duda sin contestarla', 'D', array['v := case when v_revisada then'], array['v := case when false then'], 'pg_temp.b(''H04'', ''duda_del_jefe'', ''H04'', 960)'),
- ('m34 una duda ya contestada sigue frenando', 'D', array['if v_nuevas < cardinality(v_propias) then'], array['if cardinality(v_propias) > 0 then'], 'pg_temp.a(''H03'', 835, 1000)'),
- ('m35 un segundo «así lo hacemos» igual borra la duda', 'D', array['if v_nuevas < cardinality(v_propias) then'], array['if v_nuevas < cardinality(v_propias) and not exists (select 1 from public.inv_receta_propuestas p where p.version_publicada = v and p.contenido->''dudas'' = ''[]''::jsonb) then'], 'pg_temp.b(''H05'', ''duda_del_jefe'', ''H05'')'),
- ('m36 lo que la importación dejó afuera no se mira (combo)', 'D', array['if v_nuevas < v_n then'], array['if false then'], 'pg_temp.b(''H08'', ''lineas_sin_cargar'', ''H08'')'),
- ('m37 lo de la importación frena aunque el jefe la revisó', 'D', array['if v_ver.nota_cambio like ''Importada de Drive (corrida %'' or'], array['if true or'], 'pg_temp.a(''H09'', 835, 1000)'),
- ('m44 un «así lo hacemos» da por vistas las líneas que no vio', 'D', array['if v_ver.nota_cambio like', 'where i.version_id = v) then'], array['if not v_revisada and v_ver.nota_cambio like', 'where i.version_id = v and not v_revisada) then'], 'pg_temp.b(''H07'', ''lineas_sin_cargar'', ''H07'')'),
- ('m38 cualquier nota de la importación cuenta como línea afuera', 'D', array['''adoptada'', '], array[''], 'pg_temp.a(''H10'', 800, 1000)'),
- ('m39 nada se costea: ₡0 y margen 100 %', 'C', array['select f.id, ''nada_se_costea'', null from fic f where f.ver is not null and'], array['select f.id, ''nada_se_costea'', null from fic f where false and'], 'pg_temp.b(''H11'', ''nada_se_costea'', ''H11'', null)'),
+ ('m33 una versión nueva borra la duda', 'D', array['(o.publicado_en, o.numero) <= (w.publicado_en, w.numero)'], array['o.id = w.id'], 'pg_temp.b(''H04'', ''duda_del_jefe'', ''H04'', 960)'),
+ ('m34 «trae algo más» da por contestada la duda (la regla vieja)', 'D', array['where coalesce(e.x->>''texto'', '''') <> '''''], array['where coalesce(e.x->>''texto'', '''') <> '''' and not exists (select l.insumo_id from public.inv_receta_lineas l where l.version_id = w.id except select l.insumo_id from public.inv_receta_lineas l where l.version_id = o.id)'], 'pg_temp.b(''H15'', ''duda_del_jefe'', ''H15'', 200)'),
+ ('m35 el cierre no se respeta', 'D', array['and c.clave = d.clave'], array['and false'], 'pg_temp.k01()'),
+ ('m36 lo que la importación dejó afuera no se mira (combo)', 'D', array['where x->>''linea'' is not null and'], array['where false and'], 'pg_temp.b(''H08'', ''linea_sin_cargar'', ''H08'')'),
+ ('m37 lo de la importación frena aunque el jefe la revisó', 'D', array['where not exists (select 1 from rev where'], array['where true or not exists (select 1 from rev where'], 'pg_temp.a(''H09'', 835, 1000)'),
+ ('m38 cualquier nota de la importación cuenta como línea afuera (N3)', 'D', array['where x->>''linea'' is not null and'], array['where'], 'pg_temp.a(''H19'', 800, 1000)'),
+ ('m44 un «así lo hacemos» da por vistas las líneas que no vio', 'D', array['x ? ''propuesta'' and x->>''resultado'' = ''publicada'''], array['x ? ''propuesta'''], 'pg_temp.b(''H07'', ''linea_sin_cargar'', ''H07'')'),
+ ('m57 basta con que un jefe la haya revisado alguna vez', 'D', array['where not exists (select 1 from rev where rev.version = ('], array['where not exists (select 1 from rev join public.inv_receta_versiones z on z.id::text = rev.version where z.receta_id = w.receta_id or rev.version = ('], 'pg_temp.b(''H18'', ''linea_sin_cargar'', ''H18'', 835)'),
+ ('m45 una sub-receta que entró vacía cuenta como línea afuera', 'D', array['x->>''tipo'' = ''subreceta_sin_ficha'' and'], array['false and'], 'pg_temp.a(''H20'', 800, 1000)'),
+ ('m46 «Ya se agregó» sigue valiendo si esa versión se deshizo', 'D', array['(c.respuesta = ''no_lleva'' or'], array['(true or'], 'pg_temp.k09()'),
+ ('m47 el manager cierra', 'K', array['not in (''owner'', ''contador'')'], array['not in (''owner'', ''contador'', ''manager'')'], 'pg_temp.k05()'),
+ ('m48 el manager reabre', 'KR', array['not in (''owner'', ''contador'')'], array['not in (''owner'', ''contador'', ''manager'')'], 'pg_temp.k05()'),
+ ('m49 el segundo pisa al primero', 'K', array['if d.cierre is not null then'], array['if false then'], 'pg_temp.k04()'),
+ ('m50 la clave no distingue una revisión de otra', 'D', array['''jefe:'' || p.id || '':'' || e.n'], array['''jefe:'' || e.n'], 'pg_temp.k10()'),
+ ('m51 lo que cerró un local vale para todos', 'D', array['c.location_id = p_local and'], array[''], 'pg_temp.k13()'),
+ ('m52 el manager ve el texto de Drive', 'C', array['when v_rol = ''manager'' then'], array['when false then'], 'pg_temp.k14()'),
+ ('m53 se cierra una duda que no existe', 'K', array['if not found then'], array['if false then'], 'pg_temp.k06()'),
+ ('m54 cierra sin mirar rol, cuenta ni local', 'K', array['public._inv_vinculos_rol(p_local) not in'], array['public._recetario_rol() not in'], 'pg_temp.k05()'),
+ ('m55 el texto de Drive no entra en la clave', 'D', array['|| md5(coalesce(f.texto, ''''))'], array['|| ''x'''], 'pg_temp.k12()'),
+ ('m56 reabrir un cierre viejo reabre el nuevo', 'KR', array['where id = p_cierre and'], array['where clave = v_clave and'], 'pg_temp.k04()'),
+ ('m39 nada se costea: ₡0 y margen 100 %', 'C', array['select f.id, ''nada_se_costea'', null, null from fic f where f.ver is not null and'], array['select f.id, ''nada_se_costea'', null, null from fic f where false and'], 'pg_temp.b(''H11'', ''nada_se_costea'', ''H11'', null)'),
  ('m40 «no se compra» deja de ser ₡0', 'C', array['where lin.receta_id = f.id and lin.base is not null)'], array['join ic on ic.insumo_id = lin.insumo_id and not ic.no_se_compra where lin.receta_id = f.id and lin.base is not null)'], 'pg_temp.agua()'),
  ('m41 un plato que rinde en unidades se divide en silencio', 'C', array['when f.rinde_unidad = ''porcion'' then'], array['when f.rinde_base = ''ud'' then'], 'pg_temp.b(''H13'', ''sin_porciones'', ''H13'', null)'),
  ('m42 el costo a mano de hoy, en un día en que no se sabía', 'public._inv_costos_a_fecha(text,date,uuid[])', array['(p.costo_manual_en at time zone ''America/Costa_Rica'')::date <= p_fecha'], array['true'], 'pg_temp.d10()'),
  ('m43 no se dice lo que bajó', 'C', array['-sum(su.sube * x.por_tanda) filter (where su.sube < 0) as bajo'], array['null::numeric as bajo'], 'pg_temp.d11()');
-update _c309 set fn = 'public.inv_receta_costos(text,date,uuid)' where fn = 'C'; update _c309 set fn = 'public._recetario_dudas(uuid)' where fn = 'D';
+update _c309 set fn = 'public.inv_receta_costos(text,date,uuid)' where fn = 'C'; update _c309 set fn = 'public._recetario_dudas(text,uuid[])' where fn = 'D';
+update _c309 set fn = 'public.inv_receta_duda_cerrar(text,uuid,text,text)' where fn = 'K'; update _c309 set fn = 'public.inv_receta_duda_reabrir(text,uuid)' where fn = 'KR';
 do $mut$
 declare m record; v_def text; v_ok boolean; i int; v_rompe text;
 begin
@@ -402,7 +545,10 @@ begin
   insert into public.inv_receta_importacion (receta_id, id_origen, referida, huella_fuente, estado, dudas, fuente, resultado, corrida_id)
   select r.id, 'p309b-' || r.id, false, 'x', 'por_completar', '[{"tipo": "insumo_fuera_glosario", "linea": 1, "detalle": "x"}]', '{"lineas": []}', 'creada', (select max(id) from public.inv_receta_import_corridas) from public.inv_recetas r where r.id::text like '00000000-0000-4000-8312-%';
   insert into public.inv_receta_propuestas (id, receta_id, location_id, area, contenido, accion, estado, perfil_id, version_publicada, resuelto_en)
-  select gen_random_uuid(), v.receta_id, 'p309b', 'cocina', '{"lineas": [], "dudas": []}', 'asi_lo_hacemos', 'publicada', ow, v.id, now() from public.inv_receta_versiones v where v.id::text like '00000000-0000-4000-8313-%';
+  select gen_random_uuid(), v.receta_id, 'p309b', 'cocina', '{"lineas": [], "dudas": [{"texto": "No sé: «X»"}, {"texto": "No sé: «Y»"}]}', 'asi_lo_hacemos', 'publicada', ow, v.id, now() from public.inv_receta_versiones v where v.id::text like '00000000-0000-4000-8313-%';
+  insert into public.inv_receta_duda_cierres (location_id, receta_id, clave, texto, respuesta, version_id, cerrada_por)
+  select 'p309b', d.receta_id, d.clave, d.texto, case when d.clave like '%:1:%' then 'no_lleva' else 'ya_se_agrego' end, v.id, ow
+    from public._recetario_dudas('p309b', array(select id from public.inv_receta_versiones where id::text like '00000000-0000-4000-8313-%')) d join public.inv_receta_versiones v on v.receta_id = d.receta_id;
   insert into public.pos_productos (local, codigo, nombre, familia, visto_desde, visto_hasta) select 'p309b', 'P2C' || n, 'P2 VENTA ' || n, 1, h - 60, h from generate_series(1, 700) n;
   insert into public.inv_receta_pos (location_id, pos_codigo, destino, receta_id, lote_id, creado_por) select 'p309b', 'P2C' || n, 'receta', ('00000000-0000-4000-8312-' || lpad((61 + n % 240)::text, 12, '0'))::uuid, lo, ow from generate_series(1, 700) n;
   -- 90 días de ventas: 15 000 facturas y 60 000 líneas (la lectura usa 30 días)
@@ -422,15 +568,15 @@ begin
   perform set_config('t309.p2', format('lista %s y %s ms · detalle %s ms · santa-teresa %s ms · %s filas · %s KB', t_l, t_l2, t_d, t_real, jsonb_array_length(v->'filas'), round(length(v::text) / 1024.0)), true);
 end $p2$;
 -- @@309R@@   (aquí va el cuerpo del rollback sin begin/commit)
-select pg_temp.r('R1 rollback: las tres funciones fuera; lo de antes sigue', to_regprocedure('public._recetario_dudas(uuid)') is null and to_regprocedure('public.inv_receta_costos(text,date,uuid)') is null and to_regprocedure('public._inv_costos_a_fecha(text,date,uuid[])') is null
+select pg_temp.r('R1 rollback: las funciones fuera; la tabla queda como rastro porque hay dudas cerradas; lo de antes sigue', to_regclass('public.inv_receta_duda_cierres') is not null and to_regprocedure('public._recetario_dudas(text,uuid[])') is null and to_regprocedure('public.inv_receta_duda_cerrar(text,uuid,text,text)') is null and to_regprocedure('public.inv_receta_duda_reabrir(text,uuid)') is null and to_regprocedure('public.inv_receta_costos(text,date,uuid)') is null and to_regprocedure('public._inv_costos_a_fecha(text,date,uuid[])') is null
   and to_regprocedure('public.inv_recetas_salud(text,integer)') is not null and to_regprocedure('public.inv_costos(text)') is not null);
 do $fin$
 declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || left(detalle, 700) || ']', ''), ' | ') filter (where not ok) into v_ok, v_n, v_mal from _r309;
   select count(*) filter (where cae), string_agg(mut, ' | ') filter (where cae is not true) into v_mut, v_mm from _m309;
-  if v_ok < v_n or v_n <> 76 or v_mut <> 44 then
-    raise exception '309-FALLAN: % de % (esperados 76) · % · mutaciones que muerden % de 44 · % · P2 %', v_ok, v_n, v_mal, v_mut, v_mm, current_setting('t309.p2', true);
+  if v_ok < v_n or v_n <> 100 or v_mut <> 57 then
+    raise exception '309-FALLAN: % de % (esperados 100) · % · mutaciones que muerden % de 57 · % · P2 %', v_ok, v_n, v_mal, v_mut, v_mm, current_setting('t309.p2', true);
   end if;
   raise exception '309-OK: % de % · % mutaciones muerden · P2 % · rollback ok', v_ok, v_n, v_mut, current_setting('t309.p2', true);
 end $fin$;

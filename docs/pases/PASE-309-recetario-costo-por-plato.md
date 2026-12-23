@@ -159,3 +159,5 @@ migración nueva (regla 10). La pestaña dice «No se pudieron leer los costos»
 | 2026-12-23 09:29 | agente | Funciones puestas en STAGING sin fila en el ledger para recorrer la pantalla (manager, cocina, salonero) y sacadas con el rollback | OK: ledger 307, sin restos, las funciones vecinas con su huella |
 | 2026-12-23 | agente | Ronda 2: batería en STAGING con el `.sql` final (`9a4ea0ae…`), descartada: 76/76, 44 mutaciones | OK: ledger 307, sin las tres funciones, sin restos |
 | 2026-12-23 | agente | Ronda 3: 309 final (`699f1794…`) puesta en STAGING sin fila en el ledger; batería encima, descartada | 99/100 (P2, ver arriba), 57 mutaciones |
+| 2026-12-23 10:47 a 10:51 | agente | Recorrido sobre `ac489f89`: contador, manager y cocina con sesión en STAGING. Por la API, la 309 de staging; cerrar y reabrir desde la pantalla, contra la misma 309 en una base local ficticia (en staging no se siembra: lo publicado no se borra) | OK |
+| 2026-12-23 | agente | 309 sacada de STAGING con el rollback; usuarios de prueba limpios | OK: ledger 307, sin tabla, funciones ni restos; las vecinas con su huella |

@@ -9,7 +9,7 @@ import { Aviso, ErrorLectura } from '../../../shared/ui/estandar'
 import { pedidoLeer, pedidosLista } from '../../../shared/api/invQuePedir'
 import { fechaLarga, numeroTexto } from './conteoLogica'
 import {
-  avisoTexto, borrarBorrador, cantidadTexto, claveBorrador, comoLoVende, cuandoTexto, diaCorto, diasTexto, faltaParaCopiar, guardarBorrador,
+  avisoTexto, borrarBorrador, cantidadTexto, claveBorrador, comoLoVende, corta, cuandoTexto, diaCorto, diasTexto, faltaParaCopiar, guardarBorrador,
   hayParaBase, leerBorrador, mensajeWhatsapp, motivoTexto, NO_SE, PALABRA_TEXTO, porque, presentacionTexto, renglon, unidadHay,
   BORRADOR_VACIO, type Borrador, type ListaPedidos, type Pedido, type ProveedorPedido, type Renglon,
 } from './quePedirLogica'
@@ -116,7 +116,7 @@ function PedidoProveedor({ local, usuario, proveedor, volver }: { local: string;
   if (!pedido) {
     return (
       <div className="cnt est">
-        <button type="button" className="cnt-link" onClick={volver}>← Proveedores</button>
+        <button type="button" className="cnt-link qp-volver" onClick={volver}>← Proveedores</button>
         {error ? <ErrorLectura titulo={error} onReintentar={() => { setError(null); setVuelta(v => v + 1) }} /> : <p className="cnt-nota">Cargando…</p>}
       </div>
     )
@@ -133,7 +133,7 @@ function PedidoProveedor({ local, usuario, proveedor, volver }: { local: string;
   const vacios = con.filter(r => r.contestado && !r.calculando && r.cantidad === null)
   return (
     <div className="cnt est" data-testid="que-pedir-pedido">
-      <button type="button" className="cnt-link" onClick={volver}>← Proveedores</button>
+      <button type="button" className="cnt-link qp-volver" onClick={volver}>← Proveedores</button>
       <div>
         <h2 className="cnt-titulo">{pedido.proveedor.nombre}</h2>
         <p className="cnt-nota">
@@ -150,7 +150,7 @@ function PedidoProveedor({ local, usuario, proveedor, volver }: { local: string;
       )}
       {con.length > 0 && <h3 className="cnt-subtitulo">Con número</h3>}
       <ul className="qp-lista">{con.map(r => <Fila key={r.p.id} r={r} ped={pedido} hay={borrador.hay[r.p.id]} cambiar={cambiar} />)}</ul>
-      {sin.length > 0 && <><h3 className="cnt-subtitulo">A ojo</h3><p className="cnt-nota">Escribí solo lo que vas a pedir. «Hay» es obligatorio en lo que pidás.</p></>}
+      {sin.length > 0 && <><h3 className="cnt-subtitulo">A ojo</h3><p className="cnt-nota">Escribí solo lo que vas a pedir. Ahí «Hay» también es obligatorio.</p></>}
       <ul className="qp-lista">{sin.map(r => <Fila key={r.p.id} r={r} ped={pedido} hay={borrador.hay[r.p.id]} cambiar={cambiar} />)}</ul>
       {pedido.vinosAfuera > 0 && <p className="cnt-nota">Vinos y sakes todavía no salen acá ({pedido.vinosAfuera}).</p>}
       {pedido.deOtro.length > 0 && <p className="cnt-nota">También le comprás, pero casi siempre a otro proveedor: {pedido.deOtro.join(', ')}.</p>}
@@ -179,12 +179,12 @@ function Fila({ r, ped, hay, cambiar }: {
       <div className="qp-casillas">
         <label><span className="cnt-etq">Hay</span>
           <span className="qp-casilla"><input type="text" inputMode="decimal" autoComplete="off" aria-label={`Hay de ${p.nombre}`} disabled={noSe} aria-invalid={r.hayMal || undefined}
-            value={noSe ? '' : hay ?? ''} onChange={e => cambiar('hay', p.id, e.target.value.trim() === '' ? null : e.target.value)} /> {uh.texto}</span></label>
+            value={noSe ? '' : hay ?? ''} onChange={e => cambiar('hay', p.id, e.target.value.trim() === '' ? null : e.target.value)} /> {corta(uh.texto)}</span></label>
         <label className="qp-nose"><input type="checkbox" checked={noSe} aria-label={`No sé cuánto hay de ${p.nombre}`}
           onChange={e => cambiar('hay', p.id, e.target.checked ? NO_SE : null)} /> No sé</label>
         <label><span className="cnt-etq">Pedir</span>
           <span className="qp-casilla"><input type="text" inputMode="decimal" autoComplete="off" aria-label={`Pedir de ${p.nombre}`} aria-invalid={Number.isNaN(r.cantidad ?? 0) || undefined}
-            value={r.texto} onChange={e => cambiar('pedir', p.id, e.target.value)} /> {presentacionTexto(p)}</span></label>
+            value={r.texto} onChange={e => cambiar('pedir', p.id, e.target.value)} /> {corta(presentacionTexto(p))}</span></label>
       </div>
       <p className="cnt-nota" data-testid="qp-palabra">
         <strong>{PALABRA_TEXTO[p.palabra]}</strong>{p.palabra !== 'sin_datos' && ' · por compras'}
@@ -197,7 +197,7 @@ function Fila({ r, ped, hay, cambiar }: {
         {r.aMano && r.sugerido !== null && r.cantidad !== r.sugerido && <> · <button type="button" className="cnt-link" onClick={() => cambiar('pedir', p.id, null)}>Volver a {numeroTexto(r.sugerido)}</button></>}
       </p>
       {p.palabra !== 'aproximado' && <p className="cnt-nota">{motivoTexto(p)}</p>}
-      {aviso && <p className="cnt-nota qp-aviso" data-testid="qp-aviso">{aviso}</p>}
+      {aviso && <p className={`cnt-nota${p.pedir === null || p.aviso === 'tope_corto' ? ' qp-aviso' : ''}`} data-testid="qp-aviso">{aviso}</p>}
       {p.ultima && <p className="cnt-nota" data-testid="qp-ultima">La última vez: {comoLoVende(p, p.ultima.cantidad)}, el {diaCorto(p.ultima.fecha)} de {fechaLarga(p.ultima.fecha).split(' de ')[1]}.</p>}
       {p.recientes.length > 0 && (
         <p className="cnt-nota qp-reciente" data-testid="qp-reciente">Facturado hace poco, confirmá si llegó: {p.recientes.map(x => `${cantidadTexto(p, x.cantidad)} el ${diaCorto(x.fecha)}`).join(' · ')}. Si no llegó, descontalo de lo que pedís.</p>

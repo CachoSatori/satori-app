@@ -95,13 +95,16 @@ const unidadTexto = (u: string, cant: number): string => (UNIDADES[u] ?? [u, u])
 
 /** Una cantidad en la unidad del producto: los gramos se leen en kilos. */
 export const cantidadTexto = (p: { unidad: string }, cant: number): string => {
-  if (p.unidad === 'g') return `${numeroTexto(cant / 1000)} kg`
+  if (p.unidad === 'g') return `${numeroTexto(Math.round(cant / 1000 * (cant < 10000 ? 100 : 10)) / (cant < 10000 ? 100 : 10))} kg`
   const r = Math.round(cant * 10) / 10
   return `${numeroTexto(r)} ${unidadTexto(p.unidad, r)}`
 }
 /** En qué se escribe «Hay»: kilos si se cuenta en gramos; si no, su unidad. Y cuánto vale cada uno para la base. */
 export const unidadHay = (p: { unidad: string }): { texto: string; por: number } =>
   p.unidad === 'g' ? { texto: 'kg', por: 1000 } : { texto: unidadTexto(p.unidad, 2), por: 1 }
+
+/** La unidad al lado de un casillero, corta para que «Hay» y «Pedir» entren en un renglón a 390 px. */
+export const corta = (t: string): string => (t === 'unidades' ? 'ud' : t.replace(/ unidades$/, ' ud'))
 
 /** Lo que va después del número de «Pedir»: «kg», «botellas» o «× 2 kg» (como lo vende el proveedor). */
 export const presentacionTexto = (p: ProductoPedido, cant = 2): string =>

@@ -344,6 +344,7 @@
 .qp-fila p, .qp-nombre { overflow-wrap: anywhere; }
 .qp-casillas { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.4rem 0.8rem; }
 .qp-casilla { display: flex; align-items: center; gap: 0.3rem; font-size: 0.85rem; }
+.qp-volver { align-self: flex-start; min-height: 44px; }
 .qp-casilla input { width: 5rem; min-height: 44px; padding: 0.3rem 0.5rem; font-size: 1.1rem; text-align: right; border: 1px solid var(--c-linea); border-radius: 6px; font-variant-numeric: tabular-nums; }
 .qp-casilla input[aria-invalid] { border-color: var(--c-laca); }
 .qp-nose { display: flex; align-items: center; gap: 0.35rem; min-height: 44px; font-size: 0.85rem; }

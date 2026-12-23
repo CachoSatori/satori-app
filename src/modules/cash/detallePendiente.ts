@@ -36,7 +36,7 @@ export function facturasQueCoinciden(p: CashMovement, conc: Conciliacion | null,
   const moneda = usd > 0 ? 'USD' : 'CRC'
   const total = moneda === 'USD' ? usd : crc
   if (!(total > 0)) return []
-  const fechaFactura = fechaFacturaDeDescripcion(p.description) ?? conc.recepciones.find(r => r.movimiento === p.id && r.fecha)?.fecha ?? null
+  const fechaFactura = fechaFacturaDeDescripcion(p.description)   // la `fecha` de la recepción no sirve: es el día en que se subió la foto
   const ref = fechaFactura ?? fechaPago
   const tope = fechaFactura ? DIAS_CON_FECHA_FACTURA : DIAS_CON_FECHA_PAGO
   const margen = moneda === 'USD' ? 0.011 : 1
@@ -103,7 +103,7 @@ export function facturaDelPago(p: CashMovement, conc: Conciliacion, exactas: Map
     if (fes.length) {
       const conOtro = fes.length === 1 && fes[0].pago_movimiento !== null && fes[0].pago_movimiento !== p.id
       return { tipo: 'coincide', facturas: fes.map(vista),
-               nota: fes.length > 1 ? 'Coincide más de una: no se puede saber cuál es.' : conOtro ? 'Esa factura ya tiene otro pago: revisá si este está repetido.' : senal }
+               nota: fes.length > 1 ? 'Coincide más de una: no se puede saber cuál es.' : conOtro ? 'Esa factura ya tiene otro pago: revisá si este está repetido.' : null }
     }
   }
   return { tipo: 'ninguna', facturas: [], nota: senal }

@@ -168,6 +168,14 @@ describe('Pendientes: pago sin proveedor', () => {
     expect(d.getByRole('link', { name: /Ver ficha de Proveedor Uno/ }).getAttribute('href')).toBe('/proveedores?p=S1')
   })
 
+  it('sin fecha de factura en la referencia usa el día del pago (hasta 7 días), no el día en que se subió la foto', async () => {
+    conCruce([factura({ fecha_emision: '2026-11-19' })], [{ document_id: 'd1', movimiento: 'm1', fecha: '2026-12-10', estado: 'falta_fe' }])
+    pintar([mov({ description: '1234' })])
+    await abrir()
+    await waitFor(() => expect(sugerido()).toBe('S1'))
+    expect(document.querySelector('[data-fe]')?.textContent).not.toContain('falta FE')
+  })
+
   it.each([
     ['dos facturas coinciden', [factura(), factura({ id: 'fe2', emisor_cedula: '3101000002' })], undefined],
     ['la fecha queda lejos', [factura({ fecha_emision: '2026-11-19' })], undefined],

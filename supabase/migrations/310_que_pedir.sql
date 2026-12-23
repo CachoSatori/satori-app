@@ -23,14 +23,16 @@
 --   · personas esperadas = mediana del mismo día de la semana en sus últimas 4 veces.
 --   · próximo pedido = primer día de pedido desde hoy (hoy vale); llega = ese día + demora. Se cubre desde hoy (entero)
 --     hasta el día antes de que llegue el pedido SIGUIENTE a ese.
---   · ideal = gasto esperado de esos días + colchón; con vida útil, nunca más que el gasto de hoy a hoy + vida útil.
---   · sugerido = ideal − hay (nunca negativo) → redondeado hacia arriba a como lo vende el proveedor; si eso pasa el
+--   · ideal = gasto esperado de esos días + colchón.
+--   · tope de la vida útil: los días que dura se cuentan DESDE QUE LLEGA el pedido (dueño, 23-dic), con el día que llega.
+--     Cabe = lo que se gasta en esos días − lo que todavía quedaría de lo que hay al llegar (hay − lo que se gasta antes).
+--     Lo que se gasta antes de que llegue no agranda el pedido: esa mercadería todavía no está.
+--   · sugerido = ideal − hay, y nunca más que lo que cabe (nunca negativo) → redondeado hacia arriba a como lo vende el proveedor; si eso pasa el
 --     tope de la vida útil, hacia abajo; si ni una presentación entra en el tope, no hay número y se dice.
---   · si el tope de la vida útil vence antes de que llegue el pedido, no hay número (diría «0» de algo que falta).
 --   · colchón y vida útil salen de la categoría del proveedor (dato de su ficha) y, si no es fresco, de la del producto.
 --
 -- Reglas duras: sin «Hay» no hay número · «A ojo» y «Sin datos» nunca traen cantidad · el sugerido nunca es negativo ni
--- más que lo que se gasta en la vida útil · sin local no hay datos.
+-- más que lo que se gasta en la vida útil desde que llega · sin local no hay datos.
 -- Afuera a propósito: vinos y sakes (categoría `vinos`) no salen; se avisa cuántos son.
 --
 -- Privacidad: solo gerencia del local. No devuelve costos, montos, cédulas ni contactos. Del PoS usa solo cuántas personas.
@@ -155,7 +157,7 @@ begin
     select d.f, coalesce((select percentile_cont(0.5) within group (order by u.n)::numeric
                             from (select x.n from pax x where x.f = any (array(select d.f - 7 * k from generate_series(1, 11) k))
                                    order by x.f desc limit 4) u), 0) as n
-      from (select v_hoy + i as f from generate_series(0, greatest(v_pide2 + v_demora - v_hoy, 5) - 1) i) d),
+      from (select v_hoy + i as f from generate_series(0, greatest(v_pide2, v_pide1 + 5) + v_demora - v_hoy - 1) i) d),
   mov as materialized (      -- compras y notas de crédito vigentes del local, 90 días y hasta hoy
     select m.id, m.producto_id, m.tipo, m.fecha, m.cantidad, m.proveedor, m.factor_usado, m.unidad_original,
            m.fe_comprobante_id, m.fe_numero_linea, m.creado_en
@@ -222,15 +224,19 @@ begin
   cub as (select sum(n) as p, count(*) as d from esp where f < v_pide2 + v_demora),
   ideal as (                 -- solo «Aproximado» con «Hay»: nadie más tiene cuenta
     select b.*, b.uso * c.p as cubre, b.uso * b.colchon * c.p / c.d as mas,
-           case when b.vida is not null then b.uso * (select sum(e.n) from esp e where e.f < v_hoy + b.vida) end as tope,
-           1.5 * b.mad / nullif(b.uso, 0) as holgura,
-           b.vida is not null and v_hoy + b.vida <= v_pide1 + v_demora as antes   -- el tope vence antes de que llegue
+           case when b.vida is not null then b.uso * (select sum(e.n) from esp e where e.f >= v_pide1 + v_demora and e.f < v_pide1 + v_demora + b.vida) end as tope,
+           b.uso * coalesce((select sum(e.n) from esp e where e.f < v_pide1 + v_demora), 0) as previo,   -- se gasta antes de que llegue
+           1.5 * b.mad / nullif(b.uso, 0) as holgura
       from base b cross join cub c where b.palabra = 'aproximado' and b.hay is not null),
-  sug as (
-    select i.*, greatest(least(i.cubre + i.mas, i.tope) - i.hay, 0) as sugerido, case when i.tope is not null then greatest(i.tope - i.hay, 0) end as cabe,
-           greatest(least(i.cubre + i.mas, i.tope) * greatest(1 - i.holgura, 0) - i.hay, 0) as smin,
-           greatest(least((i.cubre + i.mas) * (1 + i.holgura), i.tope) - i.hay, 0) as smax
+  cab as (                   -- cabe: null = sin tope; cabe_min, lo mismo si se gastara menos (para el rango)
+    select i.*, case when i.tope is not null then greatest(i.tope - greatest(i.hay - i.previo, 0), 0) end as cabe,
+           case when i.tope is not null then i.tope * greatest(1 - i.holgura, 0) - greatest(i.hay - i.previo * greatest(1 - i.holgura, 0), 0) end as cabe_min
       from ideal i),
+  sug as (
+    select c.*, greatest(least(c.cubre + c.mas - c.hay, c.cabe), 0) as sugerido,
+           greatest(least((c.cubre + c.mas) * greatest(1 - c.holgura, 0) - c.hay, c.cabe_min), 0) as smin,
+           greatest(least((c.cubre + c.mas) * (1 + c.holgura) - c.hay, c.cabe), 0) as smax
+      from cab c),
   red as (                   -- en presentaciones; el paso del peso suelto: medio kilo, y un kilo desde 10 kg
     select s.*, round(s.sugerido / s.factor, 6) as x, round(s.cabe / s.factor, 6) as xc,
            round(s.smin / s.factor, 6) as xmin, round(s.smax / s.factor, 6) as xmax,
@@ -238,8 +244,8 @@ begin
   red2 as (
     select r.*, ceil(x / paso) * paso as arriba, floor(x / paso) * paso as abajo,
            xc is not null and ceil(x / paso) * paso > xc as baja from red r),
-  fin as materialized (                   -- «pide»: null = sin número (el tope vence antes de que llegue, o no entra ni una presentación)
-    select r.*, case when antes then null when not baja then arriba when abajo > 0 then abajo end as pide from red2 r)
+  fin as materialized (                   -- «pide»: null = sin número (no entra ni una presentación)
+    select r.*, case when not baja then arriba when abajo > 0 then abajo end as pide from red2 r)
   select jsonb_build_object(
            'local', p_local, 'nombre_local', v_local, 'hoy', v_hoy,
            'proveedor', jsonb_build_object('supplier_id', p_supplier, 'nombre', v_nombre, 'dias', v_dias, 'demora', v_demora),
@@ -258,9 +264,9 @@ begin
                        'ultima', jsonb_build_object('fecha', b.ult_fecha, 'cantidad', b.ult_cantidad),
                        'recientes', coalesce(b.recientes, '[]'::jsonb),
                        'pedir', f.pide,
-                       'aviso', case when f.antes then 'tope_antes' when f.baja and f.abajo = 0 then 'no_entra'
-                                     when f.pide > 0 and f.tope < f.cubre then 'tope_corto' when f.baja then 'hacia_abajo'
-                                     when f.pide > 0 and f.tope < f.cubre + f.mas then 'tope' end,
+                       'aviso', case when f.baja and f.abajo = 0 then 'no_entra'
+                                     when f.pide > 0 and f.previo + f.tope < f.cubre then 'tope_corto' when f.baja then 'hacia_abajo'
+                                     when f.pide > 0 and f.previo + f.tope < f.cubre + f.mas then 'tope' end,
                        'rango', case when f.pide is not null then jsonb_build_array(
                                   floor(f.xmin / f.paso) * f.paso,
                                   greatest(f.pide, case when ceil(f.xmax / f.paso) * f.paso > f.xc then floor(f.xc / f.paso) * f.paso
@@ -268,8 +274,8 @@ begin
                        'cuenta', case when f.id is not null then jsonb_build_object(
                                   'comprado_28', b.q28, 'dias_compra_28', b.d28, 'personas_28', b.p28, 'uso', round(b.uso, 6),
                                   'variacion', round(b.cv, 4), 'cubre', round(f.cubre, 4), 'colchon_dias', b.colchon,
-                                  'colchon', round(f.mas, 4), 'vida_util_dias', b.vida, 'tope', round(f.tope, 4), 'hay', b.hay,
-                                  'sugerido', case when not f.antes then round(f.sugerido, 4) end) end)
+                                  'colchon', round(f.mas, 4), 'vida_util_dias', b.vida, 'tope', round(f.tope, 4),
+                                  'antes_de_llegar', round(f.previo, 4), 'hay', b.hay, 'sugerido', round(f.sugerido, 4)) end)
                        order by (b.palabra = 'aproximado') desc, b.d28 desc, b.nombre)
                 from base b left join fin f on f.id = b.id), '[]'::jsonb))
     into v_res;

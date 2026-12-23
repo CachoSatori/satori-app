@@ -3,7 +3,7 @@
 import { fechaLarga, numeroTexto } from './conteoLogica'
 
 export type Palabra = 'aproximado' | 'a_ojo' | 'sin_datos'
-export type AvisoPedido = 'tope_antes' | 'no_entra' | 'tope_corto' | 'hacia_abajo' | 'tope'
+export type AvisoPedido = 'no_entra' | 'tope_corto' | 'hacia_abajo' | 'tope'
 
 export interface ProveedorPedido {
   id: string; nombre: string; activado: boolean; dias: number[]; demora: number | null
@@ -14,7 +14,7 @@ export interface ListaPedidos { hoy: string; semanas: number; proveedores: Prove
 
 export interface CuentaPedido {
   comprado28: number; diasCompra28: number; personas28: number; uso: number; variacion: number | null; cubre: number
-  colchonDias: number; colchon: number; vidaUtilDias: number | null; tope: number | null; hay: number; sugerido: number | null
+  colchonDias: number; colchon: number; vidaUtilDias: number | null; tope: number | null; antesDeLlegar: number; hay: number; sugerido: number | null
 }
 export interface ProductoPedido {
   id: string; nombre: string; nombreProveedor: string; unidad: string; factor: number; suelto: boolean
@@ -66,7 +66,7 @@ export function parsearPedido(d: unknown): Pedido {
         aviso: (s(p.aviso) || null) as AvisoPedido | null,
         cuenta: conNumero ? { comprado28: n(c.comprado_28), diasCompra28: n(c.dias_compra_28), personas28: n(c.personas_28), uso: n(c.uso),
           variacion: nn(c.variacion), cubre: n(c.cubre), colchonDias: n(c.colchon_dias), colchon: n(c.colchon),
-          vidaUtilDias: nn(c.vida_util_dias), tope: nn(c.tope), hay: n(c.hay), sugerido: nn(c.sugerido) } : null }
+          vidaUtilDias: nn(c.vida_util_dias), tope: nn(c.tope), antesDeLlegar: n(c.antes_de_llegar), hay: n(c.hay), sugerido: nn(c.sugerido) } : null }
     }),
   }
 }
@@ -144,11 +144,10 @@ export function avisoTexto(p: ProductoPedido, ped: Pedido): string | null {
   const vida = p.cuenta?.vidaUtilDias ?? 0
   const dias = `${vida} ${vida === 1 ? 'día' : 'días'}`
   switch (p.aviso) {
-    case 'tope_antes': return `Aguanta ${dias} y el pedido llega ${cuandoTexto(ped.hoy, ped.llega)}: la cuenta no sirve para esa fecha. Decidilo vos.`
-    case 'no_entra': return `Lo mínimo que se pide (${p.suelto ? 'medio kilo' : comoLoVende(p, p.factor)}) es más de lo que falta para ${dias}. Decidilo vos.`
-    case 'tope_corto': return `Aguanta ${dias}: esto alcanza hasta ${cuandoTexto(ped.hoy, sumarDias(ped.hoy, vida - 1))} y el pedido siguiente llega ${cuandoTexto(ped.hoy, ped.llegaSiguiente)}.`
-    case 'hacia_abajo': return `Redondeado hacia abajo: aguanta ${dias}.`
-    case 'tope': return `Sin todo el colchón: aguanta ${dias}.`
+    case 'no_entra': return `Lo mínimo que se pide (${p.suelto ? 'medio kilo' : comoLoVende(p, p.factor)}) es más de lo que se gasta en ${dias}, lo que aguanta desde que llega. Decidilo vos.`
+    case 'tope_corto': return `Aguanta ${dias} desde que llega: esto alcanza hasta ${cuandoTexto(ped.hoy, sumarDias(ped.llega, vida - 1))} y el pedido siguiente llega ${cuandoTexto(ped.hoy, ped.llegaSiguiente)}.`
+    case 'hacia_abajo': return `Redondeado hacia abajo: aguanta ${dias} desde que llega.`
+    case 'tope': return `Sin todo el colchón: aguanta ${dias} desde que llega.`
     default: return null
   }
 }
@@ -165,9 +164,12 @@ export function porque(p: ProductoPedido, ped: Pedido): string[] {
     `Cubre ${ped.diasCubre} ${ped.diasCubre === 1 ? 'día' : 'días'}, hasta que llegue el pedido siguiente (${diaCorto(ped.llegaSiguiente)}): ${t(c.cubre)}.`,
     `Colchón: ${numeroTexto(c.colchonDias)} ${c.colchonDias === 1 ? 'día' : 'días'} más, ${t(c.colchon)}.`,
   ]
-  if (c.tope !== null) r.push(`Aguanta ${c.vidaUtilDias} días: como mucho, ${t(c.tope)}.`)
   r.push(`Hay: ${t(c.hay)}.`)
-  if (c.sugerido !== null) r.push(`Falta: ${t(c.sugerido)}.${p.pedir !== null
+  if (c.tope !== null) {
+    if (c.antesDeLlegar > 0) r.push(`Antes de que llegue se gastan ${t(c.antesDeLlegar)}${c.hay > c.antesDeLlegar ? `: de lo que hay, quedarían ${t(c.hay - c.antesDeLlegar)}` : ''}.`)
+    r.push(`Aguanta ${c.vidaUtilDias} días desde que llega (${diaCorto(ped.llega)}): en esos días se gastan ${t(c.tope)}. No se pide más que eso, menos lo que quede.`)
+  }
+  if (c.sugerido !== null) r.push(`Para pedir: ${t(c.sugerido)}.${p.pedir !== null
     ? ` Redondeado ${p.suelto ? 'al medio kilo (al kilo desde 10)' : p.factor === 1 ? 'a entero' : `a ${presentacionTexto(p)}`}: ${numeroTexto(p.pedir)} ${presentacionTexto(p, p.pedir)}.` : ''}`)
   return r
 }

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// «Qué pedir» (mig 310) en pantalla. Los 12 casos a mano son los MISMOS que corre la batería SQL (scripts/sql/310_casos.json).
+// «Qué pedir» (mig 310) en pantalla. Los 19 casos a mano son los MISMOS que corre la batería SQL (scripts/sql/310_casos.json).
 // Reglas duras: sin «Hay» no hay número; «A ojo» y «Sin datos», casillero vacío; el número vale solo con el «Hay» que se ve;
 // nada se guarda en la base y la app no manda nada. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,8 +50,8 @@ describe('la lista', () => {
   })
 })
 
-describe('los 12 casos a mano, en pantalla', () => {
-  it('son los 12 de la batería SQL', () => expect(CASOS).toHaveLength(12))
+describe('los 19 casos a mano, en pantalla', () => {
+  it('son los 19 de la batería SQL', () => expect(CASOS).toHaveLength(19))
   it.each(CASOS.map(c => [c.caso, c] as const))('%s', async (_n, c) => {
     const id = `p-${c.producto}`
     const x = { producto_id: id, nombre: `Producto ${c.producto}`, unidad: c.unidad, factor: c.factor, suelto: c.suelto, palabra: c.palabra, motivo: c.motivo ?? null }
@@ -107,8 +107,16 @@ describe('el pedido', () => {
     await abrir(); escribir('Hay de Producto A', '5')
     fireEvent.click(await screen.findByRole('button', { name: 'El porqué' }, { timeout: 2000 }))
     const t = screen.getByTestId('qp-porque').textContent ?? ''
-    for (const x of ['100 g por persona', '320 kg en 28 días para 3200 personas', 'lunes 14, 100 · martes 15, 99', 'Cubre 2 días', 'Colchón: 1 día más, 10 kg', 'como mucho, 20 kg', 'Hay: 5 kg', 'Falta: 15 kg', 'medio kilo']) expect(t).toContain(x)
+    for (const x of ['100 g por persona', '320 kg en 28 días para 3200 personas', 'lunes 14, 100 · martes 15, 99', 'Cubre 2 días', 'Colchón: 1 día más, 10 kg', 'Aguanta 2 días desde que llega (martes 15): en esos días se gastan 20 kg', 'Hay: 5 kg', 'Para pedir: 15 kg', 'medio kilo']) expect(t).toContain(x)
     expect(screen.getByTestId('qp-palabra').textContent).toContain('15 kg (entre 12 y 18)')
+  })
+  it('la vida útil se cuenta desde que llega: el porqué y el aviso lo dicen', async () => {
+    productos = h => [h['p-a'] === undefined ? productoBase() : productoBase({ pedir: 15, rango: [15, 15], aviso: 'tope_corto', cuenta: cuentaBase(h['p-a'], { antes_de_llegar: 10000, sugerido: 15000 }) })]
+    extra = { llega_siguiente: '2026-12-22' }
+    await abrir(); escribir('Hay de Producto A', '15')
+    expect((await screen.findByTestId('qp-aviso', {}, { timeout: 2000 })).textContent).toBe('Aguanta 2 días desde que llega: esto alcanza hasta el miércoles 16 y el pedido siguiente llega el martes 22.')
+    fireEvent.click(screen.getByRole('button', { name: 'El porqué' }))
+    expect(screen.getByTestId('qp-porque').textContent).toContain('Antes de que llegue se gastan 10 kg: de lo que hay, quedarían 5 kg.')
   })
   it('última compra a la vista y lo facturado hace poco, aparte', async () => {
     productos = () => [{ ...Z, recientes: [{ fecha: '2026-12-12', cantidad: 4000 }] }]

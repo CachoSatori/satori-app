@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Arma scripts/sql/310_pruebas.sql («Qué pedir»): pega la 310, su rollback y los 12 casos de 310_casos.json en los marcadores. No
+Arma scripts/sql/310_pruebas.sql («Qué pedir»): pega la 310, su rollback y los 19 casos de 310_casos.json en los marcadores. No
 conecta a nada: imprime el SQL. Todo termina descartado. Nunca prod.
 
   python3 scripts/sql/310_pruebas.py > /tmp/310.sql && psql -X -d <base local> -f /tmp/310.sql      # «310-OK» o «310-FALLAN»

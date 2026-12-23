@@ -1,5 +1,5 @@
 -- 310_pruebas · «Qué pedir» (inv_que_pedir, inv_que_pedir_dias). Una transacción descartada: aplica la 310 (salvo con
--- --aplicada), siembra dos locales ficticios, corre los 12 casos a mano de 310_casos.json, los bordes, los permisos por rol,
+-- --aplicada), siembra dos locales ficticios, corre los 19 casos a mano de 310_casos.json, los bordes, los permisos por rol,
 -- las MUTACIONES (función rota a propósito, en una subtransacción que se deshace), P2 con volumen y el rollback. Termina en
 -- un error que descarta todo: «310-OK …» o «310-FALLAN …». Nunca prod. Se arma con scripts/sql/310_pruebas.py.
 --
@@ -55,15 +55,17 @@ insert into public.pos_ndf_tickets (local, numero_factura, estado, fecha_registr
   ('p310a', 'p310-h', 'C', timestamptz '2026-12-14 00:30-06', 'salon', 'salonero', true, 'ok', 900);
 
 select pg_temp.prov('PF', '9310000001', 'Pescados y Mariscos'), pg_temp.prov('PV', '9310000002', 'Verduras y Frutas'),
-       pg_temp.prov('PA', '9310000003', 'Abarrotes'), pg_temp.prov('P0', '9310000004', 'Otros'), pg_temp.prov('PB', '9310000005', 'Otros');
-select pg_temp.prod(k, 'g') from unnest(array['A', 'B', 'V', 'K', 'G', 'Z', 'S', 'N', 'E', 'R', 'M', 'D', 'O']) k;
+       pg_temp.prov('PA', '9310000003', 'Abarrotes'), pg_temp.prov('P0', '9310000004', 'Otros'), pg_temp.prov('PB', '9310000005', 'Otros'),
+       pg_temp.prov('P1', '9310000006', 'Pescados y Mariscos'), pg_temp.prov('P3', '9310000007', 'Pescados y Mariscos'), pg_temp.prov('P7', '9310000008', 'Pescados y Mariscos');
+select pg_temp.prod(k, 'g') from unnest(array['A', 'B', 'V', 'K', 'G', 'Z', 'S', 'N', 'E', 'R', 'M', 'D', 'O', 'H', 'I', 'J']) k;
 select pg_temp.prod('U', 'ud'), pg_temp.prod('C', 'ud'), pg_temp.prod('W', 'botella', 'vinos'), pg_temp.prod('QB', 'g', 'alimentos', 'p310b');
 select pg_temp.seguido('A', '9310000001', 40000, 1000, 'kg'),      -- 100 g por persona
        pg_temp.seguido('B', '9310000001', 4000, 1000, 'Kg'),       -- 10 g
        pg_temp.seguido('V', '9310000002', 40000, 1000, 'kg'), pg_temp.seguido('U', '9310000002', 8, 1, 'unid'),   -- 0,02
        pg_temp.seguido('G', '9310000002', 4000, 5000, 'cj'), pg_temp.seguido('K', '9310000003', 4000, 2000, 'un'),
        pg_temp.seguido('C', '9310000003', 8, 12, 'cj'), pg_temp.seguido('W', '9310000001', 6, 1, 'unid'),
-       pg_temp.seguido('QB', '9310000005', 4000, 1000, 'kg');
+       pg_temp.seguido('QB', '9310000005', 4000, 1000, 'kg'),
+       pg_temp.seguido('H', '9310000006', 40000, 1000, 'kg'), pg_temp.seguido('I', '9310000007', 40000, 1000, 'kg'), pg_temp.seguido('J', '9310000008', 40000, 1000, 'kg');   -- 100 g
 -- Z varía mucho: 8 compras en 28 días, semanas de 8 y 0,8 kg · S: parejo (variación 0) pero 7 días de compra en 28 · N: 2 en 90
 select pg_temp.mov('Z', '9310000001', date '2026-12-14' - 7 * s + d, case when s % 2 = 0 then 4000 else 400 end, 1000, 'kg') from generate_series(1, 9) s, unnest(array[0, 2]) d;
 select pg_temp.mov('S', '9310000001', date '2026-12-14' - 7 * s + d, case when s = 1 then 4000 else 2000 end, 1000, 'kg') from generate_series(1, 12) s, unnest(array[0, 2]) d where s > 1 or d = 0;
@@ -119,6 +121,7 @@ select pg_temp.r('D01 sin días no está activado y pedirlo da 22023', pg_temp.e
   and pg_temp.err(pg_temp.ped('OW', 'PF')) = '22023', pg_temp.ped('OW', 'PF')::text);
 select pg_temp.r('D02 el manager carga en su local', pg_temp.dias('MA', 'PF', 'array[6,1,2,3,4,5,1]', '0') -> 'dias' = '[1,2,3,4,5,6]');
 select pg_temp.r('D03 contador y owner, también', pg_temp.dias('CO', 'PV', 'array[4,1]', '1') -> 'dias' = '[1,4]' and pg_temp.dias('OW', 'PA', 'array[1]', '1') -> 'dias' = '[1]');
+select pg_temp.dias('OW', 'P1', 'array[1,2,3,4,5,6]', '1'), pg_temp.dias('OW', 'P3', 'array[1,2,3,4,5,6]', '3'), pg_temp.dias('OW', 'P7', 'array[1]', '1');   -- casos 14 a 18
 select pg_temp.r('D04 solo cambia días y demora; queda quién', exists (select 1 from public.proveedor_compras_config c where c.supplier_id = pg_temp.k('PF')
   and c.location_id = 'p310a' and c.ventana_antes = 4 and c.emite_fe and c.demora_dias = 0 and c.actualizado_por = pg_temp.k('MA')));
 select pg_temp.r('D05 nadie más: otro manager, sin local, cajero, cocina, salonero, inactivo y anon → 42501',
@@ -140,7 +143,7 @@ select pg_temp.r('L03 otro local no se mezcla', pg_temp.enlista(pg_temp.lista('O
   and pg_temp.enlista(pg_temp.lista('MB', 'p310b'), 'PF') is null);
 select pg_temp.r('L04 próximo pedido y llegada', pg_temp.enlista(pg_temp.lista('OW'), 'PV') @> '{"pide": "2026-12-14", "llega": "2026-12-15", "dias": [1, 4], "demora": 1}');
 
--- ── los 12 casos a mano (310_casos.json) ───────────────────────────────────────────────────────────────────────────
+-- ── los 19 casos a mano (310_casos.json) ───────────────────────────────────────────────────────────────────────────
 create function pg_temp.casos() returns table (caso text, ok boolean, detalle text) language sql as $f$
   select 'C ' || (c ->> 'caso'),
          f -> 'pedir' = c -> 'pedir' and f ->> 'palabra' = c ->> 'palabra' and f ->> 'aviso' is not distinct from c ->> 'aviso'
@@ -148,11 +151,11 @@ create function pg_temp.casos() returns table (caso text, ok boolean, detalle te
          and f ->> 'unidad' = c ->> 'unidad', f::text
     from jsonb_array_elements(@@CASOS@@::jsonb) c cross join lateral (select pg_temp.uno(c ->> 'proveedor', c ->> 'producto', (c ->> 'hay')::numeric) as f offset 0) x $f$;
 select pg_temp.r(caso, ok, detalle) from pg_temp.casos();
-select pg_temp.r('C son 12', (select count(*) from _r310 where caso like 'C %') = 12);
+select pg_temp.r('C son 19', (select count(*) from _r310 where caso like 'C %') = 19);
 
 -- ── bordes ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.r('B01 el porqué de A: 320 kg ÷ 3 200 = 100 g; cubre 10 kg, colchón 10, tope 20, sugerido 15',
-  pg_temp.uno('PF', 'A', 5000) -> 'cuenta' @> '{"uso": 100, "comprado_28": 320000, "personas_28": 3200, "dias_compra_28": 8, "cubre": 10000, "colchon_dias": 1, "colchon": 10000, "vida_util_dias": 2, "tope": 20000, "hay": 5000, "sugerido": 15000}',
+  pg_temp.uno('PF', 'A', 5000) -> 'cuenta' @> '{"uso": 100, "comprado_28": 320000, "personas_28": 3200, "dias_compra_28": 8, "cubre": 10000, "colchon_dias": 1, "colchon": 10000, "vida_util_dias": 2, "tope": 20000, "antes_de_llegar": 0, "hay": 5000, "sugerido": 15000}',
   pg_temp.uno('PF', 'A', 5000)::text);
 select pg_temp.r('B02 el sábado se esperan 200 (mediana del mismo día)', pg_temp.ped('OW', 'PA') -> 'personas' @> '[{"fecha": "2026-12-19", "personas": 200}, {"fecha": "2026-12-18", "personas": 100}]'
   and (pg_temp.ped('OW', 'PA') ->> 'dias_cubre')::int = 8);
@@ -161,9 +164,12 @@ select pg_temp.r('B04 E: facturado hace poco, hoy y hace 2 días; la última es 
   and pg_temp.uno('PF', 'E', null) -> 'ultima' = '{"fecha": "2026-12-14", "cantidad": 9000}', pg_temp.uno('PF', 'E', null)::text);
 select pg_temp.r('B05 R: rango alrededor del número y nunca del lado equivocado', (pg_temp.uno('PA', 'R', 0) -> 'rango' ->> 0)::numeric < (pg_temp.uno('PA', 'R', 0) ->> 'pedir')::numeric
   and (pg_temp.uno('PA', 'R', 0) -> 'rango' ->> 1)::numeric > (pg_temp.uno('PA', 'R', 0) ->> 'pedir')::numeric, pg_temp.uno('PA', 'R', 0)::text);
-select pg_temp.r('B06 el tope vence antes de que llegue: sin número (verdura, domingo: pide lunes, llega martes… con demora 3)',
-  pg_temp.dias('OW', 'PV', 'array[1,4]', '3') is not null and pg_temp.uno('PV', 'V', 0) @> '{"pedir": null, "rango": null, "aviso": "tope_antes"}'
-  and pg_temp.uno('PV', 'V', 0) -> 'cuenta' -> 'sugerido' = 'null' and pg_temp.dias('OW', 'PV', 'array[1,4]', '1') is not null, pg_temp.uno('PV', 'V', 0)::text);
+select pg_temp.r('B06 V con demora 0, 1 y 4 (más que los 3 días que dura): con 0 cuenta desde hoy, y siempre hay número (4: llega el viernes, con el sábado de 200)',
+  pg_temp.dias('OW', 'PV', 'array[1,4]', '0') is not null and pg_temp.uno('PV', 'V', 2000) @> '{"pedir": 28, "cuenta": {"tope": 30000, "antes_de_llegar": 0}}'
+  and pg_temp.dias('OW', 'PV', 'array[1,4]', '4') is not null and pg_temp.uno('PV', 'V', 2000) @> '{"pedir": 40, "cuenta": {"tope": 40000, "antes_de_llegar": 40000}}'
+  and pg_temp.dias('OW', 'PV', 'array[1,4]', '1') is not null and pg_temp.uno('PV', 'V', 2000) @> '{"pedir": 30, "cuenta": {"tope": 30000, "antes_de_llegar": 10000}}', pg_temp.uno('PV', 'V', 2000)::text);
+select pg_temp.r('B06b hoy no se pide: el martes 8 el próximo es el lunes 14 y llega el 15; lo que dura cuenta desde ahí', pg_temp.uno('P7', 'J', 0, '2026-12-08') @> '{"pedir": 20, "cuenta": {"tope": 20000, "antes_de_llegar": 80000}}'
+  and pg_temp.ped('OW', 'P7', '{}', '2026-12-08') @> '{"pide": "2026-12-14", "llega": "2026-12-15"}', pg_temp.uno('P7', 'J', 0, '2026-12-08')::text);
 select pg_temp.r('B07 vinos afuera y contados', pg_temp.fila(pg_temp.ped('OW', 'PF'), 'W') is null and pg_temp.ped('OW', 'PF') ->> 'vinos_afuera' = '1');
 select pg_temp.r('B08 proveedor de siempre: M sale en PF y PV lo nombra; empate D → el más reciente', pg_temp.fila(pg_temp.ped('OW', 'PV'), 'M') is null
   and pg_temp.ped('OW', 'PV') -> 'de_otro' = '["Producto M"]' and pg_temp.fila(pg_temp.ped('OW', 'PF'), 'M') is not null
@@ -183,7 +189,7 @@ select pg_temp.r('B10 regla dura en TODOS los productos: sin «aproximado» o si
   (select bool_and(case when e ->> 'palabra' <> 'aproximado' or h.sin then e -> 'pedir' = 'null' and e -> 'rango' = 'null' and e -> 'cuenta' = 'null'
                         else e ->> 'fuente' = 'compras' and coalesce((e ->> 'pedir')::numeric, 0) >= 0
                              and (e -> 'cuenta' -> 'tope' = 'null' or coalesce((e ->> 'pedir')::numeric, 0) * (e ->> 'factor')::numeric <= (e -> 'cuenta' ->> 'tope')::numeric + 0.001) end)
-     from unnest(array['PF', 'PV', 'PA']) q cross join (values (0, false), (700, false), (3333, false), (null, true)) h(n, sin)
+     from unnest(array['PF', 'PV', 'PA', 'P1', 'P3', 'P7']) q cross join (values (0, false), (700, false), (3333, false), (null, true)) h(n, sin)
      cross join lateral jsonb_array_elements(pg_temp.ped('OW', q, case when h.sin then '{}' else (select jsonb_object_agg(id, h.n) from _k310) end) -> 'productos') e));
 select pg_temp.r('B11 «Hay» negativo, texto o no-objeto → 22023; fecha futura → 22023', pg_temp.err(pg_temp.ped('OW', 'PF', pg_temp.hay('A', -1))) = '22023'
   and pg_temp.err(pg_temp.ped('OW', 'PF', jsonb_build_object(pg_temp.k('A'), 'x'))) = '22023' and pg_temp.err(pg_temp.ped('OW', 'PF', '[1]')) = '22023'
@@ -223,23 +229,26 @@ end $f$;
 create function pg_temp.c(p_n int) returns boolean language sql as $f$ select ok from pg_temp.casos() where caso like 'C ' || p_n || ' %' $f$;
 select pg_temp.mutar('M01 «A ojo» y «Sin datos» con número', 'inv_que_pedir', $$where b.palabra = 'aproximado' and b.hay$$, $$where b.hay$$, 'pg_temp.c(9) and pg_temp.c(10) and pg_temp.c(11)');
 select pg_temp.mutar('M02 número sin «Hay»', 'inv_que_pedir', $$'aproximado' and b.hay is not null$$, $$'aproximado'$$, 'pg_temp.c(12)');
-select pg_temp.mutar('M03 sugerido negativo', 'inv_que_pedir', $$greatest(least(i.cubre + i.mas, i.tope) - i.hay, 0) as sugerido$$, $$least(i.cubre + i.mas, i.tope) - i.hay as sugerido$$, 'pg_temp.c(2)');
-select pg_temp.mutar('M04 sin tope de vida útil', 'inv_que_pedir', $$greatest(least(i.cubre + i.mas, i.tope) - i.hay, 0) as sugerido$$, $$greatest(i.cubre + i.mas - i.hay, 0) as sugerido$$, 'pg_temp.c(4)');
+select pg_temp.mutar('M03 sugerido negativo', 'inv_que_pedir', $$greatest(least(c.cubre + c.mas - c.hay, c.cabe), 0) as sugerido$$, $$least(c.cubre + c.mas - c.hay, c.cabe) as sugerido$$, 'pg_temp.c(2)');
+select pg_temp.mutar('M04 sin tope de vida útil', 'inv_que_pedir', $$greatest(least(c.cubre + c.mas - c.hay, c.cabe), 0) as sugerido$$, $$greatest(c.cubre + c.mas - c.hay, 0) as sugerido$$, 'pg_temp.c(4)');
 select pg_temp.mutar('M05 redondeo que pasa el tope', 'inv_que_pedir', $$xc is not null and ceil$$, $$false and ceil$$, 'pg_temp.c(3)');
 select pg_temp.mutar('M06 no entra ni una y dice 0', 'inv_que_pedir', $$when abajo > 0 then abajo end$$, $$else abajo end$$, 'pg_temp.c(8)');
 select pg_temp.mutar('M07 umbral de variación', 'inv_que_pedir', '<= 0.35', '<= 9', 'pg_temp.c(9)');
 select pg_temp.mutar('M08 umbral de días de compra', 'inv_que_pedir', $$coalesce(c.d28, 0) >= 8$$, $$coalesce(c.d28, 0) >= 7$$, 'pg_temp.c(10)');
 select pg_temp.mutar('M09 colchón fresco de medio día', 'inv_que_pedir', $$'Pescados y Mariscos' then 1$$, $$'Pescados y Mariscos' then 0.5$$, 'pg_temp.c(1)');
 select pg_temp.mutar('M10 lo de hoy entra al uso', 'inv_que_pedir', $$where m.fecha < v_hoy and$$, $$where m.fecha <= v_hoy and$$, $$(pg_temp.uno('PF', 'E', 0) -> 'cuenta' ->> 'uso')::numeric = 10.625$$);
-select pg_temp.mutar('M11 el tope vence antes de llegar y da número', 'inv_que_pedir', $$case when antes then null when$$, $$case when$$,
-  $$pg_temp.dias('OW', 'PV', 'array[1,4]', '3') is not null and pg_temp.uno('PV', 'V', 0) -> 'pedir' = 'null'$$);
+select pg_temp.mutar('M11 la regla vieja (lo que dura, desde hoy: tope − hay), demora 1', 'inv_que_pedir', $$greatest(i.tope - greatest(i.hay - i.previo, 0), 0)$$, $$greatest(i.tope - i.hay, 0)$$, 'pg_temp.c(14) and pg_temp.c(15)');
+select pg_temp.mutar('M20 los días que dura, contados desde hoy, demora mayor que la vida útil', 'inv_que_pedir', $$e.f >= v_pide1 + v_demora and e.f < v_pide1 + v_demora + b.vida$$, $$e.f < v_hoy + b.vida$$, $$pg_temp.dias('OW', 'PV', 'array[1,4]', '4') is not null and pg_temp.uno('PV', 'V', 2000) @> '{"pedir": 40}'$$);
+select pg_temp.mutar('M21 lo que se gasta antes de que llegue agranda el pedido', 'inv_que_pedir', $$e.f >= v_pide1 + v_demora and e.f < v_pide1 + v_demora + b.vida$$, $$e.f < v_pide1 + v_demora + b.vida$$, 'pg_temp.c(16)');
+select pg_temp.mutar('M22 lo que queda al llegar no se descuenta', 'inv_que_pedir', $$greatest(i.tope - greatest(i.hay - i.previo, 0), 0)$$, $$i.tope$$, 'pg_temp.c(17) and pg_temp.c(19)');
+select pg_temp.mutar('M23 la demora no se suma a la llegada', 'inv_que_pedir', $$e.f >= v_pide1 + v_demora and e.f < v_pide1 + v_demora + b.vida$$, $$e.f >= v_pide1 and e.f < v_pide1 + b.vida$$, $$pg_temp.dias('OW', 'PV', 'array[1,4]', '4') is not null and pg_temp.uno('PV', 'V', 2000) @> '{"pedir": 40}'$$);
 select pg_temp.mutar('M12 leer sin ser gerencia', 'inv_que_pedir', $$public._inv_conteo_gerencia(p_local) is not true$$, 'false', $$pg_temp.err(pg_temp.ped('MB', 'PF')) = '42501' and pg_temp.err(pg_temp.ped('CA', 'PF')) = '42501'$$);
 select pg_temp.mutar('M13 sin local', 'inv_que_pedir', $$if v_local is null then$$, $$if false then$$, $$pg_temp.err(pg_temp.lista('OW', null)) = '22023'$$);
 select pg_temp.mutar('M14 vinos adentro', 'inv_que_pedir', $$where p.de_siempre and p.categoria <> 'vinos'$$, $$where p.de_siempre$$, $$pg_temp.fila(pg_temp.ped('OW', 'PF'), 'W') is null$$);
 select pg_temp.mutar('M15 PoS atrasado con número', 'inv_que_pedir', $$max(f) >= v_hoy - 3$$, $$true$$, $$pg_temp.ped('OW', 'PF', '{}', '2026-12-20') ->> 'ventas_al_dia' = 'false'$$);
 select pg_temp.mutar('M16 cargar días sin permiso', 'inv_que_pedir_dias', $$public._inv_conteo_gerencia(p_local) is not true$$, 'false', $$pg_temp.err(pg_temp.dias('MB', 'PF', 'array[2]', '0')) = '42501'$$);
 select pg_temp.mutar('M17 personas: promedio de cualquier día en vez del mismo día', 'inv_que_pedir', 'd.f - 7 * k', 'd.f - k', $$pg_temp.ped('OW', 'PA') -> 'personas' @> '[{"fecha": "2026-12-19", "personas": 200}]'$$);
-select pg_temp.mutar('M19 sin vida útil tratado como «no cabe nada»', 'inv_que_pedir', 'case when i.tope is not null then greatest(i.tope - i.hay, 0) end as cabe', 'greatest(i.tope - i.hay, 0) as cabe', 'pg_temp.c(7)');
+select pg_temp.mutar('M19 sin vida útil tratado como «no cabe nada»', 'inv_que_pedir', 'case when i.tope is not null then greatest(i.tope - greatest(i.hay - i.previo, 0), 0) end as cabe', 'greatest(coalesce(i.tope, 0) - greatest(i.hay - i.previo, 0), 0) as cabe', 'pg_temp.c(7)');
 select pg_temp.mutar('M18 redondear hacia abajo siempre', 'inv_que_pedir', 'ceil(x / paso) * paso as arriba', 'floor(x / paso) * paso as arriba', 'pg_temp.c(6)');
 
 -- ── P2: el triple de los movimientos de prod y sus facturas del PoS, en un local aparte ───────────────────────────
@@ -271,7 +280,7 @@ do $$ declare v_mal text; v_mut text; v_n int; v_m int; begin
   select string_agg(caso || coalesce(' → ' || left(detalle, 700), ''), E'\n') into v_mal from _r310 where not ok;
   select string_agg(mut, ' · ') into v_mut from _m310 where cae is not true;
   select count(*) into v_n from _r310; select count(*) into v_m from _m310;
-  if v_mal is not null or v_mut is not null or v_m <> 19 then
+  if v_mal is not null or v_mut is not null or v_m <> 23 then
     raise exception E'310-FALLAN: % \n mutaciones que no caen: % (de %)', coalesce(v_mal, '—'), coalesce(v_mut, '—'), v_m; end if;
   raise exception '310-OK: % casos · caen las % mutaciones · %', v_n, v_m, (select string_agg(que || ' ' || round(ms) || ' ms', ' · ') from _t310);
 end $$;

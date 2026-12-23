@@ -9,7 +9,7 @@ export const productoBase = (x: Record<string, unknown> = {}) => ({
   fuente: 'compras', ultima: { fecha: '2026-12-11', cantidad: 8300 }, recientes: [], pedir: null, aviso: null, rango: null, cuenta: null, ...x,
 })
 export const cuentaBase = (hay: number, x: Record<string, unknown> = {}) => ({
-  comprado_28: 320000, dias_compra_28: 8, personas_28: 3200, uso: 100, variacion: 0.1, cubre: 10000, colchon_dias: 1, colchon: 10000, vida_util_dias: 2, tope: 20000,
+  comprado_28: 320000, dias_compra_28: 8, personas_28: 3200, uso: 100, variacion: 0.1, cubre: 10000, colchon_dias: 1, colchon: 10000, vida_util_dias: 2, tope: 20000, antes_de_llegar: 0,
   hay, sugerido: Math.max(0, 20000 - hay), ...x,
 })
 export const pedidoBase = (productos: unknown[], x: Record<string, unknown> = {}) => ({

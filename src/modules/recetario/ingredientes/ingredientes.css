@@ -3,7 +3,7 @@
    · El botón de ligar se pega ARRIBA de la barra del celular (--shell-barra-alto), como «Publicar las N marcadas». */
 .ing { padding: 1rem 1.5rem; max-width: 1000px; }
 .ing h3 { font-size: 0.95rem; margin: 0; display: inline; }
-.ing-resumen { margin: 0 0 0.5rem; font-size: 0.9rem; }
+.ing-resumen { margin: 0.75rem 0 0.5rem; font-size: 0.9rem; }
 .ing-nota { margin: 0.2rem 0 0.4rem; font-size: 0.78rem; color: var(--c-gris); }
 .ing-gris { color: var(--c-gris); font-size: 0.8rem; font-weight: 400; }
 .ing p.ing-gris { margin: 0; }

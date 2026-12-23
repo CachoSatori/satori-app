@@ -99,6 +99,9 @@ describe('sugerencias: qué viene marcado', () => {
   it('mismo nombre y misma medida: marcado', () => {
     expect(fila(ING({ nombre: 'Queso azul' }), [PROD({ nombre: 'queso  AZUL', ...g })])).toMatchObject({ seccion: 'mismo', marcadaDeEntrada: true })
   })
+  it('con uno del mismo nombre no ofrece los otros parecidos', () => {
+    expect(fila(ING({ nombre: 'Ajo fresco' }), [PROD({ nombre: 'Ajo fresco', ...g }), PROD({ id: 'p2', nombre: 'Queso fresco', ...g })])).toMatchObject({ seccion: 'mismo', candidatos: ['p1'] })
+  })
   it('se parece, varios, otra medida o sin contenido: nunca marcado', () => {
     expect(fila(ING({ nombre: 'Queso azul' }), [PROD({ nombre: 'Queso azul importado', ...g })])).toMatchObject({ seccion: 'parece', marcadaDeEntrada: false })
     expect(fila(ING({ nombre: 'Harina 00' }), [PROD({ nombre: 'Harina 000', ...g })])).toMatchObject({ seccion: 'parece', marcadaDeEntrada: false })

@@ -464,9 +464,10 @@ function filaDe(ing: Ingrediente, productos: ReadonlyMap<string, Producto>, jueg
   if (!unico) return parecidos.length === 0 ? fila('sin', null, []) : fila('varios', propone([], 'varios'), candidatos)
   const igual = iguales.length === 1
   const { e, q } = conDatosDelJefe(propone([unico.id], igual ? 'mismo_nombre' : 'se_parece'))
-  if (q) return fila('jefe', { ...e, sugerencia: 'jefe', preguntaId: (q as Pregunta).id }, candidatos, q)
-  if (unico.base !== ing.base || unico.contenido === null) return fila('dato', e, candidatos)
-  return fila(igual ? 'mismo' : 'parece', e, candidatos)
+  // con uno del mismo nombre, los otros parecidos («Otro…» los busca) solo hacen ruido
+  if (q) return fila('jefe', { ...e, sugerencia: 'jefe', preguntaId: (q as Pregunta).id }, [unico.id], q)
+  if (unico.base !== ing.base || unico.contenido === null) return fila('dato', e, [unico.id])
+  return fila(igual ? 'mismo' : 'parece', e, [unico.id])
 }
 
 /** Buscador: todas las palabras, sin acentos ni mayúsculas. */

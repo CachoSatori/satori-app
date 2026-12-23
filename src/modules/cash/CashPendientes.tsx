@@ -4,7 +4,7 @@ import { updateMovementStatus, updateCashMovement, sendPagoProveedorEmail } from
 import { aprobacionPropinaFields } from './propinaPago'
 import { fi, fd } from './cashUtils'
 import { dateCR, todayCR } from '../../shared/utils'
-import { infoPendienteFe, textoVence, leerFeServicios, diaMes, type FeServicios } from './pendienteFe'
+import { infoPendienteFe, textoVence, textoFeCubierta, leerFeServicios, diaMes, type FeServicios } from './pendienteFe'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { saldoResidual, saldoCredito, facturaAplicado, diaDelMovimiento } from './supplierCredits'
 import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
@@ -13,6 +13,7 @@ import { comprobantePago } from './comprobanteProveedor'
 import { agruparEnvios, type ReceptorPago } from './envioPagoProveedor'
 import { AvisoErrorUnir, AvisoSuelto, SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
 import { useCruceFe } from './useCruceFe'
+import { textoPagoSuelto } from '../../shared/fe/cruce'
 import PagosRepetidos from './PagosRepetidos'
 import DetallePago from './DetallePago'
 import { esSinProveedor, TITULO_SIN_PROVEEDOR } from './detallePendiente'
@@ -102,6 +103,12 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
   // grupo desaparece de Pendientes → sin este snapshot no se podría emitir el comprobante después.
   const [pagoResultado, setPagoResultado] = useState<{ data: ComprobanteData; whatsapp: string | null } | null>(null)
   const [detalleId, setDetalleId] = useState<string | null>(null)   // pago abierto («Ver factura»): solo lectura
+  // Lo que la fila ya dice de la factura electrónica fuera del cruce: el detalle lo repite para no contradecirla.
+  const avisosFeDe = (m: CashMovement): string[] => {
+    const generado = infoPendienteFe(m.description, hoy), cubierta = feCubiertas.get(m.id), suelta = cruce.soltadas.get(m.id)
+    return [generado && `🧾 Desde la factura electrónica · ${textoVence(generado)}${generado.revisar ? ' · revisar antes de pagar' : ''}`,
+      cubierta && textoFeCubierta(cubierta), suelta && textoPagoSuelto(suelta)].filter((x): x is string => !!x)
+  }
   const cerrarDetalle = useCallback(() => setDetalleId(null), [])
   const [regModal, setRegModal] = useState<Supplier | null>(null)   // "Registrar saldo a favor"
   const [aplModal, setAplModal] = useState<Supplier | null>(null)   // "Aplicar crédito"
@@ -265,7 +272,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
         return pago && (
           <DetallePago key={pago.id} pago={pago} fecha={fechaMov(pago)} turno={pago.shift || sesionMap.get(pago.session_id ?? '')?.shift_type || ''}
             falta={saldoResidual(pago, applications)} suppliers={suppliers} conc={cruce.conc} exactas={cruce.exactas} estadoCruce={cruce.estado}
-            releerCruce={cruce.recargar} rol={rol} onClose={cerrarDetalle} />
+            releerCruce={cruce.recargar} avisosFe={avisosFeDe(pago)} rol={rol} onClose={cerrarDetalle} />
         )
       })()}
 
@@ -355,7 +362,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
           <div key={g.key} className="cd-prov-card" style={{ marginBottom: '1.25rem', padding: 0, overflow: 'hidden' }}>
             {/* Header proveedor */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '0.9rem 1.1rem', borderBottom: isCollapsed ? 'none' : '1px solid var(--c-linea)' }}>
-              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', overflowWrap: 'anywhere' }}>
                 {g.esPropinas
                   ? <span style={{ fontSize: '1rem', lineHeight: 1 }}>🎁</span>
                   : <span style={{ width: 9, height: 9, borderRadius: 99, background: 'var(--c-oro-texto)', display: 'inline-block' }} />}
@@ -450,8 +457,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                             })()}
                             {!g.esPropinas && feCubiertas.has(r.id) && (
                               <div data-fe-cubierta style={{ fontSize: '0.68rem', fontWeight: 600, marginTop: 2, color: 'var(--c-teal)' }}>
-                                🧾 Este pago ya cubre la factura electrónica{feCubiertas.get(r.id)!.consecutivo ? ` FE ${feCubiertas.get(r.id)!.consecutivo}` : ''}
-                                {feCubiertas.get(r.id)!.vence ? ` (vence ${feCubiertas.get(r.id)!.vence})` : ''}: no se creó otro pendiente
+                                {textoFeCubierta(feCubiertas.get(r.id)!)}
                               </div>
                             )}
                             {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} app={cruce.app} onDeshecho={cruce.recargar} />}

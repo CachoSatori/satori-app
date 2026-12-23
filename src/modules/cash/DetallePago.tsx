@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom'
 import type { CashMovement, Supplier } from '../../shared/types/database'
 import type { DocumentRow } from '../../shared/api/documents'
 import { monto, type Conciliacion, type ParExacto } from '../../shared/fe/cruce'
+import { cedulaDeFoto } from '../../shared/utils/altaProveedor'
 import { dateCR, horaCR } from '../../shared/utils'
 import { permisosProveedores } from '../proveedores/datosProveedores'
 import { fi, fd } from './cashUtils'
@@ -60,6 +61,9 @@ function FotoIntento({ path, firmar, n, reintentar }: { path: string; firmar: (p
   const [url, setUrl] = useState<string | null>(null)
   const [estado, setEstado] = useState<'cargando' | 'lista' | 'falla'>('cargando')
   const [zoom, setZoom] = useState<'no' | 'entera' | 'cerca'>('no')
+  const [fallaZoom, setFallaZoom] = useState(false)
+  const miniatura = useRef<HTMLButtonElement | null>(null)
+  const cerrarZoom = useCallback(() => { setZoom('no'); setFallaZoom(false); miniatura.current?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
     let vivo = true
     const falla = () => { if (vivo) setEstado(e => (e === 'cargando' ? 'falla' : e)) }
@@ -69,10 +73,10 @@ function FotoIntento({ path, firmar, n, reintentar }: { path: string; firmar: (p
   }, [path, firmar])
   useEffect(() => {
     if (zoom === 'no') return
-    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setZoom('no') } }
+    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); cerrarZoom() } }
     window.addEventListener('keydown', tecla, true)   // antes que el Escape del detalle: primero se cierra la foto
     return () => window.removeEventListener('keydown', tecla, true)
-  }, [zoom])
+  }, [zoom, cerrarZoom])
 
   if (estado === 'falla') {
     return <Falla reintentar={reintentar}
@@ -82,17 +86,19 @@ function FotoIntento({ path, firmar, n, reintentar }: { path: string; firmar: (p
     <>
       {estado === 'cargando' && <p role="status" style={GRIS}>Cargando la foto…</p>}
       {url && (
-        <button type="button" className="cd-foto-pago" aria-label={`Ampliar la foto${n > 1 ? ` ${n}` : ''}`} hidden={estado !== 'lista'} onClick={() => setZoom('entera')}>
+        <button ref={miniatura} type="button" className="cd-foto-pago" aria-label={`Ampliar la foto${n > 1 ? ` ${n}` : ''}`} hidden={estado !== 'lista'} onClick={() => setZoom('entera')}>
           <img src={url} alt="Foto de la factura" onLoad={() => setEstado('lista')} onError={() => setEstado('falla')} />
         </button>
       )}
       {url && zoom !== 'no' && (
         <div className="cd-foto-zoom" role="dialog" aria-modal="true" aria-label="Foto ampliada">
+          {fallaZoom ? <p role="alert" className="cd-foto-zoom-falla">{sinSenal() ? 'Sin señal: la foto ampliada no se puede ver ahora.' : 'La foto ampliada no se pudo cargar.'} Cerrala y volvé a tocarla.</p> : (
           <button type="button" className={`cd-foto-zoom-img${zoom === 'cerca' ? ' cerca' : ''}`}
             aria-label={zoom === 'cerca' ? 'Ver la foto entera' : 'Acercar la foto'} onClick={() => setZoom(z => (z === 'cerca' ? 'entera' : 'cerca'))}>
-            <img src={url} alt="Foto de la factura ampliada" />
+            <img src={url} alt="Foto de la factura ampliada" onError={() => setFallaZoom(true)} />
           </button>
-          <button type="button" className="cd-foto-zoom-cerrar" autoFocus onClick={() => setZoom('no')}>✕ Cerrar foto</button>
+          )}
+          <button type="button" className="cd-foto-zoom-cerrar" autoFocus onClick={cerrarZoom}>✕ Cerrar foto</button>
         </div>
       )}
     </>
@@ -125,7 +131,7 @@ function Lectura({ doc }: { doc: DocumentRow }) {
 
 type Docs = { estado: 'cargando' } | { estado: 'falla' } | { estado: 'ok'; docs: DocumentRow[] }
 
-export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc, exactas, estadoCruce, releerCruce, rol, onClose }: {
+export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc, exactas, estadoCruce, releerCruce, avisosFe, rol, onClose }: {
   pago: CashMovement
   fecha: string          // el día del movimiento, como en la fila
   turno: string
@@ -135,6 +141,7 @@ export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc
   exactas: Map<string, ParExacto> | null
   estadoCruce: EstadoCruceFe
   releerCruce: () => void
+  avisosFe: string[]     // lo que la fila ya dice de la factura electrónica fuera del cruce
   rol?: string
   onClose: () => void
 }) {
@@ -173,8 +180,10 @@ export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc
   const sinProv = esSinProveedor(pago)
   const ficha = pago.supplier_id ? suppliers.find(s => s.id === pago.supplier_id) ?? null : null
   const nombre = ficha?.name || pago.supplier_name?.trim() || pago.employee_name?.trim() || null
-  const sugerencia = veFe ? sugerirProveedor(pago, conc, suppliers, fecha) : null
-  const fe = veFe && conc ? facturaDelPago(pago, conc, exactas, fecha) : null
+  // Sin saber qué dice la foto no se sugiere: puede ser de otro proveedor.
+  const cedulasFoto = docs.estado === 'ok' ? docs.docs.map(d => cedulaDeFoto(d.raw_json)) : []
+  const sugerencia = veFe && docs.estado === 'ok' ? sugerirProveedor(pago, conc, suppliers, fecha, exactas, cedulasFoto) : null
+  const fe = veFe && conc ? facturaDelPago(pago, conc, exactas, fecha, cedulasFoto) : null
   const enlace = (id: string, texto: string) => permisosProveedores(rol).entra && (
     // la lista de Pendientes es larga: sin subir, la ficha se abre por la mitad
     <Link to={`/proveedores?p=${encodeURIComponent(id)}`} onClick={() => window.scrollTo(0, 0)} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--c-teal)', fontWeight: 600, fontSize: '0.8rem' }}>{texto} →</Link>
@@ -232,11 +241,12 @@ export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc
 
         {veFe && (
           <Seccion titulo="Factura electrónica" id="fe">
+            {avisosFe.map(a => <p key={a} style={{ ...GRIS, color: 'var(--c-tinta)' }}>{a}</p>)}
             {!fe ? (estadoCruce === 'falla'
               ? <Falla reintentar={releerCruce} texto={sinSenal() ? 'Sin señal: no se pueden leer las facturas electrónicas ahora.' : 'No se pudieron leer las facturas electrónicas.'} />
               : <p role="status" style={GRIS}>Buscando la factura electrónica…</p>) : (
               <div data-fe={fe.tipo}>
-                {fe.tipo === 'ninguna' && <p style={GRIS}>Ninguna factura electrónica unida ni que coincida con este pago.</p>}
+                {fe.tipo === 'ninguna' && avisosFe.length === 0 && <p style={GRIS}>Ninguna factura electrónica unida ni que coincida con este pago.</p>}
                 {fe.tipo !== 'ninguna' && (
                   <p style={{ fontSize: '0.8rem', fontWeight: 600, margin: '0 0 0.25rem', color: fe.tipo === 'unida' ? 'var(--c-teal)' : 'var(--c-azul)' }}>
                     {fe.tipo === 'unida' ? 'Unida a este pago' : 'Coincide, pero no está unida a este pago'}
@@ -250,7 +260,7 @@ export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc
                     <Dato k="Total">{monto(f.total, f.moneda)}</Dato>
                   </div>
                 ))}
-                {fe.nota && <p style={GRIS}>{fe.nota}</p>}
+                {fe.notas.map(n => <p key={n} style={GRIS}>{n}</p>)}
               </div>
             )}
           </Seccion>

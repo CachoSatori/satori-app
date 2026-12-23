@@ -131,7 +131,7 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
         ))}
       </ul>
       {s.conDecision < 1 && s.vendidos > 0 && (
-        <p className="sal-gris">Los ingredientes y las fichas que faltan se conocen a medida que ligás lo que se vende: con poca venta decidida, esos grupos salen cortos.</p>
+        <p className="sal-gris" style={{ marginTop: '0.75rem' }}>Los ingredientes y las fichas que faltan se conocen a medida que ligás lo que se vende: con poca venta decidida, esos grupos salen cortos.</p>
       )}
     </div>
   )

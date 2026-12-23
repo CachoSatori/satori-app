@@ -115,6 +115,18 @@ describe('qué viene marcado', () => {
   })
 })
 
+it('el aviso se trae a la vista: con la lista bajada, el resultado y «Deshacer» quedarían arriba sin verse', async () => {
+  const ver = vi.fn()
+  const antes = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = ver
+  try {
+    await abrir()
+    expect(ver).not.toHaveBeenCalled()
+    fireEvent.click(boton())
+    await waitFor(() => expect(ver).toHaveBeenCalled())
+  } finally { Element.prototype.scrollIntoView = antes }
+})
+
 describe('no se liga de más', () => {
   it('dos toques seguidos: una sola llamada', async () => {
     await abrir()

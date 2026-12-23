@@ -47,6 +47,9 @@ export default function LigarVenta({ local, rol, empezarEn = 'sinDecidir', onOcu
   const enCurso = useRef(false)
   const pendiente = useRef<{ lote: string; firma: string } | null>(null)
   const vivo = useRef(true)
+  // El botón está siempre a mano pero el aviso sale arriba: con 250 filas no se vería qué pasó ni «Deshacer».
+  const avisoRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (aviso) avisoRef.current?.scrollIntoView?.({ block: 'center' }) }, [aviso])
 
   const empezar = (que: 'ligando' | 'deshaciendo') => {
     if (enCurso.current) return false
@@ -206,7 +209,7 @@ export default function LigarVenta({ local, rol, empezarEn = 'sinDecidir', onOcu
       {!enLinea && <p role="status" className="field-error" style={{ margin: '0 0 0.6rem' }}>Sin señal: ves la última lista. Ligar y deshacer esperan la señal.</p>}
       {error && enLinea && <div role="alert" className="sal-aviso error"><span>{error} Lo que ves es la última lista.</span><button type="button" className="sal-btn" onClick={() => void cargar()}>Reintentar</button></div>}
       {aviso && (
-        <div role="status" data-testid="aviso" className={`sal-aviso${aviso.tipo === 'error' ? ' error' : ''}`}>
+        <div ref={avisoRef} role="status" data-testid="aviso" className={`sal-aviso${aviso.tipo === 'error' ? ' error' : ''}`}>
           <span>{aviso.texto}</span>
           {aviso.deshacer && <button type="button" className="sal-btn" disabled={quieto} onClick={() => void deshacer(aviso.deshacer!)}>Deshacer</button>}
           {aviso.detalles && aviso.detalles.length > 0 && <ul data-testid="detalles" style={{ flex: '1 1 100%', margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem' }}>{aviso.detalles.map((t, i) => <li key={i}>{t}</li>)}</ul>}

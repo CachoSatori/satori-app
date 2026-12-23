@@ -17,7 +17,8 @@
   entró primero: la guarda frena sola; se rehacen la guarda y la vuelta atrás, y se vuelve a firmar.
 - **Prueba (Postgres 16 local, archivos reales; `scripts/sql/311_pruebas.py`):** «311-OK · pasaron 60 de 60», con 15 mutaciones que muerden y el
   rollback. **P2** con más volumen que prod (240 ingredientes, 218 fichas, ~1100 líneas, preparaciones hasta 4 niveles): leer la pantalla
-  ~150 ms (meta 1500), publicar 2 ms (meta 300).
+  ~150 ms (meta 1500), publicar 2 ms (meta 300). En staging (PG 17, 23-dic): con 369 ingredientes y 397 fichas, 489 ms; los dos cuerpos
+  editados dan las huellas de «después»; «ninguno» sin confirmar da P0311 y confirmado publica (transacción descartada).
 - **Humo de después (solo lectura):** ledger 311 con una fila · tres huellas de «después» · `select count(*) from inv_receta_insumos where
   alergenos_revisado_en is null` = todos · fichas publicadas = las de antes · «Supabase Preview» en success.
 - **Criterio de parada:** cualquier huella distinta, o una ficha publicada menos que antes.

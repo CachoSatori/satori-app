@@ -75,13 +75,6 @@ export default function AlergenosVista() {
         <input type="search" placeholder="🔍 Buscar" aria-label="Buscar un ingrediente" value={texto} onChange={e => setTexto(e.target.value)} />
       </div>
       {error && <p role="alert" className="field-error">{error} Lo que ves es la última lista.</p>}
-      {aviso && (
-        <div role="status" data-testid="alg-aviso" className={`alg-aviso ${aviso.tipo}`}>
-          <span>{aviso.texto}</span>
-          {aviso.deshacer && <button type="button" className="alg-btn" disabled={ocupado}
-            onClick={() => { const { antes, ahora } = aviso.deshacer!; void guardar({ ...antes, alergenos: ahora }, antes.alergenos, antes.confirmado, true) }}>Deshacer</button>}
-        </div>
-      )}
       {lista.length === 0 && <p className="alg-nota">{texto.trim() ? 'Ningún ingrediente con ese nombre acá.' : filtro === 'faltan' ? 'No falta ninguno.' : 'Todavía no hay ninguno confirmado.'}</p>}
       <ul className="alg-lista" data-testid="alg-lista">
         {lista.map(x => (
@@ -105,6 +98,14 @@ export default function AlergenosVista() {
           </li>
         ))}
       </ul>
+      {/* al pie y siempre a la vista: el toque pudo ser muy abajo en la lista */}
+      {aviso && (
+        <div role="status" data-testid="alg-aviso" className={`alg-aviso ${aviso.tipo}`}>
+          <span>{aviso.texto}</span>
+          {aviso.deshacer && <button type="button" className="alg-btn" disabled={ocupado}
+            onClick={() => { const { antes, ahora } = aviso.deshacer!; void guardar({ ...antes, alergenos: ahora }, antes.alergenos, antes.confirmado, true) }}>Deshacer</button>}
+        </div>
+      )}
     </div>
   )
 }

@@ -11,9 +11,12 @@
   font: inherit; font-size: 0.88rem; cursor: pointer; }
 .alg-btn.fuerte { background: var(--c-oro); border-color: var(--c-oro); color: var(--c-fondo, #fff); }
 .alg-vista button:disabled { opacity: 0.45; cursor: default; }
-/* El aviso se queda a la vista al bajar por la lista: ahí está «Deshacer». */
-.alg-aviso { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; padding: 0.5rem 0.7rem;
-  border: 1px solid var(--c-oro); border-radius: 8px; background: var(--c-fondo, #fff); font-size: 0.85rem; }
+/* El aviso va al pie y se pega ARRIBA de la barra del celular (igual que .pub-pie): ahí está «Deshacer». */
+.alg-aviso { position: sticky; bottom: 0.5rem; z-index: 5; display: flex; align-items: center; gap: 0.6rem; margin: 0.6rem 0 0; padding: 0.5rem 0.7rem;
+  border: 1px solid var(--c-oro); border-radius: 8px; background: var(--c-fondo, #fff); font-size: 0.85rem; box-shadow: 0 2px 10px rgba(31, 33, 32, 0.18); }
+@media (max-width: 1023px) {
+  .shell-contenido .alg-aviso { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px) + 0.5rem); }
+}
 .alg-aviso.error { border-color: var(--c-laca, #b33); }
 .alg-aviso span { flex: 1; }
 .alg-lista { list-style: none; margin: 0; padding: 0; }

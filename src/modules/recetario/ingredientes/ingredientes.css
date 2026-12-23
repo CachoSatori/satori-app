@@ -55,6 +55,8 @@
 @media (max-width: 1023px) { .shell-contenido .ing-pie { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); } }
 @media (max-width: 760px) { .ing { padding: 0.75rem; } .ing-detalle { padding-left: 0; } }
 /* «Preguntas de gerencia» (tablet): sobre las clases de recetasJefe.css */
+/* un nombre de una sola palabra larga se parte: a 390 px no empuja la pantalla */
+.pg, .pg * { overflow-wrap: anywhere; min-width: 0; }
 .pg-guardada { margin: 0; overflow-wrap: anywhere; }
 .pg-otra { text-align: left; }
 .pg-abierta { border: 2px solid var(--c-oro); gap: 0.6rem; }

@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { leerTodo } from './invCompras'
 import { errorEnPalabras, type Res } from './recetarioPublicar'
+import { conTope, TOPE_ESCRIBIR_MS, TOPE_LEER_MS } from './tope'
 import { todayCR } from '../utils'
 import { clavesDePlata } from '../../modules/recetario/fichas/fichasLogica'
 import {
@@ -23,7 +24,11 @@ export const COLS_PRODUCTOS = 'id, nombre, unidad, unidad_base, contenido_base'
 export const COLS_COMPRAS = 'id, producto_id'
 const NO_MOSTRAR = 'La respuesta trajo un dato que esta pantalla no debe mostrar. Avisá al coordinador.'
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, revisarPlata = true): Promise<Res<T>> {
+const VENCIDO = { ok: false, error: 'No llegó la respuesta a tiempo: probá de nuevo.', red: true } as const
+
+const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, ms = TOPE_LEER_MS, revisarPlata = true): Promise<Res<T>> =>
+  conTope(pedir(fn, args, porDefecto, leer, revisarPlata), ms, VENCIDO)
+async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, revisarPlata: boolean): Promise<Res<T>> {
   try {
     const { data, error } = await sb.rpc(fn, args)
     if (error) { const x = errorEnPalabras(error, porDefecto); return { ok: false, error: x.error, red: x.red } }
@@ -41,12 +46,12 @@ export const leerPreguntas = (local: string) =>
   rpc('inv_insumo_preguntas', { p_local: local, p_estado: 'todas' }, 'No se pudieron leer las preguntas al jefe.', parsearPreguntas)
 /** Cuánta venta frena cada ingrediente. Los nombres de sus métricas dicen «costo» (son porcentajes): se toma solo eso. */
 const leerFrena = (local: string) =>
-  rpc('inv_recetas_salud', { p_local: local, p_dias: 30 }, 'No se pudo leer cuánta venta frena cada uno.', parsearFrena, false)
+  rpc('inv_recetas_salud', { p_local: local, p_dias: 30 }, 'No se pudo leer cuánta venta frena cada uno.', parsearFrena, TOPE_LEER_MS, false)
 
 export const ligarLote = (lote: string, local: string, filas: FilaEnvio[]) =>
-  rpc('inv_insumo_producto_lote', { p_lote: lote, p_local: local, p_filas: filas }, 'No se pudo ligar. No cambió nada: probá de nuevo.', parsearLote)
+  rpc('inv_insumo_producto_lote', { p_lote: lote, p_local: local, p_filas: filas }, 'No se pudo ligar. No cambió nada: probá de nuevo.', parsearLote, TOPE_ESCRIBIR_MS)
 export const deshacerLigado = (lote: string) =>
-  rpc('inv_receta_lote_deshacer', { p_lote: lote }, 'No se pudo deshacer. Probá de nuevo.', parsearDeshacer)
+  rpc('inv_receta_lote_deshacer', { p_lote: lote }, 'No se pudo deshacer. Probá de nuevo.', parsearDeshacer, TOPE_ESCRIBIR_MS)
 
 export const preguntar = (id: string, local: string, area: AreaPregunta, insumo: string, tipo: TipoPregunta, producto: string | null) =>
   rpc('inv_insumo_pregunta_crear', { p_id: id, p_local: local, p_area: area, p_insumo: insumo, p_tipo: tipo, p_producto: producto },
@@ -62,7 +67,8 @@ export interface DatosIngredientes {
 }
 const hace90 = () => { const d = new Date(`${todayCR()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 90); return d.toISOString().slice(0, 10) }
 
-export async function leerIngredientes(local: string): Promise<Res<DatosIngredientes>> {
+export const leerIngredientes = (local: string): Promise<Res<DatosIngredientes>> => conTope(pedirIngredientes(local), TOPE_LEER_MS, VENCIDO)
+async function pedirIngredientes(local: string): Promise<Res<DatosIngredientes>> {
   const error = 'No se pudieron leer los ingredientes. Probá de nuevo en un rato.'
   try {
     const [recetas, versiones, lineas, insumos, productos, compras, vinculos, preguntas, frena] = await Promise.all([

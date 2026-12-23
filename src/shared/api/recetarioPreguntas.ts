@@ -6,6 +6,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import { conTope, TOPE_ESCRIBIR_MS } from './tope'
 import { textoError, type Llave } from './recetarioJefe'
 import { clasificarError } from '../../modules/inventario/conteo/colaConteo'
 import { parsearPreguntasJefe, type DatosPreguntas, type RespuestaJefe } from '../../modules/recetario/ingredientes/preguntasLogica'
@@ -13,7 +14,10 @@ import { parsearPreguntasJefe, type DatosPreguntas, type RespuestaJefe } from '.
 const sb = supabase as unknown as SupabaseClient
 export type ResultadoPregunta<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean; noHabilitado?: boolean; noDisponible?: boolean }
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<ResultadoPregunta<T>> {
+/** Con tope: si la respuesta nunca llega, cuenta como «sin señal» y lo contestado queda guardado, sin enviar. */
+const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<ResultadoPregunta<T>> =>
+  conTope(pedir(fn, args, porDefecto, leer), TOPE_ESCRIBIR_MS, { ok: false, error: 'Sin señal.', red: true } as const)
+async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<ResultadoPregunta<T>> {
   try {
     const { data, error } = await sb.rpc(fn, args)
     if (error) {

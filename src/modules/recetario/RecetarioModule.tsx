@@ -59,7 +59,7 @@ export default function RecetarioModule() {
       {role && vista === 'fichas' && <FichasVista rol={role} />}
       {role && vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} rol={role} />}
       {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} />}
-      {role && vista === 'ingredientes' && <IngredientesVista rol={role} />}
+      {role && profile && vista === 'ingredientes' && <IngredientesVista rol={role} usuario={profile.id} />}
       {vista === 'revisar' && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
     </div>
   )

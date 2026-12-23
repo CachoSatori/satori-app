@@ -1,17 +1,18 @@
 // «Ligar ingredientes» (Recetario PR 8) · lógica pura. Datos ficticios (repo público).
 import { describe, expect, it } from 'vitest'
 import {
-  armarFilas, avisoRaro, comoSeCompra, conversionDe, datoDe, datoQueFalta, eco, elegido, filaEnvio, fraseDeshacer, ingredientesDe, juegoDeHoy,
-  leerAprovecha, leerDato, revisar,
-  type Edicion, type Ingrediente, type Pregunta, type Producto, type Vinculo,
+  armarFilas, avisoAprovecha, avisoRaro, comoSeCompra, conOrigen, conversionDe, datoDe, datoQueFalta, eco, elegido, filaEnvio, fraseDeshacer, huellas, ingredientesDe, juegoDeHoy,
+  leerAprovecha, leerDato, reconciliar, revisar,
+  type Edicion, type Eleccion, type Ingrediente, type Pregunta, type Producto, type ProductoElegido, type Vinculo,
 } from './ingredientesLogica'
 
 const ING = (x: Partial<Ingrediente> = {}): Ingrediente => ({ id: 'i1', nombre: 'Ingrediente cinco', base: 'g', fichas: 2, areas: ['cocina'], frena: null, ejemplo: { cantidad: 20, ficha: 'Plato A' }, ...x })
 const PROD = (x: Partial<Producto> = {}): Producto => ({ id: 'p1', nombre: 'Producto Z', unidad: 'botella', base: 'ml', contenido: 750, compras: 4, ...x })
+const el = (id = 'p1', x: Partial<ProductoElegido> = {}, p: Partial<Producto> = {}) => elegido(ING(), PROD({ id, ...p }), x)
 const mapa = (...ps: Producto[]) => new Map(ps.map(p => [p.id, p]))
-const ED = (x: Partial<Edicion> = {}): Edicion => ({ destino: 'producto', productos: [elegido('p1')], sugerencia: 'manual', preguntaId: null, desde: null, ...x })
+const ED = (x: Partial<Edicion> = {}): Edicion => ({ destino: 'producto', productos: [el()], sugerencia: 'manual', preguntaId: null, desde: null, ...x })
 const VIN = (x: Partial<Vinculo> = {}): Vinculo => ({ id: 'v1', insumoId: 'i1', insumo: 'Ingrediente cinco', insumoBase: 'g', destino: 'producto', productoId: 'p1', producto: 'Producto Z',
-  productoBase: 'ml', rendimiento: 1, revisado: false, conversion: null, origen: null, faltaDato: true, cambioMedida: false, desde: null, en: '2026-12-20T10:00:00Z', ...x })
+  productoBase: 'ml', rendimiento: 1, revisado: false, conversion: null, origen: null, faltaDato: true, cambioMedida: false, desde: null, en: '2026-12-20T10:00:00Z', lote: null, ...x })
 const PREG = (x: Partial<Pregunta> = {}): Pregunta => ({ id: 'q1', area: 'cocina', tipo: 'con_que_producto', estado: 'respondida', insumoId: 'i1', productoId: null,
   respuesta: { productos: [{ id: 'p1', nombre: 'Producto Z' }] }, respondio: 'Ana P.', aparato: null, preguntadoEn: '2026-12-21T10:00:00Z', respondidoEn: '2026-12-21T12:00:00Z', ...x })
 const vinculos = (...ingredientes: Vinculo[]) => ({ local: 'L', hoy: '2026-12-23', ingredientes, lotes: [] })
@@ -73,22 +74,22 @@ describe('lo que se manda', () => {
     expect(f.conversion_origen).toBeUndefined()
   })
   it('un número que no sirve frena la fila; no se manda como si faltara', () => {
-    expect(revisar(ING(), ED({ productos: [elegido('p1', { dato: '1.030' })] }), ps).ok).toBe(false)
-    expect(revisar(ING(), ED({ productos: [elegido('p1', { dato: '0' })] }), ps).ok).toBe(false)
-    expect(revisar(ING(), ED({ productos: [elegido('p1', { aprovecha: '101' })] }), ps).ok).toBe(false)
+    expect(revisar(ING(), ED({ productos: [el('p1', { dato: '1.030' })] }), ps).ok).toBe(false)
+    expect(revisar(ING(), ED({ productos: [el('p1', { dato: '0' })] }), ps).ok).toBe(false)
+    expect(revisar(ING(), ED({ productos: [el('p1', { aprovecha: '101' })] }), ps).ok).toBe(false)
   })
   it('«se aprovecha» va solo si alguien lo tocó, y nunca de un manager', () => {
-    const tocado = ED({ productos: [elegido('p1', { aprovecha: '76', dato: '1000' })] })
+    const tocado = ED({ productos: [el('p1', { aprovecha: '76', dato: '1000' })] })
     expect(filaEnvio(ING(), tocado, ps, true).productos![0]).toEqual({ producto_id: 'p1', producto_base: 'ml', rendimiento: 0.76, conversion: 1 })
     expect(filaEnvio(ING(), tocado, ps, false).productos![0]).not.toHaveProperty('rendimiento')
     expect(filaEnvio(ING(), ED(), ps, true).productos![0]).not.toHaveProperty('rendimiento')
   })
   it('cambiar un producto conserva la conversión guardada de los otros, sin redondear', () => {
-    const e = ED({ productos: [elegido('p1', { conversionAntes: 1.0301234567 }), elegido('p2')] })
+    const e = ED({ productos: [el('p1', { conversionAntes: 1.0301234567 }), el('p2', {}, { base: 'g', contenido: 1 })] })
     expect(filaEnvio(ING(), e, mapa(PROD(), PROD({ id: 'p2', base: 'g', contenido: 1 })), true).productos![0].conversion).toBe(1.0301234567)
   })
   it('el origen es del jefe solo si el número quedó como él lo dijo', () => {
-    const e = (datoDelJefe: boolean) => filaEnvio(ING(), ED({ productos: [elegido('p1', { dato: '1030', datoDelJefe })] }), ps, true).conversion_origen
+    const e = (datoDelJefe: boolean) => filaEnvio(ING(), ED({ productos: [el('p1', { dato: '1030', datoDelJefe })] }), ps, true).conversion_origen
     expect([e(true), e(false)]).toEqual(['jefe', 'gerencia'])
   })
 })
@@ -133,6 +134,69 @@ describe('sugerencias: qué viene marcado', () => {
   })
   it('el juego que vale hoy es el de la fecha más nueva que no pasó', () => {
     expect(juegoDeHoy([VIN({ id: 'a' }), VIN({ id: 'b', desde: '2026-12-01' }), VIN({ id: 'c', desde: '2027-01-04' })], '2026-12-23').map(v => v.id)).toEqual(['b'])
+  })
+})
+
+describe('punto 5 · «0,76» en «Se aprovecha»', () => {
+  it('pregunta por debajo de 10 % y propone el número que quiso ser', () => {
+    expect(avisoAprovecha(0.76)).toMatchObject({ quiso: '76', texto: 'Pusiste 0,76 %. ¿Quisiste decir 76 %?' })
+    expect(avisoAprovecha(3)).toMatchObject({ quiso: null }); expect(avisoAprovecha(10)).toBeNull()
+    expect(revisar(ING(), ED({ productos: [el('p1', { aprovecha: '0,76' })] }), mapa(PROD()))).toMatchObject({ ok: true, raro: true })
+  })
+})
+
+describe('punto 6 · el jefe dijo dos productos y uno está de baja', () => {
+  const q = PREG({ respuesta: { productos: [{ id: 'p1', nombre: 'Producto Z' }, { id: 'viejo', nombre: 'Producto V' }] } })
+  it('lo dice y no marca solo el otro', () => {
+    expect(armarFilas([ING()], mapa(PROD()), vinculos(), [q])[0]).toMatchObject({ seccion: 'jefe', marcadaDeEntrada: false, dijo: 'Lo dijo Ana P. También dijo «Producto V», que está de baja' })
+  })
+  it('todos de baja: tampoco marca lo del mismo nombre', () => {
+    const f = armarFilas([ING()], mapa(PROD({ id: 'px', nombre: 'Ingrediente cinco', base: 'g', contenido: 1 })), vinculos(), [PREG({ respuesta: { productos: [{ id: 'viejo', nombre: 'Producto V' }] } })])[0]
+    expect(f).toMatchObject({ seccion: 'mismo', marcadaDeEntrada: false, dijo: 'Ana P. dijo «Producto V», que está de baja' })
+  })
+})
+
+describe('punto 7 · cambiar lo que dijo el jefe', () => {
+  const f = armarFilas([ING()], mapa(PROD()), vinculos(VIN()), [PREG({ id: 'q2', tipo: 'peso_litro', productoId: 'p1', respuesta: { numero: 1030 } })])[0]
+  it('otro producto u otro número deja de ser sugerencia del jefe; volver a lo suyo, no', () => {
+    expect(f.propuesta).toMatchObject({ sugerencia: 'jefe', preguntaId: 'q2' })
+    expect(conOrigen({ ...f.propuesta!, productos: [el('p2')] }, f)).toMatchObject({ sugerencia: 'manual', preguntaId: null })
+    expect(conOrigen({ ...f.propuesta!, productos: [{ ...f.propuesta!.productos[0], dato: '900', datoDelJefe: false }] }, f)).toMatchObject({ sugerencia: 'manual', preguntaId: null })
+    expect(conOrigen({ ...f.propuesta!, sugerencia: 'manual', preguntaId: null }, f)).toMatchObject({ sugerencia: 'jefe', preguntaId: 'q2' })
+  })
+})
+
+describe('reconciliar · qué decisiones siguen valiendo al releer', () => {
+  const g = { base: 'g' as const, unidad: 'g', contenido: 1 }
+  const lee = (productos: Producto[], vs: Vinculo[] = [], preguntas: Pregunta[] = [], ing = ING({ nombre: 'Queso' })) => ({ ingredientes: [ing], productos, vinculos: vinculos(...vs), preguntas })
+  const visto = (vs: Vinculo[]) => huellas(vs)
+  const con = (x: Partial<Eleccion>) => new Map([['i1', { marca: true, edicion: ED(), ...x }]])
+  it('nada cambió: queda igual', () => {
+    const r = reconciliar({ filas: [], visto: visto([]) }, lee([PROD()]), con({}), new Set())
+    expect(r).toMatchObject({ deOtro: [], medida: [], cambiaron: [] }); expect(r.elecciones).toEqual(con({}))
+  })
+  it('otra persona lo ligó: la decisión se cae y se informa; si lo ligó nuestro lote, no', () => {
+    expect(reconciliar({ filas: [], visto: visto([]) }, lee([PROD()], [VIN()]), con({}), new Set())).toMatchObject({ deOtro: ['i1'], elecciones: new Map() })
+    expect(reconciliar({ filas: [], visto: visto([]) }, lee([PROD()], [VIN()]), con({}), new Set(), new Set(['i1'])).deOtro).toEqual([])
+    expect(reconciliar({ filas: [], visto: visto([VIN()]) }, lee([PROD()], [VIN({ id: 'v2' })]), new Map(), new Set(['i1']))).toMatchObject({ deOtro: ['i1'], cambiando: new Set() })
+  })
+  it('cambió la medida del producto elegido: borra el número, desmarca y lo dice; también el de uno ya ligado y el contenido de «1 unidad»', () => {
+    const casos: [Partial<ProductoElegido>, Partial<Producto>, Partial<Producto>][] = [
+      [{ dato: '1030' }, {}, { base: 'ud', unidad: 'orden', contenido: 1 }],
+      [{ conversionAntes: 1.03 }, {}, { base: 'ud', unidad: 'orden', contenido: 1 }],
+      [{ dato: '5000' }, { base: 'ud', unidad: 'orden', contenido: 12 }, { base: 'ud', unidad: 'orden', contenido: 24 }],
+    ]
+    for (const [x, antes, ahora] of casos) {
+      const r = reconciliar({ filas: [], visto: visto([]) }, lee([PROD(ahora)]), con({ edicion: ED({ productos: [el('p1', x, antes)] }) }), new Set())
+      expect(r.medida).toEqual(['i1'])
+      expect(r.elecciones.get('i1')).toMatchObject({ marca: false, edicion: { productos: [{ dato: null, conversionAntes: null }] } })
+    }
+  })
+  it('venía marcada sola y ahora propone otra cosa: queda sin marcar', () => {
+    const uno = lee([PROD({ nombre: 'Queso', ...g })]); const filas = armarFilas(uno.ingredientes, mapa(...uno.productos), uno.vinculos, [])
+    expect(filas[0].marcadaDeEntrada).toBe(true)
+    const r = reconciliar({ filas, visto: visto([]) }, lee([PROD({ id: 'p9', nombre: 'Queso', ...g })]), new Map(), new Set())
+    expect(r).toMatchObject({ cambiaron: ['i1'] }); expect(r.elecciones.get('i1')).toMatchObject({ marca: false, cambio: true })
   })
 })
 

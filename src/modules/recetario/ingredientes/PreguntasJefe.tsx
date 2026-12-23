@@ -112,7 +112,7 @@ export default function PreguntasJefe({ fuente, area, onSalir, volver = '‹ Pen
   const titulo = `Preguntas de gerencia · ${NOMBRE_AREA[area]}`
   const pie = <div className="cnt-pie"><button type="button" className="cnt-accion texto" onClick={onSalir}>Volver</button></div>
   if (error) return (
-    <section className="cnt est cnt-paso rj" data-testid="pg-error">
+    <section className="cnt est cnt-paso rj pg" data-testid="pg-error">
       <h2 className="cnt-titulo">{titulo}</h2>
       <Aviso tipo="error" titulo={error} />
       <div className="cnt-pie">
@@ -123,7 +123,7 @@ export default function PreguntasJefe({ fuente, area, onSalir, volver = '‹ Pen
   )
   if (!datos) return <p className="cnt-nota" role="status">Cargando las preguntas…</p>
   if (!sesion && !jefe) return (
-    <section className="cnt est cnt-paso rj" data-testid="pg-quien">
+    <section className="cnt est cnt-paso rj pg" data-testid="pg-quien">
       <h2 className="cnt-titulo">{titulo}</h2>
       {jefes.length === 0 ? <Aviso tipo="error" titulo={`Contesta el jefe de ${NOMBRE_AREA[area]}, y no hay uno marcado en este local.`} /> : (
         <>
@@ -142,7 +142,7 @@ export default function PreguntasJefe({ fuente, area, onSalir, volver = '‹ Pen
   const cerradas = g.filter(x => x.cerrada || (x.error && !porContestar.some(q => q.id === x.id)))
   const quien = jefes.find(j => j.id === jefe)?.nombre
   return (
-    <section className="cnt est cnt-paso rj" data-testid="pg-lista" {...toques}>
+    <section className="cnt est cnt-paso rj pg" data-testid="pg-lista" {...toques}>
       <header className="cnt-encabezado">
         <button type="button" className="cnt-link" onClick={onSalir}>{volver}</button>
         <h2 className="cnt-titulo">{titulo}</h2>

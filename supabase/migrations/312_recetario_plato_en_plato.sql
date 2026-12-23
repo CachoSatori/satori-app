@@ -15,9 +15,11 @@
 -- Reglas, en disparadores (valen para toda vía: la pantalla, el importador, un script firmado):
 --   · línea: el componente es un plato (o una preparación, como siempre); una reventa no. Lo lleva solo otro PLATO. Va en
 --     porciones, mayor que cero y hasta 100. El componente tiene que decir cuántas porciones rinde.
---   · publicar un combo: cada plato que lleva tiene que seguir rindiendo en porciones, y si el combo declara sus alérgenos, los
---     de cada plato tienen que estar publicados y confirmados (si no, faltarían en silencio). Un componente sin publicar NO
---     frena: el combo queda «incompleto» en Salud y en el costo, nunca con un número final.
+--   · publicar un combo: cada plato que lleva tiene que seguir rindiendo en porciones. Un componente sin publicar NO frena: el
+--     combo queda «incompleto» en Salud y en el costo, nunca con un número final.
+--   · alérgenos: acá NO hay regla propia. La única definición es la de la 311 (_recetario_alergenos_faltan), que baja por
+--     `subreceta_id` y por eso ya incluye los platos: declarar los del combo exige que todo lo que lleva esté publicado y confirmado.
+--     Orden fijo: 308, 309, 310, 311, 312. Sin la 311 se avisa y se sigue: cuando entre, cubre también los combos.
 --   · publicar un plato que otro lleva: tiene que rendir en porciones. Un plato que está dentro de otro, o que lleva otro, no
 --     cambia de tipo. Cuenta lo VIVO (_recetario_version_viva): borradores, la versión que vale hoy y la que empieza después. Si ya
 --     salió del combo, queda libre.
@@ -35,7 +37,7 @@
 -- número mayor (R16) y la prueba src/shared/api/recetarioCombos.contrato312.test.ts la rechaza en el Gate si no trae las dos reglas.
 -- Si está pero no es la esperada, se para.
 -- A propósito NO se tocan recetario_insumo_guardar, recetario_importar_lote, recetario_version_publicar ni
--- _recetario_alergenos_derivados (los trabaja la 311): por eso las reglas de publicar van en un disparador.
+-- _recetario_alergenos_derivados (los cambia la 311): por eso las reglas de publicar van en un disparador.
 -- El importador de Drive sigue dejando afuera la línea que nombra otro plato: la resuelve una persona en la ficha.
 --
 -- No escribe datos. No toca Caja (cash_movements, I5), sagrados, permisos ni stock. Sin pg_net. No carga ningún combo.
@@ -67,6 +69,9 @@ begin
     raise notice '312: no está la 309 (costo por plato): se sigue sin tocarla. Cuando entre, tiene que traer las reglas de los combos';
   elsif (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure('public.inv_receta_costos(text,date,uuid)')) <> '4a94f6990b60bc85584f9a25cadbde80' then
     raise exception '312: inv_receta_costos no es la de la 309: se para sin tocar nada';
+  end if;
+  if to_regprocedure('public._recetario_alergenos_faltan(uuid[],uuid[],text)') is null then
+    raise notice '312: no está la 311 (alérgenos sin confirmar): se sigue. Los de un combo se confirman recién con ella';
   end if;
   if to_regprocedure('public._recetario_plato_porciones(uuid,text)') is not null then
     raise exception '312: lo de la 312 ya existe: se para sin tocar nada';
@@ -184,17 +189,6 @@ begin
     from public.inv_recetas r where r.id = any (v_subs) and public._recetario_plato_porciones(r.id, new.location_id) is null;
   if v_mal is not null then
     raise exception 'Lleva % y esa ficha no dice cuántas porciones rinde: completala primero', v_mal using errcode = '22023';
-  end if;
-  -- alérgenos: los de la versión que VALE (una deshecha no cuenta), la misma regla que usa la 311
-  if new.alergenos is not null then
-    select string_agg('«' || r.nombre || '»', ', ' order by r.nombre) into v_mal
-      from public.inv_recetas r
-     where r.id = any (v_subs)
-       and (select w.alergenos from public.inv_receta_versiones w
-             where w.id = public._recetario_vigente(r.id, new.location_id, public._recetario_hoy())) is null;
-    if v_mal is not null then
-      raise exception 'Alérgenos: falta publicar y confirmar los de % antes de declarar los de este plato', v_mal using errcode = '22023';
-    end if;
   end if;
   -- b) un plato que ya va dentro de otro (vivo) sigue rindiendo en porciones
   if new.rinde_unidad is distinct from 'porcion' or new.rinde_cantidad is null then

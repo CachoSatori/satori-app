@@ -3,7 +3,8 @@
 -- combos (los cuerpos quedan como antes), la aplica de nuevo, corre los casos, cada MUTACIÓN (función rota a propósito en una
 -- subtransacción que se deshace), mide P2 con el volumen de prod, comprueba que la vuelta atrás se frena con combos cargados
 -- y termina en un error que descarta todo. Nunca prod. Se arma con scripts/sql/312_pruebas.py.
--- Con la 309 en la base corren además los casos y mutaciones del costo; sin ella, se dice «sin la 309».
+-- Con la 309 en la base corren además los casos y mutaciones del costo (F…), y con la 311, los de alérgenos sin confirmar (A…): el
+-- resultado dice con cuáles corrió. El orden de verdad es 308, 309, 310, 311, 312.
 -- Dos sesiones a la vez: scripts/sql/312_concurrencia.py. Resultado: «312-OK …» o «312-FALLAN …». Todo ficticio, local p312a.
 --
 -- Fichas: R rollo (1 porción, publicado, alérgeno pescado) · B bandeja (rinde 4 porciones, publicada, alérgenos por confirmar) ·
@@ -56,6 +57,15 @@ values (pg_temp.k('PG'), 'p312a', 'Producto Ficticio 312', 'paquete', 'cocina', 
 insert into public.inv_receta_insumos (id, nombre, unidad_base, alergenos) values
   (pg_temp.k('IG'), 'Ingrediente Ficticio IG 312', 'g', '{}'), (pg_temp.k('IS'), 'Ingrediente Ficticio IS 312', 'g', '{pescado}'),
   (pg_temp.k('IX'), 'Ingrediente Ficticio IX 312', 'g', '{}');
+create function pg_temp.con311() returns boolean language sql stable as $f$ select to_regprocedure('public._recetario_alergenos_faltan(uuid[],uuid[],text)') is not null $f$;
+create function pg_temp.confirmar(p_ins text, p_si boolean) returns void language plpgsql as $f$   -- con la 311, la siembra arranca confirmada
+begin
+  if pg_temp.con311() then
+    execute format('update public.inv_receta_insumos set alergenos_revisado_en = %L, alergenos_revisado_por = %L where id = %L',
+                   case when p_si then now() end, case when p_si then pg_temp.k('OW') end, pg_temp.k(p_ins));
+  end if;
+end $f$;
+select pg_temp.confirmar(k, true) from unnest(array['IG', 'IS', 'IX']) k;
 insert into public.inv_recetas (id, nombre, area, tipo)
 select pg_temp.k(k), 'Ficha Ficticia ' || k || ' 312', 'cocina', case k when 'V' then 'reventa' when 'X' then 'preparacion' else 'plato' end
   from unnest(array['R', 'B', 'D', 'S', 'U', 'V', 'X', 'N', 'C', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'Z', 'K1', 'K2', 'K3', 'K4', 'K5', 'K6', 'Y', 'T', 'W']) k;
@@ -200,9 +210,19 @@ begin
      and pg_temp.hacer('Y', 'R 0.5 porcion', '1 porcion', 'pescado')->>'resultado' = 'publicada'
      and pg_temp.no(pg_temp.hacer('W', 'Y 1 porcion', '1 porcion', '-'), 'pescado');
 end $f$;
-create function pg_temp.q_alergenos_sin_confirmar() returns boolean language sql as $f$
-  select pg_temp.no(pg_temp.hacer('Y', 'B 1 porcion', '1 porcion', '-'), 'falta publicar y confirmar') and pg_temp.no(pg_temp.hacer('W', 'D 1 porcion', '1 porcion', '-'), 'falta publicar y confirmar')
-     and pg_temp.hacer('C5', 'B 1 porcion')->>'resultado' = 'publicada' $f$;
+-- con la 311: declarar los del combo («ninguno» incluido) exige todo publicado y confirmado, también adentro de sus platos
+create function pg_temp.q_sin_confirmar() returns boolean language plpgsql as $f$
+begin
+  if pg_temp.hacer('Y', 'B 1 porcion', '1 porcion', '-') ? 'error' then return false; end if;      -- B no declara la suya, pero todo lo que lleva está confirmado
+  perform pg_temp.confirmar('IG', false);
+  if not coalesce(pg_temp.hacer('W', 'B 1 porcion', '1 porcion', '-')->>'error' like 'P0311:%IG 312%', false) then return false; end if;
+  if not coalesce(pg_temp.hacer('W', 'Y 0.5 porcion', '1 porcion', '-')->>'error' like 'P0311:%IG 312%', false) then return false; end if;   -- a dos niveles
+  if pg_temp.hacer('W', 'B 1 porcion') ? 'error' then return false; end if;                       -- «por confirmar» se publica
+  perform pg_temp.confirmar('IG', true);
+  return pg_temp.hacer('W', 'B 1 porcion', '1 porcion', '-')->>'resultado' = 'publicada';
+end $f$;
+create function pg_temp.q_sin_publicar_ale() returns boolean language sql as $f$
+  select coalesce(pg_temp.hacer('W', 'D 1 porcion', '1 porcion', '-')->>'error' like 'P0311:%Ficha Ficticia D 312%', false) $f$;
 create function pg_temp.tipo(p_ficha text, p_tipo text) returns jsonb language sql as $f$
   select pg_temp.como('OW', format('public.recetario_receta_guardar(%L, %L, ''cocina'', %L)', pg_temp.k(p_ficha), 'Ficha Ficticia ' || p_ficha || ' 312', p_tipo)) $f$;
 create function pg_temp.q_tipo_cambia() returns boolean language plpgsql as $f$
@@ -244,12 +264,21 @@ begin
   if pg_temp.como('OW', format('public.recetario_local_activar(%L, ''p312a'', false)', pg_temp.k('B'))) ? 'error' or pg_temp.confiable() <> 0 then return false; end if;
   return not (pg_temp.como('OW', format('public.recetario_local_activar(%L, ''p312a'', true)', pg_temp.k('B'))) ? 'error') and pg_temp.confiable() = 0.5;
 end $f$;
-create function pg_temp.q_deshecha() returns boolean language plpgsql as $f$   -- alérgenos: una versión deshecha del componente no cuenta como confirmada
+create function pg_temp.q_deshecha() returns boolean language plpgsql as $f$   -- se deshace la v2 sin pescado: vale la v1, que lo lleva. «Ninguno» no pasa; «pescado», sí
 declare v jsonb;
 begin
-  v := pg_temp.hacer('D', 'IG 50 g', '1 porcion', '-'); if v ? 'error' then return false; end if;
+  if pg_temp.hacer('D', 'IS 50 g') ? 'error' then return false; end if;
+  v := pg_temp.hacer('D', 'IG 50 g'); if v ? 'error' then return false; end if;
+  if pg_temp.hacer('Y', 'D 1 porcion', '1 porcion', '-') ? 'error' then return false; end if;
   insert into public.inv_receta_retiros (version_id, motivo, lote_id, hecho_por) values ((v->>'version_id')::uuid, 'deshacer', pg_temp.k('L1'), pg_temp.k('OW'));
-  return pg_temp.no(pg_temp.hacer('Y', 'D 1 porcion', '1 porcion', '-'), 'falta publicar y confirmar');
+  if not pg_temp.no(pg_temp.hacer('W', 'D 1 porcion', '1 porcion', '-'), 'pescado') then return false; end if;
+  return pg_temp.hacer('W', 'D 1 porcion', '1 porcion', 'pescado')->>'resultado' = 'publicada';
+end $f$;
+create function pg_temp.q_todo_deshecho() returns boolean language plpgsql as $f$   -- se deshace la única versión: el plato está sin publicar y no se declara nada
+declare v jsonb := pg_temp.hacer('D', 'IG 50 g');
+begin
+  insert into public.inv_receta_retiros (version_id, motivo, lote_id, hecho_por) values ((v->>'version_id')::uuid, 'deshacer', pg_temp.k('L1'), pg_temp.k('OW'));
+  return coalesce(pg_temp.hacer('W', 'D 1 porcion', '1 porcion', '-')->>'error' like 'P0311:%Ficha Ficticia D 312%', false) and not (pg_temp.hacer('W', 'D 1 porcion') ? 'error');
 end $f$;
 -- el costo (309). R = 190 g de PG; una porción de B = 100 g; PG: ₡5,5 el kilo
 create function pg_temp.costo(p_codigo text, p_fecha date default null) returns jsonb language sql as $f$
@@ -367,7 +396,6 @@ begin
     ('q_directo', 'C12 la regla vale también para un insert directo'),
     ('q_rinde_despues', 'C13 si el componente deja de rendir en porciones, no se publica (ni el combo, ni el componente)'),
     ('q_alergenos', 'C14 los alérgenos del componente suben al combo, también a dos niveles'),
-    ('q_alergenos_sin_confirmar', 'C15 no se declaran alérgenos con un componente sin publicar o sin confirmar; por confirmar, sí se publica'),
     ('q_tipo_cambia', 'C16 un plato que está en otro o lleva otro no cambia de tipo'),
     ('q_jefe', 'C17 el jefe lo elige y lo envía; el dueño ve el aviso y lo publica con la media porción'),
     ('q_jefe_no', 'C18 el jefe no puede mandar otra unidad, un plato sin rinde, a sí mismo ni un plato en una preparación'),
@@ -378,11 +406,14 @@ begin
     ('q_salio', 'C23 un plato que ya salió del combo puede cambiar de rinde y de tipo'),
     ('q_vivo', 'C24 un borrador y una versión que empieza después sí lo frenan'),
     ('q_baja', 'C25 componente dado de baja o sacado de uso en el local: incompleto en Salud, dicho por nombre, y no se ofrece'),
-    ('q_deshecha', 'C26 una versión deshecha del componente no confirma sus alérgenos'),
+    ('q_sin_confirmar', 'A01 con un ingrediente del componente sin confirmar no se declaran los del combo (tampoco a dos niveles); por confirmar, sí se publica'),
+    ('q_sin_publicar_ale', 'A02 con un componente sin publicar no se declaran'),
+    ('q_deshecha', 'A03 versión deshecha del componente: cuentan los alérgenos de la que vale'),
+    ('q_todo_deshecho', 'A04 componente con su única versión deshecha: no se declaran'),
     ('q_costo', 'F01 costo del combo, a mano: enteras, medias y combo dentro de combo, cada cosa una vez'),
     ('q_costo_unidades', 'F02 costo: vuelve a valer un componente que rinde 8 «ud»: incompleto, nunca 1/8'),
     ('q_costo_baja', 'F03 costo: componente dado de baja: incompleto; un día pasado no cambia')) x(q, caso)
-    where left(x.caso, 1) <> 'F' or to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null loop
+    where (left(x.caso, 1) <> 'F' or to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null) and (left(x.caso, 1) <> 'A' or pg_temp.con311()) loop
     begin v := pg_temp.sin_rastro(c.q); v_e := null; exception when others then v := false; v_e := left(sqlstate || ': ' || sqlerrm, 200); end;
     perform pg_temp.r(c.caso, v, v_e);
   end loop;
@@ -412,15 +443,18 @@ insert into _mut312 values
  ('m27 la baja general no se mira', 'public._recetario_plato_de_baja(uuid,text,date)', 'and not r.activa', 'and false', 'q_baja'),
  ('m28 la baja del local no se mira', 'public._recetario_plato_de_baja(uuid,text,date)', 'and not l.activa', 'and false', 'q_baja'),
  ('m29 Salud no mira la baja', 'public.inv_recetas_salud(text,integer)', 'where public._recetario_plato_de_baja(p.id, p_local, v_hoy)', 'where false', 'q_baja'),
- ('m30 alérgenos de una versión deshecha', 'public._recetario_publica_plato()', 'where w.id = public._recetario_vigente(r.id, new.location_id, public._recetario_hoy())', 'where w.receta_id = r.id and w.estado = ''publicada''', 'q_deshecha'),
  ('m31 costo: 8 «ud» como 8 porciones', 'public.inv_receta_costos(text,date,uuid)', '(s.tipo = ''plato'' and s.rinde_unidad <> ''porcion'')', 'false', 'q_costo_unidades'),
  ('m32 costo: la tanda se cuenta igual', 'public.inv_receta_costos(text,date,uuid)', '(s.rinde_unidad = ''porcion'' and not public._recetario_plato_de_baja(s.id, p_local, v_f))', 'true', 'q_costo_baja'),
  ('m33 costo: la baja no se mira', 'public.inv_receta_costos(text,date,uuid)', 'when s.tipo = ''plato'' and public._recetario_plato_de_baja(s.id, p_local, v_f) then', 'when false then', 'q_costo_baja'),
  ('m34 costo: la baja de hoy cambia el pasado', 'public._recetario_plato_de_baja(uuid,text,date)', 'and p_dia >= public._recetario_hoy()', '', 'q_costo_baja'),
  ('m16 el combo se publica con un componente sin porciones', 'public._recetario_publica_plato()', 'and public._recetario_plato_porciones(r.id, new.location_id) is null', 'and false', 'q_rinde_despues'),
  ('m17 el componente cambia de rinde estando en un combo', 'public._recetario_publica_plato()', 'if new.rinde_unidad is distinct from ''porcion'' or new.rinde_cantidad is null then', 'if false then', 'q_rinde_despues'),
- ('m18 alérgenos: solo los propios', 'public._recetario_alergenos_derivados(uuid)', 'where l.subreceta_id is not null and vs.nivel < 5', 'where false and l.subreceta_id is not null and vs.nivel < 5', 'q_alergenos'),
- ('m19 alérgenos declarados sin confirmar los del componente', 'public._recetario_publica_plato()', 'if new.alergenos is not null then', 'if false then', 'q_alergenos_sin_confirmar'),
+ ('m18 alérgenos: solo los propios (246)', 'public._recetario_alergenos_derivados(uuid)', 'where l.subreceta_id is not null and vs.nivel < 5', 'where false and l.subreceta_id is not null and vs.nivel < 5', 'q_alergenos'),
+ ('n18 alérgenos: solo los propios (311)', 'public._recetario_alergenos_arbol(uuid[],uuid[],text)', 'join m on m.sub = l.subreceta_id', 'join m on false', 'q_alergenos'),
+ ('n19 no baja a los platos', 'public._recetario_alergenos_arbol(uuid[],uuid[],text)', 'join m on m.sub = l.subreceta_id', 'join m on m.sub = l.subreceta_id and m.sub not in (select id from public.inv_recetas where tipo = ''plato'')', 'q_sin_confirmar'),
+ ('n20 no mira lo sin publicar', 'public._recetario_alergenos_arbol(uuid[],uuid[],text)', 'case when not m.publicada then m.sub end', 'null::uuid', 'q_sin_publicar_ale'),
+ ('n21 publicar no pregunta qué falta', 'public.recetario_version_publicar(uuid,timestamptz)', 'if v.alergenos is not null and exists (select 1 from public._recetario_alergenos_faltan(', 'if false and exists (select 1 from public._recetario_alergenos_faltan(', 'q_todo_deshecho'),
+ ('n22 vale la deshecha', 'public._recetario_vigente(uuid,text,date)', 'where t.version_id = v.id and t.anulado_en is null and t.motivo = ''deshacer''', 'where false and t.version_id = v.id', 'q_deshecha'),
  ('m20 cambia de tipo estando en otro', 'public._recetario_tipo_plato()', 'if old.tipo <> ''plato'' or new.tipo = ''plato'' then', 'if true then', 'q_tipo_cambia'),
  ('m21 el jefe manda cualquier cosa', 'public._recetario_contenido_normalizar(uuid,jsonb)', 'v_nom := public._recetario_plato_error(p_receta, (x->>''subreceta_id'')::uuid, v_u, v_cant, null);', 'v_nom := null;', 'q_jefe_no'),
  ('m22 la revisión no dice que es un plato', 'public._recetario_contenido_json(jsonb)', '''subreceta_tipo'', s.tipo,', '', 'q_jefe'),
@@ -429,6 +463,7 @@ do $mut$
 declare m record; v_def text; v boolean; v_e text;
 begin
   if to_regprocedure('public.inv_receta_costos(text,date,uuid)') is null then delete from _mut312 where q like 'q_costo%'; end if;
+  delete from _mut312 where case when pg_temp.con311() then mut like 'm18%' else mut like 'n%' end;
   for m in select * from _mut312 order by mut loop
     v := null; v_e := '';
     begin
@@ -475,14 +510,15 @@ begin
 end $p2$;
 
 do $fin$
-declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text; c boolean := to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null; v_en int := 29; v_em int := 30;
+declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text; c boolean := to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null; v_en int := 27; v_em int := 28;
 begin
-  if c then v_en := 32; v_em := 34; end if;
+  if c then v_en := v_en + 3; v_em := v_em + 4; end if;
+  if pg_temp.con311() then v_en := v_en + 4; v_em := v_em + 4; end if;
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || detalle || ']', ''), ' | ') filter (where not ok) into v_ok, v_n, v_mal from _r312;
   select count(*) filter (where cae), string_agg(mut, ' | ') filter (where cae is not true) into v_mut, v_mm from _m312;
   if v_ok < v_n or v_n <> v_en or v_mut <> v_em then
     raise exception '312-FALLAN: % de % (esperados %) · % · mutaciones que muerden % de % · % · P2 %', v_ok, v_n, v_en, v_mal, v_mut, v_em, v_mm, current_setting('t312.p2', true);
   end if;
-  raise exception '312-OK: % de % · % mutaciones muerden · % · P2 %', v_ok, v_n, v_mut, case when c then 'con la 309' else 'sin la 309' end, current_setting('t312.p2', true);
+  raise exception '312-OK: % de % · % mutaciones muerden · % · P2 %', v_ok, v_n, v_mut, case when c then 'con' else 'sin' end || ' la 309 y ' || case when pg_temp.con311() then 'con' else 'sin' end || ' la 311', current_setting('t312.p2', true);
 end $fin$;
 rollback;

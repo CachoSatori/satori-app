@@ -3,7 +3,7 @@
 **Firma del dueño requerida** (esquema: tres disparadores y ocho funciones, más la del costo de la 309). Rama `claude/recetario-combos`. Entra por
 **merge → Branching** (regla 1). **No carga ningún combo**: eso va aparte, con datos y su propia firma.
 
-sha256 de `312_recetario_plato_en_plato.sql`: `501dad1ba6bd9b94dc201e9d65244387b497a83d9d5291fdce629d1d0229db30`
+sha256 de `312_recetario_plato_en_plato.sql`: `8d537f08b0125f514e171b93ad9716cc2c9ad8313f8f8dd19d47f09d4b0395ae`
 
 ## Qué hace y qué no
 - Una ficha de tipo plato puede llevar otros platos. La línea es la de siempre (`subreceta_id`), con la unidad fija en «porcion»
@@ -11,8 +11,8 @@ sha256 de `312_recetario_plato_en_plato.sql`: `501dad1ba6bd9b94dc201e9d65244387b
   cada ficha) recorre los platos por el mismo camino.
 - Frenos en la base, para toda vía (pantalla, importador, script): sin ciclos · 4 niveles como máximo, contando lo que cuelga de
   arriba · el plato que va adentro tiene que rendir en «porcion» · va en porciones, hasta 100 · solo lo lleva otro plato · un plato
-  que está en otro no cambia de tipo ni deja de rendir en porciones · no se declaran alérgenos si los de un plato que lleva no
-  están publicados y confirmados.
+  que está en otro no cambia de tipo ni deja de rendir en porciones.
+- **Alérgenos:** sin regla propia. Vale la de la 311 (#653), que ya baja por los platos: la 312 no la repite ni la cambia.
 - «Está en otro» cuenta lo vivo: borradores, la versión que vale hoy y la que empieza después. Lo que ya salió queda libre.
 - Componente sin publicar, incompleto, **dado de baja o sacado de uso en el local**: el combo queda **incompleto** en Salud y en el costo.
 - **Se publica de a uno por vez** (candado de toda la marca, 5 s de espera) y el árbol se vuelve a mirar con el candado tomado: dos
@@ -24,7 +24,7 @@ sha256 de `312_recetario_plato_en_plato.sql`: `501dad1ba6bd9b94dc201e9d65244387b
 ## Orden
 Después de la 307 **y de la 309** (#648). Si la 309 no estuviera, la 312 avisa y sigue: frenar trabaría Branching para todos. Ese
 hueco lo cierra `src/shared/api/recetarioCombos.contrato312.test.ts`: la 309 tendría que renumerarse por encima de la 312 y el Gate no
-la deja pasar sin las dos reglas. Si está pero cambió, la guarda se para. No depende de la 308, la 310 ni la 311. **R16:** si la 312 entra antes que alguna de esas, la que quede atrás se
+la deja pasar sin las dos reglas. Si está pero cambió, la guarda se para. **Orden fijo: 308, 309, 310, 311, 312.** Sin la 311 también avisa y sigue: cuando entre, cubre los combos. **R16:** si la 312 entra antes que alguna de esas, la que quede atrás se
 renumera. Conviene mergear en orden.
 
 ## Antes (solo lectura en PROD `yiczgdtirrkdvohdquzf`)
@@ -53,9 +53,10 @@ renumera. Conviene mergear en orden.
 3. Mismos conteos que antes en `inv_recetas`, `inv_receta_versiones` e `inv_receta_lineas`. «Salud» con los mismos porcentajes.
 
 ## Prueba
-`scripts/sql/312_pruebas.py` (Postgres 16 local): con la 309, 32 de 32 casos y 34 de 34 mutaciones; sin la 309, 29 y 30. Dos sesiones
+`scripts/sql/312_pruebas.py` (Postgres 16 local): con la 309 y la 311, que es el orden de verdad, 34 de 34 casos y 36 de 36
+mutaciones; solo con la 309, 30 y 32; sin ninguna, 27 y 28. Dos sesiones
 reales, `scripts/sql/312_concurrencia.py`: 7 de 7, con dos mutaciones que dejan entrar el ciclo. P2 con 199 recetas + 30 combos, 700
-códigos y 16 000 líneas de venta: lista del jefe 363 ms, Salud 65 ms, guardar un combo de 10 platos 15 ms (meta 2 000).
+códigos y 16 000 líneas de venta: lista del jefe 367 ms, Salud 79 ms, guardar un combo de 10 platos 18 ms (meta 2 000).
 Las baterías 246 (sus 27 casos), 248, 292 y 298 dan lo mismo con y sin la 312. La de la 309 se corre ANTES de la 312: después, sus
 fichas en círculo ya no se pueden publicar (con ese disparador apagado da 103 de 103) y el ancla de su mutación m13 cambió.
 

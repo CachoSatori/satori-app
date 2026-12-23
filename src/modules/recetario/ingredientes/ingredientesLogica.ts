@@ -546,12 +546,12 @@ export interface Reconciliado { elecciones: Elecciones; cambiando: ReadonlySet<s
  *  · Lo que otra persona ligó, cambió o deshizo pierde la decisión (si no, se pisaría lo suyo sin avisar).
  *  · Si cambió la medida de un producto elegido, su número se borra, la fila se desmarca y se vuelve a preguntar.
  *  · Lo que venía marcado solo y ya no propone lo mismo queda sin marcar.
- * `antes.visto` null = primera lectura. `propios`: lo que ligó nuestro propio lote sin respuesta.
+ * `antes.visto` null = primera lectura. `fijas`: las del envío en duda, no se tocan. `nuestros`: lo que cambió un envío propio.
  */
 export function reconciliar(antes: { filas: readonly FilaIngrediente[]; visto: ReadonlyMap<string, string> | null }, ahora: Lectura,
-  e: Elecciones, cambiando: ReadonlySet<string>, propios: ReadonlySet<string> = new Set()): Reconciliado {
+  e: Elecciones, cambiando: ReadonlySet<string>, { fijas = new Set(), nuestros = new Set() }: { fijas?: ReadonlySet<string>; nuestros?: ReadonlySet<string> } = {}): Reconciliado {
   const visto = huellas(ahora.vinculos.ingredientes)
-  const tocado = (id: string) => antes.visto !== null && !propios.has(id) && (antes.visto.get(id) ?? '') !== (visto.get(id) ?? '')
+  const tocado = (id: string) => antes.visto !== null && !fijas.has(id) && !nuestros.has(id) && (antes.visto.get(id) ?? '') !== (visto.get(id) ?? '')
   const deOtro = new Set<string>(), medida: string[] = [], cambiaron: string[] = []
   const quedan = new Map<string, Eleccion>()
   for (const [id, x] of e) {
@@ -564,6 +564,7 @@ export function reconciliar(antes: { filas: readonly FilaIngrediente[]; visto: R
   const vieja = new Map(antes.filas.map(f => [f.ing.id, f]))
   for (const f of filas) {
     const id = f.ing.id; const x = quedan.get(id)
+    if (fijas.has(id)) continue
     if (x?.edicion) {
       let otra = false
       const ps = x.edicion.productos.map(y => {
@@ -601,10 +602,11 @@ export const recordar = (m: Revisados, v: Vinculos): Revisados =>
 export const vigentesDe = (m: Revisados, v: Vinculos): ReadonlyMap<string, number> =>
   new Map([...m].flatMap(([k, x]) => (v.lotes.some(l => l.id === x.lote) ? [[k, x.pct] as const] : [])))
 /** Lo que quedó con otro «Se aprovecha» que el que se veía: se dice, con el número que guardó la base. */
-export const aprovechaDistinto = (visto: ReadonlyMap<string, number>, ligados: ReadonlySet<string>, v: Vinculos): { insumoId: string; producto: string; pct: number }[] =>
+export const aprovechaDistinto = (mandado: ReadonlyMap<string, Edicion>, lote: string, v: Vinculos): { insumoId: string; producto: string; pct: number }[] =>
   v.ingredientes.flatMap(w => {
-    const antes = visto.get(`${w.insumoId}|${w.productoId}`); const pct = Number((w.rendimiento * 100).toFixed(4))
-    return antes === undefined || !ligados.has(w.insumoId) || antes === pct ? [] : [{ insumoId: w.insumoId, producto: w.producto ?? '', pct }]
+    const x = w.lote === lote ? mandado.get(w.insumoId)?.productos.find(p => p.id === w.productoId) : undefined
+    const pct = Number((w.rendimiento * 100).toFixed(4))
+    return !x || x.aprovecha !== null || x.aprovechaAntes === pct ? [] : [{ insumoId: w.insumoId, producto: w.producto ?? '', pct }]
   })
 
 /** Buscador: todas las palabras, sin acentos ni mayúsculas. */

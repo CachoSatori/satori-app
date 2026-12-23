@@ -6,7 +6,10 @@
 import type { Elecciones } from './ventaLogica'
 
 export interface Pendiente {
-  lote: string; firma: string; filas: Record<string, unknown>[]; lista: 'sinDecidir' | 'decididos'
+  lote: string; filas: Record<string, unknown>[]
+  /** Con este mismo id se mandaron contenidos distintos: la base se queda con el primero que llega. */
+  mezcla: boolean
+  lista: 'sinDecidir' | 'decididos'
   visto: ReadonlyMap<string, string>; deOtro: string[]; conDecision: number
 }
 export interface Borrador { elecciones: Elecciones; pendiente: Pendiente | null; visto: ReadonlyMap<string, string> | null }

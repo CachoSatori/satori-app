@@ -10,10 +10,12 @@ const RAPIDOS = ['100', '90', '80', '75', '70', '60']
 const NOMBRE_TIPO: Record<TipoPregunta, string> = { con_que_producto: 'con qué lo hacen', peso_litro: 'cuánto pesa 1 litro', peso_unidad: 'cuánto pesa 1 unidad', ml_unidad: 'cuántos ml tiene 1 unidad' }
 const BASE_TXT = { g: 'gramos', ml: 'mililitros', ud: 'unidades' } as const
 
-export default function FilaLigar({ f, e, cambio, productos, lista, marcada, puedeAprovecha, ocupado, sinSenal, onMarcar, onEditar, onPreguntar, onRetirar, onCancelar }: {
+export default function FilaLigar({ f, e, cambio, enDuda, productos, lista, marcada, puedeAprovecha, ocupado, sinSenal, onMarcar, onEditar, onPreguntar, onRetirar, onCancelar }: {
   f: FilaIngrediente; e: Edicion | null; productos: ReadonlyMap<string, Producto>; lista: readonly Producto[]
   /** Venía marcada sola y la sugerencia cambió al releer. */
   cambio: boolean
+  /** Se mandó y todavía no se sabe si entró: no se toca. */
+  enDuda: boolean
   marcada: boolean; puedeAprovecha: boolean; ocupado: boolean; sinSenal: boolean
   onMarcar: (si: boolean) => void
   /** `marca`: true = además marcarla; false = desmarcarla; sin él, queda como estaba (salvo que el número no sirva). */
@@ -65,6 +67,7 @@ export default function FilaLigar({ f, e, cambio, productos, lista, marcada, pue
           <b>{ing.nombre}</b> <span className="ing-gris">({ing.base})</span>
           <span className="ing-gris"> · {ing.fichas === 1 ? '1 ficha' : `${ing.fichas} fichas`}{ing.frena !== null && <> · frena {numero(ing.frena * 100, 1)} % de la venta</>}</span>
         </div>
+        {enDuda && <div className="ing-falta" data-testid="ing-fija">Mandado: falta saber si entró.</div>}
         {f.dijo && (
           <div className="ing-dijo" data-testid="ing-dijo">{f.dijo}{delJefe && (
             <>: {delJefe.productos.map(x => `${productos.get(x.id)?.nombre ?? ''}${x.datoDelJefe && x.dato ? ` (${x.dato})` : ''}`).join(' + ')}. Elegiste otra cosa.{' '}

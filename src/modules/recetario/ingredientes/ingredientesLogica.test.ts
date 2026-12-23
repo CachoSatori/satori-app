@@ -177,7 +177,7 @@ describe('reconciliar · qué decisiones siguen valiendo al releer', () => {
   })
   it('otra persona lo ligó: la decisión se cae y se informa; si lo ligó nuestro lote, no', () => {
     expect(reconciliar({ filas: [], visto: visto([]) }, lee([PROD()], [VIN()]), con({}), new Set())).toMatchObject({ deOtro: ['i1'], elecciones: new Map() })
-    expect(reconciliar({ filas: [], visto: visto([]) }, lee([PROD()], [VIN()]), con({}), new Set(), new Set(['i1'])).deOtro).toEqual([])
+    expect(reconciliar({ filas: [], visto: visto([]) }, lee([PROD()], [VIN()]), con({}), new Set(), { nuestros: new Set(['i1']) }).deOtro).toEqual([])
     expect(reconciliar({ filas: [], visto: visto([VIN()]) }, lee([PROD()], [VIN({ id: 'v2' })]), new Map(), new Set(['i1']))).toMatchObject({ deOtro: ['i1'], cambiando: new Set() })
   })
   it('cambió la medida del producto elegido: borra el número, desmarca y lo dice; también el de uno ya ligado y el contenido de «1 unidad»', () => {

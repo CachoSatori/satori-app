@@ -8,8 +8,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { saludCruda } from '../../modules/recetario/salud/saludFicticia.testutil'
 import { motivoTexto } from '../../modules/recetario/venta/ventaLogica'
 
-const H = vi.hoisted(() => ({ data: null as unknown, error: null as unknown, cuelga: false }))
-vi.mock('./supabase', () => ({ supabase: { rpc: () => (H.cuelga ? new Promise(() => {}) : Promise.resolve({ data: H.data, error: H.error })) } }))
+const H = vi.hoisted(() => ({ data: null as unknown, error: null as unknown, cuelga: false, corte: null as AbortSignal | null }))
+vi.mock('./supabase', () => ({ supabase: { rpc: () => ({ abortSignal: (s: AbortSignal) => {
+  H.corte = s
+  return H.cuelga ? new Promise(() => {}) : Promise.resolve({ data: H.data, error: H.error })
+} }) } }))
 import { COLS_FICHAS_VENTA, COLS_PRODUCTOS_VENTA, leerSalud, ligarVenta, TOPE_ESCRIBIR_MS, trajoPlata } from './recetarioVinculos'
 
 const raiz = path.resolve(__dirname, '../../..')
@@ -52,11 +55,14 @@ describe('contrato 298 — salud y ligar lo que se vende', () => {
 })
 
 describe('una respuesta que nunca llega', () => {
-  it('ligar vence y contesta «no se sabe» (red), no «no cambió nada»', async () => {
+  it('ligar vence, cancela el pedido y contesta «no se sabe» (red), no «no cambió nada»', async () => {
     vi.useFakeTimers(); H.cuelga = true
     try {
       const r = ligarVenta('lote', 'l', [])
-      await vi.advanceTimersByTimeAsync(TOPE_ESCRIBIR_MS)
+      await vi.advanceTimersByTimeAsync(TOPE_ESCRIBIR_MS - 1)
+      expect(H.corte!.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(H.corte!.aborted).toBe(true)
       expect(await r).toMatchObject({ ok: false, red: true })
     } finally { vi.useRealTimers(); H.cuelga = false }
   })

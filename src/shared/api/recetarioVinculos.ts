@@ -30,20 +30,22 @@ export function trajoPlata(d: unknown): boolean {
   return clavesDePlata(d).some(k => !CLAVES_SIN_PLATA.includes(k)) || (g?.subieron_de_costo ?? null) !== null
 }
 
-/** Topes: una conexión colgada no contesta ni falla. Vencido, no se sabe si entró (`red`): la pantalla lo comprueba. */
+/** Topes: una conexión colgada no contesta ni falla. Vencido, se cancela el pedido, pero puede haber salido: no se sabe si entró (`red`): la pantalla lo comprueba. */
 export const TOPE_LEER_MS = 20_000
 export const TOPE_ESCRIBIR_MS = 30_000
 const VENCIDO = { ok: false, error: 'No llegó la respuesta a tiempo: probá de nuevo.', red: true } as const
-function conTope<T, V>(p: Promise<T>, ms: number, vencido: V): Promise<T | V> {
+function conTope<T, V>(p: Promise<T>, ms: number, vencido: V, cortar?: () => void): Promise<T | V> {
   let t: ReturnType<typeof setTimeout>
-  return Promise.race([p, new Promise<V>(r => { t = setTimeout(() => r(vencido), ms) })]).finally(() => clearTimeout(t))
+  return Promise.race([p, new Promise<V>(r => { t = setTimeout(() => { r(vencido); cortar?.() }, ms) })]).finally(() => clearTimeout(t))
 }
 
-const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, ms = TOPE_LEER_MS): Promise<Res<T>> =>
-  conTope(pedir(fn, args, porDefecto, leer), ms, VENCIDO)
-async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<Res<T>> {
+const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, ms = TOPE_LEER_MS): Promise<Res<T>> => {
+  const c = new AbortController()
+  return conTope(pedir(fn, args, porDefecto, leer, c.signal), ms, VENCIDO, () => c.abort())
+}
+async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, corte: AbortSignal): Promise<Res<T>> {
   try {
-    const { data, error } = await sb.rpc(fn, args)
+    const { data, error } = await sb.rpc(fn, args).abortSignal(corte)
     if (error) return { ok: false, ...errorEnPalabras(error, porDefecto) }
     if (trajoPlata(data)) return { ok: false, error: TRAJO_PLATA }
     const v = leer(data)

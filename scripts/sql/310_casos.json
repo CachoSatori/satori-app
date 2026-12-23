@@ -1,0 +1,18 @@
+{
+  "_que_es": "Los 12 casos a mano de la cuenta de «Qué pedir» (mig 310). Los lee la batería SQL (310_pruebas.py: la función tiene que dar esto) y la prueba de pantalla (QuePedir.casos.render.test.tsx: con esto, la pantalla tiene que mostrar «pantalla»). Todo ficticio.",
+  "_supuestos": "Hoy = lunes 2026-12-14. Personas por día: 100 (sábado 200) → 3 200 en 28 días. Pescado: pide de lunes a sábado, llega el mismo día. Verdura: lunes y jueves, tarda 1 día. Abarrotes: lunes, tarda 1 día.",
+  "casos": [
+    { "caso": "1 pescado: ideal 200 personas × 100 g = 20 kg, hay 5", "proveedor": "PF", "producto": "A", "unidad": "g", "factor": 1000, "suelto": true, "hay": 5000, "palabra": "aproximado", "pedir": 15, "aviso": null, "pantalla": "15" },
+    { "caso": "2 hay de más: nunca negativo", "proveedor": "PF", "producto": "A", "unidad": "g", "factor": 1000, "suelto": true, "hay": 25000, "palabra": "aproximado", "pedir": 0, "aviso": null, "pantalla": "0" },
+    { "caso": "3 medio kilo hacia abajo: faltan 1,7 kg y 2 pasa la vida útil", "proveedor": "PF", "producto": "B", "unidad": "g", "factor": 1000, "suelto": true, "hay": 300, "palabra": "aproximado", "pedir": 1.5, "aviso": "hacia_abajo", "pantalla": "1,5" },
+    { "caso": "4 tope: 5 días pedirían 50 kg; en 3 días se gastan 30, hay 2", "proveedor": "PV", "producto": "V", "unidad": "g", "factor": 1000, "suelto": true, "hay": 2000, "palabra": "aproximado", "pedir": 28, "aviso": "tope_corto", "pantalla": "28" },
+    { "caso": "5 unidades: en 3 días 6, hay 1,5 → 4,5 → 4", "proveedor": "PV", "producto": "U", "unidad": "ud", "factor": 1, "suelto": false, "hay": 1.5, "palabra": "aproximado", "pedir": 4, "aviso": "tope_corto", "pantalla": "4" },
+    { "caso": "6 bloques de 2 kg sin tope: 1 125 personas × 10 g = 11,25 kg, hay 1 → 5,1 → 6", "proveedor": "PA", "producto": "K", "unidad": "g", "factor": 2000, "suelto": false, "hay": 1000, "palabra": "aproximado", "pedir": 6, "aviso": null, "pantalla": "6" },
+    { "caso": "7 cajas de 12: 22,5 unidades → 1,9 → 2", "proveedor": "PA", "producto": "C", "unidad": "ud", "factor": 12, "suelto": false, "hay": 0, "palabra": "aproximado", "pedir": 2, "aviso": null, "pantalla": "2" },
+    { "caso": "8 caja de 5 kg y en 3 días se gastan 3: no hay número", "proveedor": "PV", "producto": "G", "unidad": "g", "factor": 5000, "suelto": false, "hay": 0, "palabra": "aproximado", "pedir": null, "aviso": "no_entra", "pantalla": "" },
+    { "caso": "9 a ojo porque varía mucho: nunca un número", "proveedor": "PF", "producto": "Z", "unidad": "g", "factor": 1000, "suelto": true, "hay": 0, "palabra": "a_ojo", "motivo": "varia_mucho", "pedir": null, "aviso": null, "pantalla": "" },
+    { "caso": "10 a ojo porque se compra poco: 7 días en 28", "proveedor": "PF", "producto": "S", "unidad": "g", "factor": 1000, "suelto": true, "hay": 0, "palabra": "a_ojo", "motivo": "poco_frecuente", "pedir": null, "aviso": null, "pantalla": "" },
+    { "caso": "11 sin datos: 2 compras en 90 días", "proveedor": "PF", "producto": "N", "unidad": "g", "factor": 1000, "suelto": true, "hay": 0, "palabra": "sin_datos", "pedir": null, "aviso": null, "pantalla": "" },
+    { "caso": "12 sin «Hay» no hay número", "proveedor": "PF", "producto": "A", "unidad": "g", "factor": 1000, "suelto": true, "hay": null, "palabra": "aproximado", "pedir": null, "aviso": null, "pantalla": "" }
+  ]
+}

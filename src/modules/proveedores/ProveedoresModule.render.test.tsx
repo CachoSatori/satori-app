@@ -437,3 +437,14 @@ describe('/proveedores — aviso de dólares afuera del total (verificador #592)
     api.leerAplicaciones.mockResolvedValue([])
   })
 })
+
+describe('/proveedores — «Pedidos» (mig 310): días de pedido, para owner, contador y manager; el cajero no', () => {
+  it.each([['owner', true], ['contador', true], ['manager', true], ['cajero', false]] as const)('%s: %s', async (rol, ve) => {
+    H.rol = rol; H.misLocales = ['local-a']
+    api.leerProveedores.mockResolvedValue([sup('A1')]); api.leerPagosProveedores.mockResolvedValue([])
+    const { container } = pintar('/proveedores?p=A1')
+    await waitFor(() => expect(container.querySelector('[data-seccion="datos"]')).not.toBeNull())
+    if (ve) await waitFor(() => expect(container.querySelector('[data-seccion="pedidos"]')).not.toBeNull())
+    else { await new Promise(r => setTimeout(r, 50)); expect(container.querySelector('[data-seccion="pedidos"]')).toBeNull() }
+  })
+})

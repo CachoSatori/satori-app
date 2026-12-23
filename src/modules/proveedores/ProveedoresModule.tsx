@@ -19,6 +19,7 @@ import AltaProveedor from '../../shared/AltaProveedor'
 import EditarProveedor from './EditarProveedor'
 import MarcaFacturaElectronica from './MarcaFacturaElectronica'
 import CuentasReceptor from './CuentasReceptor'
+import DiasDePedido from './DiasDePedido'
 import BotonesReenvio from './BotonesReenvio'
 import { PagoFoto } from '../cash/CashProveedores'
 import { deactivateSupplier, sendPagoProveedorEmail } from '../../shared/api/cash'
@@ -282,6 +283,10 @@ function Ficha({ datos, id, permisos, rol, usuario, volver, recargar }: {
         <CuentasReceptor key={`cr-${s.id}`} supplierId={s.id} rol={rol} />
       </Seccion>
 
+      {/* (mig 310) días de pedido y demora: con días, el proveedor sale en «Qué pedir». Owner, contador y manager de su local */}
+      {permisos.facturas && local && s.is_active && (
+        <Seccion titulo="Pedidos" id="pedidos"><DiasDePedido key={`dp-${s.id}-${local}`} supplierId={s.id} local={local} /></Seccion>
+      )}
       {permisos.historialPagos && <Agenda datos={datos} s={s} />}
       {permisos.porPagar && <PorPagar datos={datos} s={s} permisos={permisos} recargar={recargar} />}
       {permisos.cuentaCorriente && local && <CuentaCorrienteFicha key={`cc-${local}`} s={s} local={local} />}

@@ -337,3 +337,24 @@
 .sinc p, .sinc h3 { margin: 0; }
 .sinc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .sinc-filtros { flex-wrap: wrap; }
+
+/* 310 · «Qué pedir»: una tarjeta por producto, casilleros de 44 px, 390 px primero. */
+.qp-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.qp-fila { border: 1px solid var(--c-linea); border-radius: 8px; padding: 0.65rem 0.75rem; display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+.qp-fila p, .qp-nombre { overflow-wrap: anywhere; }
+.qp-casillas { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.4rem 0.8rem; }
+.qp-casilla { display: flex; align-items: center; gap: 0.3rem; font-size: 0.85rem; }
+.qp-casilla input { width: 5rem; min-height: 44px; padding: 0.3rem 0.5rem; font-size: 1.1rem; text-align: right; border: 1px solid var(--c-linea); border-radius: 6px; font-variant-numeric: tabular-nums; }
+.qp-casilla input[aria-invalid] { border-color: var(--c-laca); }
+.qp-nose { display: flex; align-items: center; gap: 0.35rem; min-height: 44px; font-size: 0.85rem; }
+.qp-nose input { width: 22px; height: 22px; margin: 0; }
+.qp-aviso { color: var(--c-laca); }
+.qp-reciente { color: var(--c-oro-texto); }
+.qp-porque { margin: 0; padding: 0.5rem 0.5rem 0.5rem 1.4rem; background: var(--c-panel); border-radius: 6px; font-size: 0.82rem; line-height: 1.45; }
+.qp-fila .cnt-link { min-height: 32px; font-size: inherit; }
+.qp-mensaje { display: flex; flex-direction: column; gap: 0.5rem; }
+.qp-mensaje textarea { width: 100%; box-sizing: border-box; padding: 0.6rem; font: inherit; font-size: 0.95rem; line-height: 1.4; border: 1px solid var(--c-linea); border-radius: 6px; user-select: text; }
+.qp-resto summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--c-oro-texto); }
+.qp-sin-activar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--c-linea); font-size: 0.9rem; }
+.qp-sin-activar .cnt-link { white-space: nowrap; min-height: 44px; display: flex; align-items: center; }
+.qp-sin-activar small { color: var(--c-gris); }

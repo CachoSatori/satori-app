@@ -195,7 +195,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
     from d join w on w.receta_id = d.receta_id
     left join (public.inv_receta_duda_cierres c join public.inv_receta_versiones cv on cv.id = c.version_id)
       on c.location_id = p_local and c.clave = d.clave and c.reabierta_en is null
-     and (c.respuesta = 'no_lleva' or (cv.publicado_en, cv.numero) <= (w.publicado_en, w.numero))
+     and (c.respuesta = 'no_lleva' or ((cv.publicado_en, cv.numero) <= (w.publicado_en, w.numero)
+          and not exists (select 1 from public.inv_receta_retiros r where r.version_id = c.version_id and r.motivo = 'deshacer' and r.anulado_en is null)))
 $$;
 comment on function public._recetario_dudas(text, uuid[]) is
   'Mig 309. Las dudas de cada ficha publicada («No sé» del jefe y líneas de Drive sin cargar), también las heredadas de versiones anteriores, con el cierre que vale. Interna: no mira permisos.';

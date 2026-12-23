@@ -337,6 +337,33 @@ begin
   return pg_temp.cerrar('OW', pg_temp.duda('H23'), 'no_lleva')->>'resultado' = 'cerrada' and pg_temp.a('H23', 800, 1000);
 end $f$;
 select pg_temp.r('K09 «Ya se agregó» y después se deshace esa versión: la duda vuelve, y se puede contestar de nuevo', pg_temp.sin_rastro('pg_temp.k09()'));
+-- «Ya se agregó» en la versión 2, se deshace la 2 y el jefe manda otra cosa con la misma revisión (la 3)
+create function pg_temp.deshecha(p_resp text) returns uuid language plpgsql as $f$
+declare u record;
+begin
+  perform pg_temp.cerrar('OW', pg_temp.duda('H23'), p_resp);
+  select lote, (res->'g'->>'id')::uuid as id into u from _rev309 where k = 'H23' order by n desc limit 1;
+  perform pg_temp.c('OW', format('public.inv_receta_lote_deshacer(%L::uuid)', u.lote));
+  return u.id;
+end $f$;
+create function pg_temp.k15() returns boolean language plpgsql as $f$
+begin
+  perform pg_temp.rev('H23', 'I1 110 g', null, pg_temp.deshecha('ya_se_agrego'));
+  if not pg_temp.b('H23', 'duda_del_jefe', 'H23', 880) or pg_temp.fi(pg_temp.costos('CO', null, 'H23'), 'H23')->>'version' <> '3' then return false; end if;
+  if pg_temp.cerrar('CO', pg_temp.duda('H23'), 'ya_se_agrego')->>'resultado' <> 'cerrada' then return false; end if;
+  return pg_temp.a('H23', 880, 1000) and (select count(*) = 2 and count(*) filter (where reabierta_en is null) = 1 from public.inv_receta_duda_cierres);
+end $f$;
+select pg_temp.r('K15 «Ya se agregó», se deshace esa versión y la siguiente sale sin eso: sigue incompleta, y se puede volver a cerrar', pg_temp.sin_rastro('pg_temp.k15()'));
+create function pg_temp.k16() returns boolean language plpgsql as $f$
+begin
+  perform pg_temp.rev('H23', 'I1 100 g, I2 10 ml', null, pg_temp.deshecha('ya_se_agrego'));
+  return exists (select 1 from public.inv_receta_retiros t join public.inv_receta_versiones v on v.id = t.version_id where v.receta_id = pg_temp.k('H23') and t.motivo = 'deshacer' and t.anulado_en is not null)
+     and pg_temp.a('H23', 835, 1000) and (select count(*) = 1 from public.inv_receta_duda_cierres);
+end $f$;
+select pg_temp.r('K16 si la versión deshecha vuelve a valer, su «Ya se agregó» también', pg_temp.sin_rastro('pg_temp.k16()'));
+create function pg_temp.k17() returns boolean language plpgsql as $f$
+begin perform pg_temp.rev('H23', 'I1 110 g', null, pg_temp.deshecha('no_lleva')); return pg_temp.a('H23', 880, 1000); end $f$;
+select pg_temp.r('K17 «No lleva» sigue valiendo aunque se deshaga la versión', pg_temp.sin_rastro('pg_temp.k17()'));
 create function pg_temp.k10() returns boolean language plpgsql as $f$
 begin
   perform pg_temp.cerrar('OW', pg_temp.duda('H01'), 'no_lleva');
@@ -477,6 +504,8 @@ insert into _c309 values
  ('m57 basta con que un jefe la haya revisado alguna vez', 'D', array['where not exists (select 1 from rev where rev.version = ('], array['where not exists (select 1 from rev join public.inv_receta_versiones z on z.id::text = rev.version where z.receta_id = w.receta_id or rev.version = ('], 'pg_temp.b(''H18'', ''linea_sin_cargar'', ''H18'', 835)'),
  ('m45 una sub-receta que entró vacía cuenta como línea afuera', 'D', array['x->>''tipo'' = ''subreceta_sin_ficha'' and'], array['false and'], 'pg_temp.a(''H20'', 800, 1000)'),
  ('m46 «Ya se agregó» sigue valiendo si esa versión se deshizo', 'D', array['(c.respuesta = ''no_lleva'' or'], array['(true or'], 'pg_temp.k09()'),
+ ('m58 «Ya se agregó» de una versión deshecha vale para la siguiente (H1)', 'D', array['r.version_id = c.version_id and'], array['false and'], 'pg_temp.k15()'),
+ ('m59 un retiro anulado sigue contando', 'D', array[' and r.anulado_en is null'], array[''], 'pg_temp.k16()'),
  ('m47 el manager cierra', 'K', array['not in (''owner'', ''contador'')'], array['not in (''owner'', ''contador'', ''manager'')'], 'pg_temp.k05()'),
  ('m48 el manager reabre', 'KR', array['not in (''owner'', ''contador'')'], array['not in (''owner'', ''contador'', ''manager'')'], 'pg_temp.k05()'),
  ('m49 el segundo pisa al primero', 'K', array['if d.cierre is not null then'], array['if false then'], 'pg_temp.k04()'),
@@ -575,8 +604,8 @@ declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || left(detalle, 700) || ']', ''), ' | ') filter (where not ok) into v_ok, v_n, v_mal from _r309;
   select count(*) filter (where cae), string_agg(mut, ' | ') filter (where cae is not true) into v_mut, v_mm from _m309;
-  if v_ok < v_n or v_n <> 100 or v_mut <> 57 then
-    raise exception '309-FALLAN: % de % (esperados 100) · % · mutaciones que muerden % de 57 · % · P2 %', v_ok, v_n, v_mal, v_mut, v_mm, current_setting('t309.p2', true);
+  if v_ok < v_n or v_n <> 103 or v_mut <> 59 then
+    raise exception '309-FALLAN: % de % (esperados 103) · % · mutaciones que muerden % de 59 · % · P2 %', v_ok, v_n, v_mal, v_mut, v_mm, current_setting('t309.p2', true);
   end if;
   raise exception '309-OK: % de % · % mutaciones muerden · P2 % · rollback ok', v_ok, v_n, v_mut, current_setting('t309.p2', true);
 end $fin$;

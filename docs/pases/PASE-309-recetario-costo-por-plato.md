@@ -71,7 +71,7 @@ TypeScript) dan lo mismo: `309_pruebas.sql` A01–A10 y `costosLogica.test.ts`, 
 | Motivo | Regla | Casos |
 |---|---|---|
 | `duda_del_jefe` | **Una duda no se adivina, se cierra.** El «No sé» queda en la propuesta que se publicó y frena a la ficha y a todo lo que la lleva, en esa versión y en **todas las siguientes de ese local, la guarde quien la guarde**, hasta que el dueño o el contador la cierran | H01 a H05, H14 a H17, H23, H24 |
-| Cerrarla | «No lleva» vale para todas las versiones. «Ya se agregó», desde la que había al decirlo: si esa se deshace, la duda vuelve. La misma duda en una revisión nueva, o con otro texto, es otra | K01 a K13 |
+| Cerrarla | «No lleva» vale para todas las versiones. «Ya se agregó», desde la que había al decirlo: mientras esa siga valiendo: si se deshace, la duda vuelve también para las que se publiquen después (H1), y si vuelve a valer, el cierre también. Se puede cerrar de nuevo. La misma duda en una revisión nueva, o con otro texto, es otra | K01 a K17 |
 | `linea_sin_cargar` | Una por cada línea de Drive que quedó afuera (también el combo que lleva otro plato, §4 caso 17). No cuentan `rinde_dudoso`, `profundidad`, `sin_ingredientes`, alérgenos ni una sub-receta que entró vacía | H07, H08, H18 a H22 |
 | … salvo | Si lo primero que se publicó lo escribió la revisión de un jefe: sobre el borrador, su pantalla le hace contestar línea por línea, y lo que no sabe ya queda como duda suya | H09 |
 | `nada_se_costea` | Ninguna línea tiene cantidad costeable. Lo que «no se compra» sí vale ₡0 | H11, H12 |
@@ -81,6 +81,13 @@ TypeScript) dan lo mismo: `309_pruebas.sql` A01–A10 y `costosLogica.test.ts`, 
 **A tener en cuenta:** (1) «Ya se agregó» le cree a quien lo toca: la app no comprueba qué se agregó; por eso queda quién fue y se reabre.
 (2) `recetario_jefe_fichas` (292) no le vuelve a mostrar al jefe las dudas de una versión ya publicada: las ven dueño, contador y manager en
 «Costos». (3) Una duda en la receta base la ve cada local y la cierra por separado. (4) El manager ve qué línea de Drive falta, no su texto.
+
+**Limitaciones conocidas** (del verificador; no se arreglan acá):
+- **H2.** «Ya se agregó» con la versión que lo trae publicada **para más adelante**: la de hoy, que todavía no lo lleva, ya sale completa.
+  Hasta esa fecha, no la cierres.
+- **H3.** Si la revisión de un jefe se publica sobre el borrador importado **sin contestar** una línea de Drive, no queda duda. La pantalla del
+  jefe no deja; solo pasa llamando a la función directo.
+- **H4.** Si Drive suma una línea **después** de que el jefe revisó y se publica igual, esa línea nueva no queda como duda.
 
 ## Para otros PR (acá no se toca)
 - **Salud, `inv_recetas_salud` (298)** tiene los mismos huecos. Cambio: en el CTE `prob`, sumar por nodo con versión (a) una fila por
@@ -104,15 +111,15 @@ TypeScript) dan lo mismo: `309_pruebas.sql` A01–A10 y `costosLogica.test.ts`, 
 ## Después (solo lectura en PROD)
 1. Ledger: 1 fila `309`, `recetario_costo_por_plato`.
 2. `select proname, md5(prosrc), has_function_privilege('anon', oid, 'execute'), has_function_privilege('authenticated', oid, 'execute') from pg_proc where proname in ('inv_receta_costos', '_inv_costos_a_fecha', '_recetario_dudas', '_recetario_duda_cierre_candado', 'inv_receta_duda_cerrar', 'inv_receta_duda_reabrir') order by 1;`
-   → `_inv_costos_a_fecha` `6e90712c914bfa0392ac6cdfc2b69464`, false, false · `_recetario_duda_cierre_candado` `ba6a3e55d3e25fc03882dfb3cc7653a5`, false, false · `_recetario_dudas` `8342c12287f215bc72e0a7c6238d703d`, false, false · `inv_receta_costos` `4a94f6990b60bc85584f9a25cadbde80`, false, true ·
+   → `_inv_costos_a_fecha` `6e90712c914bfa0392ac6cdfc2b69464`, false, false · `_recetario_duda_cierre_candado` `ba6a3e55d3e25fc03882dfb3cc7653a5`, false, false · `_recetario_dudas` `5557085eaa92e4c62e36ca386bb2f6fe`, false, false · `inv_receta_costos` `4a94f6990b60bc85584f9a25cadbde80`, false, true ·
    `inv_receta_duda_cerrar` `f0c071abfaa4f188524db8128812f219`, false, true · `inv_receta_duda_reabrir` `41075a9039a6add7908525929bbec34d`, false, true.
    Tabla: `select relrowsecurity, (select count(*) from information_schema.role_table_grants where table_name = 'inv_receta_duda_cierres' and grantee in ('anon', 'authenticated')) from pg_class where oid = 'public.inv_receta_duda_cierres'::regclass;` → true, 0.
 3. El mismo SQL de «Antes» 3: igual.
 4. Con el JWT del dueño en `begin read only … rollback`: `inv_receta_costos('santa-teresa')->'cobertura'` contesta en menos de 2 s; con el de cocina, 42501.
 
 ## Pruebas
-- `python3 scripts/sql/309_pruebas.py` → **309-OK: 100 de 100 · 57 mutaciones muerden · rollback ok** en local (PG 16). En STAGING (PG 17,
-  23-dic, descartada, versión final), **99 de 100** y las 57 mutaciones: el caso que no pasó es P2, abajo.
+- `python3 scripts/sql/309_pruebas.py` → **309-OK: 103 de 103 · 59 mutaciones muerden · rollback ok**, en local (PG 16) y en STAGING
+  (PG 17, 23-dic, descartada, versión final, con la huella del código igual a la del archivo).
 - Mutaciones de la fila 9: línea sin producto como cero (m01), onza a 29,57 (m02), sin «se aprovecha» (m03), cocina o salonero
   reciben algo (m04, m05). Además: otro local, sin pesar por lo comprado, sin dividir por el rinde, círculo, más de 4 niveles, sin
   publicar, sin rinde, otra medida, producto sin costo, sin conversión, retiro, porciones, cortesías en el precio, incompleto con
@@ -121,16 +128,19 @@ TypeScript) dan lo mismo: `309_pruebas.sql` A01–A10 y `costosLogica.test.ts`, 
   costear, agua a ₡0, rinde en unidades, costo a mano posterior y lo que bajó.
   Ronda 3 (m31 a m38, m44 a m57): la regla vieja («trae algo más»), herencia, cierre, deshacer, clave, otro local, manager que cierra, dos
   a la vez, duda inventada y el texto de Drive al manager.
+  Arreglo H1: K15 a K17, m58 y m59. La respuesta de costos es idéntica, carácter por carácter, antes y después (7 lecturas, 3 locales).
 - **Contrato:** `_inv_costos_a_fecha` da lo mismo que `inv_costos` (hoy) y que el costo de `inv_consumo_real` (hace 30 días),
   producto por producto (D08, D09). Si alguien cambia una de las tres, la batería cae.
 - **Permisos** con el JWT de cada rol: dueño, contador y manager del local, la misma respuesta; cocina, salonero, cajero, manager de
   otro local, manager con la cuenta inactiva y `anon`: 42501 y ningún otro dato.
-- **P2** (STAGING, 300 fichas, 700 códigos, 6 000 compras y 15 000 facturas con 60 000 líneas): meta, menos de 2 000. Al final de la
-  batería, la primera lista tardó **2 317 ms (no cumple)**, la segunda 610, el detalle 501 y `santa-teresa` 1 097. En una corrida aparte,
-  con el mismo volumen y dos dudas por ficha: **515 ms la primera** y 452, 437 y 415; `santa-teresa` 331 y 418; las ventas solas, 56, y las
-  dudas, 105. El pico no se repitió fuera de la batería (corre después de recrear 57 veces las funciones); la causa exacta no está probada.
-  En local, 453 y 452. La primera versión daba 2 200 a 2 700 ms en
-  staging y 250 en local: leía las compras una vez por producto. Respuesta: 533 KB con 752 filas.
+- **P2** (STAGING, 300 fichas, 700 códigos, 6 000 compras y 15 000 facturas con 60 000 líneas): meta, menos de 2 000. Versión final:
+  lista **1 295 ms la primera** y 534 la segunda, detalle 392, `santa-teresa` 949. **En frío varía:** la versión anterior dio 2 317 la primera
+  una vez (no cumplía) y 515 en una corrida aparte. El verificador vio el mismo pico (1 006 ms) en `inv_recetas_salud`, que ya está en `main`:
+  es del servidor de staging, sin probar si es CPU o memoria. Con el volumen de prod midió 248 ms.
+- **Ojo con una carga grande de golpe:** si Postgres todavía cree que las tablas están vacías (estadísticas en cero con miles de filas recién
+  puestas), la lectura **no terminó en 80 s** en local, igual con el código anterior al arreglo H1. Con estadísticas al día, 0,4 a 0,8 s.
+  En prod las tablas de ventas y compras ya tienen filas; no se probó ahí. Si «Costos» no contesta después de ligar mucho junto: `analyze`.
+  Respuesta: 533 KB con 752 filas.
 - **Dos a la vez** (local, 8 sesiones sobre la misma duda, dos respuestas distintas): una cierra, las demás reciben lo que ya se dijo, una
   sola fila. Tres «reabrir» juntos: uno reabre.
 
@@ -149,8 +159,23 @@ La guarda se para · el ledger no queda con 1 fila `309` · `anon` ejecuta algo 
 
 ## Vuelta atrás
 `scripts/sql/309_rollback.sql`: saca las cinco funciones. La tabla se va si está vacía; si alguien ya cerró una duda, **se queda
-sin acceso, como rastro**, y para reponer la 309 hay que decidir antes qué se hace con ella (la guarda se para). Con la 309 en el ledger de prod va como
+sin acceso, como rastro**, y la guarda no deja volver a poner la 309 hasta
+hacer el paso de abajo. Con la 309 en el ledger de prod va como
 migración nueva (regla 10). La pestaña dice «No se pudieron leer los costos» hasta volver la app; el resto del Recetario sigue igual.
+
+### Volver a poner la 309 si la tabla se conservó
+Probado en local: las respuestas quedan idénticas. Todo en la misma migración nueva, con firma.
+```sql
+-- 1. antes del cuerpo de la 309
+alter table public.inv_receta_duda_cierres rename to inv_receta_duda_cierres_previa;
+alter index public.inv_receta_duda_cierres_viva_uq rename to inv_receta_duda_cierres_previa_uq;
+drop trigger trg_inv_receta_duda_cierres_candado on public.inv_receta_duda_cierres_previa;
+drop function public._recetario_duda_cierre_candado();
+-- 2. el cuerpo de la 309, tal cual
+-- 3. después: contar filas en las dos tablas; si coinciden, recién ahí el drop
+insert into public.inv_receta_duda_cierres select * from public.inv_receta_duda_cierres_previa;
+drop table public.inv_receta_duda_cierres_previa;
+```
 
 ## Firma y bitácora
 | Fecha y hora (-06:00) | Quién | Qué | Resultado |
@@ -161,3 +186,4 @@ migración nueva (regla 10). La pestaña dice «No se pudieron leer los costos»
 | 2026-12-23 | agente | Ronda 3: 309 final (`699f1794…`) puesta en STAGING sin fila en el ledger; batería encima, descartada | 99/100 (P2, ver arriba), 57 mutaciones |
 | 2026-12-23 10:47 a 10:51 | agente | Recorrido sobre `ac489f89`: contador, manager y cocina con sesión en STAGING. Por la API, la 309 de staging; cerrar y reabrir desde la pantalla, contra la misma 309 en una base local ficticia (en staging no se siembra: lo publicado no se borra) | OK |
 | 2026-12-23 | agente | 309 sacada de STAGING con el rollback; usuarios de prueba limpios | OK: ledger 307, sin tabla, funciones ni restos; las vecinas con su huella |
+| 2026-12-23 | agente | Arreglo H1 (autorizado por el dueño fuera de las 3 rondas; `b646783c…`): batería completa en STAGING, descartada | 103/103, 59 mutaciones; ledger 307, sin restos |

@@ -9,7 +9,7 @@ import { Aviso, ErrorLectura } from '../../../shared/ui/estandar'
 import { pedidoLeer, pedidosLista } from '../../../shared/api/invQuePedir'
 import { fechaLarga, numeroTexto } from './conteoLogica'
 import {
-  avisoTexto, borrarBorrador, cantidadTexto, claveBorrador, comoLoVende, corta, cuandoTexto, diaCorto, diasTexto, faltaParaCopiar, guardarBorrador,
+  avisoAntes, avisoTexto, borrarBorrador, cantidadTexto, claveBorrador, comoLoVende, corta, criterioVida, cuandoTexto, diaCorto, diasTexto, faltaParaCopiar, guardarBorrador,
   hayParaBase, leerBorrador, mensajeWhatsapp, motivoTexto, NO_SE, PALABRA_TEXTO, porque, presentacionTexto, renglon, unidadHay,
   BORRADOR_VACIO, type Borrador, type ListaPedidos, type Pedido, type ProveedorPedido, type Renglon,
 } from './quePedirLogica'
@@ -140,8 +140,9 @@ function PedidoProveedor({ local, usuario, proveedor, volver }: { local: string;
           {pedido.pide !== pedido.hoy && <>Se le pide {cuandoTexto(pedido.hoy, pedido.pide)} · </>}Llega {cuandoTexto(pedido.hoy, pedido.llega)} ·
           tiene que alcanzar hasta que llegue el siguiente, {cuandoTexto(pedido.hoy, pedido.llegaSiguiente)}
         </p>
-        <p className="cnt-nota" data-testid="qp-personas">Personas esperadas: {pedido.personas.map(x => `${diaCorto(x.fecha)}, ${numeroTexto(Math.round(x.personas))}`).join(' · ')}</p>
+        <p className="cnt-nota" data-testid="qp-personas">Personas esperadas: {pedido.personas.map(x => `${diaCorto(x.fecha, pedido.hoy)}, ${numeroTexto(Math.round(x.personas))}`).join(' · ')}</p>
       </div>
+      {con.length > 0 && criterioVida(pedido) && <p className="cnt-nota" data-testid="qp-criterio">{criterioVida(pedido)}</p>}
       {!pedido.ventasAlDia && (
         <Aviso tipo="atencion" titulo="Faltan ventas del PoS de estos días.">Sin saber cuánta gente vino no hay números: hoy se pide a ojo.</Aviso>
       )}
@@ -172,6 +173,7 @@ function Fila({ r, ped, hay, cambiar }: {
   const [abierto, setAbierto] = useState(false)
   const uh = unidadHay(p), noSe = hay === NO_SE
   const aviso = r.sugerido !== null || (r.contestado && !r.calculando && !noSe) ? avisoTexto(p, ped) : null
+  const antes = r.contestado && !r.calculando && !noSe ? avisoAntes(p, ped) : null
   const conCuenta = p.cuenta !== null && !r.calculando && r.contestado && !noSe
   return (
     <li className="qp-fila" data-testid={`qp-${p.id}`}>
@@ -189,7 +191,7 @@ function Fila({ r, ped, hay, cambiar }: {
       <p className="cnt-nota" data-testid="qp-palabra">
         <strong>{PALABRA_TEXTO[p.palabra]}</strong>{p.palabra !== 'sin_datos' && ' · por compras'}
         {r.calculando && ' · calculando…'}
-        {conCuenta && p.pedir === 0 && ' · no hace falta pedir'}
+        {conCuenta && p.pedir === 0 && (p.despues ? ' · hoy no entra más' : ' · no hace falta pedir')}
         {conCuenta && p.pedir !== null && p.pedir > 0 && <> · {numeroTexto(p.pedir)} {presentacionTexto(p, p.pedir)}{p.rango && p.rango[0] !== p.rango[1] && ` (entre ${numeroTexto(p.rango[0])} y ${numeroTexto(p.rango[1])})`}</>}
         {p.palabra === 'aproximado' && !r.contestado && ' · escribí cuánto hay para ver el número'}
         {p.palabra === 'aproximado' && noSe && ' · sin saber cuánto hay no hay número'}
@@ -197,10 +199,11 @@ function Fila({ r, ped, hay, cambiar }: {
         {r.aMano && r.sugerido !== null && r.cantidad !== r.sugerido && <> · <button type="button" className="cnt-link" onClick={() => cambiar('pedir', p.id, null)}>Volver a {numeroTexto(r.sugerido)}</button></>}
       </p>
       {p.palabra !== 'aproximado' && <p className="cnt-nota">{motivoTexto(p)}</p>}
+      {antes && <p className="cnt-nota qp-aviso" data-testid="qp-antes">{antes}</p>}
       {aviso && <p className={`cnt-nota${p.pedir === null || p.aviso === 'tope_corto' ? ' qp-aviso' : ''}`} data-testid="qp-aviso">{aviso}</p>}
-      {p.ultima && <p className="cnt-nota" data-testid="qp-ultima">La última vez: {comoLoVende(p, p.ultima.cantidad)}, el {diaCorto(p.ultima.fecha)} de {fechaLarga(p.ultima.fecha).split(' de ')[1]}.</p>}
+      {p.ultima && <p className="cnt-nota" data-testid="qp-ultima">La última vez: {comoLoVende(p, p.ultima.cantidad)}, el {fechaLarga(p.ultima.fecha).toLowerCase()}.</p>}
       {p.recientes.length > 0 && (
-        <p className="cnt-nota qp-reciente" data-testid="qp-reciente">Facturado hace poco, confirmá si llegó: {p.recientes.map(x => `${cantidadTexto(p, x.cantidad)} el ${diaCorto(x.fecha)}`).join(' · ')}. Si no llegó, descontalo de lo que pedís.</p>
+        <p className="cnt-nota qp-reciente" data-testid="qp-reciente">Facturado hace poco, confirmá si llegó: {p.recientes.map(x => `${cantidadTexto(p, x.cantidad)} el ${diaCorto(x.fecha, ped.hoy)}`).join(' · ')}. Si no llegó, descontalo de lo que pedís.</p>
       )}
       {abierto && conCuenta && <ul className="qp-porque" data-testid="qp-porque">{porque(p, ped).map(t => <li key={t}>{t}</li>)}</ul>}
     </li>

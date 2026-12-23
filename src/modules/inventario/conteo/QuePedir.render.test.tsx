@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// «Qué pedir» (mig 310) en pantalla. Los 19 casos a mano son los MISMOS que corre la batería SQL (scripts/sql/310_casos.json).
+// «Qué pedir» (mig 310) en pantalla. Los 22 casos a mano son los MISMOS que corre la batería SQL (scripts/sql/310_casos.json).
 // Reglas duras: sin «Hay» no hay número; «A ojo» y «Sin datos», casillero vacío; el número vale solo con el «Hay» que se ve;
 // nada se guarda en la base y la app no manda nada. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,12 +50,12 @@ describe('la lista', () => {
   })
 })
 
-describe('los 19 casos a mano, en pantalla', () => {
-  it('son los 19 de la batería SQL', () => expect(CASOS).toHaveLength(19))
+describe('los 22 casos a mano, en pantalla', () => {
+  it('son los 22 de la batería SQL', () => expect(CASOS).toHaveLength(22))
   it.each(CASOS.map(c => [c.caso, c] as const))('%s', async (_n, c) => {
     const id = `p-${c.producto}`
     const x = { producto_id: id, nombre: `Producto ${c.producto}`, unidad: c.unidad, factor: c.factor, suelto: c.suelto, palabra: c.palabra, motivo: c.motivo ?? null }
-    productos = hay => [productoBase(hay[id] === undefined || c.palabra !== 'aproximado' ? x : { ...x, pedir: c.pedir, aviso: c.aviso, rango: c.pedir === null ? null : [c.pedir, c.pedir], cuenta: cuentaBase(hay[id]) })]
+    productos = hay => [productoBase(hay[id] === undefined || c.palabra !== 'aproximado' ? x : { ...x, pedir: c.pedir, aviso: c.aviso, despues: c.aviso === 'tope_corto' ? { hasta: '2026-12-15', falta: c.unidad === 'g' ? 60000 : 1 } : null, rango: c.pedir === null ? null : [c.pedir, c.pedir], cuenta: cuentaBase(hay[id]) })]
     await abrir()
     expect(campo(`Pedir de Producto ${c.producto}`).value).toBe('')            // sin «Hay», siempre vacío
     if (c.hay !== null) {
@@ -107,16 +107,53 @@ describe('el pedido', () => {
     await abrir(); escribir('Hay de Producto A', '5')
     fireEvent.click(await screen.findByRole('button', { name: 'El porqué' }, { timeout: 2000 }))
     const t = screen.getByTestId('qp-porque').textContent ?? ''
-    for (const x of ['100 g por persona', '320 kg en 28 días para 3200 personas', 'lunes 14, 100 · martes 15, 99', 'Cubre 2 días', 'Colchón: 1 día más, 10 kg', 'Aguanta 2 días desde que llega (martes 15): en esos días se gastan 20 kg', 'Hay: 5 kg', 'Para pedir: 15 kg', 'medio kilo']) expect(t).toContain(x)
+    for (const x of ['100 g por persona', '320 kg en 28 días para 3200 personas', 'lunes 14, 100 · martes 15, 99', 'Hay: 5 kg.', 'Antes de que llegue el pedido (martes 15) se gastan 0 kg: quedan 5 kg', 'hasta el pedido siguiente (miércoles 16), 1 día: 10 kg', 'Colchón: 1 día más, 10 kg', 'Aguanta 2 días desde que llega: en ese plazo se gastan 20 kg', 'Para pedir: 15 kg', 'medio kilo']) expect(t).toContain(x)
     expect(screen.getByTestId('qp-palabra').textContent).toContain('15 kg (entre 12 y 18)')
   })
-  it('la vida útil se cuenta desde que llega: el porqué y el aviso lo dicen', async () => {
-    productos = h => [h['p-a'] === undefined ? productoBase() : productoBase({ pedir: 15, rango: [15, 15], aviso: 'tope_corto', cuenta: cuentaBase(h['p-a'], { antes_de_llegar: 10000, sugerido: 15000 }) })]
-    extra = { llega_siguiente: '2026-12-22' }
-    await abrir(); escribir('Hay de Producto A', '15')
-    expect((await screen.findByTestId('qp-aviso', {}, { timeout: 2000 })).textContent).toBe('Aguanta 2 días desde que llega: esto alcanza hasta el miércoles 16 y el pedido siguiente llega el martes 22.')
+  const conHay = async (x: Record<string, unknown>, cuenta: Record<string, unknown>, hay: string) => {
+    productos = h => [h['p-a'] === undefined ? productoBase() : productoBase({ ...x, rango: x.pedir === null ? null : [x.pedir, x.pedir], cuenta: cuentaBase(h['p-a'], cuenta) })]
+    await abrir(); escribir('Hay de Producto A', hay)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'El porqué' })).toBeTruthy(), { timeout: 2000 })
     fireEvent.click(screen.getByRole('button', { name: 'El porqué' }))
-    expect(screen.getByTestId('qp-porque').textContent).toContain('Antes de que llegue se gastan 10 kg: de lo que hay, quedarían 5 kg.')
+    return { porque: screen.getByTestId('qp-porque').textContent ?? '', aviso: screen.queryByTestId('qp-aviso')?.textContent, antes: screen.queryByTestId('qp-antes')?.textContent, fila: screen.getByTestId('qp-palabra').textContent ?? '' }
+  }
+  it('lo que hay no alcanza hasta que llegue: se ve hasta cuándo, cuánto falta y que este pedido no lo cubre', async () => {
+    extra = { llega: '2026-12-17', llega_siguiente: '2026-12-18' }
+    const v = await conHay({ pedir: 20, antes: { hasta: '2026-12-15', falta: 10000 } }, { antes_de_llegar: 30000, cubre: 40000, sirve: 20000, queda: 0 }, '35')
+    expect(v.antes).toBe('Lo que hay alcanza hasta mañana martes 15 (aguanta 2 días) y el pedido llega el jueves 17: van a faltar 10 kg. Este pedido no lo cubre: conseguilo aparte.')
+    expect(v.porque).toContain('Hay: 35 kg. Aguanta 2 días: cuentan 20 kg.')
+    expect(v.porque).toContain('Antes de que llegue el pedido (jueves 17) se gastan 30 kg: faltan 10 kg, que este pedido no cubre.')
+    expect(screen.getByTestId('qp-antes').className).toContain('qp-aviso')
+  })
+  it('sin nada para hoy, también', async () => {
+    expect((await conHay({ pedir: 20, antes: { hasta: null, falta: 10000 } }, { antes_de_llegar: 10000 }, '0')).antes).toContain('Lo que hay no alcanza ni para hoy y el pedido llega mañana martes 15: van a faltar 10 kg.')
+  })
+  it('con pedido 0 que no llega al siguiente no dice «no hace falta pedir»; la fecha de otro mes lleva el mes', async () => {
+    extra = { hoy: '2026-12-28', pide: '2026-12-28', llega: '2026-12-28', llega_siguiente: '2027-01-04' }
+    const v = await conHay({ pedir: 0, aviso: 'tope_corto', despues: { hasta: '2026-12-29', falta: 60000 } }, { sirve: 20000, queda: 20000 }, '40')
+    expect(v.fila).toContain('hoy no entra más'); expect(v.fila).not.toContain('no hace falta pedir'); expect(v.antes).toBeUndefined()
+    expect(v.aviso).toBe('Hoy no entra más, pero lo que hay alcanza hasta mañana martes 29 (aguanta 2 días) y el siguiente llega el lunes 4 de enero: van a faltar 60 kg.')
+    expect(screen.getByTestId('qp-aviso').className).toContain('qp-aviso')
+  })
+  it('si alcanza, «no hace falta pedir» y sin avisos', async () => {
+    const v = await conHay({ pedir: 0 }, {}, '25')
+    expect(v.fila).toContain('no hace falta pedir'); expect(v.aviso).toBeUndefined(); expect(v.antes).toBeUndefined()
+  })
+  it('no entra ni una: dice si el lugar lo ocupa lo que ya hay', async () => {
+    const x = { pedir: null, aviso: 'no_entra', suelto: false, factor: 5000 }
+    expect((await conHay(x, { tope: 20000, queda: 18000 }, '18')).aviso).toBe('Lo mínimo que se pide (1 × 5 kg) no entra: en los 2 días que aguanta desde que llega se gastan 20 kg y todavía quedarían 18 kg de lo que hay. Decidilo vos.')
+    cleanup(); globalThis.localStorage.clear()
+    expect((await conHay(x, { tope: 3000, queda: 0 }, '0')).aviso).toBe('Lo mínimo que se pide (1 × 5 kg) no entra: en los 2 días que aguanta desde que llega se gastan 3 kg. Decidilo vos.')
+  })
+  it('dice el criterio con lo que hay; sin vida útil no', async () => {
+    productos = () => [A({})]
+    await abrir(); expect(screen.getByTestId('qp-criterio').textContent).toBe('No sabemos cuándo llegó lo que hay: lo contamos bueno como mucho 2 días, hasta mañana martes 15. Si es más viejo, no lo pongas en «Hay».')
+    cleanup(); extra = { vida_util_dias: null }; await abrir(); expect(screen.queryByTestId('qp-criterio')).toBeNull()
+  })
+  it('el texto al proveedor lleva el mes si llega en otro', async () => {
+    productos = h => [A(h)]; extra = { hoy: '2026-12-28', pide: '2026-12-28', llega: '2027-01-04', llega_siguiente: '2027-01-11' }
+    await abrir(); escribir('Hay de Producto A', '5')
+    expect((await screen.findByLabelText('Texto del pedido', {}, { timeout: 2000 }) as HTMLTextAreaElement).value).toContain('para el lunes 4 de enero:')
   })
   it('última compra a la vista y lo facturado hace poco, aparte', async () => {
     productos = () => [{ ...Z, recientes: [{ fecha: '2026-12-12', cantidad: 4000 }] }]

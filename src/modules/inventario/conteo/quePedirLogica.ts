@@ -14,18 +14,24 @@ export interface ListaPedidos { hoy: string; semanas: number; proveedores: Prove
 
 export interface CuentaPedido {
   comprado28: number; diasCompra28: number; personas28: number; uso: number; variacion: number | null; cubre: number
-  colchonDias: number; colchon: number; vidaUtilDias: number | null; tope: number | null; antesDeLlegar: number; hay: number; sugerido: number | null
+  colchonDias: number; colchon: number; vidaUtilDias: number | null; tope: number | null; antesDeLlegar: number
+  /** `sirve`: lo que hay sin lo que pasaría su vida útil contada desde hoy; `queda`: lo que quedaría al llegar el pedido. */
+  hay: number; sirve: number; queda: number; sugerido: number | null
 }
+/** No alcanza: último día cubierto entero (null = ni el primero) y cuánto falta, en la unidad del producto. */
+export interface Faltante { hasta: string | null; falta: number }
 export interface ProductoPedido {
   id: string; nombre: string; nombreProveedor: string; unidad: string; factor: number; suelto: boolean
   palabra: Palabra; motivo: string | null; ultima: { fecha: string; cantidad: number } | null
   recientes: { fecha: string; cantidad: number }[]
   /** En presentaciones del proveedor. Solo con palabra «aproximado» y con «Hay». */
   pedir: number | null; rango: [number, number] | null; aviso: AvisoPedido | null; cuenta: CuentaPedido | null
+  /** Antes de que llegue el pedido · desde que llega hasta el siguiente, con lo sugerido (también si es 0). */
+  antes: Faltante | null; despues: Faltante | null
 }
 export interface Pedido {
   nombreLocal: string; hoy: string; proveedor: { id: string; nombre: string }; pide: string; llega: string; llegaSiguiente: string
-  diasCubre: number; personas: { fecha: string; personas: number }[]; ventasAlDia: boolean; vinosAfuera: number; deOtro: string[]
+  diasCubre: number; personas: { fecha: string; personas: number }[]; ventasAlDia: boolean; vidaUtilDias: number | null; vinosAfuera: number; deOtro: string[]
   productos: ProductoPedido[]
 }
 
@@ -37,6 +43,8 @@ const s = (v: unknown): string => (typeof v === 'string' ? v : '')
 const nn = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const n = (v: unknown): number => nn(v) ?? 0
 const fechaCant = (v: unknown) => ({ fecha: s(o(v).fecha), cantidad: n(o(v).cantidad) })
+
+const faltante = (v: unknown): Faltante | null => (v ? { hasta: s(o(v).hasta) || null, falta: n(o(v).falta) } : null)
 
 export function parsearLista(d: unknown): ListaPedidos {
   return { hoy: s(o(d).hoy), semanas: n(o(d).semanas), proveedores: a(o(d).proveedores).map(x => {
@@ -53,7 +61,7 @@ export function parsearPedido(d: unknown): Pedido {
     nombreLocal: s(r.nombre_local), hoy: s(r.hoy), proveedor: { id: s(o(r.proveedor).supplier_id), nombre: s(o(r.proveedor).nombre) },
     pide: s(r.pide), llega: s(r.llega), llegaSiguiente: s(r.llega_siguiente), diasCubre: n(r.dias_cubre),
     personas: a(r.personas).map(x => ({ fecha: s(o(x).fecha), personas: n(o(x).personas) })),
-    ventasAlDia: r.ventas_al_dia === true, vinosAfuera: n(r.vinos_afuera), deOtro: a(r.de_otro).map(s),
+    ventasAlDia: r.ventas_al_dia === true, vidaUtilDias: nn(r.vida_util_dias), vinosAfuera: n(r.vinos_afuera), deOtro: a(r.de_otro).map(s),
     productos: a(r.productos).map(x => {
       const p = o(x), c = o(p.cuenta)
       const palabra: Palabra = p.palabra === 'aproximado' || p.palabra === 'a_ojo' ? p.palabra : 'sin_datos'
@@ -63,10 +71,10 @@ export function parsearPedido(d: unknown): Pedido {
         factor: n(p.factor) || 1, suelto: p.suelto === true, palabra, motivo: s(p.motivo) || null,
         ultima: p.ultima ? fechaCant(p.ultima) : null, recientes: a(p.recientes).map(fechaCant),
         pedir: conNumero ? nn(p.pedir) : null, rango: conNumero && rango.length === 2 ? [n(rango[0]), n(rango[1])] as [number, number] : null,
-        aviso: (s(p.aviso) || null) as AvisoPedido | null,
+        aviso: (s(p.aviso) || null) as AvisoPedido | null, antes: conNumero ? faltante(p.antes) : null, despues: conNumero ? faltante(p.despues) : null,
         cuenta: conNumero ? { comprado28: n(c.comprado_28), diasCompra28: n(c.dias_compra_28), personas28: n(c.personas_28), uso: n(c.uso),
           variacion: nn(c.variacion), cubre: n(c.cubre), colchonDias: n(c.colchon_dias), colchon: n(c.colchon),
-          vidaUtilDias: nn(c.vida_util_dias), tope: nn(c.tope), antesDeLlegar: n(c.antes_de_llegar), hay: n(c.hay), sugerido: nn(c.sugerido) } : null }
+          vidaUtilDias: nn(c.vida_util_dias), tope: nn(c.tope), antesDeLlegar: n(c.antes_de_llegar), hay: n(c.hay), sirve: n(c.sirve), queda: n(c.queda), sugerido: nn(c.sugerido) } : null }
     }),
   }
 }
@@ -121,15 +129,18 @@ export const DIAS_SEMANA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes'
 export const diaTexto = (iso: number): string => DIAS_SEMANA[iso - 1] ?? '?'
 export const diasTexto = (dias: readonly number[]): string =>
   dias.length === 7 ? 'todos los días' : dias.length <= 1 ? dias.map(diaTexto).join('') : `${dias.slice(0, -1).map(diaTexto).join(', ')} y ${diaTexto(dias[dias.length - 1])}`
-/** «jueves 24». */
-export const diaCorto = (iso: string): string => { const f = fechaLarga(iso); return f.replace(/ de \S+$/, '').toLowerCase() }
+/** «jueves 24»; de otro mes que hoy, con el mes: «lunes 4 de enero». */
+export const diaCorto = (iso: string, hoy: string): string => {
+  const f = fechaLarga(iso).toLowerCase()
+  return iso.slice(0, 7) === hoy.slice(0, 7) ? f.replace(/ de \S+$/, '') : f
+}
 export const diasEntre = (d: string, h: string): number => Math.round((Date.parse(`${h}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86400000)
 /** Un día antes o después, sin hora: solo cuenta de calendario. */
 export const sumarDias = (iso: string, k: number): string => new Date(Date.parse(`${iso}T00:00:00Z`) + k * 86400000).toISOString().slice(0, 10)
 /** «hoy jueves 24», «mañana viernes 25», «el lunes 28». */
 export const cuandoTexto = (hoy: string, f: string): string => {
   const k = diasEntre(hoy, f)
-  return `${k === 0 ? 'hoy' : k === 1 ? 'mañana' : 'el'} ${diaCorto(f)}`
+  return `${k === 0 ? 'hoy' : k === 1 ? 'mañana' : 'el'} ${diaCorto(f, hoy)}`
 }
 
 // ── Textos de cada producto ──────────────────────────────────────────────────────────────────────────────────────────
@@ -140,17 +151,41 @@ export const motivoTexto = (p: ProductoPedido): string =>
       : p.motivo === 'faltan_ventas' ? 'Faltan ventas del PoS: hoy no se puede calcular.'
         : p.motivo === 'varia_mucho' ? 'Lo que se compra cambia mucho de una semana a otra.' : ''
 
+const diasTextoN = (k: number): string => `${k} ${k === 1 ? 'día' : 'días'}`
+
+/** Lo que hay no alcanza hasta que llegue el pedido. Pedir más no lo arregla: por eso va aparte del número. */
+export function avisoAntes(p: ProductoPedido, ped: Pedido): string | null {
+  if (!p.antes || !p.cuenta) return null
+  const vence = p.cuenta.sirve < p.cuenta.hay ? ` (aguanta ${diasTextoN(p.cuenta.vidaUtilDias ?? 0)})` : ''
+  const hasta = p.antes.hasta ? `alcanza hasta ${cuandoTexto(ped.hoy, p.antes.hasta)}${vence}` : 'no alcanza ni para hoy'
+  return `Lo que hay ${hasta} y el pedido llega ${cuandoTexto(ped.hoy, ped.llega)}: van a faltar ${cantidadTexto(p, p.antes.falta)}. Este pedido no lo cubre: conseguilo aparte.`
+}
+
 export function avisoTexto(p: ProductoPedido, ped: Pedido): string | null {
-  const vida = p.cuenta?.vidaUtilDias ?? 0
-  const dias = `${vida} ${vida === 1 ? 'día' : 'días'}`
+  const c = p.cuenta
+  const dias = diasTextoN(c?.vidaUtilDias ?? 0)
   switch (p.aviso) {
-    case 'no_entra': return `Lo mínimo que se pide (${p.suelto ? 'medio kilo' : comoLoVende(p, p.factor)}) es más de lo que se gasta en ${dias}, lo que aguanta desde que llega. Decidilo vos.`
-    case 'tope_corto': return `Aguanta ${dias} desde que llega: esto alcanza hasta ${cuandoTexto(ped.hoy, sumarDias(ped.llega, vida - 1))} y el pedido siguiente llega ${cuandoTexto(ped.hoy, ped.llegaSiguiente)}.`
+    case 'no_entra': {
+      const minimo = `Lo mínimo que se pide (${p.suelto ? 'medio kilo' : comoLoVende(p, p.factor)})`
+      const gasto = `en los ${dias} que aguanta desde que llega se gastan ${cantidadTexto(p, c?.tope ?? 0)}`
+      return c && c.queda > 0 ? `${minimo} no entra: ${gasto} y todavía quedarían ${cantidadTexto(p, c.queda)} de lo que hay. Decidilo vos.`
+        : `${minimo} no entra: ${gasto}. Decidilo vos.`
+    }
+    case 'tope_corto': {
+      if (!p.despues) return null
+      const con = p.pedir === 0 ? 'Hoy no entra más, pero lo que hay' : 'Con este pedido'
+      const hasta = p.despues.hasta ? `alcanza hasta ${cuandoTexto(ped.hoy, p.despues.hasta)}` : 'no alcanza ni para el día que llega'
+      return `${con} ${hasta} (aguanta ${dias}) y el siguiente llega ${cuandoTexto(ped.hoy, ped.llegaSiguiente)}: van a faltar ${cantidadTexto(p, p.despues.falta)}.`
+    }
     case 'hacia_abajo': return `Redondeado hacia abajo: aguanta ${dias} desde que llega.`
     case 'tope': return `Sin todo el colchón: aguanta ${dias} desde que llega.`
     default: return null
   }
 }
+
+/** No se sabe cuándo llegó lo que hay: se cuenta bueno, como mucho, su vida útil desde hoy. */
+export const criterioVida = (ped: Pedido): string | null => ped.vidaUtilDias === null ? null
+  : `No sabemos cuándo llegó lo que hay: lo contamos bueno como mucho ${diasTextoN(ped.vidaUtilDias)}, hasta ${cuandoTexto(ped.hoy, sumarDias(ped.hoy, ped.vidaUtilDias - 1))}. Si es más viejo, no lo pongas en «Hay».`
 
 /** «El porqué»: cada renglón de la cuenta, con los números de la base. */
 export function porque(p: ProductoPedido, ped: Pedido): string[] {
@@ -160,15 +195,13 @@ export function porque(p: ProductoPedido, ped: Pedido): string[] {
   const uso = p.unidad === 'g' ? `${numeroTexto(Math.round(c.uso * 10) / 10)} g por persona` : `${numeroTexto(Math.round(c.uso * 1000) / 10)} ${unidadTexto(p.unidad, 2)} cada 100 personas`
   const r = [
     `Se gasta: ${uso}. Se compró ${t(c.comprado28)} en 28 días para ${numeroTexto(c.personas28)} personas (${c.diasCompra28} días con compra).`,
-    `Personas esperadas: ${ped.personas.map(x => `${diaCorto(x.fecha)}, ${numeroTexto(Math.round(x.personas))}`).join(' · ')}.`,
-    `Cubre ${ped.diasCubre} ${ped.diasCubre === 1 ? 'día' : 'días'}, hasta que llegue el pedido siguiente (${diaCorto(ped.llegaSiguiente)}): ${t(c.cubre)}.`,
-    `Colchón: ${numeroTexto(c.colchonDias)} ${c.colchonDias === 1 ? 'día' : 'días'} más, ${t(c.colchon)}.`,
+    `Personas esperadas: ${ped.personas.map(x => `${diaCorto(x.fecha, ped.hoy)}, ${numeroTexto(Math.round(x.personas))}`).join(' · ')}.`,
+    `Hay: ${t(c.hay)}.${c.sirve < c.hay ? ` Aguanta ${diasTextoN(c.vidaUtilDias ?? 0)}: cuentan ${t(c.sirve)}.` : ''}`,
+    `Antes de que llegue el pedido (${diaCorto(ped.llega, ped.hoy)}) se gastan ${t(c.antesDeLlegar)}: ${p.antes ? `faltan ${t(p.antes.falta)}, que este pedido no cubre` : `quedan ${t(c.queda)}`}.`,
+    `Desde que llega hasta el pedido siguiente (${diaCorto(ped.llegaSiguiente, ped.hoy)}), ${diasTextoN(diasEntre(ped.llega, ped.llegaSiguiente))}: ${t(c.cubre - c.antesDeLlegar)}.`,
+    `Colchón: ${diasTextoN(c.colchonDias)} más, ${t(c.colchon)}.`,
   ]
-  r.push(`Hay: ${t(c.hay)}.`)
-  if (c.tope !== null) {
-    if (c.antesDeLlegar > 0) r.push(`Antes de que llegue se gastan ${t(c.antesDeLlegar)}${c.hay > c.antesDeLlegar ? `: de lo que hay, quedarían ${t(c.hay - c.antesDeLlegar)}` : ''}.`)
-    r.push(`Aguanta ${c.vidaUtilDias} días desde que llega (${diaCorto(ped.llega)}): en esos días se gastan ${t(c.tope)}. No se pide más que eso, menos lo que quede.`)
-  }
+  if (c.tope !== null) r.push(`Aguanta ${diasTextoN(c.vidaUtilDias ?? 0)} desde que llega: en ese plazo se gastan ${t(c.tope)}. No se pide más que eso, menos lo que quede.`)
   if (c.sugerido !== null) r.push(`Para pedir: ${t(c.sugerido)}.${p.pedir !== null
     ? ` Redondeado ${p.suelto ? 'al medio kilo (al kilo desde 10)' : p.factor === 1 ? 'a entero' : `a ${presentacionTexto(p)}`}: ${numeroTexto(p.pedir)} ${presentacionTexto(p, p.pedir)}.` : ''}`)
   return r

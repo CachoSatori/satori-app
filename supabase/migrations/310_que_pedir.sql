@@ -23,12 +23,15 @@
 --   · personas esperadas = mediana del mismo día de la semana en sus últimas 4 veces.
 --   · próximo pedido = primer día de pedido desde hoy (hoy vale); llega = ese día + demora. Se cubre desde hoy (entero)
 --     hasta el día antes de que llegue el pedido SIGUIENTE a ese.
---   · ideal = gasto esperado de esos días + colchón.
+--   · antes de que llegue se gasta un tanto (de hoy al día anterior a la llegada): eso sale de lo que hay. Si no alcanza, el
+--     faltante NO se suma al pedido (llega tarde para cubrirlo): se avisa, con hasta qué día alcanza y cuánto falta.
+--   · lo que hay: no se sabe cuándo llegó. Con vida útil, sirve como mucho esos días contados desde hoy (criterio prudente:
+--     más no puede durar); lo que no se gaste en ese plazo no cuenta. Al llegar queda = lo que sirve − lo gastado antes.
+--   · ideal = lo que se gasta desde que llega hasta que llega el siguiente + colchón.
 --   · tope de la vida útil: los días que dura se cuentan DESDE QUE LLEGA el pedido (dueño, 23-dic), con el día que llega.
---     Cabe = lo que se gasta en esos días − lo que todavía quedaría de lo que hay al llegar (hay − lo que se gasta antes).
---     Lo que se gasta antes de que llegue no agranda el pedido: esa mercadería todavía no está.
---   · sugerido = ideal − hay, y nunca más que lo que cabe (nunca negativo) → redondeado hacia arriba a como lo vende el proveedor; si eso pasa el
---     tope de la vida útil, hacia abajo; si ni una presentación entra en el tope, no hay número y se dice.
+--   · sugerido = lo menor entre ideal y tope, menos lo que queda al llegar (nunca negativo) → redondeado hacia arriba a como
+--     lo vende el proveedor; si eso pasa el tope de la vida útil, hacia abajo; si no entra ni una, no hay número y se dice.
+--   · si con ese pedido (también si es 0) no se llega al siguiente, se avisa: hasta qué día alcanza y cuánto falta.
 --   · colchón y vida útil salen de la categoría del proveedor (dato de su ficha) y, si no es fresco, de la del producto.
 --
 -- Reglas duras: sin «Hay» no hay número · «A ojo» y «Sin datos» nunca traen cantidad · el sugerido nunca es negativo ni
@@ -226,17 +229,22 @@ begin
     select b.*, b.uso * c.p as cubre, b.uso * b.colchon * c.p / c.d as mas,
            case when b.vida is not null then b.uso * (select sum(e.n) from esp e where e.f >= v_pide1 + v_demora and e.f < v_pide1 + v_demora + b.vida) end as tope,
            b.uso * coalesce((select sum(e.n) from esp e where e.f < v_pide1 + v_demora), 0) as previo,   -- se gasta antes de que llegue
-           1.5 * b.mad / nullif(b.uso, 0) as holgura
+           case when b.vida is not null then b.uso * (select sum(e.n) from esp e where e.f < v_hoy + b.vida) end as dura_hoy,
+           greatest(1 - 1.5 * b.mad / nullif(b.uso, 0), 0) as menos, 1 + 1.5 * b.mad / nullif(b.uso, 0) as mas_uso,   -- para el rango
+           case when b.unidad = 'g' then 10 else 0.05 end as minimo   -- un faltante menor que esto no se ve en pantalla: no se avisa
       from base b cross join cub c where b.palabra = 'aproximado' and b.hay is not null),
-  cab as (                   -- cabe: null = sin tope; cabe_min, lo mismo si se gastara menos (para el rango)
-    select i.*, case when i.tope is not null then greatest(i.tope - greatest(i.hay - i.previo, 0), 0) end as cabe,
-           case when i.tope is not null then i.tope * greatest(1 - i.holgura, 0) - greatest(i.hay - i.previo * greatest(1 - i.holgura, 0), 0) end as cabe_min
+  queda as (                 -- sirve: lo que hay, sin lo que pasaría su vida útil · queda: al llegar el pedido
+    select i.*, i.cubre - i.previo + i.mas as hace_falta, least(i.hay, i.dura_hoy) as sirve,
+           greatest(least(i.hay, i.dura_hoy) - i.previo, 0) as queda,
+           greatest(least(i.hay, i.dura_hoy * i.menos) - i.previo * i.menos, 0) as queda_menos,
+           greatest(least(i.hay, i.dura_hoy * i.mas_uso) - i.previo * i.mas_uso, 0) as queda_mas
       from ideal i),
-  sug as (
-    select c.*, greatest(least(c.cubre + c.mas - c.hay, c.cabe), 0) as sugerido,
-           greatest(least((c.cubre + c.mas) * greatest(1 - c.holgura, 0) - c.hay, c.cabe_min), 0) as smin,
-           greatest(least((c.cubre + c.mas) * (1 + c.holgura) - c.hay, c.cabe), 0) as smax
-      from cab c),
+  sug as (                   -- cabe: null = sin tope
+    select c.*, greatest(least(c.hace_falta, c.tope) - c.queda, 0) as sugerido,
+           case when c.tope is not null then greatest(c.tope - c.queda, 0) end as cabe,
+           greatest(least(c.hace_falta, c.tope) * c.menos - c.queda_menos, 0) as smin,
+           greatest(least(c.hace_falta * c.mas_uso - c.queda_mas, c.tope - c.queda), 0) as smax
+      from queda c),
   red as (                   -- en presentaciones; el paso del peso suelto: medio kilo, y un kilo desde 10 kg
     select s.*, round(s.sugerido / s.factor, 6) as x, round(s.cabe / s.factor, 6) as xc,
            round(s.smin / s.factor, 6) as xmin, round(s.smax / s.factor, 6) as xmax,
@@ -244,13 +252,21 @@ begin
   red2 as (
     select r.*, ceil(x / paso) * paso as arriba, floor(x / paso) * paso as abajo,
            xc is not null and ceil(x / paso) * paso > xc as baja from red r),
-  fin as materialized (                   -- «pide»: null = sin número (no entra ni una presentación)
-    select r.*, case when not baja then arriba when abajo > 0 then abajo end as pide from red2 r)
+  red3 as (                  -- «pide»: null = sin número (no entra ni una presentación)
+    select r.*, case when not baja then arriba when abajo > 0 then abajo end as pide from red2 r),
+  acu as materialized (select f, sum(n) over (order by f) as n from esp),   -- personas desde hoy hasta ese día
+  fin as materialized (      -- lo que falta: antes de que llegue, y desde que llega hasta el pedido siguiente (con lo pedido, también 0)
+    select r.*, greatest(r.previo - r.sirve, 0) as falta_antes,
+           (select max(e.f) from acu e where e.f < v_pide1 + v_demora and r.uso * e.n - r.sirve < r.minimo) as hasta_antes,
+           greatest(r.cubre - r.previo - least(r.queda + r.pide * r.factor, r.tope), 0) as falta_despues,
+           (select max(e.f) from acu e where e.f >= v_pide1 + v_demora and e.f < v_pide2 + v_demora
+               and r.uso * e.n - r.previo - least(r.queda + r.pide * r.factor, r.tope) < r.minimo) as hasta_despues
+      from red3 r)
   select jsonb_build_object(
            'local', p_local, 'nombre_local', v_local, 'hoy', v_hoy,
            'proveedor', jsonb_build_object('supplier_id', p_supplier, 'nombre', v_nombre, 'dias', v_dias, 'demora', v_demora),
            'pide', v_pide1, 'llega', v_pide1 + v_demora, 'llega_siguiente', v_pide2 + v_demora,
-           'dias_cubre', (select d from cub),
+           'dias_cubre', (select d from cub), 'vida_util_dias', (select max(vida) from base),
            'personas', (select jsonb_agg(jsonb_build_object('fecha', f, 'personas', n) order by f) from esp where f < v_pide2 + v_demora),
            'ventas_al_dia', (select coalesce(al_dia, false) from pers),
            'vinos_afuera', (select count(*) from prods where de_siempre and categoria = 'vinos'),
@@ -265,8 +281,11 @@ begin
                        'recientes', coalesce(b.recientes, '[]'::jsonb),
                        'pedir', f.pide,
                        'aviso', case when f.baja and f.abajo = 0 then 'no_entra'
-                                     when f.pide > 0 and f.previo + f.tope < f.cubre then 'tope_corto' when f.baja then 'hacia_abajo'
-                                     when f.pide > 0 and f.previo + f.tope < f.cubre + f.mas then 'tope' end,
+                                     when f.pide is not null and f.falta_despues >= f.minimo then 'tope_corto' when f.baja then 'hacia_abajo'
+                                     when f.pide > 0 and f.tope < f.hace_falta then 'tope' end,
+                       'antes', case when f.falta_antes >= f.minimo then jsonb_build_object('hasta', f.hasta_antes, 'falta', round(f.falta_antes, 4)) end,
+                       'despues', case when f.pide is not null and f.falta_despues >= f.minimo
+                                       then jsonb_build_object('hasta', f.hasta_despues, 'falta', round(f.falta_despues, 4)) end,
                        'rango', case when f.pide is not null then jsonb_build_array(
                                   floor(f.xmin / f.paso) * f.paso,
                                   greatest(f.pide, case when ceil(f.xmax / f.paso) * f.paso > f.xc then floor(f.xc / f.paso) * f.paso
@@ -275,7 +294,7 @@ begin
                                   'comprado_28', b.q28, 'dias_compra_28', b.d28, 'personas_28', b.p28, 'uso', round(b.uso, 6),
                                   'variacion', round(b.cv, 4), 'cubre', round(f.cubre, 4), 'colchon_dias', b.colchon,
                                   'colchon', round(f.mas, 4), 'vida_util_dias', b.vida, 'tope', round(f.tope, 4),
-                                  'antes_de_llegar', round(f.previo, 4), 'hay', b.hay, 'sugerido', round(f.sugerido, 4)) end)
+                                  'antes_de_llegar', round(f.previo, 4), 'hay', b.hay, 'sirve', round(f.sirve, 4), 'queda', round(f.queda, 4), 'sugerido', round(f.sugerido, 4)) end)
                        order by (b.palabra = 'aproximado') desc, b.d28 desc, b.nombre)
                 from base b left join fin f on f.id = b.id), '[]'::jsonb))
     into v_res;

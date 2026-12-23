@@ -166,6 +166,9 @@ describe('Pendientes: pago sin proveedor', () => {
     await waitFor(() => expect(sugerido()).toBe('S1'))
     expect(d.getByText('Coincide, pero no está unida a este pago')).toBeTruthy()
     expect(d.getByRole('link', { name: /Ver ficha de Proveedor Uno/ }).getAttribute('href')).toBe('/proveedores?p=S1')
+    const subir = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    fireEvent.click(d.getByRole('link', { name: /Ver ficha de Proveedor Uno/ }))
+    expect(subir).toHaveBeenCalledWith(0, 0)   // la ficha abre desde arriba
   })
 
   it('sin fecha de factura en la referencia usa el día del pago (hasta 7 días), no el día en que se subió la foto', async () => {

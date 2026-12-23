@@ -161,7 +161,7 @@ export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc
   useEffect(() => {
     const antes = document.activeElement as HTMLElement | null
     cerrar.current?.focus()
-    return () => antes?.focus?.()
+    return () => antes?.focus?.({ preventScroll: true })
   }, [])
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -176,7 +176,8 @@ export default function DetallePago({ pago, fecha, turno, falta, suppliers, conc
   const sugerencia = veFe ? sugerirProveedor(pago, conc, suppliers, fecha) : null
   const fe = veFe && conc ? facturaDelPago(pago, conc, exactas, fecha) : null
   const enlace = (id: string, texto: string) => permisosProveedores(rol).entra && (
-    <Link to={`/proveedores?p=${encodeURIComponent(id)}`} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--c-teal)', fontWeight: 600, fontSize: '0.8rem' }}>{texto} →</Link>
+    // la lista de Pendientes es larga: sin subir, la ficha se abre por la mitad
+    <Link to={`/proveedores?p=${encodeURIComponent(id)}`} onClick={() => window.scrollTo(0, 0)} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--c-teal)', fontWeight: 600, fontSize: '0.8rem' }}>{texto} →</Link>
   )
   const adjuntas = (Array.isArray(pago.attachments) ? pago.attachments : []).filter(p => typeof p === 'string')
   const crc = Number(pago.amount_crc) || 0, usd = Number(pago.amount_usd) || 0

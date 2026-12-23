@@ -64,7 +64,7 @@ function Fallo({ texto, onReintentar }: { texto: string; onReintentar: () => voi
   )
 }
 
-interface Aviso { tipo: 'ok' | 'error'; texto: string; detalle?: string[]; deshacer?: string }
+interface Aviso { tipo: 'ok' | 'error'; texto: string; detalle?: string[]; deshacer?: string; quieto?: boolean }
 /** El lote que se mandó y no tuvo respuesta: el reintento de LO MISMO va con el mismo id. */
 interface Pendiente { lote: string; firma: string; ids: string[]; nombres: string[] }
 
@@ -83,6 +83,9 @@ function DelLocal({ local, rol, onOcupado }: { local: string; rol: string; onOcu
   const nombresLote = useRef(new Map<string, string[]>())
   const idsPregunta = useRef(new Map<string, string>())
   const enCurso = useRef(false)
+  const cartel = useRef<HTMLDivElement>(null)
+  // el botón de ligar y «Últimos lotes» están abajo y el aviso arriba: se lo trae a la vista, para que nadie se pierda un error
+  useEffect(() => { if (aviso && !aviso.quieto) cartel.current?.scrollIntoView?.({ block: 'center' }) }, [aviso])
   const vivo = useRef(true)
   useEffect(() => { vivo.current = true; return () => { vivo.current = false } }, [])
 
@@ -252,7 +255,7 @@ function DelLocal({ local, rol, onOcupado }: { local: string; rol: string; onOcu
       if (r.ok || !r.red) idsPregunta.current.delete(k)
       if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
       marcar([f.ing.id], false)
-      setAviso({ tipo: 'ok', texto: r.dato.yaEstaba ? 'Esa pregunta ya estaba hecha: falta que la contesten.' : `Pregunta guardada para el jefe de ${area === 'barra' ? 'Barra' : 'Cocina'}. Lo que conteste vuelve acá como sugerencia.` })
+      setAviso({ tipo: 'ok', quieto: true, texto: r.dato.yaEstaba ? 'Esa pregunta ya estaba hecha: falta que la contesten.' : `Pregunta guardada para el jefe de ${area === 'barra' ? 'Barra' : 'Cocina'}. Lo que conteste vuelve acá como sugerencia.` })
       await cargar()
     } finally { ocupar(false) }
   }
@@ -282,7 +285,7 @@ function DelLocal({ local, rol, onOcupado }: { local: string; rol: string; onOcu
       {!enLinea && <p role="status" className="ing-aviso error">Sin señal: ves la última lista. Ligar, deshacer y preguntar esperan la señal.</p>}
       {error && enLinea && <Fallo texto={`${error} Lo que ves es la última lista.`} onReintentar={() => void cargar()} />}
       {aviso && (
-        <div role="status" data-testid="ing-aviso" className={`ing-aviso ${aviso.tipo}`}>
+        <div ref={cartel} role="status" data-testid="ing-aviso" className={`ing-aviso ${aviso.tipo}`}>
           <div>
             {aviso.texto}
             {!!aviso.detalle?.length && <ul>{aviso.detalle.map((d, i) => <li key={i}>{d}</li>)}</ul>}

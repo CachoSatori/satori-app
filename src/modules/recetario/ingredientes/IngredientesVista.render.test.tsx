@@ -79,6 +79,11 @@ describe('ligar', () => {
     await clic(within(screen.getByTestId('ing-aviso')).getByRole('button', { name: 'Deshacer' }))
     expect(aviso()).toBe('1 deshecho; 1 quedó como estaba («Harina blanca»: alguien lo cambió después).')
   })
+  it('el resultado se trae a la vista (el botón está abajo y el aviso arriba)', async () => {
+    const ver = vi.spyOn(Element.prototype, 'scrollIntoView')
+    await abrir(); expect(ver).not.toHaveBeenCalled()
+    await ligar(); expect(ver.mock.contexts).toContain(screen.getByTestId('ing-aviso')); ver.mockRestore()
+  })
   it('doble toque en «Ligar»: un solo lote', async () => {
     await abrir()
     const b = screen.getByTestId('ligar-marcados')

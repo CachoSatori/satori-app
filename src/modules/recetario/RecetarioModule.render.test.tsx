@@ -19,9 +19,10 @@ vi.mock('./jefe/RevisarSesion', () => ({
 vi.mock('./publicar/ParaPublicarVista', () => ({
   default: ({ onCantidad }: { onCantidad: (n: number) => void }) => <div data-testid="vista">publicar<button onClick={() => onCantidad(3)}>contar</button></div>,
 }))
+vi.mock('./ingredientes/IngredientesVista', () => ({ default: ({ rol }: { rol: string }) => <div data-testid="vista">ingredientes:{rol}</div> }))
 import RecetarioModule from './RecetarioModule'
 
-const FICHAS = '📋 Fichas', ENVIADAS = '📨 Enviadas por los jefes', PUBLICAR = '✅ Para publicar', REVISAR = '✍️ Por revisar'
+const FICHAS = '📋 Fichas', ENVIADAS = '📨 Enviadas por los jefes', PUBLICAR = '✅ Para publicar', LIGAR = '🔗 Ligar ingredientes', REVISAR = '✍️ Por revisar'
 const PUESTO = { local: 'local-ficticio', nombreLocal: 'Local', area: 'cocina' }
 
 async function abrir(rol: string, jefe: boolean, url = '/recetario') {
@@ -36,14 +37,14 @@ afterEach(cleanup)
 
 describe('Recetario · pestañas por rol', () => {
   for (const rol of ['owner', 'contador', 'manager']) {
-    it(`${rol}: Fichas, Enviadas y Para publicar; sin «Por revisar» si no es jefe`, async () => {
-      expect(pestanas(await abrir(rol, false))).toEqual([FICHAS, ENVIADAS, PUBLICAR])
+    it(`${rol}: Fichas, Enviadas, Para publicar y Ligar ingredientes; sin «Por revisar» si no es jefe`, async () => {
+      expect(pestanas(await abrir(rol, false))).toEqual([FICHAS, ENVIADAS, PUBLICAR, LIGAR])
       expect(vista()).toEqual([`fichas:${rol}`])
     })
     it(`${rol} que además es jefe: se suma «Por revisar» y no pierde ninguna`, async () => {
       const nav = await abrir(rol, true)
-      expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, PUBLICAR, REVISAR])
-      const abre: [string, string][] = [[ENVIADAS, `enviadas:u-${rol}:${rol}`], [PUBLICAR, 'publicarcontar'], [REVISAR, `revisar:u-${rol}:1`], [FICHAS, `fichas:${rol}`]]
+      expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, PUBLICAR, LIGAR, REVISAR])
+      const abre: [string, string][] = [[ENVIADAS, `enviadas:u-${rol}:${rol}`], [PUBLICAR, 'publicarcontar'], [LIGAR, `ingredientes:${rol}`], [REVISAR, `revisar:u-${rol}:1`], [FICHAS, `fichas:${rol}`]]
       for (const [txt, que] of abre) {
         fireEvent.click(within(nav).getByText(txt))
         expect(vista(), txt).toEqual([que])
@@ -56,7 +57,11 @@ describe('Recetario · pestañas por rol', () => {
     expect(vista()).toEqual(['publicarcontar'])
     fireEvent.click(screen.getByText('contar'))
     fireEvent.click(within(nav).getByText(ENVIADAS))
-    expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, `${PUBLICAR} · 3`, REVISAR])
+    expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, `${PUBLICAR} · 3`, LIGAR, REVISAR])
+  })
+  it('?vista=ingredientes abre «Ligar ingredientes»', async () => {
+    await abrir('contador', false, '/recetario?vista=ingredientes')
+    expect(vista()).toEqual(['ingredientes:contador'])
   })
   it('?vista=revisar sin ser jefe cae en «Fichas»; siendo jefe, abre', async () => {
     await abrir('manager', false, '/recetario?vista=revisar')

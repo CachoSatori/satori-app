@@ -28,6 +28,9 @@ vi.mock('../../../shared/api/invCierre', () => CI)
 // Recetario PR 4 (292): «Recetas por revisar». Por defecto sin jefe marcado: no cuenta (los totales de abajo no cambian)
 const RJ = vi.hoisted(() => ({ jefeFichas: vi.fn(), jefeGuardar: vi.fn(), jefeEnviar: vi.fn() }))
 vi.mock('../../../shared/api/recetarioJefe', () => RJ)
+// Recetario PR 8 (298): «Preguntas de gerencia». Por defecto, la base de hoy: la tablet no tiene permiso y no cuenta nada
+const PG = vi.hoisted(() => ({ jefePreguntas: vi.fn(), jefeResponder: vi.fn() }))
+vi.mock('../../../shared/api/recetarioPreguntas', () => PG)
 // la escritura de la credencial nueva puede fallar (storage lleno o privado): se simula en el módulo del aparato
 const G = vi.hoisted(() => ({ fallaGuardar: false }))
 vi.mock('./almacenAparato', async orig => {
@@ -65,6 +68,7 @@ beforeEach(() => {
   E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_VACIA })
   RC.recetasAbrir.mockResolvedValue({ ok: true, data: { ...REC, activa: false } })
   RJ.jefeFichas.mockResolvedValue({ ok: true, data: { local: 'local-ficticio', area: 'barra', jefes: [], fichas: null, resumen: null, insumos: [], preparaciones: [] } })
+  PG.jefePreguntas.mockResolvedValue({ ok: false, error: 'x', noDisponible: true })
 })
 afterEach(() => { cleanup(); G.fallaGuardar = false; vi.clearAllMocks() })
 
@@ -365,5 +369,43 @@ describe('ConteoAparato · «Recetas por revisar» (Recetario PR 4) dentro de «
     expect(await screen.findByText(/Quedaron sin enviar: Otro ficticio\./)).toBeTruthy()
     // lo de la tablet se fue; lo de un usuario con sesión en el mismo navegador no es de la tablet
     expect(Object.keys(localStorage).filter(k => k.startsWith('rec.jefe.'))).toEqual(['rec.jefe.rev:sesion:usuario-1:local-ficticio:barra:r9'])
+  })
+})
+
+describe('ConteoAparato · Preguntas de gerencia (Recetario PR 8)', () => {
+  beforeEach(() => { localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA)); localStorage.removeItem(CLAVE_COLA) })
+  const conPreguntas = (n: number) => PG.jefePreguntas.mockImplementation(async (_l: unknown, _a: string, emp: string | null) => ({ ok: true, data: emp
+    ? { jefes: [], productos: [{ id: 'p1', nombre: 'Producto P1' }], preguntas: Array.from({ length: n }, (_, i) => ({ id: `q${i}`, tipo: 'con_que_producto', ingrediente: 'Producto', producto: null })) }
+    : { jefes: [{ id: 'e1', nombre: 'Ana P.' }, { id: 'e2', nombre: 'Beto R.' }], productos: [], preguntas: null } }))
+
+  it('la tablet sin permiso en la base, o sin preguntas: no aparece nada nuevo ni se da por falla', async () => {
+    render(<ConteoAparato />)
+    await waitFor(() => expect(PG.jefePreguntas).toHaveBeenCalled())
+    await screen.findByText('¿Quién cuenta?')
+    expect(screen.queryByTestId('botones-pendientes')).toBeNull()
+    cleanup(); conPreguntas(0)
+    render(<ConteoAparato />)
+    await waitFor(() => expect(PG.jefePreguntas).toHaveBeenCalledWith({ credencial: VIEJA.credencial }, 'barra', 'e1'))
+    await screen.findByText('¿Quién cuenta?')
+    expect(screen.queryByTestId('botones-pendientes')).toBeNull()
+  })
+  it('sin permiso y con otra lista pendiente: «Pendientes del jefe» abre sin aviso de falla', async () => {
+    E.encuestaAbrir.mockResolvedValue({ ok: true, data: ENC_DOS })
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    await screen.findByTestId('pendiente-ubicacion')
+    expect(screen.queryByText(/no cargó/)).toBeNull()
+    expect(screen.queryByTestId('pendiente-preguntas')).toBeNull()
+  })
+  it('con preguntas: suman a la entrada, y se elige quién contesta', async () => {
+    conPreguntas(2)
+    const u = userEvent.setup()
+    render(<ConteoAparato />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    await u.click(await screen.findByRole('button', { name: 'Preguntas de gerencia (2)' }))
+    await u.click(await screen.findByRole('button', { name: 'Beto R.' }))
+    expect(await screen.findByTestId('pg-pregunta')).toBeTruthy()
+    expect(PG.jefePreguntas).toHaveBeenLastCalledWith({ credencial: VIEJA.credencial }, 'barra', 'e2')
   })
 })

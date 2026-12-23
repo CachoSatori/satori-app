@@ -23,6 +23,9 @@ import { jefeEnviar, jefeFichas, jefeGuardar } from '../../../shared/api/recetar
 import RecetasRevisar, { type FuenteJefe } from '../../recetario/jefe/RecetasRevisar'
 import { borrarAparato as borrarRecetasGuardadas, leerLista, revsGuardadas, type Donde } from '../../recetario/jefe/almacenJefe'
 import { cuantasQuedan } from '../../recetario/jefe/revisionLocal'
+import { jefePreguntas, jefeResponder } from '../../../shared/api/recetarioPreguntas'
+import { contarPreguntas, mandarGuardadas, type FuentePreguntas } from '../../recetario/ingredientes/preguntasLogica'
+import PreguntasJefe from '../../recetario/ingredientes/PreguntasJefe'
 import './conteo.css'
 
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
@@ -161,21 +164,37 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
   }), [cred])
   const [revisar, setRevisar] = useState<Area | null>(null)
   const salirRevisar = () => { setRevisar(null); setVuelta(v => v + 1) }
+  // Recetario PR 8 (mig 298): «Preguntas de gerencia». Lo contestado sin señal sale al volver la señal, sin abrir la lista.
+  const fuentePreguntas = useMemo<FuentePreguntas>(() => ({
+    modo: 'aparato', quien: 'tablet', local: cred.local,
+    leer: (area, empleado) => jefePreguntas({ credencial: cred.credencial }, area, empleado),
+    responder: (area, empleado, id, r) => jefeResponder({ credencial: cred.credencial }, area, empleado, id, r),
+    onNoHabilitado: p => { setNoHabilitado(true); if (p.length > 0) setRecetasPerdidas(p) },
+  }), [cred])
+  const cuentaPreguntas = useMemo(() => ({ contar: (area: Area) => contarPreguntas(fuentePreguntas, area) }), [fuentePreguntas])
+  useEffect(() => {
+    const on = () => { for (const a of cred.areas) void mandarGuardadas(fuentePreguntas, a) }
+    window.addEventListener('online', on)
+    return () => window.removeEventListener('online', on)
+  }, [cred, fuentePreguntas])
+  const [preguntas, setPreguntas] = useState<Area | null>(null)
+  const salirPreguntas = () => { setPreguntas(null); setVuelta(v => v + 1) }
   // «Pendientes del jefe» (18-dic): una sola entrada; primero recetas, después ubicación. Al salir de cada lista se vuelve
   // a esta pantalla (con los números al día); «Volver al inicio» vuelve al conteo.
   const [pendientes, setPendientes] = useState<Area | null>(null)
   const salirPendientes = () => { setPendientes(null); setVuelta(v => v + 1) }
   if (revisar) return <RecetasRevisar fuente={fuenteJefe} area={revisar} onSalir={salirRevisar} />
+  if (preguntas) return <PreguntasJefe fuente={fuentePreguntas} area={preguntas} onSalir={salirPreguntas} />
   if (recetas) return <EncuestaRecetas fuente={fuenteRecetas} area={recetas} onSalir={salirRecetas} />
   if (encuesta) return <EncuestaUbicacion fuente={fuenteEncuesta} area={encuesta} onSalir={salirEncuesta} />
   if (lugares) return <LugaresAparato fuente={fuenteLugares} areas={cred.areas} areaInicial={lugares.area} onSalir={salirLugares} />
   if (pendientes) return (
-    <PendientesJefe key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} area={pendientes}
-      onRevisar={() => setRevisar(pendientes)} onRecetas={() => setRecetas(pendientes)} onUbicacion={() => setEncuesta(pendientes)} onSalir={salirPendientes} />
+    <PendientesJefe key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} fuentePreguntas={cuentaPreguntas} area={pendientes}
+      onRevisar={() => setRevisar(pendientes)} onPreguntas={() => setPreguntas(pendientes)} onRecetas={() => setRecetas(pendientes)} onUbicacion={() => setEncuesta(pendientes)} onSalir={salirPendientes} />
   )
   return (
     <>
-      <BotonesPendientes key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} areas={cred.areas} onAbrir={setPendientes} />
+      <BotonesPendientes key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} fuentePreguntas={cuentaPreguntas} areas={cred.areas} onAbrir={setPendientes} />
       {propia && (
         <div className="cnt-mensaje lug-inicio">
           <button type="button" className="cnt-accion lug-boton" data-testid="boton-lugares" onClick={() => setLugares({ area: null })}>

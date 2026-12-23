@@ -1,0 +1,61 @@
+/* Recetario → «Ligar ingredientes» y «Preguntas de gerencia» (PR 8).
+   · Sin `align-items: baseline` en grillas con columna `auto`: Safari no vuelve a medir la columna y corta el texto (#644).
+   · El botón de ligar se pega ARRIBA de la barra del celular (--shell-barra-alto), como «Publicar las N marcadas». */
+.ing { padding: 1rem 1.5rem; max-width: 1000px; }
+.ing h3 { font-size: 0.95rem; margin: 0; display: inline; }
+.ing-resumen { margin: 0 0 0.5rem; font-size: 0.9rem; }
+.ing-nota { margin: 0.2rem 0 0.4rem; font-size: 0.78rem; color: var(--c-gris); }
+.ing-gris { color: var(--c-gris); font-size: 0.8rem; font-weight: 400; }
+.ing p.ing-gris { margin: 0; }
+.ing-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.6rem 0.8rem; margin: 0 0 0.75rem; border-radius: 8px;
+  border: 1px solid var(--c-oro); font-size: 0.85rem; }
+.ing-aviso.error { border-color: var(--c-laca); }
+.ing-aviso > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.ing-aviso ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
+.ing-seccion { margin-top: 1.25rem; }
+.ing-seccion summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.ing-seccion-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.ing-lista { list-style: none; margin: 0; padding: 0; }
+.ing-fila { display: flex; align-items: flex-start; gap: 0.25rem; padding: 0.6rem 0; border-top: 1px solid var(--c-linea); }
+.ing-fila.marcada { box-shadow: inset 3px 0 0 var(--c-oro); }
+.ing-marca { display: flex; align-items: center; justify-content: center; flex: 0 0 44px; min-height: 44px; cursor: pointer; }
+.ing input[type='checkbox'] { width: 22px; height: 22px; flex: 0 0 auto; accent-color: var(--c-oro); }
+.ing-cuerpo { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.88rem; }
+.ing-nombre { padding-top: 0.7rem; overflow-wrap: anywhere; }
+.ing-dijo { color: var(--c-oro-texto); font-size: 0.82rem; }
+.ing-espera { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.82rem; }
+.ing-espera span { flex: 1 1 200px; }
+.ing-producto { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+.ing-opcion { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; overflow-wrap: anywhere; }
+.ing-detalle { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; padding-left: 1.4rem; }
+.ing-dato, .ing-aprovecha { display: flex; flex-direction: column; gap: 0.35rem; }
+.ing-pregunta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.ing-numero { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.ing-campo { min-height: 44px; padding: 0.4rem 0.6rem; font-size: 16px; border: 1px solid var(--c-linea); border-radius: 6px;
+  background: var(--c-fondo); color: var(--c-tinta); box-sizing: border-box; }
+.ing-numero .ing-campo { width: 6.5rem; text-align: right; }
+.ing-buscar, .ing-buscador .ing-campo { width: 100%; max-width: 420px; }
+.ing-buscador { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.ing-falta { margin: 0; font-size: 0.8rem; color: var(--c-laca); }
+.ing-eco { margin: 0; font-size: 0.85rem; font-weight: 600; }
+.ing-botones { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.ing-btn, .ing-chip { min-height: 44px; padding: 0.4rem 0.8rem; border: 1px solid var(--c-linea); background: transparent; color: inherit;
+  font: inherit; font-size: 0.82rem; cursor: pointer; border-radius: 8px; }
+.ing-chip { border-radius: 999px; }
+.ing-btn.si { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
+.ing-btn.fuerte, .ing-chip.activo { background: var(--c-oro); border-color: var(--c-oro); color: #0a0a0a; font-weight: 700; }
+.ing-btn.ancho { width: 100%; font-size: 0.95rem; }
+.ing-hallado { text-align: left; }
+.ing button:disabled { opacity: 0.45; cursor: default; }
+.ing-lote { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0; border-top: 1px solid var(--c-linea); font-size: 0.85rem; }
+.ing-lote > span { min-width: 0; overflow-wrap: anywhere; }
+.ing-lote .ing-btn { flex: 0 0 auto; }
+.ing-pie { position: sticky; bottom: 0; z-index: 5; background: var(--c-fondo); padding: 0.75rem 0; border-top: 1px solid var(--c-linea); margin-top: 0.75rem; }
+.ing-pie p { margin: 0.35rem 0 0; }
+@media (max-width: 1023px) { .shell-contenido .ing-pie { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); } }
+@media (max-width: 760px) { .ing { padding: 0.75rem; } .ing-detalle { padding-left: 0; } }
+/* «Preguntas de gerencia» (tablet): sobre las clases de recetasJefe.css */
+.pg-guardada { margin: 0; overflow-wrap: anywhere; }
+.pg-otra { text-align: left; }
+.pg-abierta { border: 2px solid var(--c-oro); gap: 0.6rem; }
+.pg-teclado { border: 0; margin: 0; padding: 0; min-width: 0; }

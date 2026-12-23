@@ -99,19 +99,62 @@ export const leerUltimoJefe = (d: Donde): string | null => {
 export const guardarPuestos = (usuario: string, p: unknown) => { escribir(`${PREFIJO}puestos:sesion:${usuario}`, p) }
 export const leerPuestos = (usuario: string): unknown => leer<unknown>(`${PREFIJO}puestos:sesion:${usuario}`)
 
+// ── Respuestas a las «Preguntas de gerencia» (PR 8) ──────────────────────────────────────────────────────────────────
+// Van con el mismo prefijo: al revocar el aparato o cerrar sesión se borran igual, y lo que no se envió se nombra.
+export interface RespuestaGuardada {
+  v: 1
+  /** Id de la pregunta: el reintento contesta la MISMA (la base no duplica). */
+  id: string
+  /** Quién contestó (tablet). null = la sesión del jefe. */
+  empleado: string | null
+  productos?: string[]; numero?: number; noSe?: boolean
+  /** La pregunta y la respuesta, en palabras. */
+  pregunta: string; dice: string
+  porSenal: boolean
+  /** La base no la aceptó: el motivo. */
+  error: string | null
+  /** Ya no hay nada que mandar (la contestó otro o gerencia la retiró): se dice una vez y se borra con «Entendido». */
+  cerrada: boolean
+}
+const PREG = `${PREFIJO}preg:`
+const respMemoria = new Map<string, RespuestaGuardada>()
+const claveResp = (d: Donde, id: string) => `${clave('preg', d)}:${id}`
+const leerResp = (k: string): RespuestaGuardada | null => {
+  const r = respMemoria.get(k) ?? leer<RespuestaGuardada>(k)
+  return r?.v === 1 && typeof r.id === 'string' && typeof r.pregunta === 'string' ? r : null
+}
+/** `false` = no entró en el aparato: vive mientras la app esté abierta, y la pantalla lo dice. */
+export function guardarRespuesta(d: Donde, r: RespuestaGuardada): boolean {
+  const k = claveResp(d, r.id)
+  if (escribir(k, r)) { respMemoria.delete(k); return true }
+  respMemoria.set(k, r)
+  return false
+}
+export const borrarRespuesta = (d: Donde, id: string) => { const k = claveResp(d, id); respMemoria.delete(k); borrar(k) }
+export function respuestasGuardadas(d: Donde): RespuestaGuardada[] {
+  const pre = `${clave('preg', d)}:`
+  return [...new Set([...claves(), ...respMemoria.keys()])].filter(k => k.startsWith(pre)).sort().map(leerResp).filter((r): r is RespuestaGuardada => !!r)
+}
+/** La última lista de preguntas (lista blanca: nombres y medidas), para leerla sin señal. */
+export const guardarPreguntas = (d: Donde, x: unknown) => escribir(clave('preglista', d), x)
+export const leerPreguntasGuardadas = (d: Donde): unknown => leer<unknown>(clave('preglista', d))
+
 // ── Borrar (§3.6: las recetas son secreto del negocio) ───────────────────────────────────────────────────────────────
 const deQuien = (k: string, modo: Modo, quien: string | null) => {
   const [, m, q] = k.slice(PREFIJO.length).split(':')
   return m === modo && (quien === null || q === quien)
 }
-const todas = (modo: Modo, quien: string | null) => [...new Set([...claves(), ...enMemoria.keys()])].filter(k => deQuien(k, modo, quien))
+const todas = (modo: Modo, quien: string | null) => [...new Set([...claves(), ...enMemoria.keys(), ...respMemoria.keys()])].filter(k => deQuien(k, modo, quien))
 const esRev = (k: string) => k.startsWith(`${PREFIJO}rev:`)
 /** Nombres de las fichas con algo que el jefe corrigió o confirmó y la base todavía no tiene como enviado. */
 function pendientes(modo: Modo, quien: string | null): string[] {
   return todas(modo, quien).filter(esRev).map(k => enMemoria.get(k) ?? valida(leer<RevGuardada>(k)))
     .filter((r): r is RevGuardada => !!r && r.estado !== 'enviada').map(r => r.nombre).sort()
+    .concat(todas(modo, quien).filter(sinMandar).map(k => `la respuesta a «${leerResp(k)!.pregunta}»`))
 }
-const borrarDe = (modo: Modo, quien: string | null) => todas(modo, quien).forEach(k => { enMemoria.delete(k); borrar(k) })
+/** Una respuesta a gerencia que la base todavía no tiene. */
+const sinMandar = (k: string) => k.startsWith(PREG) && leerResp(k)?.cerrada === false
+const borrarDe = (modo: Modo, quien: string | null) => todas(modo, quien).forEach(k => { enMemoria.delete(k); respMemoria.delete(k); borrar(k) })
 
 /** Al revocar el aparato: se borra todo lo de la tablet. Devuelve qué fichas tenían algo sin enviar (para decirlo). */
 export function borrarAparato(): string[] { const p = pendientes('aparato', null); borrarDe('aparato', null); return p }
@@ -121,9 +164,9 @@ export const pendientesDeUsuario = (usuario: string) => pendientes('sesion', usu
 export const borrarUsuario = (usuario: string) => borrarDe('sesion', usuario)
 /** La sesión se cerró sola (venció): se borran las recetas guardadas para leer; lo sin enviar queda para cuando ese usuario vuelva. */
 export function borrarLecturaSesion(): void {
-  todas('sesion', null).filter(k => !esRev(k) || (enMemoria.get(k) ?? valida(leer<RevGuardada>(k)))?.estado === 'enviada')
-    .forEach(k => { enMemoria.delete(k); borrar(k) })
+  todas('sesion', null).filter(k => !sinMandar(k)).filter(k => !esRev(k) || (enMemoria.get(k) ?? valida(leer<RevGuardada>(k)))?.estado === 'enviada')
+    .forEach(k => { enMemoria.delete(k); respMemoria.delete(k); borrar(k) })
 }
 /** El aviso antes de cerrar sesión con algo sin enviar. */
 export const avisoCerrarSesion = (nombres: string[]) =>
-  `Tenés ${nombres.length === 1 ? 'una receta corregida' : `${nombres.length} recetas corregidas`} sin enviar en este equipo: ${nombres.slice(0, 5).join(', ')}${nombres.length > 5 ? '…' : ''}.\n\nSi cerrás sesión, se borra${nombres.length === 1 ? '' : 'n'}. ¿Cerrar sesión igual?`
+  `Tenés ${nombres.some(n => n.startsWith('la respuesta a ')) ? (nombres.length === 1 ? 'una respuesta' : `${nombres.length} cosas`) : nombres.length === 1 ? 'una receta corregida' : `${nombres.length} recetas corregidas`} sin enviar en este equipo: ${nombres.slice(0, 5).join(', ')}${nombres.length > 5 ? '…' : ''}.\n\nSi cerrás sesión, se borra${nombres.length === 1 ? '' : 'n'}. ¿Cerrar sesión igual?`

@@ -1,0 +1,188 @@
+// @vitest-environment happy-dom
+// «Ligar ingredientes» (Recetario PR 8) en pantalla, con el cliente real y un doble de supabase que se porta como la 298: un
+// lote repetido contesta «repetido», deshacer no pisa lo que cambió después, el manager no cambia el aprovechamiento.
+// Datos ficticios (repo público).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+
+type Fila = Record<string, unknown>
+const S = vi.hoisted(() => ({
+  tablas: {} as Record<string, Record<string, unknown>[]>, vinculos: [] as Record<string, unknown>[], lotes: [] as Record<string, unknown>[], preguntas: [] as Record<string, unknown>[],
+  resultados: new Map<string, unknown>(), envios: [] as { lote: string; filas: Record<string, unknown>[] }[], creadas: [] as Record<string, unknown>[], corta: null as null | 'antes' | 'despues', alLigar: null as null | (() => void), quedaron: [] as unknown[],
+}))
+const poner = (x: Fila) => S.vinculos.push({ id: `v${S.vinculos.length}-${Math.random()}`, insumo: 'x', insumo_base: 'g', destino: 'producto', producto_base: 'g', rendimiento: 1, rendimiento_revisado: false,
+  conversion: null, conversion_origen: null, falta_un_dato: false, cambio_de_medida: false, desde: null, en: '2026-12-22T10:00:00Z', ...x })
+vi.mock('../../../shared/api/supabase', () => ({ supabase: {
+  from: (t: string) => { const q: Record<string, unknown> = {}; for (const m of ['select', 'eq', 'gte', 'is', 'order']) q[m] = () => q; q.range = async () => ({ data: S.tablas[t] ?? [], error: null }); q.then = (f: (x: unknown) => unknown) => Promise.resolve({ data: S.tablas[t] ?? [], error: null }).then(f); return q },
+  rpc: async (fn: string, a: Record<string, unknown>) => {
+    const ok = (data: unknown) => ({ data, error: null })
+    if (fn === 'mis_locales_estricto') return ok(['L'])
+    if (fn === 'inv_vinculos') return ok({ local: 'L', hoy: '2026-12-23', codigos: [], ingredientes: S.vinculos.map(v => ({ ...v })), lotes: S.lotes.map(l => ({ ...l })) })
+    if (fn === 'inv_insumo_preguntas') return ok({ local: 'L', preguntas: S.preguntas.map(q => ({ ...q })) })
+    if (fn === 'inv_recetas_salud') return ok({ metrica: { con_costo_confiable: 0 }, grupos: { ingredientes_sin_producto: { items: [] } } })
+    if (fn === 'inv_insumo_pregunta_crear') { S.creadas.push(a); return ok({ ok: true }) }
+    if (fn === 'inv_receta_lote_deshacer') { S.lotes = S.lotes.filter(l => l.id !== a.p_lote); return ok({ lote: a.p_lote, tipo: 'ingredientes', deshechos: 2 - S.quedaron.length, quedaron: S.quedaron, ya_deshecho: false }) }
+    if (fn !== 'inv_insumo_producto_lote') throw new Error(fn)
+    if (S.corta === 'antes') throw new TypeError('Failed to fetch')
+    const lote = String(a.p_lote); const filas = a.p_filas as Record<string, unknown>[]
+    S.envios.push({ lote, filas })
+    if (S.resultados.has(lote)) return ok({ ...S.resultados.get(lote) as object, repetido: true })
+    S.alLigar?.()
+    const fs = filas.map((f, i) => {
+      const ant = S.vinculos.filter(v => v.insumo_id === f.insumo_id)
+      S.vinculos = S.vinculos.filter(v => v.insumo_id !== f.insumo_id)
+      for (const p of (f.productos as Record<string, unknown>[] | undefined) ?? [{}]) S.vinculos.push({ id: `n${S.vinculos.length}${lote}`, insumo_id: f.insumo_id, insumo: `ins ${f.insumo_id}`, insumo_base: 'g', destino: f.destino, producto_id: p.producto_id ?? null,
+        producto: 'x', producto_base: p.producto_base, rendimiento: p.rendimiento ?? 1, conversion: p.conversion ?? null, falta_un_dato: p.producto_base === 'ml' && !p.conversion, desde: null, en: '2026-12-23T10:00:00Z' })
+      return { i: i + 1, insumo: f.insumo_id, resultado: 'ligado', nuevos: ['n'], anteriores: ant.map(v => v.id), avisos: [] }
+    })
+    const r = { lote, tipo: 'ingredientes', filas: fs, ligados: fs.length, ya_estaban: 0, rechazados: 0, falta_un_dato: 0, repetido: false }
+    S.resultados.set(lote, r); S.lotes.push({ id: lote, tipo: 'ingredientes', hecho_en: '2026-12-23T10:00:00Z', yo: true, ligados: fs.length })
+    if (S.corta === 'despues') throw new TypeError('Failed to fetch')
+    return ok(r)
+  },
+} }))
+import IngredientesVista from './IngredientesVista'
+
+// uno: mismo nombre · dos: se parece · tres: la ficha en g y el producto en ml
+const INS = [['uno', 'Queso azul'], ['dos', 'Harina blanca'], ['tres', 'Salsa Z']]
+const PRO = [{ id: 'puno', nombre: 'Queso azul', unidad: 'g', unidad_base: 'g', contenido_base: 1 }, { id: 'pdos', nombre: 'Harina blanca fina', unidad: 'g', unidad_base: 'g', contenido_base: 1 },
+  { id: 'ptres', nombre: 'Salsa Z', unidad: 'botella', unidad_base: 'ml', contenido_base: 750 }]
+beforeEach(() => {
+  Object.assign(S, { vinculos: [], lotes: [], preguntas: [], resultados: new Map(), envios: [], creadas: [], corta: null, alLigar: null, quedaron: [], tablas: {
+    locations: [{ id: 'L', name: 'Local ficticio', is_active: true }], inv_recetas: [{ id: 'r', nombre: 'Plato A', area: 'cocina', activa: true }],
+    inv_receta_versiones: [{ id: 'v', receta_id: 'r', location_id: null, numero: 1, estado: 'publicada' }],
+    inv_receta_lineas: INS.map(([id]) => ({ version_id: 'v', insumo_id: id, cantidad: 20, unidad: 'g' })),
+    inv_receta_insumos: INS.map(([id, nombre]) => ({ id, nombre, unidad_base: 'g', activo: true })), inv_productos: PRO, inv_movimientos: [],
+  } })
+})
+afterEach(cleanup)
+const abrir = async (rol = 'owner') => { render(<IngredientesVista rol={rol} />); await screen.findByTestId('ing-resumen') }
+const fila = (id: string) => screen.getAllByTestId('ing-fila').find(f => f.dataset.insumo === id)!
+const marca = (id: string) => within(fila(id)).getByLabelText(/^Marcar /) as HTMLInputElement
+const clic = async (el: HTMLElement) => { await act(async () => { fireEvent.click(el) }) }
+const ligar = () => clic(screen.getByTestId('ligar-marcados'))
+const escribir = async (id: string, v: string) => { await act(async () => { fireEvent.change(within(fila(id)).getByLabelText(/¿Cuánto pesa 1 litro/), { target: { value: v } }) }) }
+const aviso = () => screen.getByTestId('ing-aviso').textContent
+
+describe('ligar', () => {
+  it('viene marcado solo el mismo nombre con la misma medida; «Sí» suma el parecido; un lote y «Deshacer»', async () => {
+    await abrir()
+    expect([marca('uno').checked, marca('dos').checked, marca('tres').checked]).toEqual([true, false, false])
+    await clic(within(fila('dos')).getByRole('button', { name: 'Sí' }))
+    await ligar()
+    expect(S.envios).toHaveLength(1)
+    expect(S.envios[0].filas).toEqual([
+      { insumo_id: 'dos', insumo_base: 'g', destino: 'producto', sugerencia: 'se_parece', productos: [{ producto_id: 'pdos', producto_base: 'g' }] },
+      { insumo_id: 'uno', insumo_base: 'g', destino: 'producto', sugerencia: 'mismo_nombre', productos: [{ producto_id: 'puno', producto_base: 'g' }] }])
+    expect(aviso()).toContain('2 ingredientes ligados.')
+    S.quedaron = [{ i: 1, motivo: 'cambio_despues' }]
+    await clic(within(screen.getByTestId('ing-aviso')).getByRole('button', { name: 'Deshacer' }))
+    expect(aviso()).toBe('1 deshecho; 1 quedó como estaba («Harina blanca»: alguien lo cambió después).')
+  })
+  it('doble toque en «Ligar»: un solo lote', async () => {
+    await abrir()
+    const b = screen.getByTestId('ligar-marcados')
+    await act(async () => { fireEvent.click(b); fireEvent.click(b) })
+    await waitFor(() => expect(aviso()).toContain('1 ingrediente ligado'))
+    expect(S.envios).toHaveLength(1)
+  })
+  it('la conversión: el eco cambia con el número; un número raro desmarca; sin número se liga sin conversión', async () => {
+    await abrir()
+    await escribir('tres', '1030')
+    expect(within(fila('tres')).getByTestId('ing-eco').textContent).toBe('Así queda: 20 g de la ficha «Plato A» son 19 ml del producto.')
+    await clic(within(fila('tres')).getByRole('button', { name: 'Listo' }))
+    expect(marca('tres').checked).toBe(true)
+    await escribir('tres', '103')
+    expect(within(fila('tres')).getByTestId('ing-eco').textContent).toContain('son 194 ml')
+    expect(within(fila('tres')).getByTestId('ing-raro')).toBeTruthy()
+    expect(marca('tres').checked).toBe(false)
+    await escribir('tres', '')
+    expect(within(fila('tres')).getByTestId('ing-falta-dato')).toBeTruthy()
+    await clic(marca('tres')); await clic(marca('uno')); await ligar()
+    expect(S.envios[0].filas[0]).toMatchObject({ insumo_id: 'tres', productos: [{ producto_id: 'ptres', producto_base: 'ml' }] })
+    expect((S.envios[0].filas[0].productos as Fila[])[0]).not.toHaveProperty('conversion')
+    expect(within(screen.getByTestId('seccion-falta')).getByTestId('ing-fila').dataset.insumo).toBe('tres')
+  })
+  it('«se aprovecha»: el dueño lo cambia; 0 o más de 100 no se manda; el manager solo lo lee', async () => {
+    await abrir()
+    await clic(within(fila('uno')).getByRole('button', { name: /Se aprovecha 100 %/ }))
+    const otro = within(fila('uno')).getByLabelText(/Otro porcentaje/)
+    for (const mal of ['0', '120']) {
+      await act(async () => { fireEvent.change(otro, { target: { value: mal } }) })
+      expect(within(fila('uno')).getAllByRole('alert').length, mal).toBeGreaterThan(0)
+      expect(marca('uno').checked, mal).toBe(false)
+    }
+    await act(async () => { fireEvent.change(otro, { target: { value: '76' } }) })
+    await clic(marca('uno')); await ligar()
+    expect(S.envios[0].filas[0].productos).toEqual([{ producto_id: 'puno', producto_base: 'g', rendimiento: 0.76 }])
+    cleanup(); S.vinculos = []
+    await abrir('manager')
+    expect(within(fila('uno')).getByTestId('aprovecha-gris').textContent).toBe('Se aprovecha 100 % · lo carga el contador')
+    expect(within(fila('uno')).queryByRole('button', { name: /Se aprovecha/ })).toBeNull()
+  })
+})
+
+describe('un corte o dos personas a la vez', () => {
+  it('se perdió la respuesta: mira si entró, lo dice y no liga de nuevo', async () => {
+    await abrir(); S.corta = 'despues'
+    await ligar()
+    await waitFor(() => expect(aviso()).toContain('Lo que mandaste sí llegó: 1 ingrediente ligado.'))
+    expect(S.envios).toHaveLength(1)
+  })
+  it('no llegó a la base: lo dice, no da nada por ligado, y el reintento va con el mismo id', async () => {
+    await abrir(); S.corta = 'antes'
+    const ids: string[] = []; const uuid = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => { const x = `00000000-0000-4000-8000-00000000000${ids.length}` as const; ids.push(x); return x })
+    await ligar()
+    await waitFor(() => expect(aviso()).toContain('No llegó la respuesta'))
+    expect(marca('uno').checked).toBe(true)
+    S.corta = null; await ligar(); uuid.mockRestore()
+    expect(ids).toHaveLength(1)
+    expect(S.envios.map(e => e.lote)).toEqual(ids)
+    expect(aviso()).toContain('1 ingrediente ligado.')
+  })
+  it('otra persona lo ligó mientras miraba: esa fila no se manda y se dice', async () => {
+    await abrir(); await clic(within(fila('dos')).getByRole('button', { name: 'Sí' }))
+    poner({ insumo_id: 'uno', producto_id: 'pdos' })
+    await ligar()
+    expect(S.envios[0].filas.map(f => f.insumo_id)).toEqual(['dos'])
+    expect(aviso()).toContain('«Queso azul»: otra persona lo cambió mientras mirabas; no se tocó.')
+  })
+  it('entró justo en el medio: avisa que quedó lo suyo y que «Deshacer» vuelve a lo anterior', async () => {
+    await abrir(); S.alLigar = () => poner({ insumo_id: 'uno', producto_id: 'pdos' })
+    await ligar()
+    expect(aviso()).toContain('«Queso azul»: otra persona lo ligó en ese mismo momento')
+  })
+})
+
+describe('preguntas al jefe', () => {
+  const Q = (x: Fila) => ({ id: 'q', area: 'cocina', tipo: 'peso_litro', estado: 'respondida', ingrediente: { id: 'tres', nombre: 'Salsa Z', unidad_base: 'g' }, producto: { id: 'ptres', nombre: 'Salsa Z' },
+    respuesta: { numero: 1030 }, respondio: 'Ana P.', aparato: null, preguntado_en: '2026-12-22T10:00:00Z', respondido_en: '2026-12-22T11:00:00Z', ...x })
+  it('«Que lo pese el jefe» y «Que lo diga el jefe» mandan su pregunta', async () => {
+    await abrir()
+    await clic(within(fila('tres')).getByRole('button', { name: 'Que lo pese el jefe' }))
+    await clic(within(fila('dos')).getByRole('button', { name: 'Que lo diga el jefe' }))
+    expect(S.creadas.map(c => [c.p_area, c.p_insumo, c.p_tipo, c.p_producto])).toEqual([['cocina', 'tres', 'peso_litro', 'ptres'], ['cocina', 'dos', 'con_que_producto', null]])
+  })
+  it('lo que contestó vuelve marcado como sugerencia y NO liga solo', async () => {
+    S.preguntas = [Q({})]
+    await abrir()
+    expect(within(screen.getByTestId('seccion-jefe')).getByTestId('ing-dijo').textContent).toBe('Lo dijo Ana P.')
+    expect(marca('tres').checked).toBe(true)
+    expect(S.envios).toHaveLength(0); expect(S.vinculos).toHaveLength(0)
+    await clic(marca('uno')); await ligar()
+    expect(S.envios[0].filas).toEqual([{ insumo_id: 'tres', insumo_base: 'g', destino: 'producto', sugerencia: 'jefe', pregunta_id: 'q', conversion_origen: 'jefe',
+      productos: [{ producto_id: 'ptres', producto_base: 'ml', conversion: 1.03 }] }])
+  })
+})
+
+it('un ya ligado se cambia sin perder lo guardado del otro producto', async () => {
+  poner({ insumo_id: 'uno', insumo: 'Queso azul', producto_id: 'puno', producto: 'Queso azul', rendimiento: 0.8, rendimiento_revisado: true })
+  await abrir()
+  await clic(within(screen.getByTestId('ya-ligados')).getByRole('button', { name: 'Cambiar' }))
+  expect(within(screen.getByTestId('seccion-cambiar')).getByRole('button', { name: /Se aprovecha 80 %/ })).toBeTruthy()
+  await clic(within(fila('uno')).getByRole('button', { name: 'Otro…' }))
+  await act(async () => { fireEvent.change(within(fila('uno')).getByLabelText(/Buscar producto/), { target: { value: 'harina' } }) })
+  await clic(within(fila('uno')).getByRole('button', { name: /Harina blanca fina/ }))
+  await clic(within(fila('uno')).getByRole('button', { name: 'Listo' })); await ligar()
+  expect(S.envios[0].filas[0]).toMatchObject({ insumo_id: 'uno', productos: [{ producto_id: 'puno' }, { producto_id: 'pdos' }] })
+})

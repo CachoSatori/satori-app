@@ -5,6 +5,7 @@
  *  · «Para publicar» (PR 5): los tres roles la ven; publican dueño y contador, el manager mira (lo decide la base).
  *  · «Por revisar» (PR 4, la misma pantalla de la tablet): solo si quien entra es jefe vigente de un área, tenga el rol
  *    que tenga. No quita ninguna de las otras.
+ *  · «Ligar ingredientes» (PR 8): los tres roles; «se aprovecha» lo cambian dueño y contador (lo decide la base).
  * `?vista=` abre cada una (`publicar` lo usa el renglón del Inicio). «Salud» y «Costos» se suman con sus PRs (7 y 9).
  */
 import { useEffect, useState } from 'react'
@@ -13,9 +14,10 @@ import { useAuth } from '../../shared/hooks/useAuth'
 import FichasVista from './fichas/FichasVista'
 import { EnviadasGerencia, PorRevisarSesion } from './jefe/RevisarSesion'
 import { buscarPuestosJefe, type PuestoJefe } from './jefe/puestosJefe'
+import IngredientesVista from './ingredientes/IngredientesVista'
 import ParaPublicarVista from './publicar/ParaPublicarVista'
 
-type Vista = 'fichas' | 'enviadas' | 'publicar' | 'revisar'
+type Vista = 'fichas' | 'enviadas' | 'publicar' | 'ingredientes' | 'revisar'
 
 export default function RecetarioModule() {
   const { profile } = useAuth()
@@ -27,7 +29,7 @@ export default function RecetarioModule() {
   useEffect(() => { let vivo = true; if (profile?.id) void buscarPuestosJefe(profile.id).then(p => { if (vivo) setPuestos(p) }); return () => { vivo = false } }, [profile?.id])
   const esJefe = puestos.length > 0
   const pedida = params.get('vista')
-  const vista: Vista = pedida === 'publicar' || pedida === 'enviadas' || (pedida === 'revisar' && esJefe) ? pedida : 'fichas'
+  const vista: Vista = pedida === 'publicar' || pedida === 'enviadas' || pedida === 'ingredientes' || (pedida === 'revisar' && esJefe) ? pedida : 'fichas'
   const ir = (v: Vista) => setParams(v === 'fichas' ? {} : { vista: v }, { replace: true })
   const tab = (v: Vista, txt: string) => (
     <button type="button" className={`vt-nav-tab${vista === v ? ' active' : ''}`} aria-pressed={vista === v} onClick={() => ir(v)}
@@ -51,11 +53,13 @@ export default function RecetarioModule() {
         {tab('fichas', '📋 Fichas')}
         {tab('enviadas', '📨 Enviadas por los jefes')}
         {tab('publicar', `✅ Para publicar${cuantas ? ` · ${cuantas}` : ''}`)}
+        {tab('ingredientes', '🔗 Ligar ingredientes')}
         {esJefe && tab('revisar', '✍️ Por revisar')}
       </div>
       {role && vista === 'fichas' && <FichasVista rol={role} />}
       {role && vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} rol={role} />}
       {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} />}
+      {role && vista === 'ingredientes' && <IngredientesVista rol={role} />}
       {vista === 'revisar' && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
     </div>
   )

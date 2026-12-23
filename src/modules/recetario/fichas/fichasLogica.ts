@@ -9,7 +9,7 @@
  * entraron = líneas de origen − líneas del borrador, sin excepción.
  */
 
-import type { AlergenosFicha } from '../alergenos/alergenosLogica'
+import type { ItemAlergenos } from '../alergenos/alergenosLogica'
 
 export type Area = 'cocina' | 'sushi' | 'barra'
 export type TipoReceta = 'plato' | 'preparacion' | 'reventa'
@@ -36,7 +36,6 @@ export interface VersionFila {
   rinde_unidad: string | null
   porcion_texto: string | null
   pasos: unknown
-  alergenos: string[] | null
   actualizado_en: string
 }
 
@@ -110,8 +109,8 @@ export interface FichaVista {
   vigenteDesde: string | null
   rinde: string | null
   pasos: string[]
-  /** 311: lo dice la base. null = no se pudo leer: se muestra «falta confirmar», nunca «no tiene». */
-  alergenos: AlergenosFicha | null
+  /** 311: lo conocido, en todos los niveles. null = no se pudo leer. */
+  alergenos: ItemAlergenos | null
   lineas: LineaVista[]
   /** null = quien mira no puede leer la ficha de origen (el manager): no se sabe, nunca «completa». */
   afuera: LineaAfuera[] | null
@@ -203,8 +202,8 @@ export interface Entrada {
   insumos: InsumoFila[]
   /** null = quien mira no lee la 248 (el manager). [] = la lee y no hay nada importado. */
   importacion: ImportacionFila[] | null
-  /** 311: alérgenos por receta. Sin leer, null. */
-  alergenos?: ReadonlyMap<string, AlergenosFicha> | null
+  /** 311: por receta. Sin leer, null. */
+  alergenos?: readonly ItemAlergenos[] | null
 }
 
 export function armarFichas(e: Entrada): FichaVista[] {
@@ -214,6 +213,7 @@ export function armarFichas(e: Entrada): FichaVista[] {
   for (const v of e.versiones) versionesPor.set(v.receta_id, [...(versionesPor.get(v.receta_id) ?? []), v])
   const lineasPor = new Map<string, LineaFila[]>()
   for (const l of e.lineas) lineasPor.set(l.version_id, [...(lineasPor.get(l.version_id) ?? []), l])
+  const alergenos = new Map((e.alergenos ?? []).map(a => [a.id, a]))
   const imp = new Map((e.importacion ?? []).map(i => [i.receta_id, i]))
   const conVersion = new Set(e.versiones.filter(v => v.location_id === null).map(v => v.receta_id))
 
@@ -247,7 +247,7 @@ export function armarFichas(e: Entrada): FichaVista[] {
     return {
       id: r.id, nombre: r.nombre, area: r.area, tipo: r.tipo, categoria: r.categoria, activa: r.activa,
       estado, numero: v?.numero ?? null, vigenteDesde: v?.vigente_desde ?? null, rinde,
-      pasos: pasosTexto(v?.pasos), alergenos: e.alergenos?.get(r.id) ?? null,
+      pasos: pasosTexto(v?.pasos), alergenos: alergenos.get(r.id) ?? null,
       lineas, afuera, origen,
     }
   }).sort((a, b) => ORDEN_AREA[a.area] - ORDEN_AREA[b.area] || a.nombre.localeCompare(b.nombre, 'es'))

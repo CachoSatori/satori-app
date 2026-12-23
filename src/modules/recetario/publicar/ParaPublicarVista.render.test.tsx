@@ -32,8 +32,8 @@ vi.mock('../../../shared/api/recetarioPublicar', () => ({
   activarEnLocal: (...a: unknown[]) => H.activar(...a),
 }))
 
-const A = vi.hoisted(() => ({ leer: async (): Promise<unknown> => ({ ok: false, error: 'x' }) }))
-vi.mock('../../../shared/api/recetarioAlergenos', () => ({ leerAlergenos: () => A.leer() }))
+const A = vi.hoisted(() => ({ items: [] as unknown[] }))
+vi.mock('../../../shared/api/recetarioAlergenos', () => ({ leerAlergenos: async () => ({ ok: true, dato: { puedeSumar: true, items: A.items } }) }))
 
 import ParaPublicarVista from './ParaPublicarVista'
 
@@ -53,25 +53,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('Para publicar · dueño o contador', () => {
-  it('alérgenos sin confirmar: avisa adentro, no desmarca ni frena; sin poder leerlos, también avisa', async () => {
-    H.lista = armar(true)
+  it('al abrir una ficha muestra los alérgenos conocidos y el aviso; no desmarca ni frena', async () => {
+    H.lista = armar(true); A.items = [{ id: 'r0', lleva: ['mani'], nombran: null }]
     render(<ParaPublicarVista />)
     fireEvent.click(await screen.findByTestId('propuesta-p0'))
-    expect(screen.getByTestId('alergenos-falta').textContent).toContain('no se pudo leer')
+    await waitFor(() => expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: maní.Ante una alergia, consultar con cocina.'))
     expect(screen.getByTestId('publicar-marcadas').textContent).toBe('Publicar las 8 marcadas')
-    cleanup()
-    const ids = H.lista.propuestas[0].ahora.map(l => l.clave.slice(2))
-    const insumos = (confirmado: boolean) => ids.map(id => ({ id, nombre: id, alergenos: [], confirmado, confirmadoEn: null, confirmadoPor: null, recetas: 1, publicadas: 0 }))
-    for (const si of [false, true]) {
-      A.leer = async () => ({ ok: true, dato: { puedeConfirmar: true, insumos: insumos(si), fichas: new Map() } })
-      render(<ParaPublicarVista />)
-      expect((await screen.findByTestId('propuesta-p0')).textContent).toContain('alérgenos: falta confirmar')      // en la lista, sin abrirla
-      expect(screen.getByTestId('lote-alergenos').textContent).toContain('hasta que el dueño los declare')           // y al lado de «Publicar las 8»
-      fireEvent.click(screen.getByTestId('propuesta-p0'))
-      await act(async () => {})
-      expect(screen.getByTestId('alergenos-falta').textContent!.includes(H.lista.propuestas[0].ahora[0].nombre)).toBe(!si)
-      cleanup()
-    }
   })
   it('vienen 8 marcadas; la del aviso no; un toque publica las 8 en UN lote y «Deshacer» manda ese lote', async () => {
     H.lista = armar(true)

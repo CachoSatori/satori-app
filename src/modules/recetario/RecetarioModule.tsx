@@ -6,7 +6,7 @@
  *  · «Por revisar» (PR 4, la misma pantalla de la tablet): solo si quien entra es jefe vigente de un área, tenga el rol
  *    que tenga. No quita ninguna de las otras.
  *  · «Salud» (PR 7): qué falta para saber cuánto cuesta lo que se vende; adentro, «Ligar lo que se vende» (`?vista=venta`).
- *  · «Alérgenos» (mig 311): qué ingredientes faltan confirmar; los tres roles la ven, confirma el dueño.
+ *  · «Alérgenos» (mig 311): lo conocido de cada ingrediente y ficha; los tres roles la ven, suma el dueño.
  * `?vista=` abre cada una (`publicar` lo usa el renglón del Inicio). «Costos» se suma con su PR (9).
  */
 import { useEffect, useState } from 'react'

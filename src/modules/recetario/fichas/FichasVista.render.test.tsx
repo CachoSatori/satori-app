@@ -21,9 +21,9 @@ H.entrada = {
   ],
   versiones: [
     { id: 'v-a', receta_id: 'a', location_id: null, numero: null, estado: 'borrador', vigente_desde: null, rinde_cantidad: 1, rinde_unidad: 'porcion',
-      porcion_texto: null, pasos: [{ texto: 'Primer paso' }], alergenos: null, actualizado_en: '2026-12-11T12:00:00Z' },
+      porcion_texto: null, pasos: [{ texto: 'Primer paso' }], actualizado_en: '2026-12-11T12:00:00Z' },
     { id: 'v-t', receta_id: 't', location_id: null, numero: null, estado: 'borrador', vigente_desde: null, rinde_cantidad: 1, rinde_unidad: 'porcion',
-      porcion_texto: null, pasos: [], alergenos: null, actualizado_en: '2026-12-11T12:00:00Z' },
+      porcion_texto: null, pasos: [], actualizado_en: '2026-12-11T12:00:00Z' },
   ],
   lineas: [
     { version_id: 'v-a', orden: 0, insumo_id: 'i1', subreceta_id: null, cantidad: 120, unidad: 'g', nota: null },
@@ -77,25 +77,16 @@ describe('Recetario → Fichas', () => {
     expect(screen.queryByRole('button', { name: /Con líneas afuera/ })).toBeNull()
   })
 
-  it('alérgenos: publicada sin confirmar lo dice en la lista y adentro; confirmada, no; sin leer, falta confirmar', async () => {
+  it('alérgenos: siempre lo conocido, lo que nombran los textos y el aviso; sin nada cargado o sin leer, también', async () => {
     const base = H.entrada
-    const f = { nombre: 'x', activa: true, enTexto: [], publicada: true, contiene: [], preparaciones: 0, dudas: false }
-    H.entrada = { ...base,
-      versiones: base.versiones.map(v => ({ ...v, estado: 'publicada', numero: 1, vigente_desde: '2026-12-20T12:00:00Z', alergenos: [] })),
-      alergenos: new Map([['a', { ...f, confirmada: false, faltan: 1 }], ['t', { ...f, confirmada: true, faltan: 0 }]]) }
+    const x = { tipo: 'ficha' as const, nombre: 'x', publicada: true, recetas: 0, sumados: [], huella: 'h', revisadoEn: null }
+    H.entrada = { ...base, alergenos: [{ ...x, id: 'a', lleva: ['soja'], nombran: ['sesamo'] }, { ...x, id: 't', lleva: null, nombran: null }] }
     render(<FichasVista rol="owner" />)
     await screen.findByTestId('cnt-total')
-    expect(within(screen.getByTestId('ficha-a')).getByTestId('ficha-alergenos-falta').textContent).toContain('falta confirmar')
-    expect(within(screen.getByTestId('ficha-t')).queryByTestId('ficha-alergenos-falta')).toBeNull()
-    fireEvent.click(screen.getByTestId('ficha-a'))
-    expect(screen.getByTestId('ficha-alergenos').textContent).toBe('Alérgenos: falta confirmar (1 ingrediente sin confirmar)')
-    fireEvent.click(screen.getByTestId('ficha-t'))
-    expect(screen.getByTestId('ficha-alergenos').textContent).toContain('ninguno de los 14')
-    cleanup()
-    H.entrada = { ...H.entrada, alergenos: null }
-    render(<FichasVista rol="owner" />)
-    await screen.findByTestId('cnt-total')
-    expect(screen.getAllByTestId('ficha-alergenos-falta')).toHaveLength(2)
+    const ver = (id: string) => { fireEvent.click(screen.getByTestId(`ficha-${id}`)); return screen.getByTestId('alergenos').textContent }
+    expect(ver('a')).toBe('Lleva: soja.Los textos nombran: sésamo.Ante una alergia, consultar con cocina.')
+    expect(ver('t')).toBe('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
+    expect(ver('p')).toBe('No se pudieron leer los alérgenos.Ante una alergia, consultar con cocina.')
     H.entrada = base
   })
 

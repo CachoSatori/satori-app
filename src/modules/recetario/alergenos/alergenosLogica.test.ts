@@ -1,75 +1,53 @@
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { ALERGENOS, faltanDeLineas, fichaTexto, filtrarInsumos, paraDeclarar, parsearAlergenos, parsearFicha, type AlergenosFicha, type FichaParaDeclarar } from './alergenosLogica'
-import { parsearResultadoLote, resultadoTexto } from '../publicar/publicarLogica'
+import { ALERGENOS, CONSULTAR, filtrarItems, parsearAlergenos, renglones } from './alergenosLogica'
 
-const F: AlergenosFicha = { nombre: 'Plato A', activa: true, enTexto: [], publicada: true, confirmada: false, contiene: [], faltan: 0, preparaciones: 0, dudas: false }
-const insumo = (id: string, mas: object = {}) => ({ id, nombre: `Ingrediente ${id}`, alergenos: [], confirmado: false, confirmado_en: null, confirmado_por: null, recetas: 1, publicadas: 0, ...mas })
-const ficha = (receta: string, mas: object = {}) => ({ receta, ...F, en_texto: [], ...mas })
+const item = (id: string, mas: object = {}) => ({ tipo: 'ficha', id, nombre: `Plato ${id}`, publicada: true, recetas: null, lleva: null, nombran: null, sumados: null, huella: 'h', revisado_en: null, ...mas })
+// Afirmar que algo no tiene alérgenos: decisión del dueño del 23-dic, no existe en la app ni en lo que se le dice al personal.
+const AFIRMA = [
+  /(\bsin|\bno (tiene|tienen|lleva|llevan|contiene|contienen)|\blibres? de|\bning[uú]n[oa]?s?( de los)?)\s+(((ning[uú]n|los|otros|14|más)\s+)*)al[eé]rgeno/i,
+  /al[eé]rgenos?\s*[:=(«"']*\s*(ninguno|no tiene|no lleva|no contiene|cero\b)/i,
+  /ninguno de los 14|allergen[- ]free/i,
+]
+// Se mira solo en archivos que hablan de alérgenos: «no tiene ninguno» se dice de muchas cosas.
+const afirma = (t: string) => /al[eé]rgen|allergen|ninguno/i.test(t) && (AFIRMA.some(r => r.test(t)) || /(no tiene|no lleva|declarar:?) ninguno/i.test(t))
 
-describe('alérgenos · «sin confirmar» nunca se lee como «no tiene»', () => {
-  it('cualquier ficha que no esté declarada dice «falta confirmar» y no dice «ninguno»', () => {
-    const casos = [null, undefined, F, { ...F, faltan: 1 }, { ...F, faltan: 3, contiene: ['soja'] }, { ...F, preparaciones: 2 }, { ...F, dudas: true }, { ...F, publicada: false }, { ...F, enTexto: ['sesamo'] }]
-    for (const c of casos) {
-      const t = fichaTexto(c)
-      expect(t.ok).toBe(false)
-      expect(t.texto).toContain('falta confirmar')
-      expect(t.texto).not.toMatch(/ningun|no tiene/i)
-    }
-    expect(fichaTexto(F).texto).toBe('falta confirmar (el dueño todavía no los declaró)')
-    expect(fichaTexto({ ...F, contiene: ['soja', 'gluten'], enTexto: ['soja', 'sesamo'] }).texto).toBe('contiene gluten, soja; falta confirmar el resto (el texto nombra sésamo)')
+describe('alérgenos · nunca se afirma que algo no tiene', () => {
+  it('siempre va el aviso; sin nada conocido (null o lista vacía) dice que no hay nada cargado', () => {
+    for (const x of [null, undefined, { lleva: null, nombran: null }, { lleva: ['soja'], nombran: null }, { lleva: null, nombran: ['mani'] }]) expect(renglones(x).at(-1)).toBe(CONSULTAR)
+    expect(renglones({ lleva: ['soja', 'gluten'], nombran: ['sesamo'] })).toEqual(['Lleva: gluten, soja.', 'Los textos nombran: sésamo.', CONSULTAR])
+    const vacio = parsearAlergenos({ items: [item('a', { lleva: [], nombran: [] })] })!.items[0]
+    expect(renglones(vacio)).toEqual(['Todavía no hay alérgenos cargados.', CONSULTAR])
   })
-  it('declarada: «ninguno» o la lista', () => {
-    expect(fichaTexto({ ...F, confirmada: true })).toEqual({ ok: true, texto: 'ninguno de los 14 (declarado por el dueño)' })
-    expect(fichaTexto({ ...F, confirmada: true, contiene: ['mani'] })).toEqual({ ok: true, texto: 'contiene maní (declarado por el dueño)' })
+  it('lo que no se entiende no se lee a medias', () => {
+    for (const mala of [null, {}, { items: [item('a', { lleva: 'soja' })] }, { items: [item('a', { huella: null })] }, { items: [item('a', { nombran: undefined })] }]) expect(parsearAlergenos(mala)).toBeNull()
   })
-  it('qué se puede declarar: «ninguno» nunca si el texto nombra uno; otra lista, diciendo que se leyó', () => {
-    const P: FichaParaDeclarar = { receta: 'r', nombre: 'Plato A', puedeDeclarar: true, publicada: true, version: 'v', huella: 'h', confirmada: false, contiene: [], declarado: null, enEscrito: [], faltan: 0, preparaciones: 0, lleva: [], textos: [], dudas: [] }
-    expect(paraDeclarar(P, [], [], false)).toEqual({ lista: [], nombra: [], pideRevisar: false, frena: null })
-    const t = { ...P, enEscrito: ['sesamo'] }
-    for (const leyo of [false, true]) expect(paraDeclarar(t, [], [], leyo).frena).toMatch(/«ninguno»: el texto nombra sésamo/)
-    expect(paraDeclarar(t, ['sesamo'], [], false)).toMatchObject({ lista: ['sesamo'], frena: null })
-    expect(paraDeclarar(t, ['mani'], [], false).frena).toMatch(/nombra sésamo/)
-    expect(paraDeclarar(t, ['mani'], [], true)).toMatchObject({ lista: ['mani'], nombra: ['sesamo'], frena: null })
-    expect(paraDeclarar({ ...P, contiene: ['soja'] }, [], [], false).lista).toEqual(['soja'])
-    const d = { id: 'd', ficha: 'Plato A', publicada: true, textos: ['¿lleva maní?'], nombra: ['mani'] }
-    expect(paraDeclarar({ ...P, dudas: [d] }, [], [], false).frena).toMatch(/duda/)
-    expect(paraDeclarar({ ...P, dudas: [d] }, [], ['d'], false).frena).toBeNull()
-    expect(paraDeclarar({ ...P, dudas: [{ ...d, publicada: false }] }, [], ['d'], false).frena).toMatch(/todavía no se publicó/)
-    for (const x of [{ faltan: 1 }, { preparaciones: 1 }, { publicada: false }]) expect(paraDeclarar({ ...P, ...x }, [], [], true).frena).not.toBeNull()
-  })
-  it('una ficha con un texto que no se pudo leer no se abre para declarar', () => {
-    const c = { receta: 'r', contiene: [], en_escrito: [], faltan: 0, preparaciones: 0, lleva: [], dudas: [], textos: [{ ficha: 'A', propia: true, pasos: ['x'], cuidado: [], notas: [] }] }
-    expect(parsearFicha(c)?.textos[0].pasos).toEqual(['x'])
-    expect(parsearFicha({ ...c, textos: [{ ficha: 'A', pasos: null, cuidado: [], notas: [] }] })).toBeNull()
-    expect(parsearFicha({ ...c, en_escrito: undefined })).toBeNull()
-  })
-  it('una respuesta que no se entiende no se lee a medias', () => {
-    expect(parsearAlergenos({ insumos: [insumo('a')], fichas: [ficha('r')] })?.insumos[0].confirmado).toBe(false)
-    for (const mala of [null, {}, { insumos: [] }, { insumos: [insumo('a', { confirmado: undefined })], fichas: [] }, { insumos: [insumo('a', { alergenos: null })], fichas: [] },
-      { insumos: [], fichas: [ficha('r', { faltan: undefined })] }]) expect(parsearAlergenos(mala)).toBeNull()
-    expect(parsearAlergenos({ insumos: [], fichas: [ficha('r', { confirmada: 'true' })] })?.fichas.get('r')?.confirmada).toBe(false)
-  })
-  it('propuesta del jefe: falta lo sin confirmar, lo nuevo, la preparación sin confirmar y lo desconocido', () => {
-    const d = parsearAlergenos({ insumos: [insumo('a', { confirmado: true }), insumo('b')], fichas: [ficha('p'), ficha('q', { faltan: 1 })] })
-    const l = (clave: string) => ({ clave, nombre: clave })
-    expect(faltanDeLineas(['i:a', 'i:b', 's:p', 's:q', 'n:nuevo', 'i:otro', 's:otra'].map(l), d)).toEqual(['i:b', 's:q', 'n:nuevo', 'i:otro', 's:otra'])
-    expect(faltanDeLineas([l('i:a')], null)).toBeNull()
-  })
-  it('filtra sin acentos y respeta el orden de la base', () => {
-    const d = parsearAlergenos({ insumos: [insumo('b', { nombre: 'Ají' }), insumo('a', { nombre: 'Ajo' }), insumo('c', { confirmado: true })], fichas: [] })!
-    expect(filtrarInsumos(d.insumos, 'faltan', 'AJI').map(x => x.id)).toEqual(['b'])
-    expect(filtrarInsumos(d.insumos, 'faltan', '').map(x => x.id)).toEqual(['b', 'a'])
-    expect(filtrarInsumos(d.insumos, 'confirmados', '').map(x => x.id)).toEqual(['c'])
+  it('lo sumado a mano viene con su fila; filtra por tipo, sin revisar y sin acentos', () => {
+    const d = parsearAlergenos({ puede_sumar: true, items: [item('a', { nombre: 'Ají', sumados: [{ id: 7, alergeno: 'mani' }] }), item('b', { revisado_en: 'x' }), item('c', { tipo: 'ingrediente' })] })!
+    expect(d.items[0].sumados).toEqual([{ id: 7, alergeno: 'mani' }])
+    expect(filtrarItems(d, 'ficha', true, '').map(x => x.id)).toEqual(['a'])
+    expect(filtrarItems(d, 'ficha', false, 'AJI').map(x => x.id)).toEqual(['a'])
+    expect(filtrarItems(d, 'ingrediente', false, '').map(x => x.id)).toEqual(['c'])
   })
   it('la lista es la misma que la de la base (246)', () => {
     const sql = readFileSync('supabase/migrations/246_recetario_esquema.sql', 'utf8')
     const base = [...sql.match(/select p is null or p <@ array\[([^\]]+)\]/)![1].matchAll(/'(\w+)'/g)].map(m => m[1])
-    expect(ALERGENOS.map(a => a[0]).sort()).toEqual(base.sort())
+    expect(ALERGENOS.map(a => a[0] as string).sort()).toEqual(base.sort())
   })
-  it('publicar frenado por la 311: se explica en palabras', () => {
-    const r = parsearResultadoLote({ lote: 'l', publicadas: 0, filas: [{ propuesta: 'p', resultado: 'error', detalle: 'P0311: Falta confirmar…' }, { propuesta: 'q', resultado: 'error', detalle: '22023: otra' }] })!
-    expect(r.filas.map(f => f.resultado)).toEqual(['falta_confirmar_alergenos', 'error'])
-    expect(resultadoTexto('falta_confirmar_alergenos')).toMatchObject({ ok: false, texto: expect.stringContaining('«Alérgenos»') })
+  it('la búsqueda reconoce lo que no puede volver', () => {
+    for (const t of ['no tiene alérgenos', 'Sin alérgenos', 'libre de alérgenos', 'No contiene ningún alérgeno', 'Alérgenos: ninguno', 'No tiene ninguno', 'ninguno de los 14 alérgenos', 'allergen-free']) expect(afirma(t), t).toBe(true)
+    for (const t of ['Todavía no hay alérgenos cargados.', 'No se pudieron leer los alérgenos.', CONSULTAR, 'Alérgenos: por confirmar']) expect(afirma(t), t).toBe(false)
+  })
+  it('recorre el repo: ningún texto de la app, la base (desde la 311) ni las guías lo afirma', () => {
+    const archivos = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', 'src', 'club-web', 'supabase', 'docs/sop-app', 'docs/pases', 'index.html', 'public'], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\0')
+      .filter(f => /\.(tsx?|jsx?|mjs|sql|md|html|css|json)$/.test(f) && !/\.test\.tsx?$/.test(f) && existsSync(f))
+      .filter(f => { const m = f.match(/supabase\/migrations\/(\d+)/); return !m || Number(m[1]) >= 311 })   // las de antes ya están en el ledger
+    expect(archivos.length).toBeGreaterThan(300)
+    const malas = archivos.flatMap(f => {
+      const t = readFileSync(f, 'utf8'), habla = /al[eé]rgen/i.test(t)
+      return habla ? t.split('\n').flatMap((l, i) => (afirma(l) ? [`${f}:${i + 1}: ${l.trim().slice(0, 120)}`] : [])) : []
+    })
+    expect(malas).toEqual([])
   })
 })

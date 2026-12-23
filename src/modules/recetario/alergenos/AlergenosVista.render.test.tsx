@@ -1,116 +1,58 @@
 // @vitest-environment happy-dom
-// Recetario → «Alérgenos». Datos ficticios; la base es un doble que guarda lo que se confirma.
+// Recetario → «Alérgenos». Datos ficticios; la base es un doble.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { AlergenosFicha, FichaParaDeclarar, InsumoAlergenos } from './alergenosLogica'
+import type { ItemAlergenos } from './alergenosLogica'
 
-const H = vi.hoisted(() => ({ insumos: [] as InsumoAlergenos[], puede: true, falla: null as string | null, llamadas: [] as unknown[][],
-  fichas: new Map<string, AlergenosFicha>(), abierta: null as unknown as FichaParaDeclarar, declaro: vi.fn(), quito: vi.fn() }))
+const H = vi.hoisted(() => ({ items: [] as ItemAlergenos[], puede: true, sumar: vi.fn(), quitar: vi.fn(), revisar: vi.fn() }))
 vi.mock('../../../shared/api/recetarioAlergenos', () => ({
-  leerAlergenos: async () => ({ ok: true, dato: { puedeConfirmar: H.puede, insumos: H.insumos.map(i => ({ ...i })), fichas: new Map(H.fichas) } }),
-  leerFichaAlergenos: async () => ({ ok: true, dato: H.abierta }),
-  declararFicha: (...a: unknown[]) => H.declaro(...a),
-  quitarDeclaracion: (...a: unknown[]) => H.quito(...a),
-  confirmarAlergenos: async (id: string, lista: string[], visto: { alergenos: string[] }, si: boolean) => {
-    H.llamadas.push([id, lista, visto.alergenos, si])
-    if (H.falla) return { ok: false, error: H.falla }
-    H.insumos = H.insumos.map(i => (i.id === id ? { ...i, alergenos: lista, confirmado: si } : i))
-    return { ok: true, dato: true }
-  },
+  leerAlergenos: async () => ({ ok: true, dato: { puedeSumar: H.puede, items: H.items } }),
+  sumarAlergenos: (...a: unknown[]) => H.sumar(...a), quitarAlergeno: (...a: unknown[]) => H.quitar(...a), marcarRevisado: (...a: unknown[]) => H.revisar(...a),
 }))
 import AlergenosVista from './AlergenosVista'
 
-const ins = (id: string, nombre: string, alergenos: string[] = [], confirmado = false): InsumoAlergenos =>
-  ({ id, nombre, alergenos, confirmado, confirmadoEn: confirmado ? '2026-12-23T12:00:00Z' : null, confirmadoPor: null, recetas: 2, publicadas: 1 })
-const tocar = async (el: HTMLElement) => { await act(async () => { fireEvent.click(el) }) }
-const fila = (id: string) => within(screen.getByTestId(`alg-${id}`))
-beforeEach(() => { H.insumos = [ins('a', 'Ingrediente uno'), ins('b', 'Ingrediente dos', ['soja']), ins('c', 'Ingrediente tres', [], true)]; H.puede = true; H.falla = null; H.llamadas = [] })
+const it0 = (id: string, mas: Partial<ItemAlergenos> = {}): ItemAlergenos => ({ tipo: 'ingrediente', id, nombre: `Ingrediente ${id}`, publicada: false, recetas: 2, lleva: null, nombran: null, sumados: [], huella: `h-${id}`, revisadoEn: null, ...mas })
+const tocar = async (n: string, en: string) => { await act(async () => { fireEvent.click(within(screen.getByTestId(`alg-${en}`)).getByRole('button', { name: n })) }) }
+beforeEach(() => {
+  H.items = [it0('a'), it0('b', { lleva: ['soja', 'mani'], sumados: [{ id: 7, alergeno: 'mani' }], nombran: ['sesamo'] }), it0('r', { tipo: 'ficha', nombre: 'Plato A' })]
+  H.puede = true; for (const f of [H.sumar, H.quitar, H.revisar]) f.mockReset().mockResolvedValue({ ok: true, dato: true })
+})
 afterEach(cleanup)
 
 describe('Recetario → Alérgenos', () => {
-  it('lo vacío sin confirmar dice «Falta confirmar», no «no tiene»', async () => {
+  it('cada fila muestra lo conocido y el aviso, también sin nada cargado', async () => {
     render(<AlergenosVista />)
-    expect((await screen.findByTestId('alg-resumen')).textContent).toBe('Faltan confirmar 2 de 3 ingredientes.')
-    expect(screen.getByTestId('alg-a').querySelector('.alg-estado')!.textContent).toBe('⚠ Falta confirmar')
-    expect(screen.getByTestId('alg-b').querySelector('.alg-estado')!.textContent).toBe('⚠ Falta confirmar · cargado: soja')
-    expect(screen.queryByTestId('alg-c')).toBeNull()
+    expect((await screen.findByTestId('alg-a')).textContent).toContain('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
+    expect(screen.getByTestId('alg-b').textContent).toContain('Lleva: maní, soja.Los textos nombran: sésamo.Ante una alergia, consultar con cocina.')
+    expect(screen.queryByTestId('alg-r')).toBeNull()
   })
-  it('«No tiene ninguno» en un toque, y «Deshacer» lo vuelve a sin confirmar', async () => {
+  it('suma los marcados; sin marcar nada no hay qué guardar', async () => {
     render(<AlergenosVista />); await screen.findByTestId('alg-a')
-    await tocar(fila('a').getByRole('button', { name: 'No tiene ninguno' }))
-    expect(H.llamadas).toEqual([['a', [], [], true]])
-    expect(screen.queryByTestId('alg-a')).toBeNull()
-    await tocar(screen.getByRole('button', { name: 'Deshacer' }))
-    expect(H.llamadas[1]).toEqual(['a', [], [], false])
-    expect(screen.getByTestId('alg-a')).toBeTruthy()
+    await tocar('Sumar o revisar', 'a')
+    expect((screen.getByRole('button', { name: 'Marcá los que falten' }) as HTMLButtonElement).disabled).toBe(true)
+    await tocar('Huevo', 'a'); await tocar('Sumar huevo', 'a')
+    expect(H.sumar).toHaveBeenCalledWith(H.items[0], ['huevo'])
   })
-  it('lo que ya tenía alérgenos no ofrece «No tiene ninguno» de un toque', async () => {
+  it('al reabrir, lo sumado aparece marcado; se saca solo eso, diciendo cuál', async () => {
     render(<AlergenosVista />); await screen.findByTestId('alg-b')
-    expect(fila('b').queryByRole('button', { name: 'No tiene ninguno' })).toBeNull()
-    await tocar(fila('b').getByRole('button', { name: 'Sí, contiene soja' }))
-    expect(H.llamadas).toEqual([['b', ['soja'], ['soja'], true]])
+    await tocar('Sumar o revisar', 'b')
+    const m = screen.getByRole('button', { name: 'Maní' })
+    expect(m.getAttribute('aria-pressed')).toBe('true'); expect(m.textContent).toContain('sumado a mano')
+    expect(screen.getAllByRole('button', { name: /^Sacar/ }).map(b => b.textContent)).toEqual(['Sacar maní (sumado a mano)'])
+    await tocar('Sacar maní (sumado a mano)', 'b')
+    expect(H.quitar).toHaveBeenCalledWith(H.items[1], { id: 7, alergeno: 'mani' })
+    expect(screen.getByTestId('alg-aviso').textContent).toContain('se sacó maní')
   })
-  it('«Tiene…»: sin marcar nada no confirma; marcando, manda la lista y la que se veía; deshacer repone la de antes', async () => {
-    render(<AlergenosVista />); await screen.findByTestId('alg-b')
-    await tocar(fila('a').getByRole('button', { name: 'Tiene…' }))
-    expect((fila('a').getByRole('button', { name: 'Marcá los que tiene' }) as HTMLButtonElement).disabled).toBe(true)
-    await tocar(fila('b').getByRole('button', { name: 'Cambiar…' }))
-    await tocar(fila('b').getByRole('button', { name: 'Gluten' }))
-    await tocar(fila('b').getByRole('button', { name: 'Confirmar: contiene gluten, soja' }))
-    expect(H.llamadas[0]).toEqual(['b', ['soja', 'gluten'], ['soja'], true])
-    await tocar(screen.getByRole('button', { name: 'Deshacer' }))
-    expect(H.llamadas[1]).toEqual(['b', ['soja'], ['soja', 'gluten'], false])
-  })
-  it('si no se guardó, lo dice y sigue faltando', async () => {
-    H.falla = 'Sin señal: probá de nuevo cuando vuelva.'
+  it('«Marcar revisado hoy» manda lo que se ve; un rechazo se dice', async () => {
+    H.revisar.mockResolvedValue({ ok: false, error: 'Esto cambió desde que lo abriste: miralo de nuevo.' })
     render(<AlergenosVista />); await screen.findByTestId('alg-a')
-    await tocar(fila('a').getByRole('button', { name: 'No tiene ninguno' }))
-    expect(screen.getByTestId('alg-aviso').textContent).toContain('Sin señal')
-    expect(screen.queryByRole('button', { name: 'Deshacer' })).toBeNull()
-    expect(screen.getByTestId('alg-a')).toBeTruthy()
+    await tocar('Sumar o revisar', 'a'); await tocar('Marcar revisado hoy', 'a')
+    expect(H.revisar).toHaveBeenCalledWith(H.items[0])
+    expect(screen.getByTestId('alg-aviso').textContent).toContain('miralo de nuevo')
   })
-  it('contador y manager miran: sin botones de confirmar', async () => {
+  it('contador y manager miran', async () => {
     H.puede = false
     render(<AlergenosVista />); await screen.findByTestId('alg-a')
     expect(within(screen.getByTestId('alg-lista')).queryAllByRole('button')).toEqual([])
-    expect(document.body.textContent).toContain('Los confirma el dueño')
-  })
-})
-
-describe('Recetario → Alérgenos → Fichas', () => {
-  const F: AlergenosFicha = { nombre: 'Plato A', activa: true, publicada: true, confirmada: false, contiene: [], enTexto: ['sesamo'], faltan: 0, preparaciones: 0, dudas: false }
-  const A: FichaParaDeclarar = { receta: 'r', nombre: 'Plato A', puedeDeclarar: true, publicada: true, version: 'v', huella: 'h', confirmada: false, contiene: [], declarado: null,
-    enEscrito: ['sesamo'], faltan: 0, preparaciones: 0, lleva: [{ nombre: 'Ingrediente uno', alergenos: [], confirmado: true }], dudas: [],
-    textos: [{ ficha: 'Plato A', propia: true, origen: 'publicada', pasos: ['Decorar con ajonjolí'], cuidado: [], notas: ['Nota ficticia'] }] }
-  const abrir = async () => {
-    render(<AlergenosVista />); await screen.findByTestId('alg-a')
-    await tocar(screen.getByRole('button', { name: '2 · Fichas' }))
-    await tocar(within(screen.getByTestId('algf-r')).getByRole('button', { name: H.puede ? 'Leer y declarar' : 'Ver' }))
-    await screen.findByTestId('alg-abierta')
-  }
-  beforeEach(() => { H.fichas = new Map([['r', F]]); H.abierta = A; H.declaro.mockReset().mockResolvedValue({ ok: true, dato: true }); H.quito.mockReset().mockResolvedValue({ ok: true, dato: true }) })
-  it('muestra los pasos y las notas, y con sésamo en un paso no deja declarar «ninguno»', async () => {
-    await abrir()
-    const t = screen.getByTestId('alg-abierta').textContent!
-    expect(t).toContain('Decorar con ajonjolí'); expect(t).toContain('Nota ficticia'); expect(t).toContain('puede no encontrar alguna')
-    expect((screen.getByTestId('alg-declarar') as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByTestId('alg-frena').textContent).toContain('el texto nombra sésamo')
-    await tocar(screen.getByRole('button', { name: 'Sésamo' }))
-    await tocar(screen.getByTestId('alg-declarar'))
-    expect(H.declaro.mock.calls[0].slice(1)).toEqual([['sesamo'], [], []])
-    await tocar(screen.getByRole('button', { name: 'Deshacer' }))
-    expect(H.quito).toHaveBeenCalledWith('r')
-  })
-  it('sin nada en el texto, «ninguno» se declara con la versión y la huella que se vieron', async () => {
-    H.abierta = { ...A, enEscrito: [] }
-    await abrir()
-    await tocar(screen.getByRole('button', { name: 'Declarar: ninguno de los 14' }))
-    expect(H.declaro.mock.calls[0]).toEqual([H.abierta, [], [], []])
-  })
-  it('contador y manager leen y no declaran', async () => {
-    H.puede = false; H.abierta = { ...A, puedeDeclarar: false }
-    await abrir()
-    expect(screen.queryByTestId('alg-declarar')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Sésamo' })).toBeNull()
   })
 })

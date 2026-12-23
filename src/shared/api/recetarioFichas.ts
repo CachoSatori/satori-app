@@ -19,7 +19,7 @@ const sb = supabase as unknown as SupabaseClient
 export const COLS_RECETAS = 'id, nombre, area, tipo, activa, id_origen, categoria_id'
 export const COLS_CATEGORIAS = 'id, nombre'
 export const COLS_VERSIONES =
-  'id, receta_id, location_id, numero, estado, vigente_desde, rinde_cantidad, rinde_unidad, porcion_texto, pasos, alergenos, actualizado_en'
+  'id, receta_id, location_id, numero, estado, vigente_desde, rinde_cantidad, rinde_unidad, porcion_texto, pasos, actualizado_en'
 export const COLS_LINEAS = 'version_id, orden, insumo_id, subreceta_id, cantidad, unidad, nota'
 export const COLS_INSUMOS = 'id, nombre, unidad_base'
 // De la ficha de origen solo las líneas, la carpeta y el estado que decía la ficha (la cabecera no hace falta).
@@ -46,7 +46,7 @@ export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
       puedeVerOrigen(rol)
         ? leerTodo((d, h) => sb.from('inv_receta_importacion').select(COLS_IMPORTACION).order('receta_id').range(d, h))
         : Promise.resolve(null),
-      leerAlergenos(),   // si falla, las fichas se ven igual y dicen «falta confirmar»
+      leerAlergenos(),   // si falla, las fichas se ven igual y dicen que no se pudo leer
     ])
     if (!recetas || !categorias || !versiones || !lineas || !insumos || (puedeVerOrigen(rol) && !importacion)) {
       return { ok: false, error: ERROR }
@@ -68,7 +68,7 @@ export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
         lineas: lineas as unknown as LineaFila[],
         insumos: insumos as unknown as InsumoFila[],
         importacion: importacion as unknown as ImportacionFila[] | null,
-        alergenos: alergenos.ok ? alergenos.dato.fichas : null,
+        alergenos: alergenos.ok ? alergenos.dato.items : null,
       }),
     }
   } catch {

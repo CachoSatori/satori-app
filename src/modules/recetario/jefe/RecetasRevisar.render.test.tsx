@@ -40,18 +40,6 @@ async function abrirFicha(u: ReturnType<typeof userEvent.setup>, nombre: RegExp)
   await screen.findByTestId('rj-ficha')
 }
 
-describe('alérgenos (mig 311)', () => {
-  it('el aviso se ve en la lista y en la ficha, sin abrir «Cómo se hace»', async () => {
-    const u = userEvent.setup()
-    render(<RecetasRevisar fuente={fuenteFalsa()} area="cocina" onSalir={() => {}} />)
-    expect((await screen.findByTestId('rj-lista-alergenos')).textContent).toMatch(/no están confirmados.*No le digas a un cliente/)
-    await abrirFicha(u, /Plato B/)
-    const a = screen.getByTestId('rj-alergenos')
-    expect(a.textContent).toMatch(/falta confirmar/)
-    expect(a.closest('details')).toBeNull()
-  })
-})
-
 describe('toques contados (§2.9)', () => {
   it('una ficha sin huecos se envía en 1 toque, y abre sola la siguiente', async () => {
     const fu = fuenteFalsa()

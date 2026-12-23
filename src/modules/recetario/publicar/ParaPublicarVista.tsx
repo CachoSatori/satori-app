@@ -20,7 +20,8 @@ import {
   type Eleccion, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
 import { leerAlergenos } from '../../../shared/api/recetarioAlergenos'
-import { faltanDeLineas, type DatosAlergenos } from '../alergenos/alergenosLogica'
+import LoQueLleva from '../alergenos/LoQueLleva'
+import type { ItemAlergenos } from '../alergenos/alergenosLogica'
 import './publicar.css'
 
 type Vista = 'enviada' | 'devuelta' | 'publicada'
@@ -131,9 +132,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   // El lote que se mandó y todavía no tuvo respuesta: el reintento de LO MISMO va con el mismo id (la 292 no repite).
   const pendiente = useRef<{ lote: string; firma: string } | null>(null)
   const vivo = useRef(true)
-  // 311: solo para avisar. Sin leerlo, el detalle dice que se tomen como sin confirmar.
-  const [alergenos, setAlergenos] = useState<DatosAlergenos | null>(null)
-  useEffect(() => { let v = true; void leerAlergenos().then(r => { if (v && r.ok) setAlergenos(r.dato) }); return () => { v = false } }, [])
+  const [alergenos, setAlergenos] = useState<ItemAlergenos[]>([])   // 311: incluye lo que el jefe mandó y todavía no se publicó
+  useEffect(() => { let v = true; void leerAlergenos().then(r => { if (v && r.ok) setAlergenos(r.dato.items) }); return () => { v = false } }, [])
   const setOcupado = (o: boolean) => { setOcupadoAca(o); onOcupado(o) }
 
   const cargar = useCallback(async (): Promise<ListaPropuestas | null> => {
@@ -341,14 +341,13 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
                   {p.avisos.length > 0 && <span style={{ color: 'var(--c-oro-texto)' }}> · ⚠ {p.avisos.length === 1 ? '1 aviso' : `${p.avisos.length} avisos`}</span>}
                   {p.estado === 'devuelta' && p.motivoDevolucion && <> · devuelta: «{p.motivoDevolucion}»</>}
                   {p.estado === 'abierta' && <> · el jefe la está corrigiendo</>}
-                  {esPublicable(p) && p.estado !== 'publicada' && <span data-testid="fila-alergenos" style={{ color: 'var(--c-oro-texto)' }}> · alérgenos: falta confirmar</span>}
                   {mias.has(p.id) && <span data-testid="la-revisaste"> · la revisaste vos: la publica el dueño</span>}
                   {' ›'}
                 </span>
               </button>
             </div>
             {abierta === p.id && (
-              <Detalle p={p} puede={puede} ocupado={ocupado || sinSenal} faltan={faltanDeLineas(p.ahora, alergenos)}
+              <Detalle p={p} puede={puede} ocupado={ocupado || sinSenal} alergenos={alergenos.find(a => a.id === p.recetaId) ?? null}
                 onPublicar={() => pedirPublicar([p.id])} onDevolver={m => void devolver(p, m)} onSacar={() => void sacar(p)} />
             )}
           </li>
@@ -361,11 +360,6 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
             disabled={ocupado || sinSenal || marcadasEnviadas.length === 0} onClick={() => pedirPublicar(marcadasEnviadas.map(p => p.id))}>
             {ocupado ? 'Publicando…' : marcadasEnviadas.length === 0 ? 'Ninguna marcada' : marcadasEnviadas.length === 1 ? 'Publicar la marcada' : `Publicar las ${marcadasEnviadas.length} marcadas`}
           </button>
-          {marcadasEnviadas.length > 0 && (
-            <p data-testid="lote-alergenos" style={{ fontSize: '0.75rem', color: 'var(--c-oro-texto)', margin: '0.35rem 0 0' }}>
-              ⚠ Se {marcadasEnviadas.length === 1 ? 'publica' : 'publican'} con los alérgenos en «falta confirmar» hasta que el dueño los declare en «Alérgenos».
-            </p>
-          )}
           {conAviso > 0 && (
             <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0.35rem 0 0' }}>
               {conAviso === 1 ? 'La que tiene aviso se abre aparte.' : `Las ${conAviso} que tienen aviso se abren aparte.`}
@@ -394,8 +388,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   )
 }
 
-function Detalle({ p, puede, ocupado, faltan, onPublicar, onDevolver, onSacar }: {
-  p: Propuesta; puede: boolean; ocupado: boolean; faltan: string[] | null
+function Detalle({ p, puede, ocupado, alergenos, onPublicar, onDevolver, onSacar }: {
+  p: Propuesta; puede: boolean; ocupado: boolean; alergenos: ItemAlergenos | null
   onPublicar: () => void; onDevolver: (motivo: string) => void; onSacar: () => void
 }) {
   const [devolviendo, setDevolviendo] = useState(false)
@@ -453,12 +447,8 @@ function Detalle({ p, puede, ocupado, faltan, onPublicar, onDevolver, onSacar }:
         </div>
       )}
 
-      {p.ahora.length > 0 && (
-        <p data-testid="alergenos-falta" style={{ margin: '0.5rem 0 0', color: 'var(--c-oro-texto)' }}>
-          ⚠ Alérgenos: falta confirmar{faltan === null ? ' (no se pudo leer el detalle)' : faltan.length === 0 ? '' : ` ${faltan.slice(0, 4).join(', ')}${faltan.length > 4 ? ` y ${faltan.length - 4} más` : ''}`}.
-          {esPublicable(p) && ' Se puede publicar igual: la ficha va a decir «falta confirmar» hasta que el dueño los declare en «Alérgenos».'}
-        </p>
-      )}
+      <div style={{ marginTop: '0.5rem', fontWeight: 600 }}>Alérgenos</div>
+      <LoQueLleva x={alergenos} />
 
       {puede && enviada && !devolviendo && !confirmarSacar && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>

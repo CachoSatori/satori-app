@@ -44,7 +44,6 @@ export interface FichaJefe {
   estado: EstadoFichaJefe; fuenteVersion: string | null
   lineas: LineaServidor[]; rinde: { cantidad: number; unidad: string } | null
   pasos: string[]; cuidado: string[]; pasosOcultos: number
-  alergenosPorConfirmar: boolean
   huecos: HuecoServidor[]; afuera: AfueraServidor[]; respuestas: RespuestaEncuesta[]
   revision: RevisionServidor | null
 }
@@ -114,7 +113,6 @@ export function parsearDatosJefe(d: unknown): DatosJefe | null {
         fuenteVersion: s(f.fuente_version),
         lineas: a(f.lineas).map(lineaServidor), rinde: rindeServidor(f.rinde),
         pasos, cuidado, pasosOcultos: pasosTodos.length - pasos.length + cuidadoTodos.length - cuidado.length,
-        alergenosPorConfirmar: f.alergenos === null || f.alergenos === undefined,
         huecos: a(f.huecos).map(x => ({ tipo: s(o(x).tipo) ?? '', linea: n(o(x).linea), detalle: sinMonto(s(o(x).detalle)) })),
         afuera: a(f.afuera).map(x => {
           const e = o(x)

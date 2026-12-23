@@ -20,6 +20,7 @@ import {
   unidadPreferida, type AccionJefe, type AreaJefe, type DatosJefe, type FichaJefe, type LineaRev, type Pendiente, type Pestana,
   type Ref, type Revision,
 } from './jefeLogica'
+import { CONSULTAR } from '../alergenos/alergenosLogica'
 import {
   borrarAparato, borrarRev, guardarLista, guardarRev, guardarUltimoJefe, leerLista, leerRev, leerUltimoJefe, revsGuardadas,
   soloEnMemoria, type Donde, type Modo, type RevGuardada,
@@ -218,7 +219,6 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
         <p className="cnt-nota">{pestana === 'por_revisar' ? `No quedan recetas por revisar en ${NOMBRE_AREA[area]}. ¡Gracias!` : 'Nada por acá todavía.'}</p>
       ) : (
         <div className="rj-lista">
-          <p className="cnt-nota" data-testid="rj-lista-alergenos">⚠ Alérgenos: acá no están confirmados. No le digas a un cliente que un plato no tiene; preguntale a gerencia.</p>
           {lista.map(f0 => {
             const r = res(f0); const g = r.g; const f = efectiva(f0, r)
             const rev = g?.rev ?? revisionInicial(f, datos)
@@ -549,12 +549,12 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
               <span className="rj-linea-cant">{editando ? '›' : ''}</span>
             </button>
           </div>
-          <p className="cnt-nota" data-testid="rj-alergenos">⚠ Alérgenos: {f.alergenosPorConfirmar ? 'falta confirmar' : 'los de la ficha los confirma gerencia'}. No le digas a un cliente que no tiene.</p>
           <details className="rj-bloque" open={anchoInicial} data-testid="rj-como">
             <summary className="rj-etq">Cómo se hace (solo para leer)</summary>
             {f.pasos.length > 0 ? <ol className="rj-pasos">{f.pasos.map((p, i) => <li key={i}>{p}</li>)}</ol> : <p className="cnt-nota">Sin pasos escritos.</p>}
             {f.cuidado.length > 0 && <><span className="rj-etq">Cuidado</span><ul className="rj-pasos">{f.cuidado.map((p, i) => <li key={i}>{p}</li>)}</ul></>}
             {f.pasosOcultos > 0 && <p className="cnt-nota" data-testid="rj-ocultos">{f.pasosOcultos === 1 ? 'Un texto' : `${f.pasosOcultos} textos`} de la ficha no se muestra{f.pasosOcultos === 1 ? '' : 'n'} acá porque habla{f.pasosOcultos === 1 ? '' : 'n'} de montos: lo ve el dueño.</p>}
+            <p className="cnt-nota" data-testid="rj-alergenos">Alérgenos: los ve gerencia en Recetario. {CONSULTAR}</p>
           </details>
         </div>
       )}

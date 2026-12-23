@@ -1,38 +1,29 @@
 /**
- * Recetario → «Alérgenos» (mig 311), dos pasos: «Ingredientes» (qué alérgenos tiene cada uno) y «Fichas» (FichasDeclarar.tsx: el dueño
- * declara los de cada ficha publicada, viendo pasos y notas). Pensada para el celular: primero lo que llevan más recetas; un toque para «No tiene ninguno» o para confirmar lo cargado, y siempre con «Deshacer».
- * Confirma el dueño (lo exige la base); contador y manager miran. Sin señal no se guarda nada ni se encola.
+ * Recetario → «Alérgenos» (mig 311): lo conocido de cada ingrediente y de cada ficha. El dueño suma los que falten, saca lo que sumó por
+ * error y marca «revisado» (una fecha: no cambia lo que se muestra). Contador y manager miran. Pensada para el celular.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { confirmarAlergenos, leerAlergenos } from '../../../shared/api/recetarioAlergenos'
-import FichasDeclarar from './FichasDeclarar'
-import {
-  ALERGENOS, filtrarInsumos, listaTexto, usosTexto,
-  type DatosAlergenos, type FiltroAlergenos, type InsumoAlergenos,
-} from './alergenosLogica'
+import { leerAlergenos, marcarRevisado, quitarAlergeno, sumarAlergenos } from '../../../shared/api/recetarioAlergenos'
+import type { Res } from '../../../shared/api/recetarioPublicar'
+import { ALERGENOS, filtrarItems, listaTexto, nombreAlergeno, type DatosAlergenos, type ItemAlergenos } from './alergenosLogica'
+import LoQueLleva from './LoQueLleva'
 import './alergenos.css'
 
-interface Aviso { tipo: 'ok' | 'error'; texto: string; deshacer?: { antes: InsumoAlergenos; ahora: string[] } }
-const fecha = (iso: string | null) => {
-  if (!iso) return ''
-  try { return new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'medium' }).format(new Date(iso)) } catch { return '' }
-}
+const fecha = (iso: string) => new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'medium' }).format(new Date(iso))
 
 export default function AlergenosVista() {
   const [datos, setDatos] = useState<DatosAlergenos | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [paso, setPaso] = useState<'ingredientes' | 'fichas'>('ingredientes')
-  const [filtro, setFiltro] = useState<FiltroAlergenos>('faltan')
+  const [tipo, setTipo] = useState<ItemAlergenos['tipo']>('ingrediente')
+  const [sinRevisar, setSinRevisar] = useState(false)
   const [texto, setTexto] = useState('')
   const [abierto, setAbierto] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState(false)
-  const [aviso, setAviso] = useState<Aviso | null>(null)
+  const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null)
   const vivo = useRef(true)
-
   const cargar = useCallback(async () => {
     const r = await leerAlergenos()
     if (!vivo.current) return
-    if (r.ok) { setDatos(r.dato); setError(null) } else setError(r.error)
+    if (r.ok) setDatos(r.dato); else setAviso({ ok: false, texto: r.error })
   }, [])
   useEffect(() => {
     vivo.current = true
@@ -41,103 +32,79 @@ export default function AlergenosVista() {
     return () => { vivo.current = false }
   }, [cargar])
 
-  async function guardar(x: InsumoAlergenos, lista: string[], confirmado: boolean, deshaciendo = false) {
+  async function hacer(accion: Promise<Res<true>>, listo: string) {
     setOcupado(true); setAviso(null)
-    const r = await confirmarAlergenos(x.id, lista, x, confirmado)
+    const r = await accion
     if (!vivo.current) return
-    if (r.ok) {
-      setAbierto(null)
-      setAviso(deshaciendo ? { tipo: 'ok', texto: `«${x.nombre}» quedó como estaba.` }
-        : { tipo: 'ok', texto: `«${x.nombre}»: ${lista.length ? `contiene ${listaTexto(lista)}` : 'no tiene ninguno'}. Confirmado.`, deshacer: { antes: x, ahora: lista } })
-    } else setAviso({ tipo: 'error', texto: `«${x.nombre}»: ${r.error}` })
-    await cargar()          // también si falló: puede haber entrado sin respuesta, o lo cambió otra persona
+    setAviso(r.ok ? { ok: true, texto: listo } : { ok: false, texto: r.error })
+    await cargar()          // también si falló: lo que se veía puede ser viejo
     if (vivo.current) setOcupado(false)
   }
 
   if (!datos) {
-    return error
-      ? <div role="alert" className="alg-vista"><p className="field-error">{error}</p><button type="button" className="alg-btn" onClick={() => { setError(null); void cargar() }}>Reintentar</button></div>
+    return aviso
+      ? <div role="alert" className="alg-vista"><p className="field-error">{aviso.texto}</p><button type="button" className="alg-btn" onClick={() => { setAviso(null); void cargar() }}>Reintentar</button></div>
       : <div className="module-loading"><span className="loading-mark">譜</span></div>
   }
-  const faltan = datos.insumos.filter(i => !i.confirmado).length
-  const lista = filtrarInsumos(datos.insumos, filtro, texto)
-  const puede = datos.puedeConfirmar
-  const pasos = (
-    <div className="alg-filtros" role="group" aria-label="Qué confirmar">
-      <button type="button" className="alg-chip" aria-pressed={paso === 'ingredientes'} disabled={ocupado} onClick={() => setPaso('ingredientes')}>1 · Ingredientes</button>
-      <button type="button" className="alg-chip" aria-pressed={paso === 'fichas'} disabled={ocupado} onClick={() => { setPaso('fichas'); setAviso(null) }}>2 · Fichas</button>
-    </div>
-  )
-  if (paso === 'fichas') return <div className="vt-content alg-vista">{pasos}<FichasDeclarar datos={datos} onCambio={cargar} /></div>
+  const lista = filtrarItems(datos, tipo, sinRevisar, texto)
+  const chip = (activo: boolean, txt: string, tocar: () => void) => <button type="button" className="alg-chip" aria-pressed={activo} onClick={() => { tocar(); setAbierto(null) }}>{txt}</button>
   return (
     <div className="vt-content alg-vista">
-      {pasos}
-      <p className="alg-resumen" data-testid="alg-resumen">
-        {faltan === 0 ? <b>Los {datos.insumos.length} ingredientes están confirmados.</b>
-          : <><b>{faltan === 1 ? 'Falta confirmar 1' : `Faltan confirmar ${faltan}`}</b> de {datos.insumos.length} ingredientes.</>}
-      </p>
-      <p className="alg-nota">
-        Sin confirmar no quiere decir que no tenga: quiere decir que nadie lo miró. {puede ? 'Mirá la etiqueta del producto. Si no estás seguro, dejalo sin confirmar.' : 'Los confirma el dueño; vos ves qué falta.'}
-      </p>
       <div className="alg-filtros">
-        <button type="button" className="alg-chip" aria-pressed={filtro === 'faltan'} onClick={() => { setFiltro('faltan'); setAbierto(null) }}>Falta confirmar {faltan}</button>
-        <button type="button" className="alg-chip" aria-pressed={filtro === 'confirmados'} onClick={() => { setFiltro('confirmados'); setAbierto(null) }}>Confirmados {datos.insumos.length - faltan}</button>
-        <input type="search" placeholder="🔍 Buscar" aria-label="Buscar un ingrediente" value={texto} onChange={e => setTexto(e.target.value)} />
+        {chip(tipo === 'ingrediente', 'Ingredientes', () => setTipo('ingrediente'))}
+        {chip(tipo === 'ficha', 'Fichas', () => setTipo('ficha'))}
+        {chip(sinRevisar, 'Sin revisar', () => setSinRevisar(v => !v))}
+        <input type="search" placeholder="🔍 Buscar" aria-label="Buscar" value={texto} onChange={e => setTexto(e.target.value)} />
       </div>
-      {error && <p role="alert" className="field-error">{error} Lo que ves es la última lista.</p>}
-      {lista.length === 0 && <p className="alg-nota">{texto.trim() ? 'Ningún ingrediente con ese nombre acá.' : filtro === 'faltan' ? 'No falta ninguno.' : 'Todavía no hay ninguno confirmado.'}</p>}
+      <p className="alg-nota">
+        Acá está lo que se conoce: puede faltar alguno. «Los textos nombran» es una búsqueda de palabras en pasos, notas y nombres: puede mostrar de más o no encontrar.
+        {datos.puedeSumar ? ' Lo que sumes a un ingrediente o a una salsa aparece en todo lo que lo lleva.' : ' Los suma el dueño.'}
+      </p>
+      {lista.length === 0 && <p className="alg-nota">Nada con ese filtro.</p>}
       <ul className="alg-lista" data-testid="alg-lista">
         {lista.map(x => (
           <li key={x.id} data-testid={`alg-${x.id}`}>
             <div className="alg-nombre">{x.nombre}</div>
-            <div className="alg-nota">{usosTexto(x)}</div>
-            <div className="alg-estado">
-              {x.confirmado
-                ? <>{x.alergenos.length ? `Contiene ${listaTexto(x.alergenos)}` : 'No tiene ninguno'} · confirmado{x.confirmadoPor ? ` por ${x.confirmadoPor}` : ''}, {fecha(x.confirmadoEn)}</>
-                : <><b>⚠ Falta confirmar</b>{x.alergenos.length ? ` · cargado: ${listaTexto(x.alergenos)}` : ''}</>}
-            </div>
-            {puede && abierto !== x.id && (
-              <div className="alg-acciones">
-                {!x.confirmado && (x.alergenos.length === 0
-                  ? <button type="button" className="alg-btn" disabled={ocupado} onClick={() => void guardar(x, [], true)}>No tiene ninguno</button>
-                  : <button type="button" className="alg-btn fuerte" disabled={ocupado} onClick={() => void guardar(x, x.alergenos, true)}>Sí, contiene {listaTexto(x.alergenos)}</button>)}
-                <button type="button" className="alg-btn" disabled={ocupado} onClick={() => setAbierto(x.id)}>{x.confirmado || x.alergenos.length ? 'Cambiar…' : 'Tiene…'}</button>
-              </div>
-            )}
-            {puede && abierto === x.id && <Elegir x={x} ocupado={ocupado} onCancelar={() => setAbierto(null)} onConfirmar={l => void guardar(x, l, true)} />}
+            {x.tipo === 'ingrediente' && x.recetas > 0 && <div className="alg-nota">{x.recetas === 1 ? 'En 1 receta' : `En ${x.recetas} recetas`}</div>}
+            <LoQueLleva x={x} />
+            {x.revisadoEn && <div className="alg-nota">Revisado el {fecha(x.revisadoEn)}</div>}
+            {datos.puedeSumar && (abierto === x.id
+              ? <Abierto key={x.huella} x={x} ocupado={ocupado} onCerrar={() => setAbierto(null)} hacer={hacer} />
+              : <button type="button" className="alg-btn" disabled={ocupado} onClick={() => setAbierto(x.id)}>Sumar o revisar</button>)}
           </li>
         ))}
       </ul>
-      {/* al pie y siempre a la vista: el toque pudo ser muy abajo en la lista */}
-      {aviso && (
-        <div role="status" data-testid="alg-aviso" className={`alg-aviso ${aviso.tipo}`}>
-          <span>{aviso.texto}</span>
-          {aviso.deshacer && <button type="button" className="alg-btn" disabled={ocupado}
-            onClick={() => { const { antes, ahora } = aviso.deshacer!; void guardar({ ...antes, alergenos: ahora }, antes.alergenos, antes.confirmado, true) }}>Deshacer</button>}
-        </div>
-      )}
+      {aviso && <div role="status" data-testid="alg-aviso" className={`alg-aviso${aviso.ok ? '' : ' error'}`}>{aviso.texto}</div>}
     </div>
   )
 }
 
-function Elegir({ x, ocupado, onConfirmar, onCancelar }: { x: InsumoAlergenos; ocupado: boolean; onConfirmar: (l: string[]) => void; onCancelar: () => void }) {
-  const [marcados, setMarcados] = useState<string[]>(x.alergenos)
-  const cambiar = (a: string) => setMarcados(m => (m.includes(a) ? m.filter(y => y !== a) : [...m, a]))
+function Abierto({ x, ocupado, onCerrar, hacer }: { x: ItemAlergenos; ocupado: boolean; onCerrar: () => void; hacer: (a: Promise<Res<true>>, listo: string) => Promise<void> }) {
+  const [nuevos, setNuevos] = useState<string[]>([])
   return (
-    <div role="group" aria-label={`Alérgenos de ${x.nombre}`} className="alg-elegir">
+    <div role="group" aria-label={`Alérgenos de ${x.nombre}`}>
       <div className="alg-opciones">
-        {ALERGENOS.map(([id, nombre, ejemplo]) => (
-          <button key={id} type="button" className="alg-chip" aria-pressed={marcados.includes(id)} aria-label={nombre} disabled={ocupado} onClick={() => cambiar(id)}>
-            {marcados.includes(id) ? '✓ ' : ''}{nombre}{ejemplo && <small>{ejemplo}</small>}
-          </button>
-        ))}
+        {ALERGENOS.map(([id, nombre]) => {
+          const aMano = x.sumados.some(y => y.alergeno === id), ya = aMano || !!x.lleva?.includes(id), si = ya || nuevos.includes(id)
+          return (
+            <button key={id} type="button" className="alg-chip" aria-pressed={si} aria-label={nombre} disabled={ocupado || ya}
+              onClick={() => setNuevos(m => (m.includes(id) ? m.filter(y => y !== id) : [...m, id]))}>
+              {si ? '✓ ' : ''}{nombre}{ya ? <small>{aMano ? 'sumado a mano' : 'ya se conoce'}</small> : x.nombran?.includes(id) ? <small>lo nombra un texto</small> : null}
+            </button>
+          )
+        })}
       </div>
       <div className="alg-acciones">
-        {/* sin nada marcado solo se confirma «ninguno» si antes había algo: desde cero está el otro botón */}
-        <button type="button" className="alg-btn fuerte" disabled={ocupado || (marcados.length === 0 && x.alergenos.length === 0)} onClick={() => onConfirmar(marcados)}>
-          {marcados.length ? `Confirmar: contiene ${listaTexto(marcados)}` : x.alergenos.length ? 'Confirmar: no tiene ninguno' : 'Marcá los que tiene'}
+        <button type="button" className="alg-btn fuerte" disabled={ocupado || nuevos.length === 0} onClick={() => void hacer(sumarAlergenos(x, nuevos), `«${x.nombre}»: sumado ${listaTexto(nuevos)}.`)}>
+          {nuevos.length ? `Sumar ${listaTexto(nuevos)}` : 'Marcá los que falten'}
         </button>
-        <button type="button" className="alg-btn" disabled={ocupado} onClick={onCancelar}>Cancelar</button>
+        {x.sumados.map(y => (
+          <button key={y.id} type="button" className="alg-btn" disabled={ocupado} onClick={() => void hacer(quitarAlergeno(x, y), `«${x.nombre}»: se sacó ${listaTexto([y.alergeno])}, que estaba sumado a mano.`)}>
+            Sacar {nombreAlergeno(y.alergeno).toLowerCase()} (sumado a mano)
+          </button>
+        ))}
+        <button type="button" className="alg-btn" disabled={ocupado || nuevos.length > 0} onClick={() => void hacer(marcarRevisado(x), `«${x.nombre}»: revisado hoy.`)}>Marcar revisado hoy</button>
+        <button type="button" className="alg-btn" disabled={ocupado} onClick={onCerrar}>Cerrar</button>
       </div>
     </div>
   )

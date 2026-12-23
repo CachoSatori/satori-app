@@ -73,6 +73,7 @@ export function parsearSalud(d: unknown): Salud | null {
 export const ordenar = (gs: readonly Grupo[]): Grupo[] =>
   gs.filter(g => g.cuantos > 0).map((g, i) => ({ g, i })).sort((a, b) => (b.g.frena ?? -1) - (a.g.frena ?? -1) || a.i - b.i).map(x => x.g)
 
-/** «Seguir con lo que más destraba»: el primero que se puede trabajar desde acá (su vista existe o se abre en el lugar). */
+/** «Seguir con lo que más destraba»: el primero que gerencia puede trabajar desde acá (su vista existe o se abre en el
+ *  lugar). Lo que espera al jefe se ve en su grupo, pero no hay nada que tocar: no se manda a nadie ahí. */
 export const elQueMasDestraba = (s: Salud, vistas: readonly string[]): Grupo | null =>
-  s.grupos.find(g => (g.frena ?? 0) > 0 && (g.vista === null || vistas.includes(g.vista))) ?? null
+  s.grupos.find(g => g.clave !== 'con_el_jefe' && (g.frena ?? 0) > 0 && (g.vista === null || vistas.includes(g.vista))) ?? null

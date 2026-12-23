@@ -70,7 +70,7 @@ describe('Costos', () => {
     H.leer.mockImplementation(async (_l: string, r?: string) => ({ ok: true, dato: parsearCostos(r ? DETALLE[r] : lista) }))
     render(<CostosVista />)
     expect(within(await abrir('F01')).getByTestId('sin-antes').textContent).toContain('no se sabe cuánto costaba hace 30 días «Ingrediente Z»')
-    expect(screen.getByTestId('cobertura').textContent).toContain('Puede dar menos que «Salud de recetas»')
+    expect(screen.getByTestId('cobertura').textContent).toContain('Puede dar menos que «🩺 Salud»')
   })
   it('una preparación se abre y muestra lo suyo, y la de adentro también', async () => {
     render(<CostosVista />)

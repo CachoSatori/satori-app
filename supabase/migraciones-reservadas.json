@@ -1278,7 +1278,7 @@
       "nombre": "recetario_costo_por_plato",
       "bloque": "operacion4",
       "rama": "claude/recetario-pr9-costos",
-      "destino": "Recetario PR 9 (spec recetario-consumo-por-producto §5): costo por plato. Dos funciones nuevas de solo lectura: inv_receta_costos(local, fecha, receta) (dueño, contador, manager de su local) e _inv_costos_a_fecha (interna: la regla de inv_costos con fecha; la usa también el PR 10). No reemplaza ninguna función, no crea tablas, sin datos, cash_movements (I5) ni sagrados; sin pg_net. No depende de la 308 (#634): entra antes o después. PR en borrador con firma."
+      "destino": "Recetario PR 9 (spec recetario-consumo-por-producto §5): costo por plato. Tres funciones nuevas de solo lectura: inv_receta_costos(local, fecha, receta) (dueño, contador, manager de su local), _inv_costos_a_fecha (interna: la regla de inv_costos con fecha; la usa también el PR 10) y _recetario_dudas (interna: lo que el jefe o la importación dejaron sin contestar en una versión). No reemplaza ninguna función, no crea tablas, sin datos, cash_movements (I5) ni sagrados; sin pg_net. No depende de la 308 (#634): entra antes o después. PR en borrador con firma."
     }
   },
   "omitidas": {

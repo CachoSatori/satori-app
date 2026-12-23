@@ -87,7 +87,7 @@ function CostosDelLocal({ local }: { local: string }) {
     <>
       <p className="cos-nota" data-testid="cobertura">
         <b>{pct(datos.cobertura.confiable)} de la venta tiene un costo confiable.</b>
-        {datos.cobertura.sinDecidir > 0 && ` ${datos.cobertura.sinDecidir === 1 ? '1 cosa que se vende' : `${datos.cobertura.sinDecidir} cosas que se venden`} (${pct(datos.cobertura.sinDecidirPct)} de la venta) todavía no ${datos.cobertura.sinDecidir === 1 ? 'tiene' : 'tienen'} ficha: no ${datos.cobertura.sinDecidir === 1 ? 'está' : 'están'} en esta lista.`}
+        {datos.cobertura.sinDecidir > 0 && ` ${datos.cobertura.sinDecidir === 1 ? '1 cosa que se vende' : `${datos.cobertura.sinDecidir} cosas que se venden`} (${pct(datos.cobertura.sinDecidirPct)} de la venta) todavía no ${datos.cobertura.sinDecidir === 1 ? 'está ligada' : 'están ligadas'} a su ficha y no ${datos.cobertura.sinDecidir === 1 ? 'sale' : 'salen'} en esta lista.`}
         <br />Precio: lo cobrado de verdad del {diaTexto(datos.desde)} al {diaTexto(datos.hasta)}, con los descuentos. Costo: sin IVA, promedio de 90 días de las facturas.
       </p>
       <div role="group" aria-label="Qué ver" className="cos-chips">

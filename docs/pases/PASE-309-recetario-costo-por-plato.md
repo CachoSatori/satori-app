@@ -117,3 +117,4 @@ migración nueva (regla 10). La pestaña dice «No se pudieron leer los costos»
 | Fecha y hora (-06:00) | Quién | Qué | Resultado |
 |---|---|---|---|
 | 2026-12-23 | agente | Batería en STAGING, descartada: 58/58, 30 mutaciones | OK |
+| 2026-12-23 09:29 | agente | Funciones puestas en STAGING sin fila en el ledger para recorrer la pantalla (manager, cocina, salonero) y sacadas con el rollback | OK: ledger 307, sin restos, las funciones vecinas con su huella |

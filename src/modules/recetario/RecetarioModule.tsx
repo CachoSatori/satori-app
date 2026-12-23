@@ -5,7 +5,8 @@
  *  · «Para publicar» (PR 5): los tres roles la ven; publican dueño y contador, el manager mira (lo decide la base).
  *  · «Por revisar» (PR 4, la misma pantalla de la tablet): solo si quien entra es jefe vigente de un área, tenga el rol
  *    que tenga. No quita ninguna de las otras.
- * `?vista=` abre cada una (`publicar` lo usa el renglón del Inicio). «Salud» y «Costos» se suman con sus PRs (7 y 9).
+ *  · «Salud» (PR 7): qué falta para saber cuánto cuesta lo que se vende; adentro, «Ligar lo que se vende» (`?vista=venta`).
+ * `?vista=` abre cada una (`publicar` lo usa el renglón del Inicio). «Costos» se suma con su PR (9).
  */
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -14,8 +15,11 @@ import FichasVista from './fichas/FichasVista'
 import { EnviadasGerencia, PorRevisarSesion } from './jefe/RevisarSesion'
 import { buscarPuestosJefe, type PuestoJefe } from './jefe/puestosJefe'
 import ParaPublicarVista from './publicar/ParaPublicarVista'
+import SaludRecetario from './salud/SaludRecetario'
 
-type Vista = 'fichas' | 'enviadas' | 'publicar' | 'revisar'
+type Vista = 'fichas' | 'enviadas' | 'publicar' | 'revisar' | 'salud' | 'venta'
+/** Las que «Salud» puede abrir. El PR 8 suma acá 'ingredientes' y su grupo pasa solo de «Ver» a «Abrir». */
+const DESDE_SALUD: readonly Vista[] = ['salud', 'venta', 'publicar']
 
 export default function RecetarioModule() {
   const { profile } = useAuth()
@@ -27,12 +31,13 @@ export default function RecetarioModule() {
   useEffect(() => { let vivo = true; if (profile?.id) void buscarPuestosJefe(profile.id).then(p => { if (vivo) setPuestos(p) }); return () => { vivo = false } }, [profile?.id])
   const esJefe = puestos.length > 0
   const pedida = params.get('vista')
-  const vista: Vista = pedida === 'publicar' || pedida === 'enviadas' || (pedida === 'revisar' && esJefe) ? pedida : 'fichas'
+  const vista: Vista = pedida === 'publicar' || pedida === 'enviadas' || pedida === 'salud' || pedida === 'venta' || (pedida === 'revisar' && esJefe) ? pedida : 'fichas'
   const ir = (v: Vista) => setParams(v === 'fichas' ? {} : { vista: v }, { replace: true })
+  const enTab: Vista = vista === 'venta' ? 'salud' : vista
   const tab = (v: Vista, txt: string) => (
-    <button type="button" className={`vt-nav-tab${vista === v ? ' active' : ''}`} aria-pressed={vista === v} onClick={() => ir(v)}
+    <button type="button" className={`vt-nav-tab${enTab === v ? ' active' : ''}`} aria-pressed={enTab === v} onClick={() => ir(v)}
       style={{ background: 'none', border: 0, borderBottom: '2px solid transparent', fontFamily: 'inherit',
-               ...(vista === v ? { borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : {}) }}>{txt}</button>
+               ...(enTab === v ? { borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : {}) }}>{txt}</button>
   )
   return (
     <div className="vt-module">
@@ -51,11 +56,13 @@ export default function RecetarioModule() {
         {tab('fichas', '📋 Fichas')}
         {tab('enviadas', '📨 Enviadas por los jefes')}
         {tab('publicar', `✅ Para publicar${cuantas ? ` · ${cuantas}` : ''}`)}
+        {tab('salud', '🩺 Salud')}
         {esJefe && tab('revisar', '✍️ Por revisar')}
       </div>
       {role && vista === 'fichas' && <FichasVista rol={role} />}
       {role && vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} rol={role} />}
       {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} />}
+      {role && (vista === 'salud' || vista === 'venta') && <SaludRecetario vista={vista} rol={role} vistas={DESDE_SALUD} onIr={v => ir(v as Vista)} />}
       {vista === 'revisar' && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
     </div>
   )

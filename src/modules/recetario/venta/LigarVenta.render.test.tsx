@@ -20,7 +20,9 @@ const B = vi.hoisted(() => ({
   falla: false,
   /** Si está, ligar espera (la respuesta tarda). */
   tarda: null as null | Promise<void>,
-  lotes: new Map<string, { filas: unknown[]; yo: boolean }>(),
+  lotes: new Map<string, { filas: unknown[]; yo: boolean; res?: object }>(),
+  /** Corre justo antes de la N-ésima lectura de vínculos (cuenta hacia atrás). */
+  antesDeLeer: null as null | { en: number; f: () => void },
   mandados: [] as { lote: string; filas: unknown[] }[],
   /** null = contesta; 'antes' = se corta y no entró; 'despues' = entró y se perdió la respuesta. */
   corte: null as null | 'antes' | 'despues',
@@ -39,12 +41,12 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
       return { ok: true, dato: parsearSalud(saludCruda({ sin_decidir: { codigos: sin.length, frena: 1 - con, items: sin } }, { con_decision: con })) }
     },
     leerVendidos: async () => null,
-    leerVinculos: async () => ({ ok: true, dato: parsearVinculos({
+    leerVinculos: async () => { if (B.antesDeLeer && --B.antesDeLeer.en === 0) B.antesDeLeer.f(); return { ok: true, dato: parsearVinculos({
       local: 'l', hoy: '2026-12-23', codigos: [...[...B.vinculos].map(([codigo, x]) => ({ id: x.id, codigo, destino: x.destino, desde: null as string | null, lote: x.lote })),
         ...[...B.futuros].map(([codigo, desde]) => ({ id: `futuro-${codigo}`, codigo, destino: 'receta', desde, lote: 'otro' }))]
         .map(x => ({ ...x, receta: 'Plato A', porciones: 1, nombre_pos: x.codigo, nombre_pos_hoy: x.codigo, cambio_de_nombre: false })),
       lotes: [...B.lotes].map(([id, l]) => ({ id, tipo: 'venta', hecho_en: '2026-12-23T10:00:00Z', yo: l.yo, ligados: l.filas.length })),
-    }) }),
+    }) } },
     leerCandidatos: async () => ({ ok: true, dato: {
       fichas: B.fichas,
       productos: [{ id: 'px', nombre: 'Gaseosa Ficticia 330 ml', unidad: 'botella', area: 'barra', base: 'ml', contenido: 330 }],
@@ -53,6 +55,8 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
       B.mandados.push({ lote, filas })
       if (B.corte === 'antes') return red
       await B.tarda
+      const previo = B.lotes.get(lote)?.res
+      if (previo) return { ok: true, dato: parsearLote({ ...previo, repetido: true }) }   // como la 298: lo del primer envío
       const repetido = B.lotes.has(lote)
       const res = filas.map((f, i) => {
         const motivo = B.rechazar.get(f.codigo)
@@ -62,9 +66,10 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
         return { i: i + 1, codigo: f.codigo, resultado: 'ligado', anteriores: antes ? [antes.id] : [] }
       })
       const bien = res.filter(r => r.resultado === 'ligado')
-      if (!repetido) B.lotes.set(lote, { filas: bien, yo: true })
+      const dato = { lote, ligados: bien.length, ya_estaban: 0, rechazados: res.length - bien.length, repetido, filas: res }
+      if (!repetido) B.lotes.set(lote, { filas: bien, yo: true, res: dato })
       if (B.corte === 'despues' && !repetido) return red   // se pierde solo la primera respuesta
-      return { ok: true, dato: parsearLote({ lote, ligados: bien.length, ya_estaban: 0, rechazados: res.length - bien.length, repetido, filas: res }) }
+      return { ok: true, dato: parsearLote(dato) }
     },
     deshacerVinculos: (l: string) => B.deshacer(l),
   }
@@ -85,7 +90,7 @@ beforeEach(() => {
     { codigo: '1', nombre: 'PLATO A', pct: 0.4, vendidos: 10 }, { codigo: '2', nombre: 'PLATO BONITO GRANDE', pct: 0.3, vendidos: 5 },
     { codigo: '3', nombre: 'GASEOSA FICTICIA', pct: 0.2, vendidos: 9 }, { codigo: '4', nombre: 'PERSONAS', pct: 0, vendidos: 99 }, { codigo: '5', nombre: 'ALGO NUEVO', pct: 0.1, vendidos: 1 },
   ]
-  B.vinculos.clear(); B.lotes.clear(); B.rechazar.clear(); B.futuros.clear(); B.mandados = []; B.corte = null; B.esperas = []; B.falla = false; B.tarda = null; olvidarBorradores()
+  B.vinculos.clear(); B.lotes.clear(); B.rechazar.clear(); B.futuros.clear(); B.mandados = []; B.corte = null; B.esperas = []; B.falla = false; B.antesDeLeer = null; B.tarda = null; olvidarBorradores()
   B.fichas = [{ id: 'fa', nombre: 'Plato A', area: 'cocina', tipo: 'plato' }, { id: 'fb', nombre: 'Plato Bonito', area: 'cocina', tipo: 'plato' }]; B.n = 0; B.deshacer.mockReset()
 })
 afterEach(cleanup)
@@ -206,6 +211,52 @@ describe('no se liga de más', () => {
     expect(fallas).toEqual([])
     expect(B.n).toBe(2)
   })
+  // El primer envío «se corta»; `llega` lo hace entrar después, como un pedido que quedó en el camino.
+  async function cortado() {
+    await abrir()
+    B.corte = 'antes'
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('puede que'))
+    await waitFor(() => expect(boton().disabled).toBe(false))
+    B.corte = null
+    const viejo = B.mandados[0]
+    const llega = () => {
+      const res = (viejo.filas as FilaMandada[]).map((f, i) => { B.vinculos.set(f.codigo, { id: `v${++B.n}`, destino: 'receta', lote: viejo.lote }); return { i: i + 1, codigo: f.codigo, resultado: 'ligado', anteriores: [] } })
+      B.lotes.set(viejo.lote, { filas: res, yo: true, res: { lote: viejo.lote, ligados: res.length, filas: res } })
+    }
+    return { viejo, llega }
+  }
+  it('el lote propio entra entre las dos lecturas del reintento: lo cuenta como propio, no como de otra persona', async () => {
+    const { llega } = await cortado()
+    B.antesDeLeer = { en: 2, f: llega }
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Lo que mandaste sí llegó. 2 ligados'))
+    expect(document.body.textContent).not.toContain('Otra persona')
+    expect(B.n).toBe(2)
+  })
+  it('se manda otra cosa con un envío sin respuesta: mismo id, así el viejo que llega tarde ya no puede ligar', async () => {
+    const { viejo } = await cortado()
+    fireEvent.click(marca('1'))
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('1 ligado'))
+    expect(B.mandados[1]).toEqual({ lote: viejo.lote, filas: [{ codigo: '4', destino: 'no_gasta', porciones: 1 }] })
+    expect(B.vinculos.has('1')).toBe(false)
+  })
+  it('…y si el viejo llegó primero, dice qué quedó ligado y conserva lo nuevo marcado', async () => {
+    const { llega } = await cortado()
+    fireEvent.click(marca('1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí: PLATO BONITO GRANDE' }))
+    let soltar = () => {}
+    B.tarda = new Promise<void>(ok => { soltar = ok })
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    llega()
+    await act(async () => { soltar() })
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Entró un envío tuyo de antes. 2 ligados'))
+    expect(screen.getByTestId('detalles').textContent).toContain('Quedó ligado: 1, 4.')
+    expect(marca('2').checked).toBe(true)
+    expect(B.vinculos.has('2')).toBe(false)
+  })
   it('sin señal no se liga', async () => {
     await abrir()
     act(() => { window.dispatchEvent(new Event('offline')) })
@@ -289,6 +340,19 @@ describe('salir no pierde nada', () => {
     await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Lo que mandaste sí llegó. 2 ligados'))
     expect(B.n).toBe(2)
   })
+  it('salir durante la relectura: al volver se cuenta igual lo que no se ligó', async () => {
+    B.rechazar.set('1', 'ficha_no_existe')
+    await abrir()
+    let soltar = () => {}
+    B.esperas = [new Promise<void>(ok => { soltar = ok })]
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.esperas.length).toBe(0))   // ya ligó; está releyendo
+    cleanup()
+    await act(async () => { soltar() })
+    await abrir()
+    await waitFor(() => expect(screen.getByTestId('detalles').textContent).toContain('PLATO A: esa ficha ya no está en uso'))
+    expect(B.n).toBe(1)
+  })
   it('cerrar o recargar con decisiones sin mandar: pregunta el navegador', async () => {
     await abrir()
     const cerrar = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }
@@ -345,6 +409,17 @@ describe('deshacer y cambiar', () => {
     expect(screen.queryByTestId('ligar')).toBeNull()
     expect(screen.queryByTestId('cambio')).toBeNull()
     expect(B.mandados).toEqual([])
+  })
+  it('…y se desmarca aunque la relectura falle: no depende de volver a leer', async () => {
+    B.vinculos.set('9', { id: 'v9', destino: 'receta' })
+    await abrir()
+    cambiarA()
+    fireEvent.click(screen.getByRole('button', { name: 'Desde ese día' }))
+    B.vinculos.set('9', { id: 'de-otro', destino: 'no_gasta' })
+    B.falla = true
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('detalles').textContent).toContain('no se tocó: 9'))
+    expect(screen.queryByTestId('cambio')).toBeNull()
   })
   it('un cambio programado: avisa antes que se da de baja, en la hoja y en la fila', async () => {
     B.vinculos.set('9', { id: 'v9', destino: 'receta' }); B.futuros.set('9', '2027-01-05')

@@ -89,7 +89,8 @@ function fichaParecida({ nombre, categoria }: Vendido, todas: readonly Ficha[]):
     const f = fichas.find(x => claveNombre(x.nombre) === limpio)
     if (f) return { seccion: 'se_parece', ficha: f, similitud: 1, porque: 'para_llevar' }
   }
-  const [m] = parecidos(nombre, fichas)
+  // Una reventa solo por nombre igual: si no, ligar «Gaseosa Uno» tal cual haría que «Gaseosa Dos» se parezca a esa ficha.
+  const [m] = parecidos(nombre, fichas.filter(f => f.tipo !== 'reventa'))
   if (!m || m.s < UMBRAL_PAREJA) return null
   const soloTamano = sinTamano(claveNombre(sinLlevar(m.x.nombre))) === sinTamano(limpio) && sinTamano(limpio) !== ''
   return { seccion: 'se_parece', ficha: m.x, similitud: m.s, porque: soloTamano ? 'otro_tamano' : 'nombre_parecido' }

@@ -69,6 +69,11 @@ describe('no gasta producto y se vende tal cual', () => {
     const s = sugerir(v('GASEOSA FICTICIA', 'bebida'), FICHAS, [prod('p', 'Gaseosa Ficticia 330 ml')])
     expect([s.seccion, s.producto?.id, vieneMarcada(s)]).toEqual(['tal_cual', 'p', false])
   })
+  it('ligar una gaseosa tal cual no hace que las otras «se parezcan» a su ficha', () => {
+    const fs = [ficha('r', 'GASEOSA UNO', 'barra', 'reventa')]
+    expect(sugerir(v('GASEOSA DOS', 'bebida'), fs, [prod('p', 'Gaseosa Dos 330 ml')])).toMatchObject({ seccion: 'tal_cual', producto: { id: 'p' } })
+    expect(sugerir(v('GASEOSA UNO', 'bebida'), fs, []).seccion).toBe('mismo_nombre')
+  })
   it('la unidad entera se propone en la medida del producto; una parte o un dato que falta, se pregunta', () => {
     const p = prod('p', 'Gaseosa Ficticia 330 ml')
     expect(unidadEntera(v('GASEOSA FICTICIA', 'bebida'), p)).toEqual({ cantidad: 330, unidad: 'ml' })
